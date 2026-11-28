@@ -803,9 +803,11 @@ pub(crate) fn run_ztguest_load_legacy_live_test(failure_log: &mut Option<std::fs
     let mut full_reads = 0usize;
     let mut full_summary: Vec<String> = Vec::new();
     let byte_insert = |vector: u32, count: u32| {
-        let insert = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, *const u8)>(0x0041_28c5) };
         let value = 7u8;
-        insert(vector, get_from_memory(vector + 4), count, &value);
+        let end = get_from_memory::<u32>(vector + 4) as *const u32;
+        unsafe {
+            openzt_detour::generated::msvc_std_vectoruchar::INSERT_N.original()(vector as *const u8, end, count as *const u32, std::ptr::from_ref(&value).cast())
+        };
     };
     for version in versions {
         // (stream name, stream, guest part length, slot-mark vector pre-size or None for untouched)

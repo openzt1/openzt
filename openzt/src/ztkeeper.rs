@@ -9,7 +9,8 @@
 //! The own-field names come from the macOS decompiles' readers (`ZTGoalHabitatDuties::needFood`/`needHeal`/
 //! `needClean`, `ZTGoalKeeperHabitat::decide`/`getNeediestHabitat`); macOS offsets are these minus `0x30`.
 
-use std::{ffi::c_void, mem::transmute};
+use crate::util::virtual_method;
+use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfentity::GET_TILE as BFENTITY_GET_TILE,
@@ -224,27 +225,28 @@ fn item_string(item: u32, offset: u32) -> Vec<u8> {
     (begin..end).map(get_from_memory::<u8>).collect()
 }
 
-pub(crate) fn vtable_slot(this: u32, offset: u32) -> u32 {
-    get_from_memory(get_from_memory::<u32>(this) + offset)
-}
-
 pub(crate) fn call_slot_0(this: u32, offset: u32) -> u32 {
-    let function = unsafe { transmute::<u32, extern "thiscall" fn(u32) -> u32>(vtable_slot(this, offset)) };
+    let function = unsafe { virtual_method::<extern "thiscall" fn(u32) -> u32>(this, offset) };
     function(this)
 }
 
 pub(crate) fn call_slot_1(this: u32, offset: u32, arg: u32) -> u32 {
-    let function = unsafe { transmute::<u32, extern "thiscall" fn(u32, u32) -> u32>(vtable_slot(this, offset)) };
+    let function = unsafe { virtual_method::<extern "thiscall" fn(u32, u32) -> u32>(this, offset) };
     function(this, arg)
 }
 
+pub(crate) fn call_slot_2_returning(this: u32, offset: u32, first: u32, second: u32) -> u32 {
+    let function = unsafe { virtual_method::<extern "thiscall" fn(u32, u32, u32) -> u32>(this, offset) };
+    function(this, first, second)
+}
+
 pub(crate) fn call_slot_2(this: u32, offset: u32, arg1: u32, arg2: u32) {
-    let function = unsafe { transmute::<u32, extern "thiscall" fn(u32, u32, u32)>(vtable_slot(this, offset)) };
+    let function = unsafe { virtual_method::<extern "thiscall" fn(u32, u32, u32)>(this, offset) };
     function(this, arg1, arg2);
 }
 
 pub(crate) fn call_slot_3(this: u32, offset: u32, arg1: u32, arg2: u32, arg3: u32) {
-    let function = unsafe { transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32)>(vtable_slot(this, offset)) };
+    let function = unsafe { virtual_method::<extern "thiscall" fn(u32, u32, u32, u32)>(this, offset) };
     function(this, arg1, arg2, arg3);
 }
 
@@ -1075,6 +1077,7 @@ pub fn init() {
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
+    use crate::util::function_at;
     use openzt_detour::generated::standalone::OPERATOR_NEW;
 
     use super::{keeper_detours::test_real, ZTKeeper, KEEPER_SIZE, KEEPER_TYPE_TAG_RVA};
@@ -1100,7 +1103,7 @@ pub(crate) mod live_support {
             }
             let vtable: u32 = get_from_memory(ty);
             let is_cast_class =
-                unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+                unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
             if is_cast_class(ty, tag) {
                 return Some(ty);
             }

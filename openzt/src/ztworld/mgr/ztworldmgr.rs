@@ -1,3 +1,4 @@
+use crate::util::function_at;
 use std::fmt;
 use glam::i32::IVec3;
 
@@ -227,7 +228,7 @@ impl ZTWorldMgr {
         let vtable = get_from_memory::<u32>(self as *const Self as u32);
         let function_address = get_from_memory::<u32>(vtable + 0x24);
         let resolve_fn = unsafe {
-            std::mem::transmute::<u32, extern "thiscall" fn(this: *const ZTWorldMgr, id: u32, flag: u8) -> *mut BFEntity>(function_address)
+            function_at::<extern "thiscall" fn(this: *const ZTWorldMgr, id: u32, flag: u8) -> *mut BFEntity>(function_address)
         };
         resolve_fn(self, id, 1)
     }

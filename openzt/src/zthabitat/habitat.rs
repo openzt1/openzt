@@ -1,5 +1,8 @@
+use crate::util::function_at;
 use nt_time::{time::UtcDateTime, FileTime};
 use openzt_detour::generated::{
+    standalone::CRT_ISMBCGRAPH,
+    msvc_std_basic_string::APPEND_RANGE as BUFFER_STRING_APPEND_RANGE,
         bfaimgr::CHECK_PATH as BFAIMGR_CHECK_PATH,
         bfapp::LOAD_STRING,
         bfcategory::GET_VALUE as BFCATEGORY_GET_VALUE,
@@ -361,15 +364,6 @@ fn overlap_condition_bits(overlap_tally: i32, owned_tile_total: i32) -> (bool, b
     let ratio = overlap_tally as f64 / owned_tile_total as f64;
     (ratio > 0.05_f32 as f64, ratio > 0.1_f32 as f64)
 }
-
-/// `0x004491ea` (unnamed in `generated.rs`): the CRT multibyte "is alphanumeric/punctuation" test
-/// (`ctype` table mask `0x117`, plus a locale-table lookup for double-byte values). `cdecl`, one argument.
-const RVA_CHAR_CLASS_TEST: u32 = 0x0004_91ea;
-
-/// `0x00405eff` (unnamed in `generated.rs`): `basic_string::append(first, last)` on a buffer string, in
-/// place when it fits, else regrown through `PoolAlloc`. `thiscall`, `RET 0xc`: the third stack argument is
-/// never read, and the callee pops it, so it must still be pushed.
-const RVA_BUFFER_STRING_APPEND_RANGE: u32 = 0x0000_5eff;
 
 /// `ZTHabitat::setName`'s acceptance scan: a new name is applied only when at least one byte is a DBCS lead
 /// byte, passes the CRT character-class test, or (code page 932 only, Japanese) lies in `0xa1..=0xdf`.
@@ -5414,12 +5408,10 @@ impl ZTHabitat {
 
         if len > 0 {
             let bytes: Vec<u8> = (src_begin..src_end).map(get_from_memory::<u8>).collect();
-            let char_class_test: extern "cdecl" fn(u32) -> u32 =
-                unsafe { std::mem::transmute(RVA_CHAR_CLASS_TEST as usize + 0x0040_0000) };
             let accepted = name_has_meaningful_byte(
                 &bytes,
                 |b| unsafe { windows::Win32::Globalization::IsDBCSLeadByte(b) }.is_ok(),
-                |b| char_class_test(b as i8 as i32 as u32) != 0,
+                |b| unsafe { CRT_ISMBCGRAPH.original()(b as i8 as i32 as u32) } != 0,
                 || unsafe { windows::Win32::Globalization::GetACP() },
             );
             if accepted {
@@ -5596,9 +5588,10 @@ impl ZTHabitat {
         let mut src = src_begin;
         while src != src_end {
             if dest == end {
-                let append: extern "thiscall" fn(u32, u32, u32, u32) -> u32 =
-                    unsafe { std::mem::transmute(RVA_BUFFER_STRING_APPEND_RANGE as usize + 0x0040_0000) };
-                append(name_field, src, src_end, 0);
+                // `RET 0xc`: the third stack argument is never read, but the callee pops it.
+                unsafe {
+                    BUFFER_STRING_APPEND_RANGE.original()(name_field as *const std::ffi::c_void, src as *const u32, src_end as *const u32, 0)
+                };
                 return;
             }
             save_to_memory::<u8>(dest, get_from_memory::<u8>(src));
@@ -6013,7 +6006,7 @@ impl ZTHabitat {
         }
         let listener = ai_mgr + 0x8;
         let slot = get_from_memory::<u32>(get_from_memory::<u32>(listener) + 0x4);
-        let forward: unsafe extern "thiscall" fn(u32, u16, u32, u8, u16, u32, u32, u16, u16) = unsafe { std::mem::transmute(slot) };
+        let forward: unsafe extern "thiscall" fn(u32, u16, u32, u8, u16, u32, u32, u16, u16) = unsafe { function_at(slot) };
         unsafe { forward(listener, event_id, unused, category, 0, 0x48, value, value2, flag) };
     }
 
@@ -6026,7 +6019,7 @@ impl ZTHabitat {
     pub fn get_events(&self, out: *const u32) {
         let this = self as *const Self as u32;
         let slot = get_from_memory::<u32>(self.vtable + 0xc);
-        let forward: unsafe extern "thiscall" fn(u32, *const u32, u32, u32) = unsafe { std::mem::transmute(slot) };
+        let forward: unsafe extern "thiscall" fn(u32, *const u32, u32, u32) = unsafe { function_at(slot) };
         unsafe { forward(this, out, self.get_show_info_id() as u32, 0x48) };
     }
 

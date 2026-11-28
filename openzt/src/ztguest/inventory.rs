@@ -5,7 +5,9 @@
 //! `0x63c4f8`) slot 0, thirst (`0x63c4c8`) slot 1, `0x63b058` slot 2, souvenir (`0x63c528`) slot 3, trash
 //! (`0x63c508`) slot 4. A vector without storage reads as empty.
 
+use crate::util::virtual_method;
 use openzt_detour::generated::{
+    ztitem::GET_ITEM_BY_ID,
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztguest::{ADD_VISITED_SITE, GET_ITEM},
     ztworldmgr::{GET_NEED_FROM_INDEX, SATISFIES},
@@ -86,8 +88,6 @@ const ITEM_MOOD_WORDS: u32 = 0x4;
 const ITEM_REMOVE_FLAG: u32 = 0x1e;
 const ITEM_TRASH_FLAG: u32 = 0x1d;
 const MOOD_CHANGE_SLOT: u32 = 0x1fc;
-/// `FUN_00449f50` (`cdecl(id) -> entry or 0`): finds a carried item's record by id in the item-type map.
-const ITEM_RECORD_LOOKUP: u32 = 0x0044_9f50;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -251,8 +251,7 @@ impl ZTGuest {
             if low_byte_bool(unsafe { SATISFIES.hooked()(building as i32, need.as_ptr() as *const i8, std::ptr::null()) }) {
                 let item = self.get_item(need.as_ptr() as u32);
                 if item as i32 > 0 {
-                    let lookup = unsafe { std::mem::transmute::<u32, extern "cdecl" fn(u32) -> u32>(ITEM_RECORD_LOOKUP) };
-                    result = lookup(item);
+                    result = unsafe { GET_ITEM_BY_ID.original()(item as i32) } as u32;
                 }
             }
             if need[0] != 0 {
@@ -310,7 +309,7 @@ impl ZTGuest {
             if entity_type == 0 {
                 0
             } else {
-                let function = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(entity_type) + TYPE_SLOT_ID)) };
+                let function = unsafe { virtual_method::<extern "thiscall" fn(u32) -> u32>(entity_type, TYPE_SLOT_ID) };
                 function(entity_type)
             }
         };

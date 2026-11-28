@@ -27,7 +27,7 @@ use openzt_detour::{
     generated::{
     bfcoggoal::SET as BFCOGGOAL_SET,
     bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE, INIT_STATUS_VARS as BFENTITY_INIT_STATUS_VARS, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
-    bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION, GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR},
+    bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION, GET_COLLISION as BFMAP_GET_COLLISION, GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR},
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     bfapp::LOAD_STRING,
     bfentity::{CREATE_NAME as BFENTITY_CREATE_NAME, SET_BS},
@@ -76,7 +76,7 @@ use crate::{
     bfentity::new_owned_name,
     vanilla_string::{c_string_bytes, VanillaString},
     zthabitatmgr::ZTHabitatMgr,
-    ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_3, read_field, write_field},
+    ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_2_returning, call_slot_3, read_field, write_field},
     ztworld::mgr::ztworldmgr::ZTWorldMgr,
     ztbuilding::ZTBuilding,
     ztmegatilemgr::entity_type_matches,
@@ -859,20 +859,6 @@ const FENCE_TYPE_NAME: u32 = 0xa4;
 /// `isCastClass` tag for `ZTFence` (`DAT_00638660`).
 const FENCE_TAG_RVA: u32 = 0x0023_8660;
 
-/// `BFMap::getCollision` (`0x00414852`, `this` is the map at `ZTWorldMgr + 8`): whether `unit` collides with `building`
-/// standing at `position` on `tile`. Identified from the macOS `BFMap::getCollision`; not yet in `generated.rs`.
-const BFMAP_GET_COLLISION: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *const u32, *const i32, *const u32) -> u32> = FunctionDef::new(0x0041_4852);
-
-/// `ZTUnit::getGate` (`0x00436954`), vanilla. Identified from the macOS `ZTUnit::getGate`; not yet in `generated.rs`.
-/// Only the live tests call it: [`ZTUnit::get_gate`] is the port.
-#[cfg(feature = "reimplementation-tests")]
-pub(crate) const ZTUNIT_GET_GATE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32) -> u32> = FunctionDef::new(0x0043_6954);
-
-fn call_slot_2_returning(this: u32, offset: u32, first: u32, second: u32) -> u32 {
-    let function = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(this) + offset)) };
-    function(this, first, second)
-}
-
 /// The mixer queue `initAfterLoad` empties: a `std::deque<vector<GXMixerLink>>` whose `start` iterator sits at `0x8c`
 /// (`{cur, first, last, node}`, the `finish` iterator following at `0x9c`). Each block holds `0x1f8` bytes of
 /// `vector<GXMixerLink>` elements (`0xc` bytes each).
@@ -1327,7 +1313,7 @@ impl ZTUnit {
         unsafe { BFENTITY_GET_GRID_POS.hooked()(self.0 as *const u32, grid.as_mut_ptr()) };
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
         let size: i32 = get_from_memory(building + 0x150);
-        let collides = low_byte_bool(unsafe { BFMAP_GET_COLLISION.hooked()((world + 8) as *const u32, self.0 as *const u32, building as *const u32, grid.as_ptr(), tile as *const u32) });
+        let collides = unsafe { BFMAP_GET_COLLISION.original()((world + 8) as *const u32, self.0 as *const u32, building as *const u32, grid.as_ptr(), tile as *const u32) };
         if !collides || size < 4 || is_building_use_goal(self.read(unit_offsets::GOAL_ID)) {
             return;
         }

@@ -123,6 +123,29 @@ pub fn low_byte_bool(value: u32) -> bool {
     (value & 0xff) != 0
 }
 
+/// The address in the slot at byte `offset` of `object`'s vtable.
+pub fn vtable_slot(object: u32, offset: u32) -> u32 {
+    get_from_memory(get_from_memory::<u32>(object) + offset)
+}
+
+/// `address` as the function pointer type `F`, for calls through a pointer only known at run time. A fixed vanilla
+/// address belongs in `generated.rs` instead.
+///
+/// # Safety
+/// `F` must be the signature and ABI of the function at `address`.
+pub unsafe fn function_at<F: Copy>(address: u32) -> F {
+    const { assert!(std::mem::size_of::<F>() == std::mem::size_of::<u32>()) };
+    unsafe { std::mem::transmute_copy(&address) }
+}
+
+/// The virtual method in the slot at byte `offset` of `object`'s vtable, as the function pointer type `F`.
+///
+/// # Safety
+/// `F` must be the slot's signature and ABI.
+pub unsafe fn virtual_method<F: Copy>(object: u32, offset: u32) -> F {
+    unsafe { function_at(vtable_slot(object, offset)) }
+}
+
 /// A world coordinate as the tile it lies in: the value divided by `64` rounding toward zero, which is how vanilla
 /// emits it (`(v + ((v >> 31) & 0x3f)) >> 6`). A negative coordinate in `-63..=-1` is tile `0`, not `-1`.
 pub fn world_to_tile(value: i32) -> i32 {

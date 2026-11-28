@@ -5,6 +5,7 @@
 //! Every search ends the same way: the guest walks to the building's tile (virtual `+0x2e4`), takes the building's
 //! position as its position record (`+0x214`) and asks `ZTUnit::updateBuildingTiles` to lock the building in.
 
+use crate::util::virtual_method;
 use std::ffi::c_void;
 
 use glam::i32::IVec3;
@@ -33,7 +34,7 @@ use crate::{
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, position_in_tile_xy, position_in_tile_z, save_to_memory},
     zthabitat::MAX_PATH_COST_RVA,
-    ztkeeper::{call_slot_0, call_slot_1, call_slot_2, vtable_slot},
+    ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_2_returning},
     ztbuilding::ZTBuilding,
     ztmegatilemgr::entity_type_matches,
 };
@@ -136,21 +137,15 @@ const SATISFIED_NAMES: [u32; 8] = [
 /// The needs `isPressingNeedSatisfier` reports, in the order vanilla tests them.
 const PRESSING_NAMES: [u32; 4] = [need_names::THIRST, need_names::HUNGER_A, need_names::BATHROOM, need_names::ENERGY];
 
-/// A virtual call on `this` taking two arguments and returning `EAX`.
-fn call_slot_2_returning(this: u32, offset: u32, first: u32, second: u32) -> u32 {
-    let function = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32) -> u32>(vtable_slot(this, offset)) };
-    function(this, first, second)
-}
-
 /// A virtual call on `this` taking three arguments and returning `EAX`.
 fn call_slot_3_returning(this: u32, offset: u32, first: u32, second: u32, third: u32) -> u32 {
-    let function = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32) -> u32>(vtable_slot(this, offset)) };
+    let function = unsafe { virtual_method::<extern "thiscall" fn(u32, u32, u32, u32) -> u32>(this, offset) };
     function(this, first, second, third)
 }
 
 /// A virtual call on `this` taking four arguments and returning `EAX`.
 fn call_slot_4_returning(this: u32, offset: u32, first: u32, second: u32, third: u32, fourth: u32) -> u32 {
-    let function = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32, u32) -> u32>(vtable_slot(this, offset)) };
+    let function = unsafe { virtual_method::<extern "thiscall" fn(u32, u32, u32, u32, u32) -> u32>(this, offset) };
     function(this, first, second, third, fourth)
 }
 

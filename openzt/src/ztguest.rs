@@ -22,9 +22,15 @@
 //! `stink_threshold` field-offset matches, and the `GLOBAL_ZTMegatileMgr`/`MegatileRow`/`ZTMegatile`
 //! stride matches).
 
-use std::{ffi::c_void, mem};
+use crate::util::function_at;
+use std::ffi::c_void;
 
+use openzt_detour::FunctionDef;
 use openzt_detour::generated::{
+    standalone::{IS_ENERGY_SATISFIER, IS_TRASH_SATISFIER},
+    ztanimaltype::GET_RANDOM_TYPE_ID,
+    ztitem::GET_ITEM_BY_ID,
+    msvc_std_vectoruchar::INSERT_N as BYTE_VECTOR_INSERT,
     bfentity::{GET_COLOR_REP_INFO as BFENTITY_GET_COLOR_REP_INFO, GET_TILE as BFENTITY_GET_TILE},
     ztguest::{
         CHECK_VIEWING_AREA, DIAGONAL_OK, DO_ANGRY_PRICE_CHANGE, DO_HAPPY_PRICE_CHANGE, DO_TOURGUIDE_BONUS, F_ANIMAL_HAPPY, F_CROWD_DENSITY_MEGATILE,
@@ -538,11 +544,6 @@ mod lifecycle_globals {
     pub const NEED_NAME_B: u32 = 0x0023_c508;
 }
 
-/// `FUN_00618e3d` and `FUN_00618eb3` (`cdecl(grid, *const [i32; 3]) -> AL`): whether the building on the grid cell the
-/// position record names satisfies need `NEED_NAME_A` / `NEED_NAME_B`. `generated.rs` has no entry for either.
-const SATISFIER_CHECK_A: u32 = 0x0061_8e3d;
-const SATISFIER_CHECK_B: u32 = 0x0061_8eb3;
-
 /// Vtable slots dispatched on the guest or the world.
 mod lifecycle_slots {
     pub const CLEAR_GOAL: u32 = 0x174;
@@ -571,7 +572,7 @@ impl ZTGuest {
         }
         let world: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + lifecycle_globals::WORLD_MGR);
         let slot = get_from_memory::<u32>(get_from_memory::<u32>(world) + lifecycle_slots::WORLD_GET_ENTITY);
-        let get_entity = unsafe { mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32) -> u32>(slot) };
+        let get_entity = unsafe { function_at::<extern "thiscall" fn(u32, u32, u32) -> u32>(slot) };
         let entity = get_entity(world, id, 1);
         if entity != 0 && unsafe { entity_type_matches(entity, crate::ztguide::GUIDE_TYPE_TAG_RVA) } {
             entity
@@ -665,11 +666,11 @@ impl ZTGuest {
         }
     }
 
-    /// Whether the building the grid cell of the position record names satisfies the need (`check`'s address).
-    fn satisfier_check(self, check: u32) -> bool {
+    /// Whether the building the grid cell of the position record names satisfies the need `check` tests.
+    fn satisfier_check(self, check: FunctionDef<unsafe extern "cdecl" fn(*const c_void, *const i32) -> bool>) -> bool {
         let record: [i32; 3] = [self.read(lifecycle_offsets::POSITION_RECORD), self.read(lifecycle_offsets::POSITION_RECORD + 4), self.read(lifecycle_offsets::POSITION_RECORD + 8)];
-        let function = unsafe { mem::transmute::<u32, extern "cdecl" fn(u32, *const i32) -> u32>(check) };
-        low_byte_bool(function(self.read(lifecycle_offsets::BUILDING_GRID), record.as_ptr()))
+        let grid = self.read::<u32>(lifecycle_offsets::BUILDING_GRID) as *const c_void;
+        unsafe { check.original()(grid, record.as_ptr()) }
     }
 
     fn need_index(name_rva: u32) -> u8 {
@@ -689,7 +690,7 @@ impl ZTGuest {
         if param {
             let matches = |name_rva: u32| self.read::<u8>(lifecycle_offsets::NEED_INDEX) == Self::need_index(name_rva);
             let mut try_second = true;
-            if matches(lifecycle_globals::NEED_NAME_A) && !self.has_building_use_goal() && self.satisfier_check(SATISFIER_CHECK_A) {
+            if matches(lifecycle_globals::NEED_NAME_A) && !self.has_building_use_goal() && self.satisfier_check(IS_ENERGY_SATISFIER) {
                 call_slot_0(self.0, lifecycle_slots::CLEAR_GOAL);
                 if unsafe { FIND_PLACE_TO_SIT.hooked()(self.0 as *const u32, std::ptr::null()) } {
                     call_slot_2(self.0, lifecycle_slots::GOAL_SET, GOAL_SIT_OR_TRASH, 4);
@@ -697,7 +698,7 @@ impl ZTGuest {
                 }
                 try_second = false;
             }
-            if try_second && matches(lifecycle_globals::NEED_NAME_B) && !self.has_building_use_goal() && self.satisfier_check(SATISFIER_CHECK_B) {
+            if try_second && matches(lifecycle_globals::NEED_NAME_B) && !self.has_building_use_goal() && self.satisfier_check(IS_TRASH_SATISFIER) {
                 call_slot_0(self.0, lifecycle_slots::CLEAR_GOAL);
                 if unsafe { FIND_TRASH_CAN.hooked()(self.0 as *const u32, 0) } {
                     call_slot_2(self.0, lifecycle_slots::GOAL_SET, GOAL_SIT_OR_TRASH, 4);
@@ -798,13 +799,6 @@ const SLOT_MARK_VECTOR: u32 = 0xfc;
 const SLOT_MARK_COUNT: u32 = 4;
 /// `ZTGuestType` field holding the array of four `vector<u32>` (12 bytes each) whose lengths bound the slot marks.
 const TYPE_SLOT_LISTS: u32 = 0x28;
-/// `vector<byte>::insert(this, position, count, &value)` (`0x004128c5`, `thiscall`, `RET 0xc`), unnamed in `generated.rs`.
-const BYTE_VECTOR_INSERT: u32 = 0x0041_28c5;
-/// `FUN_00449f50` (`cdecl(id) -> entry or 0`): finds a carried item's record by id in the item-type map
-/// (`DAT_006390c8`); `generated.rs` has no entry for it.
-const ITEM_RECORD_LOOKUP: u32 = 0x0044_9f50;
-/// `FUN_004f60f5` (`cdecl() -> animal type id`): picks a random animal type with one shared-RNG draw.
-const RANDOM_ANIMAL_TYPE: u32 = 0x004f_60f5;
 /// The item and saved-id vectors keep at most this many entries from a stream; further entries are read and dropped.
 const LOAD_MAX_SMALL_VECTOR: u32 = 5;
 /// The visited-site vector keeps at most this many records from a stream.
@@ -856,8 +850,9 @@ impl ZTGuest {
         let size = get_from_memory::<u32>(vector + 4).wrapping_sub(get_from_memory::<u32>(vector));
         if (size as i32) < SLOT_MARK_COUNT as i32 + 1 {
             let zero = 0u8;
-            let insert = unsafe { mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, *const u8)>(BYTE_VECTOR_INSERT) };
-            insert(vector, get_from_memory(vector + 4), SLOT_MARK_COUNT - size, &zero);
+            let end = get_from_memory::<u32>(vector + 4) as *const u32;
+            let count = (SLOT_MARK_COUNT - size) as *const u32;
+            unsafe { BYTE_VECTOR_INSERT.original()(vector as *const u8, end, count, std::ptr::from_ref(&zero).cast()) };
         } else {
             save_to_memory(vector + 4, get_from_memory::<u32>(vector) + SLOT_MARK_COUNT);
         }
@@ -947,7 +942,7 @@ impl ZTGuest {
                 if !ok {
                     return false;
                 }
-                if id != 0 && unsafe { mem::transmute::<u32, extern "cdecl" fn(u32) -> u32>(ITEM_RECORD_LOOKUP)(id) } == 0 {
+                if id != 0 && unsafe { GET_ITEM_BY_ID.original()(id as i32) }.is_null() {
                     id = 0;
                 }
                 if Self::vector_len(items, 4) < LOAD_MAX_SMALL_VECTOR {
@@ -1065,7 +1060,7 @@ impl ZTGuest {
                 return false;
             }
             if unsafe { openzt_detour::generated::ztanimaltype::GET_TYPE_FROM_ID.original()(self.read::<u32>(0x31c) as i32) } == 0 {
-                self.write(0x31c, unsafe { mem::transmute::<u32, extern "cdecl" fn() -> u32>(RANDOM_ANIMAL_TYPE)() });
+                self.write(0x31c, unsafe { GET_RANDOM_TYPE_ID.original()() } as u32);
             }
         }
         if version > 0x22 {
@@ -1302,7 +1297,7 @@ impl ZTGuest {
             self.write(guest_offsets::DATE, get_from_memory::<u32>(date_ptr as u32));
             self.write(guest_offsets::DATE + 4, get_from_memory::<u32>(date_ptr as u32 + 4));
         }
-        self.write(0x31c, unsafe { mem::transmute::<u32, extern "cdecl" fn() -> u32>(RANDOM_ANIMAL_TYPE)() });
+        self.write(0x31c, unsafe { GET_RANDOM_TYPE_ID.original()() } as u32);
         if unsafe { GAMEMGR_IS_GAME_DATE.hooked()(gamemgr, 1, 1) } {
             self.write(guest_offsets::FLAG_0X336, 1u8);
         }
@@ -1384,7 +1379,7 @@ pub fn esthetic_bonus_megatile(this: &BFEntity, tile: &BFTile) -> f32 {
 fn entity_category_id(entity: &BFEntity) -> i32 {
     let entity_type_ptr = *entity.inner_class_ptr();
     let vtable = get_from_memory::<u32>(entity_type_ptr);
-    let get_category_id_fn = unsafe { mem::transmute::<u32, extern "thiscall" fn(u32) -> i32>(get_from_memory::<u32>(vtable + 0x20)) };
+    let get_category_id_fn = unsafe { function_at::<extern "thiscall" fn(u32) -> i32>(get_from_memory::<u32>(vtable + 0x20)) };
     get_category_id_fn(entity_type_ptr)
 }
 
@@ -1777,7 +1772,7 @@ pub(crate) mod live_support {
                 continue;
             }
             let vtable: u32 = get_from_memory(ty);
-            let is_cast_class = unsafe { mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+            let is_cast_class = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
             if is_cast_class(ty, tag) {
                 return Some(ty);
             }

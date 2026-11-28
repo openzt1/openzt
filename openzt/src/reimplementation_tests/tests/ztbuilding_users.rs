@@ -6,6 +6,7 @@
 //! manager's `getEntity`, which must find the fixtures. The slot positions are the ported ones on both sides
 //! (`ztbuilding_geometry.rs` compares those).
 
+use crate::util::{function_at, virtual_method};
 use std::{
     mem::{offset_of, size_of},
     sync::{
@@ -180,7 +181,7 @@ extern "thiscall" fn fake_get_entity(this: u32, id: u32, flag: u32) -> u32 {
     if let Some(&(_, entity)) = ENTITIES.lock().unwrap().iter().find(|&&(known, _)| known == id) {
         return entity;
     }
-    let real: extern "thiscall" fn(u32, u32, u32) -> u32 = unsafe { std::mem::transmute(REAL_GET_ENTITY.load(Ordering::SeqCst)) };
+    let real: extern "thiscall" fn(u32, u32, u32) -> u32 = unsafe { function_at(REAL_GET_ENTITY.load(Ordering::SeqCst)) };
     real(this, id, flag)
 }
 
@@ -544,7 +545,7 @@ pub(crate) fn run_ztbuilding_users_live_test(failure_log: &mut Option<std::fs::F
             // The rental return admits only a guest carrying this building's type id.
             let type_id = {
                 let slot = word(word(building_type) + 0x20);
-                let function: extern "thiscall" fn(u32) -> u32 = unsafe { std::mem::transmute(slot) };
+                let function: extern "thiscall" fn(u32) -> u32 = unsafe { function_at(slot) };
                 function(building_type)
             };
             RETURN_ID.store(type_id, Ordering::SeqCst);
@@ -675,7 +676,7 @@ pub(crate) fn run_ztbuilding_slot_helpers_live_test(failure_log: &mut Option<std
 
     // `SlotType::canAdd` over a scripted record.
     let id = {
-        let function: extern "thiscall" fn(u32) -> u32 = unsafe { std::mem::transmute(word(word(guest_type) + 0x20)) };
+        let function: extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(guest_type, 0x20) };
         function(guest_type)
     };
     let name: Vec<u8> = crate::vanilla_string::c_string_bytes(word(guest_type + 0xa4));
@@ -741,7 +742,7 @@ pub(super) fn building_types() -> Vec<u32> {
         .filter(|&entity_type| {
             entity_type != 0 && {
                 let slot = word(word(entity_type) + 0x1c);
-                let is_cast_class: extern "thiscall" fn(u32, u32) -> bool = unsafe { std::mem::transmute(slot) };
+                let is_cast_class: extern "thiscall" fn(u32, u32) -> bool = unsafe { function_at(slot) };
                 is_cast_class(entity_type, tag)
             }
         })
@@ -749,7 +750,7 @@ pub(super) fn building_types() -> Vec<u32> {
 }
 
 fn type_id(entity_type: u32) -> u32 {
-    let function: extern "thiscall" fn(u32) -> u32 = unsafe { std::mem::transmute(word(word(entity_type) + 0x20)) };
+    let function: extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(entity_type, 0x20) };
     function(entity_type)
 }
 

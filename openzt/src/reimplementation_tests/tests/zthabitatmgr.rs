@@ -12640,7 +12640,7 @@ fn compare_tree_shapes(a: u32, a_parent: u32, b: u32, b_parent: u32) -> Result<u
 
 /// `ZTHABITAT_NEIGHBOR_SET_INSERT_CLEAR_MATCHES_REAL`: drives the port's `rb_set_insert`/`rb_tree_clear`
 /// (behind `addAmphibiousNeighbor`/`addShowNeighbor`/`clear*Neighbors`) against real vanilla's generic
-/// `std::set<ptr>::insert` (`AI_cls_0x404fd6::meth_0x5b355e`, `0x005b355e`, `thiscall(container, out*,
+/// `std::set<ptr>::insert` (`thiscall(container, out*,
 /// key*)`, `RET 8`) on two standalone sets fed the same ascending, descending and pseudo-random key
 /// sequences (with duplicates). After every insert the inserted flag and the whole tree shape (colours,
 /// keys, links, header min/max, size) must agree; afterwards the port clears both and the empty header
@@ -12649,8 +12649,7 @@ fn compare_tree_shapes(a: u32, a_parent: u32, b: u32, b_parent: u32) -> Result<u
 pub(crate) fn run_neighbor_set_insert_clear_matches_real_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use crate::vanilla_rbtree::{rb_set_insert, rb_tree_clear};
     let test_name = "ZTHABITAT_NEIGHBOR_SET_INSERT_CLEAR_MATCHES_REAL";
-    type VanillaInsert = unsafe extern "thiscall" fn(u32, *mut u32, *const u32) -> u32;
-    let vanilla_insert: VanillaInsert = unsafe { std::mem::transmute::<usize, VanillaInsert>(0x005b355e) };
+    let vanilla_insert = unsafe { openzt_detour::generated::msvc_std_setptr::INSERT_0X5B355E.original() };
 
     let mut sequences: Vec<(&str, Vec<u32>)> = Vec::new();
     sequences.push(("ascending", (1..=64).map(|i| 0x1000 + i * 0x10).collect()));
@@ -12672,7 +12671,7 @@ pub(crate) fn run_neighbor_set_insert_clear_matches_real_test(failure_log: &mut 
         for (index, &key) in keys.iter().enumerate() {
             let port_inserted = rb_set_insert(port.container_addr(), key);
             let mut out = [0u32; 2];
-            unsafe { vanilla_insert(real.container_addr(), out.as_mut_ptr(), &key as *const u32) };
+            unsafe { vanilla_insert(real.container_addr() as *const u32, out.as_mut_ptr().cast(), &key) };
             let real_inserted = (out[1] & 0xff) != 0;
             total_inserts += 1;
             if port_inserted != real_inserted {
@@ -13548,7 +13547,7 @@ pub(crate) fn run_scenario_goal_eval06_matches_real_live_test(failure_log: &mut 
     if all_animals.is_empty() {
         return finish_test(test_name, vec!["no live animals found".to_string()], failure_log);
     }
-    let animal_home = |animal: u32| unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(0x004161da)(animal) };
+    let animal_home = |animal: u32| unsafe { openzt_detour::generated::ztanimal::GET_HOME_HABITAT.original()(animal as *const u32) as u32 };
     let neighbor_keys = |habitat_ptr: u32, set_offset: u32| -> BTreeSet<u32> {
         neighbour_store::members(habitat_ptr, if set_offset == 0x8 { NeighbourSet::Amphibious } else { NeighbourSet::Show }).into_iter().collect()
     };

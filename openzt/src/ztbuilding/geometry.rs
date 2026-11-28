@@ -12,6 +12,7 @@
 //! - a draw index past the slot's draw positions: the record position `(0, 0, 0)`;
 //! - an exit, or the step inside from it, off the map: the exit counts as blocked, so the entrance is tried.
 
+use crate::util::function_at;
 use std::mem::{offset_of, size_of};
 
 use glam::IVec3;
@@ -95,18 +96,13 @@ fn write_position(address: u32, position: [i32; 3]) {
     }
 }
 
-/// The address of the virtual method at `slot` of `object`'s vtable.
-fn virtual_address(object: u32, slot: u32) -> u32 {
-    get_from_memory(get_from_memory::<u32>(object) + slot)
-}
-
 macro_rules! virtual_call {
     ($object:expr, $slot:expr $(, $argument:expr)*) => {{
         let object: u32 = $object;
-        let address = virtual_address(object, $slot);
+        let address = crate::util::vtable_slot(object, $slot);
         // Every slot called here takes `this` and dword arguments and returns at most a dword.
         unsafe {
-            std::mem::transmute::<u32, extern "thiscall" fn(u32 $(, virtual_call!(@word $argument))*) -> u32>(address)(object $(, $argument)*)
+            function_at::<extern "thiscall" fn(u32 $(, virtual_call!(@word $argument))*) -> u32>(address)(object $(, $argument)*)
         }
     }};
     (@word $argument:expr) => {

@@ -4,6 +4,7 @@
 //! footprint and removal slots, the map view, `findTypes` (which still asks the real world unless a name is scripted as
 //! missing), `createScenery`, the pieces' name, animation and sound, the `ZTScenery` base and the CRT `rand()`.
 
+use crate::util::{function_at, virtual_method};
 use std::{
     ffi::c_void,
     sync::{
@@ -115,7 +116,7 @@ extern "thiscall" fn fake_find_types(this: u32, out: *mut [u32; 3], class: u32, 
         return out;
     }
     let real: extern "thiscall" fn(u32, *mut [u32; 3], u32, u32, u32) -> *const [u32; 3] =
-        unsafe { std::mem::transmute(REAL_FIND_TYPES.load(Ordering::SeqCst)) };
+        unsafe { function_at(REAL_FIND_TYPES.load(Ordering::SeqCst)) };
     real(this, out, class, category, name)
 }
 
@@ -153,7 +154,7 @@ pub(crate) fn run_ztbuilding_rubble_live_test(failure_log: &mut Option<std::fs::
     let world = globals().ztworldmgr_ptr() as u32;
     let (width, height) = (globals().ztworldmgr().map_x_size as i32, globals().ztworldmgr().map_y_size as i32);
     let own_type_id = {
-        let function: extern "thiscall" fn(u32) -> u32 = unsafe { std::mem::transmute(word(word(building_type) + 0x20)) };
+        let function: extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(building_type, 0x20) };
         function(building_type)
     };
 

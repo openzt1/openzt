@@ -174,8 +174,8 @@ pub(crate) fn run_ztshowinfo_add_script_check_pending_scripts_live_test(failure_
     let mut fail_flag = false;
 
     // Call through ADD_SCRIPT's own real, now-hooked address directly (0x0046e8b5, ztshowinfo::ADD_SCRIPT).
-    let add_script_hooked = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(*const u32, u32, u16) -> bool>(0x0046e8b5u32) };
-    let add_ok = add_script_hooked(show_info as *const u32, UNIT_TYPE_ID, script_a);
+    let add_script_hooked = unsafe { openzt_detour::generated::ztshowinfo::ADD_SCRIPT.hooked() };
+    let add_ok = unsafe { add_script_hooked(show_info as *const u32, UNIT_TYPE_ID, script_a) };
     if !add_ok {
         error!("{}: ADD_SCRIPT returned false", test_name);
         fail_flag = true;
@@ -208,8 +208,8 @@ pub(crate) fn run_ztshowinfo_add_script_check_pending_scripts_live_test(failure_
         // `isStarted()`'s own real precondition chain) and exercise CHECK_PENDING_SCRIPTS through its
         // own real, now-hooked address (0x005a876a, ztshowinfo::CHECK_PENDING_SCRIPTS).
         save_to_memory(root + 0x1e, script_b);
-        let check_pending_hooked = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(*const u32)>(0x005a876au32) };
-        check_pending_hooked(show_info as *const u32);
+        let check_pending_hooked = unsafe { openzt_detour::generated::ztshowinfo::CHECK_PENDING_SCRIPTS.hooked() };
+        unsafe { check_pending_hooked(show_info as *const u32) };
 
         let current_after = get_from_memory::<u16>(root + 0x1c);
         let pending_after = get_from_memory::<u16>(root + 0x1e);
@@ -652,8 +652,8 @@ pub(crate) fn run_ztshow_check_owning_habitat_live_test(failure_log: &mut Option
         if let Some(log_file) = failure_log {
             let _ = log_file.write_all(format!("CHECKPOINT {} about to call START on real_show={:#010x}\n", test_name, real_show).as_bytes());
         }
-        let start_hooked = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(*const u32)>(0x005a3db4u32) };
-        start_hooked(real_show as *const u32);
+        let start_hooked = unsafe { openzt_detour::generated::ztshow::START.hooked() };
+        unsafe { start_hooked(real_show as *const u32) };
         info!("{}: START smoke-test against real show {:#010x} completed without crashing", test_name, real_show);
         if let Some(log_file) = failure_log {
             let _ = log_file.write_all(format!("CHECKPOINT {} START returned\n", test_name).as_bytes());
@@ -763,8 +763,8 @@ pub(crate) fn run_ztshow_group3_trick_live_test(failure_log: &mut Option<std::fs
     // DO_CURRENT_ITEM (0x005a2508, ztshow::DO_CURRENT_ITEM): safe for any unit_id regardless of
     // whether a state/eligible unit resolved - it handles state==0/unit_ptr==0/ineligible-type
     // internally, returning 5/-1 respectively rather than crashing.
-    let do_current_item_hooked = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(*const u32, u32) -> i32>(0x005a2508u32) };
-    let current_item_result = do_current_item_hooked(real_show as *const u32, unit_id);
+    let do_current_item_hooked = unsafe { openzt_detour::generated::ztshow::DO_CURRENT_ITEM.hooked() };
+    let current_item_result = unsafe { do_current_item_hooked(real_show as *const u32, unit_id) };
     info!("{}: do_current_item({:#x}) = {} (no crash)", test_name, unit_id, current_item_result);
 
     // VALIDATE_ITEM (0x005a6d70, ztshow::VALIDATE_ITEM): only safe to call once the real show's own
@@ -777,8 +777,8 @@ pub(crate) fn run_ztshow_group3_trick_live_test(failure_log: &mut Option<std::fs
     // `validate_item` comment for the rule this follows.
     let assigned_unit_count = unsafe { ZTSHOWINFO_GET_NUM_UNITS.hooked()(real_show_info as *const u32, show_unit_type_id) };
     if assigned_unit_count >= 1 {
-        let validate_item_hooked = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(*const u32, u16) -> u32>(0x005a6d70u32) };
-        let validate_result = validate_item_hooked(real_show as *const u32, 0);
+        let validate_item_hooked = unsafe { openzt_detour::generated::ztshow::VALIDATE_ITEM.hooked() };
+        let validate_result = unsafe { validate_item_hooked(real_show as *const u32, 0) };
         info!("{}: validate_item(0) = {} (real show unit_type_id={:#x}, {} unit(s) assigned)", test_name, validate_result, show_unit_type_id, assigned_unit_count);
     } else {
         info!("{}: skipping validate_item - real show's own unit_type_id {:#x} has {} assigned units (validate_item's own empty-list dereference isn't guarded, see its doc comment)", test_name, show_unit_type_id, assigned_unit_count);
@@ -796,7 +796,7 @@ pub(crate) fn run_ztshow_group3_trick_live_test(failure_log: &mut Option<std::fs
     // accumulator writes, which all happen unconditionally before the dispatch) - exercising each is
     // still valuable as real-call-path coverage/crash safety, just not as a three-way accumulator diff.
     if state_ptr != 0 {
-        let do_trick_event_hooked = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(*const u32, *const u32)>(0x005a6894u32) };
+        let do_trick_event_hooked = unsafe { openzt_detour::generated::ztshow::DO_TRICK_EVENT.hooked() };
 
         let original_script_id = get_from_memory::<u16>(real_show + 0x4);
         let original_trick_index = get_from_memory::<u16>(state_ptr + 0xc);
@@ -860,7 +860,7 @@ pub(crate) fn run_ztshow_group3_trick_live_test(failure_log: &mut Option<std::fs
             let sum_before = get_from_memory::<i32>(real_show + 0x2c);
             let mirror_sum_before = get_from_memory::<i32>(real_show + 0x30);
 
-            do_trick_event_hooked(real_show as *const u32, state_ptr as *const u32);
+            unsafe { do_trick_event_hooked(real_show as *const u32, state_ptr as *const u32) };
 
             let count_after = get_from_memory::<i32>(real_show + 0x28);
             let sum_after = get_from_memory::<i32>(real_show + 0x2c);

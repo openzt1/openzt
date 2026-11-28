@@ -5,6 +5,7 @@
 //! animation, the show a building can see and the AI listener its audience events reach. The mixer, its animations and
 //! the tiles are the game's own.
 
+use crate::util::virtual_method;
 use std::{
     ffi::c_void,
     mem::offset_of,
@@ -203,7 +204,7 @@ fn drop_own_sounds(building: ZTBuilding) {
     for offset in [building_offsets::USE_SOUND, building_offsets::AMBIENT_SOUND] {
         let own = word(building.0 + offset);
         if own != 0 {
-            let delete: extern "thiscall" fn(u32, u32) = unsafe { std::mem::transmute(word(word(own))) };
+            let delete: extern "thiscall" fn(u32, u32) = unsafe { virtual_method(own, 0) };
             delete(own, 1);
         }
         save_to_memory(building.0 + offset, 0u32);

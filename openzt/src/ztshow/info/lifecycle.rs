@@ -1,3 +1,4 @@
+use crate::util::function_at;
 use openzt_detour::generated::{
     poolalloc::ALLOCATE as ALLOCATE_UNIT_ARRAY,
     standalone::{DEALLOCATE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
@@ -56,7 +57,7 @@ pub fn get_events(this: u32, arg: u32) {
     let field_0x70 = get_from_memory::<u16>(this + 0x70) as u32;
     let vtable = get_from_memory::<u32>(this);
     let slot = get_from_memory::<u32>(vtable + 0xc);
-    let f: unsafe extern "thiscall" fn(u32, u32, u32, u32) = unsafe { std::mem::transmute(slot) };
+    let f: unsafe extern "thiscall" fn(u32, u32, u32, u32) = unsafe { function_at(slot) };
     unsafe { f(this, arg, field_0x70, 0x53) };
 }
 
@@ -69,7 +70,7 @@ pub fn send_event(this: u32, event_id: u16, unused: u32, category: u8, value: u3
     let field_0x70 = get_from_memory::<u16>(this + 0x70);
     let vtable = get_from_memory::<u32>(target);
     let slot = get_from_memory::<u32>(vtable + 0x4);
-    let f: unsafe extern "thiscall" fn(u32, u16, u32, u8, u16, u32, u32, u16, u16) = unsafe { std::mem::transmute(slot) };
+    let f: unsafe extern "thiscall" fn(u32, u16, u32, u8, u16, u32, u32, u16, u16) = unsafe { function_at(slot) };
     unsafe { f(target, event_id, unused, category, field_0x70, 0x53, value, value2, flag) };
 }
 
@@ -88,7 +89,7 @@ pub fn listen(this: u32) {
                     let ztshow = this + 0x4;
                     let vtable = get_from_memory::<u32>(ztshow);
                     let slot = get_from_memory::<u32>(vtable + 0x14);
-                    let f: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { std::mem::transmute(slot) };
+                    let f: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { function_at(slot) };
                     unsafe { f(ztshow) };
                 }
                 0x2716 => {
@@ -125,7 +126,7 @@ pub fn update(this: u32) {
     let ztshow = this + 0x4;
     let vtable = get_from_memory::<u32>(ztshow);
     let slot = get_from_memory::<u32>(vtable + 0xc);
-    let f: unsafe extern "thiscall" fn(u32) = unsafe { std::mem::transmute(slot) };
+    let f: unsafe extern "thiscall" fn(u32) = unsafe { function_at(slot) };
     unsafe { f(ztshow) };
 
     cleanup_events(this);

@@ -11,10 +11,12 @@
 //! Every method on [`ZTStaff`] is the base behaviour: the subclasses call it, directly or through the vtable, after their
 //! own part. `ZTHelicopter` is entirely vanilla and reaches these bodies through its inherited vtable slots.
 
-use std::{ffi::c_void, mem::transmute};
+use crate::util::virtual_method;
+use std::ffi::c_void;
 
 use glam::i32::IVec3;
 use openzt_detour::generated::{
+    ztui_multistaff::REMOVE_ENTITY as MULTISTAFF_REMOVE_ENTITY,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
     bfunit::{IS_MAX_COST_FOR_ALL, IS_NON_PATH_STEEP, IS_SAME_TILE},
@@ -41,7 +43,7 @@ use crate::{
     globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, save_to_memory},
     vanilla_list, vanilla_vector,
-    ztkeeper::{read_field, write_field},
+    ztkeeper::{call_slot_0, call_slot_1, read_field, write_field},
     zthabitat::{next_game_random, MAX_PATH_COST_RVA},
     ztmegatilemgr::entity_type_matches,
     ztshow::RVA_ANIMAL_TYPE_CHECK,
@@ -98,8 +100,6 @@ const WORLD_MGR_RVA: u32 = 0x0023_8040;
 
 /// `DAT_00639474`: the variable holding the sentinel of the list of every staff member on the map, as an RVA.
 const STAFF_LIST_RVA: u32 = 0x0023_9474;
-/// `ZTUI::multistaff::removeEntity` (`0x00501f2b`, `cdecl`): drops the staff member's row from the staff panel's list box.
-const MULTISTAFF_REMOVE_ENTITY: u32 = 0x0050_1f2b;
 /// `BFEntity` bytes that exclude a unit from the staff panel and the global staff list.
 const EXCLUDED_FLAG_A_OFFSET: u32 = 0x142;
 const EXCLUDED_FLAG_B_OFFSET: u32 = 0x143;
@@ -263,7 +263,7 @@ impl ZTStaff {
         if animal_id != 0 {
             let world: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + WORLD_MGR_RVA);
             let get_entity = unsafe {
-                transmute::<u32, extern "thiscall" fn(u32, u32, u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(world) + WORLD_GET_ENTITY_SLOT))
+                virtual_method::<extern "thiscall" fn(u32, u32, u32) -> u32>(world, WORLD_GET_ENTITY_SLOT)
             };
             let animal = get_entity(world, animal_id, 1);
             if animal != 0 && unsafe { entity_type_matches(animal, RVA_ANIMAL_TYPE_CHECK) } {
@@ -371,8 +371,7 @@ impl ZTStaff {
     /// `ZTUnit::removeFromMap`.
     pub fn remove_from_map(self, keep_escaped_animal: bool) {
         if !self.excluded_from_panel() {
-            let remove_entity = unsafe { transmute::<u32, unsafe extern "cdecl" fn(u32, u32)>(MULTISTAFF_REMOVE_ENTITY) };
-            unsafe { remove_entity(self.0, 0) };
+            unsafe { MULTISTAFF_REMOVE_ENTITY.original()(self.0 as *const i32) };
             vanilla_list::remove_matching(Self::global_staff_list(), self.0);
         }
         if !keep_escaped_animal {
@@ -556,7 +555,7 @@ impl ZTStaff {
     /// The entity with `id` in the live world, `0` when it is gone.
     fn world_entity(id: u32) -> u32 {
         let world: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + WORLD_MGR_RVA);
-        let get_entity = unsafe { transmute::<u32, extern "thiscall" fn(u32, u32, u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(world) + WORLD_GET_ENTITY_SLOT)) };
+        let get_entity = unsafe { virtual_method::<extern "thiscall" fn(u32, u32, u32) -> u32>(world, WORLD_GET_ENTITY_SLOT) };
         get_entity(world, id, 1)
     }
 
@@ -674,18 +673,6 @@ impl ZTStaff {
             2
         }
     }
-}
-
-/// A virtual call on `this` taking no argument and returning `EAX`.
-fn call_slot_0(this: u32, offset: u32) -> u32 {
-    let function = unsafe { transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(this) + offset)) };
-    function(this)
-}
-
-/// A virtual call on `this` taking one argument and returning `EAX`.
-fn call_slot_1(this: u32, offset: u32, argument: u32) -> u32 {
-    let function = unsafe { transmute::<u32, extern "thiscall" fn(u32, u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(this) + offset)) };
-    function(this, argument)
 }
 
 /// The fence on `tile`'s edge `direction` (the edge slots hold two directions each), `0` when the slot is empty or holds

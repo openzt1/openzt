@@ -23,6 +23,7 @@
 //! i.e. it genuinely is guest-related after all. See [`ZooStatus::guest_tile_count`]'s own doc comment
 //! for the full evidence trail; `ZTGameMgr`'s own mirrored copy is renamed to match.
 
+use crate::util::function_at;
 use std::{ffi::{c_void, CStr}, mem};
 
 use openzt_detour::generated::{
@@ -460,7 +461,7 @@ fn entity_type_matches(entity_ptr: u32, type_check_arg_rva: u32) -> bool {
         return false;
     }
     let vtable: u32 = get_from_memory(entity_type_ptr);
-    let check_fn = unsafe { mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+    let check_fn = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
     let arg = get_module_base("zoo.exe") as u32 + type_check_arg_rva;
     check_fn(entity_type_ptr, arg)
 }
@@ -2077,19 +2078,19 @@ impl ZooStatus {
                 let type_ptr: u32 = get_from_memory(entity_ptr + 0x128);
                 if type_ptr != 0 {
                     let vtable: u32 = get_from_memory(type_ptr);
-                    let get_avg = unsafe { mem::transmute::<u32, extern "thiscall" fn(u32) -> f32>(get_from_memory::<u32>(vtable + 0xbc)) };
+                    let get_avg = unsafe { function_at::<extern "thiscall" fn(u32) -> f32>(get_from_memory::<u32>(vtable + 0xbc)) };
                     write_live!(self, field_0x4c, self.field_0x4c + crate::util::ftol_low32(get_avg(type_ptr)));
                 }
             } else if entity_type_matches(entity_ptr, raw_globals::BUILDING_TYPE_CHECK_RVA) {
                 let type_ptr: u32 = get_from_memory(entity_ptr + 0x128);
                 if type_ptr != 0 {
                     let vtable: u32 = get_from_memory(type_ptr);
-                    let get_purchase_cost = unsafe { mem::transmute::<u32, extern "thiscall" fn(u32) -> f32>(get_from_memory::<u32>(vtable + 0xa4)) };
+                    let get_purchase_cost = unsafe { function_at::<extern "thiscall" fn(u32) -> f32>(get_from_memory::<u32>(vtable + 0xa4)) };
                     write_live!(self, field_0x4c, self.field_0x4c + crate::util::ftol_low32(get_purchase_cost(type_ptr)));
                 }
 
                 let entity_vtable: u32 = get_from_memory(entity_ptr);
-                let get_category_value = unsafe { mem::transmute::<u32, extern "thiscall" fn(u32, i32) -> i32>(get_from_memory::<u32>(entity_vtable + 0x11c)) };
+                let get_category_value = unsafe { function_at::<extern "thiscall" fn(u32, i32) -> i32>(get_from_memory::<u32>(entity_vtable + 0x11c)) };
                 for category_id in 0x251fi32..=0x2522 {
                     write_live!(self, non_blank_tile_fraction, self.non_blank_tile_fraction + get_category_value(entity_ptr, category_id) as f32);
                 }

@@ -6,6 +6,7 @@
 //! `ZTUnit::updateGoals` last; the two that tail into `FUN_004290c9` run it through that helper. Debug strings
 //! vanilla builds and discards are not built here.
 
+use crate::util::function_at;
 use openzt_detour::{
     generated::{
         bfcoggoal::{SET as BFCOGGOAL_SET, SET_ID as BFCOGGOAL_SET_ID},
@@ -178,7 +179,7 @@ impl ZTGuest {
             return false;
         }
         let vtable: u32 = get_from_memory(entity_type);
-        let is_cast_class = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+        let is_cast_class = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
         is_cast_class(entity_type, base() + GUEST_TYPE_TAG_RVA)
     }
 
@@ -411,7 +412,7 @@ impl ZTGuest {
         if subject != 0 {
             let subject_type: u32 = get_from_memory(subject + fields::ENTITY_TYPE);
             let vtable: u32 = get_from_memory(subject_type);
-            let is_cast_class = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+            let is_cast_class = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
             if is_cast_class(subject_type, base() + ANIMAL_TYPE_TAG_RVA) && get_from_memory::<u8>(subject + 0x395) != 0 {
                 id = 0x280a;
             }

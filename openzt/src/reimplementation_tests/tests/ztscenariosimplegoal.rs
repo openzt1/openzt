@@ -69,8 +69,7 @@ pub(crate) fn run_ztscenariosimplegoal_eval_award_count_test(failure_log: &mut O
         save_to_memory::<i32>(goal_ptr as u32 + 0x1c, threshold);
 
         let expected = ztawardmgr::eval_award_count_override::call_real(goal_ptr);
-        let hooked = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(*const u32) -> i32>(0x0041d665u32) };
-        let actual = hooked(goal_ptr);
+        let actual = unsafe { openzt_detour::generated::ztscenariosimplegoal::EVAL.hooked()(goal_ptr) };
 
         if expected != actual {
             error!("{} mismatch for case '{}': expected={}, actual={}", test_name, label, expected, actual);

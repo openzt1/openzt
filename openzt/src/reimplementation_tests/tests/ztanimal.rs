@@ -5,6 +5,7 @@
 //! `isHungryAndFoodless`, `withinPreattackRange`, ...) run on live animals only, because an unplaced fixture has no
 //! habitat or tile for the vanilla body to resolve.
 
+use crate::util::function_at;
 use openzt_detour::generated::{
     standalone::OPERATOR_NEW,
     ztanimal::{CONSTRUCTOR as ZTANIMAL_CONSTRUCTOR, DESTRUCTOR_1 as ZTANIMAL_DESTRUCTOR_1},
@@ -43,7 +44,7 @@ pub(crate) fn run_ztanimal_detours_enabled_test(failure_log: &mut Option<std::fs
 
 fn is_animal_type(entity_type: u32) -> bool {
     let vtable: u32 = get_from_memory(entity_type);
-    let check = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+    let check = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
     check(entity_type, base() + ANIMAL_TYPE_TAG_RVA)
 }
 

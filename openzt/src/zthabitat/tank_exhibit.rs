@@ -1,3 +1,4 @@
+use crate::util::function_at;
 use getset::Getters;
 use glam::i32::IVec3;
 use openzt_detour::generated::{
@@ -617,7 +618,7 @@ impl ZTTankExhibit {
             let tile = unsafe { BFENTITY_GET_TILE.original()(entity as *const u32) } as u32;
             let vtable: u32 = get_from_memory(entity);
             let get_depth: unsafe extern "thiscall" fn(u32, u32) -> u32 =
-                unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + ENTITY_GET_DEPTH_VTABLE_OFFSET)) };
+                unsafe { function_at(get_from_memory::<u32>(vtable + ENTITY_GET_DEPTH_VTABLE_OFFSET)) };
             let depth = unsafe { get_depth(entity, tile) } as i32;
             min_depth = Self::min_depth_step(min_depth, depth, depth_offset);
         }
@@ -745,7 +746,7 @@ impl ZTTankExhibit {
                 let wall_type: u32 = get_from_memory(wall + 0x128);
                 let vtable: u32 = get_from_memory(wall_type);
                 let get_purchase_cost: extern "thiscall" fn(u32) -> f32 =
-                    unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + WALL_TYPE_GET_PURCHASE_COST_VTABLE_OFFSET)) };
+                    unsafe { function_at(get_from_memory::<u32>(vtable + WALL_TYPE_GET_PURCHASE_COST_VTABLE_OFFSET)) };
                 wall_cost_sum += get_purchase_cost(wall_type);
             }
             wall_id_ptr += 4;
@@ -1345,7 +1346,7 @@ impl ZTTankExhibit {
         if guarded_class {
             let vtable: u32 = get_from_memory(entity_type);
             let allowed: extern "thiscall" fn(u32) -> bool =
-                unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + ENTITY_TYPE_CAN_BE_IN_TANK_VTABLE_OFFSET)) };
+                unsafe { function_at(get_from_memory::<u32>(vtable + ENTITY_TYPE_CAN_BE_IN_TANK_VTABLE_OFFSET)) };
             if !allowed(entity_type) {
                 return false;
             }
@@ -1390,7 +1391,7 @@ impl ZTTankExhibit {
         let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE_OFFSET);
         let vtable: u32 = get_from_memory(entity_type);
         let predicate: extern "thiscall" fn(u32) -> bool =
-            unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + ENTITY_TYPE_DRAIN_BLOCKER_VTABLE_OFFSET)) };
+            unsafe { function_at(get_from_memory::<u32>(vtable + ENTITY_TYPE_DRAIN_BLOCKER_VTABLE_OFFSET)) };
         predicate(entity_type)
     }
 
@@ -1623,7 +1624,7 @@ impl ZTTankExhibit {
     /// the entity's sell value from vtable slot `sell_value_offset`.
     fn remove_entity_from_map(map_view: u32, entity: u32, sell_value_offset: u32) {
         let vtable: u32 = get_from_memory(entity);
-        let sell_value: extern "thiscall" fn(u32) -> f32 = unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + sell_value_offset)) };
+        let sell_value: extern "thiscall" fn(u32) -> f32 = unsafe { function_at(get_from_memory::<u32>(vtable + sell_value_offset)) };
         unsafe {
             PREPARE_TO_DELETE_ENTITY.original()(map_view as *const u32, entity as *const u32);
             REMOVE_ENTITY_FROM_MAP.original()(map_view as *const u32, entity as *const i32, sell_value(entity), 0, std::ptr::null(), 0);
@@ -1726,7 +1727,7 @@ impl ZTTankExhibit {
             let entity_type: u32 = get_from_memory(blocker + ENTITY_TYPE_OFFSET);
             let vtable: u32 = get_from_memory(entity_type);
             let get_name_id: extern "thiscall" fn(u32) -> u32 =
-                unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + ENTITY_TYPE_NAME_ID_VTABLE_OFFSET)) };
+                unsafe { function_at(get_from_memory::<u32>(vtable + ENTITY_TYPE_NAME_ID_VTABLE_OFFSET)) };
             let type_name = load_string_by_id(get_name_id(entity_type)).unwrap_or_default();
             let message = load_string_by_id(FILL_BLOCKED_MESSAGE_ID).unwrap_or_default();
             display_message_text(&Self::substitute_name(&message, &type_name), 5, blocker);
@@ -1750,7 +1751,7 @@ impl ZTTankExhibit {
         let show_info_id = self.habitat.get_show_info_id() as u32;
         let vtable: u32 = get_from_memory(this as u32);
         let send_event: extern "thiscall" fn(u32, u32, u32, u32, u32, u32, u32) =
-            unsafe { std::mem::transmute(get_from_memory::<u32>(vtable)) };
+            unsafe { function_at(get_from_memory::<u32>(vtable)) };
         send_event(this as u32, DRAIN_EVENT_ID, show_info_id, DRAIN_EVENT_CATEGORY, 0, 0, 1);
         if Self::app_init_success() {
             self.set_water_level(0);
@@ -2235,7 +2236,7 @@ impl ZTTankExhibit {
             if wall != 0 && unsafe { entity_type_matches(wall, RVA_TANK_WALL_TYPE_CHECK_ARG) } && !Self::is_show_fence_wall(wall) {
                 let vtable: u32 = get_from_memory(wall);
                 let set_wall_type: extern "thiscall" fn(u32, u32, u32) =
-                    unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + WALL_SET_TYPE_VTABLE_OFFSET)) };
+                    unsafe { function_at(get_from_memory::<u32>(vtable + WALL_SET_TYPE_VTABLE_OFFSET)) };
                 set_wall_type(wall, show_wall_type, 1);
             }
             slot += 4;

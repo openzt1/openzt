@@ -944,6 +944,7 @@ pub fn init() {
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
+    use crate::util::function_at;
     use openzt_detour::generated::{standalone::OPERATOR_NEW, ztguide::{CONSTRUCTOR, DESTRUCTOR}};
 
     use super::{ZTGuide, GUIDE_SIZE, GUIDE_TYPE_TAG_RVA};
@@ -968,7 +969,7 @@ pub(crate) mod live_support {
                 continue;
             }
             let vtable: u32 = get_from_memory(ty);
-            let is_cast_class = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+            let is_cast_class = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
             if is_cast_class(ty, tag) {
                 return Some(ty);
             }

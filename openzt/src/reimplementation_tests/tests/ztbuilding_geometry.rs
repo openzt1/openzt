@@ -2,6 +2,7 @@
 //! positions over fixtures of every building type at every rotation, the exit tests over the live buildings and units,
 //! and `exitViaExit` and `findNearestOpenSlot` with the unit's, the AI's and `moveEntity`'s effects scripted.
 
+use crate::util::virtual_method;
 use std::{
     mem::{offset_of, size_of},
     sync::{
@@ -74,7 +75,7 @@ fn building_types() -> Vec<u32> {
         .map(word)
         .filter(|&entity_type| {
             entity_type != 0 && {
-                let is_cast_class: extern "thiscall" fn(u32, u32) -> bool = unsafe { std::mem::transmute(word(word(entity_type) + 0x1c)) };
+                let is_cast_class: extern "thiscall" fn(u32, u32) -> bool = unsafe { virtual_method(entity_type, 0x1c) };
                 is_cast_class(entity_type, tag)
             }
         })

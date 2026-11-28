@@ -4,6 +4,7 @@
 //! Where a test is about what the building does around its `ZTScenery` base or another manager, those are scripted here
 //! and record their calls. The fixture guests and the sound, water and exit stubs are those of `ztbuilding_users`.
 
+use crate::util::virtual_method;
 use std::{
     ffi::c_void,
     mem::{offset_of, size_of},
@@ -293,7 +294,7 @@ fn fake_sounds(building: ZTBuilding) {
     for (number, offset) in [(1u32, building_offsets::USE_SOUND), (2, building_offsets::AMBIENT_SOUND)] {
         let own = word(building.0 + offset);
         if own != 0 {
-            let delete: extern "thiscall" fn(u32, u32) = unsafe { std::mem::transmute(word(word(own))) };
+            let delete: extern "thiscall" fn(u32, u32) = unsafe { virtual_method(own, 0) };
             delete(own, 1);
         }
         let sound = Box::leak(Box::new([vtable, number])).as_ptr() as u32;
@@ -750,7 +751,7 @@ pub(crate) fn run_ztbuilding_map_live_test(failure_log: &mut Option<std::fs::Fil
         save_to_memory(guest, vtable);
     }
     let own_type_id = {
-        let function: extern "thiscall" fn(u32) -> u32 = unsafe { std::mem::transmute(word(word(building_type) + 0x20)) };
+        let function: extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(building_type, 0x20) };
         function(building_type)
     };
     patches.set(building_type, scripted_vtable(building_type, 40, &[(0x20, fake_type_id as *const () as u32)]));
@@ -883,7 +884,7 @@ pub(crate) fn run_ztbuilding_after_load_live_test(failure_log: &mut Option<std::
             patches.set_byte(building_type + offset_of!(ZTBuildingType, user_stays_outside) as u32, outside);
             patches.set_string(building_type + 0x1d0, animation);
             let own_type_id = {
-                let function: extern "thiscall" fn(u32) -> u32 = unsafe { std::mem::transmute(word(word(building_type) + 0x20)) };
+                let function: extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(building_type, 0x20) };
                 function(building_type)
             };
             TYPE_ID.store(if trash > 0 { TRASH_CAN_TYPE_ID } else { own_type_id }, Ordering::SeqCst);
@@ -1057,7 +1058,7 @@ pub(crate) fn run_ztbuilding_birth_name_live_test(failure_log: &mut Option<std::
     let (mut named, mut numbered, mut unnamed) = (0, 0, 0);
     for building_type in building_types() {
         let own_type_id = {
-            let function: extern "thiscall" fn(u32) -> u32 = unsafe { std::mem::transmute(word(word(building_type) + 0x20)) };
+            let function: extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(building_type, 0x20) };
             function(building_type)
         };
         let building = build_standalone_building(building_type);

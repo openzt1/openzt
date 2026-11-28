@@ -1,4 +1,7 @@
+use crate::util::{function_at, virtual_method};
 use openzt_detour::generated::{
+    msvc_std_vectorzthabitatcell::{FREE_BUFFER_0X58E81A as FREE_GRID_FILL_VECTOR, RESIZE_0X4C85DA as GRID_RESIZE_CELLS},
+    msvc_std_vectorvectorzthabitatcell::RESIZE_0X58E7DA as GRID_RESIZE_COLUMNS,
         bfcategory::GET_VALUE as BFCATEGORY_GET_VALUE,
         bfentity::{DIR_TO_SET as BFENTITY_DIR_TO_SET, GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS
     },bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION_0, WORLD_TO_TILE, WORLD_TO_VIRTUAL_0},
@@ -103,14 +106,6 @@ pub struct ZTHabitatMgr {
     pub pad5: [u8; 0x2],                    // ----------------------- padding: 2 bytes (0x06e-0x070; the ctor also zeroes 0x06e, purpose/reader unconfirmed - 0x06f unconfirmed)
     pub _live: crate::util::LiveMemory,
 }
-
-/// `0x0058e7da` (unnamed in `generated.rs`): `vector<vector<Cell>>::resize(count, &fill)` on the grid at
-/// `ZTHabitatMgr+0x28`. `thiscall`, `RET 8`.
-const ADDR_GRID_RESIZE_COLUMNS: u32 = 0x0058_e7da;
-/// `0x0058e81a` (unnamed): frees a `0x28`-byte-element vector's buffer through vanilla's allocator. `fastcall`, one argument.
-const ADDR_FREE_GRID_FILL_VECTOR: u32 = 0x0058_e81a;
-/// `0x004c85da` (unnamed): `vector<Cell>::resize(count, &fill)` on one grid column. `thiscall`, `RET 8`.
-const ADDR_GRID_RESIZE_CELLS: u32 = 0x004c_85da;
 
 const _: () = assert!(std::mem::size_of::<ZTHabitatMgr>() == 0x70);
 const _: () = assert!(std::mem::offset_of!(ZTHabitatMgr, habitat_num) == 0x68);
@@ -1654,7 +1649,7 @@ impl ZTHabitatMgr {
         if func_ptr == 0 {
             return false;
         }
-        let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32, i8) -> u32>(func_ptr) };
+        let f = unsafe { function_at::<extern "thiscall" fn(u32, u32, u32, u32, i8) -> u32>(func_ptr) };
         low_byte_bool(f(table_addr, from_tile_ptr + 0x34, to_tile_ptr + 0x34, unit_ptr, 0))
     }
 
@@ -3608,7 +3603,7 @@ impl ZTHabitatMgr {
     /// vanilla):
     /// 1. Resizes the tile-ownership grid (`this+0x28`, see [`Self::get_habitat_cell_addr`]) to `map_y` columns
     ///    of `map_x` zeroed `0x28`-byte cells. The two `std::vector::resize` instantiations
-    ///    ([`ADDR_GRID_RESIZE_COLUMNS`], [`ADDR_GRID_RESIZE_CELLS`]) stay vanilla so the grid's buffers keep
+    ///    ([`GRID_RESIZE_COLUMNS`], [`GRID_RESIZE_CELLS`]) stay vanilla so the grid's buffers keep
     ///    coming from, and returning to, vanilla's allocator. The fill cell's tenth dword (`+0x24`, the visited
     ///    byte) is stack garbage in vanilla; it is zero here, and the next step masks the byte anyway.
     /// 2. Clears every cell: the occupant and the eight direction slots, setting bit 0 of the matching map
@@ -3627,16 +3622,16 @@ impl ZTHabitatMgr {
         let grid_addr = this_addr + 0x28;
 
         let scratch_fill_vector = [0u32; 3];
-        let resize_columns: unsafe extern "thiscall" fn(u32, u32, *const [u32; 3]) = unsafe { std::mem::transmute(ADDR_GRID_RESIZE_COLUMNS as usize) };
-        unsafe { resize_columns(grid_addr, map_y, &scratch_fill_vector) };
-        let free_fill_vector: unsafe extern "fastcall" fn(*const [u32; 3]) = unsafe { std::mem::transmute(ADDR_FREE_GRID_FILL_VECTOR as usize) };
-        unsafe { free_fill_vector(&scratch_fill_vector) };
+        let fill_vector = std::ptr::from_ref(&scratch_fill_vector).cast::<std::ffi::c_void>();
+        unsafe {
+            GRID_RESIZE_COLUMNS.original()(grid_addr as *const u32, map_y, fill_vector);
+            FREE_GRID_FILL_VECTOR.original()(fill_vector);
+        }
 
         let fill_cell = [0u32; 10];
-        let resize_cells: unsafe extern "thiscall" fn(u32, u32, *const [u32; 10]) = unsafe { std::mem::transmute(ADDR_GRID_RESIZE_CELLS as usize) };
-        for column in 0..map_y {
+                for column in 0..map_y {
             let column_ptr = get_from_memory::<u32>(grid_addr) + column * 0xc;
-            unsafe { resize_cells(column_ptr, map_x, &fill_cell) };
+            unsafe { GRID_RESIZE_CELLS.original()(column_ptr as *const u32, map_x, fill_cell.as_ptr()) };
         }
 
         let world = globals().ztworldmgr();
@@ -3881,7 +3876,7 @@ impl ZTHabitatMgr {
         } else {
             let show_info_id = habitat.get_show_info_id() as u32;
             let send_event: extern "thiscall" fn(u32, u32, u32, u32, u32, u32, u32) =
-                unsafe { std::mem::transmute(get_from_memory::<u32>(get_from_memory::<u32>(habitat_ptr))) };
+                unsafe { virtual_method(habitat_ptr, 0) };
             send_event(habitat_ptr, 0x2716, show_info_id, 0x53, 0, 0, 1);
             self.empty_grandstands(show_info_id as u16);
             unsafe { ZTUI_HABITATINFO_REMOVE_HABITAT.original()(habitat_ptr as *const i32) };

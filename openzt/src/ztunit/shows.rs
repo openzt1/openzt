@@ -7,6 +7,7 @@
 //! collaborator (`ZTShowMgr`, `ZTShowInfo`, `ZTShow`, `BFEntity::setBS`) stays vanilla and is called through its
 //! `generated.rs` entry.
 
+use crate::util::virtual_method;
 use openzt_detour::generated::{
     zthabitat::GET_GATE_TILE_IN,
     ztshow::ABORT_SHOW as ZTSHOW_ABORT_SHOW,
@@ -27,7 +28,7 @@ use crate::{
     pool_vec::PoolVec,
     util::{get_from_memory, low_byte_bool, save_to_memory},
     vanilla_string::{c_string_bytes, object_bytes},
-    ztkeeper::{call_slot_0, call_slot_1, vtable_slot},
+    ztkeeper::{call_slot_0, call_slot_1},
 };
 
 /// `GLOBAL_ZTShowMgr` (`0x00639008`), as an RVA.
@@ -112,7 +113,7 @@ fn show_info(id: u16) -> u32 {
 }
 
 fn slot_3(this: u32, offset: u32, first: u32, second: u32, third: u32) -> u32 {
-    let function = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32) -> u32>(vtable_slot(this, offset)) };
+    let function = unsafe { virtual_method::<extern "thiscall" fn(u32, u32, u32, u32) -> u32>(this, offset) };
     function(this, first, second, third)
 }
 
@@ -167,7 +168,7 @@ impl ZTUnit {
     /// Sends the unit itself a `BFEvent` of `kind` through its virtual `sendEvent` (`sendEvent(kind, id, 0x55, 0, 0, 1)`).
     fn send_own_event(self, kind: u32) {
         type SendEvent = extern "thiscall" fn(u32, u32, u32, u32, u32, u32, u32) -> u32;
-        let function = unsafe { std::mem::transmute::<u32, SendEvent>(vtable_slot(self.0, slots::SEND_EVENT)) };
+        let function = unsafe { virtual_method::<SendEvent>(self.0, slots::SEND_EVENT) };
         function(self.0, kind, self.read(unit_offsets::ENTITY_ID), SEND_EVENT_TAG, 0, 0, 1);
     }
 

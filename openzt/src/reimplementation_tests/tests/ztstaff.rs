@@ -2,6 +2,7 @@
 //! real staff type, runs the real body on one and the Rust port on the other, and compares return values and the
 //! staff's whole memory (heap pointers may differ, shared pointers may not).
 
+use crate::util::function_at;
 use openzt_detour::generated::{
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
@@ -97,7 +98,7 @@ fn staff_types() -> Vec<u32> {
             continue;
         }
         let vtable: u32 = get_from_memory(ty);
-        let is_cast_class = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+        let is_cast_class = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
         if is_cast_class(ty, tag) {
             types.push(ty);
         }
@@ -1196,7 +1197,7 @@ fn live_animal_entities(count: usize) -> Vec<u32> {
             continue;
         }
         let vtable: u32 = get_from_memory(ty);
-        let check = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+        let check = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
         if check(ty, animal_arg) {
             found.push(entity);
         }

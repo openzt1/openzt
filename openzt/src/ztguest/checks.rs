@@ -5,6 +5,7 @@
 //! zero, reloads it from the guest type. A set force byte (`+0x33e`) skips the countdown so the check body
 //! runs at once. Debug strings vanilla builds and discards (`nullsub`) are not built here.
 
+use crate::util::function_at;
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
@@ -35,7 +36,7 @@ use crate::{
         next_game_random,
         viewing_area::{recalculate_characteristics as recalculate_viewing_area, recalculate_observable_area},
     },
-    ztkeeper::{call_slot_0, call_slot_1, unit_offsets},
+    ztkeeper::{call_slot_0, call_slot_1, call_slot_2_returning, unit_offsets},
     ztbuilding::ZTBuilding,
     ztmegatilemgr::entity_type_matches,
 };
@@ -322,7 +323,7 @@ impl ZTGuest {
     fn world_entity(id: u32) -> u32 {
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
         let slot = get_from_memory::<u32>(get_from_memory::<u32>(world) + WORLD_GET_ENTITY);
-        let get_entity = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32) -> u32>(slot) };
+        let get_entity = unsafe { function_at::<extern "thiscall" fn(u32, u32, u32) -> u32>(slot) };
         get_entity(world, id, 1)
     }
 
@@ -494,13 +495,6 @@ impl ZTGuest {
         self.thought(0x276c, 0);
         unsafe { FIND_PLACE_TO_SIT.hooked()(self.0 as *const u32, std::ptr::without_provenance::<u32>(1)) };
     }
-}
-
-/// A virtual call on `this` taking two arguments and returning `EAX`.
-fn call_slot_2_returning(this: u32, offset: u32, first: u32, second: u32) -> u32 {
-    let slot = get_from_memory::<u32>(get_from_memory::<u32>(this) + offset);
-    let function = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32) -> u32>(slot) };
-    function(this, first, second)
 }
 
 /// One draw from the shared RNG reduced to a percentage.

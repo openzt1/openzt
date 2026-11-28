@@ -15,9 +15,11 @@
 //! A null or non-animal entity type makes the vanilla bodies dereference null. The port answers `false`/`0` there
 //! instead of faulting; live animals always carry an animal type.
 
+use crate::util::{function_at, virtual_method};
 use std::{ffi::c_void, mem::transmute};
 
 use openzt_detour::generated::{
+    bftile::HAS_UNIT as BFTILE_HAS_UNIT,
     bfentity::{FIND_ANIM as BFENTITY_FIND_ANIM, CLEAR_BS as BFENTITY_CLEAR_BS, CLEAR_QUEUE as BFENTITY_CLEAR_QUEUE, GET_TILE, UPDATE as BFENTITY_UPDATE},
     bfunit::{FACE_TOWARD_TILE as BFUNIT_FACE_TOWARD_TILE, STOP as BFUNIT_STOP, UPDATE_POSITION as BFUNIT_UPDATE_POSITION},
     ztscenery::SET_AMOUNT_FOOD_UNITS_DELTA,
@@ -109,7 +111,7 @@ use crate::{
     pool_vec::PoolVec,
     vanilla_string::VanillaString,
     ztunit::ZTUnit,
-    ztkeeper::{read_field, call_slot_0, call_slot_1, call_slot_2, call_slot_3, unit_offsets, write_field},
+    ztkeeper::{read_field, call_slot_0, call_slot_1, call_slot_2, call_slot_2_returning, call_slot_3, unit_offsets, write_field},
     ztmegatilemgr::entity_type_matches,
 };
 
@@ -872,7 +874,7 @@ fn base() -> u32 {
 /// Whether the entity type at `entity_type` passes `isCastClass(CAST_ZTAnimal)`.
 fn type_is_animal(entity_type: u32) -> bool {
     let function = unsafe {
-        transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(get_from_memory::<u32>(entity_type) + slots::TYPE_IS_CAST_CLASS))
+        virtual_method::<extern "thiscall" fn(u32, u32) -> bool>(entity_type, slots::TYPE_IS_CAST_CLASS)
     };
     function(entity_type, base() + ANIMAL_TYPE_TAG_RVA)
 }
@@ -1205,14 +1207,14 @@ impl ZTAnimal {
             return ZTUnit(self.0).get_idle_anim_symbol();
         };
         let Some(entity_type) = self.animal_type() else { return 0 };
-        let function = unsafe { transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(entity_type) + slot)) };
+        let function = unsafe { virtual_method::<extern "thiscall" fn(u32) -> u32>(entity_type, slot) };
         function(entity_type)
     }
 
     /// `ZTAnimal::getOnlySwims`: the type's own slot `+0x48`. A null or non-animal type faults in vanilla; the port answers `false`.
     pub fn get_only_swims(self) -> bool {
         let Some(entity_type) = self.animal_type() else { return false };
-        let function = unsafe { transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(entity_type) + presentation::TYPE_ONLY_SWIMS)) };
+        let function = unsafe { virtual_method::<extern "thiscall" fn(u32) -> u32>(entity_type, presentation::TYPE_ONLY_SWIMS) };
         function(entity_type) & 0xff != 0
     }
 
@@ -1222,7 +1224,7 @@ impl ZTAnimal {
         let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
         if get_from_memory::<u8>(tile + 0x83) & 3 != 0 {
             let vtable: u32 = get_from_memory(self.0);
-            let gate = unsafe { transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(vtable + presentation::MOVE_ANIM_GATE)) };
+            let gate = unsafe { function_at::<extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(vtable + presentation::MOVE_ANIM_GATE)) };
             if gate(self.0) & 0xff != 0 {
                 return unsafe { BFUNIT_GET_MOVE_ANIM.hooked()(self.0 as *const u32) } as usize as *const i8;
             }
@@ -1272,7 +1274,7 @@ impl ZTAnimal {
         if entity_type == 0 {
             return Vec::new();
         }
-        let function = unsafe { transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(entity_type) + presentation::TYPE_NAME)) };
+        let function = unsafe { virtual_method::<extern "thiscall" fn(u32) -> u32>(entity_type, presentation::TYPE_NAME) };
         let pair = function(entity_type);
         if pair == 0 {
             return Vec::new();
@@ -1302,7 +1304,7 @@ impl ZTAnimal {
     /// `BFWorldMgr::getEntity(id, true)` through the world's vtable.
     fn world_entity(world: u32, id: u32) -> u32 {
         let function = unsafe {
-            transmute::<u32, extern "thiscall" fn(u32, u32, u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(world) + slots::WORLD_GET_ENTITY))
+            virtual_method::<extern "thiscall" fn(u32, u32, u32) -> u32>(world, slots::WORLD_GET_ENTITY)
         };
         function(world, id, 1)
     }
@@ -1310,7 +1312,7 @@ impl ZTAnimal {
     /// Whether the entity's type passes `isCastClass` for the class tag at `tag_rva`.
     fn entity_is(entity: u32, tag_rva: u32) -> bool {
         let entity_type: u32 = get_from_memory(entity + unit_offsets::ENTITY_TYPE);
-        let function = unsafe { transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(get_from_memory::<u32>(entity_type) + slots::TYPE_IS_CAST_CLASS)) };
+        let function = unsafe { virtual_method::<extern "thiscall" fn(u32, u32) -> bool>(entity_type, slots::TYPE_IS_CAST_CLASS) };
         function(entity_type, base() + tag_rva)
     }
 
@@ -1337,7 +1339,7 @@ impl ZTAnimal {
         }
         let entity_type: u32 = self.read(unit_offsets::ENTITY_TYPE);
         let function = unsafe {
-            transmute::<u32, extern "thiscall" fn(u32, u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(entity_type) + slots::TYPE_IS_WALKABLE_BY))
+            virtual_method::<extern "thiscall" fn(u32, u32) -> u32>(entity_type, slots::TYPE_IS_WALKABLE_BY)
         };
         function(entity_type, other) & 0xff != 0
     }
@@ -1604,7 +1606,7 @@ impl ZTAnimal {
     pub fn get_sell_price(self) -> f32 {
         let entity_type: u32 = self.read(unit_offsets::ENTITY_TYPE);
         let base_price = unsafe {
-            transmute::<u32, extern "thiscall" fn(u32) -> f32>(get_from_memory::<u32>(get_from_memory::<u32>(entity_type) + slots::TYPE_SELL_BASE))(entity_type)
+            virtual_method::<extern "thiscall" fn(u32) -> f32>(entity_type, slots::TYPE_SELL_BASE)(entity_type)
         };
         let constant = |rva: u32| get_from_memory::<f32>(base() + rva);
         // [base price, scale, health delta, max hits, happiness, happiness offset, happiness weight, factor, sick, result]
@@ -3436,9 +3438,7 @@ impl ZTAnimal {
         let search_gender = VanillaString::from_bytes(&Self::c_string_bytes(base() + if male { baby::MALE_RVA } else { baby::FEMALE_RVA }));
         let world: u32 = get_from_memory(base() + globals_rva::WORLD_MGR);
         let find_types = unsafe {
-            transmute::<u32, unsafe extern "thiscall" fn(u32, *mut [u32; 3], *const u32, *const u32, *const u32) -> *const [u32; 3]>(get_from_memory::<u32>(
-                get_from_memory::<u32>(world) + baby::WORLD_VTABLE_FIND_TYPES,
-            ))
+            virtual_method::<unsafe extern "thiscall" fn(u32, *mut [u32; 3], *const u32, *const u32, *const u32) -> *const [u32; 3]>(world, baby::WORLD_VTABLE_FIND_TYPES)
         };
         let mut found = PoolVec::four_byte_elements();
         unsafe { find_types(world, found.out_pointer(), search_class.as_ptr(), search_name.as_ptr(), search_gender.as_ptr()) };
@@ -3599,9 +3599,7 @@ impl ZTAnimal {
         let name = VanillaString::from_bytes(repro::DIE_SET);
         let mut functions = PoolVec::four_byte_elements();
         let load = unsafe {
-            transmute::<u32, unsafe extern "thiscall" fn(u32, *mut [u32; 3], *const u32) -> u8>(get_from_memory::<u32>(
-                get_from_memory::<u32>(ty) + repro::SLOT_LOAD_BS_FUNCTIONS,
-            ))
+            virtual_method::<unsafe extern "thiscall" fn(u32, *mut [u32; 3], *const u32) -> u8>(ty, repro::SLOT_LOAD_BS_FUNCTIONS)
         };
         let loaded = unsafe { load(ty, functions.out_pointer(), name.as_ptr()) } != 0;
         let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
@@ -4299,7 +4297,7 @@ impl ZTAnimal {
     /// Whether the entity type at `entity_type` passes `isCastClass(tag)`.
     fn type_is_cast(entity_type: u32, tag_rva: u32) -> bool {
         let function = unsafe {
-            transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(get_from_memory::<u32>(entity_type) + slots::TYPE_IS_CAST_CLASS))
+            virtual_method::<extern "thiscall" fn(u32, u32) -> bool>(entity_type, slots::TYPE_IS_CAST_CLASS)
         };
         function(entity_type, base() + tag_rva)
     }
@@ -4554,7 +4552,7 @@ impl ZTAnimal {
         }
         let text = ZTUnit(self.0).format_name_message(alerts::ESCAPED_MESSAGE).release();
         let set_caption = unsafe {
-            transmute::<u32, unsafe extern "thiscall" fn(u32, u32, u32, u32, u32)>(get_from_memory::<u32>(get_from_memory::<u32>(label as u32) + alerts::SLOT_SET_CAPTION))
+            virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32, u32, u32)>(label as u32, alerts::SLOT_SET_CAPTION)
         };
         unsafe {
             set_caption(label as u32, text[0], text[1], text[2], 0);
@@ -4565,9 +4563,7 @@ impl ZTAnimal {
     /// `findTypes` (world vtable `+0x14`) over three search strings; the result vector is vanilla's (`[begin, end, cap]`).
     fn find_types_by(world: u32, class: *const u32, name: *const u32, subtype: *const u32) -> PoolVec {
         let find_types = unsafe {
-            transmute::<u32, unsafe extern "thiscall" fn(u32, *mut [u32; 3], *const u32, *const u32, *const u32) -> *const [u32; 3]>(get_from_memory::<u32>(
-                get_from_memory::<u32>(world) + baby_to_adult::WORLD_VTABLE_FIND_TYPES,
-            ))
+            virtual_method::<unsafe extern "thiscall" fn(u32, *mut [u32; 3], *const u32, *const u32, *const u32) -> *const [u32; 3]>(world, baby_to_adult::WORLD_VTABLE_FIND_TYPES)
         };
         let mut found = PoolVec::four_byte_elements();
         unsafe { find_types(world, found.out_pointer(), class, name, subtype) };
@@ -4831,7 +4827,7 @@ impl ZTAnimal {
         let cell: u32 = get_from_memory(column.wrapping_add(y.wrapping_mul(conditionals::CELL_STRIDE)));
         if cell != 0 && tile_byte(cell, conditionals::HABITAT_FLAG) != 0 {
             let send = unsafe {
-                transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32, u32, u32, u32)>(get_from_memory::<u32>(get_from_memory::<u32>(self.0)))
+                virtual_method::<extern "thiscall" fn(u32, u32, u32, u32, u32, u32, u32)>(self.0, 0)
             };
             send(self.0, dirt::EVENT_ID, 0, dirt::EVENT_CATEGORY, tile, 0, 1);
         }
@@ -5315,10 +5311,6 @@ mod movement {
     /// Tile position words (x, y).
     pub const TILE_X: u32 = 0x34;
     pub const TILE_Y: u32 = 0x38;
-    /// `BFTile::hasUnit(RECT)` (`0x00427360`, `bool thiscall(tile, RECT)`, `RET 0x10`: four dwords by value, answers `AL`): whether an
-    /// entity on the tile has a rectangle intersecting the argument (an empty rect asks whether the tile holds any entity). Called by
-    /// address: the `bftile::HAS_UNIT` entry declares the RECT as a single `u32` (`RET 4`).
-    pub const TILE_HAS_UNIT: u32 = 0x0042_7360;
     /// `fencesOK` fence fields. Fence entity: strength (`+0x15c`), the open-state word (`+0x160`, zero means "not
     /// built up") and virtual `+0x144` (a show-goal gate predicate). Fence type: `+0x190` blocks everything, `+0x191`
     /// passes everything, `+0x193` marks a type that may be a tank wall, `+0x195`/`+0x196` are the jump/climb
@@ -5393,12 +5385,6 @@ mod escape_eval {
     pub const HABITAT_WATER_LEVEL: u32 = 0x188;
     pub const TILE_TANK_FLAG: u8 = 0x20;
     pub const REC_STEP_IS_DESTINATION: u32 = 0x2;
-}
-
-/// A virtual call on `this` taking two arguments and returning `EAX`.
-fn call_slot_2_returning(this: u32, offset: u32, first: u32, second: u32) -> u32 {
-    let function = unsafe { transmute::<u32, extern "thiscall" fn(u32, u32, u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(this) + offset)) };
-    function(this, first, second)
 }
 
 /// The fence on `tile`'s edge `direction` (`0..8`), `0` when the slot is empty or holds a non-fence.
@@ -5626,8 +5612,7 @@ impl ZTAnimal {
         if !unsafe { BFTILE_IS_CLEAR_FOR_WALK_BY.original()(tile as *const u32, this as *const u32) } {
             return false;
         }
-        let has_unit = unsafe { transmute::<u32, unsafe extern "thiscall" fn(u32, u32, u32, u32, u32) -> u32>(movement::TILE_HAS_UNIT)(tile, 0, 0, 0, 0) };
-        !low_byte_bool(has_unit)
+        !unsafe { BFTILE_HAS_UNIT.original()(tile as *const u32, 0, 0, 0, 0) }
     }
 
     /// Walks the unit to `destination` through a freshly stopped unit: `ZTUnit::stopEverything(1, 1, 1)`, vtable `+0x1a8`
@@ -5978,7 +5963,7 @@ impl ZTAnimal {
     fn run_escape_search(self, aimgr: u32, saved: u8, from: &[i32; 3], to: &[i32; 3]) -> bool {
         let pather = aimgr + escape_eval::PATHER;
         let search = unsafe {
-            transmute::<u32, extern "thiscall" fn(u32, *const i32, *const i32, u32, u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(pather)))
+            virtual_method::<extern "thiscall" fn(u32, *const i32, *const i32, u32, u32) -> u32>(pather, 0)
         };
         let found = low_byte_bool(search(pather, from.as_ptr(), to.as_ptr(), self.0, 0));
         save_to_memory(self.0 + escape_eval::UNIT_SEARCHING, saved);

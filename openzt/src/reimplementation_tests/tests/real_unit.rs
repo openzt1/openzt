@@ -8,6 +8,7 @@
 //!
 //! Needs the live zoo (a real animal type) and `GLOBAL_ZTAIMgr`.
 
+use crate::util::function_at;
 use openzt_detour::generated::{
     bfaimgr::{F_PLAY_SPECIAL_F, F_PLAY_WITH_BASE_F, F_SET_BASE_F},
     ztaimgr::{F_DUST_BALL, F_DUST_BALL_F},
@@ -67,7 +68,7 @@ fn live_animal_type() -> Option<u32> {
             continue;
         }
         let vtable: u32 = get_from_memory(ty);
-        let check = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+        let check = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
         if check(ty, animal_arg) {
             return Some(ty);
         }
@@ -435,7 +436,7 @@ fn live_animal_types(limit: usize) -> Vec<u32> {
             continue;
         }
         let vtable: u32 = get_from_memory(ty);
-        let check = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+        let check = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
         if check(ty, animal_arg) {
             types.push(ty);
         }
@@ -743,7 +744,7 @@ fn type_has_target(ty: u32) -> bool {
     let probe = build_unit(ty);
     save_to_memory(probe + UNIT_STATE, 0x72u32);
     let target = get_from_memory::<u32>(get_from_memory::<u32>(probe) + 0x180);
-    let has_target = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(target) }(probe) as u8 != 0;
+    let has_target = unsafe { function_at::<extern "thiscall" fn(u32) -> u32>(target) }(probe) as u8 != 0;
     destroy_unit(probe);
     has_target
 }
@@ -1176,7 +1177,7 @@ fn live_type_of_kind(kind: Kind) -> Option<u32> {
             continue;
         }
         let vtable: u32 = get_from_memory(ty);
-        let check = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+        let check = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
         if check(ty, tag) {
             return Some(ty);
         }
@@ -1457,7 +1458,7 @@ fn live_animal_entities(count: usize) -> Vec<u32> {
             continue;
         }
         let vtable: u32 = get_from_memory(ty);
-        let check = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+        let check = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
         if check(ty, animal_arg) {
             found.push(entity);
         }

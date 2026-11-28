@@ -10,22 +10,21 @@
 //!
 //! The type side (capacity, flags and the per-slot records) is `ZTBuildingType` in `bfentitytype/scenery.rs`.
 
+use crate::util::function_at;
 use std::{
     ffi::c_void,
-    mem::{offset_of, size_of, transmute},
+    mem::{offset_of, size_of},
 };
 
-use openzt_detour::{
-    generated::{
-        poolalloc::DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
-        ztbuilding::{
-            ADD_MEMBER, CHECK_USER, DO_CHANGES, ENTER_NEW_MONTH, GET_ADULT_CHANGE, GET_CHILD_CHANGE, GET_CURRENT_UPGRADE, GET_EVENTS,
-            GET_LAST_MONTH_USERS, GET_THIS_MONTH_USERS, GET_TOTAL_USERS, GET_UPKEEP, RECEIVE_INCOME, REMOVE_MEMBER, RESET_CONSTRUCTION_DATE,
-            SEND_EVENT, USE_UPGRADE,
-        },
-        ztbuildingtype::GET_UPGRADE,
+use openzt_detour::generated::{
+    bfunit::SEND_EVENT as BFUNIT_SEND_EVENT,
+    poolalloc::DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
+    ztbuilding::{
+        ADD_MEMBER, CHECK_USER, DO_CHANGES, ENTER_NEW_MONTH, GET_ADULT_CHANGE, GET_CHILD_CHANGE, GET_CURRENT_UPGRADE, GET_EVENTS,
+        GET_LAST_MONTH_USERS, GET_THIS_MONTH_USERS, GET_TOTAL_USERS, GET_UPKEEP, RECEIVE_INCOME, REMOVE_MEMBER, RESET_CONSTRUCTION_DATE,
+        SEND_EVENT, USE_UPGRADE,
     },
-    FunctionDef,
+    ztbuildingtype::GET_UPGRADE,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -65,11 +64,6 @@ const UNIT_ADD_CHANGES_SLOT: u32 = 0x1fc;
 const GET_EVENTS_SLOT: u32 = 0xc;
 /// The tag a building passes with its id to `getEvents` and `sendEvent`.
 const EVENT_SOURCE_TAG: u32 = 0x42;
-
-/// `BFUnit::sendEvent`, which `ZTBuilding::sendEvent` calls directly. The sixth stack argument is a full dword (it
-/// reaches the `BFAIMgr` listener's `u32` value), which the generated entry types as `u16`.
-const BFUNIT_SEND_EVENT: FunctionDef<unsafe extern "thiscall" fn(*const u32, u16, u32, u8, u32, u32, u32, u32, u32)> =
-    FunctionDef::new(0x0059_def9);
 
 /// The `ZTBuilding` fields past the `ZTScenery` base. Vectors are `{begin, end, capacity}` addresses.
 #[repr(C)]
@@ -289,7 +283,7 @@ impl ZTBuilding {
         }
         let building_type = self.entity_type();
         let vtable: u32 = get_from_memory(building_type);
-        let type_id = unsafe { transmute::<u32, extern "thiscall" fn(u32) -> i32>(get_from_memory::<u32>(vtable + TYPE_ID_SLOT)) };
+        let type_id = unsafe { function_at::<extern "thiscall" fn(u32) -> i32>(get_from_memory::<u32>(vtable + TYPE_ID_SLOT)) };
         if type_id(building_type) == NO_UPKEEP_TYPE_ID {
             return 0.0;
         }
@@ -339,7 +333,7 @@ impl ZTBuilding {
         ];
         let vtable: u32 = get_from_memory(unit);
         let add_changes = unsafe {
-            transmute::<u32, extern "thiscall" fn(u32, *const [i32; 6])>(get_from_memory::<u32>(vtable + UNIT_ADD_CHANGES_SLOT))
+            function_at::<extern "thiscall" fn(u32, *const [i32; 6])>(get_from_memory::<u32>(vtable + UNIT_ADD_CHANGES_SLOT))
         };
         add_changes(unit, &changes);
     }
@@ -420,7 +414,7 @@ impl ZTBuilding {
     pub fn get_events(self, events: u32) {
         let vtable: u32 = get_from_memory(self.0);
         let get_events =
-            unsafe { transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32)>(get_from_memory::<u32>(vtable + GET_EVENTS_SLOT)) };
+            unsafe { function_at::<extern "thiscall" fn(u32, u32, u32, u32)>(get_from_memory::<u32>(vtable + GET_EVENTS_SLOT)) };
         get_events(self.0, events, self.id(), EVENT_SOURCE_TAG);
     }
 
@@ -428,7 +422,7 @@ impl ZTBuilding {
     pub fn send_event(self, kind: u16, target: u32, flag: u8, value: u32, extra: u16, count: u16) {
         let source = self.0 as *const u32;
         unsafe {
-            BFUNIT_SEND_EVENT.original()(source, kind, target, flag, self.id(), EVENT_SOURCE_TAG, value, extra.into(), count.into())
+            BFUNIT_SEND_EVENT.original()(source, kind, target, flag, self.id(), EVENT_SOURCE_TAG as u8, value, extra, count)
         };
     }
 }

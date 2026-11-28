@@ -6,6 +6,7 @@
 //! `hatchEgg` and `setIsRemoved` run real vanilla code over a fixture, so the egg check is only driven into branches
 //! that stop before them (no habitat, or a habitat whose no-hatch byte is set).
 
+use crate::util::virtual_method;
 use std::sync::{
     atomic::{AtomicU32, AtomicBool, Ordering},
     Mutex,
@@ -1479,7 +1480,9 @@ fn scripted_zap_set_bs(_this: u32, begin: u32, end: u32, call_flag: i8, force: i
 /// A position on which `FUN_004a3383` finds a direction for an animal of `ty`, if any tile of the loaded map offers one.
 fn find_zap_position(ty: u32) -> Option<[i32; 3]> {
     let world: u32 = get_from_memory(super::ztanimal::base() + 0x0023_8040);
-    let find = unsafe { std::mem::transmute::<u32, unsafe extern "thiscall" fn(u32, u32, u32) -> u32>(0x004a_3383) };
+    let find = |world: u32, animal: u32, position: u32| unsafe {
+        openzt_detour::generated::ztworldmgr::FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL.hooked()(world as *const u32, animal as *const u32, position as *const i32)
+    };
     let probe = build_animal(ty);
     for tile_y in 0..125i32 {
         for tile_x in 0..125i32 {
@@ -1487,7 +1490,7 @@ fn find_zap_position(ty: u32) -> Option<[i32; 3]> {
             for (i, word) in position.iter().enumerate() {
                 save_to_memory(probe.0 + 0x114 + 4 * i as u32, *word);
             }
-            if unsafe { find(world, probe.0, probe.0 + 0x114) } != 0xffff_ffff {
+            if find(world, probe.0, probe.0 + 0x114) != 0xffff_ffff {
                 return Some(position);
             }
         }
@@ -1822,7 +1825,7 @@ fn type_has_die_behaviour(ty: u32) -> bool {
     let name = crate::vanilla_string::VanillaString::from_bytes(b"bDie");
     let mut functions = [0u32; 3];
     let load = unsafe {
-        std::mem::transmute::<u32, unsafe extern "thiscall" fn(u32, *mut [u32; 3], *const u32) -> u8>(get_from_memory::<u32>(get_from_memory::<u32>(ty) + 0x38))
+        virtual_method::<unsafe extern "thiscall" fn(u32, *mut [u32; 3], *const u32) -> u8>(ty, 0x38)
     };
     let loaded = unsafe { load(ty, &mut functions, name.as_ptr()) } != 0;
     unsafe { openzt_detour::generated::poolalloc::DEALLOCATE_N_4.original()(functions[0] as *const u32, (functions[2].wrapping_sub(functions[0]) as i32) >> 2) };
@@ -2455,7 +2458,7 @@ fn live_food_entity() -> Option<(u32, u32)> {
         if entity_type == 0 {
             continue;
         }
-        let is_food = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(get_from_memory::<u32>(entity_type) + 0x1c)) };
+        let is_food = unsafe { virtual_method::<extern "thiscall" fn(u32, u32) -> bool>(entity_type, 0x1c) };
         if is_food(entity_type, tag) {
             let tile = (unsafe { generated_bfentity::GET_TILE.original()(entity as *const u32) }) as u32;
             if tile != 0 {
@@ -2632,7 +2635,7 @@ fn entity_casts(entity: u32, tag_rva: u32) -> bool {
     if entity_type == 0 {
         return false;
     }
-    let cast = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(get_from_memory::<u32>(entity_type) + 0x1c)) };
+    let cast = unsafe { virtual_method::<extern "thiscall" fn(u32, u32) -> bool>(entity_type, 0x1c) };
     cast(entity_type, super::ztanimal::base() + tag_rva)
 }
 

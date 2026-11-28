@@ -18,6 +18,8 @@
 //! the target list through `ztaimgr::TargetList`, which returns the nodes to vanilla's pool exactly as
 //! vanilla's inlined freelist pushes do.
 
+use crate::util::function_at;
+use openzt_detour::generated::bfcoggoal::CLEAR as BFGOAL_CLEAR;
 use openzt_detour::generated::bfunit::{GET_MOVE_ANIM_SPEED, GET_MOVE_ANIM_SYMBOL, CLEAR_GOAL, IDLE, SET_MOVING, STOP};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -37,7 +39,6 @@ const UNIT_COG_INVALID: u32 = 0x20e;
 const UNIT_FLAG_210: u32 = 0x210;
 /// The embedded `BFCogGoal` and the `BFGoal::clear` (`0x0041332f`, `thiscall`, no arguments) vanilla runs on it.
 const UNIT_COG_GOAL: u32 = 0x15c;
-const BFGOAL_CLEAR: u32 = 0x0041_332f;
 
 /// `GLOBAL_ZTAIMgr`, a pointer to the real manager.
 const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
@@ -54,7 +55,7 @@ const ENTITY_VTABLE_FAST_SPEED: u32 = 0x148;
 unsafe fn predicate(manager: u32, slot: u32, call: u32) -> bool {
     let vtable = get_from_memory::<u32>(manager);
     let function = get_from_memory::<u32>(vtable + slot);
-    unsafe { std::mem::transmute::<u32, unsafe extern "thiscall" fn(u32, u32) -> u8>(function)(manager, call) != 0 }
+    unsafe { function_at::<unsafe extern "thiscall" fn(u32, u32) -> u8>(function)(manager, call) != 0 }
 }
 
 /// Entity vtable slots `(slow, medium, fast)` for `getMoveAnimSymbol`.
@@ -98,7 +99,7 @@ unsafe fn dispatch_by_move_class(unit: u32, slots: [u32; 3]) -> u32 {
         )
     };
     let function = get_from_memory::<u32>(get_from_memory::<u32>(unit) + slot);
-    unsafe { std::mem::transmute::<u32, unsafe extern "thiscall" fn(u32) -> u32>(function)(unit) }
+    unsafe { function_at::<unsafe extern "thiscall" fn(u32) -> u32>(function)(unit) }
 }
 
 pub(crate) unsafe fn get_move_anim_speed(unit: u32) -> u16 {
@@ -145,7 +146,7 @@ pub(crate) unsafe fn stop(unit: u32, clear: u8, idle: u8) {
 /// `BFUnit::clearGoal` (`0x43e6c0`): clears the cog goal, empties the target list and clears the invalid-goal
 /// flags.
 pub(crate) unsafe fn clear_goal(unit: u32) {
-    unsafe { std::mem::transmute::<u32, unsafe extern "thiscall" fn(u32)>(BFGOAL_CLEAR)(unit + UNIT_COG_GOAL) };
+    unsafe { BFGOAL_CLEAR.original()((unit + UNIT_COG_GOAL) as *const std::ffi::c_void) };
     unsafe { TargetList::of_unit(unit).clear(&mut VanillaPool) };
     save_to_memory(unit + UNIT_COG_INVALID, 0u8);
     save_to_memory(unit + UNIT_FLAG_210, 0u8);

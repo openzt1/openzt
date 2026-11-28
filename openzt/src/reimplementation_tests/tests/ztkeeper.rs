@@ -2,6 +2,7 @@
 //! the Rust one over the same real keeper type, runs the real body on one and the port on the other, and compares
 //! return values and the keepers' whole memory (heap pointers may differ, shared pointers may not).
 
+use crate::util::function_at;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use openzt_detour::generated::{
@@ -341,7 +342,7 @@ pub(crate) fn run_ztkeeper_behaviour_live_test(failure_log: &mut Option<std::fs:
         }
         let habitat: u32 = {
             let vtable: u32 = get_from_memory(port_keeper.0);
-            let get_habitat = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(vtable + 0x24c)) };
+            let get_habitat = unsafe { function_at::<extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(vtable + 0x24c)) };
             get_habitat(port_keeper.0)
         };
         if habitat != 0 {
@@ -365,7 +366,7 @@ pub(crate) fn run_ztkeeper_behaviour_live_test(failure_log: &mut Option<std::fs:
 
 fn call_vtable_slot_1(this: u32, offset: u32, arg: u32) -> u32 {
     let vtable: u32 = get_from_memory(this);
-    let function = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> u32>(get_from_memory::<u32>(vtable + offset)) };
+    let function = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> u32>(get_from_memory::<u32>(vtable + offset)) };
     function(this, arg)
 }
 
@@ -396,7 +397,7 @@ fn entity_type_ptrs() -> Vec<u32> {
 
 fn is_keeper_type(ty: u32) -> bool {
     let vtable: u32 = get_from_memory(ty);
-    let is_cast_class = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+    let is_cast_class = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
     is_cast_class(ty, get_module_base("zoo.exe") as u32 + KEEPER_TYPE_TAG_RVA)
 }
 
@@ -628,7 +629,7 @@ fn routine_tiles(keeper: ZTKeeper) -> RoutineTiles {
 
 fn call_vtable_slot_0(this: u32, offset: u32) -> u32 {
     let vtable: u32 = get_from_memory(this);
-    let function = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(vtable + offset)) };
+    let function = unsafe { function_at::<extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(vtable + offset)) };
     function(this)
 }
 

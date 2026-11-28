@@ -142,14 +142,7 @@ pub(super) fn word(address: u32) -> u32 {
     get_from_memory(address)
 }
 
-/// The virtual method at `slot` of `object`'s vtable, as the function type `F`.
-///
-/// # Safety
-/// `F` must be the slot's real signature.
-pub(super) unsafe fn virtual_method<F: Copy>(object: u32, slot: u32) -> F {
-    let address = word(word(object) + slot);
-    unsafe { std::mem::transmute_copy::<u32, F>(&address) }
-}
+pub(super) use crate::util::virtual_method;
 
 pub(super) fn call0(object: u32, slot: u32) -> u32 {
     unsafe { virtual_method::<extern "thiscall" fn(u32) -> u32>(object, slot)(object) }

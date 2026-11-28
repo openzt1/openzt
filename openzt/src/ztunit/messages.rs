@@ -5,6 +5,7 @@
 //! string (`+0x108`) as its one argument, and the result is a vanilla `std::string` owned by the caller. A type whose
 //! second name string (`type + 0xa4`) starts with `f` uses the feminine variant of the message, `30000` ids higher.
 
+use crate::util::virtual_method;
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     bfuimgr::DISPLAY_MESSAGE_1,
@@ -15,7 +16,7 @@ use std::mem::transmute;
 use tracing::error;
 
 use super::{base, unit_offsets, ZTUnit, APP_RVA};
-use crate::{util::get_from_memory, vanilla_string::VanillaString, ztkeeper::vtable_slot};
+use crate::{util::get_from_memory, vanilla_string::VanillaString};
 
 /// `GLOBAL_BFUIMgr` (the object itself), as an RVA.
 const BFUIMGR_RVA: u32 = 0x0023_8de0;
@@ -65,7 +66,7 @@ fn display_message(message: *const u32, kind: i32, tile: u32, entity: u32) {
 
 impl ZTUnit {
     fn is_removed_slot(self) -> bool {
-        let function = unsafe { transmute::<u32, extern "thiscall" fn(u32) -> u32>(vtable_slot(self.0, SLOT_IS_REMOVED)) };
+        let function = unsafe { virtual_method::<extern "thiscall" fn(u32) -> u32>(self.0, SLOT_IS_REMOVED) };
         function(self.0) as u8 != 0
     }
 
@@ -119,7 +120,7 @@ impl ZTUnit {
         if entity_type == 0 {
             return 0.0;
         }
-        let cost = unsafe { transmute::<u32, extern "thiscall" fn(u32) -> f32>(vtable_slot(entity_type, TYPE_SLOT_PURCHASE_COST))(entity_type) };
+        let cost = unsafe { virtual_method::<extern "thiscall" fn(u32) -> f32>(entity_type, TYPE_SLOT_PURCHASE_COST)(entity_type) };
         cost * get_from_memory::<f32>(base() + SELL_FACTOR_RVA)
     }
 }

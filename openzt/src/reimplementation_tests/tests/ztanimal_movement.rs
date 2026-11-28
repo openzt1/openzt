@@ -10,6 +10,7 @@
 //! only reached when the live zoo offers a building; `breakEscapeFence` is run with equal escape tiles (direction `-1`)
 //! so no live fence is broken.
 
+use crate::util::virtual_method;
 use std::{
     ffi::c_void,
     sync::{
@@ -841,7 +842,7 @@ pub(crate) fn run_ztanimal_pick_random_dest_live_test(failure_log: &mut Option<s
     for &ty in &types {
         for round in 0..300 {
             let source = live[(rng.next() as usize) % live.len()];
-            let habitat = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(source) + 0x24c))(source) };
+            let habitat = unsafe { virtual_method::<extern "thiscall" fn(u32) -> u32>(source, 0x24c)(source) };
             if habitat == 0 || get_from_memory::<u8>(habitat + 0x2c) != 0 {
                 continue;
             }
@@ -866,7 +867,7 @@ pub(crate) fn run_ztanimal_pick_random_dest_live_test(failure_log: &mut Option<s
                 match mode {
                     1 => habitat_ref.get_random_water_tile(),
                     2 => {
-                        let land_roamer = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(habitat) + 0x20))(habitat) } & 0xff != 0;
+                        let land_roamer = unsafe { virtual_method::<extern "thiscall" fn(u32) -> u32>(habitat, 0x20)(habitat) } & 0xff != 0;
                         if land_roamer { 1 } else { habitat_ref.get_random_land_tile() }
                     }
                     _ => habitat_ref.get_random_underwater_tile(),
@@ -948,7 +949,7 @@ pub(crate) fn run_ztanimal_feeding_path_live_test(failure_log: &mut Option<std::
         for round in 0..60 {
             let source = live[(rng.next() as usize) % live.len()];
             let other = live[(rng.next() as usize) % live.len()];
-            let habitat = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(source) + 0x24c))(source) };
+            let habitat = unsafe { virtual_method::<extern "thiscall" fn(u32) -> u32>(source, 0x24c)(source) };
             let mut scratch = [0i32; 3];
             let grid = unsafe { openzt_detour::generated::bfentity::GET_GRID_POS.hooked()(other as *const u32, scratch.as_mut_ptr()) } as u32;
             let destination: &'static [i32; 3] = Box::leak(Box::new([get_from_memory(grid), get_from_memory(grid + 4), get_from_memory(grid + 8)]));
@@ -1066,7 +1067,7 @@ pub(crate) fn run_ztanimal_evaluate_escape_live_test(failure_log: &mut Option<st
     let mut fenced: Vec<(u32, u32, u32)> = Vec::new();
     for index in 0..(width * height) as u32 {
         let tile = tiles + index * 0x8c;
-        let tile_habitat = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(live[0]) + 0x248))(live[0], tile) };
+        let tile_habitat = unsafe { virtual_method::<extern "thiscall" fn(u32, u32) -> u32>(live[0], 0x248)(live[0], tile) };
         if tile_habitat == 0 {
             continue;
         }
@@ -1089,7 +1090,7 @@ pub(crate) fn run_ztanimal_evaluate_escape_live_test(failure_log: &mut Option<st
     for &ty in types.iter() {
         for round in 0..60 {
             let source = live[(rng.next() as usize) % live.len()];
-            let habitat = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(source) + 0x24c))(source) };
+            let habitat = unsafe { virtual_method::<extern "thiscall" fn(u32) -> u32>(source, 0x24c)(source) };
             if habitat == 0 {
                 continue;
             }
@@ -1214,7 +1215,7 @@ pub(crate) fn run_ztanimal_pick_random_dest_escape_live_test(failure_log: &mut O
     // Habitats that take part: not exhibits (`+0x2c` clear), as the real body requires.
     let habitats: Vec<u32> = live
         .iter()
-        .map(|&source| unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(source) + 0x24c))(source) })
+        .map(|&source| unsafe { virtual_method::<extern "thiscall" fn(u32) -> u32>(source, 0x24c)(source) })
         .filter(|&habitat| habitat != 0 && get_from_memory::<u8>(habitat + 0x2c) == 0)
         .collect();
     if fenced.is_empty() || habitats.is_empty() {

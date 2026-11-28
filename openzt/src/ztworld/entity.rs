@@ -1,3 +1,4 @@
+use crate::util::function_at;
 use getset::Getters;
 use num_enum::FromPrimitive;
 use std::cmp::max;
@@ -215,7 +216,7 @@ impl BFEntity {
     fn vtable_get_footprint(&self) -> IVec3 {
         let function_address = get_from_memory::<u32>(self.vtable + 0x94);
         let get_footprint_fn =
-            unsafe { std::mem::transmute::<u32, extern "thiscall" fn(this: &BFEntity, param_1: &mut IVec3, param_2: u32) -> u32>(function_address) };
+            unsafe { function_at::<extern "thiscall" fn(this: &BFEntity, param_1: &mut IVec3, param_2: u32) -> u32>(function_address) };
         let mut result_footprint = IVec3::default();
         let footprint_ptr = get_footprint_fn(self, &mut result_footprint, 0);
         get_from_memory::<IVec3>(footprint_ptr)
