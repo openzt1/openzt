@@ -4,7 +4,7 @@ use openzt_detour::generated::{
     msvc_std_vectorvectorzthabitatcell::RESIZE_0X58E7DA as GRID_RESIZE_COLUMNS,
         bfcategory::GET_VALUE as BFCATEGORY_GET_VALUE,
         bfentity::{DIR_TO_SET as BFENTITY_DIR_TO_SET, GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS
-    },bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION_0, WORLD_TO_TILE, WORLD_TO_VIRTUAL_0},
+    },bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION_0, WORLD_TO_TILE, WORLD_TO_VIRTUAL},
         bftile::{
             ADD_EDGE as BFTILE_ADD_EDGE, GET_CORNER_ELEVATION as BFTILE_GET_CORNER_ELEVATION, IS_GENTLY_SLOPED as BFTILE_IS_GENTLY_SLOPED,
             IS_IN_ZOO as BFTILE_IS_IN_ZOO, REMOVE_EDGE as BFTILE_REMOVE_EDGE, SNAP_TO_EDGE,
@@ -2311,7 +2311,7 @@ impl ZTHabitatMgr {
     /// `entity_type_ptr` at `+0x128`), gives it the standard visual direction-set treatment (a real
     /// `std::vector<ph_GXLLEAnimSet>`-style bounds-checked index read at `+0x74`/`+0x78`/`+0xcc`, feeding
     /// [`BFENTITY_DIR_TO_SET`] then [`crate::gxmixer::set_set`]), positions it in world space
-    /// ([`WORLD_TO_VIRTUAL_0`] + [`BFENTITY_SET_WORLD_POS`]), adds it to the world
+    /// ([`WORLD_TO_VIRTUAL`] + [`BFENTITY_SET_WORLD_POS`]), adds it to the world
     /// ([`BFWORLDMGR_ADD_ENTITY`]), and registers an undo action for the map editor
     /// ([`ADD_UNDO_ACTION`]) - this last part makes this function, independent of
     /// [`Self::snap_tank_walls_inward`] (its only known caller), a live-UI function in its own right: same
@@ -2396,7 +2396,7 @@ impl ZTHabitatMgr {
 
         let mut virtual_pos = [0i32; 3];
         unsafe {
-            WORLD_TO_VIRTUAL_0.original()(world_map_ptr as *const u32, virtual_pos.as_mut_ptr() as *const i32, &world_pos as *const IVec3 as *const i32)
+            WORLD_TO_VIRTUAL.original()(world_map_ptr as *const u32, virtual_pos.as_mut_ptr() as *const i32, &world_pos as *const IVec3 as *const i32)
         };
         save_to_memory(new_fence_ptr + 0xb4, virtual_pos[0]);
         save_to_memory(new_fence_ptr + 0xb8, virtual_pos[1]);

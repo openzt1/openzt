@@ -4,18 +4,23 @@
 use openzt_detour::generated::{
     bfcoggoal::SET_TARGET_POS as COG_SET_TARGET_POS,
     bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE},
+    bfunit::UPDATE_POSITION,
 };
 
-use super::real_unit::{ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
-use crate::bfunit::{bfunit_offsets, live_support::real_tick as real, BFUnit, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH};
+use super::real_unit::{owned_ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
+use crate::bfbehaviorset::live_support::bind as bind_behavior_set;
+use crate::bfunit::{bfunit_offsets, live_support::real_destinations, live_support::real_tick as real, BFUnit, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH};
 use crate::globals::globals;
-use crate::reimplementation_tests::harness::finish_test;
+use crate::reimplementation_tests::harness::{finish_test, write_success_line};
+use crate::reimplementation_tests::tests::ztkeeper::{median_ns_per_call, PoleTimes, PERF_FAIL_RATIO};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::ztaimgr::live_support::{TargetList, VanillaPool};
 
 const POSITION: u32 = 0x114;
 const NO_POSITION: u32 = 0x0063_9370;
 const TILE_FLAGS: u32 = 0x85;
+/// The behavior set embedded in an entity; a fixture's set must be bound to it before a script can load.
+const BEHAVIOR_SET: u32 = 0x14;
 /// The `BFEntity` byte `stop` sets.
 const ENTITY_STOPPED: u32 = 0xf9;
 
@@ -36,7 +41,8 @@ fn cog_goal(unit: u32) -> Vec<u32> {
         .step_by(4)
         .filter(|&offset| offset != bfunit_offsets::COG_GOAL_OWNER)
         .map(|offset| get_from_memory::<u32>(unit + offset))
-        .map(|word| if word > 0x0100_0000 && word < 0x8000_0000 { 1 } else { word })
+        // Heap pointers can lie above 2 GiB; the top 64 KiB is left alone so that `-1` and its neighbours compare.
+        .map(|word| if word > 0x0100_0000 && word < 0xFFFF_0000 { 1 } else { word })
         .collect()
 }
 
@@ -136,7 +142,7 @@ pub(crate) fn run_bfunit_goal_methods_test(failure_log: &mut Option<std::fs::Fil
                     with_rand_seed(7, || BFUnit(b).stop_everything(clear_goal, idle, clear_queue));
                     let label = format!("{label} stopEverything {clear_goal} {idle} {clear_queue}");
                     compare(&mut failures, &label, state(a), state(b));
-                    compare(&mut failures, &format!("{label} behavior set"), ambient_state(a), ambient_state(b));
+                    compare(&mut failures, &format!("{label} behavior set"), owned_ambient_state(a), owned_ambient_state(b));
                     destroy((a, b));
                 }
 
@@ -277,7 +283,7 @@ pub(crate) fn run_bfunit_decide_test(failure_log: &mut Option<std::fs::File>) ->
         return finish_test(test_name, vec!["no animal in the live zoo".to_string()], failure_log);
     }
     let tiles = tile_pointers(4);
-    let mut walked = 0usize;
+    let (mut walked, mut started) = (0usize, 0usize);
     for &ty in &types {
         for &(from, own_tile) in &tiles {
             for goal in [1u32, 2] {
@@ -287,6 +293,7 @@ pub(crate) fn run_bfunit_decide_test(failure_log: &mut Option<std::fs::File>) ->
                             for sub in [false, true] {
                                 let (a, b) = twins(ty, from);
                                 for unit in [a, b] {
+                                    bind_behavior_set(unit + BEHAVIOR_SET, unit);
                                     save_to_memory(unit + bfunit_offsets::GOAL_ID, goal);
                                     let field = if sub { bfunit_offsets::COG_GOAL_SUB_TILE } else { bfunit_offsets::THOUGHT_STATE };
                                     save_to_memory(unit + field, target_tile);
@@ -300,8 +307,9 @@ pub(crate) fn run_bfunit_decide_test(failure_log: &mut Option<std::fs::File>) ->
                                 let port_answer = with_rand_seed(seed, || if sub { BFUnit(b).decide_sub() } else { BFUnit(b).decide() });
                                 compare(&mut failures, &format!("{label} answer"), real_answer, port_answer);
                                 compare(&mut failures, &format!("{label} state"), state(a), state(b));
-                                compare(&mut failures, &format!("{label} behavior set"), ambient_state(a), ambient_state(b));
+                                compare(&mut failures, &format!("{label} behavior set"), owned_ambient_state(a), owned_ambient_state(b));
                                 walked += usize::from(get_from_memory::<[i32; 3]>(a + bfunit_offsets::DESTINATION) != before);
+                                started += usize::from(real_answer);
                                 destroy((a, b));
                             }
                         }
@@ -310,8 +318,8 @@ pub(crate) fn run_bfunit_decide_test(failure_log: &mut Option<std::fs::File>) ->
             }
         }
     }
-    if walked == 0 {
-        failures.push("no case picked a destination".to_string());
+    if walked == 0 || started == 0 {
+        failures.push(format!("destinations picked: {walked}, movement sets started: {started}"));
     }
     failures.truncate(30);
     finish_test(test_name, failures, failure_log)
@@ -409,6 +417,108 @@ pub(crate) fn run_bfunit_movement_tick_test(failure_log: &mut Option<std::fs::Fi
     finish_test(test_name, failures, failure_log)
 }
 
+/// `BFUNIT_PATHED_MOVEMENT_LIVE`: `updatePosition` of a unit walking a path `getPath` found. Vanilla is run twice
+/// first, so a divergence between its own runs is told apart from one between vanilla and the port.
+pub(crate) fn run_bfunit_pathed_movement_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFUNIT_PATHED_MOVEMENT_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let types = live_animal_types(2);
+    if types.is_empty() {
+        return finish_test(test_name, vec!["no animal in the live zoo".to_string()], failure_log);
+    }
+    let tiles = tile_pointers(5);
+    let (mut paths, mut moved) = (0usize, 0usize);
+    for &ty in &types {
+        for &(from, _) in &tiles {
+            for &(to, to_tile) in &tiles {
+                if from == to {
+                    continue;
+                }
+                let grid: [i32; 3] = get_from_memory(to_tile + std::mem::offset_of!(crate::ztmapview::BFTile, pos) as u32);
+                for elapsed in [16u32, 64] {
+                    let run = |port: bool| {
+                        let unit = build_unit(ty);
+                        place_at(unit, from);
+                        save_to_memory(unit + bfunit_offsets::SPEED, 400u32);
+                        with_rand_seed(9, || {
+                            let found = real_destinations::get_path(unit, grid.as_ptr() as u32, 0);
+                            real_destinations::set_grid_dest(unit, grid.as_ptr() as u32);
+                            save_to_memory(unit + bfunit_offsets::MOVING, 1u8);
+                            let length = TargetList::of_unit(unit).positions().len();
+                            let snapshots: Vec<(State, u32)> = (0..40)
+                                .map(|_| {
+                                    if port {
+                                        BFUnit(unit).update_position(elapsed);
+                                    } else {
+                                        real::update_position(unit, elapsed);
+                                    }
+                                    (state(unit), unsafe { BFENTITY_GET_TILE.hooked()(unit as *const u32) } as u32)
+                                })
+                                .collect();
+                            unsafe { TargetList::of_unit(unit).clear(&mut VanillaPool) };
+                            for &(_, tile) in &snapshots {
+                                if tile != 0 {
+                                    crate::vanilla_list::remove_matching(get_from_memory(tile), unit);
+                                }
+                            }
+                            destroy_unit(unit);
+                            (found, length, snapshots)
+                        })
+                    };
+                    let label = format!("type {ty:#x} {from:?} -> {to:?} elapsed {elapsed}");
+                    let (first, second, port) = (run(false), run(false), run(true));
+                    paths += usize::from(first.1 != 0);
+                    moved += usize::from(first.2.first().map(|s| s.0.position) != first.2.last().map(|s| s.0.position));
+                    for (what, other) in [("vanilla twice", &second), ("vanilla and port", &port)] {
+                        if (first.0, first.1) != (other.0, other.1) {
+                            failures.push(format!("{label} {what}: (found, path length) {:?} and {:?}", (first.0, first.1), (other.0, other.1)));
+                        } else if let Some(step) = first.2.iter().zip(&other.2).position(|(x, y)| x != y) {
+                            failures.push(format!("{label} {what}: update {step} {:?} and {:?}", first.2[step], other.2[step]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if paths == 0 || moved == 0 {
+        failures.push(format!("paths found: {paths}, units that moved: {moved}"));
+    }
+    failures.truncate(12);
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFUNIT_TICK_PERF_LIVE`: the cost of `updatePosition` on a unit that is not moving, where the forwarding wrapper
+/// is the largest share of the call.
+pub(crate) fn run_bfunit_tick_perf_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::hint::black_box;
+
+    let test_name = "BFUNIT_TICK_PERF_LIVE";
+    if cfg!(debug_assertions) {
+        write_success_line(failure_log, &format!("{test_name} (skipped: debug build)"));
+        return false;
+    }
+    let types = live_animal_types(1);
+    let Some(&ty) = types.first() else {
+        return finish_test(test_name, vec!["no animal in the live zoo".to_string()], failure_log);
+    };
+    const CALLS: usize = 10_000;
+    let unit = build_unit(ty);
+    place_at(unit, sample_tiles(1)[0]);
+    // The first update builds the move object.
+    real::update_position(unit, 16);
+    let mut vanilla = || (0..CALLS).for_each(|_| real::update_position(black_box(unit), 16));
+    let mut port = || (0..CALLS).for_each(|_| BFUnit(black_box(unit)).update_position(16));
+    let mut hooked = || (0..CALLS).for_each(|_| unsafe { UPDATE_POSITION.hooked()(black_box(unit) as *const u32, 16) });
+    let times = median_ns_per_call(&mut [&mut vanilla, &mut port, &mut hooked], 9, CALLS);
+    destroy_unit(unit);
+    let result = PoleTimes { label: "updatePosition (idle unit)".to_string(), vanilla: times[0], port: times[1], hooked: times[2] };
+    if result.hooked / result.vanilla > PERF_FAIL_RATIO {
+        return finish_test(test_name, vec![format!("hooked is more than {PERF_FAIL_RATIO}x vanilla: {}", result.summary())], failure_log);
+    }
+    write_success_line(failure_log, &format!("{test_name} ({})", result.summary()));
+    false
+}
+
 /// `BFUNIT_RUN_BEHAVIOR_SET_LIVE`: `runBehaviorSet` with nothing queued, with a queued call of the type's own ambient
 /// set, and with a set that keeps running.
 pub(crate) fn run_bfunit_run_behavior_set_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -432,7 +542,7 @@ pub(crate) fn run_bfunit_run_behavior_set_test(failure_log: &mut Option<std::fs:
                             queue_call(unit, &name);
                         }
                     }
-                    let before = ambient_state(a);
+                    let before = owned_ambient_state(a);
                     let label = format!("type {ty:#x} queued={queued} keeps={keeps_running} seed={seed}");
                     with_rand_seed(seed, || {
                         real::run_behavior_set(a);
@@ -442,9 +552,9 @@ pub(crate) fn run_bfunit_run_behavior_set_test(failure_log: &mut Option<std::fs:
                         BFUnit(b).run_behavior_set();
                         BFUnit(b).run_behavior_set();
                     });
-                    compare(&mut failures, &format!("{label} behavior set"), ambient_state(a), ambient_state(b));
+                    compare(&mut failures, &format!("{label} behavior set"), owned_ambient_state(a), owned_ambient_state(b));
                     compare(&mut failures, &format!("{label} state"), state(a), state(b));
-                    ran += usize::from(ambient_state(a) != before);
+                    ran += usize::from(owned_ambient_state(a) != before);
                     destroy((a, b));
                 }
             }

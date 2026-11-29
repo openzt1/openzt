@@ -633,8 +633,14 @@ pub(crate) mod live_support {
     }
 
     pub(crate) fn with_standalone_mgr<R>(specs: &[GeneratedBranch], f: impl FnOnce(&mut ZTResearchMgr) -> R) -> R {
-        let mut mgr = Box::new(ZTResearchMgr { pad0: [0; 8], elapsed_ticks: 0, branch_array: ZTArray::from_raw_parts(0, 0, 0), _live: Default::default() });
-        with_synthetic_branches(&mut mgr, specs, f)
+        // `load`/`forceResearch` reach vanilla's `pickRandomProgram`, which reads the flag byte at `+0x18` of the
+        // global manager.
+        let mut wrapper = Box::new(MgrWithZeroedExpansionFlag {
+            mgr: ZTResearchMgr { pad0: [0; 8], elapsed_ticks: 0, branch_array: ZTArray::from_raw_parts(0, 0, 0), _live: Default::default() },
+            always_check_expansion_flag: 0,
+            _pad: [0; 3],
+        });
+        with_synthetic_branches(&mut wrapper.mgr, specs, f)
     }
 
     fn global_slot_address() -> u32 {

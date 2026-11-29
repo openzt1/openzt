@@ -12,19 +12,20 @@
 use std::ffi::CStr;
 
 use openzt_detour::generated::{
-    bfbscall::{CONSTRUCTOR as BFBSCALL_CONSTRUCTOR, SAVE as BFBSCALL_SAVE},
-    bfcoggoal::{CONSTRUCTOR as BFCOGGOAL_CONSTRUCTOR, LOAD as BFCOGGOAL_LOAD, SAVE as BFCOGGOAL_SAVE},
+    bfbscall::{CONSTRUCTOR as BFBSCALL_CONSTRUCTOR, LOAD as BFBSCALL_LOAD, SAVE as BFBSCALL_SAVE},
+    bfcoggoal::{CONSTRUCTOR as BFCOGGOAL_CONSTRUCTOR, DESTRUCTOR as BFCOGGOAL_DESTRUCTOR, LOAD as BFCOGGOAL_LOAD, SAVE as BFCOGGOAL_SAVE},
     bfconfigfile::{GET_INT_LIST, GET_STRING_LIST},
     bfentity::{INIT as BFENTITY_INIT, MORPH as BFENTITY_MORPH},
-    bfmap::{ADD_ENTITY as BFMAP_ADD_ENTITY, ADD_UNIT as BFMAP_ADD_UNIT, REMOVE_ENTITY as BFMAP_REMOVE_ENTITY, TILE_TO_WORLD, WORLD_TO_VIRTUAL_1 as BFMAP_REMOVE_UNIT},
-    bfmovemod::DESTRUCTOR as BFCOGGOAL_DESTRUCTOR,
+    bfmap::{ADD_ENTITY as BFMAP_ADD_ENTITY, ADD_UNIT as BFMAP_ADD_UNIT, REMOVE_ENTITY as BFMAP_REMOVE_ENTITY, REMOVE_UNIT as BFMAP_REMOVE_UNIT, TILE_TO_WORLD},
+    bfmovemod::{LOAD as BFMOVEMOD_LOAD, SAVE as BFMOVEMOD_SAVE},
     bfunit::{ADD_TO_MAP, CLEAR_STATE_VARIABLES, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, INIT, INIT_AFTER_LOAD, INIT_AMBIENT_ANIMS, LOAD, MORPH, REMOVE_FROM_MAP, SAVE},
     gxmixer::SET_BASE_0 as GXMIXER_SET_BASE,
     msvc_std_vector_t_4::VECTOR_T_4,
+    msvc_std_vectorambientanim::{CONSTRUCT_ELEMENT as AMBIENT_CONSTRUCT, INSERT_N as AMBIENT_INSERT_N},
+    msvc_std_vectorbfevent::ALLOCATE_AND_COPY as EVENTS_ALLOCATE_AND_COPY,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_28},
     standalone::OPERATOR_DELETE,
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -37,19 +38,6 @@ use crate::{
     ztaimgr::{make_link, release_anim, LinkVector, TargetList, VanillaPool},
     ztmegatilemgr::entity_type_matches,
 };
-
-/// `BFBSCall::load(file, version)`, absent from `generated.rs`.
-const BFBSCALL_LOAD: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32) -> u32> = FunctionDef::new(0x0045_4d93);
-/// `BFMoveMod::load(file, version)`, absent from `generated.rs`.
-const BFMOVEMOD_LOAD: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32) -> u32> = FunctionDef::new(0x0045_6f0a);
-/// `BFMoveMod::save(file)`, absent from `generated.rs`.
-const BFMOVEMOD_SAVE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32> = FunctionDef::new(0x0047_73db);
-/// `vector<BFEvent>::allocate_and_copy(count, first, last)`, absent from `generated.rs`.
-const EVENTS_ALLOCATE_AND_COPY: FunctionDef<unsafe extern "stdcall" fn(u32, u32, u32) -> u32> = FunctionDef::new(0x0060_2c8b);
-/// `vector<AmbientAnim>::insert_n(position, value, count)`, absent from `generated.rs`.
-const AMBIENT_INSERT_N: FunctionDef<unsafe extern "thiscall" fn(u32, u32, *const u32, u32)> = FunctionDef::new(0x004f_ca44);
-/// `vector<AmbientAnim>::construct_element(destination, value)`, absent from `generated.rs`.
-const AMBIENT_CONSTRUCT: FunctionDef<unsafe extern "cdecl" fn(u32, *const u32)> = FunctionDef::new(0x004f_ce16);
 
 const BFUNIT_VTABLE: u32 = 0x0062_fd58;
 /// A path-step list node, the sentinel included.
@@ -238,7 +226,7 @@ impl BFUnit {
         let buffer = if begin == 0 {
             unsafe { POOL_ALLOCATE.hooked()(bytes) as u32 }
         } else {
-            let copy = unsafe { EVENTS_ALLOCATE_AND_COPY.hooked()(EVENTS_RESERVED, begin, end) };
+            let copy = unsafe { EVENTS_ALLOCATE_AND_COPY.hooked()(EVENTS_RESERVED, begin as *const u32, end as *const u32) as u32 };
             unsafe { DEALLOCATE_N_28.hooked()(begin as *const u32, count(begin, capacity)) };
             copy
         };
@@ -380,7 +368,7 @@ impl BFUnit {
         ok &= write(at(bfunit_offsets::FIELD_204), 1);
         ok &= write(at(bfunit_offsets::PLACED_AS_ENTITY), 1);
         ok &= write(at(bfunit_offsets::VERTICAL_DIRECTION), 4);
-        ok &= low_byte_bool(unsafe { BFMOVEMOD_SAVE.hooked()(at(bfunit_offsets::MOVE_MODE) as *const u32, file as *const u32) });
+        ok &= low_byte_bool(unsafe { BFMOVEMOD_SAVE.hooked()(at(bfunit_offsets::MOVE_MODE) as *const u32, signed) });
         ok &= unsafe { write_file_string(signed, at(bfunit_offsets::MOVE_TARGET_BEGIN) as *const RawString) };
         ok &= write(at(bfunit_offsets::ANIM_SPEED_PERCENT), 2);
         let base = unsafe { save_entity(self.0, signed) };
@@ -432,7 +420,7 @@ impl BFUnit {
             if !ok {
                 return false;
             }
-            ok &= low_byte_bool(unsafe { BFBSCALL_LOAD.hooked()(at(bfunit_offsets::BS_CALL) as *const u32, words, version) });
+            ok &= unsafe { BFBSCALL_LOAD.hooked()(at(bfunit_offsets::BS_CALL) as *const u32, bytes, version) } != 0;
             let mut count = 0i32;
             ok &= read(std::ptr::addr_of_mut!(count) as u32, 4);
             if !ok {
@@ -463,7 +451,7 @@ impl BFUnit {
         }
         if gates.vertical_direction_and_move_mod {
             ok &= read(at(bfunit_offsets::VERTICAL_DIRECTION), 4);
-            ok &= low_byte_bool(unsafe { BFMOVEMOD_LOAD.hooked()(at(bfunit_offsets::MOVE_MODE) as *const u32, words, version) });
+            ok &= low_byte_bool(unsafe { BFMOVEMOD_LOAD.hooked()(at(bfunit_offsets::MOVE_MODE) as *const u32, bytes, version) });
         }
         if gates.move_target {
             ok &= unsafe { read_file_string(bytes, at(bfunit_offsets::MOVE_TARGET_BEGIN) as *const RawString) };
@@ -507,9 +495,9 @@ impl BFUnit {
                 let entry = [get_from_memory(levels[0] + index * 8), get_from_memory(levels[0] + index * 8 + 4), begin, end, capacity];
                 let tail: u32 = get_from_memory(list + 4);
                 if tail == get_from_memory::<u32>(list + 8) {
-                    unsafe { AMBIENT_INSERT_N.hooked()(list, tail, entry.as_ptr(), 1) };
+                    unsafe { AMBIENT_INSERT_N.hooked()(list as *const u32, tail as *const u32, entry.as_ptr(), 1 as *const u32) };
                 } else {
-                    unsafe { AMBIENT_CONSTRUCT.hooked()(tail, entry.as_ptr()) };
+                    unsafe { AMBIENT_CONSTRUCT.hooked()(tail as *const u32, entry.as_ptr()) };
                     save_to_memory(list + 4, get_from_memory::<u32>(list + 4) + AMBIENT_ENTRY_SIZE);
                 }
             }

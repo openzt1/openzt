@@ -9,8 +9,6 @@
 //! Vanilla faults on a null entity type in `getMinHeight`/`getMaxHeight` (the port answers `0`), on a diagonal edge
 //! that leads off the map (the port answers the sentinel) and in the turn cost of a unit that is on no tile (the port
 //! charges none).
-//!
-//! `tileFilter` takes two stack arguments (`RET 0x8`) that the generated entry omits, so it is declared here.
 
 use openzt_detour::generated::{
     bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS, VALIDATE_POSITION as BFENTITY_VALIDATE_POSITION},
@@ -18,10 +16,9 @@ use openzt_detour::generated::{
     bftile::{GET_CORNER_ELEVATION, HAS_UNIT, IS_CLEAR_FOR_WALK_BY, IS_GENTLY_SLOPED, IS_IN_ZOO},
     bfunit::{
         CAN_IGNORE_BLOCKING, CHECK_ELEVATION, CLIFFS_OK, FENCES_OK, GET_COST, GET_EDGE_COST, GET_HEIGHT_ABOVE_TERRAIN, GET_MAX_HEIGHT, GET_MIN_HEIGHT, GET_PATH_COST,
-        GET_TERRAIN_COST, IS_BLOCKED, IS_MAX_COST_FOR_ALL, IS_NON_PATH_STEEP, IS_SAME_TILE, IS_SNAP_TO_GROUND, SET_HEIGHT_ABOVE_TERRAIN, VALIDATE_POSITION,
+        GET_TERRAIN_COST, IS_BLOCKED, IS_MAX_COST_FOR_ALL, IS_NON_PATH_STEEP, IS_SAME_TILE, IS_SNAP_TO_GROUND, SET_HEIGHT_ABOVE_TERRAIN, TILE_FILTER, VALIDATE_POSITION,
     },
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -32,9 +29,6 @@ use crate::{
     ztmapview::BFTile,
     ztmegatilemgr::entity_type_matches,
 };
-
-/// `BFUnit::tileFilter(tile, flag)`; the flag is unused.
-const BFUNIT_TILE_FILTER: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, bool) -> u32> = FunctionDef::new(0x0042_3ac2);
 
 const MAX_COST_RVA: u32 = 0x0023_5494;
 /// The type-cast argument `isBlocked` passes when it asks whether the unit is an entity.
@@ -420,9 +414,10 @@ mod detours {
         BFUnit(this as u32).cliffs_ok(tile as u32, direction)
     }
 
-    #[detour(BFUNIT_TILE_FILTER)]
-    unsafe extern "thiscall" fn tile_filter(this: *const u32, tile: *const u32, _flag: bool) -> u32 {
-        u32::from(BFUnit(this as u32).tile_filter(tile as u32))
+    /// The flag is unused.
+    #[detour(TILE_FILTER)]
+    unsafe extern "thiscall" fn tile_filter(this: *const u32, tile: *const u32, _flag: bool) -> bool {
+        BFUnit(this as u32).tile_filter(tile as u32)
     }
 
     #[detour(IS_BLOCKED)]
@@ -505,8 +500,8 @@ mod detours {
         pub(crate) fn cliffs_ok(this: u32, tile: u32, direction: u32) -> bool {
             unsafe { super::CLIFFS_OK_DETOUR.call(this as *const u32, tile as *const u32, direction) }
         }
-        pub(crate) fn tile_filter(this: u32, tile: u32) -> u32 {
-            unsafe { super::BFUNIT_TILE_FILTER_DETOUR.call(this as *const u32, tile as *const u32, false) }
+        pub(crate) fn tile_filter(this: u32, tile: u32) -> bool {
+            unsafe { super::TILE_FILTER_DETOUR.call(this as *const u32, tile as *const u32, false) }
         }
         pub(crate) fn is_blocked(this: u32, tile: u32) -> u32 {
             unsafe { super::IS_BLOCKED_DETOUR.call(this as *const u32, tile as *const std::ffi::c_void) }

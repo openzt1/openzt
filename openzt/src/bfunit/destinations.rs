@@ -13,14 +13,13 @@ use openzt_detour::generated::{
     bfcoggoal::{SET_TARGET_POS as BFCOGGOAL_SET_TARGET_POS, SET_TARGET_POS_SUB as BFCOGGOAL_SET_TARGET_POS_SUB},
     bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE, SET_BS as BFENTITY_SET_BS, SET_DIRECTION as BFENTITY_SET_DIRECTION, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
     bfmap::{GET_NEAREST_DIRECTION_0 as BFMAP_GET_NEAREST_DIRECTION, TILE_TO_WORLD},
-    bftile::ADD_UNIT as BFTILE_ADD_UNIT,
+    bftile::{ADD_UNIT as BFTILE_ADD_UNIT, REMOVE_UNIT as BFTILE_REMOVE_UNIT},
     bfunit::{
         FACE_AWAY_FROM_TILE, FACE_TOWARD_ENTITY, FACE_TOWARD_TILE, GET_DEST_TILE, GET_PATH_0, GET_PATH_1, GO_TO_DEST_0, GO_TO_DEST_1, GO_TO_DEST_SUB, GO_TO_DEST_SUB_0X4A8C55,
         SET_DEST_TILE, SET_GRID_DEST, SET_MOVE_TARGET, SET_SPEED, SET_WORLD_DEST_0, SET_WORLD_DEST_1, TELEPORT,
     },
     msvc_std_basic_string::ASSIGN_0X4AB456 as STRING_ASSIGN,
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -32,9 +31,6 @@ use crate::{
     vanilla_string::object_bytes,
     ztmapview::BFTile,
 };
-
-/// `BFTile::removeUnit(unit)`, absent from `generated.rs`.
-const BFTILE_REMOVE_UNIT: FunctionDef<unsafe extern "thiscall" fn(u32, u32)> = FunctionDef::new(0x0041_21ed);
 
 /// The `std::string` `"0"`, the move-target name that stands for none.
 const NO_TARGET_NAME: u32 = 0x0063_9500;
@@ -303,7 +299,7 @@ impl BFUnit {
         self.stop(1, 1);
         let own = tile_of(self.0) as u32;
         if own != 0 {
-            unsafe { BFTILE_REMOVE_UNIT.hooked()(own, self.0) };
+            unsafe { BFTILE_REMOVE_UNIT.hooked()(own as *const u32, self.0 as *const i32) };
         }
         // `addUnit` always answers true.
         unsafe { BFTILE_ADD_UNIT.hooked()(tile as *const u32, self.0 as *const u32) };

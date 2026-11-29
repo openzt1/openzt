@@ -37,8 +37,8 @@ use crate::{
 const BUILDING_TAG_RVA: u32 = 0x0023_8680;
 const RNG_STATE_RVA: u32 = 0x0023_8060;
 const TRASH_CAN_TYPE_ID: u32 = 0x1779;
-/// How much of `ZTGameMgr` a payment can write: cash and the embedded `ZooStatus`.
-const GAME_BYTES: u32 = 0x1200;
+/// The whole of `ZTGameMgr`: a payment writes its cash and embedded `ZooStatus`.
+const GAME_BYTES: u32 = std::mem::size_of::<crate::ztgamemgr::ZTGameMgr>() as u32;
 const GUESTS: usize = 3;
 /// How many vtable entries a scripted copy of a guest's or a building's vtable keeps.
 const VTABLE_SLOTS: u32 = 220;

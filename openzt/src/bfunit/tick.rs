@@ -18,13 +18,13 @@ use openzt_detour::generated::{
         CLEAR_BS as BFENTITY_CLEAR_BS, CLEAR_BSAND_QUEUE as BFENTITY_CLEAR_BS_AND_QUEUE, GET_GRID_POS as BFENTITY_GET_GRID_POS,
         SET_BS as BFENTITY_SET_BS, SET_QUEUED_CALL as BFENTITY_SET_QUEUED_CALL,
     },
+    bfmap::GET_NEAREST_DIRECTION_1 as BFMAP_GET_NEAREST_DIRECTION,
     bfmovemod::UPDATE as BFMOVEMOD_UPDATE,
     bfunit::{
         ABORT_GOAL, CHECK_DONE, CHECK_DONE_SUB, DECIDE, DECIDE_SUB, GET_NEXT_POS, GOAL_SET, INTO_NEW_TILE, INVALIDATE_TARGET, PICK_DEST, REACHED_DESTINATION,
         RUN_BEHAVIOR_SET, STOP_EVERYTHING, UPDATE_GOALS, UPDATE_POSITION, UPDATE_SUB_GOALS,
     },
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -35,10 +35,6 @@ use crate::{
     vanilla_string::object_bytes,
     ztaimgr::{TargetList, VanillaPool},
 };
-
-/// `BFMap::getNearestDirection(delta)`: the direction (`0..=7`) of the `x`/`y` offset, or `-1` for none. The map
-/// arrives in `ECX` and `EDX` is unused. `generated.rs` declares an `f32` return; the answer is the integer in `EAX`.
-const GET_NEAREST_DIRECTION_OF: FunctionDef<unsafe extern "fastcall" fn(u32, u32, *const i32) -> i32> = FunctionDef::new(0x0044_0b46);
 
 /// The empty C string `runBehaviorSet` queues as the next call's name.
 const EMPTY_CALL_NAME: u32 = 0x0063_8084;
@@ -287,11 +283,11 @@ impl BFUnit {
     }
 
     /// `BFUnit::getNextPos(out, outDirection, step)` (`0x00499be7`): the world position `step` units on towards the
-    /// destination, and the direction of that move.
+    /// destination, and the direction (`0..=7`, or `-1` for none) of that move.
     pub fn get_next_pos(self, out: u32, direction_out: u32, step: u32) {
         let (next, delta) = next_step(self.read(POSITION), self.read(bfunit_offsets::DESTINATION), step);
         crate::util::save_to_memory(out, next);
-        let direction = unsafe { GET_NEAREST_DIRECTION_OF.hooked()(map() as u32, 0, delta.as_ptr()) };
+        let direction = unsafe { BFMAP_GET_NEAREST_DIRECTION.hooked()(map() as u32, 0, delta.as_ptr()) };
         crate::util::save_to_memory(direction_out, direction);
     }
 
@@ -348,13 +344,13 @@ mod detours {
     }
 
     #[detour(CHECK_DONE)]
-    unsafe extern "thiscall" fn check_done(this: *const u32) -> u32 {
-        u32::from(BFUnit(this as u32).check_done())
+    unsafe extern "thiscall" fn check_done(this: *const u32) -> bool {
+        BFUnit(this as u32).check_done()
     }
 
     #[detour(CHECK_DONE_SUB)]
-    unsafe extern "thiscall" fn check_done_sub(this: *const u32) -> u32 {
-        u32::from(BFUnit(this as u32).check_done_sub())
+    unsafe extern "thiscall" fn check_done_sub(this: *const u32) -> bool {
+        BFUnit(this as u32).check_done_sub()
     }
 
     #[detour(INTO_NEW_TILE)]
@@ -368,13 +364,13 @@ mod detours {
     }
 
     #[detour(DECIDE)]
-    unsafe extern "thiscall" fn decide(this: *const u32) -> u32 {
-        u32::from(BFUnit(this as u32).decide())
+    unsafe extern "thiscall" fn decide(this: *const u32) -> bool {
+        BFUnit(this as u32).decide()
     }
 
     #[detour(DECIDE_SUB)]
-    unsafe extern "thiscall" fn decide_sub(this: *const u32) -> u32 {
-        u32::from(BFUnit(this as u32).decide_sub())
+    unsafe extern "thiscall" fn decide_sub(this: *const u32) -> bool {
+        BFUnit(this as u32).decide_sub()
     }
 
     #[detour(GET_NEXT_POS)]
@@ -421,10 +417,10 @@ mod detours {
             unsafe { super::UPDATE_SUB_GOALS_DETOUR.call(this as *const u32) }
         }
         pub(crate) fn check_done(this: u32) -> bool {
-            unsafe { super::CHECK_DONE_DETOUR.call(this as *const u32) & 0xff != 0 }
+            unsafe { super::CHECK_DONE_DETOUR.call(this as *const u32) }
         }
         pub(crate) fn check_done_sub(this: u32) -> bool {
-            unsafe { super::CHECK_DONE_SUB_DETOUR.call(this as *const u32) & 0xff != 0 }
+            unsafe { super::CHECK_DONE_SUB_DETOUR.call(this as *const u32) }
         }
         pub(crate) fn into_new_tile(this: u32, direction: u32) {
             unsafe { super::INTO_NEW_TILE_DETOUR.call(this as *const u32, direction) }
@@ -433,10 +429,10 @@ mod detours {
             unsafe { super::REACHED_DESTINATION_DETOUR.call(this as *const u32, position as *const glam::IVec3) }
         }
         pub(crate) fn decide(this: u32) -> bool {
-            unsafe { super::DECIDE_DETOUR.call(this as *const u32) & 0xff != 0 }
+            unsafe { super::DECIDE_DETOUR.call(this as *const u32) }
         }
         pub(crate) fn decide_sub(this: u32) -> bool {
-            unsafe { super::DECIDE_SUB_DETOUR.call(this as *const u32) & 0xff != 0 }
+            unsafe { super::DECIDE_SUB_DETOUR.call(this as *const u32) }
         }
         pub(crate) fn get_next_pos(this: u32, out: u32, direction_out: u32, step: u32) {
             unsafe { super::GET_NEXT_POS_DETOUR.call(this as *const u32, out as *const glam::IVec3, direction_out as *const u32, step) }

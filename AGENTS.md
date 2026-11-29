@@ -641,12 +641,19 @@ float-to-int conversion that depended on an uninitialised field (see below).
 In PowerShell the quoted path needs the `&` call operator:
 
 ```powershell
-& "C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\gflags.exe" /p /enable zoo.exe /full /size 0x1 0x2000
+& "C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\gflags.exe" /p /enable zoo.exe /full /size 1 8192
 & "C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\gflags.exe" /p                          # list: expect "full size traces"
 & "C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\gflags.exe" /p /disable zoo.exe         # always turn it off afterwards
 ```
 
-- **Always pass `/size 0x1 0x2000`.** Plain `/full` makes large allocations fail in a 32-bit process.
+- **Give the sizes in decimal and check what was stored.** `gflags` stores hex values as `0`, which leaves
+  page heap on but guarding next to nothing. `PageHeapSizeRangeStart`/`End` under
+  `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\zoo.exe` must read `0x1`
+  and `0x2000`; reading them needs no elevation.
+- **The test battery does not fit in one process under full page heap.** It dies partway with a Rust
+  `rust_oom` abort (`c0000409`) or a write through a null pointer. Run it in batches with
+  `OPENZT_TEST_ONLY` (comma-separated name substrings).
+- **Always pass `/size 1 8192`.** Plain `/full` makes large allocations fail in a 32-bit process.
   Vanilla does not check `operator_new` for NULL, so loading a save then crashes writing through a null
   `this` (the 125x125 tile array is about 2.2 MB). That crash is an artifact, not a bug. The size filter
   keeps full page heap on small blocks (strings, call objects, list nodes) where overreads live.

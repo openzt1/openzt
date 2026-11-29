@@ -21,7 +21,7 @@ use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_DIRECTION, SET_WORLD_POS},
         bfentitytype::FIND_ANIM,
-        bfmap::WORLD_TO_VIRTUAL_0 as WORLD_TO_VIRTUAL,
+        bfmap::WORLD_TO_VIRTUAL,
         poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
         ztbuilding::{
             ADD_USER, BUY_ITEM, CAN_ADD_USER, EMPTY_GRANDSTANDS, GET_FUN_GIFT_IF_AVAILABLE, HAS_OPEN_SLOT, REMOVE_ALL_USERS, REMOVE_ITEMS,

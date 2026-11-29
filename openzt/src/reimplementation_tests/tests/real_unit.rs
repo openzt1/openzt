@@ -2020,6 +2020,15 @@ pub(super) fn ambient_state(unit: u32) -> (Vec<u8>, u8, Vec<bfbehaviorset_live_s
     )
 }
 
+/// [`ambient_state`] with each set's owner reduced to whether it is `unit`, so twins with bound sets compare.
+pub(super) fn owned_ambient_state(unit: u32) -> (Vec<u8>, u8, Vec<bfbehaviorset_live_support::SetSnapshot>) {
+    let mut state = ambient_state(unit);
+    for set in &mut state.2 {
+        set.entity = u32::from(set.entity == unit);
+    }
+    state
+}
+
 /// A leaked ambient list `{begin, end, cap}` of `{minimum, maximum, name}` entries.
 fn ambient_list(entries: &[(i32, i32, &[u8])]) -> u32 {
     let mut words: Vec<u32> = Vec::new();

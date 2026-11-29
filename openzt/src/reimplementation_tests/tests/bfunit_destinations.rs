@@ -3,8 +3,10 @@
 
 use openzt_detour::generated::bfentity::GET_TILE as BFENTITY_GET_TILE;
 
-use super::real_unit::{ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
-use crate::bfunit::{bfunit_offsets, live_support::real_destinations as real, BFUnit, MOVE_MODE_FREE, MOVE_MODE_PATH};
+use super::bfunit_lifecycle::{attach_move_object, move_object_state};
+use super::real_unit::{owned_ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
+use crate::bfbehaviorset::live_support::bind as bind_behavior_set;
+use crate::bfunit::{bfunit_offsets, live_support::real_destinations as real, BFUnit, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH};
 use crate::globals::globals;
 use crate::reimplementation_tests::harness::finish_test;
 use crate::util::{get_from_memory, save_to_memory};
@@ -29,7 +31,8 @@ fn cog_goal(unit: u32) -> Vec<u32> {
         .step_by(4)
         .filter(|&offset| offset != bfunit_offsets::COG_GOAL_OWNER)
         .map(|offset| get_from_memory::<u32>(unit + offset))
-        .map(|word| if word > 0x0100_0000 && word < 0x8000_0000 { 1 } else { word })
+        // Heap pointers can lie above 2 GiB; the top 64 KiB is left alone so that `-1` and its neighbours compare.
+        .map(|word| if word > 0x0100_0000 && word < 0xFFFF_0000 { 1 } else { word })
         .collect()
 }
 
@@ -51,6 +54,30 @@ pub(crate) fn run_bfunit_destination_setters_test(failure_log: &mut Option<std::
     let types = live_animal_types(2);
     if types.is_empty() {
         return finish_test(test_name, vec!["no animal in the live zoo".to_string()], failure_log);
+    }
+    // `setWorldDest` resets a move object: a `BF3DPathMove` raises its flag byte, the others ignore it.
+    for &ty in &types {
+        for mode in [MOVE_MODE_FREE, MOVE_MODE_PATH, MOVE_MODE_3D_PATH] {
+            for (name, set_real) in [("setWorldDest", real::set_world_dest as fn(u32, u32)), ("setWorldDest copy", real::set_world_dest_copy)] {
+                let (a, b) = (build_unit(ty), build_unit(ty));
+                for unit in [a, b] {
+                    attach_move_object(unit, mode);
+                    if mode == MOVE_MODE_3D_PATH {
+                        save_to_memory(get_from_memory::<u32>(unit + bfunit_offsets::MOVE_OBJECT) + 0x30, 0u8);
+                    }
+                }
+                let target = [200i32, 300, 16];
+                set_real(a, target.as_ptr() as u32);
+                BFUnit(b).set_world_dest(target.as_ptr() as u32);
+                compare(&mut failures, &format!("{name} mode {mode} destination"), destination(a), destination(b));
+                compare(&mut failures, &format!("{name} mode {mode} move object"), move_object_state(a), move_object_state(b));
+                if mode == MOVE_MODE_3D_PATH && move_object_state(a).map(|state| state.2) != Some(1) {
+                    failures.push(format!("{name}: the 3D move object was not reset"));
+                }
+                destroy_unit(a);
+                destroy_unit(b);
+            }
+        }
     }
     let tiles = tile_pointers(10);
     let world = globals().ztworldmgr();
@@ -146,7 +173,7 @@ pub(crate) fn run_bfunit_go_to_dest_test(failure_log: &mut Option<std::fs::File>
     let tile = sample_tiles(1)[0];
     let walk = VanillaString::new("bWalk");
     let none: [i32; 3] = get_from_memory(NO_POSITION);
-    let mut started = 0usize;
+    let (mut changed, mut started) = (0usize, 0usize);
     for ty in types {
         for has_destination in [false, true] {
             for finished in [0u8, 1] {
@@ -155,13 +182,17 @@ pub(crate) fn run_bfunit_go_to_dest_test(failure_log: &mut Option<std::fs::File>
                         let label = format!("type {ty:#x} dest={has_destination} finished={finished} mode={mode} variant={variant} arg={argument}");
                         let (a, b) = (build_unit(ty), build_unit(ty));
                         for unit in [a, b] {
+                            // Only a bound behavior set can load a script, so `finished == 0` covers a started set.
+                            if finished == 0 {
+                                bind_behavior_set(unit + 0x14, unit);
+                            }
                             place_at(unit, tile);
                             save_to_memory(unit + bfunit_offsets::DESTINATION, if has_destination { [200, 300, 0] } else { none });
                             save_to_memory(unit + bfunit_offsets::FINISHED, finished);
                             save_to_memory(unit + bfunit_offsets::MOVE_MODE, mode);
                         }
                         let force = argument as i8;
-                        let before = ambient_state(a);
+                        let before = owned_ambient_state(a);
                         let real_answer = with_rand_seed(11, || match variant {
                             0 => real::go_to_dest(a, walk.as_ptr() as u32, 1, force),
                             1 => real::go_to_dest_moving(a, argument != 0, 1),
@@ -176,9 +207,10 @@ pub(crate) fn run_bfunit_go_to_dest_test(failure_log: &mut Option<std::fs::File>
                             _ => port.go_to_dest_sub(argument != 0),
                         });
                         compare(&mut failures, &format!("{label} answer"), real_answer, port_answer);
-                        compare(&mut failures, &format!("{label} behavior set"), ambient_state(a), ambient_state(b));
+                        compare(&mut failures, &format!("{label} behavior set"), owned_ambient_state(a), owned_ambient_state(b));
                         compare(&mut failures, &format!("{label} cog goal"), cog_goal(a), cog_goal(b));
-                        started += usize::from(ambient_state(a) != before);
+                        changed += usize::from(owned_ambient_state(a) != before);
+                        started += usize::from(real_answer);
                         destroy_unit(a);
                         destroy_unit(b);
                     }
@@ -186,8 +218,8 @@ pub(crate) fn run_bfunit_go_to_dest_test(failure_log: &mut Option<std::fs::File>
             }
         }
     }
-    if started == 0 {
-        failures.push("no case started a behavior set".to_string());
+    if changed == 0 || started == 0 {
+        failures.push(format!("behavior sets changed: {changed}, started: {started}"));
     }
     failures.truncate(30);
     finish_test(test_name, failures, failure_log)

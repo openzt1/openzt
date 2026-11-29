@@ -158,7 +158,7 @@ pub(crate) fn run_bfunit_queries_live_test(failure_log: &mut Option<std::fs::Fil
                 let label = |what: &str| format!("unit {index} tile {tile:#x} f{field_20f}{ignores} r{rotation} {what}");
                 result.check(|| label("isSameTile"), real::is_same_tile(unit, tile), u8::from(port.is_same_tile(tile)));
                 result.check(|| label("isMaxCostForAll"), real::is_max_cost_for_all(unit, tile), u32::from(port.is_max_cost_for_all(tile)));
-                result.check(|| label("tileFilter"), real::tile_filter(unit, tile), u32::from(port.tile_filter(tile)));
+                result.check(|| label("tileFilter"), real::tile_filter(unit, tile), port.tile_filter(tile));
                 result.check(|| label("isBlocked"), real::is_blocked(unit, tile), u32::from(port.is_blocked(tile)));
                 result.check(|| label("canIgnoreBlocking"), real::can_ignore_blocking(unit, tile), port.can_ignore_blocking(tile));
                 result.check(|| label("getCost"), real::get_cost(unit, tile), port.get_cost(tile));

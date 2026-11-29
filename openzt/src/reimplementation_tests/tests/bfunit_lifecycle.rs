@@ -8,11 +8,14 @@ use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
 
 use super::bfentity::{pool_lengths, warm_pool};
 use super::real_unit::{build_unit, destroy_unit, live_animal_types, place_at, playback_state, sample_tiles};
-use crate::bfunit::{bfunit_offsets, live_support as bfunit_live_support, live_support::real_lifecycle as real, BFUnit, BF_UNIT_SIZE};
+use crate::bfscriptmgr::{write_file_string, RawString};
+use crate::bfunit::{
+    bfunit_offsets, live_support as bfunit_live_support, live_support::real_lifecycle as real, BFUnit, BF_UNIT_SIZE, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH,
+};
 use crate::globals::globals;
 use crate::reimplementation_tests::harness::finish_test;
 use crate::reimplementation_tests::io_redirect;
-use crate::util::{get_from_memory, save_to_memory};
+use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::ztaimgr::live_support::{TargetList, VanillaPool};
 
@@ -22,6 +25,33 @@ const ROTATION: u32 = 0x12c;
 const FOOTPRINT_AREA: u32 = 0x150;
 const EVENTS: u32 = 0x4;
 const TILE_UNIT_LIST: u32 = 0x0;
+/// The global `BFMoveFactory` pointer; its slot `+4` is `create(owner, mode)`.
+const MOVE_FACTORY: u32 = 0x0063_9384;
+/// `BF3DPathMove`'s own state: eight words and, after them, a byte.
+const MOVE_3D_WORDS: std::ops::Range<u32> = 0x10..0x30;
+const MOVE_3D_FLAG: u32 = 0x30;
+/// Where a save holds the `z` of the cog goal's target and sub-target positions.
+const TARGET_Z: usize = 36;
+const SUB_TARGET_Z: usize = 48;
+
+/// Gives a unit without a move object one of `mode`'s class, as `BFMoveMod::update` would.
+pub(super) fn attach_move_object(unit: u32, mode: u32) {
+    let factory: u32 = get_from_memory(MOVE_FACTORY);
+    let create = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32) -> u32>(factory, 4) };
+    save_to_memory(unit + bfunit_offsets::MOVE_MODE, mode);
+    save_to_memory(unit + bfunit_offsets::MOVE_OBJECT, unsafe { create(factory, unit, mode) });
+}
+
+/// The unit's move object: its class, for a 3D path its words and flag, and whether it points back at the unit.
+pub(super) fn move_object_state(unit: u32) -> Option<(u32, Vec<u32>, u8, bool)> {
+    let object: u32 = get_from_memory(unit + bfunit_offsets::MOVE_OBJECT);
+    (object != 0).then(|| {
+        let three_d = get_from_memory::<u32>(unit + bfunit_offsets::MOVE_MODE) == MOVE_MODE_3D_PATH;
+        let words = if three_d { MOVE_3D_WORDS.step_by(4).map(|offset| get_from_memory(object + offset)).collect() } else { Vec::new() };
+        let flag = if three_d { get_from_memory(object + MOVE_3D_FLAG) } else { 0 };
+        (get_from_memory(object), words, flag, get_from_memory::<u32>(object + 4) == unit)
+    })
+}
 
 /// Offsets of the words of the `BFUnit` part that hold each unit's own addresses or heap pointers.
 const OWN_POINTERS: [u32; 9] = [
@@ -47,7 +77,7 @@ fn string_shape(address: u32) -> (u32, u32) {
 fn tail_differences(real_unit: u32, port_unit: u32) -> Vec<String> {
     let mut differences = Vec::new();
     for offset in (bfunit_offsets::PATH_LIST..BF_UNIT_SIZE).step_by(4) {
-        if OWN_POINTERS.contains(&offset) {
+        if OWN_POINTERS.contains(&offset) || offset == bfunit_offsets::MOVE_OBJECT {
             continue;
         }
         let (a, b): (u32, u32) = (get_from_memory(real_unit + offset), get_from_memory(port_unit + offset));
@@ -60,6 +90,9 @@ fn tail_differences(real_unit: u32, port_unit: u32) -> Vec<String> {
         if object_bytes(real_unit + offset) != object_bytes(port_unit + offset) || string_shape(real_unit + offset) != string_shape(port_unit + offset) {
             differences.push(format!("{name} string real={:?} port={:?}", string_shape(real_unit + offset), string_shape(port_unit + offset)));
         }
+    }
+    if move_object_state(real_unit) != move_object_state(port_unit) {
+        differences.push(format!("move object real={:?} port={:?}", move_object_state(real_unit), move_object_state(port_unit)));
     }
     let steps = |unit| TargetList::of_unit(unit).positions();
     if steps(real_unit) != steps(port_unit) {
@@ -330,6 +363,91 @@ pub(crate) fn run_bfunit_save_load_test(failure_log: &mut Option<std::fs::File>)
                 destroy_twins(a, b);
             }
             bfunit_live_support::destroy_standalone_unit(source);
+        }
+    }
+    failures.truncate(30);
+    finish_test(test_name, failures, failure_log)
+}
+
+/// The number of bytes `save` writes for the unit's move-target name.
+fn move_target_length(unit: u32) -> usize {
+    io_redirect::begin_capture();
+    unsafe { write_file_string(std::ptr::null(), (unit + bfunit_offsets::MOVE_TARGET_BEGIN) as *const RawString) };
+    io_redirect::end_capture().len()
+}
+
+/// `BF3DPathMove`'s saved state: before version `0x60` a flag and three discarded words, then a flag and all eight.
+fn move_3d_bytes(version: u32) -> Vec<u8> {
+    let words = if version < 0x60 { 3u32 } else { 8 };
+    std::iter::once(1u8).chain((0..words).flat_map(|word| (0x100 + word).to_le_bytes())).collect()
+}
+
+/// `BFUNIT_LOAD_MOVE_LAYOUTS_LIVE`: `load` of the layouts that carry a move object, rewritten from a current save.
+/// Before `0x56` the cog goal's positions have no `z`, before `0x5d` the saved mode doubles as the object's type, the
+/// move-target name arrives at `0x55` and the animation speed at `0x62`.
+pub(crate) fn run_bfunit_load_move_layouts_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFUNIT_LOAD_MOVE_LAYOUTS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let types = live_animal_types(2);
+    if types.is_empty() {
+        return finish_test(test_name, vec!["no animal in the live zoo".to_string()], failure_log);
+    }
+    for ty in types {
+        for mode in [MOVE_MODE_FREE, MOVE_MODE_PATH, MOVE_MODE_3D_PATH] {
+            let source = bfunit_live_support::build_standalone_unit(ty);
+            fill_containers(source.0, 2, "dive");
+            save_to_memory(source.0 + bfunit_offsets::MOVE_MODE, mode);
+            save_to_memory(source.0 + bfunit_offsets::SPEED, 33u32);
+            save_to_memory(source.0 + bfunit_offsets::VERTICAL_DIRECTION, -1i32);
+            let (_, saved) = capture_save(source.0, false);
+            let unit_part = saved.len() - entity_part_length(source.0);
+            let name_length = move_target_length(source.0);
+            bfunit_live_support::destroy_standalone_unit(source);
+
+            // The current layout ends: mode, type (`-1` with no object), name, animation speed.
+            let type_at = unit_part - 2 - name_length - 4;
+            if saved[type_at - 4..type_at] != mode.to_le_bytes() || saved[type_at..type_at + 4] != (-1i32).to_le_bytes() {
+                failures.push(format!("type {ty:#x} mode {mode}: the move block is not where the layout puts it"));
+                continue;
+            }
+            let (name, speed) = (&saved[type_at + 4..type_at + 4 + name_length], &saved[unit_part - 2..unit_part]);
+            for version in [0x54u32, 0x55, 0x56, 0x5c, 0x5d, 0x5f, 0x60, 0x61, 0x62, 0x65] {
+                let mut bytes = saved[..type_at].to_vec();
+                if version < 0x56 {
+                    // The cog goal's two target positions were saved without their `z`.
+                    bytes.drain(SUB_TARGET_Z..SUB_TARGET_Z + 4);
+                    bytes.drain(TARGET_Z..TARGET_Z + 4);
+                }
+                if version >= 0x5d {
+                    bytes.extend(mode.to_le_bytes());
+                }
+                if mode == MOVE_MODE_3D_PATH {
+                    bytes.extend(move_3d_bytes(version));
+                }
+                let move_block_end = bytes.len();
+                if version > 0x54 {
+                    bytes.extend_from_slice(name);
+                }
+                if version > 0x61 {
+                    bytes.extend_from_slice(speed);
+                }
+                let (a, b) = twins(ty);
+                let real_load = replay_load(a, &bytes, version, false);
+                let port_load = replay_load(b, &bytes, version, true);
+                let label = format!("type {ty:#x} mode {mode} version {version:#x}");
+                if real_load != port_load {
+                    failures.push(format!("{label}: (result, consumed) real={real_load:?} port={port_load:?}"));
+                }
+                // `BFEntity`'s part is absent, so only the bytes consumed show that the layout was the expected one.
+                if real_load.1 != bytes.len() {
+                    failures.push(format!("{label}: consumed {} of {} (move block ends at {move_block_end})", real_load.1, bytes.len()));
+                }
+                if move_object_state(a).is_none() {
+                    failures.push(format!("{label}: no move object was built"));
+                }
+                failures.extend(tail_differences(a, b).into_iter().map(|d| format!("{label}: {d}")));
+                destroy_twins(a, b);
+            }
         }
     }
     failures.truncate(30);
