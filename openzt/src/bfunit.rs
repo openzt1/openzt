@@ -7,8 +7,8 @@
 //!
 //! The cost, validity and terrain queries are in [`queries`], the animation names, speeds and playback in
 //! [`animation`], construction, persistence and map membership in [`lifecycle`], destinations, path requests and
-//! facing in [`destinations`], the per-tick behavior sets, goals and decisions in [`tick`], and events and selection in
-//! [`events`].
+//! facing in [`destinations`], the per-tick behavior sets, goals and decisions in [`tick`], the move objects that
+//! progress a moving unit in [`movement`], and events and selection in [`events`].
 //!
 //! `getMoveAnimSpeed` (`0x4a9e00`) and `getMoveAnimSymbol` (`0x4a9bb9`) answer the movement speed and animation
 //! symbol of the unit's current movement, chosen by what the deepest active behavior set is calling. Both walk the child chain from the embedded `BFBehaviorSet` (`+0x14`) to the last set, ask `ZTAIMgr`
@@ -44,6 +44,7 @@ mod animation;
 mod destinations;
 mod events;
 mod lifecycle;
+mod movement;
 mod queries;
 mod tick;
 
@@ -120,12 +121,14 @@ pub(crate) struct BFUnitTail {
     pub move_object: u32,
     /// The embedded `BFBSCall`, which owns pool storage.
     pub bs_call: [u8; 0x10],
-    /// `init` copies the entity's rotation here.
-    pub initial_rotation: i32,
+    /// The direction of the unit's last move to another tile along its path, which `BFPathMove` turns from. `init`
+    /// copies the entity's rotation here.
+    pub travel_direction: i32,
     /// World destination (x, y, z).
     pub destination: [i32; 3],
-    /// Zeroed by `init`.
-    pub field_1e8: u32,
+    /// The speed-time product `BFMove::update` has not yet turned into distance; it clears this at the start of every
+    /// update. Zeroed by `init` and saved.
+    pub step_remainder: u32,
     /// The move-target name, a vanilla `std::string`: the bytes `[begin, end)` and the end of the capacity.
     pub move_target_begin: u32,
     pub move_target_end: u32,
@@ -190,9 +193,9 @@ pub mod bfunit_offsets {
     pub const MOVE_OWNER: u32 = BF + offset_of!(BFUnitTail, move_owner) as u32;
     pub const MOVE_OBJECT: u32 = BF + offset_of!(BFUnitTail, move_object) as u32;
     pub const BS_CALL: u32 = BF + offset_of!(BFUnitTail, bs_call) as u32;
-    pub const INITIAL_ROTATION: u32 = BF + offset_of!(BFUnitTail, initial_rotation) as u32;
+    pub const TRAVEL_DIRECTION: u32 = BF + offset_of!(BFUnitTail, travel_direction) as u32;
     pub const DESTINATION: u32 = BF + offset_of!(BFUnitTail, destination) as u32;
-    pub const FIELD_1E8: u32 = BF + offset_of!(BFUnitTail, field_1e8) as u32;
+    pub const STEP_REMAINDER: u32 = BF + offset_of!(BFUnitTail, step_remainder) as u32;
     pub const MOVE_TARGET_BEGIN: u32 = BF + offset_of!(BFUnitTail, move_target_begin) as u32;
     pub const MOVE_TARGET_END: u32 = BF + offset_of!(BFUnitTail, move_target_end) as u32;
     pub const MOVE_TARGET_CAPACITY: u32 = BF + offset_of!(BFUnitTail, move_target_capacity) as u32;
@@ -217,7 +220,7 @@ const _: () = {
     assert!(TARGET_UNIT_ID == 0x178 && THOUGHT_STATE == 0x180 && COG_GOAL_FLAG == 0x1a8 && COG_GOAL_OWNER == 0x1b4);
     assert!(COG_GOAL_SUB_TILE == 0x184 && COG_GOAL_SUB_FLAG == 0x1a9);
     assert!(MOVE_MODE == 0x1bc && MOVE_OWNER == 0x1c0 && MOVE_OBJECT == 0x1c4 && BS_CALL == 0x1c8);
-    assert!(INITIAL_ROTATION == 0x1d8 && DESTINATION == 0x1dc && FIELD_1E8 == 0x1e8);
+    assert!(TRAVEL_DIRECTION == 0x1d8 && DESTINATION == 0x1dc && STEP_REMAINDER == 0x1e8);
     assert!(MOVE_TARGET_BEGIN == 0x1ec && MOVE_TARGET_END == 0x1f0 && MOVE_TARGET_CAPACITY == 0x1f4);
     assert!(SPEED == 0x1f8 && ANIM_SPEED_PERCENT == 0x1fc && FIELD_200 == 0x200 && FIELD_204 == 0x204);
     assert!(VERTICAL_DIRECTION == 0x208 && MOVING == 0x20c && FINISHED == 0x20d && COG_INVALID == 0x20e);
@@ -416,6 +419,7 @@ pub fn init() {
     destinations::init();
     events::init();
     lifecycle::init();
+    movement::init();
     queries::init();
     tick::init();
 }
@@ -430,6 +434,8 @@ pub(crate) mod live_support {
     pub(crate) use super::destinations::test_real as real_destinations;
     pub(crate) use super::events::test_real as real_events;
     pub(crate) use super::lifecycle::test_real as real_lifecycle;
+    pub(crate) use super::movement::test_real as real_movement;
+    pub(crate) use super::movement::{move_offsets, BFMove, MoveMod};
     pub(crate) use super::queries::test_real as real_queries;
     pub(crate) use super::tick::test_real as real_tick;
 
@@ -454,6 +460,7 @@ pub(crate) mod live_support {
         status.extend(super::destinations::detour_status());
         status.extend(super::events::detour_status());
         status.extend(super::lifecycle::detour_status());
+        status.extend(super::movement::detour_status());
         status.extend(super::queries::detour_status());
         status.extend(super::tick::detour_status());
         status

@@ -327,7 +327,7 @@ pub(crate) fn run_bfunit_save_load_test(failure_log: &mut Option<std::fs::File>)
             save_to_memory(source.0 + bfunit_offsets::SPEED, seed * 11);
             save_to_memory(source.0 + bfunit_offsets::FIELD_200, seed % 2);
             save_to_memory(source.0 + bfunit_offsets::DESTINATION, [64 * seed as i32 + 3, 130, 16]);
-            save_to_memory(source.0 + bfunit_offsets::INITIAL_ROTATION, seed % 8);
+            save_to_memory(source.0 + bfunit_offsets::TRAVEL_DIRECTION, seed % 8);
             save_to_memory(source.0 + bfunit_offsets::FIELD_204, seed as u8 * 4);
             save_to_memory(source.0 + bfunit_offsets::PLACED_AS_ENTITY, seed as u8 % 2);
             save_to_memory(source.0 + bfunit_offsets::VERTICAL_DIRECTION, seed as i32 - 2);

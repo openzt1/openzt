@@ -17,7 +17,6 @@ use openzt_detour::generated::{
     bfconfigfile::{GET_INT_LIST, GET_STRING_LIST},
     bfentity::{INIT as BFENTITY_INIT, MORPH as BFENTITY_MORPH},
     bfmap::{ADD_ENTITY as BFMAP_ADD_ENTITY, ADD_UNIT as BFMAP_ADD_UNIT, REMOVE_ENTITY as BFMAP_REMOVE_ENTITY, REMOVE_UNIT as BFMAP_REMOVE_UNIT, TILE_TO_WORLD},
-    bfmovemod::{LOAD as BFMOVEMOD_LOAD, SAVE as BFMOVEMOD_SAVE},
     bfunit::{ADD_TO_MAP, CLEAR_STATE_VARIABLES, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, INIT, INIT_AFTER_LOAD, INIT_AMBIENT_ANIMS, LOAD, MORPH, REMOVE_FROM_MAP, SAVE},
     gxmixer::SET_BASE_0 as GXMIXER_SET_BASE,
     msvc_std_vector_t_4::VECTOR_T_4,
@@ -29,7 +28,7 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use super::{bfunit_offsets, map, no_position, BFUnit, ENTITY_TYPE, GLOBAL_ZTAIMGR, MOVE_MODE_PATH, ROTATION, UNIT_TYPE_TAG_RVA};
+use super::{bfunit_offsets, map, movement::MoveMod, no_position, BFUnit, ENTITY_TYPE, GLOBAL_ZTAIMGR, MOVE_MODE_PATH, ROTATION, UNIT_TYPE_TAG_RVA};
 use crate::{
     bfentity::{construct_entity, destroy_entity, load_entity, save_entity},
     bfscriptmgr::{read_file_bytes, read_file_string, write_file_bytes, write_file_string, RawString},
@@ -240,12 +239,12 @@ impl BFUnit {
     pub fn init(self, flag: bool) {
         unsafe { BFENTITY_INIT.hooked()(self.0 as *const u32, flag) };
         self.reserve_events();
-        self.write(bfunit_offsets::INITIAL_ROTATION, self.read::<i32>(ROTATION));
+        self.write(bfunit_offsets::TRAVEL_DIRECTION, self.read::<i32>(ROTATION));
         self.write(bfunit_offsets::VERTICAL_DIRECTION, 0i32);
         self.write(bfunit_offsets::DESTINATION, no_position());
         self.write(bfunit_offsets::MOVING, 0u8);
         self.write(bfunit_offsets::FINISHED, 0u8);
-        self.write(bfunit_offsets::FIELD_1E8, 0u32);
+        self.write(bfunit_offsets::STEP_REMAINDER, 0u32);
         self.write(bfunit_offsets::SPEED, 0u32);
         self.write(bfunit_offsets::ANIM_SPEED_PERCENT, 100u16);
         self.write(bfunit_offsets::FIELD_204, 0u8);
@@ -351,9 +350,9 @@ impl BFUnit {
         ok &= write(at(bfunit_offsets::FIELD_20F), 1);
         ok &= write(at(bfunit_offsets::FIELD_200), 4);
         ok &= low_byte_bool(unsafe { BFCOGGOAL_SAVE.hooked()(at(bfunit_offsets::COG_GOAL) as *const u32, signed) });
-        ok &= write(at(bfunit_offsets::INITIAL_ROTATION), 4);
+        ok &= write(at(bfunit_offsets::TRAVEL_DIRECTION), 4);
         ok &= write(at(bfunit_offsets::DESTINATION), 0xc);
-        ok &= write(at(bfunit_offsets::FIELD_1E8), 4);
+        ok &= write(at(bfunit_offsets::STEP_REMAINDER), 4);
         ok &= unsafe { BFBSCALL_SAVE.hooked()(at(bfunit_offsets::BS_CALL) as *const u32, file as *const u32) };
 
         let steps = TargetList::of_unit(self.0).positions();
@@ -368,7 +367,7 @@ impl BFUnit {
         ok &= write(at(bfunit_offsets::FIELD_204), 1);
         ok &= write(at(bfunit_offsets::PLACED_AS_ENTITY), 1);
         ok &= write(at(bfunit_offsets::VERTICAL_DIRECTION), 4);
-        ok &= low_byte_bool(unsafe { BFMOVEMOD_SAVE.hooked()(at(bfunit_offsets::MOVE_MODE) as *const u32, signed) });
+        ok &= MoveMod::of_unit(self.0).save(file);
         ok &= unsafe { write_file_string(signed, at(bfunit_offsets::MOVE_TARGET_BEGIN) as *const RawString) };
         ok &= write(at(bfunit_offsets::ANIM_SPEED_PERCENT), 2);
         let base = unsafe { save_entity(self.0, signed) };
@@ -402,7 +401,7 @@ impl BFUnit {
             if !ok {
                 return false;
             }
-            ok &= read(at(bfunit_offsets::INITIAL_ROTATION), 4);
+            ok &= read(at(bfunit_offsets::TRAVEL_DIRECTION), 4);
             // The three words double as the destination tile of old saves and as each path step read below.
             let mut position = no_position();
             let position_at = position.as_mut_ptr() as u32;
@@ -416,7 +415,7 @@ impl BFUnit {
             } else {
                 ok &= read(at(bfunit_offsets::DESTINATION), 0xc);
             }
-            ok &= read(at(bfunit_offsets::FIELD_1E8), 4);
+            ok &= read(at(bfunit_offsets::STEP_REMAINDER), 4);
             if !ok {
                 return false;
             }
@@ -451,7 +450,7 @@ impl BFUnit {
         }
         if gates.vertical_direction_and_move_mod {
             ok &= read(at(bfunit_offsets::VERTICAL_DIRECTION), 4);
-            ok &= low_byte_bool(unsafe { BFMOVEMOD_LOAD.hooked()(at(bfunit_offsets::MOVE_MODE) as *const u32, bytes, version) });
+            ok &= MoveMod::of_unit(self.0).load(file, version);
         }
         if gates.move_target {
             ok &= unsafe { read_file_string(bytes, at(bfunit_offsets::MOVE_TARGET_BEGIN) as *const RawString) };

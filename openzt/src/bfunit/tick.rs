@@ -19,7 +19,6 @@ use openzt_detour::generated::{
         SET_BS as BFENTITY_SET_BS, SET_QUEUED_CALL as BFENTITY_SET_QUEUED_CALL,
     },
     bfmap::GET_NEAREST_DIRECTION_1 as BFMAP_GET_NEAREST_DIRECTION,
-    bfmovemod::UPDATE as BFMOVEMOD_UPDATE,
     bfunit::{
         ABORT_GOAL, CHECK_DONE, CHECK_DONE_SUB, DECIDE, DECIDE_SUB, GET_NEXT_POS, GOAL_SET, INTO_NEW_TILE, INVALIDATE_TARGET, PICK_DEST, REACHED_DESTINATION,
         RUN_BEHAVIOR_SET, STOP_EVERYTHING, UPDATE_GOALS, UPDATE_POSITION, UPDATE_SUB_GOALS,
@@ -28,7 +27,7 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use super::{bfunit_offsets, map, BFUnit, GLOBAL_ZTAIMGR, MOVE_MODE_3D_PATH, MOVE_MODE_PATH, POSITION};
+use super::{bfunit_offsets, map, movement::MoveMod, BFUnit, GLOBAL_ZTAIMGR, MOVE_MODE_3D_PATH, MOVE_MODE_PATH, POSITION};
 use crate::{
     bfentity::new_owned_name,
     util::{get_from_memory, low_byte_bool, virtual_method},
@@ -92,7 +91,7 @@ fn next_step(position: [i32; 3], destination: [i32; 3], step: u32) -> ([i32; 3],
 
 /// `FILD`, `FSQRT` and a truncating store on the x87 stack, at whatever precision the FPU is set to, keeping the low
 /// dword.
-fn truncated_sqrt(value: i32) -> u32 {
+pub(super) fn truncated_sqrt(value: i32) -> u32 {
     let mut root: i64 = 0;
     unsafe {
         std::arch::asm!(
@@ -142,7 +141,7 @@ impl BFUnit {
 
     /// `BFUnit::updatePosition(elapsed)` (`0x00435bf8`).
     pub fn update_position(self, elapsed: u32) {
-        unsafe { BFMOVEMOD_UPDATE.hooked()((self.0 + bfunit_offsets::MOVE_MODE) as *const u32, elapsed) };
+        MoveMod::of_unit(self.0).update(elapsed);
     }
 
     /// `BFUnit::runBehaviorSet` (`0x00435cfb`): unless a set that keeps running has a call, starts the queued call and

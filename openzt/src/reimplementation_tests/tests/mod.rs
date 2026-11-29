@@ -7,6 +7,7 @@
 
 pub(crate) mod ambients;
 pub(crate) mod bfevent;
+pub(crate) mod bfmove;
 pub(crate) mod bfbehaviorset;
 pub(crate) mod bfentity;
 pub(crate) mod bfentity_io;

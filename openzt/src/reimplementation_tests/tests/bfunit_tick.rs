@@ -7,9 +7,10 @@ use openzt_detour::generated::{
     bfunit::UPDATE_POSITION,
 };
 
+use super::bfmove::use_vanilla_movement;
 use super::real_unit::{owned_ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
 use crate::bfbehaviorset::live_support::bind as bind_behavior_set;
-use crate::bfunit::{bfunit_offsets, live_support::real_destinations, live_support::real_tick as real, BFUnit, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH};
+use crate::bfunit::{bfunit_offsets, live_support::move_offsets, live_support::real_destinations, live_support::real_tick as real, BFUnit, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH};
 use crate::globals::globals;
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::reimplementation_tests::tests::ztkeeper::{median_ns_per_call, PoleTimes, PERF_FAIL_RATIO};
@@ -387,6 +388,7 @@ pub(crate) fn run_bfunit_movement_tick_test(failure_log: &mut Option<std::fs::Fi
                                     if port {
                                         BFUnit(unit).update_position(elapsed);
                                     } else {
+                                        use_vanilla_movement(unit);
                                         real::update_position(unit, elapsed);
                                     }
                                     (state(unit), unsafe { BFENTITY_GET_TILE.hooked()(unit as *const u32) })
@@ -450,6 +452,7 @@ pub(crate) fn run_bfunit_pathed_movement_test(failure_log: &mut Option<std::fs::
                                     if port {
                                         BFUnit(unit).update_position(elapsed);
                                     } else {
+                                        use_vanilla_movement(unit);
                                         real::update_position(unit, elapsed);
                                     }
                                     (state(unit), unsafe { BFENTITY_GET_TILE.hooked()(unit as *const u32) } as u32)
@@ -487,11 +490,28 @@ pub(crate) fn run_bfunit_pathed_movement_test(failure_log: &mut Option<std::fs::
     finish_test(test_name, failures, failure_log)
 }
 
-/// `BFUNIT_TICK_PERF_LIVE`: the cost of `updatePosition` on a unit that is not moving, where the forwarding wrapper
-/// is the largest share of the call.
-pub(crate) fn run_bfunit_tick_perf_test(failure_log: &mut Option<std::fs::File>) -> bool {
+/// The timings of `updatePosition` over `unit`, whose move object runs vanilla movement, against `port_unit`, which
+/// holds the same state; `rewind` undoes what a call changed, so every call does the same work.
+fn time_update_position(label: &str, unit: u32, port_unit: u32, rewind: &dyn Fn(u32)) -> PoleTimes {
     use std::hint::black_box;
 
+    const CALLS: usize = 10_000;
+    let call = |unit: u32, run: fn(u32, u32)| {
+        (0..CALLS).for_each(|_| {
+            rewind(unit);
+            run(black_box(unit), 16);
+        })
+    };
+    let mut vanilla = || call(unit, real::update_position);
+    let mut port = || call(port_unit, |unit, elapsed| BFUnit(unit).update_position(elapsed));
+    let mut hooked = || call(port_unit, |unit, elapsed| unsafe { UPDATE_POSITION.hooked()(unit as *const u32, elapsed) });
+    let times = median_ns_per_call(&mut [&mut vanilla, &mut port, &mut hooked], 9, CALLS);
+    PoleTimes { label: label.to_string(), vanilla: times[0], port: times[1], hooked: times[2] }
+}
+
+/// `BFUNIT_TICK_PERF_LIVE`: the cost of `updatePosition` on a unit that is not moving, where the forwarding wrapper
+/// is the largest share of the call, and on units moving within a tile in each mode.
+pub(crate) fn run_bfunit_tick_perf_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "BFUNIT_TICK_PERF_LIVE";
     if cfg!(debug_assertions) {
         write_success_line(failure_log, &format!("{test_name} (skipped: debug build)"));
@@ -501,21 +521,59 @@ pub(crate) fn run_bfunit_tick_perf_test(failure_log: &mut Option<std::fs::File>)
     let Some(&ty) = types.first() else {
         return finish_test(test_name, vec!["no animal in the live zoo".to_string()], failure_log);
     };
-    const CALLS: usize = 10_000;
-    let unit = build_unit(ty);
-    place_at(unit, sample_tiles(1)[0]);
-    // The first update builds the move object.
-    real::update_position(unit, 16);
-    let mut vanilla = || (0..CALLS).for_each(|_| real::update_position(black_box(unit), 16));
-    let mut port = || (0..CALLS).for_each(|_| BFUnit(black_box(unit)).update_position(16));
-    let mut hooked = || (0..CALLS).for_each(|_| unsafe { UPDATE_POSITION.hooked()(black_box(unit) as *const u32, 16) });
-    let times = median_ns_per_call(&mut [&mut vanilla, &mut port, &mut hooked], 9, CALLS);
-    destroy_unit(unit);
-    let result = PoleTimes { label: "updatePosition (idle unit)".to_string(), vanilla: times[0], port: times[1], hooked: times[2] };
-    if result.hooked / result.vanilla > PERF_FAIL_RATIO {
-        return finish_test(test_name, vec![format!("hooked is more than {PERF_FAIL_RATIO}x vanilla: {}", result.summary())], failure_log);
+    let tile = sample_tiles(1)[0];
+    let tile_position: [i32; 3] = get_from_memory(globals().ztworldmgr().get_tile_ptr(tile.0, tile.1) + std::mem::offset_of!(crate::ztmapview::BFTile, pos) as u32);
+    let mut results = Vec::new();
+    for (label, mode) in [("idle", None), ("moving free", Some(MOVE_MODE_FREE)), ("moving path", Some(MOVE_MODE_PATH)), ("moving 3D", Some(MOVE_MODE_3D_PATH))] {
+        let (a, b) = twins(ty, tile);
+        for unit in [a, b] {
+            if let Some(mode) = mode {
+                save_to_memory(unit + bfunit_offsets::MOVE_MODE, mode);
+                // One unit of distance per call of 16 time units.
+                save_to_memory(unit + bfunit_offsets::SPEED, 63u32);
+                save_to_memory(unit + bfunit_offsets::MOVING, 1u8);
+                save_to_memory(unit + POSITION + 8, tile_position[2] * 16);
+                let here: [i32; 3] = get_from_memory(unit + POSITION);
+                save_to_memory(unit + bfunit_offsets::DESTINATION, [here[0] + 2000, here[1], here[2]]);
+                let next = [tile_position[0] + 1, tile_position[1], tile_position[2]];
+                if mode == MOVE_MODE_PATH {
+                    save_to_memory(unit + bfunit_offsets::DESTINATION, [next[0] * 64 + 32, next[1] * 64 + 32, next[2] * 16]);
+                    unsafe { TargetList::of_unit(unit).push_back(&mut VanillaPool, tile_position) };
+                }
+                if mode != MOVE_MODE_FREE {
+                    unsafe { TargetList::of_unit(unit).push_back(&mut VanillaPool, next) };
+                }
+            }
+        }
+        let start: [i32; 3] = get_from_memory(b + POSITION);
+        // The first update builds the move object.
+        use_vanilla_movement(a);
+        real::update_position(a, 16);
+        BFUnit(b).update_position(16);
+        if mode.is_some() && get_from_memory::<[i32; 3]>(b + POSITION) == start {
+            return finish_test(test_name, vec![format!("{label}: the unit did not move")], failure_log);
+        }
+        let rewind = |unit: u32| {
+            save_to_memory(unit + POSITION, start);
+            if mode == Some(MOVE_MODE_3D_PATH) {
+                save_to_memory(get_from_memory::<u32>(unit + bfunit_offsets::MOVE_OBJECT) + move_offsets::COVERED, 0i32);
+            }
+        };
+        results.push(time_update_position(&format!("updatePosition ({label} unit)"), a, b, &rewind));
+        for unit in [a, b] {
+            unsafe { TargetList::of_unit(unit).clear(&mut VanillaPool) };
+            let on: i32 = unsafe { BFENTITY_GET_TILE.hooked()(unit as *const u32) };
+            if on != 0 {
+                crate::vanilla_list::remove_matching(get_from_memory(on as u32), unit);
+            }
+        }
+        destroy((a, b));
     }
-    write_success_line(failure_log, &format!("{test_name} ({})", result.summary()));
+    let summary = results.iter().map(PoleTimes::summary).collect::<Vec<_>>().join("; ");
+    if results.iter().any(|result| result.hooked / result.vanilla > PERF_FAIL_RATIO) {
+        return finish_test(test_name, vec![format!("hooked is more than {PERF_FAIL_RATIO}x vanilla: {summary}")], failure_log);
+    }
+    write_success_line(failure_log, &format!("{test_name} ({summary})"));
     false
 }
 

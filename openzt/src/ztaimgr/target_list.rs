@@ -87,6 +87,30 @@ impl TargetList {
         values
     }
 
+    /// The position of the first node.
+    pub(crate) fn front(&self) -> Option<[i32; 3]> {
+        (!self.is_empty()).then(|| Self::position(Self::next(self.sentinel)))
+    }
+
+    /// The position of the second node.
+    pub(crate) fn second(&self) -> Option<[i32; 3]> {
+        let second = Self::next(Self::next(self.sentinel));
+        (!self.is_empty() && second != self.sentinel).then(|| Self::position(second))
+    }
+
+    /// Unlinks and frees the first node, if there is one.
+    pub(crate) unsafe fn pop_front(&self, pool: &mut impl NodePool) {
+        let node = Self::next(self.sentinel);
+        if node == self.sentinel {
+            return;
+        }
+        let next = Self::next(node);
+        let previous = get_from_memory::<u32>(node + NODE_PREV);
+        save_to_memory(previous + NODE_NEXT, next);
+        save_to_memory(next + NODE_PREV, previous);
+        unsafe { pool.free(node) };
+    }
+
     /// Appends a node holding `position`.
     pub(crate) unsafe fn push_back(&self, pool: &mut impl NodePool, position: [i32; 3]) {
         let node = unsafe { pool.alloc() };
@@ -146,6 +170,23 @@ impl TargetList {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pop_front_frees_the_first_node_only() {
+        let (list, _sentinel) = new_list();
+        let mut pool = FakePool::default();
+        assert_eq!(list.front(), None);
+        unsafe {
+            list.pop_front(&mut pool);
+            list.push_back(&mut pool, [1, 2, 3]);
+            list.push_back(&mut pool, [4, 5, 6]);
+        }
+        assert_eq!(list.front(), Some([1, 2, 3]));
+        assert_eq!(list.second(), Some([4, 5, 6]));
+        unsafe { list.pop_front(&mut pool) };
+        assert_eq!(list.second(), None);
+        assert_eq!(list.positions(), vec![[4, 5, 6]]);
+    }
 
     /// A pool of leaked 20-byte blocks with its own LIFO freelist, like vanilla's size class.
     #[derive(Default)]
