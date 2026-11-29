@@ -7,7 +7,6 @@ use openzt_detour::generated::{
     bfunit::UPDATE_POSITION,
 };
 
-use super::bfmove::use_vanilla_movement;
 use super::real_unit::{owned_ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
 use crate::bfbehaviorset::live_support::bind as bind_behavior_set;
 use crate::bfunit::{bfunit_offsets, live_support::move_offsets, live_support::real_destinations, live_support::real_tick as real, BFUnit, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH};
@@ -388,7 +387,6 @@ pub(crate) fn run_bfunit_movement_tick_test(failure_log: &mut Option<std::fs::Fi
                                     if port {
                                         BFUnit(unit).update_position(elapsed);
                                     } else {
-                                        use_vanilla_movement(unit);
                                         real::update_position(unit, elapsed);
                                     }
                                     (state(unit), unsafe { BFENTITY_GET_TILE.hooked()(unit as *const u32) })
@@ -452,7 +450,6 @@ pub(crate) fn run_bfunit_pathed_movement_test(failure_log: &mut Option<std::fs::
                                     if port {
                                         BFUnit(unit).update_position(elapsed);
                                     } else {
-                                        use_vanilla_movement(unit);
                                         real::update_position(unit, elapsed);
                                     }
                                     (state(unit), unsafe { BFENTITY_GET_TILE.hooked()(unit as *const u32) } as u32)
@@ -490,7 +487,7 @@ pub(crate) fn run_bfunit_pathed_movement_test(failure_log: &mut Option<std::fs::
     finish_test(test_name, failures, failure_log)
 }
 
-/// The timings of `updatePosition` over `unit`, whose move object runs vanilla movement, against `port_unit`, which
+/// The timings of `updatePosition` over `unit`, which runs vanilla movement, against `port_unit`, which
 /// holds the same state; `rewind` undoes what a call changed, so every call does the same work.
 fn time_update_position(label: &str, unit: u32, port_unit: u32, rewind: &dyn Fn(u32)) -> PoleTimes {
     use std::hint::black_box;
@@ -547,7 +544,6 @@ pub(crate) fn run_bfunit_tick_perf_test(failure_log: &mut Option<std::fs::File>)
         }
         let start: [i32; 3] = get_from_memory(b + POSITION);
         // The first update builds the move object.
-        use_vanilla_movement(a);
         real::update_position(a, 16);
         BFUnit(b).update_position(16);
         if mode.is_some() && get_from_memory::<[i32; 3]>(b + POSITION) == start {

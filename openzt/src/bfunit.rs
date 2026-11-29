@@ -1,7 +1,7 @@
 //! `BFUnit`: the mobile-object base under `ZTUnit` (`ZTUnit` -> `BFUnit` -> `BFEntity`).
 //!
-//! Vanilla-layout-compatible (style 1): the ported `ZT*` unit classes, the un-ported `ZTGoal*` family, the `BFMove`
-//! objects and `BFCogGoal` read these fields by raw offset, so the object stays vanilla memory. [`BFUnit`] is a handle
+//! Vanilla-layout-compatible (style 1): the ported `ZT*` unit classes, the un-ported `ZTGoal*` family and `BFCogGoal`
+//! read these fields by raw offset, so the object stays vanilla memory. [`BFUnit`] is a handle
 //! on it, [`BFUnitTail`] the fields after `BFEntity` and [`bfunit_offsets`] their offsets. Nothing here owns an
 //! allocation.
 //!
@@ -49,6 +49,7 @@ mod queries;
 mod tick;
 
 pub use events::UnitEvent;
+pub(crate) use movement::MoveMod;
 
 /// `BFEntity` fields: the world position (x, y, z), the entity type and the rotation (`0..=7`).
 const POSITION: u32 = 0x114;
@@ -117,7 +118,8 @@ pub(crate) struct BFUnitTail {
     pub move_mode: u32,
     /// `BFMoveMod`'s owner (the unit).
     pub move_owner: u32,
-    /// `BFMoveMod`'s owned `BFMove` object, or null. `BFMoveMod::update` replaces it when its type differs from the mode.
+    /// `BFMoveMod`'s owned move object (a Rust box, see [`movement`]), or null. `BFMoveMod::update` replaces it when
+    /// its type differs from the mode.
     pub move_object: u32,
     /// The embedded `BFBSCall`, which owns pool storage.
     pub bs_call: [u8; 0x10],
@@ -435,7 +437,9 @@ pub(crate) mod live_support {
     pub(crate) use super::events::test_real as real_events;
     pub(crate) use super::lifecycle::test_real as real_lifecycle;
     pub(crate) use super::movement::test_real as real_movement;
-    pub(crate) use super::movement::{move_offsets, BFMove, MoveMod};
+    pub(crate) use super::movement::{
+        attach_own_object, move_offsets, object_type, trap_hits, BFMove, MoveMod,
+    };
     pub(crate) use super::queries::test_real as real_queries;
     pub(crate) use super::tick::test_real as real_tick;
 

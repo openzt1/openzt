@@ -186,11 +186,7 @@ impl BFUnit {
         };
         free_string(bfunit_offsets::MOVE_TARGET_BEGIN);
         free_string(bfunit_offsets::BS_CALL);
-        let move_object: u32 = self.read(bfunit_offsets::MOVE_OBJECT);
-        if move_object != 0 {
-            let delete = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(move_object, 0) };
-            unsafe { delete(move_object, 1) };
-        }
+        MoveMod::of_unit(self.0).delete_object();
         unsafe { BFCOGGOAL_DESTRUCTOR.hooked()(self.address(bfunit_offsets::COG_GOAL) as *const u32) };
         unsafe { TargetList::of_unit(self.0).clear(&mut VanillaPool) };
         let sentinel: u32 = self.read(bfunit_offsets::PATH_LIST);
@@ -587,9 +583,11 @@ mod detours {
             unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, entity_type) };
         }
         pub(crate) fn destructor(this: u32) {
+            crate::bfunit::movement::delete_own_object(this);
             unsafe { super::DESTRUCTOR_0_DETOUR.call(this as *const u32) };
         }
         pub(crate) fn deleting_destructor(this: u32, flags: u8) {
+            crate::bfunit::movement::delete_own_object(this);
             unsafe { super::DESTRUCTOR_1_DETOUR.call(this as *const u32, flags) };
         }
         pub(crate) fn init(this: u32, flag: bool) {
@@ -611,10 +609,10 @@ mod detours {
             unsafe { super::REMOVE_FROM_MAP_DETOUR.call(this as *const u32, keep) }
         }
         pub(crate) fn save(this: u32, file: u32) -> bool {
-            unsafe { super::SAVE_DETOUR.call(this as *const u32, file as *const u32) }
+            crate::bfunit::movement::with_vanilla_movement(|| unsafe { super::SAVE_DETOUR.call(this as *const u32, file as *const u32) })
         }
         pub(crate) fn load(this: u32, file: u32, version: u32) -> bool {
-            unsafe { super::LOAD_DETOUR.call(this as *const u32, file as *const u32, version) }
+            crate::bfunit::movement::with_vanilla_movement(|| unsafe { super::LOAD_DETOUR.call(this as *const u32, file as *const u32, version) })
         }
         pub(crate) fn init_ambient_anims(this: u32, list: u32, section: *const i8) {
             unsafe { super::INIT_AMBIENT_ANIMS_DETOUR.call(this as *const u32, list as *const u32, section) }

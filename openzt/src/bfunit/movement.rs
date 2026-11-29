@@ -1,14 +1,15 @@
-//! The move objects behind `BFUnit::updatePosition`: `BFMoveMod`'s `update`, `load` and `save`, `BFMove::update`,
-//! which all three classes share, and their `doProgress` bodies, with `BF3DPathMove`'s `reset`, `save` and `load`.
+//! The movement behind `BFUnit::updatePosition`: `BFMoveMod`'s `update`, `load` and `save`, `BFMove::update`, and the
+//! `doProgress` bodies of the free, path and 3D path classes, with the 3D one's `reset`, `save` and `load`.
 //!
-//! `BFMoveMod` ([`MoveMod`]) is embedded in the unit: the mode, the owner and the move object it owns, which
-//! `BFMoveFactory` makes and the object's own deleting destructor frees. `update` replaces an object whose type is not
-//! the mode. `load` answers false for a type the factory has no class for, where vanilla reads through the null object,
-//! and frees an object the unit already had, which vanilla leaks.
+//! `BFMoveMod` ([`MoveMod`]) is embedded in the unit: the mode, the owner and the move object it owns. The object is a
+//! Rust box ([`MoveObject`]) that stands for all three vanilla classes. It keeps their `{vtable, owner, map}` start,
+//! holds its type in the padding after it and the 3D state where `BF3DPathMove` has it. [`BFMove`] is a handle on one.
+//! Its vtable is a trap whose slots only log, so a vanilla virtual call on the object does not jump into its data.
+//! An object without that vtable is vanilla's: it is freed and reset through its own vtable and never read as ours.
 //!
-//! A move object is vanilla memory: `{vtable, owner, map}` in 0x10 bytes, which `BF3DPathMove` extends with
-//! [`Path3DState`]. [`BFMove`] is a handle on one. Every method that vanilla dispatches virtually, on the object or
-//! on its unit, is dispatched through the vtable here too.
+//! `update` replaces an object whose type is not the mode. `load` answers false for a type with no class, where vanilla
+//! reads through a null object, and frees an object the unit already had, which vanilla leaks. Every method that
+//! vanilla dispatches virtually on the unit is dispatched through the unit's vtable here too.
 //!
 //! The 3D movement walks the unit's path list a node at a time. It starts a step towards the first node when the
 //! state's `new_step` byte is set, interpolates between the position at that moment and that position plus the offset
@@ -22,31 +23,30 @@
 //! diagonals. A step onto a tile off the map, where vanilla reads through a null tile, is refused like any other step
 //! the map does not allow.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use openzt_detour::generated::{
-    bf3dpathmove::{
-        DO_PROGRESS as PATH_3D_DO_PROGRESS, LOAD as PATH_3D_LOAD, RESET as PATH_3D_RESET, SAVE as PATH_3D_SAVE,
-    },
     bfentity::{SET_DIRECTION as BFENTITY_SET_DIRECTION, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
-    bffreemove::DO_PROGRESS as FREE_DO_PROGRESS,
     bfmap::{
         ADD_UNIT as BFMAP_ADD_UNIT, GET_DIRECTION_0 as BFMAP_GET_TILE_DIRECTION, GET_DIRECTION_1 as BFMAP_GET_OFFSET_DIRECTION,
         GET_TURNING_DIRECTION as BFMAP_GET_TURNING_DIRECTION, REMOVE_UNIT as BFMAP_REMOVE_UNIT, VALIDATE as BFMAP_VALIDATE,
     },
-    bfmove::UPDATE as BFMOVE_UPDATE,
     bfmovemod::{LOAD as MOVE_MOD_LOAD, SAVE as MOVE_MOD_SAVE, UPDATE as MOVE_MOD_UPDATE},
-    bfpathmove::DO_PROGRESS as PATH_DO_PROGRESS,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use super::{bfunit_offsets, tick::truncated_sqrt, BFUnit, GLOBAL_ZTAIMGR, POSITION, ROTATION};
+use super::{
+    bfunit_offsets, map, tick::truncated_sqrt, BFUnit, GLOBAL_ZTAIMGR, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH, POSITION,
+    ROTATION,
+};
 use crate::{
     bfscriptmgr::{read_file_bytes, write_file_bytes},
     util::{ftol_low32_f64, get_from_memory, save_to_memory, virtual_method},
     ztaimgr::{TargetList, VanillaPool},
 };
 
-/// The fields `BFMove` gives every move object.
+/// The start of every move object.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BFMoveFields {
@@ -54,10 +54,11 @@ pub(crate) struct BFMoveFields {
     pub owner: u32,
     /// The `BFMap` embedded in the world manager.
     pub map: u32,
-    _gap_c: [u8; 4],
+    /// The mode the object moves in. Padding in vanilla's objects.
+    pub kind: u32,
 }
 
-/// `BF3DPathMove`'s own state, after [`BFMoveFields`].
+/// The 3D movement's state, after [`BFMoveFields`].
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Path3DState {
@@ -74,6 +75,62 @@ pub(crate) struct Path3DState {
     _gap_25: [u8; 3],
 }
 
+/// The object `unit+0x1c4` owns. Only the 3D movement uses `state`.
+#[repr(C)]
+struct MoveObject {
+    fields: BFMoveFields,
+    state: Path3DState,
+}
+
+/// The slots of the vanilla move vtable, with the argument counts their callers push.
+#[repr(C)]
+struct TrapVtable {
+    delete: unsafe extern "thiscall" fn(u32, u32) -> u32,
+    save: unsafe extern "thiscall" fn(u32, u32) -> u32,
+    load: unsafe extern "thiscall" fn(u32, u32, u32) -> u32,
+    get_type: unsafe extern "thiscall" fn(u32) -> u32,
+    update: unsafe extern "thiscall" fn(u32, u32) -> u32,
+    init: unsafe extern "thiscall" fn(u32) -> u32,
+    reset: unsafe extern "thiscall" fn(u32) -> u32,
+    do_progress: unsafe extern "thiscall" fn(u32, u32) -> u32,
+}
+
+static TRAP_VTABLE: TrapVtable = TrapVtable {
+    delete: trap_1::<0x0>,
+    save: trap_1::<0x4>,
+    load: trap_2::<0x8>,
+    get_type: trap_0::<0xc>,
+    update: trap_1::<0x10>,
+    init: trap_0::<0x14>,
+    reset: trap_0::<0x18>,
+    do_progress: trap_1::<0x1c>,
+};
+
+/// How many vanilla virtual calls have landed on a move object.
+static TRAP_HITS: AtomicU32 = AtomicU32::new(0);
+
+fn trapped(object: u32, slot: u32) -> u32 {
+    TRAP_HITS.fetch_add(1, Ordering::Relaxed);
+    error!("Vanilla code called slot {slot:#x} of the move object at {object:#x}");
+    0
+}
+
+unsafe extern "thiscall" fn trap_0<const SLOT: u32>(this: u32) -> u32 {
+    trapped(this, SLOT)
+}
+
+unsafe extern "thiscall" fn trap_1<const SLOT: u32>(this: u32, _: u32) -> u32 {
+    trapped(this, SLOT)
+}
+
+unsafe extern "thiscall" fn trap_2<const SLOT: u32>(this: u32, _: u32, _: u32) -> u32 {
+    trapped(this, SLOT)
+}
+
+fn trap_vtable() -> u32 {
+    std::ptr::addr_of!(TRAP_VTABLE) as u32
+}
+
 /// Offsets from the start of a move object.
 pub(crate) mod move_offsets {
     use super::{BFMoveFields, Path3DState};
@@ -82,30 +139,24 @@ pub(crate) mod move_offsets {
     const STATE: u32 = size_of::<BFMoveFields>() as u32;
     pub const OWNER: u32 = offset_of!(BFMoveFields, owner) as u32;
     pub const MAP: u32 = offset_of!(BFMoveFields, map) as u32;
+    pub const KIND: u32 = offset_of!(BFMoveFields, kind) as u32;
     pub const START: u32 = STATE + offset_of!(Path3DState, start) as u32;
     pub const DELTA: u32 = STATE + offset_of!(Path3DState, delta) as u32;
     pub const LENGTH: u32 = STATE + offset_of!(Path3DState, length) as u32;
     pub const COVERED: u32 = STATE + offset_of!(Path3DState, covered) as u32;
     pub const NEW_STEP: u32 = STATE + offset_of!(Path3DState, new_step) as u32;
-    /// The sizes of `BFFreeMove`/`BFPathMove` and of `BF3DPathMove`.
-    pub const SIZE: u32 = STATE;
-    pub const PATH_3D_SIZE: u32 = STATE + size_of::<Path3DState>() as u32;
+    pub const SIZE: u32 = STATE + size_of::<Path3DState>() as u32;
 }
 
 const _: () = {
     use move_offsets::*;
-    assert!(OWNER == 4 && MAP == 8 && SIZE == 0x10);
-    assert!(START == 0x10 && DELTA == 0x1c && LENGTH == 0x28 && COVERED == 0x2c && NEW_STEP == 0x30 && PATH_3D_SIZE == 0x34);
+    assert!(OWNER == 4 && MAP == 8 && KIND == 0xc && SIZE == 0x34);
+    assert!(std::mem::size_of::<MoveObject>() == SIZE as usize && std::mem::size_of::<TrapVtable>() == 0x20);
+    assert!(START == 0x10 && DELTA == 0x1c && LENGTH == 0x28 && COVERED == 0x2c && NEW_STEP == 0x30);
 };
 
 const OBJECT_SLOT_DELETE: u32 = 0x0;
-const OBJECT_SLOT_SAVE: u32 = 0x4;
-const OBJECT_SLOT_LOAD: u32 = 0x8;
-const OBJECT_SLOT_GET_TYPE: u32 = 0xc;
-const OBJECT_SLOT_UPDATE: u32 = 0x10;
-const OBJECT_SLOT_INIT: u32 = 0x14;
 const OBJECT_SLOT_RESET: u32 = 0x18;
-const OBJECT_SLOT_DO_PROGRESS: u32 = 0x1c;
 const UNIT_SLOT_VALIDATE_POSITION: u32 = 0x84;
 const UNIT_SLOT_RESET_MOVE_ANIM: u32 = 0x138;
 const UNIT_SLOT_INTO_NEW_TILE: u32 = 0x150;
@@ -139,9 +190,6 @@ const DIAGONAL_FACTOR: f64 = 0.7072;
 const FIRST_VERSION_WITH_MOVE_TYPE: u32 = 0x5d;
 /// The type `BFMoveMod::save` writes for no object.
 const NO_MOVE_TYPE: i32 = -1;
-/// The global `BFMoveFactory` pointer; its slot `+4` is `create(owner, type)`.
-const MOVE_FACTORY: u32 = 0x0063_9384;
-const FACTORY_SLOT_CREATE: u32 = 0x4;
 /// The first save version that holds the whole 3D state.
 const FIRST_VERSION_WITH_3D_STATE: u32 = 0x60;
 
@@ -242,50 +290,52 @@ impl MoveMod {
         get_from_memory(self.0 + MOD_OBJECT)
     }
 
-    /// Frees the object, if there is one, through its deleting destructor, and forgets it.
-    fn delete_object(self) {
+    /// Frees the object, if there is one, and forgets it.
+    pub fn delete_object(self) {
         let object = self.object();
         if object != 0 {
-            let delete = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(object, OBJECT_SLOT_DELETE) };
-            unsafe { delete(object, 1) };
+            BFMove(object).delete();
         }
         save_to_memory(self.0 + MOD_OBJECT, 0u32);
     }
 
-    /// Has the factory make the object of `move_type` and stores it; null for a type with no class.
-    fn create_object(self, move_type: u32) -> u32 {
-        let factory: u32 = get_from_memory(MOVE_FACTORY);
-        let create = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32) -> u32>(factory, FACTORY_SLOT_CREATE) };
-        let object = unsafe { create(factory, get_from_memory(self.0 + MOD_OWNER), move_type) };
-        save_to_memory(self.0 + MOD_OBJECT, object);
-        object
+    /// Resets the object, if there is one. Only the 3D movement has anything to reset.
+    pub fn reset_object(self) {
+        let object = self.object();
+        if object == 0 {
+            return;
+        }
+        let movement = BFMove(object);
+        if !movement.is_own() {
+            let reset = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(object, OBJECT_SLOT_RESET) };
+            unsafe { reset(object) };
+        } else if movement.kind() == MOVE_MODE_3D_PATH {
+            movement.path_3d_reset();
+        }
     }
 
-    fn object_type(object: u32) -> u32 {
-        let get_type = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(object, OBJECT_SLOT_GET_TYPE) };
-        unsafe { get_type(object) }
+    /// Makes and stores the object of `move_type`; null for a type with no class.
+    fn create_object(self, move_type: u32) -> u32 {
+        let object = match move_type {
+            MOVE_MODE_FREE | MOVE_MODE_PATH | MOVE_MODE_3D_PATH => BFMove::allocate(get_from_memory(self.0 + MOD_OWNER), move_type).0,
+            _ => 0,
+        };
+        save_to_memory(self.0 + MOD_OBJECT, object);
+        object
     }
 
     /// `BFMoveMod::update(elapsed)` (`0x00435c0b`): makes the object match the mode, then updates it.
     pub fn update(self, elapsed: u32) {
         let object = self.object();
-        if object != 0 && Self::object_type(object) != self.mode() {
+        if object != 0 && !(BFMove(object).is_own() && BFMove(object).kind() == self.mode()) {
             self.delete_object();
         }
         if self.object() == 0 {
-            let object = self.create_object(self.mode());
-            if object != 0 {
-                let init = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(object, OBJECT_SLOT_INIT) };
-                // Only the low byte of the answer is defined.
-                if unsafe { init(object) } as u8 == 0 {
-                    self.delete_object();
-                }
-            }
+            self.create_object(self.mode());
         }
         let object = self.object();
         if object != 0 {
-            let update = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(object, OBJECT_SLOT_UPDATE) };
-            unsafe { update(object, elapsed) };
+            BFMove(object).update(elapsed);
         }
     }
 
@@ -308,9 +358,8 @@ impl MoveMod {
         if object == 0 {
             return false;
         }
-        let load = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32) -> u32>(object, OBJECT_SLOT_LOAD) };
-        // Only the low byte of the answer is defined.
-        let loaded = unsafe { load(object, file, version) } as u8 != 0;
+        // The free and path movements save nothing.
+        let loaded = BFMove(object).kind() != MOVE_MODE_3D_PATH || BFMove(object).path_3d_load(file, version);
         ok && loaded
     }
 
@@ -320,21 +369,18 @@ impl MoveMod {
         let bytes = file as *const i8;
         let mut ok = unsafe { write_file_bytes((self.0 + MODE) as *const u8, 4, bytes) };
         let object = self.object();
-        let move_type = if object == 0 { NO_MOVE_TYPE } else { Self::object_type(object) as i32 };
+        let move_type = if object == 0 { NO_MOVE_TYPE } else { BFMove(object).kind() as i32 };
         ok &= unsafe { write_file_bytes(std::ptr::addr_of!(move_type) as *const u8, 4, bytes) };
         let object = self.object();
-        if object != 0 {
-            let save = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(object, OBJECT_SLOT_SAVE) };
-            // Only the low byte of the answer is defined.
-            let saved = unsafe { save(object, file) } as u8 != 0;
-            ok &= saved;
+        if object != 0 && BFMove(object).kind() == MOVE_MODE_3D_PATH {
+            ok &= BFMove(object).path_3d_save(file);
         }
         ok
     }
 }
 
-/// A move object in vanilla memory, addressed by its raw pointer. All reads and writes are volatile through the
-/// address.
+/// A handle on a move object, addressed by its raw pointer. All reads and writes are volatile through the address,
+/// because the unit methods that movement calls can reach the same object again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BFMove(pub u32);
 
@@ -355,24 +401,53 @@ impl BFMove {
         self.read(move_offsets::MAP)
     }
 
-    /// `reset`, virtual.
-    fn virtual_reset(self) {
-        let reset = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(self.0, OBJECT_SLOT_RESET) };
-        unsafe { reset(self.0) };
+    /// A zeroed object of `kind` that starts a new 3D step.
+    fn allocate(owner: u32, kind: u32) -> Self {
+        let object = Box::new(MoveObject {
+            fields: BFMoveFields { vtable: trap_vtable(), owner, map: map() as u32, kind },
+            state: Path3DState { start: [0; 3], delta: [0; 3], length: 0, covered: 0, new_step: 1, _gap_25: [0; 3] },
+        });
+        Self(Box::into_raw(object) as u32)
+    }
+
+    /// Whether [`Self::allocate`] made the object. Only such an object has a [`Self::kind`].
+    pub fn is_own(self) -> bool {
+        self.read::<u32>(0) == trap_vtable()
+    }
+
+    pub fn kind(self) -> u32 {
+        self.read(move_offsets::KIND)
+    }
+
+    /// Frees the object through the allocator that made it.
+    fn delete(self) {
+        if self.is_own() {
+            drop(unsafe { Box::from_raw(self.0 as *mut MoveObject) });
+        } else {
+            let delete = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(self.0, OBJECT_SLOT_DELETE) };
+            unsafe { delete(self.0, 1) };
+        }
     }
 
     /// `BFMove::update(elapsed)` (`0x00435c42`): turns the unit's speed over `elapsed` into a distance for
     /// `doProgress` while it moves, and ends with the unit's `validatePosition`.
     pub fn update(self, elapsed: u32) {
+        self.update_with(elapsed, |step| match self.kind() {
+            MOVE_MODE_FREE => self.free_do_progress(step),
+            MOVE_MODE_PATH => self.path_do_progress(step),
+            _ => self.path_3d_do_progress(step),
+        });
+    }
+
+    /// [`Self::update`] around `do_progress`.
+    pub fn update_with(self, elapsed: u32, do_progress: impl FnOnce(u32) -> bool) {
         let owner = self.owner();
         save_to_memory(owner + bfunit_offsets::STEP_REMAINDER, 0u32);
         let speed: u32 = get_from_memory(owner + bfunit_offsets::SPEED);
         if get_from_memory::<u8>(owner + bfunit_offsets::MOVING) != 0 && speed != 0 {
             let (step, remainder) = progress_step(speed.wrapping_mul(elapsed));
             save_to_memory(owner + bfunit_offsets::STEP_REMAINDER, remainder);
-            let do_progress = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(self.0, OBJECT_SLOT_DO_PROGRESS) };
-            // Only the low byte of the answer is defined.
-            if unsafe { do_progress(self.0, step) } as u8 != 0 {
+            if do_progress(step) {
                 save_to_memory(self.owner() + bfunit_offsets::IGNORES_BLOCKING, 0u8);
             }
         }
@@ -579,7 +654,7 @@ impl BFMove {
             let delta: [i32; 3] = self.read(move_offsets::DELTA);
             next = std::array::from_fn(|axis| delta[axis].wrapping_add(start[axis]));
             (x, y) = (target[0], target[1]);
-            self.virtual_reset();
+            self.path_3d_reset();
         }
         let to_tile = tile_at(self.map(), x, y);
         if self.move_owner(next, from_tile, to_tile, None) {
@@ -654,7 +729,7 @@ impl BFMove {
             for word in &mut discarded {
                 ok &= read(word as *mut u32 as u32, 4);
             }
-            self.virtual_reset();
+            self.path_3d_reset();
         } else {
             for address in self.path_3d_words() {
                 ok &= read(address, 4);
@@ -664,63 +739,59 @@ impl BFMove {
     }
 }
 
+/// Set while the live battery's "real" poles run, which reach `BFMoveMod` from inside other vanilla bodies.
+#[cfg(feature = "reimplementation-tests")]
+static VANILLA_MOVEMENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a hooked `BFMoveMod` call goes to vanilla: only inside [`with_vanilla_movement`], and never for a unit that
+/// holds one of our objects, which vanilla cannot read.
+#[cfg(feature = "reimplementation-tests")]
+fn runs_vanilla(move_mod: u32) -> bool {
+    let object = MoveMod(move_mod).object();
+    VANILLA_MOVEMENT.load(Ordering::Relaxed) && !(object != 0 && BFMove(object).is_own())
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
 
     #[detour(MOVE_MOD_UPDATE)]
     unsafe extern "thiscall" fn move_mod_update(this: *const u32, elapsed: u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if runs_vanilla(this as u32) {
+            return unsafe { MOVE_MOD_UPDATE_DETOUR.call(this, elapsed) };
+        }
         MoveMod(this as u32).update(elapsed)
     }
 
     #[detour(MOVE_MOD_LOAD)]
     unsafe extern "thiscall" fn move_mod_load(this: *const u32, file: *const u8, version: u32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if runs_vanilla(this as u32) {
+            return unsafe { MOVE_MOD_LOAD_DETOUR.call(this, file, version) };
+        }
         u32::from(MoveMod(this as u32).load(file as u32, version))
     }
 
     #[detour(MOVE_MOD_SAVE)]
     unsafe extern "thiscall" fn move_mod_save(this: *const u32, file: *const i8) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if runs_vanilla(this as u32) {
+            return unsafe { MOVE_MOD_SAVE_DETOUR.call(this, file) };
+        }
         u32::from(MoveMod(this as u32).save(file as u32))
     }
 
-    #[detour(BFMOVE_UPDATE)]
-    unsafe extern "thiscall" fn update(this: *const u32, elapsed: u32) {
-        BFMove(this as u32).update(elapsed)
-    }
-
-    #[detour(PATH_DO_PROGRESS)]
-    unsafe extern "thiscall" fn path_do_progress(this: *const u32, step: u32) -> i8 {
-        i8::from(BFMove(this as u32).path_do_progress(step))
-    }
-
-    #[detour(FREE_DO_PROGRESS)]
-    unsafe extern "thiscall" fn free_do_progress(this: *const u32, step: u32) -> u32 {
-        u32::from(BFMove(this as u32).free_do_progress(step))
-    }
-
-    #[detour(PATH_3D_DO_PROGRESS)]
-    unsafe extern "thiscall" fn path_3d_do_progress(this: *const u32, step: u32) -> u32 {
-        u32::from(BFMove(this as u32).path_3d_do_progress(step))
-    }
-
-    #[detour(PATH_3D_RESET)]
-    unsafe extern "thiscall" fn path_3d_reset(this: *const u32) {
-        BFMove(this as u32).path_3d_reset()
-    }
-
-    #[detour(PATH_3D_SAVE)]
-    unsafe extern "thiscall" fn path_3d_save(this: *const u32, file: *const u32) -> bool {
-        BFMove(this as u32).path_3d_save(file as u32)
-    }
-
-    #[detour(PATH_3D_LOAD)]
-    unsafe extern "thiscall" fn path_3d_load(this: *const u32, file: *const u32, version: u32) -> bool {
-        BFMove(this as u32).path_3d_load(file as u32, version)
-    }
-
-    /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
+    /// Real vanilla bodies for the live battery's "real" pole, valid in every profile. They take vanilla move objects.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        use openzt_detour::generated::{
+            bf3dpathmove::{DO_PROGRESS as PATH_3D_DO_PROGRESS, LOAD as PATH_3D_LOAD, RESET as PATH_3D_RESET, SAVE as PATH_3D_SAVE},
+            bffreemove::DO_PROGRESS as FREE_DO_PROGRESS,
+            bfmove::UPDATE as BFMOVE_UPDATE,
+            bfpathmove::DO_PROGRESS as PATH_DO_PROGRESS,
+        };
+
         pub(crate) fn move_mod_update(this: u32, elapsed: u32) {
             unsafe { super::MOVE_MOD_UPDATE_DETOUR.call(this as *const u32, elapsed) }
         }
@@ -732,26 +803,26 @@ mod detours {
             unsafe { super::MOVE_MOD_SAVE_DETOUR.call(this as *const u32, file as *const i8) as u8 != 0 }
         }
         pub(crate) fn update(this: u32, elapsed: u32) {
-            unsafe { super::BFMOVE_UPDATE_DETOUR.call(this as *const u32, elapsed) }
+            unsafe { BFMOVE_UPDATE.original()(this as *const u32, elapsed) }
         }
         pub(crate) fn path_do_progress(this: u32, step: u32) -> bool {
-            unsafe { super::PATH_DO_PROGRESS_DETOUR.call(this as *const u32, step) != 0 }
+            unsafe { PATH_DO_PROGRESS.original()(this as *const u32, step) != 0 }
         }
         pub(crate) fn free_do_progress(this: u32, step: u32) -> bool {
             // Only the low byte of the answer is defined.
-            unsafe { super::FREE_DO_PROGRESS_DETOUR.call(this as *const u32, step) as u8 != 0 }
+            unsafe { FREE_DO_PROGRESS.original()(this as *const u32, step) as u8 != 0 }
         }
         pub(crate) fn path_3d_do_progress(this: u32, step: u32) -> bool {
-            unsafe { super::PATH_3D_DO_PROGRESS_DETOUR.call(this as *const u32, step) as u8 != 0 }
+            unsafe { PATH_3D_DO_PROGRESS.original()(this as *const u32, step) as u8 != 0 }
         }
         pub(crate) fn path_3d_reset(this: u32) {
-            unsafe { super::PATH_3D_RESET_DETOUR.call(this as *const u32) }
+            unsafe { PATH_3D_RESET.original()(this as *const u32) }
         }
         pub(crate) fn path_3d_save(this: u32, file: u32) -> bool {
-            unsafe { super::PATH_3D_SAVE_DETOUR.call(this as *const u32, file as *const u32) }
+            unsafe { PATH_3D_SAVE.original()(this as *const u32, file as *const u32) }
         }
         pub(crate) fn path_3d_load(this: u32, file: u32, version: u32) -> bool {
-            unsafe { super::PATH_3D_LOAD_DETOUR.call(this as *const u32, file as *const u32, version) }
+            unsafe { PATH_3D_LOAD.original()(this as *const u32, file as *const u32, version) }
         }
     }
 }
@@ -764,6 +835,46 @@ pub(super) fn init() {
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) use detours::test_real;
+
+/// Runs `run` with the hooked `BFMoveMod` bodies handing over to vanilla.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn with_vanilla_movement<R>(run: impl FnOnce() -> R) -> R {
+    let before = VANILLA_MOVEMENT.swap(true, Ordering::Relaxed);
+    let result = run();
+    VANILLA_MOVEMENT.store(before, Ordering::Relaxed);
+    result
+}
+
+/// Frees an object of ours that a unit holds, ahead of a vanilla destructor, which could not.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn delete_own_object(unit: u32) {
+    let object = MoveMod::of_unit(unit).object();
+    if object != 0 && BFMove(object).is_own() {
+        MoveMod::of_unit(unit).delete_object();
+    }
+}
+
+/// Gives a unit our object of `mode`'s class and sets the mode.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn attach_own_object(unit: u32, mode: u32) {
+    save_to_memory(unit + bfunit_offsets::MOVE_MODE, mode);
+    MoveMod::of_unit(unit).create_object(mode);
+}
+
+/// A move object's type: ours holds it, vanilla's answers `getType`.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn object_type(object: u32) -> u32 {
+    if BFMove(object).is_own() {
+        return BFMove(object).kind();
+    }
+    let get_type = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(object, 0xc) };
+    unsafe { get_type(object) }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn trap_hits() -> u32 {
+    TRAP_HITS.load(Ordering::Relaxed)
+}
 
 #[cfg(feature = "reimplementation-tests")]
 pub(super) fn detour_status() -> Vec<(&'static str, bool)> {

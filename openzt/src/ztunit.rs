@@ -64,7 +64,7 @@ use tracing::error;
 use building_list::BuildingList;
 
 use crate::{
-    bfunit::BFUnit,
+    bfunit::{BFUnit, MoveMod},
     bfunit::{BF_UNIT_SIZE, MOVE_MODE_3D_PATH, MOVE_MODE_PATH},
     globals::{get_module_base, globals},
     msvc_deque::MsvcDeque,
@@ -182,7 +182,7 @@ pub mod unit_offsets {
 
     /// `BFUnit` part.
     pub use crate::bfunit::bfunit_offsets::{
-        COG_GOAL, COG_GOAL_FLAG, COG_GOAL_STATE, COG_INVALID, FINISHED, GOAL_ID, IGNORES_BLOCKING, MOVE_MODE, MOVE_OBJECT, MOVE_TARGET_BEGIN, MOVE_TARGET_END,
+        COG_GOAL, COG_GOAL_FLAG, COG_GOAL_STATE, COG_INVALID, FINISHED, GOAL_ID, IGNORES_BLOCKING, MOVE_MODE, MOVE_TARGET_BEGIN, MOVE_TARGET_END,
         MOVING, PATH_LIST, SPEED, TARGET_UNIT_ID, THOUGHT_STATE, VERTICAL_DIRECTION,
     };
 
@@ -1372,10 +1372,7 @@ impl ZTUnit {
                 self.write(unit_offsets::VERTICAL_DIRECTION, 0u32);
                 call_slot_0(self.0, goal_slots::RESET_MOVE_ANIM);
             }
-            let movement: u32 = self.read(unit_offsets::MOVE_OBJECT);
-            if movement != 0 {
-                call_slot_0(movement, 0x18);
-            }
+            MoveMod::of_unit(self.0).reset_object();
             call_slot_0(self.0, goal_slots::RESET_MOVE_ANIM);
         } else {
             call_slot_0(self.0, goal_slots::RESET_IDLE_ANIM);

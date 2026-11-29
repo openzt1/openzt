@@ -34,22 +34,38 @@ const MOVE_3D_FLAG: u32 = 0x30;
 const TARGET_Z: usize = 36;
 const SUB_TARGET_Z: usize = 48;
 
-/// Gives a unit without a move object one of `mode`'s class, as `BFMoveMod::update` would.
-pub(super) fn attach_move_object(unit: u32, mode: u32) {
+/// Gives a unit without a move object vanilla's one of `mode`'s class, for a "real" pole. The factory leaves a 3D
+/// object's words uninitialised; they start zeroed here, as the port's do.
+pub(super) fn attach_vanilla_move_object(unit: u32, mode: u32) {
     let factory: u32 = get_from_memory(MOVE_FACTORY);
     let create = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32) -> u32>(factory, 4) };
     save_to_memory(unit + bfunit_offsets::MOVE_MODE, mode);
-    save_to_memory(unit + bfunit_offsets::MOVE_OBJECT, unsafe { create(factory, unit, mode) });
+    let object = unsafe { create(factory, unit, mode) };
+    if object != 0 && mode == MOVE_MODE_3D_PATH {
+        MOVE_3D_WORDS.step_by(4).for_each(|offset| save_to_memory(object + offset, 0u32));
+    }
+    save_to_memory(unit + bfunit_offsets::MOVE_OBJECT, object);
 }
 
-/// The unit's move object: its class, for a 3D path its words and flag, and whether it points back at the unit.
+/// The object the pole reads: the port's own for `port`, vanilla's otherwise.
+pub(super) fn attach_move_object(unit: u32, mode: u32, port: bool) {
+    if port {
+        bfunit_live_support::attach_own_object(unit, mode);
+    } else {
+        attach_vanilla_move_object(unit, mode);
+    }
+}
+
+/// The unit's move object, vanilla's or the port's: its type, for a 3D path its words and flag, and whether it points
+/// back at the unit. The words of an object about to start a step are never read, so they are left out.
 pub(super) fn move_object_state(unit: u32) -> Option<(u32, Vec<u32>, u8, bool)> {
     let object: u32 = get_from_memory(unit + bfunit_offsets::MOVE_OBJECT);
     (object != 0).then(|| {
-        let three_d = get_from_memory::<u32>(unit + bfunit_offsets::MOVE_MODE) == MOVE_MODE_3D_PATH;
-        let words = if three_d { MOVE_3D_WORDS.step_by(4).map(|offset| get_from_memory(object + offset)).collect() } else { Vec::new() };
-        let flag = if three_d { get_from_memory(object + MOVE_3D_FLAG) } else { 0 };
-        (get_from_memory(object), words, flag, get_from_memory::<u32>(object + 4) == unit)
+        let class = bfunit_live_support::object_type(object);
+        let three_d = class == MOVE_MODE_3D_PATH;
+        let flag: u8 = if three_d { get_from_memory(object + MOVE_3D_FLAG) } else { 0 };
+        let words = if three_d && flag == 0 { MOVE_3D_WORDS.step_by(4).map(|offset| get_from_memory(object + offset)).collect() } else { Vec::new() };
+        (class, words, flag, get_from_memory::<u32>(object + 4) == unit)
     })
 }
 
@@ -379,7 +395,8 @@ fn move_target_length(unit: u32) -> usize {
 /// `BF3DPathMove`'s saved state: before version `0x60` a flag and three discarded words, then a flag and all eight.
 fn move_3d_bytes(version: u32) -> Vec<u8> {
     let words = if version < 0x60 { 3u32 } else { 8 };
-    std::iter::once(1u8).chain((0..words).flat_map(|word| (0x100 + word).to_le_bytes())).collect()
+    // An old layout resets the object. The current one leaves the flag clear, so that the words loaded are compared.
+    std::iter::once(u8::from(version < 0x60)).chain((0..words).flat_map(|word| (0x100 + word).to_le_bytes())).collect()
 }
 
 /// `BFUNIT_LOAD_MOVE_LAYOUTS_LIVE`: `load` of the layouts that carry a move object, rewritten from a current save.

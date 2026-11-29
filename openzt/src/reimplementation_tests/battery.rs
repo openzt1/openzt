@@ -1423,6 +1423,8 @@ pub(super) mod detour_zoo_main {
             // which read the live GLOBAL_ZTScenarioMgr/GLOBAL_ZTApp singletons, run the Rust
             // soundscape ctor/init + vanilla destructor end to end, and call through to real vanilla
             // unpauseGame.
+            // Counts the whole battery's vanilla calls on the port's move objects, so it follows the unit tests.
+            RegisteredTest { name: "BFMOVE_TRAP_LIVE", run: tests::bfmove::run_bfmove_trap_test },
             RegisteredTest { name: "ZTGAMEMGR_START_STOP_SMOKE", run: tests::ztgamemgr::run_gamemgr_start_stop_smoke_test },
             // openzt/plans/ztgamemgr-vanilla-storage-migration-plan.md's Stage 4 live test: also needs
             // start() (see ZTGAMEMGR_START_STOP_SMOKE's own note above), so stays right after it.

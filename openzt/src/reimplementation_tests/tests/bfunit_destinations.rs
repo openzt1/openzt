@@ -60,8 +60,8 @@ pub(crate) fn run_bfunit_destination_setters_test(failure_log: &mut Option<std::
         for mode in [MOVE_MODE_FREE, MOVE_MODE_PATH, MOVE_MODE_3D_PATH] {
             for (name, set_real) in [("setWorldDest", real::set_world_dest as fn(u32, u32)), ("setWorldDest copy", real::set_world_dest_copy)] {
                 let (a, b) = (build_unit(ty), build_unit(ty));
-                for unit in [a, b] {
-                    attach_move_object(unit, mode);
+                for (unit, port) in [(a, false), (b, true)] {
+                    attach_move_object(unit, mode, port);
                     if mode == MOVE_MODE_3D_PATH {
                         save_to_memory(get_from_memory::<u32>(unit + bfunit_offsets::MOVE_OBJECT) + 0x30, 0u8);
                     }

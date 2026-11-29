@@ -1,18 +1,15 @@
-//! `BFUnit`'s move objects against their real bodies (production file `openzt/src/bfunit/movement.rs`): `BFMoveMod`'s
-//! `update` on a stand-in factory and objects and its `save` and `load` on standalone units, `BFMove::update` on a
-//! stand-in object and unit, the three `doProgress` bodies on twin animals over live tiles, the 3D state's `save`
-//! and `load`, and whole `updatePosition` ticks in each of the three modes.
+//! `BFUnit`'s movement against the vanilla bodies (production file `openzt/src/bfunit/movement.rs`): `BFMoveMod`'s
+//! `update`, `save` and `load` on stand-in and standalone units, `BFMove::update` on a stand-in object and unit, the
+//! three `doProgress` bodies on twin animals over live tiles, the 3D state's `save` and `load`, whole
+//! `updatePosition` ticks in each of the three modes, and the trap vtable.
 //!
-//! Vanilla `BFUnit` methods reach the ported `BFMoveMod`, which only dispatches through the object's vtable. Vanilla
-//! `BFMove::update` dispatches `doProgress` through the object's vtable, which reaches the port. A vanilla pole
-//! that needs the whole vanilla movement therefore swaps its object's vtable for a copy calling the trampolines
-//! ([`use_vanilla_movement`]).
+//! The "real" pole of each runs on vanilla's own move object and the ported one on ours.
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use openzt_detour::generated::bfmap::ADD_UNIT as BFMAP_ADD_UNIT;
 
-use super::bfunit_lifecycle::attach_move_object;
+use super::bfunit_lifecycle::{attach_move_object, attach_vanilla_move_object, move_object_state};
 use super::real_unit::{build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
 use crate::bfunit::{
     bfunit_offsets,
@@ -33,16 +30,12 @@ const TILE_FLAG_3D: u8 = 0x20;
 const TILE_POSITION: u32 = std::mem::offset_of!(BFTile, pos) as u32;
 const WORLD_MGR_RVA: u32 = 0x0023_8040;
 const WORLD_MAP: u32 = 0x8;
-const OBJECT_SLOT_GET_TYPE: u32 = 0xc;
 const UNIT_SLOT_CHECK_ELEVATION: u32 = 0x154;
 const UNIT_SLOT_DIAGONAL_OK: u32 = 0x1ac;
 const FOOTPRINT_AREA: u32 = 0x150;
 const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
-const MOVE_FACTORY: u32 = 0x0063_9384;
 const AIMGR_CORNER_CUTTING: u32 = 0x120;
 const UNIT_SLOT_VALIDATE_POSITION: u32 = 0x84;
-/// The `BFFreeMove`, `BFPathMove` and `BF3DPathMove` vtables, in mode order.
-const MOVE_VTABLES: [u32; 3] = [0x0063_2144, 0x0063_2164, 0x0063_0d08];
 /// How far around a unit's first tile the tiles that can list it are looked at.
 const REACH: i32 = 12;
 
@@ -54,60 +47,6 @@ fn compare<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &s
 
 fn map() -> u32 {
     get_from_memory::<u32>(get_module_base("zoo.exe") as u32 + WORLD_MGR_RVA) + WORLD_MAP
-}
-
-unsafe extern "thiscall" fn vanilla_update(this: u32, elapsed: u32) {
-    real::update(this, elapsed)
-}
-
-unsafe extern "thiscall" fn vanilla_free_progress(this: u32, step: u32) -> u32 {
-    u32::from(real::free_do_progress(this, step))
-}
-
-unsafe extern "thiscall" fn vanilla_path_progress(this: u32, step: u32) -> u32 {
-    u32::from(real::path_do_progress(this, step))
-}
-
-unsafe extern "thiscall" fn vanilla_path_3d_progress(this: u32, step: u32) -> u32 {
-    u32::from(real::path_3d_do_progress(this, step))
-}
-
-/// The move class vtables with `update` and `doProgress` replaced by calls to the vanilla ones.
-fn vanilla_vtables() -> &'static [[u32; 8]; 3] {
-    static VTABLES: OnceLock<[[u32; 8]; 3]> = OnceLock::new();
-    VTABLES.get_or_init(|| {
-        std::array::from_fn(|index| {
-            let mut vtable: [u32; 8] = get_from_memory(MOVE_VTABLES[index]);
-            vtable[4] = vanilla_update as *const () as u32;
-            vtable[7] = [vanilla_free_progress as *const () as u32, vanilla_path_progress as *const () as u32, vanilla_path_3d_progress as *const () as u32][index];
-            vtable
-        })
-    })
-}
-
-fn object_type(object: u32) -> u32 {
-    let get_type = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(object, OBJECT_SLOT_GET_TYPE) };
-    unsafe { get_type(object) }
-}
-
-/// Makes the unit's next `BFMoveMod::update` run vanilla movement: gives it the move object of its mode, as that
-/// update would, with the vanilla copy of the class vtable.
-pub(super) fn use_vanilla_movement(unit: u32) {
-    let mode: u32 = get_from_memory(unit + bfunit_offsets::MOVE_MODE);
-    if !(MOVE_MODE_FREE..=MOVE_MODE_3D_PATH).contains(&mode) {
-        return;
-    }
-    let mut object: u32 = get_from_memory(unit + bfunit_offsets::MOVE_OBJECT);
-    if object != 0 && object_type(object) != mode {
-        let delete = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(object, 0) };
-        unsafe { delete(object, 1) };
-        object = 0;
-    }
-    if object == 0 {
-        attach_move_object(unit, mode);
-        object = get_from_memory(unit + bfunit_offsets::MOVE_OBJECT);
-    }
-    save_to_memory(object, vanilla_vtables()[(mode - 1) as usize].as_ptr() as u32);
 }
 
 /// The tiles within [`REACH`] of `centre` that list `unit`, as offsets from it.
@@ -184,15 +123,7 @@ struct Moved {
 }
 
 fn object_state(unit: u32) -> Option<(u32, Vec<u32>, u8)> {
-    let object: u32 = get_from_memory(unit + bfunit_offsets::MOVE_OBJECT);
-    (object != 0).then(|| {
-        let class = object_type(object);
-        if class != MOVE_MODE_3D_PATH {
-            return (class, Vec::new(), 0);
-        }
-        let words = (move_offsets::START..move_offsets::NEW_STEP).step_by(4).map(|offset| get_from_memory(object + offset)).collect();
-        (class, words, get_from_memory(object + move_offsets::NEW_STEP))
-    })
+    move_object_state(unit).map(|(class, words, flag, _)| (class, words, flag))
 }
 
 fn moved(unit: u32, centre: (u32, u32)) -> Moved {
@@ -210,93 +141,56 @@ fn moved(unit: u32, centre: (u32, u32)) -> Moved {
     }
 }
 
-/// The calls a stand-in factory and its objects see, as `(what, argument)`.
-static MOD_LOG: Mutex<Vec<(&str, u32)>> = Mutex::new(Vec::new());
-/// Whether the stand-in factory makes an object, and what the object's `init` answers.
-static MOD_ANSWERS: Mutex<(bool, u32)> = Mutex::new((true, 1));
-/// `{vtable, type}` of the object the stand-in factory hands out.
-static mut MOD_CREATED: [u32; 2] = [0; 2];
-
-unsafe extern "thiscall" fn fake_delete(this: u32, flag: u32) {
-    MOD_LOG.lock().unwrap().push(("delete", get_from_memory::<u32>(this + 4) * 10 + flag));
-}
-
-unsafe extern "thiscall" fn fake_get_type(this: u32) -> u32 {
-    get_from_memory(this + 4)
-}
-
-unsafe extern "thiscall" fn fake_update(this: u32, elapsed: u32) {
-    MOD_LOG.lock().unwrap().push(("update", get_from_memory::<u32>(this + 4) * 100_000 + elapsed));
-}
-
-unsafe extern "thiscall" fn fake_init(_this: u32) -> u32 {
-    MOD_LOG.lock().unwrap().push(("init", 0));
-    MOD_ANSWERS.lock().unwrap().1
-}
-
-unsafe extern "thiscall" fn fake_create(_this: u32, owner: u32, move_type: u32) -> u32 {
-    MOD_LOG.lock().unwrap().push(("create owner", owner));
-    MOD_LOG.lock().unwrap().push(("create type", move_type));
-    let created = std::ptr::addr_of_mut!(MOD_CREATED) as u32;
-    save_to_memory(created + 4, move_type);
-    if MOD_ANSWERS.lock().unwrap().0 { created } else { 0 }
-}
-
-/// `BFMOVEMOD_UPDATE_LIVE`: `BFMoveMod::update` with every pairing of mode and held object, a factory that does and
-/// does not make one, and `init` answers whose upper bytes are set.
+/// `BFMOVEMOD_UPDATE_LIVE`: `BFMoveMod::update` with every pairing of mode and held object, on a stand-in unit that
+/// stands still.
 pub(crate) fn run_bfmovemod_update_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "BFMOVEMOD_UPDATE_LIVE";
     let mut failures: Vec<String> = Vec::new();
-    let object_vtable: [u32; 8] = [fake_delete as *const () as u32, 0, 0, fake_get_type as *const () as u32, fake_update as *const () as u32, fake_init as *const () as u32, 0, 0];
-    let factory_vtable = [0u32, fake_create as *const () as u32];
-    let factory = [factory_vtable.as_ptr() as u32];
-    let original: u32 = get_from_memory(MOVE_FACTORY);
-    save_to_memory(MOVE_FACTORY, factory.as_ptr() as u32);
-    save_to_memory(std::ptr::addr_of_mut!(MOD_CREATED) as u32, object_vtable.as_ptr() as u32);
-    let mut held = [object_vtable.as_ptr() as u32, 0u32];
-    let held = held.as_mut_ptr() as u32;
-    let mut move_mod = [0u32; 3];
-    let move_mod = move_mod.as_mut_ptr() as u32;
-    let mut updates = 0usize;
+    let mut unit_vtable = vec![0u32; (UNIT_SLOT_VALIDATE_POSITION / 4 + 1) as usize];
+    unit_vtable[(UNIT_SLOT_VALIDATE_POSITION / 4) as usize] = record_validate as *const () as u32;
+    let mut unit = vec![0u32; (BF_UNIT_SIZE / 4) as usize];
+    unit[0] = unit_vtable.as_ptr() as u32;
+    let unit = unit.as_mut_ptr() as u32;
+    save_to_memory(unit + bfunit_offsets::MOVE_OWNER, unit);
+
+    let mut built = 0usize;
     for mode in [0u32, 1, 2, 3] {
-        for held_type in [None, Some(1u32), Some(2), Some(3)] {
-            for creates in [false, true] {
-                for answer in [0u32, 1, 0x100] {
-                    *MOD_ANSWERS.lock().unwrap() = (creates, answer);
-                    let run = |port: bool| {
-                        MOD_LOG.lock().unwrap().clear();
-                        save_to_memory(held + 4, held_type.unwrap_or(0));
-                        save_to_memory(move_mod, [mode, 0x1234, held_type.map_or(0, |_| held)]);
-                        if port {
-                            MoveMod(move_mod).update(16);
-                        } else {
-                            real::move_mod_update(move_mod, 16);
-                        }
-                        (MOD_LOG.lock().unwrap().clone(), get_from_memory::<[u32; 3]>(move_mod))
-                    };
-                    let (real_run, port_run) = (run(false), run(true));
-                    updates += usize::from(real_run.0.iter().any(|call| call.0 == "update"));
-                    compare(&mut failures, &format!("mode {mode} held {held_type:?} creates {creates} answer {answer:#x}"), real_run, port_run);
+        for held in [None, Some(MOVE_MODE_FREE), Some(MOVE_MODE_PATH), Some(MOVE_MODE_3D_PATH)] {
+            let run = |port: bool| {
+                if let Some(class) = held {
+                    attach_move_object(unit, class, port);
                 }
-            }
+                save_to_memory(unit + bfunit_offsets::MOVE_MODE, mode);
+                let before: u32 = get_from_memory(unit + bfunit_offsets::MOVE_OBJECT);
+                UPDATE_LOG.lock().unwrap().clear();
+                let at = unit + bfunit_offsets::MOVE_MODE;
+                if port {
+                    MoveMod(at).update(16);
+                } else {
+                    real::move_mod_update(at, 16);
+                }
+                let after: u32 = get_from_memory(unit + bfunit_offsets::MOVE_OBJECT);
+                // An object of the mode's type is kept. A replacement can reuse its memory, so nothing else is compared.
+                let kept = (held == Some(mode)).then(|| after == before);
+                let result = (UPDATE_LOG.lock().unwrap().clone(), move_object_state(unit), kept);
+                MoveMod(at).delete_object();
+                result
+            };
+            let (real_run, port_run) = (run(false), run(true));
+            built += usize::from(real_run.1.is_some());
+            compare(&mut failures, &format!("mode {mode} held {held:?}"), real_run, port_run);
         }
     }
-    save_to_memory(MOVE_FACTORY, original);
-    if updates == 0 {
-        failures.push("no case updated an object".to_string());
+    if built == 0 {
+        failures.push("no case held an object".to_string());
     }
     failures.truncate(20);
     finish_test(test_name, failures, failure_log)
 }
 
-/// Deletes the unit's move object through its own destructor and forgets it.
+/// Frees the unit's move object, vanilla's or ours, and forgets it.
 fn delete_move_object(unit: u32) {
-    let object: u32 = get_from_memory(unit + bfunit_offsets::MOVE_OBJECT);
-    if object != 0 {
-        let delete = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(object, 0) };
-        unsafe { delete(object, 1) };
-        save_to_memory(unit + bfunit_offsets::MOVE_OBJECT, 0u32);
-    }
+    MoveMod::of_unit(unit).delete_object();
 }
 
 /// `BFMOVEMOD_SAVE_LOAD_LIVE`: the bytes `BFMoveMod::save` writes with each class of object and none, and what `load`
@@ -316,20 +210,20 @@ pub(crate) fn run_bfmovemod_save_load_test(failure_log: &mut Option<std::fs::Fil
     };
     for held in [None, Some(MOVE_MODE_FREE), Some(MOVE_MODE_PATH), Some(MOVE_MODE_3D_PATH)] {
         let source = units[0].0;
-        delete_move_object(source);
-        if let Some(class) = held {
-            attach_move_object(source, class);
-            if class == MOVE_MODE_3D_PATH {
-                let object: u32 = get_from_memory(source + bfunit_offsets::MOVE_OBJECT);
-                for (index, offset) in (move_offsets::START..move_offsets::NEW_STEP).step_by(4).enumerate() {
-                    save_to_memory(object + offset, 100 + index as u32);
-                }
-                save_to_memory(object + move_offsets::NEW_STEP, 0u8);
-            }
-        }
-        // The mode saved need not be the class of the object held.
-        save_to_memory(source + bfunit_offsets::MOVE_MODE, MOVE_MODE_PATH);
         let save = |port: bool| {
+            delete_move_object(source);
+            if let Some(class) = held {
+                attach_move_object(source, class, port);
+                if class == MOVE_MODE_3D_PATH {
+                    let object: u32 = get_from_memory(source + bfunit_offsets::MOVE_OBJECT);
+                    for (index, offset) in (move_offsets::START..move_offsets::NEW_STEP).step_by(4).enumerate() {
+                        save_to_memory(object + offset, 100 + index as u32);
+                    }
+                    save_to_memory(object + move_offsets::NEW_STEP, 0u8);
+                }
+            }
+            // The mode saved need not be the class of the object held.
+            save_to_memory(source + bfunit_offsets::MOVE_MODE, MOVE_MODE_PATH);
             io_redirect::begin_capture();
             let saved = if port { MoveMod::of_unit(source).save(0) } else { real::move_mod_save(source + bfunit_offsets::MOVE_MODE, 0) };
             (saved, io_redirect::end_capture())
@@ -363,8 +257,8 @@ pub(crate) fn run_bfmovemod_save_load_test(failure_log: &mut Option<std::fs::Fil
                 let consumed = io_redirect::replay_position();
                 io_redirect::end_replay();
                 let mut after = state(unit);
-                // A 3D object's words the stream did not reach are uninitialised.
-                if stream.len() < bytes.len() {
+                // Vanilla leaves a 3D object's words uninitialised where the stream does not reach them.
+                if stream.len() < bytes.len() || version < 0x60 {
                     after.1 = after.1.map(|object| (object.0, Vec::new(), 0));
                 }
                 (loaded, consumed, after)
@@ -378,7 +272,7 @@ pub(crate) fn run_bfmovemod_save_load_test(failure_log: &mut Option<std::fs::Fil
     let at = unit + bfunit_offsets::MOVE_MODE;
     for move_type in [0i32, 4, 100] {
         delete_move_object(unit);
-        attach_move_object(unit, MOVE_MODE_PATH);
+        attach_move_object(unit, MOVE_MODE_PATH, true);
         let mut stream = MOVE_MODE_PATH.to_le_bytes().to_vec();
         stream.extend_from_slice(&move_type.to_le_bytes());
         io_redirect::begin_replay(stream);
@@ -389,7 +283,7 @@ pub(crate) fn run_bfmovemod_save_load_test(failure_log: &mut Option<std::fs::Fil
             failures.push(format!("type {move_type}: loaded {loaded}, object {object:#x}"));
         }
     }
-    attach_move_object(unit, MOVE_MODE_FREE);
+    attach_move_object(unit, MOVE_MODE_FREE, true);
     let mut stream = MOVE_MODE_PATH.to_le_bytes().to_vec();
     stream.extend_from_slice(&MOVE_MODE_PATH.to_le_bytes());
     io_redirect::begin_replay(stream);
@@ -429,6 +323,7 @@ pub(crate) fn run_bfmove_update_test(failure_log: &mut Option<std::fs::File>) ->
     unit_vtable[(UNIT_SLOT_VALIDATE_POSITION / 4) as usize] = record_validate as *const () as u32;
     let mut object_vtable = [0u32; 8];
     object_vtable[7] = record_progress as *const () as u32;
+    // The port takes the progress as an argument and reads only the owner from the object.
     let mut unit = vec![0u32; (BF_UNIT_SIZE / 4) as usize];
     unit[0] = unit_vtable.as_ptr() as u32;
     let unit = unit.as_mut_ptr() as u32;
@@ -448,7 +343,8 @@ pub(crate) fn run_bfmove_update_test(failure_log: &mut Option<std::fs::File>) ->
                         save_to_memory(unit + bfunit_offsets::STEP_REMAINDER, 777u32);
                         save_to_memory(unit + bfunit_offsets::IGNORES_BLOCKING, 1u8);
                         if port {
-                            BFMove(object).update(elapsed);
+                            // Only the low byte of the answer is defined.
+                            BFMove(object).update_with(elapsed, |step| unsafe { record_progress(object, step) } as u8 != 0);
                         } else {
                             real::update(object, elapsed);
                         }
@@ -496,7 +392,7 @@ pub(crate) fn run_bfmove_free_progress_test(failure_log: &mut Option<std::fs::Fi
                             if facing_none {
                                 save_to_memory(unit + ROTATION, u32::MAX);
                             }
-                            attach_move_object(unit, MOVE_MODE_FREE);
+                            attach_move_object(unit, MOVE_MODE_FREE, port);
                             let object: u32 = get_from_memory(unit + bfunit_offsets::MOVE_OBJECT);
                             let snapshots: Vec<(bool, Moved)> = (0..4)
                                 .map(|_| {
@@ -599,7 +495,7 @@ pub(crate) fn run_bfmove_path_3d_progress_test(failure_log: &mut Option<std::fs:
                                 save_to_memory(unit, climbing_vtable(unit));
                             }
                             push_path(unit, tile, path);
-                            attach_move_object(unit, MOVE_MODE_3D_PATH);
+                            attach_move_object(unit, MOVE_MODE_3D_PATH, port);
                             let object: u32 = get_from_memory(unit + bfunit_offsets::MOVE_OBJECT);
                             let snapshots: Vec<(bool, Moved)> = with_rand_seed(9, || {
                                 (0..10)
@@ -732,7 +628,7 @@ pub(crate) fn run_bfmove_path_progress_test(failure_log: &mut Option<std::fs::Fi
                                 };
                                 save_to_memory(unit + bfunit_offsets::DESTINATION, [end[0] * 64 + 32, end[1] * 64 + 32, end[2] * 16]);
                                 push_path(unit, tile, path);
-                                attach_move_object(unit, MOVE_MODE_PATH);
+                                attach_move_object(unit, MOVE_MODE_PATH, port);
                                 let object: u32 = get_from_memory(unit + bfunit_offsets::MOVE_OBJECT);
                                 let snapshots: Vec<(bool, Moved)> = with_rand_seed(9, || {
                                     (0..8)
@@ -782,7 +678,7 @@ pub(crate) fn run_bfmove_path_progress_test(failure_log: &mut Option<std::fs::Fi
     let [x, y, z] = grid_of(tile);
     save_to_memory(unit + bfunit_offsets::DESTINATION, [(x + 2) * 64 + 32, y * 64 + 32, z * 16]);
     push_path(unit, tile, &[[0, 0, 0], [-1000, 0, 0]]);
-    attach_move_object(unit, MOVE_MODE_PATH);
+    attach_move_object(unit, MOVE_MODE_PATH, true);
     let object: u32 = get_from_memory(unit + bfunit_offsets::MOVE_OBJECT);
     let position: [i32; 3] = get_from_memory(unit + POSITION);
     if !BFMove(object).path_do_progress(16) || get_from_memory::<[i32; 3]>(unit + POSITION) != position {
@@ -807,10 +703,9 @@ pub(crate) fn run_bfmove_path_3d_save_load_test(failure_log: &mut Option<std::fs
     let test_name = "BFMOVE_3D_SAVE_LOAD_LIVE";
     let mut failures: Vec<String> = Vec::new();
     let units = [bfunit_live_support::build_standalone_unit(0), bfunit_live_support::build_standalone_unit(0)];
-    let objects = units.map(|unit| {
-        attach_move_object(unit.0, MOVE_MODE_3D_PATH);
-        get_from_memory::<u32>(unit.0 + bfunit_offsets::MOVE_OBJECT)
-    });
+    attach_vanilla_move_object(units[0].0, MOVE_MODE_3D_PATH);
+    attach_move_object(units[1].0, MOVE_MODE_3D_PATH, true);
+    let objects = units.map(|unit| get_from_memory::<u32>(unit.0 + bfunit_offsets::MOVE_OBJECT));
     let fill = |object: u32, seed: u32| {
         for (index, offset) in (move_offsets::START..move_offsets::NEW_STEP).step_by(4).enumerate() {
             save_to_memory(object + offset, seed.wrapping_mul(0x0101_0101).wrapping_add(index as u32));
@@ -860,6 +755,7 @@ pub(crate) fn run_bfmove_path_3d_save_load_test(failure_log: &mut Option<std::fs
         }
     }
     for unit in units {
+        delete_move_object(unit.0);
         bfunit_live_support::destroy_standalone_unit(unit);
     }
     failures.truncate(20);
@@ -904,7 +800,6 @@ pub(crate) fn run_bfmove_update_position_test(failure_log: &mut Option<std::fs::
                                             if port {
                                                 BFUnit(unit).update_position(elapsed);
                                             } else {
-                                                use_vanilla_movement(unit);
                                                 real_tick::update_position(unit, elapsed);
                                             }
                                             moved(unit, tile)
@@ -931,5 +826,38 @@ pub(crate) fn run_bfmove_update_position_test(failure_log: &mut Option<std::fs::
         failures.push(format!("units that moved per mode: {moved_in_mode:?}, mode switches: {switches}"));
     }
     failures.truncate(8);
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFMOVE_TRAP_LIVE`: no vanilla code has made a virtual call on one of the port's move objects, and each trap slot
+/// takes the arguments of the method it stands for and only counts.
+pub(crate) fn run_bfmove_trap_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFMOVE_TRAP_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let before = bfunit_live_support::trap_hits();
+    compare(&mut failures, "vanilla calls before this test", 0, before);
+
+    let unit = bfunit_live_support::build_standalone_unit(0);
+    attach_move_object(unit.0, MOVE_MODE_3D_PATH, true);
+    let object: u32 = get_from_memory(unit.0 + bfunit_offsets::MOVE_OBJECT);
+    unsafe {
+        let nullary = |slot: u32| virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(object, slot)(object);
+        let unary = |slot: u32| virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(object, slot)(object, 1);
+        let answers = [
+            unary(0x0),
+            unary(0x4),
+            virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32) -> u32>(object, 0x8)(object, 0, 0x65),
+            nullary(0xc),
+            unary(0x10),
+            nullary(0x14),
+            nullary(0x18),
+            unary(0x1c),
+        ];
+        compare(&mut failures, "trap answers", [0u32; 8], answers);
+    }
+    compare(&mut failures, "counted calls", before + 8, bfunit_live_support::trap_hits());
+    compare(&mut failures, "the object after the calls", Some((MOVE_MODE_3D_PATH, Vec::new(), 1)), object_state(unit.0));
+    delete_move_object(unit.0);
+    bfunit_live_support::destroy_standalone_unit(unit);
     finish_test(test_name, failures, failure_log)
 }

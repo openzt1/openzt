@@ -404,7 +404,7 @@ mod detours {
             unsafe { super::STOP_EVERYTHING_DETOUR.call(this as *const u32, clear_goal, idle, clear_queue) }
         }
         pub(crate) fn update_position(this: u32, elapsed: u32) {
-            unsafe { super::UPDATE_POSITION_DETOUR.call(this as *const u32, elapsed) }
+            crate::bfunit::movement::with_vanilla_movement(|| unsafe { super::UPDATE_POSITION_DETOUR.call(this as *const u32, elapsed) })
         }
         pub(crate) fn run_behavior_set(this: u32) {
             unsafe { super::RUN_BEHAVIOR_SET_DETOUR.call(this as *const u32) }

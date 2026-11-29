@@ -23,7 +23,7 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use super::{bfunit_offsets, map, no_position, world_manager, BFUnit, GLOBAL_ZTAIMGR, MOVE_MODE_FREE};
+use super::{bfunit_offsets, map, movement::MoveMod, no_position, world_manager, BFUnit, GLOBAL_ZTAIMGR, MOVE_MODE_FREE};
 use crate::{
     bfentity::new_owned_name,
     owned_strings::OwnedString,
@@ -45,7 +45,6 @@ const TILE_CENTRE: [i32; 3] = [0x20, 0x20, 0];
 const MOVEMENT_CLEAR_MODE: i32 = 2;
 
 const COG_GOAL_SLOT_MOVE_TARGET_CHANGED: u32 = 0xc;
-const MOVE_OBJECT_SLOT_RESET: u32 = 0x18;
 const AIMGR_SLOT_GET_PATH: u32 = 0x18;
 const SLOT_SET_GRID_DEST: u32 = 0x1a0;
 const SLOT_SET_WORLD_DEST: u32 = 0x1a4;
@@ -263,11 +262,7 @@ impl BFUnit {
     /// resets the movement object.
     pub fn set_world_dest(self, position: u32) {
         self.write(bfunit_offsets::DESTINATION, get_from_memory::<[i32; 3]>(position));
-        let object: u32 = self.read(bfunit_offsets::MOVE_OBJECT);
-        if object != 0 {
-            let reset = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(object, MOVE_OBJECT_SLOT_RESET) };
-            unsafe { reset(object) };
-        }
+        MoveMod::of_unit(self.0).reset_object();
     }
 
     fn virtual_set_world_dest(self, position: u32) {
