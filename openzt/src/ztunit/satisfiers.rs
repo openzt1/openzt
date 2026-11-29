@@ -158,7 +158,7 @@ impl ZTUnit {
             call_slot_1(predator, goal_slots::SET_VISIBLE, 1);
             if unsafe { entity_type_matches(predator, ANIMAL_TAG_RVA) } {
                 save_to_memory(predator + ANIMAL_CAUGHT_FLAG, 0u8);
-                save_to_memory(predator + unit_offsets::BYTE_20D, 0u8);
+                save_to_memory(predator + unit_offsets::FINISHED, 0u8);
                 call_slot_0(predator, goal_slots::CLEAR_GOAL);
             }
         }

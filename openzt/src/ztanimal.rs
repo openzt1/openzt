@@ -21,11 +21,9 @@ use std::{ffi::c_void, mem::transmute};
 use openzt_detour::generated::{
     bftile::HAS_UNIT as BFTILE_HAS_UNIT,
     bfentity::{FIND_ANIM as BFENTITY_FIND_ANIM, CLEAR_BS as BFENTITY_CLEAR_BS, CLEAR_QUEUE as BFENTITY_CLEAR_QUEUE, GET_TILE, UPDATE as BFENTITY_UPDATE},
-    bfunit::{FACE_TOWARD_TILE as BFUNIT_FACE_TOWARD_TILE, STOP as BFUNIT_STOP, UPDATE_POSITION as BFUNIT_UPDATE_POSITION},
     ztscenery::SET_AMOUNT_FOOD_UNITS_DELTA,
     zoostatus::ANIMAL_ESCAPED as ZOOSTATUS_ANIMAL_ESCAPED,
     bfmap::{GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR, GET_SELECTION as BFMAP_GET_SELECTION, PAINT_CELL as BFMAP_PAINT_CELL, SET_SELECTION as BFMAP_SET_SELECTION},
-    bfunit::{CHECK_DONE as BFUNIT_CHECK_DONE, GET_MOVE_ANIM_1 as BFUNIT_GET_MOVE_ANIM},
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ai_cls_0x404fd6::{
@@ -36,7 +34,6 @@ use openzt_detour::generated::{
     bf3dsorter::SORT_POSITIONS as BF3DSORTER_SORT_POSITIONS,
     bfmap::GET_NEIGHBOR_2 as BFMAP_GET_NEIGHBOR_STEP,
     bftile::IS_CLEAR_FOR_WALK_BY as BFTILE_IS_CLEAR_FOR_WALK_BY,
-    bfunit::INVALIDATE_TARGET as BFUNIT_INVALIDATE_TARGET,
     ztui_animalinfo::SET_ANIMAL_DYING as ANIMALINFO_SET_ANIMAL_DYING,
     ztscenery::SET_NAME as ZTSCENERY_SET_NAME,
     msvc_std_basic_string::ASSIGN_RANGE,
@@ -47,13 +44,11 @@ use openzt_detour::generated::{
     zthabitat::TRIGGER_DEATH_ARRIVED,
     bfmap::GET_DIRECTION_0 as BFMAP_GET_DIRECTION,
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
-    bfunit::{GET_DEST_TILE, GET_PATH_1 as BFUNIT_GET_PATH, GO_TO_DEST_0 as BFUNIT_GO_TO_DEST, IS_MAX_COST_FOR_ALL, IS_SAME_TILE},
     ztfence::{IS_ELECTRIFIED as ZTFENCE_IS_ELECTRIFIED, SET_BROKEN as ZTFENCE_SET_BROKEN},
     ztscenerytype::IS_ZOO_GATE as ZTSCENERYTYPE_IS_ZOO_GATE,
     msvc_std_tree36::OPERATOR_INDEX as TREE36_OPERATOR_INDEX,
     bfmap::{GET_DIRECTION_1 as BFMAP_GET_DIRECTION_FROM_OFFSET, VALIDATE as BFMAP_VALIDATE},
     bfentity::GET_GRID_POS as BFENTITY_GET_GRID_POS,
-    bfunit::GET_PATH_0 as BFUNIT_GET_PATH_TO_POSITION,
     msvc_std_list_ivec3::INSERT_IVEC3 as LIST_IVEC3_INSERT,
     ztunittype::{GET_DIRT_TYPE, GET_DINO_DIRT_TYPE},
     gxmixer::SET_BASE_0 as GXMIXER_SET_BASE,
@@ -95,7 +90,6 @@ use openzt_detour::generated::{
     bfcoggoal::{CLEAR as BFCOGGOAL_CLEAR, SET as BFCOGGOAL_SET, SET_ID as BFCOGGOAL_SET_ID, SET_TARGET_POS as BFCOGGOAL_SET_TARGET_POS},
     bfuimgr::{CONFIRM_DIALOG_0 as BFUIMGR_CONFIRM_DIALOG, DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1, GET_ELEMENT_0 as BFUIMGR_GET_ELEMENT},
     uicontrol::SET_ANIMATION as UICONTROL_SET_ANIMATION,
-    bfunit::DECIDE as BFUNIT_DECIDE,
     ztapp::GET_APP,
     zthabitat::SET_DIRTY_CHARACTERISTICS as ZTHABITAT_SET_DIRTY_CHARACTERISTICS,
 };
@@ -104,6 +98,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
+    bfunit::BFUnit,
     bfentity::{new_owned_name, set_bs_overridable as set_bs, set_bs_new, set_pending_bs, set_queued_call_new},
     globals::{get_module_base, globals},
     util::{ftol_low32, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
@@ -1226,7 +1221,7 @@ impl ZTAnimal {
             let vtable: u32 = get_from_memory(self.0);
             let gate = unsafe { function_at::<extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(vtable + presentation::MOVE_ANIM_GATE)) };
             if gate(self.0) & 0xff != 0 {
-                return unsafe { BFUNIT_GET_MOVE_ANIM.hooked()(self.0 as *const u32) } as usize as *const i8;
+                return BFUnit(self.0).get_move_anim() as usize as *const i8;
             }
         }
         unsafe { BFENTITY_FIND_ANIM.original()(self.0 as *const u32, name as *const c_void) }
@@ -1508,7 +1503,7 @@ impl ZTAnimal {
             }
             return 1;
         }
-        unsafe { BFUNIT_CHECK_DONE.original()(self.0 as *const u32) }
+        u32::from(BFUnit(self.0).check_done())
     }
 
     /// `ZTAnimal::canCapture`: whether a keeper holding a `other`-typed capture tool can capture this animal on its
@@ -3881,7 +3876,7 @@ impl ZTAnimal {
     /// `ZTAnimal::updatePosition` (`0x00436f32`): `BFUnit::updatePosition(arg)`, then a man-eating animal
     /// (`preysOnMan`) marks its tile (`+0x85 |= 8`).
     pub fn update_position(self, arg: u32) {
-        unsafe { BFUNIT_UPDATE_POSITION.original()(self.0 as *const u32, arg) };
+        BFUnit(self.0).update_position(arg);
         if self.preys_on_man() {
             let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
             let flags: u8 = get_from_memory(tile + tick::TILE_PREDATOR_BYTE);
@@ -4171,7 +4166,7 @@ impl ZTAnimal {
                     unsafe {
                         BFENTITY_CLEAR_QUEUE.hooked()(self.0 as *const u32);
                         BFENTITY_CLEAR_BS.hooked()(self.0 as *const u32);
-                        BFUNIT_STOP.hooked()(self.0 as *const u32, 1, 0);
+                        BFUnit(self.0).stop(1, 0);
                     }
                     call_slot_0(self.0, escaped::SLOT_CLEAR_GOAL);
                 }
@@ -4339,7 +4334,7 @@ impl ZTAnimal {
     pub fn face_toward_food(self) {
         let context: i32 = self.read(animal_offsets::EAT_CONTEXT);
         if context != 0 {
-            unsafe { BFUNIT_FACE_TOWARD_TILE.original()(self.0 as *const u32, context) };
+            BFUnit(self.0).face_toward_tile(context);
         }
     }
 
@@ -5465,7 +5460,7 @@ impl ZTAnimal {
     /// `ZTAnimal::invalidateTarget` (`0x005b24b3`): `clearEscapeInfo`, then `BFUnit::invalidateTarget`.
     pub fn invalidate_target(self) {
         self.clear_escape_info();
-        unsafe { BFUNIT_INVALIDATE_TARGET.original()(self.0 as *const u32) };
+        BFUnit(self.0).invalidate_target();
     }
 
     /// The edge fence of `tile` on edge `direction` when it is a `ZTFence`, broken.
@@ -5621,7 +5616,7 @@ impl ZTAnimal {
         unsafe { ZTUNIT_STOP_EVERYTHING.hooked()(self.0 as *const u32, true, true, true) };
         call_slot_1(self.0, movement::SLOT_SET_DEST_TILE, destination);
         let name = VanillaString::new(movement::ANIM_WALK);
-        unsafe { BFUNIT_GO_TO_DEST.hooked()(self.0 as *const u32, name.as_ptr(), 1, 1) };
+        BFUnit(self.0).go_to_dest(name.as_ptr() as u32, 1, 1);
     }
 
     /// `ZTAnimal::setTerrainMode` (`0x004139c9`): switches the activity mode (`+0x380`: `0` underwater, `1` water, `2`
@@ -5724,7 +5719,7 @@ impl ZTAnimal {
             return found;
         }
         let building_tile = unsafe { GET_TILE.original()(building as *const u32) } as u32;
-        if !unsafe { BFUNIT_GET_PATH.hooked()(this, building_tile as *const u32, false) } {
+        if !BFUnit(this as u32).get_path_to_tile(building_tile, false) {
             return false;
         }
         call_slot_1(self.0, movement::SLOT_SET_DEST_TILE, building_tile);
@@ -5830,10 +5825,10 @@ impl ZTAnimal {
     pub fn get_terrain_cost(self, tile: u32) -> i32 {
         let this = self.0 as *const u32;
         let max_cost: i32 = get_from_memory(base() + movement::MAX_COST_RVA);
-        if unsafe { IS_SAME_TILE.hooked()(this, tile as *const u32) } != 0 {
+        if BFUnit(self.0).is_same_tile(tile) {
             return 1;
         }
-        if low_byte_bool(unsafe { IS_MAX_COST_FOR_ALL.hooked()(this, tile as *const u32) }) {
+        if BFUnit(self.0).is_max_cost_for_all(tile) {
             return max_cost;
         }
         if low_byte_bool(call_slot_0(self.0, movement::SLOT_GET_ONLY_UNDERWATER)) && tile_byte(tile, movement::TILE_FLAGS) & 0x20 == 0 {
@@ -5845,7 +5840,7 @@ impl ZTAnimal {
             && !self.has_show_goal()
             && !low_byte_bool(unsafe { CHECK_AVOID_EDGES.hooked()(this, own as *const u32) })
         {
-            let destination = unsafe { GET_DEST_TILE.hooked()(this) } as u32;
+            let destination = BFUnit(this as u32).get_dest_tile();
             if destination == 0 || (tile_byte(destination, movement::TILE_FLAGS) ^ tile_byte(own, movement::TILE_FLAGS)) & 0x20 == 0 {
                 return max_cost;
             }
@@ -5899,7 +5894,7 @@ impl ZTAnimal {
         }
         let roll = (next_game_random() as i32).wrapping_rem(100);
         if shortcut && roll < movement::SHORTCUT_PERCENT {
-            return low_byte_bool(unsafe { BFUNIT_GET_PATH_TO_POSITION.hooked()(this, destination as *const i32, 0) });
+            return BFUnit(this as u32).get_path(destination, 0);
         }
         let mut candidates = PoolVec::sized(movement::POSITION_BYTES);
         unsafe { BFMAP_GET_NEIGHBORS_AROUND.original()(map as *const u32, candidates.out_pointer() as *const i32, destination as *const i32, 0) };
@@ -5914,7 +5909,7 @@ impl ZTAnimal {
         while cursor != candidates.end() {
             reached = [get_from_memory(cursor), get_from_memory(cursor + 4), get_from_memory(cursor + 8)];
             if unsafe { BFMAP_VALIDATE.hooked()(map as *const u32, destination as *const i32, reached.as_ptr(), this as *const i32, walk_flag) } != 0 {
-                found = low_byte_bool(unsafe { BFUNIT_GET_PATH_TO_POSITION.hooked()(this, reached.as_ptr(), 0) });
+                found = BFUnit(this as u32).get_path(reached.as_ptr() as u32, 0);
             }
             cursor += movement::POSITION_BYTES;
             if found {
@@ -6662,7 +6657,7 @@ impl ZTAnimal {
 
     fn run_to_destination(self, behaviour: &str) -> bool {
         let name = VanillaString::new(behaviour);
-        low_byte_bool(unsafe { BFUNIT_GO_TO_DEST.hooked()(self.0 as *const u32, name.as_ptr(), 0, 1) })
+        BFUnit(self.0).go_to_dest(name.as_ptr() as u32, 0, 1)
     }
 
     /// `ZTAnimal::decide` (`0x0043e440`), answering `AL`: without a `ZTAIMgr` nothing. A unit whose goal is not `1`
@@ -6676,7 +6671,7 @@ impl ZTAnimal {
             return 0;
         }
         if self.current_goal() != 1 {
-            return unsafe { BFUNIT_DECIDE.hooked()(self.0 as *const u32) } & 0xff;
+            return u32::from(BFUnit(self.0).decide());
         }
         if low_byte_bool(call_slot_0(self.goal_block(), goal_flow::SLOT_GOAL_HAS_TILE)) && self.has_pending_goals() {
             return 0;

@@ -19,7 +19,6 @@ use openzt_detour::generated::{
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
-    bfunit::{IDLE as BFUNIT_IDLE, IS_MAX_COST_FOR_ALL, IS_NON_PATH_STEEP, IS_SAME_TILE},
     msvc_std::RAND,
     ztguide::{
         ADD_GUEST, CLEAR_GOAL, DO_CONDITIONALS, FENCES_OK, F_ROUTINE, F_VAROUTINE, GET_HAB_FROM_VA, GET_NEEDIEST_VA, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST,
@@ -32,6 +31,7 @@ use tracing::error;
 
 use crate::ztunit::ZTUnit;
 use crate::{
+    bfunit::BFUnit,
     globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     zthabitat::{next_game_random, viewing_area::has_oa, ZTHabitat, MAX_PATH_COST_RVA},
@@ -536,7 +536,7 @@ impl ZTGuide {
         }
         let stopped: u8 = get_from_memory(this + unit_offsets::STOPPED);
         save_to_memory(done as u32, stopped);
-        unsafe { BFUNIT_IDLE.original()(this as *const u32) };
+        BFUnit(this).idle();
         true
     }
 
@@ -575,14 +575,13 @@ impl ZTGuide {
     pub fn get_terrain_cost(self, tile: u32) -> i32 {
         let max_cost: i32 = get_from_memory(base() + MAX_PATH_COST_RVA);
         let this = self.0 as *const u32;
-        let tile_ptr = tile as *const u32;
-        if unsafe { IS_SAME_TILE.original()(this, tile_ptr) } != 0 {
+        if BFUnit(self.0).is_same_tile(tile) {
             return 1;
         }
-        if low_byte_bool(unsafe { IS_MAX_COST_FOR_ALL.original()(this, tile_ptr) }) {
+        if BFUnit(self.0).is_max_cost_for_all(tile) {
             return max_cost;
         }
-        if low_byte_bool(unsafe { IS_NON_PATH_STEEP.original()(tile as i32) }) {
+        if BFUnit::is_non_path_steep(tile) {
             return max_cost - 4;
         }
         if get_from_memory::<u8>(tile + tile_offsets::FLAGS_83) & 0x8 != 0 {

@@ -76,12 +76,12 @@ fn live_animal_type() -> Option<u32> {
     None
 }
 
-fn build_unit(ty: u32) -> u32 {
+pub(super) fn build_unit(ty: u32) -> u32 {
     build_kind(Kind::Animal, ty)
 }
 
 /// Tears down an animal built by [`build_unit`].
-fn destroy_unit(unit: u32) {
+pub(super) fn destroy_unit(unit: u32) {
     destroy_kind(Kind::Animal, unit);
 }
 
@@ -420,7 +420,7 @@ pub(crate) fn run_f_play_with_base_f_real_unit_test(failure_log: &mut Option<std
 }
 
 /// The distinct types of the animals in the live world (up to `limit`).
-fn live_animal_types(limit: usize) -> Vec<u32> {
+pub(super) fn live_animal_types(limit: usize) -> Vec<u32> {
     let world = globals().ztworldmgr();
     let animal_arg = get_module_base("zoo.exe") as u32 + ANIMAL_TYPE_CHECK_RVA;
     let mut types: Vec<u32> = Vec::new();
@@ -923,7 +923,7 @@ pub(crate) fn run_f_move_real_unit_test(failure_log: &mut Option<std::fs::File>)
 const RAND_SEED_ADDRESS: u32 = 0x0063_8060;
 
 /// Runs `body` with the game's `rand` seed set to `seed`, restoring the previous seed afterwards.
-fn with_rand_seed<R>(seed: u32, body: impl FnOnce() -> R) -> R {
+pub(super) fn with_rand_seed<R>(seed: u32, body: impl FnOnce() -> R) -> R {
     let previous = get_from_memory::<u32>(RAND_SEED_ADDRESS);
     save_to_memory(RAND_SEED_ADDRESS, seed);
     let result = body();
@@ -1012,7 +1012,7 @@ pub(crate) fn run_f_play_set_prob_real_unit_test(failure_log: &mut Option<std::f
 }
 
 /// Up to `count` land tiles spread over the live map, then a wet tile and the map corners.
-fn sample_tiles(count: usize) -> Vec<(u32, u32)> {
+pub(super) fn sample_tiles(count: usize) -> Vec<(u32, u32)> {
     let world = globals().ztworldmgr();
     let (width, height) = (world.map_x_size, world.map_y_size);
     let mut tiles: Vec<(u32, u32)> = Vec::new();
@@ -1217,7 +1217,7 @@ fn destroy_kind(kind: Kind, entity: u32) {
 }
 
 /// Positions an entity at the centre of a tile.
-fn place_at(entity: u32, tile: (u32, u32)) {
+pub(super) fn place_at(entity: u32, tile: (u32, u32)) {
     save_to_memory(entity + UNIT_POS_X, tile.0 * 64 + 32);
     save_to_memory(entity + UNIT_POS_Y, tile.1 * 64 + 32);
     save_to_memory(entity + UNIT_POS_Z, 0u32);
@@ -1669,7 +1669,7 @@ pub(crate) fn run_bfunit_stop_real_unit_test(failure_log: &mut Option<std::fs::F
                             real,
                             port,
                             |unit| crate::bfunit::live_support::real::stop(unit, clear, idle),
-                            |unit| unsafe { crate::bfunit::stop(unit, clear, idle) },
+                            |unit| crate::bfunit::BFUnit(unit).stop(clear, idle),
                         );
                         destroy_unit(real);
                         destroy_unit(port);
@@ -1700,7 +1700,7 @@ pub(crate) fn run_bfunit_set_moving_real_unit_test(failure_log: &mut Option<std:
                         real,
                         port,
                         |unit| crate::bfunit::live_support::real::set_moving(unit, moving, force),
-                        |unit| unsafe { crate::bfunit::set_moving(unit, moving, force) },
+                        |unit| crate::bfunit::BFUnit(unit).set_moving(moving, force),
                     );
                     destroy_unit(real);
                     destroy_unit(port);
@@ -1723,7 +1723,7 @@ pub(crate) fn run_bfunit_clear_goal_real_unit_test(failure_log: &mut Option<std:
             for flags in [[0u8, 0, 0, 0, 0, 0], [1, 1, 1, 1, 1, 1]] {
                 let label = format!("nodes={nodes} flags={flags:?}");
                 let (real, port) = movement_pair(ty, flags, nodes);
-                compare_movement(&mut failures, &label, real, port, crate::bfunit::live_support::real::clear_goal, |unit| unsafe { crate::bfunit::clear_goal(unit) });
+                compare_movement(&mut failures, &label, real, port, crate::bfunit::live_support::real::clear_goal, |unit| crate::bfunit::BFUnit(unit).clear_goal());
                 // The cog goal holds a vector at `+0x4` (`begin, end, cap`) whose heap pointers differ between units:
                 // compare its sizes, and every other word exactly.
                 let cog = |unit: u32| {
@@ -1898,6 +1898,235 @@ pub(crate) fn run_gxmixer_playback_real_unit_test(failure_log: &mut Option<std::
                 _ => unreachable!(),
             }
             let _ = case;
+            destroy_unit(a);
+            destroy_unit(b);
+        }
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// The unit words the playback methods write: the reset flag (`+0xd6`) and the animation speed percent.
+pub(super) fn playback_state(unit: u32) -> (u8, u16) {
+    (get_from_memory(unit + 0xd6), get_from_memory(unit + 0x1fc))
+}
+
+/// `BFUNIT_PLAYBACK_REAL_UNIT_LIVE`: `idle`, `resetIdleAnim`, `resetMoveAnim` and `updateAnimation` against vanilla on
+/// real animals of several types, with an empty mixer and with animations already playing, comparing the answers, the
+/// mixer, the unit's playback fields and the animation reference counts.
+pub(crate) fn run_bfunit_playback_real_unit_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::bfunit::{live_support::real_animation as real, BFUnit};
+
+    let test_name = "BFUNIT_PLAYBACK_REAL_UNIT_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let Some((_, found)) = live_type_and_anims(&mut failures) else {
+        return finish_test(test_name, failures, failure_log);
+    };
+    let ai = get_from_memory::<u32>(GLOBAL_ZTAIMGR);
+    let mut played = 0usize;
+    for ty in live_animal_types(4) {
+        for install in [None, Some(format!("fSetBaseF({})", found[0].0))] {
+            for operation in ["idle", "resetIdleAnim", "resetMoveAnim", "updateAnimation still", "updateAnimation moving"] {
+                let label = format!("type {ty:#x} {install:?} {operation}");
+                let (a, b) = (build_unit(ty), build_unit(ty));
+                for unit in [a, b] {
+                    save_to_memory(unit + UNIT_STOPPED, 1u8);
+                    if let Some(install) = &install {
+                        let call = build_call(false, install);
+                        ztaimgr_live_support::real_f_set_base_f(ai as *const u32, call as *const u32, unit as *const u32);
+                    }
+                    save_to_memory(unit + 0xd6, 0u8);
+                    save_to_memory(unit + 0x1fc, 250u16);
+                }
+                // Resolve the animations first, so a load on first use is not counted against either pole.
+                let anims: Vec<u32> = [BFUnit(a).get_move_anim() as i32, real::get_idle_anim(a, false), real::get_move_anim(a) as i32]
+                    .into_iter()
+                    .map(|anim| anim as u32)
+                    .filter(|&anim| anim != 0)
+                    .collect();
+                let shared = [vec![ty], anims.clone()].concat();
+                let delta = |before: &[u32]| -> Vec<u32> { anims.iter().zip(before).map(|(anim, b)| refcount(*anim).wrapping_sub(*b)).collect() };
+                let counts = || -> Vec<u32> { anims.iter().map(|anim| refcount(*anim)).collect() };
+
+                if operation == "updateAnimation moving" {
+                    save_to_memory(a + 0x20c, 1u8);
+                    save_to_memory(b + 0x20c, 1u8);
+                }
+                let steps: &[u32] = if operation.starts_with("updateAnimation") { &[0, 1, 7, 40, 1000] } else { &[0] };
+                for &step in steps {
+                    let before = counts();
+                    let real_answer = match operation {
+                        "idle" => {
+                            real::idle(a);
+                            0
+                        }
+                        "resetIdleAnim" => real::reset_idle_anim(a),
+                        "resetMoveAnim" => real::reset_move_anim(a),
+                        _ => {
+                            real::update_animation(a, step);
+                            0
+                        }
+                    };
+                    let real_delta = delta(&before);
+                    let middle = counts();
+                    let port_answer = match operation {
+                        "idle" => {
+                            BFUnit(b).idle();
+                            0
+                        }
+                        "resetIdleAnim" => u8::from(BFUnit(b).reset_idle_anim()),
+                        "resetMoveAnim" => u8::from(BFUnit(b).reset_move_anim()),
+                        _ => {
+                            BFUnit(b).update_animation(step);
+                            0
+                        }
+                    };
+                    let port_delta = delta(&middle);
+                    played += usize::from(real_answer != 0);
+
+                    let (real_words, port_words) = (words(a + UNIT_MIXER, 0x68), words(b + UNIT_MIXER, 0x68));
+                    if !real_words.iter().zip(&port_words).all(|(r, p)| equivalent(*r, *p, &shared)) {
+                        failures.push(format!("{label} step {step}: mixer real={real_words:x?} port={port_words:x?}"));
+                    }
+                    if real_answer != port_answer {
+                        failures.push(format!("{label}: answered real={real_answer} port={port_answer}"));
+                    }
+                    if playback_state(a) != playback_state(b) {
+                        failures.push(format!("{label}: reset flag and speed real={:?} port={:?}", playback_state(a), playback_state(b)));
+                    }
+                    if real_delta != port_delta {
+                        failures.push(format!("{label}: reference-count change real={real_delta:?} port={port_delta:?}"));
+                    }
+                }
+                destroy_unit(a);
+                destroy_unit(b);
+                if failures.len() > 20 {
+                    return finish_test(test_name, failures, failure_log);
+                }
+            }
+        }
+    }
+    if played == 0 {
+        failures.push("no reset found an animation".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// What an ambient start leaves on a unit: the queued name and its flag byte, and the behavior sets.
+pub(super) fn ambient_state(unit: u32) -> (Vec<u8>, u8, Vec<bfbehaviorset_live_support::SetSnapshot>) {
+    (
+        crate::vanilla_string::object_bytes(unit + 0xdc),
+        get_from_memory(unit + 0xe8),
+        bfbehaviorset_live_support::snapshot_chain(unit + 0x14),
+    )
+}
+
+/// A leaked ambient list `{begin, end, cap}` of `{minimum, maximum, name}` entries.
+fn ambient_list(entries: &[(i32, i32, &[u8])]) -> u32 {
+    let mut words: Vec<u32> = Vec::new();
+    for &(minimum, maximum, name) in entries {
+        let mut text = name.to_vec();
+        text.push(0);
+        let text = Box::leak(text.into_boxed_slice());
+        let begin = text.as_ptr() as u32;
+        words.extend([minimum as u32, maximum as u32, begin, begin + name.len() as u32, begin + text.len() as u32]);
+    }
+    let words = Box::leak(words.into_boxed_slice());
+    let begin = words.as_ptr() as u32;
+    let end = begin + std::mem::size_of_val(words) as u32;
+    Box::leak(Box::new([begin, end, end])).as_ptr() as u32
+}
+
+/// `BFUNIT_AMBIENT_REAL_UNIT_LIVE`: `doAmbientAnims` against vanilla: the type's own list, an empty list, ranges that
+/// do and do not hold the ambient key, several entries, a queued call and the block byte.
+pub(crate) fn run_bfunit_ambient_real_unit_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::bfunit::{live_support::real_animation as real, BFUnit};
+
+    let test_name = "BFUNIT_AMBIENT_REAL_UNIT_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let types = live_animal_types(4);
+    if types.is_empty() {
+        return finish_test(test_name, vec!["no animal in the live zoo".to_string()], failure_log);
+    }
+    let mut started = 0usize;
+    for ty in types {
+        // A name the type's own list holds, so the behavior set it starts exists.
+        let own: u32 = get_from_memory(ty + 4);
+        let own_end: u32 = get_from_memory(ty + 8);
+        if own == own_end {
+            continue;
+        }
+        let name = crate::vanilla_string::object_bytes(own + 8);
+        let all = (i32::MIN, i32::MAX, name.as_slice());
+        let none = (i32::MAX, i32::MIN, name.as_slice());
+        let lists = [
+            ("the type's list", 0),
+            ("an empty list", ambient_list(&[])),
+            ("no range", ambient_list(&[none])),
+            ("every range", ambient_list(&[all])),
+            ("second entry", ambient_list(&[none, all])),
+        ];
+        for (what, list) in lists {
+            for (queued, blocked) in [(false, 0u8), (true, 0), (false, 1)] {
+                let label = format!("type {ty:#x} {what} queued={queued} blocked={blocked}");
+                let (a, b) = (build_unit(ty), build_unit(ty));
+                for unit in [a, b] {
+                    save_to_memory(unit + 0x6d, blocked);
+                    if queued {
+                        let words = unsafe { crate::bfentity::new_owned_name(b"queued") };
+                        unsafe { crate::bfentity::set_pending_bs(unit, words, 1, 1) };
+                    }
+                }
+                let before = ambient_state(a);
+                real::do_ambient_anims(a, list);
+                BFUnit(b).do_ambient_anims(list);
+                let (real_state, port_state) = (ambient_state(a), ambient_state(b));
+                if real_state != port_state {
+                    failures.push(format!("{label}: real={real_state:?} port={port_state:?}"));
+                }
+                started += usize::from(real_state != before);
+                destroy_unit(a);
+                destroy_unit(b);
+            }
+        }
+    }
+    if started == 0 {
+        failures.push("no case started a behavior set".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFUNIT_HEIGHT_REAL_UNIT_LIVE`: `setHeightAboveTerrain` and `validatePosition` against vanilla on twin animals
+/// placed over a spread of live tiles.
+pub(crate) fn run_bfunit_height_real_unit_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::bfunit::{live_support::real_queries as real, BFUnit};
+
+    let test_name = "BFUNIT_HEIGHT_REAL_UNIT_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let Some(ty) = live_animal_type() else {
+        return finish_test(test_name, vec!["no animal in the live zoo".to_string()], failure_log);
+    };
+    let position = |unit: u32| [get_from_memory::<i32>(unit + UNIT_POS_X), get_from_memory(unit + UNIT_POS_Y), get_from_memory(unit + UNIT_POS_Z)];
+    for tile in sample_tiles(24) {
+        for height in [-16i32, 0, 5, 64] {
+            let (a, b) = (build_unit(ty), build_unit(ty));
+            place_at(a, tile);
+            place_at(b, tile);
+            real::set_height_above_terrain(a, height);
+            BFUnit(b).set_height_above_terrain(height);
+            if position(a) != position(b) {
+                failures.push(format!("{tile:?} setHeightAboveTerrain({height}): real={:?} port={:?}", position(a), position(b)));
+            }
+            let (real_height, port_height) = (real::get_height_above_terrain(a), BFUnit(b).get_height_above_terrain());
+            if real_height != port_height {
+                failures.push(format!("{tile:?} getHeightAboveTerrain: real={real_height} port={port_height}"));
+            }
+            for flag in [false, true] {
+                real::validate_position(a, flag);
+                BFUnit(b).validate_position(flag);
+                if position(a) != position(b) {
+                    failures.push(format!("{tile:?} validatePosition({flag}): real={:?} port={:?}", position(a), position(b)));
+                }
+            }
             destroy_unit(a);
             destroy_unit(b);
         }

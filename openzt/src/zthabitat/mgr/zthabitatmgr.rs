@@ -10,7 +10,6 @@ use openzt_detour::generated::{
             IS_IN_ZOO as BFTILE_IS_IN_ZOO, REMOVE_EDGE as BFTILE_REMOVE_EDGE, SNAP_TO_EDGE,
         },
         bfuimgr::DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1,
-        bfunit::GET_PATH_COST as BFUNIT_GET_PATH_COST,
         bfworldmgr::{ADD_ENTITY as BFWORLDMGR_ADD_ENTITY, GET_TYPE as BFWORLDMGR_GET_TYPE, REMOVE_ENTITY as BFWORLDMGR_REMOVE_ENTITY, VERIFY_ENTITY_0 as BFWORLDMGR_VERIFY_ENTITY_0},
         msvc_std_listuint::{ERASE as MSVC_LIST_UINT_ERASE_NODES, INSERT as MSVC_LIST_UINT_INSERT_NODE, LIST as MSVC_LIST_UINT_DTOR_NODE, LIST_UINT_CTOR as MSVC_LIST_UINT_CTOR},
         msvc_std_vectorbyte::VECTORBYTE,
@@ -40,6 +39,7 @@ use std::{
 };
 
 use crate::{
+    bfunit::BFUnit,
     globals::{get_module_base, globals},
     string_registry::load_string_by_id,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, ZTArray, ZTString},
@@ -1983,12 +1983,12 @@ impl ZTHabitatMgr {
             }
 
             let cost_forward = if keeper_ptr != 0 {
-                (unsafe { BFUNIT_GET_PATH_COST.original()(keeper_ptr as *const u32, tile_a_ptr as i32, tile_b_ptr as i32) }) as i32
+                BFUnit(keeper_ptr).get_path_cost(tile_a_ptr, tile_b_ptr)
             } else {
                 infinite_cost
             };
             let cost_backward = if keeper_ptr != 0 {
-                (unsafe { BFUNIT_GET_PATH_COST.original()(keeper_ptr as *const u32, tile_b_ptr as i32, tile_a_ptr as i32) }) as i32
+                BFUnit(keeper_ptr).get_path_cost(tile_b_ptr, tile_a_ptr)
             } else {
                 infinite_cost
             };
@@ -4266,7 +4266,7 @@ impl ZTHabitatMgr {
     /// Resolves the gate-tile-in/gate-tile-out pair and the direction between them; if each side's own
     /// fence slot holds a real fence, returns `1` (blocked - a closed gate on both ends). Otherwise
     /// compares `unit_ptr`'s own cost to traverse the gate in each direction - via
-    /// [`BFUNIT_GET_PATH_COST`]'s real body for a non-tank habitat, or [`call_bfunit_tile_cost_vtable_slot`]
+    /// [`BFUnit::get_path_cost`] for a non-tank habitat, or [`call_bfunit_tile_cost_vtable_slot`]
     /// for a tank (a `ZTTankExhibit`'s entrance is presumably water, needing a different cost metric
     /// `getPathCost` doesn't cover) - against the shared "impassable" cost threshold
     /// ([`MAX_PATH_COST_RVA`]). Returns `4` if even the cheaper direction is unreachable, `3` if either
@@ -4304,8 +4304,8 @@ impl ZTHabitatMgr {
             let cost_in = unsafe { call_bfunit_tile_cost_vtable_slot(unit_ptr, gti_ptr) };
             cost_out.max(cost_in)
         } else {
-            let cost_a = unsafe { BFUNIT_GET_PATH_COST.original()(unit_ptr as *const u32, gti_ptr as i32, gto_ptr as i32) } as i32;
-            let cost_b = unsafe { BFUNIT_GET_PATH_COST.original()(unit_ptr as *const u32, gto_ptr as i32, gti_ptr as i32) } as i32;
+            let cost_a = BFUnit(unit_ptr).get_path_cost(gti_ptr, gto_ptr);
+            let cost_b = BFUnit(unit_ptr).get_path_cost(gto_ptr, gti_ptr);
             cost_a.max(cost_b)
         };
 

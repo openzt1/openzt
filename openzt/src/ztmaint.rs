@@ -22,7 +22,6 @@ use openzt_detour::generated::{
     bfcoggoal::SET_ID as COG_GOAL_SET_ID,
     bfentity::UPDATE as BFENTITY_UPDATE,
     bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
-    bfunit::IDLE as BFUNIT_IDLE,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztfence::IS_WORTH_FIXING as ZTFENCE_IS_WORTH_FIXING,
     ztguest::F_ROUTINE,
@@ -36,6 +35,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
+    bfunit::BFUnit,
     globals::get_module_base,
     util::{get_from_memory, save_to_memory},
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_3, read_field, unit_offsets, write_field},
@@ -246,7 +246,7 @@ impl ZTMaint {
     pub fn f_routine(this: u32, done: *const bool) -> bool {
         let stopped: u8 = get_from_memory(this + unit_offsets::STOPPED);
         save_to_memory(done as u32, stopped);
-        unsafe { BFUNIT_IDLE.original()(this as *const u32) };
+        BFUnit(this).idle();
         true
     }
 

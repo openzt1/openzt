@@ -19,7 +19,6 @@ use openzt_detour::generated::{
     bfcoggoal::{CLEAR as COG_CLEAR, SET as COG_SET, SET_ID as COG_SET_ID, SET_TARGET_POS as COG_SET_TARGET_POS},
     bfentity::GET_TILE,
     bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
-    bfunit::{DECIDE as BFUNIT_DECIDE, GO_TO_DEST_0},
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztanimal as generated,
@@ -280,29 +279,6 @@ mod goal_seams {
         }
     }
 
-    #[detour(GO_TO_DEST_0)]
-    unsafe extern "thiscall" fn go_to_dest(this: *const u32, name: *const u32, flag_a: u32, flag_b: i8) -> u32 {
-        if scripted() {
-            let succeeded = roll(3) == 0;
-            let hash = text_hash(get_from_memory(name as u32), get_from_memory(name as u32 + 4));
-            record(format!("goToDest {hash:#x} {flag_a} {flag_b} {succeeded}"));
-            0xdead_be00 | succeeded as u32
-        } else {
-            unsafe { GO_TO_DEST_0_DETOUR.call(this, name, flag_a, flag_b) }
-        }
-    }
-
-    #[detour(BFUNIT_DECIDE)]
-    unsafe extern "thiscall" fn unit_decide(this: *const u32) -> u32 {
-        if scripted() {
-            let answer = roll(3);
-            record(format!("BFUnit decide {answer}"));
-            0xcafe_0000 | answer
-        } else {
-            unsafe { BFUNIT_DECIDE_DETOUR.call(this) }
-        }
-    }
-
     #[detour(F_RANDOM_WALK)]
     unsafe extern "thiscall" fn random_walk(this: *const u32, unit: *const i32) -> u32 {
         if scripted() {
@@ -338,6 +314,25 @@ mod goal_seams {
             unsafe { BFMAP_GET_NEIGHBOR_DETOUR.call(this, tile, direction) }
         }
     }
+}
+
+fn scripted_go_to_dest(_unit: u32, name: u32, flag_a: u32, flag_b: i8) -> Option<bool> {
+    if !scripted() {
+        return None;
+    }
+    let succeeded = roll(3) == 0;
+    let hash = text_hash(get_from_memory(name), get_from_memory(name + 4));
+    record(format!("goToDest {hash:#x} {flag_a} {flag_b} {succeeded}"));
+    Some(succeeded)
+}
+
+fn scripted_unit_decide(_this: u32) -> Option<bool> {
+    if !scripted() {
+        return None;
+    }
+    let answer = roll(3);
+    record(format!("BFUnit decide {answer}"));
+    Some(answer != 0)
 }
 
 fn unit_into_new_tile_hook(_this: u32, direction: u32) -> bool {
@@ -381,6 +376,8 @@ fn install_seams() -> Result<(), String> {
     static INSTALLED: Once = Once::new();
     let mut result = Ok(());
     INSTALLED.call_once(|| {
+        crate::bfunit::live_support::intercept::GO_TO_DEST.lock().unwrap().push(scripted_go_to_dest);
+        *crate::bfunit::live_support::intercept::DECIDE.lock().unwrap() = Some(scripted_unit_decide);
         if let Err(e) = unsafe { goal_seams::init_detours() } {
             result = Err(format!("could not install the goal-pipeline seams: {e:?}"));
         }

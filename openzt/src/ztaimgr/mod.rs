@@ -67,7 +67,6 @@ use openzt_detour::generated::{
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE_N_28},
     ztaimgr::{CREATE as ZTAIMGR_CREATE, INIT_AIPARAMS as ZTAIMGR_INIT_AIPARAMS},
     bfmap::MOVE_ENTITY_DELTA as BFMAP_MOVE_ENTITY_DELTA,
-    bfunit::GET_PATH_COST as BFUNIT_GET_PATH_COST,
     bfmap::GET_NEIGHBORS_0 as BFMAP_GET_NEIGHBORS,
     msvc_std::RAND,
     poolalloc::DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
@@ -95,6 +94,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
+    bfunit::BFUnit,
     globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, save_to_memory, LiveMemory},
     owned_strings::{self, string_fill_new, string_release, OwnedString, StringSlot},

@@ -35,11 +35,6 @@ use openzt_detour::{
     bfinternat::GET_NUMBER_TEXT,
     msvc_std_vectorgxmixerlink::DESTRUCTOR_0X411C0F as GXMIXERLINK_VECTOR_DESTRUCTOR,
     gxmixer::{CLEAR_ALL as GXMIXER_CLEAR_ALL, UPDATE as GXMIXER_UPDATE},
-    bfunit::{
-        ADD_TO_MAP as BFUNIT_ADD_TO_MAP, CLEAR_GOAL as BFUNIT_CLEAR_GOAL, CONSTRUCTOR as BFUNIT_CONSTRUCTOR, DO_AMBIENT_ANIMS as BFUNIT_DO_AMBIENT_ANIMS, GET_IDLE_ANIM as BFUNIT_GET_IDLE_ANIM,
-        INIT_AMBIENT_ANIMS as BFUNIT_INIT_AMBIENT_ANIMS, INTO_NEW_TILE as BFUNIT_INTO_NEW_TILE, LOAD as BFUNIT_LOAD, REMOVE_FROM_MAP as BFUNIT_REMOVE_FROM_MAP,
-        SAVE as BFUNIT_SAVE, UPDATE_GOALS as BFUNIT_UPDATE_GOALS,
-    },
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztfence::{CLOSE_GATE as ZTFENCE_CLOSE_GATE, OPEN_GATE as ZTFENCE_OPEN_GATE},
     ztmapview::{CHECK_UNDO_BUFFER, PREPARE_TO_DELETE_ENTITY},
@@ -69,6 +64,8 @@ use tracing::error;
 use building_list::BuildingList;
 
 use crate::{
+    bfunit::BFUnit,
+    bfunit::{BF_UNIT_SIZE, MOVE_MODE_3D_PATH, MOVE_MODE_PATH},
     globals::{get_module_base, globals},
     msvc_deque::MsvcDeque,
     vanilla_list::NodeList,
@@ -95,56 +92,6 @@ pub const UNIT_TYPE_TAG_RVA: u32 = 0x0023_86b0;
 /// `GLOBAL_ZTWorldMgr` and `GLOBAL_ZTHabitatMgr` as RVAs from the `zoo.exe` base.
 const WORLD_MGR_RVA: u32 = 0x0023_8040;
 const HABITAT_MGR_RVA: u32 = 0x0023_805c;
-
-/// The `BFUnit` fields from the end of `BFEntity` (`0x154`) to the end of `BFUnit` (`0x214`). Fields the unit methods
-/// never touch are gaps; the offsets of the named fields are checked against vanilla's below.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct BFUnitTail {
-    /// Sentinel of the unit's list of path steps (20-byte nodes `{next, previous, x, y, z}`).
-    pub path_steps: u32,
-    _gap_158: [u8; 4],
-    /// Start of the embedded `BFCogGoal`.
-    pub cog_goal: [u8; 0x14],
-    /// The goal id: `0x6e` on habitat duties, `0x6f` retrieving an escaped animal, `0x66`-`0x6a` in shows and buildings.
-    pub goal_id: u32,
-    /// The embedded `BFCogGoal`'s state word.
-    pub cog_goal_state: u32,
-    /// The id of the unit being chased or fled from.
-    pub target_unit_id: u32,
-    _gap_17c: [u8; 4],
-    /// Non-zero once a guest has a state to voice a thought about.
-    pub thought_state: u32,
-    _gap_184: [u8; 0x24],
-    /// A byte of the embedded `BFCogGoal`; the routines only run their goal while it is clear.
-    pub cog_goal_flag: u8,
-    _gap_1a9: [u8; 0x13],
-    /// `updateGoals` tests it against `3` ("in building").
-    pub building_state: u32,
-    _gap_1c0: [u8; 4],
-    /// Object notified (virtual `+0x18`) when the tank mode changed; null when none.
-    pub mode_listener: u32,
-    _gap_1c8: [u8; 0x24],
-    /// The depth mode string, the byte range `[begin, end)`.
-    pub depth_mode_begin: u32,
-    pub depth_mode_end: u32,
-    _gap_1f4: [u8; 4],
-    /// Movement speed written by `setSpeed`.
-    pub speed: u32,
-    _gap_1fc: [u8; 0xc],
-    /// `-1` while diving, `1` while rising.
-    pub vertical_direction: i32,
-    /// Set while the unit plays movement animations.
-    pub move_anim_enabled: u8,
-    /// Cleared by `clearStateVariables`; an animal's `releasePredator` clears it too.
-    pub byte_20d: u8,
-    /// `BFCogGoal` validity flag cleared by `updateGoals`' no-habitat tail.
-    pub cog_invalid: u8,
-    _gap_20f: u8,
-    /// Answer of `canIgnoreBlocking` when no blocking building is involved.
-    pub ignores_blocking: u8,
-    _gap_211: [u8; 3],
-}
 
 /// The `ZTUnit` fields from the end of `BFUnit` (`0x214`) to the end of `ZTUnit` (`0x260`).
 #[repr(C)]
@@ -188,18 +135,10 @@ pub(crate) struct ZTUnitTail {
     _gap_25d: [u8; 3],
 }
 
-/// Where each tail starts inside a unit.
-const BF_UNIT_TAIL_START: u32 = 0x154;
-const ZT_UNIT_TAIL_START: u32 = 0x214;
+/// Where [`ZTUnitTail`] starts inside a unit.
+const ZT_UNIT_TAIL_START: u32 = BF_UNIT_SIZE;
 
-const _: () = assert!(std::mem::size_of::<BFUnitTail>() as u32 == ZT_UNIT_TAIL_START - BF_UNIT_TAIL_START);
 const _: () = assert!(std::mem::size_of::<ZTUnitTail>() as u32 == UNIT_SIZE - ZT_UNIT_TAIL_START);
-
-impl BFUnitTail {
-    pub(crate) const fn zeroed() -> Self {
-        unsafe { std::mem::zeroed() }
-    }
-}
 
 impl ZTUnitTail {
     pub(crate) const fn zeroed() -> Self {
@@ -207,10 +146,11 @@ impl ZTUnitTail {
     }
 }
 
-/// Offsets of the fields a unit's methods read or write, from the start of the unit. Those inside the two tail
-/// structs are derived from them; the `BFEntity` ones below `0x154` are written out.
+/// Offsets of the fields a unit's methods read or write, from the start of the unit. The `BFUnit` ones come from
+/// [`crate::bfunit::bfunit_offsets`], those inside [`ZTUnitTail`] are derived from it, and the `BFEntity` ones below
+/// `0x154` are written out.
 pub mod unit_offsets {
-    use super::{BFUnitTail, ZTUnitTail, BF_UNIT_TAIL_START as BF, ZT_UNIT_TAIL_START as ZT};
+    use super::{ZTUnitTail, ZT_UNIT_TAIL_START as ZT};
     use std::mem::offset_of;
 
     /// `BFEntity` id, the key `ZTShowInfo::removeUnit` and `getEvents` use.
@@ -241,23 +181,10 @@ pub mod unit_offsets {
     pub use crate::ztstaff::staff_offsets::{ASSIGNED_HABITATS, ESCAPED_ANIMAL};
 
     /// `BFUnit` part.
-    pub const PATH_LIST: u32 = BF + offset_of!(BFUnitTail, path_steps) as u32;
-    pub const COG_GOAL: u32 = BF + offset_of!(BFUnitTail, cog_goal) as u32;
-    pub const GOAL_ID: u32 = BF + offset_of!(BFUnitTail, goal_id) as u32;
-    pub const COG_GOAL_STATE: u32 = BF + offset_of!(BFUnitTail, cog_goal_state) as u32;
-    pub const TARGET_UNIT_ID: u32 = BF + offset_of!(BFUnitTail, target_unit_id) as u32;
-    pub const THOUGHT_STATE: u32 = BF + offset_of!(BFUnitTail, thought_state) as u32;
-    pub const COG_GOAL_FLAG: u32 = BF + offset_of!(BFUnitTail, cog_goal_flag) as u32;
-    pub const BUILDING_STATE: u32 = BF + offset_of!(BFUnitTail, building_state) as u32;
-    pub const MODE_LISTENER: u32 = BF + offset_of!(BFUnitTail, mode_listener) as u32;
-    pub const DEPTH_MODE_BEGIN: u32 = BF + offset_of!(BFUnitTail, depth_mode_begin) as u32;
-    pub const DEPTH_MODE_END: u32 = BF + offset_of!(BFUnitTail, depth_mode_end) as u32;
-    pub const SPEED: u32 = BF + offset_of!(BFUnitTail, speed) as u32;
-    pub const VERTICAL_DIRECTION: u32 = BF + offset_of!(BFUnitTail, vertical_direction) as u32;
-    pub const MOVE_ANIM_ENABLED: u32 = BF + offset_of!(BFUnitTail, move_anim_enabled) as u32;
-    pub const BYTE_20D: u32 = BF + offset_of!(BFUnitTail, byte_20d) as u32;
-    pub const COG_INVALID: u32 = BF + offset_of!(BFUnitTail, cog_invalid) as u32;
-    pub const IGNORES_BLOCKING: u32 = BF + offset_of!(BFUnitTail, ignores_blocking) as u32;
+    pub use crate::bfunit::bfunit_offsets::{
+        COG_GOAL, COG_GOAL_FLAG, COG_GOAL_STATE, COG_INVALID, FINISHED, GOAL_ID, IGNORES_BLOCKING, MOVE_MODE, MOVE_OBJECT, MOVE_TARGET_BEGIN, MOVE_TARGET_END,
+        MOVING, PATH_LIST, SPEED, TARGET_UNIT_ID, THOUGHT_STATE, VERTICAL_DIRECTION,
+    };
 
     /// `ZTUnit` part.
     pub const BUILDING_OFFSET: u32 = ZT + offset_of!(ZTUnitTail, building_offset) as u32;
@@ -284,11 +211,7 @@ pub mod unit_offsets {
 /// fails the build here.
 const _: () = {
     use unit_offsets::*;
-    assert!(PATH_LIST == 0x154 && COG_GOAL == 0x15c && GOAL_ID == 0x170 && COG_GOAL_STATE == 0x174);
-    assert!(TARGET_UNIT_ID == 0x178 && THOUGHT_STATE == 0x180 && COG_GOAL_FLAG == 0x1a8 && BUILDING_STATE == 0x1bc);
-    assert!(MODE_LISTENER == 0x1c4 && DEPTH_MODE_BEGIN == 0x1ec && DEPTH_MODE_END == 0x1f0 && SPEED == 0x1f8);
-    assert!(VERTICAL_DIRECTION == 0x208 && MOVE_ANIM_ENABLED == 0x20c && BYTE_20D == 0x20d && COG_INVALID == 0x20e);
-    assert!(IGNORES_BLOCKING == 0x210 && BUILDING_OFFSET == 0x214 && POSITION_B == 0x220 && PREDATOR == 0x22c);
+    assert!(BUILDING_OFFSET == 0x214 && POSITION_B == 0x220 && PREDATOR == 0x22c);
     assert!(NON_PATH_COST == 0x230 && TARGET_TILE == 0x234 && TARGET_POSITION == 0x238 && BUILDING_TILE == 0x244);
     assert!(GATE == 0x248 && PREDATOR_CHECK_PENDING == 0x24c && BUILDING_SLOT == 0x24d && NEED_INDEX == 0x24e);
     assert!(SHOW_FLAG_A == 0x24f && SHOW_FLAG_B == 0x250 && IN_SHOW == 0x251 && TRICK_TYPE == 0x252);
@@ -649,7 +572,7 @@ impl ZTUnit {
         if !force_unit && self.is_on_water() && self.slot_bool(unit_slots::GET_SWIMS) && unit_type != 0 {
             return get_from_memory(unit_type + type_offsets::WATER_IDLE_ANIM);
         }
-        unsafe { BFUNIT_GET_IDLE_ANIM.hooked()(self.0 as *const u32, force_unit) }
+        BFUnit(self.0).get_idle_anim(force_unit)
     }
 
     /// `ZTUnit::getIconAnim` (`0x004ee499`): the `getIdleAnim` slot with `force_unit` set.
@@ -787,7 +710,7 @@ impl ZTUnit {
             Some(ambient)
         };
         if let Some(list) = list {
-            unsafe { BFUNIT_DO_AMBIENT_ANIMS.hooked()(self.0 as *const u32, list as *const u32) };
+            BFUnit(self.0).do_ambient_anims(list);
         }
     }
 
@@ -796,7 +719,7 @@ impl ZTUnit {
     /// only runs the `list` pass (vanilla faults).
     pub fn init_ambient_anims(self, list: u32, name: *const i8) {
         let unit_type = self.unit_type();
-        let run = |vector: u32, key: *const i8| unsafe { BFUNIT_INIT_AMBIENT_ANIMS.hooked()(self.0 as *const u32, vector as *const u32, key) };
+        let run = |vector: u32, key: *const i8| BFUnit(self.0).init_ambient_anims(vector, key);
         if list != 0 {
             run(list, name);
         }
@@ -919,7 +842,7 @@ impl ZTUnit {
 
     /// `ZTUnit::ZTUnit` (`0x004f578d`): `BFUnit`'s constructor, then the unit's own fields. Returns `this`.
     pub fn construct(self, entity_type: u32) -> u32 {
-        unsafe { BFUNIT_CONSTRUCTOR.hooked()(self.0 as *const u32, entity_type) };
+        unsafe { BFUnit(self.0).construct(entity_type) };
         for offset in (unit_offsets::BUILDING_OFFSET..unit_offsets::PREDATOR).step_by(4) {
             self.write(offset, 0u32);
         }
@@ -963,7 +886,7 @@ impl ZTUnit {
         self.write(unit_offsets::NEED_INDEX - 1, 0xffu8);
         self.write(unit_offsets::NEED_INDEX, 0xffu8);
         self.write(unit_offsets::TANK_MODE, 0u32);
-        self.write(unit_offsets::BYTE_20D, 0u8);
+        self.write(unit_offsets::FINISHED, 0u8);
     }
 
     /// `ZTUnit::setIsRemoved` (`0x004fa78e`): lets the map view prepare to drop the entity, then sets the removed flag.
@@ -1017,7 +940,7 @@ impl ZTUnit {
         }
         let flag_a = write(at(unit_offsets::SHOW_FLAG_A), 1);
         let flag_b = write(at(unit_offsets::SHOW_FLAG_B), 1);
-        let base_ok = unsafe { BFUNIT_SAVE.hooked()(self.0 as *const u32, file) };
+        let base_ok = BFUnit(self.0).save(file as u32);
         base_ok & ok & flag_a & flag_b
     }
 
@@ -1076,13 +999,13 @@ impl ZTUnit {
         if !ok {
             return false;
         }
-        unsafe { BFUNIT_LOAD.hooked()(self.0 as *const u32, file, version) }
+        BFUnit(self.0).load(file as u32, version)
     }
 
     /// `ZTUnit::addToMap` (`0x00412c70`): `BFUnit::addToMap`, then registers a show unit with its habitat, settles the unit in a
     /// tank or restarts its animation, and starts the mermaid transform on a freshly added `0x1530` unit.
     pub fn add_to_map(self) -> bool {
-        let added = unsafe { BFUNIT_ADD_TO_MAP.hooked()(self.0 as *const u32) };
+        let added = BFUnit(self.0).add_to_map();
         if !added {
             return added;
         }
@@ -1096,7 +1019,7 @@ impl ZTUnit {
         let tank = call_slot_1(self.0, goal_slots::GET_TANK, 0);
         if tank == 0 {
             if !locked() {
-                if self.read::<u8>(unit_offsets::MOVE_ANIM_ENABLED) != 0 {
+                if self.read::<u8>(unit_offsets::MOVING) != 0 {
                     call_slot_0(self.0, goal_slots::RESET_MOVE_ANIM);
                 } else {
                     call_slot_0(self.0, goal_slots::RESET_IDLE_ANIM);
@@ -1180,7 +1103,7 @@ impl ZTUnit {
             }
         }
         call_slot_0(self.0, goal_slots::VALIDATE_TANK_POSITION);
-        if self.read::<u8>(unit_offsets::MOVE_ANIM_ENABLED) != 0 {
+        if self.read::<u8>(unit_offsets::MOVING) != 0 {
             call_slot_0(self.0, goal_slots::RESET_MOVE_ANIM);
         }
         true
@@ -1207,7 +1130,7 @@ impl ZTUnit {
         if call_slot_1(self.0, goal_slots::GET_TANK, u32::from(keep)) != 0 && self.read::<u8>(unit_offsets::MBR_0X142) == 0 {
             self.write(unit_offsets::TANK_MODE, 0u32);
         }
-        unsafe { BFUNIT_REMOVE_FROM_MAP.hooked()(self.0 as *const u32, keep) };
+        BFUnit(self.0).remove_from_map(keep);
     }
 
     /// Removes the unit from the first building that lists it as a user (`removeFromMap`'s building scan).
@@ -1259,7 +1182,7 @@ impl ZTUnit {
 
     /// `ZTUnit::clearGoal` (`0x0043e6ff`).
     pub fn clear_goal(self) {
-        unsafe { BFUNIT_CLEAR_GOAL.hooked()(self.0 as *const u32) };
+        BFUnit(self.0).clear_goal();
         call_slot_2(self.0, goal_slots::SET_TARGET_TILE, 0, 1);
         call_slot_1(self.0, goal_slots::SET_BUILDING_TILE, 0);
         self.write_default_position(unit_offsets::BUILDING_OFFSET);
@@ -1293,7 +1216,7 @@ impl ZTUnit {
             let tile = self.tile();
             if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 1) }) {
                 self.set_is_removed(1);
-                unsafe { BFUNIT_UPDATE_GOALS.hooked()(self.0 as *const u32) };
+                BFUnit(self.0).update_goals();
                 return;
             }
             self.enter_tile_building(tile);
@@ -1306,7 +1229,7 @@ impl ZTUnit {
     /// takes the building-use goal and remembers where inside the tile it is.
     fn enter_tile_building(self, tile: u32) {
         let building: u32 = get_from_memory(tile + tile_offsets::ENTITY_SLOTS + 3 * 4);
-        if building == 0 || !unsafe { entity_type_matches(building, BUILDING_TAG_RVA) } || self.read::<u32>(unit_offsets::BUILDING_STATE) == 3 {
+        if building == 0 || !unsafe { entity_type_matches(building, BUILDING_TAG_RVA) } || self.read::<u32>(unit_offsets::MOVE_MODE) == MOVE_MODE_3D_PATH {
             return;
         }
         let mut grid = [0i32; 3];
@@ -1345,7 +1268,7 @@ impl ZTUnit {
             }
         }
         if tank == 0 {
-            self.write(unit_offsets::BUILDING_STATE, 2u32);
+            self.write(unit_offsets::MOVE_MODE, MOVE_MODE_PATH);
             if self.slot_bool(goal_slots::GET_ONLY_UNDERWATER) {
                 mode = 4;
             }
@@ -1378,7 +1301,7 @@ impl ZTUnit {
             mode = 1;
         }
         if mode != 1 {
-            self.write(unit_offsets::BUILDING_STATE, 3u32);
+            self.write(unit_offsets::MOVE_MODE, MOVE_MODE_3D_PATH);
         }
         match mode {
             2 => {
@@ -1444,14 +1367,14 @@ impl ZTUnit {
     /// `validateTankPosition`'s tail: sets the mode virtually and restarts the move or idle animation.
     fn apply_tank_mode(self, mode: u32) {
         call_slot_1(self.0, goal_slots::SET_TANK_MODE, mode);
-        if self.read::<u8>(unit_offsets::MOVE_ANIM_ENABLED) != 0 {
+        if self.read::<u8>(unit_offsets::MOVING) != 0 {
             if self.read::<u32>(unit_offsets::VERTICAL_DIRECTION) != 0 {
                 self.write(unit_offsets::VERTICAL_DIRECTION, 0u32);
                 call_slot_0(self.0, goal_slots::RESET_MOVE_ANIM);
             }
-            let listener: u32 = self.read(unit_offsets::MODE_LISTENER);
-            if listener != 0 {
-                call_slot_0(listener, 0x18);
+            let movement: u32 = self.read(unit_offsets::MOVE_OBJECT);
+            if movement != 0 {
+                call_slot_0(movement, 0x18);
             }
             call_slot_0(self.0, goal_slots::RESET_MOVE_ANIM);
         } else {
@@ -1529,7 +1452,7 @@ impl ZTUnit {
                 self.write(unit_offsets::GATE, 0u32);
             }
         }
-        unsafe { BFUNIT_INTO_NEW_TILE.hooked()(self.0 as *const u32, direction) };
+        BFUnit(self.0).into_new_tile(direction);
     }
 }
 

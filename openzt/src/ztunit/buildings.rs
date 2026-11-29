@@ -12,8 +12,7 @@ use std::{ffi::c_void, mem::offset_of};
 use openzt_detour::generated::{
     bfentity::{GET_INSIDE_POS, GET_TILE as BFENTITY_GET_TILE, SET_BS},
     bfmap::GET_DIRECTION_0 as BFMAP_GET_DIRECTION,
-    bfunit::{GO_TO_DEST_0 as BFUNIT_GO_TO_DEST_STRING, GO_TO_DEST_1 as BFUNIT_GO_TO_DEST},
-    msvc_std_basic_string::BASIC_STRING_RANGE,
+        msvc_std_basic_string::BASIC_STRING_RANGE,
     ztguest::F_GUEST_THOUGHT,
     ztunit::{
         F_ENTER_BUILDING, F_EXIT_BUILDING, F_RETURN_TO_BUILDING, GET_HABITAT_FROM_VA, GET_SHOW_ITEM, HAS_BUILDING_USE_GOAL, REMOVE_FROM_BUILDING_IF_PRESENT, SET_BUILDING_GOAL,
@@ -28,6 +27,7 @@ use super::{
     base, call_slot_2_returning, free_string, game_rand, goal_slots, map_tile, tile_offsets, unit_offsets, ZTUnit, BUILDING_NEED_NAME_RVA, BUILDING_TAG_RVA, GUEST_TAG_RVA, WORLD_MGR_RVA,
 };
 use crate::{
+    bfunit::BFUnit,
     bfentity::new_owned_name,
     bfentitytype::ZTBuildingType,
     util::{get_from_memory, low_byte_bool, position_in_tile},
@@ -382,14 +382,14 @@ impl ZTUnit {
             call_slot_1(self.0, slots::SET_GRID_DEST, step.as_ptr() as u32);
         }
         let started = if call_slot_0(self.0, slots::IS_RETURNING) & 0xff == 0 {
-            low_byte_bool(unsafe { BFUNIT_GO_TO_DEST.hooked()(self.0 as *const u32, false, 1) } as u32)
+            BFUnit(self.0).go_to_dest_moving(false, 1)
         } else {
             let source = call_slot_0(self.0, slots::GET_RETURN_BUILDING_STRING);
             let mut string = [0u32; 3];
             unsafe { BASIC_STRING_RANGE.hooked()(string.as_mut_ptr() as *const c_void, get_from_memory::<u32>(source) as *const u32, get_from_memory::<u32>(source + 4) as i32) };
-            let result = unsafe { BFUNIT_GO_TO_DEST_STRING.hooked()(self.0 as *const u32, string.as_ptr(), 0, 1) };
+            let result = BFUnit(self.0).go_to_dest(string.as_ptr() as u32, 0, 1);
             free_string(&string);
-            result & 0xff != 0
+            result
         };
         if !started {
             return self.update_building_tiles_tail(abort, false, building);

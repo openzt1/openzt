@@ -10,7 +10,6 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfentity::GET_TILE as BFENTITY_GET_TILE,
-    bfunit::GO_TO_DEST_0 as BFUNIT_GO_TO_DEST,
     msvc_std_basic_string::BASIC_STRING_RANGE,
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztanimal::PREYS_ON_MAN,
@@ -30,6 +29,7 @@ use super::{
     guest_offsets, lifecycle_offsets, status_type_offsets, type_offsets, unit_fields, ZTGuest, AIMGR_RESET_INTERVAL_OFFSET,
 };
 use crate::{
+    bfunit::BFUnit,
     globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, position_in_tile_xy, position_in_tile_z},
     zthabitat::{
@@ -691,7 +691,7 @@ impl ZTGuest {
         let start = NAME.as_ptr();
         unsafe {
             BASIC_STRING_RANGE.hooked()(name.as_mut_ptr() as *const c_void, start as *const u32, start.add(NAME.len() - 1) as i32);
-            BFUNIT_GO_TO_DEST.hooked()(self.0 as *const u32, name.as_ptr(), 0, 1);
+            BFUnit(self.0).go_to_dest(name.as_ptr() as u32, 0, 1);
             if name[0] != 0 {
                 POOLALLOC_DEALLOCATE.original()(name[0] as *const u32, name[2].wrapping_sub(name[0]));
             }

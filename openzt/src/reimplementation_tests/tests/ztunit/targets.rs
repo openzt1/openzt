@@ -10,11 +10,6 @@ use std::{
     },
 };
 
-use openzt_detour::generated::bfunit::{
-    CHECK_ELEVATION as BFUNIT_CHECK_ELEVATION, CLIFFS_OK as BFUNIT_CLIFFS_OK, FACE_TOWARD_ENTITY as BFUNIT_FACE_TOWARD_ENTITY, FACE_TOWARD_TILE as BFUNIT_FACE_TOWARD_TILE,
-    GET_PATH_0 as BFUNIT_GET_PATH, VALIDATE_POSITION as BFUNIT_VALIDATE_POSITION,
-};
-
 use super::super::ztanimal::{live_animal_types, Lcg};
 use super::{
     check, compare_log, compare_memory, install_stubs, leaked_words, log, pin_rng, place_at_tile, rng_state, sample_tiles, take_log, Twins, STUB_BFUNIT,
@@ -70,85 +65,74 @@ const BUILDING_TAG_RVA: u32 = 0x0023_8680;
 const APP_LOADING_BYTE_RVA: u32 = 0x0023_8148 + 0x441;
 const AIMGR_RVA: u32 = 0x0023_8098;
 
-#[openzt_detour_macro::detour_mod]
-mod target_stubs {
-    use super::*;
-
-    #[detour(BFUNIT_VALIDATE_POSITION)]
-    unsafe extern "thiscall" fn validate_position(this: *const u32, flag: bool) {
-        if stubbing() {
-            log(format!("BFUnit::validatePosition {flag}"));
-        } else {
-            unsafe { BFUNIT_VALIDATE_POSITION_DETOUR.call(this, flag) }
-        }
+fn scripted_face_toward_tile(_unit: u32, tile: i32) -> bool {
+    if !stubbing() {
+        return false;
     }
+    log(format!("BFUnit::faceTowardTile {tile:#x}"));
+    true
+}
 
-    #[detour(BFUNIT_FACE_TOWARD_TILE)]
-    unsafe extern "thiscall" fn face_toward_tile(this: *const u32, tile: i32) {
-        if stubbing() {
-            log(format!("BFUnit::faceTowardTile {tile:#x}"));
-        } else {
-            unsafe { BFUNIT_FACE_TOWARD_TILE_DETOUR.call(this, tile) }
-        }
+fn scripted_face_toward_entity(_unit: u32, entity: i32) -> bool {
+    if !stubbing() {
+        return false;
     }
+    log(format!("BFUnit::faceTowardEntity {entity:#x}"));
+    true
+}
 
-    #[detour(BFUNIT_FACE_TOWARD_ENTITY)]
-    unsafe extern "thiscall" fn face_toward_entity(this: *const u32, entity: i32) {
-        if stubbing() {
-            log(format!("BFUnit::faceTowardEntity {entity:#x}"));
-        } else {
-            unsafe { BFUNIT_FACE_TOWARD_ENTITY_DETOUR.call(this, entity) }
-        }
+fn scripted_get_path(_unit: u32, destination: u32, flag: u32) -> Option<bool> {
+    if !stubbing() {
+        return None;
     }
-
-    #[detour(BFUNIT_CHECK_ELEVATION)]
-    unsafe extern "thiscall" fn check_elevation(this: *const u32, from: *const u32, from_height: i32, to: *const u32, height: i32) -> bool {
-        if stubbing() {
-            log(format!("BFUnit::checkElevation {from_height} {height}"));
-            STUB_ANSWER.load(Ordering::SeqCst) != 0
-        } else {
-            unsafe { BFUNIT_CHECK_ELEVATION_DETOUR.call(this, from, from_height, to, height) }
-        }
+    let words: Vec<i32> = (0..3).map(|i| get_from_memory::<i32>(destination + i * 4)).collect();
+    log(format!("BFUnit::getPath {words:?} {}", flag & 0xff));
+    let succeed_at = GET_PATH_SUCCEED_AT.load(Ordering::SeqCst);
+    if succeed_at >= 0 {
+        let call = GET_PATH_CALLS.fetch_add(1, Ordering::SeqCst) + 1;
+        return Some(call == succeed_at);
     }
-
-    #[detour(BFUNIT_GET_PATH)]
-    unsafe extern "thiscall" fn get_path(this: *const u32, destination: *const i32, flag: u32) -> u32 {
-        if stubbing() {
-            let words: Vec<i32> = (0..3).map(|i| get_from_memory::<i32>(destination as u32 + i * 4)).collect();
-            log(format!("BFUnit::getPath {words:?} {}", flag & 0xff));
-            let succeed_at = GET_PATH_SUCCEED_AT.load(Ordering::SeqCst);
-            if succeed_at >= 0 {
-                let call = GET_PATH_CALLS.fetch_add(1, Ordering::SeqCst) + 1;
-                return u32::from(call == succeed_at);
-            }
-            STUB_ANSWER.load(Ordering::SeqCst)
-        } else {
-            unsafe { BFUNIT_GET_PATH_DETOUR.call(this, destination, flag) }
-        }
-    }
-
-    #[detour(BFUNIT_CLIFFS_OK)]
-    unsafe extern "thiscall" fn cliffs_ok(this: *const u32, tile: *const u32, direction: u32) -> bool {
-        if stubbing() {
-            log(format!("BFUnit::cliffsOK {direction}"));
-            STUB_ANSWER.load(Ordering::SeqCst) != 0
-        } else {
-            unsafe { BFUNIT_CLIFFS_OK_DETOUR.call(this, tile, direction) }
-        }
-    }
+    Some(STUB_ANSWER.load(Ordering::SeqCst) != 0)
 }
 
 fn install_target_stubs() -> Result<(), String> {
     install_stubs()?;
     static INSTALLED: Once = Once::new();
-    let mut result = Ok(());
     INSTALLED.call_once(|| {
-        if let Err(e) = unsafe { target_stubs::init_detours() } {
-            result = Err(format!("could not install the BFUnit target stubs: {e:?}"));
-        }
         *crate::ztunit::live_support::intercept::RANDOM_WALK.lock().unwrap() = Some(scripted_random_walk);
+        use crate::bfunit::live_support::intercept as bfunit_intercept;
+        *bfunit_intercept::VALIDATE_POSITION.lock().unwrap() = Some(scripted_validate_position);
+        *bfunit_intercept::CHECK_ELEVATION.lock().unwrap() = Some(scripted_check_elevation);
+        *bfunit_intercept::CLIFFS_OK.lock().unwrap() = Some(scripted_cliffs_ok);
+        *bfunit_intercept::FACE_TOWARD_TILE.lock().unwrap() = Some(scripted_face_toward_tile);
+        *bfunit_intercept::FACE_TOWARD_ENTITY.lock().unwrap() = Some(scripted_face_toward_entity);
+        *bfunit_intercept::GET_PATH.lock().unwrap() = Some(scripted_get_path);
     });
-    result
+    Ok(())
+}
+
+fn scripted_validate_position(_unit: u32, flag: bool) -> bool {
+    if !stubbing() {
+        return false;
+    }
+    log(format!("BFUnit::validatePosition {flag}"));
+    true
+}
+
+fn scripted_check_elevation(_unit: u32, from_height: i32, height: i32) -> Option<bool> {
+    if !stubbing() {
+        return None;
+    }
+    log(format!("BFUnit::checkElevation {from_height} {height}"));
+    Some(STUB_ANSWER.load(Ordering::SeqCst) != 0)
+}
+
+fn scripted_cliffs_ok(_unit: u32, _tile: u32, direction: u32) -> Option<bool> {
+    if !stubbing() {
+        return None;
+    }
+    log(format!("BFUnit::cliffsOK {direction}"));
+    Some(STUB_ANSWER.load(Ordering::SeqCst) != 0)
 }
 
 fn scripted_random_walk(_unit: u32, go_to_dest: bool) -> Option<bool> {
@@ -975,7 +959,7 @@ pub(crate) fn run_ztunit_paths_live_test(failure_log: &mut Option<std::fs::File>
     finish_test(test_name, failures, failure_log)
 }
 
-/// `ZTUNIT_Z_DEST_LIVE`: `pickZDest` over the depth modes, water levels, type minimums and unit heights, with a scripted
+/// `ZTUNIT_Z_DEST_LIVE`: `pickZDest` over the move-target names, water levels, type minimums and unit heights, with a scripted
 /// `getHabitatFromTile` answering tank, non-tank or no habitat for the destination's tile.
 pub(crate) fn run_ztunit_z_dest_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTUNIT_Z_DEST_LIVE";
@@ -1006,7 +990,7 @@ pub(crate) fn run_ztunit_z_dest_live_test(failure_log: &mut Option<std::fs::File
     for (type_index, &unit_type) in types.iter().enumerate() {
         let twins = scripted_twins(unit_type);
         let original_minimum: i32 = get_from_memory(unit_type + 0x68);
-        // The unit's destructor frees the depth-mode buffer, so the leaked test buffers must be unhooked again first.
+        // The unit's destructor frees the move-target buffer, so the leaked test buffers must be unhooked again first.
         let original_modes: Vec<(u32, u32)> = twins.both().iter().map(|unit| (get_from_memory(unit.0 + 0x1ec), get_from_memory(unit.0 + 0x1f0))).collect();
         for (kind, is_tank) in [("tank", true), ("pool", false), ("none", true)] {
             for water in [0i32, 3, 10] {

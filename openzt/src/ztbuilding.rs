@@ -17,7 +17,6 @@ use std::{
 };
 
 use openzt_detour::generated::{
-    bfunit::SEND_EVENT as BFUNIT_SEND_EVENT,
     poolalloc::DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
     ztbuilding::{
         ADD_MEMBER, CHECK_USER, DO_CHANGES, ENTER_NEW_MONTH, GET_ADULT_CHANGE, GET_CHILD_CHANGE, GET_CURRENT_UPGRADE, GET_EVENTS,
@@ -31,6 +30,7 @@ use tracing::error;
 
 use crate::{
     bfentitytype::{ZTBuildingType, ZTBuildingUpgrade},
+    bfunit::{BFUnit, UnitEvent},
     globals::globals,
     systemtime::ticks_to_filetime,
     util::{get_from_memory, save_to_memory},
@@ -420,10 +420,7 @@ impl ZTBuilding {
 
     /// `ZTBuilding::sendEvent` (`0x0059dfc7`): `BFUnit::sendEvent` with this building's id and tag as the source.
     pub fn send_event(self, kind: u16, target: u32, flag: u8, value: u32, extra: u16, count: u16) {
-        let source = self.0 as *const u32;
-        unsafe {
-            BFUNIT_SEND_EVENT.original()(source, kind, target, flag, self.id(), EVENT_SOURCE_TAG as u8, value, extra, count)
-        };
+        BFUnit::send_event(UnitEvent { kind, target, flag, source_id: self.id(), source_tag: EVENT_SOURCE_TAG as u8, value, extra, count });
     }
 }
 

@@ -15,7 +15,6 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     bfcoggoal::{SET as COG_GOAL_SET, SET_ID as COG_GOAL_SET_ID},
-    bfunit::{IDLE as BFUNIT_IDLE, IS_BLOCKED, IS_MAX_COST_FOR_ALL, IS_NON_PATH_STEEP, IS_SAME_TILE},
     poolalloc::DEALLOCATE as POOL_DEALLOCATE,
     standalone::{DEALLOCATE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE},
     ztkeeper::{
@@ -32,10 +31,11 @@ use tracing::error;
 
 use crate::ztunit::ZTUnit;
 use crate::{
+    bfunit::BFUnit,
     bfentity::set_bs,
     bfscriptmgr::RawString,
     globals::{get_module_base, globals},
-    util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
+    util::{get_from_memory, ref_from_memory, save_to_memory},
     zthabitat::{next_game_random, ZTHabitat, MAX_PATH_COST_RVA},
     ztstaff::ZTStaff,
     ztmegatilemgr::{entity_type_matches, RVA_SCENERY_TYPE_CHECK_ARG},
@@ -484,7 +484,7 @@ impl ZTKeeper {
             }
         }
         self.report_stopped(done);
-        unsafe { BFUNIT_IDLE.original()(self.0 as *const u32) };
+        BFUnit(self.0).idle();
         true
     }
 
@@ -566,12 +566,10 @@ impl ZTKeeper {
     /// while the keeper is pathing to a habitat gate. Ordinary open ground costs `2`, or `1` while pathing to a gate.
     pub fn get_terrain_cost(self, tile: u32) -> i32 {
         let max_cost = || get_from_memory::<i32>(get_module_base("zoo.exe") as u32 + MAX_PATH_COST_RVA);
-        let this = self.0 as *const u32;
-        let tile_ptr = tile as *const u32;
-        if unsafe { IS_SAME_TILE.original()(this, tile_ptr) } != 0 {
+        if BFUnit(self.0).is_same_tile(tile) {
             return 1;
         }
-        if low_byte_bool(unsafe { IS_MAX_COST_FOR_ALL.original()(this, tile_ptr) }) {
+        if BFUnit(self.0).is_max_cost_for_all(tile) {
             return max_cost();
         }
         let occupant: u32 = get_from_memory(tile + tile_offsets::ENTITY);
@@ -579,13 +577,13 @@ impl ZTKeeper {
             && unsafe { entity_type_matches(occupant, RVA_SCENERY_TYPE_CHECK_ARG) }
             && get_from_memory::<i32>(occupant + SCENERY_AMOUNT_OFFSET) > 0;
         if get_from_memory::<u8>(tile + tile_offsets::FLAGS_85) & 0x20 == 0
-            && low_byte_bool(unsafe { IS_BLOCKED.original()(this, tile as *const c_void) })
+            && BFUnit(self.0).is_blocked(tile)
             && !scenery_blocks
         {
             return max_cost();
         }
         let gate_pathing = self.pathing_to_habitat_gate() != 0;
-        if low_byte_bool(unsafe { IS_NON_PATH_STEEP.original()(tile as i32) }) || scenery_blocks {
+        if BFUnit::is_non_path_steep(tile) || scenery_blocks {
             return if gate_pathing { 1 } else { max_cost() - 4 };
         }
         if get_from_memory::<u8>(tile + tile_offsets::FLAGS_83) & 0x8 == 0 && get_from_memory::<u8>(tile + tile_offsets::FLAGS_85) & 0x20 == 0 {

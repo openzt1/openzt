@@ -17,7 +17,6 @@ use std::{
 use openzt_detour::{
     generated::{
     bfentity::GET_TILE,
-    bfunit::{GET_PATH_1 as GET_PATH, GO_TO_DEST_0, GO_TO_DEST_1 as GO_TO_DEST},
     standalone::HABITAT_FACING,
     ztanimal::PREYS_ON_MAN,
     ztguest::{
@@ -406,34 +405,6 @@ mod check_hooks {
         }
     }
 
-    #[detour(GET_PATH)]
-    unsafe extern "thiscall" fn get_path(this: *const u32, tile: *const u32, flag: bool) -> bool {
-        if scripted() {
-            let answer = roll(3) == 0;
-            record(format!("getPath {} {flag} {answer}", tile as u32 != 0));
-            answer
-        } else if FOLLOW_SANDBOX.load(Ordering::SeqCst) {
-            true
-        } else {
-            unsafe { GET_PATH_DETOUR.call(this, tile, flag) }
-        }
-    }
-
-    #[detour(GO_TO_DEST)]
-    unsafe extern "thiscall" fn go_to_dest_none(this: *const u32, name: bool, arg: u32) -> bool {
-        if let Some(answer) = crate::reimplementation_tests::tests::ztunit::buildings::stub_go_to_dest_none(this as u32, name, arg) {
-            answer
-        } else if scripted() {
-            let answer = roll(3) != 0;
-            record(format!("goToDest {} {arg} {answer}", name as u32));
-            answer
-        } else if FOLLOW_SANDBOX.load(Ordering::SeqCst) {
-            true
-        } else {
-            unsafe { GO_TO_DEST_DETOUR.call(this, name, arg) }
-        }
-    }
-
     #[detour(HABITAT_FACING)]
     unsafe extern "cdecl" fn habitat_in_front(guest: *const u32) -> *const std::ffi::c_void {
         if scripted() {
@@ -480,21 +451,6 @@ mod check_hooks {
         }
     }
 
-    #[detour(GO_TO_DEST_0)]
-    unsafe extern "thiscall" fn go_to_dest(this: *const u32, name: *const u32, arg: u32, flag: i8) -> u32 {
-        if let Some(answer) = crate::reimplementation_tests::tests::ztunit::buildings::stub_go_to_dest_string(this as u32, name as u32, arg, flag) {
-            answer
-        } else if scripted() {
-            let begin: u32 = get_from_memory(name as u32);
-            let end: u32 = get_from_memory(name as u32 + 4);
-            let text: String = (begin..end).map(|address| get_from_memory::<u8>(address) as char).collect();
-            record(format!("goToDest {text:?} {arg} {flag}"));
-            1
-        } else {
-            unsafe { GO_TO_DEST_0_DETOUR.call(this, name, arg, flag) }
-        }
-    }
-
     #[detour(PREYS_ON_MAN)]
     unsafe extern "thiscall" fn preys(this: *const u32) -> bool {
         if scripted() {
@@ -504,6 +460,42 @@ mod check_hooks {
         } else {
             unsafe { PREYS_ON_MAN_DETOUR.call(this) }
         }
+    }
+}
+
+fn scripted_get_path(_unit: u32, tile: u32, flag: bool) -> Option<bool> {
+    if scripted() {
+        let answer = roll(3) == 0;
+        record(format!("getPath {} {flag} {answer}", tile != 0));
+        Some(answer)
+    } else {
+        FOLLOW_SANDBOX.load(Ordering::SeqCst).then_some(true)
+    }
+}
+
+fn scripted_go_to_dest_moving(unit: u32, run: bool, force: u32) -> Option<bool> {
+    if let Some(answer) = crate::reimplementation_tests::tests::ztunit::buildings::stub_go_to_dest_none(unit, run, force) {
+        Some(answer)
+    } else if scripted() {
+        let answer = roll(3) != 0;
+        record(format!("goToDest {} {force} {answer}", run as u32));
+        Some(answer)
+    } else {
+        FOLLOW_SANDBOX.load(Ordering::SeqCst).then_some(true)
+    }
+}
+
+fn scripted_go_to_dest(unit: u32, name: u32, arg: u32, flag: i8) -> Option<bool> {
+    if let Some(answer) = crate::reimplementation_tests::tests::ztunit::buildings::stub_go_to_dest_string(unit, name, arg, flag) {
+        Some(answer & 0xff != 0)
+    } else if scripted() {
+        let begin: u32 = get_from_memory(name);
+        let end: u32 = get_from_memory(name + 4);
+        let text: String = (begin..end).map(|address| get_from_memory::<u8>(address) as char).collect();
+        record(format!("goToDest {text:?} {arg} {flag}"));
+        Some(true)
+    } else {
+        None
     }
 }
 
@@ -590,6 +582,9 @@ pub(super) fn install_hooks() -> Result<(), String> {
         *live_support::check_overrides::FIND_ANIMAL.lock().unwrap() = Some(scripted_find_animal);
         *live_support::check_overrides::CROWD_DENSITY.lock().unwrap() = Some(scripted_crowd_density);
         *crate::ztunit::live_support::on_water_override::HOOK.lock().unwrap() = Some(scripted_on_water);
+        *crate::bfunit::live_support::intercept::GET_PATH_TO_TILE.lock().unwrap() = Some(scripted_get_path);
+        *crate::bfunit::live_support::intercept::GO_TO_DEST_MOVING.lock().unwrap() = Some(scripted_go_to_dest_moving);
+        crate::bfunit::live_support::intercept::GO_TO_DEST.lock().unwrap().push(scripted_go_to_dest);
         *crate::ztunit::live_support::intercept::INIT_AFTER_LOAD.lock().unwrap() = Some(scripted_init_after_load);
         *crate::ztunit::live_support::intercept::DO_BUILDING.lock().unwrap() = Some(scripted_do_building);
         *crate::ztunit::live_support::intercept::IS_NEED_OR_FUN_SATISFIER.lock().unwrap() = Some(scripted_is_need_or_fun_satisfier);

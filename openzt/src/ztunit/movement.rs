@@ -7,11 +7,7 @@ use openzt_detour::generated::{
     bfentity::GET_GRID_POS,
     bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION, GET_DIRECTION_1 as BFMAP_GET_DIRECTION_OF_OFFSET, GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR, TILE_TO_WORLD},
     bftile::GET_CORNER_ELEVATION,
-    bfunit::{
-        CHECK_ELEVATION as BFUNIT_CHECK_ELEVATION, CLIFFS_OK as BFUNIT_CLIFFS_OK, FACE_TOWARD_ENTITY as BFUNIT_FACE_TOWARD_ENTITY, FACE_TOWARD_TILE as BFUNIT_FACE_TOWARD_TILE,
-        GET_PATH_0 as BFUNIT_GET_PATH, GO_TO_DEST_1 as BFUNIT_GO_TO_DEST, VALIDATE_POSITION as BFUNIT_VALIDATE_POSITION,
-    },
-    ztunit::{
+        ztunit::{
         CAN_IGNORE_BLOCKING, CHECK_ELEVATION, CLIFFS_OK, DO_RANDOM_WALK, FACE_TOWARD_TARGET, FACE_TOWARD_TARGET_UNIT, GET_NON_PATH_COST, GET_PATH_TO_TARGET, GET_PATH_AWAY_FROM_TARGET, PICK_RANDOM_DEST, PICK_ZDEST,
         SET_TARGET_GRID_POS, SET_TARGET_POS, SET_TARGET_TILE, VALIDATE_POSITION,
     },
@@ -24,6 +20,7 @@ use super::{
     WORLD_MGR_RVA,
 };
 use crate::{
+    bfunit::BFUnit,
     util::{get_from_memory, low_byte_bool, world_to_tile},
     vanilla_string::range_bytes,
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2},
@@ -78,7 +75,7 @@ impl ZTUnit {
         if flag && get_from_memory::<u8>(base() + APP_RVA + APP_LOADING_FLAG) == 0 {
             call_slot_0(self.0, goal_slots::VALIDATE_TANK_POSITION);
         }
-        unsafe { BFUNIT_VALIDATE_POSITION.hooked()(self.0 as *const u32, flag) };
+        BFUnit(self.0).validate_position(flag);
     }
 
     /// `ZTUnit::setTargetTile` (`0x00413342`): records the target tile and, unless told to keep the position, the world
@@ -136,7 +133,7 @@ impl ZTUnit {
     pub fn face_toward_target(self) {
         let tile: u32 = self.read(unit_offsets::TARGET_TILE);
         if tile != 0 {
-            unsafe { BFUNIT_FACE_TOWARD_TILE.hooked()(self.0 as *const u32, tile as i32) };
+            BFUnit(self.0).face_toward_tile(tile as i32);
         }
     }
 
@@ -144,7 +141,7 @@ impl ZTUnit {
     pub fn face_toward_target_unit(self) {
         let target = self.get_target_unit();
         if target != 0 {
-            unsafe { BFUNIT_FACE_TOWARD_ENTITY.hooked()(self.0 as *const u32, target as i32) };
+            BFUnit(self.0).face_toward_entity(target);
         }
     }
 
@@ -205,7 +202,7 @@ impl ZTUnit {
     /// `ZTUnit::checkElevation` (`0x004935aa`): when `to` is a ramp tile and its habitat is a tank, whether `height` fits
     /// the ladder level; every other case is `BFUnit`'s.
     pub fn check_elevation(self, from: u32, from_height: i32, to: u32, height: i32) -> bool {
-        let fallback = || unsafe { BFUNIT_CHECK_ELEVATION.hooked()(self.0 as *const u32, from as *const u32, from_height, to as *const u32, height) };
+        let fallback = || BFUnit(self.0).check_elevation(from, from_height, to, height);
         if get_from_memory::<u8>(to + tile_offsets::HABITAT_FLAGS) & tile_offsets::TANK_BIT == 0 {
             return fallback();
         }
@@ -233,7 +230,7 @@ impl ZTUnit {
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
         let map = (world + 8) as *const u32;
         let neighbour = unsafe { BFMAP_GET_NEIGHBOR.hooked()(map, tile as *const u32, direction) };
-        let fallback = || unsafe { BFUNIT_CLIFFS_OK.hooked()(self.0 as *const u32, tile as *const u32, direction) };
+        let fallback = || BFUnit(self.0).cliffs_ok(tile, direction);
         let is_ramp = |tile: u32| tile != 0 && get_from_memory::<u8>(tile + tile_offsets::HABITAT_FLAGS) & tile_offsets::TANK_BIT != 0;
         let (tile_ramp, neighbour_ramp) = (is_ramp(tile), is_ramp(neighbour));
         if neighbour == 0 || (!tile_ramp && !neighbour_ramp) {
@@ -271,8 +268,8 @@ impl ZTUnit {
 
     /// `ZTUnit::pickZDest` (`0x0043dc11`): when the tile under `position` belongs to a tank, picks the height the unit swims
     /// to and adds it to `position`'s `z`. The depth the unit already holds (its grid `z` less the destination's, never
-    /// negative) is clamped between the unit type's minimum and the water level, then the unit's depth mode
-    /// (`+0x1ec`/`+0x1f0`, a byte range) chooses: `surface` (or a type that surfaces) the water level, `dive` a random
+    /// negative) is clamped between the unit type's minimum and the water level, then the unit's move-target
+    /// name (`+0x1ec`/`+0x1f0`, a byte range) chooses: `surface` (or a type that surfaces) the water level, `dive` a random
     /// depth between the minimum and the clamped one, `rise` a random height between the clamped one and the water
     /// level, `level` the clamped one, `floor` the minimum, anything else a random height from the minimum to the water
     /// level. A unit without an entity type is left alone (vanilla dereferences null).
@@ -298,15 +295,15 @@ impl ZTUnit {
             depth
         };
         let add = |value: i32| crate::util::save_to_memory(position as u32 + 8, z.wrapping_add(value));
-        if self.depth_mode_is(b"surface") || self.type_surfaces() {
+        if self.move_target_is(b"surface") || self.type_surfaces() {
             add(water);
-        } else if self.depth_mode_is(b"dive") {
+        } else if self.move_target_is(b"dive") {
             add(if minimum < clamped { minimum + game_rand() % (clamped - minimum) } else { clamped });
-        } else if self.depth_mode_is(b"rise") {
+        } else if self.move_target_is(b"rise") {
             add(if clamped < water { water - game_rand() % (water - clamped) } else { clamped });
-        } else if self.depth_mode_is(b"level") {
+        } else if self.move_target_is(b"level") {
             add(clamped);
-        } else if self.depth_mode_is(b"floor") {
+        } else if self.move_target_is(b"floor") {
             add(minimum);
         } else if minimum.wrapping_add(1) < water {
             add(minimum + game_rand() % (water - minimum + 1));
@@ -315,9 +312,9 @@ impl ZTUnit {
         }
     }
 
-    /// Whether the depth mode, the byte range `[+0x1ec, +0x1f0)`, holds exactly `text`.
-    fn depth_mode_is(self, text: &[u8]) -> bool {
-        range_bytes(self.read(unit_offsets::DEPTH_MODE_BEGIN), self.read(unit_offsets::DEPTH_MODE_END)) == text
+    /// Whether the move-target name, the byte range `[+0x1ec, +0x1f0)`, holds exactly `text`.
+    fn move_target_is(self, text: &[u8]) -> bool {
+        range_bytes(self.read(unit_offsets::MOVE_TARGET_BEGIN), self.read(unit_offsets::MOVE_TARGET_END)) == text
     }
 
     /// The grid position of an entity.
@@ -365,7 +362,7 @@ impl ZTUnit {
                 destination = step;
             }
         }
-        unsafe { BFUNIT_GET_PATH.hooked()(self.0 as *const u32, destination.as_ptr(), u32::from(flag)) }
+        u32::from(BFUnit(self.0).get_path(destination.as_ptr() as u32, u32::from(flag)))
     }
 
     /// `ZTUnit::pickRandomDest` (`0x00428cc9`): a random walkable tile on the border of a box around the unit, sized by the
@@ -453,7 +450,7 @@ impl ZTUnit {
                     }
                 }
             }
-            if ring.iter().any(|candidate| low_byte_bool(unsafe { BFUNIT_GET_PATH.hooked()(self.0 as *const u32, candidate.as_ptr(), 0) })) {
+            if ring.iter().any(|candidate| BFUnit(self.0).get_path(candidate.as_ptr() as u32, 0)) {
                 return true;
             }
             radius -= 1;
@@ -489,7 +486,7 @@ impl ZTUnit {
                 return answer;
             }
             if go_to_dest {
-                unsafe { BFUNIT_GO_TO_DEST.hooked()(self.0 as *const u32, false, 0) }
+                BFUnit(self.0).go_to_dest_moving(false, 0)
             } else {
                 low_byte_bool(unsafe { F_RANDOM_WALK.hooked()(aimgr as *const u32, self.0 as *const i32) })
             }

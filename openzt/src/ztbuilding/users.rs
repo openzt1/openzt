@@ -22,7 +22,6 @@ use openzt_detour::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_DIRECTION, SET_WORLD_POS},
         bfentitytype::FIND_ANIM,
         bfmap::WORLD_TO_VIRTUAL_0 as WORLD_TO_VIRTUAL,
-        bfunit::FACE_TOWARD_ENTITY,
         poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
         ztbuilding::{
             ADD_USER, BUY_ITEM, CAN_ADD_USER, EMPTY_GRANDSTANDS, GET_FUN_GIFT_IF_AVAILABLE, HAS_OPEN_SLOT, REMOVE_ALL_USERS, REMOVE_ITEMS,
@@ -40,6 +39,7 @@ use openzt_detour_macro::detour_mod;
 
 use super::{building_offsets, ZTBuilding, ZTBuildingSlot, ENTITY_ID, ENTITY_TYPE};
 use crate::{
+    bfunit::BFUnit,
     bfentitytype::{ZTBuildingSlotType, ZTBuildingType},
     globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
@@ -480,7 +480,7 @@ impl ZTBuilding {
                 place_unit(unit, self.slot_loc(slot), self.slot_facing(slot));
             }
         } else if self.type_byte(offset_of!(ZTBuildingType, set_letter_facing)) {
-            unsafe { FACE_TOWARD_ENTITY.hooked()(cast(unit, UNIT_TAG_RVA) as *const u32, self.0 as i32) };
+            BFUnit(cast(unit, UNIT_TAG_RVA)).face_toward_entity(self.0);
         }
         if guest != 0 {
             if !is_returning(guest) {

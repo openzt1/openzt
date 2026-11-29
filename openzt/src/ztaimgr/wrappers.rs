@@ -28,7 +28,7 @@ pub unsafe fn f_halt_f(call: u32, unit: u32) -> Option<u8> {
     if unit == 0 {
         return None;
     }
-    unsafe { crate::bfunit::set_moving(unit, 0, 0) };
+    crate::bfunit::BFUnit(unit).set_moving(0, 0);
     unsafe { set_done(call_done_flag(call)) };
     Some(1)
 }

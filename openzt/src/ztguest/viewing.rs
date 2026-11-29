@@ -8,7 +8,6 @@ use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BSNEW},
         bfmap::GET_NEIGHBORS_0 as GET_NEIGHBORS,
-        bfunit::{GET_PATH_1 as GET_PATH, GO_TO_DEST_1 as GO_TO_DEST},
         msvc_std::RAND,
         msvc_std_basic_string::BASIC_STRING_RANGE,
         poolalloc::DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
@@ -25,6 +24,7 @@ use tracing::error;
 
 use super::ZTGuest;
 use crate::{
+    bfunit::BFUnit,
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool},
     zthabitat::next_game_random,
@@ -167,7 +167,7 @@ impl ZTGuest {
             while index <= count {
                 let tile: u32 = get_from_memory(neighbours[0] + (index.wrapping_rem(count) as u32) * 4);
                 let habitat = call_slot_1(self.0, viewing_slots::GET_HABITAT_FROM_TILE, tile);
-                if tile != 0 && habitat != 0 && get_from_memory::<u8>(habitat + HABITAT_IS_EXHIBIT) != 0 && unsafe { GET_PATH.hooked()(self.0 as *const u32, tile as *const u32, false) } {
+                if tile != 0 && habitat != 0 && get_from_memory::<u8>(habitat + HABITAT_IS_EXHIBIT) != 0 && BFUnit(self.0).get_path_to_tile(tile, false) {
                     found = Some(tile);
                     break;
                 }
@@ -204,7 +204,7 @@ impl ZTGuest {
             return;
         }
         let target = if next_game_random().is_multiple_of(DIRECT_PATH_ODDS) {
-            unsafe { GET_PATH.hooked()(self.0 as *const u32, destination as *const u32, false) }.then_some(destination)
+            BFUnit(self.0).get_path_to_tile(destination, false).then_some(destination)
         } else {
             self.path_to_neighbour(destination)
         };
@@ -212,7 +212,7 @@ impl ZTGuest {
             return;
         };
         call_slot_2(self.0, viewing_slots::GOAL_SET, GOAL_FOLLOWING, 3);
-        if !unsafe { GO_TO_DEST.hooked()(self.0 as *const u32, false, 0) } {
+        if !BFUnit(self.0).go_to_dest_moving(false, 0) {
             return;
         }
         call_slot_2(self.0, viewing_slots::SET_TARGET_TILE, target, 1);

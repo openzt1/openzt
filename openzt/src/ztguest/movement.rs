@@ -13,7 +13,6 @@ use openzt_detour::generated::{
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
-    bfunit::{IS_NON_PATH_STEEP, IS_SAME_TILE},
     msvc_std::RAND,
     msvc_std_basic_string::BASIC_STRING_RANGE,
     msvc_std_listuint::LIST_UINT_CTOR,
@@ -31,6 +30,7 @@ use tracing::error;
 
 use super::{checks::need_names, ZTGuest};
 use crate::{
+    bfunit::BFUnit,
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, position_in_tile_xy, position_in_tile_z, save_to_memory},
     zthabitat::MAX_PATH_COST_RVA,
@@ -268,9 +268,8 @@ impl ZTGuest {
     /// the guest's default cost); a steep tile costs at least the sentinel minus 4; a tile with the predator flag
     /// (`+0x85` bit `0x8`) costs that too when an animal on it frightens the guest, and loses the flag when none does.
     pub fn get_terrain_cost(self, tile: u32) -> i32 {
-        let this = self.0 as *const u32;
         let max_cost: i32 = get_from_memory(base() + MAX_PATH_COST_RVA);
-        if unsafe { IS_SAME_TILE.hooked()(this, tile as *const u32) } != 0 {
+        if BFUnit(self.0).is_same_tile(tile) {
             return 1;
         }
         if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 0) }) {
@@ -309,7 +308,7 @@ impl ZTGuest {
             self.read(guest_fields::DEFAULT_COST)
         };
         let steep_floor = max_cost.wrapping_sub(4);
-        if low_byte_bool(unsafe { IS_NON_PATH_STEEP.hooked()(tile as i32) }) {
+        if BFUnit::is_non_path_steep(tile) {
             cost = cost.max(steep_floor);
         }
         if get_from_memory::<u8>(tile + tile_fields::FLAGS_85) & 8 == 0 {

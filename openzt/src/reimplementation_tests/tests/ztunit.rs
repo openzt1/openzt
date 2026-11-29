@@ -265,8 +265,6 @@ use std::sync::{
     Mutex, Once,
 };
 
-use openzt_detour::generated::bfunit::{LOAD as BFUNIT_LOAD, INTO_NEW_TILE as BFUNIT_INTO_NEW_TILE, REMOVE_FROM_MAP as BFUNIT_REMOVE_FROM_MAP, UPDATE_GOALS as BFUNIT_UPDATE_GOALS};
-
 use crate::reimplementation_tests::io_redirect;
 
 /// The `RNG_STATE_RVA` of the game `rand` state, as `pin_rng` uses.
@@ -291,57 +289,47 @@ fn take_log() -> Vec<String> {
     std::mem::take(&mut *LOG.lock().unwrap())
 }
 
-#[openzt_detour_macro::detour_mod]
-mod bfunit_stubs {
-    use super::*;
-
-    #[detour(BFUNIT_INTO_NEW_TILE)]
-    unsafe extern "thiscall" fn into_new_tile(this: *const u32, direction: u32) {
-        if STUB_BFUNIT.load(Ordering::SeqCst) != 0 {
-            log(format!("BFUnit::intoNewTile {direction}"));
-        } else {
-            unsafe { BFUNIT_INTO_NEW_TILE_DETOUR.call(this, direction) }
-        }
+fn scripted_into_new_tile(_unit: u32, direction: u32) -> bool {
+    if STUB_BFUNIT.load(Ordering::SeqCst) == 0 {
+        return false;
     }
+    log(format!("BFUnit::intoNewTile {direction}"));
+    true
+}
 
-    #[detour(BFUNIT_UPDATE_GOALS)]
-    unsafe extern "thiscall" fn update_goals(this: *const u32) {
-        if STUB_BFUNIT.load(Ordering::SeqCst) != 0 {
-            log("BFUnit::updateGoals".to_string());
-        } else {
-            unsafe { BFUNIT_UPDATE_GOALS_DETOUR.call(this) }
-        }
+fn scripted_update_goals(_unit: u32) -> bool {
+    if STUB_BFUNIT.load(Ordering::SeqCst) == 0 {
+        return false;
     }
+    log("BFUnit::updateGoals".to_string());
+    true
+}
 
-    #[detour(BFUNIT_LOAD)]
-    unsafe extern "thiscall" fn load(this: *const u32, file: *const u32, version: u32) -> bool {
-        if STUB_BFUNIT_LOAD.load(Ordering::SeqCst) != 0 {
-            log(format!("BFUnit::load {version:#x}"));
-            true
-        } else {
-            unsafe { BFUNIT_LOAD_DETOUR.call(this, file, version) }
-        }
-    }
+fn scripted_load(_unit: u32, version: u32) -> Option<bool> {
+    (STUB_BFUNIT_LOAD.load(Ordering::SeqCst) != 0).then(|| {
+        log(format!("BFUnit::load {version:#x}"));
+        true
+    })
+}
 
-    #[detour(BFUNIT_REMOVE_FROM_MAP)]
-    unsafe extern "thiscall" fn remove_from_map(this: *const u32, keep: bool) {
-        if STUB_BFUNIT.load(Ordering::SeqCst) != 0 {
-            log(format!("BFUnit::removeFromMap {keep}"));
-        } else {
-            unsafe { BFUNIT_REMOVE_FROM_MAP_DETOUR.call(this, keep) }
-        }
+fn scripted_remove_from_map(_unit: u32, keep: bool) -> bool {
+    if STUB_BFUNIT.load(Ordering::SeqCst) == 0 {
+        return false;
     }
+    log(format!("BFUnit::removeFromMap {keep}"));
+    true
 }
 
 fn install_stubs() -> Result<(), String> {
     static INSTALLED: Once = Once::new();
-    let mut result = Ok(());
     INSTALLED.call_once(|| {
-        if let Err(e) = unsafe { bfunit_stubs::init_detours() } {
-            result = Err(format!("could not install the BFUnit stubs: {e:?}"));
-        }
+        use crate::bfunit::live_support::intercept as bfunit_intercept;
+        *bfunit_intercept::INTO_NEW_TILE.lock().unwrap() = Some(scripted_into_new_tile);
+        *bfunit_intercept::UPDATE_GOALS.lock().unwrap() = Some(scripted_update_goals);
+        *bfunit_intercept::LOAD.lock().unwrap() = Some(scripted_load);
+        *bfunit_intercept::REMOVE_FROM_MAP.lock().unwrap() = Some(scripted_remove_from_map);
     });
-    result
+    Ok(())
 }
 
 extern "thiscall" fn fake_is_doing_show(_this: u32) -> u32 {
@@ -798,7 +786,7 @@ pub(crate) fn run_ztunit_tick_live_test(failure_log: &mut Option<std::fs::File>)
             for taken in [true, false] {
                 let seed = roll_seed(taken);
                 for unit in twins.both() {
-                    save_to_memory(unit.0 + unit_offsets::BUILDING_STATE, 0u32);
+                    save_to_memory(unit.0 + unit_offsets::MOVE_MODE, 0u32);
                     save_to_memory(unit.0 + unit_offsets::GOAL_ID, 0x10u32);
                 }
                 pin_rng(seed);
@@ -965,8 +953,8 @@ pub(crate) fn run_ztunit_tank_live_test(failure_log: &mut Option<std::fs::File>)
                     save_to_memory(unit.0 + unit_offsets::POS_Z, ladder_height);
                     save_to_memory(unit.0 + unit_offsets::TARGET_TILE, target);
                     save_to_memory(unit.0 + unit_offsets::VERTICAL_DIRECTION, direction);
-                    save_to_memory(unit.0 + unit_offsets::MOVE_ANIM_ENABLED, animating);
-                    save_to_memory(unit.0 + unit_offsets::BUILDING_STATE, 0u32);
+                    save_to_memory(unit.0 + unit_offsets::MOVING, animating);
+                    save_to_memory(unit.0 + unit_offsets::MOVE_MODE, 0u32);
                 }
                 take_log();
                 real::validate_tank_position(twins.real.0);
@@ -988,26 +976,16 @@ pub(crate) fn run_ztunit_tank_live_test(failure_log: &mut Option<std::fs::File>)
 
 // ---- addToMap and createName ------------------------------------------------------------------------------------
 
-use openzt_detour::generated::bfunit::ADD_TO_MAP as BFUNIT_ADD_TO_MAP;
-
 static AM_SHOW: AtomicU32 = AtomicU32::new(0);
 /// While set, `BFUnit::addToMap` is recorded and answers `1` instead of adding the standalone unit to the map.
 static STUB_ADD_TO_MAP: AtomicU32 = AtomicU32::new(0);
 static STUB_ADD_RESULT: AtomicU32 = AtomicU32::new(1);
 
-#[openzt_detour_macro::detour_mod]
-mod add_to_map_stub {
-    use super::*;
-
-    #[detour(BFUNIT_ADD_TO_MAP)]
-    unsafe extern "thiscall" fn add_to_map(this: *const u32) -> bool {
-        if STUB_ADD_TO_MAP.load(Ordering::SeqCst) != 0 {
-            log("BFUnit::addToMap".to_string());
-            STUB_ADD_RESULT.load(Ordering::SeqCst) != 0
-        } else {
-            unsafe { BFUNIT_ADD_TO_MAP_DETOUR.call(this) }
-        }
-    }
+fn scripted_add_to_map(_unit: u32) -> Option<bool> {
+    (STUB_ADD_TO_MAP.load(Ordering::SeqCst) != 0).then(|| {
+        log("BFUnit::addToMap".to_string());
+        STUB_ADD_RESULT.load(Ordering::SeqCst) != 0
+    })
 }
 
 extern "thiscall" fn am_is_show_unit(_this: u32) -> u32 {
@@ -1062,16 +1040,7 @@ pub(crate) fn run_ztunit_add_to_map_live_test(failure_log: &mut Option<std::fs::
     if let Err(e) = install_stubs() {
         return finish_test(test_name, vec![e], failure_log);
     }
-    static ADD_STUB_INSTALLED: Once = Once::new();
-    let mut install_error = None;
-    ADD_STUB_INSTALLED.call_once(|| {
-        if let Err(e) = unsafe { add_to_map_stub::init_detours() } {
-            install_error = Some(format!("could not install the BFUnit::addToMap stub: {e:?}"));
-        }
-    });
-    if let Some(e) = install_error {
-        return finish_test(test_name, vec![e], failure_log);
-    }
+    *crate::bfunit::live_support::intercept::ADD_TO_MAP.lock().unwrap() = Some(scripted_add_to_map);
     *crate::bfentity::set_bs_override::HOOK.lock().unwrap() = Some(am_set_bs);
     let types = live_animal_types(2);
     if types.is_empty() {
@@ -1098,7 +1067,7 @@ pub(crate) fn run_ztunit_add_to_map_live_test(failure_log: &mut Option<std::fs::
                                 TANK_ANSWER.store(tank, Ordering::SeqCst);
                                 for unit in twins.both() {
                                     save_to_memory(unit.0 + unit_offsets::MBR_0X142, locked);
-                                    save_to_memory(unit.0 + unit_offsets::MOVE_ANIM_ENABLED, animating);
+                                    save_to_memory(unit.0 + unit_offsets::MOVING, animating);
                                     save_to_memory(unit.0 + 0x143, 0u8);
                                     save_to_memory(unit.0 + unit_offsets::ENTITY_TYPE, if mermaid { fake_type } else { unit_type });
                                 }
@@ -1283,7 +1252,7 @@ pub(crate) fn run_ztunit_init_after_load_live_test(failure_log: &mut Option<std:
                         let mut kept = Vec::new();
                         for unit in twins.both() {
                             save_to_memory(unit.0 + unit_offsets::GOAL_ID, goal);
-                            save_to_memory(unit.0 + unit_offsets::MOVE_ANIM_ENABLED, animating);
+                            save_to_memory(unit.0 + unit_offsets::MOVING, animating);
                             kept.extend(build_mixer_queue(unit, split));
                         }
                         let label = format!("type {type_index} goal {goal:#x} validate {answer:#x} animating {animating} split {split}");

@@ -12,7 +12,7 @@ use crate::geom::Rectangle;
 use crate::globals::globals;
 use crate::util::{get_from_memory, get_string_from_memory, ref_from_memory, ZTBufferString};
 use crate::ztmapview::BFTile;
-use crate::ztunit::{BFUnitTail, ZTUnitTail};
+use crate::{bfunit::BFUnitTail, ztunit::ZTUnitTail};
 
 #[derive(Debug, PartialEq, Eq, FromPrimitive, Clone)]
 #[repr(u32)]

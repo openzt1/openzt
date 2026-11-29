@@ -19,7 +19,6 @@ use openzt_detour::generated::{
     ztui_multistaff::REMOVE_ENTITY as MULTISTAFF_REMOVE_ENTITY,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
-    bfunit::{IS_MAX_COST_FOR_ALL, IS_NON_PATH_STEEP, IS_SAME_TILE},
     msvc_std_listuint::LIST_UINT_CTOR,
     poolalloc::{DEALLOCATE as POOLALLOC_DEALLOCATE, DEALLOCATE_N_12 as POOLALLOC_DEALLOCATE_N_12},
     standalone::OPERATOR_DELETE,
@@ -40,6 +39,7 @@ use tracing::error;
 
 use crate::ztunit::ZTUnit;
 use crate::{
+    bfunit::BFUnit,
     globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, save_to_memory},
     vanilla_list, vanilla_vector,
@@ -655,16 +655,14 @@ impl ZTStaff {
     /// that is maximally costly for everyone, the sentinel minus 4 for a steep tile, otherwise `1` when the tile's flag
     /// `+0x83 & 0x8` is set and `2` when it is clear.
     pub fn get_terrain_cost(self, tile: u32) -> i32 {
-        let this = self.0 as *const u32;
-        let tile_ptr = tile as *const u32;
         let max_cost = || get_from_memory::<i32>(get_module_base("zoo.exe") as u32 + MAX_PATH_COST_RVA);
-        if unsafe { IS_SAME_TILE.original()(this, tile_ptr) } != 0 {
+        if BFUnit(self.0).is_same_tile(tile) {
             return 1;
         }
-        if low_byte_bool(unsafe { IS_MAX_COST_FOR_ALL.original()(this, tile_ptr) }) {
+        if BFUnit(self.0).is_max_cost_for_all(tile) {
             return max_cost();
         }
-        if low_byte_bool(unsafe { IS_NON_PATH_STEEP.original()(tile as i32) }) {
+        if BFUnit::is_non_path_steep(tile) {
             return max_cost() - 4;
         }
         if get_from_memory::<u8>(tile + TILE_FLAGS_83_OFFSET) & 0x8 != 0 {

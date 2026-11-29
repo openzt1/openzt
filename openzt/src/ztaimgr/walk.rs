@@ -163,7 +163,7 @@ pub(super) unsafe fn neighbors_vanilla(map: u32, tile: u32) -> Vec<u32> {
 }
 
 pub(super) unsafe fn path_cost_vanilla(unit: u32, from: u32, to: u32) -> i32 {
-    (unsafe { BFUNIT_GET_PATH_COST.original()(unit as *const u32, from as i32, to as i32) }) as i32
+    BFUnit(unit).get_path_cost(from, to)
 }
 
 pub(super) unsafe fn path_cost_limit_vanilla() -> i32 {
