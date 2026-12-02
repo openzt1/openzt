@@ -328,7 +328,7 @@ impl BFUnit {
             return;
         }
         if self.read::<u8>(bfunit_offsets::PLACED_AS_ENTITY) == 0 {
-            unsafe { BFMAP_REMOVE_UNIT.hooked()(map(), self.0 as *const glam::IVec3) };
+            unsafe { BFMAP_REMOVE_UNIT.hooked()(map(), self.0 as *const u32) };
         } else {
             unsafe { BFMAP_REMOVE_ENTITY.hooked()(map(), self.0) };
         }

@@ -462,7 +462,7 @@ impl BFMove {
         let (map, owner) = (self.map(), self.owner());
         let same_tile = to_tile != 0 && to_tile == from_tile;
         if !same_tile {
-            unsafe { BFMAP_REMOVE_UNIT.hooked()(map as *const u32, owner as *const glam::IVec3) };
+            unsafe { BFMAP_REMOVE_UNIT.hooked()(map as *const u32, owner as *const u32) };
         }
         unsafe { BFENTITY_SET_WORLD_POS.hooked()(owner as *const u32, position.as_ptr().cast()) };
         if let Some(direction) = direction {
@@ -567,7 +567,7 @@ impl BFMove {
         }
 
         if !stays {
-            unsafe { BFMAP_REMOVE_UNIT.hooked()(self.map() as *const u32, self.owner() as *const glam::IVec3) };
+            unsafe { BFMAP_REMOVE_UNIT.hooked()(self.map() as *const u32, self.owner() as *const u32) };
         }
         unsafe { BFENTITY_SET_WORLD_POS.hooked()(self.owner() as *const u32, next.as_ptr().cast()) };
         unsafe { BFENTITY_SET_DIRECTION.hooked()(self.owner() as *const u32, turned as u32) };

@@ -117,6 +117,11 @@ pub fn init() {
         crate::bfbehaviorset::init();
         crate::bfentity::init();
         crate::ztscenery::init();
+        crate::bfoverlay::init();
+        crate::ztambient::init();
+        crate::ztfood::init();
+        crate::ztrubble::init();
+        crate::ztpath::init();
         crate::bfunit::init();
         crate::gxmixer::init();
         crate::ztshowscriptmgr::init();
@@ -177,6 +182,8 @@ pub fn init() {
         crate::ztbuilding::init();
         crate::ztkeeper::init();
         crate::ztmaint::init();
+        crate::zthelicopter::init();
+        crate::ztgoalheli::init();
         crate::ztguest::init();
         crate::ztguide::init();
         crate::ztanimal::init();

@@ -164,6 +164,21 @@ mod bfentity;
 /// ztscenery module reimplements `ZTScenery`, the base of buildings, fences, food, paths and rubble.
 mod ztscenery;
 
+/// bfoverlay module reimplements `BFOverlay`, the `BFEntity` subclass for map overlays.
+mod bfoverlay;
+
+/// ztambient module reimplements `ZTAmbient`, the drifting ambient overlay (clouds, birds) with its shadow and sounds.
+mod ztambient;
+
+/// ztfood module reimplements `ZTFood`, the food pile scenery class.
+mod ztfood;
+
+/// ztrubble module reimplements `ZTRubble`, the rubble scenery class.
+mod ztrubble;
+
+/// ztpath module reimplements `ZTPath`, the walkable path scenery class.
+mod ztpath;
+
 /// bfunit module reimplements `BFUnit::getMoveAnimSpeed`.
 mod bfunit;
 
@@ -192,6 +207,10 @@ mod ztstaff;
 mod ztunit;
 /// ztmaint module reimplements the vanilla ZTMaint staff entity (and the ZTMaintTaskPool helpers) in place over vanilla memory.
 mod ztmaint;
+/// zthelicopter module reimplements the vanilla ZTHelicopter rescue helicopter (a ZTStaff subclass) in place over vanilla memory.
+mod zthelicopter;
+/// ztgoalheli module reimplements the vanilla ZTGoalHeli* goal classes (the rescue helicopter's goals) in place over vanilla memory.
+mod ztgoalheli;
 
 /// ztsoundscape module reimplements the vanilla ZTSoundscape crowd/world ambient-audio crossfade
 /// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours; see
@@ -331,6 +350,11 @@ mod zoo_init {
             bfbehaviorset::init();
             bfentity::init();
             ztscenery::init();
+            bfoverlay::init();
+            ztambient::init();
+            ztfood::init();
+            ztrubble::init();
+            ztpath::init();
             bfunit::init();
             gxmixer::init();
             ztshow::init();
@@ -342,6 +366,8 @@ mod zoo_init {
             ztbuilding::init();
             ztkeeper::init();
             ztmaint::init();
+            zthelicopter::init();
+            ztgoalheli::init();
             ztguide::init();
             ztanimal::init();
         }

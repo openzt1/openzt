@@ -15,10 +15,10 @@ use std::{
 
 use openzt_detour::generated::{
     ztmapview::CHECK_UNDO_BUFFER,
-    ztrubble::{PLAY_EXPLOSION_ANIMATION, PLAY_EXPLOSION_SOUND},
     ztscenery::TURN_TO_RUBBLE as SCENERY_TURN_TO_RUBBLE,
 };
 
+use crate::ztrubble::live_support::intercept;
 use super::{
     ztbuilding_lifecycle::{
         fake_set_removed, fake_type_id, install_stubs, ready_building, Patches, Scripted, SCENERY_CREATED, TYPE_ID,
@@ -71,27 +71,30 @@ mod stubs {
             unsafe { SCENERY_TURN_TO_RUBBLE_DETOUR.call(this) }
         }
     }
+}
 
-    #[detour(PLAY_EXPLOSION_ANIMATION)]
-    unsafe extern "thiscall" fn explosion_animation(this: *const u32) {
-        if scripting() {
-            let rubble = this as u32;
-            let group = word(rubble + 0x158);
-            let pieces = if group == 0 { 0 } else { vector(group).len() };
-            log(format!("playExplosionAnimation after {pieces} pieces of type {:#x}", word(rubble + 0x15c)));
-        } else {
-            unsafe { PLAY_EXPLOSION_ANIMATION_DETOUR.call(this) }
-        }
+fn explosion_animation(rubble: u32) -> bool {
+    if !scripting() {
+        return false;
     }
+    let group = word(rubble + 0x158);
+    let pieces = if group == 0 { 0 } else { vector(group).len() };
+    log(format!("playExplosionAnimation after {pieces} pieces of type {:#x}", word(rubble + 0x15c)));
+    true
+}
 
-    #[detour(PLAY_EXPLOSION_SOUND)]
-    unsafe extern "thiscall" fn explosion_sound(this: *const u32) {
-        if scripting() {
-            log(format!("playExplosionSound {:#x}", word(this as u32 + 0x124)));
-        } else {
-            unsafe { PLAY_EXPLOSION_SOUND_DETOUR.call(this) }
-        }
+fn explosion_sound(rubble: u32) -> bool {
+    if !scripting() {
+        return false;
     }
+    log(format!("playExplosionSound {:#x}", word(rubble + 0x124)));
+    true
+}
+
+/// Routes the explosion methods to the recorders above while a test is scripting.
+fn install_explosion_hooks() {
+    *intercept::EXPLOSION_ANIMATION.lock().unwrap() = Some(explosion_animation);
+    *intercept::EXPLOSION_SOUND.lock().unwrap() = Some(explosion_sound);
 }
 
 fn string_at(string: u32) -> String {
@@ -142,7 +145,10 @@ pub(crate) fn run_ztbuilding_rubble_live_test(failure_log: &mut Option<std::fs::
     let mut failures = Vec::new();
     static INSTALLED: Once = Once::new();
     let mut installed = Ok(());
-    INSTALLED.call_once(|| installed = unsafe { stubs::init_detours() }.map_err(|e| format!("could not install the rubble stubs: {e:?}")));
+    INSTALLED.call_once(|| {
+        installed = unsafe { stubs::init_detours() }.map_err(|e| format!("could not install the rubble stubs: {e:?}"));
+        install_explosion_hooks();
+    });
     if let Err(e) = installed.and_then(|()| install_stubs()).and_then(|()| install_rand_hook()) {
         return finish_test(test_name, vec![e], failure_log);
     }
@@ -271,7 +277,10 @@ pub(crate) fn run_ztscenery_rubble_live_test(failure_log: &mut Option<std::fs::F
     let mut failures = Vec::new();
     static INSTALLED: Once = Once::new();
     let mut installed = Ok(());
-    INSTALLED.call_once(|| installed = unsafe { stubs::init_detours() }.map_err(|e| format!("could not install the rubble stubs: {e:?}")));
+    INSTALLED.call_once(|| {
+        installed = unsafe { stubs::init_detours() }.map_err(|e| format!("could not install the rubble stubs: {e:?}"));
+        install_explosion_hooks();
+    });
     if let Err(e) = installed.and_then(|()| install_stubs()) {
         return finish_test(test_name, vec![e], failure_log);
     }

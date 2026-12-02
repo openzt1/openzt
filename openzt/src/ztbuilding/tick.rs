@@ -209,8 +209,14 @@ fn free_events(begin: u32, capacity: u32) {
 // The `1` passed to the insert is an element count in a pointer-typed argument, not a dangling pointer.
 #[allow(clippy::manual_dangling_ptr)]
 pub(crate) fn with_link_vector(anim: u32, sound: u32, use_it: impl FnOnce(u32)) {
+    with_link_entry([anim, sound, 0], use_it);
+}
+
+/// `with_link_vector` for a link whose three words (animation, sound, flag byte) are given in full.
+#[allow(clippy::manual_dangling_ptr)]
+pub(crate) fn with_link_entry(link: [u32; 3], use_it: impl FnOnce(u32)) {
+    let anim = link[0];
     let adjust = |anim: u32, by: i32| save_to_memory(anim + ANIM_REFCOUNT, get_from_memory::<i32>(anim + ANIM_REFCOUNT).wrapping_add(by));
-    let link = [anim, sound, 0];
     adjust(anim, 1);
     save_to_memory(anim + ANIM_LAST_USE, word(word(base() + ANIM_CACHE_RVA) + ANIM_CACHE_TIME));
     let mut links = [0u32; 3];
@@ -246,8 +252,9 @@ impl ZTBuilding {
         with_link_vector(anim, 0, |links| unsafe { MIXER_SET_BASE.original()((self.0 + MIXER) as *const u32, links as *const i32, 1) });
     }
 
-    /// Appends a copy of the link vector at `links` to the mixer's queue, as `std::deque::push_back` does.
-    fn queue_chain(self, links: u32) {
+    /// Appends a copy of the link vector at `links` to the mixer's queue, as `std::deque::push_back` does. Any entity
+    /// has the same mixer layout, so `ZTRubble` calls this too.
+    pub(crate) fn queue_chain(self, links: u32) {
         let queue = self.0 + QUEUE;
         let finish = queue + QUEUE_FINISH;
         let (cur, last) = (word(finish), word(finish + 8));

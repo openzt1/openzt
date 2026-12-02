@@ -648,6 +648,10 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
 /// refreshes the show trick lists when the type has tricks (unless `keep_contents`), removes the entity from the map and
 /// tells the habitat manager the tile it stood on changed.
 pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
+    #[cfg(feature = "reimplementation-tests")]
+    if live_support::intercept::remove_from_map(this, keep_contents) {
+        return;
+    }
     unsafe {
         let thoughts = globals().ztthoughtmgr_ptr() as u32;
         if thoughts != 0 {
@@ -1071,5 +1075,19 @@ pub(crate) use detours::test_real;
 pub(crate) mod live_support {
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::detours::status()
+    }
+
+    /// Test hooks that stand in for a method a live test wants recorded instead of run: each returns `true` when it
+    /// handled the call.
+    pub(crate) mod intercept {
+        use std::sync::Mutex;
+
+        /// `(entity, keep_contents)`.
+        pub(crate) static REMOVE_FROM_MAP: Mutex<Option<fn(u32, bool) -> bool>> = Mutex::new(None);
+
+        pub(in crate::ztscenery) fn remove_from_map(entity: u32, keep_contents: bool) -> bool {
+            let hook = *REMOVE_FROM_MAP.lock().unwrap();
+            hook.is_some_and(|hook| hook(entity, keep_contents))
+        }
     }
 }
