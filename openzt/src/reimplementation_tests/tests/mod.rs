@@ -22,6 +22,8 @@ pub(crate) mod ztambient;
 pub(crate) mod ztfood;
 pub(crate) mod ztrubble;
 pub(crate) mod ztpath;
+pub(crate) mod bfmap;
+pub(crate) mod bfpathfinder;
 pub(crate) mod bfunit;
 pub(crate) mod bfunit_destinations;
 pub(crate) mod bfunit_events;

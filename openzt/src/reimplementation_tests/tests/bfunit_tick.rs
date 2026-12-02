@@ -41,8 +41,9 @@ fn cog_goal(unit: u32) -> Vec<u32> {
         .step_by(4)
         .filter(|&offset| offset != bfunit_offsets::COG_GOAL_OWNER)
         .map(|offset| get_from_memory::<u32>(unit + offset))
-        // Heap pointers can lie above 2 GiB; the top 64 KiB is left alone so that `-1` and its neighbours compare.
-        .map(|word| if word > 0x0100_0000 && word < 0xFFFF_0000 { 1 } else { word })
+        // The game's heap starts around 8 MiB (above the 6.5 MiB image) and can reach above 2 GiB; the top 64 KiB is
+        // left alone so that `-1` and its neighbours compare.
+        .map(|word| if word > 0x0080_0000 && word < 0xFFFF_0000 { 1 } else { word })
         .collect()
 }
 

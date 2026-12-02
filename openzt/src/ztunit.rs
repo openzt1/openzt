@@ -27,7 +27,7 @@ use openzt_detour::{
     generated::{
     bfcoggoal::SET as BFCOGGOAL_SET,
     bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE, INIT_STATUS_VARS as BFENTITY_INIT_STATUS_VARS, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
-    bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION, GET_COLLISION as BFMAP_GET_COLLISION, GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR},
+    bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION, GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR},
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     bfapp::LOAD_STRING,
     bfentity::{CREATE_NAME as BFENTITY_CREATE_NAME, SET_BS},
@@ -1234,9 +1234,8 @@ impl ZTUnit {
         }
         let mut grid = [0i32; 3];
         unsafe { BFENTITY_GET_GRID_POS.hooked()(self.0 as *const u32, grid.as_mut_ptr()) };
-        let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
         let size: i32 = get_from_memory(building + 0x150);
-        let collides = unsafe { BFMAP_GET_COLLISION.original()((world + 8) as *const u32, self.0 as *const u32, building as *const u32, grid.as_ptr(), tile as *const u32) };
+        let collides = crate::bfmap::get_collision(self.0, building, grid[2], tile);
         if !collides || size < 4 || is_building_use_goal(self.read(unit_offsets::GOAL_ID)) {
             return;
         }

@@ -536,6 +536,11 @@ pub(super) mod ztaimgr_detours {
         unsafe { bfaimgr_remove_entities(this as u32) }
     }
 
+    #[detour(BFAIMGR_GET_PATH_0)]
+    unsafe extern "thiscall" fn bfaimgr_get_path_detour(this: *const u32, from: *const glam::i32::IVec3, to: *const glam::i32::IVec3, unit: *const u32, flag: bool) -> bool {
+        unsafe { bfaimgr_get_path(this as u32, from as u32, to as u32, unit as u32, flag) }
+    }
+
     #[detour(BFAIMGR_GET_PATH_1)]
     unsafe extern "thiscall" fn bfaimgr_get_path_tiles_detour(this: *const u32, from: *const u32, to: *const u32, unit: *const u32, flag: bool) -> bool {
         unsafe { bfaimgr_get_path_tiles(this as u32, from as u32, to as u32, unit as u32, flag) }
@@ -675,6 +680,10 @@ pub(super) mod ztaimgr_detours {
 
         pub(crate) fn bfaimgr_remove_entities(this: *const u32) {
             unsafe { super::BFAIMGR_REMOVE_ENTITIES_DETOUR.call(this) }
+        }
+
+        pub(crate) fn bfaimgr_get_path(this: *const u32, from: *const [i32; 3], to: *const [i32; 3], unit: *const u32, flag: bool) -> bool {
+            unsafe { super::BFAIMGR_GET_PATH_0_DETOUR.call(this, from as *const _, to as *const _, unit, flag) }
         }
 
         pub(crate) fn bfaimgr_get_path_tiles(this: *const u32, from: *const u32, to: *const u32, unit: *const u32, flag: bool) -> bool {

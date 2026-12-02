@@ -7,15 +7,14 @@
 //!
 //! Reimplemented:
 //! - Manager methods: `getRandomX`/`getRandomY`, `isSlow`/`isMedium`/`isFastMoveFunction`,
-//!   `convertConstantParam` (partial override), `removeEntity`, `removeEntities`, `callDone`, the tile
-//!   `getPath` overload, `checkPath`, `initAIParams` (`ZTAIMgr`), `update` (both classes), `save`, `load`,
+//!   `convertConstantParam` (partial override), `removeEntity`, `removeEntities`, `callDone`, both `getPath`
+//!   overloads (with the failure cache), `checkPath`, `initAIParams` (`ZTAIMgr`), `update` (both classes), `save`, `load`,
 //!   `loadData`, `create`, the `BFAIMgr` constructor and destructors, and the listener overrides
 //!   `sendEvent`/`getEvents`.
 //! - Both `executeCall` dispatch chains and every handler they reach, wrappers and behavior halves alike
 //!   (`fMove`, `fPlaySpecial`, `fPlaySet`, `fFly`, `fRandomWalk`, ...).
 //!
-//! Still vanilla: `BFAIMgr::fPlay` (`0x0042296d`) and its mixer helpers, the position-based `getPath`, the
-//! entity `fRoutine` bodies, `ZTAIMgr::init` (a bare `jmp [vtable+0x38]` thunk), and `BFAIMgr::init` with the
+//! Still vanilla: `BFAIMgr::fPlay` (`0x0042296d`) and its mixer helpers, the entity `fRoutine` bodies, `ZTAIMgr::init` (a bare `jmp [vtable+0x38]` thunk), and `BFAIMgr::init` with the
 //! `BFAIMgr::initAIParams` it dispatches to. The constructor calls those two once per manager, while the
 //! `BFAIMgr` vtable is still installed. Handlers defer to vanilla for inputs on
 //! which vanilla faults (typically a null or wrong-class `this`).
@@ -53,13 +52,11 @@ use openzt_detour::generated::{
         F_CAUGHT_PREY, F_CAUGHT_PREY_F, F_DIE, F_DIE_F, F_EXIT_BUILDING, F_EXIT_BUILDING_F, F_HATCH, F_HATCH_F, F_KILL_PREY, F_KILL_PREY_F, F_SHOW_PREDATOR, F_SHOW_PREDATOR_F,
     },
     bfaimgr::{
-        CALL_DONE as BFAIMGR_CALL_DONE, CHECK_PATH as BFAIMGR_CHECK_PATH, GET_EVENTS as BFAIMGR_GET_EVENTS, CONSTRUCTOR as BFAIMGR_CONSTRUCTOR, DESTRUCTOR_0 as BFAIMGR_DESTRUCTOR_0, DESTRUCTOR_1 as BFAIMGR_DESTRUCTOR_1, INIT as BFAIMGR_INIT, INIT_AIPARAMS as BFAIMGR_INIT_AIPARAMS, F_PLAY_SET, GET_PATH_1 as BFAIMGR_GET_PATH_1,
+        CALL_DONE as BFAIMGR_CALL_DONE, CHECK_PATH as BFAIMGR_CHECK_PATH, GET_EVENTS as BFAIMGR_GET_EVENTS, CONSTRUCTOR as BFAIMGR_CONSTRUCTOR, DESTRUCTOR_0 as BFAIMGR_DESTRUCTOR_0, DESTRUCTOR_1 as BFAIMGR_DESTRUCTOR_1, INIT as BFAIMGR_INIT, INIT_AIPARAMS as BFAIMGR_INIT_AIPARAMS, F_PLAY_SET, GET_PATH_0 as BFAIMGR_GET_PATH_0, GET_PATH_1 as BFAIMGR_GET_PATH_1,
         LOAD as BFAIMGR_LOAD, LOAD_DATA as BFAIMGR_LOAD_DATA, REMOVE_ENTITIES as BFAIMGR_REMOVE_ENTITIES, SAVE as BFAIMGR_SAVE, SEND_EVENT as BFAIMGR_SEND_EVENT, UPDATE as BFAIMGR_UPDATE,
     },
     bfinifile::READ as BFINIFILE_READ,
-    bfpathfinder::SET_NODE_MAX,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-    bfpathfinder::{CONSTRUCTOR as BFPATHFINDER_CONSTRUCTOR, DESTRUCTOR as BFPATHFINDER_DESTRUCTOR},
     gxlleanim::DESTRUCTOR as GXLLEANIM_DESTRUCTOR,
     gxlleanimset::RELEASE_0 as GXLLEANIMSET_RELEASE,
     msvc_std_tree20::CLEAR as TREE20_CLEAR,
@@ -229,9 +226,10 @@ pub(crate) mod live_support {
         ztaimgr_detours::test_real::convert_constant_param(this, name, entity)
     }
 
+    pub(crate) use super::manager::failure_cache::{entries as failure_cache_entries, flush as failure_cache_flush};
     pub(crate) use super::{f_enter_building, f_exit_building, f_hatch, f_return_to_building, f_show_predator};
     pub(crate) use ztaimgr_detours::test_real::{
-        bfaimgr_get_events as real_bfaimgr_get_events, bfaimgr_load as real_bfaimgr_load, bfaimgr_send_event as real_bfaimgr_send_event, bfaimgr_call_done as real_bfaimgr_call_done, bfaimgr_check_path as real_bfaimgr_check_path, bfaimgr_get_path_tiles as real_bfaimgr_get_path_tiles,
+        bfaimgr_get_events as real_bfaimgr_get_events, bfaimgr_load as real_bfaimgr_load, bfaimgr_send_event as real_bfaimgr_send_event, bfaimgr_call_done as real_bfaimgr_call_done, bfaimgr_check_path as real_bfaimgr_check_path, bfaimgr_get_path_tiles as real_bfaimgr_get_path_tiles, bfaimgr_get_path as real_bfaimgr_get_path,
         bfaimgr_remove_entities as real_bfaimgr_remove_entities, ztaimgr_init_ai_params as real_ztaimgr_init_ai_params, bfaimgr_load_data as real_bfaimgr_load_data, bfaimgr_save as real_bfaimgr_save, bfaimgr_update as real_bfaimgr_update, ztaimgr_create as real_ztaimgr_create, bfaimgr_construct as real_bfaimgr_construct, bfaimgr_destruct as real_bfaimgr_destruct,
         ztaimgr_update as real_ztaimgr_update,
     };

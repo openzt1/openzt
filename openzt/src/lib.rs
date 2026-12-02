@@ -179,6 +179,12 @@ mod ztrubble;
 /// ztpath module reimplements `ZTPath`, the walkable path scenery class.
 mod ztpath;
 
+/// bfmap module reimplements `BFMap`'s movement rules: `getCollision`, `validateNotBlocked` and `validate`.
+mod bfmap;
+
+/// bfpathfinder module reimplements `BFPathFinder`'s cost, estimate and validity callbacks and `getPenultimatePos`.
+mod bfpathfinder;
+
 /// bfunit module reimplements `BFUnit::getMoveAnimSpeed`.
 mod bfunit;
 
@@ -355,6 +361,8 @@ mod zoo_init {
             ztfood::init();
             ztrubble::init();
             ztpath::init();
+            bfmap::init();
+            bfpathfinder::init();
             bfunit::init();
             gxmixer::init();
             ztshow::init();

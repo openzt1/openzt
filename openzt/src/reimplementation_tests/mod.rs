@@ -122,6 +122,8 @@ pub fn init() {
         crate::ztfood::init();
         crate::ztrubble::init();
         crate::ztpath::init();
+        crate::bfmap::init();
+        crate::bfpathfinder::init();
         crate::bfunit::init();
         crate::gxmixer::init();
         crate::ztshowscriptmgr::init();

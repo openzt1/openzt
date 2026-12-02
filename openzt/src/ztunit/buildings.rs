@@ -32,7 +32,6 @@ use crate::{
     bfentitytype::ZTBuildingType,
     util::{get_from_memory, low_byte_bool, position_in_tile},
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_3},
-    vanilla_list::NodeList,
     vanilla_string::{c_string_bytes, object_bytes, range_bytes},
     ztbuilding::ZTBuilding,
     ztmegatilemgr::entity_type_matches,
@@ -296,17 +295,7 @@ impl ZTUnit {
     /// The position of the unit's second-to-last path step (`BFPathFinder::getPenultimatePos`, `0x0042bb16`): drops the
     /// last step when more than one remains, then answers the step that is now last (the default position when there is none).
     fn penultimate_path_pos(self) -> [i32; 3] {
-        let steps = NodeList::path_steps(self.read(unit_offsets::PATH_LIST));
-        let count = steps.len();
-        if count == 0 {
-            let default = super::default_position();
-            return [default[0] as i32, default[1] as i32, default[2] as i32];
-        }
-        if count > 1 {
-            steps.pop_back();
-        }
-        let last = steps.last();
-        [get_from_memory(last + 8), get_from_memory(last + 12), get_from_memory(last + 16)]
+        crate::bfpathfinder::penultimate_pos(self.read(unit_offsets::PATH_LIST))
     }
 
     /// The map tile at the grid position of the unit's last path step, and that position.

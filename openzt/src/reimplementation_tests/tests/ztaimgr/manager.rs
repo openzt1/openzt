@@ -130,6 +130,12 @@ pub(crate) fn run_ztaimgr_bfaimgr_load_data_test(failure_log: &mut Option<std::f
 /// each build a manager; both must install the same vtable and listener table, run `initAIParams` to the same
 /// values, and agree on every other word (heap pointers compared only as non-null). Both managers are leaked:
 /// freeing them would run the live destructor, which this test has no reason to exercise.
+/// `ZTAIMgr` words the constructor leaves as the allocator gave them (`+0x64`, `+0x7c` and `+0x9c` are padding inside
+/// the embedded pathfinder and manager).
+const UNWRITTEN_WORDS: [u32; 5] = [0xc, 0x64, 0x7c, 0x9c, 0xcc];
+/// `ZTAIMgr` byte fields followed by padding bytes the constructor does not write.
+const LOW_BYTE_FIELDS: [u32; 6] = [0x4, 0x60, 0x94, 0xc8, 0x120, 0x134];
+
 pub(crate) fn run_ztaimgr_create_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTAIMGR_CREATE";
     let mut failures: Vec<String> = Vec::new();
@@ -155,7 +161,13 @@ pub(crate) fn run_ztaimgr_create_test(failure_log: &mut Option<std::fs::File>) -
         if offset == 0x1c || offset == 0x20 {
             continue;
         }
-        let (real_word, port_word) = (get_from_memory::<u32>(real + offset), get_from_memory::<u32>(port + offset));
+        // Words and bytes no constructor writes hold whatever block `operator new` handed out, which differs between the
+        // two poles: padding words are skipped and byte-sized fields are compared by their low byte.
+        if UNWRITTEN_WORDS.contains(&offset) {
+            continue;
+        }
+        let mask = if LOW_BYTE_FIELDS.contains(&offset) { 0xff } else { u32::MAX };
+        let (real_word, port_word) = (get_from_memory::<u32>(real + offset) & mask, get_from_memory::<u32>(port + offset) & mask);
         let both_heap_pointers = real_word >= 0x10000 && port_word >= 0x10000;
         if real_word != port_word && !both_heap_pointers {
             failures.push(format!("+{offset:#x}: real {real_word:#x} != port {port_word:#x}"));

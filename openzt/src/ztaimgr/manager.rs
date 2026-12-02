@@ -1,6 +1,13 @@
 //! Manager lifecycle and bookkeeping: `update`, `save`, `load`, `create`, construction and destruction, `checkPath`, `callDone`, `removeEntities`, `getPath`.
 
+use openzt_detour::{generated::msvc_std_list_ivec3::INSERT_IVEC3, FunctionDef};
+
 use super::*;
+use crate::{
+    bfentity::geometry::{tile_at, world_map},
+    util::virtual_method,
+    vanilla_list::NodeList,
+};
 
 pub(super) fn read_global_pointer(rva: u32) -> u32 {
     get_from_memory::<u32>(get_module_base("zoo.exe") as u32 + rva)
@@ -20,7 +27,7 @@ pub unsafe fn bfaimgr_update(this: u32, dt: u32) {
     let ticks = get_from_memory::<u32>(this + OFFSET_AI_TICK_COUNT).wrapping_add(total / divisor);
     save_to_memory(this + OFFSET_AI_TICK_COUNT, ticks);
     if ticks >= get_from_memory::<u32>(base + RVA_PATH_CACHE_NEXT_FLUSH) {
-        crate::vanilla_rbtree::rb_tree_clear(this + OFFSET_PATH_CACHE, PATH_CACHE_NODE_SIZE);
+        failure_cache::flush(this);
         let interval = get_from_memory::<u32>(base + RVA_PATH_CACHE_FLUSH_INTERVAL);
         save_to_memory(base + RVA_PATH_CACHE_NEXT_FLUSH, get_from_memory::<u32>(this + OFFSET_AI_TICK_COUNT).wrapping_add(interval));
     }
@@ -170,7 +177,7 @@ pub unsafe fn bfaimgr_construct(this: u32) -> u32 {
     let base = get_module_base("zoo.exe") as u32;
     save_to_memory(this + 0x4, 0u8);
     unsafe {
-        BFPATHFINDER_CONSTRUCTOR.original()((this + OFFSET_PATHFINDER) as *const u32, 0, 2);
+        crate::bfpathfinder::construct(this + OFFSET_PATHFINDER, 0, 2);
         BFEVENTMGR_CONSTRUCTOR.original()((this + OFFSET_EVENT_MGR) as *const u32);
     }
     let head = unsafe { POOLALLOC_ALLOCATE.original()(PATH_CACHE_HEAD_SIZE) } as u32;
@@ -236,7 +243,7 @@ pub unsafe fn bfaimgr_destruct(this: u32) -> u32 {
     unsafe {
         VECTOR_T_28.original()((this + OFFSET_EVENT_VECTOR_B) as *const u32);
         VECTOR_T_28.original()((this + OFFSET_EVENT_MGR) as *const u32);
-        BFPATHFINDER_DESTRUCTOR.original()((this + OFFSET_PATHFINDER) as *const u32);
+        crate::bfpathfinder::destruct(this + OFFSET_PATHFINDER);
     }
     save_to_memory(this, base + RVA_BFMGR_VTABLE);
     this
@@ -259,6 +266,8 @@ pub(super) const PATHFINDER_MAP: u32 = 0x8;
 pub(super) const PATHFINDER_MAP_ROWS: u32 = 0xc;
 pub(super) const PATHFINDER_TILE_COUNT: u32 = 0x10;
 pub(super) const OFFSET_PATH_NODE_LIMIT: u32 = 0x4c;
+/// The pathfinder's diagonal-moves word (`+0x4c` of the pathfinder, `+0x5c` of the manager).
+const PATHFINDER_DIAGONAL_MOVES: u32 = 0x4c;
 /// The pathfinder's result list head pointer (`+0x70` of the pathfinder, `+0x80` of the manager).
 pub(super) const OFFSET_PATH_RESULT: u32 = 0x80;
 /// Node limit `checkPath` searches with.
@@ -288,9 +297,9 @@ pub unsafe fn bfaimgr_check_path(this: u32, from: u32, to: u32, unit: u32) -> u3
         save_to_memory(finder + PATHFINDER_TILE_COUNT, columns.wrapping_mul(rows));
     }
     let saved_limit = get_from_memory::<u32>(this + OFFSET_PATH_NODE_LIMIT);
-    unsafe { SET_NODE_MAX.hooked()(finder as *const u32, CHECK_PATH_NODE_LIMIT) };
+    crate::bfpathfinder::set_node_max(finder, CHECK_PATH_NODE_LIMIT);
     unsafe { call_virtual_args(finder, PATHFINDER_VTABLE_FIND_PATH, [from + TILE_POSITION, to + TILE_POSITION, unit, 0]) };
-    unsafe { SET_NODE_MAX.hooked()(finder as *const u32, saved_limit) };
+    crate::bfpathfinder::set_node_max(finder, saved_limit);
     let list = get_from_memory::<u32>(this + OFFSET_PATH_RESULT);
     u32::from(get_from_memory::<u32>(list) != list)
 }
@@ -355,6 +364,232 @@ pub unsafe fn bfaimgr_remove_entities(this: u32) {
             break;
         }
     }
+}
+
+/// `BFAIMgr`'s failure cache (`+0x12c`), a `map<uint, char>` keyed by destination `(x << 16 | y & 0xffff)`.
+///
+/// A destination that fails to path counts up; at the threshold (`DAT_00639532`, `5`) the entry flips to the negated
+/// threshold and the next requests for that destination are refused without searching, each counting the entry back up
+/// towards zero, where it is erased. A success counts an existing entry down and erases it at zero.
+pub(super) mod failure_cache {
+    use super::*;
+
+    /// `std::map<uint, char>::operator[]` (`0x004a15cb`, `RET 4`): the entry's value byte, inserted as `0` when absent.
+    const INDEX: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> *mut i8> = FunctionDef::new(0x004a_15cb);
+    /// `std::map<uint, char>::erase(key)` (`0x0058bcf2`, `RET 4`).
+    const ERASE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32)> = FunctionDef::new(0x0058_bcf2);
+    /// The failure count at which an entry flips to refusing requests.
+    const THRESHOLD_RVA: u32 = 0x0023_9532;
+
+    fn threshold() -> i8 {
+        get_from_memory(get_module_base("zoo.exe") as u32 + THRESHOLD_RVA)
+    }
+
+    /// The address of `key`'s value byte, or `None` when the destination has no entry.
+    pub(in super::super) fn find(cache: u32, key: u32) -> Option<u32> {
+        let head: u32 = get_from_memory(cache);
+        let mut candidate = head;
+        let mut node: u32 = get_from_memory(head + 4);
+        while node != 0 {
+            if get_from_memory::<u32>(node + 0x10) < key {
+                node = get_from_memory(node + 0xc);
+            } else {
+                candidate = node;
+                node = get_from_memory(node + 8);
+            }
+        }
+        (candidate != head && key >= get_from_memory::<u32>(candidate + 0x10)).then_some(candidate + 0x14)
+    }
+
+    fn slot(cache: u32, key: u32) -> u32 {
+        unsafe { INDEX.original()(cache as *const u32, &key) as u32 }
+    }
+
+    fn erase(cache: u32, key: u32) {
+        unsafe { ERASE.original()(cache as *const u32, &key) };
+    }
+
+    fn adjust(cache: u32, key: u32, delta: i8) -> i8 {
+        let address = slot(cache, key);
+        let value = get_from_memory::<i8>(address).wrapping_add(delta);
+        save_to_memory(address, value);
+        value
+    }
+
+    /// A request for a refused destination: counts the entry up and drops it at zero. Answers whether the request is
+    /// refused.
+    pub(in super::super) fn refuses(cache: u32, key: u32) -> bool {
+        match find(cache, key) {
+            Some(address) if get_from_memory::<i8>(address) < 0 => {
+                if adjust(cache, key, 1) == 0 {
+                    erase(cache, key);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A search that failed for this destination.
+    pub(in super::super) fn record_failure(cache: u32, key: u32) {
+        if find(cache, key).is_none() {
+            save_to_memory(slot(cache, key), 1i8);
+            return;
+        }
+        adjust(cache, key, 1);
+        let address = slot(cache, key);
+        if get_from_memory::<i8>(address) == threshold() {
+            save_to_memory(address, threshold().wrapping_neg());
+        }
+    }
+
+    /// A search that succeeded for this destination.
+    pub(in super::super) fn record_success(cache: u32, key: u32) {
+        if find(cache, key).is_some() && adjust(cache, key, -1) == 0 {
+            erase(cache, key);
+        }
+    }
+
+    /// Empties the cache.
+    pub(crate) fn flush(manager: u32) {
+        crate::vanilla_rbtree::rb_tree_clear(manager + OFFSET_PATH_CACHE, PATH_CACHE_NODE_SIZE);
+    }
+
+    /// Every entry as `(destination key, value)`, in key order.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn entries(manager: u32) -> Vec<(u32, i8)> {
+        fn walk(node: u32, out: &mut Vec<(u32, i8)>) {
+            if node == 0 {
+                return;
+            }
+            walk(get_from_memory(node + 8), out);
+            out.push((get_from_memory(node + 0x10), get_from_memory(node + 0x14)));
+            walk(get_from_memory(node + 0xc), out);
+        }
+        let mut out = Vec::new();
+        walk(get_from_memory::<u32>(get_from_memory::<u32>(manager + OFFSET_PATH_CACHE) + 4), &mut out);
+        out
+    }
+}
+
+/// `BFUnit` fields and vtable slots `getPath` uses: the unit's path list (`+0x154`, a pool list of positions), its
+/// movement state (`+0x1bc`, `2` stands still), the slot that prices stepping onto a tile, the slot that adopts a
+/// destination, and the one that sets a path flag.
+const UNIT_PATH_LIST: u32 = 0x154;
+const UNIT_STATE: u32 = 0x1bc;
+const UNIT_STANDING_STILL: u32 = 2;
+const UNIT_VTABLE_GOAL_COST: u32 = 0x164;
+const UNIT_VTABLE_SET_DESTINATION: u32 = 0x1a0;
+const UNIT_VTABLE_SET_PATH_FLAG: u32 = 0x1a8;
+/// `BFTile` flag byte and the bit that marks a tank tile.
+const TILE_FLAGS: u32 = 0x85;
+const TILE_TANK_BIT: u8 = 0x20;
+/// The cache only counts failures at most this far (`|dx| + |dy|`) from the start; `DAT_00639510`, set on first use to
+/// the map width.
+const RVA_FAILURE_DISTANCE_LIMIT: u32 = 0x0023_9510;
+
+fn read_position(address: u32) -> [i32; 3] {
+    [get_from_memory(address), get_from_memory(address + 4), get_from_memory(address + 8)]
+}
+
+/// Replaces `destination`'s positions with `source`'s the way `list::operator=` does: overwrites node by node, then
+/// erases the surplus or appends the rest.
+fn assign_path(destination: u32, source: u32) {
+    let (destination_list, source_list) = (NodeList::path_steps(destination), NodeList::path_steps(source));
+    let mut source_nodes = source_list.nodes().peekable();
+    let mut surplus = Vec::new();
+    for node in destination_list.nodes() {
+        match source_nodes.next() {
+            Some(from) => {
+                for offset in [8u32, 12, 16] {
+                    save_to_memory(node + offset, get_from_memory::<u32>(from + offset));
+                }
+            }
+            None => surplus.push(node),
+        }
+    }
+    for node in surplus {
+        crate::vanilla_list::unlink_and_free(node);
+    }
+    for from in source_nodes {
+        let mut out = 0i32;
+        unsafe { INSERT_IVEC3.original()(&mut out, destination as i32, (from + 8) as *const i32) };
+    }
+}
+
+/// `BFAIMgr::getPath(from, to, unit, flag)` (`0x0043cea4`, vtable slot `+0x18`): looks for a path for `unit` between two
+/// grid positions and leaves it in the unit's path list. With `flag` set a failed search that still got somewhere
+/// answers true with the path to the nearest point it reached.
+///
+/// Refuses before searching when either tile is off the map, when the destination is in the failure cache's refusing
+/// state, when the unit cannot afford the destination tile, or when no neighbour of either end can be stepped
+/// to or from. Afterwards it settles the failure cache and tells the unit about the destination it adopted.
+pub unsafe fn bfaimgr_get_path(this: u32, from: u32, to: u32, unit: u32, flag: bool) -> bool {
+    let Some(map) = world_map() else {
+        return false;
+    };
+    let (start, goal) = (read_position(from), read_position(to));
+    let (start_tile, goal_tile) = (tile_at(map, start[0], start[1]), tile_at(map, goal[0], goal[1]));
+    if start_tile == 0 || goal_tile == 0 {
+        return false;
+    }
+    let tank = get_from_memory::<u8>(start_tile + TILE_FLAGS) & TILE_TANK_BIT != 0 || get_from_memory::<u8>(goal_tile + TILE_FLAGS) & TILE_TANK_BIT != 0;
+    let key = ((goal[0] as u32) << 16) | (goal[1] as u32 & 0xffff);
+    let distance = goal[0].wrapping_sub(start[0]).wrapping_abs().wrapping_add(goal[1].wrapping_sub(start[1]).wrapping_abs());
+    let limit_address = get_module_base("zoo.exe") as u32 + RVA_FAILURE_DISTANCE_LIMIT;
+    if get_from_memory::<u32>(limit_address) == 0 {
+        save_to_memory(limit_address, get_from_memory::<u32>(map + MAP_COLUMNS));
+    }
+    let limit: i32 = get_from_memory(limit_address);
+    let cache = this + OFFSET_PATH_CACHE;
+    if failure_cache::refuses(cache, key) {
+        return false;
+    }
+
+    let unit_list: u32 = get_from_memory(unit + UNIT_PATH_LIST);
+    if start == goal || (start_tile == goal_tile && get_from_memory::<u32>(unit + UNIT_STATE) == UNIT_STANDING_STILL) {
+        NodeList::path_steps(unit_list).clear();
+        let mut out = 0i32;
+        unsafe { INSERT_IVEC3.original()(&mut out, unit_list as i32, from as *const i32) };
+        unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(unit, UNIT_VTABLE_SET_DESTINATION)(unit, to) };
+        return true;
+    }
+
+    let goal_cost = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> i32>(unit, UNIT_VTABLE_GOAL_COST)(unit, goal_tile) };
+    if goal_cost >= crate::bfmap::max_cost() || !crate::bfmap::validate_neighbors_to_me(map, goal, unit, tank) || !crate::bfmap::validate_neighbors(map, start, unit, tank) {
+        return false;
+    }
+
+    let finder = this + OFFSET_PATHFINDER;
+    save_to_memory(finder + PATHFINDER_MAP, map);
+    let rows = get_from_memory::<u32>(map + MAP_ROWS);
+    save_to_memory(finder + PATHFINDER_MAP_ROWS, rows);
+    save_to_memory(finder + PATHFINDER_TILE_COUNT, get_from_memory::<u32>(map + MAP_COLUMNS).wrapping_mul(rows));
+    save_to_memory(finder + PATHFINDER_DIAGONAL_MOVES, u32::from(crate::bfmap::corner_cutting(this, unit)));
+    let mut found = unsafe { crate::bfpathfinder::find_path(finder, start, goal, unit, flag) };
+    assign_path(unit_list, get_from_memory(this + OFFSET_PATH_RESULT));
+
+    let steps = NodeList::path_steps(unit_list);
+    if steps.is_empty() {
+        unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(unit, UNIT_VTABLE_SET_PATH_FLAG)(unit, 0) };
+        if distance <= limit {
+            failure_cache::record_failure(cache, key);
+        }
+        return false;
+    }
+    if found {
+        unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(unit, UNIT_VTABLE_SET_DESTINATION)(unit, to) };
+        failure_cache::record_success(cache, key);
+        return true;
+    }
+    if flag {
+        unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(unit, UNIT_VTABLE_SET_DESTINATION)(unit, steps.last() + 8) };
+        found = true;
+    }
+    if distance <= limit / 2 {
+        failure_cache::record_failure(cache, key);
+    }
+    found
 }
 
 /// `BFAIMgr` vtable slot of the tile-pointer `getPath` overload's target, the position-based `getPath`.
