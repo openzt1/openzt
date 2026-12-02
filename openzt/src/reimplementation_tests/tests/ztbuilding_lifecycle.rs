@@ -72,10 +72,10 @@ mod stubs {
     use super::*;
 
     #[detour(SCENERY_ADD_TO_MAP)]
-    unsafe extern "thiscall" fn scenery_add_to_map(this: *const u32) -> u32 {
+    unsafe extern "thiscall" fn scenery_add_to_map(this: *const u32) -> bool {
         if scripting() {
             log("ZTScenery::addToMap".to_string());
-            BASE_ADDED.load(Ordering::SeqCst)
+            BASE_ADDED.load(Ordering::SeqCst) != 0
         } else {
             unsafe { SCENERY_ADD_TO_MAP_DETOUR.call(this) }
         }
@@ -759,7 +759,7 @@ pub(crate) fn run_ztbuilding_map_live_test(failure_log: &mut Option<std::fs::Fil
     let scripted = Scripted::begin();
 
     let (real, port) = (ready_building(building_type), ready_building(building_type));
-    for base_added in [0u32, 1, 0x100, 0xab01] {
+    for base_added in [0u32, 1] {
         for lists_added in [0u32, 1] {
             for tricks in [0u8, 1] {
                 BASE_ADDED.store(base_added, Ordering::SeqCst);

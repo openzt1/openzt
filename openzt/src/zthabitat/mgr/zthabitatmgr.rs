@@ -670,7 +670,7 @@ impl ZTHabitatMgr {
         if unsafe { entity_type_matches(fence_ptr, RVA_TANK_WALL_TYPE_CHECK_ARG) } {
             save_to_memory::<u8>(fence_ptr + 0x465, 0);
         }
-        let tile_ptr = unsafe { BFENTITY_GET_TILE.original()(fence_ptr as *const u32) } as u32;
+        let tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(fence_ptr as *const u32) } as u32;
         if tile_ptr != 0 {
             let tile = get_from_memory::<BFTile>(tile_ptr);
             let habitat_ptr = self.get_habitat_ptr(tile.pos.x, tile.pos.y);
@@ -2338,7 +2338,7 @@ impl ZTHabitatMgr {
         let world_map_ptr = globals().ztworldmgr_ptr() as u32;
 
         let rotation: u32 = get_from_memory(fence_ptr + 0x12c);
-        let tile_ptr = unsafe { BFENTITY_GET_TILE.original()(fence_ptr as *const u32) } as u32;
+        let tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(fence_ptr as *const u32) } as u32;
         let neighbour_ptr = if tile_ptr != 0 { world.get_neighbour_ptr_raw(tile_ptr, rotation) } else { 0 };
         if neighbour_ptr == 0 {
             // Real vanilla reads the neighbour tile's own position/fence-slot fields unconditionally a
@@ -2384,7 +2384,7 @@ impl ZTHabitatMgr {
         };
         let mut flip: bool = false;
         let set_index = unsafe {
-            BFENTITY_DIR_TO_SET.original()(
+            BFENTITY_DIR_TO_SET.hooked()(
                 new_fence_ptr as *const u32,
                 direction,
                 &mut flip as *mut bool as *const bool,
@@ -2401,7 +2401,7 @@ impl ZTHabitatMgr {
         save_to_memory(new_fence_ptr + 0xb4, virtual_pos[0]);
         save_to_memory(new_fence_ptr + 0xb8, virtual_pos[1]);
         save_to_memory(new_fence_ptr + 0xbc, virtual_pos[2]);
-        unsafe { BFENTITY_SET_WORLD_POS.original()(new_fence_ptr as *const u32, &world_pos as *const IVec3) };
+        unsafe { BFENTITY_SET_WORLD_POS.hooked()(new_fence_ptr as *const u32, &world_pos as *const IVec3) };
         save_to_memory(new_fence_ptr + 0x12c, direction);
 
         unsafe { BFWORLDMGR_ADD_ENTITY.original()(world_map_ptr as *const u32, new_fence_ptr as *const u32) };
@@ -2538,7 +2538,7 @@ impl ZTHabitatMgr {
         if entity_ptr == 0 {
             return;
         }
-        let tile_ptr = unsafe { BFENTITY_GET_TILE.original()(entity_ptr as *const u32) } as u32;
+        let tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(entity_ptr as *const u32) } as u32;
         if tile_ptr == 0 {
             return;
         }
@@ -3362,7 +3362,7 @@ impl ZTHabitatMgr {
                         if flag {
                             found_show_neighbor = true;
                         } else {
-                            let entity_tile_ptr = unsafe { BFENTITY_GET_TILE.original()(fence_b as *const u32) } as u32;
+                            let entity_tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(fence_b as *const u32) } as u32;
                             let candidate_ptr = if entity_tile_ptr != 0 {
                                 let t = get_from_memory::<BFTile>(entity_tile_ptr);
                                 self.get_habitat_ptr(t.pos.x, t.pos.y)
@@ -3469,7 +3469,7 @@ impl ZTHabitatMgr {
     /// practice" convention for a case that shouldn't occur for a building actually placed on the map.
     pub(crate) unsafe fn can_see_habitat_from_building(habitat_ptr: u32, building_ptr: u32) -> u32 {
         let habitat_mgr = globals().zthabitatmgr();
-        let tile_ptr = unsafe { BFENTITY_GET_TILE.original()(building_ptr as *const u32) } as u32;
+        let tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(building_ptr as *const u32) } as u32;
         if tile_ptr == 0 {
             return 0;
         }
@@ -4389,7 +4389,7 @@ impl ZTHabitatMgr {
             let needs_major_repair: u8 = get_from_memory(fence_ptr + 0x164);
             let level: u32 = if needs_major_repair != 0 { 2 } else { 1 };
 
-            let tile_ptr = unsafe { BFENTITY_GET_TILE.original()(fence_ptr as *const u32) } as u32;
+            let tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(fence_ptr as *const u32) } as u32;
 
             let mut near_habitat_ptr = 0;
             if tile_ptr != 0 {

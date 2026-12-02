@@ -155,7 +155,7 @@ fn position_of(entity: u32) -> [i32; 3] {
 
 /// A world position's offset within its tile, as `BFEntity` placement takes it. A negative height counts down from the
 /// top of its level, so a whole negative level is `16`.
-pub(super) fn offset_in_tile([x, y, z]: [i32; 3]) -> IVec3 {
+pub(crate) fn offset_in_tile([x, y, z]: [i32; 3]) -> IVec3 {
     IVec3::new(x % 64, y % 64, if z < 0 { z % 16 + 16 } else { z % 16 })
 }
 
@@ -406,7 +406,7 @@ impl ZTBuilding {
     /// `ZTBuilding::addToMap` (`0x0045158c`): puts the building on the map and into the world's building lists.
     pub fn add_to_map(self) -> bool {
         let world = globals().ztworldmgr_ptr() as u32;
-        if world == 0 || !low_byte_bool(unsafe { ZTSCENERY_ADD_TO_MAP.hooked()(self.0 as *const u32) }) {
+        if world == 0 || !unsafe { ZTSCENERY_ADD_TO_MAP.hooked()(self.0 as *const u32) } {
             return false;
         }
         let listed = low_byte_bool(unsafe { ADD_TO_ALL_BUILDING_LISTS.hooked()(world as *const u32, self.0 as *const u32) });
@@ -840,8 +840,8 @@ mod lifecycle_detours {
     }
 
     #[detour(ADD_TO_MAP)]
-    unsafe extern "thiscall" fn add_to_map(this: *const u32) -> u8 {
-        u8::from(ZTBuilding(this as u32).add_to_map())
+    unsafe extern "thiscall" fn add_to_map(this: *const u32) -> bool {
+        ZTBuilding(this as u32).add_to_map()
     }
 
     #[detour(REMOVE_FROM_MAP)]
@@ -898,7 +898,7 @@ mod lifecycle_detours {
         }
 
         pub(crate) fn add_to_map(this: u32) -> bool {
-            unsafe { super::ADD_TO_MAP_DETOUR.call(this as *const u32) != 0 }
+            unsafe { super::ADD_TO_MAP_DETOUR.call(this as *const u32) }
         }
 
         pub(crate) fn remove_from_map(this: u32, keep_contents: bool) {

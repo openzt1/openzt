@@ -314,7 +314,7 @@ impl BFUnit {
         let mut out = [0u32; 4];
         let size = unsafe { footprint(self.0, out.as_mut_ptr(), 0) };
         self.write(FOOTPRINT_AREA, get_from_memory::<u32>(size).wrapping_mul(get_from_memory::<u32>(size + 4)));
-        if self.read::<u8>(bfunit_offsets::PLACED_AS_ENTITY) != 0 && low_byte_bool(unsafe { BFMAP_ADD_ENTITY.hooked()(map(), self.0 as *const i32) }) {
+        if self.read::<u8>(bfunit_offsets::PLACED_AS_ENTITY) != 0 && unsafe { BFMAP_ADD_ENTITY.hooked()(map(), self.0 as *const i32) } {
             return true;
         }
         self.write(bfunit_offsets::PLACED_AS_ENTITY, 0u8);

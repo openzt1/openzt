@@ -258,3 +258,121 @@ pub(crate) fn run_ztbuilding_rubble_live_test(failure_log: &mut Option<std::fs::
     destroy_standalone_building(building);
     finish_test(test_name, failures, failure_log)
 }
+
+const GAME_RNG: u32 = 0x0063_8060;
+const LEAVES_STUMP: u32 = 0x139;
+
+/// `ZTSCENERY_RUBBLE_LIVE`: `ZTScenery::turnToRubble` (`ztscenery.rs`) against the vanilla body over the same scripted
+/// building as `ZTBUILDING_RUBBLE_LIVE`, with the game RNG (not the CRT's) pinned: footprints of every shape, in the middle
+/// and at the edges of the map, for rubble and stump types, with the rubble type missing and pieces refused. Compares what
+/// each side called, the ids the pieces were left sharing and the RNG state.
+pub(crate) fn run_ztscenery_rubble_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERY_RUBBLE_LIVE";
+    let mut failures = Vec::new();
+    static INSTALLED: Once = Once::new();
+    let mut installed = Ok(());
+    INSTALLED.call_once(|| installed = unsafe { stubs::init_detours() }.map_err(|e| format!("could not install the rubble stubs: {e:?}")));
+    if let Err(e) = installed.and_then(|()| install_stubs()) {
+        return finish_test(test_name, vec![e], failure_log);
+    }
+    let Some(building_type) = building_types().first().copied() else {
+        return finish_test(test_name, vec!["no building type".to_string()], failure_log);
+    };
+
+    let building = ready_building(building_type);
+    let world = globals().ztworldmgr_ptr() as u32;
+    let (width, height) = (globals().ztworldmgr().map_x_size as i32, globals().ztworldmgr().map_y_size as i32);
+
+    let mut patches = Patches::default();
+    patches.set(building_type, scripted_vtable(building_type, 40, &[(0x20, fake_type_id as *const () as u32)]));
+    REAL_FIND_TYPES.store(word(word(world) + 0x14), Ordering::SeqCst);
+    patches.set(world, scripted_vtable(world, 40, &[(0x14, fake_find_types as *const () as u32)]));
+    patches.set(
+        building.0,
+        scripted_vtable(
+            building.0,
+            78,
+            &[
+                (0x78, fake_remove_from_map as *const () as u32),
+                (0x94, fake_footprint as *const () as u32),
+                (0xa8, fake_set_removed as *const () as u32),
+            ],
+        ),
+    );
+    patches.set(building.0 + ENTITY_NAME, c"Test scenery".as_ptr() as u32);
+
+    let piece = fake_piece();
+    let scripted = Scripted::begin();
+    RUBBLE_SCRIPTING.store(true, Ordering::SeqCst);
+    TYPE_ID.store(0x1234, Ordering::SeqCst);
+
+    let run = |turn: &dyn Fn()| {
+        for offset in [0x158, 0x15c] {
+            save_to_memory(piece + offset, 0u32);
+        }
+        save_to_memory(piece + 0x124, FIRST_PIECE_ID);
+        save_to_memory(GAME_RNG, 0x2468_ace1u32);
+        turn();
+        let group = word(piece + 0x158);
+        (group != 0, if group == 0 { Vec::new() } else { vector(group) }, word(GAME_RNG))
+    };
+
+    let middle = [width / 2 * 64 + 32, height / 2 * 64 + 32, 0];
+    let odd = [width / 2 * 64 + 5, height / 2 * 64 + 61, -21];
+    let corner = [5, 7, 19];
+    let far = [width * 64 - 1, height * 64 - 1, -16];
+    // `(width, depth, stump, created, missing, position)`.
+    type Scenario = (i32, i32, u8, bool, &'static [&'static str], [i32; 3]);
+    let scenarios: [Scenario; 14] = [
+        (4, 4, 0, true, &[], middle),
+        (5, 3, 0, true, &[], odd),
+        (2, 2, 0, true, &[], corner),
+        (6, 4, 0, true, &[], far),
+        (1, 1, 0, true, &[], middle),
+        (1, 5, 0, true, &[], odd),
+        (3, 0, 0, true, &[], far),
+        (0, 4, 0, true, &[], middle),
+        (4, 4, 1, true, &[], middle),
+        (3, 5, 1, true, &[], odd),
+        (4, 4, 0, false, &[], middle),
+        (4, 4, 0, true, &["brubls1"], middle),
+        (4, 4, 1, true, &["bstump1"], middle),
+        (7, 7, 0, true, &[], middle),
+    ];
+    let mut pieces = 0;
+    for (footprint_width, depth, stump, created, missing, position) in scenarios {
+        let label = format!("{footprint_width}x{depth} stump {stump} created {created} missing {missing:?} at {position:?}");
+        FOOTPRINT[0].store(footprint_width as u32, Ordering::SeqCst);
+        FOOTPRINT[1].store(depth as u32, Ordering::SeqCst);
+        SCENERY_CREATED.store(if created { piece } else { 0 }, Ordering::SeqCst);
+        *MISSING.lock().unwrap() = missing.to_vec();
+        patches.set_byte(building_type + LEAVES_STUMP, stump);
+        for (axis, value) in position.into_iter().enumerate() {
+            save_to_memory(building.0 + ENTITY_POS + axis as u32 * 4, value);
+        }
+
+        super::ztbuilding_users::take_log();
+        let real = run(&|| crate::ztscenery::test_real::turn_to_rubble(building.0));
+        let real_log = super::ztbuilding_users::take_log();
+        let port = run(&|| unsafe { crate::ztscenery::turn_to_rubble(building.0) });
+        let port_log = super::ztbuilding_users::take_log();
+        if real_log != port_log && failures.len() < 10 {
+            failures.push(format!("{label} calls: real {real_log:?}, port {port_log:?}"));
+        }
+        if real != port && failures.len() < 10 {
+            failures.push(format!("{label} group/rng: real {real:x?}, port {port:x?}"));
+        }
+        pieces += port.1.len();
+    }
+    if pieces == 0 {
+        failures.push("no scenario created a piece".to_string());
+    }
+
+    RUBBLE_SCRIPTING.store(false, Ordering::SeqCst);
+    SCENERY_CREATED.store(1, Ordering::SeqCst);
+    MISSING.lock().unwrap().clear();
+    drop(scripted);
+    drop(patches);
+    destroy_standalone_building(building);
+    finish_test(test_name, failures, failure_log)
+}

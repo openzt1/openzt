@@ -549,7 +549,7 @@ impl ZTStaff {
     }
 
     fn tile_of(entity: u32) -> u32 {
-        unsafe { BFENTITY_GET_TILE.original()(entity as *const u32) as u32 }
+        unsafe { BFENTITY_GET_TILE.hooked()(entity as *const u32) as u32 }
     }
 
     /// The entity with `id` in the live world, `0` when it is gone.

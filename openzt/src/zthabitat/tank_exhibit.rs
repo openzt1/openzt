@@ -615,7 +615,7 @@ impl ZTTankExhibit {
 
         let mut min_depth = MIN_DEPTH_INITIAL;
         for entity in self.all_entities() {
-            let tile = unsafe { BFENTITY_GET_TILE.original()(entity as *const u32) } as u32;
+            let tile = unsafe { BFENTITY_GET_TILE.hooked()(entity as *const u32) } as u32;
             let vtable: u32 = get_from_memory(entity);
             let get_depth: unsafe extern "thiscall" fn(u32, u32) -> u32 =
                 unsafe { function_at(get_from_memory::<u32>(vtable + ENTITY_GET_DEPTH_VTABLE_OFFSET)) };
@@ -978,7 +978,7 @@ impl ZTTankExhibit {
         }
         save_to_memory(entity + ENTITY_ROTATION_OFFSET, next_game_random() & 7);
         let position = Self::tile_world(tile, TILE_LOCAL_CENTER);
-        unsafe { SET_WORLD_POS.original()(entity as *const u32, &position as *const IVec3) };
+        unsafe { SET_WORLD_POS.hooked()(entity as *const u32, &position as *const IVec3) };
         if !Self::add_transient(entity, tile) {
             return;
         }
@@ -1054,7 +1054,7 @@ impl ZTTankExhibit {
             return;
         }
         save_to_memory(entity + ENTITY_ROTATION_OFFSET, direction);
-        unsafe { SET_WORLD_POS.original()(entity as *const u32, (wall + ENTITY_WORLD_POS_OFFSET) as *const IVec3) };
+        unsafe { SET_WORLD_POS.hooked()(entity as *const u32, (wall + ENTITY_WORLD_POS_OFFSET) as *const IVec3) };
         let animation_start = (next_game_random() % RIPPLE_ANIMATION_START_RANGE) as i32;
         unsafe { crate::gxmixer::update(entity + ENTITY_MIXER_OFFSET, animation_start, 0) };
         if !Self::add_transient(entity, tile) {
@@ -2152,7 +2152,7 @@ impl ZTTankExhibit {
             let wall = Self::entity_by_id(get_from_memory::<i32>(slot));
             if wall != 0 && unsafe { entity_type_matches(wall, RVA_TANK_WALL_TYPE_CHECK_ARG) } {
                 let own_type_name = Self::entity_type_name(get_from_memory(wall + ENTITY_TYPE_OFFSET));
-                let tile = unsafe { BFENTITY_GET_TILE.original()(wall as *const u32) } as u32;
+                let tile = unsafe { BFENTITY_GET_TILE.hooked()(wall as *const u32) } as u32;
                 let rotation: u32 = get_from_memory(wall + ENTITY_ROTATION_OFFSET);
                 let (left_probe, right_probe) = &WALL_EDGE_PROBES[match rotation {
                     0 => 0,

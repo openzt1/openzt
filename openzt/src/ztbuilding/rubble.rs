@@ -44,10 +44,10 @@ use crate::{
 
 /// `BFApp::buildString(app, out, string id, argument)` (`0x0041ca7f`), variadic; the generated entry stops at the
 /// string id.
-const BUILD_STRING: FunctionDef<unsafe extern "cdecl" fn(*const u32, *const u32, u32, u32) -> *const u32> = FunctionDef::new(0x0041_ca7f);
+pub(crate) const BUILD_STRING: FunctionDef<unsafe extern "cdecl" fn(*const u32, *const u32, u32, u32) -> *const u32> = FunctionDef::new(0x0041_ca7f);
 
 /// The string the rubble is named with, formatted with the building's name.
-const RUBBLE_NAME_STRING: u32 = 0x2910;
+pub(crate) const RUBBLE_NAME_STRING: u32 = 0x2910;
 /// The type id of the buildings that leave bathroom rubble.
 const BATHROOM_TYPE_ID: u32 = 0x1f48;
 
@@ -64,8 +64,8 @@ const ENTITY_NAME: u32 = 0x108;
 const ENTITY_POS: u32 = 0x114;
 const _: () = assert!(offset_of!(ZTSceneryType, forces_scenery_rubble) == 0x13a);
 /// Rubble fields: the shared id vector and the type id of what was destroyed.
-const RUBBLE_GROUP: u32 = 0x158;
-const RUBBLE_SOURCE_TYPE_ID: u32 = 0x15c;
+pub(crate) const RUBBLE_GROUP: u32 = 0x158;
+pub(crate) const RUBBLE_SOURCE_TYPE_ID: u32 = 0x15c;
 
 mod slots {
     /// Entities.
@@ -81,7 +81,7 @@ mod slots {
 
 /// Where the pieces go over a footprint of `width` by `depth` half-tiles centred on `position`: the position of each
 /// piece, and whether it is the first of its column. Big pieces cover two half-tiles each way.
-fn piece_positions(position: [i32; 3], width: i32, depth: i32, big: bool) -> impl Iterator<Item = ([i32; 3], bool)> {
+pub(crate) fn piece_positions(position: [i32; 3], width: i32, depth: i32, big: bool) -> impl Iterator<Item = ([i32; 3], bool)> {
     let step = if big { 2 } else { 1 };
     let start = |centre: i32, size: i32| centre.wrapping_sub(size.wrapping_mul(32) / 2).wrapping_add(16);
     let (start_x, start_y) = (start(position[0], width), start(position[1], depth));
@@ -94,7 +94,7 @@ fn piece_positions(position: [i32; 3], width: i32, depth: i32, big: bool) -> imp
 }
 
 /// The rubble types `findTypes` has under `name`.
-fn rubble_types(world: u32, name: &[u8]) -> Vec<u32> {
+pub(crate) fn rubble_types(world: u32, name: &[u8]) -> Vec<u32> {
     type FindTypes = extern "thiscall" fn(u32, *mut [u32; 3], *const u32, *const u32, *const u32) -> *const [u32; 3];
     let (class, category, name) = (
         VanillaString::from_bytes(RUBBLE_CLASS),
@@ -122,7 +122,7 @@ fn candidate_types(world: u32, bathroom: bool, small: bool) -> Option<Vec<u32>> 
 }
 
 /// An empty `vector<uint>` header from vanilla's allocator.
-fn new_group() -> u32 {
+pub(crate) fn new_group() -> u32 {
     let group = unsafe { OPERATOR_NEW.original()(0xc) } as u32;
     if group != 0 {
         for offset in [0, 4, 8] {

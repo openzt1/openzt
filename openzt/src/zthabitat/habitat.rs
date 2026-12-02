@@ -921,7 +921,7 @@ impl ZTHabitat {
         let zthm = globals().zthabitatmgr();
         let world = globals().ztworldmgr();
 
-        let tile_ptr = unsafe { BFENTITY_GET_TILE.original()(candidate_fence_ptr as *const u32) } as u32;
+        let tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(candidate_fence_ptr as *const u32) } as u32;
         let rotation: u32 = get_from_memory(candidate_fence_ptr + 0x12c);
         let neighbour_ptr = if tile_ptr != 0 { world.get_neighbour_ptr_raw(tile_ptr, rotation) } else { 0 };
 
@@ -951,7 +951,7 @@ impl ZTHabitat {
         }
 
         unsafe { ZTFENCE_MAKE_GATE.original()(candidate_fence_ptr as *const u32) };
-        let new_gate_tile_ptr = unsafe { BFENTITY_GET_TILE.original()(candidate_fence_ptr as *const u32) } as u32;
+        let new_gate_tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(candidate_fence_ptr as *const u32) } as u32;
         let new_rotation: u32 = get_from_memory(candidate_fence_ptr + 0x12c);
         let self_addr = self as *const Self as u32;
         save_to_memory(self_addr + 0x8c, new_gate_tile_ptr);
@@ -1567,7 +1567,7 @@ impl ZTHabitat {
     pub fn get_random_clear_tile_ahead(&self, unit_ptr: u32) -> u32 {
         let rotation: u32 = get_from_memory(unit_ptr + 0x12c);
         let heading = if rotation == 0xffff_ffff { rotation } else { rotation.wrapping_sub(4) & 7 };
-        let unit_tile = unsafe { BFENTITY_GET_TILE.original()(unit_ptr as *const u32) };
+        let unit_tile = unsafe { BFENTITY_GET_TILE.hooked()(unit_ptr as *const u32) };
         let max_cost: i32 = get_from_memory(get_module_base("zoo.exe") as u32 + MAX_PATH_COST_RVA);
         let candidates: Vec<u32> = walk_tile_list(self.owned_tiles_ptr)
             .map(|node| get_from_memory::<u32>(node + 0x8))
@@ -1622,7 +1622,7 @@ impl ZTHabitat {
         let mut tiles = Vec::new();
         let max_cost: i32 = get_from_memory(get_module_base("zoo.exe") as u32 + MAX_PATH_COST_RVA);
         let animal_tile = if animal_ptr != 0 {
-            (unsafe { BFENTITY_GET_TILE.original()(animal_ptr as *const u32) }) as u32
+            (unsafe { BFENTITY_GET_TILE.hooked()(animal_ptr as *const u32) }) as u32
         } else {
             0
         };
@@ -1859,7 +1859,7 @@ impl ZTHabitat {
         if unit_ptr == 0 {
             return 0;
         }
-        let unit_tile = unsafe { BFENTITY_GET_TILE.original()(unit_ptr as *const u32) } as u32;
+        let unit_tile = unsafe { BFENTITY_GET_TILE.hooked()(unit_ptr as *const u32) } as u32;
         if unit_tile == 0 {
             return 0;
         }
@@ -1867,7 +1867,7 @@ impl ZTHabitat {
         let ai_mgr_ptr = globals().ztaimgr_ptr() as u32;
         let max_cost: i32 = get_from_memory(get_module_base("zoo.exe") as u32 + MAX_PATH_COST_RVA);
         let animal_tile = if random_animal != 0 {
-            (unsafe { BFENTITY_GET_TILE.original()(random_animal as *const u32) }) as u32
+            (unsafe { BFENTITY_GET_TILE.hooked()(random_animal as *const u32) }) as u32
         } else {
             0
         };
@@ -1974,7 +1974,7 @@ impl ZTHabitat {
         if unit_ptr == 0 {
             return 0;
         }
-        let unit_tile = unsafe { BFENTITY_GET_TILE.original()(unit_ptr as *const u32) } as u32;
+        let unit_tile = unsafe { BFENTITY_GET_TILE.hooked()(unit_ptr as *const u32) } as u32;
         if unit_tile == 0 {
             return 0;
         }
@@ -1982,7 +1982,7 @@ impl ZTHabitat {
         let max_cost: i32 = get_from_memory(get_module_base("zoo.exe") as u32 + MAX_PATH_COST_RVA);
         let gate_tile_ptr = self.gate_tile_in_ptr();
         let animal_tile = if animal_ptr != 0 {
-            (unsafe { BFENTITY_GET_TILE.original()(animal_ptr as *const u32) }) as u32
+            (unsafe { BFENTITY_GET_TILE.hooked()(animal_ptr as *const u32) }) as u32
         } else {
             0
         };
@@ -2731,7 +2731,7 @@ impl ZTHabitat {
                 let candidate =
                     unsafe { ref_from_memory::<ZTHabitat>(neighbor_ptr) }.get_nearest_keeper_food(tile_ptr, category, false);
                 if candidate != 0 {
-                    let candidate_tile = unsafe { BFENTITY_GET_TILE.original()(candidate as *const u32) } as u32;
+                    let candidate_tile = unsafe { BFENTITY_GET_TILE.hooked()(candidate as *const u32) } as u32;
                     let dist = keeper_food_distance_squared(tile_ptr, candidate_tile);
                     if dist < best_dist {
                         best_dist = dist;
@@ -2926,7 +2926,7 @@ impl ZTHabitat {
             if Self::keeper_lists_animal(keeper_ptr, animal_ptr) {
                 continue;
             }
-            let tile_ptr = unsafe { BFENTITY_GET_TILE.original()(animal_ptr as *const u32) } as u32;
+            let tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(animal_ptr as *const u32) } as u32;
             if tile_ptr == 0 || get_from_memory::<u8>(tile_ptr + 0x85) & 4 != 0 {
                 continue;
             }
@@ -3068,7 +3068,7 @@ impl ZTHabitat {
         if keeper_ptr == 0 || ai_mgr == 0 {
             return 0;
         }
-        let keeper_tile_ptr = unsafe { BFENTITY_GET_TILE.original()(keeper_ptr as *const u32) } as u32;
+        let keeper_tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(keeper_ptr as *const u32) } as u32;
         if keeper_tile_ptr == 0 {
             return 0;
         }
@@ -3085,7 +3085,7 @@ impl ZTHabitat {
             if is_keeper {
                 continue;
             }
-            let animal_tile_ptr = unsafe { BFENTITY_GET_TILE.original()(animal_ptr as *const u32) } as u32;
+            let animal_tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(animal_ptr as *const u32) } as u32;
             if animal_tile_ptr == 0 || get_from_memory::<u8>(animal_tile_ptr + 0x85) & 4 != 0 {
                 continue;
             }
@@ -3154,7 +3154,7 @@ impl ZTHabitat {
         if keeper_ptr == 0 || globals().ztaimgr_ptr() as u32 == 0 {
             return 0;
         }
-        let keeper_tile_ptr = unsafe { BFENTITY_GET_TILE.original()(keeper_ptr as *const u32) } as u32;
+        let keeper_tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(keeper_ptr as *const u32) } as u32;
         if keeper_tile_ptr == 0 {
             return 0;
         }
@@ -3622,7 +3622,7 @@ impl ZTHabitat {
                 }
 
                 if unsafe { entity_type_matches(occupant, RVA_ANIMAL_TYPE_CHECK) } {
-                    let occupant_tile = unsafe { BFENTITY_GET_TILE.original()(occupant as *const u32) } as u32;
+                    let occupant_tile = unsafe { BFENTITY_GET_TILE.hooked()(occupant as *const u32) } as u32;
                     if occupant_tile != tile_ptr {
                         continue;
                     }
@@ -3822,7 +3822,7 @@ impl ZTHabitat {
                 if !unsafe { entity_type_matches(occupant, RVA_ANIMAL_TYPE_CHECK) } {
                     continue;
                 }
-                if unsafe { BFENTITY_GET_TILE.original()(occupant as *const u32) } as u32 != tile_ptr {
+                if unsafe { BFENTITY_GET_TILE.hooked()(occupant as *const u32) } as u32 != tile_ptr {
                     continue;
                 }
                 let entity_type_ptr = get_from_memory::<u32>(occupant + 0x128);
@@ -5358,7 +5358,7 @@ impl ZTHabitat {
             save_to_memory(aimgr + 0x5c, diagonal_ok as u32 & 0xff);
 
             let mut grid_pos = [0i32; 3];
-            unsafe { BFENTITY_GET_GRID_POS.original()(animal_ptr as *const u32, grid_pos.as_mut_ptr()) };
+            unsafe { BFENTITY_GET_GRID_POS.hooked()(animal_ptr as *const u32, grid_pos.as_mut_ptr()) };
 
             let can_reach = unsafe {
                 call_vtable_slot_ptr_ptr_ptr_u32_ret_bool(

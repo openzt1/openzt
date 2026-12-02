@@ -20,7 +20,7 @@ use std::{ffi::c_void, mem::transmute};
 
 use openzt_detour::generated::{
     bftile::HAS_UNIT as BFTILE_HAS_UNIT,
-    bfentity::{FIND_ANIM as BFENTITY_FIND_ANIM, CLEAR_BS as BFENTITY_CLEAR_BS, CLEAR_QUEUE as BFENTITY_CLEAR_QUEUE, GET_TILE, UPDATE as BFENTITY_UPDATE},
+    bfentity::{CLEAR_BS as BFENTITY_CLEAR_BS, CLEAR_QUEUE as BFENTITY_CLEAR_QUEUE, GET_TILE, UPDATE as BFENTITY_UPDATE},
     ztscenery::SET_AMOUNT_FOOD_UNITS_DELTA,
     zoostatus::ANIMAL_ESCAPED as ZOOSTATUS_ANIMAL_ESCAPED,
     bfmap::{GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR, GET_SELECTION as BFMAP_GET_SELECTION, PAINT_CELL as BFMAP_PAINT_CELL, SET_SELECTION as BFMAP_SET_SELECTION},
@@ -1065,8 +1065,8 @@ impl ZTAnimal {
         if other == 0 || !self.is_preattack(other) {
             return false;
         }
-        let other_tile = unsafe { GET_TILE.original()(other as *const u32) } as u32;
-        let own_tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+        let other_tile = unsafe { GET_TILE.hooked()(other as *const u32) } as u32;
+        let own_tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
         let distance_squared = if other_tile == 0 || own_tile == 0 {
             i32::MAX
         } else {
@@ -1216,7 +1216,7 @@ impl ZTAnimal {
     /// `ZTAnimal::getMoveAnim(name)`: on a tile whose `+0x83` low two bits are set and while vtable `+0xbc` answers true
     /// the move animation is `BFUnit::getMoveAnim` (no argument); otherwise `BFEntity::findAnim(name)`.
     pub fn get_move_anim(self, name: *const i8) -> *const i8 {
-        let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+        let tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
         if get_from_memory::<u8>(tile + 0x83) & 3 != 0 {
             let vtable: u32 = get_from_memory(self.0);
             let gate = unsafe { function_at::<extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(vtable + presentation::MOVE_ANIM_GATE)) };
@@ -1224,7 +1224,7 @@ impl ZTAnimal {
                 return BFUnit(self.0).get_move_anim() as usize as *const i8;
             }
         }
-        unsafe { BFENTITY_FIND_ANIM.original()(self.0 as *const u32, name as *const c_void) }
+        unsafe { crate::bfentity::leaves::find_anim(self.0, name as *const c_void) }
     }
 
     /// `ZTAnimal::compareLT` (`operator<`): the ordering of the multi-animal selection set. Entity type first (by the
@@ -1495,7 +1495,7 @@ impl ZTAnimal {
         if self.read::<i32>(unit_offsets::GOAL_ID) == 1 && self.flag(animal_offsets::HAS_ESCAPE_INFO) {
             let record: u32 = self.read(animal_offsets::ESCAPE_RECORD);
             let target: u32 = get_from_memory(record + 8);
-            let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+            let tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
             if tile == target {
                 save_to_memory(self.0 + animal_offsets::HAS_ESCAPE_INFO, 0u8);
                 unsafe { OPERATOR_DELETE.original()(record) };
@@ -1512,7 +1512,7 @@ impl ZTAnimal {
         if other == 0 {
             return false;
         }
-        let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+        let tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
         let ty = self.animal_type();
         let other_type: u32 = get_from_memory(other + unit_offsets::ENTITY_TYPE);
         let code = call_slot_0(other_type, slots::TYPE_ID);
@@ -1573,7 +1573,7 @@ impl ZTAnimal {
             if mode == 1 {
                 return false;
             }
-            let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+            let tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
             if tile == 0 || get_from_memory::<u8>(tile + 0x83) & 3 != 0 || mode == 2 {
                 return false;
             }
@@ -2345,7 +2345,7 @@ impl ZTAnimal {
             return false;
         }
         self.mark_habitat_dirty();
-        let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+        let tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
         if self.preys_on_man() {
             save_to_memory(tile + multianimal::TILE_FLAGS_B, get_from_memory::<u8>(tile + multianimal::TILE_FLAGS_B) | 8);
         }
@@ -2432,7 +2432,7 @@ impl ZTAnimal {
         if listed {
             self.erase_from_multianimal_set();
         }
-        unsafe { ZTSCENERY_SET_NAME.original()(self.0 as *const c_void, name as *const u8) };
+        unsafe { ZTSCENERY_SET_NAME.hooked()(self.0 as *const c_void, name as *const u8) };
         if listed {
             self.insert_into_multianimal_set();
             unsafe { MULTIANIMAL_FORCE_UPDATE.original()() };
@@ -2882,7 +2882,7 @@ impl ZTAnimal {
             }
         }
         let limit = base_roll.wrapping_add(extra);
-        let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+        let tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
         if limit <= 0
             || low_byte_bool(call_slot_0(self.0, bored::SLOT_HAS_PRESSING_NEED))
             || goal == bored::GOAL_CHASE_PLAYMATE
@@ -2896,7 +2896,7 @@ impl ZTAnimal {
             if busy(self) || get_from_memory::<u8>(tile + bored::TILE_FLAGS) & 3 != 0 || self.read::<i32>(animal_offsets::ACTIVITY_MODE) == 1 {
                 return;
             }
-            let tile_now = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+            let tile_now = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
             if get_from_memory::<u8>(tile_now + bored::TILE_FLAGS) & 3 != 0
                 || self.read::<i32>(animal_offsets::ACTIVITY_MODE) == 2
                 || call_slot_0(self.0, bored::SLOT_CAN_DRINK) != 0
@@ -3036,7 +3036,7 @@ impl ZTAnimal {
             return;
         }
         call_slot_3(self.0, zap::SLOT_STOP_EVERYTHING, 1, 0, 1);
-        unsafe { BFENTITY_SET_DIRECTION.original()(self.0 as *const u32, direction) };
+        unsafe { BFENTITY_SET_DIRECTION.hooked()(self.0 as *const u32, direction) };
         let name = unsafe { new_owned_name(zap::TEST_FENCE_SET) };
         if unsafe { set_bs_new(self.0, name, 0, 1, 2) } {
             self.drop_test_fence_chance();
@@ -3227,7 +3227,7 @@ impl ZTAnimal {
             }
         }
         if low_byte_bool(call_slot_0(self.0, health::SLOT_REMOVED_MESSAGE)) {
-            let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+            let tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
             ZTUnit(self.0).f_zoo_message_tile(health::MESSAGE_REMOVED, 2, tile, 0, 1);
         }
     }
@@ -3313,7 +3313,7 @@ impl ZTAnimal {
             return;
         }
         let ty = self.animal_type();
-        let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+        let tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
         let tile_flag = |offset: u32, mask: u8| tile != 0 && get_from_memory::<u8>(tile + offset) & mask != 0;
         let habitat_blocks = |this: Self| {
             let habitat = call_slot_0(this.0, amb::SLOT_HABITAT);
@@ -3597,7 +3597,7 @@ impl ZTAnimal {
             virtual_method::<unsafe extern "thiscall" fn(u32, *mut [u32; 3], *const u32) -> u8>(ty, repro::SLOT_LOAD_BS_FUNCTIONS)
         };
         let loaded = unsafe { load(ty, functions.out_pointer(), name.as_ptr()) } != 0;
-        let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+        let tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
         let mut played = false;
         if loaded && tile != 0 && get_from_memory::<u8>(tile + repro::TILE_FLAGS) & 3 == 0 {
             let words = unsafe { new_owned_name(repro::DIE_SET) };
@@ -3844,7 +3844,7 @@ impl ZTAnimal {
     /// `(id, age)` entry of the vector at `+0x260` ages by `dt` and is erased (later entries shift down, the end pointer
     /// moves back, memory is not freed) once its age reaches `0x4e2`; the byte becomes whether any entry remains.
     pub fn update(self, dt: u32) {
-        unsafe { BFENTITY_UPDATE.original()(self.0 as *const u32, dt) };
+        unsafe { BFENTITY_UPDATE.hooked()(self.0 as *const u32, dt) };
         if !self.flag(tick::ENTRIES_NONEMPTY) {
             return;
         }
@@ -3878,7 +3878,7 @@ impl ZTAnimal {
     pub fn update_position(self, arg: u32) {
         BFUnit(self.0).update_position(arg);
         if self.preys_on_man() {
-            let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+            let tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
             let flags: u8 = get_from_memory(tile + tick::TILE_PREDATOR_BYTE);
             save_to_memory(tile + tick::TILE_PREDATOR_BYTE, flags | tick::TILE_PREDATOR_BIT);
         }
@@ -3896,7 +3896,7 @@ impl ZTAnimal {
     /// The habitat record in the habitat manager's cell table at the animal's tile: `table[x * 12][y * 40]`, null for
     /// a missing tile or column (vanilla dereferences the null; the port treats it as no flag).
     fn tile_habitat_cell(self) -> u32 {
-        let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+        let tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
         if tile == 0 {
             return 0;
         }
@@ -4063,7 +4063,7 @@ impl ZTAnimal {
         }
         let mut clear = true;
         for &offset in &conditionals::TILE_DIRT_WORDS {
-            let tile = unsafe { GET_TILE.original()(this) } as u32;
+            let tile = unsafe { GET_TILE.hooked()(this) } as u32;
             clear &= get_from_memory::<u32>(tile + offset) == 0;
         }
         if clear {
@@ -4105,7 +4105,7 @@ impl ZTAnimal {
         }
         let mut building: u32 = 0;
         let this = self.0 as *const u32;
-        let own_tile = unsafe { GET_TILE.original()(this) };
+        let own_tile = unsafe { GET_TILE.hooked()(this) };
         let found = ZTUnit(self.0).find_nearest_satisfier(own_tile as u32, need_name as u32, &mut building as *mut u32 as u32, building_use::SEARCH_RADIUS, building_use::SEARCH_FLAG);
         if !found || building == 0 {
             return;
@@ -4114,7 +4114,7 @@ impl ZTAnimal {
         if index != building_use::NEED_NONE {
             save_to_memory(self.0 + building_use::UNIT_NEED_BYTE, index);
         }
-        let building_tile = unsafe { GET_TILE.original()(building as *const u32) } as u32;
+        let building_tile = unsafe { GET_TILE.hooked()(building as *const u32) } as u32;
         call_slot_1(self.0, building_use::SLOT_SET_TARGET, building_tile);
         let x: i32 = get_from_memory(building + building_use::BUILDING_X);
         let y: i32 = get_from_memory(building + building_use::BUILDING_Y);
@@ -4318,7 +4318,7 @@ impl ZTAnimal {
     /// `ZTAnimal::setFood` (`0x0049fb37`): the eat context becomes the food entity's tile (unchanged for a null food).
     pub fn set_food(self, food: u32) {
         if food != 0 {
-            let tile = unsafe { GET_TILE.original()(food as *const u32) };
+            let tile = unsafe { GET_TILE.hooked()(food as *const u32) };
             save_to_memory(self.0 + animal_offsets::EAT_CONTEXT, tile);
         }
     }
@@ -4356,7 +4356,7 @@ impl ZTAnimal {
         if habitat == 0 || food == 0 {
             return 0;
         }
-        unsafe { SET_AMOUNT_FOOD_UNITS_DELTA.original()(food as *const u32, units.wrapping_neg()) };
+        unsafe { SET_AMOUNT_FOOD_UNITS_DELTA.hooked()(food as *const u32, units.wrapping_neg()) };
         unsafe { ref_from_memory::<ZTHabitat>(habitat) }.set_dirty_characteristics();
         let left: u32 = get_from_memory(food + feeding::FOOD_UNITS);
         if left == 0 {
@@ -4662,7 +4662,7 @@ impl ZTAnimal {
                 let extent = birth::EXTENT;
                 unsafe {
                     BFMAP_TILE_TO_WORLD.hooked()(map, position.as_mut_ptr() as *const i32, (tile + birth::TILE_GRID_POS) as *const i32, extent.as_ptr());
-                    BFENTITY_SET_WORLD_POS.original()(entity as *const u32, position.as_ptr() as *const IVec3);
+                    BFENTITY_SET_WORLD_POS.hooked()(entity as *const u32, position.as_ptr() as *const IVec3);
                 }
                 let added = low_byte_bool(call_slot_1(world, birth::WORLD_SLOT_ADD_ENTITY, entity));
                 call_slot_1(entity, birth::SLOT_VALIDATE_POSITION, 1);
@@ -4732,7 +4732,7 @@ impl ZTAnimal {
     /// already the queued call or the animal cannot sleep, be sick and eat. The eating log strings are dropped.
     pub fn f_eat(self) -> u32 {
         let units = self.f_food_units_actually_eaten() as u32;
-        let tile = (unsafe { GET_TILE.original()(self.0 as *const u32) }) as u32;
+        let tile = (unsafe { GET_TILE.hooked()(self.0 as *const u32) }) as u32;
         if self.flag(eating::BYTE_ESCAPED) || units == 0 || tile_byte(tile, eating::TILE_BLOCK_BYTE) & eating::TILE_BLOCK_BITS != 0 {
             self.stop_eating(0);
             return units;
@@ -4782,7 +4782,7 @@ impl ZTAnimal {
         if world == 0 {
             return false;
         }
-        let tile = if tile == 0 { (unsafe { GET_TILE.original()(self.0 as *const u32) }) as u32 } else { tile };
+        let tile = if tile == 0 { (unsafe { GET_TILE.hooked()(self.0 as *const u32) }) as u32 } else { tile };
         if tile == 0 {
             return false;
         }
@@ -4889,7 +4889,7 @@ impl ZTAnimal {
     /// `ZTAnimal::changeToDirt` (`0x00613c0c`): paints the animal's tile with the dirt terrain (entry `0x10` of the
     /// terrain manager's `0x30`-byte info array, none when the array is shorter), restoring the map selection afterwards.
     pub fn change_to_dirt(self) {
-        let tile = unsafe { GET_TILE.original()(self.0 as *const u32) } as u32;
+        let tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
         let world = ZTAnimal::world();
         let terrain_mgr = globals().ztadvterrainmgr_ptr() as u32;
         if tile == 0 || world == 0 || terrain_mgr == 0 {
@@ -5682,7 +5682,7 @@ impl ZTAnimal {
         if building == 0 {
             return true;
         }
-        let building_tile = unsafe { GET_TILE.original()(building as *const u32) } as u32;
+        let building_tile = unsafe { GET_TILE.hooked()(building as *const u32) } as u32;
         call_slot_1(self.0, movement::SLOT_SET_BUILDING_TILE, building_tile);
         self.store_building_position(building);
         if !ZTUnit(this as u32).update_building_tiles(nearest) {
@@ -5718,12 +5718,12 @@ impl ZTAnimal {
         if !found || building == 0 {
             return found;
         }
-        let building_tile = unsafe { GET_TILE.original()(building as *const u32) } as u32;
+        let building_tile = unsafe { GET_TILE.hooked()(building as *const u32) } as u32;
         if !BFUnit(this as u32).get_path_to_tile(building_tile, false) {
             return false;
         }
         call_slot_1(self.0, movement::SLOT_SET_DEST_TILE, building_tile);
-        let building_tile_again = unsafe { GET_TILE.original()(building as *const u32) } as u32;
+        let building_tile_again = unsafe { GET_TILE.hooked()(building as *const u32) } as u32;
         call_slot_1(self.0, movement::SLOT_SET_BUILDING_TILE, building_tile_again);
         self.store_building_position(building);
         call_slot_2(self.0, movement::SLOT_SET_GOAL, movement::GOAL_BUILDING, 1);
@@ -5755,7 +5755,7 @@ impl ZTAnimal {
         let check_prey = |unit: u32| low_byte_bool(call_slot_2_returning(this, movement::SLOT_CHECK_PREY, unit, force as u32));
         let prey = call_slot_0(this, movement::SLOT_GET_PREY_UNIT);
         if prey != 0 {
-            let prey_tile = unsafe { GET_TILE.original()(prey as *const u32) } as u32;
+            let prey_tile = unsafe { GET_TILE.hooked()(prey as *const u32) } as u32;
             if prey_tile != 0 {
                 let (prey_x, prey_y) = tile_position(prey_tile);
                 if prey_x.wrapping_sub(x).wrapping_abs() <= radius && prey_y.wrapping_sub(y).wrapping_abs() <= radius {
@@ -5835,10 +5835,10 @@ impl ZTAnimal {
             return max_cost;
         }
         let own = self.own_tile();
-        if low_byte_bool(unsafe { CHECK_AVOID_EDGES.hooked()(this, tile as *const u32) })
+        if unsafe { CHECK_AVOID_EDGES.hooked()(this, tile as *const u32) }
             && !self.flag(animal_offsets::HAS_ESCAPE_INFO)
             && !self.has_show_goal()
-            && !low_byte_bool(unsafe { CHECK_AVOID_EDGES.hooked()(this, own as *const u32) })
+            && !unsafe { CHECK_AVOID_EDGES.hooked()(this, own as *const u32) }
         {
             let destination = BFUnit(this as u32).get_dest_tile();
             if destination == 0 || (tile_byte(destination, movement::TILE_FLAGS) ^ tile_byte(own, movement::TILE_FLAGS)) & 0x20 == 0 {

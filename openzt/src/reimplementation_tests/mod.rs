@@ -116,6 +116,7 @@ pub fn init() {
         crate::bfscriptmgr::init();
         crate::bfbehaviorset::init();
         crate::bfentity::init();
+        crate::ztscenery::init();
         crate::bfunit::init();
         crate::gxmixer::init();
         crate::ztshowscriptmgr::init();

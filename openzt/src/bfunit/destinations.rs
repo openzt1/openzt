@@ -391,8 +391,8 @@ mod detours {
     }
 
     #[detour(TELEPORT)]
-    unsafe extern "thiscall" fn teleport(this: *const u32, tile: *const std::ffi::c_void) -> u32 {
-        u32::from(BFUnit(this as u32).teleport(tile as u32))
+    unsafe extern "thiscall" fn teleport(this: *const u32, tile: *const std::ffi::c_void) -> bool {
+        BFUnit(this as u32).teleport(tile as u32)
     }
 
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
@@ -446,7 +446,7 @@ mod detours {
         pub(crate) fn set_dest_tile(this: u32, tile: u32) {
             unsafe { super::SET_DEST_TILE_DETOUR.call(this as *const u32, tile as *const u32) }
         }
-        pub(crate) fn teleport(this: u32, tile: u32) -> u32 {
+        pub(crate) fn teleport(this: u32, tile: u32) -> bool {
             unsafe { super::TELEPORT_DETOUR.call(this as *const u32, tile as *const std::ffi::c_void) }
         }
     }

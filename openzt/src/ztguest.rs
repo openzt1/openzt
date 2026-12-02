@@ -282,7 +282,7 @@ impl ZTGuest {
 
     /// `ZTGuest::diagonalOK` (`0x0043a849`): bit `0x20` of the guest's tile's byte `+0x85`; `false` off the map.
     pub fn diagonal_ok(self) -> bool {
-        let tile = unsafe { BFENTITY_GET_TILE.original()(self.0 as *const u32) } as u32;
+        let tile = unsafe { BFENTITY_GET_TILE.hooked()(self.0 as *const u32) } as u32;
         tile != 0 && get_from_memory::<u8>(tile + TILE_DIAGONAL_OK_OFFSET) & TILE_DIAGONAL_OK_BIT != 0
     }
 
@@ -317,7 +317,7 @@ impl ZTGuest {
     /// `ZTGuest::getColorRepInfo` (`0x0043408c`): `BFEntity::getColorRepInfo`; with `+0x336` set, the colour-rep
     /// block's `+0xc` is overwritten from the guest type's `+0x2cc`. Vanilla faults on a missing guest type there.
     pub fn color_rep_info(self) -> i32 {
-        let info = unsafe { BFENTITY_GET_COLOR_REP_INFO.original()(self.0 as *const u32) };
+        let info = unsafe { BFENTITY_GET_COLOR_REP_INFO.hooked()(self.0 as *const u32) };
         if self.read::<u8>(guest_offsets::FLAG_0X336) != 0 {
             let guest_type = self.guest_type();
             let block: u32 = get_from_memory(info as u32 + 0x10);

@@ -164,9 +164,10 @@ pub(crate) fn run_ztguest_leaf_live_test(failure_log: &mut Option<std::fs::File>
             check(
                 &mut failures,
                 &label("getReturnBuildingString"),
-                real::get_return_building_string(guest.0) as i64,
-                guest.return_building_string() as i64,
-                GET_RETURN_BUILDING_STRING.hooked()(this) as i64,
+                // An address: widened as unsigned, since it can lie above 2 GiB.
+                real::get_return_building_string(guest.0) as u32 as i64,
+                guest.return_building_string() as u32 as i64,
+                GET_RETURN_BUILDING_STRING.hooked()(this) as u32 as i64,
             );
             check(&mut failures, &label("getRandomOK"), real::get_random_ok(guest.0) as i64, guest.random_ok() as i64, GET_RANDOM_OK.hooked()(this) as i64);
             check(&mut failures, &label("getViewingArea"), real::get_viewing_area(guest.0) as i64, guest.viewing_area() as i64, GET_VIEWING_AREA.hooked()(this) as i64);

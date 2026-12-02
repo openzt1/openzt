@@ -2586,7 +2586,7 @@ pub(crate) fn run_ztanimal_f_reduce_food_live_test(failure_log: &mut Option<std:
     save_to_memory(context + 0x10, food);
     let set_units = |units: i32| {
         let current: i32 = get_from_memory(food + 0x154);
-        unsafe { openzt_detour::generated::ztscenery::SET_AMOUNT_FOOD_UNITS_DELTA.original()(food as *const u32, units.wrapping_sub(current)) };
+        unsafe { openzt_detour::generated::ztscenery::SET_AMOUNT_FOOD_UNITS_DELTA.hooked()(food as *const u32, units.wrapping_sub(current)) };
     };
     let mut reduced_rounds = 0usize;
     for &ty in &types {

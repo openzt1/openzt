@@ -27,7 +27,7 @@
 //! decremented before its buffer is freed. Everything is freed through vanilla's own helpers.
 
 use openzt_detour::generated::{
-    bfentity::{CLEAR_BS, CLEAR_QUEUE, CONSTRUCTOR, DESTRUCTOR_0, LOAD, SAVE, SET_BS, SET_BSNEW, SET_NAME, SET_QUEUED_CALL, SET_QUEUED_CALL_NEW, SET_WORLD_POS},
+    bfentity::{CLEAR_BS, CLEAR_QUEUE, CONSTRUCTOR, DESTRUCTOR_0, LOAD, SAVE, SET_BS, SET_BSNEW, SET_NAME, SET_QUEUED_CALL, SET_QUEUED_CALL_NEW},
     gxmixer::CONSTRUCTOR as GXMIXER_CONSTRUCTOR,
     msvc_std_basic_string::BASIC_STRING_1,
     standalone::CRT_ISMBCGRAPH,
@@ -48,7 +48,15 @@ use crate::{
     write_live,
 };
 
+pub(crate) mod geometry;
+pub(crate) mod leaves;
+pub(crate) mod lifecycle;
+pub(crate) mod orientation;
+pub(crate) mod tick;
+
 pub(crate) const BFENTITY_SIZE: usize = 0x154;
+/// Vtable offset of `getIdleAnim`.
+const VTABLE_GET_IDLE_ANIM: u32 = 0x8c;
 const VTABLE_BASE: u32 = 0x0063_21a4;
 const VTABLE_BFENTITY: u32 = 0x0062_d4b4;
 
@@ -289,10 +297,10 @@ pub(crate) unsafe fn set_queued_call_new(this: u32, name: RawString, call_flag: 
     queued
 }
 
-const POSITION: u32 = 0x114;
+pub(crate) const POSITION: u32 = 0x114;
 const ID: u32 = 0x124;
-const ENTITY_TYPE: u32 = 0x128;
-const ROTATION: u32 = 0x12c;
+pub(crate) const ENTITY_TYPE: u32 = 0x128;
+pub(crate) const ROTATION: u32 = 0x12c;
 const FIELD_138: u32 = 0x138;
 const FLAG_13C: u32 = 0x13c;
 const FLAG_13F: u32 = 0x13f;
@@ -304,9 +312,9 @@ const EXTRA_BYTES: u32 = 0xfc;
 /// `GLOBAL_ZTAIMgr`, `GLOBAL_ZTApp`'s lazily set word, the app object, and the counter that numbers entities of
 /// pre-`0xb` saves.
 const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
-const APP_GUARD: u32 = 0x0063_8154;
-const APP_GUARD_INIT: u32 = 0x0044_1880;
-const APP: u32 = 0x0063_8148;
+pub(crate) const APP_GUARD: u32 = 0x0063_8154;
+pub(crate) const APP_GUARD_INIT: u32 = 0x0044_1880;
+pub(crate) const APP: u32 = 0x0063_8148;
 const APP_KEEP_NAME_FLAG: u32 = 0x4d0;
 const ENTITY_ID_COUNTER: u32 = 0x0063_8738;
 const AIMGR_ID_MODULUS: u32 = 0x124;
@@ -395,7 +403,7 @@ pub(crate) unsafe fn load_entity(this: u32, file: *const u8, version: u32) -> bo
 
     let mut position = [0i32; 3];
     let mut ok = unsafe { read_file_bytes(position.as_mut_ptr() as *mut u8, 0xc, file) };
-    unsafe { SET_WORLD_POS.original()(this as *const u32, position.as_ptr() as *const glam::IVec3) };
+    unsafe { orientation::set_world_pos(this, position.as_ptr() as u32) };
     ok &= read_into(this + ROTATION, 4);
     if gates.id {
         ok &= read_into(this + ID, 4);
@@ -671,6 +679,11 @@ pub fn init() {
     if let Err(e) = unsafe { detours::init_detours() } {
         error!("Failed to initialise bfentity detours: {e:?}");
     }
+    leaves::init();
+    geometry::init();
+    orientation::init();
+    lifecycle::init_detours();
+    tick::init_detours();
 }
 
 #[cfg(feature = "reimplementation-tests")]
@@ -681,7 +694,13 @@ pub(crate) mod live_support {
 
     /// `(name, is_enabled)` per detour.
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
-        detours::status()
+        let mut status = detours::status();
+        status.extend(super::leaves::detour_status());
+        status.extend(super::geometry::detour_status());
+        status.extend(super::orientation::detour_status());
+        status.extend(super::lifecycle::detour_status());
+        status.extend(super::tick::detour_status());
+        status
     }
 }
 

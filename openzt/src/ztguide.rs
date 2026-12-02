@@ -233,7 +233,7 @@ impl ZTGuide {
         if guide_type == 0 {
             return;
         }
-        let tile = unsafe { BFENTITY_GET_TILE.original()(self.0 as *const u32) } as u32;
+        let tile = unsafe { BFENTITY_GET_TILE.hooked()(self.0 as *const u32) } as u32;
         let radius: i32 = get_from_memory(guide_type + type_offsets::CROWD_RADIUS);
         let mut chance: i32 = get_from_memory(guide_type + type_offsets::FOLLOW_CHANCE);
         let max_group = || get_from_memory::<i32>(guide_type + type_offsets::MAX_GROUP_SIZE);
@@ -521,7 +521,7 @@ impl ZTGuide {
         if next_game_random() & 1 == 0 {
             habitat.get_random_viewing_area(true)
         } else {
-            let tile = unsafe { BFENTITY_GET_TILE.original()(self.0 as *const u32) } as u32;
+            let tile = unsafe { BFENTITY_GET_TILE.hooked()(self.0 as *const u32) } as u32;
             habitat.get_nearest_viewing_area(tile, true)
         }
     }
@@ -559,7 +559,7 @@ impl ZTGuide {
     /// `ZTGuide::tileFilter` (`0x0061b639`): whether `tile` is in the zoo and either carries the `0x8` flag (byte
     /// `+0x83`) or, with `flag` set, the guide's own tile lacks it, and has an open entity slot.
     pub fn tile_filter(self, tile: u32, flag: bool) -> bool {
-        let own_tile = unsafe { BFENTITY_GET_TILE.original()(self.0 as *const u32) } as u32;
+        let own_tile = unsafe { BFENTITY_GET_TILE.hooked()(self.0 as *const u32) } as u32;
         if tile == 0 || !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.original()(tile as *const u32, 0) }) {
             return false;
         }
@@ -587,7 +587,7 @@ impl ZTGuide {
         if get_from_memory::<u8>(tile + tile_offsets::FLAGS_83) & 0x8 != 0 {
             return 1;
         }
-        let own_tile = unsafe { BFENTITY_GET_TILE.original()(this) } as u32;
+        let own_tile = unsafe { BFENTITY_GET_TILE.hooked()(this) } as u32;
         if get_from_memory::<u8>(own_tile + tile_offsets::FLAGS_83) & 0x8 == 0 {
             max_cost - 3
         } else {

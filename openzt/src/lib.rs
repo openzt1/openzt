@@ -161,6 +161,9 @@ mod bfbehaviorset;
 /// bfentity module reimplements `BFEntity`'s constructor, the base of every entity class.
 mod bfentity;
 
+/// ztscenery module reimplements `ZTScenery`, the base of buildings, fences, food, paths and rubble.
+mod ztscenery;
+
 /// bfunit module reimplements `BFUnit::getMoveAnimSpeed`.
 mod bfunit;
 
@@ -327,6 +330,7 @@ mod zoo_init {
             bfscriptmgr::init();
             bfbehaviorset::init();
             bfentity::init();
+            ztscenery::init();
             bfunit::init();
             gxmixer::init();
             ztshow::init();

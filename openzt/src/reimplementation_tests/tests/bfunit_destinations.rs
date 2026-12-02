@@ -291,7 +291,7 @@ pub(crate) fn run_bfunit_teleport_test(failure_log: &mut Option<std::fs::File>) 
                     place_at(unit, from);
                     let units_on = |tile: u32| crate::vanilla_list::nodes(get_from_memory(tile)).count();
                     let before = units_on(tile);
-                    let answer = if port { u32::from(BFUnit(unit).teleport(tile)) } else { real::teleport(unit, tile) & 0xff };
+                    let answer = if port { BFUnit(unit).teleport(tile) } else { real::teleport(unit, tile) };
                     let own = unsafe { BFENTITY_GET_TILE.hooked()(unit as *const u32) } as u32;
                     let state = (answer, position(unit), units_on(tile) - before, own == tile, get_from_memory::<u8>(unit + bfunit_offsets::MOVING));
                     crate::vanilla_list::remove_matching(get_from_memory(tile), unit);
@@ -302,7 +302,7 @@ pub(crate) fn run_bfunit_teleport_test(failure_log: &mut Option<std::fs::File>) 
             }
         }
         let (a, b) = (build_unit(ty), build_unit(ty));
-        compare(&mut failures, "teleport null", real::teleport(a, 0) & 0xff, u32::from(BFUnit(b).teleport(0)));
+        compare(&mut failures, "teleport null", real::teleport(a, 0), BFUnit(b).teleport(0));
         destroy_unit(a);
         destroy_unit(b);
     }

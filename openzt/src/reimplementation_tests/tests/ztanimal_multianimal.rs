@@ -254,6 +254,11 @@ pub(crate) fn run_ztanimal_add_remove_live_test(failure_log: &mut Option<std::fs
             (0x80u32..0x88).map(|o| get_from_memory::<u8>(tile + o)).collect(),
         )
     };
+    // A first add and remove changes some of the animal's fields, so one runs before the poles are compared.
+    real::remove_from_map(animal.0, true);
+    real::add_to_map(animal.0);
+    real::remove_from_map(animal.0, false);
+    real::add_to_map(animal.0);
     for flag in [false, true] {
         let mut outcomes = Vec::new();
         for pole in 0..3usize {

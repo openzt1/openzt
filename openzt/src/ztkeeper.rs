@@ -368,7 +368,7 @@ impl ZTKeeper {
     pub fn in_target_habitat(self) -> bool {
         let target_tile: u32 = get_from_memory(self.0 + unit_offsets::TARGET_TILE);
         let target_habitat = call_slot_1(self.0, slots::GET_HABITAT_FROM_TILE, target_tile);
-        let current_tile = unsafe { BFENTITY_GET_TILE.original()(self.0 as *const u32) } as u32;
+        let current_tile = unsafe { BFENTITY_GET_TILE.hooked()(self.0 as *const u32) } as u32;
         target_habitat == call_slot_1(self.0, slots::GET_HABITAT_FROM_TILE, current_tile)
     }
 

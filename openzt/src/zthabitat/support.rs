@@ -657,7 +657,7 @@ pub fn swap_fence_positions(world_map_ptr: u32, fence_a: u32, fence_b: u32) {
     save_to_memory(fence_b + 0xb4, virtual_pos_for_b[0]);
     save_to_memory(fence_b + 0xb8, virtual_pos_for_b[1]);
     save_to_memory(fence_b + 0xbc, virtual_pos_for_b[2]);
-    unsafe { BFENTITY_SET_WORLD_POS.original()(fence_b as *const u32, &fence_a_pos as *const IVec3) };
+    unsafe { BFENTITY_SET_WORLD_POS.hooked()(fence_b as *const u32, &fence_a_pos as *const IVec3) };
     save_to_memory(fence_b + 0x12c, fence_a_rotation);
 
     let mut virtual_pos_for_a = [0i32; 3];
@@ -667,7 +667,7 @@ pub fn swap_fence_positions(world_map_ptr: u32, fence_a: u32, fence_b: u32) {
     save_to_memory(fence_a + 0xb4, virtual_pos_for_a[0]);
     save_to_memory(fence_a + 0xb8, virtual_pos_for_a[1]);
     save_to_memory(fence_a + 0xbc, virtual_pos_for_a[2]);
-    unsafe { BFENTITY_SET_WORLD_POS.original()(fence_a as *const u32, &fence_b_pos as *const IVec3) };
+    unsafe { BFENTITY_SET_WORLD_POS.hooked()(fence_a as *const u32, &fence_b_pos as *const IVec3) };
     save_to_memory(fence_a + 0x12c, fence_b_rotation);
 
     unsafe {

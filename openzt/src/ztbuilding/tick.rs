@@ -208,7 +208,7 @@ fn free_events(begin: u32, capacity: u32) {
 /// animation's reference count is back where it started plus whatever `use_it` kept.
 // The `1` passed to the insert is an element count in a pointer-typed argument, not a dangling pointer.
 #[allow(clippy::manual_dangling_ptr)]
-fn with_link_vector(anim: u32, sound: u32, use_it: impl FnOnce(u32)) {
+pub(crate) fn with_link_vector(anim: u32, sound: u32, use_it: impl FnOnce(u32)) {
     let adjust = |anim: u32, by: i32| save_to_memory(anim + ANIM_REFCOUNT, get_from_memory::<i32>(anim + ANIM_REFCOUNT).wrapping_add(by));
     let link = [anim, sound, 0];
     adjust(anim, 1);
