@@ -717,9 +717,21 @@ struct Populated {
     tree_blocks: Vec<u32>,
 }
 
+/// Makes sure the pool's `0x18`-byte freelist is deeper than any walk in [`freelist_order`]. The walk reads past the
+/// blocks a case frees into whatever was already free (and the real pole's leftovers), so a run that starts with a shallow
+/// list, which depends on what the game freed before the test, would end the real pole's walk early and not the port's.
+fn deepen_freelist() {
+    const BLOCKS: usize = 64;
+    let blocks: Vec<u32> = (0..BLOCKS).map(|_| unsafe { POOL_ALLOCATE.original()(0x18) } as u32).collect();
+    for block in blocks {
+        unsafe { POOL_DEALLOCATE.original()(block as *const u32, 0x18) };
+    }
+}
+
 /// Fills a finder's list with `list_steps` path nodes and its tree with five entries: hand-linked pool nodes for a
 /// vanilla-shaped tree, entries recorded through the port for a Rust one.
 fn populate(finder: u32, list_steps: usize) -> Populated {
+    deepen_freelist();
     let pool = || unsafe { POOL_ALLOCATE.original()(0x18) } as u32;
     let sentinel: u32 = get_from_memory(finder + PATH_LIST);
     let mut known = vec![sentinel];
