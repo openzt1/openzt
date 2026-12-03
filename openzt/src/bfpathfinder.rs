@@ -352,8 +352,17 @@ mod node_tree {
         unsafe { &mut *(get_from_memory::<u32>(head + MAP_SLOT) as *mut IdMap) }
     }
 
+    /// Whether `head` is a port-built tree head. Outside the test build every finder is port-built (vanilla's
+    /// constructor is detoured, and only the tests' real poles make vanilla-shaped finders), so this skips the registry.
     pub(super) fn is_rust_owned(head: u32) -> bool {
-        head != 0 && rust_blocks::is_owned(head)
+        #[cfg(feature = "reimplementation-tests")]
+        {
+            head != 0 && rust_blocks::is_owned(head)
+        }
+        #[cfg(not(feature = "reimplementation-tests"))]
+        {
+            head != 0
+        }
     }
 
     /// Gives `finder` an empty tree.
@@ -717,8 +726,8 @@ fn erase_tree(mut node: u32) {
     }
 }
 
-/// Empties the finder's tree when it holds any. A Rust tree keeps its map; a vanilla-shaped one (a finder built by
-/// vanilla's constructor) has its nodes returned to the freelist.
+/// Empties the finder's tree when it holds any. A Rust tree keeps its map; in the test build a vanilla-shaped one (a
+/// finder built by a real pole's vanilla constructor) has its nodes returned to the freelist.
 fn clear_tree(finder: u32) {
     if get_from_memory::<u32>(finder + finder::TREE_SIZE) == 0 {
         return;
@@ -728,6 +737,13 @@ fn clear_tree(finder: u32) {
         node_tree::clear(finder);
         return;
     }
+    #[cfg(feature = "reimplementation-tests")]
+    clear_vanilla_tree(finder, head);
+}
+
+/// Empties a vanilla-shaped tree: its nodes go back to the freelist and the head is relinked to itself.
+#[cfg(feature = "reimplementation-tests")]
+fn clear_vanilla_tree(finder: u32, head: u32) {
     let mut node: u32 = get_from_memory(head + 4);
     while node != 0 {
         erase_tree(get_from_memory(node + 0xc));
@@ -997,9 +1013,12 @@ pub(crate) fn destruct(finder: u32) {
     node_array::free(get_from_memory(finder + finder::NODE_ARRAY));
     clear_tree(finder);
     let head: u32 = get_from_memory(finder + finder::TREE_HEAD);
-    if node_tree::is_rust_owned(head) {
+    let rust_owned = node_tree::is_rust_owned(head);
+    if rust_owned {
         node_tree::destroy(finder);
-    } else if head != 0 {
+    }
+    #[cfg(feature = "reimplementation-tests")]
+    if !rust_owned && head != 0 {
         push_freelist(head);
     }
     let sentinel: u32 = get_from_memory(finder + finder::PATH_LIST);
