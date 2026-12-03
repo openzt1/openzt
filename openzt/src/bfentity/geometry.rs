@@ -358,17 +358,19 @@ pub(crate) unsafe fn inside_pos(this: u32, out: u32, target: u32) -> bool {
                 found = neighbour(map, from, direction);
                 left_map |= found == 0;
                 let mut step = 1;
-                while distance > 0 {
-                    let current = found;
-                    if is_here(current) {
-                        break;
-                    }
-                    found = neighbour(map, current, direction);
-                    left_map |= found == 0;
-                    step += 1;
-                    from = current;
-                    if step > distance {
-                        break;
+                if distance > 0 {
+                    loop {
+                        let current = found;
+                        if is_here(current) {
+                            break;
+                        }
+                        found = neighbour(map, current, direction);
+                        left_map |= found == 0;
+                        step += 1;
+                        from = current;
+                        if step > distance {
+                            break;
+                        }
                     }
                 }
             }
