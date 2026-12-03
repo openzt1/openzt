@@ -8,8 +8,8 @@
 //! The open heap is a `vector<Node*>` ordered by `f` as MSVC's `make_heap`/`push_heap`/`pop_heap` order it (the
 //! comparison is strictly-greater on `f`, ties break by the position the algorithm leaves them in), so the heap
 //! operations are written out step for step; paths depend on the order among equal `f`. A node reached more cheaply
-//! while it is already open re-makes the whole heap. The id tree (`std::map<int, Node*>`) is read here and grown through
-//! vanilla's own insert, which allocates from the shared freelist. The two `if (GLOBAL_INI_DEBUG_LOGCUTOFF < 4)` dump
+//! while it is already open re-makes the whole heap. The id tree (vanilla's `std::map<int, Node*>`) is a Rust hash map
+//! (`node_tree`). The two `if (GLOBAL_INI_DEBUG_LOGCUTOFF < 4)` dump
 //! calls in `findPath` and `makePath` only write log lines and are not ported.
 //!
 //! ## Finder fields read here
@@ -25,14 +25,19 @@
 //! so the arithmetic here runs as x87 instructions too (see the `x87` module) rather than as SSE `f64`.
 //!
 //! ## Storage
-//! The constructor, destructor, `init`, `clearLists`, `makeID` and `setNodeMax` manage the finder's own containers in
-//! place, byte-compatible with vanilla (the finder is embedded in `BFAIMgr` and the search is still vanilla): the open
-//! heap vector (`+0x60`), the result path list (`+0x70`, 20-byte nodes), the node array (`+0x74`, `operator_new`) and
-//! the node tree (`+0x7c`, 24-byte nodes). Tree and list nodes go back onto the shared freelist (`DAT_00638008`); the
-//! two container heads come from vanilla's own constructors because their slow path refills the pool.
+//! The constructor, destructor, `init`, `clearLists`, `makeID` and `setNodeMax` manage the finder's containers in place at
+//! vanilla's offsets (the finder is embedded in `BFAIMgr`). Nothing in vanilla reads the heap, the node array or the id
+//! tree, so Rust owns all three: the open heap vector's buffer (`+0x60`, see `heap_buffer`), the node array (`+0x74`, see
+//! `node_array`) and the id tree (`+0x7c`, see `node_tree`). The result path list (`+0x70`, 20-byte nodes) stays vanilla,
+//! because the unit's path list is copied from it; its nodes go back onto the shared freelist (`DAT_00638008`), and its
+//! head comes from vanilla's own constructor because that constructor's slow path refills the pool.
+//!
+//! A finder built by vanilla's own constructor (a test's "real" pole) holds vanilla-allocated blocks and a vanilla-shaped
+//! tree; the port frees and clears those the vanilla way, and `makeID` stays the vanilla-shape tree eraser that vanilla's
+//! `init`, `clearLists` and destructor reach through their detoured calls.
 //!
 //! `LIST24_CTOR`'s `generated.rs` entry omits the one stack argument the function pops (`RET 4`), so it is declared
-//! locally, as is the node tree's constructor (`0x00404fd6`, no entry).
+//! locally.
 //!
 //! `getPenultimatePos`'s `generated.rs` entry lists the list pointer first; the body takes the output position first
 //! and the list second, so it is declared locally as well.
@@ -40,15 +45,14 @@
 use openzt_detour::{
     generated::{
         bfmap::GET_DIRECTION_1 as MAP_GET_DIRECTION,
-        bfpathfinder::{CLEAR_LISTS, CONSTRUCTOR, DESTRUCTOR, FIND_PATH, INIT, MAKE_ID, SET_NODE_MAX, VALIDATE},
+        bfpathfinder::{CLEAR_LISTS, CONSTRUCTOR, COST, DESTRUCTOR, ESTIMATE, FIND_PATH, GET_PENULTIMATE_POS, INIT, MAKE_ID, SET_NODE_MAX, VALIDATE},
         bfpathfinderinfo::GET as BFPATHFINDERINFO_GET,
         bfunit::GET_PATH_COST,
+        msvc_std_list24::LIST24_CTOR as LIST_CTOR,
         msvc_std_list_ivec3::INSERT_IVEC3,
-        msvc_std_vectorint::INSERT_N as HEAP_INSERT_N,
         poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -59,12 +63,6 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     vanilla_list::NodeList,
 };
-
-pub(crate) const ESTIMATE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const [i32; 3], *const [i32; 3], *const u32) -> f64> = FunctionDef::new(0x0041_5247);
-pub(crate) const COST: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *const [i32; 3], *const u32) -> f64> = FunctionDef::new(0x0041_53e3);
-const LIST_CTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32) -> *const u32> = FunctionDef::new(0x0040_6db6);
-const TREE_CTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32) -> *const u32> = FunctionDef::new(0x0040_4fd6);
-pub(crate) const GET_PENULTIMATE_POS: FunctionDef<unsafe extern "cdecl" fn(*mut i32, *const u32) -> *mut i32> = FunctionDef::new(0x0042_bb16);
 
 mod finder {
     pub const MAP: u32 = 0x08;
@@ -289,7 +287,6 @@ const UNIT_STATE: u32 = 0x1bc;
 
 /// `std::map<int, Node*>::insert(hint, pair)` (`0x0040a01d`, `RET 0xc`): writes the iterator of the new tree node to
 /// the first argument.
-const TREE_INSERT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, u32, *const [i32; 2])> = FunctionDef::new(0x0040_a01d);
 
 fn node_f64(node: u32, field: u32) -> f64 {
     get_from_memory(node + field)
@@ -314,19 +311,94 @@ fn node_id(finder: u32, position: [i32; 3]) -> i32 {
     }
 }
 
-/// The first tree node whose key is not below `key`, or the head when there is none.
-fn tree_lower_bound(head: u32, key: i32) -> u32 {
-    let mut candidate = head;
-    let mut node: u32 = get_from_memory(head + 4);
-    while node != 0 {
-        if get_from_memory::<i32>(node + 0x10) < key {
-            node = get_from_memory(node + 0xc);
-        } else {
-            candidate = node;
-            node = get_from_memory(node + 8);
+/// The node tree (`finder+0x7c`): the position id -> search node map `getNode` consults. Rust owns it as a hash map; the
+/// finder's tree head is a small block this module allocates, whose first sixteen bytes hold the empty-tree shape vanilla's
+/// head has (the storage tests compare them) and whose last word points at the map. A finder built by vanilla's constructor
+/// (a test's "real" pole) has a vanilla tree instead, so the cold paths ([`clear`], [`destroy`]) check
+/// [`rust_blocks`] for the head and fall back to vanilla's shape for any other; only the port's own search reads a tree
+/// through [`find`] and [`insert`], on finders the port built.
+mod node_tree {
+    use super::{finder, rust_blocks};
+    use crate::util::{get_from_memory, save_to_memory};
+    use std::collections::HashMap;
+    use std::hash::{BuildHasherDefault, Hasher};
+
+    /// Multiplicative hash of the id; the ids are dense row-major positions, so the default SipHash is wasted work.
+    #[derive(Default)]
+    pub(super) struct IdHasher(u64);
+
+    impl Hasher for IdHasher {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            for &byte in bytes {
+                self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        fn write_i32(&mut self, id: i32) {
+            self.0 = u64::from(id as u32).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         }
     }
-    candidate
+
+    type IdMap = HashMap<i32, u32, BuildHasherDefault<IdHasher>>;
+
+    /// Bytes of the head block: vanilla's sixteen plus the map pointer.
+    const HEAD_BYTES: u32 = 0x14;
+    const MAP_SLOT: u32 = 0x10;
+
+    fn map<'a>(finder: u32) -> &'a mut IdMap {
+        let head: u32 = get_from_memory(finder + finder::TREE_HEAD);
+        unsafe { &mut *(get_from_memory::<u32>(head + MAP_SLOT) as *mut IdMap) }
+    }
+
+    pub(super) fn is_rust_owned(head: u32) -> bool {
+        head != 0 && rust_blocks::is_owned(head)
+    }
+
+    /// Gives `finder` an empty tree.
+    pub(super) fn create(finder: u32) {
+        let head = rust_blocks::allocate(HEAD_BYTES, 4);
+        save_to_memory(head, 0u8);
+        save_to_memory(head + 4, 0u32);
+        save_to_memory(head + 8, head);
+        save_to_memory(head + 0xc, head);
+        save_to_memory(head + MAP_SLOT, Box::into_raw(Box::<IdMap>::default()) as u32);
+        save_to_memory(finder + finder::TREE_HEAD, head);
+        save_to_memory(finder + finder::TREE_SIZE, 0u32);
+    }
+
+    /// The node recorded for `id`.
+    pub(super) fn find(finder: u32, id: i32) -> Option<u32> {
+        map(finder).get(&id).copied()
+    }
+
+    /// Records `node` for `id` (which is not in the tree) and counts it.
+    pub(super) fn insert(finder: u32, id: i32, node: u32) {
+        map(finder).insert(id, node);
+        let size: u32 = get_from_memory(finder + finder::TREE_SIZE);
+        save_to_memory(finder + finder::TREE_SIZE, size + 1);
+    }
+
+    /// Empties the tree, keeping its capacity.
+    pub(super) fn clear(finder: u32) {
+        map(finder).clear();
+        save_to_memory(finder + finder::TREE_SIZE, 0u32);
+    }
+
+    /// Frees the map and the head block.
+    pub(super) fn destroy(finder: u32) {
+        let head: u32 = get_from_memory(finder + finder::TREE_HEAD);
+        drop(unsafe { Box::from_raw(get_from_memory::<u32>(head + MAP_SLOT) as *mut IdMap) });
+        rust_blocks::release(head);
+        save_to_memory(finder + finder::TREE_HEAD, 0u32);
+    }
+
+    /// Entry count, for the tests.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(super) fn len(finder: u32) -> usize {
+        map(finder).len()
+    }
 }
 
 /// `getNode`: the search node for `position`, found through the id tree or taken from the node array. Answers `0`
@@ -334,11 +406,8 @@ fn tree_lower_bound(head: u32, key: i32) -> u32 {
 fn get_node(finder: u32, position: [i32; 3], unit: u32) -> u32 {
     let _ = unit;
     let id = node_id(finder, position);
-    let tree = finder + finder::TREE_HEAD;
-    let head: u32 = get_from_memory(tree);
-    let candidate = tree_lower_bound(head, id);
-    if candidate != head && !(id < get_from_memory::<i32>(candidate + 0x10)) {
-        return get_from_memory(candidate + 0x14);
+    if let Some(node) = node_tree::find(finder, id) {
+        return node;
     }
     let used: i32 = get_from_memory(finder + finder::NODES_USED);
     if get_from_memory::<i32>(finder + finder::NODE_MAX) <= used {
@@ -347,10 +416,7 @@ fn get_node(finder: u32, position: [i32; 3], unit: u32) -> u32 {
     }
     let node = get_from_memory::<u32>(finder + finder::NODE_ARRAY).wrapping_add((used as u32).wrapping_mul(NODE_ARRAY_STRIDE));
     save_to_memory(finder + finder::NODES_USED, used + 1);
-    let mut inserted = 0u32;
-    let entry = [id, 0];
-    unsafe { TREE_INSERT.original()(tree as *const u32, &mut inserted, candidate, &entry) };
-    save_to_memory(inserted + 0x14, node);
+    node_tree::insert(finder, id, node);
     for (index, value) in position.into_iter().enumerate() {
         save_to_memory(node + search_node::POSITION + index as u32 * 4, value);
     }
@@ -378,12 +444,12 @@ fn after(a: u32, b: u32) -> bool {
     node_f64(a, search_node::F) > node_f64(b, search_node::F)
 }
 
-/// `addOpenNode`: appends `node` to the open heap (through vanilla's `insert_n` when the buffer is full) and sifts it
+/// `addOpenNode`: appends `node` to the open heap (growing the buffer as `insert_n` does when it is full) and sifts it
 /// up, then marks it open.
 fn add_open_node(finder: u32, node: u32) {
     let end: u32 = get_from_memory(finder + finder::HEAP_END);
     if end == get_from_memory::<u32>(finder + finder::HEAP_CAPACITY_END) {
-        unsafe { HEAP_INSERT_N.original()((finder + finder::HEAP_BEGIN) as *const i32, end as *const u32, &node, 1) };
+        heap_buffer::push_back_full(finder + finder::HEAP_BEGIN, node);
     } else {
         if end != 0 {
             save_to_memory(end, node);
@@ -651,12 +717,17 @@ fn erase_tree(mut node: u32) {
     }
 }
 
-/// Erases every node of the finder's tree and leaves it empty, when it holds any.
+/// Empties the finder's tree when it holds any. A Rust tree keeps its map; a vanilla-shaped one (a finder built by
+/// vanilla's constructor) has its nodes returned to the freelist.
 fn clear_tree(finder: u32) {
     if get_from_memory::<u32>(finder + finder::TREE_SIZE) == 0 {
         return;
     }
     let head: u32 = get_from_memory(finder + finder::TREE_HEAD);
+    if node_tree::is_rust_owned(head) {
+        node_tree::clear(finder);
+        return;
+    }
     let mut node: u32 = get_from_memory(head + 4);
     while node != 0 {
         erase_tree(get_from_memory(node + 0xc));
@@ -684,12 +755,144 @@ pub(crate) fn clear_lists(finder: u32) {
     clear_tree(finder);
 }
 
+/// Blocks the finder's containers own, allocated by Rust. Nothing in vanilla reads or frees the node array or the open
+/// heap's buffer (every `BFPathFinder` method is ported), so both come from Rust's allocator and are freed there. A block is
+/// freed by whoever allocated it: [`rust_blocks::release`] answers whether a block is one of ours, and the callers hand any
+/// other block (one vanilla built, such as a finder constructed through the real constructor in a test) back to the
+/// allocator it came from.
+mod rust_blocks {
+    use std::alloc::{alloc, dealloc, Layout};
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+
+    /// Block address -> layout, for every block this module allocated.
+    static OWNED: LazyLock<Mutex<HashMap<u32, Layout>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+    #[cfg(feature = "reimplementation-tests")]
+    thread_local! {
+        /// While set, callers use vanilla's allocators, so a finder built by a "real" pole (vanilla's constructor reaches
+        /// the ported `init`, and vanilla's destructor frees the containers inline) owns blocks vanilla can free.
+        static VANILLA_ALLOCATOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(super) fn vanilla_allocator() -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        {
+            VANILLA_ALLOCATOR.with(|flag| flag.get())
+        }
+        #[cfg(not(feature = "reimplementation-tests"))]
+        {
+            false
+        }
+    }
+
+    /// Runs `body` with the finder's containers allocated by vanilla's allocators.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(super) fn with_vanilla_allocator<R>(body: impl FnOnce() -> R) -> R {
+        let previous = VANILLA_ALLOCATOR.with(|flag| flag.replace(true));
+        let result = body();
+        VANILLA_ALLOCATOR.with(|flag| flag.set(previous));
+        result
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(super) fn is_owned(block: u32) -> bool {
+        OWNED.lock().unwrap().contains_key(&block)
+    }
+
+    /// A block of `bytes` (at least `align`), or `0` when the allocation fails.
+    pub(super) fn allocate(bytes: u32, align: usize) -> u32 {
+        let layout = Layout::from_size_align((bytes as usize).max(align), align).expect("finder block layout");
+        let block = unsafe { alloc(layout) } as u32;
+        if block != 0 {
+            OWNED.lock().unwrap().insert(block, layout);
+        }
+        block
+    }
+
+    /// Frees `block` and answers `true` when this module allocated it; answers `false` and leaves it alone otherwise.
+    pub(super) fn release(block: u32) -> bool {
+        match OWNED.lock().unwrap().remove(&block) {
+            Some(layout) => {
+                unsafe { dealloc(block as *mut u8, layout) };
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// The node array (`finder+0x74`): `0x38`-byte search nodes.
+mod node_array {
+    use super::{rust_blocks, NODE_ARRAY_STRIDE, OPERATOR_DELETE, OPERATOR_NEW};
+
+    /// A block for `count` nodes, or `0` when the allocation fails (as `operator new` would answer).
+    pub(super) fn allocate(count: u32) -> u32 {
+        let bytes = count.wrapping_mul(NODE_ARRAY_STRIDE);
+        if rust_blocks::vanilla_allocator() {
+            return unsafe { OPERATOR_NEW.original()(bytes) } as u32;
+        }
+        rust_blocks::allocate(bytes, 8)
+    }
+
+    /// Frees a block from [`allocate`] or, for one vanilla allocated, through `operator delete`. `0` is a no-op.
+    pub(super) fn free(block: u32) {
+        if block != 0 && !rust_blocks::release(block) {
+            unsafe { OPERATOR_DELETE.original()(block) };
+        }
+    }
+}
+
+/// The open heap's buffer (`finder+0x60`..`+0x68`, a `vector<Node*>`).
+mod heap_buffer {
+    use super::{rust_blocks, POOL_ALLOCATE, POOL_DEALLOCATE};
+    use crate::util::{get_from_memory, save_to_memory};
+
+    /// A buffer for `count` pointers; `0` for none, as the vector's allocator answers for zero.
+    pub(super) fn allocate(count: u32) -> u32 {
+        if count == 0 {
+            return 0;
+        }
+        if rust_blocks::vanilla_allocator() {
+            return unsafe { POOL_ALLOCATE.original()(count.wrapping_mul(4)) } as u32;
+        }
+        rust_blocks::allocate(count.wrapping_mul(4), 4)
+    }
+
+    /// Frees a buffer of `capacity_bytes` from [`allocate`] or, for one vanilla allocated, back to vanilla's pool.
+    pub(super) fn free(block: u32, capacity_bytes: u32) {
+        if block != 0 && !rust_blocks::release(block) {
+            unsafe { POOL_DEALLOCATE.original()(block as *const u32, capacity_bytes) };
+        }
+    }
+
+    /// `vector<Node*>::insert_n` of one element at the end of a full vector: vanilla's growth policy (the new capacity is
+    /// the size plus the larger of one and the size) with the copy, the append and the release of the old buffer.
+    /// `triple` is the address of the vector's begin word.
+    pub(super) fn push_back_full(triple: u32, node: u32) {
+        let begin: u32 = get_from_memory(triple);
+        let end: u32 = get_from_memory(triple + 4);
+        let capacity_end: u32 = get_from_memory(triple + 8);
+        let size = end.wrapping_sub(begin) >> 2;
+        let new_capacity = size.wrapping_add(size.max(1));
+        let buffer = allocate(new_capacity);
+        for index in 0..size {
+            save_to_memory(buffer + index * 4, get_from_memory::<u32>(begin + index * 4));
+        }
+        save_to_memory(buffer + size * 4, node);
+        free(begin, capacity_end.wrapping_sub(begin));
+        save_to_memory(triple, buffer);
+        save_to_memory(triple + 4, buffer + (size + 1) * 4);
+        save_to_memory(triple + 8, buffer + new_capacity * 4);
+    }
+}
+
 /// `BFPathFinder::setNodeMax`: replaces the node array with `count` fresh nodes (every field at its "unvisited"
 /// value) and grows the open heap's buffer to hold `count` entries when it is smaller.
 pub(crate) fn set_node_max(finder: u32, count: u32) {
     save_to_memory(finder + finder::NODE_MAX, count);
-    unsafe { OPERATOR_DELETE.original()(get_from_memory(finder + finder::NODE_ARRAY)) };
-    let nodes = unsafe { OPERATOR_NEW.original()(count.wrapping_mul(NODE_ARRAY_STRIDE)) } as u32;
+    node_array::free(get_from_memory(finder + finder::NODE_ARRAY));
+    let nodes = node_array::allocate(count);
     if nodes != 0 && (count as i32) >= 1 {
         for index in 0..count {
             let node = nodes + index * NODE_ARRAY_STRIDE;
@@ -711,12 +914,12 @@ pub(crate) fn set_node_max(finder: u32, count: u32) {
     }
     let end: u32 = get_from_memory(finder + finder::HEAP_END);
     let used = end.wrapping_sub(begin) as i32 >> 2;
-    let buffer = if count == 0 { 0 } else { (unsafe { POOL_ALLOCATE.original()(count.wrapping_mul(4)) }) as u32 };
+    let buffer = heap_buffer::allocate(count);
     if begin != 0 {
         for index in 0..used.max(0) as u32 {
             save_to_memory(buffer + index * 4, get_from_memory::<u32>(begin + index * 4));
         }
-        unsafe { POOL_DEALLOCATE.original()(begin as *const u32, capacity.wrapping_mul(4)) };
+        heap_buffer::free(begin, capacity.wrapping_mul(4));
     }
     save_to_memory(finder + finder::HEAP_BEGIN, buffer);
     save_to_memory(finder + finder::HEAP_CAPACITY_END, buffer.wrapping_add(count.wrapping_mul(4)));
@@ -767,17 +970,9 @@ pub(crate) fn construct(finder: u32, map: u32, min_cost: u32) {
     for offset in [finder::HEAP_BEGIN, finder::HEAP_END, finder::HEAP_CAPACITY_END] {
         save_to_memory(finder + offset, 0u32);
     }
-    unsafe {
-        LIST_CTOR.original()((finder + finder::PATH_LIST) as *const u32, 0);
-        TREE_CTOR.original()((finder + finder::TREE_HEAD) as *const u32, 0);
-    }
-    save_to_memory(finder + finder::TREE_SIZE, 0u32);
+    unsafe { LIST_CTOR.original()((finder + finder::PATH_LIST) as *const u32, 0) };
+    node_tree::create(finder);
     save_to_memory(finder + finder::TREE_FLAG, min_cost as u8);
-    let head: u32 = get_from_memory(finder + finder::TREE_HEAD);
-    save_to_memory(head, 0u8);
-    save_to_memory(head + 4, 0u32);
-    save_to_memory(head + 8, head);
-    save_to_memory(head + 0xc, head);
     save_to_memory(finder, base() + VTABLE_RVA);
     save_to_memory(finder + finder::NODE_ARRAY, 0u32);
     save_to_memory(finder + finder::MIN_COST, min_cost);
@@ -799,10 +994,12 @@ pub(crate) fn construct(finder: u32, map: u32, min_cost: u32) {
 pub(crate) fn destruct(finder: u32) {
     save_to_memory(finder, base() + VTABLE_RVA);
     clear_lists(finder);
-    unsafe { OPERATOR_DELETE.original()(get_from_memory(finder + finder::NODE_ARRAY)) };
+    node_array::free(get_from_memory(finder + finder::NODE_ARRAY));
     clear_tree(finder);
     let head: u32 = get_from_memory(finder + finder::TREE_HEAD);
-    if head != 0 {
+    if node_tree::is_rust_owned(head) {
+        node_tree::destroy(finder);
+    } else if head != 0 {
         push_freelist(head);
     }
     let sentinel: u32 = get_from_memory(finder + finder::PATH_LIST);
@@ -811,7 +1008,7 @@ pub(crate) fn destruct(finder: u32) {
     let begin: u32 = get_from_memory(finder + finder::HEAP_BEGIN);
     if begin != 0 {
         let bytes = (get_from_memory::<u32>(finder + finder::HEAP_CAPACITY_END).wrapping_sub(begin) as i32 >> 2) as u32 * 4;
-        unsafe { POOL_DEALLOCATE.original()(begin as *const u32, bytes) };
+        heap_buffer::free(begin, bytes);
     }
 }
 
@@ -820,13 +1017,13 @@ mod detours {
     use super::*;
 
     #[detour(ESTIMATE)]
-    unsafe extern "thiscall" fn estimate_detour(this: *const u32, from: *const [i32; 3], to: *const [i32; 3], _unit: *const u32) -> f64 {
-        estimate(this as u32, unsafe { *from }, unsafe { *to })
+    unsafe extern "thiscall" fn estimate_detour(this: *const u32, from: *const glam::i32::IVec3, to: *const glam::i32::IVec3, _unit: *const u32) -> f64 {
+        estimate(this as u32, unsafe { *(from as *const [i32; 3]) }, unsafe { *(to as *const [i32; 3]) })
     }
 
     #[detour(COST)]
-    unsafe extern "thiscall" fn cost_detour(this: *const u32, node: *const u32, to: *const [i32; 3], unit: *const u32) -> f64 {
-        unsafe { cost(this as u32, node as u32, *to, unit as u32) }
+    unsafe extern "thiscall" fn cost_detour(this: *const u32, node: *const u32, to: *const glam::i32::IVec3, unit: *const u32) -> f64 {
+        unsafe { cost(this as u32, node as u32, *(to as *const [i32; 3]), unit as u32) }
     }
 
     #[detour(VALIDATE)]
@@ -873,7 +1070,7 @@ mod detours {
     }
 
     #[detour(GET_PENULTIMATE_POS)]
-    unsafe extern "cdecl" fn get_penultimate_pos_detour(out: *mut i32, list: *const u32) -> *mut i32 {
+    unsafe extern "cdecl" fn get_penultimate_pos_detour(out: *const u32, list: *const i32) -> *const u32 {
         let position = penultimate_pos(get_from_memory(list as u32));
         for (index, value) in position.into_iter().enumerate() {
             save_to_memory(out as u32 + index as u32 * 4, value);
@@ -885,10 +1082,10 @@ mod detours {
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
         pub(crate) fn estimate(finder: u32, from: &[i32; 3], to: &[i32; 3]) -> f64 {
-            unsafe { super::ESTIMATE_DETOUR.call(finder as *const u32, from, to, std::ptr::null()) }
+            unsafe { super::ESTIMATE_DETOUR.call(finder as *const u32, from.as_ptr() as *const _, to.as_ptr() as *const _, std::ptr::null()) }
         }
         pub(crate) fn cost(finder: u32, node: u32, to: &[i32; 3], unit: u32) -> f64 {
-            unsafe { super::COST_DETOUR.call(finder as *const u32, node as *const u32, to, unit as *const u32) }
+            unsafe { super::COST_DETOUR.call(finder as *const u32, node as *const u32, to.as_ptr() as *const _, unit as *const u32) }
         }
         pub(crate) fn validate(finder: u32, node: u32, to: &[i32; 3], unit: u32) -> u32 {
             unsafe { super::VALIDATE_DETOUR.call(finder as *const u32, node as *const u32, to.as_ptr() as *const _, unit as *const u32) }
@@ -897,13 +1094,13 @@ mod detours {
             unsafe { super::CLEAR_LISTS_DETOUR.call(finder as *const u32) }
         }
         pub(crate) fn set_node_max(finder: u32, count: u32) {
-            unsafe { super::SET_NODE_MAX_DETOUR.call(finder as *const u32, count) }
+            super::rust_blocks::with_vanilla_allocator(|| unsafe { super::SET_NODE_MAX_DETOUR.call(finder as *const u32, count) })
         }
         pub(crate) fn init(finder: u32) {
-            unsafe { super::INIT_DETOUR.call(finder as *const u32) }
+            super::rust_blocks::with_vanilla_allocator(|| unsafe { super::INIT_DETOUR.call(finder as *const u32) })
         }
         pub(crate) fn constructor(finder: u32, map: u32, min_cost: u32) {
-            unsafe { super::CONSTRUCTOR_DETOUR.call(finder as *const u32, map as i32, min_cost) };
+            super::rust_blocks::with_vanilla_allocator(|| unsafe { super::CONSTRUCTOR_DETOUR.call(finder as *const u32, map as i32, min_cost) });
         }
         pub(crate) fn destructor(finder: u32) {
             unsafe { super::DESTRUCTOR_DETOUR.call(finder as *const u32) };
@@ -913,7 +1110,7 @@ mod detours {
         }
         pub(crate) fn get_penultimate_pos(list: u32) -> [i32; 3] {
             let mut out = [0i32; 3];
-            unsafe { super::GET_PENULTIMATE_POS_DETOUR.call(out.as_mut_ptr(), list as *const u32) };
+            unsafe { super::GET_PENULTIMATE_POS_DETOUR.call(out.as_mut_ptr() as *const u32, list as *const i32) };
             out
         }
     }
@@ -932,5 +1129,40 @@ pub(crate) use detours::test_real;
 pub(crate) mod live_support {
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::detours::status()
+    }
+
+    /// Whether `block` is a node array the port allocated (Rust-owned), as opposed to one vanilla's `operator new` made.
+    pub(crate) fn node_array_is_rust_owned(block: u32) -> bool {
+        super::rust_blocks::is_owned(block)
+    }
+
+    /// Whether `block` is a heap buffer the port allocated.
+    pub(crate) fn heap_buffer_is_rust_owned(block: u32) -> bool {
+        super::rust_blocks::is_owned(block)
+    }
+
+    /// The port's growth of a full `vector<Node*>` by one element, on the vector whose begin word is at `triple`.
+    pub(crate) fn heap_push_back_full(triple: u32, node: u32) {
+        super::heap_buffer::push_back_full(triple, node)
+    }
+
+    /// Whether `finder`'s node tree is the port's own.
+    pub(crate) fn tree_is_rust_owned(finder: u32) -> bool {
+        super::node_tree::is_rust_owned(crate::util::get_from_memory(finder + super::finder::TREE_HEAD))
+    }
+
+    /// Records `node` for `id` in a port-built finder's tree, as `getNode` does.
+    pub(crate) fn tree_insert(finder: u32, id: i32, node: u32) {
+        super::node_tree::insert(finder, id, node)
+    }
+
+    /// The number of entries in a port-built finder's tree.
+    pub(crate) fn tree_len(finder: u32) -> usize {
+        super::node_tree::len(finder)
+    }
+
+    /// Frees a heap buffer the way the port does (a block it did not allocate goes back to vanilla's pool).
+    pub(crate) fn heap_free(block: u32, capacity_bytes: u32) {
+        super::heap_buffer::free(block, capacity_bytes)
     }
 }

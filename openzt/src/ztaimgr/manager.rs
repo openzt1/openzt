@@ -1,6 +1,6 @@
 //! Manager lifecycle and bookkeeping: `update`, `save`, `load`, `create`, construction and destruction, `checkPath`, `callDone`, `removeEntities`, `getPath`.
 
-use openzt_detour::{generated::msvc_std_list_ivec3::INSERT_IVEC3, FunctionDef};
+use openzt_detour::generated::msvc_std_list_ivec3::INSERT_IVEC3;
 
 use super::*;
 use crate::{
@@ -184,6 +184,7 @@ pub unsafe fn bfaimgr_construct(this: u32) -> u32 {
     save_to_memory(this + OFFSET_PATH_CACHE, head);
     save_to_memory(this + OFFSET_PATH_CACHE_SIZE, 0u32);
     save_to_memory(this + OFFSET_PATH_CACHE_FLAG, 0u8);
+    failure_cache::discard(this);
     save_to_memory(head, 0u8);
     save_to_memory(head + 4, 0u32);
     save_to_memory(head + 8, head);
@@ -236,6 +237,7 @@ pub unsafe fn bfaimgr_destruct(this: u32) -> u32 {
         unsafe { DEALLOCATE_N_28.original()(begin as *const u32, capacity) };
         unsafe { OPERATOR_DELETE.original()(anim_set) };
     }
+    failure_cache::discard(this);
     crate::vanilla_rbtree::rb_tree_clear(this + OFFSET_PATH_CACHE, PATH_CACHE_NODE_SIZE);
     pool_free_bucket_2(get_from_memory::<u32>(this + OFFSET_PATH_CACHE));
     unsafe { TREE20_CLEAR.original()((this + OFFSET_LISTENER_TREE) as *const u32) };
@@ -366,98 +368,103 @@ pub unsafe fn bfaimgr_remove_entities(this: u32) {
     }
 }
 
-/// `BFAIMgr`'s failure cache (`+0x12c`), a `map<uint, char>` keyed by destination `(x << 16 | y & 0xffff)`.
+/// `BFAIMgr`'s failure cache, a map from destination `(x << 16 | y & 0xffff)` to a signed count.
 ///
 /// A destination that fails to path counts up; at the threshold (`DAT_00639532`, `5`) the entry flips to the negated
 /// threshold and the next requests for that destination are refused without searching, each counting the entry back up
 /// towards zero, where it is erased. A success counts an existing entry down and erases it at zero.
+///
+/// The entries live in a Rust map per manager. Every vanilla reader of the `+0x12c` tree (constructor, destructor,
+/// `update`, `getPath`) is ported, so the vanilla-shaped tree stays empty on a port-run manager. Only vanilla's own
+/// `getPath` body, run by the tests' real pole, fills it; `flush` empties both.
 pub(super) mod failure_cache {
+    use std::{
+        collections::{BTreeMap, HashMap},
+        sync::Mutex,
+    };
+
     use super::*;
 
-    /// `std::map<uint, char>::operator[]` (`0x004a15cb`, `RET 4`): the entry's value byte, inserted as `0` when absent.
-    const INDEX: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> *mut i8> = FunctionDef::new(0x004a_15cb);
-    /// `std::map<uint, char>::erase(key)` (`0x0058bcf2`, `RET 4`).
-    const ERASE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32)> = FunctionDef::new(0x0058_bcf2);
     /// The failure count at which an entry flips to refusing requests.
     const THRESHOLD_RVA: u32 = 0x0023_9532;
+
+    static CACHES: Mutex<Option<HashMap<u32, BTreeMap<u32, i8>>>> = Mutex::new(None);
 
     fn threshold() -> i8 {
         get_from_memory(get_module_base("zoo.exe") as u32 + THRESHOLD_RVA)
     }
 
-    /// The address of `key`'s value byte, or `None` when the destination has no entry.
-    pub(in super::super) fn find(cache: u32, key: u32) -> Option<u32> {
-        let head: u32 = get_from_memory(cache);
-        let mut candidate = head;
-        let mut node: u32 = get_from_memory(head + 4);
-        while node != 0 {
-            if get_from_memory::<u32>(node + 0x10) < key {
-                node = get_from_memory(node + 0xc);
-            } else {
-                candidate = node;
-                node = get_from_memory(node + 8);
-            }
-        }
-        (candidate != head && key >= get_from_memory::<u32>(candidate + 0x10)).then_some(candidate + 0x14)
-    }
-
-    fn slot(cache: u32, key: u32) -> u32 {
-        unsafe { INDEX.original()(cache as *const u32, &key) as u32 }
-    }
-
-    fn erase(cache: u32, key: u32) {
-        unsafe { ERASE.original()(cache as *const u32, &key) };
-    }
-
-    fn adjust(cache: u32, key: u32, delta: i8) -> i8 {
-        let address = slot(cache, key);
-        let value = get_from_memory::<i8>(address).wrapping_add(delta);
-        save_to_memory(address, value);
-        value
+    fn with_cache<R>(manager: u32, f: impl FnOnce(&mut BTreeMap<u32, i8>) -> R) -> R {
+        let mut guard = CACHES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(guard.get_or_insert_with(HashMap::new).entry(manager).or_default())
     }
 
     /// A request for a refused destination: counts the entry up and drops it at zero. Answers whether the request is
     /// refused.
-    pub(in super::super) fn refuses(cache: u32, key: u32) -> bool {
-        match find(cache, key) {
-            Some(address) if get_from_memory::<i8>(address) < 0 => {
-                if adjust(cache, key, 1) == 0 {
-                    erase(cache, key);
+    pub(in super::super) fn refuses(manager: u32, key: u32) -> bool {
+        with_cache(manager, |cache| match cache.get_mut(&key) {
+            Some(value) if *value < 0 => {
+                *value = value.wrapping_add(1);
+                if *value == 0 {
+                    cache.remove(&key);
                 }
                 true
             }
             _ => false,
-        }
+        })
     }
 
     /// A search that failed for this destination.
-    pub(in super::super) fn record_failure(cache: u32, key: u32) {
-        if find(cache, key).is_none() {
-            save_to_memory(slot(cache, key), 1i8);
-            return;
-        }
-        adjust(cache, key, 1);
-        let address = slot(cache, key);
-        if get_from_memory::<i8>(address) == threshold() {
-            save_to_memory(address, threshold().wrapping_neg());
-        }
+    pub(in super::super) fn record_failure(manager: u32, key: u32) {
+        let limit = threshold();
+        with_cache(manager, |cache| match cache.get_mut(&key) {
+            None => {
+                cache.insert(key, 1);
+            }
+            Some(value) => {
+                *value = value.wrapping_add(1);
+                if *value == limit {
+                    *value = limit.wrapping_neg();
+                }
+            }
+        });
     }
 
     /// A search that succeeded for this destination.
-    pub(in super::super) fn record_success(cache: u32, key: u32) {
-        if find(cache, key).is_some() && adjust(cache, key, -1) == 0 {
-            erase(cache, key);
+    pub(in super::super) fn record_success(manager: u32, key: u32) {
+        with_cache(manager, |cache| {
+            if let Some(value) = cache.get_mut(&key) {
+                *value = value.wrapping_sub(1);
+                if *value == 0 {
+                    cache.remove(&key);
+                }
+            }
+        });
+    }
+
+    /// Drops the manager's entries (its constructor and destructor).
+    pub(super) fn discard(manager: u32) {
+        let mut guard = CACHES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(caches) = guard.as_mut() {
+            caches.remove(&manager);
         }
     }
 
-    /// Empties the cache.
+    /// Empties the cache, and the vanilla-shaped tree a real-pole `getPath` may have filled.
     pub(crate) fn flush(manager: u32) {
+        with_cache(manager, BTreeMap::clear);
         crate::vanilla_rbtree::rb_tree_clear(manager + OFFSET_PATH_CACHE, PATH_CACHE_NODE_SIZE);
     }
 
     /// Every entry as `(destination key, value)`, in key order.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) fn entries(manager: u32) -> Vec<(u32, i8)> {
+        with_cache(manager, |cache| cache.iter().map(|(&key, &value)| (key, value)).collect())
+    }
+
+    /// Every entry of the vanilla-shaped tree at `+0x12c`, in key order: what vanilla's own `getPath` body leaves.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn vanilla_entries(manager: u32) -> Vec<(u32, i8)> {
         fn walk(node: u32, out: &mut Vec<(u32, i8)>) {
             if node == 0 {
                 return;
@@ -541,7 +548,7 @@ pub unsafe fn bfaimgr_get_path(this: u32, from: u32, to: u32, unit: u32, flag: b
         save_to_memory(limit_address, get_from_memory::<u32>(map + MAP_COLUMNS));
     }
     let limit: i32 = get_from_memory(limit_address);
-    let cache = this + OFFSET_PATH_CACHE;
+    let cache = this;
     if failure_cache::refuses(cache, key) {
         return false;
     }

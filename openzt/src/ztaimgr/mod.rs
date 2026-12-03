@@ -226,7 +226,8 @@ pub(crate) mod live_support {
         ztaimgr_detours::test_real::convert_constant_param(this, name, entity)
     }
 
-    pub(crate) use super::manager::failure_cache::{entries as failure_cache_entries, flush as failure_cache_flush};
+    pub(crate) use super::manager::failure_cache::{entries as failure_cache_entries, flush as failure_cache_flush, vanilla_entries as failure_cache_vanilla_entries};
+    pub(crate) use super::manager::bfaimgr_get_path as port_bfaimgr_get_path;
     pub(crate) use super::{f_enter_building, f_exit_building, f_hatch, f_return_to_building, f_show_predator};
     pub(crate) use ztaimgr_detours::test_real::{
         bfaimgr_get_events as real_bfaimgr_get_events, bfaimgr_load as real_bfaimgr_load, bfaimgr_send_event as real_bfaimgr_send_event, bfaimgr_call_done as real_bfaimgr_call_done, bfaimgr_check_path as real_bfaimgr_check_path, bfaimgr_get_path_tiles as real_bfaimgr_get_path_tiles, bfaimgr_get_path as real_bfaimgr_get_path,
@@ -251,7 +252,7 @@ pub(crate) mod live_support {
     pub(crate) use super::target_list::{TargetList, VanillaPool};
     pub(crate) use super::{acquire_first_vanilla, add_anim_vanilla, play_links_with, play_pair_with, play_single_with, play_timed_with, play_two_with, play_with, release_first_vanilla, set_base_with};
     pub(crate) use ztaimgr_detours::test_real::{
-        f_end_trick as real_f_end_trick, f_enter_building as real_f_enter_building, f_guest_routine as real_f_guest_routine, f_guide_routine as real_f_guide_routine,
+        f_end_trick as real_f_end_trick, f_enter_building as real_f_enter_building, f_enter_building_f as real_f_enter_building_f, f_exit_building_f as real_f_exit_building_f, f_return_to_building_f as real_f_return_to_building_f, f_guest_routine as real_f_guest_routine, f_guide_routine as real_f_guide_routine,
         f_keeper_routine as real_f_keeper_routine, f_maint_routine as real_f_maint_routine, f_return_to_building as real_f_return_to_building,
     };
     pub(crate) use ztaimgr_detours::test_real::{
