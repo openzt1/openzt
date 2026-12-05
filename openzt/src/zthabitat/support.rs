@@ -1,7 +1,8 @@
+use crate::util::function_at;
 use openzt_detour::{
     generated::{
         bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
-        bfmap::WORLD_TO_VIRTUAL_0,
+        bfmap::WORLD_TO_VIRTUAL,
         bfsndmgr::ACQUIRE as BFSNDMGR_ACQUIRE,
         msvc_std_listuint::INSERT as MSVC_LIST_UINT_INSERT,
         msvc_std_mapint_float::{
@@ -270,13 +271,12 @@ pub fn reset_unit_ai_for_tile_occupants(tile: u32) {
 /// family. RVA = `0x00638660 - 0x400000`.
 pub const RVA_FENCE_TYPE_CHECK_ARG: u32 = 0x0023_8660;
 
-/// `isCastClass` type-tag constant (`&DAT_00638720`) used alongside tank-specific checks throughout the
-/// decompile corpus (`ZTTankExhibit_updateTankInfo.c`, `_setIsShowExhibit.c`, `_addWaterRipples.c`,
-/// `_updateAdjustmentCosts.c`) - most likely `ZTTankWallType`'s own tag, distinguishing a tank wall from
-/// the broader fence/wall family [`RVA_FENCE_TYPE_CHECK_ARG`] already covers. Not independently confirmed
-/// against a named symbol (no vtable/mac-lookup evidence for this specific address), only inferred from
-/// convergent call-site context - see [`ZTHabitatMgr::replace_fence_with_gate`]'s own use. RVA =
-/// `0x00638720 - 0x400000`.
+/// `isCastClass` type-tag constant (`&TANKWALL_CLASS_NAME`, `0x00638720`) used alongside tank-specific
+/// checks throughout the decompile corpus (`ZTTankExhibit_updateTankInfo.c`, `_setIsShowExhibit.c`,
+/// `_addWaterRipples.c`, `_updateAdjustmentCosts.c`). It is `ZTTankWallType`'s class-name string
+/// (`"tankwall"`, initialised at `0x00575dc5`; `ZTTankWallType::isClass` compares against it), which
+/// distinguishes a tank wall from the broader fence/wall family [`RVA_FENCE_TYPE_CHECK_ARG`] covers. See
+/// [`ZTHabitatMgr::replace_fence_with_gate`]'s own use. RVA = `0x00638720 - 0x400000`.
 pub const RVA_TANK_WALL_TYPE_CHECK_ARG: u32 = 0x0023_8720;
 
 /// `isCastClass` type-tag constant for `ZTKeeper` - `ZTHabitat::blockService`'s own leading guard uses it
@@ -471,13 +471,9 @@ pub fn map_int_float_find_or_insert(map_ptr: u32, key: i32) -> u32 {
 ///
 /// Tear it down with [`clear_float_scratch_tree`].
 pub fn init_float_scratch_tree(header_ptr: u32) {
-    // `msvc_std_mapint_float::TREE` (`0x00404b91`) ends in `RET 8`: two stack arguments, both dead. The
-    // `generated.rs` entry declares one, so the address is called with its real shape here.
-    let dummy_a: i8 = 0;
-    let dummy_b: i8 = 0;
-    let ctor: unsafe extern "thiscall" fn(*const std::ffi::c_void, *const i8, *const i8) -> *const u32 =
-        unsafe { std::mem::transmute(MSVC_MAP_INT_FLOAT_TREE.address) };
-    unsafe { ctor(header_ptr as *const std::ffi::c_void, &dummy_a, &dummy_b) };
+    // Both stack arguments are dead.
+    let (dummy_a, dummy_b) = (0u8, 0u8);
+    unsafe { MSVC_MAP_INT_FLOAT_TREE.original()(header_ptr as *const std::ffi::c_void, &dummy_a, &dummy_b) };
 }
 
 /// Frees every node of a tree built by [`init_float_scratch_tree`] through real vanilla's own
@@ -656,22 +652,22 @@ pub fn swap_fence_positions(world_map_ptr: u32, fence_a: u32, fence_b: u32) {
 
     let mut virtual_pos_for_b = [0i32; 3];
     unsafe {
-        WORLD_TO_VIRTUAL_0.original()(world_map_ptr as *const u32, virtual_pos_for_b.as_mut_ptr() as *const i32, &fence_a_pos as *const IVec3 as *const i32)
+        WORLD_TO_VIRTUAL.original()(world_map_ptr as *const u32, virtual_pos_for_b.as_mut_ptr() as *const i32, &fence_a_pos as *const IVec3 as *const i32)
     };
     save_to_memory(fence_b + 0xb4, virtual_pos_for_b[0]);
     save_to_memory(fence_b + 0xb8, virtual_pos_for_b[1]);
     save_to_memory(fence_b + 0xbc, virtual_pos_for_b[2]);
-    unsafe { BFENTITY_SET_WORLD_POS.original()(fence_b as *const u32, &fence_a_pos as *const IVec3) };
+    unsafe { BFENTITY_SET_WORLD_POS.hooked()(fence_b as *const u32, &fence_a_pos as *const IVec3) };
     save_to_memory(fence_b + 0x12c, fence_a_rotation);
 
     let mut virtual_pos_for_a = [0i32; 3];
     unsafe {
-        WORLD_TO_VIRTUAL_0.original()(world_map_ptr as *const u32, virtual_pos_for_a.as_mut_ptr() as *const i32, &fence_b_pos as *const IVec3 as *const i32)
+        WORLD_TO_VIRTUAL.original()(world_map_ptr as *const u32, virtual_pos_for_a.as_mut_ptr() as *const i32, &fence_b_pos as *const IVec3 as *const i32)
     };
     save_to_memory(fence_a + 0xb4, virtual_pos_for_a[0]);
     save_to_memory(fence_a + 0xb8, virtual_pos_for_a[1]);
     save_to_memory(fence_a + 0xbc, virtual_pos_for_a[2]);
-    unsafe { BFENTITY_SET_WORLD_POS.original()(fence_a as *const u32, &fence_b_pos as *const IVec3) };
+    unsafe { BFENTITY_SET_WORLD_POS.hooked()(fence_a as *const u32, &fence_b_pos as *const IVec3) };
     save_to_memory(fence_a + 0x12c, fence_b_rotation);
 
     unsafe {
@@ -1132,7 +1128,7 @@ pub fn construct_and_acquire_sound(dx8_sndmgr: u32, name_ptr: u32) -> u32 {
 pub unsafe fn call_vtable_slot_noargs(entity_ptr: u32, slot_offset: u32) {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32)>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32)>(target) };
     f(entity_ptr);
 }
 
@@ -1144,7 +1140,7 @@ pub unsafe fn call_vtable_slot_noargs(entity_ptr: u32, slot_offset: u32) {
 pub unsafe fn call_vtable_slot_noargs_ret_bool(entity_ptr: u32, slot_offset: u32) -> bool {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> bool>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32) -> bool>(target) };
     f(entity_ptr)
 }
 
@@ -1154,7 +1150,7 @@ pub unsafe fn call_vtable_slot_noargs_ret_bool(entity_ptr: u32, slot_offset: u32
 pub unsafe fn call_vtable_slot_with_u8(entity_ptr: u32, slot_offset: u32, arg: u8) {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u8)>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u8)>(target) };
     f(entity_ptr, arg);
 }
 
@@ -1165,7 +1161,7 @@ pub unsafe fn call_vtable_slot_with_u8(entity_ptr: u32, slot_offset: u32, arg: u
 pub unsafe fn call_vtable_slot_with_u8_u8(entity_ptr: u32, slot_offset: u32, arg1: u8, arg2: u8) {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u8, u8)>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u8, u8)>(target) };
     f(entity_ptr, arg1, arg2);
 }
 
@@ -1177,7 +1173,7 @@ pub unsafe fn call_vtable_slot_with_u8_u8(entity_ptr: u32, slot_offset: u32, arg
 pub unsafe fn call_vtable_slot_with_ptr(entity_ptr: u32, slot_offset: u32, arg: u32) {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32)>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u32)>(target) };
     f(entity_ptr, arg);
 }
 
@@ -1189,7 +1185,7 @@ pub unsafe fn call_vtable_slot_with_ptr(entity_ptr: u32, slot_offset: u32, arg: 
 pub unsafe fn call_vtable_slot_with_ptr_ptr(entity_ptr: u32, slot_offset: u32, arg1: u32, arg2: u32) {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32)>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u32, u32)>(target) };
     f(entity_ptr, arg1, arg2);
 }
 
@@ -1199,7 +1195,7 @@ pub unsafe fn call_vtable_slot_with_ptr_ptr(entity_ptr: u32, slot_offset: u32, a
 pub unsafe fn call_vtable_slot_with_ptr_ret_bool(entity_ptr: u32, slot_offset: u32, arg: u32) -> bool {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(target) };
     f(entity_ptr, arg)
 }
 
@@ -1214,7 +1210,7 @@ pub unsafe fn call_vtable_slot_with_ptr_ret_bool(entity_ptr: u32, slot_offset: u
 pub unsafe fn call_vtable_slot_ptr_ptr_ptr_u32_ret_bool(this_ptr: u32, slot_offset: u32, arg1: u32, arg2: u32, arg3: u32, arg4: u32) -> bool {
     let vtable = get_from_memory::<u32>(this_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32, u32) -> bool>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u32, u32, u32, u32) -> bool>(target) };
     f(this_ptr, arg1, arg2, arg3, arg4)
 }
 
@@ -1226,7 +1222,7 @@ pub unsafe fn call_vtable_slot_ptr_ptr_ptr_u32_ret_bool(this_ptr: u32, slot_offs
 pub unsafe fn call_type_vtable_slot_u8_ret_u32(type_ptr: u32, slot_offset: u32, arg: u8) -> u32 {
     let vtable = get_from_memory::<u32>(type_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> u32>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> u32>(target) };
     f(type_ptr, arg as u32)
 }
 
@@ -1240,7 +1236,7 @@ pub unsafe fn call_type_vtable_slot_u8_ret_u32(type_ptr: u32, slot_offset: u32, 
 pub unsafe fn call_bfunit_tile_cost_vtable_slot(unit_ptr: u32, tile_ptr: u32) -> i32 {
     let vtable = get_from_memory::<u32>(unit_ptr);
     let target = get_from_memory::<u32>(vtable + 0x164);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> i32>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> i32>(target) };
     f(unit_ptr, tile_ptr)
 }
 
@@ -1256,7 +1252,7 @@ pub unsafe fn call_bfunit_tile_cost_vtable_slot(unit_ptr: u32, tile_ptr: u32) ->
 pub unsafe fn call_entity_type_create(entity_type_ptr: u32) -> u32 {
     let vtable = get_from_memory::<u32>(entity_type_ptr);
     let target = get_from_memory::<u32>(vtable + 0x24);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u8) -> u32>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u8) -> u32>(target) };
     f(entity_type_ptr, 0)
 }
 
@@ -1299,7 +1295,7 @@ pub fn write_raw_bytes(ptr: u32, len: u32, file: *const i8) -> bool {
 pub unsafe fn call_save_vtable_slot(entity_ptr: u32, file: *const i8) -> bool {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + 0x1c);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, *const i8) -> u8>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, *const i8) -> u8>(target) };
     f(entity_ptr, file) != 0
 }
 

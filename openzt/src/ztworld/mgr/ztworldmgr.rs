@@ -1,3 +1,4 @@
+use crate::util::function_at;
 use std::fmt;
 use glam::i32::IVec3;
 
@@ -16,7 +17,7 @@ pub struct ZTWorldMgr {
     pub map_x_size: u32,
     pub map_y_size: u32,
     padding_2: [u8; 0x4],
-    tile_array: u32,
+    pub(crate) tile_array: u32,
     padding_3: [u8; 0x3c],
     pub(crate) entity_array_start: u32,
     pub(crate) entity_array_end: u32,
@@ -227,7 +228,7 @@ impl ZTWorldMgr {
         let vtable = get_from_memory::<u32>(self as *const Self as u32);
         let function_address = get_from_memory::<u32>(vtable + 0x24);
         let resolve_fn = unsafe {
-            std::mem::transmute::<u32, extern "thiscall" fn(this: *const ZTWorldMgr, id: u32, flag: u8) -> *mut BFEntity>(function_address)
+            function_at::<extern "thiscall" fn(this: *const ZTWorldMgr, id: u32, flag: u8) -> *mut BFEntity>(function_address)
         };
         resolve_fn(self, id, 1)
     }

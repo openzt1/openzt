@@ -62,7 +62,10 @@ pub mod systemtime;
 /// Basic 2D and 3D geometry types and directions.
 pub mod geom;
 
-/// Vanilla MSVC std::vector layout compatibility types.
+/// Vanilla MSVC container layouts: `std::deque` iterators, `std::list` nodes and freelists, the red-black tree behind
+/// `std::map`/`std::set`, and the 3-word `std::vector` header.
+pub mod msvc_deque;
+pub mod vanilla_list;
 pub mod vanilla_rbtree;
 pub mod vanilla_vector;
 
@@ -158,14 +161,70 @@ mod bfbehaviorset;
 /// bfentity module reimplements `BFEntity`'s constructor, the base of every entity class.
 mod bfentity;
 
+/// ztscenery module reimplements `ZTScenery`, the base of buildings, fences, food, paths and rubble.
+mod ztscenery;
+/// ztfence module reimplements `ZTFence`, the `ZTScenery` subclass behind fences and gates.
+mod ztfence;
+
+/// zttankwall module reimplements `ZTTankWall`, the `ZTFence` subclass behind tank exhibit walls and gates.
+mod zttankwall;
+
+/// bfoverlay module reimplements `BFOverlay`, the `BFEntity` subclass for map overlays.
+mod bfoverlay;
+
+/// ztambient module reimplements `ZTAmbient`, the drifting ambient overlay (clouds, birds) with its shadow and sounds.
+mod ztambient;
+
+/// ztfood module reimplements `ZTFood`, the food pile scenery class.
+mod ztfood;
+
+/// ztrubble module reimplements `ZTRubble`, the rubble scenery class.
+mod ztrubble;
+
+/// ztpath module reimplements `ZTPath`, the walkable path scenery class.
+mod ztpath;
+
+/// zttankfilter module reimplements `ZTTankFilter`, the scenery class that cleans a tank's water.
+mod zttankfilter;
+
+/// bfmap module reimplements `BFMap`'s movement rules: `getCollision`, `validateNotBlocked` and `validate`.
+mod bfmap;
+
+/// bfpathfinder module reimplements `BFPathFinder`'s cost, estimate and validity callbacks and `getPenultimatePos`.
+mod bfpathfinder;
+
 /// bfunit module reimplements `BFUnit::getMoveAnimSpeed`.
 mod bfunit;
+
 /// gxmixer module reimplements `GXMixer`'s read-side methods.
 mod gxmixer;
+#[cfg(feature = "perf-stats")]
+mod perf_stats;
 
+/// ztanimal module reimplements the vanilla ZTAnimal zoo animal entity in place over vanilla memory.
+mod ztanimal;
 /// ztguest module reimplements ZTGuest's three megatile-reading methods (fCrowdDensityMegatile/
 /// fEstheticBonusMegatile/fStinkyMegatile) - closes the last vanilla read path into ZTMegatileMgr's grid.
 mod ztguest;
+
+/// ztguide module reimplements the vanilla ZTGuide staff entity in place over vanilla memory.
+mod ztguide;
+/// ztbuilding module reimplements the vanilla ZTBuilding building entity in place over vanilla memory.
+mod ztbuilding;
+
+/// ztkeeper module reimplements the vanilla ZTKeeper staff entity in place over vanilla memory.
+mod ztkeeper;
+/// ztstaff module reimplements the vanilla ZTStaff base class (assigned-habitat list, leaf getters) in place over vanilla memory.
+mod ztstaff;
+/// ztunit module reimplements the vanilla ZTUnit base class (getters, animation, lifecycle, goals, movement, satisfiers,
+/// buildings, shows and messages) in place over vanilla memory.
+mod ztunit;
+/// ztmaint module reimplements the vanilla ZTMaint staff entity (and the ZTMaintTaskPool helpers) in place over vanilla memory.
+mod ztmaint;
+/// zthelicopter module reimplements the vanilla ZTHelicopter rescue helicopter (a ZTStaff subclass) in place over vanilla memory.
+mod zthelicopter;
+/// ztgoalheli module reimplements the vanilla ZTGoalHeli* goal classes (the rescue helicopter's goals) in place over vanilla memory.
+mod ztgoalheli;
 
 /// ztsoundscape module reimplements the vanilla ZTSoundscape crowd/world ambient-audio crossfade
 /// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours; see
@@ -205,6 +264,8 @@ mod util;
 /// A shared, vanilla-allocator-owned `std::string` helper for class-reimplementation modules that need
 /// to build temporary vanilla string arguments or receive one via the RVO convention.
 mod vanilla_string;
+/// pool_vec is a scope guard that returns a vanilla pool vector's buffer to `PoolAlloc`.
+mod pool_vec;
 
 /// Loads settings from the zoo.ini file and commands/functions for reading and writing settings during runtime
 mod settings;
@@ -215,6 +276,10 @@ pub mod scripting;
 /// RPC server for testing OpenZT functionality
 #[cfg(feature = "reimplementation-tests")]
 pub mod reimplementation_tests;
+
+/// Runtime enable/disable switches for every `#[detour_mod]` detour, used by live tests to run vanilla's body for a set of ports.
+#[cfg(feature = "reimplementation-tests")]
+mod detour_toggles;
 
 /// Integration tests that run via detours in live game (for CI)
 #[cfg(feature = "integration-tests")]
@@ -302,12 +367,32 @@ mod zoo_init {
             bfscriptmgr::init();
             bfbehaviorset::init();
             bfentity::init();
+            ztscenery::init();
+            ztfence::init();
+            zttankwall::init();
+            bfoverlay::init();
+            ztambient::init();
+            ztfood::init();
+            ztrubble::init();
+            ztpath::init();
+            zttankfilter::init();
+            bfmap::init();
+            bfpathfinder::init();
             bfunit::init();
             gxmixer::init();
             ztshow::init();
             ztguest::init();
             ambients::init();
             ztsoundscape::init();
+            ztunit::init();
+            ztstaff::init();
+            ztbuilding::init();
+            ztkeeper::init();
+            ztmaint::init();
+            zthelicopter::init();
+            ztgoalheli::init();
+            ztguide::init();
+            ztanimal::init();
         }
         unsafe { LOAD_LANG_DLLS_DETOUR.call(this) }
     }

@@ -27,7 +27,7 @@
 //! decremented before its buffer is freed. Everything is freed through vanilla's own helpers.
 
 use openzt_detour::generated::{
-    bfentity::{CLEAR_BS, CLEAR_QUEUE, CONSTRUCTOR, DESTRUCTOR_0, LOAD, SAVE, SET_BS, SET_BSNEW, SET_NAME, SET_QUEUED_CALL, SET_WORLD_POS},
+    bfentity::{CLEAR_BS, CLEAR_QUEUE, CONSTRUCTOR, DESTRUCTOR_0, LOAD, SAVE, SET_BS, SET_BSNEW, SET_NAME, SET_QUEUED_CALL, SET_QUEUED_CALL_NEW},
     gxmixer::CONSTRUCTOR as GXMIXER_CONSTRUCTOR,
     msvc_std_basic_string::BASIC_STRING_1,
     standalone::CRT_ISMBCGRAPH,
@@ -48,7 +48,15 @@ use crate::{
     write_live,
 };
 
+pub(crate) mod geometry;
+pub(crate) mod leaves;
+pub(crate) mod lifecycle;
+pub(crate) mod orientation;
+pub(crate) mod tick;
+
 pub(crate) const BFENTITY_SIZE: usize = 0x154;
+/// Vtable offset of `getIdleAnim`.
+const VTABLE_GET_IDLE_ANIM: u32 = 0x8c;
 const VTABLE_BASE: u32 = 0x0063_21a4;
 const VTABLE_BFENTITY: u32 = 0x0062_d4b4;
 
@@ -112,20 +120,11 @@ unsafe fn read(address: u32) -> u32 {
     unsafe { (address as *const u32).read_volatile() }
 }
 
-/// Tears down the `BFEntity` at `this` without freeing it.
-pub(crate) unsafe fn destroy_entity(this: u32) {
+/// Tears down the `GXMixer` at `mixer` without freeing it. The teardown is inlined in vanilla: the `deque<GXMixerChain>`
+/// is cleared between its first and last iterators, then freed; the vector at `+0xc` is destroyed; the vector at `+0` has
+/// the reference count (`+0x20`) of each non-null entry decremented before its buffer is freed.
+pub(crate) unsafe fn destroy_mixer(mixer: u32) {
     unsafe {
-        write(this, VTABLE_BFENTITY);
-
-        string_release((this + NAME_VECTOR) as StringSlot);
-        for (begin_offset, capacity_offset) in [(0xfcu32, 0x104)] {
-            let begin = read(this + begin_offset);
-            BASIC_STRING_1.original()(begin as *const u32, read(this + capacity_offset).wrapping_sub(begin));
-        }
-
-        string_release((this + BS_CALL) as StringSlot);
-
-        let mixer = this + MIXER;
         let deque = mixer + 0x18;
         // `0x411cad` clears the deque's elements between its first and last iterators, passed by value (four
         // words each).
@@ -152,6 +151,21 @@ pub(crate) unsafe fn destroy_entity(this: u32) {
             entry += 12;
         }
         FREE_BUFFER_0X402970.original()(mixer as *const u32);
+    }
+}
+
+/// Tears down the `BFEntity` at `this` without freeing it.
+pub(crate) unsafe fn destroy_entity(this: u32) {
+    unsafe {
+        write(this, VTABLE_BFENTITY);
+
+        string_release((this + NAME_VECTOR) as StringSlot);
+        let begin = read(this + 0xfc);
+        BASIC_STRING_1.original()(begin as *const u32, read(this + 0x104).wrapping_sub(begin));
+
+        string_release((this + BS_CALL) as StringSlot);
+
+        destroy_mixer(this + MIXER);
 
         destroy_set_members(this + EMBEDDED_SET);
         VECTOR_T_28.original()((this + 4) as *const u32);
@@ -208,8 +222,22 @@ pub(crate) unsafe fn set_bs(this: u32, name: RawString, call_flag: u8, force: u8
     loaded
 }
 
+/// `set_bs`, except that under the live battery an installed [`set_bs_override`] hook may answer in its place.
+/// `setBSNew` reaches `setBS` through here, as vanilla's `setBSNew` reaches the hooked `setBS` address.
+pub(crate) unsafe fn set_bs_overridable(this: u32, name: RawString, call_flag: u8, force: u8, clear_mode: i32) -> bool {
+    #[cfg(feature = "reimplementation-tests")]
+    {
+        if let Some(hook) = set_bs_override::HOOK.lock().ok().and_then(|hook| *hook) {
+            if let Some(answer) = hook(this, name.begin as u32, name.end as u32, call_flag as i8, force as i8, clear_mode) {
+                return answer;
+            }
+        }
+    }
+    unsafe { set_bs(this, name, call_flag, force, clear_mode) }
+}
+
 /// A Rust-owned string holding `bytes`, as the by-value argument words a callee takes and releases.
-unsafe fn new_owned_name(bytes: &[u8]) -> RawString {
+pub(crate) unsafe fn new_owned_name(bytes: &[u8]) -> RawString {
     let mut slot: [*mut u8; 3] = [std::ptr::null_mut(); 3];
     unsafe { string_fill_new(&mut slot, bytes, 1) };
     RawString { begin: slot[0], end: slot[1], capacity: slot[2] }
@@ -251,7 +279,7 @@ pub(crate) unsafe fn set_bs_new(this: u32, name: RawString, call_flag: u8, force
     } else {
         // `setBS` frees the string it is given, so it gets a copy of its own.
         let copy_words = unsafe { new_owned_name(&wanted) };
-        let loaded = unsafe { set_bs(this, copy_words, call_flag, force, clear_mode) };
+        let loaded = unsafe { set_bs_overridable(this, copy_words, call_flag, force, clear_mode) };
         if queued == wanted {
             unsafe { set_pending_bs(this, new_owned_name(b""), 1, 1) };
         }
@@ -261,10 +289,26 @@ pub(crate) unsafe fn set_bs_new(this: u32, name: RawString, call_flag: u8, force
     result
 }
 
-const POSITION: u32 = 0x114;
+/// `BFEntity::setQueuedCallNew(name, callFlag, force)` (`0x4301b7`): when `name` equals the embedded set's current
+/// name (`+0x54`) it queues nothing and returns false; otherwise it queues a copy through `setQueuedCall` and
+/// returns that result. `name` is passed by value and its buffer is released on return, as vanilla does.
+pub(crate) unsafe fn set_queued_call_new(this: u32, name: RawString, call_flag: u8, force: u8) -> bool {
+    let set = unsafe { ref_from_memory::<BfBehaviorSet>(this + EMBEDDED_SET) };
+    let wanted = unsafe { string_bytes(name.begin as u32, name.end as u32) };
+    let current = unsafe { string_bytes(set.name.begin as u32, set.name.end as u32) };
+    let queued = if wanted == current {
+        false
+    } else {
+        unsafe { set_pending_bs(this, new_owned_name(&wanted), call_flag, force) }
+    };
+    unsafe { free_buffer(name.begin as *mut u8, (name.capacity as usize).wrapping_sub(name.begin as usize), 1) };
+    queued
+}
+
+pub(crate) const POSITION: u32 = 0x114;
 const ID: u32 = 0x124;
-const ENTITY_TYPE: u32 = 0x128;
-const ROTATION: u32 = 0x12c;
+pub(crate) const ENTITY_TYPE: u32 = 0x128;
+pub(crate) const ROTATION: u32 = 0x12c;
 const FIELD_138: u32 = 0x138;
 const FLAG_13C: u32 = 0x13c;
 const FLAG_13F: u32 = 0x13f;
@@ -276,9 +320,9 @@ const EXTRA_BYTES: u32 = 0xfc;
 /// `GLOBAL_ZTAIMgr`, `GLOBAL_ZTApp`'s lazily set word, the app object, and the counter that numbers entities of
 /// pre-`0xb` saves.
 const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
-const APP_GUARD: u32 = 0x0063_8154;
-const APP_GUARD_INIT: u32 = 0x0044_1880;
-const APP: u32 = 0x0063_8148;
+pub(crate) const APP_GUARD: u32 = 0x0063_8154;
+pub(crate) const APP_GUARD_INIT: u32 = 0x0044_1880;
+pub(crate) const APP: u32 = 0x0063_8148;
 const APP_KEEP_NAME_FLAG: u32 = 0x4d0;
 const ENTITY_ID_COUNTER: u32 = 0x0063_8738;
 const AIMGR_ID_MODULUS: u32 = 0x124;
@@ -367,7 +411,7 @@ pub(crate) unsafe fn load_entity(this: u32, file: *const u8, version: u32) -> bo
 
     let mut position = [0i32; 3];
     let mut ok = unsafe { read_file_bytes(position.as_mut_ptr() as *mut u8, 0xc, file) };
-    unsafe { SET_WORLD_POS.original()(this as *const u32, position.as_ptr() as *const glam::IVec3) };
+    unsafe { orientation::set_world_pos(this, position.as_ptr() as u32) };
     ok &= read_into(this + ROTATION, 4);
     if gates.id {
         ok &= read_into(this + ID, 4);
@@ -521,6 +565,16 @@ pub(crate) unsafe fn clear_queue(this: u32) -> bool {
     true
 }
 
+/// Hook the live tests install on `setBS`: gets the guest, the name `{begin, end}` and the three flags, and answers in
+/// place of the real call (`None` runs the real one).
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod set_bs_override {
+    use std::sync::Mutex;
+
+    pub type Hook = fn(this: u32, begin: u32, end: u32, call_flag: i8, force: i8, clear_mode: i32) -> Option<bool>;
+    pub static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -548,7 +602,7 @@ mod detours {
     #[detour(SET_BS)]
     unsafe extern "thiscall" fn set_bs_detour(this: *const u32, begin: *const u32, end: *const u32, capacity: *const u32, call_flag: i8, force: i8, clear_mode: i32) -> bool {
         let name = RawString { begin: begin as *const u8, end: end as *const u8, capacity: capacity as *const u8 };
-        unsafe { set_bs(this as u32, name, call_flag as u8, force as u8, clear_mode) }
+        unsafe { set_bs_overridable(this as u32, name, call_flag as u8, force as u8, clear_mode) }
     }
 
     #[detour(SET_BSNEW)]
@@ -561,6 +615,13 @@ mod detours {
     unsafe extern "thiscall" fn set_pending_bs_detour(this: *const u32, begin: *const u32, end: *const u32, capacity: *const u32, call_flag: i8, force: i8) -> bool {
         let name = RawString { begin: begin as *const u8, end: end as *const u8, capacity: capacity as *const u8 };
         unsafe { set_pending_bs(this as u32, name, call_flag as u8, force as u8) }
+    }
+
+    /// `generated.rs` declares five stack words after `this`: the three string words, the call flag and `force`.
+    #[detour(SET_QUEUED_CALL_NEW)]
+    unsafe extern "thiscall" fn set_queued_call_new_detour(this: *const u32, begin: *const u32, end: i32, capacity: i32, call_flag: u32, force: u32) -> u32 {
+        let name = RawString { begin: begin as *const u8, end: end as usize as *const u8, capacity: capacity as usize as *const u8 };
+        unsafe { set_queued_call_new(this as u32, name, call_flag as u8, force as u8) as u32 }
     }
 
     #[detour(SET_NAME)]
@@ -596,6 +657,9 @@ mod detours {
         pub(crate) fn set_pending_bs(this: u32, name: [u32; 3], call_flag: u8, force: u8) -> bool {
             unsafe { super::SET_QUEUED_CALL_DETOUR.call(this as *const u32, name[0] as *const u32, name[1] as *const u32, name[2] as *const u32, call_flag as i8, force as i8) }
         }
+        pub(crate) fn set_queued_call_new(this: u32, name: [u32; 3], call_flag: u8, force: u8) -> bool {
+            unsafe { super::SET_QUEUED_CALL_NEW_DETOUR.call(this as *const u32, name[0] as *const u32, name[1] as i32, name[2] as i32, call_flag as u32, force as u32) as u8 != 0 }
+        }
         pub(crate) fn set_name(this: u32, name: u32) {
             unsafe { super::SET_NAME_DETOUR.call(this as *const u32, name as *const u32) }
         }
@@ -623,6 +687,11 @@ pub fn init() {
     if let Err(e) = unsafe { detours::init_detours() } {
         error!("Failed to initialise bfentity detours: {e:?}");
     }
+    leaves::init();
+    geometry::init();
+    orientation::init();
+    lifecycle::init_detours();
+    tick::init_detours();
 }
 
 #[cfg(feature = "reimplementation-tests")]
@@ -633,7 +702,13 @@ pub(crate) mod live_support {
 
     /// `(name, is_enabled)` per detour.
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
-        detours::status()
+        let mut status = detours::status();
+        status.extend(super::leaves::detour_status());
+        status.extend(super::geometry::detour_status());
+        status.extend(super::orientation::detour_status());
+        status.extend(super::lifecycle::detour_status());
+        status.extend(super::tick::detour_status());
+        status
     }
 }
 

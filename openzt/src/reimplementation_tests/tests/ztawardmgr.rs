@@ -244,8 +244,7 @@ pub(crate) fn run_awardmgr_show_awards_test(failure_log: &mut Option<std::fs::Fi
     let real_count = listbox_item_count(element);
 
     unsafe { gen_uilistbox::CLEAR.original()(element) };
-    let hooked = unsafe { std::mem::transmute::<u32, extern "stdcall" fn()>(0x0053167fu32) };
-    hooked();
+    unsafe { openzt_detour::generated::standalone::SHOW_AWARDS.hooked()() };
     let reimpl_count = listbox_item_count(element);
 
     if real_count == reimpl_count {

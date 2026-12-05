@@ -274,3 +274,42 @@ pub(crate) fn run_ztaimgr_f_wrapper_returns_test(failure_log: &mut Option<std::f
     }
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTAIMGR_BUILDING_WRAPPERS`: `fEnterBuildingF`, `fReturnToBuildingF` and `fExitBuildingF` (through the hooked
+/// address, so the port) against the real wrappers over every non-scenery kind: the `done` flag
+/// at `call + 0x18` and the virtual that ran. The real wrappers fault on a non-unit target (scenery, null), so those
+/// are left out, as in `ZTAIMGR_BUILDING_AND_TRICK_HANDLERS`. `fHatchF`, `fShowPredatorF` and `fHidePredatorF` are not
+/// covered here: their port arm only runs on a real animal or guest, and the real wrappers fault on the fake kinds.
+pub(crate) fn run_ztaimgr_building_wrappers_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::ztaimgr::{F_ENTER_BUILDING_F, F_EXIT_BUILDING_F, F_RETURN_TO_BUILDING_F};
+    let test_name = "ZTAIMGR_BUILDING_WRAPPERS";
+    let fixture = Fixture::new();
+    let mut failures = Vec::new();
+
+    for kind in ALL_KINDS.into_iter().filter(|kind| *kind != Kind::Scenery) {
+        let unit = fixture.entity(kind) as *const i32;
+        // (name, port wrapper, real wrapper)
+        type Wrapper = unsafe extern "stdcall" fn(i32, *const i32) -> bool;
+        let wrappers: [(&str, Wrapper, fn(i32, *const i32) -> bool); 3] = [
+            ("fEnterBuildingF", unsafe { F_ENTER_BUILDING_F.hooked() }, live_support::real_f_enter_building_f),
+            ("fReturnToBuildingF", unsafe { F_RETURN_TO_BUILDING_F.hooked() }, live_support::real_f_return_to_building_f),
+            ("fExitBuildingF", unsafe { F_EXIT_BUILDING_F.hooked() }, live_support::real_f_exit_building_f),
+        ];
+        for (name, port, real) in wrappers {
+            let outcome = |run: &dyn Fn(i32) -> bool| {
+                reset_virtual_log();
+                let call = Call::new("f", &[]);
+                // The wrappers return only `AL`; the upper bytes of a returned bool are undefined, so it is not compared.
+                let _ = run(call.ptr() as i32);
+                let done = get_from_memory::<u8>(call.ptr() as u32 + 0x18);
+                (done, virtual_log())
+            };
+            let port_outcome = outcome(&|call| unsafe { port(call, unit) });
+            let real_outcome = outcome(&|call| real(call, unit));
+            if port_outcome != real_outcome {
+                failures.push(format!("{name} {kind:?}: port {port_outcome:?} != real {real_outcome:?}"));
+            }
+        }
+    }
+    finish_test(test_name, failures, failure_log)
+}

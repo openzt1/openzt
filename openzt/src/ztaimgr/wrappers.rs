@@ -28,7 +28,7 @@ pub unsafe fn f_halt_f(call: u32, unit: u32) -> Option<u8> {
     if unit == 0 {
         return None;
     }
-    unsafe { crate::bfunit::set_moving(unit, 0, 0) };
+    crate::bfunit::BFUnit(unit).set_moving(0, 0);
     unsafe { set_done(call_done_flag(call)) };
     Some(1)
 }
@@ -204,6 +204,7 @@ pub struct PlaySpecialFOps {
 /// - neither set, sound named, anim named: `fPlayWithSound(anim, sound)`;
 /// - neither set, sound named, anim "none": the second flag is set when special is `ModeB` and `fPlaySpecial`
 ///   runs with no duration or count.
+///
 /// Anything else is `fPlaySpecial(anim, sound, seconds, count, special)`.
 ///
 /// `None` (defer to vanilla) for a call with fewer than five parameters and a clear flag, where vanilla reads

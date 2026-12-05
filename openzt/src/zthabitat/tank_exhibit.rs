@@ -1,3 +1,4 @@
+use crate::util::function_at;
 use getset::Getters;
 use glam::i32::IVec3;
 use openzt_detour::generated::{
@@ -6,9 +7,7 @@ use openzt_detour::generated::{
     bfuimgr::{CONFIRM_DIALOG_1, DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     bfentity::SET_WORLD_POS,
     bfworldmgr::{ADD_TRANSIENT, FIND_TYPES, GET_ENTITY, GET_ENTITY_REVERSE},
-    zttankfilter::{IS_STILL_ATTACHED, REMOVE_BUBBLES},
     zttankwall::{SET_BOTH_EDGES_FENCE, SET_LEFT_EDGE_FENCE, SET_MIDDLE_FENCE, SET_RIGHT_EDGE_FENCE, SET_WALL_HEIGHT},
-    ztanimal::BOX as ZTANIMAL_BOX,
     ztmapview::{ADD_UNDO_ACTION, HAS_UNDO_ACTION, PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY_FROM_MAP},
     standalone::MEMMOVE,
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
@@ -615,10 +614,10 @@ impl ZTTankExhibit {
 
         let mut min_depth = MIN_DEPTH_INITIAL;
         for entity in self.all_entities() {
-            let tile = unsafe { BFENTITY_GET_TILE.original()(entity as *const u32) } as u32;
+            let tile = unsafe { BFENTITY_GET_TILE.hooked()(entity as *const u32) } as u32;
             let vtable: u32 = get_from_memory(entity);
             let get_depth: unsafe extern "thiscall" fn(u32, u32) -> u32 =
-                unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + ENTITY_GET_DEPTH_VTABLE_OFFSET)) };
+                unsafe { function_at(get_from_memory::<u32>(vtable + ENTITY_GET_DEPTH_VTABLE_OFFSET)) };
             let depth = unsafe { get_depth(entity, tile) } as i32;
             min_depth = Self::min_depth_step(min_depth, depth, depth_offset);
         }
@@ -746,7 +745,7 @@ impl ZTTankExhibit {
                 let wall_type: u32 = get_from_memory(wall + 0x128);
                 let vtable: u32 = get_from_memory(wall_type);
                 let get_purchase_cost: extern "thiscall" fn(u32) -> f32 =
-                    unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + WALL_TYPE_GET_PURCHASE_COST_VTABLE_OFFSET)) };
+                    unsafe { function_at(get_from_memory::<u32>(vtable + WALL_TYPE_GET_PURCHASE_COST_VTABLE_OFFSET)) };
                 wall_cost_sum += get_purchase_cost(wall_type);
             }
             wall_id_ptr += 4;
@@ -978,7 +977,7 @@ impl ZTTankExhibit {
         }
         save_to_memory(entity + ENTITY_ROTATION_OFFSET, next_game_random() & 7);
         let position = Self::tile_world(tile, TILE_LOCAL_CENTER);
-        unsafe { SET_WORLD_POS.original()(entity as *const u32, &position as *const IVec3) };
+        unsafe { SET_WORLD_POS.hooked()(entity as *const u32, &position as *const IVec3) };
         if !Self::add_transient(entity, tile) {
             return;
         }
@@ -1054,7 +1053,7 @@ impl ZTTankExhibit {
             return;
         }
         save_to_memory(entity + ENTITY_ROTATION_OFFSET, direction);
-        unsafe { SET_WORLD_POS.original()(entity as *const u32, (wall + ENTITY_WORLD_POS_OFFSET) as *const IVec3) };
+        unsafe { SET_WORLD_POS.hooked()(entity as *const u32, (wall + ENTITY_WORLD_POS_OFFSET) as *const IVec3) };
         let animation_start = (next_game_random() % RIPPLE_ANIMATION_START_RANGE) as i32;
         unsafe { crate::gxmixer::update(entity + ENTITY_MIXER_OFFSET, animation_start, 0) };
         if !Self::add_transient(entity, tile) {
@@ -1346,7 +1345,7 @@ impl ZTTankExhibit {
         if guarded_class {
             let vtable: u32 = get_from_memory(entity_type);
             let allowed: extern "thiscall" fn(u32) -> bool =
-                unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + ENTITY_TYPE_CAN_BE_IN_TANK_VTABLE_OFFSET)) };
+                unsafe { function_at(get_from_memory::<u32>(vtable + ENTITY_TYPE_CAN_BE_IN_TANK_VTABLE_OFFSET)) };
             if !allowed(entity_type) {
                 return false;
             }
@@ -1391,7 +1390,7 @@ impl ZTTankExhibit {
         let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE_OFFSET);
         let vtable: u32 = get_from_memory(entity_type);
         let predicate: extern "thiscall" fn(u32) -> bool =
-            unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + ENTITY_TYPE_DRAIN_BLOCKER_VTABLE_OFFSET)) };
+            unsafe { function_at(get_from_memory::<u32>(vtable + ENTITY_TYPE_DRAIN_BLOCKER_VTABLE_OFFSET)) };
         predicate(entity_type)
     }
 
@@ -1500,7 +1499,7 @@ impl ZTTankExhibit {
     /// Ports `ZTTankExhibit::clearWallVector` (`0x0045ca92`): drops every tank wall's height to `0`, then
     /// empties the wall id vector (its buffer stays).
     pub fn clear_wall_vector(&self) {
-        self.for_each_tank_wall(|wall| unsafe { SET_WALL_HEIGHT.original()(wall as *const u32, 0) });
+        self.for_each_tank_wall(|wall| unsafe { SET_WALL_HEIGHT.hooked()(wall as *const u32, 0) });
         write_live!(self, wall_ids_end, self.wall_ids_begin);
     }
 
@@ -1508,7 +1507,7 @@ impl ZTTankExhibit {
     /// recomputes the adjustment costs.
     pub fn update_tank_wall_info(&self) {
         let height = self.tank_height as i32;
-        self.for_each_tank_wall(|wall| unsafe { SET_WALL_HEIGHT.original()(wall as *const u32, height) });
+        self.for_each_tank_wall(|wall| unsafe { SET_WALL_HEIGHT.hooked()(wall as *const u32, height) });
         self.update_adjustment_costs();
     }
 
@@ -1530,7 +1529,7 @@ impl ZTTankExhibit {
         if self.attached_filter_id != -1 {
             let filter = Self::entity_by_id(self.attached_filter_id);
             if filter != 0 {
-                unsafe { REMOVE_BUBBLES.original()(filter as *const u32) };
+                unsafe { crate::zttankfilter::remove_bubbles(filter) };
             }
         }
     }
@@ -1550,7 +1549,7 @@ impl ZTTankExhibit {
             return;
         }
         let filter = Self::entity_by_id(self.attached_filter_id);
-        if filter == 0 || !low_byte_bool(unsafe { IS_STILL_ATTACHED.original()(filter as *const u32, self.this_ptr()) } as u32) {
+        if filter == 0 || !unsafe { crate::zttankfilter::is_still_attached(filter, self.this_ptr() as u32) } {
             write_live!(self, attached_filter_id, -1i32);
         }
     }
@@ -1600,7 +1599,7 @@ impl ZTTankExhibit {
             let is_animal = unsafe { entity_type_matches(entity, RVA_ANIMAL_TYPE_CHECK_ARG) };
             if is_animal {
                 if mode == 0 {
-                    unsafe { ZTANIMAL_BOX.original()(entity as *const u32) };
+                    crate::ztanimal::ZTAnimal(entity).box_animal();
                 } else if (1..=2).contains(&mode) {
                     let placed = unsafe { BOX_UP_AND_FIND_APLACE_FOR_ANIMAL.original()(entity as *const u32, first_pair_second_tile() as *const u32) };
                     if !low_byte_bool(placed) {
@@ -1624,7 +1623,7 @@ impl ZTTankExhibit {
     /// the entity's sell value from vtable slot `sell_value_offset`.
     fn remove_entity_from_map(map_view: u32, entity: u32, sell_value_offset: u32) {
         let vtable: u32 = get_from_memory(entity);
-        let sell_value: extern "thiscall" fn(u32) -> f32 = unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + sell_value_offset)) };
+        let sell_value: extern "thiscall" fn(u32) -> f32 = unsafe { function_at(get_from_memory::<u32>(vtable + sell_value_offset)) };
         unsafe {
             PREPARE_TO_DELETE_ENTITY.original()(map_view as *const u32, entity as *const u32);
             REMOVE_ENTITY_FROM_MAP.original()(map_view as *const u32, entity as *const i32, sell_value(entity), 0, std::ptr::null(), 0);
@@ -1727,7 +1726,7 @@ impl ZTTankExhibit {
             let entity_type: u32 = get_from_memory(blocker + ENTITY_TYPE_OFFSET);
             let vtable: u32 = get_from_memory(entity_type);
             let get_name_id: extern "thiscall" fn(u32) -> u32 =
-                unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + ENTITY_TYPE_NAME_ID_VTABLE_OFFSET)) };
+                unsafe { function_at(get_from_memory::<u32>(vtable + ENTITY_TYPE_NAME_ID_VTABLE_OFFSET)) };
             let type_name = load_string_by_id(get_name_id(entity_type)).unwrap_or_default();
             let message = load_string_by_id(FILL_BLOCKED_MESSAGE_ID).unwrap_or_default();
             display_message_text(&Self::substitute_name(&message, &type_name), 5, blocker);
@@ -1751,7 +1750,7 @@ impl ZTTankExhibit {
         let show_info_id = self.habitat.get_show_info_id() as u32;
         let vtable: u32 = get_from_memory(this as u32);
         let send_event: extern "thiscall" fn(u32, u32, u32, u32, u32, u32, u32) =
-            unsafe { std::mem::transmute(get_from_memory::<u32>(vtable)) };
+            unsafe { function_at(get_from_memory::<u32>(vtable)) };
         send_event(this as u32, DRAIN_EVENT_ID, show_info_id, DRAIN_EVENT_CATEGORY, 0, 0, 1);
         if Self::app_init_success() {
             self.set_water_level(0);
@@ -2062,7 +2061,7 @@ impl ZTTankExhibit {
         self.remove_all_sparkles_by_id();
         self.remove_owned_transients();
         self.set_water_level(0);
-        self.for_each_tank_wall(|wall| unsafe { SET_WALL_HEIGHT.original()(wall as *const u32, 0) });
+        self.for_each_tank_wall(|wall| unsafe { SET_WALL_HEIGHT.hooked()(wall as *const u32, 0) });
 
         let mapview = unsafe { GET_MAPVIEW.original()() } as u32;
         if mapview != 0 && get_from_memory::<u8>(mapview + MAPVIEW_SHOW_EDIT_OFFSET) == 0 {
@@ -2152,7 +2151,7 @@ impl ZTTankExhibit {
             let wall = Self::entity_by_id(get_from_memory::<i32>(slot));
             if wall != 0 && unsafe { entity_type_matches(wall, RVA_TANK_WALL_TYPE_CHECK_ARG) } {
                 let own_type_name = Self::entity_type_name(get_from_memory(wall + ENTITY_TYPE_OFFSET));
-                let tile = unsafe { BFENTITY_GET_TILE.original()(wall as *const u32) } as u32;
+                let tile = unsafe { BFENTITY_GET_TILE.hooked()(wall as *const u32) } as u32;
                 let rotation: u32 = get_from_memory(wall + ENTITY_ROTATION_OFFSET);
                 let (left_probe, right_probe) = &WALL_EDGE_PROBES[match rotation {
                     0 => 0,
@@ -2164,10 +2163,10 @@ impl ZTTankExhibit {
                 let right = self.wall_continues(tile, &own_type_name, right_probe);
                 unsafe {
                     match (left, right) {
-                        (true, true) => SET_BOTH_EDGES_FENCE.original()(wall as *const u32),
-                        (true, false) => SET_LEFT_EDGE_FENCE.original()(wall as *const u32),
-                        (false, true) => SET_RIGHT_EDGE_FENCE.original()(wall as *const u32),
-                        (false, false) => SET_MIDDLE_FENCE.original()(wall as *const u32),
+                        (true, true) => SET_BOTH_EDGES_FENCE.hooked()(wall as *const u32),
+                        (true, false) => SET_LEFT_EDGE_FENCE.hooked()(wall as *const u32),
+                        (false, true) => SET_RIGHT_EDGE_FENCE.hooked()(wall as *const u32),
+                        (false, false) => SET_MIDDLE_FENCE.hooked()(wall as *const u32),
                     }
                 }
             }
@@ -2236,7 +2235,7 @@ impl ZTTankExhibit {
             if wall != 0 && unsafe { entity_type_matches(wall, RVA_TANK_WALL_TYPE_CHECK_ARG) } && !Self::is_show_fence_wall(wall) {
                 let vtable: u32 = get_from_memory(wall);
                 let set_wall_type: extern "thiscall" fn(u32, u32, u32) =
-                    unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + WALL_SET_TYPE_VTABLE_OFFSET)) };
+                    unsafe { function_at(get_from_memory::<u32>(vtable + WALL_SET_TYPE_VTABLE_OFFSET)) };
                 set_wall_type(wall, show_wall_type, 1);
             }
             slot += 4;

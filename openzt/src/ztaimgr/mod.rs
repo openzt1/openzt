@@ -7,15 +7,14 @@
 //!
 //! Reimplemented:
 //! - Manager methods: `getRandomX`/`getRandomY`, `isSlow`/`isMedium`/`isFastMoveFunction`,
-//!   `convertConstantParam` (partial override), `removeEntity`, `removeEntities`, `callDone`, the tile
-//!   `getPath` overload, `checkPath`, `initAIParams` (`ZTAIMgr`), `update` (both classes), `save`, `load`,
+//!   `convertConstantParam` (partial override), `removeEntity`, `removeEntities`, `callDone`, both `getPath`
+//!   overloads (with the failure cache), `checkPath`, `initAIParams` (`ZTAIMgr`), `update` (both classes), `save`, `load`,
 //!   `loadData`, `create`, the `BFAIMgr` constructor and destructors, and the listener overrides
 //!   `sendEvent`/`getEvents`.
 //! - Both `executeCall` dispatch chains and every handler they reach, wrappers and behavior halves alike
 //!   (`fMove`, `fPlaySpecial`, `fPlaySet`, `fFly`, `fRandomWalk`, ...).
 //!
-//! Still vanilla: `BFAIMgr::fPlay` (`0x0042296d`) and its mixer helpers, the position-based `getPath`, the
-//! entity `fRoutine` bodies, `ZTAIMgr::init` (a bare `jmp [vtable+0x38]` thunk), and `BFAIMgr::init` with the
+//! Still vanilla: `BFAIMgr::fPlay` (`0x0042296d`) and its mixer helpers, the entity `fRoutine` bodies, `ZTAIMgr::init` (a bare `jmp [vtable+0x38]` thunk), and `BFAIMgr::init` with the
 //! `BFAIMgr::initAIParams` it dispatches to. The constructor calls those two once per manager, while the
 //! `BFAIMgr` vtable is still installed. Handlers defer to vanilla for inputs on
 //! which vanilla faults (typically a null or wrong-class `this`).
@@ -42,8 +41,6 @@ use openzt_detour::generated::{
     bfcoggoal::REACHED_TARGET as BFCOGGOAL_REACHED_TARGET,
     gxmixerlink::DURATION as LINK_DURATION,
     ztcheat::ENTITY_REMOVED as ZTCHEAT_ENTITY_REMOVED,
-    ztguide::F_ROUTINE as ZTGUIDE_F_ROUTINE,
-    ztkeeper::F_ROUTINE as ZTKEEPER_F_ROUTINE,
     standalone::{ATOI, TIME},
     ztaimgr::{
         CONVERT_CONSTANT_PARAM, F_END_TRICK, F_END_TRICK_F, F_ENTER_BUILDING, F_ENTER_BUILDING_F, F_GUEST_ROUTINE, F_GUEST_ROUTINE_F, F_GUIDE_ROUTINE, F_GUIDE_ROUTINE_F,
@@ -55,13 +52,11 @@ use openzt_detour::generated::{
         F_CAUGHT_PREY, F_CAUGHT_PREY_F, F_DIE, F_DIE_F, F_EXIT_BUILDING, F_EXIT_BUILDING_F, F_HATCH, F_HATCH_F, F_KILL_PREY, F_KILL_PREY_F, F_SHOW_PREDATOR, F_SHOW_PREDATOR_F,
     },
     bfaimgr::{
-        CALL_DONE as BFAIMGR_CALL_DONE, CHECK_PATH as BFAIMGR_CHECK_PATH, GET_EVENTS as BFAIMGR_GET_EVENTS, CONSTRUCTOR as BFAIMGR_CONSTRUCTOR, DESTRUCTOR_0 as BFAIMGR_DESTRUCTOR_0, DESTRUCTOR_1 as BFAIMGR_DESTRUCTOR_1, INIT as BFAIMGR_INIT, INIT_AIPARAMS as BFAIMGR_INIT_AIPARAMS, F_PLAY_SET, GET_PATH_1 as BFAIMGR_GET_PATH_1,
+        CALL_DONE as BFAIMGR_CALL_DONE, CHECK_PATH as BFAIMGR_CHECK_PATH, GET_EVENTS as BFAIMGR_GET_EVENTS, CONSTRUCTOR as BFAIMGR_CONSTRUCTOR, DESTRUCTOR_0 as BFAIMGR_DESTRUCTOR_0, DESTRUCTOR_1 as BFAIMGR_DESTRUCTOR_1, INIT as BFAIMGR_INIT, INIT_AIPARAMS as BFAIMGR_INIT_AIPARAMS, F_PLAY_SET, GET_PATH_0 as BFAIMGR_GET_PATH_0, GET_PATH_1 as BFAIMGR_GET_PATH_1,
         LOAD as BFAIMGR_LOAD, LOAD_DATA as BFAIMGR_LOAD_DATA, REMOVE_ENTITIES as BFAIMGR_REMOVE_ENTITIES, SAVE as BFAIMGR_SAVE, SEND_EVENT as BFAIMGR_SEND_EVENT, UPDATE as BFAIMGR_UPDATE,
     },
     bfinifile::READ as BFINIFILE_READ,
-    bfpathfinder::SET_NODE_MAX,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-    bfpathfinder::{CONSTRUCTOR as BFPATHFINDER_CONSTRUCTOR, DESTRUCTOR as BFPATHFINDER_DESTRUCTOR},
     gxlleanim::DESTRUCTOR as GXLLEANIM_DESTRUCTOR,
     gxlleanimset::RELEASE_0 as GXLLEANIMSET_RELEASE,
     msvc_std_tree20::CLEAR as TREE20_CLEAR,
@@ -69,8 +64,7 @@ use openzt_detour::generated::{
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE_N_28},
     ztaimgr::{CREATE as ZTAIMGR_CREATE, INIT_AIPARAMS as ZTAIMGR_INIT_AIPARAMS},
     bfmap::MOVE_ENTITY_DELTA as BFMAP_MOVE_ENTITY_DELTA,
-    bfunit::GET_PATH_COST as BFUNIT_GET_PATH_COST,
-    bfmap::GET_NEIGHBORS as BFMAP_GET_NEIGHBORS,
+    bfmap::GET_NEIGHBORS_0 as BFMAP_GET_NEIGHBORS,
     msvc_std::RAND,
     poolalloc::DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
     bfentity::{FIND_ANIM as BFENTITY_FIND_ANIM, FIND_SOUND as BFENTITY_FIND_SOUND},
@@ -88,10 +82,8 @@ use openzt_detour::generated::{
     ztanimal::TARGET_BUILDING as ZTANIMAL_TARGET_BUILDING,
     bfentitytype::{FIND_ANIM as BFENTITYTYPE_FIND_ANIM, FIND_SOUND as BFENTITYTYPE_FIND_SOUND},
     ztaimgr::{EXECUTE_CALL, F_DUST_BALL_F, F_FACE_TOWARD_FOOD, F_FACE_TOWARD_FOOD_F, F_FACE_TOWARD_TARGET, F_FACE_TOWARD_TARGET_F, F_DUST_BALL, F_PLAY_SET_TANK_F, F_TARGET_BUILDING, F_TARGET_BUILDING_F},
-    ztanimal::{CONSUME as ZTANIMAL_CONSUME, FACE_TOWARD_FOOD, FINISH_HATCH},
-    ztguest::F_ROUTINE as ZTGUEST_F_ROUTINE,
+    ztanimal::FACE_TOWARD_FOOD,
     zthabitat::TRIGGER_DEATH_ARRIVED,
-    ztunit::{FACE_TOWARD_TARGET, FACE_TOWARD_TARGET_UNIT, F_ZOO_MESSAGE_TILE_0, GET_PREDATOR_UNIT, GET_TARGET_UNIT as ZTUNIT_GET_TARGET_UNIT, SET_IS_REMOVED as ZTUNIT_SET_IS_REMOVED},
     ztmapview::PREPARE_TO_DELETE_ENTITY,
     ztui_general::GET_MAPVIEW,
 };
@@ -99,6 +91,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
+    bfunit::BFUnit,
     globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, save_to_memory, LiveMemory},
     owned_strings::{self, string_fill_new, string_release, OwnedString, StringSlot},
@@ -170,7 +163,7 @@ mod links;
 mod play;
 mod play_variants;
 mod walk;
-mod target_list;
+pub(crate) mod target_list;
 mod wrappers;
 mod ai_params;
 mod detours;
@@ -233,9 +226,23 @@ pub(crate) mod live_support {
         ztaimgr_detours::test_real::convert_constant_param(this, name, entity)
     }
 
+    pub(crate) use super::manager::failure_cache::{entries as failure_cache_entries, flush as failure_cache_flush, vanilla_entries as failure_cache_vanilla_entries};
+    pub(crate) fn failure_cache_refuses(manager: u32, key: u32) -> bool {
+        super::manager::failure_cache::refuses(manager, key)
+    }
+    pub(crate) fn failure_cache_record_failure(manager: u32, key: u32) {
+        super::manager::failure_cache::record_failure(manager, key)
+    }
+    pub(crate) fn failure_cache_record_success(manager: u32, key: u32) {
+        super::manager::failure_cache::record_success(manager, key)
+    }
+    pub(crate) fn failure_cache_discard(manager: u32) {
+        super::manager::failure_cache::discard(manager)
+    }
+    pub(crate) use super::manager::bfaimgr_get_path as port_bfaimgr_get_path;
     pub(crate) use super::{f_enter_building, f_exit_building, f_hatch, f_return_to_building, f_show_predator};
     pub(crate) use ztaimgr_detours::test_real::{
-        bfaimgr_get_events as real_bfaimgr_get_events, bfaimgr_load as real_bfaimgr_load, bfaimgr_send_event as real_bfaimgr_send_event, bfaimgr_call_done as real_bfaimgr_call_done, bfaimgr_check_path as real_bfaimgr_check_path, bfaimgr_get_path_tiles as real_bfaimgr_get_path_tiles,
+        bfaimgr_get_events as real_bfaimgr_get_events, bfaimgr_load as real_bfaimgr_load, bfaimgr_send_event as real_bfaimgr_send_event, bfaimgr_call_done as real_bfaimgr_call_done, bfaimgr_check_path as real_bfaimgr_check_path, bfaimgr_get_path_tiles as real_bfaimgr_get_path_tiles, bfaimgr_get_path as real_bfaimgr_get_path,
         bfaimgr_remove_entities as real_bfaimgr_remove_entities, ztaimgr_init_ai_params as real_ztaimgr_init_ai_params, bfaimgr_load_data as real_bfaimgr_load_data, bfaimgr_save as real_bfaimgr_save, bfaimgr_update as real_bfaimgr_update, ztaimgr_create as real_ztaimgr_create, bfaimgr_construct as real_bfaimgr_construct, bfaimgr_destruct as real_bfaimgr_destruct,
         ztaimgr_update as real_ztaimgr_update,
     };
@@ -257,7 +264,7 @@ pub(crate) mod live_support {
     pub(crate) use super::target_list::{TargetList, VanillaPool};
     pub(crate) use super::{acquire_first_vanilla, add_anim_vanilla, play_links_with, play_pair_with, play_single_with, play_timed_with, play_two_with, play_with, release_first_vanilla, set_base_with};
     pub(crate) use ztaimgr_detours::test_real::{
-        f_end_trick as real_f_end_trick, f_enter_building as real_f_enter_building, f_guest_routine as real_f_guest_routine, f_guide_routine as real_f_guide_routine,
+        f_end_trick as real_f_end_trick, f_enter_building as real_f_enter_building, f_enter_building_f as real_f_enter_building_f, f_exit_building_f as real_f_exit_building_f, f_return_to_building_f as real_f_return_to_building_f, f_guest_routine as real_f_guest_routine, f_guide_routine as real_f_guide_routine,
         f_keeper_routine as real_f_keeper_routine, f_maint_routine as real_f_maint_routine, f_return_to_building as real_f_return_to_building,
     };
     pub(crate) use ztaimgr_detours::test_real::{
