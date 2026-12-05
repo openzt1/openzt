@@ -3,9 +3,10 @@
 //! is built in place.
 //!
 //! ## Fields
-//! - `+0x158`: the group, a pointer to a `0xc`-byte `vector<uint>` of entity ids shared by every piece of one rubble group
-//!   (or `0`). `ZTBuilding::turnToRubble` and `ZTScenery::turnToRubble` build it (`ztbuilding/rubble.rs`), `load` builds it
-//!   from a save and `removeFromMap` frees it. The header comes from `operator_new` and the buffer from `PoolAlloc`.
+//! - `+0x158`: the group, a pointer to a Rust `Vec<u32>` of entity ids shared by every piece of one rubble group (or `0`).
+//!   It is not vanilla's `vector<uint>`: only the methods here read it. `ZTBuilding::turnToRubble` and
+//!   `ZTScenery::turnToRubble` build it (`ztbuilding/rubble.rs`), `load` builds it from a save and `removeFromMap` frees it.
+//!   A piece destroyed without `removeFromMap` leaks the group, as in vanilla.
 //! - `+0x15c`: the type id of the object that became rubble.
 //! - `+0x160`: the explosion `DX8Sound*` (`0x24` bytes, `operator_new`), owned: the destructor deletes it through its
 //!   vtable.
@@ -20,12 +21,11 @@
 //!   creates the sound and plays it at the entity's position.
 //!
 //! ## Differences from vanilla
-//! Where vanilla faults the port does nothing: no entity type, no world, no memory for the sound or the group.
+//! Where vanilla faults the port does nothing: no entity type, no world, no memory for the sound.
 
 use openzt_detour::generated::{
     bfentitytype::FIND_ANIM,
     gxmixer::SET_BASE_0 as MIXER_SET_BASE,
-    poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztrubble::{CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, GET_SELL_PRICE, INIT, LOAD, PLAY_EXPLOSION_ANIMATION, PLAY_EXPLOSION_SOUND, REMOVE_FROM_MAP, SAVE, SET_DRAW_DITHERED},
 };
@@ -38,9 +38,8 @@ use crate::{
     globals::get_module_base,
     gxmixer,
     util::{get_from_memory, save_to_memory, virtual_method},
-    vanilla_vector::push_word,
     ztbuilding::{
-        rubble::{RUBBLE_GROUP, RUBBLE_SOURCE_TYPE_ID},
+        rubble::{free_group, group_push, RUBBLE_GROUP, RUBBLE_SOURCE_TYPE_ID},
         tick::{with_link_entry, with_link_vector},
         ZTBuilding,
     },
@@ -92,10 +91,7 @@ fn word(address: u32) -> u32 {
     get_from_memory(address)
 }
 
-/// The entity ids in the group vector at `group`.
-fn group_ids(group: u32) -> Vec<u32> {
-    (word(group)..word(group + 4)).step_by(4).map(word).collect()
-}
+pub(crate) use crate::ztbuilding::rubble::group_ids;
 
 /// The entity `id` names, or `0`.
 unsafe fn get_entity(world: u32, id: u32) -> u32 {
@@ -166,11 +162,10 @@ pub(crate) unsafe fn save(this: u32, file: *const i8) -> bool {
         if group == 0 {
             ok &= write_word(0, file);
         } else {
-            ok &= write_word((word(group + 4).wrapping_sub(word(group)) as i32 >> 2) as u32, file);
-            let mut cursor = word(group);
-            while cursor != word(word(this + RUBBLE_GROUP) + 4) {
-                ok &= write_word(word(cursor), file);
-                cursor = cursor.wrapping_add(4);
+            let ids = group_ids(group);
+            ok &= write_word(ids.len() as u32, file);
+            for id in ids {
+                ok &= write_word(id, file);
             }
         }
         ok & write_file_bytes((this + RUBBLE_SOURCE_TYPE_ID) as *const u8, 4, file)
@@ -193,12 +188,8 @@ pub(crate) unsafe fn load(this: u32, file: *const u8, version: u32) -> bool {
             for _ in 0..count.max(0) {
                 let mut id = 0u32;
                 ok &= read_file_bytes(std::ptr::addr_of_mut!(id).cast::<u8>(), 4, file);
-                if ok && group != 0 {
-                    push_word(group, id, |begin, bytes| {
-                        if begin != 0 {
-                            POOLALLOC_DEALLOCATE.original()(begin as *const u32, bytes)
-                        }
-                    });
+                if ok {
+                    group_push(group, id);
                 }
             }
         }
@@ -213,21 +204,17 @@ pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
         let group = word(this + RUBBLE_GROUP);
         if group != 0 {
             let world = world_manager();
-            let mut cursor = word(group);
-            while world != 0 && cursor != word(word(this + RUBBLE_GROUP) + 4) {
-                let piece = get_entity(world, word(cursor));
-                if piece != 0 && piece != this {
-                    save_to_memory(piece + RUBBLE_GROUP, 0u32);
-                    let remove: unsafe extern "thiscall" fn(u32, u32, u32) = virtual_method(world, WORLD_VTABLE_REMOVE_ENTITY);
-                    remove(world, piece, 1);
+            if world != 0 {
+                for id in group_ids(group) {
+                    let piece = get_entity(world, id);
+                    if piece != 0 && piece != this {
+                        save_to_memory(piece + RUBBLE_GROUP, 0u32);
+                        let remove: unsafe extern "thiscall" fn(u32, u32, u32) = virtual_method(world, WORLD_VTABLE_REMOVE_ENTITY);
+                        remove(world, piece, 1);
+                    }
                 }
-                cursor = cursor.wrapping_add(4);
             }
-            let begin = word(group);
-            if begin != 0 {
-                POOLALLOC_DEALLOCATE.original()(begin as *const u32, word(group + 8).wrapping_sub(begin));
-            }
-            OPERATOR_DELETE.original()(group);
+            free_group(group);
             save_to_memory(this + RUBBLE_GROUP, 0u32);
         }
         ztscenery::remove_from_map(this, keep_contents);

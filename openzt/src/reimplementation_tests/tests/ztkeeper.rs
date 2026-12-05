@@ -291,7 +291,7 @@ fn place_at_tile(keeper: ZTKeeper, tile: (u32, u32)) {
 }
 
 /// `ZTKEEPER_BEHAVIOUR_LIVE`: `setTargetTile` (same tile, then a changed one), `resetAI` and `initAfterLoad` (a keeper
-/// on a tile with no habitat, with the show goal state clear and set; its result byte is compared too) against the real
+/// on a tile outside every exhibit, with the show goal state clear and set; its result byte is compared too) against the real
 /// bodies on twin fixtures. `resetAI` draws a random number, so the generator state is restored between the two poles.
 pub(crate) fn run_ztkeeper_behaviour_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTKEEPER_BEHAVIOUR_LIVE";
@@ -345,10 +345,10 @@ pub(crate) fn run_ztkeeper_behaviour_live_test(failure_log: &mut Option<std::fs:
             let get_habitat = unsafe { function_at::<extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(vtable + 0x24c)) };
             get_habitat(port_keeper.0)
         };
-        if habitat != 0 {
+        if habitat != 0 && get_from_memory::<u8>(habitat + 0x2c) == 0 {
             live_support::destroy_standalone_keeper(real_keeper);
             live_support::destroy_standalone_keeper(port_keeper);
-            failures.push("tile (10, 10) is inside a habitat; initAfterLoad would register with a live show".to_string());
+            failures.push("tile (10, 10) is inside an exhibit; initAfterLoad would register with a live show".to_string());
             continue;
         }
         let real_result = live_support::real::init_after_load(real_keeper.0, 1);
@@ -370,16 +370,19 @@ fn call_vtable_slot_1(this: u32, offset: u32, arg: u32) -> u32 {
     function(this, arg)
 }
 
-/// A tile that belongs to a habitat, and a tile that does not, as seen through `keeper`'s `getHabitatFromTile`.
+/// A tile inside an exhibit and a tile on ordinary ground. Every tile belongs to a habitat: an exhibit or the world
+/// habitat (`+0x2c` set) that owns the rest of the map, so ordinary ground is a world-habitat tile. A tile no habitat owns
+/// (a null cell) also counts as ordinary ground; the live zoo has none unless another test destroyed the world habitat.
 fn habitat_and_plain_tiles(keeper: ZTKeeper) -> (Option<(u32, u32)>, Option<(u32, u32)>) {
     let world = globals().ztworldmgr();
     let (mut habitat, mut plain) = (None, None);
     for y in 0..world.map_y_size.min(200) {
         for x in 0..world.map_x_size.min(200) {
-            let in_habitat = call_vtable_slot_1(keeper.0, 0x248, world.get_tile_ptr(x, y)) != 0;
-            if in_habitat && habitat.is_none() {
+            let owner = call_vtable_slot_1(keeper.0, 0x248, world.get_tile_ptr(x, y));
+            let in_exhibit = owner != 0 && get_from_memory::<u8>(owner + 0x2c) == 0;
+            if in_exhibit && habitat.is_none() {
                 habitat = Some((x, y));
-            } else if !in_habitat && plain.is_none() {
+            } else if !in_exhibit && plain.is_none() {
                 plain = Some((x, y));
             }
             if habitat.is_some() && plain.is_some() {
@@ -604,22 +607,30 @@ pub(crate) fn run_ztkeeper_drop_live_test(failure_log: &mut Option<std::fs::File
     finish_test(test_name, failures, failure_log)
 }
 
-/// Tiles where a keeper's `getHabitat` returns nothing and a real habitat.
+/// Tiles where a keeper's `getHabitat` returns nothing, the world habitat (flag `+0x2c` set) and an exhibit. The live
+/// zoo's ordinary ground belongs to the world habitat; a tile with no habitat exists only if another test destroyed it.
 struct RoutineTiles {
     none: Option<(u32, u32)>,
+    world: Option<(u32, u32)>,
     habitat: Option<(u32, u32)>,
 }
 
 fn routine_tiles(keeper: ZTKeeper) -> RoutineTiles {
     let world = globals().ztworldmgr();
-    let mut tiles = RoutineTiles { none: None, habitat: None };
+    let mut tiles = RoutineTiles { none: None, world: None, habitat: None };
     for y in 0..world.map_y_size.min(200) {
         for x in 0..world.map_x_size.min(200) {
             place_at_tile(keeper, (x, y));
             let habitat = call_vtable_slot_0(keeper.0, 0x24c);
-            let slot = if habitat == 0 { &mut tiles.none } else { &mut tiles.habitat };
+            let slot = if habitat == 0 {
+                &mut tiles.none
+            } else if get_from_memory::<u8>(habitat + 0x2c) != 0 {
+                &mut tiles.world
+            } else {
+                &mut tiles.habitat
+            };
             slot.get_or_insert((x, y));
-            if tiles.none.is_some() && tiles.habitat.is_some() {
+            if (tiles.none.is_some() || tiles.world.is_some()) && tiles.habitat.is_some() {
                 return tiles;
             }
         }
@@ -656,21 +667,27 @@ pub(crate) fn run_ztkeeper_f_routine_live_test(failure_log: &mut Option<std::fs:
     let world = globals().ztworldmgr();
     let mut shared = vec![keeper_type];
     let mut cases: Vec<(&str, (u32, u32), bool)> = Vec::new();
-    for (label, tile) in [("no habitat", tiles.none), ("habitat", tiles.habitat)] {
+    for (label, tile, required) in [("no habitat", tiles.none, false), ("world habitat", tiles.world, false), ("habitat", tiles.habitat, true)] {
         match tile {
             Some(tile) => {
                 shared.push(world.get_tile_ptr(tile.0, tile.1));
                 cases.push((label, tile, false));
             }
-            None => failures.push(format!("no tile with {label} found")),
+            None if required => failures.push(format!("no tile with {label} found")),
+            None => {}
         }
     }
-    // No tile in the zoo maps to a world habitat (flag `+0x2c` set), so that case swaps the keeper's `getHabitat` slot
-    // for one returning a fake habitat with the flag set. Both poles see the same fake.
+    if tiles.none.is_none() && tiles.world.is_none() {
+        failures.push("no tile with no habitat or a world habitat found".to_string());
+    }
+    // A world-habitat tile is a real tile; with none in the zoo, a tile with no habitat gets a keeper whose `getHabitat`
+    // slot returns a fake habitat with the flag set. Both poles see the same fake.
     let mut fake_habitat = vec![0u32; 0x40];
     fake_habitat[0x2c / 4] = 1;
     FAKE_HABITAT.store(fake_habitat.as_ptr() as u32, Ordering::SeqCst);
-    if let Some(tile) = tiles.none {
+    if tiles.world.is_none()
+        && let Some(tile) = tiles.none
+    {
         cases.push(("world habitat (fake)", tile, true));
     }
     let real_vtable_address = get_module_base("zoo.exe") as u32 + KEEPER_VTABLE_RVA;
@@ -1592,7 +1609,7 @@ pub(crate) fn run_ztkeeper_perf_compare_live_test(failure_log: &mut Option<std::
     let probe = live_support::build_standalone_keeper(keeper_type);
     let tiles = routine_tiles(probe);
     live_support::destroy_standalone_keeper(probe);
-    for (label, tile, goal) in [("fRoutine habitat duties", tiles.habitat, 0x6e_u32), ("fRoutine idle fall-through", tiles.none, 0x01)] {
+    for (label, tile, goal) in [("fRoutine habitat duties", tiles.habitat, 0x6e_u32), ("fRoutine idle fall-through", tiles.none.or(tiles.world), 0x01)] {
         let Some(tile) = tile else {
             failures.push(format!("no tile found for {label}"));
             continue;

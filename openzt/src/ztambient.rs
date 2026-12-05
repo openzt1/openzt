@@ -5,7 +5,8 @@
 //! ## Fields
 //! - `+0x154`: the speed, copied from the type (`type+0x108`); `0` means the entity does not move.
 //! - `+0x158`: the movement accumulator, in thousandths of a step.
-//! - `+0x15c`: the `Ambients*` (`0x18` bytes, `operator_new`), owned: the destructor destroys and deletes it.
+//! - `+0x15c`: the `Ambients*` (`0x18` bytes, Rust `Box` memory), owned: the destructor destroys and frees it. Only the
+//!   methods here read it.
 //!
 //! ## Behaviour
 //! - `initStatusVars` runs `BFEntity`'s. For a type that is an ambient type it then builds the `Ambients` from the type's
@@ -24,12 +25,13 @@
 //!   `operator_new` left it and vanilla's `updatePosition` writes through a null `Ambients`. The port skips the `Ambients`
 //!   writes and the sound when `+0x15c` is null and runs the rest.
 //! - A missing entity type, world manager or map, and a map side of `0` or less, are skipped where vanilla faults.
-//! - `initStatusVars` allocates a new `Ambients` without freeing the old one, as vanilla does.
+//! - `initStatusVars` destroys and frees the `Ambients` already there; vanilla leaks it. No memory for the `Ambients` is not a
+//!   case: the block comes from Rust.
 
 use openzt_detour::generated::{
     bfentitytype::GET_BASE_ANIM,
     bfmap::TILE_TO_WORLD,
-    standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+    standalone::OPERATOR_DELETE,
     ztambient::{CALC_SHADOW_WORLD_POSITION, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, INIT, INIT_STATUS_VARS, LOAD, SAVE, UPDATE_POSITION},
 };
 use openzt_detour_macro::detour_mod;
@@ -99,12 +101,34 @@ pub(crate) unsafe fn destroy(this: u32) {
     let ambients = word(this + AMBIENTS);
     save_to_memory(this, VTABLE_ZTAMBIENT);
     unsafe {
-        if ambients != 0 {
-            ref_from_memory::<Ambients>(ambients).destruct();
-            OPERATOR_DELETE.original()(ambients);
-        }
+        free_ambients(ambients);
         bfoverlay::destroy(this);
     }
+}
+
+/// A zeroed `Ambients` block (`0x18` bytes) owned by Rust, as `Box` memory: only `ZTAmbient` code reads `+0x15c`.
+fn new_ambients_block() -> u32 {
+    let block = Box::into_raw(Box::new([0u32; AMBIENTS_SIZE as usize / 4])) as u32;
+    #[cfg(feature = "reimplementation-tests")]
+    live_support::OWNED_BLOCKS.lock().unwrap().insert(block);
+    block
+}
+
+/// Destroys the `Ambients` at `block` and frees it. Does nothing for `0`.
+///
+/// # Safety
+/// `block` is `0` or a constructed `Ambients` that no entity uses any more.
+unsafe fn free_ambients(block: u32) {
+    if block == 0 {
+        return;
+    }
+    unsafe { ref_from_memory::<Ambients>(block).destruct() };
+    #[cfg(feature = "reimplementation-tests")]
+    if !live_support::OWNED_BLOCKS.lock().unwrap().remove(&block) {
+        // Built by a live test's real pole on vanilla's allocator: not ours to free.
+        return;
+    }
+    drop(unsafe { Box::from_raw(block as *mut [u32; AMBIENTS_SIZE as usize / 4]) });
 }
 
 /// `ZTAmbient::init` (`0x4fc145`): `ZTScenery::init` (the body `BFOverlay` shares), then a cleared accumulator.
@@ -150,14 +174,10 @@ pub(crate) unsafe fn init_status_vars(this: u32) {
         return;
     }
     unsafe {
-        let block = OPERATOR_NEW.original()(AMBIENTS_SIZE) as u32;
-        let ambients = if block == 0 {
-            0
-        } else {
-            let origin = [0i32; 3];
-            ref_from_memory::<Ambients>(block).construct(word(entity_type + TYPE_AMBIENTS_NAME) as *const u8, origin.as_ptr());
-            block
-        };
+        free_ambients(word(this + AMBIENTS));
+        let ambients = new_ambients_block();
+        let origin = [0i32; 3];
+        ref_from_memory::<Ambients>(ambients).construct(word(entity_type + TYPE_AMBIENTS_NAME) as *const u8, origin.as_ptr());
         save_to_memory(this + AMBIENTS, ambients);
         save_to_memory(this + SPEED, word(entity_type + TYPE_SPEED));
 
@@ -377,6 +397,12 @@ pub(crate) use detours::test_real;
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
+    use std::{collections::BTreeSet, sync::Mutex};
+
+    /// The `Ambients` blocks the port allocated. The live battery also gives entities blocks from vanilla's allocator (the
+    /// real pole builds them); those are destroyed but never freed through Rust.
+    pub(super) static OWNED_BLOCKS: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::detours::status()
     }

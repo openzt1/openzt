@@ -23,7 +23,7 @@ use super::{
     ztbuilding_lifecycle::{
         fake_set_removed, fake_type_id, install_stubs, ready_building, Patches, Scripted, SCENERY_CREATED, TYPE_ID,
     },
-    ztbuilding_users::{building_types, log, scripted_vtable, vector, word},
+    ztbuilding_users::{building_types, log, scripted_vtable, word},
     ztguide_habitats::{install_rand_hook, script_rand, set_rand_intercept},
 };
 use crate::{
@@ -78,7 +78,7 @@ fn explosion_animation(rubble: u32) -> bool {
         return false;
     }
     let group = word(rubble + 0x158);
-    let pieces = if group == 0 { 0 } else { vector(group).len() };
+    let pieces = if group == 0 { 0 } else { crate::ztrubble::group_ids(group).len() };
     log(format!("playExplosionAnimation after {pieces} pieces of type {:#x}", word(rubble + 0x15c)));
     true
 }
@@ -196,7 +196,7 @@ pub(crate) fn run_ztbuilding_rubble_live_test(failure_log: &mut Option<std::fs::
         script_rand(&[0, 1, 2, 3, 7, 5, 11]);
         turn();
         let group = word(piece + 0x158);
-        (group != 0, if group == 0 { Vec::new() } else { vector(group) })
+        (group != 0, if group == 0 { Vec::new() } else { crate::ztrubble::group_ids(group) })
     };
 
     let middle = [width / 2 * 64 + 32, height / 2 * 64 + 32, 0];
@@ -323,7 +323,7 @@ pub(crate) fn run_ztscenery_rubble_live_test(failure_log: &mut Option<std::fs::F
         save_to_memory(GAME_RNG, 0x2468_ace1u32);
         turn();
         let group = word(piece + 0x158);
-        (group != 0, if group == 0 { Vec::new() } else { vector(group) }, word(GAME_RNG))
+        (group != 0, if group == 0 { Vec::new() } else { crate::ztrubble::group_ids(group) }, word(GAME_RNG))
     };
 
     let middle = [width / 2 * 64 + 32, height / 2 * 64 + 32, 0];

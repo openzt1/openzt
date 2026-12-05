@@ -655,7 +655,7 @@ pub(crate) fn run_ztanimal_get_mate_live_test(failure_log: &mut Option<std::fs::
             let mate = if rng.next() & 3 == 0 { animals[(rng.next() as usize) % animals.len()] } else { 0 };
             let seed = rng.next().wrapping_mul(0x9e37_79b1) ^ 0x77;
             let mut results: Vec<(u32, u8, Vec<u8>, Vec<Vec<u32>>, u32)> = Vec::new();
-            for pole in 0..3usize {
+            for pole in 0..5usize {
                 let own = build_animal(ty);
                 install_vtable(own);
                 HABITAT.store(target_habitat, Ordering::SeqCst);
@@ -676,15 +676,25 @@ pub(crate) fn run_ztanimal_get_mate_live_test(failure_log: &mut Option<std::fs::
                     match pole {
                         0 => real::f_get_mate(own.0, found_ptr),
                         1 => own.f_get_mate(found_ptr) as i32,
-                        _ => generated::F_GET_MATE.hooked()(own.0 as *const u32, found_ptr as *const bool),
+                        2 => generated::F_GET_MATE.hooked()(own.0 as *const u32, found_ptr as *const bool),
+                        // `fMateAvailable` answers whether a mate was found: 1 stands for "some mate", compared below as picked-or-not.
+                        3 => i32::from(real::f_mate_available(own.0, found_ptr)),
+                        _ => i32::from(generated::F_MATE_AVAILABLE.hooked()(own.0 as *const u32, found_ptr as *const bool)),
                     }
                 } as u32;
-                let picked_id = if result != 0 { get_from_memory::<u32>(result + 0x124) } else { 0 };
+                let picked_id = if pole >= 3 { u32::from(result != 0) } else if result != 0 { get_from_memory::<u32>(result + 0x124) } else { 0 };
                 let live_after: Vec<Vec<u32>> = animals.iter().map(|&animal| mate_words(animal)).collect();
                 let own_state: Vec<u8> = (0x290u32..0x3b8).map(|offset| get_from_memory::<u8>(own.0 + offset)).collect();
                 results.push((picked_id, found, own_state, live_after, get_from_memory::<u32>(rng_address)));
                 for (animal, words) in &originals {
                     restore_mate_words(*animal, words);
+                }
+            }
+            // The mate-available poles only answer found-or-not, so their picked id is compared as a flag.
+            for (pole, name) in [(3usize, "real fMateAvailable"), (4, "hooked fMateAvailable")] {
+                let (real_found, got) = (results[0].0 != 0, results[pole].0 != 0);
+                if real_found != got || results[0].1 != results[pole].1 || results[0].2 != results[pole].2 {
+                    failures.push(format!("fMateAvailable type {ty:#x} round {round} habitat {target_habitat:#x} female {female} mate {mate:#x}: {name} answers {got}, fGetMate found {real_found}"));
                 }
             }
             for (pole, name) in [(1usize, "port"), (2, "hooked")] {

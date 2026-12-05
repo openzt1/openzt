@@ -926,3 +926,149 @@ pub(crate) fn run_zthelicopter_helibase_live_test(failure_log: &mut Option<std::
     destroy(port_heli);
     finish_test(test_name, failures, failure_log)
 }
+
+static UPDATE_LOG: Mutex<Vec<(u32, u32, u32)>> = Mutex::new(Vec::new());
+static UPDATE_OWNER: AtomicU32 = AtomicU32::new(0);
+
+fn record_update_call(tag: u32, this: u32, first: u32) {
+    let relative = if tag == 20 { this } else { this.wrapping_sub(UPDATE_OWNER.load(Ordering::SeqCst)) };
+    UPDATE_LOG.lock().unwrap().push((tag, relative, first));
+}
+
+macro_rules! update_stub {
+    ($name:ident, $tag:expr) => {
+        extern "thiscall" fn $name(this: u32) -> u32 {
+            record_update_call($tag, this, 0);
+            0
+        }
+    };
+    ($name:ident, $tag:expr, $arg:ident) => {
+        extern "thiscall" fn $name(this: u32, $arg: u32) -> u32 {
+            record_update_call($tag, this, $arg);
+            0
+        }
+    };
+}
+
+update_stub!(stub_listen, 11);
+update_stub!(stub_cleanup, 12);
+update_stub!(stub_do_conditionals, 13);
+update_stub!(stub_update_status, 14);
+update_stub!(stub_run_behavior_set, 15);
+update_stub!(stub_update_goals, 16);
+update_stub!(stub_update_animation, 17, argument);
+update_stub!(stub_update_position, 18, argument);
+
+extern "thiscall" fn stub_get_events(this: u32, a: u32, _b: u32, _c: u32) -> u32 {
+    record_update_call(10, this, a);
+    0
+}
+
+extern "thiscall" fn stub_listener_send(this: u32, a: u32, _b: u32, _c: u32, _d: u32, _e: u32, _f: u32, _g: u32, _h: u32) -> u32 {
+    record_update_call(20, this, a);
+    0
+}
+
+/// `ZTHELICOPTER_UPDATE_FAKE`: `update` (`BFEntity::update`, then the rotor sound) over a helicopter whose vtable slots that
+/// `BFEntity::update` calls are recording stubs, a fake `ZTAIMgr` and the fake rotor sound. The recorded calls (with the
+/// helicopter's address made relative), the sound's calls and the whole object must agree between real and port.
+pub(crate) fn run_zthelicopter_update_fake_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::zthelicopter::UPDATE;
+    const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
+    let test_name = "ZTHELICOPTER_UPDATE_FAKE";
+    let mut failures: Vec<String> = Vec::new();
+    let Some(helicopter_type) = live_support::find_helicopter_type() else {
+        failures.push("the live world holds no helicopter type".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+    let leak = |words: Vec<u32>| -> u32 { Box::leak(words.into_boxed_slice()).as_mut_ptr() as u32 };
+    let sound = fake_sound();
+    let shared = vec![helicopter_type, sound];
+
+    // The real vtable with the slots `BFEntity::update` reaches replaced.
+    let real_vtable = base() + HELICOPTER_VTABLE_RVA;
+    let mut slots: Vec<u32> = (0..204u32).map(|index| get_from_memory::<u32>(real_vtable + index * 4)).collect();
+    for (offset, function) in [
+        (0xc, stub_get_events as *const () as usize),
+        (0x10, stub_listen as *const () as usize),
+        (0x14, stub_cleanup as *const () as usize),
+        (0x2c, stub_do_conditionals as *const () as usize),
+        (0x30, stub_update_status as *const () as usize),
+        (0x34, stub_run_behavior_set as *const () as usize),
+        (0x38, stub_update_goals as *const () as usize),
+        (0x40, stub_update_animation as *const () as usize),
+        (0x44, stub_update_position as *const () as usize),
+    ] {
+        slots[offset / 4] = function as u32;
+    }
+    let fake_vtable = leak(slots);
+    let listener_vtable = leak(vec![0, stub_listener_send as *const () as usize as u32, 0, 0]);
+
+    let saved_manager: u32 = get_from_memory(GLOBAL_ZTAIMGR);
+    let saved_updates: u32 = get_from_memory(helicopter_type + 0x84);
+    let helis = pair(helicopter_type);
+    let (real_heli, port_heli) = helis;
+    let mut cases = 0;
+    for period in [0u32, 5] {
+        let mut manager = vec![0u32; 0x140 / 4];
+        manager[2] = listener_vtable;
+        manager[0x124 / 4] = period;
+        save_to_memory(GLOBAL_ZTAIMGR, leak(manager));
+        for updates in [0u32, 1] {
+            save_to_memory(helicopter_type + 0x84, updates);
+            for (paused, frozen) in [(0u8, 0u8), (1, 0), (0, 1)] {
+                for slot in [0i32, 4, 200] {
+                    for countdown in [0i32, 3] {
+                        for (mode, fading, position, with_sound) in [(0i32, 0u8, 0i32, false), (0, 1, 100, true), (1, 1, 3990, true), (1, 0, 50, true)] {
+                            for step in [0u32, 7] {
+                                for heli in [real_heli, port_heli] {
+                                    save_to_memory(heli.0, fake_vtable);
+                                    save_to_memory(heli.0 + 0x142, paused);
+                                    save_to_memory(heli.0 + 0x143, frozen);
+                                    save_to_memory(heli.0 + 0x148, slot);
+                                    save_to_memory(heli.0 + 0x14c, countdown);
+                                }
+                                set_both(helis, heli_offsets::MODE, mode);
+                                set_both(helis, heli_offsets::SOUND_FADING, fading);
+                                set_both(helis, heli_offsets::FADE_POSITION, position);
+                                set_both(helis, heli_offsets::SOUND, if with_sound { sound } else { 0 });
+                                SOUND_VALID.store(1, Ordering::SeqCst);
+                                SOUND_PLAYING.store(1, Ordering::SeqCst);
+                                let run = |heli: ZTHelicopter, real_pole: bool| {
+                                    UPDATE_LOG.lock().unwrap().clear();
+                                    UPDATE_OWNER.store(heli.0, Ordering::SeqCst);
+                                    let sound_log = take_log(heli.0, || {
+                                        if real_pole {
+                                            real::update(heli.0, step)
+                                        } else {
+                                            unsafe { UPDATE.hooked()(heli.0 as *const u32, step) }
+                                        }
+                                    });
+                                    (std::mem::take(&mut *UPDATE_LOG.lock().unwrap()), sound_log)
+                                };
+                                let (real_log, port_log) = (run(real_heli, true), run(port_heli, false));
+                                let case = format!("period {period} updates {updates} paused {paused} frozen {frozen} slot {slot} countdown {countdown} mode {mode} fading {fading} pos {position} sound {with_sound} step {step}");
+                                if real_log != port_log {
+                                    failures.push(format!("{case}: calls real {real_log:?}, port {port_log:?}"));
+                                }
+                                compare_memory(&case, real_heli, port_heli, &shared, &mut failures);
+                                cases += 1;
+                                if failures.len() > 20 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Leave the helicopters with their real vtable before they are torn down.
+    for heli in [real_heli, port_heli] {
+        save_to_memory(heli.0, real_vtable);
+    }
+    save_to_memory(helicopter_type + 0x84, saved_updates);
+    save_to_memory(GLOBAL_ZTAIMGR, saved_manager);
+    tracing::info!("{test_name}: {cases} cases");
+    finish_test(test_name, failures, failure_log)
+}

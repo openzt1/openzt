@@ -4,7 +4,7 @@
 use openzt_detour::generated::bfentity::GET_TILE as BFENTITY_GET_TILE;
 
 use super::bfunit_lifecycle::{attach_move_object, move_object_state};
-use super::real_unit::{owned_ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
+use super::real_unit::{flush_path_failure_cache, owned_ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
 use crate::bfbehaviorset::live_support::bind as bind_behavior_set;
 use crate::bfunit::{bfunit_offsets, live_support::real_destinations as real, BFUnit, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH};
 use crate::globals::globals;
@@ -193,6 +193,7 @@ pub(crate) fn run_bfunit_go_to_dest_test(failure_log: &mut Option<std::fs::File>
                         }
                         let force = argument as i8;
                         let before = owned_ambient_state(a);
+                        flush_path_failure_cache();
                         let real_answer = with_rand_seed(11, || match variant {
                             0 => real::go_to_dest(a, walk.as_ptr() as u32, 1, force),
                             1 => real::go_to_dest_moving(a, argument != 0, 1),
@@ -200,6 +201,7 @@ pub(crate) fn run_bfunit_go_to_dest_test(failure_log: &mut Option<std::fs::File>
                             _ => real::go_to_dest_sub(a, argument),
                         });
                         let port = BFUnit(b);
+                        flush_path_failure_cache();
                         let port_answer = with_rand_seed(11, || match variant {
                             0 => port.go_to_dest(walk.as_ptr() as u32, 1, force as u8),
                             1 => port.go_to_dest_moving(argument != 0, 1),
@@ -248,8 +250,10 @@ pub(crate) fn run_bfunit_get_path_test(failure_log: &mut Option<std::fs::File>) 
                             save_to_memory(unit + bfunit_offsets::MOVE_MODE, mode);
                         }
                         let grid: [i32; 3] = get_from_memory(tile + std::mem::offset_of!(crate::ztmapview::BFTile, pos) as u32);
+                        flush_path_failure_cache();
                         let real_answer = with_rand_seed(5, || if by_tile { real::get_path_to_tile(a, tile, false) } else { real::get_path(a, grid.as_ptr() as u32, 0) });
                         let port = BFUnit(b);
+                        flush_path_failure_cache();
                         let port_answer = with_rand_seed(5, || if by_tile { port.get_path_to_tile(tile, false) } else { port.get_path(grid.as_ptr() as u32, 0) });
                         compare(&mut failures, &format!("{label} answer"), real_answer, port_answer);
                         compare(&mut failures, &format!("{label} path"), TargetList::of_unit(a).positions(), TargetList::of_unit(b).positions());

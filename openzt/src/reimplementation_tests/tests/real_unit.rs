@@ -931,6 +931,16 @@ pub(super) fn with_rand_seed<R>(seed: u32, body: impl FnOnce() -> R) -> R {
     result
 }
 
+/// Empties the AI manager's path failure cache. `BFAIMgr::getPath` refuses a destination after repeated failures, so a
+/// test that asks the real body, the port and the hooked address the same question must start each from an empty cache
+/// or the later poles are answered from what the earlier ones recorded.
+pub(super) fn flush_path_failure_cache() {
+    let manager = get_from_memory::<u32>(GLOBAL_ZTAIMGR);
+    if manager != 0 {
+        crate::ztaimgr::live_support::failure_cache_flush(manager);
+    }
+}
+
 /// A `vector<(string, weight)>` of 16-byte entries for `fPlaySetProb`, in Rust memory (vanilla only reads it).
 struct ProbEntries {
     _names: Vec<crate::owned_strings::OwnedString>,
@@ -1067,10 +1077,12 @@ pub(crate) fn run_f_random_walk_real_unit_test(failure_log: &mut Option<std::fs:
                     }
                     let state = MoveState { tile, targets: queued, ..MoveState::BASE };
                     let real = move |_call: u32, unit: u32| {
+                        flush_path_failure_cache();
                         state.apply(unit);
                         with_rand_seed(seed, || ztaimgr_live_support::real_f_random_walk(ai as *const u32, unit as *const i32)) & 0xff
                     };
                     let port = move |_call: u32, unit: u32| {
+                        flush_path_failure_cache();
                         state.apply(unit);
                         with_rand_seed(seed, || unsafe { F_RANDOM_WALK.hooked()(ai as *const u32, unit as *const i32) }) & 0xff
                     };

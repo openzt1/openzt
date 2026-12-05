@@ -7,7 +7,6 @@ use openzt_detour::generated::{
     bfuimgr::{CONFIRM_DIALOG_1, DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     bfentity::SET_WORLD_POS,
     bfworldmgr::{ADD_TRANSIENT, FIND_TYPES, GET_ENTITY, GET_ENTITY_REVERSE},
-    zttankfilter::{IS_STILL_ATTACHED, REMOVE_BUBBLES},
     zttankwall::{SET_BOTH_EDGES_FENCE, SET_LEFT_EDGE_FENCE, SET_MIDDLE_FENCE, SET_RIGHT_EDGE_FENCE, SET_WALL_HEIGHT},
     ztmapview::{ADD_UNDO_ACTION, HAS_UNDO_ACTION, PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY_FROM_MAP},
     standalone::MEMMOVE,
@@ -1500,7 +1499,7 @@ impl ZTTankExhibit {
     /// Ports `ZTTankExhibit::clearWallVector` (`0x0045ca92`): drops every tank wall's height to `0`, then
     /// empties the wall id vector (its buffer stays).
     pub fn clear_wall_vector(&self) {
-        self.for_each_tank_wall(|wall| unsafe { SET_WALL_HEIGHT.original()(wall as *const u32, 0) });
+        self.for_each_tank_wall(|wall| unsafe { SET_WALL_HEIGHT.hooked()(wall as *const u32, 0) });
         write_live!(self, wall_ids_end, self.wall_ids_begin);
     }
 
@@ -1508,7 +1507,7 @@ impl ZTTankExhibit {
     /// recomputes the adjustment costs.
     pub fn update_tank_wall_info(&self) {
         let height = self.tank_height as i32;
-        self.for_each_tank_wall(|wall| unsafe { SET_WALL_HEIGHT.original()(wall as *const u32, height) });
+        self.for_each_tank_wall(|wall| unsafe { SET_WALL_HEIGHT.hooked()(wall as *const u32, height) });
         self.update_adjustment_costs();
     }
 
@@ -1530,7 +1529,7 @@ impl ZTTankExhibit {
         if self.attached_filter_id != -1 {
             let filter = Self::entity_by_id(self.attached_filter_id);
             if filter != 0 {
-                unsafe { REMOVE_BUBBLES.original()(filter as *const u32) };
+                unsafe { crate::zttankfilter::remove_bubbles(filter) };
             }
         }
     }
@@ -1550,7 +1549,7 @@ impl ZTTankExhibit {
             return;
         }
         let filter = Self::entity_by_id(self.attached_filter_id);
-        if filter == 0 || !low_byte_bool(unsafe { IS_STILL_ATTACHED.original()(filter as *const u32, self.this_ptr()) } as u32) {
+        if filter == 0 || !unsafe { crate::zttankfilter::is_still_attached(filter, self.this_ptr() as u32) } {
             write_live!(self, attached_filter_id, -1i32);
         }
     }
@@ -2062,7 +2061,7 @@ impl ZTTankExhibit {
         self.remove_all_sparkles_by_id();
         self.remove_owned_transients();
         self.set_water_level(0);
-        self.for_each_tank_wall(|wall| unsafe { SET_WALL_HEIGHT.original()(wall as *const u32, 0) });
+        self.for_each_tank_wall(|wall| unsafe { SET_WALL_HEIGHT.hooked()(wall as *const u32, 0) });
 
         let mapview = unsafe { GET_MAPVIEW.original()() } as u32;
         if mapview != 0 && get_from_memory::<u8>(mapview + MAPVIEW_SHOW_EDIT_OFFSET) == 0 {
@@ -2164,10 +2163,10 @@ impl ZTTankExhibit {
                 let right = self.wall_continues(tile, &own_type_name, right_probe);
                 unsafe {
                     match (left, right) {
-                        (true, true) => SET_BOTH_EDGES_FENCE.original()(wall as *const u32),
-                        (true, false) => SET_LEFT_EDGE_FENCE.original()(wall as *const u32),
-                        (false, true) => SET_RIGHT_EDGE_FENCE.original()(wall as *const u32),
-                        (false, false) => SET_MIDDLE_FENCE.original()(wall as *const u32),
+                        (true, true) => SET_BOTH_EDGES_FENCE.hooked()(wall as *const u32),
+                        (true, false) => SET_LEFT_EDGE_FENCE.hooked()(wall as *const u32),
+                        (false, true) => SET_RIGHT_EDGE_FENCE.hooked()(wall as *const u32),
+                        (false, false) => SET_MIDDLE_FENCE.hooked()(wall as *const u32),
                     }
                 }
             }

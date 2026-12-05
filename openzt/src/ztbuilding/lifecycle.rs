@@ -174,13 +174,13 @@ fn ensure_app() {
 }
 
 /// A byte of the app object.
-pub(super) fn app_byte(offset: u32) -> u8 {
+pub(crate) fn app_byte(offset: u32) -> u8 {
     ensure_app();
     get_from_memory(APP + offset)
 }
 
 /// A new, empty `SNDSound` on vanilla's heap.
-pub(super) fn new_sound() -> u32 {
+pub(crate) fn new_sound() -> u32 {
     let sound = unsafe { OPERATOR_NEW.original()(8) } as u32;
     if sound != 0 {
         save_to_memory(sound + 4, 0u32);

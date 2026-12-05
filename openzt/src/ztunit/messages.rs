@@ -168,6 +168,10 @@ mod message_detours {
             unsafe { super::FORMAT_NAME_MESSAGE_DETOUR.call(this as *const u32, out, id) };
         }
 
+        pub(crate) fn f_zoo_message(this: u32, message: *const i32, kind: u32, tile: u32) {
+            unsafe { super::F_ZOO_MESSAGE_DETOUR.call(this as *const u32, message, kind, tile) }
+        }
+
         pub(crate) fn f_zoo_message_name(this: u32, id: u32, kind: u32, force: i8) {
             unsafe { super::F_ZOO_MESSAGE_NAME_DETOUR.call(this as *const u32, id, kind, force) }
         }

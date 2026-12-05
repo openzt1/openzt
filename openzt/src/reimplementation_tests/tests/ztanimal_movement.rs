@@ -224,6 +224,7 @@ fn poles(ty: u32, label: &str, prepare: &dyn Fn(ZTAnimal), body: &dyn Fn(ZTAnima
     let mut snapshots = Vec::new();
     let mut answers = Vec::new();
     for pole in 0..3usize {
+        super::real_unit::flush_path_failure_cache();
         let animal = build_animal(ty);
         install_scripted_vtable(animal);
         prepare(animal);

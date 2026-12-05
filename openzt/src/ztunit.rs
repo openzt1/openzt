@@ -43,7 +43,7 @@ use openzt_detour::{
     ztworldmgr::GET_NEED_INDEX,
     ztunit::{
         DO_AMBIENT_ANIMS, GET_DEPTH, GET_FAST_ANIM_SPEED, GET_FAST_ANIM_SYMBOL, GET_HABITAT, GET_HABITAT_FROM_GATE, GET_HABITAT_FROM_TILE, GET_ICON_ANIM,
-        GET_IDLE_ANIM, GET_IDLE_ANIM_SYMBOL, GET_MEDIUM_ANIM_SPEED, GET_MEDIUM_ANIM_SYMBOL, GET_ONLY_UNDERWATER, GET_SLOW_ANIM_SPEED, GET_SLOW_ANIM_SYMBOL,
+        GET_GATE, GET_IDLE_ANIM, GET_IDLE_ANIM_SYMBOL, GET_MEDIUM_ANIM_SPEED, GET_MEDIUM_ANIM_SYMBOL, GET_ONLY_UNDERWATER, GET_SLOW_ANIM_SPEED, GET_SLOW_ANIM_SYMBOL,
         GET_SWIMS, GET_TANK, GET_TANK_MODE, GET_UNDERWATER, INIT_AMBIENT_ANIMS, IS_IN_TANK, IS_ON_PLATFORM, IS_ON_WATER, IS_WATER_TRAVELING, NO_SHADOW_PART,
         NO_UNDER_PART, SET_TANK_MODE,
         ADD_TO_MAP, CREATE_NAME, INIT_AFTER_LOAD, ABORT_GOAL, CLEAR_GOAL, CLEAR_STATE_VARIABLES, CONSTRUCTOR, DO_BUILDING, GET_RANDOM_OK, GOAL_SET, INIT_STATUS_VARS, INTO_NEW_TILE, IS_DOING_SOMETHING, LOAD,
@@ -1551,6 +1551,11 @@ mod unit_detours {
         ZTUnit(this as u32).get_idle_anim_symbol() as *const u32
     }
 
+    #[detour(GET_GATE)]
+    unsafe extern "thiscall" fn get_gate(_this: *const u32, tile: *const u32, direction: u32) -> *const c_void {
+        ZTUnit::get_gate(tile as u32, direction) as *const c_void
+    }
+
     #[detour(GET_SLOW_ANIM_SYMBOL)]
     unsafe extern "thiscall" fn get_slow_anim_symbol(this: *const u32) -> *const u32 {
         ZTUnit(this as u32).get_slow_anim_symbol() as *const u32
@@ -1773,6 +1778,10 @@ mod unit_detours {
 
         pub(crate) fn get_idle_anim_symbol(this: u32) -> u32 {
             unsafe { super::GET_IDLE_ANIM_SYMBOL_DETOUR.call(this as *const u32) as u32 }
+        }
+
+        pub(crate) fn get_gate(this: u32, tile: u32, direction: u32) -> u32 {
+            unsafe { super::GET_GATE_DETOUR.call(this as *const u32, tile as *const u32, direction) as u32 }
         }
 
         pub(crate) fn get_slow_anim_symbol(this: u32) -> u32 {

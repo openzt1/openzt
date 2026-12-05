@@ -19,9 +19,8 @@
 //!
 //! ## Floating point
 //! `cost` and `estimate` return their value in `ST0` at full precision and the search adds it to a double
-//! (`FADD qword`), so both are typed `f64` here. `generated.rs` types them `f32`, which would round every step cost to
-//! 24 bits; the two entries are therefore declared locally (`FunctionDef::new`) until the generator output is
-//! corrected. Vanilla's x87 arithmetic rounds to the precision the process control word selects (24 bits in the game),
+//! (`FADD qword`), so both are typed `f64`, as `generated.rs` types them (an `f32` would round every step cost to
+//! 24 bits). Vanilla's x87 arithmetic rounds to the precision the process control word selects (24 bits in the game),
 //! so the arithmetic here runs as x87 instructions too (see the `x87` module) rather than as SSE `f64`.
 //!
 //! ## Storage
@@ -36,11 +35,6 @@
 //! tree; the port frees and clears those the vanilla way, and `makeID` stays the vanilla-shape tree eraser that vanilla's
 //! `init`, `clearLists` and destructor reach through their detoured calls.
 //!
-//! `LIST24_CTOR`'s `generated.rs` entry omits the one stack argument the function pops (`RET 4`), so it is declared
-//! locally.
-//!
-//! `getPenultimatePos`'s `generated.rs` entry lists the list pointer first; the body takes the output position first
-//! and the list second, so it is declared locally as well.
 
 use openzt_detour::{
     generated::{
@@ -311,7 +305,7 @@ fn node_id(finder: u32, position: [i32; 3]) -> i32 {
     }
 }
 
-/// The node tree (`finder+0x7c`): the position id -> search node map `getNode` consults. Rust owns it as a hash map; the
+/// The node tree (`finder+0x7c`): the position id -> search node map `getNode` consults. Rust owns it as a flat table indexed by id (a hash map for ids outside it); the
 /// finder's tree head is a small block this module allocates, whose first sixteen bytes hold the empty-tree shape vanilla's
 /// head has (the storage tests compare them) and whose last word points at the map. A finder built by vanilla's constructor
 /// (a test's "real" pole) has a vanilla tree instead, so the cold paths ([`clear`], [`destroy`]) check
@@ -341,7 +335,67 @@ mod node_tree {
         }
     }
 
-    type IdMap = HashMap<i32, u32, BuildHasherDefault<IdHasher>>;
+    /// Ids below this are looked up in a flat table; any other id (a 3D search's offset ids, a negative one) uses the hash
+    /// map. A 2D search's ids are dense row-major tile positions.
+    const TABLE_LIMIT: usize = 1 << 18;
+
+    /// The id -> node map: a table of `(generation, node)` indexed by id, emptied by bumping the generation, plus a hash map
+    /// for ids outside the table.
+    pub(super) struct IdMap {
+        table: Vec<(u32, u32)>,
+        generation: u32,
+        spill: HashMap<i32, u32, BuildHasherDefault<IdHasher>>,
+        len: usize,
+    }
+
+    impl Default for IdMap {
+        fn default() -> Self {
+            Self { table: Vec::new(), generation: 1, spill: HashMap::default(), len: 0 }
+        }
+    }
+
+    impl IdMap {
+        fn slot(id: i32) -> Option<usize> {
+            usize::try_from(id).ok().filter(|&index| index < TABLE_LIMIT)
+        }
+
+        fn get(&self, id: i32) -> Option<u32> {
+            match Self::slot(id) {
+                Some(index) => self.table.get(index).filter(|entry| entry.0 == self.generation).map(|entry| entry.1),
+                None => self.spill.get(&id).copied(),
+            }
+        }
+
+        fn insert(&mut self, id: i32, node: u32) {
+            match Self::slot(id) {
+                Some(index) => {
+                    if index >= self.table.len() {
+                        let size = (index + 1).max(self.table.len() * 2).min(TABLE_LIMIT);
+                        self.table.resize(size, (0, 0));
+                    }
+                    if self.table[index].0 != self.generation {
+                        self.len += 1;
+                    }
+                    self.table[index] = (self.generation, node);
+                }
+                None => {
+                    if self.spill.insert(id, node).is_none() {
+                        self.len += 1;
+                    }
+                }
+            }
+        }
+
+        fn clear(&mut self) {
+            self.generation = self.generation.wrapping_add(1);
+            if self.generation == 0 {
+                self.table.fill((0, 0));
+                self.generation = 1;
+            }
+            self.spill.clear();
+            self.len = 0;
+        }
+    }
 
     /// Bytes of the head block: vanilla's sixteen plus the map pointer.
     const HEAD_BYTES: u32 = 0x14;
@@ -379,7 +433,7 @@ mod node_tree {
 
     /// The node recorded for `id`.
     pub(super) fn find(finder: u32, id: i32) -> Option<u32> {
-        map(finder).get(&id).copied()
+        map(finder).get(id)
     }
 
     /// Records `node` for `id` (which is not in the tree) and counts it.
@@ -406,7 +460,7 @@ mod node_tree {
     /// Entry count, for the tests.
     #[cfg(feature = "reimplementation-tests")]
     pub(super) fn len(finder: u32) -> usize {
-        map(finder).len()
+        map(finder).len
     }
 }
 
@@ -1126,6 +1180,9 @@ mod detours {
         }
         pub(crate) fn find_path(finder: u32, start: &[i32; 3], goal: &[i32; 3], unit: u32, partial: bool) -> bool {
             unsafe { super::FIND_PATH_DETOUR.call(finder as *const u32, start.as_ptr(), goal.as_ptr(), unit as i32, i8::from(partial)) & 0xff != 0 }
+        }
+        pub(crate) fn make_id(finder: u32, node: u32) {
+            unsafe { super::MAKE_ID_DETOUR.call(finder as *const u32, node) }
         }
         pub(crate) fn get_penultimate_pos(list: u32) -> [i32; 3] {
             let mut out = [0i32; 3];

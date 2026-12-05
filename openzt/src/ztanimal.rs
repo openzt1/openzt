@@ -4918,7 +4918,7 @@ mod birth {
     pub const TYPE_BIRTH_PERCENT: u32 = 0x278;
     pub const TYPE_LITTER_SIZE: u32 = 0x284;
     pub const TYPE_LAYS_EGGS: u32 = 0x404;
-    /// `DAT_0063901c` (the empty search text), as an RVA.
+    /// `DAT_0063901c` as an RVA: the one-character search text `"y"` (it sits between the `"f"` and `"m"` gender strings).
     pub const EMPTY_SEARCH_RVA: u32 = 0x0023_901c;
     /// Type slot `+0x14` answers the type's class string; slot `+0x24(0)` creates an entity of the type.
     pub const TYPE_SLOT_CLASS_STRING: u32 = 0x14;
@@ -5470,7 +5470,7 @@ impl ZTAnimal {
         }
         let fence: u32 = get_from_memory(tile + movement::TILE_EDGES + (direction / 2) as u32 * 4);
         if fence != 0 && unsafe { entity_type_matches(fence, movement::FENCE_TAG_RVA) } {
-            unsafe { ZTFENCE_SET_BROKEN.hooked()(fence as *const u32, 1) };
+            unsafe { ZTFENCE_SET_BROKEN.hooked()(fence as *const u32, true) };
         }
     }
 
@@ -6278,7 +6278,7 @@ impl ZTAnimal {
         if low_byte_bool(call_slot_0(fence, movement::SLOT_FENCE_SHOW_GATE)) && movement::GOAL_SHOW.contains(&self.read::<i32>(movement::UNIT_GOAL_ID)) {
             return true;
         }
-        if low_byte_bool(unsafe { ZTFENCE_IS_ELECTRIFIED.original()(fence as *const c_void) }) || !escaping {
+        if unsafe { ZTFENCE_IS_ELECTRIFIED.hooked()(fence as *const c_void) } || !escaping {
             return false;
         }
         let habitat = Self::habitat_cell_of_tile(tile);
@@ -7578,6 +7578,10 @@ mod animal_detours {
 
         pub(crate) fn into_new_tile(this: u32, direction: u32) {
             unsafe { super::INTO_NEW_TILE_DETOUR.call(this as *const u32, direction) }
+        }
+
+        pub(crate) fn f_mate_available(this: u32, found: u32) -> bool {
+            unsafe { super::F_MATE_AVAILABLE_DETOUR.call(this as *const u32, found as *const bool) }
         }
 
         pub(crate) fn f_get_mate(this: u32, found: u32) -> i32 {

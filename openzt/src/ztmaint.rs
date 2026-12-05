@@ -452,7 +452,7 @@ pub fn find_fence_to_fix_on_tile(tile: u32, out_wear: u32) -> u32 {
         if !unsafe { entity_type_matches(fence, globals_rva::FENCE_TAG) } {
             return;
         }
-        if unsafe { ZTFENCE_IS_WORTH_FIXING.original()(fence as *const u32) } & 0xff == 0 {
+        if !unsafe { ZTFENCE_IS_WORTH_FIXING.hooked()(fence as *const u32) } {
             return;
         }
         let wear: i32 = get_from_memory(fence + FENCE_WEAR_OFFSET);

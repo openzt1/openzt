@@ -1112,7 +1112,7 @@ pub(crate) fn run_ztmaint_find_fence_lowered_live_test(failure_log: &mut Option<
         for &offset in &WEAR_DWORDS {
             save_to_memory(fence + offset, wear);
         }
-        let worth = unsafe { openzt_detour::generated::ztfence::IS_WORTH_FIXING.original()(fence as *const u32) } & 0xff != 0;
+        let worth = crate::ztfence::test_real::is_worth_fixing(fence as u32);
         if worth {
             lowered += 1;
             let mut own_tile_found = false;

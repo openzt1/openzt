@@ -144,6 +144,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTAIMGR_MOVE_FUNCTIONS", run: tests::ztaimgr::run_ztaimgr_move_functions_test },
             RegisteredTest { name: "ZTAIMGR_CONVERT_CONSTANT_PARAM", run: tests::ztaimgr::run_ztaimgr_convert_constant_param_test },
             RegisteredTest { name: "ZTAIMGR_BUILDING_AND_TRICK_HANDLERS", run: tests::ztaimgr::run_ztaimgr_building_and_trick_handlers_test },
+            RegisteredTest { name: "ZTAIMGR_BUILDING_WRAPPERS", run: tests::ztaimgr::run_ztaimgr_building_wrappers_test },
             RegisteredTest { name: "ZTAIMGR_F_WRAPPER_RETURNS", run: tests::ztaimgr::run_ztaimgr_f_wrapper_returns_test },
             RegisteredTest { name: "ZTAIMGR_EXECUTE_CALL", run: tests::ztaimgr::run_ztaimgr_execute_call_test },
             RegisteredTest { name: "ZTAIMGR_BASE_EXECUTE_CALL", run: tests::ztaimgr::run_ztaimgr_base_execute_call_test },
@@ -252,6 +253,9 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFENTITY_EVENTS_FAKE", run: tests::bfentity_tick::run_bfentity_events_fake_test },
             RegisteredTest { name: "ZTSCENERY_DETOURS_ENABLED", run: tests::ztscenery::run_ztscenery_detours_enabled_test },
             RegisteredTest { name: "ZTSCENERY_FAKE", run: tests::ztscenery::run_ztscenery_fake_test },
+            RegisteredTest { name: "ZTFENCE_DETOURS_ENABLED", run: tests::ztfence::run_ztfence_detours_enabled_test },
+            RegisteredTest { name: "ZTFENCE_FAKE", run: tests::ztfence::run_ztfence_fake_test },
+            RegisteredTest { name: "ZTTANKWALL_DETOURS_ENABLED", run: tests::zttankwall::run_zttankwall_detours_enabled_test },
             RegisteredTest { name: "BFOVERLAY_DETOURS_ENABLED", run: tests::bfoverlay::run_bfoverlay_detours_enabled_test },
             RegisteredTest { name: "BFOVERLAY_FAKE", run: tests::bfoverlay::run_bfoverlay_fake_test },
             RegisteredTest { name: "ZTAMBIENT_DETOURS_ENABLED", run: tests::ztambient::run_ztambient_detours_enabled_test },
@@ -259,6 +263,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTFOOD_DETOURS_ENABLED", run: tests::ztfood::run_ztfood_detours_enabled_test },
             RegisteredTest { name: "ZTRUBBLE_DETOURS_ENABLED", run: tests::ztrubble::run_ztrubble_detours_enabled_test },
             RegisteredTest { name: "ZTPATH_DETOURS_ENABLED", run: tests::ztpath::run_ztpath_detours_enabled_test },
+            RegisteredTest { name: "ZTTANKFILTER_DETOURS_ENABLED", run: tests::zttankfilter::run_zttankfilter_detours_enabled_test },
             RegisteredTest { name: "BFMAP_DETOURS_ENABLED", run: tests::bfmap::run_bfmap_detours_enabled_test },
             RegisteredTest { name: "BFPATHFINDER_DETOURS_ENABLED", run: tests::bfpathfinder::run_bfpathfinder_detours_enabled_test },
             RegisteredTest { name: "BFPATHFINDER_FIXTURE", run: tests::bfpathfinder::run_bfpathfinder_fixture_test },
@@ -324,6 +329,18 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFENTITY_ORIENTATION_LIVE", run: tests::bfentity_orientation::run_bfentity_orientation_live_test },
             RegisteredTest { name: "BFENTITY_LIFECYCLE_LIVE", run: tests::bfentity_lifecycle::run_bfentity_lifecycle_live_test },
             RegisteredTest { name: "ZTSCENERY_LIVE", run: tests::ztscenery::run_ztscenery_live_test },
+            RegisteredTest { name: "ZTFENCE_LIVE", run: tests::ztfence::run_ztfence_live_test },
+            RegisteredTest { name: "ZTFENCE_STATE_LIVE", run: tests::ztfence::run_ztfence_state_live_test },
+            RegisteredTest { name: "ZTFENCE_LIFECYCLE", run: tests::ztfence::run_ztfence_lifecycle_test },
+            RegisteredTest { name: "ZTFENCE_MAP_LIVE", run: tests::ztfence::run_ztfence_map_live_test },
+            RegisteredTest { name: "ZTFENCE_MAP_FIXTURE", run: tests::ztfence::run_ztfence_map_fixture_test },
+            RegisteredTest { name: "ZTFENCE_TICK_LIVE", run: tests::ztfence::run_ztfence_tick_live_test },
+            RegisteredTest { name: "ZTTANKWALL_FIXTURE", run: tests::zttankwall::run_zttankwall_fixture_test },
+            RegisteredTest { name: "ZTSCENERY_LOAD_KEEPS_FOOD_UNITS_LIVE", run: tests::ztscenery::run_ztscenery_load_keeps_food_units_live_test },
+            RegisteredTest { name: "ZTSCENERY_LOAD_VERSIONS", run: tests::ztscenery::run_ztscenery_load_versions_test },
+            RegisteredTest { name: "ZTSCENERY_MAP_LIVE", run: tests::ztscenery::run_ztscenery_map_live_test },
+            RegisteredTest { name: "ZTSCENERY_ANIM_LIVE", run: tests::ztscenery::run_ztscenery_anim_live_test },
+            RegisteredTest { name: "ZTSCENERY_RUBBLE_LIVE", run: tests::ztscenery::run_ztscenery_rubble_live_test },
             RegisteredTest { name: "BFOVERLAY_MAP_LIVE", run: tests::bfoverlay::run_bfoverlay_map_live_test },
             RegisteredTest { name: "BFOVERLAY_SAVE_LOAD", run: tests::bfoverlay::run_bfoverlay_save_load_test },
             RegisteredTest { name: "ZTAMBIENT_LIVE", run: tests::ztambient::run_ztambient_live_test },
@@ -331,11 +348,24 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTFOOD_LIVE", run: tests::ztfood::run_ztfood_live_test },
             RegisteredTest { name: "ZTRUBBLE_LIVE", run: tests::ztrubble::run_ztrubble_live_test },
             RegisteredTest { name: "ZTPATH_LIVE", run: tests::ztpath::run_ztpath_live_test },
+            RegisteredTest { name: "ZTTANKFILTER_LIVE", run: tests::zttankfilter::run_zttankfilter_live_test },
+            RegisteredTest { name: "ZTTANKFILTER_HABITAT_FIXTURE", run: tests::zttankfilter::run_zttankfilter_habitat_fixture_test },
+            RegisteredTest { name: "ZTTANKFILTER_CONDITION_LIVE", run: tests::zttankfilter::run_zttankfilter_condition_live_test },
+            RegisteredTest { name: "ZTTANKFILTER_SOUND_LIVE", run: tests::zttankfilter::run_zttankfilter_sound_live_test },
+            RegisteredTest { name: "ZTTANKFILTER_UPKEEP_LIVE", run: tests::zttankfilter::run_zttankfilter_upkeep_live_test },
+            RegisteredTest { name: "ZTTANKFILTER_FILTER_LIVE", run: tests::zttankfilter::run_zttankfilter_filter_live_test },
+            RegisteredTest { name: "ZTTANKFILTER_BUBBLES_FIXTURE", run: tests::zttankfilter::run_zttankfilter_bubbles_fixture_test },
+            RegisteredTest { name: "ZTTANKFILTER_UPDATE_FIXTURE", run: tests::zttankfilter::run_zttankfilter_update_fixture_test },
+            RegisteredTest { name: "ZTTANKFILTER_MAP_FIXTURE", run: tests::zttankfilter::run_zttankfilter_map_fixture_test },
             RegisteredTest { name: "BFMAP_LIVE", run: tests::bfmap::run_bfmap_live_test },
             RegisteredTest { name: "BFPATHFINDER_STORAGE", run: tests::bfpathfinder::run_bfpathfinder_storage_test },
+            RegisteredTest { name: "BFPATHFINDER_MAKE_ID", run: tests::bfpathfinder::run_bfpathfinder_make_id_test },
+            RegisteredTest { name: "BFPATHFINDER_FAILURE_CACHE", run: tests::bfpathfinder::run_bfpathfinder_failure_cache_test },
+            RegisteredTest { name: "BFPATHFINDER_HEAP_GROWTH", run: tests::bfpathfinder::run_bfpathfinder_heap_growth_test },
             RegisteredTest { name: "BFPATHFINDER_LIVE", run: tests::bfpathfinder::run_bfpathfinder_live_test },
             RegisteredTest { name: "BFPATHFINDER_SEARCH", run: tests::bfpathfinder::run_bfpathfinder_search_test },
             RegisteredTest { name: "BFPATHFINDER_GETPATH", run: tests::bfpathfinder::run_bfpathfinder_getpath_test },
+            RegisteredTest { name: "BFPATHFINDER_PERF_COMPARE_LIVE", run: tests::bfpathfinder::run_bfpathfinder_perf_compare_live_test },
             RegisteredTest { name: "BFPATHFINDER_RECORDER", run: tests::bfpathfinder::run_bfpathfinder_recorder_test },
             RegisteredTest { name: "ZTAIMGR_UPDATE", run: tests::ztaimgr::run_ztaimgr_update_test },
             RegisteredTest { name: "ZTAIMGR_CREATE", run: tests::ztaimgr::run_ztaimgr_create_test },
@@ -1276,6 +1306,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSTAFF_INIT_STATUS_VARS_LIVE", run: tests::ztstaff::run_ztstaff_init_status_vars_live_test },
             RegisteredTest { name: "ZTSTAFF_SAVE_LOAD_LIVE", run: tests::ztstaff::run_ztstaff_save_load_live_test },
             RegisteredTest { name: "ZTSTAFF_ADD_REMOVE_LIVE", run: tests::ztstaff::run_ztstaff_add_remove_live_test },
+            RegisteredTest { name: "ZTSTAFF_ADD_REMOVE_HELICOPTER_LIVE", run: tests::ztstaff::run_ztstaff_add_remove_helicopter_live_test },
             RegisteredTest { name: "ZTSTAFF_TERRAIN_COST_LIVE", run: tests::ztstaff::run_ztstaff_terrain_cost_live_test },
             RegisteredTest { name: "ZTSTAFF_DO_CONDITIONALS_LIVE", run: tests::ztstaff::run_ztstaff_do_conditionals_live_test },
             RegisteredTest { name: "ZTSTAFF_SET_TARGET_TILE_LIVE", run: tests::ztstaff::run_ztstaff_set_target_tile_live_test },
@@ -1368,6 +1399,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTHELICOPTER_SAVE_LOAD_LIVE", run: tests::zthelicopter::run_zthelicopter_save_load_live_test },
             RegisteredTest { name: "ZTHELICOPTER_INIT_AFTER_LOAD_LIVE", run: tests::zthelicopter::run_zthelicopter_init_after_load_live_test },
             RegisteredTest { name: "ZTHELICOPTER_SOUND_LIVE", run: tests::zthelicopter::run_zthelicopter_sound_live_test },
+            RegisteredTest { name: "ZTHELICOPTER_UPDATE_FAKE", run: tests::zthelicopter::run_zthelicopter_update_fake_test },
             RegisteredTest { name: "ZTHELICOPTER_AMBIENT_LIVE", run: tests::zthelicopter::run_zthelicopter_ambient_live_test },
             RegisteredTest { name: "ZTHELICOPTER_MOVEMENT_LIVE", run: tests::zthelicopter::run_zthelicopter_movement_live_test },
             RegisteredTest { name: "ZTHELICOPTER_HELIBASE_LIVE", run: tests::zthelicopter::run_zthelicopter_helibase_live_test },
@@ -1494,6 +1526,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTHABITATMGR_CLEAR_ALL_STAFF_HABITATS_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_clear_all_staff_habitats_live_test },
             // Destroys every habitat in the live zoo and reloads the test save between poles and at the end, so it
             // must run after every other live test.
+            RegisteredTest { name: "LOAD_EQUIVALENCE_LIVE", run: tests::load_equivalence::run_load_equivalence_live_test },
             RegisteredTest { name: "ZTSHOWINFO_SAVE_IGNORES_STALE_COUNTS_LIVE", run: tests::zthabitatmgr::run_ztshowinfo_save_ignores_stale_counts_live_test },
             RegisteredTest { name: "ZTWORLDMGR_SAVE_FILE_ROUNDTRIP_LIVE", run: tests::zthabitatmgr::run_ztworldmgr_save_file_roundtrip_live_test },
             RegisteredTest { name: "ZTWORLDMGR_SIMULATED_PLAY_THEN_SAVE_LIVE", run: tests::zthabitatmgr::run_ztworldmgr_simulated_play_then_save_live_test },
@@ -1619,6 +1652,24 @@ pub(super) mod detour_zoo_main {
                 write_success_line(&mut failure_log, &format!("{} (skipped: live zoo not loaded)", test.name));
             }
         }
+
+        // A skip nobody expected means a test ran against nothing. Skipping must be loud, not a silent pass.
+        let (unexpected_skips, zoo_gaps) = crate::reimplementation_tests::harness::classify_skips();
+        for skip in &unexpected_skips {
+            error!("Unexpected skip: {}", skip);
+            if let Some(log_file) = &mut failure_log {
+                let _ = log_file.write_all(format!("Test Failed unexpected skip: {}
+", skip).as_bytes());
+            }
+        }
+        for gap in &zoo_gaps {
+            write_battery_marker(&mut failure_log, &format!("known test-zoo gap: {gap}"));
+        }
+        fail_flag |= !unexpected_skips.is_empty();
+        write_battery_marker(
+            &mut failure_log,
+            &format!("skips: {} unexpected, {} known test-zoo gaps", unexpected_skips.len(), zoo_gaps.len()),
+        );
 
         write_battery_marker(
             &mut failure_log,

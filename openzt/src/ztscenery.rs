@@ -42,7 +42,7 @@ use openzt_detour::{
         zthabitat::GET_NUM_ANIMALS_0,
         zthabitatmgr::SCENERY_ENTITY_CHANGE,
         ztscenery::{
-            ADD_TO_MAP, CHECK_DEAD_STATE, CONSTRUCTOR, CREATE_NAME, DESTRUCTOR_0, FORCE_DEAD_ANIM, FORCE_IDLE_ANIM, GET_GAWK_TILE, GET_HABITAT, GET_HEIGHT, GET_SELL_PRICE,
+            ADD_TO_MAP, CHECK_DEAD_STATE, CONSTRUCTOR, CREATE_NAME, DESTRUCTOR_0, FORCE_DEAD_ANIM, FORCE_IDLE_ANIM, GET_ESTHETIC_BONUS, GET_GAWK_TILE, GET_HABITAT, GET_HEIGHT, GET_SELL_PRICE,
             GET_TANK, INIT, INIT_AFTER_LOAD, IS_SELECTABLE, LOAD, MORPH, REMOVE_FROM_MAP, SAVE, SET_AMOUNT_FOOD_UNITS_DELTA, SET_FOOD_UNITS, SET_NAME, TURN_TO_RUBBLE, UPDATE, VALIDATE_POSITION,
         },
         ztthoughtmgr::REMOVE_THOUGHTS_BY_OBJECT,
@@ -50,7 +50,6 @@ use openzt_detour::{
         ztunittype::{GET_DINO_DIRT_TYPE, GET_DIRT_TYPE},
         ztworldmgr::{ADD_TO_GAWK_SCENERY_LIST, ADD_TO_OBJECT_LIST, CREATE_SCENERY, REMOVE_FROM_GAWK_SCENERY_LIST, REMOVE_FROM_OBJECT_LIST},
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -70,15 +69,11 @@ use crate::{
     vanilla_string::{c_string_bytes, object_bytes, VanillaString},
     ztbuilding::{
         lifecycle::offset_in_tile,
-        rubble::{new_group, piece_positions, rubble_types, BUILD_STRING, RUBBLE_GROUP, RUBBLE_NAME_STRING, RUBBLE_SOURCE_TYPE_ID},
+        rubble::{group_push, new_group, piece_positions, rubble_types, BUILD_STRING, RUBBLE_GROUP, RUBBLE_NAME_STRING, RUBBLE_SOURCE_TYPE_ID},
         tick::with_link_vector,
     },
-    vanilla_vector::push_word,
     ztmegatilemgr::entity_type_matches,
 };
-
-/// `BFEntity::getEsthetic`'s entry with the return value its `.asm` shows (`generated.rs` has none).
-const GET_ESTHETIC_BONUS: FunctionDef<unsafe extern "thiscall" fn(*const c_void, u32) -> i32> = FunctionDef::new(0x0041_f05c);
 
 pub(crate) const VTABLE_ZTSCENERY: u32 = 0x0062_d950;
 pub(crate) const ZTSCENERY_SIZE: usize = 0x158;
@@ -149,7 +144,7 @@ const NAME_MERMAID_RVA: u32 = 0x0025_1ec4;
 const NAME_MERMAID_CLASS_RVA: u32 = 0x0023_9014;
 const SELL_PRICE_FACTOR_RVA: u32 = 0x0023_4eb8;
 const PAUSED_FLAG_RVA: u32 = 0x0023_8589;
-const FOOD_NAME: u32 = 0x0023_8843;
+const FOOD_NAME: u32 = 0x0023_8844;
 
 const HABITAT_MGR_TABLE: u32 = 0x28;
 const HABITAT_COLUMN_STRIDE: u32 = 12;
@@ -212,7 +207,7 @@ unsafe fn type_is(this: u32, tag_rva: u32) -> bool {
 }
 
 /// The habitat record in the habitat manager's table at `tile`, or `0`.
-fn habitat_at(tile: u32) -> u32 {
+pub(crate) fn habitat_at(tile: u32) -> u32 {
     if tile == 0 {
         return 0;
     }
@@ -225,7 +220,7 @@ fn habitat_at(tile: u32) -> u32 {
 }
 
 /// Makes `anim` the whole base of the entity's mixer and clears the mixer's state.
-fn set_base_animation(this: u32, anim: u32) {
+pub(crate) fn set_base_animation(this: u32, anim: u32) {
     with_link_vector(anim, 0, |links| unsafe {
         MIXER_SET_BASE.original()((this + MIXER) as *const u32, links as *const i32, 1);
         gxmixer::total_clear(this + MIXER);
@@ -399,6 +394,14 @@ pub(crate) unsafe fn save(this: u32, file: *const i8) -> bool {
     }
 }
 
+/// Whether `load` keeps the food units it read for an entity of this type: food types (class string `food`) and dino poo
+/// do; every other type has them reset to `0`.
+pub(crate) unsafe fn keeps_food_units_on_load(entity_type: u32) -> bool {
+    let get_class: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(entity_type, TYPE_VTABLE_GET_CLASS) };
+    let class = unsafe { get_class(entity_type) };
+    object_bytes(class) == c_string_bytes(base() + FOOD_NAME) || is_poo(entity_type)
+}
+
 /// `ZTScenery::load` (`0x44f625`): from version `0x5e` a transient type loads nothing. From version `10`, reads the food
 /// units; they are reset to `0` unless the type is food, dino poo, or is named like one; `setFoodUnits` then applies them.
 /// The `BFEntity` data follows.
@@ -412,10 +415,7 @@ pub(crate) unsafe fn load(this: u32, file: *const u8, version: u32) -> bool {
         unsafe {
             read_units = read_file_bytes((this + FOOD_UNITS) as *mut u8, 4, file);
             if entity_type != 0 {
-                let get_class: unsafe extern "thiscall" fn(u32) -> u32 = virtual_method(entity_type, TYPE_VTABLE_GET_CLASS);
-                let class = get_class(entity_type);
-                let keeps_units = object_bytes(class) == c_string_bytes(base() + FOOD_NAME) || is_poo(entity_type);
-                if !keeps_units {
+                if !keeps_food_units_on_load(entity_type) {
                     save_to_memory(this + FOOD_UNITS, 0u32);
                 }
             }
@@ -512,7 +512,7 @@ pub(crate) unsafe fn check_dead_state(this: u32) -> bool {
 }
 
 /// The habitat at `tile` when it is a tank, else `0`.
-fn get_tank_of_tile(tile: u32) -> u32 {
+pub(crate) fn get_tank_of_tile(tile: u32) -> u32 {
     let habitat = habitat_at(tile);
     if habitat != 0 && low_byte_bool(unsafe { call_slot(habitat, HABITAT_VTABLE_IS_TANK) }) {
         habitat
@@ -615,6 +615,10 @@ unsafe fn listable(this: u32, name: &VanillaString) -> bool {
 /// tile changed (a zoo entrance type also sets the zoo entrance), joins the gawk list when the type has a gawk value, joins
 /// the named object list when listable, and takes the dead animation when its placement is fatal.
 pub(crate) unsafe fn add_to_map(this: u32) -> bool {
+    #[cfg(feature = "reimplementation-tests")]
+    if let Some(result) = live_support::intercept::add_to_map(this) {
+        return result;
+    }
     let added = unsafe { lifecycle::add_to_map(this) };
     if !added {
         return false;
@@ -684,6 +688,10 @@ pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
 /// replaces itself with the first `animals`/`mmaid` entity the world offers: placed at its position and rotation, the
 /// filter removed and hidden, the new entity added to the world, validated and given a `5000` tick countdown.
 pub(crate) unsafe fn update(this: u32, step: u32) {
+    #[cfg(feature = "reimplementation-tests")]
+    if live_support::intercept::update(this, step) {
+        return;
+    }
     unsafe {
         tick::update(this, step);
         let entity_type = type_of(this);
@@ -834,13 +842,7 @@ pub(crate) unsafe fn turn_to_rubble(this: u32) {
             save_to_memory(rubble + RUBBLE_GROUP, group);
             save_to_memory(rubble + RUBBLE_SOURCE_TYPE_ID, source_type_id);
             PLAY_EXPLOSION_ANIMATION.hooked()(rubble as *const u32);
-            if group != 0 {
-                push_word(group, word(rubble + ENTITY_ID), |begin, bytes| {
-                    if begin != 0 {
-                        openzt_detour::generated::poolalloc::DEALLOCATE.original()(begin as *const u32, bytes)
-                    }
-                });
-            }
+            group_push(group, word(rubble + ENTITY_ID));
             if first_of_column {
                 PLAY_EXPLOSION_SOUND.hooked()(rubble as *const u32);
             }
@@ -900,8 +902,8 @@ mod detours {
     }
 
     #[detour(GET_ESTHETIC_BONUS)]
-    unsafe extern "thiscall" fn get_esthetic_bonus_detour(this: *const c_void, category: u32) -> i32 {
-        unsafe { get_esthetic_bonus(this as u32, category) }
+    unsafe extern "thiscall" fn get_esthetic_bonus_detour(this: *const c_void, category: i32) -> i32 {
+        unsafe { get_esthetic_bonus(this as u32, category as u32) }
     }
 
     #[detour(SET_AMOUNT_FOOD_UNITS_DELTA)]
@@ -1009,7 +1011,7 @@ mod detours {
             unsafe { super::GET_SELL_PRICE_DETOUR.call(this as *const std::ffi::c_void) }
         }
         pub(crate) fn get_esthetic_bonus(this: u32, category: u32) -> i32 {
-            unsafe { super::GET_ESTHETIC_BONUS_DETOUR.call(this as *const std::ffi::c_void, category) }
+            unsafe { super::GET_ESTHETIC_BONUS_DETOUR.call(this as *const std::ffi::c_void, category as i32) }
         }
         pub(crate) fn set_amount_food_units_delta(this: u32, delta: i32) {
             unsafe { super::SET_AMOUNT_FOOD_UNITS_DELTA_DETOUR.call(this as *const u32, delta) }
@@ -1088,6 +1090,22 @@ pub(crate) mod live_support {
         pub(in crate::ztscenery) fn remove_from_map(entity: u32, keep_contents: bool) -> bool {
             let hook = *REMOVE_FROM_MAP.lock().unwrap();
             hook.is_some_and(|hook| hook(entity, keep_contents))
+        }
+
+        /// `entity`: the result `addToMap` answers instead of running, or `None` to run.
+        pub(crate) static ADD_TO_MAP: Mutex<Option<fn(u32) -> Option<bool>>> = Mutex::new(None);
+
+        pub(in crate::ztscenery) fn add_to_map(entity: u32) -> Option<bool> {
+            let hook = *ADD_TO_MAP.lock().unwrap();
+            hook.and_then(|hook| hook(entity))
+        }
+
+        /// `(entity, step)`.
+        pub(crate) static UPDATE: Mutex<Option<fn(u32, u32) -> bool>> = Mutex::new(None);
+
+        pub(in crate::ztscenery) fn update(entity: u32, step: u32) -> bool {
+            let hook = *UPDATE.lock().unwrap();
+            hook.is_some_and(|hook| hook(entity, step))
         }
     }
 }

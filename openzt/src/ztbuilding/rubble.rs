@@ -1,12 +1,11 @@
 //! `ZTBuilding::turnToRubble`: the building leaves the map and a field of rubble scenery takes its footprint.
 //!
-//! The rubble pieces share one vanilla-allocated `vector<uint>` of their entity ids, which belongs to them and is not
-//! freed here. As in vanilla, it is leaked when no piece is created.
+//! The rubble pieces share one Rust-owned `Vec<u32>` of their entity ids (see [`new_group`]), which `ZTRubble::removeFromMap`
+//! frees. As in vanilla, it is leaked when no piece is created.
 //!
 //! The `ZTScenery` base's `turnToRubble`, `createScenery` and `ZTRubble`'s animation and sound stay vanilla's. Where
 //! vanilla faults, the port does this instead:
 //! - a building without a type, or no world: nothing happens beyond emptying the building;
-//! - no memory for the id vector: the pieces are created without one.
 
 use std::mem::offset_of;
 
@@ -14,8 +13,6 @@ use glam::IVec3;
 use openzt_detour::{
     generated::{
         msvc_std::RAND as MSVC_RAND,
-        poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
-        standalone::OPERATOR_NEW,
         ztapp::GET_APP,
         ztbuilding::TURN_TO_RUBBLE,
         ztmapview::CHECK_UNDO_BUFFER,
@@ -38,7 +35,6 @@ use crate::{
     globals::globals,
     util::{get_from_memory, save_to_memory},
     vanilla_string::VanillaString,
-    vanilla_vector::push_word,
     ztunit::map_tile,
 };
 
@@ -121,15 +117,88 @@ fn candidate_types(world: u32, bathroom: bool, small: bool) -> Option<Vec<u32>> 
     Some(types)
 }
 
-/// An empty `vector<uint>` header from vanilla's allocator.
+/// A new, empty rubble group: a leaked `Box<Vec<u32>>` whose address is stored at `+0x158` of every piece. Only rubble
+/// code reads it, so it does not keep vanilla's `vector<uint>` shape.
 pub(crate) fn new_group() -> u32 {
-    let group = unsafe { OPERATOR_NEW.original()(0xc) } as u32;
-    if group != 0 {
-        for offset in [0, 4, 8] {
-            save_to_memory(group + offset, 0u32);
-        }
-    }
+    let group = Box::into_raw(Box::<Vec<u32>>::default()) as u32;
+    #[cfg(feature = "reimplementation-tests")]
+    vanilla_groups::RUST_GROUPS.lock().unwrap().insert(group);
     group
+}
+
+/// Appends `id` to `group`.
+pub(crate) fn group_push(group: u32, id: u32) {
+    if group != 0 {
+        unsafe { (*(group as *mut Vec<u32>)).push(id) };
+    }
+}
+
+/// The entity ids in `group`.
+pub(crate) fn group_ids(group: u32) -> Vec<u32> {
+    if group == 0 {
+        return Vec::new();
+    }
+    #[cfg(feature = "reimplementation-tests")]
+    if !vanilla_groups::is_rust_group(group) {
+        return vanilla_groups::vanilla_ids(group);
+    }
+    unsafe { (*(group as *const Vec<u32>)).clone() }
+}
+
+/// Frees a group made by [`new_group`].
+///
+/// # Safety
+/// `group` came from [`new_group`] and no piece reads it afterwards.
+pub(crate) unsafe fn free_group(group: u32) {
+    if group == 0 {
+        return;
+    }
+    #[cfg(feature = "reimplementation-tests")]
+    if !vanilla_groups::RUST_GROUPS.lock().unwrap().remove(&group) {
+        // A vanilla-shaped group (built by a live test's real pole) is leaked: it is not ours to free.
+        return;
+    }
+    drop(unsafe { Box::from_raw(group as *mut Vec<u32>) });
+}
+
+/// The live battery runs vanilla's own rubble bodies as its "real" pole, and those build and read vanilla's
+/// `vector<uint>` groups. Groups the port made are told apart by address so both shapes can be read, and a vanilla one is
+/// never freed through Rust.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod vanilla_groups {
+    use std::{collections::BTreeSet, sync::Mutex};
+
+    use crate::util::get_from_memory;
+
+    pub(super) static RUST_GROUPS: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+
+    pub(super) fn is_rust_group(group: u32) -> bool {
+        RUST_GROUPS.lock().unwrap().contains(&group)
+    }
+
+    /// The ids in vanilla's `vector<uint>` at `group`.
+    pub(crate) fn vanilla_ids(group: u32) -> Vec<u32> {
+        (get_from_memory::<u32>(group)..get_from_memory::<u32>(group + 4)).step_by(4).map(get_from_memory::<u32>).collect()
+    }
+
+    /// A vanilla `vector<uint>` holding `ids`, from vanilla's allocators, for a test that feeds the real bodies a group
+    /// (they free it).
+    pub(crate) fn new_vanilla_group(ids: &[u32]) -> u32 {
+        use openzt_detour::generated::{poolalloc::DEALLOCATE, standalone::OPERATOR_NEW};
+
+        let group = unsafe { OPERATOR_NEW.original()(0xc) } as u32;
+        for offset in [0, 4, 8] {
+            crate::util::save_to_memory(group + offset, 0u32);
+        }
+        for &id in ids {
+            crate::vanilla_vector::push_word(group, id, |begin, bytes| {
+                if begin != 0 {
+                    unsafe { DEALLOCATE.original()(begin as *const u32, bytes) }
+                }
+            });
+        }
+        group
+    }
 }
 
 impl ZTBuilding {
@@ -195,13 +264,7 @@ impl ZTBuilding {
             save_to_memory(rubble + RUBBLE_GROUP, group);
             save_to_memory(rubble + RUBBLE_SOURCE_TYPE_ID, source_type_id);
             unsafe { PLAY_EXPLOSION_ANIMATION.hooked()(rubble as *const u32) };
-            if group != 0 {
-                push_word(group, word(rubble + ENTITY_ID), |begin, bytes| {
-                    if begin != 0 {
-                        unsafe { POOLALLOC_DEALLOCATE.original()(begin as *const u32, bytes) }
-                    }
-                });
-            }
+            group_push(group, word(rubble + ENTITY_ID));
             if first_of_column {
                 unsafe { PLAY_EXPLOSION_SOUND.hooked()(rubble as *const u32) };
             }

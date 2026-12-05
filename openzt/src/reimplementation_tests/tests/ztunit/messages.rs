@@ -143,6 +143,14 @@ pub(crate) fn run_ztunit_messages_live_test(failure_log: &mut Option<std::fs::Fi
                 let port_text = twins.port.format_name_message(id);
                 check(&mut failures, &format!("{label} formatNameMessage"), real_text.bytes(), port_text.bytes());
 
+                // fZooMessage itself: an already-formatted string shown with the unit as the subject.
+                take_log();
+                real_messages::f_zoo_message(twins.real.0, real_text.as_ptr() as *const i32, 2, 0x1234);
+                let real_calls = normalized(take_log(), twins.real);
+                twins.port.f_zoo_message(real_text.as_ptr(), 2, 0x1234);
+                let port_calls = normalized(take_log(), twins.port);
+                compare_log(&format!("{label} fZooMessage"), &real_calls, &port_calls, &mut failures);
+
                 for removed in [0u32, 1] {
                     REMOVED.store(removed, Ordering::SeqCst);
                     for force in [0i8, 1] {

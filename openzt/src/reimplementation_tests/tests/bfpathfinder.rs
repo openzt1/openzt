@@ -880,3 +880,133 @@ pub(crate) fn run_bfpathfinder_storage_test(failure_log: &mut Option<std::fs::Fi
     }
     finish_test(&format!("{test_name} ({count} cases)"), failures, failure_log)
 }
+
+/// `BFPATHFINDER_MAKE_ID`: `makeID` (a recursive tree erase that returns each node to the `0x18`-byte freelist) over trees of
+/// several shapes, real against port: the order the nodes land on the freelist must match, node by creation index.
+pub(crate) fn run_bfpathfinder_make_id_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::bfpathfinder::MAKE_ID;
+    let test_name = "BFPATHFINDER_MAKE_ID";
+    let mut failures: Vec<String> = Vec::new();
+    // (left child, right child) by node index; node 0 is the root.
+    let shapes: Vec<(&str, Vec<(Option<usize>, Option<usize>)>)> = vec![
+        ("single", vec![(None, None)]),
+        ("left chain", (0..6).map(|i| (if i < 5 { Some(i + 1) } else { None }, None)).collect()),
+        ("right chain", (0..6).map(|i| (None, if i < 5 { Some(i + 1) } else { None })).collect()),
+        ("balanced", (0..7).map(|i| (if 2 * i + 1 < 7 { Some(2 * i + 1) } else { None }, if 2 * i + 2 < 7 { Some(2 * i + 2) } else { None })).collect()),
+        ("lopsided", vec![(Some(1), Some(2)), (Some(3), None), (None, Some(4)), (None, None), (Some(5), Some(6)), (None, None), (None, None)]),
+    ];
+    let freelist_head = || -> u32 { get_from_memory(get_module_base("zoo.exe") as u32 + NODE_FREELIST_RVA) };
+    // Nothing to erase: a null root frees nothing on either pole.
+    for port in [false, true] {
+        deepen_freelist();
+        let before = freelist_head();
+        if port {
+            unsafe { MAKE_ID.hooked()(std::ptr::null(), 0) };
+        } else {
+            real::make_id(0, 0);
+        }
+        if freelist_head() != before {
+            failures.push(format!("a null root changed the freelist (port {port})"));
+        }
+    }
+    for (name, shape) in &shapes {
+        let mut orders: Vec<Vec<usize>> = Vec::new();
+        for port in [false, true] {
+            deepen_freelist();
+            let blocks: Vec<u32> = shape.iter().map(|_| unsafe { POOL_ALLOCATE.original()(0x18) } as u32).collect();
+            for (index, &(left, right)) in shape.iter().enumerate() {
+                save_to_memory(blocks[index] + 8, left.map_or(0, |child| blocks[child]));
+                save_to_memory(blocks[index] + 0xc, right.map_or(0, |child| blocks[child]));
+            }
+            if port {
+                unsafe { MAKE_ID.hooked()(std::ptr::null(), blocks[0]) };
+            } else {
+                real::make_id(0, blocks[0]);
+            }
+            let mut order = Vec::new();
+            let mut block = freelist_head();
+            while order.len() < shape.len() {
+                match blocks.iter().position(|&candidate| candidate == block) {
+                    Some(index) => order.push(index),
+                    None => break,
+                }
+                block = get_from_memory(block);
+            }
+            orders.push(order);
+        }
+        compare(&mut failures, &format!("{name}: freelist order after makeID"), orders[0].clone(), orders[1].clone());
+        if orders[0].len() != shape.len() {
+            failures.push(format!("{name}: only {} of {} nodes reached the freelist", orders[0].len(), shape.len()));
+        }
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFPATHFINDER_FAILURE_CACHE`: the Rust failure cache's rules (a destination flips to refusing at the threshold, counts
+/// its refusals back to zero and is erased; a success counts an entry down), a manager destroyed and recreated at the same
+/// address starting empty without touching another manager's entries, and `flush` emptying the live manager's cache.
+pub(crate) fn run_bfpathfinder_failure_cache_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::ztaimgr::live_support::{
+        failure_cache_discard, failure_cache_entries, failure_cache_flush, failure_cache_record_failure, failure_cache_record_success, failure_cache_refuses,
+    };
+    let test_name = "BFPATHFINDER_FAILURE_CACHE";
+    let mut failures: Vec<String> = Vec::new();
+    let threshold: i8 = get_from_memory(get_module_base("zoo.exe") as u32 + 0x0023_9532);
+    // Fake manager addresses: the cache is keyed by the address and never dereferences it.
+    let (first, second) = (0x7e57_0000u32, 0x7e57_1000u32);
+    failure_cache_discard(first);
+    failure_cache_discard(second);
+
+    if threshold < 2 {
+        failures.push(format!("threshold {threshold} is too small to test"));
+        return finish_test(test_name, failures, failure_log);
+    }
+    for _ in 0..threshold - 1 {
+        failure_cache_record_failure(first, 7);
+    }
+    compare(&mut failures, "below the threshold", (failure_cache_refuses(first, 7), failure_cache_entries(first)), (false, vec![(7, threshold - 1)]));
+    failure_cache_record_failure(first, 7);
+    compare(&mut failures, "at the threshold the entry flips negative", failure_cache_entries(first), vec![(7, -threshold)]);
+    // Each refusal counts back towards zero, where the entry is erased.
+    let mut refusals = 0;
+    while failure_cache_refuses(first, 7) && refusals <= threshold as i32 + 1 {
+        refusals += 1;
+    }
+    compare(&mut failures, "refusals before the entry is erased", (refusals, failure_cache_entries(first)), (threshold as i32, vec![]));
+    compare(&mut failures, "an erased entry no longer refuses", failure_cache_refuses(first, 7), false);
+
+    // Successes count an entry down and erase it at zero; an unknown key is ignored.
+    failure_cache_record_failure(first, 9);
+    failure_cache_record_failure(first, 9);
+    failure_cache_record_success(first, 9);
+    compare(&mut failures, "a success counts down", failure_cache_entries(first), vec![(9, 1)]);
+    failure_cache_record_success(first, 9);
+    failure_cache_record_success(first, 1234);
+    compare(&mut failures, "success at zero erases, unknown key ignored", failure_cache_entries(first), vec![]);
+
+    // Managers are independent; discarding one (its constructor or destructor) leaves the other alone and a manager
+    // recreated at the same address starts empty.
+    failure_cache_record_failure(first, 3);
+    failure_cache_record_failure(second, 4);
+    failure_cache_discard(first);
+    compare(&mut failures, "discard empties only that manager", (failure_cache_entries(first), failure_cache_entries(second)), (vec![], vec![(4, 1)]));
+    failure_cache_record_failure(first, 5);
+    failure_cache_discard(first);
+    compare(&mut failures, "a recreated manager starts empty", failure_cache_entries(first), vec![]);
+    failure_cache_discard(second);
+
+    // `flush` on the live manager empties its Rust map and its vanilla-shaped tree.
+    let manager = get_from_memory::<u32>(0x0063_8098);
+    if manager == 0 {
+        failures.push("GLOBAL_ZTAIMgr is null".to_string());
+    } else {
+        failure_cache_flush(manager);
+        failure_cache_record_failure(manager, 11);
+        failure_cache_record_failure(manager, 12);
+        compare(&mut failures, "live manager holds the recorded entries", failure_cache_entries(manager).len(), 2);
+        failure_cache_flush(manager);
+        compare(&mut failures, "flush empties the Rust map", failure_cache_entries(manager), vec![]);
+        compare(&mut failures, "flush leaves the vanilla tree empty", crate::ztaimgr::live_support::failure_cache_vanilla_entries(manager), vec![]);
+    }
+    finish_test(test_name, failures, failure_log)
+}

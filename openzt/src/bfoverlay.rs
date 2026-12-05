@@ -17,11 +17,10 @@
 
 use openzt_detour::{
     generated::{
-        bfmap::ADD_SHADOW,
+        bfmap::{ADD_OVERLAY, ADD_SHADOW, REMOVE_OVERLAY, REMOVE_SHADOW},
         bfoverlay::{ADD_TO_MAP, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, LOAD, REMOVE_FROM_MAP, SAVE},
         standalone::OPERATOR_DELETE,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -39,13 +38,6 @@ const NAME: u32 = 0x108;
 /// `DAT_00638084`: the default name `addToMap` replaces.
 const DEFAULT_NAME: u32 = 0x0063_8084;
 const VTABLE_CREATE_NAME: u32 = 0x20;
-
-/// `BFMap::addOverlay(BFEntity*)` (`0x4fc42e`): pushes the entity onto the map's overlay list; `false` for a null entity.
-const ADD_OVERLAY: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32> = FunctionDef::new(0x004f_c42e);
-/// `BFMap::removeOverlay(BFEntity*)` (`0x420594`): unlinks every list node holding the entity.
-const REMOVE_OVERLAY: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32)> = FunctionDef::new(0x0042_0594);
-/// `BFMap::removeShadow(BFEntity*)` (`0x4204bd`): erases the entity from the map's shadow set.
-const REMOVE_SHADOW: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32)> = FunctionDef::new(0x0042_04bd);
 
 /// `BFOverlay::BFOverlay` (`0x4fc391`): the `BFEntity` constructor, then the `BFOverlay` vtable.
 pub(crate) unsafe fn construct(this: u32, entity_type: u32) {
@@ -80,7 +72,7 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
             create_name(this);
         }
         let Some(map) = world_map() else { return false };
-        low_byte_bool(ADD_SHADOW.hooked()(map as *const u32, this as *const u32)) && low_byte_bool(ADD_OVERLAY.hooked()(map as *const u32, this as *const u32))
+        low_byte_bool(ADD_SHADOW.hooked()(map as *const u32, this as *const u32)) && low_byte_bool(ADD_OVERLAY.hooked()(map as *const u32, this as i32))
     }
 }
 
@@ -88,8 +80,8 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
 pub(crate) unsafe fn remove_from_map(this: u32) {
     let Some(map) = world_map() else { return };
     unsafe {
-        REMOVE_OVERLAY.hooked()(map as *const u32, this as *const u32);
-        REMOVE_SHADOW.hooked()(map as *const u32, this as *const u32);
+        REMOVE_OVERLAY.hooked()(map as *const u32, this as *const i32);
+        REMOVE_SHADOW.hooked()(map as *const u32, this);
     }
 }
 

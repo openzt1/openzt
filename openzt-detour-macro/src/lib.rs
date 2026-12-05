@@ -67,11 +67,17 @@ pub fn detour_mod(_attr: TokenStream, input: TokenStream) -> TokenStream {
                     let enable: Stmt = parse_quote! {
                         #detour_static_name.enable()?;
                     };
+                    let toggle: Stmt = parse_quote! {
+                        #[cfg(feature = "reimplementation-tests")]
+                        crate::detour_toggles::register(::std::module_path!(), ::std::stringify!(#detour_name), |on| unsafe {
+                            let _ = if on { #detour_static_name.enable() } else { #detour_static_name.disable() };
+                        });
+                    };
                     let register: Stmt = parse_quote! {
                         #[cfg(feature = "perf-stats")]
                         crate::perf_stats::register(&#stat_name);
                     };
-                    [enable, register]
+                    [enable, toggle, register]
                 })
                 .collect();
 

@@ -944,13 +944,13 @@ impl ZTHabitat {
         let old_gate_ptr = self.get_gate();
         if old_gate_ptr != 0 {
             unsafe {
-                ZTFENCE_MAKE_FENCE.original()(old_gate_ptr as *const u32);
+                ZTFENCE_MAKE_FENCE.hooked()(old_gate_ptr as *const u32);
                 call_vtable_slot_noargs(old_gate_ptr, 0x20); // createName
                 call_vtable_slot_with_u8(old_gate_ptr, 0x84, 1); // validatePosition(true)
             }
         }
 
-        unsafe { ZTFENCE_MAKE_GATE.original()(candidate_fence_ptr as *const u32) };
+        unsafe { ZTFENCE_MAKE_GATE.hooked()(candidate_fence_ptr as *const u32) };
         let new_gate_tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(candidate_fence_ptr as *const u32) } as u32;
         let new_rotation: u32 = get_from_memory(candidate_fence_ptr + 0x12c);
         let self_addr = self as *const Self as u32;

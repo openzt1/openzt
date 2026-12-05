@@ -9,24 +9,25 @@
 //! `ZTGoalHeliExit` (`0x69`, spin up and ascend), the rescue goal (`0x6f`), `ZTGoalHeliReturn` (`0x67`, fly back to the
 //! helibase) and `ZTGoalHeliEnter` (`0x68`, descend and spin down), then back to the base goal.
 //!
-//! The three `init` bodies are not detoured: vanilla returns a bool in `AL` but the `generated.rs` entries are `void`,
-//! so a detour could not return it. The ports exist and are tested against the real bodies.
+//! `ZTGoalHeliBase` has no `init` of its own; the other three goals' `init` bodies return whether they started their
+//! behaviour.
 
 use openzt_detour::generated::{
     ztbuilding::{GET_SLOT_EXIT, GET_SLOT_LOC},
     standalone::OPERATOR_DELETE,
     ztgoalhelibase::{
-        CHECK_DONE as BASE_CHECK_DONE, COMPLETE as BASE_COMPLETE, CONSTRUCTOR as BASE_CONSTRUCTOR, DESTRUCTOR as BASE_DESTRUCTOR,
+        CHECK_DONE as BASE_CHECK_DONE, COMPLETE as BASE_COMPLETE, CONSTRUCTOR as BASE_CONSTRUCTOR, DESTRUCTOR_0 as BASE_DESTRUCTOR,
     },
     ztgoalhelienter::{
-        CHECK_DONE as ENTER_CHECK_DONE, COMPLETE as ENTER_COMPLETE, CONSTRUCTOR as ENTER_CONSTRUCTOR, DESTRUCTOR as ENTER_DESTRUCTOR,
+        CHECK_DONE as ENTER_CHECK_DONE, COMPLETE as ENTER_COMPLETE, CONSTRUCTOR as ENTER_CONSTRUCTOR, DESTRUCTOR_0 as ENTER_DESTRUCTOR, INIT as ENTER_INIT,
     },
     ztgoalheliexit::{
-        CHECK_DONE as EXIT_CHECK_DONE, COMPLETE as EXIT_COMPLETE, CONSTRUCTOR as EXIT_CONSTRUCTOR, DECIDE as EXIT_DECIDE, DESTRUCTOR as EXIT_DESTRUCTOR,
+        CHECK_DONE as EXIT_CHECK_DONE, COMPLETE as EXIT_COMPLETE, CONSTRUCTOR as EXIT_CONSTRUCTOR, DECIDE as EXIT_DECIDE, DESTRUCTOR_0 as EXIT_DESTRUCTOR,
+        INIT as EXIT_INIT,
     },
     ztgoalhelireturn::{
         CHECK_DONE as RETURN_CHECK_DONE, COMPLETE as RETURN_COMPLETE, CONSTRUCTOR as RETURN_CONSTRUCTOR, DECIDE as RETURN_DECIDE,
-        DESTRUCTOR as RETURN_DESTRUCTOR,
+        DESTRUCTOR_0 as RETURN_DESTRUCTOR, INIT as RETURN_INIT,
     },
 };
 use openzt_detour_macro::detour_mod;
@@ -444,6 +445,11 @@ mod enter_detours {
         HeliGoal(this as u32).enter_complete();
     }
 
+    #[detour(ENTER_INIT)]
+    unsafe extern "thiscall" fn init(this: *const u32) -> bool {
+        HeliGoal(this as u32).enter_init()
+    }
+
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
         pub(crate) fn constructor(this: u32, unit: u32, id: i32) {
@@ -457,6 +463,9 @@ mod enter_detours {
         }
         pub(crate) fn complete(this: u32) {
             unsafe { super::ENTER_COMPLETE_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn init(this: u32) -> bool {
+            unsafe { super::ENTER_INIT_DETOUR.call(this as *const u32) }
         }
     }
 }
@@ -492,6 +501,11 @@ mod exit_detours {
         HeliGoal(this as u32).exit_complete();
     }
 
+    #[detour(EXIT_INIT)]
+    unsafe extern "thiscall" fn init(this: *const u32) -> bool {
+        HeliGoal(this as u32).exit_init()
+    }
+
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
         pub(crate) fn constructor(this: u32, unit: u32, id: i32) {
@@ -508,6 +522,9 @@ mod exit_detours {
         }
         pub(crate) fn complete(this: u32) {
             unsafe { super::EXIT_COMPLETE_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn init(this: u32) -> bool {
+            unsafe { super::EXIT_INIT_DETOUR.call(this as *const u32) }
         }
     }
 }
@@ -543,6 +560,11 @@ mod return_detours {
         HeliGoal(this as u32).return_complete();
     }
 
+    #[detour(RETURN_INIT)]
+    unsafe extern "thiscall" fn init(this: *const u32) -> bool {
+        HeliGoal(this as u32).return_init()
+    }
+
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
         pub(crate) fn constructor(this: u32, unit: u32, id: i32) {
@@ -559,6 +581,9 @@ mod return_detours {
         }
         pub(crate) fn complete(this: u32) {
             unsafe { super::RETURN_COMPLETE_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn init(this: u32) -> bool {
+            unsafe { super::RETURN_INIT_DETOUR.call(this as *const u32) }
         }
     }
 }
@@ -637,19 +662,13 @@ pub(crate) mod live_support {
 
     pub(crate) use super::{base_detours::test_real as real_base, enter_detours::test_real as real_enter, exit_detours::test_real as real_exit, return_detours::test_real as real_return};
 
-    const ENTER_INIT_ADDRESS: u32 = 0x005a_491d;
-    const EXIT_INIT_ADDRESS: u32 = 0x0048_d3ed;
-    const RETURN_INIT_ADDRESS: u32 = 0x005a_45f0;
-
-    /// The real `init` of `class` (not detoured), with the `AL` result vanilla returns despite the `void` entries.
+    /// The real `init` body of `class`, through the trampoline. The base goal has no `init` of its own.
     pub fn real_init(class: HeliGoalClass, goal: HeliGoal) -> bool {
-        let address = match class {
-            HeliGoalClass::Enter => ENTER_INIT_ADDRESS,
-            HeliGoalClass::Exit => EXIT_INIT_ADDRESS,
-            HeliGoalClass::Return => RETURN_INIT_ADDRESS,
-            HeliGoalClass::Base => return false,
-        };
-        let function = unsafe { crate::util::function_at::<unsafe extern "thiscall" fn(u32) -> u32>(address) };
-        unsafe { function(goal.0) & 0xff != 0 }
+        match class {
+            HeliGoalClass::Enter => enter_detours::test_real::init(goal.0),
+            HeliGoalClass::Exit => exit_detours::test_real::init(goal.0),
+            HeliGoalClass::Return => return_detours::test_real::init(goal.0),
+            HeliGoalClass::Base => false,
+        }
     }
 }

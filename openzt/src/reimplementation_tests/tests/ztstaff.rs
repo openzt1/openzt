@@ -841,12 +841,46 @@ fn global_staff() -> Vec<u32> {
 /// `removeFromMap` through the same pole, after which the three lists must equal their snapshots, so the zoo is left as
 /// found. A final pass checks `removeFromMap`'s release of a live escaped animal for both values of its flag.
 pub(crate) fn run_ztstaff_add_remove_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    add_remove_over("ZTSTAFF_ADD_REMOVE_LIVE", false, failure_log)
+}
+
+/// `ZTSTAFF_ADD_REMOVE_HELICOPTER_LIVE`: the same comparison over a standalone `ZTHelicopter`, whose inherited slots reach
+/// the `ZTStaff` bodies through the vtable.
+pub(crate) fn run_ztstaff_add_remove_helicopter_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    add_remove_over("ZTSTAFF_ADD_REMOVE_HELICOPTER_LIVE", true, failure_log)
+}
+
+/// Whether `entity_type` is a helicopter type.
+fn is_helicopter_type(entity_type: u32) -> bool {
+    let vtable: u32 = get_from_memory(entity_type);
+    let is_cast_class = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+    is_cast_class(entity_type, base() + crate::zthelicopter::HELICOPTER_TYPE_TAG_RVA)
+}
+
+/// A standalone staff unit over `staff_type`; a helicopter type builds a `ZTHelicopter`.
+fn build_over(staff_type: u32) -> ZTStaff {
+    if is_helicopter_type(staff_type) {
+        ZTStaff(crate::zthelicopter::live_support::build_standalone_helicopter(staff_type).0)
+    } else {
+        live_support::build_standalone_staff(staff_type)
+    }
+}
+
+fn destroy_over(staff: ZTStaff) {
+    let entity_type: u32 = get_from_memory(staff.0 + 0x128);
+    if is_helicopter_type(entity_type) {
+        crate::zthelicopter::live_support::destroy_standalone_helicopter(crate::zthelicopter::ZTHelicopter(staff.0));
+    } else {
+        live_support::destroy_standalone_staff(staff);
+    }
+}
+
+fn add_remove_over(test_name: &str, helicopter: bool, failure_log: &mut Option<std::fs::File>) -> bool {
     use openzt_detour::generated::ztstaff::REMOVE_FROM_MAP;
 
-    let test_name = "ZTSTAFF_ADD_REMOVE_LIVE";
     let mut failures: Vec<String> = Vec::new();
     let types = staff_types();
-    let Some(&staff_type) = types.first() else {
+    let Some(&staff_type) = types.iter().find(|&&entity_type| is_helicopter_type(entity_type) == helicopter) else {
         failures.push("the live world holds no staff type".to_string());
         return finish_test(test_name, failures, failure_log);
     };
@@ -864,7 +898,7 @@ pub(crate) fn run_ztstaff_add_remove_live_test(failure_log: &mut Option<std::fs:
         for (flag_offset, excluded) in [(0x142u32, false), (0x142, true), (0x143, true)] {
             let mut outcomes = vec![(false, false, false, false, 0usize); 3];
             for pole in [1usize, 2, 0] {
-                let staff = live_support::build_standalone_staff(staff_type);
+                let staff = build_over(staff_type);
                 place_at_tile(staff, (x, y));
                 save_to_memory(staff.0 + flag_offset, excluded as u8);
                 let (entities_before, tile_before, list_before) = (world_entities(), on_tile(), global_staff());
@@ -910,12 +944,12 @@ pub(crate) fn run_ztstaff_add_remove_live_test(failure_log: &mut Option<std::fs:
         for keep in [false, true] {
             let mut outcomes = Vec::new();
             for run_real in [true, false] {
-                let staff = live_support::build_standalone_staff(staff_type);
+                let staff = build_over(staff_type);
                 place_at_tile(staff, (5, 5));
                 save_to_memory(staff.0 + 0x142, 1u8);
                 if !(if run_real { real::add_to_map(staff.0) } else { staff.add_to_map() }) {
                     failures.push(format!("escaped-animal pass: the staff did not go onto the map (keep {keep})"));
-                    live_support::destroy_standalone_staff(staff);
+                    destroy_over(staff);
                     continue;
                 }
                 save_to_memory(staff.0 + staff_offsets::ESCAPED_ANIMAL, id);
@@ -927,7 +961,7 @@ pub(crate) fn run_ztstaff_add_remove_live_test(failure_log: &mut Option<std::fs:
                 }
                 outcomes.push((get_from_memory::<u32>(staff.0 + staff_offsets::ESCAPED_ANIMAL), get_from_memory::<u32>(animal + ANIMAL_CAPTURED_BY_OFFSET)));
                 save_to_memory(animal + ANIMAL_CAPTURED_BY_OFFSET, original);
-                live_support::destroy_standalone_staff(staff);
+                destroy_over(staff);
             }
             if outcomes.len() == 2 && outcomes[0] != outcomes[1] {
                 failures.push(format!("removeFromMap keep={keep} with an escaped animal: (escaped id, animal field) real {:x?}, port {:x?}", outcomes[0], outcomes[1]));
@@ -993,9 +1027,10 @@ pub(crate) fn run_ztstaff_do_conditionals_live_test(failure_log: &mut Option<std
         failures.push("no tile of the live map resolves to a habitat".to_string());
         return finish_test(test_name, failures, failure_log);
     };
-    for &staff_type in types.iter().take(4) {
+    let sampled: Vec<u32> = types.iter().copied().filter(|&t| !is_helicopter_type(t)).take(3).chain(types.iter().copied().filter(|&t| is_helicopter_type(t))).collect();
+    for &staff_type in &sampled {
         for (countdown, goal) in [(3i32, 0x10u32), (1, 0x10), (0, 0x75), (0, 0x10), (-1, 0x10), (0, 0)] {
-            let staffs = [0, 1, 2].map(|_| live_support::build_standalone_staff(staff_type));
+            let staffs = [0, 1, 2].map(|_| build_over(staff_type));
             for staff in staffs {
                 place_at_tile(staff, position);
                 save_to_memory(staff.0 + staff_offsets::CONDITIONALS_COUNTDOWN, countdown);
@@ -1008,7 +1043,7 @@ pub(crate) fn run_ztstaff_do_conditionals_live_test(failure_log: &mut Option<std
             compare_memory(&format!("{label} (port)"), staffs[0], staffs[1], &shared, &mut failures);
             compare_memory(&format!("{label} (hooked)"), staffs[0], staffs[2], &shared, &mut failures);
             for staff in staffs {
-                live_support::destroy_standalone_staff(staff);
+                destroy_over(staff);
             }
         }
     }
@@ -1240,7 +1275,7 @@ pub(crate) fn run_ztstaff_found_escaped_animal_live_test(failure_log: &mut Optio
         }
         for &staff_type in &types {
             for position in [centre_tile(), (2, 2)] {
-                let staffs = [0, 1, 2].map(|_| live_support::build_standalone_staff(staff_type));
+                let staffs = [0, 1, 2].map(|_| build_over(staff_type));
                 let mut outcomes: Vec<(u32, Vec<u32>)> = Vec::new();
                 for (pole, staff) in staffs.iter().enumerate() {
                     for (index, &animal) in animals.iter().enumerate() {
@@ -1264,7 +1299,7 @@ pub(crate) fn run_ztstaff_found_escaped_animal_live_test(failure_log: &mut Optio
                     compare_memory(&format!("{label} (pole {pole})"), staffs[0], staffs[pole], &shared, &mut failures);
                 }
                 for staff in staffs {
-                    live_support::destroy_standalone_staff(staff);
+                    destroy_over(staff);
                 }
             }
         }

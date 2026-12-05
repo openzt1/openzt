@@ -12,9 +12,7 @@ use std::sync::Mutex;
 
 use openzt_detour::generated::{
     bfentitytype::FIND_ANIM,
-    poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztrubble::{GET_SELL_PRICE, INIT, LOAD, PLAY_EXPLOSION_ANIMATION, PLAY_EXPLOSION_SOUND, REMOVE_FROM_MAP, SAVE, SET_DRAW_DITHERED},
-    zttankwall,
 };
 use tracing::error;
 
@@ -24,8 +22,7 @@ use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::reimplementation_tests::io_redirect;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
-use crate::vanilla_vector::push_word;
-use crate::ztbuilding::rubble::new_group;
+use crate::ztbuilding::rubble::vanilla_groups::new_vanilla_group;
 use crate::ztrubble::{live_support as ztrubble_live_support, test_real as real, ZTRUBBLE_SIZE};
 
 use super::ztfood::observe;
@@ -95,22 +92,14 @@ fn scalars(entity: u32, end: u32) -> Vec<u32> {
     std::iter::once(0).chain((0x114..end).step_by(4)).map(|offset| word(entity + offset)).collect()
 }
 
-/// A group vector of vanilla's allocator holding `ids`.
+/// A group vector of vanilla's allocator holding `ids`, for the real bodies, which free it.
 fn make_group(ids: &[u32]) -> u32 {
-    let group = new_group();
-    for &id in ids {
-        push_word(group, id, |begin, bytes| {
-            if begin != 0 {
-                unsafe { POOLALLOC_DEALLOCATE.original()(begin as *const u32, bytes) }
-            }
-        });
-    }
-    group
+    new_vanilla_group(ids)
 }
 
 fn group_contents(entity: u32) -> Option<Vec<u32>> {
     let group = word(entity + GROUP);
-    (group != 0).then(|| (word(group)..word(group + 4)).step_by(4).map(word).collect())
+    (group != 0).then(|| crate::ztrubble::group_ids(group))
 }
 
 /// The chains queued on the entity's mixer, each as its links' `(anim, sound, flag)`.
@@ -367,7 +356,7 @@ pub(crate) fn run_ztrubble_live_test(failure_log: &mut Option<std::fs::File>) ->
     for &wall_type in &walls {
         let build = || {
             let entity = allocate(TANK_WALL_SIZE);
-            unsafe { zttankwall::CONSTRUCTOR.original()(entity as *const u32, wall_type as i32) };
+            crate::zttankwall::test_real::constructor(entity, wall_type);
             entity
         };
         let (r, p) = (build(), build());

@@ -7,7 +7,7 @@ use openzt_detour::generated::{
     bfunit::UPDATE_POSITION,
 };
 
-use super::real_unit::{owned_ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
+use super::real_unit::{flush_path_failure_cache, owned_ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
 use crate::bfbehaviorset::live_support::bind as bind_behavior_set;
 use crate::bfunit::{bfunit_offsets, live_support::move_offsets, live_support::real_destinations, live_support::real_tick as real, BFUnit, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH};
 use crate::globals::globals;
@@ -438,6 +438,7 @@ pub(crate) fn run_bfunit_pathed_movement_test(failure_log: &mut Option<std::fs::
                 let grid: [i32; 3] = get_from_memory(to_tile + std::mem::offset_of!(crate::ztmapview::BFTile, pos) as u32);
                 for elapsed in [16u32, 64] {
                     let run = |port: bool| {
+                        flush_path_failure_cache();
                         let unit = build_unit(ty);
                         place_at(unit, from);
                         save_to_memory(unit + bfunit_offsets::SPEED, 400u32);

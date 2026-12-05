@@ -227,6 +227,18 @@ pub(crate) mod live_support {
     }
 
     pub(crate) use super::manager::failure_cache::{entries as failure_cache_entries, flush as failure_cache_flush, vanilla_entries as failure_cache_vanilla_entries};
+    pub(crate) fn failure_cache_refuses(manager: u32, key: u32) -> bool {
+        super::manager::failure_cache::refuses(manager, key)
+    }
+    pub(crate) fn failure_cache_record_failure(manager: u32, key: u32) {
+        super::manager::failure_cache::record_failure(manager, key)
+    }
+    pub(crate) fn failure_cache_record_success(manager: u32, key: u32) {
+        super::manager::failure_cache::record_success(manager, key)
+    }
+    pub(crate) fn failure_cache_discard(manager: u32) {
+        super::manager::failure_cache::discard(manager)
+    }
     pub(crate) use super::manager::bfaimgr_get_path as port_bfaimgr_get_path;
     pub(crate) use super::{f_enter_building, f_exit_building, f_hatch, f_return_to_building, f_show_predator};
     pub(crate) use ztaimgr_detours::test_real::{

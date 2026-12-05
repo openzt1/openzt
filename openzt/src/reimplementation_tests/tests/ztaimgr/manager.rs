@@ -130,9 +130,9 @@ pub(crate) fn run_ztaimgr_bfaimgr_load_data_test(failure_log: &mut Option<std::f
 /// each build a manager; both must install the same vtable and listener table, run `initAIParams` to the same
 /// values, and agree on every other word (heap pointers compared only as non-null). Both managers are leaked:
 /// freeing them would run the live destructor, which this test has no reason to exercise.
-/// `ZTAIMgr` words the constructor leaves as the allocator gave them (`+0x64`, `+0x7c` and `+0x9c` are padding inside
+/// `ZTAIMgr` words the constructor leaves as the allocator gave them (`+0x14`, `+0x64`, `+0x7c` and `+0x9c` are padding inside
 /// the embedded pathfinder and manager).
-const UNWRITTEN_WORDS: [u32; 5] = [0xc, 0x64, 0x7c, 0x9c, 0xcc];
+const UNWRITTEN_WORDS: [u32; 6] = [0xc, 0x14, 0x64, 0x7c, 0x9c, 0xcc];
 /// `ZTAIMgr` byte fields followed by padding bytes the constructor does not write.
 const LOW_BYTE_FIELDS: [u32; 6] = [0x4, 0x60, 0x94, 0xc8, 0x120, 0x134];
 

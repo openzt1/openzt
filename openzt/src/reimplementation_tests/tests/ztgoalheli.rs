@@ -9,8 +9,8 @@ use std::sync::{
 };
 
 use openzt_detour::generated::{
-    ztgoalhelibase::DESTRUCTOR as BASE_DESTRUCTOR, ztgoalhelienter::DESTRUCTOR as ENTER_DESTRUCTOR, ztgoalheliexit::DESTRUCTOR as EXIT_DESTRUCTOR,
-    ztgoalhelireturn::DESTRUCTOR as RETURN_DESTRUCTOR,
+    ztgoalhelibase::DESTRUCTOR_0 as BASE_DESTRUCTOR, ztgoalhelienter::DESTRUCTOR_0 as ENTER_DESTRUCTOR, ztgoalheliexit::DESTRUCTOR_0 as EXIT_DESTRUCTOR,
+    ztgoalhelireturn::DESTRUCTOR_0 as RETURN_DESTRUCTOR,
 };
 
 use super::zthelicopter::{compare_memory, destroy, fake_sound, live_tiles, pair, place, set_both, words};

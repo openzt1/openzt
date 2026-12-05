@@ -641,7 +641,7 @@ impl ZTHabitatMgr {
             return false;
         }
         unsafe {
-            ZTFENCE_MAKE_FENCE.original()(fence_ptr as *const u32);
+            ZTFENCE_MAKE_FENCE.hooked()(fence_ptr as *const u32);
             call_vtable_slot_with_u8(fence_ptr, 0x84, 1);
         }
         save_to_memory::<u8>(base + GATE_CONVERSION_IN_PROGRESS_RVA, 0);
@@ -664,7 +664,7 @@ impl ZTHabitatMgr {
             return false;
         }
         unsafe {
-            ZTFENCE_MAKE_GATE.original()(fence_ptr as *const u32);
+            ZTFENCE_MAKE_GATE.hooked()(fence_ptr as *const u32);
             call_vtable_slot_with_u8(fence_ptr, 0x84, 1);
         }
         if unsafe { entity_type_matches(fence_ptr, RVA_TANK_WALL_TYPE_CHECK_ARG) } {
@@ -1509,7 +1509,7 @@ impl ZTHabitatMgr {
         self.replace_gate();
 
         if gate_fence_ptr != 0 {
-            unsafe { ZTFENCE_MAKE_FENCE.original()(gate_fence_ptr as *const u32) };
+            unsafe { ZTFENCE_MAKE_FENCE.hooked()(gate_fence_ptr as *const u32) };
         }
 
         let (seed_ptr, resize_ptr) = if gate_tile_in_ptr == 0 { (cand_a, cand_b) } else { (gate_tile_in_ptr, gate_tile_out_ptr) };
@@ -2230,7 +2230,7 @@ impl ZTHabitatMgr {
                 let is_real_tank = habitat_b_ptr != 0 && unsafe { ref_from_memory::<ZTHabitat>(habitat_b_ptr) }.do_tank_check();
                 if !load_in_progress {
                     if !is_real_tank {
-                        unsafe { ZTFENCE_JUMP_TILE_EDGE.original()(fence_b as *const u32) };
+                        unsafe { ZTFENCE_JUMP_TILE_EDGE.hooked()(fence_b as *const u32) };
                         let rotation: u32 = get_from_memory(fence_b + 0x12c);
 
                         let label_ptr = base + RVA_CREATE_DOUBLE_FENCE_UNDO_LABEL;
@@ -2371,7 +2371,7 @@ impl ZTHabitatMgr {
             // `this_00` - see this method's own doc comment, deviation (1).
             return 0;
         }
-        unsafe { ZTFENCE_MAKE_FENCE.original()(new_fence_ptr as *const u32) };
+        unsafe { ZTFENCE_MAKE_FENCE.hooked()(new_fence_ptr as *const u32) };
 
         let gxmixer_ptr = new_fence_ptr + 0x74;
         let anim_index: u32 = get_from_memory(new_fence_ptr + 0xcc);
@@ -3039,7 +3039,7 @@ impl ZTHabitatMgr {
             return false;
         }
 
-        unsafe { SET_IS_COMBINED_CONNECTOR.original()(connector as *const u32, false) };
+        unsafe { SET_IS_COMBINED_CONNECTOR.hooked()(connector as *const u32, false) };
 
         if fence_a != 0 && fence_b != 0 && is_wall(fence_a) && is_wall(fence_b) {
             return false;
@@ -3080,7 +3080,7 @@ impl ZTHabitatMgr {
         unsafe {
             ref_from_memory::<ZTHabitat>(habitat_b_ptr).add_amphibious_neighbor(habitat_a_ptr);
             ref_from_memory::<ZTHabitat>(habitat_a_ptr).add_amphibious_neighbor(habitat_b_ptr);
-            SET_IS_COMBINED_CONNECTOR.original()(connector as *const u32, true);
+            SET_IS_COMBINED_CONNECTOR.hooked()(connector as *const u32, true);
         }
         true
     }
@@ -4239,10 +4239,10 @@ impl ZTHabitatMgr {
         let wall_a = tank_wall_in_direction(tile_a_ptr, tile_b_ptr);
         let wall_b = tank_wall_in_direction(tile_b_ptr, tile_a_ptr);
         if wall_a != 0 {
-            unsafe { SET_IS_COMBINED_CONNECTOR.original()(wall_a as *const u32, false) };
+            unsafe { SET_IS_COMBINED_CONNECTOR.hooked()(wall_a as *const u32, false) };
         }
         if wall_b != 0 {
-            unsafe { SET_IS_COMBINED_CONNECTOR.original()(wall_b as *const u32, false) };
+            unsafe { SET_IS_COMBINED_CONNECTOR.hooked()(wall_b as *const u32, false) };
         }
     }
 
@@ -4382,7 +4382,7 @@ impl ZTHabitatMgr {
             if fence_ptr == 0 || !unsafe { entity_type_matches(fence_ptr, RVA_FENCE_TYPE_CHECK_ARG) } {
                 continue;
             }
-            if !low_byte_bool(unsafe { IS_WORTH_FIXING.original()(fence_ptr as *const u32) }) {
+            if !unsafe { IS_WORTH_FIXING.hooked()(fence_ptr as *const u32) } {
                 continue;
             }
 

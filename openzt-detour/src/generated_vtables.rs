@@ -24,7 +24,7 @@ pub struct BFEntityTypeVtable {
     pub create: unsafe extern "thiscall" fn(*const u32, bool) -> *const i32,   // +0x24
     pub slot_0x28: u32,   // unresolved
     pub slot_0x2c: u32,   // unresolved
-    pub get_animations_ai_file: unsafe extern "thiscall" fn(*const u32) -> i32,   // +0x30
+    pub get_animations_ai_file: unsafe extern "thiscall" fn(*const u32) -> *const u32,   // +0x30
     pub slot_0x34: u32,   // unresolved
     pub load_bs_functions: unsafe extern "thiscall" fn(*const u32, *const u32, *const u32) -> u32,   // +0x38
     pub set_available: unsafe extern "thiscall" fn(*const u32, bool),   // +0x3c

@@ -41,13 +41,74 @@ pub(crate) fn run_registered_tests(tests: &[RegisteredTest], failure_log: &mut O
         {
             continue;
         }
+        if let Ok(skip) = std::env::var("OPENZT_TEST_SKIP")
+            && skip.split(',').any(|part| !part.is_empty() && test.name.contains(part))
+        {
+            continue;
+        }
+        if std::env::var_os("OPENZT_TEST_TRACE").is_some()
+            && let Some(log_file) = failure_log
+        {
+            let _ = log_file.write_all(format!("Test Started {}
+", test.name).as_bytes());
+        }
         info!("Running {}", test.name);
         fail_flag |= (test.run)(failure_log);
     }
     fail_flag
 }
 
+/// `(test name, reason)` for every test that logged a `(skipped: reason)` pass line.
+static SKIPS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Skips whose reason is expected in any run: the test cannot run in this build profile.
+const ALLOWED_SKIP_REASONS: &[&str] = &["debug build"];
+
+/// Skips that the current test zoo causes because it lacks the state the test needs (an animal with a food target, a
+/// habitat with ambients, ...). Each entry is a gap in the fixture, not an acceptable outcome: remove it once the zoo
+/// has what the test needs.
+const KNOWN_ZOO_GAPS: &[(&str, &str)] = &[
+    // The zoo has no animal with an active food target (the gap that hid the ZTScenery::load food bug).
+    ("ZTHABITAT_REMOVE_FOOD_TARGET_SMOKE_LIVE", "no live animal with an active food target"),
+    ("ZTHABITAT_REMOVE_SPECIES_SMOKE_LIVE", "no live habitat with a populated ambients vector"),
+    ("ZTHABITAT_RECREATE_OAS_SMOKE_LIVE", "no live habitat with a populated viewing-areas vector"),
+    ("ZTHABITATMGR_HABITAT_TILE_CHANGED_SMOKE_LIVE", "no non-null neighbor slots found"),
+    // Not zoo content: both need state the battery's boot point has not set up yet.
+    ("ZTSCENARIOSIMPLEGOAL_EVAL_AWARD_COUNT", "ZTGameMgr not initialized"),
+    ("ZTMARKETINGMGR_LOAD_CONFIGURATIONS", "no path captured"),
+];
+
+fn skip_parts(test_name: &str) -> Option<(&str, &str)> {
+    let (name, rest) = test_name.split_once(" (skipped: ")?;
+    // A detail string like "nearest checks: 14 (skipped: 2)" is not a skip; the marker follows the bare test name.
+    if name.contains(' ') {
+        return None;
+    }
+    Some((name, rest.strip_suffix(')').unwrap_or(rest)))
+}
+
+/// The skips the battery recorded, split into `(unexpected, known zoo gaps)`. Unexpected ones fail the battery.
+pub(crate) fn classify_skips() -> (Vec<String>, Vec<String>) {
+    let skips = SKIPS.lock().unwrap();
+    let (mut unexpected, mut gaps) = (Vec::new(), Vec::new());
+    for (name, reason) in skips.iter() {
+        let line = format!("{name} ({reason})");
+        if ALLOWED_SKIP_REASONS.iter().any(|allowed| reason.starts_with(allowed)) {
+            continue;
+        }
+        if KNOWN_ZOO_GAPS.iter().any(|(gap_name, gap_reason)| name.starts_with(gap_name) && reason.starts_with(gap_reason)) {
+            gaps.push(line);
+        } else {
+            unexpected.push(line);
+        }
+    }
+    (unexpected, gaps)
+}
+
 pub(crate) fn write_success_line(failure_log: &mut Option<std::fs::File>, test_name: &str) {
+    if let Some((name, reason)) = skip_parts(test_name) {
+        SKIPS.lock().unwrap().push((name.to_string(), reason.to_string()));
+    }
     let success_line = format!("Test Passed {}\n", test_name);
     if let Some(log_file) = failure_log
         && let Err(write_err) = log_file.write_all(success_line.as_bytes())

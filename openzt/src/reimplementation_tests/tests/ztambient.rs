@@ -330,7 +330,8 @@ pub(crate) fn run_ztambient_save_load_test(failure_log: &mut Option<std::fs::Fil
     // The two ambient dwords come first, speed then accumulator.
     compare(&mut failures, "save starts with the speed and the accumulator", real_bytes.get(..8).map(<[u8]>::to_vec), Some([0xbc, 0x0a, 0, 0, 0x21, 0x03, 0, 0].to_vec()));
 
-    let version = 0x43;
+    // The save version selects which `BFEntity` blocks follow the two ambient words.
+    for version in [0x43u32, 0x20, 0x60] {
     for length in (0..=real_bytes.len()).filter(|length| *length == real_bytes.len() || length % 3 == 0) {
         let bytes = real_bytes[..length].to_vec();
         let (r, p) = (saved_ambient(), saved_ambient());
@@ -347,9 +348,10 @@ pub(crate) fn run_ztambient_save_load_test(failure_log: &mut Option<std::fs::Fil
         let port_loaded = unsafe { LOAD.hooked()(p as *const u32, std::ptr::null(), version) };
         let port_used = io_redirect::replay_position();
         io_redirect::end_replay();
-        compare(&mut failures, &format!("length {length} load result"), real_loaded, port_loaded);
-        compare(&mut failures, &format!("length {length} bytes consumed"), real_used, port_used);
-        compare(&mut failures, &format!("length {length} loaded state"), loaded_state(r), loaded_state(p));
+        compare(&mut failures, &format!("version {version:#x} length {length} load result"), real_loaded, port_loaded);
+        compare(&mut failures, &format!("version {version:#x} length {length} bytes consumed"), real_used, port_used);
+        compare(&mut failures, &format!("version {version:#x} length {length} loaded state"), loaded_state(r), loaded_state(p));
+    }
     }
     finish_test(test_name, failures, failure_log)
 }

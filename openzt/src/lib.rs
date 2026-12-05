@@ -163,6 +163,11 @@ mod bfentity;
 
 /// ztscenery module reimplements `ZTScenery`, the base of buildings, fences, food, paths and rubble.
 mod ztscenery;
+/// ztfence module reimplements `ZTFence`, the `ZTScenery` subclass behind fences and gates.
+mod ztfence;
+
+/// zttankwall module reimplements `ZTTankWall`, the `ZTFence` subclass behind tank exhibit walls and gates.
+mod zttankwall;
 
 /// bfoverlay module reimplements `BFOverlay`, the `BFEntity` subclass for map overlays.
 mod bfoverlay;
@@ -178,6 +183,9 @@ mod ztrubble;
 
 /// ztpath module reimplements `ZTPath`, the walkable path scenery class.
 mod ztpath;
+
+/// zttankfilter module reimplements `ZTTankFilter`, the scenery class that cleans a tank's water.
+mod zttankfilter;
 
 /// bfmap module reimplements `BFMap`'s movement rules: `getCollision`, `validateNotBlocked` and `validate`.
 mod bfmap;
@@ -269,6 +277,10 @@ pub mod scripting;
 #[cfg(feature = "reimplementation-tests")]
 pub mod reimplementation_tests;
 
+/// Runtime enable/disable switches for every `#[detour_mod]` detour, used by live tests to run vanilla's body for a set of ports.
+#[cfg(feature = "reimplementation-tests")]
+mod detour_toggles;
+
 /// Integration tests that run via detours in live game (for CI)
 #[cfg(feature = "integration-tests")]
 pub mod integration_tests;
@@ -356,11 +368,14 @@ mod zoo_init {
             bfbehaviorset::init();
             bfentity::init();
             ztscenery::init();
+            ztfence::init();
+            zttankwall::init();
             bfoverlay::init();
             ztambient::init();
             ztfood::init();
             ztrubble::init();
             ztpath::init();
+            zttankfilter::init();
             bfmap::init();
             bfpathfinder::init();
             bfunit::init();

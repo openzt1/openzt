@@ -120,18 +120,11 @@ unsafe fn read(address: u32) -> u32 {
     unsafe { (address as *const u32).read_volatile() }
 }
 
-/// Tears down the `BFEntity` at `this` without freeing it.
-pub(crate) unsafe fn destroy_entity(this: u32) {
+/// Tears down the `GXMixer` at `mixer` without freeing it. The teardown is inlined in vanilla: the `deque<GXMixerChain>`
+/// is cleared between its first and last iterators, then freed; the vector at `+0xc` is destroyed; the vector at `+0` has
+/// the reference count (`+0x20`) of each non-null entry decremented before its buffer is freed.
+pub(crate) unsafe fn destroy_mixer(mixer: u32) {
     unsafe {
-        write(this, VTABLE_BFENTITY);
-
-        string_release((this + NAME_VECTOR) as StringSlot);
-        let begin = read(this + 0xfc);
-        BASIC_STRING_1.original()(begin as *const u32, read(this + 0x104).wrapping_sub(begin));
-
-        string_release((this + BS_CALL) as StringSlot);
-
-        let mixer = this + MIXER;
         let deque = mixer + 0x18;
         // `0x411cad` clears the deque's elements between its first and last iterators, passed by value (four
         // words each).
@@ -158,6 +151,21 @@ pub(crate) unsafe fn destroy_entity(this: u32) {
             entry += 12;
         }
         FREE_BUFFER_0X402970.original()(mixer as *const u32);
+    }
+}
+
+/// Tears down the `BFEntity` at `this` without freeing it.
+pub(crate) unsafe fn destroy_entity(this: u32) {
+    unsafe {
+        write(this, VTABLE_BFENTITY);
+
+        string_release((this + NAME_VECTOR) as StringSlot);
+        let begin = read(this + 0xfc);
+        BASIC_STRING_1.original()(begin as *const u32, read(this + 0x104).wrapping_sub(begin));
+
+        string_release((this + BS_CALL) as StringSlot);
+
+        destroy_mixer(this + MIXER);
 
         destroy_set_members(this + EMBEDDED_SET);
         VECTOR_T_28.original()((this + 4) as *const u32);

@@ -800,7 +800,7 @@ pub(crate) fn run_ztunit_tick_live_test(failure_log: &mut Option<std::fs::File>)
                 compare_log(&format!("{label} updateGoals(rolled {taken})"), &real_calls, &port_calls, &mut failures);
             }
             for direction in 0..8u32 {
-                let real_gate = unsafe { openzt_detour::generated::ztunit::GET_GATE.original()(twins.real.0 as *const u32, tile as *const u32, direction) as u32 };
+                let real_gate = real::get_gate(twins.real.0, tile, direction);
                 check(&mut failures, &format!("{label} getGate({direction})"), real_gate, ZTUnit::get_gate(tile, direction));
                 for unit in twins.both() {
                     place_at_tile(unit, x, y);

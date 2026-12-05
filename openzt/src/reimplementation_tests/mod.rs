@@ -46,6 +46,10 @@ mod tests;
 #[cfg(target_os = "windows")]
 mod io_redirect;
 
+/// Fills fresh `operator_new` blocks with a known byte while a live test asks for it.
+#[cfg(target_os = "windows")]
+pub(crate) mod alloc_poison;
+
 /// Redirects `zttankwall::SET_IS_OPEN_PORTAL` into an in-memory call record instead of letting it run
 /// for real - lets `battery`'s live `ZTHabitat::updatePortals` comparison call the real `.original()`
 /// path without flipping a real fence's open/close state or firing its sound.
@@ -65,6 +69,12 @@ pub(crate) mod display_message_recorder;
 /// Redirects `showEscapedAnimalAlert`'s UI calls (element lookups, icon animation, caption, confirm dialog) into an in-memory record.
 #[cfg(target_os = "windows")]
 pub(crate) mod alert_recorder;
+
+/// Redirects a self-removing tank filter's map view calls (`getMapview`, `prepareToDeleteEntity`, `addUndoAction`) into an
+/// in-memory record - lets the live `ZTTankFilter::update` comparison reach the undo path without a real undo action
+/// that would delete a standalone entity.
+#[cfg(target_os = "windows")]
+pub(crate) mod map_view_recorder;
 
 /// Redirects `ZTHabitat::sendEvent` into an in-memory call record - lets the live
 /// `sendMaintWorkerCleanupEvents` comparison observe real vanilla's sends without delivering them.
@@ -92,9 +102,9 @@ pub fn init() {
         }
 
         io_redirect::init();
-        portal_dispatch_recorder::init();
         display_message_recorder::init();
         alert_recorder::init();
+        map_view_recorder::init();
         generate_faces_recorder::init();
 
         // Installs `resource_manager::init()`'s hooks so `LAZY_RESOURCE_MAP` is populated before
@@ -117,11 +127,14 @@ pub fn init() {
         crate::bfbehaviorset::init();
         crate::bfentity::init();
         crate::ztscenery::init();
+        crate::ztfence::init();
+        crate::zttankwall::init();
         crate::bfoverlay::init();
         crate::ztambient::init();
         crate::ztfood::init();
         crate::ztrubble::init();
         crate::ztpath::init();
+        crate::zttankfilter::init();
         crate::bfmap::init();
         crate::bfpathfinder::init();
         crate::bfunit::init();

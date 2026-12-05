@@ -407,6 +407,8 @@ enum Op {
     BuyItem(usize),
     RemoveItems(usize),
     Gift(usize),
+    /// `Slot::addDrawUser(guest, index)` on the slot, through the vanilla body or the port.
+    AddDraw(usize, u32, i32),
 }
 
 /// Runs one operation through the vanilla body (`real`) or the port, answering as a number.
@@ -435,11 +437,31 @@ fn run(op: Op, real: bool, building: ZTBuilding, guests: &[u32]) -> i64 {
         }
         Op::BuyItem(g) => pick(&|| users_real::buy_item(this, guest(g)), &|| building.buy_item(guest(g))),
         Op::RemoveItems(g) => pick(&|| users_real::remove_items(this, guest(g)), &|| building.remove_items(guest(g))),
+        Op::AddDraw(g, slot_index, index) => {
+            let slot = word(this + building_offsets::SLOTS) + slot_index * size_of::<ZTBuildingSlot>() as u32;
+            // Both bodies read and write the draw vector unchecked, so the slot's vector must really hold its entries.
+            let count = word(slot + offset_of!(ZTBuildingSlot, draw_slot_count) as u32) as i32;
+            let (begin, end) = (word(slot + 0x18), word(slot + 0x1c));
+            let held = (end.wrapping_sub(begin) / 4) as i32;
+            if begin == 0 || held < count.max(index + 1) {
+                return -2;
+            }
+            if real {
+                users_real::add_draw_user(slot, guest(g), index);
+            } else {
+                ZTSlot(slot).add_draw_user(guest(g), index);
+            }
+            0
+        }
         Op::Gift(g) => pick(&|| users_real::get_fun_gift_if_available(this, guest(g)), &|| building.get_fun_gift_if_available(guest(g))),
     }
 }
 
-const SEQUENCE: [Op; 33] = [
+const SEQUENCE: [Op; 37] = [
+    Op::AddDraw(0, 0, -1),
+    Op::AddDraw(1, 0, -1),
+    Op::AddDraw(2, 0, 0),
+    Op::AddDraw(0, 0, 1),
     Op::HasOpenSlot(0),
     Op::CanAdd(0, 0),
     Op::CanAdd(0, 1),
@@ -530,7 +552,7 @@ pub(crate) fn run_ztbuilding_users_live_test(failure_log: &mut Option<std::fs::F
     let saved_rng = rng();
     STUBBING.store(true, Ordering::SeqCst);
     SANDBOX.store(true, Ordering::SeqCst);
-    let (mut added, mut removed, mut placed, mut rented) = (0u32, 0u32, 0u32, 0u32);
+    let (mut added, mut removed, mut placed, mut rented, mut drawn) = (0u32, 0u32, 0u32, 0u32, 0u32);
 
     for (building_index, &building) in buildings.iter().take(16).enumerate() {
         let building_type = building.entity_type();
@@ -584,6 +606,7 @@ pub(crate) fn run_ztbuilding_users_live_test(failure_log: &mut Option<std::fs::F
                 compare_states(&label, &real.2, &port.2, &mut failures);
                 added += u32::from(matches!(op, Op::Add(..)) && port.0 == 1);
                 removed += u32::from(matches!(op, Op::Remove(..)) && port.0 == 1);
+                drawn += u32::from(matches!(op, Op::AddDraw(..)) && port.0 == 0 && port.1.iter().any(|call| call.starts_with("beforePlace")));
                 placed += u32::from(port.1.iter().any(|call| call.starts_with("beforePlace")));
                 rented += u32::from(port.1.iter().any(|call| call.starts_with("getReturnBS")));
                 if failures.len() > 40 {
@@ -603,9 +626,9 @@ pub(crate) fn run_ztbuilding_users_live_test(failure_log: &mut Option<std::fs::F
     pin_rng(saved_rng);
     take_log();
     guests.destroy();
-    tracing::info!("{test_name}: {added} added, {removed} removed, {placed} placed, {rented} rented");
-    if added == 0 || removed == 0 || placed == 0 || rented == 0 {
-        failures.push(format!("a branch was never exercised (added {added}, removed {removed}, placed {placed}, rented {rented})"));
+    tracing::info!("{test_name}: {added} added, {removed} removed, {placed} placed, {rented} rented, {drawn} drawn");
+    if added == 0 || removed == 0 || placed == 0 || rented == 0 || drawn == 0 {
+        failures.push(format!("a branch was never exercised (added {added}, removed {removed}, placed {placed}, rented {rented}, drawn {drawn})"));
     }
     finish_test(test_name, failures, failure_log)
 }

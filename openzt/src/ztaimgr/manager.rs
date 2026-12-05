@@ -443,7 +443,7 @@ pub(super) mod failure_cache {
     }
 
     /// Drops the manager's entries (its constructor and destructor).
-    pub(super) fn discard(manager: u32) {
+    pub(in super::super) fn discard(manager: u32) {
         let mut guard = CACHES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(caches) = guard.as_mut() {
             caches.remove(&manager);

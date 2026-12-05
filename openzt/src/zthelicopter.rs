@@ -18,7 +18,7 @@ use openzt_detour::generated::{
     },
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     zthelicopter::{
-        CONSTRUCTOR, DESTRUCTOR, DO_AMBIENT_ANIMS, DONE_TRANQ, GET_MOVE_ANIM, GET_NEXT_POS, INIT, INIT_STATUS_VARS, LOAD, SAVE, SET_BUILDING_GOAL, SET_DEST_TILE,
+        CONSTRUCTOR, DESTRUCTOR_1 as DESTRUCTOR, DO_AMBIENT_ANIMS, DONE_TRANQ, GET_IDLE_ANIM_SYMBOL, GET_MOVE_ANIM, GET_NEXT_POS, INIT, INIT_AFTER_LOAD, INIT_STATUS_VARS, LOAD, SAVE, SET_BUILDING_GOAL, SET_DEST_TILE,
         SET_MODE, SET_WORLD_DEST, START_LOOP_SOUND, STOP_LOOP_SOUND, UPDATE, UPDATE_GOALS, UPDATE_LOOP_SOUND, VALIDATE_BUILDING, VALIDATE_POSITION,
         VALIDATE_TANK_POSITION,
     },
@@ -250,10 +250,6 @@ impl ZTHelicopter {
     /// (`startLoopSound`), resets the sound's fade through its virtual `+0x4c` (argument `0`) and clears the fade
     /// state; then `ZTStaff::initAfterLoad`, whose result is returned. When the loop could not be started (no sound
     /// object) the virtual call is skipped (vanilla dereferences the null sound).
-    ///
-    /// Not detoured: vanilla returns `ZTStaff::initAfterLoad`'s result in `AL`, but the `generated.rs` entry is
-    /// typed `void`, so a detour could not return it.
-    #[allow(dead_code)]
     pub fn init_after_load(self, param: u32) -> bool {
         if self.read::<u32>(heli_offsets::MODE) != 0 {
             self.start_loop_sound();
@@ -634,9 +630,7 @@ impl ZTHelicopter {
     }
 
     /// `ZTHelicopter::getIdleAnimSymbol` (`0x00506894`): the type's idle animation symbol, the ground one while landed and
-    /// the air one while flying (a static string; its address is returned). Not detoured: the `generated.rs` entry is
-    /// `void`, so a detour could not return the address.
-    #[allow(dead_code)]
+    /// the air one while flying (a static string; its address is returned).
     pub fn get_idle_anim_symbol(self) -> u32 {
         let entity_type = self.helicopter_type().unwrap_or(0);
         let address = if self.read_i32(heli_offsets::MODE) == 0 { IDLE_ANIM_SYMBOL_GROUND_ADDRESS } else { IDLE_ANIM_SYMBOL_AIR_ADDRESS };
@@ -786,6 +780,16 @@ mod helicopter_detours {
         ZTHelicopter(this as u32).get_move_anim()
     }
 
+    #[detour(INIT_AFTER_LOAD)]
+    unsafe extern "thiscall" fn init_after_load(this: *const u32, version: u32) -> bool {
+        ZTHelicopter(this as u32).init_after_load(version)
+    }
+
+    #[detour(GET_IDLE_ANIM_SYMBOL)]
+    unsafe extern "thiscall" fn get_idle_anim_symbol(this: *const u32) -> *const u32 {
+        ZTHelicopter(this as u32).get_idle_anim_symbol() as *const u32
+    }
+
     /// Live-test access to the real vanilla bodies.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -869,6 +873,14 @@ mod helicopter_detours {
             unsafe { super::GET_MOVE_ANIM_DETOUR.call(this as *const u32) }
         }
 
+        pub(crate) fn init_after_load(this: u32, version: u32) -> bool {
+            unsafe { super::INIT_AFTER_LOAD_DETOUR.call(this as *const u32, version) }
+        }
+
+        pub(crate) fn get_idle_anim_symbol(this: u32) -> u32 {
+            unsafe { super::GET_IDLE_ANIM_SYMBOL_DETOUR.call(this as *const u32) as u32 }
+        }
+
         pub(crate) fn set_building_goal(this: u32, tile: u32, slot: i32, x: i32, y: i32, z: i32) {
             unsafe { super::SET_BUILDING_GOAL_DETOUR.call(this as *const u32, tile as *const u32, slot, glam::IVec3::new(x, y, z)) }
         }
@@ -885,7 +897,7 @@ pub fn init() {
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
-    use openzt_detour::generated::{standalone::OPERATOR_NEW, zthelicopter::DESTRUCTOR};
+    use openzt_detour::generated::{standalone::OPERATOR_NEW, zthelicopter::DESTRUCTOR_1 as DESTRUCTOR};
 
     use super::{function_at, get_from_memory, helicopter_detours::test_real, ZTHelicopter, HELICOPTER_SIZE, HELICOPTER_TYPE_TAG_RVA};
     use crate::globals::{get_module_base, globals};
@@ -947,21 +959,14 @@ pub(crate) mod live_support {
         unsafe { DESTRUCTOR.hooked()(helicopter.0 as *const u32, 1) as u32 }
     }
 
-    const INIT_AFTER_LOAD_ADDRESS: u32 = 0x0048_2cf1;
-
-    /// The real `initAfterLoad` (not detoured), with the `AL` result vanilla returns despite the `void` entry.
+    /// The real `initAfterLoad` body, through the trampoline.
     pub fn real_init_after_load(helicopter: u32, param: u32) -> bool {
-        let function = unsafe { function_at::<unsafe extern "thiscall" fn(u32, u32) -> u32>(INIT_AFTER_LOAD_ADDRESS) };
-        let result = unsafe { function(helicopter, param) };
-        result & 0xff != 0
+        test_real::init_after_load(helicopter, param)
     }
 
-    const GET_IDLE_ANIM_SYMBOL_ADDRESS: u32 = 0x0050_6894;
-
-    /// The real `getIdleAnimSymbol` (not detoured), with the string address vanilla returns despite the `void` entry.
+    /// The real `getIdleAnimSymbol` body, through the trampoline.
     pub fn real_get_idle_anim_symbol(helicopter: u32) -> u32 {
-        let function = unsafe { function_at::<unsafe extern "thiscall" fn(u32) -> u32>(GET_IDLE_ANIM_SYMBOL_ADDRESS) };
-        unsafe { function(helicopter) }
+        test_real::get_idle_anim_symbol(helicopter)
     }
 
     /// The number of entries in the world map's shadow set.

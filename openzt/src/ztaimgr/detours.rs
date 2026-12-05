@@ -629,6 +629,18 @@ pub(super) mod ztaimgr_detours {
             unsafe { super::F_END_TRICK_DETOUR.call(unit, done) }
         }
 
+        pub(crate) fn f_enter_building_f(call: i32, unit: *const i32) -> bool {
+            unsafe { super::F_ENTER_BUILDING_F_DETOUR.call(call, unit) }
+        }
+
+        pub(crate) fn f_return_to_building_f(call: i32, unit: *const i32) -> bool {
+            unsafe { super::F_RETURN_TO_BUILDING_F_DETOUR.call(call, unit) }
+        }
+
+        pub(crate) fn f_exit_building_f(call: i32, unit: *const i32) -> bool {
+            unsafe { super::F_EXIT_BUILDING_F_DETOUR.call(call, unit) }
+        }
+
         pub(crate) fn f_enter_building(unit: *const u32, done: *const bool) {
             unsafe { super::F_ENTER_BUILDING_DETOUR.call(unit, done) }
         }

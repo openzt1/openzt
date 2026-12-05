@@ -653,6 +653,10 @@ In PowerShell the quoted path needs the `&` call operator:
 - **The test battery does not fit in one process under full page heap.** It dies partway with a Rust
   `rust_oom` abort (`c0000409`) or a write through a null pointer. Run it in batches with
   `OPENZT_TEST_ONLY` (comma-separated name substrings).
+- **Resume past aborts with `OPENZT_TEST_TRACE=1` and `OPENZT_TEST_SKIP`.** The first writes `Test Started NAME` to the
+  test log before each test, so the last such line names the test that killed the process; `OPENZT_TEST_SKIP`
+  (comma-separated substrings) leaves it out of the next run. An abort inside `rust_oom` is address-space exhaustion
+  under page heap, not a bug.
 - **Always pass `/size 1 8192`.** Plain `/full` makes large allocations fail in a 32-bit process.
   Vanilla does not check `operator_new` for NULL, so loading a save then crashes writing through a null
   `this` (the 125x125 tile array is about 2.2 MB). That crash is an artifact, not a bug. The size filter
@@ -792,6 +796,18 @@ by `ztmarketing.rs`/`ztresearch.rs`/`ztthoughtmgr.rs`/`ztmegatilemgr.rs`.
   string-registry-aware `BFApp::loadString`). Calling `.original()` on a function you have *not* detoured is
   always safe. Calling it *from inside that same function's own detour* is not safe in release (see below) -
   use `<NAME>_DETOUR.call(...)` there regardless of profile.
+
+### Reading a string or table constant from the decompile
+
+- **A string constant is the decompile's begin pointer, never the end pointer.** Ghidra renders a `std::string` built from a
+  literal as `(begin, ~strlen + K)`: the first address is the begin and the second is an end pointer written as
+  arithmetic. `ZTScenery::load` read `~uVar3 + 0x638843` as the begin and compared against the NUL byte before `"food"`,
+  so every food pile loaded as empty. Take the address from the `&DAT_...` operand of the call, and check that the
+  end expression equals begin + the string's length.
+- Run `py openzt/scripts/audit_data_constants.py` after adding or changing any `*_RVA` data constant. It decodes each one
+  from `zoo.exe` on disk (u32, f32, f64, C string, or the string a stored pointer points at), so a constant that should
+  hold `"food"` and decodes to `""`, or a float threshold that decodes to nonsense, shows up at once. Values in `.data`
+  are only the defaults on disk; settings-driven values can differ at runtime.
 
 ### Consuming a vanilla return value as a bool - check for undefined upper bytes
 
