@@ -4,7 +4,7 @@
 //! across FFI and RVO boundaries.
 
 use crate::util::{get_from_memory, save_to_memory};
-use openzt_detour::generated::poolalloc::ALLOCATE as POOLALLOC_ALLOCATE;
+use openzt_detour::generated::poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4};
 
 /// Appends one 4-byte `value` to the vanilla `std::vector<T*>`-shaped `{begin, end, cap_end}` header at
 /// `vector_ptr`, reproducing vanilla's growth: when full, `PoolAlloc::allocate` a buffer of double the
@@ -61,6 +61,45 @@ pub fn push_words<const N: usize>(vector_ptr: u32, words: [u32; N], free_old_buf
         }
         save_to_memory(vector_ptr + 4, end + element_bytes);
     }
+}
+
+/// Whether [`assign_words`] must replace the destination buffer: the source has more elements than the destination's
+/// capacity (both in four-byte elements).
+pub fn assign_needs_new_buffer(count: u32, capacity: u32) -> bool {
+    count > capacity
+}
+
+/// `vector<T4>::operator=` over the four-byte range `[src_begin, src_end)` into the `{begin, end, cap_end}` header at
+/// `dest`, the way vanilla's inlined assign does it: a source longer than the destination's capacity gets a fresh
+/// `PoolAlloc` buffer and the old one goes back through `deallocate_n_4(begin, capacity in elements)`; otherwise the
+/// words are copied in place. `end` always becomes `begin + count * 4`.
+///
+/// Works on raw addresses, never a `&mut`, for headers inside live game structs. The destination buffer must be one
+/// vanilla's `PoolAlloc` produced (or null with capacity zero), and `[src_begin, src_end)` must not overlap it.
+pub fn assign_words(dest: u32, src_begin: u32, src_end: u32) {
+    let count = (src_end.wrapping_sub(src_begin) as i32 >> 2) as u32;
+    let mut begin = get_from_memory::<u32>(dest);
+    let cap_end = get_from_memory::<u32>(dest + 8);
+    let capacity = (cap_end.wrapping_sub(begin) as i32 >> 2) as u32;
+
+    if assign_needs_new_buffer(count, capacity) {
+        let new_buf = unsafe { POOLALLOC_ALLOCATE.original()(count * 4) } as u32;
+        if new_buf == 0 {
+            return;
+        }
+        for word in 0..count {
+            save_to_memory(new_buf + word * 4, get_from_memory::<u32>(src_begin + word * 4));
+        }
+        unsafe { POOLALLOC_DEALLOCATE_N_4.original()(begin as *const u32, capacity as i32) };
+        begin = new_buf;
+        save_to_memory(dest, begin);
+        save_to_memory(dest + 8, begin + count * 4);
+    } else {
+        for word in 0..count {
+            save_to_memory(begin + word * 4, get_from_memory::<u32>(src_begin + word * 4));
+        }
+    }
+    save_to_memory(dest + 4, begin + count * 4);
 }
 
 /// Removes the `element_size`-byte element at `element_ptr` from the vector header at `vector_ptr`: every later
@@ -142,5 +181,19 @@ impl VanillaEventVector {
 
     pub fn as_ptr(&mut self) -> *mut u32 {
         self as *mut VanillaEventVector as *mut u32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assign_replaces_the_buffer_only_when_the_source_is_longer_than_the_capacity() {
+        assert!(!assign_needs_new_buffer(0, 0));
+        assert!(!assign_needs_new_buffer(3, 3));
+        assert!(!assign_needs_new_buffer(2, 3));
+        assert!(assign_needs_new_buffer(4, 3));
+        assert!(assign_needs_new_buffer(1, 0));
     }
 }

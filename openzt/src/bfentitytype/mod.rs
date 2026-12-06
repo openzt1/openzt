@@ -1,9 +1,11 @@
 mod ambient;
 mod base;
+mod config;
 mod fence;
 mod items;
 mod leaves;
 mod orchestration;
+mod resources;
 mod scenery;
 mod staff;
 mod units;
@@ -88,16 +90,23 @@ pub fn command_make_sel(args: Vec<&str>) -> Result<String, CommandError> {
 pub fn init_detours() {
     leaves::init();
     orchestration::init();
+    config::init();
+    resources::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     pub(crate) use super::leaves::test_real as real;
+    pub(crate) use super::config::test_real as real_config;
+    pub(crate) use super::config::{get_array as port_get_array, get_string as port_get_string};
     pub(crate) use super::orchestration::test_real as real_orchestration;
+    pub(crate) use super::resources::test_real as real_resources;
 
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         let mut status = super::leaves::detour_status();
         status.extend(super::orchestration::detour_status());
+        status.extend(super::config::detour_status());
+        status.extend(super::resources::detour_status());
         status
     }
 }

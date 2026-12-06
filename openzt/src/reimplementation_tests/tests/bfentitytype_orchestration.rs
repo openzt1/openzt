@@ -10,9 +10,10 @@
 //!   answer for a null entity.
 //! - `BFENTITYTYPE_ORCHESTRATION_CREATE_ENTITY`: the `0x154`-byte entity built by both poles.
 //!
-//! Known gap: `loadData`'s user-type branch runs the real `loadUserData` on the type's `BFConfigFile` at `+0x80`, which
-//! crashes on a fake type (a zeroed config file has a null tree root), so only the non-user branch is fixture-tested.
-//! The user branch is covered by the live zoo load; a direct test belongs with the `loadUserData` port.
+//! `loadData`'s user-type branch runs the real `loadUserData` on the type's `BFConfigFile` at `+0x80`, which crashes on a
+//! fake type (a zeroed config file has a null tree root), so only the non-user branch is fixture-tested here. The user
+//! branch's own work is covered by `BFENTITYTYPE_LOAD_USER_DATA_LIVE` (`tests/bfentitytype_config.rs`), which runs
+//! `loadUserData` over every live type's config, and by the live zoo load.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
