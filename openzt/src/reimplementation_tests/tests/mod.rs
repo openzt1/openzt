@@ -15,6 +15,7 @@ pub(crate) mod bfentity_io;
 pub(crate) mod bfentity_leaves;
 pub(crate) mod bfentitytype_config;
 pub(crate) mod bfentitytype_leaves;
+pub(crate) mod bfentitytype_lifecycle;
 pub(crate) mod bfentitytype_lookup;
 pub(crate) mod bfentitytype_orchestration;
 pub(crate) mod bfentity_lifecycle;
