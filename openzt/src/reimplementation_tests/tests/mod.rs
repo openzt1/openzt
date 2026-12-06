@@ -13,6 +13,7 @@ pub(crate) mod bfentity;
 pub(crate) mod bfentity_geometry;
 pub(crate) mod bfentity_io;
 pub(crate) mod bfentity_leaves;
+pub(crate) mod bfentitytype_leaves;
 pub(crate) mod bfentity_lifecycle;
 pub(crate) mod bfentity_orientation;
 pub(crate) mod bfentity_tick;

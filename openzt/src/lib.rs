@@ -367,6 +367,7 @@ mod zoo_init {
             bfscriptmgr::init();
             bfbehaviorset::init();
             bfentity::init();
+            bfentitytype::init_detours();
             ztscenery::init();
             ztfence::init();
             zttankwall::init();

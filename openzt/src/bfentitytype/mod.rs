@@ -2,6 +2,7 @@ mod ambient;
 mod base;
 mod fence;
 mod items;
+mod leaves;
 mod scenery;
 mod staff;
 mod units;
@@ -80,6 +81,19 @@ pub fn command_make_sel(args: Vec<&str>) -> Result<String, CommandError> {
         }
         write_live!(entity_type, selectable, true);
         Ok(format!("Entity type {} is now selectable", entity_type.bfentitytype.get_type_name()))
+    }
+}
+
+pub fn init_detours() {
+    leaves::init();
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod live_support {
+    pub(crate) use super::leaves::test_real as real;
+
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        super::leaves::detour_status()
     }
 }
 

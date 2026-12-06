@@ -241,6 +241,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFENTITY_SET_QUEUED_CALL_NEW", run: tests::bfentity::run_bfentity_set_queued_call_new_test },
             RegisteredTest { name: "BFENTITY_SET_NAME", run: tests::bfentity::run_bfentity_set_name_test },
             RegisteredTest { name: "BFENTITY_LEAVES", run: tests::bfentity_leaves::run_bfentity_leaves_test },
+            RegisteredTest { name: "BFENTITYTYPE_DETOURS_ENABLED", run: tests::bfentitytype_leaves::run_bfentitytype_detours_enabled_test },
+            RegisteredTest { name: "BFENTITYTYPE_LEAVES", run: tests::bfentitytype_leaves::run_bfentitytype_leaves_test },
             RegisteredTest { name: "BFENTITY_GEOMETRY_FAKE", run: tests::bfentity_geometry::run_bfentity_geometry_fake_test },
             RegisteredTest { name: "BFENTITY_DIR_TO_SET_FAKE", run: tests::bfentity_orientation::run_bfentity_dir_to_set_fake_test },
             RegisteredTest { name: "GXMIXER_GET_CURRENT_FRAME_FAKE", run: tests::bfentity_orientation::run_gxmixer_get_current_frame_fake_test },
@@ -326,6 +328,7 @@ pub(super) mod detour_zoo_main {
             // `characteristics_dirty` side effect (see their own doc comments), so running them
             // first settles that flag before any other test reads the same live habitats.
             RegisteredTest { name: "BFENTITY_GEOMETRY_LIVE", run: tests::bfentity_geometry::run_bfentity_geometry_live_test },
+            RegisteredTest { name: "BFENTITYTYPE_LEAVES_LIVE", run: tests::bfentitytype_leaves::run_bfentitytype_leaves_live_test },
             RegisteredTest { name: "BFENTITY_ORIENTATION_LIVE", run: tests::bfentity_orientation::run_bfentity_orientation_live_test },
             RegisteredTest { name: "BFENTITY_LIFECYCLE_LIVE", run: tests::bfentity_lifecycle::run_bfentity_lifecycle_live_test },
             RegisteredTest { name: "ZTSCENERY_LIVE", run: tests::ztscenery::run_ztscenery_live_test },

@@ -126,6 +126,7 @@ pub fn init() {
         crate::bfscriptmgr::init();
         crate::bfbehaviorset::init();
         crate::bfentity::init();
+        crate::bfentitytype::init_detours();
         crate::ztscenery::init();
         crate::ztfence::init();
         crate::zttankwall::init();
