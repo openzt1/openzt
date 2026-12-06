@@ -3,6 +3,7 @@ mod base;
 mod fence;
 mod items;
 mod leaves;
+mod orchestration;
 mod scenery;
 mod staff;
 mod units;
@@ -86,14 +87,18 @@ pub fn command_make_sel(args: Vec<&str>) -> Result<String, CommandError> {
 
 pub fn init_detours() {
     leaves::init();
+    orchestration::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     pub(crate) use super::leaves::test_real as real;
+    pub(crate) use super::orchestration::test_real as real_orchestration;
 
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
-        super::leaves::detour_status()
+        let mut status = super::leaves::detour_status();
+        status.extend(super::orchestration::detour_status());
+        status
     }
 }
 

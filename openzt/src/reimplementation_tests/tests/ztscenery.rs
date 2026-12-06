@@ -442,8 +442,13 @@ fn compare_state(failures: &mut Vec<String>, label: &str, a: &MapState, b: &MapS
 }
 
 fn entity_scalars(entity: u32) -> Vec<u32> {
-    // `+0x124` (entity id) and `+0x148` (AI time slot) advance per construction.
-    (0x114..0x158).step_by(4).filter(|&offset| offset != 0x124 && offset != 0x148).map(|offset| masked(word(entity + offset))).collect()
+    // `+0x124` (entity id) and `+0x148` (AI time slot) advance per construction. Only the low byte of `+0x144` (the dither
+    // flag) is meaningful: the three bytes after it are padding, and stale heap there can make the dword look like a pointer.
+    (0x114..0x158)
+        .step_by(4)
+        .filter(|&offset| offset != 0x124 && offset != 0x148)
+        .map(|offset| if offset == 0x144 { word(entity + offset) & 0xff } else { masked(word(entity + offset)) })
+        .collect()
 }
 
 fn tile_xy(map: u32, tile: u32) -> (i32, i32) {

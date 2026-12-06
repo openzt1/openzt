@@ -12,3 +12,16 @@ openzt/scripts/
 orchestrator.bat
 scratchpad
 crash_capture_output.txt
+# Profiling output and ad-hoc debug captures in the repo root
+/trial*.etl
+/trial*.etl.NGENPDB/
+/*.tracerpt.csv
+/trial*_profile.csv
+/report.xsl
+/cc*.txt
+/*_debug_play.txt
+/debug_play_output.txt
+/*_pageheap.txt
+/stage*_play.txt
+/stage*_panic.txt
+/gxlle_bench_*.txt
