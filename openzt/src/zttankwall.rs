@@ -248,7 +248,7 @@ unsafe fn set_mixer_base(this: u32, mixer_offset: u32, anim: u32, flag: u8) {
 }
 
 unsafe fn find_anim(entity_type: u32, name: &CStr) -> u32 {
-    unsafe { FIND_ANIM.original()(entity_type as *const u32, name.as_ptr()) as u32 }
+    unsafe { FIND_ANIM.hooked()(entity_type as *const u32, name.as_ptr()) as u32 }
 }
 
 /// `ZTTankWall::setGateMixers` (`0x458bc4`): a gate takes the type's `ladder` and `platform` animations.

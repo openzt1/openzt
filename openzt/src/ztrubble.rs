@@ -130,7 +130,7 @@ unsafe fn set_base_animation(this: u32, name_rva: u32) {
         return;
     }
     unsafe {
-        let anim = FIND_ANIM.original()(entity_type as *const u32, (base() + name_rva) as *const i8) as u32;
+        let anim = FIND_ANIM.hooked()(entity_type as *const u32, (base() + name_rva) as *const i8) as u32;
         if anim == 0 {
             return;
         }
@@ -278,7 +278,7 @@ pub(crate) unsafe fn play_explosion_animation(this: u32) {
         return;
     }
     unsafe {
-        let anim = FIND_ANIM.original()(entity_type as *const u32, (base() + ANIM_EXPLODE_RVA) as *const i8) as u32;
+        let anim = FIND_ANIM.hooked()(entity_type as *const u32, (base() + ANIM_EXPLODE_RVA) as *const i8) as u32;
         if anim != 0 {
             with_link_entry([anim, 0, 0], |links| ZTBuilding(this).queue_chain(links));
         }

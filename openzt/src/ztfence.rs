@@ -394,7 +394,7 @@ pub(crate) unsafe fn set_animation(this: u32, flag: u8, sound: u32) {
     }
     unsafe {
         let name = word(base() + ANIM_NAME_TABLE_RVA + index * 4);
-        let anim = FIND_ANIM.original()(entity_type as *const u32, name as *const i8) as u32;
+        let anim = FIND_ANIM.hooked()(entity_type as *const u32, name as *const i8) as u32;
         if anim == 0 {
             return;
         }

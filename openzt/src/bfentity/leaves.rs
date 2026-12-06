@@ -153,13 +153,13 @@ pub(crate) unsafe fn calc_shadow_world_position(this: u32, out_x: *mut u32, out_
 /// `BFEntity::findAnim` (`0x410ffe`): the type's animation for the name in the string object `name` points to.
 pub(crate) unsafe fn find_anim(this: u32, name: *const c_void) -> *const i8 {
     let characters = unsafe { *(name as *const *const i8) };
-    unsafe { TYPE_FIND_ANIM.original()(read(this + ENTITY_TYPE) as *const u32, characters) }
+    unsafe { TYPE_FIND_ANIM.hooked()(read(this + ENTITY_TYPE) as *const u32, characters) }
 }
 
 /// `BFEntity::findSound` (`0x4408b4`).
 pub(crate) unsafe fn find_sound(this: u32, name: *const c_void) -> *const i32 {
     let characters = unsafe { *(name as *const *const i8) };
-    unsafe { TYPE_FIND_SOUND.original()(read(this + ENTITY_TYPE) as *const u32, characters) }
+    unsafe { TYPE_FIND_SOUND.hooked()(read(this + ENTITY_TYPE) as *const u32, characters) }
 }
 
 #[detour_mod]

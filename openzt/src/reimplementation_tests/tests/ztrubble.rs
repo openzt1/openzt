@@ -222,7 +222,7 @@ pub(crate) fn run_ztrubble_live_test(failure_log: &mut Option<std::fs::File>) ->
 
         // playExplosionAnimation across several deque blocks.
         let (r, p) = (build(), build());
-        let anim = unsafe { FIND_ANIM.original()(entity_type as *const u32, (base + ANIM_EXPLODE_RVA) as *const i8) } as u32;
+        let anim = unsafe { FIND_ANIM.hooked()(entity_type as *const u32, (base + ANIM_EXPLODE_RVA) as *const i8) } as u32;
         let before = references(anim);
         for _ in 0..90 {
             real::play_explosion_animation(r);

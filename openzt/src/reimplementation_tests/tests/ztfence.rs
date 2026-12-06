@@ -971,7 +971,7 @@ pub(crate) fn run_ztfence_tick_live_test(failure_log: &mut Option<std::fs::File>
         // Vanilla faults on a type that lacks one of the nine animations `setAnimation` picks from.
         let animation_table = get_module_base("zoo.exe") as u32 + 0x0023_87b0;
         let fence_has_all_animations = (0..9u32).all(|index| unsafe {
-            openzt_detour::generated::bfentitytype::FIND_ANIM.original()(word(fence + 0x128) as *const u32, word(animation_table + index * 4) as *const i8) as usize != 0
+            openzt_detour::generated::bfentitytype::FIND_ANIM.hooked()(word(fence + 0x128) as *const u32, word(animation_table + index * 4) as *const i8) as usize != 0
         });
         if !fence_has_all_animations {
             continue;

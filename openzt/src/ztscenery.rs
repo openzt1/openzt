@@ -233,7 +233,7 @@ unsafe fn type_anim(this: u32, name_rva: u32) -> u32 {
     if entity_type == 0 {
         return 0;
     }
-    unsafe { TYPE_FIND_ANIM.original()(entity_type as *const u32, (base() + name_rva) as *const i8) as u32 }
+    unsafe { TYPE_FIND_ANIM.hooked()(entity_type as *const u32, (base() + name_rva) as *const i8) as u32 }
 }
 
 fn reset_to_base_animation(this: u32) {

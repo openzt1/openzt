@@ -27,11 +27,11 @@ pub(super) unsafe fn play_set_vanilla(name: u32, unit: u32) -> u32 {
 }
 
 pub(super) unsafe fn type_find_anim_vanilla(entity_type: u32, name: *const u8) -> bool {
-    !unsafe { BFENTITYTYPE_FIND_ANIM.original()(entity_type as *const u32, name.cast()) }.is_null()
+    !unsafe { BFENTITYTYPE_FIND_ANIM.hooked()(entity_type as *const u32, name.cast()) }.is_null()
 }
 
 pub(super) unsafe fn type_find_sound_vanilla(entity_type: u32, name: *const u8) -> bool {
-    !unsafe { BFENTITYTYPE_FIND_SOUND.original()(entity_type as *const u32, name.cast()) }.is_null()
+    !unsafe { BFENTITYTYPE_FIND_SOUND.hooked()(entity_type as *const u32, name.cast()) }.is_null()
 }
 
 /// The string vanilla stores for "no animation / no sound" (`DAT_0063ba4c`).
