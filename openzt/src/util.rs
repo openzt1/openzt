@@ -425,7 +425,7 @@ impl ZTString for ZTBufferString {
     }
 }
 
-/// `#[repr(C)]`, embedded live inside vanilla memory (`BFEntityType::zt_type`/`zt_sub_type`) - see
+/// `#[repr(C)]`, embedded live inside vanilla memory (e.g. `bfresourcemgr.rs`'s directory name) - see
 /// [`ZTBufferString`]'s doc comment for why it carries the [`LiveMemory`] marker unconditionally.
 #[derive(Debug, Clone)]
 #[repr(C)]
