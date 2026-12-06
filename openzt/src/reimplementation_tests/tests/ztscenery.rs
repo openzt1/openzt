@@ -680,7 +680,7 @@ pub(crate) fn run_ztscenery_rubble_live_test(failure_log: &mut Option<std::fs::F
         failures.push("no world map".to_string());
         return finish_test(test_name, failures, failure_log);
     };
-    // Index 11 of a piece's scalars is `+0x144`; vanilla never writes `+0x147` (stale heap), so that byte is masked.
+    // Index 11 of a piece's scalars is `+0x144`: the dither flag is the low byte; the three bytes after it are padding that vanilla never writes (stale heap), so only the flag byte is compared.
     let world = globals().ztworldmgr_ptr() as u32;
     let rubble_type = {
         let world_mgr = globals().ztworldmgr();
@@ -740,7 +740,7 @@ pub(crate) fn run_ztscenery_rubble_live_test(failure_log: &mut Option<std::fs::F
                 let first_id = created.first().map_or(0, |&piece| word(piece + 0x124));
                 let result = Rubble {
                     // Word 7 is the dither colour (`+0x134`), which no constructor initialises: it holds whatever the allocator left.
-                    pieces: created.iter().map(|&piece| entity_scalars(piece).into_iter().enumerate().map(|(index, value)| match index { 11 => value & 0x00ff_ffff, 7 => 0, _ => value }).chain([word(piece + RUBBLE_SOURCE), word(piece + 0x124).wrapping_sub(first_id)]).collect()).collect(),
+                    pieces: created.iter().map(|&piece| entity_scalars(piece).into_iter().enumerate().map(|(index, value)| match index { 11 => value & 0xff, 7 => 0, _ => value }).chain([word(piece + RUBBLE_SOURCE), word(piece + 0x124).wrapping_sub(first_id)]).collect()).collect(),
                     group_ids: created
                         .iter()
                         .map(|&piece| {
