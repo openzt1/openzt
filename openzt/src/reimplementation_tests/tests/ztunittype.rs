@@ -13,15 +13,20 @@
 //! - `ZTUNITTYPE_READERS_LIVE`: every reader, both class tests and `getSoundRoot` over the live world's unit types.
 //! - `ZTUNITTYPE_TYPE_ID_CACHES_LIVE`: `getDirtType`, `getDinoDirtType` and `getTrashType` against the live world's
 //!   `findTypes`, with the cache primed and cleared, and the pool freelists compared across each call.
+//! - `ZTUNITTYPE_TRICKS`: `getTrick` and `setTrickAvailable` over Rust-owned nodes spliced into each kind's fixture
+//!   (unspliced before the vanilla destructor runs), including how `updateAvailableTrickList` is called.
+//! - `ZTUNITTYPE_SHOW_ITEM`: `getShowItem` over a script registered in the Rust-owned show-script store.
+//! - `ZTUNITTYPE_TRICKS_LIVE`: both trick calls over the live world's own types' trick lists.
 
 use std::io::Write;
 use std::mem::{offset_of, size_of};
 use std::sync::atomic::Ordering;
 
 use openzt_detour::generated::bfunittype::GET_SOUND_ROOT as BFUNITTYPE_GET_SOUND_ROOT;
+use openzt_detour::generated::ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST;
 use openzt_detour::generated::ztunittype::{
     GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_TRASH_TYPE,
-    GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS,
+    GET_SHOW_ITEM, GET_TRICK, GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS, SET_TRICK_AVAILABLE,
 };
 use tracing::error;
 
@@ -566,5 +571,332 @@ pub(crate) fn run_ztunittype_type_id_caches_live_test(failure_log: &mut Option<s
         fail(&mut failures, "vacuous run: no lookup found a type".to_string());
     }
     write_battery_marker(failure_log, &format!("{test_name} coverage: lookups that found a type={found} of 3"));
+    finish_test(test_name, failures, failure_log)
+}
+
+// ---- trick list (`getTrick`, `setTrickAvailable`) and `getShowItem` --------------------------------------------
+
+const TRICK_NODE_WORDS: usize = 0x84 / 4;
+const NODE_FILLER: u32 = 0xa5a5_a5a5;
+const TRICK_AVAILABLE_OFFSET: u32 = 0xc;
+const TRICK_ID_OFFSET: u32 = 0xe;
+
+/// Rust-owned nodes of a trick list, spliced between a fixture's own sentinel and itself. They must be unspliced before
+/// the fixture is destroyed: vanilla's destructor frees the list's nodes through the pool.
+struct TrickNodes {
+    nodes: Vec<Box<[u32; TRICK_NODE_WORDS]>>,
+}
+
+impl TrickNodes {
+    /// One node per `(id, available)`, in order, every other byte the filler pattern.
+    fn new(tricks: &[(u16, u8)]) -> TrickNodes {
+        let nodes = tricks
+            .iter()
+            .map(|&(id, available)| {
+                let node = Box::new([NODE_FILLER; TRICK_NODE_WORDS]);
+                let address = node.as_ptr() as u32;
+                save_to_memory::<u8>(address + TRICK_AVAILABLE_OFFSET, available);
+                save_to_memory::<u16>(address + TRICK_ID_OFFSET, id);
+                node
+            })
+            .collect();
+        TrickNodes { nodes }
+    }
+
+    fn address(&self, index: usize) -> u32 {
+        self.nodes[index].as_ptr() as u32
+    }
+
+    fn splice(&self, sentinel: u32) {
+        let mut previous = sentinel;
+        for index in 0..self.nodes.len() {
+            let node = self.address(index);
+            save_to_memory::<u32>(previous, node);
+            save_to_memory::<u32>(node + 4, previous);
+            previous = node;
+        }
+        save_to_memory::<u32>(previous, sentinel);
+        save_to_memory::<u32>(sentinel + 4, previous);
+    }
+
+    fn unsplice(sentinel: u32) {
+        save_to_memory::<u32>(sentinel, sentinel);
+        save_to_memory::<u32>(sentinel + 4, sentinel);
+    }
+
+    /// The nodes' bytes past the two link words, in list order.
+    fn payload(&self) -> Vec<Vec<u32>> {
+        self.nodes.iter().map(|node| node[2..].to_vec()).collect()
+    }
+}
+
+fn trick_scenarios() -> Vec<(&'static str, Vec<(u16, u8)>)> {
+    vec![
+        ("empty", vec![]),
+        ("one", vec![(5, 0)]),
+        ("one, available", vec![(5, 1)]),
+        ("three", vec![(1, 0), (2, 1), (3, 0)]),
+        ("duplicate ids", vec![(7, 0), (7, 1), (9, 0)]),
+        ("id zero and max", vec![(0, 0), (0xffff, 1), (0x8000, 0)]),
+        ("odd flag bytes", vec![(4, 0x80), (6, 0xff), (8, 2)]),
+    ]
+}
+
+fn trick_queries(tricks: &[(u16, u8)]) -> Vec<u32> {
+    let mut queries: Vec<u32> = vec![0, 4, 0xffff, 0x1_0000, 0xffff_ffff, 0x8000_0000];
+    for &(id, _) in tricks {
+        queries.extend([u32::from(id), u32::from(id) + 0x1_0000, u32::from(id) | 0x8000_0000, u32::from(id).wrapping_add(1)]);
+    }
+    queries
+}
+
+static TRICK_LIST_UPDATES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+static TRICK_LIST_RECORDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TRICK_LIST_THREAD: std::sync::Mutex<Option<std::thread::ThreadId>> = std::sync::Mutex::new(None);
+
+fn recording_trick_list_updates() -> bool {
+    TRICK_LIST_RECORDING.load(Ordering::SeqCst) && *TRICK_LIST_THREAD.lock().unwrap() == Some(std::thread::current().id())
+}
+
+#[openzt_detour_macro::detour_mod]
+mod trick_list_recorder {
+    use super::*;
+
+    /// While recording, `updateAvailableTrickList` is logged instead of run, so a fixture or live type can be passed to it.
+    #[detour(UPDATE_AVAILABLE_TRICK_LIST)]
+    unsafe extern "cdecl" fn update_available_trick_list(argument: *const i32) {
+        if recording_trick_list_updates() {
+            TRICK_LIST_UPDATES.lock().unwrap().push(argument as u32);
+        } else {
+            unsafe { UPDATE_AVAILABLE_TRICK_LIST_DETOUR.call(argument) }
+        }
+    }
+}
+
+fn start_recording_trick_list_updates() -> Result<(), String> {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    let mut result = Ok(());
+    INSTALLED.call_once(|| {
+        if let Err(e) = unsafe { trick_list_recorder::init_detours() } {
+            result = Err(format!("could not install the trick list recorder: {e:?}"));
+        }
+    });
+    result?;
+    TRICK_LIST_UPDATES.lock().unwrap().clear();
+    *TRICK_LIST_THREAD.lock().unwrap() = Some(std::thread::current().id());
+    TRICK_LIST_RECORDING.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+fn stop_recording_trick_list_updates() {
+    TRICK_LIST_RECORDING.store(false, Ordering::SeqCst);
+    *TRICK_LIST_THREAD.lock().unwrap() = None;
+    TRICK_LIST_UPDATES.lock().unwrap().clear();
+}
+
+fn take_trick_list_updates() -> Vec<u32> {
+    std::mem::take(&mut *TRICK_LIST_UPDATES.lock().unwrap())
+}
+
+/// `ZTUNITTYPE_TRICKS`: `getTrick` and `setTrickAvailable` over Rust-owned nodes spliced into each kind's fixture.
+pub(crate) fn run_ztunittype_tricks_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNITTYPE_TRICKS";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+    if let Err(message) = start_recording_trick_list_updates() {
+        fail(&mut failures, message);
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let (mut lookups, mut found, mut sets, mut changed) = (0u32, 0u32, 0u32, 0u32);
+    for kind in UnitTypeKind::ALL {
+        for fill in FILL_PATTERNS {
+            let fixture = build_standalone_unit_type(kind, fill, TYPE_NAME, SUBTYPE_NAME);
+            let this = fixture.address();
+            let sentinel = word(this + offset_of!(ZTUnitType, trick_list) as u32);
+            let before = snapshot(this, kind.extent());
+
+            for (scenario, tricks) in trick_scenarios() {
+                let label = format!("{kind:?} fill={fill:#x} {scenario}");
+                let nodes = TrickNodes::new(&tricks);
+                nodes.splice(sentinel);
+                let payload = nodes.payload();
+
+                for id in trick_queries(&tricks) {
+                    let real_found = real::get_trick(this, id);
+                    let port_found = unsafe { GET_TRICK.hooked()(this as *const u32, id) } as u32;
+                    compare(&mut failures, &format!("{label} getTrick({id:#x})"), real_found, port_found);
+                    let expected = tricks.iter().position(|&(trick, _)| u32::from(trick) == id).map_or(0, |index| nodes.address(index) + 8);
+                    expect(&mut failures, &format!("{label} getTrick({id:#x}) expected"), port_found, expected);
+                    lookups += 1;
+                    found += (port_found != 0) as u32;
+                }
+                expect(&mut failures, &format!("{label} lookups leave the nodes untouched"), nodes.payload(), payload);
+                TrickNodes::unsplice(sentinel);
+
+                // Twin node sets: the real pole on one, the port on the other, then the same bytes either way.
+                for id in trick_queries(&tricks) {
+                    for available in [true, false] {
+                        let (real_nodes, port_nodes) = (TrickNodes::new(&tricks), TrickNodes::new(&tricks));
+                        take_trick_list_updates();
+                        real_nodes.splice(sentinel);
+                        real::set_trick_available(this, id, available);
+                        TrickNodes::unsplice(sentinel);
+                        let real_updates = take_trick_list_updates();
+                        port_nodes.splice(sentinel);
+                        unsafe { SET_TRICK_AVAILABLE.hooked()(this as *const u32, id, available) };
+                        TrickNodes::unsplice(sentinel);
+                        let port_updates = take_trick_list_updates();
+
+                        let step = format!("{label} setTrickAvailable({id:#x}, {available})");
+                        compare(&mut failures, &format!("{step} nodes"), real_nodes.payload(), port_nodes.payload());
+                        compare(&mut failures, &format!("{step} updateAvailableTrickList calls"), real_updates.clone(), port_updates);
+                        let target = tricks.iter().position(|&(trick, _)| u32::from(trick) == id);
+                        expect(&mut failures, &format!("{step} updateAvailableTrickList calls expected"), real_updates, if target.is_some() { vec![this] } else { vec![] });
+                        for (index, &(_, initial)) in tricks.iter().enumerate() {
+                            let expected = if Some(index) == target { available as u8 } else { initial };
+                            expect(&mut failures, &format!("{step} node {index} flag"), get_from_memory::<u8>(port_nodes.address(index) + TRICK_AVAILABLE_OFFSET), expected);
+                        }
+                        sets += 1;
+                        changed += target.is_some() as u32;
+                    }
+                }
+            }
+            expect(&mut failures, &format!("{kind:?} fill={fill:#x} the type is untouched"), snapshot(this, kind.extent()), before);
+            let guard_intact = destroy_standalone_unit_type(fixture);
+            expect(&mut failures, &format!("{kind:?} fill={fill:#x} guard intact after destruction"), guard_intact, true);
+        }
+    }
+    stop_recording_trick_list_updates();
+    if found == 0 || changed == 0 {
+        fail(&mut failures, format!("vacuous run: found={found} changed={changed}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: lookups={lookups} found={found} sets={sets} sets that hit a trick={changed}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTUNITTYPE_SHOW_ITEM`: `getShowItem` over a script registered in the Rust-owned show-script store.
+pub(crate) fn run_ztunittype_show_item_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::util::ZTBufferString;
+    use crate::ztshow::script::{
+        live_support::raw_item_matching_type,
+        mgr::{add_item, get_script, register_script, unregister_script_by_id},
+        ZTShowScriptItemRaw,
+    };
+
+    let test_name = "ZTUNITTYPE_SHOW_ITEM";
+    let mut failures: Vec<String> = Vec::new();
+    let Some(script_id) = register_script(0x1234_5678, 0) else {
+        fail(&mut failures, "could not register a show script".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+    let handle = get_script(script_id);
+    let item_ids: [u16; 4] = [3, 9, 0x2c23, 0xffff];
+    for (index, &id) in item_ids.iter().enumerate() {
+        let mut item = raw_item_matching_type(0, id);
+        let name: &'static mut [u8] = Box::leak(format!("trick{index}\0").into_bytes().into_boxed_slice());
+        let start = name.as_ptr() as u32;
+        item.name = ZTBufferString::from_raw_parts(start, start + name.len() as u32 - 1, start + name.len() as u32);
+        item.satisfaction = 100 + index as u32;
+        add_item(handle, &item);
+    }
+
+    // What an item says about itself: null, or its id, satisfaction and name.
+    let describe = |item: u32| -> Option<(u16, u32, Vec<u8>)> {
+        if item == 0 {
+            return None;
+        }
+        let raw = unsafe { ref_from_memory::<ZTShowScriptItemRaw>(item) };
+        Some((raw.id, raw.satisfaction, object_bytes(item + 0x10)))
+    };
+
+    let script_id_u32 = u32::from(script_id);
+    let scripts: [(&str, u32); 5] = [
+        ("registered script", script_id_u32),
+        ("registered script with high bits", script_id_u32 | 0x1_0000),
+        ("registered script with top bit", script_id_u32 | 0x8000_0000),
+        ("unregistered script", script_id_u32.wrapping_add(0x1000)),
+        ("script zero", 0),
+    ];
+    let mut tricks: Vec<u16> = item_ids.to_vec();
+    tricks.extend([0, 1, 4, 0x2c24, 0x7fff]);
+    let (mut runs, mut hits) = (0u32, 0u32);
+    for (script_label, script) in scripts {
+        for &trick in &tricks {
+            let label = format!("getShowItem(trick {trick:#x}, {script_label})");
+            let real_item = describe(real::get_show_item(trick, script));
+            let port_item = describe(unsafe { GET_SHOW_ITEM.hooked()(trick, script) });
+            compare(&mut failures, &label, real_item, port_item.clone());
+            let expected_hit = (script as u16 == script_id) && item_ids.contains(&trick);
+            expect(&mut failures, &format!("{label} found"), port_item.is_some(), expected_hit);
+            runs += 1;
+            hits += port_item.is_some() as u32;
+        }
+    }
+    unregister_script_by_id(script_id);
+    if hits == 0 {
+        fail(&mut failures, "vacuous run: no lookup found an item".to_string());
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs} hits={hits}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTUNITTYPE_TRICKS_LIVE`: every live unit type's own trick list. `getTrick` is read-only; `setTrickAvailable` flips a
+/// trick's flag on each pole in turn and restores it, with `updateAvailableTrickList` recorded rather than run.
+pub(crate) fn run_ztunittype_tricks_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNITTYPE_TRICKS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    if let Err(message) = start_recording_trick_list_updates() {
+        fail(&mut failures, message);
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let types = live_unit_types();
+    let (mut with_tricks, mut tricks_seen, mut flips) = (0u32, 0u32, 0u32);
+    for &(ty, kind) in &types {
+        let head: u32 = get_from_memory(ty + offset_of!(ZTUnitType, trick_list) as u32);
+        let mut node: u32 = get_from_memory(head);
+        let mut ids = Vec::new();
+        while node != head {
+            ids.push((node, get_from_memory::<u16>(node + TRICK_ID_OFFSET)));
+            node = get_from_memory(node);
+        }
+        with_tricks += !ids.is_empty() as u32;
+        let before = snapshot(ty, kind.extent());
+        for &(node, id) in &ids {
+            let label = format!("{kind:?} type {ty:#x} trick {id:#x}");
+            let (real_found, port_found) = (real::get_trick(ty, u32::from(id)), unsafe { GET_TRICK.hooked()(ty as *const u32, u32::from(id)) } as u32);
+            compare(&mut failures, &format!("{label} getTrick"), real_found, port_found);
+            let first = ids.iter().find(|&&(_, other)| other == id).map(|&(first_node, _)| first_node + 8);
+            expect(&mut failures, &format!("{label} getTrick expected"), Some(port_found), first);
+            tricks_seen += 1;
+
+            if first == Some(node + 8) {
+                let flag = node + TRICK_AVAILABLE_OFFSET;
+                let original: u8 = get_from_memory(flag);
+                for pole_real in [true, false] {
+                    let pole = if pole_real { "real" } else { "port" };
+                    let flipped = original == 0;
+                    take_trick_list_updates();
+                    if pole_real {
+                        real::set_trick_available(ty, u32::from(id), flipped);
+                    } else {
+                        unsafe { SET_TRICK_AVAILABLE.hooked()(ty as *const u32, u32::from(id), flipped) };
+                    }
+                    let updates = take_trick_list_updates();
+                    expect(&mut failures, &format!("{label} flag after set ({pole})"), get_from_memory::<u8>(flag), flipped as u8);
+                    expect(&mut failures, &format!("{label} updates ({pole})"), updates, vec![ty]);
+                    save_to_memory::<u8>(flag, original);
+                    flips += 1;
+                }
+            }
+        }
+        expect(&mut failures, &format!("{kind:?} type {ty:#x} the type is untouched"), snapshot(ty, kind.extent()), before);
+    }
+    stop_recording_trick_list_updates();
+    if types.is_empty() {
+        fail(&mut failures, "vacuous run: no live unit types".to_string());
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: types={} with tricks={with_tricks} tricks={tricks_seen} flag flips={flips}", types.len()));
     finish_test(test_name, failures, failure_log)
 }

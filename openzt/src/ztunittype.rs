@@ -3,8 +3,10 @@
 //! `entity_type`); [`crate::bfentitytype::ZTUnitType`] is the field mirror.
 //!
 //! Detoured so far: the eleven one-line readers and class tests (`getNameID`, `getHelpID`, `getSwims`, `getSurface`,
-//! `getUnderwater`, `getOnlyUnderwater`, `isAmphibious`, `getPurchaseCost`, `getSoundRoot`, `isClass`, `isCastClass`) and
-//! the three lazy type-id caches (`getDirtType`, `getDinoDirtType`, `getTrashType`). Every other entry still runs vanilla. Each reader is at least 7 bytes in vanilla, so retour can patch it.
+//! `getUnderwater`, `getOnlyUnderwater`, `isAmphibious`, `getPurchaseCost`, `getSoundRoot`, `isClass`, `isCastClass`),
+//! the three lazy type-id caches (`getDirtType`, `getDinoDirtType`, `getTrashType`) and the trick lookups (`getTrick`,
+//! `setTrickAvailable`, `getShowItem`). Every other entry still runs vanilla. Each reader is at least 7 bytes in vanilla,
+//! so retour can patch it.
 //!
 //! The constructor, destructor and `loadData` own pool-allocated vectors, strings and a trick-list sentinel, so a
 //! standalone fixture (see [`live_support`]) runs vanilla's constructor and vanilla's destructor over Rust-owned
@@ -20,6 +22,11 @@
 //! name, through vanilla-allocated strings and a pool-owned result vector, and caches the id only when exactly one type
 //! came back (a failed lookup retries on the next call).
 //!
+//! The trick list (`+0x1ac`) is a pointer to a separately allocated dummy head node of a circular doubly linked list of
+//! `0x84`-byte nodes: `+0` next, `+4` previous, and from `+8` a `ZTShowScriptItem` (`+4` available flag, `+6` trick id).
+//! `getTrick` and `setTrickAvailable` only walk it and write the flag; the nodes stay vanilla's. `getTrickList`, which
+//! copies the list, stays vanilla.
+//!
 //! ## Differences from vanilla
 //! - The three type-id getters: with no world manager they return the cache as it stands (vanilla dereferences null).
 //! - `isClass`: a null class object from the type's own `getClass` never matches (vanilla dereferences it), inherited
@@ -28,8 +35,9 @@
 
 use openzt_detour::generated::ztunittype::{
     GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_TRASH_TYPE,
-    GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS,
+    GET_SHOW_ITEM, GET_TRICK, GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS, SET_TRICK_AVAILABLE,
 };
+use openzt_detour::generated::ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST;
 use openzt_detour_macro::detour_mod;
 use std::ffi::c_void;
 use std::mem::offset_of;
@@ -109,6 +117,46 @@ pub(crate) unsafe fn is_class(this: u32, name: u32) -> bool {
 /// `getClass` returns.
 pub(crate) unsafe fn is_cast_class(this: u32, class: u32) -> bool {
     unsafe { bfunit_is_cast_class(this, class) }
+}
+
+/// Offsets inside a trick (the `ZTShowScriptItem` at `node + 8`) that vanilla reads and writes.
+const TRICK_AVAILABLE: u32 = 4;
+const TRICK_ID: u32 = 6;
+
+/// `ZTUnitType::getTrick` (`0x4b933a`): the trick with id `id` in the type's trick list (the address `node + 8`), or `0`.
+/// Vanilla compares the zero-extended `u16` id against the full `id`, so an `id` above `0xffff` never matches.
+pub(crate) fn get_trick(this: u32, id: u32) -> u32 {
+    let head: u32 = get_from_memory(this + offset_of!(ZTUnitType, trick_list) as u32);
+    let mut node: u32 = get_from_memory(head);
+    while node != head {
+        let trick = node + 8;
+        if u32::from(get_from_memory::<u16>(trick + TRICK_ID)) == id {
+            return trick;
+        }
+        node = get_from_memory(node);
+    }
+    0
+}
+
+/// `ZTUnitType::setTrickAvailable` (`0x59b599`): sets the available flag of trick `id` and refreshes the show panel's
+/// available-trick list; nothing happens when the type has no such trick.
+pub(crate) unsafe fn set_trick_available(this: u32, id: u32, available: bool) {
+    let trick = get_trick(this, id);
+    if trick != 0 {
+        save_to_memory::<u8>(trick + TRICK_AVAILABLE, available as u8);
+        unsafe { UPDATE_AVAILABLE_TRICK_LIST.hooked()(this as *const i32) };
+    }
+}
+
+/// `ZTUnitType::getShowItem` (`0x5a263a`): the item of trick `trick` in the script of show-script id `script`, or `0`.
+/// Vanilla passes `GLOBAL_ZTShowMgr` to `getScript` as `this`; the script store is Rust-owned and ignores it, and
+/// `getScript` takes only the low 16 bits of `script`.
+pub(crate) fn show_item(trick: u16, script: u32) -> u32 {
+    let handle = crate::ztshow::script::get_script(script as u16);
+    if handle == 0 {
+        return 0;
+    }
+    crate::ztshow::script::get_item_by_trick_id(handle, trick)
 }
 
 /// `BFWorldMgr::findTypes` (vtable slot `+0x14`): `(world, out vector, class, category, name)`.
@@ -226,6 +274,21 @@ mod detours {
         unsafe { is_cast_class(this as u32, class as u32) as u32 }
     }
 
+    #[detour(GET_TRICK)]
+    unsafe extern "thiscall" fn get_trick_detour(this: *const u32, id: u32) -> *const u32 {
+        get_trick(this as u32, id) as *const u32
+    }
+
+    #[detour(SET_TRICK_AVAILABLE)]
+    unsafe extern "thiscall" fn set_trick_available_detour(this: *const u32, id: u32, available: bool) {
+        unsafe { set_trick_available(this as u32, id, available) }
+    }
+
+    #[detour(GET_SHOW_ITEM)]
+    unsafe extern "stdcall" fn get_show_item_detour(trick: u16, script: u32) -> u32 {
+        show_item(trick, script)
+    }
+
     #[detour(GET_DIRT_TYPE)]
     unsafe extern "stdcall" fn get_dirt_type_detour() -> i32 {
         dirt_type()
@@ -276,6 +339,15 @@ mod detours {
         }
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
+        }
+        pub(crate) fn get_trick(this: u32, id: u32) -> u32 {
+            unsafe { super::GET_TRICK_DETOUR.call(this as *const u32, id) as u32 }
+        }
+        pub(crate) fn set_trick_available(this: u32, id: u32, available: bool) {
+            unsafe { super::SET_TRICK_AVAILABLE_DETOUR.call(this as *const u32, id, available) }
+        }
+        pub(crate) fn get_show_item(trick: u16, script: u32) -> u32 {
+            unsafe { super::GET_SHOW_ITEM_DETOUR.call(trick, script) }
         }
         pub(crate) fn get_dirt_type() -> i32 {
             unsafe { super::GET_DIRT_TYPE_DETOUR.call() }
