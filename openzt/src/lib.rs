@@ -206,7 +206,7 @@ mod perf_stats;
 
 /// ztanimal module reimplements the vanilla ZTAnimal zoo animal entity in place over vanilla memory.
 mod ztanimal;
-/// ztanimaltype module covers the animal entity-type class (`ZTAnimalType`); nothing is detoured yet.
+/// ztanimaltype module reimplements the animal entity-type class (`ZTAnimalType`) in place over vanilla memory.
 mod ztanimaltype;
 /// ztguest module reimplements ZTGuest's three megatile-reading methods (fCrowdDensityMegatile/
 /// fEstheticBonusMegatile/fStinkyMegatile) - closes the last vanilla read path into ZTMegatileMgr's grid.

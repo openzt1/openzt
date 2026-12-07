@@ -361,9 +361,11 @@ fn word(address: u32) -> u32 {
     get_from_memory(address)
 }
 
-/// A word that points into committed memory is per-run state (a heap address); it reads as a marker.
+/// A word that points into committed memory is per-run state (a heap address); it reads as a marker. A one-past-the-end
+/// pointer (a string's capacity word) lands on the next page when its buffer ends at a page boundary, and that page may be
+/// uncommitted, so the byte before the value is checked as well.
 fn masked(value: u32) -> u32 {
-    if super::load_equivalence::points_into_memory(value) {
+    if super::load_equivalence::points_into_memory(value) || (value > 0x10000 && super::load_equivalence::points_into_memory(value - 1)) {
         0xaaaa_aaaa
     } else {
         value

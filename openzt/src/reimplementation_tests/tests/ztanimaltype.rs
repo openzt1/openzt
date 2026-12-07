@@ -15,13 +15,15 @@
 //!   `getTypeFromID` finds each key and misses an absent one.
 //! - `ZTANIMALTYPE_SLOTS_LIVE` (live zoo): all nine detoured entries over every type in the registry, real against the
 //!   port and against the field or hierarchy answer.
+//!
+//! The registry and factory tests are in `ztanimaltype_registry.rs`.
 
 use std::collections::HashSet;
 use std::mem::{offset_of, size_of};
 
 use openzt_detour::generated::ztanimaltype::{
-    GET_CATEGORY_LIST, GET_CLASS, GET_MAX_WATER_DEPTH, GET_MIN_WATER_DEPTH, GET_SPECIES_ID, GET_SUITABILITY_ATTRIB1, GET_SUITABILITY_ATTRIB2, GET_TYPE_FROM_ID,
-    IS_CAST_CLASS, IS_CLASS,
+    GET_CATEGORY_LIST, GET_CLASS, GET_MAX_WATER_DEPTH, GET_MIN_WATER_DEPTH, GET_SPECIES_ID, GET_SUITABILITY_ATTRIB1, GET_SUITABILITY_ATTRIB2, IS_CAST_CLASS,
+    IS_CLASS,
 };
 
 use crate::bfentitytype::ZTAnimalType;
@@ -44,13 +46,13 @@ const TYPE_NAME: &str = "openzt_animal_type";
 const SUBTYPE_NAME: &str = "x";
 const ANIMAL_TYPE_VTABLE_RVA: u32 = 0x0023_0268;
 
-fn fail(failures: &mut Vec<String>, message: String) {
+pub(super) fn fail(failures: &mut Vec<String>, message: String) {
     if failures.len() < MAX_FAILURES {
         failures.push(message);
     }
 }
 
-fn expect<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &str, actual: T, expected: T) {
+pub(super) fn expect<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &str, actual: T, expected: T) {
     if actual != expected {
         fail(failures, format!("{label}: got {actual:?}, expected {expected:?}"));
     }
@@ -227,9 +229,9 @@ pub(crate) fn run_ztanimaltype_registry_layout_live_test(failure_log: &mut Optio
         if !world_types.contains(&ty) {
             fail(&mut failures, format!("{label}: not one of the world's entity types"));
         }
-        expect(&mut failures, &format!("{label}: getTypeFromID"), unsafe { GET_TYPE_FROM_ID.original()(key as i32) }, ty);
+        expect(&mut failures, &format!("{label}: getTypeFromID"), real::get_type_from_id(key), ty);
     }
-    expect(&mut failures, "getTypeFromID of an absent key", unsafe { GET_TYPE_FROM_ID.original()(missing_probe as i32) }, 0);
+    expect(&mut failures, "getTypeFromID of an absent key", real::get_type_from_id(missing_probe), 0);
 
     write_battery_marker(failure_log, &format!("{test_name} coverage: types={}", entries.len()));
     finish_test(test_name, failures, failure_log)

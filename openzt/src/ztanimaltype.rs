@@ -5,9 +5,10 @@
 //! `operator_new(0x49c)`. [`crate::bfentitytype`] holds the field mirror (`ZTAnimalType`), with a `size_of` and `offset_of`
 //! assertion for every named field.
 //!
-//! Detoured so far: the three class-tag slots (`getClass`, `isClass`, `isCastClass`) and the six one-word getters
+//! Detoured so far: the three class-tag slots (`getClass`, `isClass`, `isCastClass`), the six one-word getters
 //! (`getCategoryList`, `getSpeciesID`, `getMinWaterDepth`, `getMaxWaterDepth`, `getSuitabilityAttrib1`,
-//! `getSuitabilityAttrib2`); nine detours. Each is at least 6 bytes in vanilla, so retour can patch it.
+//! `getSuitabilityAttrib2`) and the registry and factory entries (`getTypeFromID`, `getRandomTypeID`, `createEntity`); twelve
+//! detours. Each is at least 6 bytes in vanilla, so retour can patch it.
 //!
 //! ## Class tag
 //! `CAST_ZTAnimal` (`0x638690`) is the class's startup-built `{begin, end, cap}` string object. `getClass` is
@@ -28,6 +29,14 @@
 //!   `animal*.cfg`, registers it with the world (`BFWorldMgr::addType`, then `isCastClass(ZTAnimal)` on what it returns),
 //!   and assigns `registry[species] = type` (find or insert, then store at node `+0x14`), so a later type with the same
 //!   species replaces an earlier one. The other readers are `getTypeFromID`, `getRandomTypeID` and the atexit teardown.
+//! - `getRandomTypeID` collects the registry's types whose `is_special_animal` byte (`+0x3d1`) is clear, in key order, then
+//!   advances the shared game RNG (`0x638060`, `seed = seed * 0x343fd + 0x269ec3`) exactly once and returns the species id at
+//!   index `((seed >> 16) & 0x7fff) % count`. Vanilla builds the eligible set as a temporary `map<uint, ZTAnimalType*>`
+//!   in pool nodes and gives them back; the port keeps the ids in a Rust `Vec`, which changes nothing a caller can see.
+//!   With no eligible type vanilla divides by zero after advancing the seed; the port returns `0` and leaves the seed alone.
+//! - `createEntity` is `operator_new(0x3b8)`, a null check, then `ZTAnimal::ZTAnimal(memory, this)`. The memory stays
+//!   vanilla-owned (the constructor builds pool strings and lists in it), so the port allocates through `OPERATOR_NEW` at its
+//!   address and runs the entity constructor at its address; a null allocation returns null without constructing.
 //! - Live Ghidra's `loadTypeMembers` function (`0x4be6ff`) ends at `0x4be7fe`; the rest of its body is attached to
 //!   `FUN_004bea00`, so decompiling it shows only a stub.
 //!
@@ -52,9 +61,13 @@
 use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use openzt_detour::generated::ztanimaltype::{
-    GET_CATEGORY_LIST, GET_CLASS, GET_MAX_WATER_DEPTH, GET_MIN_WATER_DEPTH, GET_SPECIES_ID, GET_SUITABILITY_ATTRIB1, GET_SUITABILITY_ATTRIB2, IS_CAST_CLASS,
-    IS_CLASS,
+use openzt_detour::generated::{
+    standalone::OPERATOR_NEW,
+    ztanimal::CONSTRUCTOR as ZTANIMAL_CONSTRUCTOR,
+    ztanimaltype::{
+        CREATE_ENTITY, GET_CATEGORY_LIST, GET_CLASS, GET_MAX_WATER_DEPTH, GET_MIN_WATER_DEPTH, GET_RANDOM_TYPE_ID, GET_SPECIES_ID, GET_SUITABILITY_ATTRIB1,
+        GET_SUITABILITY_ATTRIB2, GET_TYPE_FROM_ID, IS_CAST_CLASS, IS_CLASS,
+    },
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -62,7 +75,10 @@ use tracing::error;
 use crate::bfentitytype::ZTAnimalType;
 use crate::globals::get_module_base;
 use crate::util::get_from_memory;
+use crate::vanilla_rbtree::{rb_find, walk_nodes};
 use crate::vanilla_string::object_bytes;
+use crate::ztanimal::ANIMAL_SIZE;
+use crate::zthabitat::next_game_random;
 use crate::ztunittype::{is_cast_class as unit_is_cast_class, is_class as unit_is_class};
 
 /// `CAST_ZTAnimal`, the class-tag string object `getClass` returns, as an RVA from the `zoo.exe` base.
@@ -75,10 +91,17 @@ const SPECIES: u32 = offset_of!(ZTAnimalType, species) as u32;
 const CATEGORY_LIST: u32 = offset_of!(ZTAnimalType, compatible_animals) as u32;
 const MIN_WATER_DEPTH: u32 = offset_of!(ZTAnimalType, depth_min) as u32;
 const MAX_WATER_DEPTH: u32 = offset_of!(ZTAnimalType, depth_max) as u32;
+const IS_SPECIAL_ANIMAL: u32 = offset_of!(ZTAnimalType, is_special_animal) as u32;
+
+/// Offsets within a registry node: the key is the species id, the value the type.
+const NODE_KEY: u32 = 0x10;
+const NODE_VALUE: u32 = 0x14;
 
 const _: () = {
     assert!(FAMILY == 0x1e4 && GENUS == 0x1e8 && SPECIES == 0x1ec);
     assert!(CATEGORY_LIST == 0x2c0 && MIN_WATER_DEPTH == 0x35c && MAX_WATER_DEPTH == 0x360);
+    assert!(IS_SPECIAL_ANIMAL == 0x3d1);
+    assert!(ANIMAL_SIZE == 0x3b8);
 };
 
 /// Address of `CAST_ZTAnimal`, the string object `getClass` returns.
@@ -139,6 +162,49 @@ pub(crate) fn suitability_attrib2(this: u32) -> u32 {
     get_from_memory(this + FAMILY)
 }
 
+/// The registry map (`{head*, size}`), as an RVA from the `zoo.exe` base.
+const REGISTRY_RVA: u32 = 0x0023_86e0;
+
+/// Address of the registry's `{head*, size}` header.
+pub(crate) fn registry_container() -> u32 {
+    get_module_base("zoo.exe") as u32 + REGISTRY_RVA
+}
+
+/// `ZTAnimalType::getTypeFromID` (`0x413e89`): the type registered under species id `id`, or `0` when there is none.
+pub(crate) fn type_from_id(id: u32) -> u32 {
+    rb_find(registry_container(), id).map_or(0, |node| get_from_memory(node + NODE_VALUE))
+}
+
+/// The species ids `getRandomTypeID` chooses among: every registered type whose `is_special_animal` byte is clear, in key
+/// order.
+fn eligible_type_ids() -> Vec<u32> {
+    let head: u32 = get_from_memory(registry_container());
+    walk_nodes(head)
+        .filter(|&node| get_from_memory::<u8>(get_from_memory::<u32>(node + NODE_VALUE) + IS_SPECIAL_ANIMAL) == 0)
+        .map(|node| get_from_memory(node + NODE_KEY))
+        .collect()
+}
+
+/// `ZTAnimalType::getRandomTypeID` (`0x4f60f5`): the species id at a random position among the non-special types, drawn
+/// with one advance of the game RNG. `0` (and no RNG advance) when no type is eligible, where vanilla divides by zero.
+pub(crate) fn random_type_id() -> u32 {
+    let ids = eligible_type_ids();
+    if ids.is_empty() {
+        return 0;
+    }
+    ids[next_game_random() as usize % ids.len()]
+}
+
+/// `ZTAnimalType::createEntity` (`0x453d41`): a `ZTAnimal` of this type, in vanilla's allocator. Null when the allocation
+/// fails.
+pub(crate) unsafe fn create_entity(this: u32) -> u32 {
+    let memory = unsafe { OPERATOR_NEW.hooked()(ANIMAL_SIZE) } as u32;
+    if memory == 0 {
+        return 0;
+    }
+    unsafe { ZTANIMAL_CONSTRUCTOR.hooked()(memory as *const u32, this) as u32 }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -188,6 +254,21 @@ mod detours {
         suitability_attrib2(this as u32)
     }
 
+    #[detour(GET_TYPE_FROM_ID)]
+    unsafe extern "cdecl" fn get_type_from_id_detour(id: i32) -> u32 {
+        type_from_id(id as u32)
+    }
+
+    #[detour(GET_RANDOM_TYPE_ID)]
+    unsafe extern "stdcall" fn get_random_type_id_detour() -> i32 {
+        random_type_id() as i32
+    }
+
+    #[detour(CREATE_ENTITY)]
+    unsafe extern "thiscall" fn create_entity_detour(this: *const u32) -> *const u32 {
+        unsafe { create_entity(this as u32) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -218,16 +299,17 @@ mod detours {
         pub(crate) fn get_suitability_attrib2(this: u32) -> u32 {
             unsafe { super::GET_SUITABILITY_ATTRIB2_DETOUR.call(this as *const u32) }
         }
+        pub(crate) fn get_type_from_id(id: u32) -> u32 {
+            unsafe { super::GET_TYPE_FROM_ID_DETOUR.call(id as i32) }
+        }
+        pub(crate) fn get_random_type_id() -> u32 {
+            unsafe { super::GET_RANDOM_TYPE_ID_DETOUR.call() as u32 }
+        }
+        pub(crate) fn create_entity(this: u32) -> u32 {
+            unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
+        }
     }
 }
-
-/// The registry map (`{head*, size}`), as an RVA from the `zoo.exe` base.
-#[cfg_attr(not(feature = "reimplementation-tests"), allow(dead_code))]
-pub(crate) const REGISTRY_RVA: u32 = 0x0023_86e0;
-
-/// The shared pseudo-random seed `getRandomTypeID` advances (`seed = seed * 0x343fd + 0x269ec3`), as an RVA.
-#[cfg_attr(not(feature = "reimplementation-tests"), allow(dead_code))]
-pub(crate) const RANDOM_SEED_RVA: u32 = 0x0023_8060;
 
 static INITIALISED: AtomicBool = AtomicBool::new(false);
 
@@ -243,8 +325,7 @@ pub fn init() {
 pub(crate) mod live_support {
     use std::sync::atomic::Ordering;
 
-    use super::{INITIALISED, REGISTRY_RVA};
-    use crate::globals::get_module_base;
+    use super::{registry_container, INITIALISED};
     use crate::util::get_from_memory;
     use crate::vanilla_rbtree::walk_nodes;
 
@@ -257,11 +338,6 @@ pub(crate) mod live_support {
     /// `(name, is_enabled)` per detour.
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::detours::status()
-    }
-
-    /// The address of the registry's `{head*, size}` header.
-    pub(crate) fn registry_container() -> u32 {
-        get_module_base("zoo.exe") as u32 + REGISTRY_RVA
     }
 
     /// The registry's `(head node, element count)`.

@@ -28,7 +28,6 @@ use std::ffi::c_void;
 use openzt_detour::FunctionDef;
 use openzt_detour::generated::{
     standalone::{IS_ENERGY_SATISFIER, IS_TRASH_SATISFIER},
-    ztanimaltype::GET_RANDOM_TYPE_ID,
     ztitem::GET_ITEM_BY_ID,
     msvc_std_vectoruchar::INSERT_N as BYTE_VECTOR_INSERT,
     bfentity::{GET_COLOR_REP_INFO as BFENTITY_GET_COLOR_REP_INFO, GET_TILE as BFENTITY_GET_TILE},
@@ -1059,8 +1058,8 @@ impl ZTGuest {
             if !ok {
                 return false;
             }
-            if unsafe { openzt_detour::generated::ztanimaltype::GET_TYPE_FROM_ID.original()(self.read::<u32>(0x31c) as i32) } == 0 {
-                self.write(0x31c, unsafe { GET_RANDOM_TYPE_ID.original()() } as u32);
+            if crate::ztanimaltype::type_from_id(self.read::<u32>(0x31c)) == 0 {
+                self.write(0x31c, crate::ztanimaltype::random_type_id());
             }
         }
         if version > 0x22 {
@@ -1297,7 +1296,7 @@ impl ZTGuest {
             self.write(guest_offsets::DATE, get_from_memory::<u32>(date_ptr as u32));
             self.write(guest_offsets::DATE + 4, get_from_memory::<u32>(date_ptr as u32 + 4));
         }
-        self.write(0x31c, unsafe { GET_RANDOM_TYPE_ID.original()() } as u32);
+        self.write(0x31c, crate::ztanimaltype::random_type_id());
         if unsafe { GAMEMGR_IS_GAME_DATE.hooked()(gamemgr, 1, 1) } {
             self.write(guest_offsets::FLAG_0X336, 1u8);
         }
