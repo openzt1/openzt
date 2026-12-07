@@ -6,7 +6,22 @@
 //! each with a `size_of` assertion against the `operator_new` size `loadTypeMembers` allocates.
 //!
 //! Detoured so far: the class tag slots of all six classes (`getClass`, `isClass`, `isCastClass`; 18 detours, one
-//! `#[detour_mod]` per class so a single class can be toggled).
+//! `#[detour_mod]` per class so a single class can be toggled), `createEntity` of all six, and `ZTStaffType`'s
+//! `getAnimRoot` and `getSoundRoot`.
+//!
+//! ## `createEntity`
+//! Every class's `createEntity` is `operator_new(size)`, a null check, then the entity constructor with the type as its
+//! only argument: `ZTGuest` `0x348`, `ZTStaff` `0x294`, `ZTKeeper` `0x2ac`, `ZTMaint` `0x2c4`, `ZTGuide` `0x2a4`,
+//! `ZTHelicopter` `0x2ac`. The memory comes from vanilla's allocator and stays vanilla-owned: the entity constructors
+//! build pool strings and lists in it, and the helicopter's registers it in the world's shadow set. The port allocates with
+//! `OPERATOR_NEW` at its address (what vanilla's `createEntity` executes) and runs the entity constructor at its address, so a ported or vanilla constructor behind it is reached
+//! either way. A null allocation returns null without running the constructor.
+//!
+//! ## `getAnimRoot` and `getSoundRoot`
+//! `ZTStaffType::getAnimRoot` (`0x4f1d84`) runs `BFEntityType::getAnimRoot` on `this` and `ZTStaffType::getSoundRoot`
+//! (`0x58c7de`) runs `ZTUnitType::getSoundRoot` on `this` (the `ZTUnitType` base is at offset `0`); both then return their
+//! out-pointer. The keeper, maintenance and helicopter types inherit them through the vtable. `ZTGuideType::getAnimRoot`
+//! is a separate, larger function and is not part of this set.
 //!
 //! ## Class tags
 //! Each class owns a startup-built `{begin, end, cap}` string object (`CAST_ZTGuest` `0x638700`, `CAST_ZTStaff` `0x638710`,
@@ -40,12 +55,30 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use std::ffi::c_void;
+
+use openzt_detour::generated::{
+    bfentitytype::GET_ANIM_ROOT as ENTITY_GET_ANIM_ROOT,
+    standalone::OPERATOR_NEW,
+    zthelicopter::CONSTRUCTOR as ZTHELICOPTER_CONSTRUCTOR,
+    ztguest::CONSTRUCTOR as ZTGUEST_CONSTRUCTOR,
+    ztguide::CONSTRUCTOR as ZTGUIDE_CONSTRUCTOR,
+    ztkeeper::CONSTRUCTOR as ZTKEEPER_CONSTRUCTOR,
+    ztmaint::CONSTRUCTOR as ZTMAINT_CONSTRUCTOR,
+    ztstaff::CONSTRUCTOR as ZTSTAFF_CONSTRUCTOR,
+};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::globals::get_module_base;
 use crate::vanilla_string::object_bytes;
-use crate::ztunittype::{is_cast_class as unit_is_cast_class, is_class as unit_is_class};
+use crate::zthelicopter::HELICOPTER_SIZE;
+use crate::ztguest::GUEST_SIZE;
+use crate::ztguide::GUIDE_SIZE;
+use crate::ztkeeper::KEEPER_SIZE;
+use crate::ztmaint::MAINT_SIZE;
+use crate::ztstaff::STAFF_SIZE;
+use crate::ztunittype::{get_sound_root as unit_get_sound_root, is_cast_class as unit_is_cast_class, is_class as unit_is_class};
 
 /// `GLOBAL_KEEPER_SICKLY_ANIMAL_PCT` (`0x6386f8`): the percentage of max health below which an animal counts as sickly.
 pub(crate) const SICKLY_ANIMAL_PCT_RVA: u32 = 0x0023_86f8;
@@ -92,6 +125,18 @@ impl TypeClass {
             TypeClass::Guide => size_of::<ZTGuideType>(),
             TypeClass::Helicopter => size_of::<ZTHelicopterType>(),
         }) as u32
+    }
+
+    /// Bytes `createEntity` allocates for the entity of this type.
+    pub(crate) fn entity_size(self) -> u32 {
+        match self {
+            TypeClass::Guest => GUEST_SIZE,
+            TypeClass::Staff => STAFF_SIZE,
+            TypeClass::Keeper => KEEPER_SIZE,
+            TypeClass::Maint => MAINT_SIZE,
+            TypeClass::Guide => GUIDE_SIZE,
+            TypeClass::Helicopter => HELICOPTER_SIZE,
+        }
     }
 
     /// RVA of the class-tag string object `getClass` returns.
@@ -161,10 +206,47 @@ pub(crate) unsafe fn is_cast_class(class: TypeClass, this: u32, candidate: u32) 
     }
 }
 
+/// `createEntity` (guest `0x4f6060`, staff `0x6112d9`, keeper `0x457b4e`, maintenance `0x4c5ead`, guide `0x59b550`,
+/// helicopter `0x4e5725`): an entity of `class` over the type `this`, in vanilla's allocator. Null when the allocation fails.
+pub(crate) unsafe fn create_entity(class: TypeClass, this: u32) -> u32 {
+    let memory = unsafe { OPERATOR_NEW.hooked()(class.entity_size()) } as u32;
+    if memory == 0 {
+        return 0;
+    }
+    unsafe { construct_entity(class, memory, this) }
+}
+
+/// The entity constructor of `class` over `memory`, with `ty` as its type, at its vanilla address.
+unsafe fn construct_entity(class: TypeClass, memory: u32, ty: u32) -> u32 {
+    let (at, ty_ptr) = (memory as *const u32, ty as *const u32);
+    unsafe {
+        match class {
+            TypeClass::Guest => ZTGUEST_CONSTRUCTOR.hooked()(at, ty) as u32,
+            TypeClass::Staff => ZTSTAFF_CONSTRUCTOR.hooked()(at, ty) as u32,
+            TypeClass::Keeper => ZTKEEPER_CONSTRUCTOR.hooked()(at, ty_ptr) as u32,
+            TypeClass::Maint => ZTMAINT_CONSTRUCTOR.hooked()(memory as *const i32, ty as *const i32) as u32,
+            TypeClass::Guide => ZTGUIDE_CONSTRUCTOR.hooked()(at, ty_ptr) as u32,
+            TypeClass::Helicopter => ZTHELICOPTER_CONSTRUCTOR.hooked()(at, ty_ptr) as u32,
+        }
+    }
+}
+
+/// `ZTStaffType::getAnimRoot` (`0x4f1d84`): `BFEntityType`'s animation root written to `out`; returns `out`.
+pub(crate) unsafe fn staff_get_anim_root(this: u32, out: u32) -> u32 {
+    unsafe { ENTITY_GET_ANIM_ROOT.hooked()(this as *const u32, out as *const c_void) };
+    out
+}
+
+/// `ZTStaffType::getSoundRoot` (`0x58c7de`): `ZTUnitType`'s sound root written to `out`; returns `out`.
+pub(crate) unsafe fn staff_get_sound_root(this: u32, out: u32) -> u32 {
+    unsafe { unit_get_sound_root(this, out) };
+    out
+}
+
 #[detour_mod]
 mod guest_detours {
     use super::*;
-    use openzt_detour::generated::ztguesttype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztguesttype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -181,6 +263,11 @@ mod guest_detours {
         unsafe { is_cast_class(TypeClass::Guest, this as u32, class as u32) as u32 }
     }
 
+    #[detour(CREATE_ENTITY)]
+    unsafe extern "thiscall" fn create_entity_detour(this: *const u32) -> *const u32 {
+        unsafe { create_entity(TypeClass::Guest, this as u32) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -193,13 +280,16 @@ mod guest_detours {
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
         }
+        pub(crate) fn create_entity(this: u32) -> u32 {
+            unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
+        }
     }
 }
 
 #[detour_mod]
 mod staff_detours {
     use super::*;
-    use openzt_detour::generated::ztstafftype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztstafftype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS, GET_ANIM_ROOT, GET_SOUND_ROOT};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -216,6 +306,21 @@ mod staff_detours {
         unsafe { is_cast_class(TypeClass::Staff, this as u32, class as u32) as u32 }
     }
 
+    #[detour(CREATE_ENTITY)]
+    unsafe extern "thiscall" fn create_entity_detour(this: *const u32) -> *const u32 {
+        unsafe { create_entity(TypeClass::Staff, this as u32) as *const u32 }
+    }
+
+    #[detour(GET_ANIM_ROOT)]
+    unsafe extern "thiscall" fn get_anim_root_detour(this: *const u32, out: *const c_void) -> *const u32 {
+        unsafe { staff_get_anim_root(this as u32, out as u32) as *const u32 }
+    }
+
+    #[detour(GET_SOUND_ROOT)]
+    unsafe extern "thiscall" fn get_sound_root_detour(this: *const u32, out: *const c_void) -> *const u32 {
+        unsafe { staff_get_sound_root(this as u32, out as u32) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -228,13 +333,22 @@ mod staff_detours {
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
         }
+        pub(crate) fn create_entity(this: u32) -> u32 {
+            unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn get_anim_root(this: u32, out: u32) -> u32 {
+            unsafe { super::GET_ANIM_ROOT_DETOUR.call(this as *const u32, out as *const std::ffi::c_void) as u32 }
+        }
+        pub(crate) fn get_sound_root(this: u32, out: u32) -> u32 {
+            unsafe { super::GET_SOUND_ROOT_DETOUR.call(this as *const u32, out as *const std::ffi::c_void) as u32 }
+        }
     }
 }
 
 #[detour_mod]
 mod keeper_detours {
     use super::*;
-    use openzt_detour::generated::ztkeepertype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztkeepertype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -251,6 +365,11 @@ mod keeper_detours {
         unsafe { is_cast_class(TypeClass::Keeper, this as u32, class as u32) as u32 }
     }
 
+    #[detour(CREATE_ENTITY)]
+    unsafe extern "thiscall" fn create_entity_detour(this: *const u32) -> *const u32 {
+        unsafe { create_entity(TypeClass::Keeper, this as u32) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -263,13 +382,16 @@ mod keeper_detours {
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
         }
+        pub(crate) fn create_entity(this: u32) -> u32 {
+            unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
+        }
     }
 }
 
 #[detour_mod]
 mod maint_detours {
     use super::*;
-    use openzt_detour::generated::ztmainttype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztmainttype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const i32) -> *const u32 {
@@ -286,6 +408,11 @@ mod maint_detours {
         unsafe { is_cast_class(TypeClass::Maint, this as u32, class as u32) as u32 }
     }
 
+    #[detour(CREATE_ENTITY)]
+    unsafe extern "thiscall" fn create_entity_detour(this: *const i32) -> *const u32 {
+        unsafe { create_entity(TypeClass::Maint, this as u32) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -298,13 +425,16 @@ mod maint_detours {
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const i32, class as *const i8) }
         }
+        pub(crate) fn create_entity(this: u32) -> u32 {
+            unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const i32) as u32 }
+        }
     }
 }
 
 #[detour_mod]
 mod guide_detours {
     use super::*;
-    use openzt_detour::generated::ztguidetype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztguidetype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -321,6 +451,11 @@ mod guide_detours {
         unsafe { is_cast_class(TypeClass::Guide, this as u32, class as u32) as u32 }
     }
 
+    #[detour(CREATE_ENTITY)]
+    unsafe extern "thiscall" fn create_entity_detour(this: *const u32) -> *const u32 {
+        unsafe { create_entity(TypeClass::Guide, this as u32) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -333,13 +468,16 @@ mod guide_detours {
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
         }
+        pub(crate) fn create_entity(this: u32) -> u32 {
+            unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
+        }
     }
 }
 
 #[detour_mod]
 mod helicopter_detours {
     use super::*;
-    use openzt_detour::generated::zthelicoptertype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::zthelicoptertype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -356,6 +494,11 @@ mod helicopter_detours {
         unsafe { is_cast_class(TypeClass::Helicopter, this as u32, class as u32) as u32 }
     }
 
+    #[detour(CREATE_ENTITY)]
+    unsafe extern "thiscall" fn create_entity_detour(this: *const u32) -> *const u32 {
+        unsafe { create_entity(TypeClass::Helicopter, this as u32) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -367,6 +510,9 @@ mod helicopter_detours {
         }
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
+        }
+        pub(crate) fn create_entity(this: u32) -> u32 {
+            unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
         }
     }
 }
@@ -508,6 +654,66 @@ pub(crate) mod live_support {
                 TypeClass::Helicopter => zthelicoptertype::IS_CAST_CLASS.hooked()(this_u32, candidate),
             }
         }
+    }
+
+    /// The real vanilla `createEntity` of `class`, bypassing the port.
+    pub(crate) fn real_create_entity(class: TypeClass, this: u32) -> u32 {
+        use super::*;
+        match class {
+            TypeClass::Guest => guest_detours::test_real::create_entity(this),
+            TypeClass::Staff => staff_detours::test_real::create_entity(this),
+            TypeClass::Keeper => keeper_detours::test_real::create_entity(this),
+            TypeClass::Maint => maint_detours::test_real::create_entity(this),
+            TypeClass::Guide => guide_detours::test_real::create_entity(this),
+            TypeClass::Helicopter => helicopter_detours::test_real::create_entity(this),
+        }
+    }
+
+    /// `class`'s `createEntity` at its vanilla address (the port once the detour is installed).
+    pub(crate) fn hooked_create_entity(class: TypeClass, this: u32) -> u32 {
+        use openzt_detour::generated::{ztguesttype, zthelicoptertype, ztguidetype, ztkeepertype, ztmainttype, ztstafftype};
+        let (this_u32, this_i32) = (this as *const u32, this as *const i32);
+        unsafe {
+            (match class {
+                TypeClass::Guest => ztguesttype::CREATE_ENTITY.hooked()(this_u32),
+                TypeClass::Staff => ztstafftype::CREATE_ENTITY.hooked()(this_u32),
+                TypeClass::Keeper => ztkeepertype::CREATE_ENTITY.hooked()(this_u32),
+                TypeClass::Maint => ztmainttype::CREATE_ENTITY.hooked()(this_i32),
+                TypeClass::Guide => ztguidetype::CREATE_ENTITY.hooked()(this_u32),
+                TypeClass::Helicopter => zthelicoptertype::CREATE_ENTITY.hooked()(this_u32),
+            }) as u32
+        }
+    }
+
+    /// A block of [`TypeClass::entity_size`] bytes from vanilla's allocator, every word `fill`, with `class`'s entity
+    /// constructor run over it for `ty`. The caller destroys it through the class's deleting destructor.
+    pub(crate) fn construct_filled_entity(class: TypeClass, ty: u32, fill: u32) -> u32 {
+        let block = unsafe { super::OPERATOR_NEW.original()(class.entity_size()) } as u32;
+        for offset in (0..class.entity_size()).step_by(4) {
+            crate::util::save_to_memory::<u32>(block + offset, fill);
+        }
+        unsafe { super::construct_entity(class, block, ty) };
+        block
+    }
+
+    /// The real vanilla `ZTStaffType::getAnimRoot`, bypassing the port.
+    pub(crate) fn real_staff_get_anim_root(this: u32, out: u32) -> u32 {
+        super::staff_detours::test_real::get_anim_root(this, out)
+    }
+
+    /// The real vanilla `ZTStaffType::getSoundRoot`, bypassing the port.
+    pub(crate) fn real_staff_get_sound_root(this: u32, out: u32) -> u32 {
+        super::staff_detours::test_real::get_sound_root(this, out)
+    }
+
+    /// `ZTStaffType::getAnimRoot` at its vanilla address (the port once the detour is installed).
+    pub(crate) fn hooked_staff_get_anim_root(this: u32, out: u32) -> u32 {
+        unsafe { openzt_detour::generated::ztstafftype::GET_ANIM_ROOT.hooked()(this as *const u32, out as *const std::ffi::c_void) as u32 }
+    }
+
+    /// `ZTStaffType::getSoundRoot` at its vanilla address (the port once the detour is installed).
+    pub(crate) fn hooked_staff_get_sound_root(this: u32, out: u32) -> u32 {
+        unsafe { openzt_detour::generated::ztstafftype::GET_SOUND_ROOT.hooked()(this as *const u32, out as *const std::ffi::c_void) as u32 }
     }
 
     /// Words filled with this value follow the type's extent; a constructor or destructor that writes past it clobbers them.

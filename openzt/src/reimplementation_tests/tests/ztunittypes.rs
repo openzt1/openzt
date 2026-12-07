@@ -5,6 +5,10 @@
 //! - `ZTUNITTYPES_CLASS_SLOTS`: the three class-tag slots of each class over a standalone fixture with the class's real
 //!   vtable, real vanilla against the port, with the expected answer worked out from the class hierarchy.
 //! - `ZTUNITTYPES_CLASS_SLOTS_LIVE`: the same probes over every guest and staff type of the live zoo.
+//! - `ZTUNITTYPES_CREATE_ENTITY_LIVE`: `createEntity` of each class over the live zoo's types, real against the port, the
+//!   two entities compared over every word the entity constructor writes, then destroyed through their class's destructor.
+//! - `ZTUNITTYPES_STAFF_ROOTS` / `ZTUNITTYPES_STAFF_ROOTS_LIVE`: `ZTStaffType::getAnimRoot`/`getSoundRoot` over fixtures of
+//!   every staff class and over the live staff types, real against the port.
 //! - `ZTUNITTYPES_FIXTURE_LAYOUT_LIVE`: vanilla's constructor and non-deleting destructor of each of the six classes run
 //!   over standalone Rust-owned memory under three fill patterns. Binds the `#[repr(C)]` mirrors to what vanilla writes:
 //!   the constructor returns its `this` (so its `RET 0xc` matches the generated three-argument signature), writes nothing
@@ -18,13 +22,15 @@ use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
 use crate::util::{get_from_memory, ref_from_memory, ZTString};
 use crate::vanilla_string::object_bytes;
 use crate::ztunittypes::live_support::{
-    build_standalone_type, destroy_standalone_type, detour_status, hooked_get_class, hooked_is_cast_class, hooked_is_class, initialised, real_get_class, real_is_cast_class, real_is_class,
+    build_standalone_type, construct_filled_entity, destroy_standalone_type, detour_status, hooked_create_entity, hooked_get_class, hooked_is_cast_class, hooked_is_class, hooked_staff_get_anim_root,
+    hooked_staff_get_sound_root, initialised, real_create_entity, real_get_class, real_is_cast_class, real_is_class, real_staff_get_anim_root, real_staff_get_sound_root,
     StandaloneType,
 };
 use crate::ztunittypes::{class_tag, TypeClass};
 
 use super::bfentity::{pool_lengths, warm_pool};
 use super::bfentitytype_lifecycle::{string_state, word, FILL_PATTERNS};
+use super::bfentitytype_lookup::OutString;
 use super::bfunittype::string_object;
 
 const MAX_FAILURES: usize = 40;
@@ -334,5 +340,187 @@ pub(crate) fn run_ztunittypes_class_slots_live_test(failure_log: &mut Option<std
         fail(&mut failures, format!("vacuous run: types per class (guest, staff, keeper, maint, guide, helicopter) = {per_class:?}"));
     }
     write_battery_marker(failure_log, &format!("{test_name} coverage: per class={per_class:?} true={trues} false={falses}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Every live-zoo entity type whose vtable is `class`'s.
+fn live_types_of(class: TypeClass) -> Vec<u32> {
+    let vtable = get_module_base("zoo.exe") as u32 + class.vtable_rva();
+    let world = globals().ztworldmgr();
+    let mut types = Vec::new();
+    let mut slot = world.entity_type_array_start;
+    while slot != world.entity_type_array_end {
+        let entity_type: u32 = get_from_memory(slot);
+        slot += 4;
+        if entity_type != 0 && get_from_memory::<u32>(entity_type) == vtable {
+            types.push(entity_type);
+        }
+    }
+    types
+}
+
+/// Tears down an entity `createEntity` built, through its class's real deleting destructor.
+fn destroy_entity(class: TypeClass, entity: u32) {
+    match class {
+        TypeClass::Guest => crate::ztguest::live_support::destroy_standalone_guest(crate::ztguest::ZTGuest(entity)),
+        TypeClass::Staff => crate::ztstaff::live_support::destroy_standalone_staff(crate::ztstaff::ZTStaff(entity)),
+        TypeClass::Keeper => crate::ztkeeper::live_support::destroy_standalone_keeper(crate::ztkeeper::ZTKeeper(entity)),
+        TypeClass::Maint => crate::ztmaint::live_support::destroy_standalone_maint(crate::ztmaint::ZTMaint(entity)),
+        TypeClass::Guide => crate::ztguide::live_support::destroy_standalone_guide(crate::ztguide::ZTGuide(entity)),
+        TypeClass::Helicopter => crate::zthelicopter::live_support::destroy_standalone_helicopter(crate::zthelicopter::ZTHelicopter(entity)),
+    }
+}
+
+/// The types `class`'s `createEntity` runs over, from the live zoo. `ZTStaffType` is never instantiated by the game, so
+/// its entity is built over keeper types (the entity constructor only stores the pointer).
+fn create_entity_subjects(class: TypeClass) -> Vec<u32> {
+    let types = live_types_of(if class == TypeClass::Staff { TypeClass::Keeper } else { class });
+    types.into_iter().take(if class == TypeClass::Helicopter { 1 } else { 3 }).collect()
+}
+
+/// How one word of an entity behaves under its constructor.
+struct WrittenWord {
+    offset: u32,
+    /// Bytes the constructor writes with the same value whatever the block held: compared exactly.
+    stable_bytes: [bool; 4],
+    /// All four bytes are written but differ between two entities (a pool pointer): each pole's own heap address.
+    pointer: bool,
+}
+
+/// The words of `class`'s entity its constructor writes for `ty`, found by building the entity over blocks filled with
+/// three different patterns (the rest is whatever the allocation held, which differs between two `createEntity` calls).
+fn written_entity_words(class: TypeClass, ty: u32) -> Vec<WrittenWord> {
+    const FILLS: [u8; 3] = [0x00, 0xff, 0xa5];
+    let blocks = FILLS.map(|fill| construct_filled_entity(class, ty, u32::from_ne_bytes([fill; 4])));
+    let byte = |block: usize, at: u32| get_from_memory::<u8>(blocks[block] + at);
+    let mut written = Vec::new();
+    for offset in (0..class.entity_size()).step_by(4) {
+        let touched: [bool; 4] = std::array::from_fn(|i| (0..3).any(|block| byte(block, offset + i as u32) != FILLS[block]));
+        let stable_bytes: [bool; 4] = std::array::from_fn(|i| touched[i] && (1..3).all(|block| byte(block, offset + i as u32) == byte(0, offset + i as u32)));
+        let pointer = touched.iter().all(|&t| t) && !stable_bytes.iter().all(|&s| s);
+        if stable_bytes.iter().any(|&s| s) || pointer {
+            written.push(WrittenWord { offset, stable_bytes, pointer });
+        }
+    }
+    for block in blocks {
+        destroy_entity(class, block);
+    }
+    written
+}
+
+/// `ZTUNITTYPES_CREATE_ENTITY_LIVE`: `createEntity` of each class, real against the port, over the live zoo's types. Every
+/// byte the entity constructor writes is compared (a word that holds a pool pointer must be a heap pointer in both), then
+/// both entities are destroyed through the class's destructor. The helicopter's constructor registers a shadow, so the
+/// world's shadow count must move identically and return to where it started.
+pub(crate) fn run_ztunittypes_create_entity_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    const ENTITY_TYPE: u32 = 0x128;
+    let test_name = "ZTUNITTYPES_CREATE_ENTITY_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let (mut per_class, mut compared) = ([0u32; 6], 0usize);
+    for class in TypeClass::ALL {
+        for ty in create_entity_subjects(class) {
+            let label = format!("{class:?} type {ty:#x}");
+            let shadows_before = (class == TypeClass::Helicopter).then(crate::zthelicopter::live_support::shadow_count);
+            let real = real_create_entity(class, ty);
+            let port = hooked_create_entity(class, ty);
+            if real == 0 || port == 0 || real == port {
+                fail(&mut failures, format!("{label}: real={real:#x} port={port:#x}"));
+                continue;
+            }
+            if let Some(before) = shadows_before {
+                expect(&mut failures, &format!("{label}: shadow count after both entities"), crate::zthelicopter::live_support::shadow_count(), before + 2);
+            }
+            expect(&mut failures, &format!("{label}: real entity type"), word(real + ENTITY_TYPE), ty);
+            expect(&mut failures, &format!("{label}: port entity type"), word(port + ENTITY_TYPE), ty);
+            if word(real) == 0 {
+                fail(&mut failures, format!("{label}: real entity has no vtable"));
+            }
+            let written = written_entity_words(class, ty);
+            if written.len() < 0x20 {
+                fail(&mut failures, format!("{label}: only {} words written by the constructor", written.len()));
+            }
+            for entry in &written {
+                let (a, b) = (word(real + entry.offset), word(port + entry.offset));
+                let same_stable_bytes = entry.pointer || (0..4).all(|i| !entry.stable_bytes[i] || (a >> (8 * i)) as u8 == (b >> (8 * i)) as u8);
+                let pointers_ok = !entry.pointer || (a > 0x10000 && b > 0x10000);
+                if !same_stable_bytes || !pointers_ok {
+                    fail(&mut failures, format!("{label}: word +{:#x} real={a:#x} port={b:#x} (stable bytes {:?}, pointer {})", entry.offset, entry.stable_bytes, entry.pointer));
+                }
+            }
+            compared += written.len();
+            destroy_entity(class, real);
+            destroy_entity(class, port);
+            if let Some(before) = shadows_before {
+                expect(&mut failures, &format!("{label}: shadow count after destruction"), crate::zthelicopter::live_support::shadow_count(), before);
+            }
+            per_class[class as usize] += 1;
+        }
+    }
+    if per_class.contains(&0) {
+        fail(&mut failures, format!("vacuous run: entities per class (guest, staff, keeper, maint, guide, helicopter) = {per_class:?}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: per class={per_class:?} words compared={compared}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// The two roots of `ZTStaffType` over `this`, real against the port. Returns whether either root was non-empty.
+fn probe_staff_roots(failures: &mut Vec<String>, label: &str, this: u32) -> bool {
+    let (mut real, mut port) = (OutString::new(), OutString::new());
+    let (real_out, port_out) = (real.address(), port.address());
+    expect(failures, &format!("{label}: real anim root returns out"), real_staff_get_anim_root(this, real_out), real_out);
+    expect(failures, &format!("{label}: port anim root returns out"), hooked_staff_get_anim_root(this, port_out), port_out);
+    expect(failures, &format!("{label}: anim root"), port.bytes(), real.bytes());
+    let anim_non_empty = !real.bytes().is_empty();
+
+    let (mut real, mut port) = (OutString::new(), OutString::new());
+    let (real_out, port_out) = (real.address(), port.address());
+    expect(failures, &format!("{label}: real sound root returns out"), real_staff_get_sound_root(this, real_out), real_out);
+    expect(failures, &format!("{label}: port sound root returns out"), hooked_staff_get_sound_root(this, port_out), port_out);
+    expect(failures, &format!("{label}: sound root"), port.bytes(), real.bytes());
+    anim_non_empty || !real.bytes().is_empty()
+}
+
+/// `ZTUNITTYPES_STAFF_ROOTS`: `ZTStaffType::getAnimRoot`/`getSoundRoot` over a standalone fixture of every staff class
+/// (a fixture's vtable gives `getClass`; the names are set by its constructor), real against the port.
+pub(crate) fn run_ztunittypes_staff_roots_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNITTYPES_STAFF_ROOTS";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let (mut runs, mut non_empty) = (0u32, 0u32);
+    for class in [TypeClass::Staff, TypeClass::Keeper, TypeClass::Maint, TypeClass::Guide, TypeClass::Helicopter] {
+        for (type_name, subtype) in [(TYPE_NAME, SUBTYPE_NAME), ("", ""), ("openzt_other", "")] {
+            let (fixture, _) = build_standalone_type(class, 0, type_name, subtype);
+            let label = format!("{class:?} type={type_name:?} subtype={subtype:?}");
+            non_empty += probe_staff_roots(&mut failures, &label, fixture.address()) as u32;
+            expect(&mut failures, &format!("{label}: guard intact after destruction"), destroy_standalone_type(fixture), true);
+            runs += 1;
+        }
+    }
+    if non_empty == 0 {
+        fail(&mut failures, "vacuous run: every root was empty".to_string());
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: fixtures={runs} non-empty={non_empty}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTUNITTYPES_STAFF_ROOTS_LIVE`: the same comparison over every staff-family type of the live zoo.
+pub(crate) fn run_ztunittypes_staff_roots_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNITTYPES_STAFF_ROOTS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let (mut runs, mut non_empty) = (0u32, 0u32);
+    for class in [TypeClass::Staff, TypeClass::Keeper, TypeClass::Maint, TypeClass::Guide, TypeClass::Helicopter] {
+        for ty in live_types_of(class) {
+            non_empty += probe_staff_roots(&mut failures, &format!("{class:?} type {ty:#x}"), ty) as u32;
+            runs += 1;
+        }
+    }
+    if runs == 0 || non_empty == 0 {
+        fail(&mut failures, format!("vacuous run: types={runs} non-empty={non_empty}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: types={runs} non-empty={non_empty}"));
     finish_test(test_name, failures, failure_log)
 }

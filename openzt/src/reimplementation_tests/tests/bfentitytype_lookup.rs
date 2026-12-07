@@ -230,18 +230,18 @@ fn live_types() -> Vec<u32> {
 }
 
 /// A vanilla string the vanilla destructor frees.
-struct OutString([u32; 3]);
+pub(super) struct OutString([u32; 3]);
 
 impl OutString {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self([0; 3])
     }
 
-    fn address(&mut self) -> u32 {
+    pub(super) fn address(&mut self) -> u32 {
         self.0.as_mut_ptr() as u32
     }
 
-    fn bytes(&self) -> Vec<u8> {
+    pub(super) fn bytes(&self) -> Vec<u8> {
         let (begin, end) = unsafe { (self.0.as_ptr().read_volatile(), self.0.as_ptr().add(1).read_volatile()) };
         if begin == 0 || end <= begin {
             Vec::new()
