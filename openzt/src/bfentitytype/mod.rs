@@ -60,17 +60,6 @@ fn command_sel_type(args: Vec<&str>) -> Result<String, CommandError> {
     }
 }
 
-#[allow(dead_code)]
-fn print_info_image_name(entity_type: &BFEntityType, config: &mut String) {
-    info!("Checking for cInfoImageName...");
-    // TODO: move cInfoImageName to a separate struct (probably ZTSceneryType). crashes when trying to access it from guests
-    if !entity_type.get_info_image_name().is_empty() {
-        info!("Entity type has cInfoImageName: {}", entity_type.get_info_image_name());
-        config.push_str("\n[Characteristics/Strings]\n");
-        config.push_str(&entity_type.get_info_image_name());
-    }
-}
-
 pub fn command_make_sel(args: Vec<&str>) -> Result<String, CommandError> {
     if args.is_empty() {
         Err(Into::into("Usage: make_sel <id>"))

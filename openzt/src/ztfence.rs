@@ -55,7 +55,6 @@ use openzt_detour::{
             GET_MWTILE, GET_SELL_PRICE, HAS_EDGE_NEIGHBOR, IS_ELECTRIFIED, IS_WORTH_FIXING, JUMP_TILE_EDGE, LOAD, MAKE_FENCE, MAKE_GATE, INIT_AFTER_LOAD, MORPH, OPEN_GATE, REMOVE_FROM_MAP, SAVE, SET_ANIMATION, SET_BROKEN,
             SET_HEALTHY, UPDATE, UPDATE_ANIMATION, VALIDATE_POSITION,
         },
-        ztscenerytype::IS_ZOO_GATE,
     },
 };
 use openzt_detour_macro::detour_mod;
@@ -304,7 +303,7 @@ pub(crate) unsafe fn can_deteriorate(this: u32) -> bool {
     if type_flag(entity_type, TYPE_PLAIN) {
         return false;
     }
-    if low_byte_bool(unsafe { IS_ZOO_GATE.original()(entity_type as *const u32) }) {
+    if unsafe { crate::ztscenerytype::is_zoo_gate(entity_type) } {
         return false;
     }
     !type_flag(entity_type, TYPE_ZOO_WALL) && condition(this) != MAX_CONDITION && !type_flag(entity_type, TYPE_INDESTRUCTIBLE) && !type_flag(entity_type, TYPE_TANK_FENCE)

@@ -222,11 +222,6 @@ impl BFEntityType {
         get_string_from_memory(get_from_memory::<u32>(obj_ptr + 0x098))
     }
 
-    pub fn get_info_image_name(&self) -> String {
-        let obj_ptr = self as *const BFEntityType as u32;
-        get_string_from_memory(get_from_memory::<u32>(obj_ptr + 0x148))
-    }
-
     // prints [colorrep] section of the configuration
     pub fn print_colorrep(&self) -> String {
         let starts = self.replace_color_starts;

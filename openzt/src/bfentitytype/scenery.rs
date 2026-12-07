@@ -3,9 +3,9 @@ use std::ops::Deref;
 use field_accessor_as_string::FieldAccessorAsString;
 use getset::{Getters, Setters};
 
-use super::base::{BFEntityType, EntityType};
+use super::base::{BFEntityType, EntityType, MsvcVec3};
 use super::wrapper::{zt_entity_type_class_is, ZTEntityTypeClass};
-use crate::util::{get_from_memory, get_string_from_memory, Checkable};
+use crate::util::{get_from_memory, get_string_from_memory, Checkable, ZTBufferString};
 use crate::vanilla_vector::VanillaVector;
 
 // ------------ ZTSceneryType, Implementation, and Related Functions ------------ //
@@ -51,13 +51,23 @@ pub struct ZTSceneryType {
     pub uses_tree_rubble: bool,      // 0x139
     pub forces_scenery_rubble: bool, // 0x13A
     pub blocks_los: bool,            // 0x13B
-    pad7: [u8; 0x168 - 0x13C],       // ----------------------- padding: 44 bytes
+    #[skip_field]
+    pub(crate) used_thoughts: MsvcVec3, // 0x13C, vector<u32> of `cUsedThought` string ids
+    #[skip_field]
+    pub(crate) info_image_name: ZTBufferString, // 0x148, `cInfoImageName`
+    pad7: [u8; 0x168 - 0x154],       // ----------------------- esthetic bonus category (0x154), constructor byte (0x15C), `GXImage` (0x160)
 }
+
+const _: () = {
+    assert!(std::mem::offset_of!(ZTSceneryType, used_thoughts) == 0x13C);
+    assert!(std::mem::offset_of!(ZTSceneryType, info_image_name) == 0x148);
+    assert!(std::mem::size_of::<ZTSceneryType>() == 0x168);
+};
 
 impl ZTSceneryType {
     pub fn get_info_image_name(&self) -> String {
         let obj_ptr = self as *const ZTSceneryType as u32;
-        get_string_from_memory(get_from_memory::<u32>(obj_ptr + 0x14C))
+        get_string_from_memory(get_from_memory::<u32>(obj_ptr + std::mem::offset_of!(ZTSceneryType, info_image_name) as u32))
     }
 }
 

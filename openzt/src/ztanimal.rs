@@ -45,7 +45,6 @@ use openzt_detour::generated::{
     bfmap::GET_DIRECTION_0 as BFMAP_GET_DIRECTION,
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     ztfence::{IS_ELECTRIFIED as ZTFENCE_IS_ELECTRIFIED, SET_BROKEN as ZTFENCE_SET_BROKEN},
-    ztscenerytype::IS_ZOO_GATE as ZTSCENERYTYPE_IS_ZOO_GATE,
     msvc_std_tree36::OPERATOR_INDEX as TREE36_OPERATOR_INDEX,
     bfmap::{GET_DIRECTION_1 as BFMAP_GET_DIRECTION_FROM_OFFSET, VALIDATE as BFMAP_VALIDATE},
     bfentity::GET_GRID_POS as BFENTITY_GET_GRID_POS,
@@ -6255,7 +6254,7 @@ impl ZTAnimal {
         if tile_byte(fence_type, movement::FTYPE_PASSES) != 0 {
             return true;
         }
-        if tile_byte(fence_type, movement::FTYPE_BLOCKS) != 0 || low_byte_bool(unsafe { ZTSCENERYTYPE_IS_ZOO_GATE.original()(fence_type as *const u32) }) {
+        if tile_byte(fence_type, movement::FTYPE_BLOCKS) != 0 || unsafe { crate::ztscenerytype::is_zoo_gate(fence_type) } {
             return false;
         }
         let name_begin: u32 = get_from_memory(fence_type + movement::FTYPE_NAME_BEGIN);
