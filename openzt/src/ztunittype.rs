@@ -4,13 +4,20 @@
 //!
 //! Detoured so far: the eleven one-line readers and class tests (`getNameID`, `getHelpID`, `getSwims`, `getSurface`,
 //! `getUnderwater`, `getOnlyUnderwater`, `isAmphibious`, `getPurchaseCost`, `getSoundRoot`, `isClass`, `isCastClass`),
-//! the three lazy type-id caches (`getDirtType`, `getDinoDirtType`, `getTrashType`) and the trick lookups (`getTrick`,
-//! `setTrickAvailable`, `getShowItem`). Every other entry still runs vanilla. Each reader is at least 7 bytes in vanilla,
-//! so retour can patch it.
+//! the three lazy type-id caches (`getDirtType`, `getDinoDirtType`, `getTrashType`), the trick lookups (`getTrick`,
+//! `setTrickAvailable`, `getShowItem`) and the lifecycle (`ZTUnitType::ZTUnitType`, both destructors, `loadData`,
+//! `createEntity`). Every other entry still runs vanilla. Each reader is at least 7 bytes in vanilla, so retour can patch it.
 //!
-//! The constructor, destructor and `loadData` own pool-allocated vectors, strings and a trick-list sentinel, so a
-//! standalone fixture (see [`live_support`]) runs vanilla's constructor and vanilla's destructor over Rust-owned
-//! memory and never links Rust-allocated nodes into the type.
+//! The constructor builds the two image-name strings and the trick list's head node through vanilla's own constructor and
+//! `PoolAlloc`, and the destructor hands every buffer back the same way, so each block stays with the allocator that frees
+//! it. A standalone fixture (see [`live_support`]) runs the real constructor and destructor over Rust-owned memory.
+//! `ZTAnimalType`, `ZTGuestType` and `ZTStaffType` call the constructor and the destructor as their base step, so those
+//! detours also run for every derived type.
+//!
+//! The list image member at `+0x174` is an embedded object, not a `BFUnitType`: the constructor stores vtable `0x630c24`
+//! and no image, and the destructor deletes the image at `+0x178` through its own virtual destructor (slot 0), then leaves
+//! vtable `0x635830` in `+0x174`. The checked-in `ZTUnitType_~ZTUnitType_0.c` shows that step as a `BFUnitType` destructor
+//! call; the `.asm` is authoritative.
 //!
 //! `isClass`, `isCastClass` and `getSoundRoot` are `BFUnitType`'s bodies with a redundant first step: `isClass` and
 //! `isCastClass` test the class tag and then call `BFUnitType`'s own test, whose first step is that same tag test, and
@@ -28,16 +35,27 @@
 //! copies the list, stays vanilla.
 //!
 //! ## Differences from vanilla
+//! - `loadData`: vanilla returns `BFEntityType::loadData`'s result in `EAX`; the generated entry has no return, so the
+//!   detour leaves `EAX` undefined. Every caller found ignores it.
+//! - The destructors return `this`; vanilla's non-deleting one returns whatever the base destructor left in `EAX`, and
+//!   every caller ignores it.
 //! - The three type-id getters: with no world manager they return the cache as it stands (vanilla dereferences null).
 //! - `isClass`: a null class object from the type's own `getClass` never matches (vanilla dereferences it), inherited
 //!   from the `BFUnitType` port.
 //! - `isAmphibious`: the return is a clean `0`/`1`; vanilla's is too.
 
-use openzt_detour::generated::ztunittype::{
-    GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_TRASH_TYPE,
-    GET_SHOW_ITEM, GET_TRICK, GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS, SET_TRICK_AVAILABLE,
-};
+use openzt_detour::generated::bfentitytype::LOAD_DATA as ENTITY_LOAD_DATA;
+use openzt_detour::generated::bfunittype::DESTRUCTOR_0 as BFUNIT_DESTRUCTOR;
+use openzt_detour::generated::msvc_std_basic_string::{BASIC_STRING_0, BASIC_STRING_4};
+use openzt_detour::generated::poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE_N_20};
+use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
 use openzt_detour::generated::ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST;
+use openzt_detour::generated::ztunit::CONSTRUCTOR as ZTUNIT_CONSTRUCTOR;
+use openzt_detour::generated::ztunittype::{
+    CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST,
+    GET_SHOW_ITEM, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_TRASH_TYPE, GET_TRICK, GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS, LOAD_DATA,
+    SET_TRICK_AVAILABLE,
+};
 use openzt_detour_macro::detour_mod;
 use std::ffi::c_void;
 use std::mem::offset_of;
@@ -45,11 +63,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tracing::error;
 
 use crate::bfentitytype::ZTUnitType;
-use crate::bfunittype::{bfunittype_offsets, get_sound_root as bfunit_get_sound_root, is_cast_class as bfunit_is_cast_class, is_class as bfunit_is_class};
+use crate::bfunittype::{
+    bfunittype_offsets, construct as bfunit_construct, get_sound_root as bfunit_get_sound_root, is_cast_class as bfunit_is_cast_class, is_class as bfunit_is_class,
+};
 use crate::globals::{get_module_base, globals};
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::VanillaString;
+use crate::ztunit::UNIT_SIZE;
 
 /// The addresses vanilla reads, as the decompiles show them: a change to [`ZTUnitType`] that moves a field fails the
 /// build here.
@@ -215,9 +236,208 @@ pub(crate) fn trash_type() -> i32 {
     cached_type_id(TRASH_CACHE_RVA, TRASH_NAME)
 }
 
+/// `ZTUnitType`'s vtable (`0x62e404`).
+const VTABLE_ZTUNITTYPE_RVA: u32 = 0x0022_e404;
+/// The vtable stored at `+0x174` while the list image member is alive (`0x630c24`), and the one it ends with (`0x635830`).
+const VTABLE_LIST_IMAGE_RVA: u32 = 0x0023_0c24;
+const VTABLE_LIST_IMAGE_BASE_RVA: u32 = 0x0023_5830;
+
+/// Initial capacity of the two image-name strings the constructor builds.
+const STRING_CAPACITY: u32 = 8;
+/// The three vectors' element size, and the `std::string` inside each element.
+const VECTOR_ELEMENT_SIZE: u32 = 0x14;
+const VECTOR_ELEMENT_STRING: u32 = 8;
+/// A trick-list node (`operator_new`/`operator_delete` block): the six `std::string`s `getTrickList` copies.
+const TRICK_NODE_SIZE: u32 = 0x84;
+const TRICK_NODE_STRINGS: [u32; 6] = [0x78, 0x6c, 0x3c, 0x30, 0x24, 0x18];
+
+const INFO_IMAGE_NAME: u32 = offset_of!(ZTUnitType, info_image_name) as u32;
+const LIST_IMAGE_NAME: u32 = offset_of!(ZTUnitType, list_image_name) as u32;
+const LIST_IMAGE_VTABLE: u32 = offset_of!(ZTUnitType, list_image_vtable) as u32;
+const LIST_IMAGE: u32 = offset_of!(ZTUnitType, list_image) as u32;
+const VECTORS: [u32; 3] = [
+    offset_of!(ZTUnitType, unknown_vector_188) as u32,
+    offset_of!(ZTUnitType, unknown_vector_194) as u32,
+    offset_of!(ZTUnitType, unknown_vector_1a0) as u32,
+];
+const TRICK_LIST: u32 = offset_of!(ZTUnitType, trick_list) as u32;
+const WATER_IDLE_ANIM: u32 = offset_of!(ZTUnitType, water_idle_anim) as u32;
+
+const _: () = {
+    assert!(INFO_IMAGE_NAME == 0x15c && LIST_IMAGE_NAME == 0x168 && LIST_IMAGE_VTABLE == 0x174 && LIST_IMAGE == 0x178);
+    assert!(VECTORS[0] == 0x188 && VECTORS[1] == 0x194 && VECTORS[2] == 0x1a0 && TRICK_LIST == 0x1ac && WATER_IDLE_ANIM == 0x1b0);
+};
+
+fn module_address(rva: u32) -> u32 {
+    get_module_base("zoo.exe") as u32 + rva
+}
+
+fn read(address: u32) -> u32 {
+    get_from_memory::<u32>(address)
+}
+
+fn write(address: u32, value: u32) {
+    save_to_memory::<u32>(address, value);
+}
+
+/// An empty string of capacity 8 with its first byte cleared, built by vanilla's constructor at `slot`.
+unsafe fn construct_string(slot: u32) {
+    unsafe { BASIC_STRING_4.original()(slot as *const c_void, 0, STRING_CAPACITY as *const u32) };
+    save_to_memory::<u8>(read(slot + 4), 0);
+}
+
+unsafe fn destroy_string(slot: u32) {
+    unsafe { BASIC_STRING_0.original()(slot as *const c_void) };
+}
+
+/// Destroys the string of every element of the `{begin, end, capacity}` vector at `vector` and returns its `begin`.
+unsafe fn destroy_vector_strings(vector: u32) -> u32 {
+    let (begin, end) = (read(vector), read(vector + 4));
+    let mut element = begin;
+    while element != end {
+        unsafe { destroy_string(element + VECTOR_ELEMENT_STRING) };
+        element = element.wrapping_add(VECTOR_ELEMENT_SIZE);
+    }
+    begin
+}
+
+/// `ZTUnitType::ZTUnitType` (`0x4be558`): `BFUnitType`'s constructor over `this`, then the two image-name strings, the
+/// list image member (vtable `0x630c24`, no image), three empty vectors, the trick list's head node (`0x84` bytes from
+/// `PoolAlloc`, linked to itself) and the water idle animation. The `0x144..0x188` fields stay as the allocation held
+/// them until `loadCharacteristics` sets them. Derived constructors overwrite the vtable afterwards. Returns `this`.
+pub(crate) unsafe fn construct(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe {
+        bfunit_construct(this, type_name, subtype, config_path);
+        construct_string(this + INFO_IMAGE_NAME);
+        construct_string(this + LIST_IMAGE_NAME);
+        write(this + LIST_IMAGE, 0);
+        write(this + LIST_IMAGE_VTABLE, module_address(VTABLE_LIST_IMAGE_RVA));
+        for vector in VECTORS {
+            for word in 0..3 {
+                write(this + vector + word * 4, 0);
+            }
+        }
+        let head = POOL_ALLOCATE.original()(TRICK_NODE_SIZE) as u32;
+        write(head, head);
+        write(head + 4, head);
+        write(this + TRICK_LIST, head);
+        write(this, module_address(VTABLE_ZTUNITTYPE_RVA));
+        write(this + WATER_IDLE_ANIM, 0);
+    }
+    this
+}
+
+/// Destroys every node of the trick list at `head` (six strings each, then the block) and frees the head node.
+unsafe fn destroy_trick_list(head: u32) {
+    let mut node = read(head);
+    while node != head {
+        let next = read(node);
+        for string in TRICK_NODE_STRINGS {
+            unsafe { destroy_string(node + string) };
+        }
+        unsafe { OPERATOR_DELETE.original()(node) };
+        node = next;
+    }
+    if head != 0 {
+        unsafe { OPERATOR_DELETE.original()(head) };
+    }
+}
+
+/// `ZTUnitType::~ZTUnitType` (`0x500a69`): tears the type down without freeing it. The vtable is reset first, the trick
+/// list and the three vectors go back to the allocators they came from, the list image member is deleted through its
+/// own virtual destructor (slot 0), the two image-name strings are destroyed, and `BFUnitType`'s destructor finishes.
+pub(crate) unsafe fn destroy(this: u32) {
+    unsafe {
+        write(this, module_address(VTABLE_ZTUNITTYPE_RVA));
+        destroy_trick_list(read(this + TRICK_LIST));
+        for vector in VECTORS.into_iter().rev() {
+            let vector = this + vector;
+            let begin = destroy_vector_strings(vector);
+            let capacity = (read(vector + 8).wrapping_sub(begin) as i32) / VECTOR_ELEMENT_SIZE as i32;
+            DEALLOCATE_N_20.original()(begin as *const u32, capacity);
+        }
+
+        write(this + LIST_IMAGE_VTABLE, module_address(VTABLE_LIST_IMAGE_RVA));
+        let image = read(this + LIST_IMAGE);
+        if image != 0 {
+            let delete_image: unsafe extern "thiscall" fn(u32, u32) = virtual_method(image, 0);
+            delete_image(image, 1);
+            write(this + LIST_IMAGE, 0);
+        }
+        write(this + LIST_IMAGE_VTABLE, module_address(VTABLE_LIST_IMAGE_BASE_RVA));
+
+        destroy_string(this + LIST_IMAGE_NAME);
+        destroy_string(this + INFO_IMAGE_NAME);
+        BFUNIT_DESTRUCTOR.original()(this as *const u32);
+    }
+}
+
+/// `ZTUnitType::~ZTUnitType` scalar-deleting form (`0x615195`): destroys, then frees the object when bit 0 of `flags` is
+/// set. Returns `this`.
+pub(crate) unsafe fn destroy_and_delete(this: u32, flags: u8) -> u32 {
+    unsafe {
+        destroy(this);
+        if flags & 1 != 0 {
+            OPERATOR_DELETE.original()(this);
+        }
+    }
+    this
+}
+
+/// `ZTUnitType::loadData` (`0x4bb628`): empties the three vectors (destroying each element's string, keeping the
+/// buffers), then runs `BFEntityType::loadData`.
+///
+/// Vanilla returns `BFEntityType::loadData`'s result in `EAX`; the generated entry has no return, so the detour leaves
+/// `EAX` undefined. Every caller found (`BFWorldMgr::addType`, `BFEntity::morph`, `BFEntity`'s type switch) is a vtable
+/// call that ignores it.
+pub(crate) unsafe fn load_data(this: u32) {
+    for vector in VECTORS {
+        let vector = this + vector;
+        let begin = unsafe { destroy_vector_strings(vector) };
+        write(vector + 4, begin);
+    }
+    unsafe { ENTITY_LOAD_DATA.hooked()(this as *const u32) };
+}
+
+/// `ZTUnitType::createEntity` (`0x6151b3`): a `ZTUnit` of this type, in vanilla's allocator. Null when the allocation
+/// fails.
+pub(crate) unsafe fn create_entity(this: u32) -> u32 {
+    let memory = unsafe { OPERATOR_NEW.original()(UNIT_SIZE) } as u32;
+    if memory == 0 {
+        return 0;
+    }
+    unsafe { ZTUNIT_CONSTRUCTOR.hooked()(memory as *const u32, this) as u32 }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { destroy(this as u32) };
+        this
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { destroy_and_delete(this as u32, flags) as *const u32 }
+    }
+
+    #[detour(LOAD_DATA)]
+    unsafe extern "thiscall" fn load_data_detour(this: *const u32) {
+        unsafe { load_data(this as u32) }
+    }
+
+    #[detour(CREATE_ENTITY)]
+    unsafe extern "thiscall" fn create_entity_detour(this: *const u32) -> *const u32 {
+        unsafe { create_entity(this as u32) as *const u32 }
+    }
 
     #[detour(GET_NAME_ID)]
     unsafe extern "thiscall" fn get_name_id_detour(this: *const u32) -> u32 {
@@ -307,6 +527,21 @@ mod detours {
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        pub(crate) fn constructor(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8) as u32 }
+        }
+        pub(crate) fn destructor(this: u32) {
+            unsafe { super::DESTRUCTOR_0_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn deleting_destructor(this: u32, flags: u8) -> u32 {
+            unsafe { super::DESTRUCTOR_1_DETOUR.call(this as *const u32, flags) as u32 }
+        }
+        pub(crate) fn load_data(this: u32) {
+            unsafe { super::LOAD_DATA_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn create_entity(this: u32) -> u32 {
+            unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
+        }
         pub(crate) fn get_name_id(this: u32) -> u32 {
             unsafe { super::GET_NAME_ID_DETOUR.call(this as *const u32) }
         }
@@ -378,7 +613,6 @@ pub(crate) mod live_support {
         ztanimaltype::{CONSTRUCTOR as ANIMAL_CONSTRUCTOR, DESTRUCTOR_0 as ANIMAL_DESTRUCTOR},
         ztguesttype::{CONSTRUCTOR as GUEST_CONSTRUCTOR, DESTRUCTOR_0 as GUEST_DESTRUCTOR},
         ztstafftype::{CONSTRUCTOR as STAFF_CONSTRUCTOR, DESTRUCTOR_0 as STAFF_DESTRUCTOR},
-        ztunittype::{CONSTRUCTOR as UNIT_CONSTRUCTOR, DESTRUCTOR_0 as UNIT_DESTRUCTOR},
     };
 
     use crate::globals::get_module_base;
@@ -465,12 +699,18 @@ pub(crate) mod live_support {
         }
     }
 
-    /// Builds a type of `kind` with vanilla's constructor, every word of its extent first set to `fill`.
-    pub(crate) fn build_standalone_unit_type(kind: UnitTypeKind, fill: u32, type_name: &str, subtype: &str) -> StandaloneUnitType {
+    /// Rust-owned memory of `kind`'s extent set to `fill`, followed by guard words, with no constructor run over it.
+    pub(crate) fn unbuilt_standalone_unit_type(kind: UnitTypeKind, fill: u32) -> StandaloneUnitType {
         let extent_words = kind.extent() as usize / 4;
         let mut words = vec![fill; extent_words + GUARD_WORDS];
         words[extent_words..].fill(GUARD_WORD);
-        let fixture = StandaloneUnitType { kind, words: words.into_boxed_slice() };
+        StandaloneUnitType { kind, words: words.into_boxed_slice() }
+    }
+
+    /// Builds a type of `kind` with vanilla's constructor, every word of its extent first set to `fill`. The derived
+    /// kinds' constructors call the port of `ZTUnitType`'s own constructor for their base step.
+    pub(crate) fn build_standalone_unit_type(kind: UnitTypeKind, fill: u32, type_name: &str, subtype: &str) -> StandaloneUnitType {
+        let fixture = unbuilt_standalone_unit_type(kind, fill);
 
         let this = fixture.address() as *const u32;
         let (type_string, subtype_string) = (VanillaString::new(type_name), VanillaString::new(subtype));
@@ -478,7 +718,7 @@ pub(crate) mod live_support {
         let (type_ptr, subtype_ptr) = (type_string.as_ptr(), subtype_string.as_ptr() as *const i32);
         let returned = unsafe {
             match kind {
-                UnitTypeKind::Unit => UNIT_CONSTRUCTOR.original()(this, type_ptr, subtype_ptr, path.as_ptr()),
+                UnitTypeKind::Unit => real::constructor(this as u32, type_ptr as u32, subtype_ptr as u32, path.as_ptr() as u32) as *const u32,
                 UnitTypeKind::Animal => ANIMAL_CONSTRUCTOR.original()(this, type_ptr, subtype_ptr, path.as_ptr()),
                 UnitTypeKind::Guest => GUEST_CONSTRUCTOR.original()(this, type_ptr, subtype_ptr, path.as_ptr()),
                 UnitTypeKind::Staff => STAFF_CONSTRUCTOR.original()(this, type_ptr, subtype_ptr, path.as_ptr()),
@@ -495,7 +735,10 @@ pub(crate) mod live_support {
         let this = fixture.address() as *const u32;
         unsafe {
             match fixture.kind {
-                UnitTypeKind::Unit => UNIT_DESTRUCTOR.original()(this),
+                UnitTypeKind::Unit => {
+                    real::destructor(this as u32);
+                    this
+                }
                 UnitTypeKind::Animal => ANIMAL_DESTRUCTOR.original()(this),
                 UnitTypeKind::Guest => GUEST_DESTRUCTOR.original()(this),
                 UnitTypeKind::Staff => STAFF_DESTRUCTOR.original()(this),

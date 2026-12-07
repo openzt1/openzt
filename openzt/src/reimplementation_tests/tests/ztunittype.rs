@@ -17,28 +17,37 @@
 //!   (unspliced before the vanilla destructor runs), including how `updateAvailableTrickList` is called.
 //! - `ZTUNITTYPE_SHOW_ITEM`: `getShowItem` over a script registered in the Rust-owned show-script store.
 //! - `ZTUNITTYPE_TRICKS_LIVE`: both trick calls over the live world's own types' trick lists.
+//! - `ZTUNITTYPE_CONSTRUCTOR`, `ZTUNITTYPE_DESTRUCTOR`, `ZTUNITTYPE_DELETING_DESTRUCTOR`: the lifecycle over standalone
+//!   fixtures, real vanilla against the port, with vectors, trick nodes and a list image to free.
+//! - `ZTUNITTYPE_LOAD_DATA`: `loadData` over a type with a fake vtable whose load substeps record their calls.
+//! - `ZTUNITTYPE_CREATE_ENTITY_LIVE`: `createEntity` over a sample of the live world's unit types.
 
 use std::io::Write;
 use std::mem::{offset_of, size_of};
 use std::sync::atomic::Ordering;
 
 use openzt_detour::generated::bfunittype::GET_SOUND_ROOT as BFUNITTYPE_GET_SOUND_ROOT;
+use openzt_detour::generated::msvc_std_basic_string::BASIC_STRING_4;
+use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
 use openzt_detour::generated::ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST;
+use openzt_detour::generated::ztunit::{CONSTRUCTOR as ZTUNIT_CONSTRUCTOR, DESTRUCTOR_1 as ZTUNIT_DESTRUCTOR_1};
 use openzt_detour::generated::ztunittype::{
-    GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_TRASH_TYPE,
+    CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, LOAD_DATA, GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_TRASH_TYPE,
     GET_SHOW_ITEM, GET_TRICK, GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS, SET_TRICK_AVAILABLE,
 };
 use tracing::error;
 
-use super::bfentity::{pool_lengths, warm_pool};
-use super::bfentitytype_lifecycle::{string_state, word, FILL_PATTERNS};
-use super::bfunittype::{class_type, compare, string_object, tag_object, take_class_calls, FAKE_CLASS};
+use super::bfentity::{pool_buffer, pool_lengths, warm_pool};
+use super::bfentitytype_lifecycle::{c_string, string_state, tree_shape, word, FILL_PATTERNS, MISSING_CONFIG, NAME_CASES};
+use super::bfunittype::{class_type, compare, forward_type, string_object, tag_object, take_class_calls, take_steps, FAKE_CLASS, LOAD_STEPS, VTABLE_GET_NAME_ID};
 use crate::bfentitytype::{ZTAnimalType, ZTGuestType, ZTStaffType, ZTUnitType};
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker, write_success_line};
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory, virtual_method};
-use crate::vanilla_string::object_bytes;
-use crate::ztunittype::live_support::{build_standalone_unit_type, cache_addresses, destroy_standalone_unit_type, detour_status, initialised, real, StandaloneUnitType, UnitTypeKind};
+use crate::vanilla_string::{object_bytes, VanillaString};
+use crate::ztunittype::live_support::{
+    build_standalone_unit_type, cache_addresses, destroy_standalone_unit_type, detour_status, initialised, real, unbuilt_standalone_unit_type, StandaloneUnitType, UnitTypeKind,
+};
 
 const MAX_FAILURES: usize = 40;
 const GXIMAGE_VTABLE_RVA: u32 = 0x0023_0c24;
@@ -898,5 +907,379 @@ pub(crate) fn run_ztunittype_tricks_live_test(failure_log: &mut Option<std::fs::
         fail(&mut failures, "vacuous run: no live unit types".to_string());
     }
     write_battery_marker(failure_log, &format!("{test_name} coverage: types={} with tricks={with_tricks} tricks={tricks_seen} flag flips={flips}", types.len()));
+    finish_test(test_name, failures, failure_log)
+}
+
+const BASE_PLAIN_RANGES: [(u32, u32); 3] = [(0x04, 0x10), (0x1c, 0x80), (0xb0, 0xd0)];
+const BASE_TREES: [u32; 4] = [0x80, 0x8c, 0xd0, 0xe8];
+const VECTOR_OFFSETS: [u32; 3] = [0x188, 0x194, 0x1a0];
+const VECTOR_ELEMENT_BYTES: u32 = 0x14;
+const TRICK_NODE_BYTES: u32 = 0x84;
+const TRICK_NODE_STRINGS: [u32; 6] = [0x78, 0x6c, 0x3c, 0x30, 0x24, 0x18];
+const BFENTITYTYPE_VTABLE_RVA: u32 = 0x0022_e28c;
+const LIST_IMAGE_BASE_VTABLE_RVA: u32 = 0x0023_5830;
+const LIFECYCLE_FILL: u32 = 0xa5a5_a5a5;
+
+fn module_address(rva: u32) -> u32 {
+    get_module_base("zoo.exe") as u32 + rva
+}
+
+fn pool_delta(before: &[u32], after: &[u32]) -> Vec<i64> {
+    before.iter().zip(after).map(|(b, a)| i64::from(*a) - i64::from(*b)).collect()
+}
+
+fn construct_pole(port: bool, this: u32, type_string: &VanillaString, subtype_string: &VanillaString, path: &[u8]) -> u32 {
+    if port {
+        unsafe { CONSTRUCTOR.hooked()(this as *const u32, type_string.as_ptr(), subtype_string.as_ptr() as *const i32, path.as_ptr()) as u32 }
+    } else {
+        real::constructor(this, type_string.as_ptr() as u32, subtype_string.as_ptr() as u32, path.as_ptr() as u32)
+    }
+}
+
+fn destroy_pole(port: bool, this: u32) {
+    if port {
+        unsafe { DESTRUCTOR_0.hooked()(this as *const u32) };
+    } else {
+        real::destructor(this);
+    }
+}
+
+/// Compares the `BFEntityType` part of two constructed types: its plain words, strings and trees.
+fn compare_base_part(failures: &mut Vec<String>, label: &str, real_this: u32, port_this: u32) {
+    for (start, end) in BASE_PLAIN_RANGES {
+        for offset in (start..end).step_by(4) {
+            compare(failures, &format!("{label}: base word +{offset:#x}"), word(real_this + offset), word(port_this + offset));
+        }
+    }
+    for slot in [0x10u32, 0x98, 0xa4, 0xdc, 0xf4] {
+        compare(failures, &format!("{label}: base string +{slot:#x}"), string_state(real_this + slot), string_state(port_this + slot));
+    }
+    for tree in BASE_TREES {
+        compare(failures, &format!("{label}: base tree +{tree:#x}"), tree_shape(real_this + tree), tree_shape(port_this + tree));
+    }
+}
+
+/// `ZTUNITTYPE_CONSTRUCTOR`: the constructor over standalone fixtures under every fill pattern, name and config path,
+/// the real body against the port, including the pool freelists it draws from and what a destroy gives back.
+pub(crate) fn run_ztunittype_constructor_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNITTYPE_CONSTRUCTOR";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let mut runs = 0u32;
+    for fill in FILL_PATTERNS {
+        for (type_name, subtype) in NAME_CASES {
+            for config_path in ["", MISSING_CONFIG] {
+                let label = format!("fill={fill:#x} type={type_name:?} subtype={subtype:?} path={config_path:?}");
+                let real_fixture = unbuilt_standalone_unit_type(UnitTypeKind::Unit, fill);
+                let port_fixture = unbuilt_standalone_unit_type(UnitTypeKind::Unit, fill);
+                let (real_this, port_this) = (real_fixture.address(), port_fixture.address());
+                let (type_string, subtype_string) = (VanillaString::new(type_name), VanillaString::new(subtype));
+                let path = c_string(config_path);
+
+                let before = pool_lengths();
+                let real_ret = construct_pole(false, real_this, &type_string, &subtype_string, &path);
+                let after_real = pool_lengths();
+                let port_ret = construct_pole(true, port_this, &type_string, &subtype_string, &path);
+                let after_port = pool_lengths();
+                expect(&mut failures, &format!("{label}: real returns this"), real_ret, real_this);
+                expect(&mut failures, &format!("{label}: port returns this"), port_ret, port_this);
+                compare(&mut failures, &format!("{label}: pool freelist change of the constructor"), pool_delta(&before, &after_real), pool_delta(&after_real, &after_port));
+
+                for (pole, this, fixture) in [("real", real_this, &real_fixture), ("port", port_this, &port_fixture)] {
+                    let label = format!("{label} {pole}");
+                    expect(&mut failures, &format!("{label}: vtable"), word(this), UnitTypeKind::Unit.vtable());
+                    check_unit_part(&mut failures, &label, this, fill);
+                    expect(&mut failures, &format!("{label}: guard intact"), fixture.guard_intact(), true);
+                    expect(&mut failures, &format!("{label}: type name"), object_bytes(this + 0x98), type_name.as_bytes().to_vec());
+                    expect(&mut failures, &format!("{label}: subtype name"), object_bytes(this + 0xa4), subtype.as_bytes().to_vec());
+                }
+                compare_base_part(&mut failures, &label, real_this, port_this);
+                for slot in [0x15cu32, 0x168] {
+                    compare(&mut failures, &format!("{label}: string +{slot:#x}"), string_state(real_this + slot), string_state(port_this + slot));
+                }
+
+                real::destructor(real_this);
+                real::destructor(port_this);
+                expect(&mut failures, &format!("{label}: pool freelists balanced"), pool_lengths(), before);
+                runs += 1;
+            }
+        }
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// An empty string of capacity 8 built in place by vanilla's constructor, as the type's vectors and nodes hold them.
+unsafe fn construct_empty_string(slot: u32) {
+    unsafe { BASIC_STRING_4.original()(slot as *const std::ffi::c_void, 0, 8 as *const u32) };
+    save_to_memory::<u8>(word(slot + 4), 0);
+}
+
+/// Gives the vector at `this + vector` a pool buffer of `count + spare` elements, `count` of them holding a string.
+fn fill_vector(this: u32, vector: u32, count: u32, spare: u32) {
+    let capacity = count + spare;
+    if capacity == 0 {
+        return;
+    }
+    let buffer = pool_buffer(capacity * VECTOR_ELEMENT_BYTES);
+    for index in 0..capacity {
+        let element = buffer + index * VECTOR_ELEMENT_BYTES;
+        for offset in (0..VECTOR_ELEMENT_BYTES).step_by(4) {
+            save_to_memory::<u32>(element + offset, 0x1111_1111);
+        }
+        if index < count {
+            unsafe { construct_empty_string(element + 8) };
+        }
+    }
+    save_to_memory::<u32>(this + vector, buffer);
+    save_to_memory::<u32>(this + vector + 4, buffer + count * VECTOR_ELEMENT_BYTES);
+    save_to_memory::<u32>(this + vector + 8, buffer + capacity * VECTOR_ELEMENT_BYTES);
+}
+
+/// Links `nodes` vanilla-allocated trick-list nodes (six strings each) after the type's own head node.
+fn add_trick_nodes(this: u32, nodes: u32) {
+    let head = word(this + 0x1ac);
+    for _ in 0..nodes {
+        let node = unsafe { OPERATOR_NEW.original()(TRICK_NODE_BYTES) } as u32;
+        for offset in (0..TRICK_NODE_BYTES).step_by(4) {
+            save_to_memory::<u32>(node + offset, NODE_FILLER);
+        }
+        for string in TRICK_NODE_STRINGS {
+            unsafe { construct_empty_string(node + string) };
+        }
+        let previous = word(head + 4);
+        save_to_memory::<u32>(node, head);
+        save_to_memory::<u32>(node + 4, previous);
+        save_to_memory::<u32>(previous, node);
+        save_to_memory::<u32>(head + 4, node);
+    }
+}
+
+static IMAGE_DELETES: std::sync::Mutex<Vec<(u32, u32)>> = std::sync::Mutex::new(Vec::new());
+
+/// Slot 0 of a fake list image's vtable: records `(this, flags)`.
+extern "thiscall" fn fake_image_delete(this: u32, flags: u32) {
+    IMAGE_DELETES.lock().unwrap().push((this, flags));
+}
+
+fn fake_image() -> u32 {
+    let vtable = leak_words(vec![fake_image_delete as extern "thiscall" fn(u32, u32) as usize as u32]);
+    leak_words(vec![vtable, 0])
+}
+
+/// `ZTUNITTYPE_DESTRUCTOR`: the destructor over types holding strings in each vector, trick nodes and a list image,
+/// the real body against the port. Pool freelists must return to where they started, and both poles must leave the same
+/// vtable words and call the image's destructor the same way.
+pub(crate) fn run_ztunittype_destructor_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNITTYPE_DESTRUCTOR";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let (type_string, subtype_string) = (VanillaString::new(TYPE_NAME), VanillaString::new(SUBTYPE_NAME));
+    let path = c_string("");
+    let mut cycles = 0u32;
+    for counts in [[0u32, 0, 0], [2, 0, 0], [0, 3, 0], [0, 0, 1], [1, 2, 3]] {
+        for spare in [0u32, 2] {
+            for nodes in [0u32, 1, 4] {
+                for image in [false, true] {
+                    let label = format!("counts={counts:?} spare={spare} nodes={nodes} image={image}");
+                    let mut deltas: Vec<Vec<i64>> = Vec::new();
+                    let mut states = Vec::new();
+                    for port in [false, true] {
+                        let fixture = unbuilt_standalone_unit_type(UnitTypeKind::Unit, LIFECYCLE_FILL);
+                        let this = fixture.address();
+                        let cycle_before = pool_lengths();
+                        construct_pole(false, this, &type_string, &subtype_string, &path);
+                        for (vector, count) in VECTOR_OFFSETS.into_iter().zip(counts) {
+                            fill_vector(this, vector, count, spare);
+                        }
+                        add_trick_nodes(this, nodes);
+                        let fake = if image { fake_image() } else { 0 };
+                        save_to_memory::<u32>(this + 0x178, fake);
+
+                        IMAGE_DELETES.lock().unwrap().clear();
+                        let before = pool_lengths();
+                        destroy_pole(port, this);
+                        let after = pool_lengths();
+                        deltas.push(pool_delta(&before, &after));
+                        let deletes: Vec<(bool, u32)> =
+                            std::mem::take(&mut *IMAGE_DELETES.lock().unwrap()).into_iter().map(|(object, flags)| (object == fake, flags)).collect();
+                        states.push((word(this), word(this + 0x174), word(this + 0x178), deletes));
+                        expect(&mut failures, &format!("{label}: port={port} guard intact"), fixture.guard_intact(), true);
+                        expect(&mut failures, &format!("{label}: port={port} pool freelists balanced"), pool_lengths(), cycle_before);
+                    }
+                    compare(&mut failures, &format!("{label}: pool freelist change of the destructor"), deltas[0].clone(), deltas[1].clone());
+                    compare(&mut failures, &format!("{label}: state after"), states[0].clone(), states[1].clone());
+                    expect(&mut failures, &format!("{label}: base vtable after"), states[1].0, module_address(BFENTITYTYPE_VTABLE_RVA));
+                    expect(&mut failures, &format!("{label}: list image vtable after"), states[1].1, module_address(LIST_IMAGE_BASE_VTABLE_RVA));
+                    expect(&mut failures, &format!("{label}: list image after"), states[1].2, 0);
+                    expect(&mut failures, &format!("{label}: image deletes"), states[1].3.clone(), if image { vec![(true, 1)] } else { Vec::new() });
+                    cycles += 1;
+                }
+            }
+        }
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: cycles={cycles}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTUNITTYPE_DELETING_DESTRUCTOR`: every flag byte over `operator_new` blocks, the real body against the port: the
+/// result, whether the block is kept, and the pool freelists.
+pub(crate) fn run_ztunittype_deleting_destructor_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNITTYPE_DELETING_DESTRUCTOR";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let (type_string, subtype_string) = (VanillaString::new(TYPE_NAME), VanillaString::new(SUBTYPE_NAME));
+    let path = c_string("");
+    let extent = UnitTypeKind::Unit.extent();
+    for flags in [0u8, 2, 0xfe, 1, 0xff, 3] {
+        for port in [false, true] {
+            let label = format!("flags={flags:#x} port={port}");
+            let memory = unsafe { OPERATOR_NEW.original()(extent) } as u32;
+            for offset in (0..extent).step_by(4) {
+                save_to_memory::<u32>(memory + offset, LIFECYCLE_FILL);
+            }
+            let cycle_before = pool_lengths();
+            construct_pole(false, memory, &type_string, &subtype_string, &path);
+            let returned = if port { unsafe { DESTRUCTOR_1.hooked()(memory as *const u32, flags) as u32 } } else { real::deleting_destructor(memory, flags) };
+            expect(&mut failures, &format!("{label}: returns this"), returned, memory);
+            expect(&mut failures, &format!("{label}: pool freelists balanced"), pool_lengths(), cycle_before);
+            if flags & 1 == 0 {
+                expect(&mut failures, &format!("{label}: object kept and torn down"), word(memory), module_address(BFENTITYTYPE_VTABLE_RVA));
+                unsafe { OPERATOR_DELETE.original()(memory) };
+            }
+        }
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTUNITTYPE_LOAD_DATA`: `loadData` over types holding strings in each vector, with the vtable swapped for a fake one
+/// whose load substeps are recording stubs (a real substep needs a loaded config). The three vectors must end empty
+/// with their buffers kept, the substeps must run in order, and the pool freelists must match the real body.
+pub(crate) fn run_ztunittype_load_data_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNITTYPE_LOAD_DATA";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let (type_string, subtype_string) = (VanillaString::new(TYPE_NAME), VanillaString::new(SUBTYPE_NAME));
+    let path = c_string("");
+    let expected_steps: Vec<u32> = LOAD_STEPS.iter().copied().chain([VTABLE_GET_NAME_ID]).collect();
+    let mut cycles = 0u32;
+    for counts in [[0u32, 0, 0], [2, 0, 0], [0, 3, 0], [0, 0, 1], [1, 2, 3]] {
+        for spare in [0u32, 2] {
+            let label = format!("counts={counts:?} spare={spare}");
+            let mut deltas: Vec<Vec<i64>> = Vec::new();
+            let mut observed = Vec::new();
+            for port in [false, true] {
+                let fixture = unbuilt_standalone_unit_type(UnitTypeKind::Unit, LIFECYCLE_FILL);
+                let this = fixture.address();
+                let cycle_before = pool_lengths();
+                construct_pole(false, this, &type_string, &subtype_string, &path);
+                for (vector, count) in VECTOR_OFFSETS.into_iter().zip(counts) {
+                    fill_vector(this, vector, count, spare);
+                }
+                let headers = |this: u32| -> Vec<[u32; 3]> { VECTOR_OFFSETS.iter().map(|&vector| [word(this + vector), word(this + vector + 4), word(this + vector + 8)]).collect() };
+                let headers_before = headers(this);
+
+                let real_vtable = word(this);
+                save_to_memory::<u32>(this, word(forward_type()));
+                take_steps();
+                let before = pool_lengths();
+                if port {
+                    unsafe { LOAD_DATA.hooked()(this as *const u32) };
+                } else {
+                    real::load_data(this);
+                }
+                let after = pool_lengths();
+                let steps = take_steps();
+                save_to_memory::<u32>(this, real_vtable);
+
+                deltas.push(pool_delta(&before, &after));
+                for (index, (b, a)) in headers_before.iter().zip(headers(this)).enumerate() {
+                    expect(&mut failures, &format!("{label}: port={port} vector {index} emptied, buffer kept"), a, [b[0], b[0], b[2]]);
+                }
+                expect(&mut failures, &format!("{label}: port={port} substeps"), steps.clone(), expected_steps.clone());
+                observed.push(steps);
+
+                real::destructor(this);
+                expect(&mut failures, &format!("{label}: port={port} guard intact"), fixture.guard_intact(), true);
+                expect(&mut failures, &format!("{label}: port={port} pool freelists balanced"), pool_lengths(), cycle_before);
+            }
+            compare(&mut failures, &format!("{label}: pool freelist change of loadData"), deltas[0].clone(), deltas[1].clone());
+            compare(&mut failures, &format!("{label}: substeps"), observed[0].clone(), observed[1].clone());
+            cycles += 1;
+        }
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: cycles={cycles}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// The offsets of the `ZTUnit` words its constructor writes for `ty`: those that come out equal over blocks filled with
+/// `0` and with `0xffffffff` (the rest is whatever the allocation held, which differs between two `createEntity` calls).
+fn written_unit_words(ty: u32) -> Vec<u32> {
+    let blocks: Vec<u32> = [0u32, 0xffff_ffff]
+        .into_iter()
+        .map(|fill| {
+            let block = unsafe { OPERATOR_NEW.original()(crate::ztunit::UNIT_SIZE) } as u32;
+            for offset in (0..crate::ztunit::UNIT_SIZE).step_by(4) {
+                save_to_memory::<u32>(block + offset, fill);
+            }
+            unsafe { ZTUNIT_CONSTRUCTOR.hooked()(block as *const u32, ty) };
+            block
+        })
+        .collect();
+    let written = (0..crate::ztunit::UNIT_SIZE).step_by(4).filter(|offset| word(blocks[0] + offset) == word(blocks[1] + offset)).collect();
+    for block in blocks {
+        unsafe { ZTUNIT_DESTRUCTOR_1.original()(block as *const u32, 1) };
+    }
+    written
+}
+
+/// `ZTUNITTYPE_CREATE_ENTITY_LIVE`: `createEntity` over a sample of the live world's unit types, the real body against
+/// the port: the unit's vtable, entity type and every word the `ZTUnit` constructor writes, with each side's own heap
+/// pointers compared by shape only.
+pub(crate) fn run_ztunittype_create_entity_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    const ENTITY_TYPE: u32 = 0x128;
+    let test_name = "ZTUNITTYPE_CREATE_ENTITY_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let types = live_unit_types();
+    let step = (types.len() / 24).max(1);
+    let (mut runs, mut compared) = (0u32, 0usize);
+    for &(ty, kind) in types.iter().step_by(step) {
+        let label = format!("{kind:?} type {ty:#x}");
+        let written = written_unit_words(ty);
+        if written.len() < 0x40 {
+            fail(&mut failures, format!("{label}: only {} words written by the constructor", written.len()));
+        }
+        let real_unit = real::create_entity(ty);
+        let port_unit = unsafe { CREATE_ENTITY.hooked()(ty as *const u32) } as u32;
+        if real_unit == 0 || port_unit == 0 || real_unit == port_unit {
+            fail(&mut failures, format!("{label}: real={real_unit:#x} port={port_unit:#x}"));
+            continue;
+        }
+        compare(&mut failures, &format!("{label}: vtable"), word(real_unit), word(port_unit));
+        expect(&mut failures, &format!("{label}: entity type"), word(port_unit + ENTITY_TYPE), ty);
+        expect(&mut failures, &format!("{label}: real entity type"), word(real_unit + ENTITY_TYPE), ty);
+        for &offset in &written {
+            let (a, b) = (word(real_unit + offset), word(port_unit + offset));
+            let heap_pointers = a > 0x10000 && b > 0x10000;
+            if a != b && !heap_pointers {
+                fail(&mut failures, format!("{label}: word +{offset:#x} real={a:#x} port={b:#x}"));
+            }
+        }
+        compared += written.len();
+        for unit in [real_unit, port_unit] {
+            unsafe { ZTUNIT_DESTRUCTOR_1.original()(unit as *const u32, 1) };
+        }
+        runs += 1;
+    }
+    if runs == 0 {
+        fail(&mut failures, "vacuous run".to_string());
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: unit types={} created={runs} words compared={compared}", types.len()));
     finish_test(test_name, failures, failure_log)
 }

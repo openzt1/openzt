@@ -386,8 +386,8 @@ pub(crate) fn run_bfunittype_small_bodies_live_test(failure_log: &mut Option<std
 
 // ------------ Forwards to `BFEntityType` (`getSoundRoot`, `loadBSFunctions`, `loadData`, `loadAnimations`) ------------ //
 
-const LOAD_STEPS: [u32; 8] = [0x70, 0x64, 0x6c, 0x74, 0x7c, 0x80, 0x88, 0x8c];
-const VTABLE_GET_NAME_ID: u32 = 0x20;
+pub(super) const LOAD_STEPS: [u32; 8] = [0x70, 0x64, 0x6c, 0x74, 0x7c, 0x80, 0x88, 0x8c];
+pub(super) const VTABLE_GET_NAME_ID: u32 = 0x20;
 const VTABLE_GET_ANIMATIONS_AI_FILE: u32 = 0x30;
 const ANIM_TABLE_SIZE: u32 = 0xd4;
 const FORWARD_TYPE_WORDS: usize = 0x50;
@@ -395,7 +395,7 @@ const FORWARD_TYPE_WORDS: usize = 0x50;
 static STEP_LOG: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static STEP_SCRIPT: [AtomicU32; 0x40] = [const { AtomicU32::new(1) }; 0x40];
 
-fn take_steps() -> Vec<u32> {
+pub(super) fn take_steps() -> Vec<u32> {
     std::mem::take(&mut *STEP_LOG.lock().unwrap())
 }
 
@@ -422,7 +422,7 @@ macro_rules! step_slots {
 }
 
 /// A zeroed fake type whose vtable holds the load substeps, a `getNameID` of `0` and a `getAnimationsAIFile` of null.
-fn forward_type() -> u32 {
+pub(super) fn forward_type() -> u32 {
     let mut vtable = vec![0u32; VTABLE_WORDS];
     step_slots!(vtable: 0x70, 0x64, 0x6c, 0x74, 0x7c, 0x80, 0x88, 0x8c);
     vtable[VTABLE_GET_NAME_ID as usize / 4] = fn_address(fake_name_id);
