@@ -1,4 +1,5 @@
-//! `BFEntityType`'s orchestration methods: `loadData`, `unloadData`, `create` and `createEntity`.
+//! `BFEntityType`'s orchestration methods: `loadData`, `unloadData`, `unloadAnimations`, `unloadSounds`, `create` and
+//! `createEntity`.
 //!
 //! Each calls overridable substeps through the type's vtable (subclasses such as `ZTStaffType`, `BFUnit` and
 //! `ZTAnimalType` override the slots), so every substep here is real vtable dispatch rather than a fixed
@@ -16,7 +17,7 @@
 
 use openzt_detour::generated::{
     bfentity::CONSTRUCTOR as BFENTITY_CONSTRUCTOR,
-    bfentitytype::{CREATE, CREATE_ENTITY, LOAD_DATA, LOAD_USER_DATA, UNLOAD_DATA},
+    bfentitytype::{CREATE, CREATE_ENTITY, LOAD_DATA, LOAD_USER_DATA, UNLOAD_ANIMATIONS, UNLOAD_DATA, UNLOAD_SOUNDS},
     msvc_std_basic_string::BASIC_STRING_0,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
 };
@@ -28,7 +29,14 @@ use super::leaves::is_user_type;
 use crate::bfentity::BFENTITY_SIZE;
 use crate::globals::get_module_base;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
+use crate::vanilla_rbtree::{rb_tree_clear, walk_nodes, MAP_NODE_SIZE};
 
+const ANIM_TABLE: u32 = std::mem::offset_of!(BFEntityType, anim_table) as u32;
+const SOUND_TABLE: u32 = std::mem::offset_of!(BFEntityType, sound_table) as u32;
+/// The `SNDSound*` value of a sound-table node.
+const SOUND_NODE_VALUE: u32 = 0x14;
+/// `SNDSound`'s unload slot; slot `+0x0` is its scalar-deleting destructor.
+const SOUND_VTABLE_UNLOAD: u32 = 0x10;
 const ELEMENTS: u32 = std::mem::offset_of!(BFEntityType, elements) as u32;
 const USER_DATA: u32 = std::mem::offset_of!(BFEntityType, user_data) as u32;
 const CONFIG_FILE: u32 = std::mem::offset_of!(BFEntityType, type_config_file) as u32;
@@ -87,6 +95,29 @@ pub(crate) unsafe fn unload_data(this: u32) {
     }
 }
 
+/// `BFEntityType::unloadAnimations` (`0x5008e7`): clears the animation table. Its keys and values are interned
+/// pointers the table does not own, so only the nodes go back to `PoolAlloc`'s freelist.
+pub(crate) unsafe fn unload_animations(this: u32) {
+    rb_tree_clear(this + ANIM_TABLE, MAP_NODE_SIZE);
+}
+
+/// `BFEntityType::unloadSounds` (`0x5008fe`): every `SNDSound` in the sound table is unloaded (vtable `+0x10`) and
+/// deleted through its own deleting destructor (vtable `+0x0`, flag 1), in key order, then the nodes are cleared.
+/// The sounds are vanilla objects, so vanilla's own destructor frees them.
+pub(crate) unsafe fn unload_sounds(this: u32) {
+    let head = unsafe { read_u32(this + SOUND_TABLE) };
+    let sounds: Vec<u32> = walk_nodes(head).map(|node| unsafe { read_u32(node + SOUND_NODE_VALUE) }).filter(|&sound| sound != 0).collect();
+    for sound in sounds {
+        let unload: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(sound, SOUND_VTABLE_UNLOAD) };
+        let delete: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(sound, 0) };
+        unsafe {
+            unload(sound);
+            delete(sound, 1);
+        }
+    }
+    rb_tree_clear(this + SOUND_TABLE, MAP_NODE_SIZE);
+}
+
 /// `BFEntityType::create` (`0x412669`): bumps the entity serial counter, makes the entity through the type's own
 /// `createEntity` (vtable `+0x5c`) and initialises it through the entity's own `init` (vtable `+0x108`).
 pub(crate) unsafe fn create(this: u32, flag: bool) -> u32 {
@@ -126,6 +157,16 @@ mod detours {
         unsafe { unload_data(this as u32) }
     }
 
+    #[detour(UNLOAD_ANIMATIONS)]
+    unsafe extern "thiscall" fn unload_animations_detour(this: *const u32) {
+        unsafe { unload_animations(this as u32) }
+    }
+
+    #[detour(UNLOAD_SOUNDS)]
+    unsafe extern "thiscall" fn unload_sounds_detour(this: *const u32) {
+        unsafe { unload_sounds(this as u32) }
+    }
+
     #[detour(CREATE)]
     unsafe extern "thiscall" fn create_detour(this: *const u32, flag: bool) -> *const i32 {
         unsafe { create(this as u32, flag) as *const i32 }
@@ -144,6 +185,12 @@ mod detours {
         }
         pub(crate) fn unload_data(this: u32) {
             unsafe { super::UNLOAD_DATA_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn unload_animations(this: u32) {
+            unsafe { super::UNLOAD_ANIMATIONS_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn unload_sounds(this: u32) {
+            unsafe { super::UNLOAD_SOUNDS_DETOUR.call(this as *const u32) }
         }
         pub(crate) fn create(this: u32, flag: bool) -> u32 {
             unsafe { super::CREATE_DETOUR.call(this as *const u32, flag) as u32 }

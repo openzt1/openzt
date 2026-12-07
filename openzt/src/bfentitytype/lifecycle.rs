@@ -7,14 +7,14 @@
 //! - the five strings (`+0x10`, `+0x98`, `+0xa4`, `+0xdc`, `+0xf4`) by vanilla's `basic_string(cap = 8)` constructor
 //!   (`0x404cf4`) and destructor (`0x4012ba`);
 //! - the animation and sound tables (`+0xd0`, `+0xe8`) by the `map` constructor `0x404b91` (head node from the 0x18-byte
-//!   freelist `0x638008`) and the tree clears `0x500927`/`0x500937`; the head nodes go back to that freelist directly;
+//!   freelist `0x638008`) and `vanilla_rbtree`'s clear; the head nodes go back to that freelist directly;
 //! - the two `BFConfigFile`s (`+0x80`, `+0x8c`) by the vanilla tree constructors `0x401e21`/`0x4b3805` and
 //!   `BFConfigFile::release` (`0x40a5bc`), so their `tree_root` is a real header node; the clear `0x401e85` and the
 //!   return of the head node to the 0x20-byte freelist `0x63800c` follow in the destructor;
 //! - the vectors by `0x4012e8` (`vector<int>`), `0x402970`/`0x40dce2` (buffer free for 12/20-byte elements) and the
 //!   element destroyers `0x4f255f`/`0x500eb1`.
 //!
-//! The constructor ends by calling vanilla's `setType` (`0x4be24e`) and `setSubtype` (`0x4be30f`).
+//! The constructor ends with the ported `setType` and `setSubtype`.
 //!
 //! ## Differences from vanilla
 //! - `+0x34` (the replace-colour count) is zeroed; vanilla leaves it as the allocation held it until `loadColorRepInfo`
@@ -28,9 +28,9 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    bfconfigfile::RELEASE as CONFIG_RELEASE,
+    bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, RELEASE as CONFIG_RELEASE},
     bfentitytype::{CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, SET_SUBTYPE, SET_TYPE},
-    msvc_std_basic_string::{BASIC_STRING_0, BASIC_STRING_4},
+    msvc_std_basic_string::{APPEND_RANGE, BASIC_STRING_0, BASIC_STRING_4},
     msvc_std_mapint_float::TREE as MAP_TREE,
     msvc_std_tree32::TREE32_FLAG,
     msvc_std_vector_t_4::VECTOR_T_4,
@@ -43,6 +43,7 @@ use tracing::error;
 use super::orchestration::unload_data;
 use crate::globals::get_module_base;
 use crate::util::{function_at, get_from_memory, save_to_memory};
+use crate::vanilla_rbtree::{rb_tree_clear, MAP_NODE_SIZE};
 
 /// `ISRItemInitializer`'s vtable (`0x630d2c`), the one the constructor starts with.
 const VTABLE_INITIALIZER_RVA: u32 = 0x0023_0d2c;
@@ -172,12 +173,60 @@ pub(crate) unsafe fn construct(this: u32, type_name: u32, subtype: u32, config_p
         construct_string(this + SOUND_SECTION);
 
         write_u32(this, module_address(VTABLE_BFENTITYTYPE_RVA));
-        SET_TYPE.original()(this as *const u32, type_name as *const u32, config_path as *const i8);
-        SET_SUBTYPE.original()(this as *const u32, subtype as *const u32);
+        set_type(this, type_name, config_path);
+        set_subtype(this, subtype);
         write_u32(this + 0x78, 0);
         write_u32(this + 0x7c, 0);
     }
     this
+}
+
+/// Whether the string object at `string` holds no characters.
+fn string_is_empty(string: u32) -> bool {
+    read(string) == read(string + 4)
+}
+
+/// `std::string::assign(first, last)` of the string object at `source` into the one at `target`, as vanilla inlines it:
+/// the characters both strings have room for are copied over, a longer source then goes through vanilla's `append`
+/// (which owns the growth policy), and a shorter one cuts the target at the copied length.
+unsafe fn assign_string(target: u32, source: u32) {
+    let (first, last) = (read(source), read(source + 4));
+    let (begin, end) = (read(target), read(target + 4));
+    let (source_len, target_len) = (last.wrapping_sub(first), end.wrapping_sub(begin));
+    let copied = source_len.min(target_len);
+    for offset in 0..copied {
+        write_u8(begin + offset, get_from_memory::<u8>(first + offset));
+    }
+    if source_len > copied {
+        unsafe { APPEND_RANGE.original()(target as *const c_void, (first + copied) as *const u32, last as *const u32, 0) };
+    } else if copied < target_len {
+        write_u8(begin + copied, 0);
+        write_u32(target + 4, begin + copied);
+    }
+}
+
+/// `BFEntityType::setType` (`0x4be24e`): sets the type name (the string object `type_name`) and, when `config_path` (a C
+/// string) is non-empty, loads that file into the type's own config. An empty name changes nothing, config included.
+/// A null `config_path` counts as empty (vanilla dereferences it).
+pub(crate) unsafe fn set_type(this: u32, type_name: u32, config_path: u32) {
+    if string_is_empty(type_name) {
+        return;
+    }
+    if type_name != this + ZT_TYPE {
+        unsafe { assign_string(this + ZT_TYPE, type_name) };
+    }
+    if config_path != 0 && get_from_memory::<u8>(config_path) != 0 {
+        unsafe { CONFIG_ATTEMPT.original()((this + TYPE_CONFIG_FILE) as *const u32, config_path as *const i8) };
+    }
+}
+
+/// `BFEntityType::setSubtype` (`0x4be30f`): sets the subtype name from the string object `subtype`; an empty name changes
+/// nothing.
+pub(crate) unsafe fn set_subtype(this: u32, subtype: u32) {
+    if string_is_empty(subtype) || subtype == this + ZT_SUB_TYPE {
+        return;
+    }
+    unsafe { assign_string(this + ZT_SUB_TYPE, subtype) };
 }
 
 /// `BFEntityType::~BFEntityType` (`0x500783`): tears the type down without freeing it. The vtable is reset first so the
@@ -190,13 +239,11 @@ pub(crate) unsafe fn destroy(this: u32) {
         unload_data(this);
 
         destroy_string(this + SOUND_SECTION);
-        let clear_sound_table: unsafe extern "thiscall" fn(u32) = function_at(TREE_CLEAR_SOUND_ADDRESS);
-        clear_sound_table(this + SOUND_TABLE);
+        rb_tree_clear(this + SOUND_TABLE, MAP_NODE_SIZE);
         return_head_node(read(this + SOUND_TABLE), MAP_NODE_FREELIST_RVA);
 
         destroy_string(this + ANIM_SECTION);
-        let clear_anim_table: unsafe extern "thiscall" fn(u32) = function_at(TREE_CLEAR_ANIM_ADDRESS);
-        clear_anim_table(this + ANIM_TABLE);
+        rb_tree_clear(this + ANIM_TABLE, MAP_NODE_SIZE);
         return_head_node(read(this + ANIM_TABLE), MAP_NODE_FREELIST_RVA);
 
         destroy_string(this + ZT_SUB_TYPE);
@@ -250,9 +297,6 @@ pub(crate) unsafe fn destroy_and_delete(this: u32, flags: u8) -> u32 {
 
 /// `0x4b3805`: the default tree constructor for the second config file (thiscall, no stack arguments).
 const TREE32_DEFAULT_ADDRESS: u32 = 0x004b_3805;
-/// `0x500937`/`0x500927`: clears the sound and animation `map`s (thiscall, no stack arguments).
-const TREE_CLEAR_SOUND_ADDRESS: u32 = 0x0050_0937;
-const TREE_CLEAR_ANIM_ADDRESS: u32 = 0x0050_0927;
 /// `0x401e85`: clears a `BFConfigFile`'s tree (thiscall, no stack arguments).
 const TREE_CLEAR_CONFIG_ADDRESS: u32 = 0x0040_1e85;
 /// `0x4f255f`: `vector<int>` destroy (thiscall, `RET 4`; bit 0 of the argument frees the object).
@@ -282,11 +326,27 @@ mod detours {
         unsafe { destroy_and_delete(this as u32, flags) as *const i32 }
     }
 
+    #[detour(SET_TYPE)]
+    unsafe extern "thiscall" fn set_type_detour(this: *const u32, type_name: *const u32, config_path: *const i8) {
+        unsafe { set_type(this as u32, type_name as u32, config_path as u32) }
+    }
+
+    #[detour(SET_SUBTYPE)]
+    unsafe extern "thiscall" fn set_subtype_detour(this: *const u32, subtype: *const u32) {
+        unsafe { set_subtype(this as u32, subtype as u32) }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
         pub(crate) fn constructor(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
             unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, type_name as *const u32, subtype as *const u32, config_path as *const i8) as u32 }
+        }
+        pub(crate) fn set_type(this: u32, type_name: u32, config_path: u32) {
+            unsafe { super::SET_TYPE_DETOUR.call(this as *const u32, type_name as *const u32, config_path as *const i8) };
+        }
+        pub(crate) fn set_subtype(this: u32, subtype: u32) {
+            unsafe { super::SET_SUBTYPE_DETOUR.call(this as *const u32, subtype as *const u32) };
         }
         pub(crate) fn destructor(this: u32) {
             unsafe { super::DESTRUCTOR_0_DETOUR.call(this as *const u32) };

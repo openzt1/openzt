@@ -18,7 +18,7 @@ use openzt_detour::generated::{
     bfanimcache::FIND_ANIM as CACHE_FIND_ANIM,
     bfconfigfile::GET_KEYS,
     bfentitytype::{
-        FIND_ANIM as TYPE_FIND_ANIM, GET_BASE_ANIM, GET_BASE_USER_ID, GET_ICON_NAME, GET_USER_DATA, GET_USER_DATA_INDEX, IS_USER_TYPE, IS_USER_TYPE_ID, IS_WALKABLE_BY, NUM_ICONS,
+        FIND_ANIM as TYPE_FIND_ANIM, GET_ANIMATIONS_AIFILE, GET_BASE_ANIM, IS_CAST_CLASS, IS_CLASS, GET_BASE_USER_ID, GET_ICON_NAME, GET_USER_DATA, GET_USER_DATA_INDEX, IS_USER_TYPE, IS_USER_TYPE_ID, IS_WALKABLE_BY, NUM_ICONS,
         SET_AVAILABLE,
     },
     poolalloc::DEALLOCATE as POOL_DEALLOCATE,
@@ -27,6 +27,8 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use super::base::BFEntityType;
+use super::config::own_config;
+use crate::vanilla_string::object_bytes;
 use crate::bfentity::ENTITY_TYPE;
 use crate::bfunit::bfunit_offsets::MOVE_MODE as UNIT_MOVE_MODE;
 use crate::globals::get_module_base;
@@ -227,6 +229,32 @@ pub(crate) unsafe fn get_base_anim(this: u32) -> u32 {
 
 const ANIM_CACHE_RVA: u32 = 0x0023_8044;
 
+const VTABLE_GET_CLASS: u32 = 0x14;
+
+/// `BFEntityType::getAnimationsAIFile` (`0x401fc8`): the type's own config file, or null until one is loaded.
+pub(crate) unsafe fn get_animations_ai_file(this: u32) -> u32 {
+    own_config(this)
+}
+
+/// The string object `getClass` (vtable `+0x14`) returns, through the type's own slot.
+unsafe fn class_object(this: u32) -> u32 {
+    let get_class: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(this, VTABLE_GET_CLASS) };
+    unsafe { get_class(this) }
+}
+
+/// `BFEntityType::isClass` (`0x402232`): whether the type's class name (a string object) equals the string object
+/// `name`. A null class object never matches (vanilla dereferences it).
+pub(crate) unsafe fn is_class(this: u32, name: u32) -> bool {
+    let class = unsafe { class_object(this) };
+    class != 0 && object_bytes(class) == object_bytes(name)
+}
+
+/// `BFEntityType::isCastClass` (`0x40fb6a`): whether the type's class object is the very object `class` (identity, not
+/// content).
+pub(crate) unsafe fn is_cast_class(this: u32, class: u32) -> bool {
+    unsafe { class_object(this) == class }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -276,6 +304,21 @@ mod detours {
         unsafe { is_walkable_by(this as u32, other as u32) }
     }
 
+    #[detour(GET_ANIMATIONS_AIFILE)]
+    unsafe extern "thiscall" fn get_animations_ai_file_detour(this: *const u32) -> *const u32 {
+        unsafe { get_animations_ai_file(this as u32) as *const u32 }
+    }
+
+    #[detour(IS_CLASS)]
+    unsafe extern "thiscall" fn is_class_detour(this: *const u32, name: *const i8) -> u32 {
+        unsafe { is_class(this as u32, name as u32) as u32 }
+    }
+
+    #[detour(IS_CAST_CLASS)]
+    unsafe extern "thiscall" fn is_cast_class_detour(this: *const u32, class: *const i8) -> bool {
+        unsafe { is_cast_class(this as u32, class as u32) }
+    }
+
     #[detour(GET_BASE_ANIM)]
     unsafe extern "fastcall" fn get_base_anim_detour(this: *const u32) -> *const i8 {
         unsafe { get_base_anim(this as u32) as *const i8 }
@@ -310,6 +353,15 @@ mod detours {
         }
         pub(crate) fn is_walkable_by(this: u32, other: u32) -> u32 {
             unsafe { super::IS_WALKABLE_BY_DETOUR.call(this as *const u32, other as *const u32) }
+        }
+        pub(crate) fn get_animations_ai_file(this: u32) -> u32 {
+            unsafe { super::GET_ANIMATIONS_AIFILE_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn is_class(this: u32, name: u32) -> bool {
+            unsafe { super::IS_CLASS_DETOUR.call(this as *const u32, name as *const i8) & 0xff != 0 }
+        }
+        pub(crate) fn is_cast_class(this: u32, class: u32) -> bool {
+            unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
         }
         pub(crate) fn get_base_anim(this: u32) -> u32 {
             unsafe { super::GET_BASE_ANIM_DETOUR.call(this as *const u32) as u32 }

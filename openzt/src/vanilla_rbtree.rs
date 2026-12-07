@@ -207,6 +207,11 @@ fn rb_decrement(node: u32) -> u32 {
 /// `node_size` is `SET_NODE_SIZE` for a set and `MAP_NODE_SIZE` for the show-portal map, whose
 /// nodes carry a zero-initialised value word at `+0x14`. Returns the new node.
 fn rb_set_insert_node(container: u32, parent: u32, key: u32, node_size: u32) -> u32 {
+    rb_insert_node_by(container, parent, key, node_size, &|a, b| a < b)
+}
+
+/// [`rb_set_insert_node`] for any key order: `key_less(a, b)` is the container's comparator over the raw key words.
+fn rb_insert_node_by(container: u32, parent: u32, key: u32, node_size: u32, key_less: &dyn Fn(u32, u32) -> bool) -> u32 {
     let head: u32 = get_from_memory(container);
     let root_addr = head + 0x4;
     let node = alloc_node(node_size);
@@ -217,7 +222,7 @@ fn rb_set_insert_node(container: u32, parent: u32, key: u32, node_size: u32) -> 
         }
     }
 
-    if parent == head || key < rb_key(parent) {
+    if parent == head || key_less(key, rb_key(parent)) {
         save_to_memory(parent + 0x8, node);
         if parent == head {
             save_to_memory(head + 0x4, node);
@@ -290,6 +295,63 @@ pub fn rb_find(container: u32, key: u32) -> Option<u32> {
         }
     }
     (candidate != head && rb_key(candidate) <= key).then_some(candidate)
+}
+
+/// The unsigned byte-wise `strcmp` order of the NUL-terminated strings at `a` and `b`: the comparator of vanilla's
+/// `map<const char*, T>` (`searchConfigMethod`, `0x409922`).
+pub fn compare_c_strings(a: u32, b: u32) -> std::cmp::Ordering {
+    let mut offset = 0;
+    loop {
+        let (left, right) = (get_from_memory::<u8>(a + offset), get_from_memory::<u8>(b + offset));
+        if left != right {
+            return left.cmp(&right);
+        }
+        if left == 0 {
+            return std::cmp::Ordering::Equal;
+        }
+        offset += 1;
+    }
+}
+
+/// The first node of a `map<const char*, T>` at `container` whose key is not before the C string `key`, or the head
+/// node when there is none (`0x409922`).
+pub fn rb_lower_bound_c_string(container: u32, key: u32) -> u32 {
+    let head: u32 = get_from_memory(container);
+    let mut candidate = head;
+    let mut node = rb_parent(head);
+    while node != 0 {
+        if compare_c_strings(rb_key(node), key) == std::cmp::Ordering::Less {
+            node = rb_right(node);
+        } else {
+            candidate = node;
+            node = rb_left(node);
+        }
+    }
+    candidate
+}
+
+/// The node of a `map<const char*, T>` at `container` whose key spells the C string `key`.
+pub fn rb_find_c_string(container: u32, key: u32) -> Option<u32> {
+    let head: u32 = get_from_memory(container);
+    let node = rb_lower_bound_c_string(container, key);
+    (node != head && compare_c_strings(key, rb_key(node)) != std::cmp::Ordering::Less).then_some(node)
+}
+
+/// `map<const char*, T>::operator[]`'s insert half over a map with `0x18`-byte nodes: the node for the C string `key`
+/// (the pointer is stored as the key, not copied), inserting a zero-valued node from `PoolAlloc` when absent.
+pub fn rb_c_string_map_find_or_insert(container: u32, key: u32) -> u32 {
+    if let Some(node) = rb_find_c_string(container, key) {
+        return node;
+    }
+    let head: u32 = get_from_memory(container);
+    let mut parent = head;
+    let mut node = rb_parent(head);
+    while node != 0 {
+        parent = node;
+        node = if compare_c_strings(key, rb_key(node)) == std::cmp::Ordering::Less { rb_left(node) } else { rb_right(node) };
+    }
+    let less = |a: u32, b: u32| compare_c_strings(a, b) == std::cmp::Ordering::Less;
+    rb_insert_node_by(container, parent, key, MAP_NODE_SIZE, &less)
 }
 
 /// `std::map<ZTHabitat*, ZTFence*>::operator[]`'s insert half over the show-portal map at `container`
@@ -883,5 +945,51 @@ mod tests {
         }
         check_tree(container, &[0x3, 0x5, 0x9]);
         rb_tree_clear(container, SET_NODE_SIZE);
+    }
+
+    fn leak_c_string(text: &str) -> u32 {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.push(0);
+        Box::leak(bytes.into_boxed_slice()).as_ptr() as u32
+    }
+
+    #[test]
+    fn c_string_compare_is_unsigned_bytewise() {
+        let (a, b, high, low) = (leak_c_string("abc"), leak_c_string("abd"), leak_c_string("\u{e9}"), leak_c_string("z"));
+        assert_eq!(compare_c_strings(a, a), std::cmp::Ordering::Equal);
+        assert_eq!(compare_c_strings(a, b), std::cmp::Ordering::Less);
+        assert_eq!(compare_c_strings(leak_c_string("ab"), a), std::cmp::Ordering::Less);
+        assert_eq!(compare_c_strings(leak_c_string(""), a), std::cmp::Ordering::Less);
+        // 0xc3 sorts after 'z' as an unsigned byte, as vanilla's strcmp does.
+        assert_eq!(compare_c_strings(high, low), std::cmp::Ordering::Greater);
+    }
+
+    #[test]
+    fn c_string_map_find_or_insert_keeps_order_and_balance() {
+        let container = new_tree();
+        let mut rng = Rng(0x2545_f491);
+        let mut expected: BTreeMap<Vec<u8>, u32> = BTreeMap::new();
+        for _ in 0..400 {
+            let text = format!("key_{}", rng.next() % 150);
+            let key = leak_c_string(&text);
+            let node = rb_c_string_map_find_or_insert(container, key);
+            let first_time = !expected.contains_key(text.as_bytes());
+            if first_time {
+                assert_eq!(get_from_memory::<u32>(node + 0x14), 0, "a new node's value is zero");
+                expected.insert(text.as_bytes().to_vec(), node);
+            }
+            assert_eq!(expected[text.as_bytes()], node, "{text} resolves to its first node");
+            // The lookup finds the node through a different pointer with the same text.
+            assert_eq!(rb_find_c_string(container, leak_c_string(&text)), Some(node));
+        }
+        let head = head_of(container);
+        let in_order: Vec<Vec<u8>> = walk_nodes(head).map(|node| crate::vanilla_string::c_string_bytes(rb_key(node))).collect();
+        assert_eq!(in_order, expected.keys().cloned().collect::<Vec<_>>());
+        assert_eq!(get_from_memory::<u32>(container + 4) as usize, expected.len());
+        black_height(rb_parent(head), head);
+        assert_eq!(rb_find_c_string(container, leak_c_string("missing")), None);
+        assert_eq!(rb_lower_bound_c_string(container, leak_c_string("zzz")), head);
+        rb_tree_clear(container, MAP_NODE_SIZE);
+        check_tree(container, &[]);
     }
 }

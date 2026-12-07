@@ -1,4 +1,4 @@
-//! `BFEntityType`'s resource loaders: `loadIcons` (and its no-argument form), `loadSounds`, `loadColorRepInfo` and
+//! `BFEntityType`'s resource loaders: `loadAnimations`, `loadIcons` (and its no-argument form), `loadSounds`, `loadColorRepInfo` and
 //! `loadUserData`.
 //!
 //! Like `config.rs`, every read goes through the type's config files with vanilla's own getters, and the type is
@@ -27,7 +27,7 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_KEYS, GET_STRING as CONFIG_GET_STRING},
     bfapp::LOAD_STRING,
-    bfentitytype::{LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS, LOAD_USER_DATA},
+    bfentitytype::{LOAD_ANIMATIONS, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS, LOAD_USER_DATA},
     gxgraphicsmgr::{COPY_PALETTE_MAP, LOAD_PALETTE_MAP},
     msvc_std_basic_string::ASSIGN_RANGE,
     poolalloc::DEALLOCATE_N_4,
@@ -42,8 +42,8 @@ use super::base::BFEntityType;
 use super::config::{animations_ai_file, call_get_class, module_address, own_config, section_name, string_list};
 use crate::pool_vec::PoolVec;
 use crate::string_registry::GLOBAL_BFAPP;
-use crate::util::{function_at, get_from_memory, save_to_memory, virtual_method};
-use crate::vanilla_string::{c_string_bytes, object_bytes};
+use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method};
+use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 use crate::vanilla_vector::{assign_words, push_word};
 
 const CONFIG_FILE: u32 = std::mem::offset_of!(BFEntityType, type_config_file) as u32;
@@ -174,6 +174,18 @@ pub(crate) unsafe fn load_icons(this: u32, prefix: u32) -> bool {
     }
     assign_words(this + ICON_NAMES, list.begin(), list.end());
     true
+}
+
+/// The shared `loadAnimations(prefix)` body (`0x4b4622`, labelled `ZTAnimalType::meth_0x4b4622`; thiscall, `RET 4`):
+/// `ZTAnimalType` and `ZTGuestType` call it with their own prefix.
+const LOAD_ANIMATIONS_WITH_PREFIX_ADDRESS: u32 = 0x004b_4622;
+
+/// `BFEntityType::loadAnimations` (`0x4bae0a`): the shared body with an empty prefix string. Subclasses override
+/// vtable `+0x7c` with their own prefix; only this base slot is detoured.
+pub(crate) unsafe fn load_animations(this: u32) -> bool {
+    let prefix = VanillaString::new("");
+    let load: unsafe extern "thiscall" fn(u32, *const VanillaString) -> u32 = unsafe { function_at(LOAD_ANIMATIONS_WITH_PREFIX_ADDRESS) };
+    low_byte_bool(unsafe { load(this, &prefix) })
 }
 
 /// `BFEntityType::loadIcons_noargs` (`0x4bae81`): the `Icon`/`Icon` list of the type's animations config
@@ -420,6 +432,11 @@ mod detours {
         unsafe { load_icons_noargs(this as u32) as u32 }
     }
 
+    #[detour(LOAD_ANIMATIONS)]
+    unsafe extern "thiscall" fn load_animations_detour(this: *const u32) -> bool {
+        unsafe { load_animations(this as u32) }
+    }
+
     #[detour(LOAD_SOUNDS)]
     unsafe extern "thiscall" fn load_sounds_detour(this: *const u32) -> u32 {
         unsafe { load_sounds(this as u32) as u32 }
@@ -443,6 +460,9 @@ mod detours {
         }
         pub(crate) fn load_icons_noargs(this: u32) -> bool {
             unsafe { super::LOAD_ICONS_NOARGS_DETOUR.call(this as *const u32) & 0xff != 0 }
+        }
+        pub(crate) fn load_animations(this: u32) -> bool {
+            unsafe { super::LOAD_ANIMATIONS_DETOUR.call(this as *const u32) }
         }
         pub(crate) fn load_sounds(this: u32) -> bool {
             unsafe { super::LOAD_SOUNDS_DETOUR.call(this as *const u32) & 0xff != 0 }

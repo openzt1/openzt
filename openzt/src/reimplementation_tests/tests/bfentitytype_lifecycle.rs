@@ -424,3 +424,84 @@ pub(crate) fn run_bfentitytype_derived_chain_test(failure_log: &mut Option<std::
     }
     finish_test(test_name, failures, failure_log)
 }
+
+/// `BFENTITYTYPE_SET_TYPE`: `setType` and `setSubtype` over types built by vanilla's constructor, from every combination of
+/// an initial name (empty, short, longer than the string's capacity) and a new one (empty, shorter, equal length, same
+/// text, much longer, the string itself). The string's bytes, capacity and terminator, the config, and the pool
+/// freelists must match the real body.
+pub(crate) fn run_bfentitytype_set_type_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::bfentitytype::{SET_SUBTYPE, SET_TYPE};
+
+    let test_name = "BFENTITYTYPE_SET_TYPE";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    // The first attempt at a missing file allocates once (a lookup cache), whichever pole runs it; do it before measuring.
+    {
+        let (fixture, type_string, empty_path) = (Fixture::new(0), VanillaString::new("openzt_set_type_warmup"), c_string(""));
+        real::constructor(fixture.address(), type_string.as_ptr() as u32, type_string.as_ptr() as u32, empty_path.as_ptr() as u32);
+        let missing = c_string(MISSING_CONFIG);
+        real::set_type(fixture.address(), type_string.as_ptr() as u32, missing.as_ptr() as u32);
+        real::destructor(fixture.address());
+    }
+
+    let initial_names = ["", "ab", "elephant", "a_name_much_longer_than_the_initial_capacity_of_eight"];
+    let new_names: [Option<&str>; 8] = [Some(""), Some("x"), Some("ab"), Some("elephant"), Some("eleph"), Some("a_name_much_longer_than_the_initial_capacity_of_eight"), Some("a_name_much_longer_than_the_initial_capacity_of_eight_and_then_some"), None];
+    let paths = ["", MISSING_CONFIG];
+    let mut runs = 0u32;
+    for initial in initial_names {
+        for new_name in new_names {
+            for path in paths {
+                for subtype in [false, true] {
+                    let label = format!("initial={initial:?} new={new_name:?} path={path:?} subtype={subtype}");
+                    let slot = if subtype { 0xa4u32 } else { 0x98 };
+                    let (real_fixture, port_fixture) = (Fixture::new(0xa5a5_a5a5), Fixture::new(0xa5a5_a5a5));
+                    let (type_string, subtype_string, empty_path) = (VanillaString::new("openzt_set_type"), VanillaString::new(initial), c_string(""));
+                    for (pole, fixture) in [real_fixture.address(), port_fixture.address()].into_iter().enumerate() {
+                        let (type_arg, subtype_arg) = if subtype { (type_string.as_ptr(), subtype_string.as_ptr()) } else { (subtype_string.as_ptr(), type_string.as_ptr()) };
+                        if pole == 0 {
+                            real::constructor(fixture, type_arg as u32, subtype_arg as u32, empty_path.as_ptr() as u32);
+                        } else {
+                            unsafe { CONSTRUCTOR.hooked()(fixture as *const u32, type_arg, subtype_arg, empty_path.as_ptr() as *const i8) };
+                        }
+                    }
+                    let config_path = c_string(path);
+                    let replacement = new_name.map(VanillaString::new);
+                    let before = pool_lengths();
+                    let mut deltas: Vec<Vec<i64>> = Vec::new();
+                    for (pole, fixture) in [real_fixture.address(), port_fixture.address()].into_iter().enumerate() {
+                        let argument = replacement.as_ref().map_or(fixture + slot, |string| string.as_ptr() as u32);
+                        let start = pool_lengths();
+                        if subtype {
+                            if pole == 0 {
+                                real::set_subtype(fixture, argument);
+                            } else {
+                                unsafe { SET_SUBTYPE.hooked()(fixture as *const u32, argument as *const u32) };
+                            }
+                        } else if pole == 0 {
+                            real::set_type(fixture, argument, config_path.as_ptr() as u32);
+                        } else {
+                            unsafe { SET_TYPE.hooked()(fixture as *const u32, argument as *const u32, config_path.as_ptr() as *const i8) };
+                        }
+                        let end = pool_lengths();
+                        deltas.push(start.iter().zip(&end).map(|(a, b)| *b as i64 - *a as i64).collect());
+                    }
+                    let _ = before;
+                    compare(&mut failures, &format!("{label}: string"), string_state(real_fixture.address() + slot), string_state(port_fixture.address() + slot));
+                    compare(&mut failures, &format!("{label}: other string"), string_state(real_fixture.address() + (0x98 + 0xa4 - slot)), string_state(port_fixture.address() + (0x98 + 0xa4 - slot)));
+                    compare(&mut failures, &format!("{label}: config"), tree_shape(real_fixture.address() + 0x80), tree_shape(port_fixture.address() + 0x80));
+                    compare(&mut failures, &format!("{label}: pool freelist change"), deltas[0].clone(), deltas[1].clone());
+                    if let Some(name) = new_name {
+                        if !name.is_empty() {
+                            expect(&mut failures, &format!("{label}: new name"), object_bytes(port_fixture.address() + slot), name.as_bytes().to_vec());
+                        }
+                    }
+                    destroy_pair(&mut failures, &label, &real_fixture, &port_fixture);
+                    runs += 1;
+                }
+            }
+        }
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs}"));
+    finish_test(test_name, failures, failure_log)
+}

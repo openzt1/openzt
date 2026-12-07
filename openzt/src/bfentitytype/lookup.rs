@@ -2,9 +2,9 @@
 //!
 //! The type is read and written in place at its vanilla offsets (style 1). The two lookup tables (`anim_table` at
 //! `+0xd0`, `sound_table` at `+0xe8`) are vanilla `map<const char*, ...>` trees ordered by an unsigned byte-wise
-//! `strcmp`; their nodes (0x18 bytes) are allocated from vanilla's freelist, so a lookup walks them in Rust but every
-//! insertion goes through vanilla's own insert helper (`0x40c985`), and the `map<string, uint>` behind `getUnitCount`
-//! (`0x63e260`) is kept in vanilla the same way (`0x4527c8`). Key pointers are the config's interned strings and are
+//! `strcmp`; their nodes (0x18 bytes) come from vanilla's freelist. Lookups and inserts run in Rust through
+//! `vanilla_rbtree` (nodes from `PoolAlloc`'s own freelist), and the `map<string, uint>` behind `getUnitCount`
+//! (`0x63e260`) is kept in vanilla through its insert helper (`0x4527c8`). Key pointers are the config's interned strings and are
 //! not owned. The animation and sound config getters, `BFAnimCache` and the sound manager stay in vanilla.
 //!
 //! Subclasses override `getAnimRoot`/`getSoundRoot` (vtable `+0x28`/`+0x2c`), `getClass` (`+0x14`) and the two config
@@ -39,6 +39,7 @@ use super::base::BFEntityType;
 use super::config::{animations_ai_file, call_get_class, module_address, string_list};
 use crate::pool_vec::PoolVec;
 use crate::util::{function_at, get_from_memory, save_to_memory, virtual_method};
+use crate::vanilla_rbtree::{rb_c_string_map_find_or_insert as c_string_entry, rb_find_c_string as find_c_string};
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 
 const ANIM_TABLE: u32 = std::mem::offset_of!(BFEntityType, anim_table) as u32;
@@ -62,9 +63,6 @@ const UNIT_COUNTS_RVA: u32 = 0x0023_e260;
 
 /// `BFAnimCache::getKey` (`0x40c904`): the interned copy of a path, or null. `thiscall(cache, path)`, `RET 4`.
 const ANIM_CACHE_GET_KEY_ADDRESS: u32 = 0x0040_c904;
-/// Vanilla's `insert(hint, pair)` for a `map<const char*, T>` (`0x40c985`): `thiscall(map, out iterator, hint node,
-/// &pair)`, `RET 0xc`.
-const C_STRING_MAP_INSERT_ADDRESS: u32 = 0x0040_c985;
 /// The same for the `map<string, uint>` (`0x4527c8`).
 const STRING_MAP_INSERT_ADDRESS: u32 = 0x0045_27c8;
 
@@ -100,58 +98,6 @@ fn read_u8(address: u32) -> u8 {
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|window| window == needle)
-}
-
-/// The unsigned byte-wise `strcmp` ordering of the NUL-terminated strings at `a` and `b`.
-fn compare_c_strings(a: u32, b: u32) -> Ordering {
-    let mut offset = 0;
-    loop {
-        let (left, right) = (read_u8(a + offset), read_u8(b + offset));
-        if left != right {
-            return left.cmp(&right);
-        }
-        if left == 0 {
-            return Ordering::Equal;
-        }
-        offset += 1;
-    }
-}
-
-/// The first node of the `map<const char*, T>` at `table` whose key is not before the C string `key`, or the head
-/// node when there is none (`0x409922`).
-fn lower_bound_c_string(table: u32, key: u32) -> u32 {
-    let head = read_u32(table);
-    let mut candidate = head;
-    let mut node = read_u32(head + NODE_PARENT);
-    while node != 0 {
-        if compare_c_strings(read_u32(node + NODE_KEY), key) == Ordering::Less {
-            node = read_u32(node + NODE_RIGHT);
-        } else {
-            candidate = node;
-            node = read_u32(node + NODE_LEFT);
-        }
-    }
-    candidate
-}
-
-/// The node of the `map<const char*, T>` at `table` holding exactly the C string `key` (`searchConfigMethod`).
-fn find_c_string(table: u32, key: u32) -> Option<u32> {
-    let node = lower_bound_c_string(table, key);
-    (node != read_u32(table) && compare_c_strings(key, read_u32(node + NODE_KEY)) != Ordering::Less).then_some(node)
-}
-
-/// `map::operator[]` over a `map<const char*, T>`: the node for `key`, inserting `{key, 0}` through vanilla's insert
-/// when there is none.
-unsafe fn c_string_entry(table: u32, key: u32) -> u32 {
-    if let Some(node) = find_c_string(table, key) {
-        return node;
-    }
-    let hint = lower_bound_c_string(table, key);
-    let insert: unsafe extern "thiscall" fn(u32, *mut u32, u32, *const [u32; 2]) = unsafe { function_at(C_STRING_MAP_INSERT_ADDRESS) };
-    let pair = [key, 0u32];
-    let mut inserted = 0u32;
-    unsafe { insert(table, &mut inserted, hint, &pair) };
-    inserted
 }
 
 fn string_range_bytes(begin: u32, end: u32) -> Vec<u8> {
@@ -350,7 +296,7 @@ pub(crate) unsafe fn find_anim(this: u32, name: u32) -> u32 {
     let get_key: unsafe extern "thiscall" fn(u32, *const u8) -> u32 = unsafe { function_at(ANIM_CACHE_GET_KEY_ADDRESS) };
     let interned = unsafe { get_key(animation_cache(), path.as_ptr()) };
     if interned != 0 {
-        let node = unsafe { c_string_entry(table, key) };
+        let node = c_string_entry(table, key);
         save_to_memory::<u32>(node + C_STRING_NODE_VALUE, interned);
     }
     anim
@@ -410,7 +356,7 @@ pub(crate) unsafe fn find_sound(this: u32, name: u32) -> u32 {
     }
     save_to_memory::<u32>(sound, SND_SOUND_VTABLE);
     save_to_memory::<u32>(sound + 4, 0);
-    let node = unsafe { c_string_entry(table, key) };
+    let node = c_string_entry(table, key);
     save_to_memory::<u32>(node + C_STRING_NODE_VALUE, sound);
 
     let prepare: unsafe extern "thiscall" fn(u32, u32, *const u8) -> u32 = unsafe { virtual_method(sound, SOUND_VTABLE_PREPARE) };

@@ -18,6 +18,7 @@ pub(crate) mod bfentitytype_leaves;
 pub(crate) mod bfentitytype_lifecycle;
 pub(crate) mod bfentitytype_lookup;
 pub(crate) mod bfentitytype_orchestration;
+pub(crate) mod bfentitytype_unload;
 pub(crate) mod bfentity_lifecycle;
 pub(crate) mod bfentity_orientation;
 pub(crate) mod bfentity_tick;

@@ -54,7 +54,9 @@ pub(crate) struct MsvcTree {
 /// Vanilla `BFEntityType` base (0x100 bytes, vtable `0x62e28c`).
 ///
 /// - `elements` is a `vector` of 0x14-byte `{u32, u32, string@+8}` records that the constructor zeroes and
-///   `loadData` clears; no decompiled function appends to it.
+///   `loadData` clears. Live animal types hold 7 records `{0x51, 0x64, "bHappy"}`, and guest, keeper and maintenance
+///   types 1 record `{-100, 0x64, "bZooRoutine"}` (a behaviour name with two numbers), so a derived loader fills it;
+///   which one, and what the two numbers mean, is not identified.
 /// - `replace_color_count` is the number of `replace` entries; `replace_color_starts` and `replace_color_aux`
 ///   are `vector<int>`s sized by `loadColorRepInfo`.
 /// - `is_tall` selects which of `walkable`/`walkable_by_tall` `ZTSceneryType::isWalkableBy` returns.
