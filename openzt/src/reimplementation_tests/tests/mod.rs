@@ -63,6 +63,7 @@ pub(crate) mod ztunit;
 pub(crate) mod ztunittype;
 pub(crate) mod ztunittypes;
 pub(crate) mod ztanimal;
+pub(crate) mod ztanimaltype;
 pub(crate) mod ztbuilding;
 pub(crate) mod ztbuilding_geometry;
 pub(crate) mod ztbuilding_lifecycle;

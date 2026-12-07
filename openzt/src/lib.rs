@@ -206,6 +206,8 @@ mod perf_stats;
 
 /// ztanimal module reimplements the vanilla ZTAnimal zoo animal entity in place over vanilla memory.
 mod ztanimal;
+/// ztanimaltype module covers the animal entity-type class (`ZTAnimalType`); nothing is detoured yet.
+mod ztanimaltype;
 /// ztguest module reimplements ZTGuest's three megatile-reading methods (fCrowdDensityMegatile/
 /// fEstheticBonusMegatile/fStinkyMegatile) - closes the last vanilla read path into ZTMegatileMgr's grid.
 mod ztguest;
@@ -405,6 +407,7 @@ mod zoo_init {
             ztgoalheli::init();
             ztguide::init();
             ztanimal::init();
+            ztanimaltype::init();
         }
         unsafe { LOAD_LANG_DLLS_DETOUR.call(this) }
     }
