@@ -90,7 +90,7 @@ fn string_shape(address: u32) -> (u32, u32) {
 
 /// The differences between the `BFUnit` parts of two units. Heap pointers inside the embedded cog goal are accepted
 /// when both words are non-zero.
-fn tail_differences(real_unit: u32, port_unit: u32) -> Vec<String> {
+pub(super) fn tail_differences(real_unit: u32, port_unit: u32) -> Vec<String> {
     let mut differences = Vec::new();
     for offset in (bfunit_offsets::PATH_LIST..BF_UNIT_SIZE).step_by(4) {
         if OWN_POINTERS.contains(&offset) || offset == bfunit_offsets::MOVE_OBJECT {
@@ -144,7 +144,7 @@ fn real_delete(unit: u32) {
     unsafe { OPERATOR_DELETE.hooked()(unit) };
 }
 
-fn destroy_twins(a: u32, b: u32) {
+pub(super) fn destroy_twins(a: u32, b: u32) {
     real_delete(a);
     unsafe { BFUnit(b).delete(1) };
 }

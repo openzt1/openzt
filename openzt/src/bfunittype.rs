@@ -7,8 +7,14 @@
 //! fields this class owns. Nothing here owns an allocation.
 //!
 //! Detoured so far: the class tag (`getClass`, `isClass`, `isCastClass`), the two small bodies `validateAIFile` and
-//! `setIdleAnimation`, and the four forwards to `BFEntityType` (`getSoundRoot`, `loadBSFunctions`, `loadData`,
-//! `loadAnimations`). Every other slot still runs vanilla.
+//! `setIdleAnimation`, the four forwards to `BFEntityType` (`getSoundRoot`, `loadBSFunctions`, `loadData`,
+//! `loadAnimations`), and the lifecycle pair `CONSTRUCTOR` and `createEntity`. Every other slot still runs vanilla.
+//!
+//! The constructor runs `BFEntityType`'s (the port, through `.hooked()`) and then installs `BFUnitType`'s vtable.
+//! `createEntity` allocates the unit through vanilla's `operator_new` and builds it with `BFUnit`'s constructor (the
+//! port, through `.hooked()`); the entity belongs to vanilla's allocator and is freed by vanilla's deleting
+//! destructor. The destructors (`0x500bda` and the deleting form `0x5ffd1f`) stay vanilla until `ZTUnitType` is ported,
+//! since only its destructor calls them.
 //!
 //! The forwards call the base address through `.hooked()`, so they reach `BFEntityType`'s port. `loadData` and
 //! `loadAnimations` are 5-byte `jmp` thunks in vanilla. `loadAIPrefs` (`+0x74`) is the shared 3-byte `vf_returnTrue`
@@ -23,6 +29,7 @@
 //!   dereferences it). The return is a clean `0`/`1`; vanilla leaves the upper three bytes of `EAX` undefined and every
 //!   caller tests `AL` only.
 //! - `validateAIFile`: the return is a clean `0`/`1` for the same reason.
+//! - `createEntity`: none; a failed allocation still returns null.
 
 use std::ffi::c_void;
 use std::mem::offset_of;
@@ -31,15 +38,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use openzt_detour::generated::{
     bfconfigfile::GET_KEYS,
     bfentitytype::{
-        FIND_ANIM, GET_SOUND_ROOT as ENTITY_GET_SOUND_ROOT, LOAD_ANIMATIONS as ENTITY_LOAD_ANIMATIONS, LOAD_BSFUNCTIONS as ENTITY_LOAD_BSFUNCTIONS,
+        CONSTRUCTOR as ENTITY_CONSTRUCTOR, FIND_ANIM, GET_SOUND_ROOT as ENTITY_GET_SOUND_ROOT, LOAD_ANIMATIONS as ENTITY_LOAD_ANIMATIONS, LOAD_BSFUNCTIONS as ENTITY_LOAD_BSFUNCTIONS,
         LOAD_DATA as ENTITY_LOAD_DATA,
     },
-    bfunittype::{GET_CLASS, GET_SOUND_ROOT, IS_CAST_CLASS, IS_CLASS, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_DATA, SET_IDLE_ANIMATION, VALIDATE_AIFILE},
+    bfunit::CONSTRUCTOR as BFUNIT_CONSTRUCTOR,
+    bfunittype::{
+        CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, GET_SOUND_ROOT, IS_CAST_CLASS, IS_CLASS, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_DATA, SET_IDLE_ANIMATION,
+        VALIDATE_AIFILE,
+    },
+    standalone::OPERATOR_NEW,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::bfentitytype::{BFEntityType, BFUnitType};
+use crate::bfunit::BF_UNIT_SIZE;
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
@@ -95,6 +108,9 @@ const _: () = {
 const CONFIG_FILE: u32 = offset_of!(BFEntityType, type_config_file) as u32;
 const CONFIG_LOADED: u32 = CONFIG_FILE + 4;
 const IDLE_ANIM: u32 = offset_of!(BFEntityType, idle_anim) as u32;
+
+/// `BFUnitType`'s vtable (`0x62e4d8`).
+const VTABLE_BFUNITTYPE_RVA: u32 = 0x0022_e4d8;
 
 const VTABLE_GET_CLASS: u32 = 0x14;
 const VTABLE_GET_IDLE_ANIM_SYMBOL: u32 = 0xa4;
@@ -185,6 +201,24 @@ pub(crate) unsafe fn load_animations(this: u32) -> bool {
     unsafe { ENTITY_LOAD_ANIMATIONS.hooked()(this as *const u32) }
 }
 
+/// `BFUnitType::BFUnitType` (`0x4be68c`): `BFEntityType`'s constructor over `this` (named `type_name`, with `subtype`
+/// and the config file at `config_path`), then `BFUnitType`'s vtable. Returns `this`.
+pub(crate) unsafe fn construct(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe { ENTITY_CONSTRUCTOR.hooked()(this as *const u32, type_name as *const u32, subtype as *const u32, config_path as *const i8) };
+    save_to_memory::<u32>(this, module_address(VTABLE_BFUNITTYPE_RVA));
+    this
+}
+
+/// `BFUnitType::createEntity` (`0x5ffe36`): a `BFUnit` of this type, in vanilla's allocator. Null when the allocation
+/// fails.
+pub(crate) unsafe fn create_entity(this: u32) -> u32 {
+    let memory = unsafe { OPERATOR_NEW.original()(BF_UNIT_SIZE) } as u32;
+    if memory == 0 {
+        return 0;
+    }
+    unsafe { BFUNIT_CONSTRUCTOR.hooked()(memory as *const u32, this) as u32 }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -234,6 +268,16 @@ mod detours {
         unsafe { load_animations(this as u32) }
     }
 
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
+
+    #[detour(CREATE_ENTITY)]
+    unsafe extern "thiscall" fn create_entity_detour(this: *const u32) -> *const u32 {
+        unsafe { create_entity(this as u32) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -263,6 +307,12 @@ mod detours {
         }
         pub(crate) fn load_animations(this: u32) -> bool {
             unsafe { super::LOAD_ANIMATIONS_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn constructor(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8) as u32 }
+        }
+        pub(crate) fn create_entity(this: u32) -> u32 {
+            unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
         }
     }
 }

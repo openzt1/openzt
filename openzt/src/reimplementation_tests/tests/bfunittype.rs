@@ -8,6 +8,9 @@
 //! - `BFUNITTYPE_FORWARDS`: `loadData`, `loadAnimations` and `loadBSFunctions` over fake types, against the vanilla
 //!   thunk and `BFEntityType`'s own address.
 //! - `BFUNITTYPE_FORWARDS_LIVE`: `getSoundRoot` and `loadBSFunctions` over every live unit type.
+//! - `BFUNITTYPE_CONSTRUCTOR`: the constructor over standalone `0x144`-byte fixtures, the real body against the port.
+//! - `BFUNITTYPE_CONSTRUCTOR_LIVE`: the constructor with a config path that loads (`shows.cfg`), one pole at a time.
+//! - `BFUNITTYPE_CREATE_ENTITY_LIVE`: `createEntity` over live unit types, the real body against the port.
 
 use std::io::Write;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -15,6 +18,9 @@ use std::sync::Mutex;
 
 use tracing::error;
 
+use super::bfentity::{pool_lengths, warm_pool};
+use super::bfentitytype_lifecycle::{c_string, string_state, tree_shape, word, FILL_PATTERNS, MISSING_CONFIG, NAME_CASES, STRING_OFFSETS};
+use super::bfunit_lifecycle::{destroy_twins, tail_differences};
 use crate::bfunittype::{live_support as bfunittype_live_support, live_support::real, CLASS_TAG_RVA};
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker, write_success_line};
@@ -560,5 +566,166 @@ pub(crate) fn run_bfunittype_forwards_live_test(failure_log: &mut Option<std::fs
         fail(&mut failures, format!("vacuous run: types={} non_empty_roots={non_empty_roots} bs_found={bs_found}", types.len()));
     }
     write_battery_marker(failure_log, &format!("{test_name} coverage: unit types={} sound roots={roots} (non-empty {non_empty_roots}) loadBSFunctions runs={bs_runs} found={bs_found}", types.len()));
+    finish_test(test_name, failures, failure_log)
+}
+
+const UNIT_TYPE_BYTES: usize = 0x144;
+const UNIT_VTABLE_RVA: u32 = 0x0022_e4d8;
+const BASE_PLAIN_RANGES: [(u32, u32); 4] = [(0x04, 0x10), (0x1c, 0x80), (0xb0, 0xd0), (0x100, UNIT_TYPE_BYTES as u32)];
+const BASE_TREES: [u32; 4] = [0x80, 0x8c, 0xd0, 0xe8];
+
+/// `0x144` bytes of Rust memory holding a unit type, never freed by vanilla.
+struct UnitTypeFixture {
+    words: Box<[u32; UNIT_TYPE_BYTES / 4]>,
+}
+
+impl UnitTypeFixture {
+    fn new(fill: u32) -> Self {
+        Self { words: Box::new([fill; UNIT_TYPE_BYTES / 4]) }
+    }
+
+    fn address(&self) -> u32 {
+        self.words.as_ptr() as u32
+    }
+}
+
+fn unit_vtable() -> u32 {
+    get_module_base("zoo.exe") as u32 + UNIT_VTABLE_RVA
+}
+
+/// Compares a real-built and a port-built unit type: the vtable, every word the constructor leaves as plain data, the
+/// strings and trees by shape, and the `BFUnitType` part (`0x100..`), which neither constructor touches.
+fn compare_unit_types(failures: &mut Vec<String>, label: &str, real_this: u32, port_this: u32, fill: u32) {
+    expect(failures, &format!("{label}: real vtable"), word(real_this), unit_vtable());
+    expect(failures, &format!("{label}: port vtable"), word(port_this), unit_vtable());
+    for (start, end) in BASE_PLAIN_RANGES {
+        for offset in (start..end).step_by(4) {
+            compare(failures, &format!("{label}: word +{offset:#x}"), word(real_this + offset), word(port_this + offset));
+            if offset >= 0x100 {
+                expect(failures, &format!("{label}: BFUnitType word +{offset:#x} untouched"), word(port_this + offset), fill);
+            }
+        }
+    }
+    for slot in STRING_OFFSETS {
+        compare(failures, &format!("{label}: string +{slot:#x}"), string_state(real_this + slot), string_state(port_this + slot));
+    }
+    for tree in BASE_TREES {
+        compare(failures, &format!("{label}: tree +{tree:#x}"), tree_shape(real_this + tree), tree_shape(port_this + tree));
+    }
+}
+
+/// `BFUNITTYPE_CONSTRUCTOR`
+pub(crate) fn run_bfunittype_constructor_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::bfunittype::{CONSTRUCTOR, DESTRUCTOR_0};
+    let test_name = "BFUNITTYPE_CONSTRUCTOR";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let mut runs = 0u32;
+    for fill in FILL_PATTERNS {
+        for (type_name, subtype) in NAME_CASES {
+            for config_path in ["", MISSING_CONFIG] {
+                let label = format!("fill={fill:#x} type={type_name:?} subtype={subtype:?} path={config_path:?}");
+                let (real_fixture, port_fixture) = (UnitTypeFixture::new(fill), UnitTypeFixture::new(fill));
+                let (real_this, port_this) = (real_fixture.address(), port_fixture.address());
+                let (type_string, subtype_string) = (VanillaString::new(type_name), VanillaString::new(subtype));
+                let path = c_string(config_path);
+
+                let before = pool_lengths();
+                let real_ret = real::constructor(real_this, type_string.as_ptr() as u32, subtype_string.as_ptr() as u32, path.as_ptr() as u32);
+                let port_ret = unsafe { CONSTRUCTOR.hooked()(port_this as *const u32, type_string.as_ptr(), subtype_string.as_ptr() as *const i32, path.as_ptr()) } as u32;
+                expect(&mut failures, &format!("{label}: real returns this"), real_ret, real_this);
+                expect(&mut failures, &format!("{label}: port returns this"), port_ret, port_this);
+                compare_unit_types(&mut failures, &label, real_this, port_this, fill);
+                expect(&mut failures, &format!("{label}: type name"), object_bytes(port_this + 0x98), type_name.as_bytes().to_vec());
+                expect(&mut failures, &format!("{label}: subtype name"), object_bytes(port_this + 0xa4), subtype.as_bytes().to_vec());
+
+                unsafe { DESTRUCTOR_0.original()(real_this as *const u32) };
+                unsafe { DESTRUCTOR_0.original()(port_this as *const u32) };
+                expect(&mut failures, &format!("{label}: pool freelists balanced"), pool_lengths(), before);
+                runs += 1;
+            }
+        }
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFUNITTYPE_CONSTRUCTOR_LIVE`
+pub(crate) fn run_bfunittype_constructor_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::bfunittype::{CONSTRUCTOR, DESTRUCTOR_0};
+    let test_name = "BFUNITTYPE_CONSTRUCTOR_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    // A loaded config shares its interned strings with any other copy, so each pole runs a whole cycle alone.
+    let mut loaded_nodes = [0u32; 2];
+    let mut deltas: Vec<Vec<i64>> = Vec::new();
+    let (type_string, subtype_string) = (VanillaString::new("openzt_unit_type"), VanillaString::new("x"));
+    let path = c_string("shows.cfg");
+    for pole in 0..2 {
+        let fixture = UnitTypeFixture::new(0xa5a5_a5a5);
+        let this = fixture.address();
+        let before = pool_lengths();
+        if pole == 0 {
+            real::constructor(this, type_string.as_ptr() as u32, subtype_string.as_ptr() as u32, path.as_ptr() as u32);
+        } else {
+            unsafe { CONSTRUCTOR.hooked()(this as *const u32, type_string.as_ptr(), subtype_string.as_ptr() as *const i32, path.as_ptr()) };
+        }
+        loaded_nodes[pole] = word(this + 0x84);
+        expect(&mut failures, &format!("pole {pole}: vtable"), word(this), unit_vtable());
+        expect(&mut failures, &format!("pole {pole}: type name"), object_bytes(this + 0x98), b"openzt_unit_type".to_vec());
+        expect(&mut failures, &format!("pole {pole}: second config untouched"), tree_shape(this + 0x8c), (0, true, true));
+        unsafe { DESTRUCTOR_0.original()(this as *const u32) };
+        let after = pool_lengths();
+        deltas.push(before.iter().zip(&after).map(|(b, a)| *a as i64 - *b as i64).collect());
+    }
+    compare(&mut failures, "shows.cfg: config node count", loaded_nodes[0], loaded_nodes[1]);
+    compare(&mut failures, "shows.cfg: pool freelist change of a whole cycle", deltas[0].clone(), deltas[1].clone());
+    if loaded_nodes[1] == 0 {
+        fail(&mut failures, "vacuous run: shows.cfg did not load".to_string());
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: shows_cfg_nodes={}", loaded_nodes[1]));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFUNITTYPE_CREATE_ENTITY_LIVE`
+pub(crate) fn run_bfunittype_create_entity_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::bfunittype::CREATE_ENTITY;
+    const ENTITY_TYPE: u32 = 0x128;
+    const BF_ENTITY_BYTES: u32 = 0x154;
+    let test_name = "BFUNITTYPE_CREATE_ENTITY_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let types = live_unit_types();
+    let step = (types.len() / 24).max(1);
+    let mut runs = 0u32;
+    for &ty in types.iter().step_by(step) {
+        let label = format!("type {ty:#x}");
+        let real_unit = real::create_entity(ty);
+        let port_unit = unsafe { CREATE_ENTITY.hooked()(ty as *const u32) } as u32;
+        if real_unit == 0 || port_unit == 0 || real_unit == port_unit {
+            fail(&mut failures, format!("{label}: real={real_unit:#x} port={port_unit:#x}"));
+            continue;
+        }
+        compare(&mut failures, &format!("{label}: vtable"), word(real_unit), word(port_unit));
+        expect(&mut failures, &format!("{label}: entity type"), word(port_unit + ENTITY_TYPE), ty);
+        expect(&mut failures, &format!("{label}: real entity type"), word(real_unit + ENTITY_TYPE), ty);
+        for offset in (4..BF_ENTITY_BYTES).step_by(4) {
+            let (a, b) = (word(real_unit + offset), word(port_unit + offset));
+            let heap_pointers = a > 0x10000 && b > 0x10000;
+            if a != b && !heap_pointers {
+                fail(&mut failures, format!("{label}: BFEntity word +{offset:#x} real={a:#x} port={b:#x}"));
+            }
+        }
+        failures.extend(tail_differences(real_unit, port_unit).into_iter().map(|d| format!("{label}: {d}")));
+        destroy_twins(real_unit, port_unit);
+        runs += 1;
+    }
+    if runs == 0 {
+        fail(&mut failures, "vacuous run".to_string());
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: unit types={} created={runs}", types.len()));
     finish_test(test_name, failures, failure_log)
 }

@@ -44,13 +44,13 @@ const OVERLAY_VTABLE_RVA: u32 = 0x0022_e58c;
 const UNIT_VTABLE_RVA: u32 = 0x0022_e4d8;
 const MAP_FREELIST_RVA: u32 = 0x0023_8008;
 const CONFIG_FREELIST_RVA: u32 = 0x0023_800c;
-const STRING_OFFSETS: [u32; 5] = [0x10, 0x98, 0xa4, 0xdc, 0xf4];
-const FILL_PATTERNS: [u32; 3] = [0xa5a5_a5a5, 0x0000_0000, 0xffff_ffff];
-const MISSING_CONFIG: &str = "openzt_lifecycle_test_missing.cfg";
+pub(super) const STRING_OFFSETS: [u32; 5] = [0x10, 0x98, 0xa4, 0xdc, 0xf4];
+pub(super) const FILL_PATTERNS: [u32; 3] = [0xa5a5_a5a5, 0x0000_0000, 0xffff_ffff];
+pub(super) const MISSING_CONFIG: &str = "openzt_lifecycle_test_missing.cfg";
 
 static TAG: AtomicU32 = AtomicU32::new(0);
 
-fn word(address: u32) -> u32 {
+pub(super) fn word(address: u32) -> u32 {
     get_from_memory::<u32>(address)
 }
 
@@ -115,14 +115,14 @@ impl Fixture {
 }
 
 /// A C string for `setType`'s config path argument.
-fn c_string(text: &str) -> Vec<u8> {
+pub(super) fn c_string(text: &str) -> Vec<u8> {
     let mut bytes = text.as_bytes().to_vec();
     bytes.push(0);
     bytes
 }
 
 /// A string slot's `(bytes, capacity, terminated)`.
-fn string_state(slot: u32) -> (Vec<u8>, u32, bool) {
+pub(super) fn string_state(slot: u32) -> (Vec<u8>, u32, bool) {
     let begin = word(slot);
     let end = word(slot + 4);
     let capacity = word(slot + 8).wrapping_sub(begin);
@@ -131,7 +131,7 @@ fn string_state(slot: u32) -> (Vec<u8>, u32, bool) {
 }
 
 /// A tree header's `(size, root is null, head is both ends)`, through the head node the header points at.
-fn tree_shape(header: u32) -> (u32, bool, bool) {
+pub(super) fn tree_shape(header: u32) -> (u32, bool, bool) {
     let head = word(header);
     (word(header + 4), word(head + 4) == 0, word(head + 8) == head && word(head + 0xc) == head)
 }
@@ -193,7 +193,7 @@ fn destroy_pair(failures: &mut Vec<String>, label: &str, real_fixture: &Fixture,
     compare(failures, &format!("{label}: pool freelist change of the destructor"), real_delta, port_delta);
 }
 
-const NAME_CASES: [(&str, &str); 4] = [("", ""), ("elephant", "f"), ("a_type_name_longer_than_eight", "a_subtype_name_longer_than_eight"), ("", "only_subtype")];
+pub(super) const NAME_CASES: [(&str, &str); 4] = [("", ""), ("elephant", "f"), ("a_type_name_longer_than_eight", "a_subtype_name_longer_than_eight"), ("", "only_subtype")];
 
 pub(crate) fn run_bfentitytype_constructor_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "BFENTITYTYPE_CONSTRUCTOR";
