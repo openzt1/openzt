@@ -23,11 +23,20 @@ pub struct BFUnitType {
     pad0: [u8; 0x114 - 0x112],  // ----------------------- padding: 2 bytes
     pub min_height: u32,        // 0x114 <--- unsure if accurate
     pub max_height: u32,        // 0x118 <--- unsure if accurate
-    pad1: [u8; 0x12C - 0x11C],        // ----------------------- padding: 16 bytes
+    /// `0x11c..0x128` is a float triple `loadCharacteristics_noargs` sets to `0.1`/`0.5`/`0.9` (the macOS build
+    /// copies it from one shared 12-byte constant). No reader of the three fields has been found, so their role
+    /// is unknown.
+    pub unknown_11c: f32,       // 0x11C
+    pub unknown_120: f32,       // 0x120
+    pub unknown_124: f32,       // 0x124
+    pad1: [u8; 0x12C - 0x128],        // ----------------------- padding: 4 bytes
     pub purchase_cost: f32,           // 0x12C
     pub name_id: i32,                 // 0x130
     pub help_id: i32,                 // 0x134
-    pad2: [u8; 0x144 - 0x138],        // ----------------------- padding: 16 bytes
+    pad2: [u8; 0x144 - 0x138],        // ----------------------- padding: 12 bytes
+    #[getset(skip)]
+    #[skip_field]
+    pub _live: crate::util::LiveMemory,
 }
 
 const _: () = assert!(std::mem::size_of::<BFUnitType>() == 0x144);

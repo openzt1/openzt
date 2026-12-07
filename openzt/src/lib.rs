@@ -196,6 +196,9 @@ mod bfpathfinder;
 /// bfunit module reimplements `BFUnit::getMoveAnimSpeed`.
 mod bfunit;
 
+/// bfunittype module holds the `BFUnitType` handle and field offsets, the type/factory class for `BFUnit`.
+mod bfunittype;
+
 /// gxmixer module reimplements `GXMixer`'s read-side methods.
 mod gxmixer;
 #[cfg(feature = "perf-stats")]
@@ -380,6 +383,7 @@ mod zoo_init {
             bfmap::init();
             bfpathfinder::init();
             bfunit::init();
+            bfunittype::init();
             gxmixer::init();
             ztshow::init();
             ztguest::init();

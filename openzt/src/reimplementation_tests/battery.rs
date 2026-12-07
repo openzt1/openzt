@@ -284,6 +284,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFPATHFINDER_DETOURS_ENABLED", run: tests::bfpathfinder::run_bfpathfinder_detours_enabled_test },
             RegisteredTest { name: "BFPATHFINDER_FIXTURE", run: tests::bfpathfinder::run_bfpathfinder_fixture_test },
             RegisteredTest { name: "BFUNIT_DETOURS_ENABLED", run: tests::bfunit::run_bfunit_detours_enabled_test },
+            RegisteredTest { name: "BFUNITTYPE_DETOURS_ENABLED", run: tests::bfunittype::run_bfunittype_detours_enabled_test },
             RegisteredTest { name: "BFMOVE_UPDATE_LIVE", run: tests::bfmove::run_bfmove_update_test },
             RegisteredTest { name: "BFMOVEMOD_UPDATE_LIVE", run: tests::bfmove::run_bfmovemod_update_test },
             RegisteredTest { name: "BFMOVEMOD_SAVE_LOAD_LIVE", run: tests::bfmove::run_bfmovemod_save_load_test },

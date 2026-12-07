@@ -40,6 +40,7 @@ pub(crate) mod bfunit_events;
 pub(crate) mod bfunit_lifecycle;
 pub(crate) mod bfunit_queries;
 pub(crate) mod bfunit_tick;
+pub(crate) mod bfunittype;
 pub(crate) mod gxmixer;
 pub(crate) mod owned_strings;
 pub(crate) mod real_unit;

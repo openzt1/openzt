@@ -139,6 +139,7 @@ pub fn init() {
         crate::bfmap::init();
         crate::bfpathfinder::init();
         crate::bfunit::init();
+        crate::bfunittype::init();
         crate::gxmixer::init();
         crate::ztshowscriptmgr::init();
         crate::ztshow::init();
