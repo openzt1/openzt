@@ -222,7 +222,7 @@ mod ztstaff;
 /// ztunit module reimplements the vanilla ZTUnit base class (getters, animation, lifecycle, goals, movement, satisfiers,
 /// buildings, shows and messages) in place over vanilla memory.
 mod ztunit;
-/// ztunittype module holds the `ZTUnitType` standalone-fixture helpers for the live tests; nothing is detoured yet.
+/// ztunittype module reimplements the vanilla ZTUnitType entity-type class (readers and class tests so far) in place over vanilla memory.
 mod ztunittype;
 /// ztmaint module reimplements the vanilla ZTMaint staff entity (and the ZTMaintTaskPool helpers) in place over vanilla memory.
 mod ztmaint;
@@ -392,6 +392,7 @@ mod zoo_init {
             ambients::init();
             ztsoundscape::init();
             ztunit::init();
+            ztunittype::init();
             ztstaff::init();
             ztbuilding::init();
             ztkeeper::init();

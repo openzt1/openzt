@@ -36,7 +36,7 @@ const VTABLE_GET_IDLE_ANIM_SYMBOL: u32 = 0xa4;
 const IDLE_ANIM: u32 = 0xb0;
 const SENTINEL: u32 = 0x1111_1111;
 
-static FAKE_CLASS: AtomicU32 = AtomicU32::new(0);
+pub(super) static FAKE_CLASS: AtomicU32 = AtomicU32::new(0);
 static FAKE_IDLE_SYMBOL: AtomicU32 = AtomicU32::new(0);
 static GET_CLASS_CALLS: AtomicU32 = AtomicU32::new(0);
 
@@ -49,7 +49,7 @@ extern "thiscall" fn fake_idle_symbol(_this: u32) -> u32 {
     FAKE_IDLE_SYMBOL.load(Ordering::SeqCst)
 }
 
-fn take_class_calls() -> u32 {
+pub(super) fn take_class_calls() -> u32 {
     GET_CLASS_CALLS.swap(0, Ordering::SeqCst)
 }
 
@@ -61,7 +61,7 @@ fn leak_words(words: Vec<u32>) -> u32 {
     Box::leak(words.into_boxed_slice()).as_ptr() as u32
 }
 
-fn string_object(text: &[u8]) -> u32 {
+pub(super) fn string_object(text: &[u8]) -> u32 {
     Box::leak(Box::new(VanillaString::from_bytes(text).release())).as_ptr() as u32
 }
 
@@ -74,12 +74,12 @@ fn c_string_object(text: &[u8]) -> u32 {
     leak_words(vec![begin, end, end + 1])
 }
 
-fn tag_object() -> u32 {
+pub(super) fn tag_object() -> u32 {
     get_module_base("zoo.exe") as u32 + CLASS_TAG_RVA
 }
 
 /// A fake type whose `getClass` slot is [`fake_get_class`]; the rest of its vtable is zero.
-fn class_type() -> u32 {
+pub(super) fn class_type() -> u32 {
     let mut vtable = vec![0u32; VTABLE_WORDS];
     vtable[VTABLE_GET_CLASS as usize / 4] = fn_address(fake_get_class);
     let mut words = vec![0u32; TYPE_WORDS];
@@ -93,7 +93,7 @@ fn fail(failures: &mut Vec<String>, message: String) {
     }
 }
 
-fn compare<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &str, real_value: T, port_value: T) {
+pub(super) fn compare<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &str, real_value: T, port_value: T) {
     if real_value != port_value {
         fail(failures, format!("{label}: real={real_value:?} port={port_value:?}"));
     }

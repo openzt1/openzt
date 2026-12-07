@@ -1,10 +1,214 @@
 //! `ZTUnitType`: the entity-type class between `BFUnitType` and `ZTAnimalType`/`ZTGuestType`/`ZTStaffType` (vtable
 //! `0x62e404`, `0x1b4` bytes). The type objects stay vanilla memory (every `ZTUnit` reads its type through
-//! `entity_type`); [`crate::bfentitytype::ZTUnitType`] is the field mirror. Nothing is detoured yet.
+//! `entity_type`); [`crate::bfentitytype::ZTUnitType`] is the field mirror.
+//!
+//! Detoured so far: the eleven one-line readers and class tests (`getNameID`, `getHelpID`, `getSwims`, `getSurface`,
+//! `getUnderwater`, `getOnlyUnderwater`, `isAmphibious`, `getPurchaseCost`, `getSoundRoot`, `isClass`, `isCastClass`).
+//! Every other entry still runs vanilla. Each reader is at least 7 bytes in vanilla, so retour can patch it.
 //!
 //! The constructor, destructor and `loadData` own pool-allocated vectors, strings and a trick-list sentinel, so a
 //! standalone fixture (see [`live_support`]) runs vanilla's constructor and vanilla's destructor over Rust-owned
 //! memory and never links Rust-allocated nodes into the type.
+//!
+//! `isClass`, `isCastClass` and `getSoundRoot` are `BFUnitType`'s bodies with a redundant first step: `isClass` and
+//! `isCastClass` test the class tag and then call `BFUnitType`'s own test, whose first step is that same tag test, and
+//! `getSoundRoot` forwards to `BFUnitType::getSoundRoot`. The ports call the `BFUnitType` ports ([`crate::bfunittype`])
+//! directly, so the type's own `getClass` stays a virtual call that a subclass override reaches.
+//!
+//! ## Differences from vanilla
+//! - `isClass`: a null class object from the type's own `getClass` never matches (vanilla dereferences it), inherited
+//!   from the `BFUnitType` port.
+//! - `isAmphibious`: the return is a clean `0`/`1`; vanilla's is too.
+
+use openzt_detour::generated::ztunittype::{
+    GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS,
+};
+use openzt_detour_macro::detour_mod;
+use std::ffi::c_void;
+use std::mem::offset_of;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tracing::error;
+
+use crate::bfentitytype::ZTUnitType;
+use crate::bfunittype::{bfunittype_offsets, get_sound_root as bfunit_get_sound_root, is_cast_class as bfunit_is_cast_class, is_class as bfunit_is_class};
+use crate::util::get_from_memory;
+
+/// The addresses vanilla reads, as the decompiles show them: a change to [`ZTUnitType`] that moves a field fails the
+/// build here.
+const SWIMS: u32 = offset_of!(ZTUnitType, swims) as u32;
+const SURFACE: u32 = offset_of!(ZTUnitType, surface) as u32;
+const UNDERWATER: u32 = offset_of!(ZTUnitType, underwater) as u32;
+const ONLY_UNDERWATER: u32 = offset_of!(ZTUnitType, only_underwater) as u32;
+
+const _: () = {
+    assert!(SWIMS == 0x17c && SURFACE == 0x17d && UNDERWATER == 0x17e && ONLY_UNDERWATER == 0x17f);
+    assert!(bfunittype_offsets::PURCHASE_COST == 0x12c && bfunittype_offsets::NAME_ID == 0x130 && bfunittype_offsets::HELP_ID == 0x134);
+};
+
+/// `ZTUnitType::getNameID` (`0x401fb7`): the string id of the type's display name.
+pub(crate) fn name_id(this: u32) -> u32 {
+    get_from_memory(this + bfunittype_offsets::NAME_ID)
+}
+
+/// `ZTUnitType::getHelpID` (`0x4e1485`): the string id of the type's help text.
+pub(crate) fn help_id(this: u32) -> u32 {
+    get_from_memory(this + bfunittype_offsets::HELP_ID)
+}
+
+/// `ZTUnitType::getPurchaseCost` (`0x410f39`).
+pub(crate) fn purchase_cost(this: u32) -> f32 {
+    get_from_memory(this + bfunittype_offsets::PURCHASE_COST)
+}
+
+/// `ZTUnitType::getSwims` (`0x401fc1`): the raw flag byte.
+pub(crate) fn swims(this: u32) -> u8 {
+    get_from_memory(this + SWIMS)
+}
+
+/// `ZTUnitType::getSurface` (`0x402112`): the raw flag byte.
+pub(crate) fn surface(this: u32) -> u8 {
+    get_from_memory(this + SURFACE)
+}
+
+/// `ZTUnitType::getUnderwater` (`0x40fc58`): the raw flag byte.
+pub(crate) fn underwater(this: u32) -> u8 {
+    get_from_memory(this + UNDERWATER)
+}
+
+/// `ZTUnitType::getOnlyUnderwater` (`0x40f9a2`): the raw flag byte.
+pub(crate) fn only_underwater(this: u32) -> u8 {
+    get_from_memory(this + ONLY_UNDERWATER)
+}
+
+/// `ZTUnitType::isAmphibious` (`0x410e41`): whether the type goes underwater but not only underwater.
+pub(crate) fn is_amphibious(this: u32) -> bool {
+    underwater(this) != 0 && only_underwater(this) == 0
+}
+
+/// `ZTUnitType::getSoundRoot` (`0x430a08`): `BFUnitType`'s sound root written to `out`; returns `out`.
+pub(crate) unsafe fn get_sound_root(this: u32, out: u32) -> u32 {
+    unsafe { bfunit_get_sound_root(this, out) }
+}
+
+/// `ZTUnitType::isClass` (`0x4022a4`): whether the string object `name` is the class tag, or else the type's own class.
+pub(crate) unsafe fn is_class(this: u32, name: u32) -> bool {
+    unsafe { bfunit_is_class(this, name) }
+}
+
+/// `ZTUnitType::isCastClass` (`0x40f982`): whether `class` is the class-tag object, or else the object the type's own
+/// `getClass` returns.
+pub(crate) unsafe fn is_cast_class(this: u32, class: u32) -> bool {
+    unsafe { bfunit_is_cast_class(this, class) }
+}
+
+#[detour_mod]
+mod detours {
+    use super::*;
+
+    #[detour(GET_NAME_ID)]
+    unsafe extern "thiscall" fn get_name_id_detour(this: *const u32) -> u32 {
+        name_id(this as u32)
+    }
+
+    #[detour(GET_HELP_ID)]
+    unsafe extern "thiscall" fn get_help_id_detour(this: *const u32) -> u32 {
+        help_id(this as u32)
+    }
+
+    #[detour(GET_SWIMS)]
+    unsafe extern "thiscall" fn get_swims_detour(this: *const u32) -> u8 {
+        swims(this as u32)
+    }
+
+    #[detour(GET_SURFACE)]
+    unsafe extern "thiscall" fn get_surface_detour(this: *const u32) -> u8 {
+        surface(this as u32)
+    }
+
+    #[detour(GET_UNDERWATER)]
+    unsafe extern "thiscall" fn get_underwater_detour(this: *const u32) -> u8 {
+        underwater(this as u32)
+    }
+
+    #[detour(GET_ONLY_UNDERWATER)]
+    unsafe extern "thiscall" fn get_only_underwater_detour(this: *const u32) -> u8 {
+        only_underwater(this as u32)
+    }
+
+    #[detour(IS_AMPHIBIOUS)]
+    unsafe extern "thiscall" fn is_amphibious_detour(this: *const u32) -> u32 {
+        is_amphibious(this as u32) as u32
+    }
+
+    #[detour(GET_PURCHASE_COST)]
+    unsafe extern "thiscall" fn get_purchase_cost_detour(this: *const u32) -> f32 {
+        purchase_cost(this as u32)
+    }
+
+    #[detour(GET_SOUND_ROOT)]
+    unsafe extern "thiscall" fn get_sound_root_detour(this: *const u32, out: *const c_void) -> *const u32 {
+        unsafe { get_sound_root(this as u32, out as u32) as *const u32 }
+    }
+
+    #[detour(IS_CLASS)]
+    unsafe extern "thiscall" fn is_class_detour(this: *const u32, name: *const i8) -> u32 {
+        unsafe { is_class(this as u32, name as u32) as u32 }
+    }
+
+    #[detour(IS_CAST_CLASS)]
+    unsafe extern "thiscall" fn is_cast_class_detour(this: *const u32, class: *const i8) -> u32 {
+        unsafe { is_cast_class(this as u32, class as u32) as u32 }
+    }
+
+    /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod test_real {
+        pub(crate) fn get_name_id(this: u32) -> u32 {
+            unsafe { super::GET_NAME_ID_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_help_id(this: u32) -> u32 {
+            unsafe { super::GET_HELP_ID_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_swims(this: u32) -> u8 {
+            unsafe { super::GET_SWIMS_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_surface(this: u32) -> u8 {
+            unsafe { super::GET_SURFACE_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_underwater(this: u32) -> u8 {
+            unsafe { super::GET_UNDERWATER_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_only_underwater(this: u32) -> u8 {
+            unsafe { super::GET_ONLY_UNDERWATER_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn is_amphibious(this: u32) -> u32 {
+            unsafe { super::IS_AMPHIBIOUS_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_purchase_cost(this: u32) -> f32 {
+            unsafe { super::GET_PURCHASE_COST_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_sound_root(this: u32, out: u32) -> u32 {
+            unsafe { super::GET_SOUND_ROOT_DETOUR.call(this as *const u32, out as *const std::ffi::c_void) as u32 }
+        }
+        pub(crate) fn is_class(this: u32, name: u32) -> u32 {
+            unsafe { super::IS_CLASS_DETOUR.call(this as *const u32, name as *const i8) }
+        }
+        pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
+            unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
+        }
+    }
+}
+
+static INITIALISED: AtomicBool = AtomicBool::new(false);
+
+/// Installs this module's detours. Called from both `lib.rs`'s boot cascade and
+/// `reimplementation_tests::init()`.
+pub fn init() {
+    if let Err(e) = unsafe { detours::init_detours() } {
+        error!("Failed to initialise ztunittype detours: {e:?}");
+    }
+    INITIALISED.store(true, Ordering::SeqCst);
+}
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
@@ -17,6 +221,18 @@ pub(crate) mod live_support {
 
     use crate::globals::get_module_base;
     use crate::vanilla_string::VanillaString;
+
+    pub(crate) use super::detours::test_real as real;
+
+    /// Whether [`init`] has run: a second check on the `reimplementation_tests::init()` wiring.
+    pub(crate) fn initialised() -> bool {
+        super::INITIALISED.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// `(name, is_enabled)` per detour.
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        super::detours::status()
+    }
 
     /// Words filled with this value follow the type's extent; a constructor or destructor that writes past it clobbers them.
     pub(crate) const GUARD_WORD: u32 = 0xc0de_c0de;
