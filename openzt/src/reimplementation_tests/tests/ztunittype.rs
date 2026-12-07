@@ -912,19 +912,19 @@ pub(crate) fn run_ztunittype_tricks_live_test(failure_log: &mut Option<std::fs::
 
 const BASE_PLAIN_RANGES: [(u32, u32); 3] = [(0x04, 0x10), (0x1c, 0x80), (0xb0, 0xd0)];
 const BASE_TREES: [u32; 4] = [0x80, 0x8c, 0xd0, 0xe8];
-const VECTOR_OFFSETS: [u32; 3] = [0x188, 0x194, 0x1a0];
+pub(super) const VECTOR_OFFSETS: [u32; 3] = [0x188, 0x194, 0x1a0];
 const VECTOR_ELEMENT_BYTES: u32 = 0x14;
 const TRICK_NODE_BYTES: u32 = 0x84;
 const TRICK_NODE_STRINGS: [u32; 6] = [0x78, 0x6c, 0x3c, 0x30, 0x24, 0x18];
 const BFENTITYTYPE_VTABLE_RVA: u32 = 0x0022_e28c;
 const LIST_IMAGE_BASE_VTABLE_RVA: u32 = 0x0023_5830;
-const LIFECYCLE_FILL: u32 = 0xa5a5_a5a5;
+pub(super) const LIFECYCLE_FILL: u32 = 0xa5a5_a5a5;
 
 fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
 }
 
-fn pool_delta(before: &[u32], after: &[u32]) -> Vec<i64> {
+pub(super) fn pool_delta(before: &[u32], after: &[u32]) -> Vec<i64> {
     before.iter().zip(after).map(|(b, a)| i64::from(*a) - i64::from(*b)).collect()
 }
 
@@ -1017,7 +1017,7 @@ unsafe fn construct_empty_string(slot: u32) {
 }
 
 /// Gives the vector at `this + vector` a pool buffer of `count + spare` elements, `count` of them holding a string.
-fn fill_vector(this: u32, vector: u32, count: u32, spare: u32) {
+pub(super) fn fill_vector(this: u32, vector: u32, count: u32, spare: u32) {
     let capacity = count + spare;
     if capacity == 0 {
         return;

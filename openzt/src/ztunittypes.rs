@@ -255,7 +255,7 @@ pub(crate) unsafe fn staff_get_sound_root(this: u32, out: u32) -> u32 {
 
 /// `BFEntityType::setCharacteristic` (`0x5b0fa3`): changes the `i32` at `field` by `value` (`change_type` `0` adds, `1` sets,
 /// `2` adds `field * value / 100`; anything else is a no-op). The `ECX` it is called with is unused, and it ends in `RET 0xc`.
-const SET_CHARACTERISTIC: FunctionDef<unsafe extern "thiscall" fn(u32, u32, i32, u32)> = FunctionDef::new(0x005b_0fa3);
+pub(crate) const SET_CHARACTERISTIC: FunctionDef<unsafe extern "thiscall" fn(u32, u32, i32, u32)> = FunctionDef::new(0x005b_0fa3);
 
 const EXPANSION_ID_OFFSET: u32 = std::mem::offset_of!(BFEntityType, expansion_id) as u32;
 const SLOW_RATE_OFFSET: u32 = std::mem::offset_of!(BFUnitType, slow_rate) as u32;
