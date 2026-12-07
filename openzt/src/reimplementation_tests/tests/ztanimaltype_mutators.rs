@@ -59,6 +59,11 @@ const VTABLE_SYMBOL_EGG: u32 = 0xd8;
 const VTABLE_SET_BOX: u32 = 0xdc;
 const VTABLE_SET_EGG: u32 = 0xe0;
 
+/// The comparator word that trails the `BFEntityType` tree header at `+0x94` and each category map at
+/// `+0x2c0`/`+0x2cc`/`+0x2d8`. Vanilla's tree constructor fills it from an uninitialised stack slot (the copy of an empty
+/// comparator object), so its value depends on whatever the stack held and differs between two otherwise identical builds.
+const TRAILING_TREE_PAD_WORDS: [u32; 4] = [0x94, 0x2c8, 0x2d4, 0x2e0];
+
 const USER_NAME_ID: i32 = 20_000;
 const NON_USER_NAME_ID: i32 = 100;
 
@@ -352,7 +357,7 @@ pub(crate) fn run_ztanimaltype_resolve_user_types_test(failure_log: &mut Option<
             let word_at = |image: &[u8]| u32::from_le_bytes(image[offset as usize..offset as usize + 4].try_into().unwrap());
             let (a, b) = (word_at(&outcomes[0].1), word_at(&outcomes[1].1));
             let heap_pointers = a > 0x10000 && b > 0x10000;
-            if a != b && !heap_pointers {
+            if a != b && !heap_pointers && !TRAILING_TREE_PAD_WORDS.contains(&offset) {
                 fail(&mut failures, format!("{label}: word +{offset:#x} real={a:#x} port={b:#x}"));
             }
         }
