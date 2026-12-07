@@ -9,6 +9,10 @@
 //!   two entities compared over every word the entity constructor writes, then destroyed through their class's destructor.
 //! - `ZTUNITTYPES_STAFF_ROOTS` / `ZTUNITTYPES_STAFF_ROOTS_LIVE`: `ZTStaffType::getAnimRoot`/`getSoundRoot` over fixtures of
 //!   every staff class and over the live staff types, real against the port.
+//! - `ZTUNITTYPES_CHANGE_CHARACTERISTIC` / `ZTUNITTYPES_CHANGE_CHARACTERISTIC_LIVE`: `changeCharacteristic` of the keeper,
+//!   maintenance and guide types over fixtures (a grid of characteristic ids, change types, values, expansion ids and seeds)
+//!   and over the live zoo's types (bytes restored after each call), real against the port and against a worked-out image,
+//!   including whether the staff-info panel refresh ran.
 //! - `ZTUNITTYPES_FIXTURE_LAYOUT_LIVE`: vanilla's constructor and non-deleting destructor of each of the six classes run
 //!   over standalone Rust-owned memory under three fill patterns. Binds the `#[repr(C)]` mirrors to what vanilla writes:
 //!   the constructor returns its `this` (so its `RET 0xc` matches the generated three-argument signature), writes nothing
@@ -24,7 +28,7 @@ use crate::vanilla_string::object_bytes;
 use crate::ztunittypes::live_support::{
     build_standalone_type, construct_filled_entity, destroy_standalone_type, detour_status, hooked_create_entity, hooked_get_class, hooked_is_cast_class, hooked_is_class, hooked_staff_get_anim_root,
     hooked_staff_get_sound_root, initialised, real_create_entity, real_get_class, real_is_cast_class, real_is_class, real_staff_get_anim_root, real_staff_get_sound_root,
-    StandaloneType,
+    hooked_change_characteristic, real_change_characteristic, restore_staffinfo_refresh_state, staffinfo_refresh_state, StandaloneType,
 };
 use crate::ztunittypes::{class_tag, TypeClass};
 
@@ -522,5 +526,162 @@ pub(crate) fn run_ztunittypes_staff_roots_live_test(failure_log: &mut Option<std
         fail(&mut failures, format!("vacuous run: types={runs} non-empty={non_empty}"));
     }
     write_battery_marker(failure_log, &format!("{test_name} coverage: types={runs} non-empty={non_empty}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+fn read_image(this: u32, size: u32) -> Vec<u8> {
+    (0..size).map(|offset| get_from_memory::<u8>(this + offset)).collect()
+}
+
+fn write_image(this: u32, image: &[u8]) {
+    for (chunk, offset) in image.chunks_exact(4).zip((0u32..).step_by(4)) {
+        crate::util::save_to_memory::<u32>(this + offset, u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    }
+}
+
+/// The type `class` over `image` after `changeCharacteristic(characteristic, value, change_type)`, worked out from the
+/// vanilla `.asm` (field offsets, dirty bits and the expansion rules are written out here, not taken from the mirrors), and
+/// whether the call is one that changes a field and refreshes the staff-info panel.
+fn expected_after_change(class: TypeClass, image: &[u8], characteristic: i32, value: i32, change_type: u32) -> (bool, Vec<u8>) {
+    let expansion = image[0x54];
+    let (field, bit) = match (class, characteristic) {
+        (TypeClass::Keeper, 0) => (0x100, match expansion { 2 => 1, 1 => 4, _ => 2 }),
+        (TypeClass::Keeper, 1) if expansion == 1 => (0x200, 2),
+        (TypeClass::Maint, 0) => (0x1f4, 1),
+        (TypeClass::Maint, 1) => (0x1f8, 2),
+        (TypeClass::Guide, 0) => (0x1f8, 1),
+        _ => return (false, image.to_vec()),
+    };
+    let mut expected = image.to_vec();
+    let current = i32::from_le_bytes([expected[field], expected[field + 1], expected[field + 2], expected[field + 3]]);
+    let updated = match change_type {
+        0 => current.wrapping_add(value),
+        1 => value,
+        2 => current.wrapping_add(current.wrapping_mul(value) / 100),
+        _ => current,
+    };
+    expected[field..field + 4].copy_from_slice(&updated.to_le_bytes());
+    expected[0x1f0] |= bit;
+    (true, expected)
+}
+
+/// One `changeCharacteristic` call on `this` (currently holding `image`) through the real vanilla body and through the port.
+/// Each pole starts from `image` and a cleared staff-info refresh state; each must produce the worked-out image and refresh
+/// the panel exactly when the call is one that changes a field. Leaves `this` holding `image`. Returns whether it was handled.
+fn probe_change_characteristic(failures: &mut Vec<String>, label: &str, class: TypeClass, this: u32, image: &[u8], characteristic: i32, value: i32, change_type: u32) -> bool {
+    let (handled, expected) = expected_after_change(class, image, characteristic, value, change_type);
+    for (pole, real) in [("real", true), ("port", false)] {
+        write_image(this, image);
+        restore_staffinfo_refresh_state((0, 0));
+        if real {
+            real_change_characteristic(class, this, characteristic, value, change_type);
+        } else {
+            hooked_change_characteristic(class, this, characteristic, value, change_type);
+        }
+        let (after, refresh) = (read_image(this, image.len() as u32), staffinfo_refresh_state());
+        if after != expected {
+            let at = after.iter().zip(&expected).position(|(a, b)| a != b).unwrap_or(0);
+            fail(failures, format!("{label} {pole}: image differs first at +{at:#x}: got {:#04x}, expected {:#04x}", after[at], expected[at]));
+        }
+        let refreshed = refresh.0 == 1 || refresh.1 == 1000;
+        if refreshed != handled || (!handled && refresh != (0, 0)) {
+            fail(failures, format!("{label} {pole}: staff-info refresh state {refresh:?} (refreshed={refreshed}), expected refreshed={handled}"));
+        }
+    }
+    write_image(this, image);
+    handled
+}
+
+const CHANGE_CHARACTERISTICS: [i32; 5] = [-1, 0, 1, 2, 3];
+const CHANGE_VALUES: [i32; 5] = [0, 7, -50, 150, 100_000_000];
+const CHANGE_TYPES: [u32; 5] = [0, 1, 2, 3, 0xffff_ffff];
+const CHANGE_CLASSES: [TypeClass; 3] = [TypeClass::Keeper, TypeClass::Maint, TypeClass::Guide];
+
+/// The `i32` fields `changeCharacteristic` of `class` can change, seeded with distinct values so a write to the wrong one shows.
+fn change_fields(class: TypeClass) -> &'static [u32] {
+    match class {
+        TypeClass::Keeper => &[0x100, 0x200],
+        TypeClass::Maint => &[0x1f4, 0x1f8],
+        _ => &[0x1f8],
+    }
+}
+
+/// `ZTUNITTYPES_CHANGE_CHARACTERISTIC`: `changeCharacteristic` of the keeper, maintenance and guide types over standalone
+/// fixtures, real against the port and against the worked-out result. The grid is every characteristic id around the
+/// handled ones, every change type around add/set/percent, values that overflow the percent product, four expansion ids
+/// (the keeper's dirty bit and gate depend on it), field seeds including the `i32` extreme and two dirty-flag words
+/// (the bit is ORed into the low byte only).
+pub(crate) fn run_ztunittypes_change_characteristic_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNITTYPES_CHANGE_CHARACTERISTIC";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let saved_refresh = staffinfo_refresh_state();
+    let (mut calls, mut handled_calls) = ([0u32; 3], [0u32; 3]);
+    for (index, class) in CHANGE_CLASSES.into_iter().enumerate() {
+        let (fixture, _) = build_standalone_type(class, 0, TYPE_NAME, SUBTYPE_NAME);
+        let this = fixture.address();
+        let constructed = read_image(this, class.size());
+        for expansion in [0u8, 1, 2, 3] {
+            for flags in [0x0000_0000u32, 0x1234_a5f0] {
+                for seed in [0i32, 10, -20, i32::MAX] {
+                    let mut image = constructed.clone();
+                    image[0x54] = expansion;
+                    image[0x1f0..0x1f4].copy_from_slice(&flags.to_le_bytes());
+                    for (n, &field) in change_fields(class).iter().enumerate() {
+                        let field_value = seed.wrapping_add(3 * n as i32).wrapping_mul(1 + n as i32);
+                        image[field as usize..field as usize + 4].copy_from_slice(&field_value.to_le_bytes());
+                    }
+                    for characteristic in CHANGE_CHARACTERISTICS {
+                        for value in CHANGE_VALUES {
+                            for change_type in CHANGE_TYPES {
+                                let label = format!("{class:?} exp={expansion} flags={flags:#x} seed={seed} characteristic={characteristic} value={value} type={change_type}");
+                                calls[index] += 1;
+                                handled_calls[index] += probe_change_characteristic(&mut failures, &label, class, this, &image, characteristic, value, change_type) as u32;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        write_image(this, &constructed);
+        expect(&mut failures, &format!("{class:?} guard intact after destruction"), destroy_standalone_type(fixture), true);
+    }
+    restore_staffinfo_refresh_state(saved_refresh);
+    if handled_calls.contains(&0) {
+        fail(&mut failures, format!("vacuous run: handled calls per class (keeper, maint, guide) = {handled_calls:?}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: calls={calls:?} handled={handled_calls:?}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTUNITTYPES_CHANGE_CHARACTERISTIC_LIVE`: the same comparison over every keeper, maintenance and guide type of the live
+/// zoo, each type's bytes saved first and put back after every call.
+pub(crate) fn run_ztunittypes_change_characteristic_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNITTYPES_CHANGE_CHARACTERISTIC_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let saved_refresh = staffinfo_refresh_state();
+    let (mut types, mut handled_calls) = ([0u32; 3], [0u32; 3]);
+    for (index, class) in CHANGE_CLASSES.into_iter().enumerate() {
+        for ty in live_types_of(class) {
+            let image = read_image(ty, class.size());
+            for characteristic in CHANGE_CHARACTERISTICS {
+                for value in [7, -50, 200] {
+                    for change_type in [0u32, 1, 2, 3] {
+                        let label = format!("{class:?} type {ty:#x} characteristic={characteristic} value={value} type={change_type}");
+                        handled_calls[index] += probe_change_characteristic(&mut failures, &label, class, ty, &image, characteristic, value, change_type) as u32;
+                    }
+                }
+            }
+            expect(&mut failures, &format!("{class:?} type {ty:#x}: restored"), read_image(ty, class.size()) == image, true);
+            types[index] += 1;
+        }
+    }
+    restore_staffinfo_refresh_state(saved_refresh);
+    if types.contains(&0) || handled_calls.contains(&0) {
+        fail(&mut failures, format!("vacuous run: types per class (keeper, maint, guide) = {types:?}, handled calls = {handled_calls:?}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: types={types:?} handled={handled_calls:?}"));
     finish_test(test_name, failures, failure_log)
 }

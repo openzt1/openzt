@@ -6,8 +6,8 @@
 //! each with a `size_of` assertion against the `operator_new` size `loadTypeMembers` allocates.
 //!
 //! Detoured so far: the class tag slots of all six classes (`getClass`, `isClass`, `isCastClass`; 18 detours, one
-//! `#[detour_mod]` per class so a single class can be toggled), `createEntity` of all six, and `ZTStaffType`'s
-//! `getAnimRoot` and `getSoundRoot`.
+//! `#[detour_mod]` per class so a single class can be toggled), `createEntity` of all six, `ZTStaffType`'s
+//! `getAnimRoot` and `getSoundRoot`, and `changeCharacteristic` of the keeper, maintenance and guide types.
 //!
 //! ## `createEntity`
 //! Every class's `createEntity` is `operator_new(size)`, a null check, then the entity constructor with the type as its
@@ -49,6 +49,12 @@
 //!   Keeper characteristic `0` changes `+0x100` (bit 1 for expansion `2`, bit 4 for expansion `1`, otherwise bit 2);
 //!   keeper characteristic `1` changes `+0x200` and runs only for expansion `1`. Maintenance `0`/`1` change `+0x1f4`/`+0x1f8`
 //!   (bits 1 and 2); guide `0` changes `+0x1f8` (bit 1).
+//!   The port runs `setCharacteristic` and `forceUIUpdate` at their vanilla addresses (`.hooked()`, so a later port of either
+//!   is reached); `setCharacteristic` has no `generated.rs` entry yet, so it is a local `FunctionDef::new`, to be replaced by
+//!   `bfentitytype::SET_CHARACTERISTIC` after the next regeneration. The dirty bit is ORed into the low byte of
+//!   `dirty_flags` only (vanilla's `OR byte ptr`), after the field change and before the panel refresh. The refresh touches
+//!   the byte `0x63885c` and the throttle word `0x643cd4` through `staffinfo::update(0)`; with no staff-info panel, or a
+//!   hidden one, the byte stays `1`.
 //! - `ZTStaffType::loadTypeMembers`'s guide branch compares against the string at `0x64326c` (`"tour"`). The decompile's
 //!   `s_ZTScriptMgr_00643260` is the nearest label to the begin pointer in the end-pointer arithmetic, not a string the
 //!   code uses.
@@ -57,9 +63,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::ffi::c_void;
 
+use openzt_detour::FunctionDef;
 use openzt_detour::generated::{
     bfentitytype::GET_ANIM_ROOT as ENTITY_GET_ANIM_ROOT,
     standalone::OPERATOR_NEW,
+    ztui_staffinfo::FORCE_UIUPDATE as STAFFINFO_FORCE_UIUPDATE,
     zthelicopter::CONSTRUCTOR as ZTHELICOPTER_CONSTRUCTOR,
     ztguest::CONSTRUCTOR as ZTGUEST_CONSTRUCTOR,
     ztguide::CONSTRUCTOR as ZTGUIDE_CONSTRUCTOR,
@@ -70,7 +78,9 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfentitytype::{BFEntityType, BFUnitType, ZTGuideType, ZTKeeperType, ZTMaintType, ZTStaffType};
 use crate::globals::get_module_base;
+use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_string::object_bytes;
 use crate::zthelicopter::HELICOPTER_SIZE;
 use crate::ztguest::GUEST_SIZE;
@@ -243,6 +253,77 @@ pub(crate) unsafe fn staff_get_sound_root(this: u32, out: u32) -> u32 {
     out
 }
 
+/// `BFEntityType::setCharacteristic` (`0x5b0fa3`): changes the `i32` at `field` by `value` (`change_type` `0` adds, `1` sets,
+/// `2` adds `field * value / 100`; anything else is a no-op). The `ECX` it is called with is unused, and it ends in `RET 0xc`.
+const SET_CHARACTERISTIC: FunctionDef<unsafe extern "thiscall" fn(u32, u32, i32, u32)> = FunctionDef::new(0x005b_0fa3);
+
+const EXPANSION_ID_OFFSET: u32 = std::mem::offset_of!(BFEntityType, expansion_id) as u32;
+const SLOW_RATE_OFFSET: u32 = std::mem::offset_of!(BFUnitType, slow_rate) as u32;
+const DIRTY_FLAGS_OFFSET: u32 = std::mem::offset_of!(ZTStaffType, dirty_flags) as u32;
+const KEEPER_FOOD_PER_TILE_OFFSET: u32 = std::mem::offset_of!(ZTKeeperType, food_per_tile) as u32;
+const MAINT_CLEAN_TRASH_RADIUS_OFFSET: u32 = std::mem::offset_of!(ZTMaintType, clean_trash_radius) as u32;
+const MAINT_FIX_FENCE_MODIFIER_OFFSET: u32 = std::mem::offset_of!(ZTMaintType, fix_fence_modifier) as u32;
+const GUIDE_TOUR_GUIDE_BONUS_OFFSET: u32 = std::mem::offset_of!(ZTGuideType, tour_guide_bonus) as u32;
+
+const _: () = assert!(EXPANSION_ID_OFFSET == 0x54 && SLOW_RATE_OFFSET == 0x100 && DIRTY_FLAGS_OFFSET == 0x1f0);
+
+/// Which row of the staff-info panel `changeCharacteristic` asks to redraw (the bit it ORs into `dirty_flags`).
+const DIRTY_BIT_FIRST: u8 = 1;
+const DIRTY_BIT_SECOND: u8 = 2;
+const DIRTY_BIT_THIRD: u8 = 4;
+
+/// The `setCharacteristic` / dirty bit / `forceUIUpdate` tail every `changeCharacteristic` case shares. The bit is ORed into
+/// the low byte of `dirty_flags` only, as vanilla's `OR byte ptr [ESI + 0x1f0]` does.
+unsafe fn change_field(this: u32, field_offset: u32, value: i32, change_type: u32, dirty_bit: u8) {
+    unsafe { SET_CHARACTERISTIC.hooked()(this, this + field_offset, value, change_type) };
+    unsafe { mark_dirty_and_refresh(this, dirty_bit) };
+}
+
+unsafe fn mark_dirty_and_refresh(this: u32, dirty_bit: u8) {
+    let flags = this + DIRTY_FLAGS_OFFSET;
+    save_to_memory::<u8>(flags, get_from_memory::<u8>(flags) | dirty_bit);
+    unsafe { STAFFINFO_FORCE_UIUPDATE.hooked()(this as *const c_void) };
+}
+
+/// `ZTKeeperType::changeCharacteristic` (`0x59b084`). Characteristic `0` changes the slow rate and marks the row for the
+/// type's expansion (`2` first, `1` third, anything else second); characteristic `1` changes food per tile, only for
+/// expansion `1`, and marks the second row. Any other characteristic does nothing, not even a UI refresh.
+pub(crate) unsafe fn keeper_change_characteristic(this: u32, characteristic: i32, value: i32, change_type: u32) {
+    match characteristic {
+        0 => {
+            unsafe { SET_CHARACTERISTIC.hooked()(this, this + SLOW_RATE_OFFSET, value, change_type) };
+            let dirty_bit = match get_from_memory::<u8>(this + EXPANSION_ID_OFFSET) {
+                2 => DIRTY_BIT_FIRST,
+                1 => DIRTY_BIT_THIRD,
+                _ => DIRTY_BIT_SECOND,
+            };
+            unsafe { mark_dirty_and_refresh(this, dirty_bit) };
+        }
+        1 if get_from_memory::<u8>(this + EXPANSION_ID_OFFSET) == 1 => unsafe {
+            change_field(this, KEEPER_FOOD_PER_TILE_OFFSET, value, change_type, DIRTY_BIT_SECOND);
+        },
+        _ => {}
+    }
+}
+
+/// `ZTMaintType::changeCharacteristic` (`0x59b0cf`): characteristic `0` changes the clean-trash radius (first row), `1` the
+/// fix-fence modifier (second row). Any other characteristic does nothing.
+pub(crate) unsafe fn maint_change_characteristic(this: u32, characteristic: i32, value: i32, change_type: u32) {
+    match characteristic {
+        0 => unsafe { change_field(this, MAINT_CLEAN_TRASH_RADIUS_OFFSET, value, change_type, DIRTY_BIT_FIRST) },
+        1 => unsafe { change_field(this, MAINT_FIX_FENCE_MODIFIER_OFFSET, value, change_type, DIRTY_BIT_SECOND) },
+        _ => {}
+    }
+}
+
+/// `ZTGuideType::changeCharacteristic` (`0x59b107`): characteristic `0` changes the tour-guide bonus (first row). Any other
+/// characteristic does nothing.
+pub(crate) unsafe fn guide_change_characteristic(this: u32, characteristic: i32, value: i32, change_type: u32) {
+    if characteristic == 0 {
+        unsafe { change_field(this, GUIDE_TOUR_GUIDE_BONUS_OFFSET, value, change_type, DIRTY_BIT_FIRST) };
+    }
+}
+
 #[detour_mod]
 mod guest_detours {
     use super::*;
@@ -348,7 +429,7 @@ mod staff_detours {
 #[detour_mod]
 mod keeper_detours {
     use super::*;
-    use openzt_detour::generated::ztkeepertype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztkeepertype::{CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -370,6 +451,11 @@ mod keeper_detours {
         unsafe { create_entity(TypeClass::Keeper, this as u32) as *const u32 }
     }
 
+    #[detour(CHANGE_CHARACTERISTIC)]
+    unsafe extern "thiscall" fn change_characteristic_detour(this: *const u32, characteristic: i32, value: i32, change_type: u32) {
+        unsafe { keeper_change_characteristic(this as u32, characteristic, value, change_type) }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -385,13 +471,16 @@ mod keeper_detours {
         pub(crate) fn create_entity(this: u32) -> u32 {
             unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
         }
+        pub(crate) fn change_characteristic(this: u32, characteristic: i32, value: i32, change_type: u32) {
+            unsafe { super::CHANGE_CHARACTERISTIC_DETOUR.call(this as *const u32, characteristic, value, change_type) }
+        }
     }
 }
 
 #[detour_mod]
 mod maint_detours {
     use super::*;
-    use openzt_detour::generated::ztmainttype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztmainttype::{CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const i32) -> *const u32 {
@@ -413,6 +502,11 @@ mod maint_detours {
         unsafe { create_entity(TypeClass::Maint, this as u32) as *const u32 }
     }
 
+    #[detour(CHANGE_CHARACTERISTIC)]
+    unsafe extern "thiscall" fn change_characteristic_detour(this: *const i32, characteristic: i32, value: i32, change_type: u32) {
+        unsafe { maint_change_characteristic(this as u32, characteristic, value, change_type) }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -428,13 +522,16 @@ mod maint_detours {
         pub(crate) fn create_entity(this: u32) -> u32 {
             unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const i32) as u32 }
         }
+        pub(crate) fn change_characteristic(this: u32, characteristic: i32, value: i32, change_type: u32) {
+            unsafe { super::CHANGE_CHARACTERISTIC_DETOUR.call(this as *const i32, characteristic, value, change_type) }
+        }
     }
 }
 
 #[detour_mod]
 mod guide_detours {
     use super::*;
-    use openzt_detour::generated::ztguidetype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztguidetype::{CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -456,6 +553,11 @@ mod guide_detours {
         unsafe { create_entity(TypeClass::Guide, this as u32) as *const u32 }
     }
 
+    #[detour(CHANGE_CHARACTERISTIC)]
+    unsafe extern "thiscall" fn change_characteristic_detour(this: *const u32, characteristic: i32, value: i32, change_type: u32) {
+        unsafe { guide_change_characteristic(this as u32, characteristic, value, change_type) }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -470,6 +572,9 @@ mod guide_detours {
         }
         pub(crate) fn create_entity(this: u32) -> u32 {
             unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn change_characteristic(this: u32, characteristic: i32, value: i32, change_type: u32) {
+            unsafe { super::CHANGE_CHARACTERISTIC_DETOUR.call(this as *const u32, characteristic, value, change_type) }
         }
     }
 }
@@ -714,6 +819,50 @@ pub(crate) mod live_support {
     /// `ZTStaffType::getSoundRoot` at its vanilla address (the port once the detour is installed).
     pub(crate) fn hooked_staff_get_sound_root(this: u32, out: u32) -> u32 {
         unsafe { openzt_detour::generated::ztstafftype::GET_SOUND_ROOT.hooked()(this as *const u32, out as *const std::ffi::c_void) as u32 }
+    }
+
+    /// The byte `ZTUI::staffinfo::forceUIUpdate` sets (`0x63885c`) and the throttle word `staffinfo::update` stores
+    /// (`0x643cd4`): the two globals the staff-info panel refresh touches.
+    const STAFFINFO_REFRESH_FLAG_RVA: u32 = 0x0023_885c;
+    const STAFFINFO_REFRESH_THROTTLE_RVA: u32 = 0x0024_3cd4;
+
+    /// `(refresh flag, throttle)` as the staff-info panel refresh leaves them.
+    pub(crate) fn staffinfo_refresh_state() -> (u8, u32) {
+        let base = crate::globals::get_module_base("zoo.exe") as u32;
+        (
+            crate::util::get_from_memory::<u8>(base + STAFFINFO_REFRESH_FLAG_RVA),
+            crate::util::get_from_memory::<u32>(base + STAFFINFO_REFRESH_THROTTLE_RVA),
+        )
+    }
+
+    /// Puts the staff-info panel refresh globals back to `state`.
+    pub(crate) fn restore_staffinfo_refresh_state(state: (u8, u32)) {
+        let base = crate::globals::get_module_base("zoo.exe") as u32;
+        crate::util::save_to_memory::<u8>(base + STAFFINFO_REFRESH_FLAG_RVA, state.0);
+        crate::util::save_to_memory::<u32>(base + STAFFINFO_REFRESH_THROTTLE_RVA, state.1);
+    }
+
+    /// The real vanilla `changeCharacteristic` of a keeper, maintenance or guide type, bypassing the port.
+    pub(crate) fn real_change_characteristic(class: TypeClass, this: u32, characteristic: i32, value: i32, change_type: u32) {
+        match class {
+            TypeClass::Keeper => super::keeper_detours::test_real::change_characteristic(this, characteristic, value, change_type),
+            TypeClass::Maint => super::maint_detours::test_real::change_characteristic(this, characteristic, value, change_type),
+            TypeClass::Guide => super::guide_detours::test_real::change_characteristic(this, characteristic, value, change_type),
+            _ => panic!("{class:?} has no changeCharacteristic"),
+        }
+    }
+
+    /// `class`'s `changeCharacteristic` at its vanilla address (the port once the detour is installed).
+    pub(crate) fn hooked_change_characteristic(class: TypeClass, this: u32, characteristic: i32, value: i32, change_type: u32) {
+        use openzt_detour::generated::{ztguidetype, ztkeepertype, ztmainttype};
+        unsafe {
+            match class {
+                TypeClass::Keeper => ztkeepertype::CHANGE_CHARACTERISTIC.hooked()(this as *const u32, characteristic, value, change_type),
+                TypeClass::Maint => ztmainttype::CHANGE_CHARACTERISTIC.hooked()(this as *const i32, characteristic, value, change_type),
+                TypeClass::Guide => ztguidetype::CHANGE_CHARACTERISTIC.hooked()(this as *const u32, characteristic, value, change_type),
+                _ => panic!("{class:?} has no changeCharacteristic"),
+            }
+        }
     }
 
     /// Words filled with this value follow the type's extent; a constructor or destructor that writes past it clobbers them.
