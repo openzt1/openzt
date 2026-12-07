@@ -6,8 +6,13 @@
 //! handle on one, [`crate::bfentitytype::BFUnitType`] the field mirror and [`bfunittype_offsets`] the offsets of the
 //! fields this class owns. Nothing here owns an allocation.
 //!
-//! Detoured so far: the class tag (`getClass`, `isClass`, `isCastClass`) and the two small bodies `validateAIFile` and
-//! `setIdleAnimation`. Every other slot still runs vanilla.
+//! Detoured so far: the class tag (`getClass`, `isClass`, `isCastClass`), the two small bodies `validateAIFile` and
+//! `setIdleAnimation`, and the four forwards to `BFEntityType` (`getSoundRoot`, `loadBSFunctions`, `loadData`,
+//! `loadAnimations`). Every other slot still runs vanilla.
+//!
+//! The forwards call the base address through `.hooked()`, so they reach `BFEntityType`'s port. `loadData` and
+//! `loadAnimations` are 5-byte `jmp` thunks in vanilla. `loadAIPrefs` (`+0x74`) is the shared 3-byte `vf_returnTrue`
+//! at `0x404a7e`, too short for a detour and not a `bfunittype` entry, so it stays vanilla.
 //!
 //! The virtual calls vanilla makes through the type's own vtable (`getClass` at `+0x14`, `getIdleAnimSymbol` at `+0xa4`)
 //! stay virtual here, so a subclass override is honoured exactly as it is in vanilla.
@@ -19,13 +24,17 @@
 //!   caller tests `AL` only.
 //! - `validateAIFile`: the return is a clean `0`/`1` for the same reason.
 
+use std::ffi::c_void;
 use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfconfigfile::GET_KEYS,
-    bfentitytype::FIND_ANIM,
-    bfunittype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS, SET_IDLE_ANIMATION, VALIDATE_AIFILE},
+    bfentitytype::{
+        FIND_ANIM, GET_SOUND_ROOT as ENTITY_GET_SOUND_ROOT, LOAD_ANIMATIONS as ENTITY_LOAD_ANIMATIONS, LOAD_BSFUNCTIONS as ENTITY_LOAD_BSFUNCTIONS,
+        LOAD_DATA as ENTITY_LOAD_DATA,
+    },
+    bfunittype::{GET_CLASS, GET_SOUND_ROOT, IS_CAST_CLASS, IS_CLASS, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_DATA, SET_IDLE_ANIMATION, VALIDATE_AIFILE},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -155,6 +164,27 @@ pub(crate) unsafe fn set_idle_animation(this: u32) -> bool {
     true
 }
 
+/// `BFUnitType::getSoundRoot` (`0x4309f7`): `BFEntityType`'s sound root written to `out`; returns `out`.
+pub(crate) unsafe fn get_sound_root(this: u32, out: u32) -> u32 {
+    unsafe { ENTITY_GET_SOUND_ROOT.hooked()(this as *const u32, out as *const c_void) };
+    out
+}
+
+/// `BFUnitType::loadBSFunctions` (`0x5fff8a`): `BFEntityType`'s, unchanged.
+pub(crate) unsafe fn load_bs_functions(this: u32, out: u32, name: u32) -> bool {
+    unsafe { ENTITY_LOAD_BSFUNCTIONS.hooked()(this as *const u32, out as *const u32, name as *const u32) }
+}
+
+/// `BFUnitType::loadData` (`0x5ffd1a`, a `jmp` thunk): `BFEntityType`'s, unchanged. Returns its result untouched.
+pub(crate) unsafe fn load_data(this: u32) -> u32 {
+    unsafe { ENTITY_LOAD_DATA.hooked()(this as *const u32) }
+}
+
+/// `BFUnitType::loadAnimations` (`0x5fff85`, a `jmp` thunk): `BFEntityType`'s, unchanged.
+pub(crate) unsafe fn load_animations(this: u32) -> bool {
+    unsafe { ENTITY_LOAD_ANIMATIONS.hooked()(this as *const u32) }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -184,6 +214,26 @@ mod detours {
         unsafe { set_idle_animation(this as u32) as u32 }
     }
 
+    #[detour(GET_SOUND_ROOT)]
+    unsafe extern "thiscall" fn get_sound_root_detour(this: *const u32, out: *const c_void) -> *const u32 {
+        unsafe { get_sound_root(this as u32, out as u32) as *const u32 }
+    }
+
+    #[detour(LOAD_BSFUNCTIONS)]
+    unsafe extern "thiscall" fn load_bs_functions_detour(this: *const u32, out: *const u32, name: *const u32) -> bool {
+        unsafe { load_bs_functions(this as u32, out as u32, name as u32) }
+    }
+
+    #[detour(LOAD_DATA)]
+    unsafe extern "thiscall" fn load_data_detour(this: *const u32) -> u32 {
+        unsafe { load_data(this as u32) }
+    }
+
+    #[detour(LOAD_ANIMATIONS)]
+    unsafe extern "thiscall" fn load_animations_detour(this: *const u32) -> bool {
+        unsafe { load_animations(this as u32) }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -201,6 +251,18 @@ mod detours {
         }
         pub(crate) fn set_idle_animation(this: u32) -> u32 {
             unsafe { super::SET_IDLE_ANIMATION_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_sound_root(this: u32, out: u32) -> u32 {
+            unsafe { super::GET_SOUND_ROOT_DETOUR.call(this as *const u32, out as *const std::ffi::c_void) as u32 }
+        }
+        pub(crate) fn load_bs_functions(this: u32, out: u32, name: u32) -> bool {
+            unsafe { super::LOAD_BSFUNCTIONS_DETOUR.call(this as *const u32, out as *const u32, name as *const u32) }
+        }
+        pub(crate) fn load_data(this: u32) -> u32 {
+            unsafe { super::LOAD_DATA_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn load_animations(this: u32) -> bool {
+            unsafe { super::LOAD_ANIMATIONS_DETOUR.call(this as *const u32) }
         }
     }
 }

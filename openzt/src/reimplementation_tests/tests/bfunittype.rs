@@ -5,9 +5,13 @@
 //!   counting fake, real vanilla against the port, including how often each calls the type's own `getClass`.
 //! - `BFUNITTYPE_SMALL_BODIES_LIVE`: every method over the live world's unit types, plus `setIdleAnimation`'s failed
 //!   lookups over a unit type with its vtable swapped for a copy with fake `getClass`/`getIdleAnimSymbol` slots.
+//! - `BFUNITTYPE_FORWARDS`: `loadData`, `loadAnimations` and `loadBSFunctions` over fake types, against the vanilla
+//!   thunk and `BFEntityType`'s own address.
+//! - `BFUNITTYPE_FORWARDS_LIVE`: `getSoundRoot` and `loadBSFunctions` over every live unit type.
 
 use std::io::Write;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
 
 use tracing::error;
 
@@ -15,7 +19,7 @@ use crate::bfunittype::{live_support as bfunittype_live_support, live_support::r
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker, write_success_line};
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
-use crate::vanilla_string::{object_bytes, VanillaString};
+use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 
 const MAX_FAILURES: usize = 40;
 const TYPE_WORDS: usize = 0x50;
@@ -371,5 +375,190 @@ pub(crate) fn run_bfunittype_small_bodies_live_test(failure_log: &mut Option<std
         failure_log,
         &format!("{test_name} coverage: unit types={} validateAIFile true={validated_true} false={validated_false} setIdleAnimation found={idle_found} missing={idle_missing}", types.len()),
     );
+    finish_test(test_name, failures, failure_log)
+}
+
+// ------------ Forwards to `BFEntityType` (`getSoundRoot`, `loadBSFunctions`, `loadData`, `loadAnimations`) ------------ //
+
+const LOAD_STEPS: [u32; 8] = [0x70, 0x64, 0x6c, 0x74, 0x7c, 0x80, 0x88, 0x8c];
+const VTABLE_GET_NAME_ID: u32 = 0x20;
+const VTABLE_GET_ANIMATIONS_AI_FILE: u32 = 0x30;
+const ANIM_TABLE_SIZE: u32 = 0xd4;
+const FORWARD_TYPE_WORDS: usize = 0x50;
+
+static STEP_LOG: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static STEP_SCRIPT: [AtomicU32; 0x40] = [const { AtomicU32::new(1) }; 0x40];
+
+fn take_steps() -> Vec<u32> {
+    std::mem::take(&mut *STEP_LOG.lock().unwrap())
+}
+
+/// A load substep: logs its slot and answers the scripted value with garbage in the upper three bytes.
+extern "thiscall" fn fake_step<const ID: u32>(_this: u32) -> u32 {
+    STEP_LOG.lock().unwrap().push(ID);
+    STEP_SCRIPT[(ID / 4) as usize].load(Ordering::SeqCst)
+}
+
+extern "thiscall" fn fake_name_id(_this: u32) -> u32 {
+    STEP_LOG.lock().unwrap().push(VTABLE_GET_NAME_ID);
+    0
+}
+
+extern "thiscall" fn fake_no_animations_file(_this: u32) -> u32 {
+    STEP_LOG.lock().unwrap().push(VTABLE_GET_ANIMATIONS_AI_FILE);
+    0
+}
+
+macro_rules! step_slots {
+    ($vtable:ident: $($id:literal),*) => {
+        $($vtable[$id / 4] = fn_address(fake_step::<$id> as extern "thiscall" fn(u32) -> u32);)*
+    };
+}
+
+/// A zeroed fake type whose vtable holds the load substeps, a `getNameID` of `0` and a `getAnimationsAIFile` of null.
+fn forward_type() -> u32 {
+    let mut vtable = vec![0u32; VTABLE_WORDS];
+    step_slots!(vtable: 0x70, 0x64, 0x6c, 0x74, 0x7c, 0x80, 0x88, 0x8c);
+    vtable[VTABLE_GET_NAME_ID as usize / 4] = fn_address(fake_name_id);
+    vtable[VTABLE_GET_ANIMATIONS_AI_FILE as usize / 4] = fn_address(fake_no_animations_file);
+    let mut words = vec![0u32; FORWARD_TYPE_WORDS];
+    words[0] = leak_words(vtable);
+    leak_words(words)
+}
+
+fn decode_pointer_vector(vector: u32) -> Vec<Vec<u8>> {
+    let (begin, end) = (get_from_memory::<u32>(vector), get_from_memory::<u32>(vector + 4));
+    if begin == 0 || end < begin {
+        return Vec::new();
+    }
+    (begin..end).step_by(4).map(|slot| c_string_bytes(get_from_memory::<u32>(slot))).collect()
+}
+
+/// `BFUNITTYPE_FORWARDS`: `loadData`, `loadAnimations` and `loadBSFunctions` over fake types. Both poles reach the
+/// same `BFEntityType` port, so each is also compared against `BFEntityType`'s own address.
+pub(crate) fn run_bfunittype_forwards_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::bfentitytype::{LOAD_ANIMATIONS as ENTITY_LOAD_ANIMATIONS, LOAD_BSFUNCTIONS as ENTITY_LOAD_BSFUNCTIONS, LOAD_DATA as ENTITY_LOAD_DATA};
+    use openzt_detour::generated::bfunittype::{LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_DATA};
+    let test_name = "BFUNITTYPE_FORWARDS";
+    let mut failures: Vec<String> = Vec::new();
+
+    // `loadData`: every substep in order whatever an earlier one returns, then `getNameID` for the user-type test; the
+    // result is the AND of the substeps' low bytes.
+    let expected_steps: Vec<u32> = LOAD_STEPS.iter().copied().chain([VTABLE_GET_NAME_ID]).collect();
+    let mut patterns: Vec<(String, [u32; 8])> = vec![("all ok".into(), [1; 8]), ("all fail".into(), [0; 8])];
+    for failing in 0..8 {
+        let mut bits = [1u32; 8];
+        bits[failing] = 0;
+        patterns.push((format!("step {:#x} fails", LOAD_STEPS[failing]), bits));
+    }
+    for (label, bits) in &patterns {
+        for (offset, bit) in LOAD_STEPS.iter().zip(bits) {
+            STEP_SCRIPT[(*offset / 4) as usize].store(0x5a5a_5a00 | bit, Ordering::SeqCst);
+        }
+        let expected = bits.iter().fold(1, |acc, bit| acc & bit);
+        take_steps();
+        let real_result = real::load_data(forward_type());
+        let real_steps = take_steps();
+        let port_result = unsafe { LOAD_DATA.hooked()(forward_type() as *const u32) };
+        let port_steps = take_steps();
+        let base_result = unsafe { ENTITY_LOAD_DATA.hooked()(forward_type() as *const u32) };
+        let base_steps = take_steps();
+        compare(&mut failures, &format!("loadData {label} result"), real_result & 0xff, port_result & 0xff);
+        expect(&mut failures, &format!("loadData {label} result vs scripted AND"), port_result & 0xff, expected);
+        expect(&mut failures, &format!("loadData {label} port is BFEntityType's"), port_result, base_result);
+        expect(&mut failures, &format!("loadData {label} port return has no stray upper bytes"), port_result >> 8, 0);
+        compare(&mut failures, &format!("loadData {label} steps"), real_steps, port_steps.clone());
+        expect(&mut failures, &format!("loadData {label} steps vs expected order"), port_steps.clone(), expected_steps.clone());
+        expect(&mut failures, &format!("loadData {label} base steps"), base_steps, port_steps);
+    }
+    STEP_SCRIPT.iter().for_each(|slot| slot.store(1, Ordering::SeqCst));
+
+    // `loadAnimations`: a type with animations already loaded answers true without touching anything. The reload path
+    // needs a real animations config (a fake type crashes vanilla's shared body), so it is covered by
+    // `BFENTITYTYPE_LOAD_ANIMATIONS_LIVE` on the base address.
+    for (label, size, expected, expected_steps) in [("loaded table", 3u32, true, Vec::<u32>::new())] {
+        let (real_this, port_this, base_this) = (forward_type(), forward_type(), forward_type());
+        for this in [real_this, port_this, base_this] {
+            save_to_memory::<u32>(this + ANIM_TABLE_SIZE, size);
+        }
+        take_steps();
+        let real_result = real::load_animations(real_this);
+        let real_steps = take_steps();
+        let port_result = unsafe { LOAD_ANIMATIONS.hooked()(port_this as *const u32) };
+        let port_steps = take_steps();
+        let base_result = unsafe { ENTITY_LOAD_ANIMATIONS.hooked()(base_this as *const u32) };
+        compare(&mut failures, &format!("loadAnimations {label} result"), real_result, port_result);
+        expect(&mut failures, &format!("loadAnimations {label} result vs expected"), port_result, expected);
+        expect(&mut failures, &format!("loadAnimations {label} port is BFEntityType's"), port_result, base_result);
+        compare(&mut failures, &format!("loadAnimations {label} steps"), real_steps, port_steps.clone());
+        expect(&mut failures, &format!("loadAnimations {label} steps vs expected"), port_steps, expected_steps);
+        expect(&mut failures, &format!("loadAnimations {label} table size kept"), get_from_memory::<u32>(port_this + ANIM_TABLE_SIZE), size);
+    }
+    take_steps();
+
+    // `loadBSFunctions` without an animations config: false, and the caller's vector is left alone.
+    let name = VanillaString::from_bytes(b"bWalk");
+    for seed in [[0u32; 3], [0x1111_1111, 0x1111_1111, 0x1111_1111]] {
+        let (real_out, port_out) = (leak_words(seed.to_vec()), leak_words(seed.to_vec()));
+        let real_result = real::load_bs_functions(forward_type(), real_out, name.as_ptr() as u32);
+        let port_result = unsafe { LOAD_BSFUNCTIONS.hooked()(forward_type() as *const u32, port_out as *const u32, name.as_ptr()) };
+        let base_result = unsafe { ENTITY_LOAD_BSFUNCTIONS.hooked()(forward_type() as *const u32, leak_words(seed.to_vec()) as *const u32, name.as_ptr()) };
+        compare(&mut failures, "loadBSFunctions no config result", real_result, port_result);
+        expect(&mut failures, "loadBSFunctions no config result is false", port_result, false);
+        expect(&mut failures, "loadBSFunctions no config port is BFEntityType's", port_result, base_result);
+        for out in [real_out, port_out] {
+            expect(&mut failures, "loadBSFunctions no config vector untouched", (0..3).map(|i| get_from_memory::<u32>(out + i * 4)).collect::<Vec<_>>(), seed.to_vec());
+        }
+    }
+    take_steps();
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFUNITTYPE_FORWARDS_LIVE`: `getSoundRoot` and `loadBSFunctions` over every live unit type. Both are read-only on
+/// the type, so the real types are used directly.
+pub(crate) fn run_bfunittype_forwards_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::bfentitytype::{GET_SOUND_ROOT as ENTITY_GET_SOUND_ROOT, LOAD_BSFUNCTIONS as ENTITY_LOAD_BSFUNCTIONS};
+    use openzt_detour::generated::bfunittype::{GET_SOUND_ROOT, LOAD_BSFUNCTIONS};
+    let test_name = "BFUNITTYPE_FORWARDS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let names: [&[u8]; 7] = [b"bWalk", b"bZooRoutine", b"bEat", b"bSleep", b"bIdle", b"NoSuchBehaviorSet", b""];
+
+    let types = live_unit_types();
+    let (mut roots, mut non_empty_roots, mut bs_runs, mut bs_found) = (0u32, 0u32, 0u32, 0u32);
+    for &ty in &types {
+        let label = format!("type {ty:#x}");
+        let (real_out, port_out, base_out) = (leak_words(vec![0; 3]), leak_words(vec![0; 3]), leak_words(vec![0; 3]));
+        let real_returned = real::get_sound_root(ty, real_out);
+        let port_returned = unsafe { GET_SOUND_ROOT.hooked()(ty as *const u32, port_out as *const std::ffi::c_void) } as u32;
+        unsafe { ENTITY_GET_SOUND_ROOT.hooked()(ty as *const u32, base_out as *const std::ffi::c_void) };
+        expect(&mut failures, &format!("{label} getSoundRoot real returns out"), real_returned, real_out);
+        expect(&mut failures, &format!("{label} getSoundRoot port returns out"), port_returned, port_out);
+        let (real_root, port_root, base_root) = (object_bytes(real_out), object_bytes(port_out), object_bytes(base_out));
+        compare(&mut failures, &format!("{label} getSoundRoot"), real_root, port_root.clone());
+        expect(&mut failures, &format!("{label} getSoundRoot vs BFEntityType's"), port_root.clone(), base_root);
+        roots += 1;
+        non_empty_roots += !port_root.is_empty() as u32;
+
+        for name in names {
+            let (real_name, port_name, base_name) = (VanillaString::from_bytes(name), VanillaString::from_bytes(name), VanillaString::from_bytes(name));
+            let (real_out, port_out, base_out) = (leak_words(vec![0; 3]), leak_words(vec![0; 3]), leak_words(vec![0; 3]));
+            let label = format!("{label} loadBSFunctions({:?})", String::from_utf8_lossy(name));
+            let real_result = real::load_bs_functions(ty, real_out, real_name.as_ptr() as u32);
+            let port_result = unsafe { LOAD_BSFUNCTIONS.hooked()(ty as *const u32, port_out as *const u32, port_name.as_ptr()) };
+            let base_result = unsafe { ENTITY_LOAD_BSFUNCTIONS.hooked()(ty as *const u32, base_out as *const u32, base_name.as_ptr()) };
+            compare(&mut failures, &format!("{label} result"), real_result, port_result);
+            expect(&mut failures, &format!("{label} port is BFEntityType's"), port_result, base_result);
+            let (real_list, port_list, base_list) = (decode_pointer_vector(real_out), decode_pointer_vector(port_out), decode_pointer_vector(base_out));
+            compare(&mut failures, &format!("{label} vector"), real_list, port_list.clone());
+            expect(&mut failures, &format!("{label} vector vs BFEntityType's"), port_list, base_list);
+            bs_runs += 1;
+            bs_found += port_result as u32;
+        }
+    }
+
+    if types.is_empty() || non_empty_roots == 0 || bs_found == 0 {
+        fail(&mut failures, format!("vacuous run: types={} non_empty_roots={non_empty_roots} bs_found={bs_found}", types.len()));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: unit types={} sound roots={roots} (non-empty {non_empty_roots}) loadBSFunctions runs={bs_runs} found={bs_found}", types.len()));
     finish_test(test_name, failures, failure_log)
 }
