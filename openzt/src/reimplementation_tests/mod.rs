@@ -196,6 +196,7 @@ pub fn init() {
         // battery as soon as they exist.
         crate::ztunit::init();
         crate::ztunittype::init();
+        crate::ztunittypes::init();
         crate::ztstaff::init();
         crate::ztbuilding::init();
         crate::ztkeeper::init();

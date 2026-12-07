@@ -41,6 +41,19 @@ pub(crate) struct MsvcVec3 {
     pub cap_end: u32,
 }
 
+/// Vanilla `vector<bool>` header (20 bytes): the first bit as a word pointer and a bit offset, the one past the last bit
+/// as a word pointer and a bit offset, then the end of the word buffer. The size in bits is
+/// `((finish_word - start_word) / 4) * 32 - start_bit + finish_bit`.
+#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+pub(crate) struct MsvcVecBool {
+    pub start_word: u32,
+    pub start_bit: u32,
+    pub finish_word: u32,
+    pub finish_bit: u32,
+    pub end_of_storage: u32,
+}
+
 /// MSVC `map` header: head node, element count, and the comparator word (one byte plus padding).
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
@@ -136,6 +149,7 @@ pub struct BFEntityType {
 const _: () = assert!(std::mem::size_of::<BFEntityType>() == 0x100);
 const _: () = assert!(std::mem::size_of::<MsvcVec3>() == 12);
 const _: () = assert!(std::mem::size_of::<MsvcTree>() == 12);
+const _: () = assert!(std::mem::size_of::<MsvcVecBool>() == 20);
 const _: () = assert!(std::mem::size_of::<ZTBufferString>() == 12);
 const _: () = assert!(std::mem::size_of::<BFConfigFile>() == 12);
 

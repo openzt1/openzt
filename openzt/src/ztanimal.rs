@@ -842,8 +842,8 @@ const MAN_TYPE_ID: i32 = 0x251f;
 
 /// Globals, as RVAs from the `zoo.exe` base.
 mod globals_rva {
-    /// `DAT_006386f8`: the percentage of max health below which an animal counts as sickly (clamped to `0..=100`).
-    pub const SICK_PERCENT: u32 = 0x0023_86f8;
+    /// `GLOBAL_KEEPER_SICKLY_ANIMAL_PCT`: the percentage of max health below which an animal counts as sickly (clamped to `0..=100`).
+    pub const SICK_PERCENT: u32 = crate::ztunittypes::SICKLY_ANIMAL_PCT_RVA;
     /// `DAT_00641560`: the preattack radius in tiles.
     pub const PREATTACK_RADIUS: u32 = 0x0024_1560;
     /// `DAT_00630d5c`: the float `0.0` the tile and rating ratios are compared against.

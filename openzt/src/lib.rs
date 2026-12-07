@@ -224,6 +224,9 @@ mod ztstaff;
 mod ztunit;
 /// ztunittype module reimplements the vanilla ZTUnitType entity-type class (readers and class tests so far) in place over vanilla memory.
 mod ztunittype;
+/// ztunittypes module covers the guest and staff entity-type classes (`ZTGuestType`, `ZTStaffType` and its keeper,
+/// maintenance, guide and helicopter subclasses); nothing is detoured yet.
+mod ztunittypes;
 /// ztmaint module reimplements the vanilla ZTMaint staff entity (and the ZTMaintTaskPool helpers) in place over vanilla memory.
 mod ztmaint;
 /// zthelicopter module reimplements the vanilla ZTHelicopter rescue helicopter (a ZTStaff subclass) in place over vanilla memory.
@@ -393,6 +396,7 @@ mod zoo_init {
             ztsoundscape::init();
             ztunit::init();
             ztunittype::init();
+            ztunittypes::init();
             ztstaff::init();
             ztbuilding::init();
             ztkeeper::init();

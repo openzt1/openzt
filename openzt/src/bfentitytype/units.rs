@@ -295,10 +295,37 @@ pub struct ZTGuestType {
     pub test_fence_chance: i32,                    // 0x2C0
     pub zap_happiness_hit: i32,                    // 0x2C4
     pub tap_wall_chance: i32,                      // 0x2C8
+    /// `cSickPalName`'s palette map, from `GXGraphicsMgr::loadPaletteMap`; `0` when the key is absent.
+    pub sick_palette_map: u32,                     // 0x2CC
+    /// `cGawkTime` list (`vector<u32>`, pool-owned).
+    pub(crate) gawk_time: MsvcVec3,                // 0x2D0
+    /// `cGawkAttrTime` list (`vector<u32>`, pool-owned).
+    pub(crate) gawk_attr_time: MsvcVec3,           // 0x2DC
+    #[getset(skip)]
+    #[skip_field]
+    pub _live: crate::util::LiveMemory,
 }
 
-const _: () = assert!(std::mem::offset_of!(ZTGuestType, hunger_check) == 0x1b4);
-const _: () = assert!(std::mem::size_of::<ZTGuestType>() == 0x2cc);
+// `ZTGuestType::loadTypeMembers` allocates `operator_new(0x2e8)`; the constructor's last store is `+0x2e4`.
+const _: () = assert!(std::mem::size_of::<ZTGuestType>() == 0x2e8);
+
+macro_rules! assert_guest_type_offsets {
+    ($($field:ident = $offset:expr),* $(,)?) => {
+        $(const _: () = assert!(std::mem::offset_of!(ZTGuestType, $field) == $offset);)*
+    };
+}
+
+assert_guest_type_offsets! {
+    hunger_check = 0x1b4,
+    initial_happiness = 0x1e8,
+    max_energy = 0x200,
+    energy_increment = 0x210,
+    stink_threshold = 0x2b0,
+    tap_wall_chance = 0x2c8,
+    sick_palette_map = 0x2cc,
+    gawk_time = 0x2d0,
+    gawk_attr_time = 0x2dc,
+}
 
 impl EntityType for ZTGuestType {
     fn print_config_integers(&self) -> String {
