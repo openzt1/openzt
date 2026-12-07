@@ -5,8 +5,17 @@
 //! raw offset, and `loadTypeMembers` builds them through `operator_new`. [`crate::bfentitytype`] holds the field mirrors,
 //! each with a `size_of` assertion against the `operator_new` size `loadTypeMembers` allocates.
 //!
-//! No method of these classes is detoured yet. [`init`] only records that the module was wired in, so the live battery's
-//! per-class `*_DETOURS_ENABLED` tests can tell a missing `init()` call from a class with nothing to install.
+//! Detoured so far: the class tag slots of all six classes (`getClass`, `isClass`, `isCastClass`; 18 detours, one
+//! `#[detour_mod]` per class so a single class can be toggled).
+//!
+//! ## Class tags
+//! Each class owns a startup-built `{begin, end, cap}` string object (`CAST_ZTGuest` `0x638700`, `CAST_ZTStaff` `0x638710`,
+//! `CAST_ZTKeeper` `0x638760`, `CAST_ZTGuide` `0x638770`, `CAST_ZTMaint` `0x638780`, helicopter `0x638790`). `getClass` is
+//! `MOV EAX, tag; RET`. `isClass` compares the argument string's bytes with the class's own tag, then asks the parent class;
+//! `isCastClass` compares the argument's address with the tag object's, then asks the parent class. The parent of the four
+//! staff subclasses is `ZTStaffType`; `ZTGuestType` and `ZTStaffType` both end the chain in `ZTUnitType`. The chain runs as
+//! Rust calls, never through the parents' addresses, so a parent's detour is not re-entered. Every vanilla body returns a
+//! clean `0`/`1` in `EAX` (`MOV EAX, 1` or `XOR EAX, EAX`), so the detours return the same.
 //!
 //! ## Layout notes
 //! - `ZTStaffType`'s constructor writes a `u16` at `+0x1f0` (`dirty_flags`), so the class ends at `+0x1f4`; `ZTKeeperType`,
@@ -30,6 +39,13 @@
 //!   code uses.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+
+use openzt_detour_macro::detour_mod;
+use tracing::error;
+
+use crate::globals::get_module_base;
+use crate::vanilla_string::object_bytes;
+use crate::ztunittype::{is_cast_class as unit_is_cast_class, is_class as unit_is_class};
 
 /// `GLOBAL_KEEPER_SICKLY_ANIMAL_PCT` (`0x6386f8`): the percentage of max health below which an animal counts as sickly.
 pub(crate) const SICKLY_ANIMAL_PCT_RVA: u32 = 0x0023_86f8;
@@ -78,6 +94,26 @@ impl TypeClass {
         }) as u32
     }
 
+    /// RVA of the class-tag string object `getClass` returns.
+    pub(crate) fn tag_rva(self) -> u32 {
+        match self {
+            TypeClass::Guest => 0x0023_8700,
+            TypeClass::Staff => 0x0023_8710,
+            TypeClass::Keeper => 0x0023_8760,
+            TypeClass::Maint => 0x0023_8780,
+            TypeClass::Guide => 0x0023_8770,
+            TypeClass::Helicopter => 0x0023_8790,
+        }
+    }
+
+    /// The class `isClass`/`isCastClass` ask next; `None` ends the chain in `ZTUnitType`.
+    pub(crate) fn base(self) -> Option<TypeClass> {
+        match self {
+            TypeClass::Guest | TypeClass::Staff => None,
+            TypeClass::Keeper | TypeClass::Maint | TypeClass::Guide | TypeClass::Helicopter => Some(TypeClass::Staff),
+        }
+    }
+
     pub(crate) fn test_name(self) -> &'static str {
         match self {
             TypeClass::Guest => "ZTGUESTTYPE",
@@ -90,11 +126,269 @@ impl TypeClass {
     }
 }
 
+/// Address of `class`'s class-tag string object (what its `getClass` returns).
+pub(crate) fn class_tag(class: TypeClass) -> u32 {
+    get_module_base("zoo.exe") as u32 + class.tag_rva()
+}
+
+/// `getClass` of every class in the family: the address of the class's own tag object.
+pub(crate) fn get_class(class: TypeClass) -> u32 {
+    class_tag(class)
+}
+
+/// `isClass` (guest `0x40175b`, staff `0x4aa5ae`, keeper `0x4aa6b4`, maintenance `0x4aa570`, guide `0x4aa6f2`,
+/// helicopter `0x4aa866`): whether the string object `name` has the same bytes as the class's own tag, or else as a parent
+/// class's tag (staff classes ask `ZTStaffType`, then `ZTUnitType`; the guest asks `ZTUnitType`).
+pub(crate) unsafe fn is_class(class: TypeClass, this: u32, name: u32) -> bool {
+    if object_bytes(name) == object_bytes(class_tag(class)) {
+        return true;
+    }
+    match class.base() {
+        Some(base) => unsafe { is_class(base, this, name) },
+        None => unsafe { unit_is_class(this, name) },
+    }
+}
+
+/// `isCastClass` (guest `0x40fb0d`, staff `0x40fe86`, keeper `0x40fea8`, maintenance `0x40ff21`, guide `0x412647`,
+/// helicopter `0x40d401`): whether `candidate` is the class's own tag object (by address), or else answers to a parent class.
+pub(crate) unsafe fn is_cast_class(class: TypeClass, this: u32, candidate: u32) -> bool {
+    if candidate == class_tag(class) {
+        return true;
+    }
+    match class.base() {
+        Some(base) => unsafe { is_cast_class(base, this, candidate) },
+        None => unsafe { unit_is_cast_class(this, candidate) },
+    }
+}
+
+#[detour_mod]
+mod guest_detours {
+    use super::*;
+    use openzt_detour::generated::ztguesttype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(GET_CLASS)]
+    unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
+        get_class(TypeClass::Guest) as *const u32
+    }
+
+    #[detour(IS_CLASS)]
+    unsafe extern "thiscall" fn is_class_detour(this: *const u32, name: *const i8) -> u32 {
+        unsafe { is_class(TypeClass::Guest, this as u32, name as u32) as u32 }
+    }
+
+    #[detour(IS_CAST_CLASS)]
+    unsafe extern "thiscall" fn is_cast_class_detour(this: *const u32, class: *const i8) -> u32 {
+        unsafe { is_cast_class(TypeClass::Guest, this as u32, class as u32) as u32 }
+    }
+
+    /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod test_real {
+        pub(crate) fn get_class(this: u32) -> u32 {
+            unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn is_class(this: u32, name: u32) -> u32 {
+            unsafe { super::IS_CLASS_DETOUR.call(this as *const u32, name as *const i8) }
+        }
+        pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
+            unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
+        }
+    }
+}
+
+#[detour_mod]
+mod staff_detours {
+    use super::*;
+    use openzt_detour::generated::ztstafftype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(GET_CLASS)]
+    unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
+        get_class(TypeClass::Staff) as *const u32
+    }
+
+    #[detour(IS_CLASS)]
+    unsafe extern "thiscall" fn is_class_detour(this: *const u32, name: *const i8) -> u32 {
+        unsafe { is_class(TypeClass::Staff, this as u32, name as u32) as u32 }
+    }
+
+    #[detour(IS_CAST_CLASS)]
+    unsafe extern "thiscall" fn is_cast_class_detour(this: *const u32, class: *const i8) -> u32 {
+        unsafe { is_cast_class(TypeClass::Staff, this as u32, class as u32) as u32 }
+    }
+
+    /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod test_real {
+        pub(crate) fn get_class(this: u32) -> u32 {
+            unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn is_class(this: u32, name: u32) -> u32 {
+            unsafe { super::IS_CLASS_DETOUR.call(this as *const u32, name as *const i8) }
+        }
+        pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
+            unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
+        }
+    }
+}
+
+#[detour_mod]
+mod keeper_detours {
+    use super::*;
+    use openzt_detour::generated::ztkeepertype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(GET_CLASS)]
+    unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
+        get_class(TypeClass::Keeper) as *const u32
+    }
+
+    #[detour(IS_CLASS)]
+    unsafe extern "thiscall" fn is_class_detour(this: *const u32, name: *const i8) -> u32 {
+        unsafe { is_class(TypeClass::Keeper, this as u32, name as u32) as u32 }
+    }
+
+    #[detour(IS_CAST_CLASS)]
+    unsafe extern "thiscall" fn is_cast_class_detour(this: *const u32, class: *const i8) -> u32 {
+        unsafe { is_cast_class(TypeClass::Keeper, this as u32, class as u32) as u32 }
+    }
+
+    /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod test_real {
+        pub(crate) fn get_class(this: u32) -> u32 {
+            unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn is_class(this: u32, name: u32) -> u32 {
+            unsafe { super::IS_CLASS_DETOUR.call(this as *const u32, name as *const i8) }
+        }
+        pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
+            unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
+        }
+    }
+}
+
+#[detour_mod]
+mod maint_detours {
+    use super::*;
+    use openzt_detour::generated::ztmainttype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(GET_CLASS)]
+    unsafe extern "thiscall" fn get_class_detour(_this: *const i32) -> *const u32 {
+        get_class(TypeClass::Maint) as *const u32
+    }
+
+    #[detour(IS_CLASS)]
+    unsafe extern "thiscall" fn is_class_detour(this: *const i32, name: *const i8) -> u32 {
+        unsafe { is_class(TypeClass::Maint, this as u32, name as u32) as u32 }
+    }
+
+    #[detour(IS_CAST_CLASS)]
+    unsafe extern "thiscall" fn is_cast_class_detour(this: *const i32, class: *const i8) -> u32 {
+        unsafe { is_cast_class(TypeClass::Maint, this as u32, class as u32) as u32 }
+    }
+
+    /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod test_real {
+        pub(crate) fn get_class(this: u32) -> u32 {
+            unsafe { super::GET_CLASS_DETOUR.call(this as *const i32) as u32 }
+        }
+        pub(crate) fn is_class(this: u32, name: u32) -> u32 {
+            unsafe { super::IS_CLASS_DETOUR.call(this as *const i32, name as *const i8) }
+        }
+        pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
+            unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const i32, class as *const i8) }
+        }
+    }
+}
+
+#[detour_mod]
+mod guide_detours {
+    use super::*;
+    use openzt_detour::generated::ztguidetype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(GET_CLASS)]
+    unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
+        get_class(TypeClass::Guide) as *const u32
+    }
+
+    #[detour(IS_CLASS)]
+    unsafe extern "thiscall" fn is_class_detour(this: *const u32, name: *const i8) -> u32 {
+        unsafe { is_class(TypeClass::Guide, this as u32, name as u32) as u32 }
+    }
+
+    #[detour(IS_CAST_CLASS)]
+    unsafe extern "thiscall" fn is_cast_class_detour(this: *const u32, class: *const i8) -> u32 {
+        unsafe { is_cast_class(TypeClass::Guide, this as u32, class as u32) as u32 }
+    }
+
+    /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod test_real {
+        pub(crate) fn get_class(this: u32) -> u32 {
+            unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn is_class(this: u32, name: u32) -> u32 {
+            unsafe { super::IS_CLASS_DETOUR.call(this as *const u32, name as *const i8) }
+        }
+        pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
+            unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
+        }
+    }
+}
+
+#[detour_mod]
+mod helicopter_detours {
+    use super::*;
+    use openzt_detour::generated::zthelicoptertype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(GET_CLASS)]
+    unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
+        get_class(TypeClass::Helicopter) as *const u32
+    }
+
+    #[detour(IS_CLASS)]
+    unsafe extern "thiscall" fn is_class_detour(this: *const u32, name: *const i8) -> u32 {
+        unsafe { is_class(TypeClass::Helicopter, this as u32, name as u32) as u32 }
+    }
+
+    #[detour(IS_CAST_CLASS)]
+    unsafe extern "thiscall" fn is_cast_class_detour(this: *const u32, class: *const i8) -> u32 {
+        unsafe { is_cast_class(TypeClass::Helicopter, this as u32, class as u32) as u32 }
+    }
+
+    /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod test_real {
+        pub(crate) fn get_class(this: u32) -> u32 {
+            unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn is_class(this: u32, name: u32) -> u32 {
+            unsafe { super::IS_CLASS_DETOUR.call(this as *const u32, name as *const i8) }
+        }
+        pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
+            unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
+        }
+    }
+}
+
 static INITIALISED: [AtomicBool; 6] = [const { AtomicBool::new(false) }; 6];
 
-/// Wires the module in. Called from both `lib.rs`'s boot cascade and `reimplementation_tests::init()`.
+/// Installs this module's detours. Called from both `lib.rs`'s boot cascade and `reimplementation_tests::init()`.
 pub fn init() {
-    for class in TypeClass::ALL {
+    let results = unsafe {
+        [
+            (TypeClass::Guest, guest_detours::init_detours()),
+            (TypeClass::Staff, staff_detours::init_detours()),
+            (TypeClass::Keeper, keeper_detours::init_detours()),
+            (TypeClass::Maint, maint_detours::init_detours()),
+            (TypeClass::Guide, guide_detours::init_detours()),
+            (TypeClass::Helicopter, helicopter_detours::init_detours()),
+        ]
+    };
+    for (class, result) in results {
+        if let Err(e) = result {
+            error!("Failed to initialise {class:?} type detours: {e:?}");
+        }
         INITIALISED[class.index()].store(true, Ordering::SeqCst);
     }
 }
@@ -117,9 +411,103 @@ pub(crate) mod live_support {
         INITIALISED[class.index()].load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// `(name, is_enabled)` per detour of `class`. No class has a detour yet.
-    pub(crate) fn detour_status(_class: TypeClass) -> Vec<(&'static str, bool)> {
-        Vec::new()
+    /// `(name, is_enabled)` per detour of `class`.
+    pub(crate) fn detour_status(class: TypeClass) -> Vec<(&'static str, bool)> {
+        match class {
+            TypeClass::Guest => super::guest_detours::status(),
+            TypeClass::Staff => super::staff_detours::status(),
+            TypeClass::Keeper => super::keeper_detours::status(),
+            TypeClass::Maint => super::maint_detours::status(),
+            TypeClass::Guide => super::guide_detours::status(),
+            TypeClass::Helicopter => super::helicopter_detours::status(),
+        }
+    }
+
+    /// The real vanilla `getClass` of `class`, bypassing the port.
+    pub(crate) fn real_get_class(class: TypeClass, this: u32) -> u32 {
+        use super::*;
+        match class {
+            TypeClass::Guest => guest_detours::test_real::get_class(this),
+            TypeClass::Staff => staff_detours::test_real::get_class(this),
+            TypeClass::Keeper => keeper_detours::test_real::get_class(this),
+            TypeClass::Maint => maint_detours::test_real::get_class(this),
+            TypeClass::Guide => guide_detours::test_real::get_class(this),
+            TypeClass::Helicopter => helicopter_detours::test_real::get_class(this),
+        }
+    }
+
+    /// The real vanilla `isClass` of `class`, bypassing the port.
+    pub(crate) fn real_is_class(class: TypeClass, this: u32, name: u32) -> u32 {
+        use super::*;
+        match class {
+            TypeClass::Guest => guest_detours::test_real::is_class(this, name),
+            TypeClass::Staff => staff_detours::test_real::is_class(this, name),
+            TypeClass::Keeper => keeper_detours::test_real::is_class(this, name),
+            TypeClass::Maint => maint_detours::test_real::is_class(this, name),
+            TypeClass::Guide => guide_detours::test_real::is_class(this, name),
+            TypeClass::Helicopter => helicopter_detours::test_real::is_class(this, name),
+        }
+    }
+
+    /// The real vanilla `isCastClass` of `class`, bypassing the port.
+    pub(crate) fn real_is_cast_class(class: TypeClass, this: u32, candidate: u32) -> u32 {
+        use super::*;
+        match class {
+            TypeClass::Guest => guest_detours::test_real::is_cast_class(this, candidate),
+            TypeClass::Staff => staff_detours::test_real::is_cast_class(this, candidate),
+            TypeClass::Keeper => keeper_detours::test_real::is_cast_class(this, candidate),
+            TypeClass::Maint => maint_detours::test_real::is_cast_class(this, candidate),
+            TypeClass::Guide => guide_detours::test_real::is_cast_class(this, candidate),
+            TypeClass::Helicopter => helicopter_detours::test_real::is_cast_class(this, candidate),
+        }
+    }
+
+    /// `class`'s `getClass` at its vanilla address (the port once the detour is installed).
+    pub(crate) fn hooked_get_class(class: TypeClass, this: u32) -> u32 {
+        use openzt_detour::generated::{ztguesttype, zthelicoptertype, ztguidetype, ztkeepertype, ztmainttype, ztstafftype};
+        let (this_u32, this_i32) = (this as *const u32, this as *const i32);
+        unsafe {
+            (match class {
+                TypeClass::Guest => ztguesttype::GET_CLASS.hooked()(this_u32),
+                TypeClass::Staff => ztstafftype::GET_CLASS.hooked()(this_u32),
+                TypeClass::Keeper => ztkeepertype::GET_CLASS.hooked()(this_u32),
+                TypeClass::Maint => ztmainttype::GET_CLASS.hooked()(this_i32),
+                TypeClass::Guide => ztguidetype::GET_CLASS.hooked()(this_u32),
+                TypeClass::Helicopter => zthelicoptertype::GET_CLASS.hooked()(this_u32),
+            }) as u32
+        }
+    }
+
+    /// `class`'s `isClass` at its vanilla address (the port once the detour is installed).
+    pub(crate) fn hooked_is_class(class: TypeClass, this: u32, name: u32) -> u32 {
+        use openzt_detour::generated::{ztguesttype, zthelicoptertype, ztguidetype, ztkeepertype, ztmainttype, ztstafftype};
+        let (this_u32, this_i32, name) = (this as *const u32, this as *const i32, name as *const i8);
+        unsafe {
+            match class {
+                TypeClass::Guest => ztguesttype::IS_CLASS.hooked()(this_u32, name),
+                TypeClass::Staff => ztstafftype::IS_CLASS.hooked()(this_u32, name),
+                TypeClass::Keeper => ztkeepertype::IS_CLASS.hooked()(this_u32, name),
+                TypeClass::Maint => ztmainttype::IS_CLASS.hooked()(this_i32, name),
+                TypeClass::Guide => ztguidetype::IS_CLASS.hooked()(this_u32, name),
+                TypeClass::Helicopter => zthelicoptertype::IS_CLASS.hooked()(this_u32, name),
+            }
+        }
+    }
+
+    /// `class`'s `isCastClass` at its vanilla address (the port once the detour is installed).
+    pub(crate) fn hooked_is_cast_class(class: TypeClass, this: u32, candidate: u32) -> u32 {
+        use openzt_detour::generated::{ztguesttype, zthelicoptertype, ztguidetype, ztkeepertype, ztmainttype, ztstafftype};
+        let (this_u32, this_i32, candidate) = (this as *const u32, this as *const i32, candidate as *const i8);
+        unsafe {
+            match class {
+                TypeClass::Guest => ztguesttype::IS_CAST_CLASS.hooked()(this_u32, candidate),
+                TypeClass::Staff => ztstafftype::IS_CAST_CLASS.hooked()(this_u32, candidate),
+                TypeClass::Keeper => ztkeepertype::IS_CAST_CLASS.hooked()(this_u32, candidate),
+                TypeClass::Maint => ztmainttype::IS_CAST_CLASS.hooked()(this_i32, candidate),
+                TypeClass::Guide => ztguidetype::IS_CAST_CLASS.hooked()(this_u32, candidate),
+                TypeClass::Helicopter => zthelicoptertype::IS_CAST_CLASS.hooked()(this_u32, candidate),
+            }
+        }
     }
 
     /// Words filled with this value follow the type's extent; a constructor or destructor that writes past it clobbers them.
