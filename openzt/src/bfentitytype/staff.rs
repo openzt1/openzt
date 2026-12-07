@@ -13,8 +13,7 @@ use crate::util::get_from_memory;
 #[repr(C)]
 pub struct ZTStaffType {
     #[deref_field]
-    pub ztunit_type: ZTUnitType, // bytes: 0x188 - 0x100 = 0x88 = 136 bytes
-    pad01: [u8; 0x1B4 - 0x188], // ----------------------- padding: 44 bytes
+    pub ztunit_type: ZTUnitType, // bytes: 0x1B4 - 0x100 = 0xB4 = 180 bytes
     pub work_check: i32,        // 0x1B4
     pub chase_check: i32,       // 0x1B8
     // pad02: [u8; 0x1BC - 0x1BC], // ----------------------- padding: 4 bytes
@@ -24,6 +23,9 @@ pub struct ZTStaffType {
     pub duties_text_id: i32,    // 0x1E8
     pub weapon_range: i32,      // 0x1EC
 }
+
+const _: () = assert!(std::mem::offset_of!(ZTStaffType, work_check) == 0x1b4);
+const _: () = assert!(std::mem::size_of::<ZTStaffType>() == 0x1f0);
 
 impl EntityType for ZTStaffType {
     fn print_config_integers(&self) -> String {

@@ -3,9 +3,9 @@ use std::ops::Deref;
 use field_accessor_as_string::FieldAccessorAsString;
 use getset::{Getters, Setters};
 
-use super::base::{BFEntityType, EntityType};
+use super::base::{BFEntityType, EntityType, MsvcVec3};
 use glam::i32::IVec3;
-use crate::util::{get_from_memory, get_string_from_memory};
+use crate::util::{ZTBufferString, ZTString};
 
 // ------------ BFUnitType, Implementation, and Related Functions ------------ //
 
@@ -82,27 +82,84 @@ impl Deref for BFUnitType {
 
 // ------------ ZTUnitType, Implementation, and Related Functions ------------ //
 
+/// Vanilla `ZTUnitType` (0x1b4 bytes, vtable `0x62e404`), the base of `ZTAnimalType`, `ZTGuestType` and `ZTStaffType`.
+///
+/// - `unknown_144..0x150` are three ints `loadCharacteristics_noargs` defaults to 5/10/15 (the same triple as
+///   `BFUnitType`'s `0x138..0x144`); no reader is identified.
+/// - `info_image_name` (`cInfoImageName`) and `list_image_name` (`cListImageName`) are `std::string`s, built empty by
+///   the constructor.
+/// - `list_image` is an embedded `GXImage` (vtable `0x630c24`, owned pointer at `+4`); the constructor and the
+///   destructor delete the pointed-to image through its virtual destructor.
+/// - `unknown_vector_188/194/1a0` are three `vector`s of 0x14-byte elements with a `std::string` at `+8`. The constructor
+///   zeroes them, `loadData` clears them and the destructor frees them with the pool allocator; their role is not
+///   identified.
+/// - `trick_list` points at the sentinel of the trick list (`0x84`-byte pool node, `[0]`/`[4]` pointing at itself when
+///   empty), walked by `getTrick`/`setTrickAvailable`.
+/// - `water_idle_anim` is the interned animation `setIdleAnimationWater` finds; it is the last field.
 #[derive(Debug, Getters, Setters, FieldAccessorAsString)]
 #[repr(C)]
 pub struct ZTUnitType {
     #[deref_field]
     pub bfunit_type: BFUnitType, // bytes: 0x144 - 0x100 = 0x44 = 68 bytes
-    pad1: [u8; 0x150 - 0x144],        // ----------------------- padding: 24 bytes
-    pub map_footprint: i32,           // 0x150
-    pub slow_anim_speed_water: u16,   // 0x154
-    pub medium_anim_speed_water: u16, // 0x156
-    pub fast_anim_speed_water: u16,   // 0x158
-    pad2: [u8; 0x17C - 0x15A],        // ----------------------- padding: 32 bytes
-    // pub list_image_name: String,    // 0x168 TODO: fix offset for string getters in unittype
-    pub swims: bool,               // 0x17C
-    pub surface: bool,             // 0x17D
-    pub underwater: bool,          // 0x17E
-    pub only_underwater: bool,     // 0x17F
-    pub skip_trick_happiness: u32, // 0x180 TODO: potentially not accurate
-    pub skip_trick_chance: i32,    // 0x184
+    pub unknown_144: i32,                    // 0x144
+    pub unknown_148: i32,                    // 0x148
+    pub unknown_14c: i32,                    // 0x14C
+    pub map_footprint: i32,                  // 0x150
+    pub slow_anim_speed_water: u16,          // 0x154
+    pub medium_anim_speed_water: u16,        // 0x156
+    pub fast_anim_speed_water: u16,          // 0x158
+    pad_15a: [u8; 0x15C - 0x15A],            // ----------------------- padding: 2 bytes
+    pub info_image_name: ZTBufferString,     // 0x15C
+    pub list_image_name: ZTBufferString,     // 0x168
+    #[skip_field]
+    pub list_image_vtable: u32,              // 0x174
+    #[skip_field]
+    pub list_image: u32,                     // 0x178
+    pub swims: bool,                         // 0x17C
+    pub surface: bool,                       // 0x17D
+    pub underwater: bool,                    // 0x17E
+    pub only_underwater: bool,               // 0x17F
+    pub skip_trick_happiness: u32,           // 0x180 TODO: potentially not accurate
+    pub skip_trick_chance: i32,              // 0x184
+    pub(crate) unknown_vector_188: MsvcVec3, // 0x188
+    pub(crate) unknown_vector_194: MsvcVec3, // 0x194
+    pub(crate) unknown_vector_1a0: MsvcVec3, // 0x1A0
+    #[skip_field]
+    pub trick_list: u32,                     // 0x1AC
+    #[skip_field]
+    pub water_idle_anim: u32,                // 0x1B0
+    #[getset(skip)]
+    #[skip_field]
+    pub _live: crate::util::LiveMemory,
 }
 
-const _: () = assert!(std::mem::size_of::<ZTUnitType>() == 0x188);
+const _: () = assert!(std::mem::size_of::<ZTUnitType>() == 0x1b4);
+
+macro_rules! assert_unit_type_offsets {
+    ($($field:ident = $offset:expr),* $(,)?) => {
+        $(const _: () = assert!(std::mem::offset_of!(ZTUnitType, $field) == $offset);)*
+    };
+}
+
+assert_unit_type_offsets! {
+    unknown_144 = 0x144,
+    map_footprint = 0x150,
+    slow_anim_speed_water = 0x154,
+    fast_anim_speed_water = 0x158,
+    info_image_name = 0x15c,
+    list_image_name = 0x168,
+    list_image_vtable = 0x174,
+    list_image = 0x178,
+    swims = 0x17c,
+    only_underwater = 0x17f,
+    skip_trick_happiness = 0x180,
+    skip_trick_chance = 0x184,
+    unknown_vector_188 = 0x188,
+    unknown_vector_194 = 0x194,
+    unknown_vector_1a0 = 0x1a0,
+    trick_list = 0x1ac,
+    water_idle_anim = 0x1b0,
+}
 
 impl ZTUnitType {
     /// Confirmed real vtable VA for `ZTUnitType` in zoo.exe (see `private/docs/vtables/ZTUnitType.md`).
@@ -114,7 +171,7 @@ impl ZTUnitType {
     /// Test-only fixture: a zero-filled `ZTUnitType` with a real vtable pointer, needed because
     /// `ZTUnit::getFootprint` virtually dispatches through `entity_type`'s vtable (not its own) in
     /// its `use_map_footprint=true` branch. `mem::zeroed()` is otherwise safe: every other field is
-    /// an integer/bool/byte-array.
+    /// an integer/bool/pointer word or a string header of three pointer words.
     pub fn new_for_test(footprint: IVec3, map_footprint: i32) -> Self {
         let mut entity_type: ZTUnitType = unsafe { std::mem::zeroed() };
         entity_type.bfunit_type.bfentitytype.vtable = Self::VTABLE_PTR;
@@ -126,8 +183,7 @@ impl ZTUnitType {
     }
 
     pub fn get_list_name(&self) -> String {
-        let obj_ptr = self as *const ZTUnitType as u32;
-        get_string_from_memory(get_from_memory::<u32>(obj_ptr + 0x168))
+        self.list_image_name.copy_to_string()
     }
 }
 
@@ -174,8 +230,7 @@ impl Deref for ZTUnitType {
 #[repr(C)]
 pub struct ZTGuestType {
     #[deref_field]
-    pub ztunit_type: ZTUnitType, // bytes: 0x188 - 0x100 = 0x88 = 136 bytes
-    pad00: [u8; 0x1B4 - 0x188],                    // ----------------------- padding: 44 bytes
+    pub ztunit_type: ZTUnitType, // bytes: 0x1B4 - 0x100 = 0xB4 = 180 bytes
     pub hunger_check: i32,                         // 0x1B4
     pub thirsty_check: i32,                        // 0x1B8
     pub bathroom_check: i32,                       // 0x1BC
@@ -241,6 +296,9 @@ pub struct ZTGuestType {
     pub zap_happiness_hit: i32,                    // 0x2C4
     pub tap_wall_chance: i32,                      // 0x2C8
 }
+
+const _: () = assert!(std::mem::offset_of!(ZTGuestType, hunger_check) == 0x1b4);
+const _: () = assert!(std::mem::size_of::<ZTGuestType>() == 0x2cc);
 
 impl EntityType for ZTGuestType {
     fn print_config_integers(&self) -> String {
@@ -336,8 +394,9 @@ impl Deref for ZTGuestType {
 #[repr(C)]
 pub struct ZTAnimalType {
     #[deref_field]
-    pub ztunit_type: ZTUnitType, // bytes: 0x188 - 0x100 = 0x88 = 136 bytes
-    pad00: [u8; 0x1D8 - 0x188],         // ----------------------- padding: 72 bytes
+    pub ztunit_type: ZTUnitType, // bytes: 0x1B4 - 0x100 = 0xB4 = 180 bytes
+    /// `0x1b4`, `0x1c0` and `0x1cc`: three `std::string`s the constructor builds empty.
+    pad00: [u8; 0x1D8 - 0x1B4],         // ----------------------- padding: 36 bytes
     pub box_footprint: IVec3,           // 0x1D8
     pub family: i32,                    // 0x1E4
     pub genus: i32,                     // 0x1E8

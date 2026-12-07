@@ -288,6 +288,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFUNITTYPE_CLASS_SLOTS", run: tests::bfunittype::run_bfunittype_class_slots_test },
             RegisteredTest { name: "BFUNITTYPE_FORWARDS", run: tests::bfunittype::run_bfunittype_forwards_test },
             RegisteredTest { name: "BFUNITTYPE_CONSTRUCTOR", run: tests::bfunittype::run_bfunittype_constructor_test },
+            RegisteredTest { name: "ZTUNITTYPE_FIXTURE_LAYOUT_LIVE", run: tests::ztunittype::run_ztunittype_fixture_layout_live_test },
             RegisteredTest { name: "BFMOVE_UPDATE_LIVE", run: tests::bfmove::run_bfmove_update_test },
             RegisteredTest { name: "BFMOVEMOD_UPDATE_LIVE", run: tests::bfmove::run_bfmovemod_update_test },
             RegisteredTest { name: "BFMOVEMOD_SAVE_LOAD_LIVE", run: tests::bfmove::run_bfmovemod_save_load_test },

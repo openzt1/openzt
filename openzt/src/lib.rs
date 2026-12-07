@@ -222,6 +222,8 @@ mod ztstaff;
 /// ztunit module reimplements the vanilla ZTUnit base class (getters, animation, lifecycle, goals, movement, satisfiers,
 /// buildings, shows and messages) in place over vanilla memory.
 mod ztunit;
+/// ztunittype module holds the `ZTUnitType` standalone-fixture helpers for the live tests; nothing is detoured yet.
+mod ztunittype;
 /// ztmaint module reimplements the vanilla ZTMaint staff entity (and the ZTMaintTaskPool helpers) in place over vanilla memory.
 mod ztmaint;
 /// zthelicopter module reimplements the vanilla ZTHelicopter rescue helicopter (a ZTStaff subclass) in place over vanilla memory.

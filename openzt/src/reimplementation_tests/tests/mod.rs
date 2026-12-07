@@ -60,6 +60,7 @@ pub(crate) mod zoostatus;
 pub(crate) mod ztkeeper;
 pub(crate) mod ztstaff;
 pub(crate) mod ztunit;
+pub(crate) mod ztunittype;
 pub(crate) mod ztanimal;
 pub(crate) mod ztbuilding;
 pub(crate) mod ztbuilding_geometry;
