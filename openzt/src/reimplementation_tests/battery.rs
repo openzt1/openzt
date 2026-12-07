@@ -356,6 +356,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFUNITTYPE_CONSTRUCTOR_LIVE", run: tests::bfunittype::run_bfunittype_constructor_live_test },
             RegisteredTest { name: "BFUNITTYPE_CREATE_ENTITY_LIVE", run: tests::bfunittype::run_bfunittype_create_entity_live_test },
             RegisteredTest { name: "ZTUNITTYPE_READERS_LIVE", run: tests::ztunittype::run_ztunittype_readers_live_test },
+            RegisteredTest { name: "ZTUNITTYPE_TYPE_ID_CACHES_LIVE", run: tests::ztunittype::run_ztunittype_type_id_caches_live_test },
             RegisteredTest { name: "BFENTITYTYPE_CONFIG_GETTERS_LIVE", run: tests::bfentitytype_config::run_bfentitytype_config_getters_live_test },
             RegisteredTest { name: "BFENTITYTYPE_LOAD_CHARACTERISTICS_LIVE", run: tests::bfentitytype_config::run_bfentitytype_load_characteristics_live_test },
             RegisteredTest { name: "BFENTITYTYPE_LOAD_ICONS_LIVE", run: tests::bfentitytype_config::run_bfentitytype_load_icons_live_test },

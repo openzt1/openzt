@@ -3,8 +3,8 @@
 //! `entity_type`); [`crate::bfentitytype::ZTUnitType`] is the field mirror.
 //!
 //! Detoured so far: the eleven one-line readers and class tests (`getNameID`, `getHelpID`, `getSwims`, `getSurface`,
-//! `getUnderwater`, `getOnlyUnderwater`, `isAmphibious`, `getPurchaseCost`, `getSoundRoot`, `isClass`, `isCastClass`).
-//! Every other entry still runs vanilla. Each reader is at least 7 bytes in vanilla, so retour can patch it.
+//! `getUnderwater`, `getOnlyUnderwater`, `isAmphibious`, `getPurchaseCost`, `getSoundRoot`, `isClass`, `isCastClass`) and
+//! the three lazy type-id caches (`getDirtType`, `getDinoDirtType`, `getTrashType`). Every other entry still runs vanilla. Each reader is at least 7 bytes in vanilla, so retour can patch it.
 //!
 //! The constructor, destructor and `loadData` own pool-allocated vectors, strings and a trick-list sentinel, so a
 //! standalone fixture (see [`live_support`]) runs vanilla's constructor and vanilla's destructor over Rust-owned
@@ -15,13 +15,20 @@
 //! `getSoundRoot` forwards to `BFUnitType::getSoundRoot`. The ports call the `BFUnitType` ports ([`crate::bfunittype`])
 //! directly, so the type's own `getClass` stays a virtual call that a subclass override reaches.
 //!
+//! The type-id caches stay vanilla's own globals (`0x638730`, `0x638734`, `0x63cbd4`); only those three functions read them.
+//! A lookup asks the world manager's `findTypes` (vtable `+0x14`) for class `"objects"`, category `"other"` and the type's
+//! name, through vanilla-allocated strings and a pool-owned result vector, and caches the id only when exactly one type
+//! came back (a failed lookup retries on the next call).
+//!
 //! ## Differences from vanilla
+//! - The three type-id getters: with no world manager they return the cache as it stands (vanilla dereferences null).
 //! - `isClass`: a null class object from the type's own `getClass` never matches (vanilla dereferences it), inherited
 //!   from the `BFUnitType` port.
 //! - `isAmphibious`: the return is a clean `0`/`1`; vanilla's is too.
 
 use openzt_detour::generated::ztunittype::{
-    GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS,
+    GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_TRASH_TYPE,
+    GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS,
 };
 use openzt_detour_macro::detour_mod;
 use std::ffi::c_void;
@@ -31,7 +38,10 @@ use tracing::error;
 
 use crate::bfentitytype::ZTUnitType;
 use crate::bfunittype::{bfunittype_offsets, get_sound_root as bfunit_get_sound_root, is_cast_class as bfunit_is_cast_class, is_class as bfunit_is_class};
-use crate::util::get_from_memory;
+use crate::globals::{get_module_base, globals};
+use crate::pool_vec::PoolVec;
+use crate::util::{get_from_memory, save_to_memory, virtual_method};
+use crate::vanilla_string::VanillaString;
 
 /// The addresses vanilla reads, as the decompiles show them: a change to [`ZTUnitType`] that moves a field fails the
 /// build here.
@@ -101,6 +111,62 @@ pub(crate) unsafe fn is_cast_class(this: u32, class: u32) -> bool {
     unsafe { bfunit_is_cast_class(this, class) }
 }
 
+/// `BFWorldMgr::findTypes` (vtable slot `+0x14`): `(world, out vector, class, category, name)`.
+type FindTypes = unsafe extern "thiscall" fn(u32, *mut [u32; 3], *const u32, *const u32, *const u32) -> *const [u32; 3];
+const WORLD_VTABLE_FIND_TYPES: u32 = 0x14;
+
+/// The cache globals' RVAs, and the type name each one looks up (class `"objects"`, category `"other"`).
+const DIRT_CACHE_RVA: u32 = 0x0023_8730;
+const DINO_DIRT_CACHE_RVA: u32 = 0x0023_8734;
+const TRASH_CACHE_RVA: u32 = 0x0023_cbd4;
+const TYPE_CLASS: &[u8] = b"objects";
+const TYPE_CATEGORY: &[u8] = b"other";
+const DIRT_NAME: &[u8] = b"poo";
+const DINO_DIRT_NAME: &[u8] = b"dinopoo";
+const TRASH_NAME: &[u8] = b"trash";
+
+/// Whether a result vector of `begin..end` holds exactly one four-byte element, the way vanilla tests it.
+fn has_single_result(begin: u32, end: u32) -> bool {
+    end.wrapping_sub(begin) & 0xffff_fffc == 4
+}
+
+/// The type id cached at `cache_rva`, looked up through `findTypes` and cached when the lookup finds exactly one type.
+/// `0` while no lookup has succeeded.
+fn cached_type_id(cache_rva: u32, name: &[u8]) -> i32 {
+    let cache = get_module_base("zoo.exe") as u32 + cache_rva;
+    let cached: i32 = get_from_memory(cache);
+    if cached != 0 {
+        return cached;
+    }
+    let world = globals().ztworldmgr_ptr() as u32;
+    if world == 0 {
+        return 0;
+    }
+    let (class, category, name) = (VanillaString::from_bytes(TYPE_CLASS), VanillaString::from_bytes(TYPE_CATEGORY), VanillaString::from_bytes(name));
+    let mut found = PoolVec::four_byte_elements();
+    let find_types = unsafe { virtual_method::<FindTypes>(world, WORLD_VTABLE_FIND_TYPES) };
+    unsafe { find_types(world, found.out_pointer(), class.as_ptr(), category.as_ptr(), name.as_ptr()) };
+    if has_single_result(found.begin(), found.end()) {
+        save_to_memory::<i32>(cache, get_from_memory(found.begin()));
+    }
+    get_from_memory(cache)
+}
+
+/// `ZTUnitType::getDirtType` (`0x410438`): the dirt scenery type (`objects`/`other`/`poo`).
+pub(crate) fn dirt_type() -> i32 {
+    cached_type_id(DIRT_CACHE_RVA, DIRT_NAME)
+}
+
+/// `ZTUnitType::getDinoDirtType` (`0x41044c`): the dinosaur dirt scenery type (`objects`/`other`/`dinopoo`).
+pub(crate) fn dino_dirt_type() -> i32 {
+    cached_type_id(DINO_DIRT_CACHE_RVA, DINO_DIRT_NAME)
+}
+
+/// `ZTUnitType::getTrashType` (`0x52cfbe`): the trash scenery type (`objects`/`other`/`trash`).
+pub(crate) fn trash_type() -> i32 {
+    cached_type_id(TRASH_CACHE_RVA, TRASH_NAME)
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -160,6 +226,21 @@ mod detours {
         unsafe { is_cast_class(this as u32, class as u32) as u32 }
     }
 
+    #[detour(GET_DIRT_TYPE)]
+    unsafe extern "stdcall" fn get_dirt_type_detour() -> i32 {
+        dirt_type()
+    }
+
+    #[detour(GET_DINO_DIRT_TYPE)]
+    unsafe extern "stdcall" fn get_dino_dirt_type_detour() -> i32 {
+        dino_dirt_type()
+    }
+
+    #[detour(GET_TRASH_TYPE)]
+    unsafe extern "stdcall" fn get_trash_type_detour() -> i32 {
+        trash_type()
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -196,6 +277,15 @@ mod detours {
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
         }
+        pub(crate) fn get_dirt_type() -> i32 {
+            unsafe { super::GET_DIRT_TYPE_DETOUR.call() }
+        }
+        pub(crate) fn get_dino_dirt_type() -> i32 {
+            unsafe { super::GET_DINO_DIRT_TYPE_DETOUR.call() }
+        }
+        pub(crate) fn get_trash_type() -> i32 {
+            unsafe { super::GET_TRASH_TYPE_DETOUR.call() }
+        }
     }
 }
 
@@ -223,6 +313,12 @@ pub(crate) mod live_support {
     use crate::vanilla_string::VanillaString;
 
     pub(crate) use super::detours::test_real as real;
+
+    /// The addresses of the three cache globals, in `getDirtType`/`getDinoDirtType`/`getTrashType` order.
+    pub(crate) fn cache_addresses() -> [u32; 3] {
+        let base = get_module_base("zoo.exe") as u32;
+        [base + super::DIRT_CACHE_RVA, base + super::DINO_DIRT_CACHE_RVA, base + super::TRASH_CACHE_RVA]
+    }
 
     /// Whether [`init`] has run: a second check on the `reimplementation_tests::init()` wiring.
     pub(crate) fn initialised() -> bool {
@@ -334,5 +430,19 @@ pub(crate) mod live_support {
             };
         }
         fixture.guard_intact()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_result_means_exactly_one_four_byte_element() {
+        assert!(!has_single_result(0, 0));
+        assert!(!has_single_result(0x1000, 0x1000));
+        assert!(has_single_result(0x1000, 0x1004));
+        assert!(has_single_result(0x1000, 0x1007));
+        assert!(!has_single_result(0x1000, 0x1008));
     }
 }

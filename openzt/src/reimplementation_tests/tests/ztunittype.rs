@@ -11,6 +11,8 @@
 //! - `ZTUNITTYPE_CLASS_SLOTS`: `isClass` and `isCastClass` over fake types with a counting `getClass` slot and over the
 //!   four kinds' real vtables, real vanilla against the port, including how often each calls `getClass`.
 //! - `ZTUNITTYPE_READERS_LIVE`: every reader, both class tests and `getSoundRoot` over the live world's unit types.
+//! - `ZTUNITTYPE_TYPE_ID_CACHES_LIVE`: `getDirtType`, `getDinoDirtType` and `getTrashType` against the live world's
+//!   `findTypes`, with the cache primed and cleared, and the pool freelists compared across each call.
 
 use std::io::Write;
 use std::mem::{offset_of, size_of};
@@ -18,7 +20,8 @@ use std::sync::atomic::Ordering;
 
 use openzt_detour::generated::bfunittype::GET_SOUND_ROOT as BFUNITTYPE_GET_SOUND_ROOT;
 use openzt_detour::generated::ztunittype::{
-    GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS,
+    GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_TRASH_TYPE,
+    GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS,
 };
 use tracing::error;
 
@@ -30,7 +33,7 @@ use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker, write_success_line};
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::object_bytes;
-use crate::ztunittype::live_support::{build_standalone_unit_type, destroy_standalone_unit_type, detour_status, initialised, real, StandaloneUnitType, UnitTypeKind};
+use crate::ztunittype::live_support::{build_standalone_unit_type, cache_addresses, destroy_standalone_unit_type, detour_status, initialised, real, StandaloneUnitType, UnitTypeKind};
 
 const MAX_FAILURES: usize = 40;
 const GXIMAGE_VTABLE_RVA: u32 = 0x0023_0c24;
@@ -503,5 +506,65 @@ pub(crate) fn run_ztunittype_readers_live_test(failure_log: &mut Option<std::fs:
         fail(&mut failures, format!("vacuous run: types={} per kind (unit, animal, guest, staff)={per_kind:?} non_empty_roots={non_empty_roots}", types.len()));
     }
     write_battery_marker(failure_log, &format!("{test_name} coverage: types={} per kind={per_kind:?} amphibious={amphibious} swimmers={swimmers} non-empty sound roots={non_empty_roots}", types.len()));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTUNITTYPE_TYPE_ID_CACHES_LIVE`: the three getters share one shape, so each runs the same three scenarios: a primed
+/// cache is returned untouched, a cleared cache is filled the same way by both poles, and neither pole changes the pool.
+pub(crate) fn run_ztunittype_type_id_caches_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNITTYPE_TYPE_ID_CACHES_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    type Getter = fn() -> i32;
+    let port_dirt: Getter = || unsafe { GET_DIRT_TYPE.hooked()() };
+    let port_dino: Getter = || unsafe { GET_DINO_DIRT_TYPE.hooked()() };
+    let port_trash: Getter = || unsafe { GET_TRASH_TYPE.hooked()() };
+    let getters: [(&str, Getter, Getter); 3] = [
+        ("getDirtType", real::get_dirt_type, port_dirt),
+        ("getDinoDirtType", real::get_dino_dirt_type, port_dino),
+        ("getTrashType", real::get_trash_type, port_trash),
+    ];
+    let caches = cache_addresses();
+    let world = globals().ztworldmgr();
+    let live_types: Vec<u32> = (world.entity_type_array_start..world.entity_type_array_end).step_by(4).map(get_from_memory::<u32>).collect();
+
+    let mut found = 0u32;
+    for (index, (name, real_getter, port_getter)) in getters.iter().enumerate() {
+        let cache = caches[index];
+        let original: i32 = get_from_memory(cache);
+
+        save_to_memory::<i32>(cache, 0x5eed);
+        let (real_primed, port_primed) = (real_getter(), port_getter());
+        expect(&mut failures, &format!("{name} primed cache, real"), real_primed, 0x5eed);
+        expect(&mut failures, &format!("{name} primed cache, port"), port_primed, 0x5eed);
+        expect(&mut failures, &format!("{name} primed cache untouched"), get_from_memory::<i32>(cache), 0x5eed);
+
+        save_to_memory::<i32>(cache, 0);
+        let before = pool_lengths();
+        let real_found = real_getter();
+        let (real_cache, after_real) = (get_from_memory::<i32>(cache), pool_lengths());
+        save_to_memory::<i32>(cache, 0);
+        let port_found = port_getter();
+        let (port_cache, after_port) = (get_from_memory::<i32>(cache), pool_lengths());
+        expect(&mut failures, &format!("{name} lookup result"), port_found, real_found);
+        expect(&mut failures, &format!("{name} cache after lookup"), port_cache, real_cache);
+        expect(&mut failures, &format!("{name} returns the cache"), port_found, port_cache);
+        expect(&mut failures, &format!("{name} real lookup leaves the pool balanced"), after_real.clone(), before.clone());
+        expect(&mut failures, &format!("{name} port lookup leaves the pool balanced"), after_port, before);
+        if port_found != 0 {
+            found += 1;
+            if !live_types.contains(&(port_found as u32)) {
+                fail(&mut failures, format!("{name}: {port_found:#x} is not one of the world's entity types"));
+            }
+            expect(&mut failures, &format!("{name} second call returns the cache"), port_getter(), port_found);
+        }
+
+        save_to_memory::<i32>(cache, original);
+    }
+    if found == 0 {
+        fail(&mut failures, "vacuous run: no lookup found a type".to_string());
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: lookups that found a type={found} of 3"));
     finish_test(test_name, failures, failure_log)
 }

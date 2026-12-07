@@ -47,7 +47,6 @@ use openzt_detour::{
         },
         ztthoughtmgr::REMOVE_THOUGHTS_BY_OBJECT,
         ztui_showpanel::{UPDATE_AVAILABLE_TRICK_LIST, UPDATE_SHOW_TRICK_LIST},
-        ztunittype::{GET_DINO_DIRT_TYPE, GET_DIRT_TYPE},
         ztworldmgr::{ADD_TO_GAWK_SCENERY_LIST, ADD_TO_OBJECT_LIST, CREATE_SCENERY, REMOVE_FROM_GAWK_SCENERY_LIST, REMOVE_FROM_OBJECT_LIST},
     },
 };
@@ -583,8 +582,8 @@ pub(crate) unsafe fn validate_position(this: u32, snap: bool) {
     }
     unsafe { orientation::validate_position(this, snap) };
     let entity_type = type_of(this);
-    let dirt = unsafe { GET_DIRT_TYPE.hooked()() } as u32;
-    let dino_dirt = unsafe { GET_DINO_DIRT_TYPE.hooked()() } as u32;
+    let dirt = crate::ztunittype::dirt_type() as u32;
+    let dino_dirt = crate::ztunittype::dino_dirt_type() as u32;
     if entity_type != 0 && (entity_type == dirt || entity_type == dino_dirt) {
         save_to_memory(this + VIRTUAL_Z, u32::MAX);
     }

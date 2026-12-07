@@ -50,7 +50,6 @@ use openzt_detour::generated::{
     bfmap::{GET_DIRECTION_1 as BFMAP_GET_DIRECTION_FROM_OFFSET, VALIDATE as BFMAP_VALIDATE},
     bfentity::GET_GRID_POS as BFENTITY_GET_GRID_POS,
     msvc_std_list_ivec3::INSERT_IVEC3 as LIST_IVEC3_INSERT,
-    ztunittype::{GET_DIRT_TYPE, GET_DINO_DIRT_TYPE},
     gxmixer::SET_BASE_0 as GXMIXER_SET_BASE,
     msvc_std::RAND as MSVC_RAND,
     bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
@@ -4799,9 +4798,9 @@ impl ZTAnimal {
             return false;
         }
         let dirt_type = if Self::type_field::<u8>(ty, dirt::TYPE_DINO_DIRT) != 0 {
-            unsafe { GET_DINO_DIRT_TYPE.original()() }
+            crate::ztunittype::dino_dirt_type()
         } else {
-            unsafe { GET_DIRT_TYPE.original()() }
+            crate::ztunittype::dirt_type()
         };
         let mut mode = (Self::type_field::<u8>(ty, dirt::TYPE_MODE_ONE) != 0) as i32;
         if Self::type_field::<u8>(ty, dirt::TYPE_MODE_TWO) != 0 {

@@ -33,7 +33,6 @@ use openzt_detour::generated::{
         ztui_showpanel::SET_EXHIBIT,
         ztcheat::RENAME_EXHIBIT as ZTCHEAT_RENAME_EXHIBIT,
         ztui_habitatinfo::REFILL_HABITAT_LIST as ZTUI_REFILL_HABITAT_LIST,
-        ztunittype::{GET_DINO_DIRT_TYPE as ZTUNITTYPE_GET_DINO_DIRT_TYPE, GET_DIRT_TYPE as ZTUNITTYPE_GET_DIRT_TYPE},
     };
 use getset::Getters;
 use glam::i32::IVec3;
@@ -3446,8 +3445,8 @@ impl ZTHabitat {
     pub fn get_undesirable_scenery(&self, animal_ptr: u32, out_vector_ptr: u32, want_viewing_areas: bool) {
         let animal_type_ptr: u32 = get_from_memory(animal_ptr + 0x128);
         let category_ptr = animal_type_ptr + 0x2cc;
-        let dirt_type = unsafe { ZTUNITTYPE_GET_DIRT_TYPE.original()() } as u32;
-        let dino_dirt_type = unsafe { ZTUNITTYPE_GET_DINO_DIRT_TYPE.original()() } as u32;
+        let dirt_type = crate::ztunittype::dirt_type() as u32;
+        let dino_dirt_type = crate::ztunittype::dino_dirt_type() as u32;
 
         let contains = |value: u32| -> bool {
             let begin: u32 = get_from_memory(out_vector_ptr);

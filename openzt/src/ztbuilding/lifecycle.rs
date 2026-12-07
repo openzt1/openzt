@@ -39,7 +39,6 @@ use openzt_detour::{
             INIT_AFTER_LOAD as SCENERY_INIT_AFTER_LOAD, LOAD as ZTSCENERY_LOAD, REMOVE_FROM_MAP as ZTSCENERY_REMOVE_FROM_MAP, SAVE as ZTSCENERY_SAVE,
         },
         ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST,
-        ztunittype::GET_TRASH_TYPE,
         ztworldmgr::{ADD_TO_ALL_BUILDING_LISTS, CREATE_SCENERY, REMOVE_FROM_ALL_BUILDING_LISTS},
     },
 };
@@ -462,7 +461,7 @@ impl ZTBuilding {
 
     /// Drops one piece of trash on each of the eight points half a tile around the can, until it is empty.
     fn spill_trash(self, world: u32) {
-        let trash_type = unsafe { GET_TRASH_TYPE.original()() } as u32;
+        let trash_type = crate::ztunittype::trash_type() as u32;
         for column in -1..=1 {
             for dy in [-32, 0, 32] {
                 if self.type_state() == 0 {
