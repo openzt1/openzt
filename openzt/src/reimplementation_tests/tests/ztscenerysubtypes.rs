@@ -9,6 +9,8 @@
 //! - `ZTSCENERYSUBTYPES_LIVE_TYPES` (live zoo): the same probes over every live type, with the receiver's own tag read through
 //!   its virtual `getClass`. Fails if any of the six classes has no live type.
 
+use std::sync::Mutex;
+
 use openzt_detour::generated::{
     ztfencetype, ztfoodtype, ztpathtype, ztrubbletype, zttankfiltertype, zttankwalltype,
 };
@@ -16,13 +18,16 @@ use openzt_detour::generated::{
 use crate::bfentitytype::{ZTFenceType, ZTFoodType, ZTPathType, ZTRubbleType, ZTTankFilterType, ZTTankWallType};
 use crate::globals::get_module_base;
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
-use crate::util::{get_from_memory, virtual_method};
+use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::object_bytes;
 use crate::ztanimaltype::class_tag as animal_class_tag;
 use crate::ztscenerysubtypes::live_support::{detour_status, fence_real, food_real, initialised, path_real, rubble_real, tank_filter_real, tank_wall_real};
 use crate::ztscenerysubtypes::{fence_class_tag, food_class_tag, path_class_tag, rubble_class_tag, tank_filter_class_tag, tank_wall_class_tag};
 use crate::ztscenerytype::scenery_class_tag;
+use crate::ztunittypes::live_support::{restore_staffinfo_refresh_state, staffinfo_refresh_state};
+use crate::ztunittypes::{class_tag as unit_type_class_tag, TypeClass};
 
+use super::bfentity::{pool_buffer, pool_lengths, warm_pool};
 use super::bfunittype::string_object;
 use super::ztanimaltype::{expect, fail};
 use super::ztscenerytype::{live_types, FILLS};
@@ -175,8 +180,8 @@ pub(crate) fn run_ztscenerysubtypes_detours_enabled_test(failure_log: &mut Optio
         failures.push("ztscenerysubtypes::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 18 {
-        failures.push(format!("expected 18 detours, found {}", status.len()));
+    if status.len() != 21 {
+        failures.push(format!("expected 21 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -363,6 +368,687 @@ pub(crate) fn run_ztscenerysubtypes_live_types_test(failure_log: &mut Option<std
         &format!(
             "{test_name} coverage: types={probed} fence={} path={} food={} tank wall={} tank filter={} rubble={} true={trues} false={falses}",
             per_class[0], per_class[1], per_class[2], per_class[3], per_class[4], per_class[5]
+        ),
+    );
+    finish_test(test_name, failures, failure_log)
+}
+
+// ---------------------------------------------------------------------------------------------- //
+// Behaviour entries: ZTRubbleType::isWalkableBy, ZTFoodType::changeCharacteristic and
+// ZTTankFilterType::changeCharacteristic
+// ---------------------------------------------------------------------------------------------- //
+
+const ENTITY_TYPE_OFFSET: u32 = 0x128;
+const TYPE_WALKABLE: u32 = 0x56;
+const TYPE_WALKABLE_BY_TALL: u32 = 0x57;
+const TYPE_IS_TALL: u32 = 0x58;
+const RAMPAGE_CHANCE: u32 = 0x3f8;
+const ANIMAL_TYPE_EXTENT: u32 = 0x410;
+const FAKE_UNIT_FLAG: u32 = 0x60;
+const FAKE_ANIMAL_FLAG: u32 = 0x64;
+const FAKE_MAINT_FLAG: u32 = 0x60;
+const ENTITY_WORDS: usize = 0x100;
+const PURCHASE_COST: u32 = 0x100;
+const DIRTY_FLAGS: u32 = 0x1f0;
+const DECAY_TIME: u32 = 0x170;
+const MAINT_WORDS: usize = 0x80;
+const WORLD_VTABLE_FIND_TYPES: u32 = 0x14;
+const WORLD_MGR_RVA: u32 = 0x0023_8040;
+const WORLD_ENTITY_BEGIN: u32 = 0x80;
+const WORLD_ENTITY_END: u32 = 0x84;
+const UNIT_TYPE_TAG_RVA: u32 = 0x0023_86b0;
+const MOVE_MODE_FREE: u32 = 1;
+const MOVE_MODE_PATH: u32 = 2;
+
+fn module_address(rva: u32) -> u32 {
+    get_module_base("zoo.exe") as u32 + rva
+}
+
+fn read_image(address: u32, size: u32) -> Vec<u8> {
+    (0..size).map(|offset| get_from_memory::<u8>(address + offset)).collect()
+}
+
+fn write_image(address: u32, image: &[u8]) {
+    for (chunk, offset) in image.chunks_exact(4).zip((0u32..).step_by(4)) {
+        save_to_memory::<u32>(address + offset, u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    }
+}
+
+fn first_difference(actual: &[u8], expected: &[u8]) -> Option<usize> {
+    actual.iter().zip(expected).position(|(a, b)| a != b)
+}
+
+fn leak_words(words: Vec<u32>) -> u32 {
+    Box::leak(words.into_boxed_slice()).as_ptr() as u32
+}
+
+fn thiscall_address_1(function: extern "thiscall" fn(u32, u32) -> u32) -> u32 {
+    function as *const () as usize as u32
+}
+
+/// A fake type's `isCastClass`: the unit flag for the unit tag, the animal flag for the animal tag, zero for any other tag, with
+/// garbage in the upper three bytes.
+extern "thiscall" fn fake_cast_by_tag(this: u32, tag: u32) -> u32 {
+    let answer = if tag == module_address(UNIT_TYPE_TAG_RVA) {
+        get_from_memory::<u32>(this + FAKE_UNIT_FLAG)
+    } else if tag == animal_class_tag() {
+        get_from_memory::<u32>(this + FAKE_ANIMAL_FLAG)
+    } else {
+        0
+    };
+    0xabcd_ef00 | (answer & 0xff)
+}
+
+/// A maintenance-type stand-in's `isCastClass`: the flag at `+0x60` whatever the tag, garbage in the upper three bytes.
+extern "thiscall" fn fake_cast_by_flag(this: u32, _tag: u32) -> u32 {
+    0xabcd_ef00 | (get_from_memory::<u32>(this + FAKE_MAINT_FLAG) & 0xff)
+}
+
+// ----------------------------------------------- rubble isWalkableBy ----------------------------------------------- //
+
+#[derive(Clone, Copy, Debug)]
+struct RubbleCase {
+    is_unit: bool,
+    is_animal: bool,
+    move_mode: u32,
+    is_tall: u8,
+    walkable: u8,
+    walkable_by_tall: u8,
+    rampage_chance: i32,
+}
+
+/// The answer's low byte worked out from the `.asm`.
+fn rubble_model(case: RubbleCase) -> u32 {
+    let base = if case.is_unit && case.move_mode == MOVE_MODE_FREE {
+        1
+    } else if case.is_tall != 0 {
+        case.walkable_by_tall as u32
+    } else {
+        case.walkable as u32
+    };
+    if base != 0 || !case.is_animal {
+        return base;
+    }
+    (case.rampage_chance > 0) as u32
+}
+
+/// A rubble receiver, a fake entity type and a fake entity configured by `case`.
+struct RubbleScene {
+    rubble: ReceiverFixture,
+    _type_block: Box<[u32]>,
+    entity_block: Box<[u32]>,
+}
+
+fn rubble_scene(case: RubbleCase) -> RubbleScene {
+    let rubble = ReceiverFixture::new(Class::Rubble, 0);
+    let vtable = {
+        let mut vtable = vec![0u32; 0x20];
+        vtable[VTABLE_IS_CAST_CLASS as usize / 4] = thiscall_address_1(fake_cast_by_tag);
+        leak_words(vtable)
+    };
+    let type_block = vec![0u32; ANIMAL_TYPE_EXTENT as usize / 4].into_boxed_slice();
+    let type_address = type_block.as_ptr() as u32;
+    save_to_memory::<u32>(type_address, vtable);
+    save_to_memory::<u32>(type_address + FAKE_UNIT_FLAG, case.is_unit as u32);
+    save_to_memory::<u32>(type_address + FAKE_ANIMAL_FLAG, case.is_animal as u32);
+    save_to_memory::<u8>(type_address + TYPE_IS_TALL, case.is_tall);
+    save_to_memory::<i32>(type_address + RAMPAGE_CHANCE, case.rampage_chance);
+    let entity_block = vec![0x7777_7777u32; ENTITY_WORDS].into_boxed_slice();
+    let entity_address = entity_block.as_ptr() as u32;
+    save_to_memory::<u32>(entity_address + ENTITY_TYPE_OFFSET, type_address);
+    save_to_memory::<u32>(entity_address + crate::bfunit::bfunit_offsets::MOVE_MODE, case.move_mode);
+    save_to_memory::<u8>(rubble.address() + TYPE_WALKABLE, case.walkable);
+    save_to_memory::<u8>(rubble.address() + TYPE_WALKABLE_BY_TALL, case.walkable_by_tall);
+    RubbleScene { rubble, _type_block: type_block, entity_block }
+}
+
+/// `(real, port)` low bytes of `ZTRubbleType::isWalkableBy(this, entity)`.
+fn rubble_is_walkable_by_poles(this: u32, entity: u32) -> (u32, u32) {
+    let real = rubble_real::is_walkable_by(this, entity) & 0xff;
+    let port = unsafe { ztrubbletype::IS_WALKABLE_BY.hooked()(this as *const u32, entity as *const u32) } & 0xff;
+    (real, port)
+}
+
+/// `ZTSCENERYSUBTYPES_RUBBLE_IS_WALKABLE_BY`
+pub(crate) fn run_ztscenerysubtypes_rubble_is_walkable_by_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERYSUBTYPES_RUBBLE_IS_WALKABLE_BY";
+    let mut failures: Vec<String> = Vec::new();
+    let (mut probes, mut trues, mut falses, mut rampage_trues) = (0u32, 0u32, 0u32, 0u32);
+    for is_unit in [false, true] {
+        for is_animal in [false, true] {
+            for move_mode in [MOVE_MODE_FREE, MOVE_MODE_PATH] {
+                for is_tall in [0u8, 1] {
+                    for walkable in [0u8, 1] {
+                        for walkable_by_tall in [0u8, 1] {
+                            for rampage_chance in [i32::MIN, -5, 0, 1, 100, i32::MAX] {
+                                let case = RubbleCase { is_unit, is_animal, move_mode, is_tall, walkable, walkable_by_tall, rampage_chance };
+                                let scene = rubble_scene(case);
+                                let (real, port) = rubble_is_walkable_by_poles(scene.rubble.address(), scene.entity_block.as_ptr() as u32);
+                                let expected = rubble_model(case);
+                                let label = format!("{case:?}");
+                                expect(&mut failures, &format!("{label} real"), real, expected);
+                                expect(&mut failures, &format!("{label} port"), port, expected);
+                                expect(&mut failures, &format!("{label} guard intact"), scene.rubble.guard_intact(), true);
+                                probes += 1;
+                                if port == 1 {
+                                    trues += 1;
+                                    let base_refuses = !(is_unit && move_mode == MOVE_MODE_FREE) && (if is_tall != 0 { walkable_by_tall } else { walkable }) == 0;
+                                    if is_animal && base_refuses {
+                                        rampage_trues += 1;
+                                    }
+                                } else {
+                                    falses += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // A null entity: the base answer alone (the type's `walkable` byte).
+    for walkable in [0u8, 1] {
+        let scene = rubble_scene(RubbleCase { is_unit: false, is_animal: true, move_mode: MOVE_MODE_PATH, is_tall: 0, walkable, walkable_by_tall: 0, rampage_chance: 100 });
+        let (real, port) = rubble_is_walkable_by_poles(scene.rubble.address(), 0);
+        expect(&mut failures, &format!("null entity walkable={walkable} real"), real, walkable as u32);
+        expect(&mut failures, &format!("null entity walkable={walkable} port"), port, walkable as u32);
+    }
+
+    // An entity whose type is null: vanilla reads the null type's vtable; the port answers the base's `0`.
+    {
+        let scene = rubble_scene(RubbleCase { is_unit: false, is_animal: true, move_mode: MOVE_MODE_PATH, is_tall: 0, walkable: 0, walkable_by_tall: 0, rampage_chance: 100 });
+        let entity = scene.entity_block.as_ptr() as u32;
+        save_to_memory::<u32>(entity + ENTITY_TYPE_OFFSET, 0);
+        let port = unsafe { ztrubbletype::IS_WALKABLE_BY.hooked()(scene.rubble.address() as *const u32, entity as *const u32) } & 0xff;
+        expect(&mut failures, "null entity type port", port, 0);
+    }
+
+    if trues == 0 || falses == 0 || rampage_trues == 0 {
+        fail(&mut failures, format!("vacuous run: true={trues} false={falses} rampage-only true={rampage_trues}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: probes={probes} true={trues} false={falses} rampage={rampage_trues}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+// ------------------------------------------- food changeCharacteristic -------------------------------------------- //
+
+/// `setCharacteristic`'s arithmetic on one `i32`.
+fn changed(current: i32, value: i32, change_type: u32) -> i32 {
+    match change_type {
+        0 => current.wrapping_add(value),
+        1 => value,
+        2 => current.wrapping_add(current.wrapping_mul(value) / 100),
+        _ => current,
+    }
+}
+
+/// The cost after `changeCharacteristic(0, value, change_type)` for the cases where every step is exact in `f32` (the
+/// whole-cent integers stay within 24 bits); `None` elsewhere.
+fn food_model(cost: f32, value: i32, change_type: u32) -> Option<f32> {
+    let cents = (cost * 100.0).trunc();
+    if !(-16_777_216.0..=16_777_216.0).contains(&cents) {
+        return None;
+    }
+    let after = changed(cents as i32, value, change_type);
+    if after.unsigned_abs() > 1 << 24 {
+        return None;
+    }
+    Some(after as f32 * 0.01)
+}
+
+const COSTS: [f32; 17] = [
+    0.0, 1.0, 0.01, 0.29, 12.34, 99.99, 250.5, 1234.5678, 100_000.0, 167_772.0, 21_474_836.0, 43_000_000.0, 1.0e12, 1.0e20, -5.5, -1.0e20, f32::NAN,
+];
+const CHARACTERISTICS: [i32; 5] = [-1, 0, 1, 2, i32::MAX];
+const VALUES: [i32; 7] = [0, 7, -50, 150, 100_000_000, i32::MAX, i32::MIN];
+const CHANGE_TYPES: [u32; 4] = [0, 1, 2, 3];
+
+/// `ZTSCENERYSUBTYPES_FOOD_CHANGE_CHARACTERISTIC`
+pub(crate) fn run_ztscenerysubtypes_food_change_characteristic_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERYSUBTYPES_FOOD_CHANGE_CHARACTERISTIC";
+    let mut failures: Vec<String> = Vec::new();
+    let (mut probes, mut modelled, mut changed_costs, mut out_of_range) = (0u32, 0u32, 0u32, 0u32);
+    let extent = Class::Food.extent();
+    for fill in FILLS {
+        let fixture = ReceiverFixture::new(Class::Food, fill);
+        let this = fixture.address();
+        for cost in COSTS {
+            let mut initial = read_image(this, extent);
+            initial[PURCHASE_COST as usize..PURCHASE_COST as usize + 4].copy_from_slice(&cost.to_bits().to_le_bytes());
+            for characteristic in CHARACTERISTICS {
+                for value in VALUES {
+                    for change_type in CHANGE_TYPES {
+                        let label = format!("fill={fill:#x} cost={cost} characteristic={characteristic} value={value} type={change_type}");
+                        write_image(this, &initial);
+                        food_real::change_characteristic(this, characteristic, value, change_type);
+                        let real = read_image(this, extent);
+                        write_image(this, &initial);
+                        unsafe { ztfoodtype::CHANGE_CHARACTERISTIC.hooked()(this as *const u32, characteristic, value, change_type) };
+                        let port = read_image(this, extent);
+                        if let Some(at) = first_difference(&port, &real) {
+                            fail(&mut failures, format!("{label}: port image differs from real first at +{at:#x}: {:#04x} against {:#04x}", port[at], real[at]));
+                        }
+                        probes += 1;
+                        if characteristic != 0 {
+                            if port != initial {
+                                fail(&mut failures, format!("{label}: a characteristic other than 0 changed the type"));
+                            }
+                            continue;
+                        }
+                        let cost_range = PURCHASE_COST as usize..PURCHASE_COST as usize + 4;
+                        if port[..cost_range.start] != initial[..cost_range.start] || port[cost_range.end..] != initial[cost_range.end..] {
+                            fail(&mut failures, format!("{label}: bytes other than the purchase cost changed"));
+                        }
+                        let after = f32::from_bits(u32::from_le_bytes(port[cost_range].try_into().unwrap()));
+                        if let Some(expected) = food_model(cost, value, change_type) {
+                            modelled += 1;
+                            if after.to_bits() != expected.to_bits() {
+                                fail(&mut failures, format!("{label}: cost {after} ({:#x}), model {expected} ({:#x})", after.to_bits(), expected.to_bits()));
+                            }
+                        }
+                        if after.to_bits() != cost.to_bits() {
+                            changed_costs += 1;
+                        }
+                        if !(cost * 100.0).is_finite() || (cost * 100.0).abs() >= 2_147_483_648.0 {
+                            out_of_range += 1;
+                        }
+                    }
+                }
+            }
+        }
+        expect(&mut failures, &format!("fill={fill:#x} guard intact"), fixture.guard_intact(), true);
+    }
+    if modelled == 0 || changed_costs == 0 || out_of_range == 0 {
+        fail(&mut failures, format!("vacuous run: modelled={modelled} changed={changed_costs} out-of-range={out_of_range}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: probes={probes} modelled={modelled} changed={changed_costs} out_of_range={out_of_range}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+// --------------------------------------- tank filter changeCharacteristic ----------------------------------------- //
+
+static SELF_CALLS: Mutex<Vec<[u32; 4]>> = Mutex::new(Vec::new());
+static FIND_LOG: Mutex<Vec<[u32; 4]>> = Mutex::new(Vec::new());
+static FAKE_MAINTS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Stands in for the filter's own `changeCharacteristic` vtable slot: logs `(this, characteristic, value, type)`.
+extern "thiscall" fn fake_self_call(this: u32, characteristic: i32, value: i32, change_type: u32) {
+    SELF_CALLS.lock().unwrap().push([this, characteristic as u32, value as u32, change_type]);
+}
+
+/// `BFWorldMgr::findTypes` stand-in: logs `(world, class tag, category, name)` and hands back the fake maintenance types in a
+/// pool buffer the caller returns to the pool.
+extern "thiscall" fn fake_find_types(world: u32, out: u32, class: u32, category: u32, name: u32) -> u32 {
+    FIND_LOG.lock().unwrap().push([world, class, category, name]);
+    let maints = FAKE_MAINTS.lock().unwrap().clone();
+    // Like the real `findTypes`, always initialise the out-vector: vanilla's caller leaves it uninitialised.
+    for word in 0..3 {
+        save_to_memory::<u32>(out + 4 * word, 0);
+    }
+    if !maints.is_empty() {
+        let buffer = pool_buffer(4 * maints.len() as u32);
+        for (index, maint) in maints.iter().enumerate() {
+            save_to_memory::<u32>(buffer + 4 * index as u32, *maint);
+        }
+        let end = buffer + 4 * maints.len() as u32;
+        save_to_memory::<u32>(out, buffer);
+        save_to_memory::<u32>(out + 4, end);
+        save_to_memory::<u32>(out + 8, end);
+    }
+    out
+}
+
+struct FakeWorld {
+    words: Box<[u32; 0x60]>,
+    _vtable: Box<[u32; 0x20]>,
+}
+
+impl FakeWorld {
+    fn new() -> Self {
+        let mut vtable = Box::new([0u32; 0x20]);
+        vtable[WORLD_VTABLE_FIND_TYPES as usize / 4] = (fake_find_types as extern "thiscall" fn(u32, u32, u32, u32, u32) -> u32) as *const () as usize as u32;
+        let mut words = Box::new([0u32; 0x60]);
+        words[0] = vtable.as_ptr() as u32;
+        Self { words, _vtable: vtable }
+    }
+
+    fn address(&self) -> u32 {
+        self.words.as_ptr() as u32
+    }
+}
+
+/// Runs `body` with `GLOBAL_ZTWorldMgr` pointing at `world`.
+fn with_world<R>(world: u32, body: impl FnOnce() -> R) -> R {
+    let cell = module_address(WORLD_MGR_RVA);
+    let saved: u32 = get_from_memory(cell);
+    save_to_memory::<u32>(cell, world);
+    let result = body();
+    save_to_memory::<u32>(cell, saved);
+    result
+}
+
+/// A maintenance-type stand-in: `passes` is its `isCastClass` answer, the dirty word is seeded with `dirty`.
+fn fake_maint(vtable: u32, passes: bool, dirty: u16) -> Box<[u32]> {
+    let block = vec![0xdddd_dddd_u32; MAINT_WORDS].into_boxed_slice();
+    let address = block.as_ptr() as u32;
+    save_to_memory::<u32>(address, vtable);
+    save_to_memory::<u32>(address + FAKE_MAINT_FLAG, passes as u32);
+    save_to_memory::<u16>(address + DIRTY_FLAGS, dirty);
+    block
+}
+
+/// A filter receiver whose vtable is the class's own with the `changeCharacteristic` slot (`+0x4c`) replaced by a recording stub.
+fn filter_with_scripted_slot(decay_time: i32) -> ReceiverFixture {
+    let fixture = ReceiverFixture::new(Class::TankFilter, 0x1111_1111);
+    let real_vtable: u32 = get_from_memory(fixture.address());
+    let mut vtable: Vec<u32> = (0..42u32).map(|slot| get_from_memory::<u32>(real_vtable + slot * 4)).collect();
+    vtable[0x4c / 4] = (fake_self_call as extern "thiscall" fn(u32, i32, i32, u32)) as *const () as usize as u32;
+    save_to_memory::<u32>(fixture.address(), leak_words(vtable));
+    save_to_memory::<i32>(fixture.address() + DECAY_TIME, decay_time);
+    fixture
+}
+
+#[derive(Debug, PartialEq)]
+struct FilterOutcome {
+    filter: Vec<u8>,
+    dirty: Vec<u16>,
+    self_calls: Vec<[u32; 4]>,
+    find_calls: Vec<[u32; 4]>,
+    refresh: (u8, u32),
+    pool: Vec<u32>,
+}
+
+fn run_filter_pole(real_pole: bool, fixture: &ReceiverFixture, world: &FakeWorld, maints: &[(u32, u16)], characteristic: i32, value: i32, change_type: u32) -> FilterOutcome {
+    let this = fixture.address();
+    restore_staffinfo_refresh_state((0, 0));
+    SELF_CALLS.lock().unwrap().clear();
+    FIND_LOG.lock().unwrap().clear();
+    let pool_before = pool_lengths();
+    with_world(world.address(), || {
+        if real_pole {
+            tank_filter_real::change_characteristic(this, characteristic, value, change_type);
+        } else {
+            unsafe { zttankfiltertype::CHANGE_CHARACTERISTIC.hooked()(this as *const u32, characteristic, value, change_type) };
+        }
+    });
+    let pool_after = pool_lengths();
+    FilterOutcome {
+        filter: read_image(this, Class::TankFilter.extent()),
+        dirty: maints.iter().map(|&(maint, _)| get_from_memory::<u16>(maint + DIRTY_FLAGS)).collect(),
+        self_calls: std::mem::take(&mut *SELF_CALLS.lock().unwrap()),
+        find_calls: std::mem::take(&mut *FIND_LOG.lock().unwrap()),
+        refresh: staffinfo_refresh_state(),
+        pool: pool_after.iter().zip(&pool_before).map(|(after, before)| after.wrapping_sub(*before)).collect(),
+    }
+}
+
+/// `ZTSCENERYSUBTYPES_TANK_FILTER_CHANGE_CHARACTERISTIC`
+pub(crate) fn run_ztscenerysubtypes_tank_filter_change_characteristic_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERYSUBTYPES_TANK_FILTER_CHANGE_CHARACTERISTIC";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+    let saved_refresh = staffinfo_refresh_state();
+    let maint_tag = unit_type_class_tag(TypeClass::Maint);
+    let maint_vtable = {
+        let mut vtable = vec![0u32; 0x20];
+        vtable[VTABLE_IS_CAST_CLASS as usize / 4] = thiscall_address_1(fake_cast_by_flag);
+        leak_words(vtable)
+    };
+
+    let world = FakeWorld::new();
+    let (mut probes, mut marked, mut refreshes) = (0u32, 0u32, 0u32);
+    for dirty_seed in [0x0000u16, 0xfffb, 0xab00, 0x0004] {
+        let blocks = [fake_maint(maint_vtable, true, dirty_seed), fake_maint(maint_vtable, false, dirty_seed), fake_maint(maint_vtable, true, dirty_seed), fake_maint(maint_vtable, true, 0x1234)];
+        let addresses: Vec<u32> = blocks.iter().map(|block| block.as_ptr() as u32).collect();
+        // Passing, failing, null and repeated entries, as the vector can hold.
+        let listed = vec![addresses[0], addresses[1], 0, addresses[2], addresses[0], addresses[3]];
+        let seeds = [dirty_seed, dirty_seed, dirty_seed, 0x1234u16];
+        let maints: Vec<(u32, u16)> = addresses.iter().copied().zip(seeds).collect();
+        for list in [listed, Vec::new()] {
+            *FAKE_MAINTS.lock().unwrap() = list.clone();
+            for decay_time in [200, 1, -3, 0] {
+                for characteristic in [-1, 0, 1, 7, i32::MAX] {
+                    for (value, change_type) in [(0, 0), (7, 1), (-50, 2), (i32::MAX, 3)] {
+                        let label = format!("dirty={dirty_seed:#x} listed={} decay={decay_time} characteristic={characteristic} value={value} type={change_type}", list.len());
+                        let fixture = filter_with_scripted_slot(decay_time);
+                        let this = fixture.address();
+                        let initial_filter = read_image(this, Class::TankFilter.extent());
+                        let reset = || {
+                            for &(maint, seed) in &maints {
+                                save_to_memory::<u16>(maint + DIRTY_FLAGS, seed);
+                            }
+                        };
+
+                        let mut expected_dirty: Vec<u16> = seeds.to_vec();
+                        if characteristic == 0 {
+                            for (index, &(maint, _)) in maints.iter().enumerate() {
+                                if list.contains(&maint) && get_from_memory::<u32>(maint + FAKE_MAINT_FLAG) & 0xff == 1 {
+                                    expected_dirty[index] |= 4;
+                                    marked += 1;
+                                }
+                            }
+                        }
+                        let expected_self_calls: Vec<[u32; 4]> = if characteristic == 0 && decay_time != 0 { vec![[this, decay_time as u32, value as u32, change_type]] } else { Vec::new() };
+                        let expected_find_calls: Vec<[u32; 4]> = if characteristic == 0 { vec![[world.address(), maint_tag, 0, 0]] } else { Vec::new() };
+
+                        // With a zero decay time vanilla recurses without end through the real slot; the stub here would end the
+                        // recursion after one call, so only the port runs for that case.
+                        reset();
+                        let real = (decay_time != 0).then(|| run_filter_pole(true, &fixture, &world, &maints, characteristic, value, change_type));
+                        reset();
+                        let port = run_filter_pole(false, &fixture, &world, &maints, characteristic, value, change_type);
+
+                        if let Some(real) = &real {
+                            if real != &port {
+                                fail(&mut failures, format!("{label}: port outcome {port:x?} differs from real {real:x?}"));
+                            }
+                        }
+                        if port.filter != initial_filter {
+                            fail(&mut failures, format!("{label}: the filter type's bytes changed"));
+                        }
+                        if port.dirty != expected_dirty {
+                            fail(&mut failures, format!("{label}: dirty words {:x?}, expected {expected_dirty:x?}", port.dirty));
+                        }
+                        if port.self_calls != expected_self_calls {
+                            fail(&mut failures, format!("{label}: self calls {:x?}, expected {expected_self_calls:x?}", port.self_calls));
+                        }
+                        if port.find_calls != expected_find_calls {
+                            fail(&mut failures, format!("{label}: findTypes calls {:x?}, expected {expected_find_calls:x?}", port.find_calls));
+                        }
+                        let refreshed = port.refresh.0 == 1 || port.refresh.1 == 1000;
+                        if refreshed != (characteristic == 0) || (characteristic != 0 && port.refresh != (0, 0)) {
+                            fail(&mut failures, format!("{label}: staff-info refresh state {:?}, expected refreshed={}", port.refresh, characteristic == 0));
+                        }
+                        if port.pool.iter().any(|&delta| delta != 0) {
+                            fail(&mut failures, format!("{label}: pool freelists changed by {:?}", port.pool));
+                        }
+                        if characteristic == 0 {
+                            refreshes += 1;
+                        }
+                        probes += 1;
+                    }
+                }
+            }
+        }
+        reset_dirty(&maints);
+        drop(blocks);
+    }
+    FAKE_MAINTS.lock().unwrap().clear();
+    restore_staffinfo_refresh_state(saved_refresh);
+    if marked == 0 || refreshes == 0 {
+        fail(&mut failures, format!("vacuous run: marked={marked} refreshes={refreshes}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: probes={probes} marked={marked} refreshes={refreshes}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+fn reset_dirty(maints: &[(u32, u16)]) {
+    for &(maint, seed) in maints {
+        save_to_memory::<u16>(maint + DIRTY_FLAGS, seed);
+    }
+}
+
+// ---------------------------------------------- live zoo: all three ---------------------------------------------- //
+
+fn live_types_where(is_class: impl Fn(u32) -> bool) -> Vec<u32> {
+    live_types().into_iter().filter(|&entity_type| is_class(entity_type)).collect()
+}
+
+/// `ZTSCENERYSUBTYPES_BEHAVIOUR_LIVE`: every live rubble type against every live entity, every live food type's cost and the
+/// live filter type against the live world manager's maintenance types, each real against the port with every touched word put
+/// back after each call.
+pub(crate) fn run_ztscenerysubtypes_behaviour_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERYSUBTYPES_BEHAVIOUR_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+    let class_of = |class: Class| move |entity_type: u32| get_from_memory::<u32>(entity_type) == base + class.vtable_rva();
+
+    let rubble_types = live_types_where(class_of(Class::Rubble));
+    let food_types = live_types_where(class_of(Class::Food));
+    let filter_types = live_types_where(class_of(Class::TankFilter));
+    if rubble_types.is_empty() || food_types.is_empty() || filter_types.is_empty() {
+        fail(&mut failures, format!("vacuous run: rubble={} food={} filter={}", rubble_types.len(), food_types.len(), filter_types.len()));
+    }
+
+    let world: u32 = get_from_memory(module_address(WORLD_MGR_RVA));
+    let (begin, end): (u32, u32) = (get_from_memory(world + WORLD_ENTITY_BEGIN), get_from_memory(world + WORLD_ENTITY_END));
+    let entities: Vec<u32> = (begin..end).step_by(4).map(get_from_memory::<u32>).collect();
+    let (mut walk_probes, mut walk_trues, mut walk_falses) = (0u32, 0u32, 0u32);
+    for &rubble in &rubble_types {
+        for &entity in entities.iter().chain([&0u32]) {
+            let (real, port) = rubble_is_walkable_by_poles(rubble, entity);
+            if real != port {
+                fail(&mut failures, format!("rubble {rubble:#x} entity {entity:#x}: port {port}, real {real}"));
+            }
+            walk_probes += 1;
+            if port == 1 {
+                walk_trues += 1;
+            } else {
+                walk_falses += 1;
+            }
+        }
+    }
+    if walk_falses == 0 {
+        fail(&mut failures, format!("vacuous rubble run: true={walk_trues} false={walk_falses}"));
+    }
+
+    // Second pass: no live animal type rampages, so give each one a start chance to reach the animal branch with live entities.
+    let animal_tag = animal_class_tag();
+    let mut animal_types: Vec<u32> = Vec::new();
+    for &entity in &entities {
+        let entity_type: u32 = if entity == 0 { 0 } else { get_from_memory(entity + ENTITY_TYPE_OFFSET) };
+        if entity_type != 0 && !animal_types.contains(&entity_type) {
+            let is_cast_class: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(entity_type, VTABLE_IS_CAST_CLASS) };
+            let answer = unsafe { is_cast_class(entity_type, animal_tag) };
+            if answer & 0xff != 0 {
+                animal_types.push(entity_type);
+            }
+        }
+    }
+    let saved_chances: Vec<i32> = animal_types.iter().map(|&animal| get_from_memory::<i32>(animal + RAMPAGE_CHANCE)).collect();
+    for &chance in &[100, 0, -1] {
+        for &animal in &animal_types {
+            save_to_memory::<i32>(animal + RAMPAGE_CHANCE, chance);
+        }
+        let mut pass_trues = 0u32;
+        for &rubble in &rubble_types {
+            for &entity in &entities {
+                let (real, port) = rubble_is_walkable_by_poles(rubble, entity);
+                if real != port {
+                    fail(&mut failures, format!("rubble {rubble:#x} entity {entity:#x} rampage chance {chance}: port {port}, real {real}"));
+                }
+                walk_probes += 1;
+                pass_trues += port;
+            }
+        }
+        if (chance > 0) != (pass_trues > 0) {
+            fail(&mut failures, format!("rampage chance {chance}: {pass_trues} live pairs walkable"));
+        }
+        walk_trues += pass_trues;
+    }
+    for (&animal, &chance) in animal_types.iter().zip(&saved_chances) {
+        save_to_memory::<i32>(animal + RAMPAGE_CHANCE, chance);
+    }
+    if walk_trues == 0 || animal_types.is_empty() {
+        fail(&mut failures, format!("vacuous rubble run: true={walk_trues} animal types={}", animal_types.len()));
+    }
+
+    let mut food_probes = 0u32;
+    for &food in &food_types {
+        let initial = read_image(food, Class::Food.extent());
+        for characteristic in [0, 1] {
+            for (value, change_type) in [(0, 0), (150, 0), (-50, 0), (7, 1), (-10, 2), (25, 2), (5, 3)] {
+                food_real::change_characteristic(food, characteristic, value, change_type);
+                let real = read_image(food, Class::Food.extent());
+                write_image(food, &initial);
+                unsafe { ztfoodtype::CHANGE_CHARACTERISTIC.hooked()(food as *const u32, characteristic, value, change_type) };
+                let port = read_image(food, Class::Food.extent());
+                write_image(food, &initial);
+                if let Some(at) = first_difference(&port, &real) {
+                    fail(&mut failures, format!("food {food:#x} characteristic={characteristic} value={value} type={change_type}: port differs from real first at +{at:#x}"));
+                }
+                food_probes += 1;
+            }
+        }
+    }
+
+    let maint_tag = unit_type_class_tag(TypeClass::Maint);
+    let maint_types: Vec<u32> = live_types_where(|entity_type| {
+        let is_cast_class: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(entity_type, VTABLE_IS_CAST_CLASS) };
+        let answer = unsafe { is_cast_class(entity_type, maint_tag) };
+        answer & 0xff != 0
+    });
+    if maint_types.is_empty() {
+        fail(&mut failures, "vacuous run: no live maintenance type".to_string());
+    }
+    let saved_refresh = staffinfo_refresh_state();
+    let mut filter_probes = 0u32;
+    for &filter in &filter_types {
+        let initial_filter = read_image(filter, Class::TankFilter.extent());
+        let initial_dirty: Vec<u16> = maint_types.iter().map(|&maint| get_from_memory::<u16>(maint + DIRTY_FLAGS)).collect();
+        for dirty in [0u16, 0xfffb] {
+            for characteristic in [0, 1] {
+                let mut outcomes: Vec<(Vec<u16>, (u8, u32))> = Vec::new();
+                for real_pole in [true, false] {
+                    for &maint in &maint_types {
+                        save_to_memory::<u16>(maint + DIRTY_FLAGS, dirty);
+                    }
+                    restore_staffinfo_refresh_state((0, 0));
+                    if real_pole {
+                        tank_filter_real::change_characteristic(filter, characteristic, 5, 1);
+                    } else {
+                        unsafe { zttankfiltertype::CHANGE_CHARACTERISTIC.hooked()(filter as *const u32, characteristic, 5, 1) };
+                    }
+                    outcomes.push((maint_types.iter().map(|&maint| get_from_memory::<u16>(maint + DIRTY_FLAGS)).collect(), staffinfo_refresh_state()));
+                    if read_image(filter, Class::TankFilter.extent()) != initial_filter {
+                        fail(&mut failures, format!("filter {filter:#x}: the type's bytes changed"));
+                    }
+                }
+                if outcomes[0] != outcomes[1] {
+                    fail(&mut failures, format!("filter {filter:#x} dirty={dirty:#x} characteristic={characteristic}: port {:x?}, real {:x?}", outcomes[1], outcomes[0]));
+                }
+                if characteristic == 0 && outcomes[1].0.iter().any(|&word| word & 4 == 0) {
+                    fail(&mut failures, format!("filter {filter:#x}: a live maintenance type was not marked"));
+                }
+                filter_probes += 1;
+            }
+        }
+        for (&maint, &word) in maint_types.iter().zip(&initial_dirty) {
+            save_to_memory::<u16>(maint + DIRTY_FLAGS, word);
+        }
+    }
+    restore_staffinfo_refresh_state(saved_refresh);
+
+    write_battery_marker(
+        failure_log,
+        &format!(
+            "{test_name} coverage: rubble types={} entities={} walk probes={walk_probes} food types={} food probes={food_probes} filter types={} maint types={} filter probes={filter_probes}",
+            rubble_types.len(),
+            entities.len(),
+            food_types.len(),
+            filter_types.len(),
+            maint_types.len()
         ),
     );
     finish_test(test_name, failures, failure_log)

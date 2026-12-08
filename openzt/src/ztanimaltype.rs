@@ -313,7 +313,7 @@ const ENTITY_TYPE: u32 = 0x128;
 /// `GLOBAL_ZTWorldMgr`, as an RVA from the `zoo.exe` base (the global holds the manager's address).
 const WORLD_MGR_RVA: u32 = 0x0023_8040;
 
-fn world_manager() -> u32 {
+pub(crate) fn world_manager() -> u32 {
     get_from_memory(get_module_base("zoo.exe") as u32 + WORLD_MGR_RVA)
 }
 

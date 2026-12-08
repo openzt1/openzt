@@ -4,8 +4,9 @@
 //! each class's vanilla `loadTypeMembers` (`operator_new`) and live for the whole session; Rust only reads them in place
 //! through the `#[repr(C)]` mirrors in [`crate::bfentitytype`].
 //!
-//! Detoured so far (eighteen entries): the class-tag slots of all six classes (`getClass`, `isClass`, `isCastClass`). Every
-//! one is at least 6 bytes in vanilla, so retour can patch it.
+//! Detoured so far (twenty-one entries): the class-tag slots of all six classes (`getClass`, `isClass`, `isCastClass`) and
+//! three behaviour entries (`ZTRubbleType::isWalkableBy`, `ZTFoodType::changeCharacteristic`,
+//! `ZTTankFilterType::changeCharacteristic`). Every one is at least 6 bytes in vanilla, so retour can patch it.
 //!
 //! ## Class tags
 //! Each `getClass` answers the string object its class owns: `CAST_ZTFence` (`0x638660`), `CAST_ZTPath` (`0x6386a0`),
@@ -21,17 +22,49 @@
 //! `ZTFenceType::isCastClass` directly. The virtual branch is a vtable call, so a receiver of any other class answers with
 //! its own tag. Every answer is a clean `0`/`1`.
 //!
+//! ## Behaviour entries
+//! - `ZTRubbleType::isWalkableBy` (`0x47c1dd`): `BFEntityType::isWalkableBy` (`0x4147b5`, reached at its address) answers
+//!   first and its low byte is returned when it is non-zero or the entity is null. Otherwise an entity whose type passes
+//!   `isCastClass(CAST_ZTAnimal)` is walkable when the animal type's rampage start chance (`+0x3f8`) is above zero; anything
+//!   else answers the base's `0`. The return value is `AL` only (vanilla's upper three bytes are whatever the base call left),
+//!   so the port returns the low byte alone.
+//! - `ZTFoodType::changeCharacteristic` (`0x59aef5`): characteristic `0` is the purchase cost (`+0x100`). The cost times
+//!   `100.0` (`DAT_00630d64`) is truncated to an integer (`FISTP` qword with truncation, low dword kept), that integer is
+//!   changed in place through `BFEntityType::setCharacteristic` (`0x5b0fa3`, called at its address with the integer's address
+//!   in the field slot), and the result is converted back with `FILD` and multiplied by `0.01` (`DAT_00635418`). Both
+//!   conversions run on the x87 stack because the game keeps the FPU at 24-bit precision; any other characteristic does
+//!   nothing.
+//! - `ZTTankFilterType::changeCharacteristic` (`0x59b849`): characteristic `0` first calls the receiver's own vtable slot
+//!   `+0x4c` (this very function) with the decay time (`+0x170`) in the characteristic position. That call is a no-op for any
+//!   non-zero decay time; vanilla recurses without end for a zero one, so the port makes the call only for a non-zero decay
+//!   time. It then asks the world manager's `findTypes` (vtable `+0x14`) for every `CAST_ZTMaint` type, ORs `4` into the byte at
+//!   `+0x1f0` (`ZTStaffType::dirty_flags`, the maintenance row of the staff-info panel) of each non-null entry that passes its
+//!   own `isCastClass(CAST_ZTMaint)`, runs `ZTUI::staffinfo::forceUIUpdate` and returns the result vector's buffer to the pool
+//!   (`PoolVec`; the buffer is vanilla-allocated). Unlike the food version it never changes one of the type's own fields.
+//!
 //! ## Differences from vanilla
-//! None observable: every answer is the value vanilla computes.
+//! - Class tags: none observable.
+//! - `ZTRubbleType::isWalkableBy` with an entity whose type is null returns the base answer instead of reading the null
+//!   type's vtable.
+//! - `ZTTankFilterType::changeCharacteristic` with a zero decay time does not recurse.
 
+use std::ffi::c_void;
+use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use openzt_detour::generated::{bfentitytype::IS_WALKABLE_BY as BASE_IS_WALKABLE_BY, ztui_staffinfo::FORCE_UIUPDATE as STAFFINFO_FORCE_UIUPDATE};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfentity::ENTITY_TYPE;
+use crate::bfentitytype::{ZTAnimalType, ZTSceneryType, ZTStaffType, ZTTankFilterType};
 use crate::globals::get_module_base;
+use crate::pool_vec::PoolVec;
+use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::object_bytes;
+use crate::ztanimaltype::{class_tag as animal_class_tag, world_manager};
 use crate::ztscenerytype::{scenery_is_cast_class, scenery_is_class};
+use crate::ztunittypes::{class_tag as unit_type_class_tag, TypeClass, SET_CHARACTERISTIC};
 
 /// `CAST_ZTFence`, the string object `ZTFenceType::getClass` returns, as an RVA from the `zoo.exe` base.
 pub(crate) const FENCE_TAG_RVA: u32 = 0x0023_8660;
@@ -186,6 +219,129 @@ pub(crate) unsafe fn rubble_is_cast_class(this: u32, candidate: u32) -> bool {
     unsafe { derived_is_cast_class(this, candidate, rubble_class_tag()) }
 }
 
+/// `BFWorldMgr::findTypes` (vtable `+0x14`): `(out vector*, class tag*, category*, name*)`, `RET 0x10`.
+const WORLD_VTABLE_FIND_TYPES: u32 = 0x14;
+/// Entity types' vtable slot `isCastClass`.
+const TYPE_VTABLE_IS_CAST_CLASS: u32 = 0x1c;
+/// `ZTTankFilterType`'s vtable slot `changeCharacteristic`.
+const TYPE_VTABLE_CHANGE_CHARACTERISTIC: u32 = 0x4c;
+
+const ANIMAL_TYPE_RAMPAGE_CHANCE: u32 = offset_of!(ZTAnimalType, rampage_chance) as u32;
+const SCENERY_PURCHASE_COST: u32 = offset_of!(ZTSceneryType, purchase_cost) as u32;
+const STAFF_DIRTY_FLAGS: u32 = offset_of!(ZTStaffType, dirty_flags) as u32;
+const FILTER_DECAY_TIME: u32 = offset_of!(ZTTankFilterType, decay_time) as u32;
+const _: () = assert!(ANIMAL_TYPE_RAMPAGE_CHANCE == 0x3f8 && SCENERY_PURCHASE_COST == 0x100 && STAFF_DIRTY_FLAGS == 0x1f0 && FILTER_DECAY_TIME == 0x170);
+
+/// The maintenance row bit of the staff-info panel in a staff type's dirty byte.
+const MAINT_DIRTY_BIT: u8 = 4;
+
+/// `DAT_00630d64` (`100.0f`): the factor that turns a purchase cost into whole cents.
+pub(crate) const COST_TO_CENTS_RVA: u32 = 0x0023_0d64;
+/// `DAT_00635418` (`0.01f`): the factor that turns whole cents back into a purchase cost.
+pub(crate) const CENTS_TO_COST_RVA: u32 = 0x0023_5418;
+
+/// Whether the entity type at `entity_type` passes `isCastClass(tag)`; only the low byte of the answer is defined.
+unsafe fn type_is_cast_class(entity_type: u32, tag: u32) -> bool {
+    let is_cast_class: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(entity_type, TYPE_VTABLE_IS_CAST_CLASS) };
+    low_byte_bool(unsafe { is_cast_class(entity_type, tag) })
+}
+
+/// `ZTRubbleType::isWalkableBy` (`0x47c1dd`): the base answer's low byte when it is non-zero or `entity` is null; otherwise an
+/// animal whose type has a rampage start chance above zero is let through. Only the low byte of the result is defined.
+pub(crate) unsafe fn rubble_is_walkable_by(this: u32, entity: u32) -> u32 {
+    let base = unsafe { BASE_IS_WALKABLE_BY.hooked()(this as *const u32, entity as *const u32) } & 0xff;
+    if base != 0 || entity == 0 {
+        return base;
+    }
+    let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+    if entity_type == 0 || !unsafe { type_is_cast_class(entity_type, animal_class_tag()) } {
+        return base;
+    }
+    (get_from_memory::<i32>(entity_type + ANIMAL_TYPE_RAMPAGE_CHANCE) > 0) as u32
+}
+
+/// `FLD dword [value]; FMUL dword [factor]` truncated to an integer, low dword kept (`FISTP` qword with the truncation
+/// rounding mode; a value out of the 64-bit range gives `0`). The multiply rounds to the FPU's 24-bit precision.
+pub(crate) fn x87_scaled_truncation(value: f32, factor: f32) -> i32 {
+    let mut result: i64 = 0;
+    unsafe {
+        std::arch::asm!(
+            "fld dword ptr [{value}]",
+            "fmul dword ptr [{factor}]",
+            "fisttp qword ptr [{result}]",
+            value = in(reg) &value,
+            factor = in(reg) &factor,
+            result = in(reg) &mut result,
+            out("st(0)") _, out("st(1)") _, out("st(2)") _, out("st(3)") _,
+            out("st(4)") _, out("st(5)") _, out("st(6)") _, out("st(7)") _,
+            options(nostack),
+        );
+    }
+    result as i32
+}
+
+/// `FILD dword [value]; FMUL dword [factor]; FSTP dword`: the integer is loaded exactly and the product rounds once, to the
+/// FPU's 24-bit precision.
+pub(crate) fn x87_scaled_float(value: i32, factor: f32) -> f32 {
+    let mut result = 0f32;
+    unsafe {
+        std::arch::asm!(
+            "fild dword ptr [{value}]",
+            "fmul dword ptr [{factor}]",
+            "fstp dword ptr [{result}]",
+            value = in(reg) &value,
+            factor = in(reg) &factor,
+            result = in(reg) &mut result,
+            out("st(0)") _, out("st(1)") _, out("st(2)") _, out("st(3)") _,
+            out("st(4)") _, out("st(5)") _, out("st(6)") _, out("st(7)") _,
+            options(nostack),
+        );
+    }
+    result
+}
+
+/// `ZTFoodType::changeCharacteristic` (`0x59aef5`): characteristic `0` changes the purchase cost through its whole-cent
+/// integer; any other characteristic does nothing.
+pub(crate) unsafe fn food_change_characteristic(this: u32, characteristic: i32, value: i32, change_type: u32) {
+    if characteristic != 0 {
+        return;
+    }
+    let base = get_module_base("zoo.exe") as u32;
+    let to_cents: f32 = get_from_memory(base + COST_TO_CENTS_RVA);
+    let from_cents: f32 = get_from_memory(base + CENTS_TO_COST_RVA);
+    let mut cents = x87_scaled_truncation(get_from_memory(this + SCENERY_PURCHASE_COST), to_cents);
+    unsafe { SET_CHARACTERISTIC.hooked()(this, &mut cents as *mut i32 as u32, value, change_type) };
+    save_to_memory::<f32>(this + SCENERY_PURCHASE_COST, x87_scaled_float(cents, from_cents));
+}
+
+/// `ZTTankFilterType::changeCharacteristic` (`0x59b849`): characteristic `0` marks the maintenance row of every maintenance
+/// type's staff-info panel entry and refreshes the panel; any other characteristic does nothing.
+pub(crate) unsafe fn tank_filter_change_characteristic(this: u32, characteristic: i32, value: i32, change_type: u32) {
+    if characteristic != 0 {
+        return;
+    }
+    let decay_time: i32 = get_from_memory(this + FILTER_DECAY_TIME);
+    if decay_time != 0 {
+        let change: unsafe extern "thiscall" fn(u32, i32, i32, u32) = unsafe { virtual_method(this, TYPE_VTABLE_CHANGE_CHARACTERISTIC) };
+        unsafe { change(this, decay_time, value, change_type) };
+    }
+
+    type FindTypes = unsafe extern "thiscall" fn(u32, *mut [u32; 3], u32, u32, u32) -> *const [u32; 3];
+    let world = world_manager();
+    let maint_tag = unit_type_class_tag(TypeClass::Maint);
+    let mut found = PoolVec::four_byte_elements();
+    let find_types: FindTypes = unsafe { virtual_method(world, WORLD_VTABLE_FIND_TYPES) };
+    unsafe { find_types(world, found.out_pointer(), maint_tag, 0, 0) };
+    for slot in (found.begin()..found.end()).step_by(4) {
+        let maint_type: u32 = get_from_memory(slot);
+        if maint_type != 0 && unsafe { type_is_cast_class(maint_type, maint_tag) } {
+            save_to_memory::<u8>(maint_type + STAFF_DIRTY_FLAGS, get_from_memory::<u8>(maint_type + STAFF_DIRTY_FLAGS) | MAINT_DIRTY_BIT);
+        }
+    }
+    unsafe { STAFFINFO_FORCE_UIUPDATE.hooked()(this as *const c_void) };
+    drop(found);
+}
+
 #[detour_mod]
 mod fence_detours {
     use super::*;
@@ -259,7 +415,7 @@ mod path_detours {
 #[detour_mod]
 mod food_detours {
     use super::*;
-    use openzt_detour::generated::ztfoodtype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztfoodtype::{CHANGE_CHARACTERISTIC, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -276,6 +432,11 @@ mod food_detours {
         unsafe { food_is_cast_class(this as u32, class as u32) as u32 }
     }
 
+    #[detour(CHANGE_CHARACTERISTIC)]
+    unsafe extern "thiscall" fn change_characteristic_detour(this: *const u32, characteristic: i32, value: i32, change_type: u32) {
+        unsafe { food_change_characteristic(this as u32, characteristic, value, change_type) }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -287,6 +448,9 @@ mod food_detours {
         }
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
+        }
+        pub(crate) fn change_characteristic(this: u32, characteristic: i32, value: i32, change_type: u32) {
+            unsafe { super::CHANGE_CHARACTERISTIC_DETOUR.call(this as *const u32, characteristic, value, change_type) }
         }
     }
 }
@@ -329,7 +493,7 @@ mod tank_wall_detours {
 #[detour_mod]
 mod tank_filter_detours {
     use super::*;
-    use openzt_detour::generated::zttankfiltertype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::zttankfiltertype::{CHANGE_CHARACTERISTIC, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -346,6 +510,11 @@ mod tank_filter_detours {
         unsafe { tank_filter_is_cast_class(this as u32, class as u32) as u32 }
     }
 
+    #[detour(CHANGE_CHARACTERISTIC)]
+    unsafe extern "thiscall" fn change_characteristic_detour(this: *const u32, characteristic: i32, value: i32, change_type: u32) {
+        unsafe { tank_filter_change_characteristic(this as u32, characteristic, value, change_type) }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -358,13 +527,16 @@ mod tank_filter_detours {
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
         }
+        pub(crate) fn change_characteristic(this: u32, characteristic: i32, value: i32, change_type: u32) {
+            unsafe { super::CHANGE_CHARACTERISTIC_DETOUR.call(this as *const u32, characteristic, value, change_type) }
+        }
     }
 }
 
 #[detour_mod]
 mod rubble_detours {
     use super::*;
-    use openzt_detour::generated::ztrubbletype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztrubbletype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS, IS_WALKABLE_BY};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -381,6 +553,11 @@ mod rubble_detours {
         unsafe { rubble_is_cast_class(this as u32, class as u32) as u32 }
     }
 
+    #[detour(IS_WALKABLE_BY)]
+    unsafe extern "thiscall" fn is_walkable_by_detour(this: *const u32, entity: *const u32) -> u32 {
+        unsafe { rubble_is_walkable_by(this as u32, entity as u32) }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -392,6 +569,9 @@ mod rubble_detours {
         }
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
+        }
+        pub(crate) fn is_walkable_by(this: u32, entity: u32) -> u32 {
+            unsafe { super::IS_WALKABLE_BY_DETOUR.call(this as *const u32, entity as *const u32) }
         }
     }
 }
@@ -450,5 +630,36 @@ pub(crate) mod live_support {
         status.extend(super::tank_filter_detours::status());
         status.extend(super::rubble_detours::status());
         status
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{x87_scaled_float, x87_scaled_truncation};
+
+    #[test]
+    fn truncation_goes_toward_zero_and_keeps_the_low_dword() {
+        assert_eq!(x87_scaled_truncation(1.5, 2.0), 3);
+        assert_eq!(x87_scaled_truncation(2.75, 1.0), 2);
+        assert_eq!(x87_scaled_truncation(-2.75, 1.0), -2);
+        assert_eq!(x87_scaled_truncation(-0.5, 1.0), 0);
+        assert_eq!(x87_scaled_truncation(4_294_967_296.0, 1.0), 0);
+        assert_eq!(x87_scaled_truncation(2_147_483_648.0, 1.0), i32::MIN);
+    }
+
+    #[test]
+    fn truncation_out_of_the_64_bit_range_yields_zero() {
+        assert_eq!(x87_scaled_truncation(1.0e20, 1.0), 0);
+        assert_eq!(x87_scaled_truncation(-1.0e20, 1.0), 0);
+        assert_eq!(x87_scaled_truncation(f32::NAN, 1.0), 0);
+        assert_eq!(x87_scaled_truncation(f32::INFINITY, 1.0), 0);
+    }
+
+    #[test]
+    fn integer_scaling_is_exact_for_representable_products() {
+        assert_eq!(x87_scaled_float(7, 0.5), 3.5);
+        assert_eq!(x87_scaled_float(-8, 0.25), -2.0);
+        assert_eq!(x87_scaled_float(0, 0.01), 0.0);
+        assert_eq!(x87_scaled_float(i32::MIN, 1.0), -2_147_483_648.0);
     }
 }
