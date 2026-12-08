@@ -36,6 +36,7 @@ use crate::{
 };
 
 pub(crate) const VTABLE_ZTFOOD: u32 = 0x0062_dd08;
+pub(crate) const ZTFOOD_SIZE: usize = 0x158;
 
 const FOOD_UNITS: u32 = 0x154;
 const MIXER: u32 = 0x74;

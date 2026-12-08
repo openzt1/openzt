@@ -8,6 +8,10 @@
 //!   vtable slots of each receiver are checked to reach its own class's body.
 //! - `ZTSCENERYSUBTYPES_LIVE_TYPES` (live zoo): the same probes over every live type, with the receiver's own tag read through
 //!   its virtual `getClass`. Fails if any of the six classes has no live type.
+//! - `ZTSCENERYSUBTYPES_RUBBLE_IS_WALKABLE_BY`, `..._FOOD_CHANGE_CHARACTERISTIC`, `..._TANK_FILTER_CHANGE_CHARACTERISTIC` and the
+//!   live `..._BEHAVIOUR_LIVE`: the three behaviour entries.
+//! - `ZTSCENERYSUBTYPES_CREATE_ENTITY_LIVE` (live zoo): the six `createEntity` factories over live types. Instance
+//!   constructors read live type state (strings, sounds, the world), so there is no fixture variant.
 
 use std::sync::Mutex;
 
@@ -15,14 +19,25 @@ use openzt_detour::generated::{
     ztfencetype, ztfoodtype, ztpathtype, ztrubbletype, zttankfiltertype, zttankwalltype,
 };
 
+use crate::bfentity::ENTITY_TYPE;
 use crate::bfentitytype::{ZTFenceType, ZTFoodType, ZTPathType, ZTRubbleType, ZTTankFilterType, ZTTankWallType};
 use crate::globals::get_module_base;
+use crate::reimplementation_tests::alloc_poison;
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::object_bytes;
 use crate::ztanimaltype::class_tag as animal_class_tag;
+use crate::ztfence::{VTABLE_ZTFENCE, ZTFENCE_SIZE};
+use crate::ztfood::{VTABLE_ZTFOOD, ZTFOOD_SIZE};
+use crate::ztpath::{VTABLE_ZTPATH, ZTPATH_SIZE};
+use crate::ztrubble::{VTABLE_ZTRUBBLE, ZTRUBBLE_SIZE};
+use crate::zttankfilter::{VTABLE_ZTTANKFILTER, ZTTANKFILTER_SIZE};
+use crate::zttankwall::{VTABLE_ZTTANKWALL, ZTTANKWALL_SIZE};
 use crate::ztscenerysubtypes::live_support::{detour_status, fence_real, food_real, initialised, path_real, rubble_real, tank_filter_real, tank_wall_real};
-use crate::ztscenerysubtypes::{fence_class_tag, food_class_tag, path_class_tag, rubble_class_tag, tank_filter_class_tag, tank_wall_class_tag};
+use crate::ztscenerysubtypes::{
+    fence_class_tag, fence_create_entity, food_class_tag, food_create_entity, path_class_tag, path_create_entity, rubble_class_tag, rubble_create_entity,
+    tank_filter_class_tag, tank_filter_create_entity, tank_wall_class_tag, tank_wall_create_entity,
+};
 use crate::ztscenerytype::scenery_class_tag;
 use crate::ztunittypes::live_support::{restore_staffinfo_refresh_state, staffinfo_refresh_state};
 use crate::ztunittypes::{class_tag as unit_type_class_tag, TypeClass};
@@ -180,8 +195,8 @@ pub(crate) fn run_ztscenerysubtypes_detours_enabled_test(failure_log: &mut Optio
         failures.push("ztscenerysubtypes::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 21 {
-        failures.push(format!("expected 21 detours, found {}", status.len()));
+    if status.len() != 27 {
+        failures.push(format!("expected 27 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -1049,6 +1064,200 @@ pub(crate) fn run_ztscenerysubtypes_behaviour_live_test(failure_log: &mut Option
             food_types.len(),
             filter_types.len(),
             maint_types.len()
+        ),
+    );
+    finish_test(test_name, failures, failure_log)
+}
+
+// ---------------------------------------------- createEntity factories ---------------------------------------------- //
+
+const VTABLE_CREATE_ENTITY: u32 = 0x5c;
+/// An entity's vtable slot `+0x18`: the deleting destructor, taking the delete flag.
+const ENTITY_VTABLE_DELETING_DESTRUCTOR: u32 = 0x18;
+const SIZE_PROBE_ATTEMPTS: u32 = 3;
+
+impl Class {
+    /// The instance class this type class builds: its vtable and size.
+    fn instance(self) -> (u32, u32) {
+        match self {
+            Class::Fence => (VTABLE_ZTFENCE, ZTFENCE_SIZE as u32),
+            Class::Path => (VTABLE_ZTPATH, ZTPATH_SIZE as u32),
+            Class::Food => (VTABLE_ZTFOOD, ZTFOOD_SIZE as u32),
+            Class::TankWall => (VTABLE_ZTTANKWALL, ZTTANKWALL_SIZE as u32),
+            Class::TankFilter => (VTABLE_ZTTANKFILTER, ZTTANKFILTER_SIZE as u32),
+            Class::Rubble => (VTABLE_ZTRUBBLE, ZTRUBBLE_SIZE as u32),
+            Class::Animal => unreachable!("the animal type is not under test"),
+        }
+    }
+
+    /// The address of the class's own `createEntity`, which its vtable slot `+0x5c` must hold.
+    fn create_entity_address(self) -> u32 {
+        match self {
+            Class::Fence => ztfencetype::CREATE_ENTITY.address,
+            Class::Path => ztpathtype::CREATE_ENTITY.address,
+            Class::Food => ztfoodtype::CREATE_ENTITY.address,
+            Class::TankWall => zttankwalltype::CREATE_ENTITY.address,
+            Class::TankFilter => zttankfiltertype::CREATE_ENTITY.address,
+            Class::Rubble => ztrubbletype::CREATE_ENTITY.address,
+            Class::Animal => unreachable!("the animal type is not under test"),
+        }
+    }
+
+    /// Vanilla's body, run through the detour's trampoline.
+    fn real_create_entity(self, entity_type: u32) -> u32 {
+        match self {
+            Class::Fence => fence_real::create_entity(entity_type),
+            Class::Path => path_real::create_entity(entity_type),
+            Class::Food => food_real::create_entity(entity_type),
+            Class::TankWall => tank_wall_real::create_entity(entity_type),
+            Class::TankFilter => tank_filter_real::create_entity(entity_type),
+            Class::Rubble => rubble_real::create_entity(entity_type),
+            Class::Animal => unreachable!("the animal type is not under test"),
+        }
+    }
+
+    /// The address as vanilla callers reach it, which runs the detour.
+    fn hooked_create_entity(self, entity_type: u32) -> u32 {
+        let this = entity_type as *const u32;
+        unsafe {
+            match self {
+                Class::Fence => ztfencetype::CREATE_ENTITY.hooked()(this) as u32,
+                Class::Path => ztpathtype::CREATE_ENTITY.hooked()(this) as u32,
+                Class::Food => ztfoodtype::CREATE_ENTITY.hooked()(this) as u32,
+                Class::TankWall => zttankwalltype::CREATE_ENTITY.hooked()(this) as u32,
+                Class::TankFilter => zttankfiltertype::CREATE_ENTITY.hooked()(this) as u32,
+                Class::Rubble => ztrubbletype::CREATE_ENTITY.hooked()(this) as u32,
+                Class::Animal => unreachable!("the animal type is not under test"),
+            }
+        }
+    }
+
+    /// The Rust function, called directly.
+    fn direct_create_entity(self, entity_type: u32) -> u32 {
+        unsafe {
+            match self {
+                Class::Fence => fence_create_entity(entity_type),
+                Class::Path => path_create_entity(entity_type),
+                Class::Food => food_create_entity(entity_type),
+                Class::TankWall => tank_wall_create_entity(entity_type),
+                Class::TankFilter => tank_filter_create_entity(entity_type),
+                Class::Rubble => rubble_create_entity(entity_type),
+                Class::Animal => unreachable!("the animal type is not under test"),
+            }
+        }
+    }
+}
+
+/// The type's own factory, called the way vanilla callers do: through vtable slot `+0x5c`.
+fn vtable_create_entity(entity_type: u32) -> u32 {
+    let create_entity: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(entity_type, VTABLE_CREATE_ENTITY) };
+    unsafe { create_entity(entity_type) }
+}
+
+/// Frees an entity the way vanilla does: its deleting destructor with the delete flag set.
+fn destroy_entity(entity: u32) {
+    let destroy: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(entity, ENTITY_VTABLE_DELETING_DESTRUCTOR) };
+    unsafe { destroy(entity, 1) };
+}
+
+/// Runs `make` and answers the entity with the size of the first allocation it made. Another thread allocating in the same
+/// window can take the size slot, so a mismatch is retried before it is believed.
+fn build_entity(size: u32, make: &dyn Fn() -> u32) -> (u32, u32) {
+    let mut result = (0, 0);
+    for _ in 0..SIZE_PROBE_ATTEMPTS {
+        alloc_poison::take_first_size();
+        let entity = make();
+        result = (entity, alloc_poison::take_first_size());
+        if entity == 0 || result.1 == size {
+            break;
+        }
+        destroy_entity(entity);
+    }
+    result
+}
+
+/// Every pole of the class's factory on `entity_type`, over poisoned allocations: two real entities (a word that differs
+/// between them is a heap pointer or a clock reading and is skipped), then the hooked address, the Rust function and the
+/// type's own vtable slot, each of which must match the real words everywhere else. Returns the number of words compared.
+fn check_create_entity(failures: &mut Vec<String>, label: &str, class: Class, entity_type: u32) -> u32 {
+    let (instance_vtable, size) = class.instance();
+    let vtable: u32 = get_from_memory(entity_type);
+    expect(failures, &format!("{label}: createEntity slot"), get_from_memory::<u32>(vtable + VTABLE_CREATE_ENTITY), class.create_entity_address());
+
+    alloc_poison::set_poison(true);
+    let poles: Vec<(&str, (u32, u32))> = vec![
+        ("real", build_entity(size, &|| class.real_create_entity(entity_type))),
+        ("second real", build_entity(size, &|| class.real_create_entity(entity_type))),
+        ("hooked", build_entity(size, &|| class.hooked_create_entity(entity_type))),
+        ("direct", build_entity(size, &|| class.direct_create_entity(entity_type))),
+        ("vtable slot", build_entity(size, &|| vtable_create_entity(entity_type))),
+    ];
+    alloc_poison::set_poison(false);
+
+    let mut compared = 0;
+    let (real_first, real_second) = (poles[0].1 .0, poles[1].1 .0);
+    if poles.iter().any(|(_, (entity, _))| *entity == 0) {
+        fail(failures, format!("{label}: an entity was not created ({poles:x?})"));
+    } else {
+        let mut seen = std::collections::HashSet::new();
+        for (pole, (entity, allocated)) in &poles {
+            expect(failures, &format!("{label}: {pole} allocation size"), *allocated, size);
+            expect(failures, &format!("{label}: {pole} entity type"), get_from_memory::<u32>(entity + ENTITY_TYPE), entity_type);
+            expect(failures, &format!("{label}: {pole} vtable"), get_from_memory::<u32>(*entity), instance_vtable);
+            expect(failures, &format!("{label}: {pole} entity is new"), seen.insert(*entity), true);
+        }
+        for offset in (0..size).step_by(4) {
+            if get_from_memory::<u32>(real_first + offset) != get_from_memory::<u32>(real_second + offset) {
+                continue;
+            }
+            for (pole, (entity, _)) in &poles[2..] {
+                let (expected, actual): (u32, u32) = (get_from_memory(real_first + offset), get_from_memory(entity + offset));
+                if expected != actual {
+                    fail(failures, format!("{label}: {pole} word +{offset:#x} real={expected:#x} {pole}={actual:#x}"));
+                }
+            }
+            compared += 1;
+        }
+    }
+    for (_, (entity, _)) in poles {
+        if entity != 0 {
+            destroy_entity(entity);
+        }
+    }
+    compared
+}
+
+/// `ZTSCENERYSUBTYPES_CREATE_ENTITY_LIVE`
+pub(crate) fn run_ztscenerysubtypes_create_entity_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERYSUBTYPES_CREATE_ENTITY_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+    let base = get_module_base("zoo.exe") as u32;
+    let types = live_types();
+
+    let (mut entities, mut words) = (0u32, 0u32);
+    let mut per_class = [0u32; TESTED.len()];
+    for (index, class) in TESTED.iter().enumerate() {
+        let matching: Vec<u32> = types.iter().copied().filter(|&entity_type| get_from_memory::<u32>(entity_type) == base + class.vtable_rva()).collect();
+        if matching.is_empty() {
+            fail(&mut failures, format!("vacuous run: no live {class:?} type"));
+            continue;
+        }
+        let step = (matching.len() / 8).max(1);
+        for &entity_type in matching.iter().step_by(step) {
+            words += check_create_entity(&mut failures, &format!("{class:?} type {entity_type:#x}"), *class, entity_type);
+            per_class[index] += 1;
+            entities += 5;
+        }
+    }
+    if entities == 0 || words == 0 {
+        fail(&mut failures, format!("vacuous run: entities={entities} words={words}"));
+    }
+    write_battery_marker(
+        failure_log,
+        &format!(
+            "{test_name} coverage: fence types={} path types={} food types={} tank wall types={} tank filter types={} rubble types={} entities={entities} words compared={words}",
+            per_class[0], per_class[1], per_class[2], per_class[3], per_class[4], per_class[5]
         ),
     );
     finish_test(test_name, failures, failure_log)

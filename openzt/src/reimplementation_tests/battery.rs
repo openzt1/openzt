@@ -421,6 +421,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFOVERLAYTYPE_LIVE_CREATE_ENTITY", run: tests::bfoverlaytype_factory::run_bfoverlaytype_live_create_entity_test },
             RegisteredTest { name: "ZTSCENERYSUBTYPES_LIVE_TYPES", run: tests::ztscenerysubtypes::run_ztscenerysubtypes_live_types_test },
             RegisteredTest { name: "ZTSCENERYSUBTYPES_BEHAVIOUR_LIVE", run: tests::ztscenerysubtypes::run_ztscenerysubtypes_behaviour_live_test },
+            RegisteredTest { name: "ZTSCENERYSUBTYPES_CREATE_ENTITY_LIVE", run: tests::ztscenerysubtypes::run_ztscenerysubtypes_create_entity_live_test },
             RegisteredTest { name: "ZTUNITTYPES_CHANGE_CHARACTERISTIC_LIVE", run: tests::ztunittypes::run_ztunittypes_change_characteristic_live_test },
             RegisteredTest { name: "BFENTITYTYPE_CONFIG_GETTERS_LIVE", run: tests::bfentitytype_config::run_bfentitytype_config_getters_live_test },
             RegisteredTest { name: "BFENTITYTYPE_LOAD_CHARACTERISTICS_LIVE", run: tests::bfentitytype_config::run_bfentitytype_load_characteristics_live_test },
