@@ -9,6 +9,8 @@
 //!   and through the vtable, and the `getHelpID` body on scenery and building fixtures, where it is the `getNameID` slot.
 //! - `BFOVERLAYTYPE_LIVE_TYPES` (live zoo): the class slots on every live type, and the accessors on every live type whose
 //!   vtable holds one of the two addresses.
+//!
+//! The `createEntity` tests are in `bfoverlaytype_factory.rs`.
 
 use std::mem::offset_of;
 
@@ -31,7 +33,7 @@ use super::ztanimaltype::{expect, fail};
 use super::ztscenerytype::{live_types, shares, Kind, TypeFixture, FILLS};
 
 const OVERLAY_VTABLE_RVA: u32 = 0x0022_e58c;
-const AMBIENT_VTABLE_RVA: u32 = 0x0022_e1e8;
+pub(super) const AMBIENT_VTABLE_RVA: u32 = 0x0022_e1e8;
 const ANIMAL_VTABLE_RVA: u32 = 0x0023_0268;
 const AMBIENT_EXTENT: u32 = 0x120;
 const OVERLAY_EXTENT: u32 = 0x100;
@@ -50,7 +52,7 @@ const NAME_ID: u32 = offset_of!(ZTAmbientType, name_id) as u32;
 const HELP_ID: u32 = offset_of!(ZTAmbientType, help_id) as u32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Receiver {
+pub(super) enum Receiver {
     Overlay,
     Ambient,
     Animal,
@@ -85,13 +87,13 @@ impl Receiver {
 
 /// A receiver over Rust-owned memory: its vtable, every other word of its extent set to `fill`, guard words past the extent,
 /// and no constructor run.
-struct ReceiverFixture {
+pub(super) struct ReceiverFixture {
     receiver: Receiver,
     words: Box<[u32]>,
 }
 
 impl ReceiverFixture {
-    fn new(receiver: Receiver, fill: u32) -> Self {
+    pub(super) fn new(receiver: Receiver, fill: u32) -> Self {
         let extent_words = receiver.extent() as usize / 4;
         let mut words = vec![fill; extent_words + GUARD_WORDS];
         words[extent_words..].fill(GUARD_WORD);
@@ -99,7 +101,7 @@ impl ReceiverFixture {
         Self { receiver, words: words.into_boxed_slice() }
     }
 
-    fn address(&self) -> u32 {
+    pub(super) fn address(&self) -> u32 {
         self.words.as_ptr() as u32
     }
 
@@ -107,7 +109,7 @@ impl ReceiverFixture {
         save_to_memory(self.address() + offset, value);
     }
 
-    fn guard_intact(&self) -> bool {
+    pub(super) fn guard_intact(&self) -> bool {
         self.words[self.receiver.extent() as usize / 4..].iter().all(|&word| word == GUARD_WORD)
     }
 }
@@ -125,8 +127,8 @@ pub(crate) fn run_bfoverlaytype_detours_enabled_test(failure_log: &mut Option<st
         failures.push("bfoverlaytype::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 8 {
-        failures.push(format!("expected 8 detours, found {}", status.len()));
+    if status.len() != 10 {
+        failures.push(format!("expected 10 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {

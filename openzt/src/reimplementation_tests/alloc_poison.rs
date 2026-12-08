@@ -4,7 +4,7 @@
 
 use std::{
     ffi::c_void,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
 use openzt_detour::generated::standalone::OPERATOR_NEW;
@@ -14,6 +14,8 @@ const POISON_BYTE: u8 = 0xa5;
 
 static POISON: AtomicBool = AtomicBool::new(false);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// The size of the first `operator_new` call since [`take_first_size`], `0` for none.
+static FIRST_SIZE: AtomicU32 = AtomicU32::new(0);
 
 #[detour_mod]
 mod detours {
@@ -21,6 +23,7 @@ mod detours {
 
     #[detour(OPERATOR_NEW)]
     unsafe extern "cdecl" fn operator_new(size: u32) -> *const c_void {
+        let _ = FIRST_SIZE.compare_exchange(0, size, Ordering::SeqCst, Ordering::SeqCst);
         let memory = unsafe { OPERATOR_NEW_DETOUR.call(size) };
         if POISON.load(Ordering::Relaxed) && !memory.is_null() {
             unsafe { std::ptr::write_bytes(memory as *mut u8, POISON_BYTE, size as usize) };
@@ -37,4 +40,10 @@ pub(crate) fn set_poison(on: bool) {
         }
     }
     POISON.store(on, Ordering::SeqCst);
+}
+
+/// The size of the first `operator_new` call since the last call here (the detour must be installed by [`set_poison`]), and
+/// clears it. A test calls this once before the code under test to drop earlier allocations.
+pub(crate) fn take_first_size() -> u32 {
+    FIRST_SIZE.swap(0, Ordering::SeqCst)
 }

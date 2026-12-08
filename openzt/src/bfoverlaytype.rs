@@ -3,8 +3,9 @@
 //! (`operator_new`) and live for the whole session; Rust only reads them in place through the `#[repr(C)]` mirrors in
 //! [`crate::bfentitytype`] (`BFOverlayType`, `ZTAmbientType`).
 //!
-//! Detoured so far (eight entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`) and the two
-//! `ZTAmbientType` accessors `getNameID` and `getHelpID`. Each is at least 6 bytes in vanilla, so retour can patch it.
+//! Detoured so far (ten entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the two
+//! `ZTAmbientType` accessors `getNameID` and `getHelpID`, and both `createEntity` factories. Each is at least 6 bytes in
+//! vanilla, so retour can patch it.
 //!
 //! ## Class tags
 //! `BFOverlayType::getClass` answers the string object `CAST_BFOverlayType` (`0x638750`), `ZTAmbientType::getClass` answers
@@ -20,19 +21,28 @@
 //! scenery-family type vtables below it (`ZTBuildingType`, `ZTFenceType`, `ZTFoodType`, `ZTPathType`, `ZTRubbleType`,
 //! `ZTTankFilterType`, `ZTTankWallType`), whose `cNameID` also lives at `+0x104`; the detour answers all nine.
 //!
+//! ## Factories
+//! `createEntity` (vtable `+0x5c`) allocates the instance with vanilla's `operator_new` (`0x154` bytes for `BFOverlay`,
+//! `0x160` for `ZTAmbient`), answers null when the allocation fails, and otherwise runs the instance constructor with the
+//! type as its argument. The constructors are detoured (`bfoverlay.rs`, `ztambient.rs`), so they are reached through
+//! `.hooked()`. Vanilla frees an entity with `operator_delete`, so the memory must come from the same allocator.
+//!
 //! ## Differences from vanilla
 //! None observable: every answer is the value vanilla computes.
 
 use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use openzt_detour::generated::{bfoverlay::CONSTRUCTOR as BFOVERLAY_CONSTRUCTOR, standalone::OPERATOR_NEW, ztambient::CONSTRUCTOR as ZTAMBIENT_CONSTRUCTOR};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::bfentitytype::ZTAmbientType;
+use crate::bfoverlay::BFOVERLAY_SIZE;
 use crate::globals::get_module_base;
 use crate::util::{get_from_memory, virtual_method};
 use crate::vanilla_string::object_bytes;
+use crate::ztambient::ZTAMBIENT_SIZE;
 
 /// `CAST_BFOverlayType`, the string object `BFOverlayType::getClass` returns, as an RVA from the `zoo.exe` base.
 pub(crate) const OVERLAY_TAG_RVA: u32 = 0x0023_8750;
@@ -115,10 +125,28 @@ pub(crate) fn get_help_id(this: u32) -> u32 {
     get_from_memory(this + HELP_ID)
 }
 
+/// `BFOverlayType::createEntity` (`0x624270`): a `BFOverlay` of this type in vanilla's allocator, `0` when the allocation fails.
+pub(crate) unsafe fn overlay_create_entity(this: u32) -> u32 {
+    let memory = unsafe { OPERATOR_NEW.hooked()(BFOVERLAY_SIZE as u32) } as u32;
+    if memory == 0 {
+        return 0;
+    }
+    unsafe { BFOVERLAY_CONSTRUCTOR.hooked()(memory as *const u32, this) as u32 }
+}
+
+/// `ZTAmbientType::createEntity` (`0x4fc358`): a `ZTAmbient` of this type in vanilla's allocator, `0` when the allocation fails.
+pub(crate) unsafe fn ambient_create_entity(this: u32) -> u32 {
+    let memory = unsafe { OPERATOR_NEW.hooked()(ZTAMBIENT_SIZE as u32) } as u32;
+    if memory == 0 {
+        return 0;
+    }
+    unsafe { ZTAMBIENT_CONSTRUCTOR.hooked()(memory as *const u32, this) as u32 }
+}
+
 #[detour_mod]
 mod overlay_detours {
     use super::*;
-    use openzt_detour::generated::bfoverlaytype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::bfoverlaytype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -135,6 +163,11 @@ mod overlay_detours {
         unsafe { overlay_is_cast_class(this as u32, class as u32) as u32 }
     }
 
+    #[detour(CREATE_ENTITY)]
+    unsafe extern "thiscall" fn create_entity_detour(this: *const u32) -> *const u32 {
+        unsafe { overlay_create_entity(this as u32) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -147,13 +180,16 @@ mod overlay_detours {
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
         }
+        pub(crate) fn create_entity(this: u32) -> u32 {
+            unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
+        }
     }
 }
 
 #[detour_mod]
 mod ambient_detours {
     use super::*;
-    use openzt_detour::generated::ztambienttype::{GET_CLASS, GET_HELP_ID, GET_NAME_ID, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztambienttype::{CREATE_ENTITY, GET_CLASS, GET_HELP_ID, GET_NAME_ID, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -180,6 +216,11 @@ mod ambient_detours {
         get_help_id(this as u32)
     }
 
+    #[detour(CREATE_ENTITY)]
+    unsafe extern "thiscall" fn create_entity_detour(this: *const u32) -> *const u32 {
+        unsafe { ambient_create_entity(this as u32) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -197,6 +238,9 @@ mod ambient_detours {
         }
         pub(crate) fn get_help_id(this: u32) -> u32 {
             unsafe { super::GET_HELP_ID_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn create_entity(this: u32) -> u32 {
+            unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
         }
     }
 }
