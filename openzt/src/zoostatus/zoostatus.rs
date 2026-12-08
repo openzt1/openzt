@@ -1,5 +1,4 @@
-//! `ZooStatus` reimplementation - Stage 1 (struct only) of
-//! `openzt/plans/zoostatus-implementation-plan.md`. `ZooStatus` is the finance/rating tracker
+//! `ZooStatus` reimplementation. `ZooStatus` is the finance/rating tracker
 //! `ZTGameMgr` embeds **inline** (not by pointer) at `this+0x10` - it has no vtable, no destructor and
 //! no separate constructor (`ZooStatus::init` does 100% of construction plus config-driven `override`
 //! at its tail), and it never allocates/frees anything of its own, so none of `CLAUDE.md`'s

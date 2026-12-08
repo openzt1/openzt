@@ -209,8 +209,7 @@ REM ============================================================
 REM Live-Memory-Mut Audit
 REM ============================================================
 REM Fails if production code calls mut_from_memory::<T> for any T carrying a LiveMemory marker - see
-REM openzt/scripts/check-live-memory-mut.sh's own header comment, and
-REM openzt/plans/live-memory-mut-self-removal-plan.md for the full miscompile story this guards against.
+REM openzt/scripts/check-live-memory-mut.sh's own header comment for the full miscompile story this guards against.
 
 :audit_live_memory_mut
 SET GIT_BASH=
@@ -309,8 +308,7 @@ REM Builds the test DLL (release), copies it in as res-openzttest.dll, then laun
 REM directly under cdb non-interactively (-G, no initial breakpoint stop) so a crash that
 REM reproduces automatically (e.g. off the reimplementation-tests battery, no manual play needed)
 REM is caught, its register/stack state dumped, and the process quit - all without a debugger
-REM window to babysit. See openzt/plans/ztshowscriptmgr-open-items.md item 10 for the technique
-REM this automates.
+REM window to babysit.
 
 :crash_capture
 SHIFT

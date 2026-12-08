@@ -1,5 +1,4 @@
-//! Stage 4 (UI consumers) of the vanilla `ZTShowScriptMgr` reimplementation - see
-//! `openzt/plans/ztshowscriptmgr-implementation-plan.md`. Stages 1-3 made `ZTShowScriptMgr`/
+//! Stage 4 (UI consumers) of the vanilla `ZTShowScriptMgr` reimplementation. The earlier stages made `ZTShowScriptMgr`/
 //! `ZTShowScript`/`ZTShowScriptItem` an independent Rust store and ported every `ZTShow`/`ZTShowInfo`
 //! call site that used to raw-dereference that data. This module ports the last two: the show-editor
 //! UI panel's `showpanel_fillTrickLists` (populates the "available"/"assigned" trick list boxes) and

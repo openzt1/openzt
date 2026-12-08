@@ -71,8 +71,7 @@ pub struct ZTShowMgr {
     _private: [u8; 0],
 }
 
-/// Opaque type for ZTAIMgr. Out-of-scope for reimplementation (see
-/// `openzt/plans/ztgamemgr-implementation-plan.md`) - only exposed so `ZTGameMgr::setNewGameDefaults` can
+/// Opaque type for ZTAIMgr. Out-of-scope for reimplementation - only exposed so `ZTGameMgr::setNewGameDefaults` can
 /// call through its real vtable slot `+0x4` (`0x0058f269`, inherited unchanged from `BFAIMgr`) exactly as
 /// vanilla does.
 #[repr(C)]

@@ -2,7 +2,7 @@
 //! This module holds the layout, the handle ported code reads building fields through, and the ported leaf accessors
 //! and bookkeeping methods; `users` holds the users and slots, `geometry` the slot positions and exits,
 //! `lifecycle` construction, the map, persistence and the name, `tick` the update, animations, sounds, water and
-//! events, and `rubble` the building's destruction (`plans/ztbuilding-scoping-plan.md`).
+//! events, and `rubble` the building's destruction.
 //!
 //! The object stays in vanilla layout because the `ZTScenery`/`BFEntity` base, saves, the UI and the goal classes read
 //! it directly. `0x000`-`0x157` is that base. The three vectors and each slot's draw-user vector are vanilla pool

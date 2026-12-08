@@ -466,7 +466,7 @@ pub fn find_fence_to_fix_on_tile(tile: u32, out_wear: u32) -> u32 {
         let neighbour = unsafe { BFMAP_GET_NEIGHBOR.original()(map as *const u32, tile as *const u32, direction) };
         let far_edge = direction.wrapping_sub(4) & 7;
         // Vanilla reads the neighbour's edge slot unchecked, so repairing a fence on a map-edge tile is a known vanilla
-        // crash (see `plans/vanilla-quirks.md`); the port treats the missing neighbour as no fence.
+        // crash (see `docs/vanilla-quirks.md`); the port treats the missing neighbour as no fence.
         if neighbour != 0 {
             consider(get_from_memory(neighbour + TILE_EDGE_SLOTS_OFFSET + (far_edge / 2) * 4), direction);
         }

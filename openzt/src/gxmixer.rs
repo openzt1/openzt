@@ -3,7 +3,7 @@
 //! (`0x4b1e62`).
 //!
 //! The mixer is shared by `BFEntity` and about a dozen un-ported UI and map classes that build and destroy it with
-//! inlined vanilla code (see `plans/gxmixer-scoping-plan.md`), so its layout and every internal buffer stay vanilla's
+//! inlined vanilla code, so its layout and every internal buffer stay vanilla's
 //! (style 1): these methods read and write the mixer in place and allocate nothing.
 //!
 //! ## Layout used here

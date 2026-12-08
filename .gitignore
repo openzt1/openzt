@@ -8,7 +8,6 @@ private/
 /orchestrator/
 .claude/plans/
 .temp/
-openzt/plans/
 openzt/scripts/
 orchestrator.bat
 scratchpad

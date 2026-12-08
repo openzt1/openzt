@@ -5028,8 +5028,7 @@ pub(crate) fn run_habitat_add_baby_born_bonus_live_test(failure_log: &mut Option
     }
 }
 
-/// Multi-reimplementation integration test (stage 32 of
-/// `openzt/plans/zthabitat-additional-functions-plan.md`): drives the population/demographics
+/// Multi-reimplementation integration test: drives the population/demographics
 /// reimplementations together over the live zoo's own habitats, so a disagreement between two getters
 /// of one side surfaces as a failed cross-getter invariant rather than only a real-vs-reimpl diff.
 /// Real vanilla is called before the reimplementation everywhere (the established
@@ -5406,8 +5405,7 @@ fn adjacent_clear_candidates(habitat_mgr: &ZTHabitatMgr, world: &crate::ztworldm
     candidates
 }
 
-/// Multi-reimplementation integration test (stage 33 of
-/// `openzt/plans/zthabitat-additional-functions-plan.md`): drives the terrain-passability /
+/// Multi-reimplementation integration test: drives the terrain-passability /
 /// clear-tile navigation reimplementations together over the live zoo's own habitats, asserting
 /// cross-getter contracts per side rather than re-asserting the per-draw LCG slot fidelity each
 /// per-function live test already pins (stage 11's "may only need the remaining cross-function
@@ -5774,8 +5772,7 @@ pub(crate) fn run_habitat_terrain_passability_multi_reimpl_live_test(failure_log
     }
 }
 
-/// Multi-reimplementation integration test (stage 34 of
-/// `openzt/plans/zthabitat-additional-functions-plan.md`): drives the gate-navigation
+/// Multi-reimplementation integration test: drives the gate-navigation
 /// reimplementations together over the live zoo's own habitats, asserting cross-getter contracts
 /// per side rather than re-asserting the per-draw LCG slot fidelity the per-function live tests
 /// already pin (the same scoping [`run_habitat_terrain_passability_multi_reimpl_live_test`] used).
@@ -7085,9 +7082,8 @@ fn assert_trigger_keeper_arrived_pass(
     }
 }
 
-/// Multi-reimplementation integration test (stage 37 of
-/// `openzt/plans/zthabitat-additional-functions-plan.md`, the plan's last): drives the Stage 26-31
-/// reimplementations together over the live zoo's own habitats - global exhibit census, show
+/// Multi-reimplementation integration test: drives the
+/// related reimplementations together over the live zoo's own habitats - global exhibit census, show
 /// topology, portal transit - so a disagreement between two reimplementations of one side surfaces
 /// as a failed cross-getter invariant rather than only a real-vs-reimpl diff. Real vanilla is called
 /// before the reimplementation everywhere; legs run in order, the mutating leg last (Stage 36

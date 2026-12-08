@@ -707,16 +707,16 @@ For features not covered by integration tests:
 
 ## Orchestrator (multi-stage plan automation)
 
-`openzt/scripts/orchestrator` (`openzt-orchestrator` CLI, Python) works through an
-`openzt/plans/*-implementation-plan.md`/`*-plan.md` doc one stage at a time, tracking state in
-`openzt/plans/.orchestrator/<plan-slug>/state.toml`. See that directory's own `README.md` for the
+`orchestrator/` (its own git-ignored repo, checked out here like `private/`; `openzt-orchestrator` CLI, Python) works through an
+`orchestrator/plans/*-implementation-plan.md`/`*-plan.md` doc one stage at a time, tracking state in
+`orchestrator/plans/.orchestrator/<plan-slug>/state.toml`. See `orchestrator/README.md` for the
 full command reference (`bootstrap`/`run`/`status`/`resume`/`unlock`/`doctor`) - this section covers
 only the one operation a human doing a stage's work by hand (rather than letting the orchestrator
 spawn its own agent session for it) needs: **finalizing that stage as done**.
 
-Setup once per clone (already done if `.venv` exists next to `orchestrator.toml`):
+Setup once per clone of `https://git.finnethen.com/openzt/orchestrator.git` into `orchestrator/` (already done if `.venv` exists next to `orchestrator.toml`):
 ```bash
-cd openzt/scripts/orchestrator
+cd orchestrator
 py -m venv .venv
 .venv\Scripts\activate
 pip install -e .[dev]
@@ -759,7 +759,7 @@ marking the stage done - the summary/self-verification text doesn't bypass real 
 ## Reimplementation Pattern
 
 This section documents how a vanilla `ZT*Mgr`/`BF*Mgr` class gets fully reimplemented in Rust (see
-`openzt/plans/zt-mgr-classes-reimplementation-roadmap.md` for which classes are done/candidates). Established
+`orchestrator/plans/zt-mgr-classes-reimplementation-roadmap.md` for which classes are done/candidates). Established
 by `ztmarketing.rs`/`ztresearch.rs`/`ztthoughtmgr.rs`/`ztmegatilemgr.rs`.
 
 ### `openzt-detour/src/generated.rs`
@@ -936,7 +936,7 @@ allowed to break.
   indexed/array-element write, or an out-pointer a vanilla call writes through, that `write_live!`'s
   `$field:ident` can't express directly. Never create a `&mut` to an object that may already be borrowed up
   the stack. This includes a sub-object embedded in a borrowed parent, such as `ZooStatus` inside
-  `ZTGameMgr`. As of `plans/live-memory-mut-self-removal-plan.md`'s Stage 0-7 pass, no production code takes
+  `ZTGameMgr`. No production code takes
   `&mut self` over live game memory or calls `mut_from_memory` on a `LiveMemory`-marked type - only
   `#[cfg(test)]` fixtures and the `reimplementation_tests`/`live_support` harness still do, and
   `openzt/scripts/check-live-memory-mut.sh` (wired into `openzt.bat build`/`check`/`crash-capture`/

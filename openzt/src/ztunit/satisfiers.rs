@@ -1,4 +1,4 @@
-//! `ZTUnit` target, predator and satisfier methods (group E of `plans/ztunit-scoping-plan.md`).
+//! `ZTUnit` target, predator and satisfier methods.
 
 use std::mem::offset_of;
 

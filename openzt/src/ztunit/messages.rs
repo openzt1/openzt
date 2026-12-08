@@ -1,4 +1,4 @@
-//! `ZTUnit` zoo-message helpers (group I of `plans/ztunit-scoping-plan.md`): the unit-name message formatter, the
+//! `ZTUnit` zoo-message helpers: the unit-name message formatter, the
 //! `fZooMessage*` family that shows a formatted message through `BFUIMgr::displayMessage`, and `getSellPrice`.
 //!
 //! A message string id is looked up with `BFApp::loadString`, formatted by `BFLog::FormatLogMessage` with the unit's name

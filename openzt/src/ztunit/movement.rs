@@ -1,4 +1,4 @@
-//! `ZTUnit` movement and target methods (group F of `plans/ztunit-scoping-plan.md`): the target setters, the facing
+//! `ZTUnit` movement and target methods: the target setters, the facing
 //! helpers and the tile-blocking predicates. Each is the base behaviour a subclass reaches directly or through the
 //! vtable.
 

@@ -24,8 +24,7 @@
 //! in `battery.rs` - `early_tests`/`always_late_tests` if no live zoo is needed (see each list's
 //! own doc comment for the distinction), `live_zoo_tests` if it needs `run_load_live_zoo` to have
 //! already succeeded. Check nearby comments in that list for ordering constraints before picking
-//! a position. See `openzt/plans/reimplementation-tests-refactor-plan.md` for the state of this
-//! module's ongoing split into the layout above.
+//! a position.
 
 use std::{any::Any, fmt};
 

@@ -87,8 +87,7 @@ pub(crate) use ztgame as ztgamemgr;
 #[allow(unused_imports)]
 pub(crate) use ztgame::menu_music_handler as ztgamemgr_menumusichandler;
 
-/// zoostatus module - vanilla ZooStatus reimplementation, see
-/// openzt/plans/zoostatus-implementation-plan.md. ZooStatus is the finance/rating tracker ZTGameMgr
+/// zoostatus module - vanilla ZooStatus reimplementation. ZooStatus is the finance/rating tracker ZTGameMgr
 /// embeds inline at its own +0x10; ztgamemgr.rs's per-method call sites call the reimplemented
 /// `impl ZooStatus` methods directly since both stay vanilla-layout-compatible in the same memory
 /// block. Stage 8 adds this module's own address-level detours (`zoostatus::init()` below).
@@ -241,13 +240,12 @@ mod zthelicopter;
 mod ztgoalheli;
 
 /// ztsoundscape module reimplements the vanilla ZTSoundscape crowd/world ambient-audio crossfade
-/// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours; see
-/// openzt/plans/ztsoundscape-implementation-plan.md).
+/// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours).
 mod ztsoundscape;
 
 /// ambients module reimplements the vanilla Ambients/AmbientsGroup classes ZTSoundscape (and,
 /// independently, ZTViewingArea/ZTHabitat) own - structs + constructor + destructor + play, plus the
-/// CONSTRUCTOR/PLAY/DESTRUCTOR detours; see openzt/plans/ztsoundscape-ambients-full-port-plan.md.
+/// CONSTRUCTOR/PLAY/DESTRUCTOR detours.
 mod ambients;
 
 mod experimental;

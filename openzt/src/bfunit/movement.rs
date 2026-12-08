@@ -229,7 +229,7 @@ fn tile_at(map: u32, x: i32, y: i32) -> u32 {
 /// The `(x, y)` a 2D path step of `step` towards `direction` moves by; a value that is not a direction (such as `-1`)
 /// moves nowhere. A diagonal step at least `(32 - radius) * 2` long on the `x` axis is limited, when `limited` says
 /// so: it becomes the direction's components scaled by [`DIAGONAL_FACTOR`] and truncated, times that length less one.
-/// Both truncate to zero (see `plans/vanilla-quirks.md`).
+/// Both truncate to zero (see `docs/vanilla-quirks.md`).
 fn path_step_offset(direction: i32, step: u32, footprint_area: i32, limited: bool) -> [i32; 2] {
     let offset = usize::try_from(direction).ok().and_then(|index| DIRECTION_OFFSETS.get(index)).copied().unwrap_or([0, 0]);
     let moved = offset.map(|part| part.wrapping_mul(step as i32));

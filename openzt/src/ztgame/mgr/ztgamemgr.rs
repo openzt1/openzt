@@ -14,7 +14,7 @@
 //! vanilla-layout-compatible struct below never needs to model a `Vec`/map/tree. (The embedded
 //! `ZooStatus` region's own array fields are modeled field-by-field in `zoostatus.rs`.)
 //!
-//! # Construction/destruction (`plans/ztgamemgr-vanilla-storage-migration-plan.md`)
+//! # Construction/destruction
 //!
 //! Unlike every other method below, `CREATE_ZTGAME_MGR`/`DESTRUCTOR_0`/`DESTRUCTOR_1` **are** detoured
 //! (`gamemgr_allocator_detours`, that module's own doc comment has the full detail) - Stage 5 of the

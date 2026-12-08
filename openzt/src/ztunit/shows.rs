@@ -1,4 +1,4 @@
-//! `ZTUnit` show and trick methods (group C of `plans/ztunit-scoping-plan.md`): whether the unit performs in a show, the
+//! `ZTUnit` show and trick methods: whether the unit performs in a show, the
 //! show-script events it reacts to, and the trick items it can be asked to do.
 //!
 //! A unit records the trick it performs (`+0x252`, the trick type) and the show it performs in (`+0x254`, a `ZTShowInfo`

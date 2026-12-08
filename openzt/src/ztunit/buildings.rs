@@ -1,4 +1,4 @@
-//! `ZTUnit` building-use methods (group D of `plans/ztunit-scoping-plan.md`): the building the unit works at, the
+//! `ZTUnit` building-use methods: the building the unit works at, the
 //! goals that send it there, and the behaviour-set names it plays while it is inside.
 //!
 //! A unit records its building as a tile record (`+0x244`, a `BFTile` whose four entity slots hold the buildings

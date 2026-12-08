@@ -2,7 +2,7 @@
 //! file `openzt/src/ambients.rs`): detour wiring check, a standalone construct/destruct byte-compare
 //! for the no-config path, a live-zoo group-by-group comparison (name, range, and the borrowed
 //! `SoundGroup*` itself) for the config-driven path, and a standalone `AmbientsGroup`-level
-//! construction compare - see `openzt/plans/ztsoundscape-ambients-full-port-plan.md`'s stage 5.
+//! construction compare.
 //!
 //! `Ambients::play`/`AmbientsGroup::play`'s own dispatch logic is deliberately not exercised by a
 //! dedicated live comparison here: both are pure forwards with no return value and no field writes
