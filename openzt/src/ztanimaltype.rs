@@ -260,7 +260,7 @@ pub(crate) unsafe fn create_entity(this: u32) -> u32 {
 
 /// `BFEntityType::convertListToInts` (`0x597886`): converts the names of the string list at `list` (null or empty is a
 /// no-op) into ids and stores them in the `{begin, end, capacity}` vector at `out`.
-const CONVERT_LIST_TO_INTS: FunctionDef<unsafe extern "stdcall" fn(u32, u32)> = FunctionDef::new(0x0059_7886);
+pub(crate) const CONVERT_LIST_TO_INTS: FunctionDef<unsafe extern "stdcall" fn(u32, u32)> = FunctionDef::new(0x0059_7886);
 /// `BFEntityType::convertStringToID` (`0x59779f`): a number from `100` up is itself, anything else is looked up (and
 /// registered with id `0` when new) in the user-type map at `0x6435a0`. Cdecl; the `ECX` it is called with is unused.
 const CONVERT_STRING_TO_ID: FunctionDef<unsafe extern "cdecl" fn(u32) -> i32> = FunctionDef::new(0x0059_779f);

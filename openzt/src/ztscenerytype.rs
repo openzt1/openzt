@@ -3,12 +3,12 @@
 //! (`operator_new`) and live for the whole session; Rust only reads them in place through the `#[repr(C)]` mirrors in
 //! [`crate::bfentitytype`] (`ZTSceneryType`, `ZTBuildingType`).
 //!
-//! Detoured so far (twenty-seven entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the
+//! Detoured so far (thirty entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the
 //! accessors `getHelpID`, `getNumThoughts`, `getRandomThought`, `isWalkableBy`, `isZooGate`, the three bodies the
 //! generated table files under `ztbuildingtype` but that belong to `ZTSceneryType` (`getSwims`, `getOnlySwims`,
 //! `getSoundRoot`), the six building slot queries (`getSlotLoc`, `getSlotExit`, `getSlotEntrances`, `getSlotOrdering`,
-//! `getSlotDrawLoc`, `getSlotIsExitOnWater`), `getUpgrade`, both type constructors, both `createEntity` factories and
-//! `SlotType`'s constructor and destructor. Each is at least 6 bytes in vanilla, so retour can patch it. `getPurchaseCost` (`FLD [ECX+0x100]; RET`),
+//! `getSlotDrawLoc`, `getSlotIsExitOnWater`), `getUpgrade`, both type constructors, both `createEntity` factories,
+//! `SlotType`'s constructor and destructor, both `getAnimRoot` bodies and the building's `resolveUserTypes`. Each is at least 6 bytes in vanilla, so retour can patch it. `getPurchaseCost` (`FLD [ECX+0x100]; RET`),
 //! `getNameID` (also `ZTAmbientType::getHelpID`), `vf_return0` and `initStatusVars` stay vanilla: they are forwarding stubs
 //! shared with other classes, with nothing to port.
 //!
@@ -55,6 +55,16 @@
 //! draw positions, the user-type ids and the entrances to the pool, sized by capacity. `createEntity` is `operator_new` of the
 //! instance size (`0x158` for `ZTScenery`, `0x1d0` for `ZTBuilding`) followed by that instance's constructor.
 //!
+//! ## Animation roots and user types
+//! `ZTSceneryType::getAnimRoot` writes the class name from the virtual `getClass`, `/`, and (for a non-empty subtype at
+//! `+0xa4`) the subtype and `/`; `ZTBuildingType::getAnimRoot` does the same with the literal `objects` for the class name.
+//! Neither adds the type name, unlike `BFEntityType::getAnimRoot`. The scenery body serves six type vtables (scenery, fence,
+//! food, path, rubble and tank filter), so the class name must come through the vtable. The result is a vanilla string built
+//! by vanilla's range constructor; the temporaries vanilla builds on the way are Rust `Vec`s here.
+//! `ZTBuildingType::resolveUserTypes` does nothing unless `isUserType`; otherwise it runs vanilla's `convertListToInts` over
+//! every slot (`user_type_names` into `user_type_ids`), re-reading the slot count after each slot. The scenery vtable's slot is
+//! `BFEntityType`'s no-op stub, so there is nothing to port there.
+//!
 //! ## Differences from vanilla
 //! - Every byte of a constructed type that vanilla leaves as the allocation held it (`0x100..0x136`, `0x139`, `0x13a`,
 //!   `0x15d..0x160`, and in a building `0x16c..0x1ac`, `0x1b8..0x1d0`, `0x1e8..0x1f0`, `0x1fc..0x200`,
@@ -65,6 +75,8 @@
 //! - `isWalkableBy` with an entity whose type is null behaves like a null entity (vanilla dereferences the type).
 //! - `isZooGate` returns a clean `0`/`1` (vanilla defines only `AL`).
 //! - `getUpgrade` for a type whose head-node pointer is null returns `0` (vanilla dereferences it).
+//! - `ZTSceneryType::getAnimRoot` for a type whose `getClass` returns null uses an empty class name (vanilla dereferences it).
+//! - `ZTBuildingType::resolveUserTypes` returns `0` in `EAX`; vanilla leaves it unspecified and no caller reads it.
 
 use std::ffi::c_void;
 use std::mem::{offset_of, size_of};
@@ -91,9 +103,9 @@ use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::ztbuilding::BUILDING_SIZE;
 use crate::ztscenery::ZTSCENERY_SIZE;
-use crate::vanilla_string::{c_string_bytes, object_bytes};
+use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 use crate::zthabitat::next_game_random;
-use crate::ztanimaltype::class_tag as animal_class_tag;
+use crate::ztanimaltype::{class_tag as animal_class_tag, CONVERT_LIST_TO_INTS};
 
 /// `CAST_ZTSceneryType`, the string object `ZTSceneryType::getClass` returns, as an RVA from the `zoo.exe` base.
 pub(crate) const SCENERY_TAG_RVA: u32 = 0x0023_8670;
@@ -160,6 +172,12 @@ const UPGRADE_LIST_CONSTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(u32, u32
 
 const SLOT_CAPACITY: u32 = offset_of!(ZTBuildingSlotType, capacity) as u32;
 const SLOT_USER_TYPE_IDS: u32 = offset_of!(ZTBuildingSlotType, user_type_ids) as u32;
+const SLOT_USER_TYPE_NAMES: u32 = offset_of!(ZTBuildingSlotType, user_type_names) as u32;
+const SUBTYPE: u32 = offset_of!(BFEntityType, zt_sub_type) as u32;
+/// `"objects"` (`0x638820`): the directory every building's animation root starts with.
+const BUILDING_ANIM_DIRECTORY: &[u8] = b"objects";
+/// `"/"` (`0x6380a4`).
+const PATH_SEPARATOR: &[u8] = b"/";
 /// `SlotType::SlotType` gives every slot room for this many draw positions until the loader says otherwise.
 const SLOT_DEFAULT_CAPACITY: i32 = 1000;
 const SLOT_ORDER_COUNT: u32 = 4;
@@ -176,7 +194,7 @@ const _: () = {
     assert!(HELP_ID == 0x108 && SWIMS == 0x12f && ONLY_SWIMS == 0x133);
     assert!(USED_THOUGHTS == 0x13c && USER_DATA == 0x78 && RUBBLEABLE == 0x59);
     assert!(SCENERY_TYPE_SIZE == 0x168 && BUILDING_TYPE_SIZE == 0x254 && BASE_TYPE_SIZE == 0x100 && INFO_IMAGE_NAME == 0x148);
-    assert!(SLOT_CAPACITY == 0x30 && SLOT_USER_TYPE_IDS == 0x18);
+    assert!(SLOT_CAPACITY == 0x30 && SLOT_USER_TYPE_IDS == 0x18 && SLOT_USER_TYPE_NAMES == 0x40 && SUBTYPE == 0xa4);
 };
 
 fn module_address(rva: u32) -> u32 {
@@ -333,6 +351,54 @@ pub(crate) unsafe fn get_sound_root(this: u32, out: u32) -> u32 {
     let anim_root: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(this, VTABLE_GET_ANIM_ROOT) };
     unsafe { anim_root(this, out) };
     out
+}
+
+/// The animation root `first + "/"`, then `subtype + "/"` when the subtype is not empty.
+fn anim_root_bytes(first: &[u8], subtype: &[u8]) -> Vec<u8> {
+    let mut root = [first, PATH_SEPARATOR].concat();
+    if !subtype.is_empty() {
+        root.extend_from_slice(subtype);
+        root.extend_from_slice(PATH_SEPARATOR);
+    }
+    root
+}
+
+/// Builds `root` as a vanilla string at `out` (which is not read first) and returns `out`.
+unsafe fn write_anim_root(out: u32, root: &[u8]) -> u32 {
+    for (index, word) in VanillaString::from_bytes(root).release().into_iter().enumerate() {
+        save_to_memory::<u32>(out + index as u32 * 4, word);
+    }
+    out
+}
+
+/// `ZTSceneryType::getAnimRoot` (`0x4f45e2`): the type's class name and `/`, then its subtype and `/` when it has one,
+/// written as a vanilla string to `out`; returns `out`. The class name comes from the virtual `getClass` (`+0x14`), so a
+/// subclass sharing this body answers with its own. A type whose `getClass` returns null gets an empty class name (vanilla
+/// dereferences it).
+pub(crate) unsafe fn scenery_get_anim_root(this: u32, out: u32) -> u32 {
+    let class = unsafe { virtual_get_class(this) };
+    let class_name = if class == 0 { Vec::new() } else { object_bytes(class) };
+    unsafe { write_anim_root(out, &anim_root_bytes(&class_name, &object_bytes(this + SUBTYPE))) }
+}
+
+/// `ZTBuildingType::getAnimRoot` (`0x4f43ca`): `objects/`, then the subtype and `/` when the type has one, written as a
+/// vanilla string to `out`; returns `out`.
+pub(crate) unsafe fn building_get_anim_root(this: u32, out: u32) -> u32 {
+    unsafe { write_anim_root(out, &anim_root_bytes(BUILDING_ANIM_DIRECTORY, &object_bytes(this + SUBTYPE))) }
+}
+
+/// `ZTBuildingType::resolveUserTypes` (`0x4c4496`): for a user type, converts the name list each slot's config left at
+/// `user_type_names` into ids in the slot's `user_type_ids` vector, through vanilla's `convertListToInts`. Anything else is
+/// left alone. The slot count is read again after every slot, as vanilla does.
+pub(crate) unsafe fn building_resolve_user_types(this: u32) {
+    if !unsafe { is_user_type(this) } {
+        return;
+    }
+    let mut index = 0;
+    while let Some(slot) = slot_record(this, index) {
+        unsafe { CONVERT_LIST_TO_INTS.hooked()(get_from_memory(slot + SLOT_USER_TYPE_NAMES), slot + SLOT_USER_TYPE_IDS) };
+        index += 1;
+    }
 }
 
 /// The record of slot `index`, or `None` when `index` is not below the slot count. The count is the signed quotient of the
@@ -562,7 +628,8 @@ pub(crate) unsafe fn destroy_slot_type(this: u32) {
 mod scenery_detours {
     use super::*;
     use openzt_detour::generated::ztscenerytype::{
-        CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, GET_HELP_ID, GET_NUM_THOUGHTS, GET_RANDOM_THOUGHT, IS_CAST_CLASS, IS_CLASS, IS_WALKABLE_BY, IS_ZOO_GATE,
+        CONSTRUCTOR, CREATE_ENTITY, GET_ANIM_ROOT, GET_CLASS, GET_HELP_ID, GET_NUM_THOUGHTS, GET_RANDOM_THOUGHT, IS_CAST_CLASS, IS_CLASS, IS_WALKABLE_BY,
+        IS_ZOO_GATE,
     };
 
     #[detour(CONSTRUCTOR)]
@@ -588,6 +655,11 @@ mod scenery_detours {
     #[detour(IS_CAST_CLASS)]
     unsafe extern "thiscall" fn is_cast_class_detour(this: *const u32, class: *const i8) -> u32 {
         unsafe { scenery_is_cast_class(this as u32, class as u32) as u32 }
+    }
+
+    #[detour(GET_ANIM_ROOT)]
+    unsafe extern "thiscall" fn get_anim_root_detour(this: *const u32, out: *const c_void) -> *const u32 {
+        unsafe { scenery_get_anim_root(this as u32, out as u32) as *const u32 }
     }
 
     #[detour(GET_HELP_ID)]
@@ -627,6 +699,9 @@ mod scenery_detours {
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
         }
+        pub(crate) fn get_anim_root(this: u32, out: u32) -> u32 {
+            unsafe { super::GET_ANIM_ROOT_DETOUR.call(this as *const u32, out as *const std::ffi::c_void) as u32 }
+        }
         pub(crate) fn get_help_id(this: u32) -> u32 {
             unsafe { super::GET_HELP_ID_DETOUR.call(this as *const u32) }
         }
@@ -654,7 +729,7 @@ mod scenery_detours {
 #[detour_mod]
 mod building_detours {
     use super::*;
-    use openzt_detour::generated::ztbuildingtype::{CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztbuildingtype::{CONSTRUCTOR, CREATE_ENTITY, GET_ANIM_ROOT, GET_CLASS, IS_CAST_CLASS, IS_CLASS, RESOLVE_USER_TYPES};
 
     #[detour(CONSTRUCTOR)]
     unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
@@ -664,6 +739,18 @@ mod building_detours {
     #[detour(CREATE_ENTITY)]
     unsafe extern "thiscall" fn create_entity_detour(this: *const u32) -> *const u32 {
         unsafe { building_create_entity(this as u32) as *const u32 }
+    }
+
+    #[detour(GET_ANIM_ROOT)]
+    unsafe extern "thiscall" fn get_anim_root_detour(this: *const u32, out: u32) -> *const u32 {
+        unsafe { building_get_anim_root(this as u32, out) as *const u32 }
+    }
+
+    /// `generated.rs` files this as returning `i32`; vanilla leaves `EAX` unspecified and no caller reads it.
+    #[detour(RESOLVE_USER_TYPES)]
+    unsafe extern "thiscall" fn resolve_user_types_detour(this: *const u32) -> i32 {
+        unsafe { building_resolve_user_types(this as u32) };
+        0
     }
 
     #[detour(GET_CLASS)]
@@ -684,6 +771,12 @@ mod building_detours {
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        pub(crate) fn get_anim_root(this: u32, out: u32) -> u32 {
+            unsafe { super::GET_ANIM_ROOT_DETOUR.call(this as *const u32, out) as u32 }
+        }
+        pub(crate) fn resolve_user_types(this: u32) {
+            unsafe { super::RESOLVE_USER_TYPES_DETOUR.call(this as *const u32) };
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }
@@ -907,5 +1000,18 @@ pub(crate) mod live_support {
         status.extend(super::upgrade_detours::status());
         status.extend(super::slot_type_detours::status());
         status
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anim_root_is_directory_then_subtype() {
+        assert_eq!(anim_root_bytes(b"objects", b""), b"objects/");
+        assert_eq!(anim_root_bytes(b"objects", b"f"), b"objects/f/");
+        assert_eq!(anim_root_bytes(b"ZTScenery", b"male"), b"ZTScenery/male/");
+        assert_eq!(anim_root_bytes(b"", b""), b"/");
     }
 }

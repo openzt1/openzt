@@ -93,7 +93,7 @@ const GET_SLOT_EXIT: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32) -> u
 const GET_SLOT_DRAW_LOC: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32, i32) -> u32> = FunctionDef::new(0x005a_94ec);
 
 const HELP_ID: u32 = offset_of!(ZTSceneryType, help_id) as u32;
-const NAME_ID: u32 = offset_of!(ZTSceneryType, name_id) as u32;
+pub(super) const NAME_ID: u32 = offset_of!(ZTSceneryType, name_id) as u32;
 const SWIMS: u32 = offset_of!(ZTSceneryType, swims) as u32;
 const ONLY_SWIMS: u32 = offset_of!(ZTSceneryType, only_swims) as u32;
 const USED_THOUGHTS: u32 = offset_of!(ZTSceneryType, used_thoughts) as u32;
@@ -105,31 +105,31 @@ const RUBBLEABLE: u32 = offset_of!(BFEntityType, rubbleable) as u32;
 const ANIMAL_BLOCKED_BYTE: u32 = 0x3b0;
 
 /// An id the type's own `getNameID` reports that `BFEntityType::isUserTypeID` accepts.
-const USER_TYPE_NAME_ID: u32 = 19001;
-const PLAIN_NAME_ID: u32 = 5;
+pub(super) const USER_TYPE_NAME_ID: u32 = 19001;
+pub(super) const PLAIN_NAME_ID: u32 = 5;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(super) enum Kind {
     Scenery,
     Building,
 }
 
 impl Kind {
-    fn vtable_rva(self) -> u32 {
+    pub(super) fn vtable_rva(self) -> u32 {
         match self {
             Kind::Scenery => SCENERY_VTABLE_RVA,
             Kind::Building => BUILDING_VTABLE_RVA,
         }
     }
 
-    fn extent(self) -> u32 {
+    pub(super) fn extent(self) -> u32 {
         match self {
             Kind::Scenery => SCENERY_EXTENT,
             Kind::Building => BUILDING_EXTENT,
         }
     }
 
-    fn tag(self) -> u32 {
+    pub(super) fn tag(self) -> u32 {
         match self {
             Kind::Scenery => scenery_class_tag(),
             Kind::Building => building_class_tag(),
@@ -139,14 +139,14 @@ impl Kind {
 
 /// A type of `kind` over Rust-owned memory: the class's vtable, every other word of its extent set to `fill`, guard words
 /// past the extent, and no constructor run. Buffers the fields point at are kept alive in `owned`.
-struct TypeFixture {
-    kind: Kind,
+pub(super) struct TypeFixture {
+    pub(super) kind: Kind,
     words: Box<[u32]>,
-    owned: Vec<Box<[u32]>>,
+    pub(super) owned: Vec<Box<[u32]>>,
 }
 
 impl TypeFixture {
-    fn new(kind: Kind, fill: u32) -> Self {
+    pub(super) fn new(kind: Kind, fill: u32) -> Self {
         let extent_words = kind.extent() as usize / 4;
         let mut words = vec![fill; extent_words + GUARD_WORDS];
         words[extent_words..].fill(GUARD_WORD);
@@ -154,15 +154,15 @@ impl TypeFixture {
         Self { kind, words: words.into_boxed_slice(), owned: Vec::new() }
     }
 
-    fn address(&self) -> u32 {
+    pub(super) fn address(&self) -> u32 {
         self.words.as_ptr() as u32
     }
 
-    fn guard_intact(&self) -> bool {
+    pub(super) fn guard_intact(&self) -> bool {
         self.words[self.kind.extent() as usize / 4..].iter().all(|&word| word == GUARD_WORD)
     }
 
-    fn set_word(&mut self, offset: u32, value: u32) {
+    pub(super) fn set_word(&mut self, offset: u32, value: u32) {
         save_to_memory(self.address() + offset, value);
     }
 
@@ -276,7 +276,7 @@ fn set_rng(value: u32) {
     save_to_memory(rng_address(), value);
 }
 
-const FILLS: [u32; 2] = [0x0000_0000, 0xa5a5_a5a5];
+pub(super) const FILLS: [u32; 2] = [0x0000_0000, 0xa5a5_a5a5];
 
 /// `ZTSCENERYTYPE_DETOURS_ENABLED`
 pub(crate) fn run_ztscenerytype_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -286,8 +286,8 @@ pub(crate) fn run_ztscenerytype_detours_enabled_test(failure_log: &mut Option<st
         failures.push("ztscenerytype::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 27 {
-        failures.push(format!("expected 27 detours, found {}", status.len()));
+    if status.len() != 30 {
+        failures.push(format!("expected 30 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -600,12 +600,12 @@ fn slot_address(entity_type: u32, offset: u32) -> u32 {
     get_from_memory(get_from_memory::<u32>(entity_type) + offset)
 }
 
-fn shares(entity_type: u32, offset: u32, rva: u32) -> bool {
+pub(super) fn shares(entity_type: u32, offset: u32, rva: u32) -> bool {
     slot_address(entity_type, offset) == get_module_base("zoo.exe") as u32 + rva
 }
 
 /// Every type of the loaded world.
-fn live_types() -> Vec<u32> {
+pub(super) fn live_types() -> Vec<u32> {
     let world = globals().ztworldmgr();
     (world.entity_type_array_start..world.entity_type_array_end).step_by(4).map(word).filter(|&entity_type| entity_type != 0).collect()
 }
