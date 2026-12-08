@@ -19,6 +19,7 @@ use std::sync::Mutex;
 use tracing::error;
 
 use super::bfentity::{pool_lengths, warm_pool};
+use super::bfentitytype_config::{clone_type_words, compare_states, decode_state, set_string, set_vector, take_get_class_calls, Seeds, State};
 use super::bfentitytype_lifecycle::{c_string, string_state, tree_shape, word, FILL_PATTERNS, MISSING_CONFIG, NAME_CASES, STRING_OFFSETS};
 use super::bfunit_lifecycle::{destroy_twins, tail_differences};
 use crate::bfunittype::{live_support as bfunittype_live_support, live_support::real, CLASS_TAG_RVA};
@@ -727,5 +728,207 @@ pub(crate) fn run_bfunittype_create_entity_live_test(failure_log: &mut Option<st
         fail(&mut failures, "vacuous run".to_string());
     }
     write_battery_marker(failure_log, &format!("{test_name} coverage: unit types={} created={runs}", types.len()));
+    finish_test(test_name, failures, failure_log)
+}
+
+const TAIL_SEED_BASE: u32 = 0x5a5a_0000;
+const UNIT_FIELD_WORDS: std::ops::Range<u32> = 0x100..UNIT_TYPE_BYTES as u32;
+
+/// A scratch copy of a live unit type: the whole `0x144` bytes, the fixture vtable, empty owned members, and the
+/// `BFUnitType` fields (`0x100..`) seeded with distinct values so every loader write shows up.
+fn clone_unit_type(live: u32, seeds: Seeds) -> u32 {
+    let this = clone_type_words(live, seeds, UNIT_TYPE_BYTES / 4);
+    for offset in UNIT_FIELD_WORDS.step_by(4) {
+        save_to_memory::<u32>(this + offset, TAIL_SEED_BASE + offset);
+    }
+    this
+}
+
+fn unit_fields(this: u32) -> Vec<u32> {
+    UNIT_FIELD_WORDS.step_by(4).map(|offset| word(this + offset)).collect()
+}
+
+fn compare_unit_state(failures: &mut Vec<String>, label: &str, real_this: u32, port_this: u32) -> State {
+    let (real_state, port_state) = (decode_state(real_this), decode_state(port_this));
+    compare_states(failures, label, &real_state, &port_state);
+    for (index, (real_word, port_word)) in unit_fields(real_this).into_iter().zip(unit_fields(port_this)).enumerate() {
+        compare(failures, &format!("{label}: BFUnitType +{:#x}", 0x100 + index * 4), real_word, port_word);
+    }
+    real_state
+}
+
+/// `BFUNITTYPE_LOADERS_LIVE`
+pub(crate) fn run_bfunittype_loaders_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::bfunittype::{LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_ICONS_NOARGS};
+    let test_name = "BFUNITTYPE_LOADERS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let types = live_unit_types();
+    let (mut runs, mut rates_found, mut rates_missed, mut sub_loads, mut subtypes, mut icons_changed, mut speeds_stored) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
+    for &live in &types {
+        let default_subtype = object_bytes(live + 0x10);
+        let zt_sub_type = object_bytes(live + 0xa4);
+        let mut prefixes: Vec<Vec<u8>> = vec![Vec::new(), b"NoSuchPrefix/".to_vec()];
+        for text in [&default_subtype, &zt_sub_type] {
+            if !text.is_empty() {
+                let mut with_slash = text.clone();
+                with_slash.push(b'/');
+                prefixes.push(with_slash);
+            }
+        }
+        prefixes.dedup();
+
+        for prefix in &prefixes {
+            for log_error in [true, false] {
+                let label = format!("type {live:#x} loadCharacteristics prefix={:?} log={log_error}", String::from_utf8_lossy(prefix));
+                let (real_this, port_this) = (clone_unit_type(live, Seeds::Live), clone_unit_type(live, Seeds::Live));
+                let prefix_string = VanillaString::from_bytes(prefix);
+                let name = prefix_string.as_ptr() as u32;
+                take_get_class_calls();
+                let real_ret = real::load_characteristics(real_this, name, log_error);
+                let real_calls = take_get_class_calls();
+                let port_raw = unsafe { LOAD_CHARACTERISTICS.hooked()(port_this as *const u32, name as *const u32, log_error) };
+                let port_calls = take_get_class_calls();
+                compare(&mut failures, &format!("{label} return"), real_ret, port_raw & 0xff != 0);
+                expect(&mut failures, &format!("{label} port return is 0 or 1"), port_raw <= 1, true);
+                compare(&mut failures, &format!("{label} getClass calls"), real_calls, port_calls);
+                compare_unit_state(&mut failures, &label, real_this, port_this);
+                runs += 1;
+                rates_found += real_ret as u32;
+                rates_missed += !real_ret as u32;
+                speeds_stored += (unit_fields(real_this)[3] != TAIL_SEED_BASE + 0x10c) as u32;
+            }
+        }
+
+        let zt_variants: [Option<&[u8]>; 2] = [None, Some(&b"NoSuchSubtype"[..])];
+        for seeds in [Seeds::Live, Seeds::Flipped] {
+            for zt_variant in zt_variants {
+                let label = format!("type {live:#x} noargs {seeds:?} zt_sub_type={:?}", zt_variant.map(String::from_utf8_lossy));
+                let (real_this, port_this) = (clone_unit_type(live, seeds), clone_unit_type(live, seeds));
+                if let Some(text) = zt_variant {
+                    let shared = string_object(text);
+                    for this in [real_this, port_this] {
+                        for index in 0..3 {
+                            save_to_memory::<u32>(this + 0xa4 + index * 4, word(shared + index * 4));
+                        }
+                    }
+                }
+                take_get_class_calls();
+                let real_ret = real::with_vanilla_load_characteristics(|| real::load_characteristics_noargs(real_this));
+                let real_calls = take_get_class_calls();
+                let port_raw = unsafe { LOAD_CHARACTERISTICS_NOARGS.hooked()(port_this as *const u32) };
+                let port_calls = take_get_class_calls();
+                compare(&mut failures, &format!("{label} return"), real_ret, port_raw & 0xff != 0);
+                expect(&mut failures, &format!("{label} port return is 0 or 1"), port_raw <= 1, true);
+                compare(&mut failures, &format!("{label} getClass calls"), real_calls, port_calls);
+                let state = compare_unit_state(&mut failures, &label, real_this, port_this);
+                runs += 1;
+                subtypes += (!state.default_subtype.is_empty()) as u32;
+                sub_loads += (zt_variant.is_some() && !state.default_subtype.is_empty()) as u32;
+                let fields = unit_fields(real_this);
+                expect(&mut failures, &format!("{label} float defaults"), (fields[7], fields[8], fields[9]), (0x3dcc_cccd, 0x3f00_0000, 0x3f66_6666));
+            }
+        }
+
+        for subtype in [default_subtype.clone(), Vec::new(), b"NoSuchSubtype".to_vec()] {
+            for icon_seed in [&[][..], &[0x1111_1111u32, 0x2222_2222][..]] {
+                let label = format!("type {live:#x} loadIcons_noargs subtype={:?} icons_seeded={}", String::from_utf8_lossy(&subtype), icon_seed.len());
+                let (real_this, port_this) = (clone_unit_type(live, Seeds::Live), clone_unit_type(live, Seeds::Live));
+                for this in [real_this, port_this] {
+                    set_string(this + 0x10, &subtype);
+                    set_vector(this + 0x1c, icon_seed);
+                }
+                take_get_class_calls();
+                let real_ret = real::load_icons_noargs(real_this);
+                let real_calls = take_get_class_calls();
+                let port_ret = unsafe { LOAD_ICONS_NOARGS.hooked()(port_this as *const u32) };
+                let port_calls = take_get_class_calls();
+                compare(&mut failures, &format!("{label} return"), real_ret, port_ret);
+                compare(&mut failures, &format!("{label} getClass calls"), real_calls, port_calls);
+                let state = compare_unit_state(&mut failures, &label, real_this, port_this);
+                runs += 1;
+                icons_changed += (state.icon_names.0.as_slice() != icon_seed) as u32;
+            }
+        }
+
+        let (real_bare, port_bare) = (clone_unit_type(live, Seeds::Live), clone_unit_type(live, Seeds::Live));
+        for this in [real_bare, port_bare] {
+            save_to_memory::<u32>(this + 0x84, 0);
+        }
+        let empty = VanillaString::from_bytes(b"");
+        let label = format!("type {live:#x} without config");
+        expect(&mut failures, &format!("{label} loadCharacteristics"), real::load_characteristics(real_bare, empty.as_ptr() as u32, true), false);
+        expect(&mut failures, &format!("{label} port loadCharacteristics"), unsafe { LOAD_CHARACTERISTICS.hooked()(port_bare as *const u32, empty.as_ptr(), true) }, 0);
+        compare_unit_state(&mut failures, &format!("{label} loadCharacteristics"), real_bare, port_bare);
+        let real_ret = real::with_vanilla_load_characteristics(|| real::load_characteristics_noargs(real_bare));
+        let port_ret = unsafe { LOAD_CHARACTERISTICS_NOARGS.hooked()(port_bare as *const u32) };
+        expect(&mut failures, &format!("{label} noargs"), (real_ret, port_ret), (false, 0));
+        compare_unit_state(&mut failures, &format!("{label} noargs"), real_bare, port_bare);
+        expect(&mut failures, &format!("{label} noargs defaults"), unit_fields(port_bare)[0], 0x12);
+        let real_ret = real::load_icons_noargs(real_bare);
+        let port_ret = unsafe { LOAD_ICONS_NOARGS.hooked()(port_bare as *const u32) };
+        expect(&mut failures, &format!("{label} loadIcons_noargs"), (real_ret, port_ret), (false, false));
+        compare_unit_state(&mut failures, &format!("{label} loadIcons_noargs"), real_bare, port_bare);
+        runs += 3;
+    }
+
+    if types.is_empty() || rates_found == 0 || rates_missed == 0 || sub_loads == 0 || subtypes == 0 || icons_changed == 0 || speeds_stored == 0 {
+        fail(
+            &mut failures,
+            format!("vacuous run: types={} rates_found={rates_found} rates_missed={rates_missed} sub_loads={sub_loads} subtypes={subtypes} icons_changed={icons_changed} speeds={speeds_stored}", types.len()),
+        );
+    }
+    write_battery_marker(
+        failure_log,
+        &format!("{test_name} coverage: unit types={} runs={runs} rate_loads_ok={rates_found} rate_loads_missing={rates_missed} noargs_with_subtype={subtypes} zt_sub_type_loads={sub_loads} icon_changes={icons_changed} speed_stores={speeds_stored}", types.len()),
+    );
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFUNITTYPE_LOAD_GLOBAL`
+pub(crate) fn run_bfunittype_load_global_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    const FLAG_RVA: u32 = 0x0024_1568;
+    let test_name = "BFUNITTYPE_LOAD_GLOBAL";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let flag = get_module_base("zoo.exe") as u32 + FLAG_RVA;
+    let this = class_type();
+    let original_flag = get_from_memory::<u8>(flag);
+    if original_flag == 0 {
+        fail(&mut failures, "boot has not run the global loader: flag is clear".to_string());
+    }
+
+    let before = pool_lengths();
+    let real_done = real::load_global_characteristics(this);
+    let port_done = unsafe { crate::bfunittype::LOAD_GLOBAL_CHARACTERISTICS.hooked()(this as *const u32) };
+    expect(&mut failures, "flag set: real returns true", real_done, true);
+    expect(&mut failures, "flag set: port returns true", port_done, 1);
+    expect(&mut failures, "flag set: pools untouched", pool_lengths(), before);
+
+    // First call on each pole: `<tag>.ai` is loaded and discarded and the flag is set. The first real run is a warm-up so
+    // the config interner's first-use allocations count against neither measured pole.
+    let mut results: Vec<(bool, Vec<i64>)> = Vec::new();
+    for pole in 0..3 {
+        save_to_memory::<u8>(flag, 0);
+        let before = pool_lengths();
+        let result = if pole < 2 {
+            real::load_global_characteristics(this)
+        } else {
+            let raw = unsafe { crate::bfunittype::LOAD_GLOBAL_CHARACTERISTICS.hooked()(this as *const u32) };
+            raw != 0
+        };
+        let after = pool_lengths();
+        expect(&mut failures, &format!("pole {pole}: flag set afterwards"), get_from_memory::<u8>(flag), 1);
+        if pole > 0 {
+            results.push((result, before.iter().zip(&after).map(|(b, a)| *a as i64 - *b as i64).collect()));
+        }
+    }
+    compare(&mut failures, "first call: return", results[0].0, results[1].0);
+    compare(&mut failures, "first call: pool freelist change", results[0].1.clone(), results[1].1.clone());
+
+    save_to_memory::<u8>(flag, original_flag);
+    write_battery_marker(failure_log, &format!("{test_name} coverage: first-call result real={} port={}", results[0].0, results[1].0));
     finish_test(test_name, failures, failure_log)
 }

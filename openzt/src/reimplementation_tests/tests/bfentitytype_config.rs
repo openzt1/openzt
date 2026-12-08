@@ -115,7 +115,7 @@ fn fixture_vtable() -> u32 {
     })
 }
 
-fn take_get_class_calls() -> u32 {
+pub(super) fn take_get_class_calls() -> u32 {
     GET_CLASS_CALLS.swap(0, Ordering::SeqCst)
 }
 
@@ -150,13 +150,13 @@ fn compare<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &s
 
 /// Gives the string at `address` a freshly allocated vanilla buffer, as every constructed vanilla string has (even an
 /// empty one), so vanilla's own string appends work on it.
-fn set_string(address: u32, bytes: &[u8]) {
+pub(super) fn set_string(address: u32, bytes: &[u8]) {
     for (word, value) in VanillaString::from_bytes(bytes).release().into_iter().enumerate() {
         write_word(address + word as u32 * 4, value);
     }
 }
 
-fn set_vector(address: u32, elements: &[u32]) {
+pub(super) fn set_vector(address: u32, elements: &[u32]) {
     for word in 0..3 {
         write_word(address + word * 4, 0);
     }
@@ -175,15 +175,20 @@ fn decode_vector(address: u32) -> (Vec<u32>, u32) {
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum Seeds {
+pub(super) enum Seeds {
     #[default]
     Live,
     Flipped,
 }
 
 /// A scratch copy of `live`'s base `0x100` bytes with the fixture vtable and empty owned members.
-fn clone_type(live: u32, seeds: Seeds) -> u32 {
-    let words: Vec<u32> = (0..TYPE_WORDS as u32).map(|i| get_from_memory::<u32>(live + i * 4)).collect();
+pub(super) fn clone_type(live: u32, seeds: Seeds) -> u32 {
+    clone_type_words(live, seeds, TYPE_WORDS)
+}
+
+/// [`clone_type`] over `total_words` words: the words past `0x100` are copied from `live` unchanged.
+pub(super) fn clone_type_words(live: u32, seeds: Seeds, total_words: usize) -> u32 {
+    let words: Vec<u32> = (0..total_words as u32).map(|i| get_from_memory::<u32>(live + i * 4)).collect();
     let this = Box::leak(words.into_boxed_slice()).as_ptr() as u32;
     write_word(this, fixture_vtable());
     let default_subtype = object_bytes(live + 0x10);
@@ -207,7 +212,7 @@ fn clone_type(live: u32, seeds: Seeds) -> u32 {
 }
 
 /// A clone whose type has no loaded config.
-fn clone_without_config(live: u32) -> u32 {
+pub(super) fn clone_without_config(live: u32) -> u32 {
     let this = clone_type(live, Seeds::Live);
     write_word(this + 0x84, 0);
     this
@@ -215,10 +220,10 @@ fn clone_without_config(live: u32) -> u32 {
 
 /// Everything a loader can change, with heap addresses replaced by their contents.
 #[derive(Debug, PartialEq)]
-struct State {
-    words: Vec<u32>,
-    default_subtype: Vec<u8>,
-    icon_names: (Vec<u32>, u32),
+pub(super) struct State {
+    pub(super) words: Vec<u32>,
+    pub(super) default_subtype: Vec<u8>,
+    pub(super) icon_names: (Vec<u32>, u32),
     palettes: Vec<(Vec<u32>, u32)>,
     starts: (Vec<u32>, u32),
     aux: (Vec<u32>, u32),
@@ -226,7 +231,7 @@ struct State {
     user_data: Vec<u32>,
 }
 
-fn decode_state(this: u32) -> State {
+pub(super) fn decode_state(this: u32) -> State {
     let mut words: Vec<u32> = (0..TYPE_WORDS as u32).map(|i| get_from_memory::<u32>(this + i * 4)).collect();
     for offset in (0x10..0x34).step_by(4).chain((0x38..0x50).step_by(4)).chain([0x78]).chain((0xf4..0x100).step_by(4)) {
         words[offset as usize / 4] = 0;
@@ -246,7 +251,7 @@ fn decode_state(this: u32) -> State {
     }
 }
 
-fn compare_states(failures: &mut Vec<String>, label: &str, real: &State, port: &State) {
+pub(super) fn compare_states(failures: &mut Vec<String>, label: &str, real: &State, port: &State) {
     if let Some(index) = (0..TYPE_WORDS).find(|&i| real.words[i] != port.words[i]) {
         fail(failures, format!("{label}: +{:#x} real={:#x} port={:#x}", index * 4, real.words[index], port.words[index]));
     }
