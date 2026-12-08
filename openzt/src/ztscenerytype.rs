@@ -3,11 +3,11 @@
 //! (`operator_new`) and live for the whole session; Rust only reads them in place through the `#[repr(C)]` mirrors in
 //! [`crate::bfentitytype`] (`ZTSceneryType`, `ZTBuildingType`).
 //!
-//! Detoured so far (twenty entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the
+//! Detoured so far (twenty-one entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the
 //! accessors `getHelpID`, `getNumThoughts`, `getRandomThought`, `isWalkableBy`, `isZooGate`, the three bodies the
 //! generated table files under `ztbuildingtype` but that belong to `ZTSceneryType` (`getSwims`, `getOnlySwims`,
-//! `getSoundRoot`), and the six building slot queries (`getSlotLoc`, `getSlotExit`, `getSlotEntrances`, `getSlotOrdering`,
-//! `getSlotDrawLoc`, `getSlotIsExitOnWater`). Each is at least 6 bytes in vanilla, so retour can patch it. `getPurchaseCost` (`FLD [ECX+0x100]; RET`),
+//! `getSoundRoot`), the six building slot queries (`getSlotLoc`, `getSlotExit`, `getSlotEntrances`, `getSlotOrdering`,
+//! `getSlotDrawLoc`, `getSlotIsExitOnWater`) and `getUpgrade`. Each is at least 6 bytes in vanilla, so retour can patch it. `getPurchaseCost` (`FLD [ECX+0x100]; RET`),
 //! `getNameID` (also `ZTAmbientType::getHelpID`), `vf_return0` and `initStatusVars` stay vanilla: they are forwarding stubs
 //! shared with other classes, with nothing to port.
 //!
@@ -34,12 +34,20 @@
 //! `getSlotIsExitOnWater` returns `0`. `getSlotEntrances` builds its out vector through vanilla's `vector<12 bytes>(n)`
 //! constructor (`0x4162f6`), so the buffer comes from the pool the caller frees it into.
 //!
+//! ## Upgrades
+//! The type holds the head node of a circular `list<ZTBuildingUpgrade>` at `+0x168`; a node is `{next, prev, payload}`
+//! and `getUpgrade(i)` answers the payload address of the `i`th node, or `0` for a negative or past-the-end index.
+//! `addUpgrade` and `removeUpgrade` stay vanilla: they take `0x24`-byte nodes from the pool bucket vanilla also frees them
+//! into, sort the list with an outlined merge sort and refresh the building info UI, so a port gains nothing and risks the
+//! ordering predicate and the freelist refill.
+//!
 //! ## Differences from vanilla
 //! - `getSlotDrawLoc` for a slot with no draw-location array (null begin pointer) zeroes the out position (vanilla
 //!   dereferences null). Its draw-order argument stays unchecked, as in vanilla.
 //! - `getNumThoughts` for a user type whose thought-vector pointer is null returns `0` (vanilla dereferences it).
 //! - `isWalkableBy` with an entity whose type is null behaves like a null entity (vanilla dereferences the type).
 //! - `isZooGate` returns a clean `0`/`1` (vanilla defines only `AL`).
+//! - `getUpgrade` for a type whose head-node pointer is null returns `0` (vanilla dereferences it).
 
 use std::ffi::c_void;
 use std::mem::{offset_of, size_of};
@@ -88,6 +96,10 @@ const RUBBLEABLE: u32 = offset_of!(BFEntityType, rubbleable) as u32;
 /// otherwise could not.
 const ANIMAL_BLOCKED_BYTE: u32 = 0x3b0;
 
+const UPGRADES: u32 = offset_of!(ZTBuildingType, upgrades) as u32;
+/// A list node is `{next, prev, payload...}`; `getUpgrade` answers the payload address.
+const UPGRADE_NODE_PAYLOAD: u32 = 8;
+
 const SLOTS: u32 = offset_of!(ZTBuildingType, slots) as u32;
 const SLOT_SIZE: u32 = size_of::<ZTBuildingSlotType>() as u32;
 const SLOT_POSITION: u32 = offset_of!(ZTBuildingSlotType, position) as u32;
@@ -105,6 +117,7 @@ const POSITION_SIZE: u32 = 12;
 const POSITION_VECTOR_WITH_CAPACITY: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32) -> u32> = FunctionDef::new(0x0041_62f6);
 
 const _: () = {
+    assert!(UPGRADES == 0x168);
     assert!(SLOTS == 0x1ac && SLOT_SIZE == 0x88 && SLOT_POSITION == 0 && SLOT_ENTRANCES == 0x0c && SLOT_EXIT_POSITION == 0x24);
     assert!(SLOT_EXIT_ON_WATER == 0x48 && SLOT_DRAW_POSITIONS == 0x4c && SLOT_DRAW_ORDERS == 0x58);
     assert!(HELP_ID == 0x108 && SWIMS == 0x12f && ONLY_SWIMS == 0x133);
@@ -288,6 +301,28 @@ fn copy_position(out: u32, source: u32) {
 fn zero_position(out: u32) {
     for word in 0..3 {
         save_to_memory(out + word * 4, 0u32);
+    }
+}
+
+/// `ZTBuildingType::getUpgrade` (`0x42341c`): the `ZTBuildingUpgrade` payload of the list node at `index` (the address eight
+/// bytes into the node), or `0` for a negative or past-the-end index. The list is the circular one whose head node the type
+/// holds at `+0x168`; a type without a head node has no upgrades.
+pub(crate) unsafe fn get_upgrade(this: u32, index: i32) -> u32 {
+    let head: u32 = get_from_memory(this + UPGRADES);
+    if head == 0 || index < 0 {
+        return 0;
+    }
+    let mut node: u32 = get_from_memory(head);
+    for _ in 0..index {
+        if node == head {
+            return 0;
+        }
+        node = get_from_memory(node);
+    }
+    if node == head {
+        0
+    } else {
+        node + UPGRADE_NODE_PAYLOAD
     }
 }
 
@@ -574,6 +609,27 @@ mod slot_detours {
     }
 }
 
+/// `ZTBuildingType::getUpgrade`. `addUpgrade`/`removeUpgrade` stay vanilla: they allocate list nodes from the `0x24`-byte pool
+/// bucket, sort the list and refresh the building info UI.
+#[detour_mod]
+mod upgrade_detours {
+    use super::*;
+    use openzt_detour::generated::ztbuildingtype::GET_UPGRADE;
+
+    #[detour(GET_UPGRADE)]
+    unsafe extern "thiscall" fn get_upgrade_detour(this: *const u32, index: i32) -> *const u32 {
+        unsafe { get_upgrade(this as u32, index) as *const u32 }
+    }
+
+    /// Real vanilla body for the live battery's "real" pole, valid in every profile.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod test_real {
+        pub(crate) fn get_upgrade(this: u32, index: i32) -> u32 {
+            unsafe { super::GET_UPGRADE_DETOUR.call(this as *const u32, index) as u32 }
+        }
+    }
+}
+
 static INITIALISED: AtomicBool = AtomicBool::new(false);
 
 /// Installs this module's detours. Called from both `lib.rs`'s boot cascade and `reimplementation_tests::init()`.
@@ -590,6 +646,9 @@ pub fn init() {
     if let Err(e) = unsafe { slot_detours::init_detours() } {
         error!("Failed to initialise ztscenerytype slot detours: {e:?}");
     }
+    if let Err(e) = unsafe { upgrade_detours::init_detours() } {
+        error!("Failed to initialise ztscenerytype upgrade detours: {e:?}");
+    }
     INITIALISED.store(true, Ordering::SeqCst);
 }
 
@@ -603,18 +662,20 @@ pub(crate) mod live_support {
     pub(crate) use super::scenery_detours::test_real as scenery_real;
     pub(crate) use super::shared_detours::test_real as shared_real;
     pub(crate) use super::slot_detours::test_real as slot_real;
+    pub(crate) use super::upgrade_detours::test_real as upgrade_real;
 
     /// Whether [`super::init`] has run: a second check on the `reimplementation_tests::init()` wiring.
     pub(crate) fn initialised() -> bool {
         INITIALISED.load(Ordering::SeqCst)
     }
 
-    /// `(name, is_enabled)` per detour, over the four detour modules.
+    /// `(name, is_enabled)` per detour, over the five detour modules.
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         let mut status = super::scenery_detours::status();
         status.extend(super::building_detours::status());
         status.extend(super::shared_detours::status());
         status.extend(super::slot_detours::status());
+        status.extend(super::upgrade_detours::status());
         status
     }
 }

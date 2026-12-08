@@ -15,6 +15,9 @@
 //! - `ZTSCENERYTYPE_SLOT_QUERIES`: the six building slot queries over a building fixture with slot records of every shape
 //!   (entrances or none, draw positions or none, exit on water or not), every index around the slot count and the extremes.
 //! - `ZTSCENERYTYPE_LIVE_SLOT_QUERIES` (live zoo): the same checks over every live building type.
+//! - `ZTSCENERYTYPE_UPGRADES`: `getUpgrade` over a building fixture with upgrade lists of length 0-5, every index around the
+//!   length and the extremes, against the node addresses worked out from the list.
+//! - `ZTSCENERYTYPE_LIVE_UPGRADES` (live zoo): the same over the real upgrade list of every live building type.
 
 use std::mem::{offset_of, size_of};
 
@@ -36,7 +39,7 @@ use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::object_bytes;
 use crate::ztanimaltype::class_tag as animal_class_tag;
-use crate::ztscenerytype::live_support::{building_real, detour_status, initialised, scenery_real, shared_real, slot_real};
+use crate::ztscenerytype::live_support::{building_real, detour_status, initialised, scenery_real, shared_real, slot_real, upgrade_real};
 use crate::ztscenerytype::{building_class_tag, scenery_class_tag};
 use crate::ztunittype::live_support::{build_standalone_unit_type, destroy_standalone_unit_type, UnitTypeKind};
 
@@ -70,6 +73,10 @@ const GET_ONLY_SWIMS_RVA: u32 = 0xf84bb;
 const GET_NUM_THOUGHTS_RVA: u32 = 0xa84d0;
 const GET_RANDOM_THOUGHT_RVA: u32 = 0xa8481;
 
+const UPGRADES: u32 = offset_of!(ZTBuildingType, upgrades) as u32;
+/// A list node is `{next, prev, payload...}`; the payload is `0x1c` bytes.
+const UPGRADE_NODE_WORDS: usize = 9;
+const UPGRADE_NODE_PAYLOAD: u32 = 8;
 const SLOTS: u32 = offset_of!(ZTBuildingType, slots) as u32;
 const SLOT_POSITION: u32 = offset_of!(ZTBuildingSlotType, position) as u32;
 const SLOT_ENTRANCES: u32 = offset_of!(ZTBuildingSlotType, entrances) as u32;
@@ -80,6 +87,7 @@ const SLOT_DRAW_ORDERS: u32 = offset_of!(ZTBuildingSlotType, draw_orders) as u32
 const SLOT_SIZE: u32 = size_of::<ZTBuildingSlotType>() as u32;
 
 /// The three entries `generated.rs` files without the `-> out` return that vanilla's callers read from `EAX`.
+const GET_UPGRADE: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32) -> *const u32> = FunctionDef::new(0x0042_341c);
 const GET_SLOT_LOC: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32) -> u32> = FunctionDef::new(0x005a_d2f1);
 const GET_SLOT_EXIT: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32) -> u32> = FunctionDef::new(0x004a_7007);
 const GET_SLOT_DRAW_LOC: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32, i32) -> u32> = FunctionDef::new(0x005a_94ec);
@@ -209,6 +217,26 @@ impl TypeFixture {
         self.set_word(SLOTS + 8, begin + specs.len().max(1) as u32 * size_of::<ZTBuildingSlotType>() as u32);
     }
 
+    /// Replaces the building type's upgrade list with a circular list of `count` Rust-owned nodes plus a head node, and returns
+    /// the node addresses in list order (not counting the head). Every payload word holds a marker.
+    fn set_upgrades(&mut self, count: usize) -> Vec<u32> {
+        let first_owned = self.owned.len();
+        for node in 0..=count as u32 {
+            let mut words = vec![0u32; UPGRADE_NODE_WORDS];
+            for (word, slot) in words.iter_mut().enumerate().skip(2) {
+                *slot = 0x7700_0000 + node * 0x100 + word as u32;
+            }
+            self.owned.push(words.into_boxed_slice());
+        }
+        let addresses: Vec<u32> = self.owned[first_owned..].iter().map(|node| node.as_ptr() as u32).collect();
+        for (position, &address) in addresses.iter().enumerate() {
+            save_to_memory(address, addresses[(position + 1) % addresses.len()]);
+            save_to_memory(address + 4, addresses[(position + addresses.len() - 1) % addresses.len()]);
+        }
+        self.set_word(UPGRADES, addresses[0]);
+        addresses[1..].to_vec()
+    }
+
     fn set_plain_thoughts(&mut self, ids: &[u32]) {
         let [begin, end, capacity] = self.vector_over(ids);
         self.set_word(USED_THOUGHTS, begin);
@@ -258,8 +286,8 @@ pub(crate) fn run_ztscenerytype_detours_enabled_test(failure_log: &mut Option<st
         failures.push("ztscenerytype::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 20 {
-        failures.push(format!("expected 20 detours, found {}", status.len()));
+    if status.len() != 21 {
+        failures.push(format!("expected 21 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -1002,6 +1030,87 @@ pub(crate) fn run_ztscenerytype_live_slot_queries_test(failure_log: &mut Option<
             "{test_name} coverage: building types={building_types} in range={} out of range={} entrance elements={} draw reads={} null draw={} water true={} water false={}",
             coverage.in_range, coverage.out_of_range, coverage.entrance_elements, coverage.draw_reads, coverage.null_draw, coverage.water_true, coverage.water_false
         ),
+    );
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Indices around a list of `count` nodes, and the extremes.
+fn upgrade_indices(count: i32) -> Vec<i32> {
+    let mut indices: Vec<i32> = (-2..=count + 2).collect();
+    indices.extend([i32::MAX, i32::MIN, i32::MAX - 1, -1000, count + 1000]);
+    indices
+}
+
+/// Real against port for `getUpgrade` of the type at `this` whose list holds `nodes`, at every probe index. Returns how many
+/// probes answered a node.
+fn check_upgrades(failures: &mut Vec<String>, label: &str, this: u32, nodes: &[u32]) -> u32 {
+    let mut hits = 0;
+    for index in upgrade_indices(nodes.len() as i32) {
+        let expected = usize::try_from(index).ok().and_then(|position| nodes.get(position)).map_or(0, |node| node + UPGRADE_NODE_PAYLOAD);
+        let real_answer = upgrade_real::get_upgrade(this, index);
+        let port_answer = unsafe { GET_UPGRADE.hooked()(this as *const u32, index) } as u32;
+        expect(failures, &format!("{label} getUpgrade({index}) real"), real_answer, expected);
+        expect(failures, &format!("{label} getUpgrade({index}) port"), port_answer, expected);
+        if expected != 0 {
+            hits += 1;
+        }
+    }
+    hits
+}
+
+/// `ZTSCENERYTYPE_UPGRADES`
+pub(crate) fn run_ztscenerytype_upgrades_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERYTYPE_UPGRADES";
+    let mut failures: Vec<String> = Vec::new();
+    let (mut hits, mut misses) = (0u32, 0u32);
+    for fill in FILLS {
+        for count in [0usize, 1, 2, 5] {
+            let mut fixture = TypeFixture::new(Kind::Building, fill);
+            let nodes = fixture.set_upgrades(count);
+            let label = format!("fill={fill:#x} upgrades={count}");
+            let answered = check_upgrades(&mut failures, &label, fixture.address(), &nodes);
+            expect(&mut failures, &format!("{label} answered nodes"), answered, count as u32);
+            hits += answered;
+            misses += upgrade_indices(count as i32).len() as u32 - answered;
+            expect(&mut failures, &format!("{label} guard intact"), fixture.guard_intact(), true);
+        }
+    }
+    if hits == 0 || misses == 0 {
+        fail(&mut failures, format!("vacuous run: hits={hits} misses={misses}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: hits={hits} misses={misses}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTSCENERYTYPE_LIVE_UPGRADES`
+pub(crate) fn run_ztscenerytype_live_upgrades_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERYTYPE_LIVE_UPGRADES";
+    let mut failures: Vec<String> = Vec::new();
+    let building_vtable = get_module_base("zoo.exe") as u32 + BUILDING_VTABLE_RVA;
+    let (mut building_types, mut types_with_upgrades, mut hits) = (0u32, 0u32, 0u32);
+    for entity_type in live_types() {
+        if get_from_memory::<u32>(entity_type) != building_vtable {
+            continue;
+        }
+        let head: u32 = word(entity_type + UPGRADES);
+        let mut nodes = Vec::new();
+        let mut node: u32 = word(head);
+        while node != head && nodes.len() < 1000 {
+            nodes.push(node);
+            node = word(node);
+        }
+        building_types += 1;
+        if !nodes.is_empty() {
+            types_with_upgrades += 1;
+        }
+        hits += check_upgrades(&mut failures, &format!("type {entity_type:#x} ({} upgrades)", nodes.len()), entity_type, &nodes);
+    }
+    if building_types == 0 {
+        fail(&mut failures, "vacuous run: no live building types".to_string());
+    }
+    write_battery_marker(
+        failure_log,
+        &format!("{test_name} coverage: building types={building_types} with upgrades={types_with_upgrades} node answers={hits}"),
     );
     finish_test(test_name, failures, failure_log)
 }

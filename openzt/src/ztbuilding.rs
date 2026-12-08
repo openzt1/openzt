@@ -23,7 +23,6 @@ use openzt_detour::generated::{
         GET_LAST_MONTH_USERS, GET_THIS_MONTH_USERS, GET_TOTAL_USERS, GET_UPKEEP, RECEIVE_INCOME, REMOVE_MEMBER, RESET_CONSTRUCTION_DATE,
         SEND_EVENT, USE_UPGRADE,
     },
-    ztbuildingtype::GET_UPGRADE,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -36,6 +35,7 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     vanilla_vector::{erase_element, push_word},
     ztmegatilemgr::entity_type_matches,
+    ztscenerytype::get_upgrade,
 };
 
 pub mod geometry;
@@ -250,7 +250,7 @@ impl ZTBuilding {
             return 0;
         }
         let index: i32 = self.read(building_offsets::UPGRADE_INDEX);
-        unsafe { GET_UPGRADE.original()(building_type as *const u32, index) as u32 }
+        unsafe { get_upgrade(building_type, index) }
     }
 
     /// `ZTBuilding::useUpgrade` (`0x00611b9f`): sets the upgrade index when the type has more upgrades than it.
