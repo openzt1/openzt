@@ -208,6 +208,7 @@ pub fn init() {
         crate::ztanimal::init();
         crate::ztanimaltype::init();
         crate::ztscenerytype::init();
+        crate::bfoverlaytype::init();
 
         // ZooStatus: installs the class's 31 detours (zoostatus-implementation-plan.md Stage 8) so
         // ZOOSTATUS_DETOURS_ENABLED can assert the wiring itself (same rationale as the MenuMusicHandler/

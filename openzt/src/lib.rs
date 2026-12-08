@@ -210,6 +210,8 @@ mod ztanimal;
 mod ztanimaltype;
 /// ztscenerytype module reimplements the scenery and building entity-type classes (`ZTSceneryType`, `ZTBuildingType`) in place over vanilla memory.
 mod ztscenerytype;
+/// bfoverlaytype module reimplements the overlay and ambient entity-type classes (`BFOverlayType`, `ZTAmbientType`) in place over vanilla memory.
+mod bfoverlaytype;
 /// ztguest module reimplements ZTGuest's three megatile-reading methods (fCrowdDensityMegatile/
 /// fEstheticBonusMegatile/fStinkyMegatile) - closes the last vanilla read path into ZTMegatileMgr's grid.
 mod ztguest;
@@ -411,6 +413,7 @@ mod zoo_init {
             ztanimal::init();
             ztanimaltype::init();
             ztscenerytype::init();
+            bfoverlaytype::init();
         }
         unsafe { LOAD_LANG_DLLS_DETOUR.call(this) }
     }
