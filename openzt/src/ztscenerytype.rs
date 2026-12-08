@@ -3,11 +3,12 @@
 //! (`operator_new`) and live for the whole session; Rust only reads them in place through the `#[repr(C)]` mirrors in
 //! [`crate::bfentitytype`] (`ZTSceneryType`, `ZTBuildingType`).
 //!
-//! Detoured so far (twenty-one entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the
+//! Detoured so far (twenty-seven entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the
 //! accessors `getHelpID`, `getNumThoughts`, `getRandomThought`, `isWalkableBy`, `isZooGate`, the three bodies the
 //! generated table files under `ztbuildingtype` but that belong to `ZTSceneryType` (`getSwims`, `getOnlySwims`,
 //! `getSoundRoot`), the six building slot queries (`getSlotLoc`, `getSlotExit`, `getSlotEntrances`, `getSlotOrdering`,
-//! `getSlotDrawLoc`, `getSlotIsExitOnWater`) and `getUpgrade`. Each is at least 6 bytes in vanilla, so retour can patch it. `getPurchaseCost` (`FLD [ECX+0x100]; RET`),
+//! `getSlotDrawLoc`, `getSlotIsExitOnWater`), `getUpgrade`, both type constructors, both `createEntity` factories and
+//! `SlotType`'s constructor and destructor. Each is at least 6 bytes in vanilla, so retour can patch it. `getPurchaseCost` (`FLD [ECX+0x100]; RET`),
 //! `getNameID` (also `ZTAmbientType::getHelpID`), `vf_return0` and `initStatusVars` stay vanilla: they are forwarding stubs
 //! shared with other classes, with nothing to port.
 //!
@@ -41,7 +42,23 @@
 //! into, sort the list with an outlined merge sort and refresh the building info UI, so a port gains nothing and risks the
 //! ordering predicate and the freelist refill.
 //!
+//! ## Construction
+//! `ZTSceneryType::ZTSceneryType(this, name, subtype, config_path)` runs the ported `BFEntityType` constructor with the same
+//! arguments, then sets the scenery fields: `blocks_los` to `1`, the info-image string (vanilla's `vector<byte>(8)`
+//! constructor, a NUL at its end), the `BFCategory` at `+0x154` (a `0x18`-byte head node from the pool that is its own
+//! leftmost and rightmost node, size `0`, and at `+0x15c` the low byte of `config_path`, vanilla's copy of the comparator
+//! operand), the embedded `GXImage` at `+0x160` (its vtable and a null owned pointer) and the class vtable. `ZTBuildingType`
+//! runs that, then takes the upgrade-list head node from vanilla's `0x24`-byte pool bucket (`0x4bbec4`, a self-linked circle)
+//! and builds three empty capacity-8 strings (`+0x1d0`, `+0x1dc`, `+0x1f0`). Everything stays on vanilla's allocator, since
+//! the destructor chain (never ported) frees the string buffers, the category head and the list nodes through the pool.
+//! `SlotType()` is an all-zero record with `capacity` `1000`; `~SlotType` returns the four ordering vectors (last first), the
+//! draw positions, the user-type ids and the entrances to the pool, sized by capacity. `createEntity` is `operator_new` of the
+//! instance size (`0x158` for `ZTScenery`, `0x1d0` for `ZTBuilding`) followed by that instance's constructor.
+//!
 //! ## Differences from vanilla
+//! - Every byte of a constructed type that vanilla leaves as the allocation held it (`0x100..0x136`, `0x139`, `0x13a`,
+//!   `0x15d..0x160`, and in a building `0x16c..0x1ac`, `0x1b8..0x1d0`, `0x1e8..0x1f0`, `0x1fc..0x200`,
+//!   `0x23c..0x254`; in a `SlotType` `0x46..0x4c`) is zero. A head node's unwritten bytes are zero too.
 //! - `getSlotDrawLoc` for a slot with no draw-location array (null begin pointer) zeroes the out position (vanilla
 //!   dereferences null). Its draw-order argument stays unchecked, as in vanilla.
 //! - `getNumThoughts` for a user type whose thought-vector pointer is null returns `0` (vanilla dereferences it).
@@ -55,7 +72,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfconfigfile::GET_KEYS,
-    bfentitytype::{IS_USER_TYPE, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
+    bfentitytype::{CONSTRUCTOR as BASE_CONSTRUCTOR, IS_USER_TYPE, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
+    msvc_std_basic_string::BASIC_STRING_4,
+    msvc_std_vectorbyte::VECTORBYTE,
+    poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_4 as POOL_DEALLOCATE_WORDS},
+    standalone::OPERATOR_NEW,
+    ztbuilding::CONSTRUCTOR as ZTBUILDING_CONSTRUCTOR,
+    ztscenery::CONSTRUCTOR as ZTSCENERY_CONSTRUCTOR,
 };
 use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
@@ -66,6 +89,8 @@ use crate::bfentitytype::{BFEntityType, ZTBuildingSlotType, ZTBuildingType, ZTSc
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
+use crate::ztbuilding::BUILDING_SIZE;
+use crate::ztscenery::ZTSCENERY_SIZE;
 use crate::vanilla_string::{c_string_bytes, object_bytes};
 use crate::zthabitat::next_game_random;
 use crate::ztanimaltype::class_tag as animal_class_tag;
@@ -111,6 +136,34 @@ const SLOT_DRAW_ORDERS: u32 = offset_of!(ZTBuildingSlotType, draw_orders) as u32
 /// A position or entrance: three `i32`s.
 const POSITION_SIZE: u32 = 12;
 
+/// `ZTSceneryType`'s vtable (`0x6303f4`) and `ZTBuildingType`'s (`0x6307e4`).
+const SCENERY_TYPE_VTABLE_RVA: u32 = 0x0023_03f4;
+const BUILDING_TYPE_VTABLE_RVA: u32 = 0x0023_07e4;
+/// `GXImage`'s vtable (`0x630c24`), the one the embedded image at `+0x160` starts with.
+const GX_IMAGE_VTABLE_RVA: u32 = 0x0023_0c24;
+const SCENERY_TYPE_SIZE: u32 = size_of::<ZTSceneryType>() as u32;
+const BUILDING_TYPE_SIZE: u32 = size_of::<ZTBuildingType>() as u32;
+const BASE_TYPE_SIZE: u32 = size_of::<BFEntityType>() as u32;
+const INFO_IMAGE_NAME: u32 = offset_of!(ZTSceneryType, info_image_name) as u32;
+/// The `BFCategory` (a `map<int, int>`: head node pointer, size, comparator byte) of the `EstheticBonus` list.
+const ESTHETIC_BONUS: u32 = 0x154;
+const GX_IMAGE: u32 = 0x160;
+/// A `BFCategory` head node: the `0x18`-byte tree node the pool hands out.
+const CATEGORY_NODE_SIZE: u32 = 0x18;
+/// Initial capacity of every string the constructors build.
+const STRING_CAPACITY: u32 = 8;
+/// The three `std::string`s of `ZTBuildingType` (sound and animation names).
+const BUILDING_STRINGS: [u32; 3] = [0x1d0, 0x1dc, 0x1f0];
+/// `list<ZTBuildingUpgrade>::list()` (`0x4bbec4`, thiscall, `RET 4`): takes a head node from the `0x24`-byte pool bucket and
+/// links it to itself. The stack argument (an allocator reference) is never read.
+const UPGRADE_LIST_CONSTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(u32, u32)> = FunctionDef::new(0x004b_bec4);
+
+const SLOT_CAPACITY: u32 = offset_of!(ZTBuildingSlotType, capacity) as u32;
+const SLOT_USER_TYPE_IDS: u32 = offset_of!(ZTBuildingSlotType, user_type_ids) as u32;
+/// `SlotType::SlotType` gives every slot room for this many draw positions until the loader says otherwise.
+const SLOT_DEFAULT_CAPACITY: i32 = 1000;
+const SLOT_ORDER_COUNT: u32 = 4;
+
 /// `vector<12-byte element>::vector(count, &allocator)` (`0x4162f6`, thiscall, `RET 8`, returns `this`): zeroes the
 /// `{begin, end, capacity}` triple at `this`, then for a non-zero `count` takes `count * 12` bytes from the pool and sets
 /// `begin = end = buffer`, `capacity = buffer + count * 12`. The second argument is never read.
@@ -122,6 +175,8 @@ const _: () = {
     assert!(SLOT_EXIT_ON_WATER == 0x48 && SLOT_DRAW_POSITIONS == 0x4c && SLOT_DRAW_ORDERS == 0x58);
     assert!(HELP_ID == 0x108 && SWIMS == 0x12f && ONLY_SWIMS == 0x133);
     assert!(USED_THOUGHTS == 0x13c && USER_DATA == 0x78 && RUBBLEABLE == 0x59);
+    assert!(SCENERY_TYPE_SIZE == 0x168 && BUILDING_TYPE_SIZE == 0x254 && BASE_TYPE_SIZE == 0x100 && INFO_IMAGE_NAME == 0x148);
+    assert!(SLOT_CAPACITY == 0x30 && SLOT_USER_TYPE_IDS == 0x18);
 };
 
 fn module_address(rva: u32) -> u32 {
@@ -396,10 +451,129 @@ pub(crate) unsafe fn get_slot_is_exit_on_water(this: u32, index: u32) -> u32 {
     }
 }
 
+fn zero_range(start: u32, end: u32) {
+    for address in (start..end).step_by(4) {
+        save_to_memory(address, 0u32);
+    }
+}
+
+/// An empty string of capacity `STRING_CAPACITY` at `slot`, built by vanilla's constructor, with its first byte cleared.
+unsafe fn construct_string(slot: u32) {
+    unsafe { BASIC_STRING_4.original()(slot as *const c_void, 0, STRING_CAPACITY as *const u32) };
+    save_to_memory(get_from_memory::<u32>(slot + 4), 0u8);
+}
+
+/// `ZTSceneryType::ZTSceneryType` (`0x4bf2d4`): the `BFEntityType` constructor with the same three arguments, then the
+/// scenery fields. `type_name` and `subtype` are string objects and `config_path` a C string; the byte stored at `+0x15c` is the
+/// low byte of `config_path`, vanilla's copy of the category's comparator operand. Everything between `0x100` and `0x168`
+/// that vanilla leaves uninitialised is zero.
+pub(crate) unsafe fn construct_scenery_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe {
+        BASE_CONSTRUCTOR.hooked()(this as *const u32, type_name as *const u32, subtype as *const u32, config_path as *const i8);
+        zero_range(this + BASE_TYPE_SIZE, this + SCENERY_TYPE_SIZE);
+        save_to_memory(this + offset_of!(ZTSceneryType, blocks_los) as u32, 1u8);
+
+        VECTORBYTE.original()((this + INFO_IMAGE_NAME) as *const u8, STRING_CAPACITY as *const u32);
+        save_to_memory(get_from_memory::<u32>(this + INFO_IMAGE_NAME + 4), 0u8);
+
+        let head = POOL_ALLOCATE.original()(CATEGORY_NODE_SIZE) as u32;
+        save_to_memory(this + ESTHETIC_BONUS, head);
+        save_to_memory(this + ESTHETIC_BONUS + 8, config_path as u8);
+        zero_range(head, head + CATEGORY_NODE_SIZE);
+        save_to_memory(head + 8, head);
+        save_to_memory(head + 12, head);
+
+        save_to_memory(this + GX_IMAGE, module_address(GX_IMAGE_VTABLE_RVA));
+        save_to_memory(this, module_address(SCENERY_TYPE_VTABLE_RVA));
+    }
+    this
+}
+
+/// `ZTBuildingType::ZTBuildingType` (`0x45ecdf`): the scenery constructor, then an empty upgrade list (its head node comes from
+/// vanilla's pool), three empty strings and zeroed vectors. Every byte vanilla leaves uninitialised in `0x168..0x254` is zero.
+pub(crate) unsafe fn construct_building_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe {
+        construct_scenery_type(this, type_name, subtype, config_path);
+        zero_range(this + SCENERY_TYPE_SIZE, this + BUILDING_TYPE_SIZE);
+        UPGRADE_LIST_CONSTRUCTOR.original()(this + UPGRADES, 0);
+        for slot in BUILDING_STRINGS {
+            construct_string(this + slot);
+        }
+        save_to_memory(this, module_address(BUILDING_TYPE_VTABLE_RVA));
+    }
+    this
+}
+
+/// `ZTSceneryType::createEntity` (`0x412977`): a `ZTScenery` of this type in vanilla's allocator, null when the allocation fails.
+pub(crate) unsafe fn scenery_create_entity(this: u32) -> u32 {
+    let memory = unsafe { OPERATOR_NEW.hooked()(ZTSCENERY_SIZE as u32) } as u32;
+    if memory == 0 {
+        return 0;
+    }
+    unsafe { ZTSCENERY_CONSTRUCTOR.hooked()(memory as *const u32, this as i32) as u32 }
+}
+
+/// `ZTBuildingType::createEntity` (`0x45134e`): a `ZTBuilding` of this type in vanilla's allocator, null when the allocation fails.
+pub(crate) unsafe fn building_create_entity(this: u32) -> u32 {
+    let memory = unsafe { OPERATOR_NEW.hooked()(BUILDING_SIZE) } as u32;
+    if memory == 0 {
+        return 0;
+    }
+    unsafe { ZTBUILDING_CONSTRUCTOR.hooked()(memory as *const u32, this as *const u32) as u32 }
+}
+
+/// `ZTBuildingType::SlotType::SlotType` (`0x4c033b`): an empty slot record whose `capacity` is `1000`. The bytes vanilla leaves
+/// uninitialised (`0x46..0x4c`, among them `exit_on_water`) are zero.
+pub(crate) unsafe fn construct_slot_type(this: u32) -> u32 {
+    zero_range(this, this + SLOT_SIZE);
+    save_to_memory(this + SLOT_CAPACITY, SLOT_DEFAULT_CAPACITY);
+    this
+}
+
+/// Returns the buffer of the `{begin, end, capacity}` vector at `vector` to the pool, sized as vanilla sizes it: the whole
+/// capacity, in whole elements of `element_size` bytes. A vector without a buffer frees nothing.
+unsafe fn free_pool_vector(vector: u32, element_size: i32) {
+    let begin: u32 = get_from_memory(vector);
+    if begin == 0 {
+        return;
+    }
+    let capacity: u32 = get_from_memory(vector + 8);
+    let bytes = (capacity.wrapping_sub(begin) as i32 / element_size) * element_size;
+    unsafe { POOL_DEALLOCATE.original()(begin as *const u32, bytes as u32) };
+}
+
+/// `ZTBuildingType::SlotType::~SlotType` (`0x4c03cb`): returns the four ordering vectors (last first), the draw positions, the
+/// user-type ids and the entrances to the pool.
+pub(crate) unsafe fn destroy_slot_type(this: u32) {
+    unsafe {
+        for order in (0..SLOT_ORDER_COUNT).rev() {
+            let vector = this + SLOT_DRAW_ORDERS + order * POSITION_SIZE;
+            let begin: u32 = get_from_memory(vector);
+            let capacity: u32 = get_from_memory(vector + 8);
+            POOL_DEALLOCATE_WORDS.original()(begin as *const u32, (capacity.wrapping_sub(begin) as i32) >> 2);
+        }
+        free_pool_vector(this + SLOT_DRAW_POSITIONS, POSITION_SIZE as i32);
+        free_pool_vector(this + SLOT_USER_TYPE_IDS, 4);
+        free_pool_vector(this + SLOT_ENTRANCES, POSITION_SIZE as i32);
+    }
+}
+
 #[detour_mod]
 mod scenery_detours {
     use super::*;
-    use openzt_detour::generated::ztscenerytype::{GET_CLASS, GET_HELP_ID, GET_NUM_THOUGHTS, GET_RANDOM_THOUGHT, IS_CAST_CLASS, IS_CLASS, IS_WALKABLE_BY, IS_ZOO_GATE};
+    use openzt_detour::generated::ztscenerytype::{
+        CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, GET_HELP_ID, GET_NUM_THOUGHTS, GET_RANDOM_THOUGHT, IS_CAST_CLASS, IS_CLASS, IS_WALKABLE_BY, IS_ZOO_GATE,
+    };
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_scenery_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
+
+    #[detour(CREATE_ENTITY)]
+    unsafe extern "thiscall" fn create_entity_detour(this: *const u32) -> *const u32 {
+        unsafe { scenery_create_entity(this as u32) as *const u32 }
+    }
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -468,13 +642,29 @@ mod scenery_detours {
         pub(crate) fn is_zoo_gate(this: u32) -> u32 {
             unsafe { super::IS_ZOO_GATE_DETOUR.call(this as *const u32) }
         }
+        pub(crate) fn constructor(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8) as u32 }
+        }
+        pub(crate) fn create_entity(this: u32) -> u32 {
+            unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
+        }
     }
 }
 
 #[detour_mod]
 mod building_detours {
     use super::*;
-    use openzt_detour::generated::ztbuildingtype::{GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztbuildingtype::{CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_building_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
+
+    #[detour(CREATE_ENTITY)]
+    unsafe extern "thiscall" fn create_entity_detour(this: *const u32) -> *const u32 {
+        unsafe { building_create_entity(this as u32) as *const u32 }
+    }
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -502,6 +692,12 @@ mod building_detours {
         }
         pub(crate) fn is_cast_class(this: u32, class: u32) -> u32 {
             unsafe { super::IS_CAST_CLASS_DETOUR.call(this as *const u32, class as *const i8) }
+        }
+        pub(crate) fn constructor(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8) as u32 }
+        }
+        pub(crate) fn create_entity(this: u32) -> u32 {
+            unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
         }
     }
 }
@@ -630,6 +826,35 @@ mod upgrade_detours {
     }
 }
 
+/// `ZTBuildingType::SlotType`'s constructor and destructor. Every `ZTBuildingType::loadCharacteristics_noargs` and the vector
+/// helpers behind it reach them through these addresses.
+#[detour_mod]
+mod slot_type_detours {
+    use super::*;
+    use openzt_detour::generated::ztbuildingtype_slottype::{SLOT_TYPE_0, SLOT_TYPE_1};
+
+    #[detour(SLOT_TYPE_0)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32) -> *const u32 {
+        unsafe { construct_slot_type(this as u32) as *const u32 }
+    }
+
+    #[detour(SLOT_TYPE_1)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) {
+        unsafe { destroy_slot_type(this as u32) }
+    }
+
+    /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod test_real {
+        pub(crate) fn constructor(this: u32) -> u32 {
+            unsafe { super::SLOT_TYPE_0_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn destructor(this: u32) {
+            unsafe { super::SLOT_TYPE_1_DETOUR.call(this as *const u32) }
+        }
+    }
+}
+
 static INITIALISED: AtomicBool = AtomicBool::new(false);
 
 /// Installs this module's detours. Called from both `lib.rs`'s boot cascade and `reimplementation_tests::init()`.
@@ -649,6 +874,9 @@ pub fn init() {
     if let Err(e) = unsafe { upgrade_detours::init_detours() } {
         error!("Failed to initialise ztscenerytype upgrade detours: {e:?}");
     }
+    if let Err(e) = unsafe { slot_type_detours::init_detours() } {
+        error!("Failed to initialise ztscenerytype slot type detours: {e:?}");
+    }
     INITIALISED.store(true, Ordering::SeqCst);
 }
 
@@ -662,6 +890,7 @@ pub(crate) mod live_support {
     pub(crate) use super::scenery_detours::test_real as scenery_real;
     pub(crate) use super::shared_detours::test_real as shared_real;
     pub(crate) use super::slot_detours::test_real as slot_real;
+    pub(crate) use super::slot_type_detours::test_real as slot_type_real;
     pub(crate) use super::upgrade_detours::test_real as upgrade_real;
 
     /// Whether [`super::init`] has run: a second check on the `reimplementation_tests::init()` wiring.
@@ -669,13 +898,14 @@ pub(crate) mod live_support {
         INITIALISED.load(Ordering::SeqCst)
     }
 
-    /// `(name, is_enabled)` per detour, over the five detour modules.
+    /// `(name, is_enabled)` per detour, over the six detour modules.
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         let mut status = super::scenery_detours::status();
         status.extend(super::building_detours::status());
         status.extend(super::shared_detours::status());
         status.extend(super::slot_detours::status());
         status.extend(super::upgrade_detours::status());
+        status.extend(super::slot_type_detours::status());
         status
     }
 }

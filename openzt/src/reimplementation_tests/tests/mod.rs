@@ -67,6 +67,7 @@ pub(crate) mod ztanimaltype;
 pub(crate) mod ztanimaltype_mutators;
 pub(crate) mod ztanimaltype_registry;
 pub(crate) mod ztscenerytype;
+pub(crate) mod ztscenerytype_factory;
 pub(crate) mod ztbuilding;
 pub(crate) mod ztbuilding_geometry;
 pub(crate) mod ztbuilding_lifecycle;

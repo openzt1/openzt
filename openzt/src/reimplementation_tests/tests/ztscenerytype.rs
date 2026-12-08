@@ -286,8 +286,8 @@ pub(crate) fn run_ztscenerytype_detours_enabled_test(failure_log: &mut Option<st
         failures.push("ztscenerytype::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 21 {
-        failures.push(format!("expected 21 detours, found {}", status.len()));
+    if status.len() != 27 {
+        failures.push(format!("expected 27 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
