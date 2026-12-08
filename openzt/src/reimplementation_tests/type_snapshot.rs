@@ -231,7 +231,9 @@ fn buffer_at(mem: &mut Mem, address: u32) -> Option<(u32, u32, u32)> {
     // first byte starts a C string ends where that string does; a pointer to a name that ends elsewhere is a pointer.
     if end != begin {
         if let Some(text) = mem.c_string(begin).filter(|text| text.len() >= 2) {
-            if begin + text.len() as u32 != end {
+            // A run of small ints (`0x2521` reads as `"!%"`) is a vector of ints, not names: no address is below `0x10000`.
+            let small_ints = (end - begin) % 4 == 0 && end - begin <= 0x100 && mem.bytes(begin, end - begin).is_some_and(|content| content.chunks(4).all(|word| word[2] == 0 && word[3] == 0));
+            if begin + text.len() as u32 != end && !small_ints {
                 return None;
             }
         }

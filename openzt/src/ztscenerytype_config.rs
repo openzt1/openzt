@@ -247,7 +247,7 @@ const ENTITY_GET_STRING: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32, 
 /// `ZTBuildingType::pushSatisfier` (`0x460f66`): `__stdcall`, the string by value as three words.
 pub(crate) const PUSH_SATISFIER: FunctionDef<unsafe extern "stdcall" fn(u32, u32, u32)> = FunctionDef::new(0x0046_0f66);
 
-fn module_address(rva: u32) -> u32 {
+pub(crate) fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
 }
 
@@ -255,7 +255,7 @@ fn read_u8(address: u32) -> u8 {
     get_from_memory::<u8>(address)
 }
 
-fn read_u32(address: u32) -> u32 {
+pub(crate) fn read_u32(address: u32) -> u32 {
     get_from_memory::<u32>(address)
 }
 
@@ -287,7 +287,7 @@ fn flag(value: i32) -> u8 {
 // ------------------------------------------------------------------------------------------------------------------
 
 /// `"<name>.ai"` as a NUL-terminated byte buffer.
-fn global_file_path(name: &[u8]) -> Vec<u8> {
+pub(crate) fn global_file_path(name: &[u8]) -> Vec<u8> {
     let mut path = name.to_vec();
     path.extend(c_string_bytes(module_address(data::AI_SUFFIX)));
     path.push(0);

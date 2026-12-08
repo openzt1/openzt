@@ -32,7 +32,7 @@ use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::ztscenerytype_config::{live_support as config_live_support, live_support::real, PUSH_SATISFIER};
 
 const MAX_FAILURES: usize = 40;
-const TAIL_SEED_BASE: u32 = 0x5a5a_0000;
+pub(super) const TAIL_SEED_BASE: u32 = 0x5a5a_0000;
 
 const SCENERY_FLAG_RVA: u32 = 0x0023_f545;
 const BUILDING_FLAG_RVA: u32 = 0x0023_f56e;
@@ -70,19 +70,19 @@ fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
 }
 
-fn fail(failures: &mut Vec<String>, message: String) {
+pub(super) fn fail(failures: &mut Vec<String>, message: String) {
     if failures.len() < MAX_FAILURES {
         failures.push(message);
     }
 }
 
-fn compare<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &str, real_value: T, port_value: T) {
+pub(super) fn compare<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &str, real_value: T, port_value: T) {
     if real_value != port_value {
         fail(failures, format!("{label}: real={real_value:?} port={port_value:?}"));
     }
 }
 
-fn expect<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &str, actual: T, expected: T) {
+pub(super) fn expect<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &str, actual: T, expected: T) {
     if actual != expected {
         fail(failures, format!("{label}: got {actual:?}, expected {expected:?}"));
     }
@@ -311,7 +311,7 @@ pub(crate) fn run_ztscenerytype_config_load_global_test(failure_log: &mut Option
 // ------------------------------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Scenery,
     Food,
     Rubble,
@@ -338,11 +338,11 @@ fn run_port(kind: Kind, this: u32) -> bool {
     }
 }
 
-struct LiveType {
-    address: u32,
-    label: &'static str,
-    size: u32,
-    class_kind: Option<Kind>,
+pub(super) struct LiveType {
+    pub(super) address: u32,
+    pub(super) label: &'static str,
+    pub(super) size: u32,
+    pub(super) class_kind: Option<Kind>,
 }
 
 fn live_family_types() -> Vec<LiveType> {
@@ -382,7 +382,7 @@ fn first_live_animal_type() -> Option<u32> {
     None
 }
 
-fn decode_u32_vector(address: u32) -> (Vec<u32>, u32) {
+pub(super) fn decode_u32_vector(address: u32) -> (Vec<u32>, u32) {
     let (begin, end, capacity) = (get_from_memory::<u32>(address), get_from_memory::<u32>(address + 4), get_from_memory::<u32>(address + 8));
     if begin == 0 || end < begin || end - begin > 0x10_0000 {
         return (Vec::new(), if begin == 0 { 0 } else { u32::MAX });
@@ -391,7 +391,7 @@ fn decode_u32_vector(address: u32) -> (Vec<u32>, u32) {
 }
 
 /// `(key, value)` of every node of a `map<int, int>` whose `{head, size}` pair sits at `address`, in order.
-fn decode_int_map(address: u32) -> Vec<(i32, u32)> {
+pub(super) fn decode_int_map(address: u32) -> Vec<(i32, u32)> {
     walk_nodes(get_from_memory(address)).map(|node| (get_from_memory::<i32>(node + 0x10), get_from_memory::<u32>(node + 0x14))).collect()
 }
 
@@ -409,7 +409,7 @@ fn fresh_map(address: u32) {
 
 /// A scratch clone of `live`: [`clone_type_words`] over the whole class, then the members the scenery loader mutates made
 /// fresh, and the scenery fields seeded.
-fn clone_family_type(live: &LiveType, seeds: Seeds) -> u32 {
+pub(super) fn clone_family_type(live: &LiveType, seeds: Seeds) -> u32 {
     let this = clone_type_words(live.address, seeds, live.size as usize / 4);
     save_to_memory::<u32>(this, class_fixture_vtable(get_from_memory::<u32>(live.address)));
     for offset in (0x100..THOUGHTS).step_by(4) {
@@ -440,18 +440,18 @@ fn use_live_vtable(this: u32, live: u32) {
 
 /// Everything a scenery-family loader can change, with heap addresses replaced by their contents.
 #[derive(Debug, PartialEq)]
-struct FamilyState {
-    base: State,
-    fields: Vec<u32>,
-    thoughts: (Vec<u32>, u32),
-    info_image_name: Vec<u8>,
-    category: Vec<(i32, u32)>,
-    category_size: u32,
-    shape_map: Vec<(i32, u32)>,
-    tail: Vec<u32>,
+pub(super) struct FamilyState {
+    pub(super) base: State,
+    pub(super) fields: Vec<u32>,
+    pub(super) thoughts: (Vec<u32>, u32),
+    pub(super) info_image_name: Vec<u8>,
+    pub(super) category: Vec<(i32, u32)>,
+    pub(super) category_size: u32,
+    pub(super) shape_map: Vec<(i32, u32)>,
+    pub(super) tail: Vec<u32>,
 }
 
-fn decode_family(this: u32, size: u32, kind: Option<Kind>) -> FamilyState {
+pub(super) fn decode_family(this: u32, size: u32, kind: Option<Kind>) -> FamilyState {
     let is_path = kind == Some(Kind::Path);
     let tail = (0x15c..size).step_by(4).filter(|offset| !is_path || !(PATH_SHAPE_MAP..PATH_SHAPE_MAP + 8).contains(offset)).map(|offset| get_from_memory::<u32>(this + offset)).collect();
     FamilyState {

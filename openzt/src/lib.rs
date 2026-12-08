@@ -211,6 +211,8 @@ mod ztanimaltype;
 mod ztscenerytype;
 /// ztscenerytype_config module reimplements the scenery family's small config loaders (global loaders, `pushSatisfier`, the scenery/food/rubble/path `loadCharacteristics_noargs`).
 mod ztscenerytype_config;
+/// ztbuildingtype_config module reimplements `ZTBuildingType`'s large config loaders (`loadCharacteristics_noargs`, `loadColorRepInfo`).
+mod ztbuildingtype_config;
 /// bfoverlaytype module reimplements the overlay and ambient entity-type classes (`BFOverlayType`, `ZTAmbientType`) in place over vanilla memory.
 mod bfoverlaytype;
 /// ztscenerysubtypes module reimplements the fence, path, food, tank wall, tank filter and rubble entity-type classes in place over vanilla memory.
@@ -416,6 +418,7 @@ mod zoo_init {
             ztanimaltype::init();
             ztscenerytype::init();
             ztscenerytype_config::init();
+            ztbuildingtype_config::init();
             bfoverlaytype::init();
             ztscenerysubtypes::init();
         }
