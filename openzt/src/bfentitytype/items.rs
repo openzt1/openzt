@@ -51,6 +51,9 @@ pub struct BFOverlayType {
     pub bfentity_type: BFEntityType, // bytes: 0x100 - 0x0 = 0x100 = 256 bytes
 }
 
+// The constructor only sets the vtable, so the class adds no fields to `BFEntityType`.
+const _: () = assert!(std::mem::size_of::<BFOverlayType>() == 0x100);
+
 impl EntityType for BFOverlayType {
     fn print_config_integers(&self) -> String {
         self.bfentity_type.print_config_integers()
