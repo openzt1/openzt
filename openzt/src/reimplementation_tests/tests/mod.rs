@@ -6,6 +6,7 @@
 //! new test" guide.
 
 pub(crate) mod ambients;
+pub(crate) mod type_snapshot;
 pub(crate) mod bfevent;
 pub(crate) mod bfmove;
 pub(crate) mod bfbehaviorset;

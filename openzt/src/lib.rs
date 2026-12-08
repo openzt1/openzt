@@ -291,8 +291,8 @@ pub mod scripting;
 #[cfg(feature = "reimplementation-tests")]
 pub mod reimplementation_tests;
 
-/// Runtime enable/disable switches for every `#[detour_mod]` detour, used by live tests to run vanilla's body for a set of ports.
-#[cfg(feature = "reimplementation-tests")]
+/// Runtime enable/disable switches for every `#[detour_mod]` detour and per-section switches for large ported loaders, used by live
+/// tests to run vanilla's body for a set of ports. Always compiled so the section check costs nothing outside the live-test build.
 mod detour_toggles;
 
 /// Integration tests that run via detours in live game (for CI)

@@ -99,6 +99,10 @@ pub(super) mod detour_zoo_main {
     /// appending).
     fn always_late_tests() -> Vec<RegisteredTest> {
         let mut tests = vec![
+            // First, so the capture sees the types exactly as vanilla boot left them.
+            RegisteredTest { name: "TYPE_SNAPSHOT_CAPTURE", run: tests::type_snapshot::run_type_snapshot_capture_test },
+            RegisteredTest { name: "TYPE_SNAPSHOT_DECODER", run: tests::type_snapshot::run_type_snapshot_decoder_test },
+            RegisteredTest { name: "TYPE_SNAPSHOT_DIFF", run: tests::type_snapshot::run_type_snapshot_diff_test },
             RegisteredTest { name: "ZTHABITAT_NEIGHBOR_SET_INSERT_CLEAR_MATCHES_REAL", run: tests::zthabitatmgr::run_neighbor_set_insert_clear_matches_real_test },
             RegisteredTest { name: "ZTHABITAT_NEIGHBOR_SET_ERASE_MATCHES_REAL", run: tests::zthabitatmgr::run_neighbor_set_erase_matches_real_test },
             RegisteredTest { name: "ZTHABITAT_SHOW_UNIT_CLUSTER_MATCHES_REAL", run: tests::zthabitatmgr::run_show_unit_cluster_matches_real_test },
@@ -393,6 +397,7 @@ pub(super) mod detour_zoo_main {
             // ATTRACTIVENESS/HAS_KEEPER_ASSIGNED run before the others: both share a
             // `characteristics_dirty` side effect (see their own doc comments), so running them
             // first settles that flag before any other test reads the same live habitats.
+            RegisteredTest { name: "TYPE_SNAPSHOT_LIVE_ZOO", run: tests::type_snapshot::run_type_snapshot_live_zoo_test },
             RegisteredTest { name: "BFENTITY_GEOMETRY_LIVE", run: tests::bfentity_geometry::run_bfentity_geometry_live_test },
             RegisteredTest { name: "BFENTITYTYPE_LEAVES_LIVE", run: tests::bfentitytype_leaves::run_bfentitytype_leaves_live_test },
             RegisteredTest { name: "BFUNITTYPE_SMALL_BODIES_LIVE", run: tests::bfunittype::run_bfunittype_small_bodies_live_test },

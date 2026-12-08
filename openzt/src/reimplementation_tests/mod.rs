@@ -39,6 +39,10 @@ mod battery;
 #[cfg(target_os = "windows")]
 mod tests;
 
+/// Capture/diff fixture for the entity types vanilla loads at boot (see `type-config-loaders-plan.md`).
+#[cfg(target_os = "windows")]
+pub(crate) mod type_snapshot;
+
 /// Redirects the `fwrite`/`fread`-shaped primitives `ZTResearchMgr::save`/`load` (and every other
 /// vanilla `*::save`/`*::load`) go through, to in-memory buffers - lets `battery`'s live
 /// research save/load comparison call the real `.original()` functions without a real save file.
@@ -224,6 +228,25 @@ pub fn init() {
         // `<FN>.original()` directly, which keeps reaching real vanilla in debug builds regardless of
         // hook state.
         crate::zthabitatmgr::init();
+
+        // Switches ports off for the whole process (`OPENZT_DETOURS_OFF`) and restricts split loaders to some sections
+        // (`OPENZT_SECTIONS`) before vanilla boot loads the types - how a vanilla baseline snapshot is taken from a build
+        // that has the ports installed. Must stay after every module `init()` above so those detours are registered.
+        let switched_off = crate::detour_toggles::apply_env_detour_toggles();
+        if !switched_off.is_empty() {
+            tracing::info!("OPENZT_DETOURS_OFF switched off {} detours: {:?}", switched_off.len(), switched_off);
+        }
+        let restricted = crate::detour_toggles::apply_env_section_toggles();
+        if !restricted.is_empty() {
+            tracing::info!("OPENZT_SECTIONS restricted loaders: {:?}", restricted);
+        }
+
+        // Fills every `operator_new` result with a known byte until `TYPE_SNAPSHOT_CAPTURE` has read the boot-loaded types, so the
+        // bytes a constructor or loader never writes (padding, unused fields) read the same in every boot and the snapshots of two
+        // boots can be diffed. Off by default: vanilla boot then sees fresh heap bytes, as in a normal run.
+        if std::env::var_os("OPENZT_TYPE_SNAPSHOT_POISON").is_some() {
+            alloc_poison::set_poison(true);
+        }
 
         unsafe { battery::detour_zoo_main::init_detours() }.is_err().then(|| {
             error!("Error initialising zoo_main detours");
