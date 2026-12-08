@@ -211,6 +211,7 @@ pub fn init() {
         crate::ztanimal::init();
         crate::ztanimaltype::init();
         crate::ztscenerytype::init();
+        crate::ztscenerytype_config::init();
         crate::bfoverlaytype::init();
         crate::ztscenerysubtypes::init();
 

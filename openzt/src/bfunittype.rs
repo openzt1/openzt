@@ -54,7 +54,7 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, GET_KEYS, RELEASE as CONFIG_RELEASE},
+    bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, CONSTRUCTOR_0 as CONFIG_CONSTRUCTOR_FROM_PATH, GET_KEYS, RELEASE as CONFIG_RELEASE},
     bfentitytype::{
         CONSTRUCTOR as ENTITY_CONSTRUCTOR, FIND_ANIM, GET_INT as ENTITY_GET_INT, GET_SOUND_ROOT as ENTITY_GET_SOUND_ROOT, LOAD_ANIMATIONS as ENTITY_LOAD_ANIMATIONS,
         LOAD_BSFUNCTIONS as ENTITY_LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS, LOAD_DATA as ENTITY_LOAD_DATA,
@@ -378,12 +378,58 @@ pub(crate) unsafe fn load_icons_noargs(this: u32) -> bool {
     low_byte_bool(unsafe { ENTITY_LOAD_ICONS.hooked()(this as *const u32, prefix.as_ptr()) })
 }
 
-/// Returns a scratch `BFConfigFile`'s header node to the freelist it was taken from.
-fn return_config_node(head: u32) {
-    if head != 0 {
-        let freelist = module_address(CONFIG_NODE_FREELIST_RVA);
-        save_to_memory::<u32>(head, get_from_memory::<u32>(freelist));
-        save_to_memory::<u32>(freelist, head);
+/// A `BFConfigFile` that lives only for one global loader, built and torn down through vanilla's own helpers (the way a
+/// vanilla stack `BFConfigFile` is): the tree constructor takes the header node from the pool freelist, and tearing it
+/// down clears the tree and puts the header node back. Rust owns the three-word object, never the tree.
+pub(crate) struct ScratchConfig {
+    words: Box<[u32; 3]>,
+}
+
+impl ScratchConfig {
+    /// An empty config over vanilla's tree constructor (`0x401e21`), the shape the unit and scenery loaders build.
+    pub(crate) unsafe fn new_empty() -> Self {
+        let config = Self { words: Box::new([0; 3]) };
+        let comparator = 0u8;
+        unsafe { TREE32_FLAG.original()(config.address() as *const u32, &comparator, 0) };
+        config
+    }
+
+    /// A config built by `BFConfigFile::BFConfigFile(path)` (`0x4b4516`), which loads the file named by the C string at
+    /// `path` itself.
+    pub(crate) unsafe fn from_path(path: u32) -> Self {
+        let config = Self { words: Box::new([0; 3]) };
+        unsafe { CONFIG_CONSTRUCTOR_FROM_PATH.original()(config.address() as *const u32, path as *const u8) };
+        config
+    }
+
+    pub(crate) fn address(&self) -> u32 {
+        self.words.as_ptr() as u32
+    }
+
+    /// The number of entries the tree holds (the word at `+4`).
+    pub(crate) fn entries(&self) -> u32 {
+        self.words[1]
+    }
+
+    pub(crate) unsafe fn release(&self) {
+        unsafe { CONFIG_RELEASE.original()(self.address() as *const u32) };
+    }
+
+    /// `BFConfigFile::attempt`: loads the file named by the NUL-terminated `path`.
+    pub(crate) unsafe fn attempt(&self, path: &[u8]) -> bool {
+        unsafe { CONFIG_ATTEMPT.original()(self.address() as *const u32, path.as_ptr() as *const i8) }
+    }
+
+    /// Clears the tree (vanilla's `0x401e85`) and puts the header node back on the pool freelist.
+    pub(crate) unsafe fn tear_down(self) {
+        let clear_tree: unsafe extern "thiscall" fn(u32) = unsafe { function_at(TREE_CLEAR_CONFIG_ADDRESS) };
+        unsafe { clear_tree(self.address()) };
+        let head = self.words[0];
+        if head != 0 {
+            let freelist = module_address(CONFIG_NODE_FREELIST_RVA);
+            save_to_memory::<u32>(head, get_from_memory::<u32>(freelist));
+            save_to_memory::<u32>(freelist, head);
+        }
     }
 }
 
@@ -401,18 +447,13 @@ pub(crate) unsafe fn load_global_characteristics(this: u32) -> bool {
     path.extend(c_string_bytes(module_address(AI_SUFFIX_RVA)));
     path.push(0);
 
-    let mut config_words = [0u32; 3];
-    let config = config_words.as_mut_ptr() as u32;
-    let comparator = 0u8;
-    unsafe { TREE32_FLAG.original()(config as *const u32, &comparator, 0) };
-    unsafe { CONFIG_RELEASE.original()(config as *const u32) };
-    let attempted = unsafe { CONFIG_ATTEMPT.original()(config as *const u32, path.as_ptr() as *const i8) };
-    unsafe { CONFIG_RELEASE.original()(config as *const u32) };
+    let config = unsafe { ScratchConfig::new_empty() };
+    unsafe { config.release() };
+    let attempted = unsafe { config.attempt(&path) };
+    unsafe { config.release() };
     save_to_memory::<u8>(flag, 1);
-    unsafe { CONFIG_RELEASE.original()(config as *const u32) };
-    let clear_tree: unsafe extern "thiscall" fn(u32) = unsafe { function_at(TREE_CLEAR_CONFIG_ADDRESS) };
-    unsafe { clear_tree(config) };
-    return_config_node(get_from_memory::<u32>(config));
+    unsafe { config.release() };
+    unsafe { config.tear_down() };
     base & attempted
 }
 

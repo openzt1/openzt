@@ -42,6 +42,7 @@ const TYPE_WORDS: usize = 0x40;
 const MAX_FAILURES: usize = 40;
 const BASE_VTABLE: u32 = 0x0062_e28c;
 const VTABLE_WORDS: usize = 0x50;
+const CLASS_VTABLE_WORDS: usize = 0x80;
 const SLOT_GET_CLASS: usize = 0x14 / 4;
 const SLOT_ANIMATIONS: usize = 0x30 / 4;
 const SLOT_SOUNDS: usize = 0x34 / 4;
@@ -108,6 +109,22 @@ fn fixture_vtable() -> u32 {
     static VTABLE: OnceLock<u32> = OnceLock::new();
     *VTABLE.get_or_init(|| {
         let mut slots: Vec<u32> = (0..VTABLE_WORDS as u32).map(|i| get_from_memory::<u32>(BASE_VTABLE + i * 4)).collect();
+        slots[SLOT_GET_CLASS] = fn_address(fake_get_class as extern "thiscall" fn(u32) -> u32);
+        slots[SLOT_ANIMATIONS] = fn_address(fake_animations_config as extern "thiscall" fn(u32) -> u32);
+        slots[SLOT_SOUNDS] = fn_address(fake_sounds_config as extern "thiscall" fn(u32) -> u32);
+        Box::leak(slots.into_boxed_slice()).as_ptr() as u32
+    })
+}
+
+/// The fixture vtable over a concrete class: a copy of `live_vtable` (so slots such as `isUserType`'s `+0x20` are real
+/// rather than the base class's pure virtuals) with the same `getClass` and config overrides as [`fixture_vtable`].
+pub(super) fn class_fixture_vtable(live_vtable: u32) -> u32 {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static VTABLES: OnceLock<Mutex<HashMap<u32, u32>>> = OnceLock::new();
+    let mut vtables = VTABLES.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap();
+    *vtables.entry(live_vtable).or_insert_with(|| {
+        let mut slots: Vec<u32> = (0..CLASS_VTABLE_WORDS as u32).map(|i| get_from_memory::<u32>(live_vtable + i * 4)).collect();
         slots[SLOT_GET_CLASS] = fn_address(fake_get_class as extern "thiscall" fn(u32) -> u32);
         slots[SLOT_ANIMATIONS] = fn_address(fake_animations_config as extern "thiscall" fn(u32) -> u32);
         slots[SLOT_SOUNDS] = fn_address(fake_sounds_config as extern "thiscall" fn(u32) -> u32);
