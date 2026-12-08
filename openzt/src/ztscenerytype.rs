@@ -3,10 +3,11 @@
 //! (`operator_new`) and live for the whole session; Rust only reads them in place through the `#[repr(C)]` mirrors in
 //! [`crate::bfentitytype`] (`ZTSceneryType`, `ZTBuildingType`).
 //!
-//! Detoured so far (fourteen entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the
-//! accessors `getHelpID`, `getNumThoughts`, `getRandomThought`, `isWalkableBy`, `isZooGate`, and the three bodies the
+//! Detoured so far (twenty entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the
+//! accessors `getHelpID`, `getNumThoughts`, `getRandomThought`, `isWalkableBy`, `isZooGate`, the three bodies the
 //! generated table files under `ztbuildingtype` but that belong to `ZTSceneryType` (`getSwims`, `getOnlySwims`,
-//! `getSoundRoot`). Each is at least 6 bytes in vanilla, so retour can patch it. `getPurchaseCost` (`FLD [ECX+0x100]; RET`),
+//! `getSoundRoot`), and the six building slot queries (`getSlotLoc`, `getSlotExit`, `getSlotEntrances`, `getSlotOrdering`,
+//! `getSlotDrawLoc`, `getSlotIsExitOnWater`). Each is at least 6 bytes in vanilla, so retour can patch it. `getPurchaseCost` (`FLD [ECX+0x100]; RET`),
 //! `getNameID` (also `ZTAmbientType::getHelpID`), `vf_return0` and `initStatusVars` stay vanilla: they are forwarding stubs
 //! shared with other classes, with nothing to port.
 //!
@@ -26,27 +27,37 @@
 //! then the virtual `getClass`; building against its tag, the scenery tag, then the virtual `getClass`. Every answer is a
 //! clean `0`/`1`.
 //!
+//! ## Slot queries
+//! Every query computes `count = (slots_end - slots_begin) / 0x88` and tests the index with an *unsigned* compare, so a
+//! negative index is out of range. Out of range, `getSlotLoc`/`getSlotExit`/`getSlotDrawLoc` zero the three-word out
+//! position, `getSlotEntrances` leaves an empty `{0, 0, 0}` vector, `getSlotOrdering` returns `0` and
+//! `getSlotIsExitOnWater` returns `0`. `getSlotEntrances` builds its out vector through vanilla's `vector<12 bytes>(n)`
+//! constructor (`0x4162f6`), so the buffer comes from the pool the caller frees it into.
+//!
 //! ## Differences from vanilla
+//! - `getSlotDrawLoc` for a slot with no draw-location array (null begin pointer) zeroes the out position (vanilla
+//!   dereferences null). Its draw-order argument stays unchecked, as in vanilla.
 //! - `getNumThoughts` for a user type whose thought-vector pointer is null returns `0` (vanilla dereferences it).
 //! - `isWalkableBy` with an entity whose type is null behaves like a null entity (vanilla dereferences the type).
 //! - `isZooGate` returns a clean `0`/`1` (vanilla defines only `AL`).
 
 use std::ffi::c_void;
-use std::mem::offset_of;
+use std::mem::{offset_of, size_of};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfconfigfile::GET_KEYS,
     bfentitytype::{IS_USER_TYPE, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
 };
+use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::bfentity::ENTITY_TYPE;
-use crate::bfentitytype::{BFEntityType, ZTSceneryType};
+use crate::bfentitytype::{BFEntityType, ZTBuildingSlotType, ZTBuildingType, ZTSceneryType};
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
-use crate::util::{get_from_memory, low_byte_bool, virtual_method};
+use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::{c_string_bytes, object_bytes};
 use crate::zthabitat::next_game_random;
 use crate::ztanimaltype::class_tag as animal_class_tag;
@@ -77,7 +88,25 @@ const RUBBLEABLE: u32 = offset_of!(BFEntityType, rubbleable) as u32;
 /// otherwise could not.
 const ANIMAL_BLOCKED_BYTE: u32 = 0x3b0;
 
+const SLOTS: u32 = offset_of!(ZTBuildingType, slots) as u32;
+const SLOT_SIZE: u32 = size_of::<ZTBuildingSlotType>() as u32;
+const SLOT_POSITION: u32 = offset_of!(ZTBuildingSlotType, position) as u32;
+const SLOT_ENTRANCES: u32 = offset_of!(ZTBuildingSlotType, entrances) as u32;
+const SLOT_EXIT_POSITION: u32 = offset_of!(ZTBuildingSlotType, exit_position) as u32;
+const SLOT_EXIT_ON_WATER: u32 = offset_of!(ZTBuildingSlotType, exit_on_water) as u32;
+const SLOT_DRAW_POSITIONS: u32 = offset_of!(ZTBuildingSlotType, draw_positions) as u32;
+const SLOT_DRAW_ORDERS: u32 = offset_of!(ZTBuildingSlotType, draw_orders) as u32;
+/// A position or entrance: three `i32`s.
+const POSITION_SIZE: u32 = 12;
+
+/// `vector<12-byte element>::vector(count, &allocator)` (`0x4162f6`, thiscall, `RET 8`, returns `this`): zeroes the
+/// `{begin, end, capacity}` triple at `this`, then for a non-zero `count` takes `count * 12` bytes from the pool and sets
+/// `begin = end = buffer`, `capacity = buffer + count * 12`. The second argument is never read.
+const POSITION_VECTOR_WITH_CAPACITY: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32) -> u32> = FunctionDef::new(0x0041_62f6);
+
 const _: () = {
+    assert!(SLOTS == 0x1ac && SLOT_SIZE == 0x88 && SLOT_POSITION == 0 && SLOT_ENTRANCES == 0x0c && SLOT_EXIT_POSITION == 0x24);
+    assert!(SLOT_EXIT_ON_WATER == 0x48 && SLOT_DRAW_POSITIONS == 0x4c && SLOT_DRAW_ORDERS == 0x58);
     assert!(HELP_ID == 0x108 && SWIMS == 0x12f && ONLY_SWIMS == 0x133);
     assert!(USED_THOUGHTS == 0x13c && USER_DATA == 0x78 && RUBBLEABLE == 0x59);
 };
@@ -238,6 +267,100 @@ pub(crate) unsafe fn get_sound_root(this: u32, out: u32) -> u32 {
     out
 }
 
+/// The record of slot `index`, or `None` when `index` is not below the slot count. The count is the signed quotient of the
+/// vector's byte length by the record size and the compare is unsigned, as vanilla's is.
+fn slot_record(this: u32, index: u32) -> Option<u32> {
+    let begin: u32 = get_from_memory(this + SLOTS);
+    let end: u32 = get_from_memory(this + SLOTS + 4);
+    let count = (end.wrapping_sub(begin) as i32) / SLOT_SIZE as i32;
+    if index >= count as u32 {
+        return None;
+    }
+    Some(begin.wrapping_add(index.wrapping_mul(SLOT_SIZE)))
+}
+
+fn copy_position(out: u32, source: u32) {
+    for word in 0..3 {
+        save_to_memory(out + word * 4, get_from_memory::<u32>(source + word * 4));
+    }
+}
+
+fn zero_position(out: u32) {
+    for word in 0..3 {
+        save_to_memory(out + word * 4, 0u32);
+    }
+}
+
+/// `ZTBuildingType::getSlotLoc` (`0x5ad2f1`): the slot's position written to `out`, which is returned.
+pub(crate) unsafe fn get_slot_loc(this: u32, out: u32, index: u32) -> u32 {
+    match slot_record(this, index) {
+        Some(record) => copy_position(out, record + SLOT_POSITION),
+        None => zero_position(out),
+    }
+    out
+}
+
+/// `ZTBuildingType::getSlotExit` (`0x4a7007`): the slot's exit position written to `out`, which is returned.
+pub(crate) unsafe fn get_slot_exit(this: u32, out: u32, index: u32) -> u32 {
+    match slot_record(this, index) {
+        Some(record) => copy_position(out, record + SLOT_EXIT_POSITION),
+        None => zero_position(out),
+    }
+    out
+}
+
+/// `ZTBuildingType::getSlotEntrances` (`0x42b29f`): fills the vector at `out` with a copy of the slot's entrance positions
+/// (an empty vector when `index` is out of range) and returns `out`. The buffer is a vanilla pool allocation the caller frees.
+pub(crate) unsafe fn get_slot_entrances(this: u32, out: u32, index: u32) -> u32 {
+    let Some(record) = slot_record(this, index) else {
+        for word in 0..3 {
+            save_to_memory(out + word * 4, 0u32);
+        }
+        return out;
+    };
+    let begin: u32 = get_from_memory(record + SLOT_ENTRANCES);
+    let end: u32 = get_from_memory(record + SLOT_ENTRANCES + 4);
+    let count = ((end.wrapping_sub(begin) as i32) / POSITION_SIZE as i32).max(0) as u32;
+    let allocator_argument = 0u32;
+    unsafe { POSITION_VECTOR_WITH_CAPACITY.hooked()(out, count, &allocator_argument as *const u32 as u32) };
+    let buffer: u32 = get_from_memory(out);
+    if buffer != 0 {
+        for element in 0..count {
+            copy_position(buffer + element * POSITION_SIZE, begin + element * POSITION_SIZE);
+        }
+        save_to_memory(out + 4, buffer + count * POSITION_SIZE);
+    }
+    out
+}
+
+/// `ZTBuildingType::getSlotOrdering` (`0x59fae3`): the address of the slot's ordering vector number `order` (an unchecked
+/// `12`-byte stride), or `0` for an out-of-range slot.
+pub(crate) unsafe fn get_slot_ordering(this: u32, index: u32, order: i32) -> u32 {
+    match slot_record(this, index) {
+        Some(record) => record.wrapping_add((order as u32).wrapping_mul(12)).wrapping_add(SLOT_DRAW_ORDERS),
+        None => 0,
+    }
+}
+
+/// `ZTBuildingType::getSlotDrawLoc` (`0x5a94ec`): draw position number `order` of the slot written to `out`, which is
+/// returned. A slot with no draw positions, like an out-of-range one, gives zeros.
+pub(crate) unsafe fn get_slot_draw_loc(this: u32, out: u32, index: u32, order: i32) -> u32 {
+    let draw_positions = slot_record(this, index).map(|record| get_from_memory::<u32>(record + SLOT_DRAW_POSITIONS)).filter(|&begin| begin != 0);
+    match draw_positions {
+        Some(begin) => copy_position(out, begin.wrapping_add((order as u32).wrapping_mul(POSITION_SIZE))),
+        None => zero_position(out),
+    }
+    out
+}
+
+/// `ZTBuildingType::getSlotIsExitOnWater` (`0x4a4a0f`): the slot's exit-on-water byte, `0` for an out-of-range slot.
+pub(crate) unsafe fn get_slot_is_exit_on_water(this: u32, index: u32) -> u32 {
+    match slot_record(this, index) {
+        Some(record) => get_from_memory::<u8>(record + SLOT_EXIT_ON_WATER) as u32,
+        None => 0,
+    }
+}
+
 #[detour_mod]
 mod scenery_detours {
     use super::*;
@@ -385,6 +508,72 @@ mod shared_detours {
     }
 }
 
+/// The six `ZTBuildingType` slot queries. `getSlotLoc`, `getSlotExit` and `getSlotDrawLoc` are filed in `generated.rs` as
+/// returning nothing, but vanilla's `ZTBuilding::getSlotLoc`/`getSlotExit`/`getSlotDrawLoc` read the out pointer back from
+/// `EAX`, so their entries are redefined here with the real `-> out` return until a regeneration corrects them.
+#[detour_mod]
+mod slot_detours {
+    use super::*;
+    use openzt_detour::generated::ztbuildingtype::{GET_SLOT_ENTRANCES, GET_SLOT_IS_EXIT_ON_WATER, GET_SLOT_ORDERING};
+
+    const GET_SLOT_LOC: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32) -> u32> = FunctionDef::new(0x005a_d2f1);
+    const GET_SLOT_EXIT: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32) -> u32> = FunctionDef::new(0x004a_7007);
+    const GET_SLOT_DRAW_LOC: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32, i32) -> u32> = FunctionDef::new(0x005a_94ec);
+
+    #[detour(GET_SLOT_LOC)]
+    unsafe extern "thiscall" fn get_slot_loc_detour(this: u32, out: u32, index: u32) -> u32 {
+        unsafe { get_slot_loc(this, out, index) }
+    }
+
+    #[detour(GET_SLOT_EXIT)]
+    unsafe extern "thiscall" fn get_slot_exit_detour(this: u32, out: u32, index: u32) -> u32 {
+        unsafe { get_slot_exit(this, out, index) }
+    }
+
+    #[detour(GET_SLOT_ENTRANCES)]
+    unsafe extern "thiscall" fn get_slot_entrances_detour(this: *const u32, out: *const u32, index: u32) -> *const u32 {
+        unsafe { get_slot_entrances(this as u32, out as u32, index) as *const u32 }
+    }
+
+    #[detour(GET_SLOT_ORDERING)]
+    unsafe extern "thiscall" fn get_slot_ordering_detour(this: *const u32, index: u32, order: i32) -> i32 {
+        unsafe { get_slot_ordering(this as u32, index, order) as i32 }
+    }
+
+    #[detour(GET_SLOT_DRAW_LOC)]
+    unsafe extern "thiscall" fn get_slot_draw_loc_detour(this: u32, out: u32, index: u32, order: i32) -> u32 {
+        unsafe { get_slot_draw_loc(this, out, index, order) }
+    }
+
+    #[detour(GET_SLOT_IS_EXIT_ON_WATER)]
+    unsafe extern "thiscall" fn get_slot_is_exit_on_water_detour(this: *const u32, index: u32) -> u32 {
+        unsafe { get_slot_is_exit_on_water(this as u32, index) }
+    }
+
+    /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod test_real {
+        pub(crate) fn get_slot_loc(this: u32, out: u32, index: u32) -> u32 {
+            unsafe { super::GET_SLOT_LOC_DETOUR.call(this, out, index) }
+        }
+        pub(crate) fn get_slot_exit(this: u32, out: u32, index: u32) -> u32 {
+            unsafe { super::GET_SLOT_EXIT_DETOUR.call(this, out, index) }
+        }
+        pub(crate) fn get_slot_entrances(this: u32, out: u32, index: u32) -> u32 {
+            unsafe { super::GET_SLOT_ENTRANCES_DETOUR.call(this as *const u32, out as *const u32, index) as u32 }
+        }
+        pub(crate) fn get_slot_ordering(this: u32, index: u32, order: i32) -> u32 {
+            unsafe { super::GET_SLOT_ORDERING_DETOUR.call(this as *const u32, index, order) as u32 }
+        }
+        pub(crate) fn get_slot_draw_loc(this: u32, out: u32, index: u32, order: i32) -> u32 {
+            unsafe { super::GET_SLOT_DRAW_LOC_DETOUR.call(this, out, index, order) }
+        }
+        pub(crate) fn get_slot_is_exit_on_water(this: u32, index: u32) -> u32 {
+            unsafe { super::GET_SLOT_IS_EXIT_ON_WATER_DETOUR.call(this as *const u32, index) }
+        }
+    }
+}
+
 static INITIALISED: AtomicBool = AtomicBool::new(false);
 
 /// Installs this module's detours. Called from both `lib.rs`'s boot cascade and `reimplementation_tests::init()`.
@@ -398,6 +587,9 @@ pub fn init() {
     if let Err(e) = unsafe { shared_detours::init_detours() } {
         error!("Failed to initialise ztscenerytype shared detours: {e:?}");
     }
+    if let Err(e) = unsafe { slot_detours::init_detours() } {
+        error!("Failed to initialise ztscenerytype slot detours: {e:?}");
+    }
     INITIALISED.store(true, Ordering::SeqCst);
 }
 
@@ -410,17 +602,19 @@ pub(crate) mod live_support {
     pub(crate) use super::building_detours::test_real as building_real;
     pub(crate) use super::scenery_detours::test_real as scenery_real;
     pub(crate) use super::shared_detours::test_real as shared_real;
+    pub(crate) use super::slot_detours::test_real as slot_real;
 
     /// Whether [`super::init`] has run: a second check on the `reimplementation_tests::init()` wiring.
     pub(crate) fn initialised() -> bool {
         INITIALISED.load(Ordering::SeqCst)
     }
 
-    /// `(name, is_enabled)` per detour, over the three detour modules.
+    /// `(name, is_enabled)` per detour, over the four detour modules.
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         let mut status = super::scenery_detours::status();
         status.extend(super::building_detours::status());
         status.extend(super::shared_detours::status());
+        status.extend(super::slot_detours::status());
         status
     }
 }
