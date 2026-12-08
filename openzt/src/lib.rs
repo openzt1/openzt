@@ -211,6 +211,8 @@ mod ztanimaltype;
 mod ztscenerytype;
 /// bfoverlaytype module reimplements the overlay and ambient entity-type classes (`BFOverlayType`, `ZTAmbientType`) in place over vanilla memory.
 mod bfoverlaytype;
+/// ztscenerysubtypes module reimplements the fence, path, food, tank wall, tank filter and rubble entity-type classes in place over vanilla memory.
+mod ztscenerysubtypes;
 /// ztguest module reimplements ZTGuest's three megatile-reading methods (fCrowdDensityMegatile/
 /// fEstheticBonusMegatile/fStinkyMegatile) - closes the last vanilla read path into ZTMegatileMgr's grid.
 mod ztguest;
@@ -412,6 +414,7 @@ mod zoo_init {
             ztanimaltype::init();
             ztscenerytype::init();
             bfoverlaytype::init();
+            ztscenerysubtypes::init();
         }
         unsafe { LOAD_LANG_DLLS_DETOUR.call(this) }
     }

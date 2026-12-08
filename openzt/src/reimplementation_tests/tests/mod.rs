@@ -71,6 +71,7 @@ pub(crate) mod ztscenerytype_factory;
 pub(crate) mod ztscenerytype_roots;
 pub(crate) mod bfoverlaytype;
 pub(crate) mod bfoverlaytype_factory;
+pub(crate) mod ztscenerysubtypes;
 pub(crate) mod ztbuilding;
 pub(crate) mod ztbuilding_geometry;
 pub(crate) mod ztbuilding_lifecycle;
