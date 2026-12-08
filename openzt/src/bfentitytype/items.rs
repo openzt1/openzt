@@ -17,6 +17,11 @@ pub struct ZTFoodType {
     pub keeper_food_type: u32, // 0x168
 }
 
+const _: () = {
+    assert!(std::mem::offset_of!(ZTFoodType, keeper_food_type) == 0x168);
+    assert!(std::mem::size_of::<ZTFoodType>() == 0x16C);
+};
+
 impl EntityType for ZTFoodType {
     fn print_config_integers(&self) -> String {
         format!("{}\ncKeeperFoodType: {}\n", self.ztscenerytype.print_config_integers(), self.keeper_food_type)

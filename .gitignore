@@ -5,6 +5,7 @@
 .idea
 .openzt-build-state
 private/
+/orchestrator/
 .claude/plans/
 .temp/
 openzt/plans/

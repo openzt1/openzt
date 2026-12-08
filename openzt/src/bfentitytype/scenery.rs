@@ -325,6 +325,11 @@ pub struct ZTRubbleType {
     pub explosion_sound_atten: i32, // 0x16C
 }
 
+const _: () = {
+    assert!(std::mem::offset_of!(ZTRubbleType, explosion_sound_atten) == 0x16C);
+    assert!(std::mem::size_of::<ZTRubbleType>() == 0x170);
+};
+
 impl ZTRubbleType {
     fn get_explosion_sound(&self) -> String {
         let obj_ptr = self as *const ZTRubbleType as u32;
