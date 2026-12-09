@@ -69,12 +69,14 @@ const FORCE_POINTERS: &[(&str, u32, u32)] = &[
     ("ZTSceneryType", 0x13c, 0x148),
     ("ZTBuildingType", 0x13c, 0x148),
     ("ZTBuildingType", 0x14c, 0x154),
+    ("ZTBuildingType", 0x168, 0x16c),
     ("ZTBuildingType", 0x234, 0x23c),
 ];
 
 /// `(class, start offset, end offset)` ranges of integers (packed shorts, flags) that must print as hex: a value like
 /// `0x850064` reads as a heap address whenever that address happens to be mapped, which differs between boots.
 const FORCE_INTS: &[(&str, u32, u32)] = &[
+    ("*", 0x5c, 0x64),
     ("ZTAnimalType", 0x10c, 0x110),
     ("ZTAnimalType", 0x154, 0x158),
     ("ZTSceneryType", 0x12c, 0x138),
@@ -231,9 +233,20 @@ fn buffer_at(mem: &mut Mem, address: u32) -> Option<(u32, u32, u32)> {
     // first byte starts a C string ends where that string does; a pointer to a name that ends elsewhere is a pointer.
     if end != begin {
         if let Some(text) = mem.c_string(begin).filter(|text| text.len() >= 2) {
-            // A run of small ints (`0x2521` reads as `"!%"`) is a vector of ints, not names: no address is below `0x10000`.
-            let small_ints = (end - begin) % 4 == 0 && end - begin <= 0x100 && mem.bytes(begin, end - begin).is_some_and(|content| content.chunks(4).all(|word| word[2] == 0 && word[3] == 0));
-            if begin + text.len() as u32 != end && !small_ints {
+            // A run of small ints (`0x2521` reads as `"!%"`) or heap pointers whose low bytes happen to be two
+            // printable ASCII bytes followed by NUL (`0x0b003120` reads as `" 1"`) is a vector, not a C string.
+            let small_ints = (end - begin) % 4 == 0
+                && end - begin <= 0x100
+                && mem.bytes(begin, end - begin).is_some_and(|content| content.chunks(4).all(|word| word[2] == 0 && word[3] == 0));
+            let ptr_elements = (end - begin) % 4 == 0
+                && end - begin <= 0x100
+                && mem.bytes(begin, end - begin).is_some_and(|content| {
+                    content.chunks(4).all(|word| {
+                        let ptr = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+                        ptr >= 0x10000 && !mem.in_image(ptr) && mem.readable(ptr, 1)
+                    })
+                });
+            if begin + text.len() as u32 != end && !small_ints && !ptr_elements {
                 return None;
             }
         }
@@ -292,7 +305,7 @@ struct Decoder<'a> {
 }
 
 fn ranges_for(table: &[(&str, u32, u32)], class: &str) -> Vec<(u32, u32)> {
-    table.iter().filter(|&&(label, _, _)| label == class).map(|&(_, start, end)| (start, end)).collect()
+    table.iter().filter(|&&(label, _, _)| label == "*" || label == class).map(|&(_, start, end)| (start, end)).collect()
 }
 
 impl<'a> Decoder<'a> {

@@ -219,6 +219,8 @@ mod ztanimaltype_config;
 mod ztstafftype_config;
 /// ztguesttype_config module reimplements `ZTGuestType`'s seven config and resource loaders.
 mod ztguesttype_config;
+/// type_members module reimplements the twelve entity-type `loadTypeMembers` boot loaders.
+mod type_members;
 /// bfoverlaytype module reimplements the overlay and ambient entity-type classes (`BFOverlayType`, `ZTAmbientType`) in place over vanilla memory.
 mod bfoverlaytype;
 /// ztscenerysubtypes module reimplements the fence, path, food, tank wall, tank filter and rubble entity-type classes in place over vanilla memory.
@@ -428,6 +430,7 @@ mod zoo_init {
             ztanimaltype_config::init();
             ztstafftype_config::init();
             ztguesttype_config::init();
+            type_members::init();
             bfoverlaytype::init();
             ztscenerysubtypes::init();
         }

@@ -216,6 +216,7 @@ pub fn init() {
         crate::ztanimaltype_config::init();
         crate::ztstafftype_config::init();
         crate::ztguesttype_config::init();
+        crate::type_members::init();
         crate::bfoverlaytype::init();
         crate::ztscenerysubtypes::init();
 
