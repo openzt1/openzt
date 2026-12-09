@@ -502,6 +502,62 @@ pub(crate) fn run_bfentitytype_set_type_test(failure_log: &mut Option<std::fs::F
             }
         }
     }
+
+    // Synthetic-config cases using Stage 0's SyntheticConfig harness:
+    // 1. Non-empty type name + synthetic config path loads the config into both poles identically.
+    // 2. Empty type name + synthetic config path returns early without loading the config.
+    {
+        use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
+
+        let synth = SyntheticConfig::new("[Characteristics/Integers]\ncSetTypeTestKey = 42\n");
+        let synth_path = c_string(synth.path());
+        let empty_path = c_string("");
+        // Run one pole at a time (as in `BFENTITYTYPE_CONSTRUCTOR_LIVE`) so the two poles do not share a live
+        // `BFConfigFile` resource reference across teardown.
+        for (case_name, new_name, expect_loaded) in [("synth_loaded", "openzt_synth_loaded", true), ("synth_empty_name", "", false)] {
+            let (init_type, init_sub) = (VanillaString::new("openzt_init"), VanillaString::new("sub"));
+            let replacement = VanillaString::new(new_name);
+            let mut results = Vec::new();
+            for pole in 0..2 {
+                let fixture = Fixture::new(0xa5a5_a5a5);
+                if pole == 0 {
+                    real::constructor(fixture.address(), init_type.as_ptr() as u32, init_sub.as_ptr() as u32, empty_path.as_ptr() as u32);
+                    real::set_type(fixture.address(), replacement.as_ptr() as u32, synth_path.as_ptr() as u32);
+                } else {
+                    unsafe {
+                        CONSTRUCTOR.hooked()(
+                            fixture.address() as *const u32,
+                            init_type.as_ptr(),
+                            init_sub.as_ptr(),
+                            empty_path.as_ptr() as *const i8,
+                        );
+                        SET_TYPE.hooked()(
+                            fixture.address() as *const u32,
+                            replacement.as_ptr() as *const u32,
+                            synth_path.as_ptr() as *const i8,
+                        );
+                    }
+                }
+                let str_state = string_state(fixture.address() + 0x98);
+                let cfg_tree = tree_shape(fixture.address() + 0x80);
+                let before_destroy = pool_lengths();
+                if pole == 0 {
+                    real::destructor(fixture.address());
+                } else {
+                    unsafe { DESTRUCTOR_0.hooked()(fixture.address() as *const u32) };
+                }
+                let after_destroy = pool_lengths();
+                let destroy_delta: Vec<i64> = before_destroy.iter().zip(&after_destroy).map(|(a, b)| *b as i64 - *a as i64).collect();
+                results.push((str_state, cfg_tree, destroy_delta));
+            }
+            compare(&mut failures, &format!("{case_name}: string"), results[0].0.clone(), results[1].0.clone());
+            compare(&mut failures, &format!("{case_name}: config tree"), results[0].1, results[1].1);
+            compare(&mut failures, &format!("{case_name}: destroy pool delta"), results[0].2.clone(), results[1].2.clone());
+            expect(&mut failures, &format!("{case_name}: config loaded"), results[1].1.0 > 0, expect_loaded);
+            runs += 1;
+        }
+    }
+
     write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs}"));
     finish_test(test_name, failures, failure_log)
 }

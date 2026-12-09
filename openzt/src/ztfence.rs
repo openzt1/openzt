@@ -49,7 +49,6 @@ use openzt_detour::{
         standalone::SET_NEEDS_ORDER_RECALCULATE,
         zthabitat::GET_GATE as HABITAT_GET_GATE,
         zthabitatmgr::{FENCE_PLACED, FENCE_REMOVED, RECALCULATE_DETERIORATION, REPLACE_GATE},
-        ztfencetype::{GET_CLOSE_SOUND as ZTFENCETYPE_GET_CLOSE_SOUND, GET_OPEN_SOUND as ZTFENCETYPE_GET_OPEN_SOUND},
         ztfence::{
             ADD_TO_MAP, CAN_DETERIORATE, CLOSE_GATE, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, DIRTY_HABITAT_ESCAPABILITY, GET_DETERIORATION, GET_DOES_NOT_DETERIORATE, GET_ESTHETIC_BONUS, GET_HEIGHT,
             GET_MWTILE, GET_SELL_PRICE, HAS_EDGE_NEIGHBOR, IS_ELECTRIFIED, IS_WORTH_FIXING, JUMP_TILE_EDGE, LOAD, MAKE_FENCE, MAKE_GATE, INIT_AFTER_LOAD, MORPH, OPEN_GATE, REMOVE_FROM_MAP, SAVE, SET_ANIMATION, SET_BROKEN,
@@ -435,7 +434,7 @@ pub(crate) unsafe fn update_animation(this: u32, step: u32) {
 pub(crate) unsafe fn open_gate(this: u32) {
     save_to_memory(this + GATE_OPEN, 1u8);
     save_to_memory(this + GATE_ANIMATING, 1u8);
-    let sound = fence_type(this).map_or(0, |entity_type| unsafe { ZTFENCETYPE_GET_OPEN_SOUND.original()(entity_type as *const c_void) as u32 });
+    let sound = fence_type(this).map_or(0, |entity_type| unsafe { crate::ztscenerysubtypes::fence_get_open_sound(entity_type) as u32 });
     unsafe { set_animation(this, 0, sound) };
 }
 
@@ -444,7 +443,7 @@ pub(crate) unsafe fn open_gate(this: u32) {
 pub(crate) unsafe fn close_gate(this: u32) {
     save_to_memory(this + GATE_OPEN, 0u8);
     save_to_memory(this + GATE_ANIMATING, 1u8);
-    let sound = fence_type(this).map_or(0, |entity_type| unsafe { ZTFENCETYPE_GET_CLOSE_SOUND.original()(entity_type as *const c_void) as u32 });
+    let sound = fence_type(this).map_or(0, |entity_type| unsafe { crate::ztscenerysubtypes::fence_get_close_sound(entity_type) as u32 });
     unsafe { set_animation(this, 1, sound) };
 }
 

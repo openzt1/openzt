@@ -509,6 +509,66 @@ pub(crate) unsafe fn fence_get_anim_root(this: u32, out: u32) -> u32 {
     unsafe { BASE_GET_ANIM_ROOT.hooked()(this as *const u32, out as *const c_void) as u32 }
 }
 
+/// `SNDSound`'s vtable (`0x00630bc0`) and `GLOBAL_DX8SndMgr` (`0x006380a8`), as RVAs from `zoo.exe`.
+const SNDSOUND_VTABLE_RVA: u32 = 0x0023_0bc0;
+const DX8_SND_MGR_RVA: u32 = 0x0023_80a8;
+const SNDSOUND_SIZE: u32 = 8;
+const SNDSOUND_SLOT_ATTEMPT: u32 = 0x08;
+const SNDSOUND_SLOT_VALID: u32 = 0x14;
+const SNDSOUND_SLOT_SET_ATTENUATION: u32 = 0x48;
+
+const FENCE_OPEN_SOUND_ATTEN: u32 = 0x17c;
+const FENCE_CLOSE_SOUND_ATTEN: u32 = 0x180;
+const FENCE_OPEN_SOUND_NAME: u32 = 0x188;
+const FENCE_CLOSE_SOUND_NAME: u32 = 0x18c;
+const FENCE_OPEN_SOUND_OBJECT: u32 = 0x19c;
+const FENCE_CLOSE_SOUND_OBJECT: u32 = 0x1a0;
+
+/// Lazy-cached `SNDSound` builder shared by `ZTFenceType::getOpenSound` (`0x4269b5`) and `getCloseSound` (`0x4268b7`).
+/// Returns the cached `SNDSound*` if already built, `0` when the type names no sound (or `operator_new` fails; vanilla
+/// dereferences null on OOM), or else allocates an 8-byte `SNDSound`, attempts to load the named sound through
+/// `GLOBAL_DX8SndMgr`, applies the attenuation when valid, and caches the pointer.
+unsafe fn fence_get_sound(this: u32, cached_off: u32, name_off: u32, atten_off: u32) -> i32 {
+    let cached = get_from_memory::<u32>(this + cached_off);
+    if cached != 0 {
+        return cached as i32;
+    }
+    let name = get_from_memory::<u32>(this + name_off);
+    if name == 0 {
+        return 0;
+    }
+    let sound = unsafe { OPERATOR_NEW.hooked()(SNDSOUND_SIZE) } as u32;
+    if sound == 0 {
+        return 0;
+    }
+    save_to_memory::<u32>(sound + 4, 0);
+    save_to_memory::<u32>(sound, module_address(SNDSOUND_VTABLE_RVA));
+    save_to_memory::<u32>(this + cached_off, sound);
+
+    let snd_mgr = get_from_memory::<u32>(module_address(DX8_SND_MGR_RVA));
+    let attempt: unsafe extern "thiscall" fn(u32, u32, u32) = unsafe { virtual_method(sound, SNDSOUND_SLOT_ATTEMPT) };
+    unsafe { attempt(sound, snd_mgr, name) };
+
+    let sound = get_from_memory::<u32>(this + cached_off);
+    let valid: unsafe extern "thiscall" fn(u32) -> u8 = unsafe { virtual_method(sound, SNDSOUND_SLOT_VALID) };
+    if unsafe { valid(sound) } != 0 {
+        let sound = get_from_memory::<u32>(this + cached_off);
+        let set_atten: unsafe extern "thiscall" fn(u32, i32) = unsafe { virtual_method(sound, SNDSOUND_SLOT_SET_ATTENUATION) };
+        unsafe { set_atten(sound, get_from_memory::<i32>(this + atten_off)) };
+    }
+    get_from_memory::<i32>(this + cached_off)
+}
+
+/// `ZTFenceType::getOpenSound` (`0x4269b5`): lazy-cached open `SNDSound*`, or `0`.
+pub(crate) unsafe fn fence_get_open_sound(this: u32) -> i32 {
+    unsafe { fence_get_sound(this, FENCE_OPEN_SOUND_OBJECT, FENCE_OPEN_SOUND_NAME, FENCE_OPEN_SOUND_ATTEN) }
+}
+
+/// `ZTFenceType::getCloseSound` (`0x4268b7`): lazy-cached close `SNDSound*`, or `0`.
+pub(crate) unsafe fn fence_get_close_sound(this: u32) -> i32 {
+    unsafe { fence_get_sound(this, FENCE_CLOSE_SOUND_OBJECT, FENCE_CLOSE_SOUND_NAME, FENCE_CLOSE_SOUND_ATTEN) }
+}
+
 /// Allocates `size` bytes with vanilla's `operator_new` and runs `construct` over the block; null when the allocation fails.
 unsafe fn create_with(size: usize, construct: impl FnOnce(u32) -> u32) -> u32 {
     let memory = unsafe { OPERATOR_NEW.hooked()(size as u32) } as u32;
@@ -551,7 +611,7 @@ pub(crate) unsafe fn rubble_create_entity(this: u32) -> u32 {
 #[detour_mod]
 mod fence_detours {
     use super::*;
-    use openzt_detour::generated::ztfencetype::{CONSTRUCTOR, CREATE_ENTITY, GET_ANIM_ROOT, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztfencetype::{CONSTRUCTOR, CREATE_ENTITY, GET_ANIM_ROOT, GET_CLASS, GET_CLOSE_SOUND, GET_OPEN_SOUND, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(CONSTRUCTOR)]
     unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
@@ -561,6 +621,16 @@ mod fence_detours {
     #[detour(GET_ANIM_ROOT)]
     unsafe extern "thiscall" fn get_anim_root_detour(this: *const u32, out: *const c_void) -> *const u32 {
         unsafe { fence_get_anim_root(this as u32, out as u32) as *const u32 }
+    }
+
+    #[detour(GET_OPEN_SOUND)]
+    unsafe extern "thiscall" fn get_open_sound_detour(this: *const c_void) -> i32 {
+        unsafe { fence_get_open_sound(this as u32) }
+    }
+
+    #[detour(GET_CLOSE_SOUND)]
+    unsafe extern "thiscall" fn get_close_sound_detour(this: *const c_void) -> i32 {
+        unsafe { fence_get_close_sound(this as u32) }
     }
 
     #[detour(GET_CLASS)]
@@ -591,6 +661,12 @@ mod fence_detours {
         }
         pub(crate) fn get_anim_root(this: u32, out: u32) -> u32 {
             unsafe { super::GET_ANIM_ROOT_DETOUR.call(this as *const u32, out as *const std::ffi::c_void) as u32 }
+        }
+        pub(crate) fn get_open_sound(this: u32) -> i32 {
+            unsafe { super::GET_OPEN_SOUND_DETOUR.call(this as *const std::ffi::c_void) }
+        }
+        pub(crate) fn get_close_sound(this: u32) -> i32 {
+            unsafe { super::GET_CLOSE_SOUND_DETOUR.call(this as *const std::ffi::c_void) }
         }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }

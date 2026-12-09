@@ -79,7 +79,7 @@ use tracing::error;
 
 use crate::bfentitytype::{BFEntityType, BFUnitType, ZTGuideType, ZTKeeperType, ZTMaintType, ZTStaffType};
 use crate::globals::get_module_base;
-use crate::util::{get_from_memory, save_to_memory};
+use crate::util::{function_at, get_from_memory, save_to_memory};
 use crate::vanilla_string::object_bytes;
 use crate::zthelicopter::HELICOPTER_SIZE;
 use crate::ztguest::GUEST_SIZE;
@@ -259,9 +259,18 @@ const DIRTY_FLAGS_OFFSET: u32 = std::mem::offset_of!(ZTStaffType, dirty_flags) a
 const KEEPER_FOOD_PER_TILE_OFFSET: u32 = std::mem::offset_of!(ZTKeeperType, food_per_tile) as u32;
 const MAINT_CLEAN_TRASH_RADIUS_OFFSET: u32 = std::mem::offset_of!(ZTMaintType, clean_trash_radius) as u32;
 const MAINT_FIX_FENCE_MODIFIER_OFFSET: u32 = std::mem::offset_of!(ZTMaintType, fix_fence_modifier) as u32;
+const MAINT_TASK_AVAILABILITY_OFFSET: u32 = std::mem::offset_of!(ZTMaintType, task_availability) as u32;
 const GUIDE_TOUR_GUIDE_BONUS_OFFSET: u32 = std::mem::offset_of!(ZTGuideType, tour_guide_bonus) as u32;
 
-const _: () = assert!(EXPANSION_ID_OFFSET == 0x54 && SLOW_RATE_OFFSET == 0x100 && DIRTY_FLAGS_OFFSET == 0x1f0);
+/// `BFApp::installed_expansions` (`0x00638148 + 0x444 = 0x0063858c`, `u16`), as an RVA from `zoo.exe`.
+const EXPANSION_FLAGS_RVA: u32 = 0x0023_858c;
+
+/// `msvc_std::vector_bool::insert_n` (`0x004c5e75`, `RET 0x10`): takes `(this, pos_word, pos_bit, count, value)`.
+/// `generated.rs` currently declares 3 stack arguments instead of 4, so call by address until regenerated.
+const VECTOR_BOOL_INSERT_N_ADDRESS: u32 = 0x004c_5e75;
+const MAINT_TASK_COUNT: u32 = 4;
+
+const _: () = assert!(EXPANSION_ID_OFFSET == 0x54 && SLOW_RATE_OFFSET == 0x100 && DIRTY_FLAGS_OFFSET == 0x1f0 && MAINT_TASK_AVAILABILITY_OFFSET == 0x200);
 
 /// Which row of the staff-info panel `changeCharacteristic` asks to redraw (the bit it ORs into `dirty_flags`).
 const DIRTY_BIT_FIRST: u8 = 1;
@@ -309,6 +318,66 @@ pub(crate) unsafe fn maint_change_characteristic(this: u32, characteristic: i32,
         0 => unsafe { change_field(this, MAINT_CLEAN_TRASH_RADIUS_OFFSET, value, change_type, DIRTY_BIT_FIRST) },
         1 => unsafe { change_field(this, MAINT_FIX_FENCE_MODIFIER_OFFSET, value, change_type, DIRTY_BIT_SECOND) },
         _ => {}
+    }
+}
+
+/// Sets or clears bit `index` of an MSVC `vector<bool>` starting at `(start_word, start_bit)`.
+unsafe fn set_vec_bool_bit(start_word: u32, start_bit: u32, index: u32, value: bool) {
+    let bit_pos = start_bit.wrapping_add(index);
+    let word_addr = start_word.wrapping_add((bit_pos / 32) * 4);
+    let mask = 1u32 << (bit_pos % 32);
+    let current = get_from_memory::<u32>(word_addr);
+    save_to_memory::<u32>(word_addr, if value { current | mask } else { current & !mask });
+}
+
+/// `ZTMaintType::initTaskAvailability` (`0x51bfea`): resizes `task_availability` (`vector<bool>` at `+0x200`) to four
+/// bits, clears them all, and enables tasks 0..3 when expansion flag bit 0 (`& 1`) is set and remaining tasks up to 4
+/// when expansion flag bit 1 (`& 2`) is set. (Vanilla's initial `getInstalledExpansion(0)` tests `flags & 0`, which is
+/// always false.)
+pub(crate) unsafe fn maint_init_task_availability(this: u32) {
+    let vec = this + MAINT_TASK_AVAILABILITY_OFFSET;
+    let start_word = get_from_memory::<u32>(vec);
+    let start_bit = get_from_memory::<u32>(vec + 4);
+    let finish_word = get_from_memory::<u32>(vec + 8);
+    let finish_bit = get_from_memory::<u32>(vec + 12);
+
+    let bit_len = ((finish_word.wrapping_sub(start_word) as i32 >> 2)
+        .wrapping_mul(32)
+        .wrapping_sub(start_bit as i32)
+        .wrapping_add(finish_bit as i32)) as u32;
+
+    if bit_len <= MAINT_TASK_COUNT {
+        let missing = MAINT_TASK_COUNT - bit_len;
+        if missing > 0 {
+            let insert_n: unsafe extern "thiscall" fn(u32, u32, u32, u32, u32) = unsafe { function_at(VECTOR_BOOL_INSERT_N_ADDRESS) };
+            unsafe { insert_n(vec, finish_word, finish_bit, missing, 0) };
+        }
+    } else {
+        // Equivalent to `erase(begin + 4, end)`: no elements follow `end`, so just move the finish iterator back.
+        let total_bits = start_bit.wrapping_add(MAINT_TASK_COUNT);
+        save_to_memory::<u32>(vec + 8, start_word.wrapping_add((total_bits / 32) * 4));
+        save_to_memory::<u32>(vec + 12, total_bits % 32);
+    }
+
+    let start_word = get_from_memory::<u32>(vec);
+    let start_bit = get_from_memory::<u32>(vec + 4);
+    for idx in 0..MAINT_TASK_COUNT {
+        unsafe { set_vec_bool_bit(start_word, start_bit, idx, false) };
+    }
+
+    let flags = get_from_memory::<u16>(get_module_base("zoo.exe") as u32 + EXPANSION_FLAGS_RVA);
+    let mut idx = 0u32;
+    if (flags & 1) != 0 {
+        while idx < 3 {
+            unsafe { set_vec_bool_bit(start_word, start_bit, idx, true) };
+            idx += 1;
+        }
+    }
+    if (flags & 2) != 0 {
+        while idx < MAINT_TASK_COUNT {
+            unsafe { set_vec_bool_bit(start_word, start_bit, idx, true) };
+            idx += 1;
+        }
     }
 }
 
@@ -476,7 +545,7 @@ mod keeper_detours {
 #[detour_mod]
 mod maint_detours {
     use super::*;
-    use openzt_detour::generated::ztmainttype::{CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztmainttype::{CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CLASS, INIT_TASK_AVAILABILITY, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const i32) -> *const u32 {
@@ -503,6 +572,11 @@ mod maint_detours {
         unsafe { maint_change_characteristic(this as u32, characteristic, value, change_type) }
     }
 
+    #[detour(INIT_TASK_AVAILABILITY)]
+    unsafe extern "thiscall" fn init_task_availability_detour(this: *const c_void) {
+        unsafe { maint_init_task_availability(this as u32) }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -520,6 +594,9 @@ mod maint_detours {
         }
         pub(crate) fn change_characteristic(this: u32, characteristic: i32, value: i32, change_type: u32) {
             unsafe { super::CHANGE_CHARACTERISTIC_DETOUR.call(this as *const i32, characteristic, value, change_type) }
+        }
+        pub(crate) fn init_task_availability(this: u32) {
+            unsafe { super::INIT_TASK_AVAILABILITY_DETOUR.call(this as *const std::ffi::c_void) }
         }
     }
 }
@@ -846,6 +923,11 @@ pub(crate) mod live_support {
             TypeClass::Guide => super::guide_detours::test_real::change_characteristic(this, characteristic, value, change_type),
             _ => panic!("{class:?} has no changeCharacteristic"),
         }
+    }
+
+    /// The real vanilla `ZTMaintType::initTaskAvailability`, bypassing the port.
+    pub(crate) fn real_maint_init_task_availability(this: u32) {
+        super::maint_detours::test_real::init_task_availability(this)
     }
 
     /// `class`'s `changeCharacteristic` at its vanilla address (the port once the detour is installed).

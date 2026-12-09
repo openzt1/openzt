@@ -197,8 +197,8 @@ pub(crate) fn run_ztscenerysubtypes_detours_enabled_test(failure_log: &mut Optio
         failures.push("ztscenerysubtypes::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 33 {
-        failures.push(format!("expected 33 detours, found {}", status.len()));
+    if status.len() != 35 {
+        failures.push(format!("expected 35 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -1466,5 +1466,112 @@ pub(crate) fn run_ztscenerysubtypes_fence_get_anim_root_test(failure_log: &mut O
         fail(&mut failures, format!("vacuous run: fences={fences} walls={walls}"));
     }
     write_battery_marker(failure_log, &format!("{test_name} coverage: fences={fences} walls={walls}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTSCENERYSUBTYPES_FENCE_SOUNDS`: compares real vanilla vs port for `ZTFenceType::getOpenSound` (`0x4269b5`) and
+/// `ZTFenceType::getCloseSound` (`0x4268b7`) over copied live fence and tank-wall types (both null-sound fences and
+/// sound-bearing gates), checking first-use `SNDSound` creation, validity, and second-call cache hit.
+pub(crate) fn run_ztscenerysubtypes_fence_sounds_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERYSUBTYPES_FENCE_SOUNDS";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+    let fence_vt = base + Class::Fence.vtable_rva();
+    let wall_vt = base + Class::TankWall.vtable_rva();
+    let snd_vtable = base + 0x0023_0bc0;
+    let types = live_types();
+
+    let (mut tested, mut with_open, mut with_close, mut without_sound) = (0u32, 0u32, 0u32, 0u32);
+    for entity_type in types {
+        let vt = word(entity_type);
+        if vt != fence_vt && vt != wall_vt {
+            continue;
+        }
+        tested += 1;
+        let words = size_of::<ZTFenceType>() / 4;
+        let mut real_buf = vec![0u32; words];
+        let mut port_buf = vec![0u32; words];
+        for i in 0..words {
+            let w = word(entity_type + (i as u32) * 4);
+            real_buf[i] = w;
+            port_buf[i] = w;
+        }
+        // Clear cached SNDSound* slots (+0x19c, +0x1a0) so both poles run first-use construction.
+        real_buf[0x19c / 4] = 0;
+        real_buf[0x1a0 / 4] = 0;
+        port_buf[0x19c / 4] = 0;
+        port_buf[0x1a0 / 4] = 0;
+
+        let real_ptr = real_buf.as_mut_ptr() as u32;
+        let port_ptr = port_buf.as_mut_ptr() as u32;
+
+        for (slot_name, cached_off, is_open) in [("open", 0x19cu32, true), ("close", 0x1a0u32, false)] {
+            let label = format!("type={entity_type:#x} {slot_name}");
+            let (real_first, port_first) = if is_open {
+                (
+                    fence_real::get_open_sound(real_ptr) as u32,
+                    unsafe { ztfencetype::GET_OPEN_SOUND.hooked()(port_ptr as *const std::ffi::c_void) } as u32,
+                )
+            } else {
+                (
+                    fence_real::get_close_sound(real_ptr) as u32,
+                    unsafe { ztfencetype::GET_CLOSE_SOUND.hooked()(port_ptr as *const std::ffi::c_void) } as u32,
+                )
+            };
+
+            expect(&mut failures, &format!("{label}: non-null match"), port_first != 0, real_first != 0);
+            expect(&mut failures, &format!("{label}: real cached slot"), word(real_ptr + cached_off), real_first);
+            expect(&mut failures, &format!("{label}: port cached slot"), word(port_ptr + cached_off), port_first);
+
+            if real_first != 0 && port_first != 0 {
+                if is_open {
+                    with_open += 1;
+                } else {
+                    with_close += 1;
+                }
+                expect(&mut failures, &format!("{label}: real SNDSound vtable"), word(real_first), snd_vtable);
+                expect(&mut failures, &format!("{label}: port SNDSound vtable"), word(port_first), snd_vtable);
+                let real_valid_fn: unsafe extern "thiscall" fn(u32) -> u8 = unsafe { virtual_method(real_first, 0x14) };
+                let port_valid_fn: unsafe extern "thiscall" fn(u32) -> u8 = unsafe { virtual_method(port_first, 0x14) };
+                expect(&mut failures, &format!("{label}: valid()"), unsafe { port_valid_fn(port_first) != 0 }, unsafe { real_valid_fn(real_first) != 0 });
+            } else if real_first == 0 && port_first == 0 {
+                without_sound += 1;
+            }
+
+            // Second call must hit the cache and return the exact same pointer.
+            let (real_second, port_second) = if is_open {
+                (
+                    fence_real::get_open_sound(real_ptr) as u32,
+                    unsafe { ztfencetype::GET_OPEN_SOUND.hooked()(port_ptr as *const std::ffi::c_void) } as u32,
+                )
+            } else {
+                (
+                    fence_real::get_close_sound(real_ptr) as u32,
+                    unsafe { ztfencetype::GET_CLOSE_SOUND.hooked()(port_ptr as *const std::ffi::c_void) } as u32,
+                )
+            };
+            expect(&mut failures, &format!("{label}: real cache hit"), real_second, real_first);
+            expect(&mut failures, &format!("{label}: port cache hit"), port_second, port_first);
+
+            // Clean up any vanilla-allocated SNDSound objects via their own deleting destructor.
+            for snd in [real_first, port_first] {
+                if snd != 0 {
+                    let delete_snd: unsafe extern "thiscall" fn(u32, u32) = unsafe { virtual_method(snd, 0) };
+                    unsafe { delete_snd(snd, 1) };
+                }
+            }
+        }
+    }
+
+    if tested == 0 || with_open == 0 || with_close == 0 || without_sound == 0 {
+        fail(
+            &mut failures,
+            format!("vacuous run: tested={tested} with_open={with_open} with_close={with_close} without_sound={without_sound}"),
+        );
+    }
+    write_battery_marker(
+        failure_log,
+        &format!("{test_name} coverage: tested={tested} with_open={with_open} with_close={with_close} without_sound={without_sound}"),
+    );
     finish_test(test_name, failures, failure_log)
 }

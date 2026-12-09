@@ -685,3 +685,102 @@ pub(crate) fn run_ztunittypes_change_characteristic_live_test(failure_log: &mut 
     write_battery_marker(failure_log, &format!("{test_name} coverage: types={types:?} handled={handled_calls:?}"));
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTUNITTYPES_MAINT_INIT_TASK_AVAILABILITY`: compares real vanilla vs port for `ZTMaintType::initTaskAvailability`
+/// (`0x51bfea`) across all four expansion-flag combinations (`0..=3`) and four initial `vector<bool>` states
+/// (unallocated empty, `len=2` grow, `len=4` exact, `len=7` shrink/erase).
+pub(crate) fn run_ztunittypes_maint_init_task_availability_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{poolalloc::DEALLOCATE_N_4, ztmainttype::INIT_TASK_AVAILABILITY};
+    use crate::util::save_to_memory;
+    use crate::ztunittypes::live_support::real_maint_init_task_availability;
+
+    let test_name = "ZTUNITTYPES_MAINT_INIT_TASK_AVAILABILITY";
+    let mut failures: Vec<String> = Vec::new();
+    let exp_addr = get_module_base("zoo.exe") as u32 + 0x0023_858c;
+    let saved_exp = get_from_memory::<u16>(exp_addr);
+
+    let read_vec_state = |this: u32| -> (u32, u32, u32, [bool; 4]) {
+        let vec = this + 0x200;
+        let sw = get_from_memory::<u32>(vec);
+        let sb = get_from_memory::<u32>(vec + 4);
+        let fw = get_from_memory::<u32>(vec + 8);
+        let fb = get_from_memory::<u32>(vec + 12);
+        let bit_len = ((fw.wrapping_sub(sw) as i32 >> 2).wrapping_mul(32) - sb as i32 + fb as i32) as u32;
+        let mut bits = [false; 4];
+        if sw != 0 {
+            for (i, slot) in bits.iter_mut().enumerate() {
+                let bp = sb + i as u32;
+                let w = get_from_memory::<u32>(sw + (bp / 32) * 4);
+                *slot = (w & (1u32 << (bp % 32))) != 0;
+            }
+        }
+        (bit_len, sb, fb, bits)
+    };
+
+    let mut runs = 0u32;
+    for flags in [0u16, 1, 2, 3] {
+        save_to_memory::<u16>(exp_addr, flags);
+        let expected_bits = match flags {
+            0 => [false, false, false, false],
+            1 => [true, true, true, false],
+            2 | 3 => [true, true, true, true],
+            _ => unreachable!(),
+        };
+
+        // Case 0: unallocated empty vector<bool> ({0, 0, 0, 0, 0}).
+        {
+            let mut real_buf = vec![0u32; TypeClass::Maint.size() as usize / 4];
+            let mut port_buf = vec![0u32; TypeClass::Maint.size() as usize / 4];
+            let real_this = real_buf.as_mut_ptr() as u32;
+            let port_this = port_buf.as_mut_ptr() as u32;
+
+            real_maint_init_task_availability(real_this);
+            unsafe { INIT_TASK_AVAILABILITY.hooked()(port_this as *const std::ffi::c_void) };
+
+            let real_state = read_vec_state(real_this);
+            let port_state = read_vec_state(port_this);
+            let label = format!("flags={flags} empty");
+            expect(&mut failures, &format!("{label}: state match"), port_state, real_state);
+            expect(&mut failures, &format!("{label}: expected bits"), port_state.3, expected_bits);
+
+            for this in [real_this, port_this] {
+                let sw = get_from_memory::<u32>(this + 0x200);
+                let eos = get_from_memory::<u32>(this + 0x210);
+                if sw != 0 && eos > sw {
+                    unsafe { DEALLOCATE_N_4.original()(sw as *const u32, ((eos - sw) / 4) as i32) };
+                }
+            }
+            runs += 1;
+        }
+
+        // Cases 1..=3: pre-allocated vector<bool> with initial lengths 2 (grow), 4 (exact), and 7 (shrink/erase).
+        for init_len in [2u32, 4, 7] {
+            let (real_fix, _) = build_standalone_type(TypeClass::Maint, 0, TYPE_NAME, SUBTYPE_NAME);
+            let (port_fix, _) = build_standalone_type(TypeClass::Maint, 0, TYPE_NAME, SUBTYPE_NAME);
+            for this in [real_fix.address(), port_fix.address()] {
+                let sw = get_from_memory::<u32>(this + 0x200);
+                save_to_memory::<u32>(this + 0x204, 0);
+                save_to_memory::<u32>(this + 0x208, sw);
+                save_to_memory::<u32>(this + 0x20c, init_len);
+                save_to_memory::<u32>(sw, 0xffff_ffff);
+            }
+
+            real_maint_init_task_availability(real_fix.address());
+            unsafe { INIT_TASK_AVAILABILITY.hooked()(port_fix.address() as *const std::ffi::c_void) };
+
+            let real_state = read_vec_state(real_fix.address());
+            let port_state = read_vec_state(port_fix.address());
+            let label = format!("flags={flags} init_len={init_len}");
+            expect(&mut failures, &format!("{label}: state match"), port_state, real_state);
+            expect(&mut failures, &format!("{label}: expected bits"), port_state.3, expected_bits);
+
+            expect(&mut failures, &format!("{label}: real guard"), destroy_standalone_type(real_fix), true);
+            expect(&mut failures, &format!("{label}: port guard"), destroy_standalone_type(port_fix), true);
+            runs += 1;
+        }
+    }
+
+    save_to_memory::<u16>(exp_addr, saved_exp);
+    write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs}"));
+    finish_test(test_name, failures, failure_log)
+}
