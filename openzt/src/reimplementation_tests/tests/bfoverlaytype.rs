@@ -12,11 +12,15 @@
 //!
 //! The `createEntity` tests are in `bfoverlaytype_factory.rs`.
 
+use std::ffi::c_void;
 use std::mem::offset_of;
 
 use openzt_detour::generated::{
     bfoverlaytype::{GET_CLASS as OVERLAY_GET_CLASS, IS_CAST_CLASS as OVERLAY_IS_CAST_CLASS, IS_CLASS as OVERLAY_IS_CLASS},
-    ztambienttype::{GET_CLASS as AMBIENT_GET_CLASS, GET_HELP_ID, GET_NAME_ID, IS_CAST_CLASS as AMBIENT_IS_CAST_CLASS, IS_CLASS as AMBIENT_IS_CLASS},
+    ztambienttype::{
+        GET_CLASS as AMBIENT_GET_CLASS, GET_HELP_ID, GET_NAME_ID, IS_CAST_CLASS as AMBIENT_IS_CAST_CLASS, IS_CLASS as AMBIENT_IS_CLASS,
+        LOAD_CHARACTERISTICS_NOARGS as AMBIENT_LOAD_CHARACTERISTICS_NOARGS,
+    },
 };
 
 use crate::bfentitytype::ZTAmbientType;
@@ -28,6 +32,7 @@ use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::object_bytes;
 use crate::ztanimaltype::class_tag as animal_class_tag;
 
+use super::bfentitytype_config::{class_fixture_vtable, clone_type_words, compare_states, decode_state, take_get_class_calls, Seeds};
 use super::bfunittype::string_object;
 use super::ztanimaltype::{expect, fail};
 use super::ztscenerytype::{live_types, shares, Kind, TypeFixture, FILLS};
@@ -127,8 +132,8 @@ pub(crate) fn run_bfoverlaytype_detours_enabled_test(failure_log: &mut Option<st
         failures.push("bfoverlaytype::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 10 {
-        failures.push(format!("expected 10 detours, found {}", status.len()));
+    if status.len() != 11 {
+        failures.push(format!("expected 11 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -376,6 +381,131 @@ pub(crate) fn run_bfoverlaytype_live_types_test(failure_log: &mut Option<std::fs
     write_battery_marker(
         failure_log,
         &format!("{test_name} coverage: types={probed} ambient={ambient_types} shared getNameID={shared_types} true={trues} false={falses}"),
+    );
+    finish_test(test_name, failures, failure_log)
+}
+
+const AMBIENT_SEED_A: [u32; 8] = [0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444, 0xa5a5_a501, 0xdead_1140, 0xdead_1180, 0xdead_11c0];
+const AMBIENT_SEED_B: [u32; 8] = [0x8888_8888, 0x7777_7777, 0x6666_6666, 0x5555_5555, 0x5a5a_5a00, 0xbeef_1140, 0xbeef_1180, 0xbeef_11c0];
+
+fn clone_ambient_type(live: u32, seeds: Seeds, ambient_words: [u32; 8], config_source: Option<u32>) -> u32 {
+    let this = clone_type_words(live, seeds, AMBIENT_EXTENT as usize / 4);
+    let live_vtable = get_from_memory::<u32>(live);
+    save_to_memory::<u32>(this, class_fixture_vtable(live_vtable));
+    match config_source {
+        Some(0) => save_to_memory::<u32>(this + 0x84, 0),
+        Some(other) => {
+            for offset in (0x80..0x90).step_by(4) {
+                save_to_memory::<u32>(this + offset, get_from_memory::<u32>(other + offset));
+            }
+        }
+        None => {}
+    }
+    for (index, &word) in ambient_words.iter().enumerate() {
+        save_to_memory::<u32>(this + 0x100 + index as u32 * 4, word);
+    }
+    this
+}
+
+/// `ZTAMBIENTTYPE_LOAD_CHARACTERISTICS_NOARGS_LIVE`: compares vanilla `ZTAmbientType::loadCharacteristics_noargs` against
+/// the port across clones of every live ambient type (own config with two seed sets, no config, and a foreign config missing
+/// ambient keys).
+pub(crate) fn run_ztambienttype_load_characteristics_noargs_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTAMBIENTTYPE_LOAD_CHARACTERISTICS_NOARGS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let ambient_vtable = get_module_base("zoo.exe") as u32 + AMBIENT_VTABLE_RVA;
+    let types = live_types();
+    let ambients: Vec<u32> = types.iter().copied().filter(|&t| get_from_memory::<u32>(t) == ambient_vtable).collect();
+    let foreign = types
+        .iter()
+        .copied()
+        .find(|&t| get_from_memory::<u32>(t) != ambient_vtable && get_from_memory::<u32>(t + 0x84) != 0);
+
+    let (mut runs, mut trues, mut falses) = (0u32, 0u32, 0u32);
+    let (mut nonzero_speed, mut nonzero_frequency, mut nonzero_name_id, mut get_class_misses) = (0u32, 0u32, 0u32, 0u32);
+
+    for &live in &ambients {
+        let mut cases: Vec<(&str, Seeds, [u32; 8], Option<u32>)> = vec![
+            ("own/live", Seeds::Live, AMBIENT_SEED_A, None),
+            ("own/flipped", Seeds::Flipped, AMBIENT_SEED_B, None),
+            ("no-config", Seeds::Live, AMBIENT_SEED_A, Some(0)),
+        ];
+        if let Some(other) = foreign {
+            cases.push(("foreign-config", Seeds::Flipped, AMBIENT_SEED_A, Some(other)));
+        }
+
+        for (case_name, seeds, ambient_words, config_source) in cases {
+            let label = format!("ambient {live:#x} {case_name}");
+            let real_clone = clone_ambient_type(live, seeds, ambient_words, config_source);
+            let port_clone = clone_ambient_type(live, seeds, ambient_words, config_source);
+
+            let _ = take_get_class_calls();
+            let real_ret = ambient_real::load_characteristics_noargs(real_clone);
+            let real_calls = take_get_class_calls();
+
+            let port_ret = unsafe { AMBIENT_LOAD_CHARACTERISTICS_NOARGS.hooked()(port_clone as *const c_void) };
+            let port_calls = take_get_class_calls();
+
+            expect(&mut failures, &format!("{label} return"), port_ret, real_ret);
+            expect(&mut failures, &format!("{label} getClass calls"), port_calls, real_calls);
+            compare_states(&mut failures, &label, &decode_state(real_clone), &decode_state(port_clone));
+
+            for offset in (0x100..AMBIENT_EXTENT).step_by(4) {
+                let real_word = get_from_memory::<u32>(real_clone + offset);
+                let port_word = get_from_memory::<u32>(port_clone + offset);
+                expect(&mut failures, &format!("{label} +{offset:#x}"), port_word, real_word);
+            }
+            // Padding bytes 0x111..0x114 and sound_name (0x114..0x120) must be untouched by both poles.
+            expect(
+                &mut failures,
+                &format!("{label} pad_111 untouched"),
+                get_from_memory::<u32>(port_clone + 0x110) & 0xffff_ff00,
+                ambient_words[4] & 0xffff_ff00,
+            );
+            for index in 5..8 {
+                let offset = 0x100 + index as u32 * 4;
+                expect(
+                    &mut failures,
+                    &format!("{label} sound_name +{offset:#x} untouched"),
+                    get_from_memory::<u32>(port_clone + offset),
+                    ambient_words[index],
+                );
+            }
+
+            runs += 1;
+            if port_ret != 0 {
+                trues += 1;
+            } else {
+                falses += 1;
+            }
+            if get_from_memory::<u32>(port_clone + 0x100) != 0 {
+                nonzero_name_id += 1;
+            }
+            if get_from_memory::<u32>(port_clone + 0x108) != 0 {
+                nonzero_speed += 1;
+            }
+            if get_from_memory::<u32>(port_clone + 0x10c) != 0 {
+                nonzero_frequency += 1;
+            }
+            get_class_misses += port_calls;
+        }
+    }
+
+    if ambients.is_empty() || trues == 0 || falses == 0 || nonzero_name_id == 0 || nonzero_speed == 0 || nonzero_frequency == 0 || get_class_misses == 0 {
+        fail(
+            &mut failures,
+            format!(
+                "vacuous run: ambients={} runs={runs} trues={trues} falses={falses} name_id={nonzero_name_id} speed={nonzero_speed} freq={nonzero_frequency} getClass={get_class_misses}",
+                ambients.len()
+            ),
+        );
+    }
+    write_battery_marker(
+        failure_log,
+        &format!(
+            "{test_name} coverage: ambients={} runs={runs} trues={trues} falses={falses} name_id={nonzero_name_id} speed={nonzero_speed} freq={nonzero_frequency} getClass={get_class_misses}",
+            ambients.len()
+        ),
     );
     finish_test(test_name, failures, failure_log)
 }

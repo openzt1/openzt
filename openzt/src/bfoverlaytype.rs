@@ -3,9 +3,9 @@
 //! (`operator_new`) and live for the whole session; Rust only reads them in place through the `#[repr(C)]` mirrors in
 //! [`crate::bfentitytype`] (`BFOverlayType`, `ZTAmbientType`).
 //!
-//! Detoured so far (ten entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the two
-//! `ZTAmbientType` accessors `getNameID` and `getHelpID`, and both `createEntity` factories. Each is at least 6 bytes in
-//! vanilla, so retour can patch it.
+//! Detoured so far (eleven entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the two
+//! `ZTAmbientType` accessors `getNameID` and `getHelpID`, both `createEntity` factories, and
+//! `ZTAmbientType::loadCharacteristics_noargs`. Each is at least 6 bytes in vanilla, so retour can patch it.
 //!
 //! ## Class tags
 //! `BFOverlayType::getClass` answers the string object `CAST_BFOverlayType` (`0x638750`), `ZTAmbientType::getClass` answers
@@ -27,20 +27,35 @@
 //! type as its argument. The constructors are detoured (`bfoverlay.rs`, `ztambient.rs`), so they are reached through
 //! `.hooked()`. Vanilla frees an entity with `operator_delete`, so the memory must come from the same allocator.
 //!
+//! ## Config loading
+//! `ZTAmbientType::loadCharacteristics_noargs` (`0x4c2ec9`) zeroes `0x100..0x110`, runs `BFEntityType::loadCharacteristics_noargs`
+//! (the port, `.hooked()`), reads `cNameID`, `cHelpID`, `cSpeed` and `cFrequency` from `Characteristics/Integers` (ANDing their
+//! low bytes with the base result), reads `cSoundLoop` into a local and stores `value == 1` at `+0x110` (always written, even
+//! with no config; not ANDed into the return value), and looks up `cSoundName` from `Characteristics/Strings` into a scratch
+//! pointer and discards it — matching vanilla (and macOS), which never writes `sound_name` at `+0x114` (leaving the constructor's
+//! `""`), while still calling `getClass` on a missing key.
+//!
 //! ## Differences from vanilla
-//! None observable: every answer is the value vanilla computes.
+//! None observable: every answer and written field is the value vanilla computes (`loadCharacteristics_noargs` returns a clean
+//! `0`/`1`, and `cSoundName` uses a scratch pointer rather than a 512-byte stack buffer).
 
+use std::ffi::c_void;
 use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use openzt_detour::generated::{bfoverlay::CONSTRUCTOR as BFOVERLAY_CONSTRUCTOR, standalone::OPERATOR_NEW, ztambient::CONSTRUCTOR as ZTAMBIENT_CONSTRUCTOR};
+use openzt_detour::generated::{
+    bfentitytype::{GET_INT as ENTITY_GET_INT, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS},
+    bfoverlay::CONSTRUCTOR as BFOVERLAY_CONSTRUCTOR,
+    standalone::OPERATOR_NEW,
+    ztambient::CONSTRUCTOR as ZTAMBIENT_CONSTRUCTOR,
+};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::bfentitytype::ZTAmbientType;
+use crate::bfentitytype::{get_string as entity_get_string, ZTAmbientType};
 use crate::bfoverlay::BFOVERLAY_SIZE;
 use crate::globals::get_module_base;
-use crate::util::{get_from_memory, virtual_method};
+use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::object_bytes;
 use crate::ztambient::ZTAMBIENT_SIZE;
 
@@ -53,8 +68,20 @@ const VTABLE_GET_CLASS: u32 = 0x14;
 
 const NAME_ID: u32 = offset_of!(ZTAmbientType, name_id) as u32;
 const HELP_ID: u32 = offset_of!(ZTAmbientType, help_id) as u32;
+const SPEED: u32 = offset_of!(ZTAmbientType, speed) as u32;
+const FREQUENCY: u32 = offset_of!(ZTAmbientType, frequency) as u32;
+const SOUND_LOOP: u32 = offset_of!(ZTAmbientType, sound_loop) as u32;
 
-const _: () = assert!(NAME_ID == 0x100 && HELP_ID == 0x104);
+const _: () = assert!(NAME_ID == 0x100 && HELP_ID == 0x104 && SPEED == 0x108 && FREQUENCY == 0x10c && SOUND_LOOP == 0x110);
+
+const SECTION_INTEGERS_RVA: u32 = 0x0023_f870;
+const SECTION_STRINGS_RVA: u32 = 0x0023_f9e8;
+const KEY_NAME_ID_RVA: u32 = 0x0023_f9e0;
+const KEY_HELP_ID_RVA: u32 = 0x0023_f9d8;
+const KEY_SPEED_RVA: u32 = 0x0024_0b34;
+const KEY_FREQUENCY_RVA: u32 = 0x0024_0b28;
+const KEY_SOUND_LOOP_RVA: u32 = 0x0024_0b1c;
+const KEY_SOUND_NAME_RVA: u32 = 0x0024_0b10;
 
 fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
@@ -143,6 +170,55 @@ pub(crate) unsafe fn ambient_create_entity(this: u32) -> u32 {
     unsafe { ZTAMBIENT_CONSTRUCTOR.hooked()(memory as *const u32, this) as u32 }
 }
 
+/// `ZTAmbientType::loadCharacteristics_noargs` (`0x4c2ec9`): zeroes `0x100..0x110`, runs `BFEntityType`'s no-argument loader,
+/// reads `cNameID`/`cHelpID`/`cSpeed`/`cFrequency` (ANDed with the base result), reads `cSoundLoop` into `+0x110` (`== 1`,
+/// always written), and looks up `cSoundName` into a discarded scratch pointer (leaving `+0x114` untouched, as vanilla does).
+pub(crate) unsafe fn ambient_load_characteristics_noargs(this: u32) -> bool {
+    save_to_memory::<u32>(this + SPEED, 0);
+    save_to_memory::<u32>(this + FREQUENCY, 0);
+    save_to_memory::<u32>(this + NAME_ID, 0);
+    save_to_memory::<u32>(this + HELP_ID, 0);
+
+    let integers = module_address(SECTION_INTEGERS_RVA) as *const i8;
+    let get_int = |key_rva: u32, out: u32| -> bool {
+        low_byte_bool(unsafe {
+            ENTITY_GET_INT.hooked()(
+                this as *const u32,
+                integers,
+                module_address(key_rva) as *const i8,
+                out as *const i32,
+                std::ptr::null(),
+                false,
+            )
+        })
+    };
+
+    let mut ok = low_byte_bool(unsafe { ENTITY_LOAD_CHARACTERISTICS_NOARGS.hooked()(this as *const u32) });
+    ok &= get_int(KEY_NAME_ID_RVA, this + NAME_ID);
+    ok &= get_int(KEY_HELP_ID_RVA, this + HELP_ID);
+    ok &= get_int(KEY_SPEED_RVA, this + SPEED);
+    ok &= get_int(KEY_FREQUENCY_RVA, this + FREQUENCY);
+
+    let mut sound_loop: i32 = 0;
+    get_int(KEY_SOUND_LOOP_RVA, &mut sound_loop as *mut i32 as u32);
+    save_to_memory::<u8>(this + SOUND_LOOP, (sound_loop == 1) as u8);
+
+    // Vanilla reads `cSoundName` into a 512-byte stack buffer and drops it; keep the call so `getClass` runs on a miss.
+    let mut sound_name_ptr: u32 = 0;
+    unsafe {
+        entity_get_string(
+            this,
+            module_address(SECTION_STRINGS_RVA),
+            module_address(KEY_SOUND_NAME_RVA),
+            &mut sound_name_ptr as *mut u32 as u32,
+            0,
+            false,
+        );
+    }
+
+    ok
+}
+
 #[detour_mod]
 mod overlay_detours {
     use super::*;
@@ -189,7 +265,7 @@ mod overlay_detours {
 #[detour_mod]
 mod ambient_detours {
     use super::*;
-    use openzt_detour::generated::ztambienttype::{CREATE_ENTITY, GET_CLASS, GET_HELP_ID, GET_NAME_ID, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztambienttype::{CREATE_ENTITY, GET_CLASS, GET_HELP_ID, GET_NAME_ID, IS_CAST_CLASS, IS_CLASS, LOAD_CHARACTERISTICS_NOARGS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -221,6 +297,11 @@ mod ambient_detours {
         unsafe { ambient_create_entity(this as u32) as *const u32 }
     }
 
+    #[detour(LOAD_CHARACTERISTICS_NOARGS)]
+    unsafe extern "thiscall" fn load_characteristics_noargs_detour(this: *const c_void) -> u8 {
+        unsafe { ambient_load_characteristics_noargs(this as u32) as u8 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -241,6 +322,9 @@ mod ambient_detours {
         }
         pub(crate) fn create_entity(this: u32) -> u32 {
             unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn load_characteristics_noargs(this: u32) -> u8 {
+            unsafe { super::LOAD_CHARACTERISTICS_NOARGS_DETOUR.call(this as *const std::ffi::c_void) }
         }
     }
 }
