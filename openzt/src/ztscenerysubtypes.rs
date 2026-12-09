@@ -4,10 +4,12 @@
 //! each class's vanilla `loadTypeMembers` (`operator_new`) and live for the whole session; Rust only reads them in place
 //! through the `#[repr(C)]` mirrors in [`crate::bfentitytype`].
 //!
-//! Detoured so far (twenty-seven entries): the class-tag slots of all six classes (`getClass`, `isClass`, `isCastClass`),
+//! Detoured so far (thirty-three entries): the class-tag slots of all six classes (`getClass`, `isClass`, `isCastClass`),
 //! three behaviour entries (`ZTRubbleType::isWalkableBy`, `ZTFoodType::changeCharacteristic`,
-//! `ZTTankFilterType::changeCharacteristic`) and the six `createEntity` factories. Every one is at least 6 bytes in vanilla, so
-//! retour can patch it.
+//! `ZTTankFilterType::changeCharacteristic`), the six `createEntity` factories, the five scenery subtype constructors
+//! (`ZTFenceType`, `ZTPathType`, `ZTFoodType`, `ZTRubbleType`, `ZTTankFilterType`; `ZTTankWallType`'s constructor is inlined
+//! into `loadTypeMembers`), and `ZTFenceType::getAnimRoot` (shared with `ZTTankWallType`). Every one is at least 5 bytes in
+//! vanilla, so retour can patch it.
 //!
 //! ## Class tags
 //! Each `getClass` answers the string object its class owns: `CAST_ZTFence` (`0x638660`), `CAST_ZTPath` (`0x6386a0`),
@@ -50,8 +52,26 @@
 //! The constructors are reached at their addresses (`.hooked()`), where the instance modules' ports run. Vanilla frees an
 //! entity with `operator_delete`, so the block must come from `operator_new`.
 //!
+//! ## Constructors and `getAnimRoot`
+//! All five constructors delegate to `ZTSceneryType::ZTSceneryType` (`.hooked()`), initialise their own fields, and install
+//! their class vtable:
+//! - `ZTFenceType::ZTFenceType` (`0x4bf505`): sets strength `500`, life `10`, decay delta `8`, zeroes decayed life, sound
+//!   attenuations/pointers, the ten flag bytes `0x190..0x19a`, `open`/`close` `SNDSound*`, and `ZTSceneryType` byte `+0x128`.
+//! - `ZTPathType::ZTPathType` (`0x465c62`): zeroes `cMaterial` (`+0x168`), allocates the `0x18`-byte shape-map head node from
+//!   `PoolAlloc`, zeroes the count (`+0x170`), and copies `config_path as u8` into `+0x174`.
+//! - `ZTFoodType::ZTFoodType` (`0x465634`): zeroes `cKeeperFoodType` (`+0x168`).
+//! - `ZTRubbleType::ZTRubbleType` (`0x51d2cb`): zeroes explosion sound pointer (`+0x168`) and attenuation (`+0x16c`).
+//! - `ZTTankFilterType::ZTTankFilterType` (`0x51de26`): sets the seven default dwords `[10, 5, 200, 200, 350, 10, 5]`, builds
+//!   the two 8-byte empty sound buffers (`+0x184` via `VECTORBYTE`, `+0x190` via `PoolAlloc::allocate(8)`), and zeroes both
+//!   attenuations (`+0x19c`, `+0x1a0`).
+//! - `ZTFenceType::getAnimRoot` (`0x5b3a44`, inherited by `ZTTankWallType`): forwards directly to `BFEntityType::getAnimRoot`
+//!   (`.hooked()`) and returns `out`.
+//!
 //! ## Differences from vanilla
-//! - Class tags: none observable.
+//! - Class tags and `ZTFenceType::getAnimRoot`: none observable.
+//! - `ZTPathType::ZTPathType` and `ZTFoodType::ZTFoodType` zero `+0x168` (`cMaterial` / `cKeeperFoodType`); vanilla leaves it
+//!   uninitialised until `loadCharacteristics_noargs` runs. Struct padding (`ZTFenceType` `+0x19a..0x19c`, `ZTPathType`
+//!   `+0x175..0x178`) is left untouched.
 //! - `ZTRubbleType::isWalkableBy` with an entity whose type is null returns the base answer instead of reading the null
 //!   type's vtable.
 //! - `ZTTankFilterType::changeCharacteristic` with a zero decay time does not recurse.
@@ -61,12 +81,15 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfentitytype::IS_WALKABLE_BY as BASE_IS_WALKABLE_BY,
+    bfentitytype::{GET_ANIM_ROOT as BASE_GET_ANIM_ROOT, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
+    msvc_std_vectorbyte::VECTORBYTE,
+    poolalloc::ALLOCATE as POOL_ALLOCATE,
     standalone::OPERATOR_NEW,
     ztfence::CONSTRUCTOR as ZTFENCE_CONSTRUCTOR,
     ztfood::CONSTRUCTOR as ZTFOOD_CONSTRUCTOR,
     ztpath::CONSTRUCTOR as ZTPATH_CONSTRUCTOR,
     ztrubble::CONSTRUCTOR as ZTRUBBLE_CONSTRUCTOR,
+    ztscenerytype::CONSTRUCTOR as SCENERY_CONSTRUCTOR,
     zttankfilter::CONSTRUCTOR as ZTTANKFILTER_CONSTRUCTOR,
     zttankwall::CONSTRUCTOR as ZTTANKWALL_CONSTRUCTOR,
     ztui_staffinfo::FORCE_UIUPDATE as STAFFINFO_FORCE_UIUPDATE,
@@ -366,6 +389,126 @@ pub(crate) unsafe fn tank_filter_change_characteristic(this: u32, characteristic
     drop(found);
 }
 
+/// `ZTFenceType`'s vtable (`0x63034c`).
+const FENCE_TYPE_VTABLE_RVA: u32 = 0x0023_034c;
+/// `ZTPathType`'s vtable (`0x63049c`).
+const PATH_TYPE_VTABLE_RVA: u32 = 0x0023_049c;
+/// `ZTFoodType`'s vtable (`0x630544`).
+const FOOD_TYPE_VTABLE_RVA: u32 = 0x0023_0544;
+/// `ZTTankFilterType`'s vtable (`0x630694`).
+const TANK_FILTER_TYPE_VTABLE_RVA: u32 = 0x0023_0694;
+/// `ZTRubbleType`'s vtable (`0x63073c`).
+const RUBBLE_TYPE_VTABLE_RVA: u32 = 0x0023_073c;
+
+/// Size in bytes of a `map<int, int>` tree head node (`ZTPathType` shape map, bucket `0x638008`).
+const PATH_SHAPE_NODE_SIZE: u32 = 0x18;
+/// Initial buffer capacity of `ZTTankFilterType`'s two sound-name buffers.
+const FILTER_SOUND_CAPACITY: u32 = 8;
+
+/// `ZTFenceType::ZTFenceType` (`0x4bf505`): constructs `ZTSceneryType`, writes fence defaults and zeroes, clears `+0x128`,
+/// and installs `ZTFenceType`'s vtable. Padding `0x19a..0x19c` is left untouched.
+pub(crate) unsafe fn construct_fence_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe {
+        SCENERY_CONSTRUCTOR.hooked()(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8);
+    }
+    save_to_memory::<u32>(this + 0x168, 500);
+    save_to_memory::<u32>(this + 0x16c, 10);
+    save_to_memory::<u32>(this + 0x170, 0);
+    save_to_memory::<u32>(this + 0x174, 8);
+    for offset in (0x178u32..0x190).step_by(4) {
+        save_to_memory::<u32>(this + offset, 0);
+    }
+    for offset in 0x190u32..0x19a {
+        save_to_memory::<u8>(this + offset, 0);
+    }
+    save_to_memory::<u32>(this + 0x19c, 0);
+    save_to_memory::<u32>(this + 0x1a0, 0);
+    save_to_memory::<u8>(this + 0x128, 0);
+    save_to_memory::<u32>(this, module_address(FENCE_TYPE_VTABLE_RVA));
+    this
+}
+
+/// `ZTPathType::ZTPathType` (`0x465c62`): constructs `ZTSceneryType`, zeroes `cMaterial` (`+0x168`), allocates the empty
+/// shape-map head node from `PoolAlloc`, stores `config_path as u8` at `+0x174`, and installs `ZTPathType`'s vtable.
+/// Padding `0x175..0x178` is left untouched.
+pub(crate) unsafe fn construct_path_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe {
+        SCENERY_CONSTRUCTOR.hooked()(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8);
+    }
+    save_to_memory::<u32>(this + 0x168, 0);
+    save_to_memory::<u32>(this + 0x16c, 0);
+    let head = unsafe { POOL_ALLOCATE.original()(PATH_SHAPE_NODE_SIZE) } as u32;
+    save_to_memory::<u32>(this + 0x16c, head);
+    save_to_memory::<u32>(this + 0x170, 0);
+    save_to_memory::<u8>(this + 0x174, config_path as u8);
+    save_to_memory::<u8>(head, 0);
+    save_to_memory::<u32>(head + 4, 0);
+    save_to_memory::<u32>(head + 8, head);
+    save_to_memory::<u32>(head + 12, head);
+    save_to_memory::<u32>(this, module_address(PATH_TYPE_VTABLE_RVA));
+    this
+}
+
+/// `ZTFoodType::ZTFoodType` (`0x465634`): constructs `ZTSceneryType`, zeroes `cKeeperFoodType` (`+0x168`), and installs
+/// `ZTFoodType`'s vtable.
+pub(crate) unsafe fn construct_food_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe {
+        SCENERY_CONSTRUCTOR.hooked()(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8);
+    }
+    save_to_memory::<u32>(this + 0x168, 0);
+    save_to_memory::<u32>(this, module_address(FOOD_TYPE_VTABLE_RVA));
+    this
+}
+
+/// `ZTRubbleType::ZTRubbleType` (`0x51d2cb`): constructs `ZTSceneryType`, installs `ZTRubbleType`'s vtable, and zeroes
+/// `+0x168` and `+0x16c`.
+pub(crate) unsafe fn construct_rubble_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe {
+        SCENERY_CONSTRUCTOR.hooked()(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8);
+    }
+    save_to_memory::<u32>(this, module_address(RUBBLE_TYPE_VTABLE_RVA));
+    save_to_memory::<u32>(this + 0x168, 0);
+    save_to_memory::<u32>(this + 0x16c, 0);
+    this
+}
+
+/// `ZTTankFilterType::ZTTankFilterType` (`0x51de26`): constructs `ZTSceneryType`, writes the seven default dwords, builds
+/// both 8-byte empty sound buffers (`+0x184` via `VECTORBYTE`, `+0x190` via `PoolAlloc::allocate(8)`), zeroes both
+/// attenuations, and installs `ZTTankFilterType`'s vtable.
+pub(crate) unsafe fn construct_tank_filter_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe {
+        SCENERY_CONSTRUCTOR.hooked()(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8);
+    }
+    const DEFAULTS: [u32; 7] = [10, 5, 200, 200, 350, 10, 5];
+    for (index, &value) in DEFAULTS.iter().enumerate() {
+        save_to_memory::<u32>(this + 0x168 + index as u32 * 4, value);
+    }
+    save_to_memory::<u32>(this + 0x184, 0);
+    save_to_memory::<u32>(this + 0x188, 0);
+    save_to_memory::<u32>(this + 0x18c, 0);
+    unsafe { VECTORBYTE.original()((this + 0x184) as *const u8, FILTER_SOUND_CAPACITY as *const u32) };
+    save_to_memory::<u8>(get_from_memory::<u32>(this + 0x188), 0);
+
+    save_to_memory::<u32>(this + 0x190, 0);
+    save_to_memory::<u32>(this + 0x194, 0);
+    save_to_memory::<u32>(this + 0x198, 0);
+    let buffer = unsafe { POOL_ALLOCATE.original()(FILTER_SOUND_CAPACITY) } as u32;
+    save_to_memory::<u32>(this + 0x190, buffer);
+    save_to_memory::<u32>(this + 0x194, buffer);
+    save_to_memory::<u32>(this + 0x198, buffer.wrapping_add(FILTER_SOUND_CAPACITY));
+    save_to_memory::<u8>(buffer, 0);
+
+    save_to_memory::<u32>(this + 0x19c, 0);
+    save_to_memory::<u32>(this + 0x1a0, 0);
+    save_to_memory::<u32>(this, module_address(TANK_FILTER_TYPE_VTABLE_RVA));
+    this
+}
+
+/// `ZTFenceType::getAnimRoot` (`0x5b3a44`, inherited by `ZTTankWallType`): delegates directly to `BFEntityType::getAnimRoot`.
+pub(crate) unsafe fn fence_get_anim_root(this: u32, out: u32) -> u32 {
+    unsafe { BASE_GET_ANIM_ROOT.hooked()(this as *const u32, out as *const c_void) as u32 }
+}
+
 /// Allocates `size` bytes with vanilla's `operator_new` and runs `construct` over the block; null when the allocation fails.
 unsafe fn create_with(size: usize, construct: impl FnOnce(u32) -> u32) -> u32 {
     let memory = unsafe { OPERATOR_NEW.hooked()(size as u32) } as u32;
@@ -408,7 +551,17 @@ pub(crate) unsafe fn rubble_create_entity(this: u32) -> u32 {
 #[detour_mod]
 mod fence_detours {
     use super::*;
-    use openzt_detour::generated::ztfencetype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztfencetype::{CONSTRUCTOR, CREATE_ENTITY, GET_ANIM_ROOT, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_fence_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
+
+    #[detour(GET_ANIM_ROOT)]
+    unsafe extern "thiscall" fn get_anim_root_detour(this: *const u32, out: *const c_void) -> *const u32 {
+        unsafe { fence_get_anim_root(this as u32, out as u32) as *const u32 }
+    }
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -433,6 +586,12 @@ mod fence_detours {
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        pub(crate) fn constructor(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8) as u32 }
+        }
+        pub(crate) fn get_anim_root(this: u32, out: u32) -> u32 {
+            unsafe { super::GET_ANIM_ROOT_DETOUR.call(this as *const u32, out as *const std::ffi::c_void) as u32 }
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }
@@ -451,7 +610,12 @@ mod fence_detours {
 #[detour_mod]
 mod path_detours {
     use super::*;
-    use openzt_detour::generated::ztpathtype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztpathtype::{CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_path_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -476,6 +640,9 @@ mod path_detours {
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        pub(crate) fn constructor(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8) as u32 }
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }
@@ -494,7 +661,12 @@ mod path_detours {
 #[detour_mod]
 mod food_detours {
     use super::*;
-    use openzt_detour::generated::ztfoodtype::{CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztfoodtype::{CHANGE_CHARACTERISTIC, CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_food_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -524,6 +696,9 @@ mod food_detours {
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        pub(crate) fn constructor(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8) as u32 }
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }
@@ -588,7 +763,12 @@ mod tank_wall_detours {
 #[detour_mod]
 mod tank_filter_detours {
     use super::*;
-    use openzt_detour::generated::zttankfiltertype::{CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::zttankfiltertype::{CHANGE_CHARACTERISTIC, CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_tank_filter_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -618,6 +798,9 @@ mod tank_filter_detours {
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        pub(crate) fn constructor(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8) as u32 }
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }
@@ -639,7 +822,12 @@ mod tank_filter_detours {
 #[detour_mod]
 mod rubble_detours {
     use super::*;
-    use openzt_detour::generated::ztrubbletype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS, IS_WALKABLE_BY};
+    use openzt_detour::generated::ztrubbletype::{CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS, IS_WALKABLE_BY};
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_rubble_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -669,6 +857,9 @@ mod rubble_detours {
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        pub(crate) fn constructor(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8) as u32 }
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }

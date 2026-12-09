@@ -16,8 +16,14 @@ use std::ffi::c_void;
 use std::mem::offset_of;
 
 use openzt_detour::generated::{
-    bfoverlaytype::{GET_CLASS as OVERLAY_GET_CLASS, IS_CAST_CLASS as OVERLAY_IS_CAST_CLASS, IS_CLASS as OVERLAY_IS_CLASS},
+    bfoverlaytype::{
+        CONSTRUCTOR as OVERLAY_CONSTRUCTOR, DESTRUCTOR_0 as OVERLAY_DESTRUCTOR_0, DESTRUCTOR_1 as OVERLAY_DESTRUCTOR_1,
+        GET_CLASS as OVERLAY_GET_CLASS, IS_CAST_CLASS as OVERLAY_IS_CAST_CLASS, IS_CLASS as OVERLAY_IS_CLASS,
+    },
+    poolalloc::ALLOCATE as POOL_ALLOCATE,
+    standalone::OPERATOR_NEW,
     ztambienttype::{
+        CONSTRUCTOR as AMBIENT_CONSTRUCTOR, DESTRUCTOR_0 as AMBIENT_DESTRUCTOR_0, DESTRUCTOR_1 as AMBIENT_DESTRUCTOR_1,
         GET_CLASS as AMBIENT_GET_CLASS, GET_HELP_ID, GET_NAME_ID, IS_CAST_CLASS as AMBIENT_IS_CAST_CLASS, IS_CLASS as AMBIENT_IS_CLASS,
         LOAD_CHARACTERISTICS_NOARGS as AMBIENT_LOAD_CHARACTERISTICS_NOARGS,
     },
@@ -29,10 +35,12 @@ use crate::bfoverlaytype::{ambient_class_tag, overlay_class_tag};
 use crate::globals::get_module_base;
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
-use crate::vanilla_string::object_bytes;
+use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::ztanimaltype::class_tag as animal_class_tag;
 
+use super::bfentity::{pool_lengths, warm_pool};
 use super::bfentitytype_config::{class_fixture_vtable, clone_type_words, compare_states, decode_state, take_get_class_calls, Seeds};
+use super::bfentitytype_lifecycle::{c_string, string_state, word, NAME_CASES};
 use super::bfunittype::string_object;
 use super::ztanimaltype::{expect, fail};
 use super::ztscenerytype::{live_types, shares, Kind, TypeFixture, FILLS};
@@ -132,8 +140,8 @@ pub(crate) fn run_bfoverlaytype_detours_enabled_test(failure_log: &mut Option<st
         failures.push("bfoverlaytype::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 11 {
-        failures.push(format!("expected 11 detours, found {}", status.len()));
+    if status.len() != 17 {
+        failures.push(format!("expected 17 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -141,7 +149,6 @@ pub(crate) fn run_bfoverlaytype_detours_enabled_test(failure_log: &mut Option<st
     }
     finish_test(test_name, failures, failure_log)
 }
-
 /// Name probes for `isClass`: the three tag texts and near misses of the ambient and overlay tags.
 fn name_probes() -> Vec<(String, Vec<u8>, u32)> {
     let ambient = object_bytes(ambient_class_tag());
@@ -281,7 +288,6 @@ pub(crate) fn run_bfoverlaytype_class_slots_test(failure_log: &mut Option<std::f
     write_battery_marker(failure_log, &format!("{test_name} coverage: true={trues} false={falses}"));
     finish_test(test_name, failures, failure_log)
 }
-
 const VALUES: [u32; 6] = [0, 1, 0x1234_5678, 0xffff_ffff, 0x8000_0000, 0xa5a5_a5a5];
 
 /// `getNameID` and `getHelpID` on the ambient type at `this`, real against port, against the field, and through the vtable.
@@ -334,7 +340,6 @@ pub(crate) fn run_bfoverlaytype_accessors_test(failure_log: &mut Option<std::fs:
     write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs}"));
     finish_test(test_name, failures, failure_log)
 }
-
 /// `BFOVERLAYTYPE_LIVE_TYPES`
 pub(crate) fn run_bfoverlaytype_live_types_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "BFOVERLAYTYPE_LIVE_TYPES";
@@ -384,7 +389,6 @@ pub(crate) fn run_bfoverlaytype_live_types_test(failure_log: &mut Option<std::fs
     );
     finish_test(test_name, failures, failure_log)
 }
-
 const AMBIENT_SEED_A: [u32; 8] = [0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444, 0xa5a5_a501, 0xdead_1140, 0xdead_1180, 0xdead_11c0];
 const AMBIENT_SEED_B: [u32; 8] = [0x8888_8888, 0x7777_7777, 0x6666_6666, 0x5555_5555, 0x5a5a_5a00, 0xbeef_1140, 0xbeef_1180, 0xbeef_11c0];
 
@@ -507,5 +511,214 @@ pub(crate) fn run_ztambienttype_load_characteristics_noargs_live_test(failure_lo
             ambients.len()
         ),
     );
+    finish_test(test_name, failures, failure_log)
+}
+
+fn pool_delta(before: &[u32], after: &[u32]) -> Vec<i64> {
+    before.iter().zip(after).map(|(b, a)| *a as i64 - *b as i64).collect()
+}
+
+/// Rust-owned raw byte block filled with `fill`, with guard words past `extent`.
+struct RawTypeBlock {
+    words: Box<[u32]>,
+    extent: u32,
+}
+
+impl RawTypeBlock {
+    fn new(extent: u32, fill: u8) -> Self {
+        let extent_words = extent as usize / 4;
+        let mut words = vec![u32::from_ne_bytes([fill; 4]); extent_words + GUARD_WORDS];
+        words[extent_words..].fill(GUARD_WORD);
+        Self { words: words.into_boxed_slice(), extent }
+    }
+
+    fn address(&self) -> u32 {
+        self.words.as_ptr() as u32
+    }
+
+    fn guard_intact(&self) -> bool {
+        self.words[self.extent as usize / 4..].iter().all(|&w| w == GUARD_WORD)
+    }
+}
+
+/// `BFOVERLAYTYPE_LIFECYCLE`: compares real vanilla vs port for both constructors and all four destructors
+/// (`BFOverlayType` and `ZTAmbientType`, non-deleting and scalar-deleting with flags 0 and 1, plus `~ZTAmbientType`
+/// sound-name buffer teardown across null, pool-bucket, and `operator_delete`-sized buffers).
+pub(crate) fn run_bfoverlaytype_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFOVERLAYTYPE_LIFECYCLE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+    let byte_fills: [u8; 3] = [0x00, 0xff, 0xa5];
+    let mut ctor_runs = 0u32;
+    let mut dtor_runs = 0u32;
+
+    // 1. Constructors + non-deleting destructors over 3 fills x 4 name cases.
+    for is_ambient in [false, true] {
+        let (class_name, extent, expected_vtable) = if is_ambient {
+            ("ZTAmbientType", AMBIENT_EXTENT, base + AMBIENT_VTABLE_RVA)
+        } else {
+            ("BFOverlayType", OVERLAY_EXTENT, base + OVERLAY_VTABLE_RVA)
+        };
+        for (type_name, subtype) in NAME_CASES {
+            let (type_string, subtype_string) = (VanillaString::new(type_name), VanillaString::new(subtype));
+            let path = c_string("");
+            for fill in byte_fills {
+                warm_pool();
+                let label = format!("{class_name} type={type_name:?} sub={subtype:?} fill={fill:#x}");
+                let (real_buf, port_buf) = (RawTypeBlock::new(extent, fill), RawTypeBlock::new(extent, fill));
+                let (real_this, port_this) = (real_buf.address(), port_buf.address());
+                let (t_arg, s_arg, p_arg) = (type_string.as_ptr() as u32, subtype_string.as_ptr() as u32, path.as_ptr() as u32);
+
+                let before = pool_lengths();
+                let real_ret = if is_ambient {
+                    ambient_real::constructor(real_this, t_arg, s_arg, p_arg)
+                } else {
+                    overlay_real::constructor(real_this, t_arg, s_arg, p_arg)
+                };
+                let after_real = pool_lengths();
+                let port_ret = unsafe {
+                    if is_ambient {
+                        AMBIENT_CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8)
+                    } else {
+                        OVERLAY_CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8)
+                    }
+                } as u32;
+                let after_port = pool_lengths();
+
+                expect(&mut failures, &format!("{label}: real ret"), real_ret, real_this);
+                expect(&mut failures, &format!("{label}: port ret"), port_ret, port_this);
+                expect(&mut failures, &format!("{label}: vtable"), word(port_this), expected_vtable);
+                expect(&mut failures, &format!("{label}: vtable matches real"), word(port_this), word(real_this));
+                expect(&mut failures, &format!("{label}: type name"), object_bytes(port_this + 0x98), type_name.as_bytes().to_vec());
+                expect(&mut failures, &format!("{label}: subtype"), object_bytes(port_this + 0xa4), subtype.as_bytes().to_vec());
+                expect(&mut failures, &format!("{label}: ctor pool delta"), pool_delta(&after_real, &after_port), pool_delta(&before, &after_real));
+                expect(&mut failures, &format!("{label}: real guard"), real_buf.guard_intact(), true);
+                expect(&mut failures, &format!("{label}: port guard"), port_buf.guard_intact(), true);
+
+                if is_ambient {
+                    // 0x100..0x111: vanilla leaves as fill; port zeroes all five scalar fields.
+                    for offset in 0x100u32..0x111 {
+                        expect(&mut failures, &format!("{label}: real +{offset:#x} unwritten"), get_from_memory::<u8>(real_this + offset), fill);
+                        expect(&mut failures, &format!("{label}: port +{offset:#x} zeroed"), get_from_memory::<u8>(port_this + offset), 0);
+                    }
+                    // 0x111..0x114: padding left untouched by both poles.
+                    for offset in 0x111u32..0x114 {
+                        expect(&mut failures, &format!("{label}: real pad +{offset:#x}"), get_from_memory::<u8>(real_this + offset), fill);
+                        expect(&mut failures, &format!("{label}: port pad +{offset:#x}"), get_from_memory::<u8>(port_this + offset), fill);
+                    }
+                    // 0x114..0x120: 1-byte empty PoolAlloc string.
+                    expect(&mut failures, &format!("{label}: real sound_name"), string_state(real_this + 0x114), (Vec::new(), 1, true));
+                    expect(&mut failures, &format!("{label}: port sound_name"), string_state(port_this + 0x114), (Vec::new(), 1, true));
+                }
+
+                // Non-deleting destructor comparison.
+                let before_d = pool_lengths();
+                if is_ambient {
+                    ambient_real::destructor(real_this);
+                } else {
+                    overlay_real::destructor(real_this);
+                }
+                let after_real_d = pool_lengths();
+                unsafe {
+                    if is_ambient {
+                        AMBIENT_DESTRUCTOR_0.hooked()(port_this as *const u32);
+                    } else {
+                        OVERLAY_DESTRUCTOR_0.hooked()(port_this as *const u32);
+                    }
+                }
+                let after_port_d = pool_lengths();
+                expect(&mut failures, &format!("{label}: dtor0 pool delta"), pool_delta(&after_real_d, &after_port_d), pool_delta(&before_d, &after_real_d));
+                expect(&mut failures, &format!("{label}: real guard post-dtor"), real_buf.guard_intact(), true);
+                expect(&mut failures, &format!("{label}: port guard post-dtor"), port_buf.guard_intact(), true);
+                ctor_runs += 1;
+                dtor_runs += 1;
+            }
+        }
+    }
+
+    // 2. ~ZTAmbientType sound_name buffer paths: null, pool-sized (0x20), and operator_delete-sized (0x100).
+    let (t_str, s_str, path) = (VanillaString::new("amb"), VanillaString::new("s"), c_string(""));
+    for (case_name, buf_size) in [("null", 0u32), ("pool_0x20", 0x20), ("heap_0x100", 0x100)] {
+        warm_pool();
+        let (real_buf, port_buf) = (RawTypeBlock::new(AMBIENT_EXTENT, 0xa5), RawTypeBlock::new(AMBIENT_EXTENT, 0xa5));
+        let (real_this, port_this) = (real_buf.address(), port_buf.address());
+        ambient_real::constructor(real_this, t_str.as_ptr() as u32, s_str.as_ptr() as u32, path.as_ptr() as u32);
+        unsafe {
+            AMBIENT_CONSTRUCTOR.hooked()(port_this as *const u32, t_str.as_ptr(), s_str.as_ptr() as *const i32, path.as_ptr());
+        }
+        // Replace the 1-byte sound_name buffer on both poles (leaking the 1-byte original is fine, or return it first).
+        for this in [real_this, port_this] {
+            let new_begin = match buf_size {
+                0 => 0,
+                n if n <= 0x80 => unsafe { POOL_ALLOCATE.original()(n) as u32 },
+                n => unsafe { OPERATOR_NEW.original()(n) as u32 },
+            };
+            save_to_memory::<u32>(this + 0x114, new_begin);
+            save_to_memory::<u32>(this + 0x118, new_begin);
+            save_to_memory::<u32>(this + 0x11c, new_begin.wrapping_add(buf_size));
+        }
+        let before = pool_lengths();
+        ambient_real::destructor(real_this);
+        let after_real = pool_lengths();
+        unsafe { AMBIENT_DESTRUCTOR_0.hooked()(port_this as *const u32) };
+        let after_port = pool_lengths();
+        expect(&mut failures, &format!("ambient dtor0 {case_name}: pool delta"), pool_delta(&after_real, &after_port), pool_delta(&before, &after_real));
+        dtor_runs += 1;
+    }
+
+    // 3. Scalar-deleting destructors (DESTRUCTOR_1): flags=0 on Rust memory, flags=1 on operator_new memory.
+    for is_ambient in [false, true] {
+        let (class_name, extent) = if is_ambient { ("ZTAmbientType", AMBIENT_EXTENT) } else { ("BFOverlayType", OVERLAY_EXTENT) };
+        for flags in [0u8, 1u8] {
+            warm_pool();
+            let label = format!("{class_name} dtor1 flags={flags}");
+            let (real_holder, port_holder);
+            let (real_this, port_this) = if flags & 1 == 0 {
+                real_holder = Some(RawTypeBlock::new(extent, 0xa5));
+                port_holder = Some(RawTypeBlock::new(extent, 0xa5));
+                (real_holder.as_ref().unwrap().address(), port_holder.as_ref().unwrap().address())
+            } else {
+                real_holder = None;
+                port_holder = None;
+                (unsafe { OPERATOR_NEW.original()(extent) } as u32, unsafe { OPERATOR_NEW.original()(extent) } as u32)
+            };
+            if is_ambient {
+                ambient_real::constructor(real_this, t_str.as_ptr() as u32, s_str.as_ptr() as u32, path.as_ptr() as u32);
+                unsafe {
+                    AMBIENT_CONSTRUCTOR.hooked()(port_this as *const u32, t_str.as_ptr(), s_str.as_ptr() as *const i32, path.as_ptr());
+                }
+            } else {
+                overlay_real::constructor(real_this, t_str.as_ptr() as u32, s_str.as_ptr() as u32, path.as_ptr() as u32);
+                unsafe {
+                    OVERLAY_CONSTRUCTOR.hooked()(port_this as *const u32, t_str.as_ptr(), s_str.as_ptr() as *const i32, path.as_ptr());
+                }
+            }
+            let before = pool_lengths();
+            let real_ret = if is_ambient {
+                ambient_real::deleting_destructor(real_this, flags)
+            } else {
+                overlay_real::deleting_destructor(real_this, flags)
+            };
+            let after_real = pool_lengths();
+            let port_ret = unsafe {
+                if is_ambient {
+                    AMBIENT_DESTRUCTOR_1.hooked()(port_this as *const u32, flags) as u32
+                } else {
+                    OVERLAY_DESTRUCTOR_1.hooked()(port_this as *const u32, flags) as u32
+                }
+            };
+            let after_port = pool_lengths();
+            expect(&mut failures, &format!("{label}: real ret"), real_ret, real_this);
+            expect(&mut failures, &format!("{label}: port ret"), port_ret, port_this);
+            expect(&mut failures, &format!("{label}: pool delta"), pool_delta(&after_real, &after_port), pool_delta(&before, &after_real));
+            drop((real_holder, port_holder));
+            dtor_runs += 1;
+        }
+    }
+
+    if ctor_runs == 0 || dtor_runs == 0 {
+        fail(&mut failures, format!("vacuous run: ctors={ctor_runs} dtors={dtor_runs}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: ctors={ctor_runs} dtors={dtor_runs}"));
     finish_test(test_name, failures, failure_log)
 }

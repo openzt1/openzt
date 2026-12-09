@@ -16,6 +16,7 @@
 use std::sync::Mutex;
 
 use openzt_detour::generated::{
+    msvc_std_basic_string::BASIC_STRING_0,
     ztfencetype, ztfoodtype, ztpathtype, ztrubbletype, zttankfiltertype, zttankwalltype,
 };
 
@@ -25,7 +26,7 @@ use crate::globals::get_module_base;
 use crate::reimplementation_tests::alloc_poison;
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
-use crate::vanilla_string::object_bytes;
+use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::ztanimaltype::class_tag as animal_class_tag;
 use crate::ztfence::{VTABLE_ZTFENCE, ZTFENCE_SIZE};
 use crate::ztfood::{VTABLE_ZTFOOD, ZTFOOD_SIZE};
@@ -43,6 +44,7 @@ use crate::ztunittypes::live_support::{restore_staffinfo_refresh_state, staffinf
 use crate::ztunittypes::{class_tag as unit_type_class_tag, TypeClass};
 
 use super::bfentity::{pool_buffer, pool_lengths, warm_pool};
+use super::bfentitytype_lifecycle::{c_string, string_state, word, NAME_CASES};
 use super::bfunittype::string_object;
 use super::ztanimaltype::{expect, fail};
 use super::ztscenerytype::{live_types, FILLS};
@@ -195,8 +197,8 @@ pub(crate) fn run_ztscenerysubtypes_detours_enabled_test(failure_log: &mut Optio
         failures.push("ztscenerysubtypes::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 27 {
-        failures.push(format!("expected 27 detours, found {}", status.len()));
+    if status.len() != 33 {
+        failures.push(format!("expected 33 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -204,7 +206,6 @@ pub(crate) fn run_ztscenerysubtypes_detours_enabled_test(failure_log: &mut Optio
     }
     finish_test(test_name, failures, failure_log)
 }
-
 /// Name probes for `isClass`: every tag's text and near misses of each tested class's tag and the scenery tag.
 fn name_probes() -> Vec<(String, Vec<u8>, u32)> {
     let mut probes: Vec<(String, Vec<u8>)> = Vec::new();
@@ -337,7 +338,6 @@ pub(crate) fn run_ztscenerysubtypes_class_slots_test(failure_log: &mut Option<st
     write_battery_marker(failure_log, &format!("{test_name} coverage: true={trues} false={falses}"));
     finish_test(test_name, failures, failure_log)
 }
-
 /// `ZTSCENERYSUBTYPES_LIVE_TYPES`
 pub(crate) fn run_ztscenerysubtypes_live_types_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSCENERYSUBTYPES_LIVE_TYPES";
@@ -387,7 +387,6 @@ pub(crate) fn run_ztscenerysubtypes_live_types_test(failure_log: &mut Option<std
     );
     finish_test(test_name, failures, failure_log)
 }
-
 // ---------------------------------------------------------------------------------------------- //
 // Behaviour entries: ZTRubbleType::isWalkableBy, ZTFoodType::changeCharacteristic and
 // ZTTankFilterType::changeCharacteristic
@@ -585,7 +584,6 @@ pub(crate) fn run_ztscenerysubtypes_rubble_is_walkable_by_test(failure_log: &mut
     write_battery_marker(failure_log, &format!("{test_name} coverage: probes={probes} true={trues} false={falses} rampage={rampage_trues}"));
     finish_test(test_name, failures, failure_log)
 }
-
 // ------------------------------------------- food changeCharacteristic -------------------------------------------- //
 
 /// `setCharacteristic`'s arithmetic on one `i32`.
@@ -680,7 +678,6 @@ pub(crate) fn run_ztscenerysubtypes_food_change_characteristic_test(failure_log:
     write_battery_marker(failure_log, &format!("{test_name} coverage: probes={probes} modelled={modelled} changed={changed_costs} out_of_range={out_of_range}"));
     finish_test(test_name, failures, failure_log)
 }
-
 // --------------------------------------- tank filter changeCharacteristic ----------------------------------------- //
 
 static SELF_CALLS: Mutex<Vec<[u32; 4]>> = Mutex::new(Vec::new());
@@ -897,7 +894,6 @@ pub(crate) fn run_ztscenerysubtypes_tank_filter_change_characteristic_test(failu
     write_battery_marker(failure_log, &format!("{test_name} coverage: probes={probes} marked={marked} refreshes={refreshes}"));
     finish_test(test_name, failures, failure_log)
 }
-
 fn reset_dirty(maints: &[(u32, u16)]) {
     for &(maint, seed) in maints {
         save_to_memory::<u16>(maint + DIRTY_FLAGS, seed);
@@ -1068,7 +1064,6 @@ pub(crate) fn run_ztscenerysubtypes_behaviour_live_test(failure_log: &mut Option
     );
     finish_test(test_name, failures, failure_log)
 }
-
 // ---------------------------------------------- createEntity factories ---------------------------------------------- //
 
 const VTABLE_CREATE_ENTITY: u32 = 0x5c;
@@ -1260,5 +1255,216 @@ pub(crate) fn run_ztscenerysubtypes_create_entity_live_test(failure_log: &mut Op
             per_class[0], per_class[1], per_class[2], per_class[3], per_class[4], per_class[5]
         ),
     );
+    finish_test(test_name, failures, failure_log)
+}
+
+fn pool_delta(before: &[u32], after: &[u32]) -> Vec<i64> {
+    before.iter().zip(after).map(|(b, a)| *a as i64 - *b as i64).collect()
+}
+
+struct RawTypeFixture {
+    words: Box<[u32]>,
+    extent: u32,
+}
+
+impl RawTypeFixture {
+    fn new(extent: u32, fill: u8) -> Self {
+        let extent_words = extent as usize / 4;
+        let mut words = vec![u32::from_ne_bytes([fill; 4]); extent_words + GUARD_WORDS];
+        words[extent_words..].fill(GUARD_WORD);
+        Self { words: words.into_boxed_slice(), extent }
+    }
+
+    fn address(&self) -> u32 {
+        self.words.as_ptr() as u32
+    }
+
+    fn guard_intact(&self) -> bool {
+        self.words[self.extent as usize / 4..].iter().all(|&w| w == GUARD_WORD)
+    }
+}
+
+/// `ZTSCENERYSUBTYPES_CONSTRUCTORS`: compares real vanilla vs port for all five scenery subtype constructors
+/// (`ZTFenceType`, `ZTPathType`, `ZTFoodType`, `ZTRubbleType`, `ZTTankFilterType`) over 3 fills x 4 name cases,
+/// verifying byte-level layout, heap members, pool freelist deltas, and clean teardown via each class's vanilla destructor.
+pub(crate) fn run_ztscenerysubtypes_constructors_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERYSUBTYPES_CONSTRUCTORS";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+    let byte_fills: [u8; 3] = [0x00, 0xff, 0xa5];
+    let classes = [Class::Fence, Class::Path, Class::Food, Class::Rubble, Class::TankFilter];
+    let mut runs = 0u32;
+
+    for class in classes {
+        let extent = class.extent();
+        let expected_vtable = base + class.vtable_rva();
+        let skipped_words: &[u32] = match class {
+            Class::Path => &[0x16c],
+            Class::TankFilter => &[0x184, 0x188, 0x18c, 0x190, 0x194, 0x198],
+            _ => &[],
+        };
+        let port_zeroed_bytes: std::ops::Range<u32> = match class {
+            Class::Path | Class::Food => 0x168..0x16c,
+            _ => 0..0,
+        };
+        let padding_bytes: std::ops::Range<u32> = match class {
+            Class::Fence => 0x19a..0x19c,
+            Class::Path => 0x175..0x178,
+            _ => 0..0,
+        };
+
+        for (type_name, subtype) in NAME_CASES {
+            let (type_string, subtype_string) = (VanillaString::new(type_name), VanillaString::new(subtype));
+            let path = c_string("");
+            for fill in byte_fills {
+                warm_pool();
+                let label = format!("{class:?} type={type_name:?} sub={subtype:?} fill={fill:#x}");
+                let (real_buf, port_buf) = (RawTypeFixture::new(extent, fill), RawTypeFixture::new(extent, fill));
+                let (real_this, port_this) = (real_buf.address(), port_buf.address());
+                let (t_arg, s_arg, p_arg) = (type_string.as_ptr() as u32, subtype_string.as_ptr() as u32, path.as_ptr() as u32);
+
+                let before = pool_lengths();
+                let real_ret = match class {
+                    Class::Fence => fence_real::constructor(real_this, t_arg, s_arg, p_arg),
+                    Class::Path => path_real::constructor(real_this, t_arg, s_arg, p_arg),
+                    Class::Food => food_real::constructor(real_this, t_arg, s_arg, p_arg),
+                    Class::Rubble => rubble_real::constructor(real_this, t_arg, s_arg, p_arg),
+                    Class::TankFilter => tank_filter_real::constructor(real_this, t_arg, s_arg, p_arg),
+                    _ => unreachable!(),
+                };
+                let after_real = pool_lengths();
+                let port_ret = unsafe {
+                    match class {
+                        Class::Fence => ztfencetype::CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
+                        Class::Path => ztpathtype::CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
+                        Class::Food => ztfoodtype::CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
+                        Class::Rubble => ztrubbletype::CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
+                        Class::TankFilter => zttankfiltertype::CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
+                        _ => unreachable!(),
+                    }
+                } as u32;
+                let after_port = pool_lengths();
+
+                expect(&mut failures, &format!("{label}: real ret"), real_ret, real_this);
+                expect(&mut failures, &format!("{label}: port ret"), port_ret, port_this);
+                expect(&mut failures, &format!("{label}: vtable"), word(port_this), expected_vtable);
+                expect(&mut failures, &format!("{label}: vtable matches real"), word(port_this), word(real_this));
+                expect(&mut failures, &format!("{label}: type name"), object_bytes(port_this + 0x98), type_name.as_bytes().to_vec());
+                expect(&mut failures, &format!("{label}: subtype"), object_bytes(port_this + 0xa4), subtype.as_bytes().to_vec());
+                expect(&mut failures, &format!("{label}: ctor pool delta"), pool_delta(&after_real, &after_port), pool_delta(&before, &after_real));
+                expect(&mut failures, &format!("{label}: real guard"), real_buf.guard_intact(), true);
+                expect(&mut failures, &format!("{label}: port guard"), port_buf.guard_intact(), true);
+
+                if class == Class::Fence {
+                    expect(&mut failures, &format!("{label}: fence +0x128"), get_from_memory::<u8>(port_this + 0x128), 0);
+                }
+
+                for offset in 0x168u32..extent {
+                    if skipped_words.contains(&(offset / 4 * 4)) {
+                        continue;
+                    }
+                    let real_byte = get_from_memory::<u8>(real_this + offset);
+                    let port_byte = get_from_memory::<u8>(port_this + offset);
+                    if port_zeroed_bytes.contains(&offset) {
+                        expect(&mut failures, &format!("{label}: real +{offset:#x} unwritten"), real_byte, fill);
+                        expect(&mut failures, &format!("{label}: port +{offset:#x} zeroed"), port_byte, 0);
+                    } else if padding_bytes.contains(&offset) {
+                        expect(&mut failures, &format!("{label}: real pad +{offset:#x}"), real_byte, fill);
+                        expect(&mut failures, &format!("{label}: port pad +{offset:#x}"), port_byte, fill);
+                    } else if real_byte != port_byte {
+                        fail(&mut failures, format!("{label}: byte +{offset:#x} real={real_byte:#x} port={port_byte:#x}"));
+                    }
+                }
+
+                if class == Class::Path {
+                    for (pole, this) in [("real", real_this), ("port", port_this)] {
+                        let head = word(this + 0x16c);
+                        expect(
+                            &mut failures,
+                            &format!("{label}: {pole} path shape map head"),
+                            (head != 0, get_from_memory::<u8>(head), word(head + 4), word(head + 8) == head, word(head + 12) == head),
+                            (true, 0, 0, true, true),
+                        );
+                    }
+                }
+                if class == Class::TankFilter {
+                    for (pole, this) in [("real", real_this), ("port", port_this)] {
+                        expect(&mut failures, &format!("{label}: {pole} sound +0x184"), string_state(this + 0x184), (Vec::new(), 8, true));
+                        expect(&mut failures, &format!("{label}: {pole} sound +0x190"), string_state(this + 0x190), (Vec::new(), 8, true));
+                    }
+                }
+
+                // Teardown through each class's vanilla deleting destructor (flags = 0).
+                let destroy = |this: u32| unsafe {
+                    match class {
+                        Class::Fence => { ztfencetype::DESTRUCTOR_1.original()(this as *const u32, 0); }
+                        Class::Path => { ztpathtype::DESTRUCTOR_1.original()(this as *const u32, 0); }
+                        Class::Food => { ztfoodtype::DESTRUCTOR_0.original()(this as *const u32, 0); }
+                        Class::Rubble => { ztrubbletype::DESTRUCTOR.original()(this as *const u32, 0); }
+                        Class::TankFilter => { zttankfiltertype::DESTRUCTOR_0.original()(this as *const u32, 0); }
+                        _ => unreachable!(),
+                    }
+                };
+                let before_d = pool_lengths();
+                destroy(real_this);
+                let after_real_d = pool_lengths();
+                destroy(port_this);
+                let after_port_d = pool_lengths();
+                expect(&mut failures, &format!("{label}: dtor pool delta"), pool_delta(&after_real_d, &after_port_d), pool_delta(&before_d, &after_real_d));
+                runs += 1;
+            }
+        }
+    }
+
+    if runs != 60 {
+        fail(&mut failures, format!("expected 60 runs, got {runs}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTSCENERYSUBTYPES_FENCE_GET_ANIM_ROOT`: compares real vanilla vs port and vtable `+0x28` for `ZTFenceType::getAnimRoot`
+/// (`0x5b3a44`, inherited by `ZTTankWallType`) over every live fence and tank-wall type.
+pub(crate) fn run_ztscenerysubtypes_fence_get_anim_root_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERYSUBTYPES_FENCE_GET_ANIM_ROOT";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+    let fence_vt = base + Class::Fence.vtable_rva();
+    let wall_vt = base + Class::TankWall.vtable_rva();
+    let types = live_types();
+
+    let (mut fences, mut walls) = (0u32, 0u32);
+    for entity_type in types {
+        let vt = word(entity_type);
+        if vt != fence_vt && vt != wall_vt {
+            continue;
+        }
+        let kind = if vt == fence_vt { fences += 1; "fence" } else { walls += 1; "tank_wall" };
+        let label = format!("{kind} {entity_type:#x}");
+        let (mut real_out, mut port_out, mut vtable_out) = ([0u32; 3], [0u32; 3], [0u32; 3]);
+        let (real_ptr, port_ptr, vtable_ptr) = (real_out.as_mut_ptr() as u32, port_out.as_mut_ptr() as u32, vtable_out.as_mut_ptr() as u32);
+
+        let real_ret = fence_real::get_anim_root(entity_type, real_ptr);
+        let port_ret = unsafe { ztfencetype::GET_ANIM_ROOT.hooked()(entity_type as *const u32, port_ptr as *const std::ffi::c_void) } as u32;
+        let vtable_fn: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(entity_type, 0x28) };
+        let vtable_ret = unsafe { vtable_fn(entity_type, vtable_ptr) };
+
+        expect(&mut failures, &format!("{label}: real ret"), real_ret, real_ptr);
+        expect(&mut failures, &format!("{label}: port ret"), port_ret, port_ptr);
+        expect(&mut failures, &format!("{label}: vtable ret"), vtable_ret, vtable_ptr);
+        expect(&mut failures, &format!("{label}: port string"), string_state(port_ptr), string_state(real_ptr));
+        expect(&mut failures, &format!("{label}: vtable string"), string_state(vtable_ptr), string_state(real_ptr));
+
+        unsafe {
+            BASIC_STRING_0.original()(real_ptr as *const std::ffi::c_void);
+            BASIC_STRING_0.original()(port_ptr as *const std::ffi::c_void);
+            BASIC_STRING_0.original()(vtable_ptr as *const std::ffi::c_void);
+        }
+    }
+
+    if fences == 0 || walls == 0 {
+        fail(&mut failures, format!("vacuous run: fences={fences} walls={walls}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: fences={fences} walls={walls}"));
     finish_test(test_name, failures, failure_log)
 }

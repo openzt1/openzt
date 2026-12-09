@@ -3,9 +3,10 @@
 //! (`operator_new`) and live for the whole session; Rust only reads them in place through the `#[repr(C)]` mirrors in
 //! [`crate::bfentitytype`] (`BFOverlayType`, `ZTAmbientType`).
 //!
-//! Detoured so far (eleven entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the two
-//! `ZTAmbientType` accessors `getNameID` and `getHelpID`, both `createEntity` factories, and
-//! `ZTAmbientType::loadCharacteristics_noargs`. Each is at least 6 bytes in vanilla, so retour can patch it.
+//! Detoured so far (seventeen entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the two
+//! `ZTAmbientType` accessors `getNameID` and `getHelpID`, both `createEntity` factories, both constructors, all four
+//! destructors (non-deleting and scalar-deleting), and `ZTAmbientType::loadCharacteristics_noargs`. Each is at least 6 bytes
+//! in vanilla, so retour can patch it.
 //!
 //! ## Class tags
 //! `BFOverlayType::getClass` answers the string object `CAST_BFOverlayType` (`0x638750`), `ZTAmbientType::getClass` answers
@@ -35,18 +36,37 @@
 //! pointer and discards it — matching vanilla (and macOS), which never writes `sound_name` at `+0x114` (leaving the constructor's
 //! `""`), while still calling `getClass` on a missing key.
 //!
+//! ## Lifecycle (constructors and destructors)
+//! - `BFOverlayType::BFOverlayType` (`0x51cd5e`): runs `BFEntityType::BFEntityType` (`.hooked()`) and installs vtable
+//!   `0x62e58c`.
+//! - `ZTAmbientType::ZTAmbientType` (`0x51cd83`): runs `BFOverlayType::BFOverlayType`, zeroes `0x100..0x111` (the five
+//!   scalar fields; `0x111..0x114` padding is left untouched), allocates a 1-byte `""` buffer from `PoolAlloc` for
+//!   `sound_name` (`+0x114`), and installs vtable `0x62e1e8`.
+//! - `~BFOverlayType` (`0x57cc7a` non-deleting, `0x62424c` deleting): restores vtable `0x62e58c`, calls `~BFEntityType`
+//!   (`.hooked()`), and frees `this` with `operator_delete` when bit 0 of the deleting flag is set.
+//! - `~ZTAmbientType` (`0x57cc85` non-deleting, `0x57cccb` deleting): restores vtable `0x62e1e8`, returns `sound_name`'s
+//!   buffer to its `PoolAlloc` freelist bucket (or `operator_delete` above `0x80` bytes), calls `~BFOverlayType`, and frees
+//!   `this` with `operator_delete` when bit 0 of the deleting flag is set.
+//!
 //! ## Differences from vanilla
-//! None observable: every answer and written field is the value vanilla computes (`loadCharacteristics_noargs` returns a clean
-//! `0`/`1`, and `cSoundName` uses a scratch pointer rather than a 512-byte stack buffer).
+//! - `ZTAmbientType::ZTAmbientType` zeroes the five scalar fields `0x100..0x111` (vanilla leaves them uninitialised until
+//!   `loadCharacteristics_noargs` runs). Padding `0x111..0x114` is left untouched.
+//! - Non-deleting destructors return `this`; vanilla returns whatever the last helper left in `EAX`, and callers ignore it.
+//! - `loadCharacteristics_noargs` returns a clean `0`/`1`, and `cSoundName` uses a scratch pointer rather than a 512-byte
+//!   stack buffer.
 
 use std::ffi::c_void;
 use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfentitytype::{GET_INT as ENTITY_GET_INT, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS},
+    bfentitytype::{
+        CONSTRUCTOR as ENTITY_CONSTRUCTOR, DESTRUCTOR_0 as ENTITY_DESTRUCTOR_0, GET_INT as ENTITY_GET_INT,
+        LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS,
+    },
     bfoverlay::CONSTRUCTOR as BFOVERLAY_CONSTRUCTOR,
-    standalone::OPERATOR_NEW,
+    poolalloc::ALLOCATE as POOL_ALLOCATE,
+    standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztambient::CONSTRUCTOR as ZTAMBIENT_CONSTRUCTOR,
 };
 use openzt_detour_macro::detour_mod;
@@ -64,6 +84,15 @@ pub(crate) const OVERLAY_TAG_RVA: u32 = 0x0023_8750;
 /// `CAST_ZTAmbientType`, the string object `ZTAmbientType::getClass` returns.
 pub(crate) const AMBIENT_TAG_RVA: u32 = 0x0023_8740;
 
+/// `BFOverlayType`'s vtable (`0x62e58c`).
+const OVERLAY_TYPE_VTABLE_RVA: u32 = 0x0022_e58c;
+/// `ZTAmbientType`'s vtable (`0x62e1e8`).
+const AMBIENT_TYPE_VTABLE_RVA: u32 = 0x0022_e1e8;
+/// Base of the `PoolAlloc` freelist array (`DAT_00638000`).
+const POOL_FREELISTS_RVA: u32 = 0x0023_8000;
+/// Largest block size managed by `PoolAlloc` freelists; larger blocks go to `operator_delete`.
+const POOL_MAX_BYTES: u32 = 0x80;
+
 const VTABLE_GET_CLASS: u32 = 0x14;
 
 const NAME_ID: u32 = offset_of!(ZTAmbientType, name_id) as u32;
@@ -71,8 +100,9 @@ const HELP_ID: u32 = offset_of!(ZTAmbientType, help_id) as u32;
 const SPEED: u32 = offset_of!(ZTAmbientType, speed) as u32;
 const FREQUENCY: u32 = offset_of!(ZTAmbientType, frequency) as u32;
 const SOUND_LOOP: u32 = offset_of!(ZTAmbientType, sound_loop) as u32;
+const SOUND_NAME: u32 = offset_of!(ZTAmbientType, sound_name) as u32;
 
-const _: () = assert!(NAME_ID == 0x100 && HELP_ID == 0x104 && SPEED == 0x108 && FREQUENCY == 0x10c && SOUND_LOOP == 0x110);
+const _: () = assert!(NAME_ID == 0x100 && HELP_ID == 0x104 && SPEED == 0x108 && FREQUENCY == 0x10c && SOUND_LOOP == 0x110 && SOUND_NAME == 0x114);
 
 const SECTION_INTEGERS_RVA: u32 = 0x0023_f870;
 const SECTION_STRINGS_RVA: u32 = 0x0023_f9e8;
@@ -152,6 +182,86 @@ pub(crate) fn get_help_id(this: u32) -> u32 {
     get_from_memory(this + HELP_ID)
 }
 
+/// `BFOverlayType::BFOverlayType` (`0x51cd5e`): constructs `BFEntityType` and installs `BFOverlayType`'s vtable.
+pub(crate) unsafe fn construct_overlay_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe {
+        ENTITY_CONSTRUCTOR.hooked()(this as *const u32, type_name as *const u32, subtype as *const u32, config_path as *const i8);
+    }
+    save_to_memory::<u32>(this, module_address(OVERLAY_TYPE_VTABLE_RVA));
+    this
+}
+
+/// `BFOverlayType::~BFOverlayType` (`0x57cc7a`, non-deleting): restores `BFOverlayType`'s vtable and runs `~BFEntityType`.
+pub(crate) unsafe fn destroy_overlay_type(this: u32) {
+    save_to_memory::<u32>(this, module_address(OVERLAY_TYPE_VTABLE_RVA));
+    unsafe { ENTITY_DESTRUCTOR_0.hooked()(this as *const u32) };
+}
+
+/// `BFOverlayType::~BFOverlayType` (`0x62424c`, scalar-deleting): destroys, then frees `this` when bit 0 of `flags` is set.
+pub(crate) unsafe fn destroy_and_delete_overlay_type(this: u32, flags: u8) -> u32 {
+    unsafe {
+        destroy_overlay_type(this);
+        if flags & 1 != 0 {
+            OPERATOR_DELETE.original()(this);
+        }
+    }
+    this
+}
+
+/// `ZTAmbientType::ZTAmbientType` (`0x51cd83`): constructs `BFOverlayType`, zeroes `0x100..0x111` (leaving `0x111..0x114`
+/// padding untouched), builds an empty 1-byte `PoolAlloc` string at `+0x114`, and installs `ZTAmbientType`'s vtable.
+pub(crate) unsafe fn construct_ambient_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe { construct_overlay_type(this, type_name, subtype, config_path) };
+    save_to_memory::<u32>(this + NAME_ID, 0);
+    save_to_memory::<u32>(this + HELP_ID, 0);
+    save_to_memory::<u32>(this + SPEED, 0);
+    save_to_memory::<u32>(this + FREQUENCY, 0);
+    save_to_memory::<u8>(this + SOUND_LOOP, 0);
+
+    save_to_memory::<u32>(this + SOUND_NAME, 0);
+    save_to_memory::<u32>(this + SOUND_NAME + 4, 0);
+    save_to_memory::<u32>(this + SOUND_NAME + 8, 0);
+    let buffer = unsafe { POOL_ALLOCATE.original()(1) } as u32;
+    save_to_memory::<u32>(this + SOUND_NAME, buffer);
+    save_to_memory::<u32>(this + SOUND_NAME + 4, buffer);
+    save_to_memory::<u32>(this + SOUND_NAME + 8, buffer.wrapping_add(1));
+    save_to_memory::<u8>(buffer, 0);
+
+    save_to_memory::<u32>(this, module_address(AMBIENT_TYPE_VTABLE_RVA));
+    this
+}
+
+/// `ZTAmbientType::~ZTAmbientType` (`0x57cc85`, non-deleting): restores `ZTAmbientType`'s vtable, returns `sound_name`'s
+/// buffer to the pool freelist (or `operator_delete` above `0x80` bytes), and runs `~BFOverlayType`.
+pub(crate) unsafe fn destroy_ambient_type(this: u32) {
+    save_to_memory::<u32>(this, module_address(AMBIENT_TYPE_VTABLE_RVA));
+    let begin: u32 = get_from_memory(this + SOUND_NAME);
+    let cap: u32 = get_from_memory(this + SOUND_NAME + 8);
+    if begin != 0 {
+        let size = cap.wrapping_sub(begin);
+        if size > POOL_MAX_BYTES {
+            unsafe { OPERATOR_DELETE.original()(begin) };
+        } else if size > 0 {
+            let bucket = (size - 1) >> 3;
+            let freelist = module_address(POOL_FREELISTS_RVA) + bucket * 4;
+            save_to_memory::<u32>(begin, get_from_memory::<u32>(freelist));
+            save_to_memory::<u32>(freelist, begin);
+        }
+    }
+    unsafe { destroy_overlay_type(this) };
+}
+
+/// `ZTAmbientType::~ZTAmbientType` (`0x57cccb`, scalar-deleting): destroys, then frees `this` when bit 0 of `flags` is set.
+pub(crate) unsafe fn destroy_and_delete_ambient_type(this: u32, flags: u8) -> u32 {
+    unsafe {
+        destroy_ambient_type(this);
+        if flags & 1 != 0 {
+            OPERATOR_DELETE.original()(this);
+        }
+    }
+    this
+}
+
 /// `BFOverlayType::createEntity` (`0x624270`): a `BFOverlay` of this type in vanilla's allocator, `0` when the allocation fails.
 pub(crate) unsafe fn overlay_create_entity(this: u32) -> u32 {
     let memory = unsafe { OPERATOR_NEW.hooked()(BFOVERLAY_SIZE as u32) } as u32;
@@ -222,7 +332,23 @@ pub(crate) unsafe fn ambient_load_characteristics_noargs(this: u32) -> bool {
 #[detour_mod]
 mod overlay_detours {
     use super::*;
-    use openzt_detour::generated::bfoverlaytype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::bfoverlaytype::{CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_overlay_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { destroy_overlay_type(this as u32) };
+        this
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const i32 {
+        unsafe { destroy_and_delete_overlay_type(this as u32, flags) as *const i32 }
+    }
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -247,6 +373,15 @@ mod overlay_detours {
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        pub(crate) fn constructor(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8) as u32 }
+        }
+        pub(crate) fn destructor(this: u32) {
+            unsafe { super::DESTRUCTOR_0_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn deleting_destructor(this: u32, flags: u8) -> u32 {
+            unsafe { super::DESTRUCTOR_1_DETOUR.call(this as *const u32, flags) as u32 }
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }
@@ -265,7 +400,25 @@ mod overlay_detours {
 #[detour_mod]
 mod ambient_detours {
     use super::*;
-    use openzt_detour::generated::ztambienttype::{CREATE_ENTITY, GET_CLASS, GET_HELP_ID, GET_NAME_ID, IS_CAST_CLASS, IS_CLASS, LOAD_CHARACTERISTICS_NOARGS};
+    use openzt_detour::generated::ztambienttype::{
+        CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, GET_CLASS, GET_HELP_ID, GET_NAME_ID, IS_CAST_CLASS, IS_CLASS, LOAD_CHARACTERISTICS_NOARGS,
+    };
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_ambient_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { destroy_ambient_type(this as u32) };
+        this
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const i32 {
+        unsafe { destroy_and_delete_ambient_type(this as u32, flags) as *const i32 }
+    }
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -305,6 +458,15 @@ mod ambient_detours {
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        pub(crate) fn constructor(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8) as u32 }
+        }
+        pub(crate) fn destructor(this: u32) {
+            unsafe { super::DESTRUCTOR_0_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn deleting_destructor(this: u32, flags: u8) -> u32 {
+            unsafe { super::DESTRUCTOR_1_DETOUR.call(this as *const u32, flags) as u32 }
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }
