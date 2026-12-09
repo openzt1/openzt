@@ -214,6 +214,8 @@ pub fn init() {
         crate::ztscenerytype_config::init();
         crate::ztbuildingtype_config::init();
         crate::ztanimaltype_config::init();
+        crate::ztstafftype_config::init();
+        crate::ztguesttype_config::init();
         crate::bfoverlaytype::init();
         crate::ztscenerysubtypes::init();
 

@@ -368,11 +368,11 @@ mod names {
     pub(super) const SECTION_COMPATIBLE_TERRAIN_RVA: u32 = 0x0024_06c0;
 }
 
-fn rva(offset: u32) -> u32 {
+pub(crate) fn rva(offset: u32) -> u32 {
     module_address(offset)
 }
 
-fn read_u8(address: u32) -> u8 {
+pub(crate) fn read_u8(address: u32) -> u8 {
     get_from_memory::<u8>(address)
 }
 
@@ -380,7 +380,7 @@ fn read_i32(address: u32) -> i32 {
     get_from_memory::<i32>(address)
 }
 
-fn own_config(this: u32) -> u32 {
+pub(crate) fn own_config(this: u32) -> u32 {
     if read_u32(this + CONFIG_LOADED) != 0 {
         this + CONFIG_FILE
     } else {
@@ -402,24 +402,24 @@ unsafe fn is_user_type(this: u32) -> bool {
     unsafe { IS_USER_TYPE.hooked()(this as *const u32) }
 }
 
-unsafe fn keys_non_empty(config: u32, section: &[u8]) -> bool {
+pub(crate) unsafe fn keys_non_empty(config: u32, section: &[u8]) -> bool {
     let mut keys = PoolVec::four_byte_elements();
     unsafe { GET_KEYS.original()(config as *const u32, keys.out_pointer() as *mut u32, section.as_ptr()) };
     !keys.is_empty()
 }
 
-unsafe fn string_list_ptr(config: u32, section: u32, key: u32) -> u32 {
+pub(crate) unsafe fn string_list_ptr(config: u32, section: u32, key: u32) -> u32 {
     let getter: unsafe extern "thiscall" fn(u32, u32, u32) -> u32 = unsafe { function_at(GET_STRING_LIST_PTR_ADDRESS) };
     unsafe { getter(config, section, key) }
 }
 
-unsafe fn int_list(config: u32, section: u32, key: u32) -> PoolVec {
+pub(crate) unsafe fn int_list(config: u32, section: u32, key: u32) -> PoolVec {
     let mut list = PoolVec::four_byte_elements();
     unsafe { GET_INT_LIST.original()(config as *const u32, list.out_pointer() as *mut u32, section as *const i8, key as *const i8) };
     list
 }
 
-unsafe fn string_list(config: u32, section: &[u8], key: u32) -> PoolVec {
+pub(crate) unsafe fn string_list(config: u32, section: &[u8], key: u32) -> PoolVec {
     let mut list = PoolVec::four_byte_elements();
     unsafe { GET_STRING_LIST.original()(config as *const u32, list.out_pointer() as *mut u32, section.as_ptr() as *const i8, key as *const i8) };
     list
@@ -459,7 +459,7 @@ unsafe fn set_category_from_int_list(category: u32, list: &PoolVec) {
     unsafe { SET_FROM_INT_LIST.hooked()(category as *const u32, buffer as *const i32, end as i32, end as i32) };
 }
 
-fn concat_section(prefix: &[u8], suffix_rva: u32) -> Vec<u8> {
+pub(crate) fn concat_section(prefix: &[u8], suffix_rva: u32) -> Vec<u8> {
     let suffix = c_string_bytes(rva(suffix_rva));
     let mut out = Vec::with_capacity(prefix.len() + suffix.len() + 1);
     out.extend_from_slice(prefix);
@@ -468,7 +468,7 @@ fn concat_section(prefix: &[u8], suffix_rva: u32) -> Vec<u8> {
     out
 }
 
-fn with_suffix(bytes: &[u8], suffix_rva: u32) -> VanillaString {
+pub(crate) fn with_suffix(bytes: &[u8], suffix_rva: u32) -> VanillaString {
     let suffix = c_string_bytes(rva(suffix_rva));
     let mut combined = Vec::with_capacity(bytes.len() + suffix.len());
     combined.extend_from_slice(bytes);

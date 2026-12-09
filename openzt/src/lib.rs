@@ -215,6 +215,10 @@ mod ztscenerytype_config;
 mod ztbuildingtype_config;
 /// ztanimaltype_config module reimplements `ZTAnimalType`'s seven config and resource loaders.
 mod ztanimaltype_config;
+/// ztstafftype_config module reimplements the config loaders of `ZTStaffType` and its keeper, maintenance, guide and helicopter subclasses.
+mod ztstafftype_config;
+/// ztguesttype_config module reimplements `ZTGuestType`'s seven config and resource loaders.
+mod ztguesttype_config;
 /// bfoverlaytype module reimplements the overlay and ambient entity-type classes (`BFOverlayType`, `ZTAmbientType`) in place over vanilla memory.
 mod bfoverlaytype;
 /// ztscenerysubtypes module reimplements the fence, path, food, tank wall, tank filter and rubble entity-type classes in place over vanilla memory.
@@ -422,6 +426,8 @@ mod zoo_init {
             ztscenerytype_config::init();
             ztbuildingtype_config::init();
             ztanimaltype_config::init();
+            ztstafftype_config::init();
+            ztguesttype_config::init();
             bfoverlaytype::init();
             ztscenerysubtypes::init();
         }
