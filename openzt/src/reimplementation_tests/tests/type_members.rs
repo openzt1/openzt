@@ -28,6 +28,7 @@ use openzt_detour::generated::{
 use tracing::{error, info};
 
 use super::super::harness::write_success_line;
+use super::super::synthetic_config::SyntheticConfig;
 use crate::globals::get_module_base;
 use crate::type_members::live_support::{self, test_real};
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
@@ -36,6 +37,7 @@ use crate::vanilla_string::object_bytes;
 
 const GLOBAL_WORLD_MGR_RVA: u32 = 0x0023_8040;
 const ANIMAL_ID_MAP_RVA: u32 = 0x0023_86e0;
+const CAST_SCENERY_RVA: u32 = 0x0023_8670;
 const CAST_ANIMAL_RVA: u32 = 0x0023_8690;
 const POOL_FREELIST_24_RVA: u32 = 0x0023_8008;
 
@@ -358,6 +360,274 @@ pub(crate) fn run_type_members_scratch_world_live_test(failure_log: &mut Option<
             total_types += real_types.len();
         }
         info!("{}: compared all 12 classes ({} types x 2 passes)", test_name, total_types);
+    }
+
+    if failures.is_empty() {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        for msg in &failures {
+            error!("{}: {}", test_name, msg);
+        }
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {}: {}\n", test_name, failures.join("; ")).as_bytes());
+        }
+        true
+    }
+}
+
+/// Synthetic user-content test (`type-loaders-followup-plan.md` stage 4): exercises `.ucs`, `.ucb`,
+/// and `.uca` user-content passes via `SyntheticConfig`, including duplicate-stem files and stems
+/// shorter than four bytes (0, 1, and 2 bytes).
+///
+/// Real vs port is compared on `.ucs` (fresh + duplicate + short stems), `.ucb` (fresh + duplicate
+/// + short stems), and `.uca` (fresh + short stems). The duplicate-`.uca` case runs port-only
+/// because vanilla's `"f"`/`"y"` `setType` branch passes a dangling pointer from the freed `.cfg`
+/// `ScratchConfig`, which would crash under page-heap; the port passes `""` safely and preserves
+/// the existing config.
+pub(crate) fn run_type_members_user_content_synthetic_test(failure_log: &mut Option<File>) -> bool {
+    let test_name = "TYPE_MEMBERS_USER_CONTENT_SYNTHETIC";
+    let mut failures: Vec<String> = Vec::new();
+
+    let live_world = get_from_memory::<u32>(rva(GLOBAL_WORLD_MGR_RVA));
+    if live_world == 0 {
+        failures.push("GLOBAL_ZTWorldMgr is null".to_string());
+    } else {
+        let live_vtable = get_from_memory::<u32>(live_world);
+        let minimal_uc = "[Member]\n[Characteristics/Integers]\n";
+
+        // 1. `.ucs` (ZTSceneryType): normal stem, duplicate stem in a second directory, 2-byte stem, 0-byte stem.
+        {
+            let _ucs_1 = SyntheticConfig::at_path("openzt_uc_test/synth_scenery.ucs", minimal_uc);
+            let _ucs_dup = SyntheticConfig::at_path("openzt_uc_test_dup/synth_scenery.ucs", minimal_uc);
+            let _ucs_short = SyntheticConfig::at_path("openzt_uc_test/ab.ucs", minimal_uc);
+            let _ucs_empty_stem = SyntheticConfig::at_path(".ucs", minimal_uc);
+
+            let real_world = ScratchWorld::new(live_vtable);
+            let port_world = ScratchWorld::new(live_vtable);
+
+            let (r1, p1) = (
+                with_world_mgr(real_world.addr(), test_real::scenery),
+                with_world_mgr(port_world.addr(), || unsafe { SCENERY_LOAD_TYPE_MEMBERS.hooked()() }),
+            );
+            let real_p1: Vec<TypeSummary> = real_world.types().into_iter().map(summarize_type).collect();
+            let port_p1: Vec<TypeSummary> = port_world.types().into_iter().map(summarize_type).collect();
+            if r1 != p1 {
+                failures.push(format!(".ucs pass-1 return mismatch real={r1} port={p1}"));
+            }
+            if real_p1 != port_p1 {
+                failures.push(format!(".ucs pass-1 type list mismatch real_len={} port_len={}", real_p1.len(), port_p1.len()));
+            }
+            // After pass 1: `"ab"` and `""` were only created (`zt_type == "other"`), while
+            // `"synth_scenery"` hit the duplicate-file `setType(existing, &class_str, ...)` branch
+            // which updates `zt_type` to `CAST_SCENERY`.
+            let scenery_class = object_bytes(rva(CAST_SCENERY_RVA));
+            for (expected_stem, expected_type) in [
+                (b"synth_scenery".as_slice(), scenery_class.as_slice()),
+                (b"ab".as_slice(), b"other".as_slice()),
+                (b"".as_slice(), b"other".as_slice()),
+            ] {
+                let matches: Vec<&TypeSummary> = port_p1
+                    .iter()
+                    .filter(|t| t.zt_type == expected_type && t.zt_sub_type == expected_stem)
+                    .collect();
+                if matches.len() != 1 {
+                    failures.push(format!(
+                        ".ucs pass-1 stem {:?}: expected 1 entry with zt_type={:?}, found {}",
+                        String::from_utf8_lossy(expected_stem),
+                        String::from_utf8_lossy(expected_type),
+                        matches.len()
+                    ));
+                } else if !matches[0].has_config {
+                    failures.push(format!(".ucs pass-1 stem {:?}: expected has_config=true", String::from_utf8_lossy(expected_stem)));
+                }
+            }
+
+            let (r2, p2) = (
+                with_world_mgr(real_world.addr(), test_real::scenery),
+                with_world_mgr(port_world.addr(), || unsafe { SCENERY_LOAD_TYPE_MEMBERS.hooked()() }),
+            );
+            let real_p2: Vec<TypeSummary> = real_world.types().into_iter().map(summarize_type).collect();
+            let port_p2: Vec<TypeSummary> = port_world.types().into_iter().map(summarize_type).collect();
+
+            if r2 != p2 {
+                failures.push(format!(".ucs pass-2 return mismatch real={r2} port={p2}"));
+            }
+            if real_p2 != port_p2 {
+                failures.push(format!(".ucs pass-2 type list mismatch real_len={} port_len={}", real_p2.len(), port_p2.len()));
+            }
+            // On pass 2: `"ab"` and `""` were still `zt_type == "other"` after pass 1, so pass 2 finds
+            // them and updates `zt_type` to `CAST_SCENERY` (1 entry each). `"synth_scenery"` already
+            // had its `zt_type` overwritten to `CAST_SCENERY` by its pass-1 duplicate, so pass 2's
+            // `checkType(..., "other", "synth_scenery")` misses it, creates a second entry, and the
+            // pass-2 duplicate updates that one to `CAST_SCENERY` too (2 entries; matches vanilla).
+            for (expected_stem, expected_count) in [
+                (b"synth_scenery".as_slice(), 2usize),
+                (b"ab".as_slice(), 1usize),
+                (b"".as_slice(), 1usize),
+            ] {
+                let matches: Vec<&TypeSummary> = port_p2
+                    .iter()
+                    .filter(|t| t.zt_type == scenery_class && t.zt_sub_type == expected_stem)
+                    .collect();
+                if matches.len() != expected_count {
+                    failures.push(format!(
+                        ".ucs pass-2 stem {:?}: expected {expected_count} entries, found {}",
+                        String::from_utf8_lossy(expected_stem),
+                        matches.len()
+                    ));
+                } else if matches.iter().any(|m| !m.has_config) {
+                    failures.push(format!(".ucs pass-2 stem {:?}: expected has_config=true", String::from_utf8_lossy(expected_stem)));
+                }
+            }
+        }
+
+        // 2. `.ucb` (ZTBuildingType): normal stem, duplicate stem, 1-byte stem, 0-byte stem.
+        {
+            let _ucb_1 = SyntheticConfig::at_path("openzt_uc_test/synth_bldg.ucb", minimal_uc);
+            let _ucb_dup = SyntheticConfig::at_path("openzt_uc_test_dup/synth_bldg.ucb", minimal_uc);
+            let _ucb_short = SyntheticConfig::at_path("openzt_uc_test/x.ucb", minimal_uc);
+            let _ucb_empty_stem = SyntheticConfig::at_path(".ucb", minimal_uc);
+
+            let real_world = ScratchWorld::new(live_vtable);
+            let port_world = ScratchWorld::new(live_vtable);
+
+            let (r1, r2) = with_world_mgr(real_world.addr(), || (test_real::building(), test_real::building()));
+            let (p1, p2) = with_world_mgr(port_world.addr(), || unsafe {
+                (BUILDING_LOAD_TYPE_MEMBERS.hooked()(), BUILDING_LOAD_TYPE_MEMBERS.hooked()())
+            });
+            let real_types: Vec<TypeSummary> = real_world.types().into_iter().map(summarize_type).collect();
+            let port_types: Vec<TypeSummary> = port_world.types().into_iter().map(summarize_type).collect();
+
+            if r1 != p1 || r2 != p2 {
+                failures.push(format!(".ucb return mismatch real=({r1},{r2}) port=({p1},{p2})"));
+            }
+            if real_types != port_types {
+                failures.push(format!(".ucb type list mismatch real_len={} port_len={}", real_types.len(), port_types.len()));
+            }
+            for expected_stem in [b"synth_bldg".as_slice(), b"x".as_slice(), b"".as_slice()] {
+                let matches: Vec<&TypeSummary> = port_types
+                    .iter()
+                    .filter(|t| t.zt_type == b"building" && t.zt_sub_type == expected_stem)
+                    .collect();
+                if matches.len() != 1 {
+                    failures.push(format!(
+                        ".ucb stem {:?}: expected 1 deduplicated entry, found {}",
+                        String::from_utf8_lossy(expected_stem),
+                        matches.len()
+                    ));
+                } else if !matches[0].has_config {
+                    failures.push(format!(".ucb stem {:?}: expected has_config=true", String::from_utf8_lossy(expected_stem)));
+                }
+            }
+        }
+
+        // 3. `.uca` (ZTAnimalType) fresh + short stems: real vs port (single pass, no duplicate `.uca` UAF).
+        {
+            let _uca_1 = SyntheticConfig::at_path("openzt_uc_test/synth_anim.uca", minimal_uc);
+            let _uca_short = SyntheticConfig::at_path("openzt_uc_test/xy.uca", minimal_uc);
+            let _uca_empty_stem = SyntheticConfig::at_path(".uca", minimal_uc);
+
+            let real_world = ScratchWorld::new(live_vtable);
+            let port_world = ScratchWorld::new(live_vtable);
+
+            NEXT_ANIMAL_ID.store(1, Ordering::Relaxed);
+            let (r1, real_map_raw, real_valid) = with_scratch_animal_map(|| with_world_mgr(real_world.addr(), test_real::animal));
+            NEXT_ANIMAL_ID.store(1, Ordering::Relaxed);
+            let (p1, port_map_raw, port_valid) =
+                with_scratch_animal_map(|| with_world_mgr(port_world.addr(), || unsafe { ANIMAL_LOAD_TYPE_MEMBERS.hooked()() }));
+
+            if let Err(e) = real_valid {
+                failures.push(format!(".uca fresh: real animal map invalid: {e}"));
+            }
+            if let Err(e) = port_valid {
+                failures.push(format!(".uca fresh: port animal map invalid: {e}"));
+            }
+            let real_types: Vec<TypeSummary> = real_world.types().into_iter().map(summarize_type).collect();
+            let port_types: Vec<TypeSummary> = port_world.types().into_iter().map(summarize_type).collect();
+            let real_map: Vec<(u32, TypeSummary)> = real_map_raw.into_iter().map(|(k, p)| (k, summarize_type(p))).collect();
+            let port_map: Vec<(u32, TypeSummary)> = port_map_raw.into_iter().map(|(k, p)| (k, summarize_type(p))).collect();
+
+            if r1 != p1 {
+                failures.push(format!(".uca fresh return mismatch real={r1} port={p1}"));
+            }
+            if real_types != port_types {
+                failures.push(format!(".uca fresh type list mismatch real_len={} port_len={}", real_types.len(), port_types.len()));
+            }
+            if real_map != port_map {
+                failures.push(format!(".uca fresh animal map mismatch real_len={} port_len={}", real_map.len(), port_map.len()));
+            }
+            for (expected_stem, expect_config) in [
+                (b"synth_anim".as_slice(), true),
+                (b"xy".as_slice(), true),
+                // Empty `zt_type` (`".uca"`): `BFEntityType` skips config loading when `zt_type` is empty (matches real).
+                (b"".as_slice(), false),
+            ] {
+                for expected_sub in [b"m".as_slice(), b"f".as_slice(), b"y".as_slice()] {
+                    let matches: Vec<&TypeSummary> = port_types
+                        .iter()
+                        .filter(|t| t.zt_type == expected_stem && t.zt_sub_type == expected_sub)
+                        .collect();
+                    if matches.len() != 1 {
+                        failures.push(format!(
+                            ".uca stem {:?} sub {:?}: expected 1 entry, found {}",
+                            String::from_utf8_lossy(expected_stem),
+                            String::from_utf8_lossy(expected_sub),
+                            matches.len()
+                        ));
+                    } else if matches[0].has_config != expect_config {
+                        failures.push(format!(
+                            ".uca stem {:?} sub {:?}: expected has_config={expect_config}, got {}",
+                            String::from_utf8_lossy(expected_stem),
+                            String::from_utf8_lossy(expected_sub),
+                            matches[0].has_config,
+                        ));
+                    }
+                }
+            }
+        }
+
+        // 4. `.uca` (ZTAnimalType) duplicate-file port safety check: verifies both same-pass duplicates
+        //    and a second pass preserve existing configs on `"m"`, `"f"`, `"y"` without UAF.
+        {
+            let _uca_1 = SyntheticConfig::at_path("openzt_uc_test/synth_anim_dup.uca", minimal_uc);
+            let _uca_dup = SyntheticConfig::at_path("openzt_uc_test_dup/synth_anim_dup.uca", minimal_uc);
+
+            let port_world = ScratchWorld::new(live_vtable);
+            NEXT_ANIMAL_ID.store(1, Ordering::Relaxed);
+            let ((p1, p2), _, valid) = with_scratch_animal_map(|| {
+                with_world_mgr(port_world.addr(), || unsafe {
+                    (ANIMAL_LOAD_TYPE_MEMBERS.hooked()(), ANIMAL_LOAD_TYPE_MEMBERS.hooked()())
+                })
+            });
+            if let Err(e) = valid {
+                failures.push(format!(".uca dup port: animal map invalid: {e}"));
+            }
+            if !p1 || !p2 {
+                failures.push(format!(".uca dup port: expected (true, true), got ({p1}, {p2})"));
+            }
+            let port_types: Vec<TypeSummary> = port_world.types().into_iter().map(summarize_type).collect();
+            for expected_sub in [b"m".as_slice(), b"f".as_slice(), b"y".as_slice()] {
+                let matches: Vec<&TypeSummary> = port_types
+                    .iter()
+                    .filter(|t| t.zt_type == b"synth_anim_dup" && t.zt_sub_type == expected_sub)
+                    .collect();
+                if matches.len() != 1 {
+                    failures.push(format!(
+                        ".uca dup sub {:?}: expected 1 deduplicated entry, found {}",
+                        String::from_utf8_lossy(expected_sub),
+                        matches.len()
+                    ));
+                } else if !matches[0].has_config {
+                    failures.push(format!(
+                        ".uca dup sub {:?}: expected has_config=true after duplicate setType",
+                        String::from_utf8_lossy(expected_sub),
+                    ));
+                }
+            }
+        }
+
+        info!("{}: verified .ucs, .ucb, .uca (fresh, duplicate, and short-stem cases)", test_name);
     }
 
     if failures.is_empty() {

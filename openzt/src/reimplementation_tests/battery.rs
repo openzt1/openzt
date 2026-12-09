@@ -353,6 +353,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "TYPE_MEMBERS_DETOURS_ENABLED", run: tests::type_members::run_type_members_detours_enabled_test },
             RegisteredTest { name: "TYPE_MEMBERS_NULL_WORLD", run: tests::type_members::run_type_members_null_world_test },
             RegisteredTest { name: "TYPE_MEMBERS_SCRATCH_WORLD_LIVE", run: tests::type_members::run_type_members_scratch_world_live_test },
+            RegisteredTest { name: "TYPE_MEMBERS_USER_CONTENT_SYNTHETIC", run: tests::type_members::run_type_members_user_content_synthetic_test },
             RegisteredTest { name: "SYNTHETIC_CONFIG_DETOURS_ENABLED", run: tests::synthetic_config::run_synthetic_config_detours_enabled_test },
             RegisteredTest { name: "SYNTHETIC_CONFIG_VISIBILITY", run: tests::synthetic_config::run_synthetic_config_visibility_test },
             RegisteredTest { name: "SYNTHETIC_CONFIG_SMOKE", run: tests::synthetic_config::run_synthetic_config_smoke_test },

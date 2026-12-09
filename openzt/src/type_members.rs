@@ -1,5 +1,6 @@
 //! Reimplementation of the twelve concrete entity-type `loadTypeMembers` boot loaders
-//! (`type-config-loaders-plan.md` stage 8).
+//! (`type-config-loaders-plan.md` stage 8; refactored to a data-driven shared driver in
+//! `type-loaders-followup-plan.md` stage 4).
 //!
 //! Each `loadTypeMembers` scans `BFResource::find` for its class's `.cfg` manifests (and, for
 //! scenery, buildings and animals, its `.ucs`/`.ucb`/`.uca` user-content files), checks whether
@@ -22,9 +23,9 @@
 //! - `ZTAnimalType::loadTypeMembers` (`0x004be6ff`)
 //! - `ZTStaffType::loadTypeMembers` (`0x0051b581`)
 //!
-//! Left vanilla (per stage 0 decision):
+//! Left vanilla (per stage 0 decision; scheduled for follow-up stage 5):
 //! - `ZTItem::loadTypeMembers` (`0x00464b90`): `ZTItem` has no per-class plan and zero types in
-//!   the stock install, so no live fixture or snapshot can cover it.
+//!   the stock install, so no live fixture or snapshot can cover it without synthetic configs.
 //!
 //! Deliberate safety improvements over vanilla:
 //! - `ZTAnimalType::loadTypeMembers` null-guards `animal` before reading `cNameID` (`+0x1ec`)
@@ -88,7 +89,6 @@ const WORLD_MGR_ADD_TYPE_SLOT: u32 = 0x8;
 /// `BFEntityType::isCastClass` vtable slot (`+0x18`).
 const ENTITY_TYPE_IS_CAST_CLASS_SLOT: u32 = 0x18;
 
-
 // Instance sizes passed to vanilla's `operator_new`.
 const AMBIENT_TYPE_SIZE: u32 = 0x120;
 const FOOD_TYPE_SIZE: u32 = 0x16c;
@@ -150,6 +150,10 @@ const STR_AMBIENT_RVA: u32 = 0x0024_327c; // "ambient"
 const STR_RUBBLE_RVA: u32 = 0x0024_3284; // "rubble"
 const STR_HELICOPTER_RVA: u32 = 0x0024_328c; // "helicopter"
 const STR_TWALL_RVA: u32 = 0x0024_3298; // "twall"
+
+// ---------------------------------------------------------------------------
+// Narrow low-level helpers
+// ---------------------------------------------------------------------------
 
 #[inline]
 fn rva(offset: u32) -> u32 {
@@ -284,6 +288,9 @@ fn class_tag_string(tag_rva: u32) -> VanillaString {
 /// Strips the 4-byte extension (`.ucs`/`.ucb`/`.uca`) and any leading path up to and including
 /// the last `'/'` (matching vanilla's `*(end - 4) = 0`, `rfind("/")`, `erase(0, pos + 1)` when
 /// `pos > 0`). Returns `None` if the input path is empty.
+///
+/// Deliberate safety fix over vanilla: bounds-checks `path.len() >= 4` instead of writing
+/// `*(end - 4) = 0` unchecked on paths shorter than 4 bytes.
 fn strip_uc_stem(path: &[u8]) -> Option<Vec<u8>> {
     if path.is_empty() {
         return None;
@@ -305,548 +312,109 @@ fn concat_cstr_suffix(cstr: u32, suffix_rva: u32) -> Vec<u8> {
 }
 
 /// Calls a standard 4-argument entity-type constructor `(this, &type_name, &subtype, ai_path_cstr)`.
-type TypeCtor = unsafe fn(u32, &VanillaString, &VanillaString, *const u8) -> u32;
+pub(crate) type TypeCtor = unsafe fn(u32, &VanillaString, &VanillaString, *const u8) -> u32;
 
 // ---------------------------------------------------------------------------
-// 1. ZTAmbientType::loadTypeMembers (0x0051ca20)
+// Data-driven `loadTypeMembers` descriptor and shared driver
 // ---------------------------------------------------------------------------
 
-pub(crate) unsafe fn ambient_load_type_members() -> bool {
-    let world = world_mgr();
-    if world == 0 {
-        return false;
-    }
-    let config = unsafe { ScratchConfig::new_empty() };
-    unsafe { config.release() };
-    let class_str = class_tag_string(CAST_AMBIENT_RVA);
-    let class_cstr = class_str.words()[0];
-    let files = unsafe { ResourceSet::find_prefix_suffix(STR_AMBIENT_RVA, STR_CFG_SUFFIX_RVA) };
-    let mut ai_path = [0u8; 512];
-    let mut ok = false;
-
-    for file_ptr in files.path_ptrs() {
-        let file_bytes = c_string_bytes(file_ptr);
-        let mut path_nul = file_bytes;
-        path_nul.push(0);
-        if unsafe { config.attempt(&path_nul) } {
-            let keys = unsafe { config_keys(&config, class_cstr as *const u8) };
-            for key_ptr in keys {
-                let ai_ptr = unsafe { config_get_string(&config, class_cstr, key_ptr, &mut ai_path) };
-                // Vanilla passes `""` as subtype to `checkType` here, while the constructor takes `key_ptr`.
-                let existing = unsafe { check_type(&class_str, class_cstr, rva(STR_EMPTY_RVA)) };
-                if existing == 0 {
-                    unsafe { call_startup_progress() };
-                    let mem = unsafe { allocate_type(AMBIENT_TYPE_SIZE) };
-                    let ty = if mem != 0 {
-                        let key_str = string_from_cstr(key_ptr);
-                        let type_str = string_from_cstr(class_cstr);
-                        unsafe { ZTAMBIENTTYPE_CTOR.hooked()(mem as *const u32, type_str.as_ptr(), key_str.as_ptr() as *const i32, ai_ptr) as u32 }
-                    } else {
-                        0
-                    };
-                    if ty != 0 {
-                        unsafe { add_type(world, ty) };
-                    }
-                } else {
-                    unsafe { set_type(existing, &class_str, ai_ptr) };
-                }
-            }
-            ok = true;
-        }
-    }
-
-    drop(files);
-    drop(class_str);
-    unsafe {
-        config.release();
-        config.tear_down();
-    }
-    ok
+/// How `ok` is initialized and updated as `.cfg` manifests are processed.
+#[derive(Clone, Copy)]
+pub(crate) enum OkPolicy {
+    /// Starts `false`; flips to `true` whenever any `.cfg` `attempt` succeeds.
+    AnyAttemptSucceeded,
+    /// Starts `true`; flips to `false` if any `.cfg` `attempt` fails.
+    AllAttemptsSucceeded,
+    /// Starts `false`; flips to `true` on every `.cfg` file seen regardless of `attempt` (`ZTStaffType`).
+    AnyFileSeen,
 }
 
-// ---------------------------------------------------------------------------
-// 2. ZTFoodType::loadTypeMembers (0x004653d6) & 3. ZTPathType::loadTypeMembers (0x00465a0a)
-// ---------------------------------------------------------------------------
-
-unsafe fn load_one_level_per_file(
-    class_tag_rva: u32,
-    prefix_rva: u32,
-    type_size: u32,
-    with_startup: bool,
-    ctor: TypeCtor,
-) -> bool {
-    let world = world_mgr();
-    if world == 0 {
-        return false;
-    }
-    let class_str = class_tag_string(class_tag_rva);
-    let class_cstr = class_str.words()[0];
-    let files = unsafe { ResourceSet::find_prefix_suffix(prefix_rva, STR_CFG_SUFFIX_RVA) };
-    let mut ai_path = [0u8; 512];
-    let mut ok = false;
-
-    for file_ptr in files.path_ptrs() {
-        let config = unsafe { ScratchConfig::new_empty() };
-        unsafe { config.release() };
-        let mut path_nul = c_string_bytes(file_ptr);
-        path_nul.push(0);
-        if unsafe { config.attempt(&path_nul) } {
-            let keys = unsafe { config_keys(&config, class_cstr as *const u8) };
-            for key_ptr in keys {
-                let ai_ptr = unsafe { config_get_string(&config, class_cstr, key_ptr, &mut ai_path) };
-                let existing = unsafe { check_type(&class_str, class_cstr, key_ptr) };
-                if existing == 0 {
-                    if with_startup {
-                        unsafe { call_startup_progress() };
-                    }
-                    let mem = unsafe { allocate_type(type_size) };
-                    let ty = if mem != 0 {
-                        let key_str = string_from_cstr(key_ptr);
-                        let type_str = string_from_cstr(class_cstr);
-                        unsafe { ctor(mem, &type_str, &key_str, ai_ptr) }
-                    } else {
-                        0
-                    };
-                    if ty != 0 {
-                        unsafe { add_type(world, ty) };
-                    }
-                } else {
-                    unsafe { set_type(existing, &class_str, ai_ptr) };
-                }
-            }
-            ok = true;
-        }
-        unsafe {
-            config.release();
-            config.tear_down();
-        }
-    }
-
-    ok
+/// How `.cfg` sections and keys map to `(type_name, check_subtype, ctor_subtype, ai_path)`.
+#[derive(Clone, Copy)]
+pub(crate) enum ManifestLayout {
+    /// 1-level manifest `[<class>]`: `type = <class>`, `ctor_subtype = key`, `ai = get(<class>, key)`.
+    /// When `check_empty_subtype` is `true` (`ZTAmbientType`), `checkType` receives `""` while the
+    /// constructor receives `key`.
+    OneLevelClassAsType { check_empty_subtype: bool },
+    /// 1-level manifest `[<class>]`: `type = key`, `subtype = ""`, `ai = get(<class>, key)` (`ZTGuestType`).
+    OneLevelKeyAsType,
+    /// 2-level manifest `[<class>]` -> `[<outer>]`: `type = outer`, `subtype = inner`, `ai = get(outer, inner)`.
+    TwoLevel,
+    /// 1-level `[<class>]` with subtype expansion: optionally checks global `[subtypes]` first,
+    /// falling back to `[<key>/subtypes]`, and defaulting to `empty_fallback_rva` when empty.
+    KeyWithSubtypes { check_global_subtypes: bool, empty_fallback_rva: u32 },
 }
 
-pub(crate) unsafe fn food_load_type_members() -> bool {
-    unsafe {
-        load_one_level_per_file(CAST_FOOD_RVA, STR_FOOD_RVA, FOOD_TYPE_SIZE, true, |mem, ty, sub, path| {
-            ZTFOODTYPE_CTOR.hooked()(mem as *const u32, ty.as_ptr(), sub.as_ptr() as *const i32, path) as u32
-        })
-    }
+/// Allocation size and constructor selection for a newly-created entity type.
+#[derive(Clone, Copy)]
+pub(crate) enum TypeFactory {
+    Single { size: u32, ctor: TypeCtor },
+    /// Dispatches `(size, ctor)` from the type key bytes; returns `None` to skip unknown keys (`ZTStaffType`).
+    Dispatch(fn(&[u8]) -> Option<(u32, TypeCtor)>),
 }
 
-pub(crate) unsafe fn path_load_type_members() -> bool {
-    unsafe {
-        load_one_level_per_file(CAST_PATH_RVA, STR_PATHS_RVA, PATH_TYPE_SIZE, false, |mem, ty, sub, path| {
-            ZTPATHTYPE_CTOR.hooked()(mem as *const u32, ty.as_ptr(), sub.as_ptr() as *const i32, path) as u32
-        })
-    }
+/// Source of the type-name C string for `.ucs`/`.ucb` user-content entries.
+#[derive(Clone, Copy)]
+pub(crate) enum UcTypeSource {
+    /// Static C string literal RVA (e.g. `"other"` for `.ucs`).
+    LiteralRva(u32),
+    /// Startup `CAST_*` `std::string` global RVA whose first dword is its C string pointer (e.g. `CAST_BUILDING` for `.ucb`).
+    ClassTagRva(u32),
 }
 
-// ---------------------------------------------------------------------------
-// 4. ZTGuestType::loadTypeMembers (0x005213de)
-// ---------------------------------------------------------------------------
-
-pub(crate) unsafe fn guest_load_type_members() -> bool {
-    let world = world_mgr();
-    let config = unsafe { ScratchConfig::new_empty() };
-    unsafe { config.release() };
-    let mut ok = false;
-
-    if world != 0 {
-        let class_str = class_tag_string(CAST_GUEST_RVA);
-        let class_cstr = class_str.words()[0];
-        let files = unsafe { ResourceSet::find_prefix_suffix(STR_GUESTS_RVA, STR_CFG_SUFFIX_RVA) };
-        let mut ai_path = [0u8; 512];
-
-        for file_ptr in files.path_ptrs() {
-            let mut path_nul = c_string_bytes(file_ptr);
-            path_nul.push(0);
-            if unsafe { config.attempt(&path_nul) } {
-                let keys = unsafe { config_keys(&config, class_cstr as *const u8) };
-                for key_ptr in keys {
-                    let ai_ptr = unsafe { config_get_string(&config, class_cstr, key_ptr, &mut ai_path) };
-                    let existing = unsafe { check_type(&class_str, key_ptr, rva(STR_EMPTY_RVA)) };
-                    if existing == 0 {
-                        unsafe { call_startup_progress() };
-                        let mem = unsafe { allocate_type(GUEST_TYPE_SIZE) };
-                        let ty = if mem != 0 {
-                            let key_str = string_from_cstr(key_ptr);
-                            let empty_str = VanillaString::from_bytes(b"");
-                            unsafe { ZTGUESTTYPE_CTOR.hooked()(mem as *const u32, key_str.as_ptr(), empty_str.as_ptr() as *const i32, ai_ptr) as u32 }
-                        } else {
-                            0
-                        };
-                        if ty != 0 {
-                            unsafe { add_type(world, ty) };
-                        }
-                    } else {
-                        let key_str = string_from_cstr(key_ptr);
-                        unsafe { set_type(existing, &key_str, ai_ptr) };
-                    }
-                }
-                ok = true;
-            }
-        }
-    }
-
-    unsafe {
-        config.release();
-        config.tear_down();
-    }
-    ok
+/// How user-content files (`.ucs`/`.ucb`/`.uca`) map their stripped stem to `(type, subtype)`.
+#[derive(Clone, Copy)]
+pub(crate) enum UserContentMode {
+    /// `.ucs` / `.ucb`: stem is the subtype; `type_source` is the type name; `setType` passes `&class_str`.
+    StemAsSubtype { type_source: UcTypeSource },
+    /// `.uca`: stem is the type name, expanded over `(subtype_rva, is_primary)` pairs. Only primary
+    /// entries (`"m"`) call `call_startup_progress()` and pass `file_ptr` to `setType`; non-primary
+    /// entries (`"f"`, `"y"`) pass `""` to safely preserve vanilla's failed-attempt behavior.
+    StemAsTypeWithSubtypes(&'static [(u32, bool)]),
 }
 
-// ---------------------------------------------------------------------------
-// 5. ZTRubbleType (0x0051ce38) & 6. ZTTankFilterType (0x0051d8b0)
-// ---------------------------------------------------------------------------
-
-/// Shared 2-level loader for `ZTRubbleType` and `ZTTankFilterType`: `ok` starts `true` (even when
-/// `GLOBAL_ZTWorldMgr` is null) and flips to `false` if any `.cfg` `attempt` fails.
-unsafe fn load_two_level_all_ok(class_tag_rva: u32, prefix_rva: u32, type_size: u32, ctor: TypeCtor) -> bool {
-    let world = world_mgr();
-    if world == 0 {
-        return true;
-    }
-    let class_str = class_tag_string(class_tag_rva);
-    let class_cstr = class_str.words()[0];
-    let files = unsafe { ResourceSet::find_prefix_suffix(prefix_rva, STR_CFG_SUFFIX_RVA) };
-    let mut ai_path = [0u8; 512];
-    let mut ok = true;
-
-    for file_ptr in files.path_ptrs() {
-        let config = unsafe { ScratchConfig::new_empty() };
-        unsafe { config.release() };
-        let mut path_nul = c_string_bytes(file_ptr);
-        path_nul.push(0);
-        if unsafe { config.attempt(&path_nul) } {
-            let outer_keys = unsafe { config_keys(&config, class_cstr as *const u8) };
-            for outer_ptr in outer_keys {
-                let inner_keys = unsafe { config_keys(&config, outer_ptr as *const u8) };
-                for inner_ptr in inner_keys {
-                    let ai_ptr = unsafe { config_get_string(&config, outer_ptr, inner_ptr, &mut ai_path) };
-                    let existing = unsafe { check_type(&class_str, outer_ptr, inner_ptr) };
-                    if existing == 0 {
-                        let mem = unsafe { allocate_type(type_size) };
-                        let ty = if mem != 0 {
-                            let outer_str = string_from_cstr(outer_ptr);
-                            let inner_str = string_from_cstr(inner_ptr);
-                            unsafe { ctor(mem, &outer_str, &inner_str, ai_ptr) }
-                        } else {
-                            0
-                        };
-                        if ty != 0 {
-                            unsafe { add_type(world, ty) };
-                        }
-                    } else {
-                        let outer_str = string_from_cstr(outer_ptr);
-                        unsafe { set_type(existing, &outer_str, ai_ptr) };
-                    }
-                }
-            }
-        } else {
-            ok = false;
-        }
-        unsafe {
-            config.release();
-            config.tear_down();
-        }
-    }
-
-    ok
+/// Optional user-content pass run when `ok` is `true` after the `.cfg` pass.
+#[derive(Clone, Copy)]
+pub(crate) struct UserContentSpec {
+    pub(crate) suffix_rva: u32,
+    pub(crate) mode: UserContentMode,
 }
 
-pub(crate) unsafe fn rubble_load_type_members() -> bool {
-    unsafe {
-        load_two_level_all_ok(CAST_RUBBLE_RVA, STR_RUBBLE_RVA, RUBBLE_TYPE_SIZE, |mem, ty, sub, path| {
-            ZTRUBBLETYPE_CTOR.hooked()(mem as *const u32, ty.as_ptr(), sub.as_ptr() as *const i32, path) as u32
-        })
-    }
+/// Extra post-creation / post-update registration behavior.
+#[derive(Clone, Copy)]
+pub(crate) enum PostRegister {
+    /// Standard: calls `BFWorldMgr::addType` on new instances; no-op on `setType` updates.
+    AddTypeOnly,
+    /// `ZTAnimalType`: calls `register_animal_type` (adds new instances and inserts `cNameID -> ptr`
+    /// into the global animal-ID map `0x6386e0` for both new and updated types).
+    AnimalIdMap,
 }
 
-pub(crate) unsafe fn tank_filter_load_type_members() -> bool {
-    unsafe {
-        load_two_level_all_ok(CAST_TANKFILTER_RVA, STR_FILTER_RVA, TANK_FILTER_TYPE_SIZE, |mem, ty, sub, path| {
-            ZTTANKFILTERTYPE_CTOR.hooked()(mem as *const u32, ty.as_ptr(), sub.as_ptr() as *const i32, path) as u32
-        })
-    }
+/// Complete declarative description of one entity-type class's `loadTypeMembers` boot loader.
+pub(crate) struct TypeMembersDescriptor {
+    pub(crate) class_tag_rva: u32,
+    pub(crate) manifest_prefix_rva: u32,
+    pub(crate) manifest_suffix_rva: u32,
+    pub(crate) layout: ManifestLayout,
+    pub(crate) ok_policy: OkPolicy,
+    pub(crate) null_world_return: bool,
+    pub(crate) with_startup: bool,
+    pub(crate) factory: TypeFactory,
+    pub(crate) user_content: Option<UserContentSpec>,
+    pub(crate) pre_load: Option<unsafe fn()>,
+    pub(crate) post_register: PostRegister,
 }
 
-// ---------------------------------------------------------------------------
-// 7. ZTFenceType (0x004606f3) & 8. ZTTankWallType (0x0051d2fe)
-// ---------------------------------------------------------------------------
-
-/// Shared `[subtypes]` / `<key>/subtypes` loader for `ZTFenceType` and `ZTTankWallType`.
-/// When neither global `[subtypes]` nor `<key>/subtypes` has entries, both classes default the
-/// subtype to `"f"` (`STR_SUBTYPE_F_RVA`).
-unsafe fn load_with_subtypes(
-    class_tag_rva: u32,
-    prefix_rva: u32,
-    type_size: u32,
-    ok_starts_true: bool,
-    with_startup: bool,
-    ctor: TypeCtor,
-) -> bool {
-    let world = world_mgr();
-    if world == 0 {
-        return false;
-    }
-    let class_str = class_tag_string(class_tag_rva);
-    let class_cstr = class_str.words()[0];
-    let files = unsafe { ResourceSet::find_prefix_suffix(prefix_rva, STR_CFG_SUFFIX_RVA) };
-    let mut ai_path = [0u8; 512];
-    let mut ok = ok_starts_true;
-
-    for file_ptr in files.path_ptrs() {
-        let config = unsafe { ScratchConfig::new_empty() };
-        unsafe { config.release() };
-        let mut path_nul = c_string_bytes(file_ptr);
-        path_nul.push(0);
-        if unsafe { config.attempt(&path_nul) } {
-            let keys = unsafe { config_keys(&config, class_cstr as *const u8) };
-            let global_subtypes = unsafe { config_keys(&config, rva(STR_SUBTYPES_RVA) as *const u8) };
-            let has_global_subtypes = !global_subtypes.is_empty();
-
-            for key_ptr in keys {
-                let per_key_subtypes = if has_global_subtypes {
-                    None
-                } else {
-                    let section = concat_cstr_suffix(key_ptr, STR_SLASH_SUBTYPES_RVA);
-                    Some(unsafe { config_keys(&config, section.as_ptr()) })
-                };
-                let subtypes = per_key_subtypes.as_ref().unwrap_or(&global_subtypes);
-                let count = subtypes.len().max(1);
-
-                for j in 0..count {
-                    let ai_ptr = unsafe { config_get_string(&config, class_cstr, key_ptr, &mut ai_path) };
-                    let sub_ptr = if subtypes.is_empty() { rva(STR_SUBTYPE_F_RVA) } else { subtypes[j] };
-                    let existing = unsafe { check_type(&class_str, key_ptr, sub_ptr) };
-                    if existing == 0 {
-                        if with_startup {
-                            unsafe { call_startup_progress() };
-                        }
-                        let mem = unsafe { allocate_type(type_size) };
-                        let ty = if mem != 0 {
-                            let key_str = string_from_cstr(key_ptr);
-                            let sub_str = string_from_cstr(sub_ptr);
-                            unsafe { ctor(mem, &key_str, &sub_str, ai_ptr) }
-                        } else {
-                            0
-                        };
-                        if ty != 0 {
-                            unsafe { add_type(world, ty) };
-                        }
-                    } else {
-                        let key_str = string_from_cstr(key_ptr);
-                        unsafe { set_type(existing, &key_str, ai_ptr) };
-                    }
-                }
-            }
-            if !ok_starts_true {
-                ok = true;
-            }
-        } else if ok_starts_true {
-            ok = false;
-        }
-        unsafe {
-            config.release();
-            config.tear_down();
-        }
-    }
-
-    ok
+/// Clears `ZTAnimalType`'s global animal-ID map (`0x6386e0`) unconditionally before checking `GLOBAL_ZTWorldMgr`.
+unsafe fn clear_animal_id_map() {
+    rb_tree_clear(rva(ANIMAL_ID_MAP_RVA), ANIMAL_ID_MAP_NODE_SIZE);
 }
-
-pub(crate) unsafe fn fence_load_type_members() -> bool {
-    unsafe {
-        load_with_subtypes(CAST_FENCE_RVA, STR_FENCES_RVA, FENCE_TYPE_SIZE, false, true, |mem, ty, sub, path| {
-            ZTFENCETYPE_CTOR.hooked()(mem as *const u32, ty.as_ptr(), sub.as_ptr() as *const i32, path) as u32
-        })
-    }
-}
-
-pub(crate) unsafe fn tank_wall_load_type_members() -> bool {
-    unsafe {
-        load_with_subtypes(CAST_TANKWALL_RVA, STR_TWALL_RVA, TANK_WALL_TYPE_SIZE, true, false, |mem, ty, sub, path| {
-            ZTTANKWALLTYPE_CTOR.original()(mem as *const u32, ty.as_ptr(), sub.as_ptr() as *const i32, path) as u32
-        })
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 9. ZTSceneryType::loadTypeMembers (0x0051b091)
-// ---------------------------------------------------------------------------
-
-pub(crate) unsafe fn scenery_load_type_members() -> bool {
-    let world = world_mgr();
-    if world == 0 {
-        return false;
-    }
-    let class_str = class_tag_string(CAST_SCENERY_RVA);
-    let class_cstr = class_str.words()[0];
-    let files = unsafe { ResourceSet::find_prefix_suffix(STR_SCENER_RVA, STR_CFG_SUFFIX_RVA) };
-    let mut ai_path = [0u8; 512];
-    let mut ok = false;
-
-    for file_ptr in files.path_ptrs() {
-        let config = unsafe { ScratchConfig::new_empty() };
-        unsafe { config.release() };
-        let mut path_nul = c_string_bytes(file_ptr);
-        path_nul.push(0);
-        if unsafe { config.attempt(&path_nul) } {
-            let outer_keys = unsafe { config_keys(&config, class_cstr as *const u8) };
-            for outer_ptr in outer_keys {
-                let inner_keys = unsafe { config_keys(&config, outer_ptr as *const u8) };
-                for inner_ptr in inner_keys {
-                    let ai_ptr = unsafe { config_get_string(&config, outer_ptr, inner_ptr, &mut ai_path) };
-                    let existing = unsafe { check_type(&class_str, outer_ptr, inner_ptr) };
-                    if existing == 0 {
-                        unsafe { call_startup_progress() };
-                        let mem = unsafe { allocate_type(SCENERY_TYPE_SIZE) };
-                        let ty = if mem != 0 {
-                            let outer_str = string_from_cstr(outer_ptr);
-                            let inner_str = string_from_cstr(inner_ptr);
-                            unsafe { ZTSCENERYTYPE_CTOR.hooked()(mem as *const u32, outer_str.as_ptr(), inner_str.as_ptr() as *const i32, ai_ptr) as u32 }
-                        } else {
-                            0
-                        };
-                        if ty != 0 {
-                            unsafe { add_type(world, ty) };
-                        }
-                    } else {
-                        let outer_str = string_from_cstr(outer_ptr);
-                        unsafe { set_type(existing, &outer_str, ai_ptr) };
-                    }
-                }
-            }
-            ok = true;
-        }
-        unsafe {
-            config.release();
-            config.tear_down();
-        }
-    }
-
-    if ok {
-        let ucs_files = unsafe { ResourceSet::find_suffix(STR_UCS_SUFFIX_RVA) };
-        let other_cstr = rva(STR_OTHER_RVA);
-        for file_ptr in ucs_files.path_ptrs() {
-            let path_bytes = c_string_bytes(file_ptr);
-            let Some(stem_bytes) = strip_uc_stem(&path_bytes) else {
-                continue;
-            };
-            let mut stem_nul = stem_bytes.clone();
-            stem_nul.push(0);
-            let existing = unsafe { check_type(&class_str, other_cstr, stem_nul.as_ptr() as u32) };
-            if existing == 0 {
-                let mem = unsafe { allocate_type(SCENERY_TYPE_SIZE) };
-                let ty = if mem != 0 {
-                    let other_str = string_from_cstr(other_cstr);
-                    let stem_str = VanillaString::from_bytes(&stem_bytes);
-                    unsafe { ZTSCENERYTYPE_CTOR.hooked()(mem as *const u32, other_str.as_ptr(), stem_str.as_ptr() as *const i32, file_ptr as *const u8) as u32 }
-                } else {
-                    0
-                };
-                if ty != 0 {
-                    unsafe { add_type(world, ty) };
-                }
-            } else {
-                unsafe { set_type(existing, &class_str, file_ptr as *const u8) };
-            }
-        }
-    }
-
-    ok
-}
-
-// ---------------------------------------------------------------------------
-// 10. ZTBuildingType::loadTypeMembers (0x0045e8f2)
-// ---------------------------------------------------------------------------
-
-pub(crate) unsafe fn building_load_type_members() -> bool {
-    let world = world_mgr();
-    if world == 0 {
-        return false;
-    }
-    let config = unsafe { ScratchConfig::new_empty() };
-    unsafe { config.release() };
-    let class_str = class_tag_string(CAST_BUILDING_RVA);
-    let class_cstr = class_str.words()[0];
-    let files = unsafe { ResourceSet::find_prefix_suffix(STR_BLDG_RVA, STR_CFG_SUFFIX_RVA) };
-    let mut ai_path = [0u8; 512];
-    let mut ok = false;
-
-    for file_ptr in files.path_ptrs() {
-        let mut path_nul = c_string_bytes(file_ptr);
-        path_nul.push(0);
-        if unsafe { config.attempt(&path_nul) } {
-            let keys = unsafe { config_keys(&config, class_cstr as *const u8) };
-            for key_ptr in keys {
-                let ai_ptr = unsafe { config_get_string(&config, class_cstr, key_ptr, &mut ai_path) };
-                let existing = unsafe { check_type(&class_str, class_cstr, key_ptr) };
-                if existing == 0 {
-                    unsafe { call_startup_progress() };
-                    let mem = unsafe { allocate_type(BUILDING_TYPE_SIZE) };
-                    let ty = if mem != 0 {
-                        let type_str = string_from_cstr(class_cstr);
-                        let key_str = string_from_cstr(key_ptr);
-                        unsafe { ZTBUILDINGTYPE_CTOR.hooked()(mem as *const u32, type_str.as_ptr(), key_str.as_ptr() as *const i32, ai_ptr) as u32 }
-                    } else {
-                        0
-                    };
-                    if ty != 0 {
-                        unsafe { add_type(world, ty) };
-                    }
-                } else {
-                    unsafe { set_type(existing, &class_str, ai_ptr) };
-                }
-            }
-            ok = true;
-        }
-    }
-
-    if ok {
-        let ucb_files = unsafe { ResourceSet::find_suffix(STR_UCB_SUFFIX_RVA) };
-        let bldg_tag_cstr = get_from_memory::<u32>(rva(CAST_BUILDING_RVA));
-        for file_ptr in ucb_files.path_ptrs() {
-            let path_bytes = c_string_bytes(file_ptr);
-            let Some(stem_bytes) = strip_uc_stem(&path_bytes) else {
-                continue;
-            };
-            let mut stem_nul = stem_bytes.clone();
-            stem_nul.push(0);
-            let existing = unsafe { check_type(&class_str, bldg_tag_cstr, stem_nul.as_ptr() as u32) };
-            if existing == 0 {
-                let mem = unsafe { allocate_type(BUILDING_TYPE_SIZE) };
-                let ty = if mem != 0 {
-                    let type_str = string_from_cstr(bldg_tag_cstr);
-                    let stem_str = VanillaString::from_bytes(&stem_bytes);
-                    unsafe { ZTBUILDINGTYPE_CTOR.hooked()(mem as *const u32, type_str.as_ptr(), stem_str.as_ptr() as *const i32, file_ptr as *const u8) as u32 }
-                } else {
-                    0
-                };
-                if ty != 0 {
-                    unsafe { add_type(world, ty) };
-                }
-            } else {
-                unsafe { set_type(existing, &class_str, file_ptr as *const u8) };
-            }
-        }
-    }
-
-    drop(files);
-    drop(class_str);
-    unsafe {
-        config.release();
-        config.tear_down();
-    }
-    ok
-}
-
-// ---------------------------------------------------------------------------
-// 11. ZTAnimalType::loadTypeMembers (0x004be6ff)
-// ---------------------------------------------------------------------------
 
 /// Registers a newly-created or updated `ZTAnimalType` with `world_mgr` (if `is_new`) and records
 /// `map[animal->cNameID] = animal` in the global animal-ID map (`0x6386e0`).
+///
+/// Deliberate safety fix over vanilla: null-guards `registered` and checks `isCastClass` before
+/// reading `cNameID` (`+0x1ec`); vanilla dereferences null if `isCastClass` fails.
 unsafe fn register_animal_type(world: u32, ty: u32, is_new: bool) {
     if ty == 0 {
         return;
@@ -864,209 +432,563 @@ unsafe fn register_animal_type(world: u32, ty: u32, is_new: bool) {
     save_to_memory::<u32>(node + 0x14, registered);
 }
 
-pub(crate) unsafe fn animal_load_type_members() -> bool {
-    // Vanilla clears the global animal-ID map unconditionally before checking `GLOBAL_ZTWorldMgr`.
-    rb_tree_clear(rva(ANIMAL_ID_MAP_RVA), ANIMAL_ID_MAP_NODE_SIZE);
+#[inline]
+unsafe fn finish_register(post: PostRegister, world: u32, ty: u32, is_new: bool) {
+    match post {
+        PostRegister::AddTypeOnly => {
+            if is_new && ty != 0 {
+                unsafe { add_type(world, ty) };
+            }
+        }
+        PostRegister::AnimalIdMap => unsafe { register_animal_type(world, ty, is_new) },
+    }
+}
+
+/// Allocates, constructs and registers one entity type from `(type_str, subtype_str, ai_ptr)`.
+unsafe fn create_and_register(
+    desc: &TypeMembersDescriptor,
+    world: u32,
+    type_key_bytes: Option<&[u8]>,
+    type_str: &VanillaString,
+    sub_str: &VanillaString,
+    ai_ptr: *const u8,
+    with_startup: bool,
+) {
+    let factory = match desc.factory {
+        TypeFactory::Single { size, ctor } => Some((size, ctor)),
+        TypeFactory::Dispatch(dispatch) => type_key_bytes.and_then(dispatch),
+    };
+    let Some((size, ctor)) = factory else {
+        return;
+    };
+    if with_startup {
+        unsafe { call_startup_progress() };
+    }
+    let mem = unsafe { allocate_type(size) };
+    let ty = if mem != 0 { unsafe { ctor(mem, type_str, sub_str, ai_ptr) } } else { 0 };
+    unsafe { finish_register(desc.post_register, world, ty, true) };
+}
+
+struct ManifestEntry {
+    type_cstr: u32,
+    check_sub_cstr: u32,
+    ctor_sub_cstr: u32,
+    ai_ptr: *const u8,
+    set_uses_class_str: bool,
+}
+
+/// Processes one manifest entry `(type_cstr, check_subtype_cstr, ctor_subtype_cstr, ai_ptr)`.
+unsafe fn process_manifest_entry(desc: &TypeMembersDescriptor, world: u32, class_str: &VanillaString, entry: ManifestEntry) {
+    let existing = unsafe { check_type(class_str, entry.type_cstr, entry.check_sub_cstr) };
+    if existing == 0 {
+        let key_bytes = matches!(desc.factory, TypeFactory::Dispatch(_)).then(|| c_string_bytes(entry.type_cstr));
+        let type_str = string_from_cstr(entry.type_cstr);
+        let sub_str = string_from_cstr(entry.ctor_sub_cstr);
+        unsafe { create_and_register(desc, world, key_bytes.as_deref(), &type_str, &sub_str, entry.ai_ptr, desc.with_startup) };
+    } else {
+        if entry.set_uses_class_str {
+            unsafe { set_type(existing, class_str, entry.ai_ptr) };
+        } else {
+            let type_str = string_from_cstr(entry.type_cstr);
+            unsafe { set_type(existing, &type_str, entry.ai_ptr) };
+        }
+        unsafe { finish_register(desc.post_register, world, existing, false) };
+    }
+}
+
+/// Runs the optional user-content (`.ucs`/`.ucb`/`.uca`) pass after a successful `.cfg` pass.
+unsafe fn run_user_content_pass(desc: &TypeMembersDescriptor, uc: &UserContentSpec, world: u32, class_str: &VanillaString) {
+    let uc_files = unsafe { ResourceSet::find_suffix(uc.suffix_rva) };
+    for file_ptr in uc_files.path_ptrs() {
+        let path_bytes = c_string_bytes(file_ptr);
+        let Some(stem_bytes) = strip_uc_stem(&path_bytes) else {
+            continue;
+        };
+        let mut stem_nul = stem_bytes.clone();
+        stem_nul.push(0);
+
+        match uc.mode {
+            UserContentMode::StemAsSubtype { type_source } => {
+                let type_cstr = match type_source {
+                    UcTypeSource::LiteralRva(lit_rva) => rva(lit_rva),
+                    UcTypeSource::ClassTagRva(tag_rva) => get_from_memory::<u32>(rva(tag_rva)),
+                };
+                let existing = unsafe { check_type(class_str, type_cstr, stem_nul.as_ptr() as u32) };
+                if existing == 0 {
+                    let type_str = string_from_cstr(type_cstr);
+                    let stem_str = VanillaString::from_bytes(&stem_bytes);
+                    unsafe { create_and_register(desc, world, None, &type_str, &stem_str, file_ptr as *const u8, false) };
+                } else {
+                    unsafe {
+                        set_type(existing, class_str, file_ptr as *const u8);
+                        finish_register(desc.post_register, world, existing, false);
+                    }
+                }
+            }
+            UserContentMode::StemAsTypeWithSubtypes(subtypes) => {
+                for &(sub_rva, is_primary) in subtypes {
+                    let sub_cstr = rva(sub_rva);
+                    let existing = unsafe { check_type(class_str, stem_nul.as_ptr() as u32, sub_cstr) };
+                    if existing == 0 {
+                        let stem_str = VanillaString::from_bytes(&stem_bytes);
+                        let sub_str = string_from_cstr(sub_cstr);
+                        unsafe { create_and_register(desc, world, None, &stem_str, &sub_str, file_ptr as *const u8, is_primary) };
+                    } else {
+                        let stem_str = VanillaString::from_bytes(&stem_bytes);
+                        // Only the `"m"` branch (`is_primary == true`) passes `file_ptr` in vanilla;
+                        // `"f"` and `"y"` pass a stale pointer from the `.cfg` pass whose `attempt`
+                        // fails. Passing `""` is memory-safe and preserves the same behavior.
+                        let set_path = if is_primary { file_ptr as *const u8 } else { rva(STR_EMPTY_RVA) as *const u8 };
+                        unsafe {
+                            set_type(existing, &stem_str, set_path);
+                            finish_register(desc.post_register, world, existing, false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Shared boot-loader driver for all `loadTypeMembers` implementations described by `desc`.
+pub(crate) unsafe fn load_type_members(desc: &TypeMembersDescriptor) -> bool {
+    if let Some(pre) = desc.pre_load {
+        unsafe { pre() };
+    }
     let world = world_mgr();
     if world == 0 {
-        return false;
+        return desc.null_world_return;
     }
-    let class_str = class_tag_string(CAST_ANIMAL_RVA);
+
+    let class_str = class_tag_string(desc.class_tag_rva);
     let class_cstr = class_str.words()[0];
-    let files = unsafe { ResourceSet::find_prefix_suffix(STR_ANIMAL_RVA, STR_CFG_SUFFIX_RVA) };
+    let files = unsafe { ResourceSet::find_prefix_suffix(desc.manifest_prefix_rva, desc.manifest_suffix_rva) };
     let mut ai_path = [0u8; 512];
-    let mut ok = false;
+    let mut ok = matches!(desc.ok_policy, OkPolicy::AllAttemptsSucceeded);
 
     for file_ptr in files.path_ptrs() {
         let config = unsafe { ScratchConfig::new_empty() };
         unsafe { config.release() };
         let mut path_nul = c_string_bytes(file_ptr);
         path_nul.push(0);
+
         if unsafe { config.attempt(&path_nul) } {
-            let keys = unsafe { config_keys(&config, class_cstr as *const u8) };
-            let global_subtypes = unsafe { config_keys(&config, rva(STR_SUBTYPES_RVA) as *const u8) };
-            let has_global_subtypes = !global_subtypes.is_empty();
-
-            for key_ptr in keys {
-                let per_key_subtypes = if has_global_subtypes {
-                    None
-                } else {
-                    let section = concat_cstr_suffix(key_ptr, STR_SLASH_SUBTYPES_RVA);
-                    Some(unsafe { config_keys(&config, section.as_ptr()) })
-                };
-                let subtypes = per_key_subtypes.as_ref().unwrap_or(&global_subtypes);
-                let count = subtypes.len().max(1);
-
-                for j in 0..count {
-                    let ai_ptr = unsafe { config_get_string(&config, class_cstr, key_ptr, &mut ai_path) };
-                    let sub_ptr = if subtypes.is_empty() { rva(STR_EMPTY_RVA) } else { subtypes[j] };
-                    let existing = unsafe { check_type(&class_str, key_ptr, sub_ptr) };
-                    if existing == 0 {
-                        unsafe { call_startup_progress() };
-                        let mem = unsafe { allocate_type(ANIMAL_TYPE_SIZE) };
-                        let ty = if mem != 0 {
-                            let key_str = string_from_cstr(key_ptr);
-                            let sub_str = string_from_cstr(sub_ptr);
-                            unsafe { ZTANIMALTYPE_CTOR.hooked()(mem as *const u32, key_str.as_ptr(), sub_str.as_ptr() as *const i32, ai_ptr) as u32 }
-                        } else {
-                            0
-                        };
-                        unsafe { register_animal_type(world, ty, true) };
-                    } else {
-                        let key_str = string_from_cstr(key_ptr);
+            match desc.layout {
+                ManifestLayout::OneLevelClassAsType { check_empty_subtype } => {
+                    let keys = unsafe { config_keys(&config, class_cstr as *const u8) };
+                    for key_ptr in keys {
+                        let ai_ptr = unsafe { config_get_string(&config, class_cstr, key_ptr, &mut ai_path) };
+                        // When `check_empty_subtype` is true (`ZTAmbientType`), vanilla passes `""`
+                        // as subtype to `checkType` while the constructor receives `key_ptr`.
+                        let check_sub = if check_empty_subtype { rva(STR_EMPTY_RVA) } else { key_ptr };
                         unsafe {
-                            set_type(existing, &key_str, ai_ptr);
-                            register_animal_type(world, existing, false);
+                            process_manifest_entry(
+                                desc,
+                                world,
+                                &class_str,
+                                ManifestEntry {
+                                    type_cstr: class_cstr,
+                                    check_sub_cstr: check_sub,
+                                    ctor_sub_cstr: key_ptr,
+                                    ai_ptr,
+                                    set_uses_class_str: true,
+                                },
+                            );
+                        }
+                    }
+                }
+                ManifestLayout::OneLevelKeyAsType => {
+                    let keys = unsafe { config_keys(&config, class_cstr as *const u8) };
+                    let empty_cstr = rva(STR_EMPTY_RVA);
+                    for key_ptr in keys {
+                        let ai_ptr = unsafe { config_get_string(&config, class_cstr, key_ptr, &mut ai_path) };
+                        unsafe {
+                            process_manifest_entry(
+                                desc,
+                                world,
+                                &class_str,
+                                ManifestEntry {
+                                    type_cstr: key_ptr,
+                                    check_sub_cstr: empty_cstr,
+                                    ctor_sub_cstr: empty_cstr,
+                                    ai_ptr,
+                                    set_uses_class_str: false,
+                                },
+                            );
+                        }
+                    }
+                }
+                ManifestLayout::TwoLevel => {
+                    let outer_keys = unsafe { config_keys(&config, class_cstr as *const u8) };
+                    for outer_ptr in outer_keys {
+                        let inner_keys = unsafe { config_keys(&config, outer_ptr as *const u8) };
+                        for inner_ptr in inner_keys {
+                            let ai_ptr = unsafe { config_get_string(&config, outer_ptr, inner_ptr, &mut ai_path) };
+                            unsafe {
+                                process_manifest_entry(
+                                    desc,
+                                    world,
+                                    &class_str,
+                                    ManifestEntry {
+                                        type_cstr: outer_ptr,
+                                        check_sub_cstr: inner_ptr,
+                                        ctor_sub_cstr: inner_ptr,
+                                        ai_ptr,
+                                        set_uses_class_str: false,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+                ManifestLayout::KeyWithSubtypes { check_global_subtypes, empty_fallback_rva } => {
+                    let keys = unsafe { config_keys(&config, class_cstr as *const u8) };
+                    let global_subtypes = if check_global_subtypes {
+                        unsafe { config_keys(&config, rva(STR_SUBTYPES_RVA) as *const u8) }
+                    } else {
+                        Vec::new()
+                    };
+                    let has_global_subtypes = !global_subtypes.is_empty();
+
+                    for key_ptr in keys {
+                        let per_key_subtypes = if has_global_subtypes {
+                            None
+                        } else {
+                            let section = concat_cstr_suffix(key_ptr, STR_SLASH_SUBTYPES_RVA);
+                            Some(unsafe { config_keys(&config, section.as_ptr()) })
+                        };
+                        let subtypes = per_key_subtypes.as_ref().unwrap_or(&global_subtypes);
+                        let count = subtypes.len().max(1);
+
+                        for j in 0..count {
+                            let ai_ptr = unsafe { config_get_string(&config, class_cstr, key_ptr, &mut ai_path) };
+                            let sub_ptr = if subtypes.is_empty() { rva(empty_fallback_rva) } else { subtypes[j] };
+                            unsafe {
+                                process_manifest_entry(
+                                    desc,
+                                    world,
+                                    &class_str,
+                                    ManifestEntry {
+                                        type_cstr: key_ptr,
+                                        check_sub_cstr: sub_ptr,
+                                        ctor_sub_cstr: sub_ptr,
+                                        ai_ptr,
+                                        set_uses_class_str: false,
+                                    },
+                                );
+                            }
                         }
                     }
                 }
             }
+            if matches!(desc.ok_policy, OkPolicy::AnyAttemptSucceeded) {
+                ok = true;
+            }
+        } else if matches!(desc.ok_policy, OkPolicy::AllAttemptsSucceeded) {
+            ok = false;
+        }
+        if matches!(desc.ok_policy, OkPolicy::AnyFileSeen) {
+            // Vanilla (`ZTStaffType`) sets `ok = true` on every `.cfg` iteration regardless of `attempt`.
             ok = true;
         }
+
         unsafe {
             config.release();
             config.tear_down();
         }
     }
 
-    if ok {
-        let uca_files = unsafe { ResourceSet::find_suffix(STR_UCA_SUFFIX_RVA) };
-        let uca_subtypes = [(STR_SUBTYPE_M_RVA, true), (STR_SUBTYPE_F_RVA, false), (STR_SUBTYPE_Y_RVA, false)];
-        for file_ptr in uca_files.path_ptrs() {
-            let path_bytes = c_string_bytes(file_ptr);
-            let Some(stem_bytes) = strip_uc_stem(&path_bytes) else {
-                continue;
-            };
-            let mut stem_nul = stem_bytes.clone();
-            stem_nul.push(0);
-            for (sub_rva, with_startup) in uca_subtypes {
-                let sub_cstr = rva(sub_rva);
-                let existing = unsafe { check_type(&class_str, stem_nul.as_ptr() as u32, sub_cstr) };
-                if existing == 0 {
-                    if with_startup {
-                        unsafe { call_startup_progress() };
-                    }
-                    let mem = unsafe { allocate_type(ANIMAL_TYPE_SIZE) };
-                    let ty = if mem != 0 {
-                        let stem_str = VanillaString::from_bytes(&stem_bytes);
-                        let sub_str = string_from_cstr(sub_cstr);
-                        unsafe { ZTANIMALTYPE_CTOR.hooked()(mem as *const u32, stem_str.as_ptr(), sub_str.as_ptr() as *const i32, file_ptr as *const u8) as u32 }
-                    } else {
-                        0
-                    };
-                    unsafe { register_animal_type(world, ty, true) };
-                } else {
-                    let stem_str = VanillaString::from_bytes(&stem_bytes);
-                    // Only the `"m"` branch (`with_startup == true`) passes `file_ptr` in vanilla;
-                    // `"f"` and `"y"` pass a stale pointer from the `.cfg` pass whose `attempt`
-                    // fails. Passing `""` is memory-safe and preserves the same behavior.
-                    let set_path = if with_startup { file_ptr as *const u8 } else { rva(STR_EMPTY_RVA) as *const u8 };
-                    unsafe {
-                        set_type(existing, &stem_str, set_path);
-                        register_animal_type(world, existing, false);
-                    }
-                }
-            }
-        }
+    if ok
+        && let Some(uc) = &desc.user_content
+    {
+        unsafe { run_user_content_pass(desc, uc, world, &class_str) };
     }
 
     ok
 }
 
 // ---------------------------------------------------------------------------
-// 12. ZTStaffType::loadTypeMembers (0x0051b581)
+// Constructor adapters & staff subclass dispatch
 // ---------------------------------------------------------------------------
 
-pub(crate) unsafe fn staff_load_type_members() -> bool {
-    let world = world_mgr();
-    let config = unsafe { ScratchConfig::new_empty() };
-    unsafe { config.release() };
-    let mut ok = false;
-
-    if world != 0 {
-        let files = unsafe { ResourceSet::find_prefix_suffix(STR_STAFF_RVA, STR_CFG_SUFFIX_RVA) };
-        let mut ai_path = [0u8; 512];
-        let keeper_name = c_string_bytes(rva(STR_KEEPER_RVA));
-        let scient_name = c_string_bytes(rva(STR_SCIENT_RVA));
-        let trainer_name = c_string_bytes(rva(STR_TRAINER_RVA));
-        let tour_name = c_string_bytes(rva(STR_TOUR_RVA));
-        let maint_name = c_string_bytes(rva(STR_MAINT_RVA));
-        let heli_name = c_string_bytes(rva(STR_HELICOPTER_RVA));
-
-        for file_ptr in files.path_ptrs() {
-            let mut path_nul = c_string_bytes(file_ptr);
-            path_nul.push(0);
-            if unsafe { config.attempt(&path_nul) } {
-                let class_str = class_tag_string(CAST_STAFF_RVA);
-                let class_cstr = class_str.words()[0];
-                let keys = unsafe { config_keys(&config, class_cstr as *const u8) };
-
-                for key_ptr in keys {
-                    let key_bytes = c_string_bytes(key_ptr);
-                    let section = concat_cstr_suffix(key_ptr, STR_SLASH_SUBTYPES_RVA);
-                    let subtypes = unsafe { config_keys(&config, section.as_ptr()) };
-                    let count = subtypes.len().max(1);
-
-                    for j in 0..count {
-                        let ai_ptr = unsafe { config_get_string(&config, class_cstr, key_ptr, &mut ai_path) };
-                        let sub_ptr = if subtypes.is_empty() { rva(STR_EMPTY_RVA) } else { subtypes[j] };
-                        let existing = unsafe { check_type(&class_str, key_ptr, sub_ptr) };
-                        if existing == 0 {
-                            let (size, kind): (u32, u8) = if key_bytes == keeper_name || key_bytes == scient_name || key_bytes == trainer_name {
-                                (KEEPER_TYPE_SIZE, 1)
-                            } else if key_bytes == tour_name {
-                                (GUIDE_TYPE_SIZE, 2)
-                            } else if key_bytes == maint_name {
-                                (MAINT_TYPE_SIZE, 3)
-                            } else if key_bytes == heli_name {
-                                (HELICOPTER_TYPE_SIZE, 4)
-                            } else {
-                                (0, 0)
-                            };
-                            if kind != 0 {
-                                let mem = unsafe { allocate_type(size) };
-                                let ty = if mem != 0 {
-                                    let key_str = string_from_cstr(key_ptr);
-                                    let sub_str = string_from_cstr(sub_ptr);
-                                    match kind {
-                                        1 => unsafe {
-                                            ZTKEEPERTYPE_CTOR.hooked()(mem as *const u32, key_str.as_ptr(), sub_str.as_ptr() as *const i32, ai_ptr) as u32
-                                        },
-                                        2 => unsafe {
-                                            ZTGUIDETYPE_CTOR.hooked()(mem as *const u32, key_str.as_ptr(), sub_str.as_ptr() as *const i32, ai_ptr) as u32
-                                        },
-                                        3 => unsafe {
-                                            ZTMAINTTYPE_CTOR.hooked()(mem as *const i32, key_str.as_ptr(), sub_str.as_ptr() as *const i32, ai_ptr) as u32
-                                        },
-                                        _ => unsafe {
-                                            ZTHELICOPTERTYPE_CTOR.hooked()(mem as *const u32, key_str.as_ptr(), sub_str.as_ptr() as *const i32, ai_ptr)
-                                                as u32
-                                        },
-                                    }
-                                } else {
-                                    0
-                                };
-                                if ty != 0 {
-                                    unsafe { add_type(world, ty) };
-                                }
-                            }
-                        } else {
-                            let key_str = string_from_cstr(key_ptr);
-                            unsafe { set_type(existing, &key_str, ai_ptr) };
-                        }
-                    }
-                }
-            }
-            // Vanilla sets `ok = true` on every `.cfg` iteration regardless of `attempt`.
-            ok = true;
+macro_rules! hooked_ctor {
+    ($fn_name:ident, $def:ident, $this_ty:ty) => {
+        unsafe fn $fn_name(mem: u32, ty: &VanillaString, sub: &VanillaString, path: *const u8) -> u32 {
+            unsafe { $def.hooked()(mem as $this_ty, ty.as_ptr(), sub.as_ptr() as *const i32, path) as u32 }
         }
-    }
+    };
+}
 
-    unsafe {
-        config.release();
-        config.tear_down();
+hooked_ctor!(ctor_ambient, ZTAMBIENTTYPE_CTOR, *const u32);
+hooked_ctor!(ctor_food, ZTFOODTYPE_CTOR, *const u32);
+hooked_ctor!(ctor_path, ZTPATHTYPE_CTOR, *const u32);
+hooked_ctor!(ctor_guest, ZTGUESTTYPE_CTOR, *const u32);
+hooked_ctor!(ctor_rubble, ZTRUBBLETYPE_CTOR, *const u32);
+hooked_ctor!(ctor_tank_filter, ZTTANKFILTERTYPE_CTOR, *const u32);
+hooked_ctor!(ctor_fence, ZTFENCETYPE_CTOR, *const u32);
+hooked_ctor!(ctor_scenery, ZTSCENERYTYPE_CTOR, *const u32);
+hooked_ctor!(ctor_building, ZTBUILDINGTYPE_CTOR, *const u32);
+hooked_ctor!(ctor_animal, ZTANIMALTYPE_CTOR, *const u32);
+hooked_ctor!(ctor_keeper, ZTKEEPERTYPE_CTOR, *const u32);
+hooked_ctor!(ctor_guide, ZTGUIDETYPE_CTOR, *const u32);
+hooked_ctor!(ctor_maint, ZTMAINTTYPE_CTOR, *const i32);
+hooked_ctor!(ctor_helicopter, ZTHELICOPTERTYPE_CTOR, *const u32);
+
+unsafe fn ctor_tank_wall(mem: u32, ty: &VanillaString, sub: &VanillaString, path: *const u8) -> u32 {
+    unsafe { ZTTANKWALLTYPE_CTOR.original()(mem as *const u32, ty.as_ptr(), sub.as_ptr() as *const i32, path) as u32 }
+}
+
+/// Dispatches `ZTStaffType`'s concrete subclass size and constructor from the manifest key name.
+fn dispatch_staff_factory(key_bytes: &[u8]) -> Option<(u32, TypeCtor)> {
+    if key_bytes == c_string_bytes(rva(STR_KEEPER_RVA))
+        || key_bytes == c_string_bytes(rva(STR_SCIENT_RVA))
+        || key_bytes == c_string_bytes(rva(STR_TRAINER_RVA))
+    {
+        Some((KEEPER_TYPE_SIZE, ctor_keeper))
+    } else if key_bytes == c_string_bytes(rva(STR_TOUR_RVA)) {
+        Some((GUIDE_TYPE_SIZE, ctor_guide))
+    } else if key_bytes == c_string_bytes(rva(STR_MAINT_RVA)) {
+        Some((MAINT_TYPE_SIZE, ctor_maint))
+    } else if key_bytes == c_string_bytes(rva(STR_HELICOPTER_RVA)) {
+        Some((HELICOPTER_TYPE_SIZE, ctor_helicopter))
+    } else {
+        None
     }
-    ok
+}
+
+// ---------------------------------------------------------------------------
+// Per-class descriptors (12)
+// ---------------------------------------------------------------------------
+
+const UCA_SUBTYPES: &[(u32, bool)] = &[(STR_SUBTYPE_M_RVA, true), (STR_SUBTYPE_F_RVA, false), (STR_SUBTYPE_Y_RVA, false)];
+
+const AMBIENT_DESC: TypeMembersDescriptor = TypeMembersDescriptor {
+    class_tag_rva: CAST_AMBIENT_RVA,
+    manifest_prefix_rva: STR_AMBIENT_RVA,
+    manifest_suffix_rva: STR_CFG_SUFFIX_RVA,
+    layout: ManifestLayout::OneLevelClassAsType { check_empty_subtype: true },
+    ok_policy: OkPolicy::AnyAttemptSucceeded,
+    null_world_return: false,
+    with_startup: true,
+    factory: TypeFactory::Single { size: AMBIENT_TYPE_SIZE, ctor: ctor_ambient },
+    user_content: None,
+    pre_load: None,
+    post_register: PostRegister::AddTypeOnly,
+};
+
+const FOOD_DESC: TypeMembersDescriptor = TypeMembersDescriptor {
+    class_tag_rva: CAST_FOOD_RVA,
+    manifest_prefix_rva: STR_FOOD_RVA,
+    manifest_suffix_rva: STR_CFG_SUFFIX_RVA,
+    layout: ManifestLayout::OneLevelClassAsType { check_empty_subtype: false },
+    ok_policy: OkPolicy::AnyAttemptSucceeded,
+    null_world_return: false,
+    with_startup: true,
+    factory: TypeFactory::Single { size: FOOD_TYPE_SIZE, ctor: ctor_food },
+    user_content: None,
+    pre_load: None,
+    post_register: PostRegister::AddTypeOnly,
+};
+
+const PATH_DESC: TypeMembersDescriptor = TypeMembersDescriptor {
+    class_tag_rva: CAST_PATH_RVA,
+    manifest_prefix_rva: STR_PATHS_RVA,
+    manifest_suffix_rva: STR_CFG_SUFFIX_RVA,
+    layout: ManifestLayout::OneLevelClassAsType { check_empty_subtype: false },
+    ok_policy: OkPolicy::AnyAttemptSucceeded,
+    null_world_return: false,
+    with_startup: false,
+    factory: TypeFactory::Single { size: PATH_TYPE_SIZE, ctor: ctor_path },
+    user_content: None,
+    pre_load: None,
+    post_register: PostRegister::AddTypeOnly,
+};
+
+const GUEST_DESC: TypeMembersDescriptor = TypeMembersDescriptor {
+    class_tag_rva: CAST_GUEST_RVA,
+    manifest_prefix_rva: STR_GUESTS_RVA,
+    manifest_suffix_rva: STR_CFG_SUFFIX_RVA,
+    layout: ManifestLayout::OneLevelKeyAsType,
+    ok_policy: OkPolicy::AnyAttemptSucceeded,
+    null_world_return: false,
+    with_startup: true,
+    factory: TypeFactory::Single { size: GUEST_TYPE_SIZE, ctor: ctor_guest },
+    user_content: None,
+    pre_load: None,
+    post_register: PostRegister::AddTypeOnly,
+};
+
+const RUBBLE_DESC: TypeMembersDescriptor = TypeMembersDescriptor {
+    class_tag_rva: CAST_RUBBLE_RVA,
+    manifest_prefix_rva: STR_RUBBLE_RVA,
+    manifest_suffix_rva: STR_CFG_SUFFIX_RVA,
+    layout: ManifestLayout::TwoLevel,
+    ok_policy: OkPolicy::AllAttemptsSucceeded,
+    null_world_return: true,
+    with_startup: false,
+    factory: TypeFactory::Single { size: RUBBLE_TYPE_SIZE, ctor: ctor_rubble },
+    user_content: None,
+    pre_load: None,
+    post_register: PostRegister::AddTypeOnly,
+};
+
+const TANK_FILTER_DESC: TypeMembersDescriptor = TypeMembersDescriptor {
+    class_tag_rva: CAST_TANKFILTER_RVA,
+    manifest_prefix_rva: STR_FILTER_RVA,
+    manifest_suffix_rva: STR_CFG_SUFFIX_RVA,
+    layout: ManifestLayout::TwoLevel,
+    ok_policy: OkPolicy::AllAttemptsSucceeded,
+    null_world_return: true,
+    with_startup: false,
+    factory: TypeFactory::Single { size: TANK_FILTER_TYPE_SIZE, ctor: ctor_tank_filter },
+    user_content: None,
+    pre_load: None,
+    post_register: PostRegister::AddTypeOnly,
+};
+
+const FENCE_DESC: TypeMembersDescriptor = TypeMembersDescriptor {
+    class_tag_rva: CAST_FENCE_RVA,
+    manifest_prefix_rva: STR_FENCES_RVA,
+    manifest_suffix_rva: STR_CFG_SUFFIX_RVA,
+    layout: ManifestLayout::KeyWithSubtypes { check_global_subtypes: true, empty_fallback_rva: STR_SUBTYPE_F_RVA },
+    ok_policy: OkPolicy::AnyAttemptSucceeded,
+    null_world_return: false,
+    with_startup: true,
+    factory: TypeFactory::Single { size: FENCE_TYPE_SIZE, ctor: ctor_fence },
+    user_content: None,
+    pre_load: None,
+    post_register: PostRegister::AddTypeOnly,
+};
+
+const TANK_WALL_DESC: TypeMembersDescriptor = TypeMembersDescriptor {
+    class_tag_rva: CAST_TANKWALL_RVA,
+    manifest_prefix_rva: STR_TWALL_RVA,
+    manifest_suffix_rva: STR_CFG_SUFFIX_RVA,
+    layout: ManifestLayout::KeyWithSubtypes { check_global_subtypes: true, empty_fallback_rva: STR_SUBTYPE_F_RVA },
+    ok_policy: OkPolicy::AllAttemptsSucceeded,
+    null_world_return: false,
+    with_startup: false,
+    factory: TypeFactory::Single { size: TANK_WALL_TYPE_SIZE, ctor: ctor_tank_wall },
+    user_content: None,
+    pre_load: None,
+    post_register: PostRegister::AddTypeOnly,
+};
+
+const SCENERY_DESC: TypeMembersDescriptor = TypeMembersDescriptor {
+    class_tag_rva: CAST_SCENERY_RVA,
+    manifest_prefix_rva: STR_SCENER_RVA,
+    manifest_suffix_rva: STR_CFG_SUFFIX_RVA,
+    layout: ManifestLayout::TwoLevel,
+    ok_policy: OkPolicy::AnyAttemptSucceeded,
+    null_world_return: false,
+    with_startup: true,
+    factory: TypeFactory::Single { size: SCENERY_TYPE_SIZE, ctor: ctor_scenery },
+    user_content: Some(UserContentSpec {
+        suffix_rva: STR_UCS_SUFFIX_RVA,
+        mode: UserContentMode::StemAsSubtype { type_source: UcTypeSource::LiteralRva(STR_OTHER_RVA) },
+    }),
+    pre_load: None,
+    post_register: PostRegister::AddTypeOnly,
+};
+
+const BUILDING_DESC: TypeMembersDescriptor = TypeMembersDescriptor {
+    class_tag_rva: CAST_BUILDING_RVA,
+    manifest_prefix_rva: STR_BLDG_RVA,
+    manifest_suffix_rva: STR_CFG_SUFFIX_RVA,
+    layout: ManifestLayout::OneLevelClassAsType { check_empty_subtype: false },
+    ok_policy: OkPolicy::AnyAttemptSucceeded,
+    null_world_return: false,
+    with_startup: true,
+    factory: TypeFactory::Single { size: BUILDING_TYPE_SIZE, ctor: ctor_building },
+    user_content: Some(UserContentSpec {
+        suffix_rva: STR_UCB_SUFFIX_RVA,
+        mode: UserContentMode::StemAsSubtype { type_source: UcTypeSource::ClassTagRva(CAST_BUILDING_RVA) },
+    }),
+    pre_load: None,
+    post_register: PostRegister::AddTypeOnly,
+};
+
+const ANIMAL_DESC: TypeMembersDescriptor = TypeMembersDescriptor {
+    class_tag_rva: CAST_ANIMAL_RVA,
+    manifest_prefix_rva: STR_ANIMAL_RVA,
+    manifest_suffix_rva: STR_CFG_SUFFIX_RVA,
+    layout: ManifestLayout::KeyWithSubtypes { check_global_subtypes: true, empty_fallback_rva: STR_EMPTY_RVA },
+    ok_policy: OkPolicy::AnyAttemptSucceeded,
+    null_world_return: false,
+    with_startup: true,
+    factory: TypeFactory::Single { size: ANIMAL_TYPE_SIZE, ctor: ctor_animal },
+    user_content: Some(UserContentSpec {
+        suffix_rva: STR_UCA_SUFFIX_RVA,
+        mode: UserContentMode::StemAsTypeWithSubtypes(UCA_SUBTYPES),
+    }),
+    pre_load: Some(clear_animal_id_map),
+    post_register: PostRegister::AnimalIdMap,
+};
+
+const STAFF_DESC: TypeMembersDescriptor = TypeMembersDescriptor {
+    class_tag_rva: CAST_STAFF_RVA,
+    manifest_prefix_rva: STR_STAFF_RVA,
+    manifest_suffix_rva: STR_CFG_SUFFIX_RVA,
+    layout: ManifestLayout::KeyWithSubtypes { check_global_subtypes: false, empty_fallback_rva: STR_EMPTY_RVA },
+    ok_policy: OkPolicy::AnyFileSeen,
+    null_world_return: false,
+    with_startup: false,
+    factory: TypeFactory::Dispatch(dispatch_staff_factory),
+    user_content: None,
+    pre_load: None,
+    post_register: PostRegister::AddTypeOnly,
+};
+
+// ---------------------------------------------------------------------------
+// Public entry points
+// ---------------------------------------------------------------------------
+
+pub(crate) unsafe fn ambient_load_type_members() -> bool {
+    unsafe { load_type_members(&AMBIENT_DESC) }
+}
+
+pub(crate) unsafe fn food_load_type_members() -> bool {
+    unsafe { load_type_members(&FOOD_DESC) }
+}
+
+pub(crate) unsafe fn path_load_type_members() -> bool {
+    unsafe { load_type_members(&PATH_DESC) }
+}
+
+pub(crate) unsafe fn guest_load_type_members() -> bool {
+    unsafe { load_type_members(&GUEST_DESC) }
+}
+
+pub(crate) unsafe fn rubble_load_type_members() -> bool {
+    unsafe { load_type_members(&RUBBLE_DESC) }
+}
+
+pub(crate) unsafe fn tank_filter_load_type_members() -> bool {
+    unsafe { load_type_members(&TANK_FILTER_DESC) }
+}
+
+pub(crate) unsafe fn fence_load_type_members() -> bool {
+    unsafe { load_type_members(&FENCE_DESC) }
+}
+
+pub(crate) unsafe fn tank_wall_load_type_members() -> bool {
+    unsafe { load_type_members(&TANK_WALL_DESC) }
+}
+
+pub(crate) unsafe fn scenery_load_type_members() -> bool {
+    unsafe { load_type_members(&SCENERY_DESC) }
+}
+
+pub(crate) unsafe fn building_load_type_members() -> bool {
+    unsafe { load_type_members(&BUILDING_DESC) }
+}
+
+pub(crate) unsafe fn animal_load_type_members() -> bool {
+    unsafe { load_type_members(&ANIMAL_DESC) }
+}
+
+pub(crate) unsafe fn staff_load_type_members() -> bool {
+    unsafe { load_type_members(&STAFF_DESC) }
 }
 
 // ---------------------------------------------------------------------------
