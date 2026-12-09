@@ -312,7 +312,7 @@ pub(crate) fn run_ztscenerytype_config_load_global_test(failure_log: &mut Option
 // ------------------------------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Scenery,
     Food,
     Rubble,
@@ -339,11 +339,11 @@ fn run_port(kind: Kind, this: u32) -> bool {
     }
 }
 
-pub(super) struct LiveType {
-    pub(super) address: u32,
-    pub(super) label: &'static str,
-    pub(super) size: u32,
-    pub(super) class_kind: Option<Kind>,
+pub(crate) struct LiveType {
+    pub(crate) address: u32,
+    pub(crate) label: &'static str,
+    pub(crate) size: u32,
+    pub(crate) class_kind: Option<Kind>,
 }
 
 fn live_family_types() -> Vec<LiveType> {
@@ -410,7 +410,7 @@ fn fresh_map(address: u32) {
 
 /// A scratch clone of `live`: [`clone_type_words`] over the whole class, then the members the scenery loader mutates made
 /// fresh, and the scenery fields seeded.
-pub(super) fn clone_family_type(live: &LiveType, seeds: Seeds) -> u32 {
+pub(crate) fn clone_family_type(live: &LiveType, seeds: Seeds) -> u32 {
     let this = clone_type_words(live.address, seeds, live.size as usize / 4);
     save_to_memory::<u32>(this, class_fixture_vtable(get_from_memory::<u32>(live.address)));
     for offset in (0x100..THOUGHTS).step_by(4) {

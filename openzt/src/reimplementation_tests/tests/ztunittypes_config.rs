@@ -145,7 +145,7 @@ fn layout(class: TypeClass) -> Layout {
     Layout { size_words: class.size() as usize / 4, ranges, strings, vectors }
 }
 
-fn live_types_of(class: TypeClass) -> Vec<u32> {
+pub(crate) fn live_types_of(class: TypeClass) -> Vec<u32> {
     let vtable = get_module_base("zoo.exe") as u32 + class.vtable_rva();
     let world = globals().ztworldmgr();
     let mut types = Vec::new();
@@ -162,7 +162,7 @@ fn live_types_of(class: TypeClass) -> Vec<u32> {
 
 /// A standalone type of `class` built by vanilla's constructor, then seeded and given `live`'s config and identity. The
 /// memory is leaked on purpose: vanilla's loaders allocate through the pool and nothing here may free through Rust.
-fn clone_type(class: TypeClass, live: u32, seed: u32) -> u32 {
+pub(crate) fn clone_type(class: TypeClass, live: u32, seed: u32) -> u32 {
     let (fixture, _) = build_standalone_type(class, 0, "", "");
     let this = fixture.address();
     std::mem::forget(fixture);

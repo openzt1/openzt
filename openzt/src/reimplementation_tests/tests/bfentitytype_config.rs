@@ -118,7 +118,7 @@ fn fixture_vtable() -> u32 {
 
 /// The fixture vtable over a concrete class: a copy of `live_vtable` (so slots such as `isUserType`'s `+0x20` are real
 /// rather than the base class's pure virtuals) with the same `getClass` and config overrides as [`fixture_vtable`].
-pub(super) fn class_fixture_vtable(live_vtable: u32) -> u32 {
+pub(crate) fn class_fixture_vtable(live_vtable: u32) -> u32 {
     use std::collections::HashMap;
     use std::sync::Mutex;
     static VTABLES: OnceLock<Mutex<HashMap<u32, u32>>> = OnceLock::new();
@@ -132,7 +132,7 @@ pub(super) fn class_fixture_vtable(live_vtable: u32) -> u32 {
     })
 }
 
-pub(super) fn take_get_class_calls() -> u32 {
+pub(crate) fn take_get_class_calls() -> u32 {
     GET_CLASS_CALLS.swap(0, Ordering::SeqCst)
 }
 
@@ -192,7 +192,7 @@ fn decode_vector(address: u32) -> (Vec<u32>, u32) {
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Seeds {
+pub(crate) enum Seeds {
     #[default]
     Live,
     Flipped,
@@ -204,7 +204,7 @@ pub(super) fn clone_type(live: u32, seeds: Seeds) -> u32 {
 }
 
 /// [`clone_type`] over `total_words` words: the words past `0x100` are copied from `live` unchanged.
-pub(super) fn clone_type_words(live: u32, seeds: Seeds, total_words: usize) -> u32 {
+pub(crate) fn clone_type_words(live: u32, seeds: Seeds, total_words: usize) -> u32 {
     let words: Vec<u32> = (0..total_words as u32).map(|i| get_from_memory::<u32>(live + i * 4)).collect();
     let this = Box::leak(words.into_boxed_slice()).as_ptr() as u32;
     write_word(this, fixture_vtable());

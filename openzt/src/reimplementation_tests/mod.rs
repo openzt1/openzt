@@ -89,6 +89,10 @@ pub(crate) mod send_event_recorder;
 #[cfg(target_os = "windows")]
 pub(crate) mod generate_faces_recorder;
 
+/// Synthetic config fixture (`SyntheticConfig`, `with_synthetic_type`, and test-only `BFResourceMgr::find` hooks).
+#[cfg(target_os = "windows")]
+pub(crate) mod synthetic_config;
+
 pub fn init() {
     #[cfg(target_os = "windows")]
     {
@@ -114,6 +118,7 @@ pub fn init() {
         // `detour_zoo_main`'s battery runs, letting `ZTMARKETINGMGR_LOAD_CONFIGURATIONS`'s
         // `load_configurations()` call resolve real game resources via `get_file`.
         crate::resource_manager::init();
+        synthetic_config::init();
 
         // Installs the research/marketing `SAVE`/`LOAD` detours so the corresponding comparison tests'
         // `mgr.save()`/`mgr.load()` calls exercise the actual promoted live path.

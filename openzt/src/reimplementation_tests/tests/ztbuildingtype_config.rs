@@ -88,7 +88,7 @@ pub(crate) fn run_ztbuildingtype_config_detours_enabled_test(failure_log: &mut O
     }
 }
 
-fn live_buildings() -> Vec<LiveType> {
+pub(crate) fn live_buildings() -> Vec<LiveType> {
     let world = globals().ztworldmgr();
     let mut types = Vec::new();
     let mut slot = world.entity_type_array_start;
@@ -125,7 +125,7 @@ fn palette_map_count() -> u32 {
 // ------------------------------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Start {
+pub(crate) enum Start {
     /// The building's own members empty, as the constructor leaves them.
     Fresh,
     /// The members hold pool copies of the live type's contents.
@@ -194,7 +194,7 @@ fn clear_owned_members(this: u32) {
     }
 }
 
-fn clone_building(live: &LiveType, seeds: Seeds, start: Start) -> u32 {
+pub(crate) fn clone_building(live: &LiveType, seeds: Seeds, start: Start) -> u32 {
     let this = clone_family_type(live, seeds);
     for (from, to) in SEEDED_RANGES {
         for offset in (from..to).step_by(4) {
@@ -224,7 +224,7 @@ extern "thiscall" fn fake_is_user_type(_this: u32) -> u32 {
 }
 
 /// The class fixture vtable with `+0x20` answering a user type id.
-fn user_type_vtable(live_vtable: u32) -> u32 {
+pub(crate) fn user_type_vtable(live_vtable: u32) -> u32 {
     use std::sync::OnceLock;
     static VTABLE: OnceLock<u32> = OnceLock::new();
     *VTABLE.get_or_init(|| {
@@ -270,7 +270,7 @@ struct SlotState {
 }
 
 #[derive(Debug, PartialEq)]
-struct BuildingState {
+pub(crate) struct BuildingState {
     family: FamilyState,
     words: Vec<u32>,
     strings: Vec<(Vec<u8>, u32)>,
@@ -306,7 +306,7 @@ fn decode_slot(slot: u32) -> SlotState {
     SlotState { words, vectors: vector_offsets.iter().map(|&offset| decode_u32_vector(slot + offset)).collect() }
 }
 
-fn decode_building(this: u32) -> BuildingState {
+pub(crate) fn decode_building(this: u32) -> BuildingState {
     let (slots_begin, slots_end) = (read_u32(this + SLOTS), read_u32(this + SLOTS + 4));
     let slots = if slots_begin == 0 || slots_end < slots_begin { Vec::new() } else { (slots_begin..slots_end).step_by(SLOT_SIZE as usize).map(decode_slot).collect() };
     let palette_lists = {
@@ -328,7 +328,7 @@ fn decode_building(this: u32) -> BuildingState {
     }
 }
 
-fn compare_buildings(failures: &mut Vec<String>, label: &str, real: &BuildingState, port: &BuildingState) {
+pub(crate) fn compare_buildings(failures: &mut Vec<String>, label: &str, real: &BuildingState, port: &BuildingState) {
     compare_states(failures, label, &real.family.base, &port.family.base);
     compare(failures, &format!("{label} scenery fields"), &real.family.fields, &port.family.fields);
     compare(failures, &format!("{label} thoughts"), &real.family.thoughts, &port.family.thoughts);
@@ -349,6 +349,59 @@ fn compare_buildings(failures: &mut Vec<String>, label: &str, real: &BuildingSta
     for (index, (real_slot, port_slot)) in real.slots.iter().zip(&port.slots).enumerate() {
         if real_slot != port_slot {
             fail(failures, format!("{label}: slot {index} differs: real={real_slot:?} port={port_slot:?}"));
+            break;
+        }
+    }
+}
+
+/// Like [`compare_buildings`], but compares config-owned C-string pointers (`icon_names`, `Sells`, `Removes`) by
+/// string content rather than raw pointer address so two independent `BFConfigFile` trees with identical text match.
+pub(crate) fn compare_buildings_across_configs(failures: &mut Vec<String>, label: &str, live: &BuildingState, synth: &BuildingState) {
+    // Mask words +0x80 (index 32, `BFConfigFile` RB-tree head pointer) and +0x88 (index 34, flag + padding)
+    // which naturally differ across two distinct `BFConfigFile` instances; +0x84 (index 33, entry count) still compares.
+    let mut live_base_words = live.family.base.words.clone();
+    let mut synth_base_words = synth.family.base.words.clone();
+    for idx in [0x80 / 4, 0x88 / 4] {
+        if idx < live_base_words.len() {
+            live_base_words[idx] = 0;
+        }
+        if idx < synth_base_words.len() {
+            synth_base_words[idx] = 0;
+        }
+    }
+    compare(failures, &format!("{label} base words"), &live_base_words, &synth_base_words);
+    compare(failures, &format!("{label} default_subtype"), &live.family.base.default_subtype, &synth.family.base.default_subtype);
+    let live_icons: Vec<Vec<u8>> = live.family.base.icon_names.0.iter().map(|&p| crate::vanilla_string::c_string_bytes(p)).collect();
+    let synth_icons: Vec<Vec<u8>> = synth.family.base.icon_names.0.iter().map(|&p| crate::vanilla_string::c_string_bytes(p)).collect();
+    compare(failures, &format!("{label} icon_names"), &live_icons, &synth_icons);
+    compare(failures, &format!("{label} icon_names cap"), live.family.base.icon_names.1, synth.family.base.icon_names.1);
+    compare(failures, &format!("{label} scenery fields"), &live.family.fields, &synth.family.fields);
+    compare(failures, &format!("{label} thoughts"), &live.family.thoughts, &synth.family.thoughts);
+    compare(failures, &format!("{label} info image name"), &live.family.info_image_name, &synth.family.info_image_name);
+    compare(failures, &format!("{label} category"), &live.family.category, &synth.family.category);
+    if let Some(index) = (0..live.words.len()).find(|&index| live.words[index] != synth.words[index]) {
+        fail(failures, format!("{label}: +{:#x} live={:#x} synth={:#x}", 0x168 + index * 4, live.words[index], synth.words[index]));
+    }
+    compare(failures, &format!("{label} strings (contents, capacity)"), &live.strings, &synth.strings);
+    // `word_vectors[0]` (`Sells`) and `word_vectors[1]` (`Removes`) hold config-owned C-string pointers;
+    // `word_vectors[2]` (`titles`) holds integer string IDs.
+    for (idx, name) in [(0, "Sells"), (1, "Removes")] {
+        let l: Vec<Vec<u8>> = live.word_vectors[idx].0.iter().map(|&p| crate::vanilla_string::c_string_bytes(p)).collect();
+        let s: Vec<Vec<u8>> = synth.word_vectors[idx].0.iter().map(|&p| crate::vanilla_string::c_string_bytes(p)).collect();
+        compare(failures, &format!("{label} {name}"), &l, &s);
+        compare(failures, &format!("{label} {name} cap"), live.word_vectors[idx].1, synth.word_vectors[idx].1);
+    }
+    compare(failures, &format!("{label} titles"), &live.word_vectors[2], &synth.word_vectors[2]);
+    compare(failures, &format!("{label} ui_info"), &live.ui_info, &synth.ui_info);
+    compare(failures, &format!("{label} default palette"), &live.default_palette, &synth.default_palette);
+    compare(failures, &format!("{label} palette lists"), &live.palette_lists, &synth.palette_lists);
+    compare(failures, &format!("{label} starts"), &live.starts, &synth.starts);
+    compare(failures, &format!("{label} aux"), &live.aux, &synth.aux);
+    compare(failures, &format!("{label} slot count"), live.slots.len(), synth.slots.len());
+    compare(failures, &format!("{label} slot capacity"), live.slots_capacity, synth.slots_capacity);
+    for (index, (live_slot, synth_slot)) in live.slots.iter().zip(&synth.slots).enumerate() {
+        if live_slot != synth_slot {
+            fail(failures, format!("{label}: slot {index} differs: live={live_slot:?} synth={synth_slot:?}"));
             break;
         }
     }

@@ -131,7 +131,7 @@ pub(crate) fn run_ztanimaltype_config_detours_enabled_test(failure_log: &mut Opt
     }
 }
 
-fn live_animals() -> Vec<u32> {
+pub(crate) fn live_animals() -> Vec<u32> {
     let world = globals().ztworldmgr();
     let vtable = module_address(ANIMAL_VTABLE_RVA);
     let mut animals = Vec::new();
@@ -150,7 +150,7 @@ fn live_animals() -> Vec<u32> {
 /// `zt_type`, `zt_sub_type`, `default_subtype`, `name_id`, `icon_zoom`, and `swims`..`only_underwater` bytes into it,
 /// and installs a per-class fixture vtable (optionally returning `20000` from vtable `+0x20` to force `isUserType`).
 /// Intentionally leaked (never destroyed through Rust), since vanilla owns the constructed strings/trees/trick_list.
-struct AnimalClone {
+pub(crate) struct AnimalClone {
     storage: Box<[u32; ANIMAL_WORDS]>,
 }
 
@@ -169,7 +169,7 @@ fn user_type_vtable(live_vtable: u32) -> u32 {
     })
 }
 
-fn clone_animal(live: u32, force_user_type: bool, seed_base: u32) -> AnimalClone {
+pub(crate) fn clone_animal(live: u32, force_user_type: bool, seed_base: u32) -> AnimalClone {
     let mut storage = Box::new([0u32; ANIMAL_WORDS]);
     let this = storage.as_mut_ptr() as u32;
     let empty_type = VanillaString::from_bytes(&[]);
@@ -204,7 +204,7 @@ fn clone_animal(live: u32, force_user_type: bool, seed_base: u32) -> AnimalClone
 }
 
 impl AnimalClone {
-    fn ptr(&self) -> u32 {
+    pub(crate) fn ptr(&self) -> u32 {
         self.storage.as_ptr() as u32
     }
 }
@@ -217,7 +217,7 @@ struct TrickItemSnapshot {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct AnimalSnapshot {
+pub(crate) struct AnimalSnapshot {
     plain_words: Vec<(u32, u32)>,
     strings: Vec<(u32, Vec<u8>)>,
     categories: Vec<(u32, Vec<(i32, i32)>)>,
@@ -266,7 +266,7 @@ fn decode_tricks(this: u32) -> Vec<TrickItemSnapshot> {
     items
 }
 
-fn snapshot_animal(this: u32) -> AnimalSnapshot {
+pub(crate) fn snapshot_animal(this: u32) -> AnimalSnapshot {
     let mut plain_words = Vec::new();
     for word in 0..ANIMAL_WORDS {
         let offset = (word * 4) as u32;
@@ -281,7 +281,7 @@ fn snapshot_animal(this: u32) -> AnimalSnapshot {
     AnimalSnapshot { plain_words, strings, categories, vectors, tricks }
 }
 
-fn compare_snapshots(failures: &mut Vec<String>, label: &str, real_snap: &AnimalSnapshot, port_snap: &AnimalSnapshot) {
+pub(crate) fn compare_snapshots(failures: &mut Vec<String>, label: &str, real_snap: &AnimalSnapshot, port_snap: &AnimalSnapshot) {
     if real_snap.plain_words != port_snap.plain_words {
         for ((off, rv), (_, pv)) in real_snap.plain_words.iter().zip(&port_snap.plain_words) {
             if rv != pv {
@@ -313,6 +313,48 @@ fn compare_snapshots(failures: &mut Vec<String>, label: &str, real_snap: &Animal
     }
     if real_snap.tricks != port_snap.tricks {
         fail(failures, format!("{label} tricks: real={:?} port={:?}", real_snap.tricks, port_snap.tricks));
+    }
+}
+
+pub(crate) fn compare_snapshots_across_configs(failures: &mut Vec<String>, label: &str, live_snap: &AnimalSnapshot, synth_snap: &AnimalSnapshot) {
+    if live_snap.plain_words != synth_snap.plain_words {
+        for ((off, rv), (_, pv)) in live_snap.plain_words.iter().zip(&synth_snap.plain_words) {
+            if rv != pv {
+                fail(failures, format!("{label} word +0x{off:03x}: live=0x{rv:08x} synth=0x{pv:08x}"));
+            }
+        }
+    }
+    for ((off, rs), (_, ps)) in live_snap.strings.iter().zip(&synth_snap.strings) {
+        if rs != ps {
+            fail(
+                failures,
+                format!(
+                    "{label} string +0x{off:03x}: live={:?} synth={:?}",
+                    String::from_utf8_lossy(rs),
+                    String::from_utf8_lossy(ps)
+                ),
+            );
+        }
+    }
+    for ((off, rc), (_, pc)) in live_snap.categories.iter().zip(&synth_snap.categories) {
+        if rc != pc {
+            fail(failures, format!("{label} category +0x{off:03x}: live={rc:?} synth={pc:?}"));
+        }
+    }
+    for ((off, rv), (_, pv)) in live_snap.vectors.iter().zip(&synth_snap.vectors) {
+        if *off == 0x1c {
+            // `icon_names` holds config-owned C-string pointers, which differ in address across two `BFConfigFile` trees.
+            let r_strs: Vec<Vec<u8>> = rv.iter().map(|&p| crate::vanilla_string::c_string_bytes(p)).collect();
+            let p_strs: Vec<Vec<u8>> = pv.iter().map(|&p| crate::vanilla_string::c_string_bytes(p)).collect();
+            if r_strs != p_strs {
+                fail(failures, format!("{label} icon_names +0x{off:03x}: live={r_strs:?} synth={p_strs:?}"));
+            }
+        } else if rv != pv {
+            fail(failures, format!("{label} vector +0x{off:03x}: live={rv:?} synth={pv:?}"));
+        }
+    }
+    if live_snap.tricks != synth_snap.tricks {
+        fail(failures, format!("{label} tricks: live={:?} synth={:?}", live_snap.tricks, synth_snap.tricks));
     }
 }
 
