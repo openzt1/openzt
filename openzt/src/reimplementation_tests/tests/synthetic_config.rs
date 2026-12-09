@@ -404,3 +404,187 @@ pub(crate) fn run_synthetic_config_smoke_test(failure_log: &mut Option<std::fs::
     );
     finish_test(failure_log, test_name, &failures)
 }
+
+/// `LOAD_GLOBAL_FIRST_RUN_ALL`: covers first-run `loadGlobalCharacteristics` for every ported loader class
+/// (`BFUnitType`, `ZTSceneryType`, `ZTBuildingType`, `ZTFenceType`, `ZTFoodType`, `ZTPathType`, `ZTAnimalType`,
+/// `ZTGuideType`, `ZTGuestType`) on real cloned live instances (plus a synthetic partial config for `ZTGuestType`,
+/// which reads `this`'s own config): clears the guard flag, runs `warm_pool()`, real warm-up, real, port, restores
+/// the flag and globals, and compares returns and pool freelist deltas.
+pub(crate) fn run_load_global_first_run_all_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        bfunittype::LOAD_GLOBAL_CHARACTERISTICS as UNIT_LOAD_GLOBAL,
+        ztanimaltype::LOAD_GLOBAL_CHARACTERISTICS as ANIMAL_LOAD_GLOBAL,
+        ztbuildingtype::LOAD_GLOBAL_CHARACTERISTICS as BUILDING_LOAD_GLOBAL,
+        ztfencetype::LOAD_GLOBAL_CHARACTERISTICS as FENCE_LOAD_GLOBAL,
+        ztfoodtype::LOAD_GLOBAL_CHARACTERISTICS as FOOD_LOAD_GLOBAL,
+        ztguesttype::LOAD_GLOBAL_CHARACTERISTICS as GUEST_LOAD_GLOBAL,
+        ztguidetype::LOAD_GLOBAL_CHARACTERISTICS as GUIDE_LOAD_GLOBAL,
+        ztpathtype::LOAD_GLOBAL_CHARACTERISTICS as PATH_LOAD_GLOBAL,
+        ztscenerytype::LOAD_GLOBAL_CHARACTERISTICS as SCENERY_LOAD_GLOBAL,
+    };
+    use crate::bfunittype::live_support::real as unit_real;
+    use crate::globals::get_module_base;
+    use crate::reimplementation_tests::tests::bfentity::{pool_lengths, warm_pool};
+    use crate::util::save_to_memory;
+    use crate::ztguesttype_config::live_support as guest_support;
+    use crate::ztscenerytype_config::live_support::real as scenery_real;
+    use crate::ztstafftype_config::live_support as staff_support;
+
+    let test_name = "LOAD_GLOBAL_FIRST_RUN_ALL";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+
+    // 1. All 8 scratch-`.ai` global loaders on real cloned live instances.
+    let scratch_classes: &[(&str, SyntheticTypeClass, u32, fn(u32) -> bool, fn(u32) -> bool)] = &[
+        (
+            "BFUnitType",
+            SyntheticTypeClass::Unit,
+            base + 0x0024_1568,
+            |t| unit_real::load_global_characteristics(t),
+            |t| unsafe { UNIT_LOAD_GLOBAL.hooked()(t as *const u32) != 0 },
+        ),
+        (
+            "ZTSceneryType",
+            SyntheticTypeClass::Scenery,
+            base + 0x0023_f545,
+            |t| scenery_real::scenery_load_global(t),
+            |t| unsafe { SCENERY_LOAD_GLOBAL.hooked()(t as *const std::ffi::c_void) },
+        ),
+        (
+            "ZTBuildingType",
+            SyntheticTypeClass::Building,
+            base + 0x0023_f56e,
+            |t| scenery_real::building_load_global(t),
+            |t| unsafe { BUILDING_LOAD_GLOBAL.hooked()(t as *const u32) },
+        ),
+        (
+            "ZTFenceType",
+            SyntheticTypeClass::Scenery,
+            base + 0x0023_ff8e,
+            |t| scenery_real::fence_load_global(t),
+            |t| unsafe { FENCE_LOAD_GLOBAL.hooked()(t as *const std::ffi::c_void) },
+        ),
+        (
+            "ZTFoodType",
+            SyntheticTypeClass::Scenery,
+            base + 0x0023_f7cc,
+            |t| scenery_real::food_load_global(t),
+            |t| unsafe { FOOD_LOAD_GLOBAL.hooked()(t as *const std::ffi::c_void) },
+        ),
+        (
+            "ZTPathType",
+            SyntheticTypeClass::Scenery,
+            base + 0x0023_f7cd,
+            |t| scenery_real::path_load_global(t),
+            |t| unsafe { PATH_LOAD_GLOBAL.hooked()(t as *const u32) },
+        ),
+        (
+            "ZTAnimalType",
+            SyntheticTypeClass::Animal,
+            base + 0x0023_ffa1,
+            |t| animal_real::load_global(t),
+            |t| unsafe { ANIMAL_LOAD_GLOBAL.hooked()(t as *const u32) != 0 },
+        ),
+        (
+            "ZTGuideType",
+            SyntheticTypeClass::Guide,
+            base + 0x0024_0a19,
+            |t| staff_support::guide_real::load_global(t),
+            |t| unsafe { GUIDE_LOAD_GLOBAL.hooked()(t as *const std::ffi::c_void) },
+        ),
+    ];
+
+    let satisfiers_hdr = base + 0x0023_9080;
+    let saved_satisfiers: [u32; 3] = std::array::from_fn(|i| get_from_memory::<u32>(satisfiers_hdr + i as u32 * 4));
+    let mut checked = 0u32;
+
+    for &(class_name, class, flag_addr, run_real, run_port) in scratch_classes {
+        let original_flag = get_from_memory::<u8>(flag_addr);
+        with_synthetic_type(class, "[Unrelated]\r\nx = 1\r\n", SyntheticSeeds::live(), |this| {
+            let mut results: Vec<(bool, u8, Vec<i64>)> = Vec::new();
+            for pole in 0..3 {
+                warm_pool();
+                save_to_memory::<u8>(flag_addr, 0);
+                if class_name == "ZTBuildingType" {
+                    for i in 0..3 {
+                        save_to_memory::<u32>(satisfiers_hdr + i * 4, 0);
+                    }
+                }
+                let before = pool_lengths();
+                let ok = if pole < 2 { run_real(this) } else { run_port(this) };
+                let after = pool_lengths();
+                let flag_after = get_from_memory::<u8>(flag_addr);
+                if pole > 0 {
+                    results.push((ok, flag_after, before.iter().zip(&after).map(|(b, a)| *a as i64 - *b as i64).collect()));
+                }
+            }
+            if results[0] != results[1] {
+                fail(
+                    &mut failures,
+                    format!("{class_name} first-run mismatch: real={:?} port={:?}", results[0], results[1]),
+                );
+            }
+        });
+        save_to_memory::<u8>(flag_addr, original_flag);
+        if class_name == "ZTBuildingType" {
+            for (i, w) in saved_satisfiers.into_iter().enumerate() {
+                save_to_memory::<u32>(satisfiers_hdr + i as u32 * 4, w);
+            }
+        }
+        checked += 1;
+    }
+
+    // 2. ZTGuestType::loadGlobalCharacteristics with a synthetic partial own config (reads this's own config).
+    {
+        let flag_addr = guest_support::global_loaded_flag();
+        let original_flag = guest_support::read_byte(flag_addr);
+        let addrs = guest_support::global_addresses();
+        let original_words: Vec<u32> = addrs.iter().map(|&a| get_from_memory::<u32>(a)).collect();
+        let global_words = addrs.len() - 6;
+        let guest_global_text = "\
+            [Characteristics/Integers]\r\n\
+            cGuestInitialCash = 350\r\n\
+            cGuestMaxCash = 900\r\n\
+            [BehaviorSet\\bZooRoutine]\r\n\
+            f = fnRoutineA\r\n\
+            f = fnRoutineB\r\n";
+
+        with_synthetic_type(SyntheticTypeClass::Guest, guest_global_text, SyntheticSeeds::live(), |this| {
+            let mut results: Vec<(bool, u8, Vec<u32>, Vec<i64>)> = Vec::new();
+            for pole in 0..3 {
+                warm_pool();
+                save_to_memory::<u8>(flag_addr, 0);
+                for (i, &a) in addrs.iter().enumerate() {
+                    save_to_memory::<u32>(a, if i < global_words { 0x44aa_0000 + i as u32 } else { 0 });
+                }
+                let before = pool_lengths();
+                let ok = if pole < 2 {
+                    guest_support::real::load_global(this)
+                } else {
+                    unsafe { GUEST_LOAD_GLOBAL.hooked()(this as *const u32) }
+                };
+                let after = pool_lengths();
+                let flag_after = guest_support::read_byte(flag_addr);
+                if pole > 0 {
+                    results.push((
+                        ok,
+                        flag_after,
+                        addrs[..global_words].iter().map(|&a| get_from_memory::<u32>(a)).collect(),
+                        before.iter().zip(&after).map(|(b, a)| *a as i64 - *b as i64).collect(),
+                    ));
+                }
+            }
+            if results[0] != results[1] {
+                fail(&mut failures, format!("ZTGuestType synthetic first-run mismatch: real={:?} port={:?}", results[0], results[1]));
+            }
+        });
+        save_to_memory::<u8>(flag_addr, original_flag);
+        for (&a, &w) in addrs.iter().zip(&original_words) {
+            save_to_memory::<u32>(a, w);
+        }
+        checked += 1;
+    }
+
+    write_battery_marker(failure_log, &format!("{test_name} coverage: classes={checked}"));
+    finish_test(failure_log, test_name, &failures)
+}

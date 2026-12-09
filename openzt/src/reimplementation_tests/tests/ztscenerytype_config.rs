@@ -713,3 +713,203 @@ pub(crate) fn run_ztscenerytype_config_noargs_live_test(failure_log: &mut Option
     );
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTSCENERYTYPE_SYNTHETIC`: exercises `ZTSceneryType` (including the user-type branch: found, inserted, and past
+/// the counter limit with a real `.ucs`-style name and synthetic `.ucs` config) plus partial synthetic configs for
+/// `ZTFoodType`, `ZTRubbleType`, and `ZTPathType`, comparing real against port on return, `getClass` call count,
+/// owned containers and full word range.
+pub(crate) fn run_ztscenerytype_synthetic_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
+
+    let test_name = "ZTSCENERYTYPE_SYNTHETIC";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let types = live_family_types();
+    let find_live = |kind: Kind| -> Option<&LiveType> {
+        match kind {
+            Kind::Scenery => types.iter().find(|t| t.label == "scenery"),
+            Kind::Food => types.iter().find(|t| t.label == "food"),
+            Kind::Rubble => types.iter().find(|t| t.label == "rubble"),
+            Kind::Path => types.iter().find(|t| t.label == "path"),
+        }
+    };
+    let Some(scenery_donor) = find_live(Kind::Scenery) else {
+        fail(&mut failures, "no live ZTSceneryType loaded".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+
+    let ucs_text = "\
+        [Characteristics/Integers]\r\n\
+        cPurchaseCost = 275\r\n\
+        cNameID = 19000\r\n\
+        cHelpID = 19000\r\n\
+        cHabitat = 9400\r\n\
+        cLocation = 9600\r\n\
+        cFootprintX = 2\r\n\
+        cFootprintY = 2\r\n\
+        cSwims = 1\r\n\
+        cUnderwater = 0\r\n\
+        cLand = 0\r\n\
+        cBlocksLOS = 2\r\n\
+        cUsedThought = 1001\r\n\
+        cUsedThought = 1002\r\n\
+        [Characteristics/Strings]\r\n\
+        cInfoImageName = synth_ucs_info\r\n\
+        [EstheticBonus]\r\n\
+        v = 9400\r\n\
+        v = 5\r\n";
+
+    let ucs_synth = SyntheticConfig::with_extension("ucs", ucs_text);
+    let Some(ucs_words) = ucs_synth.parse_into_fresh_config() else {
+        fail(&mut failures, "failed to parse synthetic .ucs config".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+
+    let install_cfg = |this: u32, words: [u32; 3]| {
+        for (i, w) in words.into_iter().enumerate() {
+            save_to_memory::<u32>(this + 0x80 + i as u32 * 4, w);
+        }
+    };
+
+    let map = module_address(USER_TYPE_MAP_RVA);
+    let counter = module_address(USER_TYPE_COUNTER_RVA);
+    let original_counter = get_from_memory::<u32>(counter);
+    let mut runs = 0u32;
+
+    // 1. User-type branch with `.ucs`-style names: inserted (normal counter) and past the counter limit (`0x55f0`),
+    //    then found (each pole finding the name the other pole inserted, and both finding a shared registered name).
+    let mut inserted_real_name = Vec::new();
+    for (case_label, start, ucs_stem_real, ucs_stem_port) in [
+        ("ucs inserted", original_counter, "synth_ucs_statue_r.ucs", "synth_ucs_statue_p.ucs"),
+        ("ucs past counter limit", 0x55f0u32, "synth_ucs_limit_r.ucs", "synth_ucs_limit_p.ucs"),
+    ] {
+        let (real_this, port_this) = (clone_family_type(scenery_donor, Seeds::Flipped), clone_family_type(scenery_donor, Seeds::Flipped));
+        for this in [real_this, port_this] {
+            install_cfg(this, ucs_words);
+            save_to_memory::<u32>(this + USER_TYPE_ID, 0);
+        }
+        set_subtype(real_this, leaked_string_words(ucs_stem_real.as_bytes()));
+        set_subtype(port_this, leaked_string_words(ucs_stem_port.as_bytes()));
+
+        save_to_memory::<u32>(counter, start);
+        take_get_class_calls();
+        let real_ret = run_real(Kind::Scenery, real_this);
+        let real_calls = take_get_class_calls();
+        let counter_after_real = get_from_memory::<u32>(counter);
+
+        save_to_memory::<u32>(counter, start);
+        let port_ret = run_port(Kind::Scenery, port_this);
+        let port_calls = take_get_class_calls();
+        let counter_after_port = get_from_memory::<u32>(counter);
+
+        let real_sub_words: [u32; 3] = std::array::from_fn(|i| get_from_memory::<u32>(real_this + ZT_SUB_TYPE + i as u32 * 4));
+        set_subtype(port_this, real_sub_words);
+
+        compare(&mut failures, &format!("{case_label} return"), real_ret, port_ret);
+        compare(&mut failures, &format!("{case_label} getClass"), real_calls, port_calls);
+        compare(&mut failures, &format!("{case_label} counter"), counter_after_real, counter_after_port);
+        compare_family(&mut failures, case_label, real_this, port_this, scenery_donor);
+        let expected_id = if start > 0x55ef { u32::MAX } else { start };
+        expect(&mut failures, &format!("{case_label} name_id"), get_from_memory::<u32>(port_this + NAME_ID), expected_id);
+        expect(&mut failures, &format!("{case_label} user_type_id"), get_from_memory::<u32>(port_this + USER_TYPE_ID), expected_id);
+        expect(&mut failures, &format!("{case_label} help_id"), get_from_memory::<u32>(port_this + 0x108), expected_id);
+        runs += 1;
+
+        if start <= 0x55ef {
+            inserted_real_name = ucs_stem_real.as_bytes().to_vec();
+            // Cross-pole lookup: vanilla finds port's inserted node, port finds vanilla's inserted node.
+            for (finder_label, name_bytes, use_port) in [
+                ("ucs found (vanilla reads port node)", ucs_stem_port.as_bytes(), false),
+                ("ucs found (port reads vanilla node)", ucs_stem_real.as_bytes(), true),
+            ] {
+                let finder = clone_family_type(scenery_donor, Seeds::Flipped);
+                install_cfg(finder, ucs_words);
+                save_to_memory::<u32>(finder + USER_TYPE_ID, 0);
+                set_subtype(finder, leaked_string_words(name_bytes));
+                take_get_class_calls();
+                let _ = if use_port { run_port(Kind::Scenery, finder) } else { run_real(Kind::Scenery, finder) };
+                take_get_class_calls();
+                expect(&mut failures, &format!("{finder_label} id"), get_from_memory::<u32>(finder + NAME_ID), expected_id);
+                runs += 1;
+            }
+        }
+    }
+    save_to_memory::<u32>(counter, original_counter);
+
+    // Both poles look up the same already-registered `.ucs`-style name (found branch, real vs port).
+    if !inserted_real_name.is_empty() {
+        let shared_sub = leaked_string_words(&inserted_real_name);
+        let (real_this, port_this) = (clone_family_type(scenery_donor, Seeds::Flipped), clone_family_type(scenery_donor, Seeds::Flipped));
+        for this in [real_this, port_this] {
+            install_cfg(this, ucs_words);
+            save_to_memory::<u32>(this + USER_TYPE_ID, 0);
+            set_subtype(this, shared_sub);
+        }
+        take_get_class_calls();
+        let real_ret = run_real(Kind::Scenery, real_this);
+        let real_calls = take_get_class_calls();
+        let port_ret = run_port(Kind::Scenery, port_this);
+        let port_calls = take_get_class_calls();
+        compare(&mut failures, "ucs found shared return", real_ret, port_ret);
+        compare(&mut failures, "ucs found shared getClass", real_calls, port_calls);
+        compare_family(&mut failures, "ucs found shared", real_this, port_this, scenery_donor);
+        runs += 1;
+    }
+
+    // 2. Partial synthetic configs for food, rubble, and path subtypes.
+    let subtype_cases: &[(Kind, &str, &str)] = &[
+        (
+            Kind::Food,
+            "food partial",
+            "[Characteristics/Integers]\r\n\
+             cPurchaseCost = 50\r\n\
+             cKeeperFoodType = 3\r\n",
+        ),
+        (
+            Kind::Rubble,
+            "rubble partial",
+            "[Characteristics/Integers]\r\n\
+             cExplosionSoundAttenuation = -250\r\n",
+        ),
+        (
+            Kind::Path,
+            "path partial",
+            "[Characteristics/Integers]\r\n\
+             cMaterial = 2\r\n\
+             [Shapes]\r\n\
+             shape = 1\r\n\
+             shape = 4\r\n\
+             shape = 7\r\n",
+        ),
+    ];
+    for &(kind, label, text) in subtype_cases {
+        let Some(donor) = find_live(kind) else {
+            fail(&mut failures, format!("{label}: no live {kind:?} donor"));
+            continue;
+        };
+        let synth = SyntheticConfig::new(text);
+        let Some(words) = synth.parse_into_fresh_config() else {
+            fail(&mut failures, format!("{label}: attempt failed"));
+            continue;
+        };
+        let (real_this, port_this) = (clone_family_type(donor, Seeds::Flipped), clone_family_type(donor, Seeds::Flipped));
+        install_cfg(real_this, words);
+        install_cfg(port_this, words);
+        take_get_class_calls();
+        let real_ret = run_real(kind, real_this);
+        let real_calls = take_get_class_calls();
+        let port_ret = run_port(kind, port_this);
+        let port_calls = take_get_class_calls();
+        compare(&mut failures, &format!("{label} return"), real_ret, port_ret);
+        compare(&mut failures, &format!("{label} getClass"), real_calls, port_calls);
+        compare_family(&mut failures, label, real_this, port_this, donor);
+        runs += 1;
+    }
+
+    if let Err(msg) = rb_validate(map) {
+        fail(&mut failures, format!("user-type map invalid after synthetic test: {msg}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs}"));
+    finish_test(test_name, failures, failure_log)
+}

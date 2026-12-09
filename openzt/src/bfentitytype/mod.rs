@@ -92,7 +92,6 @@ pub fn init_detours() {
 pub(crate) mod live_support {
     pub(crate) use super::leaves::test_real as real;
     pub(crate) use super::config::test_real as real_config;
-    pub(crate) use super::config::{get_array as port_get_array, get_string as port_get_string};
     pub(crate) use super::lifecycle::test_real as real_lifecycle;
     pub(crate) use super::lookup::test_real as real_lookup;
     pub(crate) use super::orchestration::test_real as real_orchestration;

@@ -810,3 +810,180 @@ pub(crate) fn run_ztguesttype_load_global_test(failure_log: &mut Option<std::fs:
     write_battery_marker(failure_log, &format!("{test_name} coverage: result real={} port={}", outcomes[0].ok, outcomes[1].ok));
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTUNITTYPES_SYNTHETIC`: one partial synthetic config per staff/guest/guide class (`ZTStaffType`,
+/// `ZTKeeperType`, `ZTMaintType`, `ZTGuideType`, `ZTHelicopterType`, `ZTGuestType`), running real against port
+/// over cloned types and comparing return, `getClass` call count, owned containers and full word range.
+pub(crate) fn run_ztunittypes_synthetic_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
+
+    let test_name = "ZTUNITTYPES_SYNTHETIC";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let empty_prefix = VanillaString::from_bytes(b"");
+    let install_cfg = |this: u32, words: [u32; 3]| {
+        for (i, w) in words.into_iter().enumerate() {
+            save_to_memory::<u32>(this + 0x80 + i as u32 * 4, w);
+        }
+    };
+    let mut runs = 0u32;
+
+    // Helper for the 4 staff-family classes that have both `loadCharacteristics` and `loadCharacteristics_noargs`.
+    let sickly_global = get_module_base("zoo.exe") as u32 + 0x0023_86f8;
+    let original_sickly = read_u32(sickly_global);
+
+    let staff_cases: &[(TypeClass, &str, &str)] = &[
+        (
+            TypeClass::Staff,
+            "ZTStaffType partial",
+            "[Characteristics/Strings]\r\n\
+             cPlaqueImageName = synth_staff_plaque\r\n\
+             [Characteristics/Integers]\r\n\
+             cMonthlyCost = 125.0\r\n\
+             cIsColorReplaced = 0\r\n",
+        ),
+        (
+            TypeClass::Keeper,
+            "ZTKeeperType partial",
+            "[Characteristics/Integers]\r\n\
+             cSicklyAnimalPct = 25\r\n\
+             cDirt = 10\r\n\
+             cDirt = 20\r\n",
+        ),
+        (
+            TypeClass::Maint,
+            "ZTMaintType partial",
+            "[Characteristics/Integers]\r\n\
+             cRepairSpeed = 15\r\n",
+        ),
+        (
+            TypeClass::Guide,
+            "ZTGuideType partial",
+            "[Characteristics/Integers]\r\n\
+             cMaxTourSize = 8\r\n\
+             cTourDuration = 45\r\n",
+        ),
+        (
+            TypeClass::Helicopter,
+            "ZTHelicopterType partial",
+            "[Characteristics/Strings]\r\n\
+             cLoopSoundName = synth_heli_snd\r\n",
+        ),
+    ];
+
+    for &(class, label, text) in staff_cases {
+        let donor_class = if class == TypeClass::Staff { TypeClass::Keeper } else { class };
+        let types = live_types_of(donor_class);
+        let Some(&donor) = types.first() else {
+            fail(&mut failures, format!("{label}: no live {donor_class:?} donor"));
+            continue;
+        };
+        let synth = SyntheticConfig::new(text);
+        let Some(cfg_words) = synth.parse_into_fresh_config() else {
+            fail(&mut failures, format!("{label}: attempt failed"));
+            continue;
+        };
+
+        // 1. noargs
+        {
+            let (real_this, port_this) = (clone_type(donor_class, donor, 0x5c5c_0000), clone_type(donor_class, donor, 0x5c5c_0000));
+            install_cfg(real_this, cfg_words);
+            install_cfg(port_this, cfg_words);
+            save_to_memory::<u32>(sickly_global, 0x1111_2222);
+            take_get_class_calls();
+            let real_ret = real_noargs(class, real_this);
+            let real_calls = take_get_class_calls();
+            let real_sickly = read_u32(sickly_global);
+
+            save_to_memory::<u32>(sickly_global, 0x1111_2222);
+            let port_ret = port_noargs(class, port_this);
+            let port_calls = take_get_class_calls();
+            let port_sickly = read_u32(sickly_global);
+
+            compare(&mut failures, &format!("{label} noargs ret"), real_ret, port_ret);
+            compare(&mut failures, &format!("{label} noargs getClass"), real_calls, port_calls);
+            compare(&mut failures, &format!("{label} noargs sickly global"), real_sickly, port_sickly);
+            compare_snapshots(&mut failures, &format!("{label} noargs"), &snapshot(donor_class, real_this), &snapshot(donor_class, port_this));
+            runs += 1;
+        }
+
+        // 2. keyed loadCharacteristics (all except Helicopter which has none)
+        if class != TypeClass::Helicopter {
+            let (real_this, port_this) = (clone_type(donor_class, donor, 0x5d5d_0000), clone_type(donor_class, donor, 0x5d5d_0000));
+            install_cfg(real_this, cfg_words);
+            install_cfg(port_this, cfg_words);
+            save_to_memory::<u32>(sickly_global, 0x3333_4444);
+            take_get_class_calls();
+            let real_ret = real_load(class, real_this, empty_prefix.as_ptr() as u32, false);
+            let real_calls = take_get_class_calls();
+            let real_sickly = read_u32(sickly_global);
+
+            save_to_memory::<u32>(sickly_global, 0x3333_4444);
+            let port_ret = port_load(class, port_this, empty_prefix.as_ptr() as u32, false);
+            let port_calls = take_get_class_calls();
+            let port_sickly = read_u32(sickly_global);
+
+            compare(&mut failures, &format!("{label} keyed ret"), real_ret, port_ret);
+            compare(&mut failures, &format!("{label} keyed getClass"), real_calls, port_calls);
+            compare(&mut failures, &format!("{label} keyed sickly global"), real_sickly, port_sickly);
+            compare_snapshots(&mut failures, &format!("{label} keyed"), &snapshot(donor_class, real_this), &snapshot(donor_class, port_this));
+            runs += 1;
+        }
+    }
+    save_to_memory::<u32>(sickly_global, original_sickly);
+
+    // 6. ZTGuestType partial config (both noargs and keyed loadCharacteristics).
+    let guest_text = "\
+        [Characteristics/Integers]\r\n\
+        cInitialHappiness = 80\r\n\
+        cInitialHunger = 10\r\n\
+        cTestFenceChance = 15\r\n\
+        cGawkTime = 10\r\n\
+        cGawkTime = 20\r\n\
+        cIsColorReplaced = 0\r\n\
+        [Characteristics/Strings]\r\n";
+    let guests = live_types_of(TypeClass::Guest);
+    if let Some(&guest_donor) = guests.first() {
+        let synth = SyntheticConfig::new(guest_text);
+        if let Some(cfg_words) = synth.parse_into_fresh_config() {
+            // noargs
+            {
+                let (real_this, port_this) = (clone_type(TypeClass::Guest, guest_donor, 0x5e5e_0000), clone_type(TypeClass::Guest, guest_donor, 0x5e5e_0000));
+                install_cfg(real_this, cfg_words);
+                install_cfg(port_this, cfg_words);
+                take_get_class_calls();
+                let real_ret = real_noargs(TypeClass::Guest, real_this);
+                let real_calls = take_get_class_calls();
+                let port_ret = port_noargs(TypeClass::Guest, port_this);
+                let port_calls = take_get_class_calls();
+                compare(&mut failures, "ZTGuestType partial noargs ret", real_ret, port_ret);
+                compare(&mut failures, "ZTGuestType partial noargs getClass", real_calls, port_calls);
+                compare_snapshots(&mut failures, "ZTGuestType partial noargs", &snapshot(TypeClass::Guest, real_this), &snapshot(TypeClass::Guest, port_this));
+                runs += 1;
+            }
+            // keyed loadCharacteristics
+            {
+                let (real_this, port_this) = (clone_type(TypeClass::Guest, guest_donor, 0x5f5f_0000), clone_type(TypeClass::Guest, guest_donor, 0x5f5f_0000));
+                install_cfg(real_this, cfg_words);
+                install_cfg(port_this, cfg_words);
+                take_get_class_calls();
+                let real_ret = real_load(TypeClass::Guest, real_this, empty_prefix.as_ptr() as u32, false);
+                let real_calls = take_get_class_calls();
+                let port_ret = port_load(TypeClass::Guest, port_this, empty_prefix.as_ptr() as u32, false);
+                let port_calls = take_get_class_calls();
+                compare(&mut failures, "ZTGuestType partial keyed ret", real_ret, port_ret);
+                compare(&mut failures, "ZTGuestType partial keyed getClass", real_calls, port_calls);
+                compare_snapshots(&mut failures, "ZTGuestType partial keyed", &snapshot(TypeClass::Guest, real_this), &snapshot(TypeClass::Guest, port_this));
+                runs += 1;
+            }
+        } else {
+            fail(&mut failures, "ZTGuestType partial synthetic config attempt failed".to_string());
+        }
+    } else {
+        fail(&mut failures, "no live ZTGuestType donor".to_string());
+    }
+
+    write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs}"));
+    finish_test(test_name, failures, failure_log)
+}

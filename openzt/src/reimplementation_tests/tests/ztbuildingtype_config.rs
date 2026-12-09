@@ -723,3 +723,250 @@ pub(crate) fn run_ztbuildingtype_config_noargs_sections_test(failure_log: &mut O
     write_battery_marker(failure_log, &format!("{test_name} coverage: buildings={checked} words_written={written_total} per_section={written_per_section:?}"));
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTBUILDINGTYPE_SYNTHETIC`:
+/// - Real vs port over synthetic building configs with partial slot records, `Sells`/`Removes` lists, and partial
+///   integer/float/sound/random-use keys.
+/// - Port-only verification of the four documented "differs from vanilla by design" safety bounds (vanilla reads or
+///   writes out of bounds, so the real pole is skipped):
+///   1. More than four `order` names in a draw-slot section (only the first 4 fill the 4 slot order vectors).
+///   2. Short `slotpos` and `exitpos` lists (fewer than 2 ints -> missing components default to 0).
+///   3. Short `forecolor` list in `loadColorRepInfo` (fewer than 3 ints -> missing RGB bytes default to 0).
+///   4. `defaultpal` entries past the palette-list count (extra entries are skipped after palette load without OOB write).
+pub(crate) fn run_ztbuildingtype_synthetic_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::ztbuildingtype::{LOAD_CHARACTERISTICS_NOARGS, LOAD_COLOR_REP_INFO};
+    use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
+
+    let test_name = "ZTBUILDINGTYPE_SYNTHETIC";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let types = live_buildings();
+    let Some(donor) = types.first() else {
+        fail(&mut failures, "no live ZTBuildingType loaded".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+
+    let install_cfg = |this: u32, words: [u32; 3]| {
+        for (i, w) in words.into_iter().enumerate() {
+            save_to_memory::<u32>(this + 0x80 + i as u32 * 4, w);
+        }
+    };
+
+    let mut runs = 0u32;
+
+    // 1. Real vs port: partial slot records + Sells/Removes lists + partial integers/sounds/random-use.
+    let partial_building_text = "\
+        [Characteristics/Integers]\r\n\
+        cPurchaseCost = 450\r\n\
+        cCapacity = 6\r\n\
+        cAdultChange = 12\r\n\
+        cHungerChange = -20\r\n\
+        cCommerce = 1\r\n\
+        cShelter = 1\r\n\
+        cRandomUse = 1\r\n\
+        cMinUsePeriod = 5\r\n\
+        cMaxUsePeriod = 15\r\n\
+        [Characteristics/Floats]\r\n\
+        cUpkeep = 25.5\r\n\
+        [UseSound]\r\n\
+        name = fake_use_snd\r\n\
+        loops = 1\r\n\
+        attenuation = -100\r\n\
+        [Sells]\r\n\
+        burger = 1\r\n\
+        soda = 1\r\n\
+        [Removes]\r\n\
+        hunger = 1\r\n\
+        thirst = 1\r\n\
+        [slots]\r\n\
+        name = slot_partial\r\n\
+        name = slot_draw\r\n\
+        [slot_partial]\r\n\
+        id = 100\r\n\
+        id = 101\r\n\
+        slotpos = 16\r\n\
+        slotpos = 32\r\n\
+        exitpos = 8\r\n\
+        exitpos = 12\r\n\
+        capacity = 2\r\n\
+        [slot_draw]\r\n\
+        slotpos = 0\r\n\
+        slotpos = 0\r\n\
+        entrpos = 4\r\n\
+        entrpos = 8\r\n\
+        entrpos = 12\r\n\
+        entrpos = 16\r\n\
+        entrposz = 1\r\n\
+        entrposz = 2\r\n\
+        exitpos = 4\r\n\
+        exitpos = 4\r\n\
+        cHasDrawSlots = draw_sec\r\n\
+        [draw_sec]\r\n\
+        p = 1\r\n\
+        p = 2\r\n\
+        p = 3\r\n\
+        p = 4\r\n\
+        p = 5\r\n\
+        p = 6\r\n\
+        order = ord0\r\n\
+        order = ord1\r\n\
+        [ord0]\r\n\
+        o = 0\r\n\
+        o = 1\r\n\
+        [ord1]\r\n\
+        o = 1\r\n\
+        o = 0\r\n";
+
+    let partial_synth = SyntheticConfig::new(partial_building_text);
+    if let Some(cfg_words) = partial_synth.parse_into_fresh_config() {
+        for start in [Start::Fresh, Start::Loaded] {
+            let (real_this, port_this) = (clone_building(donor, Seeds::Flipped, start), clone_building(donor, Seeds::Flipped, start));
+            install_cfg(real_this, cfg_words);
+            install_cfg(port_this, cfg_words);
+            take_get_class_calls();
+            let real_ret = real::with_vanilla_load_color_rep_info(|| real::load_noargs(real_this));
+            let real_calls = take_get_class_calls();
+            let port_ret = unsafe { LOAD_CHARACTERISTICS_NOARGS.hooked()(port_this as *const u32) };
+            let port_calls = take_get_class_calls();
+            let label = format!("partial building {start:?}");
+            compare(&mut failures, &format!("{label} ret"), real_ret, port_ret);
+            compare(&mut failures, &format!("{label} getClass"), real_calls, port_calls);
+            let (real_state, port_state) = (decode_building(real_this), decode_building(port_this));
+            compare_buildings(&mut failures, &label, &real_state, &port_state);
+            expect(&mut failures, &format!("{label} slot count"), port_state.slots.len(), 2);
+            expect(&mut failures, &format!("{label} Sells count"), port_state.word_vectors[0].0.len(), 2);
+            expect(&mut failures, &format!("{label} Removes count"), port_state.word_vectors[1].0.len(), 2);
+            runs += 1;
+        }
+    } else {
+        fail(&mut failures, "partial building synthetic config failed to parse".to_string());
+    }
+
+    // 2. Port-only bounds safety cases (differs from vanilla by design; real pole skipped to avoid vanilla OOB).
+    // 2a. More than four `order` names + short `slotpos` (1 int) and short `exitpos` (0 ints).
+    let bounds_slots_text = "\
+        [slots]\r\n\
+        name = slot_oob\r\n\
+        [slot_oob]\r\n\
+        slotpos = 42\r\n\
+        exitpos =\r\n\
+        cHasDrawSlots = draw_oob\r\n\
+        [draw_oob]\r\n\
+        p = 10\r\n\
+        p = 20\r\n\
+        p = 30\r\n\
+        order = o0\r\n\
+        order = o1\r\n\
+        order = o2\r\n\
+        order = o3\r\n\
+        order = o4\r\n\
+        order = o5\r\n\
+        [o0]\r\n\
+        o = 11\r\n\
+        [o1]\r\n\
+        o = 22\r\n\
+        [o2]\r\n\
+        o = 33\r\n\
+        [o3]\r\n\
+        o = 44\r\n\
+        [o4]\r\n\
+        o = 55\r\n\
+        [o5]\r\n\
+        o = 66\r\n";
+
+    let bounds_slots_synth = SyntheticConfig::new(bounds_slots_text);
+    if let Some(cfg_words) = bounds_slots_synth.parse_into_fresh_config() {
+        let port_this = clone_building(donor, Seeds::Flipped, Start::Fresh);
+        install_cfg(port_this, cfg_words);
+        let _ = unsafe { LOAD_CHARACTERISTICS_NOARGS.hooked()(port_this as *const u32) };
+        let state = decode_building(port_this);
+        expect(&mut failures, "bounds slots count", state.slots.len(), 1);
+        if let Some(slot) = state.slots.first() {
+            // slotpos = [42] -> (42, 0, 0) at offsets +0x00, +0x04, +0x08 (words[0..3]).
+            expect(&mut failures, "short slotpos x", slot.words[0], 42);
+            expect(&mut failures, "short slotpos y defaults to 0", slot.words[1], 0);
+            expect(&mut failures, "short slotpos z defaults to 0", slot.words[2], 0);
+            // exitpos = [] -> (0, 0, 0) at offsets +0x24, +0x28, +0x2c (words[9..12]).
+            expect(&mut failures, "short exitpos x defaults to 0", slot.words[9], 0);
+            expect(&mut failures, "short exitpos y defaults to 0", slot.words[10], 0);
+            expect(&mut failures, "short exitpos z defaults to 0", slot.words[11], 0);
+            // Only the first 4 order vectors (slot.vectors[3..7]) are filled with [11], [22], [33], [44].
+            expect(&mut failures, "order 0", slot.vectors[3].0.as_slice(), &[11u32][..]);
+            expect(&mut failures, "order 1", slot.vectors[4].0.as_slice(), &[22u32][..]);
+            expect(&mut failures, "order 2", slot.vectors[5].0.as_slice(), &[33u32][..]);
+            expect(&mut failures, "order 3", slot.vectors[6].0.as_slice(), &[44u32][..]);
+        }
+        runs += 1;
+    } else {
+        fail(&mut failures, "bounds slots synthetic config failed to parse".to_string());
+    }
+
+    // 2b. Short `forecolor` list (1 int) + `defaultpal` past the palette count in `loadColorRepInfo`.
+    // Borrow real `fullpal`/`colorpal` paths from a live color-replaced building so `BFEntityType::loadColorRepInfo`
+    // succeeds, then layer a synthetic own+entry config with 1 `replace` entry, a 1-int `forecolor`, and 3 `defaultpal` names.
+    let colorrep_donor = types.iter().find(|b| read_u32(b.address + 0x2c) > read_u32(b.address + 0x28)).unwrap_or(donor);
+    let (mut full_pal_path, mut color_pal_path) = (String::new(), String::new());
+    {
+        use openzt_detour::generated::bfconfigfile::GET_STRING as CONFIG_GET_STRING;
+        let own = colorrep_donor.address + 0x80;
+        let mut color_sec = 0u32;
+        let found_col = unsafe {
+            CONFIG_GET_STRING.original()(own as *const u32, b"colorrep\0".as_ptr() as *const u32, b"color\0".as_ptr() as *const u32, &mut color_sec as *mut u32 as *const u32)
+        };
+        if found_col && color_sec != 0 {
+            let (mut fp, mut cp) = (0u32, 0u32);
+            if unsafe { CONFIG_GET_STRING.original()(own as *const u32, color_sec as *const u32, b"fullpal\0".as_ptr() as *const u32, &mut fp as *mut u32 as *const u32) } && fp != 0 {
+                full_pal_path = String::from_utf8_lossy(&c_string_bytes(fp)).into_owned();
+            }
+            if unsafe { CONFIG_GET_STRING.original()(own as *const u32, color_sec as *const u32, b"colorpal\0".as_ptr() as *const u32, &mut cp as *mut u32 as *const u32) } && cp != 0 {
+                color_pal_path = String::from_utf8_lossy(&c_string_bytes(cp)).into_owned();
+            }
+        }
+    }
+    let own_color_text = format!(
+        "[colorrep]\r\n\
+        color = col_main\r\n\
+        replace = rep_one\r\n\
+        title = 500\r\n\
+        defaultpal = {color_pal_path}\r\n\
+        defaultpal = {color_pal_path}\r\n\
+        defaultpal = {color_pal_path}\r\n\
+        [col_main]\r\n\
+        ncolors = 1\r\n\
+        fullpal = {full_pal_path}\r\n\
+        colorpal = {color_pal_path}\r\n\
+        [rep_one]\r\n\
+        ncolors = 1\r\n\
+        pal = {color_pal_path}\r\n\
+        ui_info = ui_short\r\n\
+        [ui_short]\r\n\
+        forecolor = 200\r\n"
+    );
+
+    let color_synth = SyntheticConfig::new(&own_color_text);
+    if let Some(cfg_words) = color_synth.parse_into_fresh_config() {
+        let entry_cfg = Box::leak(Box::new(cfg_words)).as_ptr() as u32;
+        let port_this = clone_building(colorrep_donor, Seeds::Flipped, Start::Fresh);
+        install_cfg(port_this, cfg_words);
+        let section = b"colorrep\0";
+        let ret = unsafe { LOAD_COLOR_REP_INFO.hooked()(port_this as *const u32, section.as_ptr() as *const i8, entry_cfg as *const u32) };
+        expect(&mut failures, "bounds colorrep ret", ret, true);
+        let state = decode_building(port_this);
+        // 1 replace entry with 1 ui_info whose short forecolor=[200] yields [200, 0, 0].
+        expect(&mut failures, "short forecolor ui_info lists", state.ui_info.0.len(), 1);
+        if let Some((bytes, _)) = state.ui_info.0.first() {
+            expect(&mut failures, "short forecolor rgb bytes", bytes.as_slice(), &[200u8, 0, 0][..]);
+        }
+        // default_palette vector is sized to palette_count (1), NOT 3 (the 2 extra defaultpal entries are skipped safely).
+        expect(&mut failures, "defaultpal clamped to palette count", state.default_palette.0.len(), state.palette_lists.0.len());
+        expect(&mut failures, "defaultpal count is 1", state.default_palette.0.len(), 1);
+        expect(&mut failures, "title loaded", state.word_vectors[2].0.as_slice(), &[500u32][..]);
+        runs += 1;
+    } else {
+        fail(&mut failures, "bounds colorrep synthetic config failed to parse".to_string());
+    }
+
+    write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs}"));
+    finish_test(test_name, failures, failure_log)
+}

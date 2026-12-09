@@ -6,9 +6,10 @@
 //! engine itself is not reimplemented. A `char*` a getter returns is interned by the config tree and valid only while
 //! that config stays loaded. The type is read and written in place at its vanilla offsets (style 1).
 //!
-//! `getString` (`0x4b486c`) and `getArray` (`0x4b557b`) are ported as plain Rust functions that the loaders call the
-//! way vanilla calls them, but are not detoured: `generated.rs` types `getString`'s out pointer as `i8` (a detour
-//! would receive only its low byte) and has no entry for `getArray`.
+//! `getString` (`0x4b486c`) and `getArray` (`0x4b557b`) are detoured alongside `getInt` (`0x4b4803`). In all three,
+//! vanilla's `log_error` parameter has no observable effect in release builds: both branches of `if (log_error)` call
+//! `this->getClass()` (vtable `+0x14`) and do nothing else (the debug logger was compiled out). Loaders in this crate
+//! call the Rust functions directly to avoid re-entering the detours.
 //!
 //! `loadGlobalCharacteristics` (`0x4b4d8c`) is left in vanilla. It never reads `this`; it builds a throwaway
 //! `BFConfigFile` from a static path behind a once-only flag, and porting it would mean constructing a real vanilla
@@ -27,7 +28,7 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_INT_LIST, GET_STRING as CONFIG_GET_STRING, GET_STRING_LIST},
-    bfentitytype::{GET_INT, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS},
+    bfentitytype::{GET_ARRAY, GET_INT, GET_STRING, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS},
     msvc_std_basic_string::ASSIGN_RANGE,
 };
 use openzt_detour_macro::detour_mod;
@@ -151,7 +152,8 @@ pub(super) unsafe fn string_list(config: u32, section: *const u8, key: u32) -> P
 }
 
 /// `BFEntityType::getInt` (`0x4b4803`): reads an int from `config` (the type's own when `config` is null) into `*out`.
-/// A missing config fails without touching `*out`; a failed read calls the type's `getClass`.
+/// A missing config fails without touching `*out`; a failed read calls the type's `getClass` regardless of `log_error`
+/// (both branches are identical in vanilla's release binary).
 pub(crate) unsafe fn get_int(this: u32, section: u32, key: u32, out: u32, config: u32, _log_error: bool) -> bool {
     let config = resolve_config(this, config);
     if config == 0 {
@@ -168,6 +170,7 @@ pub(crate) unsafe fn get_int(this: u32, section: u32, key: u32, out: u32, config
 }
 
 /// `BFEntityType::getString` (`0x4b486c`): as [`get_int`], for an interned C string pointer written to `*out`.
+/// Both `log_error` branches in vanilla call only `getClass` and return false.
 pub(crate) unsafe fn get_string(this: u32, section: u32, key: u32, out: u32, config: u32, _log_error: bool) -> bool {
     let config = resolve_config(this, config);
     if config == 0 {
@@ -184,7 +187,8 @@ pub(crate) unsafe fn get_string(this: u32, section: u32, key: u32, out: u32, con
 }
 
 /// `BFEntityType::getArray` (`0x4b557b`): reads an int list into the caller's `vector<int>` at `out`. Returns true
-/// whenever a config exists; an empty list, or one whose first element is `0`, leaves `out` alone and calls `getClass`.
+/// whenever a config exists; an empty list, or one whose first element is `0`, leaves `out` alone and calls `getClass`
+/// (identically for both values of `log_error`).
 pub(crate) unsafe fn get_array(this: u32, section: u32, key: u32, out: u32, config: u32, _log_error: bool) -> bool {
     let config = resolve_config(this, config);
     if config == 0 {
@@ -318,6 +322,16 @@ mod detours {
         unsafe { get_int(this as u32, section as u32, key as u32, out as u32, config as u32, log_error) }
     }
 
+    #[detour(GET_STRING)]
+    unsafe extern "thiscall" fn get_string_detour(this: *const u32, section: *const i8, key: *const i8, out: *const i8, config: *const u32, log_error: bool) -> bool {
+        unsafe { get_string(this as u32, section as u32, key as u32, out as u32, config as u32, log_error) }
+    }
+
+    #[detour(GET_ARRAY)]
+    unsafe extern "thiscall" fn get_array_detour(this: *const u32, section: *const i8, key: *const i8, out: *const i32, config: *const u32, log_error: bool) -> bool {
+        unsafe { get_array(this as u32, section as u32, key as u32, out as u32, config as u32, log_error) }
+    }
+
     #[detour(LOAD_CHARACTERISTICS)]
     unsafe extern "thiscall" fn load_characteristics_detour(this: *const u32, section_holder: *const i8, _unused: u32) -> *const i16 {
         unsafe { load_characteristics(this as u32, section_holder as u32) as usize as *const i16 }
@@ -338,6 +352,12 @@ mod detours {
     pub(crate) mod test_real {
         pub(crate) fn get_int(this: u32, section: u32, key: u32, out: u32, config: u32, log_error: bool) -> bool {
             unsafe { super::GET_INT_DETOUR.call(this as *const u32, section as *const i8, key as *const i8, out as *const i32, config as *const u32, log_error) }
+        }
+        pub(crate) fn get_string(this: u32, section: u32, key: u32, out: u32, config: u32, log_error: bool) -> bool {
+            unsafe { super::GET_STRING_DETOUR.call(this as *const u32, section as *const i8, key as *const i8, out as *const i8, config as *const u32, log_error) }
+        }
+        pub(crate) fn get_array(this: u32, section: u32, key: u32, out: u32, config: u32, log_error: bool) -> bool {
+            unsafe { super::GET_ARRAY_DETOUR.call(this as *const u32, section as *const i8, key as *const i8, out as *const i32, config as *const u32, log_error) }
         }
         pub(crate) fn load_characteristics(this: u32, section_holder: u32) -> bool {
             unsafe { super::LOAD_CHARACTERISTICS_DETOUR.call(this as *const u32, section_holder as *const i8, 1) as usize & 0xff != 0 }

@@ -932,3 +932,217 @@ pub(crate) fn run_bfunittype_load_global_test(failure_log: &mut Option<std::fs::
     write_battery_marker(failure_log, &format!("{test_name} coverage: first-call result real={} port={}", results[0].0, results[1].0));
     finish_test(test_name, failures, failure_log)
 }
+
+/// `BFUNITTYPE_LOADERS_SYNTHETIC`:
+/// - `BFUnitType::loadCharacteristics` with partial `Characteristics/Integers` sections (subsets of the 3 rates,
+///   3 anim speeds, and 2 heights).
+/// - `BFUnitType::loadCharacteristics_noargs` empty-prefix fallback (failing `default_subtype` section and empty
+///   `default_subtype`) plus partial `zt_sub_type` override.
+/// - Reload paths for `BFUnitType::loadAnimations` and `BFUnitType::loadData` on clones of live unit types with
+///   copied configs and fresh tables (`BFUNITTYPE` test gap).
+pub(crate) fn run_bfunittype_loaders_synthetic_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::bfunittype::{LOAD_ANIMATIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_DATA};
+    use super::bfentitytype_unload::{dump_table, fresh_table};
+    use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
+
+    let test_name = "BFUNITTYPE_LOADERS_SYNTHETIC";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let types = live_unit_types();
+    let Some(&donor) = types.first() else {
+        fail(&mut failures, "no live BFUnitType loaded".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+
+    // 1. Partial `Characteristics/Integers` sections for `loadCharacteristics`.
+    let partial_cases: &[(&str, &str, bool)] = &[
+        (
+            "only slow rate and speed",
+            "[Characteristics/Integers]\r\n\
+             cSlowRate = 11\r\n\
+             cSlowAnimSpeed = 77\r\n",
+            false,
+        ),
+        (
+            "slow+medium rates, medium speed, minHeight",
+            "[Characteristics/Integers]\r\n\
+             cSlowRate = 14\r\n\
+             cMediumRate = 25\r\n\
+             cMediumAnimSpeed = 88\r\n\
+             cMinHeight = 3\r\n",
+            false,
+        ),
+        (
+            "all 3 rates, only fast speed, maxHeight",
+            "[Characteristics/Integers]\r\n\
+             cSlowRate = 15\r\n\
+             cMediumRate = 28\r\n\
+             cFastRate = 41\r\n\
+             cFastAnimSpeed = 123\r\n\
+             cMaxHeight = 9\r\n",
+            true,
+        ),
+        (
+            "empty section",
+            "[Characteristics/Integers]\r\n",
+            false,
+        ),
+    ];
+
+    let mut runs = 0u32;
+    let empty_prefix = VanillaString::from_bytes(b"");
+    for &(case_name, text, expected_ret) in partial_cases {
+        let synth = SyntheticConfig::new(text);
+        let Some(cfg_words) = synth.parse_into_fresh_config() else {
+            fail(&mut failures, format!("{case_name}: attempt failed"));
+            continue;
+        };
+        for log_error in [false, true] {
+            let (real_this, port_this) = (clone_unit_type(donor, Seeds::Flipped), clone_unit_type(donor, Seeds::Flipped));
+            for this in [real_this, port_this] {
+                for (i, w) in cfg_words.into_iter().enumerate() {
+                    save_to_memory::<u32>(this + 0x80 + i as u32 * 4, w);
+                }
+            }
+            let label = format!("partial '{case_name}' log={log_error}");
+            take_get_class_calls();
+            let real_ret = real::load_characteristics(real_this, empty_prefix.as_ptr() as u32, log_error);
+            let real_calls = take_get_class_calls();
+            let port_raw = unsafe { LOAD_CHARACTERISTICS.hooked()(port_this as *const u32, empty_prefix.as_ptr(), log_error) };
+            let port_calls = take_get_class_calls();
+            compare(&mut failures, &format!("{label} ret"), real_ret, port_raw & 0xff != 0);
+            expect(&mut failures, &format!("{label} expected ret"), real_ret, expected_ret);
+            expect(&mut failures, &format!("{label} clean bool"), port_raw <= 1, true);
+            compare(&mut failures, &format!("{label} getClass"), real_calls, port_calls);
+            compare_unit_state(&mut failures, &label, real_this, port_this);
+            runs += 1;
+        }
+    }
+
+    // 2. `loadCharacteristics_noargs`: empty-prefix fallback (failing default_subtype & empty default_subtype) + partial zt_sub_type override.
+    let fallback_text = "\
+        [Characteristics/Integers]\r\n\
+        cSlowRate = 20\r\n\
+        cMediumRate = 30\r\n\
+        cFastRate = 40\r\n\
+        cSlowAnimSpeed = 90\r\n\
+        [m/Characteristics/Integers]\r\n\
+        cSlowRate = 21\r\n\
+        cMediumRate = 31\r\n\
+        [f/Characteristics/Integers]\r\n\
+        cFastRate = 55\r\n\
+        cFastAnimSpeed = 135\r\n";
+    let fallback_synth = SyntheticConfig::new(fallback_text);
+    if let Some(cfg_words) = fallback_synth.parse_into_fresh_config() {
+        let variants: &[(&str, &[u8], &[u8])] = &[
+            ("failing default_subtype fallback", b"m", b"m"),
+            ("empty default_subtype fallback", b"", b""),
+            ("failing default_subtype + differing zt_sub_type", b"m", b"f"),
+        ];
+        for &(var_name, def_sub, zt_sub) in variants {
+            let (real_this, port_this) = (clone_unit_type(donor, Seeds::Flipped), clone_unit_type(donor, Seeds::Flipped));
+            let shared_zt_sub = string_object(zt_sub);
+            for this in [real_this, port_this] {
+                for (i, w) in cfg_words.into_iter().enumerate() {
+                    save_to_memory::<u32>(this + 0x80 + i as u32 * 4, w);
+                }
+                set_string(this + 0x10, def_sub);
+                for i in 0..3 {
+                    save_to_memory::<u32>(this + 0xa4 + i * 4, word(shared_zt_sub + i * 4));
+                }
+            }
+            let label = format!("noargs '{var_name}'");
+            take_get_class_calls();
+            let real_ret = real::with_vanilla_load_characteristics(|| real::load_characteristics_noargs(real_this));
+            let real_calls = take_get_class_calls();
+            let port_raw = unsafe { LOAD_CHARACTERISTICS_NOARGS.hooked()(port_this as *const u32) };
+            let port_calls = take_get_class_calls();
+            compare(&mut failures, &format!("{label} ret"), real_ret, port_raw & 0xff != 0);
+            expect(&mut failures, &format!("{label} clean bool"), port_raw <= 1, true);
+            compare(&mut failures, &format!("{label} getClass"), real_calls, port_calls);
+            compare_unit_state(&mut failures, &label, real_this, port_this);
+            runs += 1;
+        }
+    } else {
+        fail(&mut failures, "fallback synthetic config attempt failed".to_string());
+    }
+
+    // 3. Reload paths for `BFUnitType::loadAnimations` and `BFUnitType::loadData` on clones with copied configs.
+    const ANIM_TABLE: u32 = 0xd0;
+    const SOUND_TABLE: u32 = 0xe8;
+    const BFUNITTYPE_VTABLE_RVA: u32 = 0x0022_e4d8;
+    extern "thiscall" fn zero_name_id(_this: u32) -> u32 {
+        0
+    }
+    let unit_reload_vtable = {
+        let base = get_module_base("zoo.exe") as u32 + BFUNITTYPE_VTABLE_RVA;
+        let mut slots: Vec<u32> = (0..0x50u32).map(|i| word(base + i * 4)).collect();
+        slots[0x20 / 4] = fn_address(zero_name_id);
+        leak_words(slots)
+    };
+
+    let mut anim_reloads = 0u32;
+    let mut anim_entries = 0u32;
+    let mut data_reloads = 0u32;
+    for &live in types.iter().filter(|&&t| word(t + 0x84) != 0).take(12) {
+        // loadAnimations reload path (empty ANIM_TABLE so reload executes instead of early-returning true).
+        let make_anim_clone = || {
+            let this = leak_words((0..UNIT_TYPE_BYTES as u32 / 4).map(|i| word(live + i * 4)).collect());
+            for (i, v) in fresh_table(live + ANIM_TABLE).into_iter().enumerate() {
+                save_to_memory::<u32>(this + ANIM_TABLE + i as u32 * 4, v);
+            }
+            this
+        };
+        let (real_this, port_this) = (make_anim_clone(), make_anim_clone());
+        let real_ret = real::load_animations(real_this);
+        let port_ret = unsafe { LOAD_ANIMATIONS.hooked()(port_this as *const u32) };
+        let label = format!("type {live:#x} loadAnimations reload");
+        compare(&mut failures, &format!("{label} ret"), real_ret, port_ret);
+        let (real_table, port_table) = (dump_table(real_this + ANIM_TABLE), dump_table(port_this + ANIM_TABLE));
+        compare(&mut failures, &format!("{label} table"), real_table.clone(), port_table);
+        compare(&mut failures, &format!("{label} table size"), word(real_this + ANIM_TABLE + 4), word(port_this + ANIM_TABLE + 4));
+        anim_reloads += 1;
+        anim_entries += real_table.len() as u32;
+
+        // loadData reload path on a BFUnitType-vtable clone with fresh tables & owned members.
+        let make_data_clone = || {
+            let this = clone_unit_type(live, Seeds::Live);
+            save_to_memory::<u32>(this, unit_reload_vtable);
+            set_string(this + 0x38, b"");
+            set_string(this + 0x44, b"");
+            set_string(this + 0xf4, b"");
+            for (i, v) in fresh_table(live + ANIM_TABLE).into_iter().enumerate() {
+                save_to_memory::<u32>(this + ANIM_TABLE + i as u32 * 4, v);
+            }
+            for (i, v) in fresh_table(live + SOUND_TABLE).into_iter().enumerate() {
+                save_to_memory::<u32>(this + SOUND_TABLE + i as u32 * 4, v);
+            }
+            this
+        };
+        let (real_data, port_data) = (make_data_clone(), make_data_clone());
+        let real_ret = real::load_data(real_data);
+        let port_ret = unsafe { LOAD_DATA.hooked()(port_data as *const u32) };
+        let label = format!("type {live:#x} loadData reload");
+        compare(&mut failures, &format!("{label} ret"), real_ret & 0xff, port_ret & 0xff);
+        expect(&mut failures, &format!("{label} clean bool"), port_ret >> 8, 0);
+        compare(&mut failures, &format!("{label} anim table"), dump_table(real_data + ANIM_TABLE), dump_table(port_data + ANIM_TABLE));
+        compare(&mut failures, &format!("{label} anim table size"), word(real_data + ANIM_TABLE + 4), word(port_data + ANIM_TABLE + 4));
+        compare(&mut failures, &format!("{label} sound table"), dump_table(real_data + SOUND_TABLE), dump_table(port_data + SOUND_TABLE));
+        compare(&mut failures, &format!("{label} sound table size"), word(real_data + SOUND_TABLE + 4), word(port_data + SOUND_TABLE + 4));
+        // Head pointers of the separately-allocated tables legitimately differ; unify them after comparing contents.
+        save_to_memory::<u32>(port_data + ANIM_TABLE, word(real_data + ANIM_TABLE));
+        save_to_memory::<u32>(port_data + SOUND_TABLE, word(real_data + SOUND_TABLE));
+        compare_unit_state(&mut failures, &label, real_data, port_data);
+        data_reloads += 1;
+    }
+
+    if anim_reloads == 0 || data_reloads == 0 {
+        fail(&mut failures, format!("vacuous reload coverage: anim={anim_reloads} data={data_reloads}"));
+    }
+    write_battery_marker(
+        failure_log,
+        &format!("{test_name} coverage: runs={runs} anim_reloads={anim_reloads} anim_entries={anim_entries} data_reloads={data_reloads}"),
+    );
+    finish_test(test_name, failures, failure_log)
+}

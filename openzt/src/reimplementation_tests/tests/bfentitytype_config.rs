@@ -1,7 +1,6 @@
 //! Compares `BFEntityType`'s config readers (production files `openzt/src/bfentitytype/config.rs` and
 //! `resources.rs`) against vanilla. The "real" pole runs the pre-detour body (`live_support::real_config` /
-//! `real_resources`, or the vanilla address for the two functions that are not detoured), the "port" pole runs the
-//! address through `.hooked()` (or the Rust function for those two).
+//! `real_resources`), and the "port" pole runs the address through `.hooked()`.
 //!
 //! Every loader runs over scratch clones of each live entity type: the first `0x100` bytes are copied, the vtable is
 //! replaced by a copy of the base vtable whose `getClass` (`+0x14`) counts calls and whose config slots (`+0x30`,
@@ -11,6 +10,9 @@
 //!
 //! - `BFENTITYTYPE_CONFIG_GETTERS_LIVE`: `getInt`/`getString`/`getArray` over each live type's real keys, a missing key
 //!   and section, explicit and implicit config, and a type with no config; the `getClass` call count included.
+//! - `BFENTITYTYPE_CONFIG_GETTERS_SYNTHETIC`: synthetic-config edge cases for `getInt`/`getString`/`getArray`: missing
+//!   key/section, empty list, `0`-leading list, non-zero list with interior `0`, explicit config override, and `null` own
+//!   config across both `log_error` values.
 //! - `BFENTITYTYPE_LOAD_CHARACTERISTICS_LIVE`: `loadCharacteristics` (several sections) and the no-argument form.
 //! - `BFENTITYTYPE_LOAD_ICONS_LIVE`: `loadIcons` over prefixes and default subtypes, `loadIcons_noargs` with and without
 //!   an animations config.
@@ -34,10 +36,11 @@ use openzt_detour::generated::{
     ztapp::GET_APP,
 };
 
-use crate::bfentitytype::live_support::{port_get_array, port_get_string, real_config, real_resources};
+use crate::bfentitytype::live_support::{real_config, real_resources};
 use crate::globals::{get_module_base, globals};
 use crate::pool_vec::PoolVec;
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
+use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
 use crate::util::{function_at, get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 
@@ -356,11 +359,11 @@ fn run_getters(failures: &mut Vec<String>, label: &str, real_this: u32, port_thi
 
     let (mut real_out, mut port_out) = (SENTINEL, SENTINEL);
     take_get_class_calls();
-    let real_ret = unsafe {
-        GET_STRING.original()(real_this as *const u32, args.section as *const i8, args.key as *const i8, &mut real_out as *mut u32 as *const i8, args.config as *const u32, args.log_error)
-    };
+    let real_ret = real_config::get_string(real_this, args.section, args.key, &mut real_out as *mut u32 as u32, args.config, args.log_error);
     let real_calls = take_get_class_calls();
-    let port_ret = unsafe { port_get_string(port_this, args.section, args.key, &mut port_out as *mut u32 as u32, args.config, args.log_error) };
+    let port_ret = unsafe {
+        GET_STRING.hooked()(port_this as *const u32, args.section as *const i8, args.key as *const i8, &mut port_out as *mut u32 as *const i8, args.config as *const u32, args.log_error)
+    };
     let port_calls = take_get_class_calls();
     compare(failures, &format!("{label} getString ret"), real_ret, port_ret);
     compare(failures, &format!("{label} getString out"), real_out, port_out);
@@ -373,11 +376,11 @@ fn run_getters(failures: &mut Vec<String>, label: &str, real_this: u32, port_thi
         set_vector(real_header.as_ptr() as u32, seed);
         set_vector(port_header.as_ptr() as u32, seed);
         take_get_class_calls();
-        let real_ret = unsafe {
-            GET_ARRAY.original()(real_this as *const u32, args.section as *const i8, args.key as *const i8, real_header.as_ptr() as *const i32, args.config as *const u32, args.log_error)
-        };
+        let real_ret = real_config::get_array(real_this, args.section, args.key, real_header.as_ptr() as u32, args.config, args.log_error);
         let real_calls = take_get_class_calls();
-        let port_ret = unsafe { port_get_array(port_this, args.section, args.key, port_header.as_ptr() as u32, args.config, args.log_error) };
+        let port_ret = unsafe {
+            GET_ARRAY.hooked()(port_this as *const u32, args.section as *const i8, args.key as *const i8, port_header.as_ptr() as *const i32, args.config as *const u32, args.log_error)
+        };
         let port_calls = take_get_class_calls();
         compare(failures, &format!("{label} getArray(seed={}) ret", seed.len()), real_ret, port_ret);
         compare(failures, &format!("{label} getArray(seed={}) vector", seed.len()), decode_vector(real_header.as_ptr() as u32), decode_vector(port_header.as_ptr() as u32));
@@ -1059,5 +1062,432 @@ pub(crate) fn run_bfentitytype_palette_push_growth_test(failure_log: &mut Option
     }
     free_vector(real_header);
     free_vector(port_header);
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFENTITYTYPE_CONFIG_GETTERS_SYNTHETIC`: pins `getInt`/`getString`/`getArray` against real vanilla over synthetic
+/// configs for missing keys/sections, empty lists, `0`-leading lists (single `0` and multi-element `0, 5, 9`), non-zero
+/// lists with interior `0`, explicit config overrides, and `null` own configs across both `log_error` values.
+pub(crate) fn run_bfentitytype_config_getters_synthetic_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFENTITYTYPE_CONFIG_GETTERS_SYNTHETIC";
+    let mut failures: Vec<String> = Vec::new();
+    set_modes(CONFIG_OWN, CONFIG_OWN);
+
+    let own_synth = SyntheticConfig::new(
+        "[Test]\r\n\
+         strKey = own_value\r\n\
+         intKey = 42\r\n\
+         nonZeroArr = 10\r\n\
+         nonZeroArr = 0\r\n\
+         nonZeroArr = 20\r\n\
+         zeroOnlyArr = 0\r\n\
+         zeroLeadingArr = 0\r\n\
+         zeroLeadingArr = 5\r\n\
+         zeroLeadingArr = 9\r\n",
+    );
+    let explicit_synth = SyntheticConfig::new(
+        "[Test]\r\n\
+         strKey = explicit_value\r\n\
+         intKey = 99\r\n\
+         nonZeroArr = 77\r\n\
+         nonZeroArr = 88\r\n\
+         zeroLeadingArr = 0\r\n\
+         zeroLeadingArr = 1\r\n",
+    );
+
+    let (Some(own_words), Some(explicit_words)) = (own_synth.parse_into_fresh_config(), explicit_synth.parse_into_fresh_config()) else {
+        fail(&mut failures, "failed to parse synthetic configs".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+
+    let template = Box::leak(vec![0u32; TYPE_WORDS].into_boxed_slice()).as_ptr() as u32;
+    let (real_own, port_own) = (clone_type(template, Seeds::Live), clone_type(template, Seeds::Live));
+    for this in [real_own, port_own] {
+        for (i, word) in own_words.into_iter().enumerate() {
+            write_word(this + 0x80 + i as u32 * 4, word);
+        }
+    }
+    let (real_null, port_null) = (clone_type(template, Seeds::Live), clone_type(template, Seeds::Live));
+    let explicit_ptr = Box::leak(Box::new(explicit_words)).as_ptr() as u32;
+
+    let sec_test = c_string("Test");
+    let sec_missing = c_string("NoSuchSection");
+    let key_str = c_string("strKey");
+    let key_int = c_string("intKey");
+    let key_missing = c_string("missingKey");
+    let key_nonzero = c_string("nonZeroArr");
+    let key_zero_only = c_string("zeroOnlyArr");
+    let key_zero_leading = c_string("zeroLeadingArr");
+
+    // 1. Broad real-vs-port comparison across all keys, both log_error values, own/explicit/null configs.
+    let probes: &[(&str, &[u8], &[u8])] = &[
+        ("present str", &sec_test, &key_str),
+        ("present int", &sec_test, &key_int),
+        ("missing key", &sec_test, &key_missing),
+        ("missing section", &sec_missing, &key_str),
+        ("nonzero arr", &sec_test, &key_nonzero),
+        ("zero-only arr", &sec_test, &key_zero_only),
+        ("zero-leading arr", &sec_test, &key_zero_leading),
+    ];
+    for &(name, section, key) in probes {
+        for log_error in [false, true] {
+            let own_args = GetterArgs { section: section.as_ptr() as u32, key: key.as_ptr() as u32, config: 0, log_error };
+            run_getters(&mut failures, &format!("own {name} log={log_error}"), real_own, port_own, &own_args);
+            let exp_args = GetterArgs { config: explicit_ptr, ..own_args };
+            run_getters(&mut failures, &format!("own+explicit {name} log={log_error}"), real_own, port_own, &exp_args);
+            run_getters(&mut failures, &format!("null+explicit {name} log={log_error}"), real_null, port_null, &exp_args);
+        }
+    }
+
+    // 2. Pin specific contracts directly on the port (real parity already verified above).
+    let assert_array_case = |failures: &mut Vec<String>, label: &str, this: u32, section: &[u8], key: &[u8], config: u32, log_error: bool, expected_ret: bool, expected_elems: &[u32], expected_calls: u32| {
+        let header = Box::leak(Box::new([0u32; 3]));
+        set_vector(header.as_ptr() as u32, &[7, 8, 9]);
+        take_get_class_calls();
+        let ret = unsafe {
+            GET_ARRAY.hooked()(this as *const u32, section.as_ptr() as *const i8, key.as_ptr() as *const i8, header.as_ptr() as *const i32, config as *const u32, log_error)
+        };
+        let calls = take_get_class_calls();
+        compare(failures, &format!("{label} ret"), ret, expected_ret);
+        compare(failures, &format!("{label} elements"), decode_vector(header.as_ptr() as u32).0.as_slice(), expected_elems);
+        compare(failures, &format!("{label} getClass calls"), calls, expected_calls);
+        free_vector(header.as_ptr() as u32);
+    };
+
+    for log_error in [false, true] {
+        // Empty list (missing key) with a config: returns true, leaves out untouched, calls getClass once.
+        assert_array_case(&mut failures, &format!("pin empty list log={log_error}"), port_own, &sec_test, &key_missing, 0, log_error, true, &[7, 8, 9], 1);
+        // Single-zero list: returns true, leaves out untouched, calls getClass once.
+        assert_array_case(&mut failures, &format!("pin zero-only list log={log_error}"), port_own, &sec_test, &key_zero_only, 0, log_error, true, &[7, 8, 9], 1);
+        // 0-leading multi-element list: first element 0 treated as empty -> returns true, leaves out untouched, calls getClass once.
+        assert_array_case(&mut failures, &format!("pin zero-leading list log={log_error}"), port_own, &sec_test, &key_zero_leading, 0, log_error, true, &[7, 8, 9], 1);
+        // Non-zero first element with interior 0: copies full list, returns true, 0 getClass calls.
+        assert_array_case(&mut failures, &format!("pin nonzero+interior-zero list log={log_error}"), port_own, &sec_test, &key_nonzero, 0, log_error, true, &[10, 0, 20], 0);
+        // Explicit config overrides own config.
+        assert_array_case(&mut failures, &format!("pin explicit override arr log={log_error}"), port_own, &sec_test, &key_nonzero, explicit_ptr, log_error, true, &[77, 88], 0);
+        // Null own config with no explicit config: returns false, leaves out untouched, 0 getClass calls.
+        assert_array_case(&mut failures, &format!("pin null own config arr log={log_error}"), port_null, &sec_test, &key_nonzero, 0, log_error, false, &[7, 8, 9], 0);
+        // Null own config with explicit config: reads from explicit config.
+        assert_array_case(&mut failures, &format!("pin null+explicit arr log={log_error}"), port_null, &sec_test, &key_nonzero, explicit_ptr, log_error, true, &[77, 88], 0);
+    }
+
+    // Pin getString for own, explicit override, missing key, and null own config.
+    let mut out_ptr = SENTINEL;
+    take_get_class_calls();
+    let ret_own = unsafe { GET_STRING.hooked()(port_own as *const u32, sec_test.as_ptr() as *const i8, key_str.as_ptr() as *const i8, &mut out_ptr as *mut u32 as *const i8, std::ptr::null(), false) };
+    compare(&mut failures, "pin own getString ret", ret_own, true);
+    compare(&mut failures, "pin own getString value", c_string_bytes(out_ptr).as_slice(), b"own_value");
+    compare(&mut failures, "pin own getString getClass calls", take_get_class_calls(), 0);
+
+    let mut out_ptr = SENTINEL;
+    let ret_exp = unsafe {
+        GET_STRING.hooked()(port_own as *const u32, sec_test.as_ptr() as *const i8, key_str.as_ptr() as *const i8, &mut out_ptr as *mut u32 as *const i8, explicit_ptr as *const u32, false)
+    };
+    compare(&mut failures, "pin explicit getString ret", ret_exp, true);
+    compare(&mut failures, "pin explicit getString value", c_string_bytes(out_ptr).as_slice(), b"explicit_value");
+
+    for log_error in [false, true] {
+        let mut out_ptr = SENTINEL;
+        take_get_class_calls();
+        let ret_miss = unsafe {
+            GET_STRING.hooked()(port_own as *const u32, sec_test.as_ptr() as *const i8, key_missing.as_ptr() as *const i8, &mut out_ptr as *mut u32 as *const i8, std::ptr::null(), log_error)
+        };
+        compare(&mut failures, &format!("pin missing getString log={log_error} ret"), ret_miss, false);
+        compare(&mut failures, &format!("pin missing getString log={log_error} out untouched"), out_ptr, SENTINEL);
+        compare(&mut failures, &format!("pin missing getString log={log_error} getClass calls"), take_get_class_calls(), 1);
+    }
+
+    let mut out_ptr = SENTINEL;
+    take_get_class_calls();
+    let ret_null = unsafe { GET_STRING.hooked()(port_null as *const u32, sec_test.as_ptr() as *const i8, key_str.as_ptr() as *const i8, &mut out_ptr as *mut u32 as *const i8, std::ptr::null(), true) };
+    compare(&mut failures, "pin null own getString ret", ret_null, false);
+    compare(&mut failures, "pin null own getString out untouched", out_ptr, SENTINEL);
+    compare(&mut failures, "pin null own getString getClass calls", take_get_class_calls(), 0);
+
+    let mut out_ptr = SENTINEL;
+    let ret_null_exp = unsafe {
+        GET_STRING.hooked()(port_null as *const u32, sec_test.as_ptr() as *const i8, key_str.as_ptr() as *const i8, &mut out_ptr as *mut u32 as *const i8, explicit_ptr as *const u32, false)
+    };
+    compare(&mut failures, "pin null+explicit getString ret", ret_null_exp, true);
+    compare(&mut failures, "pin null+explicit getString value", c_string_bytes(out_ptr).as_slice(), b"explicit_value");
+
+    drop(explicit_synth);
+    drop(own_synth);
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFENTITYTYPE_LOADERS_SYNTHETIC`: runs every `BFEntityType` config/resource loader (`loadCharacteristics`,
+/// `loadCharacteristics_noargs`, `loadIcons`, `loadIcons_noargs`, `loadSounds`, `loadBSFunctions`,
+/// `loadColorRepInfo`, `loadUserData`) real against port over cloned types backed by synthetic configs covering:
+/// - keys absent (empty/unrelated sections),
+/// - keys present with wrong types (non-numeric strings where ints are expected, ints where strings/paths are expected),
+/// - empty lists (present sections with empty/missing list entries),
+/// - partial mixes of valid and missing keys.
+pub(crate) fn run_bfentitytype_loaders_synthetic_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFENTITYTYPE_LOADERS_SYNTHETIC";
+    let mut failures: Vec<String> = Vec::new();
+
+    let world = globals().ztworldmgr();
+    let mut donor = 0u32;
+    let mut slot = world.entity_type_array_start;
+    while slot != world.entity_type_array_end {
+        let ty = get_from_memory::<u32>(slot);
+        slot += 4;
+        if ty != 0 && get_from_memory::<u32>(ty + 0x84) != 0 {
+            donor = ty;
+            break;
+        }
+    }
+    if donor == 0 {
+        fail(&mut failures, "no live BFEntityType loaded".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let cases: &[(&str, &str)] = &[
+        (
+            "keys absent",
+            "[Unrelated]\r\n\
+             dummy = 1\r\n",
+        ),
+        (
+            "wrong types",
+            "[Characteristics/Integers]\r\n\
+             cDefaultSubtype = 12345\r\n\
+             cAvailableAtStartup = notanint\r\n\
+             cMoveable = abc\r\n\
+             cUseNumbersInName = xyz\r\n\
+             cHasShadowImages = nope\r\n\
+             cUsesRealShadows = bad\r\n\
+             cForceShadowBlack = err\r\n\
+             cDrawsLate = text\r\n\
+             cIconZoom = notanint\r\n\
+             cExpansionID = nope\r\n\
+             cHasUnderwaterSection = bad\r\n\
+             cIsTransient = bad\r\n\
+             cUsesPlacementCube = bad\r\n\
+             cShow = bad\r\n\
+             cHitThreshold = notanint\r\n\
+             [1033]\r\n\
+             cName = 999\r\n\
+             cLongHelp = 888\r\n",
+        ),
+        (
+            "empty lists",
+            "[Characteristics/Integers]\r\n\
+             [Icon]\r\n\
+             [Sounds]\r\n\
+             [BehaviorSet\\bIdle]\r\n\
+             f =\r\n\
+             [colorrep]\r\n\
+             replace =\r\n\
+             [1033]\r\n\
+             cUsedThought =\r\n",
+        ),
+        (
+            "partial valid mix",
+            "[Characteristics/Integers]\r\n\
+             cDefaultSubtype = sub\r\n\
+             cAvailableAtStartup = 1\r\n\
+             cMoveable = 0\r\n\
+             cIconZoom = 42\r\n\
+             cExpansionID = 2\r\n\
+             cHitThreshold = 7\r\n\
+             [sub/Icon]\r\n\
+             Icon = fake_icon_a\r\n\
+             Icon = fake_icon_b\r\n\
+             [BehaviorSet\\bIdle]\r\n\
+             f = fnAlpha\r\n\
+             f = fnBeta\r\n\
+             [default]\r\n\
+             LCID = 1033\r\n\
+             [1033]\r\n\
+             cName = SynthEntity\r\n\
+             cTheString = SynthDesc\r\n\
+             cUsedThought = 1001\r\n",
+        ),
+    ];
+
+    ANIMATIONS_MODE.store(CONFIG_OWN, Ordering::SeqCst);
+    SOUNDS_MODE.store(CONFIG_OWN, Ordering::SeqCst);
+    let sec_chars = c_string("Characteristics/Integers");
+    let sec_missing = c_string("NoSuchSection/Integers");
+    let sec_colorrep = c_string("colorrep");
+
+    let mut runs = 0u32;
+    for &(case_name, text) in cases {
+        let synth = SyntheticConfig::new(text);
+        let Some(config_words) = synth.parse_into_fresh_config() else {
+            fail(&mut failures, format!("{case_name}: BFConfigFile::attempt failed"));
+            continue;
+        };
+        let explicit_cfg = Box::leak(Box::new(config_words)).as_ptr() as u32;
+
+        let make_pair = |seeds: Seeds| -> (u32, u32) {
+            let (real_this, port_this) = (clone_type(donor, seeds), clone_type(donor, seeds));
+            for this in [real_this, port_this] {
+                for (i, w) in config_words.into_iter().enumerate() {
+                    write_word(this + 0x80 + i as u32 * 4, w);
+                }
+            }
+            (real_this, port_this)
+        };
+
+        for seeds in [Seeds::Live, Seeds::Flipped] {
+            // 1. loadCharacteristics (present/missing sections)
+            for (sec_label, sec) in [("chars", &sec_chars), ("missing", &sec_missing)] {
+                let (real_this, port_this) = make_pair(seeds);
+                let holder = sec.as_ptr() as u32;
+                let holder_ptr = &holder as *const u32 as u32;
+                take_get_class_calls();
+                let real_ret = real_config::load_characteristics(real_this, holder_ptr);
+                let real_calls = take_get_class_calls();
+                let port_ret = unsafe { LOAD_CHARACTERISTICS.hooked()(port_this as *const u32, holder_ptr as *const i8, 1) } as usize & 0xff != 0;
+                let port_calls = take_get_class_calls();
+                let label = format!("{case_name} {seeds:?} loadCharacteristics({sec_label})");
+                compare(&mut failures, &format!("{label} ret"), real_ret, port_ret);
+                compare(&mut failures, &format!("{label} getClass"), real_calls, port_calls);
+                compare_states(&mut failures, &label, &decode_state(real_this), &decode_state(port_this));
+                runs += 1;
+            }
+
+            // 2. loadCharacteristics_noargs
+            {
+                let (real_this, port_this) = make_pair(seeds);
+                take_get_class_calls();
+                let real_ret = real_config::load_characteristics_noargs(real_this);
+                let real_calls = take_get_class_calls();
+                let port_ret = unsafe { LOAD_CHARACTERISTICS_NOARGS.hooked()(port_this as *const u32) } & 0xff != 0;
+                let port_calls = take_get_class_calls();
+                let label = format!("{case_name} {seeds:?} loadCharacteristics_noargs");
+                compare(&mut failures, &format!("{label} ret"), real_ret, port_ret);
+                compare(&mut failures, &format!("{label} getClass"), real_calls, port_calls);
+                compare_states(&mut failures, &label, &decode_state(real_this), &decode_state(port_this));
+                runs += 1;
+            }
+
+            // 3. loadIcons (empty + "sub/") & loadIcons_noargs
+            for (p_label, prefix_bytes) in [("empty", &b""[..]), ("sub/", &b"sub/"[..])] {
+                let (real_this, port_this) = make_pair(seeds);
+                let (_real_s, real_prefix) = prefix_object(prefix_bytes);
+                let (_port_s, port_prefix) = prefix_object(prefix_bytes);
+                take_get_class_calls();
+                let real_ret = real_resources::load_icons(real_this, real_prefix);
+                let real_calls = take_get_class_calls();
+                let port_ret = unsafe { LOAD_ICONS.hooked()(port_this as *const u32, port_prefix as *const u32) } & 0xff != 0;
+                let port_calls = take_get_class_calls();
+                let label = format!("{case_name} {seeds:?} loadIcons({p_label})");
+                compare(&mut failures, &format!("{label} ret"), real_ret, port_ret);
+                compare(&mut failures, &format!("{label} getClass"), real_calls, port_calls);
+                compare_states(&mut failures, &label, &decode_state(real_this), &decode_state(port_this));
+                runs += 1;
+            }
+            {
+                let (real_this, port_this) = make_pair(seeds);
+                take_get_class_calls();
+                let real_ret = real_resources::load_icons_noargs(real_this);
+                let real_calls = take_get_class_calls();
+                let port_ret = unsafe { LOAD_ICONS_NOARGS.hooked()(port_this as *const u32) } & 0xff != 0;
+                let port_calls = take_get_class_calls();
+                let label = format!("{case_name} {seeds:?} loadIcons_noargs");
+                compare(&mut failures, &format!("{label} ret"), real_ret, port_ret);
+                compare(&mut failures, &format!("{label} getClass"), real_calls, port_calls);
+                compare_states(&mut failures, &label, &decode_state(real_this), &decode_state(port_this));
+                runs += 1;
+            }
+
+            // 4. loadSounds
+            {
+                let (real_this, port_this) = make_pair(seeds);
+                for this in [real_this, port_this] {
+                    write_word(this + 0xec, 0);
+                    set_string(this + 0xf4, b"");
+                }
+                take_get_class_calls();
+                let real_ret = real_resources::load_sounds(real_this);
+                let real_calls = take_get_class_calls();
+                let port_ret = unsafe { LOAD_SOUNDS.hooked()(port_this as *const u32) } & 0xff != 0;
+                let port_calls = take_get_class_calls();
+                let label = format!("{case_name} {seeds:?} loadSounds");
+                compare(&mut failures, &format!("{label} ret"), real_ret, port_ret);
+                compare(&mut failures, &format!("{label} getClass"), real_calls, port_calls);
+                compare_states(&mut failures, &label, &decode_state(real_this), &decode_state(port_this));
+                runs += 1;
+            }
+
+            // 5. loadBSFunctions (bIdle + bNoSuch)
+            for (bs_label, bs_bytes) in [("bIdle", &b"bIdle"[..]), ("bNoSuch", &b"bNoSuch"[..])] {
+                let (real_this, port_this) = make_pair(seeds);
+                let real_out = Box::leak(Box::new([0u32; 3])).as_ptr() as u32;
+                let port_out = Box::leak(Box::new([0u32; 3])).as_ptr() as u32;
+                let real_bs = VanillaString::from_bytes(bs_bytes);
+                let port_bs = VanillaString::from_bytes(bs_bytes);
+                take_get_class_calls();
+                let real_ret = real_config::load_bs_functions(real_this, real_out, real_bs.as_ptr() as u32);
+                let real_calls = take_get_class_calls();
+                let port_ret = unsafe { LOAD_BSFUNCTIONS.hooked()(port_this as *const u32, port_out as *const u32, port_bs.as_ptr()) };
+                let port_calls = take_get_class_calls();
+                let label = format!("{case_name} {seeds:?} loadBSFunctions({bs_label})");
+                compare(&mut failures, &format!("{label} ret"), real_ret, port_ret);
+                compare(&mut failures, &format!("{label} getClass"), real_calls, port_calls);
+                let (real_vec, real_cap) = decode_vector(real_out);
+                let (port_vec, port_cap) = decode_vector(port_out);
+                let real_strs: Vec<Vec<u8>> = real_vec.into_iter().map(c_string_bytes).collect();
+                let port_strs: Vec<Vec<u8>> = port_vec.into_iter().map(c_string_bytes).collect();
+                compare(&mut failures, &format!("{label} entries"), real_strs, port_strs);
+                compare(&mut failures, &format!("{label} cap"), real_cap, port_cap);
+                compare_states(&mut failures, &label, &decode_state(real_this), &decode_state(port_this));
+                runs += 1;
+            }
+
+            // 6. loadColorRepInfo: vanilla crashes when `color` is missing (passes uninitialized stack `color_name`
+            //    to `getInt("ncolors")`), so verify the port safely returns false and leaves state untouched.
+            {
+                let port_this = clone_type(donor, seeds);
+                for (i, w) in config_words.into_iter().enumerate() {
+                    write_word(port_this + 0x80 + i as u32 * 4, w);
+                }
+                let before = decode_state(port_this);
+                let port_ret = unsafe {
+                    LOAD_COLOR_REP_INFO.hooked()(port_this as *const u32, sec_colorrep.as_ptr() as *const i8, explicit_cfg as *const u32)
+                } & 0xff != 0;
+                let label = format!("{case_name} {seeds:?} loadColorRepInfo");
+                compare(&mut failures, &format!("{label} ret"), false, port_ret);
+                compare_states(&mut failures, &label, &before, &decode_state(port_this));
+                runs += 1;
+            }
+
+            // 7. loadUserData (preallocate 0x14-byte block so vanilla and port compare all 5 words cleanly)
+            {
+                let flag = app_flag_address();
+                let saved_flag = get_from_memory::<u8>(flag);
+                let (real_this, port_this) = make_pair(seeds);
+                for this in [real_this, port_this] {
+                    let block = unsafe { OPERATOR_NEW.original()(0x14) } as u32;
+                    for word in 0..5 {
+                        write_word(block + word * 4, 0x5e5e_5e00 + word);
+                    }
+                    write_word(this + 0x78, block);
+                }
+                save_to_memory::<u8>(flag, 0);
+                take_get_class_calls();
+                let real_ret = real_resources::load_user_data(real_this, explicit_cfg);
+                let real_calls = take_get_class_calls();
+                let real_flag = get_from_memory::<u8>(flag);
+                save_to_memory::<u8>(flag, 0);
+                let port_ret = unsafe { LOAD_USER_DATA.hooked()(port_this as *const u32, explicit_cfg as *const i32) } & 0xff != 0;
+                let port_calls = take_get_class_calls();
+                let port_flag = get_from_memory::<u8>(flag);
+                save_to_memory::<u8>(flag, saved_flag);
+                let label = format!("{case_name} {seeds:?} loadUserData");
+                compare(&mut failures, &format!("{label} ret"), real_ret, port_ret);
+                compare(&mut failures, &format!("{label} getClass"), real_calls, port_calls);
+                compare(&mut failures, &format!("{label} ZTApp flag"), real_flag, port_flag);
+                compare_states(&mut failures, &label, &decode_state(real_this), &decode_state(port_this));
+                runs += 1;
+            }
+        }
+    }
+
+    write_battery_marker(failure_log, &format!("{test_name} coverage: cases={} runs={runs}", cases.len()));
     finish_test(test_name, failures, failure_log)
 }

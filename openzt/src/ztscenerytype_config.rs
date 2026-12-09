@@ -467,7 +467,7 @@ unsafe fn set_esthetic_bonus(this: u32, list: &PoolVec) {
 unsafe fn load_info_image_name(this: u32) {
     let mut text = 0u32;
     let found = unsafe {
-        ENTITY_GET_STRING.original()(
+        ENTITY_GET_STRING.hooked()(
             this as *const u32,
             module_address(names::SECTION_STRINGS) as *const i8,
             module_address(names::KEY_INFO_IMAGE_NAME) as *const i8,

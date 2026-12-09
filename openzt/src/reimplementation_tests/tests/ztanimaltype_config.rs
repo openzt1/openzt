@@ -693,3 +693,133 @@ pub(crate) fn run_ztanimaltype_characteristics_sections_test(failure_log: &mut O
     write_battery_marker(failure_log, &format!("{test_name} coverage: section_writes={section_writes:?}"));
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTANIMALTYPE_SYNTHETIC`: runs `ZTAnimalType::loadCharacteristics` real against port over cloned animals with
+/// per-section synthetic configs — one case per section (`strings`, `integers_head`, `integers_mid`,
+/// `flags_and_eggs`, `categories`, `anim_path`, `tricks`), each with at least one present key and one missing key,
+/// plus a combined partial config — comparing return, `getClass` call count, owned containers and full word range.
+pub(crate) fn run_ztanimaltype_synthetic_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
+
+    let test_name = "ZTANIMALTYPE_SYNTHETIC";
+    let mut failures: Vec<String> = Vec::new();
+    let animals = live_animals();
+    let Some(&donor) = animals.first() else {
+        fail(&mut failures, "no live ZTAnimalType loaded".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+
+    let sub_bytes = object_bytes(donor + 0xa4);
+    let sub_name = String::from_utf8_lossy(&sub_bytes).into_owned();
+    let anim_path_present = format!("[AnimPath]\r\n{sub_name} = animals/synth_anim\r\n");
+
+    let section_cases: Vec<(&str, String)> = vec![
+        (
+            "strings (present + missing)",
+            "[Characteristics/Strings]\r\n\
+             cPlaqueImageName = synth_plaque\r\n\
+             cListImageName = synth_list\r\n"
+                .to_string(),
+        ),
+        (
+            "integers_head (present + missing + keeper_freq clamp)",
+            "[Characteristics/Integers]\r\n\
+             cFamily = 5201\r\n\
+             cPurchaseCost = 750\r\n\
+             cKeeperFrequency = 5\r\n"
+                .to_string(),
+        ),
+        (
+            "integers_mid (present + missing)",
+            "[Characteristics/Integers]\r\n\
+             cNotEnoughKeepersChange = -3\r\n\
+             cDeathChance = 4\r\n"
+                .to_string(),
+        ),
+        (
+            "flags_and_eggs (present + missing)",
+            "[Characteristics/Integers]\r\n\
+             cSmallZoodoo = 1\r\n\
+             cIsJumper = 1\r\n\
+             cAvoidEdges = 1\r\n"
+                .to_string(),
+        ),
+        (
+            "categories (2 present, 1 missing)",
+            "[cCompatibleAnimals]\r\n\
+             v = 5000\r\n\
+             v = 10\r\n\
+             [cSuitableObjects]\r\n\
+             v = 7000\r\n\
+             v = 5\r\n"
+                .to_string(),
+        ),
+        ("anim_path (present key)", anim_path_present.clone()),
+        (
+            "anim_path (missing key)",
+            "[AnimPath]\r\n\
+             other_sub = animals/other\r\n"
+                .to_string(),
+        ),
+        (
+            "tricks (present trick with partial keys)",
+            "[tricks]\r\n\
+             trick = synth_trick\r\n\
+             [tricks/synth_trick]\r\n\
+             cTrickName = jump\r\n"
+                .to_string(),
+        ),
+        (
+            "combined all 7 sections partial",
+            format!(
+                "[Characteristics/Strings]\r\n\
+                 cPlaqueImageName = synth_all\r\n\
+                 [Characteristics/Integers]\r\n\
+                 cFamily = 5201\r\n\
+                 cNotEnoughKeepersChange = -2\r\n\
+                 cSmallZoodoo = 1\r\n\
+                 [cCompatibleAnimals]\r\n\
+                 v = 5000\r\n\
+                 v = 12\r\n\
+                 {anim_path_present}\
+                 [tricks]\r\n\
+                 trick = t1\r\n\
+                 [tricks/t1]\r\n\
+                 cTrickName = spin\r\n"
+            ),
+        ),
+    ];
+
+    let empty_prefix = VanillaString::from_bytes(b"");
+    let mut runs = 0u32;
+
+    for (case_name, text) in &section_cases {
+        let synth = SyntheticConfig::new(text);
+        let Some(cfg_words) = synth.parse_into_fresh_config() else {
+            fail(&mut failures, format!("{case_name}: attempt failed"));
+            continue;
+        };
+        for log_error in [false, true] {
+            let real_clone = clone_animal(donor, false, 0x6a6a_0000);
+            let port_clone = clone_animal(donor, false, 0x6a6a_0000);
+            for ptr in [real_clone.ptr(), port_clone.ptr()] {
+                for (i, w) in cfg_words.into_iter().enumerate() {
+                    save_to_memory::<u32>(ptr + 0x80 + i as u32 * 4, w);
+                }
+            }
+            let label = format!("{case_name} log={log_error}");
+            take_get_class_calls();
+            let real_ret = real::load_characteristics(real_clone.ptr(), empty_prefix.as_ptr() as u32, log_error);
+            let real_calls = take_get_class_calls();
+            let port_ret = unsafe { LOAD_CHARACTERISTICS.hooked()(port_clone.ptr() as *const u32, empty_prefix.as_ptr(), log_error) } & 0xff != 0;
+            let port_calls = take_get_class_calls();
+            compare(&mut failures, &format!("{label} ret"), real_ret, port_ret);
+            compare(&mut failures, &format!("{label} getClass"), real_calls, port_calls);
+            compare_snapshots(&mut failures, &label, &snapshot_animal(real_clone.ptr()), &snapshot_animal(port_clone.ptr()));
+            runs += 1;
+        }
+    }
+
+    write_battery_marker(failure_log, &format!("{test_name} coverage: cases={} runs={runs}", section_cases.len()));
+    finish_test(test_name, failures, failure_log)
+}

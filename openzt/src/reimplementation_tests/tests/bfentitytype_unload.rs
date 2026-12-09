@@ -307,7 +307,7 @@ pub(crate) fn run_bfentitytype_class_slots_test(failure_log: &mut Option<std::fs
 }
 
 /// An empty `map` header: a fresh head node (a copy of `source`'s with no root and itself as both ends), count `0`.
-fn fresh_table(source: u32) -> [u32; 3] {
+pub(super) fn fresh_table(source: u32) -> [u32; 3] {
     let head = word(source);
     let node = leak_words((0..6).map(|i| word(head + i * 4)).collect());
     write_word(node + 4, 0);
@@ -325,7 +325,7 @@ fn clone_type(live: u32) -> u32 {
 }
 
 /// The `(key, value)` pairs of a `map<const char*, T>` in order.
-fn dump_table(table: u32) -> Vec<(u32, u32)> {
+pub(super) fn dump_table(table: u32) -> Vec<(u32, u32)> {
     fn visit(node: u32, out: &mut Vec<(u32, u32)>) {
         if node == 0 {
             return;
