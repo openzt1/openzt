@@ -69,10 +69,11 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_FLOAT, GET_INT, GET_INT_LIST, GET_KEYS, GET_STRING, GET_STRING_LIST},
+    bfconfigfile::{GET_FLOAT, GET_INT, GET_INT_LIST, GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR},
     bfentitytype::{IS_USER_TYPE, LOAD_COLOR_REP_INFO as ENTITY_LOAD_COLOR_REP_INFO},
     gxgraphicsmgr::LOAD_PALETTE_MAP,
     msvc_std_basic_string::{APPEND_RANGE_0X4055F1, ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F, ERASE_RANGE},
+    msvc_std_vector_pod::ERASE as WORD_VECTOR_ERASE,
     msvc_std_vector_slottype::RESIZE as SLOT_VECTOR_RESIZE,
     poolalloc::DEALLOCATE_N_4,
     ztbuildingtype_slottype::{SLOT_TYPE_0, SLOT_TYPE_1},
@@ -281,13 +282,8 @@ mod names {
     pub(super) const KEY_TITLE_RVA: u32 = 0x0023_f568;
 }
 
-/// `BFConfigFile::getStringListPtr` (`0x405223`): typed `-> u8` in `generated.rs` but returns a pointer to the
-/// config's own string list.
-const STRING_LIST_PTR_ADDRESS: u32 = 0x0040_5223;
 /// `vector<u32>::_Insert_n(this, position, count, &value)` (`0x4bbea9`, thiscall, `RET 0xc`).
 const WORD_VECTOR_INSERT_N_ADDRESS: u32 = 0x004b_bea9;
-/// `vector<u32>::erase(this, first, last)` (`0x401f6e`, thiscall, `RET 8`).
-const WORD_VECTOR_ERASE_ADDRESS: u32 = 0x0040_1f6e;
 /// `vector<int[3]>::resize(this, count, &fill)` (`0x4c16bb`, thiscall, `RET 8`).
 const POSITION_VECTOR_RESIZE_ADDRESS: u32 = 0x004c_16bb;
 /// `vector<vector<byte[3]>>::resize(this, count, &fill)` (`0x4c1d0c`, thiscall, `RET 8`).
@@ -340,8 +336,7 @@ unsafe fn string_list(config: u32, section: u32, key: u32) -> PoolVec {
 
 /// The config's own `vector<char*>` for `section`/`key`, or `0`.
 unsafe fn string_list_ptr(config: u32, section: u32, key: u32) -> u32 {
-    let get: unsafe extern "thiscall" fn(u32, u32, u32) -> u32 = unsafe { function_at(STRING_LIST_PTR_ADDRESS) };
-    unsafe { get(config, section, key) }
+    unsafe { GET_STRING_LIST_PTR.original()(config as *const u32, section as *const i8, key as *const i8) as u32 }
 }
 
 /// Element `index` of an int list, `0` past its end.
@@ -623,14 +618,13 @@ unsafe fn load_draw_slots(config: u32, slot: u32, draw_section: u32) {
             return;
         }
         let insert_n: unsafe extern "thiscall" fn(u32, u32, u32, *const u32) = function_at(WORD_VECTOR_INSERT_N_ADDRESS);
-        let erase: unsafe extern "thiscall" fn(u32, u32, u32) = function_at(WORD_VECTOR_ERASE_ADDRESS);
         for (order_index, name_slot) in (names_begin..names_end).step_by(4).enumerate().take(DRAW_ORDER_COUNT) {
             let order = int_list(config, read_u32(name_slot), rva(names::KEY_DRAW_ORDER_RVA));
             let vector = slot + SLOT_DRAW_ORDERS + order_index as u32 * POSITION_SIZE;
             let wanted = list_len(&order);
             let current = read_u32(vector + 4).wrapping_sub(read_u32(vector)) >> 2;
             if wanted < current {
-                erase(vector, read_u32(vector) + wanted * 4, read_u32(vector + 4));
+                WORD_VECTOR_ERASE.original()(vector as *const c_void, (read_u32(vector) + wanted * 4) as *const u32, read_u32(vector + 4) as i32);
             } else {
                 let zero = 0u32;
                 insert_n(vector, read_u32(vector + 4), wanted - current, &zero);

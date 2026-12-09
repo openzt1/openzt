@@ -14,6 +14,7 @@ use std::{ffi::CString, io::Write};
 use openzt_detour::generated::{
     bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_STRING as CONFIG_GET_STRING},
     bfresource::{FIND_0 as RESOURCE_FIND_PREFIX_SUFFIX, FIND_1 as RESOURCE_FIND_SUFFIX},
+    msvc_std_tree20::DESTROY as TREE20_DESTROY,
     ztanimaltype::LOAD_CHARACTERISTICS_NOARGS as ANIMAL_LOAD_NOARGS,
     ztbuildingtype::LOAD_CHARACTERISTICS_NOARGS as BUILDING_LOAD_NOARGS,
 };
@@ -35,7 +36,7 @@ use crate::{
         },
     },
     resource_manager::lazyresourcemap::get_file,
-    util::{function_at, get_from_memory},
+    util::get_from_memory,
     vanilla_rbtree::walk_nodes,
     vanilla_string::{c_string_bytes, object_bytes},
     ztanimaltype_config::live_support::real as animal_real,
@@ -43,8 +44,6 @@ use crate::{
 };
 
 const MAX_FAILURES: usize = 40;
-/// `msvc_std::tree20::destroy` (`0x004f21c8`), matching `type_members.rs`.
-const TREE20_DESTROY_ADDRESS: u32 = 0x004f_21c8;
 
 fn fail(failures: &mut Vec<String>, msg: String) {
     if failures.len() < MAX_FAILURES {
@@ -71,8 +70,7 @@ fn find_prefix_suffix_paths(prefix: &str, suffix: &str) -> Vec<String> {
             .map(|node| String::from_utf8_lossy(&c_string_bytes(get_from_memory::<u32>(node + 0x10))).into_owned())
             .collect()
     };
-    let destroy: unsafe extern "thiscall" fn(u32) = unsafe { function_at(TREE20_DESTROY_ADDRESS) };
-    unsafe { destroy(set.as_ptr() as u32) };
+    unsafe { TREE20_DESTROY.original()(set.as_ptr()) };
     paths
 }
 
@@ -90,8 +88,7 @@ fn find_suffix_paths(suffix: &str) -> Vec<String> {
             .map(|node| String::from_utf8_lossy(&c_string_bytes(get_from_memory::<u32>(node + 0x10))).into_owned())
             .collect()
     };
-    let destroy: unsafe extern "thiscall" fn(u32) = unsafe { function_at(TREE20_DESTROY_ADDRESS) };
-    unsafe { destroy(set.as_ptr() as u32) };
+    unsafe { TREE20_DESTROY.original()(set.as_ptr()) };
     paths
 }
 

@@ -25,11 +25,12 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_KEYS, GET_STRING as CONFIG_GET_STRING},
     bfapp::LOAD_STRING,
-    bfentitytype::{LOAD_ANIMATIONS, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS, LOAD_USER_DATA},
+    bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_KEYS, GET_STRING as CONFIG_GET_STRING, GET_STRING_LIST_PTR},
+    bfentitytype::{LOAD_ANIMATIONS, LOAD_ANIMATIONS_PREFIX, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS, LOAD_USER_DATA},
     gxgraphicsmgr::{COPY_PALETTE_MAP, LOAD_PALETTE_MAP},
     msvc_std_basic_string::ASSIGN_RANGE,
+    msvc_std_vector_t_4::DESTROY_FLAG_0X4F255F,
     poolalloc::DEALLOCATE_N_4,
     standalone::OPERATOR_NEW,
     ztapp::GET_APP,
@@ -110,14 +111,10 @@ mod names {
     pub(super) const FALLBACK_LCID_RVA: u32 = 0x0024_f098;
 }
 
-/// `BFConfigFile::getStringListPtr` (`0x405223`): typed `-> u8` in `generated.rs` but returns a pointer.
-const GET_STRING_LIST_PTR_ADDRESS: u32 = 0x0040_5223;
 /// Vanilla's `vector<int>::resize(n, &value)` (`0x4bb471`, thiscall, `RET 8`).
 const INT_VECTOR_RESIZE_ADDRESS: u32 = 0x004b_b471;
 /// Vanilla's `vector<vector<int>>::resize(n, &value)` (`0x4bb4cd`, thiscall, `RET 8`).
 const INT_VECTOR_LIST_RESIZE_ADDRESS: u32 = 0x004b_b4cd;
-/// Vanilla's `vector<int>` destructor (`0x4f255f`, thiscall, `RET 4`; the argument's bit 0 frees the object).
-const INT_VECTOR_DESTROY_ADDRESS: u32 = 0x004f_255f;
 
 fn read_u32(address: u32) -> u32 {
     get_from_memory::<u32>(address)
@@ -176,16 +173,11 @@ pub(crate) unsafe fn load_icons(this: u32, prefix: u32) -> bool {
     true
 }
 
-/// The shared `loadAnimations(prefix)` body (`0x4b4622`, labelled `ZTAnimalType::meth_0x4b4622`; thiscall, `RET 4`):
-/// `ZTAnimalType` and `ZTGuestType` call it with their own prefix.
-const LOAD_ANIMATIONS_WITH_PREFIX_ADDRESS: u32 = 0x004b_4622;
-
 /// `BFEntityType::loadAnimations` (`0x4bae0a`): the shared body with an empty prefix string. Subclasses override
 /// vtable `+0x7c` with their own prefix; only this base slot is detoured.
 pub(crate) unsafe fn load_animations(this: u32) -> bool {
     let prefix = VanillaString::new("");
-    let load: unsafe extern "thiscall" fn(u32, *const VanillaString) -> u32 = unsafe { function_at(LOAD_ANIMATIONS_WITH_PREFIX_ADDRESS) };
-    low_byte_bool(unsafe { load(this, &prefix) })
+    low_byte_bool(unsafe { LOAD_ANIMATIONS_PREFIX.original()(this as *const u32, prefix.as_ptr() as *const i32) })
 }
 
 /// `BFEntityType::loadIcons_noargs` (`0x4bae81`): the `Icon`/`Icon` list of the type's animations config
@@ -245,8 +237,7 @@ pub(crate) fn advance_start(running: &mut i32, entry_count: i32) -> i32 {
 }
 
 unsafe fn destroy_int_vector(vector: u32) {
-    let destroy: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { function_at(INT_VECTOR_DESTROY_ADDRESS) };
-    unsafe { destroy(vector, 0) };
+    unsafe { DESTROY_FLAG_0X4F255F.original()(vector as *const u32, 0) };
 }
 
 /// `BFEntityType::loadColorRepInfo` (`0x4bb159`): reads the `[colorrep]`-style section `section` (the type's own
@@ -398,8 +389,7 @@ pub(crate) unsafe fn load_user_data(this: u32, config: u32) -> bool {
         get_string_direct(config, section_ptr, names::KEY_THE_STRING_RVA, block + USER_DATA_THE_STRING);
         get_string_direct(config, section_ptr, names::KEY_GENERAL_INFO_FILE_NAME_RVA, block + USER_DATA_GENERAL_INFO_FILE_NAME);
     }
-    let thoughts_ptr: unsafe extern "thiscall" fn(u32, u32, u32) -> u32 = unsafe { function_at(GET_STRING_LIST_PTR_ADDRESS) };
-    let thoughts = unsafe { thoughts_ptr(config, section_ptr, module_address(names::KEY_USED_THOUGHT_RVA)) };
+    let thoughts = unsafe { GET_STRING_LIST_PTR.original()(config as *const u32, section_ptr as *const i8, module_address(names::KEY_USED_THOUGHT_RVA) as *const i8) as u32 };
     save_to_memory::<u32>(block + USER_DATA_THOUGHTS, thoughts);
 
     if found_name {

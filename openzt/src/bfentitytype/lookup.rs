@@ -26,7 +26,8 @@ use std::cmp::Ordering;
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    bfanimcache::FIND_ANIM as CACHE_FIND_ANIM,
+    ai_cls_0x404fd6::TREE_INSERT_HINT_0X4527C8,
+    bfanimcache::{FIND_ANIM as CACHE_FIND_ANIM, GET_KEY as CACHE_GET_KEY},
     bfconfigfile::{GET_KEYS, GET_STRING as CONFIG_GET_STRING},
     bfentitytype::{FIND_ANIM, FIND_SOUND, GET_ANIM_ROOT, GET_SOUND_ROOT, GET_UNIT_COUNT},
     msvc_std_basic_string::BASIC_STRING_0,
@@ -38,7 +39,7 @@ use tracing::error;
 use super::base::BFEntityType;
 use super::config::{animations_ai_file, call_get_class, module_address, string_list};
 use crate::pool_vec::PoolVec;
-use crate::util::{function_at, get_from_memory, save_to_memory, virtual_method};
+use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_rbtree::{rb_c_string_map_find_or_insert as c_string_entry, rb_find_c_string as find_c_string};
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 
@@ -60,11 +61,6 @@ const ANIM_CACHE_RVA: u32 = 0x0023_8044;
 const SOUND_MANAGER_RVA: u32 = 0x0023_80a8;
 /// `DAT_0063e260`: the `map<string, uint>` of unit counts per name (the header is the global itself).
 const UNIT_COUNTS_RVA: u32 = 0x0023_e260;
-
-/// `BFAnimCache::getKey` (`0x40c904`): the interned copy of a path, or null. `thiscall(cache, path)`, `RET 4`.
-const ANIM_CACHE_GET_KEY_ADDRESS: u32 = 0x0040_c904;
-/// The same for the `map<string, uint>` (`0x4527c8`).
-const STRING_MAP_INSERT_ADDRESS: u32 = 0x0045_27c8;
 
 /// `SNDSound`'s vtable (`.rdata`, a raw address).
 const SND_SOUND_VTABLE: u32 = 0x0063_0bc0;
@@ -138,9 +134,8 @@ unsafe fn string_entry(table: u32, name: u32) -> u32 {
     let copy = VanillaString::from_bytes(&name_bytes);
     let [begin, end, capacity_end] = copy.words();
     let pair = [begin, end, capacity_end, 0u32];
-    let insert: unsafe extern "thiscall" fn(u32, *mut u32, u32, *const [u32; 4]) = unsafe { function_at(STRING_MAP_INSERT_ADDRESS) };
     let mut inserted = 0u32;
-    unsafe { insert(table, &mut inserted, hint, &pair) };
+    unsafe { TREE_INSERT_HINT_0X4527C8.original()(table as *const u32, &mut inserted as *mut u32 as *const u32, hint as *const i8, pair.as_ptr() as *const u8) };
     inserted
 }
 
@@ -293,8 +288,7 @@ pub(crate) unsafe fn find_anim(this: u32, name: u32) -> u32 {
     };
 
     let anim = unsafe { cache_find_anim(path.as_ptr() as u32) };
-    let get_key: unsafe extern "thiscall" fn(u32, *const u8) -> u32 = unsafe { function_at(ANIM_CACHE_GET_KEY_ADDRESS) };
-    let interned = unsafe { get_key(animation_cache(), path.as_ptr()) };
+    let interned = unsafe { CACHE_GET_KEY.original()(animation_cache() as *const u32, path.as_ptr() as *const i8) as u32 };
     if interned != 0 {
         let node = c_string_entry(table, key);
         save_to_memory::<u32>(node + C_STRING_NODE_VALUE, interned);

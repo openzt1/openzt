@@ -44,6 +44,7 @@ use openzt_detour::generated::{
     bfconfigfile::{GET_KEYS, GET_STRING},
     bfentitytype::{CHECK_TYPE, SET_TYPE},
     bfresource::{FIND_0 as RESOURCE_FIND_PREFIX_SUFFIX, FIND_1 as RESOURCE_FIND_SUFFIX},
+    msvc_std_tree20::DESTROY as TREE20_DESTROY,
     standalone::OPERATOR_NEW,
     ztambienttype::{CONSTRUCTOR as ZTAMBIENTTYPE_CTOR, LOAD_TYPE_MEMBERS as AMBIENT_LOAD_TYPE_MEMBERS},
     ztanimaltype::{CONSTRUCTOR as ZTANIMALTYPE_CTOR, LOAD_TYPE_MEMBERS as ANIMAL_LOAD_TYPE_MEMBERS},
@@ -86,9 +87,6 @@ const ANIMAL_NAME_ID_OFFSET: u32 = 0x1ec;
 const WORLD_MGR_ADD_TYPE_SLOT: u32 = 0x8;
 /// `BFEntityType::isCastClass` vtable slot (`+0x18`).
 const ENTITY_TYPE_IS_CAST_CLASS_SLOT: u32 = 0x18;
-
-/// `msvc_std::tree20::destroy` (`0x004f21c8`, renamed from `BFTile::meth_0x4f21c8`).
-const TREE20_DESTROY_ADDRESS: u32 = 0x004f_21c8;
 
 
 // Instance sizes passed to vanilla's `operator_new`.
@@ -211,8 +209,7 @@ impl ResourceSet {
 
 impl Drop for ResourceSet {
     fn drop(&mut self) {
-        let destroy: unsafe extern "thiscall" fn(u32) = unsafe { function_at(TREE20_DESTROY_ADDRESS) };
-        unsafe { destroy(self.words.as_ptr() as u32) };
+        unsafe { TREE20_DESTROY.original()(self.words.as_ptr()) };
     }
 }
 

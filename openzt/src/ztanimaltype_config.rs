@@ -53,8 +53,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     bfcategory::SET_FROM_INT_LIST,
-    bfconfigfile::{GET_INT_LIST, GET_KEYS, GET_STRING_LIST},
-    bfentitytype::{GET_INT, IS_USER_TYPE, LOAD_ICONS},
+    bfconfigfile::{GET_INT_LIST, GET_KEYS, GET_STRING_LIST, GET_STRING_LIST_PTR},
+    bfentitytype::{GET_INT, IS_USER_TYPE, LOAD_ANIMATIONS_PREFIX, LOAD_BSFUNCTIONS_PREFIX, LOAD_ICONS},
     bfinifile::READ as INI_READ,
     msvc_std_basic_string::{APPEND_RANGE_0X4055F1, BASIC_STRING_0, ERASE_RANGE},
     poolalloc::ALLOCATE as POOL_ALLOCATE,
@@ -126,12 +126,6 @@ const AI_MGR_PREFS_ENABLED_OFFSET: u32 = 0xf4;
 const SHOW_ITEM_SIZE: usize = 0x7c;
 const SHOW_ITEM_STRING_OFFSETS: [u32; 6] = [0x70, 0x64, 0x34, 0x28, 0x1c, 0x10];
 
-/// `BFConfigFile::getStringListPtr` (`0x405223`): typed `-> u8` in `generated.rs` but returns the pointer.
-const GET_STRING_LIST_PTR_ADDRESS: u32 = 0x0040_5223;
-/// `BFEntityType::loadAnimations_prefix` (`0x4b4622`, renamed in Ghidra from `ZTAnimalType::meth_0x4b4622`).
-const LOAD_ANIMATIONS_PREFIX_ADDRESS: u32 = 0x004b_4622;
-/// `BFEntityType::loadBSFunctions_prefix` (`0x43c83e`, renamed in Ghidra from `ZTAnimalType::meth_0x43c83e`).
-const LOAD_BSFUNCTIONS_PREFIX_ADDRESS: u32 = 0x0043_c83e;
 /// `list<ZTShowScriptItem>::insert(out_iter, before_node, item)` (`0x4b919a`, stdcall, `RET 0xc`).
 const TRICK_LIST_INSERT_ADDRESS: u32 = 0x004b_919a;
 
@@ -409,8 +403,7 @@ pub(crate) unsafe fn keys_non_empty(config: u32, section: &[u8]) -> bool {
 }
 
 pub(crate) unsafe fn string_list_ptr(config: u32, section: u32, key: u32) -> u32 {
-    let getter: unsafe extern "thiscall" fn(u32, u32, u32) -> u32 = unsafe { function_at(GET_STRING_LIST_PTR_ADDRESS) };
-    unsafe { getter(config, section, key) }
+    unsafe { GET_STRING_LIST_PTR.original()(config as *const u32, section as *const i8, key as *const i8) as u32 }
 }
 
 pub(crate) unsafe fn int_list(config: u32, section: u32, key: u32) -> PoolVec {
@@ -654,8 +647,7 @@ pub(crate) unsafe fn load_characteristics_noargs(this: u32) -> bool {
 // ---------------------------------------------------------------------------
 
 unsafe fn call_load_animations_prefix(this: u32, prefix: &VanillaString) -> bool {
-    let helper: unsafe extern "thiscall" fn(u32, *const u32) -> u32 = unsafe { function_at(LOAD_ANIMATIONS_PREFIX_ADDRESS) };
-    low_byte_bool(unsafe { helper(this, prefix.as_ptr()) })
+    low_byte_bool(unsafe { LOAD_ANIMATIONS_PREFIX.original()(this as *const u32, prefix.as_ptr() as *const i32) })
 }
 
 /// `ZTAnimalType::loadAnimations` (`0x4b511d`).
@@ -680,8 +672,7 @@ pub(crate) unsafe fn load_animations(this: u32) -> bool {
 }
 
 unsafe fn call_load_bsfunctions_prefix(this: u32, out_vec: u32, name: u32, prefix: &VanillaString) -> bool {
-    let helper: unsafe extern "thiscall" fn(u32, u32, u32, *const u32) -> u32 = unsafe { function_at(LOAD_BSFUNCTIONS_PREFIX_ADDRESS) };
-    low_byte_bool(unsafe { helper(this, out_vec, name, prefix.as_ptr()) })
+    low_byte_bool(unsafe { LOAD_BSFUNCTIONS_PREFIX.original()(this as *const u32, out_vec as *const i32, name as *const i32, prefix.as_ptr() as *const i32) })
 }
 
 /// `ZTAnimalType::loadBSFunctions` (`0x43cd37`).

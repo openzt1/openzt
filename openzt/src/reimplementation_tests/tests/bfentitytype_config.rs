@@ -25,7 +25,10 @@ use std::sync::OnceLock;
 
 use openzt_detour::generated::{
     bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_KEYS, GET_STRING as CONFIG_GET_STRING, GET_STRING_LIST},
-    bfentitytype::{GET_INT, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS, LOAD_USER_DATA},
+    bfentitytype::{
+        GET_ARRAY, GET_INT, GET_STRING, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS,
+        LOAD_USER_DATA,
+    },
     poolalloc::DEALLOCATE_N_4,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztapp::GET_APP,
@@ -52,8 +55,6 @@ const KEY_COLOR_RVA: u32 = 0x0023_f548;
 const KEY_NCOLORS_RVA: u32 = 0x0023_fe58;
 const KEY_FULL_PALETTE_RVA: u32 = 0x0023_fe78;
 const KEY_COLOR_PALETTE_RVA: u32 = 0x0023_fe6c;
-const GET_STRING_ADDRESS: u32 = 0x004b_486c;
-const GET_ARRAY_ADDRESS: u32 = 0x004b_557b;
 const APP_FLAG: u32 = 0x446;
 
 const BOOL_OFFSETS: [u32; 11] = [0x55, 0x5b, 0x5c, 0x5d, 0x5e, 0x60, 0x6c, 0x6d, 0x6e, 0x6f, 0xcc];
@@ -322,16 +323,6 @@ fn config_keys(config: u32, section: &[u8], limit: usize) -> Vec<Vec<u8>> {
         .collect()
 }
 
-type GetterFn = unsafe extern "thiscall" fn(u32, u32, u32, u32, u32, u32) -> u32;
-
-fn real_get_string() -> GetterFn {
-    unsafe { function_at(GET_STRING_ADDRESS) }
-}
-
-fn real_get_array() -> GetterFn {
-    unsafe { function_at(GET_ARRAY_ADDRESS) }
-}
-
 fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
 }
@@ -352,8 +343,6 @@ struct GetterArgs {
 }
 
 fn run_getters(failures: &mut Vec<String>, label: &str, real_this: u32, port_this: u32, args: &GetterArgs) -> (bool, bool, bool) {
-    let log = args.log_error as u32;
-
     let (mut real_out, mut port_out) = (SENTINEL, SENTINEL);
     take_get_class_calls();
     let real_ret = real_config::get_int(real_this, args.section, args.key, &mut real_out as *mut u32 as u32, args.config, args.log_error);
@@ -367,11 +356,13 @@ fn run_getters(failures: &mut Vec<String>, label: &str, real_this: u32, port_thi
 
     let (mut real_out, mut port_out) = (SENTINEL, SENTINEL);
     take_get_class_calls();
-    let real_ret = unsafe { real_get_string()(real_this, args.section, args.key, &mut real_out as *mut u32 as u32, args.config, log) } & 0xff;
+    let real_ret = unsafe {
+        GET_STRING.original()(real_this as *const u32, args.section as *const i8, args.key as *const i8, &mut real_out as *mut u32 as *const i8, args.config as *const u32, args.log_error)
+    };
     let real_calls = take_get_class_calls();
     let port_ret = unsafe { port_get_string(port_this, args.section, args.key, &mut port_out as *mut u32 as u32, args.config, args.log_error) };
     let port_calls = take_get_class_calls();
-    compare(failures, &format!("{label} getString ret"), real_ret != 0, port_ret);
+    compare(failures, &format!("{label} getString ret"), real_ret, port_ret);
     compare(failures, &format!("{label} getString out"), real_out, port_out);
     compare(failures, &format!("{label} getString getClass calls"), real_calls, port_calls);
     let string_found = port_ret;
@@ -382,11 +373,13 @@ fn run_getters(failures: &mut Vec<String>, label: &str, real_this: u32, port_thi
         set_vector(real_header.as_ptr() as u32, seed);
         set_vector(port_header.as_ptr() as u32, seed);
         take_get_class_calls();
-        let real_ret = unsafe { real_get_array()(real_this, args.section, args.key, real_header.as_ptr() as u32, args.config, log) } & 0xff;
+        let real_ret = unsafe {
+            GET_ARRAY.original()(real_this as *const u32, args.section as *const i8, args.key as *const i8, real_header.as_ptr() as *const i32, args.config as *const u32, args.log_error)
+        };
         let real_calls = take_get_class_calls();
         let port_ret = unsafe { port_get_array(port_this, args.section, args.key, port_header.as_ptr() as u32, args.config, args.log_error) };
         let port_calls = take_get_class_calls();
-        compare(failures, &format!("{label} getArray(seed={}) ret", seed.len()), real_ret != 0, port_ret);
+        compare(failures, &format!("{label} getArray(seed={}) ret", seed.len()), real_ret, port_ret);
         compare(failures, &format!("{label} getArray(seed={}) vector", seed.len()), decode_vector(real_header.as_ptr() as u32), decode_vector(port_header.as_ptr() as u32));
         compare(failures, &format!("{label} getArray(seed={}) getClass calls", seed.len()), real_calls, port_calls);
         array_found |= port_ret;

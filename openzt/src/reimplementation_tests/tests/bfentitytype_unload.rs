@@ -18,13 +18,16 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
-use openzt_detour::generated::bfentitytype::{GET_ANIMATIONS_AIFILE, IS_CAST_CLASS, IS_CLASS, LOAD_ANIMATIONS, UNLOAD_ANIMATIONS, UNLOAD_SOUNDS};
+use openzt_detour::generated::{
+    ai_cls_0x404fd6::TREE_INSERT_HINT_0X40C985,
+    bfentitytype::{GET_ANIMATIONS_AIFILE, IS_CAST_CLASS, IS_CLASS, LOAD_ANIMATIONS, UNLOAD_ANIMATIONS, UNLOAD_SOUNDS},
+};
 
 use super::bfentity::{pool_lengths, warm_pool};
 use crate::bfentitytype::live_support::{real, real_lifecycle, real_orchestration, real_resources};
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
-use crate::util::{function_at, get_from_memory, save_to_memory};
+use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_string::VanillaString;
 
 const TYPE_WORDS: usize = 0x40;
@@ -35,8 +38,6 @@ const ANIM_TABLE: u32 = 0xd0;
 const SOUND_TABLE: u32 = 0xe8;
 const CONFIG_TREE: u32 = 0x84;
 const MAX_LIVE_TYPES: usize = 60;
-/// Vanilla's `insert(hint, pair)` for a `map<const char*, T>` (`0x40c985`), thiscall, `RET 0xc`.
-const C_STRING_MAP_INSERT_ADDRESS: u32 = 0x0040_c985;
 
 /// What the fake sounds and the fake class slot log: `(event, serial)`.
 static CALLS: Mutex<Vec<(&'static str, u32)>> = Mutex::new(Vec::new());
@@ -127,12 +128,11 @@ fn constructed_type(tag: &str) -> u32 {
 /// Inserts `count` ascending keys into the `map<const char*, T>` at `table` through vanilla's insert, with
 /// `value_of(index)` as each value.
 fn fill_table(table: u32, count: u32, value_of: impl Fn(u32) -> u32) {
-    let insert: unsafe extern "thiscall" fn(u32, *mut u32, u32, *const [u32; 2]) = unsafe { function_at(C_STRING_MAP_INSERT_ADDRESS) };
     for index in 0..count {
         let key = c_string(&format!("key_{index:02}")).as_ptr() as u32;
         let pair = [key, value_of(index)];
         let mut inserted = 0u32;
-        unsafe { insert(table, &mut inserted, word(table), &pair) };
+        unsafe { TREE_INSERT_HINT_0X40C985.original()(table as *const u32, &mut inserted as *mut u32 as *const u32, word(table) as *const i8, pair.as_ptr() as *const u8) };
     }
 }
 

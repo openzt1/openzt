@@ -36,7 +36,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_INT_LIST},
-    bfentitytype::{GET_INT, LOAD_ICONS},
+    bfentitytype::{GET_INT, LOAD_ANIMATIONS_PREFIX, LOAD_BSFUNCTIONS_PREFIX, LOAD_ICONS},
     gxgraphicsmgr::LOAD_PALETTE_MAP,
     poolalloc::DEALLOCATE_N_4,
     ztguesttype::{
@@ -52,7 +52,7 @@ use tracing::error;
 
 use crate::bfentitytype::{get_string, BFEntityType, ZTGuestType};
 use crate::pool_vec::PoolVec;
-use crate::util::{function_at, low_byte_bool, save_to_memory, virtual_method};
+use crate::util::{low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 use crate::vanilla_vector::{assign_words, push_word};
 use crate::ztanimaltype_config::{concat_section, keys_non_empty, own_config, read_u8, rva, string_list, with_suffix};
@@ -71,11 +71,6 @@ const TAP_WALL_CHANCE: u32 = 0x2c8;
 
 const VTABLE_GET_CLASS: u32 = 0x14;
 const VTABLE_LOAD_COLOR_REP_INFO: u32 = 0xa0;
-
-/// `BFEntityType::loadAnimations_prefix` (`0x4b4622`).
-const LOAD_ANIMATIONS_PREFIX_ADDRESS: u32 = 0x004b_4622;
-/// `BFEntityType::loadBSFunctions_prefix` (`0x43c83e`).
-const LOAD_BSFUNCTIONS_PREFIX_ADDRESS: u32 = 0x0043_c83e;
 
 const _: () = {
     assert!(DEFAULT_SUBTYPE == 0x10 && ZT_TYPE == 0x98);
@@ -321,8 +316,7 @@ pub(crate) unsafe fn load_characteristics_noargs(this: u32) -> bool {
 // ---------------------------------------------------------------------------
 
 unsafe fn call_load_animations_prefix(this: u32, prefix: &VanillaString) -> bool {
-    let helper: unsafe extern "thiscall" fn(u32, *const u32) -> u32 = unsafe { function_at(LOAD_ANIMATIONS_PREFIX_ADDRESS) };
-    low_byte_bool(unsafe { helper(this, prefix.as_ptr()) })
+    low_byte_bool(unsafe { LOAD_ANIMATIONS_PREFIX.original()(this as *const u32, prefix.as_ptr() as *const i32) })
 }
 
 /// `ZTGuestType::loadAnimations` (`0x4c59a5`): `<zt type>/`, then `<default subtype>/` when it is not empty, then no
@@ -348,8 +342,7 @@ pub(crate) unsafe fn load_animations(this: u32) -> bool {
 }
 
 unsafe fn call_load_bsfunctions_prefix(this: u32, out_vec: u32, name: u32, prefix: &VanillaString) -> bool {
-    let helper: unsafe extern "thiscall" fn(u32, u32, u32, *const u32) -> u32 = unsafe { function_at(LOAD_BSFUNCTIONS_PREFIX_ADDRESS) };
-    low_byte_bool(unsafe { helper(this, out_vec, name, prefix.as_ptr()) })
+    low_byte_bool(unsafe { LOAD_BSFUNCTIONS_PREFIX.original()(this as *const u32, out_vec as *const i32, name as *const i32, prefix.as_ptr() as *const i32) })
 }
 
 /// Copies the global behaviour-function vector at `source` into the caller's vector, unless it is that vector.

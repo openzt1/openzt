@@ -55,6 +55,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, CONSTRUCTOR_0 as CONFIG_CONSTRUCTOR_FROM_PATH, GET_KEYS, RELEASE as CONFIG_RELEASE},
+    ai_cls_0x404fd6::TREE_CLEAR_0X401E85,
     bfentitytype::{
         CONSTRUCTOR as ENTITY_CONSTRUCTOR, FIND_ANIM, GET_INT as ENTITY_GET_INT, GET_SOUND_ROOT as ENTITY_GET_SOUND_ROOT, LOAD_ANIMATIONS as ENTITY_LOAD_ANIMATIONS,
         LOAD_BSFUNCTIONS as ENTITY_LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS, LOAD_DATA as ENTITY_LOAD_DATA,
@@ -75,7 +76,7 @@ use crate::bfentitytype::{BFEntityType, BFUnitType};
 use crate::bfunit::BF_UNIT_SIZE;
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
-use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method};
+use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 
 /// A unit type in vanilla memory, addressed by its raw pointer. All reads and writes are volatile through the address.
@@ -152,8 +153,6 @@ const AI_SUFFIX_RVA: u32 = 0x0023_f550;
 const GLOBAL_LOADED_FLAG_RVA: u32 = 0x0024_1568;
 /// `DAT_0063800c`: head of the freelist a scratch `BFConfigFile`'s header node is taken from and returned to.
 const CONFIG_NODE_FREELIST_RVA: u32 = 0x0023_800c;
-/// `0x401e85`: clears a `BFConfigFile`'s tree (thiscall, no stack arguments).
-const TREE_CLEAR_CONFIG_ADDRESS: u32 = 0x0040_1e85;
 
 /// The key names `loadCharacteristics` reads, from the executable's own string table.
 mod keys {
@@ -417,8 +416,7 @@ impl ScratchConfig {
 
     /// Clears the tree (vanilla's `0x401e85`) and puts the header node back on the pool freelist.
     pub(crate) unsafe fn tear_down(self) {
-        let clear_tree: unsafe extern "thiscall" fn(u32) = unsafe { function_at(TREE_CLEAR_CONFIG_ADDRESS) };
-        unsafe { clear_tree(self.address()) };
+        unsafe { TREE_CLEAR_0X401E85.original()(self.address() as *const u32) };
         let head = self.words[0];
         if head != 0 {
             let freelist = module_address(CONFIG_NODE_FREELIST_RVA);

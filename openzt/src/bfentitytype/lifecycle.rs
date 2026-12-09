@@ -28,21 +28,23 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
+    ai_cls_0x404fd6::TREE_CLEAR_0X401E85,
     bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, RELEASE as CONFIG_RELEASE},
     bfentitytype::{CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, SET_SUBTYPE, SET_TYPE},
+    cls_0x40dce2::FREE_BUFFER_0X40DCE2,
     msvc_std_basic_string::{APPEND_RANGE, BASIC_STRING_0, BASIC_STRING_4},
     msvc_std_mapint_float::TREE as MAP_TREE,
-    msvc_std_tree32::TREE32_FLAG,
-    msvc_std_vector_t_4::VECTOR_T_4,
+    msvc_std_tree32::{TREE32_DEFAULT_0X4B3805, TREE32_FLAG},
+    msvc_std_vector_t_4::{DESTROY_FLAG_0X4F255F, VECTOR_T_4},
     msvc_std_vectorgxmixerlink::FREE_BUFFER_0X402970,
-    standalone::OPERATOR_DELETE,
+    standalone::{ELEM20_DESTROY_FLAG_0X500EB1, OPERATOR_DELETE},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use super::orchestration::unload_data;
 use crate::globals::get_module_base;
-use crate::util::{function_at, get_from_memory, save_to_memory};
+use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_rbtree::{rb_tree_clear, MAP_NODE_SIZE};
 
 /// `ISRItemInitializer`'s vtable (`0x630d2c`), the one the constructor starts with.
@@ -158,8 +160,7 @@ pub(crate) unsafe fn construct(this: u32, type_name: u32, subtype: u32, config_p
         let comparator = 0u8;
         TREE32_FLAG.original()((this + TYPE_CONFIG_FILE) as *const u32, &comparator, 0);
         config_release(this + TYPE_CONFIG_FILE);
-        let tree32_default: unsafe extern "thiscall" fn(u32) = function_at(TREE32_DEFAULT_ADDRESS);
-        tree32_default(this + SECOND_CONFIG_FILE);
+        TREE32_DEFAULT_0X4B3805.original()((this + SECOND_CONFIG_FILE) as *const u32);
         config_release(this + SECOND_CONFIG_FILE);
 
         construct_string(this + ZT_TYPE);
@@ -249,21 +250,19 @@ pub(crate) unsafe fn destroy(this: u32) {
         destroy_string(this + ZT_SUB_TYPE);
         destroy_string(this + ZT_TYPE);
 
-        let clear_config_tree: unsafe extern "thiscall" fn(u32) = function_at(TREE_CLEAR_CONFIG_ADDRESS);
         for config in [SECOND_CONFIG_FILE, TYPE_CONFIG_FILE] {
             config_release(this + config);
-            clear_config_tree(this + config);
+            TREE_CLEAR_0X401E85.original()((this + config) as *const u32);
             return_head_node(read(this + config), CONFIG_NODE_FREELIST_RVA);
         }
 
         VECTOR_T_4.original()((this + REPLACE_COLOR_AUX) as *const u32);
         VECTOR_T_4.original()((this + REPLACE_COLOR_STARTS) as *const u32);
 
-        let destroy_int_vector: unsafe extern "thiscall" fn(u32, u32) -> u32 = function_at(INT_VECTOR_DESTROY_ADDRESS);
         let mut palette = read(this + REPLACE_COLOR_PALETTES);
         let palettes_end = read(this + REPLACE_COLOR_PALETTES + 4);
         while palette != palettes_end {
-            destroy_int_vector(palette, 0);
+            DESTROY_FLAG_0X4F255F.original()(palette as *const u32, 0);
             palette = palette.wrapping_add(PALETTE_STRIDE);
         }
         FREE_BUFFER_0X402970.original()((this + REPLACE_COLOR_PALETTES) as *const u32);
@@ -271,15 +270,13 @@ pub(crate) unsafe fn destroy(this: u32) {
         VECTOR_T_4.original()((this + ICON_NAMES) as *const u32);
         destroy_string(this + DEFAULT_SUBTYPE);
 
-        let destroy_element: unsafe extern "thiscall" fn(u32, u32) -> u32 = function_at(ELEMENT_DESTROY_ADDRESS);
         let mut element = read(this + ELEMENTS);
         let elements_end = read(this + ELEMENTS + 4);
         while element != elements_end {
-            destroy_element(element, 0);
+            ELEM20_DESTROY_FLAG_0X500EB1.original()(element as *const c_void, 0);
             element = element.wrapping_add(ELEMENTS_STRIDE);
         }
-        let free_elements_buffer: unsafe extern "thiscall" fn(u32) = function_at(ELEMENTS_FREE_BUFFER_ADDRESS);
-        free_elements_buffer(this + ELEMENTS);
+        FREE_BUFFER_0X40DCE2.original()((this + ELEMENTS) as *const u32);
     }
 }
 
@@ -294,17 +291,6 @@ pub(crate) unsafe fn destroy_and_delete(this: u32, flags: u8) -> u32 {
     }
     this
 }
-
-/// `0x4b3805`: the default tree constructor for the second config file (thiscall, no stack arguments).
-const TREE32_DEFAULT_ADDRESS: u32 = 0x004b_3805;
-/// `0x401e85`: clears a `BFConfigFile`'s tree (thiscall, no stack arguments).
-const TREE_CLEAR_CONFIG_ADDRESS: u32 = 0x0040_1e85;
-/// `0x4f255f`: `vector<int>` destroy (thiscall, `RET 4`; bit 0 of the argument frees the object).
-const INT_VECTOR_DESTROY_ADDRESS: u32 = 0x004f_255f;
-/// `0x500eb1`: destroys one 0x14-byte element of the `+0x04` vector (thiscall, `RET 4`; bit 0 frees the object).
-const ELEMENT_DESTROY_ADDRESS: u32 = 0x0050_0eb1;
-/// `0x40dce2`: frees the `+0x04` vector's buffer (thiscall, no stack arguments).
-const ELEMENTS_FREE_BUFFER_ADDRESS: u32 = 0x0040_dce2;
 
 #[detour_mod]
 mod detours {
