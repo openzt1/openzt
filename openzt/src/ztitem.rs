@@ -1,0 +1,469 @@
+//! Reimplementation of `ZTItem`'s type loader, characteristic loader, and global registry lookups
+//! (`orchestrator/plans/type-loaders-followup-plan.md` stage 5).
+//!
+//! `ZTItem` is a standalone 48-byte (`0x30`) item-definition record (not a `BFEntityType` subclass
+//! and not stored in `ZTWorldMgr`'s entity-type array; it has no vtable). Definitions live in the
+//! static global `std::map<std::string, ZTItem*>` at `DAT_006390c8` (`ITEM_MAP_RVA = 0x0023_90c8`),
+//! populated at boot by `ZTWorldMgr::loadTypes` calling `ZTItem::loadTypeMembers` (`0x00464b90`).
+//!
+//! Ported detours (4):
+//! - `ZTItem::loadCharacteristics` (`0x00464f00`)
+//! - `ZTItem::loadTypeMembers` (`0x00464b90`)
+//! - `ZTItem::getItem` (`0x004a84f3`)
+//! - `ZTItem::getItemByID` (`0x00449f50`)
+//!
+//! Differences from vanilla:
+//! - `loadCharacteristics` assigns `icon` (`+0x24`) through vanilla's `std::string::assign`
+//!   (`ASSIGN_RANGE`), so the string contents match vanilla identically while capacity growth may
+//!   differ from the inlined append/grow path.
+//! - `getItem` / `getItemByID` return `0` / null safely if the global map head is null (or if
+//!   `getItem`'s string pointer is null).
+
+use std::ffi::c_void;
+
+use openzt_detour::generated::{
+    bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_KEYS as CONFIG_GET_KEYS, GET_STRING as CONFIG_GET_STRING},
+    bfresource::FIND_0 as RESOURCE_FIND_PREFIX_SUFFIX,
+    msvc_std_basic_string::ASSIGN_RANGE,
+    msvc_std_tree20::DESTROY as TREE20_DESTROY,
+    standalone::OPERATOR_NEW,
+    ztitem::{CONSTRUCTOR as ZTITEM_CTOR, GET_ITEM, GET_ITEM_BY_ID, LOAD_CHARACTERISTICS, LOAD_TYPE_MEMBERS},
+};
+use openzt_detour_macro::detour_mod;
+use tracing::error;
+
+use crate::bfunittype::ScratchConfig;
+use crate::globals::get_module_base;
+use crate::pool_vec::PoolVec;
+use crate::util::{get_from_memory, ref_from_memory, save_to_memory, LiveMemory};
+use crate::vanilla_rbtree::{
+    rb_string_map_find, rb_string_map_find_or_insert, walk_nodes, STRING_MAP_VALUE,
+};
+use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
+use crate::write_live;
+
+/// `DAT_006390c8`: global `std::map<std::string, ZTItem*>` (`{head*, size}`).
+const ITEM_MAP_RVA: u32 = 0x0023_90c8;
+/// Size of `ZTItem` passed to vanilla's `operator_new`.
+const ZTITEM_SIZE: u32 = 0x30;
+
+const SECTION_ITEMS: &[u8] = b"items\0";
+const EXT_CFG: &[u8] = b".cfg\0";
+const SECTION_CHARACTERISTICS: &[u8] = b"characteristics\0";
+const KEY_NAME_ID: &[u8] = b"nameID\0";
+const KEY_ADULT_HAPPY_DELTA: &[u8] = b"adulthappydelta\0";
+const KEY_CHILD_HAPPY_DELTA: &[u8] = b"childhappydelta\0";
+const KEY_HUNGER_DELTA: &[u8] = b"hungerdelta\0";
+const KEY_THIRST_DELTA: &[u8] = b"thirstdelta\0";
+const KEY_BATHROOM_DELTA: &[u8] = b"bathroomdelta\0";
+const KEY_ENERGY_DELTA: &[u8] = b"energydelta\0";
+const KEY_CONSUME_NOW: &[u8] = b"consumenow\0";
+const KEY_TRASH_WHEN_CONSUMED: &[u8] = b"trashwhenconsumed\0";
+const KEY_REMOVE_WHEN_CONSUMED: &[u8] = b"removewhenconsumed\0";
+const KEY_CONSUMED_THOUGHT_ID: &[u8] = b"consumedThoughtID\0";
+const KEY_ICON: &[u8] = b"icon\0";
+
+/// Vanilla `ZTItem` record (`0x30` bytes, no vtable).
+///
+/// Unwritten fields (hazard 2): `ZTItem::ZTItem` (`0x004651cf`) only initializes `icon` (`+0x24`)
+/// before calling `loadCharacteristics`; missing integer keys in `[characteristics]` leave the
+/// corresponding `i32` fields untouched, and `_pad_1f` (`+0x1f`) is never written.
+#[repr(C)]
+pub struct ZTItem {
+    /// `+0x00`: `characteristics/nameID` (also used as lookup key by `ZTItem::getItemByID`).
+    pub name_id: i32,
+    /// `+0x04`: `characteristics/adulthappydelta`.
+    pub adult_happy_delta: i32,
+    /// `+0x08`: `characteristics/childhappydelta`.
+    pub child_happy_delta: i32,
+    /// `+0x0c`: `characteristics/hungerdelta`.
+    pub hunger_delta: i32,
+    /// `+0x10`: `characteristics/thirstdelta`.
+    pub thirst_delta: i32,
+    /// `+0x14`: `characteristics/bathroomdelta`.
+    pub bathroom_delta: i32,
+    /// `+0x18`: `characteristics/energydelta`.
+    pub energy_delta: i32,
+    /// `+0x1c`: `characteristics/consumenow == 1`.
+    pub consume_now: u8,
+    /// `+0x1d`: `characteristics/trashwhenconsumed == 1`.
+    pub trash_when_consumed: u8,
+    /// `+0x1e`: `characteristics/removewhenconsumed == 1`.
+    pub remove_when_consumed: u8,
+    /// `+0x1f`: unwritten padding byte.
+    pub _pad_1f: u8,
+    /// `+0x20`: `characteristics/consumedThoughtID`.
+    pub consumed_thought_id: i32,
+    /// `+0x24..+0x30`: `characteristics/icon` (`std::string` `{begin, end, cap_end}`).
+    pub icon: [u32; 3],
+    pub _live: LiveMemory,
+}
+
+const _: () = assert!(std::mem::size_of::<ZTItem>() == ZTITEM_SIZE as usize);
+const _: () = assert!(std::mem::offset_of!(ZTItem, consumed_thought_id) == 0x20);
+const _: () = assert!(std::mem::offset_of!(ZTItem, icon) == 0x24);
+
+fn item_map_addr() -> u32 {
+    get_module_base("zoo.exe") as u32 + ITEM_MAP_RVA
+}
+
+/// Vanilla `BFResource::find` result set (`std::set<const char*>`), destroyed via
+/// `msvc_std::tree20::destroy` (`0x4f21c8`) on drop.
+struct ResourceSet {
+    words: Box<[u32; 3]>,
+}
+
+impl ResourceSet {
+    unsafe fn find_items_cfg() -> Self {
+        let set = Self { words: Box::new([0; 3]) };
+        unsafe {
+            RESOURCE_FIND_PREFIX_SUFFIX.original()(
+                set.words.as_ptr() as *const c_void,
+                SECTION_ITEMS.as_ptr() as u32,
+                EXT_CFG.as_ptr() as u32,
+            );
+        }
+        set
+    }
+
+    fn path_ptrs(&self) -> Vec<u32> {
+        let head = self.words[0];
+        if head == 0 {
+            return Vec::new();
+        }
+        walk_nodes(head).map(|node| get_from_memory::<u32>(node + 0x10)).collect()
+    }
+}
+
+impl Drop for ResourceSet {
+    fn drop(&mut self) {
+        unsafe { TREE20_DESTROY.original()(self.words.as_ptr()) };
+    }
+}
+
+unsafe fn config_get_int(cfg: u32, key: &[u8]) -> Option<i32> {
+    let mut value: i32 = 0;
+    let found = unsafe {
+        CONFIG_GET_INT.original()(
+            cfg as *const u32,
+            SECTION_CHARACTERISTICS.as_ptr() as u32,
+            key.as_ptr() as u32,
+            (&mut value as *mut i32) as *const u32,
+        )
+    };
+    found.then_some(value)
+}
+
+unsafe fn config_get_string(cfg: u32, section: *const u8, key: *const u8, buf: &mut [u8; 512]) -> (bool, u32) {
+    buf[0] = 0;
+    let mut out_ptr: u32 = buf.as_mut_ptr() as u32;
+    let found = unsafe {
+        CONFIG_GET_STRING.original()(
+            cfg as *const u32,
+            section as *const u32,
+            key as *const u32,
+            (&mut out_ptr as *mut u32) as *const u32,
+        )
+    };
+    (found, out_ptr)
+}
+
+unsafe fn config_keys(cfg: &ScratchConfig, section: *const u8) -> Vec<u32> {
+    let mut keys = PoolVec::four_byte_elements();
+    unsafe { CONFIG_GET_KEYS.original()(cfg.address() as *const u32, keys.out_pointer() as *const u32, section) };
+    let begin = keys.begin();
+    let end = keys.end();
+    if begin == 0 || end <= begin {
+        return Vec::new();
+    }
+    (begin..end).step_by(4).map(get_from_memory::<u32>).collect()
+}
+
+/// Port of `ZTItem::loadCharacteristics` (`0x00464f00`).
+///
+/// Unconditionally queries all 12 keys under `[characteristics]`. Present integer keys update their
+/// corresponding `ZTItem` field while absent integer keys leave the existing memory untouched.
+/// The three boolean flags (`+0x1c..+0x1e`) are always written as `value == 1` (defaulting to `0`
+/// when absent), and `icon` (`+0x24`) is always assigned from the returned string (empty when
+/// absent). Returns `true` iff all 12 keys were present.
+pub fn load_characteristics(this_ptr: *const c_void, cfg_ptr: *const c_void) -> bool {
+    if this_ptr.is_null() || cfg_ptr.is_null() {
+        return false;
+    }
+    let this = this_ptr as u32;
+    let cfg = cfg_ptr as u32;
+    let item = unsafe { ref_from_memory::<ZTItem>(this_ptr as *const u32) };
+
+    let mut all_ok = true;
+
+    let read_i32 = |key: &[u8]| unsafe { config_get_int(cfg, key) };
+
+    if let Some(v) = read_i32(KEY_NAME_ID) {
+        write_live!(item, name_id, v);
+    } else {
+        all_ok = false;
+    }
+    if let Some(v) = read_i32(KEY_ADULT_HAPPY_DELTA) {
+        write_live!(item, adult_happy_delta, v);
+    } else {
+        all_ok = false;
+    }
+    if let Some(v) = read_i32(KEY_CHILD_HAPPY_DELTA) {
+        write_live!(item, child_happy_delta, v);
+    } else {
+        all_ok = false;
+    }
+    if let Some(v) = read_i32(KEY_HUNGER_DELTA) {
+        write_live!(item, hunger_delta, v);
+    } else {
+        all_ok = false;
+    }
+    if let Some(v) = read_i32(KEY_THIRST_DELTA) {
+        write_live!(item, thirst_delta, v);
+    } else {
+        all_ok = false;
+    }
+    if let Some(v) = read_i32(KEY_BATHROOM_DELTA) {
+        write_live!(item, bathroom_delta, v);
+    } else {
+        all_ok = false;
+    }
+    if let Some(v) = read_i32(KEY_ENERGY_DELTA) {
+        write_live!(item, energy_delta, v);
+    } else {
+        all_ok = false;
+    }
+
+    let consume_now = match read_i32(KEY_CONSUME_NOW) {
+        Some(v) => v,
+        None => {
+            all_ok = false;
+            0
+        }
+    };
+    let trash_when_consumed = match read_i32(KEY_TRASH_WHEN_CONSUMED) {
+        Some(v) => v,
+        None => {
+            all_ok = false;
+            0
+        }
+    };
+    let remove_when_consumed = match read_i32(KEY_REMOVE_WHEN_CONSUMED) {
+        Some(v) => v,
+        None => {
+            all_ok = false;
+            0
+        }
+    };
+
+    if let Some(v) = read_i32(KEY_CONSUMED_THOUGHT_ID) {
+        write_live!(item, consumed_thought_id, v);
+    } else {
+        all_ok = false;
+    }
+
+    let mut buf = [0u8; 512];
+    let (icon_ok, icon_ptr) = unsafe {
+        config_get_string(cfg, SECTION_CHARACTERISTICS.as_ptr(), KEY_ICON.as_ptr(), &mut buf)
+    };
+    if !icon_ok {
+        all_ok = false;
+    }
+
+    let icon_len = c_string_bytes(icon_ptr).len() as u32;
+    let icon_field = (this + std::mem::offset_of!(ZTItem, icon) as u32) as *const c_void;
+    unsafe {
+        ASSIGN_RANGE.original()(
+            icon_field,
+            icon_ptr as *const u32,
+            (icon_ptr + icon_len) as *const u8,
+            std::ptr::null(),
+        );
+    }
+
+    write_live!(item, consume_now, u8::from(consume_now == 1));
+    write_live!(item, trash_when_consumed, u8::from(trash_when_consumed == 1));
+    write_live!(item, remove_when_consumed, u8::from(remove_when_consumed == 1));
+
+    all_ok
+}
+
+/// Looks up an item in the global `DAT_006390c8` map by raw key bytes.
+fn get_item_by_bytes(key: &[u8]) -> u32 {
+    let map = item_map_addr();
+    if get_from_memory::<u32>(map) == 0 {
+        return 0;
+    }
+    match rb_string_map_find(map, key) {
+        Some(node) => get_from_memory::<u32>(node + STRING_MAP_VALUE),
+        None => 0,
+    }
+}
+
+/// Port of `ZTItem::getItem` (`0x004a84f3`).
+///
+/// `name_ptr` points to a vanilla `std::string` (`{begin, end, cap_end}`).
+pub fn get_item(name_ptr: *const u8) -> u32 {
+    if name_ptr.is_null() {
+        return 0;
+    }
+    let key = object_bytes(name_ptr as u32);
+    get_item_by_bytes(&key)
+}
+
+/// Port of `ZTItem::getItemByID` (`0x00449f50`).
+///
+/// Walks the global `DAT_006390c8` RB-tree in order and returns the first non-null `ZTItem*` whose
+/// `name_id` (`+0x00`) equals `id`, or null if none matches.
+pub fn get_item_by_id(id: i32) -> *const i32 {
+    let head = get_from_memory::<u32>(item_map_addr());
+    if head == 0 {
+        return std::ptr::null();
+    }
+    for node in walk_nodes(head) {
+        let item_ptr = get_from_memory::<u32>(node + STRING_MAP_VALUE);
+        if item_ptr != 0 && get_from_memory::<i32>(item_ptr) == id {
+            return item_ptr as *const i32;
+        }
+    }
+    std::ptr::null()
+}
+
+/// Port of `ZTItem::loadTypeMembers` (`0x00464b90`).
+///
+/// Scans `BFResource::find("items", ".cfg")`, parses each manifest's `[items]` section, and for
+/// each `key = path` either reloads characteristics on the existing `ZTItem` (opening `path` in a
+/// `ScratchConfig` and calling `loadCharacteristics` unconditionally, matching vanilla) or
+/// allocates and constructs a new `ZTItem` (`operator_new(0x30)` + `ZTItem::ZTItem`) and inserts
+/// `(key, item)` into `DAT_006390c8`. Returns `true` if at least one manifest `.cfg` succeeded
+/// `BFConfigFile::attempt`.
+pub fn load_type_members() -> bool {
+    let mut ok = false;
+    let mut value_buf = [0u8; 512];
+    let files = unsafe { ResourceSet::find_items_cfg() };
+
+    for path_ptr in files.path_ptrs() {
+        let mut path_nul = c_string_bytes(path_ptr);
+        path_nul.push(0);
+        let cfg = unsafe { ScratchConfig::new_empty() };
+        unsafe { cfg.release() };
+        if unsafe { cfg.attempt(&path_nul) } {
+            let keys = unsafe { config_keys(&cfg, SECTION_ITEMS.as_ptr()) };
+            for key_ptr in keys {
+                let (_, value_ptr) = unsafe {
+                    config_get_string(cfg.address(), SECTION_ITEMS.as_ptr(), key_ptr as *const u8, &mut value_buf)
+                };
+                let key_bytes = c_string_bytes(key_ptr);
+                let existing = get_item_by_bytes(&key_bytes);
+
+                let (item, created) = if existing == 0 {
+                    let raw = unsafe { OPERATOR_NEW.hooked()(ZTITEM_SIZE) as u32 };
+                    if raw == 0 {
+                        (0u32, true)
+                    } else {
+                        let constructed = unsafe {
+                            ZTITEM_CTOR.original()(raw as *const c_void, value_ptr as *const u8) as u32
+                        };
+                        (constructed, true)
+                    }
+                } else {
+                    let mut val_nul = c_string_bytes(value_ptr);
+                    val_nul.push(0);
+                    let item_cfg = unsafe { ScratchConfig::new_empty() };
+                    unsafe {
+                        item_cfg.release();
+                        let _ = item_cfg.attempt(&val_nul);
+                    }
+                    load_characteristics(existing as *const c_void, item_cfg.address() as *const c_void);
+                    unsafe {
+                        item_cfg.release();
+                        item_cfg.tear_down();
+                    }
+                    (existing, false)
+                };
+
+                if item != 0 && created {
+                    let map = item_map_addr();
+                    let (node, _) = rb_string_map_find_or_insert(map, &key_bytes, &|bytes| {
+                        VanillaString::from_bytes(bytes).release()
+                    });
+                    save_to_memory::<u32>(node + STRING_MAP_VALUE, item);
+                }
+            }
+            ok = true;
+        }
+        unsafe {
+            cfg.release();
+            cfg.tear_down();
+        }
+    }
+
+    ok
+}
+
+#[detour_mod]
+mod ztitem_detours {
+    use super::*;
+
+    #[detour(LOAD_CHARACTERISTICS)]
+    unsafe extern "thiscall" fn detour_load_characteristics(this: *const c_void, cfg: *const c_void) -> bool {
+        load_characteristics(this, cfg)
+    }
+
+    #[detour(LOAD_TYPE_MEMBERS)]
+    unsafe extern "stdcall" fn detour_load_type_members() -> bool {
+        load_type_members()
+    }
+
+    #[detour(GET_ITEM)]
+    unsafe extern "cdecl" fn detour_get_item(name: *const u8) -> u32 {
+        get_item(name)
+    }
+
+    #[detour(GET_ITEM_BY_ID)]
+    unsafe extern "cdecl" fn detour_get_item_by_id(id: i32) -> *const i32 {
+        get_item_by_id(id)
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        vec![
+            ("ZTItem::loadCharacteristics", LOAD_CHARACTERISTICS_DETOUR.is_enabled()),
+            ("ZTItem::loadTypeMembers", LOAD_TYPE_MEMBERS_DETOUR.is_enabled()),
+            ("ZTItem::getItem", GET_ITEM_DETOUR.is_enabled()),
+            ("ZTItem::getItemByID", GET_ITEM_BY_ID_DETOUR.is_enabled()),
+        ]
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod test_real {
+        use super::*;
+
+        pub(crate) unsafe fn load_characteristics(this: *const c_void, cfg: *const c_void) -> bool {
+            unsafe { LOAD_CHARACTERISTICS_DETOUR.call(this, cfg) }
+        }
+
+        pub(crate) unsafe fn load_type_members() -> bool {
+            unsafe { LOAD_TYPE_MEMBERS_DETOUR.call() }
+        }
+
+        pub(crate) unsafe fn get_item(name: *const u8) -> u32 {
+            unsafe { GET_ITEM_DETOUR.call(name) }
+        }
+
+        pub(crate) unsafe fn get_item_by_id(id: i32) -> *const i32 {
+            unsafe { GET_ITEM_BY_ID_DETOUR.call(id) }
+        }
+    }
+}
+
+pub fn init() {
+    if let Err(e) = unsafe { ztitem_detours::init_detours() } {
+        error!("Failed to initialize ztitem detours: {e:?}");
+    }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod live_support {
+    pub(crate) use super::ztitem_detours::{detour_status, test_real};
+}

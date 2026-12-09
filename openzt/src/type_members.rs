@@ -23,9 +23,9 @@
 //! - `ZTAnimalType::loadTypeMembers` (`0x004be6ff`)
 //! - `ZTStaffType::loadTypeMembers` (`0x0051b581`)
 //!
-//! Left vanilla (per stage 0 decision; scheduled for follow-up stage 5):
-//! - `ZTItem::loadTypeMembers` (`0x00464b90`): `ZTItem` has no per-class plan and zero types in
-//!   the stock install, so no live fixture or snapshot can cover it without synthetic configs.
+//! Ported separately in `ztitem.rs` (`type-loaders-followup-plan.md` stage 5):
+//! - `ZTItem::loadTypeMembers` (`0x00464b90`): `ZTItem` is a standalone 48-byte item record stored
+//!   in its own global `std::map<std::string, ZTItem*>` (`DAT_006390c8`), not a `BFEntityType`.
 //!
 //! Deliberate safety improvements over vanilla:
 //! - `ZTAnimalType::loadTypeMembers` null-guards `animal` before reading `cNameID` (`+0x1ec`)

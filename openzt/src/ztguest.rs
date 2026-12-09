@@ -28,7 +28,6 @@ use std::ffi::c_void;
 use openzt_detour::FunctionDef;
 use openzt_detour::generated::{
     standalone::{IS_ENERGY_SATISFIER, IS_TRASH_SATISFIER},
-    ztitem::GET_ITEM_BY_ID,
     msvc_std_vectoruchar::INSERT_N as BYTE_VECTOR_INSERT,
     bfentity::{GET_COLOR_REP_INFO as BFENTITY_GET_COLOR_REP_INFO, GET_TILE as BFENTITY_GET_TILE},
     ztguest::{
@@ -941,7 +940,7 @@ impl ZTGuest {
                 if !ok {
                     return false;
                 }
-                if id != 0 && unsafe { GET_ITEM_BY_ID.original()(id as i32) }.is_null() {
+                if id != 0 && crate::ztitem::get_item_by_id(id as i32).is_null() {
                     id = 0;
                 }
                 if Self::vector_len(items, 4) < LOAD_MAX_SMALL_VECTOR {

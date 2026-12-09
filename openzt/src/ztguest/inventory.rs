@@ -7,7 +7,6 @@
 
 use crate::util::virtual_method;
 use openzt_detour::generated::{
-    ztitem::GET_ITEM_BY_ID,
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztguest::{ADD_VISITED_SITE, GET_ITEM},
     ztworldmgr::{GET_NEED_FROM_INDEX, SATISFIES},
@@ -251,7 +250,7 @@ impl ZTGuest {
             if low_byte_bool(unsafe { SATISFIES.hooked()(building as i32, need.as_ptr() as *const i8, std::ptr::null()) }) {
                 let item = self.get_item(need.as_ptr() as u32);
                 if item as i32 > 0 {
-                    result = unsafe { GET_ITEM_BY_ID.original()(item as i32) } as u32;
+                    result = crate::ztitem::get_item_by_id(item as i32) as u32;
                 }
             }
             if need[0] != 0 {

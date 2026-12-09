@@ -222,6 +222,7 @@ pub fn init() {
         crate::ztstafftype_config::init();
         crate::ztguesttype_config::init();
         crate::type_members::init();
+        crate::ztitem::init();
         crate::bfoverlaytype::init();
         crate::ztscenerysubtypes::init();
 
