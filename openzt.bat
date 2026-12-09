@@ -148,7 +148,7 @@ cargo build --manifest-path !MANIFEST_PATH! --lib --target=i686-pc-windows-msvc 
 IF !errorlevel! NEQ 0 (
     echo.
     echo Build failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -238,7 +238,7 @@ SET SOURCE_DLL=target\i686-pc-windows-msvc\!BUILD_TYPE!\!DLL_NAME!
 REM Check source exists
 IF NOT EXIST "!SOURCE_DLL!" (
     echo Error: Built DLL not found at !SOURCE_DLL!
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b 1
 )
 
@@ -268,7 +268,7 @@ copy "!SOURCE_DLL!" "C:\Program Files (x86)\Microsoft Games\Zoo Tycoon\!DEST_NAM
 IF !errorlevel! NEQ 0 (
     echo.
     echo Copy failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -510,7 +510,7 @@ cargo rustdoc --manifest-path openzt/Cargo.toml --lib --target i686-pc-windows-m
 IF !errorlevel! NEQ 0 (
     echo.
     echo Documentation generation failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -541,7 +541,7 @@ IF "!CONSOLE_ARGS!"=="" (
 IF !errorlevel! NEQ 0 (
     echo.
     echo Console failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -578,7 +578,7 @@ cargo check --manifest-path !CHECK_MANIFEST! --target i686-pc-windows-msvc !CHEC
 IF !errorlevel! NEQ 0 (
     echo.
     echo Cargo check failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -612,7 +612,7 @@ cargo clippy --manifest-path !CLIPPY_MANIFEST! --target i686-pc-windows-msvc !CL
 IF !errorlevel! NEQ 0 (
     echo.
     echo Clippy found issues
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -640,7 +640,7 @@ cargo test --manifest-path openzt/Cargo.toml --target i686-pc-windows-msvc !TEST
 IF !errorlevel! NEQ 0 (
     echo.
     echo Tests failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -668,7 +668,7 @@ cargo update --workspace !UPDATE_ARGS!
 IF !errorlevel! NEQ 0 (
     echo.
     echo Cargo update failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -695,7 +695,7 @@ cargo tree --workspace !TREE_ARGS!
 IF !errorlevel! NEQ 0 (
     echo.
     echo Cargo tree failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 

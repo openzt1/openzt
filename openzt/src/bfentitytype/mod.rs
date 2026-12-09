@@ -16,6 +16,7 @@ mod wrapper;
 #[allow(unused_imports)]
 pub use ambient::*;
 pub use base::*;
+pub(crate) use config::{get_array, get_string};
 #[allow(unused_imports)]
 pub use fence::*;
 #[allow(unused_imports)]

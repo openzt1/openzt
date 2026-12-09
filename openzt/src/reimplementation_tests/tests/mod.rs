@@ -70,6 +70,7 @@ pub(crate) mod ztanimaltype_registry;
 pub(crate) mod ztscenerytype;
 pub(crate) mod ztscenerytype_config;
 pub(crate) mod ztbuildingtype_config;
+pub(crate) mod ztanimaltype_config;
 pub(crate) mod ztscenerytype_factory;
 pub(crate) mod ztscenerytype_roots;
 pub(crate) mod bfoverlaytype;
