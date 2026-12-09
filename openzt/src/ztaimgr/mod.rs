@@ -59,7 +59,7 @@ use openzt_detour::generated::{
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     gxlleanim::DESTRUCTOR as GXLLEANIM_DESTRUCTOR,
     gxlleanimset::RELEASE_0 as GXLLEANIMSET_RELEASE,
-    msvc_std_tree20::CLEAR as TREE20_CLEAR,
+    msvc_std_tree20::CLEAR_1 as TREE20_CLEAR,
     msvc_std_vector_t_28::VECTOR_T_28,
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE_N_28},
     ztaimgr::{CREATE as ZTAIMGR_CREATE, INIT_AIPARAMS as ZTAIMGR_INIT_AIPARAMS},

@@ -188,9 +188,9 @@ unsafe fn assign_string(string: u32, text: u32) {
 
 /// One integer key read from `section` (a NUL-terminated buffer) into the field at `offset`, with the type's own config.
 unsafe fn read_int(this: u32, section: &[u8], key_rva: u32, offset: u32) -> bool {
-    low_byte_bool(unsafe {
+    unsafe {
         GET_INT.hooked()(this as *const u32, section.as_ptr() as *const i8, rva(key_rva) as *const i8, (this + offset) as *mut i32, std::ptr::null(), false)
-    })
+    }
 }
 
 unsafe fn default_subtype_stage(this: u32, mut ok: bool, load: LoadFn) -> bool {
@@ -319,7 +319,7 @@ pub(crate) unsafe fn keeper_load_characteristics(this: u32, prefix_string: u32, 
         let clean_time = unsafe { read_int(this, &integers, names::KEY_CLEAN_TIME_RVA, KEEPER_CLEAN_TIME) };
         let heal_units = unsafe { read_int(this, &integers, names::KEY_HEAL_UNITS_SECOND_RVA, KEEPER_HEAL_UNITS_SECOND) };
         let food_per_tile = unsafe { read_int(this, &integers, names::KEY_FOOD_PER_TILE_RVA, KEEPER_FOOD_PER_TILE) };
-        let sickly = low_byte_bool(unsafe {
+        let sickly = unsafe {
             GET_INT.hooked()(
                 this as *const u32,
                 integers.as_ptr() as *const i8,
@@ -328,7 +328,7 @@ pub(crate) unsafe fn keeper_load_characteristics(this: u32, prefix_string: u32, 
                 std::ptr::null(),
                 false,
             )
-        });
+        };
         ok = food_units & clean_time & heal_units & food_per_tile & sickly;
         unsafe {
             read_int(this, &integers, names::KEY_CLEAN_TANK_PCT_RVA, KEEPER_CLEAN_TANK_PCT);

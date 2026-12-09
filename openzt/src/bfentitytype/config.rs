@@ -314,8 +314,8 @@ mod detours {
     use super::*;
 
     #[detour(GET_INT)]
-    unsafe extern "thiscall" fn get_int_detour(this: *const u32, section: *const i8, key: *const i8, out: *const i32, config: *const u32, log_error: bool) -> u32 {
-        unsafe { get_int(this as u32, section as u32, key as u32, out as u32, config as u32, log_error) as u32 }
+    unsafe extern "thiscall" fn get_int_detour(this: *const u32, section: *const i8, key: *const i8, out: *const i32, config: *const u32, log_error: bool) -> bool {
+        unsafe { get_int(this as u32, section as u32, key as u32, out as u32, config as u32, log_error) }
     }
 
     #[detour(LOAD_CHARACTERISTICS)]
@@ -336,7 +336,7 @@ mod detours {
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
-        pub(crate) fn get_int(this: u32, section: u32, key: u32, out: u32, config: u32, log_error: bool) -> u32 {
+        pub(crate) fn get_int(this: u32, section: u32, key: u32, out: u32, config: u32, log_error: bool) -> bool {
             unsafe { super::GET_INT_DETOUR.call(this as *const u32, section as *const i8, key as *const i8, out as *const i32, config as *const u32, log_error) }
         }
         pub(crate) fn load_characteristics(this: u32, section_holder: u32) -> bool {

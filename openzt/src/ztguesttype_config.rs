@@ -196,9 +196,9 @@ const GLOBAL_DEFAULTS: &[(u32, i32)] = &[
 ];
 
 unsafe fn read_key(this: u32, section: &[u8], key_rva: u32, offset: u32) -> bool {
-    low_byte_bool(unsafe {
+    unsafe {
         GET_INT.hooked()(this as *const u32, section.as_ptr() as *const i8, rva(key_rva) as *const i8, (this + offset) as *mut i32, std::ptr::null(), false)
-    })
+    }
 }
 
 /// Appends every element of the int list `key` of `section` to the vector header at `target`, one `push_back` at a time,
@@ -441,7 +441,7 @@ pub(crate) unsafe fn load_global_characteristics(this: u32) -> bool {
         let integers = concat_section(&[], staff_names::SECTION_INTEGERS_RVA);
         if unsafe { keys_non_empty(config, &integers) } {
             for &(key_rva, global_rva) in GLOBAL_KEYS {
-                ok &= low_byte_bool(unsafe {
+                ok &= unsafe {
                     GET_INT.hooked()(
                         this as *const u32,
                         integers.as_ptr() as *const i8,
@@ -450,7 +450,7 @@ pub(crate) unsafe fn load_global_characteristics(this: u32) -> bool {
                         config as *const u32,
                         false,
                     )
-                });
+                };
             }
         }
         unsafe {

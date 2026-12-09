@@ -38,13 +38,13 @@ use openzt_detour::{
         gxmixer::{CONSTRUCTOR as MIXER_CONSTRUCTOR, SET_BASE_0 as MIXER_SET_BASE},
         standalone::{OPERATOR_DELETE, SET_NEEDS_ORDER_RECALCULATE},
         zttankexhibit::UPDATE_TANK_INFO,
+        msvc_std_vectorzttankwalldrawrecord::{FREE_BUFFER as DRAW_RECORD_FREE_BUFFER, PUSH_BACK as DRAW_RECORD_PUSH_BACK},
         zttankwall::{
             CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, IS_OPEN_PORTAL, IS_PORTAL, LOAD, MORPH, SAVE, SET_BOTH_EDGES_FENCE, SET_GATE_MIXERS, SET_IMAGES, SET_IS_COMBINED_CONNECTOR, SET_IS_OPEN_PORTAL,
             SET_IS_PORTAL, SET_LEFT_EDGE_FENCE, SET_MIDDLE_FENCE, SET_PORTAL_ANIMATION, SET_RIGHT_EDGE_FENCE, SET_WALL_HEIGHT, START_PORTAL_CLOSE_SOUND, START_PORTAL_OPEN_SOUND, UPDATE_ANIMATION,
             UPDATE_MIXER_FACING, VALIDATE_POSITION,
         },
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -129,11 +129,6 @@ const TYPE_OPEN_SOUND_ATTENUATION: u32 = 0x1c0;
 const TYPE_CLOSE_SOUND_NAME: u32 = 0x1a4;
 const TYPE_CLOSE_SOUND_ATTENUATION: u32 = 0x1bc;
 
-/// `vector<ZTTankWallDrawRecord>::push_back` (`0x44af96`): appends the record at the second argument.
-const DRAW_RECORD_PUSH_BACK: FunctionDef<unsafe extern "thiscall" fn(u32, u32)> = FunctionDef::new(0x0044_af96);
-/// `vector<ZTTankWallDrawRecord>::free_buffer` (`0x41218b`): returns the buffer to the pool; the second argument is the
-/// capacity in records. Does nothing for a null buffer.
-const DRAW_RECORD_FREE_BUFFER: FunctionDef<unsafe extern "stdcall" fn(u32, u32)> = FunctionDef::new(0x0041_218b);
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -339,7 +334,7 @@ pub(crate) unsafe fn set_portal_animation(this: u32, flag: bool) {
 
 /// Adds one draw record to the end of the wall's record vector, through vanilla's `push_back`.
 unsafe fn push_record(this: u32, record: [u32; 4]) {
-    unsafe { DRAW_RECORD_PUSH_BACK.original()(this + DRAW_BEGIN, record.as_ptr() as u32) };
+    unsafe { DRAW_RECORD_PUSH_BACK.original()((this + DRAW_BEGIN) as *const u32, record.as_ptr() as *const u32) };
 }
 
 /// `ZTTankWall::setImages` (`0x44a8b1`): empties the draw-record vector and refills it for the wall height. A wall of
@@ -570,7 +565,7 @@ pub(crate) unsafe fn destroy(this: u32) {
         release_sound(this, CLOSE_SOUND);
         release_sound(this, OPEN_SOUND);
         let (begin, capacity) = (word(this + DRAW_BEGIN), word(this + DRAW_CAPACITY));
-        DRAW_RECORD_FREE_BUFFER.original()(begin, ((capacity.wrapping_sub(begin) as i32) >> 4) as u32);
+        DRAW_RECORD_FREE_BUFFER.original()(begin as *const u32, (capacity.wrapping_sub(begin) as i32) >> 4);
         for mixer in MIXERS.into_iter().rev() {
             destroy_mixer(this + mixer);
         }

@@ -1400,7 +1400,7 @@ pub(crate) fn run_ztscenerysubtypes_constructors_test(failure_log: &mut Option<s
                         Class::Fence => { ztfencetype::DESTRUCTOR_1.original()(this as *const u32, 0); }
                         Class::Path => { ztpathtype::DESTRUCTOR_1.original()(this as *const u32, 0); }
                         Class::Food => { ztfoodtype::DESTRUCTOR_0.original()(this as *const u32, 0); }
-                        Class::Rubble => { ztrubbletype::DESTRUCTOR.original()(this as *const u32, 0); }
+                        Class::Rubble => { ztrubbletype::DESTRUCTOR_0.original()(this as *const u32, 0); }
                         Class::TankFilter => { zttankfiltertype::DESTRUCTOR_0.original()(this as *const u32, 0); }
                         _ => unreachable!(),
                     }

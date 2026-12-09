@@ -902,7 +902,7 @@ pub(crate) fn run_bfunittype_load_global_test(failure_log: &mut Option<std::fs::
 
     let before = pool_lengths();
     let real_done = real::load_global_characteristics(this);
-    let port_done = unsafe { crate::bfunittype::LOAD_GLOBAL_CHARACTERISTICS.hooked()(this as *const u32) };
+    let port_done = unsafe { openzt_detour::generated::bfunittype::LOAD_GLOBAL_CHARACTERISTICS.hooked()(this as *const u32) };
     expect(&mut failures, "flag set: real returns true", real_done, true);
     expect(&mut failures, "flag set: port returns true", port_done, 1);
     expect(&mut failures, "flag set: pools untouched", pool_lengths(), before);
@@ -916,7 +916,7 @@ pub(crate) fn run_bfunittype_load_global_test(failure_log: &mut Option<std::fs::
         let result = if pole < 2 {
             real::load_global_characteristics(this)
         } else {
-            let raw = unsafe { crate::bfunittype::LOAD_GLOBAL_CHARACTERISTICS.hooked()(this as *const u32) };
+            let raw = unsafe { openzt_detour::generated::bfunittype::LOAD_GLOBAL_CHARACTERISTICS.hooked()(this as *const u32) };
             raw != 0
         };
         let after = pool_lengths();

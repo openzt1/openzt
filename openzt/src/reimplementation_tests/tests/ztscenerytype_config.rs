@@ -29,7 +29,8 @@ use crate::reimplementation_tests::harness::{finish_test, write_battery_marker, 
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_rbtree::{rb_validate, walk_nodes};
 use crate::vanilla_string::{object_bytes, VanillaString};
-use crate::ztscenerytype_config::{live_support as config_live_support, live_support::real, PUSH_SATISFIER};
+use crate::ztscenerytype_config::{live_support as config_live_support, live_support::real};
+use openzt_detour::generated::ztbuildingtype::PUSH_SATISFIER;
 
 const MAX_FAILURES: usize = 40;
 pub(super) const TAIL_SEED_BASE: u32 = 0x5a5a_0000;
@@ -169,7 +170,7 @@ pub(crate) fn run_ztscenerytype_config_push_satisfier_test(failure_log: &mut Opt
             if pole == 0 {
                 real::push_satisfier(words[0], words[1], words[2]);
             } else {
-                unsafe { PUSH_SATISFIER.hooked()(words[0], words[1], words[2]) };
+                unsafe { PUSH_SATISFIER.hooked()(words[0] as *const u32, words[1] as i32, words[2] as i32) };
             }
             trace.push(decode_string_vector(vector));
         }

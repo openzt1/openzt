@@ -63,12 +63,11 @@ use openzt_detour::generated::{
     bfunit::CONSTRUCTOR as BFUNIT_CONSTRUCTOR,
     bfunittype::{
         CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, GET_SOUND_ROOT, IS_CAST_CLASS, IS_CLASS, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS,
-        LOAD_DATA, LOAD_ICONS_NOARGS, SET_IDLE_ANIMATION, VALIDATE_AIFILE,
+        LOAD_DATA, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS, SET_IDLE_ANIMATION, VALIDATE_AIFILE,
     },
     msvc_std_tree32::TREE32_FLAG,
     standalone::OPERATOR_NEW,
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -177,10 +176,6 @@ const DEFAULT_UNKNOWN_11C: u32 = 0x3dcc_cccd;
 const DEFAULT_UNKNOWN_120: u32 = 0x3f00_0000;
 const DEFAULT_UNKNOWN_124: u32 = 0x3f66_6666;
 
-/// `BFUnitType::loadGlobalCharacteristics` (`0x460006`) takes `this` and nothing on the stack (`RET`); `generated.rs`
-/// gives it a second parameter, which would make a detour pop four extra bytes.
-pub(crate) const LOAD_GLOBAL_CHARACTERISTICS: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u8> = FunctionDef::new(0x0046_0006);
-
 fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
 }
@@ -279,9 +274,9 @@ fn with_slash(text: &[u8]) -> Vec<u8> {
 
 /// `BFEntityType::getInt` (the port, `.hooked()`) on the type's own config unless `config` is given.
 unsafe fn get_int(this: u32, section: &[u8], key_rva: u32, out: u32, config: u32, log_error: bool) -> bool {
-    low_byte_bool(unsafe {
+    unsafe {
         ENTITY_GET_INT.hooked()(this as *const u32, section.as_ptr() as *const i8, module_address(key_rva) as *const i8, out as *const i32, config as *const u32, log_error)
-    })
+    }
 }
 
 /// A `u16` animation speed: `getInt` into a scratch int, stored only when the key is present.

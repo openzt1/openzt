@@ -819,7 +819,7 @@ pub(crate) unsafe fn load_global_characteristics(this: u32) -> bool {
         let section = concat_section(&[], names::SECTION_INTEGERS_RVA);
         if unsafe { keys_non_empty(config.address(), &section) } {
             for &(key_rva, global_rva, required) in GLOBAL_KEYS {
-                let found = low_byte_bool(unsafe {
+                let found = unsafe {
                     GET_INT.hooked()(
                         this as *const u32,
                         section.as_ptr() as *const i8,
@@ -828,7 +828,7 @@ pub(crate) unsafe fn load_global_characteristics(this: u32) -> bool {
                         config.address() as *const u32,
                         required,
                     )
-                });
+                };
                 if required {
                     ok &= found;
                 }
@@ -1002,7 +1002,7 @@ const EGG_AND_FOOTPRINT_KEYS: &[IntKey] = &[
 unsafe fn read_int_key(this: u32, config: u32, section: &[u8], entry: &IntKey, log_error: bool, ok: &mut bool) {
     let cfg = if entry.explicit_config { config } else { 0 };
     let log = entry.required && log_error;
-    let found = low_byte_bool(unsafe {
+    let found = unsafe {
         GET_INT.hooked()(
             this as *const u32,
             section.as_ptr() as *const i8,
@@ -1011,7 +1011,7 @@ unsafe fn read_int_key(this: u32, config: u32, section: &[u8], entry: &IntKey, l
             cfg as *const u32,
             log,
         )
-    });
+    };
     if entry.required {
         *ok &= found;
     }
@@ -1025,7 +1025,7 @@ unsafe fn read_int_keys(this: u32, config: u32, section: &[u8], table: &[IntKey]
 
 unsafe fn read_flag_byte(this: u32, section: &[u8], key_rva: u32, offset: u32) -> bool {
     let mut value = 0i32;
-    let found = low_byte_bool(unsafe {
+    let found = unsafe {
         GET_INT.hooked()(
             this as *const u32,
             section.as_ptr() as *const i8,
@@ -1034,7 +1034,7 @@ unsafe fn read_flag_byte(this: u32, section: &[u8], key_rva: u32, offset: u32) -
             std::ptr::null(),
             false,
         )
-    });
+    };
     if found {
         save_to_memory::<u8>(this + offset, (value == 1) as u8);
     }
@@ -1098,7 +1098,7 @@ unsafe fn load_strings_section(this: u32, config: u32, prefix: &[u8], ok: &mut b
 }
 
 unsafe fn load_integers_head(this: u32, config: u32, section: &[u8], log_error: bool, ok: &mut bool) {
-    let found_family = low_byte_bool(unsafe {
+    let found_family = unsafe {
         GET_INT.hooked()(
             this as *const u32,
             section.as_ptr() as *const i8,
@@ -1107,8 +1107,8 @@ unsafe fn load_integers_head(this: u32, config: u32, section: &[u8], log_error: 
             config as *const u32,
             log_error,
         )
-    });
-    let found_genus = low_byte_bool(unsafe {
+    };
+    let found_genus = unsafe {
         GET_INT.hooked()(
             this as *const u32,
             section.as_ptr() as *const i8,
@@ -1117,7 +1117,7 @@ unsafe fn load_integers_head(this: u32, config: u32, section: &[u8], log_error: 
             config as *const u32,
             log_error,
         )
-    });
+    };
     save_to_memory::<u32>(this + SPECIES, read_u32(this + NAME_ID));
 
     let loaded_family = unsafe { load_string_from_app(this, read_u32(this + FAMILY), this + FAMILY_NAME, log_error) };
@@ -1158,7 +1158,7 @@ unsafe fn load_integers_mid(this: u32, config: u32, section: &[u8], log_error: b
     unsafe { read_int_key(this, config, section, &req(names::KEY_TREE_PREF_RVA, 0x34c), log_error, ok) };
 
     let mut food_type = 0i32;
-    if low_byte_bool(unsafe {
+    if unsafe {
         GET_INT.hooked()(
             this as *const u32,
             section.as_ptr() as *const i8,
@@ -1167,7 +1167,7 @@ unsafe fn load_integers_mid(this: u32, config: u32, section: &[u8], log_error: b
             std::ptr::null(),
             false,
         )
-    }) {
+    } {
         save_to_memory::<i32>(this + KEEPER_FOOD_TYPE, food_type);
     }
 
@@ -1204,7 +1204,7 @@ unsafe fn load_flags_and_eggs(this: u32, config: u32, section: &[u8], log_error:
     }
 
     let mut avoid_edges = 0i32;
-    if low_byte_bool(unsafe {
+    if unsafe {
         GET_INT.hooked()(
             this as *const u32,
             section.as_ptr() as *const i8,
@@ -1213,7 +1213,7 @@ unsafe fn load_flags_and_eggs(this: u32, config: u32, section: &[u8], log_error:
             std::ptr::null(),
             false,
         )
-    }) {
+    } {
         save_to_memory::<i32>(this + AVOID_EDGES, avoid_edges);
     }
 

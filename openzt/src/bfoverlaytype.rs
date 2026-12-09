@@ -291,7 +291,7 @@ pub(crate) unsafe fn ambient_load_characteristics_noargs(this: u32) -> bool {
 
     let integers = module_address(SECTION_INTEGERS_RVA) as *const i8;
     let get_int = |key_rva: u32, out: u32| -> bool {
-        low_byte_bool(unsafe {
+        unsafe {
             ENTITY_GET_INT.hooked()(
                 this as *const u32,
                 integers,
@@ -300,7 +300,7 @@ pub(crate) unsafe fn ambient_load_characteristics_noargs(this: u32) -> bool {
                 std::ptr::null(),
                 false,
             )
-        })
+        }
     };
 
     let mut ok = low_byte_bool(unsafe { ENTITY_LOAD_CHARACTERISTICS_NOARGS.hooked()(this as *const u32) });

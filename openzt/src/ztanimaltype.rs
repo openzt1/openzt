@@ -61,8 +61,6 @@
 //!   `compatible_animals_names` and `suitable_objects_names` when they hold at least one word. With no `cPrefIconID` names the
 //!   id is `0`. Vanilla stores the `n`th id at `+0x474 + 4n`, so a second name would overwrite `anim_root`'s begin pointer;
 //!   the port converts every name, as vanilla does, and stores only the first id.
-//!   The three helpers have no `generated.rs` entry yet, so they are local `FunctionDef`s, to be replaced after the next
-//!   regeneration.
 //! - `changeCharacteristic` (`0x59ac90`) reaches its six cases through a jump table at `0x59acd0` (entries
 //!   `0x59ad31`, `0x59ad0f`, `0x59af66`, `0x59acad`, `0x59b1b2`, `0x59b2ad`: the asm block order is not the case order). Kind
 //!   `0` finds the keeper types with the world manager's `findTypes` (vtable `+0x14`, class tag `CAST_ZTKeeper`, null category
@@ -83,7 +81,8 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfentitytype::{FIND_ANIM, IS_USER_TYPE},
+    bfcategory::SET_FROM_STRING_LIST,
+    bfentitytype::{CONVERT_LIST_TO_INTS, CONVERT_STRING_TO_ID, FIND_ANIM, IS_USER_TYPE, SET_CHARACTERISTIC},
     standalone::OPERATOR_NEW,
     ztanimal::CONSTRUCTOR as ZTANIMAL_CONSTRUCTOR,
     ztanimaltype::{
@@ -94,7 +93,6 @@ use openzt_detour::generated::{
     ztui_staffinfo::FORCE_UIUPDATE as STAFFINFO_FORCE_UIUPDATE,
     ztunittype::SET_IDLE_ANIMATION as UNIT_SET_IDLE_ANIMATION,
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -107,7 +105,7 @@ use crate::vanilla_string::object_bytes;
 use crate::ztanimal::{ZTAnimal, ANIMAL_SIZE};
 use crate::zthabitat::next_game_random;
 use crate::ztunittype::{is_cast_class as unit_is_cast_class, is_class as unit_is_class, load_data as unit_load_data};
-use crate::ztunittypes::{class_tag as unit_type_class_tag, TypeClass, SET_CHARACTERISTIC};
+use crate::ztunittypes::{class_tag as unit_type_class_tag, TypeClass};
 
 /// `CAST_ZTAnimal`, the class-tag string object `getClass` returns, as an RVA from the `zoo.exe` base.
 pub(crate) const CLASS_TAG_RVA: u32 = 0x0023_8690;
@@ -258,15 +256,6 @@ pub(crate) unsafe fn create_entity(this: u32) -> u32 {
     unsafe { ZTANIMAL_CONSTRUCTOR.hooked()(memory as *const u32, this) as u32 }
 }
 
-/// `BFEntityType::convertListToInts` (`0x597886`): converts the names of the string list at `list` (null or empty is a
-/// no-op) into ids and stores them in the `{begin, end, capacity}` vector at `out`.
-pub(crate) const CONVERT_LIST_TO_INTS: FunctionDef<unsafe extern "stdcall" fn(u32, u32)> = FunctionDef::new(0x0059_7886);
-/// `BFEntityType::convertStringToID` (`0x59779f`): a number from `100` up is itself, anything else is looked up (and
-/// registered with id `0` when new) in the user-type map at `0x6435a0`. Cdecl; the `ECX` it is called with is unused.
-const CONVERT_STRING_TO_ID: FunctionDef<unsafe extern "cdecl" fn(u32) -> i32> = FunctionDef::new(0x0059_779f);
-/// `BFCategory::setFromStringList` (`0x5977c4`): sets the `map<int, int>` category at `this` from the `{id name, value}`
-/// pairs of the string list at `list`.
-const SET_FROM_STRING_LIST: FunctionDef<unsafe extern "thiscall" fn(u32, u32)> = FunctionDef::new(0x0059_77c4);
 
 /// `ZTAnimalType::loadData` (`0x4b6381`): `ZTUnitType::loadData`'s body, step for step.
 pub(crate) unsafe fn load_data(this: u32) {
@@ -279,14 +268,14 @@ pub(crate) unsafe fn resolve_user_types(this: u32) {
     if !unsafe { IS_USER_TYPE.hooked()(this as *const u32) } {
         return;
     }
-    unsafe { CONVERT_LIST_TO_INTS.hooked()(get_from_memory(this + PREY_NAMES), this + PREY) };
+    unsafe { CONVERT_LIST_TO_INTS.hooked()(get_from_memory::<u32>(this + PREY_NAMES) as *const i32, (this + PREY) as *const i32) };
 
     let icon_names: u32 = get_from_memory(this + PREF_ICON_ID_NAMES);
     let mut first_icon_id = 0i32;
     if icon_names != 0 {
         let (begin, end): (u32, u32) = (get_from_memory(icon_names), get_from_memory(icon_names + 4));
         for (index, name) in (begin..end).step_by(4).enumerate() {
-            let id = unsafe { CONVERT_STRING_TO_ID.hooked()(get_from_memory(name)) };
+            let id = unsafe { CONVERT_STRING_TO_ID.hooked()(get_from_memory::<u32>(name) as *const u8) };
             if index == 0 {
                 first_icon_id = id;
             }
@@ -297,7 +286,7 @@ pub(crate) unsafe fn resolve_user_types(this: u32) {
     for (names, category) in [(COMPATIBLE_ANIMALS_NAMES, COMPATIBLE_ANIMALS), (SUITABLE_OBJECTS_NAMES, SUITABLE_OBJECTS)] {
         let list: u32 = get_from_memory(this + names);
         if list != 0 && get_from_memory::<u32>(list + 4).wrapping_sub(get_from_memory::<u32>(list)) & !3 != 0 {
-            unsafe { SET_FROM_STRING_LIST.hooked()(this + category, list) };
+            unsafe { SET_FROM_STRING_LIST.hooked()((this + category) as *const u32, list as *const i32) };
         }
     }
 }
@@ -380,7 +369,7 @@ pub(crate) unsafe fn change_characteristic(this: u32, kind: i32, value: i32, cha
         5 => NUMBER_ANIMALS_MAX,
         _ => return,
     };
-    unsafe { SET_CHARACTERISTIC.hooked()(this, this + field, value, change_type) };
+    unsafe { SET_CHARACTERISTIC.hooked()((this + field) as *const i32, value, change_type as i32) };
     match kind {
         0 => unsafe { flag_keeper_types(this) },
         4 => unsafe { update_death_checks(this, value, change_type) },

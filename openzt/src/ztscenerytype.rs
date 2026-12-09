@@ -84,15 +84,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfconfigfile::GET_KEYS,
-    bfentitytype::{CONSTRUCTOR as BASE_CONSTRUCTOR, IS_USER_TYPE, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
+    bfentitytype::{CONSTRUCTOR as BASE_CONSTRUCTOR, CONVERT_LIST_TO_INTS, IS_USER_TYPE, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
     msvc_std_basic_string::BASIC_STRING_4,
+    msvc_std_list_ztbuildingupgrade::LIST_ZTBUILDING_UPGRADE as UPGRADE_LIST_CONSTRUCTOR,
+    msvc_std_vector_t_12::VECTOR_N_0X4162F6 as VECTOR_T_12_WITH_COUNT,
     msvc_std_vectorbyte::VECTORBYTE,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_4 as POOL_DEALLOCATE_WORDS},
     standalone::OPERATOR_NEW,
     ztbuilding::CONSTRUCTOR as ZTBUILDING_CONSTRUCTOR,
     ztscenery::CONSTRUCTOR as ZTSCENERY_CONSTRUCTOR,
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -105,7 +106,7 @@ use crate::ztbuilding::BUILDING_SIZE;
 use crate::ztscenery::ZTSCENERY_SIZE;
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 use crate::zthabitat::next_game_random;
-use crate::ztanimaltype::{class_tag as animal_class_tag, CONVERT_LIST_TO_INTS};
+use crate::ztanimaltype::class_tag as animal_class_tag;
 
 /// `CAST_ZTSceneryType`, the string object `ZTSceneryType::getClass` returns, as an RVA from the `zoo.exe` base.
 pub(crate) const SCENERY_TAG_RVA: u32 = 0x0023_8670;
@@ -166,9 +167,6 @@ const CATEGORY_NODE_SIZE: u32 = 0x18;
 const STRING_CAPACITY: u32 = 8;
 /// The three `std::string`s of `ZTBuildingType` (sound and animation names).
 const BUILDING_STRINGS: [u32; 3] = [0x1d0, 0x1dc, 0x1f0];
-/// `list<ZTBuildingUpgrade>::list()` (`0x4bbec4`, thiscall, `RET 4`): takes a head node from the `0x24`-byte pool bucket and
-/// links it to itself. The stack argument (an allocator reference) is never read.
-const UPGRADE_LIST_CONSTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(u32, u32)> = FunctionDef::new(0x004b_bec4);
 
 const SLOT_CAPACITY: u32 = offset_of!(ZTBuildingSlotType, capacity) as u32;
 const SLOT_USER_TYPE_IDS: u32 = offset_of!(ZTBuildingSlotType, user_type_ids) as u32;
@@ -182,10 +180,6 @@ const PATH_SEPARATOR: &[u8] = b"/";
 const SLOT_DEFAULT_CAPACITY: i32 = 1000;
 const SLOT_ORDER_COUNT: u32 = 4;
 
-/// `vector<12-byte element>::vector(count, &allocator)` (`0x4162f6`, thiscall, `RET 8`, returns `this`): zeroes the
-/// `{begin, end, capacity}` triple at `this`, then for a non-zero `count` takes `count * 12` bytes from the pool and sets
-/// `begin = end = buffer`, `capacity = buffer + count * 12`. The second argument is never read.
-const POSITION_VECTOR_WITH_CAPACITY: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32) -> u32> = FunctionDef::new(0x0041_62f6);
 
 const _: () = {
     assert!(UPGRADES == 0x168);
@@ -317,17 +311,17 @@ pub(crate) unsafe fn get_random_thought(this: u32) -> u32 {
 pub(crate) unsafe fn is_walkable_by(this: u32, entity: u32) -> u32 {
     let base = || unsafe { BASE_IS_WALKABLE_BY.hooked()(this as *const u32, entity as *const u32) };
     if entity == 0 {
-        return base();
+        return base() as u32;
     }
     let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
     if entity_type == 0 {
-        return base();
+        return base() as u32;
     }
     let is_cast_class: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(entity_type, VTABLE_IS_CAST_CLASS) };
     if !low_byte_bool(unsafe { is_cast_class(entity_type, animal_class_tag()) }) {
-        return base();
+        return base() as u32;
     }
-    if low_byte_bool(base()) {
+    if base() {
         return 1;
     }
     (get_from_memory::<u8>(this + RUBBLEABLE) != 0 && get_from_memory::<u8>(entity + ANIMAL_BLOCKED_BYTE) != 0) as u32
@@ -396,7 +390,7 @@ pub(crate) unsafe fn building_resolve_user_types(this: u32) {
     }
     let mut index = 0;
     while let Some(slot) = slot_record(this, index) {
-        unsafe { CONVERT_LIST_TO_INTS.hooked()(get_from_memory(slot + SLOT_USER_TYPE_NAMES), slot + SLOT_USER_TYPE_IDS) };
+        unsafe { CONVERT_LIST_TO_INTS.hooked()(get_from_memory::<u32>(slot + SLOT_USER_TYPE_NAMES) as *const i32, (slot + SLOT_USER_TYPE_IDS) as *const i32) };
         index += 1;
     }
 }
@@ -478,7 +472,7 @@ pub(crate) unsafe fn get_slot_entrances(this: u32, out: u32, index: u32) -> u32 
     let end: u32 = get_from_memory(record + SLOT_ENTRANCES + 4);
     let count = ((end.wrapping_sub(begin) as i32) / POSITION_SIZE as i32).max(0) as u32;
     let allocator_argument = 0u32;
-    unsafe { POSITION_VECTOR_WITH_CAPACITY.hooked()(out, count, &allocator_argument as *const u32 as u32) };
+    unsafe { VECTOR_T_12_WITH_COUNT.hooked()(out as *const u32, count as i32, &allocator_argument as *const u32 as *const std::ffi::c_void) };
     let buffer: u32 = get_from_memory(out);
     if buffer != 0 {
         for element in 0..count {
@@ -561,7 +555,7 @@ pub(crate) unsafe fn construct_building_type(this: u32, type_name: u32, subtype:
     unsafe {
         construct_scenery_type(this, type_name, subtype, config_path);
         zero_range(this + SCENERY_TYPE_SIZE, this + BUILDING_TYPE_SIZE);
-        UPGRADE_LIST_CONSTRUCTOR.original()(this + UPGRADES, 0);
+        UPGRADE_LIST_CONSTRUCTOR.original()((this + UPGRADES) as *const u32, std::ptr::null());
         for slot in BUILDING_STRINGS {
             construct_string(this + slot);
         }
@@ -795,25 +789,25 @@ mod building_detours {
     }
 }
 
-/// The three `ZTSceneryType` bodies the generated table files under `ztbuildingtype`; their own module so that a regeneration
+/// The three `ZTSceneryType` bodies `getSwims`, `getOnlySwims` and `getSoundRoot`, in their own module so that a regeneration
 /// which moves them only changes the import below.
 #[detour_mod]
 mod shared_detours {
     use super::*;
-    use openzt_detour::generated::ztbuildingtype::{GET_ONLY_SWIMS, GET_SOUND_ROOT, GET_SWIMS};
+    use openzt_detour::generated::ztscenerytype::{GET_ONLY_SWIMS, GET_SOUND_ROOT, GET_SWIMS};
 
     #[detour(GET_SWIMS)]
-    unsafe extern "thiscall" fn get_swims_detour(this: *const u32) -> u8 {
+    unsafe extern "thiscall" fn get_swims_detour(this: *const c_void) -> u8 {
         get_swims(this as u32)
     }
 
     #[detour(GET_ONLY_SWIMS)]
-    unsafe extern "thiscall" fn get_only_swims_detour(this: *const u32) -> u8 {
+    unsafe extern "thiscall" fn get_only_swims_detour(this: *const c_void) -> u8 {
         get_only_swims(this as u32)
     }
 
     #[detour(GET_SOUND_ROOT)]
-    unsafe extern "thiscall" fn get_sound_root_detour(this: *const u32, out: *const c_void) -> u32 {
+    unsafe extern "thiscall" fn get_sound_root_detour(this: *const c_void, out: *const c_void) -> u32 {
         unsafe { get_sound_root(this as u32, out as u32) }
     }
 
@@ -821,37 +815,32 @@ mod shared_detours {
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
         pub(crate) fn get_swims(this: u32) -> u8 {
-            unsafe { super::GET_SWIMS_DETOUR.call(this as *const u32) }
+            unsafe { super::GET_SWIMS_DETOUR.call(this as *const std::ffi::c_void) }
         }
         pub(crate) fn get_only_swims(this: u32) -> u8 {
-            unsafe { super::GET_ONLY_SWIMS_DETOUR.call(this as *const u32) }
+            unsafe { super::GET_ONLY_SWIMS_DETOUR.call(this as *const std::ffi::c_void) }
         }
         pub(crate) fn get_sound_root(this: u32, out: u32) -> u32 {
-            unsafe { super::GET_SOUND_ROOT_DETOUR.call(this as *const u32, out as *const std::ffi::c_void) }
+            unsafe { super::GET_SOUND_ROOT_DETOUR.call(this as *const std::ffi::c_void, out as *const std::ffi::c_void) }
         }
     }
 }
 
-/// The six `ZTBuildingType` slot queries. `getSlotLoc`, `getSlotExit` and `getSlotDrawLoc` are filed in `generated.rs` as
-/// returning nothing, but vanilla's `ZTBuilding::getSlotLoc`/`getSlotExit`/`getSlotDrawLoc` read the out pointer back from
-/// `EAX`, so their entries are redefined here with the real `-> out` return until a regeneration corrects them.
+/// The six `ZTBuildingType` slot queries.
 #[detour_mod]
 mod slot_detours {
     use super::*;
-    use openzt_detour::generated::ztbuildingtype::{GET_SLOT_ENTRANCES, GET_SLOT_IS_EXIT_ON_WATER, GET_SLOT_ORDERING};
+    use openzt_detour::generated::ztbuildingtype::{GET_SLOT_DRAW_LOC, GET_SLOT_ENTRANCES, GET_SLOT_EXIT, GET_SLOT_IS_EXIT_ON_WATER, GET_SLOT_LOC, GET_SLOT_ORDERING};
 
-    const GET_SLOT_LOC: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32) -> u32> = FunctionDef::new(0x005a_d2f1);
-    const GET_SLOT_EXIT: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32) -> u32> = FunctionDef::new(0x004a_7007);
-    const GET_SLOT_DRAW_LOC: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32, i32) -> u32> = FunctionDef::new(0x005a_94ec);
 
     #[detour(GET_SLOT_LOC)]
-    unsafe extern "thiscall" fn get_slot_loc_detour(this: u32, out: u32, index: u32) -> u32 {
-        unsafe { get_slot_loc(this, out, index) }
+    unsafe extern "thiscall" fn get_slot_loc_detour(this: *const u32, out: *const u32, index: u32) -> *const u32 {
+        unsafe { get_slot_loc(this as u32, out as u32, index) as *const u32 }
     }
 
     #[detour(GET_SLOT_EXIT)]
-    unsafe extern "thiscall" fn get_slot_exit_detour(this: u32, out: u32, index: u32) -> u32 {
-        unsafe { get_slot_exit(this, out, index) }
+    unsafe extern "thiscall" fn get_slot_exit_detour(this: *const u32, out: *const u32, index: u32) -> *const u32 {
+        unsafe { get_slot_exit(this as u32, out as u32, index) as *const u32 }
     }
 
     #[detour(GET_SLOT_ENTRANCES)]
@@ -865,8 +854,8 @@ mod slot_detours {
     }
 
     #[detour(GET_SLOT_DRAW_LOC)]
-    unsafe extern "thiscall" fn get_slot_draw_loc_detour(this: u32, out: u32, index: u32, order: i32) -> u32 {
-        unsafe { get_slot_draw_loc(this, out, index, order) }
+    unsafe extern "thiscall" fn get_slot_draw_loc_detour(this: *const u32, out: *const u32, index: u32, order: i32) -> *const u32 {
+        unsafe { get_slot_draw_loc(this as u32, out as u32, index, order) as *const u32 }
     }
 
     #[detour(GET_SLOT_IS_EXIT_ON_WATER)]
@@ -878,10 +867,10 @@ mod slot_detours {
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
         pub(crate) fn get_slot_loc(this: u32, out: u32, index: u32) -> u32 {
-            unsafe { super::GET_SLOT_LOC_DETOUR.call(this, out, index) }
+            unsafe { super::GET_SLOT_LOC_DETOUR.call(this as *const u32, out as *const u32, index) as u32 }
         }
         pub(crate) fn get_slot_exit(this: u32, out: u32, index: u32) -> u32 {
-            unsafe { super::GET_SLOT_EXIT_DETOUR.call(this, out, index) }
+            unsafe { super::GET_SLOT_EXIT_DETOUR.call(this as *const u32, out as *const u32, index) as u32 }
         }
         pub(crate) fn get_slot_entrances(this: u32, out: u32, index: u32) -> u32 {
             unsafe { super::GET_SLOT_ENTRANCES_DETOUR.call(this as *const u32, out as *const u32, index) as u32 }
@@ -890,7 +879,7 @@ mod slot_detours {
             unsafe { super::GET_SLOT_ORDERING_DETOUR.call(this as *const u32, index, order) as u32 }
         }
         pub(crate) fn get_slot_draw_loc(this: u32, out: u32, index: u32, order: i32) -> u32 {
-            unsafe { super::GET_SLOT_DRAW_LOC_DETOUR.call(this, out, index, order) }
+            unsafe { super::GET_SLOT_DRAW_LOC_DETOUR.call(this as *const u32, out as *const u32, index, order) as u32 }
         }
         pub(crate) fn get_slot_is_exit_on_water(this: u32, index: u32) -> u32 {
             unsafe { super::GET_SLOT_IS_EXIT_ON_WATER_DETOUR.call(this as *const u32, index) }

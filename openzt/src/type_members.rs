@@ -60,9 +60,8 @@ use openzt_detour::generated::{
     ztscenerytype::{CONSTRUCTOR as ZTSCENERYTYPE_CTOR, LOAD_TYPE_MEMBERS as SCENERY_LOAD_TYPE_MEMBERS},
     ztstafftype::LOAD_TYPE_MEMBERS as STAFF_LOAD_TYPE_MEMBERS,
     zttankfiltertype::{CONSTRUCTOR as ZTTANKFILTERTYPE_CTOR, LOAD_TYPE_MEMBERS as TANKFILTER_LOAD_TYPE_MEMBERS},
-    zttankwalltype::LOAD_TYPE_MEMBERS as TANKWALL_LOAD_TYPE_MEMBERS,
+    zttankwalltype::{CONSTRUCTOR as ZTTANKWALLTYPE_CTOR, LOAD_TYPE_MEMBERS as TANKWALL_LOAD_TYPE_MEMBERS},
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -91,9 +90,6 @@ const ENTITY_TYPE_IS_CAST_CLASS_SLOT: u32 = 0x18;
 /// `msvc_std::tree20::destroy` (`0x004f21c8`, renamed from `BFTile::meth_0x4f21c8`).
 const TREE20_DESTROY_ADDRESS: u32 = 0x004f_21c8;
 
-/// `ZTTankWallType::ZTTankWallType` (`0x0051d7dc`): named in live Ghidra, absent from `generated.rs`.
-const ZTTANKWALLTYPE_CTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *const i32, *const u8) -> *const u32> =
-    FunctionDef::new(0x0051_d7dc);
 
 // Instance sizes passed to vanilla's `operator_new`.
 const AMBIENT_TYPE_SIZE: u32 = 0x120;

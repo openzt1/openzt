@@ -356,17 +356,14 @@ fn run_getters(failures: &mut Vec<String>, label: &str, real_this: u32, port_thi
 
     let (mut real_out, mut port_out) = (SENTINEL, SENTINEL);
     take_get_class_calls();
-    let real_ret = real_config::get_int(real_this, args.section, args.key, &mut real_out as *mut u32 as u32, args.config, args.log_error) & 0xff;
+    let real_ret = real_config::get_int(real_this, args.section, args.key, &mut real_out as *mut u32 as u32, args.config, args.log_error);
     let real_calls = take_get_class_calls();
     let port_ret = unsafe { GET_INT.hooked()(port_this as *const u32, args.section as *const i8, args.key as *const i8, &mut port_out as *mut u32 as *const i32, args.config as *const u32, args.log_error) };
     let port_calls = take_get_class_calls();
     compare(failures, &format!("{label} getInt ret"), real_ret, port_ret);
-    if port_ret >> 8 != 0 {
-        fail(failures, format!("{label} getInt: port return has stray upper bytes {port_ret:#x}"));
-    }
     compare(failures, &format!("{label} getInt out"), real_out, port_out);
     compare(failures, &format!("{label} getInt getClass calls"), real_calls, port_calls);
-    let int_found = real_ret != 0;
+    let int_found = real_ret;
 
     let (mut real_out, mut port_out) = (SENTINEL, SENTINEL);
     take_get_class_calls();

@@ -63,14 +63,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use openzt_detour::generated::{
     bfconfigfile::{GET_FLOAT as CONFIG_GET_FLOAT, GET_INT as CONFIG_GET_INT, GET_INT_LIST, GET_STRING as CONFIG_GET_STRING, GET_STRING_LIST},
     bfentitytype::{
-        GET_INT as ENTITY_GET_INT, IS_USER_TYPE, IS_USER_TYPE_ID, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS,
+        GET_INT as ENTITY_GET_INT, GET_STRING as ENTITY_GET_STRING, IS_USER_TYPE, IS_USER_TYPE_ID, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS,
         LOAD_GLOBAL_CHARACTERISTICS as ENTITY_LOAD_GLOBAL_CHARACTERISTICS,
     },
     bfcategory::SET_FROM_INT_LIST,
+    ztbuildingtype::PUSH_SATISFIER,
     msvc_std_basic_string::ASSIGN_RANGE,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
 };
-use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -241,11 +241,6 @@ mod names {
 /// value up every new name gets `-1`.
 const USER_TYPE_COUNTER_LIMIT: u32 = 0x55ef;
 
-/// `BFEntityType::getString` (`0x4b486c`, thiscall, `RET 0x14`): `(section, key, out, config, log_error)`. `generated.rs`
-/// types the out pointer as `i8`; vanilla's own body is called, as the vanilla loader does.
-const ENTITY_GET_STRING: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32, u32, u32, u32) -> u32> = FunctionDef::new(0x004b_486c);
-/// `ZTBuildingType::pushSatisfier` (`0x460f66`): `__stdcall`, the string by value as three words.
-pub(crate) const PUSH_SATISFIER: FunctionDef<unsafe extern "stdcall" fn(u32, u32, u32)> = FunctionDef::new(0x0046_0f66);
 
 pub(crate) fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
@@ -365,7 +360,7 @@ pub(crate) unsafe fn building_load_global_characteristics(this: u32) -> bool {
         };
         for slot in (satisfiers.begin()..satisfiers.end()).step_by(4) {
             let name = VanillaString::from_bytes(&c_string_bytes(read_u32(slot))).release();
-            unsafe { PUSH_SATISFIER.hooked()(name[0], name[1], name[2]) };
+            unsafe { PUSH_SATISFIER.hooked()(name[0] as *const u32, name[1] as i32, name[2] as i32) };
         }
     }
     unsafe { config.release() };
@@ -472,9 +467,16 @@ unsafe fn set_esthetic_bonus(this: u32, list: &PoolVec) {
 unsafe fn load_info_image_name(this: u32) {
     let mut text = 0u32;
     let found = unsafe {
-        ENTITY_GET_STRING.original()(this, module_address(names::SECTION_STRINGS), module_address(names::KEY_INFO_IMAGE_NAME), &mut text as *mut u32 as u32, 0, 0)
+        ENTITY_GET_STRING.original()(
+            this as *const u32,
+            module_address(names::SECTION_STRINGS) as *const i8,
+            module_address(names::KEY_INFO_IMAGE_NAME) as *const i8,
+            &mut text as *mut u32 as *const i8,
+            std::ptr::null(),
+            false,
+        )
     };
-    if !low_byte_bool(found) {
+    if !found {
         return;
     }
     let length = c_string_bytes(text).len() as u32;
@@ -738,8 +740,8 @@ mod detours {
     }
 
     #[detour(PUSH_SATISFIER)]
-    unsafe extern "stdcall" fn push_satisfier_detour(begin: u32, end: u32, capacity: u32) {
-        unsafe { push_satisfier(begin, end, capacity) }
+    unsafe extern "stdcall" fn push_satisfier_detour(begin: *const u32, end: i32, capacity: i32) {
+        unsafe { push_satisfier(begin as u32, end as u32, capacity as u32) }
     }
 
     #[detour(SCENERY_LOAD_NOARGS)]
@@ -781,7 +783,7 @@ mod detours {
             unsafe { super::PATH_LOAD_GLOBAL_DETOUR.call(this as *const u32) }
         }
         pub(crate) fn push_satisfier(begin: u32, end: u32, capacity: u32) {
-            unsafe { super::PUSH_SATISFIER_DETOUR.call(begin, end, capacity) }
+            unsafe { super::PUSH_SATISFIER_DETOUR.call(begin as *const u32, end as i32, capacity as i32) }
         }
         pub(crate) fn scenery_load_noargs(this: u32) -> bool {
             unsafe { super::SCENERY_LOAD_NOARGS_DETOUR.call(this as *const std::ffi::c_void) }

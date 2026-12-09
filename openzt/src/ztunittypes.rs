@@ -50,8 +50,8 @@
 //!   keeper characteristic `1` changes `+0x200` and runs only for expansion `1`. Maintenance `0`/`1` change `+0x1f4`/`+0x1f8`
 //!   (bits 1 and 2); guide `0` changes `+0x1f8` (bit 1).
 //!   The port runs `setCharacteristic` and `forceUIUpdate` at their vanilla addresses (`.hooked()`, so a later port of either
-//!   is reached); `setCharacteristic` has no `generated.rs` entry yet, so it is a local `FunctionDef::new`, to be replaced by
-//!   `bfentitytype::SET_CHARACTERISTIC` after the next regeneration. The dirty bit is ORed into the low byte of
+//!   is reached); `setCharacteristic` is `bfentitytype::SET_CHARACTERISTIC`, a stdcall of `(field, value, change_type)`.
+//!   The dirty bit is ORed into the low byte of
 //!   `dirty_flags` only (vanilla's `OR byte ptr`), after the field change and before the panel refresh. The refresh touches
 //!   the byte `0x63885c` and the throttle word `0x643cd4` through `staffinfo::update(0)`; with no staff-info panel, or a
 //!   hidden one, the byte stays `1`.
@@ -63,9 +63,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::ffi::c_void;
 
-use openzt_detour::FunctionDef;
 use openzt_detour::generated::{
-    bfentitytype::GET_ANIM_ROOT as ENTITY_GET_ANIM_ROOT,
+    bfentitytype::{GET_ANIM_ROOT as ENTITY_GET_ANIM_ROOT, SET_CHARACTERISTIC},
     standalone::OPERATOR_NEW,
     ztui_staffinfo::FORCE_UIUPDATE as STAFFINFO_FORCE_UIUPDATE,
     zthelicopter::CONSTRUCTOR as ZTHELICOPTER_CONSTRUCTOR,
@@ -253,9 +252,6 @@ pub(crate) unsafe fn staff_get_sound_root(this: u32, out: u32) -> u32 {
     out
 }
 
-/// `BFEntityType::setCharacteristic` (`0x5b0fa3`): changes the `i32` at `field` by `value` (`change_type` `0` adds, `1` sets,
-/// `2` adds `field * value / 100`; anything else is a no-op). The `ECX` it is called with is unused, and it ends in `RET 0xc`.
-pub(crate) const SET_CHARACTERISTIC: FunctionDef<unsafe extern "thiscall" fn(u32, u32, i32, u32)> = FunctionDef::new(0x005b_0fa3);
 
 const EXPANSION_ID_OFFSET: u32 = std::mem::offset_of!(BFEntityType, expansion_id) as u32;
 const SLOW_RATE_OFFSET: u32 = std::mem::offset_of!(BFUnitType, slow_rate) as u32;
@@ -275,7 +271,7 @@ const DIRTY_BIT_THIRD: u8 = 4;
 /// The `setCharacteristic` / dirty bit / `forceUIUpdate` tail every `changeCharacteristic` case shares. The bit is ORed into
 /// the low byte of `dirty_flags` only, as vanilla's `OR byte ptr [ESI + 0x1f0]` does.
 unsafe fn change_field(this: u32, field_offset: u32, value: i32, change_type: u32, dirty_bit: u8) {
-    unsafe { SET_CHARACTERISTIC.hooked()(this, this + field_offset, value, change_type) };
+    unsafe { SET_CHARACTERISTIC.hooked()((this + field_offset) as *const i32, value, change_type as i32) };
     unsafe { mark_dirty_and_refresh(this, dirty_bit) };
 }
 
@@ -291,7 +287,7 @@ unsafe fn mark_dirty_and_refresh(this: u32, dirty_bit: u8) {
 pub(crate) unsafe fn keeper_change_characteristic(this: u32, characteristic: i32, value: i32, change_type: u32) {
     match characteristic {
         0 => {
-            unsafe { SET_CHARACTERISTIC.hooked()(this, this + SLOW_RATE_OFFSET, value, change_type) };
+            unsafe { SET_CHARACTERISTIC.hooked()((this + SLOW_RATE_OFFSET) as *const i32, value, change_type as i32) };
             let dirty_bit = match get_from_memory::<u8>(this + EXPANSION_ID_OFFSET) {
                 2 => DIRTY_BIT_FIRST,
                 1 => DIRTY_BIT_THIRD,

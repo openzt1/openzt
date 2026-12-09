@@ -23,12 +23,13 @@ use std::mem::{offset_of, size_of};
 
 use openzt_detour::generated::{
     ztbuildingtype::{
-        GET_CLASS as BUILDING_GET_CLASS, GET_ONLY_SWIMS, GET_SLOT_ENTRANCES, GET_SLOT_IS_EXIT_ON_WATER, GET_SLOT_ORDERING, GET_SOUND_ROOT, GET_SWIMS,
+        GET_CLASS as BUILDING_GET_CLASS, GET_SLOT_DRAW_LOC, GET_SLOT_ENTRANCES, GET_SLOT_EXIT, GET_SLOT_IS_EXIT_ON_WATER, GET_SLOT_LOC, GET_SLOT_ORDERING, GET_UPGRADE,
         IS_CAST_CLASS as BUILDING_IS_CAST_CLASS, IS_CLASS as BUILDING_IS_CLASS,
     },
-    ztscenerytype::{GET_CLASS, GET_HELP_ID, GET_NUM_THOUGHTS, GET_RANDOM_THOUGHT, IS_CAST_CLASS, IS_CLASS, IS_WALKABLE_BY, IS_ZOO_GATE},
+    ztscenerytype::{
+        GET_CLASS, GET_HELP_ID, GET_NUM_THOUGHTS, GET_ONLY_SWIMS, GET_RANDOM_THOUGHT, GET_SOUND_ROOT, GET_SWIMS, IS_CAST_CLASS, IS_CLASS, IS_WALKABLE_BY, IS_ZOO_GATE,
+    },
 };
-use openzt_detour::FunctionDef;
 
 use crate::bfentity::ENTITY_TYPE;
 use crate::bfentitytype::{BFEntityType, ZTBuildingSlotType, ZTBuildingType, ZTSceneryType};
@@ -86,11 +87,6 @@ const SLOT_DRAW_POSITIONS: u32 = offset_of!(ZTBuildingSlotType, draw_positions) 
 const SLOT_DRAW_ORDERS: u32 = offset_of!(ZTBuildingSlotType, draw_orders) as u32;
 const SLOT_SIZE: u32 = size_of::<ZTBuildingSlotType>() as u32;
 
-/// The three entries `generated.rs` files without the `-> out` return that vanilla's callers read from `EAX`.
-const GET_UPGRADE: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32) -> *const u32> = FunctionDef::new(0x0042_341c);
-const GET_SLOT_LOC: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32) -> u32> = FunctionDef::new(0x005a_d2f1);
-const GET_SLOT_EXIT: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32) -> u32> = FunctionDef::new(0x004a_7007);
-const GET_SLOT_DRAW_LOC: FunctionDef<unsafe extern "thiscall" fn(u32, u32, u32, i32) -> u32> = FunctionDef::new(0x005a_94ec);
 
 const HELP_ID: u32 = offset_of!(ZTSceneryType, help_id) as u32;
 pub(super) const NAME_ID: u32 = offset_of!(ZTSceneryType, name_id) as u32;
@@ -437,9 +433,9 @@ fn check_field_getters(failures: &mut Vec<String>, label: &str, this: u32) {
     expect(failures, &format!("{label} getHelpID port"), unsafe { GET_HELP_ID.hooked()(pointer) }, help_id);
     let (swims, only_swims): (u8, u8) = (get_from_memory(this + SWIMS), get_from_memory(this + ONLY_SWIMS));
     expect(failures, &format!("{label} getSwims real"), shared_real::get_swims(this), swims);
-    expect(failures, &format!("{label} getSwims port"), unsafe { GET_SWIMS.hooked()(pointer) }, swims);
+    expect(failures, &format!("{label} getSwims port"), unsafe { GET_SWIMS.hooked()(pointer as *const std::ffi::c_void) }, swims);
     expect(failures, &format!("{label} getOnlySwims real"), shared_real::get_only_swims(this), only_swims);
-    expect(failures, &format!("{label} getOnlySwims port"), unsafe { GET_ONLY_SWIMS.hooked()(pointer) }, only_swims);
+    expect(failures, &format!("{label} getOnlySwims port"), unsafe { GET_ONLY_SWIMS.hooked()(pointer as *const std::ffi::c_void) }, only_swims);
 }
 
 /// `getNumThoughts` and `getRandomThought` on `this`, real against port, including the RNG state each leaves. Returns the
@@ -679,7 +675,7 @@ pub(crate) fn run_ztscenerytype_live_types_test(failure_log: &mut Option<std::fs
             let (mut real_out, mut port_out) = (OutString::new(), OutString::new());
             let (real_address, port_address) = (real_out.address(), port_out.address());
             let real_returned = shared_real::get_sound_root(entity_type, real_address);
-            let port_returned = unsafe { GET_SOUND_ROOT.hooked()(entity_type as *const u32, port_address as *const std::ffi::c_void) };
+            let port_returned = unsafe { GET_SOUND_ROOT.hooked()(entity_type as *const std::ffi::c_void, port_address as *const std::ffi::c_void) };
             expect(&mut failures, &format!("{label} getSoundRoot real returns its out pointer"), real_returned, real_address);
             expect(&mut failures, &format!("{label} getSoundRoot port returns its out pointer"), port_returned, port_address);
             expect(&mut failures, &format!("{label} getSoundRoot text"), port_out.bytes(), real_out.bytes());
@@ -873,14 +869,14 @@ fn check_slot_queries(failures: &mut Vec<String>, label: &str, this: u32, covera
             failures,
             &format!("{label} getSlotLoc"),
             |out| slot_real::get_slot_loc(this, out, index),
-            |out| unsafe { GET_SLOT_LOC.hooked()(this, out, index) },
+            |out| unsafe { GET_SLOT_LOC.hooked()(this as *const u32, out as *const u32, index) as u32 },
             read_position(SLOT_POSITION),
         );
         check_position(
             failures,
             &format!("{label} getSlotExit"),
             |out| slot_real::get_slot_exit(this, out, index),
-            |out| unsafe { GET_SLOT_EXIT.hooked()(this, out, index) },
+            |out| unsafe { GET_SLOT_EXIT.hooked()(this as *const u32, out as *const u32, index) as u32 },
             read_position(SLOT_EXIT),
         );
 
@@ -928,7 +924,7 @@ fn check_slot_queries(failures: &mut Vec<String>, label: &str, this: u32, covera
                         failures,
                         &format!("{label} getSlotDrawLoc({order})"),
                         |out| slot_real::get_slot_draw_loc(this, out, index, order as i32),
-                        |out| unsafe { GET_SLOT_DRAW_LOC.hooked()(this, out, index, order as i32) },
+                        |out| unsafe { GET_SLOT_DRAW_LOC.hooked()(this as *const u32, out as *const u32, index, order as i32) as u32 },
                         expected,
                     );
                     coverage.draw_reads += 1;
@@ -938,7 +934,7 @@ fn check_slot_queries(failures: &mut Vec<String>, label: &str, this: u32, covera
                 // Vanilla dereferences the null draw-position pointer here, so only the port's zeros are checked.
                 for order in [0i32, 3] {
                     let out = OutPosition::new();
-                    let returned = unsafe { GET_SLOT_DRAW_LOC.hooked()(this, out.address(), index, order) };
+                    let returned = unsafe { GET_SLOT_DRAW_LOC.hooked()(this as *const u32, out.address() as *const u32, index, order) as u32 };
                     expect(failures, &format!("{label} getSlotDrawLoc({order}) without draw positions returns its out pointer"), returned, out.address());
                     expect(failures, &format!("{label} getSlotDrawLoc({order}) without draw positions"), out.position(), [0; 3]);
                     expect(failures, &format!("{label} getSlotDrawLoc({order}) without draw positions guard intact"), out.guard_intact(), true);
@@ -951,7 +947,7 @@ fn check_slot_queries(failures: &mut Vec<String>, label: &str, this: u32, covera
                         failures,
                         &format!("{label} getSlotDrawLoc({order}) out of range"),
                         |out| slot_real::get_slot_draw_loc(this, out, index, order),
-                        |out| unsafe { GET_SLOT_DRAW_LOC.hooked()(this, out, index, order) },
+                        |out| unsafe { GET_SLOT_DRAW_LOC.hooked()(this as *const u32, out as *const u32, index, order) as u32 },
                         [0; 3],
                     );
                 }

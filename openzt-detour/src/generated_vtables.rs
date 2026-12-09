@@ -28,7 +28,7 @@ pub struct BFEntityTypeVtable {
     pub slot_0x34: u32,   // unresolved
     pub load_bs_functions: unsafe extern "thiscall" fn(*const u32, *const u32, *const u32) -> u32,   // +0x38
     pub set_available: unsafe extern "thiscall" fn(*const u32, bool),   // +0x3c
-    pub is_walkable_by: unsafe extern "thiscall" fn(*const u32, *const u32) -> u32,   // +0x40
+    pub slot_0x40: u32,   // unresolved
     pub slot_0x44: u32,   // unresolved
     pub slot_0x48: u32,   // unresolved
     pub change_characteristic: unsafe extern "thiscall" fn(*const u32, i32, i32, u32),   // +0x4c
@@ -62,7 +62,6 @@ const _: () = assert!(offset_of!(BFEntityTypeVtable, create) == 0x24);
 const _: () = assert!(offset_of!(BFEntityTypeVtable, get_animations_ai_file) == 0x30);
 const _: () = assert!(offset_of!(BFEntityTypeVtable, load_bs_functions) == 0x38);
 const _: () = assert!(offset_of!(BFEntityTypeVtable, set_available) == 0x3c);
-const _: () = assert!(offset_of!(BFEntityTypeVtable, is_walkable_by) == 0x40);
 const _: () = assert!(offset_of!(BFEntityTypeVtable, change_characteristic) == 0x4c);
 const _: () = assert!(offset_of!(BFEntityTypeVtable, get_num_thoughts) == 0x50);
 const _: () = assert!(offset_of!(BFEntityTypeVtable, get_random_thought) == 0x54);

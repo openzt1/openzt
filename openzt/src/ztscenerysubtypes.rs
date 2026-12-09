@@ -81,7 +81,7 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfentitytype::{GET_ANIM_ROOT as BASE_GET_ANIM_ROOT, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
+    bfentitytype::{GET_ANIM_ROOT as BASE_GET_ANIM_ROOT, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY, SET_CHARACTERISTIC},
     msvc_std_vectorbyte::VECTORBYTE,
     poolalloc::ALLOCATE as POOL_ALLOCATE,
     standalone::OPERATOR_NEW,
@@ -111,7 +111,7 @@ use crate::ztrubble::ZTRUBBLE_SIZE;
 use crate::zttankfilter::ZTTANKFILTER_SIZE;
 use crate::zttankwall::ZTTANKWALL_SIZE;
 use crate::ztscenerytype::{scenery_is_cast_class, scenery_is_class};
-use crate::ztunittypes::{class_tag as unit_type_class_tag, TypeClass, SET_CHARACTERISTIC};
+use crate::ztunittypes::{class_tag as unit_type_class_tag, TypeClass};
 
 /// `CAST_ZTFence`, the string object `ZTFenceType::getClass` returns, as an RVA from the `zoo.exe` base.
 pub(crate) const FENCE_TAG_RVA: u32 = 0x0023_8660;
@@ -296,7 +296,7 @@ unsafe fn type_is_cast_class(entity_type: u32, tag: u32) -> bool {
 /// `ZTRubbleType::isWalkableBy` (`0x47c1dd`): the base answer's low byte when it is non-zero or `entity` is null; otherwise an
 /// animal whose type has a rampage start chance above zero is let through. Only the low byte of the result is defined.
 pub(crate) unsafe fn rubble_is_walkable_by(this: u32, entity: u32) -> u32 {
-    let base = unsafe { BASE_IS_WALKABLE_BY.hooked()(this as *const u32, entity as *const u32) } & 0xff;
+    let base = unsafe { BASE_IS_WALKABLE_BY.hooked()(this as *const u32, entity as *const u32) } as u32;
     if base != 0 || entity == 0 {
         return base;
     }
@@ -357,7 +357,7 @@ pub(crate) unsafe fn food_change_characteristic(this: u32, characteristic: i32, 
     let to_cents: f32 = get_from_memory(base + COST_TO_CENTS_RVA);
     let from_cents: f32 = get_from_memory(base + CENTS_TO_COST_RVA);
     let mut cents = x87_scaled_truncation(get_from_memory(this + SCENERY_PURCHASE_COST), to_cents);
-    unsafe { SET_CHARACTERISTIC.hooked()(this, &mut cents as *mut i32 as u32, value, change_type) };
+    unsafe { SET_CHARACTERISTIC.hooked()(&mut cents as *mut i32 as *const i32, value, change_type as i32) };
     save_to_memory::<f32>(this + SCENERY_PURCHASE_COST, x87_scaled_float(cents, from_cents));
 }
 

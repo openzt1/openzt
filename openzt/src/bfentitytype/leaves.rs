@@ -300,8 +300,8 @@ mod detours {
     }
 
     #[detour(IS_WALKABLE_BY)]
-    unsafe extern "thiscall" fn is_walkable_by_detour(this: *const u32, other: *const u32) -> u32 {
-        unsafe { is_walkable_by(this as u32, other as u32) }
+    unsafe extern "thiscall" fn is_walkable_by_detour(this: *const u32, other: *const u32) -> bool {
+        low_byte_bool(unsafe { is_walkable_by(this as u32, other as u32) })
     }
 
     #[detour(GET_ANIMATIONS_AIFILE)]
@@ -351,7 +351,7 @@ mod detours {
         pub(crate) fn set_available(this: u32, available: bool) {
             unsafe { super::SET_AVAILABLE_DETOUR.call(this as *const u32, available) }
         }
-        pub(crate) fn is_walkable_by(this: u32, other: u32) -> u32 {
+        pub(crate) fn is_walkable_by(this: u32, other: u32) -> bool {
             unsafe { super::IS_WALKABLE_BY_DETOUR.call(this as *const u32, other as *const u32) }
         }
         pub(crate) fn get_animations_ai_file(this: u32) -> u32 {
