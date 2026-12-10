@@ -37,6 +37,21 @@ use openzt_detour::{
             SET_GOAL_TARGET_POS as GOAL_SET_GOAL_TARGET_POS, SET_GOAL_TILE as GOAL_SET_GOAL_TILE,
             UPDATE as GOAL_UPDATE,
         },
+        bfoldgoal::{
+            CONSTRUCTOR as OLD_GOAL_CONSTRUCTOR, DESTRUCTOR_1 as OLD_GOAL_DESTRUCTOR_1,
+            DESTRUCTOR_2 as OLD_GOAL_DESTRUCTOR_2, UPDATE as OLD_GOAL_UPDATE,
+        },
+        bfoldsubgoal::{CONSTRUCTOR as OLD_SUB_GOAL_CONSTRUCTOR, UPDATE as OLD_SUB_GOAL_UPDATE},
+        bfsubgoal::{
+            CLEAR as SUB_GOAL_CLEAR, CLEAR_TARGET as SUB_GOAL_CLEAR_TARGET, CONSTRUCTOR as SUB_GOAL_CONSTRUCTOR,
+            DESTRUCTOR as SUB_GOAL_DESTRUCTOR, GET_DONE as SUB_GOAL_GET_DONE, GET_GOAL_ID as SUB_GOAL_GET_GOAL_ID,
+            GET_GOAL_TARGET_GRID_POS as SUB_GOAL_GET_GOAL_TARGET_GRID_POS,
+            GET_GOAL_TARGET_POS as SUB_GOAL_GET_GOAL_TARGET_POS, GET_GOAL_TILE as SUB_GOAL_GET_GOAL_TILE,
+            GET_TARGET_ENTITY as SUB_GOAL_GET_TARGET_ENTITY, IS_VALID as SUB_GOAL_IS_VALID,
+            REACHED_TARGET as SUB_GOAL_REACHED_TARGET, SET_DONE as SUB_GOAL_SET_DONE,
+            SET_GOAL_ID as SUB_GOAL_SET_GOAL_ID, SET_GOAL_TARGET_GRID_POS as SUB_GOAL_SET_GOAL_TARGET_GRID_POS,
+            SET_GOAL_TARGET_POS as SUB_GOAL_SET_GOAL_TARGET_POS, SET_GOAL_TILE as SUB_GOAL_SET_GOAL_TILE,
+        },
         msvc_std_basic_string::BASIC_STRING_0,
         poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
         standalone::OPERATOR_DELETE,
@@ -58,6 +73,12 @@ use crate::{
 const BFCOGGOAL_VTABLE_RVA: u32 = 0x0023_5430;
 /// `BFGoal`'s vtable (`0x006323c4`, 34 slots) as an RVA from `zoo.exe`.
 pub(crate) const BFGOAL_VTABLE_RVA: u32 = 0x0023_23c4;
+/// `BFSubGoal`'s vtable (`0x0063244c`, 34 slots) as an RVA from `zoo.exe`.
+pub(crate) const BFSUBGOAL_VTABLE_RVA: u32 = 0x0023_244c;
+/// `BFOldGoal`'s vtable (`0x0063233c`, 34 slots) as an RVA from `zoo.exe`.
+pub(crate) const BFOLDGOAL_VTABLE_RVA: u32 = 0x0023_233c;
+/// `BFOldSubGoal`'s vtable (`0x006322b4`, 34 slots) as an RVA from `zoo.exe`.
+pub(crate) const BFOLDSUBGOAL_VTABLE_RVA: u32 = 0x0023_22b4;
 /// Offset of the embedded `BFCogGoal` inside `BFUnit`.
 pub(crate) const UNIT_COG_GOAL_OFFSET: u32 = 0x15c;
 /// `GLOBAL_ZTWorldMgr` (`0x00638040`) as an RVA.
@@ -73,11 +94,14 @@ const GOAL_FACTORY_RVA: u32 = 0x0023_936c;
 /// The sentinel "no position" `IVec3` (`DAT_00639370..0x0063937c`).
 const NO_POSITION_RVA: u32 = 0x0023_9370;
 
-/// Local `FunctionDef` overrides for `generated::bfgoal` entries whose `.asm` tail-jumps into a `bool`-returning
-/// `BFCogGoal` method (`AL`), whereas `generated.rs` currently types them as returning `()`. Retyped to `bool` in
-/// Ghidra; remove once `generated.rs` is regenerated.
+/// Local `FunctionDef` overrides for `generated.rs` entries whose return type was mistyped as `()` in Ghidra
+/// (tail-jumps to `bool`-returning `BFCogGoal` methods, or scalar-deleting destructors returning `this` in `EAX`).
+/// Retyped in Ghidra; remove once `generated.rs` is regenerated.
 const BFGOAL_HAS_TARGET: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef::new(0x0049_8ced);
 const BFGOAL_REACHED_TARGET: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef::new(0x0043_6806);
+const BFSUBGOAL_HAS_TARGET: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef::new(0x0049_93ae);
+const BFOLDGOAL_DESTRUCTOR_0: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0043_ec54);
+const BFOLDSUBGOAL_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0043_ebf0);
 
 /// Embedded `BFMap` offset within `ZTWorldMgr`.
 const WORLD_MAP_OFFSET: u32 = 0x8;
@@ -95,9 +119,10 @@ const TILE_Z: u32 = 0x3c;
 /// `ZTAIMgr` clock field read by `BFCogGoal::set`.
 const AIMGR_CLOCK: u32 = 0xec;
 
-/// `BFEntity` world coordinates and `BFUnit` movement mode read by `reachedTarget`.
+/// `BFEntity` world coordinates and `BFUnit` movement/cog-invalid fields.
 const ENTITY_POS: u32 = 0x114;
 const UNIT_MOVE_MODE: u32 = 0x1bc;
+const UNIT_COG_INVALID: u32 = 0x20e;
 
 /// `BFGoal` aborted flag offset.
 const GOAL_ABORTED: u32 = 0x10;
@@ -106,11 +131,26 @@ const GOAL_ABORTED: u32 = 0x10;
 const TARGET_NAME_INIT_CAP: u32 = 8;
 
 /// `BFCogGoal` vtable slot offsets.
-mod cog_slots {
+pub(crate) mod cog_slots {
+    pub const VALID: u32 = 0x0;
     pub const HAS_TARGET: u32 = 0x4;
     pub const CLEAR_TARGET: u32 = 0xc;
+    pub const VALID_SUB: u32 = 0x10;
     pub const HAS_TARGET_SUB: u32 = 0x14;
     pub const CLEAR_TARGET_SUB: u32 = 0x1c;
+}
+
+/// `BFUnit` vtable slot offsets called by `BFOldGoal::update` and `BFOldSubGoal::update`.
+pub(crate) mod unit_slots {
+    pub const SKIP_GOAL_UPDATE: u32 = 0xac;
+    pub const ON_IDLE_DONE_1: u32 = 0x174;
+    pub const IS_MOVING: u32 = 0x184;
+    pub const ON_IDLE_DONE_2: u32 = 0x188;
+    pub const STOP_MOVING: u32 = 0x1d8;
+    pub const CHOOSE_TARGET: u32 = 0x1e0;
+    pub const CHOOSE_SUB_TARGET: u32 = 0x1e4;
+    pub const UPDATE_GOAL_STATUS: u32 = 0x1e8;
+    pub const UPDATE_SUB_GOAL_STATUS: u32 = 0x1ec;
 }
 
 /// `BFGoal` vtable slot offsets.
@@ -725,6 +765,34 @@ impl BFCogGoal {
         get_from_memory::<u32>(self.addr() + offset_of!(Self, target_tile) as u32) == tile
     }
 
+    /// Sub-goal counterpart of `reachedTarget()`, inlined into `BFSubGoal::reachedTarget` (`0x0049933b`).
+    pub(crate) fn reached_target_sub(&self) -> bool {
+        let owner = self.read_owner();
+        let move_mode: i32 = get_from_memory(owner + UNIT_MOVE_MODE);
+        if move_mode == 1 {
+            let unit_pos = IVec3::new(
+                get_from_memory(owner + ENTITY_POS),
+                get_from_memory(owner + ENTITY_POS + 4),
+                get_from_memory(owner + ENTITY_POS + 8),
+            );
+            return unit_pos == self.read_sub_target_pos();
+        }
+        if move_mode == 3 {
+            let mut unit_grid = [0i32; 3];
+            let ptr = unsafe { BFENTITY_GET_GRID_POS.hooked()(owner as *const u32, unit_grid.as_mut_ptr() as *const i32) };
+            let grid = IVec3::new(
+                get_from_memory(ptr as u32),
+                get_from_memory(ptr as u32 + 4),
+                get_from_memory(ptr as u32 + 8),
+            );
+            let mut target = IVec3::ZERO;
+            self.get_target_grid_pos_sub(&mut target);
+            return grid == target;
+        }
+        let tile = unsafe { BFENTITY_GET_TILE.hooked()(owner as *const u32) } as u32;
+        self.read_sub_target_tile() == tile
+    }
+
     /// `BFCogGoal::invalidateTarget()` (`0x005b2465`).
     pub(crate) fn invalidate_target(&self) {
         let goal = self.read_goal();
@@ -1309,9 +1377,119 @@ impl BFGoal {
         elapsed > cog.read_duration()
     }
 
+    /// `BFGoal::reachedTarget()` (`0x00436806`) and `BFSubGoal::reachedTarget()` (`0x0049933b`).
+    pub(crate) fn reached_target_for(&self, kind: GoalKind) -> bool {
+        match kind {
+            GoalKind::Main => self.cog_goal().reached_target(),
+            GoalKind::Sub => self.cog_goal().reached_target_sub(),
+        }
+    }
+
     /// `BFGoal::reachedTarget()` (`0x00436806`).
     pub(crate) fn reached_target(&self) -> bool {
-        self.cog_goal().reached_target()
+        self.reached_target_for(GoalKind::Main)
+    }
+
+    /// `BFOldGoal::update()` (`0x00436244`).
+    ///
+    /// Per-tick idle/legacy goal logic for any unit whose goal id falls outside `ZTGoalFactory`'s tables
+    /// (including `0` = cleared and `1` = idle).
+    pub(crate) fn old_goal_update(&self) {
+        let initial_unit = self.unit();
+        let cog_ptr = initial_unit.wrapping_add(UNIT_COG_GOAL_OFFSET);
+        let cog = unsafe { ref_from_memory::<BFCogGoal>(cog_ptr) };
+
+        let cog_valid = || {
+            let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(cog_ptr, cog_slots::VALID) };
+            low_byte_bool(unsafe { f(cog_ptr) })
+        };
+        let cog_has_target = || {
+            let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(cog_ptr, cog_slots::HAS_TARGET) };
+            low_byte_bool(unsafe { f(cog_ptr) })
+        };
+        let cog_valid_sub = || {
+            let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(cog_ptr, cog_slots::VALID_SUB) };
+            low_byte_bool(unsafe { f(cog_ptr) })
+        };
+
+        let unit_call_bool = |slot: u32| -> bool {
+            let u = self.unit();
+            let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(u, slot) };
+            low_byte_bool(unsafe { f(u) })
+        };
+        let unit_call_void = |slot: u32| {
+            let u = self.unit();
+            let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(u, slot) };
+            unsafe { f(u) };
+        };
+        let unit_stop_and_clear_invalid = || {
+            let u = self.unit();
+            let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32)>(u, unit_slots::STOP_MOVING) };
+            unsafe { f(u, 1, 1) };
+            save_to_memory(self.unit() + UNIT_COG_INVALID, 0u8);
+        };
+
+        if !cog_valid() || cog.read_done() || unit_call_bool(unit_slots::SKIP_GOAL_UPDATE) {
+            if get_from_memory::<u8>(self.unit() + UNIT_COG_INVALID) != 0 {
+                if (!cog_valid() || cog.read_done()) && unit_call_bool(unit_slots::IS_MOVING) {
+                    unit_stop_and_clear_invalid();
+                }
+                save_to_memory(self.unit() + UNIT_COG_INVALID, 0u8);
+            }
+        } else {
+            unit_call_void(unit_slots::UPDATE_GOAL_STATUS);
+            if !cog.read_done() {
+                let needs_target = if !cog_has_target() {
+                    true
+                } else {
+                    cog.read_target_id() != 0 && cog.read_target_tile() == 0
+                };
+                if needs_target && !cog_valid_sub() {
+                    unit_call_void(unit_slots::CHOOSE_TARGET);
+                    if cog.read_target_tile() == 0 && unit_call_bool(unit_slots::IS_MOVING) {
+                        unit_stop_and_clear_invalid();
+                    }
+                }
+            }
+        }
+
+        let goal_id = cog.read_goal_id();
+        if goal_id == 1 {
+            if cog.read_done() {
+                unit_call_void(unit_slots::ON_IDLE_DONE_1);
+                save_to_memory(self.unit() + UNIT_COG_INVALID, 0u8);
+                unit_call_void(unit_slots::ON_IDLE_DONE_2);
+            }
+        } else if goal_id == 0 && unit_call_bool(unit_slots::IS_MOVING) {
+            unit_stop_and_clear_invalid();
+        }
+    }
+
+    /// `BFOldSubGoal::update()` (`0x004361e8`).
+    pub(crate) fn old_sub_goal_update(&self) {
+        let initial_unit = self.unit();
+        let cog_ptr = initial_unit.wrapping_add(UNIT_COG_GOAL_OFFSET);
+        let cog = unsafe { ref_from_memory::<BFCogGoal>(cog_ptr) };
+
+        let valid_sub = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(cog_ptr, cog_slots::VALID_SUB) };
+        if !low_byte_bool(unsafe { valid_sub(cog_ptr) }) || cog.read_sub_done() {
+            return;
+        }
+        let u = self.unit();
+        let update_status =
+            unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(u, unit_slots::UPDATE_SUB_GOAL_STATUS) };
+        unsafe { update_status(u) };
+        if cog.read_sub_done() {
+            return;
+        }
+        let has_target_sub =
+            unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(cog_ptr, cog_slots::HAS_TARGET_SUB) };
+        if low_byte_bool(unsafe { has_target_sub(cog_ptr) }) {
+            return;
+        }
+        let u = self.unit();
+        let choose = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(u, unit_slots::CHOOSE_SUB_TARGET) };
+        unsafe { choose(u) };
     }
 }
 
@@ -1809,12 +1987,262 @@ mod goal_detours {
     }
 }
 
+#[detour_mod]
+mod sub_goal_detours {
+    use super::*;
+
+    #[detour(SUB_GOAL_CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor(this: *const u32, unit: *const u32, id: i32) -> *const u32 {
+        unsafe { ref_from_memory::<BFGoal>(this) }.construct_subclass(BFSUBGOAL_VTABLE_RVA, unit as u32, id)
+    }
+
+    #[detour(SUB_GOAL_DESTRUCTOR)]
+    unsafe extern "thiscall" fn destructor(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { ref_from_memory::<BFGoal>(this) }.scalar_deleting_destruct(flags)
+    }
+
+    #[detour(SUB_GOAL_GET_TARGET_ENTITY)]
+    unsafe extern "thiscall" fn get_target_entity(this: *const u32) -> i32 {
+        unsafe { ref_from_memory::<BFGoal>(this) }.get_target_entity_for(GoalKind::Sub)
+    }
+
+    #[detour(SUB_GOAL_GET_GOAL_ID)]
+    unsafe extern "thiscall" fn get_goal_id(this: *const u32) -> u32 {
+        unsafe { ref_from_memory::<BFGoal>(this) }.get_goal_id_for(GoalKind::Sub)
+    }
+
+    #[detour(SUB_GOAL_GET_DONE)]
+    unsafe extern "thiscall" fn get_done(this: *const u32) -> bool {
+        unsafe { ref_from_memory::<BFGoal>(this) }.get_done_for(GoalKind::Sub)
+    }
+
+    #[detour(SUB_GOAL_IS_VALID)]
+    unsafe extern "thiscall" fn is_valid(this: *const u32) -> bool {
+        unsafe { ref_from_memory::<BFGoal>(this) }.is_valid_for(GoalKind::Sub)
+    }
+
+    #[detour(SUB_GOAL_GET_GOAL_TILE)]
+    unsafe extern "thiscall" fn get_goal_tile(this: *const u32) -> *const u32 {
+        unsafe { ref_from_memory::<BFGoal>(this) }.get_goal_tile_for(GoalKind::Sub) as *const u32
+    }
+
+    #[detour(SUB_GOAL_SET_GOAL_ID)]
+    unsafe extern "thiscall" fn set_goal_id(this: *const u32, id: i32) {
+        unsafe { ref_from_memory::<BFGoal>(this) }.set_goal_id_for(GoalKind::Sub, id);
+    }
+
+    #[detour(SUB_GOAL_REACHED_TARGET)]
+    unsafe extern "thiscall" fn reached_target(this: *const u32) -> bool {
+        unsafe { ref_from_memory::<BFGoal>(this) }.reached_target_for(GoalKind::Sub)
+    }
+
+    #[detour(BFSUBGOAL_HAS_TARGET)]
+    unsafe extern "thiscall" fn has_target(this: *const u32) -> bool {
+        unsafe { ref_from_memory::<BFGoal>(this) }.has_target_for(GoalKind::Sub)
+    }
+
+    #[detour(SUB_GOAL_GET_GOAL_TARGET_POS)]
+    unsafe extern "thiscall" fn get_goal_target_pos(this: *const u32, out: *const IVec3) -> *const IVec3 {
+        unsafe { ref_from_memory::<BFGoal>(this) }.get_goal_target_pos_for(GoalKind::Sub, out as *mut IVec3)
+    }
+
+    #[detour(SUB_GOAL_SET_GOAL_TILE)]
+    unsafe extern "thiscall" fn set_goal_tile(this: *const u32, tile: *const u32) {
+        unsafe { ref_from_memory::<BFGoal>(this) }.set_goal_tile_for(GoalKind::Sub, tile as u32);
+    }
+
+    #[detour(SUB_GOAL_SET_DONE)]
+    unsafe extern "thiscall" fn set_done(this: *const u32, done: bool) {
+        unsafe { ref_from_memory::<BFGoal>(this) }.set_done_for(GoalKind::Sub, done);
+    }
+
+    #[detour(SUB_GOAL_CLEAR)]
+    unsafe extern "thiscall" fn clear(this: *const u32) {
+        unsafe { ref_from_memory::<BFGoal>(this) }.clear_for(GoalKind::Sub);
+    }
+
+    #[detour(SUB_GOAL_CLEAR_TARGET)]
+    unsafe extern "thiscall" fn clear_target(this: *const u32) {
+        unsafe { ref_from_memory::<BFGoal>(this) }.clear_target_for(GoalKind::Sub);
+    }
+
+    #[detour(SUB_GOAL_SET_GOAL_TARGET_POS)]
+    unsafe extern "thiscall" fn set_goal_target_pos(this: *const u32, pos: *const IVec3) {
+        unsafe { ref_from_memory::<BFGoal>(this) }.set_goal_target_pos_for(GoalKind::Sub, pos as u32);
+    }
+
+    #[detour(SUB_GOAL_SET_GOAL_TARGET_GRID_POS)]
+    unsafe extern "thiscall" fn set_goal_target_grid_pos(this: *const u32, pos: *const IVec3) {
+        unsafe { ref_from_memory::<BFGoal>(this) }.set_goal_target_grid_pos_for(GoalKind::Sub, pos as u32);
+    }
+
+    #[detour(SUB_GOAL_GET_GOAL_TARGET_GRID_POS)]
+    unsafe extern "thiscall" fn get_goal_target_grid_pos(this: *const u32, out: *const IVec3) -> *const IVec3 {
+        unsafe { ref_from_memory::<BFGoal>(this) }.get_goal_target_grid_pos_for(GoalKind::Sub, out as *mut IVec3)
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod real {
+        use super::*;
+
+        pub(crate) fn construct(this: u32, unit: u32, id: i32) -> u32 {
+            unsafe { SUB_GOAL_CONSTRUCTOR_DETOUR.call(this as *const u32, unit as *const u32, id) as u32 }
+        }
+        pub(crate) fn destructor(this: u32, flags: u8) -> u32 {
+            unsafe { SUB_GOAL_DESTRUCTOR_DETOUR.call(this as *const u32, flags) as u32 }
+        }
+        pub(crate) fn get_target_entity(this: u32) -> i32 {
+            unsafe { SUB_GOAL_GET_TARGET_ENTITY_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_goal_id(this: u32) -> u32 {
+            unsafe { SUB_GOAL_GET_GOAL_ID_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_done(this: u32) -> bool {
+            unsafe { SUB_GOAL_GET_DONE_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn is_valid(this: u32) -> bool {
+            unsafe { SUB_GOAL_IS_VALID_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_goal_tile(this: u32) -> u32 {
+            unsafe { SUB_GOAL_GET_GOAL_TILE_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn set_goal_id(this: u32, id: i32) {
+            unsafe { SUB_GOAL_SET_GOAL_ID_DETOUR.call(this as *const u32, id) };
+        }
+        pub(crate) fn reached_target(this: u32) -> bool {
+            unsafe { SUB_GOAL_REACHED_TARGET_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn has_target(this: u32) -> bool {
+            unsafe { BFSUBGOAL_HAS_TARGET_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_goal_target_pos(this: u32, out: *mut IVec3) -> *const IVec3 {
+            unsafe { SUB_GOAL_GET_GOAL_TARGET_POS_DETOUR.call(this as *const u32, out as *const IVec3) }
+        }
+        pub(crate) fn set_goal_tile(this: u32, tile: u32) {
+            unsafe { SUB_GOAL_SET_GOAL_TILE_DETOUR.call(this as *const u32, tile as *const u32) };
+        }
+        pub(crate) fn set_done(this: u32, done: bool) {
+            unsafe { SUB_GOAL_SET_DONE_DETOUR.call(this as *const u32, done) };
+        }
+        pub(crate) fn clear(this: u32) {
+            unsafe { SUB_GOAL_CLEAR_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn clear_target(this: u32) {
+            unsafe { SUB_GOAL_CLEAR_TARGET_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn set_goal_target_pos(this: u32, pos: *const IVec3) {
+            unsafe { SUB_GOAL_SET_GOAL_TARGET_POS_DETOUR.call(this as *const u32, pos) };
+        }
+        pub(crate) fn set_goal_target_grid_pos(this: u32, pos: *const IVec3) {
+            unsafe { SUB_GOAL_SET_GOAL_TARGET_GRID_POS_DETOUR.call(this as *const u32, pos) };
+        }
+        pub(crate) fn get_goal_target_grid_pos(this: u32, out: *mut IVec3) -> *const IVec3 {
+            unsafe { SUB_GOAL_GET_GOAL_TARGET_GRID_POS_DETOUR.call(this as *const u32, out as *const IVec3) }
+        }
+    }
+}
+
+#[detour_mod]
+mod old_goal_detours {
+    use super::*;
+
+    #[detour(OLD_GOAL_CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor(this: *const u32, unit: *const u32, id: i32) -> *const u32 {
+        unsafe { ref_from_memory::<BFGoal>(this) }.construct_subclass(BFOLDGOAL_VTABLE_RVA, unit as u32, id)
+    }
+
+    #[detour(OLD_GOAL_UPDATE)]
+    unsafe extern "thiscall" fn update(this: *const u32) {
+        unsafe { ref_from_memory::<BFGoal>(this) }.old_goal_update();
+    }
+
+    #[detour(BFOLDGOAL_DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_0(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { ref_from_memory::<BFGoal>(this) }.scalar_deleting_destruct(flags)
+    }
+
+    #[detour(OLD_GOAL_DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn destructor_1(this: *const u32) -> *const u32 {
+        unsafe { ref_from_memory::<BFGoal>(this) }.destruct_in_place()
+    }
+
+    #[detour(OLD_GOAL_DESTRUCTOR_2)]
+    unsafe extern "thiscall" fn destructor_2(this: *const u32) -> *const u32 {
+        unsafe { ref_from_memory::<BFGoal>(this) }.destruct_in_place()
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod real {
+        use super::*;
+
+        pub(crate) fn construct(this: u32, unit: u32, id: i32) -> u32 {
+            unsafe { OLD_GOAL_CONSTRUCTOR_DETOUR.call(this as *const u32, unit as *const u32, id) as u32 }
+        }
+        pub(crate) fn update(this: u32) {
+            unsafe { OLD_GOAL_UPDATE_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn destructor_0(this: u32, flags: u8) -> u32 {
+            unsafe { BFOLDGOAL_DESTRUCTOR_0_DETOUR.call(this as *const u32, flags) as u32 }
+        }
+        pub(crate) fn destructor_1(this: u32) -> u32 {
+            unsafe { OLD_GOAL_DESTRUCTOR_1_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn destructor_2(this: u32) -> u32 {
+            unsafe { OLD_GOAL_DESTRUCTOR_2_DETOUR.call(this as *const u32) as u32 }
+        }
+    }
+}
+
+#[detour_mod]
+mod old_sub_goal_detours {
+    use super::*;
+
+    #[detour(OLD_SUB_GOAL_CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor(this: *const u32, unit: *const u32, id: i32) -> *const u32 {
+        unsafe { ref_from_memory::<BFGoal>(this) }.construct_subclass(BFOLDSUBGOAL_VTABLE_RVA, unit as u32, id)
+    }
+
+    #[detour(OLD_SUB_GOAL_UPDATE)]
+    unsafe extern "thiscall" fn update(this: *const u32) {
+        unsafe { ref_from_memory::<BFGoal>(this) }.old_sub_goal_update();
+    }
+
+    #[detour(BFOLDSUBGOAL_DESTRUCTOR)]
+    unsafe extern "thiscall" fn destructor(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { ref_from_memory::<BFGoal>(this) }.scalar_deleting_destruct(flags)
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod real {
+        use super::*;
+
+        pub(crate) fn construct(this: u32, unit: u32, id: i32) -> u32 {
+            unsafe { OLD_SUB_GOAL_CONSTRUCTOR_DETOUR.call(this as *const u32, unit as *const u32, id) as u32 }
+        }
+        pub(crate) fn update(this: u32) {
+            unsafe { OLD_SUB_GOAL_UPDATE_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn destructor(this: u32, flags: u8) -> u32 {
+            unsafe { BFOLDSUBGOAL_DESTRUCTOR_DETOUR.call(this as *const u32, flags) as u32 }
+        }
+    }
+}
+
 pub fn init() {
     if let Err(e) = unsafe { cog_detours::init_detours() } {
         error!("Failed to initialise bfcoggoal detours: {e:?}");
     }
     if let Err(e) = unsafe { goal_detours::init_detours() } {
         error!("Failed to initialise bfgoal detours: {e:?}");
+    }
+    if let Err(e) = unsafe { sub_goal_detours::init_detours() } {
+        error!("Failed to initialise bfsubgoal detours: {e:?}");
+    }
+    if let Err(e) = unsafe { old_goal_detours::init_detours() } {
+        error!("Failed to initialise bfoldgoal detours: {e:?}");
+    }
+    if let Err(e) = unsafe { old_sub_goal_detours::init_detours() } {
+        error!("Failed to initialise bfoldsubgoal detours: {e:?}");
     }
 }
 
@@ -1830,8 +2258,23 @@ pub(crate) mod live_support {
         goal_detours::status()
     }
 
+    pub(crate) fn sub_goal_detour_status() -> Vec<(&'static str, bool)> {
+        sub_goal_detours::status()
+    }
+
+    pub(crate) fn old_goal_detour_status() -> Vec<(&'static str, bool)> {
+        old_goal_detours::status()
+    }
+
+    pub(crate) fn old_sub_goal_detour_status() -> Vec<(&'static str, bool)> {
+        old_sub_goal_detours::status()
+    }
+
     pub(crate) use super::cog_detours::real;
     pub(crate) use super::goal_detours::real as real_goal;
+    pub(crate) use super::old_goal_detours::real as real_old_goal;
+    pub(crate) use super::old_sub_goal_detours::real as real_old_sub_goal;
+    pub(crate) use super::sub_goal_detours::real as real_sub_goal;
 
     /// Test hooks that stand in for a `BFCogGoal` setter a live test wants recorded instead of run.
     pub(crate) mod intercept {
