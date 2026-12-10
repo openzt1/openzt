@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use glam::i32::IVec3;
 
 use crate::{
-    bfgoal::{live_support, BFCogGoal},
+    bfgoal::{goal_slots, live_support, BFCogGoal, BFGoal, GoalKind},
     globals::get_module_base,
     reimplementation_tests::{
         harness::{finish_test, write_success_line},
@@ -761,6 +761,397 @@ pub(crate) fn run_bfcoggoal_save_load_live_test(failure_log: &mut Option<std::fs
     compare_load("current_active_goals", &r_bytes_active, 0x60);
     compare_load("current_truncated_mid", &r_bytes_active[..20], 0x60);
     compare_load("current_truncated_before_sub", &r_bytes_active[..r_bytes_active.len() - 2], 0x60);
+
+    finish_test(test_name, failures, failure_log)
+}
+
+// ---- BFGoal live comparison tests ----------------------------------------------------------------------------------
+
+/// `BFGOAL_DETOURS_ENABLED`: all 28 detourable `BFGoal` entries report enabled (`getType` is 4 bytes and stays vanilla).
+pub(crate) fn run_bfgoal_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFGOAL_DETOURS_ENABLED";
+    let status = live_support::goal_detour_status();
+    let mut failures = Vec::new();
+    if status.len() != 28 {
+        failures.push(format!("expected 28 BFGoal detours, got {}", status.len()));
+    }
+    let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
+    if !disabled.is_empty() {
+        failures.push(format!("detours not enabled: {disabled:?}"));
+    }
+    if failures.is_empty() {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        finish_test(test_name, failures, failure_log)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct GoalHeaderSnapshot {
+    vtable: u32,
+    unit: u32,
+    cog_goal: u32,
+    id: i32,
+    aborted: u8,
+}
+
+fn snapshot_goal_header(addr: u32) -> GoalHeaderSnapshot {
+    GoalHeaderSnapshot {
+        vtable: get_from_memory(addr),
+        unit: get_from_memory(addr + 0x4),
+        cog_goal: get_from_memory(addr + 0x8),
+        id: get_from_memory(addr + 0xc),
+        aborted: get_from_memory(addr + 0x10),
+    }
+}
+
+/// `BFGOAL_LIFECYCLE_AND_ACCESSORS_LIVE`: real-vs-port comparison for `BFGoal` construct/destruct, setters/getters,
+/// duration checks, `hasTarget`, `reachedTarget`, `getTargetEntity`, `reset`, `resetSub` overloads, `clear`,
+/// `clearTarget`, `invalidateTarget`, and `isValid`.
+pub(crate) fn run_bfgoal_lifecycle_and_accessors_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::standalone::OPERATOR_NEW;
+
+    let test_name = "BFGOAL_LIFECYCLE_AND_ACCESSORS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let Some((tile, gx, gy)) = first_live_tile() else {
+        failures.push("could not locate live map tile".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+
+    // Twin fake units with embedded BFCogGoal at +0x15c and entity pos at +0x114 / move mode at +0x1bc.
+    let mut unit_r = Box::new([0u8; 0x200]);
+    let mut unit_p = Box::new([0u8; 0x200]);
+    let unit_r_addr = unit_r.as_mut_ptr() as u32;
+    let unit_p_addr = unit_p.as_mut_ptr() as u32;
+    let cog_r_addr = unit_r_addr + 0x15c;
+    let cog_p_addr = unit_p_addr + 0x15c;
+
+    live_support::real::construct(cog_r_addr);
+    unsafe { ref_from_memory::<BFCogGoal>(cog_p_addr) }.construct();
+    save_to_memory(cog_r_addr + 0x58, unit_r_addr);
+    save_to_memory(cog_p_addr + 0x58, unit_p_addr);
+
+    let mut goal_r_buf = Box::new([0xAAu8; 0x14]);
+    let mut goal_p_buf = Box::new([0xAAu8; 0x14]);
+    let goal_r_addr = goal_r_buf.as_mut_ptr() as u32;
+    let goal_p_addr = goal_p_buf.as_mut_ptr() as u32;
+    let goal_p = unsafe { ref_from_memory::<BFGoal>(goal_p_addr) };
+
+    // 1. Constructor
+    let r_ret = live_support::real_goal::construct(goal_r_addr, unit_r_addr, 105);
+    let p_ret = goal_p.construct(unit_p_addr, 105) as u32;
+    if r_ret != goal_r_addr || p_ret != goal_p_addr {
+        failures.push(format!("construct return mismatch: real={r_ret:#x}, port={p_ret:#x}"));
+    }
+    let hr = snapshot_goal_header(goal_r_addr);
+    let hp = snapshot_goal_header(goal_p_addr);
+    if hr.vtable != hp.vtable || hr.id != hp.id || hr.aborted != hp.aborted || hr.unit != unit_r_addr || hp.unit != unit_p_addr || hr.cog_goal != cog_r_addr || hp.cog_goal != cog_p_addr {
+        failures.push(format!("construct header mismatch: real={hr:?}, port={hp:?}"));
+    }
+
+    // 2. setDone / getDone
+    for done in [true, false, true] {
+        live_support::real_goal::set_done(goal_r_addr, done);
+        goal_p.set_done_for(GoalKind::Main, done);
+        let r_done = live_support::real_goal::get_done(goal_r_addr);
+        let p_done = goal_p.get_done_for(GoalKind::Main);
+        if r_done != p_done || r_done != done {
+            failures.push(format!("set_done/get_done({done}): real={r_done}, port={p_done}"));
+        }
+    }
+
+    // 3. setGoalTile / getGoalTile / hasTarget
+    for t in [tile, 0u32] {
+        live_support::real_goal::set_goal_tile(goal_r_addr, t);
+        goal_p.set_goal_tile_for(GoalKind::Main, t);
+        let rt = live_support::real_goal::get_goal_tile(goal_r_addr);
+        let pt = goal_p.get_goal_tile_for(GoalKind::Main);
+        let r_has = live_support::real_goal::has_target(goal_r_addr);
+        let p_has = goal_p.has_target_for(GoalKind::Main);
+        if rt != pt || r_has != p_has {
+            failures.push(format!("set_goal_tile({t:#x}): tile=({rt:#x},{pt:#x}) has=({r_has},{p_has})"));
+        }
+    }
+
+    // 4. setGoalTargetPos / getGoalTargetPos
+    let pos_val = IVec3::new(gx * 64 + 12, gy * 64 + 34, 32);
+    let none = no_position();
+    for pos in [pos_val, none] {
+        live_support::real_goal::set_goal_target_pos(goal_r_addr, &pos);
+        goal_p.set_goal_target_pos_for(GoalKind::Main, &pos as *const IVec3 as u32);
+        let mut r_out = IVec3::ZERO;
+        let mut p_out = IVec3::ZERO;
+        let r_ptr = live_support::real_goal::get_goal_target_pos(goal_r_addr, &mut r_out);
+        let p_ptr = goal_p.get_goal_target_pos_for(GoalKind::Main, &mut p_out);
+        if r_out != p_out || r_ptr != &r_out as *const IVec3 || p_ptr != &p_out as *const IVec3 {
+            failures.push(format!("target_pos({pos:?}): real={r_out:?}, port={p_out:?}"));
+        }
+    }
+
+    // 5. setGoalTargetGridPos / getGoalTargetGridPos
+    for grid in [IVec3::new(gx, gy, 2), IVec3::new(gx, gy, -1), none] {
+        live_support::real_goal::set_goal_target_grid_pos(goal_r_addr, &grid);
+        goal_p.set_goal_target_grid_pos_for(GoalKind::Main, &grid as *const IVec3 as u32);
+        let mut r_out = IVec3::ZERO;
+        let mut p_out = IVec3::ZERO;
+        live_support::real_goal::get_goal_target_grid_pos(goal_r_addr, &mut r_out);
+        goal_p.get_goal_target_grid_pos_for(GoalKind::Main, &mut p_out);
+        if r_out != p_out {
+            failures.push(format!("target_grid_pos({grid:?}): real={r_out:?}, port={p_out:?}"));
+        }
+    }
+
+    // 6. setGoalID / getGoalID / getTargetEntity / hasTarget
+    for id in [0i32, 0x1234_5678] {
+        live_support::real_goal::set_goal_id(goal_r_addr, id);
+        goal_p.set_goal_id_for(GoalKind::Main, id);
+        let r_id = live_support::real_goal::get_goal_id(goal_r_addr);
+        let p_id = goal_p.get_goal_id_for(GoalKind::Main);
+        let r_ent = live_support::real_goal::get_target_entity(goal_r_addr);
+        let p_ent = goal_p.get_target_entity_for(GoalKind::Main);
+        let r_has = live_support::real_goal::has_target(goal_r_addr);
+        let p_has = goal_p.has_target_for(GoalKind::Main);
+        if r_id != p_id || r_ent != p_ent || r_has != p_has {
+            failures.push(format!("goal_id({id}): id=({r_id},{p_id}) ent=({r_ent:#x},{p_ent:#x}) has=({r_has},{p_has})"));
+        }
+    }
+
+    // 7. reachedTarget (unit pos at target vs away)
+    let target_p = IVec3::new(gx * 64 + 32, gy * 64 + 32, 0);
+    live_support::real_goal::set_goal_target_pos(goal_r_addr, &target_p);
+    goal_p.set_goal_target_pos_for(GoalKind::Main, &target_p as *const IVec3 as u32);
+    for unit_pos in [target_p, IVec3::new(0, 0, 0)] {
+        save_to_memory(unit_r_addr + 0x114, unit_pos);
+        save_to_memory(unit_p_addr + 0x114, unit_pos);
+        let r_reached = live_support::real_goal::reached_target(goal_r_addr);
+        let p_reached = goal_p.reached_target();
+        if r_reached != p_reached {
+            failures.push(format!("reached_target({unit_pos:?}): real={r_reached}, port={p_reached}"));
+        }
+    }
+
+    // 8. setDuration / checkDuration against live ZTAIMgr clock
+    const GLOBAL_ZTAIMGR_RVA: u32 = 0x0023_8098;
+    let ai_mgr: u32 = get_from_memory(base() + GLOBAL_ZTAIMGR_RVA);
+    if ai_mgr != 0 {
+        let clock: u32 = get_from_memory(ai_mgr + 0xec);
+        for (elapsed, duration) in [(5u32, 10u32), (10, 10), (11, 10), (0, 0), (1, 0)] {
+            let set_time = clock.wrapping_sub(elapsed);
+            save_to_memory(cog_r_addr + 0x44, set_time);
+            save_to_memory(cog_p_addr + 0x44, set_time);
+            live_support::real_goal::set_duration(goal_r_addr, duration);
+            goal_p.set_duration(duration);
+            let r_chk = live_support::real_goal::check_duration(goal_r_addr);
+            let p_chk = goal_p.check_duration();
+            if r_chk != p_chk {
+                failures.push(format!("check_duration(elapsed={elapsed}, dur={duration}): real={r_chk}, port={p_chk}"));
+            }
+        }
+    }
+
+    // 9. isValid (matching vs mismatched cog.goal_id)
+    for cog_goal_id in [105i32, 106, 0] {
+        save_to_memory(cog_r_addr + 0x14, cog_goal_id);
+        save_to_memory(cog_p_addr + 0x14, cog_goal_id);
+        let r_valid = live_support::real_goal::is_valid(goal_r_addr);
+        let p_valid = goal_p.is_valid_for(GoalKind::Main);
+        if r_valid != p_valid {
+            failures.push(format!("is_valid(cog_goal_id={cog_goal_id}): real={r_valid}, port={p_valid}"));
+        }
+    }
+
+    // 10. reset, resetSub_0 (target/tile), resetSub_1 (pos), getSubType, getSubGoal
+    let mut dummy_sub_r = Box::new([0u8; 0x14]);
+    let mut dummy_sub_p = Box::new([0u8; 0x14]);
+    let dummy_sub_r_addr = dummy_sub_r.as_mut_ptr() as u32;
+    let dummy_sub_p_addr = dummy_sub_p.as_mut_ptr() as u32;
+    save_to_memory(cog_r_addr + 0x54, dummy_sub_r_addr);
+    save_to_memory(cog_p_addr + 0x54, dummy_sub_p_addr);
+    save_to_memory(cog_r_addr + 0x4d, 1u8);
+    save_to_memory(cog_p_addr + 0x4d, 1u8);
+
+    let check_twin_cog = |label: &str, failures: &mut Vec<String>| {
+        let mut r = snapshot(cog_r_addr);
+        let mut p = snapshot(cog_p_addr);
+        if r.owner != unit_r_addr || p.owner != unit_p_addr {
+            failures.push(format!("{label}: owner changed: real={:#x}, port={:#x}", r.owner, p.owner));
+        }
+        r.owner = 0;
+        p.owner = 0;
+        if r != p {
+            failures.push(format!("{label}: real={r:?} != port={p:?}"));
+        }
+    };
+
+    live_support::real_goal::reset_sub_0(goal_r_addr, 7, 99, tile);
+    goal_p.reset_sub_target(7, 99, tile);
+    if live_support::real_goal::get_sub_type(goal_r_addr) != goal_p.get_sub_type()
+        || (live_support::real_goal::get_sub_goal(goal_r_addr) != dummy_sub_r_addr)
+        || (goal_p.get_sub_goal() != dummy_sub_p_addr)
+        || get_from_memory::<u8>(dummy_sub_r_addr + 0x10) != get_from_memory::<u8>(dummy_sub_p_addr + 0x10)
+    {
+        failures.push("reset_sub_0 / get_sub_type / get_sub_goal mismatch".to_string());
+    }
+    check_twin_cog("after_reset_sub_0", &mut failures);
+
+    // Reset aborted byte on dummy sub-goals and test reset_sub_1 (pos)
+    save_to_memory(dummy_sub_r_addr + 0x10, 0u8);
+    save_to_memory(dummy_sub_p_addr + 0x10, 0u8);
+    save_to_memory(cog_r_addr + 0x4d, 1u8);
+    save_to_memory(cog_p_addr + 0x4d, 1u8);
+    live_support::real_goal::reset_sub_1(goal_r_addr, 12, &pos_val);
+    goal_p.reset_sub_pos(12, &pos_val as *const IVec3 as u32);
+    check_twin_cog("after_reset_sub_1", &mut failures);
+
+    // Clear dummy sub_goal before reset/clear so destructor won't try to delete stack/box memory
+    save_to_memory(cog_r_addr + 0x54, 0u32);
+    save_to_memory(cog_p_addr + 0x54, 0u32);
+
+    live_support::real_goal::reset(goal_r_addr, 110, 77, tile);
+    goal_p.reset(110, 77, tile);
+    // Align set_time in case clock ticked between calls
+    let st_r: u32 = get_from_memory(cog_r_addr + 0x44);
+    save_to_memory(cog_p_addr + 0x44, st_r);
+    check_twin_cog("after_reset", &mut failures);
+
+    // 11. invalidateTarget -> virtual clearTarget, and clear
+    live_support::real_goal::invalidate_target(goal_r_addr);
+    goal_p.invalidate_target();
+    check_twin_cog("after_invalidate_target", &mut failures);
+
+    live_support::real_goal::set_goal_id(goal_r_addr, 55);
+    goal_p.set_goal_id_for(GoalKind::Main, 55);
+    live_support::real_goal::clear_target(goal_r_addr);
+    goal_p.clear_target_for(GoalKind::Main);
+    check_twin_cog("after_clear_target", &mut failures);
+
+    live_support::real_goal::clear(goal_r_addr);
+    goal_p.clear_for(GoalKind::Main);
+    let st_r: u32 = get_from_memory(cog_r_addr + 0x44);
+    save_to_memory(cog_p_addr + 0x44, st_r);
+    check_twin_cog("after_clear", &mut failures);
+
+    // 12. destructor_0 and destructor_1 (flags=0 and flags=1 on operator_new memory)
+    save_to_memory(goal_r_addr, 0x1111_2222u32);
+    save_to_memory(goal_p_addr, 0x1111_2222u32);
+    live_support::real_goal::destructor_0(goal_r_addr);
+    goal_p.destruct_in_place();
+    if get_from_memory::<u32>(goal_r_addr) != get_from_memory::<u32>(goal_p_addr) {
+        failures.push("destructor_0 vtable mismatch".to_string());
+    }
+
+    save_to_memory(goal_r_addr, 0x3333_4444u32);
+    save_to_memory(goal_p_addr, 0x3333_4444u32);
+    let r_d1 = live_support::real_goal::destructor_1(goal_r_addr, 0);
+    let p_d1 = goal_p.scalar_deleting_destruct(0) as u32;
+    if r_d1 != goal_r_addr || p_d1 != goal_p_addr || get_from_memory::<u32>(goal_r_addr) != get_from_memory::<u32>(goal_p_addr) {
+        failures.push("destructor_1(0) mismatch".to_string());
+    }
+
+    // flags=1 on vanilla operator_new allocations
+    let heap_r = unsafe { OPERATOR_NEW.original()(0x14) } as u32;
+    let heap_p = unsafe { OPERATOR_NEW.original()(0x14) } as u32;
+    live_support::real_goal::construct(heap_r, unit_r_addr, 100);
+    unsafe { ref_from_memory::<BFGoal>(heap_p) }.construct(unit_p_addr, 100);
+    let r_del = live_support::real_goal::destructor_1(heap_r, 1);
+    let p_del = unsafe { ref_from_memory::<BFGoal>(heap_p) }.scalar_deleting_destruct(1) as u32;
+    if r_del != heap_r || p_del != heap_p {
+        failures.push("destructor_1(1) return pointer mismatch".to_string());
+    }
+
+    // Teardown twin BFCogGoals
+    live_support::real::destruct(cog_r_addr);
+    unsafe { ref_from_memory::<BFCogGoal>(cog_p_addr) }.destruct();
+
+    finish_test(test_name, failures, failure_log)
+}
+
+// ---- fake BFGoal vtable for BFGoal::update live comparison ---------------------------------------------------------
+
+static UPDATE_LOG: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+static UPDATE_DONE: Mutex<bool> = Mutex::new(false);
+static UPDATE_SET_DONE_IN_CHECK: Mutex<bool> = Mutex::new(false);
+static UPDATE_VALID: Mutex<bool> = Mutex::new(true);
+
+extern "thiscall" fn fake_upd_get_done(_this: u32) -> u32 {
+    let done = *UPDATE_DONE.lock().unwrap();
+    UPDATE_LOG.lock().unwrap().push(if done { "getDone=1" } else { "getDone=0" });
+    0xDEAD_BE00 | done as u32
+}
+
+extern "thiscall" fn fake_upd_check_done(_this: u32) {
+    UPDATE_LOG.lock().unwrap().push("checkDone");
+    if *UPDATE_SET_DONE_IN_CHECK.lock().unwrap() {
+        *UPDATE_DONE.lock().unwrap() = true;
+    }
+}
+
+extern "thiscall" fn fake_upd_is_valid(_this: u32) -> u32 {
+    let valid = *UPDATE_VALID.lock().unwrap();
+    UPDATE_LOG.lock().unwrap().push(if valid { "isValid=1" } else { "isValid=0" });
+    0xCAFE_BA00 | valid as u32
+}
+
+extern "thiscall" fn fake_upd_decide(_this: u32) {
+    UPDATE_LOG.lock().unwrap().push("decide");
+}
+
+extern "thiscall" fn fake_upd_complete(_this: u32) {
+    UPDATE_LOG.lock().unwrap().push("complete");
+}
+
+/// `BFGOAL_UPDATE_LIVE`: compares all four branches of `BFGoal::update` against vanilla, including garbage upper bytes
+/// in `getDone` / `isValid` returns.
+pub(crate) fn run_bfgoal_update_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFGOAL_UPDATE_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let mut vtable = [0u32; 34];
+    vtable[(goal_slots::DECIDE / 4) as usize] = fake_upd_decide as *const () as u32;
+    vtable[(goal_slots::CHECK_DONE / 4) as usize] = fake_upd_check_done as *const () as u32;
+    vtable[(goal_slots::COMPLETE / 4) as usize] = fake_upd_complete as *const () as u32;
+    vtable[(goal_slots::GET_DONE / 4) as usize] = fake_upd_get_done as *const () as u32;
+    vtable[(goal_slots::IS_VALID / 4) as usize] = fake_upd_is_valid as *const () as u32;
+
+    let cases = [
+        ("not_done_valid_decide", false, false, true),
+        ("not_done_becomes_done_complete", false, true, true),
+        ("already_done_valid_complete", true, false, true),
+        ("invalid_sets_aborted", false, false, false),
+    ];
+
+    for (label, init_done, set_done_in_check, valid) in cases {
+        let mut goal_r = Box::new([0u8; 0x14]);
+        let mut goal_p = Box::new([0u8; 0x14]);
+        let r_addr = goal_r.as_mut_ptr() as u32;
+        let p_addr = goal_p.as_mut_ptr() as u32;
+        save_to_memory(r_addr, vtable.as_ptr() as u32);
+        save_to_memory(p_addr, vtable.as_ptr() as u32);
+
+        *UPDATE_DONE.lock().unwrap() = init_done;
+        *UPDATE_SET_DONE_IN_CHECK.lock().unwrap() = set_done_in_check;
+        *UPDATE_VALID.lock().unwrap() = valid;
+        UPDATE_LOG.lock().unwrap().clear();
+        live_support::real_goal::update(r_addr);
+        let r_log = UPDATE_LOG.lock().unwrap().clone();
+        let r_aborted: u8 = get_from_memory(r_addr + 0x10);
+
+        *UPDATE_DONE.lock().unwrap() = init_done;
+        *UPDATE_SET_DONE_IN_CHECK.lock().unwrap() = set_done_in_check;
+        *UPDATE_VALID.lock().unwrap() = valid;
+        UPDATE_LOG.lock().unwrap().clear();
+        unsafe { ref_from_memory::<BFGoal>(p_addr) }.update();
+        let p_log = UPDATE_LOG.lock().unwrap().clone();
+        let p_aborted: u8 = get_from_memory(p_addr + 0x10);
+
+        if r_log != p_log || r_aborted != p_aborted {
+            failures.push(format!(
+                "{label}: real=({r_log:?}, aborted={r_aborted}) != port=({p_log:?}, aborted={p_aborted})"
+            ));
+        }
+    }
 
     finish_test(test_name, failures, failure_log)
 }

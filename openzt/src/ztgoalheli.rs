@@ -14,7 +14,6 @@
 
 use openzt_detour::generated::{
     ztbuilding::{GET_SLOT_EXIT, GET_SLOT_LOC},
-    standalone::OPERATOR_DELETE,
     ztgoalhelibase::{
         CHECK_DONE as BASE_CHECK_DONE, COMPLETE as BASE_COMPLETE, CONSTRUCTOR as BASE_CONSTRUCTOR, DESTRUCTOR_0 as BASE_DESTRUCTOR,
     },
@@ -35,18 +34,18 @@ use tracing::error;
 
 use crate::{
     bfentity::{geometry::get_tile as bfentity_get_tile, new_owned_name, set_bs_new},
+    bfgoal::{BFGoal, ZT_GOAL_SIZE},
     bfunit::BFUnit,
-    globals::get_module_base,
-    util::{get_from_memory, save_to_memory},
+    util::{get_from_memory, ref_from_memory, save_to_memory},
     vanilla_string::VanillaString,
     ztbuilding::ZTBuilding,
     zthelicopter::{heli_offsets, ZTHelicopter},
-    ztkeeper::{call_slot_0, call_slot_1, call_slot_3},
+    ztkeeper::{call_slot_0, call_slot_1},
     ztstaff::staff_offsets,
 };
 
 /// A helicopter goal is this many bytes (`ZTGoalFactory::create` allocates `0x18` for every one).
-pub const GOAL_SIZE: u32 = 0x18;
+pub const GOAL_SIZE: u32 = ZT_GOAL_SIZE as u32;
 
 /// Offsets of the goal fields. `+0x00..+0x10` are `BFGoal`'s.
 pub mod goal_offsets {
@@ -56,17 +55,11 @@ pub mod goal_offsets {
     pub const COG_GOAL: u32 = 0x8;
     /// The id the goal was created with.
     pub const ID: u32 = 0xc;
-    /// Set once the goal has finished (`setDone`).
+    /// `BFGoal::aborted` flag (`+0x10`).
     pub const DONE: u32 = 0x10;
     /// The unit as a helicopter, `0` when it is not one.
     pub const HELICOPTER: u32 = 0x14;
 }
-
-/// Where a unit's cog goal starts, from the unit.
-const UNIT_COG_GOAL: u32 = 0x15c;
-/// `BFGoal`'s vtable (`0x006323c4`) and the helicopter goals' (`0x00633bac`, `0x006343a4`, `0x0063431c`, `0x0063442c`) as
-/// RVAs from the `zoo.exe` base.
-const BFGOAL_VTABLE_RVA: u32 = 0x0023_23c4;
 
 /// The four classes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,11 +83,6 @@ impl HeliGoalClass {
     }
 }
 
-/// `BFGoal` vtable offsets used here.
-mod goal_slots {
-    pub const RESET: u32 = 0x2c;
-    pub const SET_DONE: u32 = 0x48;
-}
 /// `ZTStaff::foundEscapedAnimal`'s vtable offset on the unit.
 const UNIT_SLOT_FOUND_ESCAPED_ANIMAL: u32 = 0x32c;
 /// Unit vtable slot of `setWorldDest`.
@@ -130,6 +118,10 @@ type Position = [i32; 3];
 pub struct HeliGoal(pub u32);
 
 impl HeliGoal {
+    fn as_goal(self) -> &'static BFGoal {
+        unsafe { ref_from_memory::<BFGoal>(self.0) }
+    }
+
     fn read<T>(self, offset: u32) -> T {
         get_from_memory(self.0 + offset)
     }
@@ -147,12 +139,7 @@ impl HeliGoal {
     /// The `BFGoal` constructor (inlined into each subclass constructor), the class's vtable, and the unit as a helicopter
     /// (`0` when the unit is missing or is not a helicopter).
     pub fn construct(self, class: HeliGoalClass, unit: u32, id: u32) {
-        let base = get_module_base("zoo.exe") as u32;
-        self.write(goal_offsets::UNIT, unit);
-        self.write(goal_offsets::COG_GOAL, unit.wrapping_add(UNIT_COG_GOAL));
-        self.write(goal_offsets::ID, id);
-        self.write(goal_offsets::DONE, 0u8);
-        self.write(0, base + class.vtable_rva());
+        self.as_goal().construct_subclass(class.vtable_rva(), unit, id as i32);
         let helicopter = if unit != 0 && ZTHelicopter(unit).helicopter_type().is_some() { unit } else { 0 };
         self.write(goal_offsets::HELICOPTER, helicopter);
     }
@@ -160,17 +147,17 @@ impl HeliGoal {
     /// The destructors (all four are the same): the vtable goes back to `BFGoal`'s. The scalar-deleting wrapper then frees
     /// the object when asked to.
     pub fn destruct(self) {
-        self.write(0, get_module_base("zoo.exe") as u32 + BFGOAL_VTABLE_RVA);
+        self.as_goal().destruct_in_place();
     }
 
     /// `BFGoal::setDone(true)` through the vtable.
     fn set_done(self) {
-        call_slot_1(self.0, goal_slots::SET_DONE, 1);
+        self.as_goal().virtual_set_done(true);
     }
 
     /// `BFGoal::reset(goal, target, flag)` through the vtable: moves the cog goal on to `goal`.
     fn reset(self, goal: u32, target: u32, flag: u32) {
-        call_slot_3(self.0, goal_slots::RESET, goal, target, flag);
+        self.as_goal().virtual_reset(goal as i32, target as i32, flag);
     }
 
     /// The helicopter has reached its destination (all three coordinates).
@@ -369,13 +356,6 @@ impl HeliGoal {
     }
 }
 
-/// Frees a goal through vanilla's allocator when the destructor's flag asks for it.
-unsafe fn release(this: *const u32, flags: u8) {
-    if flags & 1 != 0 {
-        unsafe { OPERATOR_DELETE.original()(this as u32) };
-    }
-}
-
 #[detour_mod]
 mod base_detours {
     use super::*;
@@ -388,8 +368,7 @@ mod base_detours {
 
     #[detour(BASE_DESTRUCTOR)]
     unsafe extern "thiscall" fn destructor(this: *const u32, flags: u8) {
-        HeliGoal(this as u32).destruct();
-        unsafe { release(this, flags) };
+        HeliGoal(this as u32).as_goal().scalar_deleting_destruct(flags);
     }
 
     #[detour(BASE_CHECK_DONE)]
@@ -431,8 +410,7 @@ mod enter_detours {
 
     #[detour(ENTER_DESTRUCTOR)]
     unsafe extern "thiscall" fn destructor(this: *const u32, flags: u8) {
-        HeliGoal(this as u32).destruct();
-        unsafe { release(this, flags) };
+        HeliGoal(this as u32).as_goal().scalar_deleting_destruct(flags);
     }
 
     #[detour(ENTER_CHECK_DONE)]
@@ -482,8 +460,7 @@ mod exit_detours {
 
     #[detour(EXIT_DESTRUCTOR)]
     unsafe extern "thiscall" fn destructor(this: *const u32, flags: u8) {
-        HeliGoal(this as u32).destruct();
-        unsafe { release(this, flags) };
+        HeliGoal(this as u32).as_goal().scalar_deleting_destruct(flags);
     }
 
     #[detour(EXIT_CHECK_DONE)]
@@ -541,8 +518,7 @@ mod return_detours {
 
     #[detour(RETURN_DESTRUCTOR)]
     unsafe extern "thiscall" fn destructor(this: *const u32, flags: u8) {
-        HeliGoal(this as u32).destruct();
-        unsafe { release(this, flags) };
+        HeliGoal(this as u32).as_goal().scalar_deleting_destruct(flags);
     }
 
     #[detour(RETURN_CHECK_DONE)]
@@ -607,7 +583,7 @@ pub fn init() {
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
-    use openzt_detour::generated::standalone::OPERATOR_NEW;
+    use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
 
     use super::{base_detours, enter_detours, exit_detours, return_detours, HeliGoal, HeliGoalClass, GOAL_SIZE};
 
@@ -657,7 +633,7 @@ pub(crate) mod live_support {
 
     /// Frees a goal through vanilla's allocator.
     pub fn free(goal: HeliGoal) {
-        unsafe { super::OPERATOR_DELETE.original()(goal.0) };
+        unsafe { OPERATOR_DELETE.original()(goal.0) };
     }
 
     pub(crate) use super::{base_detours::test_real as real_base, enter_detours::test_real as real_enter, exit_detours::test_real as real_exit, return_detours::test_real as real_return};
