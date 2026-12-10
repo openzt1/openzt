@@ -1188,6 +1188,16 @@ impl BFGoal {
         unsafe { f(self.addr()) };
     }
 
+    pub(crate) fn virtual_clear(&self) {
+        let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(self.addr(), goal_slots::CLEAR) };
+        unsafe { f(self.addr()) };
+    }
+
+    pub(crate) fn virtual_get_target_entity(&self) -> u32 {
+        let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(self.addr(), goal_slots::GET_TARGET_ENTITY) };
+        unsafe { f(self.addr()) }
+    }
+
     pub(crate) fn virtual_get_done(&self) -> bool {
         let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(self.addr(), goal_slots::GET_DONE) };
         low_byte_bool(unsafe { f(self.addr()) })
@@ -1195,6 +1205,31 @@ impl BFGoal {
 
     pub(crate) fn virtual_is_valid(&self) -> bool {
         let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(self.addr(), goal_slots::IS_VALID) };
+        low_byte_bool(unsafe { f(self.addr()) })
+    }
+
+    pub(crate) fn virtual_get_goal_tile(&self) -> u32 {
+        let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(self.addr(), goal_slots::GET_GOAL_TILE) };
+        unsafe { f(self.addr()) }
+    }
+
+    pub(crate) fn virtual_set_goal_tile(&self, tile: u32) {
+        let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(self.addr(), goal_slots::SET_GOAL_TILE) };
+        unsafe { f(self.addr(), tile) };
+    }
+
+    pub(crate) fn virtual_set_goal_target_pos(&self, pos_addr: u32) {
+        let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(self.addr(), goal_slots::SET_GOAL_TARGET_POS) };
+        unsafe { f(self.addr(), pos_addr) };
+    }
+
+    pub(crate) fn virtual_set_goal_target_grid_pos(&self, pos_addr: u32) {
+        let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(self.addr(), goal_slots::SET_GOAL_TARGET_GRID_POS) };
+        unsafe { f(self.addr(), pos_addr) };
+    }
+
+    pub(crate) fn virtual_reached_target(&self) -> bool {
+        let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(self.addr(), goal_slots::REACHED_TARGET) };
         low_byte_bool(unsafe { f(self.addr()) })
     }
 

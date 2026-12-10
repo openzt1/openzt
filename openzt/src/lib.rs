@@ -257,6 +257,10 @@ mod ztmaint;
 mod zthelicopter;
 /// ztgoalheli module reimplements the vanilla ZTGoalHeli* goal classes (the rescue helicopter's goals) in place over vanilla memory.
 mod ztgoalheli;
+/// ztgoalbuilding module reimplements the vanilla ZTGoalBuilding* doing goals (Building, Do, Enter, Exit) in place over vanilla memory.
+mod ztgoalbuilding;
+/// ztgoalbuildingtravel module reimplements the vanilla building-travel goals (BuildingEntrance, BuildingReturn, TargetBuilding) in place over vanilla memory.
+mod ztgoalbuildingtravel;
 
 /// ztsoundscape module reimplements the vanilla ZTSoundscape crowd/world ambient-audio crossfade
 /// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours).
@@ -427,6 +431,8 @@ mod zoo_init {
             ztmaint::init();
             zthelicopter::init();
             ztgoalheli::init();
+            ztgoalbuilding::init();
+            ztgoalbuildingtravel::init();
             ztguide::init();
             ztanimal::init();
             ztanimaltype::init();
