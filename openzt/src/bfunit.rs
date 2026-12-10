@@ -494,6 +494,10 @@ pub(crate) mod live_support {
         pub(crate) type GoToDestHook = fn(u32, u32, u32, i8) -> Option<bool>;
         /// `goToDest(run, force)`: `(unit, run, force)`.
         pub(crate) static GO_TO_DEST_MOVING: Mutex<Option<fn(u32, bool, u32) -> Option<bool>>> = Mutex::new(None);
+        /// `goToDestSub(name, callFlag, force)`: `(unit, name, callFlag, force)`.
+        pub(crate) static GO_TO_DEST_SUB_NAMED: Mutex<Option<fn(u32, u32, u8, u8) -> Option<bool>>> = Mutex::new(None);
+        /// `goToDestSub(run)`: `(unit, run)`.
+        pub(crate) static GO_TO_DEST_SUB: Mutex<Option<fn(u32, bool) -> Option<bool>>> = Mutex::new(None);
         /// `getPath(position, flag)`: `(unit, position, flag)`.
         pub(crate) static GET_PATH: Mutex<Option<fn(u32, u32, u32) -> Option<bool>>> = Mutex::new(None);
         /// `getPath(tile, flag)`: `(unit, tile, flag)`.
@@ -543,6 +547,14 @@ pub(crate) mod live_support {
 
         pub(in crate::bfunit) fn go_to_dest_moving(unit: u32, run: bool, force: u32) -> Option<bool> {
             read(&GO_TO_DEST_MOVING).and_then(|hook| hook(unit, run, force))
+        }
+
+        pub(in crate::bfunit) fn go_to_dest_sub_named(unit: u32, name: u32, call_flag: u8, force: u8) -> Option<bool> {
+            read(&GO_TO_DEST_SUB_NAMED).and_then(|hook| hook(unit, name, call_flag, force))
+        }
+
+        pub(in crate::bfunit) fn go_to_dest_sub(unit: u32, run: bool) -> Option<bool> {
+            read(&GO_TO_DEST_SUB).and_then(|hook| hook(unit, run))
         }
 
         pub(in crate::bfunit) fn get_path(unit: u32, position: u32, flag: u32) -> Option<bool> {

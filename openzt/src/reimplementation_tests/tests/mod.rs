@@ -101,6 +101,7 @@ pub(crate) mod zthelicopter;
 pub(crate) mod ztgoalheli;
 pub(crate) mod ztgoalbuilding;
 pub(crate) mod ztgoalbuildingtravel;
+pub(crate) mod ztgoalladder;
 pub(crate) mod ztguest_leaf;
 pub(crate) mod ztguest_lifecycle;
 pub(crate) mod ztguest_status;

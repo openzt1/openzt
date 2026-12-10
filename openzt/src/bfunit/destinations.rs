@@ -143,6 +143,10 @@ impl BFUnit {
 
     /// `BFUnit::goToDestSub(name, callFlag, force)` (`0x004a8c55`).
     pub fn go_to_dest_sub_named(self, name: u32, call_flag: u8, force: u8) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(answer) = super::live_support::intercept::go_to_dest_sub_named(self.0, name, call_flag, force) {
+            return answer;
+        }
         if !self.has_destination() {
             return false;
         }
@@ -156,6 +160,10 @@ impl BFUnit {
 
     /// `BFUnit::goToDestSub(run)` (`0x004a8cfb`): [`Self::go_to_dest_sub_named`] with the movement set, unforced.
     pub fn go_to_dest_sub(self, run: bool) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(answer) = super::live_support::intercept::go_to_dest_sub(self.0, run) {
+            return answer;
+        }
         let name = OwnedString::from_bytes(movement_set(self.free_moving(), run));
         self.go_to_dest_sub_named(name.as_ptr() as u32, 1, 0)
     }
