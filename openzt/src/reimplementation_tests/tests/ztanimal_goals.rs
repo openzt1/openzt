@@ -6,17 +6,13 @@
 //! on the whole call sequence, the return value, the displayed messages and the animal's memory. Nothing here touches the
 //! live map: `ZTUnit::intoNewTile` and every goal mutation are recorded instead of run.
 
-use std::{
-    ffi::c_void,
-    sync::{
-        atomic::Ordering,
-        Mutex, Once, OnceLock,
-    },
+use std::sync::{
+    atomic::Ordering,
+    Mutex, Once, OnceLock,
 };
 
 use openzt_detour::generated::{
     bfaimgr::F_RANDOM_WALK,
-    bfcoggoal::{CLEAR as COG_CLEAR, SET as COG_SET, SET_ID as COG_SET_ID, SET_TARGET_POS as COG_SET_TARGET_POS},
     bfentity::GET_TILE,
     bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
@@ -242,43 +238,6 @@ fn plant_world(rng: &mut Lcg) {
 mod goal_seams {
     use super::*;
 
-    #[detour(COG_SET)]
-    unsafe extern "thiscall" fn cog_set(this: *const u32, goal: i32, sub: i32, target: i32, name: *const u32, tile: *const u32) {
-        if scripted() {
-            record(format!("cogSet {goal:#x} {sub} {target:#x} {:#x} {}", name as u32 - base(), tile as u32));
-        } else {
-            unsafe { COG_SET_DETOUR.call(this, goal, sub, target, name, tile) }
-        }
-    }
-
-    #[detour(COG_SET_ID)]
-    unsafe extern "thiscall" fn cog_set_id(this: *const u32, id: i32, name: *const u32) {
-        if scripted() {
-            record(format!("cogSetId {id:#x} {:#x}", name as u32 - base()));
-        } else {
-            unsafe { COG_SET_ID_DETOUR.call(this, id, name) }
-        }
-    }
-
-    #[detour(COG_CLEAR)]
-    unsafe extern "fastcall" fn cog_clear(this: *const c_void) {
-        if scripted() {
-            record("cogClear".to_string());
-        } else {
-            unsafe { COG_CLEAR_DETOUR.call(this) }
-        }
-    }
-
-    #[detour(COG_SET_TARGET_POS)]
-    unsafe extern "thiscall" fn cog_set_target_pos(this: *const u32, position: *const i32) {
-        if scripted() {
-            let words: Vec<u32> = (0..3).map(|i| get_from_memory::<u32>(position as u32 + i * 4)).collect();
-            record(format!("cogSetTargetPos {words:x?}"));
-        } else {
-            unsafe { COG_SET_TARGET_POS_DETOUR.call(this, position) }
-        }
-    }
-
     #[detour(F_RANDOM_WALK)]
     unsafe extern "thiscall" fn random_walk(this: *const u32, unit: *const i32) -> u32 {
         if scripted() {
@@ -372,10 +331,47 @@ fn scripted_has_building_use_goal(_this: u32) -> Option<bool> {
     Some(answer)
 }
 
+fn scripted_cog_set(_this: u32, goal: i32, sub: i32, target: i32, name: u32, tile: u32) -> bool {
+    if !scripted() {
+        return false;
+    }
+    record(format!("cogSet {goal:#x} {sub} {target:#x} {:#x} {tile}", name - base()));
+    true
+}
+
+fn scripted_cog_set_id(_this: u32, id: i32, name: u32) -> bool {
+    if !scripted() {
+        return false;
+    }
+    record(format!("cogSetId {id:#x} {:#x}", name - base()));
+    true
+}
+
+fn scripted_cog_clear(_this: u32) -> bool {
+    if !scripted() {
+        return false;
+    }
+    record("cogClear".to_string());
+    true
+}
+
+fn scripted_cog_set_target_pos(_this: u32, position: u32) -> bool {
+    if !scripted() {
+        return false;
+    }
+    let words: Vec<u32> = (0..3).map(|i| get_from_memory::<u32>(position + i * 4)).collect();
+    record(format!("cogSetTargetPos {words:x?}"));
+    true
+}
+
 fn install_seams() -> Result<(), String> {
     static INSTALLED: Once = Once::new();
     let mut result = Ok(());
     INSTALLED.call_once(|| {
+        crate::bfgoal::live_support::intercept::SET.lock().unwrap().push(scripted_cog_set);
+        crate::bfgoal::live_support::intercept::SET_ID.lock().unwrap().push(scripted_cog_set_id);
+        crate::bfgoal::live_support::intercept::CLEAR.lock().unwrap().push(scripted_cog_clear);
+        crate::bfgoal::live_support::intercept::SET_TARGET_POS.lock().unwrap().push(scripted_cog_set_target_pos);
         crate::bfunit::live_support::intercept::GO_TO_DEST.lock().unwrap().push(scripted_go_to_dest);
         *crate::bfunit::live_support::intercept::DECIDE.lock().unwrap() = Some(scripted_unit_decide);
         if let Err(e) = unsafe { goal_seams::init_detours() } {

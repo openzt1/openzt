@@ -146,6 +146,7 @@ pub fn init() {
         crate::zttankfilter::init();
         crate::bfmap::init();
         crate::bfpathfinder::init();
+        crate::bfgoal::init();
         crate::bfunit::init();
         crate::bfunittype::init();
         crate::gxmixer::init();

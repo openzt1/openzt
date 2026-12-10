@@ -354,7 +354,7 @@ impl BFUnit {
     /// `BFUnit::clearGoal` (`0x43e6c0`): clears the cog goal, empties the target list and clears the invalid-goal
     /// flag and `+0x210`.
     pub fn clear_goal(self) {
-        unsafe { BFGOAL_CLEAR.original()((self.0 + bfunit_offsets::COG_GOAL) as *const std::ffi::c_void) };
+        unsafe { BFGOAL_CLEAR.hooked()((self.0 + bfunit_offsets::COG_GOAL) as *const std::ffi::c_void) };
         unsafe { TargetList::of_unit(self.0).clear(&mut VanillaPool) };
         self.write(bfunit_offsets::COG_INVALID, 0u8);
         self.write(bfunit_offsets::IGNORES_BLOCKING, 0u8);

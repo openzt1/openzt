@@ -36,6 +36,7 @@ pub(crate) mod ztpath;
 pub(crate) mod zttankfilter;
 pub(crate) mod bfmap;
 pub(crate) mod bfpathfinder;
+pub(crate) mod bfgoal;
 pub(crate) mod bfunit;
 pub(crate) mod bfunit_destinations;
 pub(crate) mod bfunit_events;

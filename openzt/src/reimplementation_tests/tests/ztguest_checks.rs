@@ -566,6 +566,8 @@ pub(super) fn install_hooks() -> Result<(), String> {
     static INSTALLED: Once = Once::new();
     let mut result = Ok(());
     INSTALLED.call_once(|| {
+        crate::bfgoal::live_support::intercept::SET.lock().unwrap().push(scripted_cog_set);
+        crate::bfgoal::live_support::intercept::SET_ID.lock().unwrap().push(scripted_cog_set_id);
         *live_support::viewing_overrides::ADD_GUEST.lock().unwrap() = Some(scripted_add_guest);
         *live_support::movement_overrides::FIND_PLACE.lock().unwrap() = Some(scripted_find_place);
         *live_support::movement_overrides::FIND_TRASH.lock().unwrap() = Some(scripted_find_trash);
@@ -1186,7 +1188,6 @@ mod goal_hooks {
     use std::ffi::c_void;
 
     use openzt_detour::generated::{
-        bfcoggoal::{SET as BFCOGGOAL_SET, SET_ID as BFCOGGOAL_SET_ID},
         ztthoughtmgr::ADD_THOUGHT,
         ztworldmgr::{FIND_NEAREST_UNSEEN_STARTING_SHOW, GET_ATTRACTIONS as GET_ATTRACTIONS_WORLD, GET_GAWK_SCENERY as GET_GAWK_SCENERY_WORLD, SATISFIES as SATISFIES_WORLD},
     };
@@ -1233,24 +1234,6 @@ mod goal_hooks {
         }
     }
 
-    #[detour(BFCOGGOAL_SET_ID)]
-    unsafe extern "thiscall" fn cog_set_id(this: *const u32, id: i32, name: *const u32) {
-        if scripted() {
-            record(format!("cog setID {id:#x} {:#x}", name as u32 - base()));
-        } else {
-            unsafe { BFCOGGOAL_SET_ID_DETOUR.call(this, id, name) }
-        }
-    }
-
-    #[detour(BFCOGGOAL_SET)]
-    unsafe extern "thiscall" fn cog_set(this: *const u32, goal: i32, kind: i32, id: i32, name: *const u32, tile: *const u32) {
-        if scripted() {
-            record(format!("cog set {goal:#x} {kind} {id:#x} {:#x} {}", name as u32 - base(), tile as u32));
-        } else {
-            unsafe { BFCOGGOAL_SET_DETOUR.call(this, goal, kind, id, name, tile) }
-        }
-    }
-
     #[detour(ADD_THOUGHT)]
     unsafe extern "thiscall" fn add_thought(this: *const u32, id: u32, thinker: *const u32, subject: *const u32, habitat: *const u32) {
         if scripted() {
@@ -1261,6 +1244,22 @@ mod goal_hooks {
         }
     }
 
+}
+
+fn scripted_cog_set_id(_this: u32, id: i32, name: u32) -> bool {
+    if !scripted() {
+        return false;
+    }
+    record(format!("cog setID {id:#x} {:#x}", name - base()));
+    true
+}
+
+fn scripted_cog_set(_this: u32, goal: i32, kind: i32, id: i32, name: u32, tile: u32) -> bool {
+    if !scripted() {
+        return false;
+    }
+    record(format!("cog set {goal:#x} {kind} {id:#x} {:#x} {tile}", name - base()));
+    true
 }
 
 /// `ZTGUEST_GOALS_LIVE`: `updateGoals` and `initAfterLoad` against the real bodies in the scripted environment, with

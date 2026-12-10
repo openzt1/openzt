@@ -192,8 +192,7 @@ mod bfmap;
 /// bfpathfinder module reimplements `BFPathFinder`'s cost, estimate and validity callbacks and `getPenultimatePos`.
 mod bfpathfinder;
 
-/// bfgoal module holds the layout of the goal engine (`BFCogGoal`, `BFGoal`).
-#[allow(dead_code)]
+/// bfgoal module reimplements `BFCogGoal` and holds the layout of `BFGoal`.
 mod bfgoal;
 
 /// bfunit module reimplements `BFUnit::getMoveAnimSpeed`.
@@ -411,6 +410,7 @@ mod zoo_init {
             zttankfilter::init();
             bfmap::init();
             bfpathfinder::init();
+            bfgoal::init();
             bfunit::init();
             bfunittype::init();
             gxmixer::init();

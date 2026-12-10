@@ -1,22 +1,110 @@
-//! Layout of the goal engine: `BFCogGoal`, the per-unit driver embedded in `BFUnit` at `+0x15c`, and the goal objects it
-//! creates through `ZTGoalFactory`, runs and deletes.
+//! Goal engine: `BFCogGoal` (the per-unit driver embedded in `BFUnit` at `+0x15c`) and the common header of `BFGoal`.
 //!
-//! Layout only: nothing here is detoured. `ZTGoalFactory::create`/`createSub` allocate every goal with vanilla
-//! `operator new`, and `BFCogGoal` deletes them through vtable slot `0`.
+//! Vanilla-layout-compatible (style 1): `BFCogGoal` sits inside `BFUnit` and is read by raw offset from both ported and
+//! un-ported code. Its `target_name` string lives in vanilla's `PoolAlloc` heap and its `goal`/`sub_goal` objects are
+//! built by `ZTGoalFactory`/`BFGoalFactory` with vanilla `operator new` and deleted through vtable slot `0`.
 //!
 //! Ids outside `ZTGoalFactory`'s tables (main `100..=134`, sub `1..=29`), including `0` and the idle goal `1`, fall
 //! through to `BFGoalFactory`, which builds a `BFOldGoal`.
 
-use glam::i32::IVec3;
-use std::mem::{offset_of, size_of};
+use std::{
+    ffi::c_void,
+    mem::{offset_of, size_of},
+};
 
-use crate::{util::LiveMemory, vanilla_string::VanillaString};
+use glam::i32::IVec3;
+use openzt_detour::generated::{
+    bfcoggoal::{
+        CLEAR, CLEAR_SUB, CLEAR_SUB_0X43EACC, CLEAR_TARGET, CLEAR_TARGET_SUB, CONSTRUCTOR, DESTRUCTOR,
+        GET_TARGET_GRID_POS, GET_TARGET_GRID_POS_SUB, GET_TARGET_POS, HAS_TARGET, HAS_TARGET_SUB, HAS_TILE,
+        HAS_TILE_SUB, INVALIDATE_TARGET, LOAD, REACHED_TARGET, SAVE, SET, SET_ID, SET_IDSUB, SET_TARGET_GRID_POS,
+        SET_TARGET_GRID_POS_SUB, SET_TARGET_POS, SET_TARGET_POS_SUB, SET_TILE, SET_TILE_SUB, UPDATE, UPDATE_SUB,
+        VALID, VALID_SUB,
+    },
+    bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE},
+    msvc_std_basic_string::BASIC_STRING_0,
+    poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
+};
+use openzt_detour_macro::detour_mod;
+use tracing::error;
+
+use crate::{
+    bfscriptmgr::{read_file_bytes, write_file_bytes},
+    globals::get_module_base,
+    util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method, world_to_tile, LiveMemory},
+    vanilla_string::{range_bytes, VanillaString},
+    write_live,
+};
+
+/// `BFCogGoal`'s vtable (`0x00635430`, 11 slots) as an RVA from `zoo.exe`.
+const BFCOGGOAL_VTABLE_RVA: u32 = 0x0023_5430;
+/// `GLOBAL_ZTWorldMgr` (`0x00638040`) as an RVA.
+const GLOBAL_ZTWORLDMGR_RVA: u32 = 0x0023_8040;
+/// `GLOBAL_ZTAIMgr` (`0x00638098`) as an RVA.
+const GLOBAL_ZTAIMGR_RVA: u32 = 0x0023_8098;
+/// Static empty `std::string` (`DAT_00639360`) passed by `clear`/`clearTarget`/`clearTargetSub`.
+const EMPTY_STRING_RVA: u32 = 0x0023_9360;
+/// Global goal factory pointer (`DAT_0063936c`, `BFGoalFactory*` / `ZTGoalFactory*`).
+const GOAL_FACTORY_RVA: u32 = 0x0023_936c;
+/// The sentinel "no position" `IVec3` (`DAT_00639370..0x0063937c`).
+const NO_POSITION_RVA: u32 = 0x0023_9370;
+
+/// Embedded `BFMap` offset within `ZTWorldMgr`.
+const WORLD_MAP_OFFSET: u32 = 0x8;
+/// `BFMap` dimensions and tile array offsets.
+const MAP_WIDTH: u32 = 0x2c;
+const MAP_HEIGHT: u32 = 0x30;
+const MAP_TILES: u32 = 0x38;
+const TILE_SIZE: u32 = 0x8c;
+
+/// `BFTile` grid coordinates (`x`, `y`, `z`).
+const TILE_X: u32 = 0x34;
+const TILE_Y: u32 = 0x38;
+const TILE_Z: u32 = 0x3c;
+
+/// `ZTAIMgr` clock field read by `BFCogGoal::set`.
+const AIMGR_CLOCK: u32 = 0xec;
+
+/// `BFEntity` world coordinates and `BFUnit` movement mode read by `reachedTarget`.
+const ENTITY_POS: u32 = 0x114;
+const UNIT_MOVE_MODE: u32 = 0x1bc;
+
+/// `BFGoal` aborted flag offset.
+const GOAL_ABORTED: u32 = 0x10;
+
+/// Initial capacity of `BFCogGoal::target_name` allocated by the constructor.
+const TARGET_NAME_INIT_CAP: u32 = 8;
+
+/// `BFCogGoal` vtable slot offsets.
+mod cog_slots {
+    pub const CLEAR_TARGET: u32 = 0xc;
+    pub const HAS_TARGET_SUB: u32 = 0x14;
+    pub const CLEAR_TARGET_SUB: u32 = 0x1c;
+}
+
+/// `BFGoal` vtable slot offsets.
+mod goal_slots {
+    pub const SCALAR_DELETING_DTOR: u32 = 0x0;
+    pub const GET_TYPE: u32 = 0x4;
+    pub const SAVE: u32 = 0x8;
+    pub const LOAD: u32 = 0xc;
+    pub const INIT: u32 = 0x10;
+    pub const UPDATE: u32 = 0x14;
+    pub const ABORT: u32 = 0x18;
+    pub const INVALIDATE_TARGET: u32 = 0x1c;
+}
+
+/// `BFGoalFactory` / `ZTGoalFactory` vtable slot offsets.
+mod factory_slots {
+    pub const CREATE: u32 = 0x4;
+    pub const CREATE_SUB: u32 = 0x8;
+}
 
 /// `BFCogGoal` (vtable `0x00635430`, 11 slots).
 #[repr(C)]
 pub(crate) struct BFCogGoal {
     pub vtable: u32,
-    /// Copied from the string argument of `setID`; `set` empties it.
+    /// Copied from the string argument of `setID`/`setIDSub`; `set` empties it.
     pub target_name: VanillaString,
     /// `set`'s second argument.
     pub goal_argument: i32,
@@ -36,7 +124,7 @@ pub(crate) struct BFCogGoal {
     pub field_48: u32,
     /// The goal's completion flag (`setDone`/`getDone`): `BFGoal::update` calls `complete` once it is set. `set` clears it.
     pub done: u8,
-    /// The same for the sub-goal; `resetSub` clears it.
+    /// The same for the sub-goal; `clearSub` clears it.
     pub sub_done: u8,
     _pad_4e: [u8; 2],
     /// `BFGoal*`, `0` until `update` creates it.
@@ -51,6 +139,7 @@ pub(crate) struct BFCogGoal {
 
 /// The fields every goal starts with. `BFSubGoal` adds none, and so does `BFOldGoal`.
 #[repr(C)]
+#[allow(dead_code)]
 pub(crate) struct BFGoal {
     pub vtable: u32,
     /// `BFUnit*`.
@@ -67,11 +156,14 @@ pub(crate) struct BFGoal {
 }
 
 /// `BFOldGoal`'s allocation.
+#[allow(dead_code)]
 pub(crate) const BF_OLD_GOAL_SIZE: usize = 0x14;
 /// The allocation of every `ZTGoal*` not listed in [`goal_size`].
+#[allow(dead_code)]
 pub(crate) const ZT_GOAL_SIZE: usize = 0x18;
 
 /// The allocation size of the main goal `ZTGoalFactory::create` builds for `id`. Sub-goals are all [`ZT_GOAL_SIZE`].
+#[allow(dead_code)]
 pub(crate) const fn goal_size(id: i32) -> usize {
     match id {
         // Eat, HabitatDuties, Chase, Avoid, WaterRecover
@@ -101,3 +193,1020 @@ const _: () = {
     assert!(offset_of!(BFGoal, aborted) == 0x10);
     assert!(goal_size(0) == 0x14 && goal_size(1) == 0x14 && goal_size(100) == 0x18 && goal_size(135) == 0x14);
 };
+
+fn base() -> u32 {
+    get_module_base("zoo.exe") as u32
+}
+
+fn empty_string_addr() -> u32 {
+    base() + EMPTY_STRING_RVA
+}
+
+fn no_position() -> IVec3 {
+    let at = base() + NO_POSITION_RVA;
+    IVec3::new(get_from_memory(at), get_from_memory(at + 4), get_from_memory(at + 8))
+}
+
+/// Vanilla's z-coordinate world-to-grid conversion (`getTargetGridPos` / `getTargetGridPosSub`):
+/// floor-divides negative values by 16 (`(z - 15) / 16`) and truncates non-negative values (`z / 16`).
+fn world_to_grid_z(value: i32) -> i32 {
+    let adjusted = if value < 0 { value.wrapping_sub(0xf) } else { value };
+    adjusted.wrapping_add((adjusted >> 31) & 0xf) >> 4
+}
+
+fn world_pos_to_grid_pos(pos: IVec3) -> IVec3 {
+    let none = no_position();
+    if pos == none {
+        return none;
+    }
+    IVec3::new(world_to_tile(pos.x), world_to_tile(pos.y), world_to_grid_z(pos.z))
+}
+
+fn map_tile_at(map: u32, gx: i32, gy: i32) -> u32 {
+    if map == 0 || gx < 0 || gy < 0 {
+        return 0;
+    }
+    let width: i32 = get_from_memory(map + MAP_WIDTH);
+    let height: i32 = get_from_memory(map + MAP_HEIGHT);
+    if gx >= width || gy >= height {
+        return 0;
+    }
+    let tiles: u32 = get_from_memory(map + MAP_TILES);
+    let index = (width.wrapping_mul(gy).wrapping_add(gx)) as u32;
+    tiles.wrapping_add(index.wrapping_mul(TILE_SIZE))
+}
+
+fn world_mgr_map() -> u32 {
+    let world_mgr: u32 = get_from_memory(base() + GLOBAL_ZTWORLDMGR_RVA);
+    if world_mgr == 0 {
+        0
+    } else {
+        world_mgr.wrapping_add(WORLD_MAP_OFFSET)
+    }
+}
+
+/// Assigns `bytes` into the vanilla `std::string` at `dst_addr`, reusing the existing buffer when it fits (matching
+/// MSVC `basic_string::assign`) and otherwise replacing it with a freshly allocated `VanillaString`.
+unsafe fn assign_vanilla_string_bytes(dst_addr: u32, bytes: &[u8]) {
+    let begin: u32 = get_from_memory(dst_addr);
+    let cap_end: u32 = get_from_memory(dst_addr + 8);
+    if begin != 0 && cap_end > begin && (cap_end - begin - 1) as usize >= bytes.len() {
+        if !bytes.is_empty() {
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), begin as *mut u8, bytes.len()) };
+        }
+        let new_end = begin.wrapping_add(bytes.len() as u32);
+        save_to_memory(new_end, 0u8);
+        save_to_memory(dst_addr + 4, new_end);
+    } else {
+        let replacement = VanillaString::from_bytes(bytes);
+        if begin != 0 {
+            unsafe { BASIC_STRING_0.original()(dst_addr as *const c_void) };
+        }
+        let words = replacement.release();
+        save_to_memory(dst_addr, words[0]);
+        save_to_memory(dst_addr + 4, words[1]);
+        save_to_memory(dst_addr + 8, words[2]);
+    }
+}
+
+unsafe fn assign_vanilla_string_from(dst_addr: u32, src_addr: u32) {
+    if dst_addr == src_addr {
+        return;
+    }
+    let src_begin: u32 = get_from_memory(src_addr);
+    let src_end: u32 = get_from_memory(src_addr + 4);
+    let bytes = range_bytes(src_begin, src_end);
+    unsafe { assign_vanilla_string_bytes(dst_addr, &bytes) };
+}
+
+unsafe fn delete_goal_object(goal: u32) {
+    let dtor = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(goal, goal_slots::SCALAR_DELETING_DTOR) };
+    unsafe { dtor(goal, 1) };
+}
+
+unsafe fn factory_create_goal(owner: u32, id: i32, slot: u32) -> u32 {
+    let factory: u32 = get_from_memory(base() + GOAL_FACTORY_RVA);
+    let create = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, i32) -> u32>(factory, slot) };
+    unsafe { create(factory, owner, id) }
+}
+
+impl BFCogGoal {
+    fn addr(&self) -> u32 {
+        self as *const Self as u32
+    }
+
+    fn read_goal(&self) -> u32 {
+        get_from_memory(self.addr() + offset_of!(Self, goal) as u32)
+    }
+
+    fn read_sub_goal(&self) -> u32 {
+        get_from_memory(self.addr() + offset_of!(Self, sub_goal) as u32)
+    }
+
+    fn read_goal_id(&self) -> i32 {
+        get_from_memory(self.addr() + offset_of!(Self, goal_id) as u32)
+    }
+
+    fn read_sub_goal_id(&self) -> i32 {
+        get_from_memory(self.addr() + offset_of!(Self, sub_goal_id) as u32)
+    }
+
+    fn read_owner(&self) -> u32 {
+        get_from_memory(self.addr() + offset_of!(Self, owner) as u32)
+    }
+
+    fn read_map(&self) -> u32 {
+        get_from_memory(self.addr() + offset_of!(Self, map) as u32)
+    }
+
+    /// `BFCogGoal::BFCogGoal()` (`0x004f5852`).
+    pub(crate) fn construct(&self) -> *const u32 {
+        let buf = unsafe { POOL_ALLOCATE.original()(TARGET_NAME_INIT_CAP) } as u32;
+        save_to_memory(buf, 0u8);
+        let name_addr = self.addr() + offset_of!(Self, target_name) as u32;
+        save_to_memory(name_addr, buf);
+        save_to_memory(name_addr + 4, buf);
+        save_to_memory(name_addr + 8, buf.wrapping_add(TARGET_NAME_INIT_CAP));
+
+        write_live!(self, target_pos, IVec3::ZERO);
+        write_live!(self, sub_target_pos, IVec3::ZERO);
+        write_live!(self, vtable, base() + BFCOGGOAL_VTABLE_RVA);
+        write_live!(self, owner, 0);
+        write_live!(self, goal, 0);
+        write_live!(self, sub_goal, 0);
+        let world_mgr: u32 = get_from_memory(base() + GLOBAL_ZTWORLDMGR_RVA);
+        write_live!(self, map, world_mgr.wrapping_add(WORLD_MAP_OFFSET));
+        self.clear();
+        self.addr() as *const u32
+    }
+
+    /// `BFCogGoal::~BFCogGoal()` (`0x004f9be0`).
+    pub(crate) fn destruct(&self) -> *const u32 {
+        write_live!(self, vtable, base() + BFCOGGOAL_VTABLE_RVA);
+        let goal = self.read_goal();
+        if goal != 0 {
+            unsafe { delete_goal_object(goal) };
+        }
+        let sub_goal = self.read_sub_goal();
+        if sub_goal != 0 {
+            unsafe { delete_goal_object(sub_goal) };
+        }
+        let name_addr = self.addr() + offset_of!(Self, target_name) as u32;
+        let begin: u32 = get_from_memory(name_addr);
+        let cap_end: u32 = get_from_memory(name_addr + 8);
+        if begin != 0 {
+            unsafe { POOL_DEALLOCATE.original()(begin as *const u32, cap_end.wrapping_sub(begin)) };
+        }
+        begin as *const u32
+    }
+
+    /// `BFCogGoal::valid()` (`0x004361d2`).
+    pub(crate) fn valid(&self) -> bool {
+        self.read_goal_id() != 0
+    }
+
+    /// `BFCogGoal::validSub()` (`0x004361dd`).
+    pub(crate) fn valid_sub(&self) -> bool {
+        self.read_sub_goal_id() != 0
+    }
+
+    /// `BFCogGoal::hasTile()` (`0x0043741d`).
+    pub(crate) fn has_tile(&self) -> bool {
+        get_from_memory::<u32>(self.addr() + offset_of!(Self, target_tile) as u32) != 0
+    }
+
+    /// `BFCogGoal::hasTileSub()` (`0x0060342a`).
+    pub(crate) fn has_tile_sub(&self) -> bool {
+        get_from_memory::<u32>(self.addr() + offset_of!(Self, sub_target_tile) as u32) != 0
+    }
+
+    /// `BFCogGoal::hasTargetSub()` (`0x004365ed`).
+    pub(crate) fn has_target_sub(&self) -> bool {
+        let sub_id: u32 = get_from_memory(self.addr() + offset_of!(Self, sub_target_id) as u32);
+        let sub_tile: u32 = get_from_memory(self.addr() + offset_of!(Self, sub_target_tile) as u32);
+        sub_id != 0 || sub_tile != 0
+    }
+
+    /// `BFCogGoal::hasTarget()` (`0x0043630e`).
+    pub(crate) fn has_target(&self) -> bool {
+        let target_id: u32 = get_from_memory(self.addr() + offset_of!(Self, target_id) as u32);
+        let target_tile: u32 = get_from_memory(self.addr() + offset_of!(Self, target_tile) as u32);
+        if target_id != 0 || target_tile != 0 {
+            return true;
+        }
+        let has_sub = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(self.addr(), cog_slots::HAS_TARGET_SUB) };
+        low_byte_bool(unsafe { has_sub(self.addr()) })
+    }
+
+    /// `BFCogGoal::setTile(tile)` (`0x0041300b`).
+    pub(crate) fn set_tile(&self, tile: u32) {
+        if tile == 0 {
+            write_live!(self, target_tile, 0);
+            write_live!(self, target_pos, no_position());
+            return;
+        }
+        write_live!(self, target_tile, tile);
+        let x: i32 = get_from_memory(tile + TILE_X);
+        let y: i32 = get_from_memory(tile + TILE_Y);
+        let z: i32 = get_from_memory(tile + TILE_Z);
+        write_live!(self, target_pos, IVec3::new(x.wrapping_shl(6), y.wrapping_shl(6), z.wrapping_shl(4)));
+    }
+
+    /// `BFCogGoal::setTileSub(tile)` (`0x004131c8`).
+    pub(crate) fn set_tile_sub(&self, tile: u32) {
+        if tile == 0 {
+            write_live!(self, sub_target_tile, 0);
+            write_live!(self, sub_target_pos, no_position());
+            return;
+        }
+        write_live!(self, sub_target_tile, tile);
+        let x: i32 = get_from_memory(tile + TILE_X);
+        let y: i32 = get_from_memory(tile + TILE_Y);
+        let z: i32 = get_from_memory(tile + TILE_Z);
+        write_live!(self, sub_target_pos, IVec3::new(x.wrapping_shl(6), y.wrapping_shl(6), z.wrapping_shl(4)));
+    }
+
+    fn set_id_inner(&self, id: i32, name_addr: u32) {
+        write_live!(self, target_id, id as u32);
+        unsafe { assign_vanilla_string_from(self.addr() + offset_of!(Self, target_name) as u32, name_addr) };
+    }
+
+    /// `BFCogGoal::setID(id, name)` (`0x0041303c`).
+    pub(crate) fn set_id(&self, id: i32, name_addr: u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if live_support::intercept::set_id(self.addr(), id, name_addr) {
+            return;
+        }
+        self.set_id_inner(id, name_addr);
+    }
+
+    /// `BFCogGoal::setIDSub(id, name)` (`0x0041308d`).
+    pub(crate) fn set_id_sub(&self, id: i32, name_addr: u32) {
+        write_live!(self, sub_target_id, id as u32);
+        unsafe { assign_vanilla_string_from(self.addr() + offset_of!(Self, target_name) as u32, name_addr) };
+    }
+
+    /// `BFCogGoal::clearTarget()` (`0x0043e8f4`).
+    pub(crate) fn clear_target(&self) {
+        self.set_id(0, empty_string_addr());
+        self.set_tile(0);
+    }
+
+    /// `BFCogGoal::clearTargetSub()` (`0x004131f9`).
+    pub(crate) fn clear_target_sub(&self) {
+        self.set_id_sub(0, empty_string_addr());
+        self.set_tile_sub(0);
+    }
+
+    /// `BFCogGoal::clearSub()` (`0x00413304`) and `BFCogGoal::clearSub_0x43eacc()` (`0x0043eacc`).
+    pub(crate) fn clear_sub(&self) {
+        write_live!(self, sub_goal_id, 0);
+        let sub_goal = self.read_sub_goal();
+        if sub_goal != 0 {
+            save_to_memory(sub_goal + GOAL_ABORTED, 1u8);
+        }
+        write_live!(self, sub_done, 0u8);
+        let clear_target_sub = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(self.addr(), cog_slots::CLEAR_TARGET_SUB) };
+        unsafe { clear_target_sub(self.addr()) };
+    }
+
+    /// `BFCogGoal::set(goalId, argument, targetId, name, tile)` (`0x0041322b`).
+    pub(crate) fn set(&self, goal_id: i32, argument: i32, target_id: i32, name_addr: u32, tile: u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if live_support::intercept::set(self.addr(), goal_id, argument, target_id, name_addr, tile) {
+            return;
+        }
+        write_live!(self, goal_id, goal_id);
+        let goal = self.read_goal();
+        if goal != 0 {
+            save_to_memory(goal + GOAL_ABORTED, 1u8);
+        }
+        write_live!(self, goal_argument, argument);
+        self.set_id_inner(target_id, name_addr);
+        self.set_tile(tile);
+        write_live!(self, done, 0u8);
+        unsafe { assign_vanilla_string_bytes(self.addr() + offset_of!(Self, target_name) as u32, &[]) };
+        write_live!(self, field_48, 0);
+        let ai_mgr: u32 = get_from_memory(base() + GLOBAL_ZTAIMGR_RVA);
+        let clock: u32 = if ai_mgr != 0 { get_from_memory(ai_mgr + AIMGR_CLOCK) } else { 0 };
+        write_live!(self, set_time, clock);
+        self.clear_sub();
+    }
+
+    /// `BFCogGoal::clear()` (`0x0041332f`).
+    pub(crate) fn clear(&self) {
+        #[cfg(feature = "reimplementation-tests")]
+        if live_support::intercept::clear(self.addr()) {
+            return;
+        }
+        self.set(0, 0, 0, empty_string_addr(), 0);
+    }
+
+    /// `BFCogGoal::setTargetPos(pos)` (`0x00413c2b`).
+    pub(crate) fn set_target_pos(&self, pos_addr: u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if live_support::intercept::set_target_pos(self.addr(), pos_addr) {
+            return;
+        }
+        let pos = IVec3::new(get_from_memory(pos_addr), get_from_memory(pos_addr + 4), get_from_memory(pos_addr + 8));
+        let none = no_position();
+        if pos == none {
+            write_live!(self, target_tile, 0);
+            write_live!(self, target_pos, none);
+            return;
+        }
+        let tile = map_tile_at(self.read_map(), world_to_tile(pos.x), world_to_tile(pos.y));
+        write_live!(self, target_tile, tile);
+        write_live!(self, target_pos, pos);
+    }
+
+    /// `BFCogGoal::setTargetPosSub(pos)` (`0x004a8b97`).
+    pub(crate) fn set_target_pos_sub(&self, pos_addr: u32) {
+        let pos = IVec3::new(get_from_memory(pos_addr), get_from_memory(pos_addr + 4), get_from_memory(pos_addr + 8));
+        let none = no_position();
+        if pos == none {
+            write_live!(self, sub_target_tile, 0);
+            write_live!(self, sub_target_pos, none);
+            return;
+        }
+        let tile = map_tile_at(self.read_map(), world_to_tile(pos.x), world_to_tile(pos.y));
+        write_live!(self, sub_target_tile, tile);
+        write_live!(self, sub_target_pos, pos);
+    }
+
+    /// `BFCogGoal::setTargetGridPos(gridPos)` (`0x0042e4a1`).
+    pub(crate) fn set_target_grid_pos(&self, pos_addr: u32) {
+        let grid = IVec3::new(get_from_memory(pos_addr), get_from_memory(pos_addr + 4), get_from_memory(pos_addr + 8));
+        let none = no_position();
+        if grid == none {
+            write_live!(self, target_tile, 0);
+            write_live!(self, target_pos, none);
+            return;
+        }
+        let tile = map_tile_at(self.read_map(), grid.x, grid.y);
+        write_live!(self, target_tile, tile);
+        write_live!(
+            self,
+            target_pos,
+            IVec3::new(grid.x.wrapping_shl(6), grid.y.wrapping_shl(6), grid.z.wrapping_shl(4))
+        );
+    }
+
+    /// `BFCogGoal::setTargetGridPosSub(gridPos)` (`0x00603451`).
+    pub(crate) fn set_target_grid_pos_sub(&self, pos_addr: u32) {
+        let grid = IVec3::new(get_from_memory(pos_addr), get_from_memory(pos_addr + 4), get_from_memory(pos_addr + 8));
+        let none = no_position();
+        if grid == none {
+            write_live!(self, sub_target_tile, 0);
+            write_live!(self, sub_target_pos, none);
+            return;
+        }
+        let tile = map_tile_at(self.read_map(), grid.x, grid.y);
+        write_live!(self, sub_target_tile, tile);
+        write_live!(
+            self,
+            sub_target_pos,
+            IVec3::new(grid.x.wrapping_shl(6), grid.y.wrapping_shl(6), grid.z.wrapping_shl(4))
+        );
+    }
+
+    /// `BFCogGoal::getTargetPos(out)` (`0x00603433`).
+    pub(crate) fn get_target_pos(&self, out: *mut IVec3) -> *const IVec3 {
+        let pos: IVec3 = get_from_memory(self.addr() + offset_of!(Self, target_pos) as u32);
+        unsafe { out.write_volatile(pos) };
+        out as *const IVec3
+    }
+
+    /// `BFCogGoal::getTargetGridPos(out)` (`0x004971a9`).
+    pub(crate) fn get_target_grid_pos(&self, out: *mut IVec3) -> *const IVec3 {
+        let pos: IVec3 = get_from_memory(self.addr() + offset_of!(Self, target_pos) as u32);
+        unsafe { out.write_volatile(world_pos_to_grid_pos(pos)) };
+        out as *const IVec3
+    }
+
+    /// `BFCogGoal::getTargetGridPosSub(out)` (`0x004993d7`).
+    pub(crate) fn get_target_grid_pos_sub(&self, out: *mut IVec3) -> *const IVec3 {
+        let pos: IVec3 = get_from_memory(self.addr() + offset_of!(Self, sub_target_pos) as u32);
+        unsafe { out.write_volatile(world_pos_to_grid_pos(pos)) };
+        out as *const IVec3
+    }
+
+    /// `BFCogGoal::reachedTarget()` (`0x00436207`).
+    pub(crate) fn reached_target(&self) -> bool {
+        let owner = self.read_owner();
+        let move_mode: i32 = get_from_memory(owner + UNIT_MOVE_MODE);
+        if move_mode == 1 {
+            let unit_pos = IVec3::new(
+                get_from_memory(owner + ENTITY_POS),
+                get_from_memory(owner + ENTITY_POS + 4),
+                get_from_memory(owner + ENTITY_POS + 8),
+            );
+            let mut target = IVec3::ZERO;
+            self.get_target_pos(&mut target);
+            return unit_pos == target;
+        }
+        if move_mode == 3 {
+            let mut unit_grid = [0i32; 3];
+            let ptr = unsafe { BFENTITY_GET_GRID_POS.hooked()(owner as *const u32, unit_grid.as_mut_ptr() as *const i32) };
+            let grid = IVec3::new(
+                get_from_memory(ptr as u32),
+                get_from_memory(ptr as u32 + 4),
+                get_from_memory(ptr as u32 + 8),
+            );
+            let mut target = IVec3::ZERO;
+            self.get_target_grid_pos(&mut target);
+            return grid == target;
+        }
+        let tile = unsafe { BFENTITY_GET_TILE.hooked()(owner as *const u32) } as u32;
+        get_from_memory::<u32>(self.addr() + offset_of!(Self, target_tile) as u32) == tile
+    }
+
+    /// `BFCogGoal::invalidateTarget()` (`0x005b2465`).
+    pub(crate) fn invalidate_target(&self) {
+        let goal = self.read_goal();
+        if goal == 0 {
+            let clear_target = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(self.addr(), cog_slots::CLEAR_TARGET) };
+            unsafe { clear_target(self.addr()) };
+        } else {
+            let inv = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(goal, goal_slots::INVALIDATE_TARGET) };
+            unsafe { inv(goal) };
+        }
+        let sub_goal = self.read_sub_goal();
+        if sub_goal == 0 {
+            let clear_target_sub = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(self.addr(), cog_slots::CLEAR_TARGET_SUB) };
+            unsafe { clear_target_sub(self.addr()) };
+        } else {
+            let inv = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(sub_goal, goal_slots::INVALIDATE_TARGET) };
+            unsafe { inv(sub_goal) };
+        }
+    }
+
+    /// `BFCogGoal::update()` (`0x004361a1`).
+    pub(crate) fn update(&self) {
+        let goal = self.read_goal();
+        if goal != 0 && get_from_memory::<u8>(goal + GOAL_ABORTED) != 0 {
+            let abort = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(goal, goal_slots::ABORT) };
+            unsafe { abort(goal) };
+            let current = self.read_goal();
+            if current != 0 {
+                unsafe { delete_goal_object(current) };
+            }
+            write_live!(self, goal, 0);
+        }
+        if self.read_goal() == 0 {
+            let created = unsafe { factory_create_goal(self.read_owner(), self.read_goal_id(), factory_slots::CREATE) };
+            write_live!(self, goal, created);
+            if created != 0 {
+                let init_fn = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(created, goal_slots::INIT) };
+                if !low_byte_bool(unsafe { init_fn(created) }) {
+                    let current = self.read_goal();
+                    if current != 0 {
+                        unsafe { delete_goal_object(current) };
+                    }
+                    write_live!(self, goal, 0);
+                    self.clear();
+                }
+            }
+        }
+        let goal = self.read_goal();
+        if goal != 0 {
+            let update_fn = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(goal, goal_slots::UPDATE) };
+            unsafe { update_fn(goal) };
+        }
+    }
+
+    /// `BFCogGoal::updateSub()` (`0x00436170`).
+    pub(crate) fn update_sub(&self) {
+        let sub_goal = self.read_sub_goal();
+        if sub_goal != 0 && get_from_memory::<u8>(sub_goal + GOAL_ABORTED) != 0 {
+            let abort = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(sub_goal, goal_slots::ABORT) };
+            unsafe { abort(sub_goal) };
+            let current = self.read_sub_goal();
+            if current != 0 {
+                unsafe { delete_goal_object(current) };
+            }
+            write_live!(self, sub_goal, 0);
+        }
+        if self.read_sub_goal() == 0 {
+            let created = unsafe { factory_create_goal(self.read_owner(), self.read_sub_goal_id(), factory_slots::CREATE_SUB) };
+            write_live!(self, sub_goal, created);
+            if created != 0 {
+                let init_fn = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(created, goal_slots::INIT) };
+                if !low_byte_bool(unsafe { init_fn(created) }) {
+                    let current = self.read_sub_goal();
+                    if current != 0 {
+                        unsafe { delete_goal_object(current) };
+                    }
+                    write_live!(self, sub_goal, 0);
+                    self.clear_sub();
+                }
+            }
+        }
+        let sub_goal = self.read_sub_goal();
+        if sub_goal != 0 {
+            let update_fn = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(sub_goal, goal_slots::UPDATE) };
+            unsafe { update_fn(sub_goal) };
+        }
+    }
+
+    /// `BFCogGoal::save(file)` (`0x00478025`). Every write is attempted regardless of earlier failures.
+    pub(crate) fn save(&self, file: *const i8) -> u32 {
+        let at = |offset: usize| (self.addr() + offset as u32) as *const u8;
+        let write = |src: *const u8, size: u32| unsafe { write_file_bytes(src, size, file) };
+
+        let mut ok = write(at(offset_of!(Self, goal_id)), 4);
+        ok &= write(at(offset_of!(Self, sub_goal_id)), 4);
+        ok &= write(at(offset_of!(Self, target_id)), 4);
+        ok &= write(at(offset_of!(Self, sub_target_id)), 4);
+        ok &= write(at(offset_of!(Self, target_pos)), 4);
+        ok &= write(at(offset_of!(Self, target_pos) + 4), 4);
+        ok &= write(at(offset_of!(Self, target_pos) + 8), 4);
+        ok &= write(at(offset_of!(Self, sub_target_pos)), 4);
+        ok &= write(at(offset_of!(Self, sub_target_pos) + 4), 4);
+        ok &= write(at(offset_of!(Self, sub_target_pos) + 8), 4);
+        ok &= write(at(offset_of!(Self, done)), 1);
+        ok &= write(at(offset_of!(Self, sub_done)), 1);
+        ok &= write(at(offset_of!(Self, set_time)), 4);
+        ok &= write(at(offset_of!(Self, field_48)), 4);
+
+        let goal = self.read_goal();
+        if goal == 0 {
+            let none = -1i32;
+            ok &= write(&none as *const i32 as *const u8, 4);
+        } else {
+            let get_type = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> i32>(goal, goal_slots::GET_TYPE) };
+            let goal_type = unsafe { get_type(goal) };
+            ok &= write(&goal_type as *const i32 as *const u8, 4);
+            let current = self.read_goal();
+            let save_fn = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, *const i8) -> u32>(current, goal_slots::SAVE) };
+            unsafe { save_fn(current, file) };
+        }
+
+        let sub_goal = self.read_sub_goal();
+        if sub_goal == 0 {
+            let none = -1i32;
+            ok &= write(&none as *const i32 as *const u8, 4);
+        } else {
+            let get_type = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> i32>(sub_goal, goal_slots::GET_TYPE) };
+            let sub_type = unsafe { get_type(sub_goal) };
+            ok &= write(&sub_type as *const i32 as *const u8, 4);
+            let current = self.read_sub_goal();
+            let save_fn = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, *const i8) -> u32>(current, goal_slots::SAVE) };
+            unsafe { save_fn(current, file) };
+        }
+
+        ok as u32
+    }
+
+    /// `BFCogGoal::load(file, version)` (`0x00454aaf`).
+    pub(crate) fn load(&self, file: *const u32, version: u32) -> bool {
+        let file_u8 = file as *const u8;
+        let read_i32 = |val: &mut i32| unsafe { read_file_bytes(val as *mut i32 as *mut u8, 4, file_u8) };
+        let read_u32 = |val: &mut u32| unsafe { read_file_bytes(val as *mut u32 as *mut u8, 4, file_u8) };
+        let read_u8 = |val: &mut u8| unsafe { read_file_bytes(val as *mut u8, 1, file_u8) };
+
+        let mut ok = true;
+        if version > 0x22 {
+            let mut goal_id = self.read_goal_id();
+            let mut sub_goal_id = self.read_sub_goal_id();
+            let mut target_id: u32 = get_from_memory(self.addr() + offset_of!(Self, target_id) as u32);
+            let mut sub_target_id: u32 = get_from_memory(self.addr() + offset_of!(Self, sub_target_id) as u32);
+            ok &= read_i32(&mut goal_id);
+            ok &= read_i32(&mut sub_goal_id);
+            ok &= read_u32(&mut target_id);
+            ok &= read_u32(&mut sub_target_id);
+            write_live!(self, goal_id, goal_id);
+            write_live!(self, sub_goal_id, sub_goal_id);
+            write_live!(self, target_id, target_id);
+            write_live!(self, sub_target_id, sub_target_id);
+
+            if version < 0x56 {
+                let none = no_position();
+                let mut gx = none.x;
+                let mut gy = none.y;
+                ok &= read_i32(&mut gx);
+                ok &= read_i32(&mut gy);
+                if ok && IVec3::new(gx, gy, none.z) != none {
+                    self.set_tile(map_tile_at(world_mgr_map(), gx, gy));
+                }
+
+                let mut sgx = none.x;
+                let mut sgy = none.y;
+                ok &= read_i32(&mut sgx);
+                ok &= read_i32(&mut sgy);
+                if ok && IVec3::new(sgx, sgy, none.z) != none {
+                    self.set_tile_sub(map_tile_at(world_mgr_map(), sgx, sgy));
+                }
+            } else {
+                let mut pos = IVec3::ZERO;
+                ok &= read_i32(&mut pos.x);
+                ok &= read_i32(&mut pos.y);
+                ok &= read_i32(&mut pos.z);
+                self.set_target_pos(&pos as *const IVec3 as u32);
+
+                ok &= read_i32(&mut pos.x);
+                ok &= read_i32(&mut pos.y);
+                ok &= read_i32(&mut pos.z);
+                self.set_target_pos_sub(&pos as *const IVec3 as u32);
+            }
+
+            let mut done: u8 = get_from_memory(self.addr() + offset_of!(Self, done) as u32);
+            let mut sub_done: u8 = get_from_memory(self.addr() + offset_of!(Self, sub_done) as u32);
+            ok &= read_u8(&mut done);
+            ok &= read_u8(&mut sub_done);
+            write_live!(self, done, done);
+            write_live!(self, sub_done, sub_done);
+        }
+
+        if version < 0x35 {
+            write_live!(self, set_time, 0);
+            write_live!(self, field_48, 0);
+        } else {
+            let mut set_time: u32 = get_from_memory(self.addr() + offset_of!(Self, set_time) as u32);
+            let mut field_48: u32 = get_from_memory(self.addr() + offset_of!(Self, field_48) as u32);
+            ok &= read_u32(&mut set_time);
+            ok &= read_u32(&mut field_48);
+            write_live!(self, set_time, set_time);
+            write_live!(self, field_48, field_48);
+        }
+
+        if version < 0x48 {
+            write_live!(self, goal, 0);
+            write_live!(self, sub_goal, 0);
+            return ok;
+        }
+
+        let mut goal_type = version as i32;
+        ok &= read_i32(&mut goal_type);
+        if !ok {
+            return false;
+        }
+        if goal_type >= 0 {
+            let created = unsafe { factory_create_goal(self.read_owner(), goal_type, factory_slots::CREATE) };
+            write_live!(self, goal, created);
+            let load_fn = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, *const u32, u32) -> u32>(created, goal_slots::LOAD) };
+            ok &= low_byte_bool(unsafe { load_fn(created, file, version) });
+            if goal_type != self.read_goal_id() {
+                let current = self.read_goal();
+                if current != 0 {
+                    save_to_memory(current + GOAL_ABORTED, 1u8);
+                }
+            }
+        }
+
+        let mut sub_type = file as i32;
+        ok &= read_i32(&mut sub_type);
+        if !ok {
+            return false;
+        }
+        if sub_type >= 0 {
+            let created = unsafe { factory_create_goal(self.read_owner(), sub_type, factory_slots::CREATE_SUB) };
+            write_live!(self, sub_goal, created);
+            let load_fn = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, *const u32, u32) -> u32>(created, goal_slots::LOAD) };
+            ok &= low_byte_bool(unsafe { load_fn(created, file, version) });
+            // Vanilla sets `this->goal->aborted = 1` (`+0x50`, not `+0x54`) on a sub-goal type mismatch.
+            if sub_type != self.read_sub_goal_id() {
+                let current = self.read_goal();
+                if current != 0 {
+                    save_to_memory(current + GOAL_ABORTED, 1u8);
+                }
+            }
+        }
+
+        ok
+    }
+}
+
+#[detour_mod]
+mod cog_detours {
+    use super::*;
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor(this: *const u32) -> *const u32 {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.construct()
+    }
+
+    #[detour(DESTRUCTOR)]
+    unsafe extern "thiscall" fn destructor(this: *const u32) -> *const u32 {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.destruct()
+    }
+
+    #[detour(VALID)]
+    unsafe extern "thiscall" fn valid(this: *const u32) -> bool {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.valid()
+    }
+
+    #[detour(VALID_SUB)]
+    unsafe extern "thiscall" fn valid_sub(this: *const u32) -> bool {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.valid_sub()
+    }
+
+    #[detour(HAS_TILE)]
+    unsafe extern "thiscall" fn has_tile(this: *const u32) -> bool {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.has_tile()
+    }
+
+    #[detour(HAS_TILE_SUB)]
+    unsafe extern "thiscall" fn has_tile_sub(this: *const u32) -> bool {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.has_tile_sub()
+    }
+
+    #[detour(HAS_TARGET)]
+    unsafe extern "thiscall" fn has_target(this: *const u32) -> bool {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.has_target()
+    }
+
+    #[detour(HAS_TARGET_SUB)]
+    unsafe extern "thiscall" fn has_target_sub(this: *const u32) -> bool {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.has_target_sub()
+    }
+
+    #[detour(SET_TILE)]
+    unsafe extern "thiscall" fn set_tile(this: *const u32, tile: *const u32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.set_tile(tile as u32);
+    }
+
+    #[detour(SET_TILE_SUB)]
+    unsafe extern "thiscall" fn set_tile_sub(this: *const u32, tile: *const u32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.set_tile_sub(tile as u32);
+    }
+
+    #[detour(SET_ID)]
+    unsafe extern "thiscall" fn set_id(this: *const u32, id: i32, name: *const u32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.set_id(id, name as u32);
+    }
+
+    #[detour(SET_IDSUB)]
+    unsafe extern "thiscall" fn set_id_sub(this: *const u32, id: i32, name: *const u32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.set_id_sub(id, name as u32);
+    }
+
+    #[detour(CLEAR_TARGET)]
+    unsafe extern "thiscall" fn clear_target(this: *const u32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.clear_target();
+    }
+
+    #[detour(CLEAR_TARGET_SUB)]
+    unsafe extern "thiscall" fn clear_target_sub(this: *const u32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.clear_target_sub();
+    }
+
+    #[detour(CLEAR_SUB)]
+    unsafe extern "thiscall" fn clear_sub(this: *const u32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.clear_sub();
+    }
+
+    #[detour(CLEAR_SUB_0X43EACC)]
+    unsafe extern "thiscall" fn clear_sub_0x43eacc(this: *const u32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.clear_sub();
+    }
+
+    #[detour(SET)]
+    unsafe extern "thiscall" fn set(this: *const u32, goal_id: i32, argument: i32, target_id: i32, name: *const u32, tile: *const u32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.set(goal_id, argument, target_id, name as u32, tile as u32);
+    }
+
+    #[detour(CLEAR)]
+    unsafe extern "fastcall" fn clear(this: *const c_void) {
+        unsafe { ref_from_memory::<BFCogGoal>(this as u32) }.clear();
+    }
+
+    #[detour(SET_TARGET_POS)]
+    unsafe extern "thiscall" fn set_target_pos(this: *const u32, pos: *const i32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.set_target_pos(pos as u32);
+    }
+
+    #[detour(SET_TARGET_POS_SUB)]
+    unsafe extern "thiscall" fn set_target_pos_sub(this: *const u32, pos: *const i32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.set_target_pos_sub(pos as u32);
+    }
+
+    #[detour(SET_TARGET_GRID_POS)]
+    unsafe extern "thiscall" fn set_target_grid_pos(this: *const u32, pos: *const IVec3) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.set_target_grid_pos(pos as u32);
+    }
+
+    #[detour(SET_TARGET_GRID_POS_SUB)]
+    unsafe extern "thiscall" fn set_target_grid_pos_sub(this: *const u32, pos: *const IVec3) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.set_target_grid_pos_sub(pos as u32);
+    }
+
+    #[detour(GET_TARGET_POS)]
+    unsafe extern "thiscall" fn get_target_pos(this: *const u32, out: *const IVec3) -> *const IVec3 {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.get_target_pos(out as *mut IVec3)
+    }
+
+    #[detour(GET_TARGET_GRID_POS)]
+    unsafe extern "thiscall" fn get_target_grid_pos(this: *const u32, out: *const i32) -> *const i32 {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.get_target_grid_pos(out as *mut IVec3) as *const i32
+    }
+
+    #[detour(GET_TARGET_GRID_POS_SUB)]
+    unsafe extern "thiscall" fn get_target_grid_pos_sub(this: *const u32, out: *const IVec3) -> *const IVec3 {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.get_target_grid_pos_sub(out as *mut IVec3)
+    }
+
+    #[detour(REACHED_TARGET)]
+    unsafe extern "thiscall" fn reached_target(this: *const u32) -> bool {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.reached_target()
+    }
+
+    #[detour(INVALIDATE_TARGET)]
+    unsafe extern "thiscall" fn invalidate_target(this: *const u32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.invalidate_target();
+    }
+
+    #[detour(UPDATE)]
+    unsafe extern "thiscall" fn update(this: *const u32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.update();
+    }
+
+    #[detour(UPDATE_SUB)]
+    unsafe extern "thiscall" fn update_sub(this: *const u32) {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.update_sub();
+    }
+
+    #[detour(SAVE)]
+    unsafe extern "thiscall" fn save(this: *const u32, file: *const i8) -> u32 {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.save(file)
+    }
+
+    #[detour(LOAD)]
+    unsafe extern "thiscall" fn load(this: *const u32, file: *const u32, version: u32) -> bool {
+        unsafe { ref_from_memory::<BFCogGoal>(this) }.load(file, version)
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod real {
+        use super::*;
+
+        pub(crate) fn construct(this: u32) -> u32 {
+            unsafe { CONSTRUCTOR_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn destruct(this: u32) -> u32 {
+            unsafe { DESTRUCTOR_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn valid(this: u32) -> bool {
+            unsafe { VALID_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn valid_sub(this: u32) -> bool {
+            unsafe { VALID_SUB_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn has_tile(this: u32) -> bool {
+            unsafe { HAS_TILE_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn has_tile_sub(this: u32) -> bool {
+            unsafe { HAS_TILE_SUB_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn has_target(this: u32) -> bool {
+            unsafe { HAS_TARGET_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn has_target_sub(this: u32) -> bool {
+            unsafe { HAS_TARGET_SUB_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn set_tile(this: u32, tile: u32) {
+            unsafe { SET_TILE_DETOUR.call(this as *const u32, tile as *const u32) };
+        }
+        pub(crate) fn set_tile_sub(this: u32, tile: u32) {
+            unsafe { SET_TILE_SUB_DETOUR.call(this as *const u32, tile as *const u32) };
+        }
+        pub(crate) fn set_id(this: u32, id: i32, name: u32) {
+            unsafe { SET_ID_DETOUR.call(this as *const u32, id, name as *const u32) };
+        }
+        pub(crate) fn set_id_sub(this: u32, id: i32, name: u32) {
+            unsafe { SET_IDSUB_DETOUR.call(this as *const u32, id, name as *const u32) };
+        }
+        pub(crate) fn clear_target(this: u32) {
+            unsafe { CLEAR_TARGET_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn clear_target_sub(this: u32) {
+            unsafe { CLEAR_TARGET_SUB_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn clear_sub(this: u32) {
+            unsafe { CLEAR_SUB_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn clear_sub_0x43eacc(this: u32) {
+            unsafe { CLEAR_SUB_0X43EACC_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn set(this: u32, goal_id: i32, argument: i32, target_id: i32, name: u32, tile: u32) {
+            unsafe { SET_DETOUR.call(this as *const u32, goal_id, argument, target_id, name as *const u32, tile as *const u32) };
+        }
+        pub(crate) fn clear(this: u32) {
+            unsafe { CLEAR_DETOUR.call(this as *const c_void) };
+        }
+        pub(crate) fn set_target_pos(this: u32, pos: *const i32) {
+            unsafe { SET_TARGET_POS_DETOUR.call(this as *const u32, pos) };
+        }
+        pub(crate) fn set_target_pos_sub(this: u32, pos: *const i32) {
+            unsafe { SET_TARGET_POS_SUB_DETOUR.call(this as *const u32, pos) };
+        }
+        pub(crate) fn set_target_grid_pos(this: u32, pos: *const IVec3) {
+            unsafe { SET_TARGET_GRID_POS_DETOUR.call(this as *const u32, pos) };
+        }
+        pub(crate) fn set_target_grid_pos_sub(this: u32, pos: *const IVec3) {
+            unsafe { SET_TARGET_GRID_POS_SUB_DETOUR.call(this as *const u32, pos) };
+        }
+        pub(crate) fn get_target_pos(this: u32, out: *mut IVec3) -> *const IVec3 {
+            unsafe { GET_TARGET_POS_DETOUR.call(this as *const u32, out as *const IVec3) }
+        }
+        pub(crate) fn get_target_grid_pos(this: u32, out: *mut IVec3) -> *const IVec3 {
+            unsafe { GET_TARGET_GRID_POS_DETOUR.call(this as *const u32, out as *const i32) as *const IVec3 }
+        }
+        pub(crate) fn get_target_grid_pos_sub(this: u32, out: *mut IVec3) -> *const IVec3 {
+            unsafe { GET_TARGET_GRID_POS_SUB_DETOUR.call(this as *const u32, out as *const IVec3) }
+        }
+        pub(crate) fn reached_target(this: u32) -> bool {
+            unsafe { REACHED_TARGET_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn invalidate_target(this: u32) {
+            unsafe { INVALIDATE_TARGET_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn update(this: u32) {
+            unsafe { UPDATE_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn update_sub(this: u32) {
+            unsafe { UPDATE_SUB_DETOUR.call(this as *const u32) };
+        }
+        pub(crate) fn save(this: u32, file: *const i8) -> u32 {
+            unsafe { SAVE_DETOUR.call(this as *const u32, file) }
+        }
+        pub(crate) fn load(this: u32, file: *const u32, version: u32) -> bool {
+            unsafe { LOAD_DETOUR.call(this as *const u32, file, version) }
+        }
+    }
+}
+
+pub fn init() {
+    if let Err(e) = unsafe { cog_detours::init_detours() } {
+        error!("Failed to initialise bfgoal detours: {e:?}");
+    }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod live_support {
+    use super::*;
+
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        cog_detours::status()
+    }
+
+    pub(crate) use super::cog_detours::real;
+
+    /// Test hooks that stand in for a `BFCogGoal` setter a live test wants recorded instead of run.
+    pub(crate) mod intercept {
+        use std::sync::Mutex;
+
+        /// `(cog, goal_id, argument, target_id, name, tile) -> handled`.
+        pub(crate) type SetHook = fn(u32, i32, i32, i32, u32, u32) -> bool;
+        /// `(cog, id, name) -> handled`.
+        pub(crate) type SetIdHook = fn(u32, i32, u32) -> bool;
+        /// `(cog) -> handled`.
+        pub(crate) type ClearHook = fn(u32) -> bool;
+        /// `(cog, pos_ptr) -> handled`.
+        pub(crate) type SetTargetPosHook = fn(u32, u32) -> bool;
+
+        pub(crate) static SET: Mutex<Vec<SetHook>> = Mutex::new(Vec::new());
+        pub(crate) static SET_ID: Mutex<Vec<SetIdHook>> = Mutex::new(Vec::new());
+        pub(crate) static CLEAR: Mutex<Vec<ClearHook>> = Mutex::new(Vec::new());
+        pub(crate) static SET_TARGET_POS: Mutex<Vec<SetTargetPosHook>> = Mutex::new(Vec::new());
+
+        pub(in crate::bfgoal) fn set(cog: u32, goal_id: i32, argument: i32, target_id: i32, name: u32, tile: u32) -> bool {
+            let hooks = SET.lock().unwrap().clone();
+            hooks.into_iter().any(|hook| hook(cog, goal_id, argument, target_id, name, tile))
+        }
+
+        pub(in crate::bfgoal) fn set_id(cog: u32, id: i32, name: u32) -> bool {
+            let hooks = SET_ID.lock().unwrap().clone();
+            hooks.into_iter().any(|hook| hook(cog, id, name))
+        }
+
+        pub(in crate::bfgoal) fn clear(cog: u32) -> bool {
+            let hooks = CLEAR.lock().unwrap().clone();
+            hooks.into_iter().any(|hook| hook(cog))
+        }
+
+        pub(in crate::bfgoal) fn set_target_pos(cog: u32, pos: u32) -> bool {
+            let hooks = SET_TARGET_POS.lock().unwrap().clone();
+            hooks.into_iter().any(|hook| hook(cog, pos))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn world_to_grid_z_matches_vanilla_division() {
+        assert_eq!(world_to_grid_z(0), 0);
+        assert_eq!(world_to_grid_z(15), 0);
+        assert_eq!(world_to_grid_z(16), 1);
+        assert_eq!(world_to_grid_z(31), 1);
+        assert_eq!(world_to_grid_z(32), 2);
+        assert_eq!(world_to_grid_z(-1), -1);
+        assert_eq!(world_to_grid_z(-16), -1);
+        assert_eq!(world_to_grid_z(-17), -2);
+        assert_eq!(world_to_grid_z(-32), -2);
+        assert_eq!(world_to_grid_z(-33), -3);
+    }
+}
