@@ -188,7 +188,7 @@ impl ZTGuest {
         self.set_goal_virtual(goal::GRANDSTAND, 3);
         let default: u32 = get_from_memory(base() + GOAL_DEFAULT_RVA);
         self.write(fields::GOAL_DEFAULT, default);
-        unsafe { BFCOGGOAL_SET_ID.hooked()(self.cog_goal() as *const u32, id, (base() + COG_GOAL_ARG_RVA) as *const i32) };
+        unsafe { BFCOGGOAL_SET_ID.hooked()(self.cog_goal() as *const u32, id as i32, (base() + COG_GOAL_ARG_RVA) as *const u32) };
     }
 
     /// `ZTGuest::updateGoals` (`0x0043a6e4`).
@@ -256,7 +256,7 @@ impl ZTGuest {
             let roll = (next_game_random() % 100) as i32;
             if percent > roll {
                 let id: u32 = self.read(fields::ENTITY_ID);
-                unsafe { BFCOGGOAL_SET.hooked()(cog as *const u32, goal::CHASE as i32, 4, id, (base() + COG_GOAL_ARG_RVA) as *const i32, 0) };
+                unsafe { BFCOGGOAL_SET.hooked()(cog as *const u32, goal::CHASE as i32, 4, id as i32, (base() + COG_GOAL_ARG_RVA) as *const u32, std::ptr::null()) };
                 return self.finish_goals();
             }
         }

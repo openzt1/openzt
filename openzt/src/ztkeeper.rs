@@ -615,14 +615,14 @@ impl ZTKeeper {
     pub fn update_goals(self) {
         let habitat = call_slot_0(self.0, slots::GET_HABITAT);
         let cog_goal = self.0 + unit_offsets::COG_GOAL;
-        let cog_arg = (get_module_base("zoo.exe") as u32 + COG_GOAL_ARG_RVA) as *const i32;
+        let cog_arg = (get_module_base("zoo.exe") as u32 + COG_GOAL_ARG_RVA) as *const u32;
         let goal: u32 = get_from_memory(self.0 + unit_offsets::GOAL_ID);
 
         if get_from_memory::<u8>(self.0 + unit_offsets::PREDATOR_CHECK_PENDING) != 0 && goal != GOAL_PREDATOR {
             let predator = call_slot_1(self.0, slots::FIND_PREDATOR, 0);
             if predator != 0 {
                 call_slot_2(self.0, slots::GOAL_SET, GOAL_PREDATOR, 3);
-                unsafe { COG_GOAL_SET_ID.original()(cog_goal as *const u32, predator, cog_arg) };
+                unsafe { COG_GOAL_SET_ID.original()(cog_goal as *const u32, predator as i32, cog_arg) };
                 save_to_memory(self.0 + unit_offsets::PREDATOR, predator);
             }
             save_to_memory(self.0 + unit_offsets::PREDATOR_CHECK_PENDING, 0u8);
@@ -632,7 +632,7 @@ impl ZTKeeper {
         if goal != GOAL_ESCAPED_ANIMAL && call_slot_0(self.0, slots::FOUND_ESCAPED_ANIMAL) & 0xff != 0 {
             call_slot_3(self.0, slots::STOP_EVERYTHING, 1, 0, 1);
             let animal: u32 = get_from_memory(self.0 + unit_offsets::ESCAPED_ANIMAL);
-            unsafe { COG_GOAL_SET.original()(cog_goal as *const u32, GOAL_ESCAPED_ANIMAL as i32, 3, animal, cog_arg, 0) };
+            unsafe { COG_GOAL_SET.original()(cog_goal as *const u32, GOAL_ESCAPED_ANIMAL as i32, 3, animal as i32, cog_arg, std::ptr::null()) };
             return self.finish_update_goals();
         }
 

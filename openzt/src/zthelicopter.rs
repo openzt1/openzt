@@ -618,12 +618,12 @@ impl ZTHelicopter {
         }
         if self.read::<u32>(unit_offsets::GOAL_ID) == 0 {
             let cog_goal = (self.0 + unit_offsets::COG_GOAL) as *const u32;
-            let data = (get_module_base("zoo.exe") as u32 + COG_GOAL_DATA_RVA) as *const i32;
+            let data = (get_module_base("zoo.exe") as u32 + COG_GOAL_DATA_RVA) as *const u32;
             if ZTStaff(self.0).found_escaped_animal() {
                 let target: i32 = self.read(staff_offsets::ESCAPED_ANIMAL);
-                unsafe { BFCOGGOAL_SET.hooked()(cog_goal, GOAL_RESCUE, GOAL_RESCUE_PRIORITY, target as u32, data, 0) };
+                unsafe { BFCOGGOAL_SET.hooked()(cog_goal, GOAL_RESCUE, GOAL_RESCUE_PRIORITY, target, data, std::ptr::null()) };
             } else {
-                unsafe { BFCOGGOAL_SET.hooked()(cog_goal, GOAL_IDLE, 0, 0, data, 0) };
+                unsafe { BFCOGGOAL_SET.hooked()(cog_goal, GOAL_IDLE, 0, 0, data, std::ptr::null()) };
             }
         }
         ZTUnit(self.0).update_goals();

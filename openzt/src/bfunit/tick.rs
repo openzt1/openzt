@@ -303,7 +303,7 @@ impl BFUnit {
 
     /// `BFUnit::goalSet(goal, argument)` (`0x006022c8`).
     pub fn goal_set(self, goal: i32, argument: u32) {
-        unsafe { BFCOGGOAL_SET.hooked()(self.cog_goal() as *const u32, goal, argument as i32, 0, GOAL_SET_POSITION as *const i32, 0) };
+        unsafe { BFCOGGOAL_SET.hooked()(self.cog_goal() as *const u32, goal, argument as i32, 0, GOAL_SET_POSITION as *const u32, std::ptr::null()) };
     }
 
     /// `BFUnit::pickDest(position)` (`0x00602ae2`): `pickRandomDest` (virtual).

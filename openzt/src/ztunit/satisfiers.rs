@@ -439,7 +439,7 @@ impl ZTUnit {
             let predator_id: u32 = get_from_memory(predator + unit_offsets::ENTITY_ID);
             call_slot_0(self.0, goal_slots::CLEAR_GOAL);
             call_slot_2(self.0, goal_slots::GOAL_SET, CAUGHT_GOAL, 3);
-            unsafe { BFCOGGOAL_SET_ID.hooked()((self.0 + unit_offsets::COG_GOAL) as *const u32, predator_id, (base() + GOAL_SET_DATA_RVA) as *const i32) };
+            unsafe { BFCOGGOAL_SET_ID.hooked()((self.0 + unit_offsets::COG_GOAL) as *const u32, predator_id as i32, (base() + GOAL_SET_DATA_RVA) as *const u32) };
             self.write(unit_offsets::PREDATOR, predator_id);
         }
         unsafe { BFENTITY_SET_DIRECTION.hooked()(self.0 as *const u32, get_from_memory(predator + FACING)) };

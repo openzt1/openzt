@@ -243,20 +243,20 @@ mod goal_seams {
     use super::*;
 
     #[detour(COG_SET)]
-    unsafe extern "thiscall" fn cog_set(this: *const u32, goal: i32, sub: i32, target: u32, arg: *const i32, flag: i32) {
+    unsafe extern "thiscall" fn cog_set(this: *const u32, goal: i32, sub: i32, target: i32, name: *const u32, tile: *const u32) {
         if scripted() {
-            record(format!("cogSet {goal:#x} {sub} {target:#x} {:#x} {flag}", arg as u32 - base()));
+            record(format!("cogSet {goal:#x} {sub} {target:#x} {:#x} {}", name as u32 - base(), tile as u32));
         } else {
-            unsafe { COG_SET_DETOUR.call(this, goal, sub, target, arg, flag) }
+            unsafe { COG_SET_DETOUR.call(this, goal, sub, target, name, tile) }
         }
     }
 
     #[detour(COG_SET_ID)]
-    unsafe extern "thiscall" fn cog_set_id(this: *const u32, id: u32, arg: *const i32) {
+    unsafe extern "thiscall" fn cog_set_id(this: *const u32, id: i32, name: *const u32) {
         if scripted() {
-            record(format!("cogSetId {id:#x} {:#x}", arg as u32 - base()));
+            record(format!("cogSetId {id:#x} {:#x}", name as u32 - base()));
         } else {
-            unsafe { COG_SET_ID_DETOUR.call(this, id, arg) }
+            unsafe { COG_SET_ID_DETOUR.call(this, id, name) }
         }
     }
 

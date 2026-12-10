@@ -706,8 +706,8 @@ impl ZTGuide {
             self.release_guests(100);
             save_to_memory(self.0 + VIEWING_AREA_INFORMED_OFFSET, 0u8);
             call_slot_2(self.0, SLOT_GOAL_SET, GOAL_PREDATOR, 3);
-            let cog_arg = (base() + COG_GOAL_ARG_RVA) as *const i32;
-            unsafe { COG_GOAL_SET_ID.original()(cog_goal as *const u32, predator, cog_arg) };
+            let cog_arg = (base() + COG_GOAL_ARG_RVA) as *const u32;
+            unsafe { COG_GOAL_SET_ID.original()(cog_goal as *const u32, predator as i32, cog_arg) };
             save_to_memory(self.0 + unit_offsets::PREDATOR, predator);
         }
         save_to_memory(self.0 + unit_offsets::PREDATOR_CHECK_PENDING, 0u8);

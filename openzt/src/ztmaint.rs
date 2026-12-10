@@ -282,8 +282,8 @@ impl ZTMaint {
             let predator = crate::ztkeeper::call_slot_1(self.0, slots::FIND_PREDATOR, 0);
             if predator != 0 {
                 call_slot_2(self.0, slots::GOAL_SET, GOAL_PREDATOR, 3);
-                let arg = (base() + globals_rva::COG_GOAL_ARG) as *const i32;
-                unsafe { COG_GOAL_SET_ID.original()(cog_goal as *const u32, predator, arg) };
+                let arg = (base() + globals_rva::COG_GOAL_ARG) as *const u32;
+                unsafe { COG_GOAL_SET_ID.original()(cog_goal as *const u32, predator as i32, arg) };
                 save_to_memory(self.0 + unit_offsets::PREDATOR, predator);
             }
             save_to_memory(self.0 + unit_offsets::PREDATOR_CHECK_PENDING, 0u8);

@@ -6450,16 +6450,16 @@ impl ZTAnimal {
         call_slot_2(self.0, movement::SLOT_SET_GOAL, goal as u32, flag);
     }
 
-    fn goal_arg() -> *const i32 {
-        (base() + goal_flow::GOAL_ARG_RVA) as *const i32
+    fn goal_arg() -> *const u32 {
+        (base() + goal_flow::GOAL_ARG_RVA) as *const u32
     }
 
     fn set_cog_goal(self, goal: i32, target: u32) {
-        unsafe { BFCOGGOAL_SET.hooked()(self.goal_block() as *const u32, goal, 3, target, Self::goal_arg(), 0) };
+        unsafe { BFCOGGOAL_SET.hooked()(self.goal_block() as *const u32, goal, 3, target as i32, Self::goal_arg(), std::ptr::null()) };
     }
 
     fn set_cog_goal_id(self, id: u32) {
-        unsafe { BFCOGGOAL_SET_ID.hooked()(self.goal_block() as *const u32, id, Self::goal_arg()) };
+        unsafe { BFCOGGOAL_SET_ID.hooked()(self.goal_block() as *const u32, id as i32, Self::goal_arg()) };
     }
 
     /// Whether the unit's goal list (`+0x154`) holds any node.

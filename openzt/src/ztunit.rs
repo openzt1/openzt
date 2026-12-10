@@ -1169,7 +1169,7 @@ impl ZTUnit {
 
     /// `ZTUnit::goalSet` (`0x0043e8d3`).
     pub fn goal_set(self, goal: i32, argument: u32) {
-        unsafe { BFCOGGOAL_SET.hooked()((self.0 + unit_offsets::COG_GOAL) as *const u32, goal, argument as i32, 0, (base() + GOAL_SET_DATA_RVA) as *const i32, 0) };
+        unsafe { BFCOGGOAL_SET.hooked()((self.0 + unit_offsets::COG_GOAL) as *const u32, goal, argument as i32, 0, (base() + GOAL_SET_DATA_RVA) as *const u32, std::ptr::null()) };
     }
 
     /// `ZTUnit::abortGoal` (`0x005ad7ff`): aborts a running trick, then clears the goal (virtually).

@@ -192,6 +192,10 @@ mod bfmap;
 /// bfpathfinder module reimplements `BFPathFinder`'s cost, estimate and validity callbacks and `getPenultimatePos`.
 mod bfpathfinder;
 
+/// bfgoal module holds the layout of the goal engine (`BFCogGoal`, `BFGoal`).
+#[allow(dead_code)]
+mod bfgoal;
+
 /// bfunit module reimplements `BFUnit::getMoveAnimSpeed`.
 mod bfunit;
 

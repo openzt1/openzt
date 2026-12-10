@@ -1234,20 +1234,20 @@ mod goal_hooks {
     }
 
     #[detour(BFCOGGOAL_SET_ID)]
-    unsafe extern "thiscall" fn cog_set_id(this: *const u32, id: u32, arg: *const i32) {
+    unsafe extern "thiscall" fn cog_set_id(this: *const u32, id: i32, name: *const u32) {
         if scripted() {
-            record(format!("cog setID {id:#x} {:#x}", arg as u32 - base()));
+            record(format!("cog setID {id:#x} {:#x}", name as u32 - base()));
         } else {
-            unsafe { BFCOGGOAL_SET_ID_DETOUR.call(this, id, arg) }
+            unsafe { BFCOGGOAL_SET_ID_DETOUR.call(this, id, name) }
         }
     }
 
     #[detour(BFCOGGOAL_SET)]
-    unsafe extern "thiscall" fn cog_set(this: *const u32, goal: i32, kind: i32, id: u32, arg: *const i32, flag: i32) {
+    unsafe extern "thiscall" fn cog_set(this: *const u32, goal: i32, kind: i32, id: i32, name: *const u32, tile: *const u32) {
         if scripted() {
-            record(format!("cog set {goal:#x} {kind} {id:#x} {:#x} {flag}", arg as u32 - base()));
+            record(format!("cog set {goal:#x} {kind} {id:#x} {:#x} {}", name as u32 - base(), tile as u32));
         } else {
-            unsafe { BFCOGGOAL_SET_DETOUR.call(this, goal, kind, id, arg, flag) }
+            unsafe { BFCOGGOAL_SET_DETOUR.call(this, goal, kind, id, name, tile) }
         }
     }
 
