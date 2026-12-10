@@ -261,8 +261,11 @@ mod ztgoalheli;
 mod ztgoalbuilding;
 /// ztgoalbuildingtravel module reimplements the vanilla building-travel goals (BuildingEntrance, BuildingReturn, TargetBuilding) in place over vanilla memory.
 mod ztgoalbuildingtravel;
-/// ztgoalladder module reimplements the vanilla ladder base/down sub-goals (LadderBaseInside, LadderBaseOutside, LadderDownInside, LadderDownOutside) in place over vanilla memory.
+/// ztgoalladder module reimplements the vanilla ladder sub-goals (LadderBaseInside, LadderBaseOutside,
+/// LadderDownInside, LadderDownOutside, LadderUpInside, LadderUpOutside) in place over vanilla memory.
 mod ztgoalladder;
+/// ztgoaltank module reimplements the vanilla tank-door main goals (TankEnter, TankExit) in place over vanilla memory.
+mod ztgoaltank;
 
 /// ztsoundscape module reimplements the vanilla ZTSoundscape crowd/world ambient-audio crossfade
 /// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours).
@@ -436,6 +439,7 @@ mod zoo_init {
             ztgoalbuilding::init();
             ztgoalbuildingtravel::init();
             ztgoalladder::init();
+            ztgoaltank::init();
             ztguide::init();
             ztanimal::init();
             ztanimaltype::init();

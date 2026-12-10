@@ -1183,6 +1183,11 @@ impl BFGoal {
         unsafe { f(self.addr(), goal_id, target_id, tile) };
     }
 
+    pub(crate) fn virtual_get_sub_type(&self) -> i32 {
+        let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> i32>(self.addr(), goal_slots::GET_SUB_TYPE) };
+        unsafe { f(self.addr()) }
+    }
+
     pub(crate) fn virtual_set_done(&self, done: bool) {
         let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, bool)>(self.addr(), goal_slots::SET_DONE) };
         unsafe { f(self.addr(), done) };

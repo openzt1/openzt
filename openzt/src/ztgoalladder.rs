@@ -1,10 +1,11 @@
-//! `ZTGoalLadderBaseInside`, `ZTGoalLadderBaseOutside`, `ZTGoalLadderDownInside`, and `ZTGoalLadderDownOutside`:
-//! the ladder base and climb-down sub-goals (`0x17`, `0x16`, `0x1d`, `0x15`), all `BFSubGoal` subclasses built by
+//! `ZTGoalLadderBaseInside`, `ZTGoalLadderBaseOutside`, `ZTGoalLadderDownInside`, `ZTGoalLadderDownOutside`,
+//! `ZTGoalLadderUpInside`, and `ZTGoalLadderUpOutside`:
+//! the six ladder sub-goals (`0x17`, `0x16`, `0x1d`, `0x15`, `0x1c`, `0x14`), all `BFSubGoal` subclasses built by
 //! `ZTGoalFactory::createSub`.
 //!
 //! Vanilla-layout-compatible (style 1): the vanilla `BFCogGoal` allocates, runs, and frees these objects through their
 //! vtables, so the classes keep their layout and vtables and the Rust bodies run in place.
-//! - All four classes are `0x18` bytes: `BFSubGoal` header (`+0x00..+0x10`) + `zt_unit` (`+0x14`, `ZTUnit*` or `0`).
+//! - All six classes are `0x18` bytes: `BFSubGoal` header (`+0x00..+0x10`) + `zt_unit` (`+0x14`, `ZTUnit*` or `0`).
 
 use openzt_detour::{
     generated::{
@@ -29,9 +30,18 @@ use openzt_detour::{
             CONSTRUCTOR as DOWN_OUTSIDE_CONSTRUCTOR, DECIDE as DOWN_OUTSIDE_DECIDE, GET_TYPE as DOWN_OUTSIDE_GET_TYPE,
             INIT as DOWN_OUTSIDE_INIT,
         },
+        ztgoalladderupinside::{
+            CHECK_DONE as UP_INSIDE_CHECK_DONE, COMPLETE as UP_INSIDE_COMPLETE, CONSTRUCTOR as UP_INSIDE_CONSTRUCTOR,
+            DECIDE as UP_INSIDE_DECIDE, GET_TYPE as UP_INSIDE_GET_TYPE, INIT as UP_INSIDE_INIT,
+        },
+        ztgoalladderupoutside::{
+            ABORT as UP_OUTSIDE_ABORT, CHECK_DONE as UP_OUTSIDE_CHECK_DONE, COMPLETE as UP_OUTSIDE_COMPLETE,
+            CONSTRUCTOR as UP_OUTSIDE_CONSTRUCTOR, DECIDE as UP_OUTSIDE_DECIDE, GET_TYPE as UP_OUTSIDE_GET_TYPE,
+            INIT as UP_OUTSIDE_INIT,
+        },
         zttankexhibit::{
             GET_LADDER_BASE_INSIDE_POS, GET_LADDER_BASE_OUTSIDE_POS, GET_LADDER_TOP_INSIDE_POS, GET_LADDER_TOP_OUTSIDE_POS,
-            GET_WATER_LEVEL,
+            GET_PLATFORM_POS, GET_WATER_LEVEL,
         },
     },
     FunctionDef,
@@ -51,13 +61,15 @@ use crate::{
 /// All four ladder sub-goals are `0x18` bytes (`BFSubGoal` + `ZTUnit*` at `+0x14`).
 pub const LADDER_GOAL_SIZE: u32 = ZT_GOAL_SIZE as u32;
 
-/// Local `FunctionDef` overrides for the four scalar-deleting destructors whose return type was mistyped as `()` in
+/// Local `FunctionDef` overrides for the six scalar-deleting destructors whose return type was mistyped as `()` in
 /// `generated.rs` (their tail helpers return `this` in `EAX`). Retyped in Ghidra; remove once `generated.rs` is
 /// regenerated.
 const BASE_INSIDE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_a37c);
 const BASE_OUTSIDE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_addc);
 const DOWN_INSIDE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_b64f);
 const DOWN_OUTSIDE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_a46c);
+const UP_INSIDE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_b31a);
+const UP_OUTSIDE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_b001);
 
 /// Offsets of the goal fields (`+0x00..+0x10` are `BFGoal`/`BFSubGoal`'s).
 pub mod goal_offsets {
@@ -69,21 +81,25 @@ pub mod goal_offsets {
     pub const ZT_UNIT: u32 = 0x14;
 }
 
-/// The four ladder base / down sub-goal classes.
+/// The six ladder sub-goal classes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LadderGoalClass {
     BaseInside,
     BaseOutside,
     DownInside,
     DownOutside,
+    UpInside,
+    UpOutside,
 }
 
 impl LadderGoalClass {
-    pub const ALL: [LadderGoalClass; 4] = [
+    pub const ALL: [LadderGoalClass; 6] = [
         LadderGoalClass::BaseInside,
         LadderGoalClass::BaseOutside,
         LadderGoalClass::DownInside,
         LadderGoalClass::DownOutside,
+        LadderGoalClass::UpInside,
+        LadderGoalClass::UpOutside,
     ];
 
     pub const fn vtable_rva(self) -> u32 {
@@ -92,6 +108,8 @@ impl LadderGoalClass {
             LadderGoalClass::BaseOutside => 0x0023_3904,
             LadderGoalClass::DownInside => 0x0023_5780,
             LadderGoalClass::DownOutside => 0x0023_5670,
+            LadderGoalClass::UpInside => 0x0023_56f8,
+            LadderGoalClass::UpOutside => 0x0023_55e8,
         }
     }
 
@@ -101,6 +119,8 @@ impl LadderGoalClass {
             LadderGoalClass::BaseOutside => 0x16,
             LadderGoalClass::DownInside => 0x1d,
             LadderGoalClass::DownOutside => 0x15,
+            LadderGoalClass::UpInside => 0x1c,
+            LadderGoalClass::UpOutside => 0x14,
         }
     }
 }
@@ -562,6 +582,183 @@ impl LadderGoal {
             }
         }
     }
+
+    // ---- ZTGoalLadderUpInside (0x1c) --------------------------------------------------------------------------------
+
+    pub fn up_inside_init(self) -> bool {
+        let unit = self.zt_unit();
+        let hab = unit_get_current_tank(unit);
+        if hab == 0 {
+            return false;
+        }
+        let mut pos = [0i32; 3];
+        unsafe { GET_LADDER_BASE_INSIDE_POS.hooked()(hab as *const u32, pos.as_mut_ptr()) };
+        // Vanilla `.asm` overwrites `pos.z` with the unit's current `pos.z` (`unit + 0x11c`) before moving.
+        let unit = self.zt_unit();
+        pos[2] = get_from_memory(unit + ENTITY_POS_Z);
+        unsafe { BFMAP_MOVE_ENTITY.hooked()(unit as *const u32, pos.as_ptr() as *const glam::IVec3) };
+
+        let gate_in = get_gate_tile_in(hab);
+        let gate_out = get_gate_tile_out(hab);
+        let dir = unsafe { BFMAP_GET_DIRECTION.hooked()(gate_in as i32, gate_out as i32) };
+
+        let unit = self.zt_unit();
+        save_to_memory(unit + ENTITY_DIRECTION, dir);
+        save_to_memory(unit + UNIT_MOVEMENT_STATE, 1u32);
+        true
+    }
+
+    pub fn up_inside_check_done(self) {
+        let unit = self.zt_unit();
+        let hab = unit_get_current_tank(unit);
+        if hab == 0 {
+            self.as_goal().virtual_clear();
+            return;
+        }
+        if self.as_goal().virtual_reached_target() {
+            let mut top_pos = [0i32; 3];
+            unsafe { GET_LADDER_TOP_INSIDE_POS.hooked()(hab as *const u32, top_pos.as_mut_ptr()) };
+            let mut target_buf = [0i32; 3];
+            let target_ptr = self.as_goal().virtual_get_goal_target_pos(target_buf.as_mut_ptr() as u32);
+            let target_pos: [i32; 3] = get_from_memory(target_ptr);
+            if target_pos == top_pos {
+                self.as_goal().virtual_set_done(true);
+            } else {
+                self.as_goal().virtual_clear_target();
+            }
+        } else {
+            let gate_in = get_gate_tile_in(hab);
+            let unit_tile = unsafe { bfentity_get_tile(unit) };
+            if gate_in != unit_tile {
+                self.as_goal().virtual_clear();
+            }
+        }
+    }
+
+    pub fn up_inside_decide(self) {
+        if self.as_goal().virtual_has_target() {
+            return;
+        }
+        let unit = self.zt_unit();
+        let hab = unit_get_current_tank(unit);
+        if hab == 0 {
+            self.as_goal().virtual_clear();
+            return;
+        }
+        let mut top_pos = [0i32; 3];
+        unsafe { GET_LADDER_TOP_INSIDE_POS.hooked()(hab as *const u32, top_pos.as_mut_ptr()) };
+        unit_set_dest_pos(unit, &top_pos);
+        let climb_up = VanillaString::new("bClimbUp");
+        BFUnit(self.zt_unit()).go_to_dest_sub_named(&climb_up as *const VanillaString as u32, 0, 1);
+    }
+
+    pub fn up_inside_complete(self) {
+        let unit = self.zt_unit();
+        let hab = unit_get_current_tank(unit);
+        if hab == 0 {
+            self.as_goal().virtual_clear();
+            return;
+        }
+        let goal_id: i32 = get_from_memory(self.zt_unit() + UNIT_GOAL_ID);
+        if goal_id == GOAL_TANK_EXIT {
+            self.as_goal().virtual_reset_sub_target(SUBGOAL_LADDER_DOWN_OUTSIDE, 0, 0);
+            return;
+        }
+        unsafe { BFENTITY_CLEAR_BS.hooked()(self.zt_unit() as *const u32) };
+        self.as_goal().virtual_clear();
+    }
+
+    // ---- ZTGoalLadderUpOutside (0x14) -------------------------------------------------------------------------------
+
+    pub fn up_outside_init(self) -> bool {
+        let unit = self.zt_unit();
+        let hab = unit_get_habitat_by_id(unit);
+        if hab == 0 || !habitat_is_tank(hab) {
+            return false;
+        }
+        let mut pos = [0i32; 3];
+        unsafe { GET_LADDER_BASE_OUTSIDE_POS.hooked()(hab as *const u32, pos.as_mut_ptr()) };
+        unsafe { BFMAP_MOVE_ENTITY.hooked()(self.zt_unit() as *const u32, pos.as_ptr() as *const glam::IVec3) };
+
+        let gate_in = get_gate_tile_in(hab);
+        let gate_out = get_gate_tile_out(hab);
+        let dir = unsafe { BFMAP_GET_DIRECTION.hooked()(gate_out as i32, gate_in as i32) };
+
+        let unit = self.zt_unit();
+        save_to_memory(unit + ENTITY_DIRECTION, dir);
+        save_to_memory(unit + UNIT_MOVEMENT_STATE, 1u32);
+        true
+    }
+
+    pub fn up_outside_abort(self) {
+        let unit = self.zt_unit();
+        if unit_is_in_tank(unit) {
+            save_to_memory(self.zt_unit() + UNIT_MOVEMENT_STATE, 3u32);
+            unit_on_ladder_abort(self.zt_unit());
+        } else {
+            save_to_memory(self.zt_unit() + UNIT_MOVEMENT_STATE, 2u32);
+            unit_update_state(self.zt_unit(), 1);
+            unit_on_ladder_abort(self.zt_unit());
+        }
+    }
+
+    pub fn up_outside_check_done(self) {
+        let unit = self.zt_unit();
+        let hab = unit_get_habitat_by_id(unit);
+        if hab == 0 || !habitat_is_tank(hab) {
+            self.as_goal().virtual_clear();
+            return;
+        }
+        if self.as_goal().virtual_reached_target() {
+            let mut top_pos = [0i32; 3];
+            unsafe { GET_LADDER_TOP_OUTSIDE_POS.hooked()(hab as *const u32, top_pos.as_mut_ptr()) };
+            let mut target_buf = [0i32; 3];
+            let target_ptr = self.as_goal().virtual_get_goal_target_pos(target_buf.as_mut_ptr() as u32);
+            let target_pos: [i32; 3] = get_from_memory(target_ptr);
+            if target_pos == top_pos {
+                self.as_goal().virtual_set_done(true);
+            } else {
+                self.as_goal().virtual_clear_target();
+            }
+        } else {
+            let gate_out = get_gate_tile_out(hab);
+            let unit_tile = unsafe { bfentity_get_tile(unit) };
+            if gate_out != unit_tile {
+                self.as_goal().virtual_clear();
+            }
+        }
+    }
+
+    pub fn up_outside_decide(self) {
+        if self.as_goal().virtual_has_target() {
+            return;
+        }
+        let unit = self.zt_unit();
+        let hab = unit_get_habitat_by_id(unit);
+        if hab == 0 || !habitat_is_tank(hab) {
+            self.as_goal().virtual_clear();
+            return;
+        }
+        let mut top_pos = [0i32; 3];
+        unsafe { GET_LADDER_TOP_OUTSIDE_POS.hooked()(hab as *const u32, top_pos.as_mut_ptr()) };
+        unit_set_dest_pos(unit, &top_pos);
+        let climb_up = VanillaString::new("bClimbUp");
+        BFUnit(self.zt_unit()).go_to_dest_sub_named(&climb_up as *const VanillaString as u32, 0, 1);
+    }
+
+    pub fn up_outside_complete(self) {
+        let unit = self.zt_unit();
+        let hab = unit_get_habitat_by_id(unit);
+        if hab != 0 && habitat_is_tank(hab) {
+            let mut platform_pos = [0i32; 3];
+            unsafe { GET_PLATFORM_POS.hooked()(hab as *const u32, platform_pos.as_mut_ptr()) };
+            unsafe { BFMAP_MOVE_ENTITY.hooked()(self.zt_unit() as *const u32, platform_pos.as_ptr() as *const glam::IVec3) };
+            unsafe { BFENTITY_CLEAR_BS.hooked()(self.zt_unit() as *const u32) };
+            self.as_goal().virtual_clear();
+            return;
+        }
+        self.as_goal().virtual_clear();
+    }
 }
 
 #[detour_mod]
@@ -890,6 +1087,169 @@ mod down_outside_detours {
     }
 }
 
+#[detour_mod]
+mod up_inside_detours {
+    use super::*;
+
+    #[detour(UP_INSIDE_CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor(this: *const u32, unit: *const u32, id: i32) -> *const u32 {
+        LadderGoal(this as u32).construct(LadderGoalClass::UpInside, unit as u32, id);
+        this
+    }
+
+    #[detour(UP_INSIDE_DESTRUCTOR)]
+    unsafe extern "thiscall" fn destructor(this: *const u32, flags: u8) -> *const u32 {
+        LadderGoal(this as u32).as_goal().scalar_deleting_destruct(flags)
+    }
+
+    #[detour(UP_INSIDE_GET_TYPE)]
+    unsafe extern "thiscall" fn get_type(_this: *const u32) -> i32 {
+        LadderGoalClass::UpInside.goal_type()
+    }
+
+    #[detour(UP_INSIDE_INIT)]
+    unsafe extern "thiscall" fn init(this: *const u32) -> bool {
+        LadderGoal(this as u32).up_inside_init()
+    }
+
+    #[detour(UP_INSIDE_CHECK_DONE)]
+    unsafe extern "thiscall" fn check_done(this: *const u32) {
+        LadderGoal(this as u32).up_inside_check_done();
+    }
+
+    #[detour(UP_INSIDE_DECIDE)]
+    unsafe extern "thiscall" fn decide(this: *const u32) {
+        LadderGoal(this as u32).up_inside_decide();
+    }
+
+    #[detour(UP_INSIDE_COMPLETE)]
+    unsafe extern "thiscall" fn complete(this: *const u32) {
+        LadderGoal(this as u32).up_inside_complete();
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod test_real {
+        pub(crate) fn status() -> Vec<(&'static str, bool)> {
+            vec![
+                ("ZTGoalLadderUpInside::ZTGoalLadderUpInside", super::UP_INSIDE_CONSTRUCTOR_DETOUR.is_enabled()),
+                ("ZTGoalLadderUpInside::~ZTGoalLadderUpInside", super::UP_INSIDE_DESTRUCTOR_DETOUR.is_enabled()),
+                ("ZTGoalLadderUpInside::getType", super::UP_INSIDE_GET_TYPE_DETOUR.is_enabled()),
+                ("ZTGoalLadderUpInside::init", super::UP_INSIDE_INIT_DETOUR.is_enabled()),
+                ("ZTGoalLadderUpInside::checkDone", super::UP_INSIDE_CHECK_DONE_DETOUR.is_enabled()),
+                ("ZTGoalLadderUpInside::decide", super::UP_INSIDE_DECIDE_DETOUR.is_enabled()),
+                ("ZTGoalLadderUpInside::complete", super::UP_INSIDE_COMPLETE_DETOUR.is_enabled()),
+            ]
+        }
+        pub(crate) fn constructor(this: u32, unit: u32, id: i32) -> u32 {
+            unsafe { super::UP_INSIDE_CONSTRUCTOR_DETOUR.call(this as *const u32, unit as *const u32, id) as u32 }
+        }
+        pub(crate) fn destructor(this: u32, flags: u8) -> u32 {
+            unsafe { super::UP_INSIDE_DESTRUCTOR_DETOUR.call(this as *const u32, flags) as u32 }
+        }
+        pub(crate) fn get_type(this: u32) -> i32 {
+            unsafe { super::UP_INSIDE_GET_TYPE_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn init(this: u32) -> bool {
+            unsafe { super::UP_INSIDE_INIT_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn check_done(this: u32) {
+            unsafe { super::UP_INSIDE_CHECK_DONE_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn decide(this: u32) {
+            unsafe { super::UP_INSIDE_DECIDE_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn complete(this: u32) {
+            unsafe { super::UP_INSIDE_COMPLETE_DETOUR.call(this as *const u32) }
+        }
+    }
+}
+
+#[detour_mod]
+mod up_outside_detours {
+    use super::*;
+
+    #[detour(UP_OUTSIDE_CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor(this: *const u32, unit: *const u32, id: i32) -> *const u32 {
+        LadderGoal(this as u32).construct(LadderGoalClass::UpOutside, unit as u32, id);
+        this
+    }
+
+    #[detour(UP_OUTSIDE_DESTRUCTOR)]
+    unsafe extern "thiscall" fn destructor(this: *const u32, flags: u8) -> *const u32 {
+        LadderGoal(this as u32).as_goal().scalar_deleting_destruct(flags)
+    }
+
+    #[detour(UP_OUTSIDE_GET_TYPE)]
+    unsafe extern "thiscall" fn get_type(_this: *const u32) -> i32 {
+        LadderGoalClass::UpOutside.goal_type()
+    }
+
+    #[detour(UP_OUTSIDE_INIT)]
+    unsafe extern "thiscall" fn init(this: *const u32) -> bool {
+        LadderGoal(this as u32).up_outside_init()
+    }
+
+    #[detour(UP_OUTSIDE_ABORT)]
+    unsafe extern "thiscall" fn abort(this: *const u32) {
+        LadderGoal(this as u32).up_outside_abort();
+    }
+
+    #[detour(UP_OUTSIDE_CHECK_DONE)]
+    unsafe extern "thiscall" fn check_done(this: *const u32) {
+        LadderGoal(this as u32).up_outside_check_done();
+    }
+
+    #[detour(UP_OUTSIDE_DECIDE)]
+    unsafe extern "thiscall" fn decide(this: *const u32) {
+        LadderGoal(this as u32).up_outside_decide();
+    }
+
+    #[detour(UP_OUTSIDE_COMPLETE)]
+    unsafe extern "thiscall" fn complete(this: *const u32) {
+        LadderGoal(this as u32).up_outside_complete();
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod test_real {
+        pub(crate) fn status() -> Vec<(&'static str, bool)> {
+            vec![
+                ("ZTGoalLadderUpOutside::ZTGoalLadderUpOutside", super::UP_OUTSIDE_CONSTRUCTOR_DETOUR.is_enabled()),
+                ("ZTGoalLadderUpOutside::~ZTGoalLadderUpOutside", super::UP_OUTSIDE_DESTRUCTOR_DETOUR.is_enabled()),
+                ("ZTGoalLadderUpOutside::getType", super::UP_OUTSIDE_GET_TYPE_DETOUR.is_enabled()),
+                ("ZTGoalLadderUpOutside::init", super::UP_OUTSIDE_INIT_DETOUR.is_enabled()),
+                ("ZTGoalLadderUpOutside::abort", super::UP_OUTSIDE_ABORT_DETOUR.is_enabled()),
+                ("ZTGoalLadderUpOutside::checkDone", super::UP_OUTSIDE_CHECK_DONE_DETOUR.is_enabled()),
+                ("ZTGoalLadderUpOutside::decide", super::UP_OUTSIDE_DECIDE_DETOUR.is_enabled()),
+                ("ZTGoalLadderUpOutside::complete", super::UP_OUTSIDE_COMPLETE_DETOUR.is_enabled()),
+            ]
+        }
+        pub(crate) fn constructor(this: u32, unit: u32, id: i32) -> u32 {
+            unsafe { super::UP_OUTSIDE_CONSTRUCTOR_DETOUR.call(this as *const u32, unit as *const u32, id) as u32 }
+        }
+        pub(crate) fn destructor(this: u32, flags: u8) -> u32 {
+            unsafe { super::UP_OUTSIDE_DESTRUCTOR_DETOUR.call(this as *const u32, flags) as u32 }
+        }
+        pub(crate) fn get_type(this: u32) -> i32 {
+            unsafe { super::UP_OUTSIDE_GET_TYPE_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn init(this: u32) -> bool {
+            unsafe { super::UP_OUTSIDE_INIT_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn abort(this: u32) {
+            unsafe { super::UP_OUTSIDE_ABORT_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn check_done(this: u32) {
+            unsafe { super::UP_OUTSIDE_CHECK_DONE_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn decide(this: u32) {
+            unsafe { super::UP_OUTSIDE_DECIDE_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn complete(this: u32) {
+            unsafe { super::UP_OUTSIDE_COMPLETE_DETOUR.call(this as *const u32) }
+        }
+    }
+}
+
 pub fn init() {
     if let Err(e) = unsafe { base_inside_detours::init_detours() } {
         error!("Failed to initialise ZTGoalLadderBaseInside detours: {e:?}");
@@ -902,6 +1262,12 @@ pub fn init() {
     }
     if let Err(e) = unsafe { down_outside_detours::init_detours() } {
         error!("Failed to initialise ZTGoalLadderDownOutside detours: {e:?}");
+    }
+    if let Err(e) = unsafe { up_inside_detours::init_detours() } {
+        error!("Failed to initialise ZTGoalLadderUpInside detours: {e:?}");
+    }
+    if let Err(e) = unsafe { up_outside_detours::init_detours() } {
+        error!("Failed to initialise ZTGoalLadderUpOutside detours: {e:?}");
     }
 }
 
@@ -917,6 +1283,8 @@ pub(crate) mod live_support {
         out.extend(base_outside_detours::test_real::status());
         out.extend(down_inside_detours::test_real::status());
         out.extend(down_outside_detours::test_real::status());
+        out.extend(up_inside_detours::test_real::status());
+        out.extend(up_outside_detours::test_real::status());
         out
     }
 
@@ -939,6 +1307,8 @@ pub(crate) mod live_support {
             LadderGoalClass::BaseOutside => base_outside_detours::test_real::constructor(goal.0, unit, id),
             LadderGoalClass::DownInside => down_inside_detours::test_real::constructor(goal.0, unit, id),
             LadderGoalClass::DownOutside => down_outside_detours::test_real::constructor(goal.0, unit, id),
+            LadderGoalClass::UpInside => up_inside_detours::test_real::constructor(goal.0, unit, id),
+            LadderGoalClass::UpOutside => up_outside_detours::test_real::constructor(goal.0, unit, id),
         };
         goal
     }
@@ -955,6 +1325,8 @@ pub(crate) mod live_support {
             LadderGoalClass::BaseOutside => base_outside_detours::test_real::destructor(goal.0, flags),
             LadderGoalClass::DownInside => down_inside_detours::test_real::destructor(goal.0, flags),
             LadderGoalClass::DownOutside => down_outside_detours::test_real::destructor(goal.0, flags),
+            LadderGoalClass::UpInside => up_inside_detours::test_real::destructor(goal.0, flags),
+            LadderGoalClass::UpOutside => up_outside_detours::test_real::destructor(goal.0, flags),
         }
     }
 
@@ -965,6 +1337,8 @@ pub(crate) mod live_support {
                 LadderGoalClass::BaseOutside => BASE_OUTSIDE_DESTRUCTOR.hooked()(goal.0 as *const u32, flags) as u32,
                 LadderGoalClass::DownInside => DOWN_INSIDE_DESTRUCTOR.hooked()(goal.0 as *const u32, flags) as u32,
                 LadderGoalClass::DownOutside => DOWN_OUTSIDE_DESTRUCTOR.hooked()(goal.0 as *const u32, flags) as u32,
+                LadderGoalClass::UpInside => UP_INSIDE_DESTRUCTOR.hooked()(goal.0 as *const u32, flags) as u32,
+                LadderGoalClass::UpOutside => UP_OUTSIDE_DESTRUCTOR.hooked()(goal.0 as *const u32, flags) as u32,
             }
         }
     }
@@ -975,6 +1349,8 @@ pub(crate) mod live_support {
             LadderGoalClass::BaseOutside => base_outside_detours::test_real::get_type(goal.0),
             LadderGoalClass::DownInside => down_inside_detours::test_real::get_type(goal.0),
             LadderGoalClass::DownOutside => down_outside_detours::test_real::get_type(goal.0),
+            LadderGoalClass::UpInside => up_inside_detours::test_real::get_type(goal.0),
+            LadderGoalClass::UpOutside => up_outside_detours::test_real::get_type(goal.0),
         }
     }
 
@@ -1034,5 +1410,34 @@ pub(crate) mod live_support {
     }
     pub(crate) fn real_down_outside_complete(goal: LadderGoal) {
         down_outside_detours::test_real::complete(goal.0);
+    }
+
+    pub(crate) fn real_up_inside_init(goal: LadderGoal) -> bool {
+        up_inside_detours::test_real::init(goal.0)
+    }
+    pub(crate) fn real_up_inside_check_done(goal: LadderGoal) {
+        up_inside_detours::test_real::check_done(goal.0);
+    }
+    pub(crate) fn real_up_inside_decide(goal: LadderGoal) {
+        up_inside_detours::test_real::decide(goal.0);
+    }
+    pub(crate) fn real_up_inside_complete(goal: LadderGoal) {
+        up_inside_detours::test_real::complete(goal.0);
+    }
+
+    pub(crate) fn real_up_outside_init(goal: LadderGoal) -> bool {
+        up_outside_detours::test_real::init(goal.0)
+    }
+    pub(crate) fn real_up_outside_abort(goal: LadderGoal) {
+        up_outside_detours::test_real::abort(goal.0);
+    }
+    pub(crate) fn real_up_outside_check_done(goal: LadderGoal) {
+        up_outside_detours::test_real::check_done(goal.0);
+    }
+    pub(crate) fn real_up_outside_decide(goal: LadderGoal) {
+        up_outside_detours::test_real::decide(goal.0);
+    }
+    pub(crate) fn real_up_outside_complete(goal: LadderGoal) {
+        up_outside_detours::test_real::complete(goal.0);
     }
 }

@@ -1,5 +1,6 @@
 //! Live reimplementation-comparison tests for `ztgoalladder.rs` (`ZTGoalLadderBaseInside`,
-//! `ZTGoalLadderBaseOutside`, `ZTGoalLadderDownInside`, `ZTGoalLadderDownOutside`).
+//! `ZTGoalLadderBaseOutside`, `ZTGoalLadderDownInside`, `ZTGoalLadderDownOutside`,
+//! `ZTGoalLadderUpInside`, `ZTGoalLadderUpOutside`).
 //!
 //! Each test runs the real vanilla body (`live_support::real_*`) and the Rust port (`LadderGoal::*`) against
 //! identical standalone fixtures with recording vtables and compares return values, call logs, and memory state.
@@ -447,8 +448,8 @@ pub(crate) fn run_ztgoalladder_detours_enabled_test(failure_log: &mut Option<std
     let test_name = "ZTGOALLADDER_DETOURS_ENABLED";
     let status = live_support::detour_status();
     let mut failures = Vec::new();
-    if status.len() != 30 {
-        failures.push(format!("expected 30 detours, got {}", status.len()));
+    if status.len() != 45 {
+        failures.push(format!("expected 45 detours, got {}", status.len()));
     }
     for (name, enabled) in status {
         if !enabled {
@@ -1070,6 +1071,329 @@ pub(crate) fn run_ztgoalladderdownoutside_live_test(failure_log: &mut Option<std
         world.set_habitat_at(2, 2, p.tank_addr());
         reset_fake().current_tank = if has_hab { p.tank_addr() } else { 0 };
         p.goal.down_outside_complete();
+        let pc = take_calls();
+
+        if rc != pc || r.unit_snapshot() != p.unit_snapshot() {
+            failures.push(format!(
+                "complete({label}): real=({rc:?},{:?}) port=({pc:?},{:?})",
+                r.unit_snapshot(),
+                p.unit_snapshot()
+            ));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+pub(crate) fn run_ztgoalladderupinside_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTGOALLADDERUPINSIDE_LIVE";
+    let mut failures = Vec::new();
+    let mut world = FakeWorldAndHabitats::install();
+    let _intercepts = InterceptGuard::install();
+    let gate_in = world.tile_ptr(2, 2);
+    let other_tile = world.tile_ptr(4, 4);
+
+    let probe = Fixture::new(LadderGoalClass::UpInside, gate_in, 3, 6);
+    world.set_habitat_at(2, 2, probe.tank_addr());
+    let mut expected_top_in = [0i32; 3];
+    unsafe {
+        openzt_detour::generated::zttankexhibit::GET_LADDER_TOP_INSIDE_POS.hooked()(
+            probe.tank_addr() as *const u32,
+            expected_top_in.as_mut_ptr(),
+        );
+    }
+
+    // init: null hab and valid hab (with distinct unit pos.z to verify z-preservation)
+    for (label, has_hab, unit_z) in [("null_hab", false, 77), ("valid_hab", true, 77)] {
+        let r = Fixture::new(LadderGoalClass::UpInside, gate_in, 3, 6);
+        let p = Fixture::new(LadderGoalClass::UpInside, gate_in, 3, 6);
+        save_to_memory(r.unit_addr() + ENTITY_POS_Z, unit_z);
+        save_to_memory(p.unit_addr() + ENTITY_POS_Z, unit_z);
+
+        world.set_habitat_at(2, 2, r.tank_addr());
+        reset_fake().current_tank = if has_hab { r.tank_addr() } else { 0 };
+        let rr = live_support::real_up_inside_init(r.goal);
+        let rc = take_calls();
+
+        world.set_habitat_at(2, 2, p.tank_addr());
+        reset_fake().current_tank = if has_hab { p.tank_addr() } else { 0 };
+        let pr = p.goal.up_inside_init();
+        let pc = take_calls();
+
+        if rr != pr || rc != pc || r.unit_snapshot() != p.unit_snapshot() {
+            failures.push(format!(
+                "init({label}): real=({rr},{rc:?},{:?}) port=({pr},{pc:?},{:?})",
+                r.unit_snapshot(),
+                p.unit_snapshot()
+            ));
+        }
+    }
+
+    // checkDone: null hab, not reached on/off gate_in, reached match/mismatch
+    for (label, has_hab, reached, unit_tile, target_pos) in [
+        ("null_hab", false, true, gate_in, expected_top_in),
+        ("not_reached_on_gate", true, false, gate_in, expected_top_in),
+        ("not_reached_off_gate", true, false, other_tile, expected_top_in),
+        ("reached_match", true, true, gate_in, expected_top_in),
+        ("reached_mismatch", true, true, gate_in, [999, 999, 999]),
+    ] {
+        let r = Fixture::new(LadderGoalClass::UpInside, gate_in, 3, 6);
+        let p = Fixture::new(LadderGoalClass::UpInside, gate_in, 3, 6);
+        save_to_memory(r.unit_addr() + ENTITY_TILE, unit_tile);
+        save_to_memory(p.unit_addr() + ENTITY_TILE, unit_tile);
+
+        world.set_habitat_at(2, 2, r.tank_addr());
+        {
+            let mut g = reset_fake();
+            g.current_tank = if has_hab { r.tank_addr() } else { 0 };
+            g.reached_target = reached;
+            g.goal_target_pos = target_pos;
+        }
+        live_support::real_up_inside_check_done(r.goal);
+        let rc = take_calls();
+
+        world.set_habitat_at(2, 2, p.tank_addr());
+        {
+            let mut g = reset_fake();
+            g.current_tank = if has_hab { p.tank_addr() } else { 0 };
+            g.reached_target = reached;
+            g.goal_target_pos = target_pos;
+        }
+        p.goal.up_inside_check_done();
+        let pc = take_calls();
+
+        if rc != pc {
+            failures.push(format!("checkDone({label}): real={rc:?} port={pc:?}"));
+        }
+    }
+
+    // decide: hasTarget, null hab, valid hab
+    for (label, has_target, has_hab) in [("has_target", true, true), ("null_hab", false, false), ("valid_hab", false, true)] {
+        let r = Fixture::new(LadderGoalClass::UpInside, gate_in, 3, 6);
+        let p = Fixture::new(LadderGoalClass::UpInside, gate_in, 3, 6);
+
+        world.set_habitat_at(2, 2, r.tank_addr());
+        {
+            let mut g = reset_fake();
+            g.has_target = has_target;
+            g.current_tank = if has_hab { r.tank_addr() } else { 0 };
+            g.go_to_dest_sub_named_ret = true;
+        }
+        live_support::real_up_inside_decide(r.goal);
+        let rc = take_calls();
+
+        world.set_habitat_at(2, 2, p.tank_addr());
+        {
+            let mut g = reset_fake();
+            g.has_target = has_target;
+            g.current_tank = if has_hab { p.tank_addr() } else { 0 };
+            g.go_to_dest_sub_named_ret = true;
+        }
+        p.goal.up_inside_decide();
+        let pc = take_calls();
+
+        if rc != pc {
+            failures.push(format!("decide({label}): real={rc:?} port={pc:?}"));
+        }
+    }
+
+    // complete: null hab, goal == 0x7f (TankExit -> DownOutside), other goal (clearBS + clear)
+    for (label, has_hab, goal_id) in [("null_hab", false, 0x7fi32), ("tank_exit", true, 0x7f), ("other_goal", true, 0x6e)] {
+        let r = Fixture::new(LadderGoalClass::UpInside, gate_in, 3, 6);
+        let p = Fixture::new(LadderGoalClass::UpInside, gate_in, 3, 6);
+        save_to_memory(r.unit_addr() + UNIT_GOAL_ID, goal_id);
+        save_to_memory(p.unit_addr() + UNIT_GOAL_ID, goal_id);
+
+        world.set_habitat_at(2, 2, r.tank_addr());
+        reset_fake().current_tank = if has_hab { r.tank_addr() } else { 0 };
+        live_support::real_up_inside_complete(r.goal);
+        let rc = take_calls();
+
+        world.set_habitat_at(2, 2, p.tank_addr());
+        reset_fake().current_tank = if has_hab { p.tank_addr() } else { 0 };
+        p.goal.up_inside_complete();
+        let pc = take_calls();
+
+        if rc != pc {
+            failures.push(format!("complete({label}): real={rc:?} port={pc:?}"));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+pub(crate) fn run_ztgoalladderupoutside_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTGOALLADDERUPOUTSIDE_LIVE";
+    let mut failures = Vec::new();
+    let mut world = FakeWorldAndHabitats::install();
+    let _intercepts = InterceptGuard::install();
+    let gate_in = world.tile_ptr(2, 2);
+    let other_tile = world.tile_ptr(4, 4);
+
+    let probe = Fixture::new(LadderGoalClass::UpOutside, gate_in, 3, 6);
+    world.set_habitat_at(2, 2, probe.tank_addr());
+    let gate_out = unsafe { openzt_detour::generated::zthabitat::GET_GATE_TILE_OUT.hooked()(probe.tank_addr() as *const u32) as u32 };
+    let mut expected_top_out = [0i32; 3];
+    unsafe {
+        openzt_detour::generated::zttankexhibit::GET_LADDER_TOP_OUTSIDE_POS.hooked()(
+            probe.tank_addr() as *const u32,
+            expected_top_out.as_mut_ptr(),
+        );
+    }
+
+    // init: null hab, not tank, valid tank
+    for (label, has_hab, is_tank) in [("null_hab", false, true), ("not_tank", true, false), ("valid_tank", true, true)] {
+        let r = Fixture::new(LadderGoalClass::UpOutside, gate_in, 3, 6);
+        let p = Fixture::new(LadderGoalClass::UpOutside, gate_in, 3, 6);
+
+        world.set_habitat_at(2, 2, r.tank_addr());
+        {
+            let mut g = reset_fake();
+            g.habitat_by_id = if has_hab { r.tank_addr() } else { 0 };
+            g.is_tank = is_tank;
+        }
+        let rr = live_support::real_up_outside_init(r.goal);
+        let rc = take_calls();
+
+        world.set_habitat_at(2, 2, p.tank_addr());
+        {
+            let mut g = reset_fake();
+            g.habitat_by_id = if has_hab { p.tank_addr() } else { 0 };
+            g.is_tank = is_tank;
+        }
+        let pr = p.goal.up_outside_init();
+        let pc = take_calls();
+
+        if rr != pr || rc != pc || r.unit_snapshot() != p.unit_snapshot() {
+            failures.push(format!(
+                "init({label}): real=({rr},{rc:?},{:?}) port=({pr},{pc:?},{:?})",
+                r.unit_snapshot(),
+                p.unit_snapshot()
+            ));
+        }
+    }
+
+    // abort: in tank vs not in tank
+    for (label, in_tank) in [("not_in_tank", false), ("in_tank", true)] {
+        let r = Fixture::new(LadderGoalClass::UpOutside, gate_in, 3, 6);
+        let p = Fixture::new(LadderGoalClass::UpOutside, gate_in, 3, 6);
+
+        reset_fake().is_in_tank = in_tank;
+        live_support::real_up_outside_abort(r.goal);
+        let rc = take_calls();
+
+        reset_fake().is_in_tank = in_tank;
+        p.goal.up_outside_abort();
+        let pc = take_calls();
+
+        if rc != pc || r.unit_snapshot() != p.unit_snapshot() {
+            failures.push(format!(
+                "abort({label}): real=({rc:?},{:?}) port=({pc:?},{:?})",
+                r.unit_snapshot(),
+                p.unit_snapshot()
+            ));
+        }
+    }
+
+    // checkDone: null hab, not tank, not reached on/off gate_out, reached match/mismatch
+    for (label, has_hab, is_tank, reached, unit_tile, target_pos) in [
+        ("null_hab", false, true, true, gate_out, expected_top_out),
+        ("not_tank", true, false, true, gate_out, expected_top_out),
+        ("not_reached_on_gate", true, true, false, gate_out, expected_top_out),
+        ("not_reached_off_gate", true, true, false, other_tile, expected_top_out),
+        ("reached_match", true, true, true, gate_out, expected_top_out),
+        ("reached_mismatch", true, true, true, gate_out, [999, 999, 999]),
+    ] {
+        let r = Fixture::new(LadderGoalClass::UpOutside, gate_in, 3, 6);
+        let p = Fixture::new(LadderGoalClass::UpOutside, gate_in, 3, 6);
+        save_to_memory(r.unit_addr() + ENTITY_TILE, unit_tile);
+        save_to_memory(p.unit_addr() + ENTITY_TILE, unit_tile);
+
+        world.set_habitat_at(2, 2, r.tank_addr());
+        {
+            let mut g = reset_fake();
+            g.habitat_by_id = if has_hab { r.tank_addr() } else { 0 };
+            g.is_tank = is_tank;
+            g.reached_target = reached;
+            g.goal_target_pos = target_pos;
+        }
+        live_support::real_up_outside_check_done(r.goal);
+        let rc = take_calls();
+
+        world.set_habitat_at(2, 2, p.tank_addr());
+        {
+            let mut g = reset_fake();
+            g.habitat_by_id = if has_hab { p.tank_addr() } else { 0 };
+            g.is_tank = is_tank;
+            g.reached_target = reached;
+            g.goal_target_pos = target_pos;
+        }
+        p.goal.up_outside_check_done();
+        let pc = take_calls();
+
+        if rc != pc {
+            failures.push(format!("checkDone({label}): real={rc:?} port={pc:?}"));
+        }
+    }
+
+    // decide: hasTarget, null hab, not tank, valid tank
+    for (label, has_target, has_hab, is_tank) in [
+        ("has_target", true, true, true),
+        ("null_hab", false, false, true),
+        ("not_tank", false, true, false),
+        ("valid_tank", false, true, true),
+    ] {
+        let r = Fixture::new(LadderGoalClass::UpOutside, gate_in, 3, 6);
+        let p = Fixture::new(LadderGoalClass::UpOutside, gate_in, 3, 6);
+
+        world.set_habitat_at(2, 2, r.tank_addr());
+        {
+            let mut g = reset_fake();
+            g.has_target = has_target;
+            g.habitat_by_id = if has_hab { r.tank_addr() } else { 0 };
+            g.is_tank = is_tank;
+            g.go_to_dest_sub_named_ret = true;
+        }
+        live_support::real_up_outside_decide(r.goal);
+        let rc = take_calls();
+
+        world.set_habitat_at(2, 2, p.tank_addr());
+        {
+            let mut g = reset_fake();
+            g.has_target = has_target;
+            g.habitat_by_id = if has_hab { p.tank_addr() } else { 0 };
+            g.is_tank = is_tank;
+            g.go_to_dest_sub_named_ret = true;
+        }
+        p.goal.up_outside_decide();
+        let pc = take_calls();
+
+        if rc != pc {
+            failures.push(format!("decide({label}): real={rc:?} port={pc:?}"));
+        }
+    }
+
+    // complete: null hab, not tank, valid tank (moves to platform pos, clearBS, clear)
+    for (label, has_hab, is_tank) in [("null_hab", false, true), ("not_tank", true, false), ("valid_tank", true, true)] {
+        let r = Fixture::new(LadderGoalClass::UpOutside, gate_in, 3, 6);
+        let p = Fixture::new(LadderGoalClass::UpOutside, gate_in, 3, 6);
+
+        world.set_habitat_at(2, 2, r.tank_addr());
+        {
+            let mut g = reset_fake();
+            g.habitat_by_id = if has_hab { r.tank_addr() } else { 0 };
+            g.is_tank = is_tank;
+        }
+        live_support::real_up_outside_complete(r.goal);
+        let rc = take_calls();
+
+        world.set_habitat_at(2, 2, p.tank_addr());
+        {
+            let mut g = reset_fake();
+            g.habitat_by_id = if has_hab { p.tank_addr() } else { 0 };
+            g.is_tank = is_tank;
+        }
+        p.goal.up_outside_complete();
         let pc = take_calls();
 
         if rc != pc || r.unit_snapshot() != p.unit_snapshot() {
