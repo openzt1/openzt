@@ -37,6 +37,10 @@ use openzt_detour::{
             SET_GOAL_TARGET_POS as GOAL_SET_GOAL_TARGET_POS, SET_GOAL_TILE as GOAL_SET_GOAL_TILE,
             UPDATE as GOAL_UPDATE,
         },
+        bfgoalfactory::{
+            CONSTRUCTOR as BF_FACTORY_CONSTRUCTOR, CREATE as BF_FACTORY_CREATE, CREATE_SUB as BF_FACTORY_CREATE_SUB,
+            DESTRUCTOR as BF_FACTORY_DESTRUCTOR,
+        },
         bfoldgoal::{
             CONSTRUCTOR as OLD_GOAL_CONSTRUCTOR, DESTRUCTOR_1 as OLD_GOAL_DESTRUCTOR_1,
             DESTRUCTOR_2 as OLD_GOAL_DESTRUCTOR_2, UPDATE as OLD_GOAL_UPDATE,
@@ -54,7 +58,23 @@ use openzt_detour::{
         },
         msvc_std_basic_string::BASIC_STRING_0,
         poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
-        standalone::OPERATOR_DELETE,
+        standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+        ztgoalavoid, ztgoalbagdoo, ztgoalbuilding, ztgoalbuildingdo, ztgoalbuildingenter, ztgoalbuildingentrance,
+        ztgoalbuildingexit, ztgoalbuildingreturn, ztgoalcaptureanimal, ztgoalchase, ztgoalchaseanimal, ztgoalcleandirt,
+        ztgoalcleantank, ztgoalcleaningdirt, ztgoalcleaningtank, ztgoalconductshow, ztgoaldrinkwater, ztgoaleat,
+        ztgoaleatingstanding, ztgoaleatstanding, ztgoalemptytrash,
+        ztgoalfactory::{
+            CREATE as ZT_FACTORY_CREATE, CREATE_SUB as ZT_FACTORY_CREATE_SUB, DESTRUCTOR_1 as ZT_FACTORY_DESTRUCTOR_1,
+        },
+        ztgoalfixfence, ztgoalfixfilter, ztgoalgawk, ztgoalgotofence, ztgoalgotofilter, ztgoalgotoshow,
+        ztgoalguesthabitat, ztgoalguestva, ztgoalguideduties, ztgoalguideva, ztgoalhabitatduties, ztgoalhealanimal,
+        ztgoalhealinganimal, ztgoalhelibase, ztgoalhelienter, ztgoalheliexit, ztgoalhelireturn, ztgoalkeeperfood,
+        ztgoalkeeperhabitat, ztgoalladderbaseinside, ztgoalladderbaseoutside, ztgoalladderdowninside,
+        ztgoalladderdownoutside, ztgoalladderupinside, ztgoalladderupoutside, ztgoalleave, ztgoalmaintduties,
+        ztgoalotherfood, ztgoalpreattack, ztgoalputfood, ztgoalputtingfood, ztgoalretrieveanimal, ztgoalreturnfromshow,
+        ztgoalscenery, ztgoalscenerydo, ztgoalsick, ztgoalsite, ztgoalsurfacebreath, ztgoalsweeptrash, ztgoaltankenter,
+        ztgoaltankexit, ztgoaltargetbuilding, ztgoaltranqanimal, ztgoaltrashcan, ztgoaltrashpile, ztgoaltrickfood,
+        ztgoalwaterdrown, ztgoalwaterrecover, ztgoalzoodoo,
     },
     FunctionDef,
 };
@@ -79,6 +99,10 @@ pub(crate) const BFSUBGOAL_VTABLE_RVA: u32 = 0x0023_244c;
 pub(crate) const BFOLDGOAL_VTABLE_RVA: u32 = 0x0023_233c;
 /// `BFOldSubGoal`'s vtable (`0x006322b4`, 34 slots) as an RVA from `zoo.exe`.
 pub(crate) const BFOLDSUBGOAL_VTABLE_RVA: u32 = 0x0023_22b4;
+/// `BFGoalFactory`'s vtable (`0x006353c0`, 3 slots) as an RVA from `zoo.exe`.
+pub(crate) const BFGOALFACTORY_VTABLE_RVA: u32 = 0x0023_53c0;
+/// `ZTGoalFactory`'s vtable (`0x006353b4`, 3 slots) as an RVA from `zoo.exe`.
+pub(crate) const ZTGOALFACTORY_VTABLE_RVA: u32 = 0x0023_53b4;
 /// Offset of the embedded `BFCogGoal` inside `BFUnit`.
 pub(crate) const UNIT_COG_GOAL_OFFSET: u32 = 0x15c;
 /// `GLOBAL_ZTWorldMgr` (`0x00638040`) as an RVA.
@@ -102,6 +126,16 @@ const BFGOAL_REACHED_TARGET: FunctionDef<unsafe extern "thiscall" fn(*const u32)
 const BFSUBGOAL_HAS_TARGET: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef::new(0x0049_93ae);
 const BFOLDGOAL_DESTRUCTOR_0: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0043_ec54);
 const BFOLDSUBGOAL_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0043_ebf0);
+const ZTGOALFACTORY_DESTRUCTOR_0: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0050_290b);
+
+/// `BFEntity::entity_type` offset and `BFEntityType::isCastClass` vtable slot offset.
+const ENTITY_TYPE_OFFSET: u32 = 0x128;
+const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;
+/// Class-tag constants (`&CAST_ZT*`) used by `ZTGoalFactory::create`, as RVAs from `zoo.exe`.
+const RVA_TAG_ZTHELICOPTER: u32 = 0x0023_8790;
+const RVA_TAG_ZTGUIDE: u32 = 0x0023_8770;
+const RVA_TAG_ZTKEEPER: u32 = 0x0023_8760;
+const RVA_TAG_ZTGUEST: u32 = 0x0023_8700;
 
 /// Embedded `BFMap` offset within `ZTWorldMgr`.
 const WORLD_MAP_OFFSET: u32 = 0x8;
@@ -262,6 +296,13 @@ pub(crate) struct BFGoal {
     pub _live: LiveMemory,
 }
 
+/// `BFGoalFactory` / `ZTGoalFactory` (vtable-only 4-byte factory objects).
+#[repr(C)]
+pub(crate) struct BFGoalFactory {
+    pub vtable: u32,
+    pub _live: LiveMemory,
+}
+
 /// `BFOldGoal`'s allocation.
 #[allow(dead_code)]
 pub(crate) const BF_OLD_GOAL_SIZE: usize = 0x14;
@@ -297,6 +338,7 @@ const _: () = {
     assert!(offset_of!(BFCogGoal, goal) == 0x50);
     assert!(offset_of!(BFCogGoal, owner) == 0x58);
     assert!(size_of::<BFGoal>() == BF_OLD_GOAL_SIZE);
+    assert!(size_of::<BFGoalFactory>() == 0x4);
     assert!(offset_of!(BFGoal, aborted) == 0x10);
     assert!(goal_size(0) == 0x14 && goal_size(1) == 0x14 && goal_size(100) == 0x18 && goal_size(135) == 0x14);
 };
@@ -2228,6 +2270,294 @@ mod old_sub_goal_detours {
     }
 }
 
+/// Returns whether `unit`'s `BFEntityType` matches the class-tag constant at `tag_rva`.
+fn unit_is_cast_class(unit: u32, tag_rva: u32) -> bool {
+    if unit == 0 {
+        return false;
+    }
+    let entity_type: u32 = get_from_memory(unit + ENTITY_TYPE_OFFSET);
+    if entity_type == 0 {
+        return false;
+    }
+    let is_cast_class: unsafe extern "thiscall" fn(*const u32, *const u32) -> u32 =
+        unsafe { virtual_method(entity_type, ENTITY_TYPE_SLOT_IS_CAST_CLASS) };
+    low_byte_bool(unsafe { is_cast_class(entity_type as *const u32, (base() + tag_rva) as *const u32) })
+}
+
+/// Allocates `size` bytes via vanilla `operator new` and constructs a goal in place with `ctor`.
+fn alloc_and_construct_goal(
+    size: usize,
+    unit: u32,
+    id: i32,
+    ctor: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, i32) -> *const u32>,
+) -> *const u32 {
+    let memory = unsafe { OPERATOR_NEW.hooked()(size as u32) } as *const u32;
+    if memory.is_null() {
+        return std::ptr::null();
+    }
+    unsafe { ctor.hooked()(memory, unit as *const u32, id) }
+}
+
+impl BFGoalFactory {
+    /// `BFGoalFactory::BFGoalFactory` (`0x00502904`, also invoked as the in-place base destructor).
+    pub(crate) fn init_base_vtable(&self) -> *const u32 {
+        write_live!(self, vtable, base() + BFGOALFACTORY_VTABLE_RVA);
+        self as *const Self as *const u32
+    }
+
+    /// `BFGoalFactory::~BFGoalFactory` (`0x00603e6b`, scalar-deleting destructor).
+    pub(crate) fn destruct_bf(&self, flags: u8) -> *const c_void {
+        self.init_base_vtable();
+        let ptr = self as *const Self as *const c_void;
+        if (flags & 1) != 0 {
+            unsafe { OPERATOR_DELETE.original()(ptr as u32) };
+        }
+        ptr
+    }
+
+    /// `ZTGoalFactory::~ZTGoalFactory` (`0x00502915`, in-place destructor).
+    pub(crate) fn destruct_zt_in_place(&self) -> *const u32 {
+        write_live!(self, vtable, base() + ZTGOALFACTORY_VTABLE_RVA);
+        write_live!(self, vtable, base() + BFGOALFACTORY_VTABLE_RVA);
+        self as *const Self as *const u32
+    }
+
+    /// `ZTGoalFactory::~ZTGoalFactory` (`0x0050290b`, scalar-deleting destructor).
+    pub(crate) fn destruct_zt(&self, flags: u8) -> *const u32 {
+        self.destruct_zt_in_place();
+        let ptr = self as *const Self as *const u32;
+        if (flags & 1) != 0 {
+            unsafe { OPERATOR_DELETE.original()(ptr as u32) };
+        }
+        ptr
+    }
+
+    /// `BFGoalFactory::create` (`0x00413bec`): builds a `BFOldGoal` (`0x14` bytes).
+    pub(crate) fn create_base(unit: u32, id: i32) -> *const u32 {
+        alloc_and_construct_goal(BF_OLD_GOAL_SIZE, unit, id, OLD_GOAL_CONSTRUCTOR)
+    }
+
+    /// `BFGoalFactory::createSub` (`0x00413aa7`): builds a `BFOldSubGoal` (`0x14` bytes).
+    pub(crate) fn create_sub_base(unit: u32, id: i32) -> *const u32 {
+        alloc_and_construct_goal(BF_OLD_GOAL_SIZE, unit, id, OLD_SUB_GOAL_CONSTRUCTOR)
+    }
+
+    /// `ZTGoalFactory::create` (`0x00413acd`): builds a main `ZTGoal*` for ids `100..=134` (dispatching by unit type
+    /// for ids `101`, `103..=106`, and `118`), falling through to [`Self::create_base`] for all other ids.
+    pub(crate) fn create_zt(unit: u32, id: i32) -> *const u32 {
+        let size = goal_size(id);
+        let ctor = match id {
+            100 => ztgoalsite::CONSTRUCTOR,
+            101 => {
+                if unit_is_cast_class(unit, RVA_TAG_ZTKEEPER) {
+                    ztgoalkeeperhabitat::CONSTRUCTOR
+                } else if unit_is_cast_class(unit, RVA_TAG_ZTGUEST) {
+                    ztgoalguesthabitat::CONSTRUCTOR
+                } else {
+                    return std::ptr::null();
+                }
+            }
+            102 => ztgoalbuilding::CONSTRUCTOR,
+            103 => {
+                if unit_is_cast_class(unit, RVA_TAG_ZTHELICOPTER) {
+                    ztgoalhelireturn::CONSTRUCTOR
+                } else {
+                    ztgoalbuildingentrance::CONSTRUCTOR
+                }
+            }
+            104 => {
+                if unit_is_cast_class(unit, RVA_TAG_ZTHELICOPTER) {
+                    ztgoalhelienter::CONSTRUCTOR
+                } else {
+                    ztgoalbuildingenter::CONSTRUCTOR
+                }
+            }
+            105 => {
+                if unit_is_cast_class(unit, RVA_TAG_ZTHELICOPTER) {
+                    ztgoalheliexit::CONSTRUCTOR
+                } else {
+                    ztgoalbuildingexit::CONSTRUCTOR
+                }
+            }
+            106 => {
+                if unit_is_cast_class(unit, RVA_TAG_ZTHELICOPTER) {
+                    ztgoalhelibase::CONSTRUCTOR
+                } else {
+                    ztgoalbuildingdo::CONSTRUCTOR
+                }
+            }
+            107 => ztgoaleat::CONSTRUCTOR,
+            108 => ztgoaleatstanding::CONSTRUCTOR,
+            109 => ztgoaleatingstanding::CONSTRUCTOR,
+            110 => ztgoalhabitatduties::CONSTRUCTOR,
+            111 => ztgoalcaptureanimal::CONSTRUCTOR,
+            112 => ztgoalgawk::CONSTRUCTOR,
+            113 => ztgoalleave::CONSTRUCTOR,
+            114 => ztgoalkeeperfood::CONSTRUCTOR,
+            115 => ztgoalotherfood::CONSTRUCTOR,
+            116 => ztgoalchase::CONSTRUCTOR,
+            117 => ztgoalavoid::CONSTRUCTOR,
+            118 => {
+                if unit_is_cast_class(unit, RVA_TAG_ZTGUIDE) {
+                    ztgoalguideva::CONSTRUCTOR
+                } else if unit_is_cast_class(unit, RVA_TAG_ZTGUEST) {
+                    ztgoalguestva::CONSTRUCTOR
+                } else {
+                    return std::ptr::null();
+                }
+            }
+            119 => ztgoalguideduties::CONSTRUCTOR,
+            120 => {
+                let memory = unsafe { OPERATOR_NEW.hooked()(size as u32) } as *const i32;
+                if memory.is_null() {
+                    return std::ptr::null();
+                }
+                return unsafe { ztgoalmaintduties::CONSTRUCTOR.hooked()(memory, unit as *const u32, id) } as *const u32;
+            }
+            121 => ztgoalsick::CONSTRUCTOR,
+            122 => ztgoaldrinkwater::CONSTRUCTOR,
+            123 => ztgoaltargetbuilding::CONSTRUCTOR,
+            124 => ztgoalsurfacebreath::CONSTRUCTOR,
+            125 => ztgoaltrickfood::CONSTRUCTOR,
+            126 => ztgoaltankenter::CONSTRUCTOR,
+            127 => ztgoaltankexit::CONSTRUCTOR,
+            128 => ztgoalscenery::CONSTRUCTOR,
+            129 => ztgoalscenerydo::CONSTRUCTOR,
+            130 => ztgoalbuildingreturn::CONSTRUCTOR,
+            131 => ztgoalwaterrecover::CONSTRUCTOR,
+            132 => ztgoalwaterdrown::CONSTRUCTOR,
+            133 => ztgoalgotoshow::CONSTRUCTOR,
+            134 => ztgoalreturnfromshow::CONSTRUCTOR,
+            _ => return Self::create_base(unit, id),
+        };
+        alloc_and_construct_goal(size, unit, id, ctor)
+    }
+
+    /// `ZTGoalFactory::createSub` (`0x00413a23`): builds a sub-goal `ZTGoal*` (`0x18` bytes) for ids `1..=29`,
+    /// falling through to [`Self::create_sub_base`] for all other ids.
+    pub(crate) fn create_sub_zt(unit: u32, id: i32) -> *const u32 {
+        let ctor = match id {
+            1 => ztgoalputfood::CONSTRUCTOR,
+            2 => ztgoalputtingfood::CONSTRUCTOR,
+            3 => ztgoalhealanimal::CONSTRUCTOR,
+            4 => ztgoalhealinganimal::CONSTRUCTOR,
+            5 => ztgoalcleandirt::CONSTRUCTOR,
+            6 => ztgoalcleaningdirt::CONSTRUCTOR,
+            7 => ztgoaltrashpile::CONSTRUCTOR,
+            8 => ztgoalsweeptrash::CONSTRUCTOR,
+            9 => ztgoaltrashcan::CONSTRUCTOR,
+            10 => ztgoalemptytrash::CONSTRUCTOR,
+            11 => ztgoalzoodoo::CONSTRUCTOR,
+            12 => ztgoalbagdoo::CONSTRUCTOR,
+            13 => ztgoalchaseanimal::CONSTRUCTOR,
+            14 => ztgoaltranqanimal::CONSTRUCTOR,
+            15 => ztgoalretrieveanimal::CONSTRUCTOR,
+            16 => ztgoalgotofence::CONSTRUCTOR,
+            17 => ztgoalfixfence::CONSTRUCTOR,
+            18 => ztgoalpreattack::CONSTRUCTOR,
+            19 => ztgoalconductshow::CONSTRUCTOR,
+            20 => ztgoalladderupoutside::CONSTRUCTOR,
+            21 => ztgoalladderdownoutside::CONSTRUCTOR,
+            22 => ztgoalladderbaseoutside::CONSTRUCTOR,
+            23 => ztgoalladderbaseinside::CONSTRUCTOR,
+            24 => ztgoalcleantank::CONSTRUCTOR,
+            25 => ztgoalcleaningtank::CONSTRUCTOR,
+            26 => ztgoalgotofilter::CONSTRUCTOR,
+            27 => ztgoalfixfilter::CONSTRUCTOR,
+            28 => ztgoalladderupinside::CONSTRUCTOR,
+            29 => ztgoalladderdowninside::CONSTRUCTOR,
+            _ => return Self::create_sub_base(unit, id),
+        };
+        alloc_and_construct_goal(ZT_GOAL_SIZE, unit, id, ctor)
+    }
+}
+
+#[detour_mod]
+mod bf_factory_detours {
+    use super::*;
+
+    #[detour(BF_FACTORY_CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor(this: *const u32) -> *const u32 {
+        unsafe { ref_from_memory::<BFGoalFactory>(this) }.init_base_vtable()
+    }
+
+    #[detour(BF_FACTORY_DESTRUCTOR)]
+    unsafe extern "thiscall" fn destructor(this: *const u32, flags: u8) -> *const c_void {
+        unsafe { ref_from_memory::<BFGoalFactory>(this) }.destruct_bf(flags)
+    }
+
+    #[detour(BF_FACTORY_CREATE)]
+    unsafe extern "thiscall" fn create(_this: *const u32, unit: *const u32, id: i32) -> *const u32 {
+        BFGoalFactory::create_base(unit as u32, id)
+    }
+
+    #[detour(BF_FACTORY_CREATE_SUB)]
+    unsafe extern "thiscall" fn create_sub(_this: *const u32, unit: *const u32, id: i32) -> *const u32 {
+        BFGoalFactory::create_sub_base(unit as u32, id)
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod real {
+        use super::*;
+
+        pub(crate) fn construct(this: u32) -> u32 {
+            unsafe { BF_FACTORY_CONSTRUCTOR_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn destruct(this: u32, flags: u8) -> u32 {
+            unsafe { BF_FACTORY_DESTRUCTOR_DETOUR.call(this as *const u32, flags) as u32 }
+        }
+        pub(crate) fn create(this: u32, unit: u32, id: i32) -> u32 {
+            unsafe { BF_FACTORY_CREATE_DETOUR.call(this as *const u32, unit as *const u32, id) as u32 }
+        }
+        pub(crate) fn create_sub(this: u32, unit: u32, id: i32) -> u32 {
+            unsafe { BF_FACTORY_CREATE_SUB_DETOUR.call(this as *const u32, unit as *const u32, id) as u32 }
+        }
+    }
+}
+
+#[detour_mod]
+mod zt_factory_detours {
+    use super::*;
+
+    #[detour(ZTGOALFACTORY_DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_0(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { ref_from_memory::<BFGoalFactory>(this) }.destruct_zt(flags)
+    }
+
+    #[detour(ZT_FACTORY_DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn destructor_1(this: *const u32) -> *const u32 {
+        unsafe { ref_from_memory::<BFGoalFactory>(this) }.destruct_zt_in_place()
+    }
+
+    #[detour(ZT_FACTORY_CREATE)]
+    unsafe extern "thiscall" fn create(_this: *const u32, unit: *const u32, id: i32) -> *const u32 {
+        BFGoalFactory::create_zt(unit as u32, id)
+    }
+
+    #[detour(ZT_FACTORY_CREATE_SUB)]
+    unsafe extern "thiscall" fn create_sub(_this: *const u32, unit: *const u32, id: i32) -> *const u32 {
+        BFGoalFactory::create_sub_zt(unit as u32, id)
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod real {
+        use super::*;
+
+        pub(crate) fn destruct_0(this: u32, flags: u8) -> u32 {
+            unsafe { ZTGOALFACTORY_DESTRUCTOR_0_DETOUR.call(this as *const u32, flags) as u32 }
+        }
+        pub(crate) fn destruct_1(this: u32) -> u32 {
+            unsafe { ZT_FACTORY_DESTRUCTOR_1_DETOUR.call(this as *const u32) as u32 }
+        }
+        pub(crate) fn create(this: u32, unit: u32, id: i32) -> u32 {
+            unsafe { ZT_FACTORY_CREATE_DETOUR.call(this as *const u32, unit as *const u32, id) as u32 }
+        }
+        pub(crate) fn create_sub(this: u32, unit: u32, id: i32) -> u32 {
+            unsafe { ZT_FACTORY_CREATE_SUB_DETOUR.call(this as *const u32, unit as *const u32, id) as u32 }
+        }
+    }
+}
+
 pub fn init() {
     if let Err(e) = unsafe { cog_detours::init_detours() } {
         error!("Failed to initialise bfcoggoal detours: {e:?}");
@@ -2243,6 +2573,12 @@ pub fn init() {
     }
     if let Err(e) = unsafe { old_sub_goal_detours::init_detours() } {
         error!("Failed to initialise bfoldsubgoal detours: {e:?}");
+    }
+    if let Err(e) = unsafe { bf_factory_detours::init_detours() } {
+        error!("Failed to initialise bfgoalfactory detours: {e:?}");
+    }
+    if let Err(e) = unsafe { zt_factory_detours::init_detours() } {
+        error!("Failed to initialise ztgoalfactory detours: {e:?}");
     }
 }
 
@@ -2270,11 +2606,21 @@ pub(crate) mod live_support {
         old_sub_goal_detours::status()
     }
 
+    pub(crate) fn bf_factory_detour_status() -> Vec<(&'static str, bool)> {
+        bf_factory_detours::status()
+    }
+
+    pub(crate) fn zt_factory_detour_status() -> Vec<(&'static str, bool)> {
+        zt_factory_detours::status()
+    }
+
+    pub(crate) use super::bf_factory_detours::real as real_bf_factory;
     pub(crate) use super::cog_detours::real;
     pub(crate) use super::goal_detours::real as real_goal;
     pub(crate) use super::old_goal_detours::real as real_old_goal;
     pub(crate) use super::old_sub_goal_detours::real as real_old_sub_goal;
     pub(crate) use super::sub_goal_detours::real as real_sub_goal;
+    pub(crate) use super::zt_factory_detours::real as real_zt_factory;
 
     /// Test hooks that stand in for a `BFCogGoal` setter a live test wants recorded instead of run.
     pub(crate) mod intercept {

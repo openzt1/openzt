@@ -6,15 +6,17 @@ use glam::i32::IVec3;
 
 use crate::{
     bfgoal::{
-        cog_slots, goal_slots, live_support, unit_slots, BFCogGoal, BFGoal, GoalKind, BFOLDGOAL_VTABLE_RVA,
-        BFOLDSUBGOAL_VTABLE_RVA, BFSUBGOAL_VTABLE_RVA,
+        cog_slots, goal_size, goal_slots, live_support, unit_slots, BFCogGoal, BFGoal, BFGoalFactory, GoalKind,
+        BFGOALFACTORY_VTABLE_RVA, BFOLDGOAL_VTABLE_RVA, BFOLDSUBGOAL_VTABLE_RVA, BFSUBGOAL_VTABLE_RVA,
+        ZTGOALFACTORY_VTABLE_RVA,
     },
     globals::get_module_base,
     reimplementation_tests::{
+        alloc_poison,
         harness::{finish_test, write_success_line},
         io_redirect,
     },
-    util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
+    util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
     vanilla_string::{object_bytes, VanillaString},
 };
 
@@ -1858,6 +1860,326 @@ pub(crate) fn run_bfoldsubgoal_live_test(failure_log: &mut Option<std::fs::File>
             failures.push(format!("{label}: real={r_log:?} != port={p_log:?}"));
         }
     }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+// ---- BFGoalFactory / ZTGoalFactory live comparison tests -----------------------------------------------------------
+
+/// `BFGOALFACTORY_DETOURS_ENABLED`: all 4 `BFGoalFactory` detours report enabled.
+pub(crate) fn run_bfgoalfactory_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFGOALFACTORY_DETOURS_ENABLED";
+    let status = live_support::bf_factory_detour_status();
+    let mut failures = Vec::new();
+    if status.len() != 4 {
+        failures.push(format!("expected 4 BFGoalFactory detours, got {}", status.len()));
+    }
+    let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
+    if !disabled.is_empty() {
+        failures.push(format!("detours not enabled: {disabled:?}"));
+    }
+    if failures.is_empty() {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        finish_test(test_name, failures, failure_log)
+    }
+}
+
+/// `ZTGOALFACTORY_DETOURS_ENABLED`: all 4 `ZTGoalFactory` detours report enabled.
+pub(crate) fn run_ztgoalfactory_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTGOALFACTORY_DETOURS_ENABLED";
+    let status = live_support::zt_factory_detour_status();
+    let mut failures = Vec::new();
+    if status.len() != 4 {
+        failures.push(format!("expected 4 ZTGoalFactory detours, got {}", status.len()));
+    }
+    let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
+    if !disabled.is_empty() {
+        failures.push(format!("detours not enabled: {disabled:?}"));
+    }
+    if failures.is_empty() {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        finish_test(test_name, failures, failure_log)
+    }
+}
+
+fn delete_goal_virtual(goal: u32) {
+    if goal == 0 {
+        return;
+    }
+    let dtor: unsafe extern "thiscall" fn(*const u32, u8) -> *const u32 =
+        unsafe { virtual_method(goal, goal_slots::SCALAR_DELETING_DTOR) };
+    unsafe { dtor(goal as *const u32, 1) };
+}
+
+fn read_bytes(addr: u32, len: usize) -> Vec<u8> {
+    unsafe { std::slice::from_raw_parts(addr as *const u8, len).to_vec() }
+}
+
+/// `BFGOALFACTORY_LIVE`: real-vs-port comparison for `BFGoalFactory` constructor, destructor (flags 0 & 1),
+/// `create`, and `createSub`.
+pub(crate) fn run_bfgoalfactory_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::standalone::OPERATOR_NEW;
+
+    let test_name = "BFGOALFACTORY_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    // 1. Constructor & in-place destructor (flags=0)
+    let mut fac_r = Box::new([0xAAu8; 4]);
+    let mut fac_p = Box::new([0xAAu8; 4]);
+    let fac_r_addr = fac_r.as_mut_ptr() as u32;
+    let fac_p_addr = fac_p.as_mut_ptr() as u32;
+    let expected_bf_vt = base() + BFGOALFACTORY_VTABLE_RVA;
+
+    live_support::real_bf_factory::construct(fac_r_addr);
+    unsafe { ref_from_memory::<BFGoalFactory>(fac_p_addr) }.init_base_vtable();
+    let r_vt: u32 = get_from_memory(fac_r_addr);
+    let p_vt: u32 = get_from_memory(fac_p_addr);
+    if r_vt != expected_bf_vt || p_vt != expected_bf_vt {
+        failures.push(format!("construct vtable mismatch: real={r_vt:#x}, port={p_vt:#x}, exp={expected_bf_vt:#x}"));
+    }
+
+    save_to_memory(fac_r_addr, 0x1122_3344u32);
+    save_to_memory(fac_p_addr, 0x1122_3344u32);
+    let r_d0 = live_support::real_bf_factory::destruct(fac_r_addr, 0);
+    let p_d0 = unsafe { ref_from_memory::<BFGoalFactory>(fac_p_addr) }.destruct_bf(0) as u32;
+    if r_d0 != fac_r_addr
+        || p_d0 != fac_p_addr
+        || get_from_memory::<u32>(fac_r_addr) != expected_bf_vt
+        || get_from_memory::<u32>(fac_p_addr) != expected_bf_vt
+    {
+        failures.push(format!("destruct(0) mismatch: r={r_d0:#x}, p={p_d0:#x}"));
+    }
+
+    // 2. Scalar-deleting destructor (flags=1) on operator_new memory
+    let heap_r = unsafe { OPERATOR_NEW.original()(4) } as u32;
+    let heap_p = unsafe { OPERATOR_NEW.original()(4) } as u32;
+    live_support::real_bf_factory::construct(heap_r);
+    unsafe { ref_from_memory::<BFGoalFactory>(heap_p) }.init_base_vtable();
+    let r_d1 = live_support::real_bf_factory::destruct(heap_r, 1);
+    let p_d1 = unsafe { ref_from_memory::<BFGoalFactory>(heap_p) }.destruct_bf(1) as u32;
+    if r_d1 != heap_r || p_d1 != heap_p {
+        failures.push(format!("destruct(1) return pointer mismatch: r={r_d1:#x}, p={p_d1:#x}"));
+    }
+
+    // 3. create & createSub
+    let mut unit = Box::new([0u8; 0x200]);
+    let unit_addr = unit.as_mut_ptr() as u32;
+
+    alloc_poison::set_poison(true);
+    for id in [0i32, 1, 100, -5] {
+        let _ = alloc_poison::take_first_size();
+        let r_goal = live_support::real_bf_factory::create(fac_r_addr, unit_addr, id);
+        let r_size = alloc_poison::take_first_size();
+        let p_goal = BFGoalFactory::create_base(unit_addr, id) as u32;
+        let p_size = alloc_poison::take_first_size();
+        if r_goal == 0 || p_goal == 0 || r_size != p_size || r_size != 0x14 {
+            failures.push(format!("create({id}): r=({r_goal:#x}, sz={r_size:#x}) p=({p_goal:#x}, sz={p_size:#x})"));
+        } else {
+            let r_bytes = read_bytes(r_goal, 0x14);
+            let p_bytes = read_bytes(p_goal, 0x14);
+            if r_bytes != p_bytes {
+                failures.push(format!("create({id}) bytes mismatch: real={r_bytes:02x?} port={p_bytes:02x?}"));
+            }
+        }
+        delete_goal_virtual(r_goal);
+        delete_goal_virtual(p_goal);
+    }
+
+    for id in [0i32, 1, 29, 99] {
+        let _ = alloc_poison::take_first_size();
+        let r_goal = live_support::real_bf_factory::create_sub(fac_r_addr, unit_addr, id);
+        let r_size = alloc_poison::take_first_size();
+        let p_goal = BFGoalFactory::create_sub_base(unit_addr, id) as u32;
+        let p_size = alloc_poison::take_first_size();
+        if r_goal == 0 || p_goal == 0 || r_size != p_size || r_size != 0x14 {
+            failures.push(format!("create_sub({id}): r=({r_goal:#x}, sz={r_size:#x}) p=({p_goal:#x}, sz={p_size:#x})"));
+        } else {
+            let r_bytes = read_bytes(r_goal, 0x14);
+            let p_bytes = read_bytes(p_goal, 0x14);
+            if r_bytes != p_bytes {
+                failures.push(format!("create_sub({id}) bytes mismatch: real={r_bytes:02x?} port={p_bytes:02x?}"));
+            }
+        }
+        delete_goal_virtual(r_goal);
+        delete_goal_virtual(p_goal);
+    }
+    alloc_poison::set_poison(false);
+
+    finish_test(test_name, failures, failure_log)
+}
+
+static ACTIVE_CAST_TAG: Mutex<u32> = Mutex::new(0);
+
+extern "thiscall" fn fake_is_cast_class(_this: *const u32, tag: *const u32) -> u32 {
+    let active = *ACTIVE_CAST_TAG.lock().unwrap();
+    let matched = active != 0 && tag as u32 == active;
+    0xDEAD_BE00 | matched as u32
+}
+
+extern "thiscall" fn fake_unit_slot_274(_this: *const u32, _flag: u32) {}
+
+extern "thiscall" fn fake_unit_slot_298(_this: *const u32) -> i32 {
+    0
+}
+
+/// `ZTGOALFACTORY_LIVE`: real-vs-port comparison for `ZTGoalFactory` destructors, all 35 main goal ids (`100..=134`)
+/// across all unit-type cast tags + null unit + fallbacks, and all 29 sub-goal ids (`1..=29`) + fallbacks.
+pub(crate) fn run_ztgoalfactory_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::standalone::OPERATOR_NEW;
+
+    let test_name = "ZTGOALFACTORY_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    const RVA_TAG_ZTHELICOPTER: u32 = 0x0023_8790;
+    const RVA_TAG_ZTGUIDE: u32 = 0x0023_8770;
+    const RVA_TAG_ZTKEEPER: u32 = 0x0023_8760;
+    const RVA_TAG_ZTGUEST: u32 = 0x0023_8700;
+    const RVA_TAG_ZTUNITTYPE: u32 = 0x0023_86b0;
+    const RNG_STATE_RVA: u32 = 0x0023_8060;
+
+    let expected_bf_vt = base() + BFGOALFACTORY_VTABLE_RVA;
+    let expected_zt_vt = base() + ZTGOALFACTORY_VTABLE_RVA;
+
+    // 1. Destructors (in-place, flags=0, flags=1)
+    let mut fac_r = Box::new([0u8; 4]);
+    let mut fac_p = Box::new([0u8; 4]);
+    let fac_r_addr = fac_r.as_mut_ptr() as u32;
+    let fac_p_addr = fac_p.as_mut_ptr() as u32;
+
+    save_to_memory(fac_r_addr, 0x1111_2222u32);
+    save_to_memory(fac_p_addr, 0x1111_2222u32);
+    live_support::real_zt_factory::destruct_1(fac_r_addr);
+    unsafe { ref_from_memory::<BFGoalFactory>(fac_p_addr) }.destruct_zt_in_place();
+    if get_from_memory::<u32>(fac_r_addr) != expected_bf_vt || get_from_memory::<u32>(fac_p_addr) != expected_bf_vt {
+        failures.push("destruct_1 vtable mismatch".to_string());
+    }
+
+    save_to_memory(fac_r_addr, expected_zt_vt);
+    save_to_memory(fac_p_addr, expected_zt_vt);
+    let r_d0 = live_support::real_zt_factory::destruct_0(fac_r_addr, 0);
+    let p_d0 = unsafe { ref_from_memory::<BFGoalFactory>(fac_p_addr) }.destruct_zt(0) as u32;
+    if r_d0 != fac_r_addr
+        || p_d0 != fac_p_addr
+        || get_from_memory::<u32>(fac_r_addr) != expected_bf_vt
+        || get_from_memory::<u32>(fac_p_addr) != expected_bf_vt
+    {
+        failures.push(format!("destruct_0(0) mismatch: r={r_d0:#x}, p={p_d0:#x}"));
+    }
+
+    let heap_r = unsafe { OPERATOR_NEW.original()(4) } as u32;
+    let heap_p = unsafe { OPERATOR_NEW.original()(4) } as u32;
+    save_to_memory(heap_r, expected_zt_vt);
+    save_to_memory(heap_p, expected_zt_vt);
+    let r_d1 = live_support::real_zt_factory::destruct_0(heap_r, 1);
+    let p_d1 = unsafe { ref_from_memory::<BFGoalFactory>(heap_p) }.destruct_zt(1) as u32;
+    if r_d1 != heap_r || p_d1 != heap_p {
+        failures.push(format!("destruct_0(1) return pointer mismatch: r={r_d1:#x}, p={p_d1:#x}"));
+    }
+
+    // Fake BFEntityType + fake unit (0x300 bytes) with vtable slots +0x274/+0x298 and entity_type at +0x128
+    let mut et_vt = [0u32; 16];
+    et_vt[0x1c / 4] = fake_is_cast_class as *const () as u32;
+    let mut et_obj = Box::new([0u8; 0x10]);
+    let et_addr = et_obj.as_mut_ptr() as u32;
+    save_to_memory(et_addr, et_vt.as_ptr() as u32);
+
+    let mut unit_vt = [0u32; 0x300 / 4];
+    unit_vt[0x274 / 4] = fake_unit_slot_274 as *const () as u32;
+    unit_vt[0x298 / 4] = fake_unit_slot_298 as *const () as u32;
+    let mut unit = Box::new([0u8; 0x300]);
+    let unit_addr = unit.as_mut_ptr() as u32;
+    save_to_memory(unit_addr, unit_vt.as_ptr() as u32);
+    save_to_memory(unit_addr + 0x128, et_addr);
+
+    let saved_rng: u32 = get_from_memory(base() + RNG_STATE_RVA);
+
+    let compare_main = |label: &str, u: u32, id: i32, tag_addr: u32, failures: &mut Vec<String>| {
+        *ACTIVE_CAST_TAG.lock().unwrap() = tag_addr;
+        save_to_memory(base() + RNG_STATE_RVA, 0x1234_5678u32);
+        let _ = alloc_poison::take_first_size();
+        let r_goal = live_support::real_zt_factory::create(fac_r_addr, u, id);
+        let r_size = alloc_poison::take_first_size();
+        save_to_memory(base() + RNG_STATE_RVA, 0x1234_5678u32);
+        let p_goal = BFGoalFactory::create_zt(u, id) as u32;
+        let p_size = alloc_poison::take_first_size();
+
+        if (r_goal == 0) != (p_goal == 0) || r_size != p_size {
+            failures.push(format!(
+                "{label} id={id}: r=({r_goal:#x}, sz={r_size:#x}) != p=({p_goal:#x}, sz={p_size:#x})"
+            ));
+        } else if r_goal != 0 {
+            let expected_size = goal_size(id);
+            if r_size as usize != expected_size {
+                failures.push(format!("{label} id={id}: size {r_size:#x} != goal_size {expected_size:#x}"));
+            } else {
+                let r_bytes = read_bytes(r_goal, expected_size);
+                let p_bytes = read_bytes(p_goal, expected_size);
+                if r_bytes != p_bytes {
+                    failures.push(format!("{label} id={id}: bytes mismatch real={r_bytes:02x?} port={p_bytes:02x?}"));
+                }
+            }
+        }
+        delete_goal_virtual(r_goal);
+        delete_goal_virtual(p_goal);
+    };
+
+    alloc_poison::set_poison(true);
+
+    // 2. All main goal ids (100..=134) plus fallbacks (0, 1, 99, 135)
+    for id in [0i32, 1, 99, 135] {
+        compare_main("fallback", unit_addr, id, 0, &mut failures);
+    }
+    for id in 100..=134 {
+        match id {
+            101 | 103..=106 | 118 => {
+                for (tag_name, tag_addr) in [
+                    ("none", 0u32),
+                    ("heli", base() + RVA_TAG_ZTHELICOPTER),
+                    ("guide", base() + RVA_TAG_ZTGUIDE),
+                    ("keeper", base() + RVA_TAG_ZTKEEPER),
+                    ("guest", base() + RVA_TAG_ZTGUEST),
+                ] {
+                    compare_main(tag_name, unit_addr, id, tag_addr, &mut failures);
+                }
+                compare_main("null_unit", 0, id, 0, &mut failures);
+            }
+            110 => compare_main("keeper_duties", unit_addr, id, base() + RVA_TAG_ZTKEEPER, &mut failures),
+            130 | 131 => compare_main("ztunit", unit_addr, id, base() + RVA_TAG_ZTUNITTYPE, &mut failures),
+            _ => compare_main("main", unit_addr, id, 0, &mut failures),
+        }
+    }
+
+    save_to_memory(base() + RNG_STATE_RVA, saved_rng);
+
+    // 3. All sub-goal ids (1..=29) plus fallbacks (0, 30, -1)
+    for id in (-1..=30).collect::<Vec<i32>>() {
+        let _ = alloc_poison::take_first_size();
+        let r_goal = live_support::real_zt_factory::create_sub(fac_r_addr, unit_addr, id);
+        let r_size = alloc_poison::take_first_size();
+        let p_goal = BFGoalFactory::create_sub_zt(unit_addr, id) as u32;
+        let p_size = alloc_poison::take_first_size();
+
+        let expected_size = if (1..=29).contains(&id) { 0x18usize } else { 0x14usize };
+        if r_goal == 0 || p_goal == 0 || r_size != p_size || r_size as usize != expected_size {
+            failures.push(format!(
+                "create_sub({id}): r=({r_goal:#x}, sz={r_size:#x}) p=({p_goal:#x}, sz={p_size:#x}) exp_sz={expected_size:#x}"
+            ));
+        } else {
+            let r_bytes = read_bytes(r_goal, expected_size);
+            let p_bytes = read_bytes(p_goal, expected_size);
+            if r_bytes != p_bytes {
+                failures.push(format!("create_sub({id}): bytes mismatch real={r_bytes:02x?} port={p_bytes:02x?}"));
+            }
+        }
+        delete_goal_virtual(r_goal);
+        delete_goal_virtual(p_goal);
+    }
+
+    alloc_poison::set_poison(false);
 
     finish_test(test_name, failures, failure_log)
 }
