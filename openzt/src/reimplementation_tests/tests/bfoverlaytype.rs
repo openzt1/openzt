@@ -31,7 +31,10 @@ use openzt_detour::generated::{
 
 use crate::bfentitytype::ZTAmbientType;
 use crate::bfoverlaytype::live_support::{ambient_real, detour_status, initialised, overlay_real};
-use crate::bfoverlaytype::{ambient_class_tag, overlay_class_tag};
+use crate::bfoverlaytype::{
+    ambient_class_tag, construct_ambient_type, construct_overlay_type, destroy_ambient_type, destroy_and_delete_ambient_type,
+    destroy_and_delete_overlay_type, destroy_overlay_type, overlay_class_tag,
+};
 use crate::globals::get_module_base;
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
@@ -140,8 +143,8 @@ pub(crate) fn run_bfoverlaytype_detours_enabled_test(failure_log: &mut Option<st
         failures.push("bfoverlaytype::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 17 {
-        failures.push(format!("expected 17 detours, found {}", status.len()));
+    if status.len() != 11 {
+        failures.push(format!("expected 11 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -570,19 +573,21 @@ pub(crate) fn run_bfoverlaytype_lifecycle_test(failure_log: &mut Option<std::fs:
                 let (t_arg, s_arg, p_arg) = (type_string.as_ptr() as u32, subtype_string.as_ptr() as u32, path.as_ptr() as u32);
 
                 let before = pool_lengths();
-                let real_ret = if is_ambient {
-                    ambient_real::constructor(real_this, t_arg, s_arg, p_arg)
-                } else {
-                    overlay_real::constructor(real_this, t_arg, s_arg, p_arg)
-                };
+                let real_ret = unsafe {
+                    if is_ambient {
+                        AMBIENT_CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8)
+                    } else {
+                        OVERLAY_CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8)
+                    }
+                } as u32;
                 let after_real = pool_lengths();
                 let port_ret = unsafe {
                     if is_ambient {
-                        AMBIENT_CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8)
+                        construct_ambient_type(port_this, t_arg, s_arg, p_arg)
                     } else {
-                        OVERLAY_CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8)
+                        construct_overlay_type(port_this, t_arg, s_arg, p_arg)
                     }
-                } as u32;
+                };
                 let after_port = pool_lengths();
 
                 expect(&mut failures, &format!("{label}: real ret"), real_ret, real_this);
@@ -613,17 +618,19 @@ pub(crate) fn run_bfoverlaytype_lifecycle_test(failure_log: &mut Option<std::fs:
 
                 // Non-deleting destructor comparison.
                 let before_d = pool_lengths();
-                if is_ambient {
-                    ambient_real::destructor(real_this);
-                } else {
-                    overlay_real::destructor(real_this);
+                unsafe {
+                    if is_ambient {
+                        AMBIENT_DESTRUCTOR_0.original()(real_this as *const u32);
+                    } else {
+                        OVERLAY_DESTRUCTOR_0.original()(real_this as *const u32);
+                    }
                 }
                 let after_real_d = pool_lengths();
                 unsafe {
                     if is_ambient {
-                        AMBIENT_DESTRUCTOR_0.hooked()(port_this as *const u32);
+                        destroy_ambient_type(port_this);
                     } else {
-                        OVERLAY_DESTRUCTOR_0.hooked()(port_this as *const u32);
+                        destroy_overlay_type(port_this);
                     }
                 }
                 let after_port_d = pool_lengths();
@@ -642,9 +649,9 @@ pub(crate) fn run_bfoverlaytype_lifecycle_test(failure_log: &mut Option<std::fs:
         warm_pool();
         let (real_buf, port_buf) = (RawTypeBlock::new(AMBIENT_EXTENT, 0xa5), RawTypeBlock::new(AMBIENT_EXTENT, 0xa5));
         let (real_this, port_this) = (real_buf.address(), port_buf.address());
-        ambient_real::constructor(real_this, t_str.as_ptr() as u32, s_str.as_ptr() as u32, path.as_ptr() as u32);
         unsafe {
-            AMBIENT_CONSTRUCTOR.hooked()(port_this as *const u32, t_str.as_ptr(), s_str.as_ptr() as *const i32, path.as_ptr());
+            AMBIENT_CONSTRUCTOR.original()(real_this as *const u32, t_str.as_ptr(), s_str.as_ptr() as *const i32, path.as_ptr());
+            construct_ambient_type(port_this, t_str.as_ptr() as u32, s_str.as_ptr() as u32, path.as_ptr() as u32);
         }
         // Replace the 1-byte sound_name buffer on both poles (leaking the 1-byte original is fine, or return it first).
         for this in [real_this, port_this] {
@@ -658,9 +665,9 @@ pub(crate) fn run_bfoverlaytype_lifecycle_test(failure_log: &mut Option<std::fs:
             save_to_memory::<u32>(this + 0x11c, new_begin.wrapping_add(buf_size));
         }
         let before = pool_lengths();
-        ambient_real::destructor(real_this);
+        unsafe { AMBIENT_DESTRUCTOR_0.original()(real_this as *const u32) };
         let after_real = pool_lengths();
-        unsafe { AMBIENT_DESTRUCTOR_0.hooked()(port_this as *const u32) };
+        unsafe { destroy_ambient_type(port_this) };
         let after_port = pool_lengths();
         expect(&mut failures, &format!("ambient dtor0 {case_name}: pool delta"), pool_delta(&after_real, &after_port), pool_delta(&before, &after_real));
         dtor_runs += 1;
@@ -682,29 +689,29 @@ pub(crate) fn run_bfoverlaytype_lifecycle_test(failure_log: &mut Option<std::fs:
                 port_holder = None;
                 (unsafe { OPERATOR_NEW.original()(extent) } as u32, unsafe { OPERATOR_NEW.original()(extent) } as u32)
             };
-            if is_ambient {
-                ambient_real::constructor(real_this, t_str.as_ptr() as u32, s_str.as_ptr() as u32, path.as_ptr() as u32);
-                unsafe {
-                    AMBIENT_CONSTRUCTOR.hooked()(port_this as *const u32, t_str.as_ptr(), s_str.as_ptr() as *const i32, path.as_ptr());
-                }
-            } else {
-                overlay_real::constructor(real_this, t_str.as_ptr() as u32, s_str.as_ptr() as u32, path.as_ptr() as u32);
-                unsafe {
-                    OVERLAY_CONSTRUCTOR.hooked()(port_this as *const u32, t_str.as_ptr(), s_str.as_ptr() as *const i32, path.as_ptr());
+            unsafe {
+                if is_ambient {
+                    AMBIENT_CONSTRUCTOR.original()(real_this as *const u32, t_str.as_ptr(), s_str.as_ptr() as *const i32, path.as_ptr());
+                    construct_ambient_type(port_this, t_str.as_ptr() as u32, s_str.as_ptr() as u32, path.as_ptr() as u32);
+                } else {
+                    OVERLAY_CONSTRUCTOR.original()(real_this as *const u32, t_str.as_ptr(), s_str.as_ptr() as *const i32, path.as_ptr());
+                    construct_overlay_type(port_this, t_str.as_ptr() as u32, s_str.as_ptr() as u32, path.as_ptr() as u32);
                 }
             }
             let before = pool_lengths();
-            let real_ret = if is_ambient {
-                ambient_real::deleting_destructor(real_this, flags)
-            } else {
-                overlay_real::deleting_destructor(real_this, flags)
+            let real_ret = unsafe {
+                if is_ambient {
+                    AMBIENT_DESTRUCTOR_1.original()(real_this as *const u32, flags) as u32
+                } else {
+                    OVERLAY_DESTRUCTOR_1.original()(real_this as *const u32, flags) as u32
+                }
             };
             let after_real = pool_lengths();
             let port_ret = unsafe {
                 if is_ambient {
-                    AMBIENT_DESTRUCTOR_1.hooked()(port_this as *const u32, flags) as u32
+                    destroy_and_delete_ambient_type(port_this, flags)
                 } else {
-                    OVERLAY_DESTRUCTOR_1.hooked()(port_this as *const u32, flags) as u32
+                    destroy_and_delete_overlay_type(port_this, flags)
                 }
             };
             let after_port = pool_lengths();

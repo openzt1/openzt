@@ -36,7 +36,8 @@ use crate::zttankfilter::{VTABLE_ZTTANKFILTER, ZTTANKFILTER_SIZE};
 use crate::zttankwall::{VTABLE_ZTTANKWALL, ZTTANKWALL_SIZE};
 use crate::ztscenerysubtypes::live_support::{detour_status, fence_real, food_real, initialised, path_real, rubble_real, tank_filter_real, tank_wall_real};
 use crate::ztscenerysubtypes::{
-    fence_class_tag, fence_create_entity, food_class_tag, food_create_entity, path_class_tag, path_create_entity, rubble_class_tag, rubble_create_entity,
+    construct_fence_type, construct_food_type, construct_path_type, construct_rubble_type, construct_tank_filter_type, fence_class_tag,
+    fence_create_entity, food_class_tag, food_create_entity, path_class_tag, path_create_entity, rubble_class_tag, rubble_create_entity,
     tank_filter_class_tag, tank_filter_create_entity, tank_wall_class_tag, tank_wall_create_entity,
 };
 use crate::ztscenerytype::scenery_class_tag;
@@ -197,8 +198,8 @@ pub(crate) fn run_ztscenerysubtypes_detours_enabled_test(failure_log: &mut Optio
         failures.push("ztscenerysubtypes::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 35 {
-        failures.push(format!("expected 35 detours, found {}", status.len()));
+    if status.len() != 30 {
+        failures.push(format!("expected 30 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -1324,25 +1325,27 @@ pub(crate) fn run_ztscenerysubtypes_constructors_test(failure_log: &mut Option<s
                 let (t_arg, s_arg, p_arg) = (type_string.as_ptr() as u32, subtype_string.as_ptr() as u32, path.as_ptr() as u32);
 
                 let before = pool_lengths();
-                let real_ret = match class {
-                    Class::Fence => fence_real::constructor(real_this, t_arg, s_arg, p_arg),
-                    Class::Path => path_real::constructor(real_this, t_arg, s_arg, p_arg),
-                    Class::Food => food_real::constructor(real_this, t_arg, s_arg, p_arg),
-                    Class::Rubble => rubble_real::constructor(real_this, t_arg, s_arg, p_arg),
-                    Class::TankFilter => tank_filter_real::constructor(real_this, t_arg, s_arg, p_arg),
-                    _ => unreachable!(),
-                };
-                let after_real = pool_lengths();
-                let port_ret = unsafe {
+                let real_ret = unsafe {
                     match class {
-                        Class::Fence => ztfencetype::CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
-                        Class::Path => ztpathtype::CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
-                        Class::Food => ztfoodtype::CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
-                        Class::Rubble => ztrubbletype::CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
-                        Class::TankFilter => zttankfiltertype::CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
+                        Class::Fence => ztfencetype::CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
+                        Class::Path => ztpathtype::CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
+                        Class::Food => ztfoodtype::CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
+                        Class::Rubble => ztrubbletype::CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
+                        Class::TankFilter => zttankfiltertype::CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
                         _ => unreachable!(),
                     }
                 } as u32;
+                let after_real = pool_lengths();
+                let port_ret = unsafe {
+                    match class {
+                        Class::Fence => construct_fence_type(port_this, t_arg, s_arg, p_arg),
+                        Class::Path => construct_path_type(port_this, t_arg, s_arg, p_arg),
+                        Class::Food => construct_food_type(port_this, t_arg, s_arg, p_arg),
+                        Class::Rubble => construct_rubble_type(port_this, t_arg, s_arg, p_arg),
+                        Class::TankFilter => construct_tank_filter_type(port_this, t_arg, s_arg, p_arg),
+                        _ => unreachable!(),
+                    }
+                };
                 let after_port = pool_lengths();
 
                 expect(&mut failures, &format!("{label}: real ret"), real_ret, real_this);
