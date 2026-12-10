@@ -65,6 +65,7 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfentitytype::{GET_ANIM_ROOT as ENTITY_GET_ANIM_ROOT, SET_CHARACTERISTIC},
+    msvc_std_vector_bool::INSERT_N as VECTOR_BOOL_INSERT_N,
     standalone::OPERATOR_NEW,
     ztui_staffinfo::FORCE_UIUPDATE as STAFFINFO_FORCE_UIUPDATE,
     zthelicopter::CONSTRUCTOR as ZTHELICOPTER_CONSTRUCTOR,
@@ -79,7 +80,7 @@ use tracing::error;
 
 use crate::bfentitytype::{BFEntityType, BFUnitType, ZTGuideType, ZTKeeperType, ZTMaintType, ZTStaffType};
 use crate::globals::get_module_base;
-use crate::util::{function_at, get_from_memory, save_to_memory};
+use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_string::object_bytes;
 use crate::zthelicopter::HELICOPTER_SIZE;
 use crate::ztguest::GUEST_SIZE;
@@ -265,9 +266,6 @@ const GUIDE_TOUR_GUIDE_BONUS_OFFSET: u32 = std::mem::offset_of!(ZTGuideType, tou
 /// `BFApp::installed_expansions` (`0x00638148 + 0x444 = 0x0063858c`, `u16`), as an RVA from `zoo.exe`.
 const EXPANSION_FLAGS_RVA: u32 = 0x0023_858c;
 
-/// `msvc_std::vector_bool::insert_n` (`0x004c5e75`, `RET 0x10`): takes `(this, pos_word, pos_bit, count, value)`.
-/// `generated.rs` currently declares 3 stack arguments instead of 4, so call by address until regenerated.
-const VECTOR_BOOL_INSERT_N_ADDRESS: u32 = 0x004c_5e75;
 const MAINT_TASK_COUNT: u32 = 4;
 
 const _: () = assert!(EXPANSION_ID_OFFSET == 0x54 && SLOW_RATE_OFFSET == 0x100 && DIRTY_FLAGS_OFFSET == 0x1f0 && MAINT_TASK_AVAILABILITY_OFFSET == 0x200);
@@ -349,8 +347,7 @@ pub(crate) unsafe fn maint_init_task_availability(this: u32) {
     if bit_len <= MAINT_TASK_COUNT {
         let missing = MAINT_TASK_COUNT - bit_len;
         if missing > 0 {
-            let insert_n: unsafe extern "thiscall" fn(u32, u32, u32, u32, u32) = unsafe { function_at(VECTOR_BOOL_INSERT_N_ADDRESS) };
-            unsafe { insert_n(vec, finish_word, finish_bit, missing, 0) };
+            unsafe { VECTOR_BOOL_INSERT_N.original()(vec as *const bool, finish_word as *const u32, finish_bit, missing, 0) };
         }
     } else {
         // Equivalent to `erase(begin + 4, end)`: no elements follow `end`, so just move the finish iterator back.

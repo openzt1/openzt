@@ -24,6 +24,7 @@ use std::{
 use openzt_detour::generated::{
     bfconfigfile::ATTEMPT_0 as CONFIG_ATTEMPT,
     bfresourcemgr::{FIND_0 as RES_MGR_FIND_0, FIND_1 as RES_MGR_FIND_1},
+    msvc_std_set_cstr::INSERT as SET_CSTR_INSERT,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -42,14 +43,10 @@ use crate::{
         lazyresourcemap::{add_ztfile_from_memory, remove_resource},
         ztfile::{ZTFile, ZTFileType},
     },
-    util::{function_at, get_from_memory, save_to_memory},
+    util::{get_from_memory, save_to_memory},
     vanilla_string::c_string_bytes,
     ztunittypes::TypeClass,
 };
-
-/// `OOAnalyzer::BFTile::meth_0x4ba0ce` (`0x004ba0ce`): `msvc_std::set_cstr::insert` used by
-/// `BFResourceMgr::find` to insert a `const char*` into its `PoolAlloc`-backed RB-tree.
-const SET_CSTR_INSERT_RVA: u32 = 0x000b_a0ce;
 
 const SCENERY_VTABLE_RVA: u32 = 0x0023_03f4;
 const ANIMAL_VTABLE_RVA: u32 = 0x0023_0268;
@@ -83,9 +80,6 @@ unsafe fn insert_matching_synthetics(out_set: *const c_void, prefix: Option<&[u8
     if ACTIVE_COUNT.load(Ordering::Acquire) == 0 || out_set.is_null() {
         return;
     }
-    let insert: unsafe extern "thiscall" fn(*const c_void, *mut [u32; 2], *const *const u8) -> *mut [u32; 2] =
-        unsafe { function_at(module_address(SET_CSTR_INSERT_RVA)) };
-
     let prefix_lower: Option<Vec<u8>> = prefix.filter(|p| !p.is_empty()).map(|p| p.iter().map(|b| b.to_ascii_lowercase()).collect());
     let suffix_lower: Vec<u8> = suffix.iter().map(|b| b.to_ascii_lowercase()).collect();
 
@@ -109,7 +103,9 @@ unsafe fn insert_matching_synthetics(out_set: *const c_void, prefix: Option<&[u8
     for ptr in matching_ptrs {
         let mut out_pair = [0u32; 2];
         let key_ptr = ptr;
-        unsafe { insert(out_set, &mut out_pair, &key_ptr) };
+        unsafe {
+            SET_CSTR_INSERT.original()(out_set as *const u32, out_pair.as_mut_ptr() as *const i8, &key_ptr as *const *const u8 as *const u8)
+        };
     }
 }
 

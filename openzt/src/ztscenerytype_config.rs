@@ -63,7 +63,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use openzt_detour::generated::{
     bfconfigfile::{GET_FLOAT as CONFIG_GET_FLOAT, GET_INT as CONFIG_GET_INT, GET_INT_LIST, GET_STRING as CONFIG_GET_STRING, GET_STRING_LIST},
     bfentitytype::{
-        GET_INT as ENTITY_GET_INT, GET_STRING as ENTITY_GET_STRING, IS_USER_TYPE, IS_USER_TYPE_ID, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS,
+        GET_INT as ENTITY_GET_INT, IS_USER_TYPE, IS_USER_TYPE_ID, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS,
         LOAD_GLOBAL_CHARACTERISTICS as ENTITY_LOAD_GLOBAL_CHARACTERISTICS,
     },
     bfcategory::SET_FROM_INT_LIST,
@@ -74,7 +74,7 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::bfentitytype::{BFEntityType, ZTPathType, ZTSceneryType};
+use crate::bfentitytype::{get_string, BFEntityType, ZTPathType, ZTSceneryType};
 use crate::bfunittype::ScratchConfig;
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
@@ -467,12 +467,12 @@ unsafe fn set_esthetic_bonus(this: u32, list: &PoolVec) {
 unsafe fn load_info_image_name(this: u32) {
     let mut text = 0u32;
     let found = unsafe {
-        ENTITY_GET_STRING.hooked()(
-            this as *const u32,
-            module_address(names::SECTION_STRINGS) as *const i8,
-            module_address(names::KEY_INFO_IMAGE_NAME) as *const i8,
-            &mut text as *mut u32 as *const i8,
-            std::ptr::null(),
+        get_string(
+            this,
+            module_address(names::SECTION_STRINGS),
+            module_address(names::KEY_INFO_IMAGE_NAME),
+            &mut text as *mut u32 as u32,
+            0,
             false,
         )
     };
