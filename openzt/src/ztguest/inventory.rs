@@ -279,6 +279,10 @@ impl ZTGuest {
 
     /// `ZTGuest::seenHabitat` (`0x0042281c`): whether a visited site resolves to `habitat`.
     pub fn seen_habitat(self, habitat: u32) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(result) = crate::ztguest::live_support::intercept::seen_habitat(self.0, habitat) {
+            return result;
+        }
         let manager = globals().zthabitatmgr_ptr() as u32;
         if manager == 0 {
             return false;
@@ -380,6 +384,10 @@ impl ZTGuest {
     /// attractiveness band of the unit's habitat (virtual `+0x240`).
     #[allow(clippy::manual_range_contains)]
     pub fn get_gawk_time(self) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(result) = crate::ztguest::live_support::intercept::get_gawk_time(self.0) {
+            return result;
+        }
         let happiness = self.animal_happy();
         let mut time = (next_game_random() & 3) as i32 + 10;
         let guest_type = self.guest_type();

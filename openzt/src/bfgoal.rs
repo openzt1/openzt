@@ -1188,6 +1188,16 @@ impl BFGoal {
         unsafe { f(self.addr()) }
     }
 
+    pub(crate) fn virtual_set_duration(&self, duration: u32) {
+        let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(self.addr(), goal_slots::SET_DURATION) };
+        unsafe { f(self.addr(), duration) };
+    }
+
+    pub(crate) fn virtual_check_duration(&self) -> bool {
+        let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(self.addr(), goal_slots::CHECK_DURATION) };
+        low_byte_bool(unsafe { f(self.addr()) })
+    }
+
     pub(crate) fn virtual_set_done(&self, done: bool) {
         let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, bool)>(self.addr(), goal_slots::SET_DONE) };
         unsafe { f(self.addr(), done) };

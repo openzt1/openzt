@@ -297,6 +297,10 @@ impl ZTGuest {
     /// `ZTGuest::getViewingArea` (`0x004232f4`): runs `checkViewingArea` on the current id (its result is unused,
     /// the call refreshes `+0x32c`), then returns the viewing area pointer.
     pub fn viewing_area(self) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(result) = live_support::intercept::get_viewing_area(self.0) {
+            return result;
+        }
         // `.hooked()`: what vanilla's direct call runs, so a later port of `checkViewingArea` is picked up.
         unsafe { CHECK_VIEWING_AREA.hooked()(self.0 as *const u32, self.read(guest_offsets::VIEWING_AREA_ID)) };
         self.read(guest_offsets::VIEWING_AREA)
@@ -424,6 +428,10 @@ impl ZTGuest {
     /// `ZTGuest::fTourGuideBonus` (`0x00426236`): the viewing area's guide value (recalculated when dirty), `0`
     /// without a viewing area.
     pub fn tour_guide_bonus(self) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(result) = live_support::intercept::f_tour_guide_bonus(self.0) {
+            return result;
+        }
         let viewing_area = self.viewing_area();
         if viewing_area == 0 {
             return 0;
@@ -1732,6 +1740,14 @@ pub(crate) mod live_support {
         pub(crate) static GET_ITEM: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
         /// `(guest, item_record) -> Some(result)`.
         pub(crate) static CONSUME_ITEM: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
+        /// `(guest) -> Some(viewing_area_ptr)`.
+        pub(crate) static GET_VIEWING_AREA: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
+        /// `(guest, habitat_ptr) -> Some(seen)`.
+        pub(crate) static SEEN_HABITAT: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
+        /// `(guest) -> Some(gawk_time)`.
+        pub(crate) static GET_GAWK_TIME: Mutex<Option<fn(u32) -> Option<i32>>> = Mutex::new(None);
+        /// `(guest) -> Some(bonus)`.
+        pub(crate) static F_TOUR_GUIDE_BONUS: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
 
         pub(in crate::ztguest) fn f_guest_thought(guest: u32, thought: u32, subject: u32, habitat: u32) -> bool {
             let hook = *F_GUEST_THOUGHT.lock().unwrap();
@@ -1756,6 +1772,26 @@ pub(crate) mod live_support {
         pub(in crate::ztguest) fn consume_item(guest: u32, record: u32) -> Option<u32> {
             let hook = *CONSUME_ITEM.lock().unwrap();
             hook.and_then(|hook| hook(guest, record))
+        }
+
+        pub(in crate::ztguest) fn get_viewing_area(guest: u32) -> Option<u32> {
+            let hook = *GET_VIEWING_AREA.lock().unwrap();
+            hook.and_then(|hook| hook(guest))
+        }
+
+        pub(in crate::ztguest) fn seen_habitat(guest: u32, habitat: u32) -> Option<bool> {
+            let hook = *SEEN_HABITAT.lock().unwrap();
+            hook.and_then(|hook| hook(guest, habitat))
+        }
+
+        pub(in crate::ztguest) fn get_gawk_time(guest: u32) -> Option<i32> {
+            let hook = *GET_GAWK_TIME.lock().unwrap();
+            hook.and_then(|hook| hook(guest))
+        }
+
+        pub(in crate::ztguest) fn f_tour_guide_bonus(guest: u32) -> Option<u32> {
+            let hook = *F_TOUR_GUIDE_BONUS.lock().unwrap();
+            hook.and_then(|hook| hook(guest))
         }
     }
 

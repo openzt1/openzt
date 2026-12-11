@@ -278,6 +278,8 @@ mod ztgoalchase;
 mod ztgoalpreattack;
 /// ztgoalsick module reimplements the vanilla guest-sickness main goal (ZTGoalSick) in place over vanilla memory.
 mod ztgoalsick;
+/// ztgoalgawk module reimplements the vanilla guest exhibit-gawking main goal (ZTGoalGawk) in place over vanilla memory.
+mod ztgoalgawk;
 
 /// ztsoundscape module reimplements the vanilla ZTSoundscape crowd/world ambient-audio crossfade
 /// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours).
@@ -458,6 +460,7 @@ mod zoo_init {
             ztgoalchase::init();
             ztgoalpreattack::init();
             ztgoalsick::init();
+            ztgoalgawk::init();
             ztguide::init();
             ztanimal::init();
             ztanimaltype::init();
