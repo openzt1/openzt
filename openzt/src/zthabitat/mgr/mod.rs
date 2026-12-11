@@ -699,11 +699,19 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(GET_NEAREST_SICK_ANIMAL)]
     unsafe extern "thiscall" fn get_nearest_sick_animal(this: *const u32, keeper: i32, check_can_see: i8) -> *const i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getNearestSickAnimal", &[this as u32, keeper as u32, (check_can_see != 0) as u32]) {
+            return r as *const i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_nearest_sick_animal(keeper as u32, check_can_see != 0) as *const i32
     }
 
     #[detour(GET_NEAREST_DIRT_PILE)]
     unsafe extern "thiscall" fn get_nearest_dirt_pile(this: *const u32, keeper: *const u32, check_can_see: bool) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getNearestDirtPile", &[this as u32, keeper as u32, check_can_see as u32]) {
+            return r as i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_nearest_dirt_pile(keeper as u32, check_can_see) as i32
     }
 

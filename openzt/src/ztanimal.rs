@@ -7441,6 +7441,10 @@ mod animal_detours {
 
     #[detour(SET_MAX_HEALTH)]
     unsafe extern "thiscall" fn set_max_health(this: *const c_void) {
+        #[cfg(feature = "reimplementation-tests")]
+        if crate::ztanimal::live_support::intercept::set_max_health(this as u32) {
+            return;
+        }
         ZTAnimal(this as u32).set_max_health();
     }
 
@@ -8204,6 +8208,7 @@ pub(crate) mod live_support {
         pub(crate) static GET_HOME_HABITAT: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
         pub(crate) static F_EAT: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
         pub(crate) static SET_FOOD: Mutex<Option<fn(u32, u32) -> bool>> = Mutex::new(None);
+        pub(crate) static SET_MAX_HEALTH: Mutex<Option<fn(u32) -> bool>> = Mutex::new(None);
 
         pub(in crate::ztanimal) fn get_feeding_path(animal: u32, dest: u32, shortcut: u8) -> Option<bool> {
             let hook = *GET_FEEDING_PATH.lock().unwrap();
@@ -8243,6 +8248,11 @@ pub(crate) mod live_support {
         pub(in crate::ztanimal) fn set_food(animal: u32, food: u32) -> bool {
             let hook = *SET_FOOD.lock().unwrap();
             hook.is_some_and(|hook| hook(animal, food))
+        }
+
+        pub(in crate::ztanimal) fn set_max_health(animal: u32) -> bool {
+            let hook = *SET_MAX_HEALTH.lock().unwrap();
+            hook.is_some_and(|hook| hook(animal))
         }
     }
 }

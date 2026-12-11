@@ -231,6 +231,7 @@ pub fn init() {
         crate::ztgoallitter::init();
         crate::ztgoalhabitat::init();
         crate::ztgoalkeeperfood::init();
+        crate::ztgoalkeepercare::init();
         crate::ztguest::init();
         crate::ztguide::init();
         crate::ztanimal::init();

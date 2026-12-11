@@ -156,6 +156,7 @@ pub(super) mod detour_zoo_main {
         tests.push(RegisteredTest { name: "ZTGOALLITTER_DETOURS_ENABLED", run: tests::ztgoallitter::run_ztgoallitter_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTGOALHABITAT_DETOURS_ENABLED", run: tests::ztgoalhabitat::run_ztgoalhabitat_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTGOALKEEPERFOOD_DETOURS_ENABLED", run: tests::ztgoalkeeperfood::run_ztgoalkeeperfood_detours_enabled_test });
+        tests.push(RegisteredTest { name: "ZTGOALKEEPERCARE_DETOURS_ENABLED", run: tests::ztgoalkeepercare::run_ztgoalkeepercare_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTANIMAL_DETOURS_ENABLED", run: tests::ztanimal::run_ztanimal_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTGUIDE_DETOURS_ENABLED", run: tests::ztguide::run_ztguide_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTGUEST_DETOURS_ENABLED", run: tests::ztguest_leaf::run_ztguest_detours_enabled_test });
@@ -1674,6 +1675,11 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTGOALKEEPERFOOD_LIVE", run: tests::ztgoalkeeperfood::run_ztgoalkeeperfood_live_test },
             RegisteredTest { name: "ZTGOALPUTFOOD_LIVE", run: tests::ztgoalkeeperfood::run_ztgoalputfood_live_test },
             RegisteredTest { name: "ZTGOALPUTTINGFOOD_LIVE", run: tests::ztgoalkeeperfood::run_ztgoalputtingfood_live_test },
+            RegisteredTest { name: "ZTGOALKEEPERCARE_LIFECYCLE_LIVE", run: tests::ztgoalkeepercare::run_ztgoalkeepercare_lifecycle_live_test },
+            RegisteredTest { name: "ZTGOALHEALANIMAL_LIVE", run: tests::ztgoalkeepercare::run_ztgoalhealanimal_live_test },
+            RegisteredTest { name: "ZTGOALHEALINGANIMAL_LIVE", run: tests::ztgoalkeepercare::run_ztgoalhealinganimal_live_test },
+            RegisteredTest { name: "ZTGOALCLEANDIRT_LIVE", run: tests::ztgoalkeepercare::run_ztgoalcleandirt_live_test },
+            RegisteredTest { name: "ZTGOALCLEANINGDIRT_LIVE", run: tests::ztgoalkeepercare::run_ztgoalcleaningdirt_live_test },
             RegisteredTest { name: "ZTMAINT_FIXTURE_LAYOUT_LIVE", run: tests::ztmaint::run_ztmaint_fixture_layout_live_test },
             RegisteredTest { name: "ZTMAINT_F_ROUTINE_LIVE", run: tests::ztmaint::run_ztmaint_f_routine_live_test },
             RegisteredTest { name: "ZTMAINT_UPDATE_LIVE", run: tests::ztmaint::run_ztmaint_update_live_test },
