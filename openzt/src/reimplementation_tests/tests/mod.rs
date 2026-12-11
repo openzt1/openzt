@@ -113,6 +113,8 @@ pub(crate) mod ztgoalgawk;
 pub(crate) mod ztgoalguest;
 pub(crate) mod ztgoalguide;
 pub(crate) mod ztgoalshow;
+pub(crate) mod ztgoalotherfood;
+pub(crate) mod ztgoalsite;
 pub(crate) mod ztguest_leaf;
 pub(crate) mod ztguest_lifecycle;
 pub(crate) mod ztguest_status;

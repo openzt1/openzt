@@ -53,7 +53,7 @@ mod checks;
 mod goals;
 mod inventory;
 mod movement;
-mod sites;
+pub(crate) mod sites;
 mod viewing;
 
 use crate::ztunit::ZTUnit;

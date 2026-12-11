@@ -7,7 +7,8 @@
 
 use std::sync::Mutex;
 
-use openzt_detour::generated::standalone::OPERATOR_NEW;
+use openzt_detour::generated::{standalone::OPERATOR_NEW, ztshow::DO_KEEPER_EVENT_1 as ZTSHOW_DO_KEEPER_EVENT};
+use retour::GenericDetour;
 
 use crate::{
     bfgoal::BFGOAL_VTABLE_RVA,
@@ -22,10 +23,13 @@ use crate::{
     },
     ztanimal::live_support::intercept as ztanimal_intercept,
     ztgoalshow::{
-        goal_offsets, live_support, GoToShowGoal, ReturnFromShowGoal, GO_TO_SHOW_GOAL_TYPE, GO_TO_SHOW_VTABLE_RVA,
-        RETURN_FROM_SHOW_GOAL_TYPE, RETURN_FROM_SHOW_VTABLE_RVA, SHOW_GOAL_SIZE,
+        goal_offsets, live_support, ConductShowGoal, GoToShowGoal, ReturnFromShowGoal, TrickFoodGoal,
+        CONDUCT_SHOW_GOAL_TYPE, CONDUCT_SHOW_VTABLE_RVA, GO_TO_SHOW_GOAL_TYPE, GO_TO_SHOW_VTABLE_RVA,
+        RETURN_FROM_SHOW_GOAL_TYPE, RETURN_FROM_SHOW_VTABLE_RVA, SHOW_GOAL_SIZE, TRICK_FOOD_GOAL_TYPE,
+        TRICK_FOOD_VTABLE_RVA,
     },
     zthabitatmgr::intercept as zthabitat_intercept,
+    ztshowinfo::live_support::intercept as ztshowinfo_intercept,
     ztshowmgr::intercept as ztshowmgr_intercept,
 };
 
@@ -33,6 +37,7 @@ const RVA_GLOBAL_ZTWORLDMGR: u32 = 0x0023_8040;
 const RVA_GLOBAL_ZTHABITATMGR: u32 = 0x0023_805c;
 const RVA_GLOBAL_ZTAIMGR: u32 = 0x0023_8098;
 const RVA_TAG_ZTANIMAL: u32 = 0x0023_8690;
+const RVA_TAG_ZTKEEPER: u32 = 0x0023_8760;
 const RVA_GLOBAL_ZTSHOWMGR: u32 = 0x0023_9008;
 
 const GOAL_VTABLE_SLOTS: usize = 34;
@@ -593,8 +598,8 @@ impl Drop for AnimalFixture {
 pub fn run_ztgoalshow_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let mut failures = Vec::new();
     let status = live_support::detour_status();
-    if status.len() != 11 {
-        failures.push(format!("expected 11 detours, got {}", status.len()));
+    if status.len() != 23 {
+        failures.push(format!("expected 23 detours, got {}", status.len()));
     }
     for (name, enabled) in status {
         if !enabled {
@@ -1008,4 +1013,703 @@ pub fn run_ztgoalreturnfromshow_live_test(failure_log: &mut Option<std::fs::File
     }
 
     finish_test("ZTGOALRETURNFROMSHOW_LIVE", failures, failure_log)
+}
+
+// ---- Test 5 & 6: ZTGoalConductShow & ZTGoalTrickFood ----------------------------------------------------------------
+
+struct ConductTrickState {
+    calls: Vec<String>,
+    cast_pairs: Vec<(u32, u32)>,
+    goal_tile: u32,
+    cur_hab: u32,
+    is_tank: bool,
+    platform_pos: [i32; 3],
+    gate_out: u32,
+    gate_pass_in: u32,
+    show_stopped: bool,
+    keeper_state: i32,
+    type_id: u32,
+    show_info: u32,
+    get_path_result: bool,
+    go_to_dest_result: bool,
+    active_unit: u32,
+    active_hab: u32,
+    active_show_mgr: u32,
+    active_show_info: u32,
+}
+
+static CT_FAKE: Mutex<ConductTrickState> = Mutex::new(ConductTrickState {
+    calls: Vec::new(),
+    cast_pairs: Vec::new(),
+    goal_tile: 0,
+    cur_hab: 0,
+    is_tank: false,
+    platform_pos: [0, 0, 0],
+    gate_out: 0,
+    gate_pass_in: 0,
+    show_stopped: false,
+    keeper_state: 0,
+    type_id: 0,
+    show_info: 0,
+    get_path_result: false,
+    go_to_dest_result: false,
+    active_unit: 0,
+    active_hab: 0,
+    active_show_mgr: 0,
+    active_show_info: 0,
+});
+
+fn reset_ct() -> std::sync::MutexGuard<'static, ConductTrickState> {
+    let mut g = CT_FAKE.lock().unwrap();
+    g.calls.clear();
+    g.cast_pairs.clear();
+    g.goal_tile = 0;
+    g.cur_hab = 0;
+    g.is_tank = false;
+    g.platform_pos = [0, 0, 0];
+    g.gate_out = 0;
+    g.gate_pass_in = 0;
+    g.show_stopped = false;
+    g.keeper_state = 0;
+    g.type_id = 0;
+    g.show_info = 0;
+    g.get_path_result = false;
+    g.go_to_dest_result = false;
+    g.active_unit = 0;
+    g.active_hab = 0;
+    g.active_show_mgr = 0;
+    g.active_show_info = 0;
+    g
+}
+
+fn take_ct_calls() -> Vec<String> {
+    std::mem::take(&mut CT_FAKE.lock().unwrap().calls)
+}
+
+unsafe extern "thiscall" fn ct_type_is_cast_class(this: u32, tag: u32) -> u32 {
+    let g = CT_FAKE.lock().unwrap();
+    u32::from(g.cast_pairs.contains(&(this, tag)))
+}
+
+unsafe extern "thiscall" fn ct_type_get_type_id(_this: u32) -> u32 {
+    let mut g = CT_FAKE.lock().unwrap();
+    let id = g.type_id;
+    g.calls.push(format!("getTypeId->{id}"));
+    id
+}
+
+unsafe extern "thiscall" fn ct_goal_set_done(_this: u32, done: u8) {
+    CT_FAKE.lock().unwrap().calls.push(format!("setDone({done})"));
+}
+
+unsafe extern "thiscall" fn ct_goal_clear(_this: u32) {
+    CT_FAKE.lock().unwrap().calls.push("clear".to_string());
+}
+
+unsafe extern "thiscall" fn ct_goal_get_goal_tile(_this: u32) -> u32 {
+    CT_FAKE.lock().unwrap().goal_tile
+}
+
+unsafe extern "thiscall" fn ct_hab_is_tank(_this: u32) -> u32 {
+    let mut g = CT_FAKE.lock().unwrap();
+    let v = g.is_tank;
+    g.calls.push(format!("isTank->{v}"));
+    u32::from(v)
+}
+
+unsafe extern "thiscall" fn ct_unit_update_anim_13c(_this: u32) {
+    CT_FAKE.lock().unwrap().calls.push("updateAnim13c".to_string());
+}
+
+unsafe extern "thiscall" fn ct_unit_clear_goal_174(_this: u32) {
+    CT_FAKE.lock().unwrap().calls.push("clearGoal174".to_string());
+}
+
+unsafe extern "thiscall" fn ct_unit_adjust_needs_1fc(_this: u32, deltas: *const i32) {
+    let slice = unsafe { std::slice::from_raw_parts(deltas, 6) };
+    CT_FAKE.lock().unwrap().calls.push(format!("adjustNeeds({slice:?})"));
+}
+
+unsafe extern "thiscall" fn ct_unit_set_show_state_20c(_this: u32, a: u32, b: u32) {
+    CT_FAKE
+        .lock()
+        .unwrap()
+        .calls
+        .push(format!("setShowState({},{})", a & 0xffff, b & 0xffff));
+}
+
+unsafe extern "thiscall" fn ct_unit_get_habitat(_this: u32) -> u32 {
+    let g = CT_FAKE.lock().unwrap();
+    g.cur_hab
+}
+
+unsafe extern "thiscall" fn ct_unit_trick_food_failed_2c0(_this: u32) {
+    CT_FAKE.lock().unwrap().calls.push("trickFoodFailed2c0".to_string());
+}
+
+unsafe extern "thiscall" fn ct_keeper_get_show_state_2c8(_this: u32) -> i32 {
+    let mut g = CT_FAKE.lock().unwrap();
+    let s = g.keeper_state;
+    g.calls.push(format!("getShowState2c8->{s}"));
+    s
+}
+
+unsafe extern "thiscall" fn ct_do_keeper_event_stub(show: *const u32, event_id: u32, entity_id: u32) {
+    let mut g = CT_FAKE.lock().unwrap();
+    let off = (show as u32).wrapping_sub(g.active_show_info);
+    g.calls
+        .push(format!("doKeeperEvent(off={off},id={event_id:#x},ent={entity_id})"));
+}
+
+fn ct_hook_platform_pos(hab: u32) -> Option<[i32; 3]> {
+    let mut g = CT_FAKE.lock().unwrap();
+    if hab != g.active_hab {
+        return None;
+    }
+    let pos = g.platform_pos;
+    g.calls.push(format!("getPlatformPos({pos:?})"));
+    Some(pos)
+}
+
+fn ct_hook_gate_out(hab: u32) -> Option<u32> {
+    let mut g = CT_FAKE.lock().unwrap();
+    if hab != g.active_hab {
+        return None;
+    }
+    let tile = g.gate_out;
+    g.calls.push("getGateTileOut".to_string());
+    Some(tile)
+}
+
+fn ct_hook_gate_pass_in(hab: u32, unit: u32) -> Option<u32> {
+    let mut g = CT_FAKE.lock().unwrap();
+    if hab != g.active_hab || unit != g.active_unit {
+        return None;
+    }
+    let tile = g.gate_pass_in;
+    g.calls.push(format!("getGateTilePassIn->{}", tile != 0));
+    Some(tile)
+}
+
+fn ct_hook_add_show_unit(hab: u32, unit: u32) -> Option<u32> {
+    let mut g = CT_FAKE.lock().unwrap();
+    if hab != g.active_hab || unit != g.active_unit {
+        return None;
+    }
+    g.calls.push("addShowUnit".to_string());
+    Some(1)
+}
+
+fn ct_hook_is_show_stopped(hab: u32) -> Option<bool> {
+    let mut g = CT_FAKE.lock().unwrap();
+    if hab != g.active_hab {
+        return None;
+    }
+    let s = g.show_stopped;
+    g.calls.push(format!("isShowStopped->{s}"));
+    Some(s)
+}
+
+fn ct_hook_face_away(unit: u32, tile: u32) -> bool {
+    let mut g = CT_FAKE.lock().unwrap();
+    if unit != g.active_unit {
+        return false;
+    }
+    let matched = tile == g.gate_out;
+    g.calls.push(format!("faceAwayFromTile(match={matched})"));
+    true
+}
+
+fn ct_hook_get_show_info(mgr: u32, show_id: u16) -> Option<u32> {
+    let mut g = CT_FAKE.lock().unwrap();
+    if mgr != g.active_show_mgr {
+        return None;
+    }
+    g.calls.push(format!("getShowInfo({show_id})"));
+    Some(g.show_info)
+}
+
+fn ct_hook_remove_unit(show_info: u32, type_id: u32, entity_id: u32) -> bool {
+    let mut g = CT_FAKE.lock().unwrap();
+    if show_info != g.active_show_info {
+        return false;
+    }
+    g.calls.push(format!("removeUnit({type_id},{entity_id})"));
+    true
+}
+
+fn ct_hook_get_path(unit: u32, pos_ptr: u32, flag: u32) -> Option<bool> {
+    let mut g = CT_FAKE.lock().unwrap();
+    if unit != g.active_unit {
+        return None;
+    }
+    let x = get_from_memory::<i32>(pos_ptr);
+    let y = get_from_memory::<i32>(pos_ptr + 4);
+    let z = get_from_memory::<i32>(pos_ptr + 8);
+    let res = g.get_path_result;
+    g.calls.push(format!("getPath(({x},{y},{z}),{flag})->{res}"));
+    Some(res)
+}
+
+fn ct_hook_go_to_dest(unit: u32, run: bool, force: u32) -> Option<bool> {
+    let mut g = CT_FAKE.lock().unwrap();
+    if unit != g.active_unit {
+        return None;
+    }
+    let res = g.go_to_dest_result;
+    g.calls.push(format!("goToDest({run},{force})->{res}"));
+    Some(res)
+}
+
+struct CtInterceptGuard;
+impl CtInterceptGuard {
+    fn install() -> Self {
+        *zthabitat_intercept::GET_PLATFORM_POS.lock().unwrap() = Some(ct_hook_platform_pos);
+        *zthabitat_intercept::GET_GATE_TILE_OUT.lock().unwrap() = Some(ct_hook_gate_out);
+        *zthabitat_intercept::GET_GATE_TILE_PASS_IN.lock().unwrap() = Some(ct_hook_gate_pass_in);
+        *zthabitat_intercept::ADD_SHOW_UNIT.lock().unwrap() = Some(ct_hook_add_show_unit);
+        *zthabitat_intercept::IS_SHOW_STOPPED.lock().unwrap() = Some(ct_hook_is_show_stopped);
+        *bfunit_intercept::FACE_AWAY_FROM_TILE.lock().unwrap() = Some(ct_hook_face_away);
+        *bfunit_intercept::GET_PATH.lock().unwrap() = Some(ct_hook_get_path);
+        *bfunit_intercept::GO_TO_DEST_MOVING.lock().unwrap() = Some(ct_hook_go_to_dest);
+        *ztshowmgr_intercept::GET_SHOW_INFO.lock().unwrap() = Some(ct_hook_get_show_info);
+        *ztshowinfo_intercept::REMOVE_UNIT.lock().unwrap() = Some(ct_hook_remove_unit);
+        Self
+    }
+}
+impl Drop for CtInterceptGuard {
+    fn drop(&mut self) {
+        *zthabitat_intercept::GET_PLATFORM_POS.lock().unwrap() = None;
+        *zthabitat_intercept::GET_GATE_TILE_OUT.lock().unwrap() = None;
+        *zthabitat_intercept::GET_GATE_TILE_PASS_IN.lock().unwrap() = None;
+        *zthabitat_intercept::ADD_SHOW_UNIT.lock().unwrap() = None;
+        *zthabitat_intercept::IS_SHOW_STOPPED.lock().unwrap() = None;
+        *bfunit_intercept::FACE_AWAY_FROM_TILE.lock().unwrap() = None;
+        *bfunit_intercept::GET_PATH.lock().unwrap() = None;
+        *bfunit_intercept::GO_TO_DEST_MOVING.lock().unwrap() = None;
+        *ztshowmgr_intercept::GET_SHOW_INFO.lock().unwrap() = None;
+        *ztshowinfo_intercept::REMOVE_UNIT.lock().unwrap() = None;
+    }
+}
+
+struct CtUnitFixture {
+    goal_vtable: Box<[u32; GOAL_VTABLE_SLOTS]>,
+    type_vtable: Box<[u32; TYPE_VTABLE_SLOTS]>,
+    unit_vtable: Box<[u32; ANIMAL_VTABLE_SLOTS]>,
+    goal: Box<[u32; SHOW_GOAL_SIZE as usize / 4]>,
+    entity_type: Box<[u32; 8]>,
+    unit: Box<[u32; 0x3b0 / 4]>,
+}
+
+impl CtUnitFixture {
+    fn new() -> Self {
+        let mut goal_vtable = Box::new([0u32; GOAL_VTABLE_SLOTS]);
+        goal_vtable[0x48 / 4] = ct_goal_set_done as *const () as u32;
+        goal_vtable[0x5c / 4] = ct_goal_clear as *const () as u32;
+        goal_vtable[0x6c / 4] = ct_goal_get_goal_tile as *const () as u32;
+
+        let mut type_vtable = Box::new([0u32; TYPE_VTABLE_SLOTS]);
+        type_vtable[0x1c / 4] = ct_type_is_cast_class as *const () as u32;
+        type_vtable[0x20 / 4] = ct_type_get_type_id as *const () as u32;
+
+        let mut unit_vtable = Box::new([0u32; ANIMAL_VTABLE_SLOTS]);
+        unit_vtable[0x74 / 4] = stub_animal_add_to_map_74 as *const () as u32;
+        unit_vtable[0x78 / 4] = stub_animal_remove_from_map_78 as *const () as u32;
+        unit_vtable[0x84 / 4] = stub_animal_slot_84 as *const () as u32;
+        unit_vtable[0x13c / 4] = ct_unit_update_anim_13c as *const () as u32;
+        unit_vtable[0x174 / 4] = ct_unit_clear_goal_174 as *const () as u32;
+        unit_vtable[0x1fc / 4] = ct_unit_adjust_needs_1fc as *const () as u32;
+        unit_vtable[0x20c / 4] = ct_unit_set_show_state_20c as *const () as u32;
+        unit_vtable[0x24c / 4] = ct_unit_get_habitat as *const () as u32;
+        unit_vtable[0x2c0 / 4] = ct_unit_trick_food_failed_2c0 as *const () as u32;
+        unit_vtable[0x2c8 / 4] = ct_keeper_get_show_state_2c8 as *const () as u32;
+
+        let mut entity_type = Box::new([0u32; 8]);
+        entity_type[0] = type_vtable.as_ptr() as u32;
+
+        let mut unit = Box::new([0u32; 0x3b0 / 4]);
+        unit[0] = unit_vtable.as_ptr() as u32;
+        let u_addr = unit.as_mut_ptr() as u32;
+        save_to_memory(u_addr + ENTITY_ID_124, 99u32);
+        save_to_memory(u_addr + ENTITY_TYPE_128, entity_type.as_ptr() as u32);
+
+        let mut goal = Box::new([0u32; SHOW_GOAL_SIZE as usize / 4]);
+        goal[0] = goal_vtable.as_ptr() as u32;
+        let g_addr = goal.as_mut_ptr() as u32;
+        save_to_memory(g_addr + goal_offsets::UNIT, u_addr);
+        save_to_memory(g_addr + goal_offsets::COG_GOAL, u_addr + 0x15c);
+        save_to_memory(g_addr + goal_offsets::ANIMAL, u_addr);
+
+        Self {
+            goal_vtable,
+            type_vtable,
+            unit_vtable,
+            goal,
+            entity_type,
+            unit,
+        }
+    }
+
+    fn goal_addr(&self) -> u32 {
+        self.goal.as_ptr() as u32
+    }
+
+    fn unit_addr(&self) -> u32 {
+        self.unit.as_ptr() as u32
+    }
+
+    fn type_addr(&self) -> u32 {
+        self.entity_type.as_ptr() as u32
+    }
+}
+
+pub fn run_ztgoalconductshow_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let keeper_tag = base() + RVA_TAG_ZTKEEPER;
+    let bfgoal_vtable = base() + BFGOAL_VTABLE_RVA;
+
+    // 1) Lifecycle: construct / getType / destruct (flags 0 and 1)
+    for (case, use_unit, matches_tag) in [("matching", true, true), ("mismatch", true, false), ("null", false, false)] {
+        let fx = CtUnitFixture::new();
+        {
+            let mut g = reset_ct();
+            if matches_tag {
+                g.cast_pairs.push((fx.type_addr(), keeper_tag));
+            }
+        }
+        let unit_arg = if use_unit { fx.unit_addr() } else { 0 };
+        let mut real_buf = Box::new([0xaa55_aa55u32; SHOW_GOAL_SIZE as usize / 4]);
+        let mut port_buf = Box::new([0xaa55_aa55u32; SHOW_GOAL_SIZE as usize / 4]);
+        let r_addr = real_buf.as_mut_ptr() as u32;
+        let p_addr = port_buf.as_mut_ptr() as u32;
+
+        let r_ret = live_support::real_conduct_show_construct(r_addr, unit_arg, CONDUCT_SHOW_GOAL_TYPE);
+        let p_ret = ConductShowGoal::construct(p_addr, unit_arg, CONDUCT_SHOW_GOAL_TYPE);
+        let r_ty = live_support::real_conduct_show_get_type(r_addr);
+        let p_ty = ConductShowGoal(p_addr).get_type();
+        if goal_words(r_addr) != goal_words(p_addr)
+            || get_from_memory::<u32>(p_addr) != base() + CONDUCT_SHOW_VTABLE_RVA
+        {
+            failures.push(format!("ctor::{case} bytes mismatch"));
+        }
+        let r_d0 = live_support::real_conduct_show_destruct(r_addr, 0);
+        let p_d0 = ConductShowGoal::destruct(p_addr, 0);
+        if r_ret != r_addr
+            || p_ret != p_addr
+            || r_ty != p_ty
+            || p_ty != CONDUCT_SHOW_GOAL_TYPE
+            || r_d0 != r_addr
+            || p_d0 != p_addr
+            || get_from_memory::<u32>(r_addr) != bfgoal_vtable
+            || get_from_memory::<u32>(p_addr) != bfgoal_vtable
+        {
+            failures.push(format!("lifecycle::{case} mismatch"));
+        }
+    }
+    {
+        let r_mem = unsafe { OPERATOR_NEW.original()(SHOW_GOAL_SIZE) } as u32;
+        let p_mem = unsafe { OPERATOR_NEW.original()(SHOW_GOAL_SIZE) } as u32;
+        drop(reset_ct());
+        live_support::real_conduct_show_construct(r_mem, 0, CONDUCT_SHOW_GOAL_TYPE);
+        ConductShowGoal::construct(p_mem, 0, CONDUCT_SHOW_GOAL_TYPE);
+        if live_support::real_conduct_show_destruct(r_mem, 1) != r_mem || ConductShowGoal::destruct(p_mem, 1) != p_mem {
+            failures.push("dtor(1) return mismatch".to_string());
+        }
+    }
+
+    let _guard = CtInterceptGuard::install();
+    let env = FakeEnv::new();
+    let mut hab_vtable = Box::new([0u32; HABITAT_VTABLE_SLOTS]);
+    hab_vtable[0x20 / 4] = ct_hab_is_tank as *const () as u32;
+    let mut hab = Box::new([0u32; 0x190 / 4]);
+    hab[0] = hab_vtable.as_ptr() as u32;
+    let hab_addr = hab.as_mut_ptr() as u32;
+    let mut show_info = Box::new([0u32; 0xa8 / 4]);
+    let show_info_addr = show_info.as_mut_ptr() as u32;
+    save_to_memory(show_info_addr + 0x70, 42u16);
+
+    // 2) init: no hab, non-tank (null/non-null show_info), tank
+    for (case, has_hab, is_tank, has_show_info) in [
+        ("no_hab", false, false, false),
+        ("non_tank_no_show", true, false, false),
+        ("non_tank_with_show", true, false, true),
+        ("tank_with_show", true, true, true),
+    ] {
+        save_to_memory(hab_addr + HABITAT_IS_SHOW_04, if has_show_info { show_info_addr } else { 0u32 });
+        let r = CtUnitFixture::new();
+        let p = CtUnitFixture::new();
+        save_to_memory(r.unit_addr() + ANIMAL_SHOW_ID_254, 0xbeefu16);
+        save_to_memory(p.unit_addr() + ANIMAL_SHOW_ID_254, 0xbeefu16);
+
+        let setup = |unit_addr: u32| {
+            let mut g = reset_ct();
+            g.cur_hab = if has_hab { hab_addr } else { 0 };
+            g.is_tank = is_tank;
+            g.platform_pos = [96, 96, 32];
+            g.gate_out = env.tile_addr(1, 2);
+            g.active_unit = unit_addr;
+            g.active_hab = hab_addr;
+        };
+
+        setup(r.unit_addr());
+        let r_ok = live_support::real_conduct_show_init(r.goal_addr());
+        let r_calls = take_ct_calls();
+
+        setup(p.unit_addr());
+        let p_ok = ConductShowGoal(p.goal_addr()).init();
+        let p_calls = take_ct_calls();
+
+        let r_sid = get_from_memory::<u16>(r.unit_addr() + ANIMAL_SHOW_ID_254);
+        let p_sid = get_from_memory::<u16>(p.unit_addr() + ANIMAL_SHOW_ID_254);
+        let r_pos = [
+            get_from_memory::<i32>(r.unit_addr() + ENTITY_POS_114),
+            get_from_memory::<i32>(r.unit_addr() + ENTITY_POS_114 + 4),
+            get_from_memory::<i32>(r.unit_addr() + ENTITY_POS_114 + 8),
+        ];
+        let p_pos = [
+            get_from_memory::<i32>(p.unit_addr() + ENTITY_POS_114),
+            get_from_memory::<i32>(p.unit_addr() + ENTITY_POS_114 + 4),
+            get_from_memory::<i32>(p.unit_addr() + ENTITY_POS_114 + 8),
+        ];
+        if r_ok != p_ok || r_calls != p_calls || r_sid != p_sid || r_pos != p_pos {
+            failures.push(format!(
+                "init::{case} mismatch: ok {r_ok} vs {p_ok}, sid {r_sid} vs {p_sid}, pos {r_pos:?} vs {p_pos:?}, calls {r_calls:?} vs {p_calls:?}"
+            ));
+        }
+    }
+
+    // 3) abort: show_info == 0 vs show_info != 0
+    for (case, has_info) in [("no_show_info", false), ("with_show_info", true)] {
+        let r = CtUnitFixture::new();
+        let p = CtUnitFixture::new();
+        save_to_memory(r.unit_addr() + ANIMAL_SHOW_ID_254, 42u16);
+        save_to_memory(p.unit_addr() + ANIMAL_SHOW_ID_254, 42u16);
+
+        let setup = |unit_addr: u32| {
+            let mut g = reset_ct();
+            g.show_info = if has_info { show_info_addr } else { 0 };
+            g.type_id = 777;
+            g.active_unit = unit_addr;
+            g.active_show_mgr = env.show_mgr_addr();
+            g.active_show_info = show_info_addr;
+        };
+
+        setup(r.unit_addr());
+        live_support::real_conduct_show_abort(r.goal_addr());
+        let r_calls = take_ct_calls();
+
+        setup(p.unit_addr());
+        ConductShowGoal(p.goal_addr()).abort();
+        let p_calls = take_ct_calls();
+
+        let r_sid = get_from_memory::<u16>(r.unit_addr() + ANIMAL_SHOW_ID_254);
+        let p_sid = get_from_memory::<u16>(p.unit_addr() + ANIMAL_SHOW_ID_254);
+        if r_calls != p_calls || r_sid != 0 || p_sid != 0 {
+            failures.push(format!(
+                "abort::{case} mismatch: sid {r_sid} vs {p_sid}, calls {r_calls:?} vs {p_calls:?}"
+            ));
+        }
+    }
+
+    // 4) checkDone: no hab, show_id mismatch, show stopped, keeper_state != 2, active (no setDone)
+    for (case, has_hab, hab_sid, keeper_sid, stopped, state) in [
+        ("no_hab", false, 0u16, 42u16, false, 2),
+        ("id_mismatch", true, 42, 7, false, 2),
+        ("show_stopped", true, 42, 42, true, 2),
+        ("state_not_2", true, 42, 42, false, 1),
+        ("still_conducting", true, 42, 42, false, 2),
+    ] {
+        save_to_memory(hab_addr + HABITAT_IS_SHOW_04, show_info_addr);
+        save_to_memory(show_info_addr + 0x70, hab_sid);
+        let r = CtUnitFixture::new();
+        let p = CtUnitFixture::new();
+        save_to_memory(r.unit_addr() + ANIMAL_SHOW_ID_254, keeper_sid);
+        save_to_memory(p.unit_addr() + ANIMAL_SHOW_ID_254, keeper_sid);
+
+        let setup = |unit_addr: u32| {
+            let mut g = reset_ct();
+            g.cur_hab = if has_hab { hab_addr } else { 0 };
+            g.show_stopped = stopped;
+            g.keeper_state = state;
+            g.active_unit = unit_addr;
+            g.active_hab = hab_addr;
+        };
+
+        setup(r.unit_addr());
+        live_support::real_conduct_show_check_done(r.goal_addr());
+        let r_calls = take_ct_calls();
+
+        setup(p.unit_addr());
+        ConductShowGoal(p.goal_addr()).check_done();
+        let p_calls = take_ct_calls();
+
+        if r_calls != p_calls {
+            failures.push(format!("checkDone::{case} mismatch: {r_calls:?} vs {p_calls:?}"));
+        }
+    }
+
+    // 5) complete: calls virtual_clear
+    {
+        let r = CtUnitFixture::new();
+        let p = CtUnitFixture::new();
+        drop(reset_ct());
+        live_support::real_conduct_show_complete(r.goal_addr());
+        let r_calls = take_ct_calls();
+        drop(reset_ct());
+        ConductShowGoal(p.goal_addr()).complete();
+        let p_calls = take_ct_calls();
+        if r_calls != p_calls || p_calls != vec!["clear".to_string()] {
+            failures.push(format!("complete mismatch: {r_calls:?} vs {p_calls:?}"));
+        }
+    }
+
+    finish_test("ZTGOALCONDUCTSHOW_LIVE", failures, failure_log)
+}
+
+pub fn run_ztgoaltrickfood_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let animal_tag = base() + RVA_TAG_ZTANIMAL;
+    let bfgoal_vtable = base() + BFGOAL_VTABLE_RVA;
+
+    // 1) Lifecycle: construct / getType / destruct (flags 0 and 1)
+    for (case, use_unit, matches_tag) in [("matching", true, true), ("mismatch", true, false), ("null", false, false)] {
+        let fx = CtUnitFixture::new();
+        {
+            let mut g = reset_ct();
+            if matches_tag {
+                g.cast_pairs.push((fx.type_addr(), animal_tag));
+            }
+        }
+        let unit_arg = if use_unit { fx.unit_addr() } else { 0 };
+        let mut real_buf = Box::new([0xaa55_aa55u32; SHOW_GOAL_SIZE as usize / 4]);
+        let mut port_buf = Box::new([0xaa55_aa55u32; SHOW_GOAL_SIZE as usize / 4]);
+        let r_addr = real_buf.as_mut_ptr() as u32;
+        let p_addr = port_buf.as_mut_ptr() as u32;
+
+        let r_ret = live_support::real_trick_food_construct(r_addr, unit_arg, TRICK_FOOD_GOAL_TYPE);
+        let p_ret = TrickFoodGoal::construct(p_addr, unit_arg, TRICK_FOOD_GOAL_TYPE);
+        let r_ty = live_support::real_trick_food_get_type(r_addr);
+        let p_ty = TrickFoodGoal(p_addr).get_type();
+        if goal_words(r_addr) != goal_words(p_addr)
+            || get_from_memory::<u32>(p_addr) != base() + TRICK_FOOD_VTABLE_RVA
+        {
+            failures.push(format!("ctor::{case} bytes mismatch"));
+        }
+        let r_d0 = live_support::real_trick_food_destruct(r_addr, 0);
+        let p_d0 = TrickFoodGoal::destruct(p_addr, 0);
+        if r_ret != r_addr
+            || p_ret != p_addr
+            || r_ty != p_ty
+            || p_ty != TRICK_FOOD_GOAL_TYPE
+            || r_d0 != r_addr
+            || p_d0 != p_addr
+            || get_from_memory::<u32>(r_addr) != bfgoal_vtable
+            || get_from_memory::<u32>(p_addr) != bfgoal_vtable
+        {
+            failures.push(format!("lifecycle::{case} mismatch"));
+        }
+    }
+    {
+        let r_mem = unsafe { OPERATOR_NEW.original()(SHOW_GOAL_SIZE) } as u32;
+        let p_mem = unsafe { OPERATOR_NEW.original()(SHOW_GOAL_SIZE) } as u32;
+        drop(reset_ct());
+        live_support::real_trick_food_construct(r_mem, 0, TRICK_FOOD_GOAL_TYPE);
+        TrickFoodGoal::construct(p_mem, 0, TRICK_FOOD_GOAL_TYPE);
+        if live_support::real_trick_food_destruct(r_mem, 1) != r_mem || TrickFoodGoal::destruct(p_mem, 1) != p_mem {
+            failures.push("dtor(1) return mismatch".to_string());
+        }
+    }
+
+    let _guard = CtInterceptGuard::install();
+    let env = FakeEnv::new();
+    let mut hab_vtable = Box::new([0u32; HABITAT_VTABLE_SLOTS]);
+    hab_vtable[0x20 / 4] = ct_hab_is_tank as *const () as u32;
+    let mut hab = Box::new([0u32; 0x190 / 4]);
+    hab[0] = hab_vtable.as_ptr() as u32;
+    let hab_addr = hab.as_mut_ptr() as u32;
+    save_to_memory(hab_addr + HABITAT_TANK_DEPTH_188, 5i32);
+    let gate_tile = env.tile_addr(2, 1);
+    save_to_memory(gate_tile + 0x3c, 3i32);
+
+    // 2) decide: already has goal tile, no hab, no gate tile, getPath fail, goToDest fail, success
+    for (case, has_tile, has_hab, has_gate, path_ok, dest_ok) in [
+        ("has_goal_tile", true, true, true, true, true),
+        ("no_hab", false, false, true, true, true),
+        ("no_gate", false, true, false, true, true),
+        ("path_fail", false, true, true, false, true),
+        ("dest_fail", false, true, true, true, false),
+        ("success", false, true, true, true, true),
+    ] {
+        let r = CtUnitFixture::new();
+        let p = CtUnitFixture::new();
+        let setup = |unit_addr: u32| {
+            let mut g = reset_ct();
+            g.goal_tile = if has_tile { gate_tile } else { 0 };
+            g.cur_hab = if has_hab { hab_addr } else { 0 };
+            g.is_tank = true;
+            g.gate_pass_in = if has_gate { gate_tile } else { 0 };
+            g.get_path_result = path_ok;
+            g.go_to_dest_result = dest_ok;
+            g.active_unit = unit_addr;
+            g.active_hab = hab_addr;
+        };
+
+        setup(r.unit_addr());
+        live_support::real_trick_food_decide(r.goal_addr());
+        let r_calls = take_ct_calls();
+
+        setup(p.unit_addr());
+        TrickFoodGoal(p.goal_addr()).decide();
+        let p_calls = take_ct_calls();
+
+        let r_38c = get_from_memory::<u32>(r.unit_addr() + 0x38c);
+        let p_38c = get_from_memory::<u32>(p.unit_addr() + 0x38c);
+        if r_calls != p_calls || r_38c != p_38c {
+            failures.push(format!(
+                "decide::{case} mismatch: 38c {r_38c:#x} vs {p_38c:#x}, calls {r_calls:?} vs {p_calls:?}"
+            ));
+        }
+    }
+
+    // 3) complete: show_info == 0 vs show_info != 0
+    let mut show_info = Box::new([0u32; 0xa8 / 4]);
+    let show_info_addr = show_info.as_mut_ptr() as u32;
+    let keeper_event_detour = unsafe {
+        let d = GenericDetour::new(ZTSHOW_DO_KEEPER_EVENT.original(), ct_do_keeper_event_stub)
+            .expect("hook ZTShow::doKeeperEvent");
+        d.enable().expect("enable ZTShow::doKeeperEvent");
+        d
+    };
+
+    for (case, has_info) in [("no_show_info", false), ("with_show_info", true)] {
+        let r = CtUnitFixture::new();
+        let p = CtUnitFixture::new();
+        save_to_memory(r.unit_addr() + 0x252, 3u16);
+        save_to_memory(p.unit_addr() + 0x252, 3u16);
+        save_to_memory(r.unit_addr() + ANIMAL_SHOW_ID_254, 17u16);
+        save_to_memory(p.unit_addr() + ANIMAL_SHOW_ID_254, 17u16);
+
+        let setup = |unit_addr: u32| {
+            let mut g = reset_ct();
+            g.show_info = if has_info { show_info_addr } else { 0 };
+            g.active_unit = unit_addr;
+            g.active_show_mgr = env.show_mgr_addr();
+            g.active_show_info = show_info_addr;
+        };
+
+        setup(r.unit_addr());
+        live_support::real_trick_food_complete(r.goal_addr());
+        let r_calls = take_ct_calls();
+
+        setup(p.unit_addr());
+        TrickFoodGoal(p.goal_addr()).complete();
+        let p_calls = take_ct_calls();
+
+        if r_calls != p_calls {
+            failures.push(format!("complete::{case} mismatch: {r_calls:?} vs {p_calls:?}"));
+        }
+    }
+    let _ = unsafe { keeper_event_detour.disable() };
+
+    finish_test("ZTGOALTRICKFOOD_LIVE", failures, failure_log)
 }

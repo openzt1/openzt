@@ -360,6 +360,10 @@ mod detours {
 
     #[detour(FACE_AWAY_FROM_TILE)]
     unsafe extern "thiscall" fn face_away_from_tile(this: *const u32, tile: *const u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if crate::bfunit::live_support::intercept::face_away_from_tile(this as u32, tile as u32) {
+            return;
+        }
         BFUnit(this as u32).face_away_from_tile(tile as i32)
     }
 

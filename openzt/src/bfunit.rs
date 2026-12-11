@@ -382,6 +382,10 @@ mod detours {
 
     #[detour(STOP)]
     unsafe extern "thiscall" fn stop_detour(this: *const u32, clear: i8, idle: i8) {
+        #[cfg(feature = "reimplementation-tests")]
+        if live_support::intercept::stop(this as u32, clear as u8, idle as u8) {
+            return;
+        }
         BFUnit(this as u32).stop(clear as u8, idle as u8)
     }
 
@@ -504,6 +508,10 @@ pub(crate) mod live_support {
         pub(crate) static GET_PATH_TO_TILE: Mutex<Option<fn(u32, u32, bool) -> Option<bool>>> = Mutex::new(None);
         /// `(unit, tile)`.
         pub(crate) static FACE_TOWARD_TILE: Mutex<Option<fn(u32, i32) -> bool>> = Mutex::new(None);
+        /// `(unit, tile)`.
+        pub(crate) static FACE_AWAY_FROM_TILE: Mutex<Option<fn(u32, u32) -> bool>> = Mutex::new(None);
+        /// `(unit, clear, idle)`.
+        pub(crate) static STOP: Mutex<Option<fn(u32, u8, u8) -> bool>> = Mutex::new(None);
         /// `(unit, entity)`.
         pub(crate) static FACE_TOWARD_ENTITY: Mutex<Option<fn(u32, i32) -> bool>> = Mutex::new(None);
         /// `(unit, tile)`.
@@ -528,6 +536,14 @@ pub(crate) mod live_support {
 
         pub(in crate::bfunit) fn decide(unit: u32) -> Option<bool> {
             read(&DECIDE).and_then(|hook| hook(unit))
+        }
+
+        pub(in crate::bfunit) fn face_away_from_tile(unit: u32, tile: u32) -> bool {
+            read(&FACE_AWAY_FROM_TILE).is_some_and(|hook| hook(unit, tile))
+        }
+
+        pub(in crate::bfunit) fn stop(unit: u32, clear: u8, idle: u8) -> bool {
+            read(&STOP).is_some_and(|hook| hook(unit, clear, idle))
         }
 
         pub(in crate::bfunit) fn load(unit: u32, version: u32) -> Option<bool> {

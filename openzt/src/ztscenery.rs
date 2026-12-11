@@ -982,6 +982,10 @@ mod detours {
 
     #[detour(GET_GAWK_TILE)]
     unsafe extern "thiscall" fn get_gawk_tile_detour(this: *const c_void) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(tile) = live_support::intercept::get_gawk_tile(this as u32) {
+            return tile as i32;
+        }
         unsafe { get_gawk_tile(this as u32) as i32 }
     }
 
@@ -1105,6 +1109,14 @@ pub(crate) mod live_support {
         pub(in crate::ztscenery) fn update(entity: u32, step: u32) -> bool {
             let hook = *UPDATE.lock().unwrap();
             hook.is_some_and(|hook| hook(entity, step))
+        }
+
+        /// `scenery -> Some(tile_ptr)`.
+        pub(crate) static GET_GAWK_TILE: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
+
+        pub(in crate::ztscenery) fn get_gawk_tile(scenery: u32) -> Option<u32> {
+            let hook = *GET_GAWK_TILE.lock().unwrap();
+            hook.and_then(|hook| hook(scenery))
         }
     }
 }

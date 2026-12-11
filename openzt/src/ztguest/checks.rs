@@ -1158,6 +1158,12 @@ mod detours {
 
     #[detour(CHECK_LEAVE_ZOO)]
     unsafe extern "thiscall" fn check_leave_zoo(this: *const u32) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(hook) = *crate::ztguest::sites::overrides::CHECK_LEAVE_ZOO.lock().unwrap() {
+            if let Some(res) = hook(this as u32) {
+                return res;
+            }
+        }
         ZTGuest(this as u32).check_leave_zoo()
     }
 

@@ -158,6 +158,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(GET_GATE_TILE_OUT)]
     unsafe extern "thiscall" fn get_gate_tile_out(_this: *const u32) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(tile) = intercept::get_gate_tile_out(_this as u32) {
+            return tile as i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(_this) }.gate_tile_out_ptr() as i32
     }
 
@@ -167,6 +171,10 @@ pub mod hooks_zthabitatmgr {
     /// so the detours keep `generated.rs`'s honest `BFTile*` return.
     #[detour(GET_GATE_TILE_PASS_IN)]
     unsafe extern "thiscall" fn get_gate_tile_pass_in(this: *const u32, unit: *const u32) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(tile) = intercept::get_gate_tile_pass_in(this as u32, unit as u32) {
+            return tile as *const u32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_gate_tile_pass_in(unit as u32) as *const u32
     }
 
@@ -222,6 +230,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(IS_SHOW_STOPPED)]
     unsafe extern "fastcall" fn is_show_stopped(this: *const u32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(stopped) = intercept::is_show_stopped(this as u32) {
+            return stopped as u32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.is_show_stopped() as u32
     }
 
@@ -752,6 +764,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(GET_RANDOM_VIEWING_AREA)]
     unsafe extern "thiscall" fn get_random_viewing_area(this: *const u32, only_with_guests: bool) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(va) = intercept::get_random_viewing_area(this as u32, only_with_guests) {
+            return va as *const u32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_random_viewing_area(only_with_guests) as *const u32
     }
 
@@ -1131,6 +1147,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(ADD_SHOW_UNIT)]
     unsafe extern "thiscall" fn add_show_unit(this: *const u32, unit: u32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(res) = intercept::add_show_unit(this as u32, unit) {
+            return res;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.add_show_unit(unit)
     }
 
@@ -2083,6 +2103,12 @@ pub(crate) mod intercept {
     /// `(habitat, ref_tile) -> Some(water_tile_ptr)`.
     pub(crate) static GET_NEAREST_CLEAR_WATER_TILE: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
     pub(crate) static GET_GATE_TILE_IN: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
+    pub(crate) static GET_GATE_TILE_OUT: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
+    pub(crate) static GET_GATE_TILE_PASS_IN: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
+    pub(crate) static IS_SHOW_STOPPED: Mutex<Option<fn(u32) -> Option<bool>>> = Mutex::new(None);
+    pub(crate) static GET_RANDOM_VIEWING_AREA: Mutex<Option<fn(u32, bool) -> Option<u32>>> = Mutex::new(None);
+    pub(crate) static ADD_SHOW_UNIT: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
+    pub(crate) static GET_PLATFORM_POS: Mutex<Option<fn(u32) -> Option<[i32; 3]>>> = Mutex::new(None);
     pub(crate) static IS_SHOW_NEIGHBOR: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
     pub(crate) static GET_SHOW_PORTAL: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
 
@@ -2093,6 +2119,36 @@ pub(crate) mod intercept {
 
     pub(super) fn get_gate_tile_in(habitat: u32) -> Option<u32> {
         let hook = *GET_GATE_TILE_IN.lock().unwrap();
+        hook.and_then(|hook| hook(habitat))
+    }
+
+    pub(super) fn get_gate_tile_out(habitat: u32) -> Option<u32> {
+        let hook = *GET_GATE_TILE_OUT.lock().unwrap();
+        hook.and_then(|hook| hook(habitat))
+    }
+
+    pub(super) fn get_gate_tile_pass_in(habitat: u32, unit: u32) -> Option<u32> {
+        let hook = *GET_GATE_TILE_PASS_IN.lock().unwrap();
+        hook.and_then(|hook| hook(habitat, unit))
+    }
+
+    pub(super) fn is_show_stopped(habitat: u32) -> Option<bool> {
+        let hook = *IS_SHOW_STOPPED.lock().unwrap();
+        hook.and_then(|hook| hook(habitat))
+    }
+
+    pub(super) fn get_random_viewing_area(habitat: u32, only_with_guests: bool) -> Option<u32> {
+        let hook = *GET_RANDOM_VIEWING_AREA.lock().unwrap();
+        hook.and_then(|hook| hook(habitat, only_with_guests))
+    }
+
+    pub(super) fn add_show_unit(habitat: u32, unit: u32) -> Option<u32> {
+        let hook = *ADD_SHOW_UNIT.lock().unwrap();
+        hook.and_then(|hook| hook(habitat, unit))
+    }
+
+    pub(in crate::zthabitat) fn get_platform_pos(habitat: u32) -> Option<[i32; 3]> {
+        let hook = *GET_PLATFORM_POS.lock().unwrap();
         hook.and_then(|hook| hook(habitat))
     }
 

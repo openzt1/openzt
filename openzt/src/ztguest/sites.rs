@@ -280,6 +280,11 @@ pub(crate) mod overrides {
 
     pub type NumSites = fn(this: u32) -> Option<i32>;
     pub static NUM_SITES: Mutex<Option<NumSites>> = Mutex::new(None);
+    pub static GET_NONSEEN_HABITATS: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
+    pub static GET_NONSEEN_ATTRACTIONS: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
+    pub static GET_NUM_NONSEEN_GAWK_SCENERY: Mutex<Option<fn(u32, bool, bool) -> Option<i32>>> = Mutex::new(None);
+    pub static PICK_GAWK_SCENERY: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
+    pub static CHECK_LEAVE_ZOO: Mutex<Option<fn(u32) -> Option<bool>>> = Mutex::new(None);
 }
 
 #[detour_mod]
@@ -288,11 +293,23 @@ mod detours {
 
     #[detour(GET_NONSEEN_HABITATS)]
     unsafe extern "thiscall" fn get_nonseen_habitats(this: *const u32, out: *const u32) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(hook) = *overrides::GET_NONSEEN_HABITATS.lock().unwrap() {
+            if let Some(res) = hook(this as u32, out as u32) {
+                return res as *const u32;
+            }
+        }
         ZTGuest(this as u32).get_nonseen_habitats(out as u32) as *const u32
     }
 
     #[detour(GET_NONSEEN_ATTRACTIONS)]
     unsafe extern "thiscall" fn get_nonseen_attractions(this: *const u32, out: *const i32) -> *const i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(hook) = *overrides::GET_NONSEEN_ATTRACTIONS.lock().unwrap() {
+            if let Some(res) = hook(this as u32, out as u32) {
+                return res as *const i32;
+            }
+        }
         ZTGuest(this as u32).get_nonseen_attractions(out as u32) as *const i32
     }
 
@@ -303,6 +320,12 @@ mod detours {
 
     #[detour(GET_NUM_NONSEEN_GAWK_SCENERY)]
     unsafe extern "thiscall" fn get_num_nonseen_gawk_scenery(this: *const u32, from_world: bool, scaled: bool) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(hook) = *overrides::GET_NUM_NONSEEN_GAWK_SCENERY.lock().unwrap() {
+            if let Some(res) = hook(this as u32, from_world, scaled) {
+                return res;
+            }
+        }
         ZTGuest(this as u32).get_num_nonseen_gawk_scenery(from_world, scaled)
     }
 
@@ -313,6 +336,12 @@ mod detours {
 
     #[detour(PICK_GAWK_SCENERY)]
     unsafe extern "thiscall" fn pick_gawk_scenery(this: *const u32) -> *const i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(hook) = *overrides::PICK_GAWK_SCENERY.lock().unwrap() {
+            if let Some(res) = hook(this as u32) {
+                return res as *const i32;
+            }
+        }
         ZTGuest(this as u32).pick_gawk_scenery() as *const i32
     }
 

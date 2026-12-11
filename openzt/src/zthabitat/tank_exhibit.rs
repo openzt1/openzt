@@ -2372,6 +2372,10 @@ pub mod detours {
 
     #[detour(GET_PLATFORM_POS)]
     unsafe extern "thiscall" fn get_platform_pos(this: *const u32, out: *const i32) -> *const i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some([x, y, z]) = crate::zthabitat::mgr::intercept::get_platform_pos(this as u32) {
+            return write_position(out, Some(glam::IVec3::new(x, y, z)));
+        }
         write_position(out, unsafe { ref_from_memory::<ZTTankExhibit>(this) }.get_platform_pos())
     }
 

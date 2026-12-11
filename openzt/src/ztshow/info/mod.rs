@@ -139,6 +139,10 @@ mod detours {
 
     #[detour(REMOVE_UNIT)]
     unsafe extern "thiscall" fn remove_unit_detour(this: *const u32, unit_type_id: u32, unit_id_ptr: *const i32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if live_support::intercept::remove_unit(this as u32, unit_type_id, unit_id_ptr as u32) {
+            return;
+        }
         remove_unit(this as u32, unit_type_id, unit_id_ptr as u32);
     }
 
@@ -243,5 +247,17 @@ pub(crate) mod live_support {
     pub(crate) fn destroy_standalone_show_info_via_real_dtor(buf: u32) {
         unsafe { ZTSHOWINFO_DESTRUCTOR.original()(buf as *const u32, 0) };
         unsafe { OPERATOR_DELETE.original()(buf) };
+    }
+
+    pub(crate) mod intercept {
+        use std::sync::Mutex;
+
+        /// `(show_info, unit_type_id, entity_id) -> handled`.
+        pub(crate) static REMOVE_UNIT: Mutex<Option<fn(u32, u32, u32) -> bool>> = Mutex::new(None);
+
+        pub(in crate::ztshow::info) fn remove_unit(show_info: u32, unit_type_id: u32, entity_id: u32) -> bool {
+            let hook = *REMOVE_UNIT.lock().unwrap();
+            hook.is_some_and(|hook| hook(show_info, unit_type_id, entity_id))
+        }
     }
 }

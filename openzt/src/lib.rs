@@ -284,8 +284,12 @@ mod ztgoalgawk;
 mod ztgoalguest;
 /// ztgoalguide module reimplements the vanilla tour guide viewing-area & duties main goals (ZTGoalGuideVA, ZTGoalGuideDuties) in place over vanilla memory.
 mod ztgoalguide;
-/// ztgoalshow module reimplements the vanilla marine-show travel main goals (ZTGoalGoToShow, ZTGoalReturnFromShow) in place over vanilla memory.
+/// ztgoalshow module reimplements the vanilla marine-show goals (ZTGoalGoToShow, ZTGoalReturnFromShow, ZTGoalConductShow, ZTGoalTrickFood) in place over vanilla memory.
 mod ztgoalshow;
+/// ztgoalotherfood module reimplements ZTGoalOtherFood in place over vanilla memory.
+mod ztgoalotherfood;
+/// ztgoalsite module reimplements ZTGoalSite in place over vanilla memory.
+mod ztgoalsite;
 
 /// ztsoundscape module reimplements the vanilla ZTSoundscape crowd/world ambient-audio crossfade
 /// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours).
@@ -470,6 +474,8 @@ mod zoo_init {
             ztgoalguest::init();
             ztgoalguide::init();
             ztgoalshow::init();
+            ztgoalotherfood::init();
+            ztgoalsite::init();
             ztguide::init();
             ztanimal::init();
             ztanimaltype::init();
