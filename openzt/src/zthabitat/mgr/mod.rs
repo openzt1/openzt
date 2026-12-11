@@ -149,6 +149,10 @@ pub mod hooks_zthabitatmgr {
     // 00410349 BFTile * __thiscall OOAnalyzer::ZTHabitat::getGateTileIn(ZTHabitat *this)
     #[detour(GET_GATE_TILE_IN)]
     unsafe extern "thiscall" fn get_gate_tile_in(_this: *const u32) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(tile) = super::intercept::get_gate_tile_in(_this as u32) {
+            return tile as *const u32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(_this) }.gate_tile_in_ptr() as *const u32
     }
 
@@ -821,11 +825,19 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(IS_SHOW_NEIGHBOR)]
     unsafe extern "thiscall" fn is_show_neighbor(this: *const u32, neighbor: *const u32) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(answer) = super::intercept::is_show_neighbor(this as u32, neighbor as u32) {
+            return answer;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.is_show_neighbor(neighbor as u32)
     }
 
     #[detour(GET_SHOW_PORTAL)]
     unsafe extern "thiscall" fn get_show_portal(this: *const u32, other: *const u32) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(portal) = super::intercept::get_show_portal(this as u32, other as u32) {
+            return portal as i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_show_portal(other as u32) as i32
     }
 
@@ -2070,10 +2082,28 @@ pub(crate) mod intercept {
 
     /// `(habitat, ref_tile) -> Some(water_tile_ptr)`.
     pub(crate) static GET_NEAREST_CLEAR_WATER_TILE: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
+    pub(crate) static GET_GATE_TILE_IN: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
+    pub(crate) static IS_SHOW_NEIGHBOR: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
+    pub(crate) static GET_SHOW_PORTAL: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
 
     pub(super) fn get_nearest_clear_water_tile(habitat: u32, ref_tile: u32) -> Option<u32> {
         let hook = *GET_NEAREST_CLEAR_WATER_TILE.lock().unwrap();
         hook.and_then(|hook| hook(habitat, ref_tile))
+    }
+
+    pub(super) fn get_gate_tile_in(habitat: u32) -> Option<u32> {
+        let hook = *GET_GATE_TILE_IN.lock().unwrap();
+        hook.and_then(|hook| hook(habitat))
+    }
+
+    pub(super) fn is_show_neighbor(habitat: u32, neighbor: u32) -> Option<bool> {
+        let hook = *IS_SHOW_NEIGHBOR.lock().unwrap();
+        hook.and_then(|hook| hook(habitat, neighbor))
+    }
+
+    pub(super) fn get_show_portal(habitat: u32, other: u32) -> Option<u32> {
+        let hook = *GET_SHOW_PORTAL.lock().unwrap();
+        hook.and_then(|hook| hook(habitat, other))
     }
 }
 

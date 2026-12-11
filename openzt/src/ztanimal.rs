@@ -7573,6 +7573,10 @@ mod animal_detours {
 
     #[detour(GET_HOME_HABITAT)]
     unsafe extern "thiscall" fn get_home_habitat(this: *const u32) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(hab) = crate::ztanimal::live_support::intercept::get_home_habitat(this as u32) {
+            return hab as *const u32;
+        }
         ZTAnimal(this as u32).get_home_habitat() as *const u32
     }
 
@@ -8189,6 +8193,7 @@ pub(crate) mod live_support {
         pub(crate) static WITHIN_PREATTACK_RANGE: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
         pub(crate) static STOP_CHASE: Mutex<Option<fn(u32, bool) -> bool>> = Mutex::new(None);
         pub(crate) static SET_DYING: Mutex<Option<fn(u32, bool) -> bool>> = Mutex::new(None);
+        pub(crate) static GET_HOME_HABITAT: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
 
         pub(in crate::ztanimal) fn get_feeding_path(animal: u32, dest: u32, shortcut: u8) -> Option<bool> {
             let hook = *GET_FEEDING_PATH.lock().unwrap();
@@ -8213,6 +8218,11 @@ pub(crate) mod live_support {
         pub(in crate::ztanimal) fn set_dying(animal: u32, flag: bool) -> bool {
             let hook = *SET_DYING.lock().unwrap();
             hook.is_some_and(|hook| hook(animal, flag))
+        }
+
+        pub(in crate::ztanimal) fn get_home_habitat(animal: u32) -> Option<u32> {
+            let hook = *GET_HOME_HABITAT.lock().unwrap();
+            hook.and_then(|hook| hook(animal))
         }
     }
 }

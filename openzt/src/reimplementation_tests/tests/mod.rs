@@ -111,6 +111,8 @@ pub(crate) mod ztgoalpreattack;
 pub(crate) mod ztgoalsick;
 pub(crate) mod ztgoalgawk;
 pub(crate) mod ztgoalguest;
+pub(crate) mod ztgoalguide;
+pub(crate) mod ztgoalshow;
 pub(crate) mod ztguest_leaf;
 pub(crate) mod ztguest_lifecycle;
 pub(crate) mod ztguest_status;

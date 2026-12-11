@@ -31,6 +31,10 @@ mod detours {
 
     #[detour(GET_SHOW_INFO)]
     unsafe extern "thiscall" fn get_show_info_detour(_this: *const u32, id: u16) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(info) = crate::ztshowmgr::intercept::get_show_info(_this as u32, id) {
+            return info as *const u32;
+        }
         ZTShowMgr::get_show_info(id) as *const u32
     }
 
@@ -111,6 +115,19 @@ mod detours {
 
     pub(super) fn call_real_is_show_script_done(this: *const u32, script_id: u32, show_id: u16) -> u8 {
         unsafe { IS_SHOW_SCRIPT_DONE_DETOUR.call(this, script_id, show_id) }
+    }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod intercept {
+    use std::sync::Mutex;
+
+    /// `(show_mgr, show_id) -> Some(show_info_ptr)`.
+    pub(crate) static GET_SHOW_INFO: Mutex<Option<fn(u32, u16) -> Option<u32>>> = Mutex::new(None);
+
+    pub(super) fn get_show_info(show_mgr: u32, id: u16) -> Option<u32> {
+        let hook = *GET_SHOW_INFO.lock().unwrap();
+        hook.and_then(|hook| hook(show_mgr, id))
     }
 }
 

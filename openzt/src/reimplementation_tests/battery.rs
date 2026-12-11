@@ -149,6 +149,8 @@ pub(super) mod detour_zoo_main {
         tests.push(RegisteredTest { name: "ZTGOALSICK_DETOURS_ENABLED", run: tests::ztgoalsick::run_ztgoalsick_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTGOALGAWK_DETOURS_ENABLED", run: tests::ztgoalgawk::run_ztgoalgawk_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTGOALGUEST_DETOURS_ENABLED", run: tests::ztgoalguest::run_ztgoalguest_detours_enabled_test });
+        tests.push(RegisteredTest { name: "ZTGOALGUIDE_DETOURS_ENABLED", run: tests::ztgoalguide::run_ztgoalguide_detours_enabled_test });
+        tests.push(RegisteredTest { name: "ZTGOALSHOW_DETOURS_ENABLED", run: tests::ztgoalshow::run_ztgoalshow_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTANIMAL_DETOURS_ENABLED", run: tests::ztanimal::run_ztanimal_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTGUIDE_DETOURS_ENABLED", run: tests::ztguide::run_ztguide_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTGUEST_DETOURS_ENABLED", run: tests::ztguest_leaf::run_ztguest_detours_enabled_test });
@@ -1646,6 +1648,12 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTGOALGUESTHABITAT_LIVE", run: tests::ztgoalguest::run_ztgoalguesthabitat_live_test },
             RegisteredTest { name: "ZTGOALGUESTVA_LIVE", run: tests::ztgoalguest::run_ztgoalguestva_live_test },
             RegisteredTest { name: "ZTGOALLEAVE_LIVE", run: tests::ztgoalguest::run_ztgoalleave_live_test },
+            RegisteredTest { name: "ZTGOALGUIDE_LIFECYCLE_LIVE", run: tests::ztgoalguide::run_ztgoalguide_lifecycle_live_test },
+            RegisteredTest { name: "ZTGOALGUIDEVA_LIVE", run: tests::ztgoalguide::run_ztgoalguideva_live_test },
+            RegisteredTest { name: "ZTGOALGUIDEDUTIES_LIVE", run: tests::ztgoalguide::run_ztgoalguideduties_live_test },
+            RegisteredTest { name: "ZTGOALSHOW_LIFECYCLE_LIVE", run: tests::ztgoalshow::run_ztgoalshow_lifecycle_live_test },
+            RegisteredTest { name: "ZTGOALGOTOSHOW_LIVE", run: tests::ztgoalshow::run_ztgoalgotoshow_live_test },
+            RegisteredTest { name: "ZTGOALRETURNFROMSHOW_LIVE", run: tests::ztgoalshow::run_ztgoalreturnfromshow_live_test },
             RegisteredTest { name: "ZTMAINT_FIXTURE_LAYOUT_LIVE", run: tests::ztmaint::run_ztmaint_fixture_layout_live_test },
             RegisteredTest { name: "ZTMAINT_F_ROUTINE_LIVE", run: tests::ztmaint::run_ztmaint_f_routine_live_test },
             RegisteredTest { name: "ZTMAINT_UPDATE_LIVE", run: tests::ztmaint::run_ztmaint_update_live_test },

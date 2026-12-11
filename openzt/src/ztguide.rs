@@ -800,6 +800,10 @@ mod guide_detours {
 
     #[detour(RELEASE_GUESTS)]
     unsafe extern "thiscall" fn release_guests(this: *const u32, percent: i32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if crate::ztguide::live_support::intercept::release_guests(this as u32, percent) {
+            return;
+        }
         ZTGuide(this as u32).release_guests(percent);
     }
 
@@ -830,6 +834,10 @@ mod guide_detours {
 
     #[detour(TRIGGER_NEARBY_GUESTS)]
     unsafe extern "thiscall" fn trigger_nearby_guests(this: *const u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if crate::ztguide::live_support::intercept::trigger_nearby_guests(this as u32) {
+            return;
+        }
         ZTGuide(this as u32).trigger_nearby_guests();
     }
 
@@ -845,6 +853,10 @@ mod guide_detours {
 
     #[detour(GET_NEEDIEST_VA)]
     unsafe extern "thiscall" fn get_neediest_va(this: *const u32, out: u32) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(va) = crate::ztguide::live_support::intercept::get_neediest_va(this as u32, out) {
+            return va as i32;
+        }
         ZTGuide(this as u32).get_neediest_va(out) as i32
     }
 
@@ -1006,4 +1018,27 @@ pub(crate) mod live_support {
     }
 
     pub(crate) use super::guide_detours::test_real as real;
+
+    pub(crate) mod intercept {
+        use std::sync::Mutex;
+
+        pub(crate) static RELEASE_GUESTS: Mutex<Option<fn(u32, i32) -> bool>> = Mutex::new(None);
+        pub(crate) static TRIGGER_NEARBY_GUESTS: Mutex<Option<fn(u32) -> bool>> = Mutex::new(None);
+        pub(crate) static GET_NEEDIEST_VA: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
+
+        pub(in crate::ztguide) fn release_guests(guide: u32, percent: i32) -> bool {
+            let hook = *RELEASE_GUESTS.lock().unwrap();
+            hook.is_some_and(|hook| hook(guide, percent))
+        }
+
+        pub(in crate::ztguide) fn trigger_nearby_guests(guide: u32) -> bool {
+            let hook = *TRIGGER_NEARBY_GUESTS.lock().unwrap();
+            hook.is_some_and(|hook| hook(guide))
+        }
+
+        pub(in crate::ztguide) fn get_neediest_va(guide: u32, out: u32) -> Option<u32> {
+            let hook = *GET_NEEDIEST_VA.lock().unwrap();
+            hook.and_then(|hook| hook(guide, out))
+        }
+    }
 }
