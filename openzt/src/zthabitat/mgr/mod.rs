@@ -1281,8 +1281,16 @@ pub mod hooks_zthabitatmgr {
         unsafe { ref_from_memory::<ZTHabitatMgr>(this) }.create_habitat(seed_tile as u32, resize_tile as u32, gate_tile, name_ptr as u32)
     }
 
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) static GET_ZOO_ENTRANCE_TILE_OVERRIDE: std::sync::Mutex<Option<fn(u32) -> Option<u32>>> =
+        std::sync::Mutex::new(None);
+
     #[detour(GET_ZOO_ENTRANCE_TILE)]
     unsafe extern "thiscall" fn get_zoo_entrance_tile(this: *const u32) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(tile) = (*GET_ZOO_ENTRANCE_TILE_OVERRIDE.lock().unwrap()).and_then(|hook| hook(this as u32)) {
+            return tile as i32;
+        }
         unsafe { ref_from_memory::<ZTHabitatMgr>(this) }.get_zoo_entrance_tile_ptr() as i32
     }
 
