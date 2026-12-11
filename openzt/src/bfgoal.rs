@@ -1178,6 +1178,11 @@ impl BFGoal {
         unsafe { f(self.addr(), goal_id, target_id, tile) };
     }
 
+    pub(crate) fn virtual_reset_sub_pos(&self, goal_id: i32, pos_addr: u32) {
+        let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, i32, u32)>(self.addr(), goal_slots::RESET_SUB_POS) };
+        unsafe { f(self.addr(), goal_id, pos_addr) };
+    }
+
     pub(crate) fn virtual_reset_sub_target(&self, goal_id: i32, target_id: i32, tile: u32) {
         let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, i32, i32, u32)>(self.addr(), goal_slots::RESET_SUB_TARGET) };
         unsafe { f(self.addr(), goal_id, target_id, tile) };

@@ -458,6 +458,10 @@ pub mod hooks_zthabitatmgr {
     /// animal-taking overload, returning the picked `BFTile*` (both real callers read it).
     #[detour(GET_RANDOM_CLEAR_TILE_0)]
     unsafe extern "thiscall" fn get_random_clear_tile_default(this: *const u32, check_path: bool, subhabs: bool) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getRandomClearTile", &[this as u32, check_path as u32, subhabs as u32]) {
+            return r as *const u32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_random_clear_tile_default(check_path, subhabs) as *const u32
     }
 
@@ -492,6 +496,10 @@ pub mod hooks_zthabitatmgr {
     /// comment) returning the tile-as-int.
     #[detour(GET_NEAR_CLEAR_TILE)]
     unsafe extern "thiscall" fn get_near_clear_tile(this: *const u32, unit: *const u32, animal: *const u32) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getNearClearTile", &[this as u32, unit as u32, animal as u32]) {
+            return r as i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_near_clear_tile(unit as u32, animal as u32) as i32
     }
 
@@ -611,16 +619,28 @@ pub mod hooks_zthabitatmgr {
     /// [`get_random_land_tile`].
     #[detour(GET_SMALLEST_KEEPER_FOOD)]
     unsafe extern "thiscall" fn get_smallest_keeper_food(this: *const u32, tile: *const u32, category: u32, include_neighbors: bool) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getSmallestKeeperFood", &[this as u32, tile as u32, category, include_neighbors as u32]) {
+            return r as i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_smallest_keeper_food(tile as u32, category, include_neighbors) as i32
     }
 
     #[detour(GET_NEAREST_KEEPER_FOOD)]
     unsafe extern "thiscall" fn get_nearest_keeper_food(this: *const u32, tile: *const u32, category: u32, include_neighbors: bool) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getNearestKeeperFood", &[this as u32, tile as u32, category, include_neighbors as u32]) {
+            return r as i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_nearest_keeper_food(tile as u32, category, include_neighbors) as i32
     }
 
     #[detour(GET_RANDOM_KEEPER_FOOD)]
     unsafe extern "thiscall" fn get_random_keeper_food(this: *const u32, tile: *const u32, category: u32, include_neighbors: bool) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getRandomKeeperFood", &[this as u32, tile as u32, category, include_neighbors as u32]) {
+            return r as i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_random_keeper_food(tile as u32, category, include_neighbors) as i32
     }
 
@@ -1277,6 +1297,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(ZTHABITAT_SET_DIRTY_CHARACTERISTICS)]
     unsafe extern "thiscall" fn set_dirty_characteristics(this: *const u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if super::intercept::habitat_call("setDirtyCharacteristics", &[this as u32]).is_some() {
+            return;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.set_dirty_characteristics()
     }
 

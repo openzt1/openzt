@@ -180,6 +180,12 @@ mod detours {
 
     #[detour(CHANGED_FOOD_VALUE)]
     unsafe extern "thiscall" fn changed_food_value_detour(this: *const u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(hook) = *super::live_support::CHANGED_FOOD_VALUE_OVERRIDE.lock().unwrap() {
+            if hook(this as u32) {
+                return;
+            }
+        }
         unsafe { changed_food_value(this as u32) }
     }
 
@@ -235,6 +241,10 @@ pub(crate) use detours::test_real;
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
+    use std::sync::Mutex;
+
+    pub(crate) static CHANGED_FOOD_VALUE_OVERRIDE: Mutex<Option<fn(u32) -> bool>> = Mutex::new(None);
+
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::detours::status()
     }

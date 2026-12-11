@@ -6960,6 +6960,10 @@ mod animal_detours {
 
     #[detour(F_EAT)]
     unsafe extern "thiscall" fn f_eat(this: *const u32) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(res) = super::live_support::intercept::f_eat(this as u32) {
+            return res as *const u32;
+        }
         ZTAnimal(this as u32).f_eat() as *const u32
     }
 
@@ -7014,6 +7018,10 @@ mod animal_detours {
 
     #[detour(SET_FOOD)]
     unsafe extern "thiscall" fn set_food(this: *const u32, food: *const u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if super::live_support::intercept::set_food(this as u32, food as u32) {
+            return;
+        }
         ZTAnimal(this as u32).set_food(food as u32);
     }
 
@@ -8194,6 +8202,8 @@ pub(crate) mod live_support {
         pub(crate) static STOP_CHASE: Mutex<Option<fn(u32, bool) -> bool>> = Mutex::new(None);
         pub(crate) static SET_DYING: Mutex<Option<fn(u32, bool) -> bool>> = Mutex::new(None);
         pub(crate) static GET_HOME_HABITAT: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
+        pub(crate) static F_EAT: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
+        pub(crate) static SET_FOOD: Mutex<Option<fn(u32, u32) -> bool>> = Mutex::new(None);
 
         pub(in crate::ztanimal) fn get_feeding_path(animal: u32, dest: u32, shortcut: u8) -> Option<bool> {
             let hook = *GET_FEEDING_PATH.lock().unwrap();
@@ -8223,6 +8233,16 @@ pub(crate) mod live_support {
         pub(in crate::ztanimal) fn get_home_habitat(animal: u32) -> Option<u32> {
             let hook = *GET_HOME_HABITAT.lock().unwrap();
             hook.and_then(|hook| hook(animal))
+        }
+
+        pub(in crate::ztanimal) fn f_eat(animal: u32) -> Option<u32> {
+            let hook = *F_EAT.lock().unwrap();
+            hook.and_then(|hook| hook(animal))
+        }
+
+        pub(in crate::ztanimal) fn set_food(animal: u32, food: u32) -> bool {
+            let hook = *SET_FOOD.lock().unwrap();
+            hook.is_some_and(|hook| hook(animal, food))
         }
     }
 }

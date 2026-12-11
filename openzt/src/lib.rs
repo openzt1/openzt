@@ -295,6 +295,8 @@ mod ztgoallitter;
 
 /// ztgoalhabitat module reimplements the vanilla keeper habitat goals (ZTGoalHabitatDuties, ZTGoalKeeperHabitat) in place over vanilla memory.
 mod ztgoalhabitat;
+/// ztgoalkeeperfood module reimplements the vanilla keeper food goals (ZTGoalKeeperFood, ZTGoalPutFood, ZTGoalPuttingFood) in place over vanilla memory.
+mod ztgoalkeeperfood;
 
 /// ztsoundscape module reimplements the vanilla ZTSoundscape crowd/world ambient-audio crossfade
 /// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours).
@@ -483,6 +485,7 @@ mod zoo_init {
             ztgoalsite::init();
             ztgoallitter::init();
             ztgoalhabitat::init();
+            ztgoalkeeperfood::init();
             ztguide::init();
             ztanimal::init();
             ztanimaltype::init();
