@@ -1728,6 +1728,10 @@ pub(crate) mod live_support {
         pub(crate) static ADD_VISITED_SITE: Mutex<Option<fn(u32, u32, u32, u32) -> bool>> = Mutex::new(None);
         /// `(guest) -> Some(scenery_ptr)`.
         pub(crate) static GET_SCENERY: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
+        /// `(guest, name_ptr) -> Some(item_id)`.
+        pub(crate) static GET_ITEM: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
+        /// `(guest, item_record) -> Some(result)`.
+        pub(crate) static CONSUME_ITEM: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
 
         pub(in crate::ztguest) fn f_guest_thought(guest: u32, thought: u32, subject: u32, habitat: u32) -> bool {
             let hook = *F_GUEST_THOUGHT.lock().unwrap();
@@ -1742,6 +1746,16 @@ pub(crate) mod live_support {
         pub(in crate::ztguest) fn get_scenery(guest: u32) -> Option<u32> {
             let hook = *GET_SCENERY.lock().unwrap();
             hook.and_then(|hook| hook(guest))
+        }
+
+        pub(in crate::ztguest) fn get_item(guest: u32, name: u32) -> Option<u32> {
+            let hook = *GET_ITEM.lock().unwrap();
+            hook.and_then(|hook| hook(guest, name))
+        }
+
+        pub(in crate::ztguest) fn consume_item(guest: u32, record: u32) -> Option<u32> {
+            let hook = *CONSUME_ITEM.lock().unwrap();
+            hook.and_then(|hook| hook(guest, record))
         }
     }
 

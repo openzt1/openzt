@@ -422,6 +422,10 @@ mod ztitem_detours {
 
     #[detour(GET_ITEM_BY_ID)]
     unsafe extern "cdecl" fn detour_get_item_by_id(id: i32) -> *const i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(ptr) = crate::ztitem::live_support::intercept::get_item_by_id(id) {
+            return ptr as *const i32;
+        }
         get_item_by_id(id)
     }
 
@@ -466,4 +470,16 @@ pub fn init() {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     pub(crate) use super::ztitem_detours::{detour_status, test_real};
+
+    pub(crate) mod intercept {
+        use std::sync::Mutex;
+
+        /// `(item_id) -> Some(item_ptr)`.
+        pub(crate) static GET_ITEM_BY_ID: Mutex<Option<fn(i32) -> Option<u32>>> = Mutex::new(None);
+
+        pub(in crate::ztitem) fn get_item_by_id(id: i32) -> Option<u32> {
+            let hook = *GET_ITEM_BY_ID.lock().unwrap();
+            hook.and_then(|hook| hook(id))
+        }
+    }
 }

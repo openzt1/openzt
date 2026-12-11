@@ -466,6 +466,10 @@ pub mod hooks_zthabitatmgr {
     /// (`0` when the guard fails or nothing qualifies).
     #[detour(GET_NEAREST_CLEAR_WATER_TILE)]
     unsafe extern "thiscall" fn get_nearest_clear_water_tile(this: *const u32, ref_tile: *const u32) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(tile) = super::intercept::get_nearest_clear_water_tile(this as u32, ref_tile as u32) {
+            return tile as i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_nearest_clear_water_tile(ref_tile as u32) as i32
     }
 
@@ -2050,6 +2054,19 @@ pub fn register_lua_commands() {
             Err(e) => Ok((None::<String>, Some(e.to_string()))),
         }
     });
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod intercept {
+    use std::sync::Mutex;
+
+    /// `(habitat, ref_tile) -> Some(water_tile_ptr)`.
+    pub(crate) static GET_NEAREST_CLEAR_WATER_TILE: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
+
+    pub(super) fn get_nearest_clear_water_tile(habitat: u32, ref_tile: u32) -> Option<u32> {
+        let hook = *GET_NEAREST_CLEAR_WATER_TILE.lock().unwrap();
+        hook.and_then(|hook| hook(habitat, ref_tile))
+    }
 }
 
 pub fn init() {

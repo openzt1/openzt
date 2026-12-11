@@ -459,6 +459,10 @@ mod detours {
 
     #[detour(CONSUME_ITEM)]
     unsafe extern "thiscall" fn consume_item(this: *const u32, record: *const u32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(res) = crate::ztguest::live_support::intercept::consume_item(this as u32, record as u32) {
+            return res;
+        }
         ZTGuest(this as u32).consume_item(record as u32) as u32
     }
 
@@ -469,6 +473,10 @@ mod detours {
 
     #[detour(GET_ITEM)]
     unsafe extern "thiscall" fn get_item(this: *const u32, name: *const i8) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(id) = crate::ztguest::live_support::intercept::get_item(this as u32, name as u32) {
+            return id;
+        }
         ZTGuest(this as u32).get_item(name as u32)
     }
 

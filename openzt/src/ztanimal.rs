@@ -6896,6 +6896,10 @@ mod animal_detours {
 
     #[detour(GET_FEEDING_PATH)]
     unsafe extern "thiscall" fn get_feeding_path(this: *const c_void, destination: *const i32, shortcut: u8) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(ok) = crate::ztanimal::live_support::intercept::get_feeding_path(this as u32, destination as u32, shortcut) {
+            return ok as u32;
+        }
         ZTAnimal(this as u32).get_feeding_path(destination as u32, shortcut != 0) as u32
     }
 
@@ -8159,4 +8163,16 @@ pub(crate) mod live_support {
     }
 
     pub(crate) use super::animal_detours::test_real as real;
+
+    pub(crate) mod intercept {
+        use std::sync::Mutex;
+
+        /// `(animal, dest_pos_ptr, shortcut) -> Some(ok)`.
+        pub(crate) static GET_FEEDING_PATH: Mutex<Option<fn(u32, u32, u8) -> Option<bool>>> = Mutex::new(None);
+
+        pub(in crate::ztanimal) fn get_feeding_path(animal: u32, dest: u32, shortcut: u8) -> Option<bool> {
+            let hook = *GET_FEEDING_PATH.lock().unwrap();
+            hook.and_then(|hook| hook(animal, dest, shortcut))
+        }
+    }
 }
