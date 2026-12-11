@@ -614,11 +614,23 @@ mod maint_detours {
 
     #[detour(FINISH_TASK)]
     unsafe extern "fastcall" fn finish_task(this: *const c_void) {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(hook) = *super::live_support::intercept::FINISH_TASK.lock().unwrap() {
+            if hook(this as u32) {
+                return;
+            }
+        }
         ZTMaint(this as u32).finish_task();
     }
 
     #[detour(IS_TARGETED)]
     unsafe extern "thiscall" fn is_targeted(this: *const i32, tile: i32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(result) = (*super::live_support::intercept::IS_TARGETED.lock().unwrap())
+            .and_then(|hook| hook(this as u32, tile as u32))
+        {
+            return u32::from(result);
+        }
         ZTMaint(this as u32).is_targeted(tile as u32) as u32
     }
 
@@ -787,4 +799,11 @@ pub(crate) mod live_support {
     }
 
     pub(crate) use super::maint_detours::test_real as real;
+
+    pub mod intercept {
+        use std::sync::Mutex;
+
+        pub static FINISH_TASK: Mutex<Option<fn(u32) -> bool>> = Mutex::new(None);
+        pub static IS_TARGETED: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
+    }
 }

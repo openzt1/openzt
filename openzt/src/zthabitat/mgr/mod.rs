@@ -322,10 +322,20 @@ pub mod hooks_zthabitatmgr {
         unsafe { ref_from_memory::<ZTHabitat>(this) }.block_service(keeper as u32, skip_tank_depth_check, check_tank_and_neighbors)
     }
 
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) static GET_NUM_ANIMALS_OVERRIDE: std::sync::Mutex<Option<fn(u32, bool) -> Option<i32>>> =
+        std::sync::Mutex::new(None);
+
     /// `generated.rs`'s own entry types `include_neighbors` as plain `bool` - matches real vanilla's own
     /// `TEST AL,AL` byte-only read (`ZTHabitat_getNumAnimals.asm`), no `low_byte_bool` masking needed.
     #[detour(GET_NUM_ANIMALS_0)]
     unsafe extern "thiscall" fn get_num_animals(this: *const u32, include_neighbors: bool) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(count) = (*GET_NUM_ANIMALS_OVERRIDE.lock().unwrap())
+            .and_then(|hook| hook(this as u32, include_neighbors))
+        {
+            return count;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_num_animals(include_neighbors)
     }
 

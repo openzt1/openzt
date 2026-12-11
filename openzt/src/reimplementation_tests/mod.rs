@@ -228,6 +228,7 @@ pub fn init() {
         crate::ztgoalshow::init();
         crate::ztgoalotherfood::init();
         crate::ztgoalsite::init();
+        crate::ztgoallitter::init();
         crate::ztguest::init();
         crate::ztguide::init();
         crate::ztanimal::init();
