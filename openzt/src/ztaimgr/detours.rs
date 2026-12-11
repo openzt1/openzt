@@ -240,6 +240,10 @@ pub(super) mod ztaimgr_detours {
 
     #[detour(F_RANDOM_WALK)]
     unsafe extern "thiscall" fn f_random_walk_detour(this: *const u32, unit: *const i32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(result) = crate::ztaimgr::live_support::intercept::f_random_walk(this as u32, unit as u32) {
+            return u32::from(result);
+        }
         match unsafe { f_random_walk(this as u32, unit as u32, &RANDOM_WALK_VANILLA) } {
             Some(result) => u32::from(result),
             None => unsafe { F_RANDOM_WALK_DETOUR.call(this, unit) },

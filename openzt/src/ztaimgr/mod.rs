@@ -260,6 +260,18 @@ pub(crate) mod live_support {
     pub(crate) use ztaimgr_detours::test_real::{
         f_fly as real_f_fly, f_move as real_f_move, f_play_f as real_f_play_f, f_play_special as real_f_play_special, f_play_time as real_f_play_time, f_play_with_base_f as real_f_play_with_base_f, f_play_with_sound as real_f_play_with_sound,
     };
+    pub(crate) mod intercept {
+        use std::sync::Mutex;
+
+        /// `(ai_mgr, unit) -> Some(result)` to short-circuit `BFAIMgr::fRandomWalk` in standalone tests.
+        pub(crate) static F_RANDOM_WALK: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
+
+        pub(in crate::ztaimgr) fn f_random_walk(ai_mgr: u32, unit: u32) -> Option<bool> {
+            let hook = *F_RANDOM_WALK.lock().unwrap();
+            hook.and_then(|hook| hook(ai_mgr, unit))
+        }
+    }
+
     pub(crate) use super::{f_move, FMoveArgs, F_MOVE_VANILLA_OPS};
     pub(crate) use super::target_list::{TargetList, VanillaPool};
     pub(crate) use super::{acquire_first_vanilla, add_anim_vanilla, play_links_with, play_pair_with, play_single_with, play_timed_with, play_two_with, play_with, release_first_vanilla, set_base_with};

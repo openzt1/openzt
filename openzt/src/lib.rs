@@ -266,6 +266,10 @@ mod ztgoalbuildingtravel;
 mod ztgoalladder;
 /// ztgoaltank module reimplements the vanilla tank-door main goals (TankEnter, TankExit) in place over vanilla memory.
 mod ztgoaltank;
+/// ztgoalscenery module reimplements the vanilla scenery-gawking main goals (Scenery, SceneryDo) in place over vanilla memory.
+mod ztgoalscenery;
+/// ztgoalwater module reimplements the vanilla water main goals (SurfaceBreath, WaterDrown, WaterRecover) in place over vanilla memory.
+mod ztgoalwater;
 
 /// ztsoundscape module reimplements the vanilla ZTSoundscape crowd/world ambient-audio crossfade
 /// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours).
@@ -440,6 +444,8 @@ mod zoo_init {
             ztgoalbuildingtravel::init();
             ztgoalladder::init();
             ztgoaltank::init();
+            ztgoalscenery::init();
+            ztgoalwater::init();
             ztguide::init();
             ztanimal::init();
             ztanimaltype::init();

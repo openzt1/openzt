@@ -1971,6 +1971,8 @@ pub(crate) mod live_support {
         pub(crate) static FIND_NEAREST_SATISFIER: Mutex<Option<fn(u32, u32, u32, u32, i32, i32) -> Option<bool>>> = Mutex::new(None);
         /// Stands in for `doRandomWalk`'s two collaborators: `false` is `BFAIMgr::fRandomWalk`, `true` `BFUnit::goToDest`.
         pub(crate) static RANDOM_WALK: Mutex<Option<fn(u32, bool) -> Option<bool>>> = Mutex::new(None);
+        /// `(unit, id, kind, tile, entity, force) -> handled`.
+        pub(crate) static F_ZOO_MESSAGE_TILE: Mutex<Option<fn(u32, u32, i32, u32, u32, u8) -> bool>> = Mutex::new(None);
 
         pub(in crate::ztunit) fn update_building_tiles(unit: u32, abort: bool) -> Option<bool> {
             let hook = *UPDATE_BUILDING_TILES.lock().unwrap();
@@ -1985,6 +1987,11 @@ pub(crate) mod live_support {
         pub(in crate::ztunit) fn random_walk(unit: u32, go_to_dest: bool) -> Option<bool> {
             let hook = *RANDOM_WALK.lock().unwrap();
             hook.and_then(|hook| hook(unit, go_to_dest))
+        }
+
+        pub(in crate::ztunit) fn f_zoo_message_tile(unit: u32, id: u32, kind: i32, tile: u32, entity: u32, force: u8) -> bool {
+            let hook = *F_ZOO_MESSAGE_TILE.lock().unwrap();
+            hook.is_some_and(|hook| hook(unit, id, kind, tile, entity, force))
         }
 
         pub(in crate::ztunit) fn is_need_or_fun_satisfier(unit: u32, quadrants: u32, position: *const i32) -> Option<bool> {

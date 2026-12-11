@@ -1719,6 +1719,32 @@ pub(crate) mod live_support {
     use super::*;
     use crate::bfentitytype::ZTEntityTypeClass;
 
+    pub(crate) mod intercept {
+        use std::sync::Mutex;
+
+        /// `(guest, thought, subject, habitat) -> handled`.
+        pub(crate) static F_GUEST_THOUGHT: Mutex<Option<fn(u32, u32, u32, u32) -> bool>> = Mutex::new(None);
+        /// `(guest, x, y, z) -> handled`.
+        pub(crate) static ADD_VISITED_SITE: Mutex<Option<fn(u32, u32, u32, u32) -> bool>> = Mutex::new(None);
+        /// `(guest) -> Some(scenery_ptr)`.
+        pub(crate) static GET_SCENERY: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
+
+        pub(in crate::ztguest) fn f_guest_thought(guest: u32, thought: u32, subject: u32, habitat: u32) -> bool {
+            let hook = *F_GUEST_THOUGHT.lock().unwrap();
+            hook.is_some_and(|hook| hook(guest, thought, subject, habitat))
+        }
+
+        pub(in crate::ztguest) fn add_visited_site(guest: u32, x: u32, y: u32, z: u32) -> bool {
+            let hook = *ADD_VISITED_SITE.lock().unwrap();
+            hook.is_some_and(|hook| hook(guest, x, y, z))
+        }
+
+        pub(in crate::ztguest) fn get_scenery(guest: u32) -> Option<u32> {
+            let hook = *GET_SCENERY.lock().unwrap();
+            hook.and_then(|hook| hook(guest))
+        }
+    }
+
     /// Finds every live `ZTGuest` in the world's entity array (via `BFEntity::entity_type_class()`, the
     /// same coarse type check `list_entities`/`get_zt_world_mgr_entities` already use elsewhere),
     /// returning each one's raw pointer and current tile - so a live comparison can sample the whole

@@ -400,6 +400,10 @@ mod detours {
 
     #[detour(TELEPORT)]
     unsafe extern "thiscall" fn teleport(this: *const u32, tile: *const std::ffi::c_void) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(result) = crate::bfunit::live_support::intercept::teleport(this as u32, tile as u32) {
+            return result;
+        }
         BFUnit(this as u32).teleport(tile as u32)
     }
 

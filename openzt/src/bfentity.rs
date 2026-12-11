@@ -261,7 +261,10 @@ pub(crate) unsafe fn set_pending_bs(this: u32, name: RawString, call_flag: u8, f
 }
 
 unsafe fn string_bytes(begin: u32, end: u32) -> Vec<u8> {
-    unsafe { std::slice::from_raw_parts(begin as *const u8, end.wrapping_sub(begin) as usize) }.to_vec()
+    if begin == 0 || end <= begin {
+        return Vec::new();
+    }
+    unsafe { std::slice::from_raw_parts(begin as *const u8, (end - begin) as usize) }.to_vec()
 }
 
 /// `BFEntity::setBSNew(name, callFlag, force, clearMode)`: when `name` equals the set's current name, returns

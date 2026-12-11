@@ -506,6 +506,8 @@ pub(crate) mod live_support {
         pub(crate) static FACE_TOWARD_TILE: Mutex<Option<fn(u32, i32) -> bool>> = Mutex::new(None);
         /// `(unit, entity)`.
         pub(crate) static FACE_TOWARD_ENTITY: Mutex<Option<fn(u32, i32) -> bool>> = Mutex::new(None);
+        /// `(unit, tile)`.
+        pub(crate) static TELEPORT: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
 
         pub(crate) static UPDATE_GOALS: Mutex<Option<fn(u32) -> bool>> = Mutex::new(None);
         /// `(unit, direction)`.
@@ -538,6 +540,10 @@ pub(crate) mod live_support {
 
         pub(in crate::bfunit) fn remove_from_map(unit: u32, keep: bool) -> bool {
             read(&REMOVE_FROM_MAP).is_some_and(|hook| hook(unit, keep))
+        }
+
+        pub(in crate::bfunit) fn teleport(unit: u32, tile: u32) -> Option<bool> {
+            read(&TELEPORT).and_then(|hook| hook(unit, tile))
         }
 
         pub(in crate::bfunit) fn go_to_dest(unit: u32, name: u32, call_flag: u32, force: i8) -> Option<bool> {

@@ -28,6 +28,7 @@ const UNIT_HABITAT_ID: u32 = 0x234;
 const UNIT_TANK_EXIT_FLAG: u32 = 0x24c;
 
 const HABITAT_ENTRANCE_TILE: u32 = 0x8c;
+const HABITAT_ENTRANCE_ROTATION: u32 = 0x90;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -186,6 +187,8 @@ impl Fixture {
         let tank_addr = tank.as_mut_ptr() as u32;
         save_to_memory(tank_addr, tank_vt.as_ptr() as u32);
         save_to_memory(tank_addr + HABITAT_ENTRANCE_TILE, gate_in);
+        // Rotation >= 8 makes `ZTHabitat::getGateTileIn` return `entrance_tile_ptr` directly after `owns_tile`.
+        save_to_memory(tank_addr + HABITAT_ENTRANCE_ROTATION, 8u32);
 
         let goal = live_support::allocate_raw();
         save_to_memory(goal.0, goal_vt.as_ptr() as u32);
@@ -376,7 +379,9 @@ pub(crate) fn run_ztgoaltankexit_live_test(failure_log: &mut Option<std::fs::Fil
     let test_name = "ZTGOALTANKEXIT_LIVE";
     let mut failures = Vec::new();
     let keeper_tag = base() + RVA_TAG_ZTKEEPER;
-    let fake_gate_in = 0x1234_5678u32;
+    // Must be a real readable tile buffer: `ZTHabitat::getGateTileIn` dereferences `entrance_tile_ptr + 0x34/+0x38`.
+    let gate_tile = Box::new([0u32; 0x8c / 4]);
+    let fake_gate_in = gate_tile.as_ptr() as u32;
 
     // init: null hab and valid hab
     for (label, has_hab) in [("null_hab", false), ("valid_hab", true)] {

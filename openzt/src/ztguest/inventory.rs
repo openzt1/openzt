@@ -440,6 +440,10 @@ mod detours {
 
     #[detour(ADD_VISITED_SITE)]
     unsafe extern "thiscall" fn add_visited_site(this: *const u32, first: u32, second: u32, third: u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if crate::ztguest::live_support::intercept::add_visited_site(this as u32, first, second, third) {
+            return;
+        }
         ZTGuest(this as u32).add_visited_site(first, second, third);
     }
 
@@ -490,6 +494,10 @@ mod detours {
 
     #[detour(GET_SCENERY)]
     unsafe extern "thiscall" fn get_scenery(this: *const u32) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(scenery) = crate::ztguest::live_support::intercept::get_scenery(this as u32) {
+            return scenery as i32;
+        }
         ZTGuest(this as u32).get_scenery() as i32
     }
 

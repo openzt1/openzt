@@ -103,6 +103,8 @@ pub(crate) mod ztgoalbuilding;
 pub(crate) mod ztgoalbuildingtravel;
 pub(crate) mod ztgoalladder;
 pub(crate) mod ztgoaltank;
+pub(crate) mod ztgoalscenery;
+pub(crate) mod ztgoalwater;
 pub(crate) mod ztguest_leaf;
 pub(crate) mod ztguest_lifecycle;
 pub(crate) mod ztguest_status;

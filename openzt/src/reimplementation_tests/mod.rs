@@ -216,6 +216,8 @@ pub fn init() {
         crate::ztgoalbuildingtravel::init();
         crate::ztgoalladder::init();
         crate::ztgoaltank::init();
+        crate::ztgoalscenery::init();
+        crate::ztgoalwater::init();
         crate::ztguest::init();
         crate::ztguide::init();
         crate::ztanimal::init();

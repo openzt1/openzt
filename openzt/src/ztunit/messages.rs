@@ -148,6 +148,10 @@ mod message_detours {
 
     #[detour(F_ZOO_MESSAGE_TILE_0)]
     unsafe extern "thiscall" fn f_zoo_message_tile(this: *const u32, id: u32, kind: u32, tile: u32, entity: i32, force: i8) {
+        #[cfg(feature = "reimplementation-tests")]
+        if crate::ztunit::live_support::intercept::f_zoo_message_tile(this as u32, id, kind as i32, tile, entity as u32, force as u8) {
+            return;
+        }
         ZTUnit(this as u32).f_zoo_message_tile(id, kind as i32, tile, entity as u32, force as u8);
     }
 

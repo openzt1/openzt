@@ -706,6 +706,10 @@ mod detours {
 
     #[detour(F_GUEST_THOUGHT)]
     unsafe extern "thiscall" fn f_guest_thought(this: *const u32, thought: u32, subject: *const i32, habitat: *const i32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if crate::ztguest::live_support::intercept::f_guest_thought(this as u32, thought, subject as u32, habitat as u32) {
+            return;
+        }
         ZTGuest(this as u32).guest_thought(thought, subject as u32, habitat as u32);
     }
 
