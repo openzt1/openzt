@@ -107,6 +107,8 @@ pub(crate) mod ztgoalscenery;
 pub(crate) mod ztgoalwater;
 pub(crate) mod ztgoaleat;
 pub(crate) mod ztgoalchase;
+pub(crate) mod ztgoalpreattack;
+pub(crate) mod ztgoalsick;
 pub(crate) mod ztguest_leaf;
 pub(crate) mod ztguest_lifecycle;
 pub(crate) mod ztguest_status;

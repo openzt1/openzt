@@ -296,6 +296,17 @@ pub(crate) unsafe fn set_bs_new(this: u32, name: RawString, call_flag: u8, force
 /// name (`+0x54`) it queues nothing and returns false; otherwise it queues a copy through `setQueuedCall` and
 /// returns that result. `name` is passed by value and its buffer is released on return, as vanilla does.
 pub(crate) unsafe fn set_queued_call_new(this: u32, name: RawString, call_flag: u8, force: u8) -> bool {
+    #[cfg(feature = "reimplementation-tests")]
+    {
+        if let Some(hook) = set_queued_call_new_override::HOOK.lock().ok().and_then(|hook| *hook) {
+            if let Some(answer) = hook(this, name.begin as u32, name.end as u32, call_flag, force) {
+                unsafe {
+                    free_buffer(name.begin as *mut u8, (name.capacity as usize).wrapping_sub(name.begin as usize), 1);
+                }
+                return answer;
+            }
+        }
+    }
     let set = unsafe { ref_from_memory::<BfBehaviorSet>(this + EMBEDDED_SET) };
     let wanted = unsafe { string_bytes(name.begin as u32, name.end as u32) };
     let current = unsafe { string_bytes(set.name.begin as u32, set.name.end as u32) };
@@ -575,6 +586,16 @@ pub(crate) mod set_bs_override {
     use std::sync::Mutex;
 
     pub type Hook = fn(this: u32, begin: u32, end: u32, call_flag: i8, force: i8, clear_mode: i32) -> Option<bool>;
+    pub static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
+}
+
+/// Hook the live tests install on `setQueuedCallNew`: gets the entity, the name `{begin, end}`, `call_flag` and
+/// `force`, and answers in place of the real call (`None` runs the real one).
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod set_queued_call_new_override {
+    use std::sync::Mutex;
+
+    pub type Hook = fn(this: u32, begin: u32, end: u32, call_flag: u8, force: u8) -> Option<bool>;
     pub static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
 }
 

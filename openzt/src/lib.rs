@@ -274,6 +274,10 @@ mod ztgoalwater;
 mod ztgoaleat;
 /// ztgoalchase module reimplements the vanilla chasing and avoidance goals (Chase, ChaseAnimal, Avoid) in place over vanilla memory.
 mod ztgoalchase;
+/// ztgoalpreattack module reimplements the vanilla animal preattack/defense sub-goal (ZTGoalPreattack) in place over vanilla memory.
+mod ztgoalpreattack;
+/// ztgoalsick module reimplements the vanilla guest-sickness main goal (ZTGoalSick) in place over vanilla memory.
+mod ztgoalsick;
 
 /// ztsoundscape module reimplements the vanilla ZTSoundscape crowd/world ambient-audio crossfade
 /// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours).
@@ -452,6 +456,8 @@ mod zoo_init {
             ztgoalwater::init();
             ztgoaleat::init();
             ztgoalchase::init();
+            ztgoalpreattack::init();
+            ztgoalsick::init();
             ztguide::init();
             ztanimal::init();
             ztanimaltype::init();
