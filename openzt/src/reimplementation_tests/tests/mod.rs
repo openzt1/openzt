@@ -116,6 +116,7 @@ pub(crate) mod ztgoalshow;
 pub(crate) mod ztgoalotherfood;
 pub(crate) mod ztgoalsite;
 pub(crate) mod ztgoallitter;
+pub(crate) mod ztgoalhabitat;
 pub(crate) mod ztguest_leaf;
 pub(crate) mod ztguest_lifecycle;
 pub(crate) mod ztguest_status;

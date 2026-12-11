@@ -319,6 +319,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(BLOCK_SERVICE)]
     unsafe extern "thiscall" fn block_service(this: *const u32, keeper: *const u32, skip_tank_depth_check: bool, check_tank_and_neighbors: bool) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("blockService", &[this as u32, keeper as u32, skip_tank_depth_check as u32, check_tank_and_neighbors as u32]) {
+            return r;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.block_service(keeper as u32, skip_tank_depth_check, check_tank_and_neighbors)
     }
 
@@ -423,6 +427,10 @@ pub mod hooks_zthabitatmgr {
     /// owned-tile list).
     #[detour(GET_RANDOM_TILE)]
     unsafe extern "thiscall" fn get_random_tile(this: *const u32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getRandomTile", &[this as u32]) {
+            return r;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_random_tile()
     }
 
@@ -585,6 +593,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(GET_FOOD_TO_LEAVE)]
     unsafe extern "thiscall" fn get_food_to_leave(this: *const u32, category: u32, include_neighbors: bool) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getFoodToLeave", &[this as u32, category, include_neighbors as u32]) {
+            return r as i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_food_to_leave(category as i32, include_neighbors)
     }
 
@@ -619,6 +631,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(IS_BEING_SERVICED)]
     unsafe extern "thiscall" fn is_being_serviced(this: *const u32) -> u8 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("isBeingServiced", &[this as u32]) {
+            return r as u8;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.is_being_serviced() as u8
     }
 
@@ -634,6 +650,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(GET_NUM_SICKLY_ANIMALS)]
     unsafe extern "thiscall" fn get_num_sickly_animals(this: *const u32, keeper: *const u32, include_neighbors: bool) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getNumSicklyAnimals", &[this as u32, keeper as u32, include_neighbors as u32]) {
+            return r as i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_num_sickly_animals(keeper as u32, include_neighbors)
     }
 
@@ -759,6 +779,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(NEEDS_SHOW_KEEPER)]
     unsafe extern "thiscall" fn needs_show_keeper(this: *const u32, keeper: *const u32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("needsShowKeeper", &[this as u32, keeper as u32]) {
+            return r;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.needs_show_keeper(keeper as u32) as u32
     }
 
@@ -1075,6 +1099,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(NEEDS_SERVICE)]
     unsafe extern "thiscall" fn needs_service(this: *const u32, keeper: *const u32, include_neighbors: bool) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("needsService", &[this as u32, keeper as u32, include_neighbors as u32]) {
+            return r;
+        }
         #[cfg(all(feature = "reimplementation-tests", target_os = "windows"))]
         if NEEDS_SERVICE_REAL_MODE.with(|m| m.get()) {
             return unsafe { NEEDS_SERVICE_DETOUR.call(this, keeper, include_neighbors) };
@@ -1098,6 +1126,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(GET_RANDOM_HUNGRY_ANIMAL)]
     unsafe extern "thiscall" fn get_random_hungry_animal(this: *const u32, keeper: *const u32, include_neighbors: bool, home: *const u32) -> *const i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getRandomHungryAnimal", &[this as u32, keeper as u32, include_neighbors as u32, home as u32]) {
+            return r as *const i32;
+        }
         #[cfg(all(feature = "reimplementation-tests", target_os = "windows"))]
         if GET_RANDOM_HUNGRY_ANIMAL_REAL_MODE.with(|m| m.get()) {
             return unsafe { GET_RANDOM_HUNGRY_ANIMAL_DETOUR.call(this, keeper, include_neighbors, home) };
@@ -1255,6 +1287,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(SET_TIME_LAST_SERVICED)]
     unsafe extern "thiscall" fn set_time_last_serviced(this: *const u32, time: u32, propagate: bool) {
+        #[cfg(feature = "reimplementation-tests")]
+        if super::intercept::habitat_call("setTimeLastServiced", &[this as u32, time, propagate as u32]).is_some() {
+            return;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.set_time_last_serviced(time, propagate)
     }
 
@@ -1272,6 +1308,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(TRIGGER_KEEPER_ARRIVED)]
     unsafe extern "thiscall" fn trigger_keeper_arrived(this: *const u32, keeper: *const u32, scheduled: bool) {
+        #[cfg(feature = "reimplementation-tests")]
+        if super::intercept::habitat_call("triggerKeeperArrived", &[this as u32, keeper as u32, scheduled as u32]).is_some() {
+            return;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.trigger_keeper_arrived(keeper as u32, scheduled)
     }
 
@@ -1465,6 +1505,10 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(GET_NUM_DIRT_TILES)]
     unsafe extern "thiscall" fn get_num_dirt_tiles(this: *const u32, keeper: *const u32) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getNumDirtTiles", &[this as u32, keeper as u32]) {
+            return r as i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_num_dirt_tiles(keeper as u32)
     }
 
@@ -1792,16 +1836,28 @@ pub mod hooks_zthabitatmgr {
 
     #[detour(GET_OUTERMOST_TANK)]
     unsafe extern "thiscall" fn zthabitatmgr_get_outermost_tank(this: *const u32, habitat: *const u32) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("mgrGetOutermostTank", &[this as u32, habitat as u32]) {
+            return r as *const u32;
+        }
         unsafe { ref_from_memory::<ZTHabitatMgr>(this) }.get_outermost_tank(habitat as u32) as *const u32
     }
 
     #[detour(ZTHABITAT_GET_NEEDY_NESTED_TANK)]
     unsafe extern "thiscall" fn get_needy_nested_tank(this: *const u32, keeper: *const u32) -> *const i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getNeedyNestedTank", &[this as u32, keeper as u32]) {
+            return r as *const i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_needy_nested_tank(keeper as u32) as *const i32
     }
 
     #[detour(GET_NEEDY_NESTED_TANK)]
     unsafe extern "thiscall" fn zthabitatmgr_get_needy_nested_tank(this: *const u32, habitat: *const std::ffi::c_void, keeper: *const i32) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("mgrGetNeedyNestedTank", &[this as u32, habitat as u32, keeper as u32]) {
+            return r as *const u32;
+        }
         unsafe { ref_from_memory::<ZTHabitatMgr>(this) }.get_needy_nested_tank(habitat as u32, keeper as u32) as *const u32
     }
 
@@ -1846,6 +1902,10 @@ pub mod hooks_zthabitatmgr {
     /// [`ZTHabitatMgr::check_enter_habitat`]'s own doc comment.
     #[detour(CHECK_ENTER_HABITAT)]
     unsafe extern "stdcall" fn check_enter_habitat(habitat: *const u32, unit: *const u32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("checkEnterHabitat", &[habitat as u32, unit as u32]) {
+            return r;
+        }
         ZTHabitatMgr::check_enter_habitat(habitat as u32, unit as u32)
     }
 
@@ -2121,6 +2181,15 @@ pub(crate) mod intercept {
     pub(crate) static GET_PLATFORM_POS: Mutex<Option<fn(u32) -> Option<[i32; 3]>>> = Mutex::new(None);
     pub(crate) static IS_SHOW_NEIGHBOR: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
     pub(crate) static GET_SHOW_PORTAL: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
+    /// `(entry, args) -> Some(result)` scripts the answer of a `ZTHabitat`/`ZTHabitatMgr` entry point in the keeper goal tests,
+    /// whichever way it is reached (vanilla's own call or Rust). `entry` is the vanilla method name (`mgr`-prefixed for
+    /// `ZTHabitatMgr`'s), `args` are `this` then the arguments as `u32`s. Entries that return nothing treat `Some(_)` as handled.
+    pub(crate) static HABITAT_CALL: Mutex<Option<fn(&str, &[u32]) -> Option<u32>>> = Mutex::new(None);
+
+    pub(super) fn habitat_call(entry: &str, args: &[u32]) -> Option<u32> {
+        let hook = *HABITAT_CALL.lock().unwrap();
+        hook.and_then(|hook| hook(entry, args))
+    }
 
     pub(super) fn get_nearest_clear_water_tile(habitat: u32, ref_tile: u32) -> Option<u32> {
         let hook = *GET_NEAREST_CLEAR_WATER_TILE.lock().unwrap();
