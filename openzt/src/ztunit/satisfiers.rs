@@ -572,6 +572,10 @@ mod satisfier_detours {
 
     #[detour(GET_TARGET_UNIT)]
     unsafe extern "thiscall" fn get_target_unit(this: *const u32) -> i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(target) = super::super::live_support::intercept::get_target_unit(this as u32) {
+            return target as i32;
+        }
         ZTUnit(this as u32).get_target_unit() as i32
     }
 
@@ -632,6 +636,10 @@ mod satisfier_detours {
 
     #[detour(F_WAS_CAUGHT)]
     unsafe extern "thiscall" fn f_was_caught(this: *const u32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(v) = super::super::live_support::intercept::f_was_caught(this as u32) {
+            return u32::from(v);
+        }
         u32::from(ZTUnit(this as u32).f_was_caught())
     }
 

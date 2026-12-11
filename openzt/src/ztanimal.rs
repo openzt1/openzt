@@ -6990,6 +6990,10 @@ mod animal_detours {
 
     #[detour(STOP_CHASE)]
     unsafe extern "thiscall" fn stop_chase(this: *const u32, force: bool) {
+        #[cfg(feature = "reimplementation-tests")]
+        if super::live_support::intercept::stop_chase(this as u32, force) {
+            return;
+        }
         ZTAnimal(this as u32).stop_chase(force);
     }
 
@@ -7247,11 +7251,19 @@ mod animal_detours {
 
     #[detour(IS_PREATTACK)]
     unsafe extern "thiscall" fn is_preattack(this: *const u32, other: i32) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(v) = super::live_support::intercept::is_preattack(this as u32, other as u32) {
+            return v;
+        }
         ZTAnimal(this as u32).is_preattack(other as u32)
     }
 
     #[detour(WITHIN_PREATTACK_RANGE)]
     unsafe extern "thiscall" fn within_preattack_range(this: *const u32, other: i32) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(v) = super::live_support::intercept::within_preattack_range(this as u32, other as u32) {
+            return v;
+        }
         ZTAnimal(this as u32).within_preattack_range(other as u32)
     }
 
@@ -7342,6 +7354,10 @@ mod animal_detours {
 
     #[detour(SET_DYING)]
     unsafe extern "thiscall" fn set_dying(this: *const u32, flag: bool) {
+        #[cfg(feature = "reimplementation-tests")]
+        if super::live_support::intercept::set_dying(this as u32, flag) {
+            return;
+        }
         ZTAnimal(this as u32).set_dying(flag);
     }
 
@@ -8169,10 +8185,34 @@ pub(crate) mod live_support {
 
         /// `(animal, dest_pos_ptr, shortcut) -> Some(ok)`.
         pub(crate) static GET_FEEDING_PATH: Mutex<Option<fn(u32, u32, u8) -> Option<bool>>> = Mutex::new(None);
+        pub(crate) static IS_PREATTACK: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
+        pub(crate) static WITHIN_PREATTACK_RANGE: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
+        pub(crate) static STOP_CHASE: Mutex<Option<fn(u32, bool) -> bool>> = Mutex::new(None);
+        pub(crate) static SET_DYING: Mutex<Option<fn(u32, bool) -> bool>> = Mutex::new(None);
 
         pub(in crate::ztanimal) fn get_feeding_path(animal: u32, dest: u32, shortcut: u8) -> Option<bool> {
             let hook = *GET_FEEDING_PATH.lock().unwrap();
             hook.and_then(|hook| hook(animal, dest, shortcut))
+        }
+
+        pub(in crate::ztanimal) fn is_preattack(animal: u32, other: u32) -> Option<bool> {
+            let hook = *IS_PREATTACK.lock().unwrap();
+            hook.and_then(|hook| hook(animal, other))
+        }
+
+        pub(in crate::ztanimal) fn within_preattack_range(animal: u32, other: u32) -> Option<bool> {
+            let hook = *WITHIN_PREATTACK_RANGE.lock().unwrap();
+            hook.and_then(|hook| hook(animal, other))
+        }
+
+        pub(in crate::ztanimal) fn stop_chase(animal: u32, force: bool) -> bool {
+            let hook = *STOP_CHASE.lock().unwrap();
+            hook.is_some_and(|hook| hook(animal, force))
+        }
+
+        pub(in crate::ztanimal) fn set_dying(animal: u32, flag: bool) -> bool {
+            let hook = *SET_DYING.lock().unwrap();
+            hook.is_some_and(|hook| hook(animal, flag))
         }
     }
 }

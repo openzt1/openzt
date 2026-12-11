@@ -1208,6 +1208,11 @@ impl BFGoal {
         unsafe { f(self.addr()) }
     }
 
+    pub(crate) fn virtual_get_goal_id(&self) -> i32 {
+        let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> i32>(self.addr(), goal_slots::GET_GOAL_ID) };
+        unsafe { f(self.addr()) }
+    }
+
     pub(crate) fn virtual_get_done(&self) -> bool {
         let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(self.addr(), goal_slots::GET_DONE) };
         low_byte_bool(unsafe { f(self.addr()) })

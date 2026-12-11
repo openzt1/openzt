@@ -272,6 +272,8 @@ mod ztgoalscenery;
 mod ztgoalwater;
 /// ztgoaleat module reimplements the vanilla eating and drinking main goals (Eat, EatStanding, EatingStanding, DrinkWater) in place over vanilla memory.
 mod ztgoaleat;
+/// ztgoalchase module reimplements the vanilla chasing and avoidance goals (Chase, ChaseAnimal, Avoid) in place over vanilla memory.
+mod ztgoalchase;
 
 /// ztsoundscape module reimplements the vanilla ZTSoundscape crowd/world ambient-audio crossfade
 /// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours).
@@ -449,6 +451,7 @@ mod zoo_init {
             ztgoalscenery::init();
             ztgoalwater::init();
             ztgoaleat::init();
+            ztgoalchase::init();
             ztguide::init();
             ztanimal::init();
             ztanimaltype::init();

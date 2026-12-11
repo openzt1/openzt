@@ -1965,6 +1965,9 @@ pub(crate) mod live_support {
         pub(crate) static IS_NEED_OR_FUN_SATISFIER: Mutex<Option<fn(u32, u32, *const i32) -> Option<bool>>> = Mutex::new(None);
         pub(crate) static IS_FUN_SATISFIER: Mutex<Option<fn(u32, *const i32) -> Option<bool>>> = Mutex::new(None);
         pub(crate) static IN_FRIENDLY_CHASE: Mutex<Option<fn(u32) -> Option<bool>>> = Mutex::new(None);
+        pub(crate) static GET_TARGET_UNIT: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
+        pub(crate) static FACE_TOWARD_TARGET_UNIT: Mutex<Option<fn(u32) -> bool>> = Mutex::new(None);
+        pub(crate) static F_WAS_CAUGHT: Mutex<Option<fn(u32) -> Option<bool>>> = Mutex::new(None);
         pub(crate) static FIND_PREDATOR: Mutex<Option<fn(u32, bool) -> Option<i32>>> = Mutex::new(None);
         /// `(unit, tile, name, out, range, filter)`.
         pub(crate) static FIND_ANY_SATISFIER: Mutex<Option<fn(u32, u32, u32, u32, i32, i32) -> Option<bool>>> = Mutex::new(None);
@@ -1992,6 +1995,21 @@ pub(crate) mod live_support {
         pub(in crate::ztunit) fn f_zoo_message_tile(unit: u32, id: u32, kind: i32, tile: u32, entity: u32, force: u8) -> bool {
             let hook = *F_ZOO_MESSAGE_TILE.lock().unwrap();
             hook.is_some_and(|hook| hook(unit, id, kind, tile, entity, force))
+        }
+
+        pub(in crate::ztunit) fn get_target_unit(unit: u32) -> Option<u32> {
+            let hook = *GET_TARGET_UNIT.lock().unwrap();
+            hook.and_then(|hook| hook(unit))
+        }
+
+        pub(in crate::ztunit) fn face_toward_target_unit(unit: u32) -> bool {
+            let hook = *FACE_TOWARD_TARGET_UNIT.lock().unwrap();
+            hook.is_some_and(|hook| hook(unit))
+        }
+
+        pub(in crate::ztunit) fn f_was_caught(unit: u32) -> Option<bool> {
+            let hook = *F_WAS_CAUGHT.lock().unwrap();
+            hook.and_then(|hook| hook(unit))
         }
 
         pub(in crate::ztunit) fn is_need_or_fun_satisfier(unit: u32, quadrants: u32, position: *const i32) -> Option<bool> {

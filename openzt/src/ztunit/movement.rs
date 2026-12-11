@@ -535,6 +535,10 @@ mod movement_detours {
 
     #[detour(FACE_TOWARD_TARGET_UNIT)]
     unsafe extern "thiscall" fn face_toward_target_unit(this: *const u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if super::super::live_support::intercept::face_toward_target_unit(this as u32) {
+            return;
+        }
         ZTUnit(this as u32).face_toward_target_unit();
     }
 
