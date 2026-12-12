@@ -8,13 +8,13 @@ use super::*;
 pub(crate) fn run_ztaimgr_f_move_reverse_f_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTAIMGR_F_MOVE_REVERSE_F";
     let mut failures: Vec<String> = Vec::new();
-    let reverse = unsafe { std::mem::transmute::<u32, unsafe extern "thiscall" fn(u32, *const u32, u32) -> u32>(0x004a_75a7) };
+    let reverse = unsafe { openzt_detour::generated::bfaimgr::F_MOVE_REVERSE_F.hooked() };
     let marker = std::hint::black_box(0x1357_9bdfu32);
     for params in [&[][..], &["only"][..], &["a", "b", "c"][..]] {
         let call = Call::new("fMoveReverse", params);
-        let result = unsafe { reverse(0x1000, call.ptr(), 0) };
-        if result as u8 != 0 {
-            failures.push(format!("{} parameters: result {result:#x}, expected 0", params.len()));
+        let result = unsafe { reverse(0x1000 as *const u32, call.ptr(), std::ptr::null()) };
+        if result {
+            failures.push(format!("{} parameters: result {result}, expected false", params.len()));
         }
     }
     if std::hint::black_box(marker) != 0x1357_9bdf {

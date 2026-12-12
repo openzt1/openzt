@@ -1,3 +1,4 @@
+use crate::util::function_at;
 use std::{
     collections::BTreeMap,
     sync::{LazyLock, Mutex, MutexGuard, PoisonError},
@@ -187,7 +188,7 @@ impl ZTShowMgr {
             if show != 0 {
                 let vtable: u32 = get_from_memory(show);
                 let slot: u32 = get_from_memory(vtable + 0x20);
-                let update_fn: unsafe extern "thiscall" fn(*const u32) = unsafe { std::mem::transmute(slot) };
+                let update_fn: unsafe extern "thiscall" fn(*const u32) = unsafe { function_at(slot) };
                 unsafe { update_fn(show as *const u32) };
             }
         }

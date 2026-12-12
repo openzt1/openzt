@@ -81,6 +81,11 @@ IF "%~1"=="--wait" (
     SHIFT
     GOTO parse_loop
 )
+IF "%~1"=="--perf-stats" (
+    SET CARGO_ARGS=!CARGO_ARGS! --features perf-stats
+    SHIFT
+    GOTO parse_loop
+)
 IF "%~1"=="--" (
     SET PARSING_CARGO_ARGS=1
     SHIFT
@@ -143,7 +148,7 @@ cargo build --manifest-path !MANIFEST_PATH! --lib --target=i686-pc-windows-msvc 
 IF !errorlevel! NEQ 0 (
     echo.
     echo Build failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -204,8 +209,7 @@ REM ============================================================
 REM Live-Memory-Mut Audit
 REM ============================================================
 REM Fails if production code calls mut_from_memory::<T> for any T carrying a LiveMemory marker - see
-REM openzt/scripts/check-live-memory-mut.sh's own header comment, and
-REM openzt/plans/live-memory-mut-self-removal-plan.md for the full miscompile story this guards against.
+REM openzt/scripts/check-live-memory-mut.sh's own header comment for the full miscompile story this guards against.
 
 :audit_live_memory_mut
 SET GIT_BASH=
@@ -234,7 +238,7 @@ SET SOURCE_DLL=target\i686-pc-windows-msvc\!BUILD_TYPE!\!DLL_NAME!
 REM Check source exists
 IF NOT EXIST "!SOURCE_DLL!" (
     echo Error: Built DLL not found at !SOURCE_DLL!
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b 1
 )
 
@@ -264,7 +268,7 @@ copy "!SOURCE_DLL!" "C:\Program Files (x86)\Microsoft Games\Zoo Tycoon\!DEST_NAM
 IF !errorlevel! NEQ 0 (
     echo.
     echo Copy failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -304,8 +308,7 @@ REM Builds the test DLL (release), copies it in as res-openzttest.dll, then laun
 REM directly under cdb non-interactively (-G, no initial breakpoint stop) so a crash that
 REM reproduces automatically (e.g. off the reimplementation-tests battery, no manual play needed)
 REM is caught, its register/stack state dumped, and the process quit - all without a debugger
-REM window to babysit. See openzt/plans/ztshowscriptmgr-open-items.md item 10 for the technique
-REM this automates.
+REM window to babysit.
 
 :crash_capture
 SHIFT
@@ -507,7 +510,7 @@ cargo rustdoc --manifest-path openzt/Cargo.toml --lib --target i686-pc-windows-m
 IF !errorlevel! NEQ 0 (
     echo.
     echo Documentation generation failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -538,7 +541,7 @@ IF "!CONSOLE_ARGS!"=="" (
 IF !errorlevel! NEQ 0 (
     echo.
     echo Console failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -575,7 +578,7 @@ cargo check --manifest-path !CHECK_MANIFEST! --target i686-pc-windows-msvc !CHEC
 IF !errorlevel! NEQ 0 (
     echo.
     echo Cargo check failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -609,7 +612,7 @@ cargo clippy --manifest-path !CLIPPY_MANIFEST! --target i686-pc-windows-msvc !CL
 IF !errorlevel! NEQ 0 (
     echo.
     echo Clippy found issues
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -637,7 +640,7 @@ cargo test --manifest-path openzt/Cargo.toml --target i686-pc-windows-msvc !TEST
 IF !errorlevel! NEQ 0 (
     echo.
     echo Tests failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -665,7 +668,7 @@ cargo update --workspace !UPDATE_ARGS!
 IF !errorlevel! NEQ 0 (
     echo.
     echo Cargo update failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -692,7 +695,7 @@ cargo tree --workspace !TREE_ARGS!
 IF !errorlevel! NEQ 0 (
     echo.
     echo Cargo tree failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -752,6 +755,7 @@ echo.
 echo Build/Run Flags:
 echo   --release      Build with release optimizations
 echo   --test         Build the test DLL (openzt-test-dll)
+echo   --perf-stats   Build with per-detour timing (Lua: perf_stats(), perf_stats_save(path), perf_stats_reset())
 echo   --wait         Wait for Zoo Tycoon to exit before returning
 echo   -- ^<args^>      Forward additional arguments to cargo
 echo.

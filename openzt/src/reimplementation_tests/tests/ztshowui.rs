@@ -154,8 +154,7 @@ pub(crate) fn run_ztshowui_fill_trick_lists_live_test(failure_log: &mut Option<s
     }
 
     // FILL_TRICK_LISTS (0x004751dc, ztui_showpanel::FILL_TRICK_LISTS).
-    let fill_trick_lists_hooked = unsafe { std::mem::transmute::<u32, extern "stdcall" fn()>(0x004751dcu32) };
-    fill_trick_lists_hooked();
+    unsafe { openzt_detour::generated::ztui_showpanel::FILL_TRICK_LISTS.hooked()() };
     if let Some(log_file) = failure_log {
         let _ = log_file.write_all(format!("CHECKPOINT {} post-fill\n", test_name).as_bytes());
     }
@@ -195,8 +194,7 @@ pub(crate) fn run_ztshowui_fill_trick_lists_live_test(failure_log: &mut Option<s
     // comment for the known, temporary, cosmetic-only inaccuracy this trades in) - this call is
     // expected to complete safely now regardless of whether the committed species already has a
     // registered script.
-    let copy_list_to_script_hooked = unsafe { std::mem::transmute::<u32, extern "stdcall" fn() -> u32>(0x00475d92u32) };
-    let copy_result = copy_list_to_script_hooked();
+    let copy_result = unsafe { openzt_detour::generated::standalone::COPY_LIST_TO_SCRIPT.hooked()() };
     if let Some(log_file) = failure_log {
         let _ = log_file.write_all(format!("CHECKPOINT {} post-copy result={}\n", test_name, copy_result).as_bytes());
     }

@@ -15,6 +15,7 @@
 //! manager's per-tile ownership grid, or that recalculates, stays on vanilla; this module calls
 //! `recalculateCharacteristics` through its (un-detoured) address.
 
+use crate::util::function_at;
 use openzt_detour::generated::{
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     ztviewingarea::{
@@ -314,7 +315,7 @@ fn animal_species_id(entity: u32) -> i32 {
     let type_object = get_from_memory::<u32>(entity + ENTITY_TYPE_OBJECT_OFFSET);
     let vtable = get_from_memory::<u32>(type_object);
     let target = get_from_memory::<u32>(vtable + VTABLE_SPECIES_ID_SLOT);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> i32>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32) -> i32>(target) };
     f(type_object)
 }
 

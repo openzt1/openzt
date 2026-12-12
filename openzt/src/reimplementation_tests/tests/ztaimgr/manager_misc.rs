@@ -11,8 +11,7 @@ pub(crate) fn run_ztaimgr_f_play_set_tank_test(failure_log: &mut Option<std::fs:
     let test_name = "ZTAIMGR_F_PLAY_SET_TANK";
     let mut failures: Vec<String> = Vec::new();
     let fixture = Fixture::new();
-    type VanillaTank = unsafe extern "stdcall" fn(i32, *const std::ffi::c_void) -> u32;
-    let real: VanillaTank = unsafe { std::mem::transmute::<usize, VanillaTank>(0x005b_2be5) };
+    let real = unsafe { openzt_detour::generated::ztaimgr::F_PLAY_SET_TANK_F.hooked() };
 
     for count in [0usize, 1, 3, 4] {
         let params: Vec<&str> = vec!["tankA"; count];

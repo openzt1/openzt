@@ -1,4 +1,6 @@
-//! Compares real vanilla `BFUnit::getMoveAnimSpeed` (`0x4a9e00`) against its Rust reimplementation (production
+//! `BFUnit` live tests. The layout test checks `BFUnitTail`'s offsets against a unit the real constructor built.
+//!
+//! The animation tests compare real vanilla `BFUnit::getMoveAnimSpeed` (`0x4a9e00`) against its Rust reimplementation (production
 //! file `openzt/src/bfunit.rs`) on units built by the real `BFEntity` constructor whose vtable is replaced by one
 //! whose speed slots return distinct values. It runs against the live `ZTAIMgr`, whose predicates classify the
 //! deepest behavior set's parsed call, so it needs a loaded zoo.
@@ -11,7 +13,7 @@ use openzt_detour::generated::bfunit::{GET_MOVE_ANIM_SPEED, GET_MOVE_ANIM_SYMBOL
 
 use crate::bfbehaviorset::live_support as bfbehaviorset_live_support;
 use crate::bfentity::{live_support as bfentity_live_support, BFENTITY_SIZE};
-use crate::bfunit::live_support as bfunit_live_support;
+use crate::bfunit::{bfunit_offsets, live_support as bfunit_live_support, MOVE_MODE_PATH};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::util::get_from_memory;
 
@@ -49,6 +51,41 @@ pub(crate) fn run_bfunit_detours_enabled_test(failure_log: &mut Option<std::fs::
         }
         true
     }
+}
+
+/// `BFUNIT_STANDALONE_LAYOUT_LIVE` - the fields the real constructor initialises are where `BFUnitTail` puts them, and
+/// the unit tears down through the real destructor.
+pub(crate) fn run_bfunit_standalone_layout_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFUNIT_STANDALONE_LAYOUT_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let unit = bfunit_live_support::build_standalone_unit(0);
+    let word = |offset: u32| get_from_memory::<u32>(unit.0 + offset);
+    let mut expect = |name: &str, actual: u32, expected: u32| {
+        if actual != expected {
+            failures.push(format!("{name}: {actual:#x}, expected {expected:#x}"));
+        }
+    };
+
+    let sentinel = word(bfunit_offsets::PATH_LIST);
+    expect("path list sentinel next", get_from_memory(sentinel), sentinel);
+    expect("path list sentinel previous", get_from_memory(sentinel + 4), sentinel);
+    expect("field_158", word(bfunit_offsets::FIELD_158), 0);
+    expect("cog goal owner", word(bfunit_offsets::COG_GOAL_OWNER), unit.0);
+    expect("move mode", word(bfunit_offsets::MOVE_MODE), MOVE_MODE_PATH);
+    expect("move owner", word(bfunit_offsets::MOVE_OWNER), unit.0);
+    expect("move object", word(bfunit_offsets::MOVE_OBJECT), 0);
+    for axis in 0..3 {
+        expect("destination", word(bfunit_offsets::DESTINATION + axis * 4), 0);
+    }
+    let begin = word(bfunit_offsets::MOVE_TARGET_BEGIN);
+    let capacity = word(bfunit_offsets::MOVE_TARGET_CAPACITY);
+    expect("move target end", word(bfunit_offsets::MOVE_TARGET_END), begin);
+    if begin == 0 || capacity <= begin {
+        failures.push(format!("move target has no buffer: begin {begin:#x} capacity {capacity:#x}"));
+    }
+
+    bfunit_live_support::destroy_standalone_unit(unit);
+    finish_test(test_name, failures, failure_log)
 }
 
 fn build_unit(chain: &[&[u8]], deepest_call: &str) -> u32 {

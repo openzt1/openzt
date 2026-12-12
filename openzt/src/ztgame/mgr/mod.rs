@@ -192,7 +192,7 @@ mod gamemgr_finance_detours {
     }
 }
 
-/// Stage 5 of `plans/ztgamemgr-vanilla-storage-migration-plan.md`: swaps `ZTGameMgr`'s own allocator
+/// Swaps `ZTGameMgr`'s own allocator
 /// from vanilla `operator_new`/`operator_delete` to Rust's global allocator (`Box`) - the change that
 /// actually moves `GLOBAL_ZTGameMgr` off vanilla storage, rather than porting equivalent logic that
 /// still runs on top of it (Stages 1-4). Confirmed safe to pursue before landing this: a full static

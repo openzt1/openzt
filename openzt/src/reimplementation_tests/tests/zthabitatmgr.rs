@@ -7,7 +7,6 @@ use openzt_detour::generated::{
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION_0, WORLD_TO_TILE},
     standalone::OPERATOR_NEW,
-    ztanimal::CAN_SERVICE as ZTANIMAL_CAN_SERVICE,
     zthabitat, zthabitatmgr, ztui_general::GET_MAPVIEW as ZTUI_GENERAL_GET_MAPVIEW, ztviewingarea,
 };
 use std::fmt::Debug;
@@ -2158,6 +2157,60 @@ pub(crate) fn run_zthabitatmgr_add_habitat_roundtrip_live_test(failure_log: &mut
     }
 }
 
+/// Ownership state of the live zoo that a test creating or removing a habitat on the entrance plaza can disturb: the
+/// manager's pending ("world") habitat slot, every ownership-grid cell and every tile's `+0x85` flag byte. A habitat built
+/// there floods the world habitat's region and takes its cells; destroying that habitat clears them to `0`, leaving the
+/// world habitat's own tile list intact but unreferenced from the grid, a state the game never reaches. [`Self::restore`]
+/// puts the grid back so later tests run on the zoo the game loaded.
+struct HabitatGridSnapshot {
+    pending: u32,
+    pending_size: i32,
+    cells: Vec<(u32, [u32; 10])>,
+    tile_flags: Vec<(u32, u8)>,
+}
+
+impl HabitatGridSnapshot {
+    fn capture() -> Self {
+        let mgr_ptr = globals().zthabitatmgr_ptr() as u32;
+        let mgr = globals().zthabitatmgr();
+        let world = globals().ztworldmgr();
+        let pending: u32 = get_from_memory(mgr_ptr + 0x18);
+        let pending_size = if pending == 0 { 0 } else { unsafe { ref_from_memory::<ZTHabitat>(pending) }.get_size(false) };
+        let (mut cells, mut tile_flags) = (Vec::new(), Vec::new());
+        for y in 0..world.map_y_size {
+            for x in 0..world.map_x_size {
+                if let Some(cell) = mgr.get_habitat_cell_addr(x as i32, y as i32) {
+                    cells.push((cell, std::array::from_fn(|k| get_from_memory::<u32>(cell + k as u32 * 4))));
+                }
+                let tile = world.get_tile_ptr(x, y);
+                tile_flags.push((tile + 0x85, get_from_memory::<u8>(tile + 0x85)));
+            }
+        }
+        Self { pending, pending_size, cells, tile_flags }
+    }
+
+    /// Writes the snapshot back and returns a failure message when the world habitat did not survive the test (its owned
+    /// tile count changed or the pending slot was left holding a different habitat before the restore).
+    fn restore(&self, failures: &mut Vec<String>) {
+        let mgr_ptr = globals().zthabitatmgr_ptr() as u32;
+        for (cell, words) in &self.cells {
+            for (k, word) in words.iter().enumerate() {
+                save_to_memory::<u32>(cell + k as u32 * 4, *word);
+            }
+        }
+        for (addr, flags) in &self.tile_flags {
+            save_to_memory::<u8>(*addr, *flags);
+        }
+        save_to_memory::<u32>(mgr_ptr + 0x18, self.pending);
+        if self.pending != 0 {
+            let size = unsafe { ref_from_memory::<ZTHabitat>(self.pending) }.get_size(false);
+            if size != self.pending_size {
+                failures.push(format!("the world habitat owned {} tiles before and {size} after the test", self.pending_size));
+            }
+        }
+    }
+}
+
 /// `ZTHABITATMGR_REMOVE_HABITAT_MATCHES_REAL_LIVE`: removes disposable habitats (real `operator_new` +
 /// real vanilla constructor at the zoo-entrance tile) through real vanilla `removeHabitat` and through
 /// the port, for three shapes: an array member, a habitat never added (both must return without
@@ -2177,6 +2230,7 @@ pub(crate) fn run_zthabitatmgr_remove_habitat_matches_real_live_test(failure_log
         return false;
     }
     let dirty_addr = get_module_base("zoo.exe") as u32 + crate::zthabitat::support::HABITAT_LIST_DIRTY_RVA;
+    let snapshot = HabitatGridSnapshot::capture();
 
     #[derive(PartialEq, Debug)]
     struct Outcome {
@@ -2218,6 +2272,7 @@ pub(crate) fn run_zthabitatmgr_remove_habitat_matches_real_live_test(failure_log
             failures.push(format!("{}: real={:?}, port={:?}", label, real, port));
         }
     }
+    snapshot.restore(&mut failures);
 
     finish_test(test_name, failures, failure_log)
 }
@@ -2233,17 +2288,17 @@ pub(crate) fn run_zthabitatmgr_remove_habitat_matches_real_live_test(failure_log
 /// both tile arguments unconditionally at `+0x3c`/`+0x40`) with a null tile and crashes
 /// (`0xc0000005` at `zoo.exe+0x14579`, inside `getPathCost`) - a bad test input, not a genuine
 /// `create_habitat` bug. Using the zoo-entrance tile for `resize_tile_ptr` is safe here specifically
-/// because that tile is real vanilla's own entrance plaza, never enclosed by any exhibit, so
-/// `get_habitat_ptr` on it resolves to `0` and `create_habitat`'s own `resize_target_ptr != 0` guard
-/// skips the `resize`/`setDirtyCharacteristics` calls entirely - this test would need a different tile
-/// choice if the entrance ever became habitat-owned. Passes a real
+/// because that tile is real vanilla's own entrance plaza, never enclosed by any exhibit: it belongs to the
+/// world habitat, which owns all ground outside the exhibits. The new habitat floods that region and takes
+/// its cells, and destroying it clears them, so the test snapshots the ownership grid first and restores it
+/// ([`HabitatGridSnapshot`]); the world habitat itself is left alone. Passes a real
 /// [`crate::vanilla_string::VanillaString`] as `name_ptr` to take the `ZTHabitat::setName` branch
 /// instead of `nameHabitat`, which can pop a real modal "New Exhibit Name" dialog - fatal for automated
 /// testing.
 ///
 /// Confirms `exhibit_array` grew by exactly one, then removes the new habitat again via real vanilla's
-/// own un-ported `ZTHabitatMgr::removeHabitat` (`REMOVE_HABITAT_0`) so the live zoo's exhibit count is
-/// unchanged for every other test in this battery - same cleanup discipline as
+/// own un-ported `ZTHabitatMgr::removeHabitat` (`REMOVE_HABITAT_0`) so the live zoo's exhibit count and
+/// ownership grid are unchanged for every other test in this battery - same cleanup discipline as
 /// [`run_zthabitatmgr_add_habitat_roundtrip_live_test`].
 pub(crate) fn run_zthabitatmgr_create_habitat_smoke_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITATMGR_CREATE_HABITAT_SMOKE_LIVE";
@@ -2258,6 +2313,8 @@ pub(crate) fn run_zthabitatmgr_create_habitat_smoke_live_test(failure_log: &mut 
     }
 
     let len_before = habitat_mgr.exhibit_array().len();
+    let snapshot = HabitatGridSnapshot::capture();
+    let destructs_before = crate::zthabitat::habitat::DESTRUCT_CALLS.load(std::sync::atomic::Ordering::Relaxed);
     let vanilla_name = crate::vanilla_string::VanillaString::new("OpenZT Test Habitat");
 
     if let Some(log_file) = failure_log {
@@ -2279,6 +2336,11 @@ pub(crate) fn run_zthabitatmgr_create_habitat_smoke_live_test(failure_log: &mut 
             failures.push(format!("exhibit_array length after cleanup: expected {}, got {}", len_before, len_final));
         }
     }
+    let destructs = crate::zthabitat::habitat::DESTRUCT_CALLS.load(std::sync::atomic::Ordering::Relaxed) - destructs_before;
+    if destructs != 1 {
+        failures.push(format!("create and remove destroyed {destructs} habitats, expected 1 (the world habitat must survive)"));
+    }
+    snapshot.restore(&mut failures);
 
     if failures.is_empty() {
         write_success_line(failure_log, test_name);
@@ -4966,8 +5028,7 @@ pub(crate) fn run_habitat_add_baby_born_bonus_live_test(failure_log: &mut Option
     }
 }
 
-/// Multi-reimplementation integration test (stage 32 of
-/// `openzt/plans/zthabitat-additional-functions-plan.md`): drives the population/demographics
+/// Multi-reimplementation integration test: drives the population/demographics
 /// reimplementations together over the live zoo's own habitats, so a disagreement between two getters
 /// of one side surfaces as a failed cross-getter invariant rather than only a real-vs-reimpl diff.
 /// Real vanilla is called before the reimplementation everywhere (the established
@@ -5344,8 +5405,7 @@ fn adjacent_clear_candidates(habitat_mgr: &ZTHabitatMgr, world: &crate::ztworldm
     candidates
 }
 
-/// Multi-reimplementation integration test (stage 33 of
-/// `openzt/plans/zthabitat-additional-functions-plan.md`): drives the terrain-passability /
+/// Multi-reimplementation integration test: drives the terrain-passability /
 /// clear-tile navigation reimplementations together over the live zoo's own habitats, asserting
 /// cross-getter contracts per side rather than re-asserting the per-draw LCG slot fidelity each
 /// per-function live test already pins (stage 11's "may only need the remaining cross-function
@@ -5712,8 +5772,7 @@ pub(crate) fn run_habitat_terrain_passability_multi_reimpl_live_test(failure_log
     }
 }
 
-/// Multi-reimplementation integration test (stage 34 of
-/// `openzt/plans/zthabitat-additional-functions-plan.md`): drives the gate-navigation
+/// Multi-reimplementation integration test: drives the gate-navigation
 /// reimplementations together over the live zoo's own habitats, asserting cross-getter contracts
 /// per side rather than re-asserting the per-draw LCG slot fidelity the per-function live tests
 /// already pin (the same scoping [`run_habitat_terrain_passability_multi_reimpl_live_test`] used).
@@ -6927,7 +6986,7 @@ fn assert_keeper_arrival_flagged_set_pass(
         }
         if written
             && !expected_set.contains(&animal_ptr)
-            && low_byte_bool(unsafe { ZTANIMAL_CAN_SERVICE.original()(animal_ptr as *const u32, keeper_ptr as *const u32) })
+            && low_byte_bool(crate::ztanimal::live_support::real::can_service(animal_ptr as u32, keeper_ptr as u32))
         {
             expected_set.push(animal_ptr);
         }
@@ -7005,7 +7064,7 @@ fn assert_trigger_keeper_arrived_pass(
         }
     }
     for &(animal_ptr, before, written) in &flag_snapshots {
-        let passes = low_byte_bool(unsafe { ZTANIMAL_CAN_SERVICE.original()(animal_ptr as *const u32, keeper_ptr as *const u32) });
+        let passes = low_byte_bool(crate::ztanimal::live_support::real::can_service(animal_ptr as u32, keeper_ptr as u32));
         let expected = if written && passes { 1 } else { before };
         let actual: u8 = get_from_memory(animal_ptr + 0x39c);
         if actual != expected {
@@ -7023,9 +7082,8 @@ fn assert_trigger_keeper_arrived_pass(
     }
 }
 
-/// Multi-reimplementation integration test (stage 37 of
-/// `openzt/plans/zthabitat-additional-functions-plan.md`, the plan's last): drives the Stage 26-31
-/// reimplementations together over the live zoo's own habitats - global exhibit census, show
+/// Multi-reimplementation integration test: drives the
+/// related reimplementations together over the live zoo's own habitats - global exhibit census, show
 /// topology, portal transit - so a disagreement between two reimplementations of one side surfaces
 /// as a failed cross-getter invariant rather than only a real-vs-reimpl diff. Real vanilla is called
 /// before the reimplementation everywhere; legs run in order, the mutating leg last (Stage 36
@@ -12641,7 +12699,7 @@ fn compare_tree_shapes(a: u32, a_parent: u32, b: u32, b_parent: u32) -> Result<u
 
 /// `ZTHABITAT_NEIGHBOR_SET_INSERT_CLEAR_MATCHES_REAL`: drives the port's `rb_set_insert`/`rb_tree_clear`
 /// (behind `addAmphibiousNeighbor`/`addShowNeighbor`/`clear*Neighbors`) against real vanilla's generic
-/// `std::set<ptr>::insert` (`AI_cls_0x404fd6::meth_0x5b355e`, `0x005b355e`, `thiscall(container, out*,
+/// `std::set<ptr>::insert` (`thiscall(container, out*,
 /// key*)`, `RET 8`) on two standalone sets fed the same ascending, descending and pseudo-random key
 /// sequences (with duplicates). After every insert the inserted flag and the whole tree shape (colours,
 /// keys, links, header min/max, size) must agree; afterwards the port clears both and the empty header
@@ -12650,8 +12708,7 @@ fn compare_tree_shapes(a: u32, a_parent: u32, b: u32, b_parent: u32) -> Result<u
 pub(crate) fn run_neighbor_set_insert_clear_matches_real_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use crate::vanilla_rbtree::{rb_set_insert, rb_tree_clear};
     let test_name = "ZTHABITAT_NEIGHBOR_SET_INSERT_CLEAR_MATCHES_REAL";
-    type VanillaInsert = unsafe extern "thiscall" fn(u32, *mut u32, *const u32) -> u32;
-    let vanilla_insert: VanillaInsert = unsafe { std::mem::transmute::<usize, VanillaInsert>(0x005b355e) };
+    let vanilla_insert = unsafe { openzt_detour::generated::msvc_std_setptr::INSERT_0X5B355E.original() };
 
     let mut sequences: Vec<(&str, Vec<u32>)> = Vec::new();
     sequences.push(("ascending", (1..=64).map(|i| 0x1000 + i * 0x10).collect()));
@@ -12673,7 +12730,7 @@ pub(crate) fn run_neighbor_set_insert_clear_matches_real_test(failure_log: &mut 
         for (index, &key) in keys.iter().enumerate() {
             let port_inserted = rb_set_insert(port.container_addr(), key);
             let mut out = [0u32; 2];
-            unsafe { vanilla_insert(real.container_addr(), out.as_mut_ptr(), &key as *const u32) };
+            unsafe { vanilla_insert(real.container_addr() as *const u32, out.as_mut_ptr().cast(), &key) };
             let real_inserted = (out[1] & 0xff) != 0;
             total_inserts += 1;
             if port_inserted != real_inserted {
@@ -13539,7 +13596,6 @@ const EVAL06_EDGE_HABITATS: usize = 12;
 /// union, the de-duplicated overlap, and how many neighbour animals pass the home-habitat gate
 /// (`home == 0 || home == habitat`) versus are filtered by it.
 pub(crate) fn run_scenario_goal_eval06_matches_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use openzt_detour::generated::ztanimal::GET_HABITAT_RATING as ZTANIMAL_GET_HABITAT_RATING;
     use std::collections::{BTreeMap, BTreeSet};
 
     let test_name = "ZTHABITAT_SCENARIO_GOAL_EVAL06_MATCHES_REAL_LIVE";
@@ -13550,7 +13606,7 @@ pub(crate) fn run_scenario_goal_eval06_matches_real_live_test(failure_log: &mut 
     if all_animals.is_empty() {
         return finish_test(test_name, vec!["no live animals found".to_string()], failure_log);
     }
-    let animal_home = |animal: u32| unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(0x004161da)(animal) };
+    let animal_home = |animal: u32| unsafe { openzt_detour::generated::ztanimal::GET_HOME_HABITAT.original()(animal as *const u32) as u32 };
     let neighbor_keys = |habitat_ptr: u32, set_offset: u32| -> BTreeSet<u32> {
         neighbour_store::members(habitat_ptr, if set_offset == 0x8 { NeighbourSet::Amphibious } else { NeighbourSet::Show }).into_iter().collect()
     };
@@ -13653,7 +13709,7 @@ pub(crate) fn run_scenario_goal_eval06_matches_real_live_test(failure_log: &mut 
                 }
             }
             for animal in animals_of(habitat_ptr).into_iter().chain(union.iter().flat_map(|&nb| animals_of(nb))) {
-                ratings.insert(unsafe { ZTANIMAL_GET_HABITAT_RATING.original()(animal as *const u32, habitat_ptr as *const u32) });
+                ratings.insert(crate::ztanimal::live_support::real::get_habitat_rating(animal as u32, habitat_ptr as u32));
             }
             // Would a missing de-duplication change this habitat's goal-free average? Average of the
             // home-gated animals with the union counted once vs with overlapping neighbours counted twice.
@@ -13663,7 +13719,7 @@ pub(crate) fn run_scenario_goal_eval06_matches_real_live_test(failure_log: &mut 
                     let home = animal_home(animal);
                     if home == 0 || home == habitat_ptr {
                         count += 1;
-                        sum += unsafe { ZTANIMAL_GET_HABITAT_RATING.original()(animal as *const u32, habitat_ptr as *const u32) };
+                        sum += crate::ztanimal::live_support::real::get_habitat_rating(animal as u32, habitat_ptr as u32);
                     }
                 }
                 (count > 0).then(|| sum / count)
@@ -14875,8 +14931,8 @@ pub(crate) fn run_habitat_egg_service_matches_real_live_test(failure_log: &mut O
 
         for &staff_ptr in &staff {
             for &egg in &eggs {
-                let can_service = low_byte_bool(unsafe { openzt_detour::generated::ztanimal::CAN_SERVICE.original()(egg as *const u32, staff_ptr as *const u32) });
-                let sickly = low_byte_bool(unsafe { openzt_detour::generated::ztanimal::IS_SICKLY.original()(egg as *const u32) });
+                let can_service = low_byte_bool(crate::ztanimal::live_support::real::can_service(egg as u32, staff_ptr as u32));
+                let sickly = unsafe { openzt_detour::generated::ztanimal::IS_SICKLY.original()(egg as *const u32) };
                 if can_service {
                     serviceable_pairs += 1;
                 }
@@ -14902,12 +14958,12 @@ pub(crate) fn run_habitat_egg_service_matches_real_live_test(failure_log: &mut O
                                 egg,
                                 get_from_memory::<u8>(egg + ANIMAL_EGG_FLAG_OFFSET),
                                 get_from_memory::<i32>(egg + 0x2b8),
-                                low_byte_bool(unsafe { openzt_detour::generated::ztanimal::CAN_SERVICE.original()(egg as *const u32, staff_ptr as *const u32) }),
+                                low_byte_bool(crate::ztanimal::live_support::real::can_service(egg as u32, staff_ptr as u32)),
                                 ZTHabitat::keeper_lists_animal(staff_ptr, egg),
                                 tile,
                                 if tile != 0 { get_from_memory::<u8>(tile + 0x85) } else { 0 },
                                 if tile != 0 { get_from_memory::<u8>(tile + 0x83) } else { 0 },
-                                low_byte_bool(unsafe { openzt_detour::generated::ztanimal::IS_SICKLY.original()(egg as *const u32) }),
+                                unsafe { openzt_detour::generated::ztanimal::IS_SICKLY.original()(egg as *const u32) },
                             )
                         })
                         .collect();

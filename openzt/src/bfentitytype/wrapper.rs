@@ -20,7 +20,7 @@ pub(crate) fn get_bfentitytype(address: u32) -> Result<Box<dyn EntityType>, Stri
     let entity_type_vtable: u32 = get_from_memory(address);
     let entity: Box<dyn EntityType> = match ZTEntityTypeClass::from(entity_type_vtable) {
         ZTEntityTypeClass::Animal => Box::new(get_from_memory::<ZTAnimalType>(address)),
-        ZTEntityTypeClass::Ambient => Box::new(get_from_memory::<ZTUnitType>(address)),
+        ZTEntityTypeClass::Ambient => Box::new(get_from_memory::<ZTAmbientType>(address)),
         ZTEntityTypeClass::Guest => Box::new(get_from_memory::<ZTGuestType>(address)),
         ZTEntityTypeClass::Fence => Box::new(get_from_memory::<ZTFenceType>(address)),
         ZTEntityTypeClass::TourGuide => Box::new(get_from_memory::<ZTGuideType>(address)),
