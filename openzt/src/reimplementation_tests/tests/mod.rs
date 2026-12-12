@@ -122,6 +122,7 @@ pub(crate) mod ztgoalkeepercare;
 pub(crate) mod ztgoalrescue;
 pub(crate) mod ztgoalmaint;
 pub(crate) mod ztgoalfence;
+pub(crate) mod ztgoaltankupkeep;
 pub(crate) mod ztguest_leaf;
 pub(crate) mod ztguest_lifecycle;
 pub(crate) mod ztguest_status;

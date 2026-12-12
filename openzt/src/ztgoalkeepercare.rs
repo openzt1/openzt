@@ -34,7 +34,6 @@ use openzt_detour::{
             CONSTRUCTOR as CLEANING_DIRT_CONSTRUCTOR, GET_TYPE as CLEANING_DIRT_GET_TYPE,
             INIT as CLEANING_DIRT_INIT,
         },
-        ztgoalcleantank::VECTOR_PUSH_BACK_0X270 as ZTSTAFF_PUSH_UNREACHABLE_TARGET,
         ztgoalhealanimal::{
             CHECK_DONE as HEAL_ANIMAL_CHECK_DONE, COMPLETE as HEAL_ANIMAL_COMPLETE,
             CONSTRUCTOR as HEAL_ANIMAL_CONSTRUCTOR, DECIDE as HEAL_ANIMAL_DECIDE,
@@ -61,6 +60,7 @@ use crate::{
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
     vanilla_string::{self, VanillaString},
+    ztgoaltankupkeep::ZTSTAFF_ADD_INVALID_ENTITY,
 };
 
 /// Vtable RVAs (`va - 0x00400000`).
@@ -332,7 +332,7 @@ impl HealAnimalGoal {
 
         // Vanilla builds and passes the stripped debug string "Couldn't reach animal to heal" to ::nullsub.
         let animal_id = get_from_memory::<u32>(animal + ENTITY_ID_124);
-        let _ = unsafe { ZTSTAFF_PUSH_UNREACHABLE_TARGET.hooked()(keeper as *const u32, animal_id) };
+        let _ = unsafe { ZTSTAFF_ADD_INVALID_ENTITY.hooked()(keeper as *const u32, animal_id) };
         keeper_set_goal_tile(keeper, 0, 1);
         self.as_bf_goal().virtual_clear();
         display_cannot_reach_message(keeper, animal);

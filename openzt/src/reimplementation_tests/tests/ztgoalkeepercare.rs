@@ -21,7 +21,6 @@ use openzt_detour::{
             CONSTRUCTOR as CLEANING_DIRT_CONSTRUCTOR, GET_TYPE as CLEANING_DIRT_GET_TYPE,
             INIT as CLEANING_DIRT_INIT,
         },
-        ztgoalcleantank::VECTOR_PUSH_BACK_0X270 as ZTSTAFF_PUSH_UNREACHABLE_TARGET,
         ztgoalhealanimal::{
             CHECK_DONE as HEAL_ANIMAL_CHECK_DONE, COMPLETE as HEAL_ANIMAL_COMPLETE,
             CONSTRUCTOR as HEAL_ANIMAL_CONSTRUCTOR, DECIDE as HEAL_ANIMAL_DECIDE,
@@ -53,6 +52,7 @@ use crate::{
         HEALING_ANIMAL_VTABLE_RVA, HEAL_ANIMAL_DESTRUCTOR, HEAL_ANIMAL_GOAL_SIZE, HEAL_ANIMAL_VTABLE_RVA,
     },
     zthabitatmgr::intercept as habitat_intercept,
+    ztgoaltankupkeep::intercept as ztgoaltankupkeep_intercept,
 };
 
 const RVA_GLOBAL_ZTWORLDMGR: u32 = 0x0023_8040;
@@ -343,7 +343,7 @@ unsafe extern "thiscall" fn detour_add_invalid_tile(_staff: *const u32, tile: *c
     1
 }
 
-unsafe extern "thiscall" fn detour_push_unreachable(_staff: *const u32, id: u32) -> bool {
+fn hook_add_invalid_entity(_staff: u32, id: u32) -> bool {
     log(format!("staff::pushUnreachable({id})"));
     true
 }
@@ -371,7 +371,6 @@ struct TestEnv {
     lcg_saved: u32,
     easter_egg_saved: u8,
     _d_add_invalid_tile: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32>,
-    _d_push_unreachable: GenericDetour<unsafe extern "thiscall" fn(*const u32, u32) -> bool>,
     _d_removed_zoo_doo: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32)>,
     _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*mut u32, u32, u32, u32) -> *const u32>,
     world_mgr: Box<[u32; 0x80 / 4]>,
@@ -421,14 +420,10 @@ impl TestEnv {
         *bfunit_intercept::FACE_TOWARD_ENTITY.lock().unwrap() = Some(hook_face_toward_entity);
         *set_bs_override::HOOK.lock().unwrap() = Some(hook_set_bs);
         *ztanimal_intercept::SET_MAX_HEALTH.lock().unwrap() = Some(hook_set_max_health);
+        *ztgoaltankupkeep_intercept::ADD_INVALID_ENTITY.lock().unwrap() = Some(hook_add_invalid_entity);
 
         let d_add_invalid_tile = unsafe {
             let d = GenericDetour::new(ZTSTAFF_ADD_INVALID_TILE.original(), detour_add_invalid_tile).unwrap();
-            d.enable().unwrap();
-            d
-        };
-        let d_push_unreachable = unsafe {
-            let d = GenericDetour::new(ZTSTAFF_PUSH_UNREACHABLE_TARGET.original(), detour_push_unreachable).unwrap();
             d.enable().unwrap();
             d
         };
@@ -449,7 +444,6 @@ impl TestEnv {
             lcg_saved,
             easter_egg_saved,
             _d_add_invalid_tile: d_add_invalid_tile,
-            _d_push_unreachable: d_push_unreachable,
             _d_removed_zoo_doo: d_removed_zoo_doo,
             _d_format_double: d_format_double,
             world_mgr,
@@ -483,6 +477,7 @@ impl Drop for TestEnv {
         *bfunit_intercept::FACE_TOWARD_ENTITY.lock().unwrap() = None;
         *set_bs_override::HOOK.lock().unwrap() = None;
         *ztanimal_intercept::SET_MAX_HEALTH.lock().unwrap() = None;
+        *ztgoaltankupkeep_intercept::ADD_INVALID_ENTITY.lock().unwrap() = None;
         save_to_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR, self.world_mgr_saved);
         save_to_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR, self.game_mgr_saved);
         save_to_memory::<u32>(base() + RVA_LCG_STATE, self.lcg_saved);

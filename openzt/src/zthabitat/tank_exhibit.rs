@@ -2411,6 +2411,10 @@ pub mod detours {
 
     #[detour(CLEAN_WATER_AMOUNT)]
     unsafe extern "thiscall" fn clean_water_amount(this: *const u32, amount: i32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if crate::zthabitat::mgr::intercept::habitat_call("cleanWaterAmount", &[this as u32, amount as u32]).is_some() {
+            return;
+        }
         unsafe { ref_from_memory::<ZTTankExhibit>(this) }.clean_water_amount(amount);
     }
 

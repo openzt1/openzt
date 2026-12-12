@@ -1142,6 +1142,10 @@ mod detours {
 
     #[detour(SERVICE)]
     unsafe extern "thiscall" fn service_detour(this: *const u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if super::intercept::service(this as u32) {
+            return;
+        }
         unsafe { service(this as u32) }
     }
 
@@ -1320,5 +1324,18 @@ pub(crate) use detours::test_real;
 pub(crate) mod live_support {
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::detours::status()
+    }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod intercept {
+    use std::sync::Mutex;
+
+    /// `(filter)`: answers `ZTTankFilter::service` without touching the filter's type or animation mixer.
+    pub(crate) static SERVICE: Mutex<Option<fn(u32)>> = Mutex::new(None);
+
+    pub(super) fn service(filter: u32) -> bool {
+        let hook = *SERVICE.lock().unwrap();
+        hook.map(|hook| hook(filter)).is_some()
     }
 }

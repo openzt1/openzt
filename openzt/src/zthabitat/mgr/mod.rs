@@ -445,6 +445,10 @@ pub mod hooks_zthabitatmgr {
     /// empty owned-tile list).
     #[detour(GET_RANDOM_CLEAR_TILE_AHEAD)]
     unsafe extern "thiscall" fn get_random_clear_tile_ahead(this: *const u32, unit: *const u32) -> *const i32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(r) = super::intercept::habitat_call("getRandomClearTileAhead", &[this as u32, unit as u32]) {
+            return r as *const i32;
+        }
         unsafe { ref_from_memory::<ZTHabitat>(this) }.get_random_clear_tile_ahead(unit as u32) as *const i32
     }
 
@@ -2218,7 +2222,7 @@ pub(crate) mod intercept {
     /// `ZTHabitatMgr`'s), `args` are `this` then the arguments as `u32`s. Entries that return nothing treat `Some(_)` as handled.
     pub(crate) static HABITAT_CALL: Mutex<Option<fn(&str, &[u32]) -> Option<u32>>> = Mutex::new(None);
 
-    pub(super) fn habitat_call(entry: &str, args: &[u32]) -> Option<u32> {
+    pub(in crate::zthabitat) fn habitat_call(entry: &str, args: &[u32]) -> Option<u32> {
         let hook = *HABITAT_CALL.lock().unwrap();
         hook.and_then(|hook| hook(entry, args))
     }

@@ -25,7 +25,6 @@ use openzt_detour::{
         ztfood::CHANGED_FOOD_VALUE as ZTFOOD_CHANGED_FOOD_VALUE,
         ztfoodtype::{CREATE as ZTFOODTYPE_CREATE, GET_FOOD_TYPE as ZTFOODTYPE_GET_FOOD_TYPE},
         ztgamemgr::SUBTRACT_CASH as ZTGAMEMGR_SUBTRACT_CASH,
-        ztgoalcleantank::VECTOR_PUSH_BACK_0X270 as ZTSTAFF_PUSH_UNREACHABLE_TARGET,
         ztgoalkeeperfood::{
             COMPLETE as KEEPER_FOOD_COMPLETE, CONSTRUCTOR as KEEPER_FOOD_CONSTRUCTOR, DECIDE as KEEPER_FOOD_DECIDE, GET_TYPE as KEEPER_FOOD_GET_TYPE,
             INIT as KEEPER_FOOD_INIT,
@@ -54,6 +53,7 @@ use crate::{
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
     vanilla_string::{self, VanillaString},
+    ztgoaltankupkeep::ZTSTAFF_ADD_INVALID_ENTITY,
 };
 
 /// Vtable RVAs (`va - 0x00400000`).
@@ -456,7 +456,7 @@ impl PutFoodGoal {
         let invalid_end = get_from_memory::<u32>(keeper + KEEPER_INVALID_TILES_END_280);
         if ((invalid_end.wrapping_sub(invalid_begin) & !3) as i32) >= 0x50 {
             let animal_id = get_from_memory::<u32>(target + ENTITY_ID_124);
-            let _ = unsafe { ZTSTAFF_PUSH_UNREACHABLE_TARGET.hooked()(keeper as *const u32, animal_id) };
+            let _ = unsafe { ZTSTAFF_ADD_INVALID_ENTITY.hooked()(keeper as *const u32, animal_id) };
 
             let begin = get_from_memory::<u32>(keeper + KEEPER_INVALID_TILES_BEGIN_27C);
             let end = get_from_memory::<u32>(keeper + KEEPER_INVALID_TILES_END_280);
