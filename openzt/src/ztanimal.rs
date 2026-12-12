@@ -7003,6 +7003,10 @@ mod animal_detours {
 
     #[detour(BOX)]
     unsafe extern "thiscall" fn box_animal(this: *const u32) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(answer) = super::live_support::intercept::box_animal(this as u32) {
+            return answer;
+        }
         ZTAnimal(this as u32).box_animal()
     }
 
@@ -7530,6 +7534,10 @@ mod animal_detours {
 
     #[detour(CAN_CAPTURE)]
     unsafe extern "thiscall" fn can_capture(this: *const c_void, other: i32) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(answer) = super::live_support::intercept::can_capture(this as u32, other as u32) {
+            return answer;
+        }
         ZTAnimal(this as u32).can_capture(other as u32)
     }
 
@@ -8209,6 +8217,8 @@ pub(crate) mod live_support {
         pub(crate) static F_EAT: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
         pub(crate) static SET_FOOD: Mutex<Option<fn(u32, u32) -> bool>> = Mutex::new(None);
         pub(crate) static SET_MAX_HEALTH: Mutex<Option<fn(u32) -> bool>> = Mutex::new(None);
+        pub(crate) static BOX: Mutex<Option<fn(u32) -> Option<bool>>> = Mutex::new(None);
+        pub(crate) static CAN_CAPTURE: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
 
         pub(in crate::ztanimal) fn get_feeding_path(animal: u32, dest: u32, shortcut: u8) -> Option<bool> {
             let hook = *GET_FEEDING_PATH.lock().unwrap();
@@ -8253,6 +8263,16 @@ pub(crate) mod live_support {
         pub(in crate::ztanimal) fn set_max_health(animal: u32) -> bool {
             let hook = *SET_MAX_HEALTH.lock().unwrap();
             hook.is_some_and(|hook| hook(animal))
+        }
+
+        pub(in crate::ztanimal) fn box_animal(animal: u32) -> Option<bool> {
+            let hook = *BOX.lock().unwrap();
+            hook.and_then(|hook| hook(animal))
+        }
+
+        pub(in crate::ztanimal) fn can_capture(animal: u32, other: u32) -> Option<bool> {
+            let hook = *CAN_CAPTURE.lock().unwrap();
+            hook.and_then(|hook| hook(animal, other))
         }
     }
 }
