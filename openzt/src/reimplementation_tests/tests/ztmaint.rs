@@ -156,7 +156,7 @@ pub(crate) fn run_ztmaint_fixture_layout_live_test(failure_log: &mut Option<std:
     }
     let mut set_bits = 0u16;
     for index in 0..4 {
-        let available = unsafe { IS_TASK_AVAILABLE.original()(worker.0 as *const i32, index) } & 0xff != 0;
+        let available = unsafe { IS_TASK_AVAILABLE.vanilla()(worker.0 as *const i32, index) } & 0xff != 0;
         if worker.task_bit(index) != available {
             failures.push(format!("task bit {index} is {}, isTaskAvailable says {available}", worker.task_bit(index)));
         }
@@ -1151,7 +1151,7 @@ pub(crate) fn run_ztmaint_find_fence_lowered_live_test(failure_log: &mut Option<
 /// `ZTMAINT_PERF_COMPARE_LIVE`: per-call cost of the maintenance worker's per-tick and pathfinder functions, vanilla
 /// against the Rust port: `update` (the timer path, with `BFEntity::update` recorded by the test hook), `isTaskAvailable`
 /// over the type's bit vector and `findFenceToFixOnTile` over every interior live tile. Release battery only (skipped in
-/// debug builds, where `.original()` looks the address up in a registry on each call).
+/// debug builds, where `.vanilla()` looks the address up in a registry on each call).
 pub(crate) fn run_ztmaint_perf_compare_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use std::hint::black_box;
 

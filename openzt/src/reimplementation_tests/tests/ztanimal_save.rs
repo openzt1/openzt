@@ -52,7 +52,7 @@ pub(crate) fn run_ztanimal_save_live_test(failure_log: &mut Option<std::fs::File
     let test_name = "ZTANIMAL_SAVE_LIVE";
     let mut failures: Vec<String> = Vec::new();
     let types = live_animal_types(2);
-    let tile = live_animals().first().map(|&a| unsafe { GET_TILE.original()(a as *const u32) } as u32).filter(|&t| t != 0);
+    let tile = live_animals().first().map(|&a| unsafe { GET_TILE.vanilla()(a as *const u32) } as u32).filter(|&t| t != 0);
     let (Some(&ty), Some(tile)) = (types.first(), tile) else {
         failures.push("the live world holds no animal type or placed animal".to_string());
         return finish_test(test_name, failures, failure_log);

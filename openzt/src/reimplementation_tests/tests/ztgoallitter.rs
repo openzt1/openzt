@@ -1,7 +1,7 @@
 //! Live reimplementation-comparison tests for `ztgoallitter.rs`
 //! (`ZTGoalZooDoo`, `ZTGoalBagDoo`, `ZTGoalTrashCan`).
 //!
-//! Runs the real vanilla bodies (`.original()`) and the Rust port (`.hooked()`) against identical
+//! Runs the real vanilla bodies (`.vanilla()`) and the Rust port (`.hooked()`) against identical
 //! standalone fixtures with recording vtables, fake map/habitat grids, and RAII test intercepts,
 //! comparing return values, call logs, and memory state across all 20 entries.
 
@@ -550,9 +550,9 @@ pub fn run_ztgoallitter_lifecycle_live_test(failure_log: &mut Option<std::fs::Fi
             "ZTGoalZooDoo",
             ZOODOO_VTABLE_RVA,
             ZOODOO_GOAL_TYPE,
-            |g, u, id| unsafe { ZOODOO_CONSTRUCTOR.original()(g as *const u32, u as *const u32, id) as u32 },
+            |g, u, id| unsafe { ZOODOO_CONSTRUCTOR.vanilla()(g as *const u32, u as *const u32, id) as u32 },
             |g, u, id| unsafe { ZOODOO_CONSTRUCTOR.hooked()(g as *const u32, u as *const u32, id) as u32 },
-            |g| unsafe { ZOODOO_GET_TYPE.original()(g as *const u32) },
+            |g| unsafe { ZOODOO_GET_TYPE.vanilla()(g as *const u32) },
             |g| unsafe { ZOODOO_GET_TYPE.hooked()(g as *const u32) },
             |g, f| unsafe { live_support::call_zoodoo_destructor_original(g, f) },
             |g, f| unsafe { live_support::call_zoodoo_destructor_hooked(g, f) },
@@ -561,9 +561,9 @@ pub fn run_ztgoallitter_lifecycle_live_test(failure_log: &mut Option<std::fs::Fi
             "ZTGoalBagDoo",
             BAGDOO_VTABLE_RVA,
             BAGDOO_GOAL_TYPE,
-            |g, u, id| unsafe { BAGDOO_CONSTRUCTOR.original()(g as *const u32, u as *const u32, id) as u32 },
+            |g, u, id| unsafe { BAGDOO_CONSTRUCTOR.vanilla()(g as *const u32, u as *const u32, id) as u32 },
             |g, u, id| unsafe { BAGDOO_CONSTRUCTOR.hooked()(g as *const u32, u as *const u32, id) as u32 },
-            |g| unsafe { BAGDOO_GET_TYPE.original()(g as *const u32) },
+            |g| unsafe { BAGDOO_GET_TYPE.vanilla()(g as *const u32) },
             |g| unsafe { BAGDOO_GET_TYPE.hooked()(g as *const u32) },
             |g, f| unsafe { live_support::call_bagdoo_destructor_original(g, f) },
             |g, f| unsafe { live_support::call_bagdoo_destructor_hooked(g, f) },
@@ -572,9 +572,9 @@ pub fn run_ztgoallitter_lifecycle_live_test(failure_log: &mut Option<std::fs::Fi
             "ZTGoalTrashCan",
             TRASHCAN_VTABLE_RVA,
             TRASHCAN_GOAL_TYPE,
-            |g, u, id| unsafe { TRASHCAN_CONSTRUCTOR.original()(g as *const u32, u as *const u32, id) as u32 },
+            |g, u, id| unsafe { TRASHCAN_CONSTRUCTOR.vanilla()(g as *const u32, u as *const u32, id) as u32 },
             |g, u, id| unsafe { TRASHCAN_CONSTRUCTOR.hooked()(g as *const u32, u as *const u32, id) as u32 },
-            |g| unsafe { TRASHCAN_GET_TYPE.original()(g as *const u32) },
+            |g| unsafe { TRASHCAN_GET_TYPE.vanilla()(g as *const u32) },
             |g| unsafe { TRASHCAN_GET_TYPE.hooked()(g as *const u32) },
             |g, f| unsafe { live_support::call_trashcan_destructor_original(g, f) },
             |g, f| unsafe { live_support::call_trashcan_destructor_hooked(g, f) },
@@ -698,7 +698,7 @@ pub fn run_ztgoalzoodoo_live_test(failure_log: &mut Option<std::fs::File>) -> bo
                 if is_port {
                     ZOODOO_CHECK_DONE.hooked()(goal_ptr as *const u32);
                 } else {
-                    ZOODOO_CHECK_DONE.original()(goal_ptr as *const u32);
+                    ZOODOO_CHECK_DONE.vanilla()(goal_ptr as *const u32);
                 }
             }
             take_calls()
@@ -842,7 +842,7 @@ pub fn run_ztgoalzoodoo_live_test(failure_log: &mut Option<std::fs::File>) -> bo
                 if is_port {
                     ZOODOO_DECIDE.hooked()(goal_ptr as *const u32);
                 } else {
-                    ZOODOO_DECIDE.original()(goal_ptr as *const u32);
+                    ZOODOO_DECIDE.vanilla()(goal_ptr as *const u32);
                 }
             }
             let failed_flag = get_from_memory::<u8>(maint_ptr + MAINT_TASK_FAILED_2A4);
@@ -869,7 +869,7 @@ pub fn run_ztgoalzoodoo_live_test(failure_log: &mut Option<std::fs::File>) -> bo
                 if is_port {
                     ZOODOO_COMPLETE.hooked()(goal_ptr as *const u32);
                 } else {
-                    ZOODOO_COMPLETE.original()(goal_ptr as *const u32);
+                    ZOODOO_COMPLETE.vanilla()(goal_ptr as *const u32);
                 }
             }
             take_calls()
@@ -939,7 +939,7 @@ pub fn run_ztgoalbagdoo_live_test(failure_log: &mut Option<std::fs::File>) -> bo
                 if is_port {
                     BAGDOO_INIT.hooked()(goal_ptr as *const u32)
                 } else {
-                    BAGDOO_INIT.original()(goal_ptr as *const u32)
+                    BAGDOO_INIT.vanilla()(goal_ptr as *const u32)
                 }
             };
             (ret, take_calls())
@@ -964,7 +964,7 @@ pub fn run_ztgoalbagdoo_live_test(failure_log: &mut Option<std::fs::File>) -> bo
                 if is_port {
                     BAGDOO_CHECK_DONE.hooked()(goal_ptr as *const u32);
                 } else {
-                    BAGDOO_CHECK_DONE.original()(goal_ptr as *const u32);
+                    BAGDOO_CHECK_DONE.vanilla()(goal_ptr as *const u32);
                 }
             }
             take_calls()
@@ -1002,7 +1002,7 @@ pub fn run_ztgoalbagdoo_live_test(failure_log: &mut Option<std::fs::File>) -> bo
                 if is_port {
                     BAGDOO_REMOVE_ZOODOO.hooked()(goal_ptr as *const u32)
                 } else {
-                    BAGDOO_REMOVE_ZOODOO.original()(goal_ptr as *const u32)
+                    BAGDOO_REMOVE_ZOODOO.vanilla()(goal_ptr as *const u32)
                 }
             };
             (ret, take_calls())
@@ -1029,7 +1029,7 @@ pub fn run_ztgoalbagdoo_live_test(failure_log: &mut Option<std::fs::File>) -> bo
                 if is_port {
                     BAGDOO_COMPLETE.hooked()(goal_ptr as *const u32);
                 } else {
-                    BAGDOO_COMPLETE.original()(goal_ptr as *const u32);
+                    BAGDOO_COMPLETE.vanilla()(goal_ptr as *const u32);
                 }
             }
             take_calls()
@@ -1119,7 +1119,7 @@ pub fn run_ztgoaltrashcan_live_test(failure_log: &mut Option<std::fs::File>) -> 
                 if is_port {
                     TRASHCAN_CHECK_DONE.hooked()(goal_ptr as *const u32);
                 } else {
-                    TRASHCAN_CHECK_DONE.original()(goal_ptr as *const u32);
+                    TRASHCAN_CHECK_DONE.vanilla()(goal_ptr as *const u32);
                 }
             }
             save_to_memory(gtile + 0x4, 0u32);
@@ -1179,7 +1179,7 @@ pub fn run_ztgoaltrashcan_live_test(failure_log: &mut Option<std::fs::File>) -> 
                         &mut out_ent as *mut i32,
                     )
                 } else {
-                    TRASHCAN_FIND_NEAREST_TRASH_CAN.original()(
+                    TRASHCAN_FIND_NEAREST_TRASH_CAN.vanilla()(
                         goal_ptr as *const u32,
                         tile_0_0 as i32,
                         trash_str.as_ptr() as *const i8,
@@ -1285,7 +1285,7 @@ pub fn run_ztgoaltrashcan_live_test(failure_log: &mut Option<std::fs::File>) -> 
                 if is_port {
                     TRASHCAN_DECIDE.hooked()(goal_ptr as *const u32);
                 } else {
-                    TRASHCAN_DECIDE.original()(goal_ptr as *const u32);
+                    TRASHCAN_DECIDE.vanilla()(goal_ptr as *const u32);
                 }
             }
             save_to_memory(tile_1_1 + 0x4, 0u32);
@@ -1314,7 +1314,7 @@ pub fn run_ztgoaltrashcan_live_test(failure_log: &mut Option<std::fs::File>) -> 
                 if is_port {
                     TRASHCAN_COMPLETE.hooked()(goal_ptr as *const u32);
                 } else {
-                    TRASHCAN_COMPLETE.original()(goal_ptr as *const u32);
+                    TRASHCAN_COMPLETE.vanilla()(goal_ptr as *const u32);
                 }
             }
             take_calls()

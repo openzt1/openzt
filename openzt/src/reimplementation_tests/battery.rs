@@ -47,6 +47,7 @@ pub(super) mod detour_zoo_main {
     /// by a separate `INLINE_TEST_COUNT` constant instead of this list's own length).
     fn early_tests() -> Vec<RegisteredTest> {
         vec![
+            RegisteredTest { name: "HOOK_REGISTRY_ROUTES_VANILLA", run: tests::hook_registry::run_hook_registry_routes_vanilla_test },
             RegisteredTest { name: "BFTILE_GET_LOCAL_ELEVATION", run: tests::ztresearch::run_bftile_get_local_elevation_test },
             RegisteredTest { name: "BFENTITY_GET_FOOTPRINT", run: tests::footprints::run_bfentity_get_footprint_tests },
             RegisteredTest { name: "ZTUNIT_GET_FOOTPRINT", run: tests::footprints::run_ztunit_get_footprint_tests },

@@ -604,7 +604,7 @@ pub mod live_support {
     }
 
     pub unsafe fn call_go_to_fence_destructor_original(this: u32, flags: u8) -> u32 {
-        unsafe { GO_TO_FENCE_DESTRUCTOR.original()(this as *const u32, flags) as u32 }
+        unsafe { GO_TO_FENCE_DESTRUCTOR.vanilla()(this as *const u32, flags) as u32 }
     }
 
     pub unsafe fn call_go_to_fence_destructor_hooked(this: u32, flags: u8) -> u32 {
@@ -612,7 +612,7 @@ pub mod live_support {
     }
 
     pub unsafe fn call_fix_fence_destructor_original(this: u32, flags: u8) -> u32 {
-        unsafe { FIX_FENCE_DESTRUCTOR.original()(this as *const u32, flags) as u32 }
+        unsafe { FIX_FENCE_DESTRUCTOR.vanilla()(this as *const u32, flags) as u32 }
     }
 
     pub unsafe fn call_fix_fence_destructor_hooked(this: u32, flags: u8) -> u32 {

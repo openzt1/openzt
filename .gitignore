@@ -8,7 +8,12 @@ private/
 /orchestrator/
 .claude/plans/
 .temp/
-openzt/scripts/
+openzt/scripts/*
+# The build-gate audits are tracked; openzt.bat runs them.
+!openzt/scripts/check_detour_reentry.py
+!openzt/scripts/check-detour-reentry.sh
+!openzt/scripts/check-live-memory-mut.sh
+!openzt/scripts/check_test_self_compare.py
 orchestrator.bat
 scratchpad
 crash_capture_output.txt

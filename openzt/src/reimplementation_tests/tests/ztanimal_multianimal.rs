@@ -242,7 +242,7 @@ pub(crate) fn run_ztanimal_add_remove_live_test(failure_log: &mut Option<std::fs
         return finish_test(test_name, failures, failure_log);
     };
     let animal = ZTAnimal(animal_address);
-    let tile = unsafe { GET_TILE.original()(animal.0 as *const u32) } as u32;
+    let tile = unsafe { GET_TILE.vanilla()(animal.0 as *const u32) } as u32;
     if tile == 0 {
         failures.push("the live animal has no tile".to_string());
         return finish_test(test_name, failures, failure_log);

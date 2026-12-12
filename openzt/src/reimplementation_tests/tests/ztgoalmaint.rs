@@ -1,7 +1,7 @@
 //! Live reimplementation-comparison tests for `ztgoalmaint.rs`
 //! (`ZTGoalMaintDuties`, `ZTGoalTrashPile`, `ZTGoalSweepTrash`, `ZTGoalEmptyTrash`).
 //!
-//! Runs the real vanilla bodies (`.original()`) and the Rust port (`.hooked()`) against identical
+//! Runs the real vanilla bodies (`.vanilla()`) and the Rust port (`.hooked()`) against identical
 //! standalone fixtures with recording vtables, fake map grids, fake task lists, and RAII test
 //! intercepts, comparing return values, call logs, and memory state across all 25 entries.
 
@@ -539,44 +539,44 @@ pub(crate) fn run_ztgoalmaint_lifecycle_live_test(failure_log: &mut Option<std::
             "ZTGoalMaintDuties",
             MAINT_DUTIES_VTABLE_RVA,
             MAINT_DUTIES_GOAL_TYPE,
-            |t, u, id| unsafe { MAINT_DUTIES_CONSTRUCTOR.original()(t as *const i32, u as *const u32, id) as u32 },
+            |t, u, id| unsafe { MAINT_DUTIES_CONSTRUCTOR.vanilla()(t as *const i32, u as *const u32, id) as u32 },
             |t, u, id| unsafe { MAINT_DUTIES_CONSTRUCTOR.hooked()(t as *const i32, u as *const u32, id) as u32 },
             |t, f| unsafe { live_support::call_maint_duties_destructor_original(t, f) },
             |t, f| unsafe { live_support::call_maint_duties_destructor_hooked(t, f) },
-            |t| unsafe { MAINT_DUTIES_GET_TYPE.original()(t as *const i32) },
+            |t| unsafe { MAINT_DUTIES_GET_TYPE.vanilla()(t as *const i32) },
             |t| unsafe { MAINT_DUTIES_GET_TYPE.hooked()(t as *const i32) },
         ),
         (
             "ZTGoalTrashPile",
             TRASH_PILE_VTABLE_RVA,
             TRASH_PILE_GOAL_TYPE,
-            |t, u, id| unsafe { TRASH_PILE_CONSTRUCTOR.original()(t as *const u32, u as *const u32, id) as u32 },
+            |t, u, id| unsafe { TRASH_PILE_CONSTRUCTOR.vanilla()(t as *const u32, u as *const u32, id) as u32 },
             |t, u, id| unsafe { TRASH_PILE_CONSTRUCTOR.hooked()(t as *const u32, u as *const u32, id) as u32 },
             |t, f| unsafe { live_support::call_trash_pile_destructor_original(t, f) },
             |t, f| unsafe { live_support::call_trash_pile_destructor_hooked(t, f) },
-            |t| unsafe { TRASH_PILE_GET_TYPE.original()(t as *const u32) },
+            |t| unsafe { TRASH_PILE_GET_TYPE.vanilla()(t as *const u32) },
             |t| unsafe { TRASH_PILE_GET_TYPE.hooked()(t as *const u32) },
         ),
         (
             "ZTGoalSweepTrash",
             SWEEP_TRASH_VTABLE_RVA,
             SWEEP_TRASH_GOAL_TYPE,
-            |t, u, id| unsafe { SWEEP_TRASH_CONSTRUCTOR.original()(t as *const u32, u as *const u32, id) as u32 },
+            |t, u, id| unsafe { SWEEP_TRASH_CONSTRUCTOR.vanilla()(t as *const u32, u as *const u32, id) as u32 },
             |t, u, id| unsafe { SWEEP_TRASH_CONSTRUCTOR.hooked()(t as *const u32, u as *const u32, id) as u32 },
             |t, f| unsafe { live_support::call_sweep_trash_destructor_original(t, f) },
             |t, f| unsafe { live_support::call_sweep_trash_destructor_hooked(t, f) },
-            |t| unsafe { SWEEP_TRASH_GET_TYPE.original()(t as *const u32) },
+            |t| unsafe { SWEEP_TRASH_GET_TYPE.vanilla()(t as *const u32) },
             |t| unsafe { SWEEP_TRASH_GET_TYPE.hooked()(t as *const u32) },
         ),
         (
             "ZTGoalEmptyTrash",
             EMPTY_TRASH_VTABLE_RVA,
             EMPTY_TRASH_GOAL_TYPE,
-            |t, u, id| unsafe { EMPTY_TRASH_CONSTRUCTOR.original()(t as *const u32, u as *const u32, id) as u32 },
+            |t, u, id| unsafe { EMPTY_TRASH_CONSTRUCTOR.vanilla()(t as *const u32, u as *const u32, id) as u32 },
             |t, u, id| unsafe { EMPTY_TRASH_CONSTRUCTOR.hooked()(t as *const u32, u as *const u32, id) as u32 },
             |t, f| unsafe { live_support::call_empty_trash_destructor_original(t, f) },
             |t, f| unsafe { live_support::call_empty_trash_destructor_hooked(t, f) },
-            |t| unsafe { EMPTY_TRASH_GET_TYPE.original()(t as *const u32) },
+            |t| unsafe { EMPTY_TRASH_GET_TYPE.vanilla()(t as *const u32) },
             |t| unsafe { EMPTY_TRASH_GET_TYPE.hooked()(t as *const u32) },
         ),
     ];
@@ -684,7 +684,7 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
 
         drop(reset_fake());
         save_to_memory(base() + RVA_MSVC_RNG_SEED, test_seed);
-        unsafe { MAINT_DUTIES_SET_GOAL_TO_RANDOM.original()(ga.as_ptr() as *const i32) };
+        unsafe { MAINT_DUTIES_SET_GOAL_TO_RANDOM.vanilla()(ga.as_ptr() as *const i32) };
         let calls_orig = take_calls();
         let seed_orig = get_from_memory::<u32>(base() + RVA_MSVC_RNG_SEED);
 
@@ -845,7 +845,7 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
             if hooked {
                 unsafe { MAINT_DUTIES_DECIDE.hooked()(goal.as_ptr() as *const i32) };
             } else {
-                unsafe { MAINT_DUTIES_DECIDE.original()(goal.as_ptr() as *const i32) };
+                unsafe { MAINT_DUTIES_DECIDE.vanilla()(goal.as_ptr() as *const i32) };
             }
 
             save_to_memory(base() + RVA_MSVC_RNG_SEED, saved_seed);
@@ -942,7 +942,7 @@ pub(crate) fn run_ztgoaltrashpile_live_test(failure_log: &mut Option<std::fs::Fi
             if hooked {
                 unsafe { TRASH_PILE_CHECK_DONE.hooked()(goal.as_ptr()) };
             } else {
-                unsafe { TRASH_PILE_CHECK_DONE.original()(goal.as_ptr()) };
+                unsafe { TRASH_PILE_CHECK_DONE.vanilla()(goal.as_ptr()) };
             }
             take_calls()
                 .into_iter()
@@ -994,7 +994,7 @@ pub(crate) fn run_ztgoaltrashpile_live_test(failure_log: &mut Option<std::fs::Fi
             if hooked {
                 unsafe { TRASH_PILE_DECIDE.hooked()(goal.as_ptr()) };
             } else {
-                unsafe { TRASH_PILE_DECIDE.original()(goal.as_ptr()) };
+                unsafe { TRASH_PILE_DECIDE.vanilla()(goal.as_ptr()) };
             }
 
             let calls = take_calls()
@@ -1022,7 +1022,7 @@ pub(crate) fn run_ztgoaltrashpile_live_test(failure_log: &mut Option<std::fs::Fi
         let goal = make_goal_buf(tables.goal_vt(), m_addr, m_addr);
 
         drop(reset_fake());
-        unsafe { TRASH_PILE_COMPLETE.original()(goal.as_ptr()) };
+        unsafe { TRASH_PILE_COMPLETE.vanilla()(goal.as_ptr()) };
         let orig = take_calls();
 
         drop(reset_fake());
@@ -1068,7 +1068,7 @@ pub(crate) fn run_ztgoalsweeptrash_live_test(failure_log: &mut Option<std::fs::F
             let r = if hooked {
                 unsafe { SWEEP_TRASH_INIT.hooked()(goal.as_ptr()) }
             } else {
-                unsafe { SWEEP_TRASH_INIT.original()(goal.as_ptr()) }
+                unsafe { SWEEP_TRASH_INIT.vanilla()(goal.as_ptr()) }
             };
             (r, take_calls(), get_from_memory::<u8>(m_addr + MAINT_TASK_FAILED_2A4))
         };
@@ -1092,7 +1092,7 @@ pub(crate) fn run_ztgoalsweeptrash_live_test(failure_log: &mut Option<std::fs::F
             if hooked {
                 unsafe { SWEEP_TRASH_CHECK_DONE.hooked()(goal.as_ptr()) };
             } else {
-                unsafe { SWEEP_TRASH_CHECK_DONE.original()(goal.as_ptr()) };
+                unsafe { SWEEP_TRASH_CHECK_DONE.vanilla()(goal.as_ptr()) };
             }
             clear_bs_string(m_addr);
             take_calls()
@@ -1168,13 +1168,13 @@ pub(crate) fn run_ztgoalsweeptrash_live_test(failure_log: &mut Option<std::fs::F
                 if hooked {
                     unsafe { SWEEP_TRASH_COMPLETE.hooked()(goal.as_ptr()) };
                 } else {
-                    unsafe { SWEEP_TRASH_COMPLETE.original()(goal.as_ptr()) };
+                    unsafe { SWEEP_TRASH_COMPLETE.vanilla()(goal.as_ptr()) };
                 }
                 true
             } else if hooked {
                 unsafe { SWEEP_TRASH_REMOVE_TRASH_FROM_GROUND.hooked()(goal.as_ptr()) }
             } else {
-                unsafe { SWEEP_TRASH_REMOVE_TRASH_FROM_GROUND.original()(goal.as_ptr()) }
+                unsafe { SWEEP_TRASH_REMOVE_TRASH_FROM_GROUND.vanilla()(goal.as_ptr()) }
             };
 
             let calls = take_calls()
@@ -1254,7 +1254,7 @@ pub(crate) fn run_ztgoalemptytrash_live_test(failure_log: &mut Option<std::fs::F
             let r = if hooked {
                 unsafe { EMPTY_TRASH_INIT.hooked()(goal.as_ptr()) }
             } else {
-                unsafe { EMPTY_TRASH_INIT.original()(goal.as_ptr()) }
+                unsafe { EMPTY_TRASH_INIT.vanilla()(goal.as_ptr()) }
             };
             (r, take_calls(), get_from_memory::<u8>(m_addr + MAINT_TASK_FAILED_2A4))
         };
@@ -1278,7 +1278,7 @@ pub(crate) fn run_ztgoalemptytrash_live_test(failure_log: &mut Option<std::fs::F
             if hooked {
                 unsafe { EMPTY_TRASH_CHECK_DONE.hooked()(goal.as_ptr()) };
             } else {
-                unsafe { EMPTY_TRASH_CHECK_DONE.original()(goal.as_ptr()) };
+                unsafe { EMPTY_TRASH_CHECK_DONE.vanilla()(goal.as_ptr()) };
             }
             clear_bs_string(m_addr);
             take_calls()
@@ -1340,13 +1340,13 @@ pub(crate) fn run_ztgoalemptytrash_live_test(failure_log: &mut Option<std::fs::F
                 if hooked {
                     unsafe { EMPTY_TRASH_COMPLETE.hooked()(goal.as_ptr()) };
                 } else {
-                    unsafe { EMPTY_TRASH_COMPLETE.original()(goal.as_ptr()) };
+                    unsafe { EMPTY_TRASH_COMPLETE.vanilla()(goal.as_ptr()) };
                 }
                 true
             } else if hooked {
                 unsafe { EMPTY_TRASH_REMOVE_TRASH_FROM_CAN.hooked()(goal.as_ptr()) }
             } else {
-                unsafe { EMPTY_TRASH_REMOVE_TRASH_FROM_CAN.original()(goal.as_ptr()) }
+                unsafe { EMPTY_TRASH_REMOVE_TRASH_FROM_CAN.vanilla()(goal.as_ptr()) }
             };
 
             let calls = take_calls()

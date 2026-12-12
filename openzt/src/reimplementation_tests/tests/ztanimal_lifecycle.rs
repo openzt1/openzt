@@ -109,7 +109,7 @@ pub(crate) fn run_ztanimal_lifecycle_live_test(failure_log: &mut Option<std::fs:
         failures.push("the live world holds no animal type".to_string());
         return finish_test(test_name, failures, failure_log);
     }
-    let live_tile = live_animals().first().map(|&a| unsafe { GET_TILE.original()(a as *const u32) } as u32).filter(|&t| t != 0);
+    let live_tile = live_animals().first().map(|&a| unsafe { GET_TILE.vanilla()(a as *const u32) } as u32).filter(|&t| t != 0);
     let need_index = |rva: u32| unsafe { GET_NEED_INDEX.hooked()((base() + rva) as *const i8) as u8 };
     let (need_a, need_b) = (need_index(0x0023_afc8), need_index(0x0024_63a0));
     let mut rng = Lcg(0x5eed);

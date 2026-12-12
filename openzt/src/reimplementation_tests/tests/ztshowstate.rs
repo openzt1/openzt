@@ -48,7 +48,7 @@ pub(crate) fn run_ztshowstate_detours_enabled_test(failure_log: &mut Option<std:
 /// class's one vtable slot. Builds two real, standalone `ZTShowState` instances (via the real,
 /// un-detoured constructor - `ztshowstate_live_support::build_standalone_show_state`), poisons every
 /// field `init` is supposed to reset on both, then runs the Rust port (`.hooked()`) on one and the
-/// real vanilla body (`.original()`, routed through the debug trampoline to the pre-detour body) on
+/// real vanilla body (`.vanilla()`, the pre-detour body) on
 /// the other - comparing every field afterward, including the tree header pointer (`+0x1c`) and the
 /// two trailing fields (`+0x20`/`+0x24`), which `init` must leave untouched.
 pub(crate) fn run_ztshowstate_init_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -78,7 +78,7 @@ pub(crate) fn run_ztshowstate_init_test(failure_log: &mut Option<std::fs::File>)
 
     unsafe {
         ZTSHOWSTATE_INIT.hooked()(rust_state as *const u32);
-        ZTSHOWSTATE_INIT.original()(real_state as *const u32);
+        ZTSHOWSTATE_INIT.vanilla()(real_state as *const u32);
     }
 
     if get_from_memory::<u16>(rust_state + 0x4) != get_from_memory::<u16>(real_state + 0x4) {

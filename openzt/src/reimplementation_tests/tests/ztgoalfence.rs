@@ -1,6 +1,6 @@
 //! Live reimplementation-comparison tests for `ztgoalfence.rs` (`ZTGoalGoToFence`, `ZTGoalFixFence`).
 //!
-//! The real vanilla bodies (`.original()`) and the Rust port (`.hooked()`) run against identical fixtures: goal buffers
+//! The real vanilla bodies (`.vanilla()`) and the Rust port (`.hooked()`) run against identical fixtures: goal buffers
 //! with a recording vtable, a standalone `ZTMaint` worker (real constructor, real type, vtable copied with slot `0x2d8`
 //! recording) and the live zoo's own fences, tiles and map. Pathing, task completion and `setBSNew` are intercepted so
 //! each pole sees the same answers; fence wear is set per case and restored afterwards.
@@ -518,22 +518,22 @@ pub(crate) fn run_ztgoalfence_lifecycle_live_test(failure_log: &mut Option<std::
             "ZTGoalGoToFence",
             GO_TO_FENCE_VTABLE_RVA,
             GO_TO_FENCE_GOAL_TYPE,
-            |t, u, id| unsafe { GO_TO_FENCE_CONSTRUCTOR.original()(t as *const u32, u as *const u32, id) as u32 },
+            |t, u, id| unsafe { GO_TO_FENCE_CONSTRUCTOR.vanilla()(t as *const u32, u as *const u32, id) as u32 },
             |t, u, id| unsafe { GO_TO_FENCE_CONSTRUCTOR.hooked()(t as *const u32, u as *const u32, id) as u32 },
             |t, f| unsafe { live_support::call_go_to_fence_destructor_original(t, f) },
             |t, f| unsafe { live_support::call_go_to_fence_destructor_hooked(t, f) },
-            |t| unsafe { GO_TO_FENCE_GET_TYPE.original()(t as *const u32) },
+            |t| unsafe { GO_TO_FENCE_GET_TYPE.vanilla()(t as *const u32) },
             |t| unsafe { GO_TO_FENCE_GET_TYPE.hooked()(t as *const u32) },
         ),
         (
             "ZTGoalFixFence",
             FIX_FENCE_VTABLE_RVA,
             FIX_FENCE_GOAL_TYPE,
-            |t, u, id| unsafe { FIX_FENCE_CONSTRUCTOR.original()(t as *const u32, u as *const u32, id) as u32 },
+            |t, u, id| unsafe { FIX_FENCE_CONSTRUCTOR.vanilla()(t as *const u32, u as *const u32, id) as u32 },
             |t, u, id| unsafe { FIX_FENCE_CONSTRUCTOR.hooked()(t as *const u32, u as *const u32, id) as u32 },
             |t, f| unsafe { live_support::call_fix_fence_destructor_original(t, f) },
             |t, f| unsafe { live_support::call_fix_fence_destructor_hooked(t, f) },
-            |t| unsafe { FIX_FENCE_GET_TYPE.original()(t as *const u32) },
+            |t| unsafe { FIX_FENCE_GET_TYPE.vanilla()(t as *const u32) },
             |t| unsafe { FIX_FENCE_GET_TYPE.hooked()(t as *const u32) },
         ),
     ];
@@ -633,8 +633,8 @@ pub(crate) fn run_ztgoalgotofence_live_test(failure_log: &mut Option<std::fs::Fi
                     GO_TO_FENCE_CHECK_DONE.hooked()(goal.as_ptr());
                     GO_TO_FENCE_COMPLETE.hooked()(goal.as_ptr());
                 } else {
-                    GO_TO_FENCE_CHECK_DONE.original()(goal.as_ptr());
-                    GO_TO_FENCE_COMPLETE.original()(goal.as_ptr());
+                    GO_TO_FENCE_CHECK_DONE.vanilla()(goal.as_ptr());
+                    GO_TO_FENCE_COMPLETE.vanilla()(goal.as_ptr());
                 }
             });
             calls
@@ -689,7 +689,7 @@ pub(crate) fn run_ztgoalgotofence_live_test(failure_log: &mut Option<std::fs::Fi
                                                 &mut urgent as *mut u8 as *const bool,
                                             )
                                         } else {
-                                            GO_TO_FENCE_FIND_FENCE_TO_FIX.original()(
+                                            GO_TO_FENCE_FIND_FENCE_TO_FIX.vanilla()(
                                                 worker.goal(&tables).as_ptr(),
                                                 from_tile as *const u32,
                                                 &mut urgent as *mut u8 as *const bool,
@@ -763,7 +763,7 @@ pub(crate) fn run_ztgoalgotofence_live_test(failure_log: &mut Option<std::fs::Fi
                                     if hooked {
                                         GO_TO_FENCE_DECIDE.hooked()(goal.as_ptr());
                                     } else {
-                                        GO_TO_FENCE_DECIDE.original()(goal.as_ptr());
+                                        GO_TO_FENCE_DECIDE.vanilla()(goal.as_ptr());
                                     }
                                 }
                             });
@@ -821,7 +821,7 @@ pub(crate) fn run_ztgoalfixfence_live_test(failure_log: &mut Option<std::fs::Fil
                 if hooked {
                     FIX_FENCE_CHECK_DONE.hooked()(goal.as_ptr())
                 } else {
-                    FIX_FENCE_CHECK_DONE.original()(goal.as_ptr())
+                    FIX_FENCE_CHECK_DONE.vanilla()(goal.as_ptr())
                 }
             });
             for (i, word) in saved.into_iter().enumerate() {
@@ -871,7 +871,7 @@ pub(crate) fn run_ztgoalfixfence_live_test(failure_log: &mut Option<std::fs::Fil
                         if hooked {
                             FIX_FENCE_IS_FENCE_TO_FIX.hooked()(goal.as_ptr(), tile as *const u32)
                         } else {
-                            FIX_FENCE_IS_FENCE_TO_FIX.original()(goal.as_ptr(), tile as *const u32)
+                            FIX_FENCE_IS_FENCE_TO_FIX.vanilla()(goal.as_ptr(), tile as *const u32)
                         }
                     });
                     (direction, calls)
@@ -898,7 +898,7 @@ pub(crate) fn run_ztgoalfixfence_live_test(failure_log: &mut Option<std::fs::Fil
                                     if hooked {
                                         FIX_FENCE_INIT.hooked()(goal.as_ptr())
                                     } else {
-                                        FIX_FENCE_INIT.original()(goal.as_ptr())
+                                        FIX_FENCE_INIT.vanilla()(goal.as_ptr())
                                     }
                                 }
                             });
@@ -923,13 +923,13 @@ pub(crate) fn run_ztgoalfixfence_live_test(failure_log: &mut Option<std::fs::Fil
                             let (result, calls) = run_logged(&worker, tile, || unsafe {
                                 match (hooked_run, hooked) {
                                     (0, true) => u32::from(FIX_FENCE_FIX_FENCE.hooked()(goal.as_ptr())),
-                                    (0, false) => u32::from(FIX_FENCE_FIX_FENCE.original()(goal.as_ptr())),
+                                    (0, false) => u32::from(FIX_FENCE_FIX_FENCE.vanilla()(goal.as_ptr())),
                                     (_, true) => {
                                         FIX_FENCE_COMPLETE.hooked()(goal.as_ptr());
                                         2
                                     }
                                     (_, false) => {
-                                        FIX_FENCE_COMPLETE.original()(goal.as_ptr());
+                                        FIX_FENCE_COMPLETE.vanilla()(goal.as_ptr());
                                         2
                                     }
                                 }

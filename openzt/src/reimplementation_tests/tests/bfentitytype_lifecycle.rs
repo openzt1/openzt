@@ -405,7 +405,7 @@ pub(crate) fn run_bfentitytype_derived_chain_test(failure_log: &mut Option<std::
     let cases: [(&str, DerivedConstructor, DerivedDestructor, u32); 2] = unsafe {
         [
             ("BFOverlayType", OVERLAY_CONSTRUCTOR.original(), OVERLAY_DESTRUCTOR.original(), OVERLAY_VTABLE_RVA),
-            ("BFUnitType", UNIT_CONSTRUCTOR.original(), UNIT_DESTRUCTOR.original(), UNIT_VTABLE_RVA),
+            ("BFUnitType", UNIT_CONSTRUCTOR.vanilla(), UNIT_DESTRUCTOR.original(), UNIT_VTABLE_RVA),
         ]
     };
     let (type_string, subtype_string) = (VanillaString::new("openzt_derived"), VanillaString::new("sub"));

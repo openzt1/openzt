@@ -930,7 +930,7 @@ pub mod live_support {
     }
 
     pub unsafe fn call_maint_duties_destructor_original(this: u32, flags: u8) -> u32 {
-        unsafe { MAINT_DUTIES_DESTRUCTOR.original()(this as *const i32, flags) as u32 }
+        unsafe { MAINT_DUTIES_DESTRUCTOR.vanilla()(this as *const i32, flags) as u32 }
     }
 
     pub unsafe fn call_maint_duties_destructor_hooked(this: u32, flags: u8) -> u32 {
@@ -938,7 +938,7 @@ pub mod live_support {
     }
 
     pub unsafe fn call_trash_pile_destructor_original(this: u32, flags: u8) -> u32 {
-        unsafe { TRASH_PILE_DESTRUCTOR.original()(this as *const u32, flags) as u32 }
+        unsafe { TRASH_PILE_DESTRUCTOR.vanilla()(this as *const u32, flags) as u32 }
     }
 
     pub unsafe fn call_trash_pile_destructor_hooked(this: u32, flags: u8) -> u32 {
@@ -946,7 +946,7 @@ pub mod live_support {
     }
 
     pub unsafe fn call_sweep_trash_destructor_original(this: u32, flags: u8) -> u32 {
-        unsafe { SWEEP_TRASH_DESTRUCTOR.original()(this as *const u32, flags) as u32 }
+        unsafe { SWEEP_TRASH_DESTRUCTOR.vanilla()(this as *const u32, flags) as u32 }
     }
 
     pub unsafe fn call_sweep_trash_destructor_hooked(this: u32, flags: u8) -> u32 {
@@ -954,7 +954,7 @@ pub mod live_support {
     }
 
     pub unsafe fn call_empty_trash_destructor_original(this: u32, flags: u8) -> u32 {
-        unsafe { EMPTY_TRASH_DESTRUCTOR.original()(this as *const u32, flags) as u32 }
+        unsafe { EMPTY_TRASH_DESTRUCTOR.vanilla()(this as *const u32, flags) as u32 }
     }
 
     pub unsafe fn call_empty_trash_destructor_hooked(this: u32, flags: u8) -> u32 {

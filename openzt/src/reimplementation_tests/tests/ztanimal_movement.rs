@@ -154,7 +154,7 @@ fn install_scripted_vtable(animal: ZTAnimal) {
 }
 
 fn own_tile(entity: u32) -> u32 {
-    unsafe { GET_TILE.original()(entity as *const u32) as u32 }
+    unsafe { GET_TILE.vanilla()(entity as *const u32) as u32 }
 }
 
 /// The tile's neighbours that exist.

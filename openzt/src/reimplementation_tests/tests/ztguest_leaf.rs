@@ -207,7 +207,7 @@ pub(crate) fn run_ztguest_leaf_live_test(failure_log: &mut Option<std::fs::File>
     // Live guests carry real viewing areas, so the viewing-area-dependent methods get non-trivial answers.
     let mut with_viewing_area = 0;
     for (guest_ptr, _) in live_support::find_live_guests().into_iter().take(300) {
-        let tile = unsafe { openzt_detour::generated::bfentity::GET_TILE.original()(guest_ptr as *const u32) } as u32;
+        let tile = unsafe { openzt_detour::generated::bfentity::GET_TILE.vanilla()(guest_ptr as *const u32) } as u32;
         // Vanilla's `checkViewingArea` dereferences the habitat `getHabitatFromTile` (vtable `+0x248`) returns for
         // the guest's tile without a null check, so a guest on a tile with no habitat is skipped.
         let id: i32 = get_from_memory(guest_ptr + guest_offsets::VIEWING_AREA_ID);

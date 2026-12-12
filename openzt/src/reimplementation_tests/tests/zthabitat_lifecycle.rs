@@ -232,7 +232,7 @@ fn habitat_counter_addr() -> u32 {
 pub(crate) fn run_habitat_create_name_matches_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITAT_CREATE_NAME_MATCHES_REAL_LIVE";
     let mgr_ptr = globals().zthabitatmgr_ptr() as *const u32;
-    let seed_tile = unsafe { GET_ZOO_ENTRANCE_TILE.original()(mgr_ptr) } as u32;
+    let seed_tile = unsafe { GET_ZOO_ENTRANCE_TILE.vanilla()(mgr_ptr) } as u32;
     if seed_tile == 0 {
         write_success_line(failure_log, &format!("{test_name} (skipped: no zoo entrance tile)"));
         return false;
@@ -323,7 +323,7 @@ fn snapshot_constructed(habitat: u32) -> ConstructedSnapshot {
 pub(crate) fn run_habitat_constructor_matches_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITAT_CONSTRUCTOR_MATCHES_REAL_LIVE";
     let mgr_ptr = globals().zthabitatmgr_ptr() as *const u32;
-    let seed_tile = unsafe { GET_ZOO_ENTRANCE_TILE.original()(mgr_ptr) } as u32;
+    let seed_tile = unsafe { GET_ZOO_ENTRANCE_TILE.vanilla()(mgr_ptr) } as u32;
     if seed_tile == 0 {
         write_success_line(failure_log, &format!("{test_name} (skipped: no zoo entrance tile)"));
         return false;

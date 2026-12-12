@@ -56,7 +56,7 @@ pub(crate) fn run_zthabitatmgr_detours_enabled_test(failure_log: &mut Option<std
 }
 
 /// Shared driver for the per-habitat `ZTHabitat` getter comparison tests below: compares each real
-/// vanilla `.original()` result against the reimplemented method, over every habitat in the live,
+/// vanilla `.vanilla()` result against the reimplemented method, over every habitat in the live,
 /// loaded zoo's own `exhibit_array`. `real`/`reimpl` take the habitat's raw pointer / a live
 /// `&ZTHabitat` reference (via `ref_from_memory`, not a `ZTArray::get` copy) respectively, since
 /// some of the reimplemented methods (`get_attractiveness`/`has_keeper_assigned`) require a live
@@ -211,7 +211,7 @@ pub(crate) fn run_habitat_get_attractiveness_live_test(failure_log: &mut Option<
     compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_ATTRACTIVENESS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_ATTRACTIVENESS.original()(ptr) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_ATTRACTIVENESS.vanilla()(ptr) }),
         |habitat| habitat.get_attractiveness(),
     )
 }
@@ -222,7 +222,7 @@ pub(crate) fn run_habitat_has_keeper_assigned_live_test(failure_log: &mut Option
     compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_HAS_KEEPER_ASSIGNED_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::HAS_KEEPER_ASSIGNED.original()(ptr) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::HAS_KEEPER_ASSIGNED.vanilla()(ptr) }),
         |habitat| habitat.has_keeper_assigned(),
     )
 }
@@ -231,7 +231,7 @@ pub(crate) fn run_habitat_get_gate_tile_out_live_test(failure_log: &mut Option<s
     compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_GATE_TILE_OUT_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_OUT.original()(ptr) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_OUT.vanilla()(ptr) }),
         |habitat| match habitat.get_gate_tile_out() {
             Some(tile) => globals().ztworldmgr().get_ptr_from_bftile(&tile) as i32,
             None => 0,
@@ -247,7 +247,7 @@ pub(crate) fn run_habitat_get_show_info_id_live_test(failure_log: &mut Option<st
     compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_SHOW_INFO_ID_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_SHOW_INFO_ID.original()(ptr) }) & 0xffff,
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_SHOW_INFO_ID.vanilla()(ptr) }) & 0xffff,
         |habitat| habitat.get_show_info_id() as u32,
     )
 }
@@ -256,7 +256,7 @@ pub(crate) fn run_habitat_is_show_stopped_live_test(failure_log: &mut Option<std
     compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_IS_SHOW_STOPPED_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::IS_SHOW_STOPPED.original()(ptr) != 0 }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::IS_SHOW_STOPPED.vanilla()(ptr) != 0 }),
         |habitat| habitat.is_show_stopped(),
     )
 }
@@ -265,7 +265,7 @@ pub(crate) fn run_habitat_get_popularity_live_test(failure_log: &mut Option<std:
     compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_POPULARITY_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_POPULARITY.original()(ptr) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_POPULARITY.vanilla()(ptr) }),
         |habitat| habitat.get_popularity(),
     )
 }
@@ -277,7 +277,7 @@ pub(crate) fn run_habitat_get_gate_live_test(failure_log: &mut Option<std::fs::F
     compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_GATE_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE.original()(ptr) }) as u32,
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE.vanilla()(ptr) }) as u32,
         |habitat| habitat.get_gate(),
     )
 }
@@ -291,7 +291,7 @@ pub(crate) fn run_habitat_do_tank_check_live_test(failure_log: &mut Option<std::
         "ZTHABITAT_DO_TANK_CHECK_LIVE",
         |ptr| {
             sync_real_boundary_pairs(ptr as u32);
-            with_real_neighbour_state(|| unsafe { zthabitatmgr::DO_TANK_CHECK.original()(ptr as i32) })
+            with_real_neighbour_state(|| unsafe { zthabitatmgr::DO_TANK_CHECK.vanilla()(ptr as i32) })
         },
         |habitat| habitat.do_tank_check(),
     )
@@ -386,7 +386,7 @@ pub(crate) fn run_habitat_has_portal_animal_matches_real_live_test(failure_log: 
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) };
         let stationary = habitat.all_animals_begin == habitat.all_animals_end;
         for &target_ptr in habitat_ptrs.iter().chain(std::iter::once(&0u32)) {
-            let real = with_real_neighbour_state(|| unsafe { zthabitat::HAS_PORTAL_ANIMAL.original()(habitat_ptr as *const u32, target_ptr as *const u32) });
+            let real = with_real_neighbour_state(|| unsafe { zthabitat::HAS_PORTAL_ANIMAL.vanilla()(habitat_ptr as *const u32, target_ptr as *const u32) });
             let reimpl = habitat.has_portal_animal(target_ptr);
             comparisons += 1;
             if real != reimpl {
@@ -751,7 +751,7 @@ pub(crate) fn run_habitat_get_show_portal_matches_real_live_test(failure_log: &m
 /// instead of letting it run (which would flip real fence state and fire a sound), so the two sides
 /// can be diffed without mutating anything. The real pole goes through
 /// `hooks_zthabitatmgr::update_portals_real` (the `UPDATE_PORTALS_DETOUR.call()` release-safe
-/// trampoline), never `.original()` directly, since `UPDATE_PORTALS` is itself detoured in this build.
+/// trampoline), since `UPDATE_PORTALS` is itself detoured in this build.
 /// Sequences are compared in walk order (not sorted) - this also proves `portal_dispatch_plan`'s walk
 /// visits neighbors in the same order real vanilla's `show_neighbors_head` descent does, after
 /// dropping any reimpl-only entries whose fence target is a plain `ZTFence` (`NULLSUB` slot - the
@@ -1022,7 +1022,7 @@ pub(crate) fn run_habitat_is_right_salinity_live_test(failure_log: &mut Option<s
         if habitat.is_tank() {
             continue;
         }
-        let real = unsafe { bfentity::VF_RETURN1_1.original()(ptr as *const u32, 0) };
+        let real = unsafe { bfentity::VF_RETURN1_1.vanilla()(ptr as *const u32, 0) };
         let reimpl = habitat.is_right_salinity(std::ptr::null());
         if real != reimpl {
             error!("{}: mismatch at habitat {} ({:#010x}): real={:?}, reimpl={:?}", test_name, i, ptr, real, reimpl);
@@ -1062,9 +1062,8 @@ pub(crate) fn run_tankexhibit_detours_enabled_test(failure_log: &mut Option<std:
 /// animal type present in the loaded save) pair - the same cross-product shape
 /// `run_habitat_add_baby_born_bonus_live_test` uses for its type enumeration, with the tank set
 /// replacing the habitat set. The "real" pole goes through the release-safe
-/// `tank_exhibit::detours::is_right_salinity_real` trampoline rather than `.original()` (the address is
-/// detoured, so a release `.original()` would re-enter the Rust detour and compare the port against
-/// itself); the reimplementation pole calls the ported method directly. Both sides are pure reads, so
+/// `tank_exhibit::detours::is_right_salinity_real` trampoline (the address is detoured, so the real pole
+/// has to bypass the detour); the reimplementation pole calls the ported method directly. Both sides are pure reads, so
 /// nothing needs restoring. Fails on an empty tank set or an empty animal-type set so the cross-product
 /// can never pass vacuously.
 pub(crate) fn run_tankexhibit_is_right_salinity_matches_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -1542,9 +1541,8 @@ fn expected_deterioration(current: u32, level: u32) -> u32 {
     }
 }
 
-/// Compares the reimplemented `ZTHabitat::set_deterioration` against real vanilla (via the
-/// release-safe `_real` helper - `.original()` on the now-detoured address would re-enter the
-/// detour in release) over every real habitat in the live zoo's `exhibit_array`, for every
+/// Compares the reimplemented `ZTHabitat::set_deterioration` against real vanilla (via its
+/// `_real` helper, which bypasses the detour) over every real habitat in the live zoo's `exhibit_array`, for every
 /// `(pinned_current, level)` combination in `0..=2` squared plus the no-op arm (`3`/`u32::MAX`).
 /// Each cell pins the field to a known current value first (restored to its original value
 /// afterward), then asserts both the return value and the live field equal the expectation after
@@ -2008,7 +2006,7 @@ pub(crate) fn run_habitat_get_habitat_ptr_live_test(failure_log: &mut Option<std
     let mut fail_flag = false;
     for x in 0..5i32 {
         for y in 0..5i32 {
-            let real = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_HABITAT.original()(mgr_ptr, x, y) });
+            let real = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_HABITAT.vanilla()(mgr_ptr, x, y) });
             let reimpl = habitat_mgr.get_habitat_ptr(x, y);
             if real != reimpl {
                 error!("{}: mismatch at ({}, {}): real={:#010x}, reimpl={:#010x}", test_name, x, y, real, reimpl);
@@ -2028,7 +2026,7 @@ pub(crate) fn run_habitat_get_habitat_ptr_live_test(failure_log: &mut Option<std
     fail_flag
 }
 
-/// Captures real vanilla `ZTHabitat::save`'s raw output (via the un-detoured `.original()` address -
+/// Captures real vanilla `ZTHabitat::save`'s raw output (via `.vanilla()` -
 /// safe per `save`'s own read-only, no-side-effects reasoning, same as
 /// `ZTRESEARCHMGR_REAL_ZOO_SAVE_ROUNDTRIP_LIVE`) against the reimplemented `save()`'s own output, for
 /// every habitat in the live, loaded zoo, and asserts the two byte streams are identical. Both sides
@@ -2043,7 +2041,7 @@ pub(crate) fn run_habitat_save_matches_real_live_test(failure_log: &mut Option<s
         |ptr| {
             let dummy_file: u32 = 0;
             io_redirect::begin_capture();
-            with_real_neighbour_state(|| unsafe { zthabitat::SAVE.original()(ptr, &dummy_file as *const u32) });
+            with_real_neighbour_state(|| unsafe { zthabitat::SAVE.vanilla()(ptr, &dummy_file as *const u32) });
             io_redirect::end_capture()
         },
         |habitat| {
@@ -2061,8 +2059,8 @@ pub(crate) fn run_habitat_save_matches_real_live_test(failure_log: &mut Option<s
 /// detoured) vtable slot, both sides funnel the per-exhibit bytes through the identical, shared
 /// `ZTHabitat::save` detour - so this test specifically exercises the manager-level logic (map size,
 /// zoo entrance tile, exhibit count, trailing marker dword, control flow), not the per-exhibit fields
-/// (covered independently by [`run_habitat_save_matches_real_live_test`], which calls the un-detoured
-/// `.original()` address directly).
+/// (covered independently by [`run_habitat_save_matches_real_live_test`], which calls
+/// `.vanilla()`).
 pub(crate) fn run_zthabitatmgr_save_matches_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITATMGR_SAVE_MATCHES_REAL_LIVE";
     let mgr_ptr = globals().zthabitatmgr_ptr() as *const u32;
@@ -2070,7 +2068,7 @@ pub(crate) fn run_zthabitatmgr_save_matches_real_live_test(failure_log: &mut Opt
 
     let dummy_file: u32 = 0;
     io_redirect::begin_capture();
-    let real_ok = with_real_neighbour_state(|| unsafe { zthabitatmgr::SAVE.original()(mgr_ptr, &dummy_file as *const u32 as *const i8) });
+    let real_ok = with_real_neighbour_state(|| unsafe { zthabitatmgr::SAVE.vanilla()(mgr_ptr, &dummy_file as *const u32 as *const i8) });
     let real_bytes = io_redirect::end_capture();
 
     io_redirect::begin_capture();
@@ -2110,7 +2108,7 @@ pub(crate) fn run_zthabitatmgr_add_habitat_roundtrip_live_test(failure_log: &mut
     let habitat_mgr = globals().zthabitatmgr();
     let mut failures: Vec<String> = Vec::new();
 
-    let seed_tile_ptr = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_ZOO_ENTRANCE_TILE.original()(mgr_ptr) }) as u32;
+    let seed_tile_ptr = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_ZOO_ENTRANCE_TILE.vanilla()(mgr_ptr) }) as u32;
     if seed_tile_ptr == 0 {
         write_success_line(failure_log, &format!("{} (skipped: no zoo entrance tile)", test_name));
         return false;
@@ -2136,7 +2134,7 @@ pub(crate) fn run_zthabitatmgr_add_habitat_roundtrip_live_test(failure_log: &mut
         }
     }
 
-    with_real_neighbour_state(|| unsafe { zthabitatmgr::REMOVE_HABITAT_0.original()(mgr_ptr, new_habitat as *const i32) });
+    with_real_neighbour_state(|| unsafe { zthabitatmgr::REMOVE_HABITAT_0.vanilla()(mgr_ptr, new_habitat as *const i32) });
 
     let len_final = habitat_mgr.exhibit_array().len();
     if len_final != len_before {
@@ -2216,15 +2214,15 @@ impl HabitatGridSnapshot {
 /// the port, for three shapes: an array member, a habitat never added (both must return without
 /// touching anything, so the test frees it itself through its deleting destructor), and a pending
 /// ("world") habitat stashed by `add_habitat`. Compares the resulting exhibit array contents, the
-/// pending slot and the habitat-list dirty byte. Under the release profile `.original()` re-enters the
-/// detour, so only the debug battery compares two independent implementations.
+/// pending slot and the habitat-list dirty byte. The real pole goes through
+/// `.vanilla()`, so both batteries compare two independent implementations.
 pub(crate) fn run_zthabitatmgr_remove_habitat_matches_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITATMGR_REMOVE_HABITAT_MATCHES_REAL_LIVE";
     let mgr_ptr = globals().zthabitatmgr_ptr() as *const u32;
     let habitat_mgr = globals().zthabitatmgr();
     let mut failures: Vec<String> = Vec::new();
 
-    let seed_tile_ptr = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_ZOO_ENTRANCE_TILE.original()(mgr_ptr) }) as u32;
+    let seed_tile_ptr = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_ZOO_ENTRANCE_TILE.vanilla()(mgr_ptr) }) as u32;
     if seed_tile_ptr == 0 {
         write_success_line(failure_log, &format!("{} (skipped: no zoo entrance tile)", test_name));
         return false;
@@ -2251,7 +2249,7 @@ pub(crate) fn run_zthabitatmgr_remove_habitat_matches_real_live_test(failure_log
         if use_port {
             habitat_mgr.remove_habitat(habitat);
         } else {
-            with_real_neighbour_state(|| unsafe { zthabitatmgr::REMOVE_HABITAT_0.original()(mgr_ptr, habitat as *const i32) });
+            with_real_neighbour_state(|| unsafe { zthabitatmgr::REMOVE_HABITAT_0.vanilla()(mgr_ptr, habitat as *const i32) });
         }
         let outcome = Outcome {
             array_len: habitat_mgr.exhibit_array().len(),
@@ -2306,7 +2304,7 @@ pub(crate) fn run_zthabitatmgr_create_habitat_smoke_live_test(failure_log: &mut 
     let habitat_mgr = globals().zthabitatmgr();
     let mut failures: Vec<String> = Vec::new();
 
-    let seed_tile_ptr = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_ZOO_ENTRANCE_TILE.original()(mgr_ptr) }) as u32;
+    let seed_tile_ptr = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_ZOO_ENTRANCE_TILE.vanilla()(mgr_ptr) }) as u32;
     if seed_tile_ptr == 0 {
         write_success_line(failure_log, &format!("{} (skipped: no zoo entrance tile)", test_name));
         return false;
@@ -2330,7 +2328,7 @@ pub(crate) fn run_zthabitatmgr_create_habitat_smoke_live_test(failure_log: &mut 
         failures.push(format!("exhibit_array length after create: expected {}, got {}", len_before + 1, len_after));
     } else {
         let new_habitat = habitat_mgr.exhibit_array().get_ptr(len_after - 1);
-        with_real_neighbour_state(|| unsafe { zthabitatmgr::REMOVE_HABITAT_0.original()(mgr_ptr, new_habitat as *const i32) });
+        with_real_neighbour_state(|| unsafe { zthabitatmgr::REMOVE_HABITAT_0.vanilla()(mgr_ptr, new_habitat as *const i32) });
         let len_final = habitat_mgr.exhibit_array().len();
         if len_final != len_before {
             failures.push(format!("exhibit_array length after cleanup: expected {}, got {}", len_before, len_final));
@@ -2358,15 +2356,14 @@ pub(crate) fn run_zthabitatmgr_create_habitat_smoke_live_test(failure_log: &mut 
 
 /// Compares real `ZTHabitatMgr::getZooEntranceTile` against the reimplemented
 /// `get_zoo_entrance_tile_ptr`, over the live, loaded zoo's own manager singleton. Read-only on both
-/// sides - safe to call `.original()` directly even though `GET_ZOO_ENTRANCE_TILE` is now detoured (the
-/// debug-build trampoline still reaches real vanilla - see `generated.rs`'s own `FunctionDef::original()`
-/// doc comment).
+/// sides - `.vanilla()` reaches real vanilla although
+/// `GET_ZOO_ENTRANCE_TILE` is detoured.
 pub(crate) fn run_zthabitatmgr_get_zoo_entrance_tile_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITATMGR_GET_ZOO_ENTRANCE_TILE_LIVE";
     let mgr_ptr = globals().zthabitatmgr_ptr() as *const u32;
     let mgr = globals().zthabitatmgr();
 
-    let real = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_ZOO_ENTRANCE_TILE.original()(mgr_ptr) });
+    let real = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_ZOO_ENTRANCE_TILE.vanilla()(mgr_ptr) });
     let reimpl = mgr.get_zoo_entrance_tile_ptr() as i32;
 
     if real == reimpl {
@@ -2391,7 +2388,7 @@ pub(crate) fn run_zthabitatmgr_get_average_habitat_attractiveness_live_test(fail
     let mgr_ptr = globals().zthabitatmgr_ptr();
     let mgr = globals().zthabitatmgr();
 
-    let real = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_AVERAGE_HABITAT_ATTRACTIVENESS.original()(mgr_ptr as i32) });
+    let real = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_AVERAGE_HABITAT_ATTRACTIVENESS.vanilla()(mgr_ptr as i32) });
     let reimpl = mgr.get_average_habitat_attractiveness();
 
     if real == reimpl {
@@ -2415,9 +2412,9 @@ pub(crate) fn run_zthabitatmgr_get_num_families_species_live_test(failure_log: &
     let mgr_ptr = globals().zthabitatmgr_ptr();
     let mgr = globals().zthabitatmgr();
 
-    let real_families = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_NUM_FAMILIES.original()(mgr_ptr as i32) });
+    let real_families = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_NUM_FAMILIES.vanilla()(mgr_ptr as i32) });
     let reimpl_families = mgr.get_num_families();
-    let real_species = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_NUM_SPECIES.original()(mgr_ptr as *const u32) });
+    let real_species = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_NUM_SPECIES.vanilla()(mgr_ptr as *const u32) });
     let reimpl_species = mgr.get_num_species();
 
     let mut failures: Vec<String> = Vec::new();
@@ -2947,8 +2944,7 @@ fn diff_neighbor_snapshots(label: &str, real: &[(u32, Vec<u32>, Vec<u32>)], port
 /// Real-vs-port comparison of `ZTHabitatMgr::check_amphibious_neighbor` over every habitat's boundary
 /// tile-pairs. The real call's side effects (`addAmphibiousNeighbor` set inserts, `setIsCombinedConnector`
 /// clear-then-set) are idempotent, so running the real function first and the port second from the
-/// resulting state must yield the same return value and the same neighbor sets. In release `.original()`
-/// reaches our own detour (see `FunctionDef::original`), making this a self-comparison there.
+/// resulting state must yield the same return value and the same neighbor sets.
 pub(crate) fn run_zthabitatmgr_check_amphibious_neighbor_matches_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITATMGR_CHECK_AMPHIBIOUS_NEIGHBOR_MATCHES_REAL_LIVE";
     let habitat_mgr = globals().zthabitatmgr();
@@ -2962,7 +2958,7 @@ pub(crate) fn run_zthabitatmgr_check_amphibious_neighbor_matches_real_live_test(
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
         for (tile_a, tile_b) in habitat.boundary_tile_pairs() {
             let (real, real_sets) = with_real_neighbour_state(|| {
-                let real = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitatmgr::CHECK_AMPHIBIOUS_NEIGHBOR.original()(mgr_ptr, ptr as *const u32, tile_a as *const u32, tile_b as *const u32) }));
+                let real = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitatmgr::CHECK_AMPHIBIOUS_NEIGHBOR.vanilla()(mgr_ptr, ptr as *const u32, tile_a as *const u32, tile_b as *const u32) }));
                 (real, snapshot_all_neighbor_sets())
             });
             let port = habitat_mgr.check_amphibious_neighbor(ptr, tile_a, tile_b);
@@ -2991,7 +2987,7 @@ pub(crate) fn run_zthabitatmgr_update_amphibious_neighbors_matches_real_live_tes
         }
         sync_real_boundary_pairs(ptr);
         let real_sets = with_real_neighbour_state(|| {
-            with_real_neighbour_state(|| unsafe { zthabitatmgr::UPDATE_AMPHIBIOUS_NEIGHBORS_1.original()(mgr_ptr, ptr as *const u32) });
+            with_real_neighbour_state(|| unsafe { zthabitatmgr::UPDATE_AMPHIBIOUS_NEIGHBORS_1.vanilla()(mgr_ptr, ptr as *const u32) });
             snapshot_all_neighbor_sets()
         });
         habitat_mgr.update_amphibious_neighbors(ptr);
@@ -3017,7 +3013,7 @@ pub(crate) fn run_zthabitatmgr_check_show_neighbor_matches_real_live_test(failur
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
         for (tile_a, tile_b) in habitat.boundary_tile_pairs() {
             let (real, real_sets) = with_real_neighbour_state(|| {
-                let real = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitatmgr::CHECK_SHOW_NEIGHBOR.original()(mgr_ptr, ptr as *const u32, tile_a as *const u32, tile_b as *const u32) }));
+                let real = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitatmgr::CHECK_SHOW_NEIGHBOR.vanilla()(mgr_ptr, ptr as *const u32, tile_a as *const u32, tile_b as *const u32) }));
                 (real, snapshot_all_neighbor_sets())
             });
             let port = habitat_mgr.check_show_neighbor(ptr, tile_a, tile_b);
@@ -3045,7 +3041,7 @@ pub(crate) fn run_zthabitatmgr_update_show_neighbors_matches_real_live_test(fail
         }
         sync_real_boundary_pairs(ptr);
         let real_sets = with_real_neighbour_state(|| {
-            with_real_neighbour_state(|| unsafe { zthabitatmgr::UPDATE_SHOW_NEIGHBORS_1.original()(mgr_ptr, ptr as *const u32) });
+            with_real_neighbour_state(|| unsafe { zthabitatmgr::UPDATE_SHOW_NEIGHBORS_1.vanilla()(mgr_ptr, ptr as *const u32) });
             snapshot_all_neighbor_sets()
         });
         habitat_mgr.update_show_neighbors(ptr);
@@ -3102,7 +3098,7 @@ fn find_live_buildings_with_in_map_probes() -> Vec<u32> {
         if entity_ptr == 0 || !unsafe { entity_type_matches(entity_ptr, crate::zthabitatmgr::RVA_BUILDING_TYPE_CHECK_ARG) } {
             continue;
         }
-        let tile_ptr = unsafe { BFENTITY_GET_TILE.original()(entity_ptr as *const u32) } as u32;
+        let tile_ptr = unsafe { BFENTITY_GET_TILE.vanilla()(entity_ptr as *const u32) } as u32;
         if tile_ptr == 0 {
             continue;
         }
@@ -3145,7 +3141,7 @@ pub(crate) fn run_zthabitatmgr_building_visibility_matches_real_live_test(failur
     let (mut seen_hits, mut show_hits, mut los_hits) = (0, 0, 0);
 
     for &building in &buildings {
-        let real_seen = with_real_neighbour_state(|| unsafe { zthabitatmgr::HABITAT_SEEN_FROM_BUILDING.original()(mgr_ptr, building as i32) }) as u32;
+        let real_seen = with_real_neighbour_state(|| unsafe { zthabitatmgr::HABITAT_SEEN_FROM_BUILDING.vanilla()(mgr_ptr, building as i32) }) as u32;
         let port_seen = habitat_mgr.habitat_seen_from_building(building);
         if real_seen != 0 {
             seen_hits += 1;
@@ -3154,7 +3150,7 @@ pub(crate) fn run_zthabitatmgr_building_visibility_matches_real_live_test(failur
             failures.push(format!("habitat_seen_from_building {:#010x}: real={:#010x}, port={:#010x}", building, real_seen, port_seen));
         }
 
-        let real_show = with_real_neighbour_state(|| unsafe { zthabitatmgr::CAN_SEE_SHOW_FROM_BUILDING.original()(mgr_ptr, building as *const u32) }) & 0xffff;
+        let real_show = with_real_neighbour_state(|| unsafe { zthabitatmgr::CAN_SEE_SHOW_FROM_BUILDING.vanilla()(mgr_ptr, building as *const u32) }) & 0xffff;
         let port_show = habitat_mgr.can_see_show_from_building(building);
         if real_show != 0 {
             show_hits += 1;
@@ -3164,7 +3160,7 @@ pub(crate) fn run_zthabitatmgr_building_visibility_matches_real_live_test(failur
         }
 
         for &habitat in &habitats {
-            let real = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitatmgr::CAN_SEE_HABITAT_FROM_BUILDING.original()(habitat, building as i32) }));
+            let real = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitatmgr::CAN_SEE_HABITAT_FROM_BUILDING.vanilla()(habitat, building as i32) }));
             let port = low_byte_bool(unsafe { ZTHabitatMgr::can_see_habitat_from_building(habitat, building) });
             if real {
                 los_hits += 1;
@@ -3198,13 +3194,13 @@ pub(crate) fn run_zthabitatmgr_building_visibility_matches_real_live_test(failur
 /// together, since real vanilla's own `canFindPath` needs a freshly-cleared grid to give a meaningful
 /// answer. Picks the live zoo entrance tile and the first owned tile of the first non-"world" habitat in
 /// `exhibit_array` as the two endpoints (skips if either isn't available), clears the grid, calls real
-/// vanilla's own `.original()` for ground truth, clears the grid again (both runs share the same live
+/// vanilla's own `.vanilla()` for ground truth, clears the grid again (both runs share the same live
 /// `+0x24` visited-bit state so one run's marks would otherwise contaminate the other), then calls the
 /// reimplementation and asserts the two agree. Leaves the grid cleared afterward.
 ///
 /// `generated.rs`'s `zthabitatmgr::CAN_FIND_PATH` types its return as `bool` - the x86 ABI only ever
 /// reads `AL` for a `bool`-returning function, which is exactly what real callers do too
-/// (`ZTHabitatMgr_fencePlaced.c` casts to `char` before comparing) - so `.original()`'s result compares
+/// (`ZTHabitatMgr_fencePlaced.c` casts to `char` before comparing) - so `.vanilla()`'s result compares
 /// directly against the reimplementation's own `bool` with no manual low-byte masking needed.
 pub(crate) fn run_zthabitatmgr_can_find_path_roundtrip_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITATMGR_CAN_FIND_PATH_ROUNDTRIP_LIVE";
@@ -3237,7 +3233,7 @@ pub(crate) fn run_zthabitatmgr_can_find_path_roundtrip_live_test(failure_log: &m
     }
 
     habitat_mgr.clear_pathfinding();
-    let real_result = with_real_neighbour_state(|| unsafe { zthabitatmgr::CAN_FIND_PATH.original()(mgr_ptr as *const u32, tile_a as *const u32, tile_b as *const u32) });
+    let real_result = with_real_neighbour_state(|| unsafe { zthabitatmgr::CAN_FIND_PATH.vanilla()(mgr_ptr as *const u32, tile_a as *const u32, tile_b as *const u32) });
     habitat_mgr.clear_pathfinding();
     let reimpl_result = habitat_mgr.can_find_path(tile_a, tile_b);
     habitat_mgr.clear_pathfinding();
@@ -3300,13 +3296,13 @@ pub(crate) fn run_habitat_get_num_animals_live_test(failure_log: &mut Option<std
     let direct = compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_NUM_ANIMALS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ANIMALS_0.original()(ptr, false) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ANIMALS_0.vanilla()(ptr, false) }),
         |habitat| habitat.get_num_animals(false),
     );
     let with_neighbors = compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_NUM_ANIMALS_WITH_NEIGHBORS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ANIMALS_0.original()(ptr, true) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ANIMALS_0.vanilla()(ptr, true) }),
         |habitat| habitat.get_num_animals(true),
     );
     direct || with_neighbors
@@ -3319,13 +3315,13 @@ pub(crate) fn run_habitat_get_num_adult_animals_live_test(failure_log: &mut Opti
     let direct = compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_NUM_ADULT_ANIMALS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ADULT_ANIMALS_0.original()(ptr, false) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ADULT_ANIMALS_0.vanilla()(ptr, false) }),
         |habitat| habitat.get_num_adult_animals(false),
     );
     let with_neighbors = compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_NUM_ADULT_ANIMALS_WITH_NEIGHBORS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ADULT_ANIMALS_0.original()(ptr, true) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ADULT_ANIMALS_0.vanilla()(ptr, true) }),
         |habitat| habitat.get_num_adult_animals(true),
     );
     direct || with_neighbors
@@ -3357,7 +3353,7 @@ pub(crate) fn run_habitat_get_num_adult_animals_by_species_live_test(failure_log
         species_ids.push(i32::MAX);
         for species_id in species_ids {
             for include_neighbors in [false, true] {
-                let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ADULT_ANIMALS_1.original()(ptr as *const u32, species_id, include_neighbors) });
+                let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ADULT_ANIMALS_1.vanilla()(ptr as *const u32, species_id, include_neighbors) });
                 let reimpl = habitat.get_num_adult_animals_by_species(species_id, include_neighbors);
                 if real != reimpl {
                     failures.push(format!(
@@ -3410,7 +3406,7 @@ pub(crate) fn run_habitat_get_species_animals_live_test(failure_log: &mut Option
         species_ids.push(i32::MAX);
         for species_id in species_ids {
             let mut real_vector = [0u32; 3];
-            with_real_neighbour_state(|| unsafe { zthabitat::GET_SPECIES_ANIMALS.original()(ptr as *const u32, species_id, real_vector.as_mut_ptr() as *const i32) });
+            with_real_neighbour_state(|| unsafe { zthabitat::GET_SPECIES_ANIMALS.vanilla()(ptr as *const u32, species_id, real_vector.as_mut_ptr() as *const i32) });
             let real_animals: Vec<u32> = (real_vector[0]..real_vector[1]).step_by(4).map(get_from_memory::<u32>).collect();
             free_event_vector_buffer(real_vector[0], real_vector[2] - real_vector[0]);
 
@@ -3500,7 +3496,7 @@ pub(crate) fn run_habitat_get_adult_gender_species_animals_live_test(failure_log
 
                 let mut real_vector = [0u32; 3];
                 with_real_neighbour_state(|| unsafe {
-                    zthabitat::GET_ADULT_GENDER_SPECIES_ANIMALS.original()(
+                    zthabitat::GET_ADULT_GENDER_SPECIES_ANIMALS.vanilla()(
                         ptr as *const u32,
                         gender_header.as_ptr() as *const i8,
                         species_id,
@@ -3627,7 +3623,7 @@ pub(crate) fn run_habitat_get_random_animal_live_test(failure_log: &mut Option<s
         if ptr == 0 {
             continue;
         }
-        with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_ANIMAL.original()(ptr as *const std::ffi::c_void) });
+        with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_ANIMAL.vanilla()(ptr as *const std::ffi::c_void) });
         let begin: u32 = get_from_memory(ptr + 0x6c);
         let end: u32 = get_from_memory(ptr + 0x70);
         let count = (end - begin) >> 2;
@@ -3649,7 +3645,7 @@ pub(crate) fn run_habitat_get_random_animal_live_test(failure_log: &mut Option<s
         );
 
         let seed_before: u32 = get_from_memory(rng_addr);
-        let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_ANIMAL.original()(ptr as *const std::ffi::c_void) });
+        let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_ANIMAL.vanilla()(ptr as *const std::ffi::c_void) });
         fail_flag |= assert_habitat_random_animal_draw(
             failure_log,
             test_name,
@@ -3747,7 +3743,7 @@ pub(crate) fn run_habitat_get_random_tile_live_test(failure_log: &mut Option<std
         );
 
         let seed_before: u32 = get_from_memory(rng_addr);
-        let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_TILE.original()(ptr as *const u32) });
+        let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_TILE.vanilla()(ptr as *const u32) });
         fail_flag |= assert_habitat_random_tile_draw(
             failure_log,
             test_name,
@@ -3882,7 +3878,7 @@ pub(crate) fn run_habitat_get_random_tile_in_direction_live_test(failure_log: &m
 
             let seed_before: u32 = get_from_memory(rng_addr);
             let real_ptr =
-                with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_TILE_IN_DIRECTION.original()(ptr as *const u32, from_tile as *const u32, direction) }) as u32;
+                with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_TILE_IN_DIRECTION.vanilla()(ptr as *const u32, from_tile as *const u32, direction) }) as u32;
             fail_flag |= assert_lcg_tile_draw(
                 failure_log,
                 test_name,
@@ -3938,7 +3934,7 @@ pub(crate) fn run_habitat_get_random_clear_tile_ahead_live_test(failure_log: &mu
             }
             let rotation: u32 = get_from_memory(unit + 0x12c);
             let heading = if rotation == 0xffff_ffff { rotation } else { rotation.wrapping_sub(4) & 7 };
-            let unit_tile = unsafe { BFENTITY_GET_TILE.original()(unit as *const u32) };
+            let unit_tile = unsafe { BFENTITY_GET_TILE.vanilla()(unit as *const u32) };
             let candidates: Vec<u32> = tiles
                 .iter()
                 .copied()
@@ -3968,7 +3964,7 @@ pub(crate) fn run_habitat_get_random_clear_tile_ahead_live_test(failure_log: &mu
             );
 
             let seed_before: u32 = get_from_memory(rng_addr);
-            let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_CLEAR_TILE_AHEAD.original()(ptr as *const u32, unit as *const u32) }) as u32;
+            let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_CLEAR_TILE_AHEAD.vanilla()(ptr as *const u32, unit as *const u32) }) as u32;
             fail_flag |= assert_lcg_tile_draw(
                 failure_log,
                 test_name,
@@ -4021,7 +4017,7 @@ pub(crate) fn run_habitat_add_clear_tiles_matches_real_live_test(failure_log: &m
             for check_path in [false, true] {
                 let mut real_vector = [0u32; 3];
                 with_real_neighbour_state(|| unsafe {
-                    zthabitat::ADD_CLEAR_TILES.original()(ptr as *const u32, real_vector.as_mut_ptr() as i32, animal as *const u32, check_path)
+                    zthabitat::ADD_CLEAR_TILES.vanilla()(ptr as *const u32, real_vector.as_mut_ptr() as i32, animal as *const u32, check_path)
                 });
                 let real_tiles: Vec<u32> = (real_vector[0]..real_vector[1]).step_by(4).map(get_from_memory::<u32>).collect();
                 free_event_vector_buffer(real_vector[0], real_vector[2] - real_vector[0]);
@@ -4065,21 +4061,19 @@ pub(crate) fn run_habitat_add_clear_tiles_matches_real_live_test(failure_log: &m
 }
 
 /// Builds one expected candidate pool for the `getRandomClearTile` overload tests: real vanilla
-/// `addClearTiles` (`.original()` call-through - the trampoline in the debug battery, the raw address
-/// in release, where it re-enters the port that `ZTHABITAT_ADD_CLEAR_TILES_MATCHES_REAL_LIVE`
-/// cross-validated) appended into one shared scratch vector exactly as vanilla overload 1 builds its
+/// `addClearTiles` (a `.vanilla()` call-through) appended into one shared scratch vector exactly as vanilla overload 1 builds its
 /// own - `habitat_ptr` first, then each amphibious neighbor in `neighbors` ([`walk_neighbor_tree`])
 /// order when `subhabs` is set. The scratch buffer is freed via [`free_event_vector_buffer`]
 /// (vanilla's own tail shape) before the extracted list is returned.
 fn vanilla_clear_tile_pool(habitat_ptr: u32, neighbors: &[u32], animal: u32, check_path: bool, subhabs: bool) -> Vec<u32> {
     let mut scratch_vector = [0u32; 3];
     with_real_neighbour_state(|| unsafe {
-        zthabitat::ADD_CLEAR_TILES.original()(habitat_ptr as *const u32, scratch_vector.as_mut_ptr() as i32, animal as *const u32, check_path);
+        zthabitat::ADD_CLEAR_TILES.vanilla()(habitat_ptr as *const u32, scratch_vector.as_mut_ptr() as i32, animal as *const u32, check_path);
     });
     if subhabs {
         for &neighbor in neighbors {
             with_real_neighbour_state(|| unsafe {
-                zthabitat::ADD_CLEAR_TILES.original()(neighbor as *const u32, scratch_vector.as_mut_ptr() as i32, animal as *const u32, check_path);
+                zthabitat::ADD_CLEAR_TILES.vanilla()(neighbor as *const u32, scratch_vector.as_mut_ptr() as i32, animal as *const u32, check_path);
             })
         }
     }
@@ -4138,7 +4132,7 @@ pub(crate) fn run_habitat_get_random_clear_tile_for_animal_live_test(failure_log
 
                     let seed_before: u32 = get_from_memory(rng_addr);
                     let real_ptr =
-                        with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_CLEAR_TILE_1.original()(ptr as *const u32, animal as *const u32, check_path, subhabs) });
+                        with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_CLEAR_TILE_1.vanilla()(ptr as *const u32, animal as *const u32, check_path, subhabs) });
                     if assert_lcg_tile_draw(
                         failure_log,
                         test_name,
@@ -4243,7 +4237,7 @@ pub(crate) fn run_habitat_get_random_clear_tile_default_live_test(failure_log: &
 
         // Settle: one unasserted real draw triggers any pending lazy recalculate and leaves
         // `all_animals` exactly as both observed draws will see it.
-        with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_CLEAR_TILE_0.original()(ptr as *const u32, false, true) });
+        with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_CLEAR_TILE_0.vanilla()(ptr as *const u32, false, true) });
 
         let begin: u32 = get_from_memory(ptr + 0x6c);
         let end: u32 = get_from_memory(ptr + 0x70);
@@ -4265,7 +4259,7 @@ pub(crate) fn run_habitat_get_random_clear_tile_default_live_test(failure_log: &
         );
 
         let seed_before: u32 = get_from_memory(rng_addr);
-        let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_CLEAR_TILE_0.original()(ptr as *const u32, false, true) }) as u32;
+        let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_CLEAR_TILE_0.vanilla()(ptr as *const u32, false, true) }) as u32;
         fail_flag |= assert_clear_tile_composition_draw(
             failure_log,
             test_name,
@@ -4381,7 +4375,7 @@ pub(crate) fn run_habitat_get_adjacent_clear_tile_live_test(failure_log: &mut Op
             }
 
             let seed_before: u32 = get_from_memory(rng_addr);
-            let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_ADJACENT_CLEAR_TILE.original()(unit as *const u32, base_tile as *const u32) }) as u32;
+            let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_ADJACENT_CLEAR_TILE.vanilla()(unit as *const u32, base_tile as *const u32) }) as u32;
             if let Some(msg) =
                 assert_adjacent_clear_tile_draw("real", i, ptr, base_tile, &candidates, seed_before, get_from_memory(rng_addr), real_ptr)
             {
@@ -4413,7 +4407,7 @@ pub(crate) fn run_habitat_get_adjacent_clear_tile_live_test(failure_log: &mut Op
 fn nearest_clear_tile_oracle(tiles: &[u32], unit_ptr: u32, unit_tile: u32, random_animal: u32, max_cost: i32) -> u32 {
     let ai_mgr_ptr = globals().ztaimgr_ptr() as u32;
     let animal_tile = if random_animal != 0 {
-        (unsafe { BFENTITY_GET_TILE.original()(random_animal as *const u32) }) as u32
+        (unsafe { BFENTITY_GET_TILE.vanilla()(random_animal as *const u32) }) as u32
     } else {
         0
     };
@@ -4478,14 +4472,14 @@ pub(crate) fn run_habitat_get_nearest_clear_tile_live_test(failure_log: &mut Opt
         if ptr == 0 {
             continue;
         }
-        with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_ANIMAL.original()(ptr as *const std::ffi::c_void) });
+        with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_ANIMAL.vanilla()(ptr as *const std::ffi::c_void) });
         let begin: u32 = get_from_memory(ptr + 0x6c);
         let end: u32 = get_from_memory(ptr + 0x70);
         let count = (end.wrapping_sub(begin)) / 4;
         let Some(unit) = (0..count).map(|u| get_from_memory::<u32>(begin + u * 4)).find(|&a| a != 0) else {
             continue;
         };
-        let unit_tile = unsafe { BFENTITY_GET_TILE.original()(unit as *const u32) } as u32;
+        let unit_tile = unsafe { BFENTITY_GET_TILE.vanilla()(unit as *const u32) } as u32;
         if unit_tile == 0 {
             continue;
         }
@@ -4513,7 +4507,7 @@ pub(crate) fn run_habitat_get_nearest_clear_tile_live_test(failure_log: &mut Opt
         }
 
         save_to_memory(rng_addr, seed_before);
-        let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_CLEAR_TILE.original()(ptr as *const u32, unit as *const u32) }) as u32;
+        let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_CLEAR_TILE.vanilla()(ptr as *const u32, unit as *const u32) }) as u32;
         let seed_after: u32 = get_from_memory(rng_addr);
         let rng_ok = if count == 0 { seed_after == seed_before } else { seed_after == expected_rng };
         if real_ptr != expected_tile || !rng_ok {
@@ -4547,7 +4541,7 @@ pub(crate) fn run_habitat_get_nearest_clear_tile_live_test(failure_log: &mut Opt
 fn near_clear_tile_candidates(tiles: &[u32], unit_ptr: u32, unit_tile: u32, animal_ptr: u32, gate_tile_ptr: u32, max_cost: i32) -> Vec<u32> {
     let ai_mgr_ptr = globals().ztaimgr_ptr() as u32;
     let animal_tile = if animal_ptr != 0 {
-        (unsafe { BFENTITY_GET_TILE.original()(animal_ptr as *const u32) }) as u32
+        (unsafe { BFENTITY_GET_TILE.vanilla()(animal_ptr as *const u32) }) as u32
     } else {
         0
     };
@@ -4628,7 +4622,7 @@ pub(crate) fn run_habitat_get_near_clear_tile_live_test(failure_log: &mut Option
         write_success_line(failure_log, &format!("{} (skipped: no live ZTKeeper found)", test_name));
         return false;
     };
-    let unit_tile = (unsafe { BFENTITY_GET_TILE.original()(unit as *const u32) }) as u32;
+    let unit_tile = (unsafe { BFENTITY_GET_TILE.vanilla()(unit as *const u32) }) as u32;
     if unit_tile == 0 {
         write_success_line(failure_log, &format!("{} (skipped: live ZTKeeper has no tile)", test_name));
         return false;
@@ -4652,7 +4646,7 @@ pub(crate) fn run_habitat_get_near_clear_tile_live_test(failure_log: &mut Option
         if ptr == 0 {
             continue;
         }
-        with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_ANIMAL.original()(ptr as *const std::ffi::c_void) });
+        with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_ANIMAL.vanilla()(ptr as *const std::ffi::c_void) });
         let begin: u32 = get_from_memory(ptr + 0x6c);
         let end: u32 = get_from_memory(ptr + 0x70);
         let animals: Vec<u32> = (0..(end.wrapping_sub(begin)) / 4)
@@ -4673,7 +4667,7 @@ pub(crate) fn run_habitat_get_near_clear_tile_live_test(failure_log: &mut Option
             let reimpl_ptr = habitat.get_near_clear_tile(unit, animal);
             let reimpl_seed: u32 = get_from_memory(rng_addr);
             save_to_memory(rng_addr, seed_before);
-            let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAR_CLEAR_TILE.original()(ptr as *const u32, unit as *const u32, animal as *const u32) }) as u32;
+            let real_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAR_CLEAR_TILE.vanilla()(ptr as *const u32, unit as *const u32, animal as *const u32) }) as u32;
             let real_seed: u32 = get_from_memory(rng_addr);
 
             if !candidates.is_empty() {
@@ -4766,7 +4760,7 @@ pub(crate) fn run_habitat_get_nearest_clear_water_tile_live_test(failure_log: &m
         let animal_tile = (0..(end.wrapping_sub(begin)) / 4)
             .map(|u| get_from_memory::<u32>(begin + u * 4))
             .find(|&a| a != 0)
-            .map(|animal| (unsafe { BFENTITY_GET_TILE.original()(animal as *const u32) }) as u32)
+            .map(|animal| (unsafe { BFENTITY_GET_TILE.vanilla()(animal as *const u32) }) as u32)
             .unwrap_or(0);
         let real_ref_tile = if animal_tile != 0 {
             animal_tile
@@ -4781,7 +4775,7 @@ pub(crate) fn run_habitat_get_nearest_clear_water_tile_live_test(failure_log: &m
             }
             let reimpl_ptr = habitat.get_nearest_clear_water_tile(ref_tile);
             let real_ptr =
-                with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_CLEAR_WATER_TILE.original()(ptr as *const u32, ref_tile as *const u32) }) as u32;
+                with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_CLEAR_WATER_TILE.vanilla()(ptr as *const u32, ref_tile as *const u32) }) as u32;
             if reimpl_ptr != expected {
                 failures.push(format!(
                     "habitat {} ({:#010x}), ref={} ({:#010x}): reimpl got {:#010x}, expected {:#010x}",
@@ -4916,7 +4910,7 @@ pub(crate) fn run_habitat_get_gate_tile_pass_in_live_test(failure_log: &mut Opti
         "ZTHABITAT_GET_GATE_TILE_PASS_IN_LIVE",
         |h| h.get_gate_tile_in(),
         |h, unit| h.get_gate_tile_pass_in(unit),
-        |habitat_ptr, unit| with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_PASS_IN.original()(habitat_ptr as *const u32, unit as *const u32) }) as u32,
+        |habitat_ptr, unit| with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_PASS_IN.vanilla()(habitat_ptr as *const u32, unit as *const u32) }) as u32,
     )
 }
 
@@ -4926,7 +4920,7 @@ pub(crate) fn run_habitat_get_gate_tile_pass_out_live_test(failure_log: &mut Opt
         "ZTHABITAT_GET_GATE_TILE_PASS_OUT_LIVE",
         |h| h.get_gate_tile_out(),
         |h, unit| h.get_gate_tile_pass_out(unit),
-        |habitat_ptr, unit| with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_PASS_OUT.original()(habitat_ptr as *const u32, unit as *const u32) }) as u32,
+        |habitat_ptr, unit| with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_PASS_OUT.vanilla()(habitat_ptr as *const u32, unit as *const u32) }) as u32,
     )
 }
 /// happiness-change accumulator (`animal+0x2ac`), invokes one side with `type_ptr`, asserts the
@@ -5007,7 +5001,7 @@ pub(crate) fn run_habitat_add_baby_born_bonus_live_test(failure_log: &mut Option
         let animal_ptrs: Vec<u32> = unsafe { ref_from_memory::<ZTHabitat>(ptr) }.get_all_animals(false).collect();
         for &type_ptr in &type_ptrs {
             assert_baby_born_bonus_pass(&mut failures, "real", i, ptr, &animal_ptrs, type_ptr, || with_real_neighbour_state(|| unsafe {
-                zthabitat::ADD_BABY_BORN_BONUS.original()(ptr as *const u32, type_ptr as *const u32)
+                zthabitat::ADD_BABY_BORN_BONUS.vanilla()(ptr as *const u32, type_ptr as *const u32)
             }));
             assert_baby_born_bonus_pass(&mut failures, "reimpl", i, ptr, &animal_ptrs, type_ptr, || {
                 unsafe { ref_from_memory::<ZTHabitat>(ptr) }.add_baby_born_bonus(type_ptr)
@@ -5138,13 +5132,13 @@ pub(crate) fn run_habitat_population_metrics_multi_reimpl_live_test(failure_log:
         species_ids.push(i32::MAX);
 
         // Assertion 1 - adult partition (false arm only, see the doc comment).
-        let adult_real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ADULT_ANIMALS_0.original()(ptr as *const u32, false) });
+        let adult_real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ADULT_ANIMALS_0.vanilla()(ptr as *const u32, false) });
         let adult_reimpl = habitat.get_num_adult_animals(false);
         let mut adult_sum_real = 0i32;
         let mut adult_sum_reimpl = 0i32;
         let mut per_species_adults: Vec<(i32, i32, i32)> = Vec::new();
         for &species_id in &species_ids {
-            let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ADULT_ANIMALS_1.original()(ptr as *const u32, species_id, false) });
+            let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ADULT_ANIMALS_1.vanilla()(ptr as *const u32, species_id, false) });
             let reimpl = habitat.get_num_adult_animals_by_species(species_id, false);
             adult_sum_real += real;
             adult_sum_reimpl += reimpl;
@@ -5174,7 +5168,7 @@ pub(crate) fn run_habitat_population_metrics_multi_reimpl_live_test(failure_log:
             let expected_len = species_of.iter().filter(|&&s| s == species_id).count() as i32;
 
             let mut real_vector = [0u32; 3];
-            with_real_neighbour_state(|| unsafe { zthabitat::GET_SPECIES_ANIMALS.original()(ptr as *const u32, species_id, real_vector.as_mut_ptr() as *const i32) });
+            with_real_neighbour_state(|| unsafe { zthabitat::GET_SPECIES_ANIMALS.vanilla()(ptr as *const u32, species_id, real_vector.as_mut_ptr() as *const i32) });
             let real_len = ((real_vector[1] - real_vector[0]) >> 2) as i32;
             free_event_vector_buffer(real_vector[0], real_vector[2] - real_vector[0]);
 
@@ -5238,7 +5232,7 @@ pub(crate) fn run_habitat_population_metrics_multi_reimpl_live_test(failure_log:
 
                 let mut real_vector = [0u32; 3];
                 with_real_neighbour_state(|| unsafe {
-                    zthabitat::GET_ADULT_GENDER_SPECIES_ANIMALS.original()(
+                    zthabitat::GET_ADULT_GENDER_SPECIES_ANIMALS.vanilla()(
                         ptr as *const u32,
                         gender_header.as_ptr() as *const i8,
                         species_id,
@@ -5278,8 +5272,8 @@ pub(crate) fn run_habitat_population_metrics_multi_reimpl_live_test(failure_log:
         for (side, angry, sick) in [
             (
                 "real",
-                with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ANGRY_ANIMALS.original()(ptr as *const u32, false) }),
-                with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_SICK_ANIMALS.original()(ptr as *const u32, false) }),
+                with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ANGRY_ANIMALS.vanilla()(ptr as *const u32, false) }),
+                with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_SICK_ANIMALS.vanilla()(ptr as *const u32, false) }),
             ),
             ("reimpl", habitat.get_num_angry_animals(false), habitat.get_num_sick_animals(false)),
         ] {
@@ -5306,7 +5300,7 @@ pub(crate) fn run_habitat_population_metrics_multi_reimpl_live_test(failure_log:
             animal_ptrs.iter().map(|&a| get_from_memory::<i32>(a + 0x2a8)).fold(0i32, |acc, v| acc.wrapping_add(v)) / num_animals
         };
         for (side, avg) in [
-            ("real", with_real_neighbour_state(|| unsafe { zthabitat::GET_AVG_ANIMAL_HAPPINESS.original()(ptr as *const u32) })),
+            ("real", with_real_neighbour_state(|| unsafe { zthabitat::GET_AVG_ANIMAL_HAPPINESS.vanilla()(ptr as *const u32) })),
             ("reimpl", habitat.get_avg_animal_happiness()),
         ] {
             if avg != oracle {
@@ -5320,7 +5314,7 @@ pub(crate) fn run_habitat_population_metrics_multi_reimpl_live_test(failure_log:
         for &type_ptr in &type_ptrs {
             bonus_passes += 2;
             assert_baby_born_bonus_pass(&mut failures, "real", i, ptr, &animal_ptrs, type_ptr, || with_real_neighbour_state(|| unsafe {
-                zthabitat::ADD_BABY_BORN_BONUS.original()(ptr as *const u32, type_ptr as *const u32)
+                zthabitat::ADD_BABY_BORN_BONUS.vanilla()(ptr as *const u32, type_ptr as *const u32)
             }));
             assert_baby_born_bonus_pass(&mut failures, "reimpl", i, ptr, &animal_ptrs, type_ptr, || {
                 unsafe { ref_from_memory::<ZTHabitat>(ptr) }.add_baby_born_bonus(type_ptr)
@@ -5328,7 +5322,7 @@ pub(crate) fn run_habitat_population_metrics_multi_reimpl_live_test(failure_log:
         }
 
         for (side, avg) in [
-            ("real", with_real_neighbour_state(|| unsafe { zthabitat::GET_AVG_ANIMAL_HAPPINESS.original()(ptr as *const u32) })),
+            ("real", with_real_neighbour_state(|| unsafe { zthabitat::GET_AVG_ANIMAL_HAPPINESS.vanilla()(ptr as *const u32) })),
             ("reimpl", habitat.get_avg_animal_happiness()),
         ] {
             if avg != oracle {
@@ -5416,10 +5410,8 @@ fn adjacent_clear_candidates(habitat_mgr: &ZTHabitatMgr, world: &crate::ztworldm
 /// habitat, over its own owned-tile list:
 ///
 /// 1. Clear-tile pool: the null-animal `(false, false)` `addClearTiles` pool agrees
-///    element-for-element between the sides, and every pooled tile is an owned tile. In release,
-///    `ADD_CLEAR_TILES.original()` re-enters the port, so this leg is port-vs-port there - the
-///    real-vs-reimpl diff is `ZTHABITAT_ADD_CLEAR_TILES_MATCHES_REAL_LIVE`'s coverage, same note as
-///    [`vanilla_clear_tile_pool`]'s own doc.
+///    element-for-element between the sides, and every pooled tile is an owned tile. The
+///    per-function diff is `ZTHABITAT_ADD_CLEAR_TILES_MATCHES_REAL_LIVE`'s coverage.
 /// 2. Random-clear-tile membership: 100 `getRandomClearTile` overload-0 draws per side, in the real
 ///    callers' own `(false, false)` shape, must each be null (the internally drawn animal's cost
 ///    gate can legitimately empty the pool) or a member of that null-animal pool - the animal gate
@@ -5484,7 +5476,7 @@ pub(crate) fn run_habitat_terrain_passability_multi_reimpl_live_test(failure_log
         .entity_array()
         .find(|&ptr| unsafe { entity_type_matches(ptr, RVA_KEEPER_TYPE_CHECK_ARG) })
         .map(|unit| {
-            let unit_tile = (unsafe { BFENTITY_GET_TILE.original()(unit as *const u32) }) as u32;
+            let unit_tile = (unsafe { BFENTITY_GET_TILE.vanilla()(unit as *const u32) }) as u32;
             (unit, unit_tile)
         });
     let keeper = match keeper {
@@ -5529,7 +5521,7 @@ pub(crate) fn run_habitat_terrain_passability_multi_reimpl_live_test(failure_log
     for (i, &ptr) in habitat_ptrs.iter().enumerate() {
         // Settle: one unasserted real draw triggers any pending lazy recalculate and leaves
         // `all_animals` exactly as every snapshot below sees it.
-        with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_ANIMAL.original()(ptr as *const std::ffi::c_void) });
+        with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_ANIMAL.vanilla()(ptr as *const std::ffi::c_void) });
         let sentinel: u32 = get_from_memory(ptr + 0x40);
         let tiles: Vec<u32> = walk_tile_list(sentinel).map(|node| get_from_memory::<u32>(node + 0x8)).collect();
         total_owned_tiles += tiles.len();
@@ -5538,7 +5530,7 @@ pub(crate) fn run_habitat_terrain_passability_multi_reimpl_live_test(failure_log
         let count = (end.wrapping_sub(begin)) / 4;
         let animals: Vec<u32> = (0..count).map(|u| get_from_memory::<u32>(begin + u * 4)).filter(|&a| a != 0).collect();
         let unit_and_tile = animals.first().copied().and_then(|unit| {
-            let unit_tile = (unsafe { BFENTITY_GET_TILE.original()(unit as *const u32) }) as u32;
+            let unit_tile = (unsafe { BFENTITY_GET_TILE.vanilla()(unit as *const u32) }) as u32;
             (unit_tile != 0).then_some((unit, unit_tile))
         });
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
@@ -5570,7 +5562,7 @@ pub(crate) fn run_habitat_terrain_passability_multi_reimpl_live_test(failure_log
         let mut drawn_tiles: Vec<u32> = Vec::new();
         for _ in 0..100 {
             for (side, drawn) in [
-                ("real", (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_CLEAR_TILE_0.original()(ptr as *const u32, false, false) })) as u32),
+                ("real", (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_CLEAR_TILE_0.vanilla()(ptr as *const u32, false, false) })) as u32),
                 ("reimpl", habitat.get_random_clear_tile_default(false, false)),
             ] {
                 random_draws += 1;
@@ -5596,7 +5588,7 @@ pub(crate) fn run_habitat_terrain_passability_multi_reimpl_live_test(failure_log
             for &base in &drawn_tiles {
                 let candidates = adjacent_clear_candidates(habitat_mgr, world, unit, base, max_cost);
                 for (side, returned) in [
-                    ("real", (with_real_neighbour_state(|| unsafe { zthabitat::GET_ADJACENT_CLEAR_TILE.original()(unit as *const u32, base as *const u32) })) as u32),
+                    ("real", (with_real_neighbour_state(|| unsafe { zthabitat::GET_ADJACENT_CLEAR_TILE.vanilla()(unit as *const u32, base as *const u32) })) as u32),
                     ("reimpl", ZTHabitat::get_adjacent_clear_tile(unit, base)),
                 ] {
                     adjacency_checks += 1;
@@ -5631,7 +5623,7 @@ pub(crate) fn run_habitat_terrain_passability_multi_reimpl_live_test(failure_log
                 get_from_memory::<u32>(begin + index * 4)
             };
             let expected_tile = nearest_clear_tile_oracle(&tiles, unit, unit_tile, random_animal, max_cost);
-            let real_ptr = (with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_CLEAR_TILE.original()(ptr as *const u32, unit as *const u32) })) as u32;
+            let real_ptr = (with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_CLEAR_TILE.vanilla()(ptr as *const u32, unit as *const u32) })) as u32;
             save_to_memory(rng_addr, seed_at_predict);
             let reimpl_ptr = habitat.get_nearest_clear_tile(unit);
             nearest_checks += 2;
@@ -5654,7 +5646,7 @@ pub(crate) fn run_habitat_terrain_passability_multi_reimpl_live_test(failure_log
                 let candidates = near_clear_tile_candidates(&tiles, keeper, keeper_tile, animal, gate_tile_ptr, max_cost);
                 let seed_before: u32 = get_from_memory(rng_addr);
                 let real_ptr =
-                    (with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAR_CLEAR_TILE.original()(ptr as *const u32, keeper as *const u32, animal as *const u32) })) as u32;
+                    (with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAR_CLEAR_TILE.vanilla()(ptr as *const u32, keeper as *const u32, animal as *const u32) })) as u32;
                 let real_seed: u32 = get_from_memory(rng_addr);
                 save_to_memory(rng_addr, seed_before);
                 let reimpl_ptr = habitat.get_near_clear_tile(keeper, animal);
@@ -5687,7 +5679,7 @@ pub(crate) fn run_habitat_terrain_passability_multi_reimpl_live_test(failure_log
             for direction in [0u32, 1, 2, 3, 4, 5, 6, 7, 0xffff_ffff] {
                 let candidates = directional_tile_candidates(&tiles, from_tile, direction as i32);
                 for (side, returned) in [
-                    ("real", (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_TILE_IN_DIRECTION.original()(ptr as *const u32, from_tile as *const u32, direction) })) as u32),
+                    ("real", (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_TILE_IN_DIRECTION.vanilla()(ptr as *const u32, from_tile as *const u32, direction) })) as u32),
                     ("reimpl", habitat.get_random_tile_in_direction(from_tile, direction)),
                 ] {
                     raycast_draws += 1;
@@ -5721,7 +5713,7 @@ pub(crate) fn run_habitat_terrain_passability_multi_reimpl_live_test(failure_log
                     })
                     .collect();
                 for (side, returned) in [
-                    ("real", (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_CLEAR_TILE_AHEAD.original()(ptr as *const u32, unit as *const u32) })) as u32),
+                    ("real", (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_CLEAR_TILE_AHEAD.vanilla()(ptr as *const u32, unit as *const u32) })) as u32),
                     ("reimpl", habitat.get_random_clear_tile_ahead(unit)),
                 ] {
                     raycast_draws += 1;
@@ -5776,10 +5768,8 @@ pub(crate) fn run_habitat_terrain_passability_multi_reimpl_live_test(failure_log
 /// reimplementations together over the live zoo's own habitats, asserting cross-getter contracts
 /// per side rather than re-asserting the per-draw LCG slot fidelity the per-function live tests
 /// already pin (the same scoping [`run_habitat_terrain_passability_multi_reimpl_live_test`] used).
-/// Real vanilla is called before the reimplementation throughout; every address involved
-/// (`getGateTileIn`/`getGateTileOut`/both gate-pass resolvers/`getHabitat`/`leadsTo`) is detoured,
-/// so in release `.original()` re-enters the ports and those legs are port-vs-port there - the
-/// real-vs-reimpl diffs stay with `ZTHABITAT_GET_GATE_TILE_OUT_LIVE`,
+/// Real vanilla is called before the reimplementation throughout; The
+/// per-function real-vs-reimpl diffs stay with `ZTHABITAT_GET_GATE_TILE_OUT_LIVE`,
 /// `ZTHABITAT_GET_GATE_TILE_PASS_IN/OUT_LIVE` and `ZTHABITATMGR_LEADS_TO_LIVE`. Gate-in has no
 /// dedicated comparison test anywhere, so leg 1 gives it its first live real-vs-reimpl coverage
 /// (debug). Per habitat, over `exhibit_array`:
@@ -5871,8 +5861,8 @@ pub(crate) fn run_habitat_gate_pass_traversal_multi_reimpl_live_test(failure_log
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
 
         // Leg 1 - gate resolution agreement (gate-in's first live real-vs-reimpl coverage).
-        let real_in = (with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_IN.original()(ptr as *const u32) })) as u32;
-        let real_out = (with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_OUT.original()(ptr as *const u32) })) as u32;
+        let real_in = (with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_IN.vanilla()(ptr as *const u32) })) as u32;
+        let real_out = (with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_OUT.vanilla()(ptr as *const u32) })) as u32;
         let port_in = habitat.get_gate_tile_in().map(|tile| world.get_ptr_from_bftile(&tile)).unwrap_or(0);
         let port_out = habitat.get_gate_tile_out().map(|tile| world.get_ptr_from_bftile(&tile)).unwrap_or(0);
         if real_in != port_in {
@@ -5918,12 +5908,12 @@ pub(crate) fn run_habitat_gate_pass_traversal_multi_reimpl_live_test(failure_log
             let seed_before: u32 = get_from_memory(rng_addr);
             let (real_pass, port_pass) = if direction == "in" {
                 (
-                    (with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_PASS_IN.original()(ptr as *const u32, unit as *const u32) })) as u32,
+                    (with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_PASS_IN.vanilla()(ptr as *const u32, unit as *const u32) })) as u32,
                     habitat.get_gate_tile_pass_in(unit),
                 )
             } else {
                 (
-                    (with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_PASS_OUT.original()(ptr as *const u32, unit as *const u32) })) as u32,
+                    (with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_PASS_OUT.vanilla()(ptr as *const u32, unit as *const u32) })) as u32,
                     habitat.get_gate_tile_pass_out(unit),
                 )
             };
@@ -6014,7 +6004,7 @@ pub(crate) fn run_habitat_gate_pass_traversal_multi_reimpl_live_test(failure_log
         let mut current = a;
         loop {
             let gate = if use_real {
-                (with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_OUT.original()(current as *const u32) })) as u32
+                (with_real_neighbour_state(|| unsafe { zthabitat::GET_GATE_TILE_OUT.vanilla()(current as *const u32) })) as u32
             } else {
                 unsafe { ref_from_memory::<ZTHabitat>(current) }
                     .get_gate_tile_out()
@@ -6027,7 +6017,7 @@ pub(crate) fn run_habitat_gate_pass_traversal_multi_reimpl_live_test(failure_log
             let x: i32 = get_from_memory(gate + 0x34);
             let y: i32 = get_from_memory(gate + 0x38);
             let next = if use_real {
-                with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_HABITAT.original()(mgr_ptr, x, y) })
+                with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_HABITAT.vanilla()(mgr_ptr, x, y) })
             } else {
                 habitat_mgr.get_habitat_ptr(x, y)
             };
@@ -6065,7 +6055,7 @@ pub(crate) fn run_habitat_gate_pass_traversal_multi_reimpl_live_test(failure_log
         for b in habitat_ptrs.iter().copied().chain(std::iter::once(0)) {
             let expected = b != 0 && !world_flag(b) && port_chain.contains(&b);
             continuity_pairs += 1;
-            let real_value = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitatmgr::LEADS_TO.original()(mgr_ptr, a as *const u32, b as *const u32) }));
+            let real_value = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitatmgr::LEADS_TO.vanilla()(mgr_ptr, a as *const u32, b as *const u32) }));
             if real_value != expected {
                 failures.push(format!(
                     "habitat {} ({:#010x}) -> {:#010x}: leadsTo real {} != expected {} (chain {:?})",
@@ -6127,10 +6117,8 @@ pub(crate) fn run_habitat_gate_pass_traversal_multi_reimpl_live_test(failure_log
 
 /// Stage 35 of the zthabitat-additional-functions plan (multi-reimplementation integration test):
 /// cross-validates the three biome layers' four function families against each other over the live
-/// zoo. Test-only - no production code, no new detours. All twelve biome functions are detoured, so
-/// in release every `.original()` pole re-enters the ports and the real-vs-reimpl equality legs are
-/// port-vs-port there - the genuine real-vs-reimpl diffs stay with the Stage 16-19 per-function
-/// tests (same documented shape as [`BiomeTileKind::real`]'s own doc). No leg needs a
+/// zoo. Test-only - no production code, no new detours. The per-function
+/// real-vs-reimpl diffs stay with the Stage 16-19 tests. No leg needs a
 /// `characteristics_dirty` settling draw - none of the twelve bodies recalculates. Per habitat over
 /// `exhibit_array`:
 ///
@@ -6417,10 +6405,8 @@ pub(crate) fn run_habitat_biome_aggregation_multi_reimpl_live_test(failure_log: 
 
 /// Stage 36 of the zthabitat-additional-functions plan (multi-reimplementation integration test):
 /// drives the keeper-service / food-management / dirt-maintenance reimplementations (Stages 20-25)
-/// together over the live zoo. Test-only - no production code, no new detours. Every involved
-/// function is detoured, so in release each `.original()` pole re-enters the ports and the
-/// real-vs-port agreement legs are port-vs-port there - the decompile-derived oracle legs carry both
-/// profiles (same documented shape as the Stage 32-35 integration tests).
+/// together over the live zoo. Test-only - no production code, no new detours. Real vanilla is compared
+/// through `.vanilla()`, beside decompile-derived oracle legs.
 ///
 /// One shared phase-1 oracle walk per habitat (own owned tiles only) collects each habitat's
 /// [`KeeperFoodOracleList`] plus the zoo-wide food-tile/category tallies, and the keeper is resolved
@@ -6445,7 +6431,7 @@ pub(crate) fn run_habitat_biome_aggregation_multi_reimpl_live_test(failure_log: 
 ///    is the keeper's own live vtable `+0x324` dispatch, not a static type check), so the faithful
 ///    contract is the oracle-min equality - expected `0 == 0 == 0` on a save without dirt piles,
 ///    asserted and counted, never skipped - upgrading automatically on saves that contain dirt
-///    piles. Real vanilla makes the same `+0x324` dispatches internally inside its own `.original()`
+///    piles. Real vanilla makes the same `+0x324` dispatches internally inside its own `.vanilla()`
 ///    call; the oracle's own dispatch count is the non-vacuousness witness that the filter walk
 ///    genuinely ran.
 /// 3. (spec 5) `needsShowKeeper` decomposition. The null-keeper arm runs without a live keeper (both
@@ -6517,7 +6503,7 @@ pub(crate) fn run_habitat_keeper_maintenance_flow_multi_reimpl_live_test(failure
         let animal_tile = (0..(end.wrapping_sub(begin)) / 4)
             .map(|u| get_from_memory::<u32>(begin + u * 4))
             .find(|&a| a != 0)
-            .map(|animal| (unsafe { BFENTITY_GET_TILE.original()(animal as *const u32) }) as u32)
+            .map(|animal| (unsafe { BFENTITY_GET_TILE.vanilla()(animal as *const u32) }) as u32)
             .unwrap_or(0);
         let ref_tile = if animal_tile != 0 {
             animal_tile
@@ -6554,9 +6540,9 @@ pub(crate) fn run_habitat_keeper_maintenance_flow_multi_reimpl_live_test(failure
             let (oracle_smallest, _) = keeper_food_oracle_list_min(KeeperFoodPickKind::Smallest, own_foods, *ref_tile, category);
             let (oracle_nearest, _) = keeper_food_oracle_list_min(KeeperFoodPickKind::Nearest, own_foods, *ref_tile, category);
             let real_smallest =
-                (with_real_neighbour_state(|| unsafe { zthabitat::GET_SMALLEST_KEEPER_FOOD.original()(*ptr as *const u32, *ref_tile as *const u32, category, false) })) as u32;
+                (with_real_neighbour_state(|| unsafe { zthabitat::GET_SMALLEST_KEEPER_FOOD.vanilla()(*ptr as *const u32, *ref_tile as *const u32, category, false) })) as u32;
             let real_nearest =
-                (with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_KEEPER_FOOD.original()(*ptr as *const u32, *ref_tile as *const u32, category, false) })) as u32;
+                (with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_KEEPER_FOOD.vanilla()(*ptr as *const u32, *ref_tile as *const u32, category, false) })) as u32;
             let port_smallest = habitat.get_smallest_keeper_food(*ref_tile, category, false);
             let port_nearest = habitat.get_nearest_keeper_food(*ref_tile, category, false);
             for (side, smallest, nearest) in [("real", real_smallest, real_nearest), ("port", port_smallest, port_nearest)] {
@@ -6594,9 +6580,9 @@ pub(crate) fn run_habitat_keeper_maintenance_flow_multi_reimpl_live_test(failure
                         ));
                     }
                     let smallest_dist =
-                        keeper_food_tile_dist_squared(*ref_tile, (unsafe { BFENTITY_GET_TILE.original()(smallest as *const u32) }) as u32);
+                        keeper_food_tile_dist_squared(*ref_tile, (unsafe { BFENTITY_GET_TILE.vanilla()(smallest as *const u32) }) as u32);
                     let nearest_dist =
-                        keeper_food_tile_dist_squared(*ref_tile, (unsafe { BFENTITY_GET_TILE.original()(nearest as *const u32) }) as u32);
+                        keeper_food_tile_dist_squared(*ref_tile, (unsafe { BFENTITY_GET_TILE.vanilla()(nearest as *const u32) }) as u32);
                     if nearest_dist > smallest_dist {
                         failures.push(format!(
                             "habitat {} ({:#010x}) {}: nearest pick {nearest:#010x} (dist {nearest_dist}) is farther than the smallest pick {smallest:#010x} (dist {smallest_dist})",
@@ -6612,7 +6598,7 @@ pub(crate) fn run_habitat_keeper_maintenance_flow_multi_reimpl_live_test(failure
                     random_draws += 1;
                     let seed_before: u32 = get_from_memory(rng_addr);
                     let drawn = if side == "real" {
-                        (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_KEEPER_FOOD.original()(*ptr as *const u32, *ref_tile as *const u32, category, false) })) as u32
+                        (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_KEEPER_FOOD.vanilla()(*ptr as *const u32, *ref_tile as *const u32, category, false) })) as u32
                     } else {
                         habitat.get_random_keeper_food(*ref_tile, category, false)
                     };
@@ -6646,12 +6632,12 @@ pub(crate) fn run_habitat_keeper_maintenance_flow_multi_reimpl_live_test(failure
     let mut dirt_null_gate_rows = 0usize;
     if let Some(keeper) = keeper_ptr {
         let ai_mgr = globals().ztaimgr_ptr() as u32;
-        let keeper_tile = (unsafe { BFENTITY_GET_TILE.original()(keeper as *const u32) }) as u32;
+        let keeper_tile = (unsafe { BFENTITY_GET_TILE.vanilla()(keeper as *const u32) }) as u32;
         for (i, ptr, _, _) in &per_habitat {
             let habitat = unsafe { ref_from_memory::<ZTHabitat>(*ptr) };
             for check_can_see in [false, true] {
                 dirt_rows += 1;
-                let real = (with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_DIRT_PILE.original()(*ptr as *const u32, keeper as *const u32, check_can_see) })) as u32;
+                let real = (with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_DIRT_PILE.vanilla()(*ptr as *const u32, keeper as *const u32, check_can_see) })) as u32;
                 let port = habitat.get_nearest_dirt_pile(keeper, check_can_see);
                 let oracle = if ai_mgr == 0 || keeper_tile == 0 {
                     // Both sides' own null early-outs (the port's documented guard chain head).
@@ -6682,7 +6668,7 @@ pub(crate) fn run_habitat_keeper_maintenance_flow_multi_reimpl_live_test(failure
     let mut needs_show_true_results = 0usize;
     for (i, ptr, _, _) in &per_habitat {
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(*ptr) };
-        let real = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitat::NEEDS_SHOW_KEEPER.original()(*ptr as *const u32, std::ptr::null()) }));
+        let real = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitat::NEEDS_SHOW_KEEPER.vanilla()(*ptr as *const u32, std::ptr::null()) }));
         let port = habitat.needs_show_keeper(0);
         needs_show_rows += 1;
         if real || port {
@@ -6698,7 +6684,7 @@ pub(crate) fn run_habitat_keeper_maintenance_flow_multi_reimpl_live_test(failure
             let habitat = unsafe { ref_from_memory::<ZTHabitat>(*ptr) };
             let show_info = habitat.zt_show_info_ptr;
             let expected = show_info != 0 && needs_keeper(show_info, keeper_type_id);
-            let real = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitat::NEEDS_SHOW_KEEPER.original()(*ptr as *const u32, keeper as *const u32) }));
+            let real = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitat::NEEDS_SHOW_KEEPER.vanilla()(*ptr as *const u32, keeper as *const u32) }));
             let port = habitat.needs_show_keeper(keeper);
             needs_show_rows += 1;
             if real != port || port != expected {
@@ -6724,7 +6710,7 @@ pub(crate) fn run_habitat_keeper_maintenance_flow_multi_reimpl_live_test(failure
         for (i, &ptr) in habitat_ptrs.iter().enumerate() {
             for scheduled in [false, true] {
                 let real_set = assert_keeper_arrival_flagged_set_pass(&mut failures, "real", i, ptr, keeper, scheduled, || with_real_neighbour_state(|| unsafe {
-                    zthabitat::TRIGGER_KEEPER_ARRIVED.original()(ptr as *const u32, keeper as *const u32, scheduled)
+                    zthabitat::TRIGGER_KEEPER_ARRIVED.vanilla()(ptr as *const u32, keeper as *const u32, scheduled)
                 }));
                 let port_set = assert_keeper_arrival_flagged_set_pass(&mut failures, "port", i, ptr, keeper, scheduled, || {
                     unsafe { ref_from_memory::<ZTHabitat>(ptr) }.trigger_keeper_arrived(keeper, scheduled)
@@ -6887,7 +6873,7 @@ pub(crate) fn run_habitat_keeper_maintenance_flow_multi_reimpl_live_test(failure
 /// leg's non-vacuousness witness) -> the `tile+0x85 & 4` flag clear -> the `check_can_see` AI-mgr
 /// vtable `+0x1c` dispatch - tracking the best candidate by [`keeper_food_tile_dist_squared`] with
 /// the port's own `best_entity == 0 || dist < best_dist` shape. All dispatches are the read-only
-/// predicates real vanilla's own `.original()` call makes internally on the same data.
+/// predicates real vanilla's own `.vanilla()` call makes internally on the same data.
 fn keeper_dirt_pile_oracle_min(
     habitat_ptr: u32,
     keeper_ptr: u32,
@@ -7136,11 +7122,9 @@ fn assert_trigger_keeper_arrived_pass(
 /// `ZTHABITAT_ADDITIONAL_SCENERY_SUITABILITY_CHANGE_MATCHES_REAL_LIVE` tests - duplicating those
 /// fresh-map/fresh-buffer fixture shapes here would add vanilla-heap teardown risk for zero new
 /// invariants. `getTilesCopy` is folded in where the portal leg genuinely needs it (the destination
-/// tile), `isTank` as leg 1's classification. (d) `HAS_PORTAL_ANIMAL` is detoured, so in release its
-/// `.original()` pole re-enters the port (the established Stage 36 deviation-(f) note) and the
-/// portal leg's agreement is port-vs-port there; the census/show-neighbor/tiles-copy legs use the
-/// release-safe `_real` accessors and the `isTank` slot is un-hooked, so those stay real-vs-port in
-/// both profiles. A save with no show tank at all logs an explicit summary note and falls back to
+/// tile), `isTank` as leg 1's classification. (d) The portal leg's real pole is
+/// `HAS_PORTAL_ANIMAL.vanilla()`; the census/show-neighbor/tiles-copy legs use the `_real` accessors and
+/// the `isTank` slot is un-hooked. A save with no show tank at all logs an explicit summary note and falls back to
 /// the first other habitat as the portal target rather than failing (the spec's "linked show tank"
 /// wording degrades to "a different exhibit"); a save with no non-show habitat, no animal zoo-wide,
 /// or a target exhibit with no owned tiles fails loudly instead - each would leave a whole assertion
@@ -7275,7 +7259,7 @@ pub(crate) fn run_habitat_topology_show_census_multi_reimpl_live_test(failure_lo
         for &habitat_ptr in &habitat_ptrs {
             let habitat = unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) };
             for &target_ptr in habitat_ptrs.iter().chain(std::iter::once(&0u32)) {
-                let real = with_real_neighbour_state(|| unsafe { zthabitat::HAS_PORTAL_ANIMAL.original()(habitat_ptr as *const u32, target_ptr as *const u32) });
+                let real = with_real_neighbour_state(|| unsafe { zthabitat::HAS_PORTAL_ANIMAL.vanilla()(habitat_ptr as *const u32, target_ptr as *const u32) });
                 let port = habitat.has_portal_animal(target_ptr);
                 baseline_comparisons += 1;
                 if real {
@@ -7385,7 +7369,7 @@ pub(crate) fn run_habitat_topology_show_census_multi_reimpl_live_test(failure_lo
 
                     // (source, target) must be literally true on both sides.
                     let source_habitat = unsafe { ref_from_memory::<ZTHabitat>(source_ptr) };
-                    let real_hit = with_real_neighbour_state(|| unsafe { zthabitat::HAS_PORTAL_ANIMAL.original()(source_ptr as *const u32, target_ptr as *const u32) });
+                    let real_hit = with_real_neighbour_state(|| unsafe { zthabitat::HAS_PORTAL_ANIMAL.vanilla()(source_ptr as *const u32, target_ptr as *const u32) });
                     let port_hit = source_habitat.has_portal_animal(target_ptr);
                     if !real_hit || !port_hit {
                         failures.push(format!(
@@ -7400,7 +7384,7 @@ pub(crate) fn run_habitat_topology_show_census_multi_reimpl_live_test(failure_lo
                     for &matrix_self in &habitat_ptrs {
                         let habitat = unsafe { ref_from_memory::<ZTHabitat>(matrix_self) };
                         for &matrix_target in habitat_ptrs.iter().chain(std::iter::once(&0u32)) {
-                            let real = with_real_neighbour_state(|| unsafe { zthabitat::HAS_PORTAL_ANIMAL.original()(matrix_self as *const u32, matrix_target as *const u32) });
+                            let real = with_real_neighbour_state(|| unsafe { zthabitat::HAS_PORTAL_ANIMAL.vanilla()(matrix_self as *const u32, matrix_target as *const u32) });
                             let port = habitat.has_portal_animal(matrix_target);
                             if real != port {
                                 failures.push(format!(
@@ -7428,7 +7412,7 @@ pub(crate) fn run_habitat_topology_show_census_multi_reimpl_live_test(failure_lo
                 // Restoration proof: the source row must read exactly its recorded baseline again.
                 let source_habitat = unsafe { ref_from_memory::<ZTHabitat>(source_ptr) };
                 for &matrix_target in habitat_ptrs.iter().chain(std::iter::once(&0u32)) {
-                    let real = with_real_neighbour_state(|| unsafe { zthabitat::HAS_PORTAL_ANIMAL.original()(source_ptr as *const u32, matrix_target as *const u32) });
+                    let real = with_real_neighbour_state(|| unsafe { zthabitat::HAS_PORTAL_ANIMAL.vanilla()(source_ptr as *const u32, matrix_target as *const u32) });
                     let port = source_habitat.has_portal_animal(matrix_target);
                     let Some(&(baseline_real, baseline_port)) = baseline.get(&(source_ptr, matrix_target)) else {
                         failures.push(format!("leg 3: baseline missing the ({source_ptr:#010x}, {matrix_target:#010x}) row"));
@@ -7487,7 +7471,7 @@ pub(crate) fn run_habitat_topology_show_census_multi_reimpl_live_test(failure_lo
 /// no-recursion path and the amphibious-neighbor recursion path are each exercised over every live
 /// habitat. Real vanilla's own neighbor recursion re-enters the Rust port under both sides (its
 /// self-call sits at the detoured address, same documented semantics as the Stage 2 counters), while
-/// `canService`/`setKeeperArrives`/`recalculateCharacteristics` are undetoured `.original()`
+/// `canService`/`setKeeperArrives`/`recalculateCharacteristics` are undetoured `.vanilla()`
 /// call-throughs. Nothing the pass or the `characteristics_dirty` lazy recalculate writes feeds any
 /// snapshot (same reasoning as Stage 7's test), so no settle draw is needed within the synchronous,
 /// single-threaded pass.
@@ -7509,7 +7493,7 @@ pub(crate) fn run_habitat_trigger_keeper_arrived_live_test(failure_log: &mut Opt
         }
         for scheduled in [false, true] {
             assert_trigger_keeper_arrived_pass(&mut failures, "real", i, ptr, keeper_ptr, scheduled, || with_real_neighbour_state(|| unsafe {
-                zthabitat::TRIGGER_KEEPER_ARRIVED.original()(ptr as *const u32, keeper_ptr as *const u32, scheduled)
+                zthabitat::TRIGGER_KEEPER_ARRIVED.vanilla()(ptr as *const u32, keeper_ptr as *const u32, scheduled)
             }));
             assert_trigger_keeper_arrived_pass(&mut failures, "reimpl", i, ptr, keeper_ptr, scheduled, || {
                 unsafe { ref_from_memory::<ZTHabitat>(ptr) }.trigger_keeper_arrived(keeper_ptr, scheduled)
@@ -7538,13 +7522,13 @@ pub(crate) fn run_habitat_get_num_angry_animals_live_test(failure_log: &mut Opti
     let direct = compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_NUM_ANGRY_ANIMALS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ANGRY_ANIMALS.original()(ptr, false) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ANGRY_ANIMALS.vanilla()(ptr, false) }),
         |habitat| habitat.get_num_angry_animals(false),
     );
     let with_neighbors = compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_NUM_ANGRY_ANIMALS_WITH_NEIGHBORS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ANGRY_ANIMALS.original()(ptr, true) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_ANGRY_ANIMALS.vanilla()(ptr, true) }),
         |habitat| habitat.get_num_angry_animals(true),
     );
     direct || with_neighbors
@@ -7557,13 +7541,13 @@ pub(crate) fn run_habitat_get_num_sick_animals_live_test(failure_log: &mut Optio
     let direct = compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_NUM_SICK_ANIMALS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_SICK_ANIMALS.original()(ptr, false) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_SICK_ANIMALS.vanilla()(ptr, false) }),
         |habitat| habitat.get_num_sick_animals(false),
     );
     let with_neighbors = compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_NUM_SICK_ANIMALS_WITH_NEIGHBORS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_SICK_ANIMALS.original()(ptr, true) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_SICK_ANIMALS.vanilla()(ptr, true) }),
         |habitat| habitat.get_num_sick_animals(true),
     );
     direct || with_neighbors
@@ -7577,7 +7561,7 @@ pub(crate) fn run_habitat_get_avg_animal_happiness_live_test(failure_log: &mut O
     compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_AVG_ANIMAL_HAPPINESS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_AVG_ANIMAL_HAPPINESS.original()(ptr) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_AVG_ANIMAL_HAPPINESS.vanilla()(ptr) }),
         |habitat| habitat.get_avg_animal_happiness(),
     )
 }
@@ -7600,7 +7584,7 @@ pub(crate) fn run_habitat_get_all_animals_live_test(failure_log: &mut Option<std
         if ptr == 0 {
             continue;
         }
-        with_real_neighbour_state(|| unsafe { zthabitat::GET_ALL_ANIMALS.original()(ptr as *const u32, 1) });
+        with_real_neighbour_state(|| unsafe { zthabitat::GET_ALL_ANIMALS.vanilla()(ptr as *const u32, 1) });
         let begin: u32 = get_from_memory(ptr + 0x6c);
         let end: u32 = get_from_memory(ptr + 0x70);
         let real_animals: Vec<u32> = (begin..end).step_by(4).map(get_from_memory::<u32>).collect();
@@ -7652,7 +7636,7 @@ pub(crate) fn run_habitat_get_surrounding_species_live_test(failure_log: &mut Op
         failure_log,
         "ZTHABITAT_GET_SURROUNDING_SPECIES_LIVE",
         |ptr| {
-            let vec_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_SURROUNDING_SPECIES.original()(ptr) }) as u32;
+            let vec_ptr = with_real_neighbour_state(|| unsafe { zthabitat::GET_SURROUNDING_SPECIES.vanilla()(ptr) }) as u32;
             let begin: u32 = get_from_memory(vec_ptr);
             let end: u32 = get_from_memory(vec_ptr + 4);
             (begin..end).step_by(4).map(get_from_memory::<u32>).collect::<Vec<u32>>()
@@ -7665,7 +7649,7 @@ pub(crate) fn run_habitat_get_surrounding_species_live_test(failure_log: &mut Op
 /// `ambients_begin`/`ambients_end` vector is non-empty (skips if none is found - not every loaded zoo
 /// necessarily has a habitat with an active ambient-sound species entry), removes its first entry by key,
 /// and asserts the vector shrank by exactly one pair and no longer contains that key. Does not compare
-/// against real vanilla's own `.original()` - unlike the read-only getters above, this is destructive (it
+/// against real vanilla's own `.vanilla()` - unlike the read-only getters above, this is destructive (it
 /// frees a real `Ambients*` and shifts the vector), so there is no way to run both poles against the same
 /// starting state; correctness of the shift/free logic itself is exercised here structurally instead.
 pub(crate) fn run_habitat_remove_species_smoke_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -7720,7 +7704,7 @@ pub(crate) fn run_habitat_remove_species_smoke_live_test(failure_log: &mut Optio
 /// live habitat's animals (`ZTHabitat::get_all_animals`) for the first one with a live food target
 /// (`animal_food_target`) - skips if none is found (not every loaded zoo necessarily has an animal
 /// mid-eat). Calls `remove_food_target_for_all` with that target entity, then asserts the animal's own
-/// `animal_food_target` reads back as `0`. Does not compare against real vanilla's own `.original()` -
+/// `animal_food_target` reads back as `0`. Does not compare against real vanilla's own `.vanilla()` -
 /// like `remove_species`, this is destructive (it clears the animal's food target and tears down the food
 /// entity itself via `setVisible`/`setIsRemoved`), so there is no way to run both poles against the same
 /// starting state.
@@ -7977,7 +7961,7 @@ pub(crate) fn run_habitat_add_remove_viewing_area_roundtrip_live_test(failure_lo
         write_success_line(failure_log, &format!("{} (skipped: operator_new failed)", test_name));
         return false;
     }
-    unsafe { ztviewingarea::CONSTRUCTOR.original()(new_va as *const u32, ptr as *const std::ffi::c_void, tile_ptr as *const std::ffi::c_void) };
+    unsafe { ztviewingarea::CONSTRUCTOR.vanilla()(new_va as *const u32, ptr as *const std::ffi::c_void, tile_ptr as *const std::ffi::c_void) };
 
     let before_len = viewing_areas::viewing_area_count(ptr);
 
@@ -8054,7 +8038,7 @@ pub(crate) fn run_habitat_recreate_oas_smoke_live_test(failure_log: &mut Option<
 /// comparison, unlike this file's other `ZTHABITAT_*_LIVE` getter tests. `ZTHabitat::get_outermost_tank`'s
 /// own doc comment documents a genuine, real-vanilla null-deref bug (`ZTHabitat_getOutermostTank.asm`'s
 /// `.15`/`.1466e` branch dereferences a zeroed `ESI` when `getGateTileOut` finds no further gate tile) -
-/// confirmed live by an earlier version of this exact test, which called `.original()` directly and
+/// confirmed live by an earlier version of this exact test, which called `.vanilla()` directly and
 /// crashed the whole battery outright on a real tank whose own gate-tile chain ends this way. The
 /// reimplemented method deliberately diverges from real vanilla on that one input (returns the current
 /// tank instead of crashing) - there is no safe way to invoke real vanilla's own body for a byte-for-byte
@@ -8107,7 +8091,7 @@ pub(crate) fn run_zthabitatmgr_get_outermost_tank_smoke_live_test(failure_log: &
 
 /// `ZTHABITAT_GET_NEEDY_NESTED_TANK_SMOKE_LIVE` - same "compare our own two call paths, not real
 /// vanilla" shape as `ZTHABITATMGR_GET_OUTERMOST_TANK_SMOKE_LIVE` just above, deliberately avoiding a
-/// direct `.original()` comparison: real vanilla's own body has two independent unguarded null-deref
+/// direct `.vanilla()` comparison: real vanilla's own body has two independent unguarded null-deref
 /// paths (a boundary pair's own second tile pointer, or the habitat resolved at that tile's position,
 /// either being null - see `ZTHabitat::get_needy_nested_tank`'s own doc comment) that
 /// `ZTHABITAT_GET_OUTERMOST_TANK_LIVE`'s own history shows can crash the whole battery outright when hit
@@ -8163,7 +8147,7 @@ pub(crate) fn run_zthabitatmgr_get_tank_live_test(failure_log: &mut Option<std::
     let mut fail_flag = false;
 
     let mut check = |tile_ptr: u32| {
-        let real_value = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_TANK.original()(habitat_mgr as *const _ as *const u32, tile_ptr as *const u32) }) as u32;
+        let real_value = with_real_neighbour_state(|| unsafe { zthabitatmgr::GET_TANK.vanilla()(habitat_mgr as *const _ as *const u32, tile_ptr as *const u32) }) as u32;
         let reimpl_value = habitat_mgr.get_tank(tile_ptr);
         if real_value != reimpl_value {
             let msg = format!("mismatch at tile {:#010x}: real={:#010x}, reimpl={:#010x}", tile_ptr, real_value, reimpl_value);
@@ -8196,7 +8180,7 @@ pub(crate) fn run_zthabitatmgr_get_tank_live_test(failure_log: &mut Option<std::
 /// habitats in the loaded zoo's own `exhibit_array` (including self-pairs) plus the null-pointer edge
 /// cases. Unlike `ZTHABITAT_GET_OUTERMOST_TANK_LIVE`'s own smoke-test-only precedent, real vanilla
 /// `leadsTo` explicitly null-checks `getGateTileOut`'s own result before dereferencing it - no known
-/// unguarded-null-deref risk, so a direct `.original()` comparison is safe here. Both sides reset
+/// unguarded-null-deref risk, so a direct `.vanilla()` comparison is safe here. Both sides reset
 /// `tank_walk_visited_marker` internally on every call, so back-to-back real/reimplemented calls don't
 /// interfere with each other.
 pub(crate) fn run_zthabitatmgr_leads_to_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -8206,7 +8190,7 @@ pub(crate) fn run_zthabitatmgr_leads_to_live_test(failure_log: &mut Option<std::
 
     let mut check = |habitat_a: u32, habitat_b: u32| {
         let real_value = low_byte_bool(with_real_neighbour_state(|| unsafe {
-            zthabitatmgr::LEADS_TO.original()(habitat_mgr as *const _ as *const u32, habitat_a as *const u32, habitat_b as *const u32)
+            zthabitatmgr::LEADS_TO.vanilla()(habitat_mgr as *const _ as *const u32, habitat_a as *const u32, habitat_b as *const u32)
         }));
         let reimpl_value = habitat_mgr.leads_to(habitat_a, habitat_b);
         if real_value != reimpl_value {
@@ -8280,7 +8264,7 @@ pub(crate) fn run_zthabitatmgr_recalculate_deterioration_matches_real_live_test(
         (levels, get_from_memory::<u8>(mgr_ptr as u32 + 0x6c))
     };
 
-    with_real_neighbour_state(|| unsafe { zthabitatmgr::RECALCULATE_DETERIORATION.original()(mgr_ptr) });
+    with_real_neighbour_state(|| unsafe { zthabitatmgr::RECALCULATE_DETERIORATION.vanilla()(mgr_ptr) });
     let real = record();
     habitat_mgr.recalculate_deterioration();
     let port = record();
@@ -8646,7 +8630,7 @@ pub(crate) fn run_zthabitatmgr_update_smoke_live_test(failure_log: &mut Option<s
 }
 
 /// Real comparison test (not just a smoke test - `ZTHabitat::blockService` is read-only, so calling the
-/// real, un-detoured `.original()` address alongside the reimplementation is safe): finds the first live
+/// real `.vanilla()` function alongside the reimplementation is safe): finds the first live
 /// `ZTKeeper` in the real, loaded zoo's own `entity_array` (via [`RVA_KEEPER_TYPE_CHECK_ARG`], the same
 /// `isCastClass` tag [`crate::zthabitatmgr::ZTHabitat::block_service`]'s own leading guard uses), then
 /// compares real vanilla against the reimplementation over every real habitat for all four
@@ -8680,7 +8664,7 @@ pub(crate) fn run_zthabitatmgr_check_enter_habitat_matches_real_live_test(failur
             continue;
         }
         checked += 1;
-        let real = with_real_neighbour_state(|| unsafe { zthabitatmgr::CHECK_ENTER_HABITAT.original()(ptr as *const u32, unit_ptr as *const u32) });
+        let real = with_real_neighbour_state(|| unsafe { zthabitatmgr::CHECK_ENTER_HABITAT.vanilla()(ptr as *const u32, unit_ptr as *const u32) });
         let reimpl = ZTHabitatMgr::check_enter_habitat(ptr, unit_ptr);
         if real != reimpl {
             failures.push(format!("habitat {} ({:#010x}): real={}, reimpl={}", i, ptr, real, reimpl));
@@ -8912,7 +8896,7 @@ pub(crate) fn run_zthabitatmgr_entity_about_to_be_removed_smoke_live_test(failur
         if entity_ptr == 0 {
             continue;
         }
-        let tile_ptr = unsafe { BFENTITY_GET_TILE.original()(entity_ptr as *const u32) } as u32;
+        let tile_ptr = unsafe { BFENTITY_GET_TILE.vanilla()(entity_ptr as *const u32) } as u32;
         if tile_ptr == 0 {
             continue;
         }
@@ -8965,7 +8949,7 @@ pub(crate) fn run_zthabitatmgr_entity_removed_smoke_live_test(failure_log: &mut 
         if entity_ptr == 0 {
             continue;
         }
-        let tile_ptr = unsafe { BFENTITY_GET_TILE.original()(entity_ptr as *const u32) } as u32;
+        let tile_ptr = unsafe { BFENTITY_GET_TILE.vanilla()(entity_ptr as *const u32) } as u32;
         if tile_ptr == 0 {
             continue;
         }
@@ -9160,7 +9144,7 @@ pub(crate) fn run_habitat_block_service_matches_real_live_test(failure_log: &mut
         for skip_tank_depth_check in [false, true] {
             for check_tank_and_neighbors in [false, true] {
                 let real = with_real_neighbour_state(|| unsafe {
-                    zthabitat::BLOCK_SERVICE.original()(ptr as *const u32, keeper_ptr as *const u32, skip_tank_depth_check, check_tank_and_neighbors)
+                    zthabitat::BLOCK_SERVICE.vanilla()(ptr as *const u32, keeper_ptr as *const u32, skip_tank_depth_check, check_tank_and_neighbors)
                 });
                 let reimpl = habitat.block_service(keeper_ptr, skip_tank_depth_check, check_tank_and_neighbors);
                 if real != reimpl {
@@ -9194,7 +9178,7 @@ pub(crate) fn run_habitat_get_num_keepers_live_test(failure_log: &mut Option<std
     compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_NUM_KEEPERS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_KEEPERS.original()(ptr) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_KEEPERS.vanilla()(ptr) }),
         |habitat| habitat.get_num_keepers(),
     )
 }
@@ -9203,7 +9187,7 @@ pub(crate) fn run_habitat_is_being_serviced_live_test(failure_log: &mut Option<s
     compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_IS_BEING_SERVICED_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::IS_BEING_SERVICED.original()(ptr) != 0 }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::IS_BEING_SERVICED.vanilla()(ptr) != 0 }),
         |habitat| habitat.is_being_serviced(),
     )
 }
@@ -9212,7 +9196,7 @@ pub(crate) fn run_habitat_get_animals_live_test(failure_log: &mut Option<std::fs
     compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_ANIMALS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_ANIMALS.original()(ptr) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_ANIMALS.vanilla()(ptr) }),
         |habitat| habitat.get_animals() as i32,
     )
 }
@@ -9222,13 +9206,13 @@ pub(crate) fn run_habitat_get_num_hungry_foodless_animals_live_test(failure_log:
     let direct = compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_NUM_HUNGRY_FOODLESS_ANIMALS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_HUNGRY_FOODLESS_ANIMALS.original()(ptr, false) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_HUNGRY_FOODLESS_ANIMALS.vanilla()(ptr, false) }),
         |habitat| habitat.get_num_hungry_foodless_animals(false),
     );
     let with_neighbors = compare_over_live_habitats(
         failure_log,
         "ZTHABITAT_GET_NUM_HUNGRY_FOODLESS_ANIMALS_WITH_NEIGHBORS_LIVE",
-        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_HUNGRY_FOODLESS_ANIMALS.original()(ptr, true) }),
+        |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_HUNGRY_FOODLESS_ANIMALS.vanilla()(ptr, true) }),
         |habitat| habitat.get_num_hungry_foodless_animals(true),
     );
     direct || with_neighbors
@@ -9249,7 +9233,7 @@ pub(crate) fn run_habitat_get_amount_keeper_food_live_test(failure_log: &mut Opt
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
         for category in 0..16u32 {
             for include_neighbors in [false, true] {
-                let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_AMOUNT_KEEPER_FOOD.original()(ptr as *const u32, category, include_neighbors) });
+                let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_AMOUNT_KEEPER_FOOD.vanilla()(ptr as *const u32, category, include_neighbors) });
                 let reimpl = habitat.get_amount_keeper_food(category, include_neighbors);
                 if real != reimpl {
                     failures.push(format!(
@@ -9287,7 +9271,7 @@ pub(crate) fn run_habitat_get_food_to_leave_live_test(failure_log: &mut Option<s
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
         for category in 0..16u32 {
             for include_neighbors in [false, true] {
-                let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_FOOD_TO_LEAVE.original()(ptr as *const u32, category, include_neighbors) });
+                let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_FOOD_TO_LEAVE.vanilla()(ptr as *const u32, category, include_neighbors) });
                 let reimpl = habitat.get_food_to_leave(category as i32, include_neighbors);
                 if real != reimpl {
                     failures.push(format!(
@@ -9372,7 +9356,7 @@ pub(crate) fn run_habitat_get_num_keeper_food_tiles_live_test(failure_log: &mut 
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(*ptr) };
         for &category in &categories {
             let oracle = food_types.iter().filter(|&&food_type| food_type == category).count() as i32;
-            let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_KEEPER_FOOD_TILES.original()(*ptr as *const u32, category) });
+            let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_KEEPER_FOOD_TILES.vanilla()(*ptr as *const u32, category) });
             let port = habitat.get_num_keeper_food_tiles(category);
             if real != oracle || port != oracle {
                 failures.push(format!(
@@ -9443,13 +9427,13 @@ impl KeeperFoodPickKind {
     fn real(self, habitat_ptr: u32, ref_tile: u32, category: u32, include_neighbors: bool) -> u32 {
         let raw = match self {
             KeeperFoodPickKind::Smallest => with_real_neighbour_state(|| unsafe {
-                zthabitat::GET_SMALLEST_KEEPER_FOOD.original()(habitat_ptr as *const u32, ref_tile as *const u32, category, include_neighbors)
+                zthabitat::GET_SMALLEST_KEEPER_FOOD.vanilla()(habitat_ptr as *const u32, ref_tile as *const u32, category, include_neighbors)
             }),
             KeeperFoodPickKind::Nearest => with_real_neighbour_state(|| unsafe {
-                zthabitat::GET_NEAREST_KEEPER_FOOD.original()(habitat_ptr as *const u32, ref_tile as *const u32, category, include_neighbors)
+                zthabitat::GET_NEAREST_KEEPER_FOOD.vanilla()(habitat_ptr as *const u32, ref_tile as *const u32, category, include_neighbors)
             }),
             KeeperFoodPickKind::Random => with_real_neighbour_state(|| unsafe {
-                zthabitat::GET_RANDOM_KEEPER_FOOD.original()(habitat_ptr as *const u32, ref_tile as *const u32, category, include_neighbors)
+                zthabitat::GET_RANDOM_KEEPER_FOOD.vanilla()(habitat_ptr as *const u32, ref_tile as *const u32, category, include_neighbors)
             }),
         };
         raw as u32
@@ -9528,7 +9512,7 @@ fn keeper_food_pick_oracle(
         }
         let metric = match kind {
             KeeperFoodPickKind::Nearest => {
-                let candidate_tile = (unsafe { BFENTITY_GET_TILE.original()(candidate as *const u32) }) as u32;
+                let candidate_tile = (unsafe { BFENTITY_GET_TILE.vanilla()(candidate as *const u32) }) as u32;
                 keeper_food_tile_dist_squared(ref_tile, candidate_tile)
             }
             _ => candidate_metric,
@@ -9571,7 +9555,7 @@ fn keeper_food_oracle_walk(
 /// habitat's first owned tile) and null, every category in `0..16` plus the `0xffffffff` guaranteed
 /// miss plus every distinct category word the oracle observed, and both `include_neighbors` values.
 ///
-/// Smallest/Nearest are fully deterministic three-way matches (oracle / real `.original()` / port).
+/// Smallest/Nearest are fully deterministic three-way matches (oracle / real `.vanilla()` / port).
 /// Random's oracle is the RNG state itself: each side's draw must return the
 /// `((lcg_next(seed) >> 0x10) & 0x7fff) % pool.len()`-th own-pool entity (via
 /// [`assert_lcg_tile_draw`]) or, when the own pool is empty, the first non-empty neighbor's own
@@ -9629,7 +9613,7 @@ fn run_habitat_keeper_food_pick_live_test(failure_log: &mut Option<std::fs::File
         let animal_tile = (0..(end.wrapping_sub(begin)) / 4)
             .map(|u| get_from_memory::<u32>(begin + u * 4))
             .find(|&a| a != 0)
-            .map(|animal| (unsafe { BFENTITY_GET_TILE.original()(animal as *const u32) }) as u32)
+            .map(|animal| (unsafe { BFENTITY_GET_TILE.vanilla()(animal as *const u32) }) as u32)
             .unwrap_or(0);
         let tiles: Vec<u32> = walk_tile_list(*habitat.owned_tiles_ptr()).map(|node| get_from_memory::<u32>(node + 0x8)).collect();
         let ref_tile = if animal_tile != 0 { animal_tile } else { tiles.iter().copied().find(|&tile| tile != 0).unwrap_or(0) };
@@ -9833,7 +9817,7 @@ pub(crate) fn run_habitat_has_bldg_live_test(failure_log: &mut Option<std::fs::F
             candidates.push(get_from_memory::<u32>(begin));
         }
         for entity_ptr in candidates {
-            let real = with_real_neighbour_state(|| unsafe { zthabitat::HAS_BLDG.original()(ptr as *const u32, entity_ptr as *const u32) });
+            let real = with_real_neighbour_state(|| unsafe { zthabitat::HAS_BLDG.vanilla()(ptr as *const u32, entity_ptr as *const u32) });
             let reimpl = habitat.has_bldg(entity_ptr);
             if real != reimpl {
                 failures.push(format!("habitat {} ({:#010x}), entity={:#010x}: real={}, reimpl={}", i, ptr, entity_ptr, real, reimpl));
@@ -9870,7 +9854,7 @@ pub(crate) fn run_habitat_get_sickly_animals_matches_real_live_test(failure_log:
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
 
         let mut real_vector = [0u32; 3];
-        with_real_neighbour_state(|| unsafe { zthabitat::GET_SICKLY_ANIMALS.original()(ptr as *const u32, real_vector.as_mut_ptr() as *const i32) });
+        with_real_neighbour_state(|| unsafe { zthabitat::GET_SICKLY_ANIMALS.vanilla()(ptr as *const u32, real_vector.as_mut_ptr() as *const i32) });
         let mut real_animals: Vec<u32> = (real_vector[0]..real_vector[1]).step_by(4).map(get_from_memory::<u32>).collect();
         real_animals.sort_unstable();
         free_event_vector_buffer(real_vector[0], real_vector[2] - real_vector[0]);
@@ -10231,7 +10215,7 @@ pub(crate) fn run_habitat_get_viewing_areas_with_guests_live_test(failure_log: &
 
         let mut real_vector = [0u32; 3];
         viewing_areas::with_vanilla_mirror(ptr, || with_real_neighbour_state(|| unsafe {
-            zthabitat::GET_VIEWING_AREAS_WITH_GUESTS.original()(ptr as *const u32, real_vector.as_mut_ptr() as *const i32)
+            zthabitat::GET_VIEWING_AREAS_WITH_GUESTS.vanilla()(ptr as *const u32, real_vector.as_mut_ptr() as *const i32)
         }));
         let mut real_vas: Vec<u32> = (real_vector[0]..real_vector[1]).step_by(4).map(get_from_memory::<u32>).collect();
         real_vas.sort_unstable();
@@ -10281,7 +10265,7 @@ pub(crate) fn run_habitat_get_num_sickly_animals_matches_real_live_test(failure_
         }
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
         for include_neighbors in [false, true] {
-            let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_SICKLY_ANIMALS.original()(ptr as *const u32, keeper_ptr as *const u32, include_neighbors) });
+            let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_SICKLY_ANIMALS.vanilla()(ptr as *const u32, keeper_ptr as *const u32, include_neighbors) });
             let reimpl = habitat.get_num_sickly_animals(keeper_ptr, include_neighbors);
             if real != reimpl {
                 failures.push(format!("habitat {} ({:#010x}), include_neighbors={}: real={}, reimpl={}", i, ptr, include_neighbors, real, reimpl));
@@ -10322,7 +10306,7 @@ pub(crate) fn run_habitat_get_nearest_dirt_pile_matches_real_live_test(failure_l
         }
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
         for check_can_see in [false, true] {
-            let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_DIRT_PILE.original()(ptr as *const u32, keeper_ptr as *const u32, check_can_see) }) as u32;
+            let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_DIRT_PILE.vanilla()(ptr as *const u32, keeper_ptr as *const u32, check_can_see) }) as u32;
             let reimpl = habitat.get_nearest_dirt_pile(keeper_ptr, check_can_see);
             if real != reimpl {
                 failures.push(format!(
@@ -11212,7 +11196,7 @@ pub(crate) fn run_habitat_needs_show_keeper_matches_real_live_test(failure_log: 
             continue;
         }
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
-        let real = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitat::NEEDS_SHOW_KEEPER.original()(ptr as *const u32, keeper_ptr as *const u32) }));
+        let real = low_byte_bool(with_real_neighbour_state(|| unsafe { zthabitat::NEEDS_SHOW_KEEPER.vanilla()(ptr as *const u32, keeper_ptr as *const u32) }));
         let reimpl = habitat.needs_show_keeper(keeper_ptr);
         if real != reimpl {
             failures.push(format!("habitat {} ({:#010x}): real={}, reimpl={}", i, ptr, real, reimpl));
@@ -11252,7 +11236,7 @@ pub(crate) fn run_habitat_get_nearest_sick_animal_matches_real_live_test(failure
         }
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
         for check_can_see in [false, true] {
-            let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_SICK_ANIMAL.original()(ptr as *const u32, keeper_ptr as i32, check_can_see as i8) }) as u32;
+            let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_SICK_ANIMAL.vanilla()(ptr as *const u32, keeper_ptr as i32, check_can_see as i8) }) as u32;
             let reimpl = habitat.get_nearest_sick_animal(keeper_ptr, check_can_see);
             if real != reimpl {
                 failures.push(format!(
@@ -11307,7 +11291,7 @@ pub(crate) fn run_habitat_remove_viewing_areas_roundtrip_live_test(failure_log: 
         write_success_line(failure_log, &format!("{} (skipped: operator_new failed)", test_name));
         return false;
     }
-    unsafe { ztviewingarea::CONSTRUCTOR.original()(new_va as *const u32, ptr as *const std::ffi::c_void, tile_ptr as *const std::ffi::c_void) };
+    unsafe { ztviewingarea::CONSTRUCTOR.vanilla()(new_va as *const u32, ptr as *const std::ffi::c_void, tile_ptr as *const std::ffi::c_void) };
 
     unsafe { mut_from_memory::<ZTHabitat>(ptr) }.add_viewing_area(new_va);
     unsafe { mut_from_memory::<ZTHabitat>(ptr) }.remove_viewing_areas();
@@ -11342,7 +11326,7 @@ pub(crate) fn run_format_habitat_message_live_test(failure_log: &mut Option<std:
 
         let string_id = 0x2523;
         let mut real_out = [0u32; 3];
-        with_real_neighbour_state(|| unsafe { zthabitatmgr::FORMAT_HABITAT_MESSAGE.original()(real_out.as_mut_ptr(), string_id, ptr as i32) });
+        with_real_neighbour_state(|| unsafe { zthabitatmgr::FORMAT_HABITAT_MESSAGE.vanilla()(real_out.as_mut_ptr(), string_id, ptr as i32) });
         let real_bytes: Vec<u8> = if real_out[0] != 0 && real_out[1] >= real_out[0] {
             (real_out[0]..real_out[1]).map(get_from_memory::<u8>).collect()
         } else {
@@ -11449,9 +11433,9 @@ impl BiomeTileKind {
     fn real(self, habitat_ptr: u32, out_vector: &mut [u32; 3]) {
         let out = out_vector.as_mut_ptr() as *const i32;
         match self {
-            BiomeTileKind::Land => with_real_neighbour_state(|| unsafe { zthabitat::ADD_LAND_TILES.original()(habitat_ptr as *const u32, out) }),
-            BiomeTileKind::Water => with_real_neighbour_state(|| unsafe { zthabitat::ADD_WATER_TILES.original()(habitat_ptr as *const u32, out) }),
-            BiomeTileKind::Underwater => with_real_neighbour_state(|| unsafe { zthabitat::ADD_UNDERWATER_TILES.original()(habitat_ptr as *const u32, out) }),
+            BiomeTileKind::Land => with_real_neighbour_state(|| unsafe { zthabitat::ADD_LAND_TILES.vanilla()(habitat_ptr as *const u32, out) }),
+            BiomeTileKind::Water => with_real_neighbour_state(|| unsafe { zthabitat::ADD_WATER_TILES.vanilla()(habitat_ptr as *const u32, out) }),
+            BiomeTileKind::Underwater => with_real_neighbour_state(|| unsafe { zthabitat::ADD_UNDERWATER_TILES.vanilla()(habitat_ptr as *const u32, out) }),
         }
     }
 
@@ -11477,9 +11461,9 @@ impl BiomeTileKind {
     fn get_real(self, habitat_ptr: u32, out_vector: &mut [u32; 3]) {
         let out = out_vector.as_mut_ptr() as *const i32;
         match self {
-            BiomeTileKind::Land => with_real_neighbour_state(|| unsafe { zthabitat::GET_LAND_TILES.original()(habitat_ptr as *const u32, out) }),
-            BiomeTileKind::Water => with_real_neighbour_state(|| unsafe { zthabitat::GET_WATER_TILES.original()(habitat_ptr as *const u32, out) }),
-            BiomeTileKind::Underwater => with_real_neighbour_state(|| unsafe { zthabitat::GET_UNDERWATER_TILES.original()(habitat_ptr as *const u32, out) }),
+            BiomeTileKind::Land => with_real_neighbour_state(|| unsafe { zthabitat::GET_LAND_TILES.vanilla()(habitat_ptr as *const u32, out) }),
+            BiomeTileKind::Water => with_real_neighbour_state(|| unsafe { zthabitat::GET_WATER_TILES.vanilla()(habitat_ptr as *const u32, out) }),
+            BiomeTileKind::Underwater => with_real_neighbour_state(|| unsafe { zthabitat::GET_UNDERWATER_TILES.vanilla()(habitat_ptr as *const u32, out) }),
         }
     }
 
@@ -11506,9 +11490,9 @@ impl BiomeTileKind {
     /// verbatim).
     fn num_real(self, habitat_ptr: u32) -> i32 {
         match self {
-            BiomeTileKind::Land => with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_LAND_TILES.original()(habitat_ptr as *const u32) }),
-            BiomeTileKind::Water => with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_WATER_TILES.original()(habitat_ptr as *const u32) }),
-            BiomeTileKind::Underwater => with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_UNDERWATER_TILES.original()(habitat_ptr as *const u32) }),
+            BiomeTileKind::Land => with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_LAND_TILES.vanilla()(habitat_ptr as *const u32) }),
+            BiomeTileKind::Water => with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_WATER_TILES.vanilla()(habitat_ptr as *const u32) }),
+            BiomeTileKind::Underwater => with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_UNDERWATER_TILES.vanilla()(habitat_ptr as *const u32) }),
         }
     }
 
@@ -11535,9 +11519,9 @@ impl BiomeTileKind {
     /// and the `-> i32` return is the known pointer-as-integer wart - cast back to `u32` here).
     fn random_real(self, habitat_ptr: u32) -> u32 {
         match self {
-            BiomeTileKind::Land => (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_LAND_TILE.original()(habitat_ptr as *const u32) })) as u32,
-            BiomeTileKind::Water => (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_WATER_TILE.original()(habitat_ptr as *const std::ffi::c_void) })) as u32,
-            BiomeTileKind::Underwater => (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_UNDERWATER_TILE.original()(habitat_ptr as *const u32) })) as u32,
+            BiomeTileKind::Land => (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_LAND_TILE.vanilla()(habitat_ptr as *const u32) })) as u32,
+            BiomeTileKind::Water => (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_WATER_TILE.vanilla()(habitat_ptr as *const std::ffi::c_void) })) as u32,
+            BiomeTileKind::Underwater => (with_real_neighbour_state(|| unsafe { zthabitat::GET_RANDOM_UNDERWATER_TILE.vanilla()(habitat_ptr as *const u32) })) as u32,
         }
     }
 
@@ -12121,7 +12105,7 @@ pub(crate) fn run_zthabitatmgr_get_next_fence_pair_matches_real_live_test(failur
             for check_in_zoo in [false, true] {
                 let (mut real_a, mut real_b) = (tile_a, tile_b);
                 let real = low_byte_bool(with_real_neighbour_state(|| unsafe {
-                    zthabitatmgr::GET_NEXT_FENCE_PAIR.original()(
+                    zthabitatmgr::GET_NEXT_FENCE_PAIR.vanilla()(
                         mgr_ptr,
                         ptr as *const u32,
                         &mut real_a as *mut u32 as u32,
@@ -12250,7 +12234,7 @@ pub(crate) fn run_zthabitatmgr_check_gate_matches_real_live_test(failure_log: &m
                 for flag in [false, true] {
                     let mut real_cost = i32::MIN;
                     let real = with_real_neighbour_state(|| unsafe {
-                        zthabitatmgr::CHECK_GATE.original()(mgr_ptr, a as *const u32, b as *const u32, keeper_ptr as *const u32, &mut real_cost as *mut i32 as *const i32, flag)
+                        zthabitatmgr::CHECK_GATE.vanilla()(mgr_ptr, a as *const u32, b as *const u32, keeper_ptr as *const u32, &mut real_cost as *mut i32 as *const i32, flag)
                     });
                     let mut port_cost = i32::MIN;
                     let port = habitat_mgr.check_gate(a, b, keeper_ptr, &mut port_cost as *mut i32, flag);
@@ -12306,7 +12290,7 @@ pub(crate) fn run_zthabitatmgr_update_neighbors_from_tile_matches_real_live_test
             probed += 1;
 
             let real_sets = with_real_neighbour_state(|| {
-                with_real_neighbour_state(|| unsafe { zthabitatmgr::UPDATE_AMPHIBIOUS_NEIGHBORS_0.original()(mgr_ptr, tile_a as i32, direction) });
+                with_real_neighbour_state(|| unsafe { zthabitatmgr::UPDATE_AMPHIBIOUS_NEIGHBORS_0.vanilla()(mgr_ptr, tile_a as i32, direction) });
                 snapshot_all_neighbor_sets()
             });
             habitat_mgr.update_amphibious_neighbors_from_tile(tile_a, direction);
@@ -12314,7 +12298,7 @@ pub(crate) fn run_zthabitatmgr_update_neighbors_from_tile_matches_real_live_test
             diff_neighbor_snapshots("update_amphibious_neighbors_from_tile", &real_sets, &port_sets, &mut failures);
 
             let real_sets = with_real_neighbour_state(|| {
-                with_real_neighbour_state(|| unsafe { zthabitatmgr::UPDATE_SHOW_NEIGHBORS_0.original()(mgr_ptr, tile_a as i32, direction) });
+                with_real_neighbour_state(|| unsafe { zthabitatmgr::UPDATE_SHOW_NEIGHBORS_0.vanilla()(mgr_ptr, tile_a as i32, direction) });
                 snapshot_all_neighbor_sets()
             });
             habitat_mgr.update_show_neighbors_from_tile(tile_a, direction);
@@ -12502,9 +12486,9 @@ fn run_va_scenario(habitat_ptr: u32, tiles: &[u32], build_va: bool, act: &dyn Fn
         if va == 0 {
             return Err("operator_new failed".to_string());
         }
-        unsafe { ztviewingarea::CONSTRUCTOR.original()(va as *const u32, habitat_ptr as *const std::ffi::c_void, tiles[0] as *const std::ffi::c_void) };
+        unsafe { ztviewingarea::CONSTRUCTOR.vanilla()(va as *const u32, habitat_ptr as *const std::ffi::c_void, tiles[0] as *const std::ffi::c_void) };
         for &t in &tiles[1..] {
-            unsafe { ztviewingarea::ADD_TILE.original()(va as *const u32, t as *const std::ffi::c_void) };
+            unsafe { ztviewingarea::ADD_TILE.vanilla()(va as *const u32, t as *const std::ffi::c_void) };
         }
         unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) }.add_viewing_area(va);
         va
@@ -13606,7 +13590,7 @@ pub(crate) fn run_scenario_goal_eval06_matches_real_live_test(failure_log: &mut 
     if all_animals.is_empty() {
         return finish_test(test_name, vec!["no live animals found".to_string()], failure_log);
     }
-    let animal_home = |animal: u32| unsafe { openzt_detour::generated::ztanimal::GET_HOME_HABITAT.original()(animal as *const u32) as u32 };
+    let animal_home = |animal: u32| unsafe { openzt_detour::generated::ztanimal::GET_HOME_HABITAT.vanilla()(animal as *const u32) as u32 };
     let neighbor_keys = |habitat_ptr: u32, set_offset: u32| -> BTreeSet<u32> {
         neighbour_store::members(habitat_ptr, if set_offset == 0x8 { NeighbourSet::Amphibious } else { NeighbourSet::Show }).into_iter().collect()
     };
@@ -14391,7 +14375,7 @@ pub(crate) fn run_zthabitatmgr_load_matches_real_live_test(failure_log: &mut Opt
     let existing_summaries = summaries_from(0);
 
     io_redirect::begin_capture();
-    let saved_ok = with_real_neighbour_state(|| unsafe { zthabitatmgr::SAVE.original()(mgr_ptr as *const u32, &dummy_file as *const u32 as *const i8) });
+    let saved_ok = with_real_neighbour_state(|| unsafe { zthabitatmgr::SAVE.vanilla()(mgr_ptr as *const u32, &dummy_file as *const u32 as *const i8) });
     let bytes = io_redirect::end_capture();
     if !saved_ok {
         failures.push("real save failed, cannot build the load fixture".to_string());
@@ -14581,7 +14565,7 @@ pub(crate) fn run_zthabitatmgr_name_loaded_habitats_live_test(failure_log: &mut 
     let original_snapshot = snapshot();
 
     io_redirect::begin_capture();
-    let saved_ok = with_real_neighbour_state(|| unsafe { zthabitatmgr::SAVE.original()(mgr_ptr as *const u32, &dummy_file as *const u32 as *const i8) });
+    let saved_ok = with_real_neighbour_state(|| unsafe { zthabitatmgr::SAVE.vanilla()(mgr_ptr as *const u32, &dummy_file as *const u32 as *const i8) });
     let bytes = io_redirect::end_capture();
     if !saved_ok {
         failures.push("real save failed, cannot build the fixture".to_string());
@@ -14748,7 +14732,7 @@ fn compare_viewing_area_pickers(
         // both poles see clean areas and the seed comparison only measures the picker itself.
         let settle_seed: u32 = get_from_memory(rng_addr);
         for &va in &areas {
-            unsafe { openzt_detour::generated::ztviewingarea::HAS_OA.original()(va as *const u32) };
+            unsafe { openzt_detour::generated::ztviewingarea::HAS_OA.vanilla()(va as *const u32) };
         }
         save_to_memory(rng_addr, settle_seed);
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
@@ -14858,7 +14842,7 @@ pub(crate) fn run_tank_set_tank_height_marks_viewing_areas_live_test(failure_log
         write_success_line(failure_log, &format!("{test_name} (skipped: operator_new failed)"));
         return false;
     }
-    unsafe { ztviewingarea::CONSTRUCTOR.original()(va as *const u32, tank as *const std::ffi::c_void, tile as *const std::ffi::c_void) };
+    unsafe { ztviewingarea::CONSTRUCTOR.vanilla()(va as *const u32, tank as *const std::ffi::c_void, tile as *const std::ffi::c_void) };
     let saved_dirty: u8 = get_from_memory(tank + 0x2d);
     unsafe { ref_from_memory::<ZTHabitat>(tank) }.add_viewing_area(va);
 
@@ -14932,7 +14916,7 @@ pub(crate) fn run_habitat_egg_service_matches_real_live_test(failure_log: &mut O
         for &staff_ptr in &staff {
             for &egg in &eggs {
                 let can_service = low_byte_bool(crate::ztanimal::live_support::real::can_service(egg as u32, staff_ptr as u32));
-                let sickly = unsafe { openzt_detour::generated::ztanimal::IS_SICKLY.original()(egg as *const u32) };
+                let sickly = unsafe { openzt_detour::generated::ztanimal::IS_SICKLY.vanilla()(egg as *const u32) };
                 if can_service {
                     serviceable_pairs += 1;
                 }
@@ -14942,7 +14926,7 @@ pub(crate) fn run_habitat_egg_service_matches_real_live_test(failure_log: &mut O
                 );
             }
             for include_neighbors in [false, true] {
-                let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_SICKLY_ANIMALS.original()(ptr as *const u32, staff_ptr as *const u32, include_neighbors) });
+                let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NUM_SICKLY_ANIMALS.vanilla()(ptr as *const u32, staff_ptr as *const u32, include_neighbors) });
                 let reimpl = habitat.get_num_sickly_animals(staff_ptr, include_neighbors);
                 if !include_neighbors {
                     sickly_counted += real;
@@ -14952,7 +14936,7 @@ pub(crate) fn run_habitat_egg_service_matches_real_live_test(failure_log: &mut O
                     let breakdown: Vec<String> = all_animals
                         .iter()
                         .map(|&egg| {
-                            let tile = unsafe { openzt_detour::generated::bfentity::GET_TILE.original()(egg as *const u32) } as u32;
+                            let tile = unsafe { openzt_detour::generated::bfentity::GET_TILE.vanilla()(egg as *const u32) } as u32;
                             format!(
                                 "animal {:#010x} isEgg={} health={} canService={} listed={} tile={:#010x} tile85={:#04x} tile83={:#04x} isSickly={}",
                                 egg,
@@ -14963,14 +14947,14 @@ pub(crate) fn run_habitat_egg_service_matches_real_live_test(failure_log: &mut O
                                 tile,
                                 if tile != 0 { get_from_memory::<u8>(tile + 0x85) } else { 0 },
                                 if tile != 0 { get_from_memory::<u8>(tile + 0x83) } else { 0 },
-                                unsafe { openzt_detour::generated::ztanimal::IS_SICKLY.original()(egg as *const u32) },
+                                unsafe { openzt_detour::generated::ztanimal::IS_SICKLY.vanilla()(egg as *const u32) },
                             )
                         })
                         .collect();
                     failures.push(format!("getNumSicklyAnimals habitat {} ({:#010x}) staff {:#010x} include_neighbors={}: real={}, reimpl={} [{}]", i, ptr, staff_ptr, include_neighbors, real, reimpl, breakdown.join("; ")));
                 }
             }
-            let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_SICK_ANIMAL.original()(ptr as *const u32, staff_ptr as i32, 0) }) as u32;
+            let real = with_real_neighbour_state(|| unsafe { zthabitat::GET_NEAREST_SICK_ANIMAL.vanilla()(ptr as *const u32, staff_ptr as i32, 0) }) as u32;
             let reimpl = habitat.get_nearest_sick_animal(staff_ptr, false);
             if real != reimpl {
                 failures.push(format!("getNearestSickAnimal habitat {} ({:#010x}) staff {:#010x}: real={:#010x}, reimpl={:#010x}", i, ptr, staff_ptr, real, reimpl));

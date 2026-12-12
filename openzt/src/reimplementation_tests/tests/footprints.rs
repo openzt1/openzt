@@ -1,5 +1,5 @@
 //! GET_FOOTPRINT-family comparisons for `BFEntity`/`ZTUnit`/`ZTAnimal` (production file
-//! `openzt/src/ztworldmgr.rs`): synthetic entity/type fixtures, real vanilla `.original()` calls
+//! `openzt/src/ztworldmgr.rs`): synthetic entity/type fixtures, real vanilla `.vanilla()` calls
 //! vs. the reimplemented `get_footprint` - early-battery tests, no live zoo needed.
 
 use openzt_detour::FunctionDef;
@@ -24,7 +24,7 @@ fn call_original_get_footprint(
 ) -> IVec3 {
     let mut result = IVec3::default();
     unsafe {
-        (original.original())(entity_ptr, &raw mut result as *const u32, use_map_footprint);
+        (original.vanilla())(entity_ptr, &raw mut result as *const u32, use_map_footprint);
     }
     result
 }

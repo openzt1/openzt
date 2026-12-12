@@ -738,7 +738,7 @@ pub(crate) fn run_ztanimal_change_to_dirt_live_test(failure_log: &mut Option<std
     let original = read_tiles();
     let mut painted_cases = 0usize;
     for &animal_address in animals.iter().take(8) {
-        if unsafe { openzt_detour::generated::bfentity::GET_TILE.original()(animal_address as *const u32) } == 0 {
+        if unsafe { openzt_detour::generated::bfentity::GET_TILE.vanilla()(animal_address as *const u32) } == 0 {
             continue;
         }
         let mut results: Vec<(Vec<u8>, (i32, i32, u32))> = Vec::new();

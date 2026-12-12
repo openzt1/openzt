@@ -368,7 +368,7 @@ pub(crate) fn run_ztanimal_entity_state_live_test(failure_log: &mut Option<std::
     for &entity in &live {
         let animal = ZTAnimal(entity);
         let habitat = habitat_of(entity);
-        let tile = unsafe { openzt_detour::generated::bfentity::GET_TILE.original()(entity as *const u32) } as u32;
+        let tile = unsafe { openzt_detour::generated::bfentity::GET_TILE.vanilla()(entity as *const u32) } as u32;
         let mut check = |name: &str, real_value: String, port_value: String| {
             if real_value != port_value {
                 failures.push(format!("animal {entity:#x} {name}: real {real_value}, port {port_value}"));
@@ -500,7 +500,7 @@ pub(crate) fn run_ztanimal_check_done_live_test(failure_log: &mut Option<std::fs
         failures.push("the live world holds no animal type".to_string());
         return finish_test(test_name, failures, failure_log);
     };
-    let fixture_tile = |animal: ZTAnimal| unsafe { openzt_detour::generated::bfentity::GET_TILE.original()(animal.0 as *const u32) } as u32;
+    let fixture_tile = |animal: ZTAnimal| unsafe { openzt_detour::generated::bfentity::GET_TILE.vanilla()(animal.0 as *const u32) } as u32;
     for (goal, has_escape, reach) in [(1i32, 1u8, false), (1, 1, true), (1, 0, false), (5, 1, false), (5, 0, false)] {
         let mut outcomes = Vec::new();
         for use_real in [true, false] {

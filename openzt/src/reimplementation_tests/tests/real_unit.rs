@@ -699,7 +699,7 @@ impl MoveState {
         save_to_memory(unit + UNIT_FLAG_20C, self.f20c);
         save_to_memory(unit + UNIT_KEEP_MOVING_BYTE, self.keep_moving);
         // `BFCogGoal::reachedTarget` compares the unit's tile with the goal's `+0x24`.
-        let tile = unsafe { openzt_detour::generated::bfentity::GET_TILE.original()(unit as *const u32) } as u32;
+        let tile = unsafe { openzt_detour::generated::bfentity::GET_TILE.vanilla()(unit as *const u32) } as u32;
         save_to_memory(unit + UNIT_COG_GOAL + COG_TARGET_TILE, if self.reached { tile } else { tile.wrapping_add(0x8c) });
         set_target_count(unit, self.targets);
     }
@@ -1166,7 +1166,7 @@ impl Kind {
                     ztguide::CONSTRUCTOR.original()(at as *const u32, ty as *const u32);
                 }
                 Kind::Scenery => {
-                    ztscenery::CONSTRUCTOR.original()(at as *const u32, ty as i32);
+                    ztscenery::CONSTRUCTOR.vanilla()(at as *const u32, ty as i32);
                 }
             }
         }

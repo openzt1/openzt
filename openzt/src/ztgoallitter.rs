@@ -753,7 +753,7 @@ pub mod live_support {
     }
 
     pub unsafe fn call_zoodoo_destructor_original(this: u32, flags: u8) -> u32 {
-        unsafe { ZOODOO_DESTRUCTOR.original()(this as *const u32, flags) as u32 }
+        unsafe { ZOODOO_DESTRUCTOR.vanilla()(this as *const u32, flags) as u32 }
     }
 
     pub unsafe fn call_zoodoo_destructor_hooked(this: u32, flags: u8) -> u32 {
@@ -761,7 +761,7 @@ pub mod live_support {
     }
 
     pub unsafe fn call_bagdoo_destructor_original(this: u32, flags: u8) -> u32 {
-        unsafe { BAGDOO_DESTRUCTOR.original()(this as *const u32, flags) as u32 }
+        unsafe { BAGDOO_DESTRUCTOR.vanilla()(this as *const u32, flags) as u32 }
     }
 
     pub unsafe fn call_bagdoo_destructor_hooked(this: u32, flags: u8) -> u32 {
@@ -769,7 +769,7 @@ pub mod live_support {
     }
 
     pub unsafe fn call_trashcan_destructor_original(this: u32, flags: u8) -> u32 {
-        unsafe { TRASHCAN_DESTRUCTOR.original()(this as *const u32, flags) as u32 }
+        unsafe { TRASHCAN_DESTRUCTOR.vanilla()(this as *const u32, flags) as u32 }
     }
 
     pub unsafe fn call_trashcan_destructor_hooked(this: u32, flags: u8) -> u32 {

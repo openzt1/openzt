@@ -457,9 +457,9 @@ Integration tests use an embedded mod approach where test resources are compiled
 
 ### Live Reimplementation-Comparison Tests
 
-Separate from integration tests: the `reimplementation-tests` feature (`openzt/src/reimplementation_tests/`, always enabled by `openzt-test-dll`) builds standalone instances of a reimplemented struct, calls the real vanilla function via `.original()()` on one and the Rust reimplementation on the other, and compares results/state field-by-field. Same `./openzt.bat build --test` / `run --test --wait` workflow as above; results append to `openzt_test.log` (`OPENZT_TEST_LOG` env var overrides the path).
+Separate from integration tests: the `reimplementation-tests` feature (`openzt/src/reimplementation_tests/`, always enabled by `openzt-test-dll`) builds standalone instances of a reimplemented struct, calls the real vanilla function via `.vanilla()()` on one and the Rust reimplementation on the other, and compares results/state field-by-field. Same `./openzt.bat build --test` / `run --test --wait` workflow as above; results append to `openzt_test.log` (`OPENZT_TEST_LOG` env var overrides the path).
 
-**⚠️ Never free real vanilla output through Rust's allocator, or vice versa.** If a class manages its own heap objects (e.g. `ZTThoughtMgr`'s intrusive linked list, allocated through vanilla's own small-object freelist when reached via `.original()`, vs. `Box` when built by test/reimplementation code), calling `Box::from_raw`/`drop` on a node that real vanilla code allocated - or letting vanilla code's own free path touch a `Box`-allocated node - is a genuine cross-allocator heap corruption bug, not just a leak. It will crash, but Windows' Fault Tolerant Heap can silently absorb the crash (no dialog, no WER crash dump, `openzt.log` empty) after a few occurrences, making it look like the game "just exited" - a reboot is sometimes needed to see a real crash again after FTH kicks in. When a real, undetoured mutator is called live in a test and might allocate/link nodes of its own, build a leak-only teardown path for that side (free only what your own code allocated - the sentinel/outer struct - and deliberately leak anything vanilla's own allocator produced) rather than reusing the normal Box-walking cleanup. See `ztthoughtmgr.rs`'s `live_support::destroy_standalone_mgr_leaking_nodes` for a worked example.
+**⚠️ Never free real vanilla output through Rust's allocator, or vice versa.** If a class manages its own heap objects (e.g. `ZTThoughtMgr`'s intrusive linked list, allocated through vanilla's own small-object freelist when reached via `.vanilla()`, vs. `Box` when built by test/reimplementation code), calling `Box::from_raw`/`drop` on a node that real vanilla code allocated - or letting vanilla code's own free path touch a `Box`-allocated node - is a genuine cross-allocator heap corruption bug, not just a leak. It will crash, but Windows' Fault Tolerant Heap can silently absorb the crash (no dialog, no WER crash dump, `openzt.log` empty) after a few occurrences, making it look like the game "just exited" - a reboot is sometimes needed to see a real crash again after FTH kicks in. When a real, undetoured mutator is called live in a test and might allocate/link nodes of its own, build a leak-only teardown path for that side (free only what your own code allocated - the sentinel/outer struct - and deliberately leak anything vanilla's own allocator produced) rather than reusing the normal Box-walking cleanup. See `ztthoughtmgr.rs`'s `live_support::destroy_standalone_mgr_leaking_nodes` for a worked example.
 
 **⚠️ A `generated.rs` destructor-shaped entry may not take the class's own pointer.** More than once (`ztgamemgr_menumusichandler`'s `MENU_MUSIC_HANDLER_0`; `ztshowstate`'s original `ZTSHOW_STATE`, since corrected) a destructor address the generator pass clustered into one class's module turned out to actually be a *different* class's own destructor (typically the derived class that embeds the named one), which tears the named class down only as an inlined tail - after first adjusting `this` by some base-class offset and restoring *its own* vtable. Calling such an entry directly with the named class's bare pointer (e.g. to build a standalone live-test fixture) reads/writes past that allocation and can crash the live battery outright, with no exception logged (see the Fault Tolerant Heap note above - this looks exactly like that). Before calling any destructor-shaped `generated.rs` entry against a standalone fixture, read its `.asm`'s first few instructions: an unexpected `ADD ECX, N`/similar `this`-adjustment, or a vtable restore for a class other than the one you're testing, means it belongs to that other (usually enclosing) class and needs a `this` pointer embedded inside a real instance of *it*, not a bare pointer to the class under test. If you find one, this is exactly the kind of generator-pass mislabeling the section above says to surface rather than hand-edit.
 
@@ -504,7 +504,7 @@ one from scratch.
 3. **For a save/load-style test**, use the `io_redirect` submodule to capture/replay bytes without a real file:
    `io_redirect::begin_capture()` / `end_capture() -> Vec<u8>` redirect the vanilla `WRITE_BYTES_TO_FILE` calls
    made inside whatever you call next into an in-memory buffer; `io_redirect::begin_replay(bytes: Vec<u8>)` /
-   `end_replay()` do the same for reads (`DEALLOCATE`). Wrap exactly the `.hooked()`/`.original()` call whose
+   `end_replay()` do the same for reads (`DEALLOCATE`). Wrap exactly the `.hooked()`/`.vanilla()` call whose
    I/O you want captured - not more, not less - between the matching begin/end pair.
 4. **For a standalone-instance comparison test**, reuse the class module's own `#[cfg(feature =
    "reimplementation-tests")] pub(crate) mod live_support` (see "File/module shape for a class reimplementation"
@@ -784,12 +784,18 @@ by `ztmarketing.rs`/`ztresearch.rs`/`ztthoughtmgr.rs`/`ztmegatilemgr.rs`.
   attribute. This is currently inert scaffolding - no `detour-validation` feature or `validate_detour` macro
   exists in the repo - just copy the attribute verbatim on any new entry for consistency, don't try to wire it
   up.
-- `FunctionDef::original()` returns the real vanilla function - in debug builds it routes through the
-  trampoline registered by `FunctionDef::detour()` (a process-global hook registry in
-  `openzt-detour/src/lib.rs`, `#[cfg(debug_assertions)]`), so calling `.original()` on a hooked address still
-  reaches vanilla, never our own detour; in release builds it is a raw `retour::Function::from_ptr` cast of the
-  stored address (zero cost, no registry), so there calling `.original()` on a hooked address re-enters the
-  detour. The battery's `MENUMUSICHANDLER_ORIGINAL_ROUTES_TO_TRAMPOLINE` test pins the debug routing.
+- **Live tests reach vanilla with `.vanilla()`; production code never does.** `FunctionDef::vanilla()` returns the real
+  vanilla function in every build that has it: the trampoline from a process-global hook registry in
+  `openzt-detour/src/lib.rs`, or the raw address when nothing hooked it. It exists under `debug_assertions` or
+  `openzt-detour`'s `vanilla-registry` feature, which `openzt`'s `reimplementation-tests` enables, so it does not compile
+  into a shipped build. A test that used `.original()` on a hooked address would run our detour on both sides in
+  `crash-capture` (release) and pass vacuously; `openzt/scripts/check_test_self_compare.py` fails the build on that, and
+  the battery's `HOOK_REGISTRY_ROUTES_VANILLA` fails if the registry overflows.
+- `FunctionDef::original()` is for production code. In debug builds it routes through the same registry, so calling
+  `.original()` on a hooked address still reaches vanilla, never our own detour; in release builds (test builds
+  included) it is a raw `retour::Function::from_ptr` cast of the stored address, so there calling `.original()` on a
+  hooked address re-enters the detour. The battery's `MENUMUSICHANDLER_ORIGINAL_ROUTES_TO_TRAMPOLINE` test pins the
+  debug routing.
   `FunctionDef::hooked()` is the deliberate re-entry API: it is the raw address cast in **every** build (what a
   vanilla caller executing the address runs - our detour if one is installed), for the few call sites whose
   documented intent is to invoke the hook itself (e.g. `ztshowui.rs`'s `load_display_string` wanting
@@ -913,7 +919,7 @@ independent wiring step, not implied by the `lib.rs` one.
    Vanilla's own copy of the data is then left completely alone (never read or written by Rust) and becomes
    inert dead weight. This sidesteps the cross-allocator hazard below entirely, at the cost of losing the
    ability to do standalone/side-by-side memory-diff testing if the class's constructor hardcodes a fixed
-   global address (can't be run against a second instance) - live tests then have to compare `.original()`
+   global address (can't be run against a second instance) - live tests then have to compare `.vanilla()`
    *behavior/return values* against the Rust store's outputs instead of diffing shared memory.
 
 ### Live-memory structs (style 1 only)
@@ -948,7 +954,7 @@ allowed to break.
 
 **Never free real vanilla-allocated output through Rust's allocator, or vice versa.** If a class manages its
 own heap objects reachable through a still-live, undetoured vanilla code path (e.g. a linked list node
-allocated through vanilla's own small-object freelist when reached via `.original()`, vs. a `Box` when built
+allocated through vanilla's own small-object freelist when reached via `.vanilla()`, vs. a `Box` when built
 by test/reimplementation code), calling `Box::from_raw`/`drop` on a vanilla-allocated node - or letting
 vanilla's own free path touch a `Box`-allocated node - is genuine heap corruption, not just a leak. It can
 crash, but Windows' Fault Tolerant Heap may silently absorb a few occurrences (no dialog, empty `openzt.log`,

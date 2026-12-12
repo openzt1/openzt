@@ -25,8 +25,8 @@ use crate::ztshowscriptstate::live_support as ztshowscriptstate_live_support;
 
 use super::ztshowscriptmgr::make_registered_show_script;
 /// `ZTSHOW_GET_SHOW_SCRIPT_STATE` - review follow-up: diffs the new pure Rust
-/// [`ztshow::get_show_script_state`] reader against the real, never-hooked
-/// `ztshow::GET_SHOW_SCRIPT_STATE.original()` (`0x0059eb99`) over synthetic `Box::leak`'d
+/// [`ztshow::get_show_script_state`] reader against the real vanilla
+/// `ztshow::GET_SHOW_SCRIPT_STATE.vanilla()` (`0x0059eb99`) over synthetic `Box::leak`'d
 /// fixtures (read-only on both sides, so no `standalone::OPERATOR_NEW` is needed). Covers an
 /// empty tree (self-referential header, per the same trick `ZTSHOWMGR_IS_SHOW_SCRIPT_DONE`'s
 /// fixture uses at `show_info+0x38`), a single node (exact hit, near misses either side, and a
@@ -69,7 +69,7 @@ pub(crate) fn run_ztshow_get_show_script_state_test(failure_log: &mut Option<std
         if rust_ret != expected {
             failures.push(format!("{label}: rust pole should return {expected:#010x}, got {rust_ret:#010x}"));
         }
-        let real_ret = unsafe { GET_SHOW_SCRIPT_STATE.original()(ztshow_ptr as *const u32, key) };
+        let real_ret = unsafe { GET_SHOW_SCRIPT_STATE.vanilla()(ztshow_ptr as *const u32, key) };
         if real_ret != expected {
             failures.push(format!("{label}: real pole should return {expected:#010x}, got {real_ret:#010x}"));
         }
@@ -490,7 +490,7 @@ pub(crate) fn run_ztshowinfo_real_save_load_byte_count_live_test(failure_log: &m
     let dummy_file: u32 = 0;
 
     io_redirect::begin_capture();
-    let save_ok = unsafe { ztshowinfo::SAVE.original()(show_info_ptr as *const u32, &dummy_file as *const u32 as *const i8) };
+    let save_ok = unsafe { ztshowinfo::SAVE.vanilla()(show_info_ptr as *const u32, &dummy_file as *const u32 as *const i8) };
     let captured_bytes = io_redirect::end_capture();
 
     if let Some(log_file) = failure_log {
@@ -506,7 +506,7 @@ pub(crate) fn run_ztshowinfo_real_save_load_byte_count_live_test(failure_log: &m
 
     let written_len = captured_bytes.len();
     io_redirect::begin_replay(captured_bytes);
-    let load_ok = unsafe { ztshowinfo::LOAD.original()(show_info_ptr as *const u32, &dummy_file as *const u32, REAL_VERSION) };
+    let load_ok = unsafe { ztshowinfo::LOAD.vanilla()(show_info_ptr as *const u32, &dummy_file as *const u32, REAL_VERSION) };
     let consumed_len = io_redirect::replay_position();
     io_redirect::end_replay();
 
@@ -758,7 +758,7 @@ pub(crate) fn run_ztshow_group3_trick_live_test(failure_log: &mut Option<std::fs
     if create_result != 0 {
         info!("{}: CREATE_SHOW_SCRIPT_STATE returned {} (nonzero/failure) for unit {:#x}; do_current_item/do_trick_event will still be exercised via their early-return paths", test_name, create_result, unit_id);
     }
-    let state_ptr = unsafe { GET_SHOW_SCRIPT_STATE.original()(real_show as *const u32, unit_id) };
+    let state_ptr = unsafe { GET_SHOW_SCRIPT_STATE.vanilla()(real_show as *const u32, unit_id) };
 
     // DO_CURRENT_ITEM (0x005a2508, ztshow::DO_CURRENT_ITEM): safe for any unit_id regardless of
     // whether a state/eligible unit resolved - it handles state==0/unit_ptr==0/ineligible-type

@@ -1850,7 +1850,7 @@ pub(crate) fn run_ztanimal_reproduce_dying_live_test(failure_log: &mut Option<st
     let positions: Vec<[i32; 3]> = live
         .iter()
         .filter(|&&animal| {
-            let tile = unsafe { generated_bfentity::GET_TILE.original()(animal as *const u32) } as u32;
+            let tile = unsafe { generated_bfentity::GET_TILE.vanilla()(animal as *const u32) } as u32;
             tile != 0 && get_from_memory::<u8>(tile + 0x83) & 3 == 0
         })
         .map(|&animal| [get_from_memory(animal + 0x114), get_from_memory(animal + 0x118), get_from_memory(animal + 0x11c)])
@@ -2352,7 +2352,7 @@ pub(crate) fn run_ztanimal_put_down_dirt_live_test(failure_log: &mut Option<std:
         if animal.animal_type().is_none() {
             continue;
         }
-        let tile = (unsafe { generated_bfentity::GET_TILE.original()(parent as *const u32) }) as u32;
+        let tile = (unsafe { generated_bfentity::GET_TILE.vanilla()(parent as *const u32) }) as u32;
         if tile == 0 {
             continue;
         }
@@ -2460,7 +2460,7 @@ fn live_food_entity() -> Option<(u32, u32)> {
         }
         let is_food = unsafe { virtual_method::<extern "thiscall" fn(u32, u32) -> bool>(entity_type, 0x1c) };
         if is_food(entity_type, tag) {
-            let tile = (unsafe { generated_bfentity::GET_TILE.original()(entity as *const u32) }) as u32;
+            let tile = (unsafe { generated_bfentity::GET_TILE.vanilla()(entity as *const u32) }) as u32;
             if tile != 0 {
                 return Some((entity, tile));
             }
@@ -2780,7 +2780,7 @@ pub(crate) fn run_ztanimal_escaped_inside_live_test(failure_log: &mut Option<std
     let positions: Vec<[i32; 3]> = live
         .iter()
         .filter(|&&animal| {
-            let tile = unsafe { generated_bfentity::GET_TILE.original()(animal as *const u32) } as u32;
+            let tile = unsafe { generated_bfentity::GET_TILE.vanilla()(animal as *const u32) } as u32;
             tile != 0 && get_from_memory::<u8>(tile + 0x83) & 3 == 0 && get_from_memory::<u8>(tile + 0x85) & 0x20 == 0
         })
         .map(|&animal| [get_from_memory(animal + 0x114), get_from_memory(animal + 0x118), get_from_memory(animal + 0x11c)])

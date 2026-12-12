@@ -506,7 +506,7 @@ pub(crate) fn run_ztguide_tile_filter_live_test(failure_log: &mut Option<std::fs
         unsafe { std::ptr::copy_nonoverlapping(in_zoo_tile as *const u8, fake_tile.as_mut_ptr(), TILE_SIZE) };
         let fake = fake_tile.as_ptr() as u32;
         let (blocking, open) = (fake_tile_entity(), fake_tile_entity());
-        let own_tile: u32 = unsafe { openzt_detour::generated::bfentity::GET_TILE.original()(guide.0 as *const u32) } as u32;
+        let own_tile: u32 = unsafe { openzt_detour::generated::bfentity::GET_TILE.vanilla()(guide.0 as *const u32) } as u32;
         let own_flags: u8 = get_from_memory(own_tile + 0x83);
         for own_bit in [0u8, 8] {
             save_to_memory(own_tile + 0x83, (own_flags & !8) | own_bit);
@@ -539,7 +539,7 @@ pub(crate) fn run_ztguide_tile_filter_live_test(failure_log: &mut Option<std::fs
 
 /// `ZTGUIDE_PERF_COMPARE_LIVE`: per-call cost of the three pathfinder callbacks the guide supplies, vanilla against the
 /// Rust port, over every live tile (up to 200x200) from the middle of the map, the access pattern a path search has.
-/// Release battery only (skipped in debug builds, where `.original()` looks the address up in a registry on each call).
+/// Release battery only (skipped in debug builds, where `.vanilla()` looks the address up in a registry on each call).
 pub(crate) fn run_ztguide_perf_compare_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use std::hint::black_box;
 
