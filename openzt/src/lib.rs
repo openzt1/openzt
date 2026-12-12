@@ -307,6 +307,9 @@ mod ztgoalrescue;
 /// ztgoalmaint module reimplements the vanilla trash and maintenance goals (ZTGoalMaintDuties, ZTGoalTrashPile, ZTGoalSweepTrash, ZTGoalEmptyTrash) in place over vanilla memory.
 mod ztgoalmaint;
 
+/// ztgoalfence module reimplements the vanilla fence repair goals (ZTGoalGoToFence, ZTGoalFixFence) in place over vanilla memory.
+mod ztgoalfence;
+
 /// ztsoundscape module reimplements the vanilla ZTSoundscape crowd/world ambient-audio crossfade
 /// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours).
 mod ztsoundscape;
@@ -498,6 +501,7 @@ mod zoo_init {
             ztgoalkeepercare::init();
             ztgoalrescue::init();
             ztgoalmaint::init();
+            ztgoalfence::init();
             ztguide::init();
             ztanimal::init();
             ztanimaltype::init();

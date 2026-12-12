@@ -103,22 +103,22 @@ pub mod goal_offsets {
 }
 
 /// Data RVAs in `zoo.exe`.
-const RVA_GLOBAL_ZTWORLDMGR: u32 = 0x0023_8040;
+pub(crate) const RVA_GLOBAL_ZTWORLDMGR: u32 = 0x0023_8040;
 const RVA_MSVC_RNG_SEED: u32 = 0x0023_8060;
 const RVA_TAG_ZTBUILDING: u32 = 0x0023_8680;
-const RVA_TAG_ZTMAINT: u32 = 0x0023_8780;
+pub(crate) const RVA_TAG_ZTMAINT: u32 = 0x0023_8780;
 /// Value is the sentinel node of `ZTMaintTaskPool`'s circular doubly-linked list (`DAT_00638fa4`).
 const RVA_MAINT_TASK_LIST: u32 = 0x0023_8fa4;
 
 /// Struct field offsets.
-const WORLDMGR_MAP_OFFSET: u32 = 0x8;
+pub(crate) const WORLDMGR_MAP_OFFSET: u32 = 0x8;
 
-const TILE_X_34: u32 = 0x34;
-const TILE_Y_38: u32 = 0x38;
+pub(crate) const TILE_X_34: u32 = 0x34;
+pub(crate) const TILE_Y_38: u32 = 0x38;
 
-const ENTITY_BS_NAME_54: u32 = 0x54;
+pub(crate) const ENTITY_BS_NAME_54: u32 = 0x54;
 const ENTITY_POS_X_114: u32 = 0x114;
-const ENTITY_TYPE_128: u32 = 0x128;
+pub(crate) const ENTITY_TYPE_128: u32 = 0x128;
 
 const BUILDING_TRASH_19C: u32 = 0x19c;
 
@@ -127,29 +127,29 @@ const BUILDING_TRASH_19C: u32 = 0x19c;
 const MAINT_TYPE_SWEEP_ALL_NEIGHBORS_1F4: u32 = 0x1f4;
 
 const UNIT_FLAG_20E: u32 = 0x20e;
-const MAINT_TARGET_TILE_234: u32 = 0x234;
+pub(crate) const MAINT_TARGET_TILE_234: u32 = 0x234;
 const STAFF_SKIP_TILES_BEGIN_27C: u32 = 0x27c;
 const STAFF_SKIP_TILES_END_280: u32 = 0x280;
 const MAINT_CUR_TASK_BIT_294: u32 = 0x294;
 const MAINT_PREV_TASK_BIT_298: u32 = 0x298;
-const MAINT_TASK_FAILED_2A4: u32 = 0x2a4;
+pub(crate) const MAINT_TASK_FAILED_2A4: u32 = 0x2a4;
 const MAINT_AVAILABLE_TASK_COUNT_2BC: u32 = 0x2bc;
-const MAINT_TASK_2C0: u32 = 0x2c0;
+pub(crate) const MAINT_TASK_2C0: u32 = 0x2c0;
 
 /// `ZTMaintTask` (`0x10` bytes) field offsets.
 const TASK_KIND_0: u32 = 0x0;
 const TASK_TILE_4: u32 = 0x4;
-const TASK_ASSIGNED_UNIT_8: u32 = 0x8;
+pub(crate) const TASK_ASSIGNED_UNIT_8: u32 = 0x8;
 const TASK_PRIORITY_C: u32 = 0xc;
 
 /// Vtable slot offsets.
-const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;
+pub(crate) const ENTITY_TYPE_SLOT_IS_CAST_CLASS: u32 = 0x1c;
 const ENTITY_SLOT_SET_IS_REMOVED_A8: u32 = 0xa8;
 const ENTITY_SLOT_SET_VISIBLE_CC: u32 = 0xcc;
 const UNIT_SLOT_STOP_174: u32 = 0x174;
 const UNIT_SLOT_SET_GOAL_TILE_2D8: u32 = 0x2d8;
 
-fn base() -> u32 {
+pub(crate) fn base() -> u32 {
     get_module_base("zoo.exe") as u32
 }
 
@@ -160,7 +160,7 @@ fn lcg_next() -> u32 {
     ((next as i32) >> 16) as u32 & 0x7fff
 }
 
-fn type_casts_to(entity_type: u32, tag_rva: u32) -> bool {
+pub(crate) fn type_casts_to(entity_type: u32, tag_rva: u32) -> bool {
     if entity_type == 0 {
         return false;
     }
@@ -170,14 +170,14 @@ fn type_casts_to(entity_type: u32, tag_rva: u32) -> bool {
     low_byte_bool(unsafe { f(entity_type, base() + tag_rva) })
 }
 
-fn entity_casts_to(entity: u32, tag_rva: u32) -> bool {
+pub(crate) fn entity_casts_to(entity: u32, tag_rva: u32) -> bool {
     if entity == 0 {
         return false;
     }
     type_casts_to(get_from_memory::<u32>(entity + ENTITY_TYPE_128), tag_rva)
 }
 
-fn unit_set_goal_tile(unit: u32, tile: u32, sub_goal: u32) {
+pub(crate) fn unit_set_goal_tile(unit: u32, tile: u32, sub_goal: u32) {
     let f = unsafe {
         virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32)>(unit, UNIT_SLOT_SET_GOAL_TILE_2D8)
     };
@@ -223,7 +223,7 @@ fn task_kind_to_bit(kind: i32) -> Option<u32> {
     }
 }
 
-fn construct_maint_goal(this: u32, unit: u32, goal_id: i32, vtable_rva: u32) -> u32 {
+pub(crate) fn construct_maint_goal(this: u32, unit: u32, goal_id: i32, vtable_rva: u32) -> u32 {
     let goal = unsafe { ref_from_memory::<BFGoal>(this as *const u32) };
     goal.construct_subclass(vtable_rva, unit, goal_id);
     let stored_unit = get_from_memory::<u32>(this + goal_offsets::UNIT);
@@ -232,7 +232,7 @@ fn construct_maint_goal(this: u32, unit: u32, goal_id: i32, vtable_rva: u32) -> 
     this
 }
 
-fn destruct_maint_goal(this: u32, flags: u8) -> u32 {
+pub(crate) fn destruct_maint_goal(this: u32, flags: u8) -> u32 {
     let goal = unsafe { ref_from_memory::<BFGoal>(this as *const u32) };
     goal.scalar_deleting_destruct(flags) as u32
 }
