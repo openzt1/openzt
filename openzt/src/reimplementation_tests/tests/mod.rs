@@ -120,6 +120,7 @@ pub(crate) mod ztgoalhabitat;
 pub(crate) mod ztgoalkeeperfood;
 pub(crate) mod ztgoalkeepercare;
 pub(crate) mod ztgoalrescue;
+pub(crate) mod ztgoalmaint;
 pub(crate) mod ztguest_leaf;
 pub(crate) mod ztguest_lifecycle;
 pub(crate) mod ztguest_status;

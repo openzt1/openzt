@@ -651,6 +651,7 @@ pub(crate) mod live_support {
         skip_hooks! {
             MIGHT_START_USE_SOUND / might_start_use_sound;
             MIGHT_START_USE_ANIMATION / might_start_use_animation;
+            USER_DATA_CHANGED / user_data_changed;
         }
 
         macro_rules! value_hooks {

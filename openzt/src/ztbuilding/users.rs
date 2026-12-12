@@ -930,6 +930,10 @@ mod user_detours {
 
     #[detour(USER_DATA_CHANGED)]
     unsafe extern "thiscall" fn user_data_changed(this: *const u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if super::super::live_support::intercept::user_data_changed(this as u32) {
+            return;
+        }
         ZTBuilding(this as u32).user_data_changed();
     }
 

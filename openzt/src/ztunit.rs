@@ -1966,6 +1966,7 @@ pub(crate) mod live_support {
         pub(crate) static IS_FUN_SATISFIER: Mutex<Option<fn(u32, *const i32) -> Option<bool>>> = Mutex::new(None);
         pub(crate) static IN_FRIENDLY_CHASE: Mutex<Option<fn(u32) -> Option<bool>>> = Mutex::new(None);
         pub(crate) static GET_TARGET_UNIT: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
+        pub(crate) static FACE_TOWARD_TARGET: Mutex<Option<fn(u32) -> bool>> = Mutex::new(None);
         pub(crate) static FACE_TOWARD_TARGET_UNIT: Mutex<Option<fn(u32) -> bool>> = Mutex::new(None);
         pub(crate) static F_WAS_CAUGHT: Mutex<Option<fn(u32) -> Option<bool>>> = Mutex::new(None);
         pub(crate) static FIND_PREDATOR: Mutex<Option<fn(u32, bool) -> Option<i32>>> = Mutex::new(None);
@@ -2000,6 +2001,11 @@ pub(crate) mod live_support {
         pub(in crate::ztunit) fn get_target_unit(unit: u32) -> Option<u32> {
             let hook = *GET_TARGET_UNIT.lock().unwrap();
             hook.and_then(|hook| hook(unit))
+        }
+
+        pub(in crate::ztunit) fn face_toward_target(unit: u32) -> bool {
+            let hook = *FACE_TOWARD_TARGET.lock().unwrap();
+            hook.is_some_and(|hook| hook(unit))
         }
 
         pub(in crate::ztunit) fn face_toward_target_unit(unit: u32) -> bool {
