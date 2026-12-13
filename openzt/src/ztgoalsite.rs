@@ -12,15 +12,9 @@ use openzt_detour::{
         bfentity::GET_TILE as BFENTITY_GET_TILE,
         bfmap::TILE_TO_WORLD as BFMAP_TILE_TO_WORLD,
         bfunit::{GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_1 as BFUNIT_GO_TO_DEST, STOP as BFUNIT_STOP},
-        poolalloc::{DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_12 as POOL_DEALLOCATE_N_12},
         standalone::{PICK_ATTRACTIVE_ATTRACTION, PICK_ATTRACTIVE_HABITAT},
         ztgoalsite::{CONSTRUCTOR as SITE_CONSTRUCTOR, DECIDE as SITE_DECIDE, GET_TYPE as SITE_GET_TYPE},
-        ztguest::{
-            CHECK_LEAVE_ZOO as ZTGUEST_CHECK_LEAVE_ZOO, GET_NONSEEN_ATTRACTIONS as ZTGUEST_GET_NONSEEN_ATTRACTIONS,
-            GET_NONSEEN_HABITATS as ZTGUEST_GET_NONSEEN_HABITATS,
-            GET_NUM_NONSEEN_GAWK_SCENERY as ZTGUEST_GET_NUM_NONSEEN_GAWK_SCENERY,
-            PICK_GAWK_SCENERY as ZTGUEST_PICK_GAWK_SCENERY,
-        },
+        ztguest::CHECK_LEAVE_ZOO as ZTGUEST_CHECK_LEAVE_ZOO,
         zthabitat::GET_RANDOM_VIEWING_AREA as ZTHABITAT_GET_RANDOM_VIEWING_AREA,
         ztscenery::GET_GAWK_TILE as ZTSCENERY_GET_GAWK_TILE,
         ztworldmgr::{GET_NEED_INDEX as ZTWORLDMGR_GET_NEED_INDEX, GET_NUM_SITES as ZTWORLDMGR_GET_NUM_SITES},
@@ -34,6 +28,7 @@ use crate::{
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
+    ztguest::ZTGuest,
 };
 
 /// `ZTGoalSite` is `0x18` bytes (`BFGoal` + `ZTGuest*` at `+0x14`).
@@ -215,31 +210,11 @@ impl SiteGoal {
             return false;
         }
 
-        let mut hab_vec = [0u32; 3];
-        unsafe {
-            ZTGUEST_GET_NONSEEN_HABITATS.hooked()(self.guest() as *const u32, hab_vec.as_mut_ptr());
-        }
-        let num_habs = (hab_vec[1].wrapping_sub(hab_vec[0]) as i32) >> 2;
-
-        let mut attr_head: u32 = 0;
-        unsafe {
-            ZTGUEST_GET_NONSEEN_ATTRACTIONS.hooked()(
-                self.guest() as *const u32,
-                &mut attr_head as *mut u32 as *const i32,
-            );
-        }
-        let mut num_attrs: i32 = 0;
-        if attr_head != 0 {
-            let mut node = get_from_memory::<u32>(attr_head);
-            while node != attr_head {
-                node = get_from_memory::<u32>(node);
-                num_attrs = num_attrs.wrapping_add(1);
-            }
-        }
-
-        let num_scenery = unsafe {
-            ZTGUEST_GET_NUM_NONSEEN_GAWK_SCENERY.hooked()(self.guest() as *const u32, true, true)
-        };
+        let habitats = ZTGuest(self.guest()).nonseen_habitats();
+        let num_habs = habitats.len() as i32;
+        let attractions = ZTGuest(self.guest()).nonseen_attractions();
+        let num_attrs = attractions.len() as i32;
+        let num_scenery = ZTGuest(self.guest()).get_num_nonseen_gawk_scenery(true, true);
         let total = num_scenery.wrapping_add(num_attrs).wrapping_add(num_habs);
 
         let mut ok = false;
@@ -250,11 +225,14 @@ impl SiteGoal {
                     let guest = self.guest();
                     let fav_species = get_from_memory::<u32>(guest + GUEST_FAV_SPECIES_31C);
                     let cur_tile = unsafe { BFENTITY_GET_TILE.hooked()(guest as *const u32) } as u32;
+                    // `pickAttractiveHabitat` only reads the `vector<int>`, so a header over the `Vec` serves.
+                    let end = habitats.as_ptr_range().end as u32;
+                    let header = [habitats.as_ptr() as u32, end, end];
                     let hab = unsafe {
                         PICK_ATTRACTIVE_HABITAT.hooked()(
                             cur_tile as *const u32,
                             fav_species,
-                            hab_vec.as_ptr() as *const i32,
+                            header.as_ptr() as *const i32,
                         )
                     } as u32;
                     if hab != 0 {
@@ -301,21 +279,11 @@ impl SiteGoal {
                 }
             } else if pick < num_habs.wrapping_add(num_attrs) {
                 let building = if get_from_memory::<u32>(base() + RVA_ATTRACTIVE_ATTRACTION_FLAG) == 0 {
-                    let mut idx = pick.wrapping_sub(num_habs);
-                    let mut node = get_from_memory::<u32>(attr_head);
-                    while idx > 0 {
-                        node = get_from_memory::<u32>(node);
-                        idx -= 1;
-                    }
-                    get_from_memory::<u32>(node + 8)
+                    attractions[pick.wrapping_sub(num_habs) as usize]
                 } else {
                     let cur_tile = unsafe { BFENTITY_GET_TILE.hooked()(self.guest() as *const u32) } as u32;
-                    unsafe {
-                        PICK_ATTRACTIVE_ATTRACTION.hooked()(
-                            cur_tile as *const u32,
-                            &attr_head as *const u32 as *const c_void,
-                        ) as u32
-                    }
+                    let list = BorrowedList::new(&attractions);
+                    unsafe { PICK_ATTRACTIVE_ATTRACTION.hooked()(cur_tile as *const u32, list.handle()) as u32 }
                 };
 
                 if building != 0 && get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR).wrapping_add(WORLDMGR_MAP_OFFSET) != 0 {
@@ -361,7 +329,7 @@ impl SiteGoal {
                     }
                 }
             } else {
-                let scenery = unsafe { ZTGUEST_PICK_GAWK_SCENERY.hooked()(self.guest() as *const u32) } as u32;
+                let scenery = ZTGuest(self.guest()).pick_gawk_scenery();
                 if scenery != 0 {
                     let gawk_tile = unsafe { ZTSCENERY_GET_GAWK_TILE.hooked()(scenery as *const c_void) } as u32;
                     if gawk_tile != 0 {
@@ -423,26 +391,33 @@ impl SiteGoal {
             }
         }
 
-        // Free nonseen attractions list via PoolAlloc::deallocate_n_12.
-        if attr_head != 0 {
-            let mut node = get_from_memory::<u32>(attr_head);
-            while node != attr_head {
-                let next = get_from_memory::<u32>(node);
-                unsafe { POOL_DEALLOCATE_N_12.hooked()(node as *const u32, 1) };
-                node = next;
-            }
-            save_to_memory(attr_head, attr_head);
-            save_to_memory(attr_head + 4, attr_head);
-            unsafe { POOL_DEALLOCATE_N_12.hooked()(attr_head as *const u32, 1) };
-        }
-
-        // Free nonseen habitats vector via PoolAlloc::deallocate.
-        if hab_vec[0] != 0 {
-            let cap_bytes = (((hab_vec[2].wrapping_sub(hab_vec[0]) as i32) >> 2) << 2) as u32;
-            unsafe { POOL_DEALLOCATE.hooked()(hab_vec[0] as *const u32, cap_bytes) };
-        }
-
         ok
+    }
+}
+
+/// A `list<uint>` built in Rust memory, for a vanilla function that only walks it. The first node is the head.
+struct BorrowedList {
+    nodes: Vec<[u32; 3]>,
+    head: u32,
+}
+
+impl BorrowedList {
+    fn new(values: &[u32]) -> Self {
+        let count = values.len() + 1;
+        let mut nodes = vec![[0u32; 3]; count];
+        let base = nodes.as_ptr() as u32;
+        let address = |index: usize| base + (index % count * std::mem::size_of::<[u32; 3]>()) as u32;
+        for (index, node) in nodes.iter_mut().enumerate() {
+            let value = if index == 0 { 0 } else { values[index - 1] };
+            *node = [address(index + 1), address(index + count - 1), value];
+        }
+        Self { nodes, head: base }
+    }
+
+    /// The `list<uint>` object: a pointer to the word holding the head node's address.
+    fn handle(&self) -> *const c_void {
+        debug_assert_eq!(self.head, self.nodes.as_ptr() as u32);
+        std::ptr::from_ref(&self.head).cast()
     }
 }
 

@@ -2,10 +2,10 @@
 //! `getNumNonseenGawkScenery`, `getNumNonseenSites` and `pickGawkScenery`. Reads guest and world memory in place
 //! through [`ZTGuest`].
 //!
-//! The list results are vanilla `list<uint>` handles (a pointer to a 12-byte head node `{next, prev, _}`, nodes
-//! `{next, prev, value}`) built from the vanilla pool, and the habitat result is a vanilla `vector<int>` sized
-//! with `vector<int>::buy`, because vanilla callers free both through the pool. Temporary lists are freed the way
-//! vanilla frees them.
+//! Ports read the unseen sites as Rust `Vec`s. The vanilla containers exist only for vanilla callers: the list
+//! results are `list<uint>` handles (a pointer to a 12-byte head node `{next, prev, _}`, nodes `{next, prev, value}`)
+//! built from the vanilla pool, and the habitat result is a `vector<int>` sized with `vector<int>::buy`, because
+//! those callers free both through the pool.
 
 use std::ffi::c_void;
 
@@ -14,9 +14,8 @@ use openzt_detour::{
         bfentity::GET_TILE as BFENTITY_GET_TILE,
         msvc_std_listuint::LIST_UINT_CTOR,
         msvc_std_vectorint::BUY,
-        poolalloc::{ALLOCATE, DEALLOCATE, DEALLOCATE_N_12, DEALLOCATE_N_4},
+        poolalloc::{ALLOCATE, DEALLOCATE_N_12},
         ztguest::{GET_NONSEEN_ATTRACTIONS, GET_NONSEEN_GAWK_SCENERY, GET_NONSEEN_HABITATS, GET_NUM_NONSEEN_GAWK_SCENERY, GET_NUM_NONSEEN_SITES, PICK_GAWK_SCENERY},
-        zthabitatmgr::GET_NONEMPTY_NON_WORLD_HABITATS,
         ztworldmgr::{GET_ATTRACTIONS, GET_GAWK_SCENERY},
     },
 };
@@ -27,6 +26,8 @@ use super::ZTGuest;
 use crate::{
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, save_to_memory},
+    util::ref_from_memory,
+    zthabitatmgr::ZTHabitatMgr,
     ztkeeper::{call_slot_0, unit_offsets},
 };
 
@@ -101,74 +102,83 @@ impl List {
 }
 
 impl ZTGuest {
-    /// Collects the world's scenery from `fill`, keeps those the guest has not seen and returns them as a fresh
-    /// list written into `out`'s handle slot.
-    fn nonseen_scenery_list(self, out: u32, fill: unsafe fn(u32, u32)) -> u32 {
+    /// Collects the world's scenery from `fill`, a vanilla function that appends to a list, and keeps what the guest
+    /// has not seen.
+    fn unseen_scenery(self, fill: unsafe fn(u32, u32)) -> Vec<u32> {
         let world = world();
         if world == 0 {
-            List::construct(out);
-            return out;
+            return Vec::new();
         }
         let mut source_slot = 0u32;
         let source = List::construct(&mut source_slot as *mut u32 as u32);
         unsafe { fill(world, &source_slot as *const u32 as u32) };
-        let mut kept_slot = 0u32;
-        let kept = List::construct(&mut kept_slot as *mut u32 as u32);
-        for scenery in source.values() {
-            if !self.seen_attraction(scenery) {
-                kept.push_back(scenery);
-            }
-        }
-        let result = List::construct(out);
-        for scenery in kept.values() {
-            result.push_back(scenery);
-        }
-        kept.free();
+        let unseen = source.values().into_iter().filter(|&scenery| !self.seen_attraction(scenery)).collect();
         source.free();
+        unseen
+    }
+
+    /// Writes `values` as a fresh vanilla list into `out`'s handle slot.
+    fn write_list(out: u32, values: &[u32]) -> u32 {
+        let result = List::construct(out);
+        for &value in values {
+            result.push_back(value);
+        }
         out
     }
 
-    /// `ZTGuest::getNonseenAttractions` (`0x00427d5c`): the world's attractions the guest has not seen.
-    pub fn get_nonseen_attractions(self, out: u32) -> u32 {
-        self.nonseen_scenery_list(out, |world, slot| unsafe { GET_ATTRACTIONS.hooked()(world as *const u32, slot as *const i32) })
+    /// The world's attractions the guest has not seen.
+    pub fn nonseen_attractions(self) -> Vec<u32> {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(answer) = overrides::answer(&overrides::GET_NONSEEN_ATTRACTIONS, |hook| hook(self.0)) {
+            return answer;
+        }
+        self.unseen_scenery(|world, slot| unsafe { GET_ATTRACTIONS.hooked()(world as *const u32, slot as *const i32) })
     }
 
-    /// `ZTGuest::getNonseenGawkScenery` (`0x0042956e`): the world's gawk scenery the guest has not seen.
-    pub fn get_nonseen_gawk_scenery(self, out: u32) -> u32 {
-        self.nonseen_scenery_list(out, |world, slot| unsafe { GET_GAWK_SCENERY.hooked()(world as *const u32, slot as *const i32) })
+    /// The world's gawk scenery the guest has not seen.
+    pub fn nonseen_gawk_scenery(self) -> Vec<u32> {
+        self.unseen_scenery(|world, slot| unsafe { GET_GAWK_SCENERY.hooked()(world as *const u32, slot as *const i32) })
     }
 
-    /// `ZTGuest::getNonseenHabitats` (`0x00427b08`): the non-empty, non-world habitats the guest has not seen, as a
-    /// `vector<int>` written into `out`. A habitat is skipped when its virtual `+0x20` holds and its field `+0x4` is set.
-    pub fn get_nonseen_habitats(self, out: u32) -> u32 {
+    /// The non-empty, non-world habitats the guest has not seen. A habitat is skipped when its virtual `+0x20` holds
+    /// and its field `+0x4` is set.
+    pub fn nonseen_habitats(self) -> Vec<u32> {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(answer) = overrides::answer(&overrides::GET_NONSEEN_HABITATS, |hook| hook(self.0)) {
+            return answer;
+        }
         let manager: u32 = get_from_memory(base() + HABITAT_MGR_RVA);
-        let dummy = 0u32;
         if manager == 0 {
-            unsafe { BUY.hooked()(out as *const i32, 0, &dummy as *const u32 as u32) };
-            let begin: u32 = get_from_memory(out);
-            save_to_memory(out + 4, begin);
-            return out;
+            return Vec::new();
         }
-        let mut nonempty = [0u32; 3];
-        unsafe { GET_NONEMPTY_NON_WORLD_HABITATS.hooked()(manager as *const u32, nonempty.as_mut_ptr() as *const c_void) };
-        let count = (nonempty[1].wrapping_sub(nonempty[0]) as i32) >> 2;
-        let mut kept = Vec::new();
-        if count > 0 {
-            for index in 0..count as u32 {
-                let habitat: u32 = get_from_memory(nonempty[0] + index * 4);
-                let excluded = low_byte_bool(call_slot_0(habitat, fields::HABITAT_EXCLUDED_SLOT)) && get_from_memory::<u32>(habitat + fields::HABITAT_FIELD) != 0;
-                if !excluded && !self.seen_habitat(habitat) {
-                    kept.push(habitat);
-                }
-            }
-        }
-        unsafe { BUY.hooked()(out as *const i32, kept.len() as i32, &dummy as *const u32 as u32) };
+        let mut habitats = unsafe { ref_from_memory::<ZTHabitatMgr>(manager as *const u32) }.nonempty_non_world_habitats();
+        habitats.retain(|&habitat| {
+            let excluded = low_byte_bool(call_slot_0(habitat, fields::HABITAT_EXCLUDED_SLOT)) && get_from_memory::<u32>(habitat + fields::HABITAT_FIELD) != 0;
+            !excluded && !self.seen_habitat(habitat)
+        });
+        habitats
+    }
+
+    /// `ZTGuest::getNonseenAttractions` (`0x00427d5c`): [`Self::nonseen_attractions`] as a fresh list in `out`.
+    pub fn get_nonseen_attractions(self, out: u32) -> u32 {
+        Self::write_list(out, &self.nonseen_attractions())
+    }
+
+    /// `ZTGuest::getNonseenGawkScenery` (`0x0042956e`): [`Self::nonseen_gawk_scenery`] as a fresh list in `out`.
+    pub fn get_nonseen_gawk_scenery(self, out: u32) -> u32 {
+        Self::write_list(out, &self.nonseen_gawk_scenery())
+    }
+
+    /// `ZTGuest::getNonseenHabitats` (`0x00427b08`): [`Self::nonseen_habitats`] as a `vector<int>` written into `out`.
+    pub fn get_nonseen_habitats(self, out: u32) -> u32 {
+        let habitats = self.nonseen_habitats();
+        let dummy = 0u32;
+        unsafe { BUY.hooked()(out as *const i32, habitats.len() as i32, &dummy as *const u32 as u32) };
         let begin: u32 = get_from_memory(out);
-        for (index, habitat) in kept.iter().enumerate() {
+        for (index, habitat) in habitats.iter().enumerate() {
             save_to_memory(begin + index as u32 * 4, *habitat);
         }
-        save_to_memory(out + 4, begin + kept.len() as u32 * 4);
-        unsafe { DEALLOCATE_N_4.hooked()(nonempty[0] as *const u32, (nonempty[2].wrapping_sub(nonempty[0]) as i32) >> 2) };
+        save_to_memory(out + 4, begin + habitats.len() as u32 * 4);
         out
     }
 
@@ -176,32 +186,21 @@ impl ZTGuest {
     /// world's unseen gawk scenery (`0` without a world); otherwise the number of entries `getNonseenGawkScenery`
     /// returns. With a positive total and both flags set, the total is cut to a hundredth (at least `1`).
     pub fn get_num_nonseen_gawk_scenery(self, from_world: bool, scaled: bool) -> i32 {
-        let mut total = 0i32;
-        if from_world {
-            let world = world();
-            if world == 0 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(answer) = overrides::answer(&overrides::GET_NUM_NONSEEN_GAWK_SCENERY, |hook| hook(self.0, from_world, scaled)) {
+            return answer;
+        }
+        let total = if from_world {
+            if world() == 0 {
                 return 0;
             }
-            let mut source_slot = 0u32;
-            let source = List::construct(&mut source_slot as *mut u32 as u32);
-            unsafe { GET_GAWK_SCENERY.hooked()(world as *const u32, std::ptr::from_ref(&source_slot).cast()) };
-            let mut kept_slot = 0u32;
-            let kept = List::construct(&mut kept_slot as *mut u32 as u32);
-            for scenery in source.values() {
-                if scenery != 0 && !self.seen_attraction(scenery) {
-                    let entity_type: u32 = get_from_memory(scenery + unit_offsets::ENTITY_TYPE);
-                    total = total.wrapping_add(get_from_memory::<i32>(entity_type + fields::TYPE_GAWK_VALUE));
-                }
-            }
-            kept.free();
-            source.free();
+            self.nonseen_gawk_scenery().into_iter().filter(|&scenery| scenery != 0).fold(0i32, |total, scenery| {
+                let entity_type: u32 = get_from_memory(scenery + unit_offsets::ENTITY_TYPE);
+                total.wrapping_add(get_from_memory::<i32>(entity_type + fields::TYPE_GAWK_VALUE))
+            })
         } else {
-            let mut slot = 0u32;
-            self.get_nonseen_gawk_scenery(&mut slot as *mut u32 as u32);
-            let list = List(slot);
-            total = list.values().len() as i32;
-            list.free();
-        }
+            self.nonseen_gawk_scenery().len() as i32
+        };
         if total > 0 && from_world && scaled {
             let hundredth = total / 100;
             return if hundredth > 0 { hundredth } else { 1 };
@@ -218,36 +217,26 @@ impl ZTGuest {
                 return answer;
             }
         }
-        let mut habitats = [0u32; 3];
-        self.get_nonseen_habitats(habitats.as_mut_ptr() as u32);
-        let habitat_count = (habitats[1].wrapping_sub(habitats[0]) as i32) >> 2;
-        let mut attractions_slot = 0u32;
-        self.get_nonseen_attractions(&mut attractions_slot as *mut u32 as u32);
-        let attractions = List(attractions_slot);
-        let attraction_count = attractions.values().len() as i32;
+        let habitat_count = self.nonseen_habitats().len() as i32;
+        let attraction_count = self.nonseen_attractions().len() as i32;
         let gawk = self.get_num_nonseen_gawk_scenery(true, true);
-        let total = gawk.wrapping_add(habitat_count).wrapping_add(attraction_count);
-        attractions.free();
-        if habitats[0] != 0 {
-            let size = ((habitats[2].wrapping_sub(habitats[0]) as i32) >> 2) as u32 * 4;
-            unsafe { DEALLOCATE.hooked()(habitats[0] as *const u32, size) };
-        }
-        total
+        gawk.wrapping_add(habitat_count).wrapping_add(attraction_count)
     }
 
     /// `ZTGuest::pickGawkScenery` (`0x0042945f`): the unseen gawk scenery within a squared tile distance of `1000`
     /// with the best score `((value + 100) * 10 - distance) / 200`, `0` when none scores above `-1`.
     pub fn pick_gawk_scenery(self) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(answer) = overrides::answer(&overrides::PICK_GAWK_SCENERY, |hook| hook(self.0)) {
+            return answer;
+        }
         let own_tile = unsafe { BFENTITY_GET_TILE.hooked()(self.0 as *const u32) } as u32;
         // Vanilla totals the world's gawk values first and discards the result.
         self.get_num_nonseen_gawk_scenery(true, false);
         let (own_x, own_y): (i32, i32) = if own_tile == 0 { (0, 0) } else { (get_from_memory(own_tile + fields::TILE_X), get_from_memory(own_tile + fields::TILE_Y)) };
-        let mut slot = 0u32;
-        self.get_nonseen_gawk_scenery(&mut slot as *mut u32 as u32);
-        let list = List(slot);
         let mut best = -1i32;
         let mut picked = 0u32;
-        for scenery in list.values() {
+        for scenery in self.nonseen_gawk_scenery() {
             if scenery == 0 {
                 continue;
             }
@@ -268,7 +257,6 @@ impl ZTGuest {
                 }
             }
         }
-        list.free();
         picked
     }
 }
@@ -280,11 +268,18 @@ pub(crate) mod overrides {
 
     pub type NumSites = fn(this: u32) -> Option<i32>;
     pub static NUM_SITES: Mutex<Option<NumSites>> = Mutex::new(None);
-    pub static GET_NONSEEN_HABITATS: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
-    pub static GET_NONSEEN_ATTRACTIONS: Mutex<Option<fn(u32, u32) -> Option<u32>>> = Mutex::new(None);
+    pub type Sites = fn(this: u32) -> Option<Vec<u32>>;
+    pub static GET_NONSEEN_HABITATS: Mutex<Option<Sites>> = Mutex::new(None);
+    pub static GET_NONSEEN_ATTRACTIONS: Mutex<Option<Sites>> = Mutex::new(None);
     pub static GET_NUM_NONSEEN_GAWK_SCENERY: Mutex<Option<fn(u32, bool, bool) -> Option<i32>>> = Mutex::new(None);
     pub static PICK_GAWK_SCENERY: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
     pub static CHECK_LEAVE_ZOO: Mutex<Option<fn(u32) -> Option<bool>>> = Mutex::new(None);
+
+    /// The installed override's answer, if there is one and it gives one.
+    pub fn answer<F: Copy, R>(hook: &Mutex<Option<F>>, call: impl FnOnce(F) -> Option<R>) -> Option<R> {
+        let installed = *hook.lock().unwrap();
+        installed.and_then(call)
+    }
 }
 
 #[detour_mod]
@@ -293,23 +288,11 @@ mod detours {
 
     #[detour(GET_NONSEEN_HABITATS)]
     unsafe extern "thiscall" fn get_nonseen_habitats(this: *const u32, out: *const u32) -> *const u32 {
-        #[cfg(feature = "reimplementation-tests")]
-        if let Some(hook) = *overrides::GET_NONSEEN_HABITATS.lock().unwrap() {
-            if let Some(res) = hook(this as u32, out as u32) {
-                return res as *const u32;
-            }
-        }
         ZTGuest(this as u32).get_nonseen_habitats(out as u32) as *const u32
     }
 
     #[detour(GET_NONSEEN_ATTRACTIONS)]
     unsafe extern "thiscall" fn get_nonseen_attractions(this: *const u32, out: *const i32) -> *const i32 {
-        #[cfg(feature = "reimplementation-tests")]
-        if let Some(hook) = *overrides::GET_NONSEEN_ATTRACTIONS.lock().unwrap() {
-            if let Some(res) = hook(this as u32, out as u32) {
-                return res as *const i32;
-            }
-        }
         ZTGuest(this as u32).get_nonseen_attractions(out as u32) as *const i32
     }
 
@@ -320,12 +303,6 @@ mod detours {
 
     #[detour(GET_NUM_NONSEEN_GAWK_SCENERY)]
     unsafe extern "thiscall" fn get_num_nonseen_gawk_scenery(this: *const u32, from_world: bool, scaled: bool) -> i32 {
-        #[cfg(feature = "reimplementation-tests")]
-        if let Some(hook) = *overrides::GET_NUM_NONSEEN_GAWK_SCENERY.lock().unwrap() {
-            if let Some(res) = hook(this as u32, from_world, scaled) {
-                return res;
-            }
-        }
         ZTGuest(this as u32).get_num_nonseen_gawk_scenery(from_world, scaled)
     }
 
@@ -336,12 +313,6 @@ mod detours {
 
     #[detour(PICK_GAWK_SCENERY)]
     unsafe extern "thiscall" fn pick_gawk_scenery(this: *const u32) -> *const i32 {
-        #[cfg(feature = "reimplementation-tests")]
-        if let Some(hook) = *overrides::PICK_GAWK_SCENERY.lock().unwrap() {
-            if let Some(res) = hook(this as u32) {
-                return res as *const i32;
-            }
-        }
         ZTGuest(this as u32).pick_gawk_scenery() as *const i32
     }
 

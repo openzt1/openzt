@@ -3,7 +3,6 @@
 use std::{ffi::c_void, sync::Mutex};
 
 use openzt_detour::generated::{
-    poolalloc::ALLOCATE as POOL_ALLOCATE,
     standalone::{OPERATOR_NEW, PICK_ATTRACTIVE_ATTRACTION, PICK_ATTRACTIVE_HABITAT},
     ztworldmgr::{GET_NEED_INDEX as ZTWORLDMGR_GET_NEED_INDEX, GET_NUM_SITES as ZTWORLDMGR_GET_NUM_SITES},
 };
@@ -210,52 +209,14 @@ unsafe extern "cdecl" fn stub_pick_attractive_attraction(_tile: *const u32, _lis
     b as *const u32
 }
 
-fn hook_get_nonseen_habitats(guest: u32, out: u32) -> Option<u32> {
+fn hook_get_nonseen_habitats(guest: u32) -> Option<Vec<u32>> {
     let g = FAKE.lock().unwrap();
-    if guest != g.active_guest {
-        return None;
-    }
-    let items = g.nonseen_habs.clone();
-    drop(g);
-    if items.is_empty() {
-        save_to_memory(out, 0u32);
-        save_to_memory(out + 4, 0u32);
-        save_to_memory(out + 8, 0u32);
-    } else {
-        let bytes = (items.len() * 4) as u32;
-        let buf = unsafe { POOL_ALLOCATE.hooked()(bytes) } as u32;
-        for (i, &h) in items.iter().enumerate() {
-            save_to_memory(buf + (i as u32) * 4, h);
-        }
-        save_to_memory(out, buf);
-        save_to_memory(out + 4, buf + bytes);
-        save_to_memory(out + 8, buf + bytes);
-    }
-    Some(out)
+    (guest == g.active_guest).then(|| g.nonseen_habs.clone())
 }
 
-fn hook_get_nonseen_attractions(guest: u32, out: u32) -> Option<u32> {
+fn hook_get_nonseen_attractions(guest: u32) -> Option<Vec<u32>> {
     let g = FAKE.lock().unwrap();
-    if guest != g.active_guest {
-        return None;
-    }
-    let items = g.nonseen_attrs.clone();
-    drop(g);
-    let head = unsafe { POOL_ALLOCATE.hooked()(12) } as u32;
-    save_to_memory(head, head);
-    save_to_memory(head + 4, head);
-    save_to_memory(head + 8, 0u32);
-    for val in items {
-        let node = unsafe { POOL_ALLOCATE.hooked()(12) } as u32;
-        let prev = get_from_memory::<u32>(head + 4);
-        save_to_memory(node, head);
-        save_to_memory(node + 4, prev);
-        save_to_memory(node + 8, val);
-        save_to_memory(prev, node);
-        save_to_memory(head + 4, node);
-    }
-    save_to_memory(out, head);
-    Some(out)
+    (guest == g.active_guest).then(|| g.nonseen_attrs.clone())
 }
 
 fn hook_get_num_nonseen_gawk_scenery(guest: u32, from_world: bool, scaled: bool) -> Option<i32> {

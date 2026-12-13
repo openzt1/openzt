@@ -304,12 +304,17 @@ impl ZTHabitatMgr {
     /// The output buffer belongs to vanilla's allocator and the caller (a vanilla stack-local vector) frees
     /// it, so it must be grown through `PoolAlloc`, never a Rust `Vec`.
     pub fn get_nonempty_non_world_habitats(&self, out_vector_ptr: u32) {
-        for i in 0..self.exhibit_array.len() {
-            let habitat_ptr = self.exhibit_array.get_ptr(i);
-            if unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) }.get_num_animals(false) != 0 {
-                vector_push_pool_alloc4(out_vector_ptr, habitat_ptr);
-            }
+        for habitat_ptr in self.nonempty_non_world_habitats() {
+            vector_push_pool_alloc4(out_vector_ptr, habitat_ptr);
         }
+    }
+
+    /// The non-world habitats with a direct occupant, in `exhibit_array` order.
+    pub fn nonempty_non_world_habitats(&self) -> Vec<u32> {
+        (0..self.exhibit_array.len())
+            .map(|i| self.exhibit_array.get_ptr(i))
+            .filter(|&habitat_ptr| unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) }.get_num_animals(false) != 0)
+            .collect()
     }
 
     /// Ports `ZTHabitatMgr::enterNewMonth` (`ZTHabitatMgr_enterNewMonth.c`): for every `exhibit_array`
@@ -440,14 +445,24 @@ impl ZTHabitatMgr {
     /// constructor/destructor so its header node comes from and returns to the same small-object freelist;
     /// the output list's nodes are likewise allocated by vanilla's `insert`.
     pub fn get_grandstands(show_id: u16, out_list_ptr: u32) {
+        for building_ptr in Self::grandstands(show_id) {
+            let out_header: u32 = get_from_memory(out_list_ptr);
+            let mut insert_result: i32 = 0;
+            let value = building_ptr as i32;
+            unsafe { MSVC_LIST_UINT_INSERT_NODE.original()(&mut insert_result as *mut i32 as *const i32, out_header as i32, &value as *const i32) };
+        }
+    }
+
+    /// The buildings [`Self::get_grandstands`] appends, in building-list order.
+    pub fn grandstands(show_id: u16) -> Vec<u32> {
         let world_mgr = globals().ztworldmgr_ptr() as u32;
         if world_mgr == 0 {
-            return;
+            return Vec::new();
         }
         let show_info = unsafe { ZTSHOWMGR_GET_SHOW_INFO.hooked()(globals().ztshowmgr_ptr() as *const u32, show_id) } as u32;
         let habitat_ptr = if show_info == 0 { 0 } else { get_from_memory::<u32>(show_info + 0xa0) };
         if show_info != 0 && habitat_ptr == 0 {
-            return;
+            return Vec::new();
         }
 
         let grandstand_tag = get_module_base("zoo.exe") as u32 + RVA_GRANDSTAND_TAG_STRING;
@@ -457,36 +472,24 @@ impl ZTHabitatMgr {
             MSVC_LIST_UINT_CTOR.original()(temp_list_ptr as *const std::ffi::c_void, 0);
             ZTWORLDMGR_GET_BUILDING_LIST.original()(world_mgr as *const u32, grandstand_tag as *const i32, temp_list_ptr as *const i32);
         }
-        for node in walk_tile_list(get_from_memory::<u32>(temp_list_ptr)) {
-            let building_ptr = get_from_memory::<u32>(node + 8);
-            if building_ptr != 0 && low_byte_bool(unsafe { Self::can_see_habitat_from_building(habitat_ptr, building_ptr) }) {
-                let out_header: u32 = get_from_memory(out_list_ptr);
-                let mut insert_result: i32 = 0;
-                let value = building_ptr as i32;
-                unsafe { MSVC_LIST_UINT_INSERT_NODE.original()(&mut insert_result as *mut i32 as *const i32, out_header as i32, &value as *const i32) };
-            }
-        }
+        let grandstands = walk_tile_list(get_from_memory::<u32>(temp_list_ptr))
+            .map(|node| get_from_memory::<u32>(node + 8))
+            .filter(|&building_ptr| building_ptr != 0 && low_byte_bool(unsafe { Self::can_see_habitat_from_building(habitat_ptr, building_ptr) }))
+            .collect();
         unsafe { MSVC_LIST_UINT_DTOR_NODE.original()(temp_list_ptr as *const std::ffi::c_void) };
+        grandstands
     }
 
     /// Ports `ZTHabitatMgr::emptyGrandstands` (`EMPTY_GRANDSTANDS`, `0x0050c813`): for every building
-    /// [`Self::get_grandstands`] returns for `show_id`, in list order, kicks out its users
+    /// [`Self::grandstands`] returns for `show_id`, in list order, kicks out its users
     /// (`ZTBuilding::removeAllUsers`), clears the building's show-running flag, and notifies it
-    /// (`ZTBuilding::userDataChanged`). The temporary list is torn down through vanilla's destructor.
+    /// (`ZTBuilding::userDataChanged`).
     pub fn empty_grandstands(&self, show_id: u16) {
-        let mut grandstands: u32 = 0;
-        let list_ptr = &mut grandstands as *mut u32 as u32;
-        unsafe { MSVC_LIST_UINT_CTOR.original()(list_ptr as *const std::ffi::c_void, 0) };
-        Self::get_grandstands(show_id, list_ptr);
-        for node in walk_tile_list(get_from_memory::<u32>(list_ptr)) {
-            let building_ptr = get_from_memory::<u32>(node + 8);
-            if building_ptr != 0 {
-                ZTBuilding(building_ptr).remove_all_users();
-                ZTBuilding(building_ptr).set_type_state(0);
-                ZTBuilding(building_ptr).user_data_changed();
-            }
+        for building_ptr in Self::grandstands(show_id) {
+            ZTBuilding(building_ptr).remove_all_users();
+            ZTBuilding(building_ptr).set_type_state(0);
+            ZTBuilding(building_ptr).user_data_changed();
         }
-        unsafe { MSVC_LIST_UINT_DTOR_NODE.original()(list_ptr as *const std::ffi::c_void) };
     }
 
     /// Ports `ZTHabitatMgr::getNextNum` (`GET_NEXT_NUM`, `0x0044e9f9`): returns the running exhibit-number

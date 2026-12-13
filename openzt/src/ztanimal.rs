@@ -100,7 +100,7 @@ use crate::{
     bfentity::{new_owned_name, set_bs_overridable as set_bs, set_bs_new, set_pending_bs, set_queued_call_new},
     globals::{get_module_base, globals},
     util::{ftol_low32, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
-    zthabitat::{next_game_random, ZTHabitat, ZTTankExhibit},
+    zthabitat::{next_game_random, write_exact_u32_vector, ZTHabitat, ZTTankExhibit},
     pool_vec::PoolVec,
     vanilla_string::VanillaString,
     ztunit::ZTUnit,
@@ -1706,28 +1706,12 @@ impl ZTAnimal {
     /// `ZTAnimal::getUndesirableSceneryInHabitat`: writes into the `std::vector<void*>` at `out` a pool-allocated copy of
     /// the scenery the habitat reports as undesirable for this animal.
     pub fn get_undesirable_scenery_in_habitat(self, out: u32, flag: u32) -> u32 {
-        let mut local = PoolVec::sized(4);
+        let mut found = Vec::new();
         let habitat = call_slot_0(self.0, slots::HABITAT);
         if habitat != 0 && get_from_memory::<u8>(habitat + 0x2c) == 0 {
-            unsafe { ref_from_memory::<ZTHabitat>(habitat) }.get_undesirable_scenery(self.0, local.out_pointer() as u32, flag != 0);
+            unsafe { ref_from_memory::<ZTHabitat>(habitat) }.add_undesirable_scenery(self.0, flag != 0, &mut found);
         }
-        let (begin, end) = (local.begin(), local.end());
-        let count = (end.wrapping_sub(begin) as i32) >> 2;
-        let storage = if count == 0 { 0 } else { (unsafe { POOLALLOC_ALLOCATE.original()((count as u32) * 4) }) as u32 };
-        let mut cursor = storage;
-        let mut source = begin;
-        while source != end {
-            if cursor != 0 {
-                save_to_memory(cursor, get_from_memory::<u32>(source));
-            }
-            cursor = cursor.wrapping_add(4);
-            source += 4;
-        }
-        save_to_memory(out, storage);
-        save_to_memory(out + 4, cursor);
-        save_to_memory(out + 8, storage.wrapping_add((count as u32).wrapping_mul(4)));
-        // `local`'s buffer goes back to the pool here.
-        drop(local);
+        write_exact_u32_vector(out, &found);
         out
     }
 
@@ -5198,17 +5182,11 @@ impl ZTAnimal {
         save_to_memory(self.0 + animal_offsets::MATE_ID, 0u32);
         let own_type: u32 = self.read(unit_offsets::ENTITY_TYPE);
         let species = if own_type != 0 && Self::type_is_cast(own_type, ANIMAL_TAG) { Self::type_field::<i32>(own_type, type_offsets::SPECIES) } else { 0 };
-        let gender_begin = target_gender.as_ptr() as u32;
-        let gender_header = [gender_begin, gender_begin + target_gender.len() as u32, gender_begin + target_gender.len() as u32 + 1];
-        let mut adults = PoolVec::four_byte_elements();
-        unsafe { ref_from_memory::<ZTHabitat>(habitat) }.get_adult_gender_species_animals(gender_header.as_ptr() as u32, species, adults.out_pointer() as u32);
+        let adults = unsafe { ref_from_memory::<ZTHabitat>(habitat) }.adult_gender_species_animals(target_gender, species);
         let own_id: u32 = self.read(faces_prey::ENTITY_ID);
         let own_avoid = [self.read::<u32>(mating::AVOID_ID_B), self.read::<u32>(mating::AVOID_ID_A)];
         let mut candidates: Vec<u32> = Vec::new();
-        let mut cursor = adults.begin();
-        while cursor != adults.end() {
-            let animal: u32 = get_from_memory(cursor);
-            cursor += 4;
+        for animal in adults {
             if get_from_memory::<u32>(animal + animal_offsets::MATE_ID) != 0 {
                 continue;
             }
@@ -5237,7 +5215,6 @@ impl ZTAnimal {
                 }
             }
         }
-        drop(adults);
         result
     }
 }

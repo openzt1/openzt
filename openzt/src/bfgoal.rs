@@ -111,7 +111,8 @@ const GLOBAL_ZTWORLDMGR_RVA: u32 = 0x0023_8040;
 const WORLDMGR_SLOT_GET_ENTITY: u32 = 0x24;
 /// `GLOBAL_ZTAIMgr` (`0x00638098`) as an RVA.
 const GLOBAL_ZTAIMGR_RVA: u32 = 0x0023_8098;
-/// Static empty `std::string` (`DAT_00639360`) passed by `clear`/`clearTarget`/`clearTargetSub`.
+/// Static `std::string` (`DAT_00639360`) passed as the name by `clear`/`clearTarget`/`clearTargetSub`. It is not empty
+/// (six bytes), so clearing a goal stores a name, although nothing reads it.
 const EMPTY_STRING_RVA: u32 = 0x0023_9360;
 /// Global goal factory pointer (`DAT_0063936c`, `BFGoalFactory*` / `ZTGoalFactory*`).
 const GOAL_FACTORY_RVA: u32 = 0x0023_936c;
