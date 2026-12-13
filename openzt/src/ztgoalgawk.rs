@@ -187,6 +187,32 @@ fn fence_get_height(fence: u32) -> i32 {
     unsafe { f(fence) }
 }
 
+/// `FLD rate; FILD qword elapsed; FMULP; FIMUL dword appeal; FMUL 0.01f; FSTP dword`: each product rounds to the FPU's
+/// 24-bit precision.
+fn donation_amount(rate: f32, elapsed: i64, appeal: i32) -> f32 {
+    let scale = DONATION_SCALE;
+    let mut amount = 0f32;
+    unsafe {
+        std::arch::asm!(
+            "fld dword ptr [{rate}]",
+            "fild qword ptr [{elapsed}]",
+            "fmulp",
+            "fimul dword ptr [{appeal}]",
+            "fmul dword ptr [{scale}]",
+            "fstp dword ptr [{amount}]",
+            rate = in(reg) &rate,
+            elapsed = in(reg) &elapsed,
+            appeal = in(reg) &appeal,
+            scale = in(reg) &scale,
+            amount = in(reg) &mut amount,
+            out("st(0)") _, out("st(1)") _, out("st(2)") _, out("st(3)") _,
+            out("st(4)") _, out("st(5)") _, out("st(6)") _, out("st(7)") _,
+            options(nostack),
+        );
+    }
+    amount
+}
+
 fn filetime_to_u64(ft: FILETIME) -> u64 {
     ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
 }
@@ -295,11 +321,7 @@ impl GawkGoal {
                         let rate = get_from_memory::<f32>(game_mgr + GAMEMGR_DONATION_RATE_1170);
                         let double_flag = get_from_memory::<u8>(base() + RVA_DOUBLE_DONATION_FLAG);
 
-                        // Vanilla x87 sequence: FLD rate; FILD i64(elapsed); FMULP; FIMUL i32(happy+guide); FMUL 0.01f; FSTP f32.
-                        let mut amount = ((rate as f64)
-                            * ((elapsed as i64) as f64)
-                            * ((happy.wrapping_add(guide_bonus)) as f64)
-                            * (DONATION_SCALE as f64)) as f32;
+                        let mut amount = donation_amount(rate, elapsed as i64, happy.wrapping_add(guide_bonus));
                         if double_flag != 0 {
                             amount += amount;
                         }

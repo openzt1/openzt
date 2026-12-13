@@ -29,13 +29,15 @@ use crate::{
     reimplementation_tests::{
         alloc_poison, battery::detour_zoo_main::run_load_live_zoo, display_message_recorder, harness::finish_test, io_redirect,
     },
-    util::{get_from_memory, save_to_memory},
+    util::{get_from_memory, ref_from_memory, save_to_memory},
     vanilla_string::VanillaString,
+    zthabitat::habitat::ZTHabitat,
     ztguest::{guest_offsets, live_support::goals_overrides},
     ztstaff::staff_offsets,
 };
 
 const TICKS: u32 = 40;
+pub(super) const ENTITY_ARRAY: &str = "entity array";
 /// The save version the streams are loaded as: the current layout.
 const SAVE_VERSION: u32 = 0x60;
 
@@ -68,6 +70,7 @@ const MAP_OFFSET: u32 = 0x8;
 const MAP_TILES: u32 = 0x38;
 
 const HABITAT_BYTES: u32 = 0x178;
+const TANK_BYTES: u32 = 0x1e8;
 const GAME_MGR_BYTES: u32 = 0x11b0;
 const MAINT_TASK_LIST_RVA: u32 = 0x0023_8fa4;
 const BUILDING_TAG_RVA: u32 = 0x0023_8680;
@@ -75,7 +78,7 @@ const HELICOPTER_TAG_RVA: u32 = 0x0023_8790;
 const ANIMAL_TAG_RVA: u32 = 0x0023_8690;
 
 /// Turns every goal detour off until dropped.
-struct VanillaGoals {
+pub(super) struct VanillaGoals {
     switched: usize,
 }
 
@@ -96,14 +99,14 @@ impl Drop for VanillaGoals {
 }
 
 /// Runs `body` with vanilla's goal engine when `port` is false.
-fn with_engine<R>(port: bool, body: impl FnOnce() -> R) -> R {
+pub(super) fn with_engine<R>(port: bool, body: impl FnOnce() -> R) -> R {
     let _vanilla = (!port).then(VanillaGoals::new);
     body()
 }
 
 /// [`with_engine`], with every `operator new` block poisoned: the fields of a new goal object that nothing writes read
 /// the same on both sides.
-fn with_poisoned_engine<R>(port: bool, body: impl FnOnce() -> R) -> R {
+pub(super) fn with_poisoned_engine<R>(port: bool, body: impl FnOnce() -> R) -> R {
     alloc_poison::set_poison(true);
     let result = with_engine(port, body);
     alloc_poison::set_poison(false);
@@ -116,7 +119,7 @@ fn with_poisoned_engine<R>(port: bool, body: impl FnOnce() -> R) -> R {
 
 /// A memory word with what it points at named, so that two units (and two loads of one zoo) can be compared.
 #[derive(Clone, Copy, Debug)]
-enum Word {
+pub(super) enum Word {
     Unit(u32),
     Goal(u32),
     SubGoal(u32),
@@ -126,6 +129,14 @@ enum Word {
     /// Some other heap allocation, holding its address; its contents are compared separately where they matter.
     Heap(u32),
     Raw(u32),
+}
+
+impl Word {
+    /// Whether the word can be a pointer to a heap block. Entity ids are large enough to fall in mapped memory, so only
+    /// an aligned address past them counts.
+    pub(super) fn is_allocation(self) -> bool {
+        matches!(self, Word::Heap(address) if address % 4 == 0 && address >= 0x10_0000)
+    }
 }
 
 /// Allocations compare equal wherever they are. A word of garbage can look like an address in one run and not in the
@@ -146,14 +157,14 @@ impl PartialEq for Word {
 impl Eq for Word {}
 
 /// The world objects of the loaded zoo. Rebuilt after every load.
-struct World {
-    tiles: (u32, u32),
-    habitats: Vec<u32>,
-    entities: Vec<u32>,
+pub(super) struct World {
+    pub(super) tiles: (u32, u32),
+    pub(super) habitats: Vec<u32>,
+    pub(super) entities: Vec<u32>,
 }
 
 impl World {
-    fn new() -> World {
+    pub(super) fn new() -> World {
         let world = globals().ztworldmgr();
         let map = globals().ztworldmgr_ptr() as u32 + MAP_OFFSET;
         let tiles: u32 = get_from_memory(map + MAP_TILES);
@@ -177,11 +188,11 @@ impl World {
     }
 
     /// The first entity whose type passes the cast to `tag_rva`.
-    fn entity_of_kind(&self, tag_rva: u32) -> Option<u32> {
+    pub(super) fn entity_of_kind(&self, tag_rva: u32) -> Option<u32> {
         self.entities.iter().copied().find(|entity| *entity != 0 && casts_to(*entity, tag_rva))
     }
 
-    fn word(&self, value: u32, unit: (u32, u32), goals: (u32, u32)) -> Word {
+    pub(super) fn word(&self, value: u32, unit: (u32, u32), goals: (u32, u32)) -> Word {
         let within = |start: u32, size: u32| start != 0 && value >= start && value < start + size;
         if within(unit.0, unit.1) {
             Word::Unit(value - unit.0)
@@ -203,7 +214,7 @@ impl World {
         }
     }
 
-    fn words(&self, address: u32, length: u32, unit: (u32, u32), goals: (u32, u32)) -> Vec<Word> {
+    pub(super) fn words(&self, address: u32, length: u32, unit: (u32, u32), goals: (u32, u32)) -> Vec<Word> {
         (0..length / 4).map(|i| self.word(get_from_memory(address + i * 4), unit, goals)).collect()
     }
 }
@@ -227,11 +238,11 @@ fn image_size() -> u32 {
     get_from_memory(header + 0x50)
 }
 
-fn casts_to(entity: u32, tag_rva: u32) -> bool {
+pub(super) fn casts_to(entity: u32, tag_rva: u32) -> bool {
     type_casts(get_from_memory(entity + ENTITY_TYPE), tag_rva)
 }
 
-fn type_casts(entity_type: u32, tag_rva: u32) -> bool {
+pub(super) fn type_casts(entity_type: u32, tag_rva: u32) -> bool {
     if entity_type == 0 {
         return false;
     }
@@ -251,7 +262,7 @@ fn range_at(address: u32) -> Vec<u8> {
 
 /// A unit's state, in terms that do not depend on where the unit or its allocations are.
 #[derive(PartialEq, Eq)]
-struct Observation {
+pub(super) struct Observation {
     unit: Vec<Word>,
     goal: Vec<Word>,
     sub_goal: Vec<Word>,
@@ -263,7 +274,7 @@ struct Observation {
 }
 
 impl Observation {
-    fn take(world: &World, kind: Option<Kind>, unit: u32, size: u32) -> Observation {
+    pub(super) fn take(world: &World, kind: Option<Kind>, unit: u32, size: u32) -> Observation {
         let cog = unit + UNIT_COG_GOAL_OFFSET;
         let (goal, sub_goal): (u32, u32) = (get_from_memory(cog + COG_GOAL), get_from_memory(cog + COG_SUB_GOAL));
         let span = (unit, size);
@@ -321,8 +332,31 @@ impl Observation {
         }
     }
 
+    /// Blanks, in `self` and `port`, every unit word that neither side changed from how its own run `began`: what
+    /// each constructor chose for itself.
+    pub(super) fn mask_untouched(&mut self, began: &Observation, port: &mut Observation, port_began: &Observation) {
+        for (i, (word, ported)) in self.unit.iter_mut().zip(port.unit.iter_mut()).enumerate() {
+            if began.unit.get(i) == Some(word) && port_began.unit.get(i) == Some(ported) {
+                (*word, *ported) = (Word::Raw(0), Word::Raw(0));
+            }
+        }
+    }
+
+    /// Blanks, in `self` and `port`, every unit and target word that a second vanilla run `again` set differently.
+    pub(super) fn mask_unstable(&mut self, again: &Observation, port: &mut Observation) {
+        let mask = |words: &mut Vec<Word>, other: &[Word], ported: &mut Vec<Word>| {
+            for ((word, other), ported) in words.iter_mut().zip(other).zip(ported.iter_mut()) {
+                if word != other {
+                    (*word, *ported) = (Word::Raw(0), Word::Raw(0));
+                }
+            }
+        };
+        mask(&mut self.unit, &again.unit, &mut port.unit);
+        mask(&mut self.targets, &again.targets, &mut port.targets);
+    }
+
     /// Where `self` (vanilla) and `port` differ, `None` when they agree.
-    fn difference(&self, port: &Observation) -> Option<String> {
+    pub(super) fn difference(&self, port: &Observation) -> Option<String> {
         let mut out = Vec::new();
         for (name, real, port) in [("unit", &self.unit, &port.unit), ("goal", &self.goal, &port.goal), ("sub goal", &self.sub_goal, &port.sub_goal), ("targets", &self.targets, &port.targets)] {
             if real.len() != port.len() {
@@ -344,13 +378,20 @@ impl Observation {
     }
 }
 
+/// Whether the word at `offset` of the region `name` is a number whatever it looks like: a money `f32` or a timestamp can
+/// fall in mapped memory. The game manager holds nothing a goal reallocates, and a habitat's donations, upkeep and
+/// times are at `+0xfc..+0x130`; `filter` is the service date of a tank filter.
+fn is_number(name: &str, offset: u32) -> bool {
+    name == "game manager" || name == "filter" || (name.starts_with("habitat ") && (0xfc..0x130).contains(&offset))
+}
+
 /// The world memory a goal could write.
-struct WorldSnapshot {
+pub(super) struct WorldSnapshot {
     regions: Vec<(String, u32, Vec<u32>)>,
 }
 
 impl WorldSnapshot {
-    fn take(world: &World) -> WorldSnapshot {
+    pub(super) fn take(world: &World) -> WorldSnapshot {
         let mut regions = Vec::new();
         let mut add = |name: String, address: u32, length: u32| {
             regions.push((name, address, (0..length / 4).map(|i| get_from_memory::<u32>(address + i * 4)).collect()));
@@ -358,7 +399,8 @@ impl WorldSnapshot {
         add("game manager".to_string(), globals().ztgamemgr_ptr() as u32, GAME_MGR_BYTES);
         add("tiles".to_string(), world.tiles.0, world.tiles.1 - world.tiles.0);
         for (index, habitat) in world.habitats.iter().enumerate() {
-            add(format!("habitat {index}"), *habitat, HABITAT_BYTES);
+            let tank = unsafe { ref_from_memory::<ZTHabitat>(*habitat) }.is_tank();
+            add(format!("habitat {index}"), *habitat, if tank { TANK_BYTES } else { HABITAT_BYTES });
         }
         for (index, entity) in world.entities.iter().enumerate().filter(|(_, entity)| **entity != 0) {
             add(format!("entity {index}"), *entity, ENTITY_BYTES);
@@ -375,18 +417,57 @@ impl WorldSnapshot {
                 index += 1;
             }
         }
-        add("entity array".to_string(), globals().ztworldmgr_ptr() as u32 + 0x80, 8);
+        add(ENTITY_ARRAY.to_string(), globals().ztworldmgr_ptr() as u32 + 0x80, 8);
         WorldSnapshot { regions }
+    }
+
+    /// Adds `length` bytes at `address` to the snapshot.
+    pub(super) fn watch(&mut self, name: &str, address: u32, length: u32) {
+        let words = (0..length / 4).map(|i| get_from_memory::<u32>(address + i * 4)).collect();
+        self.regions.push((name.to_string(), address, words));
+    }
+
+    /// Writes back every word that changed, except in the regions starting at an address in `skip` and in the entity
+    /// array, which only the game's own add and remove may change. A pointer to an allocation replaced by another is
+    /// left alone: the old block is gone. Returns the words it could not write back: an allocation that was freed.
+    pub(super) fn restore(&self, world: &World, skip: &[u32]) -> Vec<String> {
+        let mut kept = Vec::new();
+        for (name, address, before) in &self.regions {
+            if name == ENTITY_ARRAY || skip.contains(address) {
+                continue;
+            }
+            for (i, old) in before.iter().enumerate() {
+                let at = address + i as u32 * 4;
+                let new: u32 = get_from_memory(at);
+                if new == *old {
+                    continue;
+                }
+                if is_number(name, i as u32 * 4) {
+                    save_to_memory(at, *old);
+                    continue;
+                }
+                match (world.word(*old, (0, 0), (0, 0)), world.word(new, (0, 0), (0, 0))) {
+                    (from, to) if from.is_allocation() && to.is_allocation() => {}
+                    (from, _) if from.is_allocation() => kept.push(format!("{name} +{:#x}: {old:#x} -> {new:#x} is not restorable", i * 4)),
+                    _ => save_to_memory(at, *old),
+                }
+            }
+        }
+        kept
     }
 
     /// Every word that changed since the snapshot, as `region +offset: before -> after`. A byte flag shares its word with
     /// padding, so unless a word holds a pointer only the bytes that changed are kept.
-    fn changes(&self, world: &World, unit: (u32, u32)) -> Vec<(String, Word, Word)> {
+    pub(super) fn changes(&self, world: &World, unit: (u32, u32)) -> Vec<(String, Word, Word)> {
         let mut changes = Vec::new();
         for (name, address, before) in &self.regions {
             for (i, old) in before.iter().enumerate() {
                 let new: u32 = get_from_memory(address + i as u32 * 4);
                 if new != *old {
+                    if is_number(name, i as u32 * 4) {
+                        changes.push((format!("{name} +{:#x}", i * 4), Word::Raw(*old), Word::Raw(new)));
+                        continue;
+                    }
                     let (before, after) = (world.word(*old, unit, (0, 0)), world.word(new, unit, (0, 0)));
                     let pointer = *old % 4 == 0 && new % 4 == 0 && !matches!(after, Word::Raw(_));
                     let (before, after) = if pointer {
@@ -408,9 +489,9 @@ impl WorldSnapshot {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// `guest thought` calls, which leave the guest for the thought manager.
-static THOUGHTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+pub(super) static THOUGHTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-fn record_thought(_this: u32, id: u32, subject: u32, habitat: u32) -> bool {
+pub(super) fn record_thought(_this: u32, id: u32, subject: u32, habitat: u32) -> bool {
     THOUGHTS.lock().unwrap().push(format!("{id:#x} {} {}", subject != 0, habitat != 0));
     true
 }
@@ -576,7 +657,7 @@ fn find_tile(world: &World, place: Place) -> Option<u32> {
     None
 }
 
-fn put_on_tile(unit: u32, tile: u32) {
+pub(super) fn put_on_tile(unit: u32, tile: u32) {
     save_to_memory(unit + ENTITY_POS, get_from_memory::<i32>(tile + TILE_X) * 64 + 32);
     save_to_memory(unit + ENTITY_POS + 4, get_from_memory::<i32>(tile + TILE_Y) * 64 + 32);
 }
@@ -716,7 +797,7 @@ fn trace_difference(real: &Trace, port: &Trace) -> Option<String> {
     })
 }
 
-fn note(log: &mut Option<std::fs::File>, line: &str) {
+pub(super) fn note(log: &mut Option<std::fs::File>, line: &str) {
     if let Some(file) = log {
         let _ = file.write_all(format!("{line}\n").as_bytes());
         let _ = file.flush();
