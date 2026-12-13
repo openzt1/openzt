@@ -59,7 +59,6 @@ use openzt_detour::{
         zttankexhibit::CLEAN_WATER_AMOUNT as ZTTANKEXHIBIT_CLEAN_WATER_AMOUNT,
         zttankfilter::SERVICE as ZTTANKFILTER_SERVICE,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -92,19 +91,13 @@ pub const CLEANING_TANK_GOAL_TYPE: i32 = 0x19;
 pub const GO_TO_FILTER_GOAL_TYPE: i32 = 0x1a;
 pub const FIX_FILTER_GOAL_TYPE: i32 = 0x1b;
 
-/// Scalar-deleting destructors end in `MOV EAX, ESI; POP ESI; RET 4` and so return `this`; `generated.rs` types them
-/// `()`. `0x006110b6` is `ZTStaff::addInvalidEntity`, filed under `ztgoalcleantank` in `generated.rs` (retype and
-/// rename it in Ghidra, then regenerate; the local definitions below can then go).
-pub(crate) const CLEAN_TANK_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0048_abc2);
-pub(crate) const CLEANING_TANK_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0047_f6ab);
-pub(crate) const GO_TO_FILTER_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0059_591f);
-pub(crate) const FIX_FILTER_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0059_5dbb);
-pub(crate) const ZTSTAFF_ADD_INVALID_ENTITY: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32) -> bool> =
-    FunctionDef::new(0x0061_10b6);
+pub(crate) use openzt_detour::generated::{
+    ztgoalcleantank::DESTRUCTOR as CLEAN_TANK_DESTRUCTOR,
+    ztgoalcleaningtank::DESTRUCTOR as CLEANING_TANK_DESTRUCTOR,
+    ztgoalgotofilter::DESTRUCTOR as GO_TO_FILTER_DESTRUCTOR,
+    ztgoalfixfilter::DESTRUCTOR as FIX_FILTER_DESTRUCTOR,
+    ztstaff::ADD_INVALID_ENTITY as ZTSTAFF_ADD_INVALID_ENTITY,
+};
 
 /// Data RVAs in `zoo.exe`.
 const RVA_TAG_ZTKEEPER: u32 = 0x0023_8760;

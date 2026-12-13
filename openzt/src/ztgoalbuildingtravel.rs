@@ -25,7 +25,6 @@ use openzt_detour::{
             GET_TYPE as TARGET_GET_TYPE,
         },
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -46,11 +45,10 @@ use crate::{
 pub const STANDARD_GOAL_SIZE: u32 = ZT_GOAL_SIZE as u32;
 pub const RETURN_GOAL_SIZE: u32 = 0x24;
 
-/// Local `FunctionDef` overrides for the two scalar-deleting destructors whose return type was mistyped as `()` in
-/// `generated.rs` (their tail helpers return `this` in `EAX`). Retyped in Ghidra; remove once `generated.rs` is
-/// regenerated.
-const ENTRANCE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0042_c836);
-const RETURN_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x005a_058e);
+use openzt_detour::generated::{
+    ztgoalbuildingentrance::DESTRUCTOR as ENTRANCE_DESTRUCTOR,
+    ztgoalbuildingreturn::DESTRUCTOR as RETURN_DESTRUCTOR,
+};
 
 /// Offsets of the goal fields (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {

@@ -48,7 +48,6 @@ use openzt_detour::{
         ztshowmgr::GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO,
         zttankexhibit::GET_PLATFORM_POS as ZTTANKEXHIBIT_GET_PLATFORM_POS,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -76,19 +75,13 @@ pub const RETURN_FROM_SHOW_GOAL_TYPE: i32 = 0x86; // 134
 pub const CONDUCT_SHOW_GOAL_TYPE: i32 = 0x13; // 19 (sub-goal)
 pub const TRICK_FOOD_GOAL_TYPE: i32 = 0x7d; // 125
 
-/// Local `FunctionDef` overrides for functions mistyped in `generated.rs`.
-/// All have been retyped in Ghidra (`/zoo.exe`); remove once `generated.rs` is regenerated.
-const GO_TO_SHOW_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x005a_3104);
-const RETURN_FROM_SHOW_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x005a_36d1);
-const CONDUCT_SHOW_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x005a_3168);
-const TRICK_FOOD_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x005a_6c78);
-const FORMAT_DOUBLE_ARG: FunctionDef<
-    unsafe extern "cdecl" fn(*mut VanillaString, u32, *const u8, *const u8) -> *mut VanillaString,
-> = FunctionDef::new(0x0060_69e8);
+use openzt_detour::generated::{
+    ztgoalgotoshow::DESTRUCTOR as GO_TO_SHOW_DESTRUCTOR,
+    ztgoalreturnfromshow::DESTRUCTOR as RETURN_FROM_SHOW_DESTRUCTOR,
+    ztgoalconductshow::DESTRUCTOR as CONDUCT_SHOW_DESTRUCTOR,
+    ztgoaltrickfood::DESTRUCTOR as TRICK_FOOD_DESTRUCTOR,
+    ztui_general::FORMAT_DOUBLE_ARG,
+};
 
 /// Shared `ZTGoal*` field offsets (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {
@@ -255,7 +248,7 @@ fn display_portal_failure_message(animal: u32, target_hab: u32, msg_id: u32) {
     let animal_name = get_from_memory::<u32>(animal + ENTITY_NAME_CSTR_108) as *const u8;
     let hab_name = get_from_memory::<u32>(target_hab + HABITAT_NAME_CSTR_154) as *const u8;
     let mut msg = VanillaString::rvo_target();
-    unsafe { FORMAT_DOUBLE_ARG.hooked()(&mut msg, msg_id, animal_name, hab_name) };
+    unsafe { FORMAT_DOUBLE_ARG.hooked()(std::ptr::from_mut(&mut msg).cast(), msg_id, animal_name.cast(), hab_name.cast()) };
     let bfuimgr = base() + RVA_GLOBAL_BFUIMGR;
     unsafe {
         BFUIMGR_DISPLAY_MESSAGE_1.hooked()(

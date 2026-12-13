@@ -21,7 +21,6 @@ use openzt_detour::{
             GET_GAWK_OBJECT_STRING as ZTGUEST_GET_GAWK_OBJECT_STRING, GET_SCENERY as ZTGUEST_GET_SCENERY,
         },
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -37,11 +36,10 @@ use crate::{
 /// Both scenery main goals are `0x18` bytes (`BFGoal` + `ZTGuest*` at `+0x14`).
 pub const SCENERY_GOAL_SIZE: u32 = ZT_GOAL_SIZE as u32;
 
-/// Local `FunctionDef` overrides for the two scalar-deleting destructors whose return type was mistyped as `()` in
-/// `generated.rs` (their tail helpers return `this` in `EAX`). Retyped in Ghidra; remove once `generated.rs` is
-/// regenerated.
-const SCENERY_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0044_121c);
-const SCENERY_DO_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0044_1256);
+use openzt_detour::generated::{
+    ztgoalscenery::DESTRUCTOR as SCENERY_DESTRUCTOR,
+    ztgoalscenerydo::DESTRUCTOR as SCENERY_DO_DESTRUCTOR,
+};
 
 /// Offsets of the goal fields (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {

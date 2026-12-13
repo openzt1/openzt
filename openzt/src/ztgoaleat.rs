@@ -44,7 +44,6 @@ use openzt_detour::{
         },
         ztworldmgr::GET_NEED_INDEX as ZTWORLDMGR_GET_NEED_INDEX,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -64,17 +63,12 @@ pub const EAT_STANDING_GOAL_SIZE: u32 = ZT_GOAL_SIZE as u32;
 pub const EATING_STANDING_GOAL_SIZE: u32 = ZT_GOAL_SIZE as u32;
 pub const DRINK_WATER_GOAL_SIZE: u32 = ZT_GOAL_SIZE as u32;
 
-/// Local `FunctionDef` overrides for the four scalar-deleting destructors whose return type was mistyped as `()` in
-/// `generated.rs` (their tail helpers return `this` in `EAX`). Retyped in Ghidra; remove once `generated.rs` is
-/// regenerated.
-const EAT_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0059_d3ac);
-const EAT_STANDING_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0052_d967);
-const EATING_STANDING_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0052_da06);
-const DRINK_WATER_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0042_66a6);
+use openzt_detour::generated::{
+    ztgoaleat::DESTRUCTOR as EAT_DESTRUCTOR,
+    ztgoaleatstanding::DESTRUCTOR as EAT_STANDING_DESTRUCTOR,
+    ztgoaleatingstanding::DESTRUCTOR as EATING_STANDING_DESTRUCTOR,
+    ztgoaldrinkwater::DESTRUCTOR as DRINK_WATER_DESTRUCTOR,
+};
 
 /// Offsets of the goal fields (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {

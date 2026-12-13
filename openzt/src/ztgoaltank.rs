@@ -17,7 +17,6 @@ use openzt_detour::{
             GET_TYPE as TANK_EXIT_GET_TYPE, INIT as TANK_EXIT_INIT,
         },
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -31,11 +30,10 @@ use crate::{
 /// Both tank-door main goals are `0x18` bytes (`BFGoal` + `ZTUnit*` at `+0x14`).
 pub const TANK_GOAL_SIZE: u32 = ZT_GOAL_SIZE as u32;
 
-/// Local `FunctionDef` overrides for the two scalar-deleting destructors whose return type was mistyped as `()` in
-/// `generated.rs` (their tail helpers return `this` in `EAX`). Retyped in Ghidra; remove once `generated.rs` is
-/// regenerated.
-const TANK_ENTER_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_afc7);
-const TANK_EXIT_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_a432);
+use openzt_detour::generated::{
+    ztgoaltankenter::DESTRUCTOR as TANK_ENTER_DESTRUCTOR,
+    ztgoaltankexit::DESTRUCTOR as TANK_EXIT_DESTRUCTOR,
+};
 
 /// Offsets of the goal fields (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {

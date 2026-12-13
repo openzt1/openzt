@@ -234,7 +234,8 @@ unsafe extern "thiscall" fn stub_goal_reached(_this: u32) -> u32 {
 }
 
 /// Answers with an empty string on the vanilla pool, which the caller frees.
-unsafe extern "cdecl" fn stub_format_double_arg(out: *mut u32, id: u32, first: u32, second: u32) -> *const u32 {
+unsafe extern "cdecl" fn stub_format_double_arg(out: *const std::ffi::c_void, id: u32, first: *const i8, second: *const i8) -> *const std::ffi::c_void {
+    let (out, first, second) = (out as *mut u32, first as u32, second as u32);
     log(format!("formatDoubleArg({id:#x},{first:#x},{second:#x})"));
     unsafe {
         VECTORBYTE.original()(out as *const u8, 1 as *const u32);
@@ -244,7 +245,7 @@ unsafe extern "cdecl" fn stub_format_double_arg(out: *mut u32, id: u32, first: u
             *out.add(1) = begin;
         }
     }
-    out
+    out.cast_const().cast()
 }
 
 fn addr<T>(value: &T) -> u32 {
@@ -272,7 +273,7 @@ struct Fixture {
     /// `{next, prev, value}`: the keeper's assigned habitat list sentinel and one node per habitat.
     assigned: Box<[[u32; 3]; HABITATS + 1]>,
     saved: [(u32, u32); 4],
-    d_format: GenericDetour<unsafe extern "cdecl" fn(*mut u32, u32, u32, u32) -> *const u32>,
+    d_format: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
 }
 
 impl Fixture {
@@ -698,7 +699,7 @@ pub fn run_ztgoalhabitatduties_live_test(failure_log: &mut Option<std::fs::File>
             &format!("needShow {needs_show}"),
             |fx| fx.script(0, |h| h.needs_show = needs_show),
             |fx| live_support::real_duties_need_show(fx.goal_addr(), fx.habitat(0)),
-            |fx| unsafe { DUTIES_NEED_SHOW.hooked()(fx.goal_addr() as *const u32, fx.habitat(0) as *const u32) & 0xff != 0 },
+            |fx| unsafe { DUTIES_NEED_SHOW.hooked()(fx.goal_addr() as *const u32, fx.habitat(0) as *const u32) },
             &["needsShowKeeper"],
             &mut failures,
         );
@@ -729,7 +730,7 @@ pub fn run_ztgoalhabitatduties_live_test(failure_log: &mut Option<std::fs::File>
             |fx| {
                 let mut out = -1;
                 let found = unsafe { DUTIES_NEED_FOOD.hooked()(fx.goal_addr() as *const u32, fx.habitat(0) as *const u32, &mut out) };
-                (found & 0xff != 0, out)
+                (found, out)
             },
             &[],
             &mut failures,

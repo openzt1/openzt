@@ -119,15 +119,13 @@ const GOAL_FACTORY_RVA: u32 = 0x0023_936c;
 /// The sentinel "no position" `IVec3` (`DAT_00639370..0x0063937c`).
 const NO_POSITION_RVA: u32 = 0x0023_9370;
 
-/// Local `FunctionDef` overrides for `generated.rs` entries whose return type was mistyped as `()` in Ghidra
-/// (tail-jumps to `bool`-returning `BFCogGoal` methods, or scalar-deleting destructors returning `this` in `EAX`).
-/// Retyped in Ghidra; remove once `generated.rs` is regenerated.
-const BFGOAL_HAS_TARGET: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef::new(0x0049_8ced);
-const BFGOAL_REACHED_TARGET: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef::new(0x0043_6806);
-const BFSUBGOAL_HAS_TARGET: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef::new(0x0049_93ae);
-const BFOLDGOAL_DESTRUCTOR_0: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0043_ec54);
-const BFOLDSUBGOAL_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0043_ebf0);
-const ZTGOALFACTORY_DESTRUCTOR_0: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0050_290b);
+use openzt_detour::generated::{
+    bfgoal::{HAS_TARGET as BFGOAL_HAS_TARGET, REACHED_TARGET as BFGOAL_REACHED_TARGET},
+    bfsubgoal::HAS_TARGET as BFSUBGOAL_HAS_TARGET,
+    bfoldgoal::DESTRUCTOR_0 as BFOLDGOAL_DESTRUCTOR_0,
+    bfoldsubgoal::DESTRUCTOR as BFOLDSUBGOAL_DESTRUCTOR,
+    ztgoalfactory::DESTRUCTOR_0 as ZTGOALFACTORY_DESTRUCTOR_0,
+};
 
 /// `BFEntity::entity_type` offset and `BFEntityType::isCastClass` vtable slot offset.
 const ENTITY_TYPE_OFFSET: u32 = 0x128;

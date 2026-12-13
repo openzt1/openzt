@@ -39,7 +39,6 @@ use openzt_detour::{
         ztguest::F_GUEST_THOUGHT as ZTGUEST_F_GUEST_THOUGHT,
         ztunit::{F_ZOO_MESSAGE_TILE_0 as ZTUNIT_F_ZOO_MESSAGE_TILE, SET_IS_REMOVED as ZTUNIT_SET_IS_REMOVED},
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -58,11 +57,10 @@ pub const SURFACE_BREATH_GOAL_SIZE: u32 = ZT_GOAL_SIZE as u32;
 pub const WATER_DROWN_GOAL_SIZE: u32 = ZT_GOAL_SIZE as u32;
 pub const WATER_RECOVER_GOAL_SIZE: u32 = 0x1c;
 
-/// Local `FunctionDef` overrides for the two scalar-deleting destructors whose return type was mistyped as `()` in
-/// `generated.rs` (their tail helpers return `this` in `EAX`). Retyped in Ghidra; remove once `generated.rs` is
-/// regenerated.
-const SURFACE_BREATH_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_8cad);
-const WATER_RECOVER_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x005a_5d2b);
+use openzt_detour::generated::{
+    ztgoalsurfacebreath::DESTRUCTOR as SURFACE_BREATH_DESTRUCTOR,
+    ztgoalwaterrecover::DESTRUCTOR as WATER_RECOVER_DESTRUCTOR,
+};
 
 /// Offsets of the goal fields (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {

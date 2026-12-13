@@ -49,7 +49,6 @@ use openzt_detour::{
         },
         ztkeeper::{IN_TARGET_HABITAT as ZTKEEPER_IN_TARGET_HABITAT, NOTIFY_HABITAT_NOT_COMING as ZTKEEPER_NOTIFY_HABITAT_NOT_COMING},
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -73,19 +72,11 @@ pub const KEEPER_HABITAT_GOAL_SIZE: u32 = 0x18;
 pub const DUTIES_GOAL_TYPE: i32 = 0x6e; // 110
 pub const KEEPER_HABITAT_GOAL_TYPE: i32 = 0x65; // 101
 
-/// Local `FunctionDef` overrides for entries mistyped in `generated.rs`. Remove each once `generated.rs` is regenerated
-/// with the right type. Ghidra (`/zoo.exe`) has the right types except for `needFood`, which it still has as `stdcall`.
-/// - both destructors are scalar-deleting destructors that return `this` in `EAX` (typed `()` in `generated.rs`).
-/// - `HabitatDuties::needShow` tail-calls `ZTHabitat::needsShowKeeper` and returns its `AL`.
-/// - `HabitatDuties::needFood` is `thiscall(this = goal, habitat, out)` (`RET 8`, goal in `ECX`), typed `stdcall(habitat, out)`.
-/// - `ZTUI::general::formatDoubleArg` is `cdecl(out, string_id, arg1, arg2)`.
-pub(crate) const DUTIES_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_e97b);
-pub(crate) const DUTIES_NEED_SHOW: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32> = FunctionDef::new(0x0049_eed6);
-pub(crate) const DUTIES_NEED_FOOD: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *mut i32) -> u32> =
-    FunctionDef::new(0x0049_efa6);
-pub(crate) const KEEPER_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0044_091a);
-pub(crate) const UI_FORMAT_DOUBLE_ARG: FunctionDef<unsafe extern "cdecl" fn(*mut u32, u32, u32, u32) -> *const u32> =
-    FunctionDef::new(0x0060_69e8);
+pub(crate) use openzt_detour::generated::{
+    ztgoalhabitatduties::{DESTRUCTOR as DUTIES_DESTRUCTOR, NEED_SHOW as DUTIES_NEED_SHOW, NEED_FOOD as DUTIES_NEED_FOOD},
+    ztgoalkeeperhabitat::DESTRUCTOR as KEEPER_DESTRUCTOR,
+    ztui_general::FORMAT_DOUBLE_ARG as UI_FORMAT_DOUBLE_ARG,
+};
 
 /// Shared `ZTGoal*` field offsets (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {
@@ -683,10 +674,10 @@ impl KeeperHabitatGoal {
         if message_id == MSG_CANNOT_ENTER {
             unsafe {
                 UI_FORMAT_DOUBLE_ARG.hooked()(
-                    text.as_mut_ptr(),
+                    text.as_mut_ptr().cast(),
                     MSG_CANNOT_ENTER,
-                    get_from_memory::<u32>(keeper + KEEPER_NAME_108),
-                    get_from_memory::<u32>(habitat + HABITAT_NAME_154),
+                    get_from_memory::<u32>(keeper + KEEPER_NAME_108) as *const i8,
+                    get_from_memory::<u32>(habitat + HABITAT_NAME_154) as *const i8,
                 )
             };
         } else {
@@ -810,13 +801,13 @@ mod habitat_detours {
     }
 
     #[detour(DUTIES_NEED_SHOW)]
-    unsafe extern "thiscall" fn duties_need_show(this: *const u32, habitat: *const u32) -> u32 {
-        u32::from(HabitatDutiesGoal(this as u32).need_show(habitat as u32))
+    unsafe extern "thiscall" fn duties_need_show(this: *const u32, habitat: *const u32) -> bool {
+        HabitatDutiesGoal(this as u32).need_show(habitat as u32)
     }
 
     #[detour(DUTIES_NEED_FOOD)]
-    unsafe extern "thiscall" fn duties_need_food(this: *const u32, habitat: *const u32, out_animal_id: *mut i32) -> u32 {
-        u32::from(HabitatDutiesGoal(this as u32).need_food(habitat as u32, out_animal_id))
+    unsafe extern "thiscall" fn duties_need_food(this: *const u32, habitat: *const u32, out_animal_id: *const i32) -> bool {
+        HabitatDutiesGoal(this as u32).need_food(habitat as u32, out_animal_id.cast_mut())
     }
 
     #[detour(DUTIES_NEED_HEAL)]
@@ -920,11 +911,11 @@ mod habitat_detours {
         }
 
         pub(crate) fn real_duties_need_show(this: u32, habitat: u32) -> bool {
-            low_byte_bool(unsafe { DUTIES_NEED_SHOW_DETOUR.call(this as *const u32, habitat as *const u32) })
+            unsafe { DUTIES_NEED_SHOW_DETOUR.call(this as *const u32, habitat as *const u32) }
         }
 
         pub(crate) fn real_duties_need_food(this: u32, habitat: u32, out: *mut i32) -> bool {
-            low_byte_bool(unsafe { DUTIES_NEED_FOOD_DETOUR.call(this as *const u32, habitat as *const u32, out) })
+            unsafe { DUTIES_NEED_FOOD_DETOUR.call(this as *const u32, habitat as *const u32, out) }
         }
 
         pub(crate) fn real_duties_need_heal(this: u32, habitat: u32) -> bool {

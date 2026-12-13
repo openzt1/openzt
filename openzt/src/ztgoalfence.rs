@@ -40,7 +40,6 @@ use openzt_detour::{
         },
         ztstaff::{ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE, IS_INVALID_TILE as ZTSTAFF_IS_INVALID_TILE},
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -67,12 +66,10 @@ pub const FIX_FENCE_VTABLE_RVA: u32 = 0x0023_398c;
 pub const GO_TO_FENCE_GOAL_TYPE: i32 = 0x10;
 pub const FIX_FENCE_GOAL_TYPE: i32 = 0x11;
 
-/// Both scalar-deleting destructors end in `MOV EAX, ESI; POP ESI; RET 4` and so return `this` (typed `()` in
-/// `generated.rs`; surfaced for the next regeneration).
-pub(crate) const GO_TO_FENCE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0049_e39c);
-pub(crate) const FIX_FENCE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0059_a440);
+pub(crate) use openzt_detour::generated::{
+    ztgoalgotofence::DESTRUCTOR as GO_TO_FENCE_DESTRUCTOR,
+    ztgoalfixfence::DESTRUCTOR as FIX_FENCE_DESTRUCTOR,
+};
 
 const RVA_TAG_ZTFENCE: u32 = 0x0023_8660;
 

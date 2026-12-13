@@ -50,7 +50,6 @@ use openzt_detour::{
         },
         ztstaff::ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -81,21 +80,13 @@ pub const HEALING_ANIMAL_GOAL_TYPE: i32 = 4;
 pub const CLEAN_DIRT_GOAL_TYPE: i32 = 5;
 pub const CLEANING_DIRT_GOAL_TYPE: i32 = 6;
 
-/// Local `FunctionDef` overrides for entries mistyped in `generated.rs` (retyped in Ghidra `/zoo.exe`; remove once
-/// `generated.rs` is regenerated):
-/// - All four scalar-deleting destructors jump to `FUN_004701a9`/`FUN_00508ba3`/`FUN_00426ab2`/`FUN_00426a6c`,
-///   returning `this` in `EAX` (typed `()` in `generated.rs`).
-/// - `ZTUI::general::formatDoubleArg` (`0x006069e8`) is `cdecl(out_str, string_id, arg1, arg2)`.
-pub(crate) const HEAL_ANIMAL_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0047_018c);
-pub(crate) const HEALING_ANIMAL_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0050_8b86);
-pub(crate) const CLEAN_DIRT_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0042_6a95);
-pub(crate) const CLEANING_DIRT_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0042_6a4f);
-const UI_FORMAT_DOUBLE_ARG: FunctionDef<unsafe extern "cdecl" fn(*mut u32, u32, u32, u32) -> *const u32> =
-    FunctionDef::new(0x0060_69e8);
+pub(crate) use openzt_detour::generated::{
+    ztgoalhealanimal::DESTRUCTOR as HEAL_ANIMAL_DESTRUCTOR,
+    ztgoalhealinganimal::DESTRUCTOR as HEALING_ANIMAL_DESTRUCTOR,
+    ztgoalcleandirt::DESTRUCTOR as CLEAN_DIRT_DESTRUCTOR,
+    ztgoalcleaningdirt::DESTRUCTOR as CLEANING_DIRT_DESTRUCTOR,
+};
+use openzt_detour::generated::ztui_general::FORMAT_DOUBLE_ARG as UI_FORMAT_DOUBLE_ARG;
 
 /// Shared `ZTGoal*` field offsets (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {
@@ -194,7 +185,7 @@ fn display_cannot_reach_message(keeper: u32, target: u32) {
     let keeper_name = get_from_memory::<u32>(keeper + ENTITY_NAME_108);
     let target_name = get_from_memory::<u32>(target + ENTITY_NAME_108);
     unsafe {
-        UI_FORMAT_DOUBLE_ARG.hooked()(msg.as_ptr() as *mut u32, MSG_CANNOT_REACH, keeper_name, target_name);
+        UI_FORMAT_DOUBLE_ARG.hooked()(msg.as_ptr().cast(), MSG_CANNOT_REACH, keeper_name as *const i8, target_name as *const i8);
         BFUIMGR_DISPLAY_MESSAGE_1.hooked()(
             (base() + RVA_GLOBAL_BFUIMGR) as *const u32,
             msg.as_ptr() as *const i32,

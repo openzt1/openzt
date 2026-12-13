@@ -33,7 +33,6 @@ use openzt_detour::{
         zthabitatmgr::GET_ZOO_ENTRANCE_TILE as ZTHABITATMGR_GET_ZOO_ENTRANCE_TILE,
         ztunit::SET_IS_REMOVED as ZTUNIT_SET_IS_REMOVED,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -60,15 +59,11 @@ pub const LEAVE_GOAL_TYPE: i32 = 0x71; // 113
 pub const GUEST_VA_GOAL_TYPE: i32 = 0x76; // 118
 pub const GUIDE_DUTIES_GOAL_TYPE: i32 = 0x77; // 119
 
-/// Local `FunctionDef` overrides for signatures mistyped in `generated.rs`.
-/// All four have been retyped in Ghidra (`/zoo.exe`); remove once `generated.rs` is regenerated.
-const GUEST_HABITAT_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0042_60f5);
-const GUEST_VA_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0058_d2e2);
-const LEAVE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x004f_a2e4);
-const LEAVE_FIND_EXIT: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef::new(0x004a_6889);
+use openzt_detour::generated::{
+    ztgoalguesthabitat::DESTRUCTOR as GUEST_HABITAT_DESTRUCTOR,
+    ztgoalguestva::DESTRUCTOR as GUEST_VA_DESTRUCTOR,
+    ztgoalleave::{DESTRUCTOR as LEAVE_DESTRUCTOR, FIND_EXIT as LEAVE_FIND_EXIT},
+};
 
 /// Shared `ZTGoal*` field offsets (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {

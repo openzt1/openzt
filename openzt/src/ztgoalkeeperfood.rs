@@ -43,7 +43,6 @@ use openzt_detour::{
         ztscenery::SET_FOOD_UNITS as ZTSCENERY_SET_FOOD_UNITS,
         ztstaff::ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -71,15 +70,12 @@ pub const KEEPER_FOOD_GOAL_TYPE: i32 = 0x72; // 114
 pub const PUT_FOOD_GOAL_TYPE: i32 = 1;
 pub const PUTTING_FOOD_GOAL_TYPE: i32 = 2;
 
-/// Local `FunctionDef` overrides for entries mistyped in `generated.rs` (retyped in Ghidra `/zoo.exe`; remove once
-/// `generated.rs` is regenerated):
-/// - All three scalar-deleting destructors jump to `FUN_00427756`/`FUN_0050836d`/`FUN_00499640`, returning `this` in
-///   `EAX` (typed `()` in `generated.rs`).
-/// - `ZTUI::general::formatDoubleArg` (`0x006069e8`) is `cdecl(out_str, string_id, arg1, arg2)`.
-pub(crate) const KEEPER_FOOD_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0042_773f);
-pub(crate) const PUT_FOOD_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0050_8350);
-pub(crate) const PUTTING_FOOD_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_9623);
-const UI_FORMAT_DOUBLE_ARG: FunctionDef<unsafe extern "cdecl" fn(*mut u32, u32, u32, u32) -> *const u32> = FunctionDef::new(0x0060_69e8);
+pub(crate) use openzt_detour::generated::{
+    ztgoalkeeperfood::DESTRUCTOR as KEEPER_FOOD_DESTRUCTOR,
+    ztgoalputfood::DESTRUCTOR as PUT_FOOD_DESTRUCTOR,
+    ztgoalputtingfood::DESTRUCTOR as PUTTING_FOOD_DESTRUCTOR,
+};
+use openzt_detour::generated::ztui_general::FORMAT_DOUBLE_ARG as UI_FORMAT_DOUBLE_ARG;
 
 /// Shared `ZTGoal*` field offsets (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {
@@ -466,7 +462,7 @@ impl PutFoodGoal {
             let msg = VanillaString::rvo_target();
             let keeper_name = get_from_memory::<u32>(keeper + ENTITY_NAME_108);
             let target_name = get_from_memory::<u32>(target + ENTITY_NAME_108);
-            unsafe { UI_FORMAT_DOUBLE_ARG.hooked()(msg.as_ptr() as *mut u32, MSG_CANNOT_REACH_ANIMAL, keeper_name, target_name) };
+            unsafe { UI_FORMAT_DOUBLE_ARG.hooked()(msg.as_ptr().cast(), MSG_CANNOT_REACH_ANIMAL, keeper_name as *const i8, target_name as *const i8) };
             unsafe {
                 BFUIMGR_DISPLAY_MESSAGE_1.hooked()(
                     (base() + RVA_GLOBAL_BFUIMGR) as *const u32,

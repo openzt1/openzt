@@ -40,7 +40,6 @@ use openzt_detour::{
         ztunittype::GET_DINO_DIRT_TYPE as ZTUNITTYPE_GET_DINO_DIRT_TYPE,
         ztworldmgr::SATISFIES as ZTWORLDMGR_SATISFIES,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -66,17 +65,12 @@ pub const EMPTY_TRASH_GOAL_TYPE: i32 = 0xa; // 10
 pub const ZOODOO_GOAL_TYPE: i32 = 0xb; // 11
 pub const BAGDOO_GOAL_TYPE: i32 = 0xc; // 12
 
-/// Local `FunctionDef` overrides for functions mistyped in `generated.rs`.
-/// All four have been retyped in Ghidra (`/zoo.exe`); remove once `generated.rs` is regenerated.
-const ZOODOO_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x004a_982b);
-const BAGDOO_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0050_e4a2);
-const TRASHCAN_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0052_d1c3);
-const ZTMAINT_FIND_CLOSEST_ENTITY: FunctionDef<
-    unsafe extern "thiscall" fn(*const u32, *const u32, *const u8, bool, *const c_void) -> u32,
-> = FunctionDef::new(0x0060_c2ca);
+use openzt_detour::generated::{
+    ztgoalzoodoo::DESTRUCTOR as ZOODOO_DESTRUCTOR,
+    ztgoalbagdoo::DESTRUCTOR as BAGDOO_DESTRUCTOR,
+    ztgoaltrashcan::DESTRUCTOR as TRASHCAN_DESTRUCTOR,
+    ztmaint::FIND_CLOSEST_ENTITY as ZTMAINT_FIND_CLOSEST_ENTITY,
+};
 
 /// Shared `ZTGoal*` field offsets (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {
@@ -245,15 +239,15 @@ impl ZooDooGoal {
             let poo_str = VanillaString::new("objectsotherpoo");
             let closest = unsafe {
                 ZTMAINT_FIND_CLOSEST_ENTITY.hooked()(
-                    maint as *const u32,
-                    (maint + ENTITY_POS_X_114) as *const u32,
-                    poo_str.as_ptr() as *const u8,
+                    maint as *const i32,
+                    (maint + ENTITY_POS_X_114) as *const std::ffi::c_void,
+                    poo_str.as_ptr().cast(),
                     true,
                     std::ptr::null(),
                 )
             };
             drop(poo_str);
-            if closest == 0 {
+            if closest.is_null() {
                 keep_task = false;
             } else {
                 tile = unsafe { BFENTITY_GET_TILE.hooked()(closest as *const u32) } as u32;
@@ -694,8 +688,8 @@ mod trashcan_detours {
     }
 
     #[detour(TRASHCAN_DESTRUCTOR)]
-    unsafe extern "thiscall" fn trashcan_destructor(this: *const u32, flags: u8) -> *const u32 {
-        TrashCanGoal::destruct(this as u32, flags) as *const u32
+    unsafe extern "thiscall" fn trashcan_destructor(this: *const u32, flags: u8) -> *const std::ffi::c_void {
+        TrashCanGoal::destruct(this as u32, flags) as *const std::ffi::c_void
     }
 
     #[detour(TRASHCAN_GET_TYPE)]

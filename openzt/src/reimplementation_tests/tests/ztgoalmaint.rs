@@ -31,7 +31,6 @@ use openzt_detour::{
         ztmaint::IS_MATCHING_ENTITY_IN_WORLD as ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD,
         ztunittype::GET_TRASH_TYPE as ZTUNITTYPE_GET_TRASH_TYPE,
     },
-    FunctionDef,
 };
 use retour::GenericDetour;
 
@@ -59,9 +58,7 @@ const RVA_TAG_ZTBUILDING: u32 = 0x0023_8680;
 const RVA_TAG_ZTMAINT: u32 = 0x0023_8780;
 const RVA_MAINT_TASK_LIST: u32 = 0x0023_8fa4;
 
-const ZTMAINT_FIND_CLOSEST_ENTITY: FunctionDef<
-    unsafe extern "thiscall" fn(*const u32, *const u32, *const u8, bool, *const c_void) -> u32,
-> = FunctionDef::new(0x0060_c2ca);
+use openzt_detour::generated::ztmaint::FIND_CLOSEST_ENTITY as ZTMAINT_FIND_CLOSEST_ENTITY;
 
 const GOAL_VTABLE_SLOTS: usize = 34;
 const TYPE_VTABLE_SLOTS: usize = 0x24 / 4;
@@ -284,12 +281,13 @@ unsafe extern "thiscall" fn stub_is_matching_entity_in_world(this: *const i32, n
 }
 
 unsafe extern "thiscall" fn stub_find_closest_entity(
-    this: *const u32,
-    pos: *const u32,
-    name_ptr: *const u8,
+    this: *const i32,
+    pos: *const c_void,
+    name_ptr: *const c_void,
     in_exhibit: bool,
     hab: *const c_void,
-) -> u32 {
+) -> *const u32 {
+    let (this, pos, name_ptr) = (this as *const u32, pos as *const u32, name_ptr as *const u8);
     let mut g = FAKE.lock().unwrap();
     let name = String::from_utf8_lossy(&vanilla_string::object_bytes(name_ptr as u32)).into_owned();
     let res = g.closest_entity_result;
@@ -299,7 +297,7 @@ unsafe extern "thiscall" fn stub_find_closest_entity(
         (pos as u32).wrapping_sub(this as u32),
         hab as u32
     ));
-    res
+    res as *const u32
 }
 
 // ---- RAII fixture helpers -------------------------------------------------------------------------------------------
@@ -351,7 +349,7 @@ impl InterceptGuard {
                 let d2 = GenericDetour::new(
                     ZTMAINT_FIND_CLOSEST_ENTITY.hooked(),
                     stub_find_closest_entity
-                        as unsafe extern "thiscall" fn(*const u32, *const u32, *const u8, bool, *const c_void) -> u32,
+                        as unsafe extern "thiscall" fn(*const i32, *const c_void, *const c_void, bool, *const c_void) -> *const u32,
                 )
                 .unwrap();
                 d2.enable().unwrap();

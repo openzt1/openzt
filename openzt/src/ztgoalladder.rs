@@ -44,7 +44,6 @@ use openzt_detour::{
             GET_PLATFORM_POS, GET_WATER_LEVEL,
         },
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -61,15 +60,14 @@ use crate::{
 /// All four ladder sub-goals are `0x18` bytes (`BFSubGoal` + `ZTUnit*` at `+0x14`).
 pub const LADDER_GOAL_SIZE: u32 = ZT_GOAL_SIZE as u32;
 
-/// Local `FunctionDef` overrides for the six scalar-deleting destructors whose return type was mistyped as `()` in
-/// `generated.rs` (their tail helpers return `this` in `EAX`). Retyped in Ghidra; remove once `generated.rs` is
-/// regenerated.
-const BASE_INSIDE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_a37c);
-const BASE_OUTSIDE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_addc);
-const DOWN_INSIDE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_b64f);
-const DOWN_OUTSIDE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_a46c);
-const UP_INSIDE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_b31a);
-const UP_OUTSIDE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0049_b001);
+use openzt_detour::generated::{
+    ztgoalladderbaseinside::DESTRUCTOR as BASE_INSIDE_DESTRUCTOR,
+    ztgoalladderbaseoutside::DESTRUCTOR as BASE_OUTSIDE_DESTRUCTOR,
+    ztgoalladderdowninside::DESTRUCTOR as DOWN_INSIDE_DESTRUCTOR,
+    ztgoalladderdownoutside::DESTRUCTOR as DOWN_OUTSIDE_DESTRUCTOR,
+    ztgoalladderupinside::DESTRUCTOR as UP_INSIDE_DESTRUCTOR,
+    ztgoalladderupoutside::DESTRUCTOR as UP_OUTSIDE_DESTRUCTOR,
+};
 
 /// Offsets of the goal fields (`+0x00..+0x10` are `BFGoal`/`BFSubGoal`'s).
 pub mod goal_offsets {

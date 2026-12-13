@@ -13,7 +13,6 @@ use openzt_detour::{
         },
         ztguest::F_GUEST_THOUGHT as ZTGUEST_F_GUEST_THOUGHT,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -35,11 +34,7 @@ pub const SICK_VTABLE_RVA: u32 = 0x0023_44b4;
 /// `ZTGoalSick::getType` return value (main goal id 121).
 pub const SICK_GOAL_TYPE: i32 = 0x79;
 
-/// Local `FunctionDef` override for `ztgoalsick::DESTRUCTOR` (`0x005b05a4`), which returns `this` in `EAX` via
-/// `FUN_005b05bb` but is typed as returning `()` in `generated.rs`. Retyped in Ghidra; remove once `generated.rs` is
-/// regenerated.
-const SICK_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x005b_05a4);
+use openzt_detour::generated::ztgoalsick::DESTRUCTOR as SICK_DESTRUCTOR;
 
 /// Offsets of `ZTGoalSick` fields (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {

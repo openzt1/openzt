@@ -23,7 +23,6 @@ use openzt_detour::{
         },
         ztstaff::ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE,
     },
-    FunctionDef,
 };
 use retour::GenericDetour;
 
@@ -52,8 +51,7 @@ const RVA_TAG_ZTANIMAL: u32 = 0x0023_8690;
 const RVA_TAG_ZTFOOD: u32 = 0x0023_86c0;
 const RVA_TAG_ZTKEEPER: u32 = 0x0023_8760;
 
-const UI_FORMAT_DOUBLE_ARG: FunctionDef<unsafe extern "cdecl" fn(*mut u32, u32, u32, u32) -> *const u32> =
-    FunctionDef::new(0x0060_69e8);
+use openzt_detour::generated::ztui_general::FORMAT_DOUBLE_ARG as UI_FORMAT_DOUBLE_ARG;
 
 const MAP_W: usize = 4;
 const MAP_H: usize = 4;
@@ -348,7 +346,8 @@ unsafe extern "thiscall" fn detour_add_invalid_tile(_staff: *const u32, tile: *c
     0
 }
 
-unsafe extern "cdecl" fn detour_format_double_arg(out: *mut u32, id: u32, a: u32, b: u32) -> *const u32 {
+unsafe extern "cdecl" fn detour_format_double_arg(out: *const std::ffi::c_void, id: u32, a: *const i8, b: *const i8) -> *const std::ffi::c_void {
+    let (out, a, b) = (out as *mut u32, a as u32, b as u32);
     log(format!("formatDoubleArg({id:#x},{a:#x},{b:#x})"));
     // Place an empty valid vanilla string so Drop/PoolAlloc is happy.
     let s = VanillaString::new("fmt");
@@ -356,7 +355,7 @@ unsafe extern "cdecl" fn detour_format_double_arg(out: *mut u32, id: u32, a: u32
     save_to_memory::<u32>(out as u32, words[0]);
     save_to_memory::<u32>(out as u32 + 4, words[1]);
     save_to_memory::<u32>(out as u32 + 8, words[2]);
-    out
+    out.cast_const().cast()
 }
 
 // ============================================================================
@@ -370,7 +369,7 @@ struct TestEnv {
     _d_get_food_type: GenericDetour<unsafe extern "cdecl" fn(i32) -> *const u32>,
     _d_food_create: GenericDetour<unsafe extern "cdecl" fn(i32) -> *const u32>,
     _d_add_invalid_tile: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32>,
-    _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*mut u32, u32, u32, u32) -> *const u32>,
+    _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
     world_mgr: Box<[u32; 0x80 / 4]>,
     world_vt: Box<[u32; 16]>,
     _tiles: Box<[u8; MAP_W * MAP_H * TILE_STRIDE]>,

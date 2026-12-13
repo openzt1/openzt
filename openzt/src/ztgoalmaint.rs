@@ -44,7 +44,6 @@ use openzt_detour::{
         ztunit::FACE_TOWARD_TARGET as ZTUNIT_FACE_TOWARD_TARGET,
         ztunittype::GET_TRASH_TYPE as ZTUNITTYPE_GET_TRASH_TYPE,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -74,23 +73,13 @@ pub const TRASH_CAN_GOAL_TYPE: i32 = 9;
 pub const EMPTY_TRASH_GOAL_TYPE: i32 = 10;
 pub const MAINT_DUTIES_GOAL_TYPE: i32 = 0x78; // 120
 
-/// Local `FunctionDef` overrides for entries mistyped in `generated.rs` (surfaced for Ghidra retype and next
-/// `generated.rs` regeneration):
-/// - All four scalar-deleting destructors jump to `FUN_004a95a6` / `FUN_0052d077` / `FUN_0052cfef` / `FUN_0052d24d`
-///   (`MOV EAX, ESI; POP ESI; RET 4`), returning `this` in `EAX` (typed `()` in `generated.rs`).
-/// - `ZTMaint::findClosestEntity` (`0x0060c2ca`) takes 4 stack arguments `(pos, str, bool, void*)` (previously retyped
-///   in `ztgoallitter.rs`).
-pub(crate) const MAINT_DUTIES_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const i32, u8) -> *const i32> =
-    FunctionDef::new(0x004a_958f);
-pub(crate) const TRASH_PILE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0052_d05a);
-pub(crate) const SWEEP_TRASH_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0052_cfd2);
-pub(crate) const EMPTY_TRASH_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0052_d230);
-const ZTMAINT_FIND_CLOSEST_ENTITY: FunctionDef<
-    unsafe extern "thiscall" fn(*const u32, *const u32, *const u8, bool, *const c_void) -> u32,
-> = FunctionDef::new(0x0060_c2ca);
+pub(crate) use openzt_detour::generated::{
+    ztgoalmaintduties::DESTRUCTOR as MAINT_DUTIES_DESTRUCTOR,
+    ztgoaltrashpile::DESTRUCTOR as TRASH_PILE_DESTRUCTOR,
+    ztgoalsweeptrash::DESTRUCTOR as SWEEP_TRASH_DESTRUCTOR,
+    ztgoalemptytrash::DESTRUCTOR as EMPTY_TRASH_DESTRUCTOR,
+};
+use openzt_detour::generated::ztmaint::FIND_CLOSEST_ENTITY as ZTMAINT_FIND_CLOSEST_ENTITY;
 
 /// Shared `ZTGoal*` field offsets (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {
@@ -449,15 +438,15 @@ impl TrashPileGoal {
             let trash_str = VanillaString::new("objectsothertrash");
             let closest = unsafe {
                 ZTMAINT_FIND_CLOSEST_ENTITY.hooked()(
-                    maint as *const u32,
-                    (maint + ENTITY_POS_X_114) as *const u32,
-                    trash_str.as_ptr() as *const u8,
+                    maint as *const i32,
+                    (maint + ENTITY_POS_X_114) as *const std::ffi::c_void,
+                    trash_str.as_ptr().cast(),
                     false,
                     std::ptr::null(),
                 )
             };
             drop(trash_str);
-            if closest != 0 {
+            if !closest.is_null() {
                 tile = unsafe { BFENTITY_GET_TILE.hooked()(closest as *const u32) } as u32;
             }
         }

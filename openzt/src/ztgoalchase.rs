@@ -53,7 +53,6 @@ use openzt_detour::{
             IS_TARGET_UNIT_IN_RANGE as ZTUNIT_IS_TARGET_UNIT_IN_RANGE,
         },
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -72,18 +71,11 @@ pub const CHASE_GOAL_SIZE: u32 = 0x1c;
 pub const CHASE_ANIMAL_GOAL_SIZE: u32 = ZT_GOAL_SIZE as u32;
 pub const AVOID_GOAL_SIZE: u32 = 0x1c;
 
-/// Local `FunctionDef` overrides for `generated.rs` entries whose signatures were mistyped in Ghidra (scalar-deleting
-/// destructors returning `this` in `EAX`, the non-deleting `~ZTGoalChase` returning `()`, and `__fastcall` entries
-/// retyped to `__thiscall`). Retyped in Ghidra; remove once `generated.rs` is regenerated.
-const CHASE_DESTRUCTOR_0: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x004a_4d98);
-const CHASE_DESTRUCTOR_1: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x004a_4da2);
-const CHASE_F_CAUGHT: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x004a_6043);
-const CHASE_ANIMAL_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0050_d360);
-const AVOID_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x004a_4dfd);
-const AVOID_COMPLETE: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x0061_ae0d);
+use openzt_detour::generated::{
+    ztgoalchase::{DESTRUCTOR_0 as CHASE_DESTRUCTOR_0, DESTRUCTOR_1 as CHASE_DESTRUCTOR_1, F_CAUGHT as CHASE_F_CAUGHT},
+    ztgoalchaseanimal::DESTRUCTOR as CHASE_ANIMAL_DESTRUCTOR,
+    ztgoalavoid::{DESTRUCTOR as AVOID_DESTRUCTOR, COMPLETE as AVOID_COMPLETE},
+};
 
 /// Offsets of the goal fields (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {
@@ -785,7 +777,7 @@ mod chase_detours {
     }
 
     #[detour(CHASE_F_CAUGHT)]
-    unsafe extern "thiscall" fn f_caught(this: *const u32) {
+    unsafe extern "fastcall" fn f_caught(this: *const u32) {
         ChaseGoal(this as u32).chase_f_caught();
     }
 
@@ -940,7 +932,7 @@ mod avoid_detours {
     }
 
     #[detour(AVOID_COMPLETE)]
-    unsafe extern "thiscall" fn complete(this: *const u32) {
+    unsafe extern "fastcall" fn complete(this: *const u32) {
         ChaseGoal(this as u32).avoid_complete();
     }
 

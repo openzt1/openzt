@@ -58,11 +58,7 @@ pub const GAWK_VTABLE_RVA: u32 = 0x0023_2ffc;
 /// `ZTGoalGawk::getType` return value (main goal id 112).
 pub const GAWK_GOAL_TYPE: i32 = 0x70;
 
-/// Local `FunctionDef` override for `ztgoalgawk::DESTRUCTOR` (`0x004261cf`), which returns `this` in `EAX` via
-/// `FUN_004261e6` but is typed as returning `()` in `generated.rs`. Retyped in Ghidra; remove once `generated.rs` is
-/// regenerated.
-const GAWK_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0042_61cf);
+use openzt_detour::generated::ztgoalgawk::DESTRUCTOR as GAWK_DESTRUCTOR;
 
 /// Vanilla `msvc_std::vector_pod<u32>::_Insert_n` (`0x004052d7`), used by `ZTGoalGawk::init` when appending to
 /// `guest + 0x278` at capacity.

@@ -32,7 +32,6 @@ use openzt_detour::{
         },
         ztstaff::ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE,
     },
-    FunctionDef,
 };
 use retour::GenericDetour;
 
@@ -62,8 +61,7 @@ const RVA_TAG_ZTANIMAL: u32 = 0x0023_8690;
 const RVA_TAG_ZTKEEPER: u32 = 0x0023_8760;
 const RVA_HEAL_MORPH_EASTER_EGG: u32 = 0x0024_e83a;
 
-const UI_FORMAT_DOUBLE_ARG: FunctionDef<unsafe extern "cdecl" fn(*mut u32, u32, u32, u32) -> *const u32> =
-    FunctionDef::new(0x0060_69e8);
+use openzt_detour::generated::ztui_general::FORMAT_DOUBLE_ARG as UI_FORMAT_DOUBLE_ARG;
 
 const MAP_W: usize = 4;
 const MAP_H: usize = 4;
@@ -352,7 +350,8 @@ unsafe extern "thiscall" fn detour_removed_zoo_doo(_game_mgr: *const u32, ent: *
     log(format!("gamemgr::removedZooDoo(ent_nz={})", !ent.is_null()));
 }
 
-unsafe extern "cdecl" fn detour_format_double_arg(out_str: *mut u32, msg_id: u32, arg1: u32, arg2: u32) -> *const u32 {
+unsafe extern "cdecl" fn detour_format_double_arg(out_str: *const std::ffi::c_void, msg_id: u32, arg1: *const i8, arg2: *const i8) -> *const std::ffi::c_void {
+    let (out_str, arg1, arg2) = (out_str as *mut u32, arg1 as u32, arg2 as u32);
     let s1 = if arg1 != 0 { String::from_utf8_lossy(&vanilla_string::c_string_bytes(arg1)).into_owned() } else { String::new() };
     let s2 = if arg2 != 0 { String::from_utf8_lossy(&vanilla_string::c_string_bytes(arg2)).into_owned() } else { String::new() };
     log(format!("ui::formatDoubleArg(0x{msg_id:x}, {s1:?}, {s2:?})"));
@@ -360,7 +359,7 @@ unsafe extern "cdecl" fn detour_format_double_arg(out_str: *mut u32, msg_id: u32
     save_to_memory::<u32>(out_str as u32, built[0]);
     save_to_memory::<u32>(out_str as u32 + 4, built[1]);
     save_to_memory::<u32>(out_str as u32 + 8, built[2]);
-    out_str as *const u32
+    out_str.cast_const().cast()
 }
 
 // ---- RAII test environment ----
@@ -372,7 +371,7 @@ struct TestEnv {
     easter_egg_saved: u8,
     _d_add_invalid_tile: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32>,
     _d_removed_zoo_doo: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32)>,
-    _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*mut u32, u32, u32, u32) -> *const u32>,
+    _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
     world_mgr: Box<[u32; 0x80 / 4]>,
     _world_vt: Box<[u32; 16]>,
     tiles: Box<[u8; MAP_W * MAP_H * TILE_STRIDE]>,

@@ -31,7 +31,6 @@ use openzt_detour::{
         },
         ztunit::IS_TARGET_UNIT_IN_RANGE as ZTUNIT_IS_TARGET_UNIT_IN_RANGE,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -59,16 +58,11 @@ pub const CHASE_ANIMAL_SUB_GOAL_TYPE: i32 = 0xd;
 pub const TRANQ_ANIMAL_GOAL_TYPE: i32 = 0xe;
 pub const RETRIEVE_ANIMAL_GOAL_TYPE: i32 = 0xf;
 
-/// Local `FunctionDef` overrides for entries mistyped in `generated.rs` (surfaced for Ghidra retype and next
-/// `generated.rs` regeneration):
-/// - All three scalar-deleting destructors jump to `FUN_0050d3bd` / `FUN_0050daf0` / `FUN_004a13c3`
-///   (`MOV EAX, ESI; POP ESI; RET 4`), returning `this` in `EAX` (typed `()` in `generated.rs`).
-pub(crate) const CAPTURE_ANIMAL_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0050_d3a6);
-pub(crate) const TRANQ_ANIMAL_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0050_dad3);
-pub(crate) const RETRIEVE_ANIMAL_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x004a_13a6);
+pub(crate) use openzt_detour::generated::{
+    ztgoalcaptureanimal::DESTRUCTOR as CAPTURE_ANIMAL_DESTRUCTOR,
+    ztgoaltranqanimal::DESTRUCTOR as TRANQ_ANIMAL_DESTRUCTOR,
+    ztgoalretrieveanimal::DESTRUCTOR as RETRIEVE_ANIMAL_DESTRUCTOR,
+};
 
 /// Shared `ZTGoal*` field offsets (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {

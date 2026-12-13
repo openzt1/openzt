@@ -19,7 +19,6 @@ use openzt_detour::{
         ztscenery::GET_GAWK_TILE as ZTSCENERY_GET_GAWK_TILE,
         ztworldmgr::{GET_NEED_INDEX as ZTWORLDMGR_GET_NEED_INDEX, GET_NUM_SITES as ZTWORLDMGR_GET_NUM_SITES},
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -40,12 +39,7 @@ pub const SITE_VTABLE_RVA: u32 = 0x0023_354c;
 /// `ZTGoalSite::getType` return value (goal id 100).
 pub const SITE_GOAL_TYPE: i32 = 0x64;
 
-/// Local `FunctionDef` overrides for functions mistyped in `generated.rs`.
-/// Both have been retyped in Ghidra (`/zoo.exe`); remove once `generated.rs` is regenerated.
-const SITE_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0042_2886);
-const SITE_SET_SITE_GOAL: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> =
-    FunctionDef::new(0x0042_82e1);
+use openzt_detour::generated::ztgoalsite::{DESTRUCTOR as SITE_DESTRUCTOR, SET_SITE_GOAL as SITE_SET_SITE_GOAL};
 
 /// Offsets of `ZTGoalSite` fields (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {

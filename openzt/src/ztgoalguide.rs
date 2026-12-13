@@ -24,7 +24,6 @@ use openzt_detour::{
             TRIGGER_NEARBY_GUESTS as ZTGUIDE_TRIGGER_NEARBY_GUESTS,
         },
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -46,12 +45,10 @@ pub const GUIDE_DUTIES_VTABLE_RVA: u32 = 0x0023_45c4;
 /// Goal type IDs.
 pub const GUIDE_DUTIES_GOAL_TYPE: i32 = 0x77; // 119
 
-/// Local `FunctionDef` overrides for scalar-deleting destructors mistyped as `void` in `generated.rs`.
-/// Both have been retyped in Ghidra (`/zoo.exe`); remove once `generated.rs` is regenerated.
-const GUIDE_VA_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0058_ab32);
-const GUIDE_DUTIES_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> =
-    FunctionDef::new(0x0058_aa40);
+use openzt_detour::generated::{
+    ztgoalguideva::DESTRUCTOR as GUIDE_VA_DESTRUCTOR,
+    ztgoalguideduties::DESTRUCTOR as GUIDE_DUTIES_DESTRUCTOR,
+};
 
 /// Shared `ZTGoal*` field offsets (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {

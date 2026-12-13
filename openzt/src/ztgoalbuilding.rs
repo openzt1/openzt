@@ -21,7 +21,6 @@ use openzt_detour::{
             CHECK_DONE as EXIT_CHECK_DONE, COMPLETE as EXIT_COMPLETE, CONSTRUCTOR as EXIT_CONSTRUCTOR, DECIDE as EXIT_DECIDE, GET_TYPE as EXIT_GET_TYPE,
         },
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -42,13 +41,12 @@ use crate::{
 /// Each building goal is `0x18` bytes (`BFGoal` header + `ZTUnit*` at `+0x14`).
 pub const GOAL_SIZE: u32 = ZT_GOAL_SIZE as u32;
 
-/// Local `FunctionDef` overrides for the four scalar-deleting destructors whose return type was mistyped as `()` in
-/// `generated.rs` (their tail helpers return `this` in `EAX`). Retyped in Ghidra; remove once `generated.rs` is
-/// regenerated.
-const BUILDING_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0042_a49b);
-const DO_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0042_a50f);
-const ENTER_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0042_a4d5);
-const EXIT_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef::new(0x0042_a549);
+use openzt_detour::generated::{
+    ztgoalbuilding::DESTRUCTOR as BUILDING_DESTRUCTOR,
+    ztgoalbuildingdo::DESTRUCTOR as DO_DESTRUCTOR,
+    ztgoalbuildingenter::DESTRUCTOR as ENTER_DESTRUCTOR,
+    ztgoalbuildingexit::DESTRUCTOR as EXIT_DESTRUCTOR,
+};
 
 /// Offsets of the goal fields (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {
