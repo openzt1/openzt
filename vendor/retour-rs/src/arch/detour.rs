@@ -111,7 +111,9 @@ impl Detour {
 impl Drop for Detour {
   /// Disables the detour, if enabled.
   fn drop(&mut self) {
-    debug_assert!(unsafe { self.disable().is_ok() });
+    // `debug_assert!` does not evaluate its argument in release, so the call stays outside it.
+    let result = unsafe { self.disable() };
+    debug_assert!(result.is_ok());
   }
 }
 
