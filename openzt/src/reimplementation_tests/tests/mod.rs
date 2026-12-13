@@ -106,6 +106,7 @@ pub(crate) mod ztgoalladder;
 pub(crate) mod ztgoaltank;
 pub(crate) mod ztgoalscenery;
 pub(crate) mod ztgoalwater;
+pub(crate) mod ztgoal_engine;
 pub(crate) mod ztgoaleat;
 pub(crate) mod ztgoalchase;
 pub(crate) mod ztgoalpreattack;

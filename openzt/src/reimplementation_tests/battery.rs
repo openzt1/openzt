@@ -1828,6 +1828,9 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTWORLDMGR_SIMULATED_PLAY_THEN_SAVE_LIVE", run: tests::zthabitatmgr::run_ztworldmgr_simulated_play_then_save_live_test },
             RegisteredTest { name: "ZTAIMGR_ENTITY_HANDLERS_REAL_UNIT_LIVE", run: tests::real_unit::run_entity_handlers_real_unit_test },
             RegisteredTest { name: "ZTAIMGR_HUNTER_PREY_REAL_UNIT_LIVE", run: tests::real_unit::run_hunter_prey_real_unit_test },
+            RegisteredTest { name: "ZTGOAL_ENGINE_SAVE_LIVE", run: tests::ztgoal_engine::run_ztgoal_engine_save_live_test },
+            // Reloads the live zoo.
+            RegisteredTest { name: "ZTGOAL_ENGINE_TICK_LIVE", run: tests::ztgoal_engine::run_ztgoal_engine_tick_live_test },
             RegisteredTest { name: "OWNED_STRINGS_OWNERSHIP_LIVE", run: tests::owned_strings::run_owned_strings_ownership_live_test },
             RegisteredTest { name: "ZTHABITATMGR_REMOVE_ALL_HABITATS_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_remove_all_habitats_live_test },
             RegisteredTest { name: "ZTHABITATMGR_CLEAR_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_clear_live_test },

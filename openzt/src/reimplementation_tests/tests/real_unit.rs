@@ -43,7 +43,7 @@ const ANIM_CACHE_STAMP_OFFSET: u32 = 0x20;
 /// Animation names real animals commonly have; the ones the chosen type resolves are used as the "found" cases.
 const CANDIDATE_ANIMS: &[&str] = &["stand", "walk", "run", "trot", "eat", "lieidle", "lie_idle", "jerk", "shake", "rub"];
 
-fn readable(address: u32, length: u32) -> bool {
+pub(super) fn readable(address: u32, length: u32) -> bool {
     if address < 0x10000 {
         return false;
     }
@@ -1105,7 +1105,7 @@ pub(crate) fn run_f_random_walk_real_unit_test(failure_log: &mut Option<std::fs:
 
 /// A class of entity a handler can be run on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(super) enum Kind {
     Animal,
     Guest,
     Keeper,
@@ -1118,7 +1118,7 @@ impl Kind {
     const ALL: [Kind; 6] = [Kind::Animal, Kind::Guest, Kind::Keeper, Kind::Maint, Kind::Guide, Kind::Scenery];
 
     /// What `<Class>Type::createEntity` allocates.
-    fn size(self) -> u32 {
+    pub(super) fn size(self) -> u32 {
         match self {
             Kind::Animal => 0x3b8,
             Kind::Guest => 0x348,
@@ -1135,7 +1135,7 @@ impl Kind {
     }
 
     /// The class tag the entity type's `isCastClass` test takes.
-    fn type_tag_rva(self) -> u32 {
+    pub(super) fn type_tag_rva(self) -> u32 {
         match self {
             Kind::Animal => 0x0023_8690,
             Kind::Guest => 0x0023_8700,
@@ -1174,7 +1174,7 @@ impl Kind {
 }
 
 /// A live-world entity type of `kind` (the first the world holds), if any.
-fn live_type_of_kind(kind: Kind) -> Option<u32> {
+pub(super) fn live_type_of_kind(kind: Kind) -> Option<u32> {
     let world = globals().ztworldmgr();
     let tag = get_module_base("zoo.exe") as u32 + kind.type_tag_rva();
     let mut slot = world.entity_array_start();
@@ -1198,7 +1198,7 @@ fn live_type_of_kind(kind: Kind) -> Option<u32> {
 }
 
 /// A zeroed entity of `kind` built by the vanilla constructor over `ty`.
-fn build_kind(kind: Kind, ty: u32) -> u32 {
+pub(super) fn build_kind(kind: Kind, ty: u32) -> u32 {
     let entity = unsafe { OPERATOR_NEW.original()(kind.size()) } as u32;
     unsafe { std::ptr::write_bytes(entity as *mut u8, 0, kind.size() as usize) };
     kind.construct(entity, ty);

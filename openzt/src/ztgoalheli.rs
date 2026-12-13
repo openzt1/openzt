@@ -16,17 +16,19 @@ use openzt_detour::generated::{
     ztbuilding::{GET_SLOT_EXIT, GET_SLOT_LOC},
     ztgoalhelibase::{
         CHECK_DONE as BASE_CHECK_DONE, COMPLETE as BASE_COMPLETE, CONSTRUCTOR as BASE_CONSTRUCTOR, DESTRUCTOR_0 as BASE_DESTRUCTOR,
+        DESTRUCTOR_1 as BASE_DESTRUCT,
     },
     ztgoalhelienter::{
-        CHECK_DONE as ENTER_CHECK_DONE, COMPLETE as ENTER_COMPLETE, CONSTRUCTOR as ENTER_CONSTRUCTOR, DESTRUCTOR_0 as ENTER_DESTRUCTOR, INIT as ENTER_INIT,
+        CHECK_DONE as ENTER_CHECK_DONE, COMPLETE as ENTER_COMPLETE, CONSTRUCTOR as ENTER_CONSTRUCTOR, DESTRUCTOR_0 as ENTER_DESTRUCTOR, DESTRUCTOR_1 as ENTER_DESTRUCT,
+        INIT as ENTER_INIT,
     },
     ztgoalheliexit::{
         CHECK_DONE as EXIT_CHECK_DONE, COMPLETE as EXIT_COMPLETE, CONSTRUCTOR as EXIT_CONSTRUCTOR, DECIDE as EXIT_DECIDE, DESTRUCTOR_0 as EXIT_DESTRUCTOR,
-        INIT as EXIT_INIT,
+        DESTRUCTOR_1 as EXIT_DESTRUCT, INIT as EXIT_INIT,
     },
     ztgoalhelireturn::{
         CHECK_DONE as RETURN_CHECK_DONE, COMPLETE as RETURN_COMPLETE, CONSTRUCTOR as RETURN_CONSTRUCTOR, DECIDE as RETURN_DECIDE,
-        DESTRUCTOR_0 as RETURN_DESTRUCTOR, INIT as RETURN_INIT,
+        DESTRUCTOR_0 as RETURN_DESTRUCTOR, DESTRUCTOR_1 as RETURN_DESTRUCT, INIT as RETURN_INIT,
     },
 };
 use openzt_detour_macro::detour_mod;
@@ -371,6 +373,12 @@ mod base_detours {
         HeliGoal(this as u32).as_goal().scalar_deleting_destruct(flags);
     }
 
+    #[detour(BASE_DESTRUCT)]
+    unsafe extern "thiscall" fn destruct(this: *const u32) -> *const u32 {
+        HeliGoal(this as u32).destruct();
+        this
+    }
+
     #[detour(BASE_CHECK_DONE)]
     unsafe extern "thiscall" fn check_done(this: *const u32) {
         HeliGoal(this as u32).base_check_done();
@@ -386,8 +394,8 @@ mod base_detours {
         pub(crate) fn constructor(this: u32, unit: u32, id: i32) {
             unsafe { super::BASE_CONSTRUCTOR_DETOUR.call(this as *const u32, unit as *const u32, id) };
         }
-        pub(crate) fn destructor(this: u32, flags: u8) {
-            unsafe { super::BASE_DESTRUCTOR_DETOUR.call(this as *const u32, flags) }
+        pub(crate) fn destruct(this: u32) {
+            unsafe { super::BASE_DESTRUCT_DETOUR.call(this as *const u32) };
         }
         pub(crate) fn check_done(this: u32) {
             unsafe { super::BASE_CHECK_DONE_DETOUR.call(this as *const u32) }
@@ -413,6 +421,12 @@ mod enter_detours {
         HeliGoal(this as u32).as_goal().scalar_deleting_destruct(flags);
     }
 
+    #[detour(ENTER_DESTRUCT)]
+    unsafe extern "thiscall" fn destruct(this: *const u32) -> *const u32 {
+        HeliGoal(this as u32).destruct();
+        this
+    }
+
     #[detour(ENTER_CHECK_DONE)]
     unsafe extern "thiscall" fn check_done(this: *const u32) {
         HeliGoal(this as u32).enter_check_done();
@@ -433,8 +447,8 @@ mod enter_detours {
         pub(crate) fn constructor(this: u32, unit: u32, id: i32) {
             unsafe { super::ENTER_CONSTRUCTOR_DETOUR.call(this as *const u32, unit as *const u32, id) };
         }
-        pub(crate) fn destructor(this: u32, flags: u8) {
-            unsafe { super::ENTER_DESTRUCTOR_DETOUR.call(this as *const u32, flags) }
+        pub(crate) fn destruct(this: u32) {
+            unsafe { super::ENTER_DESTRUCT_DETOUR.call(this as *const u32) };
         }
         pub(crate) fn check_done(this: u32) {
             unsafe { super::ENTER_CHECK_DONE_DETOUR.call(this as *const u32) }
@@ -463,6 +477,12 @@ mod exit_detours {
         HeliGoal(this as u32).as_goal().scalar_deleting_destruct(flags);
     }
 
+    #[detour(EXIT_DESTRUCT)]
+    unsafe extern "thiscall" fn destruct(this: *const u32) -> *const u32 {
+        HeliGoal(this as u32).destruct();
+        this
+    }
+
     #[detour(EXIT_CHECK_DONE)]
     unsafe extern "thiscall" fn check_done(this: *const u32) {
         HeliGoal(this as u32).exit_check_done();
@@ -488,8 +508,8 @@ mod exit_detours {
         pub(crate) fn constructor(this: u32, unit: u32, id: i32) {
             unsafe { super::EXIT_CONSTRUCTOR_DETOUR.call(this as *const u32, unit as *const u32, id) };
         }
-        pub(crate) fn destructor(this: u32, flags: u8) {
-            unsafe { super::EXIT_DESTRUCTOR_DETOUR.call(this as *const u32, flags) }
+        pub(crate) fn destruct(this: u32) {
+            unsafe { super::EXIT_DESTRUCT_DETOUR.call(this as *const u32) };
         }
         pub(crate) fn check_done(this: u32) {
             unsafe { super::EXIT_CHECK_DONE_DETOUR.call(this as *const u32) }
@@ -521,6 +541,12 @@ mod return_detours {
         HeliGoal(this as u32).as_goal().scalar_deleting_destruct(flags);
     }
 
+    #[detour(RETURN_DESTRUCT)]
+    unsafe extern "thiscall" fn destruct(this: *const u32) -> *const u32 {
+        HeliGoal(this as u32).destruct();
+        this
+    }
+
     #[detour(RETURN_CHECK_DONE)]
     unsafe extern "thiscall" fn check_done(this: *const u32) {
         HeliGoal(this as u32).return_check_done();
@@ -546,8 +572,8 @@ mod return_detours {
         pub(crate) fn constructor(this: u32, unit: u32, id: i32) {
             unsafe { super::RETURN_CONSTRUCTOR_DETOUR.call(this as *const u32, unit as *const u32, id) };
         }
-        pub(crate) fn destructor(this: u32, flags: u8) {
-            unsafe { super::RETURN_DESTRUCTOR_DETOUR.call(this as *const u32, flags) }
+        pub(crate) fn destruct(this: u32) {
+            unsafe { super::RETURN_DESTRUCT_DETOUR.call(this as *const u32) };
         }
         pub(crate) fn check_done(this: u32) {
             unsafe { super::RETURN_CHECK_DONE_DETOUR.call(this as *const u32) }
@@ -621,13 +647,14 @@ pub(crate) mod live_support {
         goal
     }
 
-    /// Runs the real destructor of `class` without freeing.
+    /// Runs the real non-deleting destructor of `class`. The deleting wrapper's vanilla body calls it by address, which
+    /// is detoured, so the wrapper can't serve as the real side.
     pub fn real_destruct(class: HeliGoalClass, goal: HeliGoal) {
         match class {
-            HeliGoalClass::Base => base_detours::test_real::destructor(goal.0, 0),
-            HeliGoalClass::Enter => enter_detours::test_real::destructor(goal.0, 0),
-            HeliGoalClass::Exit => exit_detours::test_real::destructor(goal.0, 0),
-            HeliGoalClass::Return => return_detours::test_real::destructor(goal.0, 0),
+            HeliGoalClass::Base => base_detours::test_real::destruct(goal.0),
+            HeliGoalClass::Enter => enter_detours::test_real::destruct(goal.0),
+            HeliGoalClass::Exit => exit_detours::test_real::destruct(goal.0),
+            HeliGoalClass::Return => return_detours::test_real::destruct(goal.0),
         }
     }
 
