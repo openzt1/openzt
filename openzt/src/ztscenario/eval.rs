@@ -150,6 +150,11 @@ fn game_mgr() -> u32 {
     globals().ztgamemgr_ptr() as u32
 }
 
+/// `GLOBAL_ZTScenarioMgr`'s value.
+pub(crate) fn scenario_mgr() -> u32 {
+    get_from_memory(base() + GLOBAL_ZTSCENARIOMGR_RVA)
+}
+
 /// Every animal-type field `eval04`/`eval05`/`eval06` can filter on, by the goal's `ruleb` (1 to 6) in `eval05`/`eval06`.
 fn habitat_rating_type_field(kind: i32) -> Option<u32> {
     use entity_offsets::*;
@@ -196,7 +201,7 @@ pub(crate) fn eval00(goal: u32) -> i32 {
 }
 
 /// Months plus twelve times years, as the game mgr stores the elapsed time.
-fn elapsed_months() -> i32 {
+pub(crate) fn elapsed_months() -> i32 {
     let game_mgr = game_mgr();
     field(game_mgr, game_mgr_offsets::MONTHS).wrapping_add(field(game_mgr, game_mgr_offsets::YEARS).wrapping_mul(12))
 }
@@ -403,7 +408,7 @@ pub(crate) fn eval08(goal: u32) -> u32 {
 
 /// `eval09`: the scenario manager's goals whose class id (virtual slot `+8`) is `ruleb`.
 pub(crate) fn eval09(goal: u32) -> i32 {
-    let manager: u32 = get_from_memory(base() + GLOBAL_ZTSCENARIOMGR_RVA);
+    let manager = scenario_mgr();
     let begin: u32 = get_from_memory(manager + 0x34);
     let count = get_from_memory::<u32>(manager + 0x38).wrapping_sub(begin) >> 2;
     let mut matching = 0i32;

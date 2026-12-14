@@ -100,13 +100,13 @@ fn module_address(rva: u32) -> u32 {
 }
 
 /// A config registered as an in-memory file and parsed by vanilla. The parsed tree is left leaked.
-struct LoadedConfig {
+pub(super) struct LoadedConfig {
     _file: SyntheticConfig,
     config: ManuallyDrop<ScratchConfig>,
 }
 
 impl LoadedConfig {
-    fn new(text: &str) -> Result<Self, String> {
+    pub(super) fn new(text: &str) -> Result<Self, String> {
         let file = SyntheticConfig::new(text);
         let config = unsafe { ScratchConfig::new_empty() };
         unsafe { config.release() };
@@ -116,13 +116,13 @@ impl LoadedConfig {
         Ok(Self { _file: file, config: ManuallyDrop::new(config) })
     }
 
-    fn address(&self) -> u32 {
+    pub(super) fn address(&self) -> u32 {
         self.config.address()
     }
 }
 
 /// A NUL-terminated section name that lives for the rest of the process, as vanilla's goals keep the pointer.
-fn leak_name(name: &str) -> u32 {
+pub(super) fn leak_name(name: &str) -> u32 {
     Box::leak(CString::new(name).expect("section name").into_boxed_c_str()).as_ptr() as u32
 }
 
@@ -142,23 +142,34 @@ fn child_entry_count(text: &str) -> Result<u32, String> {
     Ok((list.end() - list.begin()) >> 2)
 }
 
-/// Builds the goal config, finding out first whether `child` entries repeat the key or are comma separated.
-fn goal_config() -> Result<LoadedConfig, String> {
-    let list_syntax = if child_entry_count("[probe]\nchild=a\nchild=b\n")? == 2 {
+/// Builds `template` with each `{PLACEHOLDER}` replaced by the `child` lines naming the given sections, finding out first
+/// whether `child` entries repeat the key or are comma separated.
+pub(super) fn config_with_children(template: &str, children: &[(&str, &[&str])]) -> Result<LoadedConfig, String> {
+    let list_syntax = if child_entry_count("[probe]
+child=a
+child=b
+")? == 2 {
         false
-    } else if child_entry_count("[probe]\nchild=a,b\n")? == 2 {
+    } else if child_entry_count("[probe]
+child=a,b
+")? == 2 {
         true
     } else {
         return Err("the config reader gave neither list syntax two entries".to_string());
     };
-    let text = GOAL_CONFIG
-        .replace("{AND_CHILDREN}", &child_lines(&["simple_full", "chain_group"], list_syntax))
-        .replace("{CHAIN_CHILDREN}", &child_lines(&["simple_full", "simple_notext", "no_such_section"], list_syntax));
+    let mut text = template.to_string();
+    for (placeholder, names) in children {
+        text = text.replace(placeholder, &child_lines(names, list_syntax));
+    }
     LoadedConfig::new(&text)
 }
 
+fn goal_config() -> Result<LoadedConfig, String> {
+    config_with_children(GOAL_CONFIG, &[("{AND_CHILDREN}", &["simple_full", "chain_group"]), ("{CHAIN_CHILDREN}", &["simple_full", "simple_notext", "no_such_section"])])
+}
+
 /// A new `size`-byte block from vanilla's `operator new`, filled with [`FILL`].
-fn alloc_fixture(size: u32) -> u32 {
+pub(super) fn alloc_fixture(size: u32) -> u32 {
     let block = unsafe { OPERATOR_NEW.hooked()(size) } as u32;
     unsafe { std::ptr::write_bytes(block as *mut u8, FILL, size as usize) };
     block
@@ -191,7 +202,7 @@ fn with_goals<R>(port: bool, body: impl FnOnce() -> R) -> R {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Class {
+pub(super) enum Class {
     Simple,
     Complex,
     Chain,
@@ -199,7 +210,7 @@ enum Class {
     Base,
 }
 
-fn class_of(goal: u32) -> Option<Class> {
+pub(super) fn class_of(goal: u32) -> Option<Class> {
     let vtable = get_from_memory::<u32>(goal).wrapping_sub(module_address(0));
     [
         (SIMPLE_GOAL_VTABLE_RVA, Class::Simple),
@@ -255,14 +266,14 @@ fn describe(goal: u32, path: &str, out: &mut Vec<String>) {
     }
 }
 
-fn described(goal: u32) -> Vec<String> {
+pub(super) fn described(goal: u32) -> Vec<String> {
     let mut lines = Vec::new();
     describe(goal, "goal", &mut lines);
     lines
 }
 
 /// Adds a failure naming the first lines on which two descriptions differ.
-fn compare(label: &str, real: &[String], port: &[String], failures: &mut Vec<String>) {
+pub(super) fn compare(label: &str, real: &[String], port: &[String], failures: &mut Vec<String>) {
     if real == port {
         return;
     }
@@ -273,7 +284,7 @@ fn compare(label: &str, real: &[String], port: &[String], failures: &mut Vec<Str
 
 /// Which constructor to run on a fixture.
 #[derive(Clone, Copy)]
-enum Build {
+pub(super) enum Build {
     Simple { skip_rules: bool },
     Complex,
     Chain,
@@ -291,7 +302,7 @@ impl Build {
 }
 
 /// Builds one goal on a fresh fixture with the pole's own constructor.
-fn construct(port: bool, build: Build, config: u32, section: u32) -> u32 {
+pub(super) fn construct(port: bool, build: Build, config: u32, section: u32) -> u32 {
     let this = alloc_fixture(build.size());
     let (config_ptr, section_ptr) = (config as *const u32, section as *const i8);
     with_goals(port, || unsafe {
@@ -310,7 +321,7 @@ fn construct(port: bool, build: Build, config: u32, section: u32) -> u32 {
 }
 
 /// The goal `ZTScenarioGoal::create` builds for `section`.
-fn create(port: bool, config: u32, section: u32) -> u32 {
+pub(super) fn create(port: bool, config: u32, section: u32) -> u32 {
     with_goals(port, || unsafe {
         if port {
             CREATE.hooked()(config as *const u32, section)
@@ -321,7 +332,7 @@ fn create(port: bool, config: u32, section: u32) -> u32 {
 }
 
 /// Destroys `goal` through its own vtable's destructor slot with `flags`, under the pole's detours.
-fn destroy(port: bool, goal: u32, flags: u8) -> u32 {
+pub(super) fn destroy(port: bool, goal: u32, flags: u8) -> u32 {
     with_goals(port, || unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(goal, 0)(goal, flags as u32) })
 }
 

@@ -147,6 +147,7 @@ pub(crate) mod ztscenarioeval;
 pub(crate) mod ztscenariogoals;
 pub(crate) mod ztscenariomgr_dump;
 pub(crate) mod ztscenariosimplegoal;
+pub(crate) mod ztscenariostate;
 pub(crate) mod ztshow;
 pub(crate) mod ztshowmgr;
 pub(crate) mod ztshowscriptmgr;
