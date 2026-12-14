@@ -1370,6 +1370,11 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSCENARIO_DETOURS_ENABLED", run: tests::ztscenariosimplegoal::run_ztscenario_detours_enabled_test },
             RegisteredTest { name: "ZTSCENARIO_SHOW_INCOME_REAL_VS_PORT", run: tests::ztscenariosimplegoal::run_ztscenario_show_income_test },
             RegisteredTest { name: "ZTSCENARIO_SHOW_TRICKS_REAL_VS_PORT", run: tests::ztscenariosimplegoal::run_ztscenario_show_tricks_test },
+            RegisteredTest { name: "ZTSCENARIOGOALS_DETOURS_ENABLED", run: tests::ztscenariogoals::run_ztscenariogoals_detours_enabled_test },
+            RegisteredTest { name: "ZTSCENARIOGOALS_SIMPLE_CTOR_REAL_VS_PORT", run: tests::ztscenariogoals::run_ztscenariogoals_simple_ctor_test },
+            RegisteredTest { name: "ZTSCENARIOGOALS_GROUP_CTOR_REAL_VS_PORT", run: tests::ztscenariogoals::run_ztscenariogoals_group_ctor_test },
+            RegisteredTest { name: "ZTSCENARIOGOALS_TIMER_CTOR_REAL_VS_PORT", run: tests::ztscenariogoals::run_ztscenariogoals_timer_ctor_test },
+            RegisteredTest { name: "ZTSCENARIOGOALS_DESTRUCTORS", run: tests::ztscenariogoals::run_ztscenariogoals_destructors_test },
             RegisteredTest { name: "ZTMAPVIEW_CHECK_TANK_PLACEMENT_REAL_VS_PORT", run: tests::ztmapview::run_ztmapview_check_tank_placement_test },
         // ZTShowScriptMgr/ZTShow live coverage: all three need a real, loaded zoo - Group 1
         // (ADD_SCRIPT/CHECK_PENDING_SCRIPTS) needs a live GLOBAL_ZTGameMgr for GET_DATE, Groups 2/3

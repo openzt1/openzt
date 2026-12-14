@@ -6,6 +6,8 @@
 //! Vanilla's two show arms walk the registered show tree at `ZTShowMgr+0x28`. Registered shows live in
 //! [`crate::ztshowmgr`]'s store and that tree stays empty, so both arms are ported over the store.
 
+pub(crate) mod goals;
+
 use crate::globals::globals;
 use crate::util::{ftol_low32, get_from_memory, save_to_memory};
 use crate::ztshow::{collect_pending_script_nodes, find_or_insert_pending_script_node, find_pending_script_node};
@@ -156,6 +158,7 @@ mod scenario_goal_detours {
 
 pub fn init() {
     scenario_goal_detours::init();
+    goals::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]
