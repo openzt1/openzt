@@ -177,7 +177,7 @@ pub fn init() {
         // override-style detours needed for a live diff of their own routing/dispatch logic are installed,
         // each exposing a `call_real` trampoline wrapper so the corresponding test can still reach
         // genuine vanilla behavior once hooked.
-        crate::ztawardmgr::eval_award_count_override::init();
+        crate::ztscenario::init();
         crate::ztawardmgr::show_awards_detour::init();
 
         // MenuMusicHandler: installs the class's five detours so the MENUMUSICHANDLER_* tests exercise

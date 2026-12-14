@@ -77,6 +77,7 @@ pub(crate) mod ztanimaltype_config;
 pub(crate) mod ztunittypes_config;
 pub(crate) mod type_members;
 pub(crate) mod ztitem;
+pub(crate) mod ztmapview;
 pub(crate) mod ztscenerytype_factory;
 pub(crate) mod ztscenerytype_roots;
 pub(crate) mod bfoverlaytype;

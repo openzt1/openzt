@@ -1367,6 +1367,10 @@ pub(super) mod detour_zoo_main {
             // live one.
             RegisteredTest { name: "ZTSCENARIOSIMPLEGOAL_EVAL_AWARD_COUNT", run: tests::ztscenariosimplegoal::run_ztscenariosimplegoal_eval_award_count_test },
             RegisteredTest { name: "ZTAWARDMGR_SHOW_AWARDS", run: tests::ztawardmgr::run_awardmgr_show_awards_test },
+            RegisteredTest { name: "ZTSCENARIO_DETOURS_ENABLED", run: tests::ztscenariosimplegoal::run_ztscenario_detours_enabled_test },
+            RegisteredTest { name: "ZTSCENARIO_SHOW_INCOME_REAL_VS_PORT", run: tests::ztscenariosimplegoal::run_ztscenario_show_income_test },
+            RegisteredTest { name: "ZTSCENARIO_SHOW_TRICKS_REAL_VS_PORT", run: tests::ztscenariosimplegoal::run_ztscenario_show_tricks_test },
+            RegisteredTest { name: "ZTMAPVIEW_CHECK_TANK_PLACEMENT_REAL_VS_PORT", run: tests::ztmapview::run_ztmapview_check_tank_placement_test },
         // ZTShowScriptMgr/ZTShow live coverage: all three need a real, loaded zoo - Group 1
         // (ADD_SCRIPT/CHECK_PENDING_SCRIPTS) needs a live GLOBAL_ZTGameMgr for GET_DATE, Groups 2/3
         // need real GLOBAL_ZTHabitatMgr/GLOBAL_ZTWorldMgr data.
@@ -1379,12 +1383,10 @@ pub(super) mod detour_zoo_main {
         // of this file's `init()` (alongside `research_save_reimplementation`/
         // `marketing_save_reimplementation`), not gated behind `run_load_live_zoo`.
         //
-        // The two award tests registered above run through a `retour` trampoline (`call_real`) instead
-        // of `.original()`, which can't reach real vanilla once a function is hooked in-process (see
-        // either `call_real`'s own doc comment); only `ztawardmgr::eval_award_count_override::init`/
-        // `ztawardmgr::show_awards_detour::init` are installed for them (deliberately *not* the whole
+        // `SHOW_AWARDS` is compared through a `retour` trampoline (`call_real`); only
+        // `ztawardmgr::show_awards_detour::init` is installed from that module, deliberately *not* the whole
         // `ztawardmgr::init`, which would also hook `ADD_AWARD`/`GET_AWARD`/`SAVE`/`LOAD`/`START` and
-        // break the three other award tests' use of `.original()` for real-vanilla comparison).
+        // break the three other award tests' use of `.original()` for real-vanilla comparison.
             RegisteredTest { name: "ZTSHOWINFO_ADD_SCRIPT_CHECK_PENDING_SCRIPTS_LIVE", run: tests::ztshow::run_ztshowinfo_add_script_check_pending_scripts_live_test },
             RegisteredTest { name: "ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE", run: tests::ztshow::run_ztshowinfo_pending_script_tree_stress_live_test },
             RegisteredTest { name: "ZTSHOW_CHECK_OWNING_HABITAT_LIVE", run: tests::ztshow::run_ztshow_check_owning_habitat_live_test },

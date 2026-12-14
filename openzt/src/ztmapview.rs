@@ -3,6 +3,7 @@ use num_enum::FromPrimitive;
 use openzt_detour_macro::detour_mod;
 use tracing::info;
 
+use crate::bfentity::geometry;
 use crate::bfentitytype::{BFEntityType, ZTAnimalType, ZTEntityTypeClass, ZTSceneryType, ZTUnitType, zt_entity_type_class_is};
 use crate::globals::globals;
 use crate::util::{get_from_memory, ref_from_memory, MemAddr};
@@ -262,18 +263,21 @@ pub mod zoo_ztmapview {
 
         // let entity = get_from_memory(temp_entity);
 
-        let bf_tile = get_from_memory::<BFTile>(tile);
+        if tile.is_null() {
+            return true;
+        }
 
         // let zt_map_view = get_from_memory::<ZTMapView>(_this);
 
         let zt_result = if response_ptr.is_null() { 0 } else { get_from_memory::<u32>(response_ptr) };
-        match ZTMapView::check_tank_placement(temp_entity_ptr, &bf_tile) {
+        match ZTMapView::check_tank_placement(temp_entity_ptr, tile as u32) {
             Err(reimplemented_result) => {
                 if zt_result != reimplemented_result.clone() as u32 {
                     error!("ZTMapView::checkTankPlacement mismatch between reimplementation and game result! Reimplementation: {:?}, Game: {:#x}", reimplemented_result, zt_result);
                 }
 
-                if !response_ptr.is_null() {
+                // Vanilla leaves the caller's value alone for a refusal with no message
+                if !response_ptr.is_null() && reimplemented_result != crate::ztmapview::ErrorStringId::UnknownError {
                     save_to_memory(response_ptr, reimplemented_result as u32);
                 }
                 false
@@ -330,7 +334,11 @@ pub enum ErrorStringId {
 }
 
 impl ZTMapView {
-    pub fn check_tank_placement(temp_entity_ptr: impl MemAddr, tile: &BFTile) -> Result<(), ErrorStringId> {
+    /// Whether the entity may be placed on the tile at `tile_ptr`, as far as tank exhibits care.
+    /// `Err(UnknownError)` is a refusal for which vanilla gives no message.
+    pub fn check_tank_placement(temp_entity_ptr: impl MemAddr, tile_ptr: u32) -> Result<(), ErrorStringId> {
+        let temp_entity_ptr = temp_entity_ptr.as_u32();
+        let tile = get_from_memory::<BFTile>(tile_ptr);
         // info!("Entity Ptr {:#x} -> {:#x}", Addr::of(temp_entity_ptr), get_from_memory::<u32>(temp_entity_ptr));
         let temp_entity = unsafe { ref_from_memory::<BFEntity>(temp_entity_ptr) };
         let habitat_mgr = globals().zthabitatmgr();
@@ -339,7 +347,8 @@ impl ZTMapView {
             info!("No habitat found at tile position: {:?}", tile.pos);
             return Ok(());
         }
-        let habitat = get_from_memory::<crate::zthabitatmgr::ZTHabitat>(habitat_ptr);
+        // By reference: the gate tile lookup compares the habitat's own address
+        let habitat = unsafe { ref_from_memory::<crate::zthabitatmgr::ZTHabitat>(habitat_ptr) };
         // info!("Found habitat: {}", habitat.exhibit_name().to_string());
         if !habitat.is_tank(){
             return Ok(());
@@ -350,8 +359,7 @@ impl ZTMapView {
         let tank = get_from_memory::<ZTTankExhibit>(habitat_ptr);
         let entity_type_class = temp_entity.entity_type_class();
         if !zt_entity_type_class_is(&entity_type_class, &ZTEntityTypeClass::Keeper)
-            && let Some(t) = habitat.get_gate_tile_in()
-            && temp_entity.is_on_tile(&t)
+            && unsafe { geometry::is_on_tile(temp_entity_ptr, habitat.gate_tile_in_ptr()) }
         {
             return Err(ErrorStringId::ObjectTooCloseToLadderOrPlatform);
         }
@@ -401,7 +409,11 @@ impl ZTMapView {
         }
 
         let bfentity_entity_type = unsafe { ref_from_memory::<BFEntityType>(*temp_entity.inner_class_ptr()) };
-        if bfentity_entity_type.show && !habitat.is_show_tank() {
+        // Only show scenery (the toys and props) is kept out of normal tanks; show animals are not
+        if zt_entity_type_class_is(&entity_type_class, &ZTEntityTypeClass::Scenery)
+            && bfentity_entity_type.show
+            && !habitat.is_show_tank()
+        {
             return Err(ErrorStringId::ShowObjectMustBePlacedInShowTank);
         }
 
@@ -409,25 +421,24 @@ impl ZTMapView {
             return Err(ErrorStringId::ObjectCannotBePlacedInShowTank);
         }
 
-        if temp_entity.check_avoid_edges(tile) {
-            return Err(ErrorStringId::ObjectCannotBePlacedAgainstTankWall);
+        if unsafe { geometry::check_avoid_edges(temp_entity_ptr, tile_ptr) } {
+            return Err(if zt_entity_type_class_is(&entity_type_class, &ZTEntityTypeClass::Scenery) {
+                ErrorStringId::ObjectCannotBePlacedAgainstTankWall
+            } else {
+                ErrorStringId::UnknownError
+            });
         }
 
-        // Need to thoroughly check/test this logic
-        let tile_entity_ptr = tile.entity_ptr;
-        if tile_entity_ptr != 0 {
-            let tile_entity = unsafe { ref_from_memory::<BFEntity>(tile_entity_ptr) };
-            let tile_entity_type_class = tile_entity.entity_type_class();
-            if zt_entity_type_class_is(&tile_entity_type_class, &ZTEntityTypeClass::Scenery) {
+        // A unit cannot be placed on a tile with a surface object
+        if zt_entity_type_class_is(&entity_type_class, &ZTEntityTypeClass::ZTUnit) && tile.entity_ptr != 0 {
+            let tile_entity = unsafe { ref_from_memory::<BFEntity>(tile.entity_ptr) };
+            if zt_entity_type_class_is(&tile_entity.entity_type_class(), &ZTEntityTypeClass::Scenery) {
                 let tile_scenery_type = unsafe { ref_from_memory::<ZTSceneryType>(*tile_entity.inner_class_ptr()) };
                 if tile_scenery_type.surface {
-                    // return Ok(());
-                    // TODO: ZT doesn't set the error message code for this case, but does return false?
-                    return Err(ErrorStringId::UnknownError)
+                    return Err(ErrorStringId::UnknownError);
                 }
             }
         }
-
 
         Ok(())
     }

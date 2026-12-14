@@ -66,6 +66,19 @@ const RVA_GRANDSTAND_TAG_STRING: u32 = 0x0063_b988 - 0x0040_0000;
 const RVA_RECALCULATE_TICK_COUNTER: u32 = 0x0064_1814 - 0x0040_0000;
 const DETERIORATION_SKIP_PERIOD: i32 = 0x3aa9;
 
+/// Diagnostic: logs a habitat rebuild step, its tiles and the call path, outside save loading.
+fn diagnose_rebuild(step: &str, tiles: &[u32]) {
+    if get_from_memory::<u8>(get_module_base("zoo.exe") as u32 + RVA_APP_INIT_SUCCESS_BASE + 0x441) != 0 {
+        return;
+    }
+    let positions: Vec<(i32, i32)> = tiles
+        .iter()
+        .filter(|&&tile| tile != 0)
+        .map(|&tile| (get_from_memory::<i32>(tile + 0x34), get_from_memory::<i32>(tile + 0x38)))
+        .collect();
+    tracing::info!("rebuild step {step} at {positions:?}\n{}", std::backtrace::Backtrace::force_capture());
+}
+
 #[derive(Debug)]
 #[repr(C)]
 pub struct ZTHabitatMgr {
@@ -549,6 +562,8 @@ impl ZTHabitatMgr {
     /// confirmed directly via `.asm` (`MOV AL, [ECX+0x378]`) rather than the C decompile's fictional
     /// `cls_0x6314c8.cls_0x6313e4` nested-base naming.
     pub fn create_habitat(&self, seed_tile_ptr: u32, resize_tile_ptr: u32, gate_tile_ptr: u32, name_ptr: u32) {
+        // Diagnostic: what rebuilds a tank during a show
+        diagnose_rebuild("create_habitat", &[seed_tile_ptr, resize_tile_ptr]);
         let mgr_ptr = self as *const Self as *const u32;
 
         let mut habitat_ptr = unsafe { OPERATOR_NEW.original()(0x178) } as u32;
@@ -968,6 +983,8 @@ impl ZTHabitatMgr {
     /// habitat/fence/gate state (and can destroy/recreate a habitat) with no known synthetic-safe input -
     /// detoured for manual/interactive live verification, not covered by an automated live test.
     pub fn fence_placed(&self, tile_ptr: u32, direction: u32) {
+        // Diagnostic: what rebuilds a tank during a show
+        diagnose_rebuild("fence_placed", &[tile_ptr]);
         let mgr_ptr = self as *const Self as *const u32;
         let base = get_module_base("zoo.exe") as u32;
         if get_from_memory::<u8>(base + GATE_CONVERSION_IN_PROGRESS_RVA) != 0 {
@@ -1235,6 +1252,8 @@ impl ZTHabitatMgr {
     /// destroy/merge habitats with no known synthetic-safe input - detoured for manual/interactive live
     /// verification, not covered by an automated live test.
     pub fn fence_removed(&self, tile_ptr: u32, direction: u32) {
+        // Diagnostic: what rebuilds a tank during a show
+        diagnose_rebuild("fence_removed", &[tile_ptr]);
         let self_addr = self as *const Self as u32;
         let base = get_module_base("zoo.exe") as u32;
         if get_from_memory::<u8>(base + GATE_CONVERSION_IN_PROGRESS_RVA) != 0 {
@@ -1433,6 +1452,8 @@ impl ZTHabitatMgr {
     /// creates a real undo action and destroys/recreates real habitat state with no known synthetic-safe
     /// input - detoured for manual/interactive live verification, not covered by an automated live test.
     pub fn morph_exhibit(&self, habitat_ptr: u32, tile_2_ptr: u32, tile_3_ptr: u32) {
+        // Diagnostic: what rebuilds a tank during a show
+        diagnose_rebuild("morph_exhibit", &[tile_2_ptr, tile_3_ptr]);
         #[cfg(feature = "reimplementation-tests")]
         if let Ok(mut log) = MORPH_EXHIBIT_CALL_LOG.lock() {
             log.push((habitat_ptr, tile_2_ptr, tile_3_ptr));
@@ -1761,7 +1782,7 @@ impl ZTHabitatMgr {
         let gate_tile_ptr = unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) }.gate_tile_in_ptr();
         let bfuimgr_ptr = get_module_base("zoo.exe") as u32 + RVA_GLOBAL_BFUIMGR;
         unsafe {
-            BFUIMGR_DISPLAY_MESSAGE_1.original()(
+            BFUIMGR_DISPLAY_MESSAGE_1.hooked()(
                 bfuimgr_ptr as *const u32,
                 final_buf.as_ptr() as *const i32,
                 5,

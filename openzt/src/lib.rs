@@ -121,6 +121,9 @@ mod ztmegatilemgr;
 /// zoo-achievement awards and the award.cfg catalogue.
 mod ztawardmgr;
 
+/// ztscenario module has the scenario goal engine: `ZTScenarioSimpleGoal`'s goal evaluation.
+mod ztscenario;
+
 /// ztaimgr module has the vanilla ZTAIMgr/BFAIMgr AI manager's leaf vtable methods (random-walk extents,
 /// move-speed classifiers, constant parameter lookup, entity removal).
 mod ztaimgr;
@@ -448,6 +451,7 @@ mod zoo_init {
             ztthoughtmgr::init();
             ztmegatilemgr::init();
             ztawardmgr::init();
+            ztscenario::init();
             ztaimgr::init();
             bfevent::init();
             bfscriptmgr::init();

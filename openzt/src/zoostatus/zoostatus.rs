@@ -426,7 +426,7 @@ fn format_money_text(amount: u32) -> String {
 /// than a plain string-id.
 fn display_message_string(message: *const u32, priority: i32) {
     let bfuimgr_ptr = get_module_base("zoo.exe") as u32 + raw_globals::GLOBAL_BFUIMGR_RVA;
-    unsafe { DISPLAY_MESSAGE_1.original()(bfuimgr_ptr as *const u32, message as *const i32, priority, std::ptr::null(), std::ptr::null(), true, false) };
+    unsafe { DISPLAY_MESSAGE_1.hooked()(bfuimgr_ptr as *const u32, message as *const i32, priority, std::ptr::null(), std::ptr::null(), true, false) };
 }
 
 pub(crate) fn f_zoo_message(message_id: *const u32, param_2: u32, tile: u32, entity: i32) {

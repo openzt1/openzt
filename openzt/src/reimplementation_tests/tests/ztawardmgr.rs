@@ -139,7 +139,8 @@ pub(crate) fn run_awardmgr_start_test(failure_log: &mut Option<std::fs::File>) -
 /// ZTAWARDMGR_GET_AWARD: for every id `ZTAWARDMGR_START` found in the real tree (plus one
 /// guaranteed-absent id), compares the real `GET_AWARD.original()`'s dereferenced `+0x14`/`+0x18`
 /// fields (or "not found", when the raw returned pointer is `0`) against the reimplemented
-/// `ztawardmgr::get_award`. Must run after `run_awardmgr_start_test` - relies on both trees already
+/// `ztawardmgr::get_award`, and against what the `GET_AWARD` detour points its caller at
+/// (`ztawardmgr::award_payload_ptr`), read the way vanilla's callers read it. Must run after `run_awardmgr_start_test` - relies on both trees already
 /// being populated identically.
 pub(crate) fn run_awardmgr_get_award_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTAWARDMGR_GET_AWARD";
@@ -161,11 +162,14 @@ pub(crate) fn run_awardmgr_get_award_test(failure_log: &mut Option<std::fs::File
 
         let reimpl = ztawardmgr::get_award(id).map(|a| (a.name_id(), a.tooltip_id()));
 
-        if real != reimpl {
-            error!("{} mismatch for id={}: real={:?}, reimpl={:?}", test_name, id, real, reimpl);
+        let payload_ptr = ztawardmgr::award_payload_ptr(id);
+        let pointed = (payload_ptr != 0).then(|| (get_from_memory::<i32>(payload_ptr), get_from_memory::<i32>(payload_ptr + 4)));
+
+        if real != reimpl || real != pointed {
+            error!("{} mismatch for id={}: real={:?}, reimpl={:?}, pointed={:?}", test_name, id, real, reimpl, pointed);
             if let Some(log_file) = failure_log {
                 let _ =
-                    log_file.write_all(format!("Test Failed {}: id={}, real={:?}, reimpl={:?}\n", test_name, id, real, reimpl).as_bytes());
+                    log_file.write_all(format!("Test Failed {}: id={}, real={:?}, reimpl={:?}, pointed={:?}\n", test_name, id, real, reimpl, pointed).as_bytes());
             }
             fail_flag = true;
         }

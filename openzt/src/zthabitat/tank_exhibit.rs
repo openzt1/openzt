@@ -1586,6 +1586,22 @@ impl ZTTankExhibit {
         if flagged.is_empty() {
             return true;
         }
+        // Diagnostic: a sell-off prompt appearing with no player action
+        if confirm {
+            let entities: Vec<String> = flagged
+                .iter()
+                .filter(|&&entity| entity != 0)
+                .map(|&entity| format!("{} at {entity:#x}", unsafe { crate::util::ref_from_memory::<crate::ztworldmgr::BFEntity>(entity) }.name()))
+                .collect();
+            tracing::info!(
+                "sell-off prompt: tank {this:#x} mode {mode} water level {} filled {} show info {:#x} entities [{}]\n{}",
+                self.get_water_level(),
+                self.is_filled,
+                self.habitat.zt_show_info_ptr,
+                entities.join(", "),
+                std::backtrace::Backtrace::force_capture()
+            );
+        }
         if confirm && !Self::confirm_sell_off() {
             return false;
         }
@@ -2262,7 +2278,11 @@ impl ZTTankExhibit {
         let base = get_module_base("zoo.exe") as u32;
         let bfuimgr = base + RVA_GLOBAL_BFUIMGR;
         let dialog_name = (base + CONFIRM_DIALOG_NAME_RVA) as *const i8;
-        unsafe { CONFIRM_DIALOG_1.hooked()(bfuimgr as *const u32, SELL_OFF_MESSAGE_ID as i32, std::ptr::null(), 1, dialog_name, 1, 0, 0, 0) == 1 }
+        // Diagnostic: every route to the sell-off prompt passes here
+        tracing::info!("sell-off dialog opening\n{}", std::backtrace::Backtrace::force_capture());
+        let accepted = unsafe { CONFIRM_DIALOG_1.hooked()(bfuimgr as *const u32, SELL_OFF_MESSAGE_ID as i32, std::ptr::null(), 1, dialog_name, 1, 0, 0, 0) == 1 };
+        tracing::info!("sell-off dialog answered, accepted: {accepted}");
+        accepted
     }
 
     /// Ports `ZTTankExhibit::loadProperties` (`0x00463a0e`): reads the tank settings globals out of
