@@ -73,6 +73,11 @@ pub(crate) mod display_message_recorder;
 #[cfg(target_os = "windows")]
 pub(crate) mod alert_recorder;
 
+/// Redirects `BFUIMgr::configureAndShowDialog` into an in-memory record - lets the live scenario dump tick goals whose
+/// triggers open a popup.
+#[cfg(target_os = "windows")]
+pub(crate) mod scenario_dialog_recorder;
+
 /// Redirects a self-removing tank filter's map view calls (`getMapview`, `prepareToDeleteEntity`, `addUndoAction`) into an
 /// in-memory record - lets the live `ZTTankFilter::update` comparison reach the undo path without a real undo action
 /// that would delete a standalone entity.
@@ -111,6 +116,7 @@ pub fn init() {
         io_redirect::init();
         display_message_recorder::init();
         alert_recorder::init();
+        scenario_dialog_recorder::init();
         map_view_recorder::init();
         generate_faces_recorder::init();
 

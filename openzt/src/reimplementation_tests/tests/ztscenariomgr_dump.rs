@@ -1,0 +1,534 @@
+//! `ZTSCENARIO_LOAD_DUMP`: loads real campaign scenarios into the live `GLOBAL_ZTScenarioMgr`, ticks them, saves,
+//! reloads and writes a text dump of every goal's decoded fields and states. The dump of a run with the scenario
+//! detours off (`OPENZT_DETOURS_OFF=*`) is the vanilla baseline; later stages replay the same scenarios with their
+//! ports on and compare against it with `OPENZT_TEST_SCENARIO_BASELINE`.
+//!
+//! Environment:
+//! - `OPENZT_TEST_SCENARIO`: comma-separated scenario names (`scn36`, `scn19`, ...) or paths (`freeform/beach.scn`),
+//!   `live` for the goals the loaded zoo already has, and `all` for `live` plus every scenario in the plan's coverage
+//!   table and a set of freeform maps. Unset or empty: the test
+//!   passes without doing anything, because beginning a scenario replaces the live world.
+//! - `OPENZT_TEST_SCENARIO_DUMP`: where the dump goes (default `openzt_scenario_dump.txt` beside the test log).
+//! - `OPENZT_TEST_SCENARIO_BASELINE`: a dump to compare against line by line; any difference fails the test.
+//!
+//! The dump holds game-derived text (goal texts, section names), so it stays outside the repository.
+//!
+//! `BFScenarioMgr::update` calls `endScenario` when a goal is won or lost, and that opens the result dialog. While
+//! ticking, the live manager's vtable is swapped for a copy whose `endScenario` slot only counts the call.
+
+use std::ffi::CString;
+use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use openzt_detour::generated::standalone::{FCLOSE, FOPEN};
+use openzt_detour::generated::ztscenariosimplegoal::EVAL;
+use tracing::{error, info};
+
+use crate::globals::get_module_base;
+use crate::reimplementation_tests::harness::{finish_test, write_success_line};
+use crate::reimplementation_tests::scenario_dialog_recorder;
+use crate::util::{get_from_memory, save_to_memory, virtual_method};
+use crate::vanilla_string::{c_string_bytes, object_bytes};
+
+const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x00638ff8 - 0x400000;
+
+const VTABLE_SIMPLE_GOAL: u32 = 0x0063_5510;
+const VTABLE_COMPLEX_GOAL: u32 = 0x0063_52f8;
+const VTABLE_CHAIN_GOAL: u32 = 0x0063_52cc;
+const VTABLE_TIMER: u32 = 0x0063_54e4;
+
+const MGR_TICK_MS: u32 = 0x14;
+const MGR_PATH: u32 = 0x24;
+const MGR_STATE: u32 = 0x30;
+const MGR_GOALS_BEGIN: u32 = 0x34;
+const MGR_GOALS_END: u32 = 0x38;
+
+const SLOT_LOAD_SCENARIO: u32 = 0x4;
+const SLOT_BEGIN_SCENARIO: u32 = 0xc;
+const SLOT_END_SCENARIO: u32 = 0x18;
+const SLOT_ABORT_SCENARIO: u32 = 0x1c;
+const SLOT_UPDATE: u32 = 0x20;
+const SLOT_SAVE: u32 = 0x24;
+const SLOT_LOAD: u32 = 0x28;
+const MGR_VTABLE_SLOTS: usize = 12;
+
+const GOAL_SLOT_UPDATE: u32 = 0x4;
+const GOAL_SLOT_GET_STATE: u32 = 0x8;
+
+/// A version above every layout split in the scenario save format.
+const SAVE_VERSION: u32 = 0x62;
+
+const TICKS: u32 = 3;
+const TICK_MS: u32 = 1600;
+
+/// The scenarios the plan's coverage table names.
+const COVERAGE_SCENARIOS: &[&str] = &["scn36", "scn19", "scn32", "scn27", "scn11", "scn44", "scn24", "scn31", "scn30", "scn34", "scn13", "scn20", "scn43"];
+
+/// Freeform maps, which run the same engine from `freeform/<map>.scn` and pull in the donation, award and unlock goals.
+const FREEFORM_SCENARIOS: &[&str] = &["freeform/beach.scn", "freeform/med_kids.scn", "freeform/dinolrg.scn", "freeform/under.scn", "freeform/ancient.scn"];
+
+static END_SCENARIO_CALLS: AtomicU32 = AtomicU32::new(0);
+
+extern "thiscall" fn counting_end_scenario(_this: u32) -> u32 {
+    END_SCENARIO_CALLS.fetch_add(1, Ordering::SeqCst);
+    0
+}
+
+/// Points the manager at a vtable copy whose `endScenario` only counts, and puts the real vtable back on drop.
+struct EndScenarioStub {
+    mgr: u32,
+    real_vtable: u32,
+}
+
+impl EndScenarioStub {
+    fn install(mgr: u32) -> Self {
+        let real_vtable = get_from_memory::<u32>(mgr);
+        let mut copy: Box<[u32; MGR_VTABLE_SLOTS]> = Box::new([0; MGR_VTABLE_SLOTS]);
+        for (index, slot) in copy.iter_mut().enumerate() {
+            *slot = get_from_memory::<u32>(real_vtable + index as u32 * 4);
+        }
+        copy[(SLOT_END_SCENARIO / 4) as usize] = counting_end_scenario as *const () as usize as u32;
+        let copy = Box::leak(copy);
+        save_to_memory(mgr, copy.as_ptr() as u32);
+        END_SCENARIO_CALLS.store(0, Ordering::SeqCst);
+        Self { mgr, real_vtable }
+    }
+
+    fn end_calls(&self) -> u32 {
+        END_SCENARIO_CALLS.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for EndScenarioStub {
+    fn drop(&mut self) {
+        save_to_memory(self.mgr, self.real_vtable);
+    }
+}
+
+fn mgr_ptr() -> u32 {
+    get_from_memory::<u32>(get_module_base("zoo.exe") as u32 + GLOBAL_ZTSCENARIOMGR_RVA)
+}
+
+fn low_byte(value: u32) -> bool {
+    value & 0xff != 0
+}
+
+fn load_scenario(mgr: u32, path: &CString) -> bool {
+    let call: unsafe extern "thiscall" fn(u32, *const i8) -> u32 = unsafe { virtual_method(mgr, SLOT_LOAD_SCENARIO) };
+    low_byte(unsafe { call(mgr, path.as_ptr()) })
+}
+
+fn begin_scenario(mgr: u32, cash: i32) -> bool {
+    let call: unsafe extern "thiscall" fn(u32, i32) -> u32 = unsafe { virtual_method(mgr, SLOT_BEGIN_SCENARIO) };
+    low_byte(unsafe { call(mgr, cash) })
+}
+
+fn abort_scenario(mgr: u32) {
+    let call: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(mgr, SLOT_ABORT_SCENARIO) };
+    unsafe { call(mgr) };
+}
+
+fn update_manager(mgr: u32, elapsed_ms: u32) {
+    let call: unsafe extern "thiscall" fn(u32, u32) = unsafe { virtual_method(mgr, SLOT_UPDATE) };
+    unsafe { call(mgr, elapsed_ms) };
+}
+
+fn save_manager(mgr: u32, file: u32) -> bool {
+    let call: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(mgr, SLOT_SAVE) };
+    low_byte(unsafe { call(mgr, file) })
+}
+
+fn load_manager(mgr: u32, file: u32, version: u32) -> bool {
+    let call: unsafe extern "thiscall" fn(u32, u32, u32) -> u32 = unsafe { virtual_method(mgr, SLOT_LOAD) };
+    low_byte(unsafe { call(mgr, file, version) })
+}
+
+fn goal_state(goal: u32) -> u32 {
+    let call: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(goal, GOAL_SLOT_GET_STATE) };
+    unsafe { call(goal) }
+}
+
+fn update_goal(goal: u32, elapsed_ms: u32) {
+    let call: unsafe extern "thiscall" fn(u32, u32) = unsafe { virtual_method(goal, GOAL_SLOT_UPDATE) };
+    unsafe { call(goal, elapsed_ms) };
+}
+
+fn goals(mgr: u32) -> Vec<u32> {
+    let (begin, end) = (get_from_memory::<u32>(mgr + MGR_GOALS_BEGIN), get_from_memory::<u32>(mgr + MGR_GOALS_END));
+    if begin == 0 || end < begin {
+        return Vec::new();
+    }
+    (begin..end).step_by(4).map(get_from_memory::<u32>).collect()
+}
+
+fn children(complex_goal: u32) -> Vec<u32> {
+    let (begin, end) = (get_from_memory::<u32>(complex_goal + 4), get_from_memory::<u32>(complex_goal + 8));
+    if begin == 0 || end < begin {
+        return Vec::new();
+    }
+    (begin..end).step_by(4).map(get_from_memory::<u32>).collect()
+}
+
+fn text(address: u32) -> String {
+    format!("{:?}", String::from_utf8_lossy(&object_bytes(address)))
+}
+
+fn section_name(goal: u32) -> String {
+    let name = get_from_memory::<u32>(goal + 8);
+    if name == 0 {
+        return "<none>".to_string();
+    }
+    let bytes: Vec<u8> = c_string_bytes(name).into_iter().take(64).collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Appends one goal, and for a group or chain its children, with every decoded field. `eval` is the goal's current
+/// rule value for a simple goal.
+fn dump_goal(out: &mut String, goal: u32, label: &str, depth: usize) {
+    let indent = "  ".repeat(depth);
+    let vtable = get_from_memory::<u32>(goal);
+    let state = goal_state(goal);
+    match vtable {
+        VTABLE_SIMPLE_GOAL => {
+            let field = |offset: u32| get_from_memory::<i32>(goal + offset);
+            let eval = unsafe { EVAL.hooked()(goal as *const u32) };
+            let _ = writeln!(
+                out,
+                "{indent}goal {label} simple section={} rulea={} ruleb={} type={} value={} arga={} argb={} sticky={} hidden={} optional={} \
+                 trulea={} truleb={} targa={} targb={} state={} getState={state} eval={eval} text={}",
+                section_name(goal),
+                field(0xc),
+                field(0x10),
+                field(0x14),
+                field(0x18),
+                field(0x1c),
+                field(0x20),
+                field(0x24),
+                field(0x28),
+                field(0x2c),
+                field(0x30),
+                field(0x34),
+                field(0x38),
+                field(0x3c),
+                field(0x40),
+                text(goal + 0x44),
+            );
+        }
+        VTABLE_COMPLEX_GOAL | VTABLE_CHAIN_GOAL => {
+            let kind = if vtable == VTABLE_CHAIN_GOAL { "chain" } else { "group" };
+            let kids = children(goal);
+            let _ = writeln!(
+                out,
+                "{indent}goal {label} {kind} children={} state={} getState={state} optional={}",
+                kids.len(),
+                get_from_memory::<i32>(goal + 0x10),
+                get_from_memory::<i32>(goal + 0x14),
+            );
+            for (index, child) in kids.into_iter().enumerate() {
+                dump_goal(out, child, &format!("{label}.{index}"), depth + 1);
+            }
+        }
+        VTABLE_TIMER => {
+            let _ = writeln!(
+                out,
+                "{indent}goal {label} timer state={} getState={state} months={} display={} text={} icon={}",
+                get_from_memory::<i32>(goal + 4),
+                get_from_memory::<i32>(goal + 8),
+                timer_display(goal),
+                text(goal + 0x10),
+                text(goal + 0x1c),
+            );
+        }
+        other => {
+            let _ = writeln!(out, "{indent}goal {label} unknown vtable {other:#010x} getState={state}");
+        }
+    }
+}
+
+/// The timer's display flag. Vanilla's constructor never writes it, so a timer without a `display` key holds whatever
+/// the allocator left there; a timer with no duration is never shown, so only a timed one reports it.
+fn timer_display(goal: u32) -> String {
+    if get_from_memory::<i32>(goal + 8) <= 0 {
+        return "n/a".to_string();
+    }
+    get_from_memory::<u8>(goal + 0xc).to_string()
+}
+
+fn dump_manager(out: &mut String, mgr: u32) {
+    let goals = goals(mgr);
+    let _ = writeln!(
+        out,
+        "manager state={} tick_ms={} path={} goals={}",
+        get_from_memory::<i32>(mgr + MGR_STATE),
+        get_from_memory::<u32>(mgr + MGR_TICK_MS),
+        text(mgr + MGR_PATH),
+        goals.len()
+    );
+    for (index, goal) in goals.into_iter().enumerate() {
+        dump_goal(out, goal, &index.to_string(), 1);
+    }
+}
+
+/// The dump without `eval=` values, which follow the live world and so legitimately change when a scenario is reloaded.
+fn without_eval(dump: &str) -> String {
+    dump.lines()
+        .map(|line| line.split(' ').filter(|token| !token.starts_with("eval=")).collect::<Vec<_>>().join(" "))
+        .collect::<Vec<_>>()
+        .join("
+")
+}
+
+/// Captures dialog requests for as long as it lives.
+struct DialogCapture;
+
+impl DialogCapture {
+    fn start() -> Self {
+        scenario_dialog_recorder::begin_capture();
+        Self
+    }
+}
+
+impl Drop for DialogCapture {
+    fn drop(&mut self) {
+        scenario_dialog_recorder::end_capture();
+    }
+}
+
+/// Writes the dialogs requested since the last call, if any, as a line for the step just run.
+fn note_dialogs(out: &mut String, step: &str) {
+    let dialogs = scenario_dialog_recorder::take_recorded();
+    if !dialogs.is_empty() {
+        let _ = writeln!(out, "dialogs during {step}: {dialogs:?}");
+    }
+}
+
+fn collect_states(goal: u32, states: &mut Vec<u32>) {
+    states.push(goal_state(goal));
+    if matches!(get_from_memory::<u32>(goal), VTABLE_COMPLEX_GOAL | VTABLE_CHAIN_GOAL) {
+        for child in children(goal) {
+            collect_states(child, states);
+        }
+    }
+}
+
+fn state_line(mgr: u32) -> String {
+    let mut states = Vec::new();
+    for goal in goals(mgr) {
+        collect_states(goal, &mut states);
+    }
+    format!("{states:?}")
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, &byte| (hash ^ byte as u64).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+fn save_file_path() -> std::path::PathBuf {
+    std::env::temp_dir().join("openzt_scenario_save.bin")
+}
+
+/// Saves the manager to a real file and returns what it wrote.
+fn save_to_file(mgr: u32) -> Result<Vec<u8>, String> {
+    let path = CString::new(save_file_path().to_string_lossy().into_owned()).map_err(|e| e.to_string())?;
+    let file = unsafe { FOPEN.original()(path.as_ptr() as u32, c"wb".as_ptr()) };
+    if file.is_null() {
+        return Err("fopen for writing failed".to_string());
+    }
+    let saved = save_manager(mgr, file as u32);
+    unsafe { FCLOSE.original()(file) };
+    if !saved {
+        return Err("save reported failure".to_string());
+    }
+    std::fs::read(save_file_path()).map_err(|e| e.to_string())
+}
+
+fn load_from_file(mgr: u32) -> Result<(), String> {
+    let path = CString::new(save_file_path().to_string_lossy().into_owned()).map_err(|e| e.to_string())?;
+    let file = unsafe { FOPEN.original()(path.as_ptr() as u32, c"rb".as_ptr()) };
+    if file.is_null() {
+        return Err("fopen for reading failed".to_string());
+    }
+    let loaded = load_manager(mgr, file as u32, SAVE_VERSION);
+    unsafe { FCLOSE.original()(file) };
+    if loaded { Ok(()) } else { Err("load reported failure".to_string()) }
+}
+
+/// Loads, begins, ticks, saves and reloads one scenario, appending everything observed to `out`. Returns the
+/// problems that make the run unusable as a baseline.
+fn run_scenario(out: &mut String, mgr: u32, name: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    let _ = writeln!(out, "== {name} ==");
+    let path = if name.contains('/') { name.to_string() } else { format!("scenario/{name}/{name}.scn") };
+    let c_path = CString::new(path.clone()).expect("scenario path has no NUL");
+    let _capture = DialogCapture::start();
+
+    flush_progress(out, &format!("{name} abortScenario + loadScenario"));
+    abort_scenario(mgr);
+    if !load_scenario(mgr, &c_path) {
+        let _ = writeln!(out, "loadScenario({path}) failed");
+        problems.push(format!("{name}: loadScenario failed"));
+        return problems;
+    }
+    let _ = writeln!(out, "loadScenario({path}) ok");
+    note_dialogs(out, "loadScenario");
+    flush_progress(out, &format!("{name} beginScenario"));
+    if !begin_scenario(mgr, -1) {
+        let _ = writeln!(out, "beginScenario(-1) failed");
+        problems.push(format!("{name}: beginScenario failed"));
+        return problems;
+    }
+    let _ = writeln!(out, "beginScenario(-1) ok");
+    note_dialogs(out, "beginScenario");
+    flush_progress(out, &format!("{name} dump after begin"));
+
+    let mut before_save = String::new();
+    dump_manager(&mut before_save, mgr);
+    out.push_str(&before_save);
+
+    {
+        let stub = EndScenarioStub::install(mgr);
+        for tick in 1..=TICKS {
+            flush_progress(out, &format!("{name} tick {tick}"));
+            update_manager(mgr, TICK_MS);
+            note_dialogs(out, &format!("tick {tick}"));
+            let _ = writeln!(
+                out,
+                "tick {tick}: update({TICK_MS}) manager state={} endScenario calls={} states={}",
+                get_from_memory::<i32>(mgr + MGR_STATE),
+                stub.end_calls(),
+                state_line(mgr)
+            );
+        }
+        let goals = goals(mgr);
+        for goal in &goals {
+            update_goal(*goal, TICK_MS);
+        }
+        note_dialogs(out, "direct goal update");
+        let _ = writeln!(out, "direct goal update({TICK_MS}) states={}", state_line(mgr));
+    }
+
+    let mut ticked = String::new();
+    dump_manager(&mut ticked, mgr);
+    let _ = writeln!(out, "after ticks:");
+    out.push_str(&ticked);
+
+    flush_progress(out, &format!("{name} save"));
+    match save_to_file(mgr) {
+        Ok(bytes) => {
+            let _ = writeln!(out, "save: {} bytes, fnv1a={:016x}", bytes.len(), fnv1a(&bytes));
+        }
+        Err(message) => {
+            let _ = writeln!(out, "save failed: {message}");
+            problems.push(format!("{name}: {message}"));
+            return problems;
+        }
+    }
+
+    flush_progress(out, &format!("{name} abort + reload"));
+    abort_scenario(mgr);
+    let _ = writeln!(out, "abortScenario: manager state={} goals={}", get_from_memory::<i32>(mgr + MGR_STATE), goals(mgr).len());
+    if let Err(message) = load_from_file(mgr) {
+        let _ = writeln!(out, "reload failed: {message}");
+        problems.push(format!("{name}: reload {message}"));
+        return problems;
+    }
+    note_dialogs(out, "reload");
+    let mut reloaded = String::new();
+    dump_manager(&mut reloaded, mgr);
+    if without_eval(&reloaded) == without_eval(&ticked) {
+        let _ = writeln!(out, "reload: identical to the dump after ticks (ignoring eval)");
+    } else {
+        let _ = writeln!(out, "reload: differs from the dump after ticks (ignoring eval):");
+        out.push_str(&reloaded);
+    }
+    problems
+}
+
+/// Rewrites the dump file with everything so far plus a marker for the step about to run, so a hang leaves the
+/// last step behind.
+fn flush_progress(out: &str, next_step: &str) {
+    let _ = std::fs::write(dump_path(), format!("{out}-- next: {next_step}
+"));
+}
+
+fn requested_scenarios(spec: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for part in spec.split(',').map(str::trim).filter(|part| !part.is_empty()) {
+        if part == "all" {
+            names.push("live".to_string());
+            names.extend(COVERAGE_SCENARIOS.iter().map(|name| name.to_string()));
+            names.extend(FREEFORM_SCENARIOS.iter().map(|name| name.to_string()));
+        } else {
+            names.push(part.to_string());
+        }
+    }
+    names
+}
+
+fn dump_path() -> std::path::PathBuf {
+    if let Ok(path) = std::env::var("OPENZT_TEST_SCENARIO_DUMP") {
+        return path.into();
+    }
+    match std::env::var("OPENZT_TEST_LOG") {
+        Ok(log) => std::path::PathBuf::from(log).with_file_name("openzt_scenario_dump.txt"),
+        Err(_) => r"C:\Program Files (x86)\Microsoft Games\Zoo Tycoon\openzt_scenario_dump.txt".into(),
+    }
+}
+
+/// The first line where `actual` and `baseline` differ, for a failure message.
+fn first_difference(actual: &str, baseline: &str) -> Option<String> {
+    let (mut actual_lines, mut baseline_lines) = (actual.lines(), baseline.lines());
+    for number in 1.. {
+        match (actual_lines.next(), baseline_lines.next()) {
+            (None, None) => return None,
+            (a, b) if a == b => {}
+            (a, b) => return Some(format!("line {number}: got {:?}, baseline {:?}", a.unwrap_or("<end>"), b.unwrap_or("<end>"))),
+        }
+    }
+    None
+}
+
+pub(crate) fn run_ztscenario_load_dump_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENARIO_LOAD_DUMP";
+    let spec = std::env::var("OPENZT_TEST_SCENARIO").unwrap_or_default();
+    let names = requested_scenarios(&spec);
+    if names.is_empty() {
+        write_success_line(failure_log, test_name);
+        return false;
+    }
+    let mgr = mgr_ptr();
+    if mgr == 0 {
+        return finish_test(test_name, vec!["GLOBAL_ZTScenarioMgr is null".to_string()], failure_log);
+    }
+
+    let mut failures: Vec<String> = Vec::new();
+    let mut out = String::new();
+    for name in &names {
+        if name == "live" {
+            let _ = writeln!(out, "== live ==");
+            dump_manager(&mut out, mgr);
+        } else {
+            failures.extend(run_scenario(&mut out, mgr, name));
+        }
+        info!("{test_name}: finished {name}");
+    }
+
+    let path = dump_path();
+    if let Err(e) = std::fs::write(&path, &out) {
+        failures.push(format!("could not write {}: {e}", path.display()));
+    } else {
+        info!("{test_name}: dump written to {}", path.display());
+    }
+    if let Ok(baseline_path) = std::env::var("OPENZT_TEST_SCENARIO_BASELINE") {
+        match std::fs::read_to_string(&baseline_path) {
+            Ok(baseline) => {
+                if let Some(difference) = first_difference(&out, &baseline) {
+                    error!("{test_name}: differs from {baseline_path}: {difference}");
+                    failures.push(format!("differs from {baseline_path}, {difference}"));
+                }
+            }
+            Err(e) => failures.push(format!("could not read baseline {baseline_path}: {e}")),
+        }
+    }
+    finish_test(test_name, failures, failure_log)
+}

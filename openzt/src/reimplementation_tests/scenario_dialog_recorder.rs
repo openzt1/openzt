@@ -1,0 +1,54 @@
+//! Redirects `BFUIMgr::configureAndShowDialog` (what `ZTScenarioSimpleGoal::doDialog` calls) into an in-memory
+//! record of the dialog text while a capture window is open, so a live scenario run can tick goals whose triggers
+//! open a popup without the battery stopping on it. Same thread-local capture-window shape as
+//! `display_message_recorder.rs`.
+
+use std::cell::{Cell, RefCell};
+use std::ffi::c_void;
+
+use openzt_detour::generated::bfuimgr::CONFIGURE_AND_SHOW_DIALOG;
+use openzt_detour_macro::detour_mod;
+
+use crate::vanilla_string::c_string_bytes;
+
+thread_local! {
+    static ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static RECORDED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn begin_capture() {
+    RECORDED.with(|r| r.borrow_mut().clear());
+    ACTIVE.with(|a| a.set(true));
+}
+
+/// Stops capturing and returns the text of every dialog requested since `begin_capture`.
+pub fn end_capture() -> Vec<String> {
+    ACTIVE.with(|a| a.set(false));
+    RECORDED.with(|r| std::mem::take(&mut *r.borrow_mut()))
+}
+
+/// Returns what has been recorded so far and keeps capturing.
+pub fn take_recorded() -> Vec<String> {
+    RECORDED.with(|r| std::mem::take(&mut *r.borrow_mut()))
+}
+
+#[detour_mod]
+mod detours {
+    use super::*;
+
+    #[detour(CONFIGURE_AND_SHOW_DIALOG)]
+    unsafe extern "thiscall" fn configure_and_show_dialog(this: *const u32, config: *const c_void, text: *const i8, flag: bool) -> *const i16 {
+        if ACTIVE.with(|a| a.get()) {
+            let bytes: Vec<u8> = c_string_bytes(text as u32).into_iter().take(160).collect();
+            RECORDED.with(|r| r.borrow_mut().push(String::from_utf8_lossy(&bytes).into_owned()));
+            return std::ptr::null();
+        }
+        unsafe { CONFIGURE_AND_SHOW_DIALOG_DETOUR.call(this, config, text, flag) }
+    }
+}
+
+pub fn init() {
+    if let Err(e) = unsafe { detours::init_detours() } {
+        tracing::error!("Failed to initialise scenario_dialog_recorder detours: {e:?}");
+    }
+}
