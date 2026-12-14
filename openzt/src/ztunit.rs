@@ -14,7 +14,7 @@
 //! `satisfiers` (targets, predators, satisfier searches), `buildings` and `building_list` (the building the unit uses
 //! and the vanilla list of buildings), `shows` (shows and tricks) and `messages` (the event messages).
 
-mod building_list;
+pub(crate) mod building_list;
 mod buildings;
 mod movement;
 mod satisfiers;

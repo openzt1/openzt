@@ -6,7 +6,7 @@
 //! **directly-embedded** struct at a fixed address (`0x006390e8`), not a pointer to a heap allocation - see
 //! `private/docs/vtables/ZTAwardMgr.md`. A full decompile-corpus grep found exactly two external callers
 //! that read its fields directly (bypassing any method call): `ZTScenarioSimpleGoal::eval`'s case `0xb`
-//! arm (see [`award_count_override`]) and `_showAwards` (see [`show_awards_detour`]) - both are
+//! arm (now `ztscenario::eval`'s `eval01`, over [`earned_count`]) and `_showAwards` (see [`show_awards_detour`]) - both are
 //! reimplemented/detoured here too, closing the surface; every other caller goes through a plain method
 //! call and is layout-agnostic. The constructor/destructor are therefore left un-detoured (vanilla's own
 //! copy of the tree/vector becomes inert dead weight, never read or written by any of the code below),
@@ -29,11 +29,10 @@ use tracing::error;
 
 use crate::{
     encoding_utils::decode_game_text,
-    globals::{get_module_base, globals},
+    globals::get_module_base,
     resource_manager::lazyresourcemap::get_file,
     string_registry::load_string_by_id,
-    util::{get_from_memory, ref_from_memory, ZTBufferString},
-    zoostatus::ZooStatus,
+    util::ZTBufferString,
 };
 
 /// One entry in the `award*.cfg` catalogue - rebuilt from resources by [`start`] every load, never
@@ -261,27 +260,6 @@ pub fn start() -> bool {
     any
 }
 
-/// The `ZTGameMgr` field offsets `ZTScenarioSimpleGoal::eval`'s case `0xb` reads directly, per
-/// `ZTScenarioSimpleGoal_eval.c:52-53` - both fall inside `ztgamemgr.rs`'s existing `pad9` gap, so no
-/// struct changes are needed; their true meaning is unconfirmed and out of scope here.
-const GOAL_KIND_OFFSET: u32 = 0xc;
-const GOAL_SUBMETRIC_OFFSET: u32 = 0x10;
-const GOAL_THRESHOLD_OFFSET: u32 = 0x1c;
-const AWARD_COUNT_SUBMETRIC: i32 = 0xb;
-const NUMERIC_STAT_GOAL_KIND: i32 = 1;
-
-fn elapsed_metric(game_mgr_ptr: u32) -> i32 {
-    let zoo_status = unsafe { ref_from_memory::<ZooStatus>((game_mgr_ptr + 0x10) as *const u32) };
-    zoo_status.current_month_index + zoo_status.current_year_index * 12
-}
-
-/// Pure gate for `ZTScenarioSimpleGoal::eval`'s case `0xb` arm, isolated for testing without touching
-/// live memory. Matches `ZTScenarioSimpleGoal_eval.c` lines 44-94: goal kind `1` (`mbr_0xc`), submetric
-/// `0xb` (`mbr_0x10`), a live `GLOBAL_ZTGameMgr`, and the goal's threshold (`mbr_0x1c`) already reached.
-fn should_report_award_count(kind: i32, submetric: i32, threshold: i32, game_mgr_ptr: u32, elapsed: i32) -> bool {
-    kind == NUMERIC_STAT_GOAL_KIND && submetric == AWARD_COUNT_SUBMETRIC && game_mgr_ptr != 0 && threshold <= elapsed
-}
-
 /// Registers this module's live detours: `ZTAwardMgr`'s own methods and `_showAwards`.
 pub fn init() {
     award_mgr_detours::init();
@@ -337,18 +315,6 @@ mod award_mgr_detours {
             error!("Failed to initialise ztawardmgr own-method detours: {e:?}");
         }
     }
-}
-
-/// `ZTScenarioSimpleGoal::eval`'s case `0xb` arm (`rulea` 1, `ruleb` 0xb): the earned award count, once the
-/// goal's threshold is reached. `None` for any other goal. Vanilla's arm reads `ZTAwardMgr`'s raw fields, so
-/// `ztscenario`'s `eval` override asks here first.
-pub(crate) fn award_count_override(goal: u32) -> Option<i32> {
-    let kind = get_from_memory::<i32>(goal + GOAL_KIND_OFFSET);
-    let submetric = get_from_memory::<i32>(goal + GOAL_SUBMETRIC_OFFSET);
-    let threshold = get_from_memory::<i32>(goal + GOAL_THRESHOLD_OFFSET);
-    let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
-    let elapsed = if game_mgr_ptr != 0 { elapsed_metric(game_mgr_ptr) } else { 0 };
-    should_report_award_count(kind, submetric, threshold, game_mgr_ptr, elapsed).then(earned_count)
 }
 
 /// Reimplementation of the free function `_showAwards`, which iterates `ZTAwardMgr`'s earned-id vector
@@ -454,6 +420,7 @@ pub(crate) mod show_awards_detour {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     use super::*;
+    use crate::util::get_from_memory;
 
     /// RVA of the real singleton `GLOBAL_ZTAwardMgr` embedded object (`0x006390e8` raw VA minus the
     /// `0x400000` preferred base).
@@ -540,15 +507,5 @@ mod tests {
         insert_sorted_unique(&mut ids, 0);
         insert_sorted_unique(&mut ids, -1);
         assert_eq!(ids, vec![0, -1]);
-    }
-
-    #[test]
-    fn should_report_award_count_requires_every_condition() {
-        assert!(should_report_award_count(1, 0xb, 10, 0x1000, 10));
-        assert!(should_report_award_count(1, 0xb, 10, 0x1000, 20));
-        assert!(!should_report_award_count(0, 0xb, 10, 0x1000, 10), "wrong goal kind");
-        assert!(!should_report_award_count(1, 0xa, 10, 0x1000, 10), "wrong submetric");
-        assert!(!should_report_award_count(1, 0xb, 10, 0, 10), "null game mgr");
-        assert!(!should_report_award_count(1, 0xb, 11, 0x1000, 10), "threshold not yet reached");
     }
 }

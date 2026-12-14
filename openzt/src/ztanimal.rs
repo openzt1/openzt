@@ -952,7 +952,7 @@ impl ZTAnimal {
 
     /// The rating of the habitat the animal stands in (`getHabitatRating` through vanilla, on the habitat from the
     /// vtable's habitat slot).
-    fn habitat_rating(self) -> i32 {
+    pub(crate) fn habitat_rating(self) -> i32 {
         let habitat = call_slot_0(self.0, slots::HABITAT);
         self.habitat_rating_in(habitat)
     }

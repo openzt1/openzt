@@ -16,14 +16,14 @@ use crate::{
 };
 
 /// A vanilla `list<ZTBuilding*>` filled by `getBuildingList`.
-pub(super) struct BuildingList {
+pub(crate) struct BuildingList {
     /// The list object: a pointer to its sentinel node.
     sentinel: u32,
 }
 
 impl BuildingList {
     /// The buildings of the name held by the vanilla string at `name` (a `{begin, end, cap}` object).
-    pub(super) fn named(name: *const i32) -> Self {
+    pub(crate) fn named(name: *const i32) -> Self {
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
         let allocator_dummy: u8 = 0;
         let mut list: u32 = 0;
@@ -35,7 +35,7 @@ impl BuildingList {
     }
 
     /// The buildings of `text`, spelled in a temporary vanilla string that is freed before returning.
-    pub(super) fn named_text(text: &[u8]) -> Self {
+    pub(crate) fn named_text(text: &[u8]) -> Self {
         let mut name = [0u32; 3];
         unsafe { BASIC_STRING_RANGE.hooked()(name.as_mut_ptr() as *const c_void, text.as_ptr() as *const u32, text.as_ptr().add(text.len()) as i32) };
         let list = Self::named(name.as_ptr() as *const i32);
@@ -44,7 +44,7 @@ impl BuildingList {
     }
 
     /// The building pointers in list order. The next link is read before a node is yielded.
-    pub(super) fn buildings(&self) -> impl Iterator<Item = u32> {
+    pub(crate) fn buildings(&self) -> impl Iterator<Item = u32> {
         NodeList::words(self.sentinel).nodes().map(vanilla_list::value)
     }
 }

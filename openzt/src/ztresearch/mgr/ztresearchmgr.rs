@@ -171,6 +171,28 @@ impl ZTResearchMgr {
             .find(|program| program.id == id)
     }
 
+    /// `ZTResearchMgr::isCompleted(id)` (`0x0060ab1c`, no `generated.rs` entry; named from the macOS build): whether the
+    /// program or category with `id` is complete. The first branch, category or program that matches wins, in that order
+    /// per branch. A category is complete when all its programs are, a program when its progress has reached its cost.
+    /// A branch id never reads as complete: `ZTResearchBranch::isCompleted` (`0x0061a565`) ANDs its categories onto a
+    /// result that starts at `false`, so it is always `false` (the macOS build ignores the categories and returns 0).
+    pub fn is_completed(&self, id: i32) -> bool {
+        for branch in self.branches() {
+            if branch.id == id {
+                return false;
+            }
+            for category in branch.categories() {
+                if category.id == id {
+                    return category.programs().all(|program| program.is_complete());
+                }
+                if let Some(program) = category.programs().find(|program| program.id == id) {
+                    return program.is_complete();
+                }
+            }
+        }
+        false
+    }
+
     /// Reimplementation of `OOAnalyzer::ZTResearchMgr::setEffectDiscount`: applies a percentage
     /// discount to the `target_cost` of every program whose effect kind matches `kind`.
     pub fn set_effect_discount(&self, kind: ZTResearchEffectKind, discount_pct: i32) {

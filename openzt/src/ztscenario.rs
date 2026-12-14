@@ -1,11 +1,12 @@
 //! The scenario engine: `ZTScenarioSimpleGoal`'s goal evaluation.
 //!
 //! `ZTScenarioSimpleGoal::eval` computes the current value of a goal's rule (`rulea`, `ruleb`, `arga`,
-//! `argb`). Only the arms that read state held in Rust are replaced here; every other rule runs vanilla.
+//! `argb`); [`eval`] ports it and its helpers whole, and [`goals`] the goal constructors and destructors.
 //!
 //! Vanilla's two show arms walk the registered show tree at `ZTShowMgr+0x28`. Registered shows live in
-//! [`crate::ztshowmgr`]'s store and that tree stays empty, so both arms are ported over the store.
+//! [`crate::ztshowmgr`]'s store and that tree stays empty, so both arms are ported over the store, here.
 
+pub(crate) mod eval;
 pub(crate) mod goals;
 
 use crate::globals::globals;
@@ -14,13 +15,9 @@ use crate::ztshow::{collect_pending_script_nodes, find_or_insert_pending_script_
 use crate::ztshowmgr::ztshowmgr::lock_show_store;
 use crate::ztshowscriptmgr;
 
-const GOAL_RULEA_OFFSET: u32 = 0xc;
 const GOAL_RULEB_OFFSET: u32 = 0x10;
 const GOAL_ARGA_OFFSET: u32 = 0x1c;
 const GOAL_ARGB_OFFSET: u32 = 0x20;
-
-/// `rulea` for show income and attendance.
-const SHOW_INCOME_RULE: i32 = 15;
 
 /// `ZTShowInfo`'s map of per-unit-type values, keyed by unit type id.
 const SHOW_UNIT_TYPE_MAP_OFFSET: u32 = 0x44;
@@ -69,7 +66,7 @@ fn show_unit_type_value(show: u32, node: u32, ruleb: i32) -> Option<f32> {
 
 /// `eval`'s `rulea` 15 arm: show income or attendance, over every unit type (`arga <= 0`) or over unit type
 /// `arga`. Vanilla keeps the sum in single precision.
-fn eval_show_income(goal: u32) -> i32 {
+pub(super) fn eval_show_income(goal: u32) -> i32 {
     let ruleb = get_from_memory::<i32>(goal + GOAL_RULEB_OFFSET);
     let unit_type = get_from_memory::<i32>(goal + GOAL_ARGA_OFFSET);
     let mut sum = 0.0f32;
@@ -97,7 +94,7 @@ fn initialise_unit_type_node(node: u32) {
 
 /// `eval14` (`rulea` 14): how many shows have at least `argb` tricks in unit type `arga`'s script. Like
 /// vanilla, a show with no map entry for that unit type gains a default one.
-fn eval_show_tricks(goal: u32) -> i32 {
+pub(super) fn eval_show_tricks(goal: u32) -> i32 {
     let unit_type = get_from_memory::<u32>(goal + GOAL_ARGA_OFFSET);
     let min_tricks = get_from_memory::<i32>(goal + GOAL_ARGB_OFFSET);
     let mut count = 0;
@@ -115,7 +112,7 @@ fn eval_show_tricks(goal: u32) -> i32 {
 }
 
 mod scenario_goal_detours {
-    use openzt_detour::generated::ztscenariosimplegoal::{EVAL, EVAL14};
+    use openzt_detour::generated::ztscenariosimplegoal::{EVAL, EVAL03, EVAL04, EVAL08, EVAL11, EVAL12, EVAL13, EVAL14};
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
@@ -124,18 +121,41 @@ mod scenario_goal_detours {
     #[detour_mod]
     mod detours {
         use super::*;
+        use crate::ztscenario::eval;
 
-        /// `rulea` 14 needs no arm here: vanilla's `eval` jumps to `eval14`.
         #[detour(EVAL)]
-        unsafe extern "thiscall" fn eval(this: *const u32) -> i32 {
-            let goal = this as u32;
-            if let Some(count) = crate::ztawardmgr::award_count_override(goal) {
-                return count;
-            }
-            if get_from_memory::<i32>(goal + GOAL_RULEA_OFFSET) == SHOW_INCOME_RULE {
-                return eval_show_income(goal);
-            }
-            unsafe { EVAL_DETOUR.call(this) }
+        unsafe extern "thiscall" fn eval_detour(this: *const u32) -> i32 {
+            eval::eval_goal(this as u32)
+        }
+
+        #[detour(EVAL03)]
+        unsafe extern "thiscall" fn eval03(this: *const u32) -> i32 {
+            eval::eval03(this as u32)
+        }
+
+        #[detour(EVAL04)]
+        unsafe extern "fastcall" fn eval04(goal: i32) -> i32 {
+            eval::eval04(goal as u32)
+        }
+
+        #[detour(EVAL08)]
+        unsafe extern "thiscall" fn eval08(this: *const u32) -> u32 {
+            eval::eval08(this as u32)
+        }
+
+        #[detour(EVAL11)]
+        unsafe extern "fastcall" fn eval11(goal: i32) -> u32 {
+            eval::eval11(goal as u32)
+        }
+
+        #[detour(EVAL12)]
+        unsafe extern "fastcall" fn eval12(goal: u32) -> u32 {
+            eval::eval12(goal)
+        }
+
+        #[detour(EVAL13)]
+        unsafe extern "fastcall" fn eval13(goal: i32) -> i32 {
+            eval::eval13(goal as u32)
         }
 
         #[detour(EVAL14)]
