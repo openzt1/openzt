@@ -346,13 +346,16 @@ impl Worker {
         let skip_len = get_from_memory::<u32>(self.addr() + STAFF_SKIP_TILES_END_280)
             .wrapping_sub(get_from_memory::<u32>(self.addr() + STAFF_SKIP_TILES_BEGIN_27C));
         let task_ptr = get_from_memory::<u32>(self.addr() + MAINT_TASK_2C0);
+        // Each pole has its own worker, so an assignment to the worker itself is recorded as 1, not as its address.
+        let assigned = get_from_memory::<u32>(self.task.as_ptr() as u32 + 8);
+        let assigned = if assigned == self.addr() { 1 } else { assigned };
         vec![
             get_from_memory::<u32>(self.addr() + MAINT_DIRECTION_12C),
             get_from_memory::<u32>(self.addr() + MAINT_TARGET_TILE_234),
             u32::from(get_from_memory::<u8>(self.addr() + MAINT_TASK_FAILED_2A4)),
             skip_len,
             u32::from(task_ptr != 0),
-            get_from_memory::<u32>(self.task.as_ptr() as u32 + 8),
+            assigned,
         ]
     }
 
