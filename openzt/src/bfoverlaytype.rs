@@ -82,7 +82,7 @@ use crate::bfentitytype::{get_string as entity_get_string, ZTAmbientType};
 use crate::bfoverlay::BFOVERLAY_SIZE;
 use crate::globals::get_module_base;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
-use crate::vanilla_string::object_bytes;
+use crate::vanilla_string::objects_equal;
 use crate::ztambient::ZTAMBIENT_SIZE;
 
 /// `CAST_BFOverlayType`, the string object `BFOverlayType::getClass` returns, as an RVA from the `zoo.exe` base.
@@ -155,16 +155,15 @@ unsafe fn virtual_get_class(this: u32) -> u32 {
 /// `BFOverlayType::isClass` (`0x4aa774`): whether the string object `name` has the bytes of the overlay tag or of the tag the
 /// type's own `getClass` returns.
 pub(crate) unsafe fn overlay_is_class(this: u32, name: u32) -> bool {
-    let wanted = object_bytes(name);
-    if wanted == object_bytes(overlay_class_tag()) {
+    if objects_equal(name, overlay_class_tag()) {
         return true;
     }
-    wanted == object_bytes(unsafe { virtual_get_class(this) })
+    objects_equal(name, unsafe { virtual_get_class(this) })
 }
 
 /// `ZTAmbientType::isClass` (`0x4aa730`): the ambient tag's bytes, else the overlay body, called directly.
 pub(crate) unsafe fn ambient_is_class(this: u32, name: u32) -> bool {
-    if object_bytes(name) == object_bytes(ambient_class_tag()) {
+    if objects_equal(name, ambient_class_tag()) {
         return true;
     }
     unsafe { overlay_is_class(this, name) }

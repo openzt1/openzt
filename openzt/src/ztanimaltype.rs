@@ -101,7 +101,7 @@ use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_rbtree::{rb_find, walk_nodes};
-use crate::vanilla_string::object_bytes;
+use crate::vanilla_string::objects_equal;
 use crate::ztanimal::{ZTAnimal, ANIMAL_SIZE};
 use crate::zthabitat::next_game_random;
 use crate::ztunittype::{is_cast_class as unit_is_cast_class, is_class as unit_is_class, load_data as unit_load_data};
@@ -168,7 +168,7 @@ pub(crate) fn get_class() -> u32 {
 /// `ZTAnimalType::isClass` (`0x402260`): whether the string object `name` has the same bytes as the class tag, or else
 /// answers to `ZTUnitType::isClass`.
 pub(crate) unsafe fn is_class(this: u32, name: u32) -> bool {
-    if object_bytes(name) == object_bytes(class_tag()) {
+    if objects_equal(name, class_tag()) {
         return true;
     }
     unsafe { unit_is_class(this, name) }

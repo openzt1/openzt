@@ -28,7 +28,7 @@ use tracing::error;
 
 use super::base::BFEntityType;
 use super::config::own_config;
-use crate::vanilla_string::object_bytes;
+use crate::vanilla_string::objects_equal;
 use crate::bfentity::ENTITY_TYPE;
 use crate::bfunit::bfunit_offsets::MOVE_MODE as UNIT_MOVE_MODE;
 use crate::globals::get_module_base;
@@ -246,7 +246,7 @@ unsafe fn class_object(this: u32) -> u32 {
 /// `name`. A null class object never matches (vanilla dereferences it).
 pub(crate) unsafe fn is_class(this: u32, name: u32) -> bool {
     let class = unsafe { class_object(this) };
-    class != 0 && object_bytes(class) == object_bytes(name)
+    class != 0 && objects_equal(class, name)
 }
 
 /// `BFEntityType::isCastClass` (`0x40fb6a`): whether the type's class object is the very object `class` (identity, not

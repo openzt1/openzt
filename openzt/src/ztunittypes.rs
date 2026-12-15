@@ -81,7 +81,7 @@ use tracing::error;
 use crate::bfentitytype::{BFEntityType, BFUnitType, ZTGuideType, ZTKeeperType, ZTMaintType, ZTStaffType};
 use crate::globals::get_module_base;
 use crate::util::{get_from_memory, save_to_memory};
-use crate::vanilla_string::object_bytes;
+use crate::vanilla_string::objects_equal;
 use crate::zthelicopter::HELICOPTER_SIZE;
 use crate::ztguest::GUEST_SIZE;
 use crate::ztguide::GUIDE_SIZE;
@@ -195,7 +195,7 @@ pub(crate) fn get_class(class: TypeClass) -> u32 {
 /// helicopter `0x4aa866`): whether the string object `name` has the same bytes as the class's own tag, or else as a parent
 /// class's tag (staff classes ask `ZTStaffType`, then `ZTUnitType`; the guest asks `ZTUnitType`).
 pub(crate) unsafe fn is_class(class: TypeClass, this: u32, name: u32) -> bool {
-    if object_bytes(name) == object_bytes(class_tag(class)) {
+    if objects_equal(name, class_tag(class)) {
         return true;
     }
     match class.base() {

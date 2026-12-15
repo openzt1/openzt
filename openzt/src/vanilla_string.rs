@@ -26,6 +26,16 @@ pub(crate) fn object_bytes(address: u32) -> Vec<u8> {
     range_bytes(get_from_memory(address), get_from_memory(address + 4))
 }
 
+/// Whether the string objects at `a` and `b` hold the same bytes (two unset strings are equal). Compares in place, without
+/// copying either string: `isClass` runs millions of times in a zoo load.
+pub(crate) fn objects_equal(a: u32, b: u32) -> bool {
+    let (a_begin, a_end): (u32, u32) = (get_from_memory(a), get_from_memory(a + 4));
+    let (b_begin, b_end): (u32, u32) = (get_from_memory(b), get_from_memory(b + 4));
+    let len = |begin: u32, end: u32| if begin == 0 || end <= begin { 0 } else { end - begin };
+    let length = len(a_begin, a_end);
+    length == len(b_begin, b_end) && (0..length).all(|i| get_from_memory::<u8>(a_begin + i) == get_from_memory::<u8>(b_begin + i))
+}
+
 /// The bytes of the NUL-terminated string at `address`, without the terminator.
 pub(crate) fn c_string_bytes(address: u32) -> Vec<u8> {
     (address..).map(get_from_memory::<u8>).take_while(|&byte| byte != 0).collect()

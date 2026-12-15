@@ -104,7 +104,7 @@ use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::ztbuilding::BUILDING_SIZE;
 use crate::ztscenery::ZTSCENERY_SIZE;
-use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
+use crate::vanilla_string::{c_string_bytes, object_bytes, objects_equal, VanillaString};
 use crate::zthabitat::next_game_random;
 use crate::ztanimaltype::class_tag as animal_class_tag;
 
@@ -223,16 +223,15 @@ unsafe fn virtual_get_class(this: u32) -> u32 {
 /// `ZTSceneryType::isClass` (`0x4aa3ff`): whether the string object `name` has the bytes of the scenery tag or of the tag the
 /// type's own `getClass` returns.
 pub(crate) unsafe fn scenery_is_class(this: u32, name: u32) -> bool {
-    let wanted = object_bytes(name);
-    if wanted == object_bytes(scenery_class_tag()) {
+    if objects_equal(name, scenery_class_tag()) {
         return true;
     }
-    wanted == object_bytes(unsafe { virtual_get_class(this) })
+    objects_equal(name, unsafe { virtual_get_class(this) })
 }
 
 /// `ZTBuildingType::isClass` (`0x4aa4bc`): the building tag's bytes, else the scenery body, called directly.
 pub(crate) unsafe fn building_is_class(this: u32, name: u32) -> bool {
-    if object_bytes(name) == object_bytes(building_class_tag()) {
+    if objects_equal(name, building_class_tag()) {
         return true;
     }
     unsafe { scenery_is_class(this, name) }

@@ -77,7 +77,7 @@ use crate::bfunit::BF_UNIT_SIZE;
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
-use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
+use crate::vanilla_string::{c_string_bytes, object_bytes, objects_equal, VanillaString};
 
 /// A unit type in vanilla memory, addressed by its raw pointer. All reads and writes are volatile through the address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,12 +193,11 @@ unsafe fn class_object(this: u32) -> u32 {
 /// `BFUnitType::isClass` (`0x4022e2`): whether the string object `name` equals the class tag, or else the type's own
 /// class (virtual `getClass`).
 pub(crate) unsafe fn is_class(this: u32, name: u32) -> bool {
-    let wanted = object_bytes(name);
-    if wanted == object_bytes(get_class()) {
+    if objects_equal(name, get_class()) {
         return true;
     }
     let class = unsafe { class_object(this) };
-    class != 0 && object_bytes(class) == wanted
+    class != 0 && objects_equal(class, name)
 }
 
 /// `BFUnitType::isCastClass` (`0x40fbd6`): whether `class` is the class-tag object itself, or else the very object the

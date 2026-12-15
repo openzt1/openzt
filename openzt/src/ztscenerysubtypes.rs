@@ -110,7 +110,7 @@ use crate::bfentitytype::{ZTAnimalType, ZTSceneryType, ZTStaffType, ZTTankFilter
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
-use crate::vanilla_string::object_bytes;
+use crate::vanilla_string::objects_equal;
 use crate::ztanimaltype::{class_tag as animal_class_tag, world_manager};
 use crate::ztfence::ZTFENCE_SIZE;
 use crate::ztfood::ZTFOOD_SIZE;
@@ -170,7 +170,7 @@ pub(crate) fn rubble_class_tag() -> u32 {
 
 /// The shape shared by the five classes whose base is `ZTSceneryType`: the class's own tag's bytes, else the scenery body.
 unsafe fn derived_is_class(this: u32, name: u32, own_tag: u32) -> bool {
-    if object_bytes(name) == object_bytes(own_tag) {
+    if objects_equal(name, own_tag) {
         return true;
     }
     unsafe { scenery_is_class(this, name) }
@@ -233,7 +233,7 @@ pub(crate) fn tank_wall_get_class() -> u32 {
 
 /// `ZTTankWallType::isClass` (`0x4aa7e4`): the tank wall tag's bytes, else the fence body, called directly.
 pub(crate) unsafe fn tank_wall_is_class(this: u32, name: u32) -> bool {
-    if object_bytes(name) == object_bytes(tank_wall_class_tag()) {
+    if objects_equal(name, tank_wall_class_tag()) {
         return true;
     }
     unsafe { fence_is_class(this, name) }
