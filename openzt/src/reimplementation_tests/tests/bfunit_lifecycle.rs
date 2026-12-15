@@ -130,6 +130,15 @@ fn blank_unit() -> u32 {
     memory
 }
 
+/// Leaves the heap's free blocks of a unit's size zeroed, so two units built by code that leaves some words unwritten start from
+/// the same bytes. Holding far more blocks than the heap has free forces every free block into the zeroed set.
+pub(super) fn zero_free_unit_blocks() {
+    let blocks: Vec<u32> = (0..24_000).map(|_| blank_unit()).collect();
+    for block in blocks {
+        unsafe { OPERATOR_DELETE.hooked()(block) };
+    }
+}
+
 fn twins(entity_type: u32) -> (u32, u32) {
     let (a, b) = (blank_unit(), blank_unit());
     real::constructor(a, entity_type);

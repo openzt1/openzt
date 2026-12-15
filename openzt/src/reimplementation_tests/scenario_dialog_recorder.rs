@@ -1,12 +1,12 @@
 //! Redirects `BFUIMgr::configureAndShowDialog` (what `ZTScenarioSimpleGoal::doDialog` calls) into an in-memory
-//! record of the dialog text while a capture window is open, so a live scenario run can tick goals whose triggers
+//! record of the dialog text (and `confirmDialog` prompts) while a capture window is open, so a live scenario run can tick goals whose triggers
 //! open a popup without the battery stopping on it. Same thread-local capture-window shape as
 //! `display_message_recorder.rs`.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
-use openzt_detour::generated::bfuimgr::CONFIGURE_AND_SHOW_DIALOG;
+use openzt_detour::generated::bfuimgr::{CONFIGURE_AND_SHOW_DIALOG, CONFIRM_DIALOG_1};
 use openzt_detour_macro::detour_mod;
 
 use crate::vanilla_string::c_string_bytes;
@@ -44,6 +44,16 @@ mod detours {
             return std::ptr::null();
         }
         unsafe { CONFIGURE_AND_SHOW_DIALOG_DETOUR.call(this, config, text, flag) }
+    }
+
+    /// A confirmation prompt (`ZTScenarioSimpleGoal::trigger02` kind 11) is recorded as `confirm <string id> <flag>`.
+    #[detour(CONFIRM_DIALOG_1)]
+    unsafe extern "thiscall" fn confirm_dialog(this: *const u32, string_id: i32, a: *const u32, b: u32, c: *const i8, flag: i8, d: i8, e: i32, f: i32) -> u32 {
+        if ACTIVE.with(|active| active.get()) {
+            RECORDED.with(|r| r.borrow_mut().push(format!("confirm {string_id} {flag}")));
+            return 0;
+        }
+        unsafe { CONFIRM_DIALOG_1_DETOUR.call(this, string_id, a, b, c, flag, d, e, f) }
     }
 }
 

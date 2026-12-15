@@ -21,7 +21,7 @@ use tracing::error;
 use super::bfentity::{pool_lengths, warm_pool};
 use super::bfentitytype_config::{clone_type_words, compare_states, decode_state, set_string, set_vector, take_get_class_calls, Seeds, State};
 use super::bfentitytype_lifecycle::{c_string, string_state, tree_shape, word, FILL_PATTERNS, MISSING_CONFIG, NAME_CASES, STRING_OFFSETS};
-use super::bfunit_lifecycle::{destroy_twins, tail_differences};
+use super::bfunit_lifecycle::{destroy_twins, tail_differences, zero_free_unit_blocks};
 use crate::bfunittype::{live_support as bfunittype_live_support, live_support::real, CLASS_TAG_RVA};
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker, write_success_line};
@@ -704,7 +704,9 @@ pub(crate) fn run_bfunittype_create_entity_live_test(failure_log: &mut Option<st
     let mut runs = 0u32;
     for &ty in types.iter().step_by(step) {
         let label = format!("type {ty:#x}");
+        zero_free_unit_blocks();
         let real_unit = real::create_entity(ty);
+        zero_free_unit_blocks();
         let port_unit = unsafe { CREATE_ENTITY.hooked()(ty as *const u32) } as u32;
         if real_unit == 0 || port_unit == 0 || real_unit == port_unit {
             fail(&mut failures, format!("{label}: real={real_unit:#x} port={port_unit:#x}"));

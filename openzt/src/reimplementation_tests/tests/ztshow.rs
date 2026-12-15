@@ -239,7 +239,65 @@ pub(crate) fn run_ztshowinfo_add_script_check_pending_scripts_live_test(failure_
     fail_flag
 }
 
-/// ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE: stress-tests `find_or_insert_pending_script_node`'s BST
+/// `ZTSHOWINFO_ADD_SCRIPT_NEW_ENTRY_LIVE`: `addScript` on a unit type with no pending-scripts entry yet,
+/// real vanilla against the port, each on its own standalone `ZTShowInfo`. Compares the ticket price the
+/// new entry starts with (`node+0x24`). Needs a live zoo: the new-entry path reads `GLOBAL_ZTGameMgr`'s date.
+///
+/// The script id is deliberately unregistered. Vanilla dereferences whatever `getScript` returns as a
+/// `ZTShowScript`, and the port's store answers a registered id with a synthetic handle.
+///
+/// The second half is port-only, for the same reason: a script queued in the pending slot and then
+/// superseded is destroyed.
+pub(crate) fn run_ztshowinfo_add_script_new_entry_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSHOWINFO_ADD_SCRIPT_NEW_ENTRY_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    const UNIT_TYPE_ID: u32 = 0x7fff_1235;
+    const SCRIPT_TYPE: u32 = 7;
+    const UNREGISTERED_SCRIPT_ID: u16 = 0xfffe;
+
+    let add_script_real = unsafe { ztshowinfo::ADD_SCRIPT.vanilla() };
+    let add_script_port = unsafe { ztshowinfo::ADD_SCRIPT.hooked() };
+
+    let mut prices = [0.0f32; 2];
+    let mut port_node = 0;
+    let port_show_info = crate::ztshowinfo::live_support::build_standalone_show_info_via_real_ctor();
+    let real_show_info = crate::ztshowinfo::live_support::build_standalone_show_info_via_real_ctor();
+    for (pole, (add_script, show_info)) in [(add_script_real, real_show_info), (add_script_port, port_show_info)].into_iter().enumerate() {
+        unsafe { add_script(show_info as *const u32, UNIT_TYPE_ID, UNREGISTERED_SCRIPT_ID) };
+        let header = get_from_memory::<u32>(show_info + 0x44);
+        let node = get_from_memory::<u32>(header + 4);
+        if node == 0 {
+            failures.push(format!("pole {pole}: no entry after addScript"));
+            continue;
+        }
+        prices[pole] = get_from_memory::<f32>(node + 0x24);
+        if pole == 1 {
+            port_node = node;
+        }
+    }
+
+    info!("{}: default price real={} port={}", test_name, prices[0], prices[1]);
+    if prices[0].to_bits() != prices[1].to_bits() {
+        failures.push(format!("default price: real={} port={}", prices[0], prices[1]));
+    }
+    if prices[0] == 0.0 {
+        failures.push("vacuous run: vanilla's default price is 0".to_string());
+    }
+
+    if port_node != 0 {
+        let superseded = make_registered_show_script(SCRIPT_TYPE, 2);
+        let replacement = make_registered_show_script(SCRIPT_TYPE, 3);
+        save_to_memory(port_node + 0x1e, superseded);
+        unsafe { add_script_port(port_show_info as *const u32, UNIT_TYPE_ID, replacement) };
+        if ztshowscriptmgr::script_exists_by_id(superseded) {
+            failures.push(format!("superseded pending script {superseded} still exists"));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE:stress-tests `find_or_insert_pending_script_node`'s BST
 /// insert logic (`ztshow.rs` - the exact function `ztshowscriptmgr-open-items.md`'s bug 1, the phantom
 /// "rightmost" cache corruption, was found and fixed in) against a real, standalone `ZTShowInfo`
 /// (`ztshow_live_support::build_standalone_show_info`). Generates a fixed-seed-shuffled sequence of

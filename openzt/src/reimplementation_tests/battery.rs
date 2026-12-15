@@ -462,6 +462,10 @@ pub(super) mod detour_zoo_main {
             // `characteristics_dirty` side effect (see their own doc comments), so running them
             // first settles that flag before any other test reads the same live habitats.
             RegisteredTest { name: "TYPE_SNAPSHOT_LIVE_ZOO", run: tests::type_snapshot::run_type_snapshot_live_zoo_test },
+            // These two place animals near the zoo entrance, which needs the free tiles of the zoo as loaded: later entries
+            // (the habitat tests, one of which empties a real habitat) leave no tile the trigger accepts.
+            RegisteredTest { name: "ZTSCENARIOTRIGGERS_ANIMAL_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_animal_test },
+            RegisteredTest { name: "ZTSCENARIOTRIGGERS_REMOVE_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_remove_test },
             RegisteredTest { name: "BFENTITY_GEOMETRY_LIVE", run: tests::bfentity_geometry::run_bfentity_geometry_live_test },
             RegisteredTest { name: "BFENTITYTYPE_LEAVES_LIVE", run: tests::bfentitytype_leaves::run_bfentitytype_leaves_live_test },
             RegisteredTest { name: "BFUNITTYPE_SMALL_BODIES_LIVE", run: tests::bfunittype::run_bfunittype_small_bodies_live_test },
@@ -1384,6 +1388,13 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSCENARIOSTATE_GROUP_REAL_VS_PORT", run: tests::ztscenariostate::run_ztscenariostate_group_test },
             RegisteredTest { name: "ZTSCENARIOSTATE_TIMER_REAL_VS_PORT", run: tests::ztscenariostate::run_ztscenariostate_timer_test },
             RegisteredTest { name: "ZTSCENARIOSTATE_SAVE_LOAD_REAL_VS_PORT", run: tests::ztscenariostate::run_ztscenariostate_save_load_test },
+            RegisteredTest { name: "ZTSCENARIOTRIGGERS_DETOURS_ENABLED", run: tests::ztscenariotriggers::run_ztscenariotriggers_detours_enabled_test },
+            RegisteredTest { name: "ZTSCENARIOTRIGGERS_MESSAGES_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_messages_test },
+            RegisteredTest { name: "ZTSCENARIOTRIGGERS_CASH_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_cash_test },
+            RegisteredTest { name: "ZTSCENARIOTRIGGERS_AWARD_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_award_test },
+            RegisteredTest { name: "ZTSCENARIOTRIGGERS_AVAILABILITY_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_availability_test },
+            RegisteredTest { name: "ZTSCENARIOTRIGGERS_UI_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_ui_test },
+            RegisteredTest { name: "ZTSCENARIOTRIGGERS_SELL_RESEARCH_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_sell_research_test },
             RegisteredTest { name: "ZTMAPVIEW_CHECK_TANK_PLACEMENT_REAL_VS_PORT", run: tests::ztmapview::run_ztmapview_check_tank_placement_test },
         // ZTShowScriptMgr/ZTShow live coverage: all three need a real, loaded zoo - Group 1
         // (ADD_SCRIPT/CHECK_PENDING_SCRIPTS) needs a live GLOBAL_ZTGameMgr for GET_DATE, Groups 2/3
@@ -1402,7 +1413,8 @@ pub(super) mod detour_zoo_main {
         // `ztawardmgr::init`, which would also hook `ADD_AWARD`/`GET_AWARD`/`SAVE`/`LOAD`/`START` and
         // break the three other award tests' use of `.original()` for real-vanilla comparison.
             RegisteredTest { name: "ZTSHOWINFO_ADD_SCRIPT_CHECK_PENDING_SCRIPTS_LIVE", run: tests::ztshow::run_ztshowinfo_add_script_check_pending_scripts_live_test },
-            RegisteredTest { name: "ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE", run: tests::ztshow::run_ztshowinfo_pending_script_tree_stress_live_test },
+            RegisteredTest { name: "ZTSHOWINFO_ADD_SCRIPT_NEW_ENTRY_LIVE", run: tests::ztshow::run_ztshowinfo_add_script_new_entry_live_test },
+            RegisteredTest { name: "ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE",run: tests::ztshow::run_ztshowinfo_pending_script_tree_stress_live_test },
             RegisteredTest { name: "ZTSHOW_CHECK_OWNING_HABITAT_LIVE", run: tests::ztshow::run_ztshow_check_owning_habitat_live_test },
             RegisteredTest { name: "ZTSHOWINFO_SCHEDULE_FREQUENCY_LIVE", run: tests::ztshowinfo::run_ztshowinfo_schedule_frequency_live_test },
             RegisteredTest { name: "ZTSHOWINFO_KEEPER_PREDICATES_LIVE", run: tests::ztshowinfo::run_ztshowinfo_keeper_predicates_live_test },

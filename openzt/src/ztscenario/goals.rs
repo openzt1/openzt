@@ -189,7 +189,7 @@ unsafe fn load_int(config: u32, section: u32, key_rva: u32, out: u32) -> bool {
 
 /// `BFApp::buildString(app, &text, id, args...)` into a vanilla string. The call is `cdecl` and variadic, so the caller
 /// pushes exactly the arguments the format takes and cleans up after the call.
-unsafe fn build_text(id: u32, args: &[i32]) -> VanillaString {
+pub(super) unsafe fn build_text(id: u32, args: &[i32]) -> VanillaString {
     let text = VanillaString::rvo_target();
     let app = unsafe { GET_APP.original()() };
     let address = BUILD_STRING.address;
