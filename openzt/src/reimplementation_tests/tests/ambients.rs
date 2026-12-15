@@ -303,8 +303,8 @@ pub(crate) fn run_ambients_live_group_compare_test(failure_log: &mut Option<std:
         return false;
     }
 
-    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
+    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
 
     let mut mismatches: Vec<String> = Vec::new();
     compare_one_ambients_name("crowd", crowd_ambients, &mut mismatches);
@@ -381,7 +381,7 @@ pub(crate) fn run_ambientsgroup_standalone_compare_test(failure_log: &mut Option
         return false;
     }
 
-    let crowd_ambients_name = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
+    let crowd_ambients_name = unsafe { GET_CROWD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
 
     // Real vanilla constructor + real teardown tail, same pattern `Ambients::construct` uses for its
     // own local scratch config (see `ambients.rs`'s `release_scratch_config` doc comment).

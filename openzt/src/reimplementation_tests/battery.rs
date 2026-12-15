@@ -1403,6 +1403,14 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSCENARIOTRIGGERS_AVAILABILITY_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_availability_test },
             RegisteredTest { name: "ZTSCENARIOTRIGGERS_UI_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_ui_test },
             RegisteredTest { name: "ZTSCENARIOTRIGGERS_SELL_RESEARCH_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_sell_research_test },
+            RegisteredTest { name: "BFSCENARIOMGR_DETOURS_ENABLED", run: tests::bfscenariomgr::run_bfscenariomgr_detours_enabled_test },
+            RegisteredTest { name: "BFSCENARIOMGR_STATE_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_state_test },
+            RegisteredTest { name: "BFSCENARIOMGR_UPDATE_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_update_test },
+            RegisteredTest { name: "BFSCENARIOMGR_END_SCENARIO_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_end_scenario_test },
+            RegisteredTest { name: "BFSCENARIOMGR_UNLOCK_ALL_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_unlock_all_test },
+            RegisteredTest { name: "BFSCENARIOMGR_LOAD_SCENARIO_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_load_scenario_test },
+            RegisteredTest { name: "BFSCENARIOMGR_SAVE_LOAD_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_save_load_test },
+            RegisteredTest { name: "BFSCENARIOMGR_DESTRUCTOR_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_destructor_test },
             RegisteredTest { name: "ZTMAPVIEW_CHECK_TANK_PLACEMENT_REAL_VS_PORT", run: tests::ztmapview::run_ztmapview_check_tank_placement_test },
         // ZTShowScriptMgr/ZTShow live coverage: all three need a real, loaded zoo - Group 1
         // (ADD_SCRIPT/CHECK_PENDING_SCRIPTS) needs a live GLOBAL_ZTGameMgr for GET_DATE, Groups 2/3

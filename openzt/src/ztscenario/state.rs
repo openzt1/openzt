@@ -57,25 +57,25 @@ fn clamp_state(state: i32) -> i32 {
     }
 }
 
-unsafe fn ftell(file: u32) -> i32 {
+pub(super) unsafe fn ftell(file: u32) -> i32 {
     unsafe { function_at::<unsafe extern "cdecl" fn(u32) -> i32>(FTELL_ADDRESS)(file) }
 }
 
 /// Writes the four bytes at `address` to `file`; the raw result of `WriteBytesToFile`.
-unsafe fn write_word(address: u32, file: u32) -> i32 {
+pub(super) unsafe fn write_word(address: u32, file: u32) -> i32 {
     unsafe { WRITE_BYTES_TO_FILE.hooked()(address as *const u32, 4, 1, file as *const i8) }
 }
 
 /// Reads four bytes from `file` into `address`; whether the read delivered its one item.
-unsafe fn read_word(address: u32, file: u32) -> bool {
+pub(super) unsafe fn read_word(address: u32, file: u32) -> bool {
     unsafe { READ_BYTES_FROM_FILE.hooked()(address as *const u32, 4, 1, file as *const u8) == 1 }
 }
 
-unsafe fn call_update(goal: u32, delta: u32) {
+pub(super) unsafe fn call_update(goal: u32, delta: u32) {
     unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(goal, slot::UPDATE)(goal, delta) }
 }
 
-unsafe fn call_get_state(goal: u32) -> i32 {
+pub(super) unsafe fn call_get_state(goal: u32) -> i32 {
     unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> i32>(goal, slot::GET_STATE)(goal) }
 }
 
@@ -87,27 +87,27 @@ unsafe fn call_load_state(goal: u32, state: i32) {
     unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, i32)>(goal, slot::LOAD_STATE)(goal, state) }
 }
 
-unsafe fn call_save(goal: u32, file: u32) -> bool {
+pub(super) unsafe fn call_save(goal: u32, file: u32) -> bool {
     low_byte_bool(unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(goal, slot::SAVE)(goal, file) })
 }
 
-unsafe fn call_load(goal: u32, file: u32, version: u32, end: i32) -> bool {
+pub(super) unsafe fn call_load(goal: u32, file: u32, version: u32, end: i32) -> bool {
     low_byte_bool(unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32, i32) -> u32>(goal, slot::LOAD)(goal, file, version, end) })
 }
 
-unsafe fn call_size(goal: u32) -> i32 {
+pub(super) unsafe fn call_size(goal: u32) -> i32 {
     unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> i32>(goal, slot::SIZE)(goal) }
 }
 
 /// How many entries a vector of `{begin, end, capacity}` words at `vector` holds, counted as vanilla does (an arithmetic
 /// shift of the byte difference, read as unsigned).
-fn vector_len(vector: u32) -> u32 {
+pub(super) fn vector_len(vector: u32) -> u32 {
     (get_from_memory::<u32>(vector + 4).wrapping_sub(get_from_memory::<u32>(vector)) as i32 >> 2) as u32
 }
 
 /// The entry at `index` of the pointer vector at `vector`, reading the vector's current buffer (a child's update can in
 /// principle reshape it).
-fn vector_entry(vector: u32, index: u32) -> u32 {
+pub(super) fn vector_entry(vector: u32, index: u32) -> u32 {
     get_from_memory::<u32>(get_from_memory::<u32>(vector) + index * 4)
 }
 

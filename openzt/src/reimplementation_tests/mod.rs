@@ -78,6 +78,11 @@ pub(crate) mod alert_recorder;
 #[cfg(target_os = "windows")]
 pub(crate) mod scenario_dialog_recorder;
 
+/// Redirects `sGetKey`/`sSetKey` (the player's scenario progress keys) into an in-memory record - lets the live
+/// `BFScenarioMgr::endScenario` and `unlockAllScenarios` comparisons run without writing the player's settings.
+#[cfg(target_os = "windows")]
+pub(crate) mod scenario_key_recorder;
+
 /// Redirects a self-removing tank filter's map view calls (`getMapview`, `prepareToDeleteEntity`, `addUndoAction`) into an
 /// in-memory record - lets the live `ZTTankFilter::update` comparison reach the undo path without a real undo action
 /// that would delete a standalone entity.
@@ -129,6 +134,7 @@ pub fn init() {
         display_message_recorder::init();
         alert_recorder::init();
         scenario_dialog_recorder::init();
+        scenario_key_recorder::init();
         map_view_recorder::init();
         generate_faces_recorder::init();
 

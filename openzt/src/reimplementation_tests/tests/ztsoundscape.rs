@@ -301,10 +301,10 @@ pub(crate) fn run_ztsoundscape_init_test(failure_log: &mut Option<std::fs::File>
     }
 
     // Capture the four getter results once; both poles get exactly these.
-    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
-    let world_config = unsafe { GET_WORLD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
+    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_config = unsafe { GET_WORLD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
 
     let real_ptr = soundscape_live_support::allocate_uninitialized();
     let reimpl_ptr = soundscape_live_support::allocate_uninitialized();
@@ -569,10 +569,10 @@ pub(crate) fn run_ztsoundscape_update_test(failure_log: &mut Option<std::fs::Fil
     }
 
     // Capture the four getter results once; all three poles get exactly these.
-    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
-    let world_config = unsafe { GET_WORLD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
+    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_config = unsafe { GET_WORLD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
 
     let vanilla_a = soundscape_live_support::allocate_uninitialized();
     let reimpl_b = soundscape_live_support::allocate_uninitialized();
@@ -828,10 +828,10 @@ pub(crate) fn run_ztsoundscape_update_attempt_failure_test(failure_log: &mut Opt
         return false;
     }
 
-    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
-    let world_config = unsafe { GET_WORLD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
+    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_config = unsafe { GET_WORLD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
 
     let vanilla_a = soundscape_live_support::allocate_uninitialized();
     let reimpl_b = soundscape_live_support::allocate_uninitialized();
@@ -1023,10 +1023,10 @@ pub(crate) fn run_ztsoundscape_destruct_test(failure_log: &mut Option<std::fs::F
         return false;
     }
 
-    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
-    let world_config = unsafe { GET_WORLD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
+    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_config = unsafe { GET_WORLD_CONFIG_NAME.hooked()(scenariomgr_ptr as i32) };
 
     let struct_size = size_of::<ZTSoundscape>();
     let dword = |bytes: &[u8], off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());

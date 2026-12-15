@@ -2,13 +2,15 @@
 //!
 //! `ZTScenarioSimpleGoal::eval` computes the current value of a goal's rule (`rulea`, `ruleb`, `arga`,
 //! `argb`); [`eval`] ports it and its helpers whole, [`goals`] the goal constructors and destructors, and [`state`] the
-//! goals' update, state, save, load and size methods, and [`triggers`] what a goal does when its state changes.
+//! goals' update, state, save, load and size methods, [`triggers`] what a goal does when its state changes, and [`manager`]
+//! the manager that ticks them.
 //!
 //! Vanilla's two show arms walk the registered show tree at `ZTShowMgr+0x28`. Registered shows live in
 //! [`crate::ztshowmgr`]'s store and that tree stays empty, so both arms are ported over the store, here.
 
 pub(crate) mod eval;
 pub(crate) mod goals;
+pub(crate) mod manager;
 pub(crate) mod state;
 pub(crate) mod triggers;
 
@@ -184,6 +186,7 @@ pub fn init() {
     goals::init();
     state::init();
     triggers::init();
+    manager::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]

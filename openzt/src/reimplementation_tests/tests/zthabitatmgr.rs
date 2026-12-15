@@ -8455,7 +8455,7 @@ pub(crate) fn run_habitat_add_species_matches_real_live_test(failure_log: &mut O
         write_success_line(failure_log, &format!("{} (skipped: ZTScenarioMgr not initialized)", test_name));
         return false;
     }
-    let name_ptr = unsafe { openzt_detour::generated::bfscenariomgr::GET_WORLD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) } as u32;
+    let name_ptr = unsafe { openzt_detour::generated::bfscenariomgr::GET_WORLD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) } as u32;
     let name_bytes: Vec<u8> = (name_ptr..).map(get_from_memory::<u8>).take_while(|&b| b != 0).collect();
     if name_bytes.is_empty() {
         write_success_line(failure_log, &format!("{} (skipped: scenario has no world ambients name)", test_name));

@@ -48,6 +48,7 @@ pub(crate) mod bfunittype;
 pub(crate) mod gxmixer;
 pub(crate) mod owned_strings;
 pub(crate) mod real_unit;
+pub(crate) mod bfscenariomgr;
 pub(crate) mod bfscriptmgr;
 pub(crate) mod footprints;
 pub(crate) mod ztadvterrainmgr;
