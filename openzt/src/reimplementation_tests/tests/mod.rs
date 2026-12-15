@@ -144,6 +144,7 @@ pub(crate) mod ztguide_habitats;
 pub(crate) mod ztguide_trigger;
 pub(crate) mod ztguide_goals;
 pub(crate) mod ztresearch;
+pub(crate) mod ztscenariodisplay;
 pub(crate) mod ztscenarioeval;
 pub(crate) mod ztscenariogoals;
 pub(crate) mod ztscenariomgr;

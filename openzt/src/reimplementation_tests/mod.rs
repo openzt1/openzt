@@ -78,6 +78,11 @@ pub(crate) mod alert_recorder;
 #[cfg(target_os = "windows")]
 pub(crate) mod scenario_dialog_recorder;
 
+/// Redirects `UIListBox::addString` (the scenario objectives panel's row call) into an in-memory record - lets the live
+/// scenario display comparison see which rows real vanilla and the port add without a real listbox.
+#[cfg(target_os = "windows")]
+pub(crate) mod listbox_recorder;
+
 /// Redirects `sGetKey`/`sSetKey` (the player's scenario progress keys) into an in-memory record - lets the live
 /// `BFScenarioMgr::endScenario` and `unlockAllScenarios` comparisons run without writing the player's settings.
 #[cfg(target_os = "windows")]
@@ -135,6 +140,7 @@ pub fn init() {
         alert_recorder::init();
         scenario_dialog_recorder::init();
         scenario_key_recorder::init();
+        listbox_recorder::init();
         map_view_recorder::init();
         generate_faces_recorder::init();
 

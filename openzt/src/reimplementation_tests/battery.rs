@@ -1418,6 +1418,12 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSCENARIOMGR_PREPARE_REAL_VS_PORT", run: tests::ztscenariomgr::run_ztscenariomgr_prepare_test },
             RegisteredTest { name: "ZTSCENARIOMGR_DESTRUCTOR_REAL_VS_PORT", run: tests::ztscenariomgr::run_ztscenariomgr_destructor_test },
             RegisteredTest { name: "ZTSCENARIOMGR_END_SCENARIO_REAL_VS_PORT", run: tests::ztscenariomgr::run_ztscenariomgr_end_scenario_test },
+            RegisteredTest { name: "ZTSCENARIODISPLAY_DETOURS_ENABLED", run: tests::ztscenariodisplay::run_ztscenariodisplay_detours_enabled_test },
+            RegisteredTest { name: "ZTSCENARIODISPLAY_TEXT_REAL_VS_PORT", run: tests::ztscenariodisplay::run_ztscenariodisplay_text_test },
+            RegisteredTest { name: "ZTSCENARIODISPLAY_DISPLAY_GOAL_REAL_VS_PORT", run: tests::ztscenariodisplay::run_ztscenariodisplay_display_goal_test },
+            RegisteredTest { name: "ZTSCENARIODISPLAY_SET_ICONS_REAL_VS_PORT", run: tests::ztscenariodisplay::run_ztscenariodisplay_set_icons_test },
+            RegisteredTest { name: "ZTSCENARIODISPLAY_MULTI_TRIGGER_REAL_VS_PORT", run: tests::ztscenariodisplay::run_ztscenariodisplay_multi_trigger_test },
+            RegisteredTest { name: "ZTSCENARIODISPLAY_RESTORE_UI_REAL_VS_PORT", run: tests::ztscenariodisplay::run_ztscenariodisplay_restore_ui_test },
             RegisteredTest { name: "ZTMAPVIEW_CHECK_TANK_PLACEMENT_REAL_VS_PORT", run: tests::ztmapview::run_ztmapview_check_tank_placement_test },
         // ZTShowScriptMgr/ZTShow live coverage: all three need a real, loaded zoo - Group 1
         // (ADD_SCRIPT/CHECK_PENDING_SCRIPTS) needs a live GLOBAL_ZTGameMgr for GET_DATE, Groups 2/3

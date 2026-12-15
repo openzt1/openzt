@@ -8,6 +8,7 @@
 //! Vanilla's two show arms walk the registered show tree at `ZTShowMgr+0x28`. Registered shows live in
 //! [`crate::ztshowmgr`]'s store and that tree stays empty, so both arms are ported over the store, here.
 
+pub(crate) mod display;
 pub(crate) mod eval;
 pub(crate) mod goals;
 pub(crate) mod manager;
@@ -189,6 +190,7 @@ pub fn init() {
     triggers::init();
     manager::init();
     ztscenariomgr::init();
+    display::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]

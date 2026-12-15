@@ -44,6 +44,7 @@ use openzt_detour::{
     FunctionDef,
 };
 
+use super::display::{multi_trigger, restore_ui, set_icons};
 use super::manager::{
     clear_tree, expansion_id, mgr_offsets, release_head, tree_next, ADD_GOAL, CLEAR_GOALS,
 };
@@ -135,10 +136,6 @@ mod vanilla_address {
     pub const CONFIG_TREE_DESTRUCTOR: u32 = 0x004a_b2f7;
     /// The recursive node free of the `BFResource::find` result tree.
     pub const RESOURCE_TREE_ERASE_SUBTREE: u32 = 0x004b_4212;
-    /// `ZTScenarioGoal::restoreUI`, `stdcall`.
-    pub const RESTORE_UI: u32 = 0x0059_2ea4;
-    /// `ZTScenarioGoal::multiTrigger(config, section, key)`, `cdecl`.
-    pub const MULTI_TRIGGER: u32 = 0x0059_1375;
     /// `ZTUI::expansionselect::enableExpansionID(id)` and `disableExpansionID(id)`, `cdecl`.
     pub const ENABLE_EXPANSION_ID: u32 = 0x0058_f5a9;
     pub const DISABLE_EXPANSION_ID: u32 = 0x0045_7754;
@@ -150,8 +147,6 @@ mod vanilla_address {
     pub const CONFIG_VECTOR_RESIZE: u32 = 0x0058_e184;
     pub const DEFAULT_CONFIG_CONSTRUCTOR: u32 = 0x0058_e133;
     pub const DEFAULT_CONFIG_DESTRUCTOR: u32 = 0x004a_b152;
-    /// Reads the `[scenario info]` strings into globals; called last by `prepareScenario` (`cdecl(config)`).
-    pub const READ_SCENARIO_INFO: u32 = 0x0058_e0c0;
     /// `FUN_004ca4fa`, `fastcall(world)`: the `resetfences` step.
     pub const RESET_FENCES: u32 = 0x004c_a4fa;
 }
@@ -454,7 +449,7 @@ pub(crate) unsafe fn end_scenario(this: u32) -> u32 {
             unsafe { UNLOCK_ENTITY.hooked()(world as *const u32, get_from_memory::<i32>(list.begin() + index * 4)) };
         }
     }
-    unsafe { function_at::<unsafe extern "stdcall" fn()>(vanilla_address::RESTORE_UI)() };
+    unsafe { restore_ui() };
 
     let path = string_object_bytes(this + PATH);
     let choice = choose_end(&path, |number| unsafe { has_installed_expansion(number) }, |variable| c_string_bytes(pointer_global(variable)));
@@ -585,7 +580,7 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
     let marketing = pointer_variable(GLOBAL_ZTMARKETINGMGR_RVA);
 
     unsafe {
-        function_at::<unsafe extern "stdcall" fn()>(vanilla_address::RESTORE_UI)();
+        restore_ui();
         virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32)>(game, game_mgr::START_SETUP_SLOT)(game, 0, 1);
         enable_all_expansions();
     }
@@ -644,7 +639,7 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
         if GET_STRING.hooked()(config as *const u32, pointer_global(names::START) as *const u32, pointer_global(names::LAYOUTS) as *const u32, &raw mut layouts as *const u32) {
             function_at::<unsafe extern "thiscall" fn(u32, u32) -> u32>(vanilla_address::UI_LOAD)(ui_mgr() as u32, layouts);
         }
-        call_vanilla_cdecl(vanilla_address::MULTI_TRIGGER, &[config, section, key]);
+        multi_trigger(config, section, key);
         START_OF_GAME.hooked()();
     }
 
@@ -735,7 +730,7 @@ pub(crate) unsafe fn prepare_scenario(this: u32) -> u32 {
         }
     }
     unsafe {
-        call_vanilla_cdecl(vanilla_address::READ_SCENARIO_INFO, &[config]);
+        set_icons(config);
         hide_busy_cursor();
     }
     drop(paths);
