@@ -100,23 +100,20 @@ where
 /// lifetime (each one is a macro-generated `static LazyLock`) - so a registered entry is always
 /// dereferenceable.
 ///
-/// Lock-free: registration scans for a free slot, lookups scan all slots. Overflow fails open (the
-/// address stays unregistered and `original()` falls back to a raw cast) and bumps
-/// [`registry_overflow_count`], which the live reimplementation battery asserts is zero.
+/// Lock-free open-addressing hash table keyed by address, so a lookup is a few probes however many addresses are
+/// hooked (production code calls `original()` per tile and per entity). Slots are never emptied, so a probe that
+/// reaches an empty slot proves the address is not registered. Overflow fails open (the address stays unregistered and
+/// `original()` falls back to a raw cast) and bumps [`registry_overflow_count`], which the live reimplementation
+/// battery asserts is zero.
 #[cfg(any(debug_assertions, feature = "vanilla-registry"))]
 mod hook_registry {
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
     use retour::GenericDetour;
 
-    /// Sized from an audit of the workspace: 172 `#[detour]` sites, ~166 installable
-    /// simultaneously with the `experimental` feature set (the remainder are test-only and never
-    /// co-install with them) at the time this was first sized to 256. The codebase has since grown
-    /// past 350 `#[detour]` sites in total and exhausted that headroom (confirmed live: adding 4 more
-    /// simultaneously-installed detours pushed 3 unrelated, earlier-registered addresses into
-    /// overflow) - bumped to 512 for fresh headroom; a registry-build `AtomicU64` array, so the added
-    /// memory cost is negligible. Bumped again to 1024 once the audit counted ~600 installed detours, to 2048 when the live battery filled 1024, and to 4096 when it filled 2048.
-    const CAPACITY: usize = 4096;
+    /// A power of two, kept at several times the number of hooked addresses (about 2300 at the time of writing) so
+    /// probe sequences stay short. Each slot is 8 bytes.
+    const CAPACITY: usize = 8192;
 
     /// Each slot packs `(address: u32) << 32 | (trampoline as u32)`; `0` = empty (trampolines are
     /// never null). 32-bit pointers only - this crate is i686-only (the `thiscall` ABI it detours
@@ -125,12 +122,18 @@ mod hook_registry {
 
     static OVERFLOW_COUNT: AtomicUsize = AtomicUsize::new(0);
 
+    fn first_slot(address: u32) -> usize {
+        (address.wrapping_mul(0x9E37_79B1) >> (32 - CAPACITY.trailing_zeros())) as usize
+    }
+
     /// Idempotent: re-registering an address (mutually-exclusive feature-gated modules can
     /// generate detours for one shared address) overwrites the previous entry, last writer wins.
     pub(super) fn register<T: retour::Function>(address: u32, detour: &GenericDetour<T>) {
         let trampoline = detour.trampoline() as *const () as usize;
         let entry = ((address as u64) << 32) | trampoline as u64;
-        for slot in SLOTS.iter() {
+        let first = first_slot(address);
+        for step in 0..CAPACITY {
+            let slot = &SLOTS[(first + step) % CAPACITY];
             match slot.compare_exchange(0, entry, Ordering::AcqRel, Ordering::Acquire) {
                 Ok(_) => return,
                 Err(current) => {
@@ -145,10 +148,13 @@ mod hook_registry {
     }
 
     pub(super) fn trampoline_for(address: u32) -> Option<usize> {
-        let prefix = (address as u64) << 32;
-        for slot in SLOTS.iter() {
-            let current = slot.load(Ordering::Acquire);
-            if (current & !0xffff_ffff) == prefix {
+        let first = first_slot(address);
+        for step in 0..CAPACITY {
+            let current = SLOTS[(first + step) % CAPACITY].load(Ordering::Acquire);
+            if current == 0 {
+                return None;
+            }
+            if (current >> 32) as u32 == address {
                 return Some((current & 0xffff_ffff) as usize);
             }
         }
