@@ -2100,8 +2100,8 @@ pub(crate) fn run_zthabitatmgr_save_matches_real_live_test(failure_log: &mut Opt
 /// seeded at the live zoo's own zoo-entrance tile - any real tile works, since `add_habitat` never reads
 /// tile-specific state itself): appends it via the reimplementation, confirms `exhibit_array` grew by
 /// exactly one and its new last entry is the fresh habitat, then removes it again via real vanilla's own
-/// un-ported `ZTHabitatMgr::removeHabitat` (`REMOVE_HABITAT_0`) so the live zoo's exhibit count is
-/// unchanged for every other test in this battery.
+/// un-ported `ZTHabitatMgr::removeHabitat` (`REMOVE_HABITAT_0`), and restores the ownership grid the
+/// constructor and removal disturb (see [`HabitatGridSnapshot`]).
 pub(crate) fn run_zthabitatmgr_add_habitat_roundtrip_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITATMGR_ADD_HABITAT_ROUNDTRIP_LIVE";
     let mgr_ptr = globals().zthabitatmgr_ptr() as *const u32;
@@ -2113,6 +2113,7 @@ pub(crate) fn run_zthabitatmgr_add_habitat_roundtrip_live_test(failure_log: &mut
         write_success_line(failure_log, &format!("{} (skipped: no zoo entrance tile)", test_name));
         return false;
     }
+    let snapshot = HabitatGridSnapshot::capture();
 
     let raw = unsafe { OPERATOR_NEW.original()(0x178) } as u32;
     if raw == 0 {
@@ -2140,6 +2141,7 @@ pub(crate) fn run_zthabitatmgr_add_habitat_roundtrip_live_test(failure_log: &mut
     if len_final != len_before {
         failures.push(format!("exhibit_array length after REMOVE_HABITAT_0 cleanup: expected {}, got {}", len_before, len_final));
     }
+    snapshot.restore(&mut failures);
 
     if failures.is_empty() {
         write_success_line(failure_log, test_name);
@@ -2160,7 +2162,7 @@ pub(crate) fn run_zthabitatmgr_add_habitat_roundtrip_live_test(failure_log: &mut
 /// there floods the world habitat's region and takes its cells; destroying that habitat clears them to `0`, leaving the
 /// world habitat's own tile list intact but unreferenced from the grid, a state the game never reaches. [`Self::restore`]
 /// puts the grid back so later tests run on the zoo the game loaded.
-struct HabitatGridSnapshot {
+pub(super) struct HabitatGridSnapshot {
     pending: u32,
     pending_size: i32,
     cells: Vec<(u32, [u32; 10])>,
@@ -2168,7 +2170,7 @@ struct HabitatGridSnapshot {
 }
 
 impl HabitatGridSnapshot {
-    fn capture() -> Self {
+    pub(super) fn capture() -> Self {
         let mgr_ptr = globals().zthabitatmgr_ptr() as u32;
         let mgr = globals().zthabitatmgr();
         let world = globals().ztworldmgr();
@@ -2189,7 +2191,7 @@ impl HabitatGridSnapshot {
 
     /// Writes the snapshot back and returns a failure message when the world habitat did not survive the test (its owned
     /// tile count changed or the pending slot was left holding a different habitat before the restore).
-    fn restore(&self, failures: &mut Vec<String>) {
+    pub(super) fn restore(&self, failures: &mut Vec<String>) {
         let mgr_ptr = globals().zthabitatmgr_ptr() as u32;
         for (cell, words) in &self.cells {
             for (k, word) in words.iter().enumerate() {

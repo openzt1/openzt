@@ -9,6 +9,8 @@
 
 use std::cell::{Cell, RefCell};
 
+use super::zthabitatmgr::HabitatGridSnapshot;
+
 use openzt_detour::generated::{standalone::OPERATOR_NEW, zthabitatmgr::GET_ZOO_ENTRANCE_TILE};
 
 use crate::globals::globals;
@@ -238,6 +240,7 @@ pub(crate) fn run_habitat_create_name_matches_real_live_test(failure_log: &mut O
         return false;
     }
     let counter_addr = habitat_counter_addr();
+    let snapshot = HabitatGridSnapshot::capture();
     let fixture = build_fixture(seed_tile);
     let habitat = unsafe { ref_from_memory::<ZTHabitat>(fixture) };
     let kind = if habitat.do_tank_check() { "tank" } else { "plain" };
@@ -280,6 +283,7 @@ pub(crate) fn run_habitat_create_name_matches_real_live_test(failure_log: &mut O
         }
     }
     free_fixture(fixture);
+    snapshot.restore(&mut failures);
 
     if failures.is_empty() {
         write_success_line(failure_log, &format!("{test_name} (non-world fixture kind: {kind})"));
@@ -330,6 +334,7 @@ pub(crate) fn run_habitat_constructor_matches_real_live_test(failure_log: &mut O
     }
     let counter_addr = habitat_counter_addr();
     let counter_before: u32 = get_from_memory(counter_addr);
+    let snapshot = HabitatGridSnapshot::capture();
 
     let build = |use_port: bool| -> (ConstructedSnapshot, u32) {
         save_to_memory(counter_addr, counter_before);
@@ -352,6 +357,7 @@ pub(crate) fn run_habitat_constructor_matches_real_live_test(failure_log: &mut O
     save_to_memory(counter_addr, counter_before);
 
     let mut failures = Vec::new();
+    snapshot.restore(&mut failures);
     for offset in 0..0x178usize {
         if real.bytes[offset] != port.bytes[offset] {
             failures.push(format!("byte +{offset:#x}: real {:#04x}, port {:#04x}", real.bytes[offset], port.bytes[offset]));
