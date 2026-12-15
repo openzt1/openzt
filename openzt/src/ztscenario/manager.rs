@@ -544,7 +544,7 @@ unsafe fn load_old_layout(this: u32, file: u32, size: u32) -> bool {
 /// Empties a red-black tree whose head is the pointer at `tree` (`tree` is the manager's `+0x08` or the config's `+0x00`): the
 /// nodes go back to vanilla's pool through `erase_subtree` (`0x504fec` for the scenario tree, `0x40a959` for the config's), and
 /// the head is reset to an empty tree.
-unsafe fn clear_tree(tree: u32, count_offset: u32, erase_subtree: u32) {
+pub(super) unsafe fn clear_tree(tree: u32, count_offset: u32, erase_subtree: u32) {
     if get_from_memory::<u32>(tree + count_offset) == 0 {
         return;
     }
@@ -557,7 +557,7 @@ unsafe fn clear_tree(tree: u32, count_offset: u32, erase_subtree: u32) {
 }
 
 /// Hands a tree's head node back to the size-class freelist at `freelist`.
-fn release_head(tree: u32, freelist: u32) {
+pub(super) fn release_head(tree: u32, freelist: u32) {
     let head = get_from_memory::<u32>(tree);
     if head != 0 {
         save_to_memory(head, get_from_memory::<u32>(freelist));

@@ -254,6 +254,37 @@ fn timer_display(goal: u32) -> String {
     get_from_memory::<u8>(goal + 0xc).to_string()
 }
 
+/// What `beginScenario` and `commonSetup` leave in the live managers: the cash and admission price, how many research
+/// branches and programs are loaded, whether marketing is configured, the expansion list's raw words and the
+/// economy defaults' effect on the zoo status.
+fn dump_world_state(out: &mut String) {
+    let base = get_module_base("zoo.exe") as u32;
+    let game = get_from_memory::<u32>(base + 0x238048);
+    let marketing = get_from_memory::<u32>(base + 0x239000);
+    let research = crate::globals::globals().ztresearchmgr();
+    let branches = research.branches().count();
+    let programs = research.branches().flat_map(|branch| branch.categories()).flat_map(|category| category.programs()).count();
+    let list = base + 0x239030;
+    let (begin, end) = (get_from_memory::<u32>(list), get_from_memory::<u32>(list + 4));
+    let ui = (base + 0x238de0) as *const u32;
+    let entries: Vec<String> = (0..(end.wrapping_sub(begin) / 0x14))
+        .map(|index| {
+            let entry = begin + index * 0x14;
+            let element = unsafe { openzt_detour::generated::bfuimgr::GET_ELEMENT_0.hooked()(ui, get_from_memory::<i32>(entry + 4)) } as u32;
+            let flags = if element == 0 { "-".to_string() } else { format!("{:x}", get_from_memory::<u32>(element + 0x7c)) };
+            format!("{:x}:{:x}:{}:{flags}", get_from_memory::<u32>(entry), get_from_memory::<u32>(entry + 4), String::from_utf8_lossy(&object_bytes(entry + 8)))
+        })
+        .collect();
+    let _ = writeln!(
+        out,
+        "world: cash={:08x} admission={:08x} research branches={branches} programs={programs} marketing={} expansions=[{}]",
+        get_from_memory::<u32>(game + 0xc),
+        get_from_memory::<u32>(game + 0x10 + 0x1150),
+        get_from_memory::<u32>(marketing + 0xc) != 0,
+        entries.join(" ")
+    );
+}
+
 fn dump_manager(out: &mut String, mgr: u32) {
     let goals = goals(mgr);
     let _ = writeln!(
@@ -380,6 +411,7 @@ fn run_scenario(out: &mut String, mgr: u32, name: &str) -> Vec<String> {
     let _ = writeln!(out, "beginScenario(-1) ok");
     note_dialogs(out, "beginScenario");
     flush_progress(out, &format!("{name} dump after begin"));
+    dump_world_state(out);
 
     let mut before_save = String::new();
     dump_manager(&mut before_save, mgr);

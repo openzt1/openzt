@@ -13,6 +13,7 @@ pub(crate) mod goals;
 pub(crate) mod manager;
 pub(crate) mod state;
 pub(crate) mod triggers;
+pub(crate) mod ztscenariomgr;
 
 use crate::globals::globals;
 use crate::util::{ftol_low32, get_from_memory, save_to_memory};
@@ -187,6 +188,7 @@ pub fn init() {
     state::init();
     triggers::init();
     manager::init();
+    ztscenariomgr::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]

@@ -146,6 +146,7 @@ pub(crate) mod ztguide_goals;
 pub(crate) mod ztresearch;
 pub(crate) mod ztscenarioeval;
 pub(crate) mod ztscenariogoals;
+pub(crate) mod ztscenariomgr;
 pub(crate) mod ztscenariomgr_dump;
 pub(crate) mod ztscenariosimplegoal;
 pub(crate) mod ztscenariostate;

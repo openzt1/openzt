@@ -45,10 +45,10 @@ use crate::{
 };
 
 /// `BFScenarioMgr` is `0x4c` bytes.
-const MANAGER_WORDS: usize = 0x13;
+pub(super) const MANAGER_WORDS: usize = 0x13;
 const VTABLE_WORDS: usize = 12;
 const BFSCENARIOMGR_VTABLE_RVA: u32 = 0x0063_0dac - 0x40_0000;
-const BFMGR_VTABLE_RVA: u32 = 0x0063_55c0 - 0x40_0000;
+pub(super) const BFMGR_VTABLE_RVA: u32 = 0x0063_55c0 - 0x40_0000;
 const ZTSCENARIOMGR_PREPARE: u32 = 0x0058_de8a;
 const FREELIST_TABLE_RVA: u32 = 0x0063_8000 - 0x40_0000;
 const LOAD_FAILED_FLAG_RVA: u32 = 0x0063_bbe0 - 0x40_0000;
@@ -57,7 +57,7 @@ const CONFIG_COUNT: u32 = mgr_offsets::CONFIG + 4;
 const SAVE_VERSION: u32 = 0x62;
 const OLD_SAVE_VERSION: u32 = 0x30;
 
-const GOAL_CONFIG: &str = "
+pub(super) const GOAL_CONFIG: &str = "
 [done]
 rulea=99
 type=0
@@ -84,7 +84,7 @@ extern "thiscall" fn counting_end_scenario(_this: u32) -> u32 {
     0
 }
 
-fn module_address(rva: u32) -> u32 {
+pub(super) fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
 }
 
@@ -113,13 +113,13 @@ fn with_manager<R>(port: bool, body: impl FnOnce() -> R) -> R {
     body()
 }
 
-fn poles() -> [(bool, &'static str); 2] {
+pub(super) fn poles() -> [(bool, &'static str); 2] {
     [(false, "real"), (true, "port")]
 }
 
 /// What a fixture's vtable looks like.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Vtable {
+pub(super) enum Vtable {
     /// `BFScenarioMgr`'s own.
     Base,
     /// `endScenario` only counts calls.
@@ -128,7 +128,7 @@ enum Vtable {
     RealPrepare,
 }
 
-fn vtable_copy(overrides: &[(u32, u32)]) -> u32 {
+pub(super) fn vtable_copy(overrides: &[(u32, u32)]) -> u32 {
     let base = module_address(BFSCENARIOMGR_VTABLE_RVA);
     let mut words = [0u32; VTABLE_WORDS];
     for (index, word) in words.iter_mut().enumerate() {
@@ -141,7 +141,7 @@ fn vtable_copy(overrides: &[(u32, u32)]) -> u32 {
 }
 
 /// A manager on a block of its own, built by vanilla's constructor (so it holds the real scenario tree). The block is leaked.
-fn new_manager(vtable: Vtable) -> u32 {
+pub(super) fn new_manager(vtable: Vtable) -> u32 {
     let block = Box::leak(Box::new([0u32; MANAGER_WORDS]));
     let this = block.as_ptr() as u32;
     unsafe { CONSTRUCTOR.vanilla()(this as *const u32) };
@@ -153,7 +153,7 @@ fn new_manager(vtable: Vtable) -> u32 {
     this
 }
 
-fn manager_pair(vtable: Vtable) -> [u32; 2] {
+pub(super) fn manager_pair(vtable: Vtable) -> [u32; 2] {
     [new_manager(vtable), new_manager(vtable)]
 }
 
@@ -161,11 +161,11 @@ fn path_slot(mgr: u32) -> StringSlot {
     (mgr + mgr_offsets::PATH) as StringSlot
 }
 
-fn set_path(mgr: u32, bytes: &[u8]) {
+pub(super) fn set_path(mgr: u32, bytes: &[u8]) {
     unsafe { string_assign(path_slot(mgr), bytes) };
 }
 
-fn goal_vector(mgr: u32) -> Vec<u32> {
+pub(super) fn goal_vector(mgr: u32) -> Vec<u32> {
     let begin = get_from_memory::<u32>(mgr + mgr_offsets::GOALS);
     let end = get_from_memory::<u32>(mgr + mgr_offsets::GOALS + 4);
     (0..end.wrapping_sub(begin) >> 2).map(|index| get_from_memory::<u32>(begin + index * 4)).collect()
@@ -176,7 +176,7 @@ fn goal_capacity(mgr: u32) -> u32 {
 }
 
 /// The goal's state word.
-fn goal_state(goal: u32) -> i32 {
+pub(super) fn goal_state(goal: u32) -> i32 {
     match class_of(goal) {
         Some(Class::Simple) => get_from_memory(goal + simple_offsets::STATE),
         Some(Class::Complex | Class::Chain) => get_from_memory(goal + group_offsets::STATE),
@@ -195,7 +195,7 @@ fn set_goal_state(goal: u32, state: i32) {
 }
 
 /// Goals built by the ported constructors from [`GOAL_CONFIG`]. `sticky_timed_out` is a complete goal that stays at state 3.
-fn build_goals(config: &LoadedConfig, names: &[&str]) -> Vec<u32> {
+pub(super) fn build_goals(config: &LoadedConfig, names: &[&str]) -> Vec<u32> {
     names
         .iter()
         .map(|name| {
@@ -211,13 +211,13 @@ fn build_goals(config: &LoadedConfig, names: &[&str]) -> Vec<u32> {
 }
 
 /// Puts the manager in a clean state: goals deleted, config released, path emptied, state "none".
-fn reset(mgr: u32) {
+pub(super) fn reset(mgr: u32) {
     unsafe { abort_scenario(mgr) };
     save_to_memory(mgr + mgr_offsets::TICK, 0u32);
 }
 
 /// Pointer-independent lines about a manager's own words and its goals.
-fn observe(mgr: u32) -> Vec<String> {
+pub(super) fn observe(mgr: u32) -> Vec<String> {
     use mgr_offsets::*;
     let mut lines = vec![
         format!("state {:#x}", get_from_memory::<u32>(mgr + STATE)),
@@ -257,11 +257,11 @@ fn getters(mgr: u32) -> Vec<String> {
     }
 }
 
-fn compare(label: &str, real: &[String], port: &[String], failures: &mut Vec<String>) {
+pub(super) fn compare(label: &str, real: &[String], port: &[String], failures: &mut Vec<String>) {
     super::ztscenariogoals::compare(label, real, port, failures);
 }
 
-fn tree_paths(mgr: u32) -> Vec<Vec<u8>> {
+pub(super) fn tree_paths(mgr: u32) -> Vec<Vec<u8>> {
     tree_nodes(mgr).into_iter().map(|node| object_bytes(node + node_offsets::PATH)).collect()
 }
 
@@ -734,7 +734,7 @@ pub(crate) fn run_bfscenariomgr_save_load_test(failure_log: &mut Option<std::fs:
 }
 
 /// The length of each of vanilla's small-object freelists (sizes up to `0x80`, one list per 8 bytes).
-fn freelist_lengths() -> [usize; 16] {
+pub(super) fn freelist_lengths() -> [usize; 16] {
     let table = module_address(FREELIST_TABLE_RVA);
     let mut lengths = [0usize; 16];
     for (bucket, length) in lengths.iter_mut().enumerate() {
@@ -747,7 +747,7 @@ fn freelist_lengths() -> [usize; 16] {
     lengths
 }
 
-fn freelist_growth(before: [usize; 16], after: [usize; 16]) -> Vec<i64> {
+pub(super) fn freelist_growth(before: [usize; 16], after: [usize; 16]) -> Vec<i64> {
     before.iter().zip(after.iter()).map(|(b, a)| *a as i64 - *b as i64).collect()
 }
 
@@ -795,9 +795,11 @@ pub(crate) fn run_bfscenariomgr_destructor_test(failure_log: &mut Option<std::fs
             });
             let after = freelist_lengths();
             growth.push(freelist_growth(before, after));
-            let vtable = get_from_memory::<u32>(mgr).wrapping_sub(module_address(0));
+            // A block that was just deleted may already hold the allocator's own words, so only a surviving manager is read back.
+            let deleted = flags == Some(1);
+            let vtable = if deleted { BFMGR_VTABLE_RVA } else { get_from_memory::<u32>(mgr).wrapping_sub(module_address(0)) };
             let expected_ret = if flags.is_some() { mgr } else { head };
-            returned.push((ret as u32 == expected_ret, vtable, get_from_memory::<u32>(mgr + mgr_offsets::STATE)));
+            returned.push((ret as u32 == expected_ret, vtable, if deleted { 0 } else { get_from_memory::<u32>(mgr + mgr_offsets::STATE) }));
         }
         if growth[0] != growth[1] {
             failures.push(format!("{label}: freelists grew by {:?} for real and {:?} for port", growth[0], growth[1]));
