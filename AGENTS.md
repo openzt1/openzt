@@ -515,6 +515,83 @@ one from scratch.
 5. If this is the module's first live test, it also needs the two wiring steps from the warnings above: an
    `::init()` call in `reimplementation_tests::init()`, and a `<CLASS>_DETOURS_ENABLED` test.
 
+### Running the Battery in Parallel
+
+The game is single-threaded, so `run --test --wait` uses one core for the whole battery (about 160s). `./openzt.bat test-shards`
+builds the test DLL and runs the battery as several `zoo.exe` processes at once (about 58s with the default 4 shards), then merges
+the results:
+
+```bash
+./openzt.bat test-shards                 # debug, 4 shards
+./openzt.bat test-shards --release       # release test DLL
+./openzt.bat test-shards --shards 3 --no-build
+```
+
+- It is test builds only: `OPENZT_TEST_SHARDED` (set by the launcher) makes `reimplementation_tests/instance_bypass.rs` hide
+  the game's single-instance check. Each shard gets its own `OPENZT_TEST_LOG`, `OPENZT_TEST_TIMINGS` and `TEMP` under
+  `target/shards/run/shardN/` (tests that write to the temp dir would otherwise collide).
+- Partitioning is in `openzt/scripts/run_test_shards.py`: the slow independent tests (`HEAVY_LIVE`) and the no-zoo "late" tests
+  go to the other shards, and everything else stays together, in order, in shard 0 - those tests share one mutated live zoo and
+  several depend on running after others. A test goes to the other shards only after it has passed alone in its own process.
+  Durations from the previous run (`target/shards/weights-<profile>.json`) balance the next one.
+- It passes only if every shard exits 0 and writes its `PASSED` marker, no test ran in two shards, and the number of tests that ran
+  equals the battery's expected count. A shard that crashes or hangs fails the run (and is killed after `--timeout` seconds).
+- `OPENZT_TEST_ONLY`/`OPENZT_TEST_SKIP` take substrings, or the whole name when a part starts with `=` (`=ZTGOAL_ENGINE_TICK_LIVE`).
+- Every battery run writes per-test timings (seconds, detours toggled, zoo reloads) to `openzt_test_timings.tsv` in the game
+  directory (`OPENZT_TEST_TIMINGS` overrides). With `--perf-stats`, tests over a second also log their busiest detours as `PERF` lines;
+  that build fails `ZTSCENERYTYPE_LIVE_TYPES` (the wrapper changes a `-> ()` detour's leftover `EAX`), so use it for attribution only.
+- `openzt/scripts/` is git-ignored except for files added with `git add -f`; `run_test_shards.py`, `audit_cache.py` and
+  `check_live_memory_mut.py` must be added that way.
+
+### Finding Order Dependence Between Tests
+
+Tests share one game process, one live zoo and the game's globals, so a test can pass only because an earlier one left state
+behind, or run slower or check less because of it. Three tools find this:
+
+- **`py openzt/scripts/isolation_audit.py`** runs the battery serially once as a reference, then runs every registered test alone
+  in its own process (6 workers, about 30 minutes) and reports, per test, `DEPENDS` (not ok alone), `DETAIL` (ok both ways but
+  logged different detail, so it checks different things) and `COST` (3x and 1s apart in run time). Output:
+  `target/isolation/report.txt`. `--only SUBSTRING` limits it; each run still does the serial reference first.
+- **`OPENZT_TEST_STATE_DIFF=1`** makes the harness snapshot every tile and habitat object (and the world's entity set) around each
+  test that runs against the live zoo, and write a `STATE <test>: ...` line to the timings file for each one that changed
+  something (`reimplementation_tests/state_diff.rs`). New entities are grouped by type. Raw memory only, so a reload shows as many
+  pointer differences.
+- **A prefix bisect** finds what slows one test: run `OPENZT_TEST_ONLY=` its name plus the first half of the tests that precede
+  it (names from the log, each as `=NAME`), halve again on whichever side is slow. This is how `ENTITY_PLACED` was traced.
+
+Fixes found this way: `BFUNITTYPE_CONSTRUCTOR`/`ZTUNITTYPE_CONSTRUCTOR` pay vanilla's one-time pool allocation for a missing config
+file before measuring; `ZTHABITAT_POPULATION_METRICS_MULTI_REIMPL_LIVE` runs vanilla's census once per habitat so the cached
+average happiness it reads is filled; `RELOAD_TEST_ZOO_AFTER_TANK_TESTS` reloads the zoo after the tank tests (below).
+`ZTTANKEXHIBIT_DESTRUCTOR_REACHED` depends on earlier tests by design (it checks that the battery as a whole destroyed a tank).
+
+### Known Test-State Leaks
+
+**Ripple entities from `setWaterPurity`, `updateTankInfo` and the ripple tests (workaround in place, cause not found).** These
+tests leave about 11,000 extra ripple entities in the world: the entity count goes from 3,646 to 14,452 across
+`ZTTANKEXHIBIT_SET_WATER_PURITY_MATCHES_REAL_LIVE` (+4,004), `..._DRAIN_TANK_DESTRUCTIVE_BRANCHES_MATCH_REAL_LIVE` (+100),
+`..._SPARKLES_AND_RIPPLES_MATCH_REAL_LIVE` (+696), `..._WALLS_FILTER_AND_TRANSIENTS_MATCH_REAL_LIVE` (+546),
+`..._SET_WATER_CLEAN_MATCHES_REAL_LIVE` (+4,004) and `..._UPDATE_TANK_INFO_MATCHES_REAL_LIVE` (+1,456). Every new entity has the
+tank's cached ripple type (tank `+0x1c0`), and none is ever removed from the entity array.
+- *Effect:* every later test that walks the world's entities is slower. `ZTHABITATMGR_ENTITY_PLACED_SMOKE_LIVE` takes 0.1s on a
+  fresh zoo and 8s after them (about 400M scenery type checks).
+- *What does not clear them:* retiring the new ripples one by one the way the tank does (`setIsRemoved(true, false)`, then the
+  destroy slot `+0xcc`); `ZTWorldMgr::update` ticks (1, 2 and 5 of 55 ms); `REMOVE_TRANSIENTS` then
+  `RESTORE_ALL_TANK_OWNED_TRANSIENTS`. Only a zoo reload does, so `RELOAD_TEST_ZOO_AFTER_TANK_TESTS` follows the last tank test.
+- *Not known:* whether this is real behaviour (vanilla and the port both add ripples that nothing removes when `setWaterPurity`
+  crosses the murky/pure thresholds repeatedly without the world ticking), a port difference, or only an artifact of the tests'
+  probe sequences. Every one of these tests runs vanilla and the port in the same process, so the leak has never been attributed
+  to one side. To find out: run one of them with the port's `ZTTankExhibit` detours switched off (`OPENZT_DETOURS_OFF`) and
+  watch the entity count with `OPENZT_TEST_STATE_DIFF=1`, then do the same with only the port running. If real play leaks
+  ripples the same way, that is a bug to port faithfully or fix, not just a test artifact.
+- *A test added after the reload that leaves entities behind,* or a new test among the tank tests, should be checked with
+  `OPENZT_TEST_STATE_DIFF=1`.
+
+**`ZTSCENERYSUBTYPES_TANK_FILTER_CHANGE_CHARACTERISTIC` is slow after earlier tests (cause not found).** It takes under 0.1s
+alone but 4-9s in the serial run, and 4-5s in the shard that runs only the "late" (no live zoo) tests. It runs before the zoo
+loads, so the tank tests and the reload above are not involved: some earlier late test leaves state it is slow on. The state
+diff does not cover tests before `LOAD_LIVE_ZOO`, so nothing says what changed. Next step: a prefix bisect over the late tests
+(see above), then compare the world's entity count and the filter's own lists before and after the culprit.
+
 ### Game Launch Checks
 
 The build script automatically checks if Zoo Tycoon is already running before attempting to launch:

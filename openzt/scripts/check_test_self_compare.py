@@ -36,10 +36,12 @@ Exit status is 1 if there is any finding that is not allowlisted.
 import argparse
 import re
 import sys
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import audit_cache  # noqa: E402
 import check_detour_reentry as base  # noqa: E402
 
 # (file, kind, FunctionDef name) -> why it is not a self-comparison. Line numbers are left out so edits do not
@@ -72,25 +74,38 @@ def blank(text):
     return pattern.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
 
 
-def block_end(text, start):
+BRACE_RE = re.compile(r"[{}]")
+SIGNATURE_RE = re.compile(r"[\[\](){;]")
+
+
+def brace_map(text):
+    """Offset of every `{` -> offset just past its matching `}` (the end of the text if it never closes)."""
+    close, stack = {}, []
+    for m in BRACE_RE.finditer(text):
+        if m.group() == "{":
+            stack.append(m.start())
+        elif stack:
+            close[stack.pop()] = m.end()
+    for opening in stack:
+        close[opening] = len(text)
+    return close
+
+
+def block_end(text, start, close):
     """Offset just past the brace block opening at or after `start`, or None if a `;` comes first."""
     k = start
     nesting = 0  # `;` inside a signature's `[u32; 3]` does not end the item
-    while k < len(text) and (nesting or text[k] not in "{;"):
-        nesting += {"[": 1, "(": 1, "]": -1, ")": -1}.get(text[k], 0)
-        k += 1
-    if k >= len(text) or text[k] == ";":
-        return None
-    depth = 0
-    while k < len(text):
-        if text[k] == "{":
-            depth += 1
-        elif text[k] == "}":
-            depth -= 1
-            if depth == 0:
-                return k + 1
-        k += 1
-    return len(text)
+    while True:
+        m = SIGNATURE_RE.search(text, k)
+        if not m:
+            return None
+        char, k = m.group(), m.end()
+        if char in "[(":
+            nesting += 1
+        elif char in "])":
+            nesting -= 1
+        elif not nesting:
+            return None if char == ";" else close.get(m.start(), len(text))
 
 
 class Source:
@@ -99,26 +114,47 @@ class Source:
         self.text = blank(raw)
         self.is_harness = any(f"/{d}/" in rel for d in base.EXCLUDED_DIRS)
         # `cfg(feature = "...")` loses its string to blank(), so spans are found in the raw text.
+        self.close = brace_map(self.text)
         self.test_spans = []
         for m in TEST_CFG_RE.finditer(raw):
-            end = block_end(self.text, m.end())
+            end = block_end(self.text, m.end(), self.close)
             if end:
                 self.test_spans.append((m.start(), end))
         # Debug-only items never run in release; the routing tests call `.original()` on hooks on purpose.
-        self.debug_spans = [(m.start(), end) for m in DEBUG_CFG_RE.finditer(self.text) if (end := block_end(self.text, m.end()))]
+        self.debug_spans = [(m.start(), end) for m in DEBUG_CFG_RE.finditer(self.text) if (end := block_end(self.text, m.end(), self.close))]
         self.refs = base.FileRefs(self.text, gen)
         self.local = {}
         self.addr_consts = {n: int(v.replace("_", ""), 16) for n, v in ADDR_CONST_RE.findall(self.text)}
         self.fns = self._blocks(FN_RE)
         self.mods = self._blocks(MOD_RE)
+        self.scan_spans = []
+        for a, b in sorted(self.test_spans):
+            if self.scan_spans and a <= self.scan_spans[-1][1]:
+                self.scan_spans[-1] = (self.scan_spans[-1][0], max(b, self.scan_spans[-1][1]))
+            else:
+                self.scan_spans.append((a, b))
+        self._scans = {}
+        self.fn_starts = [b[0] for b in self.fns]
+        self.mod_starts = [b[0] for b in self.mods]
 
     def _blocks(self, regex):
         out = []
         for m in regex.finditer(self.text):
-            end = block_end(self.text, m.end())
+            end = block_end(self.text, m.end(), self.close)
             if end:
                 out.append((m.start(), end, m.group(1)))
         return out
+
+    def scan(self, regex):
+        """The matches of `regex` that can lie in test code: all of a harness file, the test spans of any other. Cached."""
+        found = self._scans.get(regex)
+        if found is None:
+            if self.is_harness:
+                found = list(regex.finditer(self.text))
+            else:
+                found = [m for a, b in self.scan_spans for m in regex.finditer(self.text, a, b)]
+            self._scans[regex] = found
+        return found
 
     def in_test_code(self, pos):
         return self.is_harness or any(a <= pos < b for a, b in self.test_spans)
@@ -127,8 +163,14 @@ class Source:
         return any(a <= pos < b for a, b in self.debug_spans)
 
     def enclosing(self, blocks, pos):
-        found = [b for b in blocks if b[0] <= pos < b[1]]
-        return min(found, key=lambda b: b[1] - b[0]) if found else None
+        """The innermost block containing `pos`: blocks nest, so it is the latest-starting one that has not ended."""
+        starts = self.fn_starts if blocks is self.fns else self.mod_starts
+        i = bisect_right(starts, pos) - 1
+        while i >= 0:
+            if blocks[i][1] > pos:
+                return blocks[i]
+            i -= 1
+        return None
 
     def line(self, pos):
         return self.text.count("\n", 0, pos) + 1
@@ -210,7 +252,7 @@ class Modules:
                         break
 
     def module_at(self, source, pos):
-        chain = [name for start, end, name in sorted(source.mods) if start < pos < end]
+        chain = [name for start, end, name in source.mods if start < pos < end]
         return source.module + tuple(chain)
 
     def resolve(self, segs, here, seen=()):
@@ -344,7 +386,7 @@ def audit(sources, resolver, detoured, later, never):
             if addr in detoured and s.in_test_code(m.start()):
                 add(s, m.start(), "stub", m.group(2), addr)
 
-        for m in ORIG_RE.finditer(s.text):
+        for m in s.scan(ORIG_RE):
             q, name = m.group(1), m.group(2)
             pos = m.start(2)
             if not s.in_test_code(pos) or s.in_debug_only(pos) or s.text.find(".", pos) in stubbed:
@@ -366,7 +408,7 @@ def audit(sources, resolver, detoured, later, never):
                     if not s.in_debug_only(t_pos):
                         add(s, t_pos, "release", t_name, t_addr, "helper")
 
-        for m in RAW_RE.finditer(s.text):
+        for m in s.scan(RAW_RE):
             if not s.in_test_code(m.start()):
                 continue
             token = m.group(1)
@@ -374,7 +416,7 @@ def audit(sources, resolver, detoured, later, never):
             if addr in detoured:
                 add(s, m.start(), "both", token, addr, "raw address")
 
-        for m in REAL_BIND_RE.finditer(s.text):
+        for m in s.scan(REAL_BIND_RE):
             if not s.in_test_code(m.start()):
                 continue
             rhs = m.group(1)
@@ -386,7 +428,7 @@ def audit(sources, resolver, detoured, later, never):
             if addr in detoured:
                 add(s, m.start(), "both", h.group(2), addr, "hooked as real")
 
-        for m in HOOKED_RE.finditer(s.text):
+        for m in s.scan(HOOKED_RE):
             pos = m.start(2)
             if s.is_harness or not s.in_test_code(pos):
                 continue
@@ -399,7 +441,7 @@ def audit(sources, resolver, detoured, later, never):
                 add(s, pos, "both", m.group(2), addr, "hooked in real helper")
 
     for s in sources:
-        for m in HOOKED_RE.finditer(s.text):
+        for m in s.scan(HOOKED_RE):
             pos = m.start(2)
             if not s.in_test_code(pos):
                 continue
@@ -409,7 +451,7 @@ def audit(sources, resolver, detoured, later, never):
                 body = s.text[fn[0] : fn[1]]
                 both = any(resolver.resolve(s, o.group(1), o.group(2)) == addr for o in ORIG_RE.finditer(body))
                 add(s, pos, "uninstalled", m.group(2), addr, "both poles vanilla" if both else "port side is vanilla")
-        for m in ORIG_RE.finditer(s.text):
+        for m in s.scan(ORIG_RE):
             pos = m.start(2)
             if s.in_test_code(pos):
                 addr = resolver.resolve(s, m.group(1), m.group(2))
@@ -471,4 +513,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(audit_cache.run_cached("test-self-compare", main))

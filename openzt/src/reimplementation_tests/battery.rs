@@ -7,7 +7,7 @@
 #[cfg(target_os = "windows")]
 use crate::detour_mod;
 
-use super::harness::{RegisteredTest, run_registered_tests, write_battery_marker, write_success_line};
+use super::harness::{RegisteredTest, record_timing, run_registered_tests, write_battery_marker, write_success_line};
 use super::tests;
 
 #[cfg(target_os = "windows")]
@@ -38,7 +38,7 @@ pub(super) mod detour_zoo_main {
     use tracing::{error, info};
 
     use super::tests;
-    use super::{RegisteredTest, run_registered_tests, write_battery_marker, write_success_line};
+    use super::{RegisteredTest, record_timing, run_registered_tests, write_battery_marker, write_success_line};
 
     /// Runs `BFTILE_GET_LOCAL_ELEVATION` first (the position this battery's formerly hand-inlined
     /// version occupied - the very first thing run after `detour_target` creates the log), then
@@ -403,6 +403,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSCENERYSUBTYPES_CLASS_SLOTS", run: tests::ztscenerysubtypes::run_ztscenerysubtypes_class_slots_test },
             RegisteredTest { name: "ZTSCENERYSUBTYPES_RUBBLE_IS_WALKABLE_BY", run: tests::ztscenerysubtypes::run_ztscenerysubtypes_rubble_is_walkable_by_test },
             RegisteredTest { name: "ZTSCENERYSUBTYPES_FOOD_CHANGE_CHARACTERISTIC", run: tests::ztscenerysubtypes::run_ztscenerysubtypes_food_change_characteristic_test },
+            // Known issue (cause not found): takes under 0.1s alone but 4-9s here and in a shard that runs only the late tests,
+            // so an earlier late test leaves state that makes it slow. See "Known Test-State Leaks" in AGENTS.md.
             RegisteredTest { name: "ZTSCENERYSUBTYPES_TANK_FILTER_CHANGE_CHARACTERISTIC", run: tests::ztscenerysubtypes::run_ztscenerysubtypes_tank_filter_change_characteristic_test },
             RegisteredTest { name: "BFMOVE_UPDATE_LIVE", run: tests::bfmove::run_bfmove_update_test },
             RegisteredTest { name: "BFMOVEMOD_UPDATE_LIVE", run: tests::bfmove::run_bfmovemod_update_test },
@@ -623,6 +625,12 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTTANKEXHIBIT_SET_IS_SHOW_EXHIBIT_ON_SHOW_TANKS_MATCHES_REAL_LIVE", run: tests::zttankexhibit::run_tankexhibit_set_is_show_exhibit_on_show_tanks_matches_real_live_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_UPDATE_TANK_INFO_MATCHES_REAL_LIVE", run: tests::zttankexhibit::run_tankexhibit_update_tank_info_matches_real_live_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_SET_TANK_HEIGHT_MATCHES_REAL_LIVE", run: tests::zttankexhibit::run_tankexhibit_set_tank_height_matches_real_live_test },
+            // The tank tests above leave the zoo changed: the real `setWaterPurity`, `updateTankInfo` and the ripple tests add
+            // thousands of ripple entities that nothing removes (the world's entity count goes from 3646 to 15549), which makes
+            // every later test that walks the world's entities several times slower (`ZTHABITATMGR_ENTITY_PLACED_SMOKE_LIVE`
+            // takes 0.2s on a fresh zoo and 8s after them). A reload is the only thing that clears them: retiring them one by
+            // one, or ticking the world, leaves them in the entity array.
+            RegisteredTest { name: "RELOAD_TEST_ZOO_AFTER_TANK_TESTS", run: run_reload_test_zoo_test },
             RegisteredTest { name: "ZTHABITAT_LISTEN_SMOKE_LIVE", run: tests::zthabitatmgr::run_habitat_listen_smoke_live_test },
             RegisteredTest {
                 name: "ZTHABITAT_SET_IS_SHOW_EXHIBIT_ROUNDTRIP_LIVE",
@@ -1896,6 +1904,7 @@ pub(super) mod detour_zoo_main {
     #[detour(LOAD_LANG_DLLS)]
     unsafe extern "thiscall" fn detour_target(this: *const u32) -> u32 {
         info!("Detour success");
+        record_timing("PHASE battery_start", Default::default());
 
         // Read filepath from environment variable with default
         let failure_log_path =
@@ -1926,6 +1935,7 @@ pub(super) mod detour_zoo_main {
         // runs `always_late_tests()`/`live_zoo_tests()` on the first tick and does the final exit
         // for the whole combined battery.
         EARLY_TESTS_FAILED.store(fail_flag, Ordering::SeqCst);
+        record_timing("PHASE early_tests_done", Default::default());
         unsafe { LOAD_LANG_DLLS_DETOUR.call(this) }
     }
 
@@ -1969,6 +1979,7 @@ pub(super) mod detour_zoo_main {
             }
         };
 
+        record_timing("PHASE first_update_sim_tick", Default::default());
         let mut fail_flag = EARLY_TESTS_FAILED.load(Ordering::SeqCst);
 
         fail_flag |= run_registered_tests(&always_late_tests(), &mut failure_log);
@@ -1977,7 +1988,10 @@ pub(super) mod detour_zoo_main {
         // empty/synthetic to real, populated state. Everything in `live_zoo_tests` runs against that
         // real zoo instead of a standalone/synthetic struct.
         let live_zoo = live_zoo_tests();
-        if run_load_live_zoo(&mut failure_log) {
+        let load_started = std::time::Instant::now();
+        let loaded = run_load_live_zoo(&mut failure_log);
+        record_timing("LOAD_LIVE_ZOO", load_started.elapsed());
+        if loaded {
             fail_flag |= run_registered_tests(&live_zoo, &mut failure_log);
         } else {
             // Explicit per-test skip line (mirroring every other graceful skip in this file) instead of
@@ -2017,11 +2031,24 @@ pub(super) mod detour_zoo_main {
             ),
         );
 
+        record_timing("PHASE battery_finished", Default::default());
+
         if fail_flag {
             error!("Proptest failed for some cases, check the failure log at: {}", failure_log_path);
             std::process::exit(1);
         }
         std::process::exit(0);
+    }
+
+    /// Reloads the test zoo as a registered test, so a stretch of tests that leaves it changed can be followed by a clean one.
+    pub(in crate::reimplementation_tests) fn run_reload_test_zoo_test(failure_log: &mut Option<std::fs::File>) -> bool {
+        let test_name = "RELOAD_TEST_ZOO_AFTER_TANK_TESTS";
+        if run_load_live_zoo(&mut None) {
+            write_success_line(failure_log, test_name);
+            false
+        } else {
+            crate::reimplementation_tests::harness::finish_test(test_name, vec!["the test zoo did not reload".to_string()], failure_log)
+        }
     }
 
     /// Default path for `run_load_live_zoo`'s save file - a real save (not embedded/synthetic) placed
@@ -2063,11 +2090,15 @@ pub(super) mod detour_zoo_main {
             return false;
         }
 
+        let load_started = std::time::Instant::now();
         let load_result = unsafe { ZTUI_GAMEOPTS_LOAD_FILE.original()(file_ptr as *const u8) };
+        crate::reimplementation_tests::harness::LOAD_COUNT.fetch_add(1, Ordering::Relaxed);
+        crate::reimplementation_tests::harness::LOAD_NANOS.fetch_add(load_started.elapsed().as_nanos() as u64, Ordering::Relaxed);
         unsafe { standalone::FCLOSE.original()(file_ptr) };
 
         let success = (load_result & 0xff) != 0;
         if success {
+            crate::reimplementation_tests::state_diff::LIVE_ZOO_LOADED.store(true, Ordering::SeqCst);
             info!("{}: loaded {:?}", test_name, path);
             write_success_line(failure_log, test_name);
         } else {

@@ -965,6 +965,15 @@ pub(crate) fn run_ztunittype_constructor_test(failure_log: &mut Option<std::fs::
     let test_name = "ZTUNITTYPE_CONSTRUCTOR";
     let mut failures: Vec<String> = Vec::new();
     warm_pool();
+    // The first construction with a missing config file takes a pool node it never returns, whichever pole runs first.
+    // Paying it here keeps that one-time allocation out of the first measured run.
+    {
+        let fixture = unbuilt_standalone_unit_type(UnitTypeKind::Unit, 0xa5a5_a5a5);
+        let (type_string, subtype_string) = (VanillaString::new("warm"), VanillaString::new("w"));
+        let path = c_string(MISSING_CONFIG);
+        construct_pole(false, fixture.address(), &type_string, &subtype_string, &path);
+        real::destructor(fixture.address());
+    }
 
     let mut runs = 0u32;
     for fill in FILL_PATTERNS {

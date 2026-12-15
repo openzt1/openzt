@@ -5087,6 +5087,18 @@ pub(crate) fn run_habitat_population_metrics_multi_reimpl_live_test(failure_log:
     }
     let mut failures: Vec<String> = Vec::new();
 
+    // `getAvgAnimalHappiness` is the census average cached by `recalculateCharacteristics`, which the game first runs on a
+    // habitat during an update tick; a freshly loaded zoo has not had one (the average reads 0). Run vanilla's census once per
+    // habitat so the test reads what the game would, whatever ran before it, then put back the two flag bytes it toggles.
+    for &ptr in &habitat_ptrs {
+        let (flag_30, flag_2d): (u8, u8) = (get_from_memory(ptr + 0x30), get_from_memory(ptr + 0x2d));
+        save_to_memory::<u8>(ptr + 0x30, 0);
+        save_to_memory::<u8>(ptr + 0x2d, 1);
+        with_vanilla_suitability_maps(|| hooks_zthabitatmgr::recalculate_characteristics_real(ptr as *const u32));
+        save_to_memory::<u8>(ptr + 0x30, flag_30);
+        save_to_memory::<u8>(ptr + 0x2d, flag_2d);
+    }
+
     // Union of the zoo's real `ZTAnimalType` pointers, in habitat order (same shape as
     // [`run_habitat_add_baby_born_bonus_live_test`]).
     let mut type_ptrs: Vec<u32> = Vec::new();

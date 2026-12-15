@@ -94,6 +94,14 @@ pub(crate) mod send_event_recorder;
 #[cfg(target_os = "windows")]
 pub(crate) mod generate_faces_recorder;
 
+/// Opt-in finder for tests that leave the live zoo changed (`OPENZT_TEST_STATE_DIFF`).
+#[cfg(target_os = "windows")]
+pub(crate) mod state_diff;
+
+/// Lets several game processes run at once (`OPENZT_TEST_SHARDED`), for sharded battery runs.
+#[cfg(target_os = "windows")]
+mod instance_bypass;
+
 /// Synthetic config fixture (`SyntheticConfig`, `with_synthetic_type`, and test-only `BFResourceMgr::find` hooks).
 #[cfg(target_os = "windows")]
 pub(crate) mod synthetic_config;
@@ -113,6 +121,10 @@ pub fn init() {
             eprintln!("Failed to initialize logging: {}", e);
         }
 
+        // Before any detour is installed or toggled: with the code pages already writable, switching a detour is a plain copy.
+        crate::detour_toggles::make_game_code_writable();
+
+        instance_bypass::init();
         io_redirect::init();
         display_message_recorder::init();
         alert_recorder::init();

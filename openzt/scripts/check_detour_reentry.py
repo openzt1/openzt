@@ -24,6 +24,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import audit_cache  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 GENERATED = ROOT / "openzt-detour" / "src" / "generated.rs"
 SRC = ROOT / "openzt" / "src"
@@ -241,4 +244,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(audit_cache.run_cached("detour-reentry", main))

@@ -30,6 +30,47 @@ pub(crate) fn write_battery_marker(failure_log: &mut Option<std::fs::File>, mess
     }
 }
 
+/// Live zoo loads and the time they took, since the last timings line.
+pub(crate) static LOAD_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static LOAD_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Appends `unix seconds, duration in ms, label, detours toggled, toggle ms, zoo loads, load ms` to the timings file (`OPENZT_TEST_TIMINGS`, default
+/// `openzt_test_timings.tsv` in the game directory), truncating it on the first call of the process. Written
+/// unbuffered so a crash keeps everything already timed.
+pub(crate) fn record_timing(label: &str, duration: std::time::Duration) {
+    static FILE: std::sync::OnceLock<std::sync::Mutex<Option<std::fs::File>>> = std::sync::OnceLock::new();
+    let file = FILE.get_or_init(|| {
+        let path = std::env::var("OPENZT_TEST_TIMINGS")
+            .unwrap_or_else(|_| "C:\\Program Files (x86)\\Microsoft Games\\Zoo Tycoon\\openzt_test_timings.tsv".to_string());
+        std::sync::Mutex::new(std::fs::File::create(path).ok())
+    });
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    if let Ok(mut guard) = file.lock()
+        && let Some(file) = guard.as_mut()
+    {
+        use std::sync::atomic::Ordering::Relaxed;
+        let _ = writeln!(
+            file,
+            "{:.3}\t{:.3}\t{label}\t{}\t{:.3}\t{}\t{:.3}",
+            now.as_secs_f64(),
+            duration.as_secs_f64() * 1000.0,
+            crate::detour_toggles::TOGGLE_COUNT.swap(0, Relaxed),
+            crate::detour_toggles::TOGGLE_NANOS.swap(0, Relaxed) as f64 / 1e6,
+            LOAD_COUNT.swap(0, Relaxed),
+            LOAD_NANOS.swap(0, Relaxed) as f64 / 1e6,
+        );
+    }
+}
+
+/// Whether `name` is selected by a comma-separated `OPENZT_TEST_ONLY`/`OPENZT_TEST_SKIP` list: a part is a substring of the
+/// test name, or the whole name when it starts with `=` (what `run_test_shards.py` passes, so one name never selects another).
+fn filter_matches(list: &str, name: &str) -> bool {
+    list.split(',').filter(|part| !part.is_empty()).any(|part| match part.strip_prefix('=') {
+        Some(exact) => name == exact,
+        None => name.contains(part),
+    })
+}
+
 /// Runs every entry in `tests` in order, logging an `info!` trace before each call so a crash mid-test
 /// names the last test attempted in `openzt.log`, even though the per-test pass/fail/skip line only
 /// lands in `failure_log` on that test's own return.
@@ -37,12 +78,13 @@ pub(crate) fn run_registered_tests(tests: &[RegisteredTest], failure_log: &mut O
     let mut fail_flag = false;
     for test in tests {
         if let Ok(only) = std::env::var("OPENZT_TEST_ONLY")
-            && !only.split(',').any(|part| test.name.contains(part))
+            && !only.is_empty()
+            && !filter_matches(&only, test.name)
         {
             continue;
         }
         if let Ok(skip) = std::env::var("OPENZT_TEST_SKIP")
-            && skip.split(',').any(|part| !part.is_empty() && test.name.contains(part))
+            && filter_matches(&skip, test.name)
         {
             continue;
         }
@@ -53,7 +95,27 @@ pub(crate) fn run_registered_tests(tests: &[RegisteredTest], failure_log: &mut O
 ", test.name).as_bytes());
         }
         info!("Running {}", test.name);
+        #[cfg(feature = "perf-stats")]
+        crate::perf_stats::reset();
+        let state_before = super::state_diff::enabled().then(super::state_diff::take);
+        let started = std::time::Instant::now();
         fail_flag |= (test.run)(failure_log);
+        let elapsed = started.elapsed();
+        record_timing(test.name, elapsed);
+        if let Some(before) = state_before
+            && let Some(change) = super::state_diff::describe(&before, &super::state_diff::take())
+        {
+            record_timing(&format!("STATE {}: {change}", test.name), std::time::Duration::ZERO);
+        }
+        // A slow test's busiest detours (self time, which includes the vanilla code each one calls), as `PERF` lines.
+        #[cfg(feature = "perf-stats")]
+        if elapsed >= std::time::Duration::from_secs(1)
+            && let Ok((rows, _)) = crate::perf_stats::snapshot()
+        {
+            for row in rows.iter().take(6) {
+                record_timing(&format!("PERF {} | {} calls | {}", test.name, row.calls, row.name), std::time::Duration::from_nanos(row.self_ns as u64));
+            }
+        }
     }
     fail_flag
 }

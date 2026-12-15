@@ -22,6 +22,7 @@ IF "%~1"=="test" GOTO test
 IF "%~1"=="integration-tests" GOTO integration_tests
 IF "%~1"=="crash-capture" GOTO crash_capture
 IF "%~1"=="debug-play" GOTO debug_play
+IF "%~1"=="test-shards" GOTO test_shards
 IF "%~1"=="update" GOTO update
 IF "%~1"=="tree" GOTO tree
 IF "%~1"=="ghidra-mcp" GOTO ghidra_mcp
@@ -500,6 +501,25 @@ echo ------------------------------------------------------------
 GOTO :EOF
 
 REM ============================================================
+REM Test Shards Function
+REM ============================================================
+REM Builds the test DLL, then runs the reimplementation-test battery as several game processes at once and merges the
+REM results (see openzt/scripts/run_test_shards.py's own header for the partitioning and the checks it makes).
+
+:test_shards
+SHIFT
+SET SHARD_ARGS=
+:test_shards_args_loop
+IF "%~1"=="" GOTO run_test_shards
+SET SHARD_ARGS=!SHARD_ARGS! %1
+SHIFT
+GOTO test_shards_args_loop
+
+:run_test_shards
+py "%~dp0openzt\scripts\run_test_shards.py" !SHARD_ARGS!
+exit /b !errorlevel!
+
+REM ============================================================
 REM Docs Function
 REM ============================================================
 
@@ -744,6 +764,7 @@ echo   clippy             Run cargo clippy on openzt crate (pass --test to check
 echo   test               Run cargo test on openzt crate
 echo   integration-tests  Run integration tests (builds release, launches game, displays results)
 echo   crash-capture      Build test DLL, launch game under cdb non-interactively, dump crash info (--out ^<file^>)
+echo   test-shards        Build test DLL, run the battery as several game processes at once (--release, --shards N, --no-build)
 echo   debug-play         Build real DLL, launch game under cdb WITH symbols, play manually, auto-dump on crash (--release, --out ^<file^>)
 echo   update             Run cargo update on the workspace (forwards extra args, e.g. -p ^<pkg^>)
 echo   tree               Run cargo tree on the workspace (forwards extra args, e.g. -i ^<pkg^>)

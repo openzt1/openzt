@@ -621,6 +621,16 @@ pub(crate) fn run_bfunittype_constructor_test(failure_log: &mut Option<std::fs::
     let test_name = "BFUNITTYPE_CONSTRUCTOR";
     let mut failures: Vec<String> = Vec::new();
     warm_pool();
+    // The first construction with a missing config file takes a pool node it never returns, whichever pole runs first.
+    // Paying it here keeps that one-time allocation out of the first measured run.
+    {
+        let fixture = UnitTypeFixture::new(0xa5a5_a5a5);
+        let this = fixture.address();
+        let (type_string, subtype_string) = (VanillaString::new("warm"), VanillaString::new("w"));
+        let path = c_string(MISSING_CONFIG);
+        real::constructor(this, type_string.as_ptr() as u32, subtype_string.as_ptr() as u32, path.as_ptr() as u32);
+        unsafe { DESTRUCTOR_0.original()(this as *const u32) };
+    }
 
     let mut runs = 0u32;
     for fill in FILL_PATTERNS {

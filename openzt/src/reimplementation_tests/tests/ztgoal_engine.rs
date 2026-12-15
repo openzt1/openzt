@@ -88,13 +88,13 @@ fn is_goal_module(module_path: &str, _name: &str) -> bool {
 
 impl VanillaGoals {
     fn new() -> VanillaGoals {
-        VanillaGoals { switched: detour_toggles::set_enabled(false, is_goal_module).len() }
+        VanillaGoals { switched: detour_toggles::set_enabled_count(false, is_goal_module) }
     }
 }
 
 impl Drop for VanillaGoals {
     fn drop(&mut self) {
-        detour_toggles::set_enabled(true, is_goal_module);
+        detour_toggles::set_enabled_count(true, is_goal_module);
     }
 }
 

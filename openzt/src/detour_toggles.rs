@@ -41,14 +41,65 @@ pub(crate) fn register(module_path: &'static str, name: &'static str, set_enable
 /// already in the requested state is harmless.
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) fn set_enabled(enabled: bool, select: impl Fn(&str, &str) -> bool) -> Vec<String> {
+    let started = std::time::Instant::now();
     let toggles = TOGGLES.lock().unwrap();
     let mut switched = Vec::new();
     for toggle in toggles.iter().filter(|toggle| select(toggle.module_path, toggle.name)) {
         (toggle.set_enabled)(enabled);
         switched.push(format!("{}::{}", toggle.module_path, toggle.name));
     }
+    TOGGLE_COUNT.fetch_add(switched.len() as u64, std::sync::atomic::Ordering::Relaxed);
+    TOGGLE_NANOS.fetch_add(started.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
     switched
 }
+
+/// [`set_enabled`] without the list of names: the number of detours switched. A test that switches the same set thousands of
+/// times uses this, since building a `String` per detour per call costs more than the switch itself.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn set_enabled_count(enabled: bool, select: impl Fn(&str, &str) -> bool) -> usize {
+    let started = std::time::Instant::now();
+    let toggles = TOGGLES.lock().unwrap();
+    let mut switched = 0;
+    for toggle in toggles.iter().filter(|toggle| select(toggle.module_path, toggle.name)) {
+        (toggle.set_enabled)(enabled);
+        switched += 1;
+    }
+    TOGGLE_COUNT.fetch_add(switched as u64, std::sync::atomic::Ordering::Relaxed);
+    TOGGLE_NANOS.fetch_add(started.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    switched
+}
+
+/// Makes every executable section of `zoo.exe` writable for the rest of the process and tells `retour` so, which then
+/// switches a detour with one 5-byte copy instead of three protection syscalls (about 13us each way otherwise, and a
+/// battery switches millions). The live-test build only: shipped builds keep their code pages read-execute.
+#[cfg(all(feature = "reimplementation-tests", target_os = "windows"))]
+pub(crate) fn make_game_code_writable() {
+    use crate::{globals::get_module_base, util::get_from_memory};
+    const SECTION_EXECUTE: u32 = 0x2000_0000;
+    let base = get_module_base("zoo.exe") as u32;
+    let nt = base + get_from_memory::<u32>(base + 0x3c);
+    let sections: u16 = get_from_memory(nt + 6);
+    let optional_size: u16 = get_from_memory(nt + 20);
+    let table = nt + 24 + optional_size as u32;
+    for index in 0..sections as u32 {
+        let section = table + index * 40;
+        let (size, rva, characteristics): (u32, u32, u32) = (get_from_memory(section + 8), get_from_memory(section + 12), get_from_memory(section + 36));
+        if characteristics & SECTION_EXECUTE == 0 {
+            continue;
+        }
+        match unsafe { retour::make_range_writable((base + rva) as *const (), size as usize) } {
+            Ok(true) => {}
+            Ok(false) => tracing::warn!("retour has no room to record the writable code range at {:#x}", base + rva),
+            Err(e) => tracing::warn!("could not make the code section at {:#x} writable: {e}", base + rva),
+        }
+    }
+}
+
+/// Detours switched and time spent in [`set_enabled`], for the battery's timings file.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) static TOGGLE_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) static TOGGLE_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Every registered detour as `module::NAME`, in registration order.
 #[cfg(feature = "reimplementation-tests")]
