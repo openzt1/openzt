@@ -21,7 +21,7 @@ use tracing::error;
 use super::bfentity::{pool_lengths, warm_pool};
 use super::bfentitytype_config::{clone_type_words, compare_states, decode_state, set_string, set_vector, take_get_class_calls, Seeds, State};
 use super::bfentitytype_lifecycle::{c_string, string_state, tree_shape, word, FILL_PATTERNS, MISSING_CONFIG, NAME_CASES, STRING_OFFSETS};
-use super::bfunit_lifecycle::{destroy_twins, tail_differences, zero_free_unit_blocks};
+use super::bfunit_lifecycle::{constructor_written_bytes, destroy_twins, written_tail_differences, written_word};
 use crate::bfunittype::{live_support as bfunittype_live_support, live_support::real, CLASS_TAG_RVA};
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker, write_success_line};
@@ -702,11 +702,12 @@ pub(crate) fn run_bfunittype_create_entity_live_test(failure_log: &mut Option<st
     let types = live_unit_types();
     let step = (types.len() / 24).max(1);
     let mut runs = 0u32;
+    let mut unwritten_bytes = 0;
     for &ty in types.iter().step_by(step) {
         let label = format!("type {ty:#x}");
-        zero_free_unit_blocks();
+        let written = constructor_written_bytes(ty);
+        unwritten_bytes = written.iter().filter(|&&byte| byte == 0).count();
         let real_unit = real::create_entity(ty);
-        zero_free_unit_blocks();
         let port_unit = unsafe { CREATE_ENTITY.hooked()(ty as *const u32) } as u32;
         if real_unit == 0 || port_unit == 0 || real_unit == port_unit {
             fail(&mut failures, format!("{label}: real={real_unit:#x} port={port_unit:#x}"));
@@ -718,18 +719,19 @@ pub(crate) fn run_bfunittype_create_entity_live_test(failure_log: &mut Option<st
         for offset in (4..BF_ENTITY_BYTES).step_by(4) {
             let (a, b) = (word(real_unit + offset), word(port_unit + offset));
             let heap_pointers = a > 0x10000 && b > 0x10000;
-            if a != b && !heap_pointers {
+            let mask = written_word(&written, offset);
+            if a & mask != b & mask && !heap_pointers {
                 fail(&mut failures, format!("{label}: BFEntity word +{offset:#x} real={a:#x} port={b:#x}"));
             }
         }
-        failures.extend(tail_differences(real_unit, port_unit).into_iter().map(|d| format!("{label}: {d}")));
+        failures.extend(written_tail_differences(real_unit, port_unit, &written).into_iter().map(|d| format!("{label}: {d}")));
         destroy_twins(real_unit, port_unit);
         runs += 1;
     }
     if runs == 0 {
         fail(&mut failures, "vacuous run".to_string());
     }
-    write_battery_marker(failure_log, &format!("{test_name} coverage: unit types={} created={runs}", types.len()));
+    write_battery_marker(failure_log, &format!("{test_name} coverage: unit types={} created={runs} unwritten bytes={unwritten_bytes}", types.len()));
     finish_test(test_name, failures, failure_log)
 }
 

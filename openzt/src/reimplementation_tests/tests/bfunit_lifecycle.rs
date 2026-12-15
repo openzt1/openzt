@@ -91,6 +91,11 @@ fn string_shape(address: u32) -> (u32, u32) {
 /// The differences between the `BFUnit` parts of two units. Heap pointers inside the embedded cog goal are accepted
 /// when both words are non-zero.
 pub(super) fn tail_differences(real_unit: u32, port_unit: u32) -> Vec<String> {
+    written_tail_differences(real_unit, port_unit, &vec![0xff; BF_UNIT_SIZE as usize])
+}
+
+/// [`tail_differences`] over the bytes set in `written` (see [`constructor_written_bytes`]).
+pub(super) fn written_tail_differences(real_unit: u32, port_unit: u32, written: &[u8]) -> Vec<String> {
     let mut differences = Vec::new();
     for offset in (bfunit_offsets::PATH_LIST..BF_UNIT_SIZE).step_by(4) {
         if OWN_POINTERS.contains(&offset) || offset == bfunit_offsets::MOVE_OBJECT {
@@ -98,7 +103,8 @@ pub(super) fn tail_differences(real_unit: u32, port_unit: u32) -> Vec<String> {
         }
         let (a, b): (u32, u32) = (get_from_memory(real_unit + offset), get_from_memory(port_unit + offset));
         let heap_pointers = (bfunit_offsets::COG_GOAL..bfunit_offsets::MOVE_MODE).contains(&offset) && a > 0x10000 && b > 0x10000;
-        if a != b && !heap_pointers {
+        let mask = written_word(written, offset);
+        if a & mask != b & mask && !heap_pointers {
             differences.push(format!("+{offset:#x} real={a:#x} port={b:#x}"));
         }
     }
@@ -130,13 +136,28 @@ fn blank_unit() -> u32 {
     memory
 }
 
-/// Leaves the heap's free blocks of a unit's size zeroed, so two units built by code that leaves some words unwritten start from
-/// the same bytes. Holding far more blocks than the heap has free forces every free block into the zeroed set.
-pub(super) fn zero_free_unit_blocks() {
-    let blocks: Vec<u32> = (0..24_000).map(|_| blank_unit()).collect();
-    for block in blocks {
-        unsafe { OPERATOR_DELETE.hooked()(block) };
-    }
+/// The bytes of a unit of `entity_type` that vanilla's constructor writes, as a mask of `0xff` (written) and `0` (left as
+/// allocated). A byte is left as allocated when it keeps both of two different fills.
+pub(super) fn constructor_written_bytes(entity_type: u32) -> Vec<u8> {
+    let (zeros, ones) = (blank_unit(), blank_unit());
+    unsafe { std::ptr::write_bytes(ones as *mut u8, 0xff, BF_UNIT_SIZE as usize) };
+    real::constructor(zeros, entity_type);
+    real::constructor(ones, entity_type);
+    let written = (0..BF_UNIT_SIZE)
+        .map(|offset| {
+            let kept = get_from_memory::<u8>(zeros + offset) == 0 && get_from_memory::<u8>(ones + offset) == 0xff;
+            if kept { 0 } else { 0xff }
+        })
+        .collect();
+    real_delete(zeros);
+    real_delete(ones);
+    written
+}
+
+/// The mask of the word at `offset`.
+pub(super) fn written_word(written: &[u8], offset: u32) -> u32 {
+    let start = offset as usize;
+    u32::from_le_bytes([written[start], written[start + 1], written[start + 2], written[start + 3]])
 }
 
 fn twins(entity_type: u32) -> (u32, u32) {
