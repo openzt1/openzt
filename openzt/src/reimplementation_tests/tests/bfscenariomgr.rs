@@ -939,6 +939,7 @@ targa=5000
 
     let game_mgr_guard = MemoryGuard::new(game_mgr, GAME_MGR_SIZE);
     let _icons_guard = MemoryGuard::new(module_address(SCENARIO_ICONS_RVA), 16);
+    let _rust_icons_guard = crate::ztscenario::display::live_support::IconTableGuard::new();
     let config = SyntheticConfig::at_path("scenario/openzt_lifecycle/lifecycle.scn", LIFECYCLE_SCN);
     let temp_file = TempFileGuard(std::env::temp_dir().join(format!("openzt_scenario_lifecycle_{}.bin", std::process::id())));
     let temp_cpath = match CString::new(temp_file.0.to_string_lossy().into_owned()) {

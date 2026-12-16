@@ -16,13 +16,12 @@ fn bounded_c_string(address: u32, limit: u32) -> Vec<u8> {
     (address..address + limit).map(get_from_memory::<u8>).take_while(|&byte| byte != 0).collect()
 }
 
-/// One `addString` call: the listbox, the text, the icon name (as a pointer and, when set, its text), the other arguments
+/// One `addString` call: the listbox, the text, the icon name (when non-null, its text), the other arguments
 /// as pushed, and the three colour bytes.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct AddedRow {
     pub list: u32,
     pub text: Vec<u8>,
-    pub icon: u32,
     pub icon_text: Option<Vec<u8>>,
     pub others: [u32; 5],
     pub color: [u8; 3],
@@ -67,7 +66,6 @@ mod detours {
                 r.borrow_mut().push(AddedRow {
                     list: this as u32,
                     text: bounded_c_string(text as u32, 240),
-                    icon: icon as u32,
                     icon_text,
                     others: [p3 as u32, p4 as u32, p5 as u32, p6 as u32, p7 as u32],
                     color: [color as u8, (color >> 8) as u8, (color >> 16) as u8],

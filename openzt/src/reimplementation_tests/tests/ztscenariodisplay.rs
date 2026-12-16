@@ -2,15 +2,16 @@
 //! statics `setIcons`, `restoreUI` and `multiTrigger`, run against real vanilla.
 //!
 //! The vanilla pole switches the `ztscenario::display` detours off; the port pole runs the hooked addresses. Goals are built by
-//! vanilla from the file's own in-memory configs (never a game file) and left leaked. The icon table at `0x63e3c0` is replaced with
-//! this file's own strings for the text tests and restored afterwards. `displayGoal` adds its rows to a fake list pointer, with
-//! `UIListBox::addString` redirected into `listbox_recorder` so no real listbox is touched; `multiTrigger`'s messages are caught by
-//! `display_message_recorder`.
+//! vanilla from the file's own in-memory configs (never a game file) and left leaked. Both vanilla's icon table at `0x63e3c0` and
+//! the port's Rust icon table are replaced with this file's own strings for the text/display tests and restored afterwards, and
+//! icon outputs are compared by string content rather than pointer identity. `displayGoal` adds its rows to a fake list pointer,
+//! with `UIListBox::addString` redirected into `listbox_recorder` so no real listbox is touched; `multiTrigger`'s messages are
+//! caught by `display_message_recorder`.
 //!
 //! `restoreUI` is run over live UI elements that the scenario UI trigger (kind 2) grays out and hides first, which fills the table
 //! `restoreUI` empties; each element's flags word is restored after every run.
 
-use std::{ffi::CString, mem::ManuallyDrop};
+use std::{ffi::CStr, mem::ManuallyDrop};
 
 use openzt_detour::generated::{
     ztscenariogoal::{MULTI_TRIGGER, RESTORE_UI, SET_ICONS},
@@ -132,49 +133,50 @@ fn compare<T: PartialEq + std::fmt::Debug>(label: &str, outcomes: &[T], failures
     }
 }
 
-/// A NUL-terminated string that lives for the rest of the process.
-fn leak_c_string(text: &str) -> u32 {
-    Box::leak(CString::new(text).expect("string").into_boxed_c_str()).as_ptr() as u32
-}
-
 fn text_at(address: u32) -> Option<Vec<u8>> {
     (address != 0).then(|| (address..address + 240).map(get_from_memory::<u8>).take_while(|&byte| byte != 0).collect())
 }
 
-/// The four icon table entries, replaced for the life of the value and restored on drop.
+/// Both vanilla's four icon table entries at `0x63e3c0` and the port's Rust icon table, replaced for the life of the value
+/// and restored on drop.
 struct IconTable {
-    saved: [u32; 4],
+    saved_vanilla: [u32; 4],
+    saved_rust: [Option<&'static CStr>; 4],
 }
 
 impl IconTable {
-    fn replace(entries: [u32; 4]) -> Self {
-        let table = module_address(ICON_TABLE_RVA);
-        let saved = std::array::from_fn(|index| get_from_memory::<u32>(table + index as u32 * 4));
-        for (index, entry) in entries.into_iter().enumerate() {
-            save_to_memory(table + index as u32 * 4, entry);
-        }
-        IconTable { saved }
+    fn replace(names: [&'static CStr; 4]) -> Self {
+        let saved_vanilla = Self::vanilla_words();
+        let saved_rust = live_support::snapshot_icons();
+        Self::fill(names);
+        IconTable { saved_vanilla, saved_rust }
     }
 
-    fn fill(entries: [u32; 4]) {
+    fn fill(names: [&'static CStr; 4]) {
         let table = module_address(ICON_TABLE_RVA);
-        for (index, entry) in entries.into_iter().enumerate() {
-            save_to_memory(table + index as u32 * 4, entry);
+        for (index, name) in names.into_iter().enumerate() {
+            save_to_memory(table + index as u32 * 4, name.as_ptr() as u32);
         }
+        live_support::set_test_icons(names.map(Some));
     }
 
-    fn words() -> [u32; 4] {
+    fn vanilla_words() -> [u32; 4] {
         let table = module_address(ICON_TABLE_RVA);
         std::array::from_fn(|index| get_from_memory::<u32>(table + index as u32 * 4))
+    }
+
+    fn rust_words() -> [u32; 4] {
+        live_support::icon_table_pointers()
     }
 }
 
 impl Drop for IconTable {
     fn drop(&mut self) {
         let table = module_address(ICON_TABLE_RVA);
-        for (index, entry) in self.saved.into_iter().enumerate() {
+        for (index, entry) in self.saved_vanilla.into_iter().enumerate() {
             save_to_memory(table + index as u32 * 4, entry);
         }
+        live_support::restore_icons(self.saved_rust);
     }
 }
 
@@ -242,7 +244,6 @@ fn assign_child_states(goal: u32, code: u32) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Probe {
     text_pointer: u32,
-    icon_pointer: u32,
     text: Option<Vec<u8>>,
     icon: Option<Vec<u8>>,
 }
@@ -250,7 +251,7 @@ struct Probe {
 fn probe(goal: u32) -> Probe {
     let text_pointer = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(goal, SLOT_GET_TEXT)(goal) };
     let icon_pointer = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(goal, SLOT_GET_ICON_NAME)(goal) };
-    Probe { text_pointer, icon_pointer, text: text_at(text_pointer), icon: text_at(icon_pointer) }
+    Probe { text_pointer, text: text_at(text_pointer), icon: text_at(icon_pointer) }
 }
 
 fn display(goal: u32, list: u32) -> Vec<listbox_recorder::AddedRow> {
@@ -260,7 +261,7 @@ fn display(goal: u32, list: u32) -> Vec<listbox_recorder::AddedRow> {
 }
 
 fn test_icons() -> IconTable {
-    IconTable::replace([leak_c_string("icon_pending"), leak_c_string("icon_complete"), leak_c_string("icon_failed"), leak_c_string("icon_timeout")])
+    IconTable::replace([c"icon_pending", c"icon_complete", c"icon_failed", c"icon_timeout"])
 }
 
 /// ZTSCENARIODISPLAY_DETOURS_ENABLED: the nine display detours are installed.
@@ -275,7 +276,8 @@ pub(crate) fn run_ztscenariodisplay_detours_enabled_test(failure_log: &mut Optio
 }
 
 /// ZTSCENARIODISPLAY_TEXT_REAL_VS_PORT: `getText` and `getIconName` of every goal class, over every state of the goal and, for the
-/// groups, every state of the first three children. Pointers and the strings they name are compared.
+/// groups, every state of the first three children. Text pointers/strings and icon strings are compared; out-of-range states are
+/// checked port-only to confirm null is returned safely.
 pub(crate) fn run_ztscenariodisplay_text_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSCENARIODISPLAY_TEXT_REAL_VS_PORT";
     let goals = match build_goals() {
@@ -309,6 +311,21 @@ pub(crate) fn run_ztscenariodisplay_text_test(failure_log: &mut Option<std::fs::
     }
     if with_text == 0 || without_text == 0 || icon_names == 0 {
         failures.push(format!("the probes were vacuous: {with_text} with text, {without_text} without, {icon_names} icons"));
+    }
+
+    // Port-only bounds check: vanilla indexes `0x63e3c0` unchecked and may read garbage or fault outside `0..=3`,
+    // whereas the port answers null.
+    for &(label, goal) in &goals.all {
+        if !matches!(class_of(goal), Some(Class::Simple | Class::Complex | Class::Chain)) {
+            continue;
+        }
+        for state in [-1, 4, i32::MIN, i32::MAX] {
+            set_state(goal, state);
+            let icon_pointer = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(goal, SLOT_GET_ICON_NAME)(goal) };
+            if icon_pointer != 0 {
+                failures.push(format!("{label} (port OOB state {state}): expected null icon, got {icon_pointer:#x}"));
+            }
+        }
     }
     finish_test(test_name, failures, failure_log)
 }
@@ -359,7 +376,10 @@ const ICON_CONFIGS: [&str; 6] = [
 ];
 
 /// ZTSCENARIODISPLAY_SET_ICONS_REAL_VS_PORT: `setIcons` over configs with all, some and none of the three icon keys, from a table
-/// that starts full of stale words; the four entries it leaves are compared by content, and the fourth must repeat the second.
+/// that starts full of stale entries; `setIcons` and `getIconName` are switched together per pole so each reads its own storage
+/// (vanilla `0x63e3c0` vs Rust's interned icon table). The four entries are compared by string content, the fourth must repeat
+/// the second, vanilla's table must stay untouched in the port pole, and previously returned port pointers must stay valid across
+/// later `setIcons` calls.
 pub(crate) fn run_ztscenariodisplay_set_icons_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSCENARIODISPLAY_SET_ICONS_REAL_VS_PORT";
     let mut failures = Vec::new();
@@ -370,7 +390,17 @@ pub(crate) fn run_ztscenariodisplay_set_icons_test(failure_log: &mut Option<std:
             Err(e) => return finish_test(test_name, vec![e], failure_log),
         }
     }
-    let stale = [leak_c_string("stale0"), leak_c_string("stale1"), leak_c_string("stale2"), leak_c_string("stale3")];
+    let probe_config = match LoadedConfig::new("[g]\nrulea=6\ntype=3\nvalue=1\n") {
+        Ok(config) => config,
+        Err(e) => return finish_test(test_name, vec![e], failure_log),
+    };
+    let probe_goal = create(false, probe_config.address(), leak_name("g"));
+    if probe_goal == 0 {
+        return finish_test(test_name, vec!["vanilla built no probe goal".to_string()], failure_log);
+    }
+
+    let stale = [c"stale0", c"stale1", c"stale2", c"stale3"];
+    let stale_vanilla = stale.map(|s| s.as_ptr() as u32);
     let _restore = IconTable::replace(stale);
     let mut set_entries = 0;
 
@@ -378,8 +408,24 @@ pub(crate) fn run_ztscenariodisplay_set_icons_test(failure_log: &mut Option<std:
         let mut outcomes = Vec::new();
         for (port, _) in poles() {
             IconTable::fill(stale);
-            with_display(port, || unsafe { SET_ICONS.hooked()(config.address() as *const std::ffi::c_void) });
-            let words = IconTable::words();
+            let (words, via_getter) = with_display(port, || {
+                unsafe { SET_ICONS.hooked()(config.address() as *const std::ffi::c_void) };
+                let words = if port { IconTable::rust_words() } else { IconTable::vanilla_words() };
+                let via_getter: [u32; 4] = std::array::from_fn(|state| {
+                    set_state(probe_goal, state as i32);
+                    unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(probe_goal, SLOT_GET_ICON_NAME)(probe_goal) }
+                });
+                (words, via_getter)
+            });
+            if words != via_getter {
+                failures.push(format!(
+                    "config {index} ({}): table words {words:#x?} disagreed with getIconName {via_getter:#x?}",
+                    if port { "port" } else { "real" }
+                ));
+            }
+            if port && IconTable::vanilla_words() != stale_vanilla {
+                failures.push(format!("config {index} (port): setIcons modified vanilla's 0x63e3c0 table"));
+            }
             let contents: Vec<Option<Vec<u8>>> = words.iter().map(|&word| text_at(word)).collect();
             if words[3] != words[1] {
                 failures.push(format!("config {index} ({}): entry 3 is {:#x}, not entry 1's {:#x}", if port { "port" } else { "real" }, words[3], words[1]));
@@ -392,6 +438,18 @@ pub(crate) fn run_ztscenariodisplay_set_icons_test(failure_log: &mut Option<std:
     if set_entries < 8 {
         failures.push(format!("only {set_entries} icon entries were set over all configs"));
     }
+
+    // Port pointer lifetime check: pointers returned before later `setIcons` calls stay valid.
+    unsafe { SET_ICONS.hooked()(configs[0].address() as *const std::ffi::c_void) };
+    let first_ptrs = IconTable::rust_words();
+    unsafe { SET_ICONS.hooked()(configs[1].address() as *const std::ffi::c_void) };
+    unsafe { SET_ICONS.hooked()(configs[3].address() as *const std::ffi::c_void) };
+    let expected_first = [Some(b"pend".to_vec()), Some(b"comp".to_vec()), Some(b"fail".to_vec()), Some(b"comp".to_vec())];
+    let after_overwrite: Vec<Option<Vec<u8>>> = first_ptrs.iter().map(|&ptr| text_at(ptr)).collect();
+    if after_overwrite != expected_first {
+        failures.push(format!("prior port icon pointers changed after later setIcons: got {after_overwrite:?}, expected {expected_first:?}"));
+    }
+
     finish_test(test_name, failures, failure_log)
 }
 

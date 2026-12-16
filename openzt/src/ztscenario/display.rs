@@ -2,10 +2,12 @@
 //! statics that set the panel up and tear it down.
 //!
 //! `BFScenarioGoal`'s `getText` (slot `+0x14`) and `getIconName` (slot `+0x18`) answer `char*`s that live inside the goal (a
-//! simple goal's text string, a timer's text and icon strings) or in the shared icon table at `0x63e3c0`: four pointers
-//! (`[desc] iconp`, `iconc`, `iconf`, and `iconc` again) that [`set_icons`] reads from the scenario's config, indexed by a
-//! goal's state. `displayGoal` (slot `+0x1c`) adds one listbox row per visible goal; a group forwards the call to its
-//! children.
+//! simple goal's text string, a timer's text and icon strings) or in the shared Rust-owned icon table: four interned
+//! C-string pointers (`[desc] iconp`, `iconc`, `iconf`, and `iconc` again) that [`set_icons`] reads from the scenario's
+//! config, indexed by a goal's state (`0..=3`, with out-of-range states answering null). Vanilla's 4-word table at
+//! `0x63e3c0` is only referenced by `setIcons` and the simple/complex `getIconName` implementations (all detoured here),
+//! so vanilla's copy is left unused. `displayGoal` (slot `+0x1c`) adds one listbox row per visible goal; a group forwards
+//! the call to its children.
 //!
 //! | Class | `getText` | `getIconName` | `displayGoal` |
 //! |---|---|---|---|
@@ -28,7 +30,11 @@
 //! A group's child can be null (the factory could not build it); like the group's other methods these skip a null child where
 //! vanilla would dereference it.
 
-use std::ffi::c_void;
+use std::{
+    collections::HashSet,
+    ffi::{c_char, c_void, CStr},
+    sync::{LazyLock, Mutex},
+};
 
 use openzt_detour::generated::{
     bfconfigfile::{GET_STRING, GET_STRING_LIST},
@@ -51,8 +57,6 @@ use crate::{
     util::{get_from_memory, save_to_memory, virtual_method},
 };
 
-/// The icon table, four `char*`s: pending, complete, failed and timed out.
-const ICON_TABLE_RVA: u32 = 0x0063_e3c0 - 0x40_0000;
 /// `GLOBAL_BFUIMgr`, an object, as an RVA.
 const GLOBAL_BFUIMGR_RVA: u32 = 0x0063_8de0 - 0x40_0000;
 /// The tree of element ids the UI triggers changed (`map<int, uint>`: head pointer, then count), as an RVA.
@@ -105,9 +109,59 @@ fn ui_mgr() -> u32 {
     module_address(GLOBAL_BFUIMGR_RVA)
 }
 
-/// The icon table's entry for `state`, read the way vanilla indexes it (no bounds check).
+/// Rust-owned replacement for vanilla's 4-word icon table at `0x63e3c0`.
+///
+/// Strings are interned so raw `char*` pointers returned by `getIconName` remain valid even after a later `setIcons` call
+/// replaces or clears the table.
+struct IconTable {
+    /// Pending (`0`), complete (`1`), failed (`2`), and timed out (`3`, repeating complete).
+    slots: [Option<&'static CStr>; 4],
+    interned: HashSet<&'static CStr>,
+}
+
+impl IconTable {
+    fn new() -> Self {
+        Self { slots: [None; 4], interned: HashSet::new() }
+    }
+
+    fn intern(&mut self, name: &CStr) -> &'static CStr {
+        if let Some(&existing) = self.interned.get(name) {
+            return existing;
+        }
+        let leaked: &'static CStr = Box::leak(name.to_owned().into_boxed_c_str());
+        self.interned.insert(leaked);
+        leaked
+    }
+
+    fn set_from_cstrs(&mut self, pending: Option<&CStr>, complete: Option<&CStr>, failed: Option<&CStr>) {
+        let mut next = [None; 4];
+        for (slot, name) in next.iter_mut().take(3).zip([pending, complete, failed]) {
+            if let Some(c_str) = name {
+                *slot = Some(self.intern(c_str));
+            }
+        }
+        next[3] = next[1];
+        self.slots = next;
+    }
+
+    fn pointer_for_state(&self, state: i32) -> u32 {
+        let Ok(index) = usize::try_from(state) else {
+            return 0;
+        };
+        self.slots
+            .get(index)
+            .and_then(|slot| *slot)
+            .map_or(0, |name| name.as_ptr() as u32)
+    }
+}
+
+static ICON_TABLE: LazyLock<Mutex<IconTable>> = LazyLock::new(|| Mutex::new(IconTable::new()));
+
+/// The icon table's entry for `state` (`0..=3`), or null for a missing key or out-of-range state.
+///
+/// Vanilla indexes the 4-word table at `0x63e3c0` without a bounds check; the port safely returns null outside `0..=3`.
 pub(crate) fn icon_for_state(state: i32) -> u32 {
-    get_from_memory::<u32>(module_address(ICON_TABLE_RVA).wrapping_add((state as u32).wrapping_mul(4)))
+    ICON_TABLE.lock().unwrap_or_else(|e| e.into_inner()).pointer_for_state(state)
 }
 
 unsafe fn call_get_text(goal: u32) -> u32 {
@@ -185,21 +239,22 @@ pub(crate) unsafe fn group_display_goal(this: u32, list: u32) {
 /// `ZTScenarioGoal::setIcons(config)` (`0x58e0c0`): the icon table is cleared, then `[desc] iconp`, `iconc` and `iconf` fill the
 /// first three entries (a missing key leaves null) and the fourth repeats `iconc`.
 pub(crate) unsafe fn set_icons(config: u32) {
-    let table = module_address(ICON_TABLE_RVA);
-    for index in 0..4 {
-        save_to_memory(table + index * 4, 0u32);
-    }
-    for (index, key) in [names::ICON_PENDING, names::ICON_COMPLETE, names::ICON_FAILED].into_iter().enumerate() {
+    let mut raw = [0u32; 3];
+    for (slot, key) in raw.iter_mut().zip([names::ICON_PENDING, names::ICON_COMPLETE, names::ICON_FAILED]) {
         unsafe {
             GET_STRING.hooked()(
                 config as *const u32,
                 pointer_global(names::DESC) as *const u32,
                 pointer_global(key) as *const u32,
-                (table + index as u32 * 4) as *const u32,
+                slot as *mut u32 as *const u32,
             );
         }
     }
-    save_to_memory(table + 12, get_from_memory::<u32>(table + 4));
+    let to_cstr = |ptr: u32| (ptr != 0).then(|| unsafe { CStr::from_ptr(ptr as *const c_char) });
+    ICON_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .set_from_cstrs(to_cstr(raw[0]), to_cstr(raw[1]), to_cstr(raw[2]));
 }
 
 /// `ZTScenarioGoal::restoreUI()` (`0x592ea4`): see the module doc.
@@ -327,7 +382,101 @@ pub fn init() {
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
+    use std::ffi::CStr;
+
+    use super::ICON_TABLE;
+
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::display_detours::detour_status()
+    }
+
+    pub(crate) fn snapshot_icons() -> [Option<&'static CStr>; 4] {
+        ICON_TABLE.lock().unwrap_or_else(|e| e.into_inner()).slots
+    }
+
+    pub(crate) fn restore_icons(slots: [Option<&'static CStr>; 4]) {
+        ICON_TABLE.lock().unwrap_or_else(|e| e.into_inner()).slots = slots;
+    }
+
+    pub(crate) fn set_test_icons(names: [Option<&CStr>; 4]) {
+        let mut table = ICON_TABLE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = [None; 4];
+        for (slot, name) in next.iter_mut().zip(names) {
+            if let Some(c_str) = name {
+                *slot = Some(table.intern(c_str));
+            }
+        }
+        table.slots = next;
+    }
+
+    pub(crate) fn icon_table_pointers() -> [u32; 4] {
+        snapshot_icons().map(|slot| slot.map_or(0, |name| name.as_ptr() as u32))
+    }
+
+    pub(crate) struct IconTableGuard {
+        saved: [Option<&'static CStr>; 4],
+    }
+
+    impl IconTableGuard {
+        pub(crate) fn new() -> Self {
+            Self { saved: snapshot_icons() }
+        }
+    }
+
+    impl Drop for IconTableGuard {
+        fn drop(&mut self) {
+            restore_icons(self.saved);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::{c_char, CStr};
+
+    use super::IconTable;
+
+    #[test]
+    fn icon_table_defaults_and_bounds() {
+        let table = IconTable::new();
+        for state in [-100, -1, 0, 1, 2, 3, 4, 100, i32::MIN, i32::MAX] {
+            assert_eq!(table.pointer_for_state(state), 0);
+        }
+    }
+
+    #[test]
+    fn icon_table_repeats_complete_and_preserves_pointers_across_updates() {
+        let mut table = IconTable::new();
+        table.set_from_cstrs(Some(c"pend"), Some(c"comp"), Some(c"fail"));
+
+        let p0 = table.pointer_for_state(0);
+        let p1 = table.pointer_for_state(1);
+        let p2 = table.pointer_for_state(2);
+        let p3 = table.pointer_for_state(3);
+        assert_ne!(p0, 0);
+        assert_ne!(p1, 0);
+        assert_ne!(p2, 0);
+        assert_eq!(p3, p1);
+        assert_eq!(table.pointer_for_state(-1), 0);
+        assert_eq!(table.pointer_for_state(4), 0);
+
+        // Overwrite with empty/missing keys and verify prior pointers stay valid.
+        table.set_from_cstrs(Some(c""), None, None);
+        assert_ne!(table.pointer_for_state(0), 0);
+        assert_eq!(unsafe { CStr::from_ptr(table.pointer_for_state(0) as *const c_char) }, c"");
+        assert_eq!(table.pointer_for_state(1), 0);
+        assert_eq!(table.pointer_for_state(2), 0);
+        assert_eq!(table.pointer_for_state(3), 0);
+
+        assert_eq!(unsafe { CStr::from_ptr(p0 as *const c_char) }, c"pend");
+        assert_eq!(unsafe { CStr::from_ptr(p1 as *const c_char) }, c"comp");
+        assert_eq!(unsafe { CStr::from_ptr(p2 as *const c_char) }, c"fail");
+
+        // Re-interning the same string reuses the exact same pointer.
+        table.set_from_cstrs(Some(c"pend"), Some(c"comp"), Some(c"fail"));
+        assert_eq!(table.pointer_for_state(0), p0);
+        assert_eq!(table.pointer_for_state(1), p1);
+        assert_eq!(table.pointer_for_state(2), p2);
+        assert_eq!(table.pointer_for_state(3), p1);
     }
 }
