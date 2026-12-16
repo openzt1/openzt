@@ -1423,6 +1423,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSCENARIOMGR_END_SCENARIO_REAL_VS_PORT", run: tests::ztscenariomgr::run_ztscenariomgr_end_scenario_test },
             RegisteredTest { name: "ZTSCENARIOMGR_END_SCENARIO_UNLOCK_REAL_VS_PORT", run: tests::ztscenariomgr::run_ztscenariomgr_end_scenario_unlock_test },
             RegisteredTest { name: "ZTSCENARIOMGR_END_SCENARIO_STOP_GAME_REAL_VS_PORT", run: tests::ztscenariomgr::run_ztscenariomgr_end_scenario_stop_game_test },
+            RegisteredTest { name: "ZTSCENARIOMGR_COMMON_SETUP_REAL_VS_PORT", run: tests::ztscenariomgr::run_ztscenariomgr_common_setup_test },
             RegisteredTest { name: "ZTSCENARIODISPLAY_DETOURS_ENABLED", run: tests::ztscenariodisplay::run_ztscenariodisplay_detours_enabled_test },
             RegisteredTest { name: "ZTSCENARIODISPLAY_TEXT_REAL_VS_PORT", run: tests::ztscenariodisplay::run_ztscenariodisplay_text_test },
             RegisteredTest { name: "ZTSCENARIODISPLAY_DISPLAY_GOAL_REAL_VS_PORT", run: tests::ztscenariodisplay::run_ztscenariodisplay_display_goal_test },

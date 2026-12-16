@@ -7,8 +7,9 @@
 //! hooked addresses. A fixture's vtable can be a copy, so `ZTScenarioMgr::prepareScenario` builds real goals, or `loadScenario` and
 //! `beginScenario` only record what `endScenario` asks of them.
 //!
-//! `commonSetup` and the whole of `beginScenario` replace the live world (the scenario's own save, the research tree, the layouts), so
-//! they are covered end to end by `ZTSCENARIO_LOAD_DUMP`, whose `world:` line records their effect, not by a test of their own here.
+//! `beginScenario`'s success path replaces the live world (the scenario's own save), so it is covered end to end by
+//! `ZTSCENARIO_LOAD_DUMP`; `commonSetup` is covered directly by `ZTSCENARIOMGR_COMMON_SETUP_REAL_VS_PORT`, which reloads
+//! the test zoo between poles and restores global state that a reload does not reset.
 //! `endScenario`'s `[completion] unlock` loop and "yes" confirmation branch (`gameopts::stopGame` + follow-up panel `show`) are
 //! covered via `unlock_entity_recorder`, `stop_game_recorder` and `alert_recorder`.
 
@@ -17,8 +18,12 @@ use std::{ffi::CString, sync::Mutex};
 use openzt_detour::generated::{
     bfconfigfile::ATTEMPT_0,
     bfscenariomgr::{CONSTRUCTOR, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME, LOAD_SCENARIO_0},
+    bfuimgr::GET_ELEMENT_0,
     standalone::OPERATOR_NEW,
-    ztscenariomgr::{ADD_CASH, BEGIN_SCENARIO, DESTRUCTOR, END_SCENARIO, PREPARE_SCENARIO, RESUME_SCENARIO, SET_CASH},
+    ztmarketingmgr::LOAD_CONFIGURATIONS,
+    ztresearchmgr::{CLEAR_BRANCHES, LOAD_BRANCHES},
+    ztscenariomgr::{ADD_CASH, BEGIN_SCENARIO, COMMON_SETUP, DESTRUCTOR, END_SCENARIO, PREPARE_SCENARIO, RESUME_SCENARIO, SET_CASH},
+    ztui_expansionselect::{ENABLE_EXPANSION_ID, SET_EXPANSION_ID},
 };
 
 use super::{
@@ -30,16 +35,21 @@ use crate::{
     globals::globals,
     reimplementation_tests::{
         alert_recorder,
+        battery::detour_zoo_main::{run_load_live_zoo, CAPTURED_MARKETING_PATH},
+        display_message_recorder,
         harness::finish_test,
+        scenario_dialog_recorder,
         scenario_key_recorder,
         stop_game_recorder,
         synthetic_config::SyntheticConfig,
+        ui_click_recorder,
         unlock_entity_recorder,
     },
     util::{get_from_memory, save_to_memory},
-    vanilla_string::c_string_bytes,
+    vanilla_string::{c_string_bytes, object_bytes},
     ztscenario::{
-        manager::{add_goal, mgr_offsets, slot},
+        display::restore_ui,
+        manager::{add_goal, mgr_offsets, slot, tree_next},
         ztscenariomgr::live_support,
     },
 };
@@ -194,6 +204,7 @@ pub(crate) fn run_ztscenariomgr_config_getters_test(failure_log: &mut Option<std
     finish_test(test_name, failures, failure_log)
 }
 
+
 fn temp_path(name: &str) -> String {
     std::env::temp_dir().join(name).to_string_lossy().replace('\\', "/")
 }
@@ -243,6 +254,7 @@ pub(crate) fn run_ztscenariomgr_begin_resume_test(failure_log: &mut Option<std::
     }
     finish_test(test_name, failures, failure_log)
 }
+
 
 /// What a manager that `prepareScenario` filled holds beyond `observe`: the `extragoals` configs.
 fn observe_extra_configs(mgr: u32) -> Vec<String> {
@@ -306,6 +318,7 @@ pub(crate) fn run_ztscenariomgr_prepare_test(failure_log: &mut Option<std::fs::F
     }
     finish_test(test_name, failures, failure_log)
 }
+
 
 /// ZTSCENARIOMGR_DESTRUCTOR_REAL_VS_PORT: `~ZTScenarioMgr` over managers vanilla prepared (so the `extragoals` configs are in the vector),
 /// bare, and through the deleting form: the growth of every size-class freelist, the value returned and the vtable left behind.
@@ -460,6 +473,7 @@ pub(crate) fn run_ztscenariomgr_end_scenario_test(failure_log: &mut Option<std::
     finish_test(test_name, failures, failure_log)
 }
 
+
 /// ZTSCENARIOMGR_END_SCENARIO_UNLOCK_REAL_VS_PORT: `endScenario`'s `[completion] unlock` loop over a won scenario with no ids,
 /// one id and several ids, and a lost scenario with ids present (nothing unlocked). `BFWorldMgr::unlockEntity` is recorded and
 /// swallowed so the player's ini is never written.
@@ -534,6 +548,7 @@ pub(crate) fn run_ztscenariomgr_end_scenario_unlock_test(failure_log: &mut Optio
     }
     finish_test(test_name, failures, failure_log)
 }
+
 
 /// ZTSCENARIOMGR_END_SCENARIO_STOP_GAME_REAL_VS_PORT: `endScenario` with the confirmation dialog answered "yes" (7), for
 /// campaign paths (element `0x1a`) and non-campaign paths (element `0x20`), with the follow-up panel present and missing.
@@ -636,5 +651,505 @@ pub(crate) fn run_ztscenariomgr_end_scenario_stop_game_test(failure_log: &mut Op
     for mgr in mgrs {
         reset(mgr);
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+const GLOBAL_BFUIMGR_RVA: u32 = 0x0063_8de0 - 0x40_0000;
+const GLOBAL_ZTWORLDMGR_RVA: u32 = 0x0063_8040 - 0x40_0000;
+const GLOBAL_ZTMARKETINGMGR_RVA: u32 = 0x0063_9000 - 0x40_0000;
+const GLOBAL_ZTRESEARCHMGR_RVA: u32 = 0x0063_9010 - 0x40_0000;
+const EXPANSION_LIST_RVA: u32 = 0x0063_9030 - 0x40_0000;
+const EXPANSION_CURRENT_RVA: u32 = 0x0063_8d4c - 0x40_0000;
+const EXPANSION_ENTRY_SIZE: u32 = 0x14;
+const ADULT_ADMISSION_TABLE_RVA: u32 = 0x0063_92ac - 0x40_0000;
+const CHEAT_START_BYTE_RVA: u32 = 0x0064_1ad0 - 0x40_0000;
+const CHANGED_ELEMENTS_RVA: u32 = 0x0063_e360 - 0x40_0000;
+const WORLD_AMBIENTS_OFFSET: u32 = 0x20c;
+const MARKETING_PTR_OFFSET: u32 = 0x0c;
+
+type ResearchTreeSnapshot = Vec<(i32, Vec<(i32, Vec<i32>)>)>;
+type MarketingSnapshot = Option<(u32, Vec<(i32, i32, u32)>)>;
+type ExpansionEntrySnapshot = (u32, i32, Vec<u8>, Option<u32>);
+
+#[derive(Debug, PartialEq, Eq)]
+struct EconomySnapshot {
+    cash_bits: u32,
+    adult_admission_table: [u32; 5],
+    checks: [i32; 3],
+    characteristics: Vec<u32>,
+    pricing_and_admission: Vec<u32>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct CommonSetupSnapshot {
+    research: ResearchTreeSnapshot,
+    marketing_tick_accumulator: u32,
+    marketing: MarketingSnapshot,
+    economy: EconomySnapshot,
+    selected_expansion: i32,
+    expansions: Vec<ExpansionEntrySnapshot>,
+    ambients: Vec<(u32, u32)>,
+    dialogs: Vec<String>,
+    messages: Vec<display_message_recorder::RecordedMessage>,
+    keys: Vec<String>,
+    unlocks: Vec<(u32, i32)>,
+    clicks: Vec<(u32, i32)>,
+    ui_trigger_entries: Vec<(i32, u32)>,
+}
+
+fn snapshot_research_tree() -> ResearchTreeSnapshot {
+    globals()
+        .ztresearchmgr()
+        .branches()
+        .map(|branch| {
+            let categories = branch
+                .categories()
+                .map(|cat| {
+                    let programs = cat.programs().map(|prog| prog.id()).collect();
+                    (cat.id(), programs)
+                })
+                .collect();
+            (branch.id(), categories)
+        })
+        .collect()
+}
+
+fn snapshot_dwords(start: u32, count: usize) -> Vec<u32> {
+    (0..count).map(|i| get_from_memory::<u32>(start + i as u32 * 4)).collect()
+}
+
+fn restore_dwords(start: u32, values: &[u32]) {
+    for (i, &val) in values.iter().enumerate() {
+        save_to_memory(start + i as u32 * 4, val);
+    }
+}
+
+fn snapshot_economy() -> EconomySnapshot {
+    let game = get_from_memory::<u32>(module_address(GLOBAL_ZTGAMEMGR_RVA));
+    let mut adult_admission_table = [0u32; 5];
+    let adm_addr = module_address(ADULT_ADMISSION_TABLE_RVA);
+    for (i, slot) in adult_admission_table.iter_mut().enumerate() {
+        *slot = get_from_memory::<u32>(adm_addr + i as u32 * 4);
+    }
+    let checks = [
+        get_from_memory::<i32>(game + 0x10),
+        get_from_memory::<i32>(game + 0x14),
+        get_from_memory::<i32>(game + 0x18),
+    ];
+    EconomySnapshot {
+        cash_bits: get_from_memory::<u32>(game + 0x0c),
+        adult_admission_table,
+        checks,
+        characteristics: snapshot_dwords(game + 0x7c, 0xe0 / 4),
+        pricing_and_admission: snapshot_dwords(game + 0x1160, 0x24 / 4),
+    }
+}
+
+fn snapshot_expansions() -> (i32, Vec<ExpansionEntrySnapshot>) {
+    let selected = get_from_memory::<i32>(module_address(EXPANSION_CURRENT_RVA));
+    let list = module_address(EXPANSION_LIST_RVA);
+    let begin = get_from_memory::<u32>(list);
+    let end = get_from_memory::<u32>(list + 4);
+    let ui = module_address(GLOBAL_BFUIMGR_RVA) as *const u32;
+    let count = end.wrapping_sub(begin) / EXPANSION_ENTRY_SIZE;
+    let entries = (0..count)
+        .map(|index| {
+            let entry = begin + index * EXPANSION_ENTRY_SIZE;
+            let id = get_from_memory::<u32>(entry);
+            let element_id = get_from_memory::<i32>(entry + 4);
+            let name = object_bytes(entry + 8);
+            let element = unsafe { GET_ELEMENT_0.hooked()(ui, element_id) } as u32;
+            let flags = (element != 0).then(|| get_from_memory::<u32>(element + 0x7c));
+            (id, element_id, name, flags)
+        })
+        .collect();
+    (selected, entries)
+}
+
+fn snapshot_ambients() -> Vec<(u32, u32)> {
+    let world = get_from_memory::<u32>(module_address(GLOBAL_ZTWORLDMGR_RVA));
+    let begin = get_from_memory::<u32>(world + WORLD_AMBIENTS_OFFSET);
+    let end = get_from_memory::<u32>(world + WORLD_AMBIENTS_OFFSET + 4);
+    if begin == 0 || end < begin {
+        return Vec::new();
+    }
+    (begin..end)
+        .step_by(8)
+        .map(|entry| (get_from_memory::<u32>(entry), get_from_memory::<u32>(entry + 4)))
+        .collect()
+}
+
+fn snapshot_ui_trigger_table() -> Vec<(i32, u32)> {
+    let table = module_address(CHANGED_ELEMENTS_RVA);
+    let head = get_from_memory::<u32>(table);
+    if head == 0 {
+        return Vec::new();
+    }
+    let mut entries = Vec::new();
+    let mut node = get_from_memory::<u32>(head + 8);
+    while node != head && entries.len() < 4096 {
+        entries.push((get_from_memory::<i32>(node + 0x10), get_from_memory::<u32>(node + 0x14)));
+        node = tree_next(node);
+    }
+    entries
+}
+
+fn snapshot_marketing(expect_present: bool) -> (u32, MarketingSnapshot) {
+    let mgr = globals().ztmarketingmgr();
+    let tick_acc = mgr.tick_accumulator();
+    if !expect_present {
+        return (tick_acc, None);
+    }
+    let marketing = mgr.marketing().map(|m| {
+        let levels = m.funding_levels().into_iter().map(|l| (l.name_id(), l.benefit(), l.cost().to_bits())).collect();
+        (m.current_funding_level(), levels)
+    });
+    (tick_acc, marketing)
+}
+
+/// Snapshots global state that `commonSetup` mutates and `run_load_live_zoo` does not necessarily reset,
+/// and restores both the test zoo and those globals between poles and on drop.
+struct CommonSetupWorldGuard {
+    initial_economy: EconomySnapshot,
+    initial_expansion_id: i32,
+    initial_expansions: Vec<ExpansionEntrySnapshot>,
+    initial_research: ResearchTreeSnapshot,
+    initial_cheat_byte: u8,
+    marketing_path: CString,
+    marketing_dangling: bool,
+}
+
+impl CommonSetupWorldGuard {
+    fn capture() -> Self {
+        let (initial_expansion_id, initial_expansions) = snapshot_expansions();
+        let path_str = CAPTURED_MARKETING_PATH.get().map(|s| s.as_str()).unwrap_or("mktg.cfg");
+        let marketing_path = CString::new(path_str).expect("marketing path has no NUL");
+        Self {
+            initial_economy: snapshot_economy(),
+            initial_expansion_id,
+            initial_expansions,
+            initial_research: snapshot_research_tree(),
+            initial_cheat_byte: get_from_memory::<u8>(module_address(CHEAT_START_BYTE_RVA)),
+            marketing_path,
+            marketing_dangling: false,
+        }
+    }
+
+    fn reload_clean(&mut self) -> bool {
+        unsafe { restore_ui() };
+        if self.marketing_dangling {
+            // `ZTMarketingMgr::clearConfigurations` frees `marketing_ptr` without nulling it; null it before
+            // `run_load_live_zoo` so `ZTMarketingMgr::load` does not dereference freed memory.
+            let mktg_mgr = get_from_memory::<u32>(module_address(GLOBAL_ZTMARKETINGMGR_RVA));
+            save_to_memory(mktg_mgr + MARKETING_PTR_OFFSET, 0u32);
+            self.marketing_dangling = false;
+        }
+        let reloaded = run_load_live_zoo(&mut None);
+        self.restore_non_reloaded_globals();
+        reloaded
+    }
+
+    fn restore_non_reloaded_globals(&self) {
+        // Restore `cAdultAdmission[5]` and `ZooStatus::override` economy fields in case the test zoo save
+        // did not run `commonSetup` during reload.
+        let adm_addr = module_address(ADULT_ADMISSION_TABLE_RVA);
+        for (i, &bits) in self.initial_economy.adult_admission_table.iter().enumerate() {
+            save_to_memory(adm_addr + i as u32 * 4, bits);
+        }
+        let game = get_from_memory::<u32>(module_address(GLOBAL_ZTGAMEMGR_RVA));
+        save_to_memory(game + 0x10, self.initial_economy.checks[0]);
+        save_to_memory(game + 0x14, self.initial_economy.checks[1]);
+        save_to_memory(game + 0x18, self.initial_economy.checks[2]);
+        restore_dwords(game + 0x7c, &self.initial_economy.characteristics);
+        restore_dwords(game + 0x1160, &self.initial_economy.pricing_and_admission);
+
+        // Re-enable all expansions and restore initial element flags and selected expansion.
+        let ui = module_address(GLOBAL_BFUIMGR_RVA) as *const u32;
+        for &(id, element_id, _, flags) in &self.initial_expansions {
+            unsafe { ENABLE_EXPANSION_ID.hooked()(id as i32) };
+            if let Some(saved_flags) = flags {
+                let element = unsafe { GET_ELEMENT_0.hooked()(ui, element_id) } as u32;
+                if element != 0 {
+                    save_to_memory(element + 0x7c, saved_flags);
+                }
+            }
+        }
+        unsafe { SET_EXPANSION_ID.hooked()(self.initial_expansion_id) };
+
+        // Restore research branches if `run_load_live_zoo` did not reload them.
+        if snapshot_research_tree() != self.initial_research {
+            let research = get_from_memory::<u32>(module_address(GLOBAL_ZTRESEARCHMGR_RVA));
+            unsafe {
+                CLEAR_BRANCHES.vanilla()(research as *const u32);
+                for file in [c"research.cfg", c"researd.cfg", c"researe.cfg"] {
+                    LOAD_BRANCHES.vanilla()(research as *const u32, file.as_ptr());
+                }
+            }
+        }
+
+        // Restore marketing configuration if it was cleared and not reloaded by the save.
+        if globals().ztmarketingmgr().marketing_ptr_raw() == 0 {
+            let mktg_mgr = get_from_memory::<u32>(module_address(GLOBAL_ZTMARKETINGMGR_RVA));
+            unsafe { LOAD_CONFIGURATIONS.vanilla()(mktg_mgr as *const u32, self.marketing_path.as_ptr()) };
+        }
+
+        save_to_memory(module_address(CHEAT_START_BYTE_RVA), self.initial_cheat_byte);
+    }
+}
+
+impl Drop for CommonSetupWorldGuard {
+    fn drop(&mut self) {
+        let _ = self.reload_clean();
+    }
+}
+
+/// ZTSCENARIOMGR_COMMON_SETUP_REAL_VS_PORT: live real-vs-port comparison of `ZTScenarioMgr::commonSetup` (`0x58ed1f`)
+/// across a campaign scenario (`getName` in `0x3e80..=0x3e8f`), an expansion-locked scenario, and a synthetic scenario
+/// that is neither, covering `[start] economy` override, a multi-entry `research` list (including the 6-byte name
+/// truncation), `marketing` present and absent, ambients, and trigger dialogs/messages. Reloads the test zoo between
+/// poles and at the end, restoring globals that a zoo reload does not reset.
+pub(crate) fn run_ztscenariomgr_common_setup_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENARIOMGR_COMMON_SETUP_REAL_VS_PORT";
+    let mut guard = CommonSetupWorldGuard::capture();
+    let mgrs = manager_pair(Vtable::Base);
+    let mut failures = Vec::new();
+
+    let synth_economy = SyntheticConfig::at_path(
+        "scenario/openzt_common_setup/economy.cfg",
+        "\
+[checks]
+rating=77
+message=88
+newguest=99
+
+[characteristics]
+cAdultAdmission=11.0
+cAdultAdmission=22.0
+cAdultAdmission=33.0
+cAdultAdmission=44.0
+cAdultAdmission=55.0
+cLoanAvailable=0
+cResearchCost=2.5
+cPricingFactor=1.75
+cMinAdultAdmissionPrice=5.0
+cMaxAdultAdmissionPrice=75.0
+",
+    );
+    let synth_scn = SyntheticConfig::at_path(
+        "scenario/openzt_common_setup/test.scn",
+        "\
+[desc]
+expansion=0
+expansionLocked=0
+
+[start]
+economy=scenario/openzt_common_setup/economy.cfg
+research=resmin.cfg
+research=respanda.cfg
+triggers=trig_dialog
+triggers=trig_msg
+
+[trig_dialog]
+trulea=2
+truleb=0
+targa=100
+
+[trig_msg]
+trulea=3
+truleb=2
+targa=500
+targb=16001
+
+[ambients]
+id=5050
+id=5054
+",
+    );
+    let _keep_alive = &synth_economy;
+
+    struct Case<'a> {
+        label: &'a str,
+        path: &'a str,
+        expect_marketing: bool,
+    }
+    let cases = [
+        Case { label: "campaign_scn13", path: "scenario/scn13/scn13.scn", expect_marketing: true },
+        Case { label: "expansion_locked_scn20", path: "scenario/scn20/scn20.scn", expect_marketing: true },
+        Case { label: "synthetic_neither_multi_research_no_mktg", path: synth_scn.path(), expect_marketing: false },
+    ];
+
+    for case in &cases {
+        let mut outcomes = Vec::new();
+        for (index, (port, pole_name)) in poles().into_iter().enumerate() {
+            if !guard.reload_clean() {
+                failures.push(format!("{}/{pole_name}: test zoo reload failed", case.label));
+                break;
+            }
+            let mgr = mgrs[index];
+            reset(mgr);
+            let loaded = if case.path == synth_scn.path() {
+                unsafe { ATTEMPT_0.hooked()((mgr + mgr_offsets::CONFIG) as *const u32, synth_scn.path_cstr().as_ptr()) }
+            } else {
+                load(mgr, case.path.as_bytes(), false)
+            };
+            if !loaded {
+                failures.push(format!("{}/{pole_name}: failed to load scenario '{}'", case.label, case.path));
+                break;
+            }
+
+            // Seed marketing's tick_accumulator to a non-zero sentinel so both `loadConfigurations` and
+            // `clearConfigurations` are proven to have run (both reset it to 0).
+            globals().ztmarketingmgr().set_tick_accumulator(0x1234_5678);
+
+            scenario_dialog_recorder::begin_capture();
+            display_message_recorder::begin_capture();
+            scenario_key_recorder::begin_capture(0);
+            unlock_entity_recorder::begin_capture();
+            ui_click_recorder::begin_capture();
+
+            with_zt(port, || unsafe {
+                COMMON_SETUP.hooked()(mgr as *const u32, c"start".as_ptr(), c"triggers".as_ptr());
+            });
+
+            let clicks = ui_click_recorder::end_capture();
+            let unlocks = unlock_entity_recorder::end_capture();
+            let keys = scenario_key_recorder::end_capture();
+            let messages = display_message_recorder::end_capture();
+            let dialogs = scenario_dialog_recorder::end_capture();
+
+            if !case.expect_marketing {
+                guard.marketing_dangling = true;
+            }
+
+            let (marketing_tick_accumulator, marketing) = snapshot_marketing(case.expect_marketing);
+            let (selected_expansion, expansions) = snapshot_expansions();
+            outcomes.push(CommonSetupSnapshot {
+                research: snapshot_research_tree(),
+                marketing_tick_accumulator,
+                marketing,
+                economy: snapshot_economy(),
+                selected_expansion,
+                expansions,
+                ambients: snapshot_ambients(),
+                dialogs,
+                messages,
+                keys,
+                unlocks,
+                clicks,
+                ui_trigger_entries: snapshot_ui_trigger_table(),
+            });
+        }
+
+        if outcomes.len() != 2 {
+            continue;
+        }
+        let (real, port_snap) = (&outcomes[0], &outcomes[1]);
+
+        // Verify vanilla actually exercised the intended branches so both poles cannot pass trivially.
+        if real.marketing_tick_accumulator != 0 {
+            failures.push(format!("{}: vanilla did not reset marketing tick_accumulator", case.label));
+        }
+        if real.research.is_empty() {
+            failures.push(format!("{}: vanilla loaded 0 research branches", case.label));
+        }
+        if case.expect_marketing {
+            if real.marketing.as_ref().map(|(_, lvls)| lvls.is_empty()).unwrap_or(true) {
+                failures.push(format!("{}: vanilla did not load marketing funding levels", case.label));
+            }
+        }
+        match case.label {
+            "campaign_scn13" => {
+                if real.selected_expansion != 1 {
+                    failures.push(format!("{}: expected campaign selected_expansion=1, got {}", case.label, real.selected_expansion));
+                }
+                if real.ambients.len() < 3 {
+                    failures.push(format!("{}: expected >=3 ambients, got {}", case.label, real.ambients.len()));
+                }
+            }
+            "expansion_locked_scn20" => {
+                if real.selected_expansion != 2 {
+                    failures.push(format!("{}: expected expansion-locked selected_expansion=2, got {}", case.label, real.selected_expansion));
+                }
+                if real.ambients.len() < 4 {
+                    failures.push(format!("{}: expected >=4 ambients, got {}", case.label, real.ambients.len()));
+                }
+            }
+            "synthetic_neither_multi_research_no_mktg" => {
+                if real.economy.checks != [77, 88, 99] {
+                    failures.push(format!("{}: synthetic economy checks not applied: {:?}", case.label, real.economy.checks));
+                }
+                let expected_adm = [11.0f32, 22.0, 33.0, 44.0, 55.0].map(f32::to_bits);
+                if real.economy.adult_admission_table != expected_adm {
+                    failures.push(format!("{}: synthetic cAdultAdmission not applied: {:?}", case.label, real.economy.adult_admission_table));
+                }
+                if real.research.len() < 2 {
+                    failures.push(format!("{}: multi-entry research expected >=2 branches, got {}", case.label, real.research.len()));
+                }
+                if real.dialogs != ["100"] {
+                    failures.push(format!("{}: expected trigger dialog [\"100\"], got {:?}", case.label, real.dialogs));
+                }
+                if real.messages.is_empty() {
+                    failures.push(format!("{}: expected trigger message from trig_msg, got none", case.label));
+                }
+                if real.ambients.len() != 2 {
+                    failures.push(format!("{}: expected 2 ambients, got {}", case.label, real.ambients.len()));
+                }
+            }
+            _ => {}
+        }
+
+        // Field-by-field comparison between real vanilla and port.
+        if real.research != port_snap.research {
+            failures.push(format!("{}: research tree differs (real {:?} vs port {:?})", case.label, real.research, port_snap.research));
+        }
+        if real.marketing_tick_accumulator != port_snap.marketing_tick_accumulator || real.marketing != port_snap.marketing {
+            failures.push(format!(
+                "{}: marketing differs (real ({}, {:?}) vs port ({}, {:?}))",
+                case.label, real.marketing_tick_accumulator, real.marketing, port_snap.marketing_tick_accumulator, port_snap.marketing
+            ));
+        }
+        if real.economy != port_snap.economy {
+            failures.push(format!("{}: economy differs (real {:?} vs port {:?})", case.label, real.economy, port_snap.economy));
+        }
+        if real.selected_expansion != port_snap.selected_expansion || real.expansions != port_snap.expansions {
+            failures.push(format!(
+                "{}: expansions differ (real ({}, {:?}) vs port ({}, {:?}))",
+                case.label, real.selected_expansion, real.expansions, port_snap.selected_expansion, port_snap.expansions
+            ));
+        }
+        if real.ambients != port_snap.ambients {
+            failures.push(format!("{}: ambients differ (real {:?} vs port {:?})", case.label, real.ambients, port_snap.ambients));
+        }
+        if real.dialogs != port_snap.dialogs {
+            failures.push(format!("{}: dialogs differ (real {:?} vs port {:?})", case.label, real.dialogs, port_snap.dialogs));
+        }
+        if real.messages != port_snap.messages {
+            failures.push(format!("{}: messages differ (real {:?} vs port {:?})", case.label, real.messages, port_snap.messages));
+        }
+        if real.keys != port_snap.keys {
+            failures.push(format!("{}: progress keys differ (real {:?} vs port {:?})", case.label, real.keys, port_snap.keys));
+        }
+        if real.unlocks != port_snap.unlocks {
+            failures.push(format!("{}: unlocked entities differ (real {:?} vs port {:?})", case.label, real.unlocks, port_snap.unlocks));
+        }
+        if real.clicks != port_snap.clicks {
+            failures.push(format!("{}: ui clicks differ (real {:?} vs port {:?})", case.label, real.clicks, port_snap.clicks));
+        }
+        if real.ui_trigger_entries != port_snap.ui_trigger_entries {
+            failures.push(format!(
+                "{}: ui trigger table differs (real {:?} vs port {:?})",
+                case.label, real.ui_trigger_entries, port_snap.ui_trigger_entries
+            ));
+        }
+    }
+
+    for mgr in mgrs {
+        reset(mgr);
+    }
+    if !guard.reload_clean() {
+        failures.push("final test zoo reload failed".to_string());
+    }
+    // Prevent Drop from doing a redundant second reload after we just reloaded cleanly.
+    std::mem::forget(guard);
     finish_test(test_name, failures, failure_log)
 }
