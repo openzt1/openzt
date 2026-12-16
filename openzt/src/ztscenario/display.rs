@@ -28,14 +28,17 @@
 //! A group's child can be null (the factory could not build it); like the group's other methods these skip a null child where
 //! vanilla would dereference it.
 
+use std::ffi::c_void;
+
 use openzt_detour::generated::{
     bfconfigfile::{GET_STRING, GET_STRING_LIST},
-    bfuimgr::GET_ELEMENT_0,
+    bfuimgr::{GET_ELEMENT_0, HIDE_PERSISTENT_TEXT},
+    uicallbackmgr::REMOVE_GLOBAL_TRIGGER,
     uilistbox::ADD_STRING_2,
+    ztscenariogoal::{MULTI_TRIGGER, RESTORE_UI, SET_ICONS},
     ztscenariosimplegoal::TRIGGER,
     ztui_animalinfo::SET_CAN_SELL,
 };
-use openzt_detour::FunctionDef;
 
 use super::{
     goals::{construct_simple, destroy_simple, group_offsets, simple_offsets, SIMPLE_GOAL_SIZE},
@@ -45,7 +48,7 @@ use super::{
 use crate::{
     globals::get_module_base,
     pool_vec::PoolVec,
-    util::{function_at, get_from_memory, save_to_memory, virtual_method},
+    util::{get_from_memory, save_to_memory, virtual_method},
 };
 
 /// The icon table, four `char*`s: pending, complete, failed and timed out.
@@ -88,13 +91,6 @@ mod slot {
 
 /// The row colour (`0xff00ff`, magenta) every goal row is added with.
 const ROW_COLOR: u32 = 0x00ff_00ff;
-
-/// `ZTScenarioGoal::setIcons(config)`, `cdecl`.
-pub(crate) const SET_ICONS: FunctionDef<unsafe extern "cdecl" fn(*const u32)> = FunctionDef::new(0x0058_e0c0);
-/// `ZTScenarioGoal::restoreUI()`, `stdcall`.
-pub(crate) const RESTORE_UI: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef::new(0x0059_2ea4);
-/// `ZTScenarioGoal::multiTrigger(config, section, key)`, `cdecl`.
-pub(crate) const MULTI_TRIGGER: FunctionDef<unsafe extern "cdecl" fn(*const u32, *const i8, *const i8)> = FunctionDef::new(0x0059_1375);
 
 fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
@@ -159,15 +155,14 @@ pub(crate) unsafe fn leaf_display_goal(this: u32, list: u32) {
     }
     let icon = unsafe { call_get_icon_name(this) };
     let text = unsafe { call_get_text(this) };
-    // `UIListBox::addString(text, icon, 0, 0, -1, 0, 1, colour, 0)`; `generated.rs` types the integer slots as pointers.
     unsafe {
-        function_at::<unsafe extern "thiscall" fn(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32) -> u32>(ADD_STRING_2.address)(
-            list,
-            text,
-            icon,
+        ADD_STRING_2.hooked()(
+            list as *const u32,
+            text as *const i8,
+            icon as *const i8,
             0,
             0,
-            u32::MAX,
+            -1,
             0,
             1,
             ROW_COLOR,
@@ -223,20 +218,17 @@ pub(crate) unsafe fn restore_ui() {
 
     let installed = module_address(GLOBAL_TRIGGER_INSTALLED_RVA);
     if get_from_memory::<u8>(installed) != 0 {
-        unsafe { function_at::<unsafe extern "thiscall" fn(u32, u32)>(REMOVE_GLOBAL_TRIGGER)(module_address(CALLBACK_MGR_RVA), GLOBAL_TRIGGER_FUNCTION) };
+        unsafe { REMOVE_GLOBAL_TRIGGER.hooked()(module_address(CALLBACK_MGR_RVA) as *const u32, GLOBAL_TRIGGER_FUNCTION as *const c_void) };
         save_to_memory(installed, 0u8);
     }
     unsafe {
-        function_at::<unsafe extern "thiscall" fn(u32, u32)>(HIDE_PERSISTENT_TEXT)(ui, 1);
+        HIDE_PERSISTENT_TEXT.hooked()(ui as *const u32, 1);
         SET_CAN_SELL.hooked()(1);
     }
 }
 
-/// The recursive node free of the changed-elements tree (`msvc_std::tree24::_Erase`, `thiscall(tree, root)`), and
-/// `UICallbackMgr::removeGlobalTrigger(function)` and `BFUIMgr::hidePersistentText(hide)`.
+/// The recursive node free of the changed-elements tree (`msvc_std::tree24::_Erase`, `thiscall(tree, root)`).
 const CHANGED_ELEMENTS_ERASE_SUBTREE: u32 = 0x0040_2561;
-const REMOVE_GLOBAL_TRIGGER: u32 = 0x0059_3025;
-const HIDE_PERSISTENT_TEXT: u32 = 0x004b_28df;
 
 /// `ZTScenarioGoal::multiTrigger(config, section, key)` (`0x591375`): for every entry of the `key` list in `section`, builds a goal
 /// that reads only its trigger keys from that entry's section and fires it as a live change.
@@ -301,7 +293,7 @@ mod display_detours {
         }
 
         #[detour(SET_ICONS)]
-        unsafe extern "cdecl" fn set_icons_detour(config: *const u32) {
+        unsafe extern "cdecl" fn set_icons_detour(config: *const c_void) {
             unsafe { set_icons(config as u32) }
         }
 
@@ -311,7 +303,7 @@ mod display_detours {
         }
 
         #[detour(MULTI_TRIGGER)]
-        unsafe extern "cdecl" fn multi_trigger_detour(config: *const u32, section: *const i8, key: *const i8) {
+        unsafe extern "cdecl" fn multi_trigger_detour(config: *const c_void, section: *const i8, key: *const i8) {
             unsafe { multi_trigger(config as u32, section as u32, key as u32) }
         }
     }

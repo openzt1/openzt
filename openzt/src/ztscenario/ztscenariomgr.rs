@@ -22,8 +22,10 @@ use std::ffi::c_void;
 use openzt_detour::{
     generated::{
         bfapp::GET_INSTALLED_EXPANSION,
-        bfconfigfile::{ATTEMPT_0, GET_INT, GET_INT_LIST, GET_STRING, GET_STRING_LIST, RELEASE},
+        bfconfigfile::{ATTEMPT_0, CONSTRUCTOR_2 as DEFAULT_CONFIG_CONSTRUCTOR, DESTRUCTOR as DEFAULT_CONFIG_DESTRUCTOR, GET_INT, GET_INT_LIST, GET_STRING, GET_STRING_LIST, RELEASE},
         bfresource::FIND_0,
+        bfscenariomgr::{ADD_GOAL, CLEAR_GOALS, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME},
+        msvc_std_vectorbfconfigfile::{ERASE as CONFIG_VECTOR_ERASE, RESIZE as CONFIG_VECTOR_RESIZE},
         bfuimgr::{CONFIRM_DIALOG_0, GET_ELEMENT_0, HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
         bfworldmgr::{INIT_UNLOCKED_ENTITIES, UNLOCK_ENTITY},
         standalone::{FCLOSE, FOPEN, OPERATOR_DELETE, OPERATOR_NEW},
@@ -36,17 +38,17 @@ use openzt_detour::{
         ztresearchmgr::{CLEAR_BRANCHES, LOAD_BRANCHES},
         ztscenariogoal::CREATE as CREATE_GOAL,
         ztscenariotimer::CONSTRUCTOR as TIMER_CONSTRUCTOR,
-        ztui_expansionselect::SET_EXPANSION_ID,
+        ztui_expansionselect::{DISABLE_EXPANSION_ID, ENABLE_EXPANSION_ID, SET_EXPANSION_ID},
+        ztscenariomgr::COMMON_SETUP,
         ztui_gameopts::{LOAD_FILE, STOP_GAME},
         ztui_general::HIDE_ALL_LAYOUTS,
-        ztworldmgr::{ADD_AMBIENT_EFFECT, GUESTICIDE, RESET_ANIMAL_COUNTS, RESET_GUESTS_WITHOUT_REMOVING, RESET_SCENERY},
+        ztworldmgr::{ADD_AMBIENT_EFFECT, GUESTICIDE, HEAL_ALL_FENCES, RESET_ANIMAL_COUNTS, RESET_GUESTS_WITHOUT_REMOVING, RESET_SCENERY},
     },
-    FunctionDef,
 };
 
 use super::display::{multi_trigger, restore_ui, set_icons};
 use super::manager::{
-    clear_tree, expansion_id, mgr_offsets, release_head, tree_next, ADD_GOAL, CLEAR_GOALS,
+    clear_tree, expansion_id, mgr_offsets, release_head, tree_next,
 };
 use crate::{
     globals::get_module_base,
@@ -136,29 +138,9 @@ mod vanilla_address {
     pub const CONFIG_TREE_DESTRUCTOR: u32 = 0x004a_b2f7;
     /// The recursive node free of the `BFResource::find` result tree.
     pub const RESOURCE_TREE_ERASE_SUBTREE: u32 = 0x004b_4212;
-    /// `ZTUI::expansionselect::enableExpansionID(id)` and `disableExpansionID(id)`, `cdecl`.
-    pub const ENABLE_EXPANSION_ID: u32 = 0x0058_f5a9;
-    pub const DISABLE_EXPANSION_ID: u32 = 0x0045_7754;
     /// `BFUIMgr::load(path)`.
     pub const UI_LOAD: u32 = 0x0051_1054;
-    /// The `ZTScenarioMgr` goal-vector helpers over the `vector<BFConfigFile>`: erase a range, resize, and the temporary default
-    /// config's constructor and destructor.
-    pub const CONFIG_VECTOR_ERASE: u32 = 0x0058_e1c6;
-    pub const CONFIG_VECTOR_RESIZE: u32 = 0x0058_e184;
-    pub const DEFAULT_CONFIG_CONSTRUCTOR: u32 = 0x0058_e133;
-    pub const DEFAULT_CONFIG_DESTRUCTOR: u32 = 0x004a_b152;
-    /// `FUN_004ca4fa`, `fastcall(world)`: the `resetfences` step.
-    pub const RESET_FENCES: u32 = 0x004c_a4fa;
 }
-
-/// `ZTScenarioMgr::commonSetup(section, key)`; `generated.rs` declares it without its two stack arguments.
-pub(crate) const COMMON_SETUP: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, u32)> = FunctionDef::new(0x0058_ed1f);
-/// `BFScenarioMgr::getName` (macOS name): `[desc] name`, 0 when missing.
-pub(crate) const GET_NAME: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> i32> = FunctionDef::new(0x004f_c83c);
-/// `BFScenarioMgr::getExpansionLocked` (macOS name): `[desc] expansionLocked` is non-zero.
-pub(crate) const GET_EXPANSION_LOCKED: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef::new(0x0059_2257);
-/// `BFScenarioMgr::getDefaultExpansionID` (macOS name): `[desc] defaultExpansion`, defaulting to `getExpansionID`.
-pub(crate) const GET_DEFAULT_EXPANSION_ID: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> i32> = FunctionDef::new(0x0045_7816);
 
 /// `ZTScenarioMgr` vtable slots, as byte offsets.
 mod slot {
@@ -233,8 +215,7 @@ pub(crate) unsafe fn set_cash(amount: f32) {
     unsafe { GAME_MGR_ADD_CASH.hooked()(game_mgr as *const u32, amount - cash) };
 }
 
-/// `ZTScenarioMgr::addCash` (`0x60ccc2`): `ZTGameMgr::addCash(amount)`. It ignores `ECX` and takes the amount (a float) from the
-/// stack, so it is really `stdcall(f32)`; `generated.rs` declares it `thiscall(this, u32)`, which pops the same four bytes.
+/// `ZTScenarioMgr::addCash` (`0x60ccc2`, `stdcall(f32)`): `ZTGameMgr::addCash(amount)`.
 pub(crate) unsafe fn add_cash(amount: f32) {
     let game_mgr = pointer_variable(GLOBAL_ZTGAMEMGR_RVA);
     unsafe { GAME_MGR_ADD_CASH.hooked()(game_mgr as *const u32, amount) };
@@ -247,7 +228,7 @@ pub(crate) unsafe fn resume_scenario(this: u32) -> u32 {
     let was_not_running = get_from_memory::<u32>(this + mgr_offsets::STATE) != 0;
     if was_not_running {
         save_to_memory(this + mgr_offsets::STATE, 0u32);
-        unsafe { COMMON_SETUP.hooked()(this as *const u32, pointer_global(names::RESUME), pointer_global(names::RESUME_KEY)) };
+        unsafe { COMMON_SETUP.hooked()(this as *const u32, pointer_global(names::RESUME) as *const i8, pointer_global(names::RESUME_KEY) as *const i8) };
     }
     unsafe { hide_busy_cursor() };
     was_not_running as u32
@@ -300,7 +281,7 @@ pub(crate) unsafe fn begin_scenario(this: u32, cash: i32) -> u32 {
         show_busy_cursor();
         FCLOSE.hooked()(file);
         SET_EXPANSION_ID.hooked()(expansion_id(this) as i32);
-        COMMON_SETUP.hooked()(this as *const u32, pointer_global(names::START), pointer_global(names::TRIGGERS));
+        COMMON_SETUP.hooked()(this as *const u32, pointer_global(names::START) as *const i8, pointer_global(names::TRIGGERS) as *const i8);
     }
     let world = pointer_variable(GLOBAL_ZTWORLDMGR_RVA);
     unsafe { INIT_UNLOCKED_ENTITIES.hooked()(world as *const u32) };
@@ -325,7 +306,7 @@ pub(crate) unsafe fn begin_scenario(this: u32, cash: i32) -> u32 {
             save_to_memory(habitat_mgr + HABITAT_MGR_RESET_FLAG, 1u32);
         }
         if start_flag(config, names::RESET_FENCES) {
-            function_at::<unsafe extern "fastcall" fn(u32)>(vanilla_address::RESET_FENCES)(world);
+            HEAL_ALL_FENCES.hooked()(world as *const u32);
         }
     }
 
@@ -414,7 +395,7 @@ unsafe fn enable_all_expansions() {
     for index in 0..count {
         let (begin, _) = unsafe { expansion_entries() };
         let id = get_from_memory::<u32>(begin + index * EXPANSION_ENTRY_SIZE);
-        unsafe { call_vanilla_cdecl(vanilla_address::ENABLE_EXPANSION_ID, &[id]) };
+        unsafe { ENABLE_EXPANSION_ID.hooked()(id as i32) };
     }
 }
 
@@ -426,7 +407,7 @@ unsafe fn enable_all_expansions() {
 pub(crate) unsafe fn end_scenario(this: u32) -> u32 {
     use mgr_offsets::*;
     use openzt_detour::generated::bfscenariomgr::END_SCENARIO as BASE_END_SCENARIO;
-    if !low_byte_bool(unsafe { BASE_END_SCENARIO.hooked()(this as *const u32) }) {
+    if !unsafe { BASE_END_SCENARIO.hooked()(this as *const u32) } {
         return 0;
     }
     unsafe {
@@ -592,7 +573,7 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
             let (begin, _) = expansion_entries();
             let id = get_from_memory::<u32>(begin + index * EXPANSION_ENTRY_SIZE);
             if keep != Some(id) {
-                call_vanilla_cdecl(vanilla_address::DISABLE_EXPANSION_ID, &[id]);
+                DISABLE_EXPANSION_ID.hooked()(id as i32);
             }
         }
     };
@@ -675,23 +656,23 @@ pub(crate) unsafe fn prepare_scenario(this: u32) -> u32 {
     unsafe {
         let timer = OPERATOR_NEW.hooked()(0x28) as u32;
         let timer = if timer == 0 { 0 } else { TIMER_CONSTRUCTOR.hooked()(timer as *const u32, config as *const c_void) as u32 };
-        ADD_GOAL.hooked()(this as *const u32, timer as *const u32);
+        ADD_GOAL.hooked()(this as *const u32, timer as *const c_void);
     }
     let goals = unsafe { string_list(config, pointer_global(names::GOALS), pointer_global(names::GOAL)) };
     for name in list_entries(&goals) {
         unsafe {
             let goal = CREATE_GOAL.hooked()(config as *const u32, name);
-            ADD_GOAL.hooked()(this as *const u32, goal);
+            ADD_GOAL.hooked()(this as *const u32, goal as *const c_void);
         }
     }
     drop(goals);
 
     unsafe {
         let configs = this + EXTRA_CONFIGS;
-        function_at::<unsafe extern "thiscall" fn(u32, u32, u32)>(vanilla_address::CONFIG_VECTOR_ERASE)(
-            configs,
-            get_from_memory::<u32>(configs),
-            get_from_memory::<u32>(configs + 4),
+        CONFIG_VECTOR_ERASE.hooked()(
+            configs as *const u32,
+            get_from_memory::<u32>(configs) as *const c_void,
+            get_from_memory::<u32>(configs + 4) as *const c_void,
         );
     }
     let extra = unsafe { string_list(config, pointer_global(names::START), pointer_global(names::EXTRA_GOALS)) };
@@ -713,9 +694,9 @@ pub(crate) unsafe fn prepare_scenario(this: u32) -> u32 {
         let configs = this + EXTRA_CONFIGS;
         let mut default_config = [0u32; 3];
         let default_address = default_config.as_mut_ptr() as u32;
-        let default_config_ref = function_at::<unsafe extern "thiscall" fn(u32) -> u32>(vanilla_address::DEFAULT_CONFIG_CONSTRUCTOR)(default_address);
-        function_at::<unsafe extern "thiscall" fn(u32, u32, u32)>(vanilla_address::CONFIG_VECTOR_RESIZE)(configs, path_entries.len() as u32, default_config_ref);
-        function_at::<unsafe extern "thiscall" fn(u32)>(vanilla_address::DEFAULT_CONFIG_DESTRUCTOR)(default_address);
+        let default_config_ref = DEFAULT_CONFIG_CONSTRUCTOR.hooked()(default_address as *const u32);
+        CONFIG_VECTOR_RESIZE.hooked()(configs as *const u32, path_entries.len() as u32, default_config_ref as *const c_void);
+        DEFAULT_CONFIG_DESTRUCTOR.hooked()(default_address as *const u32);
     }
     for (index, path) in path_entries.iter().enumerate() {
         let extra_config = get_from_memory::<u32>(this + EXTRA_CONFIGS) + index as u32 * CONFIG_SIZE;
@@ -724,7 +705,7 @@ pub(crate) unsafe fn prepare_scenario(this: u32) -> u32 {
             for name in list_entries(&goals) {
                 unsafe {
                     let goal = CREATE_GOAL.hooked()(extra_config as *const u32, name);
-                    ADD_GOAL.hooked()(this as *const u32, goal);
+                    ADD_GOAL.hooked()(this as *const u32, goal as *const c_void);
                 }
             }
         }
@@ -782,8 +763,8 @@ mod ztscenariomgr_detours {
         }
 
         #[detour(ADD_CASH)]
-        unsafe extern "thiscall" fn add_cash_detour(_this: *const u32, amount: u32) {
-            unsafe { add_cash(f32::from_bits(amount)) }
+        unsafe extern "stdcall" fn add_cash_detour(amount: f32) {
+            unsafe { add_cash(amount) }
         }
 
         #[detour(BEGIN_SCENARIO)]
@@ -802,13 +783,13 @@ mod ztscenariomgr_detours {
         }
 
         #[detour(PREPARE_SCENARIO)]
-        unsafe extern "thiscall" fn prepare_scenario_detour(this: *const u32) -> *const i16 {
-            unsafe { prepare_scenario(this as u32) as usize as *const i16 }
+        unsafe extern "thiscall" fn prepare_scenario_detour(this: *const u32) -> bool {
+            low_byte_bool(unsafe { prepare_scenario(this as u32) })
         }
 
         #[detour(COMMON_SETUP)]
-        unsafe extern "thiscall" fn common_setup_detour(this: *const u32, section: u32, key: u32) {
-            unsafe { common_setup(this as u32, section, key) }
+        unsafe extern "thiscall" fn common_setup_detour(this: *const u32, section: *const i8, key: *const i8) {
+            unsafe { common_setup(this as u32, section as u32, key as u32) }
         }
 
         #[detour(GET_NAME)]

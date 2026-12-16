@@ -6395,7 +6395,7 @@ mod goal_flow {
     pub const MESSAGE_PRIORITY: i32 = 2;
     /// `GLOBAL_BFUIMgr` (the object itself) and `BFApp::buildString` (`cdecl`, varargs).
     pub const BFUIMGR_RVA: u32 = 0x0023_8de0;
-    pub const BUILD_STRING: u32 = 0x0041_ca7f;
+    pub const BUILD_STRING: u32 = openzt_detour::generated::bfapp::BUILD_STRING.address;
     pub const RUN: &str = "bRun";
     pub const RUN_FROM_PREDATOR: &str = "bRunFromPredator";
 }

@@ -4,12 +4,12 @@
 
 use std::cell::{Cell, RefCell};
 
+use std::ffi::c_void;
+
+use openzt_detour::generated::standalone::{S_GET_KEY, S_SET_KEY};
 use openzt_detour_macro::detour_mod;
 
-use crate::{
-    vanilla_string::object_bytes,
-    ztscenario::manager::{S_GET_KEY, S_SET_KEY},
-};
+use crate::vanilla_string::object_bytes;
 
 thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
@@ -35,18 +35,18 @@ mod detours {
     use super::*;
 
     #[detour(S_GET_KEY)]
-    unsafe extern "cdecl" fn s_get_key(key: u32) -> i32 {
+    unsafe extern "cdecl" fn s_get_key(key: *const c_void) -> i32 {
         if ACTIVE.with(|a| a.get()) {
-            RECORDED.with(|r| r.borrow_mut().push(format!("get {}", String::from_utf8_lossy(&object_bytes(key)))));
+            RECORDED.with(|r| r.borrow_mut().push(format!("get {}", String::from_utf8_lossy(&object_bytes(key as u32)))));
             return GET_RESULT.with(|g| g.get());
         }
         unsafe { S_GET_KEY_DETOUR.call(key) }
     }
 
     #[detour(S_SET_KEY)]
-    unsafe extern "cdecl" fn s_set_key(key: u32, value: i32) {
+    unsafe extern "cdecl" fn s_set_key(key: *const c_void, value: i32) {
         if ACTIVE.with(|a| a.get()) {
-            RECORDED.with(|r| r.borrow_mut().push(format!("set {} {value}", String::from_utf8_lossy(&object_bytes(key)))));
+            RECORDED.with(|r| r.borrow_mut().push(format!("set {} {value}", String::from_utf8_lossy(&object_bytes(key as u32)))));
             return;
         }
         unsafe { S_SET_KEY_DETOUR.call(key, value) }

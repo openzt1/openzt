@@ -28,7 +28,11 @@ use super::{
     eval::{elapsed_months, scenario_mgr},
     goals::{group_offsets, simple_offsets, timer_offsets},
 };
-use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method};
+use std::ffi::c_void;
+
+use openzt_detour::generated::standalone::FTELL;
+
+use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 
 /// The vtable slots of `BFScenarioGoal`'s interface, as byte offsets.
 mod slot {
@@ -40,10 +44,6 @@ mod slot {
     pub const LOAD: u32 = 0x24;
     pub const SIZE: u32 = 0x28;
 }
-
-/// The CRT's `ftell` (Ghidra `FUN_00404449`, `cdecl`, `FILE*` to `long`). Goal loads stop reading at the end position the
-/// manager passes.
-const FTELL_ADDRESS: u32 = 0x0040_4449;
 
 /// The goal vector `ZTScenarioMgr` keeps at `+0x34`.
 const MANAGER_GOALS_OFFSET: u32 = 0x34;
@@ -58,7 +58,7 @@ fn clamp_state(state: i32) -> i32 {
 }
 
 pub(super) unsafe fn ftell(file: u32) -> i32 {
-    unsafe { function_at::<unsafe extern "cdecl" fn(u32) -> i32>(FTELL_ADDRESS)(file) }
+    unsafe { FTELL.hooked()(file as *const c_void) }
 }
 
 /// Writes the four bytes at `address` to `file`; the raw result of `WriteBytesToFile`.
@@ -91,8 +91,8 @@ pub(super) unsafe fn call_save(goal: u32, file: u32) -> bool {
     low_byte_bool(unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(goal, slot::SAVE)(goal, file) })
 }
 
-pub(super) unsafe fn call_load(goal: u32, file: u32, version: u32, end: i32) -> bool {
-    low_byte_bool(unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32, i32) -> u32>(goal, slot::LOAD)(goal, file, version, end) })
+pub(super) unsafe fn call_load(goal: u32, file: u32, version: u32, end: i32) {
+    unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32, i32)>(goal, slot::LOAD)(goal, file, version, end) }
 }
 
 pub(super) unsafe fn call_size(goal: u32) -> i32 {
@@ -257,7 +257,7 @@ pub(crate) unsafe fn group_save(this: u32, file: u32) -> bool {
 
 /// `ZTScenarioComplexGoal::load` (`0x5950fd`): from save version `0x56`, while the file is before `end`, reads the state word
 /// (clamped) and has every child load; otherwise the group and every child load as pending.
-pub(crate) unsafe fn group_load(this: u32, file: u32, version: u32, end: i32) -> bool {
+pub(crate) unsafe fn group_load(this: u32, file: u32, version: u32, end: i32) {
     use group_offsets::*;
     let count = vector_len(this + CHILDREN);
     if version > 0x55 && unsafe { ftell(file) } < end && unsafe { read_word(this + STATE, file) } {
@@ -265,14 +265,13 @@ pub(crate) unsafe fn group_load(this: u32, file: u32, version: u32, end: i32) ->
         if clamp_state(raw) != raw {
             save_to_memory(this + STATE, 0i32);
         }
-        let mut result = low_byte_bool(raw as u32);
         for index in 0..count {
             let child = vector_entry(this + CHILDREN, index);
             if child != 0 {
-                result = unsafe { call_load(child, file, version, end) };
+                unsafe { call_load(child, file, version, end) };
             }
         }
-        return result;
+        return;
     }
     save_to_memory(this + STATE, 0i32);
     for index in 0..count {
@@ -281,7 +280,6 @@ pub(crate) unsafe fn group_load(this: u32, file: u32, version: u32, end: i32) ->
             unsafe { call_load_state(child, 0) };
         }
     }
-    false
 }
 
 /// `ZTScenarioComplexGoal::size` (`0x61baa7`): the group's own state word and every child's.
@@ -416,7 +414,7 @@ mod goal_state_detours {
         }
 
         #[detour(COMPLEX_LOAD)]
-        unsafe extern "thiscall" fn complex_load_detour(this: *const u32, file: *const u32, version: u32, end: i32) -> bool {
+        unsafe extern "thiscall" fn complex_load_detour(this: *const u32, file: *const u32, version: u32, end: i32) {
             unsafe { group_load(this as u32, file as u32, version, end) }
         }
 

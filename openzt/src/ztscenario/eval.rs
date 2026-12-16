@@ -178,7 +178,7 @@ pub(crate) fn eval_goal(goal: u32) -> i32 {
         RULEA_HABITATS => eval03(goal),
         RULEA_ANIMALS => eval04(goal),
         RULEA_HABITAT_RATING => eval05(goal),
-        RULEA_NEIGHBOUR_RATING => unsafe { EVAL06.hooked()(goal as i32) as i32 },
+        RULEA_NEIGHBOUR_RATING => unsafe { EVAL06.hooked()(goal as i32) },
         RULEA_TIME => eval07(goal),
         RULEA_AVAILABLE => eval08(goal) as i32,
         RULEA_GOAL_CLASS => eval09(goal),

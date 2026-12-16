@@ -156,8 +156,8 @@ mod scenario_goal_detours {
         }
 
         #[detour(EVAL12)]
-        unsafe extern "fastcall" fn eval12(goal: u32) -> u32 {
-            eval::eval12(goal)
+        unsafe extern "fastcall" fn eval12(goal: i32) -> i32 {
+            eval::eval12(goal as u32) as i32
         }
 
         #[detour(EVAL13)]

@@ -20,7 +20,7 @@ use std::{
 
 use openzt_detour::generated::{
     bfscenariomgr::{
-        ABORT_SCENARIO, BEGIN_SCENARIO, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, END_SCENARIO, GET_CROWD_AMBIENTS_NAME, GET_CROWD_CONFIG_NAME,
+        ABORT_SCENARIO, ADD_GOAL, BEGIN_SCENARIO, CLEAR_GOALS, CONSTRUCTOR, LOAD_SCENARIO_0, DESTRUCTOR_0, DESTRUCTOR_1, END_SCENARIO, GET_CROWD_AMBIENTS_NAME, GET_CROWD_CONFIG_NAME,
         GET_EXPANSION_ID, GET_WORLD_AMBIENTS_NAME, GET_WORLD_CONFIG_NAME, LOAD, LOAD_SCENARIO_1, PREPARE_SCENARIO, RESUME_SCENARIO, SAVE,
         UNLOCK_ALL_SCENARIOS, UPDATE,
     },
@@ -38,8 +38,7 @@ use crate::{
     ztscenario::{
         goals::{group_offsets, simple_offsets, timer_offsets},
         manager::{
-            abort_scenario, add_goal, live_support, load_scenario_path, mgr_offsets, node_offsets, resume_scenario, slot, tree_nodes, ADD_GOAL, CLEAR_GOALS,
-            LOAD_SCENARIO_PATH,
+            abort_scenario, add_goal, live_support, load_scenario_path, mgr_offsets, node_offsets, resume_scenario, slot, tree_nodes,
         },
     },
 };
@@ -295,7 +294,7 @@ pub(crate) fn run_bfscenariomgr_state_test(failure_log: &mut Option<std::fs::Fil
                 save_to_memory(mgr + mgr_offsets::STATE, state);
                 let ret = with_manager(port, || unsafe {
                     match which {
-                        "begin" => BEGIN_SCENARIO.hooked()(mgr as *const u32, -1),
+                        "begin" => BEGIN_SCENARIO.hooked()(mgr as *const u32, -1) as i32,
                         "prepare" => PREPARE_SCENARIO.hooked()(mgr as *const u32),
                         _ => RESUME_SCENARIO.hooked()(mgr as *const u32),
                     }
@@ -317,7 +316,7 @@ pub(crate) fn run_bfscenariomgr_state_test(failure_log: &mut Option<std::fs::Fil
         let mut trace = Vec::new();
         for (position, goal) in goals.iter().enumerate() {
             let goal = if position == 4 { 0 } else { *goal };
-            with_manager(port, || unsafe { ADD_GOAL.hooked()(mgr as *const u32, goal as *const u32) });
+            with_manager(port, || unsafe { ADD_GOAL.hooked()(mgr as *const u32, goal as *const std::ffi::c_void) });
             trace.push(format!("after {position}: {} goals, capacity {}", goal_vector(mgr).len(), goal_capacity(mgr)));
         }
         let kept: Vec<usize> = goal_vector(mgr).into_iter().map(|goal| goals.iter().position(|candidate| *candidate == goal).unwrap_or(usize::MAX)).collect();
@@ -460,10 +459,9 @@ pub(crate) fn run_bfscenariomgr_end_scenario_test(failure_log: &mut Option<std::
                         scenario_key_recorder::begin_capture(get_result);
                         let ret = with_manager(port, || unsafe { END_SCENARIO.hooked()(mgr as *const u32) });
                         let events = scenario_key_recorder::end_capture();
-                        let head = get_from_memory::<u32>(mgr + mgr_offsets::TREE_HEAD);
-                        let expected_ret = if state == 0 { (head & 0xffff_ff00) | 1 } else { state & 0xffff_ff00 };
+                        let expected_ret = state == 0;
                         if ret != expected_ret {
-                            failures.push(format!("endScenario({} pole, state {state}) returned {ret:#x}, expected {expected_ret:#x}", poles()[index].1));
+                            failures.push(format!("endScenario({} pole, state {state}) returned {ret}, expected {expected_ret}", poles()[index].1));
                         }
                         let states: Vec<i32> = goal_vector(mgr).into_iter().map(goal_state).collect();
                         outcomes.push((get_from_memory::<u32>(mgr + mgr_offsets::STATE), states, events));
@@ -533,7 +531,7 @@ pub(crate) fn run_bfscenariomgr_load_scenario_test(failure_log: &mut Option<std:
             let mgr = mgrs[index];
             reset(mgr);
             save_to_memory(flag, 0u32);
-            let ret = with_manager(port, || unsafe { LOAD_SCENARIO_PATH.hooked()(mgr as *const u32, cpath.as_ptr()) });
+            let ret = with_manager(port, || unsafe { LOAD_SCENARIO_0.hooked()(mgr as *const u32, cpath.as_ptr()) });
             let mut lines = vec![format!("returned {ret}"), format!("failure flag {}", get_from_memory::<u32>(flag))];
             lines.extend(observe(mgr));
             lines.extend(with_manager(port, || getters(mgr)));
@@ -778,7 +776,7 @@ pub(crate) fn run_bfscenariomgr_destructor_test(failure_log: &mut Option<std::fs
             };
             if load {
                 // Both poles load with vanilla, so both paths are vanilla-owned buffers.
-                with_manager(false, || unsafe { LOAD_SCENARIO_PATH.hooked()(mgr as *const u32, scenario.as_ptr()) });
+                with_manager(false, || unsafe { LOAD_SCENARIO_0.hooked()(mgr as *const u32, scenario.as_ptr()) });
             }
             if goals {
                 for goal in build_goals(&config, &["done", "pending"]) {
@@ -818,7 +816,7 @@ pub(crate) fn run_bfscenariomgr_destructor_test(failure_log: &mut Option<std::fs
     // A manager loaded by the port holds a Rust-owned path buffer; destroying it releases that buffer.
     let baseline = owned_strings::tracked_count();
     let mgr = new_manager(Vtable::Base);
-    let loaded = with_manager(true, || unsafe { LOAD_SCENARIO_PATH.hooked()(mgr as *const u32, scenario.as_ptr()) });
+    let loaded = with_manager(true, || unsafe { LOAD_SCENARIO_0.hooked()(mgr as *const u32, scenario.as_ptr()) });
     let holds_buffer = owned_strings::tracked_count() > baseline;
     for goal in build_goals(&config, &["done"]) {
         unsafe { add_goal(mgr, goal) };

@@ -35,7 +35,6 @@ use openzt_detour::{
         },
         ztworldmgr::FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE as ZTWORLDMGR_FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -58,12 +57,7 @@ pub const GAWK_VTABLE_RVA: u32 = 0x0023_2ffc;
 /// `ZTGoalGawk::getType` return value (main goal id 112).
 pub const GAWK_GOAL_TYPE: i32 = 0x70;
 
-use openzt_detour::generated::ztgoalgawk::DESTRUCTOR as GAWK_DESTRUCTOR;
-
-/// Vanilla `msvc_std::vector_pod<u32>::_Insert_n` (`0x004052d7`), used by `ZTGoalGawk::init` when appending to
-/// `guest + 0x278` at capacity.
-const VECTOR_U32_INSERT_N: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *const u32, u32)> =
-    FunctionDef::new(0x0040_52d7);
+use openzt_detour::generated::{msvc_std_vector_pod::INSERT_N, ztgoalgawk::DESTRUCTOR as GAWK_DESTRUCTOR};
 
 /// Offsets of `ZTGoalGawk` fields (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {
@@ -672,8 +666,8 @@ impl GawkGoal {
             let vec_cap = get_from_memory::<u32>(guest + GUEST_SPECIES_VEC + 8);
             if vec_end == vec_cap {
                 unsafe {
-                    VECTOR_U32_INSERT_N.original()(
-                        (guest + GUEST_SPECIES_VEC) as *const u32,
+                    INSERT_N.original()(
+                        (guest + GUEST_SPECIES_VEC) as *const std::ffi::c_void,
                         vec_end as *const u32,
                         &val as *const u32,
                         1,

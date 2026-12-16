@@ -171,7 +171,7 @@ impl ZTResearchMgr {
             .find(|program| program.id == id)
     }
 
-    /// `ZTResearchMgr::isCompleted(id)` (`0x0060ab1c`, no `generated.rs` entry; named from the macOS build): whether the
+    /// `ZTResearchMgr::isCompleted(id)` (`0x0060ab1c`): whether the
     /// program or category with `id` is complete. The first branch, category or program that matches wins, in that order
     /// per branch. A category is complete when all its programs are, a program when its progress has reached its cost.
     /// A branch id never reads as complete: `ZTResearchBranch::isCompleted` (`0x0061a565`) ANDs its categories onto a

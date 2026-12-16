@@ -30,7 +30,7 @@ use crate::{
     gxmixer,
     util::{get_from_memory, save_to_memory, virtual_method},
     vanilla_string::VanillaString,
-    ztbuilding::{rubble::BUILD_STRING, tick::with_link_entry},
+    ztbuilding::{rubble::build_string, tick::with_link_entry},
     ztmegatilemgr::entity_type_matches,
     ztscenery,
 };
@@ -111,7 +111,7 @@ pub(crate) unsafe fn create_name(this: u32) {
         let mut buffer = [0u8; NAME_BUFFER_SIZE];
         LOAD_STRING.hooked()(APP as *const u32, (STRING_FULLNESS_BASE + fullness) as *const u32, buffer.as_mut_ptr());
         let name = VanillaString::rvo_target();
-        BUILD_STRING.original()(GET_APP.original()(), name.as_ptr(), id, buffer.as_ptr() as u32);
+        build_string(GET_APP.original()(), name.as_ptr(), id, buffer.as_ptr() as u32);
         let set_name: unsafe extern "thiscall" fn(u32, *const u32) = virtual_method(this, VTABLE_SET_NAME);
         set_name(this, name.as_ptr());
     }

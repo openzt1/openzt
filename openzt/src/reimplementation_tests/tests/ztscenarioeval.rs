@@ -23,7 +23,7 @@ use crate::{
     detour_toggles,
     globals::{get_module_base, globals},
     reimplementation_tests::{harness::finish_test, synthetic_config::SyntheticConfig},
-    util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method},
+    util::{get_from_memory, save_to_memory, virtual_method},
     ztanimal::ZTAnimal,
     ztawardmgr::{self, live_support as award_live_support},
     ztscenario::{eval::*, goals::simple_offsets, live_support as scenario_live_support},
@@ -132,7 +132,7 @@ fn run_arm(rulea: i32, goal: u32) -> Option<i64> {
             RULEA_ANIMALS => EVAL04.hooked()(goal as i32) as i64,
             RULEA_AVAILABLE => EVAL08.hooked()(goal as *const u32) as i64,
             RULEA_LIST_BOX => EVAL11.hooked()(goal as i32) as i64,
-            RULEA_BUILDINGS => EVAL12.hooked()(goal) as i64,
+            RULEA_BUILDINGS => EVAL12.hooked()(goal as i32) as u32 as i64,
             RULEA_RESEARCH => EVAL13.hooked()(goal as i32) as i64,
             _ => return None,
         })
@@ -367,7 +367,7 @@ pub(crate) fn run_ztscenarioeval_research_test(failure_log: &mut Option<std::fs:
 pub(crate) fn run_ztresearchmgr_is_completed_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTRESEARCHMGR_IS_COMPLETED_REAL_VS_PORT";
     let research = globals().ztresearchmgr();
-    let real_function: unsafe extern "thiscall" fn(u32, i32) -> u32 = unsafe { function_at(0x0060ab1c) };
+    let real_function = unsafe { openzt_detour::generated::ztresearchmgr::IS_COMPLETED.vanilla() };
     let mut ids: Vec<i32> = vec![0, -1, NO_MATCH];
     for branch in research.branches() {
         ids.push(branch.id);
@@ -380,7 +380,7 @@ pub(crate) fn run_ztresearchmgr_is_completed_test(failure_log: &mut Option<std::
     let mut completed = 0usize;
     with_research_fixture(|| {
         for &id in &ids {
-            let real = low_byte_bool(unsafe { real_function(research as *const _ as u32, id) });
+            let real = unsafe { real_function(research as *const _ as *const u32, id as u32) };
             let port = research.is_completed(id);
             completed += real as usize;
             if real != port {

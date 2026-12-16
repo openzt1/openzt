@@ -13,6 +13,7 @@ use glam::IVec3;
 use openzt_detour::{
     generated::{
         msvc_std::RAND as MSVC_RAND,
+        bfapp::BUILD_STRING,
         ztapp::GET_APP,
         ztbuilding::TURN_TO_RUBBLE,
         ztmapview::CHECK_UNDO_BUFFER,
@@ -21,7 +22,6 @@ use openzt_detour::{
         ztui_general::GET_MAPVIEW,
         ztworldmgr::CREATE_SCENERY,
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 
@@ -33,14 +33,16 @@ use super::{
 use crate::{
     bfentitytype::ZTSceneryType,
     globals::globals,
-    util::{get_from_memory, save_to_memory},
+    util::{function_at, get_from_memory, save_to_memory},
     vanilla_string::VanillaString,
     ztunit::map_tile,
 };
 
-/// `BFApp::buildString(app, out, string id, argument)` (`0x0041ca7f`), variadic; the generated entry stops at the
-/// string id.
-pub(crate) const BUILD_STRING: FunctionDef<unsafe extern "cdecl" fn(*const u32, *const u32, u32, u32) -> *const u32> = FunctionDef::new(0x0041_ca7f);
+/// `BFApp::buildString(app, out, string id, argument)` with its one variadic argument; the generated entry's signature
+/// stops at the string id.
+pub(crate) unsafe fn build_string(app: *const u32, out: *const u32, id: u32, argument: u32) -> *const u32 {
+    unsafe { function_at::<unsafe extern "cdecl" fn(*const u32, *const u32, u32, u32) -> *const u32>(BUILD_STRING.address)(app, out, id, argument) }
+}
 
 /// The string the rubble is named with, formatted with the building's name.
 pub(crate) const RUBBLE_NAME_STRING: u32 = 0x2910;
@@ -217,7 +219,7 @@ impl ZTBuilding {
 
         let name = VanillaString::rvo_target();
         unsafe {
-            BUILD_STRING.original()(GET_APP.original()(), name.as_ptr(), RUBBLE_NAME_STRING, word(self.0 + ENTITY_NAME));
+            build_string(GET_APP.original()(), name.as_ptr(), RUBBLE_NAME_STRING, word(self.0 + ENTITY_NAME));
         }
         let world = globals().ztworldmgr_ptr() as u32;
         if world == 0 {

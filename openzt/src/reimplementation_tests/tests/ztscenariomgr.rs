@@ -15,7 +15,7 @@ use std::{ffi::CString, sync::Mutex};
 
 use openzt_detour::generated::{
     bfconfigfile::ATTEMPT_0,
-    bfscenariomgr::CONSTRUCTOR,
+    bfscenariomgr::{CONSTRUCTOR, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME, LOAD_SCENARIO_0},
     standalone::OPERATOR_NEW,
     ztscenariomgr::{ADD_CASH, BEGIN_SCENARIO, DESTRUCTOR, END_SCENARIO, PREPARE_SCENARIO, RESUME_SCENARIO, SET_CASH},
 };
@@ -30,8 +30,8 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     vanilla_string::c_string_bytes,
     ztscenario::{
-        manager::{add_goal, mgr_offsets, slot, LOAD_SCENARIO_PATH},
-        ztscenariomgr::{live_support, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME},
+        manager::{add_goal, mgr_offsets, slot},
+        ztscenariomgr::live_support,
     },
 };
 
@@ -92,7 +92,7 @@ fn pointer_string(rva_address: u32) -> Vec<u8> {
 
 fn load(mgr: u32, path: &[u8], port: bool) -> bool {
     let path = CString::new(path.to_vec()).expect("scenario path has no NUL");
-    with_zt(port, || unsafe { LOAD_SCENARIO_PATH.hooked()(mgr as *const u32, path.as_ptr()) })
+    with_zt(port, || unsafe { LOAD_SCENARIO_0.hooked()(mgr as *const u32, path.as_ptr()) })
 }
 
 /// ZTSCENARIOMGR_DETOURS_ENABLED: the `ZTScenarioMgr` detours are installed.
@@ -123,7 +123,7 @@ pub(crate) fn run_ztscenariomgr_cash_test(failure_log: &mut Option<std::fs::File
                     if operation == "setCash" {
                         SET_CASH.hooked()(amount);
                     } else {
-                        ADD_CASH.hooked()(std::ptr::null(), amount.to_bits());
+                        ADD_CASH.hooked()(amount);
                     }
                 });
                 outcomes.push(snapshot(game_mgr, GAME_MGR_SIZE));

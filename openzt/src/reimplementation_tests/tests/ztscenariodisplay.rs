@@ -12,7 +12,10 @@
 
 use std::{ffi::CString, mem::ManuallyDrop};
 
-use openzt_detour::generated::ztscenariosimplegoal::TRIGGER;
+use openzt_detour::generated::{
+    ztscenariogoal::{MULTI_TRIGGER, RESTORE_UI, SET_ICONS},
+    ztscenariosimplegoal::TRIGGER,
+};
 
 use super::{
     bfscenariomgr::{freelist_growth, freelist_lengths, module_address, poles},
@@ -24,7 +27,7 @@ use crate::{
     util::{get_from_memory, save_to_memory, virtual_method},
     vanilla_string::c_string_bytes,
     ztscenario::{
-        display::{live_support, MULTI_TRIGGER, RESTORE_UI, SET_ICONS},
+        display::live_support,
         goals::{group_offsets, simple_offsets, timer_offsets},
     },
 };
@@ -375,7 +378,7 @@ pub(crate) fn run_ztscenariodisplay_set_icons_test(failure_log: &mut Option<std:
         let mut outcomes = Vec::new();
         for (port, _) in poles() {
             IconTable::fill(stale);
-            with_display(port, || unsafe { SET_ICONS.hooked()(config.address() as *const u32) });
+            with_display(port, || unsafe { SET_ICONS.hooked()(config.address() as *const std::ffi::c_void) });
             let words = IconTable::words();
             let contents: Vec<Option<Vec<u8>>> = words.iter().map(|&word| text_at(word)).collect();
             if words[3] != words[1] {
@@ -437,7 +440,7 @@ pub(crate) fn run_ztscenariodisplay_multi_trigger_test(failure_log: &mut Option<
                 .iter()
                 .map(|&(port, _)| {
                     display_message_recorder::begin_capture();
-                    with_display(port, || unsafe { MULTI_TRIGGER.hooked()(config.address() as *const u32, section as *const i8, key as *const i8) });
+                    with_display(port, || unsafe { MULTI_TRIGGER.hooked()(config.address() as *const std::ffi::c_void, section as *const i8, key as *const i8) });
                     display_message_recorder::end_capture()
                 })
                 .collect();

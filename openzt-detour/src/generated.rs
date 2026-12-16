@@ -268,15 +268,17 @@ pub mod bfconfigfile {
     pub const ADD_BLOCK: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const i8, u32, *const u32) -> *const u32> = FunctionDef{address: 0x0040b540, function_type: PhantomData};
     pub const GET_INT_LIST: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const i8, *const i8) -> *const u32> = FunctionDef{address: 0x004aabb8, function_type: PhantomData};
     pub const ACQUIRE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u8)> = FunctionDef{address: 0x004aaf2d, function_type: PhantomData};
+    pub const DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x004ab152, function_type: PhantomData};
     pub const GET_FLOAT: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, u32, *const f32) -> bool> = FunctionDef{address: 0x004b37c3, function_type: PhantomData};
     pub const GET_BLOCKS: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> *const u32> = FunctionDef{address: 0x004b435e, function_type: PhantomData};
     pub const CONSTRUCTOR_0: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u8) -> *const u32> = FunctionDef{address: 0x004b4516, function_type: PhantomData};
     pub const UNRESOLVED_CTOR_0X4D3CAB: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const i32) -> *const u32> = FunctionDef{address: 0x004d3cab, function_type: PhantomData};
     pub const CONSTRUCTOR_1: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u8) -> *const i32> = FunctionDef{address: 0x004d56f9, function_type: PhantomData};
     pub const UNRESOLVED_CTOR_0X577588: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *const u32, *const u32) -> *const u32> = FunctionDef{address: 0x00577588, function_type: PhantomData};
+    pub const CONSTRUCTOR_2: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> *const i32> = FunctionDef{address: 0x0058e133, function_type: PhantomData};
     pub const GET_FLOAT_LIST: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const i8, *const i8) -> *const u32> = FunctionDef{address: 0x00591a5a, function_type: PhantomData};
     pub const UNRESOLVED_CTOR_0X5ABD5E: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u16, *const u32) -> *const u32> = FunctionDef{address: 0x005abd5e, function_type: PhantomData};
-    pub const CONSTRUCTOR_2: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32, u32) -> *const u32> = FunctionDef{address: 0x005fed91, function_type: PhantomData};
+    pub const CONSTRUCTOR_3: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32, u32) -> *const u32> = FunctionDef{address: 0x005fed91, function_type: PhantomData};
 }
 
 // BFConfigStringTable class functions
@@ -974,17 +976,22 @@ pub mod bfscenariomgr {
 
     pub const UPDATE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32)> = FunctionDef{address: 0x00435a48, function_type: PhantomData};
     pub const GET_EXPANSION_ID: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef{address: 0x00453530, function_type: PhantomData};
+    pub const GET_DEFAULT_EXPANSION_ID: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> i32> = FunctionDef{address: 0x00457816, function_type: PhantomData};
     pub const SAVE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> bool> = FunctionDef{address: 0x0047a6e2, function_type: PhantomData};
-    pub const END_SCENARIO: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef{address: 0x0048a726, function_type: PhantomData};
+    pub const END_SCENARIO: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef{address: 0x0048a726, function_type: PhantomData};
     pub const RESUME_SCENARIO: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> i32> = FunctionDef{address: 0x004b27e8, function_type: PhantomData};
+    pub const CLEAR_GOALS: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x004b2a48, function_type: PhantomData};
     pub const ABORT_SCENARIO: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x004b2a7f, function_type: PhantomData};
-    pub const BEGIN_SCENARIO: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32) -> i32> = FunctionDef{address: 0x004c9bb2, function_type: PhantomData};
+    pub const BEGIN_SCENARIO: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32) -> bool> = FunctionDef{address: 0x004c9bb2, function_type: PhantomData};
+    pub const GET_NAME: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> i32> = FunctionDef{address: 0x004fc83c, function_type: PhantomData};
     pub const DESTRUCTOR_0: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> *const u32> = FunctionDef{address: 0x00504e6a, function_type: PhantomData};
     pub const CONSTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> *const u32> = FunctionDef{address: 0x0052428d, function_type: PhantomData};
-    pub const LOAD_SCENARIO_0: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef{address: 0x0058de19, function_type: PhantomData};
+    pub const LOAD_SCENARIO_0: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const i8) -> bool> = FunctionDef{address: 0x0058de19, function_type: PhantomData};
+    pub const ADD_GOAL: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const c_void)> = FunctionDef{address: 0x0058e030, function_type: PhantomData};
     pub const PREPARE_SCENARIO: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> i32> = FunctionDef{address: 0x0058e33e, function_type: PhantomData};
     pub const LOAD_SCENARIO_1: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32) -> bool> = FunctionDef{address: 0x0058eb71, function_type: PhantomData};
     pub const LOAD: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32) -> bool> = FunctionDef{address: 0x0058f97d, function_type: PhantomData};
+    pub const GET_EXPANSION_LOCKED: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef{address: 0x00592257, function_type: PhantomData};
     pub const GET_CROWD_AMBIENTS_NAME: FunctionDef<unsafe extern "fastcall" fn(i32) -> *const u8> = FunctionDef{address: 0x00592632, function_type: PhantomData};
     pub const GET_WORLD_AMBIENTS_NAME: FunctionDef<unsafe extern "fastcall" fn(i32) -> *const u8> = FunctionDef{address: 0x00592659, function_type: PhantomData};
     pub const GET_CROWD_CONFIG_NAME: FunctionDef<unsafe extern "fastcall" fn(i32) -> *const u8> = FunctionDef{address: 0x00592680, function_type: PhantomData};
@@ -1150,7 +1157,7 @@ pub mod bfuimgr {
     pub const DISPLAY_MESSAGE_0: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, i32, *const u32, *const u32, bool, bool)> = FunctionDef{address: 0x0049ccc3, function_type: PhantomData};
     pub const DISPLAY_MESSAGE_1: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const i32, i32, *const u32, *const u32, bool, bool)> = FunctionDef{address: 0x0049cec0, function_type: PhantomData};
     pub const SHOW_LAST_DIALOG: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x004a09cc, function_type: PhantomData};
-    pub const HIDE_PERSISTENT_TEXT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32)> = FunctionDef{address: 0x004b28df, function_type: PhantomData};
+    pub const HIDE_PERSISTENT_TEXT: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32)> = FunctionDef{address: 0x004b28df, function_type: PhantomData};
     pub const DESTROY_CURSORS: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x004b2caa, function_type: PhantomData};
     pub const CLEAR_MESSAGES: FunctionDef<unsafe extern "fastcall" fn(i32)> = FunctionDef{address: 0x004c6d10, function_type: PhantomData};
     pub const SELECT_ELEMENT: FunctionDef<unsafe extern "stdcall" fn(i32)> = FunctionDef{address: 0x004c7794, function_type: PhantomData};
@@ -1829,6 +1836,7 @@ pub mod uicallbackmgr {
     pub const ADD_ACTION: FunctionDef<unsafe extern "stdcall" fn(*const i32, i32, *const u32, u8)> = FunctionDef{address: 0x00512687, function_type: PhantomData};
     pub const START: FunctionDef<unsafe extern "fastcall" fn(i32) -> u8> = FunctionDef{address: 0x0051f409, function_type: PhantomData};
     pub const ADD_GLOBAL_TRIGGER: FunctionDef<unsafe extern "thiscall" fn(*const c_void, u8)> = FunctionDef{address: 0x0058ec81, function_type: PhantomData};
+    pub const REMOVE_GLOBAL_TRIGGER: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const c_void)> = FunctionDef{address: 0x00593025, function_type: PhantomData};
     pub const REMOVE_ACTION: FunctionDef<unsafe extern "stdcall" fn(*const c_void, u32)> = FunctionDef{address: 0x00620891, function_type: PhantomData};
 }
 
@@ -1937,6 +1945,7 @@ pub mod uielement {
     pub const DESTRUCTOR_0: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> *const u32> = FunctionDef{address: 0x004e0bc1, function_type: PhantomData};
     pub const HANDLE_MOUSE_WHEEL_1: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, i32, i32, i32) -> u32> = FunctionDef{address: 0x004f14df, function_type: PhantomData};
     pub const SET_ALIAS_ELEMENT: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32) -> u32> = FunctionDef{address: 0x004ffb8b, function_type: PhantomData};
+    pub const CLICK: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32)> = FunctionDef{address: 0x00506f04, function_type: PhantomData};
     pub const CONSTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> *const u32> = FunctionDef{address: 0x0050f8e7, function_type: PhantomData};
     pub const REGISTERIT: FunctionDef<unsafe extern "cdecl" fn(*const u32, *const u32) -> u32> = FunctionDef{address: 0x005774bf, function_type: PhantomData};
     pub const SET_GLOBAL_GRAYED: FunctionDef<unsafe extern "thiscall" fn(*const u32, bool)> = FunctionDef{address: 0x005a0d64, function_type: PhantomData};
@@ -2061,7 +2070,7 @@ pub mod uilistbox {
     pub const ABSOLUTE_TO_VISIBLE: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32) -> i32> = FunctionDef{address: 0x004ed6d2, function_type: PhantomData};
     pub const HANDLE_MOUSE_WHEEL: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, i32, i32, i32) -> u32> = FunctionDef{address: 0x004ed732, function_type: PhantomData};
     pub const RESTORE_STATE: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x004ef81c, function_type: PhantomData};
-    pub const ADD_STRING_2: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *const i32, *const i32, *const i32, *const i32, u8, *const i32, u32, *const i32) -> u32> = FunctionDef{address: 0x004f0331, function_type: PhantomData};
+    pub const ADD_STRING_2: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const i8, *const i8, i32, i32, i32, i32, i32, u32, i32) -> u32> = FunctionDef{address: 0x004f0331, function_type: PhantomData};
     pub const GET_ITEM_STRING: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32, *const u32) -> bool> = FunctionDef{address: 0x004f05b2, function_type: PhantomData};
     pub const ITEM_NOW_INVISIBLE: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32, i32)> = FunctionDef{address: 0x004f984e, function_type: PhantomData};
     pub const REMOVE_STRING: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32) -> u32> = FunctionDef{address: 0x004f9908, function_type: PhantomData};
@@ -4716,6 +4725,7 @@ pub mod ztresearchbranch {
     pub const PICK_RANDOM_PROGRAM: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x005b09f6, function_type: PhantomData};
     pub const CLEAR_BRANCH: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x005b0da6, function_type: PhantomData};
     pub const DECREASE_FUNDING: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x0061a547, function_type: PhantomData};
+    pub const IS_COMPLETED: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef{address: 0x0061a565, function_type: PhantomData};
 }
 
 // ZTResearchCategory class functions
@@ -4726,6 +4736,7 @@ pub mod ztresearchcategory {
     pub const LOAD_CATEGORY: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const i32) -> bool> = FunctionDef{address: 0x00590b76, function_type: PhantomData};
     pub const CONSTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> *const u32> = FunctionDef{address: 0x00590d52, function_type: PhantomData};
     pub const CLEAR_CATEGORY: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x005b0d44, function_type: PhantomData};
+    pub const IS_COMPLETED: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef{address: 0x0061a598, function_type: PhantomData};
 }
 
 // ZTResearchMgr class functions
@@ -4744,6 +4755,7 @@ pub mod ztresearchmgr {
     pub const GET_BRANCH: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32) -> *const i16> = FunctionDef{address: 0x0059466e, function_type: PhantomData};
     pub const SET_EFFECT_DISCOUNT: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32, i32) -> *const i16> = FunctionDef{address: 0x0059b71d, function_type: PhantomData};
     pub const CLEAR_BRANCHES: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x005b0cb4, function_type: PhantomData};
+    pub const IS_COMPLETED: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32) -> bool> = FunctionDef{address: 0x0060ab1c, function_type: PhantomData};
 }
 
 // ZTResearchProgram class functions
@@ -4808,9 +4820,10 @@ pub mod ztscenariocomplexgoal {
     pub const GET_STATE: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef{address: 0x0041de3b, function_type: PhantomData};
     pub const UPDATE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32)> = FunctionDef{address: 0x0041de4d, function_type: PhantomData};
     pub const DISPLAY_GOAL: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32)> = FunctionDef{address: 0x004f0016, function_type: PhantomData};
+    pub const ZTSCENARIO_COMPLEX_GOAL_0: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> *const u32> = FunctionDef{address: 0x005017ce, function_type: PhantomData};
     pub const DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef{address: 0x00501884, function_type: PhantomData};
     pub const CONSTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *const i8) -> *const u32> = FunctionDef{address: 0x0059364c, function_type: PhantomData};
-    pub const LOAD: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32, i32) -> bool> = FunctionDef{address: 0x005950fd, function_type: PhantomData};
+    pub const LOAD: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32, i32)> = FunctionDef{address: 0x005950fd, function_type: PhantomData};
     pub const GET_TEXT: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef{address: 0x0061ba16, function_type: PhantomData};
     pub const GET_ICON_NAME: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef{address: 0x0061ba57, function_type: PhantomData};
     pub const SAVE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> bool> = FunctionDef{address: 0x0061ba62, function_type: PhantomData};
@@ -4822,6 +4835,9 @@ pub mod ztscenariogoal {
     use super::*;
 
     pub const CREATE: FunctionDef<unsafe extern "cdecl" fn(*const u32, u32) -> *const u32> = FunctionDef{address: 0x0058e066, function_type: PhantomData};
+    pub const SET_ICONS: FunctionDef<unsafe extern "cdecl" fn(*const c_void)> = FunctionDef{address: 0x0058e0c0, function_type: PhantomData};
+    pub const MULTI_TRIGGER: FunctionDef<unsafe extern "cdecl" fn(*const c_void, *const i8, *const i8)> = FunctionDef{address: 0x00591375, function_type: PhantomData};
+    pub const RESTORE_UI: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x00592ea4, function_type: PhantomData};
 }
 
 // ZTScenarioMgr class functions
@@ -4831,11 +4847,11 @@ pub mod ztscenariomgr {
     pub const END_SCENARIO: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef{address: 0x0048a408, function_type: PhantomData};
     pub const BEGIN_SCENARIO: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32) -> u32> = FunctionDef{address: 0x004c998b, function_type: PhantomData};
     pub const DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef{address: 0x00504b62, function_type: PhantomData};
-    pub const PREPARE_SCENARIO: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> *const i16> = FunctionDef{address: 0x0058de8a, function_type: PhantomData};
-    pub const COMMON_SETUP: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x0058ed1f, function_type: PhantomData};
+    pub const PREPARE_SCENARIO: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef{address: 0x0058de8a, function_type: PhantomData};
+    pub const COMMON_SETUP: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const i8, *const i8)> = FunctionDef{address: 0x0058ed1f, function_type: PhantomData};
     pub const RESUME_SCENARIO: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef{address: 0x0058fb34, function_type: PhantomData};
     pub const SET_CASH: FunctionDef<unsafe extern "stdcall" fn(f32)> = FunctionDef{address: 0x005b0f17, function_type: PhantomData};
-    pub const ADD_CASH: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32)> = FunctionDef{address: 0x0060ccc2, function_type: PhantomData};
+    pub const ADD_CASH: FunctionDef<unsafe extern "stdcall" fn(f32)> = FunctionDef{address: 0x0060ccc2, function_type: PhantomData};
 }
 
 // ZTScenarioSimpleGoal class functions
@@ -4844,12 +4860,12 @@ pub mod ztscenariosimplegoal {
 
     pub const EVAL: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> i32> = FunctionDef{address: 0x0041d665, function_type: PhantomData};
     pub const GET_STATE: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef{address: 0x0041d754, function_type: PhantomData};
-    pub const EVAL06: FunctionDef<unsafe extern "fastcall" fn(i32) -> u32> = FunctionDef{address: 0x0041da81, function_type: PhantomData};
+    pub const EVAL06: FunctionDef<unsafe extern "fastcall" fn(i32) -> i32> = FunctionDef{address: 0x0041da81, function_type: PhantomData};
     pub const EVAL03: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> i32> = FunctionDef{address: 0x0041dcfa, function_type: PhantomData};
     pub const UPDATE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32)> = FunctionDef{address: 0x004240f5, function_type: PhantomData};
     pub const SET_STATE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32)> = FunctionDef{address: 0x0042418c, function_type: PhantomData};
     pub const SAVE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> bool> = FunctionDef{address: 0x0047a7d6, function_type: PhantomData};
-    pub const TRIGGER10: FunctionDef<unsafe extern "fastcall" fn(i32, u32, u32)> = FunctionDef{address: 0x0047e76a, function_type: PhantomData};
+    pub const TRIGGER10: FunctionDef<unsafe extern "thiscall" fn(*const u32, bool)> = FunctionDef{address: 0x0047e76a, function_type: PhantomData};
     pub const GET_TEXT: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef{address: 0x004f041e, function_type: PhantomData};
     pub const GET_ICON_NAME: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef{address: 0x004f048c, function_type: PhantomData};
     pub const EVAL04: FunctionDef<unsafe extern "fastcall" fn(i32) -> i32> = FunctionDef{address: 0x004f0ff2, function_type: PhantomData};
@@ -4867,7 +4883,7 @@ pub mod ztscenariosimplegoal {
     pub const DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u8) -> *const u32> = FunctionDef{address: 0x005b12c1, function_type: PhantomData};
     pub const EVAL08: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef{address: 0x0061badd, function_type: PhantomData};
     pub const EVAL11: FunctionDef<unsafe extern "fastcall" fn(i32) -> u32> = FunctionDef{address: 0x0061bb06, function_type: PhantomData};
-    pub const EVAL12: FunctionDef<unsafe extern "fastcall" fn(u32) -> u32> = FunctionDef{address: 0x0061bc41, function_type: PhantomData};
+    pub const EVAL12: FunctionDef<unsafe extern "fastcall" fn(i32) -> i32> = FunctionDef{address: 0x0061bc41, function_type: PhantomData};
     pub const EVAL13: FunctionDef<unsafe extern "fastcall" fn(i32) -> i32> = FunctionDef{address: 0x0061bf58, function_type: PhantomData};
     pub const EVAL14: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> i32> = FunctionDef{address: 0x0061bff3, function_type: PhantomData};
     pub const TRIGGER01: FunctionDef<unsafe extern "thiscall" fn(*const u32, bool)> = FunctionDef{address: 0x0061c139, function_type: PhantomData};
@@ -5558,12 +5574,14 @@ pub mod ztui_expansionselect {
 
     pub const GET_ANY_EXPANSIONS_DISABLED: FunctionDef<unsafe extern "stdcall" fn() -> bool> = FunctionDef{address: 0x0041eee3, function_type: PhantomData};
     pub const IS_EXPANSION_DISABLED: FunctionDef<unsafe extern "cdecl" fn(i32) -> u8> = FunctionDef{address: 0x0041ef86, function_type: PhantomData};
+    pub const DISABLE_EXPANSION_ID: FunctionDef<unsafe extern "cdecl" fn(i32)> = FunctionDef{address: 0x00457754, function_type: PhantomData};
     pub const GET_EXPANSION_LIST: FunctionDef<unsafe extern "stdcall" fn() -> u32> = FunctionDef{address: 0x004b1d62, function_type: PhantomData};
     pub const HIDE: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x004e0f09, function_type: PhantomData};
     pub const SET_EXPANSION_ID: FunctionDef<unsafe extern "cdecl" fn(i32)> = FunctionDef{address: 0x004f06a5, function_type: PhantomData};
     pub const INIT: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x00516b0a, function_type: PhantomData};
     pub const ADD_CALLBACKS: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x00517014, function_type: PhantomData};
     pub const SETUP: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x005291fb, function_type: PhantomData};
+    pub const ENABLE_EXPANSION_ID: FunctionDef<unsafe extern "cdecl" fn(i32)> = FunctionDef{address: 0x0058f5a9, function_type: PhantomData};
 }
 
 // ZTUI::gameopts class functions
@@ -5764,6 +5782,8 @@ pub mod ztui_scenario {
     use super::*;
 
     pub const START_SCENARIO: FunctionDef<unsafe extern "cdecl" fn(i32) -> u32> = FunctionDef{address: 0x004c9bc9, function_type: PhantomData};
+    pub const GRAY_OUT_ELEMENT: FunctionDef<unsafe extern "cdecl" fn(i32) -> bool> = FunctionDef{address: 0x005a0ddb, function_type: PhantomData};
+    pub const HIDE_ELEMENT: FunctionDef<unsafe extern "cdecl" fn(i32) -> bool> = FunctionDef{address: 0x0061c1bf, function_type: PhantomData};
 }
 
 // ZTUI::showpanel class functions
@@ -6117,6 +6137,7 @@ pub mod ztworldmgr {
     pub const RESET_GUESTS_WITHOUT_REMOVING: FunctionDef<unsafe extern "fastcall" fn(i32)> = FunctionDef{address: 0x004c9eae, function_type: PhantomData};
     pub const RESET_SCENERY: FunctionDef<unsafe extern "fastcall" fn(i32)> = FunctionDef{address: 0x004c9f8a, function_type: PhantomData};
     pub const RESET_ANIMAL_COUNTS: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x004c9fd4, function_type: PhantomData};
+    pub const HEAL_ALL_FENCES: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x004ca4fa, function_type: PhantomData};
     pub const PLAY_SMILE_SOUND_0: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x004d954a, function_type: PhantomData};
     pub const PLAY_FROWN_SOUND_0: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x004d9573, function_type: PhantomData};
     pub const PLAY_SMILE_SOUND_1: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x004dbf90, function_type: PhantomData};
@@ -6144,6 +6165,7 @@ pub mod ztworldmgr {
 pub mod zoostatus {
     use super::*;
 
+    pub const GET_CHILD_ADMISSION_PRICE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const f32) -> *const f32> = FunctionDef{address: 0x00412c63, function_type: PhantomData};
     pub const GET_STATUS: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32, i32, i32) -> f32> = FunctionDef{address: 0x0041dd64, function_type: PhantomData};
     pub const SPEND_MARKETING: FunctionDef<unsafe extern "thiscall" fn(*const u32, f32)> = FunctionDef{address: 0x0041f368, function_type: PhantomData};
     pub const SPEND_RESEARCH: FunctionDef<unsafe extern "thiscall" fn(*const u32, f32)> = FunctionDef{address: 0x0041f3f3, function_type: PhantomData};
@@ -6172,6 +6194,7 @@ pub mod zoostatus {
     pub const RESET_FINANCE_INFO: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x004c9f13, function_type: PhantomData};
     pub const SPEND_CONSTRUCTION: FunctionDef<unsafe extern "thiscall" fn(*const u32, f32)> = FunctionDef{address: 0x004d9250, function_type: PhantomData};
     pub const BUY_ANIMAL: FunctionDef<unsafe extern "thiscall" fn(*const u32, f32)> = FunctionDef{address: 0x004e1fde, function_type: PhantomData};
+    pub const GET_ADULT_ADMISSION_PRICE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const f32) -> *const f32> = FunctionDef{address: 0x004f6db4, function_type: PhantomData};
     pub const F_CREATE_GUEST: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef{address: 0x004f6e3c, function_type: PhantomData};
     pub const INCREASE_ADMISSIONS_INCOME: FunctionDef<unsafe extern "thiscall" fn(*const u32, f32)> = FunctionDef{address: 0x004f7da4, function_type: PhantomData};
     pub const INCREASE_ADMISSIONS: FunctionDef<unsafe extern "thiscall" fn(*const u32, i32)> = FunctionDef{address: 0x004f7e2f, function_type: PhantomData};
@@ -6494,6 +6517,7 @@ pub mod msvc_std_tree32 {
 
     pub const TREE32_FLAG: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u8, u32) -> *const u32> = FunctionDef{address: 0x00401e21, function_type: PhantomData};
     pub const TREE32_CTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32) -> *const u32> = FunctionDef{address: 0x00409a84, function_type: PhantomData};
+    pub const ERASE_SUBTREE_0X40A959: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const c_void)> = FunctionDef{address: 0x0040a959, function_type: PhantomData};
     pub const TREE32_COPY: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const i32) -> *const u32> = FunctionDef{address: 0x0040b585, function_type: PhantomData};
     pub const TREE32_DEFAULT_0X4B3805: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> *const u32> = FunctionDef{address: 0x004b3805, function_type: PhantomData};
 }
@@ -6521,12 +6545,27 @@ pub mod msvc_std_tree72 {
     pub const TREE72_COPY: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const i32) -> *const u32> = FunctionDef{address: 0x004c9428, function_type: PhantomData};
 }
 
+// msvc_std::tree80 class functions
+pub mod msvc_std_tree80 {
+    use super::*;
+
+    pub const ERASE_SUBTREE_0X504FEC: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const c_void)> = FunctionDef{address: 0x00504fec, function_type: PhantomData};
+}
+
 // msvc_std::vector<AmbientAnim> class functions
 pub mod msvc_std_vectorambientanim {
     use super::*;
 
     pub const INSERT_N: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, *const u32, *const u32) -> *const u32> = FunctionDef{address: 0x004fca44, function_type: PhantomData};
     pub const CONSTRUCT_ELEMENT: FunctionDef<unsafe extern "cdecl" fn(*const u32, *const u32)> = FunctionDef{address: 0x004fce16, function_type: PhantomData};
+}
+
+// msvc_std::vector<BFConfigFile> class functions
+pub mod msvc_std_vectorbfconfigfile {
+    use super::*;
+
+    pub const RESIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, *const c_void)> = FunctionDef{address: 0x0058e184, function_type: PhantomData};
+    pub const ERASE: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const c_void, *const c_void) -> *const c_void> = FunctionDef{address: 0x0058e1c6, function_type: PhantomData};
 }
 
 // msvc_std::vector<BFEvent> class functions
@@ -6690,6 +6729,7 @@ pub mod msvc_std_vector_pod {
     pub const INIT: FunctionDef<unsafe extern "thiscall" fn(*const c_void, u32)> = FunctionDef{address: 0x00401070, function_type: PhantomData};
     pub const ERASE: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *const u32, i32)> = FunctionDef{address: 0x00401f6e, function_type: PhantomData};
     pub const BEGIN: FunctionDef<unsafe extern "thiscall" fn(*const c_void) -> u32> = FunctionDef{address: 0x00401fbe, function_type: PhantomData};
+    pub const INSERT_N: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *const u32, *const u32, u32)> = FunctionDef{address: 0x004052d7, function_type: PhantomData};
 }
 
 // msvc_std::vector_slottype class functions
@@ -6756,6 +6796,8 @@ pub mod standalone {
     pub const CRC32: FunctionDef<unsafe extern "cdecl" fn(u32, *const u8, u32) -> u32> = FunctionDef{address: 0x004036cc, function_type: PhantomData};
     pub const BFRESOURCE_HASH_KEY: FunctionDef<unsafe extern "cdecl" fn(*const u8, u32)> = FunctionDef{address: 0x00403802, function_type: PhantomData};
     pub const DEALLOCATE: FunctionDef<unsafe extern "cdecl" fn(*const u32, u32, u32, *const u8) -> u32> = FunctionDef{address: 0x00403e06, function_type: PhantomData};
+    pub const FSEEK: FunctionDef<unsafe extern "cdecl" fn(*const c_void, i32, i32) -> i32> = FunctionDef{address: 0x00404102, function_type: PhantomData};
+    pub const FTELL: FunctionDef<unsafe extern "cdecl" fn(*const c_void) -> i32> = FunctionDef{address: 0x00404449, function_type: PhantomData};
     pub const VF_RETURN_TRUE_1: FunctionDef<unsafe extern "thiscall" fn(*const c_void) -> u8> = FunctionDef{address: 0x00404a7e, function_type: PhantomData};
     pub const STRING_LESS_0X404A9B: FunctionDef<unsafe extern "cdecl" fn(*const u8, *const u8) -> bool> = FunctionDef{address: 0x00404a9b, function_type: PhantomData};
     pub const LOAD_STRING_FROM_RESOURCE: FunctionDef<unsafe extern "stdcall" fn(u32, u32, *const u8, i32) -> i32> = FunctionDef{address: 0x00404e72, function_type: PhantomData};
@@ -6769,6 +6811,7 @@ pub mod standalone {
     pub const STRSTR: FunctionDef<unsafe extern "cdecl" fn(*const i8, *const i8) -> *const i8> = FunctionDef{address: 0x00409ee3, function_type: PhantomData};
     pub const NULLSUB_8: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x0040bcc9, function_type: PhantomData};
     pub const VER_QUERY_VALUE_A: FunctionDef<unsafe extern "stdcall" fn(u32, u32, *const c_void, u32) -> bool> = FunctionDef{address: 0x0040dcfb, function_type: PhantomData};
+    pub const ITOA: FunctionDef<unsafe extern "cdecl" fn(i32, *const i8, i32) -> *const i8> = FunctionDef{address: 0x0040ef4f, function_type: PhantomData};
     pub const SET_NEEDS_ORDER_RECALCULATE: FunctionDef<unsafe extern "stdcall" fn(u8)> = FunctionDef{address: 0x0040f15b, function_type: PhantomData};
     pub const SCALE_RECT: FunctionDef<unsafe extern "cdecl" fn(*const i32, i32, i32, i32, i32, i32, i32, i32) -> *const i32> = FunctionDef{address: 0x0040f33d, function_type: PhantomData};
     pub const EXPAND_RECT: FunctionDef<unsafe extern "cdecl" fn(*const u32, *const u32, i32)> = FunctionDef{address: 0x0040f38d, function_type: PhantomData};
@@ -6865,7 +6908,7 @@ pub mod standalone {
     pub const HIDE_CBUILDING_INFO: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x004881a9, function_type: PhantomData};
     pub const UPDATE_INFO_5: FunctionDef<unsafe extern "cdecl" fn(i32)> = FunctionDef{address: 0x00488446, function_type: PhantomData};
     pub const SHOW_CBUILDING_INFO: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x00488b79, function_type: PhantomData};
-    pub const S_SET_KEY: FunctionDef<unsafe extern "cdecl" fn(*const u32)> = FunctionDef{address: 0x0048a80a, function_type: PhantomData};
+    pub const S_SET_KEY: FunctionDef<unsafe extern "cdecl" fn(*const c_void, i32)> = FunctionDef{address: 0x0048a80a, function_type: PhantomData};
     pub const CLICK_ANIMAL_INFO_FOLLOW: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x0048c7ef, function_type: PhantomData};
     pub const CLICK_SELL_ENTITY: FunctionDef<unsafe extern "cdecl" fn()> = FunctionDef{address: 0x0048d0b4, function_type: PhantomData};
     pub const CLICK_ROTATE_RIGHT_0: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x0048e40f, function_type: PhantomData};
@@ -6896,7 +6939,7 @@ pub mod standalone {
     pub const CLICK_GO_0: FunctionDef<unsafe extern "cdecl" fn(i32)> = FunctionDef{address: 0x004ca15d, function_type: PhantomData};
     pub const CLICK_GO_1: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x004ca34e, function_type: PhantomData};
     pub const CLICK_MAP_LIST: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x004ca58e, function_type: PhantomData};
-    pub const S_GET_KEY: FunctionDef<unsafe extern "cdecl" fn(*const u32) -> u32> = FunctionDef{address: 0x004cab6a, function_type: PhantomData};
+    pub const S_GET_KEY: FunctionDef<unsafe extern "cdecl" fn(*const c_void) -> i32> = FunctionDef{address: 0x004cab6a, function_type: PhantomData};
     pub const FILL_SCENARIO_LIST: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x004cacf3, function_type: PhantomData};
     pub const SHOW_SCENARIO: FunctionDef<unsafe extern "stdcall" fn()> = FunctionDef{address: 0x004caf09, function_type: PhantomData};
     pub const SET_CASH: FunctionDef<unsafe extern "cdecl" fn(i32)> = FunctionDef{address: 0x004cb384, function_type: PhantomData};

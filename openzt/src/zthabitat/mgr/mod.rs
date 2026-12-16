@@ -1210,13 +1210,13 @@ pub mod hooks_zthabitatmgr {
 
     /// `ZTScenarioSimpleGoal::eval06` (ICF-folded with `eval00`): `fastcall` with the goal in `ECX`.
     #[detour(EVAL06)]
-    unsafe extern "fastcall" fn scenario_goal_eval06(goal: i32) -> u32 {
-        ZTHabitat::scenario_goal_eval06(goal as u32)
+    unsafe extern "fastcall" fn scenario_goal_eval06(goal: i32) -> i32 {
+        ZTHabitat::scenario_goal_eval06(goal as u32) as i32
     }
 
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) fn scenario_goal_eval06_real(goal: i32) -> u32 {
-        crate::zthabitat::neighbour_store::with_real_neighbour_state(|| unsafe { EVAL06_DETOUR.call(goal) })
+        crate::zthabitat::neighbour_store::with_real_neighbour_state(|| unsafe { EVAL06_DETOUR.call(goal) as u32 })
     }
 
     #[detour(ADD_SHOW_UNIT)]

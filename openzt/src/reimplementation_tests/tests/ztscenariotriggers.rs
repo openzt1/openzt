@@ -805,7 +805,7 @@ pub(crate) fn run_ztscenariotriggers_sell_research_test(failure_log: &mut Option
                     research_live_support::with_global_ztresearchmgr_ptr(mgr, |mgr| {
                         with_triggers(port, || unsafe {
                             if direct {
-                                TRIGGER10.hooked()(goal as i32, 0, 0);
+                                TRIGGER10.hooked()(goal as *const u32, false);
                             } else {
                                 fire(goal, false);
                             }

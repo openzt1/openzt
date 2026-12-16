@@ -35,6 +35,8 @@ use openzt_detour::generated::{
     bfuimgr::{CONFIGURE_AND_SHOW_DIALOG, CONFIRM_DIALOG_1, DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1, GET_ELEMENT_0},
     bfworldmgr::UNLOCK_ENTITY,
     standalone::ATOI,
+    uielement::CLICK,
+    ztui_scenario::{GRAY_OUT_ELEMENT, HIDE_ELEMENT},
     zoostatus::INCREASE_DONATIONS,
     ztanimal::BOX,
     ztawardmgr::{ADD_AWARD, GET_AWARD},
@@ -50,7 +52,7 @@ use super::goals::{build_text, simple_offsets};
 use crate::{
     globals::{get_module_base, globals},
     pool_vec::PoolVec,
-    util::{function_at, get_from_memory, low_byte_bool, virtual_method},
+    util::{get_from_memory, low_byte_bool, virtual_method},
     vanilla_list,
     vanilla_string::{c_string_bytes, object_bytes, VanillaString},
     ztanimaltype,
@@ -67,13 +69,6 @@ const GLOBAL_ZTRESEARCHMGR_RVA: u32 = 0x0063_9010 - 0x40_0000;
 const KEY_ID_RVA: u32 = 0x0063_8d88 - 0x40_0000;
 /// `PTR_DAT_0063cf68`: the three type names trigger 5 chooses between, one `const char*` per `truleb`.
 const ANIMAL_NAME_TABLE_RVA: u32 = 0x0063_cf68 - 0x40_0000;
-
-/// `FUN_005a0ddb`: grays element `id` out and records it. `cdecl`, answers in `AL` whether it found the element.
-const DISABLE_ELEMENT_ADDRESS: u32 = 0x005a_0ddb;
-/// `FUN_0061c1bf`: hides element `id` and records it. `cdecl`, same answer.
-const HIDE_ELEMENT_ADDRESS: u32 = 0x0061_c1bf;
-/// `FUN_00506f04`, `UIElement::click(this, milliseconds)`: presses the element, waits, releases it.
-const CLICK_ELEMENT_ADDRESS: u32 = 0x0050_6f04;
 
 /// Vtable slots of a `UIElement`.
 mod element_slot {
@@ -207,17 +202,12 @@ unsafe fn show_message_id(string_id: u32, priority: i32) {
     unsafe { DISPLAY_MESSAGE_0.hooked()(bfuimgr(), string_id, priority, std::ptr::null(), std::ptr::null(), true, false) };
 }
 
-/// The helper `FUN_005a0ddb` or `FUN_0061c1bf`: `cdecl`, takes an element id and answers in `AL`.
-unsafe fn call_element_helper(address: u32, id: i32) -> bool {
-    low_byte_bool(unsafe { function_at::<unsafe extern "cdecl" fn(i32) -> u32>(address)(id) })
-}
-
 unsafe fn disable_element(id: i32) -> bool {
-    unsafe { call_element_helper(DISABLE_ELEMENT_ADDRESS, id) }
+    unsafe { GRAY_OUT_ELEMENT.hooked()(id) }
 }
 
 unsafe fn hide_element(id: i32) -> bool {
-    unsafe { call_element_helper(HIDE_ELEMENT_ADDRESS, id) }
+    unsafe { HIDE_ELEMENT.hooked()(id) }
 }
 
 unsafe fn gray_out_if_grayed(element: u32) -> bool {
@@ -302,7 +292,7 @@ pub(crate) unsafe fn trigger02(this: u32, completing: bool) {
                 if !completing {
                     let found = element(target);
                     if found != 0 {
-                        function_at::<unsafe extern "thiscall" fn(u32, u32)>(CLICK_ELEMENT_ADDRESS)(found, 0);
+                        CLICK.hooked()(found as *const u32, 0);
                     }
                     do_dialog(this, dialog, false);
                 }
@@ -780,10 +770,8 @@ mod trigger_detours {
             unsafe { trigger09(this as u32, completing) }
         }
 
-        /// `trigger10` takes the goal in `ECX` and the `completing` flag on the stack (`RET 4`); `EDX` is unused. The generated
-        /// signature reads it as a three-argument `fastcall`, which has the same stack effect.
         #[detour(TRIGGER10)]
-        unsafe extern "fastcall" fn trigger10_detour(this: i32, _unused: u32, _completing: u32) {
+        unsafe extern "thiscall" fn trigger10_detour(this: *const u32, _completing: bool) {
             unsafe { trigger10(this as u32) }
         }
     }

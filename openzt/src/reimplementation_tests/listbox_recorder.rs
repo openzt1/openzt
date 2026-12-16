@@ -51,15 +51,15 @@ mod detours {
     #[detour(ADD_STRING_2)]
     unsafe extern "thiscall" fn add_string(
         this: *const u32,
-        text: *const u32,
-        icon: *const i32,
-        p3: *const i32,
-        p4: *const i32,
-        p5: *const i32,
-        p6: u8,
-        p7: *const i32,
+        text: *const i8,
+        icon: *const i8,
+        p3: i32,
+        p4: i32,
+        p5: i32,
+        p6: i32,
+        p7: i32,
         color: u32,
-        p9: *const i32,
+        p9: i32,
     ) -> u32 {
         if ACTIVE.with(|a| a.get()) {
             let icon_text = (!icon.is_null()).then(|| bounded_c_string(icon as u32, 160));

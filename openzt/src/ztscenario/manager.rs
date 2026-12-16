@@ -31,7 +31,14 @@ use openzt_detour::{
         poolalloc::DEALLOCATE_N_4,
         standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE},
     },
-    FunctionDef,
+};
+
+use std::ffi::c_void;
+
+use openzt_detour::generated::{
+    msvc_std_tree32::ERASE_SUBTREE_0X40A959,
+    msvc_std_tree80::ERASE_SUBTREE_0X504FEC,
+    standalone::{FSEEK, S_GET_KEY, S_SET_KEY},
 };
 
 use super::state::{call_get_state, call_load, call_size, call_update, ftell, read_word, vector_entry, vector_len};
@@ -106,20 +113,7 @@ const WORLD_CONFIG_DEFAULT_RVA: u32 = 0x0064_18d8 - 0x40_0000;
 const DESC_SECTION_RVA: u32 = 0x0063_e3ac - 0x40_0000;
 const EXPANSION_KEY_RVA: u32 = 0x0063_e3e4 - 0x40_0000;
 
-/// The CRT's `fseek` (Ghidra `FUN_00404102`, `cdecl`, `FILE*`, offset, origin).
-const FSEEK_ADDRESS: u32 = 0x0040_4102;
 const SEEK_CUR: i32 = 1;
-
-/// `BFScenarioMgr::loadScenario(const char* path)`. `generated.rs` declares it without the path, but it ends in `RET 4`.
-pub(crate) const LOAD_SCENARIO_PATH: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const i8) -> bool> = FunctionDef::new(0x0058_de19);
-/// `BFScenarioMgr::clearGoals` (macOS name; the Windows build leaves `0x4b2a48` unnamed).
-pub(crate) const CLEAR_GOALS: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x004b_2a48);
-/// `BFScenarioMgr::addGoal` (macOS name; unnamed at `0x58e030` in the Windows build).
-pub(crate) const ADD_GOAL: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32)> = FunctionDef::new(0x0058_e030);
-/// `sGetKey(&key)`: the stored progress for a scenario key, 3 when the key is empty or unset.
-pub(crate) const S_GET_KEY: FunctionDef<unsafe extern "cdecl" fn(u32) -> i32> = FunctionDef::new(0x004c_ab6a);
-/// `sSetKey(&key, value)`: writes a scenario key to the player's settings.
-pub(crate) const S_SET_KEY: FunctionDef<unsafe extern "cdecl" fn(u32, i32)> = FunctionDef::new(0x0048_a80a);
 
 fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
@@ -130,7 +124,7 @@ fn pointer_global(rva: u32) -> u32 {
 }
 
 unsafe fn fseek(file: u32, offset: i32, origin: i32) -> i32 {
-    unsafe { function_at::<unsafe extern "cdecl" fn(u32, i32, i32) -> i32>(FSEEK_ADDRESS)(file, offset, origin) }
+    unsafe { FSEEK.hooked()(file as *const c_void, offset, origin) }
 }
 
 unsafe fn call_manager_slot(this: u32, offset: u32) -> u32 {
@@ -252,8 +246,8 @@ pub(crate) unsafe fn end_scenario(this: u32) -> u32 {
             let key = node + node_offsets::KEY;
             if get_from_memory::<u32>(key) != get_from_memory::<u32>(key + 4) {
                 let state = get_from_memory::<i32>(this + STATE);
-                if state < unsafe { S_GET_KEY.hooked()(key) } {
-                    unsafe { S_SET_KEY.hooked()(key, state) };
+                if state < unsafe { S_GET_KEY.hooked()(key as *const c_void) } {
+                    unsafe { S_SET_KEY.hooked()(key as *const c_void, state) };
                 }
             }
         }
@@ -364,7 +358,7 @@ pub(crate) unsafe fn unlock_all_scenarios(this: u32) {
     let head = tree_head(this);
     let mut node = get_from_memory::<u32>(head + node_offsets::LEFT);
     while node != head {
-        unsafe { S_SET_KEY.hooked()(node + node_offsets::KEY, 0) };
+        unsafe { S_SET_KEY.hooked()((node + node_offsets::KEY) as *const c_void, 0) };
         node = tree_next(node);
     }
 }
@@ -565,9 +559,6 @@ pub(super) fn release_head(tree: u32, freelist: u32) {
     }
 }
 
-const SCENARIO_TREE_ERASE_SUBTREE: u32 = 0x0050_4fec;
-const CONFIG_TREE_ERASE_SUBTREE: u32 = 0x0040_a959;
-
 /// `BFScenarioMgr::~BFScenarioMgr` without the delete (`0x504e6a`): aborts, empties the scenario tree, releases the goal vector,
 /// the path and the config, hands both tree heads back to their freelists and restores `BFMgr`'s vtable. Returns the
 /// scenario tree's head, which is what vanilla leaves in `EAX`.
@@ -576,16 +567,16 @@ pub(crate) unsafe fn destruct(this: u32) -> u32 {
     save_to_memory(this, module_address(BFSCENARIOMGR_VTABLE_RVA));
     unsafe {
         abort_scenario(this);
-        clear_tree(this + TREE_HEAD, 4, SCENARIO_TREE_ERASE_SUBTREE);
+        clear_tree(this + TREE_HEAD, 4, ERASE_SUBTREE_0X504FEC.address);
         let goals_begin = get_from_memory::<u32>(this + GOALS);
         let goals_capacity = get_from_memory::<u32>(this + GOALS + 8);
         DEALLOCATE_N_4.original()(goals_begin as *const u32, (goals_capacity.wrapping_sub(goals_begin) as i32) >> 2);
         string_release((this + PATH) as StringSlot);
         RELEASE.hooked()((this + CONFIG) as *const u32);
-        clear_tree(this + CONFIG, 4, CONFIG_TREE_ERASE_SUBTREE);
+        clear_tree(this + CONFIG, 4, ERASE_SUBTREE_0X40A959.address);
     }
     release_head(this + CONFIG, module_address(CONFIG_HEAD_FREELIST_RVA));
-    unsafe { clear_tree(this + TREE_HEAD, 4, SCENARIO_TREE_ERASE_SUBTREE) };
+    unsafe { clear_tree(this + TREE_HEAD, 4, ERASE_SUBTREE_0X504FEC.address) };
     release_head(this + TREE_HEAD, module_address(TREE_HEAD_FREELIST_RVA));
     save_to_memory(this, module_address(BFMGR_VTABLE_RVA));
     get_from_memory::<u32>(this + TREE_HEAD)
@@ -602,7 +593,7 @@ pub(crate) unsafe fn deleting_destruct(this: u32, flags: u8) -> u32 {
 
 mod manager_detours {
     use openzt_detour::generated::bfscenariomgr::{
-        ABORT_SCENARIO, BEGIN_SCENARIO, DESTRUCTOR_0, DESTRUCTOR_1, END_SCENARIO, GET_CROWD_AMBIENTS_NAME, GET_CROWD_CONFIG_NAME, GET_EXPANSION_ID,
+        ABORT_SCENARIO, ADD_GOAL, BEGIN_SCENARIO, CLEAR_GOALS, LOAD_SCENARIO_0, DESTRUCTOR_0, DESTRUCTOR_1, END_SCENARIO, GET_CROWD_AMBIENTS_NAME, GET_CROWD_CONFIG_NAME, GET_EXPANSION_ID,
         GET_WORLD_AMBIENTS_NAME, GET_WORLD_CONFIG_NAME, LOAD, LOAD_SCENARIO_1, PREPARE_SCENARIO, RESUME_SCENARIO, SAVE, UNLOCK_ALL_SCENARIOS, UPDATE,
     };
     use openzt_detour_macro::detour_mod;
@@ -630,8 +621,8 @@ mod manager_detours {
         }
 
         #[detour(END_SCENARIO)]
-        unsafe extern "thiscall" fn end_scenario_detour(this: *const u32) -> u32 {
-            unsafe { end_scenario(this as u32) }
+        unsafe extern "thiscall" fn end_scenario_detour(this: *const u32) -> bool {
+            low_byte_bool(unsafe { end_scenario(this as u32) })
         }
 
         #[detour(RESUME_SCENARIO)]
@@ -645,8 +636,8 @@ mod manager_detours {
         }
 
         #[detour(BEGIN_SCENARIO)]
-        unsafe extern "thiscall" fn begin_scenario_detour(this: *const u32, _flag: i32) -> i32 {
-            begin_scenario(this as u32)
+        unsafe extern "thiscall" fn begin_scenario_detour(this: *const u32, _flag: i32) -> bool {
+            low_byte_bool(begin_scenario(this as u32) as u32)
         }
 
         #[detour(PREPARE_SCENARIO)]
@@ -654,7 +645,7 @@ mod manager_detours {
             prepare_scenario(this as u32)
         }
 
-        #[detour(LOAD_SCENARIO_PATH)]
+        #[detour(LOAD_SCENARIO_0)]
         unsafe extern "thiscall" fn load_scenario_path_detour(this: *const u32, path: *const i8) -> bool {
             unsafe { load_scenario_path(this as u32, path as u32) }
         }
@@ -700,7 +691,7 @@ mod manager_detours {
         }
 
         #[detour(ADD_GOAL)]
-        unsafe extern "thiscall" fn add_goal_detour(this: *const u32, goal: *const u32) {
+        unsafe extern "thiscall" fn add_goal_detour(this: *const u32, goal: *const c_void) {
             unsafe { add_goal(this as u32, goal as u32) }
         }
 
