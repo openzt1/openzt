@@ -37,6 +37,7 @@ use crate::reimplementation_tests::{scenario_dialog_recorder, scenario_key_recor
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::{c_string_bytes, object_bytes};
 use crate::ztscenario::display::restore_ui;
+use crate::ztscenario::ztscenariomgr::free_extra_configs;
 
 const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x00638ff8 - 0x400000;
 
@@ -674,10 +675,11 @@ pub(crate) fn run_ztscenario_load_dump_real_vs_port_test(failure_log: &mut Optio
     let mut saw_freeform_extragoals = false;
 
     for &name in DEFAULT_COMPARISON_SCENARIOS {
-        // 1. Vanilla pole: abort any port-owned goals and release any Rust-owned path buffer BEFORE disabling
-        //    `::ztscenario::` detours, so vanilla never frees Rust-allocated memory through its own allocator.
+        // 1. Vanilla pole: abort any port-owned goals and release any Rust-owned path or extragoals buffers BEFORE
+        //    disabling `::ztscenario::` detours, so vanilla never frees Rust-allocated memory through its own allocator.
         abort_scenario(mgr);
         unsafe {
+            free_extra_configs(mgr);
             reset_path_to_vanilla_empty(mgr);
             restore_ui();
         }

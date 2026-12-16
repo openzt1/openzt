@@ -35,6 +35,7 @@ use super::{
 use crate::{
     detour_toggles,
     globals::globals,
+    owned_strings,
     reimplementation_tests::{
         alert_recorder,
         battery::detour_zoo_main::{run_load_live_zoo, CAPTURED_MARKETING_PATH},
@@ -57,7 +58,7 @@ use crate::{
     ztscenario::{
         display::restore_ui,
         manager::{add_goal, mgr_offsets, slot, tree_next},
-        ztscenariomgr::live_support,
+        ztscenariomgr::{free_extra_configs, live_support},
     },
 };
 
@@ -264,12 +265,13 @@ pub(crate) fn run_ztscenariomgr_begin_resume_test(failure_log: &mut Option<std::
 
 
 /// What a manager that `prepareScenario` filled holds beyond `observe`: the `extragoals` configs.
+/// Vector capacity is omitted because vanilla's `erase` keeps its old capacity while the port's Rust-owned buffer is
+/// sized to the current scenario's count (and freed when empty).
 fn observe_extra_configs(mgr: u32) -> Vec<String> {
     let begin = get_from_memory::<u32>(mgr + 0x40);
     let end = get_from_memory::<u32>(mgr + 0x44);
-    let capacity = get_from_memory::<u32>(mgr + 0x48);
     let count = end.wrapping_sub(begin) / 0xc;
-    let mut lines = vec![format!("extra configs {count}, capacity {}", capacity.wrapping_sub(begin) / 0xc)];
+    let mut lines = vec![format!("extra configs {count}")];
     for index in 0..count {
         lines.push(format!("extra config {index}: key count {}", get_from_memory::<u32>(begin + index * 0xc + 4)));
     }
@@ -277,7 +279,8 @@ fn observe_extra_configs(mgr: u32) -> Vec<String> {
 }
 
 /// ZTSCENARIOMGR_PREPARE_REAL_VS_PORT: `prepareScenario` through `loadScenario` over every installed scenario and some freeform maps
-/// (each pulls in `extragoals` files), comparing the goals built, the extra configs held and the return value; and on a running manager.
+/// (each pulls in `extragoals` files), comparing the goals built, the extra configs held and the return value; verifying the port's
+/// `extragoals` buffer is Rust-tracked and released when replaced or emptied; and checking `prepareScenario` on a running manager.
 pub(crate) fn run_ztscenariomgr_prepare_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSCENARIOMGR_PREPARE_REAL_VS_PORT";
     let mgrs = manager_pair(Vtable::RealPrepare);
@@ -296,6 +299,25 @@ pub(crate) fn run_ztscenariomgr_prepare_test(failure_log: &mut Option<std::fs::F
             lines.extend(observe(mgr));
             lines.extend(observe_extra_configs(mgr));
             outcomes.push(lines);
+            if port && loaded {
+                let begin = get_from_memory::<u32>(mgr + 0x40);
+                let end = get_from_memory::<u32>(mgr + 0x44);
+                let cap = get_from_memory::<u32>(mgr + 0x48);
+                let count = end.wrapping_sub(begin) / 0xc;
+                if count > 0 {
+                    if begin == 0 || cap != end || !owned_strings::is_tracked(begin as usize) {
+                        failures.push(format!(
+                            "prepare({}): port extra configs buffer {begin:#x}..{end:#x} (cap {cap:#x}) not exact/Rust-tracked",
+                            String::from_utf8_lossy(path)
+                        ));
+                    }
+                } else if begin != 0 || end != 0 || cap != 0 {
+                    failures.push(format!(
+                        "prepare({}): port kept non-zero empty extra configs [{begin:#x}, {end:#x}, {cap:#x}]",
+                        String::from_utf8_lossy(path)
+                    ));
+                }
+            }
         }
         compare(&format!("prepare({})", String::from_utf8_lossy(path)), &outcomes[0], &outcomes[1], &mut failures);
         if outcomes[1].iter().any(|line| line.starts_with("extra configs") && !line.starts_with("extra configs 0")) {
@@ -304,6 +326,30 @@ pub(crate) fn run_ztscenariomgr_prepare_test(failure_log: &mut Option<std::fs::F
     }
     if with_extras < 3 {
         failures.push(format!("only {with_extras} scenarios built extragoals configs; the extragoals loop is untested"));
+    }
+
+    // Re-preparing a manager with no extragoals releases its previous Rust-owned extragoals buffer immediately.
+    reset(mgrs[1]);
+    if load(mgrs[1], b"freeform/beach.scn", true) {
+        let extra_begin = get_from_memory::<u32>(mgrs[1] + 0x40);
+        if extra_begin == 0 || !owned_strings::is_tracked(extra_begin as usize) {
+            failures.push(format!("port beach prepare did not allocate a Rust-tracked extragoals buffer ({extra_begin:#x})"));
+        } else {
+            reset(mgrs[1]);
+            let tracked_before = owned_strings::tracked_count();
+            let ret = with_zt(true, || unsafe { PREPARE_SCENARIO.hooked()(mgrs[1] as *const u32) }) as usize & 0xff;
+            // Clear the newly constructed ZTScenarioTimer (which owns 2 strings) so only the extragoals delta remains.
+            reset(mgrs[1]);
+            let tracked_after = owned_strings::tracked_count();
+            let words = [get_from_memory::<u32>(mgrs[1] + 0x40), get_from_memory::<u32>(mgrs[1] + 0x44), get_from_memory::<u32>(mgrs[1] + 0x48)];
+            if ret != 1 || words != [0, 0, 0] || owned_strings::is_tracked(extra_begin as usize) || tracked_after + 1 != tracked_before {
+                failures.push(format!(
+                    "re-preparing empty scenario did not release extragoals buffer {extra_begin:#x}: ret={ret}, words={words:x?}, tracked {tracked_before}->{tracked_after}"
+                ));
+            }
+        }
+    } else {
+        failures.push("could not load freeform/beach.scn for extragoals release check".to_string());
     }
 
     // A running manager (state 0) is left alone, and an idle one becomes "none" (4).
@@ -323,12 +369,14 @@ pub(crate) fn run_ztscenariomgr_prepare_test(failure_log: &mut Option<std::fs::F
     for mgr in mgrs {
         reset(mgr);
     }
+    unsafe { free_extra_configs(mgrs[1]) };
     finish_test(test_name, failures, failure_log)
 }
 
 
-/// ZTSCENARIOMGR_DESTRUCTOR_REAL_VS_PORT: `~ZTScenarioMgr` over managers vanilla prepared (so the `extragoals` configs are in the vector),
-/// bare, and through the deleting form: the growth of every size-class freelist, the value returned and the vtable left behind.
+/// ZTSCENARIOMGR_DESTRUCTOR_REAL_VS_PORT: `~ZTScenarioMgr` over managers vanilla prepared (verifying vanilla-allocated
+/// `extragoals` vectors still free through vanilla's freelists identically to real vanilla) and over managers the port
+/// prepared (verifying the Rust-owned `extragoals` allocation is released without crossing allocators), bare and deleting.
 pub(crate) fn run_ztscenariomgr_destructor_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSCENARIOMGR_DESTRUCTOR_REAL_VS_PORT";
     let mut failures = Vec::new();
@@ -342,6 +390,7 @@ pub(crate) fn run_ztscenariomgr_destructor_test(failure_log: &mut Option<std::fs
         let mut growth = Vec::new();
         let mut returned = Vec::new();
         let mut extras = 0;
+        let mut port_vanilla_frees = 0usize;
         for (port, _) in poles() {
             let mgr = if flags & 1 != 0 {
                 let block = unsafe { OPERATOR_NEW.hooked()((MANAGER_WORDS * 4) as u32) } as u32;
@@ -356,9 +405,13 @@ pub(crate) fn run_ztscenariomgr_destructor_test(failure_log: &mut Option<std::fs
                 load(mgr, scenario.as_bytes(), false);
             }
             extras = (get_from_memory::<u32>(mgr + 0x44).wrapping_sub(get_from_memory::<u32>(mgr + 0x40))) / 0xc;
+            let vanilla_frees_before = owned_strings::vanilla_free_count();
             let before = freelist_lengths();
             let ret = with_zt(port, || unsafe { DESTRUCTOR.hooked()(mgr as *const u32, flags) });
             let after = freelist_lengths();
+            if port {
+                port_vanilla_frees = owned_strings::vanilla_free_count().saturating_sub(vanilla_frees_before);
+            }
             growth.push(freelist_growth(before, after));
             // A block that was just deleted may already hold the allocator's own words, so only a surviving manager is read back.
             let vtable = if flags & 1 != 0 { BFMGR_VTABLE_RVA } else { get_from_memory::<u32>(mgr).wrapping_sub(module_address(0)) };
@@ -373,8 +426,64 @@ pub(crate) fn run_ztscenariomgr_destructor_test(failure_log: &mut Option<std::fs
         if returned[1].1 != BFMGR_VTABLE_RVA {
             failures.push(format!("{label}: the port left vtable rva {:#x}, expected BFMgr's {BFMGR_VTABLE_RVA:#x}", returned[1].1));
         }
+        if extras > 0 && port_vanilla_frees == 0 {
+            failures.push(format!("{label}: port destructor did not use the vanilla free fallback for vanilla-prepared extragoals"));
+        }
         if scenario.is_some_and(|name| name.contains("beach")) && extras == 0 {
             failures.push(format!("{label}: the scenario built no extragoals configs, so the vector release is untested"));
+        }
+    }
+
+    // Port-prepared managers hold a Rust-owned extragoals buffer; destroying them releases it through Rust's allocator.
+    for (label, scenario, flags) in [
+        ("freeform beach, port-prepared", "freeform/beach.scn", 0u8),
+        ("freeform beach, port-prepared deleting", "freeform/beach.scn", 1u8),
+    ] {
+        let mgr = if flags & 1 != 0 {
+            let block = unsafe { OPERATOR_NEW.hooked()((MANAGER_WORDS * 4) as u32) } as u32;
+            unsafe { std::ptr::write_bytes(block as *mut u8, 0, MANAGER_WORDS * 4) };
+            unsafe { CONSTRUCTOR.vanilla()(block as *const u32) };
+            save_to_memory(block, vtable_copy_with_zt_prepare());
+            block
+        } else {
+            new_manager(Vtable::RealPrepare)
+        };
+        if !load(mgr, scenario.as_bytes(), true) {
+            failures.push(format!("{label}: loadScenario failed"));
+            continue;
+        }
+        let extra_begin = get_from_memory::<u32>(mgr + 0x40);
+        let extra_end = get_from_memory::<u32>(mgr + 0x44);
+        let extras = extra_end.wrapping_sub(extra_begin) / 0xc;
+        if extras == 0 || extra_begin == 0 || !owned_strings::is_tracked(extra_begin as usize) {
+            failures.push(format!("{label}: expected Rust-tracked extragoals buffer, got begin={extra_begin:#x} extras={extras}"));
+        }
+        let tracked_before = owned_strings::tracked_count();
+        let vanilla_frees_before = owned_strings::vanilla_free_count();
+        let ret = with_zt(true, || unsafe { DESTRUCTOR.hooked()(mgr as *const u32, flags) });
+        let tracked_after = owned_strings::tracked_count();
+        let vanilla_frees_after = owned_strings::vanilla_free_count();
+        if owned_strings::is_tracked(extra_begin as usize) {
+            failures.push(format!("{label}: Rust-owned extragoals buffer {extra_begin:#x} was not released by destructor"));
+        }
+        if tracked_after >= tracked_before {
+            failures.push(format!("{label}: tracked count did not decrease ({tracked_before} -> {tracked_after})"));
+        }
+        if vanilla_frees_after != vanilla_frees_before {
+            failures.push(format!("{label}: unexpected vanilla free during port-prepared destruction ({vanilla_frees_before} -> {vanilla_frees_after})"));
+        }
+        if ret as u32 != mgr {
+            failures.push(format!("{label}: destructor returned {:#x}, expected {mgr:#x}", ret as u32));
+        }
+        if flags == 0 {
+            let vtable = get_from_memory::<u32>(mgr).wrapping_sub(module_address(0));
+            if vtable != BFMGR_VTABLE_RVA {
+                failures.push(format!("{label}: left vtable rva {vtable:#x}, expected BFMgr's {BFMGR_VTABLE_RVA:#x}"));
+            }
+            let words = [get_from_memory::<u32>(mgr + 0x40), get_from_memory::<u32>(mgr + 0x44), get_from_memory::<u32>(mgr + 0x48)];
+            if words != [0, 0, 0] {
+                failures.push(format!("{label}: expected cleared extragoals words, got {words:#x?}"));
+            }
         }
     }
     finish_test(test_name, failures, failure_log)

@@ -2,7 +2,9 @@
 //! and overrides `beginScenario`, `resumeScenario`, `prepareScenario` and `endScenario`.
 //!
 //! Layout is `BFScenarioMgr`'s (`0x4c` bytes); the one field this class adds to the picture is the `vector<BFConfigFile>` at
-//! `+0x40`, one config per `extragoals` file, which only `prepareScenario` fills and the destructor empties.
+//! `+0x40`, one config per `extragoals` file, which only `prepareScenario` fills and the destructor empties. Once this port
+//! fills it, the element array is a Rust-owned buffer tracked in [`crate::owned_strings`]; a vanilla-allocated buffer (from
+//! before detours were installed or a test's vanilla pole) is still freed through vanilla's allocator.
 //!
 //! | Method | What it does |
 //! |---|---|
@@ -21,10 +23,9 @@ use std::ffi::{CStr, c_void};
 use openzt_detour::{
     generated::{
         bfapp::GET_INSTALLED_EXPANSION,
-        bfconfigfile::{ATTEMPT_0, CONSTRUCTOR_2 as DEFAULT_CONFIG_CONSTRUCTOR, DESTRUCTOR as DEFAULT_CONFIG_DESTRUCTOR, GET_INT, GET_INT_LIST, GET_STRING, GET_STRING_LIST, RELEASE},
+        bfconfigfile::{ATTEMPT_0, CONSTRUCTOR_2 as DEFAULT_CONFIG_CONSTRUCTOR, GET_INT, GET_INT_LIST, GET_STRING, GET_STRING_LIST, RELEASE},
         bfresource::FIND_0,
         bfscenariomgr::{ADD_GOAL, CLEAR_GOALS, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME},
-        msvc_std_vectorbfconfigfile::{ERASE as CONFIG_VECTOR_ERASE, RESIZE as CONFIG_VECTOR_RESIZE},
         bfuimgr::{CONFIRM_DIALOG_0, GET_ELEMENT_0, HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
         bfworldmgr::{INIT_UNLOCKED_ENTITIES, UNLOCK_ENTITY},
         standalone::{FCLOSE, FOPEN, OPERATOR_DELETE, OPERATOR_NEW},
@@ -51,10 +52,10 @@ use super::manager::{
 };
 use crate::{
     globals::get_module_base,
+    owned_strings::{alloc_buffer, free_buffer},
     pool_vec::PoolVec,
     util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     vanilla_string::c_string_bytes,
-    vanilla_vector::push_word,
 };
 
 /// `GLOBAL_BFUIMgr`, an object, as an RVA.
@@ -171,8 +172,9 @@ const DIALOG_ANSWER_YES: u32 = 7;
 const NEXT_SCENARIO_ELEMENT: u32 = 0x1a;
 const FINAL_SCENARIO_ELEMENT: u32 = 0x20;
 
-/// `extragoals` files' config size.
+/// `extragoals` files' config size and alignment.
 const CONFIG_SIZE: u32 = 0x0c;
+const CONFIG_ALIGN: usize = 4;
 
 fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
@@ -665,45 +667,34 @@ pub(crate) unsafe fn prepare_scenario(this: u32) -> u32 {
     }
     drop(goals);
 
-    unsafe {
-        let configs = this + EXTRA_CONFIGS;
-        CONFIG_VECTOR_ERASE.hooked()(
-            configs as *const u32,
-            get_from_memory::<u32>(configs) as *const c_void,
-            get_from_memory::<u32>(configs + 4) as *const c_void,
-        );
-    }
+    unsafe { free_extra_configs(this) };
     let extra = unsafe { string_list(config, pointer_global(names::START), pointer_global(names::EXTRA_GOALS)) };
-    let mut paths = [0u32; 3];
+    let mut path_entries = Vec::new();
     for entry in list_entries(&extra) {
         let (first, second) = split_path(&c_string_bytes(entry), usize::MAX);
-        for resource in unsafe { find_resources(&first, &second) } {
-            push_word(paths.as_mut_ptr() as u32, resource, |old_begin, bytes| {
-                if old_begin != 0 {
-                    drop(PoolVec::adopt_four_byte_elements([old_begin, old_begin + bytes, old_begin + bytes]));
-                }
-            });
-        }
+        path_entries.extend(unsafe { find_resources(&first, &second) });
     }
-    let paths = PoolVec::adopt_four_byte_elements(paths);
-    let path_entries = list_entries(&paths);
 
-    unsafe {
-        let configs = this + EXTRA_CONFIGS;
-        let mut default_config = [0u32; 3];
-        let default_address = default_config.as_mut_ptr() as u32;
-        let default_config_ref = DEFAULT_CONFIG_CONSTRUCTOR.hooked()(default_address as *const u32);
-        CONFIG_VECTOR_RESIZE.hooked()(configs as *const u32, path_entries.len() as u32, default_config_ref as *const c_void);
-        DEFAULT_CONFIG_DESTRUCTOR.hooked()(default_address as *const u32);
-    }
-    for (index, path) in path_entries.iter().enumerate() {
-        let extra_config = get_from_memory::<u32>(this + EXTRA_CONFIGS) + index as u32 * CONFIG_SIZE;
-        if unsafe { ATTEMPT_0.hooked()(extra_config as *const u32, *path as *const i8) } {
-            let goals = unsafe { string_list(extra_config, pointer_global(names::GOALS), pointer_global(names::GOAL)) };
-            for name in list_entries(&goals) {
-                unsafe {
-                    let goal = CREATE_GOAL.hooked()(extra_config as *const u32, name);
-                    ADD_GOAL.hooked()(this as *const u32, goal as *const c_void);
+    if !path_entries.is_empty() {
+        let bytes = path_entries.len() * CONFIG_SIZE as usize;
+        let buffer = alloc_buffer(bytes, CONFIG_ALIGN) as u32;
+        let end = buffer + bytes as u32;
+        save_to_memory(this + EXTRA_CONFIGS, buffer);
+        save_to_memory(this + EXTRA_CONFIGS + 4, end);
+        save_to_memory(this + EXTRA_CONFIGS + 8, end);
+        for index in 0..path_entries.len() {
+            let slot = buffer + index as u32 * CONFIG_SIZE;
+            unsafe { DEFAULT_CONFIG_CONSTRUCTOR.hooked()(slot as *const u32) };
+        }
+        for (index, path) in path_entries.iter().enumerate() {
+            let extra_config = buffer + index as u32 * CONFIG_SIZE;
+            if unsafe { ATTEMPT_0.hooked()(extra_config as *const u32, *path as *const i8) } {
+                let goals = unsafe { string_list(extra_config, pointer_global(names::GOALS), pointer_global(names::GOAL)) };
+                for name in list_entries(&goals) {
+                    unsafe {
+                        let goal = CREATE_GOAL.hooked()(extra_config as *const u32, name);
+                        ADD_GOAL.hooked()(this as *const u32, goal as *const c_void);
+                    }
                 }
             }
         }
@@ -712,7 +703,6 @@ pub(crate) unsafe fn prepare_scenario(this: u32) -> u32 {
         set_icons(config);
         hide_busy_cursor();
     }
-    drop(paths);
     drop(extra);
     1
 }
@@ -720,24 +710,42 @@ pub(crate) unsafe fn prepare_scenario(this: u32) -> u32 {
 /// Field offset of the `vector<BFConfigFile>` of the `extragoals` files.
 const EXTRA_CONFIGS: u32 = 0x40;
 
-/// `ZTScenarioMgr::~ZTScenarioMgr` (`0x504b62`): releases every extra config and the vector, runs `BFScenarioMgr`'s destructor
-/// and deletes the manager when bit 0 of `flags` is set.
-pub(crate) unsafe fn destruct(this: u32, flags: u8) -> u32 {
-    use openzt_detour::generated::bfscenariomgr::DESTRUCTOR_0 as BASE_DESTRUCTOR;
+/// Destroys every `BFConfigFile` in the manager's `extragoals` vector at `+0x40`, frees the backing buffer through
+/// whichever allocator owns it (Rust or vanilla), and zeroes the three `{begin, end, cap}` words.
+///
+/// Callers must clear goals before calling this, because goals created from an extra file keep a pointer into it.
+pub(crate) unsafe fn free_extra_configs(this: u32) {
+    let begin = get_from_memory::<u32>(this + EXTRA_CONFIGS);
     let end = get_from_memory::<u32>(this + EXTRA_CONFIGS + 4);
-    let mut element = get_from_memory::<u32>(this + EXTRA_CONFIGS);
-    while element != end {
+    let capacity = get_from_memory::<u32>(this + EXTRA_CONFIGS + 8);
+    let mut element = begin;
+    while element < end {
         unsafe {
             RELEASE.hooked()(element as *const u32);
             function_at::<unsafe extern "fastcall" fn(u32)>(vanilla_address::CONFIG_TREE_DESTRUCTOR)(element);
         }
         element += CONFIG_SIZE;
     }
-    let begin = get_from_memory::<u32>(this + EXTRA_CONFIGS);
     if begin != 0 {
-        drop(PoolVec::adopt_sized([begin, begin, get_from_memory::<u32>(this + EXTRA_CONFIGS + 8)], CONFIG_SIZE));
+        let capacity_bytes = ((capacity.wrapping_sub(begin) / CONFIG_SIZE) * CONFIG_SIZE) as usize;
+        if capacity_bytes > 0 {
+            unsafe { free_buffer(begin as *mut u8, capacity_bytes, CONFIG_ALIGN) };
+        }
     }
-    unsafe { BASE_DESTRUCTOR.hooked()(this as *const u32) };
+    save_to_memory(this + EXTRA_CONFIGS, 0u32);
+    save_to_memory(this + EXTRA_CONFIGS + 4, 0u32);
+    save_to_memory(this + EXTRA_CONFIGS + 8, 0u32);
+}
+
+/// `ZTScenarioMgr::~ZTScenarioMgr` (`0x504b62`): clears goals before releasing every extra config and the vector, runs
+/// `BFScenarioMgr`'s destructor and deletes the manager when bit 0 of `flags` is set.
+pub(crate) unsafe fn destruct(this: u32, flags: u8) -> u32 {
+    use openzt_detour::generated::bfscenariomgr::DESTRUCTOR_0 as BASE_DESTRUCTOR;
+    unsafe {
+        CLEAR_GOALS.hooked()(this as *const u32);
+        free_extra_configs(this);
+        BASE_DESTRUCTOR.hooked()(this as *const u32);
+    }
     if flags & 1 != 0 {
         unsafe { OPERATOR_DELETE.original()(this) };
     }
