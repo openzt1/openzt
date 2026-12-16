@@ -1381,6 +1381,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSCENARIOEVAL_DETOURS_ENABLED", run: tests::ztscenarioeval::run_ztscenarioeval_detours_enabled_test },
             RegisteredTest { name: "ZTSCENARIOEVAL_REAL_VS_PORT", run: tests::ztscenarioeval::run_ztscenarioeval_real_vs_port_test },
             RegisteredTest { name: "ZTSCENARIOEVAL_EVAL02_OOB_ARGB", run: tests::ztscenarioeval::run_ztscenarioeval_eval02_oob_argb_test },
+            RegisteredTest { name: "ZTSCENARIOEVAL_EVAL10_UI_REAL_VS_PORT", run: tests::ztscenarioeval::run_ztscenarioeval_eval10_ui_test },
+            RegisteredTest { name: "ZTSCENARIOEVAL_EVAL11_LISTBOX_REAL_VS_PORT", run: tests::ztscenarioeval::run_ztscenarioeval_eval11_listbox_test },
             RegisteredTest { name: "ZTSCENARIOEVAL_RESEARCH_REAL_VS_PORT", run: tests::ztscenarioeval::run_ztscenarioeval_research_test },
             RegisteredTest { name: "ZTRESEARCHMGR_IS_COMPLETED_REAL_VS_PORT", run: tests::ztscenarioeval::run_ztresearchmgr_is_completed_test },
             RegisteredTest { name: "ZTSCENARIOGOALS_DETOURS_ENABLED", run: tests::ztscenariogoals::run_ztscenariogoals_detours_enabled_test },

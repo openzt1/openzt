@@ -7,13 +7,27 @@
 //! helpers it tail-calls all execute; the port pole runs through the hooked addresses. The pairs no shipped scenario
 //! uses (`rulea` 8, 12, most `ruleb` of 0, 4, 13, 15) are covered the same way.
 //!
-//! Not covered: `rulea` 14 and 15 (the show arms, see `ztscenariosimplegoal.rs`), and the part of `rulea` 11 behind a
-//! triggered list box (no element is registered as triggered, so both poles answer `-2`).
+//! Not covered by `ZTSCENARIOEVAL_REAL_VS_PORT`: `rulea` 14 and 15 (the show arms, see `ztscenariosimplegoal.rs`), and the
+//! triggered UI paths of `rulea` 10 and 11 (covered by `ZTSCENARIOEVAL_EVAL10_UI_REAL_VS_PORT` and
+//! `ZTSCENARIOEVAL_EVAL11_LISTBOX_REAL_VS_PORT`).
 
-use std::{collections::BTreeSet, ffi::CString, io::Write, mem::ManuallyDrop};
+use std::{
+    collections::BTreeSet,
+    ffi::{c_void, CString},
+    io::Write,
+    mem::ManuallyDrop,
+};
 
-use openzt_detour::generated::ztawardmgr as gen_ztawardmgr;
-use openzt_detour::generated::ztscenariosimplegoal::{EVAL, EVAL03, EVAL04, EVAL08, EVAL11, EVAL12, EVAL13};
+use openzt_detour::generated::{
+    bfapp::LOAD_STRING,
+    bfuimgr::GET_ELEMENT_0,
+    standalone::CHECK_TRIGGER_ELE,
+    uicallbackmgr::REMOVE_GLOBAL_TRIGGER,
+    uilistbox::{ADD_STRING_2, CLEAR},
+    ztawardmgr as gen_ztawardmgr,
+    ztapp::GET_APP,
+    ztscenariosimplegoal::{EVAL, EVAL03, EVAL04, EVAL08, EVAL11, EVAL12, EVAL13},
+};
 use tracing::info;
 
 use super::ztawardmgr::reset_awardmgr_both_sides;
@@ -24,9 +38,15 @@ use crate::{
     globals::{get_module_base, globals},
     reimplementation_tests::{harness::finish_test, synthetic_config::SyntheticConfig},
     util::{get_from_memory, save_to_memory, virtual_method},
+    vanilla_list,
     ztanimal::ZTAnimal,
     ztawardmgr::{self, live_support as award_live_support},
-    ztscenario::{eval::*, goals::simple_offsets, live_support as scenario_live_support},
+    ztscenario::{
+        eval::*,
+        goals::simple_offsets,
+        live_support as scenario_live_support,
+        manager::{clear_tree, node_offsets, tree_next},
+    },
 };
 
 const GOAL_SIZE: usize = 0x50;
@@ -438,6 +458,456 @@ pub(crate) fn run_ztscenarioeval_eval02_oob_argb_test(failure_log: &mut Option<s
 
     if nonzero == 0 {
         failures.push("every out-of-range argb case returned 0; id-matching branches were not exercised".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Helper for seeding, reading, snapshotting and restoring the scenario UI trigger table (`0x63e360`), its
+/// callback-installed byte (`0x63e370`), and the global click callback (`0x5b0f51` in `UICallbackMgr` at `0x639190`).
+///
+/// Stage 13 moves this table into Rust; only this helper should need updating when that happens.
+mod ui_trigger_table {
+    use super::*;
+
+    const CHANGED_ELEMENTS_RVA: u32 = 0x0063_e360 - 0x40_0000;
+    const GLOBAL_TRIGGER_INSTALLED_RVA: u32 = 0x0063_e370 - 0x40_0000;
+    const CALLBACK_MGR_RVA: u32 = 0x0063_9190 - 0x40_0000;
+    const CALLBACK_LIST_OFFSET: u32 = 0x74;
+    const GLOBAL_TRIGGER_FUNCTION: u32 = 0x005b_0f51;
+    const CHANGED_ELEMENTS_ERASE_SUBTREE: u32 = 0x0040_2561;
+    const NODE_ELEMENT_ID: u32 = 0x10;
+    const NODE_VALUE: u32 = 0x14;
+
+    fn module_address(rva: u32) -> u32 {
+        get_module_base("zoo.exe") as u32 + rva
+    }
+
+    fn find_node(id: i32) -> Option<u32> {
+        let tree = module_address(CHANGED_ELEMENTS_RVA);
+        let head = get_from_memory::<u32>(tree);
+        if head == 0 {
+            return None;
+        }
+        let mut node = get_from_memory::<u32>(head + node_offsets::LEFT);
+        while node != head {
+            if get_from_memory::<i32>(node + NODE_ELEMENT_ID) == id {
+                return Some(node);
+            }
+            node = tree_next(node);
+        }
+        None
+    }
+
+    fn read_all_entries() -> Vec<(i32, u32)> {
+        let tree = module_address(CHANGED_ELEMENTS_RVA);
+        let head = get_from_memory::<u32>(tree);
+        if head == 0 {
+            return Vec::new();
+        }
+        let mut entries = Vec::new();
+        let mut node = get_from_memory::<u32>(head + node_offsets::LEFT);
+        while node != head {
+            entries.push((get_from_memory::<i32>(node + NODE_ELEMENT_ID), get_from_memory::<u32>(node + NODE_VALUE)));
+            node = tree_next(node);
+        }
+        entries
+    }
+
+    fn callback_is_installed() -> bool {
+        let sentinel = get_from_memory::<u32>(module_address(CALLBACK_MGR_RVA) + CALLBACK_LIST_OFFSET);
+        sentinel != 0 && vanilla_list::nodes(sentinel).any(|node| vanilla_list::value(node) == GLOBAL_TRIGGER_FUNCTION)
+    }
+
+    /// Snapshots the UI trigger table, the installed byte and the click callback, and restores all three on drop.
+    pub(super) struct UiTriggerTableGuard {
+        saved_entries: Vec<(i32, u32)>,
+        saved_installed: u8,
+        saved_callback_installed: bool,
+    }
+
+    impl UiTriggerTableGuard {
+        pub(super) fn snapshot() -> Self {
+            Self {
+                saved_entries: read_all_entries(),
+                saved_installed: get_from_memory::<u8>(module_address(GLOBAL_TRIGGER_INSTALLED_RVA)),
+                saved_callback_installed: callback_is_installed(),
+            }
+        }
+
+        /// Ensures `id` has a node in the trigger table (inserting it via vanilla's `checkTriggerEle` with the
+        /// installed byte set to 1 so no callback is added) and sets its value word to `value`.
+        pub(super) fn seed(&self, id: i32, value: u32) {
+            save_to_memory(module_address(GLOBAL_TRIGGER_INSTALLED_RVA), 1u8);
+            if find_node(id).is_none() {
+                unsafe { CHECK_TRIGGER_ELE.vanilla()(id) };
+            }
+            if let Some(node) = find_node(id) {
+                save_to_memory(node + NODE_VALUE, value);
+            }
+        }
+
+        /// Reads the current value for `id` in the trigger table, or `None` if no node exists.
+        pub(super) fn read(&self, id: i32) -> Option<u32> {
+            find_node(id).map(|node| get_from_memory::<u32>(node + NODE_VALUE))
+        }
+    }
+
+    impl Drop for UiTriggerTableGuard {
+        fn drop(&mut self) {
+            let tree = module_address(CHANGED_ELEMENTS_RVA);
+            unsafe { clear_tree(tree, 4, CHANGED_ELEMENTS_ERASE_SUBTREE) };
+            for &(id, value) in &self.saved_entries {
+                self.seed(id, value);
+            }
+            save_to_memory(module_address(GLOBAL_TRIGGER_INSTALLED_RVA), self.saved_installed);
+            if !self.saved_callback_installed && callback_is_installed() {
+                unsafe {
+                    REMOVE_GLOBAL_TRIGGER.hooked()(
+                        module_address(CALLBACK_MGR_RVA) as *const u32,
+                        GLOBAL_TRIGGER_FUNCTION as *const c_void,
+                    );
+                }
+            }
+        }
+    }
+}
+
+const GLOBAL_BFUIMGR_RVA: u32 = 0x0063_8de0 - 0x40_0000;
+const UILISTBOX_VTABLE_RVA: u32 = 0x0063_0ea4 - 0x40_0000;
+const ELEMENT_FLAGS_OFFSET: u32 = 0x7c;
+const LIST_BOX_SCROLLBAR_OFFSET: u32 = 0x368;
+const LIST_BOX_SELECTION_OFFSET: u32 = 0x37c;
+const LIST_BOX_ITEMS_SENTINEL_OFFSET: u32 = 0x3c0;
+
+fn lookup_ui_element(id: i32) -> u32 {
+    let ui_mgr = get_module_base("zoo.exe") as u32 + GLOBAL_BFUIMGR_RVA;
+    unsafe { GET_ELEMENT_0.hooked()(ui_mgr as *const u32, id) as u32 }
+}
+
+/// Saves and restores a `UIElement`'s flags word (`+0x7c`).
+struct ElementFlagsGuard {
+    element: u32,
+    saved_flags: u32,
+}
+
+impl ElementFlagsGuard {
+    fn new(element: u32) -> Self {
+        Self { element, saved_flags: get_from_memory::<u32>(element + ELEMENT_FLAGS_OFFSET) }
+    }
+
+    fn set_hidden(&self, hidden: bool) {
+        let flags = if hidden { self.saved_flags | 1 } else { self.saved_flags & !1 };
+        save_to_memory(self.element + ELEMENT_FLAGS_OFFSET, flags);
+    }
+}
+
+impl Drop for ElementFlagsGuard {
+    fn drop(&mut self) {
+        save_to_memory(self.element + ELEMENT_FLAGS_OFFSET, self.saved_flags);
+    }
+}
+
+/// Finds an empty real `UIListBox` (`id >= 1000`), populates it with test items, and restores it cleanly on drop.
+struct ListBoxFixture {
+    id: i32,
+    element: u32,
+    saved_flags: u32,
+    saved_selection: i32,
+    saved_scrollbar: Option<(u32, u32, u32, u32)>,
+}
+
+impl ListBoxFixture {
+    fn acquire_empty(items: &[&str]) -> Result<Self, String> {
+        let listbox_vtable = get_module_base("zoo.exe") as u32 + UILISTBOX_VTABLE_RVA;
+        let found = (1000..0x10000).find_map(|id| {
+            let element = lookup_ui_element(id);
+            if element == 0 || get_from_memory::<u32>(element) != listbox_vtable {
+                return None;
+            }
+            let sentinel = get_from_memory::<u32>(element + LIST_BOX_ITEMS_SENTINEL_OFFSET);
+            if sentinel == 0 || get_from_memory::<u32>(sentinel) != sentinel {
+                return None;
+            }
+            Some((id, element))
+        });
+        let Some((id, element)) = found else {
+            return Err("no empty UIListBox found in live UI (ids 1000..0x10000)".to_string());
+        };
+        let scrollbar = get_from_memory::<u32>(element + LIST_BOX_SCROLLBAR_OFFSET);
+        let saved_scrollbar = (scrollbar != 0).then(|| {
+            (
+                scrollbar,
+                get_from_memory::<u32>(scrollbar + ELEMENT_FLAGS_OFFSET),
+                get_from_memory::<u32>(scrollbar + 0x35c),
+                get_from_memory::<u32>(scrollbar + 0x360),
+            )
+        });
+        let fixture = Self {
+            id,
+            element,
+            saved_flags: get_from_memory::<u32>(element + ELEMENT_FLAGS_OFFSET),
+            saved_selection: get_from_memory::<i32>(element + LIST_BOX_SELECTION_OFFSET),
+            saved_scrollbar,
+        };
+        for &text in items {
+            let cstr = CString::new(text).expect("listbox item text");
+            unsafe {
+                ADD_STRING_2.vanilla()(
+                    element as *const u32,
+                    cstr.as_ptr(),
+                    std::ptr::null(),
+                    0,
+                    0,
+                    -1,
+                    0,
+                    1,
+                    0x00ff_00ff,
+                    0,
+                );
+            }
+        }
+        Ok(fixture)
+    }
+
+    fn set_selection(&self, index: i32) {
+        save_to_memory(self.element + LIST_BOX_SELECTION_OFFSET, index);
+    }
+}
+
+impl Drop for ListBoxFixture {
+    fn drop(&mut self) {
+        unsafe { CLEAR.vanilla()(self.element as *const u32) };
+        save_to_memory(self.element + ELEMENT_FLAGS_OFFSET, self.saved_flags);
+        save_to_memory(self.element + LIST_BOX_SELECTION_OFFSET, self.saved_selection);
+        if let Some((scrollbar, flags, pos, max)) = self.saved_scrollbar {
+            save_to_memory(scrollbar + ELEMENT_FLAGS_OFFSET, flags);
+            save_to_memory(scrollbar + 0x35c, pos);
+            save_to_memory(scrollbar + 0x360, max);
+        }
+    }
+}
+
+fn load_game_string(id: i32) -> Option<String> {
+    let mut buffer = [0u8; 512];
+    let app = unsafe { GET_APP.vanilla()() };
+    let len = unsafe { LOAD_STRING.vanilla()(app, id as u32 as *const u32, buffer.as_mut_ptr()) } as i32;
+    if len <= 0 {
+        return None;
+    }
+    let nul = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+    Some(String::from_utf8_lossy(&buffer[..nul]).into_owned())
+}
+
+/// `ZTSCENARIOEVAL_EVAL10_UI_REAL_VS_PORT`: `eval10` (`rulea` 10) on a real leaf UI element (`id >= 1000`),
+/// exercising `ruleb` 0 with the hidden flag (bit 0) clear and set, and `ruleb` != 0 with the element triggered
+/// (values 2 and 3, checking consume-on-read table state after each pole) and not triggered (values 0 and 1).
+pub(crate) fn run_ztscenarioeval_eval10_ui_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENARIOEVAL_EVAL10_UI_REAL_VS_PORT";
+    let Some((element_id, element_addr)) = (1000..0x10000).find_map(|id| {
+        let addr = lookup_ui_element(id);
+        (addr != 0).then_some((id, addr))
+    }) else {
+        return finish_test(test_name, vec!["no UI element found in ids 1000..0x10000".to_string()], failure_log);
+    };
+    write_note(failure_log, test_name, &format!("leaf UI element id {element_id:#x} ({element_addr:#x})"));
+
+    let flags_guard = ElementFlagsGuard::new(element_addr);
+    let table_guard = ui_trigger_table::UiTriggerTableGuard::snapshot();
+    let fixture = GoalFixture::new();
+    let mut failures = Vec::new();
+    let mut active_hits = 0usize;
+
+    // ruleb == 0: visibility (bit 0 clear = visible -> returns value; bit 0 set = hidden -> returns 0).
+    for (hidden, value, expected) in [(false, 7, 7), (true, 7, 0), (false, 0, 0), (true, 0, 0)] {
+        flags_guard.set_hidden(hidden);
+        let case = Case { rulea: RULEA_UI_ELEMENT, ruleb: 0, arga: element_id, argb: 0, value };
+        fixture.set(case, 0, 0);
+        let real = run_real(fixture.goal);
+        let port = run_port(fixture.goal);
+        if real != port || real != expected {
+            failures.push(format!("eval10 ruleb=0 hidden={hidden} value={value}: real {real}, port {port}, expected {expected}"));
+        }
+        if real != 0 {
+            active_hits += 1;
+        }
+    }
+
+    // ruleb != 0: trigger table check (2 -> triggered & consumed to 0; 3 -> triggered & consumed to 1; 0/1 -> not triggered).
+    for ruleb in [1, 2] {
+        for (seed_value, expected_result, expected_after) in [(2u32, 9i32, 0u32), (3, 9, 1), (0, 0, 0), (1, 0, 1)] {
+            let case = Case { rulea: RULEA_UI_ELEMENT, ruleb, arga: element_id, argb: 0, value: 9 };
+            fixture.set(case, 0, 0);
+
+            table_guard.seed(element_id, seed_value);
+            let real = run_real(fixture.goal);
+            let real_after = table_guard.read(element_id);
+
+            table_guard.seed(element_id, seed_value);
+            let port = run_port(fixture.goal);
+            let port_after = table_guard.read(element_id);
+
+            if real != port || real != expected_result {
+                failures.push(format!(
+                    "eval10 ruleb={ruleb} seed={seed_value}: real {real}, port {port}, expected {expected_result}"
+                ));
+            }
+            if real_after != port_after || real_after != Some(expected_after) {
+                failures.push(format!(
+                    "eval10 ruleb={ruleb} seed={seed_value}: table after real {real_after:?}, port {port_after:?}, expected Some({expected_after})"
+                ));
+            }
+            if real != 0 {
+                active_hits += 1;
+            }
+        }
+    }
+
+    if active_hits < 5 {
+        failures.push(format!("expected at least 5 non-zero active results, got {active_hits}"));
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTSCENARIOEVAL_EVAL11_LISTBOX_REAL_VS_PORT`: `eval11` (`rulea` 11) on a triggered real `UIListBox` (`id >= 1000`),
+/// covering `ruleb` 0 (multiple selection indices at `+0x37c`) and `ruleb` != 0 (matching item text, same-length
+/// differing content, shorter and longer length-only mismatches, unloadable string id, out-of-range selection index,
+/// and untriggered early return). Both `EVAL` and `EVAL11` are compared and table state after each pole is asserted.
+pub(crate) fn run_ztscenarioeval_eval11_listbox_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENARIOEVAL_EVAL11_LISTBOX_REAL_VS_PORT";
+    let Some((match_string_id, match_text)) = [9211, 9212, 1000, 1001, 1002]
+        .into_iter()
+        .find_map(|id| load_game_string(id).filter(|s| s.len() >= 2).map(|s| (id, s)))
+    else {
+        return finish_test(test_name, vec!["could not load a game string of length >= 2".to_string()], failure_log);
+    };
+    if load_game_string(NO_MATCH).is_some() {
+        return finish_test(test_name, vec![format!("expected string id {NO_MATCH} to be unloadable")], failure_log);
+    }
+
+    let mut diff_content_bytes = match_text.as_bytes().to_vec();
+    if let Some(last) = diff_content_bytes.last_mut() {
+        *last = if *last == b'X' { b'Y' } else { b'X' };
+    }
+    let diff_content = String::from_utf8(diff_content_bytes).expect("utf8");
+    let shorter = match_text[..match_text.len() - 1].to_string();
+    let longer = format!("{match_text}!");
+
+    let items = [match_text.as_str(), diff_content.as_str(), shorter.as_str(), longer.as_str()];
+    let listbox = match ListBoxFixture::acquire_empty(&items) {
+        Ok(lb) => lb,
+        Err(msg) => return finish_test(test_name, vec![msg], failure_log),
+    };
+    write_note(
+        failure_log,
+        test_name,
+        &format!("UIListBox id {:#x} ({:#x}), match string id {match_string_id} ({} bytes)", listbox.id, listbox.element, match_text.len()),
+    );
+
+    let table_guard = ui_trigger_table::UiTriggerTableGuard::snapshot();
+    let fixture = GoalFixture::new();
+    let mut failures = Vec::new();
+    let mut matched_hits = 0usize;
+    let mut index_hits = 0usize;
+
+    let mut compare_eval11 = |label: &str, case: Case, seed_value: u32, expected_result: i32, expected_after: u32| {
+        fixture.set(case, 0, 0);
+
+        table_guard.seed(listbox.id, seed_value);
+        let real = run_real(fixture.goal);
+        let real_after = table_guard.read(listbox.id);
+
+        table_guard.seed(listbox.id, seed_value);
+        let port = run_port(fixture.goal);
+        let port_after = table_guard.read(listbox.id);
+
+        if real != port || real != expected_result {
+            failures.push(format!("{label} (EVAL): real {real}, port {port}, expected {expected_result}"));
+        }
+        if real_after != port_after || real_after != Some(expected_after) {
+            failures.push(format!(
+                "{label} (EVAL): table after real {real_after:?}, port {port_after:?}, expected Some({expected_after})"
+            ));
+        }
+
+        table_guard.seed(listbox.id, seed_value);
+        let real_arm = run_arm_real(RULEA_LIST_BOX, fixture.goal);
+        let real_arm_after = table_guard.read(listbox.id);
+
+        table_guard.seed(listbox.id, seed_value);
+        let port_arm = run_arm(RULEA_LIST_BOX, fixture.goal);
+        let port_arm_after = table_guard.read(listbox.id);
+
+        if real_arm != port_arm || real_arm != Some(expected_result as u32 as i64) {
+            failures.push(format!(
+                "{label} (EVAL11): real {real_arm:?}, port {port_arm:?}, expected Some({})",
+                expected_result as u32 as i64
+            ));
+        }
+        if real_arm_after != port_arm_after || real_arm_after != Some(expected_after) {
+            failures.push(format!(
+                "{label} (EVAL11): table after real {real_arm_after:?}, port {port_arm_after:?}, expected Some({expected_after})"
+            ));
+        }
+    };
+
+    // ruleb == 0: triggered, returns the raw selection index at listbox +0x37c.
+    for selection in [0, 1, 2, 3, -1, 42] {
+        listbox.set_selection(selection);
+        let case = Case { rulea: RULEA_LIST_BOX, ruleb: 0, arga: listbox.id, argb: 0, value: 0 };
+        compare_eval11(&format!("ruleb=0 sel={selection} seed=2"), case, 2, selection, 0);
+        if selection >= 0 {
+            index_hits += 1;
+        }
+    }
+    // ruleb == 0: seeded with 3 (bit 0 preserved after consume) and 0 (untriggered -> -2).
+    listbox.set_selection(2);
+    compare_eval11(
+        "ruleb=0 sel=2 seed=3",
+        Case { rulea: RULEA_LIST_BOX, ruleb: 0, arga: listbox.id, argb: 0, value: 0 },
+        3,
+        2,
+        1,
+    );
+    compare_eval11(
+        "ruleb=0 sel=2 seed=0 (untriggered)",
+        Case { rulea: RULEA_LIST_BOX, ruleb: 0, arga: listbox.id, argb: 0, value: 0 },
+        0,
+        -2,
+        0,
+    );
+
+    // ruleb != 0: string-compare body of eval11.
+    let string_cases: [(&str, i32, i32, i32, u32, i32, u32); 9] = [
+        ("exact match (ruleb=1)", 1, 0, match_string_id, 2, 1, 0),
+        ("exact match (ruleb=2)", 2, 0, match_string_id, 2, 1, 0),
+        ("exact match (seed=3)", 1, 0, match_string_id, 3, 1, 1),
+        ("same length, differing content", 1, 1, match_string_id, 2, -2, 0),
+        ("shorter length mismatch", 1, 2, match_string_id, 2, -2, 0),
+        ("longer length mismatch", 1, 3, match_string_id, 2, -2, 0),
+        ("unloadable argb string id", 1, 0, NO_MATCH, 2, -2, 0),
+        ("selection past end of list", 1, 4, match_string_id, 2, -2, 0),
+        ("untriggered on matching item", 1, 0, match_string_id, 0, -2, 0),
+    ];
+    for (label, ruleb, selection, argb, seed_value, expected_result, expected_after) in string_cases {
+        listbox.set_selection(selection);
+        let case = Case { rulea: RULEA_LIST_BOX, ruleb, arga: listbox.id, argb, value: 0 };
+        compare_eval11(label, case, seed_value, expected_result, expected_after);
+        if expected_result == 1 {
+            matched_hits += 1;
+        }
+    }
+    // Also test negative selection (-1) with ruleb=1.
+    listbox.set_selection(-1);
+    compare_eval11(
+        "negative selection (-1)",
+        Case { rulea: RULEA_LIST_BOX, ruleb: 1, arga: listbox.id, argb: match_string_id, value: 0 },
+        2,
+        -2,
+        0,
+    );
+
+    if index_hits < 4 || matched_hits < 3 {
+        failures.push(format!("insufficient branch coverage: index_hits={index_hits}, matched_hits={matched_hits}"));
     }
     finish_test(test_name, failures, failure_log)
 }
