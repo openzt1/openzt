@@ -816,7 +816,7 @@ fn snapshot_marketing(expect_present: bool) -> (u32, MarketingSnapshot) {
 
 /// Snapshots global state that `commonSetup` mutates and `run_load_live_zoo` does not necessarily reset,
 /// and restores both the test zoo and those globals between poles and on drop.
-struct CommonSetupWorldGuard {
+pub(super) struct CommonSetupWorldGuard {
     initial_economy: EconomySnapshot,
     initial_expansion_id: i32,
     initial_expansions: Vec<ExpansionEntrySnapshot>,
@@ -827,7 +827,7 @@ struct CommonSetupWorldGuard {
 }
 
 impl CommonSetupWorldGuard {
-    fn capture() -> Self {
+    pub(super) fn capture() -> Self {
         let (initial_expansion_id, initial_expansions) = snapshot_expansions();
         let path_str = CAPTURED_MARKETING_PATH.get().map(|s| s.as_str()).unwrap_or("mktg.cfg");
         let marketing_path = CString::new(path_str).expect("marketing path has no NUL");
@@ -842,7 +842,7 @@ impl CommonSetupWorldGuard {
         }
     }
 
-    fn reload_clean(&mut self) -> bool {
+    pub(super) fn reload_clean(&mut self) -> bool {
         unsafe { restore_ui() };
         if self.marketing_dangling {
             // `ZTMarketingMgr::clearConfigurations` frees `marketing_ptr` without nulling it; null it before
@@ -856,7 +856,7 @@ impl CommonSetupWorldGuard {
         reloaded
     }
 
-    fn restore_non_reloaded_globals(&self) {
+    pub(super) fn restore_non_reloaded_globals(&self) {
         // Restore `cAdultAdmission[5]` and `ZooStatus::override` economy fields in case the test zoo save
         // did not run `commonSetup` during reload.
         let adm_addr = module_address(ADULT_ADMISSION_TABLE_RVA);
@@ -1242,7 +1242,7 @@ fn walk_unit_counts(node: u32, out: &mut Vec<(Vec<u8>, u32, u32)>) {
     walk_unit_counts(get_from_memory::<u32>(node + 0x0c), out);
 }
 
-fn snapshot_unit_counts() -> Vec<(Vec<u8>, u32)> {
+pub(super) fn snapshot_unit_counts() -> Vec<(Vec<u8>, u32)> {
     let head = get_from_memory::<u32>(module_address(UNIT_COUNTS_RVA));
     if head == 0 {
         return Vec::new();
@@ -1253,7 +1253,7 @@ fn snapshot_unit_counts() -> Vec<(Vec<u8>, u32)> {
     entries.into_iter().map(|(k, c, _)| (k, c)).collect()
 }
 
-fn restore_unit_counts(saved: &[(Vec<u8>, u32)]) {
+pub(super) fn restore_unit_counts(saved: &[(Vec<u8>, u32)]) {
     let head = get_from_memory::<u32>(module_address(UNIT_COUNTS_RVA));
     if head == 0 {
         return;
@@ -1268,7 +1268,7 @@ fn restore_unit_counts(saved: &[(Vec<u8>, u32)]) {
     }
 }
 
-struct UnitCountsGuard(Vec<(Vec<u8>, u32)>);
+pub(super) struct UnitCountsGuard(pub(super) Vec<(Vec<u8>, u32)>);
 
 impl Drop for UnitCountsGuard {
     fn drop(&mut self) {

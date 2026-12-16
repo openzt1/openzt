@@ -1,15 +1,18 @@
-//! `ZTSCENARIO_LOAD_DUMP`: loads real campaign scenarios into the live `GLOBAL_ZTScenarioMgr`, ticks them, saves,
-//! reloads and writes a text dump of every goal's decoded fields and states. The dump of a run with the scenario
-//! detours off (`OPENZT_DETOURS_OFF=*`) is the vanilla baseline; later stages replay the same scenarios with their
-//! ports on and compare against it with `OPENZT_TEST_SCENARIO_BASELINE`.
+//! `ZTSCENARIO_LOAD_DUMP` and `ZTSCENARIO_LOAD_DUMP_REAL_VS_PORT`: load real campaign and freeform scenarios into the
+//! live `GLOBAL_ZTScenarioMgr`, tick them, save, reload and produce a text dump of every goal's decoded fields and
+//! states.
 //!
-//! Environment:
-//! - `OPENZT_TEST_SCENARIO`: comma-separated scenario names (`scn36`, `scn19`, ...) or paths (`freeform/beach.scn`),
-//!   `live` for the goals the loaded zoo already has, and `all` for `live` plus every scenario in the plan's coverage
-//!   table and a set of freeform maps. Unset or empty: the test
-//!   passes without doing anything, because beginning a scenario replaces the live world.
-//! - `OPENZT_TEST_SCENARIO_DUMP`: where the dump goes (default `openzt_scenario_dump.txt` beside the test log).
-//! - `OPENZT_TEST_SCENARIO_BASELINE`: a dump to compare against line by line; any difference fails the test.
+//! - `ZTSCENARIO_LOAD_DUMP_REAL_VS_PORT` runs by default in the battery for a fixed set of scenarios covering group
+//!   goals, chain goals, a timed timer, `extragoals` and a freeform map (`scn36`, `scn32`, `freeform/beach.scn`). For
+//!   each scenario it runs both poles in one process (all `::ztscenario::` detours off vs all on, keeping the resource
+//!   manager and recorders on), diffs the dumps in memory, and reloads the test zoo afterwards.
+//! - `ZTSCENARIO_LOAD_DUMP` is the opt-in env-var mode for full `all` runs or custom scenario lists against an external
+//!   baseline file:
+//!   - `OPENZT_TEST_SCENARIO`: comma-separated scenario names (`scn36`, `scn19`, ...) or paths (`freeform/beach.scn`),
+//!     `live` for the goals the loaded zoo already has, and `all` for `live` plus every scenario in the plan's coverage
+//!     table and a set of freeform maps. Unset or empty: the test passes without doing anything.
+//!   - `OPENZT_TEST_SCENARIO_DUMP`: where the dump goes (default `openzt_scenario_dump.txt` beside the test log).
+//!   - `OPENZT_TEST_SCENARIO_BASELINE`: a dump to compare against line by line; any difference fails the test.
 //!
 //! The dump holds game-derived text (goal texts, section names), so it stays outside the repository.
 //!
@@ -24,11 +27,16 @@ use openzt_detour::generated::standalone::{FCLOSE, FOPEN};
 use openzt_detour::generated::ztscenariosimplegoal::EVAL;
 use tracing::{error, info};
 
+use super::ztscenariomgr::{restore_unit_counts, snapshot_unit_counts, CommonSetupWorldGuard, UnitCountsGuard};
+use crate::bfscriptmgr::{construct_empty_string, RawString};
+use crate::detour_toggles;
 use crate::globals::get_module_base;
+use crate::owned_strings::{string_release, StringSlot};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
-use crate::reimplementation_tests::scenario_dialog_recorder;
+use crate::reimplementation_tests::{scenario_dialog_recorder, scenario_key_recorder, unlock_entity_recorder};
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::{c_string_bytes, object_bytes};
+use crate::ztscenario::display::restore_ui;
 
 const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x00638ff8 - 0x400000;
 
@@ -66,6 +74,12 @@ const COVERAGE_SCENARIOS: &[&str] = &["scn36", "scn19", "scn32", "scn27", "scn11
 
 /// Freeform maps, which run the same engine from `freeform/<map>.scn` and pull in the donation, award and unlock goals.
 const FREEFORM_SCENARIOS: &[&str] = &["freeform/beach.scn", "freeform/med_kids.scn", "freeform/dinolrg.scn", "freeform/under.scn", "freeform/ancient.scn"];
+
+/// Default real-vs-port comparison set:
+/// - `scn36`: timed timer (`months > 0`), chain goals, `[start]` resets, show/finance/animal/rating rules
+/// - `scn32`: AND group goals, chain goals, research rule, dialog trigger on tick 1
+/// - `freeform/beach.scn`: freeform map pulling in `extragoals` (`donation.scn`, `awards.scn`, `unlock*.scn`), group/chain goals, dialog trigger
+const DEFAULT_COMPARISON_SCENARIOS: &[&str] = &["scn36", "scn32", "freeform/beach.scn"];
 
 static END_SCENARIO_CALLS: AtomicU32 = AtomicU32::new(0);
 
@@ -386,14 +400,16 @@ fn load_from_file(mgr: u32) -> Result<(), String> {
 
 /// Loads, begins, ticks, saves and reloads one scenario, appending everything observed to `out`. Returns the
 /// problems that make the run unusable as a baseline.
-fn run_scenario(out: &mut String, mgr: u32, name: &str) -> Vec<String> {
+fn run_scenario(out: &mut String, mgr: u32, name: &str, flush: bool) -> Vec<String> {
     let mut problems = Vec::new();
     let _ = writeln!(out, "== {name} ==");
     let path = if name.contains('/') { name.to_string() } else { format!("scenario/{name}/{name}.scn") };
     let c_path = CString::new(path.clone()).expect("scenario path has no NUL");
     let _capture = DialogCapture::start();
 
-    flush_progress(out, &format!("{name} abortScenario + loadScenario"));
+    if flush {
+        flush_progress(out, &format!("{name} abortScenario + loadScenario"));
+    }
     abort_scenario(mgr);
     if !load_scenario(mgr, &c_path) {
         let _ = writeln!(out, "loadScenario({path}) failed");
@@ -402,7 +418,9 @@ fn run_scenario(out: &mut String, mgr: u32, name: &str) -> Vec<String> {
     }
     let _ = writeln!(out, "loadScenario({path}) ok");
     note_dialogs(out, "loadScenario");
-    flush_progress(out, &format!("{name} beginScenario"));
+    if flush {
+        flush_progress(out, &format!("{name} beginScenario"));
+    }
     if !begin_scenario(mgr, -1) {
         let _ = writeln!(out, "beginScenario(-1) failed");
         problems.push(format!("{name}: beginScenario failed"));
@@ -410,7 +428,9 @@ fn run_scenario(out: &mut String, mgr: u32, name: &str) -> Vec<String> {
     }
     let _ = writeln!(out, "beginScenario(-1) ok");
     note_dialogs(out, "beginScenario");
-    flush_progress(out, &format!("{name} dump after begin"));
+    if flush {
+        flush_progress(out, &format!("{name} dump after begin"));
+    }
     dump_world_state(out);
 
     let mut before_save = String::new();
@@ -420,7 +440,9 @@ fn run_scenario(out: &mut String, mgr: u32, name: &str) -> Vec<String> {
     {
         let stub = EndScenarioStub::install(mgr);
         for tick in 1..=TICKS {
-            flush_progress(out, &format!("{name} tick {tick}"));
+            if flush {
+                flush_progress(out, &format!("{name} tick {tick}"));
+            }
             update_manager(mgr, TICK_MS);
             note_dialogs(out, &format!("tick {tick}"));
             let _ = writeln!(
@@ -444,7 +466,9 @@ fn run_scenario(out: &mut String, mgr: u32, name: &str) -> Vec<String> {
     let _ = writeln!(out, "after ticks:");
     out.push_str(&ticked);
 
-    flush_progress(out, &format!("{name} save"));
+    if flush {
+        flush_progress(out, &format!("{name} save"));
+    }
     match save_to_file(mgr) {
         Ok(bytes) => {
             let _ = writeln!(out, "save: {} bytes, fnv1a={:016x}", bytes.len(), fnv1a(&bytes));
@@ -456,7 +480,9 @@ fn run_scenario(out: &mut String, mgr: u32, name: &str) -> Vec<String> {
         }
     }
 
-    flush_progress(out, &format!("{name} abort + reload"));
+    if flush {
+        flush_progress(out, &format!("{name} abort + reload"));
+    }
     abort_scenario(mgr);
     let _ = writeln!(out, "abortScenario: manager state={} goals={}", get_from_memory::<i32>(mgr + MGR_STATE), goals(mgr).len());
     if let Err(message) = load_from_file(mgr) {
@@ -540,7 +566,7 @@ pub(crate) fn run_ztscenario_load_dump_test(failure_log: &mut Option<std::fs::Fi
             let _ = writeln!(out, "== live ==");
             dump_manager(&mut out, mgr);
         } else {
-            failures.extend(run_scenario(&mut out, mgr, name));
+            failures.extend(run_scenario(&mut out, mgr, name, true));
         }
         info!("{test_name}: finished {name}");
     }
@@ -562,5 +588,197 @@ pub(crate) fn run_ztscenario_load_dump_test(failure_log: &mut Option<std::fs::Fi
             Err(e) => failures.push(format!("could not read baseline {baseline_path}: {e}")),
         }
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+fn is_ztscenario_detour(module_path: &str, _name: &str) -> bool {
+    module_path.contains("::ztscenario::")
+}
+
+/// Switches every `ztscenario` detour off until dropped, keeping the resource manager and recorders on.
+struct VanillaScenarioGuard {
+    disabled: usize,
+}
+
+impl VanillaScenarioGuard {
+    fn new() -> Self {
+        let disabled = detour_toggles::set_enabled_count(false, is_ztscenario_detour);
+        Self { disabled }
+    }
+}
+
+impl Drop for VanillaScenarioGuard {
+    fn drop(&mut self) {
+        detour_toggles::set_enabled_count(true, is_ztscenario_detour);
+    }
+}
+
+struct SaveFileGuard(std::path::PathBuf);
+
+impl Drop for SaveFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The first line where `port` and `vanilla` differ, with up to two preceding lines of context for debugging.
+fn first_difference_with_context(port: &str, vanilla: &str) -> Option<String> {
+    let port_lines: Vec<&str> = port.lines().collect();
+    let vanilla_lines: Vec<&str> = vanilla.lines().collect();
+    let max_len = port_lines.len().max(vanilla_lines.len());
+    for idx in 0..max_len {
+        let p = port_lines.get(idx).copied();
+        let v = vanilla_lines.get(idx).copied();
+        if p != v {
+            let line_no = idx + 1;
+            let ctx_start = idx.saturating_sub(2);
+            let context = port_lines[ctx_start..idx.min(port_lines.len())].join(" | ");
+            return Some(format!(
+                "line {line_no} (after {context:?}): port {:?}, vanilla {:?}",
+                p.unwrap_or("<end>"),
+                v.unwrap_or("<end>"),
+            ));
+        }
+    }
+    None
+}
+
+/// Releases any Rust-owned path buffer on `mgr` and replaces it with an empty vanilla-owned string so vanilla's
+/// `loadScenario` never tries to free a Rust-allocated buffer through vanilla's pool allocator.
+unsafe fn reset_path_to_vanilla_empty(mgr: u32) {
+    unsafe {
+        string_release((mgr + MGR_PATH) as StringSlot);
+        construct_empty_string((mgr + MGR_PATH) as *mut RawString);
+    }
+}
+
+/// Runs `ZTSCENARIO_LOAD_DUMP_REAL_VS_PORT`: for each scenario in `DEFAULT_COMPARISON_SCENARIOS`, runs the full
+/// load/begin/tick/save/abort/reload dump with all `::ztscenario::` detours off (vanilla) and again with them on
+/// (port), diffs the two dumps in memory, and reloads the test zoo cleanly afterwards.
+pub(crate) fn run_ztscenario_load_dump_real_vs_port_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENARIO_LOAD_DUMP_REAL_VS_PORT";
+    let mgr = mgr_ptr();
+    if mgr == 0 {
+        return finish_test(test_name, vec!["GLOBAL_ZTScenarioMgr is null".to_string()], failure_log);
+    }
+
+    let mut world_guard = CommonSetupWorldGuard::capture();
+    let initial_unit_counts = snapshot_unit_counts();
+    let _unit_counts_guard = UnitCountsGuard(initial_unit_counts.clone());
+    let _save_file_guard = SaveFileGuard(save_file_path());
+
+    let mut failures: Vec<String> = Vec::new();
+    let mut saw_group = false;
+    let mut saw_chain = false;
+    let mut saw_timed_timer = false;
+    let mut saw_freeform_extragoals = false;
+
+    for &name in DEFAULT_COMPARISON_SCENARIOS {
+        // 1. Vanilla pole: abort any port-owned goals and release any Rust-owned path buffer BEFORE disabling
+        //    `::ztscenario::` detours, so vanilla never frees Rust-allocated memory through its own allocator.
+        abort_scenario(mgr);
+        unsafe {
+            reset_path_to_vanilla_empty(mgr);
+            restore_ui();
+        }
+        world_guard.restore_non_reloaded_globals();
+        restore_unit_counts(&initial_unit_counts);
+
+        let mut vanilla_out = String::new();
+        let (vanilla_problems, vanilla_unlocks, vanilla_keys) = {
+            let toggle = VanillaScenarioGuard::new();
+            if toggle.disabled == 0 {
+                failures.push(format!("{name}: disabling ::ztscenario:: detours affected 0 detours"));
+            }
+            scenario_key_recorder::begin_capture(0);
+            unlock_entity_recorder::begin_capture();
+            let problems = run_scenario(&mut vanilla_out, mgr, name, false);
+            let unlocks = unlock_entity_recorder::end_capture();
+            let keys = scenario_key_recorder::end_capture();
+            // Abort while vanilla detours are still off so vanilla frees its own goals cleanly.
+            abort_scenario(mgr);
+            (problems, unlocks, keys)
+        };
+
+        // 2. Port pole: all `::ztscenario::` detours are back on; restore non-reloaded globals to match the vanilla
+        //    pole's starting state.
+        unsafe { restore_ui() };
+        world_guard.restore_non_reloaded_globals();
+        restore_unit_counts(&initial_unit_counts);
+
+        let mut port_out = String::new();
+        scenario_key_recorder::begin_capture(0);
+        unlock_entity_recorder::begin_capture();
+        let port_problems = run_scenario(&mut port_out, mgr, name, false);
+        let port_unlocks = unlock_entity_recorder::end_capture();
+        let port_keys = scenario_key_recorder::end_capture();
+        abort_scenario(mgr);
+
+        for msg in vanilla_problems {
+            failures.push(format!("{name} (vanilla): {msg}"));
+        }
+        for msg in port_problems {
+            failures.push(format!("{name} (port): {msg}"));
+        }
+
+        // Assert both poles actually ran the scenario and reached the expected goal shapes.
+        if !vanilla_out.contains("beginScenario(-1) ok") || !vanilla_out.contains("save: ") {
+            failures.push(format!("{name}: vanilla dump did not complete begin/save"));
+        }
+        if !vanilla_out.contains("reload: identical to the dump after ticks (ignoring eval)") {
+            failures.push(format!("{name}: vanilla reload did not match post-tick dump"));
+        }
+        if vanilla_out.contains(" group ") {
+            saw_group = true;
+        }
+        if vanilla_out.contains(" chain ") {
+            saw_chain = true;
+        }
+        if vanilla_out.lines().any(|line| {
+            line.contains(" timer ")
+                && line
+                    .split_whitespace()
+                    .find_map(|tok| tok.strip_prefix("months="))
+                    .and_then(|m| m.parse::<i32>().ok())
+                    .is_some_and(|m| m > 0)
+        }) {
+            saw_timed_timer = true;
+        }
+        if name.starts_with("freeform/") && vanilla_out.lines().filter(|l| l.contains(" simple ")).count() > 100 {
+            saw_freeform_extragoals = true;
+        }
+
+        if let Some(diff) = first_difference_with_context(&port_out, &vanilla_out) {
+            error!("{test_name}: {name} differs: {diff}");
+            failures.push(format!("{name}: {diff}"));
+        }
+        if port_unlocks != vanilla_unlocks {
+            failures.push(format!("{name}: unlockEntity calls differ (port {port_unlocks:?} vs vanilla {vanilla_unlocks:?})"));
+        }
+        if port_keys != vanilla_keys {
+            failures.push(format!("{name}: progress key calls differ (port {port_keys:?} vs vanilla {vanilla_keys:?})"));
+        }
+
+        info!("{test_name}: matched {name} ({} lines)", vanilla_out.lines().count());
+    }
+
+    if !saw_group {
+        failures.push("coverage check failed: no group goal seen in vanilla dumps".to_string());
+    }
+    if !saw_chain {
+        failures.push("coverage check failed: no chain goal seen in vanilla dumps".to_string());
+    }
+    if !saw_timed_timer {
+        failures.push("coverage check failed: no timed timer (months > 0) seen in vanilla dumps".to_string());
+    }
+    if !saw_freeform_extragoals {
+        failures.push("coverage check failed: freeform extragoals not seen in vanilla dumps".to_string());
+    }
+
+    if !world_guard.reload_clean() {
+        failures.push("final test zoo reload failed".to_string());
+    }
+    // Prevent Drop from doing a redundant second reload after we just reloaded cleanly.
+    std::mem::forget(world_guard);
     finish_test(test_name, failures, failure_log)
 }

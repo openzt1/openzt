@@ -1909,6 +1909,12 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTHABITATMGR_REMOVE_ALL_HABITATS_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_remove_all_habitats_live_test },
             RegisteredTest { name: "ZTHABITATMGR_CLEAR_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_clear_live_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_DESTRUCTOR_REACHED", run: tests::zttankexhibit::run_tankexhibit_destructor_reached_test },
+            // Runs both poles (all `::ztscenario::` detours off vs all on) for a fixed set of scenarios
+            // (`scn36`, `scn32`, `freeform/beach.scn`), diffs the dumps in memory, and reloads the test zoo afterwards.
+            RegisteredTest {
+                name: "ZTSCENARIO_LOAD_DUMP_REAL_VS_PORT",
+                run: tests::ztscenariomgr_dump::run_ztscenario_load_dump_real_vs_port_test,
+            },
             // Replaces the live world with each requested scenario's own save, so it stays last. Does nothing unless
             // `OPENZT_TEST_SCENARIO` names scenarios (see the test file's doc comment).
             RegisteredTest { name: "ZTSCENARIO_LOAD_DUMP", run: tests::ztscenariomgr_dump::run_ztscenario_load_dump_test },
