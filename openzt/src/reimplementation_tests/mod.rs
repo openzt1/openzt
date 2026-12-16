@@ -88,6 +88,21 @@ pub(crate) mod listbox_recorder;
 #[cfg(target_os = "windows")]
 pub(crate) mod scenario_key_recorder;
 
+/// Redirects `BFWorldMgr::unlockEntity` (writes the player's ini) into an in-memory record - lets live scenario
+/// completion and trigger04 kind 10 comparisons run with real entity ids.
+#[cfg(target_os = "windows")]
+pub(crate) mod unlock_entity_recorder;
+
+/// Redirects `gameopts::stopGame` (ends the active game) into an in-memory call counter - lets live `endScenario`
+/// comparisons run the "yes" confirmation branch without stopping the test zoo.
+#[cfg(target_os = "windows")]
+pub(crate) mod stop_game_recorder;
+
+/// Redirects `UIElement::click` (a real button press) into an in-memory record - lets live `trigger02` kinds 1 and 2
+/// comparisons target real UI elements without activating live buttons.
+#[cfg(target_os = "windows")]
+pub(crate) mod ui_click_recorder;
+
 /// Redirects a self-removing tank filter's map view calls (`getMapview`, `prepareToDeleteEntity`, `addUndoAction`) into an
 /// in-memory record - lets the live `ZTTankFilter::update` comparison reach the undo path without a real undo action
 /// that would delete a standalone entity.
@@ -140,6 +155,9 @@ pub fn init() {
         alert_recorder::init();
         scenario_dialog_recorder::init();
         scenario_key_recorder::init();
+        unlock_entity_recorder::init();
+        stop_game_recorder::init();
+        ui_click_recorder::init();
         listbox_recorder::init();
         map_view_recorder::init();
         generate_faces_recorder::init();

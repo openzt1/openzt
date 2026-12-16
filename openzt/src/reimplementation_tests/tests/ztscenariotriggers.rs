@@ -11,8 +11,8 @@
 //! The config the goals read sections from is the test's own in-memory `.cfg` (never a game file), built with the ids the live zoo
 //! offers.
 //!
-//! Not run for real: `trigger02`'s click (`UIElement::click` on a live element is a button press) is only reached for a missing
-//! element, and `trigger04` kind 10 (`unlockEntity` writes the player's ini file) is only run with an id that fails its guard.
+//! Paths with side effects that cannot run for real (`UIElement::click` in `trigger02` kinds 1/2, `BFWorldMgr::unlockEntity`
+//! in `trigger04` kind 10) are tested with `ui_click_recorder` and `unlock_entity_recorder` in dedicated tests below.
 
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
@@ -30,6 +30,8 @@ use crate::{
         display_message_recorder::{self, RecordedMessage},
         harness::finish_test,
         scenario_dialog_recorder,
+        ui_click_recorder,
+        unlock_entity_recorder,
     },
     util::{get_from_memory, save_to_memory, virtual_method},
     vanilla_string::object_bytes,
@@ -842,6 +844,113 @@ pub(crate) fn run_ztscenariotriggers_sell_research_test(failure_log: &mut Option
         if world_entities().len() != entities || availability() != types {
             failures.push(format!("{name} direct changed the world"));
         }
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// ZTSCENARIOTRIGGERS_UNLOCK_ENTITY_REAL_VS_PORT: `trigger04` kind 10 (`BFWorldMgr::unlockEntity`) over valid live entity type
+/// ids (and invalid ones) with `completing` false and true. `unlock_entity_recorder` records and swallows the call so the
+/// player's ini is never modified.
+pub(crate) fn run_ztscenariotriggers_unlock_entity_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENARIOTRIGGERS_UNLOCK_ENTITY_REAL_VS_PORT";
+    let config = match empty_config() {
+        Ok(config) => config,
+        Err(e) => return finish_test(test_name, vec![e], failure_log),
+    };
+    let types = world_types();
+    let animal = types.iter().copied().find(|&entity_type| is_animal_type(entity_type));
+    let other = types.iter().copied().find(|&entity_type| !is_animal_type(entity_type));
+    let (Some(animal), Some(other)) = (animal, other) else {
+        return finish_test(test_name, vec!["the world has no animal type and a non-animal type".to_string()], failure_log);
+    };
+    let valid_ids = [type_id(animal), type_id(other)];
+    let goal = new_goal(config.address());
+    let world_ptr = world();
+    let mut failures = Vec::new();
+    let mut total_recorded = 0usize;
+
+    for &id in valid_ids.iter().chain(&[0, -7, NO_MATCH]) {
+        for completing in [false, true] {
+            for targb in [0, 77] {
+                set_trigger(goal, 4, 10, id, targb);
+                let mut outcomes = Vec::new();
+                for (port, _) in poles() {
+                    unlock_entity_recorder::begin_capture();
+                    let captured = capture(port, || fire(goal, completing));
+                    let unlocked = unlock_entity_recorder::end_capture();
+                    if unlocked != [(world_ptr, id)] {
+                        failures.push(format!(
+                            "trigger04(kind 10, id {id}, targb {targb}, completing {completing}, port {port}): unlocked {unlocked:?}, expected [({world_ptr:#x}, {id})]"
+                        ));
+                    }
+                    if port && valid_ids.contains(&id) {
+                        total_recorded += unlocked.len();
+                    }
+                    outcomes.push((captured, unlocked));
+                }
+                compare(&format!("trigger04(kind 10, id {id}, targb {targb}, completing {completing})"), &outcomes, &mut failures);
+            }
+        }
+    }
+    if total_recorded == 0 {
+        failures.push("no valid unlockEntity call was recorded".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// ZTSCENARIOTRIGGERS_CLICK_REAL_VS_PORT: `trigger02` kinds 1 and 2 (`UIElement::click`) against real live UI elements and a
+/// missing element, with `completing` false and true and dialogs enabled and disabled. Compares the element pointer and
+/// duration passed to `UIElement::click` and the dialog that follows.
+pub(crate) fn run_ztscenariotriggers_click_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENARIOTRIGGERS_CLICK_REAL_VS_PORT";
+    let config = match empty_config() {
+        Ok(config) => config,
+        Err(e) => return finish_test(test_name, vec![e], failure_log),
+    };
+    let elements = live_elements(2);
+    if elements.len() < 2 {
+        return finish_test(test_name, vec![format!("the live UI holds only {} elements", elements.len())], failure_log);
+    }
+    let goal = new_goal(config.address());
+    let mut failures = Vec::new();
+    let mut total_clicks = 0usize;
+
+    for truleb in [1, 2] {
+        for completing in [false, true] {
+            for dialog in [0, 77] {
+                for id in elements.iter().copied().chain([NO_MATCH]) {
+                    let elem_ptr = element(id);
+                    set_trigger(goal, 2, truleb, id, dialog);
+                    let mut outcomes = Vec::new();
+                    for (port, _) in poles() {
+                        ui_click_recorder::begin_capture();
+                        let captured = capture(port, || fire(goal, completing));
+                        let clicks = ui_click_recorder::end_capture();
+                        let expected_clicks = if !completing && elem_ptr != 0 { vec![(elem_ptr, 0)] } else { Vec::new() };
+                        let expected_dialogs = if !completing && dialog > 0 { vec![dialog.to_string()] } else { Vec::new() };
+                        if clicks != expected_clicks {
+                            failures.push(format!(
+                                "trigger02(kind {truleb}, id {id}, dialog {dialog}, completing {completing}, port {port}): clicks {clicks:?}, expected {expected_clicks:?}"
+                            ));
+                        }
+                        if captured.dialogs != expected_dialogs {
+                            failures.push(format!(
+                                "trigger02(kind {truleb}, id {id}, dialog {dialog}, completing {completing}, port {port}): dialogs {:?}, expected {expected_dialogs:?}",
+                                captured.dialogs
+                            ));
+                        }
+                        if port {
+                            total_clicks += clicks.len();
+                        }
+                        outcomes.push((captured, clicks));
+                    }
+                    compare(&format!("trigger02(kind {truleb}, id {id}, dialog {dialog}, completing {completing})"), &outcomes, &mut failures);
+                }
+            }
+        }
+    }
+    if total_clicks == 0 {
+        failures.push("no UIElement::click call was recorded".to_string());
     }
     finish_test(test_name, failures, failure_log)
 }

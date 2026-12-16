@@ -23,6 +23,8 @@ pub enum AlertCall {
     ConfirmDialog { id: i32, a: u32, b: i8, c: i8, entity: u32 },
     /// The panel's slot `+0xc8` (`ZTScenarioMgr::endScenario`'s result text id and flag).
     SetText { message: u32, flag: u32 },
+    /// A follow-up panel's slot `+0x4c` (`UIElement::show`), with the element id returned by `getElement`.
+    Show(i32),
 }
 
 thread_local! {
@@ -34,17 +36,30 @@ thread_local! {
     static ID_MODE: RefCell<Option<IdMode>> = const { RefCell::new(None) };
 }
 
-/// Answers by element id instead of by call order: `icon` and `label` get the fake elements, `null_ids` get null and every other
-/// id goes to the real `getElement` (so a function that also walks real UI, like `endScenario`, keeps working).
-#[derive(Clone, Debug)]
+/// Answers by element id instead of by call order: `icon` and `label` get the fake elements, `show_ids` get fake elements
+/// whose slot `+0x4c` (`show`) records `AlertCall::Show(id)`, `null_ids` get null and every other id goes to the real
+/// `getElement` (so a function that also walks real UI, like `endScenario`, keeps working).
+#[derive(Debug)]
 struct IdMode {
     icon: i32,
     label: i32,
     null_ids: Vec<i32>,
+    show_ids: Vec<(i32, Box<[u32; 4]>)>,
 }
 
 pub fn set_id_mode(icon: i32, label: i32, null_ids: &[i32]) {
-    ID_MODE.with(|m| *m.borrow_mut() = Some(IdMode { icon, label, null_ids: null_ids.to_vec() }));
+    ID_MODE.with(|m| *m.borrow_mut() = Some(IdMode { icon, label, null_ids: null_ids.to_vec(), show_ids: Vec::new() }));
+}
+
+/// Configures fake elements for the given ids in `IdMode` whose vtable slot `+0x4c` (`UIElement::show`) records
+/// `AlertCall::Show(id)`. Must be called after `set_id_mode`.
+pub fn set_show_ids(ids: &[i32]) {
+    let show_vtable = (&raw const SHOW_VTABLE) as *const u32 as u32;
+    ID_MODE.with(|m| {
+        if let Some(mode) = m.borrow_mut().as_mut() {
+            mode.show_ids = ids.iter().map(|&id| (id, Box::new([show_vtable, id as u32, 0, 0]))).collect();
+        }
+    });
 }
 
 /// What `confirmDialog` answers while capturing (default 0; 7 is "yes").
@@ -59,6 +74,7 @@ pub fn set_null_elements_from(call: u32) {
 
 static mut ICON_OBJECT: [u32; 4] = [0; 4];
 static mut LABEL_OBJECT: [u32; 4] = [0; 4];
+static mut SHOW_VTABLE: [u32; 64] = [0; 64];
 
 fn record(call: AlertCall) {
     RECORDED.with(|r| r.borrow_mut().push(call));
@@ -73,12 +89,18 @@ extern "thiscall" fn fake_set_text(_this: u32, message: u32, flag: u32) {
     record(AlertCall::SetText { message, flag });
 }
 
+extern "thiscall" fn fake_show(this: u32) {
+    record(AlertCall::Show(get_from_memory::<i32>(this + 4)));
+}
+
 pub fn begin_capture() {
     let vtable: &'static mut [u32; 64] = Box::leak(Box::new([0u32; 64]));
     vtable[0xc4 / 4] = fake_caption as *const () as usize as u32;
     let icon_vtable: &'static mut [u32; 64] = Box::leak(Box::new([0u32; 64]));
     icon_vtable[0xc8 / 4] = fake_set_text as *const () as usize as u32;
     unsafe {
+        let show_vtable = &raw mut SHOW_VTABLE;
+        (*show_vtable)[0x4c / 4] = fake_show as *const () as usize as u32;
         let label = &raw mut LABEL_OBJECT;
         (*label)[0] = vtable.as_ptr() as u32;
         let icon = &raw mut ICON_OBJECT;
@@ -108,19 +130,36 @@ mod detours {
     #[detour(GET_ELEMENT_0)]
     unsafe extern "thiscall" fn get_element(this: *const u32, id: i32) -> *const u32 {
         if capturing() {
-            if let Some(mode) = ID_MODE.with(|m| m.borrow().clone()) {
-                if id == mode.icon || id == mode.label || mode.null_ids.contains(&id) {
-                    record(AlertCall::GetElement(id));
-                }
-                return if id == mode.icon {
-                    (&raw const ICON_OBJECT) as *const u32
-                } else if id == mode.label {
-                    (&raw const LABEL_OBJECT) as *const u32
-                } else if mode.null_ids.contains(&id) {
-                    std::ptr::null()
-                } else {
-                    unsafe { GET_ELEMENT_0_DETOUR.call(this, id) }
+            enum IdLookup {
+                NotInIdMode,
+                Handled(*const u32),
+                PassThrough,
+            }
+            let lookup = ID_MODE.with(|m| {
+                let borrow = m.borrow();
+                let Some(mode) = borrow.as_ref() else {
+                    return IdLookup::NotInIdMode;
                 };
+                if id == mode.icon {
+                    record(AlertCall::GetElement(id));
+                    IdLookup::Handled((&raw const ICON_OBJECT) as *const u32)
+                } else if id == mode.label {
+                    record(AlertCall::GetElement(id));
+                    IdLookup::Handled((&raw const LABEL_OBJECT) as *const u32)
+                } else if let Some((_, obj)) = mode.show_ids.iter().find(|(sid, _)| *sid == id) {
+                    record(AlertCall::GetElement(id));
+                    IdLookup::Handled(obj.as_ptr())
+                } else if mode.null_ids.contains(&id) {
+                    record(AlertCall::GetElement(id));
+                    IdLookup::Handled(std::ptr::null())
+                } else {
+                    IdLookup::PassThrough
+                }
+            });
+            match lookup {
+                IdLookup::Handled(ptr) => return ptr,
+                IdLookup::PassThrough => return unsafe { GET_ELEMENT_0_DETOUR.call(this, id) },
+                IdLookup::NotInIdMode => {}
             }
             record(AlertCall::GetElement(id));
             let call = ELEMENT_CALLS.with(|c| {

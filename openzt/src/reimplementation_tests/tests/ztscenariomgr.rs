@@ -9,7 +9,8 @@
 //!
 //! `commonSetup` and the whole of `beginScenario` replace the live world (the scenario's own save, the research tree, the layouts), so
 //! they are covered end to end by `ZTSCENARIO_LOAD_DUMP`, whose `world:` line records their effect, not by a test of their own here.
-//! `endScenario`'s "yes" answer stops the game and is not run; the answer is recorded with the element ids it asks for.
+//! `endScenario`'s `[completion] unlock` loop and "yes" confirmation branch (`gameopts::stopGame` + follow-up panel `show`) are
+//! covered via `unlock_entity_recorder`, `stop_game_recorder` and `alert_recorder`.
 
 use std::{ffi::CString, sync::Mutex};
 
@@ -26,7 +27,15 @@ use super::{
 };
 use crate::{
     detour_toggles,
-    reimplementation_tests::{alert_recorder, harness::finish_test, scenario_key_recorder, synthetic_config::SyntheticConfig},
+    globals::globals,
+    reimplementation_tests::{
+        alert_recorder,
+        harness::finish_test,
+        scenario_key_recorder,
+        stop_game_recorder,
+        synthetic_config::SyntheticConfig,
+        unlock_entity_recorder,
+    },
     util::{get_from_memory, save_to_memory},
     vanilla_string::c_string_bytes,
     ztscenario::{
@@ -444,6 +453,185 @@ pub(crate) fn run_ztscenariomgr_end_scenario_test(failure_log: &mut Option<std::
     }
     if saw_next == 0 || saw_panel == 0 {
         failures.push(format!("{saw_panel} runs showed the result text and {saw_next} loaded a next scenario; one arm is untested"));
+    }
+    for mgr in mgrs {
+        reset(mgr);
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// ZTSCENARIOMGR_END_SCENARIO_UNLOCK_REAL_VS_PORT: `endScenario`'s `[completion] unlock` loop over a won scenario with no ids,
+/// one id and several ids, and a lost scenario with ids present (nothing unlocked). `BFWorldMgr::unlockEntity` is recorded and
+/// swallowed so the player's ini is never written.
+pub(crate) fn run_ztscenariomgr_end_scenario_unlock_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENARIOMGR_END_SCENARIO_UNLOCK_REAL_VS_PORT";
+    let goal_config = match LoadedConfig::new(GOAL_CONFIG) {
+        Ok(config) => config,
+        Err(e) => return finish_test(test_name, vec![e], failure_log),
+    };
+    let mgrs = [end_fixture(), end_fixture()];
+    let mut failures = Vec::new();
+    let world = globals().ztworldmgr_ptr() as u32;
+    let text_id = get_from_memory::<u16>(module_address(RESULT_TEXT_ID_RVA)) as i32 + RESULT_ELEMENT_BASE;
+    let control_id = get_from_memory::<u16>(module_address(RESULT_CONTROL_ID_RVA)) as i32 + RESULT_ELEMENT_BASE;
+
+    let cases: [(&str, SyntheticConfig, &[i32]); 3] = [
+        ("no ids", SyntheticConfig::at_path("scenario/openzt_unlock/none.scn", "[completion]\nunused=1\n"), &[]),
+        ("one id", SyntheticConfig::at_path("scenario/openzt_unlock/one.scn", "[completion]\nunlock=9500\n"), &[9500]),
+        (
+            "several ids",
+            SyntheticConfig::at_path("scenario/openzt_unlock/many.scn", "[completion]\nunlock=9500\nunlock=9501\nunlock=9502\n"),
+            &[9500, 9501, 9502],
+        ),
+    ];
+
+    let mut total_unlocked = 0usize;
+    for (label, scn_config, expected_won_ids) in &cases {
+        for (won, goals) in [(true, &["done"][..]), (false, &["done", "fail"][..])] {
+            let expected: Vec<(u32, i32)> = if won { expected_won_ids.iter().map(|&id| (world, id)).collect() } else { Vec::new() };
+            let mut outcomes = Vec::new();
+            for (index, (port, _)) in poles().into_iter().enumerate() {
+                let mgr = mgrs[index];
+                reset(mgr);
+                let loaded = unsafe { ATTEMPT_0.hooked()((mgr + mgr_offsets::CONFIG) as *const u32, scn_config.path_cstr().as_ptr()) };
+                if !loaded {
+                    failures.push(format!("{label}: the manager could not open the synthetic scenario"));
+                }
+                set_path(mgr, b"scenario/scn36/scn36.scn");
+                for goal in build_goals(&goal_config, goals) {
+                    unsafe { add_goal(mgr, goal) };
+                }
+                save_to_memory(mgr + mgr_offsets::STATE, 0u32);
+                END_FIXTURE_CALLS.lock().unwrap().clear();
+                scenario_key_recorder::begin_capture(3);
+                alert_recorder::begin_capture();
+                alert_recorder::set_id_mode(text_id, control_id, &[0x1a, 0x20]);
+                alert_recorder::set_confirm_answer(0);
+                unlock_entity_recorder::begin_capture();
+                let ret = with_zt(port, || unsafe { END_SCENARIO.hooked()(mgr as *const u32) });
+                let unlocked = unlock_entity_recorder::end_capture();
+                let ui = alert_recorder::end_capture();
+                let keys = scenario_key_recorder::end_capture();
+                let state = get_from_memory::<u32>(mgr + mgr_offsets::STATE);
+                if unlocked != expected {
+                    failures.push(format!("{label} (won {won}, port {port}): unlocked {unlocked:?}, expected {expected:?}"));
+                }
+                if port {
+                    total_unlocked += unlocked.len();
+                }
+                outcomes.push((ret & 0xff, state, unlocked, ui, keys));
+            }
+            if outcomes[0] != outcomes[1] {
+                failures.push(format!("{label} (won {won}): real {:?} vs port {:?}", outcomes[0], outcomes[1]));
+            }
+        }
+    }
+    if total_unlocked != 4 {
+        failures.push(format!("expected 4 total unlockEntity calls across won cases, saw {total_unlocked}"));
+    }
+    for mgr in mgrs {
+        reset(mgr);
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// ZTSCENARIOMGR_END_SCENARIO_STOP_GAME_REAL_VS_PORT: `endScenario` with the confirmation dialog answered "yes" (7), for
+/// campaign paths (element `0x1a`) and non-campaign paths (element `0x20`), with the follow-up panel present and missing.
+/// `gameopts::stopGame` is recorded and swallowed, and `alert_recorder` provides fake follow-up panels whose `show` slot
+/// records `AlertCall::Show(id)`.
+pub(crate) fn run_ztscenariomgr_end_scenario_stop_game_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENARIOMGR_END_SCENARIO_STOP_GAME_REAL_VS_PORT";
+    let goal_config = match LoadedConfig::new(GOAL_CONFIG) {
+        Ok(config) => config,
+        Err(e) => return finish_test(test_name, vec![e], failure_log),
+    };
+    let mgrs = [end_fixture(), end_fixture()];
+    let mut failures = Vec::new();
+    let text_id = get_from_memory::<u16>(module_address(RESULT_TEXT_ID_RVA)) as i32 + RESULT_ELEMENT_BASE;
+    let control_id = get_from_memory::<u16>(module_address(RESULT_CONTROL_ID_RVA)) as i32 + RESULT_ELEMENT_BASE;
+
+    let mut path_cases: Vec<(Vec<u8>, i32)> = SCENARIO_PATH_GLOBALS.iter().map(|(_, rva)| (pointer_string(*rva), 0x1a)).collect();
+    path_cases.push((b"scenario/scn36/scn36.scn".to_vec(), 0x20));
+    path_cases.push((Vec::new(), 0x20));
+
+    let mut shown_campaign = 0u32;
+    let mut shown_non_campaign = 0u32;
+    for (path, expected_element) in &path_cases {
+        for panel_present in [true, false] {
+            let mut outcomes = Vec::new();
+            for (index, (port, _)) in poles().into_iter().enumerate() {
+                let mgr = mgrs[index];
+                reset(mgr);
+                set_path(mgr, path);
+                for goal in build_goals(&goal_config, &["done"]) {
+                    unsafe { add_goal(mgr, goal) };
+                }
+                save_to_memory(mgr + mgr_offsets::STATE, 0u32);
+                END_FIXTURE_CALLS.lock().unwrap().clear();
+                scenario_key_recorder::begin_capture(3);
+                alert_recorder::begin_capture();
+                if panel_present {
+                    alert_recorder::set_id_mode(text_id, control_id, &[]);
+                    alert_recorder::set_show_ids(&[0x1a, 0x20]);
+                } else {
+                    alert_recorder::set_id_mode(text_id, control_id, &[0x1a, 0x20]);
+                }
+                alert_recorder::set_confirm_answer(7);
+                stop_game_recorder::begin_capture();
+                let ret = with_zt(port, || unsafe { END_SCENARIO.hooked()(mgr as *const u32) });
+                let stop_calls = stop_game_recorder::end_capture();
+                let ui = alert_recorder::end_capture();
+                let keys = scenario_key_recorder::end_capture();
+                let calls = END_FIXTURE_CALLS.lock().unwrap().clone();
+                let shown: Vec<i32> = ui
+                    .iter()
+                    .filter_map(|call| match call {
+                        alert_recorder::AlertCall::Show(id) => Some(*id),
+                        _ => None,
+                    })
+                    .collect();
+                if panel_present {
+                    if stop_calls != 1 {
+                        failures.push(format!(
+                            "endScenario({}, present, port {port}): stopGame called {stop_calls} times, expected 1",
+                            String::from_utf8_lossy(path)
+                        ));
+                    }
+                    if shown != [*expected_element] {
+                        failures.push(format!(
+                            "endScenario({}, present, port {port}): shown elements {shown:?}, expected [{expected_element:#x}]",
+                            String::from_utf8_lossy(path)
+                        ));
+                    }
+                    if port {
+                        if *expected_element == 0x1a {
+                            shown_campaign += 1;
+                        } else {
+                            shown_non_campaign += 1;
+                        }
+                    }
+                } else {
+                    if stop_calls != 0 || !shown.is_empty() {
+                        failures.push(format!(
+                            "endScenario({}, missing, port {port}): expected no stopGame/show, got stop_calls={stop_calls}, shown={shown:?}",
+                            String::from_utf8_lossy(path)
+                        ));
+                    }
+                }
+                outcomes.push((ret & 0xff, get_from_memory::<u32>(mgr + mgr_offsets::STATE), stop_calls, ui, keys, calls));
+            }
+            if outcomes[0] != outcomes[1] {
+                failures.push(format!(
+                    "endScenario({}, panel_present {panel_present}): real {:?} vs port {:?}",
+                    String::from_utf8_lossy(path),
+                    outcomes[0],
+                    outcomes[1]
+                ));
+            }
+        }
+    }
+    if shown_campaign == 0 || shown_non_campaign == 0 {
+        failures.push(format!("shown_campaign={shown_campaign}, shown_non_campaign={shown_non_campaign}; one branch untested"));
     }
     for mgr in mgrs {
         reset(mgr);
