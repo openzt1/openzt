@@ -364,7 +364,7 @@ struct FakeManagers {
     saved_ai: u32,
     _world_vt: Box<[u32; WORLD_VTABLE_SLOTS]>,
     world: Box<[u32; 0x20]>,
-    game: Box<[u32; 0x80]>,
+    game: Box<[u32; 0x11b0 / 4]>,
     ai: Box<[u32; 0x80]>,
     tiles: Vec<u8>,
 }
@@ -373,7 +373,7 @@ impl FakeManagers {
     fn install() -> Self {
         let mut world_vt = make_world_vtable();
         let mut world = Box::new([0u32; 0x20]);
-        let game = Box::new([0u32; 0x80]);
+        let game = Box::new([0u32; 0x11b0 / 4]);
         let ai = Box::new([0u32; 0x80]);
         let mut tiles = vec![0u8; MAP_W * MAP_H * TILE_SIZE];
         let tiles_base = tiles.as_mut_ptr() as u32;

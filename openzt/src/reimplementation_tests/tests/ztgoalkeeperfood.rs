@@ -373,7 +373,7 @@ struct TestEnv {
     world_mgr: Box<[u32; 0x80 / 4]>,
     world_vt: Box<[u32; 16]>,
     _tiles: Box<[u8; MAP_W * MAP_H * TILE_STRIDE]>,
-    game_mgr: Box<[u32; 0x180 / 4]>,
+    game_mgr: Box<[u32; 0x11b0 / 4]>,
 }
 
 impl TestEnv {
@@ -400,7 +400,7 @@ impl TestEnv {
         save_to_memory::<u32>(wm_addr + 0x8 + 0x30, MAP_H as u32);
         save_to_memory::<u32>(wm_addr + 0x8 + 0x38, tiles.as_ptr() as u32);
 
-        let game_mgr = Box::new([0u32; 0x180 / 4]);
+        let game_mgr = Box::new([0u32; 0x11b0 / 4]);
 
         let world_mgr_saved = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR);
         let game_mgr_saved = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR);

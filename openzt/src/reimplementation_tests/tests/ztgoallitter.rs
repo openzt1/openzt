@@ -310,7 +310,7 @@ struct FakeWorld {
     saved_hab_mgr: u32,
     saved_rng: u32,
     _world_buf: Box<[u32; 0x90 / 4]>,
-    _game_buf: Box<[u32; 0x20 / 4]>,
+    _game_buf: Box<[u32; 0x11b0 / 4]>,
     _hab_mgr_buf: Box<[u32; 0x40 / 4]>,
     _hab_grid_cols: Box<[u32; GRID_W * 3]>,
     _hab_grid_cells: Box<[u32; GRID_W * GRID_H * 10]>,
@@ -322,7 +322,7 @@ struct FakeWorld {
 impl FakeWorld {
     fn new() -> Self {
         let mut world_buf = Box::new([0u32; 0x90 / 4]);
-        let game_buf = Box::new([0u32; 0x20 / 4]);
+        let game_buf = Box::new([0u32; 0x11b0 / 4]);
         let mut hab_mgr_buf = Box::new([0u32; 0x40 / 4]);
         let mut hab_grid_cols = Box::new([0u32; GRID_W * 3]);
         let hab_grid_cells = Box::new([0u32; GRID_W * GRID_H * 10]);
