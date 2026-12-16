@@ -7,23 +7,25 @@
 //! hooked addresses. A fixture's vtable can be a copy, so `ZTScenarioMgr::prepareScenario` builds real goals, or `loadScenario` and
 //! `beginScenario` only record what `endScenario` asks of them.
 //!
-//! `beginScenario`'s success path replaces the live world (the scenario's own save), so it is covered end to end by
-//! `ZTSCENARIO_LOAD_DUMP`; `commonSetup` is covered directly by `ZTSCENARIOMGR_COMMON_SETUP_REAL_VS_PORT`, which reloads
-//! the test zoo between poles and restores global state that a reload does not reset.
+//! `beginScenario`'s success path is covered directly by `ZTSCENARIOMGR_BEGIN_SCENARIO_REAL_VS_PORT` (a synthetic `.scn`
+//! loading a prepared fixture zoo across every `[start]` reset key and cash path); `commonSetup` is covered directly by
+//! `ZTSCENARIOMGR_COMMON_SETUP_REAL_VS_PORT`, which reloads the test zoo between poles and restores global state that a reload
+//! does not reset.
 //! `endScenario`'s `[completion] unlock` loop and "yes" confirmation branch (`gameopts::stopGame` + follow-up panel `show`) are
 //! covered via `unlock_entity_recorder`, `stop_game_recorder` and `alert_recorder`.
 
-use std::{ffi::CString, sync::Mutex};
+use std::{collections::HashSet, ffi::CString, sync::Mutex};
 
 use openzt_detour::generated::{
     bfconfigfile::ATTEMPT_0,
     bfscenariomgr::{CONSTRUCTOR, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME, LOAD_SCENARIO_0},
     bfuimgr::GET_ELEMENT_0,
-    standalone::OPERATOR_NEW,
+    standalone::{FCLOSE, FOPEN, OPERATOR_NEW},
     ztmarketingmgr::LOAD_CONFIGURATIONS,
     ztresearchmgr::{CLEAR_BRANCHES, LOAD_BRANCHES},
     ztscenariomgr::{ADD_CASH, BEGIN_SCENARIO, COMMON_SETUP, DESTRUCTOR, END_SCENARIO, PREPARE_SCENARIO, RESUME_SCENARIO, SET_CASH},
     ztui_expansionselect::{ENABLE_EXPANSION_ID, SET_EXPANSION_ID},
+    ztworldmgr::{REMOVE_TRANSIENTS, RESTORE_ALL_TANK_OWNED_TRANSIENTS, SAVE as ZTWORLDMGR_SAVE},
 };
 
 use super::{
@@ -47,6 +49,11 @@ use crate::{
     },
     util::{get_from_memory, save_to_memory},
     vanilla_string::{c_string_bytes, object_bytes},
+    ztanimal::ANIMAL_TYPE_TAG_RVA,
+    ztbuilding::building_offsets,
+    ztguest::{guest_offsets, GUEST_TYPE_TAG_RVA},
+    zthabitat::support::write_raw_bytes,
+    ztmegatilemgr::entity_type_matches,
     ztscenario::{
         display::restore_ui,
         manager::{add_goal, mgr_offsets, slot, tree_next},
@@ -1150,6 +1157,657 @@ id=5054
         failures.push("final test zoo reload failed".to_string());
     }
     // Prevent Drop from doing a redundant second reload after we just reloaded cleanly.
+    std::mem::forget(guard);
+    finish_test(test_name, failures, failure_log)
+}
+
+const GLOBAL_ZTHABITATMGR_RVA: u32 = 0x0063_805c - 0x40_0000;
+const UNIT_COUNTS_RVA: u32 = 0x0023_e260;
+const BUILDING_TAG_RVA: u32 = 0x0023_8680;
+const FENCE_TAG_RVA: u32 = 0x0023_8660;
+const FENCE_STRENGTH_OFFSET: u32 = 0x15c;
+const FENCE_CONDITION_OFFSET: u32 = 0x160;
+const HABITAT_MGR_NUM_OFFSET: u32 = 0x68;
+const GAME_MGR_FINANCE_MONTH_OFFSET: u32 = 0x10 + 0x14c;
+const GAME_MGR_FINANCE_YEAR_OFFSET: u32 = 0x10 + 0x150;
+const GAME_MGR_FINANCE_HISTORY_START: u32 = 0x10 + 0x154;
+const GAME_MGR_FINANCE_HISTORY_DWORDS: usize = (0x5d0 + 0x9b0 + 0x7c) / 4;
+const DEFAULT_TEST_ZOO_PATH: &str = r"C:\Program Files (x86)\Microsoft Games\Zoo Tycoon\Saved Games\reimplementation-test-zoo.zoo";
+
+const FIXTURE_CASH: f32 = 10_000.0;
+const FIXTURE_BUILDING_USERS: u32 = 42;
+const FIXTURE_BUILDING_INCOME: f32 = 123.5;
+const FIXTURE_BUILDING_UPKEEP: f32 = 55.0;
+const FIXTURE_GUEST_DATE: (u32, u32) = (0x1234_5678, 0x01c0_0000);
+
+struct TempFileGuard(String);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn world_entities() -> Vec<u32> {
+    let world = get_from_memory::<u32>(module_address(GLOBAL_ZTWORLDMGR_RVA));
+    let begin = get_from_memory::<u32>(world + 0x80);
+    let end = get_from_memory::<u32>(world + 0x84);
+    if begin == 0 || end < begin {
+        return Vec::new();
+    }
+    (begin..end)
+        .step_by(4)
+        .map(get_from_memory::<u32>)
+        .filter(|&entity| entity != 0)
+        .collect()
+}
+
+unsafe fn type_is_cast_class(entity_type: u32, tag_rva: u32) -> bool {
+    if entity_type == 0 {
+        return false;
+    }
+    let vtable = get_from_memory::<u32>(entity_type);
+    let func: unsafe extern "thiscall" fn(u32, u32) -> u8 = unsafe { std::mem::transmute(get_from_memory::<u32>(vtable + 0x1c)) };
+    unsafe { func(entity_type, module_address(tag_rva)) != 0 }
+}
+
+fn animal_type_names() -> HashSet<Vec<u8>> {
+    let world = get_from_memory::<u32>(module_address(GLOBAL_ZTWORLDMGR_RVA));
+    let begin = get_from_memory::<u32>(world + 0x98);
+    let end = get_from_memory::<u32>(world + 0x9c);
+    let mut names = HashSet::new();
+    if begin == 0 || end < begin {
+        return names;
+    }
+    for slot_addr in (begin..end).step_by(4) {
+        let et = get_from_memory::<u32>(slot_addr);
+        if et != 0 && unsafe { type_is_cast_class(et, ANIMAL_TYPE_TAG_RVA) } {
+            let name = object_bytes(et + 0x98);
+            if !name.is_empty() {
+                names.insert(name);
+            }
+        }
+    }
+    names
+}
+
+fn walk_unit_counts(node: u32, out: &mut Vec<(Vec<u8>, u32, u32)>) {
+    if node == 0 || out.len() >= 4096 {
+        return;
+    }
+    walk_unit_counts(get_from_memory::<u32>(node + 8), out);
+    let key = object_bytes(node + 0x10);
+    let count = get_from_memory::<u32>(node + 0x1c);
+    out.push((key, count, node));
+    walk_unit_counts(get_from_memory::<u32>(node + 0x0c), out);
+}
+
+fn snapshot_unit_counts() -> Vec<(Vec<u8>, u32)> {
+    let head = get_from_memory::<u32>(module_address(UNIT_COUNTS_RVA));
+    if head == 0 {
+        return Vec::new();
+    }
+    let root = get_from_memory::<u32>(head + 4);
+    let mut entries = Vec::new();
+    walk_unit_counts(root, &mut entries);
+    entries.into_iter().map(|(k, c, _)| (k, c)).collect()
+}
+
+fn restore_unit_counts(saved: &[(Vec<u8>, u32)]) {
+    let head = get_from_memory::<u32>(module_address(UNIT_COUNTS_RVA));
+    if head == 0 {
+        return;
+    }
+    let root = get_from_memory::<u32>(head + 4);
+    let mut nodes = Vec::new();
+    walk_unit_counts(root, &mut nodes);
+    for (key, _, node) in nodes {
+        if let Some((_, count)) = saved.iter().find(|(k, _)| *k == key) {
+            save_to_memory(node + 0x1c, *count);
+        }
+    }
+}
+
+struct UnitCountsGuard(Vec<(Vec<u8>, u32)>);
+
+impl Drop for UnitCountsGuard {
+    fn drop(&mut self) {
+        restore_unit_counts(&self.0);
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct BeginScenarioSnapshot {
+    ret_al: u32,
+    mgr_state: u32,
+    cash_bits: u32,
+    game_mgr_bytes: Vec<u8>,
+    finance_month_year: (i32, i32),
+    finance_nonzero_dwords: usize,
+    building_stats: Vec<(u32, u32, u32)>,
+    guest_count: usize,
+    guest_dates: Vec<(u32, u32)>,
+    animal_counts: Vec<(Vec<u8>, u32)>,
+    guest_unit_count: Option<u32>,
+    habitat_num: u32,
+    fence_health: Vec<(i32, i32)>,
+    selected_expansion: i32,
+}
+
+fn snapshot_begin_scenario(mgr: u32, ret_al: u32, animal_names: &HashSet<Vec<u8>>) -> BeginScenarioSnapshot {
+    let game = get_from_memory::<u32>(module_address(GLOBAL_ZTGAMEMGR_RVA));
+    let habitat_mgr = get_from_memory::<u32>(module_address(GLOBAL_ZTHABITATMGR_RVA));
+
+    let finance_month_year = (
+        get_from_memory::<i32>(game + GAME_MGR_FINANCE_MONTH_OFFSET),
+        get_from_memory::<i32>(game + GAME_MGR_FINANCE_YEAR_OFFSET),
+    );
+    let finance_nonzero_dwords = snapshot_dwords(game + GAME_MGR_FINANCE_HISTORY_START, GAME_MGR_FINANCE_HISTORY_DWORDS)
+        .into_iter()
+        .filter(|&word| word != 0)
+        .count();
+
+    let mut building_stats = Vec::new();
+    let mut guest_dates = Vec::new();
+    let mut fence_health = Vec::new();
+    for entity in world_entities() {
+        if unsafe { entity_type_matches(entity, BUILDING_TAG_RVA) } {
+            building_stats.push((
+                get_from_memory::<u32>(entity + building_offsets::TOTAL_USERS),
+                get_from_memory::<u32>(entity + building_offsets::TOTAL_INCOME),
+                get_from_memory::<u32>(entity + building_offsets::TOTAL_UPKEEP),
+            ));
+        } else if unsafe { entity_type_matches(entity, GUEST_TYPE_TAG_RVA) } {
+            guest_dates.push((
+                get_from_memory::<u32>(entity + guest_offsets::DATE),
+                get_from_memory::<u32>(entity + guest_offsets::DATE + 4),
+            ));
+        } else if unsafe { entity_type_matches(entity, FENCE_TAG_RVA) } {
+            fence_health.push((
+                get_from_memory::<i32>(entity + FENCE_STRENGTH_OFFSET),
+                get_from_memory::<i32>(entity + FENCE_CONDITION_OFFSET),
+            ));
+        }
+    }
+
+    let unit_counts = snapshot_unit_counts();
+    let guest_tag = object_bytes(module_address(GUEST_TYPE_TAG_RVA));
+    let guest_unit_count = unit_counts.iter().find(|(k, _)| *k == guest_tag).map(|(_, c)| *c);
+    let animal_counts: Vec<(Vec<u8>, u32)> = unit_counts
+        .into_iter()
+        .filter(|(k, _)| animal_names.contains(k))
+        .collect();
+
+    BeginScenarioSnapshot {
+        ret_al,
+        mgr_state: get_from_memory::<u32>(mgr + mgr_offsets::STATE),
+        cash_bits: get_from_memory::<u32>(game + 0x0c),
+        game_mgr_bytes: snapshot(game, GAME_MGR_SIZE),
+        finance_month_year,
+        finance_nonzero_dwords,
+        building_stats,
+        guest_count: guest_dates.len(),
+        guest_dates,
+        animal_counts,
+        guest_unit_count,
+        habitat_num: get_from_memory::<u32>(habitat_mgr + HABITAT_MGR_NUM_OFFSET),
+        fence_health,
+        selected_expansion: get_from_memory::<i32>(module_address(EXPANSION_CURRENT_RVA)),
+    }
+}
+
+/// ZTSCENARIOMGR_BEGIN_SCENARIO_REAL_VS_PORT: live real-vs-port comparison of `ZTScenarioMgr::beginScenario` (`0x4c998b`)'s
+/// success path over a prepared fixture zoo, covering every `[start]` reset key (`reset`, `resetdate`, `resetanimals`,
+/// `resetguests`, `resethabitats`, `resetfences`, and none) and every cash path (`cash = -1` with `setcash`, `addcash`,
+/// both, and neither; plus `cash > 0` and `cash = 0`).
+pub(crate) fn run_ztscenariomgr_begin_scenario_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENARIOMGR_BEGIN_SCENARIO_REAL_VS_PORT";
+    let mut guard = CommonSetupWorldGuard::capture();
+    let _unit_counts_guard = UnitCountsGuard(snapshot_unit_counts());
+    let mgrs = manager_pair(Vtable::Base);
+    let mut failures = Vec::new();
+
+    let source_zoo = std::env::var("OPENZT_TEST_ZOO").unwrap_or_else(|_| DEFAULT_TEST_ZOO_PATH.to_string());
+    let header: Vec<u8> = std::fs::read(&source_zoo).map(|bytes| bytes.into_iter().take(16).collect()).unwrap_or_default();
+    if header.len() != 16 {
+        failures.push(format!("could not read 16-byte header from {source_zoo}"));
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    // Mutate the live test zoo so every reset key has observable state to reset, then save it as a temporary fixture zoo.
+    let mut building_count = 0usize;
+    let mut guest_count = 0usize;
+    let mut damaged_fence_indices = Vec::new();
+    let mut fence_index = 0usize;
+    for entity in world_entities() {
+        if unsafe { entity_type_matches(entity, BUILDING_TAG_RVA) } {
+            save_to_memory(entity + building_offsets::TOTAL_USERS, FIXTURE_BUILDING_USERS);
+            save_to_memory(entity + building_offsets::TOTAL_INCOME, FIXTURE_BUILDING_INCOME);
+            save_to_memory(entity + building_offsets::TOTAL_UPKEEP, FIXTURE_BUILDING_UPKEEP);
+            building_count += 1;
+        } else if unsafe { entity_type_matches(entity, GUEST_TYPE_TAG_RVA) } {
+            save_to_memory(entity + guest_offsets::DATE, FIXTURE_GUEST_DATE.0);
+            save_to_memory(entity + guest_offsets::DATE + 4, FIXTURE_GUEST_DATE.1);
+            guest_count += 1;
+        } else if unsafe { entity_type_matches(entity, FENCE_TAG_RVA) } {
+            let strength = get_from_memory::<i32>(entity + FENCE_STRENGTH_OFFSET);
+            let condition = get_from_memory::<i32>(entity + FENCE_CONDITION_OFFSET);
+            if strength > 5 && condition > 1 {
+                save_to_memory(entity + FENCE_STRENGTH_OFFSET, 1i32);
+                save_to_memory(entity + FENCE_CONDITION_OFFSET, 1i32);
+                damaged_fence_indices.push(fence_index);
+            }
+            fence_index += 1;
+        }
+    }
+
+    let animal_names = animal_type_names();
+    // Ensure existing animal entries in DAT_0063e260 have non-zero counts so `resetanimals` has work to do.
+    {
+        let head = get_from_memory::<u32>(module_address(UNIT_COUNTS_RVA));
+        if head != 0 {
+            let mut nodes = Vec::new();
+            walk_unit_counts(get_from_memory::<u32>(head + 4), &mut nodes);
+            for (key, count, node) in nodes {
+                if animal_names.contains(&key) && count == 0 {
+                    save_to_memory(node + 0x1c, 5u32);
+                }
+            }
+        }
+    }
+    let fixture_unit_counts = snapshot_unit_counts();
+    let fixture_nonzero_animals = fixture_unit_counts
+        .iter()
+        .filter(|(k, c)| animal_names.contains(k) && *c > 0)
+        .count();
+
+    if building_count == 0 {
+        failures.push("fixture zoo has no buildings for resetScenery".to_string());
+    }
+    if guest_count == 0 {
+        failures.push("fixture zoo has no guests for resetdate/resetguests".to_string());
+    }
+    if damaged_fence_indices.is_empty() {
+        failures.push("fixture zoo has no repairable fences for resetfences".to_string());
+    }
+    if fixture_nonzero_animals == 0 {
+        failures.push("fixture zoo has no non-zero animal counts in DAT_0063e260".to_string());
+    }
+    if !failures.is_empty() {
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let fixture_zoo_path = temp_path("openzt_begin_scenario_fixture.zoo");
+    let _temp_guard = TempFileGuard(fixture_zoo_path.clone());
+    let fixture_cstr = CString::new(fixture_zoo_path.as_bytes()).expect("fixture path has no NUL");
+    {
+        let world = globals().ztworldmgr_ptr() as *const u32;
+        let file = unsafe { FOPEN.original()(fixture_cstr.as_ptr() as u32, c"wb".as_ptr()) };
+        if file.is_null() {
+            failures.push(format!("fopen(wb) failed for {fixture_zoo_path}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+        let header_ok = write_raw_bytes(header.as_ptr() as u32, 16, file as *const i8);
+        unsafe { REMOVE_TRANSIENTS.original()(world as i32) };
+        let saved_ok = unsafe { ZTWORLDMGR_SAVE.original()(world, file) };
+        unsafe { RESTORE_ALL_TANK_OWNED_TRANSIENTS.original()(world as i32) };
+        unsafe { FCLOSE.original()(file) };
+        if !header_ok || !saved_ok {
+            failures.push(format!("failed to write fixture zoo {fixture_zoo_path} (header_ok={header_ok}, saved_ok={saved_ok})"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    }
+
+    let mktg_path = CAPTURED_MARKETING_PATH.get().map(|s| s.as_str()).unwrap_or("mktg.cfg");
+
+    struct Case<'a> {
+        label: &'a str,
+        extra_start: &'a str,
+        cash_arg: i32,
+        expected_cash: f32,
+        expect_date_reset: bool,
+        expect_animals_reset: bool,
+        expect_guests_removed: bool,
+        expect_habitats_reset: bool,
+        expect_fences_healed: bool,
+    }
+
+    // Orthogonal combinations covering all 7 reset key cases (none + 6 keys) and all 5 cash paths (+ cash=0 boundary)
+    // in 7 cases instead of 12, keeping the number of full zoo loads down.
+    let cases = [
+        Case {
+            label: "none_cash_neither",
+            extra_start: "",
+            cash_arg: -1,
+            expected_cash: FIXTURE_CASH,
+            expect_date_reset: false,
+            expect_animals_reset: false,
+            expect_guests_removed: false,
+            expect_habitats_reset: false,
+            expect_fences_healed: false,
+        },
+        Case {
+            label: "reset_cash_set",
+            extra_start: "reset=1\nsetcash=77777\n",
+            cash_arg: -1,
+            expected_cash: 77_777.0,
+            expect_date_reset: true,
+            expect_animals_reset: true,
+            expect_guests_removed: true,
+            expect_habitats_reset: true,
+            expect_fences_healed: false,
+        },
+        Case {
+            label: "resetdate_cash_add",
+            extra_start: "resetdate=1\naddcash=2500\n",
+            cash_arg: -1,
+            expected_cash: FIXTURE_CASH + 2500.0,
+            expect_date_reset: true,
+            expect_animals_reset: false,
+            expect_guests_removed: false,
+            expect_habitats_reset: false,
+            expect_fences_healed: false,
+        },
+        Case {
+            label: "resetanimals_cash_both",
+            extra_start: "resetanimals=1\nsetcash=50000\naddcash=4321\n",
+            cash_arg: -1,
+            expected_cash: 54_321.0,
+            expect_date_reset: false,
+            expect_animals_reset: true,
+            expect_guests_removed: false,
+            expect_habitats_reset: false,
+            expect_fences_healed: false,
+        },
+        Case {
+            label: "resetguests_cash_arg",
+            extra_start: "resetguests=1\nsetcash=99999\naddcash=1111\n",
+            cash_arg: 12_345,
+            expected_cash: 12_345.0,
+            expect_date_reset: false,
+            expect_animals_reset: false,
+            expect_guests_removed: true,
+            expect_habitats_reset: false,
+            expect_fences_healed: false,
+        },
+        Case {
+            label: "resethabitats_cash_zero",
+            extra_start: "resethabitats=1\nsetcash=99999\n",
+            cash_arg: 0,
+            expected_cash: 0.0,
+            expect_date_reset: false,
+            expect_animals_reset: false,
+            expect_guests_removed: false,
+            expect_habitats_reset: true,
+            expect_fences_healed: false,
+        },
+        Case {
+            label: "resetfences_cash_neither",
+            extra_start: "resetfences=1\n",
+            cash_arg: -1,
+            expected_cash: FIXTURE_CASH,
+            expect_date_reset: false,
+            expect_animals_reset: false,
+            expect_guests_removed: false,
+            expect_habitats_reset: false,
+            expect_fences_healed: true,
+        },
+    ];
+
+    // Baseline values captured from the first (`none_cash_neither`) case so later cases can assert exact changes
+    // relative to what `LOAD_FILE` + `commonSetup` leaves behind.
+    let mut baseline_finance_nonzero: Option<usize> = None;
+    let mut baseline_habitat_num: Option<u32> = None;
+
+    for case in &cases {
+        let scn_path = format!("scenario/openzt_begin_success/{}.scn", case.label);
+        // `commonSetup` calls `ZTGameMgr::setNewGameDefaults` (which zeroes cash), then runs `[start] triggers`.
+        // Seeding `FIXTURE_CASH` via a start trigger ensures `cash = -1` (neither), `addcash`, `setcash`, and `cash = 0`
+        // all produce distinct, observable final cash values.
+        let scn_body = format!(
+            "[desc]\nexpansion=0\nexpansionLocked=0\n\n\
+             [start]\nsavegame={fixture_zoo_path}\nmarketing={mktg_path}\ntriggers=seed_cash\n{}\n\
+             [seed_cash]\ntrulea=3\ntruleb=1\ntarga={}\n",
+            case.extra_start,
+            FIXTURE_CASH as i32
+        );
+        let synth_scn = SyntheticConfig::at_path(&scn_path, &scn_body);
+
+        let mut outcomes = Vec::new();
+        for (index, (port, pole_name)) in poles().into_iter().enumerate() {
+            let mgr = mgrs[index];
+            reset(mgr);
+            let loaded = unsafe { ATTEMPT_0.hooked()((mgr + mgr_offsets::CONFIG) as *const u32, synth_scn.path_cstr().as_ptr()) };
+            if !loaded {
+                failures.push(format!("{}/{pole_name}: failed to load synthetic scenario", case.label));
+                break;
+            }
+            save_to_memory(mgr + mgr_offsets::STATE, 4u32);
+            guard.restore_non_reloaded_globals();
+            restore_unit_counts(&fixture_unit_counts);
+
+            scenario_dialog_recorder::begin_capture();
+            display_message_recorder::begin_capture();
+            scenario_key_recorder::begin_capture(0);
+            unlock_entity_recorder::begin_capture();
+            ui_click_recorder::begin_capture();
+
+            let ret = with_zt(port, || unsafe { BEGIN_SCENARIO.hooked()(mgr as *const u32, case.cash_arg) });
+
+            let _clicks = ui_click_recorder::end_capture();
+            let _unlocks = unlock_entity_recorder::end_capture();
+            let _keys = scenario_key_recorder::end_capture();
+            let _messages = display_message_recorder::end_capture();
+            let _dialogs = scenario_dialog_recorder::end_capture();
+
+            outcomes.push(snapshot_begin_scenario(mgr, ret & 0xff, &animal_names));
+        }
+
+        if outcomes.len() != 2 {
+            continue;
+        }
+        let (real, port_snap) = (&outcomes[0], &outcomes[1]);
+
+        // Record the `none_cash_neither` baseline for fields that `LOAD_FILE` / `commonSetup` populate.
+        if case.label == "none_cash_neither" {
+            baseline_finance_nonzero = Some(real.finance_nonzero_dwords);
+            baseline_habitat_num = Some(real.habitat_num);
+            if real.habitat_num <= 1 {
+                failures.push(format!("none_cash_neither: expected baseline habitat_num > 1, got {}", real.habitat_num));
+            }
+        }
+
+        // Assert vanilla actually performed (or skipped) every expected effect so both poles cannot pass trivially.
+        if real.ret_al != 1 || real.mgr_state != 0 {
+            failures.push(format!("{}: vanilla returned {} with state {}, expected 1/0", case.label, real.ret_al, real.mgr_state));
+        }
+        if real.cash_bits != case.expected_cash.to_bits() {
+            failures.push(format!(
+                "{}: vanilla cash {} ({:#x}), expected {}",
+                case.label,
+                f32::from_bits(real.cash_bits),
+                real.cash_bits,
+                case.expected_cash
+            ));
+        }
+        if case.expect_date_reset {
+            // `ZooStatus::resetFinanceInfo` zeroes the history regions (clearing the slots `commonSetup`'s
+            // `ratingChecks` populated) and calls `calculateSums`, strictly lowering the non-zero dword count.
+            if real.finance_month_year != (1, 0)
+                || baseline_finance_nonzero.is_some_and(|base| real.finance_nonzero_dwords >= base)
+            {
+                failures.push(format!(
+                    "{}: vanilla did not reset finance info: month/year {:?}, nonzero_dwords {} (baseline {:?})",
+                    case.label, real.finance_month_year, real.finance_nonzero_dwords, baseline_finance_nonzero
+                ));
+            }
+            if !real.building_stats.iter().all(|&(u, i, up)| u == 0 && i == 0 && up == 0) {
+                failures.push(format!("{}: vanilla did not reset building stats", case.label));
+            }
+            if !case.expect_guests_removed {
+                if real.guest_count != guest_count {
+                    failures.push(format!(
+                        "{}: vanilla resetdate changed guest count {} -> {}",
+                        case.label, guest_count, real.guest_count
+                    ));
+                }
+                if real.guest_dates.iter().any(|&d| d == FIXTURE_GUEST_DATE) {
+                    failures.push(format!("{}: vanilla resetGuestsWithoutRemoving did not update guest dates", case.label));
+                }
+            }
+        } else {
+            if !case.expect_guests_removed
+                && baseline_finance_nonzero.is_some_and(|base| real.finance_nonzero_dwords != base)
+            {
+                failures.push(format!(
+                    "{}: vanilla unexpectedly changed finance info: nonzero_dwords {} (baseline {:?})",
+                    case.label, real.finance_nonzero_dwords, baseline_finance_nonzero
+                ));
+            }
+            // Note: `guesticide` calls `ZTBuilding::removeUserIfPresent`, which collects payment for guests inside
+            // commerce buildings and adds to `TOTAL_INCOME`, so only `TOTAL_USERS` and `TOTAL_UPKEEP` stay untouched
+            // when `resetguests` runs; when neither `resetdate` nor `resetguests` runs, all three stay untouched.
+            if case.expect_guests_removed {
+                if !real
+                    .building_stats
+                    .iter()
+                    .all(|&(u, _, up)| u == FIXTURE_BUILDING_USERS && up == FIXTURE_BUILDING_UPKEEP.to_bits())
+                {
+                    failures.push(format!("{}: vanilla unexpectedly changed building users/upkeep", case.label));
+                }
+            } else {
+                let expected_bldg = (FIXTURE_BUILDING_USERS, FIXTURE_BUILDING_INCOME.to_bits(), FIXTURE_BUILDING_UPKEEP.to_bits());
+                if !real.building_stats.iter().all(|&s| s == expected_bldg) {
+                    failures.push(format!("{}: vanilla unexpectedly changed building stats", case.label));
+                }
+            }
+            if !case.expect_guests_removed && !real.guest_dates.iter().all(|&d| d == FIXTURE_GUEST_DATE) {
+                failures.push(format!("{}: vanilla unexpectedly changed guest dates", case.label));
+            }
+        }
+
+        if case.expect_animals_reset {
+            if real.animal_counts.is_empty() || !real.animal_counts.iter().all(|(_, c)| *c == 0) {
+                failures.push(format!("{}: vanilla did not zero animal counts", case.label));
+            }
+        } else if !real.animal_counts.iter().any(|(_, c)| *c > 0) {
+            failures.push(format!("{}: vanilla unexpectedly zeroed animal counts", case.label));
+        }
+
+        if case.expect_guests_removed {
+            if real.guest_count != 0 || real.guest_unit_count != Some(0) {
+                failures.push(format!(
+                    "{}: vanilla guesticide left guest_count={}, guest_unit_count={:?}",
+                    case.label, real.guest_count, real.guest_unit_count
+                ));
+            }
+        } else if real.guest_count != guest_count {
+            failures.push(format!(
+                "{}: vanilla unexpectedly changed guest_count {} -> {}",
+                case.label, guest_count, real.guest_count
+            ));
+        }
+
+        let expected_hab = if case.expect_habitats_reset {
+            1
+        } else {
+            baseline_habitat_num.unwrap_or(real.habitat_num)
+        };
+        if real.habitat_num != expected_hab {
+            failures.push(format!("{}: vanilla habitat_num {}, expected {}", case.label, real.habitat_num, expected_hab));
+        }
+
+        if case.expect_fences_healed {
+            let unhealed = damaged_fence_indices
+                .iter()
+                .filter(|&&idx| {
+                    let &(s, c) = &real.fence_health[idx];
+                    s <= 1 || c <= 1
+                })
+                .count();
+            if unhealed != 0 {
+                failures.push(format!("{}: vanilla resetfences left {unhealed} damaged fences unhealed", case.label));
+            }
+        } else {
+            let changed = damaged_fence_indices
+                .iter()
+                .filter(|&&idx| real.fence_health[idx] != (1, 1))
+                .count();
+            if changed != 0 {
+                failures.push(format!("{}: vanilla unexpectedly healed {changed} damaged fences", case.label));
+            }
+        }
+
+        // Field-by-field real-vs-port comparison.
+        if real.ret_al != port_snap.ret_al || real.mgr_state != port_snap.mgr_state {
+            failures.push(format!(
+                "{}: ret/state differ (real ({}, {}) vs port ({}, {}))",
+                case.label, real.ret_al, real.mgr_state, port_snap.ret_al, port_snap.mgr_state
+            ));
+        }
+        if real.cash_bits != port_snap.cash_bits {
+            failures.push(format!(
+                "{}: cash differs (real {} vs port {})",
+                case.label,
+                f32::from_bits(real.cash_bits),
+                f32::from_bits(port_snap.cash_bits)
+            ));
+        }
+        if real.game_mgr_bytes != port_snap.game_mgr_bytes {
+            let diffs: Vec<(usize, u8, u8)> = real
+                .game_mgr_bytes
+                .iter()
+                .zip(&port_snap.game_mgr_bytes)
+                .enumerate()
+                .filter(|(_, (a, b))| a != b)
+                .map(|(off, (&a, &b))| (off, a, b))
+                .collect();
+            let preview: Vec<String> = diffs.iter().take(12).map(|(off, a, b)| format!("{off:#x}:{a:#02x}!={b:#02x}")).collect();
+            failures.push(format!(
+                "{}: {} ZTGameMgr bytes differ between real and port ({})",
+                case.label,
+                diffs.len(),
+                preview.join(", ")
+            ));
+        }
+        if real.building_stats != port_snap.building_stats {
+            failures.push(format!("{}: building_stats differ between real and port", case.label));
+        }
+        if real.guest_count != port_snap.guest_count || real.guest_dates != port_snap.guest_dates {
+            failures.push(format!(
+                "{}: guests differ (real count {} vs port count {})",
+                case.label, real.guest_count, port_snap.guest_count
+            ));
+        }
+        if real.animal_counts != port_snap.animal_counts || real.guest_unit_count != port_snap.guest_unit_count {
+            failures.push(format!(
+                "{}: unit counts differ (real guest {:?} vs port guest {:?})",
+                case.label, real.guest_unit_count, port_snap.guest_unit_count
+            ));
+        }
+        if real.habitat_num != port_snap.habitat_num {
+            failures.push(format!(
+                "{}: habitat_num differs (real {} vs port {})",
+                case.label, real.habitat_num, port_snap.habitat_num
+            ));
+        }
+        if real.fence_health != port_snap.fence_health {
+            failures.push(format!("{}: fence_health differs between real and port", case.label));
+        }
+        if real.selected_expansion != port_snap.selected_expansion {
+            failures.push(format!(
+                "{}: selected_expansion differs (real {} vs port {})",
+                case.label, real.selected_expansion, port_snap.selected_expansion
+            ));
+        }
+    }
+
+    for mgr in mgrs {
+        reset(mgr);
+    }
+    if !guard.reload_clean() {
+        failures.push("final test zoo reload failed".to_string());
+    }
     std::mem::forget(guard);
     finish_test(test_name, failures, failure_log)
 }
