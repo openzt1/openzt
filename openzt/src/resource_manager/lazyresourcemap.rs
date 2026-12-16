@@ -95,8 +95,8 @@ impl LazyResourceMap {
             | ZTFileType::Ucb
             | ZTFileType::Toml
             | ZTFileType::Txt => {
-                let data_string = unsafe { CString::from_raw(data as *mut i8) };
-                drop(data_string);
+                // `data_ptr` is left allocated: it is a `CString` or a `Box<[u8]>` without a terminator depending on
+                // how the resource was built, and nothing records which.
             }
             ZTFileType::Animation | ZTFileType::Bmp | ZTFileType::Lle | ZTFileType::Tga | ZTFileType::Wav | ZTFileType::Palette | ZTFileType::Zoo => {
                 let data_vec: Box<[u8]> =
