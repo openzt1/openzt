@@ -2,7 +2,7 @@
 //! award-count and show-income arms, and `eval14`.
 
 use openzt_detour::generated::ztawardmgr as gen_ztawardmgr;
-use openzt_detour::generated::ztscenariosimplegoal::{EVAL, EVAL14};
+use openzt_detour::generated::ztscenariosimplegoal::{EVAL, EVAL14, TRIGGER};
 use openzt_detour::generated::ztshowmgr::{CONSTRUCTOR as ZTSHOWMGR_CONSTRUCTOR, REGISTER_SHOW};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -10,8 +10,10 @@ use tracing::{error, info};
 
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::write_success_line;
+use crate::reimplementation_tests::{display_message_recorder, io_redirect, scenario_dialog_recorder};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::ztawardmgr::{self, live_support as award_live_support};
+use crate::ztscenario::goals::simple_offsets;
 use crate::ztscenario::live_support as scenario_live_support;
 use crate::ztshow::script::live_support as script_live_support;
 use crate::ztshow::{find_or_insert_pending_script_node, find_pending_script_node};
@@ -350,5 +352,183 @@ pub(crate) fn run_ztscenario_detours_enabled_test(failure_log: &mut Option<std::
     if status.len() != 8 {
         failures.push(format!("expected 8 detours, found {}", status.len()));
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Restores both the Rust `ZTAwardMgr` store (catalogue + earned ids) and real vanilla's earned-id
+/// vector on drop, using `.vanilla()` so restoration is safe regardless of detour state.
+struct AwardStateGuard {
+    vanilla_earned: Vec<i32>,
+    rust_earned: Vec<i32>,
+    rust_had_catalogue: bool,
+}
+
+impl AwardStateGuard {
+    fn capture() -> Self {
+        Self {
+            vanilla_earned: award_live_support::read_vanilla_earned_ids(),
+            rust_earned: ztawardmgr::earned_ids(),
+            rust_had_catalogue: !award_live_support::reimplemented_award_triples().is_empty(),
+        }
+    }
+}
+
+fn clear_vanilla_earned_ids() {
+    let real_ptr = award_live_support::real_ptr();
+    let file_buffer = [0u32; 4];
+    io_redirect::begin_replay(0u32.to_le_bytes().to_vec());
+    unsafe { gen_ztawardmgr::LOAD.vanilla()(real_ptr, file_buffer.as_ptr(), 0) };
+    io_redirect::end_replay();
+}
+
+impl Drop for AwardStateGuard {
+    fn drop(&mut self) {
+        clear_vanilla_earned_ids();
+        let real_ptr = award_live_support::real_ptr();
+        for &id in &self.vanilla_earned {
+            unsafe { gen_ztawardmgr::ADD_AWARD.vanilla()(real_ptr, id) };
+        }
+        award_live_support::reset_reimplemented_store();
+        if self.rust_had_catalogue {
+            ztawardmgr::start();
+        }
+        for &id in &self.rust_earned {
+            ztawardmgr::add_award(id);
+        }
+    }
+}
+
+/// ZTSCENARIO_AWARD_TRIGGER_TO_EVAL: enables `ztawardmgr`'s own-method detours for this test only,
+/// fires `trigger06` (`ZTAwardMgr::addAward`), and asserts `ZTScenarioSimpleGoal::eval` (`rulea=1,
+/// ruleb=11`) sees the updated Rust award count while vanilla's earned list stays untouched. Then
+/// disables those detours again and verifies `.original()` still reaches real vanilla for the
+/// existing `ZTAWARDMGR_*` tests.
+pub(crate) fn run_ztscenario_award_trigger_eval_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENARIO_AWARD_TRIGGER_TO_EVAL";
+    let game_mgr_ptr = globals().ztgamemgr_ptr();
+    if game_mgr_ptr.is_null() {
+        return finish_test(test_name, vec!["GLOBAL_ZTGameMgr is null".to_string()], failure_log);
+    }
+
+    let _restore_guard = AwardStateGuard::capture();
+    let mut failures = Vec::new();
+
+    // Start from empty earned sets on both sides, with the Rust catalogue populated from award*.cfg.
+    clear_vanilla_earned_ids();
+    award_live_support::reset_reimplemented_store();
+    ztawardmgr::start();
+    let catalogue = award_live_support::reimplemented_award_triples();
+    if catalogue.len() < 2 {
+        return finish_test(test_name, vec![format!("expected at least 2 awards in catalogue, found {}", catalogue.len())], failure_log);
+    }
+    let award_a = catalogue[0].0;
+    let award_b = catalogue[1].0;
+
+    let elapsed_months = get_from_memory::<i32>(game_mgr_ptr as u32 + 0x15c) + get_from_memory::<i32>(game_mgr_ptr as u32 + 0x160) * 12;
+
+    let mut trigger_goal = [0u32; 0x50 / 4];
+    let trigger_addr = trigger_goal.as_mut_ptr() as u32;
+    let trigger_ptr = trigger_addr as *const u32;
+
+    let mut eval_goal = [0u32; 0x50 / 4];
+    let eval_addr = eval_goal.as_mut_ptr() as u32;
+    let eval_ptr = eval_addr as *const u32;
+    save_to_memory(eval_addr + simple_offsets::RULEA, 1i32);
+    save_to_memory(eval_addr + simple_offsets::RULEB, 0xbi32);
+    save_to_memory(eval_addr + simple_offsets::ARGA, 0i32);
+
+    {
+        let _detours_guard = match award_live_support::AwardMgrDetoursGuard::new() {
+            Ok(guard) => guard,
+            Err(e) => return finish_test(test_name, vec![format!("failed to enable ztawardmgr detours: {e:?}")], failure_log),
+        };
+
+        let enabled_status = award_live_support::award_mgr_detour_status();
+        if enabled_status.len() != 5 || enabled_status.iter().any(|(_, on)| !on) {
+            failures.push(format!("expected all 5 ztawardmgr detours enabled, got {enabled_status:?}"));
+        }
+
+        let initial_eval = unsafe { EVAL.hooked()(eval_ptr) };
+        if initial_eval != 0 {
+            failures.push(format!("expected initial eval award count 0, got {initial_eval}"));
+        }
+
+        let fire_trigger6 = |truleb: i32, targa: i32, targb: i32| {
+            save_to_memory(trigger_addr + simple_offsets::TRULEA, 6i32);
+            save_to_memory(trigger_addr + simple_offsets::TRULEB, truleb);
+            save_to_memory(trigger_addr + simple_offsets::TARGA, targa);
+            save_to_memory(trigger_addr + simple_offsets::TARGB, targb);
+            scenario_dialog_recorder::begin_capture();
+            display_message_recorder::begin_capture();
+            unsafe { TRIGGER.hooked()(trigger_ptr, false) };
+            let messages = display_message_recorder::end_capture();
+            let dialogs = scenario_dialog_recorder::end_capture();
+            (messages, dialogs)
+        };
+
+        // 1. Add award_a via trigger06 -> eval must see 1, Rust store has [award_a], vanilla stays empty.
+        let (_, dialogs1) = fire_trigger6(0, award_a, 0);
+        let count1 = unsafe { EVAL.hooked()(eval_ptr) };
+        let vanilla1 = award_live_support::read_vanilla_earned_ids();
+        if count1 != 1 || ztawardmgr::earned_ids() != vec![award_a] || !vanilla1.is_empty() || !dialogs1.is_empty() {
+            failures.push(format!(
+                "after first trigger06({award_a}): eval={count1}, rust={:?}, vanilla={vanilla1:?}, dialogs={dialogs1:?}",
+                ztawardmgr::earned_ids()
+            ));
+        }
+
+        // 2. Duplicate award_a -> eval must stay 1.
+        let _ = fire_trigger6(0, award_a, 0);
+        let count_dup = unsafe { EVAL.hooked()(eval_ptr) };
+        if count_dup != 1 {
+            failures.push(format!("after duplicate trigger06({award_a}): expected eval 1, got {count_dup}"));
+        }
+
+        // 3. Add award_b with a positive message id (exercises detoured GET_AWARD as well) -> eval must see 2.
+        let _ = fire_trigger6(0, award_b, 9211);
+        let count2 = unsafe { EVAL.hooked()(eval_ptr) };
+        let vanilla2 = award_live_support::read_vanilla_earned_ids();
+        if count2 != 2 || ztawardmgr::earned_count() != 2 || !vanilla2.is_empty() {
+            failures.push(format!(
+                "after second trigger06({award_b}): eval={count2}, rust_count={}, vanilla={vanilla2:?}",
+                ztawardmgr::earned_count()
+            ));
+        }
+
+        // 4. truleb != 0 does not add an award -> eval must stay 2.
+        let _ = fire_trigger6(1, 9_100_077, 0);
+        let count_noop = unsafe { EVAL.hooked()(eval_ptr) };
+        if count_noop != 2 {
+            failures.push(format!("after trigger06(truleb=1): expected eval 2, got {count_noop}"));
+        }
+
+        // 5. Month threshold gate on eval01 still applies.
+        save_to_memory(eval_addr + simple_offsets::ARGA, elapsed_months + 1);
+        let gated_out = unsafe { EVAL.hooked()(eval_ptr) };
+        save_to_memory(eval_addr + simple_offsets::ARGA, elapsed_months);
+        let gated_in = unsafe { EVAL.hooked()(eval_ptr) };
+        if gated_out != 0 || gated_in != 2 {
+            failures.push(format!("month gate mismatch: gated_out={gated_out} (expected 0), gated_in={gated_in} (expected 2)"));
+        }
+    }
+
+    // After guard drop: all 5 detours must be disabled and `.original()` must reach real vanilla again.
+    let disabled_status = award_live_support::award_mgr_detour_status();
+    if disabled_status.len() != 5 || disabled_status.iter().any(|(_, on)| *on) {
+        failures.push(format!("expected all 5 ztawardmgr detours disabled after guard drop, got {disabled_status:?}"));
+    }
+
+    clear_vanilla_earned_ids();
+    award_live_support::reset_reimplemented_store();
+    let probe_id = 9_100_099i32;
+    unsafe { gen_ztawardmgr::ADD_AWARD.original()(award_live_support::real_ptr(), probe_id) };
+    let vanilla_after = award_live_support::read_vanilla_earned_ids();
+    let rust_after = ztawardmgr::earned_ids();
+    if vanilla_after != vec![probe_id] || !rust_after.is_empty() {
+        failures.push(format!(
+            "after guard drop, ADD_AWARD.original() did not reach real vanilla: vanilla={vanilla_after:?}, rust={rust_after:?}"
+        ));
+    }
+
     finish_test(test_name, failures, failure_log)
 }

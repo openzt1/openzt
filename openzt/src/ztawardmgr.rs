@@ -308,12 +308,50 @@ mod award_mgr_detours {
         unsafe extern "thiscall" fn start(_this: *const u32) -> u32 {
             crate::ztawardmgr::start() as u32
         }
+
+        #[cfg(feature = "reimplementation-tests")]
+        pub(super) fn set_enabled(on: bool) -> Result<(), retour::Error> {
+            unsafe {
+                if on {
+                    ADD_AWARD_DETOUR.enable()?;
+                    GET_AWARD_DETOUR.enable()?;
+                    SAVE_DETOUR.enable()?;
+                    LOAD_DETOUR.enable()?;
+                    START_DETOUR.enable()?;
+                    Ok(())
+                } else {
+                    let mut first_err = None;
+                    for res in [
+                        ADD_AWARD_DETOUR.disable(),
+                        GET_AWARD_DETOUR.disable(),
+                        SAVE_DETOUR.disable(),
+                        LOAD_DETOUR.disable(),
+                        START_DETOUR.disable(),
+                    ] {
+                        if first_err.is_none() && res.is_err() {
+                            first_err = Some(res);
+                        }
+                    }
+                    first_err.unwrap_or(Ok(()))
+                }
+            }
+        }
     }
 
     pub fn init() {
         if let Err(e) = unsafe { detours::init_detours() } {
             error!("Failed to initialise ztawardmgr own-method detours: {e:?}");
         }
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(super) fn set_enabled(on: bool) -> Result<(), retour::Error> {
+        detours::set_enabled(on)
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(super) fn status() -> Vec<(&'static str, bool)> {
+        detours::status()
     }
 }
 
@@ -483,6 +521,34 @@ pub(crate) mod live_support {
         }
         let count = ((end - begin) / 4) as usize;
         (0..count).map(|i| get_from_memory::<i32>(begin + (i * 4) as u32)).collect()
+    }
+
+    /// Enables `ztawardmgr`'s five own-method detours (`ADD_AWARD`, `GET_AWARD`, `SAVE`, `LOAD`,
+    /// `START`) for the lifetime of the guard and disables them again on drop. Does not register them
+    /// in `detour_toggles`, so global toggle sweeps cannot accidentally leave them enabled for the
+    /// `ZTAWARDMGR_*` tests that expect `.original()` to reach real vanilla.
+    pub(crate) struct AwardMgrDetoursGuard;
+
+    impl AwardMgrDetoursGuard {
+        pub(crate) fn new() -> Result<Self, retour::Error> {
+            if let Err(e) = award_mgr_detours::set_enabled(true) {
+                let _ = award_mgr_detours::set_enabled(false);
+                return Err(e);
+            }
+            Ok(Self)
+        }
+    }
+
+    impl Drop for AwardMgrDetoursGuard {
+        fn drop(&mut self) {
+            if let Err(e) = award_mgr_detours::set_enabled(false) {
+                error!("Failed to disable ztawardmgr own-method detours on guard drop: {e:?}");
+            }
+        }
+    }
+
+    pub(crate) fn award_mgr_detour_status() -> Vec<(&'static str, bool)> {
+        award_mgr_detours::status()
     }
 }
 

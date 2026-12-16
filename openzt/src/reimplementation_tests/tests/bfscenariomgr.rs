@@ -32,7 +32,10 @@ use crate::{
     detour_toggles,
     globals::get_module_base,
     owned_strings::{self, string_assign, StringSlot},
-    reimplementation_tests::{display_message_recorder, harness::finish_test, io_redirect, scenario_dialog_recorder, scenario_key_recorder},
+    reimplementation_tests::{
+        display_message_recorder, harness::finish_test, io_redirect, scenario_dialog_recorder, scenario_key_recorder,
+        synthetic_config::SyntheticConfig,
+    },
     util::{get_from_memory, save_to_memory},
     vanilla_string::{c_string_bytes, object_bytes},
     ztscenario::{
@@ -55,6 +58,10 @@ const CONFIG_COUNT: u32 = mgr_offsets::CONFIG + 4;
 
 const SAVE_VERSION: u32 = 0x62;
 const OLD_SAVE_VERSION: u32 = 0x30;
+const GLOBAL_ZTGAMEMGR_RVA: u32 = 0x0063_8048 - 0x40_0000;
+const GAME_MGR_SIZE: usize = 0x11b0;
+const GAME_MGR_CASH: u32 = 0x0c;
+const SCENARIO_ICONS_RVA: u32 = 0x0063_e3c0 - 0x40_0000;
 
 pub(super) const GOAL_CONFIG: &str = "
 [done]
@@ -825,5 +832,349 @@ pub(crate) fn run_bfscenariomgr_destructor_test(failure_log: &mut Option<std::fs
     if !loaded || !holds_buffer || owned_strings::tracked_count() != baseline {
         failures.push(format!("port-loaded manager: loaded {loaded}, held a buffer {holds_buffer}, tracked {} vs baseline {baseline} afterwards", owned_strings::tracked_count()));
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+fn is_any_ztscenario_detour(module_path: &str, _name: &str) -> bool {
+    module_path.contains("::ztscenario")
+}
+
+/// Switches every `ztscenario` detour off until dropped, so the full vanilla scenario engine runs end to end.
+struct VanillaScenario;
+
+impl VanillaScenario {
+    fn new() -> Self {
+        detour_toggles::set_enabled(false, is_any_ztscenario_detour);
+        VanillaScenario
+    }
+}
+
+impl Drop for VanillaScenario {
+    fn drop(&mut self) {
+        detour_toggles::set_enabled(true, is_any_ztscenario_detour);
+    }
+}
+
+fn with_all_ztscenario<R>(port: bool, body: impl FnOnce() -> R) -> R {
+    let _vanilla = (!port).then(VanillaScenario::new);
+    body()
+}
+
+struct MemoryGuard {
+    address: u32,
+    saved: Vec<u8>,
+}
+
+impl MemoryGuard {
+    fn new(address: u32, length: usize) -> Self {
+        let mut saved = vec![0u8; length];
+        unsafe { std::ptr::copy_nonoverlapping(address as *const u8, saved.as_mut_ptr(), length) };
+        Self { address, saved }
+    }
+
+    fn snapshot(&self) -> Vec<u8> {
+        let mut bytes = vec![0u8; self.saved.len()];
+        unsafe { std::ptr::copy_nonoverlapping(self.address as *const u8, bytes.as_mut_ptr(), bytes.len()) };
+        bytes
+    }
+
+    fn restore(&self) {
+        unsafe { std::ptr::copy_nonoverlapping(self.saved.as_ptr(), self.address as *mut u8, self.saved.len()) };
+    }
+}
+
+impl Drop for MemoryGuard {
+    fn drop(&mut self) {
+        self.restore();
+    }
+}
+
+struct TempFileGuard(std::path::PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn new_manager_with_vtable(vtable: u32) -> u32 {
+    let block = Box::leak(Box::new([0u32; MANAGER_WORDS]));
+    let this = block.as_ptr() as u32;
+    unsafe { CONSTRUCTOR.vanilla()(this as *const u32) };
+    save_to_memory(this, vtable);
+    this
+}
+
+/// BFSCENARIOMGR_LIFECYCLE_REAL_VS_PORT: end-to-end scenario lifecycle running manager, goal construction, rule evaluation,
+/// cash trigger, save and load together across both poles (all `ztscenario` detours off vs all on).
+///
+/// Builds a goal from a synthetic `.scn` whose rule is constant (`rulea=99`) and whose trigger adds `$5000` cash
+/// (`trulea=3, truleb=1, targa=5000`):
+/// 1. Ticks below the 1500 ms threshold (1000 ms) and asserts nothing happened.
+/// 2. Ticks past it (+600 ms) and asserts the goal completed and cash was paid once.
+/// 3. Ticks again (+1500 ms) and asserts cash was not paid a second time.
+/// 4. Saves, loads into a fresh manager, and asserts the goal state is restored and cash was not paid again (`loadState`
+///    runs the trigger with `completing=true`), then ticks the fresh manager once more.
+pub(crate) fn run_bfscenariomgr_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    const LIFECYCLE_SCN: &str = "\
+[goals]
+goal=paycash
+
+[paycash]
+rulea=99
+type=0
+value=1
+arga=5
+trulea=3
+truleb=1
+targa=5000
+";
+    const CASH_REWARD: f32 = 5000.0;
+
+    let test_name = "BFSCENARIOMGR_LIFECYCLE_REAL_VS_PORT";
+    let game_mgr = get_from_memory::<u32>(module_address(GLOBAL_ZTGAMEMGR_RVA));
+    if game_mgr == 0 {
+        return finish_test(test_name, vec!["GLOBAL_ZTGameMgr is null".to_string()], failure_log);
+    }
+
+    let game_mgr_guard = MemoryGuard::new(game_mgr, GAME_MGR_SIZE);
+    let _icons_guard = MemoryGuard::new(module_address(SCENARIO_ICONS_RVA), 16);
+    let config = SyntheticConfig::at_path("scenario/openzt_lifecycle/lifecycle.scn", LIFECYCLE_SCN);
+    let temp_file = TempFileGuard(std::env::temp_dir().join(format!("openzt_scenario_lifecycle_{}.bin", std::process::id())));
+    let temp_cpath = match CString::new(temp_file.0.to_string_lossy().into_owned()) {
+        Ok(path) => path,
+        Err(e) => return finish_test(test_name, vec![format!("temp path error: {e}")], failure_log),
+    };
+    let lifecycle_vtable = vtable_copy(&[
+        (slot::PREPARE, ZTSCENARIOMGR_PREPARE),
+        (slot::END, counting_end_scenario as *const () as usize as u32),
+    ]);
+
+    #[derive(PartialEq)]
+    struct PoleOutcome {
+        loaded: bool,
+        resumed: u32,
+        goals_initial: Vec<i32>,
+        tick1: u32,
+        states1: Vec<i32>,
+        end1: u32,
+        cash1: f32,
+        tick2: u32,
+        states2: Vec<i32>,
+        end2: u32,
+        cash2: f32,
+        gm_after_tick2: Vec<u8>,
+        tick3: u32,
+        states3: Vec<i32>,
+        end3: u32,
+        cash3: f32,
+        gm_after_tick3: Vec<u8>,
+        save_ok: bool,
+        saved_bytes: Vec<u8>,
+        load_ok: bool,
+        fresh_states: Vec<i32>,
+        fresh_observed: Vec<String>,
+        cash_after_load: f32,
+        gm_after_load: Vec<u8>,
+        cash_after_fresh_tick: f32,
+        gm_after_fresh_tick: Vec<u8>,
+        keys: Vec<String>,
+        dialogs: Vec<String>,
+        messages: Vec<(String, i32, u32, u32)>,
+    }
+
+    let mut failures = Vec::new();
+    let mut outcomes = Vec::new();
+    let initial_cash = get_from_memory::<f32>(game_mgr + GAME_MGR_CASH);
+
+    for (port, label) in poles() {
+        game_mgr_guard.restore();
+        let mgr = new_manager_with_vtable(lifecycle_vtable);
+        let fresh = new_manager_with_vtable(lifecycle_vtable);
+
+        scenario_key_recorder::begin_capture(3);
+        scenario_dialog_recorder::begin_capture();
+        display_message_recorder::begin_capture();
+
+        let run_result: Result<PoleOutcome, String> = with_all_ztscenario(port, || {
+            let loaded = unsafe { LOAD_SCENARIO_0.hooked()(mgr as *const u32, config.path_cstr().as_ptr()) };
+            let resumed = unsafe { RESUME_SCENARIO.hooked()(mgr as *const u32) } as u32 & 0xff;
+            let goals_initial: Vec<i32> = goal_vector(mgr).into_iter().map(goal_state).collect();
+
+            // 1. Tick below the 1500 ms threshold: nothing should happen.
+            END_CALLS.store(0, Ordering::SeqCst);
+            unsafe { UPDATE.hooked()(mgr as *const u32, 1000) };
+            let tick1 = get_from_memory::<u32>(mgr + mgr_offsets::TICK);
+            let states1: Vec<i32> = goal_vector(mgr).into_iter().map(goal_state).collect();
+            let end1 = END_CALLS.load(Ordering::SeqCst);
+            let cash1 = get_from_memory::<f32>(game_mgr + GAME_MGR_CASH);
+
+            // 2. Tick past 1500 ms (1000 + 600 = 1600): goal completes and cash is paid once.
+            unsafe { UPDATE.hooked()(mgr as *const u32, 600) };
+            let tick2 = get_from_memory::<u32>(mgr + mgr_offsets::TICK);
+            let states2: Vec<i32> = goal_vector(mgr).into_iter().map(goal_state).collect();
+            let end2 = END_CALLS.load(Ordering::SeqCst);
+            let cash2 = get_from_memory::<f32>(game_mgr + GAME_MGR_CASH);
+            let gm_after_tick2 = game_mgr_guard.snapshot();
+
+            // 3. Tick again past 1500 ms: goal is already complete so cash is not paid again.
+            unsafe { UPDATE.hooked()(mgr as *const u32, 1500) };
+            let tick3 = get_from_memory::<u32>(mgr + mgr_offsets::TICK);
+            let states3: Vec<i32> = goal_vector(mgr).into_iter().map(goal_state).collect();
+            let end3 = END_CALLS.load(Ordering::SeqCst);
+            let cash3 = get_from_memory::<f32>(game_mgr + GAME_MGR_CASH);
+            let gm_after_tick3 = game_mgr_guard.snapshot();
+
+            // 4. Save, then load into a fresh manager: state is restored and cash is not paid a second time.
+            io_redirect::begin_capture();
+            let save_ok = unsafe { SAVE.hooked()(mgr as *const u32, std::ptr::null()) };
+            let saved_bytes = io_redirect::end_capture();
+
+            std::fs::write(&temp_file.0, &saved_bytes).map_err(|e| format!("{label}: failed to write temp save: {e}"))?;
+            let file = unsafe { FOPEN.original()(temp_cpath.as_ptr() as u32, c"rb".as_ptr()) };
+            if file.is_null() {
+                return Err(format!("{label}: fopen failed"));
+            }
+            let load_ok = unsafe { LOAD.hooked()(fresh as *const u32, file, SAVE_VERSION) };
+            unsafe { FCLOSE.original()(file) };
+
+            let fresh_states: Vec<i32> = goal_vector(fresh).into_iter().map(goal_state).collect();
+            let fresh_observed = observe(fresh);
+            let cash_after_load = get_from_memory::<f32>(game_mgr + GAME_MGR_CASH);
+            let gm_after_load = game_mgr_guard.snapshot();
+
+            // Tick the loaded manager once more to confirm restored state does not re-pay cash either.
+            unsafe { UPDATE.hooked()(fresh as *const u32, 1500) };
+            let cash_after_fresh_tick = get_from_memory::<f32>(game_mgr + GAME_MGR_CASH);
+            let gm_after_fresh_tick = game_mgr_guard.snapshot();
+
+            Ok(PoleOutcome {
+                loaded,
+                resumed,
+                goals_initial,
+                tick1,
+                states1,
+                end1,
+                cash1,
+                tick2,
+                states2,
+                end2,
+                cash2,
+                gm_after_tick2,
+                tick3,
+                states3,
+                end3,
+                cash3,
+                gm_after_tick3,
+                save_ok,
+                saved_bytes,
+                load_ok,
+                fresh_states,
+                fresh_observed,
+                cash_after_load,
+                gm_after_load,
+                cash_after_fresh_tick,
+                gm_after_fresh_tick,
+                keys: Vec::new(),
+                dialogs: Vec::new(),
+                messages: Vec::new(),
+            })
+        });
+
+        let messages = display_message_recorder::end_capture();
+        let dialogs = scenario_dialog_recorder::end_capture();
+        let keys = scenario_key_recorder::end_capture();
+        reset(mgr);
+        reset(fresh);
+
+        match run_result {
+            Ok(mut outcome) => {
+                outcome.messages = messages;
+                outcome.dialogs = dialogs;
+                outcome.keys = keys;
+                outcomes.push((label, outcome));
+            }
+            Err(e) => failures.push(e),
+        }
+    }
+
+    if outcomes.len() == 2 {
+        let (real, port) = (&outcomes[0].1, &outcomes[1].1);
+
+        // Positive invariants on both poles so the test cannot pass by both sides returning early.
+        for &(label, ref out) in &outcomes {
+            if !out.loaded || out.resumed != 1 {
+                failures.push(format!("{label}: load/resume failed (loaded={}, resumed={})", out.loaded, out.resumed));
+            }
+            if out.goals_initial != [1, 0] {
+                failures.push(format!("{label}: expected initial goal states [1, 0] (timer, paycash), got {:?}", out.goals_initial));
+            }
+            if out.tick1 != 1000 || out.states1 != [1, 0] || out.end1 != 0 || out.cash1 != initial_cash {
+                failures.push(format!(
+                    "{label}: sub-threshold tick changed state (tick={}, states={:?}, end={}, cash={} vs initial={})",
+                    out.tick1, out.states1, out.end1, out.cash1, initial_cash
+                ));
+            }
+            let expected_paid = initial_cash + CASH_REWARD;
+            if out.tick2 != 0 || out.states2 != [1, 1] || out.end2 != 1 || out.cash2 != expected_paid {
+                failures.push(format!(
+                    "{label}: completion tick mismatch (tick={}, states={:?}, end={}, cash={} vs expected={})",
+                    out.tick2, out.states2, out.end2, out.cash2, expected_paid
+                ));
+            }
+            if out.tick3 != 0 || out.states3 != [1, 1] || out.end3 != 2 || out.cash3 != expected_paid || out.gm_after_tick3 != out.gm_after_tick2 {
+                failures.push(format!(
+                    "{label}: repeat tick paid again or mutated state (tick={}, states={:?}, end={}, cash={} vs expected={})",
+                    out.tick3, out.states3, out.end3, out.cash3, expected_paid
+                ));
+            }
+            if !out.save_ok || out.saved_bytes.is_empty() || !out.load_ok {
+                failures.push(format!(
+                    "{label}: save/load failed (save_ok={}, bytes={}, load_ok={})",
+                    out.save_ok, out.saved_bytes.len(), out.load_ok
+                ));
+            }
+            if out.fresh_states != [1, 1] || out.cash_after_load != expected_paid || out.gm_after_load != out.gm_after_tick3 {
+                failures.push(format!(
+                    "{label}: load did not restore state cleanly or re-paid cash (fresh_states={:?}, cash={} vs expected={})",
+                    out.fresh_states, out.cash_after_load, expected_paid
+                ));
+            }
+            if out.cash_after_fresh_tick != expected_paid || out.gm_after_fresh_tick != out.gm_after_load {
+                failures.push(format!(
+                    "{label}: ticking loaded manager re-paid cash (cash={} vs expected={})",
+                    out.cash_after_fresh_tick, expected_paid
+                ));
+            }
+            if !out.keys.is_empty() || !out.dialogs.is_empty() || !out.messages.is_empty() {
+                failures.push(format!(
+                    "{label}: unexpected side effects (keys={:?}, dialogs={:?}, messages={:?})",
+                    out.keys, out.dialogs, out.messages
+                ));
+            }
+        }
+
+        // Real-vs-port equality across every step.
+        if real.saved_bytes != port.saved_bytes {
+            failures.push(format!("saved bytes differ: real {} bytes vs port {} bytes", real.saved_bytes.len(), port.saved_bytes.len()));
+        }
+        compare("fresh manager after load", &real.fresh_observed, &port.fresh_observed, &mut failures);
+        if real.gm_after_tick2 != port.gm_after_tick2 {
+            let diff = real.gm_after_tick2.iter().zip(&port.gm_after_tick2).filter(|(a, b)| a != b).count();
+            failures.push(format!("ZTGameMgr after completion tick differs in {diff} bytes"));
+        }
+        if real.gm_after_tick3 != port.gm_after_tick3 {
+            let diff = real.gm_after_tick3.iter().zip(&port.gm_after_tick3).filter(|(a, b)| a != b).count();
+            failures.push(format!("ZTGameMgr after repeat tick differs in {diff} bytes"));
+        }
+        if real.gm_after_load != port.gm_after_load {
+            let diff = real.gm_after_load.iter().zip(&port.gm_after_load).filter(|(a, b)| a != b).count();
+            failures.push(format!("ZTGameMgr after load differs in {diff} bytes"));
+        }
+        if real != port && failures.is_empty() {
+            failures.push("real and port lifecycle outcomes differed".to_string());
+        }
+    }
+
     finish_test(test_name, failures, failure_log)
 }
