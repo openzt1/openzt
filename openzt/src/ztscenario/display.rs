@@ -77,10 +77,11 @@ mod changed_offsets {
     pub const CHANGED: u32 = 0x14;
 }
 
-/// A UI element's flags word, and the bit `restoreUI` clears.
+/// A UI element's flags word, and the mask `hideElement` (`0x61c1bf`) sets to mark an element as hidden by the scenario
+/// (not the grayed flag, which is bit `0x13` and is cleared via `ELEMENT_ENABLE_SLOT`).
 const ELEMENT_FLAGS: u32 = 0x7c;
-const ELEMENT_FLAG_GRAYED: u32 = 0x10;
-/// `UIElement`'s vtable slot `restoreUI` calls with 0 on every changed element.
+const ELEMENT_FLAG_SCENARIO_HIDDEN: u32 = 0x10;
+/// `UIElement`'s `setGlobalGrayed` vtable slot, which `restoreUI` calls with 0 on every changed element.
 const ELEMENT_ENABLE_SLOT: u32 = 0x70;
 
 /// `BFScenarioGoal`'s vtable slots, as byte offsets.
@@ -210,7 +211,7 @@ pub(crate) unsafe fn restore_ui() {
         let element = unsafe { GET_ELEMENT_0.hooked()(ui as *const u32, get_from_memory::<i32>(node + changed_offsets::ELEMENT_ID)) } as u32;
         if element != 0 && get_from_memory::<u32>(node + changed_offsets::CHANGED) & 1 != 0 {
             unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(element, ELEMENT_ENABLE_SLOT)(element, 0) };
-            save_to_memory(element + ELEMENT_FLAGS, get_from_memory::<u32>(element + ELEMENT_FLAGS) & !ELEMENT_FLAG_GRAYED);
+            save_to_memory(element + ELEMENT_FLAGS, get_from_memory::<u32>(element + ELEMENT_FLAGS) & !ELEMENT_FLAG_SCENARIO_HIDDEN);
         }
         node = tree_next(node);
     }

@@ -391,3 +391,53 @@ pub(crate) fn run_ztresearchmgr_is_completed_test(failure_log: &mut Option<std::
     write_note(failure_log, test_name, &format!("{} ids, {completed} completed", ids.len()));
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTSCENARIOEVAL_EVAL02_OOB_ARGB`: port-only test of `eval02` when `argb` is outside `0..=3` (`-1`, `4`, `i32::MAX`).
+/// Vanilla indexes past the four-entry table at `0x639280` and may crash, so it is not called here. The port treats an
+/// out-of-range `argb` as a name that matches nothing (`ruleb` 0 and 3 still count by id; 1 and 2 count nothing).
+pub(crate) fn run_ztscenarioeval_eval02_oob_argb_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENARIOEVAL_EVAL02_OOB_ARGB";
+    let world = collect_world_values();
+    let Some(&live_type_id) = world.entity_type_ids.iter().next() else {
+        return finish_test(test_name, vec!["the live zoo has no entity types".to_string()], failure_log);
+    };
+
+    let fixture = GoalFixture::new();
+    let mut failures: Vec<String> = Vec::new();
+    let mut nonzero = 0usize;
+
+    for arga in [live_type_id, NO_MATCH] {
+        // Baseline id-only count using an in-range argb.
+        fixture.set(Case { rulea: RULEA_ENTITY_COUNT, ruleb: 0, arga, argb: 0, value: 0 }, 0, 0);
+        let expected_id_count = run_port(fixture.goal);
+        if arga == live_type_id && expected_id_count <= 0 {
+            failures.push(format!("expected positive id count for live entity type {live_type_id}, got {expected_id_count}"));
+        }
+
+        for argb in [-1, 4, i32::MAX] {
+            let expected_by_ruleb = [
+                (0, expected_id_count),
+                (1, 0),
+                (2, 0),
+                (3, expected_id_count),
+                (4, 0),
+            ];
+            for (ruleb, expected) in expected_by_ruleb {
+                let case = Case { rulea: RULEA_ENTITY_COUNT, ruleb, arga, argb, value: 0 };
+                fixture.set(case, 0, 0);
+                let actual = run_port(fixture.goal);
+                if actual != 0 {
+                    nonzero += 1;
+                }
+                if actual != expected {
+                    failures.push(format!("{case:?}: expected {expected}, got {actual}"));
+                }
+            }
+        }
+    }
+
+    if nonzero == 0 {
+        failures.push("every out-of-range argb case returned 0; id-matching branches were not exercised".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
+}

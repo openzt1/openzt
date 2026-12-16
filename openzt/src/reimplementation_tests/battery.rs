@@ -74,7 +74,6 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTAWARDMGR_ADD_AWARD_SAVE_LOAD", run: tests::ztawardmgr::run_awardmgr_add_award_save_load_test },
             RegisteredTest { name: "ZTAWARDMGR_START", run: tests::ztawardmgr::run_awardmgr_start_test },
             RegisteredTest { name: "ZTAWARDMGR_GET_AWARD", run: tests::ztawardmgr::run_awardmgr_get_award_test },
-            RegisteredTest { name: "ZTSCENARIOSIMPLEGOAL_EVAL_AWARD_COUNT", run: tests::ztscenariosimplegoal::run_ztscenariosimplegoal_eval_award_count_test },
             // ZTShowScriptMgr save/load wire format - independent of any live zoo/manager state, so these
             // run from the early battery alongside the award tests above.
             RegisteredTest { name: "ZTSHOWSCRIPTMGR_SAVE_LOAD_ROUNDTRIP_LIVE", run: tests::ztshowscriptmgr::run_ztshowscriptmgr_save_load_roundtrip_live_test },
@@ -1374,9 +1373,6 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTADVTERRAINMGR_START", run: tests::ztadvterrainmgr::run_ztadvterrainmgr_start_test },
             RegisteredTest { name: "ZTADVTERRAINMGR_UPDATE", run: tests::ztadvterrainmgr::run_ztadvterrainmgr_update_test },
             RegisteredTest { name: "ZTGUEST_MEGATILE_METHODS_LIVE", run: tests::ztguest::run_ztguest_megatile_methods_live_test },
-            // Re-run: the early-phase call in `early_tests` skips gracefully (GLOBAL_ZTGameMgr isn't
-            // initialized yet at that injection point) - retry now that run_load_live_zoo has guaranteed a
-            // live one.
             RegisteredTest { name: "ZTSCENARIOSIMPLEGOAL_EVAL_AWARD_COUNT", run: tests::ztscenariosimplegoal::run_ztscenariosimplegoal_eval_award_count_test },
             RegisteredTest { name: "ZTAWARDMGR_SHOW_AWARDS", run: tests::ztawardmgr::run_awardmgr_show_awards_test },
             RegisteredTest { name: "ZTSCENARIO_DETOURS_ENABLED", run: tests::ztscenariosimplegoal::run_ztscenario_detours_enabled_test },
@@ -1384,6 +1380,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSCENARIO_SHOW_TRICKS_REAL_VS_PORT", run: tests::ztscenariosimplegoal::run_ztscenario_show_tricks_test },
             RegisteredTest { name: "ZTSCENARIOEVAL_DETOURS_ENABLED", run: tests::ztscenarioeval::run_ztscenarioeval_detours_enabled_test },
             RegisteredTest { name: "ZTSCENARIOEVAL_REAL_VS_PORT", run: tests::ztscenarioeval::run_ztscenarioeval_real_vs_port_test },
+            RegisteredTest { name: "ZTSCENARIOEVAL_EVAL02_OOB_ARGB", run: tests::ztscenarioeval::run_ztscenarioeval_eval02_oob_argb_test },
             RegisteredTest { name: "ZTSCENARIOEVAL_RESEARCH_REAL_VS_PORT", run: tests::ztscenarioeval::run_ztscenarioeval_research_test },
             RegisteredTest { name: "ZTRESEARCHMGR_IS_COMPLETED_REAL_VS_PORT", run: tests::ztscenarioeval::run_ztresearchmgr_is_completed_test },
             RegisteredTest { name: "ZTSCENARIOGOALS_DETOURS_ENABLED", run: tests::ztscenariogoals::run_ztscenariogoals_detours_enabled_test },

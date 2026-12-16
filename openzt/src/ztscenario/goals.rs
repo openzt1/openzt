@@ -184,14 +184,14 @@ fn module_address(rva: u32) -> u32 {
 /// `getInt` over `out`, which is zeroed first the way vanilla's constructors do. Returns whether the key was found.
 unsafe fn load_int(config: u32, section: u32, key_rva: u32, out: u32) -> bool {
     save_to_memory(out, 0i32);
-    unsafe { GET_INT.original()(config as *const u32, section, module_address(key_rva), out as *const u32) }
+    unsafe { GET_INT.hooked()(config as *const u32, section, module_address(key_rva), out as *const u32) }
 }
 
 /// `BFApp::buildString(app, &text, id, args...)` into a vanilla string. The call is `cdecl` and variadic, so the caller
 /// pushes exactly the arguments the format takes and cleans up after the call.
 pub(super) unsafe fn build_text(id: u32, args: &[i32]) -> VanillaString {
     let text = VanillaString::rvo_target();
-    let app = unsafe { GET_APP.original()() };
+    let app = unsafe { GET_APP.hooked()() };
     let address = BUILD_STRING.address;
     unsafe {
         match *args {
@@ -256,7 +256,7 @@ pub(crate) unsafe fn construct_simple(this: u32, config: u32, section: u32, skip
 /// Reads a string-valued key (`getString`), the pointer it yields lives in the config. `None` when absent or empty.
 unsafe fn load_string(config: u32, section: u32, key_rva: u32) -> Option<u32> {
     let mut value = 0u32;
-    let found = unsafe { GET_STRING.original()(config as *const u32, section as *const u32, module_address(key_rva) as *const u32, &raw mut value as *const u32) };
+    let found = unsafe { GET_STRING.hooked()(config as *const u32, section as *const u32, module_address(key_rva) as *const u32, &raw mut value as *const u32) };
     (found && value != 0).then_some(value)
 }
 
@@ -273,13 +273,13 @@ pub(crate) unsafe fn construct_timer(this: u32, config: u32) -> u32 {
 
     let section = module_address(SECTION_DURATION_RVA);
     let mut loaded = 0i32;
-    if unsafe { GET_INT.original()(config as *const u32, section, module_address(KEY_NUMMONTHS_RVA), &raw mut loaded as *const u32) } {
+    if unsafe { GET_INT.hooked()(config as *const u32, section, module_address(KEY_NUMMONTHS_RVA), &raw mut loaded as *const u32) } {
         save_to_memory(this + MONTHS, loaded);
     }
-    if unsafe { GET_INT.original()(config as *const u32, section, module_address(KEY_DISPLAY_RVA), &raw mut loaded as *const u32) } {
+    if unsafe { GET_INT.hooked()(config as *const u32, section, module_address(KEY_DISPLAY_RVA), &raw mut loaded as *const u32) } {
         save_to_memory(this + DISPLAY, 1u8);
     }
-    if unsafe { GET_INT.original()(config as *const u32, section, module_address(KEY_TEXT_RVA), &raw mut loaded as *const u32) } {
+    if unsafe { GET_INT.hooked()(config as *const u32, section, module_address(KEY_TEXT_RVA), &raw mut loaded as *const u32) } {
         let months = get_from_memory::<i32>(this + MONTHS);
         unsafe { assign_formatted_text(this + TEXT, loaded as u32, &[months]) };
     }
@@ -303,7 +303,7 @@ pub(crate) unsafe fn construct_group(this: u32, config: u32, section: u32) -> u3
     unsafe { load_int(config, section, KEY_OPTIONAL_RVA, this + OPTIONAL) };
 
     let mut names = PoolVec::sized(4);
-    unsafe { GET_STRING_LIST.original()(config as *const u32, names.out_pointer() as *mut u32, section as *const i8, module_address(KEY_CHILD_RVA) as *const i8) };
+    unsafe { GET_STRING_LIST.hooked()(config as *const u32, names.out_pointer() as *mut u32, section as *const i8, module_address(KEY_CHILD_RVA) as *const i8) };
     let [begin, end, _] = names.words();
     for index in 0..(end.wrapping_sub(begin) as i32 >> 2).max(0) as u32 {
         let name = get_from_memory::<u32>(begin + index * 4);

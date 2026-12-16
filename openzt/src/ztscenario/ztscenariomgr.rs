@@ -13,9 +13,8 @@
 //! | `endScenario` | ends the scenario, picks the result string from the loaded path and offers the next scenario |
 //! | `setCash(amount)`, `addCash(amount)` | adjust the zoo's cash |
 //!
-//! `commonSetup`, `getName`, `getExpansionLocked` and `getDefaultExpansionID` have no `generated.rs` entry (the names come
-//! from the macOS build), so this module declares them itself. `commonSetup` takes two stack arguments, the config section
-//! and key its trigger list lives under, although `generated.rs` declares it with none.
+//! `getName`, `getExpansionLocked` and `getDefaultExpansionID` are `BFScenarioMgr` config readers ported here alongside
+//! `commonSetup`, which calls them.
 
 use std::ffi::c_void;
 

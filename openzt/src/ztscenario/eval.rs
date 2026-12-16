@@ -93,8 +93,9 @@ const BUILDING_NAME_RVAS: [u32; 10] = [
     0x0064_6680 - 0x40_0000,
     0x0064_6650 - 0x40_0000,
 ];
-/// `PTR_DAT_00639280`: the entity name `eval02` matches, one `const char*` per `argb`.
+/// `PTR_DAT_00639280`: the entity name `eval02` matches, four `const char*`s (`m`, `f`, `p`, `y`) indexed by `argb`.
 const ENTITY_NAME_TABLE_RVA: u32 = 0x0063_9280 - 0x40_0000;
+const ENTITY_NAME_TABLE_LEN: usize = 4;
 /// The single-precision constant `getChildAdmissionPrice` multiplies the adult price by (0.5).
 const CHILD_ADMISSION_FACTOR_RVA: u32 = 0x0063_0d54 - 0x40_0000;
 
@@ -263,16 +264,24 @@ fn entity_type_id(entity_type: u32) -> u32 {
 
 /// `eval02`: entities whose type id is `arga` and/or whose type name is the `argb`th table entry, combined by `ruleb`
 /// (0 id, 1 name, 2 both, 3 either).
+/// An `argb` outside `0..=3` is treated as a name that matches nothing (so `ruleb` 0 and 3 still count by id, and 1
+/// and 2 count nothing): vanilla indexes past the four-entry table at `0x639280` and reads an unrelated word as `char*`.
 pub(crate) fn eval02(goal: u32) -> i32 {
+    let arga = field(goal, simple_offsets::ARGA) as u32;
+    let argb = field(goal, simple_offsets::ARGB);
+    let ruleb = field(goal, simple_offsets::RULEB);
+    let wanted_name = usize::try_from(argb)
+        .ok()
+        .filter(|&index| index < ENTITY_NAME_TABLE_LEN)
+        .map(|index| get_from_memory::<u32>(base() + ENTITY_NAME_TABLE_RVA + (index as u32) * 4));
     let mut count = 0i32;
     for index in 0..world_entity_count() {
         let Some(entity_type) = world_entity_type(world_entity(index)) else {
             continue;
         };
-        let id_matches = entity_type_id(entity_type) == field(goal, simple_offsets::ARGA) as u32;
-        let wanted_name = get_from_memory::<u32>(base() + ENTITY_NAME_TABLE_RVA + (field(goal, simple_offsets::ARGB) as u32).wrapping_mul(4));
-        let name_matches = object_bytes(entity_type + entity_offsets::TYPE_NAME) == c_string_bytes(wanted_name);
-        count += match field(goal, simple_offsets::RULEB) {
+        let id_matches = entity_type_id(entity_type) == arga;
+        let name_matches = wanted_name.is_some_and(|name| object_bytes(entity_type + entity_offsets::TYPE_NAME) == c_string_bytes(name));
+        count += match ruleb {
             0 => id_matches as i32,
             1 => name_matches as i32,
             2 => (id_matches && name_matches) as i32,
@@ -427,11 +436,11 @@ pub(crate) fn eval09(goal: u32) -> i32 {
 }
 
 fn ui_element(id: i32) -> u32 {
-    unsafe { GET_ELEMENT_0.original()((base() + GLOBAL_BFUIMGR_RVA) as *const u32, id) as u32 }
+    unsafe { GET_ELEMENT_0.hooked()((base() + GLOBAL_BFUIMGR_RVA) as *const u32, id) as u32 }
 }
 
 fn trigger_element_enabled(id: i32) -> bool {
-    low_byte_bool(unsafe { CHECK_TRIGGER_ELE.original()(id) })
+    low_byte_bool(unsafe { CHECK_TRIGGER_ELE.hooked()(id) })
 }
 
 /// `eval10`: the goal's value while UI element `arga` is shown (`ruleb` 0) or its trigger flag is set (other `ruleb`).
@@ -464,13 +473,13 @@ pub(crate) fn eval11(goal: u32) -> u32 {
         return selection;
     }
     let mut wanted = [0u8; 512];
-    let app = unsafe { GET_APP.original()() };
+    let app = unsafe { GET_APP.hooked()() };
     let length = unsafe { LOAD_STRING.hooked()(app, field(goal, simple_offsets::ARGB) as u32 as *const u32, wanted.as_mut_ptr()) } as i32;
     if length <= 0 {
         return NOT_SELECTED;
     }
     let item = VanillaString::new("");
-    let found = unsafe { GET_ITEM_STRING.original()(element as *const u32, selection as i32, item.as_ptr()) };
+    let found = unsafe { GET_ITEM_STRING.hooked()(element as *const u32, selection as i32, item.as_ptr()) };
     if !found {
         return NOT_SELECTED;
     }
