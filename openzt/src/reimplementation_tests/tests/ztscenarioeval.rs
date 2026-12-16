@@ -39,6 +39,7 @@ use crate::{
     reimplementation_tests::{harness::finish_test, synthetic_config::SyntheticConfig},
     util::{get_from_memory, save_to_memory, virtual_method},
     vanilla_list,
+    vanilla_string::{c_string_bytes, object_bytes},
     ztanimal::ZTAnimal,
     ztawardmgr::{self, live_support as award_live_support},
     ztscenario::{
@@ -46,6 +47,8 @@ use crate::{
         goals::simple_offsets,
         live_support as scenario_live_support,
         manager::{clear_tree, node_offsets, tree_next},
+        triggers::ANIMAL_NAMES,
+        ztscenariomgr::scenario_paths,
     },
 };
 
@@ -909,5 +912,102 @@ pub(crate) fn run_ztscenarioeval_eval11_listbox_test(failure_log: &mut Option<st
     if index_hits < 4 || matched_hits < 3 {
         failures.push(format!("insufficient branch coverage: index_hits={index_hits}, matched_hits={matched_hits}"));
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// ZTSCENARIO_LOOKUP_TABLES_MATCH_VANILLA: compares every Rust constant lookup table that replaced a vanilla
+/// `zoo.exe` address table (`eval::ENTITY_NAMES`, `triggers::ANIMAL_NAMES`, `ztscenariomgr::scenario_paths`,
+/// `eval::BUILDING_NAMES`) byte-for-byte (exact, case-sensitive) against the live values in the running game.
+pub(crate) fn run_ztscenario_lookup_tables_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENARIO_LOOKUP_TABLES_MATCH_VANILLA";
+    let base = get_module_base("zoo.exe") as u32;
+    let mut failures = Vec::new();
+
+    // 1. eval02 entity names at 0x0063_9280 (four `const char*` pointers).
+    const ENTITY_NAME_TABLE_RVA: u32 = 0x0063_9280 - 0x40_0000;
+    for (index, &expected) in ENTITY_NAMES.iter().enumerate() {
+        let ptr = get_from_memory::<u32>(base + ENTITY_NAME_TABLE_RVA + (index as u32) * 4);
+        if ptr == 0 {
+            failures.push(format!("ENTITY_NAMES[{index}]: vanilla pointer at 0x{:08x} is null", 0x0063_9280 + index * 4));
+            continue;
+        }
+        let vanilla = c_string_bytes(ptr);
+        if vanilla != expected {
+            failures.push(format!(
+                "ENTITY_NAMES[{index}]: rust={:?} != vanilla={:?}",
+                String::from_utf8_lossy(expected),
+                String::from_utf8_lossy(&vanilla),
+            ));
+        }
+    }
+
+    // 2. trigger05 animal names at 0x0063_cf68 (three `const char*` pointers).
+    const ANIMAL_NAME_TABLE_RVA: u32 = 0x0063_cf68 - 0x40_0000;
+    for (index, &expected) in ANIMAL_NAMES.iter().enumerate() {
+        let ptr = get_from_memory::<u32>(base + ANIMAL_NAME_TABLE_RVA + (index as u32) * 4);
+        if ptr == 0 {
+            failures.push(format!("ANIMAL_NAMES[{index}]: vanilla pointer at 0x{:08x} is null", 0x0063_cf68 + index * 4));
+            continue;
+        }
+        let vanilla = c_string_bytes(ptr);
+        if vanilla != expected {
+            failures.push(format!(
+                "ANIMAL_NAMES[{index}]: rust={:?} != vanilla={:?}",
+                String::from_utf8_lossy(expected),
+                String::from_utf8_lossy(&vanilla),
+            ));
+        }
+    }
+
+    // 3. endScenario campaign paths (seven pointer globals holding `const char*`).
+    let campaign_paths = [
+        ("SCN01A", scenario_paths::SCN01A, 0x0064_60e8u32),
+        ("SCN01", scenario_paths::SCN01, 0x0064_60ecu32),
+        ("SCN02", scenario_paths::SCN02, 0x0064_610cu32),
+        ("SCN19", scenario_paths::SCN19, 0x0064_6188u32),
+        ("SCN27", scenario_paths::SCN27, 0x0064_61a8u32),
+        ("SCN28", scenario_paths::SCN28, 0x0064_612cu32),
+        ("SCN28B", scenario_paths::SCN28B, 0x0064_614cu32),
+    ];
+    for (label, expected, address) in campaign_paths {
+        let ptr = get_from_memory::<u32>(base + (address - 0x40_0000));
+        if ptr == 0 {
+            failures.push(format!("scenario_paths::{label}: vanilla pointer at 0x{address:08x} is null"));
+            continue;
+        }
+        let vanilla = c_string_bytes(ptr);
+        if vanilla != expected.to_bytes() {
+            failures.push(format!(
+                "scenario_paths::{label}: rust={:?} != vanilla={:?}",
+                String::from_utf8_lossy(expected.to_bytes()),
+                String::from_utf8_lossy(&vanilla),
+            ));
+        }
+    }
+
+    // 4. eval12 building class names (ten runtime-constructed `std::string` globals).
+    const BUILDING_NAME_ADDRESSES: [u32; 10] = [
+        0x0064_66a0,
+        0x0064_6700,
+        0x0064_66e0,
+        0x0064_66c0,
+        0x0064_6670,
+        0x0064_66f0,
+        0x0064_66b0,
+        0x0064_6690,
+        0x0064_6680,
+        0x0064_6650,
+    ];
+    for (index, (&expected, &address)) in BUILDING_NAMES.iter().zip(BUILDING_NAME_ADDRESSES.iter()).enumerate() {
+        let vanilla = object_bytes(base + (address - 0x40_0000));
+        if vanilla != expected {
+            failures.push(format!(
+                "BUILDING_NAMES[{index}] (0x{address:08x}): rust={:?} != vanilla={:?}",
+                String::from_utf8_lossy(expected),
+                String::from_utf8_lossy(&vanilla),
+            ));
+        }
+    }
+
     finish_test(test_name, failures, failure_log)
 }

@@ -448,6 +448,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZOOSTATUS_OVERRIDE", run: tests::zoostatus::run_zoostatus_override_test },
             RegisteredTest { name: "ZOOSTATUS_SAVE_LOAD", run: tests::zoostatus::run_zoostatus_save_load_test },
             RegisteredTest { name: "ZOOSTATUS_LOAD_LEGACY", run: tests::zoostatus::run_zoostatus_load_legacy_test },
+            RegisteredTest { name: "ZTSCENARIO_LOOKUP_TABLES_MATCH_VANILLA", run: tests::ztscenarioeval::run_ztscenario_lookup_tables_test },
         ]);
         tests
     }

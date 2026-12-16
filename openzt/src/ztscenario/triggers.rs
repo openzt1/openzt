@@ -54,7 +54,7 @@ use crate::{
     pool_vec::PoolVec,
     util::{get_from_memory, low_byte_bool, virtual_method},
     vanilla_list,
-    vanilla_string::{c_string_bytes, object_bytes, VanillaString},
+    vanilla_string::{object_bytes, VanillaString},
     ztanimaltype,
     ztanimaltype_config::int_list,
 };
@@ -67,8 +67,8 @@ const GLOBAL_ZTAWARDMGR_RVA: u32 = 0x0063_90e8 - 0x40_0000;
 const GLOBAL_ZTRESEARCHMGR_RVA: u32 = 0x0063_9010 - 0x40_0000;
 /// The key `"id"`, which every section of an id list holds its values under.
 const KEY_ID_RVA: u32 = 0x0063_8d88 - 0x40_0000;
-/// `PTR_DAT_0063cf68`: the three type names trigger 5 chooses between, one `const char*` per `truleb`.
-const ANIMAL_NAME_TABLE_RVA: u32 = 0x0063_cf68 - 0x40_0000;
+/// The three animal type names trigger 5 chooses between by `truleb` (vanilla `PTR_DAT_0063cf68`).
+pub(crate) const ANIMAL_NAMES: [&[u8]; 3] = [b"m", b"f", b"y"];
 
 /// Vtable slots of a `UIElement`.
 mod element_slot {
@@ -472,10 +472,12 @@ pub(crate) unsafe fn trigger04(this: u32, completing: bool) {
     }
 }
 
-/// Whether the type's name is trigger 5's `PTR_DAT_0063cf68[kind]`.
+/// Whether the type's name is trigger 5's `ANIMAL_NAMES[kind]`.
 fn animal_name_matches(entity_type: u32, kind: i32) -> bool {
-    let wanted = get_from_memory::<u32>(base() + ANIMAL_NAME_TABLE_RVA + kind as u32 * 4);
-    object_bytes(entity_type + type_field::NAME) == c_string_bytes(wanted)
+    usize::try_from(kind)
+        .ok()
+        .and_then(|index| ANIMAL_NAMES.get(index))
+        .is_some_and(|&wanted| object_bytes(entity_type + type_field::NAME) == wanted)
 }
 
 unsafe fn delete_entity(entity: u32) {

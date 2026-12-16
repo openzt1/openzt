@@ -16,7 +16,7 @@
 //! `getName`, `getExpansionLocked` and `getDefaultExpansionID` are `BFScenarioMgr` config readers ported here alongside
 //! `commonSetup`, which calls them.
 
-use std::ffi::c_void;
+use std::ffi::{CStr, c_void};
 
 use openzt_detour::{
     generated::{
@@ -116,15 +116,17 @@ const RESULT_ELEMENT_BASE: u32 = 0xb090;
 const RESULT_TEXT_ID_RVA: u32 = 0x0063_b944 - 0x40_0000;
 const RESULT_CONTROL_ID_RVA: u32 = 0x0063_885a - 0x40_0000;
 
-/// The pointer variables holding the hard-coded scenarios `endScenario` recognises.
-mod scenario_paths {
-    pub const SCN01A: u32 = 0x0064_60e8;
-    pub const SCN01: u32 = 0x0064_60ec;
-    pub const SCN02: u32 = 0x0064_610c;
-    pub const SCN19: u32 = 0x0064_6188;
-    pub const SCN27: u32 = 0x0064_61a8;
-    pub const SCN28: u32 = 0x0064_612c;
-    pub const SCN28B: u32 = 0x0064_614c;
+/// The hard-coded campaign scenario paths `endScenario` recognises (vanilla pointer globals at `0x6460e8..=0x6461a8`).
+pub(crate) mod scenario_paths {
+    use std::ffi::CStr;
+
+    pub const SCN01A: &CStr = c"scenario/scn01a/scn01a.scn";
+    pub const SCN01: &CStr = c"scenario/scn01/scn01.scn";
+    pub const SCN02: &CStr = c"scenario/scn02/scn02.scn";
+    pub const SCN19: &CStr = c"scenario/scn19/scn19.scn";
+    pub const SCN27: &CStr = c"scenario/scn27/scn27.scn";
+    pub const SCN28: &CStr = c"scenario/scn28/scn28.scn";
+    pub const SCN28B: &CStr = c"scenario/scn28b/scn28b.scn";
 }
 
 /// Freelist head of the size class the resource search tree's head node (`0x14` bytes) belongs to.
@@ -338,41 +340,41 @@ struct EndChoice {
     message_base: u32,
     /// A "yes" answer shows element `0x1a` for one of the campaign scenarios the table names, `0x20` for any other path.
     known_scenario: bool,
-    /// The pointer variable (as an address) holding the next scenario's path, or 0.
-    next_scenario: u32,
+    /// The next scenario's path as a C string, or `None`.
+    next_scenario: Option<&'static CStr>,
 }
 
 /// `endScenario`'s choice from the loaded scenario's `path` and the installed expansions (`has_expansion(n)` answers for 1 and 2).
-fn choose_end(path: &[u8], has_expansion: impl Fn(u32) -> bool, path_of: impl Fn(u32) -> Vec<u8>) -> EndChoice {
+fn choose_end(path: &[u8], has_expansion: impl Fn(u32) -> bool) -> EndChoice {
     use scenario_paths::*;
-    let is = |variable: u32| path == path_of(variable).as_slice();
+    let is = |candidate: &CStr| path == candidate.to_bytes();
     // Each arm: (message base, known_scenario, next scenario).
     let (message_base, known_scenario, next_scenario) = if is(SCN01A) {
-        (0x3ee8, true, SCN01)
+        (0x3ee8, true, Some(SCN01))
     } else if is(SCN01) {
-        (0x3ee8, true, SCN02)
+        (0x3ee8, true, Some(SCN02))
     } else if is(SCN02) {
         if has_expansion(1) {
-            (0x3ee8, true, SCN19)
+            (0x3ee8, true, Some(SCN19))
         } else if has_expansion(2) {
-            (0x3ee8, true, SCN27)
+            (0x3ee8, true, Some(SCN27))
         } else {
-            (0x3ee6, true, 0)
+            (0x3ee6, true, None)
         }
     } else if is(SCN19) {
         if has_expansion(2) {
-            (0x3ee8, true, SCN27)
+            (0x3ee8, true, Some(SCN27))
         } else {
-            (0x3ee6, true, 0)
+            (0x3ee6, true, None)
         }
     } else if is(SCN27) {
-        (0x3ee8, true, SCN28)
+        (0x3ee8, true, Some(SCN28))
     } else if is(SCN28) {
-        (0x3ee8, true, SCN28B)
+        (0x3ee8, true, Some(SCN28B))
     } else if is(SCN28B) {
-        (0x3ee6, true, 0)
+        (0x3ee6, true, None)
     } else {
-        (0x3ee4, false, 0)
+        (0x3ee4, false, None)
     };
     EndChoice { message_base, known_scenario, next_scenario }
 }
@@ -432,7 +434,7 @@ pub(crate) unsafe fn end_scenario(this: u32) -> u32 {
     unsafe { restore_ui() };
 
     let path = string_object_bytes(this + PATH);
-    let choice = choose_end(&path, |number| unsafe { has_installed_expansion(number) }, |variable| c_string_bytes(pointer_global(variable)));
+    let choice = choose_end(&path, |number| unsafe { has_installed_expansion(number) });
     let lost = get_from_memory::<u32>(this + STATE) != 1;
     let message = choice.message_base + lost as u32;
 
@@ -455,15 +457,12 @@ pub(crate) unsafe fn end_scenario(this: u32) -> u32 {
                 virtual_method::<unsafe extern "thiscall" fn(u32)>(element, element_slot::SHOW)(element);
             }
         }
-    } else if choice.next_scenario != 0 {
-        let next = pointer_global(choice.next_scenario);
-        if next != 0 {
-            unsafe {
-                show_busy_cursor();
-                virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(this, slot::LOAD_PATH)(this, next);
-                hide_busy_cursor();
-                virtual_method::<unsafe extern "thiscall" fn(u32, i32)>(this, slot::BEGIN)(this, -1);
-            }
+    } else if let Some(next) = choice.next_scenario {
+        unsafe {
+            show_busy_cursor();
+            virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(this, slot::LOAD_PATH)(this, next.as_ptr() as u32);
+            hide_busy_cursor();
+            virtual_method::<unsafe extern "thiscall" fn(u32, i32)>(this, slot::BEGIN)(this, -1);
         }
     }
     1
@@ -839,45 +838,31 @@ pub(crate) mod live_support {
 mod tests {
     use super::*;
 
-    const PATHS: [(u32, &[u8]); 7] = [
-        (scenario_paths::SCN01A, b"scenario/scn01a/scn01a.scn"),
-        (scenario_paths::SCN01, b"scenario/scn01/scn01.scn"),
-        (scenario_paths::SCN02, b"scenario/scn02/scn02.scn"),
-        (scenario_paths::SCN19, b"scenario/scn19/scn19.scn"),
-        (scenario_paths::SCN27, b"scenario/scn27/scn27.scn"),
-        (scenario_paths::SCN28, b"scenario/scn28/scn28.scn"),
-        (scenario_paths::SCN28B, b"scenario/scn28b/scn28b.scn"),
-    ];
-
-    fn path_of(variable: u32) -> Vec<u8> {
-        PATHS.iter().find(|(address, _)| *address == variable).map(|(_, path)| path.to_vec()).unwrap_or_default()
-    }
-
     fn choose(path: &[u8], expansions: &[u32]) -> EndChoice {
-        choose_end(path, |number| expansions.contains(&number), path_of)
+        choose_end(path, |number| expansions.contains(&number))
     }
 
     #[test]
     fn chain_scenarios_offer_the_next_one() {
-        assert_eq!(choose(b"scenario/scn01a/scn01a.scn", &[]), EndChoice { message_base: 0x3ee8, known_scenario: true, next_scenario: scenario_paths::SCN01 });
-        assert_eq!(choose(b"scenario/scn01/scn01.scn", &[]).next_scenario, scenario_paths::SCN02);
-        assert_eq!(choose(b"scenario/scn27/scn27.scn", &[]).next_scenario, scenario_paths::SCN28);
-        assert_eq!(choose(b"scenario/scn28/scn28.scn", &[]).next_scenario, scenario_paths::SCN28B);
+        assert_eq!(choose(b"scenario/scn01a/scn01a.scn", &[]), EndChoice { message_base: 0x3ee8, known_scenario: true, next_scenario: Some(scenario_paths::SCN01) });
+        assert_eq!(choose(b"scenario/scn01/scn01.scn", &[]).next_scenario, Some(scenario_paths::SCN02));
+        assert_eq!(choose(b"scenario/scn27/scn27.scn", &[]).next_scenario, Some(scenario_paths::SCN28));
+        assert_eq!(choose(b"scenario/scn28/scn28.scn", &[]).next_scenario, Some(scenario_paths::SCN28B));
     }
 
     #[test]
     fn expansion_gates_the_branch_after_scn02_and_scn19() {
-        assert_eq!(choose(b"scenario/scn02/scn02.scn", &[1, 2]).next_scenario, scenario_paths::SCN19);
-        assert_eq!(choose(b"scenario/scn02/scn02.scn", &[2]).next_scenario, scenario_paths::SCN27);
-        assert_eq!(choose(b"scenario/scn02/scn02.scn", &[]), EndChoice { message_base: 0x3ee6, known_scenario: true, next_scenario: 0 });
-        assert_eq!(choose(b"scenario/scn19/scn19.scn", &[2]).next_scenario, scenario_paths::SCN27);
-        assert_eq!(choose(b"scenario/scn19/scn19.scn", &[1]), EndChoice { message_base: 0x3ee6, known_scenario: true, next_scenario: 0 });
+        assert_eq!(choose(b"scenario/scn02/scn02.scn", &[1, 2]).next_scenario, Some(scenario_paths::SCN19));
+        assert_eq!(choose(b"scenario/scn02/scn02.scn", &[2]).next_scenario, Some(scenario_paths::SCN27));
+        assert_eq!(choose(b"scenario/scn02/scn02.scn", &[]), EndChoice { message_base: 0x3ee6, known_scenario: true, next_scenario: None });
+        assert_eq!(choose(b"scenario/scn19/scn19.scn", &[2]).next_scenario, Some(scenario_paths::SCN27));
+        assert_eq!(choose(b"scenario/scn19/scn19.scn", &[1]), EndChoice { message_base: 0x3ee6, known_scenario: true, next_scenario: None });
     }
 
     #[test]
     fn the_last_scenario_and_unknown_ones_have_no_next() {
-        assert_eq!(choose(b"scenario/scn28b/scn28b.scn", &[1, 2]), EndChoice { message_base: 0x3ee6, known_scenario: true, next_scenario: 0 });
-        assert_eq!(choose(b"scenario/scn36/scn36.scn", &[1, 2]), EndChoice { message_base: 0x3ee4, known_scenario: false, next_scenario: 0 });
+        assert_eq!(choose(b"scenario/scn28b/scn28b.scn", &[1, 2]), EndChoice { message_base: 0x3ee6, known_scenario: true, next_scenario: None });
+        assert_eq!(choose(b"scenario/scn36/scn36.scn", &[1, 2]), EndChoice { message_base: 0x3ee4, known_scenario: false, next_scenario: None });
         assert_eq!(choose(b"", &[1, 2]).message_base, 0x3ee4);
     }
 

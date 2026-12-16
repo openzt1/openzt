@@ -46,7 +46,7 @@ use crate::{
     ztanimaltype_config,
     util::{ftol_low32, get_from_memory, low_byte_bool, ref_from_memory, virtual_method},
     vanilla_list,
-    vanilla_string::{c_string_bytes, object_bytes, VanillaString},
+    vanilla_string::{object_bytes, VanillaString},
     zthabitat::ZTHabitat,
     ztunit::building_list::BuildingList,
     zoostatus::ZooStatus,
@@ -79,23 +79,21 @@ const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x0063_8ff8 - 0x40_0000;
 const GAME_STAT_LIST_RVA: u32 = 0x0063_8fb0 - 0x40_0000;
 /// `ZTHabitat`'s tank height, which `ZTTankExhibit::getTankHeight` returns.
 const TANK_HEIGHT_OFFSET: u32 = 0x184;
-/// The table of building class names `eval12` picks from by `arga`, `{begin, end, capacity}` strings 0x10 apart in
-/// no regular order (the row for each `arga` below).
-const BUILDING_NAME_RVAS: [u32; 10] = [
-    0x0064_66a0 - 0x40_0000,
-    0x0064_6700 - 0x40_0000,
-    0x0064_66e0 - 0x40_0000,
-    0x0064_66c0 - 0x40_0000,
-    0x0064_6670 - 0x40_0000,
-    0x0064_66f0 - 0x40_0000,
-    0x0064_66b0 - 0x40_0000,
-    0x0064_6690 - 0x40_0000,
-    0x0064_6680 - 0x40_0000,
-    0x0064_6650 - 0x40_0000,
+/// The ten building class names `eval12` looks up by `arga` (vanilla `std::string` globals at `0x646650..=0x646700`).
+pub(crate) const BUILDING_NAMES: [&[u8]; 10] = [
+    b"food",
+    b"drink",
+    b"bathroom",
+    b"gift",
+    b"trash",
+    b"fun",
+    b"energy",
+    b"eat",
+    b"animalrest",
+    b"building",
 ];
-/// `PTR_DAT_00639280`: the entity name `eval02` matches, four `const char*`s (`m`, `f`, `p`, `y`) indexed by `argb`.
-const ENTITY_NAME_TABLE_RVA: u32 = 0x0063_9280 - 0x40_0000;
-const ENTITY_NAME_TABLE_LEN: usize = 4;
+/// The four entity type names `eval02` matches by `argb` (vanilla `PTR_DAT_00639280`).
+pub(crate) const ENTITY_NAMES: [&[u8]; 4] = [b"m", b"f", b"p", b"y"];
 /// The single-precision constant `getChildAdmissionPrice` multiplies the adult price by (0.5).
 const CHILD_ADMISSION_FACTOR_RVA: u32 = 0x0063_0d54 - 0x40_0000;
 
@@ -270,17 +268,14 @@ pub(crate) fn eval02(goal: u32) -> i32 {
     let arga = field(goal, simple_offsets::ARGA) as u32;
     let argb = field(goal, simple_offsets::ARGB);
     let ruleb = field(goal, simple_offsets::RULEB);
-    let wanted_name = usize::try_from(argb)
-        .ok()
-        .filter(|&index| index < ENTITY_NAME_TABLE_LEN)
-        .map(|index| get_from_memory::<u32>(base() + ENTITY_NAME_TABLE_RVA + (index as u32) * 4));
+    let wanted_name = usize::try_from(argb).ok().and_then(|index| ENTITY_NAMES.get(index).copied());
     let mut count = 0i32;
     for index in 0..world_entity_count() {
         let Some(entity_type) = world_entity_type(world_entity(index)) else {
             continue;
         };
         let id_matches = entity_type_id(entity_type) == arga;
-        let name_matches = wanted_name.is_some_and(|name| object_bytes(entity_type + entity_offsets::TYPE_NAME) == c_string_bytes(name));
+        let name_matches = wanted_name.is_some_and(|name| object_bytes(entity_type + entity_offsets::TYPE_NAME) == name);
         count += match ruleb {
             0 => id_matches as i32,
             1 => name_matches as i32,
@@ -500,10 +495,10 @@ pub(crate) fn eval12(goal: u32) -> u32 {
     let arga = field(goal, simple_offsets::ARGA);
     let argb = field(goal, simple_offsets::ARGB);
     let ruleb = field(goal, simple_offsets::RULEB);
-    let Some(&name_rva) = usize::try_from(arga).ok().and_then(|index| BUILDING_NAME_RVAS.get(index)) else {
+    let Some(&name) = usize::try_from(arga).ok().and_then(|index| BUILDING_NAMES.get(index)) else {
         return 0;
     };
-    let buildings = BuildingList::named((base() + name_rva) as *const i32);
+    let buildings = BuildingList::named_text(name);
 
     let mut total = 0i32;
     for building in buildings.buildings().filter(|&building| building != 0) {
