@@ -222,7 +222,7 @@ fn fake_entity() -> u32 {
 
 fn fake_habitat() -> u32 {
     static HABITAT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *HABITAT.get_or_init(|| leaked(0x100))
+    *HABITAT.get_or_init(|| FakeObject::<class::AnyHabitat>::new().leak())
 }
 
 fn fake_guide() -> u32 {
@@ -899,7 +899,7 @@ pub(crate) fn run_ztguest_checks_live_test(failure_log: &mut Option<std::fs::Fil
                 let vtable = leaked(0x100);
                 let cast = if unit_kind == 1 { fake_cast_true as *const () as usize as u32 } else { fake_cast_false as *const () as usize as u32 };
                 save_to_memory(vtable + 0x1c, cast);
-                let ty = leaked(0x40);
+                let ty = FakeObject::<class::AnyEntityType>::new().leak();
                 save_to_memory(ty, vtable);
                 save_to_memory(unit + 0x128, ty);
                 unit
@@ -1358,7 +1358,7 @@ pub(crate) fn run_ztguest_guest_thought_live_test(failure_log: &mut Option<std::
         let unit = leaked(0x400);
         let vtable = leaked(0x100);
         save_to_memory(vtable + 0x1c, cast as usize as u32);
-        let ty = leaked(0x40);
+        let ty = FakeObject::<class::AnyEntityType>::new().leak();
         save_to_memory(ty, vtable);
         save_to_memory(unit + 0x128, ty);
         save_to_memory(unit + 0x395, flag);
@@ -1428,7 +1428,7 @@ pub(crate) fn run_ztguest_update_live_test(failure_log: &mut Option<std::fs::Fil
         let unit = leaked(0x400);
         let vtable = leaked(0x100);
         save_to_memory(vtable + 0x1c, fake_cast_false as *const () as usize as u32);
-        let ty = leaked(0x40);
+        let ty = FakeObject::<class::AnyEntityType>::new().leak();
         save_to_memory(ty, vtable);
         save_to_memory(unit + 0x128, ty);
         unit
@@ -1797,7 +1797,7 @@ fn fake_scenery() -> Vec<(u32, u32, u32)> {
                     let mut vtable = vec![0u32; 0x100];
                     vtable[0x20 / 4] = scenery_type_id as *const () as usize as u32;
                     let vtable = Box::leak(vtable.into_boxed_slice()).as_ptr() as u32;
-                    let entity_type = leaked(0x200);
+                    let entity_type = FakeObject::<class::AnyEntityType>::new().leak();
                     save_to_memory(entity_type, vtable);
                     let entity = leaked(0x400);
                     save_to_memory(entity + 0x128, entity_type);
@@ -2040,7 +2040,7 @@ fn fake_item_building() -> u32 {
         let building = leaked(0x400);
         let vtable = leaked(0x100);
         save_to_memory(vtable + 0x1c, fake_cast_true as *const () as usize as u32);
-        let ty = leaked(0x40);
+        let ty = FakeObject::<class::AnyEntityType>::new().leak();
         save_to_memory(ty, vtable);
         save_to_memory(building + 0x128, ty);
         building

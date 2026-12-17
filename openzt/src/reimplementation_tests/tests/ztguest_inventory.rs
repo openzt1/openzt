@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     globals::globals,
-    reimplementation_tests::harness::finish_test,
+    reimplementation_tests::{fake_object::{class, FakeObject}, harness::finish_test},
     util::{get_from_memory, save_to_memory},
     ztguest::{
         guest_offsets,
@@ -63,7 +63,7 @@ fn fake_entity(cast: bool) -> u32 {
     let mut vtable = vec![0u32; 0x100];
     vtable[7] = if cast { cast_true as *const () as usize as u32 } else { cast_false as *const () as usize as u32 };
     let vtable = Box::leak(vtable.into_boxed_slice());
-    let entity_type = leaked(0x40);
+    let entity_type = FakeObject::<class::AnyEntityType>::new().leak();
     save_to_memory(entity_type, vtable.as_ptr() as u32);
     let entity = leaked(0x400);
     save_to_memory(entity + unit_offsets::ENTITY_TYPE, entity_type);

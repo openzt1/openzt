@@ -665,9 +665,15 @@ extern "thiscall" fn fence_type_no_gate_list(_this: u32) -> u32 {
     0
 }
 
-/// The fence entity's virtual `+0x144` (show-gate predicate): the byte at entity `+0x5f0`.
-extern "thiscall" fn fence_show_gate(this: u32) -> u32 {
-    0xabcd_ef00 | get_from_memory::<u8>(this + 0x5f0) as u32
+/// The fence entity's virtual `+0x144` (show-gate predicate), answering yes. Each fake fence's vtable holds one of the two
+/// stubs, so the answer lives in the vtable and the fake object holds only real fields.
+extern "thiscall" fn fence_show_gate_yes(_this: u32) -> u32 {
+    0xabcd_ef01
+}
+
+/// The show-gate predicate, answering no.
+extern "thiscall" fn fence_show_gate_no(_this: u32) -> u32 {
+    0xabcd_ef00
 }
 
 /// A fake fence entity with a random type: the fence-type flags, name, height, strength, open word, electrified
@@ -689,17 +695,18 @@ fn make_random_fence(rng: &mut Lcg) -> u32 {
         save_to_memory(fence_type + offset, (rng.next() % odds == 0) as u8);
     }
     let mut entity_vtable = vec![0u32; 0x60];
-    entity_vtable[0x144 / 4] = fence_show_gate as *const () as usize as u32;
     let entity_vtable = Box::leak(entity_vtable.into_boxed_slice());
-    let fence = FakeObject::<class::ZtFence>::new().leak();
+    let fence = FakeObject::<class::ZtTankWall>::new().leak();
     save_to_memory(fence, entity_vtable.as_ptr() as u32);
     save_to_memory(fence + 0x128, fence_type);
     save_to_memory(fence + 0x15c, [0i32, 2, 9][(rng.next() % 3) as usize]);
     save_to_memory(fence + 0x160, [0i32, 1, 5][(rng.next() % 3) as usize]);
     save_to_memory(fence + 0x164, (rng.next() % 3 == 0) as u8);
-    for offset in [0x464u32, 0x466, 0x5f0] {
+    for offset in [0x464u32, 0x466] {
         save_to_memory(fence + offset, (rng.next() % 2 == 0) as u8);
     }
+    let show_gate = if rng.next() % 2 == 0 { fence_show_gate_yes } else { fence_show_gate_no };
+    entity_vtable[0x144 / 4] = show_gate as *const () as usize as u32;
     fence
 }
 

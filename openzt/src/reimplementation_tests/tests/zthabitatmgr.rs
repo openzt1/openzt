@@ -14019,7 +14019,7 @@ mod show_portal_fixture {
         let type_vtable = leak_zeroed(0x90);
         let check = if family_member { type_check_pass as *const () as u32 } else { type_check_fail as *const () as u32 };
         save_to_memory(type_vtable + 0x1c, check);
-        let entity_type = leak_zeroed(0x60);
+        let entity_type = FakeObject::<class::AnyEntityType>::new().leak();
         save_to_memory(entity_type, type_vtable);
         save_to_memory(entity_type + 0xa4, name);
         let vtable = leak_zeroed(0x90);

@@ -198,7 +198,7 @@ fn fake_entities() -> &'static Vec<u32> {
         (0..3)
             .map(|_| {
                 let entity = FakeObject::<class::BfEntity>::new().leak();
-                let entity_type = leaked(0x80);
+                let entity_type = FakeObject::<class::AnyEntityType>::new().leak();
                 save_to_memory(entity, entity_vtable);
                 save_to_memory(entity + 0x128, entity_type);
                 save_to_memory(entity_type, type_vtable);
