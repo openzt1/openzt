@@ -5,6 +5,7 @@
 //! standalone fixtures with recording vtables and temporary stubs, comparing return values, call logs, and memory
 //! state.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use openzt_detour::generated::ztworldmgr::GET_NEED_INDEX as ZTWORLDMGR_GET_NEED_INDEX;
@@ -341,7 +342,7 @@ impl Drop for StubGuard {
 
 struct WorldGuard {
     saved_world: u32,
-    _world: Box<[u32; 0x80 / 4]>,
+    _world: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     tiles: Vec<u32>,
 }
 
@@ -356,7 +357,7 @@ impl WorldGuard {
                 save_to_memory(t + TILE_GRID_POS + 8, 0u32);
             }
         }
-        let mut world = Box::new([0u32; 0x80 / 4]);
+        let mut world = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         let world_addr = world.as_mut_ptr() as u32;
         let map_addr = world_addr + MAP_OFFSET_IN_WORLDMGR;
         save_to_memory(map_addr + MAP_WIDTH, 4i32);
@@ -386,7 +387,7 @@ struct Fixture {
     _goal_vt: Box<[u32; GOAL_VTABLE_SLOTS]>,
     unit: Box<[u32; 0x400 / 4]>,
     _unit_vt: Box<[u32; UNIT_VTABLE_SLOTS]>,
-    unit_type: Box<[u32; 0x300 / 4]>,
+    unit_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     _unit_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
     bs_buf: Vec<u8>,
     _target_sentinel: Box<[u32; 5]>,
@@ -399,7 +400,7 @@ impl Fixture {
         let unit_vt = make_unit_vtable();
         let unit_type_vt = make_type_vtable();
 
-        let mut unit_type = Box::new([0u32; 0x300 / 4]);
+        let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         save_to_memory(unit_type.as_mut_ptr() as u32, unit_type_vt.as_ptr() as u32);
 
         let mut unit = Box::new([0u32; 0x400 / 4]);
@@ -531,9 +532,9 @@ pub(crate) fn run_ztgoaleat_lifecycle_live_test(failure_log: &mut Option<std::fs
     let mut failures = Vec::new();
 
     let type_vt = make_type_vtable();
-    let mut unit_type = Box::new([0u32; 0x20 / 4]);
+    let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     save_to_memory(unit_type.as_mut_ptr() as u32, type_vt.as_ptr() as u32);
-    let mut unit = Box::new([0u32; 0x200 / 4]);
+    let mut unit = Box::new([0u32; vanilla::ZT_ANIMAL / 4]);
     let unit_addr = unit.as_mut_ptr() as u32;
     save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);
 
@@ -619,7 +620,7 @@ pub(crate) fn run_ztgoaleat_live_test(failure_log: &mut Option<std::fs::File>) -
     }
 
     // checkDone(): all branches including negative coords (-16, -64, -5).
-    let mut building = Box::new([0u32; 0x160 / 4]);
+    let mut building = Box::new([0u32; vanilla::ZT_BUILDING / 4]);
     let b_addr = building.as_mut_ptr() as u32;
     let cases: [(&str, bool, bool, (i32, i32, i32), bool, i8); 6] = [
         ("not_found", false, false, (0, 0, 0), false, 3),

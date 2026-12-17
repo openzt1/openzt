@@ -5,6 +5,7 @@
 //! identical standalone fixtures with recording vtables (for goal and unit virtual calls) and compares return values,
 //! call logs, RNG state, and memory state.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use crate::{
@@ -251,8 +252,8 @@ struct Fixture {
     unit_vt: Box<[u32; UNIT_VTABLE_SLOTS]>,
     unit_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
     building_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
-    unit_type: Box<[u32; 0x80]>,
-    building_type: Box<[u32; 0x80]>,
+    unit_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    building_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     unit: Box<[u32; 0x100]>,
     building: Box<[u32; 0x80]>,
     tile: Box<[u32; TILE_SIZE / 4]>,
@@ -267,10 +268,10 @@ impl Fixture {
         let unit_type_vt = make_type_vtable(fake_unit_type_is_cast_class as *const () as usize);
         let building_type_vt = make_type_vtable(fake_building_type_is_cast_class as *const () as usize);
 
-        let mut unit_type = Box::new([0u32; 0x80]);
+        let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         unit_type[0] = unit_type_vt.as_ptr() as u32;
 
-        let mut building_type = Box::new([0u32; 0x80]);
+        let mut building_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         building_type[0] = building_type_vt.as_ptr() as u32;
 
         let mut target_list_sentinel = Box::new([0u32; 3]);
@@ -385,9 +386,9 @@ pub(crate) fn run_ztgoalbuilding_lifecycle_live_test(failure_log: &mut Option<st
     let mut failures: Vec<String> = Vec::new();
 
     let unit_type_vt = make_type_vtable(fake_unit_type_is_cast_class as *const () as usize);
-    let mut unit_type = Box::new([0u32; 0x20]);
+    let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     unit_type[0] = unit_type_vt.as_ptr() as u32;
-    let mut unit = Box::new([0u32; 0x80]);
+    let mut unit = Box::new([0u32; vanilla::ZT_ANIMAL / 4]);
     let unit_addr = unit.as_mut_ptr() as u32;
     save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);
 

@@ -3,6 +3,7 @@
 //! Each test runs the real vanilla body (`live_support::real_*`) and the Rust port (`TankGoal::*`) against
 //! identical standalone fixtures with recording vtables and compares return values, call logs, and memory state.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use crate::{
@@ -160,7 +161,7 @@ struct Fixture {
     _goal_vt: Box<[u32; GOAL_VTABLE_SLOTS]>,
     unit: Box<[u8; 0x300]>,
     _unit_vt: Box<[u32; UNIT_VTABLE_SLOTS]>,
-    _unit_type: Box<[u8; 0x40]>,
+    _unit_type: Box<[u8; vanilla::ZT_ANIMAL_TYPE]>,
     _unit_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
     tank: Box<[u8; 0x200]>,
     _tank_vt: Box<[u32; HABITAT_VTABLE_SLOTS]>,
@@ -173,7 +174,7 @@ impl Fixture {
         let unit_type_vt = make_type_vtable();
         let tank_vt = make_habitat_vtable();
 
-        let mut unit_type = Box::new([0u8; 0x40]);
+        let mut unit_type = Box::new([0u8; vanilla::ZT_ANIMAL_TYPE]);
         save_to_memory(unit_type.as_mut_ptr() as u32, unit_type_vt.as_ptr() as u32);
 
         let mut unit = Box::new([0u8; 0x300]);
@@ -250,9 +251,9 @@ pub(crate) fn run_ztgoaltank_lifecycle_live_test(failure_log: &mut Option<std::f
     let mut failures = Vec::new();
 
     let unit_type_vt = make_type_vtable();
-    let mut unit_type = Box::new([0u8; 0x40]);
+    let mut unit_type = Box::new([0u8; vanilla::ZT_ANIMAL_TYPE]);
     save_to_memory(unit_type.as_mut_ptr() as u32, unit_type_vt.as_ptr() as u32);
-    let mut unit = Box::new([0u8; 0x200]);
+    let mut unit = Box::new([0u8; vanilla::ZT_ANIMAL]);
     let unit_addr = unit.as_mut_ptr() as u32;
     save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);
 

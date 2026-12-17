@@ -5,6 +5,7 @@
 //! standalone fixtures with recording vtables, fake world/game managers, pinned RNG seed, and RAII test intercepts,
 //! comparing return values, call logs, and memory state across all 23 entries.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::{Mutex, MutexGuard};
 
 use openzt_detour::{
@@ -68,7 +69,7 @@ const MAP_H: usize = 4;
 const TILE_STRIDE: usize = 0x8c;
 
 const UNIT_WORDS: usize = 0x400 / 4;
-const TYPE_WORDS: usize = 0x460 / 4;
+const TYPE_WORDS: usize = vanilla::ZT_ANIMAL_TYPE / 4;
 const HABITAT_WORDS: usize = 0x200 / 4;
 const ENTITY_WORDS: usize = 0x180 / 4;
 const GOAL_WORDS: usize = 0x18 / 4;
@@ -372,7 +373,7 @@ struct TestEnv {
     _d_add_invalid_tile: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32>,
     _d_removed_zoo_doo: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32)>,
     _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
-    world_mgr: Box<[u32; 0x80 / 4]>,
+    world_mgr: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     _world_vt: Box<[u32; 16]>,
     tiles: Box<[u8; MAP_W * MAP_H * TILE_STRIDE]>,
     game_mgr: Box<[u32; GAME_MGR_WORDS]>,
@@ -395,7 +396,7 @@ impl TestEnv {
             }
         }
 
-        let mut world_mgr = Box::new([0u32; 0x80 / 4]);
+        let mut world_mgr = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         world_mgr[0] = world_vt.as_ptr() as u32;
         let wm_addr = world_mgr.as_ptr() as u32;
         save_to_memory::<u32>(wm_addr + 0x8 + 0x2c, MAP_W as u32);
@@ -525,9 +526,9 @@ pub fn run_ztgoalkeepercare_lifecycle_live_test(failure_log: &mut Option<std::fs
     let _env = TestEnv::new();
 
     let type_vt = make_type_vtable();
-    let mut keeper_type = Box::new([0u32; TYPE_WORDS]);
+    let mut keeper_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     keeper_type[0] = type_vt.as_ptr() as u32;
-    let mut other_type = Box::new([0u32; TYPE_WORDS]);
+    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     other_type[0] = type_vt.as_ptr() as u32;
 
     let mut keeper_unit = Box::new([0u32; UNIT_WORDS]);
@@ -669,7 +670,7 @@ pub fn run_ztgoalhealanimal_live_test(failure_log: &mut Option<std::fs::File>) -
     let unit_vt = make_unit_vtable();
     let type_vt = make_type_vtable();
 
-    let mut animal_type = Box::new([0u32; TYPE_WORDS]);
+    let mut animal_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     animal_type[0] = type_vt.as_ptr() as u32;
 
     let mut habitat = Box::new([0u32; HABITAT_WORDS]);
@@ -836,11 +837,11 @@ pub fn run_ztgoalhealinganimal_live_test(failure_log: &mut Option<std::fs::File>
     let unit_vt = make_unit_vtable();
     let type_vt = make_type_vtable();
 
-    let mut animal_type = Box::new([0u32; TYPE_WORDS]);
-    let mut alt_type_ok = Box::new([0u32; TYPE_WORDS]);
-    let mut alt_type_no_flag = Box::new([0u32; TYPE_WORDS]);
+    let mut animal_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut alt_type_ok = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut alt_type_no_flag = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     let mut alt_type_same_id = Box::new([0u32; TYPE_WORDS]);
-    let mut other_type = Box::new([0u32; TYPE_WORDS]);
+    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     for t in [&mut animal_type, &mut alt_type_ok, &mut alt_type_no_flag, &mut alt_type_same_id, &mut other_type] {
         t[0] = type_vt.as_ptr() as u32;
     }

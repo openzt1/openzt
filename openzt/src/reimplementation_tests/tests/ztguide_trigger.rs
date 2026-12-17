@@ -4,6 +4,7 @@
 //! Fake guests are planted in the entity lists of real map tiles and removed again. `followGuide` itself is covered
 //! by `ztguest_viewing.rs`.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::{
     atomic::{AtomicU32, Ordering},
     Mutex,
@@ -79,7 +80,7 @@ fn fake_entity_type(cast: bool) -> u32 {
     let mut vtable = vec![0u32; 16];
     vtable[7] = if cast { fake_cast_true as *const () as usize as u32 } else { fake_cast_false as *const () as usize as u32 };
     let vtable = Box::leak(vtable.into_boxed_slice());
-    let ty = Box::leak(vec![0u32; 0x80].into_boxed_slice());
+    let ty = Box::leak(vec![0u32; vanilla::ZT_ANIMAL_TYPE / 4].into_boxed_slice());
     ty[0] = vtable.as_ptr() as u32;
     ty.as_ptr() as u32
 }
@@ -306,7 +307,7 @@ pub(crate) fn run_ztguide_trigger_real_follow_live_test(failure_log: &mut Option
     let seed = rng();
     let destination = world.get_tile_ptr(cx + 5, cy + 5);
 
-    let mut exhibit = vec![0u32; 0x40];
+    let mut exhibit = vec![0u32; vanilla::ZT_TANK_EXHIBIT / 4];
     exhibit[0x2c / 4] = 1;
     REAL_FOLLOW_HABITAT.store(exhibit.as_ptr() as u32, Ordering::SeqCst);
 

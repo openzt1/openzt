@@ -5,6 +5,7 @@
 //! `intercept::HABITAT_CALL`. The call log and the final memory must match, and cases name calls they must make, so two
 //! runs that both do nothing do not pass.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::{Mutex, MutexGuard};
 
 use openzt_detour::generated::{
@@ -256,18 +257,18 @@ struct Fixture {
     keeper: Box<[u32; KEEPER_WORDS]>,
     habitats: Box<[[u32; HABITAT_WORDS]; HABITATS]>,
     goal: Box<[u32; GOAL_WORDS]>,
-    animal: Box<[u32; 0x200 / 4]>,
-    animal_type: Box<[u32; 0x400 / 4]>,
-    keeper_type: Box<[u32; 2]>,
+    animal: Box<[u32; vanilla::ZT_ANIMAL / 4]>,
+    animal_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    keeper_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     keeper_vt: Box<[u32; 0x320 / 4]>,
     habitat_vt: Box<[u32; 0x40 / 4]>,
     type_vt: Box<[u32; 0x24 / 4]>,
     goal_vt: Box<[u32; 36]>,
-    world: Box<[u32; 0x90 / 4]>,
+    world: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     tiles: Box<[u8; MAP_W * MAP_H * TILE_STRIDE]>,
-    habitat_mgr: Box<[u32; 0x40 / 4]>,
+    habitat_mgr: Box<[u32; vanilla::ZT_HABITAT_MGR / 4]>,
     exhibits: Box<[u32; HABITATS]>,
-    ai_mgr: Box<[u32; 0x100 / 4]>,
+    ai_mgr: Box<[u32; vanilla::ZT_AI_MGR / 4]>,
     /// `{next, prev, x, y, z}`: the keeper's target list sentinel and one node.
     targets: Box<[[u32; 5]; 2]>,
     /// `{next, prev, value}`: the keeper's assigned habitat list sentinel and one node per habitat.
@@ -322,18 +323,18 @@ impl Fixture {
             keeper: Box::new([0; KEEPER_WORDS]),
             habitats: Box::new([[0; HABITAT_WORDS]; HABITATS]),
             goal: Box::new([0; GOAL_WORDS]),
-            animal: Box::new([0; 0x200 / 4]),
-            animal_type: Box::new([0; 0x400 / 4]),
-            keeper_type: Box::new([0; 2]),
+            animal: Box::new([0; vanilla::ZT_ANIMAL / 4]),
+            animal_type: Box::new([0; vanilla::ZT_ANIMAL_TYPE / 4]),
+            keeper_type: Box::new([0; vanilla::ZT_ANIMAL_TYPE / 4]),
             keeper_vt,
             habitat_vt,
             type_vt,
             goal_vt,
-            world: Box::new([0; 0x90 / 4]),
+            world: Box::new([0; vanilla::ZT_WORLD_MGR / 4]),
             tiles: Box::new([0; MAP_W * MAP_H * TILE_STRIDE]),
-            habitat_mgr: Box::new([0; 0x40 / 4]),
+            habitat_mgr: Box::new([0; vanilla::ZT_HABITAT_MGR / 4]),
             exhibits: Box::new([0; HABITATS]),
-            ai_mgr: Box::new([0; 0x100 / 4]),
+            ai_mgr: Box::new([0; vanilla::ZT_AI_MGR / 4]),
             targets: Box::new([[0; 5]; 2]),
             assigned: Box::new([[0; 3]; HABITATS + 1]),
             saved,

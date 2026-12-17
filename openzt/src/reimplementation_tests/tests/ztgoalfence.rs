@@ -5,6 +5,7 @@
 //! recording) and the live zoo's own fences, tiles and map. Pathing, task completion and `setBSNew` are intercepted so
 //! each pole sees the same answers; fence wear is set per case and restored afterwards.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::{ffi::c_void, sync::Mutex};
 
 use retour::GenericDetour;
@@ -498,9 +499,9 @@ pub(crate) fn run_ztgoalfence_lifecycle_live_test(failure_log: &mut Option<std::
     let mut failures = Vec::new();
     let tables = FakeTables::new();
 
-    let mut maint_type = Box::new([0u32; 0x90]);
+    let mut maint_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     maint_type[0] = tables.type_vt();
-    let mut other_type = Box::new([0u32; 0x90]);
+    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     other_type[0] = tables.type_vt();
     let mut maint_unit = Box::new([0u8; 0x2d0]);
     let mut other_unit = Box::new([0u8; 0x2d0]);

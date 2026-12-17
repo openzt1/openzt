@@ -6,6 +6,7 @@
 //! `validateItem`/`doTrickEvent`). The `find_real_*` habitat/unit scanners are shared with the
 //! `ztshowmgr`/`ztshowui` test files.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::io::Write;
 
 use tracing::{error, info};
@@ -44,7 +45,7 @@ pub(crate) fn run_ztshow_get_show_script_state_test(failure_log: &mut Option<std
     }
 
     fn make_ztshow(header: u32) -> u32 {
-        let addr = leaked_bytes(0x38);
+        let addr = leaked_bytes(vanilla::ZT_SHOW);
         save_to_memory(addr + 0x34, header);
         addr
     }

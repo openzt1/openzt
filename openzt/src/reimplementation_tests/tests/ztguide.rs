@@ -2,6 +2,7 @@
 //! body, one for the Rust port), runs the real body on one and the port on the other, and compares return values and
 //! the guides' whole memory (heap pointers may differ, shared pointers may not).
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use openzt_detour::generated::{
@@ -238,7 +239,7 @@ pub(super) fn make_fake_fence(type_name: &'static [u8], passable: u8) -> u32 {
     vtable[7] = fake_is_cast_class as *const () as usize as u32;
     let vtable = Box::leak(vtable.into_boxed_slice());
     let name = Box::leak(type_name.to_vec().into_boxed_slice());
-    let fence_type = Box::leak(vec![0u32; 0x80].into_boxed_slice());
+    let fence_type = Box::leak(vec![0u32; vanilla::ZT_ANIMAL_TYPE / 4].into_boxed_slice());
     fence_type[0] = vtable.as_ptr() as u32;
     fence_type[0xa4 / 4] = name.as_ptr() as u32;
     let fence = Box::leak(vec![0u8; 0x200].into_boxed_slice());
@@ -448,7 +449,7 @@ fn fake_tile_entity() -> u32 {
     let mut vtable = vec![0u32; 64];
     vtable[0xb4 / 4] = fake_tile_entity_blocks as *const () as usize as u32;
     let vtable = Box::leak(vtable.into_boxed_slice());
-    let entity = Box::leak(vec![0u32; 0x40].into_boxed_slice());
+    let entity = Box::leak(vec![0u32; vanilla::BF_ENTITY / 4].into_boxed_slice());
     entity[0] = vtable.as_ptr() as u32;
     entity.as_ptr() as u32
 }

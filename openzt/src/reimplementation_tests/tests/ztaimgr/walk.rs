@@ -1,5 +1,6 @@
 //! `fRandomWalk`.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use super::*;
 
 /// `ZTAIMGR_F_RANDOM_WALK`: port only, over a fake unit, manager, map and recording stand-ins. Covers each
@@ -108,7 +109,7 @@ pub(crate) fn run_ztaimgr_f_random_walk_test(failure_log: &mut Option<std::fs::F
         }
     }
     TILE_BASE.store(tiles.as_ptr() as u32, Ordering::Relaxed);
-    let mut world_block = Box::new([0u32; 0x40]);
+    let mut world_block = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
     world_block[(8 + 0x2c) / 4] = 20;
     world_block[(8 + 0x30) / 4] = 20;
     world_block[(8 + 0x38) / 4] = tiles.as_ptr() as u32;

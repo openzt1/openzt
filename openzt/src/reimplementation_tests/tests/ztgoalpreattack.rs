@@ -4,6 +4,7 @@
 //! standalone fixtures with recording vtables and test intercepts, comparing return values, call logs, and memory
 //! state.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use crate::{
@@ -141,8 +142,8 @@ struct PreattackFixture {
     _goal_buf: Box<[u32; 8]>,
     _animal_buf: Box<[u32; 0x400 / 4]>,
     _target_buf: Box<[u32; 0x400 / 4]>,
-    _animal_type_buf: Box<[u32; 0x40 / 4]>,
-    _target_type_buf: Box<[u32; 0x40 / 4]>,
+    _animal_type_buf: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    _target_type_buf: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     _target_sentinel: Box<[u32; 5]>,
     _bs_str: Option<VanillaString>,
 }
@@ -163,8 +164,8 @@ impl PreattackFixture {
         let mut goal_buf = Box::new([0u32; 8]);
         let mut animal_buf = Box::new([0u32; 0x400 / 4]);
         let mut target_buf = Box::new([0u32; 0x400 / 4]);
-        let mut animal_type_buf = Box::new([0u32; 0x40 / 4]);
-        let mut target_type_buf = Box::new([0u32; 0x40 / 4]);
+        let mut animal_type_buf = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut target_type_buf = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         let mut target_sentinel = Box::new([0u32; 5]);
 
         let goal_vt_addr = goal_vt.as_ptr() as u32;

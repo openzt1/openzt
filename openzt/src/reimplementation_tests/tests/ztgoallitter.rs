@@ -5,6 +5,7 @@
 //! standalone fixtures with recording vtables, fake map/habitat grids, and RAII test intercepts,
 //! comparing return values, call logs, and memory state across all 20 entries.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::{ffi::c_void, sync::Mutex};
 
 use openzt_detour::{
@@ -309,9 +310,9 @@ struct FakeWorld {
     saved_game: u32,
     saved_hab_mgr: u32,
     saved_rng: u32,
-    _world_buf: Box<[u32; 0x90 / 4]>,
+    _world_buf: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     _game_buf: Box<[u32; 0x11b0 / 4]>,
-    _hab_mgr_buf: Box<[u32; 0x40 / 4]>,
+    _hab_mgr_buf: Box<[u32; vanilla::ZT_HABITAT_MGR / 4]>,
     _hab_grid_cols: Box<[u32; GRID_W * 3]>,
     _hab_grid_cells: Box<[u32; GRID_W * GRID_H * 10]>,
     tiles: Box<[u8; GRID_W * GRID_H * TILE_STRIDE]>,
@@ -321,9 +322,9 @@ struct FakeWorld {
 
 impl FakeWorld {
     fn new() -> Self {
-        let mut world_buf = Box::new([0u32; 0x90 / 4]);
+        let mut world_buf = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         let game_buf = Box::new([0u32; 0x11b0 / 4]);
-        let mut hab_mgr_buf = Box::new([0u32; 0x40 / 4]);
+        let mut hab_mgr_buf = Box::new([0u32; vanilla::ZT_HABITAT_MGR / 4]);
         let mut hab_grid_cols = Box::new([0u32; GRID_W * 3]);
         let hab_grid_cells = Box::new([0u32; GRID_W * GRID_H * 10]);
         let mut tiles = Box::new([0u8; GRID_W * GRID_H * TILE_STRIDE]);
@@ -661,9 +662,9 @@ pub fn run_ztgoalzoodoo_live_test(failure_log: &mut Option<std::fs::File>) -> bo
 
     let mut invalid_buf = [0u32; 8];
     let mut task_buf = [0u32; 8];
-    let mut hab_buf = [0u32; 0x40 / 4];
+    let mut hab_buf = [0u32; vanilla::ZT_HABITAT / 4];
     let hab_ptr = hab_buf.as_mut_ptr() as u32;
-    let mut poo_ent = [0u32; 0x140 / 4];
+    let mut poo_ent = [0u32; vanilla::BF_ENTITY / 4];
     let poo_ptr = poo_ent.as_mut_ptr() as u32;
     set_entity_tile_pos(poo_ptr, 2, 1);
 
@@ -899,7 +900,7 @@ pub fn run_ztgoalbagdoo_live_test(failure_log: &mut Option<std::fs::File>) -> bo
     let food_type = Box::new([type_vt.as_ptr() as u32; 4]);
     let poo_type = Box::new([type_vt.as_ptr() as u32; 4]);
 
-    let mut target_ent = Box::new([0u32; 0x140 / 4]);
+    let mut target_ent = Box::new([0u32; vanilla::BF_ENTITY / 4]);
     let target_ent_ptr = target_ent.as_mut_ptr() as u32;
     save_to_memory(target_ent_ptr, ent_vt.as_ptr() as u32);
 

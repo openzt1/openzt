@@ -9,6 +9,7 @@
 //! unknown call names make 0. The tests compare `*out`, the entity's post-parse slot calls and all other state
 //! between poles, and also check each pole's `*out` agrees with whether that slot was called.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::io::Write;
 use std::sync::{
     atomic::{AtomicU32, AtomicU8, Ordering},
@@ -352,7 +353,7 @@ impl FakeManagerGuard {
     fn install() -> Self {
         let vtable = Box::leak(vec![0u32; 0x20].into_boxed_slice());
         vtable[0xc / 4] = fake_execute_call as *const () as usize as u32;
-        let manager = Box::leak(vec![0u32; 4].into_boxed_slice());
+        let manager = Box::leak(vec![0u32; vanilla::ZT_AI_MGR / 4].into_boxed_slice());
         manager[0] = vtable.as_ptr() as u32;
         let previous = get_from_memory::<u32>(GLOBAL_ZTAIMGR);
         save_to_memory(GLOBAL_ZTAIMGR, manager.as_ptr() as u32);

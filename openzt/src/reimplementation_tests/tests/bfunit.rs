@@ -5,6 +5,7 @@
 //! whose speed slots return distinct values. It runs against the live `ZTAIMgr`, whose predicates classify the
 //! deepest behavior set's parsed call, so it needs a loaded zoo.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::io::Write;
 
 use tracing::error;
@@ -12,7 +13,7 @@ use tracing::error;
 use openzt_detour::generated::bfunit::{GET_MOVE_ANIM_SPEED, GET_MOVE_ANIM_SYMBOL};
 
 use crate::bfbehaviorset::live_support as bfbehaviorset_live_support;
-use crate::bfentity::{live_support as bfentity_live_support, BFENTITY_SIZE};
+use crate::bfentity::live_support as bfentity_live_support;
 use crate::bfunit::{bfunit_offsets, live_support as bfunit_live_support, MOVE_MODE_PATH};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::util::get_from_memory;
@@ -89,7 +90,7 @@ pub(crate) fn run_bfunit_standalone_layout_test(failure_log: &mut Option<std::fs
 }
 
 fn build_unit(chain: &[&[u8]], deepest_call: &str) -> u32 {
-    let unit = Box::leak(vec![0u32; BFENTITY_SIZE / 4].into_boxed_slice()).as_mut_ptr() as u32;
+    let unit = Box::leak(vec![0u32; vanilla::ZT_ANIMAL / 4].into_boxed_slice()).as_mut_ptr() as u32;
     bfentity_live_support::real::constructor(unit, 0);
     let vtable = Box::leak(vec![0u32; 0x60].into_boxed_slice());
     vtable[0x140 / 4] = slow_speed as *const () as usize as u32;

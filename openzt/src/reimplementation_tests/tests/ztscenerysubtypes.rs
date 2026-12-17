@@ -13,6 +13,7 @@
 //! - `ZTSCENERYSUBTYPES_CREATE_ENTITY_LIVE` (live zoo): the six `createEntity` factories over live types. Instance
 //!   constructors read live type state (strings, sounds, the world), so there is no fixture variant.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use openzt_detour::generated::{
@@ -501,7 +502,7 @@ fn rubble_scene(case: RubbleCase) -> RubbleScene {
         vtable[VTABLE_IS_CAST_CLASS as usize / 4] = thiscall_address_1(fake_cast_by_tag);
         leak_words(vtable)
     };
-    let type_block = vec![0u32; ANIMAL_TYPE_EXTENT as usize / 4].into_boxed_slice();
+    let type_block = vec![0u32; vanilla::ZT_ANIMAL_TYPE / 4].into_boxed_slice();
     let type_address = type_block.as_ptr() as u32;
     save_to_memory::<u32>(type_address, vtable);
     save_to_memory::<u32>(type_address + FAKE_UNIT_FLAG, case.is_unit as u32);
@@ -713,7 +714,7 @@ extern "thiscall" fn fake_find_types(world: u32, out: u32, class: u32, category:
 }
 
 struct FakeWorld {
-    words: Box<[u32; 0x60]>,
+    words: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     _vtable: Box<[u32; 0x20]>,
 }
 
@@ -721,7 +722,7 @@ impl FakeWorld {
     fn new() -> Self {
         let mut vtable = Box::new([0u32; 0x20]);
         vtable[WORLD_VTABLE_FIND_TYPES as usize / 4] = (fake_find_types as extern "thiscall" fn(u32, u32, u32, u32, u32) -> u32) as *const () as usize as u32;
-        let mut words = Box::new([0u32; 0x60]);
+        let mut words = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         words[0] = vtable.as_ptr() as u32;
         Self { words, _vtable: vtable }
     }

@@ -1,5 +1,6 @@
 //! Fixtures for the manager lifecycle tests: a fake world, show manager and AI manager.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use super::*;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -124,13 +125,13 @@ pub(super) fn fn_word(function: usize) -> u32 {
 pub(super) type EntitySpec = Vec<Option<(Kind, u32)>>;
 
 pub(super) struct FakeWorld {
-    pub(super) words: Box<[u32; 0x60]>,
+    pub(super) words: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     pub(super) _world_vtable: Box<[u32; 0x10]>,
     pub(super) _habitat_vtable: Box<[u32; 0x40]>,
     pub(super) _entity_vtable: Box<[u32; 0x100]>,
     pub(super) _type_vtable: Box<FakeVtable>,
     pub(super) _types: Vec<Box<FakeType>>,
-    pub(super) _habitats: Vec<Box<[u32; 4]>>,
+    pub(super) _habitats: Vec<Box<[u32; vanilla::ZT_HABITAT / 4]>>,
     pub(super) habitat_ptrs: Box<[u32]>,
     pub(super) entities: Vec<Option<Box<[u32; 0x80]>>>,
     pub(super) entity_bufs: Vec<Box<[u8; 8]>>,
@@ -170,7 +171,7 @@ impl FakeWorld {
 
         let mut habitats = Vec::new();
         for (index, result) in habitat_results.iter().enumerate() {
-            let mut habitat = Box::new([0u32; 4]);
+            let mut habitat = Box::new([0u32; vanilla::ZT_HABITAT / 4]);
             habitat[0] = habitat_vtable.as_ptr() as u32;
             habitat[1] = ID_HABITAT + index as u32;
             habitat[2] = *result;
@@ -195,7 +196,7 @@ impl FakeWorld {
         }
         let entity_ptrs: Box<[u32]> = entities.iter().map(|e| e.as_ref().map_or(0, |b| b.as_ptr() as u32)).collect();
 
-        let mut words = Box::new([0u32; 0x60]);
+        let mut words = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         words[0] = world_vtable.as_ptr() as u32;
         words[1] = ID_WORLD;
         let mut world = Self {
@@ -283,7 +284,7 @@ pub(super) fn with_globals<R>(world: u32, show: u32, f: impl FnOnce() -> R) -> R
 }
 
 pub(super) struct FakeShow {
-    pub(super) words: Box<[u32; 4]>,
+    pub(super) words: Box<[u32; vanilla::ZT_SHOW / 4]>,
     pub(super) _vtable: Box<[u32; 4]>,
 }
 
@@ -291,7 +292,7 @@ impl FakeShow {
     pub(super) fn new() -> Self {
         let mut vtable = Box::new([0u32; 4]);
         vtable[1] = fn_word(fake_show_update as *const () as usize);
-        let mut words = Box::new([0u32; 4]);
+        let mut words = Box::new([0u32; vanilla::ZT_SHOW / 4]);
         words[0] = vtable.as_ptr() as u32;
         words[1] = ID_SHOW;
         Self { words, _vtable: vtable }

@@ -6,6 +6,7 @@
 //! on the whole call sequence, the return value, the displayed messages and the animal's memory. Nothing here touches the
 //! live map: `ZTUnit::intoNewTile` and every goal mutation are recorded instead of run.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::{
     atomic::Ordering,
     Mutex, Once, OnceLock,
@@ -196,7 +197,7 @@ fn fake_entities() -> &'static Vec<u32> {
         let type_vtable = leaked_vtable(type_vtable);
         (0..3)
             .map(|_| {
-                let entity = leaked(0x140);
+                let entity = leaked(vanilla::BF_ENTITY);
                 let entity_type = leaked(0x80);
                 save_to_memory(entity, entity_vtable);
                 save_to_memory(entity + 0x128, entity_type);

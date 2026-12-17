@@ -1,5 +1,6 @@
 //! Live comparison tests for `BFCogGoal` (`openzt/src/bfgoal.rs`).
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use glam::i32::IVec3;
@@ -826,8 +827,8 @@ pub(crate) fn run_bfgoal_lifecycle_and_accessors_live_test(failure_log: &mut Opt
     };
 
     // Twin fake units with embedded BFCogGoal at +0x15c and entity pos at +0x114 / move mode at +0x1bc.
-    let mut unit_r = Box::new([0u8; 0x200]);
-    let mut unit_p = Box::new([0u8; 0x200]);
+    let mut unit_r = Box::new([0u8; vanilla::ZT_ANIMAL]);
+    let mut unit_p = Box::new([0u8; vanilla::ZT_ANIMAL]);
     let unit_r_addr = unit_r.as_mut_ptr() as u32;
     let unit_p_addr = unit_p.as_mut_ptr() as u32;
     let cog_r_addr = unit_r_addr + 0x15c;
@@ -1966,7 +1967,7 @@ pub(crate) fn run_bfgoalfactory_live_test(failure_log: &mut Option<std::fs::File
     }
 
     // 3. create & createSub
-    let mut unit = Box::new([0u8; 0x200]);
+    let mut unit = Box::new([0u8; vanilla::ZT_ANIMAL]);
     let unit_addr = unit.as_mut_ptr() as u32;
 
     alloc_poison::set_poison(true);

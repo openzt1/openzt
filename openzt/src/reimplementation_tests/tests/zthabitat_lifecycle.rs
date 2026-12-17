@@ -7,6 +7,7 @@
 //! The event leaves and the sound call only forward through vtables, so each test points that vtable at a
 //! Rust-owned copy whose one interesting slot records its arguments instead of delivering anything.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::cell::{Cell, RefCell};
 
 use super::zthabitatmgr::HabitatGridSnapshot;
@@ -120,7 +121,7 @@ pub(crate) fn run_habitat_get_events_matches_real_live_test(failure_log: &mut Op
     let test_name = "ZTHABITAT_GET_EVENTS_MATCHES_REAL_LIVE";
     let mut fake_vtable = [0u32; 16];
     fake_vtable[3] = get_events_stub as *const () as usize as u32;
-    let mut show_info = vec![0u8; 0x80];
+    let mut show_info = vec![0u8; vanilla::ZT_SHOW_INFO];
     show_info[0x70] = 0x34;
     show_info[0x71] = 0x12;
     let out_marker = 0xfeed_0000u32;

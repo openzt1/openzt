@@ -6,6 +6,7 @@
 //! generator and logged, so the three poles must agree on the whole call sequence, the RNG state, the return value and
 //! the guest's memory.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::{
     fmt::Debug,
     sync::{
@@ -1577,7 +1578,7 @@ fn plant_listen(guest: ZTGuest, rng: &mut Lcg) {
     let manager = if rng.next() % 4 == 0 {
         0
     } else {
-        let manager = leaked(0x40);
+        let manager = leaked(vanilla::ZT_SHOW_MGR);
         let low = rng.next() % 20;
         save_to_memory(manager + 0x14, low);
         save_to_memory(manager + 0x18, low + rng.next() % 12);

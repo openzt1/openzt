@@ -1,5 +1,6 @@
 //! Live reimplementation-comparison tests for `ztgoalotherfood.rs` (`ZTGoalOtherFood`).
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use openzt_detour::generated::standalone::OPERATOR_NEW;
@@ -65,8 +66,8 @@ fn goal_words(addr: u32) -> Vec<u32> {
 struct AnimalFixture {
     type_vtable: Box<[u32; TYPE_VTABLE_SLOTS]>,
     animal_vtable: Box<[u32; ANIMAL_VTABLE_SLOTS]>,
-    entity_type: Box<[u32; 8]>,
-    animal: Box<[u32; 0x3b0 / 4]>,
+    entity_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    animal: Box<[u32; vanilla::ZT_ANIMAL / 4]>,
     goal: Box<[u32; OTHER_FOOD_GOAL_SIZE as usize / 4]>,
 }
 
@@ -78,10 +79,10 @@ impl AnimalFixture {
         let mut animal_vtable = Box::new([0u32; ANIMAL_VTABLE_SLOTS]);
         animal_vtable[0x258 / 4] = stub_animal_reset_258 as *const () as u32;
 
-        let mut entity_type = Box::new([0u32; 8]);
+        let mut entity_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         entity_type[0] = type_vtable.as_ptr() as u32;
 
-        let mut animal = Box::new([0u32; 0x3b0 / 4]);
+        let mut animal = Box::new([0u32; vanilla::ZT_ANIMAL / 4]);
         animal[0] = animal_vtable.as_ptr() as u32;
         let a_addr = animal.as_mut_ptr() as u32;
         save_to_memory(a_addr + ENTITY_TYPE_128, entity_type.as_ptr() as u32);

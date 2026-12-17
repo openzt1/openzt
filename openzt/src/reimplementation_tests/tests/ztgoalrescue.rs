@@ -5,6 +5,7 @@
 //! standalone fixtures with recording vtables, a fake world/tile map, and RAII test intercepts, comparing return
 //! values, call logs, and memory state across all 18 entries.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::{Mutex, MutexGuard};
 
 use openzt_detour::generated::{
@@ -245,7 +246,7 @@ unsafe extern "thiscall" fn detour_is_target_unit_in_range(unit: *const u32, ran
 struct TestEnv {
     world_mgr_saved: u32,
     _d_in_range: GenericDetour<unsafe extern "thiscall" fn(*const u32, i32) -> bool>,
-    _world_mgr: Box<[u32; 0x80 / 4]>,
+    _world_mgr: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     tiles: Box<[u8; MAP_W * MAP_H * TILE_STRIDE]>,
 }
 
@@ -262,7 +263,7 @@ impl TestEnv {
             }
         }
 
-        let world_mgr = Box::new([0u32; 0x80 / 4]);
+        let world_mgr = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         let wm_addr = world_mgr.as_ptr() as u32;
         save_to_memory::<u32>(wm_addr + 0x8 + 0x2c, MAP_W as u32);
         save_to_memory::<u32>(wm_addr + 0x8 + 0x30, MAP_H as u32);
@@ -353,8 +354,8 @@ pub(crate) fn run_ztgoalrescue_lifecycle_live_test(failure_log: &mut Option<std:
     let _env = TestEnv::new();
 
     let type_vt = make_type_vtable();
-    let mut staff_type = Box::new([0u32; TYPE_WORDS]);
-    let mut other_type = Box::new([0u32; TYPE_WORDS]);
+    let mut staff_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     staff_type[0] = type_vt.as_ptr() as u32;
     other_type[0] = type_vt.as_ptr() as u32;
 
@@ -478,8 +479,8 @@ pub(crate) fn run_ztgoalcaptureanimal_live_test(failure_log: &mut Option<std::fs
     let goal_vt = make_goal_vtable();
     let staff_vt = make_staff_vtable();
 
-    let mut animal_type = Box::new([0u32; TYPE_WORDS]);
-    let mut other_type = Box::new([0u32; TYPE_WORDS]);
+    let mut animal_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     animal_type[0] = type_vt.as_ptr() as u32;
     other_type[0] = type_vt.as_ptr() as u32;
 
@@ -598,8 +599,8 @@ pub(crate) fn run_ztgoaltranqanimal_live_test(failure_log: &mut Option<std::fs::
     let goal_vt = make_goal_vtable();
     let staff_vt = make_staff_vtable();
 
-    let mut animal_type = Box::new([0u32; TYPE_WORDS]);
-    let mut other_type = Box::new([0u32; TYPE_WORDS]);
+    let mut animal_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     animal_type[0] = type_vt.as_ptr() as u32;
     other_type[0] = type_vt.as_ptr() as u32;
     save_to_memory::<u32>(animal_type.as_ptr() as u32 + 0x248, 1234);
@@ -703,8 +704,8 @@ pub(crate) fn run_ztgoalretrieveanimal_live_test(failure_log: &mut Option<std::f
     let goal_vt = make_goal_vtable();
     let staff_vt = make_staff_vtable();
 
-    let mut animal_type = Box::new([0u32; TYPE_WORDS]);
-    let mut other_type = Box::new([0u32; TYPE_WORDS]);
+    let mut animal_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     animal_type[0] = type_vt.as_ptr() as u32;
     other_type[0] = type_vt.as_ptr() as u32;
 

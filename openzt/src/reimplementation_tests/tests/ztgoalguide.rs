@@ -5,6 +5,7 @@
 //! against identical standalone fixtures with recording vtables, fake map tiles, and test intercepts,
 //! comparing return values, call logs, and memory state across all 10 entries.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use openzt_detour::generated::standalone::OPERATOR_NEW;
@@ -234,14 +235,14 @@ impl Drop for InterceptGuard {
 // ---- Standalone fixtures --------------------------------------------------------------------------------------------
 
 struct FakeWorldMap {
-    world_buf: Box<[u32; 0x60 / 4]>,
+    world_buf: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     tiles: Box<[u8; 4 * 4 * TILE_STRIDE]>,
     saved_world_ptr: u32,
 }
 
 impl FakeWorldMap {
     fn new() -> Self {
-        let mut world_buf = Box::new([0u32; 0x60 / 4]);
+        let mut world_buf = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         let mut tiles = Box::new([0u8; 4 * 4 * TILE_STRIDE]);
         for x in 0..4usize {
             for y in 0..4usize {
@@ -280,7 +281,7 @@ struct GuideFixture {
     type_vtable: Box<[u32; TYPE_VTABLE_SLOTS]>,
     guide_vtable: Box<[u32; GUIDE_VTABLE_SLOTS]>,
     goal_buf: Box<[u32; GUIDE_GOAL_SIZE as usize / 4]>,
-    type_buf: Box<[u32; 0x40 / 4]>,
+    type_buf: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     guide_buf: Box<[u32; 0x2c0 / 4]>,
     list_head: Box<[u32; 3]>,
     list_nodes: Vec<Box<[u32; 3]>>,
@@ -304,7 +305,7 @@ impl GuideFixture {
         guide_vtable[0x310 / 4] = stub_guide_fallback_310 as *const () as usize as u32;
 
         let mut goal_buf = Box::new([0u32; GUIDE_GOAL_SIZE as usize / 4]);
-        let mut type_buf = Box::new([0u32; 0x40 / 4]);
+        let mut type_buf = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         let mut guide_buf = Box::new([0u32; 0x2c0 / 4]);
         let mut list_head = Box::new([0u32; 3]);
 
@@ -569,13 +570,13 @@ pub fn run_ztgoalguideva_live_test(failure_log: &mut Option<std::fs::File>) -> b
 
     // 2) decide across all branches
     let va_tiles = Box::new([map.tile_addr(0, 1), map.tile_addr(1, 2), map.tile_addr(2, 3)]);
-    let mut va_buf = Box::new([0u32; 0x50 / 4]);
+    let mut va_buf = Box::new([0u32; vanilla::ZT_VIEWING_AREA / 4]);
     let va_addr = va_buf.as_mut_ptr() as u32;
     save_to_memory(va_addr + VA_TILES_BEGIN_40, va_tiles.as_ptr() as u32);
     save_to_memory(va_addr + VA_TILES_END_44, va_tiles.as_ptr() as u32 + 12);
 
     let hab_name = VanillaString::new("Savannah");
-    let mut hab_buf = Box::new([0u32; 0x170 / 4]);
+    let mut hab_buf = Box::new([0u32; vanilla::ZT_HABITAT / 4]);
     let hab_addr = hab_buf.as_mut_ptr() as u32;
     let hab_words = hab_name.words();
     save_to_memory(hab_addr + HABITAT_NAME_154, hab_words[0]);

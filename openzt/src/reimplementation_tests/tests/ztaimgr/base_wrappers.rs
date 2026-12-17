@@ -1,5 +1,6 @@
 //! The `BFAIMgr` wrapper guards and forwarding, and `fPlaySetTerrainF`.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use super::*;
 
 /// `BFAIMgr` forwarding wrappers whose real body is safe to run over fakes: the argument-count guards (which return before
@@ -148,7 +149,7 @@ pub(crate) fn run_ztaimgr_base_wrapper_forwarding_test(failure_log: &mut Option<
     }
     let mut vtable = Box::new([0u32; 0x20]);
     vtable[0x34 / 4] = fake_convert as *const () as usize as u32;
-    let mut mgr = Box::new([0u32; 0x20]);
+    let mut mgr = Box::new([0u32; vanilla::ZT_AI_MGR / 4]);
     mgr[0] = vtable.as_ptr() as u32;
     let this = mgr.as_ptr() as u32;
     let call = Call::new("fPlayTime", &["idle", "3"]);

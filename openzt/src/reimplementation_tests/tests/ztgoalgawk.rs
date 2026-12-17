@@ -4,6 +4,7 @@
 //! standalone fixtures with recording vtables, fake map tiles, and test intercepts, comparing return values,
 //! call logs, and memory state across all 13 `ZTGoalGawk` methods.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use glam::IVec3;
@@ -315,7 +316,7 @@ impl Drop for InterceptGuard {
 struct WorldGuard {
     saved_world: u32,
     saved_rng: u32,
-    _world: Box<[u32; 0x80 / 4]>,
+    _world: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     tiles: Vec<u32>,
     width: i32,
     height: i32,
@@ -334,7 +335,7 @@ impl WorldGuard {
                 save_to_memory(addr + TILE_IN_ZOO_FLAG, 0x10u8);
             }
         }
-        let mut world = Box::new([0u32; 0x80 / 4]);
+        let mut world = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         let world_addr = world.as_mut_ptr() as u32;
         let map_addr = world_addr + MAP_OFFSET_IN_WORLDMGR;
         save_to_memory(map_addr + MAP_WIDTH, width);
@@ -379,8 +380,8 @@ struct GawkFixture {
     _fence_vt: Box<[u32; FENCE_VTABLE_SLOTS]>,
     _goal_buf: Box<[u32; 8]>,
     _guest_buf: Box<[u32; 0x380 / 4]>,
-    _guest_type_buf: Box<[u32; 0x300 / 4]>,
-    _habitat_buf: Box<[u32; 0x160 / 4]>,
+    _guest_type_buf: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    _habitat_buf: Box<[u32; vanilla::ZT_HABITAT / 4]>,
     _tile_sentinel: Box<[u32; 3]>,
     _tile_node: Box<[u32; 3]>,
     _target_list_sentinel: Box<[u32; 3]>,
@@ -388,7 +389,7 @@ struct GawkFixture {
     _va_buf: Box<[u32; 0x60 / 4]>,
     _va_species: Vec<u32>,
     _fence_buf: Box<[u32; 0x480 / 4]>,
-    _fence_type_buf: Box<[u32; 0x40 / 4]>,
+    _fence_type_buf: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     _bs_str: Option<VanillaString>,
     /// Rust-owned backing buffer for `guest + 0x278` when pre-populated by the test (not PoolAlloc).
     _rust_species_backing: Option<Vec<u32>>,
@@ -415,15 +416,15 @@ impl GawkFixture {
 
         let mut goal_buf = Box::new([0u32; 8]);
         let mut guest_buf = Box::new([0u32; 0x380 / 4]);
-        let mut guest_type_buf = Box::new([0u32; 0x300 / 4]);
-        let mut habitat_buf = Box::new([0u32; 0x160 / 4]);
+        let mut guest_type_buf = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut habitat_buf = Box::new([0u32; vanilla::ZT_HABITAT / 4]);
         let mut tile_sentinel = Box::new([0u32; 3]);
         let tile_node = Box::new([0u32; 3]);
         let mut target_list_sentinel = Box::new([0u32; 3]);
         let mut tile_buf = Box::new([0u32; TILE_STRIDE / 4]);
         let mut va_buf = Box::new([0u32; 0x60 / 4]);
         let mut fence_buf = Box::new([0u32; 0x480 / 4]);
-        let mut fence_type_buf = Box::new([0u32; 0x40 / 4]);
+        let mut fence_type_buf = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
 
         let goal_vt_addr = goal_vt.as_ptr() as u32;
         let type_vt_addr = type_vt.as_ptr() as u32;

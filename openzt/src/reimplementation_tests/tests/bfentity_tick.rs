@@ -5,6 +5,7 @@
 //! - `BFENTITY_UPDATE_FAKE`: `update` over update flags, frozen and paused bytes, slot positions, periods and countdowns.
 //! - `BFENTITY_EVENTS_FAKE`: both `sendEvent` overloads (with and without a `ZTAIMgr`) and `getEvents`.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use openzt_detour::generated::bfentity::{GET_EVENTS, SEND_EVENT_0, SEND_EVENT_1, UPDATE};
@@ -77,7 +78,7 @@ fn vtable() -> u32 {
 }
 
 fn manager(listener_vtable: u32, period: u32) -> u32 {
-    let mut words = vec![0u32; 0x140 / 4];
+    let mut words = vec![0u32; vanilla::ZT_AI_MGR / 4];
     words[2] = listener_vtable;
     words[0x124 / 4] = period;
     leak_words(words)

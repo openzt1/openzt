@@ -5,6 +5,7 @@
 //! `LeaveGoal`) against identical standalone fixtures with recording vtables, fake map tiles, and test intercepts,
 //! comparing return values, call logs, and memory state across all 19 entries.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use openzt_detour::generated::standalone::OPERATOR_NEW;
@@ -308,11 +309,11 @@ struct WorldGuard {
     saved_game: u32,
     saved_rng: u32,
     _world_vtable: Box<[u32; WORLDMGR_VTABLE_SLOTS]>,
-    _world_buf: Box<[u32; 0x80 / 4]>,
+    _world_buf: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     tiles: Vec<u8>,
     width: usize,
-    hab_buf: Box<[u32; 0x10]>,
-    ai_buf: Box<[u32; 0x10]>,
+    hab_buf: Box<[u32; vanilla::ZT_HABITAT_MGR / 4]>,
+    ai_buf: Box<[u32; vanilla::ZT_AI_MGR / 4]>,
     game_buf: Box<[u32; 0x1200 / 4]>,
 }
 
@@ -324,7 +325,7 @@ impl WorldGuard {
         let mut tiles = vec![0u8; width * height * TILE_STRIDE];
         let tiles_ptr = tiles.as_mut_ptr() as u32;
 
-        let mut world_buf = Box::new([0u32; 0x80 / 4]);
+        let mut world_buf = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         let world_addr = world_buf.as_mut_ptr() as u32;
         save_to_memory(world_addr, world_vtable.as_ptr() as u32);
         let map_addr = world_addr + MAP_OFFSET_IN_WORLDMGR;
@@ -332,8 +333,8 @@ impl WorldGuard {
         save_to_memory(map_addr + MAP_HEIGHT, height as i32);
         save_to_memory(map_addr + MAP_TILES, tiles_ptr);
 
-        let hab_buf = Box::new([0u32; 0x10]);
-        let ai_buf = Box::new([0u32; 0x10]);
+        let hab_buf = Box::new([0u32; vanilla::ZT_HABITAT_MGR / 4]);
+        let ai_buf = Box::new([0u32; vanilla::ZT_AI_MGR / 4]);
         let game_buf = Box::new([0u32; 0x1200 / 4]);
 
         let saved_world = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR);
@@ -405,7 +406,7 @@ struct Fixture {
     _goal_vtable: Box<[u32; GOAL_VTABLE_SLOTS]>,
     _type_vtable: Box<[u32; TYPE_VTABLE_SLOTS]>,
     _guest_vtable: Box<[u32; GUEST_VTABLE_SLOTS]>,
-    type_buf: Box<[u32; 0x300 / 4]>,
+    type_buf: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     guest_buf: Box<[u32; 0x360 / 4]>,
     goal_buf: Box<[u32; GUEST_GOAL_SIZE as usize / 4]>,
 }
@@ -426,7 +427,7 @@ impl Fixture {
         guest_vtable[0x178 / 4] = stub_guest_clear_goal_178 as *const () as u32;
         guest_vtable[0x1fc / 4] = stub_guest_mood_change as *const () as u32;
 
-        let mut type_buf = Box::new([0u32; 0x300 / 4]);
+        let mut type_buf = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         let type_addr = type_buf.as_mut_ptr() as u32;
         save_to_memory(type_addr, type_vtable.as_ptr() as u32);
 

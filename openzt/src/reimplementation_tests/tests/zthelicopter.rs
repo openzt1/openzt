@@ -2,6 +2,7 @@
 //! real body, one for the Rust port), runs the real body on one and the port on the other, and compares return values
 //! and the helicopters' whole memory (heap pointers may differ, shared pointers may not).
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::{
@@ -327,7 +328,7 @@ pub(crate) fn run_zthelicopter_init_after_load_live_test(failure_log: &mut Optio
     // fake because each fixture's sound pointer is cleared first).
     let fake_vtable: &'static mut [u32; 0x20] = Box::leak(Box::new([0u32; 0x20]));
     fake_vtable[0x4c / 4] = fake_sound_reset as *const () as usize as u32;
-    let fake_sound: &'static mut [u32; 4] = Box::leak(Box::new([fake_vtable.as_ptr() as u32, 0, 0, 0]));
+    let fake_sound: &'static mut [u32; vanilla::DX8_SOUND / 4] = Box::leak({ let mut o = Box::new([0u32; vanilla::DX8_SOUND / 4]); o[0] = fake_vtable.as_ptr() as u32; o });
     let fake_sound_address = fake_sound.as_ptr() as u32;
     let shared = vec![helicopter_type, fake_sound_address];
 
@@ -426,7 +427,7 @@ pub(super) fn fake_sound() -> u32 {
     vtable[0x4c / 4] = fake_set_fade_attenuation as *const () as usize as u32;
     vtable[0x50 / 4] = fake_is_playing as *const () as usize as u32;
     vtable[0x60 / 4] = fake_stop as *const () as usize as u32;
-    let sound: &'static mut [u32; 4] = Box::leak(Box::new([vtable.as_ptr() as u32, 0, 0, 0]));
+    let sound: &'static mut [u32; vanilla::DX8_SOUND / 4] = Box::leak({ let mut o = Box::new([0u32; vanilla::DX8_SOUND / 4]); o[0] = vtable.as_ptr() as u32; o });
     sound.as_ptr() as u32
 }
 
@@ -1010,7 +1011,7 @@ pub(crate) fn run_zthelicopter_update_fake_test(failure_log: &mut Option<std::fs
     let (real_heli, port_heli) = helis;
     let mut cases = 0;
     for period in [0u32, 5] {
-        let mut manager = vec![0u32; 0x140 / 4];
+        let mut manager = vec![0u32; vanilla::ZT_AI_MGR / 4];
         manager[2] = listener_vtable;
         manager[0x124 / 4] = period;
         save_to_memory(GLOBAL_ZTAIMGR, leak(manager));

@@ -5,6 +5,7 @@
 //! against identical standalone fixtures with recording vtables, fake map/habitat grids, `display_message_recorder`,
 //! and test intercepts, comparing return values, call logs, UI messages, and memory state across all 11 entries.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use openzt_detour::generated::{standalone::OPERATOR_NEW, ztshow::DO_KEEPER_EVENT_1 as ZTSHOW_DO_KEEPER_EVENT};
@@ -347,13 +348,13 @@ impl Drop for InterceptGuard {
 // ---- Fake world, habitat grid, and habitats -------------------------------------------------------------------------
 
 struct FakeEnv {
-    world_buf: Box<[u32; 0x60 / 4]>,
+    world_buf: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     tiles: Box<[u8; 4 * 4 * TILE_STRIDE]>,
-    hab_mgr_buf: Box<[u32; 0x40 / 4]>,
+    hab_mgr_buf: Box<[u32; vanilla::ZT_HABITAT_MGR / 4]>,
     grid_cols: Box<[u32; 4 * 3]>,
     grid_cells: Box<[[u8; 4 * 0x28]; 4]>,
-    show_mgr_buf: Box<[u32; 0x10 / 4]>,
-    ai_mgr_buf: Box<[u32; 0x10 / 4]>,
+    show_mgr_buf: Box<[u32; vanilla::ZT_SHOW_MGR / 4]>,
+    ai_mgr_buf: Box<[u32; vanilla::ZT_AI_MGR / 4]>,
     saved_world: u32,
     saved_hab_mgr: u32,
     saved_show_mgr: u32,
@@ -362,7 +363,7 @@ struct FakeEnv {
 
 impl FakeEnv {
     fn new() -> Self {
-        let mut world_buf = Box::new([0u32; 0x60 / 4]);
+        let mut world_buf = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         let mut tiles = Box::new([0u8; 4 * 4 * TILE_STRIDE]);
         for x in 0..4usize {
             for y in 0..4usize {
@@ -384,12 +385,12 @@ impl FakeEnv {
         for x in 0..4usize {
             grid_cols[x * 3] = grid_cells[x].as_mut_ptr() as u32;
         }
-        let mut hab_mgr_buf = Box::new([0u32; 0x40 / 4]);
+        let mut hab_mgr_buf = Box::new([0u32; vanilla::ZT_HABITAT_MGR / 4]);
         let hab_mgr_addr = hab_mgr_buf.as_mut_ptr() as u32;
         save_to_memory(hab_mgr_addr + 0x28, grid_cols.as_ptr() as u32);
 
-        let show_mgr_buf = Box::new([0u32; 0x10 / 4]);
-        let ai_mgr_buf = Box::new([0u32; 0x10 / 4]);
+        let show_mgr_buf = Box::new([0u32; vanilla::ZT_SHOW_MGR / 4]);
+        let ai_mgr_buf = Box::new([0u32; vanilla::ZT_AI_MGR / 4]);
 
         let saved_world = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR);
         let saved_hab_mgr = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTHABITATMGR);
@@ -446,7 +447,7 @@ impl Drop for FakeEnv {
 
 struct FakeHabitat {
     vtable: Box<[u32; HABITAT_VTABLE_SLOTS]>,
-    buf: Box<[u32; 0x1a0 / 4]>,
+    buf: Box<[u32; vanilla::ZT_TANK_EXHIBIT / 4]>,
     tiles_head: Box<[u32; 3]>,
     tiles_node: Box<[u32; 3]>,
     name_cstr: Box<[u8]>,
@@ -457,7 +458,7 @@ impl FakeHabitat {
         let mut vtable = Box::new([0u32; HABITAT_VTABLE_SLOTS]);
         vtable[0x20 / 4] = stub_habitat_is_tank as *const () as usize as u32;
 
-        let mut buf = Box::new([0u32; 0x1a0 / 4]);
+        let mut buf = Box::new([0u32; vanilla::ZT_TANK_EXHIBIT / 4]);
         let mut tiles_head = Box::new([0u32; 3]);
         let mut tiles_node = Box::new([0u32; 3]);
         let mut bytes = name.as_bytes().to_vec();
@@ -493,8 +494,8 @@ struct AnimalFixture {
     type_vtable: Box<[u32; TYPE_VTABLE_SLOTS]>,
     animal_vtable: Box<[u32; ANIMAL_VTABLE_SLOTS]>,
     goal_buf: Box<[u32; SHOW_GOAL_SIZE as usize / 4]>,
-    type_buf: Box<[u32; 0x40 / 4]>,
-    animal_buf: Box<[u32; 0x280 / 4]>,
+    type_buf: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    animal_buf: Box<[u32; vanilla::ZT_ANIMAL / 4]>,
     target_list_head: Box<[u32; 5]>,
     name_cstr: Box<[u8]>,
 }
@@ -521,8 +522,8 @@ impl AnimalFixture {
         animal_vtable[0x2d8 / 4] = stub_animal_set_goal_tile_2d8 as *const () as usize as u32;
 
         let mut goal_buf = Box::new([0u32; SHOW_GOAL_SIZE as usize / 4]);
-        let mut type_buf = Box::new([0u32; 0x40 / 4]);
-        let mut animal_buf = Box::new([0u32; 0x280 / 4]);
+        let mut type_buf = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut animal_buf = Box::new([0u32; vanilla::ZT_ANIMAL / 4]);
         let mut target_list_head = Box::new([0u32; 5]);
 
         let head_addr = target_list_head.as_mut_ptr() as u32;
@@ -740,7 +741,7 @@ pub fn run_ztgoalgotoshow_live_test(failure_log: &mut Option<std::fs::File>) -> 
     save_to_memory(show_info_buf.as_mut_ptr() as u32 + SHOW_INFO_TANK_A0, show_hab.addr());
     let show_info_addr = show_info_buf.as_ptr() as u32;
 
-    let mut portal_buf = Box::new([0u32; 0x140 / 4]);
+    let mut portal_buf = Box::new([0u32; vanilla::ZT_TANK_WALL / 4]);
     let portal_addr = portal_buf.as_mut_ptr() as u32;
     save_to_memory(portal_addr + ENTITY_POS_114, 96i32); // tile (1, 1)
     save_to_memory(portal_addr + ENTITY_POS_114 + 4, 96i32);
@@ -888,7 +889,7 @@ pub fn run_ztgoalreturnfromshow_live_test(failure_log: &mut Option<std::fs::File
     env.set_habitat_at(1, 1, home_hab.addr());
     env.set_habitat_at(2, 1, show_hab.addr());
 
-    let mut portal_buf = Box::new([0u32; 0x140 / 4]);
+    let mut portal_buf = Box::new([0u32; vanilla::ZT_TANK_WALL / 4]);
     let portal_addr = portal_buf.as_mut_ptr() as u32;
     save_to_memory(portal_addr + ENTITY_POS_114, 160i32); // tile (2, 1)
     save_to_memory(portal_addr + ENTITY_POS_114 + 4, 96i32);
@@ -1297,7 +1298,7 @@ struct CtUnitFixture {
     type_vtable: Box<[u32; TYPE_VTABLE_SLOTS]>,
     unit_vtable: Box<[u32; ANIMAL_VTABLE_SLOTS]>,
     goal: Box<[u32; SHOW_GOAL_SIZE as usize / 4]>,
-    entity_type: Box<[u32; 8]>,
+    entity_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     unit: Box<[u32; 0x3b0 / 4]>,
 }
 
@@ -1324,7 +1325,7 @@ impl CtUnitFixture {
         unit_vtable[0x2c0 / 4] = ct_unit_trick_food_failed_2c0 as *const () as u32;
         unit_vtable[0x2c8 / 4] = ct_keeper_get_show_state_2c8 as *const () as u32;
 
-        let mut entity_type = Box::new([0u32; 8]);
+        let mut entity_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         entity_type[0] = type_vtable.as_ptr() as u32;
 
         let mut unit = Box::new([0u32; 0x3b0 / 4]);
@@ -1421,7 +1422,7 @@ pub fn run_ztgoalconductshow_live_test(failure_log: &mut Option<std::fs::File>) 
     let env = FakeEnv::new();
     let mut hab_vtable = Box::new([0u32; HABITAT_VTABLE_SLOTS]);
     hab_vtable[0x20 / 4] = ct_hab_is_tank as *const () as u32;
-    let mut hab = Box::new([0u32; 0x190 / 4]);
+    let mut hab = Box::new([0u32; vanilla::ZT_TANK_EXHIBIT / 4]);
     hab[0] = hab_vtable.as_ptr() as u32;
     let hab_addr = hab.as_mut_ptr() as u32;
     let mut show_info = Box::new([0u32; 0xa8 / 4]);
@@ -1624,7 +1625,7 @@ pub fn run_ztgoaltrickfood_live_test(failure_log: &mut Option<std::fs::File>) ->
     let env = FakeEnv::new();
     let mut hab_vtable = Box::new([0u32; HABITAT_VTABLE_SLOTS]);
     hab_vtable[0x20 / 4] = ct_hab_is_tank as *const () as u32;
-    let mut hab = Box::new([0u32; 0x190 / 4]);
+    let mut hab = Box::new([0u32; vanilla::ZT_TANK_EXHIBIT / 4]);
     hab[0] = hab_vtable.as_ptr() as u32;
     let hab_addr = hab.as_mut_ptr() as u32;
     save_to_memory(hab_addr + HABITAT_TANK_DEPTH_188, 5i32);

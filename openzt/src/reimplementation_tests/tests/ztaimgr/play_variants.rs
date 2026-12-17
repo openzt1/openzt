@@ -1,5 +1,6 @@
 //! `fPlaySpecialF`, `fPlaySound`, `fPlaySetProb`, `fPlaySet`, `fFly`, `fPlayWithSound`, `fPlayTime`.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use super::*;
 
 /// `ZTAIMGR_F_PLAY_SPECIAL_F`: port only, over a fake call and recording stand-ins. Covers every branch of the
@@ -236,9 +237,9 @@ pub(crate) fn run_ztaimgr_f_play_set_test(failure_log: &mut Option<std::fs::File
 
     // A fake unit: pending set byte at +0x6d, pending call {begin, end, cap, flag} at +0xdc.
     let pending_text = b"old";
-    let mut block = Box::new([0u32; 0x80]);
+    let mut block = Box::new([0u32; vanilla::ZT_ANIMAL / 4]);
     let unit = block.as_ptr() as u32;
-    let configure = |block: &mut Box<[u32; 0x80]>, has_pending_set: bool, pending_present: bool| {
+    let configure = |block: &mut Box<[u32; vanilla::ZT_ANIMAL / 4]>, has_pending_set: bool, pending_present: bool| {
         unsafe { *((block.as_ptr() as usize + 0x6d) as *mut u8) = u8::from(has_pending_set) };
         let begin = pending_text.as_ptr() as u32;
         block[0xdc / 4] = begin;

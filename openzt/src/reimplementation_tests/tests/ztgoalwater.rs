@@ -4,6 +4,7 @@
 //! Each test runs the real vanilla body (`live_support::real_*`) and the Rust port (`WaterGoal::*`) against
 //! identical standalone fixtures with recording vtables, pinned RNG seeds, and scoped intercepts/stubs.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::{
     atomic::{AtomicU32, Ordering},
     Mutex,
@@ -404,8 +405,8 @@ struct WorldGuard {
     saved_world: u32,
     saved_ai: u32,
     saved_rng: u32,
-    _world: Box<[u32; 0x80 / 4]>,
-    _ai: Box<[u32; 0x40 / 4]>,
+    _world: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
+    _ai: Box<[u32; vanilla::ZT_AI_MGR / 4]>,
     tiles: Vec<u32>,
     width: i32,
     height: i32,
@@ -425,14 +426,14 @@ impl WorldGuard {
                 save_to_memory(addr + TILE_IN_ZOO_FLAG, 0x10u8);
             }
         }
-        let mut world = Box::new([0u32; 0x80 / 4]);
+        let mut world = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         let world_addr = world.as_mut_ptr() as u32;
         let map_addr = world_addr + MAP_OFFSET_IN_WORLDMGR;
         save_to_memory(map_addr + MAP_WIDTH, width);
         save_to_memory(map_addr + MAP_HEIGHT, height);
         save_to_memory(map_addr + MAP_TILES, tiles.as_ptr() as u32);
 
-        let ai = Box::new([0u32; 0x40 / 4]);
+        let ai = Box::new([0u32; vanilla::ZT_AI_MGR / 4]);
         let saved_world: u32 = get_from_memory(base() + RVA_GLOBAL_ZTWORLDMGR);
         let saved_ai: u32 = get_from_memory(base() + RVA_GLOBAL_ZTAIMGR);
         let saved_rng: u32 = get_from_memory(base() + RVA_GAME_RNG);
@@ -484,7 +485,7 @@ struct Fixture {
     _goal_vt: Box<[u32; GOAL_VTABLE_SLOTS]>,
     unit: Box<[u32; 0x3c0 / 4]>,
     _unit_vt: Box<[u32; UNIT_VTABLE_SLOTS]>,
-    unit_type: Box<[u32; 0x220 / 4]>,
+    unit_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     _unit_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
     sentinel: Box<[u32; 5]>,
     bs_buf: Vec<u8>,
@@ -496,7 +497,7 @@ impl Fixture {
         let unit_vt = make_unit_vtable();
         let unit_type_vt = make_type_vtable();
 
-        let mut unit_type = Box::new([0u32; 0x220 / 4]);
+        let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         save_to_memory(unit_type.as_mut_ptr() as u32, unit_type_vt.as_ptr() as u32);
         save_to_memory(unit_type.as_mut_ptr() as u32 + ANIMAL_TYPE_MAX_BREATH, 0x42C8_0000u32); // 100.0f
 
@@ -588,9 +589,9 @@ pub(crate) fn run_ztgoalwater_lifecycle_live_test(failure_log: &mut Option<std::
 
     let unit_vt = make_unit_vtable();
     let unit_type_vt = make_type_vtable();
-    let mut unit_type = Box::new([0u32; 0x40 / 4]);
+    let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     save_to_memory(unit_type.as_mut_ptr() as u32, unit_type_vt.as_ptr() as u32);
-    let mut unit = Box::new([0u32; 0x200 / 4]);
+    let mut unit = Box::new([0u32; vanilla::ZT_ANIMAL / 4]);
     let unit_addr = unit.as_mut_ptr() as u32;
     save_to_memory(unit_addr, unit_vt.as_ptr() as u32);
     save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);

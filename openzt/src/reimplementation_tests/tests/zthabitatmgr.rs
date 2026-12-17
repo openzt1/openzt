@@ -1,6 +1,7 @@
 //! Compares the reimplemented `ZTHabitatMgr`/`ZTHabitat` methods (production file
 //! `openzt/src/zthabitatmgr.rs`) against real vanilla over the live, loaded zoo's own habitat grid.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use openzt_detour::generated::{
     bfaimgr::CHECK_PATH as BFAIMGR_CHECK_PATH,
     bfentity,
@@ -12830,7 +12831,7 @@ pub(crate) fn run_neighbor_set_erase_matches_real_test(failure_log: &mut Option<
     'scenarios: for (label, insert_order, erase_order) in &scenarios {
         let port = SetFixture::new();
         let real_set = SetFixture::new();
-        let mut fake_habitat = Box::new([0u32; 4]);
+        let mut fake_habitat = Box::new([0u32; vanilla::ZT_HABITAT / 4]);
         fake_habitat[2] = real_set.head();
         let real_container = fake_habitat.as_ptr() as u32 + 8;
         for &key in insert_order {

@@ -15,6 +15,7 @@
 //! - `ZTANIMALTYPE_CHANGE_CHARACTERISTIC_LIVE` and `ZTANIMALTYPE_IDLE_ANIMATION_LIVE` (live zoo): the same entries over every real
 //!   animal type and the real world manager, with every touched word put back after each call.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use openzt_detour::generated::ztanimaltype::{CHANGE_CHARACTERISTIC, LOAD_DATA, RESOLVE_USER_TYPES, SET_IDLE_ANIMATION, SET_IDLE_ANIMATION_BOX, SET_IDLE_ANIMATION_EGG};
@@ -415,7 +416,7 @@ fn thiscall_address_1(function: extern "thiscall" fn(u32, u32) -> u32) -> u32 {
 }
 
 struct FakeWorld {
-    words: Box<[u32; 0x60]>,
+    words: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     _vtable: Box<[u32; 0x20]>,
     _slots: Box<[u32]>,
 }
@@ -425,7 +426,7 @@ impl FakeWorld {
         let mut vtable = Box::new([0u32; 0x20]);
         vtable[VTABLE_FIND_TYPES as usize / 4] = (fake_find_types as extern "thiscall" fn(u32, u32, u32, u32, u32) -> u32) as *const () as usize as u32;
         let slots: Box<[u32]> = entities.to_vec().into_boxed_slice();
-        let mut words = Box::new([0u32; 0x60]);
+        let mut words = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         words[0] = vtable.as_ptr() as u32;
         words[0x20] = slots.as_ptr() as u32;
         words[0x21] = slots.as_ptr() as u32 + 4 * entities.len() as u32;

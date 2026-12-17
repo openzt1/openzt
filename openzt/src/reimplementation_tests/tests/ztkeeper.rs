@@ -2,6 +2,7 @@
 //! the Rust one over the same real keeper type, runs the real body on one and the port on the other, and compares
 //! return values and the keepers' whole memory (heap pointers may differ, shared pointers may not).
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use crate::util::function_at;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -682,7 +683,7 @@ pub(crate) fn run_ztkeeper_f_routine_live_test(failure_log: &mut Option<std::fs:
     }
     // A world-habitat tile is a real tile; with none in the zoo, a tile with no habitat gets a keeper whose `getHabitat`
     // slot returns a fake habitat with the flag set. Both poles see the same fake.
-    let mut fake_habitat = vec![0u32; 0x40];
+    let mut fake_habitat = vec![0u32; vanilla::ZT_HABITAT / 4];
     fake_habitat[0x2c / 4] = 1;
     FAKE_HABITAT.store(fake_habitat.as_ptr() as u32, Ordering::SeqCst);
     if tiles.world.is_none()
@@ -1148,7 +1149,7 @@ pub(crate) fn run_ztkeeper_listen_live_test(failure_log: &mut Option<std::fs::Fi
         item.keeper_post_trick = leaked(post);
         add_item(handle, &item);
     }
-    let mut show_info = vec![0u32; 0x20];
+    let mut show_info = vec![0u32; vanilla::ZT_SHOW_INFO / 4];
     show_info[0x8 / 4] = script_id as u32;
     lock_show_store().registered_shows.insert(LISTEN_SHOW_ID, show_info.as_ptr() as u32);
 

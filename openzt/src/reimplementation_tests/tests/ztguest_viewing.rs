@@ -3,6 +3,7 @@
 //! the same guest and tile and results, the guest's viewing-area fields and the shared RNG are compared. The scripted
 //! cases (`followGuide`, `viewNearbyExhibit`, `doBuilding`, `setVisible`, `runScreaming`) are in `ztguest_checks.rs`.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use openzt_detour::generated::{
     ztguest::{
         CHECK_VIEWING_AREA, FIND_ANIMAL_BY_HAPPINESS, FIND_VIEWING_AREA, F_CROWD_DENSITY, F_DIFFERENT_SPECIES, F_NUM_ANIMALS, F_NUM_SICK_ANIMALS, F_SICK_ANIMALS, START_PUKING,
@@ -368,7 +369,7 @@ pub(crate) fn run_ztguest_do_ambient_anims_live_test(failure_log: &mut Option<st
 }
 
 fn leaked_habitat(exhibit_flag: u8) -> u32 {
-    let habitat = Box::leak(vec![0u8; 0x100].into_boxed_slice()).as_ptr() as u32;
+    let habitat = Box::leak(vec![0u8; vanilla::ZT_HABITAT].into_boxed_slice()).as_ptr() as u32;
     save_to_memory(habitat + 0x2c, exhibit_flag);
     habitat
 }

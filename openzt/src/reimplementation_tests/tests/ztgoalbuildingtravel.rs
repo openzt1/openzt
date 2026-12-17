@@ -5,6 +5,7 @@
 //! identical standalone fixtures with recording vtables and compares return values, call logs, RNG state, and memory
 //! state.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use crate::{
@@ -363,7 +364,7 @@ struct FakeManagers {
     saved_game: u32,
     saved_ai: u32,
     _world_vt: Box<[u32; WORLD_VTABLE_SLOTS]>,
-    world: Box<[u32; 0x20]>,
+    world: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     game: Box<[u32; 0x11b0 / 4]>,
     ai: Box<[u32; 0x80]>,
     tiles: Vec<u8>,
@@ -372,7 +373,7 @@ struct FakeManagers {
 impl FakeManagers {
     fn install() -> Self {
         let mut world_vt = make_world_vtable();
-        let mut world = Box::new([0u32; 0x20]);
+        let mut world = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         let game = Box::new([0u32; 0x11b0 / 4]);
         let ai = Box::new([0u32; 0x80]);
         let mut tiles = vec![0u8; MAP_W * MAP_H * TILE_SIZE];
@@ -447,8 +448,8 @@ struct Fixture {
     _unit_vt: Box<[u32; UNIT_VTABLE_SLOTS]>,
     _unit_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
     _building_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
-    unit_type: Box<[u32; 0x100]>,
-    building_type: Box<[u32; 0x100]>,
+    unit_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    building_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     unit: Box<[u32; 0x140]>,
     building: Box<[u32; 0x80]>,
     tile: Box<[u32; TILE_SIZE / 4]>,
@@ -463,8 +464,8 @@ impl Fixture {
         let unit_type_vt = make_type_vtable(fake_unit_type_is_cast_class as *const () as usize);
         let building_type_vt = make_type_vtable(fake_building_type_is_cast_class as *const () as usize);
 
-        let mut unit_type = Box::new([0u32; 0x100]);
-        let mut building_type = Box::new([0u32; 0x100]);
+        let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut building_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         let mut unit = Box::new([0u32; 0x140]);
         let mut building = Box::new([0u32; 0x80]);
         let mut tile = Box::new([0u32; TILE_SIZE / 4]);

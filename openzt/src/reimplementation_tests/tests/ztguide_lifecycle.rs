@@ -7,6 +7,7 @@
 //! through Rust's allocator. `releaseGuests` and `removeFromMap(false)` run against a fake world entity vector that
 //! holds only fake guests, so no live guest is ever touched.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use openzt_detour::generated::{
@@ -212,7 +213,7 @@ fn fake_entity_type(cast: bool) -> u32 {
     let mut vtable = vec![0u32; 16];
     vtable[7] = if cast { fake_cast_true as *const () as usize as u32 } else { fake_cast_false as *const () as usize as u32 };
     let vtable = Box::leak(vtable.into_boxed_slice());
-    let ty = Box::leak(vec![0u32; 0x80].into_boxed_slice());
+    let ty = Box::leak(vec![0u32; vanilla::ZT_ANIMAL_TYPE / 4].into_boxed_slice());
     ty[0] = vtable.as_ptr() as u32;
     ty.as_ptr() as u32
 }

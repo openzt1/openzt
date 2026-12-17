@@ -15,6 +15,7 @@
 //! - `ZTFENCE_LIFECYCLE`: constructor, `setBroken`, `initAfterLoad`, `save`, `load` and the destructor over standalone
 //!   fences of every live fence type. Their vtable is a copy of `ZTFence`'s with `sendEvent` recorded instead of sent.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::io::Write;
 use std::sync::Mutex;
 
@@ -96,7 +97,7 @@ fn make_random_fence(rng: &mut Lcg, cast_ok: bool) -> u32 {
     type_vtable[0x30 / 4] = fake_no_gate_list as *const () as usize as u32;
     type_vtable[0xa4 / 4] = fake_purchase_cost as *const () as usize as u32;
     let type_vtable = Box::leak(type_vtable.into_boxed_slice());
-    let fence_type = Box::leak(vec![0u8; 0x200].into_boxed_slice()).as_mut_ptr() as u32;
+    let fence_type = Box::leak(vec![0u8; vanilla::ZT_ANIMAL_TYPE].into_boxed_slice()).as_mut_ptr() as u32;
     save_to_memory(fence_type, type_vtable.as_ptr() as u32);
     save_to_memory(fence_type + FAKE_CAST_RESULT, cast_ok as u8);
     save_to_memory(fence_type + 0x1f4, [0.0f32, 12.5, 480.25][(rng.next() % 3) as usize]);
@@ -891,7 +892,7 @@ fn blocking_entity() -> u32 {
         let mut vtable = vec![0u32; 0x80];
         vtable[0xb4 / 4] = fake_not_walkable as *const () as usize as u32;
         let vtable = Box::leak(vtable.into_boxed_slice()).as_ptr() as u32;
-        let entity = Box::leak(vec![0u32; 4].into_boxed_slice()).as_mut_ptr() as u32;
+        let entity = Box::leak(vec![0u32; vanilla::BF_ENTITY / 4].into_boxed_slice()).as_mut_ptr() as u32;
         save_to_memory(entity, vtable);
         entity
     })
@@ -917,7 +918,7 @@ fn fake_sound() -> u32 {
         vtable[0] = fake_sound_delete as *const () as usize as u32;
         vtable[0x54 / 4] = fake_sound_is_playing as *const () as usize as u32;
         let vtable = Box::leak(vtable.into_boxed_slice()).as_ptr() as u32;
-        let sound = Box::leak(vec![0u32; 4].into_boxed_slice()).as_mut_ptr() as u32;
+        let sound = Box::leak(vec![0u32; vanilla::DX8_SOUND / 4].into_boxed_slice()).as_mut_ptr() as u32;
         save_to_memory(sound, vtable);
         sound
     })

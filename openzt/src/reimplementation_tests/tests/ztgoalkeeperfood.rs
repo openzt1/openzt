@@ -5,6 +5,7 @@
 //! standalone fixtures with recording vtables, fake map/habitat/world/game managers, and RAII test intercepts,
 //! comparing return values, call logs, and memory state across all 16 entries.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::{Mutex, MutexGuard};
 
 use openzt_detour::{
@@ -370,7 +371,7 @@ struct TestEnv {
     _d_food_create: GenericDetour<unsafe extern "cdecl" fn(i32) -> *const u32>,
     _d_add_invalid_tile: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32>,
     _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
-    world_mgr: Box<[u32; 0x80 / 4]>,
+    world_mgr: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     world_vt: Box<[u32; 16]>,
     _tiles: Box<[u8; MAP_W * MAP_H * TILE_STRIDE]>,
     game_mgr: Box<[u32; 0x11b0 / 4]>,
@@ -392,7 +393,7 @@ impl TestEnv {
             }
         }
 
-        let mut world_mgr = Box::new([0u32; 0x80 / 4]);
+        let mut world_mgr = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         world_mgr[0] = world_vt.as_ptr() as u32;
         // Map embedded at world_mgr + 0x8: width at +0x2c, height at +0x30, tiles at +0x38.
         let wm_addr = world_mgr.as_ptr() as u32;
@@ -498,9 +499,9 @@ impl Drop for TestEnv {
 struct VTables {
     goal: Box<[u32; 34]>,
     unit: Box<[u32; 0x300 / 4]>,
-    entity_type: Box<[u32; 0x100 / 4]>,
-    habitat: Box<[u32; 16]>,
-    food: Box<[u32; 0x100 / 4]>,
+    entity_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    habitat: Box<[u32; vanilla::ZT_HABITAT / 4]>,
+    food: Box<[u32; vanilla::ZT_FOOD / 4]>,
 }
 
 impl VTables {
@@ -525,15 +526,15 @@ impl VTables {
         unit[0x2d8 / 4] = v_keeper_set_goal_tile as *const () as u32;
         unit[0x2e0 / 4] = v_keeper_set_food_pos as *const () as u32;
 
-        let mut entity_type = Box::new([0u32; 0x100 / 4]);
+        let mut entity_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         entity_type[0x1c / 4] = v_type_is_cast_class as *const () as u32;
         entity_type[0xa4 / 4] = v_type_get_purchase_cost as *const () as u32;
         entity_type[0xcc / 4] = v_animal_type_include_subhabs as *const () as u32;
 
-        let mut habitat = Box::new([0u32; 16]);
+        let mut habitat = Box::new([0u32; vanilla::ZT_HABITAT / 4]);
         habitat[0x20 / 4] = v_habitat_is_tank as *const () as u32;
 
-        let mut food = Box::new([0u32; 0x100 / 4]);
+        let mut food = Box::new([0u32; vanilla::ZT_FOOD / 4]);
         food[0x18 / 4] = v_food_scalar_dtor as *const () as u32;
         food[0x84 / 4] = v_food_validate_position as *const () as u32;
 
@@ -572,11 +573,11 @@ pub fn run_ztgoalkeeperfood_lifecycle_live_test(failure_log: &mut Option<std::fs
     let _env = TestEnv::new();
     let vt = VTables::new();
 
-    let mut animal_type = Box::new([0u32; TYPE_WORDS]);
+    let mut animal_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     animal_type[0] = vt.entity_type.as_ptr() as u32;
-    let mut keeper_type = Box::new([0u32; TYPE_WORDS]);
+    let mut keeper_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     keeper_type[0] = vt.entity_type.as_ptr() as u32;
-    let mut other_type = Box::new([0u32; TYPE_WORDS]);
+    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     other_type[0] = vt.entity_type.as_ptr() as u32;
 
     let mut animal_unit = Box::new([0u32; UNIT_WORDS]);

@@ -1,5 +1,6 @@
 //! Real-vs-port comparisons over real vanilla bodies for the move and play families and the wrappers.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use super::*;
 
 /// `ZTAIMGR_F_MOVE_REVERSE_F`: calls the real `fMoveReverseF` address (hooked, so it enters the port, which
@@ -107,7 +108,7 @@ pub(crate) fn run_ztaimgr_f_move_real_vs_port_test(failure_log: &mut Option<std:
     let mut ring = vec![[0u32; 2]; 8];
     let sentinel = ring.as_ptr() as u32;
     let empty_extra = Box::new([0x1000u32, 0x1000, 0x1000]);
-    let this_block = Box::new([0u32; 0x40]);
+    let this_block = Box::new([0u32; vanilla::ZT_AI_MGR / 4]);
     let mut done = Box::new(0xaau8);
     let done_ptr = done.as_mut() as *mut u8 as *const u8;
     let byte = |block: &[u32; 0x200], offset: usize| unsafe { *((block.as_ptr() as usize + offset) as *const u8) };
@@ -905,7 +906,7 @@ pub(crate) fn run_ztaimgr_f_random_walk_real_vs_port_test(failure_log: &mut Opti
         }
     }
     TILE_BASE.store(tiles.as_ptr() as u32, Ordering::Relaxed);
-    let mut world_block = Box::new([0u32; 0x40]);
+    let mut world_block = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
     world_block[(8 + 0x2c) / 4] = 20;
     world_block[(8 + 0x30) / 4] = 20;
     world_block[(8 + 0x38) / 4] = tiles.as_ptr() as u32;

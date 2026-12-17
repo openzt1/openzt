@@ -5,6 +5,7 @@
 //! Each test runs the real vanilla body (`live_support::real_*`) and the Rust port (`LadderGoal::*`) against
 //! identical standalone fixtures with recording vtables and compares return values, call logs, and memory state.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use crate::{
@@ -272,9 +273,9 @@ fn make_type_vtable() -> Box<[u32; TYPE_VTABLE_SLOTS]> {
 }
 
 struct FakeWorldAndHabitats {
-    _world: Box<[u8; 0x60]>,
+    _world: Box<[u8; vanilla::ZT_WORLD_MGR]>,
     tiles: Box<[u8]>,
-    _hab_mgr: Box<[u8; 0x40]>,
+    _hab_mgr: Box<[u8; vanilla::ZT_HABITAT_MGR]>,
     _hab_cols: Box<[u32; MAP_W * 3]>,
     hab_rows: Vec<Box<[u8; MAP_H * 0x28]>>,
     saved_world: u32,
@@ -292,7 +293,7 @@ impl FakeWorldAndHabitats {
                 tiles[off + TILE_GRID_Z as usize..off + TILE_GRID_Z as usize + 4].copy_from_slice(&2i32.to_le_bytes());
             }
         }
-        let mut world = Box::new([0u8; 0x60]);
+        let mut world = Box::new([0u8; vanilla::ZT_WORLD_MGR]);
         let world_addr = world.as_mut_ptr() as u32;
         save_to_memory(world_addr + WORLD_MAP_WIDTH, MAP_W as i32);
         save_to_memory(world_addr + WORLD_MAP_HEIGHT, MAP_H as i32);
@@ -306,7 +307,7 @@ impl FakeWorldAndHabitats {
             hab_cols[x * 3 + 1] = ptr + (MAP_H * 0x28) as u32;
             hab_cols[x * 3 + 2] = ptr + (MAP_H * 0x28) as u32;
         }
-        let mut hab_mgr = Box::new([0u8; 0x40]);
+        let mut hab_mgr = Box::new([0u8; vanilla::ZT_HABITAT_MGR]);
         let hab_mgr_addr = hab_mgr.as_mut_ptr() as u32;
         save_to_memory(hab_mgr_addr + HABITAT_MGR_COLUMNS, hab_cols.as_ptr() as u32);
 
@@ -369,7 +370,7 @@ struct Fixture {
     _goal_vt: Box<[u32; GOAL_VTABLE_SLOTS]>,
     unit: Box<[u8; 0x280]>,
     _unit_vt: Box<[u32; UNIT_VTABLE_SLOTS]>,
-    _unit_type: Box<[u8; 0x40]>,
+    _unit_type: Box<[u8; vanilla::ZT_ANIMAL_TYPE]>,
     _unit_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
     tank: Box<[u8; 0x1f0]>,
     _tank_vt: Box<[u32; HABITAT_VTABLE_SLOTS]>,
@@ -379,7 +380,7 @@ impl Fixture {
     fn new(class: LadderGoalClass, gate_in: u32, water_level: i32, tank_height: i32) -> Self {
         let unit_vt = make_unit_vtable();
         let unit_type_vt = make_type_vtable();
-        let mut unit_type = Box::new([0u8; 0x40]);
+        let mut unit_type = Box::new([0u8; vanilla::ZT_ANIMAL_TYPE]);
         save_to_memory(unit_type.as_mut_ptr() as u32, unit_type_vt.as_ptr() as u32);
 
         let mut unit = Box::new([0u8; 0x280]);
@@ -464,9 +465,9 @@ pub(crate) fn run_ztgoalladder_lifecycle_live_test(failure_log: &mut Option<std:
     let mut failures = Vec::new();
 
     let unit_type_vt = make_type_vtable();
-    let mut unit_type = Box::new([0u8; 0x40]);
+    let mut unit_type = Box::new([0u8; vanilla::ZT_ANIMAL_TYPE]);
     save_to_memory(unit_type.as_mut_ptr() as u32, unit_type_vt.as_ptr() as u32);
-    let mut unit = Box::new([0u8; 0x200]);
+    let mut unit = Box::new([0u8; vanilla::ZT_ANIMAL]);
     let unit_addr = unit.as_mut_ptr() as u32;
     save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);
 

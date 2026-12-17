@@ -523,7 +523,7 @@ mod tests {
 
     #[test]
     fn get_show_script_state_returns_zero_for_empty_tree() {
-        let mut show = [0u8; 0x38];
+        let mut show = [0u8; 0x40];
         let header = [0u8; 0x18];
         let header_addr = header.as_ptr() as u32;
         save_to_memory(show.as_mut_ptr() as u32 + 0x34, header_addr);
@@ -534,7 +534,7 @@ mod tests {
 
     #[test]
     fn get_show_script_state_finds_single_node_and_misses_other_keys() {
-        let mut show = [0u8; 0x38];
+        let mut show = [0u8; 0x40];
         let mut header = [0u8; 0x18];
         let node = FakeStateNode { _unused: [0; 8], left: 0, right: 0, key: 7, value: 0xdead_beef };
         let node_addr = &node as *const FakeStateNode as u32;

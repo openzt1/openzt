@@ -354,7 +354,7 @@ impl std::ops::Deref for ZTUnitData {
 #[derive(Debug, Getters)]
 #[get = "pub"]
 #[repr(C)]
-pub(crate) struct ZTAnimal { // bytes: 0x3a8 = 936 bytes
+pub(crate) struct ZTAnimal { // bytes: 0x3b8 = 952 bytes
     base: ZTUnitData,  // offset: 0x0000
     _pad_0x0260: [u8; 300],
     food_tile: *const BFTile,  // offset: 0x038c
@@ -363,18 +363,30 @@ pub(crate) struct ZTAnimal { // bytes: 0x3a8 = 936 bytes
     is_egg: bool,  // offset: 0x0395
     _pad_0x0396: [u8; 6],
     mbr_0x39c: u8,  // offset: 0x039c
+    _pad_0x039d: [u8; 3],
     mbr_0x3a0: u8,  // offset: 0x03a0
+    _pad_0x03a1: [u8; 3],
     mbr_0x3a4: i8,  // offset: 0x03a4
     mbr_0x3a5: i8,  // offset: 0x03a5
     is_dying: bool,  // offset: 0x03a6
     mbr_0x3a7: i8,  // offset: 0x03a7
     mbr_0x3a8: u8,  // offset: 0x03a8
+    _pad_0x03a9: [u8; 3],
     mbr_0x3ac: u8,  // offset: 0x03ac
+    _pad_0x03ad: [u8; 3],
     mbr_0x3b0: u8,  // offset: 0x03b0
+    _pad_0x03b1: [u8; 3],
     mbr_0x3b4: u8,  // offset: 0x03b4
 }
 
-const _: () = assert!(mem::size_of::<ZTAnimal>() == 0x3a8);
+// `0x3b8` is the size `ZTAnimalType::createEntity` passes to `operator new` (`0x00453d49`).
+const _: () = assert!(mem::size_of::<ZTAnimal>() == 0x3b8);
+const _: () = assert!(mem::offset_of!(ZTAnimal, food_tile) == 0x38c);
+const _: () = assert!(mem::offset_of!(ZTAnimal, is_boxed) == 0x394);
+const _: () = assert!(mem::offset_of!(ZTAnimal, is_egg) == 0x395);
+const _: () = assert!(mem::offset_of!(ZTAnimal, mbr_0x3a0) == 0x3a0);
+const _: () = assert!(mem::offset_of!(ZTAnimal, is_dying) == 0x3a6);
+const _: () = assert!(mem::offset_of!(ZTAnimal, mbr_0x3b4) == 0x3b4);
 
 impl ZTAnimal {
     /// Test-only fixture, see `BFEntity::new_for_test`. `mem::zeroed()` is safe here since

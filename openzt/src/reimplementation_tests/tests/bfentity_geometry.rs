@@ -7,6 +7,7 @@
 //! - `BFENTITY_GEOMETRY_LIVE`: every query over the live world's entities, with `getTiles`' vectors compared by content
 //!   and handed back to the pool, and the tile queries over each entity's own tile and its neighbours.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use openzt_detour::generated::bfentity::{
     CHECK_AVOID_EDGES, GET_BLOCKING_RECT, GET_FOOTPRINT, GET_GRID_POS, GET_INSIDE_POS, GET_ORIGIN, GET_PLACEMENT_FOOTPRINT, GET_SHADOW_TILE, GET_TILE, GET_TILES, IS_ON_TILE,
 };
@@ -35,7 +36,7 @@ extern "thiscall" fn fake_get_footprint(this: u32, out: u32, _flag: u32) -> u32 
 /// A standalone entity (`0x154` bytes) with a fake type holding `footprint` at `+0xb4` and `placement` at `+0xc0`, a
 /// vtable answering `getFootprint` from `footprint`, and the given position and rotation.
 fn build_entity(footprint: [i32; 3], placement: [i32; 3], transient: bool, avoid_edges: u32, position: [i32; 3], rotation: i32) -> u32 {
-    let mut type_bytes = vec![0u8; 0x100];
+    let mut type_bytes = vec![0u8; vanilla::ZT_ANIMAL_TYPE];
     let mut put = |offset: usize, value: i32| type_bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     for axis in 0..3 {
         put(0xb4 + axis * 4, footprint[axis]);

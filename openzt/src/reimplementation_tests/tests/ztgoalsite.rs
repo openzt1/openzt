@@ -1,5 +1,6 @@
 //! Live reimplementation-comparison tests for `ztgoalsite.rs` (`ZTGoalSite`).
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::{ffi::c_void, sync::Mutex};
 
 use openzt_detour::generated::{
@@ -300,7 +301,7 @@ fn hook_stop(unit: u32, clear: u8, idle: u8) -> bool {
 // ---- Environment & fixtures -----------------------------------------------------------------------------------------
 
 struct SiteEnv {
-    world_mgr: Box<[u32; 0x80 / 4]>,
+    world_mgr: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     tiles: Box<[u8; 4 * 4 * TILE_STRIDE]>,
     saved_world_mgr: u32,
     saved_hab_mgr: u32,
@@ -324,7 +325,7 @@ impl SiteEnv {
                 save_to_memory(addr + 0x3c, 2i32);
             }
         }
-        let mut world_mgr = Box::new([0u32; 0x80 / 4]);
+        let mut world_mgr = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         let wm_addr = world_mgr.as_mut_ptr() as u32;
         save_to_memory(wm_addr + MAP_OFFSET_IN_WORLDMGR + MAP_WIDTH, 4u32);
         save_to_memory(wm_addr + MAP_OFFSET_IN_WORLDMGR + MAP_HEIGHT, 4u32);
@@ -424,7 +425,7 @@ struct GuestFixture {
     type_vtable: Box<[u32; TYPE_VTABLE_SLOTS]>,
     guest_vtable: Box<[u32; GUEST_VTABLE_SLOTS]>,
     goal: Box<[u32; SITE_GOAL_SIZE as usize / 4]>,
-    entity_type: Box<[u32; 8]>,
+    entity_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     guest: Box<[u32; 0x350 / 4]>,
 }
 
@@ -445,7 +446,7 @@ impl GuestFixture {
         guest_vtable[0x2d8 / 4] = stub_guest_set_goal_tile_2d8 as *const () as u32;
         guest_vtable[0x2e4 / 4] = stub_guest_set_building_tile_2e4 as *const () as u32;
 
-        let mut entity_type = Box::new([0u32; 8]);
+        let mut entity_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         entity_type[0] = type_vtable.as_ptr() as u32;
 
         let mut guest = Box::new([0u32; 0x350 / 4]);
@@ -636,12 +637,12 @@ pub fn run_ztgoalsite_live_test(failure_log: &mut Option<std::fs::File>) -> bool
 
     // 4) setSiteGoal: habitat branch (passable+path+dest ok, not passable, path fail, dest fail)
     let hab_name = b"LionDen\0";
-    let mut hab = Box::new([0u32; 0x160 / 4]);
+    let mut hab = Box::new([0u32; vanilla::ZT_HABITAT / 4]);
     let hab_addr = hab.as_mut_ptr() as u32;
     save_to_memory(hab_addr + 0x154, hab_name.as_ptr() as u32);
     save_to_memory(hab_addr + 0x158, hab_name.as_ptr() as u32 + (hab_name.len() as u32 - 1));
     let va_tiles = Box::new([env.tile_addr(1, 2), env.tile_addr(2, 1)]);
-    let mut va = Box::new([0u32; 0x50 / 4]);
+    let mut va = Box::new([0u32; vanilla::ZT_VIEWING_AREA / 4]);
     let va_addr = va.as_mut_ptr() as u32;
     save_to_memory(va_addr + 0x40, va_tiles.as_ptr() as u32);
     save_to_memory(va_addr + 0x44, va_tiles.as_ptr() as u32 + 8);
@@ -689,7 +690,7 @@ pub fn run_ztgoalsite_live_test(failure_log: &mut Option<std::fs::File>) -> bool
 
     // 5) setSiteGoal: attraction branch (DAT_0063b088 == 0 vs != 0, valid need vs -1, negative z)
     let bldg_name = b"Carousel\0";
-    let mut bldg = Box::new([0u32; 0x130 / 4]);
+    let mut bldg = Box::new([0u32; vanilla::ZT_BUILDING / 4]);
     let bldg_addr = bldg.as_mut_ptr() as u32;
     save_to_memory(bldg_addr + ENTITY_NAME_108, bldg_name.as_ptr() as u32);
     save_to_memory(bldg_addr + ENTITY_NAME_108 + 4, bldg_name.as_ptr() as u32 + (bldg_name.len() as u32 - 1));
@@ -741,7 +742,7 @@ pub fn run_ztgoalsite_live_test(failure_log: &mut Option<std::fs::File>) -> bool
 
     // 6) setSiteGoal: scenery branch
     let scen_name = b"Fountain\0";
-    let mut scen = Box::new([0u32; 0x130 / 4]);
+    let mut scen = Box::new([0u32; vanilla::ZT_SCENERY / 4]);
     let scen_addr = scen.as_mut_ptr() as u32;
     save_to_memory(scen_addr + ENTITY_NAME_108, scen_name.as_ptr() as u32);
     save_to_memory(scen_addr + ENTITY_NAME_108 + 4, scen_name.as_ptr() as u32 + (scen_name.len() as u32 - 1));

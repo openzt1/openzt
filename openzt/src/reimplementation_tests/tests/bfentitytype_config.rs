@@ -22,6 +22,7 @@
 //! - `BFENTITYTYPE_NO_CONFIG`: the loaders over a type with no loaded config (no live zoo needed).
 //! - `BFENTITYTYPE_PALETTE_PUSH_GROWTH`: `push_word` against vanilla's `_Insert_n` growth (no live zoo needed).
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 
@@ -990,7 +991,7 @@ pub(crate) fn run_bfentitytype_load_user_data_live_test(failure_log: &mut Option
 pub(crate) fn run_bfentitytype_no_config_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "BFENTITYTYPE_NO_CONFIG";
     let mut failures: Vec<String> = Vec::new();
-    let template = Box::leak(vec![0x0101_0101u32; TYPE_WORDS].into_boxed_slice()).as_ptr() as u32;
+    let template = Box::leak(vec![0x0101_0101u32; vanilla::ZT_ANIMAL_TYPE / 4].into_boxed_slice()).as_ptr() as u32;
     write_word(template + 0x84, 0);
     let section = c_string("Characteristics/Integers");
     let key = c_string("cShow");
@@ -1100,7 +1101,7 @@ pub(crate) fn run_bfentitytype_config_getters_synthetic_test(failure_log: &mut O
         return finish_test(test_name, failures, failure_log);
     };
 
-    let template = Box::leak(vec![0u32; TYPE_WORDS].into_boxed_slice()).as_ptr() as u32;
+    let template = Box::leak(vec![0u32; vanilla::ZT_ANIMAL_TYPE / 4].into_boxed_slice()).as_ptr() as u32;
     let (real_own, port_own) = (clone_type(template, Seeds::Live), clone_type(template, Seeds::Live));
     for this in [real_own, port_own] {
         for (i, word) in own_words.into_iter().enumerate() {

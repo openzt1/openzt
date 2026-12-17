@@ -6,6 +6,7 @@
 //! `hatchEgg` and `setIsRemoved` run real vanilla code over a fixture, so the egg check is only driven into branches
 //! that stop before them (no habitat, or a habitat whose no-hatch byte is set).
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use crate::util::virtual_method;
 use std::sync::{
     atomic::{AtomicU32, AtomicBool, Ordering},
@@ -1615,7 +1616,7 @@ pub(crate) fn run_ztanimal_boxed_check_live_test(failure_log: &mut Option<std::f
         return finish_test(test_name, failures, failure_log);
     };
     let live_position: [i32; 3] = [get_from_memory(live_animal + 0x114), get_from_memory(live_animal + 0x118), get_from_memory(live_animal + 0x11c)];
-    let habitat_memory: &'static mut [u8] = Box::leak(vec![0u8; 0x100].into_boxed_slice());
+    let habitat_memory: &'static mut [u8] = Box::leak(vec![0u8; vanilla::ZT_HABITAT].into_boxed_slice());
     let habitat_address = habitat_memory.as_ptr() as u32;
     let habitats: Vec<u32> = vec![0, habitat_address];
     let tank_memory: &'static mut [u8] = Box::leak(vec![0u8; 0x200].into_boxed_slice());
@@ -1958,7 +1959,7 @@ pub(crate) fn run_ztanimal_ambient_anims_live_test(failure_log: &mut Option<std:
         return finish_test(test_name, failures, failure_log);
     }
     let positions: Vec<[i32; 3]> = live.iter().take(6).map(|&a| [get_from_memory(a + 0x114), get_from_memory(a + 0x118), get_from_memory(a + 0x11c)]).collect();
-    let habitat_memory: &'static mut [u8] = Box::leak(vec![0u8; 0x100].into_boxed_slice());
+    let habitat_memory: &'static mut [u8] = Box::leak(vec![0u8; vanilla::ZT_HABITAT].into_boxed_slice());
     let habitat_address = habitat_memory.as_ptr() as u32;
     let names: [&[u8]; 7] = [b"", b"bSleep", b"bSick", b"bHatch", b"bHabitatRampage", b"bEscapedRampage", b"bWalk"];
     *crate::bfentity::set_bs_override::HOOK.lock().unwrap() = Some(scripted_zap_set_bs);
@@ -2791,7 +2792,7 @@ pub(crate) fn run_ztanimal_escaped_inside_live_test(failure_log: &mut Option<std
     }
     let rng_address = super::ztanimal::base() + 0x0023_8060;
     let inside: u32 = {
-        let block = Box::leak(vec![0u8; 0x100].into_boxed_slice());
+        let block = Box::leak(vec![0u8; vanilla::ZT_HABITAT].into_boxed_slice());
         block[0x2c] = 1;
         block.as_ptr() as u32
     };

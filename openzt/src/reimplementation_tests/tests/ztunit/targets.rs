@@ -2,6 +2,7 @@
 //! units, one run through the real body and one through the port, with the unit's virtual slots and the `BFUnit` tails
 //! scripted so the calls made can be compared as well as the memory.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::{
     collections::HashMap,
     sync::{
@@ -633,8 +634,8 @@ pub(crate) fn run_ztunit_satisfiers_live_test(failure_log: &mut Option<std::fs::
             let own_type: u32 = get_from_memory(twins.port.0 + unit_offsets::ENTITY_TYPE);
             let own_type_id = crate::ztkeeper::call_slot_0(own_type, 0x20);
             let prey_list = leaked_words(vec![own_type_id]);
-            let world_flag_off = leaked_words(vec![0; 0x20]);
-            let world_flag_on = leaked_words(vec![0; 0x20]);
+            let world_flag_off = leaked_words(vec![0; vanilla::ZT_WORLD_MGR / 4]);
+            let world_flag_on = leaked_words(vec![0; vanilla::ZT_WORLD_MGR / 4]);
             save_to_memory(world_flag_on + 0x2c, 1u8);
             let saved_slots: Vec<u32> = twins.both().iter().map(|unit| get_from_memory::<u32>(get_from_memory::<u32>(unit.0) + 0x24c)).collect();
             for unit in twins.both() {

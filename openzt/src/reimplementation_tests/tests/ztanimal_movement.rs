@@ -10,6 +10,7 @@
 //! only reached when the live zoo offers a building; `breakEscapeFence` is run with equal escape tiles (direction `-1`)
 //! so no live fence is broken.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use crate::util::virtual_method;
 use std::{
     ffi::c_void,
@@ -678,7 +679,7 @@ fn make_random_fence(rng: &mut Lcg) -> u32 {
     let type_vtable = Box::leak(type_vtable.into_boxed_slice());
     let name: &[u8] = if rng.next() % 4 == 0 { b"gate\0" } else { b"wall\0" };
     let name = Box::leak(name.to_vec().into_boxed_slice());
-    let fence_type = Box::leak(vec![0u8; 0x200].into_boxed_slice()).as_mut_ptr() as u32;
+    let fence_type = Box::leak(vec![0u8; vanilla::ZT_ANIMAL_TYPE].into_boxed_slice()).as_mut_ptr() as u32;
     save_to_memory(fence_type, type_vtable.as_ptr() as u32);
     save_to_memory(fence_type + 0xa4, name.as_ptr() as u32);
     save_to_memory(fence_type + 0xa8, name.as_ptr() as u32 + 4);

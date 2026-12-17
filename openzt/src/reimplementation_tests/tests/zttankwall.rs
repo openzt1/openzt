@@ -10,6 +10,7 @@
 //! Not covered: the sound's played branch (needs a sound the manager accepted), and the live habitat a wall's `morph`
 //! refreshes (the fixtures stand on a tile with no tank).
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::io::Write;
 use std::sync::Mutex;
 
@@ -104,7 +105,7 @@ impl FakeSoundManager {
         let mut table = vec![0u32; 0x40];
         table[0x10 / 4] = fake_acquire as *const () as usize as u32;
         let table = Box::leak(table.into_boxed_slice()).as_ptr() as u32;
-        let manager = Box::leak(Box::new([table, 0, 0, 0])).as_ptr() as u32;
+        let manager = Box::leak({ let mut o = Box::new([0u32; vanilla::DX_SND_MGR / 4]); o[0] = table; o }).as_ptr() as u32;
         let saved = word(address);
         save_to_memory(address, manager);
         ACQUIRED.lock().unwrap().clear();

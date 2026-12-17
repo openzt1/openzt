@@ -5,6 +5,7 @@
 //! standalone fixtures with recording vtables, fake map grids, fake task lists, and RAII test
 //! intercepts, comparing return values, call logs, and memory state across all 25 entries.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::{ffi::c_void, sync::Mutex};
 
 use openzt_detour::{
@@ -373,7 +374,7 @@ impl Drop for InterceptGuard {
 }
 
 struct FakeWorld {
-    world_mgr: Box<[u8; 0x100]>,
+    world_mgr: Box<[u8; vanilla::ZT_WORLD_MGR]>,
     tiles: Box<[u8]>,
     width: usize,
     height: usize,
@@ -381,7 +382,7 @@ struct FakeWorld {
 
 impl FakeWorld {
     fn new(width: usize, height: usize) -> Self {
-        let mut world_mgr = Box::new([0u8; 0x100]);
+        let mut world_mgr = Box::new([0u8; vanilla::ZT_WORLD_MGR]);
         let mut tiles = vec![0u8; width * height * TILE_STRIDE].into_boxed_slice();
         let tiles_base = tiles.as_mut_ptr() as u32;
         for y in 0..height {
@@ -511,9 +512,9 @@ pub(crate) fn run_ztgoalmaint_lifecycle_live_test(failure_log: &mut Option<std::
     let mut failures = Vec::new();
     let tables = FakeTables::new();
 
-    let mut maint_type = Box::new([0u32; 0x90]);
+    let mut maint_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     maint_type[0] = tables.type_vt();
-    let mut other_type = Box::new([0u32; 0x90]);
+    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     other_type[0] = tables.type_vt();
 
     let mut maint_unit = Box::new([0u8; 0x2d0]);
@@ -733,7 +734,7 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
 
     for (case_name, case) in cases {
         let run_pole = |hooked: bool| -> (Vec<String>, u32, u32, u8, u32, u32, u32, u32) {
-            let mut maint_type = Box::new([0u8; 0x220]);
+            let mut maint_type = Box::new([0u8; vanilla::ZT_ANIMAL_TYPE]);
             let mt_addr = maint_type.as_mut_ptr() as u32;
             save_to_memory(mt_addr, tables.type_vt());
             let mut type_bits_word = Box::new(0b1111u32);
@@ -1114,7 +1115,7 @@ pub(crate) fn run_ztgoalsweeptrash_live_test(failure_log: &mut Option<std::fs::F
         ("no_trash", world.tile_addr(2, 2), 0, false),
     ] {
         let run_pole = |hooked: bool, call_complete: bool| -> (bool, Vec<String>, u8) {
-            let mut maint_type = Box::new([0u8; 0x220]);
+            let mut maint_type = Box::new([0u8; vanilla::ZT_ANIMAL_TYPE]);
             let mt_addr = maint_type.as_mut_ptr() as u32;
             save_to_memory(mt_addr, tables.type_vt());
             save_to_memory(mt_addr + MAINT_TYPE_SWEEP_ALL_1F4, sweep_all);
@@ -1222,9 +1223,9 @@ pub(crate) fn run_ztgoalemptytrash_live_test(failure_log: &mut Option<std::fs::F
         ("diff_tile_has_trash", world.tile_addr(2, 2), (2, 1), 5u32),
     ] {
         let run_pole = |hooked: bool| -> (bool, Vec<String>, u8) {
-            let mut bld_type = Box::new([0u32; 0x40]);
+            let mut bld_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
             bld_type[0] = tables.type_vt();
-            let mut bld = Box::new([0u8; 0x1c0]);
+            let mut bld = Box::new([0u8; vanilla::ZT_BUILDING]);
             let b_addr = bld.as_mut_ptr() as u32;
             save_to_memory(b_addr, tables.entity_vt());
             save_to_memory(b_addr + ENTITY_TYPE_128, bld_type.as_ptr() as u32);
@@ -1297,13 +1298,13 @@ pub(crate) fn run_ztgoalemptytrash_live_test(failure_log: &mut Option<std::fs::F
         ("empty_cans", world.tile_addr(2, 2), 0u32, 0u32),
     ] {
         let run_pole = |hooked: bool, call_complete: bool| -> (bool, Vec<String>, u32, u32, u8) {
-            let mut bld_type = Box::new([0u32; 0x40]);
+            let mut bld_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
             bld_type[0] = tables.type_vt();
-            let mut non_bld_type = Box::new([0u32; 0x40]);
+            let mut non_bld_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
             non_bld_type[0] = tables.type_vt();
 
-            let mut b1 = Box::new([0u8; 0x1c0]);
-            let mut b2 = Box::new([0u8; 0x1c0]);
+            let mut b1 = Box::new([0u8; vanilla::ZT_BUILDING]);
+            let mut b2 = Box::new([0u8; vanilla::ZT_BUILDING]);
             let mut nb = Box::new([0u8; 0x1c0]);
             let b1_addr = b1.as_mut_ptr() as u32;
             let b2_addr = b2.as_mut_ptr() as u32;

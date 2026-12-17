@@ -4,6 +4,7 @@
 //! standalone fixtures with recording vtables and test intercepts, comparing return values, call logs, and memory
 //! state.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use crate::{
@@ -116,7 +117,7 @@ struct SickFixture {
     _type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
     _goal_buf: Box<[u32; 8]>,
     _guest_buf: Box<[u32; 0x380 / 4]>,
-    _guest_type_buf: Box<[u32; 0x40 / 4]>,
+    _guest_type_buf: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     _bs_str: Option<VanillaString>,
 }
 
@@ -131,7 +132,7 @@ impl SickFixture {
 
         let mut goal_buf = Box::new([0u32; 8]);
         let mut guest_buf = Box::new([0u32; 0x380 / 4]);
-        let mut guest_type_buf = Box::new([0u32; 0x40 / 4]);
+        let mut guest_type_buf = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
 
         let goal_vt_addr = goal_vt.as_ptr() as u32;
         let type_vt_addr = type_vt.as_ptr() as u32;

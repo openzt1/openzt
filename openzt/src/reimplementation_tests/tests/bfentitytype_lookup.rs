@@ -19,6 +19,7 @@
 //!   valid and an invalid sound already in the table. The new sound's `DX8Sound` (including the file path it kept) is
 //!   compared.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
@@ -498,7 +499,7 @@ fn fake_valid_sound() -> u32 {
         let mut table = vec![0u32; 0x40];
         table[0x14 / 4] = fn_address(fake_valid as extern "thiscall" fn(u32) -> u32);
         let table = Box::leak(table.into_boxed_slice()).as_ptr() as u32;
-        Box::leak(Box::new([table, 0u32])).as_ptr() as u32
+        Box::leak({ let mut o = Box::new([0u32; vanilla::DX8_SOUND / 4]); o[0] = table; o }).as_ptr() as u32
     })
 }
 
@@ -516,7 +517,7 @@ impl SoundManager {
             let mut table = vec![0u32; 0x40];
             table[0x28 / 4] = fn_address(fake_manager_flag as extern "thiscall" fn(u32) -> u32);
             let table = Box::leak(table.into_boxed_slice()).as_ptr() as u32;
-            Box::leak(Box::new([table, 0, 0, 0])).as_ptr() as u32
+            Box::leak({ let mut o = Box::new([0u32; vanilla::DX_SND_MGR / 4]); o[0] = table; o }).as_ptr() as u32
         } else {
             0
         };

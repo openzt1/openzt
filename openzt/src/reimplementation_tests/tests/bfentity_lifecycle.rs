@@ -9,6 +9,7 @@
 //! - `BFENTITY_LIFECYCLE_LIVE`: `initStatusVars`, `getColorRepInfo` and `createName` over same-type live entity pairs, and a
 //!   `removeFromMap`/`addToMap` round trip on entities that use the base versions.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use openzt_detour::generated::bfentity::{ADD_TO_MAP, CLEAR_BSAND_QUEUE, CONSTRUCTOR, CREATE_NAME, GET_COLOR_REP_INFO, INIT, INIT_STATUS_VARS, MORPH, REMOVE_FROM_MAP};
@@ -93,7 +94,7 @@ fn string_contents(entity: u32, offset: u32) -> Vec<u8> {
 }
 
 fn fake_manager(period: u32) -> u32 {
-    let mut words = vec![0u32; 0x140 / 4];
+    let mut words = vec![0u32; vanilla::ZT_AI_MGR / 4];
     words[0x124 / 4] = period;
     leak_words(words)
 }

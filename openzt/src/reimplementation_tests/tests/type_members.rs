@@ -6,6 +6,7 @@
 //!   pass), diffing return values, registered type lists (vtable, `zt_type`, `zt_sub_type`, `default_subtype`,
 //!   config-file presence), and `ZTAnimalType`'s global `0x6386e0` animal-ID map.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::fs::File;
 use std::io::Write;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -42,7 +43,7 @@ const CAST_ANIMAL_RVA: u32 = 0x0023_8690;
 const POOL_FREELIST_24_RVA: u32 = 0x0023_8008;
 
 const VTABLE_SLOTS: usize = 32;
-const SCRATCH_WORLD_DWORDS: usize = 0x30;
+const SCRATCH_WORLD_DWORDS: usize = vanilla::ZT_WORLD_MGR / 4;
 const SCRATCH_TYPE_CAP: usize = 2048;
 
 fn rva(offset: u32) -> u32 {

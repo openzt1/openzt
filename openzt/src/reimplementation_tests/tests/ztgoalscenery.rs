@@ -4,6 +4,7 @@
 //! identical standalone fixtures with recording vtables and temporary stubs, comparing return values, call logs,
 //! and memory state.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use openzt_detour::generated::ztguest::GET_GAWK_OBJECT_STRING as ZTGUEST_GET_GAWK_OBJECT_STRING;
@@ -212,7 +213,7 @@ impl Drop for StubGuard {
 
 struct WorldGuard {
     saved_world: u32,
-    _world: Box<[u32; 0x80 / 4]>,
+    _world: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
     _tiles: Vec<u32>,
 }
 
@@ -224,7 +225,7 @@ impl WorldGuard {
         save_to_memory(tile_1_2 + TILE_GRID_POS + 4, 34u32);
         save_to_memory(tile_1_2 + TILE_GRID_POS + 8, 5u32);
 
-        let mut world = Box::new([0u32; 0x80 / 4]);
+        let mut world = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
         let world_addr = world.as_mut_ptr() as u32;
         let map_addr = world_addr + MAP_OFFSET_IN_WORLDMGR;
         save_to_memory(map_addr + MAP_WIDTH, 4i32);
@@ -248,11 +249,11 @@ impl Drop for WorldGuard {
 struct Fixture {
     goal: SceneryGoal,
     _goal_vt: Box<[u32; GOAL_VTABLE_SLOTS]>,
-    guest: Box<[u32; 0x260 / 4]>,
-    _guest_type: Box<[u32; 0x40 / 4]>,
+    guest: Box<[u32; vanilla::ZT_GUEST / 4]>,
+    _guest_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     _guest_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
     scenery: Box<[u32; 0x160 / 4]>,
-    _scenery_type: Box<[u32; 0x60 / 4]>,
+    _scenery_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
     _scenery_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
     tile: Box<[u32; 0x90 / 4]>,
     bs_buf: Vec<u8>,
@@ -264,15 +265,15 @@ impl Fixture {
         let guest_type_vt = make_guest_type_vtable();
         let scenery_type_vt = make_scenery_type_vtable();
 
-        let mut guest_type = Box::new([0u32; 0x40 / 4]);
+        let mut guest_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         save_to_memory(guest_type.as_mut_ptr() as u32, guest_type_vt.as_ptr() as u32);
 
-        let mut guest = Box::new([0u32; 0x260 / 4]);
+        let mut guest = Box::new([0u32; vanilla::ZT_GUEST / 4]);
         let guest_addr = guest.as_mut_ptr() as u32;
         save_to_memory(guest_addr + ENTITY_TYPE, guest_type.as_ptr() as u32);
         save_to_memory(guest_addr + UNIT_FIELD_230, 0xDEAD_BEEFu32);
 
-        let mut scenery_type = Box::new([0u32; 0x60 / 4]);
+        let mut scenery_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
         save_to_memory(scenery_type.as_mut_ptr() as u32, scenery_type_vt.as_ptr() as u32);
 
         let mut scenery = Box::new([0u32; 0x160 / 4]);
@@ -362,9 +363,9 @@ pub(crate) fn run_ztgoalscenery_lifecycle_live_test(failure_log: &mut Option<std
     let mut failures = Vec::new();
 
     let guest_type_vt = make_guest_type_vtable();
-    let mut guest_type = Box::new([0u32; 0x40 / 4]);
+    let mut guest_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     save_to_memory(guest_type.as_mut_ptr() as u32, guest_type_vt.as_ptr() as u32);
-    let mut unit = Box::new([0u32; 0x200 / 4]);
+    let mut unit = Box::new([0u32; vanilla::ZT_ANIMAL / 4]);
     let unit_addr = unit.as_mut_ptr() as u32;
     save_to_memory(unit_addr + ENTITY_TYPE, guest_type.as_ptr() as u32);
 

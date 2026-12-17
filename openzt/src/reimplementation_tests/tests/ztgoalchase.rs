@@ -4,6 +4,7 @@
 //! standalone fixtures with recording vtables and temporary stubs, comparing return values, call logs, and memory
 //! state.
 
+use crate::reimplementation_tests::vanilla_sizes as vanilla;
 use std::sync::Mutex;
 
 use openzt_detour::generated::{
@@ -420,10 +421,10 @@ struct Fixture {
     _type_vtable: Box<[u32; TYPE_VTABLE_SLOTS]>,
     _habitat_vtable: Box<[u32; HABITAT_VTABLE_SLOTS]>,
     unit: Box<[u32; 0x3b0 / 4]>,
-    target: Box<[u32; 0x3b0 / 4]>,
-    unit_type: Box<[u32; 0x3e0 / 4]>,
-    target_type: Box<[u32; 0x3e0 / 4]>,
-    habitat: Box<[u32; 0x40 / 4]>,
+    target: Box<[u32; vanilla::ZT_ANIMAL / 4]>,
+    unit_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    target_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    habitat: Box<[u32; vanilla::ZT_HABITAT / 4]>,
     _target_sentinel: Box<[u32; 5]>,
     goal: ChaseGoal,
     bs_string: Option<VanillaString>,
@@ -466,10 +467,10 @@ impl Fixture {
         habitat_vtable[0x20 / 4] = fake_habitat_is_tank as *const () as usize as u32;
 
         let mut unit = Box::new([0u32; 0x3b0 / 4]);
-        let mut target = Box::new([0u32; 0x3b0 / 4]);
-        let mut unit_type = Box::new([0u32; 0x3e0 / 4]);
-        let mut target_type = Box::new([0u32; 0x3e0 / 4]);
-        let mut habitat = Box::new([0u32; 0x40 / 4]);
+        let mut target = Box::new([0u32; vanilla::ZT_ANIMAL / 4]);
+        let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut target_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut habitat = Box::new([0u32; vanilla::ZT_HABITAT / 4]);
 
         unit_type[0] = type_vtable.as_ptr() as u32;
         target_type[0] = type_vtable.as_ptr() as u32;
@@ -670,9 +671,9 @@ pub(crate) fn run_ztgoalchase_lifecycle_live_test(failure_log: &mut Option<std::
 
     let mut type_vtable = Box::new([0u32; TYPE_VTABLE_SLOTS]);
     type_vtable[0x1c / 4] = fake_type_is_cast_class as *const () as usize as u32;
-    let mut unit_type = Box::new([0u32; 4]);
+    let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
     unit_type[0] = type_vtable.as_ptr() as u32;
-    let mut unit = Box::new([0u32; 0x160 / 4]);
+    let mut unit = Box::new([0u32; vanilla::ZT_ANIMAL / 4]);
     unit[(ENTITY_TYPE / 4) as usize] = unit_type.as_ptr() as u32;
     let unit_addr = unit.as_ptr() as u32;
     let unit_type_addr = unit_type.as_ptr() as u32;
