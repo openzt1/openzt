@@ -9,7 +9,7 @@
 //! - `ZTANIMALTYPE_CREATE_ENTITY_LIVE` (live zoo): `createEntity` over real types, real against the port, every word the entity
 //!   constructor writes compared, then every entity destroyed through `ZTAnimal`'s deleting destructor.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::collections::HashSet;
 use std::mem::offset_of;
 
@@ -41,7 +41,7 @@ const SPECIES_OFFSET: u32 = offset_of!(ZTAnimalType, species) as u32;
 struct FakeRegistry {
     head: Box<[u32; 6]>,
     _nodes: Vec<Box<[u32; 6]>>,
-    _types: Vec<Box<[u8; vanilla::ZT_ANIMAL_TYPE]>>,
+    _types: Vec<FakeObject<class::AnyEntityType>>,
     /// `(key, type pointer, special)`, ascending by key.
     entries: Vec<(u32, u32, bool)>,
 }
@@ -51,12 +51,12 @@ impl FakeRegistry {
         let mut sorted = keys.to_vec();
         sorted.sort_by_key(|&(key, _)| key);
         sorted.dedup_by_key(|&mut (key, _)| key);
-        let mut types: Vec<Box<[u8; vanilla::ZT_ANIMAL_TYPE]>> = Vec::new();
+        let mut types: Vec<FakeObject<class::AnyEntityType>> = Vec::new();
         let mut nodes: Vec<Box<[u32; 6]>> = Vec::new();
         let mut entries = Vec::new();
         for &(key, special) in &sorted {
-            let mut ty = Box::new([0u8; vanilla::ZT_ANIMAL_TYPE]);
-            ty[IS_SPECIAL_ANIMAL_OFFSET] = special as u8;
+            let mut ty = FakeObject::<class::AnyEntityType>::new();
+            ty.write(IS_SPECIAL_ANIMAL_OFFSET, special as u8);
             let ty_address = ty.as_ptr() as u32;
             types.push(ty);
             nodes.push(Box::new([1u32, 0, 0, 0, key, ty_address]));

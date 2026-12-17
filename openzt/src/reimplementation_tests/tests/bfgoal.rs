@@ -1,6 +1,6 @@
 //! Live comparison tests for `BFCogGoal` (`openzt/src/bfgoal.rs`).
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject, GlobalOverride};
 use std::sync::Mutex;
 
 use glam::i32::IVec3;
@@ -116,16 +116,16 @@ fn snapshot(addr: u32) -> CogSnapshot {
 }
 
 struct CogBuf {
-    mem: Box<[u8; 0x60]>,
+    mem: FakeObject<class::BfCogGoal>,
 }
 
 impl CogBuf {
     fn new_zeroed() -> Self {
-        Self { mem: Box::new([0u8; 0x60]) }
+        Self { mem: FakeObject::new() }
     }
 
     fn addr(&self) -> u32 {
-        self.mem.as_ptr() as u32
+        self.mem.addr()
     }
 
     fn as_ref(&self) -> &'static BFCogGoal {
@@ -431,8 +431,8 @@ pub(crate) fn run_bfcoggoal_state_and_setters_live_test(failure_log: &mut Option
     }
 
     // reachedTarget for move_mode 1 (world pos), 3 (grid pos), and 0 (tile)
-    let mut owner_mem = vec![0u8; 0x200];
-    let owner = owner_mem.as_mut_ptr() as u32;
+    let owner_mem = FakeObject::<class::BfUnit>::new();
+    let owner = owner_mem.addr();
     save_to_memory(r + 0x58, owner);
     save_to_memory(p + 0x58, owner);
     let target_pos = IVec3::new(gx * 64 + 12, gy * 64 + 24, 16);
@@ -522,9 +522,8 @@ pub(crate) fn run_bfcoggoal_update_live_test(failure_log: &mut Option<std::fs::F
         fake_factory_create as *const () as usize as u32,
     ];
     let fake_factory_obj = [factory_vt.as_ptr() as u32];
-    let factory_global = base() + 0x0023_936c;
-    let saved_factory: u32 = get_from_memory(factory_global);
-    save_to_memory(factory_global, fake_factory_obj.as_ptr() as u32);
+    // The goal factory's class is not known, and the fake is read only through its vtable word.
+    let _factory = GlobalOverride::install_addr(0x0023_936c, fake_factory_obj.as_ptr() as u32);
 
     // Case 1: aborted goal -> abort + dtor + create + init(true) + update
     *FAKE_INIT_RETURN.lock().unwrap() = true;
@@ -583,7 +582,7 @@ pub(crate) fn run_bfcoggoal_update_live_test(failure_log: &mut Option<std::fs::F
     }
     check_equal("updateSub(abort+init_fail)", r, p, &mut failures);
 
-    save_to_memory(factory_global, saved_factory);
+    drop(_factory);
 
     save_to_memory(r + 0x50, 0u32);
     save_to_memory(p + 0x50, 0u32);
@@ -827,8 +826,8 @@ pub(crate) fn run_bfgoal_lifecycle_and_accessors_live_test(failure_log: &mut Opt
     };
 
     // Twin fake units with embedded BFCogGoal at +0x15c and entity pos at +0x114 / move mode at +0x1bc.
-    let mut unit_r = Box::new([0u8; vanilla::ZT_ANIMAL]);
-    let mut unit_p = Box::new([0u8; vanilla::ZT_ANIMAL]);
+    let mut unit_r = FakeObject::<class::ZtAnimal>::new();
+    let mut unit_p = FakeObject::<class::ZtAnimal>::new();
     let unit_r_addr = unit_r.as_mut_ptr() as u32;
     let unit_p_addr = unit_p.as_mut_ptr() as u32;
     let cog_r_addr = unit_r_addr + 0x15c;
@@ -969,8 +968,8 @@ pub(crate) fn run_bfgoal_lifecycle_and_accessors_live_test(failure_log: &mut Opt
     }
 
     // 10. reset, resetSub_0 (target/tile), resetSub_1 (pos), getSubType, getSubGoal
-    let mut dummy_sub_r = Box::new([0u8; 0x14]);
-    let mut dummy_sub_p = Box::new([0u8; 0x14]);
+    let mut dummy_sub_r = FakeObject::<class::AnyGoal>::new();
+    let mut dummy_sub_p = FakeObject::<class::AnyGoal>::new();
     let dummy_sub_r_addr = dummy_sub_r.as_mut_ptr() as u32;
     let dummy_sub_p_addr = dummy_sub_p.as_mut_ptr() as u32;
     save_to_memory(cog_r_addr + 0x54, dummy_sub_r_addr);
@@ -1129,8 +1128,8 @@ pub(crate) fn run_bfgoal_update_live_test(failure_log: &mut Option<std::fs::File
     ];
 
     for (label, init_done, set_done_in_check, valid) in cases {
-        let mut goal_r = Box::new([0u8; 0x14]);
-        let mut goal_p = Box::new([0u8; 0x14]);
+        let mut goal_r = FakeObject::<class::AnyGoal>::new();
+        let mut goal_p = FakeObject::<class::AnyGoal>::new();
         let r_addr = goal_r.as_mut_ptr() as u32;
         let p_addr = goal_p.as_mut_ptr() as u32;
         save_to_memory(r_addr, vtable.as_ptr() as u32);
@@ -1236,8 +1235,8 @@ pub(crate) fn run_bfsubgoal_lifecycle_and_accessors_live_test(failure_log: &mut 
         return finish_test(test_name, failures, failure_log);
     };
 
-    let mut unit_r = Box::new([0u8; 0x220]);
-    let mut unit_p = Box::new([0u8; 0x220]);
+    let mut unit_r = FakeObject::<class::AnyUnit>::new();
+    let mut unit_p = FakeObject::<class::AnyUnit>::new();
     let unit_r_addr = unit_r.as_mut_ptr() as u32;
     let unit_p_addr = unit_p.as_mut_ptr() as u32;
     let cog_r_addr = unit_r_addr + 0x15c;
@@ -1376,8 +1375,8 @@ pub(crate) fn run_bfsubgoal_lifecycle_and_accessors_live_test(failure_log: &mut 
     }
 
     // 9. clearTarget and clear (with active sub_goal pointer to check aborted flag)
-    let mut dummy_sub_r = Box::new([0u8; 0x18]);
-    let mut dummy_sub_p = Box::new([0u8; 0x18]);
+    let mut dummy_sub_r = FakeObject::<class::AnyGoal>::new();
+    let mut dummy_sub_p = FakeObject::<class::AnyGoal>::new();
     let dummy_sub_r_addr = dummy_sub_r.as_mut_ptr() as u32;
     let dummy_sub_p_addr = dummy_sub_p.as_mut_ptr() as u32;
     save_to_memory(cog_r_addr + 0x54, dummy_sub_r_addr);
@@ -1569,8 +1568,8 @@ pub(crate) fn run_bfoldgoal_live_test(failure_log: &mut Option<std::fs::File>) -
     let unit_vt = make_fake_unit_vtable();
 
     // 1. Constructor & destructors
-    let mut unit_r = Box::new([0u8; 0x220]);
-    let mut unit_p = Box::new([0u8; 0x220]);
+    let mut unit_r = FakeObject::<class::AnyUnit>::new();
+    let mut unit_p = FakeObject::<class::AnyUnit>::new();
     let unit_r_addr = unit_r.as_mut_ptr() as u32;
     let unit_p_addr = unit_p.as_mut_ptr() as u32;
 
@@ -1778,8 +1777,8 @@ pub(crate) fn run_bfoldsubgoal_live_test(failure_log: &mut Option<std::fs::File>
     let cog_vt = make_fake_cog_vtable();
     let unit_vt = make_fake_unit_vtable();
 
-    let mut unit_r = Box::new([0u8; 0x220]);
-    let mut unit_p = Box::new([0u8; 0x220]);
+    let mut unit_r = FakeObject::<class::AnyUnit>::new();
+    let mut unit_p = FakeObject::<class::AnyUnit>::new();
     let unit_r_addr = unit_r.as_mut_ptr() as u32;
     let unit_p_addr = unit_p.as_mut_ptr() as u32;
 
@@ -1967,7 +1966,7 @@ pub(crate) fn run_bfgoalfactory_live_test(failure_log: &mut Option<std::fs::File
     }
 
     // 3. create & createSub
-    let mut unit = Box::new([0u8; vanilla::ZT_ANIMAL]);
+    let mut unit = FakeObject::<class::ZtAnimal>::new();
     let unit_addr = unit.as_mut_ptr() as u32;
 
     alloc_poison::set_poison(true);
@@ -2084,14 +2083,14 @@ pub(crate) fn run_ztgoalfactory_live_test(failure_log: &mut Option<std::fs::File
     // Fake BFEntityType + fake unit (0x300 bytes) with vtable slots +0x274/+0x298 and entity_type at +0x128
     let mut et_vt = [0u32; 16];
     et_vt[0x1c / 4] = fake_is_cast_class as *const () as u32;
-    let mut et_obj = Box::new([0u8; 0x10]);
+    let mut et_obj = FakeObject::<class::AnyEntityType>::new();
     let et_addr = et_obj.as_mut_ptr() as u32;
     save_to_memory(et_addr, et_vt.as_ptr() as u32);
 
     let mut unit_vt = [0u32; 0x300 / 4];
     unit_vt[0x274 / 4] = fake_unit_slot_274 as *const () as u32;
     unit_vt[0x298 / 4] = fake_unit_slot_298 as *const () as u32;
-    let mut unit = Box::new([0u8; 0x300]);
+    let mut unit = FakeObject::<class::AnyUnit>::new();
     let unit_addr = unit.as_mut_ptr() as u32;
     save_to_memory(unit_addr, unit_vt.as_ptr() as u32);
     save_to_memory(unit_addr + 0x128, et_addr);

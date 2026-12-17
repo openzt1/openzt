@@ -2,7 +2,7 @@
 //! the Rust one over the same real keeper type, runs the real body on one and the port on the other, and compares
 //! return values and the keepers' whole memory (heap pointers may differ, shared pointers may not).
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use crate::util::function_at;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -415,7 +415,7 @@ pub(crate) fn run_ztkeeper_cleans_up_live_test(failure_log: &mut Option<std::fs:
         return finish_test(test_name, failures, failure_log);
     };
     let keeper = live_support::build_standalone_keeper(keeper_type);
-    let mut entity = vec![0u32; 0x80];
+    let mut entity = FakeObject::<class::BfEntity>::new();
 
     let types = entity_type_ptrs();
     let mut true_results = 0;
@@ -683,7 +683,7 @@ pub(crate) fn run_ztkeeper_f_routine_live_test(failure_log: &mut Option<std::fs:
     }
     // A world-habitat tile is a real tile; with none in the zoo, a tile with no habitat gets a keeper whose `getHabitat`
     // slot returns a fake habitat with the flag set. Both poles see the same fake.
-    let mut fake_habitat = vec![0u32; vanilla::ZT_HABITAT / 4];
+    let mut fake_habitat = FakeObject::<class::ZtHabitat>::new();
     fake_habitat[0x2c / 4] = 1;
     FAKE_HABITAT.store(fake_habitat.as_ptr() as u32, Ordering::SeqCst);
     if tiles.world.is_none()
@@ -1149,7 +1149,7 @@ pub(crate) fn run_ztkeeper_listen_live_test(failure_log: &mut Option<std::fs::Fi
         item.keeper_post_trick = leaked(post);
         add_item(handle, &item);
     }
-    let mut show_info = vec![0u32; vanilla::ZT_SHOW_INFO / 4];
+    let mut show_info = FakeObject::<class::ZtShowInfo>::new();
     show_info[0x8 / 4] = script_id as u32;
     lock_show_store().registered_shows.insert(LISTEN_SHOW_ID, show_info.as_ptr() as u32);
 
@@ -1344,11 +1344,11 @@ pub(crate) fn run_ztkeeper_update_goals_live_test(failure_log: &mut Option<std::
     }
     let mut habitat_vtable = vec![0u32; 64];
     habitat_vtable[0x20 / 4] = goals_is_tank as *const () as usize as u32;
-    let mut habitats: Vec<Vec<u32>> = Vec::new();
+    let mut habitats: Vec<FakeObject<class::ZtHabitat>> = Vec::new();
     for world in [0u8, 1] {
         for keepers in [1i32, 2] {
             for serviced in [0u8, 1] {
-                let mut habitat = vec![0u32; 0x60];
+                let mut habitat = FakeObject::<class::ZtHabitat>::new();
                 habitat[0] = habitat_vtable.as_ptr() as u32;
                 save_to_memory(habitat.as_mut_ptr() as u32 + 0x2c, world);
                 save_to_memory(habitat.as_mut_ptr() as u32 + 0xf0, keepers);
@@ -1436,9 +1436,7 @@ pub(crate) fn run_ztkeeper_update_goals_live_test(failure_log: &mut Option<std::
         failures.push(format!("only {} distinct call sequences in {cases} cases", sequences.len()));
     }
     // No habitat manager at all (the global vanilla and the port both read): the no-habitat goal.
-    let manager_global = get_module_base("zoo.exe") as u32 + 0x0023_805c;
-    let manager: u32 = get_from_memory(manager_global);
-    save_to_memory(manager_global, 0u32);
+    let _habitat_mgr = GlobalOverride::install_addr(global::ZT_HABITAT_MGR, 0);
     // `habitats[4]` is the first fake world habitat; with the goal flag set it takes the invalid-goal branch.
     GOALS_HABITAT.store(habitats[4].as_ptr() as u32, Ordering::SeqCst);
     GOALS_TANK.store(0, Ordering::SeqCst);
@@ -1470,7 +1468,6 @@ pub(crate) fn run_ztkeeper_update_goals_live_test(failure_log: &mut Option<std::
             }
         }
     }
-    save_to_memory(manager_global, manager);
     for (label, wanted) in [
         ("predator goal", "[4, 117, 3, 0]"),
         ("tank goal", "[4, 127, 0, 0]"),
@@ -1706,9 +1703,9 @@ fn blocking_habitat() -> u32 {
     let sentinel_address = sentinel.as_ptr() as u32;
     sentinel[0] = sentinel_address;
     sentinel[1] = sentinel_address;
-    let habitat: &'static mut [u32; 0x80] = Box::leak(Box::new([0u32; 0x80]));
+    let mut habitat = FakeObject::<class::ZtHabitat>::new();
     habitat[0x40 / 4] = sentinel_address;
-    habitat.as_ptr() as u32
+    habitat.leak()
 }
 
 /// `ZTKEEPER_DO_CONDITIONALS_LIVE`: `doConditionals` and `checkAssignedHabitats` over assigned lists whose nodes come

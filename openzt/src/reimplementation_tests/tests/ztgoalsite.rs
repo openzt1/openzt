@@ -1,6 +1,6 @@
 //! Live reimplementation-comparison tests for `ztgoalsite.rs` (`ZTGoalSite`).
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::{ffi::c_void, sync::Mutex};
 
 use openzt_detour::generated::{
@@ -301,10 +301,9 @@ fn hook_stop(unit: u32, clear: u8, idle: u8) -> bool {
 // ---- Environment & fixtures -----------------------------------------------------------------------------------------
 
 struct SiteEnv {
-    world_mgr: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
+    _installed: [GlobalOverride; 2],
+    world_mgr: FakeObject<class::ZtWorldMgr>,
     tiles: Box<[u8; 4 * 4 * TILE_STRIDE]>,
-    saved_world_mgr: u32,
-    saved_hab_mgr: u32,
     saved_rng: u32,
     saved_attr_flag: u32,
     saved_show_default: u32,
@@ -325,21 +324,22 @@ impl SiteEnv {
                 save_to_memory(addr + 0x3c, 2i32);
             }
         }
-        let mut world_mgr = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
+        let mut world_mgr = FakeObject::<class::ZtWorldMgr>::new();
         let wm_addr = world_mgr.as_mut_ptr() as u32;
         save_to_memory(wm_addr + MAP_OFFSET_IN_WORLDMGR + MAP_WIDTH, 4u32);
         save_to_memory(wm_addr + MAP_OFFSET_IN_WORLDMGR + MAP_HEIGHT, 4u32);
         save_to_memory(wm_addr + MAP_OFFSET_IN_WORLDMGR + MAP_TILES, tiles.as_ptr() as u32);
 
         let b = base();
-        let saved_world_mgr = get_from_memory::<u32>(b + RVA_GLOBAL_ZTWORLDMGR);
-        let saved_hab_mgr = get_from_memory::<u32>(b + RVA_GLOBAL_ZTHABITATMGR);
         let saved_rng = get_from_memory::<u32>(b + RVA_MSVC_RNG_SEED);
         let saved_attr_flag = get_from_memory::<u32>(b + RVA_ATTRACTIVE_ATTRACTION_FLAG);
         let saved_show_default = get_from_memory::<u32>(b + RVA_SHOW_DEFAULT);
 
-        save_to_memory(b + RVA_GLOBAL_ZTWORLDMGR, wm_addr);
-        save_to_memory(b + RVA_GLOBAL_ZTHABITATMGR, 0x0000_1234u32);
+        // The habitat manager is deliberately not a pointer: any read of it faults.
+        let installed = [
+            GlobalOverride::install(global::ZT_WORLD_MGR, &world_mgr),
+            GlobalOverride::install_addr(global::ZT_HABITAT_MGR, 0x0000_1234),
+        ];
         save_to_memory(b + RVA_SHOW_DEFAULT, 0x3f80_0000u32);
 
         *ztguest_overrides::GET_NONSEEN_HABITATS.lock().unwrap() = Some(hook_get_nonseen_habitats);
@@ -375,10 +375,9 @@ impl SiteEnv {
         };
 
         Self {
+            _installed: installed,
             world_mgr,
             tiles,
-            saved_world_mgr,
-            saved_hab_mgr,
             saved_rng,
             saved_attr_flag,
             saved_show_default,
@@ -412,8 +411,6 @@ impl Drop for SiteEnv {
         *bfunit_intercept::GO_TO_DEST_MOVING.lock().unwrap() = None;
         *bfunit_intercept::STOP.lock().unwrap() = None;
         let b = base();
-        save_to_memory(b + RVA_GLOBAL_ZTWORLDMGR, self.saved_world_mgr);
-        save_to_memory(b + RVA_GLOBAL_ZTHABITATMGR, self.saved_hab_mgr);
         save_to_memory(b + RVA_MSVC_RNG_SEED, self.saved_rng);
         save_to_memory(b + RVA_ATTRACTIVE_ATTRACTION_FLAG, self.saved_attr_flag);
         save_to_memory(b + RVA_SHOW_DEFAULT, self.saved_show_default);
@@ -425,8 +422,8 @@ struct GuestFixture {
     type_vtable: Box<[u32; TYPE_VTABLE_SLOTS]>,
     guest_vtable: Box<[u32; GUEST_VTABLE_SLOTS]>,
     goal: Box<[u32; SITE_GOAL_SIZE as usize / 4]>,
-    entity_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
-    guest: Box<[u32; 0x350 / 4]>,
+    entity_type: FakeObject<class::AnyEntityType>,
+    guest: FakeObject<class::ZtGuest>,
 }
 
 impl GuestFixture {
@@ -446,10 +443,10 @@ impl GuestFixture {
         guest_vtable[0x2d8 / 4] = stub_guest_set_goal_tile_2d8 as *const () as u32;
         guest_vtable[0x2e4 / 4] = stub_guest_set_building_tile_2e4 as *const () as u32;
 
-        let mut entity_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut entity_type = FakeObject::<class::AnyEntityType>::new();
         entity_type[0] = type_vtable.as_ptr() as u32;
 
-        let mut guest = Box::new([0u32; 0x350 / 4]);
+        let mut guest = FakeObject::<class::ZtGuest>::new();
         guest[0] = guest_vtable.as_ptr() as u32;
         let u_addr = guest.as_mut_ptr() as u32;
         save_to_memory(u_addr + ENTITY_POS_114, 96i32);
@@ -637,16 +634,16 @@ pub fn run_ztgoalsite_live_test(failure_log: &mut Option<std::fs::File>) -> bool
 
     // 4) setSiteGoal: habitat branch (passable+path+dest ok, not passable, path fail, dest fail)
     let hab_name = b"LionDen\0";
-    let mut hab = Box::new([0u32; vanilla::ZT_HABITAT / 4]);
+    let mut hab = FakeObject::<class::ZtHabitat>::new();
     let hab_addr = hab.as_mut_ptr() as u32;
     save_to_memory(hab_addr + 0x154, hab_name.as_ptr() as u32);
     save_to_memory(hab_addr + 0x158, hab_name.as_ptr() as u32 + (hab_name.len() as u32 - 1));
     let va_tiles = Box::new([env.tile_addr(1, 2), env.tile_addr(2, 1)]);
-    let mut va = Box::new([0u32; vanilla::ZT_VIEWING_AREA / 4]);
+    let mut va = FakeObject::<class::ZtViewingArea>::new();
     let va_addr = va.as_mut_ptr() as u32;
     save_to_memory(va_addr + 0x40, va_tiles.as_ptr() as u32);
     save_to_memory(va_addr + 0x44, va_tiles.as_ptr() as u32 + 8);
-    let mut tile_info = Box::new([0u8; 0x40]);
+    let mut tile_info = FakeObject::<class::BfTile>::new();
     let tile_info_addr = tile_info.as_mut_ptr() as u32;
 
     for (case, passable, path_ok, dest_ok) in [
@@ -690,7 +687,7 @@ pub fn run_ztgoalsite_live_test(failure_log: &mut Option<std::fs::File>) -> bool
 
     // 5) setSiteGoal: attraction branch (DAT_0063b088 == 0 vs != 0, valid need vs -1, negative z)
     let bldg_name = b"Carousel\0";
-    let mut bldg = Box::new([0u32; vanilla::ZT_BUILDING / 4]);
+    let mut bldg = FakeObject::<class::ZtBuilding>::new();
     let bldg_addr = bldg.as_mut_ptr() as u32;
     save_to_memory(bldg_addr + ENTITY_NAME_108, bldg_name.as_ptr() as u32);
     save_to_memory(bldg_addr + ENTITY_NAME_108 + 4, bldg_name.as_ptr() as u32 + (bldg_name.len() as u32 - 1));
@@ -742,7 +739,7 @@ pub fn run_ztgoalsite_live_test(failure_log: &mut Option<std::fs::File>) -> bool
 
     // 6) setSiteGoal: scenery branch
     let scen_name = b"Fountain\0";
-    let mut scen = Box::new([0u32; vanilla::ZT_SCENERY / 4]);
+    let mut scen = FakeObject::<class::ZtScenery>::new();
     let scen_addr = scen.as_mut_ptr() as u32;
     save_to_memory(scen_addr + ENTITY_NAME_108, scen_name.as_ptr() as u32);
     save_to_memory(scen_addr + ENTITY_NAME_108 + 4, scen_name.as_ptr() as u32 + (scen_name.len() as u32 - 1));

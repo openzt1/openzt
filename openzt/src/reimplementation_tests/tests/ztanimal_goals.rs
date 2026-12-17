@@ -6,7 +6,7 @@
 //! on the whole call sequence, the return value, the displayed messages and the animal's memory. Nothing here touches the
 //! live map: `ZTUnit::intoNewTile` and every goal mutation are recorded instead of run.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::{
     atomic::Ordering,
     Mutex, Once, OnceLock,
@@ -197,7 +197,7 @@ fn fake_entities() -> &'static Vec<u32> {
         let type_vtable = leaked_vtable(type_vtable);
         (0..3)
             .map(|_| {
-                let entity = leaked(vanilla::BF_ENTITY);
+                let entity = FakeObject::<class::BfEntity>::new().leak();
                 let entity_type = leaked(0x80);
                 save_to_memory(entity, entity_vtable);
                 save_to_memory(entity + 0x128, entity_type);
@@ -758,14 +758,14 @@ pub(crate) fn run_ztanimal_decide_live_test(failure_log: &mut Option<std::fs::Fi
     };
     let fixtures = build_fixtures(ty);
     begin_script(&fixtures);
-    let aimgr_global = base() + 0x0023_8098;
-    let real_aimgr: u32 = get_from_memory(aimgr_global);
+    let aimgr = GlobalOverride::capture(global::ZT_AI_MGR);
+    let real_aimgr = aimgr.previous();
     let mut seen = std::collections::BTreeSet::new();
     let mut mismatches = 0usize;
     for case in 0..3000u32 {
         let seed = case.wrapping_mul(2_654_435_761).wrapping_add(91);
         let no_manager = case % 25 == 7;
-        save_to_memory(aimgr_global, if no_manager { 0u32 } else { real_aimgr });
+        aimgr.set(if no_manager { 0u32 } else { real_aimgr });
         let mut outcomes = Vec::new();
         for (pole, animal) in fixtures.iter().enumerate() {
             let mut rng = Lcg(seed);
@@ -813,7 +813,6 @@ pub(crate) fn run_ztanimal_decide_live_test(failure_log: &mut Option<std::fs::Fi
             free_record(*fixture);
         }
     }
-    save_to_memory(aimgr_global, real_aimgr);
     for wanted in ["BFUnit decide", "cogHasTile", "fRandomWalk", "cogSetTargetPos", "goToDest", "released record"] {
         if !seen.iter().any(|entry| entry.starts_with(wanted)) {
             failures.push(format!("the sweep never reached {wanted:?}"));

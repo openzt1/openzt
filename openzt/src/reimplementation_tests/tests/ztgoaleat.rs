@@ -5,7 +5,7 @@
 //! standalone fixtures with recording vtables and temporary stubs, comparing return values, call logs, and memory
 //! state.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::Mutex;
 
 use openzt_detour::generated::ztworldmgr::GET_NEED_INDEX as ZTWORLDMGR_GET_NEED_INDEX;
@@ -341,8 +341,8 @@ impl Drop for StubGuard {
 // ---- Minimal world map for BFEntity::getTile ------------------------------------------------------------------------
 
 struct WorldGuard {
-    saved_world: u32,
-    _world: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
+    _installed: GlobalOverride,
+    _world: FakeObject<class::ZtWorldMgr>,
     tiles: Vec<u32>,
 }
 
@@ -357,26 +357,19 @@ impl WorldGuard {
                 save_to_memory(t + TILE_GRID_POS + 8, 0u32);
             }
         }
-        let mut world = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
+        let mut world = FakeObject::<class::ZtWorldMgr>::new();
         let world_addr = world.as_mut_ptr() as u32;
         let map_addr = world_addr + MAP_OFFSET_IN_WORLDMGR;
         save_to_memory(map_addr + MAP_WIDTH, 4i32);
         save_to_memory(map_addr + MAP_HEIGHT, 4i32);
         save_to_memory(map_addr + MAP_TILES, tiles.as_ptr() as u32);
 
-        let saved_world: u32 = get_from_memory(base() + RVA_GLOBAL_ZTWORLDMGR);
-        save_to_memory(base() + RVA_GLOBAL_ZTWORLDMGR, world_addr);
-        Self { saved_world, _world: world, tiles }
+        let installed = GlobalOverride::install(global::ZT_WORLD_MGR, &world);
+        Self { _installed: installed, _world: world, tiles }
     }
 
     fn tile_at(&self, x: usize, y: usize) -> u32 {
         self.tiles.as_ptr() as u32 + ((y * 4 + x) * TILE_STRIDE) as u32
-    }
-}
-
-impl Drop for WorldGuard {
-    fn drop(&mut self) {
-        save_to_memory(base() + RVA_GLOBAL_ZTWORLDMGR, self.saved_world);
     }
 }
 
@@ -385,9 +378,9 @@ impl Drop for WorldGuard {
 struct Fixture {
     goal: EatGoal,
     _goal_vt: Box<[u32; GOAL_VTABLE_SLOTS]>,
-    unit: Box<[u32; 0x400 / 4]>,
+    unit: FakeObject<class::AnyUnit>,
     _unit_vt: Box<[u32; UNIT_VTABLE_SLOTS]>,
-    unit_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    unit_type: FakeObject<class::AnyEntityType>,
     _unit_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
     bs_buf: Vec<u8>,
     _target_sentinel: Box<[u32; 5]>,
@@ -400,10 +393,10 @@ impl Fixture {
         let unit_vt = make_unit_vtable();
         let unit_type_vt = make_type_vtable();
 
-        let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut unit_type = FakeObject::<class::AnyEntityType>::new();
         save_to_memory(unit_type.as_mut_ptr() as u32, unit_type_vt.as_ptr() as u32);
 
-        let mut unit = Box::new([0u32; 0x400 / 4]);
+        let mut unit = FakeObject::<class::AnyUnit>::new();
         let unit_addr = unit.as_mut_ptr() as u32;
         save_to_memory(unit_addr, unit_vt.as_ptr() as u32);
         save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);
@@ -532,9 +525,9 @@ pub(crate) fn run_ztgoaleat_lifecycle_live_test(failure_log: &mut Option<std::fs
     let mut failures = Vec::new();
 
     let type_vt = make_type_vtable();
-    let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut unit_type = FakeObject::<class::AnyEntityType>::new();
     save_to_memory(unit_type.as_mut_ptr() as u32, type_vt.as_ptr() as u32);
-    let mut unit = Box::new([0u32; vanilla::ZT_ANIMAL / 4]);
+    let mut unit = FakeObject::<class::ZtAnimal>::new();
     let unit_addr = unit.as_mut_ptr() as u32;
     save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);
 
@@ -620,7 +613,7 @@ pub(crate) fn run_ztgoaleat_live_test(failure_log: &mut Option<std::fs::File>) -
     }
 
     // checkDone(): all branches including negative coords (-16, -64, -5).
-    let mut building = Box::new([0u32; vanilla::ZT_BUILDING / 4]);
+    let mut building = FakeObject::<class::ZtBuilding>::new();
     let b_addr = building.as_mut_ptr() as u32;
     let cases: [(&str, bool, bool, (i32, i32, i32), bool, i8); 6] = [
         ("not_found", false, false, (0, 0, 0), false, 3),

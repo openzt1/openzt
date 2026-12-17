@@ -5,7 +5,7 @@
 //! identical standalone fixtures with recording vtables (for goal and unit virtual calls) and compares return values,
 //! call logs, RNG state, and memory state.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::Mutex;
 
 use crate::{
@@ -252,11 +252,11 @@ struct Fixture {
     unit_vt: Box<[u32; UNIT_VTABLE_SLOTS]>,
     unit_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
     building_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
-    unit_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
-    building_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
-    unit: Box<[u32; 0x100]>,
-    building: Box<[u32; 0x80]>,
-    tile: Box<[u32; TILE_SIZE / 4]>,
+    unit_type: FakeObject<class::AnyEntityType>,
+    building_type: FakeObject<class::AnyEntityType>,
+    unit: FakeObject<class::AnyUnit>,
+    building: FakeObject<class::ZtBuilding>,
+    tile: FakeObject<class::BfTile>,
     target_list_sentinel: Box<[u32; 3]>,
     goal: BuildingGoal,
 }
@@ -268,10 +268,10 @@ impl Fixture {
         let unit_type_vt = make_type_vtable(fake_unit_type_is_cast_class as *const () as usize);
         let building_type_vt = make_type_vtable(fake_building_type_is_cast_class as *const () as usize);
 
-        let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut unit_type = FakeObject::<class::AnyEntityType>::new();
         unit_type[0] = unit_type_vt.as_ptr() as u32;
 
-        let mut building_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut building_type = FakeObject::<class::AnyEntityType>::new();
         building_type[0] = building_type_vt.as_ptr() as u32;
 
         let mut target_list_sentinel = Box::new([0u32; 3]);
@@ -279,19 +279,19 @@ impl Fixture {
         target_list_sentinel[0] = sentinel_addr;
         target_list_sentinel[1] = sentinel_addr;
 
-        let mut unit = Box::new([0u32; 0x100]);
+        let mut unit = FakeObject::<class::AnyUnit>::new();
         let unit_addr = unit.as_mut_ptr() as u32;
         save_to_memory(unit_addr, unit_vt.as_ptr() as u32);
         save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);
         save_to_memory(unit_addr + UNIT_TARGET_LIST, sentinel_addr);
         save_to_memory(unit_addr + UNIT_BUILDING_SLOT, 0xffu8);
 
-        let mut building = Box::new([0u32; 0x80]);
+        let mut building = FakeObject::<class::ZtBuilding>::new();
         let building_addr = building.as_mut_ptr() as u32;
         save_to_memory(building_addr + ENTITY_TYPE, building_type.as_ptr() as u32);
         save_to_memory(building_addr + ENTITY_ID, 777i32);
 
-        let mut tile = Box::new([0u32; TILE_SIZE / 4]);
+        let mut tile = FakeObject::<class::BfTile>::new();
         let tile_addr = tile.as_mut_ptr() as u32;
         save_to_memory(tile_addr + TILE_GRID_X, 5i32);
         save_to_memory(tile_addr + TILE_GRID_Y, 6i32);
@@ -386,9 +386,9 @@ pub(crate) fn run_ztgoalbuilding_lifecycle_live_test(failure_log: &mut Option<st
     let mut failures: Vec<String> = Vec::new();
 
     let unit_type_vt = make_type_vtable(fake_unit_type_is_cast_class as *const () as usize);
-    let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut unit_type = FakeObject::<class::AnyEntityType>::new();
     unit_type[0] = unit_type_vt.as_ptr() as u32;
-    let mut unit = Box::new([0u32; vanilla::ZT_ANIMAL / 4]);
+    let mut unit = FakeObject::<class::ZtAnimal>::new();
     let unit_addr = unit.as_mut_ptr() as u32;
     save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);
 

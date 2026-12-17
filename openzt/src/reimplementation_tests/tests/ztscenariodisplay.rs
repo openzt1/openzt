@@ -11,6 +11,7 @@
 //! `restoreUI` is run over live UI elements that the scenario UI trigger (kind 2) grays out and hides first, which fills the table
 //! `restoreUI` empties; each element's flags word is restored after every run.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::{ffi::CStr, mem::ManuallyDrop};
 
 use openzt_detour::generated::{
@@ -564,7 +565,7 @@ pub(crate) fn run_ztscenariodisplay_restore_ui_test(failure_log: &mut Option<std
         Ok(config) => ManuallyDrop::new(config),
         Err(e) => return finish_test(test_name, vec![e], failure_log),
     };
-    let goal = Box::leak(Box::new([0u8; 0x50])).as_mut_ptr() as u32;
+    let goal = FakeObject::<class::ZtScenarioSimpleGoal>::new().leak();
     save_to_memory(goal + simple_offsets::CONFIG, config.address());
     let element_addresses: Vec<u32> = elements.iter().map(|&id| element(id)).collect();
     let originals: Vec<u32> = element_addresses.iter().map(|&address| get_from_memory::<u32>(address + ELEMENT_FLAGS)).collect();

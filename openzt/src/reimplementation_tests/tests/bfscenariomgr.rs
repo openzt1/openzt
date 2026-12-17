@@ -13,6 +13,7 @@
 //! `ZTSCENARIO_LOAD_DUMP` over the live manager is the integration check: its output with every port on must match the stage 2
 //! vanilla baseline.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::{
     ffi::CString,
     sync::atomic::{AtomicU32, Ordering},
@@ -148,7 +149,7 @@ pub(super) fn vtable_copy(overrides: &[(u32, u32)]) -> u32 {
 
 /// A manager on a block of its own, built by vanilla's constructor (so it holds the real scenario tree). The block is leaked.
 pub(super) fn new_manager(vtable: Vtable) -> u32 {
-    let block = Box::leak(Box::new([0u32; MANAGER_WORDS]));
+    let block = FakeObject::<class::ZtScenarioMgr>::new().leak_words();
     let this = block.as_ptr() as u32;
     unsafe { CONSTRUCTOR.vanilla()(this as *const u32) };
     match vtable {
@@ -898,7 +899,7 @@ impl Drop for TempFileGuard {
 }
 
 fn new_manager_with_vtable(vtable: u32) -> u32 {
-    let block = Box::leak(Box::new([0u32; MANAGER_WORDS]));
+    let block = FakeObject::<class::ZtScenarioMgr>::new().leak_words();
     let this = block.as_ptr() as u32;
     unsafe { CONSTRUCTOR.vanilla()(this as *const u32) };
     save_to_memory(this, vtable);

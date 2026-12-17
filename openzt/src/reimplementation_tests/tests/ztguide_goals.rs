@@ -3,6 +3,7 @@
 //! keeper test's hook, the guide's cog goal answers `valid` from a value the test controls, and the habitat manager
 //! global is swapped for a fake so both habitat-count branches run.
 
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::{
@@ -61,23 +62,23 @@ pub(crate) fn run_ztguide_update_goals_live_test(failure_log: &mut Option<std::f
     for guide in [real_guide, port_guide] {
         save_to_memory(guide.0 + unit_offsets::COG_GOAL, cog_vtable.as_ptr() as u32);
     }
-    let original_manager: u32 = get_from_memory(base() + HABITAT_MGR_RVA);
+    let habitat_mgr = GlobalOverride::capture(global::ZT_HABITAT_MGR);
     let habitat_array: Vec<u32> = vec![0; 4];
     let begin = habitat_array.as_ptr() as u32;
-    let mut managers: Vec<(&str, u32, Vec<u32>)> = Vec::new();
+    let mut managers: Vec<(&str, u32, Option<FakeObject<class::ZtHabitatMgr>>)> = Vec::new();
     for (label, end) in [("no habitats", begin), ("habitats", begin + 8)] {
-        let mut manager = vec![0u32; 0x40];
+        let mut manager = FakeObject::<class::ZtHabitatMgr>::new();
         manager[0x1c / 4] = begin;
         manager[0x20 / 4] = end;
-        managers.push((label, manager.as_ptr() as u32, manager));
+        managers.push((label, manager.addr(), Some(manager)));
     }
-    managers.push(("no manager", 0, Vec::new()));
+    managers.push(("no manager", 0, None));
 
     let seed = rng();
     let mut sequences = std::collections::BTreeSet::new();
     let mut cases = 0;
     for (manager_label, manager, _keep) in &managers {
-        save_to_memory(base() + HABITAT_MGR_RVA, *manager);
+        habitat_mgr.set(*manager);
         for pending in [0u8, 1] {
             for goal in [0x75u32, 0x6e] {
                 for predator in [0u32, 0x1234] {
@@ -131,7 +132,6 @@ pub(crate) fn run_ztguide_update_goals_live_test(failure_log: &mut Option<std::f
     if GOALS_LOG.lock().unwrap().is_empty() {
         failures.push("the hooked address made no calls".to_string());
     }
-    save_to_memory(base() + HABITAT_MGR_RVA, original_manager);
     for guide in [real_guide, port_guide] {
         save_to_memory(guide.0, real_vtable_address);
         save_to_memory(guide.0 + unit_offsets::COG_GOAL, original_cog_vtable);

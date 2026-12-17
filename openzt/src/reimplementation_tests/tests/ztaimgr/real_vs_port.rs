@@ -1,6 +1,6 @@
 //! Real-vs-port comparisons over real vanilla bodies for the move and play families and the wrappers.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use super::*;
 
 /// `ZTAIMGR_F_MOVE_REVERSE_F`: calls the real `fMoveReverseF` address (hooked, so it enters the port, which
@@ -103,15 +103,15 @@ pub(crate) fn run_ztaimgr_f_move_real_vs_port_test(failure_log: &mut Option<std:
     cog_vtable[0] = c_valid as *const () as usize as u32;
     cog_vtable[0xc / 4] = c_clear as *const () as usize as u32;
     cog_vtable[0x1c / 4] = c_clear_sub as *const () as usize as u32;
-    let mut block = Box::new([0u32; 0x200]);
+    let mut block = FakeObject::<class::AnyUnit>::new();
     let unit = block.as_ptr() as u32;
     let mut ring = vec![[0u32; 2]; 8];
     let sentinel = ring.as_ptr() as u32;
     let empty_extra = Box::new([0x1000u32, 0x1000, 0x1000]);
-    let this_block = Box::new([0u32; vanilla::ZT_AI_MGR / 4]);
+    let this_block = FakeObject::<class::ZtAiMgr>::new();
     let mut done = Box::new(0xaau8);
     let done_ptr = done.as_mut() as *mut u8 as *const u8;
-    let byte = |block: &[u32; 0x200], offset: usize| unsafe { *((block.as_ptr() as usize + offset) as *const u8) };
+    let byte = |block: &FakeObject<class::AnyUnit>, offset: usize| unsafe { *((block.as_ptr() as usize + offset) as *const u8) };
 
     struct Case {
         label: &'static str,
@@ -146,7 +146,7 @@ pub(crate) fn run_ztaimgr_f_move_real_vs_port_test(failure_log: &mut Option<std:
     ];
 
     let node_ptrs = std::cell::RefCell::new(Vec::<u32>::new());
-    let setup = |block: &mut Box<[u32; 0x200]>, ring: &mut Vec<[u32; 2]>, case: &Case| {
+    let setup = |block: &mut FakeObject<class::AnyUnit>, ring: &mut Vec<[u32; 2]>, case: &Case| {
         block.fill(0);
         block[0] = unit_vtable.as_ptr() as u32;
         block[0x15c / 4] = cog_vtable.as_ptr() as u32;
@@ -238,10 +238,10 @@ pub(crate) fn run_ztaimgr_play_family_real_vs_port_test(failure_log: &mut Option
     vtable[0x8c / 4] = v_default_anim as *const () as usize as u32;
     vtable[0x130 / 4] = v_find_anim as *const () as usize as u32;
     vtable[0x1c0 / 4] = v_set_speed as *const () as usize as u32;
-    let mut block = Box::new([0u32; 0x200]);
+    let mut block = FakeObject::<class::AnyUnit>::new();
     // An empty target ring: the real `BFUnit::stop` walks it and resets it.
     let mut target_ring = Box::new([0u32; 2]);
-    let mut this_block = Box::new([0u32; 0x80]);
+    let mut this_block = FakeObject::<class::ZtAiMgr>::new();
     let mut done = Box::new(0xaau8);
     let unit = block.as_mut_ptr() as u32;
     let this = this_block.as_mut_ptr() as u32;
@@ -268,7 +268,7 @@ pub(crate) fn run_ztaimgr_play_family_real_vs_port_test(failure_log: &mut Option
         ("moving, positions match", st(0, 1, true, true, true)),
     ];
     let mut apply = |s: State| {
-        for offset in 0..0x200u32 {
+        for offset in 0..(FakeObject::<class::AnyUnit>::size() / 4) as u32 {
             ww(offset * 4, 0);
         }
         ww(0, vtable.as_ptr() as u32);
@@ -284,7 +284,7 @@ pub(crate) fn run_ztaimgr_play_family_real_vs_port_test(failure_log: &mut Option
         // Mixer counters at `+0x74 + 0x28` and `+0x74 + 0x18`.
         ww(0x74 + 0x28, 3);
         ww(0x74 + 0x18, if s.mixer_equal { 3 } else { 4 });
-        for offset in 0..0x80u32 {
+        for offset in 0..(FakeObject::<class::ZtAiMgr>::size() / 4) as u32 {
             unsafe { *((this + offset * 4) as *mut u32) = 0 };
         }
         unsafe { *done_ptr = 0xaa };
@@ -493,7 +493,7 @@ pub(crate) fn run_ztaimgr_wrappers_real_vs_port_test(failure_log: &mut Option<st
 
     let mut mgr_vtable = Box::new([0u32; 0x20]);
     mgr_vtable[0x34 / 4] = fake_convert as *const () as usize as u32;
-    let mut mgr_block = Box::new([0u32; 0x80]);
+    let mut mgr_block = FakeObject::<class::ZtAiMgr>::new();
     mgr_block[0] = mgr_vtable.as_ptr() as u32;
     let this = mgr_block.as_ptr() as u32;
 
@@ -894,7 +894,7 @@ pub(crate) fn run_ztaimgr_f_random_walk_real_vs_port_test(failure_log: &mut Opti
     mgr_vtable[0x18 / 4] = m_get_path as *const () as usize as u32;
     mgr_vtable[0x20 / 4] = m_range_x as *const () as usize as u32;
     mgr_vtable[0x24 / 4] = m_range_y as *const () as usize as u32;
-    let mut mgr = Box::new([0u32; 0x80]);
+    let mut mgr = FakeObject::<class::ZtAiMgr>::new();
     mgr[0] = mgr_vtable.as_ptr() as u32;
     let this = mgr.as_mut_ptr() as u32;
 
@@ -906,7 +906,7 @@ pub(crate) fn run_ztaimgr_f_random_walk_real_vs_port_test(failure_log: &mut Opti
         }
     }
     TILE_BASE.store(tiles.as_ptr() as u32, Ordering::Relaxed);
-    let mut world_block = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
+    let mut world_block = FakeObject::<class::ZtWorldMgr>::new();
     world_block[(8 + 0x2c) / 4] = 20;
     world_block[(8 + 0x30) / 4] = 20;
     world_block[(8 + 0x38) / 4] = tiles.as_ptr() as u32;
@@ -915,7 +915,7 @@ pub(crate) fn run_ztaimgr_f_random_walk_real_vs_port_test(failure_log: &mut Opti
     RING.store(ring.as_ptr() as u32, Ordering::Relaxed);
     let ring_ptr = ring.as_ptr() as u32;
 
-    let mut block = Box::new([0u32; 0x200]);
+    let mut block = FakeObject::<class::AnyUnit>::new();
     block[0] = unit_vtable.as_ptr() as u32;
     block[0x154 / 4] = ring_ptr;
     let unit = block.as_mut_ptr() as u32;

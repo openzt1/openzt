@@ -1,6 +1,7 @@
 //! Compares the scenario goal overrides in `crate::ztscenario` against real vanilla: `ZTScenarioSimpleGoal::eval`'s
 //! award-count and show-income arms, and `eval14`.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use openzt_detour::generated::ztawardmgr as gen_ztawardmgr;
 use openzt_detour::generated::ztscenariosimplegoal::{EVAL, EVAL14, TRIGGER};
 use openzt_detour::generated::ztshowmgr::{CONSTRUCTOR as ZTSHOWMGR_CONSTRUCTOR, REGISTER_SHOW};
@@ -49,8 +50,8 @@ pub(crate) fn run_ztscenariosimplegoal_eval_award_count_test(failure_log: &mut O
         ztawardmgr::add_award(id);
     }
 
-    let goal_buf = Box::into_raw(Box::new([0u8; 0x20]));
-    let goal_ptr = goal_buf as *const u32;
+    let goal = FakeObject::<class::ZtScenarioSimpleGoal>::new();
+    let goal_ptr = goal.addr() as *const u32;
 
     let cases: [(&str, i32, i32, i32); 4] = [
         ("gate-passing at boundary", 1, 0xb, threshold_boundary),
@@ -78,7 +79,7 @@ pub(crate) fn run_ztscenariosimplegoal_eval_award_count_test(failure_log: &mut O
         }
     }
 
-    drop(unsafe { Box::from_raw(goal_buf) });
+    drop(goal);
 
     if !fail_flag {
         write_success_line(failure_log, test_name);
@@ -188,7 +189,7 @@ pub(crate) fn run_ztscenario_show_income_test(failure_log: &mut Option<std::fs::
     let mut failures: Vec<String> = Vec::new();
     let mgr = build_vanilla_show_mgr();
 
-    let mut goal = [0u32; 0x50 / 4];
+    let mut goal = FakeObject::<class::ZtScenarioSimpleGoal>::new();
     let goal_addr = goal.as_mut_ptr() as u32;
     let goal_ptr = goal_addr as *const u32;
     save_to_memory(goal_addr + 0xc, 15i32);
@@ -306,7 +307,7 @@ pub(crate) fn run_ztscenario_show_tricks_test(failure_log: &mut Option<std::fs::
         lock_show_store().registered_shows.insert(get_from_memory::<u16>(show + 0x70), show);
     }
 
-    let mut goal = [0u32; 0x50 / 4];
+    let mut goal = FakeObject::<class::ZtScenarioSimpleGoal>::new();
     let goal_addr = goal.as_mut_ptr() as u32;
     let goal_ptr = goal_addr as *const u32;
     save_to_memory(goal_addr + 0xc, 14i32);
@@ -426,11 +427,11 @@ pub(crate) fn run_ztscenario_award_trigger_eval_test(failure_log: &mut Option<st
 
     let elapsed_months = get_from_memory::<i32>(game_mgr_ptr as u32 + 0x15c) + get_from_memory::<i32>(game_mgr_ptr as u32 + 0x160) * 12;
 
-    let mut trigger_goal = [0u32; 0x50 / 4];
+    let mut trigger_goal = FakeObject::<class::ZtScenarioSimpleGoal>::new();
     let trigger_addr = trigger_goal.as_mut_ptr() as u32;
     let trigger_ptr = trigger_addr as *const u32;
 
-    let mut eval_goal = [0u32; 0x50 / 4];
+    let mut eval_goal = FakeObject::<class::ZtScenarioSimpleGoal>::new();
     let eval_addr = eval_goal.as_mut_ptr() as u32;
     let eval_ptr = eval_addr as *const u32;
     save_to_memory(eval_addr + simple_offsets::RULEA, 1i32);

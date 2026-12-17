@@ -9,7 +9,7 @@
 //! unknown call names make 0. The tests compare `*out`, the entity's post-parse slot calls and all other state
 //! between poles, and also check each pole's `*out` agrees with whether that slot was called.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::io::Write;
 use std::sync::{
     atomic::{AtomicU32, AtomicU8, Ordering},
@@ -28,7 +28,7 @@ use crate::bfbehaviorset::live_support::{self as bfbehaviorset_live_support, Set
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::bfscriptmgr::live_support as call_support;
 use crate::reimplementation_tests::io_redirect;
-use crate::util::{get_from_memory, save_to_memory};
+use crate::util::{get_from_memory};
 use crate::vanilla_string::VanillaString;
 
 use bfbehaviorset_live_support::real;
@@ -346,24 +346,16 @@ extern "thiscall" fn fake_execute_call(_this: u32, call: u32, _entity: u32, done
 
 /// Points `GLOBAL_ZTAIMgr` at a fake manager until dropped.
 struct FakeManagerGuard {
-    previous: u32,
+    _installed: GlobalOverride,
 }
 
 impl FakeManagerGuard {
     fn install() -> Self {
         let vtable = Box::leak(vec![0u32; 0x20].into_boxed_slice());
         vtable[0xc / 4] = fake_execute_call as *const () as usize as u32;
-        let manager = Box::leak(vec![0u32; vanilla::ZT_AI_MGR / 4].into_boxed_slice());
+        let manager = FakeObject::<class::ZtAiMgr>::new().leak_words();
         manager[0] = vtable.as_ptr() as u32;
-        let previous = get_from_memory::<u32>(GLOBAL_ZTAIMGR);
-        save_to_memory(GLOBAL_ZTAIMGR, manager.as_ptr() as u32);
-        Self { previous }
-    }
-}
-
-impl Drop for FakeManagerGuard {
-    fn drop(&mut self) {
-        save_to_memory(GLOBAL_ZTAIMGR, self.previous);
+        Self { _installed: GlobalOverride::install_addr(global::ZT_AI_MGR, manager.as_ptr() as u32) }
     }
 }
 

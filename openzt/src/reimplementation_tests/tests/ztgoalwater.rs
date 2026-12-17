@@ -4,7 +4,7 @@
 //! Each test runs the real vanilla body (`live_support::real_*`) and the Rust port (`WaterGoal::*`) against
 //! identical standalone fixtures with recording vtables, pinned RNG seeds, and scoped intercepts/stubs.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::{
     atomic::{AtomicU32, Ordering},
     Mutex,
@@ -402,11 +402,10 @@ impl Drop for StubGuard {
 // ---- Scoped fake world/map + RNG guard ------------------------------------------------------------------------------
 
 struct WorldGuard {
-    saved_world: u32,
-    saved_ai: u32,
+    _installed: [GlobalOverride; 2],
     saved_rng: u32,
-    _world: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
-    _ai: Box<[u32; vanilla::ZT_AI_MGR / 4]>,
+    _world: FakeObject<class::ZtWorldMgr>,
+    _ai: FakeObject<class::ZtAiMgr>,
     tiles: Vec<u32>,
     width: i32,
     height: i32,
@@ -426,23 +425,22 @@ impl WorldGuard {
                 save_to_memory(addr + TILE_IN_ZOO_FLAG, 0x10u8);
             }
         }
-        let mut world = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
+        let mut world = FakeObject::<class::ZtWorldMgr>::new();
         let world_addr = world.as_mut_ptr() as u32;
         let map_addr = world_addr + MAP_OFFSET_IN_WORLDMGR;
         save_to_memory(map_addr + MAP_WIDTH, width);
         save_to_memory(map_addr + MAP_HEIGHT, height);
         save_to_memory(map_addr + MAP_TILES, tiles.as_ptr() as u32);
 
-        let ai = Box::new([0u32; vanilla::ZT_AI_MGR / 4]);
-        let saved_world: u32 = get_from_memory(base() + RVA_GLOBAL_ZTWORLDMGR);
-        let saved_ai: u32 = get_from_memory(base() + RVA_GLOBAL_ZTAIMGR);
+        let ai = FakeObject::<class::ZtAiMgr>::new();
         let saved_rng: u32 = get_from_memory(base() + RVA_GAME_RNG);
-        save_to_memory(base() + RVA_GLOBAL_ZTWORLDMGR, world_addr);
-        save_to_memory(base() + RVA_GLOBAL_ZTAIMGR, ai.as_ptr() as u32);
+        let installed = [
+            GlobalOverride::install(global::ZT_WORLD_MGR, &world),
+            GlobalOverride::install(global::ZT_AI_MGR, &ai),
+        ];
 
         Self {
-            saved_world,
-            saved_ai,
+            _installed: installed,
             saved_rng,
             _world: world,
             _ai: ai,
@@ -472,8 +470,6 @@ impl WorldGuard {
 
 impl Drop for WorldGuard {
     fn drop(&mut self) {
-        save_to_memory(base() + RVA_GLOBAL_ZTWORLDMGR, self.saved_world);
-        save_to_memory(base() + RVA_GLOBAL_ZTAIMGR, self.saved_ai);
         save_to_memory(base() + RVA_GAME_RNG, self.saved_rng);
     }
 }
@@ -483,9 +479,9 @@ impl Drop for WorldGuard {
 struct Fixture {
     goal: WaterGoal,
     _goal_vt: Box<[u32; GOAL_VTABLE_SLOTS]>,
-    unit: Box<[u32; 0x3c0 / 4]>,
+    unit: FakeObject<class::AnyUnit>,
     _unit_vt: Box<[u32; UNIT_VTABLE_SLOTS]>,
-    unit_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    unit_type: FakeObject<class::AnyEntityType>,
     _unit_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
     sentinel: Box<[u32; 5]>,
     bs_buf: Vec<u8>,
@@ -497,7 +493,7 @@ impl Fixture {
         let unit_vt = make_unit_vtable();
         let unit_type_vt = make_type_vtable();
 
-        let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut unit_type = FakeObject::<class::AnyEntityType>::new();
         save_to_memory(unit_type.as_mut_ptr() as u32, unit_type_vt.as_ptr() as u32);
         save_to_memory(unit_type.as_mut_ptr() as u32 + ANIMAL_TYPE_MAX_BREATH, 0x42C8_0000u32); // 100.0f
 
@@ -506,7 +502,7 @@ impl Fixture {
         sentinel[0] = sentinel_addr;
         sentinel[1] = sentinel_addr;
 
-        let mut unit = Box::new([0u32; 0x3c0 / 4]);
+        let mut unit = FakeObject::<class::AnyUnit>::new();
         let unit_addr = unit.as_mut_ptr() as u32;
         save_to_memory(unit_addr, unit_vt.as_ptr() as u32);
         save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);
@@ -589,9 +585,9 @@ pub(crate) fn run_ztgoalwater_lifecycle_live_test(failure_log: &mut Option<std::
 
     let unit_vt = make_unit_vtable();
     let unit_type_vt = make_type_vtable();
-    let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut unit_type = FakeObject::<class::AnyEntityType>::new();
     save_to_memory(unit_type.as_mut_ptr() as u32, unit_type_vt.as_ptr() as u32);
-    let mut unit = Box::new([0u32; vanilla::ZT_ANIMAL / 4]);
+    let mut unit = FakeObject::<class::ZtAnimal>::new();
     let unit_addr = unit.as_mut_ptr() as u32;
     save_to_memory(unit_addr, unit_vt.as_ptr() as u32);
     save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);

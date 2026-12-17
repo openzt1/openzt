@@ -4,7 +4,7 @@
 //! Where a test is about what the building does around its `ZTScenery` base or another manager, those are scripted here
 //! and record their calls. The fixture guests and the sound, water and exit stubs are those of `ztbuilding_users`.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::util::virtual_method;
 use std::{
     ffi::c_void,
@@ -374,7 +374,7 @@ fn fill(building: ZTBuilding, users: &[(u32, u32)], members: &[u32]) {
         });
     }
     for &id in members {
-        let mut unit = [0u32; vanilla::ZT_ANIMAL / 4];
+        let mut unit = FakeObject::<class::ZtAnimal>::new();
         unit[(ENTITY_ID / 4) as usize] = id;
         building.add_member(unit.as_ptr() as u32);
     }

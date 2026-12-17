@@ -1,5 +1,6 @@
 //! Manager lifecycle: `update`, `save`, `loadData`, `create`, construction, `checkPath`, `getPath`, `callDone`.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use super::*;
 
 /// `ZTAIMGR_BFAIMGR_UPDATE`: tick carry and wraparound, the path-cache flush threshold (`>=`) and refill of the
@@ -292,8 +293,8 @@ pub(crate) fn run_ztaimgr_bfaimgr_check_path_test(failure_log: &mut Option<std::
     let mut world = FakeWorld::new(&[], Vec::new());
     world.words[0x34 / 4] = 37;
     world.words[0x38 / 4] = 23;
-    let from = Box::new([0u32; 0x20]);
-    let to = Box::new([0u32; 0x20]);
+    let from = FakeObject::<class::BfTile>::new();
+    let to = FakeObject::<class::BfTile>::new();
     let list = get_from_memory::<u32>(mgr + 0x80);
     let (saved_first, saved_last) = (get_from_memory::<u32>(list), get_from_memory::<u32>(list + 4));
 
@@ -430,8 +431,8 @@ pub(crate) fn run_ztaimgr_bfaimgr_get_path_tiles_test(failure_log: &mut Option<s
     let test_name = "ZTAIMGR_BFAIMGR_GET_PATH_TILES";
     let mut failures: Vec<String> = Vec::new();
     let mgr = FakeAiMgr::new(0, 0);
-    let from = Box::new([0u32; 0x20]);
-    let to = Box::new([0u32; 0x20]);
+    let from = FakeObject::<class::BfTile>::new();
+    let to = FakeObject::<class::BfTile>::new();
     for result in [0u32, 1, 0x1234_5601, 0x5500, 0xffff_ff00] {
         for flag in [false, true] {
             for unit in [0u32, 0x77, 0xdead_beef] {
@@ -465,7 +466,7 @@ pub(crate) fn run_ztaimgr_bfaimgr_call_done_test(failure_log: &mut Option<std::f
     let test_name = "ZTAIMGR_BFAIMGR_CALL_DONE";
     let mut failures: Vec<String> = Vec::new();
     let mgr = FakeAiMgr::new(0, 0);
-    let mut entity = Box::new([0u32; 0x80]);
+    let mut entity = FakeObject::<class::AnyUnit>::new();
     for entity_flag in [0u32, 1, 0xff, 0x100] {
         for mixer_flag in [0u32, 1, 0x80] {
             for equal in [false, true] {

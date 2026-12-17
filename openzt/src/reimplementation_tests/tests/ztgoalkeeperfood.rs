@@ -5,7 +5,7 @@
 //! standalone fixtures with recording vtables, fake map/habitat/world/game managers, and RAII test intercepts,
 //! comparing return values, call logs, and memory state across all 16 entries.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::{Mutex, MutexGuard};
 
 use openzt_detour::{
@@ -364,17 +364,17 @@ unsafe extern "cdecl" fn detour_format_double_arg(out: *const std::ffi::c_void, 
 // ============================================================================
 
 struct TestEnv {
-    _world_mgr_saved: u32,
-    _game_mgr_saved: u32,
+    _world_installed: GlobalOverride,
+    _game_installed: GlobalOverride,
     _lcg_saved: u32,
     _d_get_food_type: GenericDetour<unsafe extern "cdecl" fn(i32) -> *const u32>,
     _d_food_create: GenericDetour<unsafe extern "cdecl" fn(i32) -> *const u32>,
     _d_add_invalid_tile: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32>,
     _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
-    world_mgr: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
+    world_mgr: FakeObject<class::ZtWorldMgr>,
     world_vt: Box<[u32; 16]>,
     _tiles: Box<[u8; MAP_W * MAP_H * TILE_STRIDE]>,
-    game_mgr: Box<[u32; 0x11b0 / 4]>,
+    game_mgr: FakeObject<class::ZtGameMgr>,
 }
 
 impl TestEnv {
@@ -393,7 +393,7 @@ impl TestEnv {
             }
         }
 
-        let mut world_mgr = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
+        let mut world_mgr = FakeObject::<class::ZtWorldMgr>::new();
         world_mgr[0] = world_vt.as_ptr() as u32;
         // Map embedded at world_mgr + 0x8: width at +0x2c, height at +0x30, tiles at +0x38.
         let wm_addr = world_mgr.as_ptr() as u32;
@@ -401,14 +401,12 @@ impl TestEnv {
         save_to_memory::<u32>(wm_addr + 0x8 + 0x30, MAP_H as u32);
         save_to_memory::<u32>(wm_addr + 0x8 + 0x38, tiles.as_ptr() as u32);
 
-        let game_mgr = Box::new([0u32; 0x11b0 / 4]);
+        let game_mgr = FakeObject::<class::ZtGameMgr>::new();
 
-        let world_mgr_saved = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR);
-        let game_mgr_saved = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR);
         let lcg_saved = get_from_memory::<u32>(base() + RVA_LCG_STATE);
 
-        save_to_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR, wm_addr);
-        save_to_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR, game_mgr.as_ptr() as u32);
+        let world_installed = GlobalOverride::install(global::ZT_WORLD_MGR, &world_mgr);
+        let game_installed = GlobalOverride::install(global::ZT_GAME_MGR, &game_mgr);
 
         *habitat_intercept::HABITAT_CALL.lock().unwrap() = Some(hook_habitat_call);
         *ztanimal_intercept::GET_FEEDING_PATH.lock().unwrap() = Some(hook_get_feeding_path);
@@ -443,8 +441,8 @@ impl TestEnv {
         };
 
         Self {
-            _world_mgr_saved: world_mgr_saved,
-            _game_mgr_saved: game_mgr_saved,
+            _world_installed: world_installed,
+            _game_installed: game_installed,
             _lcg_saved: lcg_saved,
             _d_get_food_type: d_get_food_type,
             _d_food_create: d_food_create,
@@ -489,8 +487,6 @@ impl Drop for TestEnv {
         *ztanimal_intercept::SET_FOOD.lock().unwrap() = None;
         *ztanimal_intercept::GET_FEEDING_PATH.lock().unwrap() = None;
         *habitat_intercept::HABITAT_CALL.lock().unwrap() = None;
-        save_to_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR, self._world_mgr_saved);
-        save_to_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR, self._game_mgr_saved);
         save_to_memory::<u32>(base() + RVA_LCG_STATE, self._lcg_saved);
         *state() = None;
     }
@@ -498,10 +494,10 @@ impl Drop for TestEnv {
 
 struct VTables {
     goal: Box<[u32; 34]>,
-    unit: Box<[u32; 0x300 / 4]>,
-    entity_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
-    habitat: Box<[u32; vanilla::ZT_HABITAT / 4]>,
-    food: Box<[u32; vanilla::ZT_FOOD / 4]>,
+    unit: FakeObject<class::AnyUnit>,
+    entity_type: FakeObject<class::AnyEntityType>,
+    habitat: FakeObject<class::ZtHabitat>,
+    food: FakeObject<class::ZtFood>,
 }
 
 impl VTables {
@@ -514,7 +510,7 @@ impl VTables {
         goal[(goal_slots::GET_GOAL_TARGET_POS / 4) as usize] = v_goal_get_target_pos as *const () as u32;
         goal[(goal_slots::GET_TARGET_ENTITY / 4) as usize] = v_goal_get_target_entity as *const () as u32;
 
-        let mut unit = Box::new([0u32; 0x300 / 4]);
+        let mut unit = FakeObject::<class::AnyUnit>::new();
         unit[0x174 / 4] = v_unit_food_gone as *const () as u32;
         unit[0x180 / 4] = v_unit_is_swimming as *const () as u32;
         unit[0x198 / 4] = v_unit_stop_or_face as *const () as u32;
@@ -526,15 +522,15 @@ impl VTables {
         unit[0x2d8 / 4] = v_keeper_set_goal_tile as *const () as u32;
         unit[0x2e0 / 4] = v_keeper_set_food_pos as *const () as u32;
 
-        let mut entity_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut entity_type = FakeObject::<class::AnyEntityType>::new();
         entity_type[0x1c / 4] = v_type_is_cast_class as *const () as u32;
         entity_type[0xa4 / 4] = v_type_get_purchase_cost as *const () as u32;
         entity_type[0xcc / 4] = v_animal_type_include_subhabs as *const () as u32;
 
-        let mut habitat = Box::new([0u32; vanilla::ZT_HABITAT / 4]);
+        let mut habitat = FakeObject::<class::ZtHabitat>::new();
         habitat[0x20 / 4] = v_habitat_is_tank as *const () as u32;
 
-        let mut food = Box::new([0u32; vanilla::ZT_FOOD / 4]);
+        let mut food = FakeObject::<class::ZtFood>::new();
         food[0x18 / 4] = v_food_scalar_dtor as *const () as u32;
         food[0x84 / 4] = v_food_validate_position as *const () as u32;
 
@@ -573,18 +569,18 @@ pub fn run_ztgoalkeeperfood_lifecycle_live_test(failure_log: &mut Option<std::fs
     let _env = TestEnv::new();
     let vt = VTables::new();
 
-    let mut animal_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut animal_type = FakeObject::<class::AnyEntityType>::new();
     animal_type[0] = vt.entity_type.as_ptr() as u32;
-    let mut keeper_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut keeper_type = FakeObject::<class::AnyEntityType>::new();
     keeper_type[0] = vt.entity_type.as_ptr() as u32;
-    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut other_type = FakeObject::<class::AnyEntityType>::new();
     other_type[0] = vt.entity_type.as_ptr() as u32;
 
-    let mut animal_unit = Box::new([0u32; UNIT_WORDS]);
+    let mut animal_unit = FakeObject::<class::AnyUnit>::new();
     animal_unit[0x128 / 4] = animal_type.as_ptr() as u32;
-    let mut keeper_unit = Box::new([0u32; UNIT_WORDS]);
+    let mut keeper_unit = FakeObject::<class::AnyUnit>::new();
     keeper_unit[0x128 / 4] = keeper_type.as_ptr() as u32;
-    let mut other_unit = Box::new([0u32; UNIT_WORDS]);
+    let mut other_unit = FakeObject::<class::AnyUnit>::new();
     other_unit[0x128 / 4] = other_type.as_ptr() as u32;
 
     reset_state(|s| {
@@ -605,8 +601,10 @@ pub fn run_ztgoalkeeperfood_lifecycle_live_test(failure_log: &mut Option<std::fs
                            real_gt: Option<unsafe fn(u32) -> i32>,
                            port_gt: Option<unsafe extern "thiscall" fn(*const u32) -> i32>| {
         for &(u_label, u_addr) in units {
-            let mut r_buf = [0xcccc_ccccu32; GOAL_WORDS];
-            let mut p_buf = [0xcccc_ccccu32; GOAL_WORDS];
+            let mut r_buf = FakeObject::<class::AnyGoal>::new();
+r_buf.fill(0xcccc_cccc);
+            let mut p_buf = FakeObject::<class::AnyGoal>::new();
+p_buf.fill(0xcccc_cccc);
             let r_addr = r_buf.as_mut_ptr() as u32;
             let p_addr = p_buf.as_mut_ptr() as u32;
 
@@ -736,13 +734,13 @@ pub fn run_ztgoalkeeperfood_live_test(failure_log: &mut Option<std::fs::File>) -
 
     // ---- init(): swimming false & true ------------------------------------------------------------------------------
     for &swimming in &[false, true] {
-        let run_one = |use_port: bool| -> (bool, Vec<String>, [u32; UNIT_WORDS]) {
-            let mut animal = [0u32; UNIT_WORDS];
+        let run_one = |use_port: bool| -> (bool, Vec<String>, FakeObject<class::AnyUnit>) {
+            let mut animal = FakeObject::<class::AnyUnit>::new();
             animal[0] = vt.unit.as_ptr() as u32;
             save_to_memory::<u8>(animal.as_ptr() as u32 + 0x24c, 1);
             save_to_memory::<u8>(animal.as_ptr() as u32 + 0x3a4, 1);
             save_to_memory::<u32>(animal.as_ptr() as u32 + 0x22c, 0xdead_beef);
-            let mut goal = [0u32; GOAL_WORDS];
+            let mut goal = FakeObject::<class::AnyGoal>::new();
             goal[0] = vt.goal.as_ptr() as u32;
             goal[(goal_offsets::TYPED_UNIT / 4) as usize] = animal.as_ptr() as u32;
             reset_state(|s| {
@@ -872,7 +870,7 @@ pub fn run_ztgoalkeeperfood_live_test(failure_log: &mut Option<std::fs::File>) -
             animal_type[0] = vt.entity_type.as_ptr() as u32;
             animal_type[0x3c8 / 4] = 2; // food category = 2
 
-            let mut animal = [0u32; UNIT_WORDS];
+            let mut animal = FakeObject::<class::AnyUnit>::new();
             animal[0] = vt.unit.as_ptr() as u32;
             animal[0x114 / 4] = 64;
             animal[0x118 / 4] = 64;
@@ -885,10 +883,10 @@ pub fn run_ztgoalkeeperfood_live_test(failure_log: &mut Option<std::fs::File>) -
             food[0x118 / 4] = 128;
             food[0x11c / 4] = 16;
 
-            let mut habitat = [0u32; HABITAT_WORDS];
+            let mut habitat = FakeObject::<class::AnyHabitat>::new();
             habitat[0] = vt.habitat.as_ptr() as u32;
 
-            let mut goal = [0u32; GOAL_WORDS];
+            let mut goal = FakeObject::<class::AnyGoal>::new();
             goal[0] = vt.goal.as_ptr() as u32;
             goal[(goal_offsets::TYPED_UNIT / 4) as usize] = animal.as_ptr() as u32;
 
@@ -958,12 +956,12 @@ pub fn run_ztgoalkeeperfood_live_test(failure_log: &mut Option<std::fs::File>) -
             let mut food_ref = [0u32; 8];
             food_ref[0x10 / 4] = if c.has_ent { food.as_ptr() as u32 } else { 0 };
 
-            let mut animal = [0u32; UNIT_WORDS];
+            let mut animal = FakeObject::<class::AnyUnit>::new();
             animal[0] = vt.unit.as_ptr() as u32;
             save_to_memory::<u8>(animal.as_ptr() as u32 + 0x3a9, c.suppress);
             animal[0x38c / 4] = if c.has_ref { food_ref.as_ptr() as u32 } else { 0 };
 
-            let mut goal = [0u32; GOAL_WORDS];
+            let mut goal = FakeObject::<class::AnyGoal>::new();
             goal[0] = vt.goal.as_ptr() as u32;
             goal[(goal_offsets::TYPED_UNIT / 4) as usize] = animal.as_ptr() as u32;
 
@@ -1152,7 +1150,7 @@ pub fn run_ztgoalputfood_live_test(failure_log: &mut Option<std::fs::File>) -> b
         let run_one = |use_port: bool| -> (Vec<String>, u32, u32, Vec<u32>, usize) {
             let mut animal_type = [0u32; TYPE_WORDS];
             animal_type[0] = vt.entity_type.as_ptr() as u32;
-            let mut target_animal = [0u32; UNIT_WORDS];
+            let mut target_animal = FakeObject::<class::AnyUnit>::new();
             target_animal[0x108 / 4] = 0xbbbb;
             target_animal[0x124 / 4] = 777;
             target_animal[0x128 / 4] = animal_type.as_ptr() as u32;
@@ -1160,7 +1158,7 @@ pub fn run_ztgoalputfood_live_test(failure_log: &mut Option<std::fs::File>) -> b
             let mut food_type = [0u32; TYPE_WORDS];
             food_type[0x68 / 4] = c.food_depth as u32;
 
-            let mut habitat = [0u32; HABITAT_WORDS];
+            let mut habitat = FakeObject::<class::AnyHabitat>::new();
             habitat[0] = vt.habitat.as_ptr() as u32;
             habitat[0x188 / 4] = c.tank_depth as u32;
 
@@ -1180,7 +1178,7 @@ pub fn run_ztgoalputfood_live_test(failure_log: &mut Option<std::fs::File>) -> b
             let inv_begin = invalid_buf.as_mut_ptr() as u32;
             let inv_end = inv_begin + (c.invalid_tile_count as u32) * 4;
 
-            let mut keeper = [0u32; UNIT_WORDS];
+            let mut keeper = FakeObject::<class::AnyUnit>::new();
             keeper[0] = vt.unit.as_ptr() as u32;
             keeper[0x108 / 4] = 0xaaaa;
             keeper[0x154 / 4] = sent_addr;
@@ -1189,7 +1187,7 @@ pub fn run_ztgoalputfood_live_test(failure_log: &mut Option<std::fs::File>) -> b
             keeper[0x284 / 4] = inv_end;
             keeper[0x2a4 / 4] = 3;
 
-            let mut goal = [0u32; GOAL_WORDS];
+            let mut goal = FakeObject::<class::AnyGoal>::new();
             goal[0] = vt.goal.as_ptr() as u32;
             goal[(goal_offsets::TYPED_UNIT / 4) as usize] = keeper.as_ptr() as u32;
 
@@ -1253,15 +1251,15 @@ pub fn run_ztgoalputfood_live_test(failure_log: &mut Option<std::fs::File>) -> b
         ("has_food", true, 4, "goal::resetSub(2,[10,20,30])"),
     ] {
         let run_one = |use_port: bool| -> (Vec<String>, i32) {
-            let habitat = [0u32; HABITAT_WORDS];
-            let mut keeper = [0u32; UNIT_WORDS];
+            let habitat = FakeObject::<class::AnyHabitat>::new();
+            let mut keeper = FakeObject::<class::AnyUnit>::new();
             keeper[0] = vt.unit.as_ptr() as u32;
             keeper[0x2a4 / 4] = 2;
             keeper[0x238 / 4] = 10;
             keeper[0x23c / 4] = 20;
             keeper[0x240 / 4] = 30;
 
-            let mut goal = [0u32; GOAL_WORDS];
+            let mut goal = FakeObject::<class::AnyGoal>::new();
             goal[0] = vt.goal.as_ptr() as u32;
             goal[(goal_offsets::TYPED_UNIT / 4) as usize] = keeper.as_ptr() as u32;
 
@@ -1307,10 +1305,10 @@ pub fn run_ztgoalputtingfood_live_test(failure_log: &mut Option<std::fs::File>) 
         ("herbivore", false, 2, "entity::setBSNew(bFeedHerb,0,1,2)"),
     ] {
         let run_one = |use_port: bool| -> (bool, Vec<String>) {
-            let mut keeper = [0u32; UNIT_WORDS];
+            let mut keeper = FakeObject::<class::AnyUnit>::new();
             keeper[0] = vt.unit.as_ptr() as u32;
             keeper[0x2a4 / 4] = food_cat;
-            let mut goal = [0u32; GOAL_WORDS];
+            let mut goal = FakeObject::<class::AnyGoal>::new();
             goal[0] = vt.goal.as_ptr() as u32;
             goal[(goal_offsets::TYPED_UNIT / 4) as usize] = keeper.as_ptr() as u32;
 
@@ -1348,11 +1346,11 @@ pub fn run_ztgoalputtingfood_live_test(failure_log: &mut Option<std::fs::File>) 
         let run_one = |use_port: bool| -> Vec<String> {
             let s = VanillaString::new(bs_name);
             let words = s.words();
-            let mut keeper = [0u32; UNIT_WORDS];
+            let mut keeper = FakeObject::<class::AnyUnit>::new();
             keeper[0x54 / 4] = words[0];
             keeper[0x58 / 4] = words[1];
             keeper[0x5c / 4] = words[2];
-            let mut goal = [0u32; GOAL_WORDS];
+            let mut goal = FakeObject::<class::AnyGoal>::new();
             goal[0] = vt.goal.as_ptr() as u32;
             goal[(goal_offsets::TYPED_UNIT / 4) as usize] = keeper.as_ptr() as u32;
 
@@ -1410,17 +1408,17 @@ pub fn run_ztgoalputtingfood_live_test(failure_log: &mut Option<std::fs::File>) 
             food[0x128 / 4] = food_type.as_ptr() as u32;
             save_to_memory::<u8>(food.as_ptr() as u32 + 0x140, 1); // snapToGround = true initially
 
-            let mut habitat = [0u32; HABITAT_WORDS];
+            let mut habitat = FakeObject::<class::AnyHabitat>::new();
             habitat[0] = vt.habitat.as_ptr() as u32;
             save_to_memory::<f32>(habitat.as_ptr() as u32 + 0x108, 100.0);
             save_to_memory::<f32>(habitat.as_ptr() as u32 + 0x110, 500.0);
 
-            let mut keeper = [0u32; UNIT_WORDS];
+            let mut keeper = FakeObject::<class::AnyUnit>::new();
             keeper[0] = vt.unit.as_ptr() as u32;
             keeper[0x128 / 4] = keeper_type.as_ptr() as u32;
             keeper[0x2a4 / 4] = 2;
 
-            let mut goal = [0u32; GOAL_WORDS];
+            let mut goal = FakeObject::<class::AnyGoal>::new();
             goal[0] = vt.goal.as_ptr() as u32;
             goal[(goal_offsets::TYPED_UNIT / 4) as usize] = keeper.as_ptr() as u32;
 

@@ -9,7 +9,7 @@
 //! - `BFENTITY_LIFECYCLE_LIVE`: `initStatusVars`, `getColorRepInfo` and `createName` over same-type live entity pairs, and a
 //!   `removeFromMap`/`addToMap` round trip on entities that use the base versions.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::Mutex;
 
 use openzt_detour::generated::bfentity::{ADD_TO_MAP, CLEAR_BSAND_QUEUE, CONSTRUCTOR, CREATE_NAME, GET_COLOR_REP_INFO, INIT, INIT_STATUS_VARS, MORPH, REMOVE_FROM_MAP};
@@ -20,7 +20,6 @@ use crate::reimplementation_tests::harness::finish_test;
 use crate::util::{get_from_memory, save_to_memory};
 
 const MAX_FAILURES: usize = 40;
-const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
 const GAME_RNG: u32 = 0x0063_8060;
 const ENTITY_ID_COUNTER: u32 = 0x0063_8738;
 const ENTITY_TYPE: u32 = 0x128;
@@ -94,9 +93,9 @@ fn string_contents(entity: u32, offset: u32) -> Vec<u8> {
 }
 
 fn fake_manager(period: u32) -> u32 {
-    let mut words = vec![0u32; vanilla::ZT_AI_MGR / 4];
+    let mut words = FakeObject::<class::ZtAiMgr>::new();
     words[0x124 / 4] = period;
-    leak_words(words)
+    words.leak()
 }
 
 fn entity_vtable() -> u32 {
@@ -141,17 +140,16 @@ fn string_pointer_ranges() -> Vec<std::ops::Range<usize>> {
 }
 
 struct SavedGlobals {
-    manager: u32,
+    manager: GlobalOverride,
     counter: u32,
     seed: u32,
 }
 
 fn save_globals() -> SavedGlobals {
-    SavedGlobals { manager: get_from_memory(GLOBAL_ZTAIMGR), counter: get_from_memory(ENTITY_ID_COUNTER), seed: get_from_memory(GAME_RNG) }
+    SavedGlobals { manager: GlobalOverride::capture(global::ZT_AI_MGR), counter: get_from_memory(ENTITY_ID_COUNTER), seed: get_from_memory(GAME_RNG) }
 }
 
 fn restore_globals(saved: SavedGlobals) {
-    save_to_memory(GLOBAL_ZTAIMGR, saved.manager);
     save_to_memory(ENTITY_ID_COUNTER, saved.counter);
     save_to_memory(GAME_RNG, saved.seed);
 }
@@ -164,7 +162,7 @@ pub(crate) fn run_bfentity_init_fake_test(failure_log: &mut Option<std::fs::File
     let vtable = entity_vtable();
 
     for period in [0u32, 7, 100, u32::MAX] {
-        save_to_memory(GLOBAL_ZTAIMGR, fake_manager(period));
+        saved.manager.set(fake_manager(period));
         for entity_type in [0u32, 0x1000] {
             for (name, call) in [(&b""[..], &b""[..]), (b"abc", b"x"), (b"", b"zz")] {
                 for counter in [0u32, 5, 0x7fff_fff0] {
@@ -200,10 +198,10 @@ fn fake_type(class: u32) -> u32 {
     let mut slots = vec![0u32; 0x40];
     slots[0x10 / 4] = stub_load_data as *const () as usize as u32;
     slots[0x14 / 4] = stub_get_class as *const () as usize as u32;
-    let mut words = vec![0u32; 0x80];
+    let mut words = FakeObject::<class::AnyEntityType>::new();
     words[0] = leak_words(slots);
     words[0x7c / 4] = class;
-    leak_words(words)
+    words.leak()
 }
 
 /// `BFENTITY_MORPH_FAKE`.
@@ -240,11 +238,11 @@ fn color_type(set_lengths: &[usize], count: usize) -> u32 {
     }
     let sets_begin = leak_words(sets);
     let colors = leak_words(vec![0xdead_beef; set_lengths.len().max(1)]);
-    let mut words = vec![0u32; 0x80];
+    let mut words = FakeObject::<class::AnyEntityType>::new();
     words[0x28 / 4] = sets_begin;
     words[0x2c / 4] = sets_begin + count as u32 * 12;
     words[0x44 / 4] = colors;
-    leak_words(words)
+    words.leak()
 }
 
 fn set_count(entity_type: u32, count: usize) {

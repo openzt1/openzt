@@ -1,6 +1,6 @@
 //! `fRandomWalk`.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use super::*;
 
 /// `ZTAIMGR_F_RANDOM_WALK`: port only, over a fake unit, manager, map and recording stand-ins. Covers each
@@ -97,7 +97,7 @@ pub(crate) fn run_ztaimgr_f_random_walk_test(failure_log: &mut Option<std::fs::F
     mgr_vtable[0x18 / 4] = m_get_path as *const () as usize as u32;
     mgr_vtable[0x20 / 4] = m_range as *const () as usize as u32;
     mgr_vtable[0x24 / 4] = m_range as *const () as usize as u32;
-    let mut mgr = Box::new([0u32; 0x80]);
+    let mut mgr = FakeObject::<class::ZtAiMgr>::new();
     mgr[0] = mgr_vtable.as_ptr() as u32;
     let this = mgr.as_ptr() as u32;
 
@@ -109,7 +109,7 @@ pub(crate) fn run_ztaimgr_f_random_walk_test(failure_log: &mut Option<std::fs::F
         }
     }
     TILE_BASE.store(tiles.as_ptr() as u32, Ordering::Relaxed);
-    let mut world_block = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
+    let mut world_block = FakeObject::<class::ZtWorldMgr>::new();
     world_block[(8 + 0x2c) / 4] = 20;
     world_block[(8 + 0x30) / 4] = 20;
     world_block[(8 + 0x38) / 4] = tiles.as_ptr() as u32;
@@ -117,7 +117,7 @@ pub(crate) fn run_ztaimgr_f_random_walk_test(failure_log: &mut Option<std::fs::F
     let mut ring = vec![[0u32; 2]; 2];
     RING.store(ring.as_ptr() as u32, Ordering::Relaxed);
 
-    let mut block = Box::new([0u32; 0x200]);
+    let mut block = FakeObject::<class::AnyUnit>::new();
     block[0] = unit_vtable.as_ptr() as u32;
     block[0x154 / 4] = ring.as_ptr() as u32;
     let unit = block.as_ptr() as u32;
@@ -125,7 +125,7 @@ pub(crate) fn run_ztaimgr_f_random_walk_test(failure_log: &mut Option<std::fs::F
     block[0x114 / 4] = 5 * 64 + 10;
     block[0x118 / 4] = 5 * 64;
     block[0x11c / 4] = 3 * 16 + 2;
-    let guard = |block: &Box<[u32; 0x200]>| unsafe { *((block.as_ptr() as usize + 0x20f) as *const u8) };
+    let guard = |block: &FakeObject<class::AnyUnit>| unsafe { *((block.as_ptr() as usize + 0x20f) as *const u8) };
     let start = [5, 5, 3];
     let tile_of = |x: i32, y: i32| (y * 20 + x) as u32;
 

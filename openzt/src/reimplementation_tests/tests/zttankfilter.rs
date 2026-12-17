@@ -8,7 +8,7 @@
 //! - `ZTTANKFILTER_HABITAT_FIXTURE`: `isStillAttached` and `checkCanPlace` over a live map site whose habitat cells are
 //!   replaced by scripted tanks and non-tanks, scripted filters and a scripted `getEntity`.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::io::Write;
 use std::sync::Mutex;
 
@@ -134,7 +134,7 @@ fn fake_sound() -> u32 {
         words[0x60 / 4] = fake_sound_stop as *const () as u32;
         Box::leak(words.into_boxed_slice()).as_ptr() as u32
     });
-    Box::leak({ let mut o = Box::new([0u32; vanilla::DX8_SOUND / 4]); o[0] = table; o }).as_ptr() as u32
+    { let mut o = FakeObject::<class::Dx8Sound>::new(); o[0] = table; o.leak() }
 }
 
 // ---- scripted events -----------------------------------------------------------------------------------------------
@@ -721,7 +721,7 @@ fn script_sound() -> u32 {
         }
         Box::leak(words.into_boxed_slice()).as_ptr() as u32
     });
-    Box::leak({ let mut o = Box::new([0u32; vanilla::DX8_SOUND / 4]); o[0] = table; o }).as_ptr() as u32
+    { let mut o = FakeObject::<class::Dx8Sound>::new(); o[0] = table; o.leak() }
 }
 
 fn script_manager() -> u32 {
@@ -731,7 +731,7 @@ fn script_manager() -> u32 {
         words[0x10 / 4 - 0] = script_acquire as *const () as u32;
         Box::leak(words.into_boxed_slice()).as_ptr() as u32
     });
-    Box::leak({ let mut o = Box::new([0u32; vanilla::DX_SND_MGR / 4]); o[0] = table; o }).as_ptr() as u32
+    { let mut o = FakeObject::<class::DxSndMgr>::new(); o[0] = table; o.leak() }
 }
 
 const SOUND_OPS_COUNT: usize = 5;

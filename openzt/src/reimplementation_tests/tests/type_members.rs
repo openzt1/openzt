@@ -6,7 +6,7 @@
 //!   pass), diffing return values, registered type lists (vtable, `zt_type`, `zt_sub_type`, `default_subtype`,
 //!   config-file presence), and `ZTAnimalType`'s global `0x6386e0` animal-ID map.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::fs::File;
 use std::io::Write;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -43,7 +43,6 @@ const CAST_ANIMAL_RVA: u32 = 0x0023_8690;
 const POOL_FREELIST_24_RVA: u32 = 0x0023_8008;
 
 const VTABLE_SLOTS: usize = 32;
-const SCRATCH_WORLD_DWORDS: usize = vanilla::ZT_WORLD_MGR / 4;
 const SCRATCH_TYPE_CAP: usize = 2048;
 
 fn rva(offset: u32) -> u32 {
@@ -76,12 +75,8 @@ fn all_cases() -> [LoaderCase; 12] {
 
 /// Runs `body` with `GLOBAL_ZTWorldMgr` temporarily set to `world`.
 fn with_world_mgr<R>(world: u32, body: impl FnOnce() -> R) -> R {
-    let cell = rva(GLOBAL_WORLD_MGR_RVA);
-    let saved = get_from_memory::<u32>(cell);
-    save_to_memory::<u32>(cell, world);
-    let result = body();
-    save_to_memory::<u32>(cell, saved);
-    result
+    let _installed = GlobalOverride::install_addr(global::ZT_WORLD_MGR, world);
+    body()
 }
 
 /// Runs `body` with the global `ZTAnimalType` ID map (`0x6386e0`) temporarily swapped to a fresh
@@ -147,7 +142,7 @@ unsafe extern "thiscall" fn scratch_add_type(world: u32, ty: u32) -> u32 {
 
 struct ScratchWorld {
     _vtable: Box<[u32; VTABLE_SLOTS]>,
-    words: Box<[u32; SCRATCH_WORLD_DWORDS]>,
+    words: FakeObject<class::ZtWorldMgr>,
     _storage: Box<[u32; SCRATCH_TYPE_CAP]>,
 }
 
@@ -162,7 +157,7 @@ impl ScratchWorld {
         let storage = Box::new([0u32; SCRATCH_TYPE_CAP]);
         let buf_addr = storage.as_ptr() as u32;
 
-        let mut words = Box::new([0u32; SCRATCH_WORLD_DWORDS]);
+        let mut words = FakeObject::<class::ZtWorldMgr>::new();
         words[0] = vtable.as_ptr() as u32;
         words[0x98 / 4] = buf_addr;
         words[0x9c / 4] = buf_addr;

@@ -15,7 +15,7 @@
 //! - `ZTANIMALTYPE_CHANGE_CHARACTERISTIC_LIVE` and `ZTANIMALTYPE_IDLE_ANIMATION_LIVE` (live zoo): the same entries over every real
 //!   animal type and the real world manager, with every touched word put back after each call.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::Mutex;
 
 use openzt_detour::generated::ztanimaltype::{CHANGE_CHARACTERISTIC, LOAD_DATA, RESOLVE_USER_TYPES, SET_IDLE_ANIMATION, SET_IDLE_ANIMATION_BOX, SET_IDLE_ANIMATION_EGG};
@@ -416,7 +416,7 @@ fn thiscall_address_1(function: extern "thiscall" fn(u32, u32) -> u32) -> u32 {
 }
 
 struct FakeWorld {
-    words: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
+    words: FakeObject<class::ZtWorldMgr>,
     _vtable: Box<[u32; 0x20]>,
     _slots: Box<[u32]>,
 }
@@ -426,7 +426,7 @@ impl FakeWorld {
         let mut vtable = Box::new([0u32; 0x20]);
         vtable[VTABLE_FIND_TYPES as usize / 4] = (fake_find_types as extern "thiscall" fn(u32, u32, u32, u32, u32) -> u32) as *const () as usize as u32;
         let slots: Box<[u32]> = entities.to_vec().into_boxed_slice();
-        let mut words = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
+        let mut words = FakeObject::<class::ZtWorldMgr>::new();
         words[0] = vtable.as_ptr() as u32;
         words[0x20] = slots.as_ptr() as u32;
         words[0x21] = slots.as_ptr() as u32 + 4 * entities.len() as u32;
@@ -440,12 +440,8 @@ impl FakeWorld {
 
 /// Runs `body` with `GLOBAL_ZTWorldMgr` pointing at `world`.
 fn with_world<R>(world: u32, body: impl FnOnce() -> R) -> R {
-    let cell = module_address(WORLD_MGR_RVA);
-    let saved: u32 = get_from_memory(cell);
-    save_to_memory::<u32>(cell, world);
-    let result = body();
-    save_to_memory::<u32>(cell, saved);
-    result
+    let _installed = GlobalOverride::install_addr(global::ZT_WORLD_MGR, world);
+    body()
 }
 
 /// What a probe compares: the type's bytes, each keeper type's dirty word and each entity's bytes.
@@ -676,7 +672,7 @@ pub(crate) fn run_ztanimaltype_change_characteristic_test(failure_log: &mut Opti
     warm_pool();
 
     let saved_refresh = staffinfo_refresh_state();
-    let saved_world: u32 = get_from_memory(module_address(WORLD_MGR_RVA));
+    let _world_mgr = GlobalOverride::capture(global::ZT_WORLD_MGR);
     let slots = [Slot::Null, Slot::Mine, Slot::Other, Slot::NonAnimal, Slot::Mine, Slot::Other, Slot::Mine];
     let mut calls = 0u32;
     for death_check in [10, -20] {
@@ -720,7 +716,6 @@ pub(crate) fn run_ztanimaltype_change_characteristic_test(failure_log: &mut Opti
     }
 
     restore_staffinfo_refresh_state(saved_refresh);
-    save_to_memory::<u32>(module_address(WORLD_MGR_RVA), saved_world);
     write_battery_marker(failure_log, &format!("{test_name} coverage: probes={calls}"));
     finish_test(test_name, failures, failure_log)
 }

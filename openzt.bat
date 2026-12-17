@@ -112,6 +112,8 @@ CALL :audit_detour_reentry
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
 CALL :audit_live_memory_mut
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
+CALL :audit_fake_object_sizes
+IF !errorlevel! NEQ 0 exit /b !errorlevel!
 
 REM Set manifest path and DLL name
 IF DEFINED TEST_FLAG (
@@ -228,6 +230,26 @@ IF NOT DEFINED GIT_BASH (
 exit /b !errorlevel!
 
 REM ============================================================
+REM Fake-Object-Sizes Audit
+REM ============================================================
+REM Fails on a hand-sized fake game object in the live tests - see openzt/scripts/check_fake_object_sizes.py's header comment.
+
+:audit_fake_object_sizes
+SET GIT_BASH=
+IF EXIST "%ProgramFiles%\Git\bin\bash.exe" SET GIT_BASH=%ProgramFiles%\Git\bin\bash.exe
+IF NOT DEFINED GIT_BASH IF EXIST "%ProgramFiles(x86)%\Git\bin\bash.exe" SET GIT_BASH=%ProgramFiles(x86)%\Git\bin\bash.exe
+IF NOT DEFINED GIT_BASH (
+    where bash >nul 2>nul
+    IF !errorlevel! NEQ 0 (
+        echo Warning: bash not found - skipping fake-object-sizes audit ^(install Git for Windows or add its bin\ to PATH^)
+        exit /b 0
+    )
+    SET GIT_BASH=bash
+)
+"!GIT_BASH!" "%~dp0openzt\scripts\check-fake-object-sizes.sh"
+exit /b !errorlevel!
+
+REM ============================================================
 REM Copy and Run Function
 REM ============================================================
 
@@ -332,6 +354,8 @@ CALL :audit_detour_reentry
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
 CALL :audit_live_memory_mut
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
+CALL :audit_fake_object_sizes
+IF !errorlevel! NEQ 0 exit /b !errorlevel!
 
 echo Building openzttest.dll (release) for crash capture...
 cargo build --manifest-path openzt-test-dll/Cargo.toml --lib --target=i686-pc-windows-msvc --release
@@ -429,6 +453,8 @@ GOTO debug_play_args_loop
 CALL :audit_detour_reentry
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
 CALL :audit_live_memory_mut
+IF !errorlevel! NEQ 0 exit /b !errorlevel!
+CALL :audit_fake_object_sizes
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
 
 SET BUILD_TYPE=debug
@@ -590,6 +616,8 @@ GOTO check_args_loop
 CALL :audit_detour_reentry
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
 CALL :audit_live_memory_mut
+IF !errorlevel! NEQ 0 exit /b !errorlevel!
+CALL :audit_fake_object_sizes
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
 
 echo Running cargo check on !CHECK_MANIFEST!...

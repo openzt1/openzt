@@ -5,7 +5,7 @@
 //! `intercept::HABITAT_CALL`. The call log and the final memory must match, and cases name calls they must make, so two
 //! runs that both do nothing do not pass.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::{Mutex, MutexGuard};
 
 use openzt_detour::generated::{
@@ -49,8 +49,6 @@ const MAP_H: usize = 4;
 const TILE_STRIDE: usize = 0x8c;
 
 const HABITATS: usize = 3;
-const KEEPER_WORDS: usize = 0x400 / 4;
-const HABITAT_WORDS: usize = 0x400 / 4;
 const GOAL_WORDS: usize = 0x1c / 4;
 const CLOCK: u32 = 5000;
 
@@ -254,26 +252,26 @@ fn addr<T>(value: &T) -> u32 {
 }
 
 struct Fixture {
-    keeper: Box<[u32; KEEPER_WORDS]>,
-    habitats: Box<[[u32; HABITAT_WORDS]; HABITATS]>,
-    goal: Box<[u32; GOAL_WORDS]>,
-    animal: Box<[u32; vanilla::ZT_ANIMAL / 4]>,
-    animal_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
-    keeper_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    _installed: Vec<GlobalOverride>,
+    keeper: FakeObject<class::ZtKeeper>,
+    habitats: Vec<FakeObject<class::AnyHabitat>>,
+    goal: FakeObject<class::AnyGoal>,
+    animal: FakeObject<class::ZtAnimal>,
+    animal_type: FakeObject<class::AnyEntityType>,
+    keeper_type: FakeObject<class::AnyEntityType>,
     keeper_vt: Box<[u32; 0x320 / 4]>,
     habitat_vt: Box<[u32; 0x40 / 4]>,
     type_vt: Box<[u32; 0x24 / 4]>,
     goal_vt: Box<[u32; 36]>,
-    world: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
+    world: FakeObject<class::ZtWorldMgr>,
     tiles: Box<[u8; MAP_W * MAP_H * TILE_STRIDE]>,
-    habitat_mgr: Box<[u32; vanilla::ZT_HABITAT_MGR / 4]>,
+    habitat_mgr: FakeObject<class::ZtHabitatMgr>,
     exhibits: Box<[u32; HABITATS]>,
-    ai_mgr: Box<[u32; vanilla::ZT_AI_MGR / 4]>,
+    ai_mgr: FakeObject<class::ZtAiMgr>,
     /// `{next, prev, x, y, z}`: the keeper's target list sentinel and one node.
     targets: Box<[[u32; 5]; 2]>,
     /// `{next, prev, value}`: the keeper's assigned habitat list sentinel and one node per habitat.
     assigned: Box<[[u32; 3]; HABITATS + 1]>,
-    saved: [(u32, u32); 4],
     d_format: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
 }
 
@@ -309,9 +307,6 @@ impl Fixture {
             d.enable().unwrap();
             d
         };
-        let saved = [RVA_GLOBAL_ZTWORLDMGR, RVA_GLOBAL_ZTHABITATMGR, RVA_GLOBAL_ZTAIMGR, RVA_TANK_CLEAN_THRESHOLD]
-            .map(|rva| (base() + rva, get_from_memory::<u32>(base() + rva)));
-
         *habitat_intercept::HABITAT_CALL.lock().unwrap() = Some(habitat_call);
         *habitat_intercept::GET_GATE_TILE_IN.lock().unwrap() = Some(gate_in);
         *habitat_intercept::GET_GATE_TILE_OUT.lock().unwrap() = Some(gate_out);
@@ -320,26 +315,32 @@ impl Fixture {
         *bfunit_intercept::GO_TO_DEST_MOVING.lock().unwrap() = Some(go_to_dest);
 
         let mut fixture = Self {
-            keeper: Box::new([0; KEEPER_WORDS]),
-            habitats: Box::new([[0; HABITAT_WORDS]; HABITATS]),
-            goal: Box::new([0; GOAL_WORDS]),
-            animal: Box::new([0; vanilla::ZT_ANIMAL / 4]),
-            animal_type: Box::new([0; vanilla::ZT_ANIMAL_TYPE / 4]),
-            keeper_type: Box::new([0; vanilla::ZT_ANIMAL_TYPE / 4]),
+            _installed: Vec::new(),
+            keeper: FakeObject::<class::ZtKeeper>::new(),
+            habitats: (0..HABITATS).map(|_| FakeObject::<class::AnyHabitat>::new()).collect(),
+            goal: FakeObject::<class::AnyGoal>::new(),
+            animal: FakeObject::<class::ZtAnimal>::new(),
+            animal_type: FakeObject::<class::AnyEntityType>::new(),
+            keeper_type: FakeObject::<class::AnyEntityType>::new(),
             keeper_vt,
             habitat_vt,
             type_vt,
             goal_vt,
-            world: Box::new([0; vanilla::ZT_WORLD_MGR / 4]),
+            world: FakeObject::<class::ZtWorldMgr>::new(),
             tiles: Box::new([0; MAP_W * MAP_H * TILE_STRIDE]),
-            habitat_mgr: Box::new([0; vanilla::ZT_HABITAT_MGR / 4]),
+            habitat_mgr: FakeObject::<class::ZtHabitatMgr>::new(),
             exhibits: Box::new([0; HABITATS]),
-            ai_mgr: Box::new([0; vanilla::ZT_AI_MGR / 4]),
+            ai_mgr: FakeObject::<class::ZtAiMgr>::new(),
             targets: Box::new([[0; 5]; 2]),
             assigned: Box::new([[0; 3]; HABITATS + 1]),
-            saved,
             d_format,
         };
+        fixture._installed = vec![
+            GlobalOverride::install(global::ZT_WORLD_MGR, &fixture.world),
+            GlobalOverride::install(global::ZT_HABITAT_MGR, &fixture.habitat_mgr),
+            GlobalOverride::install(global::ZT_AI_MGR, &fixture.ai_mgr),
+            GlobalOverride::install_addr(RVA_TANK_CLEAN_THRESHOLD, 50),
+        ];
         fixture.reset();
         fixture
     }
@@ -349,7 +350,7 @@ impl Fixture {
     }
 
     fn habitat(&self, i: usize) -> u32 {
-        addr(&self.habitats[i][0])
+        self.habitats[i].addr()
     }
 
     fn goal_addr(&self) -> u32 {
@@ -394,9 +395,6 @@ impl Fixture {
         save_to_memory(mgr + 0x20, exhibits + (HABITATS * 4) as u32);
         let ai_mgr = addr(&self.ai_mgr[0]);
         save_to_memory(ai_mgr + 0xec, CLOCK);
-        save_to_memory(base() + RVA_GLOBAL_ZTWORLDMGR, world);
-        save_to_memory(base() + RVA_GLOBAL_ZTHABITATMGR, mgr);
-        save_to_memory(base() + RVA_GLOBAL_ZTAIMGR, ai_mgr);
         save_to_memory(base() + RVA_TANK_CLEAN_THRESHOLD, 50i32);
 
         let sentinel = addr(&self.targets[0][0]);
@@ -474,7 +472,7 @@ impl Fixture {
 
     fn snapshot(&self) -> (Vec<String>, Vec<u32>, Vec<u32>, Vec<u32>) {
         let calls = with_state(|s| std::mem::take(&mut s.calls));
-        (calls, self.keeper.to_vec(), self.habitats.iter().flatten().copied().collect(), self.goal.to_vec())
+        (calls, self.keeper.to_vec(), self.habitats.iter().flat_map(|habitat| habitat.iter().copied()).collect(), self.goal.to_vec())
     }
 
     /// Runs `real` and `port` from the same `setup` and compares everything, then checks each of `expected` appears in the
@@ -529,9 +527,6 @@ impl Drop for Fixture {
         *habitat_intercept::GET_GATE_TILE_PASS_IN.lock().unwrap() = None;
         *bfunit_intercept::GET_PATH_TO_TILE.lock().unwrap() = None;
         *bfunit_intercept::GO_TO_DEST_MOVING.lock().unwrap() = None;
-        for (address, value) in self.saved {
-            save_to_memory(address, value);
-        }
         *state() = None;
     }
 }

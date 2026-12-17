@@ -8,6 +8,7 @@
 //! `faceTowardFood` with a context. (`fReduceFood` over a real food entity is `ZTANIMAL_F_REDUCE_FOOD_LIVE`; the
 //! painting branch of `changeToDirt` is `ZTANIMAL_CHANGE_TO_DIRT_LIVE`.)
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::{
     ffi::c_void,
     sync::{
@@ -304,7 +305,7 @@ pub(crate) fn run_ztanimal_feeding_helpers_live_test(failure_log: &mut Option<st
         );
 
         // A stand-in habitat: zeroed, byte `+0x2d` clear and an animal count of 5, so `fRemoveAnimal` leaves the animal alone.
-        let stand_in = Box::leak(vec![0u8; 0x200].into_boxed_slice()).as_ptr() as u32;
+        let stand_in = FakeObject::<class::ZtHabitat>::new().leak();
         save_to_memory(stand_in + 0xf0, 5i32);
         let habitats: Vec<u32> = std::iter::once(0).chain(live_habitat).chain(std::iter::once(stand_in)).collect();
         for &habitat in &habitats {
@@ -382,7 +383,7 @@ pub(crate) fn run_ztanimal_handling_live_test(failure_log: &mut Option<std::fs::
     type_vtable[0x20 / 4] = fake_prey_type_id as *const () as usize as u32;
     let type_vtable = Box::leak(type_vtable.into_boxed_slice());
     let prey_type = Box::leak(vec![type_vtable.as_ptr() as u32; 4].into_boxed_slice()).as_ptr() as u32;
-    let prey = Box::leak(vec![0u8; 0x400].into_boxed_slice()).as_ptr() as u32;
+    let prey = FakeObject::<class::AnyUnit>::new().leak();
     save_to_memory(prey + 0x128, prey_type);
 
     for &ty in &types {
@@ -492,7 +493,7 @@ pub(crate) fn run_ztanimal_handling_live_test(failure_log: &mut Option<std::fs::
 
     // `putDownDirt` on a tile with a blocking bit answers false before creating anything; the dirt-creating and tank branches
     // would mutate the live map and are not exercised.
-    let blocked_tile = Box::leak(vec![0u8; 0x100].into_boxed_slice()).as_mut_ptr() as u32;
+    let blocked_tile = FakeObject::<class::BfTile>::new().leak();
     save_to_memory(blocked_tile + 0x83, 1u8);
     for &ty in &types {
         poles(
@@ -644,8 +645,8 @@ pub(crate) fn run_ztanimal_get_mate_live_test(failure_log: &mut Option<std::fs::
     let originals: Vec<(u32, Vec<u32>)> = animals.iter().map(|&animal| (animal, mate_words(animal))).collect();
     let rng_address = base() + 0x0023_8060;
     let mut rng = Lcg(0x3a7e);
-    let stand_in = Box::leak(vec![0u8; 0x200].into_boxed_slice()).as_ptr() as u32;
-    let flagged = Box::leak(vec![0u8; 0x200].into_boxed_slice()).as_ptr() as u32;
+    let stand_in = FakeObject::<class::ZtHabitat>::new().leak();
+    let flagged = FakeObject::<class::ZtHabitat>::new().leak();
     save_to_memory(flagged + 0x2c, 1u8);
 
     for &ty in &types {

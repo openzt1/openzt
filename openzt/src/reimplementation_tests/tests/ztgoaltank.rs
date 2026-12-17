@@ -3,7 +3,7 @@
 //! Each test runs the real vanilla body (`live_support::real_*`) and the Rust port (`TankGoal::*`) against
 //! identical standalone fixtures with recording vtables and compares return values, call logs, and memory state.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::Mutex;
 
 use crate::{
@@ -159,11 +159,11 @@ fn make_type_vtable() -> Box<[u32; TYPE_VTABLE_SLOTS]> {
 struct Fixture {
     goal: TankGoal,
     _goal_vt: Box<[u32; GOAL_VTABLE_SLOTS]>,
-    unit: Box<[u8; 0x300]>,
+    unit: FakeObject<class::AnyUnit>,
     _unit_vt: Box<[u32; UNIT_VTABLE_SLOTS]>,
-    _unit_type: Box<[u8; vanilla::ZT_ANIMAL_TYPE]>,
+    _unit_type: FakeObject<class::AnyEntityType>,
     _unit_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
-    tank: Box<[u8; 0x200]>,
+    tank: FakeObject<class::ZtTankExhibit>,
     _tank_vt: Box<[u32; HABITAT_VTABLE_SLOTS]>,
 }
 
@@ -174,17 +174,17 @@ impl Fixture {
         let unit_type_vt = make_type_vtable();
         let tank_vt = make_habitat_vtable();
 
-        let mut unit_type = Box::new([0u8; vanilla::ZT_ANIMAL_TYPE]);
+        let mut unit_type = FakeObject::<class::AnyEntityType>::new();
         save_to_memory(unit_type.as_mut_ptr() as u32, unit_type_vt.as_ptr() as u32);
 
-        let mut unit = Box::new([0u8; 0x300]);
+        let mut unit = FakeObject::<class::AnyUnit>::new();
         let unit_addr = unit.as_mut_ptr() as u32;
         save_to_memory(unit_addr, unit_vt.as_ptr() as u32);
         save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);
         save_to_memory(unit_addr + UNIT_HABITAT_ID, 42u32);
         save_to_memory(unit_addr + UNIT_TANK_EXIT_FLAG, 1u8);
 
-        let mut tank = Box::new([0u8; 0x200]);
+        let mut tank = FakeObject::<class::ZtTankExhibit>::new();
         let tank_addr = tank.as_mut_ptr() as u32;
         save_to_memory(tank_addr, tank_vt.as_ptr() as u32);
         save_to_memory(tank_addr + HABITAT_ENTRANCE_TILE, gate_in);
@@ -251,9 +251,9 @@ pub(crate) fn run_ztgoaltank_lifecycle_live_test(failure_log: &mut Option<std::f
     let mut failures = Vec::new();
 
     let unit_type_vt = make_type_vtable();
-    let mut unit_type = Box::new([0u8; vanilla::ZT_ANIMAL_TYPE]);
+    let mut unit_type = FakeObject::<class::AnyEntityType>::new();
     save_to_memory(unit_type.as_mut_ptr() as u32, unit_type_vt.as_ptr() as u32);
-    let mut unit = Box::new([0u8; vanilla::ZT_ANIMAL]);
+    let mut unit = FakeObject::<class::ZtAnimal>::new();
     let unit_addr = unit.as_mut_ptr() as u32;
     save_to_memory(unit_addr + ENTITY_TYPE, unit_type.as_ptr() as u32);
 
@@ -381,7 +381,7 @@ pub(crate) fn run_ztgoaltankexit_live_test(failure_log: &mut Option<std::fs::Fil
     let mut failures = Vec::new();
     let keeper_tag = base() + RVA_TAG_ZTKEEPER;
     // Must be a real readable tile buffer: `ZTHabitat::getGateTileIn` dereferences `entrance_tile_ptr + 0x34/+0x38`.
-    let gate_tile = Box::new([0u32; 0x8c / 4]);
+    let gate_tile = FakeObject::<class::BfTile>::new();
     let fake_gate_in = gate_tile.as_ptr() as u32;
 
     // init: null hab and valid hab

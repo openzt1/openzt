@@ -7,7 +7,7 @@
 //! through Rust's allocator. `releaseGuests` and `removeFromMap(false)` run against a fake world entity vector that
 //! holds only fake guests, so no live guest is ever touched.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::Mutex;
 
 use openzt_detour::generated::{
@@ -213,7 +213,7 @@ fn fake_entity_type(cast: bool) -> u32 {
     let mut vtable = vec![0u32; 16];
     vtable[7] = if cast { fake_cast_true as *const () as usize as u32 } else { fake_cast_false as *const () as usize as u32 };
     let vtable = Box::leak(vtable.into_boxed_slice());
-    let ty = Box::leak(vec![0u32; vanilla::ZT_ANIMAL_TYPE / 4].into_boxed_slice());
+    let ty = FakeObject::<class::AnyEntityType>::new().leak_words();
     ty[0] = vtable.as_ptr() as u32;
     ty.as_ptr() as u32
 }
@@ -224,7 +224,7 @@ fn fake_entity(id: u32, ty: u32, guide_id: u32) -> u32 {
     let mut vtable = vec![0u32; 128];
     vtable[0x174 / 4] = fake_guest_clear_goal as *const () as usize as u32;
     let vtable = Box::leak(vtable.into_boxed_slice());
-    let entity = Box::leak(vec![0u8; 0x400].into_boxed_slice());
+    let entity = FakeObject::<class::ZtGuest>::new().leak_bytes();
     let address = entity.as_ptr() as u32;
     save_to_memory(address, vtable.as_ptr() as u32);
     save_to_memory(address + unit_offsets::ENTITY_ID, id);

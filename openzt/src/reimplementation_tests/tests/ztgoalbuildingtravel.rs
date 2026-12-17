@@ -5,7 +5,7 @@
 //! identical standalone fixtures with recording vtables and compares return values, call logs, RNG state, and memory
 //! state.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::Mutex;
 
 use crate::{
@@ -20,9 +20,6 @@ use crate::{
     ztunit::live_support::intercept as ztunit_intercept,
 };
 
-const GLOBAL_ZTWORLDMGR_RVA: u32 = 0x0023_8040;
-const GLOBAL_ZTGAMEMGR_RVA: u32 = 0x0023_8048;
-const GLOBAL_ZTAIMGR_RVA: u32 = 0x0023_8098;
 const RVA_GAME_RNG: u32 = 0x0023_8060;
 const RVA_SHOW_DEFAULT: u32 = 0x0023_93ec;
 
@@ -360,22 +357,20 @@ impl Drop for InterceptGuard {
 // ---- Scoped global manager overrides --------------------------------------------------------------------------------
 
 struct FakeManagers {
-    saved_world: u32,
-    saved_game: u32,
-    saved_ai: u32,
+    _installed: [GlobalOverride; 3],
     _world_vt: Box<[u32; WORLD_VTABLE_SLOTS]>,
-    world: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
-    game: Box<[u32; 0x11b0 / 4]>,
-    ai: Box<[u32; 0x80]>,
+    world: FakeObject<class::ZtWorldMgr>,
+    game: FakeObject<class::ZtGameMgr>,
+    ai: FakeObject<class::ZtAiMgr>,
     tiles: Vec<u8>,
 }
 
 impl FakeManagers {
     fn install() -> Self {
         let mut world_vt = make_world_vtable();
-        let mut world = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
-        let game = Box::new([0u32; 0x11b0 / 4]);
-        let ai = Box::new([0u32; 0x80]);
+        let mut world = FakeObject::<class::ZtWorldMgr>::new();
+        let game = FakeObject::<class::ZtGameMgr>::new();
+        let ai = FakeObject::<class::ZtAiMgr>::new();
         let mut tiles = vec![0u8; MAP_W * MAP_H * TILE_SIZE];
         let tiles_base = tiles.as_mut_ptr() as u32;
         for y in 0..MAP_H {
@@ -391,18 +386,14 @@ impl FakeManagers {
         world[(WORLD_MAP_HEIGHT / 4) as usize] = MAP_H as u32;
         world[(WORLD_MAP_TILES / 4) as usize] = tiles_base;
 
-        let saved_world: u32 = get_from_memory(base() + GLOBAL_ZTWORLDMGR_RVA);
-        let saved_game: u32 = get_from_memory(base() + GLOBAL_ZTGAMEMGR_RVA);
-        let saved_ai: u32 = get_from_memory(base() + GLOBAL_ZTAIMGR_RVA);
-
-        save_to_memory(base() + GLOBAL_ZTWORLDMGR_RVA, world.as_ptr() as u32);
-        save_to_memory(base() + GLOBAL_ZTGAMEMGR_RVA, game.as_ptr() as u32);
-        save_to_memory(base() + GLOBAL_ZTAIMGR_RVA, ai.as_ptr() as u32);
+        let installed = [
+            GlobalOverride::install(global::ZT_WORLD_MGR, &world),
+            GlobalOverride::install(global::ZT_GAME_MGR, &game),
+            GlobalOverride::install(global::ZT_AI_MGR, &ai),
+        ];
 
         Self {
-            saved_world,
-            saved_game,
-            saved_ai,
+            _installed: installed,
             _world_vt: world_vt,
             world,
             game,
@@ -432,15 +423,6 @@ impl FakeManagers {
     }
 }
 
-impl Drop for FakeManagers {
-    fn drop(&mut self) {
-        let _ = &self.world;
-        save_to_memory(base() + GLOBAL_ZTWORLDMGR_RVA, self.saved_world);
-        save_to_memory(base() + GLOBAL_ZTGAMEMGR_RVA, self.saved_game);
-        save_to_memory(base() + GLOBAL_ZTAIMGR_RVA, self.saved_ai);
-    }
-}
-
 // ---- Standalone per-pole fixture ------------------------------------------------------------------------------------
 
 struct Fixture {
@@ -448,11 +430,11 @@ struct Fixture {
     _unit_vt: Box<[u32; UNIT_VTABLE_SLOTS]>,
     _unit_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
     _building_type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
-    unit_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
-    building_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
-    unit: Box<[u32; 0x140]>,
-    building: Box<[u32; 0x80]>,
-    tile: Box<[u32; TILE_SIZE / 4]>,
+    unit_type: FakeObject<class::AnyEntityType>,
+    building_type: FakeObject<class::AnyEntityType>,
+    unit: FakeObject<class::AnyUnit>,
+    building: FakeObject<class::ZtBuilding>,
+    tile: FakeObject<class::BfTile>,
     special_bs: VanillaString,
     goal: BuildingTravelGoal,
 }
@@ -464,11 +446,11 @@ impl Fixture {
         let unit_type_vt = make_type_vtable(fake_unit_type_is_cast_class as *const () as usize);
         let building_type_vt = make_type_vtable(fake_building_type_is_cast_class as *const () as usize);
 
-        let mut unit_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
-        let mut building_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
-        let mut unit = Box::new([0u32; 0x140]);
-        let mut building = Box::new([0u32; 0x80]);
-        let mut tile = Box::new([0u32; TILE_SIZE / 4]);
+        let mut unit_type = FakeObject::<class::AnyEntityType>::new();
+        let mut building_type = FakeObject::<class::AnyEntityType>::new();
+        let mut unit = FakeObject::<class::AnyUnit>::new();
+        let mut building = FakeObject::<class::ZtBuilding>::new();
+        let mut tile = FakeObject::<class::BfTile>::new();
 
         unit_type[0] = unit_type_vt.as_ptr() as u32;
         building_type[0] = building_type_vt.as_ptr() as u32;

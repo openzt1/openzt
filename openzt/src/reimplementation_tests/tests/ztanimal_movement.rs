@@ -10,7 +10,7 @@
 //! only reached when the live zoo offers a building; `breakEscapeFence` is run with equal escape tiles (direction `-1`)
 //! so no live fence is broken.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::util::virtual_method;
 use std::{
     ffi::c_void,
@@ -679,7 +679,7 @@ fn make_random_fence(rng: &mut Lcg) -> u32 {
     let type_vtable = Box::leak(type_vtable.into_boxed_slice());
     let name: &[u8] = if rng.next() % 4 == 0 { b"gate\0" } else { b"wall\0" };
     let name = Box::leak(name.to_vec().into_boxed_slice());
-    let fence_type = Box::leak(vec![0u8; vanilla::ZT_ANIMAL_TYPE].into_boxed_slice()).as_mut_ptr() as u32;
+    let fence_type = FakeObject::<class::AnyEntityType>::new().leak();
     save_to_memory(fence_type, type_vtable.as_ptr() as u32);
     save_to_memory(fence_type + 0xa4, name.as_ptr() as u32);
     save_to_memory(fence_type + 0xa8, name.as_ptr() as u32 + 4);
@@ -691,7 +691,7 @@ fn make_random_fence(rng: &mut Lcg) -> u32 {
     let mut entity_vtable = vec![0u32; 0x60];
     entity_vtable[0x144 / 4] = fence_show_gate as *const () as usize as u32;
     let entity_vtable = Box::leak(entity_vtable.into_boxed_slice());
-    let fence = Box::leak(vec![0u8; 0x600].into_boxed_slice()).as_mut_ptr() as u32;
+    let fence = FakeObject::<class::ZtFence>::new().leak();
     save_to_memory(fence, entity_vtable.as_ptr() as u32);
     save_to_memory(fence + 0x128, fence_type);
     save_to_memory(fence + 0x15c, [0i32, 2, 9][(rng.next() % 3) as usize]);

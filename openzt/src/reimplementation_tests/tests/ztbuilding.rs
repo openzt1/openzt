@@ -1,7 +1,7 @@
 //! Live checks of `ZTBuilding` (`ztbuilding.rs`): the layout and the type's slot records, and each ported method against
 //! the vanilla body, on the buildings of the loaded zoo and on fixtures built by the real constructor.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::{
     cell::RefCell,
     mem::{offset_of, size_of},
@@ -288,8 +288,8 @@ pub(crate) fn run_ztbuilding_monthly_live_test(failure_log: &mut Option<std::fs:
 }
 
 /// A stand-in unit: `words[0]` is its vtable and the entity id is at `+0x124`.
-fn fake_unit(id: u32, vtable: u32) -> Vec<u32> {
-    let mut words = vec![0u32; vanilla::ZT_ANIMAL / 4];
+fn fake_unit(id: u32, vtable: u32) -> FakeObject<class::ZtAnimal> {
+    let mut words = FakeObject::<class::ZtAnimal>::new();
     words[0] = vtable;
     words[0x124 / 4] = id;
     words
@@ -311,7 +311,7 @@ pub(crate) fn run_ztbuilding_members_live_test(failure_log: &mut Option<std::fs:
     };
     let real = build_standalone_building(building_type);
     let port = build_standalone_building(building_type);
-    let units: Vec<Vec<u32>> = (0..70).map(|index| fake_unit(1000 + index % 66, 0)).collect();
+    let units: Vec<FakeObject<class::ZtAnimal>> = (0..70).map(|index| fake_unit(1000 + index % 66, 0)).collect();
     let unit = |index: usize| units[index].as_ptr() as u32;
 
     test_real::remove_member(real.0, unit(0));

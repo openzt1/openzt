@@ -2,6 +2,7 @@
 //! through the port, with `BFUIMgr::displayMessage` and the unit's `isRemoved` slot scripted so the messages shown can be
 //! compared as well as the formatted text and the unit's memory.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
     Mutex, Once,
@@ -121,7 +122,7 @@ pub(crate) fn run_ztunit_messages_live_test(failure_log: &mut Option<std::fs::Fi
             save_to_memory(unit.0 + NAME_WORD + 8, plain_end);
         }
         // The entity whose name `fZooMessageEntity` formats: another leaked name holder.
-        let entity = leaked_words(vec![0; 0x80]);
+        let entity = FakeObject::<class::BfEntity>::new().leak();
         save_to_memory(entity + NAME_WORD, other);
         save_to_memory(entity + NAME_WORD + 4, other_end);
         save_to_memory(entity + NAME_WORD + 8, other_end);

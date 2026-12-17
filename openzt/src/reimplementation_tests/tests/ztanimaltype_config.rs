@@ -14,6 +14,7 @@
 //! - `ZTANIMALTYPE_CHARACTERISTICS_SECTIONS`: section toggles on `ZTAnimalType::loadCharacteristics` — each section runs
 //!   alone and every byte/word it changes must match vanilla's full loader.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::io::Write;
 
 use openzt_detour::generated::{
@@ -151,7 +152,7 @@ pub(crate) fn live_animals() -> Vec<u32> {
 /// and installs a per-class fixture vtable (optionally returning `20000` from vtable `+0x20` to force `isUserType`).
 /// Intentionally leaked (never destroyed through Rust), since vanilla owns the constructed strings/trees/trick_list.
 pub(crate) struct AnimalClone {
-    storage: Box<[u32; ANIMAL_WORDS]>,
+    storage: FakeObject<class::AnyEntityType>,
 }
 
 unsafe extern "thiscall" fn user_type_id_slot(_this: u32) -> u32 {
@@ -170,7 +171,7 @@ fn user_type_vtable(live_vtable: u32) -> u32 {
 }
 
 pub(crate) fn clone_animal(live: u32, force_user_type: bool, seed_base: u32) -> AnimalClone {
-    let mut storage = Box::new([0u32; ANIMAL_WORDS]);
+    let mut storage = FakeObject::<class::AnyEntityType>::new();
     let this = storage.as_mut_ptr() as u32;
     let empty_type = VanillaString::from_bytes(&[]);
     let empty_sub = VanillaString::from_bytes(&[]);

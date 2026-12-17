@@ -5,7 +5,7 @@
 //! `LeaveGoal`) against identical standalone fixtures with recording vtables, fake map tiles, and test intercepts,
 //! comparing return values, call logs, and memory state across all 19 entries.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::Mutex;
 
 use openzt_detour::generated::standalone::OPERATOR_NEW;
@@ -303,18 +303,15 @@ impl Drop for StubGuard {
 // ---- Fake World / GameMgr / HabitatMgr / AIMgr guards ---------------------------------------------------------------
 
 struct WorldGuard {
-    saved_world: u32,
-    saved_hab: u32,
-    saved_ai: u32,
-    saved_game: u32,
+    _installed: [GlobalOverride; 4],
     saved_rng: u32,
     _world_vtable: Box<[u32; WORLDMGR_VTABLE_SLOTS]>,
-    _world_buf: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
+    _world_buf: FakeObject<class::ZtWorldMgr>,
     tiles: Vec<u8>,
     width: usize,
-    hab_buf: Box<[u32; vanilla::ZT_HABITAT_MGR / 4]>,
-    ai_buf: Box<[u32; vanilla::ZT_AI_MGR / 4]>,
-    game_buf: Box<[u32; 0x1200 / 4]>,
+    hab_buf: FakeObject<class::ZtHabitatMgr>,
+    ai_buf: FakeObject<class::ZtAiMgr>,
+    game_buf: FakeObject<class::ZtGameMgr>,
 }
 
 impl WorldGuard {
@@ -325,7 +322,7 @@ impl WorldGuard {
         let mut tiles = vec![0u8; width * height * TILE_STRIDE];
         let tiles_ptr = tiles.as_mut_ptr() as u32;
 
-        let mut world_buf = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
+        let mut world_buf = FakeObject::<class::ZtWorldMgr>::new();
         let world_addr = world_buf.as_mut_ptr() as u32;
         save_to_memory(world_addr, world_vtable.as_ptr() as u32);
         let map_addr = world_addr + MAP_OFFSET_IN_WORLDMGR;
@@ -333,26 +330,21 @@ impl WorldGuard {
         save_to_memory(map_addr + MAP_HEIGHT, height as i32);
         save_to_memory(map_addr + MAP_TILES, tiles_ptr);
 
-        let hab_buf = Box::new([0u32; vanilla::ZT_HABITAT_MGR / 4]);
-        let ai_buf = Box::new([0u32; vanilla::ZT_AI_MGR / 4]);
-        let game_buf = Box::new([0u32; 0x1200 / 4]);
+        let hab_buf = FakeObject::<class::ZtHabitatMgr>::new();
+        let ai_buf = FakeObject::<class::ZtAiMgr>::new();
+        let game_buf = FakeObject::<class::ZtGameMgr>::new();
 
-        let saved_world = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR);
-        let saved_hab = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTHABITATMGR);
-        let saved_ai = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTAIMGR);
-        let saved_game = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR);
         let saved_rng = get_from_memory::<u32>(base() + RVA_RNG_STATE);
 
-        save_to_memory(base() + RVA_GLOBAL_ZTWORLDMGR, world_addr);
-        save_to_memory(base() + RVA_GLOBAL_ZTHABITATMGR, hab_buf.as_ptr() as u32);
-        save_to_memory(base() + RVA_GLOBAL_ZTAIMGR, ai_buf.as_ptr() as u32);
-        save_to_memory(base() + RVA_GLOBAL_ZTGAMEMGR, game_buf.as_ptr() as u32);
+        let installed = [
+            GlobalOverride::install(global::ZT_WORLD_MGR, &world_buf),
+            GlobalOverride::install(global::ZT_HABITAT_MGR, &hab_buf),
+            GlobalOverride::install(global::ZT_AI_MGR, &ai_buf),
+            GlobalOverride::install(global::ZT_GAME_MGR, &game_buf),
+        ];
 
         Self {
-            saved_world,
-            saved_hab,
-            saved_ai,
-            saved_game,
+            _installed: installed,
             saved_rng,
             _world_vtable: world_vtable,
             _world_buf: world_buf,
@@ -392,10 +384,6 @@ impl WorldGuard {
 
 impl Drop for WorldGuard {
     fn drop(&mut self) {
-        save_to_memory(base() + RVA_GLOBAL_ZTWORLDMGR, self.saved_world);
-        save_to_memory(base() + RVA_GLOBAL_ZTHABITATMGR, self.saved_hab);
-        save_to_memory(base() + RVA_GLOBAL_ZTAIMGR, self.saved_ai);
-        save_to_memory(base() + RVA_GLOBAL_ZTGAMEMGR, self.saved_game);
         save_to_memory(base() + RVA_RNG_STATE, self.saved_rng);
     }
 }
@@ -406,8 +394,8 @@ struct Fixture {
     _goal_vtable: Box<[u32; GOAL_VTABLE_SLOTS]>,
     _type_vtable: Box<[u32; TYPE_VTABLE_SLOTS]>,
     _guest_vtable: Box<[u32; GUEST_VTABLE_SLOTS]>,
-    type_buf: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
-    guest_buf: Box<[u32; 0x360 / 4]>,
+    type_buf: FakeObject<class::AnyEntityType>,
+    guest_buf: FakeObject<class::ZtGuest>,
     goal_buf: Box<[u32; GUEST_GOAL_SIZE as usize / 4]>,
 }
 
@@ -427,11 +415,11 @@ impl Fixture {
         guest_vtable[0x178 / 4] = stub_guest_clear_goal_178 as *const () as u32;
         guest_vtable[0x1fc / 4] = stub_guest_mood_change as *const () as u32;
 
-        let mut type_buf = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut type_buf = FakeObject::<class::AnyEntityType>::new();
         let type_addr = type_buf.as_mut_ptr() as u32;
         save_to_memory(type_addr, type_vtable.as_ptr() as u32);
 
-        let mut guest_buf = Box::new([0u32; 0x360 / 4]);
+        let mut guest_buf = FakeObject::<class::ZtGuest>::new();
         let guest_addr = guest_buf.as_mut_ptr() as u32;
         save_to_memory(guest_addr, guest_vtable.as_ptr() as u32);
         save_to_memory(guest_addr + ENTITY_TYPE, type_addr);

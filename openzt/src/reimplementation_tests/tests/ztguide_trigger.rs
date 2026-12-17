@@ -4,7 +4,7 @@
 //! Fake guests are planted in the entity lists of real map tiles and removed again. `followGuide` itself is covered
 //! by `ztguest_viewing.rs`.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::{
     atomic::{AtomicU32, Ordering},
     Mutex,
@@ -80,7 +80,7 @@ fn fake_entity_type(cast: bool) -> u32 {
     let mut vtable = vec![0u32; 16];
     vtable[7] = if cast { fake_cast_true as *const () as usize as u32 } else { fake_cast_false as *const () as usize as u32 };
     let vtable = Box::leak(vtable.into_boxed_slice());
-    let ty = Box::leak(vec![0u32; vanilla::ZT_ANIMAL_TYPE / 4].into_boxed_slice());
+    let ty = FakeObject::<class::AnyEntityType>::new().leak_words();
     ty[0] = vtable.as_ptr() as u32;
     ty.as_ptr() as u32
 }
@@ -88,7 +88,7 @@ fn fake_entity_type(cast: bool) -> u32 {
 /// A leaked fake guest (`is_guest`) or non-guest entity with id `id`, `+0x320` set to `state`, `+0x337` to `flag` and
 /// following the guide `guide_id`.
 pub(super) fn fake_guest(id: u32, is_guest: bool, state: u32, flag: u8, guide_id: u32) -> u32 {
-    let entity = Box::leak(vec![0u8; 0x400].into_boxed_slice());
+    let entity = FakeObject::<class::ZtGuest>::new().leak_bytes();
     let address = entity.as_ptr() as u32;
     save_to_memory(address + unit_offsets::ENTITY_ID, id);
     save_to_memory(address + unit_offsets::ENTITY_TYPE, fake_entity_type(is_guest));
@@ -127,7 +127,7 @@ pub(super) fn unplant(tile: u32, entity: u32) {
 /// A leaked copy of the live guide type with its name set to `name` and `cCrowdCheck`, `cCrowdRadius`,
 /// `cFollowChance` and `cMaxGroupSize` set as given, so a test never edits the real type.
 pub(super) fn cloned_guide_type(real_type: u32, name: &[u8], period: i32, radius: i32, chance: i32, max_group: i32) -> u32 {
-    let clone = Box::leak(vec![0u8; 0x400].into_boxed_slice());
+    let clone = FakeObject::<class::AnyEntityType>::new().leak_bytes();
     let address = clone.as_ptr() as u32;
     unsafe { std::ptr::copy_nonoverlapping(real_type as *const u8, clone.as_mut_ptr(), GUIDE_TYPE_COPY_BYTES) };
     let name: &'static [u8] = Box::leak(name.to_vec().into_boxed_slice());
@@ -307,7 +307,7 @@ pub(crate) fn run_ztguide_trigger_real_follow_live_test(failure_log: &mut Option
     let seed = rng();
     let destination = world.get_tile_ptr(cx + 5, cy + 5);
 
-    let mut exhibit = vec![0u32; vanilla::ZT_TANK_EXHIBIT / 4];
+    let mut exhibit = FakeObject::<class::ZtTankExhibit>::new();
     exhibit[0x2c / 4] = 1;
     REAL_FOLLOW_HABITAT.store(exhibit.as_ptr() as u32, Ordering::SeqCst);
 

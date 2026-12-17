@@ -5,7 +5,7 @@
 //! standalone fixtures with recording vtables, fake map/habitat grids, and RAII test intercepts,
 //! comparing return values, call logs, and memory state across all 20 entries.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::{ffi::c_void, sync::Mutex};
 
 use openzt_detour::{
@@ -306,13 +306,11 @@ const GRID_W: usize = 4;
 const GRID_H: usize = 4;
 
 struct FakeWorld {
-    saved_world: u32,
-    saved_game: u32,
-    saved_hab_mgr: u32,
+    _installed: [GlobalOverride; 3],
     saved_rng: u32,
-    _world_buf: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
-    _game_buf: Box<[u32; 0x11b0 / 4]>,
-    _hab_mgr_buf: Box<[u32; vanilla::ZT_HABITAT_MGR / 4]>,
+    _world_buf: FakeObject<class::ZtWorldMgr>,
+    _game_buf: FakeObject<class::ZtGameMgr>,
+    _hab_mgr_buf: FakeObject<class::ZtHabitatMgr>,
     _hab_grid_cols: Box<[u32; GRID_W * 3]>,
     _hab_grid_cells: Box<[u32; GRID_W * GRID_H * 10]>,
     tiles: Box<[u8; GRID_W * GRID_H * TILE_STRIDE]>,
@@ -322,9 +320,9 @@ struct FakeWorld {
 
 impl FakeWorld {
     fn new() -> Self {
-        let mut world_buf = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
-        let game_buf = Box::new([0u32; 0x11b0 / 4]);
-        let mut hab_mgr_buf = Box::new([0u32; vanilla::ZT_HABITAT_MGR / 4]);
+        let mut world_buf = FakeObject::<class::ZtWorldMgr>::new();
+        let game_buf = FakeObject::<class::ZtGameMgr>::new();
+        let mut hab_mgr_buf = FakeObject::<class::ZtHabitatMgr>::new();
         let mut hab_grid_cols = Box::new([0u32; GRID_W * 3]);
         let hab_grid_cells = Box::new([0u32; GRID_W * GRID_H * 10]);
         let mut tiles = Box::new([0u8; GRID_W * GRID_H * TILE_STRIDE]);
@@ -356,19 +354,16 @@ impl FakeWorld {
         let world_ptr = world_buf.as_mut_ptr() as u32;
         let game_ptr = game_buf.as_ptr() as u32;
 
-        let saved_world = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR);
-        let saved_game = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR);
-        let saved_hab_mgr = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTHABITATMGR);
         let saved_rng = get_from_memory::<u32>(base() + RVA_MSVC_RNG_SEED);
 
-        save_to_memory(base() + RVA_GLOBAL_ZTWORLDMGR, world_ptr);
-        save_to_memory(base() + RVA_GLOBAL_ZTGAMEMGR, game_ptr);
-        save_to_memory(base() + RVA_GLOBAL_ZTHABITATMGR, hab_mgr_ptr);
+        let installed = [
+            GlobalOverride::install(global::ZT_WORLD_MGR, &world_buf),
+            GlobalOverride::install(global::ZT_GAME_MGR, &game_buf),
+            GlobalOverride::install(global::ZT_HABITAT_MGR, &hab_mgr_buf),
+        ];
 
         Self {
-            saved_world,
-            saved_game,
-            saved_hab_mgr,
+            _installed: installed,
             saved_rng,
             _world_buf: world_buf,
             _game_buf: game_buf,
@@ -405,9 +400,6 @@ impl FakeWorld {
 
 impl Drop for FakeWorld {
     fn drop(&mut self) {
-        save_to_memory(base() + RVA_GLOBAL_ZTWORLDMGR, self.saved_world);
-        save_to_memory(base() + RVA_GLOBAL_ZTGAMEMGR, self.saved_game);
-        save_to_memory(base() + RVA_GLOBAL_ZTHABITATMGR, self.saved_hab_mgr);
         save_to_memory(base() + RVA_MSVC_RNG_SEED, self.saved_rng);
     }
 }
@@ -530,9 +522,9 @@ pub fn run_ztgoallitter_lifecycle_live_test(failure_log: &mut Option<std::fs::Fi
     let maint_type = Box::new([type_vt.as_ptr() as u32; 4]);
     let other_type = Box::new([type_vt.as_ptr() as u32; 4]);
 
-    let mut maint_unit = Box::new([0u32; 0x300 / 4]);
+    let mut maint_unit = FakeObject::<class::ZtMaint>::new();
     save_to_memory(maint_unit.as_mut_ptr() as u32 + ENTITY_TYPE_128, maint_type.as_ptr() as u32);
-    let mut other_unit = Box::new([0u32; 0x300 / 4]);
+    let mut other_unit = FakeObject::<class::AnyUnit>::new();
     save_to_memory(other_unit.as_mut_ptr() as u32 + ENTITY_TYPE_128, other_type.as_ptr() as u32);
 
     {
@@ -656,15 +648,15 @@ pub fn run_ztgoalzoodoo_live_test(failure_log: &mut Option<std::fs::File>) -> bo
     let goal_vt = make_goal_vtable();
     let ent_vt = make_entity_vtable();
 
-    let mut maint = Box::new([0u32; 0x300 / 4]);
+    let mut maint = FakeObject::<class::ZtMaint>::new();
     let maint_ptr = maint.as_mut_ptr() as u32;
     save_to_memory(maint_ptr, ent_vt.as_ptr() as u32);
 
     let mut invalid_buf = [0u32; 8];
     let mut task_buf = [0u32; 8];
-    let mut hab_buf = [0u32; vanilla::ZT_HABITAT / 4];
+    let mut hab_buf = FakeObject::<class::ZtHabitat>::new();
     let hab_ptr = hab_buf.as_mut_ptr() as u32;
-    let mut poo_ent = [0u32; vanilla::BF_ENTITY / 4];
+    let mut poo_ent = FakeObject::<class::BfEntity>::new();
     let poo_ptr = poo_ent.as_mut_ptr() as u32;
     set_entity_tile_pos(poo_ptr, 2, 1);
 
@@ -893,14 +885,14 @@ pub fn run_ztgoalbagdoo_live_test(failure_log: &mut Option<std::fs::File>) -> bo
     let type_vt = make_type_vtable();
     let ent_vt = make_entity_vtable();
 
-    let mut maint = Box::new([0u32; 0x300 / 4]);
+    let mut maint = FakeObject::<class::ZtMaint>::new();
     let maint_ptr = maint.as_mut_ptr() as u32;
     save_to_memory(maint_ptr, ent_vt.as_ptr() as u32);
 
     let food_type = Box::new([type_vt.as_ptr() as u32; 4]);
     let poo_type = Box::new([type_vt.as_ptr() as u32; 4]);
 
-    let mut target_ent = Box::new([0u32; vanilla::BF_ENTITY / 4]);
+    let mut target_ent = FakeObject::<class::BfEntity>::new();
     let target_ent_ptr = target_ent.as_mut_ptr() as u32;
     save_to_memory(target_ent_ptr, ent_vt.as_ptr() as u32);
 
@@ -1056,7 +1048,7 @@ pub fn run_ztgoaltrashcan_live_test(failure_log: &mut Option<std::fs::File>) -> 
     let bldg_type = Box::new([type_vt.as_ptr() as u32; 4]);
     let other_type = Box::new([type_vt.as_ptr() as u32; 4]);
 
-    let mut maint = Box::new([0u32; 0x300 / 4]);
+    let mut maint = FakeObject::<class::ZtMaint>::new();
     let maint_ptr = maint.as_mut_ptr() as u32;
     save_to_memory(maint_ptr, ent_vt.as_ptr() as u32);
 
@@ -1064,8 +1056,8 @@ pub fn run_ztgoaltrashcan_live_test(failure_log: &mut Option<std::fs::File>) -> 
     let mut task_buf = [0u32; 8];
 
     // Helper to build a fake building entity at (x, y) with trash level.
-    let make_bldg = |etype: u32, x: i32, y: i32, trash: i32| -> Box<[u32; 0x200 / 4]> {
-        let mut b = Box::new([0u32; 0x200 / 4]);
+    let make_bldg = |etype: u32, x: i32, y: i32, trash: i32| -> FakeObject<class::ZtBuilding> {
+        let mut b = FakeObject::<class::ZtBuilding>::new();
         let p = b.as_mut_ptr() as u32;
         save_to_memory(p + ENTITY_TYPE_128, etype);
         set_entity_tile_pos(p, x, y);

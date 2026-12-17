@@ -5,7 +5,7 @@
 //! standalone fixtures with recording vtables, fake map grids, fake task lists, and RAII test
 //! intercepts, comparing return values, call logs, and memory state across all 25 entries.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::{ffi::c_void, sync::Mutex};
 
 use openzt_detour::{
@@ -374,7 +374,7 @@ impl Drop for InterceptGuard {
 }
 
 struct FakeWorld {
-    world_mgr: Box<[u8; vanilla::ZT_WORLD_MGR]>,
+    world_mgr: FakeObject<class::ZtWorldMgr>,
     tiles: Box<[u8]>,
     width: usize,
     height: usize,
@@ -382,7 +382,7 @@ struct FakeWorld {
 
 impl FakeWorld {
     fn new(width: usize, height: usize) -> Self {
-        let mut world_mgr = Box::new([0u8; vanilla::ZT_WORLD_MGR]);
+        let mut world_mgr = FakeObject::<class::ZtWorldMgr>::new();
         let mut tiles = vec![0u8; width * height * TILE_STRIDE].into_boxed_slice();
         let tiles_base = tiles.as_mut_ptr() as u32;
         for y in 0..height {
@@ -512,13 +512,13 @@ pub(crate) fn run_ztgoalmaint_lifecycle_live_test(failure_log: &mut Option<std::
     let mut failures = Vec::new();
     let tables = FakeTables::new();
 
-    let mut maint_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut maint_type = FakeObject::<class::AnyEntityType>::new();
     maint_type[0] = tables.type_vt();
-    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut other_type = FakeObject::<class::AnyEntityType>::new();
     other_type[0] = tables.type_vt();
 
-    let mut maint_unit = Box::new([0u8; 0x2d0]);
-    let mut other_unit = Box::new([0u8; 0x2d0]);
+    let mut maint_unit = FakeObject::<class::ZtMaint>::new();
+    let mut other_unit = FakeObject::<class::AnyUnit>::new();
     let maint_u = maint_unit.as_mut_ptr() as u32;
     let other_u = other_unit.as_mut_ptr() as u32;
     save_to_memory(maint_u + ENTITY_TYPE_128, maint_type.as_ptr() as u32);
@@ -667,8 +667,8 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
 
     // 3a. setGoalToRandom with pinned LCG seed.
     {
-        let mut maint_a = Box::new([0u8; 0x2d0]);
-        let mut maint_b = Box::new([0u8; 0x2d0]);
+        let mut maint_a = FakeObject::<class::ZtMaint>::new();
+        let mut maint_b = FakeObject::<class::ZtMaint>::new();
         let ma = maint_a.as_mut_ptr() as u32;
         let mb = maint_b.as_mut_ptr() as u32;
         save_to_memory(ma + UNIT_FLAG_20E, 1u8);
@@ -734,7 +734,7 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
 
     for (case_name, case) in cases {
         let run_pole = |hooked: bool| -> (Vec<String>, u32, u32, u8, u32, u32, u32, u32) {
-            let mut maint_type = Box::new([0u8; vanilla::ZT_ANIMAL_TYPE]);
+            let mut maint_type = FakeObject::<class::AnyEntityType>::new();
             let mt_addr = maint_type.as_mut_ptr() as u32;
             save_to_memory(mt_addr, tables.type_vt());
             let mut type_bits_word = Box::new(0b1111u32);
@@ -748,7 +748,7 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
                 4,
             );
 
-            let mut maint = Box::new([0u8; 0x2d0]);
+            let mut maint = FakeObject::<class::ZtMaint>::new();
             let m_addr = maint.as_mut_ptr() as u32;
             save_to_memory(m_addr, tables.entity_vt());
             save_to_memory(m_addr + ENTITY_TYPE_128, mt_addr);
@@ -779,7 +779,7 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
             save_to_memory(m_addr + STAFF_SKIP_TILES_CAP_284, st_begin + 4);
 
             // Other worker for stealing tests.
-            let mut other = Box::new([0u8; 0x2d0]);
+            let mut other = FakeObject::<class::AnyUnit>::new();
             let o_addr = other.as_mut_ptr() as u32;
             save_to_memory(o_addr, tables.entity_vt());
             save_to_memory(o_addr + ENTITY_TYPE_128, mt_addr);
@@ -926,7 +926,7 @@ pub(crate) fn run_ztgoaltrashpile_live_test(failure_log: &mut Option<std::fs::Fi
         ("no_more_trash", world.tile_addr(4, 4), false),
     ] {
         let run_pole = |hooked: bool| -> Vec<String> {
-            let mut maint = Box::new([0u8; 0x2d0]);
+            let mut maint = FakeObject::<class::ZtMaint>::new();
             let m_addr = maint.as_mut_ptr() as u32;
             save_to_memory(m_addr, tables.entity_vt());
             init_entity_pos(m_addr, 2, 2);
@@ -957,7 +957,7 @@ pub(crate) fn run_ztgoaltrashpile_live_test(failure_log: &mut Option<std::fs::Fi
     }
 
     // 4b. decide: already has tile, cached target tile + path ok, findClosestEntity + path ok, path fail, closest null.
-    let mut fake_trash_ent = Box::new([0u8; 0x160]);
+    let mut fake_trash_ent = FakeObject::<class::BfEntity>::new();
     let trash_ent_addr = fake_trash_ent.as_mut_ptr() as u32;
     init_entity_pos(trash_ent_addr, 3, 4);
 
@@ -970,7 +970,7 @@ pub(crate) fn run_ztgoaltrashpile_live_test(failure_log: &mut Option<std::fs::Fi
         ("closest_none", 0, 0, 0, false, false),
     ] {
         let run_pole = |hooked: bool| -> (Vec<String>, u8, u32, u32) {
-            let mut maint = Box::new([0u8; 0x2d0]);
+            let mut maint = FakeObject::<class::ZtMaint>::new();
             let m_addr = maint.as_mut_ptr() as u32;
             save_to_memory(m_addr, tables.entity_vt());
             init_entity_pos(m_addr, 1, 1);
@@ -1015,7 +1015,7 @@ pub(crate) fn run_ztgoaltrashpile_live_test(failure_log: &mut Option<std::fs::Fi
 
     // 4c. complete.
     {
-        let mut maint = Box::new([0u8; 0x2d0]);
+        let mut maint = FakeObject::<class::ZtMaint>::new();
         let m_addr = maint.as_mut_ptr() as u32;
         save_to_memory(m_addr + MAINT_TARGET_TILE_234, world.tile_addr(2, 3));
         let goal = make_goal_buf(tables.goal_vt(), m_addr, m_addr);
@@ -1054,7 +1054,7 @@ pub(crate) fn run_ztgoalsweeptrash_live_test(failure_log: &mut Option<std::fs::F
         ("bs_fail", world.tile_addr(2, 2), false),
     ] {
         let run_pole = |hooked: bool| -> (bool, Vec<String>, u8) {
-            let mut maint = Box::new([0u8; 0x2d0]);
+            let mut maint = FakeObject::<class::ZtMaint>::new();
             let m_addr = maint.as_mut_ptr() as u32;
             let goal = make_goal_buf(tables.goal_vt(), m_addr, m_addr);
 
@@ -1082,7 +1082,7 @@ pub(crate) fn run_ztgoalsweeptrash_live_test(failure_log: &mut Option<std::fs::F
     // 5b. checkDone: "bSweep" vs "bIdle".
     for (case_name, bs_name) in [("sweeping", "bSweep"), ("done", "bIdle")] {
         let run_pole = |hooked: bool| -> Vec<String> {
-            let mut maint = Box::new([0u8; 0x2d0]);
+            let mut maint = FakeObject::<class::ZtMaint>::new();
             let m_addr = maint.as_mut_ptr() as u32;
             let _bs = set_bs_string(m_addr, bs_name);
             let goal = make_goal_buf(tables.goal_vt(), m_addr, m_addr);
@@ -1115,20 +1115,20 @@ pub(crate) fn run_ztgoalsweeptrash_live_test(failure_log: &mut Option<std::fs::F
         ("no_trash", world.tile_addr(2, 2), 0, false),
     ] {
         let run_pole = |hooked: bool, call_complete: bool| -> (bool, Vec<String>, u8) {
-            let mut maint_type = Box::new([0u8; vanilla::ZT_ANIMAL_TYPE]);
+            let mut maint_type = FakeObject::<class::AnyEntityType>::new();
             let mt_addr = maint_type.as_mut_ptr() as u32;
             save_to_memory(mt_addr, tables.type_vt());
             save_to_memory(mt_addr + MAINT_TYPE_SWEEP_ALL_1F4, sweep_all);
 
-            let mut maint = Box::new([0u8; 0x2d0]);
+            let mut maint = FakeObject::<class::ZtMaint>::new();
             let m_addr = maint.as_mut_ptr() as u32;
             save_to_memory(m_addr, tables.entity_vt());
             save_to_memory(m_addr + ENTITY_TYPE_128, mt_addr);
 
-            let mut e_center = Box::new([0u8; 0x160]);
-            let mut e_ortho = Box::new([0u8; 0x160]);
-            let mut e_diag = Box::new([0u8; 0x160]);
-            let mut e_non_trash = Box::new([0u8; 0x160]);
+            let mut e_center = FakeObject::<class::BfEntity>::new();
+            let mut e_ortho = FakeObject::<class::BfEntity>::new();
+            let mut e_diag = FakeObject::<class::BfEntity>::new();
+            let mut e_non_trash = FakeObject::<class::BfEntity>::new();
             let ec = e_center.as_mut_ptr() as u32;
             let eo = e_ortho.as_mut_ptr() as u32;
             let ed = e_diag.as_mut_ptr() as u32;
@@ -1223,9 +1223,9 @@ pub(crate) fn run_ztgoalemptytrash_live_test(failure_log: &mut Option<std::fs::F
         ("diff_tile_has_trash", world.tile_addr(2, 2), (2, 1), 5u32),
     ] {
         let run_pole = |hooked: bool| -> (bool, Vec<String>, u8) {
-            let mut bld_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+            let mut bld_type = FakeObject::<class::AnyEntityType>::new();
             bld_type[0] = tables.type_vt();
-            let mut bld = Box::new([0u8; vanilla::ZT_BUILDING]);
+            let mut bld = FakeObject::<class::ZtBuilding>::new();
             let b_addr = bld.as_mut_ptr() as u32;
             save_to_memory(b_addr, tables.entity_vt());
             save_to_memory(b_addr + ENTITY_TYPE_128, bld_type.as_ptr() as u32);
@@ -1237,7 +1237,7 @@ pub(crate) fn run_ztgoalemptytrash_live_test(failure_log: &mut Option<std::fs::F
             }
             save_to_memory(ta + 0x4, b_addr);
 
-            let mut maint = Box::new([0u8; 0x2d0]);
+            let mut maint = FakeObject::<class::ZtMaint>::new();
             let m_addr = maint.as_mut_ptr() as u32;
             save_to_memory(m_addr, tables.entity_vt());
             init_entity_pos(m_addr, maint_xy.0, maint_xy.1);
@@ -1268,7 +1268,7 @@ pub(crate) fn run_ztgoalemptytrash_live_test(failure_log: &mut Option<std::fs::F
     // 6b. checkDone: "bEmpty" vs "bIdle".
     for (case_name, bs_name) in [("emptying", "bEmpty"), ("done", "bIdle")] {
         let run_pole = |hooked: bool| -> Vec<String> {
-            let mut maint = Box::new([0u8; 0x2d0]);
+            let mut maint = FakeObject::<class::ZtMaint>::new();
             let m_addr = maint.as_mut_ptr() as u32;
             let _bs = set_bs_string(m_addr, bs_name);
             let goal = make_goal_buf(tables.goal_vt(), m_addr, m_addr);
@@ -1298,14 +1298,14 @@ pub(crate) fn run_ztgoalemptytrash_live_test(failure_log: &mut Option<std::fs::F
         ("empty_cans", world.tile_addr(2, 2), 0u32, 0u32),
     ] {
         let run_pole = |hooked: bool, call_complete: bool| -> (bool, Vec<String>, u32, u32, u8) {
-            let mut bld_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+            let mut bld_type = FakeObject::<class::AnyEntityType>::new();
             bld_type[0] = tables.type_vt();
-            let mut non_bld_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+            let mut non_bld_type = FakeObject::<class::AnyEntityType>::new();
             non_bld_type[0] = tables.type_vt();
 
-            let mut b1 = Box::new([0u8; vanilla::ZT_BUILDING]);
-            let mut b2 = Box::new([0u8; vanilla::ZT_BUILDING]);
-            let mut nb = Box::new([0u8; 0x1c0]);
+            let mut b1 = FakeObject::<class::ZtBuilding>::new();
+            let mut b2 = FakeObject::<class::ZtBuilding>::new();
+            let mut nb = FakeObject::<class::BfEntity>::new();
             let b1_addr = b1.as_mut_ptr() as u32;
             let b2_addr = b2.as_mut_ptr() as u32;
             let nb_addr = nb.as_mut_ptr() as u32;
@@ -1322,7 +1322,7 @@ pub(crate) fn run_ztgoalemptytrash_live_test(failure_log: &mut Option<std::fs::F
             save_to_memory(ta + 0xc, b2_addr);
             save_to_memory(ta + 0x10, 0u32);
 
-            let mut maint = Box::new([0u8; 0x2d0]);
+            let mut maint = FakeObject::<class::ZtMaint>::new();
             let m_addr = maint.as_mut_ptr() as u32;
             let goal = make_goal_buf(tables.goal_vt(), m_addr, m_addr);
 

@@ -5,7 +5,7 @@
 //! standalone fixtures with recording vtables, fake world/game managers, pinned RNG seed, and RAII test intercepts,
 //! comparing return values, call logs, and memory state across all 23 entries.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::{Mutex, MutexGuard};
 
 use openzt_detour::{
@@ -69,11 +69,9 @@ const MAP_H: usize = 4;
 const TILE_STRIDE: usize = 0x8c;
 
 const UNIT_WORDS: usize = 0x400 / 4;
-const TYPE_WORDS: usize = vanilla::ZT_ANIMAL_TYPE / 4;
 const HABITAT_WORDS: usize = 0x200 / 4;
 const ENTITY_WORDS: usize = 0x180 / 4;
 const GOAL_WORDS: usize = 0x18 / 4;
-const GAME_MGR_WORDS: usize = 0x11b0 / 4;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -366,17 +364,17 @@ unsafe extern "cdecl" fn detour_format_double_arg(out_str: *const std::ffi::c_vo
 // ---- RAII test environment ----
 
 struct TestEnv {
-    world_mgr_saved: u32,
-    game_mgr_saved: u32,
+    _world_installed: GlobalOverride,
+    _game_installed: GlobalOverride,
     lcg_saved: u32,
     easter_egg_saved: u8,
     _d_add_invalid_tile: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32>,
     _d_removed_zoo_doo: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32)>,
     _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
-    world_mgr: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
+    world_mgr: FakeObject<class::ZtWorldMgr>,
     _world_vt: Box<[u32; 16]>,
     tiles: Box<[u8; MAP_W * MAP_H * TILE_STRIDE]>,
-    game_mgr: Box<[u32; GAME_MGR_WORDS]>,
+    game_mgr: FakeObject<class::ZtGameMgr>,
 }
 
 impl TestEnv {
@@ -396,22 +394,20 @@ impl TestEnv {
             }
         }
 
-        let mut world_mgr = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
+        let mut world_mgr = FakeObject::<class::ZtWorldMgr>::new();
         world_mgr[0] = world_vt.as_ptr() as u32;
         let wm_addr = world_mgr.as_ptr() as u32;
         save_to_memory::<u32>(wm_addr + 0x8 + 0x2c, MAP_W as u32);
         save_to_memory::<u32>(wm_addr + 0x8 + 0x30, MAP_H as u32);
         save_to_memory::<u32>(wm_addr + 0x8 + 0x38, tiles.as_ptr() as u32);
 
-        let game_mgr = Box::new([0u32; GAME_MGR_WORDS]);
+        let game_mgr = FakeObject::<class::ZtGameMgr>::new();
 
-        let world_mgr_saved = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR);
-        let game_mgr_saved = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR);
         let lcg_saved = get_from_memory::<u32>(base() + RVA_LCG_STATE);
         let easter_egg_saved = get_from_memory::<u8>(base() + RVA_HEAL_MORPH_EASTER_EGG);
 
-        save_to_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR, wm_addr);
-        save_to_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR, game_mgr.as_ptr() as u32);
+        let world_installed = GlobalOverride::install(global::ZT_WORLD_MGR, &world_mgr);
+        let game_installed = GlobalOverride::install(global::ZT_GAME_MGR, &game_mgr);
 
         *habitat_intercept::HABITAT_CALL.lock().unwrap() = Some(hook_habitat_call);
         *bfunit_intercept::GET_PATH.lock().unwrap() = Some(hook_get_path);
@@ -439,8 +435,8 @@ impl TestEnv {
         };
 
         Self {
-            world_mgr_saved,
-            game_mgr_saved,
+            _world_installed: world_installed,
+            _game_installed: game_installed,
             lcg_saved,
             easter_egg_saved,
             _d_add_invalid_tile: d_add_invalid_tile,
@@ -478,8 +474,6 @@ impl Drop for TestEnv {
         *set_bs_override::HOOK.lock().unwrap() = None;
         *ztanimal_intercept::SET_MAX_HEALTH.lock().unwrap() = None;
         *ztgoaltankupkeep_intercept::ADD_INVALID_ENTITY.lock().unwrap() = None;
-        save_to_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR, self.world_mgr_saved);
-        save_to_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR, self.game_mgr_saved);
         save_to_memory::<u32>(base() + RVA_LCG_STATE, self.lcg_saved);
         save_to_memory::<u8>(base() + RVA_HEAL_MORPH_EASTER_EGG, self.easter_egg_saved);
         *state() = None;
@@ -526,14 +520,14 @@ pub fn run_ztgoalkeepercare_lifecycle_live_test(failure_log: &mut Option<std::fs
     let _env = TestEnv::new();
 
     let type_vt = make_type_vtable();
-    let mut keeper_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut keeper_type = FakeObject::<class::AnyEntityType>::new();
     keeper_type[0] = type_vt.as_ptr() as u32;
-    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut other_type = FakeObject::<class::AnyEntityType>::new();
     other_type[0] = type_vt.as_ptr() as u32;
 
-    let mut keeper_unit = Box::new([0u32; UNIT_WORDS]);
+    let mut keeper_unit = FakeObject::<class::AnyUnit>::new();
     keeper_unit[0x128 / 4] = keeper_type.as_ptr() as u32;
-    let mut other_unit = Box::new([0u32; UNIT_WORDS]);
+    let mut other_unit = FakeObject::<class::AnyUnit>::new();
     other_unit[0x128 / 4] = other_type.as_ptr() as u32;
 
     let kt_addr = keeper_type.as_ptr() as u32;
@@ -601,8 +595,10 @@ pub fn run_ztgoalkeepercare_lifecycle_live_test(failure_log: &mut Option<std::fs
             ("other", other_unit.as_ptr() as u32),
             ("null", 0u32),
         ] {
-            let mut real_buf = Box::new([0x5a5a_5a5au32; GOAL_WORDS]);
-            let mut port_buf = Box::new([0x5a5a_5a5au32; GOAL_WORDS]);
+            let mut real_buf = FakeObject::<class::AnyGoal>::new();
+real_buf.fill(0x5a5a_5a5a);
+            let mut port_buf = FakeObject::<class::AnyGoal>::new();
+port_buf.fill(0x5a5a_5a5a);
             let r_addr = real_buf.as_mut_ptr() as u32;
             let p_addr = port_buf.as_mut_ptr() as u32;
 
@@ -670,13 +666,13 @@ pub fn run_ztgoalhealanimal_live_test(failure_log: &mut Option<std::fs::File>) -
     let unit_vt = make_unit_vtable();
     let type_vt = make_type_vtable();
 
-    let mut animal_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut animal_type = FakeObject::<class::AnyEntityType>::new();
     animal_type[0] = type_vt.as_ptr() as u32;
 
-    let mut habitat = Box::new([0u32; HABITAT_WORDS]);
-    let mut keeper = Box::new([0u32; UNIT_WORDS]);
-    let mut animal = Box::new([0u32; UNIT_WORDS]);
-    let mut goal = Box::new([0u32; GOAL_WORDS]);
+    let mut habitat = FakeObject::<class::AnyHabitat>::new();
+    let mut keeper = FakeObject::<class::AnyUnit>::new();
+    let mut animal = FakeObject::<class::AnyUnit>::new();
+    let mut goal = FakeObject::<class::AnyGoal>::new();
 
     let keeper_name = b"KeeperBob\0";
     let animal_name = b"SickLion\0";
@@ -837,11 +833,11 @@ pub fn run_ztgoalhealinganimal_live_test(failure_log: &mut Option<std::fs::File>
     let unit_vt = make_unit_vtable();
     let type_vt = make_type_vtable();
 
-    let mut animal_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
-    let mut alt_type_ok = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
-    let mut alt_type_no_flag = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
-    let mut alt_type_same_id = Box::new([0u32; TYPE_WORDS]);
-    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut animal_type = FakeObject::<class::AnyEntityType>::new();
+    let mut alt_type_ok = FakeObject::<class::AnyEntityType>::new();
+    let mut alt_type_no_flag = FakeObject::<class::AnyEntityType>::new();
+    let mut alt_type_same_id = FakeObject::<class::AnyEntityType>::new();
+    let mut other_type = FakeObject::<class::AnyEntityType>::new();
     for t in [&mut animal_type, &mut alt_type_ok, &mut alt_type_no_flag, &mut alt_type_same_id, &mut other_type] {
         t[0] = type_vt.as_ptr() as u32;
     }
@@ -856,11 +852,11 @@ pub fn run_ztgoalhealinganimal_live_test(failure_log: &mut Option<std::fs::File>
     save_to_memory::<u8>(alt_type_no_flag.as_ptr() as u32 + 0x404, 0);
     save_to_memory::<u8>(alt_type_same_id.as_ptr() as u32 + 0x404, 1);
 
-    let mut habitat = Box::new([0u32; HABITAT_WORDS]);
-    let mut animal_hab = Box::new([0u32; HABITAT_WORDS]);
-    let mut keeper = Box::new([0u32; UNIT_WORDS]);
-    let mut animal = Box::new([0u32; UNIT_WORDS]);
-    let mut goal = Box::new([0u32; GOAL_WORDS]);
+    let mut habitat = FakeObject::<class::AnyHabitat>::new();
+    let mut animal_hab = FakeObject::<class::AnyHabitat>::new();
+    let mut keeper = FakeObject::<class::AnyUnit>::new();
+    let mut animal = FakeObject::<class::AnyUnit>::new();
+    let mut goal = FakeObject::<class::AnyGoal>::new();
 
     let at_addr = animal_type.as_ptr() as u32;
     let alt_ok_addr = alt_type_ok.as_ptr() as u32;
@@ -1088,10 +1084,10 @@ pub fn run_ztgoalcleandirt_live_test(failure_log: &mut Option<std::fs::File>) ->
     let goal_vt = make_goal_vtable();
     let unit_vt = make_unit_vtable();
 
-    let mut habitat = Box::new([0u32; HABITAT_WORDS]);
-    let mut keeper = Box::new([0u32; UNIT_WORDS]);
-    let mut dirt = Box::new([0u32; ENTITY_WORDS]);
-    let mut goal = Box::new([0u32; GOAL_WORDS]);
+    let mut habitat = FakeObject::<class::AnyHabitat>::new();
+    let mut keeper = FakeObject::<class::AnyUnit>::new();
+    let mut dirt = FakeObject::<class::AnyEntity>::new();
+    let mut goal = FakeObject::<class::AnyGoal>::new();
 
     let keeper_name = b"KeeperSue\0";
     let dirt_name = b"PooPile\0";
@@ -1240,10 +1236,10 @@ pub fn run_ztgoalcleaningdirt_live_test(failure_log: &mut Option<std::fs::File>)
     let goal_vt = make_goal_vtable();
     let unit_vt = make_unit_vtable();
 
-    let mut habitat = Box::new([0u32; HABITAT_WORDS]);
-    let mut keeper = Box::new([0u32; UNIT_WORDS]);
-    let mut dirt = Box::new([0u32; ENTITY_WORDS]);
-    let mut goal = Box::new([0u32; GOAL_WORDS]);
+    let mut habitat = FakeObject::<class::AnyHabitat>::new();
+    let mut keeper = FakeObject::<class::AnyUnit>::new();
+    let mut dirt = FakeObject::<class::AnyEntity>::new();
+    let mut goal = FakeObject::<class::AnyGoal>::new();
 
     let hab_addr = habitat.as_ptr() as u32;
     let keeper_addr = keeper.as_ptr() as u32;

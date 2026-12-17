@@ -7,6 +7,7 @@
 //! `setVisible` writes one byte and asks the animal panel to refresh; the panel only reacts to the selected entity,
 //! which a fixture never is.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::{
     atomic::{AtomicU32, Ordering},
     Mutex,
@@ -76,9 +77,9 @@ fn leak_object(vtable_slots: &[(u32, u32)]) -> u32 {
         vtable[(slot / 4) as usize] = function;
     }
     let vtable = Box::leak(vtable.into_boxed_slice()).as_ptr() as u32;
-    let mut object = vec![0u8; 0x400];
-    object[0..4].copy_from_slice(&vtable.to_le_bytes());
-    Box::leak(object.into_boxed_slice()).as_ptr() as u32
+    let mut object = FakeObject::<class::AnyUnit>::new();
+    object[0] = vtable;
+    object.leak()
 }
 
 fn install_animal_vtable(animal: ZTAnimal) -> u32 {

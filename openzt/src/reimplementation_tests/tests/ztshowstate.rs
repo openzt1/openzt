@@ -3,7 +3,7 @@
 //! round-trip. Script states themselves are separate freelist-allocated nodes owned by each
 //! show's `ZTShowInfo` - see `crate::ztshowstate::live_support` for the standalone fixture.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::io::Write;
 
 use tracing::error;
@@ -228,7 +228,7 @@ pub(crate) fn run_ztshowstate_save_load_roundtrip_test(failure_log: &mut Option<
         failures.push("field +0x20 (entry count) did not round-trip".to_string());
     }
 
-    let show_shim = leaked_bytes(vanilla::ZT_SHOW);
+    let show_shim = FakeObject::<class::ZtShow>::new().leak();
     save_to_memory(show_shim + 0x34, get_from_memory::<u32>(target + 0x1c));
 
     let found_a = ztshow::get_show_script_state(show_shim, 101);

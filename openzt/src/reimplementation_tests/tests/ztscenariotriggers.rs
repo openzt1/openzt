@@ -14,6 +14,7 @@
 //! Paths with side effects that cannot run for real (`UIElement::click` in `trigger02` kinds 1/2, `BFWorldMgr::unlockEntity`
 //! in `trigger04` kind 10) are tested with `ui_click_recorder` and `unlock_entity_recorder` in dedicated tests below.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     ztapp::GET_APP,
@@ -106,8 +107,7 @@ fn capture(port: bool, body: impl FnOnce()) -> Captured {
 
 /// A goal block of the test's own (leaked) whose `config` is the test config.
 fn new_goal(config: u32) -> u32 {
-    let block = Box::leak(Box::new([0u8; GOAL_SIZE]));
-    let goal = block.as_mut_ptr() as u32;
+    let goal = FakeObject::<class::ZtScenarioSimpleGoal>::new().leak();
     save_to_memory(goal + simple_offsets::CONFIG, config);
     goal
 }

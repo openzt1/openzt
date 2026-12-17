@@ -2,6 +2,7 @@
 //! one through the port, with the unit's virtual slots and the unit type's show-item lookup scripted so the calls made can
 //! be compared as well as the memory and the answers.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
     Mutex, Once,
@@ -255,9 +256,9 @@ fn fake_item(kind: u32, name: &[u8], toy: u32, minimum: i32) -> u32 {
 fn fake_habitat(show: u16, level: i32) -> u32 {
     let mut vtable = vec![0u32; 16];
     vtable[(0x20 / 4) as usize] = fake_habitat_is_tank as *const () as u32;
-    let owner = leaked_words(vec![0; 0x40]);
+    let owner = FakeObject::<class::ZtShowInfo>::new().leak();
     save_to_memory(owner + 0x70, show);
-    let habitat = leaked_words(vec![0; 0x80]);
+    let habitat = FakeObject::<class::ZtTankExhibit>::new().leak();
     save_to_memory(habitat, leaked_words(vtable));
     save_to_memory(habitat + 4, owner);
     save_to_memory(habitat + 0x188, level);

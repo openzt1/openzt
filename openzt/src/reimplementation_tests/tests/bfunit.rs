@@ -5,7 +5,7 @@
 //! whose speed slots return distinct values. It runs against the live `ZTAIMgr`, whose predicates classify the
 //! deepest behavior set's parsed call, so it needs a loaded zoo.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::io::Write;
 
 use tracing::error;
@@ -90,7 +90,7 @@ pub(crate) fn run_bfunit_standalone_layout_test(failure_log: &mut Option<std::fs
 }
 
 fn build_unit(chain: &[&[u8]], deepest_call: &str) -> u32 {
-    let unit = Box::leak(vec![0u32; vanilla::ZT_ANIMAL / 4].into_boxed_slice()).as_mut_ptr() as u32;
+    let unit = FakeObject::<class::ZtAnimal>::new().leak();
     bfentity_live_support::real::constructor(unit, 0);
     let vtable = Box::leak(vec![0u32; 0x60].into_boxed_slice());
     vtable[0x140 / 4] = slow_speed as *const () as usize as u32;

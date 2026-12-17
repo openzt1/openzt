@@ -6,7 +6,7 @@
 //! `ZTMaint` worker over the live world's own map for the two filter goals. Pathing, task completion, `setBSNew`,
 //! `getRandomTile`, `cleanWaterAmount` and `ZTTankFilter::service` are intercepted so each pole sees the same answers.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::{Mutex, MutexGuard};
 
 use openzt_detour::generated::{
@@ -58,7 +58,6 @@ const RVA_TAG_ZTMAINT: u32 = 0x0023_8780;
 
 const GOAL_WORDS: usize = TANK_UPKEEP_GOAL_SIZE as usize / 4;
 const UNIT_WORDS: usize = 0x400 / 4;
-const TYPE_WORDS: usize = vanilla::ZT_ANIMAL_TYPE / 4;
 const TANK_WORDS: usize = 0x200 / 4;
 const GOAL_VTABLE_SLOTS: usize = 34;
 const TYPE_VTABLE_SLOTS: usize = 0x24 / 4;
@@ -388,18 +387,18 @@ pub(crate) fn run_ztgoaltankupkeep_lifecycle_live_test(failure_log: &mut Option<
     let _intercepts = InterceptGuard::install();
 
     let type_vt = make_type_vtable();
-    let mut keeper_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut keeper_type = FakeObject::<class::AnyEntityType>::new();
     keeper_type[0] = type_vt.as_ptr() as u32;
-    let mut maint_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut maint_type = FakeObject::<class::AnyEntityType>::new();
     maint_type[0] = type_vt.as_ptr() as u32;
-    let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+    let mut other_type = FakeObject::<class::AnyEntityType>::new();
     other_type[0] = type_vt.as_ptr() as u32;
 
-    let mut keeper_unit = Box::new([0u32; UNIT_WORDS]);
+    let mut keeper_unit = FakeObject::<class::AnyUnit>::new();
     keeper_unit[ENTITY_TYPE_128 as usize / 4] = keeper_type.as_ptr() as u32;
-    let mut maint_unit = Box::new([0u32; UNIT_WORDS]);
+    let mut maint_unit = FakeObject::<class::AnyUnit>::new();
     maint_unit[ENTITY_TYPE_128 as usize / 4] = maint_type.as_ptr() as u32;
-    let mut other_unit = Box::new([0u32; UNIT_WORDS]);
+    let mut other_unit = FakeObject::<class::AnyUnit>::new();
     other_unit[ENTITY_TYPE_128 as usize / 4] = other_type.as_ptr() as u32;
     let keeper_u = keeper_unit.as_ptr() as u32;
     let maint_u = maint_unit.as_ptr() as u32;
@@ -484,8 +483,10 @@ pub(crate) fn run_ztgoaltankupkeep_lifecycle_live_test(failure_log: &mut Option<
             ("other_unit", other_u, 0),
             ("null_unit", 0, 0),
         ] {
-            let mut real_buf = Box::new([0x5a5a_5a5au32; GOAL_WORDS]);
-            let mut port_buf = Box::new([0x5a5a_5a5au32; GOAL_WORDS]);
+            let mut real_buf = FakeObject::<class::AnyGoal>::new();
+real_buf.fill(0x5a5a_5a5a);
+            let mut port_buf = FakeObject::<class::AnyGoal>::new();
+port_buf.fill(0x5a5a_5a5a);
             let real_addr = real_buf.as_mut_ptr() as u32;
             let port_addr = port_buf.as_mut_ptr() as u32;
 
@@ -547,18 +548,18 @@ struct KeeperFixture {
     goal_vt: Box<[u32; GOAL_VTABLE_SLOTS]>,
     keeper_vt: Box<[u32; KEEPER_VTABLE_SLOTS]>,
     type_vt: Box<[u32; TYPE_VTABLE_SLOTS]>,
-    keeper_type: Box<[u32; TYPE_WORDS]>,
-    other_type: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
-    tank: Box<[u32; TANK_WORDS]>,
+    keeper_type: FakeObject<class::AnyEntityType>,
+    other_type: FakeObject<class::AnyEntityType>,
+    tank: FakeObject<class::ZtTankExhibit>,
     tiles: Box<[u8; TILE_BYTES * 2]>,
 }
 
 impl KeeperFixture {
     fn new() -> Self {
         let type_vt = make_type_vtable();
-        let mut keeper_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut keeper_type = FakeObject::<class::AnyEntityType>::new();
         keeper_type[0] = type_vt.as_ptr() as u32;
-        let mut other_type = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut other_type = FakeObject::<class::AnyEntityType>::new();
         other_type[0] = type_vt.as_ptr() as u32;
         let tiles = Box::new([0u8; TILE_BYTES * 2]);
         let fixture = Self {
@@ -567,7 +568,7 @@ impl KeeperFixture {
             type_vt,
             keeper_type,
             other_type,
-            tank: Box::new([0u32; TANK_WORDS]),
+            tank: FakeObject::<class::ZtTankExhibit>::new(),
             tiles,
         };
         for (i, pos) in [[640, 128, 16], [-64, 192, -3]].into_iter().enumerate() {
@@ -591,8 +592,8 @@ impl KeeperFixture {
     }
 
     /// A fresh keeper buffer with the given type, vertical direction and tank selector.
-    fn keeper(&self, castable: bool, vertical: u32, selector: u32) -> Box<[u32; UNIT_WORDS]> {
-        let mut unit = Box::new([0u32; UNIT_WORDS]);
+    fn keeper(&self, castable: bool, vertical: u32, selector: u32) -> FakeObject<class::AnyUnit> {
+        let mut unit = FakeObject::<class::AnyUnit>::new();
         unit[0] = self.keeper_vt.as_ptr() as u32;
         unit[ENTITY_TYPE_128 as usize / 4] = self.keeper_type_addr(castable);
         unit[UNIT_VERTICAL_DIRECTION_208 as usize / 4] = vertical;
@@ -600,8 +601,8 @@ impl KeeperFixture {
         unit
     }
 
-    fn goal(&self, keeper: &[u32; UNIT_WORDS]) -> Box<[u32; GOAL_WORDS]> {
-        let mut goal = Box::new([0u32; GOAL_WORDS]);
+    fn goal(&self, keeper: &FakeObject<class::AnyUnit>) -> FakeObject<class::AnyGoal> {
+        let mut goal = FakeObject::<class::AnyGoal>::new();
         goal[0] = self.goal_vt.as_ptr() as u32;
         goal[goal_offsets::MAINT as usize / 4] = keeper.as_ptr() as u32;
         goal
@@ -721,7 +722,7 @@ pub(crate) fn run_ztgoalcleantank_live_test(failure_log: &mut Option<std::fs::Fi
         // ZTStaff::addInvalidEntity: pushes grow the vector the way vanilla's do (the stub other tests use is lifted).
         *ztgoaltankupkeep_intercept::ADD_INVALID_ENTITY.lock().unwrap() = None;
         let (real, port) = both(|pole| {
-            let mut staff = Box::new([0u32; UNIT_WORDS]);
+            let mut staff = FakeObject::<class::AnyUnit>::new();
             let addr = staff.as_mut_ptr() as u32;
             let mut growth = Vec::new();
             for id in 0..70u32 {
@@ -963,8 +964,8 @@ impl Worker {
         ]
     }
 
-    fn goal(&self, fixture: &FilterTables) -> Box<[u32; GOAL_WORDS]> {
-        let mut goal = Box::new([0u32; GOAL_WORDS]);
+    fn goal(&self, fixture: &FilterTables) -> FakeObject<class::AnyGoal> {
+        let mut goal = FakeObject::<class::AnyGoal>::new();
         goal[0] = fixture.goal_vt.as_ptr() as u32;
         goal[1] = self.addr();
         goal[goal_offsets::MAINT as usize / 4] = self.addr();
@@ -1212,27 +1213,27 @@ pub(crate) fn run_ztgoalfixfilter_live_test(failure_log: &mut Option<std::fs::Fi
 
     // A filter entity (type casts to `ZTTankFilter`), a plain entity and a typeless entity, each on its own fake tile.
     let filter_type = {
-        let mut ty = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut ty = FakeObject::<class::AnyEntityType>::new();
         ty[0] = tables.type_vt.as_ptr() as u32;
         ty
     };
     let plain_type = {
-        let mut ty = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut ty = FakeObject::<class::AnyEntityType>::new();
         ty[0] = tables.type_vt.as_ptr() as u32;
         ty
     };
     let filter_entity = {
-        let mut entity = Box::new([0u32; TANK_WORDS]);
+        let mut entity = FakeObject::<class::ZtTankExhibit>::new();
         entity[ENTITY_TYPE_128 as usize / 4] = filter_type.as_ptr() as u32;
         entity
     };
     let plain_entity = {
-        let mut entity = Box::new([0u32; TANK_WORDS]);
+        let mut entity = FakeObject::<class::ZtTankExhibit>::new();
         entity[ENTITY_TYPE_128 as usize / 4] = plain_type.as_ptr() as u32;
         entity
     };
     let make_tile = |entity: u32| {
-        let mut tile = Box::new([0u8; TILE_BYTES]);
+        let mut tile = FakeObject::<class::BfTile>::new();
         save_to_memory(tile.as_mut_ptr() as u32 + TILE_ENTITY_10, entity);
         tile
     };

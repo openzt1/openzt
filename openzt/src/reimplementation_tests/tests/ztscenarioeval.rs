@@ -11,6 +11,7 @@
 //! triggered UI paths of `rulea` 10 and 11 (covered by `ZTSCENARIOEVAL_EVAL10_UI_REAL_VS_PORT` and
 //! `ZTSCENARIOEVAL_EVAL11_LISTBOX_REAL_VS_PORT`).
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::{
     collections::BTreeSet,
     ffi::{c_void, CString},
@@ -90,8 +91,7 @@ struct GoalFixture {
 
 impl GoalFixture {
     fn new() -> Self {
-        let block = Box::leak(Box::new([0u8; GOAL_SIZE]));
-        Self { goal: block.as_mut_ptr() as u32 }
+        Self { goal: FakeObject::<class::ZtScenarioSimpleGoal>::new().leak() }
     }
 
     fn set(&self, case: Case, config: u32, section: u32) {

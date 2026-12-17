@@ -6,7 +6,7 @@
 //! `hatchEgg` and `setIsRemoved` run real vanilla code over a fixture, so the egg check is only driven into branches
 //! that stop before them (no habitat, or a habitat whose no-hatch byte is set).
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::util::virtual_method;
 use std::sync::{
     atomic::{AtomicU32, AtomicBool, Ordering},
@@ -168,7 +168,9 @@ pub(crate) fn run_ztanimal_checks_live_test(failure_log: &mut Option<std::fs::Fi
                 }
             }
             // The egg check: only the branches that stop before `hatchEgg`/`setIsRemoved`.
-            let no_hatch = Box::leak(vec![1u8; 0x40].into_boxed_slice());
+            let mut no_hatch = FakeObject::<class::AnyHabitat>::new();
+            no_hatch.bytes_mut().fill(1);
+            let no_hatch = no_hatch.leak_bytes();
             for habitat in [0u32, no_hatch.as_ptr() as u32] {
                 for not_selectable in [0u8, 1] {
                     for health in [-5i32, 0, 30, 1000] {
@@ -223,7 +225,7 @@ fn build_fake_habitat() -> u32 {
     vtable[0x20 / 4] = fake_is_tank as *const () as usize as u32;
     vtable[0x28 / 4] = fake_type_ok as *const () as usize as u32;
     let vtable = Box::leak(vtable.into_boxed_slice());
-    let block = Box::leak(vec![0u32; 0x1c0 / 4].into_boxed_slice());
+    let block = FakeObject::<class::AnyHabitat>::new().leak_words();
     block[0] = vtable.as_ptr() as u32;
     block.as_ptr() as u32
 }
@@ -1177,7 +1179,7 @@ pub(crate) fn run_ztanimal_escaped_check_live_test(failure_log: &mut Option<std:
         return finish_test(test_name, failures, failure_log);
     }
     let rng_address = super::ztanimal::base() + 0x0023_8060;
-    let outside: u32 = Box::leak(vec![0u32; 0x40].into_boxed_slice()).as_ptr() as u32;
+    let outside: u32 = FakeObject::<class::AnyHabitat>::new().leak();
     let names: [&'static [u8]; 3] = [Box::leak(Box::new(*b"bEscapedRampage")), Box::leak(Box::new(*b"bHabitatRampage")), Box::leak(Box::new(*b"bIdle"))];
     let mut rng = Lcg(0xe5c4);
     for &ty in &types {
@@ -1616,10 +1618,10 @@ pub(crate) fn run_ztanimal_boxed_check_live_test(failure_log: &mut Option<std::f
         return finish_test(test_name, failures, failure_log);
     };
     let live_position: [i32; 3] = [get_from_memory(live_animal + 0x114), get_from_memory(live_animal + 0x118), get_from_memory(live_animal + 0x11c)];
-    let habitat_memory: &'static mut [u8] = Box::leak(vec![0u8; vanilla::ZT_HABITAT].into_boxed_slice());
+    let habitat_memory: &'static mut [u8] = FakeObject::<class::ZtHabitat>::new().leak_bytes();
     let habitat_address = habitat_memory.as_ptr() as u32;
     let habitats: Vec<u32> = vec![0, habitat_address];
-    let tank_memory: &'static mut [u8] = Box::leak(vec![0u8; 0x200].into_boxed_slice());
+    let tank_memory: &'static mut [u8] = FakeObject::<class::ZtTankExhibit>::new().leak_bytes();
     let tank_address = tank_memory.as_ptr() as u32;
     let mut rng = Lcg(0xb0c5);
     let mut placed_rounds = 0usize;
@@ -1959,7 +1961,7 @@ pub(crate) fn run_ztanimal_ambient_anims_live_test(failure_log: &mut Option<std:
         return finish_test(test_name, failures, failure_log);
     }
     let positions: Vec<[i32; 3]> = live.iter().take(6).map(|&a| [get_from_memory(a + 0x114), get_from_memory(a + 0x118), get_from_memory(a + 0x11c)]).collect();
-    let habitat_memory: &'static mut [u8] = Box::leak(vec![0u8; vanilla::ZT_HABITAT].into_boxed_slice());
+    let habitat_memory: &'static mut [u8] = FakeObject::<class::ZtHabitat>::new().leak_bytes();
     let habitat_address = habitat_memory.as_ptr() as u32;
     let names: [&[u8]; 7] = [b"", b"bSleep", b"bSick", b"bHatch", b"bHabitatRampage", b"bEscapedRampage", b"bWalk"];
     *crate::bfentity::set_bs_override::HOOK.lock().unwrap() = Some(scripted_zap_set_bs);
@@ -2182,7 +2184,7 @@ pub(crate) fn run_ztanimal_check_reproduction_live_test(failure_log: &mut Option
         failures.push("the live world holds no animal type".to_string());
         return finish_test(test_name, failures, failure_log);
     }
-    let flagged_habitat = Box::leak(vec![0u8; 0x200].into_boxed_slice()).as_mut_ptr() as u32;
+    let flagged_habitat = FakeObject::<class::ZtHabitat>::new().leak();
     save_to_memory(flagged_habitat + 0x2c, 1u8);
     let gate_address = super::ztanimal::base() + 0x0023_c2e3;
     for &ty in &types {
@@ -2492,7 +2494,7 @@ pub(crate) fn run_ztanimal_f_eat_live_test(failure_log: &mut Option<std::fs::Fil
         return finish_test(test_name, failures, failure_log);
     }
     let habitat = live_animals().iter().map(|&animal| crate::ztkeeper::call_slot_0(animal, 0x24c)).find(|&h| h != 0).unwrap_or(0);
-    let context = Box::leak(vec![0u8; 0x40].into_boxed_slice()).as_mut_ptr() as u32;
+    let context = FakeObject::<class::BfTile>::new().leak();
     save_to_memory(context + 0x10, food);
     let position: Vec<u32> = (0..3).map(|i| get_from_memory::<u32>(food + 0x114 + 4 * i)).collect();
     let original_units: i32 = get_from_memory(food + 0x154);
@@ -2583,7 +2585,7 @@ pub(crate) fn run_ztanimal_f_reduce_food_live_test(failure_log: &mut Option<std:
         return finish_test(test_name, failures, failure_log);
     }
     let original_units: i32 = get_from_memory(food + 0x154);
-    let context = Box::leak(vec![0u8; 0x40].into_boxed_slice()).as_mut_ptr() as u32;
+    let context = FakeObject::<class::BfTile>::new().leak();
     save_to_memory(context + 0x10, food);
     let set_units = |units: i32| {
         let current: i32 = get_from_memory(food + 0x154);
@@ -2792,7 +2794,7 @@ pub(crate) fn run_ztanimal_escaped_inside_live_test(failure_log: &mut Option<std
     }
     let rng_address = super::ztanimal::base() + 0x0023_8060;
     let inside: u32 = {
-        let block = Box::leak(vec![0u8; vanilla::ZT_HABITAT].into_boxed_slice());
+        let block = FakeObject::<class::ZtHabitat>::new().leak_bytes();
         block[0x2c] = 1;
         block.as_ptr() as u32
     };

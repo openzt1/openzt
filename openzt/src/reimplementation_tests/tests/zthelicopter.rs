@@ -2,7 +2,7 @@
 //! real body, one for the Rust port), runs the real body on one and the port on the other, and compares return values
 //! and the helicopters' whole memory (heap pointers may differ, shared pointers may not).
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::{
@@ -328,8 +328,8 @@ pub(crate) fn run_zthelicopter_init_after_load_live_test(failure_log: &mut Optio
     // fake because each fixture's sound pointer is cleared first).
     let fake_vtable: &'static mut [u32; 0x20] = Box::leak(Box::new([0u32; 0x20]));
     fake_vtable[0x4c / 4] = fake_sound_reset as *const () as usize as u32;
-    let fake_sound: &'static mut [u32; vanilla::DX8_SOUND / 4] = Box::leak({ let mut o = Box::new([0u32; vanilla::DX8_SOUND / 4]); o[0] = fake_vtable.as_ptr() as u32; o });
-    let fake_sound_address = fake_sound.as_ptr() as u32;
+    let fake_sound: u32 = { let mut o = FakeObject::<class::Dx8Sound>::new(); o[0] = fake_vtable.as_ptr() as u32; o.leak() };
+    let fake_sound_address = fake_sound;
     let shared = vec![helicopter_type, fake_sound_address];
 
     for mode in [0u32, 1] {
@@ -427,8 +427,8 @@ pub(super) fn fake_sound() -> u32 {
     vtable[0x4c / 4] = fake_set_fade_attenuation as *const () as usize as u32;
     vtable[0x50 / 4] = fake_is_playing as *const () as usize as u32;
     vtable[0x60 / 4] = fake_stop as *const () as usize as u32;
-    let sound: &'static mut [u32; vanilla::DX8_SOUND / 4] = Box::leak({ let mut o = Box::new([0u32; vanilla::DX8_SOUND / 4]); o[0] = vtable.as_ptr() as u32; o });
-    sound.as_ptr() as u32
+    let sound: u32 = { let mut o = FakeObject::<class::Dx8Sound>::new(); o[0] = vtable.as_ptr() as u32; o.leak() };
+    sound
 }
 
 fn take_log(owner: u32, body: impl FnOnce()) -> Vec<(u32, u32)> {
@@ -975,7 +975,6 @@ extern "thiscall" fn stub_listener_send(this: u32, a: u32, _b: u32, _c: u32, _d:
 /// helicopter's address made relative), the sound's calls and the whole object must agree between real and port.
 pub(crate) fn run_zthelicopter_update_fake_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use openzt_detour::generated::zthelicopter::UPDATE;
-    const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
     let test_name = "ZTHELICOPTER_UPDATE_FAKE";
     let mut failures: Vec<String> = Vec::new();
     let Some(helicopter_type) = live_support::find_helicopter_type() else {
@@ -1005,16 +1004,16 @@ pub(crate) fn run_zthelicopter_update_fake_test(failure_log: &mut Option<std::fs
     let fake_vtable = leak(slots);
     let listener_vtable = leak(vec![0, stub_listener_send as *const () as usize as u32, 0, 0]);
 
-    let saved_manager: u32 = get_from_memory(GLOBAL_ZTAIMGR);
+    let ai_manager = GlobalOverride::capture(global::ZT_AI_MGR);
     let saved_updates: u32 = get_from_memory(helicopter_type + 0x84);
     let helis = pair(helicopter_type);
     let (real_heli, port_heli) = helis;
     let mut cases = 0;
     for period in [0u32, 5] {
-        let mut manager = vec![0u32; vanilla::ZT_AI_MGR / 4];
+        let mut manager = FakeObject::<class::ZtAiMgr>::new();
         manager[2] = listener_vtable;
         manager[0x124 / 4] = period;
-        save_to_memory(GLOBAL_ZTAIMGR, leak(manager));
+        ai_manager.set(manager.leak());
         for updates in [0u32, 1] {
             save_to_memory(helicopter_type + 0x84, updates);
             for (paused, frozen) in [(0u8, 0u8), (1, 0), (0, 1)] {
@@ -1069,7 +1068,6 @@ pub(crate) fn run_zthelicopter_update_fake_test(failure_log: &mut Option<std::fs
         save_to_memory(heli.0, real_vtable);
     }
     save_to_memory(helicopter_type + 0x84, saved_updates);
-    save_to_memory(GLOBAL_ZTAIMGR, saved_manager);
     tracing::info!("{test_name}: {cases} cases");
     finish_test(test_name, failures, failure_log)
 }

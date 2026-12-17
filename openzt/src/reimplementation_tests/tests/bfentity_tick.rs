@@ -5,7 +5,7 @@
 //! - `BFENTITY_UPDATE_FAKE`: `update` over update flags, frozen and paused bytes, slot positions, periods and countdowns.
 //! - `BFENTITY_EVENTS_FAKE`: both `sendEvent` overloads (with and without a `ZTAIMgr`) and `getEvents`.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::Mutex;
 
 use openzt_detour::generated::bfentity::{GET_EVENTS, SEND_EVENT_0, SEND_EVENT_1, UPDATE};
@@ -15,7 +15,6 @@ use crate::reimplementation_tests::harness::finish_test;
 use crate::util::{get_from_memory, save_to_memory};
 
 const MAX_FAILURES: usize = 40;
-const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
 
 static LOG: Mutex<Vec<Vec<u32>>> = Mutex::new(Vec::new());
 static CURRENT: Mutex<u32> = Mutex::new(0);
@@ -78,10 +77,10 @@ fn vtable() -> u32 {
 }
 
 fn manager(listener_vtable: u32, period: u32) -> u32 {
-    let mut words = vec![0u32; vanilla::ZT_AI_MGR / 4];
+    let mut words = FakeObject::<class::ZtAiMgr>::new();
     words[2] = listener_vtable;
     words[0x124 / 4] = period;
-    leak_words(words)
+    words.leak()
 }
 
 fn entity(vtable: u32, entity_type: u32, seed: u32) -> u32 {
@@ -105,14 +104,14 @@ fn compare<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &s
 pub(crate) fn run_bfentity_update_fake_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "BFENTITY_UPDATE_FAKE";
     let mut failures: Vec<String> = Vec::new();
-    let saved_manager: u32 = get_from_memory(GLOBAL_ZTAIMGR);
+    let ai_manager = GlobalOverride::capture(global::ZT_AI_MGR);
     let vtable = vtable();
     let listener_vtable = leak_words(vec![0, stub_listener_send as *const () as usize as u32, 0, 0]);
 
     for period in [0u32, 5, 100] {
-        save_to_memory(GLOBAL_ZTAIMGR, manager(listener_vtable, period));
+        ai_manager.set(manager(listener_vtable, period));
         for updates in [0u32, 1] {
-            let entity_type = leak_words(vec![0u32; 0x40]);
+            let entity_type = FakeObject::<class::AnyEntityType>::new().leak();
             save_to_memory(entity_type + 0x84, updates);
             for (paused, frozen) in [(0u8, 0u8), (1, 0), (0, 1), (1, 1)] {
                 for slot in [0i32, 4, 6, 200, -1] {
@@ -142,22 +141,21 @@ pub(crate) fn run_bfentity_update_fake_test(failure_log: &mut Option<std::fs::Fi
         }
     }
 
-    save_to_memory(GLOBAL_ZTAIMGR, saved_manager);
-    finish_test(test_name, failures, failure_log)
+        finish_test(test_name, failures, failure_log)
 }
 
 /// `BFENTITY_EVENTS_FAKE`.
 pub(crate) fn run_bfentity_events_fake_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "BFENTITY_EVENTS_FAKE";
     let mut failures: Vec<String> = Vec::new();
-    let saved_manager: u32 = get_from_memory(GLOBAL_ZTAIMGR);
+    let ai_manager = GlobalOverride::capture(global::ZT_AI_MGR);
     let vtable = vtable();
     let listener_vtable = leak_words(vec![0, stub_listener_send as *const () as usize as u32, 0, 0]);
     let fake_manager = manager(listener_vtable, 10);
     let words = [1u32, 0x2222, 3, 0x44444, 5, 6];
 
     for with_manager in [true, false] {
-        save_to_memory(GLOBAL_ZTAIMGR, if with_manager { fake_manager } else { 0 });
+        ai_manager.set(if with_manager { fake_manager } else { 0 });
         let (real_entity, port_entity) = (entity(vtable, 0x1000, 11), entity(vtable, 0x1000, 11));
         let run = |label: &str, real_call: &dyn Fn(), port_call: &dyn Fn(), failures: &mut Vec<String>| {
             *CURRENT.lock().unwrap() = real_entity;
@@ -184,6 +182,5 @@ pub(crate) fn run_bfentity_events_fake_test(failure_log: &mut Option<std::fs::Fi
         run("getEvents", &|| real::get_events(real_entity, 0x99), &|| unsafe { GET_EVENTS.hooked()(port_entity as *const u32, 0x99) }, &mut failures);
     }
 
-    save_to_memory(GLOBAL_ZTAIMGR, saved_manager);
-    finish_test(test_name, failures, failure_log)
+        finish_test(test_name, failures, failure_log)
 }

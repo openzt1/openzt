@@ -19,6 +19,7 @@
 //!   length and the extremes, against the node addresses worked out from the list.
 //! - `ZTSCENERYTYPE_LIVE_UPGRADES` (live zoo): the same over the real upgrade list of every live building type.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::mem::{offset_of, size_of};
 
 use openzt_detour::generated::{
@@ -524,8 +525,8 @@ pub(crate) fn run_ztscenerytype_accessors_test(failure_log: &mut Option<std::fs:
 
 /// A fake entity whose type pointer is `entity_type`; only the type pointer, the unit move mode and the animal `+0x3b0` byte
 /// are read.
-fn fake_entity(entity_type: u32, move_mode: u32, blocked: u8) -> Box<[u32]> {
-    let mut words = vec![0u32; 0x100].into_boxed_slice();
+fn fake_entity(entity_type: u32, move_mode: u32, blocked: u8) -> FakeObject<class::AnyUnit> {
+    let mut words = FakeObject::<class::AnyUnit>::new();
     let address = words.as_mut_ptr() as u32;
     save_to_memory(address + ENTITY_TYPE, entity_type);
     save_to_memory(address + MOVE_MODE, move_mode);

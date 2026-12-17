@@ -4,6 +4,8 @@
 //! A fake of a polymorphic base needs the size of the most derived class the code under test will treat it as.
 
 // Managers
+/// `0x00527dcc`, `CreateZTGameMgr`
+pub(crate) const ZT_GAME_MGR: usize = 0x11b0;
 /// `0x00464993`, `ZTWorldMgr::create`
 pub(crate) const ZT_WORLD_MGR: usize = 0x218;
 /// `0x00525967`, `ZTAIMgr::create`
@@ -28,11 +30,23 @@ pub(crate) const ZT_BUILDING: usize = 0x1d0;
 pub(crate) const ZT_TANK_WALL: usize = 0x474;
 /// `0x004f6068`, `ZTGuestType::createEntity`
 pub(crate) const ZT_GUEST: usize = 0x348;
+/// `0x0059b558`
+pub(crate) const ZT_GUIDE: usize = 0x2a4;
+/// `0x00457b56`
+pub(crate) const ZT_KEEPER: usize = 0x2ac;
+/// `0x004c5eb5`
+pub(crate) const ZT_MAINT: usize = 0x2c4;
+/// `0x0048e378`, `ZTRubble` allocation
+pub(crate) const ZT_RUBBLE: usize = 0x164;
+/// `0x005b3a5d`, `ZTFence` allocation
+pub(crate) const ZT_FENCE: usize = 0x178;
 /// `0x00453d49`, `ZTAnimalType::createEntity`. The largest `BFUnit` subclass, so also the size of a unit fake whose
 /// class is not fixed.
 pub(crate) const ZT_ANIMAL: usize = 0x3b8;
 
 // Other
+/// `0x00525e29`, `ZTScenarioMgr` allocation
+pub(crate) const ZT_SCENARIO_MGR: usize = 0x4c;
 /// `0x0044e394`, `ZTHabitatMgr::createHabitat`
 pub(crate) const ZT_HABITAT: usize = 0x178;
 /// `0x0045b8a7`, `ZTHabitatMgr::createHabitat`
@@ -52,3 +66,25 @@ pub(crate) const DX8_SOUND: usize = 0x24;
 // Entity types
 /// `0x004beacb`, the `ZTAnimalType` loader. The largest entity type, so the size of a type fake whose class is not fixed.
 pub(crate) const ZT_ANIMAL_TYPE: usize = 0x49c;
+
+// Tiles
+/// `BFTile`, allocated as an array with a computed size, so it has no single `operator new` site; vanilla's element stride is `0x8c`
+/// (the repo's `size_of` assertion and the page-heap finding in `AGENTS.md` agree).
+pub(crate) const BF_TILE: usize = 0x8c;
+
+// Units
+/// `0x005ffe3e`, the `BFUnit` allocation.
+pub(crate) const BF_UNIT: usize = 0x214;
+
+// Embedded in `ZTViewingArea` at `+0x04`; the viewing area's own tile vector starts at `+0x40` and the observable area's last
+// vector (`ZTObservableArea::ZTObservableArea`, `0x0044ef63`) ends at its `+0x3c`, so it is exactly `0x3c`.
+pub(crate) const ZT_OBSERVABLE_AREA: usize = 0x3c;
+
+// Goals
+/// Embedded in `BFUnit` at `+0x158`, so it has no `operator new` site. `BFCogGoal::BFCogGoal` (`0x004f5852`) writes through `+0x5c`,
+/// which is also where the repo's `0x60` assertion ends, and the next `BFUnit` member is at `+0x1bc`, so the real size is `0x60`
+/// to `0x64`. Nothing known touches `+0x60`.
+pub(crate) const BF_COG_GOAL: usize = 0x60;
+/// `ZTScenarioGoal::create`; the largest goal class, so also the size of a goal fake whose class is not fixed. The other goals are
+/// `0x14` to `0x24`.
+pub(crate) const ZT_SCENARIO_SIMPLE_GOAL: usize = 0x50;

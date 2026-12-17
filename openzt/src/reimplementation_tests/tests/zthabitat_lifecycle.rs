@@ -7,7 +7,7 @@
 //! The event leaves and the sound call only forward through vtables, so each test points that vtable at a
 //! Rust-owned copy whose one interesting slot records its arguments instead of delivering anything.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::cell::{Cell, RefCell};
 
 use super::zthabitatmgr::HabitatGridSnapshot;
@@ -79,7 +79,7 @@ pub(crate) fn run_habitat_send_event_matches_real_live_test(failure_log: &mut Op
     }
     fake_vtable[1] = listener_send_stub as *const () as usize as u32;
 
-    let dummy_habitat = vec![0u32; 0x178 / 4];
+    let dummy_habitat = FakeObject::<class::ZtHabitat>::new();
     let habitat_ptr = dummy_habitat.as_ptr() as u32;
     let habitat = unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) };
     let cases: [(u16, u32, u8, u32, u16, u16); 3] = [
@@ -121,14 +121,14 @@ pub(crate) fn run_habitat_get_events_matches_real_live_test(failure_log: &mut Op
     let test_name = "ZTHABITAT_GET_EVENTS_MATCHES_REAL_LIVE";
     let mut fake_vtable = [0u32; 16];
     fake_vtable[3] = get_events_stub as *const () as usize as u32;
-    let mut show_info = vec![0u8; vanilla::ZT_SHOW_INFO];
-    show_info[0x70] = 0x34;
-    show_info[0x71] = 0x12;
+    let mut show_info = FakeObject::<class::ZtShowInfo>::new();
+    show_info.bytes_mut()[0x70] = 0x34;
+    show_info.bytes_mut()[0x71] = 0x12;
     let out_marker = 0xfeed_0000u32;
 
     let mut failures = Vec::new();
     for (label, show_info_ptr) in [("no show info", 0u32), ("show info", show_info.as_ptr() as u32)] {
-        let mut block = vec![0u32; 0x178 / 4];
+        let mut block = FakeObject::<class::ZtHabitat>::new();
         block[0] = fake_vtable.as_ptr() as u32;
         block[1] = show_info_ptr;
         let habitat_ptr = block.as_ptr() as u32;
@@ -393,7 +393,7 @@ pub(crate) fn run_zthabitatmgr_create_world_habitat_grid_resize_live_test(failur
         return finish_test(test_name, vec!["CREATE_WORLD_HABITAT_1 detour not enabled".to_string()], failure_log);
     }
     let calls: [(u32, u32); 6] = [(0, 4), (0, 2), (0, 5), (7, 0), (0, 0), (0, 3)];
-    let block: &'static mut [u32] = Box::leak(vec![0u32; 0x20].into_boxed_slice());
+    let block = FakeObject::<class::ZtHabitatMgr>::new().leak_words();
     let mgr_addr = block.as_ptr() as u32;
     let mgr = unsafe { ref_from_memory::<crate::zthabitatmgr::ZTHabitatMgr>(mgr_addr) };
 

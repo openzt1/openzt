@@ -1,6 +1,7 @@
 //! Compares real vanilla `ZTViewingArea` leaf methods against `zthabitat/viewing_area.rs` on
 //! heap-backed fake viewing areas (read-only, Rust-owned memory; nothing is handed to vanilla's allocator).
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::io::Write;
 
 use tracing::error;
@@ -149,7 +150,7 @@ pub(crate) fn run_ztviewingarea_grid_writers_live_test(failure_log: &mut Option<
         for tile in tiles {
             let (x, y) = (get_from_memory::<i32>(tile + 0x34), get_from_memory::<i32>(tile + 0x38));
             let region = neighbourhood(x, y);
-            let mut area_block = Box::new([0u32; 0x5c / 4]);
+            let mut area_block = FakeObject::<class::ZtViewingArea>::new();
             let area = area_block.as_mut_ptr() as u32;
             let base_state = {
                 area_block[0] = habitat_ptr;
@@ -227,7 +228,7 @@ enum FakeKind {
 /// Rust-owned tiles, entity lists, entities and type objects, wired the way `recalculateCharacteristics`
 /// walks them. Nothing here is ever freed by vanilla.
 struct FakeEntityWorld {
-    _keep: Vec<Box<[u32; 0x200 / 4]>>,
+    _keep: Vec<FakeObject<class::AnyEntityType>>,
     _vtable: Box<[u32; 16]>,
     tiles: Vec<u32>,
 }
@@ -237,10 +238,10 @@ impl FakeEntityWorld {
         let mut vtable = Box::new([0u32; 16]);
         vtable[0x1c / 4] = fake_cast as *const () as usize as u32;
         let vtable_ptr = vtable.as_ptr() as u32;
-        let mut keep: Vec<Box<[u32; 0x200 / 4]>> = Vec::new();
+        let mut keep: Vec<FakeObject<class::AnyEntityType>> = Vec::new();
         let mut tiles = Vec::new();
-        let new_block = |keep: &mut Vec<Box<[u32; 0x200 / 4]>>| -> u32 {
-            let mut b = Box::new([0u32; 0x200 / 4]);
+        let new_block = |keep: &mut Vec<FakeObject<class::AnyEntityType>>| -> u32 {
+            let mut b = FakeObject::<class::AnyEntityType>::new();
             let p = b.as_mut_ptr() as u32;
             keep.push(b);
             p
@@ -302,7 +303,7 @@ pub(crate) fn run_ztviewingarea_recalculate_characteristics_test(failure_log: &m
         let world = FakeEntityWorld::new(&kinds);
         let tile_vector: Vec<u32> = world.tiles.clone();
         let observe = |real: bool| -> Vec<u32> {
-            let mut block = Box::new([0u32; 0x5c / 4]);
+            let mut block = FakeObject::<class::ZtViewingArea>::new();
             block[0x40 / 4] = tile_vector.as_ptr() as u32;
             block[0x44 / 4] = tile_vector.as_ptr() as u32 + 4 * tile_vector.len() as u32;
             block[0x4c / 4] = 1;
@@ -334,8 +335,8 @@ pub(crate) fn run_ztobservablearea_add_tile_test(failure_log: &mut Option<std::f
     let tiles: Vec<u32> = (1..=40u32).map(|i| 0x1000 + i * 0x8c).collect();
     let sequence: Vec<u32> = tiles.iter().copied().chain([tiles[0], tiles[7], tiles[39]]).collect();
     let run = |real: bool| -> Vec<u32> {
-        let mut oa = Box::new([0u32; 0x3c / 4]);
-        let ptr = oa.as_mut_ptr() as u32;
+        let oa = FakeObject::<class::ZtObservableArea>::new();
+        let ptr = oa.addr();
         for &t in &sequence {
             if real {
                 test_real::observable_area_add_tile(ptr, t);
@@ -374,7 +375,7 @@ pub(crate) fn run_ztviewingarea_create_oa_live_test(failure_log: &mut Option<std
             continue;
         }
         let run = |real: bool| -> (Vec<u32>, u32) {
-            let mut block = Box::new([0u32; 0x5c / 4]);
+            let mut block = FakeObject::<class::ZtViewingArea>::new();
             block[0] = habitat_ptr;
             block[0x40 / 4] = tiles.as_ptr() as u32;
             block[0x44 / 4] = tiles.as_ptr() as u32 + 4 * tiles.len() as u32;
@@ -462,9 +463,9 @@ impl std::fmt::Debug for Outcome {
 fn run_recalculate_oa_pole(real: bool, animals: &[AnimalSpec], lists: &[&[usize]], viewing_positions: &[(u32, u32)], guests: i32) -> Outcome {
     let world = globals().ztworldmgr();
     let base = crate::globals::get_module_base("zoo.exe") as u32;
-    let mut keep: Vec<Box<[u32; 0x400 / 4]>> = Vec::new();
-    let block = |keep: &mut Vec<Box<[u32; 0x400 / 4]>>| -> u32 {
-        let mut b = Box::new([0u32; 0x400 / 4]);
+    let mut keep: Vec<FakeObject<class::AnyEntityType>> = Vec::new();
+    let block = |keep: &mut Vec<FakeObject<class::AnyEntityType>>| -> u32 {
+        let mut b = FakeObject::<class::AnyEntityType>::new();
         let p = b.as_mut_ptr() as u32;
         keep.push(b);
         p
@@ -519,7 +520,7 @@ fn run_recalculate_oa_pole(real: bool, animals: &[AnimalSpec], lists: &[&[usize]
     }
 
     let viewing_tiles: Vec<u32> = viewing_positions.iter().map(|&(x, y)| world.get_tile_ptr(x, y)).collect();
-    let mut va = Box::new([0u32; 0x5c / 4]);
+    let mut va = FakeObject::<class::ZtViewingArea>::new();
     let va_ptr = va.as_mut_ptr() as u32;
     va[0x20 / 4] = va_ptr;
     va[0x40 / 4] = viewing_tiles.as_ptr() as u32;

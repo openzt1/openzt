@@ -4,6 +4,7 @@
 //! footprint and removal slots, the map view, `findTypes` (which still asks the real world unless a name is scripted as
 //! missing), `createScenery`, the pieces' name, animation and sound, the `ZTScenery` base and the CRT `rand()`.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::util::{function_at, virtual_method};
 use std::{
     ffi::c_void,
@@ -133,7 +134,7 @@ fn fake_piece() -> u32 {
     let mut vtable = vec![0u32; 16];
     vtable[0x1c / 4] = fake_piece_set_name as *const () as u32;
     let vtable = Box::leak(vtable.into_boxed_slice()).as_ptr() as u32;
-    let piece = Box::leak(vec![0u32; 0x60].into_boxed_slice()).as_ptr() as u32;
+    let piece = FakeObject::<class::ZtRubble>::new().leak();
     save_to_memory(piece, vtable);
     piece
 }

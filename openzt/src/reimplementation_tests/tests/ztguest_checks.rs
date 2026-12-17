@@ -6,7 +6,7 @@
 //! generator and logged, so the three poles must agree on the whole call sequence, the RNG state, the return value and
 //! the guest's memory.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::{
     fmt::Debug,
     sync::{
@@ -1578,13 +1578,14 @@ fn plant_listen(guest: ZTGuest, rng: &mut Lcg) {
     let manager = if rng.next() % 4 == 0 {
         0
     } else {
-        let manager = leaked(vanilla::ZT_SHOW_MGR);
+        let manager = FakeObject::<class::ZtShowMgr>::new().leak();
         let low = rng.next() % 20;
         save_to_memory(manager + 0x14, low);
         save_to_memory(manager + 0x18, low + rng.next() % 12);
         save_to_memory(manager + 0x1c, low + 12 + rng.next() % 12);
         manager
     };
+    // fake-size-ok: re-points the global at a full-size ZtShowMgr fake every round; the caller's `GlobalOverride::capture` restores it
     save_to_memory(base() + 0x0023_9008, manager);
 }
 
@@ -1605,7 +1606,7 @@ pub(crate) fn run_ztguest_listen_live_test(failure_log: &mut Option<std::fs::Fil
         return finish_test(test_name, failures, failure_log);
     }
     let saved_rng = rng();
-    let saved_manager: u32 = get_from_memory(base() + 0x0023_9008);
+    let _show_mgr = GlobalOverride::capture(global::ZT_SHOW_MGR);
     *crate::bfentity::set_bs_override::HOOK.lock().unwrap() = Some(scripted_set_bs);
     LISTEN_MODE.store(true, Ordering::SeqCst);
     let mut logs = Vec::new();
@@ -1618,7 +1619,6 @@ pub(crate) fn run_ztguest_listen_live_test(failure_log: &mut Option<std::fs::Fil
     ROUND_BASE.store(0, Ordering::SeqCst);
     LISTEN_MODE.store(false, Ordering::SeqCst);
     *crate::bfentity::set_bs_override::HOOK.lock().unwrap() = None;
-    save_to_memory(base() + 0x0023_9008, saved_manager);
     pin_rng(saved_rng);
     for marker in [
         "setBS bExitShow 1 1 2",

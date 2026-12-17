@@ -515,6 +515,19 @@ one from scratch.
 5. If this is the module's first live test, it also needs the two wiring steps from the warnings above: an
    `::init()` call in `reimplementation_tests::init()`, and a `<CLASS>_DETOURS_ENABLED` test.
 
+**⚠️ Fake a game object with `FakeObject`, never with a hand-sized array.** Vanilla and ported code assume they own the whole
+object, so a `Box::new([0u32; 0x180])` standing in for a `0x11b0`-byte `ZTGameMgr` turns a normal field write into a write into
+someone else's heap block, and the test still passes (it passed for five days while corrupting the heap and surfaced as a 1-in-15
+access violation in a later test). `reimplementation_tests/fake_object.rs` gives a zeroed heap object whose size comes from its
+class: `FakeObject::<class::ZtWorldMgr>::new()`. A class with a full `#[repr(C)]` struct uses that struct (its `size_of` is tied by a
+`const` assertion to the size vanilla passes to `operator new`); one without uses a marker from `fake_object::class`, whose size is
+the named constant in `vanilla_sizes.rs`. Add a new class there from its `operator new` call site in Ghidra, not from a guess or from a
+constructor's highest written offset. Install a fake into a game global with `GlobalOverride::install(global::ZT_WORLD_MGR, &fake)`,
+which puts the previous pointer back on drop even when the test panics; declare it before the fake so it drops first.
+`openzt/scripts/check_fake_object_sizes.py` (wired into `openzt.bat` `build`/`check`/`crash-capture`/`debug-play`) fails the build on a
+hand-sized buffer named as a manager (`game_mgr`, `world_mgr`, ...) that is smaller than its class, and on a hand-sized buffer installed into a
+known global. Opt out of a deliberate partial fake with `// fake-size-ok: <reason>` (the reason is required).
+
 ### Running the Battery in Parallel
 
 The game is single-threaded, so `run --test --wait` uses one core for the whole battery (about 160s). `./openzt.bat test-shards`
@@ -541,7 +554,7 @@ the results:
   directory (`OPENZT_TEST_TIMINGS` overrides). With `--perf-stats`, tests over a second also log their busiest detours as `PERF` lines;
   that build fails `ZTSCENERYTYPE_LIVE_TYPES` (the wrapper changes a `-> ()` detour's leftover `EAX`), so use it for attribution only.
 - `openzt/scripts/` is git-ignored except for files added with `git add -f`; `run_test_shards.py`, `audit_cache.py` and
-  `check_live_memory_mut.py` must be added that way.
+  `check_live_memory_mut.py` and `check_fake_object_sizes.py` (with its `check-fake-object-sizes.sh` wrapper) must be added that way.
 
 ### Finding Order Dependence Between Tests
 

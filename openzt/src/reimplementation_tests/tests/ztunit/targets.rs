@@ -2,7 +2,7 @@
 //! units, one run through the real body and one through the port, with the unit's virtual slots and the `BFUnit` tails
 //! scripted so the calls made can be compared as well as the memory.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::{
     collections::HashMap,
     sync::{
@@ -247,7 +247,7 @@ fn fake_habitat(is_tank: bool, ladder_a: i32, ladder_b: i32, base: i32) -> u32 {
     let walls = leaked_words(vec![record, 0]);
     let mut vtable = vec![0u32; 16];
     vtable[(0x20 / 4) as usize] = if is_tank { fake_tank_yes as *const () as u32 } else { fake_tank_no as *const () as u32 };
-    let habitat = leaked_words(vec![0; 0x80]);
+    let habitat = FakeObject::<class::ZtTankExhibit>::new().leak();
     save_to_memory(habitat, leaked_words(vtable));
     save_to_memory(habitat + 0x40, walls);
     save_to_memory(habitat + 0x184, ladder_a);
@@ -634,8 +634,8 @@ pub(crate) fn run_ztunit_satisfiers_live_test(failure_log: &mut Option<std::fs::
             let own_type: u32 = get_from_memory(twins.port.0 + unit_offsets::ENTITY_TYPE);
             let own_type_id = crate::ztkeeper::call_slot_0(own_type, 0x20);
             let prey_list = leaked_words(vec![own_type_id]);
-            let world_flag_off = leaked_words(vec![0; vanilla::ZT_WORLD_MGR / 4]);
-            let world_flag_on = leaked_words(vec![0; vanilla::ZT_WORLD_MGR / 4]);
+            let world_flag_off = FakeObject::<class::ZtWorldMgr>::new().leak();
+            let world_flag_on = FakeObject::<class::ZtWorldMgr>::new().leak();
             save_to_memory(world_flag_on + 0x2c, 1u8);
             let saved_slots: Vec<u32> = twins.both().iter().map(|unit| get_from_memory::<u32>(get_from_memory::<u32>(unit.0) + 0x24c)).collect();
             for unit in twins.both() {
@@ -1201,7 +1201,7 @@ pub(crate) fn run_ztunit_find_predator_live_test(failure_log: &mut Option<std::f
         for world_pass in [false, true] {
             let saved_list: u32 = get_from_memory(escaped_global);
             if world_pass {
-                let habitat = leaked_words(vec![0; 0x80]);
+                let habitat = FakeObject::<class::ZtTankExhibit>::new().leak();
                 save_to_memory(habitat + 0x2c, 1u8);
                 FAKE_WORLD_HABITAT.store(habitat, Ordering::SeqCst);
                 let sentinel = leaked_words(vec![0; 3]);

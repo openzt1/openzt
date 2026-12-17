@@ -6,7 +6,7 @@
 //! `validateItem`/`doTrickEvent`). The `find_real_*` habitat/unit scanners are shared with the
 //! `ztshowmgr`/`ztshowui` test files.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::io::Write;
 
 use tracing::{error, info};
@@ -45,7 +45,7 @@ pub(crate) fn run_ztshow_get_show_script_state_test(failure_log: &mut Option<std
     }
 
     fn make_ztshow(header: u32) -> u32 {
-        let addr = leaked_bytes(vanilla::ZT_SHOW);
+        let addr = FakeObject::<class::ZtShow>::new().leak();
         save_to_memory(addr + 0x34, header);
         addr
     }
@@ -660,7 +660,7 @@ pub(crate) fn run_ztshow_check_owning_habitat_live_test(failure_log: &mut Option
     // Positive case: a real, working show tank (has water) must NOT be blocked - check_owning_habitat
     // mirrors vanilla's checkOwningHabitat returning its blocking code only for an *empty* tank, so a
     // filled one must return false here (see ztshow.rs's check_owning_habitat doc comment).
-    let mut positive_buf = [0u8; 0xa4];
+    let mut positive_buf = FakeObject::<class::ZtShowInfo>::new();
     let positive_show_info = positive_buf.as_mut_ptr() as u32;
     save_to_memory(positive_show_info + 0xa0, qualifying_habitat_ptr);
     if ztshow::check_owning_habitat(positive_show_info) {
@@ -673,7 +673,7 @@ pub(crate) fn run_ztshow_check_owning_habitat_live_test(failure_log: &mut Option
 
     // Negative case: a null habitat pointer means there's no tank gating this show at all, so it must
     // not be blocked either.
-    let null_buf = [0u8; 0xa4];
+    let null_buf = FakeObject::<class::ZtShowInfo>::new();
     let null_show_info = null_buf.as_ptr() as u32;
     if ztshow::check_owning_habitat(null_show_info) {
         error!("{}: check_owning_habitat returned true (blocked) for a null habitat pointer", test_name);
@@ -686,7 +686,7 @@ pub(crate) fn run_ztshow_check_owning_habitat_live_test(failure_log: &mut Option
     // Blocking case: a real tank exhibit with zero water level must be blocked, if the test zoo has
     // one.
     if let Some(empty_tank_habitat_ptr) = find_real_empty_tank_habitat() {
-        let mut blocking_buf = [0u8; 0xa4];
+        let mut blocking_buf = FakeObject::<class::ZtShowInfo>::new();
         let blocking_show_info = blocking_buf.as_mut_ptr() as u32;
         save_to_memory(blocking_show_info + 0xa0, empty_tank_habitat_ptr);
         if !ztshow::check_owning_habitat(blocking_show_info) {

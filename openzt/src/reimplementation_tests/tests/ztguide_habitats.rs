@@ -3,6 +3,7 @@
 //! address), compared on results, generator state and whole-guide memory. `getHabFromVA` draws from the CRT `rand()`;
 //! a recording hook on that function scripts the draw so real and port see the same values.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::{
     atomic::{AtomicU32, AtomicUsize, Ordering},
     Mutex, Once,
@@ -105,7 +106,7 @@ fn without_habitat_mgr(body: &dyn Fn()) {
 /// A leaked fake viewing area for habitat `habitat`: its observable-area tile vector holds one entry when `has_oa`
 /// (`hasOA` then answers true without recalculating) and none otherwise.
 fn fake_viewing_area(habitat: u32, has_oa: bool) -> u32 {
-    let area = Box::leak(vec![0u8; 0x100].into_boxed_slice());
+    let area = FakeObject::<class::ZtViewingArea>::new().leak_bytes();
     let address = area.as_ptr() as u32;
     save_to_memory(address, habitat);
     save_to_memory(address + 0x04, 0x1000u32);

@@ -7,6 +7,7 @@
 //! - `ZTSCENERY_LIVE`: the readers, `getHabitat`/`getTank`, `checkDeadState`, `getGawkTile` (with the game RNG pinned) and
 //!   `save`'s bytes over the live world's scenery entities.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::io::Write;
 
 use openzt_detour::generated::ztscenery::{
@@ -56,14 +57,14 @@ fn build_type(seed: u32, name: &'static [u8]) -> u32 {
     vtable[0x1c / 4] = fake_is_cast_class as *const () as usize as u32;
     vtable[0xa4 / 4] = fake_purchase_cost as *const () as usize as u32;
     let vtable = Box::leak(vtable.into_boxed_slice()).as_ptr() as u32;
-    let mut words = vec![0u32; 0x80];
+    let mut words = FakeObject::<class::AnyEntityType>::new();
     words[0] = vtable;
     words[0x118 / 4] = seed;
     words[0xa4 / 4] = name.as_ptr() as u32;
     words[0xa8 / 4] = name.as_ptr() as u32 + name.len() as u32;
     words[0x64 / 4] = 33 + seed;
     words[0x124 / 4] = 77 + seed;
-    let type_object = Box::leak(words.into_boxed_slice()).as_ptr() as u32;
+    let type_object = words.leak();
     unsafe { ((type_object + 0x128) as *mut u8).write((seed & 1) as u8) };
     type_object
 }

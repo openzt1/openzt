@@ -1,6 +1,6 @@
 //! The `BFAIMgr` wrapper guards and forwarding, and `fPlaySetTerrainF`.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use super::*;
 
 /// `BFAIMgr` forwarding wrappers whose real body is safe to run over fakes: the argument-count guards (which return before
@@ -84,7 +84,7 @@ pub(crate) fn run_ztaimgr_base_wrapper_guards_test(failure_log: &mut Option<std:
     }
     let mut entity_vtable = Box::new([0u32; 0x100]);
     entity_vtable[0xdc / 4] = fake_set_stop_at_end as *const () as usize as u32;
-    let mut entity = Box::new([0u32; 0x60]);
+    let mut entity = FakeObject::<class::AnyUnit>::new();
     entity[0] = entity_vtable.as_ptr() as u32;
     let unit = entity.as_ptr();
     let empty = Call::new("fPlay", &[]);
@@ -149,7 +149,7 @@ pub(crate) fn run_ztaimgr_base_wrapper_forwarding_test(failure_log: &mut Option<
     }
     let mut vtable = Box::new([0u32; 0x20]);
     vtable[0x34 / 4] = fake_convert as *const () as usize as u32;
-    let mut mgr = Box::new([0u32; vanilla::ZT_AI_MGR / 4]);
+    let mut mgr = FakeObject::<class::ZtAiMgr>::new();
     mgr[0] = vtable.as_ptr() as u32;
     let this = mgr.as_ptr() as u32;
     let call = Call::new("fPlayTime", &["idle", "3"]);
@@ -201,7 +201,7 @@ pub(crate) fn run_ztaimgr_f_play_set_terrain_f_test(failure_log: &mut Option<std
         panic!("play_set must not run when the port defers")
     }
 
-    let mut unit_block = Box::new([0u32; 0x100]);
+    let mut unit_block = FakeObject::<class::AnyUnit>::new();
     unit_block[0x128 / 4] = unsafe { *(fixture.entity(Kind::Guest).add(0x128 / 4)) };
     let unit = unit_block.as_ptr() as u32;
     let names = ["p0", "p1", "p2", "p3"];

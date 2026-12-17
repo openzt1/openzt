@@ -32,6 +32,7 @@ use proptest::test_runner::{FailurePersistence, PersistedSeed};
 use tracing::error;
 
 mod harness;
+pub(crate) mod fake_object;
 pub(crate) mod vanilla_sizes;
 
 #[cfg(target_os = "windows")]

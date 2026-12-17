@@ -1,7 +1,7 @@
 //! Compares the reimplemented `ZTHabitatMgr`/`ZTHabitat` methods (production file
 //! `openzt/src/zthabitatmgr.rs`) against real vanilla over the live, loaded zoo's own habitat grid.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use openzt_detour::generated::{
     bfaimgr::CHECK_PATH as BFAIMGR_CHECK_PATH,
     bfentity,
@@ -8465,8 +8465,8 @@ pub(crate) fn run_habitat_add_species_matches_real_live_test(failure_log: &mut O
         return false;
     }
     let fake_name = name_bytes.clone();
-    let mut fake_species = Box::new([0u8; 0x400]);
-    let fake_key = fake_species.as_mut_ptr() as u32;
+    let fake_species = FakeObject::<class::AnyEntityType>::new();
+    let fake_key = fake_species.addr();
     save_to_memory::<u32>(fake_key + 0x3bc, fake_name.as_ptr() as u32);
     save_to_memory::<u32>(fake_key + 0x3c0, fake_name.as_ptr() as u32 + fake_name.len() as u32);
 
@@ -12831,7 +12831,7 @@ pub(crate) fn run_neighbor_set_erase_matches_real_test(failure_log: &mut Option<
     'scenarios: for (label, insert_order, erase_order) in &scenarios {
         let port = SetFixture::new();
         let real_set = SetFixture::new();
-        let mut fake_habitat = Box::new([0u32; vanilla::ZT_HABITAT / 4]);
+        let mut fake_habitat = FakeObject::<class::ZtHabitat>::new();
         fake_habitat[2] = real_set.head();
         let real_container = fake_habitat.as_ptr() as u32 + 8;
         for &key in insert_order {
@@ -13673,8 +13673,9 @@ pub(crate) fn run_scenario_goal_eval06_matches_real_live_test(failure_log: &mut 
         scenarios.push((name, edges));
     }
 
-    let zero_goal: &'static mut [u32; 0x10] = Box::leak(Box::new([0u32; 0x10]));
-    let poison_goal: &'static mut [u32; 0x10] = Box::leak(Box::new([0xA5A5_A5A5u32; 0x10]));
+    let zero_goal = FakeObject::<class::AnyGoal>::new().leak_words();
+    let poison_goal = FakeObject::<class::AnyGoal>::new().leak_words();
+    poison_goal.fill(0xA5A5_A5A5);
     let (zero, poison) = (zero_goal.as_ptr() as u32, poison_goal.as_ptr() as u32);
 
     let (mut total_calls, mut total_nonzero) = (0u32, 0u32);
@@ -13814,9 +13815,10 @@ mod show_unit_fixture {
     }
 
     fn leak_object(vtable: u32) -> u32 {
-        let mut object = Box::new([0u32; 0x100]);
+        // An entity or a type, so the largest of either.
+        let mut object = FakeObject::<class::AnyEntityType>::new();
         object[0] = vtable;
-        Box::leak(object).as_ptr() as u32
+        object.leak()
     }
 
     pub fn new_entity_type() -> u32 {

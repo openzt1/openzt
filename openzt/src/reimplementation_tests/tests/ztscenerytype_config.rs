@@ -17,6 +17,7 @@
 //! path shape map) and `0x100..0x13c` seeded with distinct words. The config tree at `+0x80` stays the live type's, which
 //! loaders only read. Clones are never destroyed.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::ffi::c_void;
 use std::io::Write;
 
@@ -253,7 +254,7 @@ pub(crate) fn run_ztscenerytype_config_load_global_test(failure_log: &mut Option
         GlobalCase { label: "food", flags: &[FOOD_FLAG_RVA, SCENERY_FLAG_RVA], globals: &[], real: real::food_load_global, port: port_food_global },
         GlobalCase { label: "path", flags: &[PATH_FLAG_RVA, SCENERY_FLAG_RVA], globals: &[], real: real::path_load_global, port: port_path_global },
     ];
-    let this = Box::leak(vec![0u32; 0x100].into_boxed_slice()).as_ptr() as u32;
+    let this = FakeObject::<class::AnyEntityType>::new().leak();
     let mut summary = Vec::new();
 
     for case in &cases {

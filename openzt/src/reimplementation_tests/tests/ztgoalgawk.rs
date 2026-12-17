@@ -4,7 +4,7 @@
 //! standalone fixtures with recording vtables, fake map tiles, and test intercepts, comparing return values,
 //! call logs, and memory state across all 13 `ZTGoalGawk` methods.
 
-use crate::reimplementation_tests::vanilla_sizes as vanilla;
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::Mutex;
 
 use glam::IVec3;
@@ -314,9 +314,9 @@ impl Drop for InterceptGuard {
 // ---- WorldGuard (3x3 fake BFMap) ------------------------------------------------------------------------------------
 
 struct WorldGuard {
-    saved_world: u32,
+    _installed: GlobalOverride,
     saved_rng: u32,
-    _world: Box<[u32; vanilla::ZT_WORLD_MGR / 4]>,
+    _world: FakeObject<class::ZtWorldMgr>,
     tiles: Vec<u32>,
     width: i32,
     height: i32,
@@ -335,18 +335,17 @@ impl WorldGuard {
                 save_to_memory(addr + TILE_IN_ZOO_FLAG, 0x10u8);
             }
         }
-        let mut world = Box::new([0u32; vanilla::ZT_WORLD_MGR / 4]);
+        let mut world = FakeObject::<class::ZtWorldMgr>::new();
         let world_addr = world.as_mut_ptr() as u32;
         let map_addr = world_addr + MAP_OFFSET_IN_WORLDMGR;
         save_to_memory(map_addr + MAP_WIDTH, width);
         save_to_memory(map_addr + MAP_HEIGHT, height);
         save_to_memory(map_addr + MAP_TILES, tiles.as_ptr() as u32);
 
-        let saved_world = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR);
+        let installed = GlobalOverride::install(global::ZT_WORLD_MGR, &world);
         let saved_rng = get_from_memory::<u32>(base() + RVA_RNG_STATE);
-        save_to_memory(base() + RVA_GLOBAL_ZTWORLDMGR, world_addr);
 
-        Self { saved_world, saved_rng, _world: world, tiles, width, height }
+        Self { _installed: installed, saved_rng, _world: world, tiles, width, height }
     }
 
     fn tile_addr(&self, tx: i32, ty: i32) -> u32 {
@@ -366,7 +365,6 @@ impl WorldGuard {
 
 impl Drop for WorldGuard {
     fn drop(&mut self) {
-        save_to_memory(base() + RVA_GLOBAL_ZTWORLDMGR, self.saved_world);
         save_to_memory(base() + RVA_RNG_STATE, self.saved_rng);
     }
 }
@@ -379,17 +377,17 @@ struct GawkFixture {
     _guest_vt: Box<[u32; GUEST_VTABLE_SLOTS]>,
     _fence_vt: Box<[u32; FENCE_VTABLE_SLOTS]>,
     _goal_buf: Box<[u32; 8]>,
-    _guest_buf: Box<[u32; 0x380 / 4]>,
-    _guest_type_buf: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
-    _habitat_buf: Box<[u32; vanilla::ZT_HABITAT / 4]>,
+    _guest_buf: FakeObject<class::ZtGuest>,
+    _guest_type_buf: FakeObject<class::AnyEntityType>,
+    _habitat_buf: FakeObject<class::ZtHabitat>,
     _tile_sentinel: Box<[u32; 3]>,
     _tile_node: Box<[u32; 3]>,
     _target_list_sentinel: Box<[u32; 3]>,
-    _tile_buf: Box<[u32; TILE_STRIDE / 4]>,
-    _va_buf: Box<[u32; 0x60 / 4]>,
+    _tile_buf: FakeObject<class::BfTile>,
+    _va_buf: FakeObject<class::ZtViewingArea>,
     _va_species: Vec<u32>,
-    _fence_buf: Box<[u32; 0x480 / 4]>,
-    _fence_type_buf: Box<[u32; vanilla::ZT_ANIMAL_TYPE / 4]>,
+    _fence_buf: FakeObject<class::ZtFence>,
+    _fence_type_buf: FakeObject<class::AnyEntityType>,
     _bs_str: Option<VanillaString>,
     /// Rust-owned backing buffer for `guest + 0x278` when pre-populated by the test (not PoolAlloc).
     _rust_species_backing: Option<Vec<u32>>,
@@ -415,16 +413,16 @@ impl GawkFixture {
         fence_vt[0xe4 / 4] = fake_fence_get_height as *const () as usize as u32;
 
         let mut goal_buf = Box::new([0u32; 8]);
-        let mut guest_buf = Box::new([0u32; 0x380 / 4]);
-        let mut guest_type_buf = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
-        let mut habitat_buf = Box::new([0u32; vanilla::ZT_HABITAT / 4]);
+        let mut guest_buf = FakeObject::<class::ZtGuest>::new();
+        let mut guest_type_buf = FakeObject::<class::AnyEntityType>::new();
+        let mut habitat_buf = FakeObject::<class::ZtHabitat>::new();
         let mut tile_sentinel = Box::new([0u32; 3]);
         let tile_node = Box::new([0u32; 3]);
         let mut target_list_sentinel = Box::new([0u32; 3]);
-        let mut tile_buf = Box::new([0u32; TILE_STRIDE / 4]);
-        let mut va_buf = Box::new([0u32; 0x60 / 4]);
-        let mut fence_buf = Box::new([0u32; 0x480 / 4]);
-        let mut fence_type_buf = Box::new([0u32; vanilla::ZT_ANIMAL_TYPE / 4]);
+        let mut tile_buf = FakeObject::<class::BfTile>::new();
+        let mut va_buf = FakeObject::<class::ZtViewingArea>::new();
+        let mut fence_buf = FakeObject::<class::ZtFence>::new();
+        let mut fence_type_buf = FakeObject::<class::AnyEntityType>::new();
 
         let goal_vt_addr = goal_vt.as_ptr() as u32;
         let type_vt_addr = type_vt.as_ptr() as u32;
