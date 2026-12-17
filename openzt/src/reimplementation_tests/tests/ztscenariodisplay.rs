@@ -2,7 +2,8 @@
 //! statics `setIcons`, `restoreUI` and `multiTrigger`, run against real vanilla.
 //!
 //! The vanilla pole switches the `ztscenario::display` detours off; the port pole runs the hooked addresses. Goals are built by
-//! vanilla from the file's own in-memory configs (never a game file) and left leaked. Both vanilla's icon table at `0x63e3c0` and
+//! the port from the file's own in-memory configs (never a game file), so group child vectors are Rust-owned, and destroyed on
+//! drop. Both vanilla's icon table at `0x63e3c0` and
 //! the port's Rust icon table are replaced with this file's own strings for the text/display tests and restored afterwards, and
 //! icon outputs are compared by string content rather than pointer identity. `displayGoal` adds its rows to a fake list pointer,
 //! with `UIListBox::addString` redirected into `listbox_recorder` so no real listbox is touched; `multiTrigger`'s messages are
@@ -21,10 +22,11 @@ use openzt_detour::generated::{
 
 use super::{
     bfscenariomgr::{freelist_growth, freelist_lengths, module_address, poles},
-    ztscenariogoals::{class_of, config_with_children, construct, create, leak_name, Build, Class, LoadedConfig},
+    ztscenariogoals::{class_of, config_with_children, construct, create, destroy, leak_name, Build, Class, LoadedConfig},
 };
 use crate::{
     detour_toggles,
+    owned_strings::{is_tracked, tracked_count},
     reimplementation_tests::{display_message_recorder, harness::finish_test, listbox_recorder},
     util::{get_from_memory, save_to_memory, virtual_method},
     vanilla_string::c_string_bytes,
@@ -202,10 +204,18 @@ fn set_state(goal: u32, state: i32) {
     }
 }
 
-/// Every goal of the fixture, by label. All are built by vanilla and leaked.
+/// Every goal of the fixture, by label. Built by the port so group child vectors are Rust-owned, and destroyed on drop.
 struct Goals {
     all: Vec<(&'static str, u32)>,
     _configs: Vec<LoadedConfig>,
+}
+
+impl Drop for Goals {
+    fn drop(&mut self) {
+        for &(_, goal) in &self.all {
+            destroy(true, goal, 1);
+        }
+    }
 }
 
 fn build_goals() -> Result<Goals, String> {
@@ -222,14 +232,14 @@ fn build_goals() -> Result<Goals, String> {
     let mut all = Vec::new();
     for section in ["shown", "hidden", "plain", "and_group", "chain_group", "nested_group", "empty_group"] {
         let label: &'static str = Box::leak(section.to_string().into_boxed_str());
-        let goal = create(false, config.address(), leak_name(section));
+        let goal = create(true, config.address(), leak_name(section));
         if goal == 0 {
-            return Err(format!("vanilla built no goal for section {section}"));
+            return Err(format!("port built no goal for section {section}"));
         }
         all.push((label, goal));
     }
-    all.push(("timer", construct(false, Build::Timer, timer_config.address(), 0)));
-    all.push(("timer_no_text", construct(false, Build::Timer, bare_timer_config.address(), 0)));
+    all.push(("timer", construct(true, Build::Timer, timer_config.address(), 0)));
+    all.push(("timer_no_text", construct(true, Build::Timer, bare_timer_config.address(), 0)));
     Ok(Goals { all, _configs: vec![config, timer_config, bare_timer_config] })
 }
 
@@ -281,6 +291,7 @@ pub(crate) fn run_ztscenariodisplay_detours_enabled_test(failure_log: &mut Optio
 /// checked port-only to confirm null is returned safely.
 pub(crate) fn run_ztscenariodisplay_text_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSCENARIODISPLAY_TEXT_REAL_VS_PORT";
+    let tracked_before = tracked_count();
     let goals = match build_goals() {
         Ok(goals) => goals,
         Err(e) => return finish_test(test_name, vec![e], failure_log),
@@ -290,6 +301,12 @@ pub(crate) fn run_ztscenariodisplay_text_test(failure_log: &mut Option<std::fs::
     let (mut with_text, mut without_text, mut icon_names) = (0, 0, 0);
 
     for &(label, goal) in &goals.all {
+        if matches!(class_of(goal), Some(Class::Complex | Class::Chain)) {
+            let begin = get_from_memory::<u32>(goal + group_offsets::CHILDREN);
+            if begin != 0 && !is_tracked(begin as usize) {
+                failures.push(format!("{label}: group child buffer {begin:#x} is not Rust-tracked"));
+            }
+        }
         for state in 0..=3 {
             for code in 0..64u32 {
                 if code != 0 && children_of(goal).is_empty() {
@@ -328,6 +345,10 @@ pub(crate) fn run_ztscenariodisplay_text_test(failure_log: &mut Option<std::fs::
             }
         }
     }
+    drop(goals);
+    if tracked_count() != tracked_before {
+        failures.push(format!("{} Rust buffers leaked by display text test", tracked_count().saturating_sub(tracked_before)));
+    }
     finish_test(test_name, failures, failure_log)
 }
 
@@ -335,6 +356,7 @@ pub(crate) fn run_ztscenariodisplay_text_test(failure_log: &mut Option<std::fs::
 /// would get, with their icon names and colours) and into a null list (no rows).
 pub(crate) fn run_ztscenariodisplay_display_goal_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSCENARIODISPLAY_DISPLAY_GOAL_REAL_VS_PORT";
+    let tracked_before = tracked_count();
     let goals = match build_goals() {
         Ok(goals) => goals,
         Err(e) => return finish_test(test_name, vec![e], failure_log),
@@ -344,6 +366,12 @@ pub(crate) fn run_ztscenariodisplay_display_goal_test(failure_log: &mut Option<s
     let mut row_counts = Vec::new();
 
     for &(label, goal) in &goals.all {
+        if matches!(class_of(goal), Some(Class::Complex | Class::Chain)) {
+            let begin = get_from_memory::<u32>(goal + group_offsets::CHILDREN);
+            if begin != 0 && !is_tracked(begin as usize) {
+                failures.push(format!("{label}: group child buffer {begin:#x} is not Rust-tracked"));
+            }
+        }
         for list in [FAKE_LIST, 0] {
             for state in 0..=3 {
                 for code in [0u32, 1, 0x15, 0x2a, 0x3f] {
@@ -363,6 +391,10 @@ pub(crate) fn run_ztscenariodisplay_display_goal_test(failure_log: &mut Option<s
     }
     if row_counts.iter().max().copied().unwrap_or(0) < 3 || row_counts.iter().min().copied().unwrap_or(1) > 0 {
         failures.push(format!("the row counts did not span 0 to 3 or more: max {:?}, min {:?}", row_counts.iter().max(), row_counts.iter().min()));
+    }
+    drop(goals);
+    if tracked_count() != tracked_before {
+        failures.push(format!("{} Rust buffers leaked by displayGoal test", tracked_count().saturating_sub(tracked_before)));
     }
     finish_test(test_name, failures, failure_log)
 }

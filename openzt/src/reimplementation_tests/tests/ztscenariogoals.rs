@@ -8,7 +8,7 @@
 //! leaves alone (the timer's `display` byte) read the same on both sides.
 //!
 //! The destructor tests keep to the one safe direction: the port may free what vanilla built, vanilla never frees what the
-//! port built (the text buffers are Rust-owned, so vanilla's free would corrupt the pool).
+//! port built (the text and group child vector buffers are Rust-owned, so vanilla's free would corrupt the pool).
 
 use std::{ffi::CString, mem::ManuallyDrop};
 
@@ -26,7 +26,7 @@ use crate::{
     bfunittype::ScratchConfig,
     detour_toggles,
     globals::get_module_base,
-    owned_strings::{string_bytes, tracked_count, vanilla_free_count},
+    owned_strings::{is_tracked, string_bytes, tracked_count, vanilla_free_count},
     reimplementation_tests::{harness::finish_test, synthetic_config::SyntheticConfig},
     util::{get_from_memory, save_to_memory, virtual_method},
     vanilla_string::object_bytes,
@@ -392,6 +392,35 @@ pub(crate) fn run_ztscenariogoals_simple_ctor_test(failure_log: &mut Option<std:
     finish_test(test_name, failures, failure_log)
 }
 
+/// Verifies that every group goal in a port-built tree uses an exact-sized Rust-tracked child buffer (or `[0, 0, 0]` when empty).
+fn check_port_group_storage(label: &str, goal: u32, failures: &mut Vec<String>) {
+    if !matches!(class_of(goal), Some(Class::Complex | Class::Chain)) {
+        return;
+    }
+    let begin = get_from_memory::<u32>(goal + group_offsets::CHILDREN);
+    let end = get_from_memory::<u32>(goal + group_offsets::CHILDREN + 4);
+    let cap = get_from_memory::<u32>(goal + group_offsets::CHILDREN + 8);
+    if begin == 0 {
+        if end != 0 || cap != 0 {
+            failures.push(format!("{label}: empty group has non-zero words [{begin:#x}, {end:#x}, {cap:#x}]"));
+        }
+        return;
+    }
+    if !is_tracked(begin as usize) {
+        failures.push(format!("{label}: group child buffer {begin:#x} is not tracked by owned_strings"));
+    }
+    if end <= begin || end != cap || (end - begin) % 4 != 0 {
+        failures.push(format!("{label}: group child buffer not exact-sized: [{begin:#x}, {end:#x}, {cap:#x}]"));
+        return;
+    }
+    for index in 0..((end - begin) >> 2) {
+        let child = get_from_memory::<u32>(begin + index * 4);
+        if child != 0 {
+            check_port_group_storage(&format!("{label}[{index}]"), child, failures);
+        }
+    }
+}
+
 /// ZTSCENARIOGOALS_GROUP_CTOR_REAL_VS_PORT: AND and chain groups through their own constructors and through the factory,
 /// including a nested group, a child whose section does not exist, and a group with no children.
 pub(crate) fn run_ztscenariogoals_group_ctor_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -409,6 +438,7 @@ pub(crate) fn run_ztscenariogoals_group_ctor_test(failure_log: &mut Option<std::
         let real = construct(false, build, config.address(), name);
         let port = construct(true, build, config.address(), name);
         compare(&format!("{section} constructor"), &described(real), &described(port), &mut failures);
+        check_port_group_storage(&format!("{section} constructor"), port, &mut failures);
         port_goals.push(port);
         destroy(false, real, 1);
     }
@@ -422,6 +452,7 @@ pub(crate) fn run_ztscenariogoals_group_ctor_test(failure_log: &mut Option<std::
             continue;
         }
         compare(&format!("create({section})"), &described(real), &described(port), &mut failures);
+        check_port_group_storage(&format!("create({section})"), port, &mut failures);
         if class_of(port) != Some(expected) {
             failures.push(format!("create({section}) built {:?}, expected {expected:?}", class_of(port)));
         }
@@ -435,13 +466,14 @@ pub(crate) fn run_ztscenariogoals_group_ctor_test(failure_log: &mut Option<std::
     if count != 2 {
         failures.push(format!("and_group holds {count} children, expected 2"));
     }
+    check_port_group_storage("sample and_group", sample, &mut failures);
     port_goals.push(sample);
 
     for goal in port_goals {
         destroy(true, goal, 1);
     }
     if tracked_count() != tracked_before {
-        failures.push(format!("{} text buffers leaked by the port's group trees", tracked_count().saturating_sub(tracked_before)));
+        failures.push(format!("{} text/child buffers leaked by the port's group trees", tracked_count().saturating_sub(tracked_before)));
     }
     finish_test(test_name, failures, failure_log)
 }
@@ -485,8 +517,8 @@ pub(crate) fn run_ztscenariogoals_timer_ctor_test(failure_log: &mut Option<std::
 }
 
 /// ZTSCENARIOGOALS_DESTRUCTORS: every destructor with the delete bit clear (returns `this`, resets the vtable to the base's,
-/// leaves the block), the base destructor, a port-built tree freed by the port (its Rust text buffers all come back), and a
-/// vanilla-built tree freed by the port (its text buffers go to vanilla's pool).
+/// leaves the block), the base destructor, a port-built tree freed by the port (its Rust text and group child buffers all come
+/// back), and a vanilla-built tree freed by the port (its text and group child buffers go to vanilla's pool).
 pub(crate) fn run_ztscenariogoals_destructors_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSCENARIOGOALS_DESTRUCTORS";
     let config = match goal_config() {
@@ -509,10 +541,28 @@ pub(crate) fn run_ztscenariogoals_destructors_test(failure_log: &mut Option<std:
         let source = if matches!(build, Build::Timer) { timer_config.address() } else { config.address() };
         for port in [false, true] {
             let goal = construct(port, build, source, leak_name(section));
+            let child_buf = if port && matches!(build, Build::Complex | Build::Chain) {
+                let buf = get_from_memory::<u32>(goal + group_offsets::CHILDREN);
+                if buf == 0 || !is_tracked(buf as usize) {
+                    failures.push(format!("{label} destructor (port): child buffer {buf:#x} not tracked before destroy"));
+                }
+                buf
+            } else {
+                0
+            };
             let returned = destroy(port, goal, 0);
             let vtable = get_from_memory::<u32>(goal);
             if returned != goal || vtable != base_vtable {
                 failures.push(format!("{label} destructor ({}): returned {returned:#x} for {goal:#x}, vtable {vtable:#x}", if port { "port" } else { "real" }));
+            }
+            if child_buf != 0 {
+                if is_tracked(child_buf as usize) {
+                    failures.push(format!("{label} destructor (port): child buffer {child_buf:#x} still tracked after non-deleting destroy"));
+                }
+                let words = [0, 4, 8].map(|off| get_from_memory::<u32>(goal + group_offsets::CHILDREN + off));
+                if words != [0, 0, 0] {
+                    failures.push(format!("{label} destructor (port): children triple not zeroed after destroy: {words:#x?}"));
+                }
             }
             delete(goal);
         }
@@ -544,22 +594,38 @@ pub(crate) fn run_ztscenariogoals_destructors_test(failure_log: &mut Option<std:
     let tracked_before = tracked_count();
     let tree = create(true, config.address(), leak_name("and_group"));
     let timer = construct(true, Build::Timer, timer_config.address(), 0);
+    let outer_buf = get_from_memory::<u32>(tree + group_offsets::CHILDREN);
+    let nested_chain = get_from_memory::<u32>(outer_buf + 4);
+    let inner_buf = get_from_memory::<u32>(nested_chain + group_offsets::CHILDREN);
+    if !is_tracked(outer_buf as usize) || !is_tracked(inner_buf as usize) {
+        failures.push(format!("the port's group buffers ({outer_buf:#x}, {inner_buf:#x}) are not tracked"));
+    }
     if tracked_count() <= tracked_before {
-        failures.push("the port's tree holds no Rust-owned text buffers".to_string());
+        failures.push("the port's tree holds no Rust-owned buffers".to_string());
     }
     destroy(true, tree, 1);
     destroy(true, timer, 1);
+    if is_tracked(outer_buf as usize) || is_tracked(inner_buf as usize) {
+        failures.push(format!("port group buffers ({outer_buf:#x}, {inner_buf:#x}) survived destroy"));
+    }
     if tracked_count() != tracked_before {
-        failures.push(format!("{} Rust text buffers survive the port's destructors", tracked_count().saturating_sub(tracked_before)));
+        failures.push(format!("{} Rust text/child buffers survive the port's destructors", tracked_count().saturating_sub(tracked_before)));
     }
 
     let frees_before = vanilla_free_count();
     let tree = create(false, config.address(), leak_name("and_group"));
     let timer = construct(false, Build::Timer, timer_config.address(), 0);
+    let vanilla_outer = get_from_memory::<u32>(tree + group_offsets::CHILDREN);
+    let vanilla_inner = get_from_memory::<u32>(get_from_memory::<u32>(vanilla_outer + 4) + group_offsets::CHILDREN);
+    if is_tracked(vanilla_outer as usize) || is_tracked(vanilla_inner as usize) {
+        failures.push("vanilla-built group child buffers were unexpectedly tracked as Rust-owned".to_string());
+    }
     destroy(true, tree, 1);
     destroy(true, timer, 1);
-    if vanilla_free_count() <= frees_before {
-        failures.push("the port freed a vanilla-built tree without releasing any vanilla text buffer".to_string());
+    let vanilla_frees = vanilla_free_count().saturating_sub(frees_before);
+    // 4 simple goals (1 text each) + 2 group child vectors + 1 timer (text + icon) = 8 vanilla buffers.
+    if vanilla_frees < 8 {
+        failures.push(format!("the port freed a vanilla-built tree with only {vanilla_frees} vanilla frees (expected >= 8 including both group child vectors)"));
     }
     finish_test(test_name, failures, failure_log)
 }

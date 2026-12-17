@@ -14,6 +14,7 @@ use openzt_detour::generated::standalone::{FCLOSE, FOPEN};
 
 use crate::{
     detour_toggles,
+    owned_strings::{is_tracked, tracked_count},
     reimplementation_tests::{display_message_recorder, harness::finish_test, io_redirect},
     util::{get_from_memory, save_to_memory, virtual_method},
     ztscenario::{
@@ -394,9 +395,16 @@ pub(crate) fn run_ztscenariostate_group_test(failure_log: &mut Option<std::fs::F
     };
     let mut failures = Vec::new();
     let mut seen_states = [0u32; 4];
+    let tracked_before = tracked_count();
 
     for section in TREES {
         let trees = [goal(&config, section), goal(&config, section)];
+        if matches!(class_of(trees[1]), Some(Class::Complex | Class::Chain)) {
+            let begin = get_from_memory::<u32>(trees[1] + group_offsets::CHILDREN);
+            if begin != 0 && !is_tracked(begin as usize) {
+                failures.push(format!("{section}: port-built group child buffer {begin:#x} is not Rust-tracked"));
+            }
+        }
         for pattern in 0..4 {
             let mut outcomes = Vec::new();
             for (index, (port, _)) in poles().into_iter().enumerate() {
@@ -464,6 +472,9 @@ pub(crate) fn run_ztscenariostate_group_test(failure_log: &mut Option<std::fs::F
     }
     if seen_states[0] == 0 || seen_states[1] == 0 || seen_states[2] == 0 {
         failures.push(format!("group updates only reached states {seen_states:?} (pending, complete, failed, timed out); some arms are untested"));
+    }
+    if tracked_count() != tracked_before {
+        failures.push(format!("{} Rust buffers leaked in group state test", tracked_count().saturating_sub(tracked_before)));
     }
     finish_test(test_name, failures, failure_log)
 }
@@ -648,6 +659,7 @@ pub(crate) fn run_ztscenariostate_save_load_test(failure_log: &mut Option<std::f
         Err(e) => return finish_test(test_name, vec![e], failure_log),
     };
     let mut failures = Vec::new();
+    let tracked_before = tracked_count();
 
     let mut subjects: Vec<(String, Build, &str)> = TREES.iter().map(|section| (section.to_string(), Build::Simple { skip_rules: false }, *section)).collect();
     subjects.push(("timer".to_string(), Build::Timer, "duration"));
@@ -739,5 +751,8 @@ pub(crate) fn run_ztscenariostate_save_load_test(failure_log: &mut Option<std::f
         failures.push(format!("the port's load of its own save gave {:?}, expected {expected:?}", words(&reloaded)));
     }
     destroy(true, tree, 1);
+    if tracked_count() != tracked_before {
+        failures.push(format!("{} Rust buffers leaked in save/load test", tracked_count().saturating_sub(tracked_before)));
+    }
     finish_test(test_name, failures, failure_log)
 }

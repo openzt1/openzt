@@ -3,8 +3,8 @@
 //!
 //! Every goal is a heap object with a vtable and the `BFScenarioGoal` base (vtable `0x006358d0`, which only
 //! destroys). Un-ported UI code walks a manager's goal vector and calls goal vtable slots, so the layouts stay
-//! exactly vanilla's. The goal text strings are `{begin, end, cap}` strings whose buffers come from Rust's allocator
-//! (see [`crate::owned_strings`]), and the child vector of a group goal comes from vanilla's pool, the way vanilla grows it.
+//! exactly vanilla's. The goal text strings and group child vectors are `{begin, end, cap}` buffers from Rust's allocator
+//! (see [`crate::owned_strings`], which also releases vanilla-built buffers through vanilla's pool when mixed).
 //! The goal objects themselves are always vanilla's `operator new`/`operator delete` blocks.
 //!
 //! A simple goal is built from a `[section]` of a scenario `BFConfigFile`: `rulea`/`ruleb`/`arga`/`argb` pick what
@@ -31,14 +31,11 @@ use openzt_detour::generated::{
 
 use crate::{
     globals::get_module_base,
-    owned_strings::{string_assign, string_construct, string_release, StringSlot},
+    owned_strings::{alloc_buffer, free_buffer, string_assign, string_construct, string_release, StringSlot},
     pool_vec::PoolVec,
     util::{function_at, get_from_memory, save_to_memory, virtual_method, LiveMemory},
     vanilla_string::{c_string_bytes, VanillaString},
-    vanilla_vector::push_word,
 };
-
-use openzt_detour::generated::poolalloc::DEALLOCATE_N_4;
 
 /// `ZTScenarioSimpleGoal`, `0x50` bytes.
 #[repr(C)]
@@ -72,7 +69,8 @@ pub(crate) struct ZTScenarioSimpleGoal {
 #[repr(C)]
 pub(crate) struct ZTScenarioComplexGoal {
     pub vtable: u32,
-    /// `vector<ZTScenarioGoal*>`: `{begin, end, cap}` over a pool buffer. A child the factory could not build is a null entry.
+    /// `vector<ZTScenarioGoal*>`: `{begin, end, cap}` over a Rust-tracked buffer (or vanilla pool buffer for a
+    /// vanilla-constructed group). A child the factory could not build is a null entry.
     pub children: [u32; 3],
     pub state: i32,
     pub optional: i32,
@@ -305,10 +303,21 @@ pub(crate) unsafe fn construct_group(this: u32, config: u32, section: u32) -> u3
     let mut names = PoolVec::sized(4);
     unsafe { GET_STRING_LIST.hooked()(config as *const u32, names.out_pointer() as *mut u32, section as *const i8, module_address(KEY_CHILD_RVA) as *const i8) };
     let [begin, end, _] = names.words();
-    for index in 0..(end.wrapping_sub(begin) as i32 >> 2).max(0) as u32 {
+    let count = (end.wrapping_sub(begin) as i32 >> 2).max(0) as u32;
+    let mut children = Vec::with_capacity(count as usize);
+    for index in 0..count {
         let name = get_from_memory::<u32>(begin + index * 4);
         let child = unsafe { create_goal(config, name) };
-        push_word(this + CHILDREN, child, |old_begin, bytes| unsafe { DEALLOCATE_N_4.original()(old_begin as *const u32, (bytes >> 2) as i32) });
+        children.push(child);
+    }
+    if !children.is_empty() {
+        let bytes = children.len() * 4;
+        let buffer = alloc_buffer(bytes, 4) as u32;
+        unsafe { std::ptr::copy_nonoverlapping(children.as_ptr(), buffer as *mut u32, children.len()) };
+        let children_end = buffer + bytes as u32;
+        save_to_memory(this + CHILDREN, buffer);
+        save_to_memory(this + CHILDREN + 4, children_end);
+        save_to_memory(this + CHILDREN + 8, children_end);
     }
     this
 }
@@ -372,20 +381,28 @@ pub(crate) unsafe fn destroy_timer(this: u32, flags: u8) -> u32 {
 }
 
 /// The group teardown both group destructors share (`0x5017ce`): every non-null child is destroyed and deleted through its own
-/// vtable, the vector empties and its pool buffer goes back.
+/// vtable, the vector empties and its buffer is released through whichever allocator owns it (Rust or vanilla's pool).
 unsafe fn teardown_group(this: u32) {
     use group_offsets::*;
     let begin = get_from_memory::<u32>(this + CHILDREN);
-    let count = (get_from_memory::<u32>(this + CHILDREN + 4).wrapping_sub(begin) as i32 >> 2).max(0) as u32;
+    let end = get_from_memory::<u32>(this + CHILDREN + 4);
+    let capacity_end = get_from_memory::<u32>(this + CHILDREN + 8);
+    let count = (end.wrapping_sub(begin) as i32 >> 2).max(0) as u32;
     for index in 0..count {
         let child = get_from_memory::<u32>(begin + index * 4);
         if child != 0 {
             unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(child, 0)(child, 1) };
         }
     }
-    save_to_memory(this + CHILDREN + 4, begin);
-    let capacity_end = get_from_memory::<u32>(this + CHILDREN + 8);
-    drop(PoolVec::adopt_sized([begin, begin, capacity_end], 4));
+    if begin != 0 {
+        let capacity_bytes = ((capacity_end.wrapping_sub(begin) >> 2) << 2) as usize;
+        if capacity_bytes > 0 {
+            unsafe { free_buffer(begin as *mut u8, capacity_bytes, 4) };
+        }
+    }
+    save_to_memory(this + CHILDREN, 0u32);
+    save_to_memory(this + CHILDREN + 4, 0u32);
+    save_to_memory(this + CHILDREN + 8, 0u32);
 }
 
 /// `ZTScenarioComplexGoal::~ZTScenarioComplexGoal(flags)` (`0x501884`) and `ZTScenarioChainGoal::~ZTScenarioChainGoal(flags)`
