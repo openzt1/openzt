@@ -1,7 +1,7 @@
-//! The five functions around the scenario UI trigger table (`0x63e360`) and global click callback byte (`0x63e370`):
+//! The five functions around the scenario UI trigger table and its Rust-owned replacement:
 //!
 //! - [`check_trigger_ele`] (`0x4f052c`, `checkTriggerEle`): lazily installs the global click callback, registers untracked
-//!   element ids, and consumes clicked triggers (bit 1: `2 -> 0`, `3 -> 1`, matching vanilla's `(val != 2) as u32`).
+//!   element ids, and consumes clicked triggers (bit 1: `2 -> 0`, `3 -> 1`).
 //! - [`scenario_mgr_trigger`] (`0x5b0f51`, `ZTScenarioMgrTrigger`): the global UI click callback; sets bit 1 on any tracked id.
 //! - [`gray_out_element`] (`0x5a0ddb`, `ZTUI::scenario::grayOutElement`): grays an element if bit `0x13` is clear, marks bit 0
 //!   in the table, and calls [`handle_ele_disable`].
@@ -10,16 +10,23 @@
 //! - [`handle_ele_disable`] (`0x5a0ec8`, `handleEleDisable`): if the disabled element is the currently selected button of a
 //!   `UIRadioSet`, asks `validateSelectedButton` for a replacement and selects/activates it (or clears selection if none).
 //!
-//! In stage 12 these operate directly on vanilla's `map<int, uint>` at `0x63e360` (inserting nodes through vanilla's own
-//! `msvc_std::map<int_float>::insert` at `0x40a01d` so `restoreUI` frees them back into vanilla's pool) and the byte at
-//! `0x63e370`, so real-vs-port tests can compare the table itself. Moving the table into Rust is stage 13.
+//! All five functions and [`super::display::restore_ui`] (`0x592ea4`) operate on the Rust-owned [`UI_TRIGGER_TABLE`]
+//! (`BTreeMap<i32, UiTriggerFlags>` plus the `callback_installed` flag). Vanilla's `map<int, uint>` at `0x63e360` and byte at
+//! `0x63e370` are only referenced by these functions plus their static initialiser (`0x53bd42`) and exit-time teardown
+//! (`0x57ea31`), so vanilla's copy stays allocated and empty.
+//!
+//! The table lock is never held across any call into the game (`addGlobalTrigger`, `getElement`, `setGlobalGrayed`, `hide`,
+//! `setFlag`, `handleEleDisable`, or `restoreUI`'s callbacks), so re-entrant UI callbacks cannot deadlock.
 
-use std::ffi::c_void;
+use std::{
+    collections::BTreeMap,
+    ffi::c_void,
+    sync::{LazyLock, Mutex},
+};
 
 use openzt_detour::{
     generated::{
         bfuimgr::GET_ELEMENT_0,
-        msvc_std_mapint_float::INSERT,
         standalone::CHECK_TRIGGER_ELE,
         uibutton::VALIDATE_SELECTED_BUTTON,
         uielement::SET_FLAG,
@@ -29,28 +36,17 @@ use openzt_detour::{
     FunctionDef,
 };
 
-use super::manager::node_offsets;
 use crate::{
     globals::get_module_base,
-    util::{get_from_memory, save_to_memory, virtual_method},
+    util::{get_from_memory, virtual_method},
 };
 
 /// `GLOBAL_BFUIMgr`, an object, as an RVA.
 const GLOBAL_BFUIMGR_RVA: u32 = 0x0063_8de0 - 0x40_0000;
-/// The tree of element ids tracked by scenario UI triggers (`map<int, uint>`: head pointer, then count), as an RVA.
-const CHANGED_ELEMENTS_RVA: u32 = 0x0063_e360 - 0x40_0000;
-/// Whether the scenario installed `ZTScenarioMgrTrigger` as a global UI trigger (a byte), as an RVA.
-const GLOBAL_TRIGGER_INSTALLED_RVA: u32 = 0x0063_e370 - 0x40_0000;
 /// `UICallbackMgr`, an object, as an RVA.
-const CALLBACK_MGR_RVA: u32 = 0x0063_9190 - 0x40_0000;
+pub(crate) const CALLBACK_MGR_RVA: u32 = 0x0063_9190 - 0x40_0000;
 /// Address of `ZTScenarioMgrTrigger`, installed in `UICallbackMgr` and removed by `restoreUI` by address comparison.
-const GLOBAL_TRIGGER_FUNCTION: u32 = 0x005b_0f51;
-
-/// Node fields of the changed-elements tree (links as in `manager::node_offsets`, then key and value).
-mod changed_offsets {
-    pub const ELEMENT_ID: u32 = 0x10;
-    pub const FLAGS: u32 = 0x14;
-}
+pub(crate) const GLOBAL_TRIGGER_FUNCTION: u32 = 0x005b_0f51;
 
 /// Element flags and radio-button/radio-set layout offsets.
 const ELEMENT_FLAGS: u32 = 0x7c;
@@ -79,6 +75,100 @@ pub(crate) const ZT_SCENARIO_MGR_TRIGGER: FunctionDef<unsafe extern "cdecl" fn(i
 /// instead of `*const c_void`; fixed in Ghidra for the next regeneration.
 const ADD_GLOBAL_TRIGGER_FIXED: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const c_void)> = FunctionDef::new(0x0058_ec81);
 
+/// Per-element state tracked in the scenario UI trigger table.
+///
+/// Mirrors the two flag bits stored in vanilla's `map<int, uint>` at `0x63e360`:
+/// - bit 0 (`changed`): the scenario grayed out or hid this element, so `restoreUI` must re-enable/unhide it.
+/// - bit 1 (`clicked`): `ZTScenarioMgrTrigger` observed a click on this element; consumed on read by `checkTriggerEle`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UiTriggerFlags {
+    pub(crate) changed: bool,
+    pub(crate) clicked: bool,
+}
+
+impl UiTriggerFlags {
+    #[cfg(any(test, feature = "reimplementation-tests"))]
+    pub(crate) const fn from_bits(bits: u32) -> Self {
+        Self { changed: (bits & 1) != 0, clicked: (bits & 2) != 0 }
+    }
+
+    #[cfg(any(test, feature = "reimplementation-tests"))]
+    pub(crate) const fn to_bits(self) -> u32 {
+        (self.changed as u32) | ((self.clicked as u32) << 1)
+    }
+
+    /// Sets bit 0 (element grayed out or hidden by the scenario).
+    pub(crate) fn mark_changed(&mut self) {
+        self.changed = true;
+    }
+
+    /// Sets bit 1 (element clicked while tracked).
+    pub(crate) fn mark_clicked(&mut self) {
+        self.clicked = true;
+    }
+
+    /// Consumes bit 1 if set (`2 -> 0`, `3 -> 1`), preserving bit 0, and returns whether it was set.
+    pub(crate) fn consume_click(&mut self) -> bool {
+        if self.clicked {
+            self.clicked = false;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Rust-owned replacement for vanilla's `map<int, uint>` at `0x63e360` and the `callback_installed` byte at `0x63e370`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct UiTriggerTable {
+    entries: BTreeMap<i32, UiTriggerFlags>,
+    callback_installed: bool,
+}
+
+impl UiTriggerTable {
+    /// Registers an unknown `id` with empty flags and returns `false`, or consumes bit 1 on an existing entry
+    /// (`2 -> 0`, `3 -> 1`) and returns whether bit 1 was set.
+    fn check_or_register(&mut self, id: i32) -> bool {
+        match self.entries.get_mut(&id) {
+            Some(flags) => flags.consume_click(),
+            None => {
+                self.entries.insert(id, UiTriggerFlags::default());
+                false
+            }
+        }
+    }
+
+    /// Sets bit 1 if `id` is already in the table; ignores untracked ids.
+    fn record_click(&mut self, id: i32) {
+        if let Some(flags) = self.entries.get_mut(&id) {
+            flags.mark_clicked();
+        }
+    }
+
+    /// Marks bit 0 on `id`, inserting it if not yet present.
+    fn mark_changed(&mut self, id: i32) {
+        self.entries.entry(id).or_default().mark_changed();
+    }
+
+    /// Empties the table and clears `callback_installed`, returning the entries in ascending element-id order
+    /// along with the previous `callback_installed` state.
+    fn take_all(&mut self) -> (Vec<(i32, UiTriggerFlags)>, bool) {
+        let entries = std::mem::take(&mut self.entries).into_iter().collect();
+        let was_installed = std::mem::replace(&mut self.callback_installed, false);
+        (entries, was_installed)
+    }
+}
+
+static UI_TRIGGER_TABLE: LazyLock<Mutex<UiTriggerTable>> = LazyLock::new(|| Mutex::new(UiTriggerTable::default()));
+
+/// Takes all tracked UI trigger entries (in ascending element-id order) and the `callback_installed` flag,
+/// leaving the table empty and `callback_installed` cleared.
+///
+/// Called by [`super::display::restore_ui`] so the lock is released before any UI or callback-manager calls run.
+pub(crate) fn take_all_for_restore() -> (Vec<(i32, UiTriggerFlags)>, bool) {
+    UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner()).take_all()
+}
+
 fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
 }
@@ -87,92 +177,32 @@ fn ui_mgr() -> u32 {
     module_address(GLOBAL_BFUIMGR_RVA)
 }
 
-fn lower_bound(tree: u32, id: i32) -> u32 {
-    let head = get_from_memory::<u32>(tree);
-    let mut best = head;
-    let mut current = get_from_memory::<u32>(head + node_offsets::PARENT);
-    while current != 0 {
-        if get_from_memory::<i32>(current + changed_offsets::ELEMENT_ID) < id {
-            current = get_from_memory::<u32>(current + node_offsets::RIGHT);
-        } else {
-            best = current;
-            current = get_from_memory::<u32>(current + node_offsets::LEFT);
-        }
-    }
-    best
-}
-
-fn find_node(tree: u32, id: i32) -> Option<u32> {
-    let head = get_from_memory::<u32>(tree);
-    if head == 0 {
-        return None;
-    }
-    let candidate = lower_bound(tree, id);
-    if candidate != head && get_from_memory::<i32>(candidate + changed_offsets::ELEMENT_ID) == id {
-        Some(candidate)
-    } else {
-        None
-    }
-}
-
-unsafe fn find_or_insert_node(tree: u32, id: i32) -> u32 {
-    let head = get_from_memory::<u32>(tree);
-    let candidate = lower_bound(tree, id);
-    if candidate != head && id >= get_from_memory::<i32>(candidate + changed_offsets::ELEMENT_ID) {
-        return candidate;
-    }
-    let pair = [id, 0i32];
-    let mut out_iter = 0u32;
-    unsafe {
-        INSERT.hooked()(
-            tree as *const c_void,
-            &mut out_iter as *mut u32 as *const u32,
-            candidate as *const i8,
-            pair.as_ptr(),
-        );
-    }
-    out_iter
-}
-
 /// `checkTriggerEle(int id)` (`0x4f052c`): installs `ZTScenarioMgrTrigger` on first call (answering `false` without
-/// inserting); otherwise registers unknown ids with `0`, or consumes bit 1 (setting `(val != 2) as u32`, so `2 -> 0`
-/// and `3 -> 1`) and answers `true`.
+/// inserting); otherwise registers unknown ids with empty flags, or consumes bit 1 (`2 -> 0`, `3 -> 1`) and answers `true`.
 pub(crate) unsafe fn check_trigger_ele(id: i32) -> bool {
-    let installed_addr = module_address(GLOBAL_TRIGGER_INSTALLED_RVA);
-    if get_from_memory::<u8>(installed_addr) == 0 {
+    let need_install = {
+        let mut table = UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner());
+        if !table.callback_installed {
+            true
+        } else {
+            return table.check_or_register(id);
+        }
+    };
+    if need_install {
         unsafe {
             ADD_GLOBAL_TRIGGER_FIXED.hooked()(
                 module_address(CALLBACK_MGR_RVA) as *const u32,
                 GLOBAL_TRIGGER_FUNCTION as *const c_void,
             );
         }
-        save_to_memory(installed_addr, 1u8);
-        return false;
+        UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner()).callback_installed = true;
     }
-
-    let tree = module_address(CHANGED_ELEMENTS_RVA);
-    let Some(node) = find_node(tree, id) else {
-        let node = unsafe { find_or_insert_node(tree, id) };
-        save_to_memory(node + changed_offsets::FLAGS, 0u32);
-        return false;
-    };
-
-    let flags = get_from_memory::<u32>(node + changed_offsets::FLAGS);
-    if (flags & 2) != 0 {
-        save_to_memory(node + changed_offsets::FLAGS, u32::from(flags != 2));
-        true
-    } else {
-        false
-    }
+    false
 }
 
 /// `ZTScenarioMgrTrigger(int id)` (`0x5b0f51`): global UI click callback; sets bit 1 if `id` is already in the table.
 pub(crate) fn scenario_mgr_trigger(id: i32) {
-    let tree = module_address(CHANGED_ELEMENTS_RVA);
-    if let Some(node) = find_node(tree, id) {
-        let flags = get_from_memory::<u32>(node + changed_offsets::FLAGS);
-        save_to_memory(node + changed_offsets::FLAGS, flags | 2);
-    }
+    UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner()).record_click(id);
 }
 
 /// `ZTUI::scenario::grayOutElement(int id)` (`0x5a0ddb`): grays an element if bit `0x13` is clear, marks bit 0 in the
@@ -186,10 +216,7 @@ pub(crate) unsafe fn gray_out_element(id: i32) -> bool {
         return false;
     }
     unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(element, element_slot::SET_GLOBAL_GRAYED)(element, 1) };
-    let tree = module_address(CHANGED_ELEMENTS_RVA);
-    let node = unsafe { find_or_insert_node(tree, id) };
-    let flags = get_from_memory::<u32>(node + changed_offsets::FLAGS);
-    save_to_memory(node + changed_offsets::FLAGS, flags | 1);
+    UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner()).mark_changed(id);
     unsafe { HANDLE_ELE_DISABLE.hooked()(element as *const u32) };
     true
 }
@@ -206,10 +233,7 @@ pub(crate) unsafe fn hide_element(id: i32) -> bool {
     }
     unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(element, element_slot::HIDE)(element) };
     unsafe { SET_FLAG.hooked()(element as *const u32, ELEMENT_FLAG_SCENARIO_HIDDEN, 1) };
-    let tree = module_address(CHANGED_ELEMENTS_RVA);
-    let node = unsafe { find_or_insert_node(tree, id) };
-    let flags = get_from_memory::<u32>(node + changed_offsets::FLAGS);
-    save_to_memory(node + changed_offsets::FLAGS, flags | 1);
+    UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner()).mark_changed(id);
     unsafe { HANDLE_ELE_DISABLE.hooked()(element as *const u32) };
     true
 }
@@ -302,7 +326,118 @@ pub fn init() {
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
+    use super::{UiTriggerFlags, UI_TRIGGER_TABLE};
+
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::ui_trigger_detours::detour_status()
+    }
+
+    pub(crate) fn snapshot() -> (Vec<(i32, u32)>, bool) {
+        let table = UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner());
+        let entries = table.entries.iter().map(|(&id, &flags)| (id, flags.to_bits())).collect();
+        (entries, table.callback_installed)
+    }
+
+    pub(crate) fn restore(entries: &[(i32, u32)], callback_installed: bool) {
+        let mut table = UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner());
+        table.entries.clear();
+        for &(id, bits) in entries {
+            table.entries.insert(id, UiTriggerFlags::from_bits(bits));
+        }
+        table.callback_installed = callback_installed;
+    }
+
+    pub(crate) fn clear() {
+        let mut table = UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner());
+        table.entries.clear();
+        table.callback_installed = false;
+    }
+
+    pub(crate) fn seed_entry(id: i32, bits: u32) {
+        let mut table = UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner());
+        table.callback_installed = true;
+        table.entries.insert(id, UiTriggerFlags::from_bits(bits));
+    }
+
+    pub(crate) fn read_entry(id: i32) -> Option<u32> {
+        UI_TRIGGER_TABLE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .get(&id)
+            .map(|flags| flags.to_bits())
+    }
+
+    pub(crate) fn set_callback_installed(installed: bool) {
+        UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner()).callback_installed = installed;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{UiTriggerFlags, UiTriggerTable};
+
+    #[test]
+    fn flags_consume_click_matches_vanilla_bit_rules() {
+        for (initial, expected_consumed, expected_after) in [
+            (0u32, false, 0u32),
+            (1, false, 1),
+            (2, true, 0),
+            (3, true, 1),
+        ] {
+            let mut flags = UiTriggerFlags::from_bits(initial);
+            assert_eq!(flags.consume_click(), expected_consumed, "initial={initial}");
+            assert_eq!(flags.to_bits(), expected_after, "initial={initial}");
+        }
+    }
+
+    #[test]
+    fn table_check_register_click_consume_cycle() {
+        let mut table = UiTriggerTable::default();
+        // Unknown id inserts with empty flags and returns false.
+        assert!(!table.check_or_register(100));
+        assert_eq!(table.entries.get(&100).map(|f| f.to_bits()), Some(0));
+
+        // Click on untracked id is ignored.
+        table.record_click(999);
+        assert!(!table.entries.contains_key(&999));
+
+        // Click on tracked id sets bit 1 (0 -> 2).
+        table.record_click(100);
+        assert_eq!(table.entries.get(&100).map(|f| f.to_bits()), Some(2));
+
+        // Consume on read clears bit 1 (2 -> 0) and returns true, then false on re-check.
+        assert!(table.check_or_register(100));
+        assert_eq!(table.entries.get(&100).map(|f| f.to_bits()), Some(0));
+        assert!(!table.check_or_register(100));
+        assert_eq!(table.entries.get(&100).map(|f| f.to_bits()), Some(0));
+
+        // Changed + clicked (3 -> 1) preserves bit 0 on consume.
+        table.mark_changed(100);
+        table.record_click(100);
+        assert_eq!(table.entries.get(&100).map(|f| f.to_bits()), Some(3));
+        assert!(table.check_or_register(100));
+        assert_eq!(table.entries.get(&100).map(|f| f.to_bits()), Some(1));
+        assert!(!table.check_or_register(100));
+        assert_eq!(table.entries.get(&100).map(|f| f.to_bits()), Some(1));
+    }
+
+    #[test]
+    fn table_take_all_yields_ascending_order_and_clears() {
+        let mut table = UiTriggerTable::default();
+        table.callback_installed = true;
+        table.mark_changed(300);
+        table.check_or_register(100);
+        table.mark_changed(200);
+        table.record_click(200);
+
+        let (entries, was_installed) = table.take_all();
+        assert!(was_installed);
+        assert_eq!(
+            entries.into_iter().map(|(id, f)| (id, f.to_bits())).collect::<Vec<_>>(),
+            vec![(100, 0), (200, 3), (300, 1)]
+        );
+        assert!(table.entries.is_empty());
+        assert!(!table.callback_installed);
     }
 }

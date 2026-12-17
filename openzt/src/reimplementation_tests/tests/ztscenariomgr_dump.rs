@@ -24,6 +24,7 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use openzt_detour::generated::standalone::{FCLOSE, FOPEN};
+use openzt_detour::generated::ztscenariogoal::RESTORE_UI;
 use openzt_detour::generated::ztscenariosimplegoal::EVAL;
 use tracing::{error, info};
 
@@ -681,6 +682,7 @@ pub(crate) fn run_ztscenario_load_dump_real_vs_port_test(failure_log: &mut Optio
         unsafe {
             free_extra_configs(mgr);
             reset_path_to_vanilla_empty(mgr);
+            RESTORE_UI.vanilla()();
             restore_ui();
         }
         world_guard.restore_non_reloaded_globals();
@@ -704,7 +706,10 @@ pub(crate) fn run_ztscenario_load_dump_real_vs_port_test(failure_log: &mut Optio
 
         // 2. Port pole: all `::ztscenario::` detours are back on; restore non-reloaded globals to match the vanilla
         //    pole's starting state.
-        unsafe { restore_ui() };
+        unsafe {
+            RESTORE_UI.vanilla()();
+            restore_ui();
+        }
         world_guard.restore_non_reloaded_globals();
         restore_unit_counts(&initial_unit_counts);
 

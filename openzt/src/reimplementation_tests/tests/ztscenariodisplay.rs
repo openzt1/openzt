@@ -21,7 +21,7 @@ use openzt_detour::generated::{
 };
 
 use super::{
-    bfscenariomgr::{freelist_growth, freelist_lengths, module_address, poles},
+    bfscenariomgr::{module_address, poles},
     ztscenariogoals::{class_of, config_with_children, construct, create, destroy, leak_name, Build, Class, LoadedConfig},
 };
 use crate::{
@@ -33,6 +33,7 @@ use crate::{
     ztscenario::{
         display::live_support,
         goals::{group_offsets, simple_offsets, timer_offsets},
+        ui_triggers::live_support as ui_triggers_support,
     },
 };
 
@@ -554,39 +555,60 @@ fn element(id: i32) -> u32 {
     unsafe { GET_ELEMENT_0.hooked()(module_address(GLOBAL_BFUIMGR_RVA) as *const u32, id) as u32 }
 }
 
+fn is_ui_trigger_system_detour(module_path: &str, _name: &str) -> bool {
+    module_path.contains("::ztscenario::display::") || module_path.contains("::ztscenario::ui_triggers")
+}
+
+/// Switches `display` and `ui_triggers` detours together so `grayOutElement`/`hideElement` and `restoreUI` always
+/// talk to the same backing table (vanilla `0x63e360` when `!port`, Rust `BTreeMap` when `port`).
+fn with_ui_trigger_system<R>(port: bool, body: impl FnOnce() -> R) -> R {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            detour_toggles::set_enabled(true, is_ui_trigger_system_detour);
+        }
+    }
+    let _restore = (!port).then(|| {
+        detour_toggles::set_enabled(false, is_ui_trigger_system_detour);
+        Restore
+    });
+    body()
+}
+
 /// What `restoreUI` leaves behind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct UiOutcome {
     flags: Vec<u32>,
-    tree_count: u32,
-    tree_head: [u32; 4],
+    table_count: u32,
     global_trigger: u8,
     can_sell: u8,
     can_sell_flags: Option<u32>,
     ui_window: Vec<u8>,
-    freelist_growth: Vec<i64>,
 }
 
-fn read_ui_outcome(elements: &[u32], before: [usize; 16]) -> UiOutcome {
-    let tree = module_address(CHANGED_TREE_RVA);
-    let head = get_from_memory::<u32>(tree);
+fn read_ui_outcome(elements: &[u32], port: bool) -> UiOutcome {
+    let (table_count, global_trigger) = if port {
+        let (entries, installed) = ui_triggers_support::snapshot();
+        (entries.len() as u32, u8::from(installed))
+    } else {
+        let tree = module_address(CHANGED_TREE_RVA);
+        (get_from_memory::<u32>(tree + 4), get_from_memory::<u8>(module_address(GLOBAL_TRIGGER_RVA)))
+    };
     let sell_element = element(CAN_SELL_ELEMENT);
     let window = module_address(GLOBAL_BFUIMGR_RVA) + UI_MGR_WINDOW;
     UiOutcome {
         flags: elements.iter().map(|&address| get_from_memory::<u32>(address + ELEMENT_FLAGS)).collect(),
-        tree_count: get_from_memory::<u32>(tree + 4),
-        tree_head: [get_from_memory::<u32>(head), get_from_memory::<u32>(head + 4) , get_from_memory::<u32>(head + 8) - head, get_from_memory::<u32>(head + 12) - head],
-        global_trigger: get_from_memory::<u8>(module_address(GLOBAL_TRIGGER_RVA)),
+        table_count,
+        global_trigger,
         can_sell: get_from_memory::<u8>(module_address(CAN_SELL_RVA)),
         can_sell_flags: (sell_element != 0).then(|| get_from_memory::<u32>(sell_element + ELEMENT_FLAGS)),
         ui_window: (0..UI_MGR_WINDOW_LENGTH as u32).map(|offset| get_from_memory::<u8>(window + offset)).collect(),
-        freelist_growth: freelist_growth(before, freelist_lengths()),
     }
 }
 
 /// ZTSCENARIODISPLAY_RESTORE_UI_REAL_VS_PORT: `restoreUI` over a table filled by the UI trigger (gray out and hide on live elements),
-/// an empty table, and a set "global trigger installed" byte: every element's flags word, the emptied table, the freelist the nodes
-/// go back to, the can-sell flag and its element are compared.
+/// an empty table, and a set "global trigger installed" flag: switches `display` and `ui_triggers` detours together per pole and
+/// compares every element's flags word, the emptied table count, the cleared global-trigger flag, the can-sell flag and its element.
 pub(crate) fn run_ztscenariodisplay_restore_ui_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSCENARIODISPLAY_RESTORE_UI_REAL_VS_PORT";
     let elements: Vec<i32> = (1000..0x10000).filter(|&id| element(id) != 0).take(4).collect();
@@ -607,6 +629,7 @@ pub(crate) fn run_ztscenariodisplay_restore_ui_test(failure_log: &mut Option<std
     let saved_sell_flags = (sell_element != 0).then(|| get_from_memory::<u32>(sell_element + ELEMENT_FLAGS));
     let global_trigger = module_address(GLOBAL_TRIGGER_RVA);
     let saved_global_trigger = get_from_memory::<u8>(global_trigger);
+    let (saved_rust_entries, saved_rust_installed) = ui_triggers_support::snapshot();
     let mut failures = Vec::new();
     let mut changed_runs = 0;
 
@@ -633,26 +656,40 @@ pub(crate) fn run_ztscenariodisplay_restore_ui_test(failure_log: &mut Option<std
                     for (&address, &original) in element_addresses.iter().zip(&originals) {
                         save_to_memory(address + ELEMENT_FLAGS, original & !0x8_0011);
                     }
-                    // A first vanilla run lets the UI's own bookkeeping settle (hiding acts on children too).
-                    with_display(false, || unsafe { RESTORE_UI.hooked()() });
-                    for &(kind, index) in &actions {
-                        fire(kind, elements.get(index).copied().unwrap_or(NO_MATCH));
-                    }
+                    // Clear both tables and let the UI's own bookkeeping settle (hiding acts on children too).
+                    unsafe { RESTORE_UI.vanilla()() };
+                    ui_triggers_support::clear();
+                    with_ui_trigger_system(pole, || {
+                        for &(kind, index) in &actions {
+                            fire(kind, elements.get(index).copied().unwrap_or(NO_MATCH));
+                        }
+                    });
                     save_to_memory(can_sell, can_sell_start);
-                    save_to_memory(global_trigger, global_trigger_set as u8);
-                    let before = freelist_lengths();
+                    if pole {
+                        save_to_memory(global_trigger, 0u8);
+                        ui_triggers_support::set_callback_installed(global_trigger_set);
+                    } else {
+                        save_to_memory(global_trigger, global_trigger_set as u8);
+                    }
                     let triggered: Vec<u32> = element_addresses.iter().map(|&address| get_from_memory::<u32>(address + ELEMENT_FLAGS)).collect();
-                    with_display(pole, || unsafe { RESTORE_UI.hooked()() });
+                    with_ui_trigger_system(pole, || unsafe { RESTORE_UI.hooked()() });
+                    if pole {
+                        let vanilla_count = get_from_memory::<u32>(module_address(CHANGED_TREE_RVA) + 4);
+                        let vanilla_installed = get_from_memory::<u8>(global_trigger);
+                        if vanilla_count != 0 || vanilla_installed != 0 {
+                            failures.push(format!("{label}: port pole touched vanilla table (count={vanilla_count}, installed={vanilla_installed})"));
+                        }
+                    }
                     if round > 0 {
-                        outcomes.push(read_ui_outcome(&element_addresses, before));
+                        outcomes.push(read_ui_outcome(&element_addresses, pole));
                         if triggered != outcomes.last().expect("outcome").flags {
                             changed_runs += 1;
                         }
                     }
                 }
                 compare(&format!("restoreUI({label}, global trigger {global_trigger_set}, can-sell {can_sell_start})"), &outcomes, &mut failures);
-                if outcomes[1].tree_count != 0 {
-                    failures.push(format!("{label}: the changed-element table kept {} entries", outcomes[1].tree_count));
+                if outcomes[1].table_count != 0 {
+                    failures.push(format!("{label}: the changed-element table kept {} entries", outcomes[1].table_count));
                 }
                 if outcomes[1].global_trigger != 0 || outcomes[1].can_sell != 1 {
                     failures.push(format!("{label}: global trigger {}, can-sell {} afterwards", outcomes[1].global_trigger, outcomes[1].can_sell));
@@ -669,6 +706,7 @@ pub(crate) fn run_ztscenariodisplay_restore_ui_test(failure_log: &mut Option<std
     }
     save_to_memory(can_sell, saved_can_sell);
     save_to_memory(global_trigger, saved_global_trigger);
+    ui_triggers_support::restore(&saved_rust_entries, saved_rust_installed);
     if let Some(flags) = saved_sell_flags {
         save_to_memory(sell_element + ELEMENT_FLAGS, flags);
     }

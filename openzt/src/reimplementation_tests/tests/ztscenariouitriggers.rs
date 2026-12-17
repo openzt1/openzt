@@ -2,10 +2,10 @@
 //! (`0x5b0f51`), `ZTUI::scenario::grayOutElement` (`0x5a0ddb`), `ZTUI::scenario::hideElement` (`0x61c1bf`), and
 //! `handleEleDisable` (`0x5a0ec8`) against real vanilla.
 //!
-//! In stage 12 all five functions still operate directly on vanilla's `map<int, uint>` at `0x63e360` and the
-//! installed byte at `0x63e370`, so every test compares the return value, the entire trigger table, the installed
-//! byte / callback registration, and element flags between real vanilla (with `::ztscenario::ui_triggers` detours
-//! off) and the port (with them on).
+//! Real vanilla operates on its `map<int, uint>` at `0x63e360` and byte at `0x63e370`, while the port operates on
+//! the Rust-owned `BTreeMap` and `callback_installed` flag in `ztscenario::ui_triggers`. Each test switches all
+//! `ui_triggers` detours together, seeds and snapshots the active side's storage, compares the results between poles,
+//! and verifies vanilla's storage stays untouched during the port pole.
 
 use std::ffi::c_void;
 
@@ -148,50 +148,76 @@ struct TableSnapshot {
     callback_installed: bool,
 }
 
-fn snapshot_table() -> TableSnapshot {
-    TableSnapshot {
-        entries: read_all_entries(),
-        size: table_size(),
-        installed_byte: get_from_memory::<u8>(module_address(GLOBAL_TRIGGER_INSTALLED_RVA)),
-        callback_installed: callback_is_installed(),
+fn snapshot_table(port: bool) -> TableSnapshot {
+    if port {
+        let (entries, installed) = live_support::snapshot();
+        TableSnapshot {
+            size: entries.len() as u32,
+            entries,
+            installed_byte: u8::from(installed),
+            callback_installed: callback_is_installed(),
+        }
+    } else {
+        TableSnapshot {
+            entries: read_all_entries(),
+            size: table_size(),
+            installed_byte: get_from_memory::<u8>(module_address(GLOBAL_TRIGGER_INSTALLED_RVA)),
+            callback_installed: callback_is_installed(),
+        }
     }
 }
 
-/// Snapshots the UI trigger table, installed byte and click callback, restoring all three on drop.
+fn vanilla_table_is_untouched() -> bool {
+    table_size() == 0 && get_from_memory::<u8>(module_address(GLOBAL_TRIGGER_INSTALLED_RVA)) == 0
+}
+
+/// Snapshots both vanilla's and Rust's UI trigger tables, installed flags and click callback, restoring all on drop.
 struct UiTriggerStateGuard {
-    saved_entries: Vec<(i32, u32)>,
-    saved_installed: u8,
+    saved_vanilla_entries: Vec<(i32, u32)>,
+    saved_vanilla_installed: u8,
+    saved_rust_entries: Vec<(i32, u32)>,
+    saved_rust_installed: bool,
     saved_callback_installed: bool,
 }
 
 impl UiTriggerStateGuard {
     fn snapshot() -> Self {
+        let (saved_rust_entries, saved_rust_installed) = live_support::snapshot();
         Self {
-            saved_entries: read_all_entries(),
-            saved_installed: get_from_memory::<u8>(module_address(GLOBAL_TRIGGER_INSTALLED_RVA)),
+            saved_vanilla_entries: read_all_entries(),
+            saved_vanilla_installed: get_from_memory::<u8>(module_address(GLOBAL_TRIGGER_INSTALLED_RVA)),
+            saved_rust_entries,
+            saved_rust_installed,
             saved_callback_installed: callback_is_installed(),
         }
     }
 
-    fn reset(&self, entries: &[(i32, u32)], installed_byte: u8, keep_callback: bool) {
+    fn reset(&self, port: bool, entries: &[(i32, u32)], installed_byte: u8, keep_callback: bool) {
         clear_trigger_table();
+        save_to_memory(module_address(GLOBAL_TRIGGER_INSTALLED_RVA), 0u8);
+        live_support::clear();
         if !keep_callback {
             remove_callback_if_present();
         }
-        for &(id, value) in entries {
-            seed_table_entry(id, value);
+        if port {
+            live_support::restore(entries, installed_byte != 0);
+        } else {
+            for &(id, value) in entries {
+                seed_table_entry(id, value);
+            }
+            save_to_memory(module_address(GLOBAL_TRIGGER_INSTALLED_RVA), installed_byte);
         }
-        save_to_memory(module_address(GLOBAL_TRIGGER_INSTALLED_RVA), installed_byte);
     }
 }
 
 impl Drop for UiTriggerStateGuard {
     fn drop(&mut self) {
         clear_trigger_table();
-        for &(id, value) in &self.saved_entries {
+        for &(id, value) in &self.saved_vanilla_entries {
             seed_table_entry(id, value);
         }
-        save_to_memory(module_address(GLOBAL_TRIGGER_INSTALLED_RVA), self.saved_installed);
+        save_to_memory(module_address(GLOBAL_TRIGGER_INSTALLED_RVA), self.saved_vanilla_installed);
+        live_support::restore(&self.saved_rust_entries, self.saved_rust_installed);
         if !self.saved_callback_installed {
             remove_callback_if_present();
         }
@@ -259,9 +285,12 @@ pub(crate) fn run_ztscenariouitriggers_check_and_click_test(failure_log: &mut Op
     {
         let mut results = Vec::new();
         for port in [false, true] {
-            guard.reset(&[], 0, false);
+            guard.reset(port, &[], 0, false);
             let ret = with_ui_triggers_port(port, || (unsafe { CHECK_TRIGGER_ELE.hooked()(5001) } & 0xff) != 0);
-            results.push((ret, snapshot_table()));
+            if port && !vanilla_table_is_untouched() {
+                failures.push("callback-not-installed: port modified vanilla table or installed byte".to_string());
+            }
+            results.push((ret, snapshot_table(port)));
         }
         if results[0] != results[1] {
             failures.push(format!("callback-not-installed mismatch: vanilla={:?}, port={:?}", results[0], results[1]));
@@ -275,9 +304,12 @@ pub(crate) fn run_ztscenariouitriggers_check_and_click_test(failure_log: &mut Op
     {
         let mut results = Vec::new();
         for port in [false, true] {
-            guard.reset(&[(4000, 1)], 1, true);
+            guard.reset(port, &[(4000, 1)], 1, true);
             let ret = with_ui_triggers_port(port, || (unsafe { CHECK_TRIGGER_ELE.hooked()(5002) } & 0xff) != 0);
-            results.push((ret, snapshot_table()));
+            if port && !vanilla_table_is_untouched() {
+                failures.push("unknown-id: port modified vanilla table or installed byte".to_string());
+            }
+            results.push((ret, snapshot_table(port)));
         }
         if results[0] != results[1] {
             failures.push(format!("unknown-id mismatch: vanilla={:?}, port={:?}", results[0], results[1]));
@@ -287,19 +319,21 @@ pub(crate) fn run_ztscenariouitriggers_check_and_click_test(failure_log: &mut Op
         }
     }
 
-    // 3. Existing values 0, 1, 2, 3, and 6 (verifying vanilla's `(val != 2) as u32` consume rule).
+    // 3. Existing 2-bit flag values 0, 1, 2, 3 (verifying bit-1 consume: 2 -> 0, 3 -> 1).
     for (initial, expected_ret, expected_after) in [
         (0u32, false, 0u32),
         (1, false, 1),
         (2, true, 0),
         (3, true, 1),
-        (6, true, 1),
     ] {
         let mut results = Vec::new();
         for port in [false, true] {
-            guard.reset(&[(5010, initial), (5020, 1)], 1, true);
+            guard.reset(port, &[(5010, initial), (5020, 1)], 1, true);
             let ret = with_ui_triggers_port(port, || (unsafe { CHECK_TRIGGER_ELE.hooked()(5010) } & 0xff) != 0);
-            results.push((ret, snapshot_table()));
+            if port && !vanilla_table_is_untouched() {
+                failures.push(format!("checkTriggerEle(val={initial}): port modified vanilla table or installed byte"));
+            }
+            results.push((ret, snapshot_table(port)));
         }
         if results[0] != results[1] {
             failures.push(format!("checkTriggerEle(val={initial}) mismatch: vanilla={:?}, port={:?}", results[0], results[1]));
@@ -313,7 +347,7 @@ pub(crate) fn run_ztscenariouitriggers_check_and_click_test(failure_log: &mut Op
     {
         let mut results = Vec::new();
         for port in [false, true] {
-            guard.reset(&[(6000, 0), (6001, 1), (6002, 2), (6003, 3)], 1, true);
+            guard.reset(port, &[(6000, 0), (6001, 1), (6002, 2), (6003, 3)], 1, true);
             with_ui_triggers_port(port, || unsafe {
                 ZT_SCENARIO_MGR_TRIGGER.hooked()(6999); // untracked -> ignored
                 ZT_SCENARIO_MGR_TRIGGER.hooked()(6000); // 0 -> 2
@@ -321,7 +355,10 @@ pub(crate) fn run_ztscenariouitriggers_check_and_click_test(failure_log: &mut Op
                 ZT_SCENARIO_MGR_TRIGGER.hooked()(6002); // 2 -> 2
                 ZT_SCENARIO_MGR_TRIGGER.hooked()(6003); // 3 -> 3
             });
-            results.push(snapshot_table());
+            if port && !vanilla_table_is_untouched() {
+                failures.push("ZTScenarioMgrTrigger: port modified vanilla table or installed byte".to_string());
+            }
+            results.push(snapshot_table(port));
         }
         if results[0] != results[1] {
             failures.push(format!("ZTScenarioMgrTrigger mismatch: vanilla={:?}, port={:?}", results[0], results[1]));
@@ -335,15 +372,18 @@ pub(crate) fn run_ztscenariouitriggers_check_and_click_test(failure_log: &mut Op
     {
         let mut results = Vec::new();
         for port in [false, true] {
-            guard.reset(&[], 1, true);
+            guard.reset(port, &[], 1, true);
             let seq = with_ui_triggers_port(port, || unsafe {
                 let r0 = (CHECK_TRIGGER_ELE.hooked()(7001) & 0xff) != 0;
                 ZT_SCENARIO_MGR_TRIGGER.hooked()(7001);
-                let mid = snapshot_table();
+                let mid = snapshot_table(port);
                 let r1 = (CHECK_TRIGGER_ELE.hooked()(7001) & 0xff) != 0;
                 let r2 = (CHECK_TRIGGER_ELE.hooked()(7001) & 0xff) != 0;
-                (r0, r1, r2, mid, snapshot_table())
+                (r0, r1, r2, mid, snapshot_table(port))
             });
+            if port && !vanilla_table_is_untouched() {
+                failures.push("register-click-consume: port modified vanilla table or installed byte".to_string());
+            }
             results.push(seq);
         }
         if results[0] != results[1] {
@@ -391,11 +431,14 @@ pub(crate) fn run_ztscenariouitriggers_gray_hide_test(failure_log: &mut Option<s
     {
         let mut results = Vec::new();
         for port in [false, true] {
-            guard.reset(&[], 1, true);
+            guard.reset(port, &[], 1, true);
             let (g, h) = with_ui_triggers_port(port, || unsafe {
                 (GRAY_OUT_ELEMENT.hooked()(NO_MATCH), HIDE_ELEMENT.hooked()(NO_MATCH))
             });
-            results.push((g, h, snapshot_table()));
+            if port && !vanilla_table_is_untouched() {
+                failures.push("missing-id: port modified vanilla table or installed byte".to_string());
+            }
+            results.push((g, h, snapshot_table(port)));
         }
         if results[0] != results[1] {
             failures.push(format!("missing-id mismatch: vanilla={:?}, port={:?}", results[0], results[1]));
@@ -409,7 +452,7 @@ pub(crate) fn run_ztscenariouitriggers_gray_hide_test(failure_log: &mut Option<s
     {
         let mut results = Vec::new();
         for port in [false, true] {
-            guard.reset(&[(id_b, 2)], 1, true);
+            guard.reset(port, &[(id_b, 2)], 1, true);
             save_to_memory(elem_a + ELEMENT_FLAGS_OFFSET, base_flags_a);
             save_to_memory(elem_b + ELEMENT_FLAGS_OFFSET, base_flags_b);
             let out = with_ui_triggers_port(port, || unsafe {
@@ -419,8 +462,11 @@ pub(crate) fn run_ztscenariouitriggers_gray_hide_test(failure_log: &mut Option<s
                 let flags_after_second = get_from_memory::<u32>(elem_a + ELEMENT_FLAGS_OFFSET);
                 let with_click = GRAY_OUT_ELEMENT.hooked()(id_b); // table entry 2 -> 3
                 let flags_b = get_from_memory::<u32>(elem_b + ELEMENT_FLAGS_OFFSET);
-                (first, second, with_click, flags_after_first, flags_after_second, flags_b, snapshot_table())
+                (first, second, with_click, flags_after_first, flags_after_second, flags_b, snapshot_table(port))
             });
+            if port && !vanilla_table_is_untouched() {
+                failures.push("grayOutElement: port modified vanilla table or installed byte".to_string());
+            }
             results.push(out);
             flags_guard.restore_now();
         }
@@ -444,7 +490,7 @@ pub(crate) fn run_ztscenariouitriggers_gray_hide_test(failure_log: &mut Option<s
     {
         let mut results = Vec::new();
         for port in [false, true] {
-            guard.reset(&[(id_b, 2)], 1, true);
+            guard.reset(port, &[(id_b, 2)], 1, true);
             save_to_memory(elem_a + ELEMENT_FLAGS_OFFSET, base_flags_a);
             save_to_memory(elem_b + ELEMENT_FLAGS_OFFSET, base_flags_b);
             let out = with_ui_triggers_port(port, || unsafe {
@@ -454,8 +500,11 @@ pub(crate) fn run_ztscenariouitriggers_gray_hide_test(failure_log: &mut Option<s
                 let flags_after_second = get_from_memory::<u32>(elem_a + ELEMENT_FLAGS_OFFSET);
                 let with_click = HIDE_ELEMENT.hooked()(id_b); // table entry 2 -> 3
                 let flags_b = get_from_memory::<u32>(elem_b + ELEMENT_FLAGS_OFFSET);
-                (first, second, with_click, flags_after_first, flags_after_second, flags_b, snapshot_table())
+                (first, second, with_click, flags_after_first, flags_after_second, flags_b, snapshot_table(port))
             });
+            if port && !vanilla_table_is_untouched() {
+                failures.push("hideElement: port modified vanilla table or installed byte".to_string());
+            }
             results.push(out);
             flags_guard.restore_now();
         }

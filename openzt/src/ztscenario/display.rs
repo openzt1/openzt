@@ -21,10 +21,10 @@
 //! The statics:
 //!
 //! - [`set_icons`] (`0x58e0c0`) fills the icon table from `[desc]`.
-//! - [`restore_ui`] (`0x592ea4`) undoes what the UI triggers recorded in the table at `0x63e360` (`map<elementId, flags>`, filled by
-//!   the vanilla gray-out and hide helpers): every recorded element that was changed is re-enabled and unhidden, the table is
-//!   emptied, the global trigger the scenario installed is removed and the persistent text and animal "can sell" flag are
-//!   restored.
+//! - [`restore_ui`] (`0x592ea4`) undoes what the UI triggers recorded in the Rust-owned trigger table in
+//!   [`super::ui_triggers`]: every recorded element that was changed is re-enabled and unhidden in ascending id order,
+//!   the table is emptied, the global trigger the scenario installed is removed and the persistent text and animal "can
+//!   sell" flag are restored.
 //! - [`multi_trigger`] (`0x591375`) fires the trigger of every goal section in a config list, each on a temporary goal.
 //!
 //! A group's child can be null (the factory could not build it); like the group's other methods these skip a null child where
@@ -48,8 +48,8 @@ use openzt_detour::generated::{
 
 use super::{
     goals::{construct_simple, destroy_simple, group_offsets, simple_offsets, SIMPLE_GOAL_SIZE},
-    manager::{clear_tree, node_offsets, tree_next},
     state::{call_get_state, vector_entry, vector_len},
+    ui_triggers::{take_all_for_restore, CALLBACK_MGR_RVA, GLOBAL_TRIGGER_FUNCTION},
 };
 use crate::{
     globals::get_module_base,
@@ -59,13 +59,6 @@ use crate::{
 
 /// `GLOBAL_BFUIMgr`, an object, as an RVA.
 const GLOBAL_BFUIMGR_RVA: u32 = 0x0063_8de0 - 0x40_0000;
-/// The tree of element ids the UI triggers changed (`map<int, uint>`: head pointer, then count), as an RVA.
-const CHANGED_ELEMENTS_RVA: u32 = 0x0063_e360 - 0x40_0000;
-/// Whether the scenario installed a global UI trigger (a byte), as an RVA.
-const GLOBAL_TRIGGER_INSTALLED_RVA: u32 = 0x0063_e370 - 0x40_0000;
-/// `UICallbackMgr`, an object, as an RVA, and the trigger function the scenario installs.
-const CALLBACK_MGR_RVA: u32 = 0x0063_9190 - 0x40_0000;
-const GLOBAL_TRIGGER_FUNCTION: u32 = 0x005b_0f51;
 
 /// Pointer variables holding the config section and key names `set_icons` reads.
 mod names {
@@ -73,12 +66,6 @@ mod names {
     pub const ICON_PENDING: u32 = 0x0063_f70c;
     pub const ICON_COMPLETE: u32 = 0x0063_f718;
     pub const ICON_FAILED: u32 = 0x0063_f724;
-}
-
-/// Node fields of the changed-elements tree (links as in every tree here, then the key and the value).
-mod changed_offsets {
-    pub const ELEMENT_ID: u32 = 0x10;
-    pub const CHANGED: u32 = 0x14;
 }
 
 /// A UI element's flags word, and the mask `hideElement` (`0x61c1bf`) sets to mark an element as hidden by the scenario
@@ -259,32 +246,24 @@ pub(crate) unsafe fn set_icons(config: u32) {
 
 /// `ZTScenarioGoal::restoreUI()` (`0x592ea4`): see the module doc.
 pub(crate) unsafe fn restore_ui() {
-    let tree = module_address(CHANGED_ELEMENTS_RVA);
+    let (entries, was_installed) = take_all_for_restore();
     let ui = ui_mgr();
-    let mut node = get_from_memory::<u32>(get_from_memory::<u32>(tree) + node_offsets::LEFT);
-    while node != get_from_memory::<u32>(tree) {
-        let element = unsafe { GET_ELEMENT_0.hooked()(ui as *const u32, get_from_memory::<i32>(node + changed_offsets::ELEMENT_ID)) } as u32;
-        if element != 0 && get_from_memory::<u32>(node + changed_offsets::CHANGED) & 1 != 0 {
+    for (id, flags) in entries {
+        let element = unsafe { GET_ELEMENT_0.hooked()(ui as *const u32, id) } as u32;
+        if element != 0 && flags.changed {
             unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(element, ELEMENT_ENABLE_SLOT)(element, 0) };
             save_to_memory(element + ELEMENT_FLAGS, get_from_memory::<u32>(element + ELEMENT_FLAGS) & !ELEMENT_FLAG_SCENARIO_HIDDEN);
         }
-        node = tree_next(node);
     }
-    unsafe { clear_tree(tree, 4, CHANGED_ELEMENTS_ERASE_SUBTREE) };
 
-    let installed = module_address(GLOBAL_TRIGGER_INSTALLED_RVA);
-    if get_from_memory::<u8>(installed) != 0 {
+    if was_installed {
         unsafe { REMOVE_GLOBAL_TRIGGER.hooked()(module_address(CALLBACK_MGR_RVA) as *const u32, GLOBAL_TRIGGER_FUNCTION as *const c_void) };
-        save_to_memory(installed, 0u8);
     }
     unsafe {
         HIDE_PERSISTENT_TEXT.hooked()(ui as *const u32, 1);
         SET_CAN_SELL.hooked()(1);
     }
 }
-
-/// The recursive node free of the changed-elements tree (`msvc_std::tree24::_Erase`, `thiscall(tree, root)`).
-const CHANGED_ELEMENTS_ERASE_SUBTREE: u32 = 0x0040_2561;
 
 /// `ZTScenarioGoal::multiTrigger(config, section, key)` (`0x591375`): for every entry of the `key` list in `section`, builds a goal
 /// that reads only its trigger keys from that entry's section and fires it as a live change.

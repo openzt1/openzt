@@ -465,12 +465,12 @@ pub(crate) fn run_ztscenarioeval_eval02_oob_argb_test(failure_log: &mut Option<s
     finish_test(test_name, failures, failure_log)
 }
 
-/// Helper for seeding, reading, snapshotting and restoring the scenario UI trigger table (`0x63e360`), its
-/// callback-installed byte (`0x63e370`), and the global click callback (`0x5b0f51` in `UICallbackMgr` at `0x639190`).
-///
-/// Stage 13 moves this table into Rust; only this helper should need updating when that happens.
+/// Helper for seeding, reading, snapshotting and restoring both vanilla's scenario UI trigger table (`0x63e360`,
+/// `0x63e370`) and Rust's `ztscenario::ui_triggers` table, plus the global click callback (`0x5b0f51` in
+/// `UICallbackMgr` at `0x639190`).
 mod ui_trigger_table {
     use super::*;
+    use crate::ztscenario::ui_triggers::live_support as rust_ui_triggers;
 
     const CHANGED_ELEMENTS_RVA: u32 = 0x0063_e360 - 0x40_0000;
     const GLOBAL_TRIGGER_INSTALLED_RVA: u32 = 0x0063_e370 - 0x40_0000;
@@ -480,6 +480,24 @@ mod ui_trigger_table {
     const CHANGED_ELEMENTS_ERASE_SUBTREE: u32 = 0x0040_2561;
     const NODE_ELEMENT_ID: u32 = 0x10;
     const NODE_VALUE: u32 = 0x14;
+
+    fn is_ui_triggers_detour(module_path: &str, _name: &str) -> bool {
+        module_path.contains("::ztscenario::ui_triggers")
+    }
+
+    /// Runs `body` with `ztscenario::ui_triggers` detours disabled so vanilla `eval10`/`eval11` calls
+    /// vanilla `checkTriggerEle` against `0x63e360`.
+    pub(super) fn with_ui_triggers_off<T>(body: impl FnOnce() -> T) -> T {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                detour_toggles::set_enabled(true, is_ui_triggers_detour);
+            }
+        }
+        let _restore = Restore;
+        detour_toggles::set_enabled(false, is_ui_triggers_detour);
+        body()
+    }
 
     fn module_address(rva: u32) -> u32 {
         get_module_base("zoo.exe") as u32 + rva
@@ -521,25 +539,29 @@ mod ui_trigger_table {
         sentinel != 0 && vanilla_list::nodes(sentinel).any(|node| vanilla_list::value(node) == GLOBAL_TRIGGER_FUNCTION)
     }
 
-    /// Snapshots the UI trigger table, the installed byte and the click callback, and restores all three on drop.
+    /// Snapshots both vanilla's and Rust's UI trigger tables, installed flags and the click callback, restoring all on drop.
     pub(super) struct UiTriggerTableGuard {
-        saved_entries: Vec<(i32, u32)>,
-        saved_installed: u8,
+        saved_vanilla_entries: Vec<(i32, u32)>,
+        saved_vanilla_installed: u8,
+        saved_rust_entries: Vec<(i32, u32)>,
+        saved_rust_installed: bool,
         saved_callback_installed: bool,
     }
 
     impl UiTriggerTableGuard {
         pub(super) fn snapshot() -> Self {
+            let (saved_rust_entries, saved_rust_installed) = rust_ui_triggers::snapshot();
             Self {
-                saved_entries: read_all_entries(),
-                saved_installed: get_from_memory::<u8>(module_address(GLOBAL_TRIGGER_INSTALLED_RVA)),
+                saved_vanilla_entries: read_all_entries(),
+                saved_vanilla_installed: get_from_memory::<u8>(module_address(GLOBAL_TRIGGER_INSTALLED_RVA)),
+                saved_rust_entries,
+                saved_rust_installed,
                 saved_callback_installed: callback_is_installed(),
             }
         }
 
-        /// Ensures `id` has a node in the trigger table (inserting it via vanilla's `checkTriggerEle` with the
-        /// installed byte set to 1 so no callback is added) and sets its value word to `value`.
-        pub(super) fn seed(&self, id: i32, value: u32) {
+        /// Seeds `id` in vanilla's table (`0x63e360`) with `0x63e370 = 1`.
+        pub(super) fn seed_vanilla(&self, id: i32, value: u32) {
             save_to_memory(module_address(GLOBAL_TRIGGER_INSTALLED_RVA), 1u8);
             if find_node(id).is_none() {
                 unsafe { CHECK_TRIGGER_ELE.vanilla()(id) };
@@ -549,9 +571,19 @@ mod ui_trigger_table {
             }
         }
 
-        /// Reads the current value for `id` in the trigger table, or `None` if no node exists.
-        pub(super) fn read(&self, id: i32) -> Option<u32> {
+        /// Reads the current value for `id` in vanilla's table (`0x63e360`), or `None` if absent.
+        pub(super) fn read_vanilla(&self, id: i32) -> Option<u32> {
             find_node(id).map(|node| get_from_memory::<u32>(node + NODE_VALUE))
+        }
+
+        /// Seeds `id` in Rust's UI trigger table with `callback_installed = true`.
+        pub(super) fn seed_port(&self, id: i32, value: u32) {
+            rust_ui_triggers::seed_entry(id, value);
+        }
+
+        /// Reads the current value for `id` in Rust's UI trigger table, or `None` if absent.
+        pub(super) fn read_port(&self, id: i32) -> Option<u32> {
+            rust_ui_triggers::read_entry(id)
         }
     }
 
@@ -559,10 +591,11 @@ mod ui_trigger_table {
         fn drop(&mut self) {
             let tree = module_address(CHANGED_ELEMENTS_RVA);
             unsafe { clear_tree(tree, 4, CHANGED_ELEMENTS_ERASE_SUBTREE) };
-            for &(id, value) in &self.saved_entries {
-                self.seed(id, value);
+            for &(id, value) in &self.saved_vanilla_entries {
+                self.seed_vanilla(id, value);
             }
-            save_to_memory(module_address(GLOBAL_TRIGGER_INSTALLED_RVA), self.saved_installed);
+            save_to_memory(module_address(GLOBAL_TRIGGER_INSTALLED_RVA), self.saved_vanilla_installed);
+            rust_ui_triggers::restore(&self.saved_rust_entries, self.saved_rust_installed);
             if !self.saved_callback_installed && callback_is_installed() {
                 unsafe {
                     REMOVE_GLOBAL_TRIGGER.hooked()(
@@ -741,13 +774,13 @@ pub(crate) fn run_ztscenarioeval_eval10_ui_test(failure_log: &mut Option<std::fs
             let case = Case { rulea: RULEA_UI_ELEMENT, ruleb, arga: element_id, argb: 0, value: 9 };
             fixture.set(case, 0, 0);
 
-            table_guard.seed(element_id, seed_value);
-            let real = run_real(fixture.goal);
-            let real_after = table_guard.read(element_id);
+            table_guard.seed_vanilla(element_id, seed_value);
+            let real = ui_trigger_table::with_ui_triggers_off(|| run_real(fixture.goal));
+            let real_after = table_guard.read_vanilla(element_id);
 
-            table_guard.seed(element_id, seed_value);
+            table_guard.seed_port(element_id, seed_value);
             let port = run_port(fixture.goal);
-            let port_after = table_guard.read(element_id);
+            let port_after = table_guard.read_port(element_id);
 
             if real != port || real != expected_result {
                 failures.push(format!(
@@ -815,13 +848,13 @@ pub(crate) fn run_ztscenarioeval_eval11_listbox_test(failure_log: &mut Option<st
     let mut compare_eval11 = |label: &str, case: Case, seed_value: u32, expected_result: i32, expected_after: u32| {
         fixture.set(case, 0, 0);
 
-        table_guard.seed(listbox.id, seed_value);
-        let real = run_real(fixture.goal);
-        let real_after = table_guard.read(listbox.id);
+        table_guard.seed_vanilla(listbox.id, seed_value);
+        let real = ui_trigger_table::with_ui_triggers_off(|| run_real(fixture.goal));
+        let real_after = table_guard.read_vanilla(listbox.id);
 
-        table_guard.seed(listbox.id, seed_value);
+        table_guard.seed_port(listbox.id, seed_value);
         let port = run_port(fixture.goal);
-        let port_after = table_guard.read(listbox.id);
+        let port_after = table_guard.read_port(listbox.id);
 
         if real != port || real != expected_result {
             failures.push(format!("{label} (EVAL): real {real}, port {port}, expected {expected_result}"));
@@ -832,13 +865,13 @@ pub(crate) fn run_ztscenarioeval_eval11_listbox_test(failure_log: &mut Option<st
             ));
         }
 
-        table_guard.seed(listbox.id, seed_value);
-        let real_arm = run_arm_real(RULEA_LIST_BOX, fixture.goal);
-        let real_arm_after = table_guard.read(listbox.id);
+        table_guard.seed_vanilla(listbox.id, seed_value);
+        let real_arm = ui_trigger_table::with_ui_triggers_off(|| run_arm_real(RULEA_LIST_BOX, fixture.goal));
+        let real_arm_after = table_guard.read_vanilla(listbox.id);
 
-        table_guard.seed(listbox.id, seed_value);
+        table_guard.seed_port(listbox.id, seed_value);
         let port_arm = run_arm(RULEA_LIST_BOX, fixture.goal);
-        let port_arm_after = table_guard.read(listbox.id);
+        let port_arm_after = table_guard.read_port(listbox.id);
 
         if real_arm != port_arm || real_arm != Some(expected_result as u32 as i64) {
             failures.push(format!(

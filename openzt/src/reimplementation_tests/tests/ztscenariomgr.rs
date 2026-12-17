@@ -23,6 +23,7 @@ use openzt_detour::generated::{
     standalone::{FCLOSE, FOPEN, OPERATOR_NEW},
     ztmarketingmgr::LOAD_CONFIGURATIONS,
     ztresearchmgr::{CLEAR_BRANCHES, LOAD_BRANCHES},
+    ztscenariogoal::RESTORE_UI,
     ztscenariomgr::{ADD_CASH, BEGIN_SCENARIO, COMMON_SETUP, DESTRUCTOR, END_SCENARIO, PREPARE_SCENARIO, RESUME_SCENARIO, SET_CASH},
     ztui_expansionselect::{ENABLE_EXPANSION_ID, SET_EXPANSION_ID},
     ztworldmgr::{REMOVE_TRANSIENTS, RESTORE_ALL_TANK_OWNED_TRANSIENTS, SAVE as ZTWORLDMGR_SAVE},
@@ -58,6 +59,7 @@ use crate::{
     ztscenario::{
         display::restore_ui,
         manager::{add_goal, mgr_offsets, slot, tree_next},
+        ui_triggers::live_support as ui_triggers_support,
         ztscenariomgr::{free_extra_configs, live_support},
     },
 };
@@ -895,7 +897,30 @@ fn snapshot_ambients() -> Vec<(u32, u32)> {
         .collect()
 }
 
-fn snapshot_ui_trigger_table() -> Vec<(i32, u32)> {
+fn is_zt_and_ui_trigger_detour(module_path: &str, _name: &str) -> bool {
+    module_path.contains("::ztscenario::ztscenariomgr::")
+        || module_path.contains("::ztscenario::ui_triggers")
+        || module_path.contains("::ztscenario::display::")
+}
+
+fn with_zt_and_ui_triggers<R>(port: bool, body: impl FnOnce() -> R) -> R {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            detour_toggles::set_enabled(true, is_zt_and_ui_trigger_detour);
+        }
+    }
+    let _restore = (!port).then(|| {
+        detour_toggles::set_enabled(false, is_zt_and_ui_trigger_detour);
+        Restore
+    });
+    body()
+}
+
+fn snapshot_ui_trigger_table(port: bool) -> Vec<(i32, u32)> {
+    if port {
+        return ui_triggers_support::snapshot().0;
+    }
     let table = module_address(CHANGED_ELEMENTS_RVA);
     let head = get_from_memory::<u32>(table);
     if head == 0 {
@@ -952,7 +977,10 @@ impl CommonSetupWorldGuard {
     }
 
     pub(super) fn reload_clean(&mut self) -> bool {
-        unsafe { restore_ui() };
+        unsafe {
+            RESTORE_UI.vanilla()();
+            restore_ui();
+        }
         if self.marketing_dangling {
             // `ZTMarketingMgr::clearConfigurations` frees `marketing_ptr` without nulling it; null it before
             // `run_load_live_zoo` so `ZTMarketingMgr::load` does not dereference freed memory.
@@ -1123,7 +1151,7 @@ id=5054
             unlock_entity_recorder::begin_capture();
             ui_click_recorder::begin_capture();
 
-            with_zt(port, || unsafe {
+            with_zt_and_ui_triggers(port, || unsafe {
                 COMMON_SETUP.hooked()(mgr as *const u32, c"start".as_ptr(), c"triggers".as_ptr());
             });
 
@@ -1152,7 +1180,7 @@ id=5054
                 keys,
                 unlocks,
                 clicks,
-                ui_trigger_entries: snapshot_ui_trigger_table(),
+                ui_trigger_entries: snapshot_ui_trigger_table(port),
             });
         }
 
