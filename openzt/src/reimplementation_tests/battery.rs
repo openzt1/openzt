@@ -1432,6 +1432,10 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSCENARIODISPLAY_SET_ICONS_REAL_VS_PORT", run: tests::ztscenariodisplay::run_ztscenariodisplay_set_icons_test },
             RegisteredTest { name: "ZTSCENARIODISPLAY_MULTI_TRIGGER_REAL_VS_PORT", run: tests::ztscenariodisplay::run_ztscenariodisplay_multi_trigger_test },
             RegisteredTest { name: "ZTSCENARIODISPLAY_RESTORE_UI_REAL_VS_PORT", run: tests::ztscenariodisplay::run_ztscenariodisplay_restore_ui_test },
+            RegisteredTest { name: "ZTSCENARIOUITRIGGERS_DETOURS_ENABLED", run: tests::ztscenariouitriggers::run_ztscenariouitriggers_detours_enabled_test },
+            RegisteredTest { name: "ZTSCENARIOUITRIGGERS_CHECK_AND_CLICK_REAL_VS_PORT", run: tests::ztscenariouitriggers::run_ztscenariouitriggers_check_and_click_test },
+            RegisteredTest { name: "ZTSCENARIOUITRIGGERS_GRAY_HIDE_REAL_VS_PORT", run: tests::ztscenariouitriggers::run_ztscenariouitriggers_gray_hide_test },
+            RegisteredTest { name: "ZTSCENARIOUITRIGGERS_HANDLE_ELE_DISABLE_REAL_VS_PORT", run: tests::ztscenariouitriggers::run_ztscenariouitriggers_handle_ele_disable_test },
             RegisteredTest { name: "ZTMAPVIEW_CHECK_TANK_PLACEMENT_REAL_VS_PORT", run: tests::ztmapview::run_ztmapview_check_tank_placement_test },
         // ZTShowScriptMgr/ZTShow live coverage: all three need a real, loaded zoo - Group 1
         // (ADD_SCRIPT/CHECK_PENDING_SCRIPTS) needs a live GLOBAL_ZTGameMgr for GET_DATE, Groups 2/3

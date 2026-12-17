@@ -14,6 +14,7 @@ pub(crate) mod goals;
 pub(crate) mod manager;
 pub(crate) mod state;
 pub(crate) mod triggers;
+pub(crate) mod ui_triggers;
 pub(crate) mod ztscenariomgr;
 
 use crate::globals::globals;
@@ -191,6 +192,7 @@ pub fn init() {
     manager::init();
     ztscenariomgr::init();
     display::init();
+    ui_triggers::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]
