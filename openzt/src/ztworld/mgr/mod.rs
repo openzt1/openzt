@@ -16,6 +16,7 @@ pub mod membership_and_lifecycle;
 pub mod registries_and_shows;
 pub mod sweeps_and_placement;
 pub mod types_and_lookups;
+pub mod update_and_events;
 pub mod ztworldmgr;
 pub use ztworldmgr::*;
 
@@ -26,6 +27,7 @@ pub fn init_detours() {
     membership_and_lifecycle::init_detours();
     registries_and_shows::init_detours();
     sweeps_and_placement::init_detours();
+    update_and_events::init_detours();
 }
 
 #[cfg(feature = "reimplementation-tests")]
@@ -35,6 +37,7 @@ pub(crate) mod live_support {
         status.extend(super::membership_and_lifecycle::detour_status());
         status.extend(super::registries_and_shows::detour_status());
         status.extend(super::sweeps_and_placement::detour_status());
+        status.extend(super::update_and_events::detour_status());
         status
     }
 }

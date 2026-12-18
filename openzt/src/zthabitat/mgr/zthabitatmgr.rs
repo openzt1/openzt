@@ -2983,10 +2983,10 @@ impl ZTHabitatMgr {
 
         let world_ptr = globals().ztworldmgr_ptr() as u32;
         if smile {
-            unsafe { PLAY_SMILE_SOUND_1.original()(world_ptr as *const u32) };
+            unsafe { PLAY_SMILE_SOUND_1.hooked()(world_ptr as *const u32) };
         }
         if frown {
-            unsafe { PLAY_FROWN_SOUND_1.original()(world_ptr as *const u32) };
+            unsafe { PLAY_FROWN_SOUND_1.hooked()(world_ptr as *const u32) };
         }
     }
 

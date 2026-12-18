@@ -1,8 +1,8 @@
-//! Compares `BFWorldMgr` & `ZTWorldMgr` Stages 1–4 ports (`types_and_lookups.rs`,
-//! `membership_and_lifecycle.rs`, `registries_and_shows.rs`, and `sweeps_and_placement.rs`)
-//! against real vanilla.
+//! Compares `BFWorldMgr` & `ZTWorldMgr` Stages 1–5 ports (`types_and_lookups.rs`,
+//! `membership_and_lifecycle.rs`, `registries_and_shows.rs`, `sweeps_and_placement.rs`,
+//! and `update_and_events.rs`) against real vanilla.
 //!
-//! - `BFWORLDMGR_DETOURS_ENABLED`: all 57 Stage 1–4 detours are installed.
+//! - `BFWORLDMGR_DETOURS_ENABLED`: all 64 Stage 1–5 detours are installed.
 //! - `BFWORLDMGR_LOOKUPS_LIVE`: compares `.vanilla()` vs `.hooked()` on the live `GLOBAL_ZTWorldMgr`
 //!   for `getType`, `getDefaultType`, `findTypes`, `getUnit`, `getEntity`, `getEntityReverse`, and
 //!   `verifyEntity`.
@@ -38,15 +38,16 @@ use openzt_detour::generated::{
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     ztapp::GET_APP,
     ztworldmgr::{
-        ADD_TO_ALL_BUILDING_LISTS, ADD_TO_BUILDING_LIST, ADD_TO_GAWK_SCENERY_LIST, ADD_TO_OBJECT_LIST,
+        ADD_AMBIENT_EFFECT, ADD_TO_ALL_BUILDING_LISTS, ADD_TO_BUILDING_LIST, ADD_TO_GAWK_SCENERY_LIST, ADD_TO_OBJECT_LIST,
         BOX_UP_AND_FIND_APLACE_FOR_ANIMAL, CHECK_ADJACENT_ELECTRIC_FENCE_TO_TILE_IN_DIRECTION, CREATE_SCENERY,
         FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL, FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE, FIND_APLACE_FOR_STAFF_MEMBER,
         FIND_NEAREST_UNSEEN_STARTING_SHOW, GET_ATTRACTIONS, GET_BUILDING_LIST, GET_GAWK_SCENERY, GET_GRANDSTANDS_UPKEEP,
         GET_NEED_FROM_INDEX, GET_NEED_INDEX, GET_NUM_SITES, GET_STAFF_LIST, GUESTICIDE, HEAL_ALL_FENCES, INIT_BUILDING_MAP,
-        PLAY_SHOW_SOUND, REMOVE_ALL_TANK_OWNED_TRANSIENTS, REMOVE_ALL_WATER_EFFECTS, REMOVE_FROM_ALL_BUILDING_LISTS,
+        LISTEN, PLAY_FROWN_SOUND_0, PLAY_FROWN_SOUND_1, PLAY_SHOW_SOUND, PLAY_SMILE_SOUND_0, PLAY_SMILE_SOUND_1,
+        REMOVE_ALL_TANK_OWNED_TRANSIENTS, REMOVE_ALL_WATER_EFFECTS, REMOVE_FROM_ALL_BUILDING_LISTS,
         REMOVE_FROM_BUILDING_LIST, REMOVE_FROM_GAWK_SCENERY_LIST, REMOVE_FROM_MEMBER_LISTS, REMOVE_FROM_OBJECT_LIST,
         REMOVE_TRANSIENTS, RESET_ANIMAL_COUNTS, RESET_GUESTS_WITHOUT_REMOVING, RESET_SCENERY, RESTORE_ALL_TANK_OWNED_TRANSIENTS,
-        RUBBLE_ALL_CARS, SATISFIES, UPDATE_SHOW_ASSOCIATIONS,
+        RUBBLE_ALL_CARS, SATISFIES, UPDATE, UPDATE_SHOW_ASSOCIATIONS,
     },
 };
 use tracing::error;
@@ -2011,6 +2012,376 @@ pub(crate) fn run_ztworldmgr_placement_and_fence_live_test(failure_log: &mut Opt
         compare(&mut failures, "findStaffPlace ret", r_st, p_st);
         compare(&mut failures, "findStaffPlace world_pos", &st_r[0x130..0x13c], &st_p[0x130..0x13c]);
         compare(&mut failures, "findStaffPlace log", r_st_log, p_st_log);
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Stage 5 live comparison test: `addAmbientEffect` and `update` (play-time advance,
+/// `updateAmbientEntities`, water-effect aging/recount/placement with pinned LCG, and listener
+/// `listen`/`cleanupEvents` dispatch).
+pub(crate) fn run_ztworldmgr_update_and_effects_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTWORLDMGR_UPDATE_AND_EFFECTS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+
+    const RVA_GAME_RNG: u32 = 0x0023_8060;
+    const RVA_CAST_ZTAMBIENTTYPE: u32 = 0x0023_8740;
+    const RVA_WATER_RECOUNT_TIMER: u32 = 0x0023_94d0;
+    const RVA_WATER_PLACE_TIMER: u32 = 0x0023_94d4;
+    const RVA_WATER_TILE_COUNT: u32 = 0x0023_94d8;
+
+    thread_local! {
+        static UPD_LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        static AMBIENT_TYPE_PTR: Cell<u32> = const { Cell::new(0) };
+        static NON_AMBIENT_TYPE_PTR: Cell<u32> = const { Cell::new(0) };
+        static CREATED_ENT_PTR: Cell<u32> = const { Cell::new(0) };
+        static ADD_ENT_RET: Cell<u32> = const { Cell::new(1) };
+        static ADD_TRANSIENT_RET: Cell<u32> = const { Cell::new(1) };
+    }
+
+    unsafe extern "thiscall" fn syn_get_type(_this: *const u32, id: i32) -> u32 {
+        match id {
+            100 => AMBIENT_TYPE_PTR.with(|p| p.get()),
+            200 => NON_AMBIENT_TYPE_PTR.with(|p| p.get()),
+            _ => 0,
+        }
+    }
+    unsafe extern "thiscall" fn syn_is_ambient_true(_this: *const u32, tag: *const u32) -> u8 {
+        if tag as u32 == get_module_base("zoo.exe") as u32 + RVA_CAST_ZTAMBIENTTYPE { 1 } else { 0 }
+    }
+    unsafe extern "thiscall" fn syn_is_ambient_false(_this: *const u32, _tag: *const u32) -> u8 {
+        0
+    }
+    unsafe extern "thiscall" fn syn_type_create(_this: *const u32, flags: u32) -> u32 {
+        UPD_LOG.with(|l| l.borrow_mut().push(format!("create({flags})")));
+        CREATED_ENT_PTR.with(|p| p.get())
+    }
+    unsafe extern "thiscall" fn syn_add_entity(_this: *const u32, ent: *const u32) -> u32 {
+        UPD_LOG.with(|l| l.borrow_mut().push(format!("addEntity({:#x})", ent as u32)));
+        ADD_ENT_RET.with(|r| r.get())
+    }
+    unsafe extern "thiscall" fn syn_add_transient(_this: *const u32, ent: *const u32, tile: *const u32) -> u32 {
+        let hab_mgr = get_from_memory::<u32>(get_module_base("zoo.exe") as u32 + 0x0023_805c);
+        let sup = if hab_mgr != 0 { get_from_memory::<u8>(hab_mgr + 0x6d) } else { 0xff };
+        UPD_LOG.with(|l| l.borrow_mut().push(format!("addTransient({:#x},{:#x},sup={sup})", ent as u32, tile as u32)));
+        ADD_TRANSIENT_RET.with(|r| r.get())
+    }
+    unsafe extern "thiscall" fn syn_scalar_dtor(this: *const u32, flag: u8) -> *const u32 {
+        UPD_LOG.with(|l| l.borrow_mut().push(format!("dtor({flag})")));
+        this
+    }
+    unsafe extern "thiscall" fn syn_validate_pos(_this: *const u32, flag: u8) {
+        UPD_LOG.with(|l| l.borrow_mut().push(format!("validatePos({flag})")));
+    }
+    unsafe extern "thiscall" fn syn_water_retire(_this: *const u32, a: u32, b: u32) {
+        let hab_mgr = get_from_memory::<u32>(get_module_base("zoo.exe") as u32 + 0x0023_805c);
+        let sup = if hab_mgr != 0 { get_from_memory::<u8>(hab_mgr + 0x6d) } else { 0xff };
+        UPD_LOG.with(|l| l.borrow_mut().push(format!("waterRetire({a},{b},sup={sup})")));
+    }
+    unsafe extern "thiscall" fn syn_listener_listen(_this: *const u32) {
+        UPD_LOG.with(|l| l.borrow_mut().push("listen()".to_string()));
+    }
+    unsafe extern "thiscall" fn syn_listener_cleanup(_this: *const u32) {
+        UPD_LOG.with(|l| l.borrow_mut().push("cleanupEvents()".to_string()));
+    }
+
+    let mut vt_amb_type = [0u32; 16];
+    vt_amb_type[0x1c / 4] = syn_is_ambient_true as *const () as u32;
+    vt_amb_type[0x24 / 4] = syn_type_create as *const () as u32;
+    let mut vt_non_amb_type = [0u32; 16];
+    vt_non_amb_type[0x1c / 4] = syn_is_ambient_false as *const () as u32;
+
+    let mut amb_type = Box::new([0u32; 0x50]);
+    amb_type[0] = vt_amb_type.as_ptr() as u32;
+    amb_type[0x10c / 4] = 5; // spawn interval = 5 seconds
+    let mut non_amb_type = Box::new([0u32; 0x50]);
+    non_amb_type[0] = vt_non_amb_type.as_ptr() as u32;
+
+    AMBIENT_TYPE_PTR.with(|p| p.set(amb_type.as_ptr() as u32));
+    NON_AMBIENT_TYPE_PTR.with(|p| p.set(non_amb_type.as_ptr() as u32));
+
+    let mut world_vt = [0u32; 16];
+    world_vt[0x0c / 4] = syn_get_type as *const () as u32;
+    world_vt[0x18 / 4] = syn_add_entity as *const () as u32;
+    world_vt[0x30 / 4] = syn_add_transient as *const () as u32;
+
+    // 1. addAmbientEffect: valid ambient type, non-ambient type, unknown ID (grows vector across reallocations).
+    {
+        let mut fake_r = FakeObject::<class::ZtWorldMgr>::new();
+        let mut fake_p = FakeObject::<class::ZtWorldMgr>::new();
+        fake_r[0] = world_vt.as_ptr() as u32;
+        fake_p[0] = world_vt.as_ptr() as u32;
+
+        for id in [100, 200, 999, 100] {
+            unsafe { ADD_AMBIENT_EFFECT.vanilla()(fake_r.as_ptr() as *const u32, id) };
+            unsafe { ADD_AMBIENT_EFFECT.hooked()(fake_p.as_ptr() as *const u32, id) };
+        }
+
+        let read_pairs = |f: &FakeObject<class::ZtWorldMgr>| -> Vec<(u32, u32)> {
+            let start = f[0x20c / 4];
+            let end = f[0x210 / 4];
+            let mut out = Vec::new();
+            let mut cur = start;
+            while cur < end {
+                out.push((get_from_memory::<u32>(cur), get_from_memory::<u32>(cur + 4)));
+                cur += 8;
+            }
+            out
+        };
+        let r_pairs = read_pairs(&fake_r);
+        let p_pairs = read_pairs(&fake_p);
+        compare(&mut failures, "addAmbientEffect pairs", r_pairs, p_pairs);
+
+        // Free PoolAlloc buffers allocated by the test fixtures.
+        for f in [&fake_r, &fake_p] {
+            let start = f[0x20c / 4];
+            let cap_end = f[0x214 / 4];
+            if start != 0 {
+                unsafe { POOLALLOC_DEALLOCATE.original()(start as *const u32, cap_end - start) };
+            }
+        }
+    }
+
+    // 2. update(): play_time, updateAmbientEntities (addEntity true/false), water aging/recount/place, listener dispatch.
+    {
+        let saved_rng: u32 = get_from_memory(base + RVA_GAME_RNG);
+        let saved_recount: i32 = get_from_memory(base + RVA_WATER_RECOUNT_TIMER);
+        let saved_place: i32 = get_from_memory(base + RVA_WATER_PLACE_TIMER);
+        let saved_count: i32 = get_from_memory(base + RVA_WATER_TILE_COUNT);
+
+        let mut ent_vt = [0u32; 0x30];
+        ent_vt[0x18 / 4] = syn_scalar_dtor as *const () as u32;
+        ent_vt[0x84 / 4] = syn_validate_pos as *const () as u32;
+        ent_vt[0xa8 / 4] = syn_water_retire as *const () as u32;
+
+        let mut fake_ent = Box::new([0u8; 0x160]);
+        fake_ent[0..4].copy_from_slice(&(ent_vt.as_ptr() as u32).to_le_bytes());
+        fake_ent[0x128..0x12c].copy_from_slice(&(amb_type.as_ptr() as u32).to_le_bytes());
+        CREATED_ENT_PTR.with(|p| p.set(fake_ent.as_ptr() as u32));
+
+        let mut listener_vt = [0u32; 8];
+        listener_vt[0x10 / 4] = syn_listener_listen as *const () as u32;
+        listener_vt[0x14 / 4] = syn_listener_cleanup as *const () as u32;
+
+        // 3x3 all-water tile grid so centre (1,1) has water neighbors on all 4 sides.
+        const W: usize = 3;
+        const H: usize = 3;
+        const TSZ: usize = 0x8c;
+        let mut tiles = vec![0u8; W * H * TSZ];
+        for y in 0..H {
+            for x in 0..W {
+                let off = (y * W + x) * TSZ;
+                tiles[off + 0x34..off + 0x38].copy_from_slice(&(x as i32).to_le_bytes());
+                tiles[off + 0x38..off + 0x3c].copy_from_slice(&(y as i32).to_le_bytes());
+                tiles[off + 0x83] = 1; // water flag
+            }
+        }
+
+        // Empty ZTHabitatMgr so ZTHabitatMgr::update is a fast no-op.
+        let fake_hab_mgr = FakeObject::<class::ZtHabitatMgr>::new();
+        let _hab_guard = GlobalOverride::install(global::ZT_HABITAT_MGR, &fake_hab_mgr);
+
+        let mut run_update_case = |use_hooked: bool, add_ent_ok: bool| -> (u32, u32, [u32; 4], i32, i32, i32, u32, Vec<String>) {
+            save_to_memory(base + RVA_GAME_RNG, 0x1234_5678u32);
+            save_to_memory(base + RVA_WATER_RECOUNT_TIMER, 2900i32);
+            save_to_memory(base + RVA_WATER_PLACE_TIMER, 600i32);
+            save_to_memory(base + RVA_WATER_TILE_COUNT, 0i32);
+
+            ADD_ENT_RET.with(|r| r.set(u32::from(add_ent_ok)));
+            ADD_TRANSIENT_RET.with(|r| r.set(1));
+
+            // Two water-effect slots: slot 0 will expire (3900 + 250 > 4000) and retire; slot 1 is already expired with null ptr so placeWaterEffect can reuse it!
+            let mut water_slots = [3900u32, fake_ent.as_ptr() as u32, 4100u32, 0u32];
+            let mut amb_slots = [0u32, amb_type.as_ptr() as u32];
+
+            let mut fake_world = FakeObject::<class::ZtWorldMgr>::new();
+            fake_world[0] = world_vt.as_ptr() as u32;
+            fake_world[0x34 / 4] = W as u32;
+            fake_world[0x38 / 4] = H as u32;
+            fake_world[0x40 / 4] = tiles.as_mut_ptr() as u32;
+            fake_world[0xb0 / 4] = listener_vt.as_ptr() as u32;
+            fake_world[0x1f0 / 4] = 1; // animated_water = 1
+            fake_world[0x1f4 / 4] = amb_type.as_ptr() as u32; // pre-cached water_effect_type
+            fake_world[0x1f8 / 4] = water_slots.as_mut_ptr() as u32;
+            fake_world[0x1fc / 4] = water_slots.as_mut_ptr() as u32 + 16;
+            fake_world[0x200 / 4] = fake_world[0x1fc / 4];
+            fake_world[0x204 / 4] = 4; // play_time_seconds = 4
+            fake_world[0x208 / 4] = 900; // play_time_ms = 900 -> +250ms => 5s 150ms (triggers interval=5!)
+            fake_world[0x20c / 4] = amb_slots.as_mut_ptr() as u32;
+            fake_world[0x210 / 4] = amb_slots.as_mut_ptr() as u32 + 8;
+            fake_world[0x214 / 4] = fake_world[0x210 / 4];
+
+            let _world_guard = GlobalOverride::install(global::ZT_WORLD_MGR, &fake_world);
+            UPD_LOG.with(|l| l.borrow_mut().clear());
+            if use_hooked {
+                unsafe { UPDATE.hooked()(fake_world.as_ptr() as *const u32, 250) };
+            } else {
+                unsafe { UPDATE.vanilla()(fake_world.as_ptr() as *const u32, 250) };
+            }
+            let log = UPD_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+            (
+                fake_world[0x204 / 4],
+                fake_world[0x208 / 4],
+                water_slots,
+                get_from_memory::<i32>(base + RVA_WATER_RECOUNT_TIMER),
+                get_from_memory::<i32>(base + RVA_WATER_PLACE_TIMER),
+                get_from_memory::<i32>(base + RVA_WATER_TILE_COUNT),
+                get_from_memory::<u32>(base + RVA_GAME_RNG),
+                log,
+            )
+        };
+
+        for add_ok in [true, false] {
+            let r = run_update_case(false, add_ok);
+            let p = run_update_case(true, add_ok);
+            compare(&mut failures, &format!("update(add_ok={add_ok})"), r, p);
+        }
+
+        save_to_memory(base + RVA_GAME_RNG, saved_rng);
+        save_to_memory(base + RVA_WATER_RECOUNT_TIMER, saved_recount);
+        save_to_memory(base + RVA_WATER_PLACE_TIMER, saved_place);
+        save_to_memory(base + RVA_WATER_TILE_COUNT, saved_count);
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Stage 5 live comparison test: `playSmileSound_0/1`, `playFrownSound_0/1`, and `listen`.
+pub(crate) fn run_ztworldmgr_listen_and_sounds_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTWORLDMGR_LISTEN_AND_SOUNDS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+
+    thread_local! {
+        static SND_LOG: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+        static EVENTS_TO_INJECT: RefCell<Vec<[u32; 7]>> = const { RefCell::new(Vec::new()) };
+        static AIMGR_EVENTS: RefCell<Vec<[u32; 8]>> = const { RefCell::new(Vec::new()) };
+    }
+
+    unsafe extern "thiscall" fn syn_snd_play(this: *const u32) {
+        SND_LOG.with(|l| l.borrow_mut().push(this as u32));
+    }
+
+    // 1. playSmileSound_0/1 and playFrownSound_0/1: exact SNDSound subobject `this` + recorder intercept.
+    {
+        let mut snd_vt = [0u32; 16];
+        snd_vt[0x2c / 4] = syn_snd_play as *const () as u32;
+        let mut fake = FakeObject::<class::ZtWorldMgr>::new();
+        fake[0x1e0 / 4] = snd_vt.as_ptr() as u32;
+        fake[0x1e8 / 4] = snd_vt.as_ptr() as u32;
+
+        let run_all = |use_hooked: bool| -> Vec<u32> {
+            SND_LOG.with(|l| l.borrow_mut().clear());
+            if use_hooked {
+                unsafe {
+                    PLAY_SMILE_SOUND_0.hooked()(fake.as_ptr() as *const u32);
+                    PLAY_SMILE_SOUND_1.hooked()(fake.as_ptr() as *const u32);
+                    PLAY_FROWN_SOUND_0.hooked()(fake.as_ptr() as *const u32);
+                    PLAY_FROWN_SOUND_1.hooked()(fake.as_ptr() as *const u32);
+                }
+            } else {
+                unsafe {
+                    PLAY_SMILE_SOUND_0.vanilla()(fake.as_ptr() as *const u32);
+                    PLAY_SMILE_SOUND_1.vanilla()(fake.as_ptr() as *const u32);
+                    PLAY_FROWN_SOUND_0.vanilla()(fake.as_ptr() as *const u32);
+                    PLAY_FROWN_SOUND_1.vanilla()(fake.as_ptr() as *const u32);
+                }
+            }
+            SND_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()))
+        };
+        let r_snd = run_all(false);
+        let p_snd = run_all(true);
+        compare(&mut failures, "playSmile/FrownSound calls", r_snd, p_snd);
+
+        // Verify generate_faces_recorder captures all 4 hooked calls without calling SNDSound::play.
+        crate::reimplementation_tests::generate_faces_recorder::begin_capture(false);
+        let captured_snd = run_all(true);
+        let recorded = crate::reimplementation_tests::generate_faces_recorder::end_capture();
+        compare(&mut failures, "recorder suppresses SNDSound::play", captured_snd.len(), 0usize);
+        compare(&mut failures, "recorder captured 4 sound events", recorded.len(), 4usize);
+    }
+
+    // 2. listen(): compare vanilla vs hooked on synthetic events (0x2713 -> 0x2712, 0x2715 with & without 0x2717, 0x2717).
+    {
+        unsafe extern "thiscall" fn syn_get_events(_this: *const u32, vec_ptr: *const u32) {
+            EVENTS_TO_INJECT.with(|ev| {
+                let borrow = ev.borrow();
+                let start = borrow.as_ptr() as u32;
+                let end = start + (borrow.len() * 0x1c) as u32;
+                save_to_memory(vec_ptr as u32, start);
+                save_to_memory(vec_ptr as u32 + 4, end);
+                save_to_memory(vec_ptr as u32 + 8, end);
+            });
+        }
+        unsafe extern "thiscall" fn syn_aimgr_send(
+            _this: *const u32,
+            a: u32,
+            b: u32,
+            c: u32,
+            d: u32,
+            e: u32,
+            f: u32,
+            g: u32,
+            h: u32,
+        ) {
+            AIMGR_EVENTS.with(|v| v.borrow_mut().push([a, b, c, d, e, f, g, h]));
+        }
+
+        let mut ai_listener_vt = [0u32; 8];
+        ai_listener_vt[0x04 / 4] = syn_aimgr_send as *const () as u32;
+        let mut fake_ai = FakeObject::<class::ZtAiMgr>::new();
+        fake_ai[0x08 / 4] = ai_listener_vt.as_ptr() as u32;
+        let _ai_guard = GlobalOverride::install(global::ZT_AI_MGR, &fake_ai);
+
+        // Empty ZTShowMgr so getShowInfo returns null cleanly.
+        let fake_show_mgr = FakeObject::<class::ZtShowMgr>::new();
+        let _show_guard = GlobalOverride::install(global::ZT_SHOW_MGR, &fake_show_mgr);
+
+        let mut listener_vt = [0u32; 8];
+        listener_vt[0x08 / 4] = syn_get_events as *const () as u32;
+        let mut fake_world = FakeObject::<class::ZtWorldMgr>::new();
+        fake_world[0xb0 / 4] = listener_vt.as_ptr() as u32;
+        let listener_ptr = fake_world.as_ptr() as u32 + 0xb0;
+
+        let make_event = |show_id: u32, param_a: u32, param_b: u16, event_id: u16, age: u16| -> [u32; 7] {
+            [
+                0,
+                0,
+                show_id,
+                0,
+                param_a,
+                (param_b as u32) | ((event_id as u32) << 16),
+                age as u32,
+            ]
+        };
+
+        // Case A: 0x2715 (without 0x2717), 0x2711 (dropped: no show_info), stale 0x2715 (age=2, skipped).
+        let batch_a = vec![
+            make_event(7, 0x1234, 5, 0x2715, 0),
+            make_event(7, 0, 0, 0x2711, 0),
+            make_event(7, 99, 0, 0x2715, 2),
+        ];
+        // Case B: 0x2715 + 0x2717 for same show_id (7) -> both trigger 0x2736 instead of 0x2735.
+        let batch_b = vec![
+            make_event(7, 0x1234, 5, 0x2715, 0),
+            make_event(7, 0, 0, 0x2717, 1),
+        ];
+
+        for (label, batch) in [("batch_a", batch_a), ("batch_b", batch_b)] {
+            EVENTS_TO_INJECT.with(|ev| *ev.borrow_mut() = batch);
+
+            AIMGR_EVENTS.with(|v| v.borrow_mut().clear());
+            unsafe { LISTEN.vanilla()(listener_ptr as *const u32) };
+            let r_ev = AIMGR_EVENTS.with(|v| std::mem::take(&mut *v.borrow_mut()));
+
+            AIMGR_EVENTS.with(|v| v.borrow_mut().clear());
+            unsafe { LISTEN.hooked()(listener_ptr as *const u32) };
+            let p_ev = AIMGR_EVENTS.with(|v| std::mem::take(&mut *v.borrow_mut()));
+
+            compare(&mut failures, &format!("listen({label}) events"), r_ev, p_ev);
+        }
+        let _ = base;
     }
 
     finish_test(test_name, failures, failure_log)

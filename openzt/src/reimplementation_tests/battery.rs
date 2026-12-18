@@ -578,6 +578,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTWORLDMGR_GAWK_OBJECT_SHOWS_LIVE", run: tests::bfworldmgr::run_ztworldmgr_gawk_object_shows_live_test },
             RegisteredTest { name: "ZTWORLDMGR_SWEEPS_LIVE", run: tests::bfworldmgr::run_ztworldmgr_sweeps_live_test },
             RegisteredTest { name: "ZTWORLDMGR_PLACEMENT_AND_FENCE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_placement_and_fence_live_test },
+            RegisteredTest { name: "ZTWORLDMGR_UPDATE_AND_EFFECTS_LIVE", run: tests::bfworldmgr::run_ztworldmgr_update_and_effects_live_test },
+            RegisteredTest { name: "ZTWORLDMGR_LISTEN_AND_SOUNDS_LIVE", run: tests::bfworldmgr::run_ztworldmgr_listen_and_sounds_live_test },
             RegisteredTest { name: "BFPATHFINDER_STORAGE", run: tests::bfpathfinder::run_bfpathfinder_storage_test },
             RegisteredTest { name: "BFPATHFINDER_MAKE_ID", run: tests::bfpathfinder::run_bfpathfinder_make_id_test },
             RegisteredTest { name: "BFPATHFINDER_FAILURE_CACHE", run: tests::bfpathfinder::run_bfpathfinder_failure_cache_test },
