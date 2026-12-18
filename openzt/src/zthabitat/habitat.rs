@@ -3916,6 +3916,23 @@ impl ZTHabitat {
         }
     }
 
+    /// Ports the average-happiness step between phases 3 and 4 of `ZTHabitat::recalculateCharacteristics`
+    /// (`ZTHabitat_recalculateCharacteristics.c`, the `field_0xe8` write): totals the happiness sum
+    /// (`record + 0x04`, accumulated from each occupant's `animal + 0x2a8` in [`Self::recalc_phase_1_2`]) of the
+    /// suitability record of every species in the found-species vector, finding or inserting a default record the way
+    /// vanilla's `map::operator[]` does, and stores `total / num_animals` in `avg_animal_happiness` (`+0xe8`), or `0`
+    /// when the habitat holds no animals. The vector is read as it stands after phase 3, so a neighbouring habitat's
+    /// species contribute their (zero) sums.
+    fn recalc_average_animal_happiness(&self, map_ptr: u32, found_species_vec: &VanillaVector<u32>) {
+        let mut total = 0i32;
+        for &species_type_ptr in found_species_vec.as_slice() {
+            let record_ptr = map_int_habitatsuitability_find_or_insert(map_ptr, get_from_memory(species_type_ptr + 0x1ec));
+            total = total.wrapping_add(get_from_memory::<i32>(record_ptr + 0x04));
+        }
+        let average = if self.num_animals == 0 { 0 } else { total.wrapping_div(self.num_animals) };
+        write_live!(self, avg_animal_happiness, average);
+    }
+
     /// Ports the nested/tank-habitat water-level pass (phase 5) of `ZTHabitat::
     /// recalculateCharacteristics` (`RECALCULATE_CHARACTERISTICS`, `0x00444827`) - see
     /// `zthabitat-recalculatecharacteristics-implementation-plan.md`'s Stage 4. Not yet called by
@@ -4225,6 +4242,7 @@ impl ZTHabitat {
         }
         let companion_species = found_species.as_slice().to_vec();
         self.recalc_phase_3(&mut found_species, old_species_found_count, old_num_animals);
+        self.recalc_average_animal_happiness(map_ptr, &found_species);
 
         let (histogram, overlap_tally, elevation_tally) = self.recalc_phase_4_terrain_census(found_species.as_ptr() as u32, map_ptr);
         let owned_tile_total = walk_tile_list(self.owned_tiles_ptr).count() as i32;

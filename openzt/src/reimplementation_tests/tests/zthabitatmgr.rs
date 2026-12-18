@@ -11987,7 +11987,7 @@ fn recalculate_characteristics_snapshot(ptr: u32) -> Vec<(String, u32)> {
     for off in [0x2d_u32, 0x2e, 0x2f, 0x30, 0x130, 0x131, 0x132] {
         out.push((format!("+{off:#x}"), get_from_memory::<u8>(ptr + off) as u32));
     }
-    for off in (0x94_u32..=0xa4).step_by(4).chain((0xa8..0xe8).step_by(4)).chain([0xf0, 0xf8, 0x138]) {
+    for off in (0x94_u32..=0xa4).step_by(4).chain((0xa8..=0xe8).step_by(4)).chain([0xf0, 0xf8, 0x138]) {
         out.push((format!("+{off:#x}"), get_from_memory::<u32>(ptr + off)));
     }
     for (name, off) in [("all_animals", 0x6c_u32), ("building_list", 0x78), ("surrounding_species", 0x13c)] {

@@ -497,6 +497,12 @@ fn game_time() -> u64 {
 
 /// Up to `limit` viewing areas, one per exhibit, that a guest would donate at: the tile and direction to look from.
 fn donation_spots(limit: usize) -> Result<Vec<(u32, u32)>, String> {
+    // A guest reads an exhibit's cached average animal happiness, which is only refreshed when the habitat is dirty. An
+    // exhibit last recalculated before its animals' happiness was set holds `0` until a game tick marks it dirty, so the
+    // dirty flag is set here and the first read recalculates.
+    for exhibit in exhibits() {
+        save_to_memory::<u8>(exhibit + 0x2d, 1);
+    }
     let everywhere = tiles();
     let probe = stand(Kind::Guest, everywhere[0])?;
     let mut spots = Vec::new();
@@ -531,7 +537,18 @@ fn donation_spots(limit: usize) -> Result<Vec<(u32, u32)>, String> {
         }
     }
     if spots.is_empty() {
-        return Err(format!("no spot would get a donation: {reached:?} probes reached an area, animals, happiness, room"));
+        let exhibit_detail: Vec<String> = exhibits()
+            .into_iter()
+            .map(|exhibit| {
+                let habitat = unsafe { ref_from_memory::<ZTHabitat>(exhibit) };
+                let animals: Vec<i32> = (habitat.all_animals_begin..habitat.all_animals_end)
+                    .step_by(4)
+                    .map(|slot| get_from_memory::<i32>(get_from_memory::<u32>(slot) + 0x2a8))
+                    .collect();
+                format!("{exhibit:#x} dirty {} average {} animal happiness {animals:?}", habitat.characteristics_dirty, habitat.avg_animal_happiness)
+            })
+            .collect();
+        return Err(format!("no spot would get a donation: {reached:?} probes reached an area, animals, happiness, room; exhibits: {exhibit_detail:?}"));
     }
     Ok(spots)
 }

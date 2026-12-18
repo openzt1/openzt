@@ -583,6 +583,12 @@ fn entity_words(entity: u32) -> Vec<u32> {
     (0..ZTSCENERY_SIZE as u32).step_by(4).filter(|&offset| offset != 0x124 && offset != 0x148).map(|offset| masked(word(entity + offset))).collect()
 }
 
+/// The same words unmasked, for asking whether one entity changed across a call. [`masked`] would hide a change to a word
+/// whose old and new values both fall in committed memory, which a `0xcdcdcdcd`-filled entity's words do under page heap.
+fn raw_entity_words(entity: u32) -> Vec<u32> {
+    (0..ZTSCENERY_SIZE as u32).step_by(4).filter(|&offset| offset != 0x124 && offset != 0x148).map(|offset| word(entity + offset)).collect()
+}
+
 /// `ZTSCENERY_ANIM_LIVE`: `forceDeadAnim`, `forceIdleAnim` from the dead state, and `setFoodUnits` on a dino-poo type (the
 /// animation and name swap), on standalone entities of live types, real against port. `update`'s mermaid replacement is not
 /// covered: it creates and hides world entities, and the zoo has no mermaid filter to start from.
@@ -606,13 +612,12 @@ pub(crate) fn run_ztscenery_anim_live_test(failure_log: &mut Option<std::fs::Fil
         let (r, p) = (alloc(), alloc());
         real::constructor(r, entity_type);
         real::constructor(p, entity_type);
-        let (before_dead, before_idle) = (entity_words(r), 0);
-        let _ = before_idle;
+        let before_dead = raw_entity_words(r);
         real::force_dead_anim(r);
         unsafe { FORCE_DEAD_ANIM.hooked()(p as *const std::ffi::c_void) };
         let label = format!("type {entity_type:#x}");
         compare_words(&mut failures, &format!("{label} forceDeadAnim"), &entity_words(r), &entity_words(p));
-        dead_changed += usize::from(entity_words(r) != before_dead);
+        dead_changed += usize::from(raw_entity_words(r) != before_dead);
         // Calling it again changes nothing.
         let settled = entity_words(p);
         unsafe { FORCE_DEAD_ANIM.hooked()(p as *const std::ffi::c_void) };

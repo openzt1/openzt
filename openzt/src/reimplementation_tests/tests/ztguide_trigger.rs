@@ -289,7 +289,9 @@ fn fake_following_guest(id: u32, state: u32, flag: u8, guide_id: u32) -> u32 {
 pub(crate) fn run_ztguide_trigger_real_follow_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use super::ztguest_checks::{install_hooks, FOLLOW_SANDBOX};
 
-    const GUEST_BYTES: usize = 0x400;
+    /// A fake guest is a `FakeObject<ZtGuest>`; snapshotting or restoring more than its size reads and writes the
+    /// neighbouring heap block.
+    const GUEST_BYTES: usize = crate::reimplementation_tests::vanilla_sizes::ZT_GUEST;
     const GUIDE_DESTINATION: u32 = 0x180;
     const GOAL_GUIDE_DUTIES: u32 = 0x76;
     let test_name = "ZTGUIDE_TRIGGER_REAL_FOLLOW_LIVE";
@@ -367,6 +369,16 @@ pub(crate) fn run_ztguide_trigger_real_follow_live_test(failure_log: &mut Option
                     restore(&pristine);
                     if outcomes[0] != outcomes[1] || outcomes[0] != outcomes[2] {
                         failures.push(format!("{label}: real {:?}/{:?}, port {:?}/{:?}, hooked {:?}/{:?}", outcomes[0].0, outcomes[0].1, outcomes[1].0, outcomes[1].1, outcomes[2].0, outcomes[2].1));
+                        for other in [1usize, 2] {
+                            let (real, port) = (&outcomes[0], &outcomes[other]);
+                            let mut detail = format!("pole {other} differs from real: log {}, followers {}, rng {:#x} vs {:#x}", real.0 != port.0, real.1 != port.1, real.2, port.2);
+                            for (guest, (a, b)) in real.3.iter().zip(&port.3).enumerate() {
+                                if let Some(offset) = a.iter().zip(b).position(|(x, y)| x != y) {
+                                    detail.push_str(&format!("; planted guest {guest} +{offset:#x} {:#x} vs {:#x}", a[offset], b[offset]));
+                                }
+                            }
+                            failures.push(detail);
+                        }
                     }
                     compare_memory(&label, fixtures[0], fixtures[1], &[guide_type], &mut failures);
                     compare_memory(&format!("{label} hooked"), fixtures[0], fixtures[2], &[guide_type], &mut failures);

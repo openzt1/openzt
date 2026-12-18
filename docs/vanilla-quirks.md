@@ -82,6 +82,7 @@ Many more sit in the long `habitat.rs` and `zoostatus.rs` doc comments.
 | `ztgamemgr_menumusichandler` (`MENU_MUSIC_HANDLER_0`) | Destructor-shaped entry belongs to the enclosing class and adjusts `this`. | Surfaced to generator |
 | `generated.rs` pointer-as-integer params | Some regenerated signatures take pointers as `u32`/`i32`; ABI-identical, cast at the call site. | Kept |
 | `BFEntity` vtable `+0xa8`/`+0xcc` | `setIsRemoved(bool, bool)` and destroy; callers pass `(1, 0)` and `(0)` as 32-bit stack args. | Kept |
+| C runtime small-block heap (`msvc_crt::sbh_alloc_new_region`, `0x4ab8c9`) | Growing the region table with `HeapReAlloc` leaves the cached scan and deferred-region pointers aimed at the old table; faults only when the new region then fails to allocate. | Not patched; see [crt-small-block-heap-region-table.md](crt-small-block-heap-region-table.md) |
 
 ## Process notes
 

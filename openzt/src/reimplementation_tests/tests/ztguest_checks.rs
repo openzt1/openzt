@@ -794,6 +794,10 @@ fn run_pole<R>(guest: ZTGuest, script_seed: u32, rng_seed: u32, body: impl FnOnc
 
 const ROUNDS: u32 = 400;
 
+/// While set, [`compare_check`] destroys each round's guests instead of leaking them: the sites test builds about 15,000
+/// and the leak is about 20 MB of the game's small-block heap.
+static RECYCLE_GUESTS: AtomicBool = AtomicBool::new(false);
+
 /// Offset added to every case seed, so a check can be repeated over fresh cases.
 static ROUND_BASE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -814,10 +818,14 @@ fn compare_check<R: PartialEq + Debug>(
         let label = format!("{name} round {round}");
         let mut guests = Vec::new();
         let mut outcomes = Vec::new();
+        let mut pristine: Vec<Vec<u8>> = Vec::new();
         for pole in 0..3 {
             let mut rng = Lcg(seed);
             let type_clone = cloned_type(guest_type, &mut rng);
             let guest = live_support::build_standalone_guest(guest_type);
+            if RECYCLE_GUESTS.load(Ordering::SeqCst) {
+                pristine.push((0..crate::ztguest::GUEST_SIZE).map(|offset| get_from_memory::<u8>(guest.0 + offset)).collect());
+            }
             live_support::forget_standalone_guest(guest);
             plant_state(guest, type_clone, &mut rng);
             plant_shared(&mut rng);
@@ -837,6 +845,14 @@ fn compare_check<R: PartialEq + Debug>(
         }
         compare_guests(&label, guests[0], guests[1], &[], failures);
         compare_guests(&format!("{label} hooked"), guests[0], guests[2], &[], failures);
+        // The planted fields point at memory the test owns, which vanilla's destructor would free; putting the guest back
+        // as the constructor left it means the destructor frees only what the constructor allocated.
+        for (guest, bytes) in guests.iter().zip(&pristine) {
+            for (offset, byte) in bytes.iter().enumerate() {
+                save_to_memory(guest.0 + offset as u32, *byte);
+            }
+            live_support::destroy_standalone_guest(*guest);
+        }
         logs.push(std::mem::take(&mut outcomes[0].log));
         if failures.len() > 8 {
             break;
@@ -1944,6 +1960,7 @@ pub(crate) fn run_ztguest_sites_live_test(failure_log: &mut Option<std::fs::File
     }
     let saved_rng = rng();
     SITES_MODE.store(true, Ordering::SeqCst);
+    RECYCLE_GUESTS.store(true, Ordering::SeqCst);
     let this = |address: u32| address as *const u32;
     let mut run_list = |name: &str, real_fn: fn(u32, u32) -> u32, port: fn(ZTGuest, u32) -> u32, hooked: &dyn Fn(u32, u32) -> u32| {
         let mut logs = Vec::new();
@@ -2021,6 +2038,7 @@ pub(crate) fn run_ztguest_sites_live_test(failure_log: &mut Option<std::fs::File
         |g| unsafe { PICK_GAWK_SCENERY.hooked()(this(g)) as u32 },
     );
     SITES_MODE.store(false, Ordering::SeqCst);
+    RECYCLE_GUESTS.store(false, Ordering::SeqCst);
     pin_rng(saved_rng);
     for (name, logs) in [("getNonseenAttractions", &attractions), ("getNonseenGawkScenery", &gawk)] {
         if count_logs(logs, "getAttractions") + count_logs(logs, "getGawkScenery") == 0 {
