@@ -27,7 +27,6 @@ use openzt_detour::{
         },
         ztmaint::IS_MATCHING_ENTITY_IN_WORLD as ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD,
         ztunittype::GET_DINO_DIRT_TYPE as ZTUNITTYPE_GET_DINO_DIRT_TYPE,
-        ztworldmgr::SATISFIES as ZTWORLDMGR_SATISFIES,
     },
 };
 use retour::GenericDetour;
@@ -40,6 +39,7 @@ use crate::{
     reimplementation_tests::harness::finish_test,
     util::{get_from_memory, save_to_memory},
     vanilla_string::{self, VanillaString},
+    ztworld::mgr::registries_and_shows::test_intercept as ztworldmgr_intercept,
     ztgoallitter::{
         goal_offsets, live_support, BAGDOO_GOAL_TYPE, BAGDOO_VTABLE_RVA, LITTER_GOAL_SIZE, TRASHCAN_GOAL_TYPE,
         TRASHCAN_VTABLE_RVA, ZOODOO_GOAL_TYPE, ZOODOO_VTABLE_RVA,
@@ -408,7 +408,6 @@ struct InterceptGuard {
     d_matching: GenericDetour<unsafe extern "thiscall" fn(*const i32, *const u8, u32) -> u32>,
     d_closest: GenericDetour<unsafe extern "thiscall" fn(*const i32, *const c_void, *const c_void, bool, *const c_void) -> *const u32>,
     d_removed_doo: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32)>,
-    d_satisfies: GenericDetour<unsafe extern "cdecl" fn(i32, *const i8, *const u32) -> u32>,
 }
 
 impl InterceptGuard {
@@ -419,6 +418,7 @@ impl InterceptGuard {
         *ztmaint_intercept::IS_TARGETED.lock().unwrap() = Some(intercept_is_targeted);
         *GET_NUM_ANIMALS_OVERRIDE.lock().unwrap() = Some(intercept_get_num_animals);
         *set_bs_override::HOOK.lock().unwrap() = Some(intercept_set_bs);
+        *ztworldmgr_intercept::SATISFIES.lock().unwrap() = Some(stub_satisfies);
 
         let d_matching = unsafe {
             let d = GenericDetour::new(
@@ -439,24 +439,18 @@ impl InterceptGuard {
             d.enable().unwrap();
             d
         };
-        let d_satisfies = unsafe {
-            let d = GenericDetour::new(ZTWORLDMGR_SATISFIES.original(), stub_satisfies).unwrap();
-            d.enable().unwrap();
-            d
-        };
 
         Self {
             d_matching,
             d_closest,
             d_removed_doo,
-            d_satisfies,
         }
     }
 }
 
 impl Drop for InterceptGuard {
     fn drop(&mut self) {
-        let _ = unsafe { self.d_satisfies.disable() };
+        *ztworldmgr_intercept::SATISFIES.lock().unwrap() = None;
         let _ = unsafe { self.d_removed_doo.disable() };
         let _ = unsafe { self.d_closest.disable() };
         let _ = unsafe { self.d_matching.disable() };

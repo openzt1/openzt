@@ -4160,7 +4160,7 @@ impl ZTHabitat {
         assign_suitability_tree(self_addr + 0x148, map_ptr);
 
         let world_mgr = unsafe { ZTAPP_GET_WORLD_MGR.original()() };
-        let staff_list = unsafe { ZTWORLDMGR_GET_STAFF_LIST.original()(world_mgr as *const u32) } as u32;
+        let staff_list = unsafe { ZTWORLDMGR_GET_STAFF_LIST.hooked()(world_mgr as *const u32) } as u32;
         let staff_begin: u32 = get_from_memory(staff_list);
         let staff_end: u32 = get_from_memory(staff_list + 4);
         for addr in (staff_begin..staff_end).step_by(4) {

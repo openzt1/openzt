@@ -483,7 +483,7 @@ impl ZTHabitatMgr {
         let temp_list_ptr = &mut temp_list as *mut u32 as u32;
         unsafe {
             MSVC_LIST_UINT_CTOR.original()(temp_list_ptr as *const std::ffi::c_void, 0);
-            ZTWORLDMGR_GET_BUILDING_LIST.original()(world_mgr as *const u32, grandstand_tag as *const i32, temp_list_ptr as *const i32);
+            ZTWORLDMGR_GET_BUILDING_LIST.hooked()(world_mgr as *const u32, grandstand_tag as *const i32, temp_list_ptr as *const i32);
         }
         let grandstands = walk_tile_list(get_from_memory::<u32>(temp_list_ptr))
             .map(|node| get_from_memory::<u32>(node + 8))
@@ -3427,7 +3427,7 @@ impl ZTHabitatMgr {
         }
 
         self.update_show_neighbors(habitat_ptr);
-        unsafe { ZTWORLDMGR_UPDATE_SHOW_ASSOCIATIONS.original()() };
+        unsafe { ZTWORLDMGR_UPDATE_SHOW_ASSOCIATIONS.hooked()() };
 
         still_valid
     }

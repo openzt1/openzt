@@ -3,10 +3,7 @@
 use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::{ffi::c_void, sync::Mutex};
 
-use openzt_detour::generated::{
-    standalone::{OPERATOR_NEW, PICK_ATTRACTIVE_ATTRACTION, PICK_ATTRACTIVE_HABITAT},
-    ztworldmgr::{GET_NEED_INDEX as ZTWORLDMGR_GET_NEED_INDEX, GET_NUM_SITES as ZTWORLDMGR_GET_NUM_SITES},
-};
+use openzt_detour::generated::standalone::{OPERATOR_NEW, PICK_ATTRACTIVE_ATTRACTION, PICK_ATTRACTIVE_HABITAT};
 use retour::GenericDetour;
 
 use crate::{
@@ -19,6 +16,7 @@ use crate::{
     ztguest::sites::overrides as ztguest_overrides,
     zthabitatmgr::intercept as zthabitat_intercept,
     ztscenery::live_support::intercept as ztscenery_intercept,
+    ztworld::mgr::registries_and_shows::test_intercept as ztworldmgr_intercept,
 };
 
 const RVA_GLOBAL_ZTWORLDMGR: u32 = 0x0023_8040;
@@ -307,8 +305,6 @@ struct SiteEnv {
     saved_rng: u32,
     saved_attr_flag: u32,
     saved_show_default: u32,
-    d_num_sites: GenericDetour<unsafe extern "stdcall" fn() -> i32>,
-    d_need_index: GenericDetour<unsafe extern "cdecl" fn(*const i8) -> i8>,
     d_pick_hab: GenericDetour<unsafe extern "cdecl" fn(*const u32, u32, *const i32) -> *const i32>,
     d_pick_attr: GenericDetour<unsafe extern "cdecl" fn(*const u32, *const c_void) -> *const u32>,
 }
@@ -352,17 +348,9 @@ impl SiteEnv {
         *bfunit_intercept::GET_PATH_TO_TILE.lock().unwrap() = Some(hook_get_path_to_tile);
         *bfunit_intercept::GO_TO_DEST_MOVING.lock().unwrap() = Some(hook_go_to_dest);
         *bfunit_intercept::STOP.lock().unwrap() = Some(hook_stop);
+        *ztworldmgr_intercept::GET_NUM_SITES.lock().unwrap() = Some(stub_get_num_sites);
+        *ztworldmgr_intercept::GET_NEED_INDEX.lock().unwrap() = Some(stub_get_need_index);
 
-        let d_num_sites = unsafe {
-            let d = GenericDetour::new(ZTWORLDMGR_GET_NUM_SITES.original(), stub_get_num_sites).unwrap();
-            d.enable().unwrap();
-            d
-        };
-        let d_need_index = unsafe {
-            let d = GenericDetour::new(ZTWORLDMGR_GET_NEED_INDEX.original(), stub_get_need_index).unwrap();
-            d.enable().unwrap();
-            d
-        };
         let d_pick_hab = unsafe {
             let d = GenericDetour::new(PICK_ATTRACTIVE_HABITAT.original(), stub_pick_attractive_habitat).unwrap();
             d.enable().unwrap();
@@ -381,8 +369,6 @@ impl SiteEnv {
             saved_rng,
             saved_attr_flag,
             saved_show_default,
-            d_num_sites,
-            d_need_index,
             d_pick_hab,
             d_pick_attr,
         }
@@ -398,8 +384,8 @@ impl Drop for SiteEnv {
         let _ = (&self.world_mgr, &self.tiles);
         let _ = unsafe { self.d_pick_attr.disable() };
         let _ = unsafe { self.d_pick_hab.disable() };
-        let _ = unsafe { self.d_need_index.disable() };
-        let _ = unsafe { self.d_num_sites.disable() };
+        *ztworldmgr_intercept::GET_NEED_INDEX.lock().unwrap() = None;
+        *ztworldmgr_intercept::GET_NUM_SITES.lock().unwrap() = None;
         *ztguest_overrides::GET_NONSEEN_HABITATS.lock().unwrap() = None;
         *ztguest_overrides::GET_NONSEEN_ATTRACTIONS.lock().unwrap() = None;
         *ztguest_overrides::GET_NUM_NONSEEN_GAWK_SCENERY.lock().unwrap() = None;

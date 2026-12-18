@@ -116,7 +116,7 @@ pub fn enter_new_month(this: u32) {
 
     let world = globals().ztworldmgr_ptr() as *const u32;
     let target_id = get_from_memory::<u16>(this + 0x70);
-    let sample = unsafe { GET_GRANDSTANDS_UPKEEP.original()(world, target_id as i16) };
+    let sample = unsafe { GET_GRANDSTANDS_UPKEEP.hooked()(world, target_id as i16) };
     apply_engagement_sample(this, sample);
 }
 
@@ -134,7 +134,7 @@ pub fn update(this: u32) {
     save_to_memory(this + 0x90, get_from_memory::<f32>(this + 0x90) - get_from_memory::<f32>(this + 0x88));
     let world = globals().ztworldmgr_ptr() as *const u32;
     let target_id = get_from_memory::<u16>(this + 0x70);
-    let sample = unsafe { GET_GRANDSTANDS_UPKEEP.original()(world, target_id as i16) };
+    let sample = unsafe { GET_GRANDSTANDS_UPKEEP.hooked()(world, target_id as i16) };
     apply_engagement_sample(this, sample);
 }
 

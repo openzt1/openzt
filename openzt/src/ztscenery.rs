@@ -664,10 +664,10 @@ pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
         let entity_type = type_of(this);
         let before = position_tile(this);
         if entity_type != 0 && word(entity_type + TYPE_GAWK_VALUE) as i32 > 0 {
-            REMOVE_FROM_GAWK_SCENERY_LIST.original()(this as *const i32);
+            REMOVE_FROM_GAWK_SCENERY_LIST.hooked()(this as *const i32);
         }
         if listable(this, &name) {
-            REMOVE_FROM_OBJECT_LIST.original()(name.as_ptr() as *const u8, this as i32);
+            REMOVE_FROM_OBJECT_LIST.hooked()(name.as_ptr() as *const u8, this as i32);
         }
         if !keep_contents && entity_type != 0 && type_flag(entity_type, TYPE_HAS_TRICKS) {
             UPDATE_AVAILABLE_TRICK_LIST.hooked()(std::ptr::null());

@@ -1,7 +1,7 @@
-//! Compares `BFWorldMgr`'s Stage 1 & Stage 2 ports (`types_and_lookups.rs` and
-//! `membership_and_lifecycle.rs`) against real vanilla.
+//! Compares `BFWorldMgr` & `ZTWorldMgr` Stages 1–3 ports (`types_and_lookups.rs`,
+//! `membership_and_lifecycle.rs`, and `registries_and_shows.rs`) against real vanilla.
 //!
-//! - `BFWORLDMGR_DETOURS_ENABLED`: all 19 Stage 1 + Stage 2 detours are installed.
+//! - `BFWORLDMGR_DETOURS_ENABLED`: all 41 Stage 1–3 detours are installed.
 //! - `BFWORLDMGR_LOOKUPS_LIVE`: compares `.vanilla()` vs `.hooked()` on the live `GLOBAL_ZTWorldMgr`
 //!   for `getType`, `getDefaultType`, `findTypes`, `getUnit`, `getEntity`, `getEntityReverse`, and
 //!   `verifyEntity`.
@@ -13,6 +13,10 @@
 //! - `BFWORLDMGR_LIFECYCLE_UNLOCKS_LIVE`: compares `.vanilla()` vs `.hooked()` on standalone
 //!   `FakeObject::<class::ZtWorldMgr>` instances for `initAfterLoad`, `initUnlockedEntities`, and
 //!   `unlockEntity` early-outs.
+//! - `ZTWORLDMGR_NEEDS_AND_BUILDINGS_LIVE`: compares `.vanilla()` vs `.hooked()` for all 13
+//!   needs & building-list methods on the live zoo (restoring all mutated state).
+//! - `ZTWORLDMGR_GAWK_OBJECT_SHOWS_LIVE`: compares `.vanilla()` vs `.hooked()` for gawk scenery,
+//!   named object lists, and show association/upkeep/search/sound methods on the live zoo.
 
 use std::cell::{Cell, RefCell};
 use std::io::Write;
@@ -27,18 +31,27 @@ use openzt_detour::generated::{
     },
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     ztapp::GET_APP,
+    ztworldmgr::{
+        ADD_TO_ALL_BUILDING_LISTS, ADD_TO_BUILDING_LIST, ADD_TO_GAWK_SCENERY_LIST, ADD_TO_OBJECT_LIST,
+        FIND_NEAREST_UNSEEN_STARTING_SHOW, GET_ATTRACTIONS, GET_BUILDING_LIST, GET_GAWK_SCENERY, GET_GRANDSTANDS_UPKEEP,
+        GET_NEED_FROM_INDEX, GET_NEED_INDEX, GET_NUM_SITES, GET_STAFF_LIST, INIT_BUILDING_MAP, PLAY_SHOW_SOUND,
+        REMOVE_FROM_ALL_BUILDING_LISTS, REMOVE_FROM_BUILDING_LIST, REMOVE_FROM_GAWK_SCENERY_LIST, REMOVE_FROM_MEMBER_LISTS,
+        REMOVE_FROM_OBJECT_LIST, SATISFIES, UPDATE_SHOW_ASSOCIATIONS,
+    },
 };
 use tracing::error;
 use windows::Win32::Globalization::{CompareStringA, CSTR_GREATER_THAN};
 
-use crate::globals::globals;
+use crate::globals::{get_module_base, globals};
 use crate::pool_vec::PoolVec;
 use crate::reimplementation_tests::{
     fake_object::{class, FakeObject},
     harness::{finish_test, write_success_line},
 };
 use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory};
+use crate::vanilla_list;
 use crate::vanilla_rbtree;
+use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::ztworld::mgr::live_support as ztworldmgr_live_support;
 
 const MAX_FAILURES: usize = 40;
@@ -901,6 +914,452 @@ pub(crate) fn run_bfworldmgr_lifecycle_unlocks_live_test(failure_log: &mut Optio
     fake_port[0x88 / 4] = 0;
     destroy_pool_rb_tree(fake_real.as_ptr() as u32 + 0xa4);
     destroy_pool_rb_tree(fake_port.as_ptr() as u32 + 0xa4);
+
+    finish_test(test_name, failures, failure_log)
+}
+
+// =================================================================================================
+// Stage 3 live tests: needs, building lists, gawk scenery, object lists, and shows
+// =================================================================================================
+
+const RVA_GAME_RNG: u32 = 0x0023_8060;
+const RVA_BUILDING_MAP: u32 = 0x0023_9060;
+const RVA_GRANDSTAND_KEY: u32 = 0x0023_9070;
+const RVA_SATISFIERS: u32 = 0x0023_9080;
+const RVA_GAWK_SCENERY_LIST: u32 = 0x0023_9098;
+const RVA_OBJECT_LISTS_MAP: u32 = 0x0023_b0f0;
+const RVA_CAST_ZTGUEST: u32 = 0x0023_8700;
+
+unsafe fn alloc_temp_list() -> u32 {
+    let sentinel = unsafe { POOLALLOC_ALLOCATE.original()(0xc) } as u32;
+    save_to_memory(sentinel, sentinel);
+    save_to_memory(sentinel + 4, sentinel);
+    sentinel
+}
+
+fn free_temp_list(sentinel: u32) {
+    vanilla_list::clear(sentinel);
+    vanilla_list::free_node(sentinel);
+}
+
+fn read_list_values(sentinel: u32) -> Vec<u32> {
+    vanilla_list::nodes(sentinel).map(vanilla_list::value).collect()
+}
+
+fn read_all_satisfier_names(base: u32) -> Vec<Vec<u8>> {
+    let addr = base + RVA_SATISFIERS;
+    let mut cur: u32 = get_from_memory(addr);
+    let end: u32 = get_from_memory(addr + 4);
+    let mut out = Vec::new();
+    while cur != end {
+        out.push(object_bytes(cur));
+        cur += 0xc;
+    }
+    out
+}
+
+fn read_object_list_vec(base: u32, key: &[u8]) -> Option<Vec<u32>> {
+    let node = vanilla_rbtree::rb_string_map_find(base + RVA_OBJECT_LISTS_MAP, key)?;
+    let vec_ptr: u32 = get_from_memory(node + 0x1c);
+    if vec_ptr == 0 {
+        return Some(Vec::new());
+    }
+    let mut cur: u32 = get_from_memory(vec_ptr);
+    let end: u32 = get_from_memory(vec_ptr + 4);
+    let mut out = Vec::new();
+    while cur != end {
+        out.push(get_from_memory::<u32>(cur));
+        cur += 4;
+    }
+    Some(out)
+}
+
+pub(crate) fn run_ztworldmgr_needs_and_buildings_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTWORLDMGR_NEEDS_AND_BUILDINGS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let base = get_module_base("zoo.exe") as u32;
+    let world_ptr = globals().ztworldmgr_ptr() as *const u32;
+    let need_names = read_all_satisfier_names(base);
+
+    // 1. getNeedIndex: every loaded need + absent string (verifies vanilla not-found quirk).
+    for name in &need_names {
+        let s = VanillaString::from_bytes(name);
+        let real = unsafe { GET_NEED_INDEX.vanilla()(s.as_ptr() as *const i8) };
+        let port = unsafe { GET_NEED_INDEX.hooked()(s.as_ptr() as *const i8) };
+        compare(&mut failures, &format!("getNeedIndex({:?})", String::from_utf8_lossy(name)), real, port);
+    }
+    {
+        let absent = VanillaString::new("__openzt_nonexistent_need__");
+        let real = unsafe { GET_NEED_INDEX.vanilla()(absent.as_ptr() as *const i8) };
+        let port = unsafe { GET_NEED_INDEX.hooked()(absent.as_ptr() as *const i8) };
+        compare(&mut failures, "getNeedIndex(absent)", real, port);
+    }
+
+    // 2. getNeedFromIndex: every valid index + out-of-range indices.
+    let mut test_indices: Vec<u8> = (0..need_names.len().min(64)).map(|i| i as u8).collect();
+    test_indices.push(need_names.len().min(254) as u8);
+    test_indices.push(255u8);
+    for idx in test_indices {
+        let real_out = VanillaString::rvo_target();
+        let port_out = VanillaString::rvo_target();
+        unsafe { GET_NEED_FROM_INDEX.vanilla()(real_out.as_ptr(), idx) };
+        unsafe { GET_NEED_FROM_INDEX.hooked()(port_out.as_ptr(), idx) };
+        compare(&mut failures, &format!("getNeedFromIndex({idx})"), real_out.bytes(), port_out.bytes());
+    }
+
+    // 3. getStaffList: returns this + 0x80.
+    let real_staff = unsafe { GET_STAFF_LIST.vanilla()(world_ptr) };
+    let port_staff = unsafe { GET_STAFF_LIST.hooked()(world_ptr) };
+    compare(&mut failures, "getStaffList", real_staff, port_staff);
+
+    // 4. getBuildingList for every need name + getAttractions + getNumSites.
+    for name in &need_names {
+        let key = VanillaString::from_bytes(name);
+        let mut real_list = unsafe { alloc_temp_list() };
+        let mut port_list = unsafe { alloc_temp_list() };
+        unsafe { GET_BUILDING_LIST.vanilla()(world_ptr, key.as_ptr() as *const i32, &mut real_list as *mut u32 as *const i32) };
+        unsafe { GET_BUILDING_LIST.hooked()(world_ptr, key.as_ptr() as *const i32, &mut port_list as *mut u32 as *const i32) };
+        compare(
+            &mut failures,
+            &format!("getBuildingList({:?})", String::from_utf8_lossy(name)),
+            read_list_values(real_list),
+            read_list_values(port_list),
+        );
+        free_temp_list(real_list);
+        free_temp_list(port_list);
+    }
+
+    {
+        let mut real_attr = unsafe { alloc_temp_list() };
+        let mut port_attr = unsafe { alloc_temp_list() };
+        unsafe { GET_ATTRACTIONS.vanilla()(world_ptr, &mut real_attr as *mut u32 as *const i32) };
+        unsafe { GET_ATTRACTIONS.hooked()(world_ptr, &mut port_attr as *mut u32 as *const i32) };
+        compare(&mut failures, "getAttractions", read_list_values(real_attr), read_list_values(port_attr));
+        free_temp_list(real_attr);
+        free_temp_list(port_attr);
+    }
+
+    {
+        let real_sites = unsafe { GET_NUM_SITES.vanilla()() };
+        let port_sites = unsafe { GET_NUM_SITES.hooked()() };
+        compare(&mut failures, "getNumSites", real_sites, port_sites);
+    }
+
+    // 5. satisfies (both check_config=false and check_config=true) on null + live buildings.
+    let live_buildings = {
+        let key = VanillaString::new("building");
+        let mut b_list = unsafe { alloc_temp_list() };
+        unsafe { GET_BUILDING_LIST.vanilla()(world_ptr, key.as_ptr() as *const i32, &mut b_list as *mut u32 as *const i32) };
+        let vals = read_list_values(b_list);
+        free_temp_list(b_list);
+        vals
+    };
+
+    if let Some(first_need) = need_names.first() {
+        let s = VanillaString::from_bytes(first_need);
+        let real_null = low_byte_bool(unsafe { SATISFIES.vanilla()(0, s.as_ptr() as *const i8, ptr::null()) });
+        let port_null = low_byte_bool(unsafe { SATISFIES.hooked()(0, s.as_ptr() as *const i8, ptr::null()) });
+        compare(&mut failures, "satisfies(null)", real_null, port_null);
+    }
+
+    for &b in live_buildings.iter().take(4) {
+        for name in need_names.iter().take(8) {
+            let s = VanillaString::from_bytes(name);
+            for check_cfg in [false, true] {
+                let flag = if check_cfg { 1 as *const u32 } else { ptr::null() };
+                let real = low_byte_bool(unsafe { SATISFIES.vanilla()(b as i32, s.as_ptr() as *const i8, flag) });
+                let port = low_byte_bool(unsafe { SATISFIES.hooked()(b as i32, s.as_ptr() as *const i8, flag) });
+                compare(
+                    &mut failures,
+                    &format!("satisfies({b:#x}, {:?}, cfg={check_cfg})", String::from_utf8_lossy(name)),
+                    real,
+                    port,
+                );
+            }
+        }
+    }
+
+    // 6. addToBuildingList / removeFromBuildingList with a synthetic building buffer on "fun" (restored).
+    if need_names.iter().any(|n| n.as_slice() == b"fun") {
+        let fun_key = VanillaString::new("fun");
+        let mut fake_building = [0u32; 0x130 / 4];
+        fake_building[0x128 / 4] = 1; // non-null entity_type_ptr so satisfies(check_config=false) proceeds to map lookup
+        let sentinel_ptr = fake_building.as_ptr() as u32;
+
+        let r_add = low_byte_bool(unsafe { ADD_TO_BUILDING_LIST.vanilla()(world_ptr, fun_key.as_ptr() as *const i8, sentinel_ptr) });
+        let r_has = low_byte_bool(unsafe { SATISFIES.vanilla()(sentinel_ptr as i32, fun_key.as_ptr() as *const i8, ptr::null()) });
+        let r_rem = low_byte_bool(unsafe { REMOVE_FROM_BUILDING_LIST.vanilla()(fun_key.as_ptr() as *const u8, sentinel_ptr as *const i32) });
+
+        let p_add = low_byte_bool(unsafe { ADD_TO_BUILDING_LIST.hooked()(world_ptr, fun_key.as_ptr() as *const i8, sentinel_ptr) });
+        let p_has = low_byte_bool(unsafe { SATISFIES.hooked()(sentinel_ptr as i32, fun_key.as_ptr() as *const i8, ptr::null()) });
+        let p_rem = low_byte_bool(unsafe { REMOVE_FROM_BUILDING_LIST.hooked()(fun_key.as_ptr() as *const u8, sentinel_ptr as *const i32) });
+
+        compare(&mut failures, "addToBuildingList return", r_add, p_add);
+        compare(&mut failures, "addToBuildingList visible to satisfies", r_has, p_has);
+        compare(&mut failures, "removeFromBuildingList return", r_rem, p_rem);
+    }
+
+    // 7. removeFromAllBuildingLists / addToAllBuildingLists on a live building (round-trip restored).
+    if let Some(&b) = live_buildings.first() {
+        let snapshot_membership = |building: u32| -> Vec<bool> {
+            need_names
+                .iter()
+                .map(|n| {
+                    let s = VanillaString::from_bytes(n);
+                    low_byte_bool(unsafe { SATISFIES.vanilla()(building as i32, s.as_ptr() as *const i8, ptr::null()) })
+                })
+                .collect()
+        };
+        let before = snapshot_membership(b);
+
+        let r_rem = low_byte_bool(unsafe { REMOVE_FROM_ALL_BUILDING_LISTS.vanilla()(world_ptr, b as *const i32) });
+        let r_after_rem = snapshot_membership(b);
+        let r_add = low_byte_bool(unsafe { ADD_TO_ALL_BUILDING_LISTS.vanilla()(world_ptr, b as *const u32) });
+        let r_after_add = snapshot_membership(b);
+
+        let p_rem = low_byte_bool(unsafe { REMOVE_FROM_ALL_BUILDING_LISTS.hooked()(world_ptr, b as *const i32) });
+        let p_after_rem = snapshot_membership(b);
+        let p_add = low_byte_bool(unsafe { ADD_TO_ALL_BUILDING_LISTS.hooked()(world_ptr, b as *const u32) });
+        let p_after_add = snapshot_membership(b);
+
+        compare(&mut failures, "removeFromAllBuildingLists return", r_rem, p_rem);
+        compare(&mut failures, "removeFromAllBuildingLists membership", r_after_rem, p_after_rem);
+        compare(&mut failures, "addToAllBuildingLists return", r_add, p_add);
+        compare(&mut failures, "addToAllBuildingLists membership", &r_after_add, &p_after_add);
+        compare(&mut failures, "addToAllBuildingLists restored original", &before, &p_after_add);
+    }
+
+    // 8. removeFromMemberLists with a synthetic non-member buffer (valid aligned memory, id=0).
+    {
+        let fake_member = [0u32; 0x130 / 4];
+        let member_ptr = fake_member.as_ptr() as i32;
+        unsafe { REMOVE_FROM_MEMBER_LISTS.vanilla()(world_ptr, member_ptr) };
+        unsafe { REMOVE_FROM_MEMBER_LISTS.hooked()(world_ptr, member_ptr) };
+    }
+
+    // 9. initBuildingMap: snapshot all lists, compare vanilla vs hooked, then restore every list.
+    {
+        let saved_lists: Vec<(Vec<u8>, Vec<u32>)> = need_names
+            .iter()
+            .map(|n| {
+                let key = VanillaString::from_bytes(n);
+                let mut l = unsafe { alloc_temp_list() };
+                unsafe { GET_BUILDING_LIST.vanilla()(world_ptr, key.as_ptr() as *const i32, &mut l as *mut u32 as *const i32) };
+                let vals = read_list_values(l);
+                free_temp_list(l);
+                (n.clone(), vals)
+            })
+            .collect();
+
+        let r_init = low_byte_bool(unsafe { INIT_BUILDING_MAP.vanilla()() });
+        let r_map_size: u32 = get_from_memory(base + RVA_BUILDING_MAP + 4);
+        let p_init = low_byte_bool(unsafe { INIT_BUILDING_MAP.hooked()() });
+        let p_map_size: u32 = get_from_memory(base + RVA_BUILDING_MAP + 4);
+
+        compare(&mut failures, "initBuildingMap return", r_init, p_init);
+        compare(&mut failures, "initBuildingMap map_size", r_map_size, p_map_size);
+
+        // Restore all lists so the live zoo stays untouched for subsequent tests.
+        for (name, vals) in &saved_lists {
+            if let Some(node) = vanilla_rbtree::rb_string_map_find(base + RVA_BUILDING_MAP, name) {
+                let sentinel: u32 = get_from_memory(node + 0x1c);
+                for &v in vals {
+                    vanilla_list::push_back(sentinel, v);
+                }
+            }
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+pub(crate) fn run_ztworldmgr_gawk_object_shows_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTWORLDMGR_GAWK_OBJECT_SHOWS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let base = get_module_base("zoo.exe") as u32;
+    let world = globals().ztworldmgr();
+    let world_ptr = globals().ztworldmgr_ptr() as *const u32;
+
+    // 1. getGawkScenery
+    {
+        let mut real_list = unsafe { alloc_temp_list() };
+        let mut port_list = unsafe { alloc_temp_list() };
+        unsafe { GET_GAWK_SCENERY.vanilla()(world_ptr, &mut real_list as *mut u32 as *const i32) };
+        unsafe { GET_GAWK_SCENERY.hooked()(world_ptr, &mut port_list as *mut u32 as *const i32) };
+        compare(&mut failures, "getGawkScenery", read_list_values(real_list), read_list_values(port_list));
+        free_temp_list(real_list);
+        free_temp_list(port_list);
+    }
+
+    // 2. addToGawkSceneryList / removeFromGawkSceneryList (null + live entity from existing gawk list).
+    {
+        let r_null_add = unsafe { ADD_TO_GAWK_SCENERY_LIST.vanilla()(0) };
+        let p_null_add = unsafe { ADD_TO_GAWK_SCENERY_LIST.hooked()(0) };
+        compare(&mut failures, "addToGawkSceneryList(0)", r_null_add, p_null_add);
+
+        let r_null_rem = low_byte_bool(unsafe { REMOVE_FROM_GAWK_SCENERY_LIST.vanilla()(ptr::null()) });
+        let p_null_rem = low_byte_bool(unsafe { REMOVE_FROM_GAWK_SCENERY_LIST.hooked()(ptr::null()) });
+        compare(&mut failures, "removeFromGawkSceneryList(0)", r_null_rem, p_null_rem);
+
+        let gawk_sentinel: u32 = get_from_memory(base + RVA_GAWK_SCENERY_LIST);
+        let orig_gawk = read_list_values(gawk_sentinel);
+        if let Some(&scenery) = orig_gawk.first() {
+            let r_rem = low_byte_bool(unsafe { REMOVE_FROM_GAWK_SCENERY_LIST.vanilla()(scenery as *const i32) });
+            let r_after_rem = read_list_values(gawk_sentinel);
+            let r_add = unsafe { ADD_TO_GAWK_SCENERY_LIST.vanilla()(scenery as i32) };
+            let r_after_add = read_list_values(gawk_sentinel);
+
+            // Restore exact original order before port pass.
+            vanilla_list::clear(gawk_sentinel);
+            for &v in &orig_gawk {
+                vanilla_list::push_back(gawk_sentinel, v);
+            }
+
+            let p_rem = low_byte_bool(unsafe { REMOVE_FROM_GAWK_SCENERY_LIST.hooked()(scenery as *const i32) });
+            let p_after_rem = read_list_values(gawk_sentinel);
+            let p_add = unsafe { ADD_TO_GAWK_SCENERY_LIST.hooked()(scenery as i32) };
+            let p_after_add = read_list_values(gawk_sentinel);
+
+            // Restore exact original order after test.
+            vanilla_list::clear(gawk_sentinel);
+            for &v in &orig_gawk {
+                vanilla_list::push_back(gawk_sentinel, v);
+            }
+
+            compare(&mut failures, "removeFromGawkSceneryList return", r_rem, p_rem);
+            compare(&mut failures, "removeFromGawkSceneryList list", r_after_rem, p_after_rem);
+            compare(&mut failures, "addToGawkSceneryList return", r_add, p_add);
+            compare(&mut failures, "addToGawkSceneryList list", r_after_add, p_after_add);
+        }
+    }
+
+    // 3. addToObjectList / removeFromObjectList (full lifecycle including map-node erasure).
+    {
+        let key_bytes = b"__openzt_stage3_test_obj_list__";
+        let key = VanillaString::from_bytes(key_bytes);
+
+        let run_seq = |use_port: bool| -> Vec<Option<Vec<u32>>> {
+            let mut snaps = Vec::new();
+            let add = |v: u32| unsafe {
+                if use_port {
+                    ADD_TO_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, v);
+                } else {
+                    ADD_TO_OBJECT_LIST.vanilla()(key.as_ptr() as *const u8, v);
+                }
+            };
+            let rem = |v: i32| unsafe {
+                if use_port {
+                    REMOVE_FROM_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, v);
+                } else {
+                    REMOVE_FROM_OBJECT_LIST.vanilla()(key.as_ptr() as *const u8, v);
+                }
+            };
+            add(101);
+            snaps.push(read_object_list_vec(base, key_bytes));
+            add(202);
+            add(303);
+            snaps.push(read_object_list_vec(base, key_bytes));
+            rem(202);
+            snaps.push(read_object_list_vec(base, key_bytes));
+            rem(999);
+            snaps.push(read_object_list_vec(base, key_bytes));
+            rem(101);
+            snaps.push(read_object_list_vec(base, key_bytes));
+            rem(303);
+            snaps.push(read_object_list_vec(base, key_bytes));
+            snaps
+        };
+
+        let real_snaps = run_seq(false);
+        let port_snaps = run_seq(true);
+        compare(&mut failures, "objectList add/remove sequence", real_snaps, port_snaps);
+    }
+
+    // 4. getGrandstandsUpkeep for show ids 0..=5.
+    for show_id in 0..=5i16 {
+        let real = unsafe { GET_GRANDSTANDS_UPKEEP.vanilla()(world_ptr, show_id) };
+        let port = unsafe { GET_GRANDSTANDS_UPKEEP.hooked()(world_ptr, show_id) };
+        compare(&mut failures, &format!("getGrandstandsUpkeep({show_id})"), real.to_bits(), port.to_bits());
+    }
+
+    // 5. updateShowAssociations: snapshot grandstand +0x1c4 show_id, compare vanilla vs hooked, restore.
+    {
+        let gs_key_bytes = object_bytes(base + RVA_GRANDSTAND_KEY);
+        let grandstands: Vec<u32> = vanilla_rbtree::rb_string_map_find(base + RVA_BUILDING_MAP, &gs_key_bytes)
+            .map(|node| read_list_values(get_from_memory::<u32>(node + 0x1c)))
+            .unwrap_or_default();
+        let saved_ids: Vec<u16> = grandstands.iter().map(|&b| get_from_memory::<u16>(b + 0x1c4)).collect();
+
+        unsafe { UPDATE_SHOW_ASSOCIATIONS.vanilla()() };
+        let real_ids: Vec<u16> = grandstands.iter().map(|&b| get_from_memory::<u16>(b + 0x1c4)).collect();
+        for (&b, &id) in grandstands.iter().zip(&saved_ids) {
+            save_to_memory(b + 0x1c4, id);
+        }
+
+        unsafe { UPDATE_SHOW_ASSOCIATIONS.hooked()() };
+        let port_ids: Vec<u16> = grandstands.iter().map(|&b| get_from_memory::<u16>(b + 0x1c4)).collect();
+        for (&b, &id) in grandstands.iter().zip(&saved_ids) {
+            save_to_memory(b + 0x1c4, id);
+        }
+
+        compare(&mut failures, "updateShowAssociations grandstand show_ids", real_ids, port_ids);
+    }
+
+    // 6. findNearestUnseenStartingShow with pinned RNG (on a live guest if present).
+    {
+        let saved_rng: u32 = get_from_memory(base + RVA_GAME_RNG);
+        let guest_tag = base + RVA_CAST_ZTGUEST;
+        let mut live_guest: u32 = 0;
+        let mut cur = world.entity_array_start;
+        while cur != world.entity_array_end {
+            let e: u32 = get_from_memory(cur);
+            if e != 0 {
+                let ty: u32 = get_from_memory(e + 0x128);
+                if ty != 0 {
+                    let vtable: u32 = get_from_memory(ty);
+                    let f = unsafe { function_at::<unsafe extern "thiscall" fn(*const u32, *const u32) -> u8>(get_from_memory(vtable + 0x1c)) };
+                    if unsafe { f(ty as *const u32, guest_tag as *const u32) } != 0 {
+                        live_guest = e;
+                        break;
+                    }
+                }
+            }
+            cur += 4;
+        }
+
+        if live_guest != 0 {
+            save_to_memory(base + RVA_GAME_RNG, 0x1234_5678u32);
+            let real_b = unsafe { FIND_NEAREST_UNSEEN_STARTING_SHOW.vanilla()(live_guest as *const std::ffi::c_void) };
+            let real_rng: u32 = get_from_memory(base + RVA_GAME_RNG);
+
+            save_to_memory(base + RVA_GAME_RNG, 0x1234_5678u32);
+            let port_b = unsafe { FIND_NEAREST_UNSEEN_STARTING_SHOW.hooked()(live_guest as *const std::ffi::c_void) };
+            let port_rng: u32 = get_from_memory(base + RVA_GAME_RNG);
+
+            compare(&mut failures, "findNearestUnseenStartingShow building", real_b, port_b);
+            compare(&mut failures, "findNearestUnseenStartingShow rng", real_rng, port_rng);
+        }
+        save_to_memory(base + RVA_GAME_RNG, saved_rng);
+    }
+
+    // 7. playShowSound: invalid sound type + valid sound type with non-matching show id (RNG untouched).
+    {
+        let saved_rng: u32 = get_from_memory(base + RVA_GAME_RNG);
+        save_to_memory(base + RVA_GAME_RNG, 0x5555_1234u32);
+        unsafe { PLAY_SHOW_SOUND.vanilla()(0xfffe, 0, 0x1111 as *const i32) };
+        unsafe { PLAY_SHOW_SOUND.vanilla()(0xfffe, 0, 0x272a as *const i32) };
+        let real_rng: u32 = get_from_memory(base + RVA_GAME_RNG);
+
+        save_to_memory(base + RVA_GAME_RNG, 0x5555_1234u32);
+        unsafe { PLAY_SHOW_SOUND.hooked()(0xfffe, 0, 0x1111 as *const i32) };
+        unsafe { PLAY_SHOW_SOUND.hooked()(0xfffe, 0, 0x272a as *const i32) };
+        let port_rng: u32 = get_from_memory(base + RVA_GAME_RNG);
+
+        compare(&mut failures, "playShowSound non-matching rng", real_rng, port_rng);
+        save_to_memory(base + RVA_GAME_RNG, saved_rng);
+    }
 
     finish_test(test_name, failures, failure_log)
 }

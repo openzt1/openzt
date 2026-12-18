@@ -812,6 +812,39 @@ pub fn rb_map_erase(container: u32, key: u32) {
     rb_erase_key(container, key, MAP_NODE_SIZE);
 }
 
+/// Unlinks and frees a single node from a `map<string, u32>` (`0x20`-byte nodes) at `container`.
+/// Calls `destroy_key(node + 0x10)` on the unlinked node before returning it to `PoolAlloc`, and
+/// decrements the map's size word.
+pub fn rb_string_map_erase_node(container: u32, node: u32, destroy_key: &dyn Fn(u32)) {
+    let head: u32 = get_from_memory(container);
+    if node == 0 || node == head {
+        return;
+    }
+    let freed = rb_rebalance_for_erase(node, head);
+    destroy_key(freed + 0x10);
+    free_node(freed, STRING_MAP_NODE_SIZE);
+    save_to_memory(container + 0x4, get_from_memory::<u32>(container + 0x4).saturating_sub(1));
+}
+
+/// Clears a `map<string, u32>` (`0x20`-byte nodes) at `container`, invoking `destroy_node(node)`
+/// on every node (to free its value and string key) before returning the `0x20`-byte node to
+/// `PoolAlloc`, then resets the sentinel head and size to empty.
+pub fn rb_string_map_clear(container: u32, destroy_node: &dyn Fn(u32)) {
+    let head: u32 = get_from_memory(container);
+    if head == 0 {
+        return;
+    }
+    let nodes: Vec<u32> = walk_nodes(head).collect();
+    for node in nodes {
+        destroy_node(node);
+        free_node(node, STRING_MAP_NODE_SIZE);
+    }
+    save_to_memory(head + 0x4, 0u32);
+    save_to_memory(head + 0x8, head);
+    save_to_memory(head + 0xc, head);
+    save_to_memory(container + 0x4, 0u32);
+}
+
 fn rb_erase_key(container: u32, key: u32, node_size: u32) {
     let head: u32 = get_from_memory(container);
 
@@ -1201,5 +1234,33 @@ mod tests {
         assert_eq!(get_from_memory::<u32>(container + 4) as usize, expected.len());
         black_height(rb_parent(head), head);
         assert_eq!(rb_string_map_find(container, b"absent"), None);
+
+        // Erase half the keys via rb_string_map_erase_node and verify balance + order.
+        let destroyed = std::cell::Cell::new(0usize);
+        let to_erase: Vec<Vec<u8>> = expected.keys().step_by(2).cloned().collect();
+        for key in &to_erase {
+            let node = rb_string_map_find(container, key).expect("key present before erase");
+            rb_string_map_erase_node(container, node, &|_| {
+                destroyed.set(destroyed.get() + 1);
+            });
+            expected.remove(key);
+            assert_eq!(rb_string_map_find(container, key), None);
+        }
+        assert_eq!(destroyed.get(), to_erase.len());
+        let in_order_after: Vec<Vec<u8>> = walk_nodes(head).map(rb_string_key).collect();
+        assert_eq!(in_order_after, expected.keys().cloned().collect::<Vec<_>>());
+        assert_eq!(get_from_memory::<u32>(container + 4) as usize, expected.len());
+        black_height(rb_parent(head), head);
+
+        // Clear remaining entries via rb_string_map_clear.
+        let cleared = std::cell::Cell::new(0usize);
+        rb_string_map_clear(container, &|_| {
+            cleared.set(cleared.get() + 1);
+        });
+        assert_eq!(cleared.get(), expected.len());
+        assert_eq!(get_from_memory::<u32>(container + 4), 0);
+        assert_eq!(rb_parent(head), 0);
+        assert_eq!(rb_left(head), head);
+        assert_eq!(rb_right(head), head);
     }
 }

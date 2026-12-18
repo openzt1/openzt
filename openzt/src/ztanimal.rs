@@ -1547,7 +1547,7 @@ impl ZTAnimal {
         if entity == 0 || !Self::entity_is(entity, tags::BUILDING) {
             return false;
         }
-        unsafe { ZTWORLDMGR_SATISFIES.original()(entity as i32, (base() + globals_rva::NEED_ARG) as *const i8, std::ptr::null()) & 0xff != 0 }
+        unsafe { ZTWORLDMGR_SATISFIES.hooked()(entity as i32, (base() + globals_rva::NEED_ARG) as *const i8, std::ptr::null()) & 0xff != 0 }
     }
 
     /// `ZTAnimal::canService`: the keeper's type id equals the animal type's service type. An egg that cannot be

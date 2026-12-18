@@ -8,9 +8,6 @@
 use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::Mutex;
 
-use openzt_detour::generated::ztworldmgr::GET_NEED_INDEX as ZTWORLDMGR_GET_NEED_INDEX;
-use retour::GenericDetour;
-
 use crate::{
     bfentity::set_bs_override,
     bfgoal::BFGOAL_VTABLE_RVA,
@@ -29,6 +26,7 @@ use crate::{
     zthabitatmgr::intercept as zthabitat_intercept,
     ztitem::live_support::intercept as ztitem_intercept,
     ztunit::live_support::intercept as ztunit_intercept,
+    ztworld::mgr::registries_and_shows::test_intercept as ztworldmgr_intercept,
 };
 
 const RVA_GLOBAL_ZTWORLDMGR: u32 = 0x0023_8040;
@@ -297,9 +295,7 @@ unsafe extern "cdecl" fn stub_get_need_index(_name: *const i8) -> i8 {
     idx
 }
 
-struct StubGuard {
-    _need_index: GenericDetour<unsafe extern "cdecl" fn(*const i8) -> i8>,
-}
+struct StubGuard;
 
 impl StubGuard {
     fn install() -> Self {
@@ -314,16 +310,14 @@ impl StubGuard {
         *ztanimal_intercept::GET_FEEDING_PATH.lock().unwrap() = Some(intercept_get_feeding_path);
         *zthabitat_intercept::GET_NEAREST_CLEAR_WATER_TILE.lock().unwrap() = Some(intercept_get_nearest_clear_water_tile);
         *set_bs_override::HOOK.lock().unwrap() = Some(override_set_bs);
-        unsafe {
-            let need_index = GenericDetour::new(ZTWORLDMGR_GET_NEED_INDEX.original(), stub_get_need_index).unwrap();
-            need_index.enable().unwrap();
-            Self { _need_index: need_index }
-        }
+        *ztworldmgr_intercept::GET_NEED_INDEX.lock().unwrap() = Some(stub_get_need_index);
+        Self
     }
 }
 
 impl Drop for StubGuard {
     fn drop(&mut self) {
+        *ztworldmgr_intercept::GET_NEED_INDEX.lock().unwrap() = None;
         *ztunit_intercept::FIND_NEAREST_SATISFIER.lock().unwrap() = None;
         *ztunit_intercept::UPDATE_BUILDING_TILES.lock().unwrap() = None;
         *ztaimgr_intercept::F_RANDOM_WALK.lock().unwrap() = None;

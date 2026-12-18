@@ -83,6 +83,35 @@ pub fn push_back(sentinel: u32, value: u32) {
     unsafe { LIST_UINT_INSERT.original()(&mut result as *mut u32 as *const i32, sentinel as i32, &value as *const u32 as *const i32) };
 }
 
+/// Assigns the elements of `src_sentinel` into `dst_sentinel`, matching MSVC `std::list<u32>::operator=`:
+/// overwrites existing destination nodes in place, erases any excess destination nodes, and appends
+/// any remaining source values via [`push_back`].
+pub fn assign(dst_sentinel: u32, src_sentinel: u32) {
+    if dst_sentinel == src_sentinel {
+        return;
+    }
+    let mut dst_node: u32 = get_from_memory(dst_sentinel);
+    let mut src_node: u32 = get_from_memory(src_sentinel);
+    while dst_node != dst_sentinel && src_node != src_sentinel {
+        let val = value(src_node);
+        save_to_memory(dst_node + NODE_VALUE_OFFSET, val);
+        dst_node = get_from_memory(dst_node);
+        src_node = get_from_memory(src_node);
+    }
+    if src_node == src_sentinel {
+        while dst_node != dst_sentinel {
+            let next: u32 = get_from_memory(dst_node);
+            unlink_and_free(dst_node);
+            dst_node = next;
+        }
+    } else {
+        while src_node != src_sentinel {
+            push_back(dst_sentinel, value(src_node));
+            src_node = get_from_memory(src_node);
+        }
+    }
+}
+
 /// A vanilla list over any node size, identified by its sentinel and the freelist its nodes come from. Nothing here
 /// allocates: erased nodes go back onto `freelist_rva`'s head exactly as vanilla's erase leaves them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
