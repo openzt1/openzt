@@ -227,6 +227,35 @@ impl ZTGuest {
         get_from_memory(self.0 + offset)
     }
 
+    /// Writes the guest's arrival/in-game date `FILETIME` (`+0x2a0`, `+0x2a4`).
+    /// Used by `ZTWorldMgr::resetGuestsWithoutRemoving`.
+    pub(crate) fn set_date(self, low: u32, high: u32) {
+        save_to_memory(self.0 + guest_offsets::DATE, low);
+        save_to_memory(self.0 + guest_offsets::DATE + 4, high);
+    }
+
+    /// Returns whether the guest's current goal (`+0x170`) is one of the building-use goals
+    /// (`0x68`, `0x69`, `0x6a`). Used by `ZTWorldMgr::guesticide`.
+    pub(crate) fn in_building_use_goal(self) -> bool {
+        let goal: u32 = self.read(unit_offsets::GOAL_ID);
+        matches!(goal, 0x68 | 0x69 | 0x6a)
+    }
+
+    /// Returns the guest's current building tile pointer (`+0x244`).
+    /// Used by `ZTWorldMgr::guesticide`.
+    pub(crate) fn building_tile_ptr(self) -> u32 {
+        self.read(lifecycle_offsets::BUILDING_GRID)
+    }
+
+    /// Returns the guest's `(x, y)` offset within its building tile (`+0x214`, `+0x218`).
+    /// Used by `ZTWorldMgr::guesticide`.
+    pub(crate) fn building_offset_xy(self) -> (i32, i32) {
+        (
+            self.read(lifecycle_offsets::POSITION_RECORD),
+            self.read(lifecycle_offsets::POSITION_RECORD + 4),
+        )
+    }
+
     /// The guest's `ZTGuestType` pointer, or `0` when the entity type is missing or not a guest type.
     fn guest_type(self) -> u32 {
         if unsafe { entity_type_matches(self.0, GUEST_TYPE_TAG_RVA) } {

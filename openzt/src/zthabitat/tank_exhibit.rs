@@ -1617,7 +1617,7 @@ impl ZTTankExhibit {
                 if mode == 0 {
                     crate::ztanimal::ZTAnimal(entity).box_animal();
                 } else if (1..=2).contains(&mode) {
-                    let placed = unsafe { BOX_UP_AND_FIND_APLACE_FOR_ANIMAL.original()(entity as *const u32, first_pair_second_tile() as *const u32) };
+                    let placed = unsafe { BOX_UP_AND_FIND_APLACE_FOR_ANIMAL.hooked()(entity as *const u32, first_pair_second_tile() as *const u32) };
                     if !low_byte_bool(placed) {
                         Self::remove_entity_from_map(map_view, entity, UNIT_SELL_VALUE_VTABLE_OFFSET);
                     }
@@ -1627,7 +1627,7 @@ impl ZTTankExhibit {
             } else if unsafe { entity_type_matches(entity, RVA_STAFF_TYPE_CHECK_ARG) } {
                 let gate_out = self.habitat.gate_tile_out_ptr();
                 let tile = if gate_out != 0 { gate_out } else { first_pair_second_tile() };
-                if !low_byte_bool(unsafe { FIND_APLACE_FOR_STAFF_MEMBER.original()(entity as *const u32, tile as *const std::ffi::c_void) }) {
+                if !low_byte_bool(unsafe { FIND_APLACE_FOR_STAFF_MEMBER.hooked()(entity as *const u32, tile as *const std::ffi::c_void) }) {
                     Self::remove_entity_from_map(map_view, entity, UNIT_SELL_VALUE_VTABLE_OFFSET);
                 }
             }

@@ -10645,9 +10645,9 @@ pub(crate) fn run_ztworldmgr_save_file_roundtrip_live_test(failure_log: &mut Opt
         return finish_test(test_name, failures, failure_log);
     }
     let mut ok = write_raw_bytes(header.as_ptr() as u32, 16, file as *const i8);
-    unsafe { REMOVE_TRANSIENTS.original()(world as i32) };
+    unsafe { REMOVE_TRANSIENTS.hooked()(world as i32) };
     let saved = unsafe { ZTWORLDMGR_SAVE.original()(world, file) };
-    unsafe { RESTORE_ALL_TANK_OWNED_TRANSIENTS.original()(world as i32) };
+    unsafe { RESTORE_ALL_TANK_OWNED_TRANSIENTS.hooked()(world as i32) };
     unsafe { FCLOSE.original()(file) };
     ok &= saved;
     let size = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
@@ -10765,9 +10765,9 @@ pub(crate) fn run_ztworldmgr_simulated_play_then_save_live_test(failure_log: &mu
         return finish_test(test_name, failures, failure_log);
     }
     let mut ok = write_raw_bytes(header.as_ptr() as u32, 16, file as *const i8);
-    unsafe { REMOVE_TRANSIENTS.original()(world as i32) };
+    unsafe { REMOVE_TRANSIENTS.hooked()(world as i32) };
     let saved = unsafe { ZTWORLDMGR_SAVE.original()(world, file) };
-    unsafe { RESTORE_ALL_TANK_OWNED_TRANSIENTS.original()(world as i32) };
+    unsafe { RESTORE_ALL_TANK_OWNED_TRANSIENTS.hooked()(world as i32) };
     unsafe { FCLOSE.original()(file) };
     ok &= saved;
     let size = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);

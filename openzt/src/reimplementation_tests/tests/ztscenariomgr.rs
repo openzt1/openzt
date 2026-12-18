@@ -1585,9 +1585,9 @@ pub(crate) fn run_ztscenariomgr_begin_scenario_test(failure_log: &mut Option<std
             return finish_test(test_name, failures, failure_log);
         }
         let header_ok = write_raw_bytes(header.as_ptr() as u32, 16, file as *const i8);
-        unsafe { REMOVE_TRANSIENTS.original()(world as i32) };
+        unsafe { REMOVE_TRANSIENTS.hooked()(world as i32) };
         let saved_ok = unsafe { ZTWORLDMGR_SAVE.original()(world, file) };
-        unsafe { RESTORE_ALL_TANK_OWNED_TRANSIENTS.original()(world as i32) };
+        unsafe { RESTORE_ALL_TANK_OWNED_TRANSIENTS.hooked()(world as i32) };
         unsafe { FCLOSE.original()(file) };
         if !header_ok || !saved_ok {
             failures.push(format!("failed to write fixture zoo {fixture_zoo_path} (header_ok={header_ok}, saved_ok={saved_ok})"));

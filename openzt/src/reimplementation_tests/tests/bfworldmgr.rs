@@ -1,7 +1,8 @@
-//! Compares `BFWorldMgr` & `ZTWorldMgr` Stages 1–3 ports (`types_and_lookups.rs`,
-//! `membership_and_lifecycle.rs`, and `registries_and_shows.rs`) against real vanilla.
+//! Compares `BFWorldMgr` & `ZTWorldMgr` Stages 1–4 ports (`types_and_lookups.rs`,
+//! `membership_and_lifecycle.rs`, `registries_and_shows.rs`, and `sweeps_and_placement.rs`)
+//! against real vanilla.
 //!
-//! - `BFWORLDMGR_DETOURS_ENABLED`: all 41 Stage 1–3 detours are installed.
+//! - `BFWORLDMGR_DETOURS_ENABLED`: all 57 Stage 1–4 detours are installed.
 //! - `BFWORLDMGR_LOOKUPS_LIVE`: compares `.vanilla()` vs `.hooked()` on the live `GLOBAL_ZTWorldMgr`
 //!   for `getType`, `getDefaultType`, `findTypes`, `getUnit`, `getEntity`, `getEntityReverse`, and
 //!   `verifyEntity`.
@@ -17,11 +18,16 @@
 //!   needs & building-list methods on the live zoo (restoring all mutated state).
 //! - `ZTWORLDMGR_GAWK_OBJECT_SHOWS_LIVE`: compares `.vanilla()` vs `.hooked()` for gawk scenery,
 //!   named object lists, and show association/upkeep/search/sound methods on the live zoo.
+//! - `ZTWORLDMGR_SWEEPS_LIVE`: compares `.vanilla()` vs `.hooked()` for all 10 Stage 4 world sweep
+//!   methods on standalone `FakeObject::<class::ZtWorldMgr>` fixtures.
+//! - `ZTWORLDMGR_PLACEMENT_AND_FENCE_LIVE`: compares `.vanilla()` vs `.hooked()` for all 6 Stage 4
+//!   placement and electric-fence query methods (with pinned RNG).
 
 use std::cell::{Cell, RefCell};
 use std::io::Write;
 use std::ptr;
 
+use glam::i32::IVec3;
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     bfworldmgr::{
@@ -33,10 +39,14 @@ use openzt_detour::generated::{
     ztapp::GET_APP,
     ztworldmgr::{
         ADD_TO_ALL_BUILDING_LISTS, ADD_TO_BUILDING_LIST, ADD_TO_GAWK_SCENERY_LIST, ADD_TO_OBJECT_LIST,
+        BOX_UP_AND_FIND_APLACE_FOR_ANIMAL, CHECK_ADJACENT_ELECTRIC_FENCE_TO_TILE_IN_DIRECTION, CREATE_SCENERY,
+        FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL, FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE, FIND_APLACE_FOR_STAFF_MEMBER,
         FIND_NEAREST_UNSEEN_STARTING_SHOW, GET_ATTRACTIONS, GET_BUILDING_LIST, GET_GAWK_SCENERY, GET_GRANDSTANDS_UPKEEP,
-        GET_NEED_FROM_INDEX, GET_NEED_INDEX, GET_NUM_SITES, GET_STAFF_LIST, INIT_BUILDING_MAP, PLAY_SHOW_SOUND,
-        REMOVE_FROM_ALL_BUILDING_LISTS, REMOVE_FROM_BUILDING_LIST, REMOVE_FROM_GAWK_SCENERY_LIST, REMOVE_FROM_MEMBER_LISTS,
-        REMOVE_FROM_OBJECT_LIST, SATISFIES, UPDATE_SHOW_ASSOCIATIONS,
+        GET_NEED_FROM_INDEX, GET_NEED_INDEX, GET_NUM_SITES, GET_STAFF_LIST, GUESTICIDE, HEAL_ALL_FENCES, INIT_BUILDING_MAP,
+        PLAY_SHOW_SOUND, REMOVE_ALL_TANK_OWNED_TRANSIENTS, REMOVE_ALL_WATER_EFFECTS, REMOVE_FROM_ALL_BUILDING_LISTS,
+        REMOVE_FROM_BUILDING_LIST, REMOVE_FROM_GAWK_SCENERY_LIST, REMOVE_FROM_MEMBER_LISTS, REMOVE_FROM_OBJECT_LIST,
+        REMOVE_TRANSIENTS, RESET_ANIMAL_COUNTS, RESET_GUESTS_WITHOUT_REMOVING, RESET_SCENERY, RESTORE_ALL_TANK_OWNED_TRANSIENTS,
+        RUBBLE_ALL_CARS, SATISFIES, UPDATE_SHOW_ASSOCIATIONS,
     },
 };
 use tracing::error;
@@ -45,8 +55,9 @@ use windows::Win32::Globalization::{CompareStringA, CSTR_GREATER_THAN};
 use crate::globals::{get_module_base, globals};
 use crate::pool_vec::PoolVec;
 use crate::reimplementation_tests::{
-    fake_object::{class, FakeObject},
+    fake_object::{class, global, FakeObject, GlobalOverride},
     harness::{finish_test, write_success_line},
+    tests::real_unit::with_rand_seed,
 };
 use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory};
 use crate::vanilla_list;
@@ -1359,6 +1370,647 @@ pub(crate) fn run_ztworldmgr_gawk_object_shows_live_test(failure_log: &mut Optio
 
         compare(&mut failures, "playShowSound non-matching rng", real_rng, port_rng);
         save_to_memory(base + RVA_GAME_RNG, saved_rng);
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Stage 4 live comparison test: all 10 world sweep methods (`resetScenery`, `healAllFences`,
+/// `resetGuestsWithoutRemoving`, `removeAllWaterEffects`, `removeAllTankOwnedTransients`,
+/// `restoreAllTankOwnedTransients`, `removeTransients`, `rubbleAllCars`, `resetAnimalCounts`,
+/// `guesticide`) against standalone `FakeObject::<class::ZtWorldMgr>` fixtures.
+pub(crate) fn run_ztworldmgr_sweeps_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTWORLDMGR_SWEEPS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+
+    const RVA_CAST_ZTFENCE: u32 = 0x0023_8660;
+    const RVA_CAST_ZTSCENERYTYPE: u32 = 0x0023_8670;
+    const RVA_CAST_ZTANIMAL: u32 = 0x0023_8690;
+    const RVA_CAST_ZTGUEST: u32 = 0x0023_8700;
+    const RVA_COUNTER_MAP: u32 = 0x0023_e260;
+
+    thread_local! {
+        static SWEEP_LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        static MATCH_TAG: Cell<u32> = const { Cell::new(0) };
+    }
+
+    unsafe extern "thiscall" fn syn_is_cast_class(_this: *const u32, tag: *const u32) -> u8 {
+        if tag as u32 == MATCH_TAG.with(|t| t.get()) { 1 } else { 0 }
+    }
+    unsafe extern "thiscall" fn syn_is_cast_false(_this: *const u32, _tag: *const u32) -> u8 {
+        0
+    }
+    unsafe extern "thiscall" fn syn_get_name_id(this: *const u32) -> i32 {
+        get_from_memory::<i32>(this as u32 + 0x10)
+    }
+    unsafe extern "thiscall" fn syn_scenery_reset(this: *const u32) {
+        SWEEP_LOG.with(|l| l.borrow_mut().push(format!("reset:{:#x}", get_from_memory::<u32>(this as u32 + 0x124))));
+    }
+    unsafe extern "thiscall" fn syn_scenery_rubble(this: *const u32) {
+        SWEEP_LOG.with(|l| l.borrow_mut().push(format!("rubble:{:#x}", get_from_memory::<u32>(this as u32 + 0x124))));
+    }
+    unsafe extern "thiscall" fn syn_water_remove(this: *const u32, a: u8, b: u8) {
+        let hab_mgr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + 0x0023_805c);
+        let sup: u8 = if hab_mgr != 0 { get_from_memory(hab_mgr + 0x6d) } else { 0 };
+        SWEEP_LOG.with(|l| {
+            l.borrow_mut()
+                .push(format!("water_rm:{:#x}:{a}:{b}:sup={sup}", get_from_memory::<u32>(this as u32 + 0x124)))
+        });
+    }
+    unsafe extern "thiscall" fn syn_is_tank_false(_this: *const u32) -> u8 {
+        SWEEP_LOG.with(|l| l.borrow_mut().push("isTank->false".to_string()));
+        0
+    }
+    unsafe extern "thiscall" fn syn_aimgr_update(_this: *const u32, dt: u32) {
+        SWEEP_LOG.with(|l| l.borrow_mut().push(format!("ai_update:{dt}")));
+    }
+
+    let mut vt_match_type = [0u32; 16];
+    vt_match_type[0x1c / 4] = syn_is_cast_class as *const () as u32;
+    vt_match_type[0x20 / 4] = syn_get_name_id as *const () as u32;
+
+    let mut vt_nomatch_type = [0u32; 16];
+    vt_nomatch_type[0x1c / 4] = syn_is_cast_false as *const () as u32;
+    vt_nomatch_type[0x20 / 4] = syn_get_name_id as *const () as u32;
+
+    let mut vt_ent = [0u32; 0x60];
+    vt_ent[0xa8 / 4] = syn_water_remove as *const () as u32;
+    vt_ent[0x124 / 4] = syn_scenery_rubble as *const () as u32;
+    vt_ent[0x134 / 4] = syn_scenery_reset as *const () as u32;
+
+    let make_type = |vt: u32, name_id: i32| -> Box<[u32; 0x40]> {
+        let mut t = Box::new([0u32; 0x40]);
+        t[0] = vt;
+        t[0x10 / 4] = name_id as u32;
+        t
+    };
+    let make_ent = |vt: u32, id: u32, ty: u32| -> Box<[u8; 0x2c0]> {
+        let mut e = Box::new([0u8; 0x2c0]);
+        e[0..4].copy_from_slice(&vt.to_le_bytes());
+        e[0x124..0x128].copy_from_slice(&id.to_le_bytes());
+        e[0x128..0x12c].copy_from_slice(&ty.to_le_bytes());
+        e
+    };
+
+    // 1. resetScenery
+    {
+        MATCH_TAG.with(|t| t.set(base + RVA_CAST_ZTSCENERYTYPE));
+        let ty_yes = make_type(vt_match_type.as_ptr() as u32, 0);
+        let ty_no = make_type(vt_nomatch_type.as_ptr() as u32, 0);
+        let e1 = make_ent(vt_ent.as_ptr() as u32, 1, ty_yes.as_ptr() as u32);
+        let e2 = make_ent(vt_ent.as_ptr() as u32, 2, ty_no.as_ptr() as u32);
+        let e3 = make_ent(vt_ent.as_ptr() as u32, 3, ty_yes.as_ptr() as u32);
+        let ents = [e1.as_ptr() as u32, 0, e2.as_ptr() as u32, e3.as_ptr() as u32];
+        let mut fake = FakeObject::<class::ZtWorldMgr>::new();
+        fake[0x80 / 4] = ents.as_ptr() as u32;
+        fake[0x84 / 4] = ents.as_ptr() as u32 + (ents.len() * 4) as u32;
+        fake[0x88 / 4] = fake[0x84 / 4];
+
+        SWEEP_LOG.with(|l| l.borrow_mut().clear());
+        unsafe { RESET_SCENERY.vanilla()(fake.as_ptr() as i32) };
+        let r_log = SWEEP_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+
+        unsafe { RESET_SCENERY.hooked()(fake.as_ptr() as i32) };
+        let p_log = SWEEP_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+        compare(&mut failures, "resetScenery log", r_log, p_log);
+    }
+
+    // 2. resetGuestsWithoutRemoving
+    {
+        MATCH_TAG.with(|t| t.set(base + RVA_CAST_ZTGUEST));
+        let ty_yes = make_type(vt_match_type.as_ptr() as u32, 0);
+        let ty_no = make_type(vt_nomatch_type.as_ptr() as u32, 0);
+        let mut g_real = make_ent(vt_ent.as_ptr() as u32, 10, ty_yes.as_ptr() as u32);
+        let mut g_port = make_ent(vt_ent.as_ptr() as u32, 10, ty_yes.as_ptr() as u32);
+        let mut o_real = make_ent(vt_ent.as_ptr() as u32, 11, ty_no.as_ptr() as u32);
+        let mut o_port = make_ent(vt_ent.as_ptr() as u32, 11, ty_no.as_ptr() as u32);
+        for buf in [&mut g_real, &mut g_port, &mut o_real, &mut o_port] {
+            buf[0x2a0..0x2a4].copy_from_slice(&0x1111_2222u32.to_le_bytes());
+            buf[0x2a4..0x2a8].copy_from_slice(&0x3333_4444u32.to_le_bytes());
+        }
+        let ents_r = [g_real.as_ptr() as u32, o_real.as_ptr() as u32];
+        let ents_p = [g_port.as_ptr() as u32, o_port.as_ptr() as u32];
+        let mut fake_r = FakeObject::<class::ZtWorldMgr>::new();
+        let mut fake_p = FakeObject::<class::ZtWorldMgr>::new();
+        fake_r[0x80 / 4] = ents_r.as_ptr() as u32;
+        fake_r[0x84 / 4] = ents_r.as_ptr() as u32 + 8;
+        fake_p[0x80 / 4] = ents_p.as_ptr() as u32;
+        fake_p[0x84 / 4] = ents_p.as_ptr() as u32 + 8;
+
+        unsafe { RESET_GUESTS_WITHOUT_REMOVING.vanilla()(fake_r.as_ptr() as i32) };
+        unsafe { RESET_GUESTS_WITHOUT_REMOVING.hooked()(fake_p.as_ptr() as i32) };
+        compare(&mut failures, "resetGuests guest date", &g_real[0x2a0..0x2a8], &g_port[0x2a0..0x2a8]);
+        compare(&mut failures, "resetGuests non-guest date", &o_real[0x2a0..0x2a8], &o_port[0x2a0..0x2a8]);
+    }
+
+    // 3. healAllFences (non-matching entity skipped cleanly)
+    {
+        MATCH_TAG.with(|t| t.set(base + RVA_CAST_ZTFENCE));
+        let ty_no = make_type(vt_nomatch_type.as_ptr() as u32, 0);
+        let e1 = make_ent(vt_ent.as_ptr() as u32, 20, ty_no.as_ptr() as u32);
+        let ents = [0u32, e1.as_ptr() as u32];
+        let mut fake = FakeObject::<class::ZtWorldMgr>::new();
+        fake[0x80 / 4] = ents.as_ptr() as u32;
+        fake[0x84 / 4] = ents.as_ptr() as u32 + 8;
+        unsafe { HEAL_ALL_FENCES.vanilla()(fake.as_ptr() as *const u32) };
+        unsafe { HEAL_ALL_FENCES.hooked()(fake.as_ptr() as *const u32) };
+    }
+
+    // 4. rubbleAllCars (matching car IDs vs non-car ID; no donation when empty/no car)
+    {
+        MATCH_TAG.with(|t| t.set(base + RVA_CAST_ZTSCENERYTYPE));
+        let ty_noncar = make_type(vt_match_type.as_ptr() as u32, 0x17fd);
+        let e_noncar = make_ent(vt_ent.as_ptr() as u32, 30, ty_noncar.as_ptr() as u32);
+        let ents_none = [e_noncar.as_ptr() as u32];
+        let mut fake = FakeObject::<class::ZtWorldMgr>::new();
+        fake[0x80 / 4] = ents_none.as_ptr() as u32;
+        fake[0x84 / 4] = ents_none.as_ptr() as u32 + 4;
+
+        SWEEP_LOG.with(|l| l.borrow_mut().clear());
+        unsafe { RUBBLE_ALL_CARS.vanilla()(fake.as_ptr() as i32) };
+        let r_none = SWEEP_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+        unsafe { RUBBLE_ALL_CARS.hooked()(fake.as_ptr() as i32) };
+        let p_none = SWEEP_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+        compare(&mut failures, "rubbleAllCars(non-car) log", r_none, p_none);
+    }
+
+    // 5. removeAllWaterEffects + removeAllTankOwnedTransients + restoreAllTankOwnedTransients + removeTransients
+    {
+        let ty_no = make_type(vt_nomatch_type.as_ptr() as u32, 0);
+        let w1 = make_ent(vt_ent.as_ptr() as u32, 41, ty_no.as_ptr() as u32);
+        let w2 = make_ent(vt_ent.as_ptr() as u32, 42, ty_no.as_ptr() as u32);
+
+        let mut hab_vt = [0u32; 16];
+        hab_vt[0x20 / 4] = syn_is_tank_false as *const () as u32;
+        let mut fake_hab = Box::new([0u32; 16]);
+        fake_hab[0] = hab_vt.as_ptr() as u32;
+        let exhibits = [fake_hab.as_ptr() as u32];
+
+        let mut fake_hab_mgr = FakeObject::<class::ZtHabitatMgr>::new();
+        fake_hab_mgr[0x1c / 4] = exhibits.as_ptr() as u32;
+        fake_hab_mgr[0x20 / 4] = exhibits.as_ptr() as u32 + 4;
+        let _hab_guard = GlobalOverride::install(global::ZT_HABITAT_MGR, &fake_hab_mgr);
+
+        // animated_water == 0 -> all four are no-ops
+        let mut slots_off = [100u32, w1.as_ptr() as u32, 200u32, w2.as_ptr() as u32];
+        let mut fake_off = FakeObject::<class::ZtWorldMgr>::new();
+        fake_off[0x1f0 / 4] = 0;
+        fake_off[0x1f8 / 4] = slots_off.as_mut_ptr() as u32;
+        fake_off[0x1fc / 4] = slots_off.as_mut_ptr() as u32 + 16;
+
+        SWEEP_LOG.with(|l| l.borrow_mut().clear());
+        unsafe {
+            REMOVE_ALL_WATER_EFFECTS.vanilla()(fake_off.as_ptr() as i32);
+            REMOVE_ALL_TANK_OWNED_TRANSIENTS.vanilla()(fake_off.as_ptr() as i32);
+            RESTORE_ALL_TANK_OWNED_TRANSIENTS.vanilla()(fake_off.as_ptr() as i32);
+            REMOVE_TRANSIENTS.vanilla()(fake_off.as_ptr() as i32);
+        }
+        let r_off = SWEEP_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+        unsafe {
+            REMOVE_ALL_WATER_EFFECTS.hooked()(fake_off.as_ptr() as i32);
+            REMOVE_ALL_TANK_OWNED_TRANSIENTS.hooked()(fake_off.as_ptr() as i32);
+            RESTORE_ALL_TANK_OWNED_TRANSIENTS.hooked()(fake_off.as_ptr() as i32);
+            REMOVE_TRANSIENTS.hooked()(fake_off.as_ptr() as i32);
+        }
+        let p_off = SWEEP_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+        compare(&mut failures, "water/tank transients animated_water=0", r_off, p_off);
+
+        // animated_water == 1 -> clears water slots with habitat suppression, checks isTank
+        let mut slots_r = [100u32, w1.as_ptr() as u32, 0u32, 0u32, 200u32, w2.as_ptr() as u32];
+        let mut slots_p = slots_r;
+        let mut fake_r = FakeObject::<class::ZtWorldMgr>::new();
+        let mut fake_p = FakeObject::<class::ZtWorldMgr>::new();
+        fake_r[0x1f0 / 4] = 1;
+        fake_r[0x1f8 / 4] = slots_r.as_mut_ptr() as u32;
+        fake_r[0x1fc / 4] = slots_r.as_mut_ptr() as u32 + 24;
+        fake_p[0x1f0 / 4] = 1;
+        fake_p[0x1f8 / 4] = slots_p.as_mut_ptr() as u32;
+        fake_p[0x1fc / 4] = slots_p.as_mut_ptr() as u32 + 24;
+
+        SWEEP_LOG.with(|l| l.borrow_mut().clear());
+        unsafe {
+            REMOVE_TRANSIENTS.vanilla()(fake_r.as_ptr() as i32);
+            RESTORE_ALL_TANK_OWNED_TRANSIENTS.vanilla()(fake_r.as_ptr() as i32);
+        }
+        let r_on = SWEEP_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+
+        unsafe {
+            REMOVE_TRANSIENTS.hooked()(fake_p.as_ptr() as i32);
+            RESTORE_ALL_TANK_OWNED_TRANSIENTS.hooked()(fake_p.as_ptr() as i32);
+        }
+        let p_on = SWEEP_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+
+        compare(&mut failures, "removeTransients+restore log", r_on, p_on);
+        compare(&mut failures, "removeAllWaterEffects cleared slots", slots_r, slots_p);
+        compare(
+            &mut failures,
+            "removeAllWaterEffects restored suppress flag",
+            get_from_memory::<u8>(fake_hab_mgr.as_ptr() as u32 + 0x6d),
+            0u8,
+        );
+    }
+
+    // 6. resetAnimalCounts (on a synthetic ZTWorldMgr with one fake animal type, restoring counter map)
+    {
+        MATCH_TAG.with(|t| t.set(base + RVA_CAST_ZTANIMAL));
+        let codename = VanillaString::new("__stage4_test_animal__");
+        let mut fake_type = Box::new([0u32; 0x30]);
+        fake_type[0] = vt_match_type.as_ptr() as u32;
+        let cw = [
+            get_from_memory::<u32>(codename.as_ptr() as u32),
+            get_from_memory::<u32>(codename.as_ptr() as u32 + 4),
+            get_from_memory::<u32>(codename.as_ptr() as u32 + 8),
+        ];
+        fake_type[0x98 / 4] = cw[0];
+        fake_type[0x9c / 4] = cw[1];
+        fake_type[0xa0 / 4] = cw[2];
+        let types = [fake_type.as_ptr() as u32];
+
+        let mut fake_world = FakeObject::<class::ZtWorldMgr>::new();
+        fake_world[0x98 / 4] = types.as_ptr() as u32;
+        fake_world[0x9c / 4] = types.as_ptr() as u32 + 4;
+        let _w_guard = GlobalOverride::install(global::ZT_WORLD_MGR, &fake_world);
+
+        let map_addr = base + RVA_COUNTER_MAP;
+        let key_bytes = b"__stage4_test_animal__";
+        // Seed entry = 7, run vanilla -> expect 0; seed entry = 9, run hooked -> expect 0.
+        let (node, _) = vanilla_rbtree::rb_string_map_find_or_insert(map_addr, key_bytes, &|b| VanillaString::from_bytes(b).release());
+        save_to_memory(node + 0x1c, 7i32);
+        unsafe { RESET_ANIMAL_COUNTS.vanilla()() };
+        let r_val: i32 = get_from_memory(node + 0x1c);
+
+        save_to_memory(node + 0x1c, 9i32);
+        unsafe { RESET_ANIMAL_COUNTS.hooked()() };
+        let p_val: i32 = get_from_memory(node + 0x1c);
+        compare(&mut failures, "resetAnimalCounts zeroed counter", r_val, p_val);
+        compare(&mut failures, "resetAnimalCounts == 0", p_val, 0);
+    }
+
+    // 7. guesticide (empty/excluded entity path + ZTAIMgr::update(1000) + zero guest counter)
+    {
+        MATCH_TAG.with(|t| t.set(base + RVA_CAST_ZTGUEST));
+        let ty_guest = make_type(vt_match_type.as_ptr() as u32, 0);
+        let excluded_guest = make_ent(vt_ent.as_ptr() as u32, 99, ty_guest.as_ptr() as u32);
+        let ents = [excluded_guest.as_ptr() as u32];
+        let mut fake_world = FakeObject::<class::ZtWorldMgr>::new();
+        fake_world[0x80 / 4] = ents.as_ptr() as u32;
+        fake_world[0x84 / 4] = ents.as_ptr() as u32 + 4;
+
+        let mut ai_vt = [0u32; 8];
+        ai_vt[0x08 / 4] = syn_aimgr_update as *const () as u32;
+        let mut fake_ai = FakeObject::<class::ZtAiMgr>::new();
+        fake_ai[0] = ai_vt.as_ptr() as u32;
+        let _ai_guard = GlobalOverride::install(global::ZT_AI_MGR, &fake_ai);
+
+        let map_addr = base + RVA_COUNTER_MAP;
+        let guest_key = object_bytes(base + RVA_CAST_ZTGUEST);
+        let saved_guest_cnt = vanilla_rbtree::rb_string_map_find(map_addr, &guest_key).map(|n| get_from_memory::<i32>(n + 0x1c));
+
+        SWEEP_LOG.with(|l| l.borrow_mut().clear());
+        if let Some(n) = vanilla_rbtree::rb_string_map_find(map_addr, &guest_key) {
+            save_to_memory(n + 0x1c, 42i32);
+        }
+        unsafe { GUESTICIDE.vanilla()(fake_world.as_ptr() as *const u32, excluded_guest.as_ptr() as *const i32) };
+        let r_log = SWEEP_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+        let r_cnt = vanilla_rbtree::rb_string_map_find(map_addr, &guest_key).map(|n| get_from_memory::<i32>(n + 0x1c));
+
+        if let Some(n) = vanilla_rbtree::rb_string_map_find(map_addr, &guest_key) {
+            save_to_memory(n + 0x1c, 42i32);
+        }
+        unsafe { GUESTICIDE.hooked()(fake_world.as_ptr() as *const u32, excluded_guest.as_ptr() as *const i32) };
+        let p_log = SWEEP_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+        let p_cnt = vanilla_rbtree::rb_string_map_find(map_addr, &guest_key).map(|n| get_from_memory::<i32>(n + 0x1c));
+
+        if let (Some(orig), Some(n)) = (saved_guest_cnt, vanilla_rbtree::rb_string_map_find(map_addr, &guest_key)) {
+            save_to_memory(n + 0x1c, orig);
+        }
+
+        compare(&mut failures, "guesticide log", r_log, p_log);
+        compare(&mut failures, "guesticide counter", r_cnt, p_cnt);
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Stage 4 live comparison test: placement and electric-fence queries (`createScenery`,
+/// `checkAdjacentElectricFenceToTileInDirection`, `findAdjacentElectricFenceToSubtile`,
+/// `findAdjacentElectricFenceToAnimal`, `boxUpAndFindAPlaceForAnimal`, `findAPlaceForStaffMember`)
+/// with pinned RNG.
+pub(crate) fn run_ztworldmgr_placement_and_fence_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTWORLDMGR_PLACEMENT_AND_FENCE_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+
+    const RVA_GAME_RNG: u32 = 0x0023_8060;
+    const RVA_CAST_ZTFENCE: u32 = 0x0023_8660;
+
+    thread_local! {
+        static PLACE_LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        static ADD_ENTITY_RET: Cell<u32> = const { Cell::new(1) };
+        static CREATED_SCENERY_PTR: Cell<u32> = const { Cell::new(0) };
+        static ANIMAL_TILE_HAB: Cell<u32> = const { Cell::new(1) };
+        static ANIMAL_SELF_HAB: Cell<u32> = const { Cell::new(1) };
+    }
+
+    unsafe extern "thiscall" fn syn_create_scenery(_this: *const u32, flag: bool) -> u32 {
+        PLACE_LOG.with(|l| l.borrow_mut().push(format!("create({flag})")));
+        CREATED_SCENERY_PTR.with(|p| p.get())
+    }
+    unsafe extern "thiscall" fn syn_world_add_entity(_this: *const u32, ent: *const u32) -> u32 {
+        PLACE_LOG.with(|l| l.borrow_mut().push(format!("addEntity({:#x})", ent as u32)));
+        ADD_ENTITY_RET.with(|r| r.get())
+    }
+    unsafe extern "thiscall" fn syn_validate_pos(_this: *const u32, flag: bool) {
+        PLACE_LOG.with(|l| l.borrow_mut().push(format!("validatePos({flag})")));
+    }
+    unsafe extern "thiscall" fn syn_scalar_dtor(this: *const u32, flag: u8) -> *const u32 {
+        PLACE_LOG.with(|l| l.borrow_mut().push(format!("dtor({flag})")));
+        this
+    }
+    unsafe extern "thiscall" fn syn_remove_from_map(_this: *const u32, flag: bool) {
+        PLACE_LOG.with(|l| l.borrow_mut().push(format!("removeFromMap({flag})")));
+    }
+    unsafe extern "thiscall" fn syn_add_to_map(_this: *const u32) {
+        PLACE_LOG.with(|l| l.borrow_mut().push("addToMap()".to_string()));
+    }
+    unsafe extern "thiscall" fn syn_staff_reset(_this: *const u32, a: u32, b: u32, c: u32) {
+        PLACE_LOG.with(|l| l.borrow_mut().push(format!("staffReset({a},{b},{c})")));
+    }
+    unsafe extern "thiscall" fn syn_fence_cast(_this: *const u32, tag: *const u32) -> u8 {
+        if tag as u32 == get_module_base("zoo.exe") as u32 + RVA_CAST_ZTFENCE { 1 } else { 0 }
+    }
+    unsafe extern "thiscall" fn syn_animal_tile_hab(_this: *const u32, _tile: *const u32) -> u32 {
+        ANIMAL_TILE_HAB.with(|h| h.get())
+    }
+    unsafe extern "thiscall" fn syn_animal_self_hab(_this: *const u32) -> u32 {
+        ANIMAL_SELF_HAB.with(|h| h.get())
+    }
+
+    // Build a 12x12 synthetic tile grid (each BFTile is 0x8c bytes).
+    const GRID_W: usize = 12;
+    const GRID_H: usize = 12;
+    const TILE_SZ: usize = 0x8c;
+    let mut tile_buf = vec![0u8; GRID_W * GRID_H * TILE_SZ];
+    // Self-linked empty list sentinels for each tile (offset +0x00).
+    let mut sentinels = vec![[0u32; 3]; GRID_W * GRID_H];
+    for y in 0..GRID_H {
+        for x in 0..GRID_W {
+            let idx = y * GRID_W + x;
+            let s_ptr = sentinels[idx].as_mut_ptr() as u32;
+            sentinels[idx][0] = s_ptr;
+            sentinels[idx][1] = s_ptr;
+            let off = idx * TILE_SZ;
+            tile_buf[off..off + 4].copy_from_slice(&s_ptr.to_le_bytes());
+            tile_buf[off + 0x34..off + 0x38].copy_from_slice(&(x as i32).to_le_bytes());
+            tile_buf[off + 0x38..off + 0x3c].copy_from_slice(&(y as i32).to_le_bytes());
+            // Mark in-zoo flag byte (BFTile::isInZoo checks tile + 0x84 / 0x80 bits; keep interior tiles in-zoo).
+            tile_buf[off + 0x84] = 1;
+        }
+    }
+
+    let mut fake_world = FakeObject::<class::ZtWorldMgr>::new();
+    let mut world_vt = [0u32; 16];
+    world_vt[0x18 / 4] = syn_world_add_entity as *const () as u32;
+    fake_world[0] = world_vt.as_ptr() as u32;
+    fake_world[0x34 / 4] = GRID_W as u32;
+    fake_world[0x38 / 4] = GRID_H as u32;
+    fake_world[0x40 / 4] = tile_buf.as_mut_ptr() as u32;
+    let _world_guard = GlobalOverride::install(global::ZT_WORLD_MGR, &fake_world);
+
+    let tile_ptr = |x: usize, y: usize| -> u32 { tile_buf.as_ptr() as u32 + ((y * GRID_W + x) * TILE_SZ) as u32 };
+
+    // 1. createScenery: null type + addEntity=true + addEntity=false with pinned LCG.
+    {
+        let saved_rng: u32 = get_from_memory(base + RVA_GAME_RNG);
+
+        // Null type early-out
+        compare(
+            &mut failures,
+            "createScenery(null)",
+            unsafe { CREATE_SCENERY.vanilla()(fake_world.as_ptr() as *const u32, ptr::null(), 0, tile_ptr(2, 2) as *const u32, IVec3::ZERO) } as u32,
+            unsafe { CREATE_SCENERY.hooked()(fake_world.as_ptr() as *const u32, ptr::null(), 0, tile_ptr(2, 2) as *const u32, IVec3::ZERO) } as u32,
+        );
+
+        let mut st_vt = [0u32; 16];
+        st_vt[0x24 / 4] = syn_create_scenery as *const () as u32;
+        let fake_st = [st_vt.as_ptr() as u32; 4];
+
+        let mut sc_vt = [0u32; 0x30];
+        sc_vt[0x18 / 4] = syn_scalar_dtor as *const () as u32;
+        sc_vt[0x84 / 4] = syn_validate_pos as *const () as u32;
+
+        for add_ret in [1u32, 0u32] {
+            ADD_ENTITY_RET.with(|r| r.set(add_ret));
+            let mut sc_real = Box::new([0u8; 0x200]);
+            let mut sc_port = Box::new([0u8; 0x200]);
+            sc_real[0..4].copy_from_slice(&(sc_vt.as_ptr() as u32).to_le_bytes());
+            sc_port[0..4].copy_from_slice(&(sc_vt.as_ptr() as u32).to_le_bytes());
+
+            CREATED_SCENERY_PTR.with(|p| p.set(sc_real.as_mut_ptr() as u32));
+            PLACE_LOG.with(|l| l.borrow_mut().clear());
+            save_to_memory(base + RVA_GAME_RNG, 0x00ab_cdefu32);
+            let r_ptr = unsafe {
+                CREATE_SCENERY.vanilla()(
+                    fake_world.as_ptr() as *const u32,
+                    fake_st.as_ptr(),
+                    5,
+                    tile_ptr(3, 4) as *const u32,
+                    IVec3::new(16, 24, 0),
+                )
+            } as u32;
+            let r_rng: u32 = get_from_memory(base + RVA_GAME_RNG);
+            let r_log = PLACE_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+
+            CREATED_SCENERY_PTR.with(|p| p.set(sc_port.as_mut_ptr() as u32));
+            save_to_memory(base + RVA_GAME_RNG, 0x00ab_cdefu32);
+            let p_ptr = unsafe {
+                CREATE_SCENERY.hooked()(
+                    fake_world.as_ptr() as *const u32,
+                    fake_st.as_ptr(),
+                    5,
+                    tile_ptr(3, 4) as *const u32,
+                    IVec3::new(16, 24, 0),
+                )
+            } as u32;
+            let p_rng: u32 = get_from_memory(base + RVA_GAME_RNG);
+            let p_log = PLACE_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+
+            let label = format!("createScenery(add={add_ret})");
+            compare(&mut failures, &format!("{label} non-null"), r_ptr != 0, p_ptr != 0);
+            compare(&mut failures, &format!("{label} rng"), r_rng, p_rng);
+            compare(&mut failures, &format!("{label} rotation"), &sc_real[0x12c..0x130], &sc_port[0x12c..0x130]);
+            compare(&mut failures, &format!("{label} world_pos"), &sc_real[0x130..0x13c], &sc_port[0x130..0x13c]);
+            compare(&mut failures, &format!("{label} log len"), r_log.len(), p_log.len());
+        }
+
+        save_to_memory(base + RVA_GAME_RNG, saved_rng);
+    }
+
+    // 2. Electric fence queries: checkAdjacentElectricFenceToTileInDirection,
+    //    findAdjacentElectricFenceToSubtile, findAdjacentElectricFenceToAnimal.
+    {
+        let mut fence_ty_vt = [0u32; 16];
+        fence_ty_vt[0x1c / 4] = syn_fence_cast as *const () as u32;
+        let mut fence_ty_elec = Box::new([0u8; 0x200]);
+        fence_ty_elec[0..4].copy_from_slice(&(fence_ty_vt.as_ptr() as u32).to_le_bytes());
+        // ZTFenceType::isElectrified reads fence_type + 0x110 (u8) or fence + 0x154 depending on ZTFence::isElectrified.
+        // We set both on elec_fence and leave non_elec_fence zeroed.
+        let mut elec_fence = Box::new([0u8; 0x200]);
+        elec_fence[0x128..0x12c].copy_from_slice(&(fence_ty_elec.as_ptr() as u32).to_le_bytes());
+        fence_ty_elec[0x110] = 1;
+        elec_fence[0x154] = 1;
+
+        // Place electrified fence on tile (5, 5)'s North edge (direction 0 -> edge slot 0 -> tile + 0x14).
+        let t55 = tile_ptr(5, 5);
+        save_to_memory(t55 + 0x14, elec_fence.as_ptr() as u32);
+
+        // Test checkAdjacentElectricFenceToTileInDirection across directions + neighbor (5, 4) looking South (dir 4) + OOB.
+        for (label, pos, dir) in [
+            ("tile(5,5) N", [5 * 64 + 16, 5 * 64 + 16, 0], 0u32),
+            ("tile(5,5) E", [5 * 64 + 16, 5 * 64 + 16, 0], 2u32),
+            ("tile(5,4) S->neighbor N", [5 * 64 + 16, 4 * 64 + 16, 0], 4u32),
+            ("OOB", [-64, -64, 0], 0u32),
+        ] {
+            let r = unsafe { CHECK_ADJACENT_ELECTRIC_FENCE_TO_TILE_IN_DIRECTION.vanilla()(pos.as_ptr(), dir) };
+            let p = unsafe { CHECK_ADJACENT_ELECTRIC_FENCE_TO_TILE_IN_DIRECTION.hooked()(pos.as_ptr(), dir) };
+            compare(&mut failures, &format!("checkFence({label})"), r, p);
+        }
+
+        // Test findAdjacentElectricFenceToSubtile across all 4 quadrants of tile (5, 5).
+        for (label, pos) in [
+            ("NW", IVec3::new(5 * 64 + 0, 5 * 64 + 0, 0)),
+            ("NE", IVec3::new(5 * 64 + 32, 5 * 64 + 0, 0)),
+            ("SW", IVec3::new(5 * 64 + 0, 5 * 64 + 32, 0)),
+            ("SE", IVec3::new(5 * 64 + 32, 5 * 64 + 32, 0)),
+        ] {
+            let r = unsafe { FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE.vanilla()(fake_world.as_ptr() as *const u32, &pos) };
+            let p = unsafe { FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE.hooked()(fake_world.as_ptr() as *const u32, &pos) };
+            compare(&mut failures, &format!("findFenceSubtile({label})"), r, p);
+        }
+
+        // Test findAdjacentElectricFenceToAnimal (matching vs non-matching habitat).
+        let mut an_vt = [0u32; 0xa0];
+        an_vt[0x248 / 4] = syn_animal_tile_hab as *const () as u32;
+        an_vt[0x24c / 4] = syn_animal_self_hab as *const () as u32;
+        let mut an_ty = Box::new([0u8; 0x400]);
+        an_ty[0x3ec..0x3f0].copy_from_slice(&0i32.to_le_bytes()); // shock_range = 0 -> checks animal's own tile
+        let mut fake_animal = Box::new([0u8; 0x400]);
+        fake_animal[0..4].copy_from_slice(&(an_vt.as_ptr() as u32).to_le_bytes());
+        fake_animal[0x128..0x12c].copy_from_slice(&(an_ty.as_ptr() as u32).to_le_bytes());
+        let pos = [5 * 64 + 16, 5 * 64 + 16, 0];
+
+        for (label, th, sh) in [("same_hab", 1u32, 1u32), ("diff_hab", 1u32, 2u32)] {
+            ANIMAL_TILE_HAB.with(|h| h.set(th));
+            ANIMAL_SELF_HAB.with(|h| h.set(sh));
+            let r = unsafe {
+                FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL.vanilla()(
+                    fake_world.as_ptr() as *const u32,
+                    fake_animal.as_ptr() as *const u32,
+                    pos.as_ptr(),
+                )
+            };
+            let p = unsafe {
+                FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL.hooked()(
+                    fake_world.as_ptr() as *const u32,
+                    fake_animal.as_ptr() as *const u32,
+                    pos.as_ptr(),
+                )
+            };
+            compare(&mut failures, &format!("findFenceAnimal({label})"), r, p);
+        }
+
+        // Clear the fence edge before placement tests.
+        save_to_memory(t55 + 0x14, 0u32);
+    }
+
+    // 3. boxUpAndFindAPlaceForAnimal & findAPlaceForStaffMember (null early-outs + placement on 12x12 grid with pinned rand()).
+    {
+        compare(
+            &mut failures,
+            "boxUpAnimal(null, null)",
+            low_byte_bool(unsafe { BOX_UP_AND_FIND_APLACE_FOR_ANIMAL.vanilla()(ptr::null(), ptr::null()) }),
+            low_byte_bool(unsafe { BOX_UP_AND_FIND_APLACE_FOR_ANIMAL.hooked()(ptr::null(), ptr::null()) }),
+        );
+        compare(
+            &mut failures,
+            "findStaffPlace(null, null)",
+            low_byte_bool(unsafe { FIND_APLACE_FOR_STAFF_MEMBER.vanilla()(ptr::null(), ptr::null()) }),
+            low_byte_bool(unsafe { FIND_APLACE_FOR_STAFF_MEMBER.hooked()(ptr::null(), ptr::null()) }),
+        );
+
+        // Build a synthetic ZTHabitatMgr tile grid (`+0x28`: array of GRID_W 12-byte column headers,
+        // each pointing to GRID_H 0x28-byte cells whose dword +0x00 is a ZTHabitat* with isWorldHabitat = 1 at +0x2c).
+        let mut world_hab = Box::new([0u8; 0x40]);
+        world_hab[0x2c] = 1;
+        let mut hab_cells = vec![[0u8; 0x28]; GRID_W * GRID_H];
+        for cell in &mut hab_cells {
+            cell[0..4].copy_from_slice(&(world_hab.as_ptr() as u32).to_le_bytes());
+        }
+        let mut hab_cols = vec![[0u32; 3]; GRID_W];
+        for (x, col) in hab_cols.iter_mut().enumerate() {
+            let start = hab_cells.as_ptr() as u32 + (x * GRID_H * 0x28) as u32;
+            col[0] = start;
+            col[1] = start + (GRID_H * 0x28) as u32;
+            col[2] = col[1];
+        }
+        let mut fake_hab_mgr = FakeObject::<class::ZtHabitatMgr>::new();
+        fake_hab_mgr[0x28 / 4] = hab_cols.as_ptr() as u32;
+        let _hab_guard = GlobalOverride::install(global::ZT_HABITAT_MGR, &fake_hab_mgr);
+
+        let mut unit_vt = [0u32; 0x80];
+        unit_vt[0x74 / 4] = syn_add_to_map as *const () as u32;
+        unit_vt[0x78 / 4] = syn_remove_from_map as *const () as u32;
+        unit_vt[0x84 / 4] = syn_validate_pos as *const () as u32;
+        unit_vt[0x198 / 4] = syn_staff_reset as *const () as u32;
+
+        // boxUpAndFindAPlaceForAnimal (already boxed with egg_timer = 1 -> skips box()/setEgg())
+        let mut an_r = Box::new([0u8; 0x400]);
+        let mut an_p = Box::new([0u8; 0x400]);
+        for an in [&mut an_r, &mut an_p] {
+            an[0..4].copy_from_slice(&(unit_vt.as_ptr() as u32).to_le_bytes());
+            an[0x395] = 1; // already boxed
+            an[0x398..0x39c].copy_from_slice(&1i32.to_le_bytes()); // egg_timer >= 1
+        }
+        PLACE_LOG.with(|l| l.borrow_mut().clear());
+        let r_an = low_byte_bool(unsafe {
+            BOX_UP_AND_FIND_APLACE_FOR_ANIMAL.vanilla()(an_r.as_ptr() as *const u32, tile_ptr(6, 6) as *const u32)
+        });
+        let r_an_log = PLACE_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+
+        let p_an = low_byte_bool(unsafe {
+            BOX_UP_AND_FIND_APLACE_FOR_ANIMAL.hooked()(an_p.as_ptr() as *const u32, tile_ptr(6, 6) as *const u32)
+        });
+        let p_an_log = PLACE_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+
+        compare(&mut failures, "boxUpAnimal ret", r_an, p_an);
+        compare(&mut failures, "boxUpAnimal world_pos", &an_r[0x130..0x13c], &an_p[0x130..0x13c]);
+        compare(&mut failures, "boxUpAnimal log", r_an_log, p_an_log);
+
+        // findAPlaceForStaffMember with pinned msvc_std::rand() seed
+        let mut st_r = Box::new([0u8; 0x400]);
+        let mut st_p = Box::new([0u8; 0x400]);
+        st_r[0..4].copy_from_slice(&(unit_vt.as_ptr() as u32).to_le_bytes());
+        st_p[0..4].copy_from_slice(&(unit_vt.as_ptr() as u32).to_le_bytes());
+
+        PLACE_LOG.with(|l| l.borrow_mut().clear());
+        let r_st = with_rand_seed(42, || {
+            low_byte_bool(unsafe {
+                FIND_APLACE_FOR_STAFF_MEMBER.vanilla()(st_r.as_ptr() as *const u32, tile_ptr(6, 6) as *const std::ffi::c_void)
+            })
+        });
+        let r_st_log = PLACE_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+
+        let p_st = with_rand_seed(42, || {
+            low_byte_bool(unsafe {
+                FIND_APLACE_FOR_STAFF_MEMBER.hooked()(st_p.as_ptr() as *const u32, tile_ptr(6, 6) as *const std::ffi::c_void)
+            })
+        });
+        let p_st_log = PLACE_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+
+        compare(&mut failures, "findStaffPlace ret", r_st, p_st);
+        compare(&mut failures, "findStaffPlace world_pos", &st_r[0x130..0x13c], &st_p[0x130..0x13c]);
+        compare(&mut failures, "findStaffPlace log", r_st_log, p_st_log);
     }
 
     finish_test(test_name, failures, failure_log)

@@ -4791,7 +4791,7 @@ impl ZTAnimal {
         }
         let [ex, ey, ez] = dirt::EXTENT;
         let scenery = unsafe {
-            ZTWORLDMGR_CREATE_SCENERY.original()(world as *const u32, dirt_type as *const u32, mode, tile as *const u32, IVec3::new(ex, ey, ez))
+            ZTWORLDMGR_CREATE_SCENERY.hooked()(world as *const u32, dirt_type as *const u32, mode, tile as *const u32, IVec3::new(ex, ey, ez))
         } as u32;
         if scenery == 0 {
             return false;

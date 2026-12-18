@@ -10,11 +10,7 @@ use std::sync::Mutex;
 use glam::IVec3;
 use windows::Win32::Foundation::FILETIME;
 
-use openzt_detour::generated::{
-    ztgamemgr::GET_DATE as ZTGAMEMGR_GET_DATE,
-    ztworldmgr::FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE,
-};
-use retour::GenericDetour;
+use openzt_detour::generated::ztgamemgr::GET_DATE as ZTGAMEMGR_GET_DATE;
 
 use crate::{
     bfentity::set_bs_override,
@@ -26,6 +22,7 @@ use crate::{
     vanilla_string::VanillaString,
     ztgoalgawk::{goal_offsets, live_support, GawkGoal, GAWK_GOAL_SIZE, GAWK_GOAL_TYPE, GAWK_VTABLE_RVA},
     ztguest::{check_overrides as ztguest_check_overrides, live_support::intercept as ztguest_intercept},
+    ztworld::mgr::sweeps_and_placement::test_intercept as ztworldmgr_intercept,
 };
 
 const RVA_GLOBAL_ZTWORLDMGR: u32 = 0x0023_8040;
@@ -248,12 +245,12 @@ fn f_guest_thought_hook(_guest: u32, thought: u32, subject: u32, habitat: u32) -
     true
 }
 
-unsafe extern "thiscall" fn fake_find_adjacent_electric_fence(_world_mgr: *const u32, _pos: *const IVec3) -> u32 {
+fn fake_find_adjacent_electric_fence(_world_mgr: *const u32, _pos: *const IVec3) -> u32 {
     FAKE.lock().unwrap().electric_fence_dir
 }
 
 struct InterceptGuard {
-    _electric_detour: Option<GenericDetour<unsafe extern "thiscall" fn(*const u32, *const IVec3) -> u32>>,
+    hooked_electric_fence: bool,
 }
 
 impl InterceptGuard {
@@ -271,30 +268,20 @@ impl InterceptGuard {
         *ztguest_intercept::ADD_VISITED_SITE.lock().unwrap() = Some(add_visited_site_hook);
         *ztguest_intercept::F_GUEST_THOUGHT.lock().unwrap() = Some(f_guest_thought_hook);
 
-        let electric_detour = if hook_electric_fence {
-            unsafe {
-                let d = GenericDetour::new(
-                    FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE.original(),
-                    fake_find_adjacent_electric_fence,
-                )
-                .ok();
-                if let Some(ref det) = d {
-                    let _ = det.enable();
-                }
-                d
-            }
-        } else {
-            None
-        };
+        if hook_electric_fence {
+            *ztworldmgr_intercept::FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE.lock().unwrap() = Some(fake_find_adjacent_electric_fence);
+        }
 
-        Self { _electric_detour: electric_detour }
+        Self {
+            hooked_electric_fence: hook_electric_fence,
+        }
     }
 }
 
 impl Drop for InterceptGuard {
     fn drop(&mut self) {
-        if let Some(ref det) = self._electric_detour {
-            let _ = unsafe { det.disable() };
+        if self.hooked_electric_fence {
+            *ztworldmgr_intercept::FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE.lock().unwrap() = None;
         }
         *set_bs_override::HOOK.lock().unwrap() = None;
         *ztguest_check_overrides::FIND_VIEWING_AREA.lock().unwrap() = None;
