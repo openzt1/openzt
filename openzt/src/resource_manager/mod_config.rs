@@ -76,7 +76,8 @@ pub struct ResourceCacheConfig {
     #[serde(default = "default_target_memory_mb")]
     pub target_memory_mb: u32,
 
-    /// Unload resources not accessed within this time (in seconds)
+    /// Resources not accessed within this time (in seconds) count as stale. Only while the cache is over `max_memory_mb`,
+    /// stale resources are unloaded even after the cache is back under `target_memory_mb`, a limited number per pass.
     #[serde(default = "default_stale_timeout_seconds")]
     pub stale_timeout_seconds: u64,
 }

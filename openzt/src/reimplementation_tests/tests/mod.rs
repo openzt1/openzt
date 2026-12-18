@@ -8,6 +8,7 @@
 pub(crate) mod ambients;
 pub(crate) mod hook_registry;
 pub(crate) mod synthetic_config;
+pub(crate) mod lazyresourcemap;
 pub(crate) mod type_snapshot;
 pub(crate) mod bfevent;
 pub(crate) mod bfmove;
