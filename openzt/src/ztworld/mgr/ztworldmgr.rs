@@ -1,5 +1,6 @@
 use crate::util::function_at;
 use std::fmt;
+use std::ops::Deref;
 use glam::i32::IVec3;
 
 use crate::geom::Direction;
@@ -8,25 +9,153 @@ use crate::write_live;
 use crate::ztmapview::BFTile;
 use crate::ztworld::entity::BFEntity;
 
+/// Vanilla `BFWorldMgr` base layout (`0x000..0x0b0`, size `0x0b0`).
+///
+/// Embedded at offset `0x000` of [`ZTWorldMgr`]. The `0x008..0x080` slice is the embedded `BFMap`
+/// (`0x78` bytes); its already-used fields (`zoom_level`, `map_x_size`, `map_y_size`, `tile_array`)
+/// are kept inline so existing callers (`world.map_x_size`, etc.) continue to work unchanged.
+#[derive(Debug)]
+#[repr(C)]
+pub struct BFWorldMgr {
+    /// `0x000`: Vtable pointer (`0x00630c50` base, `0x00630cac` `ZTWorldMgr`).
+    pub vtable: u32,
+    /// `0x004`: Inherited `BFMgr` flag byte; cleared by `BFWorldMgr::BFWorldMgr`, never read by
+    /// `BFWorldMgr` or `ZTWorldMgr`.
+    pub bfmgr_flag: u8,
+    _pad_0x005: [u8; 3],
+    // --- Embedded BFMap (`0x008..0x080`, size `0x78`) ---
+    _bfmap_0x008: [u8; 0x0c],
+    /// `0x014`: Current map zoom level (`BFMap + 0x0c`).
+    zoom_level: i32,
+    _bfmap_0x018: [u8; 0x1c],
+    /// `0x034`: Map width in tiles (`BFMap + 0x2c`).
+    pub map_x_size: u32,
+    /// `0x038`: Map height in tiles (`BFMap + 0x30`).
+    pub map_y_size: u32,
+    _bfmap_0x03c: [u8; 0x04],
+    /// `0x040`: Pointer to contiguous `BFTile` array (`0x8c` bytes per tile, `BFMap + 0x38`).
+    pub(crate) tile_array: u32,
+    _bfmap_0x044: [u8; 0x3c],
+    // --- End embedded BFMap (`0x080`) ---
+    /// `0x080`: `std::vector<BFEntity*>` — every live entity, transients included.
+    pub(crate) entity_array_start: u32,
+    pub(crate) entity_array_end: u32,
+    pub(crate) entity_array_buffer_end: u32,
+    /// `0x08c`: `std::map<u32, BFEntity*>` (`0x18`-byte nodes) — live units keyed by entity id.
+    pub(crate) unit_map_head: u32,
+    pub(crate) unit_map_size: u32,
+    pub(crate) unit_map_tag: u8,
+    _pad_0x095: [u8; 3],
+    /// `0x098`: `std::vector<BFEntityType*>` — every loaded entity type.
+    pub(crate) entity_type_array_start: u32,
+    pub(crate) entity_type_array_end: u32,
+    pub(crate) entity_type_array_buffer_end: u32,
+    /// `0x0a4`: `std::map<i32, i32>` (`0x18`-byte nodes) — unlocked entity type ids.
+    pub(crate) unlocked_map_head: u32,
+    pub(crate) unlocked_map_size: u32,
+    pub(crate) unlocked_map_tag: u8,
+    _pad_0x0ad: [u8; 3],
+    pub _live: crate::util::LiveMemory,
+}
+
+const _: () = assert!(std::mem::size_of::<BFWorldMgr>() == 0x0b0);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, vtable) == 0x000);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, bfmgr_flag) == 0x004);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, zoom_level) == 0x014);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, map_x_size) == 0x034);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, map_y_size) == 0x038);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, tile_array) == 0x040);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, entity_array_start) == 0x080);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, entity_array_end) == 0x084);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, entity_array_buffer_end) == 0x088);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, unit_map_head) == 0x08c);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, unit_map_size) == 0x090);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, unit_map_tag) == 0x094);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, entity_type_array_start) == 0x098);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, entity_type_array_end) == 0x09c);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, entity_type_array_buffer_end) == 0x0a0);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, unlocked_map_head) == 0x0a4);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, unlocked_map_size) == 0x0a8);
+const _: () = assert!(std::mem::offset_of!(BFWorldMgr, unlocked_map_tag) == 0x0ac);
+
+/// Vanilla `ZTWorldMgr` layout (`0x000..0x218`, size `0x218`, matching `operator new(0x218)` in
+/// `ZTWorldMgr::create` at `0x00464993`).
+///
+/// Inherits from [`BFWorldMgr`] at `+0x000` and `BFEventListenerInterface` at `+0x0b0`.
+/// Implements `Deref<Target = BFWorldMgr>` so base fields remain directly readable on `&ZTWorldMgr`.
 #[derive(Debug)]
 #[repr(C)]
 pub struct ZTWorldMgr {
-    paddin_0: [u8; 0x14], // 0x10?
-    zoom_level: i32,
-    padding_1: [u8; 0x1c], // Tentative
-    pub map_x_size: u32,
-    pub map_y_size: u32,
-    padding_2: [u8; 0x4],
-    pub(crate) tile_array: u32,
-    padding_3: [u8; 0x3c],
-    pub(crate) entity_array_start: u32,
-    pub(crate) entity_array_end: u32,
-    entity_array_buffer_end: u32,
-    padding_4: [u8; 0xc],
-    pub(crate) entity_type_array_start: u32,
-    pub(crate) entity_type_array_end: u32,
-    entity_type_array_buffer_end: u32,
+    /// `0x000..0x0b0`: Embedded `BFWorldMgr` base.
+    pub base: BFWorldMgr,
+    /// `0x0b0`: Secondary base `BFEventListenerInterface` vtable (`0x006350e8`).
+    pub event_listener_vtable: u32,
+    /// `0x0b4`: `std::vector<BFEvent>` (`0x1c` bytes each) — listener event queue.
+    pub events_start: u32,
+    pub events_end: u32,
+    pub events_buffer_end: u32,
+    /// `0x0c0..0x128`: `GXMixer` (`0x68` bytes) — smile overlay mixer.
+    pub smile_mixer: [u8; 0x68],
+    /// `0x128..0x190`: `GXMixer` (`0x68` bytes) — frown overlay mixer.
+    pub frown_mixer: [u8; 0x68],
+    /// `0x190..0x1b8`: `GXLLEAnimSet` (`0x28` bytes) — smile animation (`objects/smile/idle/idle.ani`).
+    pub smile_anim: [u8; 0x28],
+    /// `0x1b8..0x1e0`: `GXLLEAnimSet` (`0x28` bytes) — frown animation (`objects/frown/idle/idle.ani`).
+    pub frown_anim: [u8; 0x28],
+    /// `0x1e0..0x1e8`: `SNDSound` (`0x08` bytes) — smile sound (`sounds/smile.wav`).
+    pub smile_sound: [u32; 2],
+    /// `0x1e8..0x1f0`: `SNDSound` (`0x08` bytes) — frown sound (`sounds/frown.wav`).
+    pub frown_sound: [u32; 2],
+    /// `0x1f0`: `[AI] animatedwater` setting flag.
+    pub animated_water: u8,
+    _pad_0x1f1: [u8; 3],
+    /// `0x1f4`: Cached `BFEntityType*` for `"objects"/"other"/"waterwv1"`, lazily resolved in
+    /// `ZTWorldMgr::newWaterEffect` (`0x00424825`).
+    pub water_effect_type: u32,
+    /// `0x1f8`: `std::vector<{u32 age_ms, BFEntity*}>` — water effects pool (100 entries after ctor/`clear`).
+    pub water_effects_start: u32,
+    pub water_effects_end: u32,
+    pub water_effects_buffer_end: u32,
+    /// `0x204`: Total play time in whole seconds (saved).
+    pub play_time_seconds: u32,
+    /// `0x208`: Play time millisecond remainder `0..1000` (saved).
+    pub play_time_ms: u32,
+    /// `0x20c`: `std::vector<{u32 last_time, BFEntityType*}>` — ambient effect schedule.
+    pub ambient_effects_start: u32,
+    pub ambient_effects_end: u32,
+    pub ambient_effects_buffer_end: u32,
     pub _live: crate::util::LiveMemory,
+}
+
+const _: () = assert!(std::mem::size_of::<ZTWorldMgr>() == 0x218);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, base) == 0x000);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, event_listener_vtable) == 0x0b0);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, events_start) == 0x0b4);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, events_end) == 0x0b8);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, events_buffer_end) == 0x0bc);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, smile_mixer) == 0x0c0);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, frown_mixer) == 0x128);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, smile_anim) == 0x190);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, frown_anim) == 0x1b8);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, smile_sound) == 0x1e0);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, frown_sound) == 0x1e8);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, animated_water) == 0x1f0);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, water_effect_type) == 0x1f4);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, water_effects_start) == 0x1f8);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, water_effects_end) == 0x1fc);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, water_effects_buffer_end) == 0x200);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, play_time_seconds) == 0x204);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, play_time_ms) == 0x208);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, ambient_effects_start) == 0x20c);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, ambient_effects_end) == 0x210);
+const _: () = assert!(std::mem::offset_of!(ZTWorldMgr, ambient_effects_buffer_end) == 0x214);
+
+impl Deref for ZTWorldMgr {
+    type Target = BFWorldMgr;
+
+    fn deref(&self) -> &Self::Target {
+        &self.base
+    }
 }
 
 impl ZTWorldMgr {
@@ -93,7 +222,7 @@ impl ZTWorldMgr {
     }
 
     pub fn set_zoom_level(&self, zoom_level: i32) {
-        write_live!(self, zoom_level, zoom_level);
+        write_live!(self.base, zoom_level, zoom_level);
     }
 
     /// Get the start of the entity array in memory
@@ -251,9 +380,9 @@ mod tests {
             }
         }
         let mut world: ZTWorldMgr = unsafe { std::mem::zeroed() };
-        world.map_x_size = width;
-        world.map_y_size = height;
-        world.tile_array = tiles.as_ptr() as u32;
+        world.base.map_x_size = width;
+        world.base.map_y_size = height;
+        world.base.tile_array = tiles.as_ptr() as u32;
         (world, tiles)
     }
 

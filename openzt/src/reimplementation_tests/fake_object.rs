@@ -43,12 +43,13 @@ full_struct_classes! {
     crate::zthabitat::habitat::ZTHabitat => vanilla::ZT_HABITAT,
     crate::zthabitat::tank_exhibit::ZTTankExhibit => vanilla::ZT_TANK_EXHIBIT,
     crate::ztworld::entity::ZTAnimal => vanilla::ZT_ANIMAL,
+    crate::ztworld::mgr::ztworldmgr::ZTWorldMgr => vanilla::ZT_WORLD_MGR,
 }
 
 // The assertions above only run for a class some test fakes; force every one.
 const _: () = {
     use class::*;
-    let _ = [<ZtGameMgr as FakeClass>::SIZE, <ZtHabitatMgr as FakeClass>::SIZE, <ZtShowMgr as FakeClass>::SIZE, <ZtHabitat as FakeClass>::SIZE, <ZtTankExhibit as FakeClass>::SIZE, <ZtAnimal as FakeClass>::SIZE];
+    let _ = [<ZtGameMgr as FakeClass>::SIZE, <ZtHabitatMgr as FakeClass>::SIZE, <ZtShowMgr as FakeClass>::SIZE, <ZtHabitat as FakeClass>::SIZE, <ZtTankExhibit as FakeClass>::SIZE, <ZtAnimal as FakeClass>::SIZE, <ZtWorldMgr as FakeClass>::SIZE];
 };
 
 /// Classes that have no full struct, only a size in `vanilla_sizes`.
@@ -60,7 +61,7 @@ pub(crate) mod class {
         zthabitat::{habitat::ZTHabitat as ZtHabitat, mgr::zthabitatmgr::ZTHabitatMgr as ZtHabitatMgr, tank_exhibit::ZTTankExhibit as ZtTankExhibit},
         ztgame::mgr::ztgamemgr::ZTGameMgr as ZtGameMgr,
         ztshow::mgr::ztshowmgr::ZTShowMgr as ZtShowMgr,
-        ztworld::entity::ZTAnimal as ZtAnimal,
+        ztworld::{entity::ZTAnimal as ZtAnimal, mgr::ztworldmgr::ZTWorldMgr as ZtWorldMgr},
     };
 
     macro_rules! sized_classes {
@@ -76,7 +77,6 @@ pub(crate) mod class {
     }
 
     sized_classes! {
-        ZtWorldMgr => vanilla::ZT_WORLD_MGR,
         ZtAiMgr => vanilla::ZT_AI_MGR,
         ZtScenarioMgr => vanilla::ZT_SCENARIO_MGR,
         DxSndMgr => vanilla::DX_SND_MGR,

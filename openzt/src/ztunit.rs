@@ -219,9 +219,9 @@ const _: () = {
 };
 
 /// `ZTWorldMgr` map offsets (from the world manager): tile count along x and y, and the tile array.
-const WORLD_MAP_X: u32 = std::mem::offset_of!(ZTWorldMgr, map_x_size) as u32;
-const WORLD_MAP_Y: u32 = std::mem::offset_of!(ZTWorldMgr, map_y_size) as u32;
-const WORLD_TILE_ARRAY: u32 = std::mem::offset_of!(ZTWorldMgr, tile_array) as u32;
+const WORLD_MAP_X: u32 = std::mem::offset_of!(ZTWorldMgr, base.map_x_size) as u32;
+const WORLD_MAP_Y: u32 = std::mem::offset_of!(ZTWorldMgr, base.map_y_size) as u32;
+const WORLD_TILE_ARRAY: u32 = std::mem::offset_of!(ZTWorldMgr, base.tile_array) as u32;
 const TILE_SIZE: u32 = tile_offsets::SIZE;
 const _: () = assert!(WORLD_MAP_X == 0x34 && WORLD_MAP_Y == 0x38 && WORLD_TILE_ARRAY == 0x40);
 

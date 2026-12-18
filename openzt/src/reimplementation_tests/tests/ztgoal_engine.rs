@@ -322,8 +322,18 @@ impl Observation {
                 node = get_from_memory(node);
             }
         }
+        let mut unit_words = world.words(unit, size, span, goals);
+        // `ZTUnit` tail `+0x24c..+0x260` holds non-pointer bytes/ids/enums (`+0x24c` defaults to `0x00ffff00` because
+        // `building_slot` and `need_index` are `0xff`), which can land inside a fixture's own heap range (`Word::Unit`)
+        // or readable heap (`Word::Heap`). Compare them as raw words so exact values are checked without address
+        // collisions.
+        for offset in (0x24cu32..0x260).step_by(4) {
+            if let Some(slot) = unit_words.get_mut(offset as usize / 4) {
+                *slot = Word::Raw(get_from_memory(unit + offset));
+            }
+        }
         Observation {
-            unit: world.words(unit, size, span, goals),
+            unit: unit_words,
             goal: goal_words(goal, false),
             sub_goal: goal_words(sub_goal, true),
             strings: [range_at(unit + BS_NAME), range_at(cog + COG_TARGET_NAME)],

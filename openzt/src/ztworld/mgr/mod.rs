@@ -15,6 +15,11 @@ use crate::ztworld::entity::{read_zt_entity_from_memory, BFEntity, ZTAnimal, ZTE
 pub mod ztworldmgr;
 pub use ztworldmgr::*;
 
+// Note: The three geometry hook modules below (`hooks_ztunit`, `hooks_ztanimal`, `hooks_ztworldmgr`)
+// target `ZTUnit::getFootprint`, `ZTAnimal::getFootprint`, and `BFMap::getNeighbor`/`BFMap::tileToWorld`
+// respectively — they belong to those classes rather than `BFWorldMgr`/`ZTWorldMgr` (kept here for now
+// to avoid churn outside their own modules).
+
 #[detour_mod]
 pub mod hooks_ztunit {
     use super::*;
