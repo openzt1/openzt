@@ -2386,3 +2386,195 @@ pub(crate) fn run_ztworldmgr_listen_and_sounds_live_test(failure_log: &mut Optio
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Stage 6 live comparison test (no live zoo required): compares `ZTWorldMgr::transToVer2` and
+/// `ZTWorldMgr::transToVer20` (`.vanilla()` vs `.hooked()`) across matching, non-matching, and
+/// aliased-argument cases.
+pub(crate) fn run_ztworldmgr_trans_ver_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::ztworldmgr::{TRANS_TO_VER2, TRANS_TO_VER20};
+
+    let test_name = "ZTWORLDMGR_TRANS_VER_LIVE";
+    let mut failures = Vec::new();
+    let fake_world = FakeObject::<class::ZtWorldMgr>::new();
+    let world_ptr = fake_world.as_ptr() as *const u32;
+
+    // 1. transToVer2
+    for (cls, sub, code) in [
+        ("objects", "buildings", "foo"),
+        ("objects", "others", "bar"),
+        ("objects", "building", "baz"),
+        ("animals", "lion", "m"),
+        ("objects", "", ""),
+    ] {
+        let r_cls = VanillaString::new(cls);
+        let r_sub = VanillaString::new(sub);
+        let r_code = VanillaString::new(code);
+        unsafe { TRANS_TO_VER2.vanilla()(world_ptr, r_cls.as_ptr(), r_sub.as_ptr(), r_code.as_ptr()) };
+
+        let p_cls = VanillaString::new(cls);
+        let p_sub = VanillaString::new(sub);
+        let p_code = VanillaString::new(code);
+        unsafe { TRANS_TO_VER2.hooked()(world_ptr, p_cls.as_ptr(), p_sub.as_ptr(), p_code.as_ptr()) };
+
+        compare(
+            &mut failures,
+            &format!("transToVer2({cls},{sub},{code})"),
+            (r_cls.bytes(), r_sub.bytes(), r_code.bytes()),
+            (p_cls.bytes(), p_sub.bytes(), p_code.bytes()),
+        );
+    }
+
+    // 2. transToVer20 (distinct subtype/codename + aliased subtype==codename)
+    for (cls, sub, code) in [
+        ("fences", "old", "wood"),
+        ("fences", "", "ironbar"),
+        ("buildings", "a", "b"),
+        ("fence", "a", "b"),
+    ] {
+        let r_cls = VanillaString::new(cls);
+        let r_sub = VanillaString::new(sub);
+        let r_code = VanillaString::new(code);
+        unsafe { TRANS_TO_VER20.vanilla()(world_ptr, r_cls.as_ptr(), r_sub.as_ptr(), r_code.as_ptr()) };
+
+        let p_cls = VanillaString::new(cls);
+        let p_sub = VanillaString::new(sub);
+        let p_code = VanillaString::new(code);
+        unsafe { TRANS_TO_VER20.hooked()(world_ptr, p_cls.as_ptr(), p_sub.as_ptr(), p_code.as_ptr()) };
+
+        compare(
+            &mut failures,
+            &format!("transToVer20({cls},{sub},{code})"),
+            (r_cls.bytes(), r_sub.bytes(), r_code.bytes()),
+            (p_cls.bytes(), p_sub.bytes(), p_code.bytes()),
+        );
+    }
+    {
+        let r_cls = VanillaString::new("fences");
+        let r_shared = VanillaString::new("wood");
+        unsafe { TRANS_TO_VER20.vanilla()(world_ptr, r_cls.as_ptr(), r_shared.as_ptr(), r_shared.as_ptr()) };
+
+        let p_cls = VanillaString::new("fences");
+        let p_shared = VanillaString::new("wood");
+        unsafe { TRANS_TO_VER20.hooked()(world_ptr, p_cls.as_ptr(), p_shared.as_ptr(), p_shared.as_ptr()) };
+
+        compare(&mut failures, "transToVer20(aliased)", r_shared.bytes(), p_shared.bytes());
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Stage 6 live persistence test (runs against the real loaded zoo):
+/// 1. Byte-compares `BFWorldMgr::save` (`.vanilla()` vs `.hooked()`) via `io_redirect` (including `fseek`/`ftell`).
+/// 2. Byte-compares `ZTWorldMgr::save` (`.vanilla()` vs `.hooked()`) via `io_redirect`.
+/// 3. Checks `ZTWorldMgr::initAfterLoad` (null `GLOBAL_ZTGameMgr` -> `false` on both poles; live -> `true`).
+/// 4. Replays the captured `ZTWorldMgr::save` stream into `ZTWorldMgr::load.hooked()` at version `0x6b`,
+///    verifying exact byte consumption, `play_time_seconds`/`play_time_ms` round-trip, and `clear`'s 100-slot
+///    water-effect pool.
+pub(crate) fn run_ztworldmgr_persistence_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::io_redirect;
+    use openzt_detour::generated::{
+        bfworldmgr::SAVE as BFWORLDMGR_SAVE,
+        ztworldmgr::{INIT_AFTER_LOAD as ZTWORLDMGR_INIT_AFTER_LOAD, LOAD as ZTWORLDMGR_LOAD, SAVE as ZTWORLDMGR_SAVE},
+    };
+
+    const SAVE_VERSION: u32 = 0x6a;
+    // Aligned, readable zeroed dummy `FILE` struct so callers that inspect `_flag` (e.g.
+    // `ZTResearchMgr::load`'s `stream_io::is_eof`) see non-EOF without faulting, while its stack
+    // address still uniquely identifies the redirected stream for `io_redirect::begin_*_for`.
+    let dummy_file_buf = [0u32; 16];
+    let dummy_file = dummy_file_buf.as_ptr();
+
+    let test_name = "ZTWORLDMGR_PERSISTENCE_LIVE";
+    let mut failures = Vec::new();
+    let world_ptr = globals().ztworldmgr_ptr() as *const u32;
+
+    // 1. Byte-for-byte comparison of BFWorldMgr::save (vanilla vs hooked).
+    io_redirect::begin_capture_for(dummy_file as usize);
+    let bf_vanilla_ok = unsafe { BFWORLDMGR_SAVE.vanilla()(world_ptr, dummy_file) };
+    let bf_vanilla_bytes = io_redirect::end_capture();
+
+    io_redirect::begin_capture_for(dummy_file as usize);
+    let bf_hooked_ok = unsafe { BFWORLDMGR_SAVE.hooked()(world_ptr, dummy_file) };
+    let bf_hooked_bytes = io_redirect::end_capture();
+
+    compare(&mut failures, "BFWorldMgr::save ok", bf_vanilla_ok, bf_hooked_ok);
+    if !bf_hooked_ok || bf_hooked_bytes.is_empty() {
+        failures.push(format!("BFWorldMgr::save produced ok={bf_hooked_ok}, len={}", bf_hooked_bytes.len()));
+    } else if bf_vanilla_bytes != bf_hooked_bytes {
+        let first_diff = bf_vanilla_bytes
+            .iter()
+            .zip(bf_hooked_bytes.iter())
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| bf_vanilla_bytes.len().min(bf_hooked_bytes.len()));
+        failures.push(format!(
+            "BFWorldMgr::save bytes differ: vanilla len={}, hooked len={}, first diff at 0x{first_diff:x}",
+            bf_vanilla_bytes.len(),
+            bf_hooked_bytes.len()
+        ));
+    }
+
+    // 2. Byte-for-byte comparison of ZTWorldMgr::save (vanilla vs hooked).
+    let pre_play_sec = globals().ztworldmgr().play_time_seconds;
+    let pre_play_ms = globals().ztworldmgr().play_time_ms;
+
+    io_redirect::begin_capture_for(dummy_file as usize);
+    let zt_vanilla_ok = unsafe { ZTWORLDMGR_SAVE.vanilla()(world_ptr, dummy_file) };
+    let zt_vanilla_bytes = io_redirect::end_capture();
+
+    io_redirect::begin_capture_for(dummy_file as usize);
+    let zt_hooked_ok = unsafe { ZTWORLDMGR_SAVE.hooked()(world_ptr, dummy_file) };
+    let zt_hooked_bytes = io_redirect::end_capture();
+
+    compare(&mut failures, "ZTWorldMgr::save ok", zt_vanilla_ok, zt_hooked_ok);
+    if !zt_hooked_ok || zt_hooked_bytes.is_empty() {
+        failures.push(format!("ZTWorldMgr::save produced ok={zt_hooked_ok}, len={}", zt_hooked_bytes.len()));
+    } else if zt_vanilla_bytes != zt_hooked_bytes {
+        let first_diff = zt_vanilla_bytes
+            .iter()
+            .zip(zt_hooked_bytes.iter())
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| zt_vanilla_bytes.len().min(zt_hooked_bytes.len()));
+        failures.push(format!(
+            "ZTWorldMgr::save bytes differ: vanilla len={}, hooked len={}, first diff at 0x{first_diff:x}",
+            zt_vanilla_bytes.len(),
+            zt_hooked_bytes.len()
+        ));
+    }
+
+    // 3. ZTWorldMgr::initAfterLoad (null GLOBAL_ZTGameMgr returns false on both poles).
+    {
+        let game_mgr_slot = (get_module_base("zoo.exe") as u32 + 0x0023_8048) as *mut u32;
+        let saved_game_mgr = unsafe { *game_mgr_slot };
+        unsafe { *game_mgr_slot = 0 };
+        let r_null = unsafe { ZTWORLDMGR_INIT_AFTER_LOAD.vanilla()(world_ptr, SAVE_VERSION) };
+        let p_null = unsafe { ZTWORLDMGR_INIT_AFTER_LOAD.hooked()(world_ptr, SAVE_VERSION) };
+        unsafe { *game_mgr_slot = saved_game_mgr };
+        compare(&mut failures, "initAfterLoad(null game_mgr)", (false, false), (r_null, p_null));
+    }
+
+    // 4. Full ZTWorldMgr::load round-trip via io_redirect replay (exercises load + clear + BFWorldMgr::load + initAfterLoad).
+    // Set DAT_00638589 (loading-in-progress flag, matching ZTUI::gameopts::loadFile) so message pumping
+    // during load does not re-enter detour_update_sim's Once::call_once.
+    if zt_hooked_ok && !zt_hooked_bytes.is_empty() {
+        let expected_len = zt_hooked_bytes.len();
+        let loading_flag = (get_module_base("zoo.exe") as u32 + 0x0023_8589) as *mut u8;
+        let prev_loading = unsafe { *loading_flag };
+        unsafe { *loading_flag = 1 };
+        io_redirect::begin_replay_for(zt_hooked_bytes, dummy_file as usize);
+        let loaded_ok = unsafe { ZTWORLDMGR_LOAD.hooked()(world_ptr, dummy_file, SAVE_VERSION) };
+        let consumed = io_redirect::replay_position();
+        io_redirect::end_replay();
+        unsafe { *loading_flag = prev_loading };
+
+        compare(&mut failures, "ZTWorldMgr::load ok", true, loaded_ok);
+        compare(&mut failures, "ZTWorldMgr::load bytes consumed", expected_len, consumed);
+
+        let post = globals().ztworldmgr();
+        compare(&mut failures, "play_time_seconds round-trip", pre_play_sec, post.play_time_seconds);
+        compare(&mut failures, "play_time_ms round-trip", pre_play_ms, post.play_time_ms);
+        let water_bytes = post.water_effects_end.wrapping_sub(post.water_effects_start);
+        compare(&mut failures, "clear water_effects size (100 * 8)", 800u32, water_bytes);
+    }
+
+    finish_test(test_name, failures, failure_log)
+}

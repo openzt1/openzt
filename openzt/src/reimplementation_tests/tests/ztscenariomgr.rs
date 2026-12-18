@@ -1586,7 +1586,7 @@ pub(crate) fn run_ztscenariomgr_begin_scenario_test(failure_log: &mut Option<std
         }
         let header_ok = write_raw_bytes(header.as_ptr() as u32, 16, file as *const i8);
         unsafe { REMOVE_TRANSIENTS.hooked()(world as i32) };
-        let saved_ok = unsafe { ZTWORLDMGR_SAVE.original()(world, file) };
+        let saved_ok = unsafe { ZTWORLDMGR_SAVE.hooked()(world, file) };
         unsafe { RESTORE_ALL_TANK_OWNED_TRANSIENTS.hooked()(world as i32) };
         unsafe { FCLOSE.original()(file) };
         if !header_ok || !saved_ok {

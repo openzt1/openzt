@@ -13,6 +13,7 @@ use crate::util::{get_from_memory, ref_from_memory};
 use crate::ztworld::entity::{read_zt_entity_from_memory, BFEntity, ZTAnimal, ZTEntityClass, ZTEntityWithPtr, ZTEntityTypeWithPtr, ZTUnitData};
 
 pub mod membership_and_lifecycle;
+pub mod persistence_and_types;
 pub mod registries_and_shows;
 pub mod sweeps_and_placement;
 pub mod types_and_lookups;
@@ -28,6 +29,7 @@ pub fn init_detours() {
     registries_and_shows::init_detours();
     sweeps_and_placement::init_detours();
     update_and_events::init_detours();
+    persistence_and_types::init_detours();
 }
 
 #[cfg(feature = "reimplementation-tests")]
@@ -38,6 +40,7 @@ pub(crate) mod live_support {
         status.extend(super::registries_and_shows::detour_status());
         status.extend(super::sweeps_and_placement::detour_status());
         status.extend(super::update_and_events::detour_status());
+        status.extend(super::persistence_and_types::detour_status());
         status
     }
 }

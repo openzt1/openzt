@@ -10646,7 +10646,7 @@ pub(crate) fn run_ztworldmgr_save_file_roundtrip_live_test(failure_log: &mut Opt
     }
     let mut ok = write_raw_bytes(header.as_ptr() as u32, 16, file as *const i8);
     unsafe { REMOVE_TRANSIENTS.hooked()(world as i32) };
-    let saved = unsafe { ZTWORLDMGR_SAVE.original()(world, file) };
+    let saved = unsafe { ZTWORLDMGR_SAVE.hooked()(world, file) };
     unsafe { RESTORE_ALL_TANK_OWNED_TRANSIENTS.hooked()(world as i32) };
     unsafe { FCLOSE.original()(file) };
     ok &= saved;
@@ -10766,7 +10766,7 @@ pub(crate) fn run_ztworldmgr_simulated_play_then_save_live_test(failure_log: &mu
     }
     let mut ok = write_raw_bytes(header.as_ptr() as u32, 16, file as *const i8);
     unsafe { REMOVE_TRANSIENTS.hooked()(world as i32) };
-    let saved = unsafe { ZTWORLDMGR_SAVE.original()(world, file) };
+    let saved = unsafe { ZTWORLDMGR_SAVE.hooked()(world, file) };
     unsafe { RESTORE_ALL_TANK_OWNED_TRANSIENTS.hooked()(world as i32) };
     unsafe { FCLOSE.original()(file) };
     ok &= saved;
