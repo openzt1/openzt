@@ -286,7 +286,7 @@ pub(crate) fn run_ztscenariouitriggers_check_and_click_test(failure_log: &mut Op
         let mut results = Vec::new();
         for port in [false, true] {
             guard.reset(port, &[], 0, false);
-            let ret = with_ui_triggers_port(port, || (unsafe { CHECK_TRIGGER_ELE.hooked()(5001) } & 0xff) != 0);
+            let ret = with_ui_triggers_port(port, || unsafe { CHECK_TRIGGER_ELE.hooked()(5001) });
             if port && !vanilla_table_is_untouched() {
                 failures.push("callback-not-installed: port modified vanilla table or installed byte".to_string());
             }
@@ -305,7 +305,7 @@ pub(crate) fn run_ztscenariouitriggers_check_and_click_test(failure_log: &mut Op
         let mut results = Vec::new();
         for port in [false, true] {
             guard.reset(port, &[(4000, 1)], 1, true);
-            let ret = with_ui_triggers_port(port, || (unsafe { CHECK_TRIGGER_ELE.hooked()(5002) } & 0xff) != 0);
+            let ret = with_ui_triggers_port(port, || unsafe { CHECK_TRIGGER_ELE.hooked()(5002) });
             if port && !vanilla_table_is_untouched() {
                 failures.push("unknown-id: port modified vanilla table or installed byte".to_string());
             }
@@ -329,7 +329,7 @@ pub(crate) fn run_ztscenariouitriggers_check_and_click_test(failure_log: &mut Op
         let mut results = Vec::new();
         for port in [false, true] {
             guard.reset(port, &[(5010, initial), (5020, 1)], 1, true);
-            let ret = with_ui_triggers_port(port, || (unsafe { CHECK_TRIGGER_ELE.hooked()(5010) } & 0xff) != 0);
+            let ret = with_ui_triggers_port(port, || unsafe { CHECK_TRIGGER_ELE.hooked()(5010) });
             if port && !vanilla_table_is_untouched() {
                 failures.push(format!("checkTriggerEle(val={initial}): port modified vanilla table or installed byte"));
             }
@@ -374,11 +374,11 @@ pub(crate) fn run_ztscenariouitriggers_check_and_click_test(failure_log: &mut Op
         for port in [false, true] {
             guard.reset(port, &[], 1, true);
             let seq = with_ui_triggers_port(port, || unsafe {
-                let r0 = (CHECK_TRIGGER_ELE.hooked()(7001) & 0xff) != 0;
+                let r0 = CHECK_TRIGGER_ELE.hooked()(7001);
                 ZT_SCENARIO_MGR_TRIGGER.hooked()(7001);
                 let mid = snapshot_table(port);
-                let r1 = (CHECK_TRIGGER_ELE.hooked()(7001) & 0xff) != 0;
-                let r2 = (CHECK_TRIGGER_ELE.hooked()(7001) & 0xff) != 0;
+                let r1 = CHECK_TRIGGER_ELE.hooked()(7001);
+                let r2 = CHECK_TRIGGER_ELE.hooked()(7001);
                 (r0, r1, r2, mid, snapshot_table(port))
             });
             if port && !vanilla_table_is_untouched() {

@@ -283,8 +283,8 @@ mod ui_trigger_detours {
         use super::*;
 
         #[detour(CHECK_TRIGGER_ELE)]
-        unsafe extern "cdecl" fn check_trigger_ele_detour(id: i32) -> u32 {
-            u32::from(unsafe { check_trigger_ele(id) })
+        unsafe extern "cdecl" fn check_trigger_ele_detour(id: i32) -> bool {
+            unsafe { check_trigger_ele(id) }
         }
 
         #[detour(ZT_SCENARIO_MGR_TRIGGER)]

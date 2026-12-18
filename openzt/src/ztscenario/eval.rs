@@ -44,7 +44,7 @@ use super::{eval_show_income, eval_show_tricks, goals::simple_offsets, goals::KE
 use crate::{
     globals::{get_module_base, globals},
     ztanimaltype_config,
-    util::{ftol_low32, get_from_memory, low_byte_bool, ref_from_memory, virtual_method},
+    util::{ftol_low32, get_from_memory, ref_from_memory, virtual_method},
     vanilla_list,
     vanilla_string::{object_bytes, VanillaString},
     zthabitat::ZTHabitat,
@@ -435,7 +435,7 @@ fn ui_element(id: i32) -> u32 {
 }
 
 fn trigger_element_enabled(id: i32) -> bool {
-    low_byte_bool(unsafe { CHECK_TRIGGER_ELE.hooked()(id) })
+    unsafe { CHECK_TRIGGER_ELE.hooked()(id) }
 }
 
 /// `eval10`: the goal's value while UI element `arga` is shown (`ruleb` 0) or its trigger flag is set (other `ruleb`).
