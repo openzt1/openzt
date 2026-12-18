@@ -1,22 +1,51 @@
 //! Map of every resource openzt serves to the game, loaded lazily from `.ztd` archives or registered in memory.
 //!
-//! ## Reference counting
+//! An entry is `LazyZipFile` (known, not loaded), `LoadedZipFile` (loaded from its archive; can revert to lazy) or
+//! `Custom` (registered in memory; never reverts). Keys are lowercase; the public functions lowercase their argument.
 //!
-//! `ref_count` counts the game's holders of a resource's `BFResourcePtr`; a resource with a holder is never
-//! unloaded. Vanilla's addref is inline (`*num_refs += 1`) in each `BFResource::setHandle` clone, so the count is
-//! kept by hand:
+//! ## Who holds a resource
+//!
+//! `ref_count` counts the game's holders of a resource's `BFResourcePtr`. Vanilla's addref is inline
+//! (`*num_refs += 1`) in each `BFResource::setHandle` clone, so the count is kept by hand:
 //! - the `ATTEMPT`/`PREPARE` lookup in `hooks.rs` takes one reference (`get_file_ptr`) and stores the pointer in the
 //!   handle without calling `setHandle`, so there is no second count;
 //! - the `setHandle` clone at `0x402ded`, which the `vector<GXLLEAnim>` copy, assign, insert and erase code calls, is
 //!   detoured: a new, different pointer takes one reference and the previous one is released;
 //! - every `DELREF_*` detour releases one reference, never below zero.
 //!
-//! A resource removed or replaced while it has holders is retired, not freed: it leaves the map and is freed when
-//! its last holder releases it, so the game never reads freed memory. The release detours are keyed by pointer
-//! for that reason, since a retired resource, or its replacement under the same name, shares a name with another.
-//!
 //! The other six `setHandle` clones are only called from their own handle class's `release`, `attempt` and `prepare`,
-//! so they never copy a handle. Rust-side readers (`get_file`, `peek_file_ptr`) take no reference.
+//! so they never copy a handle.
+//!
+//! Rust code that reads or patches a resource takes no lasting reference. `get_file` copies the bytes out; the patch
+//! helpers hold a temporary reference (`increment_ref_ptr`/`deref_resource_ptr`) for the length of the call, because
+//! anything their modifier looks up can trigger an unload pass. Nothing else keeps a `BFResourcePtr` address across a
+//! call; `peek_file_ptr` is for code that finishes with the address before it next looks anything up.
+//!
+//! ## Who frees what
+//!
+//! The map owns the `BFResourcePtr` allocation and the data it points to; the game only borrows them.
+//! - Every data buffer is a `Box<[u8]>` made by `alloc_text_data`/`alloc_binary_data` in `ztfile.rs` and freed by the
+//!   matching `free_*_data`: `content_size` bytes for binary types, `content_size + 1` (a trailing NUL) for text types.
+//!   Anything that changes `data_ptr` changes `content_size` with it, and never frees a buffer another way.
+//! - Removing or replacing an entry that has holders retires it: it leaves the map and is freed when its last holder
+//!   releases it, so the game never reads freed memory. The release detours are keyed by pointer for that reason, since
+//!   a retired resource, or its replacement, shares its name with another. Without holders it is freed at once.
+//! - Registering the pointer the map already holds keeps it.
+//!
+//! ## Accounting and unloading
+//!
+//! `TOTAL_LOADED_BYTES` counts the bytes of loaded and custom resources. Each entry records what it added
+//! (`accounted_bytes`) and every subtract uses that, saturating, so a patch changing `content_size` cannot make the
+//! counter drift or wrap. Above `max_memory_mb`, one pass under one lock unloads the least recently used unreferenced
+//! `LoadedZipFile` entries until the total is at or under `target_memory_mb`, then stale entries
+//! (`stale_timeout_seconds`) up to a per-pass limit. Custom, referenced, protected and modified entries are never unloaded.
+//!
+//! ## Patched resources
+//!
+//! `replace_resource_data` installs a patch's new buffer, marks the resource modified, moves its share of the counter to
+//! the new size and frees the previous buffer once nothing holds the resource (otherwise when the last holder
+//! releases it; a vanilla animation can keep pointers into its buffer). The archive no longer holds what the game
+//! should see, so a modified resource never reverts to lazy.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -855,9 +884,7 @@ pub fn is_disabled_ztd_file(file_name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    //! Tests that pin the current behaviour of the map. Tests for findings that are still open assert the fixed behaviour
-    //! and are `#[ignore]`d with the finding number from `orchestrator/plans/lazyresourcemap-audit-plan.md`; each later
-    //! stage removes one `ignore`.
+    //! Tests for the ownership, accounting and unloading rules in the module doc.
     //!
     //! The map and the byte counter are process-global, so every test holds `TEST_LOCK` and starts from an empty map
     //! and a zero counter (the previous contents are leaked on purpose: a failed test may leave them in any state).
@@ -1014,7 +1041,7 @@ mod tests {
         assert!(!check_file("lrm_basic.cfg"));
     }
 
-    /// Positive control for `FreeWatch`: the finding 5 and 8 tests rely on it noticing a free.
+    /// Positive control for `FreeWatch`: the tests that check a buffer was or was not freed rely on it noticing a free.
     #[test]
     fn remove_frees_the_resource_struct() {
         let _fixture = Fixture::new();
@@ -1104,7 +1131,7 @@ mod tests {
         assert!(text.contains("changed"), "{text}");
     }
 
-    // ---- Open findings: each asserts the fixed behaviour. ----
+    // ---- Accounting and entry lifecycle ----
 
     #[test]
     fn remove_after_content_size_changed_restores_counter() {
