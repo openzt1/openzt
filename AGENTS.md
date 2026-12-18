@@ -457,9 +457,9 @@ Integration tests use an embedded mod approach where test resources are compiled
 
 ### Live Reimplementation-Comparison Tests
 
-Separate from integration tests: the `reimplementation-tests` feature (`openzt/src/reimplementation_tests/`, always enabled by `openzt-test-dll`) builds standalone instances of a reimplemented struct, calls the real vanilla function via `.original()()` on one and the Rust reimplementation on the other, and compares results/state field-by-field. Same `./openzt.bat build --test` / `run --test --wait` workflow as above; results append to `openzt_test.log` (`OPENZT_TEST_LOG` env var overrides the path).
+Separate from integration tests: the `reimplementation-tests` feature (`openzt/src/reimplementation_tests/`, always enabled by `openzt-test-dll`) builds standalone instances of a reimplemented struct, calls the real vanilla function via `.vanilla()()` on one and the Rust reimplementation on the other, and compares results/state field-by-field. Same `./openzt.bat build --test` / `run --test --wait` workflow as above; results append to `openzt_test.log` (`OPENZT_TEST_LOG` env var overrides the path).
 
-**⚠️ Never free real vanilla output through Rust's allocator, or vice versa.** If a class manages its own heap objects (e.g. `ZTThoughtMgr`'s intrusive linked list, allocated through vanilla's own small-object freelist when reached via `.original()`, vs. `Box` when built by test/reimplementation code), calling `Box::from_raw`/`drop` on a node that real vanilla code allocated - or letting vanilla code's own free path touch a `Box`-allocated node - is a genuine cross-allocator heap corruption bug, not just a leak. It will crash, but Windows' Fault Tolerant Heap can silently absorb the crash (no dialog, no WER crash dump, `openzt.log` empty) after a few occurrences, making it look like the game "just exited" - a reboot is sometimes needed to see a real crash again after FTH kicks in. When a real, undetoured mutator is called live in a test and might allocate/link nodes of its own, build a leak-only teardown path for that side (free only what your own code allocated - the sentinel/outer struct - and deliberately leak anything vanilla's own allocator produced) rather than reusing the normal Box-walking cleanup. See `ztthoughtmgr.rs`'s `live_support::destroy_standalone_mgr_leaking_nodes` for a worked example.
+**⚠️ Never free real vanilla output through Rust's allocator, or vice versa.** If a class manages its own heap objects (e.g. `ZTThoughtMgr`'s intrusive linked list, allocated through vanilla's own small-object freelist when reached via `.vanilla()`, vs. `Box` when built by test/reimplementation code), calling `Box::from_raw`/`drop` on a node that real vanilla code allocated - or letting vanilla code's own free path touch a `Box`-allocated node - is a genuine cross-allocator heap corruption bug, not just a leak. It will crash, but Windows' Fault Tolerant Heap can silently absorb the crash (no dialog, no WER crash dump, `openzt.log` empty) after a few occurrences, making it look like the game "just exited" - a reboot is sometimes needed to see a real crash again after FTH kicks in. When a real, undetoured mutator is called live in a test and might allocate/link nodes of its own, build a leak-only teardown path for that side (free only what your own code allocated - the sentinel/outer struct - and deliberately leak anything vanilla's own allocator produced) rather than reusing the normal Box-walking cleanup. See `ztthoughtmgr.rs`'s `live_support::destroy_standalone_mgr_leaking_nodes` for a worked example.
 
 **⚠️ A `generated.rs` destructor-shaped entry may not take the class's own pointer.** More than once (`ztgamemgr_menumusichandler`'s `MENU_MUSIC_HANDLER_0`; `ztshowstate`'s original `ZTSHOW_STATE`, since corrected) a destructor address the generator pass clustered into one class's module turned out to actually be a *different* class's own destructor (typically the derived class that embeds the named one), which tears the named class down only as an inlined tail - after first adjusting `this` by some base-class offset and restoring *its own* vtable. Calling such an entry directly with the named class's bare pointer (e.g. to build a standalone live-test fixture) reads/writes past that allocation and can crash the live battery outright, with no exception logged (see the Fault Tolerant Heap note above - this looks exactly like that). Before calling any destructor-shaped `generated.rs` entry against a standalone fixture, read its `.asm`'s first few instructions: an unexpected `ADD ECX, N`/similar `this`-adjustment, or a vtable restore for a class other than the one you're testing, means it belongs to that other (usually enclosing) class and needs a `this` pointer embedded inside a real instance of *it*, not a bare pointer to the class under test. If you find one, this is exactly the kind of generator-pass mislabeling the section above says to surface rather than hand-edit.
 
@@ -504,7 +504,7 @@ one from scratch.
 3. **For a save/load-style test**, use the `io_redirect` submodule to capture/replay bytes without a real file:
    `io_redirect::begin_capture()` / `end_capture() -> Vec<u8>` redirect the vanilla `WRITE_BYTES_TO_FILE` calls
    made inside whatever you call next into an in-memory buffer; `io_redirect::begin_replay(bytes: Vec<u8>)` /
-   `end_replay()` do the same for reads (`DEALLOCATE`). Wrap exactly the `.hooked()`/`.original()` call whose
+   `end_replay()` do the same for reads (`DEALLOCATE`). Wrap exactly the `.hooked()`/`.vanilla()` call whose
    I/O you want captured - not more, not less - between the matching begin/end pair.
 4. **For a standalone-instance comparison test**, reuse the class module's own `#[cfg(feature =
    "reimplementation-tests")] pub(crate) mod live_support` (see "File/module shape for a class reimplementation"
@@ -514,6 +514,96 @@ one from scratch.
    `ztshow_live_support`/`showmgr_live_support`/etc. aliases.
 5. If this is the module's first live test, it also needs the two wiring steps from the warnings above: an
    `::init()` call in `reimplementation_tests::init()`, and a `<CLASS>_DETOURS_ENABLED` test.
+
+**⚠️ Fake a game object with `FakeObject`, never with a hand-sized array.** Vanilla and ported code assume they own the whole
+object, so a `Box::new([0u32; 0x180])` standing in for a `0x11b0`-byte `ZTGameMgr` turns a normal field write into a write into
+someone else's heap block, and the test still passes (it passed for five days while corrupting the heap and surfaced as a 1-in-15
+access violation in a later test). `reimplementation_tests/fake_object.rs` gives a zeroed heap object whose size comes from its
+class: `FakeObject::<class::ZtWorldMgr>::new()`. A class with a full `#[repr(C)]` struct uses that struct (its `size_of` is tied by a
+`const` assertion to the size vanilla passes to `operator new`); one without uses a marker from `fake_object::class`, whose size is
+the named constant in `vanilla_sizes.rs`. Add a new class there from its `operator new` call site in Ghidra, not from a guess or from a
+constructor's highest written offset. Install a fake into a game global with `GlobalOverride::install(global::ZT_WORLD_MGR, &fake)`,
+which puts the previous pointer back on drop even when the test panics; declare it before the fake so it drops first.
+`openzt/scripts/check_fake_object_sizes.py` (wired into `openzt.bat` `build`/`check`/`crash-capture`/`debug-play`) fails the build on a
+hand-sized buffer named as a manager (`game_mgr`, `world_mgr`, ...) that is smaller than its class, and on a hand-sized buffer installed into a
+known global. Opt out of a deliberate partial fake with `// fake-size-ok: <reason>` (the reason is required).
+
+### Running the Battery in Parallel
+
+The game is single-threaded, so `run --test --wait` uses one core for the whole battery (about 160s). `./openzt.bat test-shards`
+builds the test DLL and runs the battery as several `zoo.exe` processes at once (about 58s with the default 4 shards), then merges
+the results:
+
+```bash
+./openzt.bat test-shards                 # debug, 4 shards
+./openzt.bat test-shards --release       # release test DLL
+./openzt.bat test-shards --shards 3 --no-build
+```
+
+- It is test builds only: `OPENZT_TEST_SHARDED` (set by the launcher) makes `reimplementation_tests/instance_bypass.rs` hide
+  the game's single-instance check. Each shard gets its own `OPENZT_TEST_LOG`, `OPENZT_TEST_TIMINGS` and `TEMP` under
+  `target/shards/run/shardN/` (tests that write to the temp dir would otherwise collide).
+- Partitioning is in `openzt/scripts/run_test_shards.py`: the slow independent tests (`HEAVY_LIVE`) and the no-zoo "late" tests
+  go to the other shards, and everything else stays together, in order, in shard 0 - those tests share one mutated live zoo and
+  several depend on running after others. A test goes to the other shards only after it has passed alone in its own process.
+  Durations from the previous run (`target/shards/weights-<profile>.json`) balance the next one.
+- It passes only if every shard exits 0 and writes its `PASSED` marker, no test ran in two shards, and the number of tests that ran
+  equals the battery's expected count. A shard that crashes or hangs fails the run (and is killed after `--timeout` seconds).
+- `OPENZT_TEST_ONLY`/`OPENZT_TEST_SKIP` take substrings, or the whole name when a part starts with `=` (`=ZTGOAL_ENGINE_TICK_LIVE`).
+- Every battery run writes per-test timings (seconds, detours toggled, zoo reloads) to `openzt_test_timings.tsv` in the game
+  directory (`OPENZT_TEST_TIMINGS` overrides). With `--perf-stats`, tests over a second also log their busiest detours as `PERF` lines;
+  that build fails `ZTSCENERYTYPE_LIVE_TYPES` (the wrapper changes a `-> ()` detour's leftover `EAX`), so use it for attribution only.
+- `openzt/scripts/` is git-ignored except for files added with `git add -f`; `run_test_shards.py`, `audit_cache.py` and
+  `check_live_memory_mut.py` and `check_fake_object_sizes.py` (with its `check-fake-object-sizes.sh` wrapper) must be added that way.
+
+### Finding Order Dependence Between Tests
+
+Tests share one game process, one live zoo and the game's globals, so a test can pass only because an earlier one left state
+behind, or run slower or check less because of it. Three tools find this:
+
+- **`py openzt/scripts/isolation_audit.py`** runs the battery serially once as a reference, then runs every registered test alone
+  in its own process (6 workers, about 30 minutes) and reports, per test, `DEPENDS` (not ok alone), `DETAIL` (ok both ways but
+  logged different detail, so it checks different things) and `COST` (3x and 1s apart in run time). Output:
+  `target/isolation/report.txt`. `--only SUBSTRING` limits it; each run still does the serial reference first.
+- **`OPENZT_TEST_STATE_DIFF=1`** makes the harness snapshot every tile and habitat object (and the world's entity set) around each
+  test that runs against the live zoo, and write a `STATE <test>: ...` line to the timings file for each one that changed
+  something (`reimplementation_tests/state_diff.rs`). New entities are grouped by type. Raw memory only, so a reload shows as many
+  pointer differences.
+- **A prefix bisect** finds what slows one test: run `OPENZT_TEST_ONLY=` its name plus the first half of the tests that precede
+  it (names from the log, each as `=NAME`), halve again on whichever side is slow. This is how `ENTITY_PLACED` was traced.
+
+Fixes found this way: `BFUNITTYPE_CONSTRUCTOR`/`ZTUNITTYPE_CONSTRUCTOR` pay vanilla's one-time pool allocation for a missing config
+file before measuring; `ZTHABITAT_POPULATION_METRICS_MULTI_REIMPL_LIVE` runs vanilla's census once per habitat so the cached
+average happiness it reads is filled; `RELOAD_TEST_ZOO_AFTER_TANK_TESTS` reloads the zoo after the tank tests (below).
+`ZTTANKEXHIBIT_DESTRUCTOR_REACHED` depends on earlier tests by design (it checks that the battery as a whole destroyed a tank).
+
+### Known Test-State Leaks
+
+**Ripple entities from `setWaterPurity`, `updateTankInfo` and the ripple tests (workaround in place, cause not found).** These
+tests leave about 11,000 extra ripple entities in the world: the entity count goes from 3,646 to 14,452 across
+`ZTTANKEXHIBIT_SET_WATER_PURITY_MATCHES_REAL_LIVE` (+4,004), `..._DRAIN_TANK_DESTRUCTIVE_BRANCHES_MATCH_REAL_LIVE` (+100),
+`..._SPARKLES_AND_RIPPLES_MATCH_REAL_LIVE` (+696), `..._WALLS_FILTER_AND_TRANSIENTS_MATCH_REAL_LIVE` (+546),
+`..._SET_WATER_CLEAN_MATCHES_REAL_LIVE` (+4,004) and `..._UPDATE_TANK_INFO_MATCHES_REAL_LIVE` (+1,456). Every new entity has the
+tank's cached ripple type (tank `+0x1c0`), and none is ever removed from the entity array.
+- *Effect:* every later test that walks the world's entities is slower. `ZTHABITATMGR_ENTITY_PLACED_SMOKE_LIVE` takes 0.1s on a
+  fresh zoo and 8s after them (about 400M scenery type checks).
+- *What does not clear them:* retiring the new ripples one by one the way the tank does (`setIsRemoved(true, false)`, then the
+  destroy slot `+0xcc`); `ZTWorldMgr::update` ticks (1, 2 and 5 of 55 ms); `REMOVE_TRANSIENTS` then
+  `RESTORE_ALL_TANK_OWNED_TRANSIENTS`. Only a zoo reload does, so `RELOAD_TEST_ZOO_AFTER_TANK_TESTS` follows the last tank test.
+- *Not known:* whether this is real behaviour (vanilla and the port both add ripples that nothing removes when `setWaterPurity`
+  crosses the murky/pure thresholds repeatedly without the world ticking), a port difference, or only an artifact of the tests'
+  probe sequences. Every one of these tests runs vanilla and the port in the same process, so the leak has never been attributed
+  to one side. To find out: run one of them with the port's `ZTTankExhibit` detours switched off (`OPENZT_DETOURS_OFF`) and
+  watch the entity count with `OPENZT_TEST_STATE_DIFF=1`, then do the same with only the port running. If real play leaks
+  ripples the same way, that is a bug to port faithfully or fix, not just a test artifact.
+- *A test added after the reload that leaves entities behind,* or a new test among the tank tests, should be checked with
+  `OPENZT_TEST_STATE_DIFF=1`.
+
+**`ZTSCENERYSUBTYPES_TANK_FILTER_CHANGE_CHARACTERISTIC` is slow after earlier tests (cause not found).** It takes under 0.1s
+alone but 4-9s in the serial run, and 4-5s in the shard that runs only the "late" (no live zoo) tests. It runs before the zoo
+loads, so the tank tests and the reload above are not involved: some earlier late test leaves state it is slow on. The state
+diff does not cover tests before `LOAD_LIVE_ZOO`, so nothing says what changed. Next step: a prefix bisect over the late tests
+(see above), then compare the world's entity count and the filter's own lists before and after the culprit.
 
 ### Game Launch Checks
 
@@ -641,12 +731,23 @@ float-to-int conversion that depended on an uninitialised field (see below).
 In PowerShell the quoted path needs the `&` call operator:
 
 ```powershell
-& "C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\gflags.exe" /p /enable zoo.exe /full /size 0x1 0x2000
+& "C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\gflags.exe" /p /enable zoo.exe /full /size 1 8192
 & "C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\gflags.exe" /p                          # list: expect "full size traces"
 & "C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\gflags.exe" /p /disable zoo.exe         # always turn it off afterwards
 ```
 
-- **Always pass `/size 0x1 0x2000`.** Plain `/full` makes large allocations fail in a 32-bit process.
+- **Give the sizes in decimal and check what was stored.** `gflags` stores hex values as `0`, which leaves
+  page heap on but guarding next to nothing. `PageHeapSizeRangeStart`/`End` under
+  `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\zoo.exe` must read `0x1`
+  and `0x2000`; reading them needs no elevation.
+- **The test battery does not fit in one process under full page heap.** It dies partway with a Rust
+  `rust_oom` abort (`c0000409`) or a write through a null pointer. Run it in batches with
+  `OPENZT_TEST_ONLY` (comma-separated name substrings).
+- **Resume past aborts with `OPENZT_TEST_TRACE=1` and `OPENZT_TEST_SKIP`.** The first writes `Test Started NAME` to the
+  test log before each test, so the last such line names the test that killed the process; `OPENZT_TEST_SKIP`
+  (comma-separated substrings) leaves it out of the next run. An abort inside `rust_oom` is address-space exhaustion
+  under page heap, not a bug.
+- **Always pass `/size 1 8192`.** Plain `/full` makes large allocations fail in a 32-bit process.
   Vanilla does not check `operator_new` for NULL, so loading a save then crashes writing through a null
   `this` (the 125x125 tile array is about 2.2 MB). That crash is an artifact, not a bug. The size filter
   keeps full page heap on small blocks (strings, call objects, list nodes) where overreads live.
@@ -696,16 +797,16 @@ For features not covered by integration tests:
 
 ## Orchestrator (multi-stage plan automation)
 
-`openzt/scripts/orchestrator` (`openzt-orchestrator` CLI, Python) works through an
-`openzt/plans/*-implementation-plan.md`/`*-plan.md` doc one stage at a time, tracking state in
-`openzt/plans/.orchestrator/<plan-slug>/state.toml`. See that directory's own `README.md` for the
+`orchestrator/` (its own git-ignored repo, checked out here like `private/`; `openzt-orchestrator` CLI, Python) works through an
+`orchestrator/plans/*-implementation-plan.md`/`*-plan.md` doc one stage at a time, tracking state in
+`orchestrator/plans/.orchestrator/<plan-slug>/state.toml`. See `orchestrator/README.md` for the
 full command reference (`bootstrap`/`run`/`status`/`resume`/`unlock`/`doctor`) - this section covers
 only the one operation a human doing a stage's work by hand (rather than letting the orchestrator
 spawn its own agent session for it) needs: **finalizing that stage as done**.
 
-Setup once per clone (already done if `.venv` exists next to `orchestrator.toml`):
+Setup once per clone of `https://git.finnethen.com/openzt/orchestrator.git` into `orchestrator/` (already done if `.venv` exists next to `orchestrator.toml`):
 ```bash
-cd openzt/scripts/orchestrator
+cd orchestrator
 py -m venv .venv
 .venv\Scripts\activate
 pip install -e .[dev]
@@ -748,7 +849,7 @@ marking the stage done - the summary/self-verification text doesn't bypass real 
 ## Reimplementation Pattern
 
 This section documents how a vanilla `ZT*Mgr`/`BF*Mgr` class gets fully reimplemented in Rust (see
-`openzt/plans/zt-mgr-classes-reimplementation-roadmap.md` for which classes are done/candidates). Established
+`orchestrator/plans/zt-mgr-classes-reimplementation-roadmap.md` for which classes are done/candidates). Established
 by `ztmarketing.rs`/`ztresearch.rs`/`ztthoughtmgr.rs`/`ztmegatilemgr.rs`.
 
 ### `openzt-detour/src/generated.rs`
@@ -773,18 +874,36 @@ by `ztmarketing.rs`/`ztresearch.rs`/`ztthoughtmgr.rs`/`ztmegatilemgr.rs`.
   attribute. This is currently inert scaffolding - no `detour-validation` feature or `validate_detour` macro
   exists in the repo - just copy the attribute verbatim on any new entry for consistency, don't try to wire it
   up.
-- `FunctionDef::original()` returns the real vanilla function - in debug builds it routes through the
-  trampoline registered by `FunctionDef::detour()` (a process-global hook registry in
-  `openzt-detour/src/lib.rs`, `#[cfg(debug_assertions)]`), so calling `.original()` on a hooked address still
-  reaches vanilla, never our own detour; in release builds it is a raw `retour::Function::from_ptr` cast of the
-  stored address (zero cost, no registry), so there calling `.original()` on a hooked address re-enters the
-  detour. The battery's `MENUMUSICHANDLER_ORIGINAL_ROUTES_TO_TRAMPOLINE` test pins the debug routing.
+- **Live tests reach vanilla with `.vanilla()`; production code never does.** `FunctionDef::vanilla()` returns the real
+  vanilla function in every build that has it: the trampoline from a process-global hook registry in
+  `openzt-detour/src/lib.rs`, or the raw address when nothing hooked it. It exists under `debug_assertions` or
+  `openzt-detour`'s `vanilla-registry` feature, which `openzt`'s `reimplementation-tests` enables, so it does not compile
+  into a shipped build. A test that used `.original()` on a hooked address would run our detour on both sides in
+  `crash-capture` (release) and pass vacuously; `openzt/scripts/check_test_self_compare.py` fails the build on that, and
+  the battery's `HOOK_REGISTRY_ROUTES_VANILLA` fails if the registry overflows.
+- `FunctionDef::original()` is for production code. In debug builds it routes through the same registry, so calling
+  `.original()` on a hooked address still reaches vanilla, never our own detour; in release builds (test builds
+  included) it is a raw `retour::Function::from_ptr` cast of the stored address, so there calling `.original()` on a
+  hooked address re-enters the detour. The battery's `MENUMUSICHANDLER_ORIGINAL_ROUTES_TO_TRAMPOLINE` test pins the
+  debug routing.
   `FunctionDef::hooked()` is the deliberate re-entry API: it is the raw address cast in **every** build (what a
   vanilla caller executing the address runs - our detour if one is installed), for the few call sites whose
   documented intent is to invoke the hook itself (e.g. `ztshowui.rs`'s `load_display_string` wanting
   string-registry-aware `BFApp::loadString`). Calling `.original()` on a function you have *not* detoured is
   always safe. Calling it *from inside that same function's own detour* is not safe in release (see below) -
   use `<NAME>_DETOUR.call(...)` there regardless of profile.
+
+### Reading a string or table constant from the decompile
+
+- **A string constant is the decompile's begin pointer, never the end pointer.** Ghidra renders a `std::string` built from a
+  literal as `(begin, ~strlen + K)`: the first address is the begin and the second is an end pointer written as
+  arithmetic. `ZTScenery::load` read `~uVar3 + 0x638843` as the begin and compared against the NUL byte before `"food"`,
+  so every food pile loaded as empty. Take the address from the `&DAT_...` operand of the call, and check that the
+  end expression equals begin + the string's length.
+- Run `py openzt/scripts/audit_data_constants.py` after adding or changing any `*_RVA` data constant. It decodes each one
+  from `zoo.exe` on disk (u32, f32, f64, C string, or the string a stored pointer points at), so a constant that should
+  hold `"food"` and decodes to `""`, or a float threshold that decodes to nonsense, shows up at once. Values in `.data`
+  are only the defaults on disk; settings-driven values can differ at runtime.
 
 ### Consuming a vanilla return value as a bool - check for undefined upper bytes
 
@@ -890,7 +1009,7 @@ independent wiring step, not implied by the `lib.rs` one.
    Vanilla's own copy of the data is then left completely alone (never read or written by Rust) and becomes
    inert dead weight. This sidesteps the cross-allocator hazard below entirely, at the cost of losing the
    ability to do standalone/side-by-side memory-diff testing if the class's constructor hardcodes a fixed
-   global address (can't be run against a second instance) - live tests then have to compare `.original()`
+   global address (can't be run against a second instance) - live tests then have to compare `.vanilla()`
    *behavior/return values* against the Rust store's outputs instead of diffing shared memory.
 
 ### Live-memory structs (style 1 only)
@@ -913,7 +1032,7 @@ allowed to break.
   indexed/array-element write, or an out-pointer a vanilla call writes through, that `write_live!`'s
   `$field:ident` can't express directly. Never create a `&mut` to an object that may already be borrowed up
   the stack. This includes a sub-object embedded in a borrowed parent, such as `ZooStatus` inside
-  `ZTGameMgr`. As of `plans/live-memory-mut-self-removal-plan.md`'s Stage 0-7 pass, no production code takes
+  `ZTGameMgr`. No production code takes
   `&mut self` over live game memory or calls `mut_from_memory` on a `LiveMemory`-marked type - only
   `#[cfg(test)]` fixtures and the `reimplementation_tests`/`live_support` harness still do, and
   `openzt/scripts/check-live-memory-mut.sh` (wired into `openzt.bat build`/`check`/`crash-capture`/
@@ -925,7 +1044,7 @@ allowed to break.
 
 **Never free real vanilla-allocated output through Rust's allocator, or vice versa.** If a class manages its
 own heap objects reachable through a still-live, undetoured vanilla code path (e.g. a linked list node
-allocated through vanilla's own small-object freelist when reached via `.original()`, vs. a `Box` when built
+allocated through vanilla's own small-object freelist when reached via `.vanilla()`, vs. a `Box` when built
 by test/reimplementation code), calling `Box::from_raw`/`drop` on a vanilla-allocated node - or letting
 vanilla's own free path touch a `Box`-allocated node - is genuine heap corruption, not just a leak. It can
 crash, but Windows' Fault Tolerant Heap may silently absorb a few occurrences (no dialog, empty `openzt.log`,

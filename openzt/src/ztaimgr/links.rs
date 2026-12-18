@@ -4,14 +4,14 @@ use super::*;
 
 /// `GXMixerLink(anim, flag, sound)`: `{anim, sound, flag}`, taking a reference on the animation and stamping it
 /// with the animation cache's current counter.
-pub(super) fn make_link(anim: u32, flag: u8, sound: u32) -> [u32; 3] {
+pub(crate) fn make_link(anim: u32, flag: u8, sound: u32) -> [u32; 3] {
     save_to_memory(anim + ANIM_REFCOUNT_OFFSET, get_from_memory::<u32>(anim + ANIM_REFCOUNT_OFFSET).wrapping_add(1));
     let cache = get_from_memory::<u32>(get_module_base("zoo.exe") as u32 + RVA_ANIM_CACHE);
     save_to_memory(anim + ANIM_STAMP_OFFSET, get_from_memory::<u32>(cache + ANIM_CACHE_STAMP_OFFSET));
     [anim, sound, u32::from(flag)]
 }
 
-pub(super) fn release_anim(anim: u32) {
+pub(crate) fn release_anim(anim: u32) {
     if anim != 0 {
         save_to_memory(anim + ANIM_REFCOUNT_OFFSET, get_from_memory::<u32>(anim + ANIM_REFCOUNT_OFFSET).wrapping_sub(1));
     }
@@ -21,7 +21,7 @@ pub(super) fn release_anim(anim: u32) {
 /// copy the links out. The links live in a Rust buffer; `header` is the `{begin, end, cap}` triple vanilla
 /// reads, refreshed after every push. Each stored link holds one animation reference (vanilla's copy
 /// constructor does the same), released on drop.
-pub(super) struct LinkVector {
+pub(crate) struct LinkVector {
     pub(super) header: [u32; 3],
     pub(super) links: Vec<[u32; 3]>,
 }
@@ -33,7 +33,7 @@ impl LinkVector {
         vector
     }
 
-    pub(super) fn with(link: &[u32; 3]) -> Self {
+    pub(crate) fn with(link: &[u32; 3]) -> Self {
         let mut vector = Self::empty();
         vector.push(link);
         vector
@@ -44,7 +44,7 @@ impl LinkVector {
         self.header = [begin, begin + self.links.len() as u32 * LINK_SIZE, begin + self.links.capacity() as u32 * LINK_SIZE];
     }
 
-    pub(super) fn ptr(&self) -> u32 {
+    pub(crate) fn ptr(&self) -> u32 {
         self.header.as_ptr() as u32
     }
 
@@ -124,6 +124,7 @@ pub(super) unsafe fn play_single_vanilla(unit: u32, anim: u32, flag: u8, sound: 
     unsafe { play_single_with(&VANILLA_MIXER, unit, anim, flag, sound) }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn play_pair_with(m: &MixerOps, this: u32, unit: u32, anim_first: u32, anim_second: u32, flag: u8, sound: u32, seconds: i32) -> bool {
     let first_link = make_link(anim_first, 0, 0);
     let first = LinkVector::with(&first_link);

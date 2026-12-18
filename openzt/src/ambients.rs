@@ -1,5 +1,4 @@
-//! `Ambients`/`AmbientsGroup` reimplementation, per
-//! `openzt/plans/ztsoundscape-ambients-full-port-plan.md`. `Ambients` is a config-driven collection of
+//! `Ambients`/`AmbientsGroup` reimplementation. `Ambients` is a config-driven collection of
 //! `AmbientsGroup` level bands plus a world position that `ztsoundscape.rs`'s `update` jitters each tick
 //! before [`Ambients::play`] forwards to whichever band contains the caller's level - owned by
 //! `ZTSoundscape` (`crowd_ambients`/`world_ambients`, `ztsoundscape.rs`) and,

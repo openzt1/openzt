@@ -3,7 +3,7 @@ use std::ops::Deref;
 use field_accessor_as_string::FieldAccessorAsString;
 use getset::{Getters, Setters};
 
-use super::base::EntityType;
+use super::base::{EntityType, MsvcVec3};
 use super::scenery::ZTSceneryType;
 use crate::util::{get_from_memory, get_string_from_memory};
 
@@ -20,26 +20,60 @@ pub struct ZTFenceType {
     pub decayed_delta: i32,     // 0x174
     pub break_sound_atten: i32, // 0x178
     pub open_sound_atten: i32,  // 0x17C
-    // break_sound: String, // 0x184
-    // open_sound: String, // 0x188
-    pad2: [u8; 0x194 - 0x180], // ----------------------- padding: 20 bytes
-    pub see_through: bool,     // 0x194
-    pub is_jumpable: bool,     // 0x195
-    pub is_climbable: bool,    // 0x196
-    pub indestructible: bool,  // 0x197
-    pub is_electrified: bool,  // 0x198
-    pub no_draw_water: bool,   // 0x199
+    pub close_sound_atten: i32, // 0x180
+    #[skip_field]
+    break_sound_name: u32, // 0x184, `char*` written by `getString` (null when the key is absent)
+    #[skip_field]
+    open_sound_name: u32, // 0x188
+    #[skip_field]
+    close_sound_name: u32, // 0x18C
+    pub is_zoo_wall: bool,      // 0x190, the animation set lists a `zoowall` member
+    pub is_plain: bool,         // 0x191, neither a habitat fence nor a zoo wall
+    pub is_habitat_fence: bool, // 0x192, lists `HabitatFence` or `TankFence`
+    pub is_tank_fence: bool,    // 0x193, lists `TankFence`
+    pub see_through: bool,      // 0x194
+    pub is_jumpable: bool,      // 0x195
+    pub is_climbable: bool,     // 0x196
+    pub indestructible: bool,   // 0x197
+    pub is_electrified: bool,   // 0x198
+    pub no_draw_water: bool,    // 0x199
+    pad_19a: [u8; 0x19C - 0x19A],
+    #[skip_field]
+    open_sound_object: u32, // 0x19C, `SNDSound*` built on first use by `getOpenSound`; deleted by the destructor
+    #[skip_field]
+    close_sound_object: u32, // 0x1A0, `SNDSound*` built on first use by `getCloseSound`
 }
+
+const _: () = {
+    assert!(std::mem::offset_of!(ZTFenceType, strength) == 0x168);
+    assert!(std::mem::offset_of!(ZTFenceType, close_sound_atten) == 0x180);
+    assert!(std::mem::offset_of!(ZTFenceType, break_sound_name) == 0x184);
+    assert!(std::mem::offset_of!(ZTFenceType, is_zoo_wall) == 0x190);
+    assert!(std::mem::offset_of!(ZTFenceType, no_draw_water) == 0x199);
+    assert!(std::mem::offset_of!(ZTFenceType, open_sound_object) == 0x19C);
+    assert!(std::mem::size_of::<ZTFenceType>() == 0x1A4);
+};
 
 impl ZTFenceType {
     pub fn get_break_sound(&self) -> String {
-        let obj_ptr = self as *const ZTFenceType as u32;
-        get_string_from_memory(get_from_memory::<u32>(obj_ptr + 0x184))
+        sound_name(self.break_sound_name)
     }
 
     pub fn get_open_sound(&self) -> String {
-        let obj_ptr = self as *const ZTFenceType as u32;
-        get_string_from_memory(get_from_memory::<u32>(obj_ptr + 0x188))
+        sound_name(self.open_sound_name)
+    }
+
+    pub fn get_close_sound(&self) -> String {
+        sound_name(self.close_sound_name)
+    }
+}
+
+/// A sound name pointer that `getString` leaves null when the config has no such key.
+fn sound_name(pointer: u32) -> String {
+    if pointer == 0 {
+        String::new()
+    } else {
+        get_string_from_memory(pointer)
     }
 }
 
@@ -90,30 +124,38 @@ impl Deref for ZTFenceType {
 #[repr(C)]
 pub struct ZTTankWallType {
     #[deref_field]
-    pub ztfencetype: ZTFenceType, // bytes: 0x19C - 0x168 = 0x34 = 52 bytes
-    // pub portal_open_sound: u32, // 0x19C
-    // pub portal_close_sound: u32, // 0x1A0
-    pub portal_open_sound_atten: i32,  // 0x1A4
-    pub portal_close_sound_atten: i32, // 0x1A8
+    pub ztfencetype: ZTFenceType, // bytes: 0x1A4
+    // The two sound names are `{begin, end, capacity}` buffers; `begin` is a NUL-terminated C string.
+    #[skip_field]
+    pub(crate) portal_open_sound: MsvcVec3, // 0x1A4, `cPortalOpenSound`
+    #[skip_field]
+    pub(crate) portal_close_sound: MsvcVec3, // 0x1B0, `cPortalCloseSound`
+    pub portal_open_sound_atten: i32,  // 0x1BC, `cPortalOpenSoundAtten`
+    pub portal_close_sound_atten: i32, // 0x1C0, `cPortalCloseSoundAtten`
 }
+
+const _: () = {
+    assert!(std::mem::offset_of!(ZTTankWallType, portal_open_sound) == 0x1A4);
+    assert!(std::mem::offset_of!(ZTTankWallType, portal_close_sound) == 0x1B0);
+    assert!(std::mem::offset_of!(ZTTankWallType, portal_open_sound_atten) == 0x1BC);
+    assert!(std::mem::size_of::<ZTTankWallType>() == 0x1C4);
+};
 
 impl ZTTankWallType {
     pub fn get_portal_open_sound(&self) -> String {
-        let obj_ptr = self as *const ZTTankWallType as u32;
-        get_string_from_memory(get_from_memory::<u32>(obj_ptr + 0x1A4))
+        get_string_from_memory(self.portal_open_sound.begin)
     }
 
     pub fn get_portal_close_sound(&self) -> String {
-        let obj_ptr = self as *const ZTTankWallType as u32;
-        get_string_from_memory(get_from_memory::<u32>(obj_ptr + 0x1B0))
+        get_string_from_memory(self.portal_close_sound.begin)
     }
 
     pub fn print_portal_sounds(&self) -> String {
         format!(
             "\n\n[PortalSounds]\ncPortalOpenSound: {}\ncPortalCloseSound: {}\ncPortalOpenSoundAtten: {}\ncPortalCloseSoundAtten: {}\n\n",
             self.get_portal_open_sound(),
-            self.portal_open_sound_atten,
             self.get_portal_close_sound(),
+            self.portal_open_sound_atten,
             self.portal_close_sound_atten,
         )
     }
@@ -164,6 +206,13 @@ pub struct ZTTankFilterType {
     pub healthy_atten: i32,    // 0x19C
     pub decayed_atten: i32,    // 0x1A0
 }
+
+const _: () = {
+    assert!(std::mem::offset_of!(ZTTankFilterType, starting_health) == 0x168);
+    assert!(std::mem::offset_of!(ZTTankFilterType, filter_decayed_clean_amount) == 0x180);
+    assert!(std::mem::offset_of!(ZTTankFilterType, healthy_atten) == 0x19C);
+    assert!(std::mem::size_of::<ZTTankFilterType>() == 0x1A4);
+};
 
 impl ZTTankFilterType {
     pub fn get_healthy_sound(&self) -> String {
@@ -230,9 +279,23 @@ pub struct ZTPathType {
     #[deref_field]
     pub ztscenerytype: ZTSceneryType,
     // bytes: 0x168 - 0x000 = 0x168 = 360 bytes
-    pub material: u32, // 0x168
-                       // TODO: missing Shapes structure in paths. Could not find.
+    pub material: u32, // 0x168, `cMaterial`
+    // The `Shapes` map (shape -> animation set) is a `std::map<int, int>`: `ztpath.rs`'s `shape_to_set` walks it.
+    #[skip_field]
+    pub(crate) shape_map_head: u32, // 0x16C, the sentinel node (`PoolAlloc(0x18)`)
+    #[skip_field]
+    pub(crate) shape_map_len: u32, // 0x170
+    #[skip_field]
+    pub(crate) constructor_flag: u8, // 0x174, the constructor's third argument
+    pad_175: [u8; 3],
 }
+
+const _: () = {
+    assert!(std::mem::offset_of!(ZTPathType, material) == 0x168);
+    assert!(std::mem::offset_of!(ZTPathType, shape_map_head) == 0x16C);
+    assert!(std::mem::offset_of!(ZTPathType, constructor_flag) == 0x174);
+    assert!(std::mem::size_of::<ZTPathType>() == 0x178);
+};
 
 impl EntityType for ZTPathType {
     fn print_config_integers(&self) -> String {

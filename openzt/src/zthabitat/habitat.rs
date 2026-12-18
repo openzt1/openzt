@@ -1,5 +1,8 @@
+use crate::util::function_at;
 use nt_time::{time::UtcDateTime, FileTime};
 use openzt_detour::generated::{
+    standalone::CRT_ISMBCGRAPH,
+    msvc_std_basic_string::APPEND_RANGE as BUFFER_STRING_APPEND_RANGE,
         bfaimgr::CHECK_PATH as BFAIMGR_CHECK_PATH,
         bfapp::LOAD_STRING,
         bfcategory::GET_VALUE as BFCATEGORY_GET_VALUE,
@@ -18,26 +21,18 @@ use openzt_detour::generated::{
         bfworldmgr::GET_TYPE as BFWORLDMGR_GET_TYPE,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW, TILE_WITHIN_AVA},
-        ztanimal::{
-            ADD_FACE as ZTANIMAL_ADD_FACE, CAN_SERVICE, IS_HUNGRY as ZTANIMAL_IS_HUNGRY, IS_HUNGRY_AND_FOODLESS, IS_SICKLY,
-            IS_UNHAPPY_FOR_REPRODUCTION as ZTANIMAL_IS_UNHAPPY_FOR_REPRODUCTION, SET_FOOD, SET_KEEPER_ARRIVES, STOP_EATING,
-        },
         ztfence::{MAKE_FENCE as ZTFENCE_MAKE_FENCE, MAKE_GATE as ZTFENCE_MAKE_GATE},
         zthabitat::{
             SPECIES_SUITABILITY_CACHE_ALLOC, SPECIES_SUITABILITY_CACHE_CLEAR, SPECIES_SUITABILITY_CACHE_DTOR,
         },
-        ztkeeper::CLEANS_UP,
         ztapp::GET_WORLD_MGR as ZTAPP_GET_WORLD_MGR,
         ztspecies::IS_SPECIAL_DUMMY_SPECIES,
-        ztstaff::IS_HABITAT_ASSIGNED as ZTSTAFF_IS_HABITAT_ASSIGNED,
         ztworldmgr::GET_STAFF_LIST as ZTWORLDMGR_GET_STAFF_LIST,
         ztshowinfo::{CONSTRUCTOR_1 as ZTSHOWINFO_CONSTRUCTOR, DESTRUCTOR_1 as ZTSHOWINFO_DESTRUCTOR},
         ztshowmgr::{REGISTER_SHOW, UNREGISTER_SHOW},
         ztui_showpanel::SET_EXHIBIT,
         ztcheat::RENAME_EXHIBIT as ZTCHEAT_RENAME_EXHIBIT,
         ztui_habitatinfo::REFILL_HABITAT_LIST as ZTUI_REFILL_HABITAT_LIST,
-        ztunit::GET_HABITAT as ZTUNIT_GET_HABITAT,
-        ztunittype::{GET_DINO_DIRT_TYPE as ZTUNITTYPE_GET_DINO_DIRT_TYPE, GET_DIRT_TYPE as ZTUNITTYPE_GET_DIRT_TYPE},
     };
 use getset::Getters;
 use glam::i32::IVec3;
@@ -358,7 +353,7 @@ pub(crate) struct RecalcPhase5Summary {
 /// `ZTAnimal::getHomeHabitat` (`0x004161da`): the animal's home habitat (recomputed through
 /// `recalcHomeHabitat`/`getMostSuitableHabitat` on every call), as a raw pointer.
 unsafe fn animal_home_habitat(animal_ptr: u32) -> u32 {
-    unsafe { openzt_detour::generated::ztanimal::GET_HOME_HABITAT.original()(animal_ptr as *const u32) as u32 }
+    crate::ztanimal::ZTAnimal(animal_ptr).get_home_habitat()
 }
 
 /// The two `ph_AdditionalConditionValues` bytes `setAnimalConditions` reads
@@ -368,15 +363,6 @@ fn overlap_condition_bits(overlap_tally: i32, owned_tile_total: i32) -> (bool, b
     let ratio = overlap_tally as f64 / owned_tile_total as f64;
     (ratio > 0.05_f32 as f64, ratio > 0.1_f32 as f64)
 }
-
-/// `0x004491ea` (unnamed in `generated.rs`): the CRT multibyte "is alphanumeric/punctuation" test
-/// (`ctype` table mask `0x117`, plus a locale-table lookup for double-byte values). `cdecl`, one argument.
-const RVA_CHAR_CLASS_TEST: u32 = 0x0004_91ea;
-
-/// `0x00405eff` (unnamed in `generated.rs`): `basic_string::append(first, last)` on a buffer string, in
-/// place when it fits, else regrown through `PoolAlloc`. `thiscall`, `RET 0xc`: the third stack argument is
-/// never read, and the callee pops it, so it must still be pushed.
-const RVA_BUFFER_STRING_APPEND_RANGE: u32 = 0x0000_5eff;
 
 /// `ZTHabitat::setName`'s acceptance scan: a new name is applied only when at least one byte is a DBCS lead
 /// byte, passes the CRT character-class test, or (code page 932 only, Japanese) lies in `0xa1..=0xdf`.
@@ -850,7 +836,7 @@ impl ZTHabitat {
         }
 
         if self.needs_service(keeper_ptr, true) {
-            let keepers_habitat = unsafe { ZTUNIT_GET_HABITAT.original()(keeper_ptr as *const u32) } as u32;
+            let keepers_habitat = crate::ztunit::ZTUnit(keeper_ptr).get_habitat();
             if keepers_habitat != self_ptr {
                 return self_ptr;
             }
@@ -934,7 +920,7 @@ impl ZTHabitat {
         let zthm = globals().zthabitatmgr();
         let world = globals().ztworldmgr();
 
-        let tile_ptr = unsafe { BFENTITY_GET_TILE.original()(candidate_fence_ptr as *const u32) } as u32;
+        let tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(candidate_fence_ptr as *const u32) } as u32;
         let rotation: u32 = get_from_memory(candidate_fence_ptr + 0x12c);
         let neighbour_ptr = if tile_ptr != 0 { world.get_neighbour_ptr_raw(tile_ptr, rotation) } else { 0 };
 
@@ -957,14 +943,14 @@ impl ZTHabitat {
         let old_gate_ptr = self.get_gate();
         if old_gate_ptr != 0 {
             unsafe {
-                ZTFENCE_MAKE_FENCE.original()(old_gate_ptr as *const u32);
+                ZTFENCE_MAKE_FENCE.hooked()(old_gate_ptr as *const u32);
                 call_vtable_slot_noargs(old_gate_ptr, 0x20); // createName
                 call_vtable_slot_with_u8(old_gate_ptr, 0x84, 1); // validatePosition(true)
             }
         }
 
-        unsafe { ZTFENCE_MAKE_GATE.original()(candidate_fence_ptr as *const u32) };
-        let new_gate_tile_ptr = unsafe { BFENTITY_GET_TILE.original()(candidate_fence_ptr as *const u32) } as u32;
+        unsafe { ZTFENCE_MAKE_GATE.hooked()(candidate_fence_ptr as *const u32) };
+        let new_gate_tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(candidate_fence_ptr as *const u32) } as u32;
         let new_rotation: u32 = get_from_memory(candidate_fence_ptr + 0x12c);
         let self_addr = self as *const Self as u32;
         save_to_memory(self_addr + 0x8c, new_gate_tile_ptr);
@@ -1403,38 +1389,35 @@ impl ZTHabitat {
     ///
     /// Must only be called on a live `ZTHabitat` reference, same precondition as [`Self::get_attractiveness`].
     pub fn get_adult_gender_species_animals(&self, gender_str_ptr: u32, species_id: i32, out_vector_ptr: u32) {
+        let gender_start: u32 = get_from_memory(gender_str_ptr);
+        let gender_end: u32 = get_from_memory(gender_str_ptr + 4);
+        let gender: Vec<u8> = (gender_start..gender_end).map(get_from_memory::<u8>).collect();
+        for animal_ptr in self.adult_gender_species_animals(&gender, species_id) {
+            vector_push_pool_alloc4(out_vector_ptr, animal_ptr);
+        }
+    }
+
+    /// The direct-occupant animals of `species_id` that are adults of the gender text `gender`, in `all_animals`
+    /// order.
+    pub fn adult_gender_species_animals(&self, gender: &[u8], species_id: i32) -> Vec<u32> {
         if self.characteristics_dirty != 0 {
             self.recalculate_characteristics();
         }
-        let gender_start: u32 = get_from_memory(gender_str_ptr);
-        let gender_end: u32 = get_from_memory(gender_str_ptr + 4);
-        let gender_len = gender_end.wrapping_sub(gender_start);
-        for addr in (self.all_animals_begin..self.all_animals_end).step_by(4) {
-            let animal_ptr: u32 = get_from_memory(addr);
-            let animal_type_ptr: u32 = get_from_memory(animal_ptr + 0x128);
-            let animal_gender: u8 = get_from_memory(get_from_memory::<u32>(animal_type_ptr + 0xa4));
-            if animal_gender != b'm' && animal_gender != b'f' {
-                continue;
-            }
-            if get_from_memory::<i32>(animal_type_ptr + 0x1ec) != species_id {
-                continue;
-            }
-            let text_start: u32 = get_from_memory(animal_ptr + 0x26c);
-            let text_end: u32 = get_from_memory(animal_ptr + 0x270);
-            if text_end.wrapping_sub(text_start) != gender_len {
-                continue;
-            }
-            let mut text_matches = true;
-            for offset in 0..gender_len {
-                if get_from_memory::<u8>(text_start + offset) != get_from_memory::<u8>(gender_start + offset) {
-                    text_matches = false;
-                    break;
+        (self.all_animals_begin..self.all_animals_end)
+            .step_by(4)
+            .map(get_from_memory::<u32>)
+            .filter(|&animal_ptr| {
+                let animal_type_ptr: u32 = get_from_memory(animal_ptr + 0x128);
+                let animal_gender: u8 = get_from_memory(get_from_memory::<u32>(animal_type_ptr + 0xa4));
+                if (animal_gender != b'm' && animal_gender != b'f') || get_from_memory::<i32>(animal_type_ptr + 0x1ec) != species_id {
+                    return false;
                 }
-            }
-            if text_matches {
-                vector_push_pool_alloc4(out_vector_ptr, animal_ptr);
-            }
-        }
+                let text_start: u32 = get_from_memory(animal_ptr + 0x26c);
+                let text_end: u32 = get_from_memory(animal_ptr + 0x270);
+                text_end.wrapping_sub(text_start) == gender.len() as u32
+                    && gender.iter().enumerate().all(|(offset, &byte)| get_from_memory::<u8>(text_start + offset as u32) == byte)
+            })
+            .collect()
     }
 
     /// Ports `ZTHabitat::getRandomAnimal` (`ZTHabitat_getRandomAnimal.c`/`.asm`, `generated.rs`'s
@@ -1580,7 +1563,7 @@ impl ZTHabitat {
     pub fn get_random_clear_tile_ahead(&self, unit_ptr: u32) -> u32 {
         let rotation: u32 = get_from_memory(unit_ptr + 0x12c);
         let heading = if rotation == 0xffff_ffff { rotation } else { rotation.wrapping_sub(4) & 7 };
-        let unit_tile = unsafe { BFENTITY_GET_TILE.original()(unit_ptr as *const u32) };
+        let unit_tile = unsafe { BFENTITY_GET_TILE.hooked()(unit_ptr as *const u32) };
         let max_cost: i32 = get_from_memory(get_module_base("zoo.exe") as u32 + MAX_PATH_COST_RVA);
         let candidates: Vec<u32> = walk_tile_list(self.owned_tiles_ptr)
             .map(|node| get_from_memory::<u32>(node + 0x8))
@@ -1635,7 +1618,7 @@ impl ZTHabitat {
         let mut tiles = Vec::new();
         let max_cost: i32 = get_from_memory(get_module_base("zoo.exe") as u32 + MAX_PATH_COST_RVA);
         let animal_tile = if animal_ptr != 0 {
-            (unsafe { BFENTITY_GET_TILE.original()(animal_ptr as *const u32) }) as u32
+            (unsafe { BFENTITY_GET_TILE.hooked()(animal_ptr as *const u32) }) as u32
         } else {
             0
         };
@@ -1872,7 +1855,7 @@ impl ZTHabitat {
         if unit_ptr == 0 {
             return 0;
         }
-        let unit_tile = unsafe { BFENTITY_GET_TILE.original()(unit_ptr as *const u32) } as u32;
+        let unit_tile = unsafe { BFENTITY_GET_TILE.hooked()(unit_ptr as *const u32) } as u32;
         if unit_tile == 0 {
             return 0;
         }
@@ -1880,7 +1863,7 @@ impl ZTHabitat {
         let ai_mgr_ptr = globals().ztaimgr_ptr() as u32;
         let max_cost: i32 = get_from_memory(get_module_base("zoo.exe") as u32 + MAX_PATH_COST_RVA);
         let animal_tile = if random_animal != 0 {
-            (unsafe { BFENTITY_GET_TILE.original()(random_animal as *const u32) }) as u32
+            (unsafe { BFENTITY_GET_TILE.hooked()(random_animal as *const u32) }) as u32
         } else {
             0
         };
@@ -1987,7 +1970,7 @@ impl ZTHabitat {
         if unit_ptr == 0 {
             return 0;
         }
-        let unit_tile = unsafe { BFENTITY_GET_TILE.original()(unit_ptr as *const u32) } as u32;
+        let unit_tile = unsafe { BFENTITY_GET_TILE.hooked()(unit_ptr as *const u32) } as u32;
         if unit_tile == 0 {
             return 0;
         }
@@ -1995,7 +1978,7 @@ impl ZTHabitat {
         let max_cost: i32 = get_from_memory(get_module_base("zoo.exe") as u32 + MAX_PATH_COST_RVA);
         let gate_tile_ptr = self.gate_tile_in_ptr();
         let animal_tile = if animal_ptr != 0 {
-            (unsafe { BFENTITY_GET_TILE.original()(animal_ptr as *const u32) }) as u32
+            (unsafe { BFENTITY_GET_TILE.hooked()(animal_ptr as *const u32) }) as u32
         } else {
             0
         };
@@ -2554,9 +2537,9 @@ impl ZTHabitat {
     /// `true`.
     pub fn remove_food_target(animal_ptr: u32) -> bool {
         if animal_ptr != 0 && animal_food_target(animal_ptr) != 0 {
-            unsafe {
-                SET_FOOD.original()(animal_ptr as *const u32, std::ptr::null());
-                STOP_EATING.original()(animal_ptr as *const u32, 0);
+            {
+                crate::ztanimal::ZTAnimal(animal_ptr).set_food(0);
+                crate::ztanimal::ZTAnimal(animal_ptr).stop_eating(0);
             }
         }
         true
@@ -2744,7 +2727,7 @@ impl ZTHabitat {
                 let candidate =
                     unsafe { ref_from_memory::<ZTHabitat>(neighbor_ptr) }.get_nearest_keeper_food(tile_ptr, category, false);
                 if candidate != 0 {
-                    let candidate_tile = unsafe { BFENTITY_GET_TILE.original()(candidate as *const u32) } as u32;
+                    let candidate_tile = unsafe { BFENTITY_GET_TILE.hooked()(candidate as *const u32) } as u32;
                     let dist = keeper_food_distance_squared(tile_ptr, candidate_tile);
                     if dist < best_dist {
                         best_dist = dist;
@@ -2896,7 +2879,7 @@ impl ZTHabitat {
         let mut total = 0i32;
         for addr in (self.all_animals_begin..self.all_animals_end).step_by(4) {
             let animal_ptr: u32 = get_from_memory(addr);
-            if low_byte_bool(unsafe { IS_HUNGRY_AND_FOODLESS.original()(animal_ptr as *const u32) }) {
+            if crate::ztanimal::ZTAnimal(animal_ptr).is_hungry_and_foodless() {
                 total += 1;
             }
         }
@@ -2933,17 +2916,17 @@ impl ZTHabitat {
             if animal_ptr == 0 {
                 continue;
             }
-            if !low_byte_bool(unsafe { CAN_SERVICE.original()(animal_ptr as *const u32, keeper_ptr as *const u32) }) {
+            if !crate::ztanimal::ZTAnimal(animal_ptr).can_service(keeper_ptr) {
                 continue;
             }
             if Self::keeper_lists_animal(keeper_ptr, animal_ptr) {
                 continue;
             }
-            let tile_ptr = unsafe { BFENTITY_GET_TILE.original()(animal_ptr as *const u32) } as u32;
+            let tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(animal_ptr as *const u32) } as u32;
             if tile_ptr == 0 || get_from_memory::<u8>(tile_ptr + 0x85) & 4 != 0 {
                 continue;
             }
-            if !low_byte_bool(unsafe { IS_SICKLY.original()(animal_ptr as *const u32) }) {
+            if !crate::ztanimal::ZTAnimal(animal_ptr).is_sickly() {
                 continue;
             }
             if get_from_memory::<u8>(tile_ptr + 0x83) & 3 != 0 {
@@ -3031,15 +3014,21 @@ impl ZTHabitat {
     ///
     /// Must only be called on a live `ZTHabitat` reference, same precondition as [`Self::get_attractiveness`].
     pub fn get_sickly_animals(&self, out_vector_ptr: u32) {
+        for animal_ptr in self.sickly_animals() {
+            vector_push_pool_alloc4(out_vector_ptr, animal_ptr);
+        }
+    }
+
+    /// The direct-occupant animals that are sickly, in `all_animals` order.
+    pub fn sickly_animals(&self) -> Vec<u32> {
         if self.characteristics_dirty != 0 {
             self.recalculate_characteristics();
         }
-        for addr in (self.all_animals_begin..self.all_animals_end).step_by(4) {
-            let animal_ptr: u32 = get_from_memory(addr);
-            if low_byte_bool(unsafe { IS_SICKLY.original()(animal_ptr as *const u32) }) {
-                vector_push_pool_alloc4(out_vector_ptr, animal_ptr);
-            }
-        }
+        (self.all_animals_begin..self.all_animals_end)
+            .step_by(4)
+            .map(get_from_memory::<u32>)
+            .filter(|&animal_ptr| crate::ztanimal::ZTAnimal(animal_ptr).is_sickly())
+            .collect()
     }
 
     /// Ports `ZTHabitat::getNearestSickAnimal` (`ZTHabitat_getNearestSickAnimal.c`/`.asm`, `generated.rs`'s
@@ -3055,8 +3044,7 @@ impl ZTHabitat {
     /// sentinel check), so the tile-resolution null-check below already covers it with the same observable
     /// result.
     ///
-    /// Otherwise builds a scratch `std::vector<ZTAnimal*>` via [`Self::get_sickly_animals`] (real vanilla's
-    /// own stack-local out-param, zero-initialized here identically), then scans it for the closest animal
+    /// Otherwise takes [`Self::sickly_animals`], then scans it for the closest animal
     /// for which all of the following hold: the animal's vtable `+0x22c` predicate (`.asm`: `CALL [EAX + 0x22c]`; the decompile's
     /// `vftptr_0x0[1].virt_meth_0x401115_272` is array-indexing, so its `_272` suffix is not the byte offset) returns false; its own tile doesn't have the unconfirmed `+0x85 & 4` flag set
     /// (same check [`Self::get_num_sickly_animals`] uses); [`Self::keeper_lists_animal`]; and real
@@ -3081,31 +3069,26 @@ impl ZTHabitat {
         if keeper_ptr == 0 || ai_mgr == 0 {
             return 0;
         }
-        let keeper_tile_ptr = unsafe { BFENTITY_GET_TILE.original()(keeper_ptr as *const u32) } as u32;
+        let keeper_tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(keeper_ptr as *const u32) } as u32;
         if keeper_tile_ptr == 0 {
             return 0;
         }
 
-        let mut scratch_vector = [0u32; 3];
-        let scratch_ptr = scratch_vector.as_mut_ptr() as u32;
-        self.get_sickly_animals(scratch_ptr);
-
         let mut best_animal = 0u32;
         let mut best_dist = i32::MAX;
-        for addr in (scratch_vector[0]..scratch_vector[1]).step_by(4) {
-            let animal_ptr: u32 = get_from_memory(addr);
+        for animal_ptr in self.sickly_animals() {
             let is_keeper = unsafe { call_entity_vtable_noargs(animal_ptr, 0x22c) };
             if is_keeper {
                 continue;
             }
-            let animal_tile_ptr = unsafe { BFENTITY_GET_TILE.original()(animal_ptr as *const u32) } as u32;
+            let animal_tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(animal_ptr as *const u32) } as u32;
             if animal_tile_ptr == 0 || get_from_memory::<u8>(animal_tile_ptr + 0x85) & 4 != 0 {
                 continue;
             }
             if Self::keeper_lists_animal(keeper_ptr, animal_ptr) {
                 continue;
             }
-            if !low_byte_bool(unsafe { CAN_SERVICE.original()(animal_ptr as *const u32, keeper_ptr as *const u32) }) {
+            if !crate::ztanimal::ZTAnimal(animal_ptr).can_service(keeper_ptr) {
                 continue;
             }
             if check_can_see
@@ -3122,7 +3105,6 @@ impl ZTHabitat {
             }
         }
 
-        free_event_vector_buffer(scratch_vector[0], scratch_vector[2] - scratch_vector[0]);
         best_animal
     }
 
@@ -3167,7 +3149,7 @@ impl ZTHabitat {
         if keeper_ptr == 0 || globals().ztaimgr_ptr() as u32 == 0 {
             return 0;
         }
-        let keeper_tile_ptr = unsafe { BFENTITY_GET_TILE.original()(keeper_ptr as *const u32) } as u32;
+        let keeper_tile_ptr = unsafe { BFENTITY_GET_TILE.hooked()(keeper_ptr as *const u32) } as u32;
         if keeper_tile_ptr == 0 {
             return 0;
         }
@@ -3454,26 +3436,32 @@ impl ZTHabitat {
     ///   vtable-slot-0x20(type))`. With `want_viewing_areas` set the *type* is appended when the score is
     ///   below `-5`; with it clear, when the score is in `-5..=-1`. Duplicates are skipped.
     ///
-    /// Out-vector growth goes through [`vector_push_pool_alloc4`] because the caller's vanilla stack
-    /// local frees the buffer through `PoolAlloc`.
+    /// Out-vector growth goes through [`vector_push_pool_alloc4`] because a vanilla caller's stack local frees the
+    /// buffer through `PoolAlloc`.
     pub fn get_undesirable_scenery(&self, animal_ptr: u32, out_vector_ptr: u32, want_viewing_areas: bool) {
+        let begin: u32 = get_from_memory(out_vector_ptr);
+        let end: u32 = get_from_memory(out_vector_ptr + 4);
+        let mut found: Vec<u32> = (begin..end).step_by(4).map(get_from_memory::<u32>).collect();
+        let held = found.len();
+        self.add_undesirable_scenery(animal_ptr, want_viewing_areas, &mut found);
+        for &value in &found[held..] {
+            vector_push_pool_alloc4(out_vector_ptr, value);
+        }
+    }
+
+    /// Appends to `found` what [`Self::get_undesirable_scenery`] reports and `found` does not hold yet.
+    pub fn add_undesirable_scenery(&self, animal_ptr: u32, want_viewing_areas: bool, found: &mut Vec<u32>) {
         let animal_type_ptr: u32 = get_from_memory(animal_ptr + 0x128);
         let category_ptr = animal_type_ptr + 0x2cc;
-        let dirt_type = unsafe { ZTUNITTYPE_GET_DIRT_TYPE.original()() } as u32;
-        let dino_dirt_type = unsafe { ZTUNITTYPE_GET_DINO_DIRT_TYPE.original()() } as u32;
-
-        let contains = |value: u32| -> bool {
-            let begin: u32 = get_from_memory(out_vector_ptr);
-            let end: u32 = get_from_memory(out_vector_ptr + 4);
-            (begin..end).step_by(4).any(|addr| get_from_memory::<u32>(addr) == value)
-        };
+        let dirt_type = crate::ztunittype::dirt_type() as u32;
+        let dino_dirt_type = crate::ztunittype::dino_dirt_type() as u32;
 
         for node in walk_tile_list(self.owned_tiles_ptr) {
             let tile: u32 = get_from_memory(node + 0x8);
             if get_from_memory::<u8>(tile + 0x83) & 8 != 0 && want_viewing_areas {
                 let viewing_area: u32 = get_from_memory(tile + 0x4c);
-                if !contains(viewing_area) {
-                    vector_push_pool_alloc4(out_vector_ptr, viewing_area);
+                if !found.contains(&viewing_area) {
+                    found.push(viewing_area);
                 }
             }
             for slot in (0x4u32..=0x10).step_by(4) {
@@ -3495,8 +3483,8 @@ impl ZTHabitat {
                 let val2 = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, arg2) };
                 let score = val2.wrapping_add(val1);
                 let undesirable = if want_viewing_areas { score < -5 } else { (-5..0).contains(&score) };
-                if undesirable && !contains(entity_type_ptr) {
-                    vector_push_pool_alloc4(out_vector_ptr, entity_type_ptr);
+                if undesirable && !found.contains(&entity_type_ptr) {
+                    found.push(entity_type_ptr);
                 }
             }
         }
@@ -3635,7 +3623,7 @@ impl ZTHabitat {
                 }
 
                 if unsafe { entity_type_matches(occupant, RVA_ANIMAL_TYPE_CHECK) } {
-                    let occupant_tile = unsafe { BFENTITY_GET_TILE.original()(occupant as *const u32) } as u32;
+                    let occupant_tile = unsafe { BFENTITY_GET_TILE.hooked()(occupant as *const u32) } as u32;
                     if occupant_tile != tile_ptr {
                         continue;
                     }
@@ -3646,13 +3634,13 @@ impl ZTHabitat {
                     if get_from_memory::<u8>(occupant + 0x3aa) != 0 {
                         write_live!(self, num_angry_animals, self.num_angry_animals + 1);
                     }
-                    if unsafe { ZTANIMAL_IS_UNHAPPY_FOR_REPRODUCTION.original()(occupant as *const u32) } {
+                    if crate::ztanimal::ZTAnimal(occupant).is_unhappy_for_reproduction() {
                         write_live!(self, unhappy_for_reproduction_count, self.unhappy_for_reproduction_count + 1);
                     }
                     if get_from_memory::<u8>(occupant + 0x3a7) != 0 {
                         write_live!(self, num_sick_animals, self.num_sick_animals + 1);
                     }
-                    if low_byte_bool(unsafe { ZTANIMAL_IS_HUNGRY.original()(occupant as *const u32) }) {
+                    if crate::ztanimal::ZTAnimal(occupant).is_hungry() {
                         write_live!(self, hungry_count, self.hungry_count + 1);
                     }
 
@@ -3731,7 +3719,7 @@ impl ZTHabitat {
 
         let world_ptr = globals().ztworldmgr_ptr() as u32;
         let kind_of_type = |type_id: i32| -> u32 {
-            let type_ptr = unsafe { BFWORLDMGR_GET_TYPE.original()(world_ptr as *const u32, type_id) } as u32;
+            let type_ptr = unsafe { BFWORLDMGR_GET_TYPE.hooked()(world_ptr as *const u32, type_id) } as u32;
             unsafe { call_entity_vtable_u32_noargs(type_ptr, 0x20) }
         };
         let tracked_kinds = [kind_of_type(0x138e), kind_of_type(0x138f), kind_of_type(0x1398)];
@@ -3835,7 +3823,7 @@ impl ZTHabitat {
                 if !unsafe { entity_type_matches(occupant, RVA_ANIMAL_TYPE_CHECK) } {
                     continue;
                 }
-                if unsafe { BFENTITY_GET_TILE.original()(occupant as *const u32) } as u32 != tile_ptr {
+                if unsafe { BFENTITY_GET_TILE.hooked()(occupant as *const u32) } as u32 != tile_ptr {
                     continue;
                 }
                 let entity_type_ptr = get_from_memory::<u32>(occupant + 0x128);
@@ -3926,6 +3914,23 @@ impl ZTHabitat {
                 unsafe { write_live_ptr(std::ptr::addr_of!(self.unknown_nt_time) as *const u64, 0u64) };
             }
         }
+    }
+
+    /// Ports the average-happiness step between phases 3 and 4 of `ZTHabitat::recalculateCharacteristics`
+    /// (`ZTHabitat_recalculateCharacteristics.c`, the `field_0xe8` write): totals the happiness sum
+    /// (`record + 0x04`, accumulated from each occupant's `animal + 0x2a8` in [`Self::recalc_phase_1_2`]) of the
+    /// suitability record of every species in the found-species vector, finding or inserting a default record the way
+    /// vanilla's `map::operator[]` does, and stores `total / num_animals` in `avg_animal_happiness` (`+0xe8`), or `0`
+    /// when the habitat holds no animals. The vector is read as it stands after phase 3, so a neighbouring habitat's
+    /// species contribute their (zero) sums.
+    fn recalc_average_animal_happiness(&self, map_ptr: u32, found_species_vec: &VanillaVector<u32>) {
+        let mut total = 0i32;
+        for &species_type_ptr in found_species_vec.as_slice() {
+            let record_ptr = map_int_habitatsuitability_find_or_insert(map_ptr, get_from_memory(species_type_ptr + 0x1ec));
+            total = total.wrapping_add(get_from_memory::<i32>(record_ptr + 0x04));
+        }
+        let average = if self.num_animals == 0 { 0 } else { total.wrapping_div(self.num_animals) };
+        write_live!(self, avg_animal_happiness, average);
     }
 
     /// Ports the nested/tank-habitat water-level pass (phase 5) of `ZTHabitat::
@@ -4150,18 +4155,18 @@ impl ZTHabitat {
     /// caller's.
     ///
     /// Must only be called on a live `ZTHabitat` reference; `animals` entries must be live entities.
-    pub(crate) fn recalc_terminal_block(&self, map_ptr: u32, histogram: &[i32; 18], animals: &VanillaEventVector, overlap_tally: i32, owned_tile_total: i32) {
+    pub(crate) fn recalc_terminal_block(&self, map_ptr: u32, histogram: &[i32; 18], animals: &[u32], overlap_tally: i32, owned_tile_total: i32) {
         let self_addr = self as *const Self as u32;
         assign_suitability_tree(self_addr + 0x148, map_ptr);
 
         let world_mgr = unsafe { ZTAPP_GET_WORLD_MGR.original()() };
-        let staff_list = unsafe { ZTWORLDMGR_GET_STAFF_LIST.original()(world_mgr as *const u32) } as u32;
+        let staff_list = unsafe { ZTWORLDMGR_GET_STAFF_LIST.hooked()(world_mgr as *const u32) } as u32;
         let staff_begin: u32 = get_from_memory(staff_list);
         let staff_end: u32 = get_from_memory(staff_list + 4);
         for addr in (staff_begin..staff_end).step_by(4) {
             let staff_ptr: u32 = get_from_memory(addr);
             let is_keeper = staff_ptr != 0 && unsafe { entity_type_matches(staff_ptr, RVA_KEEPER_TYPE_CHECK_ARG) };
-            if is_keeper && low_byte_bool(unsafe { ZTSTAFF_IS_HABITAT_ASSIGNED.original()(staff_ptr as *const u32, self_addr as *const u32) }) {
+            if is_keeper && crate::ztstaff::ZTStaff(staff_ptr).is_habitat_assigned(self_addr) {
                 write_live!(self, has_keeper_assigned_raw, 1u8);
                 break;
             }
@@ -4169,8 +4174,7 @@ impl ZTHabitat {
 
         let (extra_low_bit, extra_critical_bit) = overlap_condition_bits(overlap_tally, owned_tile_total);
         let is_tank = self.is_tank();
-        for addr in (animals.begin..animals.end).step_by(4) {
-            let animal_ptr: u32 = get_from_memory(addr);
+        for &animal_ptr in animals {
             if get_from_memory::<u8>(animal_ptr + 0x395) != 0 {
                 continue;
             }
@@ -4238,6 +4242,7 @@ impl ZTHabitat {
         }
         let companion_species = found_species.as_slice().to_vec();
         self.recalc_phase_3(&mut found_species, old_species_found_count, old_num_animals);
+        self.recalc_average_animal_happiness(map_ptr, &found_species);
 
         let (histogram, overlap_tally, elevation_tally) = self.recalc_phase_4_terrain_census(found_species.as_ptr() as u32, map_ptr);
         let owned_tile_total = walk_tile_list(self.owned_tiles_ptr).count() as i32;
@@ -4273,7 +4278,6 @@ impl ZTHabitat {
 
         self.recalc_terminal_block(map_ptr, &histogram, &animals, overlap_tally, owned_tile_total);
 
-        free_event_vector_buffer(animals.begin, animals.cap_end.wrapping_sub(animals.begin));
         clear_float_scratch_tree(float_cache_b);
         clear_float_scratch_tree(float_cache_a);
         destroy_suitability_scratch_tree(map_ptr);
@@ -4853,12 +4857,10 @@ impl ZTHabitat {
         field_0x170_clamped: &mut [i32],
         float_cache_a: u32,
         float_cache_b: u32,
-    ) -> VanillaEventVector {
-        let mut animals = VanillaEventVector::rvo_target();
-        self.get_surrounding_animals(animals.as_ptr() as u32);
+    ) -> Vec<u32> {
+        let animals = self.surrounding_animals();
 
-        for addr in (animals.begin..animals.end).step_by(4) {
-            let animal_ptr: u32 = get_from_memory(addr);
+        for &animal_ptr in &animals {
             let animal_type_ptr: u32 = get_from_memory(animal_ptr + 0x128);
             let category_ptr = animal_type_ptr + 0x2cc;
             let key: i32 = get_from_memory(animal_type_ptr + 0x1ec);
@@ -5371,7 +5373,7 @@ impl ZTHabitat {
             save_to_memory(aimgr + 0x5c, diagonal_ok as u32 & 0xff);
 
             let mut grid_pos = [0i32; 3];
-            unsafe { BFENTITY_GET_GRID_POS.original()(animal_ptr as *const u32, grid_pos.as_mut_ptr()) };
+            unsafe { BFENTITY_GET_GRID_POS.hooked()(animal_ptr as *const u32, grid_pos.as_mut_ptr()) };
 
             let can_reach = unsafe {
                 call_vtable_slot_ptr_ptr_ptr_u32_ret_bool(
@@ -5421,12 +5423,10 @@ impl ZTHabitat {
 
         if len > 0 {
             let bytes: Vec<u8> = (src_begin..src_end).map(get_from_memory::<u8>).collect();
-            let char_class_test: extern "cdecl" fn(u32) -> u32 =
-                unsafe { std::mem::transmute(RVA_CHAR_CLASS_TEST as usize + 0x0040_0000) };
             let accepted = name_has_meaningful_byte(
                 &bytes,
                 |b| unsafe { windows::Win32::Globalization::IsDBCSLeadByte(b) }.is_ok(),
-                |b| char_class_test(b as i8 as i32 as u32) != 0,
+                |b| unsafe { CRT_ISMBCGRAPH.original()(b as i8 as i32 as u32) } != 0,
                 || unsafe { windows::Win32::Globalization::GetACP() },
             );
             if accepted {
@@ -5603,9 +5603,10 @@ impl ZTHabitat {
         let mut src = src_begin;
         while src != src_end {
             if dest == end {
-                let append: extern "thiscall" fn(u32, u32, u32, u32) -> u32 =
-                    unsafe { std::mem::transmute(RVA_BUFFER_STRING_APPEND_RANGE as usize + 0x0040_0000) };
-                append(name_field, src, src_end, 0);
+                // `RET 0xc`: the third stack argument is never read, but the callee pops it.
+                unsafe {
+                    BUFFER_STRING_APPEND_RANGE.original()(name_field as *const std::ffi::c_void, src as *const u32, src_end as *const u32, 0)
+                };
                 return;
             }
             save_to_memory::<u8>(dest, get_from_memory::<u8>(src));
@@ -5777,7 +5778,7 @@ impl ZTHabitat {
         write_live!(self, scheduled_service_counter, self.scheduled_service_counter.wrapping_sub(1).max(0));
         for addr in (self.all_animals_begin..self.all_animals_end).step_by(4) {
             let animal_ptr: u32 = get_from_memory(addr);
-            unsafe { SET_KEEPER_ARRIVES.original()(animal_ptr as *const u32, keeper_ptr as *const u32) };
+            crate::ztanimal::ZTAnimal(animal_ptr).set_keeper_arrives(keeper_ptr);
         }
         if scheduled {
             for neighbor_ptr in self.amphibious_neighbors() {
@@ -5898,7 +5899,7 @@ impl ZTHabitat {
 
         for addr in (self.all_animals_begin..self.all_animals_end).step_by(4) {
             let animal_ptr: u32 = get_from_memory(addr);
-            if animal_ptr != 0 && low_byte_bool(unsafe { CAN_SERVICE.original()(animal_ptr as *const u32, keeper_ptr as *const u32) }) {
+            if animal_ptr != 0 && crate::ztanimal::ZTAnimal(animal_ptr).can_service(keeper_ptr) {
                 return 0;
             }
         }
@@ -5909,7 +5910,7 @@ impl ZTHabitat {
                 continue;
             }
             let occupant_ptr: u32 = get_from_memory(tile_ptr + 0x10); // BFTile::entity_ptr
-            if occupant_ptr != 0 && low_byte_bool(unsafe { CLEANS_UP.original()(keeper_ptr as *const u32, occupant_ptr as *const u32) }) {
+            if occupant_ptr != 0 && crate::ztkeeper::ZTKeeper(keeper_ptr).cleans_up(occupant_ptr) {
                 return 0;
             }
         }
@@ -5936,7 +5937,7 @@ impl ZTHabitat {
                     }
                     let entity_type_ptr: u32 = get_from_memory(animal_ptr + 0x128);
                     if unsafe { call_entity_vtable_noargs(entity_type_ptr, 0xcc) }
-                        && low_byte_bool(unsafe { CAN_SERVICE.original()(animal_ptr as *const u32, keeper_ptr as *const u32) })
+                        && crate::ztanimal::ZTAnimal(animal_ptr).can_service(keeper_ptr)
                     {
                         return 0;
                     }
@@ -6020,7 +6021,7 @@ impl ZTHabitat {
         }
         let listener = ai_mgr + 0x8;
         let slot = get_from_memory::<u32>(get_from_memory::<u32>(listener) + 0x4);
-        let forward: unsafe extern "thiscall" fn(u32, u16, u32, u8, u16, u32, u32, u16, u16) = unsafe { std::mem::transmute(slot) };
+        let forward: unsafe extern "thiscall" fn(u32, u16, u32, u8, u16, u32, u32, u16, u16) = unsafe { function_at(slot) };
         unsafe { forward(listener, event_id, unused, category, 0, 0x48, value, value2, flag) };
     }
 
@@ -6033,7 +6034,7 @@ impl ZTHabitat {
     pub fn get_events(&self, out: *const u32) {
         let this = self as *const Self as u32;
         let slot = get_from_memory::<u32>(self.vtable + 0xc);
-        let forward: unsafe extern "thiscall" fn(u32, *const u32, u32, u32) = unsafe { std::mem::transmute(slot) };
+        let forward: unsafe extern "thiscall" fn(u32, *const u32, u32, u32) = unsafe { function_at(slot) };
         unsafe { forward(this, out, self.get_show_info_id() as u32, 0x48) };
     }
 
@@ -6258,9 +6259,8 @@ impl ZTHabitat {
     /// *out = sentinel` (the same bucket-1 node pool [`TileListNode`] documents) - then one real
     /// vanilla `msvc_std::list<uint>::insert_range` of `[owned_tiles begin, end)` into it. The
     /// out-param is a `list`, not the master plan's glossed `vector` (both the Windows and macOS
-    /// decompiles agree). Every node the copy contains is vanilla-allocated; this frees nothing - the
-    /// caller (`ZTViewingArea::createOA`, the only call site) destroys the copy through vanilla's own
-    /// list erase, so the cross-allocator rule holds trivially.
+    /// decompiles agree). Every node the copy contains is vanilla-allocated and the vanilla caller frees it. The
+    /// only call site is `ZTViewingArea::createOA`, whose port reads [`Self::owned_tiles`] instead.
     ///
     /// Must only be called on a live `ZTHabitat` reference, same precondition as
     /// [`Self::get_attractiveness`].
@@ -6283,6 +6283,11 @@ impl ZTHabitat {
             );
         }
         out_list_ptr
+    }
+
+    /// The habitat's owned tiles, in list order.
+    pub fn owned_tiles(&self) -> Vec<u32> {
+        walk_tile_list(self.owned_tiles_ptr).map(|node| get_from_memory::<u32>(node + 0x8)).collect()
     }
 
     /// Ports `ZTHabitat::isShowNeighbor` (`ZTHabitat_isShowNeighbor.c`/`.asm`, `generated.rs`'s
@@ -6403,6 +6408,11 @@ impl ZTHabitat {
     /// is this one. The result buffer is `PoolAlloc`-sized to exactly its length, as vanilla's
     /// `vector<int>::buy(size)` leaves it, so callers can release it with [`free_event_vector_buffer`].
     pub fn get_surrounding_animals(&self, out_ptr: u32) {
+        write_exact_u32_vector(out_ptr, &self.surrounding_animals());
+    }
+
+    /// The animals [`Self::get_surrounding_animals`] reports.
+    pub fn surrounding_animals(&self) -> Vec<u32> {
         let self_addr = self as *const Self as u32;
         let mut animals: Vec<u32> = (self.all_animals_begin..self.all_animals_end).step_by(4).map(get_from_memory::<u32>).collect();
         if !unsafe { call_vtable_slot_noargs_ret_bool(self_addr, 0x20) } {
@@ -6418,7 +6428,7 @@ impl ZTHabitat {
                 }
             }
         }
-        write_exact_u32_vector(out_ptr, &animals);
+        animals
     }
 
     /// Ports `ZTHabitat::addShowNeighbor` (`ADD_SHOW_NEIGHBOR`, `0x005ab1e7`, `ZTHabitat_addShowNeighbor.c`):
@@ -6674,16 +6684,16 @@ impl ZTHabitat {
                     continue;
                 }
             }
-            if !low_byte_bool(unsafe { CAN_SERVICE.original()(animal_ptr as *const u32, keeper_ptr as *const u32) }) {
+            if !crate::ztanimal::ZTAnimal(animal_ptr).can_service(keeper_ptr) {
                 continue;
             }
             any_serviceable = true;
-            if include_neighbors && low_byte_bool(unsafe { IS_SICKLY.original()(animal_ptr as *const u32) }) {
+            if include_neighbors && crate::ztanimal::ZTAnimal(animal_ptr).is_sickly() {
                 needs_attention = true;
             }
             if get_from_memory::<u8>(animal_ptr + 0x395) == 0
                 && !Self::is_show_tank_by_vtable(self_addr)
-                && low_byte_bool(unsafe { IS_HUNGRY_AND_FOODLESS.original()(animal_ptr as *const u32) })
+                && crate::ztanimal::ZTAnimal(animal_ptr).is_hungry_and_foodless()
                 && unsafe { animal_home_habitat(animal_ptr) } == self_addr
             {
                 needs_attention = true;
@@ -6761,7 +6771,7 @@ impl ZTHabitat {
         let mut candidates: Vec<u32> = Vec::new();
         let animals: Vec<u32> = self.get_all_animals(false).collect();
         for animal_ptr in animals {
-            if !low_byte_bool(unsafe { CAN_SERVICE.original()(animal_ptr as *const u32, keeper_ptr as *const u32) }) || is_excluded(animal_ptr) {
+            if !crate::ztanimal::ZTAnimal(animal_ptr).can_service(keeper_ptr) || is_excluded(animal_ptr) {
                 continue;
             }
             let entity_type_ptr: u32 = get_from_memory(animal_ptr + 0x128);
@@ -6797,7 +6807,7 @@ impl ZTHabitat {
 
     /// Ports `ZTHabitat::generateFaces` (`GENERATE_FACES`, `0x004d9953`, `thiscall(species_type, smile,
     /// other_habitat) -> bool`): asks every animal of `species_type` in this habitat's own list
-    /// (`+0x6c`..`+0x70`) to show a smile/frown face (`ZTAnimal::addFace`, `ZTANIMAL_ADD_FACE`, reached through `.hooked()` so the live battery's recorder can observe the requests without spawning faces), and
+    /// (`+0x6c`..`+0x70`) to show a smile/frown face (`ZTAnimal::add_face`, whose recorder seam lets the live battery observe the requests without spawning faces), and
     /// for a land habitat visited directly (`other_habitat == 0`) with a species whose type passes the
     /// vtable `+0xcc` predicate, recurses into every amphibious neighbour (`+0x8`) with `other_habitat =
     /// self` and the same `smile` (the decompile shows `false`; the `.asm` pushes the caller's `[ESP+0x1c]`, the smile argument). Returns whether any animal
@@ -6825,7 +6835,7 @@ impl ZTHabitat {
             let animal_type = if entity_type_ptr != 0 && unsafe { type_check(entity_type_ptr, RVA_ANIMAL_TYPE_CHECK) } { entity_type_ptr } else { 0 };
             if animal_type == species_type_ptr {
                 any_matched = true;
-                unsafe { ZTANIMAL_ADD_FACE.hooked()(animal_ptr as *const u32, smile) };
+                crate::ztanimal::ZTAnimal(animal_ptr).add_face(smile);
             }
         }
         if !unsafe { call_vtable_slot_noargs_ret_bool(self_addr, 0x20) }
@@ -6856,7 +6866,7 @@ impl ZTHabitat {
 
     /// [`Self::get_habitat_rating`] before the final `f32` rounding: the value vanilla leaves in `ST0`
     /// (callers such as `findBestRating` compare it unrounded). Partial sums follow [`x87_weighted_sum`].
-    fn habitat_rating_unrounded(&self, animal_ptr: u32, include_neighbors: bool) -> f64 {
+    pub(crate) fn habitat_rating_unrounded(&self, animal_ptr: u32, include_neighbors: bool) -> f64 {
         let self_addr = self as *const Self as u32;
         let module_base = get_module_base("zoo.exe") as u32;
         let weight = |rva: u32| get_from_memory::<f32>(module_base + rva) as f64;
@@ -7017,7 +7027,7 @@ impl ZTHabitat {
                     continue;
                 }
                 counted += 1;
-                rating_sum += unsafe { openzt_detour::generated::ztanimal::GET_HABITAT_RATING.original()(animal_ptr as *const u32, habitat_ptr as *const u32) };
+                rating_sum += crate::ztanimal::ZTAnimal(animal_ptr).habitat_rating_in(habitat_ptr);
             }
             if counted > 0 && rating_threshold <= rating_sum / counted {
                 qualifying_habitats += 1;
@@ -7034,7 +7044,7 @@ impl ZTHabitat {
     /// Whether `fence_ptr` is a live world entity (`BFWorldMgr::verifyEntity`, `0x00443ffa`).
     fn is_live_world_entity(fence_ptr: u32) -> bool {
         let world_ptr = globals().ztworldmgr_ptr() as *const u32;
-        unsafe { BFWORLDMGR_VERIFY_ENTITY_0.original()(world_ptr, fence_ptr as *const u32) != 0 }
+        unsafe { BFWORLDMGR_VERIFY_ENTITY_0.hooked()(world_ptr, fence_ptr as *const u32) != 0 }
     }
 
     /// Ports `ZTHabitat::addShowPortal` (`ADD_SHOW_PORTAL`, `0x005ab354`, `ZTHabitat_addShowPortal.c`):

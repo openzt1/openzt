@@ -39,7 +39,7 @@ pub fn check_unit(this: u32, unit_id: u32) -> u32 {
         return 0;
     }
     let world = globals().ztworldmgr_ptr() as *const u32;
-    let unit_ptr = unsafe { GET_UNIT.original()(world, unit_id as i32) };
+    let unit_ptr = unsafe { GET_UNIT.hooked()(world, unit_id as i32) };
     if unit_ptr == 0 {
         return 0;
     }
@@ -173,7 +173,7 @@ pub fn gather_units(this: u32, unit_type_id: u32) -> bool {
     while cursor != sentinel {
         let next = get_from_memory::<u32>(cursor);
         let unit_id = get_from_memory::<u32>(cursor + 0x8);
-        let entity_ptr = unsafe { GET_ENTITY.original()(world, unit_id as i32, true) } as u32;
+        let entity_ptr = unsafe { GET_ENTITY.hooked()(world, unit_id as i32, true) } as u32;
         if entity_ptr != 0 && unsafe { entity_type_matches(entity_ptr, super::super::show::RVA_SHOW_TRICK_TYPE_CHECK) } {
             found_eligible = true;
         }
@@ -267,7 +267,7 @@ fn dat(rva: u32) -> u32 {
 
 pub fn create_default_script(this: u32, unit_type_id: u32) -> u32 {
     let world = globals().ztworldmgr_ptr() as *const u32;
-    let type_ptr = unsafe { GET_TYPE.original()(world, unit_type_id as i32) } as u32;
+    let type_ptr = unsafe { GET_TYPE.hooked()(world, unit_type_id as i32) } as u32;
     if type_ptr == 0 || !unsafe { super::super::show::type_check(type_ptr, super::super::show::RVA_ANIMAL_TYPE_CHECK) } {
         return 0;
     }

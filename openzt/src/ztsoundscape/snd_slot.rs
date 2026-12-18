@@ -1,3 +1,4 @@
+use crate::util::virtual_method;
 use crate::util::{get_from_memory, write_live_ptr};
 
 /// `SNDSound`'s real vtable VA (`private/docs/vtables/SNDSound.md`), written into each of the three
@@ -43,7 +44,7 @@ pub fn destruct_slot(slot: *const SndSlot) {
     let inner: u32 = get_from_memory(inner_ptr);
     if inner != 0 {
         let deleting_dtor: unsafe extern "thiscall" fn(*const u32, u32) =
-            unsafe { std::mem::transmute(get_from_memory::<u32>(get_from_memory::<u32>(inner))) };
+            unsafe { virtual_method(inner, 0) };
         unsafe { deleting_dtor(inner as *const u32, 1) };
         unsafe { write_live_ptr(inner_ptr, 0) };
     }

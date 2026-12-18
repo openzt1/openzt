@@ -1,5 +1,6 @@
 //! Shared fixtures: fake entity types and vtables, the virtual-call log, fake `BFFunctionCall` objects.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use super::*;
 
 pub(super) const RVA_TAG_ZTGUEST: u32 = 0x0023_8700;
@@ -80,15 +81,15 @@ pub(super) fn virtual_log() -> (u32, u32) {
 
 pub(super) struct Fixture {
     pub(super) _entity_vtable: Box<[u32; 0x100]>,
-    pub(super) ai_mgr: Box<[u32; 0x60]>,
+    pub(super) ai_mgr: FakeObject<class::ZtAiMgr>,
     pub(super) _vtable: Box<FakeVtable>,
     pub(super) _types: Vec<(Kind, Box<FakeType>)>,
-    pub(super) entities: Vec<(Kind, Box<[u32; 0x60]>)>,
+    pub(super) entities: Vec<(Kind, FakeObject<class::AnyUnit>)>,
 }
 
 impl Fixture {
     pub(super) fn new() -> Self {
-        let mut ai_mgr = Box::new([0u32; 0x60]);
+        let mut ai_mgr = FakeObject::<class::ZtAiMgr>::new();
         for (i, word) in ai_mgr.iter_mut().enumerate() {
             *word = 0x1000 + i as u32;
         }
@@ -113,7 +114,7 @@ impl Fixture {
             }
             ty.words[0] = vtable_ptr;
             ty.words[1] = kind as u32;
-            let mut entity = Box::new([0u32; 0x60]);
+            let mut entity = FakeObject::<class::AnyUnit>::new();
             entity[0] = entity_vtable_ptr;
             entity[0x128 / 4] = ty.words.as_ptr() as u32;
             types.push((kind, ty));

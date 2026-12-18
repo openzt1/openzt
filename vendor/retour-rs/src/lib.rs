@@ -99,6 +99,7 @@
 //! For various injection methods, see the [README in the GitHub repo](https://github.com/Hpmason/retour-rs)
 
 // Re-exports
+pub use arch::make_range_writable;
 pub use detours::*;
 pub use error::{Error, Result};
 pub use traits::{Function, HookableWith};

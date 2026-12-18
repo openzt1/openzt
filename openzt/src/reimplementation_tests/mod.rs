@@ -24,8 +24,7 @@
 //! in `battery.rs` - `early_tests`/`always_late_tests` if no live zoo is needed (see each list's
 //! own doc comment for the distinction), `live_zoo_tests` if it needs `run_load_live_zoo` to have
 //! already succeeded. Check nearby comments in that list for ordering constraints before picking
-//! a position. See `openzt/plans/reimplementation-tests-refactor-plan.md` for the state of this
-//! module's ongoing split into the layout above.
+//! a position.
 
 use std::{any::Any, fmt};
 
@@ -33,6 +32,8 @@ use proptest::test_runner::{FailurePersistence, PersistedSeed};
 use tracing::error;
 
 mod harness;
+pub(crate) mod fake_object;
+pub(crate) mod vanilla_sizes;
 
 #[cfg(target_os = "windows")]
 mod battery;
@@ -40,11 +41,19 @@ mod battery;
 #[cfg(target_os = "windows")]
 mod tests;
 
+/// Capture/diff fixture for the entity types vanilla loads at boot (see `type-config-loaders-plan.md`).
+#[cfg(target_os = "windows")]
+pub(crate) mod type_snapshot;
+
 /// Redirects the `fwrite`/`fread`-shaped primitives `ZTResearchMgr::save`/`load` (and every other
 /// vanilla `*::save`/`*::load`) go through, to in-memory buffers - lets `battery`'s live
 /// research save/load comparison call the real `.original()` functions without a real save file.
 #[cfg(target_os = "windows")]
 mod io_redirect;
+
+/// Fills fresh `operator_new` blocks with a known byte while a live test asks for it.
+#[cfg(target_os = "windows")]
+pub(crate) mod alloc_poison;
 
 /// Redirects `zttankwall::SET_IS_OPEN_PORTAL` into an in-memory call record instead of letting it run
 /// for real - lets `battery`'s live `ZTHabitat::updatePortals` comparison call the real `.original()`
@@ -62,6 +71,46 @@ pub(crate) mod base_terrain_recorder;
 #[cfg(target_os = "windows")]
 pub(crate) mod display_message_recorder;
 
+/// Redirects `showEscapedAnimalAlert`'s UI calls (element lookups, icon animation, caption, confirm dialog) into an in-memory record.
+#[cfg(target_os = "windows")]
+pub(crate) mod alert_recorder;
+
+/// Redirects `BFUIMgr::configureAndShowDialog` into an in-memory record - lets the live scenario dump tick goals whose
+/// triggers open a popup.
+#[cfg(target_os = "windows")]
+pub(crate) mod scenario_dialog_recorder;
+
+/// Redirects `UIListBox::addString` (the scenario objectives panel's row call) into an in-memory record - lets the live
+/// scenario display comparison see which rows real vanilla and the port add without a real listbox.
+#[cfg(target_os = "windows")]
+pub(crate) mod listbox_recorder;
+
+/// Redirects `sGetKey`/`sSetKey` (the player's scenario progress keys) into an in-memory record - lets the live
+/// `BFScenarioMgr::endScenario` and `unlockAllScenarios` comparisons run without writing the player's settings.
+#[cfg(target_os = "windows")]
+pub(crate) mod scenario_key_recorder;
+
+/// Redirects `BFWorldMgr::unlockEntity` (writes the player's ini) into an in-memory record - lets live scenario
+/// completion and trigger04 kind 10 comparisons run with real entity ids.
+#[cfg(target_os = "windows")]
+pub(crate) mod unlock_entity_recorder;
+
+/// Redirects `gameopts::stopGame` (ends the active game) into an in-memory call counter - lets live `endScenario`
+/// comparisons run the "yes" confirmation branch without stopping the test zoo.
+#[cfg(target_os = "windows")]
+pub(crate) mod stop_game_recorder;
+
+/// Redirects `UIElement::click` (a real button press) into an in-memory record - lets live `trigger02` kinds 1 and 2
+/// comparisons target real UI elements without activating live buttons.
+#[cfg(target_os = "windows")]
+pub(crate) mod ui_click_recorder;
+
+/// Redirects a self-removing tank filter's map view calls (`getMapview`, `prepareToDeleteEntity`, `addUndoAction`) into an
+/// in-memory record - lets the live `ZTTankFilter::update` comparison reach the undo path without a real undo action
+/// that would delete a standalone entity.
+#[cfg(target_os = "windows")]
+pub(crate) mod map_view_recorder;
+
 /// Redirects `ZTHabitat::sendEvent` into an in-memory call record - lets the live
 /// `sendMaintWorkerCleanupEvents` comparison observe real vanilla's sends without delivering them.
 #[cfg(target_os = "windows")]
@@ -71,6 +120,18 @@ pub(crate) mod send_event_recorder;
 /// live `afterEntityChange` comparison observe which faces real vanilla and the port each request.
 #[cfg(target_os = "windows")]
 pub(crate) mod generate_faces_recorder;
+
+/// Opt-in finder for tests that leave the live zoo changed (`OPENZT_TEST_STATE_DIFF`).
+#[cfg(target_os = "windows")]
+pub(crate) mod state_diff;
+
+/// Lets several game processes run at once (`OPENZT_TEST_SHARDED`), for sharded battery runs.
+#[cfg(target_os = "windows")]
+mod instance_bypass;
+
+/// Synthetic config fixture (`SyntheticConfig`, `with_synthetic_type`, and test-only `BFResourceMgr::find` hooks).
+#[cfg(target_os = "windows")]
+pub(crate) mod synthetic_config;
 
 pub fn init() {
     #[cfg(target_os = "windows")]
@@ -87,15 +148,27 @@ pub fn init() {
             eprintln!("Failed to initialize logging: {}", e);
         }
 
+        // Before any detour is installed or toggled: with the code pages already writable, switching a detour is a plain copy.
+        crate::detour_toggles::make_game_code_writable();
+
+        instance_bypass::init();
         io_redirect::init();
-        portal_dispatch_recorder::init();
         display_message_recorder::init();
+        alert_recorder::init();
+        scenario_dialog_recorder::init();
+        scenario_key_recorder::init();
+        unlock_entity_recorder::init();
+        stop_game_recorder::init();
+        ui_click_recorder::init();
+        listbox_recorder::init();
+        map_view_recorder::init();
         generate_faces_recorder::init();
 
         // Installs `resource_manager::init()`'s hooks so `LAZY_RESOURCE_MAP` is populated before
         // `detour_zoo_main`'s battery runs, letting `ZTMARKETINGMGR_LOAD_CONFIGURATIONS`'s
         // `load_configurations()` call resolve real game resources via `get_file`.
         crate::resource_manager::init();
+        synthetic_config::init();
 
         // Installs the research/marketing `SAVE`/`LOAD` detours so the corresponding comparison tests'
         // `mgr.save()`/`mgr.load()` calls exercise the actual promoted live path.
@@ -111,7 +184,22 @@ pub fn init() {
         crate::bfscriptmgr::init();
         crate::bfbehaviorset::init();
         crate::bfentity::init();
+        crate::bfentitytype::init_detours();
+        crate::ztscenery::init();
+        crate::ztfence::init();
+        crate::zttankwall::init();
+        crate::bfoverlay::init();
+        crate::ztambient::init();
+        crate::ztfood::init();
+        crate::ztrubble::init();
+        crate::ztpath::init();
+        crate::zttankfilter::init();
+        crate::bfmap::init();
+        crate::ztworld::mgr::init_detours();
+        crate::bfpathfinder::init();
+        crate::bfgoal::init();
         crate::bfunit::init();
+        crate::bfunittype::init();
         crate::gxmixer::init();
         crate::ztshowscriptmgr::init();
         crate::ztshow::init();
@@ -140,7 +228,7 @@ pub fn init() {
         // override-style detours needed for a live diff of their own routing/dispatch logic are installed,
         // each exposing a `call_real` trampoline wrapper so the corresponding test can still reach
         // genuine vanilla behavior once hooked.
-        crate::ztawardmgr::eval_award_count_override::init();
+        crate::ztscenario::init();
         crate::ztawardmgr::show_awards_detour::init();
 
         // MenuMusicHandler: installs the class's five detours so the MENUMUSICHANDLER_* tests exercise
@@ -164,6 +252,56 @@ pub fn init() {
         // go through soundscape_live_support's real_* trampolines for the same per-profile reason.
         crate::ztsoundscape::init();
 
+        // ZTKeeper: no detours yet; the call stays here so each method group's detours are installed under the
+        // battery as soon as they exist.
+        crate::ztunit::init();
+        crate::ztunittype::init();
+        crate::ztunittypes::init();
+        crate::ztstaff::init();
+        crate::ztbuilding::init();
+        crate::ztkeeper::init();
+        crate::ztmaint::init();
+        crate::zthelicopter::init();
+        crate::ztgoalheli::init();
+        crate::ztgoalbuilding::init();
+        crate::ztgoalbuildingtravel::init();
+        crate::ztgoalladder::init();
+        crate::ztgoaltank::init();
+        crate::ztgoalscenery::init();
+        crate::ztgoalwater::init();
+        crate::ztgoaleat::init();
+        crate::ztgoalchase::init();
+        crate::ztgoalpreattack::init();
+        crate::ztgoalsick::init();
+        crate::ztgoalgawk::init();
+        crate::ztgoalguest::init();
+        crate::ztgoalguide::init();
+        crate::ztgoalshow::init();
+        crate::ztgoalotherfood::init();
+        crate::ztgoalsite::init();
+        crate::ztgoallitter::init();
+        crate::ztgoalhabitat::init();
+        crate::ztgoalkeeperfood::init();
+        crate::ztgoalkeepercare::init();
+        crate::ztgoalrescue::init();
+        crate::ztgoalmaint::init();
+        crate::ztgoalfence::init();
+        crate::ztgoaltankupkeep::init();
+        crate::ztguest::init();
+        crate::ztguide::init();
+        crate::ztanimal::init();
+        crate::ztanimaltype::init();
+        crate::ztscenerytype::init();
+        crate::ztscenerytype_config::init();
+        crate::ztbuildingtype_config::init();
+        crate::ztanimaltype_config::init();
+        crate::ztstafftype_config::init();
+        crate::ztguesttype_config::init();
+        crate::type_members::init();
+        crate::ztitem::init();
+        crate::bfoverlaytype::init();
+        crate::ztscenerysubtypes::init();
+
         // ZooStatus: installs the class's 31 detours (zoostatus-implementation-plan.md Stage 8) so
         // ZOOSTATUS_DETOURS_ENABLED can assert the wiring itself (same rationale as the MenuMusicHandler/
         // ZTSoundscape blocks above). The existing ZOOSTATUS_* comparison tests are unaffected: they call
@@ -178,6 +316,25 @@ pub fn init() {
         // `<FN>.original()` directly, which keeps reaching real vanilla in debug builds regardless of
         // hook state.
         crate::zthabitatmgr::init();
+
+        // Switches ports off for the whole process (`OPENZT_DETOURS_OFF`) and restricts split loaders to some sections
+        // (`OPENZT_SECTIONS`) before vanilla boot loads the types - how a vanilla baseline snapshot is taken from a build
+        // that has the ports installed. Must stay after every module `init()` above so those detours are registered.
+        let switched_off = crate::detour_toggles::apply_env_detour_toggles();
+        if !switched_off.is_empty() {
+            tracing::info!("OPENZT_DETOURS_OFF switched off {} detours: {:?}", switched_off.len(), switched_off);
+        }
+        let restricted = crate::detour_toggles::apply_env_section_toggles();
+        if !restricted.is_empty() {
+            tracing::info!("OPENZT_SECTIONS restricted loaders: {:?}", restricted);
+        }
+
+        // Fills every `operator_new` result with a known byte until `TYPE_SNAPSHOT_CAPTURE` has read the boot-loaded types, so the
+        // bytes a constructor or loader never writes (padding, unused fields) read the same in every boot and the snapshots of two
+        // boots can be diffed. Off by default: vanilla boot then sees fresh heap bytes, as in a normal run.
+        if std::env::var_os("OPENZT_TYPE_SNAPSHOT_POISON").is_some() {
+            alloc_poison::set_poison(true);
+        }
 
         unsafe { battery::detour_zoo_main::init_detours() }.is_err().then(|| {
             error!("Error initialising zoo_main detours");

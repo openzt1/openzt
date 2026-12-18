@@ -14,7 +14,7 @@
 //! vanilla-layout-compatible struct below never needs to model a `Vec`/map/tree. (The embedded
 //! `ZooStatus` region's own array fields are modeled field-by-field in `zoostatus.rs`.)
 //!
-//! # Construction/destruction (`plans/ztgamemgr-vanilla-storage-migration-plan.md`)
+//! # Construction/destruction
 //!
 //! Unlike every other method below, `CREATE_ZTGAME_MGR`/`DESTRUCTOR_0`/`DESTRUCTOR_1` **are** detoured
 //! (`gamemgr_allocator_detours`, that module's own doc comment has the full detail) - Stage 5 of the
@@ -69,7 +69,6 @@
 use std::{ffi::c_void, mem::offset_of};
 
 use openzt_detour::generated::{
-    bfscenariomgr::{GET_CROWD_AMBIENTS_NAME, GET_CROWD_CONFIG_NAME, GET_WORLD_AMBIENTS_NAME, GET_WORLD_CONFIG_NAME},
     standalone::{DEALLOCATE, OPERATOR_DELETE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
     ztsoundscape::DESTRUCTOR as ZTSOUNDSCAPE_DESTRUCTOR,
     ztui_main::{
@@ -790,10 +789,10 @@ impl ZTGameMgr {
         write_live!(self, soundscape_ptr, soundscape_ptr);
 
         let scenariomgr_ptr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + GLOBAL_ZTSCENARIOMGR_RVA);
-        let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-        let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-        let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
-        let world_config = unsafe { GET_WORLD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
+        let crowd_ambients = unsafe { crate::ztscenario::manager::crowd_ambients_name(scenariomgr_ptr) as *const u8 };
+        let world_ambients = unsafe { crate::ztscenario::manager::world_ambients_name(scenariomgr_ptr) as *const u8 };
+        let crowd_config = unsafe { crate::ztscenario::manager::crowd_config_name(scenariomgr_ptr) as *const u8 };
+        let world_config = unsafe { crate::ztscenario::manager::world_config_name(scenariomgr_ptr) as *const u8 };
 
         unsafe {
             ref_from_memory::<ZTSoundscape>(self.soundscape_ptr).init(

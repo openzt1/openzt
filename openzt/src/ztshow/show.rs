@@ -1,8 +1,9 @@
+use crate::util::function_at;
 use openzt_detour::generated::{
     bfworldmgr::{GET_TYPE, GET_UNIT},
     zthabitat::PLAY_SHOW_START_SOUND,
     ztshow::{
-        CALCULATE_PERCENT_ADJUSTMENT, CHECK_SCRIPT, CLEAR_SHOW_SCRIPT_STATES, DO_CURRENT_ITEM, DO_KEEPER_EVENT, DO_TRICK_EVENT,
+        CALCULATE_PERCENT_ADJUSTMENT, CHECK_SCRIPT, CLEAR_SHOW_SCRIPT_STATES, DO_CURRENT_ITEM, DO_KEEPER_EVENT_0, DO_TRICK_EVENT,
         GATHER_UNITS, GET_SHOW_SCRIPT_STATE, REINIT, RESOLVE_NEXT_SCHEDULED_SCRIPT_ID, START, STOP_0, VALIDATE, VALIDATE_ITEM,
     },
     ztshowinfo::{GET_NUM_UNITS, GET_SHOW_UNIT_LIST, IS_STARTED, RECALCULATE_SCHEDULE, SEND_EVENT},
@@ -25,7 +26,7 @@ pub const RVA_ANIMAL_TYPE_CHECK: u32 = 0x0023_8690;
 unsafe fn call_unit_vtable_u16_u16(unit_ptr: u32, slot_offset: u32, arg1: u16, arg2: u16) -> i32 {
     let vtable = get_from_memory::<u32>(unit_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u16, u16) -> i32>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32, u16, u16) -> i32>(target) };
     f(unit_ptr, arg1, arg2)
 }
 
@@ -70,7 +71,7 @@ pub fn do_current_item(this: u32, unit_id: u32) -> i32 {
     }
 
     let world = globals().ztworldmgr_ptr() as *const u32;
-    let unit_ptr = unsafe { GET_UNIT.original()(world, unit_id as i32) };
+    let unit_ptr = unsafe { GET_UNIT.hooked()(world, unit_id as i32) };
     if unit_ptr == 0 {
         return -1;
     }
@@ -133,7 +134,7 @@ pub fn do_trick_event(this: u32, state_ptr: u32) {
             if mirror <= mgr.threshold_a as i32 {
                 unsafe {
                     send_event(show_info, 0x272a, 0, 0x57, mirror as u32, (mgr.threshold_a as i32 - mirror) as u16, 1);
-                    DO_KEEPER_EVENT.original()(this as *const u32, 0x271f, state_ptr as *const u32);
+                    DO_KEEPER_EVENT_0.original()(this as *const u32, 0x271f, state_ptr as *const u32);
                 }
                 return;
             }
@@ -150,12 +151,12 @@ pub fn do_trick_event(this: u32, state_ptr: u32) {
             }
             unsafe {
                 send_event(show_info, 0x272d, 0, 0x57, mirror as u32, (mirror - mgr.threshold_c as i32) as u16, 1);
-                DO_KEEPER_EVENT.original()(this as *const u32, 0x271f, state_ptr as *const u32);
+                DO_KEEPER_EVENT_0.original()(this as *const u32, 0x271f, state_ptr as *const u32);
             }
             return;
         }
     }
-    unsafe { DO_KEEPER_EVENT.original()(this as *const u32, 0x271f, state_ptr as *const u32) };
+    unsafe { DO_KEEPER_EVENT_0.original()(this as *const u32, 0x271f, state_ptr as *const u32) };
 }
 
 pub fn validate_item(this: u32, index: u16) -> i32 {
@@ -170,7 +171,7 @@ pub fn validate_item(this: u32, index: u16) -> i32 {
     let unit_numeric_id = get_from_memory::<u32>(first_node + 0x8);
 
     let world = globals().ztworldmgr_ptr() as *const u32;
-    let unit_ptr = unsafe { GET_UNIT.original()(world, unit_numeric_id as i32) };
+    let unit_ptr = unsafe { GET_UNIT.hooked()(world, unit_numeric_id as i32) };
     if unit_ptr == 0 || !unsafe { entity_type_matches(unit_ptr, RVA_SHOW_TRICK_TYPE_CHECK) } {
         return 0;
     }
@@ -185,7 +186,7 @@ pub fn validate_item(this: u32, index: u16) -> i32 {
 
 pub(crate) unsafe fn type_check(type_ptr: u32, type_check_arg_rva: u32) -> bool {
     let vtable = get_from_memory::<u32>(type_ptr);
-    let check_fn = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+    let check_fn = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
     let arg = crate::globals::get_module_base("zoo.exe") as u32 + type_check_arg_rva;
     check_fn(type_ptr, arg)
 }
@@ -193,14 +194,14 @@ pub(crate) unsafe fn type_check(type_ptr: u32, type_check_arg_rva: u32) -> bool 
 pub(crate) unsafe fn call_entity_vtable_noargs(entity_ptr: u32, slot_offset: u32) -> bool {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> bool>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32) -> bool>(target) };
     f(entity_ptr)
 }
 
 pub(crate) unsafe fn call_entity_vtable_u32_noargs(entity_ptr: u32, slot_offset: u32) -> u32 {
     let vtable = get_from_memory::<u32>(entity_ptr);
     let target = get_from_memory::<u32>(vtable + slot_offset);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32) -> u32>(target) };
     f(entity_ptr)
 }
 
@@ -214,7 +215,7 @@ pub fn stop_with_id(this: u32, new_script_id: u16) {
             save_to_memory(this + 0x4, new_script_id);
             save_to_memory(this + 0x8, script_type);
             let world = globals().ztworldmgr_ptr() as *const u32;
-            let unit_type_ptr = unsafe { GET_TYPE.original()(world, script_type as i32) } as u32;
+            let unit_type_ptr = unsafe { GET_TYPE.hooked()(world, script_type as i32) } as u32;
             if unit_type_ptr != 0 && unsafe { type_check(unit_type_ptr, RVA_ANIMAL_TYPE_CHECK) } {
                 save_to_memory(this + 0xc, 0x2550u32);
             }
@@ -335,7 +336,7 @@ pub fn start(this: u32) -> u32 {
 
     save_to_memory(this + 0x8, script_type);
     let world = globals().ztworldmgr_ptr() as *const u32;
-    let unit_type_ptr = unsafe { GET_TYPE.original()(world, script_type as i32) } as u32;
+    let unit_type_ptr = unsafe { GET_TYPE.hooked()(world, script_type as i32) } as u32;
     if unit_type_ptr != 0 && unsafe { type_check(unit_type_ptr, RVA_ANIMAL_TYPE_CHECK) } {
         save_to_memory(this + 0xc, 0x2550u32);
     }
@@ -522,7 +523,7 @@ mod tests {
 
     #[test]
     fn get_show_script_state_returns_zero_for_empty_tree() {
-        let mut show = [0u8; 0x38];
+        let mut show = [0u8; 0x40];
         let header = [0u8; 0x18];
         let header_addr = header.as_ptr() as u32;
         save_to_memory(show.as_mut_ptr() as u32 + 0x34, header_addr);
@@ -533,7 +534,7 @@ mod tests {
 
     #[test]
     fn get_show_script_state_finds_single_node_and_misses_other_keys() {
-        let mut show = [0u8; 0x38];
+        let mut show = [0u8; 0x40];
         let mut header = [0u8; 0x18];
         let node = FakeStateNode { _unused: [0; 8], left: 0, right: 0, key: 7, value: 0xdead_beef };
         let node_addr = &node as *const FakeStateNode as u32;

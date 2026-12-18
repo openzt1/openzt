@@ -1,4 +1,4 @@
-//! `ZTShowState` reimplementation - Stage 1 of `openzt/plans/ztshowinfo-implementation-plan.md`.
+//! `ZTShowState` reimplementation.
 //!
 //! `ZTShowState` is the base class embedded inside `ZTShow` at `ZTShow`-relative `+0x18`
 //! (`ZTShowInfo`-relative `+0x1c`); `ZTShow`'s own `+0x34` field (already read by `ztshow.rs`'s

@@ -1,5 +1,4 @@
-//! Stage 4 (UI consumers) of the vanilla `ZTShowScriptMgr` reimplementation - see
-//! `openzt/plans/ztshowscriptmgr-implementation-plan.md`. Stages 1-3 made `ZTShowScriptMgr`/
+//! Stage 4 (UI consumers) of the vanilla `ZTShowScriptMgr` reimplementation. The earlier stages made `ZTShowScriptMgr`/
 //! `ZTShowScript`/`ZTShowScriptItem` an independent Rust store and ported every `ZTShow`/`ZTShowInfo`
 //! call site that used to raw-dereference that data. This module ports the last two: the show-editor
 //! UI panel's `showpanel_fillTrickLists` (populates the "available"/"assigned" trick list boxes) and
@@ -295,29 +294,24 @@ fn show_info_for_habitat(habitat_ptr: u32) -> u32 {
 /// `valid` is `false` - the [`fill_trick_lists`] first-half body, factored out for clarity. `item_ptr`'s
 /// `normalIcon`/`grayedIcon` string pointers are real, live vanilla memory - forwarded directly to
 /// `UIListBox::addString` for the duration of this call, never copied/owned by this module.
-///
-/// (`clippy::manual_dangling_ptr` is a false positive below: `ADD_STRING_2`'s `p6` slot is a plain
-/// integer `1`, not a pointer, per both real call sites' `.asm` - Ghidra's parameter typing is simply
-/// imprecise, this isn't an actual dangling-pointer construction.)
-#[allow(clippy::manual_dangling_ptr)]
 fn add_available_trick(list_element: u32, item_ptr: u32, valid: bool) {
     let id = get_from_memory::<u16>(item_ptr + 0x6);
-    let normal_icon = get_from_memory::<u32>(item_ptr + 0x64) as *const i32;
-    let grayed_icon = get_from_memory::<u32>(item_ptr + 0x70) as *const i32;
+    let normal_icon = get_from_memory::<u32>(item_ptr + 0x64) as *const i8;
+    let grayed_icon = get_from_memory::<u32>(item_ptr + 0x70) as i32;
     let normal_help_id = get_from_memory::<u32>(item_ptr + 0x5c);
     let buffer = load_display_string(id);
     let list_item = unsafe {
         ADD_STRING_2.original()(
             list_element as *const u32,
-            buffer.as_ptr() as *const u32,
+            buffer.as_ptr() as *const i8,
             normal_icon,
-            std::ptr::null(),
-            grayed_icon,
-            0xffff_ffffu32 as *const i32,
             0,
-            1 as *const i32,
+            grayed_icon,
+            -1,
+            0,
+            1,
             0x00ff_00ff,
-            normal_help_id as *const i32,
+            normal_help_id as i32,
         )
     };
     if list_item == 0 {
@@ -468,9 +462,6 @@ pub fn fill_trick_lists() {
 /// [`fill_trick_lists`]'s doc comment) to the "assigned tricks" listbox. Builds temporary
 /// null-terminated buffers for the icon fields since, unlike [`add_available_trick`]'s real-memory
 /// pointers, `item`'s icon strings only exist as owned Rust `String`s.
-///
-/// (`clippy::manual_dangling_ptr` is a false positive below - see [`add_available_trick`]'s own note.)
-#[allow(clippy::manual_dangling_ptr)]
 fn add_assigned_trick(list_element: u32, item: &crate::ztshowscriptmgr::ShowScriptItem) {
     let buffer = load_display_string(item.id);
     let normal_icon = CString::new(item.normal_icon.clone()).unwrap_or_default();
@@ -478,15 +469,15 @@ fn add_assigned_trick(list_element: u32, item: &crate::ztshowscriptmgr::ShowScri
     let list_item = unsafe {
         ADD_STRING_2.original()(
             list_element as *const u32,
-            buffer.as_ptr() as *const u32,
-            normal_icon.as_ptr() as *const i32,
-            std::ptr::null(),
-            grayed_icon.as_ptr() as *const i32,
-            0xffff_ffffu32 as *const i32,
+            buffer.as_ptr() as *const i8,
+            normal_icon.as_ptr(),
             0,
-            1 as *const i32,
+            grayed_icon.as_ptr() as i32,
+            -1,
+            0,
+            1,
             0x00ff_00ff,
-            item.normal_help_id as *const i32,
+            item.normal_help_id as i32,
         )
     };
     if list_item != 0 {

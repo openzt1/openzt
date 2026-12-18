@@ -1,5 +1,6 @@
 //! Fixtures for the manager lifecycle tests: a fake world, show manager and AI manager.
 
+use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use super::*;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -124,15 +125,15 @@ pub(super) fn fn_word(function: usize) -> u32 {
 pub(super) type EntitySpec = Vec<Option<(Kind, u32)>>;
 
 pub(super) struct FakeWorld {
-    pub(super) words: Box<[u32; 0x60]>,
+    pub(super) words: FakeObject<class::ZtWorldMgr>,
     pub(super) _world_vtable: Box<[u32; 0x10]>,
     pub(super) _habitat_vtable: Box<[u32; 0x40]>,
     pub(super) _entity_vtable: Box<[u32; 0x100]>,
     pub(super) _type_vtable: Box<FakeVtable>,
     pub(super) _types: Vec<Box<FakeType>>,
-    pub(super) _habitats: Vec<Box<[u32; 4]>>,
+    pub(super) _habitats: Vec<FakeObject<class::ZtHabitat>>,
     pub(super) habitat_ptrs: Box<[u32]>,
-    pub(super) entities: Vec<Option<Box<[u32; 0x80]>>>,
+    pub(super) entities: Vec<Option<FakeObject<class::AnyUnit>>>,
     pub(super) entity_bufs: Vec<Box<[u8; 8]>>,
     pub(super) entity_ptrs: Box<[u32]>,
     pub(super) initial_entity_ptrs: Vec<u32>,
@@ -170,7 +171,7 @@ impl FakeWorld {
 
         let mut habitats = Vec::new();
         for (index, result) in habitat_results.iter().enumerate() {
-            let mut habitat = Box::new([0u32; 4]);
+            let mut habitat = FakeObject::<class::ZtHabitat>::new();
             habitat[0] = habitat_vtable.as_ptr() as u32;
             habitat[1] = ID_HABITAT + index as u32;
             habitat[2] = *result;
@@ -184,7 +185,7 @@ impl FakeWorld {
             entity_bufs.push(Box::new([0x7fu8; 8]));
             match slot {
                 Some((kind, _)) => {
-                    let mut entity = Box::new([0u32; 0x80]);
+                    let mut entity = FakeObject::<class::AnyUnit>::new();
                     entity[0] = entity_vtable.as_ptr() as u32;
                     entity[1] = ID_ENTITY + index as u32;
                     entity[0x128 / 4] = types[*kind as usize].words.as_ptr() as u32;
@@ -195,7 +196,7 @@ impl FakeWorld {
         }
         let entity_ptrs: Box<[u32]> = entities.iter().map(|e| e.as_ref().map_or(0, |b| b.as_ptr() as u32)).collect();
 
-        let mut words = Box::new([0u32; 0x60]);
+        let mut words = FakeObject::<class::ZtWorldMgr>::new();
         words[0] = world_vtable.as_ptr() as u32;
         words[1] = ID_WORLD;
         let mut world = Self {
@@ -269,21 +270,16 @@ impl FakeWorld {
 
 /// Points the world/show pointer cells at fakes for the duration of `f` (`show == 0` leaves the show cell).
 pub(super) fn with_globals<R>(world: u32, show: u32, f: impl FnOnce() -> R) -> R {
-    let base = get_module_base("zoo.exe") as u32;
-    let (world_cell, show_cell) = (base + RVA_GLOBAL_WORLD_MGR, base + RVA_GLOBAL_SHOW_MGR);
-    let (old_world, old_show) = (get_from_memory::<u32>(world_cell), get_from_memory::<u32>(show_cell));
-    save_to_memory(world_cell, world);
+    let _world = GlobalOverride::install_addr(global::ZT_WORLD_MGR, world);
+    let _show = GlobalOverride::capture(global::ZT_SHOW_MGR);
     if show != 0 {
-        save_to_memory(show_cell, show);
+        _show.set(show);
     }
-    let result = f();
-    save_to_memory(world_cell, old_world);
-    save_to_memory(show_cell, old_show);
-    result
+    f()
 }
 
 pub(super) struct FakeShow {
-    pub(super) words: Box<[u32; 4]>,
+    pub(super) words: FakeObject<class::ZtShow>,
     pub(super) _vtable: Box<[u32; 4]>,
 }
 
@@ -291,7 +287,7 @@ impl FakeShow {
     pub(super) fn new() -> Self {
         let mut vtable = Box::new([0u32; 4]);
         vtable[1] = fn_word(fake_show_update as *const () as usize);
-        let mut words = Box::new([0u32; 4]);
+        let mut words = FakeObject::<class::ZtShow>::new();
         words[0] = vtable.as_ptr() as u32;
         words[1] = ID_SHOW;
         Self { words, _vtable: vtable }
@@ -305,7 +301,7 @@ impl FakeShow {
 /// A fake `BFAIMgr`/`ZTAIMgr`: tick fields, the path-cache tree container at `+0x12c` over a vanilla pool
 /// header, and an embedded `BFEventMgr` whose two event vectors hold `events_a`/`events_b` real `BFEvent`s.
 pub(super) struct FakeAiMgr {
-    pub(super) words: Box<[u32; 0x60]>,
+    pub(super) words: FakeObject<class::ZtAiMgr>,
     pub(super) _vtable: Box<[u32; 0x40]>,
     pub(super) cache_head: u32,
     pub(super) _event_storage: Vec<Box<[u32]>>,
@@ -323,7 +319,7 @@ impl FakeAiMgr {
         save_to_memory(head + 8, head);
         save_to_memory(head + 0xc, head);
 
-        let mut words = Box::new([0u32; 0x60]);
+        let mut words = FakeObject::<class::ZtAiMgr>::new();
         words[0] = vtable.as_ptr() as u32;
         words[1] = ID_MGR;
         words[0x12c / 4] = head;

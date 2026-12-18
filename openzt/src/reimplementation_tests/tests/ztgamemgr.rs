@@ -86,6 +86,8 @@ pub(crate) fn run_gamemgr_standalone_roundtrip_test(failure_log: &mut Option<std
 /// `0x11b0` block - the vast majority of the embedded `ZooStatus` region included - *is* deterministically
 /// written by one side or the other and stays in the diff:
 ///
+/// - `0x5..0x8` - `_pad1b`: compiler padding after `started: bool` at `+0x4`, never written by either
+///   `CreateZTGameMgr` or `ZTGameMgr::construct`.
 /// - `0x8..0x10` - `elapsed_sim_ticks`/`cash`: real `ZTGameMgr`-own fields `_CreateZTGameMgr.c` never
 ///   touches (only `started`/`soundscape_ptr`/`menu_music_handler_ptr`/the ini-read result are written
 ///   outside the embedded `ZooStatus` call).
@@ -133,7 +135,8 @@ pub(crate) fn run_gamemgr_construct_test(failure_log: &mut Option<std::fs::File>
     let real_bytes = unsafe { std::slice::from_raw_parts(real_ptr as *const u8, struct_size) };
     let reimpl_bytes = unsafe { std::slice::from_raw_parts(reimpl_ptr as *const u8, struct_size) };
 
-    let excluded_ranges: [std::ops::Range<usize>; 12] = [
+    let excluded_ranges: [std::ops::Range<usize>; 13] = [
+        0x5..0x8,
         0x8..0x10,
         0x29..0x2c,
         0x32..0x3c,
@@ -1013,8 +1016,7 @@ pub(crate) fn run_gamemgr_start_stop_smoke_test(failure_log: &mut Option<std::fs
     fail_flag
 }
 
-/// `ZTGAMEMGR_DESTRUCT` - the migration plan's Stage 4 live test (`plans/ztgamemgr-vanilla-storage-
-/// migration-plan.md`). Builds two standalone `ZTGameMgr` instances, `start()`s both (populating a real
+/// `ZTGAMEMGR_DESTRUCT` - live test of `ZTGameMgr`'s destructor. Builds two standalone `ZTGameMgr` instances, `start()`s both (populating a real
 /// `soundscape_ptr` the same way `ZTGAMEMGR_START_STOP_SMOKE` does) and manually populates
 /// `menu_music_handler_ptr` on both with a real, zero-initialized `MenuMusicHandler` block (via
 /// `set_menu_music_handler_ptr` - `start()`/`set_new_game_defaults()` never touch this field, see that

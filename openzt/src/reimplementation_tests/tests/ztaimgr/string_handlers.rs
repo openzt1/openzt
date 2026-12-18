@@ -1,5 +1,6 @@
 //! String-bearing handlers: `fDustBall` and `fTargetBuilding`.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use super::*;
 
 /// A fake unit for the dust-ball and target-building tests: its own entity vtable (slot `+0x128` returns a
@@ -8,7 +9,7 @@ use super::*;
 pub(super) struct StringFixtureUnit {
     pub(super) block: Box<[u32; 0x180]>,
     pub(super) _vtable: Box<[u32; 0x100]>,
-    pub(super) _ty: Box<[u32; 0x100]>,
+    pub(super) _ty: FakeObject<class::AnyEntityType>,
     pub(super) _type_vtable: Box<[u32; 0x20]>,
 }
 
@@ -30,7 +31,7 @@ impl StringFixtureUnit {
     pub(super) fn new(animal: bool, unit_type: bool) -> Self {
         let mut type_vtable = Box::new([0u32; 0x20]);
         type_vtable[0x1c / 4] = fake_string_type_cast as *const () as usize as u32;
-        let mut ty = Box::new([0u32; 0x100]);
+        let mut ty = FakeObject::<class::AnyEntityType>::new();
         ty[0] = type_vtable.as_ptr() as u32;
         ty[1] = u32::from(animal) | (u32::from(unit_type) << 1);
         ty[0x108 / 4] = FAKE_UNIT_SPEED;

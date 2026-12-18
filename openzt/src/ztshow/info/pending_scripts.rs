@@ -1,15 +1,17 @@
 use openzt_detour::generated::{
+    bfapp::GET_INSTALLED_EXPANSION,
     standalone::OPERATOR_NEW,
     ztshowinfo::{ADD_SHOW, IS_STARTED, REMOVE_SHOW},
 };
 use windows::Win32::Foundation::FILETIME;
 
 use crate::{
-    globals::globals,
+    bfconfigfile::ini_compat,
+    globals::{get_module_base, globals},
     util::{get_from_memory, save_to_memory},
 };
 
-use super::units::free_unit_array_buffer;
+use super::{super::mgr::ztshowmgr::GLOBAL_ZTAPP_RVA, units::free_unit_array_buffer};
 
 pub const PENDING_SCRIPT_NODE_SIZE: u32 = 0x48;
 
@@ -187,6 +189,17 @@ pub(crate) fn find_pending_script_node(header: u32, unit_type_id: u32) -> Option
     }
 }
 
+/// The ticket price a unit type's first show script starts with: `[cost] defaultShowAdmission` from
+/// `shows.cfg`, read only when Marine Mania is installed. `None` leaves the new entry's price at zero.
+fn default_show_admission() -> Option<f32> {
+    let ztapp_ptr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + GLOBAL_ZTAPP_RVA);
+    if ztapp_ptr == 0 || !unsafe { GET_INSTALLED_EXPANSION.original()(ztapp_ptr as *const u32, 2) } {
+        return None;
+    }
+    let ini = ini_compat::read_cfg("shows.cfg")?;
+    Some(ini_compat::float_or(&ini, "cost", "defaultShowAdmission", 0.0))
+}
+
 pub fn add_script(show_info: u32, unit_type_id: u32, new_script_id: u16) -> bool {
     if new_script_id == 0 || new_script_id == 0xffff || unit_type_id == 0 {
         return false;
@@ -194,6 +207,9 @@ pub fn add_script(show_info: u32, unit_type_id: u32, new_script_id: u16) -> bool
 
     let (node, was_inserted) = find_or_insert_pending_script_node(show_info, unit_type_id);
     if was_inserted {
+        if let Some(price) = default_show_admission() {
+            save_to_memory(node + 0x24, price);
+        }
         let mut date = FILETIME::default();
         let ticks = globals().ztgamemgr().get_date();
         date.dwLowDateTime = ticks as u32;
@@ -202,6 +218,11 @@ pub fn add_script(show_info: u32, unit_type_id: u32, new_script_id: u16) -> bool
         save_to_memory(node + 0x40, date_ticks as i64);
     }
 
+    // A script still waiting in the pending slot is superseded, and nothing else refers to it.
+    let old_pending = get_from_memory::<u16>(node + 0x1e);
+    if old_pending != new_script_id && old_pending != 0 && old_pending != 0xffff {
+        super::super::script::unregister_script_by_id(old_pending);
+    }
     save_to_memory(node + 0x1e, new_script_id);
 
     let started = unsafe { IS_STARTED.hooked()(show_info as *const u32) } != 0;

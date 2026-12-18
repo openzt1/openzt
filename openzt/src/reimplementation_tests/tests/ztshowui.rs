@@ -93,7 +93,7 @@ pub(crate) fn run_ztshowui_fill_trick_lists_live_test(failure_log: &mut Option<s
         .unwrap_or(0);
     let (unit_type_ptr, source_unit_id) = if committed_unit_type_id != 0 {
         let world = globals().ztworldmgr_ptr() as *const u32;
-        let ptr = unsafe { BFWORLDMGR_GET_TYPE.original()(world, committed_unit_type_id as i32) } as u32;
+        let ptr = unsafe { BFWORLDMGR_GET_TYPE.hooked()(world, committed_unit_type_id as i32) } as u32;
         (ptr, committed_unit_type_id)
     } else if let Some((trick_unit_ptr, trick_unit_id)) = find_real_trick_eligible_unit() {
         (get_from_memory::<u32>(trick_unit_ptr + 0x128), trick_unit_id)
@@ -154,8 +154,7 @@ pub(crate) fn run_ztshowui_fill_trick_lists_live_test(failure_log: &mut Option<s
     }
 
     // FILL_TRICK_LISTS (0x004751dc, ztui_showpanel::FILL_TRICK_LISTS).
-    let fill_trick_lists_hooked = unsafe { std::mem::transmute::<u32, extern "stdcall" fn()>(0x004751dcu32) };
-    fill_trick_lists_hooked();
+    unsafe { openzt_detour::generated::ztui_showpanel::FILL_TRICK_LISTS.hooked()() };
     if let Some(log_file) = failure_log {
         let _ = log_file.write_all(format!("CHECKPOINT {} post-fill\n", test_name).as_bytes());
     }
@@ -195,8 +194,7 @@ pub(crate) fn run_ztshowui_fill_trick_lists_live_test(failure_log: &mut Option<s
     // comment for the known, temporary, cosmetic-only inaccuracy this trades in) - this call is
     // expected to complete safely now regardless of whether the committed species already has a
     // registered script.
-    let copy_list_to_script_hooked = unsafe { std::mem::transmute::<u32, extern "stdcall" fn() -> u32>(0x00475d92u32) };
-    let copy_result = copy_list_to_script_hooked();
+    let copy_result = unsafe { openzt_detour::generated::standalone::COPY_LIST_TO_SCRIPT.hooked()() };
     if let Some(log_file) = failure_log {
         let _ = log_file.write_all(format!("CHECKPOINT {} post-copy result={}\n", test_name, copy_result).as_bytes());
     }

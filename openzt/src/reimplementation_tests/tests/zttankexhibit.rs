@@ -1168,11 +1168,10 @@ fn wall_states(tank_ptr: u32) -> Vec<(i32, u8)> {
 }
 
 fn set_all_wall_heights(tank_ptr: u32, height: i32) {
-    use openzt_detour::generated::zttankwall::SET_WALL_HEIGHT;
     for id in read_id_vector(tank_ptr + TANK_WALL_IDS_OFFSET) {
         let wall = resolve_entity(id);
         if wall != 0 {
-            unsafe { SET_WALL_HEIGHT.original()(wall as *const u32, height) };
+            crate::zttankwall::test_real::set_wall_height(wall, height);
         }
     }
 }
@@ -1704,11 +1703,10 @@ fn wall_fence_types(tank_ptr: u32) -> Vec<u32> {
 }
 
 fn reset_walls_to_middle_fence(tank_ptr: u32) {
-    use openzt_detour::generated::zttankwall::SET_MIDDLE_FENCE;
     for id in read_id_vector(tank_ptr + TANK_WALL_IDS_OFFSET) {
         let wall = resolve_entity(id);
         if wall != 0 {
-            unsafe { SET_MIDDLE_FENCE.original()(wall as *const u32) };
+            crate::zttankwall::test_real::set_middle_fence(wall);
         }
     }
 }

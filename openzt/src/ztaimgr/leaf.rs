@@ -1,5 +1,6 @@
 //! Raw call-object views and the leaf manager methods (`getRandomX`/`Y`, the move-class tests, `convertConstantParam`, `removeEntity`).
 
+use crate::util::function_at;
 use super::*;
 
 /// A `{begin, end, capacity}` string as `BFFunctionCall` stores its name and each parameter.
@@ -62,12 +63,12 @@ pub(super) unsafe fn call_virtual_args<const N: usize>(object: u32, slot: u32, a
     let target = get_from_memory::<u32>(get_from_memory::<u32>(object) + slot);
     unsafe {
         match N {
-            0 => mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(target)(object),
-            1 => mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> u32>(target)(object, args[0]),
-            2 => mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32) -> u32>(target)(object, args[0], args[1]),
-            3 => mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32) -> u32>(target)(object, args[0], args[1], args[2]),
-            4 => mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32, u32) -> u32>(target)(object, args[0], args[1], args[2], args[3]),
-            5 => mem::transmute::<u32, extern "thiscall" fn(u32, u32, u32, u32, u32, u32) -> u32>(target)(object, args[0], args[1], args[2], args[3], args[4]),
+            0 => function_at::<extern "thiscall" fn(u32) -> u32>(target)(object),
+            1 => function_at::<extern "thiscall" fn(u32, u32) -> u32>(target)(object, args[0]),
+            2 => function_at::<extern "thiscall" fn(u32, u32, u32) -> u32>(target)(object, args[0], args[1]),
+            3 => function_at::<extern "thiscall" fn(u32, u32, u32, u32) -> u32>(target)(object, args[0], args[1], args[2]),
+            4 => function_at::<extern "thiscall" fn(u32, u32, u32, u32, u32) -> u32>(target)(object, args[0], args[1], args[2], args[3]),
+            5 => function_at::<extern "thiscall" fn(u32, u32, u32, u32, u32, u32) -> u32>(target)(object, args[0], args[1], args[2], args[3], args[4]),
             _ => unreachable!("call_virtual_args takes at most five arguments"),
         }
     }

@@ -958,7 +958,7 @@ pub(crate) fn run_thought_get_string_test(failure_log: &mut Option<std::fs::File
 }
 
 /// ZTTHOUGHTMGR_REAL_ZOO_SAVE_ROUNDTRIP_LIVE: real-zoo SAVE-only coverage for
-/// `openzt/plans/real-zoo-save-load-roundtrip-tests-plan.md`'s `ZTThoughtMgr` item. The real zoo's
+/// `ZTThoughtMgr`. The real zoo's
 /// own thought list lives in real vanilla memory reachable through the live singleton's own
 /// `sentinel_ptr` chain (this test build never installs `ztthoughtmgr`'s own detours, so real
 /// vanilla `ZTThoughtMgr::load` populated that chain directly, never the Rust-side

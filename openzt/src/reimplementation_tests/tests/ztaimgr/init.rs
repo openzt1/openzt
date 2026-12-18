@@ -1,6 +1,7 @@
 //! `BFAIMgr::init` and `initAIParams`.
 
 use super::*;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 
 /// `ZTAIMGR_BFAIMGR_INIT_AI_PARAMS` (live zoo, so the configuration is loaded): the real and ported
 /// `BFAIMgr::initAIParams` over the same fake manager blocks must leave every dword identical, write the two
@@ -13,7 +14,7 @@ pub(crate) fn run_ztaimgr_bfaimgr_init_ai_params_test(failure_log: &mut Option<s
     let count_cell = tag(0x0023_9532) as *mut u8;
     let (saved_freq, saved_count) = unsafe { (*freq_cell, *count_cell) };
 
-    let mut blocks = [Box::new([0u32; 0x60]), Box::new([0u32; 0x60])];
+    let mut blocks = [FakeObject::<class::ZtAiMgr>::new(), FakeObject::<class::ZtAiMgr>::new()];
     for block in blocks.iter_mut() {
         for (index, word) in block.iter_mut().enumerate() {
             *word = 0x7000_0000 + index as u32;
@@ -42,7 +43,7 @@ pub(crate) fn run_ztaimgr_bfaimgr_init_ai_params_test(failure_log: &mut Option<s
     if real_globals == (0x5555_aaaa, 0x77) {
         failures.push("the real initAIParams did not write the globals".to_string());
     }
-    for index in 0..0x60 {
+    for index in 0..blocks[0].len() {
         if blocks[0][index] != blocks[1][index] {
             failures.push(format!("+{:#x}: real {:#x} != port {:#x}", index * 4, blocks[0][index], blocks[1][index]));
         }

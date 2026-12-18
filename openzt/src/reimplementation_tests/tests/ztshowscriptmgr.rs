@@ -76,16 +76,16 @@ pub(crate) fn run_ztshowscriptmgr_save_load_roundtrip_live_test(failure_log: &mu
     let mut fail_flag = false;
     let dummy_file: u32 = 0;
 
-    let save_hooked = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(*const u32, *const i8) -> u32>(0x00479f44u32) };
+    let save_hooked = unsafe { openzt_detour::generated::ztshowscriptmgr::SAVE.hooked() };
     io_redirect::begin_capture();
-    save_hooked(&dummy_file as *const u32, &dummy_file as *const u32 as *const i8);
+    unsafe { save_hooked(&dummy_file as *const u32, &dummy_file as *const u32 as *const i8) };
     let captured_bytes = io_redirect::end_capture();
 
     ztshowscriptmgr::live_support::reset_state();
 
-    let load_hooked = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(*const u32, *const u32, u32) -> u32>(0x004c6ebdu32) };
+    let load_hooked = unsafe { openzt_detour::generated::ztshowscriptmgr::LOAD.hooked() };
     io_redirect::begin_replay(captured_bytes);
-    let load_ok = (load_hooked(&dummy_file as *const u32, &dummy_file as *const u32, CURRENT_VERSION) & 0xff) != 0;
+    let load_ok = unsafe { load_hooked(&dummy_file as *const u32, &dummy_file as *const u32, CURRENT_VERSION) };
     io_redirect::end_replay();
 
     if !load_ok {

@@ -411,8 +411,8 @@ pub(crate) mod live_support {
     /// leak-only precedent as [`build_standalone_script_state`] and `ztshow.rs`'s
     /// `build_standalone_show_info`.
     pub(crate) fn build_standalone_show_and_header(script_id: u16) -> (u32, u32) {
-        let show = unsafe { OPERATOR_NEW.original()(0x38) } as u32;
-        unsafe { std::ptr::write_bytes(show as *mut u8, 0, 0x38) };
+        let show = unsafe { OPERATOR_NEW.original()(crate::reimplementation_tests::vanilla_sizes::ZT_SHOW as u32) } as u32;
+        unsafe { std::ptr::write_bytes(show as *mut u8, 0, crate::reimplementation_tests::vanilla_sizes::ZT_SHOW) };
         save_to_memory(show + 0x4, script_id);
 
         let header = unsafe { OPERATOR_NEW.original()(0x18) } as u32;

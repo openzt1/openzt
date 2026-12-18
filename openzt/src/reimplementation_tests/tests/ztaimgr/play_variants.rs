@@ -1,5 +1,6 @@
 //! `fPlaySpecialF`, `fPlaySound`, `fPlaySetProb`, `fPlaySet`, `fFly`, `fPlayWithSound`, `fPlayTime`.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use super::*;
 
 /// `ZTAIMGR_F_PLAY_SPECIAL_F`: port only, over a fake call and recording stand-ins. Covers every branch of the
@@ -236,9 +237,9 @@ pub(crate) fn run_ztaimgr_f_play_set_test(failure_log: &mut Option<std::fs::File
 
     // A fake unit: pending set byte at +0x6d, pending call {begin, end, cap, flag} at +0xdc.
     let pending_text = b"old";
-    let mut block = Box::new([0u32; 0x80]);
+    let mut block = FakeObject::<class::ZtAnimal>::new();
     let unit = block.as_ptr() as u32;
-    let configure = |block: &mut Box<[u32; 0x80]>, has_pending_set: bool, pending_present: bool| {
+    let configure = |block: &mut FakeObject<class::ZtAnimal>, has_pending_set: bool, pending_present: bool| {
         unsafe { *((block.as_ptr() as usize + 0x6d) as *mut u8) = u8::from(has_pending_set) };
         let begin = pending_text.as_ptr() as u32;
         block[0xdc / 4] = begin;
@@ -339,12 +340,12 @@ pub(crate) fn run_ztaimgr_f_fly_test(failure_log: &mut Option<std::fs::File>) ->
     vtable[0x130 / 4] = v_find_anim as *const () as usize as u32;
     vtable[0x1c0 / 4] = v_speed as *const () as usize as u32;
     vtable[0x1c4 / 4] = v_limit as *const () as usize as u32;
-    let mut block = Box::new([0u32; 0x100]);
+    let mut block = FakeObject::<class::AnyUnit>::new();
     block[0] = vtable.as_ptr() as u32;
     let unit = block.as_ptr() as u32;
     let byte_at = |offset: u32| unsafe { *((unit + offset) as *const u8) };
     let set_byte = |offset: u32, value: u8| unsafe { *((unit + offset) as *mut u8) = value };
-    let reset = |block: &mut Box<[u32; 0x100]>, stopped: u8, moving: u8, d7: u8, c20: u8, at_target: bool| {
+    let reset = |block: &mut FakeObject<class::AnyUnit>, stopped: u8, moving: u8, d7: u8, c20: u8, at_target: bool| {
         set_byte(0xf9, stopped);
         set_byte(0xf8, moving);
         set_byte(0xd7, d7);
@@ -448,13 +449,13 @@ pub(crate) fn run_ztaimgr_f_play_with_sound_test(failure_log: &mut Option<std::f
 
     let mut vtable = Box::new([0u32; 0x80]);
     vtable[0x8c / 4] = v_default_anim as *const () as usize as u32;
-    let mut block = Box::new([0u32; 0x100]);
+    let mut block = FakeObject::<class::AnyUnit>::new();
     block[0] = vtable.as_ptr() as u32;
     let unit = block.as_ptr() as u32;
     let byte_at = |offset: u32| unsafe { *((unit + offset) as *const u8) };
     let set_byte = |offset: u32, value: u8| unsafe { *((unit + offset) as *mut u8) = value };
     let done = Box::new([5u8; 4]);
-    let setup = |block: &mut Box<[u32; 0x100]>, stopped: u8, moving: u8, positions_equal: bool, unit_type: u32| {
+    let setup = |block: &mut FakeObject<class::AnyUnit>, stopped: u8, moving: u8, positions_equal: bool, unit_type: u32| {
         set_byte(0xf9, stopped);
         set_byte(0xf8, moving);
         block[0x8c / 4] = 1;
@@ -555,13 +556,13 @@ pub(crate) fn run_ztaimgr_f_play_time_test(failure_log: &mut Option<std::fs::Fil
 
     let mut vtable = Box::new([0u32; 0x80]);
     vtable[0x8c / 4] = v_default_anim as *const () as usize as u32;
-    let mut block = Box::new([0u32; 0x100]);
+    let mut block = FakeObject::<class::AnyUnit>::new();
     block[0] = vtable.as_ptr() as u32;
     let unit = block.as_ptr() as u32;
     let byte_at = |offset: u32| unsafe { *((unit + offset) as *const u8) };
     let set_byte = |offset: u32, value: u8| unsafe { *((unit + offset) as *mut u8) = value };
     let done = Box::new([5u8; 4]);
-    let setup = |block: &mut Box<[u32; 0x100]>, stopped: u8, moving: u8, positions_equal: bool, unit_type: u32| {
+    let setup = |block: &mut FakeObject<class::AnyUnit>, stopped: u8, moving: u8, positions_equal: bool, unit_type: u32| {
         set_byte(0xf9, stopped);
         set_byte(0xf8, moving);
         block[0x8c / 4] = 1;

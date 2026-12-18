@@ -1,6 +1,12 @@
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+/// `(name, is_enabled)` per detour in this module, for the live battery's `LAZYRESOURCEMAP_DETOURS_ENABLED`.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+    zoo_resource_mgr::status()
+}
+
 pub fn init_hooks() {
     if unsafe { zoo_resource_mgr::init_detours() }.is_err() {
         error!("Error initialising custom expansion detours");
@@ -16,7 +22,7 @@ mod zoo_resource_mgr {
     use tracing::{debug, error, info, warn};
 
     use openzt_configparser::ini::Ini;
-    use openzt_detour::generated::bfresource::{ATTEMPT, PREPARE};
+    use openzt_detour::generated::bfresource::{ATTEMPT, PREPARE, SET_HANDLE_0};
     use openzt_detour::generated::bfresourcemgr::{ADD_PATH, CONSTRUCTOR};
     use openzt_detour::generated::bfresourceptr::{
         DELREF_0, DELREF_1, DELREF_10, DELREF_11, DELREF_12, DELREF_13, DELREF_14, DELREF_15, DELREF_16, DELREF_17, DELREF_18, DELREF_19, DELREF_2, DELREF_20,
@@ -30,13 +36,14 @@ mod zoo_resource_mgr {
         resource_manager::{
             bfresourcemgr::BFResourcePtr,
             dependency_resolver::DependencyResolver,
-            lazyresourcemap::{check_file, deref_resource, get_file_ptr, is_disabled_ztd_file},
+            lazyresourcemap::{check_file, deref_resource_ptr, get_file_ptr, increment_ref_ptr, is_disabled_ztd_file},
             legacy_loading::{load_resources, OPENZT_DIR0},
             mod_config::{get_openzt_config, save_openzt_config},
             openzt_mods::{discover_mods, get_location_or_habitat_by_id},
             validation::{log_validation_result, validate_load_order},
         },
-        util::{get_ini_path, get_string_from_memory, save_to_memory},
+        util::{get_ini_path, get_string_from_memory, ref_from_memory, save_to_memory},
+        write_live,
     };
 
     ///When Zoo Tycoon tries to load a resource we check if it's a resource we've already loaded and return that instead
@@ -85,14 +92,12 @@ mod zoo_resource_mgr {
         }
 
         if let Some(ptr) = get_file_ptr(&file_name_string) {
-            let mut bfrp = unsafe { Box::from_raw(ptr as *mut BFResourcePtr) };
+            let bfrp = unsafe { ref_from_memory::<BFResourcePtr>(ptr) };
 
             if bfrp.num_refs < 100 {
                 debug!("Resource '{}' refs have been lost {}", file_name_string, 100 - bfrp.num_refs);
-                bfrp.num_refs = 100;
+                write_live!(bfrp, num_refs, 100);
             }
-
-            let ptr = Box::into_raw(bfrp) as u32;
 
             save_to_memory(this_ptr, ptr);
             true
@@ -262,19 +267,39 @@ mod zoo_resource_mgr {
         }
     }
 
-    /// Helper function to handle BFResourcePtr delref operations
-    /// Extracts the filename from the BFResourcePtr and calls deref_resource
-    fn handle_delref(this_ptr: u32) {
-        use crate::util::{get_from_memory, ZTString};
+    /// Releases one holder of the resource at `resource_ptr`, which is the `this` of every `delref` clone.
+    fn handle_delref(resource_ptr: u32) {
+        deref_resource_ptr(resource_ptr);
+    }
 
-        // Read the BFResourcePtr from memory
-        let bf_resource_ptr = get_from_memory::<BFResourcePtr>(this_ptr);
+    /// Counts one more holder of the resource at `resource_ptr`. A resource the map does not own is ignored.
+    fn handle_addref(resource_ptr: u32) {
+        increment_ref_ptr(resource_ptr);
+    }
 
-        // Get the filename from the resource
-        let filename = bf_resource_ptr.bf_resource_name.copy_to_string();
+    /// `BFResource::setHandle` clone at `0x402ded`, the one the `vector<GXLLEAnim>` copy, assign, insert and
+    /// erase code calls. Vanilla's addref is inline in every clone, so a copied handle adds a holder
+    /// without passing through our `ATTEMPT`/`PREPARE` lookup; counting it here keeps the map's
+    /// `ref_count` from reaching 0 while a copy is alive. Same semantics as vanilla: nothing for an
+    /// unchanged handle, release the old resource, store the new one, add one holder to it.
+    #[detour(SET_HANDLE_0)]
+    unsafe extern "thiscall" fn zoo_bf_resource_set_handle_0(this_ptr: *const u32, handle: *const i32) {
+        use crate::util::{get_from_memory, save_to_memory};
 
-        // Call deref_resource to decrement our ref count
-        deref_resource(&filename);
+        let slot = this_ptr as u32;
+        let old = get_from_memory::<u32>(slot);
+        let new = handle as u32;
+        if new == old {
+            return;
+        }
+        if old != 0 {
+            handle_delref(old);
+        }
+        save_to_memory(slot, new);
+        if new != 0 {
+            save_to_memory(new, get_from_memory::<u32>(new).wrapping_add(1));
+            handle_addref(new);
+        }
     }
 
     // BFResourcePtr::delref detours (30 different call sites in the game)

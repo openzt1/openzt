@@ -6,7 +6,7 @@
 //! **directly-embedded** struct at a fixed address (`0x006390e8`), not a pointer to a heap allocation - see
 //! `private/docs/vtables/ZTAwardMgr.md`. A full decompile-corpus grep found exactly two external callers
 //! that read its fields directly (bypassing any method call): `ZTScenarioSimpleGoal::eval`'s case `0xb`
-//! arm (see [`eval_award_count_override`]) and `_showAwards` (see [`show_awards_detour`]) - both are
+//! arm (now `ztscenario::eval`'s `eval01`, over [`earned_count`]) and `_showAwards` (see [`show_awards_detour`]) - both are
 //! reimplemented/detoured here too, closing the surface; every other caller goes through a plain method
 //! call and is layout-agnostic. The constructor/destructor are therefore left un-detoured (vanilla's own
 //! copy of the tree/vector becomes inert dead weight, never read or written by any of the code below),
@@ -17,7 +17,10 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{LazyLock, Mutex},
+    sync::{
+        atomic::{AtomicI32, Ordering},
+        LazyLock, Mutex,
+    },
 };
 
 use openzt_configparser::ini::Ini;
@@ -26,11 +29,10 @@ use tracing::error;
 
 use crate::{
     encoding_utils::decode_game_text,
-    globals::{get_module_base, globals},
+    globals::get_module_base,
     resource_manager::lazyresourcemap::get_file,
     string_registry::load_string_by_id,
-    util::{get_from_memory, ref_from_memory, ZTBufferString},
-    zoostatus::ZooStatus,
+    util::ZTBufferString,
 };
 
 /// One entry in the `award*.cfg` catalogue - rebuilt from resources by [`start`] every load, never
@@ -96,6 +98,16 @@ pub fn add_award(id: i32) {
 /// reproduced, and why nothing needs it to be).
 pub fn get_award(id: i32) -> Option<AwardData> {
     AWARD_MGR.lock().unwrap().awards.get(&id).cloned()
+}
+
+/// A pointer to the award's `[name id, tooltip id]`, or `0` if there is no such award. The buffer is shared
+/// by every award, so it holds the last one asked for.
+pub(crate) fn award_payload_ptr(id: i32) -> u32 {
+    static PAYLOAD: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
+    let Some(award) = get_award(id) else { return 0 };
+    PAYLOAD[0].store(award.name_id, Ordering::Relaxed);
+    PAYLOAD[1].store(award.tooltip_id, Ordering::Relaxed);
+    PAYLOAD.as_ptr() as u32
 }
 
 pub fn earned_ids() -> Vec<i32> {
@@ -248,44 +260,17 @@ pub fn start() -> bool {
     any
 }
 
-/// The `ZTGameMgr` field offsets `ZTScenarioSimpleGoal::eval`'s case `0xb` reads directly, per
-/// `ZTScenarioSimpleGoal_eval.c:52-53` - both fall inside `ztgamemgr.rs`'s existing `pad9` gap, so no
-/// struct changes are needed; their true meaning is unconfirmed and out of scope here.
-const GOAL_KIND_OFFSET: u32 = 0xc;
-const GOAL_SUBMETRIC_OFFSET: u32 = 0x10;
-const GOAL_THRESHOLD_OFFSET: u32 = 0x1c;
-const AWARD_COUNT_SUBMETRIC: i32 = 0xb;
-const NUMERIC_STAT_GOAL_KIND: i32 = 1;
-
-fn elapsed_metric(game_mgr_ptr: u32) -> i32 {
-    let zoo_status = unsafe { ref_from_memory::<ZooStatus>((game_mgr_ptr + 0x10) as *const u32) };
-    zoo_status.current_month_index + zoo_status.current_year_index * 12
-}
-
-/// Pure gate for `ZTScenarioSimpleGoal::eval`'s case `0xb` arm, isolated for testing without touching
-/// live memory. Matches `ZTScenarioSimpleGoal_eval.c` lines 44-94: goal kind `1` (`mbr_0xc`), submetric
-/// `0xb` (`mbr_0x10`), a live `GLOBAL_ZTGameMgr`, and the goal's threshold (`mbr_0x1c`) already reached.
-fn should_report_award_count(kind: i32, submetric: i32, threshold: i32, game_mgr_ptr: u32, elapsed: i32) -> bool {
-    kind == NUMERIC_STAT_GOAL_KIND && submetric == AWARD_COUNT_SUBMETRIC && game_mgr_ptr != 0 && threshold <= elapsed
-}
-
-/// Registers this module's live detours: `ZTAwardMgr`'s own methods, the `ZTScenarioSimpleGoal::eval`
-/// partial override, and `_showAwards`.
+/// Registers this module's live detours: `ZTAwardMgr`'s own methods and `_showAwards`.
 pub fn init() {
     award_mgr_detours::init();
-    eval_award_count_override::init();
     show_awards_detour::init();
 }
 
 /// Detours `ZTAwardMgr`'s five own methods onto the free functions above.
 ///
-/// **`GET_AWARD`'s return value**: vanilla's real return is a raw pointer into its own tree-node memory,
-/// which nothing in the Rust store has an equivalent for. The only confirmed external consumers are
-/// `_showAwards` (reimplemented in [`show_awards_detour`], which calls [`get_award`] directly rather than
-/// going through this detour's return value) and `ZTScenarioSimpleGoal::trigger06` (only checks
-/// `!= 0`/`== 0`, per `ZTScenarioSimpleGoal_trigger06.c:13-14`, never dereferences it). So this detour
-/// returns a fixed non-null sentinel (`1`) when found and `0` when not - **never dereference this return
-/// value**.
+/// **`GET_AWARD`'s return value**: vanilla returns a pointer into its tree node, at the award's name id
+/// followed by its tooltip id. `ZTScenarioSimpleGoal::trigger06` reads the name id through it to build its
+/// message, so the detour returns [`award_payload_ptr`].
 mod award_mgr_detours {
     use openzt_detour::generated::ztawardmgr::{ADD_AWARD, GET_AWARD, LOAD, SAVE, START};
     use openzt_detour_macro::detour_mod;
@@ -302,11 +287,7 @@ mod award_mgr_detours {
 
         #[detour(GET_AWARD)]
         unsafe extern "thiscall" fn get_award(_this: *const u32, id: i32) -> i32 {
-            if crate::ztawardmgr::get_award(id).is_some() {
-                1
-            } else {
-                0
-            }
+            crate::ztawardmgr::award_payload_ptr(id) as i32
         }
 
         #[detour(SAVE)]
@@ -327,6 +308,34 @@ mod award_mgr_detours {
         unsafe extern "thiscall" fn start(_this: *const u32) -> u32 {
             crate::ztawardmgr::start() as u32
         }
+
+        #[cfg(feature = "reimplementation-tests")]
+        pub(super) fn set_enabled(on: bool) -> Result<(), retour::Error> {
+            unsafe {
+                if on {
+                    ADD_AWARD_DETOUR.enable()?;
+                    GET_AWARD_DETOUR.enable()?;
+                    SAVE_DETOUR.enable()?;
+                    LOAD_DETOUR.enable()?;
+                    START_DETOUR.enable()?;
+                    Ok(())
+                } else {
+                    let mut first_err = None;
+                    for res in [
+                        ADD_AWARD_DETOUR.disable(),
+                        GET_AWARD_DETOUR.disable(),
+                        SAVE_DETOUR.disable(),
+                        LOAD_DETOUR.disable(),
+                        START_DETOUR.disable(),
+                    ] {
+                        if first_err.is_none() && res.is_err() {
+                            first_err = Some(res);
+                        }
+                    }
+                    first_err.unwrap_or(Ok(()))
+                }
+            }
+        }
     }
 
     pub fn init() {
@@ -334,55 +343,15 @@ mod award_mgr_detours {
             error!("Failed to initialise ztawardmgr own-method detours: {e:?}");
         }
     }
-}
 
-/// Partial-override detour for `ZTScenarioSimpleGoal::eval`'s case `0xb` arm - the only other place
-/// (besides `_showAwards`) that reads `ZTAwardMgr`'s raw fields directly. Everything else about this
-/// large, mostly-unrelated switch is left as vanilla via `EVAL_DETOUR.call(this)` - see
-/// `resource_manager/hooks.rs`'s `zoo_ui_general_get_info_image_name` for the same
-/// match-one-condition/call-through-otherwise shape.
-pub(crate) mod eval_award_count_override {
-    use openzt_detour::generated::ztscenariosimplegoal::EVAL;
-    use openzt_detour_macro::detour_mod;
-    use tracing::error;
-
-    use super::*;
-
-    #[detour_mod]
-    mod detours {
-        use super::*;
-
-        #[detour(EVAL)]
-        unsafe extern "thiscall" fn eval(this: *const u32) -> i32 {
-            let kind = get_from_memory::<i32>(this as u32 + GOAL_KIND_OFFSET);
-            let submetric = get_from_memory::<i32>(this as u32 + GOAL_SUBMETRIC_OFFSET);
-            let threshold = get_from_memory::<i32>(this as u32 + GOAL_THRESHOLD_OFFSET);
-            let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
-            let elapsed = if game_mgr_ptr != 0 { elapsed_metric(game_mgr_ptr) } else { 0 };
-            if should_report_award_count(kind, submetric, threshold, game_mgr_ptr, elapsed) {
-                return crate::ztawardmgr::earned_count();
-            }
-            unsafe { EVAL_DETOUR.call(this) }
-        }
-
-        /// Exposes the real vanilla trampoline for the live comparison test. `EVAL.original()` can't be
-        /// used once this module's own detour has patched `EVAL`'s address - it re-enters this same
-        /// detour (a raw address cast in release; only debug builds route through openzt-detour's hook
-        /// registry), so `EVAL_DETOUR.call(this)` is the way back to real vanilla in every build.
-        pub(super) fn call_real(this: *const u32) -> i32 {
-            unsafe { EVAL_DETOUR.call(this) }
-        }
-    }
-
-    pub fn init() {
-        if let Err(e) = unsafe { detours::init_detours() } {
-            error!("Failed to initialise ztscenariosimplegoal eval award-count override detour: {e:?}");
-        }
+    #[cfg(feature = "reimplementation-tests")]
+    pub(super) fn set_enabled(on: bool) -> Result<(), retour::Error> {
+        detours::set_enabled(on)
     }
 
     #[cfg(feature = "reimplementation-tests")]
-    pub(crate) fn call_real(this: *const u32) -> i32 {
-        detours::call_real(this)
+    pub(super) fn status() -> Vec<(&'static str, bool)> {
+        detours::status()
     }
 }
 
@@ -462,9 +431,9 @@ pub(crate) mod show_awards_detour {
             }
         }
 
-        /// Exposes the real vanilla trampoline for the live comparison test - see
-        /// `eval_award_count_override::detours::call_real`'s doc comment for why `.original()` can't be
-        /// used once this detour has patched the address.
+        /// Exposes the real vanilla trampoline for the live comparison test. `SHOW_AWARDS.original()` can't
+        /// be used once this detour has patched the address: in release it is a raw address cast, which
+        /// would re-enter this detour.
         pub(super) fn call_real() {
             unsafe { SHOW_AWARDS_DETOUR.call() }
         }
@@ -489,6 +458,7 @@ pub(crate) mod show_awards_detour {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     use super::*;
+    use crate::util::get_from_memory;
 
     /// RVA of the real singleton `GLOBAL_ZTAwardMgr` embedded object (`0x006390e8` raw VA minus the
     /// `0x400000` preferred base).
@@ -552,6 +522,34 @@ pub(crate) mod live_support {
         let count = ((end - begin) / 4) as usize;
         (0..count).map(|i| get_from_memory::<i32>(begin + (i * 4) as u32)).collect()
     }
+
+    /// Enables `ztawardmgr`'s five own-method detours (`ADD_AWARD`, `GET_AWARD`, `SAVE`, `LOAD`,
+    /// `START`) for the lifetime of the guard and disables them again on drop. Does not register them
+    /// in `detour_toggles`, so global toggle sweeps cannot accidentally leave them enabled for the
+    /// `ZTAWARDMGR_*` tests that expect `.original()` to reach real vanilla.
+    pub(crate) struct AwardMgrDetoursGuard;
+
+    impl AwardMgrDetoursGuard {
+        pub(crate) fn new() -> Result<Self, retour::Error> {
+            if let Err(e) = award_mgr_detours::set_enabled(true) {
+                let _ = award_mgr_detours::set_enabled(false);
+                return Err(e);
+            }
+            Ok(Self)
+        }
+    }
+
+    impl Drop for AwardMgrDetoursGuard {
+        fn drop(&mut self) {
+            if let Err(e) = award_mgr_detours::set_enabled(false) {
+                error!("Failed to disable ztawardmgr own-method detours on guard drop: {e:?}");
+            }
+        }
+    }
+
+    pub(crate) fn award_mgr_detour_status() -> Vec<(&'static str, bool)> {
+        award_mgr_detours::status()
+    }
 }
 
 #[cfg(test)]
@@ -575,15 +573,5 @@ mod tests {
         insert_sorted_unique(&mut ids, 0);
         insert_sorted_unique(&mut ids, -1);
         assert_eq!(ids, vec![0, -1]);
-    }
-
-    #[test]
-    fn should_report_award_count_requires_every_condition() {
-        assert!(should_report_award_count(1, 0xb, 10, 0x1000, 10));
-        assert!(should_report_award_count(1, 0xb, 10, 0x1000, 20));
-        assert!(!should_report_award_count(0, 0xb, 10, 0x1000, 10), "wrong goal kind");
-        assert!(!should_report_award_count(1, 0xa, 10, 0x1000, 10), "wrong submetric");
-        assert!(!should_report_award_count(1, 0xb, 10, 0, 10), "null game mgr");
-        assert!(!should_report_award_count(1, 0xb, 11, 0x1000, 10), "threshold not yet reached");
     }
 }
