@@ -1,25 +1,31 @@
-//! Compares `BFWorldMgr`'s Stage 1 type-registry and entity/unit lookup ports
-//! (`openzt/src/ztworld/mgr/types_and_lookups.rs`) against real vanilla.
+//! Compares `BFWorldMgr`'s Stage 1 & Stage 2 ports (`types_and_lookups.rs` and
+//! `membership_and_lifecycle.rs`) against real vanilla.
 //!
-//! - `BFWORLDMGR_DETOURS_ENABLED`: all 10 Stage 1 detours are installed.
+//! - `BFWORLDMGR_DETOURS_ENABLED`: all 19 Stage 1 + Stage 2 detours are installed.
 //! - `BFWORLDMGR_LOOKUPS_LIVE`: compares `.vanilla()` vs `.hooked()` on the live `GLOBAL_ZTWorldMgr`
 //!   for `getType`, `getDefaultType`, `findTypes`, `getUnit`, `getEntity`, `getEntityReverse`, and
 //!   `verifyEntity`.
 //! - `BFWORLDMGR_TYPES_MUTATORS_LIVE`: compares `.vanilla()` vs `.hooked()` on standalone
-//!   `FakeObject::<class::ZtWorldMgr>` instances for `sortTypes` (over real live `BFEntityType*`
-//!   entries), `addType` (including multiple `PoolAlloc` vector reallocations), and `removeAllTypes`.
+//!   `FakeObject::<class::ZtWorldMgr>` instances for `sortTypes`, `addType`, and `removeAllTypes`.
+//! - `BFWORLDMGR_MEMBERSHIP_LIVE`: compares `.vanilla()` vs `.hooked()` on standalone
+//!   `FakeObject::<class::ZtWorldMgr>` instances for `addEntity`, `removeEntity`, `addTransient`,
+//!   `removeTransient`, `removeAllEntities`, and `clear`.
+//! - `BFWORLDMGR_LIFECYCLE_UNLOCKS_LIVE`: compares `.vanilla()` vs `.hooked()` on standalone
+//!   `FakeObject::<class::ZtWorldMgr>` instances for `initAfterLoad`, `initUnlockedEntities`, and
+//!   `unlockEntity` early-outs.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::Write;
 use std::ptr;
 
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     bfworldmgr::{
-        ADD_TYPE, FIND_TYPES, GET_DEFAULT_TYPE, GET_ENTITY, GET_ENTITY_REVERSE, GET_TYPE, GET_UNIT, REMOVE_ALL_TYPES, SORT_TYPES,
-        VERIFY_ENTITY_0,
+        ADD_ENTITY, ADD_TRANSIENT, ADD_TYPE, CLEAR, FIND_TYPES, GET_DEFAULT_TYPE, GET_ENTITY, GET_ENTITY_REVERSE, GET_TYPE, GET_UNIT,
+        INIT_AFTER_LOAD, INIT_UNLOCKED_ENTITIES, REMOVE_ALL_ENTITIES, REMOVE_ALL_TYPES, REMOVE_ENTITY, REMOVE_TRANSIENT, SORT_TYPES,
+        UNLOCK_ENTITY, VERIFY_ENTITY_0,
     },
-    poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
+    poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     ztapp::GET_APP,
 };
 use tracing::error;
@@ -31,7 +37,7 @@ use crate::reimplementation_tests::{
     fake_object::{class, FakeObject},
     harness::{finish_test, write_success_line},
 };
-use crate::util::{function_at, get_from_memory, save_to_memory};
+use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory};
 use crate::vanilla_rbtree;
 use crate::ztworld::mgr::live_support as ztworldmgr_live_support;
 
@@ -469,6 +475,432 @@ pub(crate) fn run_bfworldmgr_types_mutators_live_test(failure_log: &mut Option<s
         [fake_port[0x98 / 4], fake_port[0x9c / 4], fake_port[0xa0 / 4]],
         4,
     );
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Allocates and initializes a vanilla `PoolAlloc`-owned empty red-black tree head (`0x18` bytes)
+/// at `container_addr` (`{head*, size}`).
+fn init_pool_rb_tree(container_addr: u32) -> u32 {
+    let head = unsafe { POOLALLOC_ALLOCATE.original()(vanilla_rbtree::MAP_NODE_SIZE) } as u32;
+    save_to_memory(head, 0u32); // color = red
+    save_to_memory(head + 0x04, 0u32); // root = null
+    save_to_memory(head + 0x08, head); // left = head
+    save_to_memory(head + 0x0c, head); // right = head
+    save_to_memory(head + 0x10, 0u32);
+    save_to_memory(head + 0x14, 0u32);
+    save_to_memory(container_addr, head);
+    save_to_memory(container_addr + 4, 0u32);
+    head
+}
+
+/// Clears all nodes from a `PoolAlloc`-owned red-black tree and frees its head node.
+fn destroy_pool_rb_tree(container_addr: u32) {
+    vanilla_rbtree::rb_tree_clear(container_addr, vanilla_rbtree::MAP_NODE_SIZE);
+    let head = get_from_memory::<u32>(container_addr);
+    if head != 0 {
+        unsafe { POOLALLOC_DEALLOCATE.original()(head as *const u32, vanilla_rbtree::MAP_NODE_SIZE) };
+        save_to_memory(container_addr, 0u32);
+    }
+}
+
+fn read_rb_map_entries(container_addr: u32) -> Vec<(u32, u32)> {
+    let head = get_from_memory::<u32>(container_addr);
+    if head == 0 {
+        return Vec::new();
+    }
+    vanilla_rbtree::walk_nodes(head)
+        .map(|node| (get_from_memory::<u32>(node + 0x10), get_from_memory::<u32>(node + 0x14)))
+        .collect()
+}
+
+pub(crate) fn run_bfworldmgr_membership_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFWORLDMGR_MEMBERSHIP_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    thread_local! {
+        static EVENTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        static ADD_TO_MAP_RESULT: Cell<u8> = const { Cell::new(1) };
+    }
+
+    unsafe extern "thiscall" fn syn_is_cast_unit(_this: *const u32, _tag: *const u32) -> u8 {
+        1
+    }
+    unsafe extern "thiscall" fn syn_is_cast_non_unit(_this: *const u32, _tag: *const u32) -> u8 {
+        0
+    }
+    unsafe extern "thiscall" fn syn_add_to_map(this: *const u32) -> u8 {
+        let res = ADD_TO_MAP_RESULT.with(|c| c.get());
+        let id = get_from_memory::<u32>(this as u32 + BFENTITY_ID_OFFSET);
+        EVENTS.with(|e| e.borrow_mut().push(format!("addToMap(id={id})->{res}")));
+        res
+    }
+    unsafe extern "thiscall" fn syn_remove_from_map(this: *const u32, flag: bool) {
+        let id = get_from_memory::<u32>(this as u32 + BFENTITY_ID_OFFSET);
+        EVENTS.with(|e| e.borrow_mut().push(format!("removeFromMap(id={id},{flag})")));
+    }
+    unsafe extern "thiscall" fn syn_dtor(this: *const u32, flag: u32) -> *const u32 {
+        let id = get_from_memory::<u32>(this as u32 + BFENTITY_ID_OFFSET);
+        EVENTS.with(|e| e.borrow_mut().push(format!("dtor(id={id},{flag})")));
+        this
+    }
+    unsafe extern "thiscall" fn syn_world_remove_transient(_this: *const u32, entity: *const u32, del: bool) -> u32 {
+        let id = get_from_memory::<u32>(entity as u32 + BFENTITY_ID_OFFSET);
+        EVENTS.with(|e| e.borrow_mut().push(format!("world::removeTransient(id={id},{del})")));
+        1
+    }
+    unsafe extern "thiscall" fn syn_world_remove_all_entities(_this: *const u32, flag: bool) {
+        EVENTS.with(|e| e.borrow_mut().push(format!("world::removeAllEntities({flag})")));
+    }
+
+    let mut unit_type_vt = [0u32; 16];
+    unit_type_vt[0x1c / 4] = syn_is_cast_unit as *const () as u32;
+    let mut scenery_type_vt = [0u32; 16];
+    scenery_type_vt[0x1c / 4] = syn_is_cast_non_unit as *const () as u32;
+
+    let mut unit_type = [0u8; 0x80];
+    unit_type[0..4].copy_from_slice(&(unit_type_vt.as_ptr() as u32).to_le_bytes());
+    let mut scenery_type = [0u8; 0x80];
+    scenery_type[0..4].copy_from_slice(&(scenery_type_vt.as_ptr() as u32).to_le_bytes());
+    let mut transient_type = [0u8; 0x80];
+    transient_type[0..4].copy_from_slice(&(scenery_type_vt.as_ptr() as u32).to_le_bytes());
+    transient_type[0x6d] = 1; // isTransient
+
+    let mut ent_vt = [0u32; 32];
+    ent_vt[0x18 / 4] = syn_dtor as *const () as u32;
+    ent_vt[0x74 / 4] = syn_add_to_map as *const () as u32;
+    ent_vt[0x78 / 4] = syn_remove_from_map as *const () as u32;
+
+    let mut world_vt = [0u32; 16];
+    world_vt[0x20 / 4] = syn_world_remove_all_entities as *const () as u32;
+    world_vt[0x34 / 4] = syn_world_remove_transient as *const () as u32;
+
+    let make_entity = |id: u32, type_ptr: u32| -> Box<[u8; 0x140]> {
+        let mut buf = Box::new([0u8; 0x140]);
+        buf[0..4].copy_from_slice(&(ent_vt.as_ptr() as u32).to_le_bytes());
+        buf[0x124..0x128].copy_from_slice(&id.to_le_bytes());
+        buf[0x128..0x12c].copy_from_slice(&type_ptr.to_le_bytes());
+        buf
+    };
+
+    let entities: Vec<Box<[u8; 0x140]>> = vec![
+        make_entity(101, unit_type.as_ptr() as u32),
+        make_entity(102, scenery_type.as_ptr() as u32),
+        make_entity(103, unit_type.as_ptr() as u32),
+        make_entity(104, scenery_type.as_ptr() as u32),
+        make_entity(105, unit_type.as_ptr() as u32),
+    ];
+    let transient_ent = make_entity(201, transient_type.as_ptr() as u32);
+    let missing_ent = make_entity(999, scenery_type.as_ptr() as u32);
+
+    let mut fake_real = FakeObject::<class::ZtWorldMgr>::new();
+    let mut fake_port = FakeObject::<class::ZtWorldMgr>::new();
+    fake_real[0] = world_vt.as_ptr() as u32;
+    fake_port[0] = world_vt.as_ptr() as u32;
+    init_pool_rb_tree(fake_real.as_ptr() as u32 + 0x8c);
+    init_pool_rb_tree(fake_port.as_ptr() as u32 + 0x8c);
+
+    // 1. addEntity(null)
+    compare(
+        &mut failures,
+        "addEntity(null)",
+        low_byte_bool(unsafe { ADD_ENTITY.vanilla()(fake_real.as_ptr() as *const u32, ptr::null()) }),
+        low_byte_bool(unsafe { ADD_ENTITY.hooked()(fake_port.as_ptr() as *const u32, ptr::null()) }),
+    );
+
+    // 2. addEntity when addToMap returns false
+    ADD_TO_MAP_RESULT.with(|c| c.set(0));
+    let real_fail = low_byte_bool(unsafe { ADD_ENTITY.vanilla()(fake_real.as_ptr() as *const u32, entities[0].as_ptr() as *const u32) });
+    let port_fail = low_byte_bool(unsafe { ADD_ENTITY.hooked()(fake_port.as_ptr() as *const u32, entities[0].as_ptr() as *const u32) });
+    compare(&mut failures, "addEntity(addToMap=false)", real_fail, port_fail);
+    compare(
+        &mut failures,
+        "addEntity(false) array empty",
+        fake_real[0x84 / 4] == fake_real[0x80 / 4],
+        fake_port[0x84 / 4] == fake_port[0x80 / 4],
+    );
+
+    // 3. addEntity for 5 entities (triggers vector growth + unit_map inserts)
+    ADD_TO_MAP_RESULT.with(|c| c.set(1));
+    EVENTS.with(|e| e.borrow_mut().clear());
+    let mut real_add_rets = Vec::new();
+    for ent in &entities {
+        real_add_rets.push(low_byte_bool(unsafe {
+            ADD_ENTITY.vanilla()(fake_real.as_ptr() as *const u32, ent.as_ptr() as *const u32)
+        }));
+    }
+    let real_add_events = EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+
+    let mut port_add_rets = Vec::new();
+    for ent in &entities {
+        port_add_rets.push(low_byte_bool(unsafe {
+            ADD_ENTITY.hooked()(fake_port.as_ptr() as *const u32, ent.as_ptr() as *const u32)
+        }));
+    }
+    let port_add_events = EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+
+    compare(&mut failures, "addEntity returns", real_add_rets, port_add_rets);
+    compare(&mut failures, "addEntity events", real_add_events, port_add_events);
+    compare(
+        &mut failures,
+        "addEntity unit_map entries",
+        read_rb_map_entries(fake_real.as_ptr() as u32 + 0x8c),
+        read_rb_map_entries(fake_port.as_ptr() as u32 + 0x8c),
+    );
+    if let Err(err) = vanilla_rbtree::rb_validate(fake_port.as_ptr() as u32 + 0x8c) {
+        failures.push(format!("port unit_map invalid after addEntity: {err}"));
+    }
+
+    // 4. removeEntity on missing entity
+    compare(
+        &mut failures,
+        "removeEntity(missing)",
+        low_byte_bool(unsafe { REMOVE_ENTITY.vanilla()(fake_real.as_ptr() as *const u32, missing_ent.as_ptr() as *const u32, false) }),
+        low_byte_bool(unsafe { REMOVE_ENTITY.hooked()(fake_port.as_ptr() as *const u32, missing_ent.as_ptr() as *const u32, false) }),
+    );
+
+    // 5. removeEntity on transient-typed entity forwards to vtable removeTransient
+    EVENTS.with(|e| e.borrow_mut().clear());
+    let r_tr = low_byte_bool(unsafe {
+        REMOVE_ENTITY.vanilla()(fake_real.as_ptr() as *const u32, transient_ent.as_ptr() as *const u32, true)
+    });
+    let r_tr_ev = EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+    let p_tr = low_byte_bool(unsafe {
+        REMOVE_ENTITY.hooked()(fake_port.as_ptr() as *const u32, transient_ent.as_ptr() as *const u32, true)
+    });
+    let p_tr_ev = EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+    compare(&mut failures, "removeEntity(transient) ret", r_tr, p_tr);
+    compare(&mut failures, "removeEntity(transient) events", r_tr_ev, p_tr_ev);
+
+    // 6. removeEntity(unit, false) and removeEntity(unit, true)
+    EVENTS.with(|e| e.borrow_mut().clear());
+    let r_rm1 = low_byte_bool(unsafe {
+        REMOVE_ENTITY.vanilla()(fake_real.as_ptr() as *const u32, entities[0].as_ptr() as *const u32, false)
+    });
+    let r_rm2 = low_byte_bool(unsafe {
+        REMOVE_ENTITY.vanilla()(fake_real.as_ptr() as *const u32, entities[2].as_ptr() as *const u32, true)
+    });
+    let r_rm_ev = EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+
+    let p_rm1 = low_byte_bool(unsafe {
+        REMOVE_ENTITY.hooked()(fake_port.as_ptr() as *const u32, entities[0].as_ptr() as *const u32, false)
+    });
+    let p_rm2 = low_byte_bool(unsafe {
+        REMOVE_ENTITY.hooked()(fake_port.as_ptr() as *const u32, entities[2].as_ptr() as *const u32, true)
+    });
+    let p_rm_ev = EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+
+    compare(&mut failures, "removeEntity rets", (r_rm1, r_rm2), (p_rm1, p_rm2));
+    compare(&mut failures, "removeEntity events", r_rm_ev, p_rm_ev);
+    compare(
+        &mut failures,
+        "removeEntity unit_map entries",
+        read_rb_map_entries(fake_real.as_ptr() as u32 + 0x8c),
+        read_rb_map_entries(fake_port.as_ptr() as u32 + 0x8c),
+    );
+
+    // 7. addTransient + removeTransient against tile (0, 0) of live world (restoring tile rect/flags afterwards).
+    let live_world = globals().ztworldmgr();
+    if live_world.tile_array != 0 && live_world.map_x_size > 0 && live_world.map_y_size > 0 {
+        let tile0 = live_world.tile_array;
+        let saved_rect: [u32; 4] = std::array::from_fn(|i| get_from_memory::<u32>(tile0 + 0x24 + i as u32 * 4));
+        let saved_flag = get_from_memory::<u8>(tile0 + 0x85);
+
+        compare(
+            &mut failures,
+            "addTransient(null)",
+            low_byte_bool(unsafe { ADD_TRANSIENT.vanilla()(fake_real.as_ptr() as *const u32, ptr::null(), tile0 as *const u32) }),
+            low_byte_bool(unsafe { ADD_TRANSIENT.hooked()(fake_port.as_ptr() as *const u32, ptr::null(), tile0 as *const u32) }),
+        );
+
+        EVENTS.with(|e| e.borrow_mut().clear());
+        let r_at = low_byte_bool(unsafe {
+            ADD_TRANSIENT.vanilla()(fake_real.as_ptr() as *const u32, transient_ent.as_ptr() as *const u32, tile0 as *const u32)
+        });
+        let r_rt = low_byte_bool(unsafe {
+            REMOVE_TRANSIENT.vanilla()(fake_real.as_ptr() as *const u32, transient_ent.as_ptr() as *const u32, true)
+        });
+        let r_tr_cycle_ev = EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+
+        let p_at = low_byte_bool(unsafe {
+            ADD_TRANSIENT.hooked()(fake_port.as_ptr() as *const u32, transient_ent.as_ptr() as *const u32, tile0 as *const u32)
+        });
+        let p_rt = low_byte_bool(unsafe {
+            REMOVE_TRANSIENT.hooked()(fake_port.as_ptr() as *const u32, transient_ent.as_ptr() as *const u32, true)
+        });
+        let p_tr_cycle_ev = EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+
+        for (i, word) in saved_rect.iter().enumerate() {
+            save_to_memory(tile0 + 0x24 + i as u32 * 4, *word);
+        }
+        save_to_memory(tile0 + 0x85, saved_flag);
+
+        compare(&mut failures, "addTransient+removeTransient rets", (r_at, r_rt), (p_at, p_rt));
+        compare(&mut failures, "addTransient+removeTransient events", r_tr_cycle_ev, p_tr_cycle_ev);
+    }
+
+    // 8. removeAllEntities(true)
+    EVENTS.with(|e| e.borrow_mut().clear());
+    unsafe { REMOVE_ALL_ENTITIES.vanilla()(fake_real.as_ptr() as *const u32, true) };
+    let r_all_ev = EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+
+    unsafe { REMOVE_ALL_ENTITIES.hooked()(fake_port.as_ptr() as *const u32, true) };
+    let p_all_ev = EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+
+    compare(&mut failures, "removeAllEntities events", r_all_ev, p_all_ev);
+    compare(
+        &mut failures,
+        "removeAllEntities array empty",
+        fake_real[0x84 / 4] == fake_real[0x80 / 4],
+        fake_port[0x84 / 4] == fake_port[0x80 / 4],
+    );
+    compare(
+        &mut failures,
+        "removeAllEntities unit_map empty",
+        fake_real[0x90 / 4],
+        fake_port[0x90 / 4],
+    );
+
+    // 9. clear() delegates to virtual removeAllEntities(true) + BFMap::clear (map_x_size == 0 -> no-op)
+    EVENTS.with(|e| e.borrow_mut().clear());
+    unsafe { CLEAR.vanilla()(fake_real.as_ptr() as *const u32) };
+    let r_clr_ev = EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+
+    unsafe { CLEAR.hooked()(fake_port.as_ptr() as *const u32) };
+    let p_clr_ev = EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()));
+    compare(&mut failures, "clear events", r_clr_ev, p_clr_ev);
+
+    // Clean up PoolAlloc buffers & RB trees.
+    let _free_real_vec = PoolVec::adopt_sized([fake_real[0x80 / 4], fake_real[0x84 / 4], fake_real[0x88 / 4]], 4);
+    let _free_port_vec = PoolVec::adopt_sized([fake_port[0x80 / 4], fake_port[0x84 / 4], fake_port[0x88 / 4]], 4);
+    destroy_pool_rb_tree(fake_real.as_ptr() as u32 + 0x8c);
+    destroy_pool_rb_tree(fake_port.as_ptr() as u32 + 0x8c);
+
+    finish_test(test_name, failures, failure_log)
+}
+
+pub(crate) fn run_bfworldmgr_lifecycle_unlocks_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFWORLDMGR_LIFECYCLE_UNLOCKS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    thread_local! {
+        static INIT_LOG: RefCell<Vec<(u32, u32)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    unsafe extern "thiscall" fn syn_init_true(this: *const u32, version: u32) -> u8 {
+        INIT_LOG.with(|l| l.borrow_mut().push((get_from_memory::<u32>(this as u32 + BFENTITY_ID_OFFSET), version)));
+        1
+    }
+    unsafe extern "thiscall" fn syn_init_false(this: *const u32, version: u32) -> u8 {
+        INIT_LOG.with(|l| l.borrow_mut().push((get_from_memory::<u32>(this as u32 + BFENTITY_ID_OFFSET), version)));
+        0
+    }
+    unsafe extern "thiscall" fn syn_get_type_null(_this: *const u32, _id: i32) -> *const i32 {
+        ptr::null()
+    }
+
+    let mut vt_true = [0u32; 32];
+    vt_true[0x70 / 4] = syn_init_true as *const () as u32;
+    let mut vt_false = [0u32; 32];
+    vt_false[0x70 / 4] = syn_init_false as *const () as u32;
+
+    let mut world_vt = [0u32; 16];
+    world_vt[0x0c / 4] = syn_get_type_null as *const () as u32;
+
+    let make_ent = |vtable: u32, id: u32| -> Box<[u8; 0x140]> {
+        let mut buf = Box::new([0u8; 0x140]);
+        buf[0..4].copy_from_slice(&vtable.to_le_bytes());
+        buf[0x124..0x128].copy_from_slice(&id.to_le_bytes());
+        buf
+    };
+
+    let e1 = make_ent(vt_true.as_ptr() as u32, 10);
+    let e2 = make_ent(vt_true.as_ptr() as u32, 20);
+    let e3 = make_ent(vt_false.as_ptr() as u32, 30);
+
+    let mut fake_real = FakeObject::<class::ZtWorldMgr>::new();
+    let mut fake_port = FakeObject::<class::ZtWorldMgr>::new();
+    fake_real[0] = world_vt.as_ptr() as u32;
+    fake_port[0] = world_vt.as_ptr() as u32;
+    init_pool_rb_tree(fake_real.as_ptr() as u32 + 0xa4);
+    init_pool_rb_tree(fake_port.as_ptr() as u32 + 0xa4);
+
+    // 1. initAfterLoad with all-true entities
+    let mut ents_all_true = [e1.as_ptr() as u32, e2.as_ptr() as u32];
+    let set_entities = |fake: &mut FakeObject<class::ZtWorldMgr>, slice: &mut [u32]| {
+        let start = slice.as_mut_ptr() as u32;
+        let end = start + (slice.len() * 4) as u32;
+        fake[0x80 / 4] = start;
+        fake[0x84 / 4] = end;
+        fake[0x88 / 4] = end;
+    };
+    set_entities(&mut fake_real, &mut ents_all_true);
+    set_entities(&mut fake_port, &mut ents_all_true);
+
+    INIT_LOG.with(|l| l.borrow_mut().clear());
+    let r_ok = low_byte_bool(unsafe { INIT_AFTER_LOAD.vanilla()(fake_real.as_ptr() as *const u32, 0x5c) });
+    let r_log = INIT_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+
+    let p_ok = low_byte_bool(unsafe { INIT_AFTER_LOAD.hooked()(fake_port.as_ptr() as *const u32, 0x5c) });
+    let p_log = INIT_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+    compare(&mut failures, "initAfterLoad(all true) ret", r_ok, p_ok);
+    compare(&mut failures, "initAfterLoad(all true) log", r_log, p_log);
+
+    // 2. initAfterLoad with a failing entity in the middle
+    let mut ents_with_false = [e1.as_ptr() as u32, e3.as_ptr() as u32, e2.as_ptr() as u32];
+    set_entities(&mut fake_real, &mut ents_with_false);
+    set_entities(&mut fake_port, &mut ents_with_false);
+
+    INIT_LOG.with(|l| l.borrow_mut().clear());
+    let r_fail = low_byte_bool(unsafe { INIT_AFTER_LOAD.vanilla()(fake_real.as_ptr() as *const u32, 0x60) });
+    let r_flog = INIT_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+
+    let p_fail = low_byte_bool(unsafe { INIT_AFTER_LOAD.hooked()(fake_port.as_ptr() as *const u32, 0x60) });
+    let p_flog = INIT_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+    compare(&mut failures, "initAfterLoad(with false) ret", r_fail, p_fail);
+    compare(&mut failures, "initAfterLoad(with false) log", r_flog, p_flog);
+
+    // 3. initUnlockedEntities clears pre-existing entries in unlocked_map
+    let r_node = vanilla_rbtree::rb_int_map_find_or_insert(fake_real.as_ptr() as u32 + 0xa4, 7777);
+    save_to_memory(r_node + 0x14, 1i32);
+    let p_node = vanilla_rbtree::rb_int_map_find_or_insert(fake_port.as_ptr() as u32 + 0xa4, 7777);
+    save_to_memory(p_node + 0x14, 1i32);
+
+    unsafe { INIT_UNLOCKED_ENTITIES.vanilla()(fake_real.as_ptr() as *const u32) };
+    unsafe { INIT_UNLOCKED_ENTITIES.hooked()(fake_port.as_ptr() as *const u32) };
+    compare(
+        &mut failures,
+        "initUnlockedEntities unlocked_map",
+        read_rb_map_entries(fake_real.as_ptr() as u32 + 0xa4),
+        read_rb_map_entries(fake_port.as_ptr() as u32 + 0xa4),
+    );
+
+    // 4. unlockEntity early-outs (id <= 0, and id already present in unlocked_map) — never touches user INI.
+    let r_pre = vanilla_rbtree::rb_int_map_find_or_insert(fake_real.as_ptr() as u32 + 0xa4, 5555);
+    save_to_memory(r_pre + 0x14, 1i32);
+    let p_pre = vanilla_rbtree::rb_int_map_find_or_insert(fake_port.as_ptr() as u32 + 0xa4, 5555);
+    save_to_memory(p_pre + 0x14, 1i32);
+
+    for id in [0, -1, -42, 5555] {
+        unsafe { UNLOCK_ENTITY.vanilla()(fake_real.as_ptr() as *const u32, id) };
+        unsafe { UNLOCK_ENTITY.hooked()(fake_port.as_ptr() as *const u32, id) };
+    }
+    compare(
+        &mut failures,
+        "unlockEntity early-outs unlocked_map",
+        read_rb_map_entries(fake_real.as_ptr() as u32 + 0xa4),
+        read_rb_map_entries(fake_port.as_ptr() as u32 + 0xa4),
+    );
+
+    // Zero stack-slice pointers before drop; destroy PoolAlloc RB trees.
+    fake_real[0x80 / 4] = 0;
+    fake_real[0x84 / 4] = 0;
+    fake_real[0x88 / 4] = 0;
+    fake_port[0x80 / 4] = 0;
+    fake_port[0x84 / 4] = 0;
+    fake_port[0x88 / 4] = 0;
+    destroy_pool_rb_tree(fake_real.as_ptr() as u32 + 0xa4);
+    destroy_pool_rb_tree(fake_port.as_ptr() as u32 + 0xa4);
 
     finish_test(test_name, failures, failure_log)
 }

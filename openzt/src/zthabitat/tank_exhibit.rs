@@ -827,7 +827,7 @@ impl ZTTankExhibit {
         if world == 0 {
             return false;
         }
-        if !low_byte_bool(unsafe { ADD_TRANSIENT.original()(world as *const u32, entity as *const u32, tile as *const u32) }) {
+        if !low_byte_bool(unsafe { ADD_TRANSIENT.hooked()(world as *const u32, entity as *const u32, tile as *const u32) }) {
             return false;
         }
         unsafe { call_vtable_slot_with_u8(entity, ENTITY_VALIDATE_POSITION_VTABLE_OFFSET, 1) };

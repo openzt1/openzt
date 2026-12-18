@@ -10840,7 +10840,7 @@ pub(crate) fn run_zthabitatmgr_remove_all_habitats_live_test(failure_log: &mut O
         // Vanilla's own order (`ZTWorldMgr::clear`): entities and the tile map go first, habitats second. Skipping
         // this leaves tank filters pointing at freed tanks, and the next load's entity removal crashes in
         // `ZTTankFilter::removeFromMap`.
-        unsafe { openzt_detour::generated::bfworldmgr::CLEAR.original()(globals().ztworldmgr_ptr() as *const u32) };
+        unsafe { openzt_detour::generated::bfworldmgr::CLEAR.hooked()(globals().ztworldmgr_ptr() as *const u32) };
         run(mgr_ptr);
 
         let habitat_mgr = globals().zthabitatmgr();
@@ -10914,7 +10914,7 @@ pub(crate) fn run_zthabitatmgr_clear_live_test(failure_log: &mut Option<std::fs:
         let mgr_ptr = globals().zthabitatmgr_ptr() as u32;
         let habitat_count = globals().zthabitatmgr().exhibit_array().len();
 
-        unsafe { openzt_detour::generated::bfworldmgr::CLEAR.original()(globals().ztworldmgr_ptr() as *const u32) };
+        unsafe { openzt_detour::generated::bfworldmgr::CLEAR.hooked()(globals().ztworldmgr_ptr() as *const u32) };
         // Pin the vector's own bounds only after the world clear, which does not touch them.
         let begin_before: u32 = get_from_memory(base + RVA_LOADED_HABITAT_RECORDS_BEGIN);
         let end_before: u32 = get_from_memory(base + RVA_LOADED_HABITAT_RECORDS_END);

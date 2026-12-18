@@ -2245,7 +2245,7 @@ impl ZTHabitatMgr {
                     if self.get_tank(tile_b_ptr) == 0 {
                         swap_fence_positions(world_map_ptr, fence_a, fence_b);
                     } else {
-                        unsafe { BFWORLDMGR_REMOVE_ENTITY.original()(world_map_ptr as *const u32, fence_a as *const u32, true) };
+                        unsafe { BFWORLDMGR_REMOVE_ENTITY.hooked()(world_map_ptr as *const u32, fence_a as *const u32, true) };
                         fence_a = ZTHabitatMgr::create_double_fence(fence_b);
                     }
                 }
@@ -2428,7 +2428,7 @@ impl ZTHabitatMgr {
         unsafe { BFENTITY_SET_WORLD_POS.hooked()(new_fence_ptr as *const u32, &world_pos as *const IVec3) };
         save_to_memory(new_fence_ptr + 0x12c, direction);
 
-        unsafe { BFWORLDMGR_ADD_ENTITY.original()(world_map_ptr as *const u32, new_fence_ptr as *const u32) };
+        unsafe { BFWORLDMGR_ADD_ENTITY.hooked()(world_map_ptr as *const u32, new_fence_ptr as *const u32) };
 
         let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() };
         let base = get_module_base("zoo.exe") as u32;

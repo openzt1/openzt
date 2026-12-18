@@ -572,6 +572,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFMAP_LIVE", run: tests::bfmap::run_bfmap_live_test },
             RegisteredTest { name: "BFWORLDMGR_LOOKUPS_LIVE", run: tests::bfworldmgr::run_bfworldmgr_lookups_live_test },
             RegisteredTest { name: "BFWORLDMGR_TYPES_MUTATORS_LIVE", run: tests::bfworldmgr::run_bfworldmgr_types_mutators_live_test },
+            RegisteredTest { name: "BFWORLDMGR_MEMBERSHIP_LIVE", run: tests::bfworldmgr::run_bfworldmgr_membership_live_test },
+            RegisteredTest { name: "BFWORLDMGR_LIFECYCLE_UNLOCKS_LIVE", run: tests::bfworldmgr::run_bfworldmgr_lifecycle_unlocks_live_test },
             RegisteredTest { name: "BFPATHFINDER_STORAGE", run: tests::bfpathfinder::run_bfpathfinder_storage_test },
             RegisteredTest { name: "BFPATHFINDER_MAKE_ID", run: tests::bfpathfinder::run_bfpathfinder_make_id_test },
             RegisteredTest { name: "BFPATHFINDER_FAILURE_CACHE", run: tests::bfpathfinder::run_bfpathfinder_failure_cache_test },

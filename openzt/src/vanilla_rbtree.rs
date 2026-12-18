@@ -444,6 +444,17 @@ fn rb_lower_bound_int(container: u32, key: i32) -> u32 {
     candidate
 }
 
+/// The node of a map keyed by signed `int` at `container` whose key equals `key`, or `None` when absent.
+pub fn rb_int_map_find(container: u32, key: i32) -> Option<u32> {
+    let head: u32 = get_from_memory(container);
+    let candidate = rb_lower_bound_int(container, key);
+    if candidate != head && rb_key(candidate) as i32 == key {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
 /// `map<int, T>::operator[]`'s insert half over a map with `0x18`-byte nodes (`ZTPathType`'s shape map at `+0x16c`):
 /// the node for the signed key, inserting a zero-valued node from `PoolAlloc` when absent. Keys order as signed ints, as
 /// `std::less<int>` does; [`rb_map_find_or_insert`] orders unsigned (pointer keys).
