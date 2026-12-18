@@ -3719,7 +3719,7 @@ impl ZTHabitat {
 
         let world_ptr = globals().ztworldmgr_ptr() as u32;
         let kind_of_type = |type_id: i32| -> u32 {
-            let type_ptr = unsafe { BFWORLDMGR_GET_TYPE.original()(world_ptr as *const u32, type_id) } as u32;
+            let type_ptr = unsafe { BFWORLDMGR_GET_TYPE.hooked()(world_ptr as *const u32, type_id) } as u32;
             unsafe { call_entity_vtable_u32_noargs(type_ptr, 0x20) }
         };
         let tracked_kinds = [kind_of_type(0x138e), kind_of_type(0x138f), kind_of_type(0x1398)];
@@ -7044,7 +7044,7 @@ impl ZTHabitat {
     /// Whether `fence_ptr` is a live world entity (`BFWorldMgr::verifyEntity`, `0x00443ffa`).
     fn is_live_world_entity(fence_ptr: u32) -> bool {
         let world_ptr = globals().ztworldmgr_ptr() as *const u32;
-        unsafe { BFWORLDMGR_VERIFY_ENTITY_0.original()(world_ptr, fence_ptr as *const u32) != 0 }
+        unsafe { BFWORLDMGR_VERIFY_ENTITY_0.hooked()(world_ptr, fence_ptr as *const u32) != 0 }
     }
 
     /// Ports `ZTHabitat::addShowPortal` (`ADD_SHOW_PORTAL`, `0x005ab354`, `ZTHabitat_addShowPortal.c`):

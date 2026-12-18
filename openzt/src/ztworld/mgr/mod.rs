@@ -12,8 +12,22 @@ use crate::lua_fn;
 use crate::util::{get_from_memory, ref_from_memory};
 use crate::ztworld::entity::{read_zt_entity_from_memory, BFEntity, ZTAnimal, ZTEntityClass, ZTEntityWithPtr, ZTEntityTypeWithPtr, ZTUnitData};
 
+pub mod types_and_lookups;
 pub mod ztworldmgr;
 pub use ztworldmgr::*;
+
+/// Installs all `BFWorldMgr`/`ZTWorldMgr` method detours (called by both `ztworld::mgr::init()`
+/// and `reimplementation_tests::init()`).
+pub fn init_detours() {
+    types_and_lookups::init_detours();
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod live_support {
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        super::types_and_lookups::detour_status()
+    }
+}
 
 // Note: The three geometry hook modules below (`hooks_ztunit`, `hooks_ztanimal`, `hooks_ztworldmgr`)
 // target `ZTUnit::getFootprint`, `ZTAnimal::getFootprint`, and `BFMap::getNeighbor`/`BFMap::tileToWorld`
@@ -176,6 +190,7 @@ pub fn init() {
         }
     );
 
+    init_detours();
     unsafe {
         hooks_ztworldmgr::init_detours().unwrap();
         hooks_ztunit::init_detours().unwrap();

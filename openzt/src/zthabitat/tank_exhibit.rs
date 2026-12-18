@@ -803,7 +803,7 @@ impl ZTTankExhibit {
 
         let mut found = [0u32; 3];
         unsafe {
-            FIND_TYPES.original()(
+            FIND_TYPES.hooked()(
                 world as *const u32,
                 found.as_mut_ptr() as *const u32,
                 category.as_ptr(),
@@ -863,7 +863,7 @@ impl ZTTankExhibit {
         let mut element = self.sparkle_entity_ids_begin;
         while element != self.sparkle_entity_ids_end {
             let id = get_from_memory::<u32>(element);
-            let entity = unsafe { GET_ENTITY_REVERSE.original()(world as *const u32, id as i32, false) };
+            let entity = unsafe { GET_ENTITY_REVERSE.hooked()(world as *const u32, id as i32, false) };
             if entity != 0 {
                 unsafe { Self::retire_entity(entity, true) };
             }
@@ -1479,7 +1479,7 @@ impl ZTTankExhibit {
 
     /// The entity `id` names (`ZTWorldMgr` vtable `+0x24`, `getEntity(id, true)`), or `0`.
     fn entity_by_id(id: i32) -> u32 {
-        unsafe { GET_ENTITY.original()(Self::world_ptr() as *const u32, id, true) as u32 }
+        unsafe { GET_ENTITY.hooked()(Self::world_ptr() as *const u32, id, true) as u32 }
     }
 
     /// Runs `f` on every live `ZTTankWall` entity whose id is in the wall vector (`+0x178`..`+0x17c`; the

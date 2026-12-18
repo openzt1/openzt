@@ -1612,7 +1612,7 @@ impl ZTHabitatMgr {
     pub(crate) fn temp_keeper_for_pathfinding(&self, is_tank: bool) -> Option<u32> {
         let world_ptr = globals().ztworldmgr_ptr() as u32;
         let type_id: i32 = if is_tank { 0x2550 } else { 0x251c };
-        let type_ptr = unsafe { BFWORLDMGR_GET_TYPE.original()(world_ptr as *const u32, type_id) } as u32;
+        let type_ptr = unsafe { BFWORLDMGR_GET_TYPE.hooked()(world_ptr as *const u32, type_id) } as u32;
         if type_ptr == 0 || !unsafe { type_check(type_ptr, RVA_KEEPER_TYPE_CHECK_ARG) } {
             return None;
         }
@@ -1685,7 +1685,7 @@ impl ZTHabitatMgr {
         let replace_fence = self.pending_replace_fence_ptr;
         if replace_fence != 0 {
             let world_ptr = globals().ztworldmgr_ptr() as *const u32;
-            let valid = unsafe { BFWORLDMGR_VERIFY_ENTITY_0.original()(world_ptr, replace_fence as *const u32) } != 0;
+            let valid = unsafe { BFWORLDMGR_VERIFY_ENTITY_0.hooked()(world_ptr, replace_fence as *const u32) } != 0;
             if valid {
                 let replaced = self.replace_fence_with_gate(replace_fence);
                 let habitat_ptr = self.pending_replace_habitat_ptr;
@@ -3881,7 +3881,7 @@ impl ZTHabitatMgr {
             let entrance_tile = get_from_memory::<BFTile>(entrance_tile_ptr);
             let fence = ZTHabitat::fence_slot_by_index(&entrance_tile, (entrance_rotation / 2) as i32);
             let world_ptr = globals().ztworldmgr_ptr() as *const u32;
-            if fence != 0 && unsafe { BFWORLDMGR_VERIFY_ENTITY_0.original()(world_ptr, fence as *const u32) } != 0 {
+            if fence != 0 && unsafe { BFWORLDMGR_VERIFY_ENTITY_0.hooked()(world_ptr, fence as *const u32) } != 0 {
                 write_live!(self, pending_gate_fence_ptr, fence);
                 write_live!(habitat, entrance_tile_ptr, 0);
                 write_live!(habitat, entrance_rotation, u32::MAX);

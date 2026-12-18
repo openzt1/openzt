@@ -71,7 +71,7 @@ pub fn do_current_item(this: u32, unit_id: u32) -> i32 {
     }
 
     let world = globals().ztworldmgr_ptr() as *const u32;
-    let unit_ptr = unsafe { GET_UNIT.original()(world, unit_id as i32) };
+    let unit_ptr = unsafe { GET_UNIT.hooked()(world, unit_id as i32) };
     if unit_ptr == 0 {
         return -1;
     }
@@ -171,7 +171,7 @@ pub fn validate_item(this: u32, index: u16) -> i32 {
     let unit_numeric_id = get_from_memory::<u32>(first_node + 0x8);
 
     let world = globals().ztworldmgr_ptr() as *const u32;
-    let unit_ptr = unsafe { GET_UNIT.original()(world, unit_numeric_id as i32) };
+    let unit_ptr = unsafe { GET_UNIT.hooked()(world, unit_numeric_id as i32) };
     if unit_ptr == 0 || !unsafe { entity_type_matches(unit_ptr, RVA_SHOW_TRICK_TYPE_CHECK) } {
         return 0;
     }
@@ -215,7 +215,7 @@ pub fn stop_with_id(this: u32, new_script_id: u16) {
             save_to_memory(this + 0x4, new_script_id);
             save_to_memory(this + 0x8, script_type);
             let world = globals().ztworldmgr_ptr() as *const u32;
-            let unit_type_ptr = unsafe { GET_TYPE.original()(world, script_type as i32) } as u32;
+            let unit_type_ptr = unsafe { GET_TYPE.hooked()(world, script_type as i32) } as u32;
             if unit_type_ptr != 0 && unsafe { type_check(unit_type_ptr, RVA_ANIMAL_TYPE_CHECK) } {
                 save_to_memory(this + 0xc, 0x2550u32);
             }
@@ -336,7 +336,7 @@ pub fn start(this: u32) -> u32 {
 
     save_to_memory(this + 0x8, script_type);
     let world = globals().ztworldmgr_ptr() as *const u32;
-    let unit_type_ptr = unsafe { GET_TYPE.original()(world, script_type as i32) } as u32;
+    let unit_type_ptr = unsafe { GET_TYPE.hooked()(world, script_type as i32) } as u32;
     if unit_type_ptr != 0 && unsafe { type_check(unit_type_ptr, RVA_ANIMAL_TYPE_CHECK) } {
         save_to_memory(this + 0xc, 0x2550u32);
     }

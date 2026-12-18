@@ -195,6 +195,7 @@ pub fn init() {
         crate::ztpath::init();
         crate::zttankfilter::init();
         crate::bfmap::init();
+        crate::ztworld::mgr::init_detours();
         crate::bfpathfinder::init();
         crate::bfgoal::init();
         crate::bfunit::init();

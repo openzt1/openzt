@@ -32,7 +32,7 @@ pub fn get_scheduled_show_script(this: u32) -> u16 {
 pub fn get_scheduled_show_keeper_type(this: u32) -> u32 {
     let unit_type_id = scheduled_unit_type_id(this);
     let world = globals().ztworldmgr_ptr() as *const u32;
-    let type_ptr = unsafe { GET_TYPE.original()(world, unit_type_id as i32) } as u32;
+    let type_ptr = unsafe { GET_TYPE.hooked()(world, unit_type_id as i32) } as u32;
     if type_ptr != 0 && unsafe { super::super::show::type_check(type_ptr, super::super::show::RVA_ANIMAL_TYPE_CHECK) } {
         0x2550
     } else {

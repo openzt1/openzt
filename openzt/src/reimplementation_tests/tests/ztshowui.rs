@@ -93,7 +93,7 @@ pub(crate) fn run_ztshowui_fill_trick_lists_live_test(failure_log: &mut Option<s
         .unwrap_or(0);
     let (unit_type_ptr, source_unit_id) = if committed_unit_type_id != 0 {
         let world = globals().ztworldmgr_ptr() as *const u32;
-        let ptr = unsafe { BFWORLDMGR_GET_TYPE.original()(world, committed_unit_type_id as i32) } as u32;
+        let ptr = unsafe { BFWORLDMGR_GET_TYPE.hooked()(world, committed_unit_type_id as i32) } as u32;
         (ptr, committed_unit_type_id)
     } else if let Some((trick_unit_ptr, trick_unit_id)) = find_real_trick_eligible_unit() {
         (get_from_memory::<u32>(trick_unit_ptr + 0x128), trick_unit_id)
