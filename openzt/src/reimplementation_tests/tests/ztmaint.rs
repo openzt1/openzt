@@ -11,23 +11,27 @@ use openzt_detour::generated::{
     bfentity::UPDATE as BFENTITY_UPDATE,
     standalone::OPERATOR_NEW,
     ztguest::F_ROUTINE,
-    ztmaint::{FINISH_TASK, FIND_FENCE_TO_FIX_ON_TILE, IS_TARGETED, IS_TASK_AVAILABLE},
+    ztmaint::{FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE},
+    ztworldmgr::{ADD_TO_OBJECT_LIST, GET_OBJECT_LIST_OBJECTS, REMOVE_FROM_OBJECT_LIST},
 };
 
 use super::ztkeeper::{goals_find_predator, goals_goal_set, install_goals_hook, GOALS_INTERCEPT, GOALS_LOG, GOALS_PREDATOR};
 use crate::{
     globals::{get_module_base, globals},
     reimplementation_tests::{
+        fake_object::{class, global, FakeObject, GlobalOverride},
         harness::{finish_test, write_success_line},
         io_redirect,
     },
-    util::{get_from_memory, save_to_memory},
+    util::{get_from_memory, low_byte_bool, save_to_memory},
+    vanilla_string::VanillaString,
     ztkeeper::{self, unit_offsets},
     ztmaint::{
         live_support::{self, real},
-        task_offsets, ZTMaint, CURRENT_TASK_OFFSET, FIELD_0X294_OFFSET, FIELD_0X298_OFFSET, FIELD_0X2A0_OFFSET, MAINT_SIZE, MAINT_VTABLE_RVA,
-        TIMER_OFFSET,
+        task_offsets, ZTMaint, CURRENT_TASK_OFFSET, FIELD_0X294_OFFSET, FIELD_0X298_OFFSET, FIELD_0X2A0_OFFSET, MAINT_SIZE, MAINT_TYPE_TAG_RVA,
+        MAINT_VTABLE_RVA, TIMER_OFFSET,
     },
+    ztscenerysubtypes::FOOD_TAG_RVA,
 };
 
 const VTABLE_SLOTS: u32 = 204;
@@ -1340,4 +1344,262 @@ pub(crate) fn run_ztmaint_perf_compare_live_test(failure_log: &mut Option<std::f
     } else {
         finish_test(test_name, failures, failure_log)
     }
+}
+
+/// `ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD_LIVE`: compares vanilla and ported `ZTMaint::isMatchingEntityInWorld`
+/// (`0x004a2408`) across seeded object lists, fake `ZTFood`/`ZTScenery` entities and a fake 4x4 habitat tile grid,
+/// covering: no list, empty list, list with wrong name, non-food match (`param_2` false/true, non-world vs world
+/// habitat, null tile), food match (`param_2` false/true), and the `"objectsotherpoo"` world-entity-vector `ZTFood`
+/// scan (out of zoo, null habitat, occupied exhibit, targeted tile, empty exhibit, world habitat, wrong name).
+pub(crate) fn run_ztmaint_is_matching_entity_in_world_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    const GRID_W: usize = 4;
+    const GRID_H: usize = 4;
+    const TILE_STRIDE: usize = 0x8c;
+    const MAP_OFFSET: u32 = 0x8;
+    const MAP_WIDTH: u32 = 0x2c;
+    const MAP_HEIGHT: u32 = 0x30;
+    const MAP_TILES: u32 = 0x38;
+    const WORLD_ENTITIES_BEGIN: u32 = 0x80;
+    const WORLD_ENTITIES_END: u32 = 0x84;
+    const HABITATMGR_GRID: u32 = 0x28;
+    const TILE_X: u32 = 0x34;
+    const TILE_Y: u32 = 0x38;
+    const TILE_FLAGS: u32 = 0x83;
+    const ENTITY_POS_X: u32 = 0x114;
+    const ENTITY_POS_Y: u32 = 0x118;
+    const ENTITY_TYPE: u32 = 0x128;
+    const HABITAT_IS_WORLD: u32 = 0x2c;
+
+    unsafe extern "thiscall" fn fake_is_cast_food(_this: u32, tag: u32) -> bool {
+        tag == base() + FOOD_TAG_RVA
+    }
+    unsafe extern "thiscall" fn fake_is_cast_maint(_this: u32, tag: u32) -> bool {
+        tag == base() + MAINT_TYPE_TAG_RVA
+    }
+    unsafe extern "thiscall" fn fake_is_cast_other(_this: u32, _tag: u32) -> bool {
+        false
+    }
+    unsafe extern "thiscall" fn fake_get_habitat_from_tile(_this: u32, tile: u32) -> u32 {
+        if tile == 0 {
+            return 0;
+        }
+        let hab_mgr: u32 = get_from_memory(base() + crate::ztworld::mgr::statics::GLOBAL_ZTHABITATMGR_RVA);
+        if hab_mgr == 0 {
+            return 0;
+        }
+        let tx = get_from_memory::<i32>(tile + TILE_X);
+        let ty = get_from_memory::<i32>(tile + TILE_Y);
+        let grid_base = get_from_memory::<u32>(hab_mgr + HABITATMGR_GRID);
+        let col_ptr = get_from_memory::<u32>(grid_base.wrapping_add((tx * 0xc) as u32));
+        get_from_memory::<u32>(col_ptr.wrapping_add((ty * 0x28) as u32))
+    }
+
+    let test_name = "ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    // Fake world + 4x4 map + 4x4 habitat grid.
+    let world_buf = FakeObject::<class::ZtWorldMgr>::new();
+    let hab_mgr_buf = FakeObject::<class::ZtHabitatMgr>::new();
+    let mut tiles = Box::new([0u8; GRID_W * GRID_H * TILE_STRIDE]);
+    let mut hab_grid_cols = Box::new([0u32; GRID_W * 3]);
+    let mut hab_grid_cells = Box::new([0u32; GRID_W * GRID_H * 10]);
+
+    let tiles_base = tiles.as_mut_ptr() as u32;
+    for x in 0..GRID_W {
+        for y in 0..GRID_H {
+            let tile_addr = tiles_base + ((y * GRID_W + x) * TILE_STRIDE) as u32;
+            save_to_memory(tile_addr + TILE_X, x as i32);
+            save_to_memory(tile_addr + TILE_Y, y as i32);
+            save_to_memory(tile_addr + TILE_FLAGS, 0x40u8);
+        }
+    }
+    let map_addr = world_buf.addr() + MAP_OFFSET;
+    save_to_memory(map_addr + MAP_WIDTH, GRID_W as u32);
+    save_to_memory(map_addr + MAP_HEIGHT, GRID_H as u32);
+    save_to_memory(map_addr + MAP_TILES, tiles_base);
+
+    let cells_base = hab_grid_cells.as_ptr() as u32;
+    for x in 0..GRID_W {
+        hab_grid_cols[x * 3] = cells_base + (x * GRID_H * 0x28) as u32;
+    }
+    save_to_memory(hab_mgr_buf.addr() + HABITATMGR_GRID, hab_grid_cols.as_ptr() as u32);
+
+    // Install globals after the backing buffers so Drop restores the originals first.
+    let _world_override = GlobalOverride::install(global::ZT_WORLD_MGR, &world_buf);
+    let _hab_mgr_override = GlobalOverride::install(global::ZT_HABITAT_MGR, &hab_mgr_buf);
+
+    // Fake habitats: (0,0) = empty exhibit, (1,0) = world habitat, (2,0) = occupied exhibit, (3,0) = null habitat.
+    let empty_exhibit_hab = FakeObject::<class::ZtHabitat>::new();
+    let world_hab = FakeObject::<class::ZtHabitat>::new();
+    save_to_memory(world_hab.addr() + HABITAT_IS_WORLD, 1u8);
+    unsafe { (*(world_hab.addr() as *mut crate::zthabitat::habitat::ZTHabitat)).num_animals = 3 };
+    let occupied_exhibit_hab = FakeObject::<class::ZtHabitat>::new();
+    unsafe { (*(occupied_exhibit_hab.addr() as *mut crate::zthabitat::habitat::ZTHabitat)).num_animals = 2 };
+
+    hab_grid_cells[0] = empty_exhibit_hab.addr(); // (0, 0)
+    hab_grid_cells[GRID_H * 10] = world_hab.addr(); // (1, 0)
+    hab_grid_cells[2 * GRID_H * 10] = occupied_exhibit_hab.addr(); // (2, 0)
+    // (3, 0) remains 0 (null habitat).
+
+    // Fake entity types + vtables.
+    let mut food_type_vt = Box::new([0u32; 0x24 / 4]);
+    food_type_vt[0x1c / 4] = fake_is_cast_food as *const () as u32;
+    let food_type = FakeObject::<class::AnyEntityType>::new();
+    save_to_memory(food_type.addr(), food_type_vt.as_ptr() as u32);
+
+    let mut maint_type_vt = Box::new([0u32; 0x24 / 4]);
+    maint_type_vt[0x1c / 4] = fake_is_cast_maint as *const () as u32;
+    let maint_type = FakeObject::<class::AnyEntityType>::new();
+    save_to_memory(maint_type.addr(), maint_type_vt.as_ptr() as u32);
+
+    let mut other_type_vt = Box::new([0u32; 0x24 / 4]);
+    other_type_vt[0x1c / 4] = fake_is_cast_other as *const () as u32;
+    let other_type = FakeObject::<class::AnyEntityType>::new();
+    save_to_memory(other_type.addr(), other_type_vt.as_ptr() as u32);
+
+    // Fake worker + another worker for isTargeted.
+    let mut worker_vt = Box::new([0u32; VTABLE_SLOTS as usize]);
+    worker_vt[0x248 / 4] = fake_get_habitat_from_tile as *const () as u32;
+    let worker = FakeObject::<class::ZtMaint>::new();
+    save_to_memory(worker.addr(), worker_vt.as_ptr() as u32);
+    save_to_memory(worker.addr() + ENTITY_TYPE, maint_type.addr());
+
+    let other_worker = FakeObject::<class::ZtMaint>::new();
+    save_to_memory(other_worker.addr(), worker_vt.as_ptr() as u32);
+    save_to_memory(other_worker.addr() + ENTITY_TYPE, maint_type.addr());
+
+    let scenery_ent = FakeObject::<class::ZtScenery>::new();
+    save_to_memory(scenery_ent.addr() + ENTITY_TYPE, other_type.addr());
+
+    let food_ent = FakeObject::<class::ZtFood>::new();
+    save_to_memory(food_ent.addr() + ENTITY_TYPE, food_type.addr());
+
+    let set_pos = |ent: u32, tx: i32, ty: i32| {
+        save_to_memory(ent + ENTITY_POS_X, tx * 64 + 32);
+        save_to_memory(ent + ENTITY_POS_Y, ty * 64 + 32);
+    };
+    let tile_addr = |tx: usize, ty: usize| tiles_base + ((ty * GRID_W + tx) * TILE_STRIDE) as u32;
+
+    // Temporary entity list for `ZTMaint::isTargeted` (restored before exit).
+    let original_entity_list: u32 = get_from_memory(base() + ENTITY_LIST_RVA);
+    let fake_entity_list = make_list(&[other_worker.addr()]);
+    save_to_memory(base() + ENTITY_LIST_RVA, fake_entity_list);
+
+    let check = |failures: &mut Vec<String>, label: &str, name_bytes: &[u8], param_2: u32, expected: bool| {
+        let name = VanillaString::from_bytes(name_bytes);
+        let real_val = low_byte_bool(unsafe { IS_MATCHING_ENTITY_IN_WORLD.vanilla()(worker.addr() as *const i32, name.as_ptr() as *const u8, param_2) });
+        let port_val = low_byte_bool(unsafe { IS_MATCHING_ENTITY_IN_WORLD.hooked()(worker.addr() as *const i32, name.as_ptr() as *const u8, param_2) });
+        if real_val != port_val {
+            failures.push(format!("{label}: real {real_val} != port {port_val}"));
+        } else if port_val != expected {
+            failures.push(format!("{label}: got {port_val}, expected {expected}"));
+        }
+    };
+
+    // 1. No list.
+    check(&mut failures, "no_list(false)", b"__openzt_1b_nolist__", 0, false);
+    check(&mut failures, "no_list(true)", b"__openzt_1b_nolist__", 1, false);
+
+    // 2. Seeded object list: empty vector, wrong name, and match cases.
+    let seeded_key = b"__openzt_1b_seeded__";
+    let seeded_str = VanillaString::from_bytes(seeded_key);
+    set_pos(scenery_ent.addr(), 0, 0); // non-world habitat
+    unsafe { ADD_TO_OBJECT_LIST.hooked()(seeded_str.as_ptr() as *const u8, scenery_ent.addr()) };
+
+    // 2a. Explicitly empty vector in map (temporarily set end = begin).
+    let vec_ptr = unsafe { GET_OBJECT_LIST_OBJECTS.hooked()(seeded_str.as_ptr() as *const u8) };
+    if vec_ptr == 0 {
+        failures.push("seeded object list returned null".to_string());
+    } else {
+        let saved_end: u32 = get_from_memory(vec_ptr + 4);
+        let vec_begin: u32 = get_from_memory(vec_ptr);
+        save_to_memory(vec_ptr + 4, vec_begin);
+        check(&mut failures, "empty_list(false)", seeded_key, 0, false);
+        check(&mut failures, "empty_list(true)", seeded_key, 1, false);
+        save_to_memory(vec_ptr + 4, saved_end);
+    }
+
+    // 2b. List exists, wrong name queried.
+    check(&mut failures, "wrong_name(false)", b"__openzt_1b_wrong__", 0, false);
+    check(&mut failures, "wrong_name(true)", b"__openzt_1b_wrong__", 1, false);
+
+    // 2c. Non-food match on non-world habitat (including upper-byte garbage in param_2).
+    check(&mut failures, "scenery_nonworld(false)", seeded_key, 0, true);
+    check(&mut failures, "scenery_nonworld(garbage_false)", seeded_key, 0xDEAD_BE00, true);
+    check(&mut failures, "scenery_nonworld(true)", seeded_key, 1, false);
+    check(&mut failures, "scenery_nonworld(garbage_true)", seeded_key, 0xDEAD_BE01, false);
+
+    // 2d. Non-food match on world habitat.
+    set_pos(scenery_ent.addr(), 1, 0);
+    check(&mut failures, "scenery_world(false)", seeded_key, 0, true);
+    check(&mut failures, "scenery_world(true)", seeded_key, 1, true);
+
+    // 2e. Non-food match with null tile (out of map bounds).
+    set_pos(scenery_ent.addr(), -2, -2);
+    check(&mut failures, "scenery_null_tile(false)", seeded_key, 0, true);
+    check(&mut failures, "scenery_null_tile(true)", seeded_key, 1, false);
+
+    // 2f. Food match in object list on non-world habitat.
+    unsafe {
+        REMOVE_FROM_OBJECT_LIST.hooked()(seeded_str.as_ptr() as *const u8, scenery_ent.addr() as i32);
+        ADD_TO_OBJECT_LIST.hooked()(seeded_str.as_ptr() as *const u8, food_ent.addr());
+    }
+    set_pos(food_ent.addr(), 0, 0);
+    check(&mut failures, "food_in_list(false)", seeded_key, 0, true);
+    check(&mut failures, "food_in_list(true)", seeded_key, 1, true);
+
+    // Remove seeded key and verify it returns false again.
+    unsafe { REMOVE_FROM_OBJECT_LIST.hooked()(seeded_str.as_ptr() as *const u8, food_ent.addr() as i32) };
+    check(&mut failures, "after_remove(false)", seeded_key, 0, false);
+    check(&mut failures, "after_remove(true)", seeded_key, 1, false);
+
+    // 3. `"objectsotherpoo"` world-entity-vector scan for ZTFood.
+    let world_entities = [0u32, scenery_ent.addr(), food_ent.addr()];
+    let ent_begin = world_entities.as_ptr() as u32;
+    let ent_end = ent_begin + (world_entities.len() * 4) as u32;
+    save_to_memory(world_buf.addr() + WORLD_ENTITIES_BEGIN, ent_begin);
+    save_to_memory(world_buf.addr() + WORLD_ENTITIES_END, ent_end);
+
+    // 3a. Food on out-of-zoo tile -> false.
+    set_pos(food_ent.addr(), 0, 0);
+    save_to_memory(tile_addr(0, 0) + TILE_FLAGS, 0u8);
+    check(&mut failures, "poo_out_of_zoo(false)", b"objectsotherpoo", 0, false);
+    check(&mut failures, "poo_out_of_zoo(true)", b"objectsotherpoo", 1, false);
+    save_to_memory(tile_addr(0, 0) + TILE_FLAGS, 0x40u8);
+
+    // 3b. Food on in-zoo tile with null habitat (3, 0) -> false.
+    set_pos(food_ent.addr(), 3, 0);
+    check(&mut failures, "poo_null_hab(false)", b"objectsotherpoo", 0, false);
+    check(&mut failures, "poo_null_hab(true)", b"objectsotherpoo", 1, false);
+
+    // 3c. Food on occupied non-world exhibit (2, 0) -> false.
+    set_pos(food_ent.addr(), 2, 0);
+    check(&mut failures, "poo_occupied_exhibit(false)", b"objectsotherpoo", 0, false);
+    check(&mut failures, "poo_occupied_exhibit(true)", b"objectsotherpoo", 1, false);
+
+    // 3d. Food on empty exhibit (0, 0), tile targeted by other_worker -> false.
+    set_pos(food_ent.addr(), 0, 0);
+    save_to_memory(other_worker.addr() + unit_offsets::TARGET_TILE, tile_addr(0, 0));
+    check(&mut failures, "poo_targeted(false)", b"objectsotherpoo", 0, false);
+    check(&mut failures, "poo_targeted(true)", b"objectsotherpoo", 1, false);
+
+    // 3e. Food on empty exhibit (0, 0), untargeted -> true.
+    save_to_memory(other_worker.addr() + unit_offsets::TARGET_TILE, 0u32);
+    check(&mut failures, "poo_empty_exhibit(false)", b"objectsotherpoo", 0, true);
+    check(&mut failures, "poo_empty_exhibit(true)", b"objectsotherpoo", 1, true);
+
+    // 3f. Food on world habitat (1, 0) with num_animals > 0, untargeted -> true.
+    set_pos(food_ent.addr(), 1, 0);
+    check(&mut failures, "poo_world_hab(false)", b"objectsotherpoo", 0, true);
+    check(&mut failures, "poo_world_hab(true)", b"objectsotherpoo", 1, true);
+
+    // 3g. Non-poo query ignores world-entity-vector food.
+    check(&mut failures, "non_poo_ignores_food(false)", b"objectsothertrash", 0, false);
+    check(&mut failures, "non_poo_ignores_food(true)", b"objectsothertrash", 1, false);
+
+    save_to_memory(world_buf.addr() + WORLD_ENTITIES_BEGIN, 0u32);
+    save_to_memory(world_buf.addr() + WORLD_ENTITIES_END, 0u32);
+    save_to_memory(base() + ENTITY_LIST_RVA, original_entity_list);
+
+    finish_test(test_name, failures, failure_log)
 }

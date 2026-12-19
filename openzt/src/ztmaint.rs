@@ -20,16 +20,19 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfcoggoal::SET_ID as COG_GOAL_SET_ID,
-    bfentity::UPDATE as BFENTITY_UPDATE,
+    bfentity::{GET_TILE as BFENTITY_GET_TILE, UPDATE as BFENTITY_UPDATE},
     bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
+    bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztfence::IS_WORTH_FIXING as ZTFENCE_IS_WORTH_FIXING,
     ztguest::F_ROUTINE,
+    zthabitat::GET_NUM_ANIMALS_0 as ZTHABITAT_GET_NUM_ANIMALS,
     ztmaint::{
-        FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, INIT_STATUS_VARS, IS_TARGETED, IS_TASK_AVAILABLE, LOAD, REMOVE_FROM_MAP, SAVE, SET_NEW_TASK, UPDATE,
-        UPDATE_GOALS,
+        FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, INIT_STATUS_VARS, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE, LOAD, REMOVE_FROM_MAP,
+        SAVE, SET_NEW_TASK, UPDATE, UPDATE_GOALS,
     },
     ztmainttaskpool::{CLEAR, GET_EVENTS, LISTEN},
+    ztworldmgr::GET_OBJECT_LIST_OBJECTS as ZTWORLDMGR_GET_OBJECT_LIST_OBJECTS,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -37,11 +40,13 @@ use tracing::error;
 use crate::{
     bfunit::BFUnit,
     globals::get_module_base,
-    util::{get_from_memory, save_to_memory},
+    util::{get_from_memory, low_byte_bool, save_to_memory},
+    vanilla_list, vanilla_string,
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_3, read_field, unit_offsets, write_field},
     ztmegatilemgr::entity_type_matches,
-    vanilla_list,
+    ztscenerysubtypes::FOOD_TAG_RVA,
     ztstaff::ZTStaff,
+    ztworld::mgr::statics::{static_addr, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA},
 };
 
 /// `ZTMaintType::createEntity` allocates this many bytes.
@@ -109,6 +114,7 @@ mod staff_vectors {
 /// Vtable slots (byte offsets) dispatched through so subclass overrides are honoured.
 mod slots {
     pub const GOAL_SET: u32 = 0x1d8;
+    pub const GET_HABITAT_FROM_TILE: u32 = 0x248;
     pub const FIND_PREDATOR: u32 = 0x2fc;
     /// `BFCogGoal::valid` (cog goal vtable).
     pub const COG_VALID: u32 = 0x0;
@@ -141,6 +147,18 @@ mod globals_rva {
 
 /// Edge slots of a tile: the fence entities on its four edges at `+0x14 + (direction / 2) * 4`.
 const TILE_EDGE_SLOTS_OFFSET: u32 = 0x14;
+/// Tile coordinates (`BFTile +0x34` / `+0x38`), used to index `ZTHabitatMgr`'s tile grid.
+const TILE_X_OFFSET: u32 = 0x34;
+const TILE_Y_OFFSET: u32 = 0x38;
+/// `BFWorldMgr` entity vector `{begin, end}` at `+0x80` / `+0x84`.
+const WORLD_ENTITIES_BEGIN_OFFSET: u32 = 0x80;
+const WORLD_ENTITIES_END_OFFSET: u32 = 0x84;
+/// `ZTHabitat::isWorldHabitat` byte at `+0x2c`.
+const HABITAT_IS_WORLD_OFFSET: u32 = 0x2c;
+/// `ZTHabitatMgr` 2D habitat tile grid vector base pointer at `+0x28` (`col[x]` stride `0xc`, `cell[y]` stride `0x28`).
+const HABITAT_MGR_GRID_OFFSET: u32 = 0x28;
+/// Object-list name (`s_objectsotherpoo_0063949c`) that triggers the extra `ZTFood` scan in `isMatchingEntityInWorld`.
+const POO_OBJECT_LIST_NAME: &[u8] = b"objectsotherpoo";
 /// A fence's wear value `findFenceToFixOnTile` minimises.
 const FENCE_WEAR_OFFSET: u32 = 0x15c;
 /// Save versions that change what `load` reads.
@@ -362,6 +380,87 @@ impl ZTMaint {
                 return true;
             }
             node = get_from_memory(node);
+        }
+        false
+    }
+
+    /// `ZTMaint::isMatchingEntityInWorld` (`0x004a2408`): checks whether any entity matching the named object list
+    /// exists in the world, additionally scanning the world's entity vector for un-targeted `ZTFood` entities on
+    /// in-zoo tiles in a world habitat or animal-free habitat when `name == "objectsotherpoo"`. When `param_2` is
+    /// `false`, any candidate suffices; when `param_2` is `true`, at least one candidate must be a `ZTFood` entity
+    /// or sit on a tile belonging to a world habitat (`+0x2c != 0`).
+    ///
+    /// Vanilla copies `getObjectListObjects(name)` into a stack-local `PoolAlloc`-backed `std::vector<u32>` and
+    /// frees it before returning; because the vector never escapes this function, a Rust `Vec<u32>` is used here.
+    pub fn is_matching_entity_in_world(self, name: *const u8, param_2: bool) -> bool {
+        let world_mgr: u32 = get_from_memory(static_addr(GLOBAL_ZTWORLDMGR_RVA));
+        let list_ptr = unsafe { ZTWORLDMGR_GET_OBJECT_LIST_OBJECTS.hooked()(name) };
+        let mut candidates: Vec<u32> = Vec::new();
+        if list_ptr != 0 {
+            let begin: u32 = get_from_memory(list_ptr);
+            let end: u32 = get_from_memory(list_ptr + 4);
+            let count = ((end.wrapping_sub(begin) as i32) >> 2).max(0) as usize;
+            candidates.reserve(count);
+            for i in 0..count {
+                candidates.push(get_from_memory::<u32>(begin + (i as u32) * 4));
+            }
+        }
+
+        if vanilla_string::object_bytes(name as u32) == POO_OBJECT_LIST_NAME {
+            let mut slot: u32 = get_from_memory(world_mgr + WORLD_ENTITIES_BEGIN_OFFSET);
+            while slot != get_from_memory::<u32>(world_mgr + WORLD_ENTITIES_END_OFFSET) {
+                let entity: u32 = get_from_memory(slot);
+                slot += 4;
+                if entity == 0 || !unsafe { entity_type_matches(entity, FOOD_TAG_RVA) } {
+                    continue;
+                }
+                let tile = unsafe { BFENTITY_GET_TILE.hooked()(entity as *const u32) } as u32;
+                if tile == 0 {
+                    continue;
+                }
+                if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 1) }) {
+                    continue;
+                }
+                let habitat = call_slot_1(self.0, slots::GET_HABITAT_FROM_TILE, tile);
+                if habitat == 0 {
+                    continue;
+                }
+                let is_world_habitat = get_from_memory::<u8>(habitat + HABITAT_IS_WORLD_OFFSET) != 0;
+                if !is_world_habitat && unsafe { ZTHABITAT_GET_NUM_ANIMALS.hooked()(habitat as *const u32, false) } > 0 {
+                    continue;
+                }
+                if low_byte_bool(unsafe { IS_TARGETED.hooked()(self.0 as *const i32, tile as i32) }) {
+                    continue;
+                }
+                candidates.push(entity);
+            }
+        }
+
+        if candidates.is_empty() {
+            return false;
+        }
+        if !param_2 {
+            return true;
+        }
+
+        let hab_mgr: u32 = get_from_memory(static_addr(GLOBAL_ZTHABITATMGR_RVA));
+        for entity in candidates {
+            let is_food = entity != 0 && unsafe { entity_type_matches(entity, FOOD_TAG_RVA) };
+            if is_food {
+                return true;
+            }
+            let tile = unsafe { BFENTITY_GET_TILE.hooked()(entity as *const u32) } as u32;
+            if tile == 0 {
+                continue;
+            }
+            let tile_x = get_from_memory::<i32>(tile + TILE_X_OFFSET);
+            let tile_y = get_from_memory::<i32>(tile + TILE_Y_OFFSET);
+            let grid_base = get_from_memory::<u32>(hab_mgr + HABITAT_MGR_GRID_OFFSET);
+            let col_ptr = get_from_memory::<u32>(grid_base.wrapping_add((tile_x * 0xc) as u32));
+            let habitat = get_from_memory::<u32>(col_ptr.wrapping_add((tile_y * 0x28) as u32));
+            if habitat != 0 && get_from_memory::<u8>(habitat + HABITAT_IS_WORLD_OFFSET) != 0 {
+                return true;
+            }
         }
         false
     }
@@ -634,6 +733,17 @@ mod maint_detours {
         ZTMaint(this as u32).is_targeted(tile as u32) as u32
     }
 
+    #[detour(IS_MATCHING_ENTITY_IN_WORLD)]
+    unsafe extern "thiscall" fn is_matching_entity_in_world(this: *const i32, name: *const u8, param_2: u32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(result) = (*super::live_support::intercept::IS_MATCHING_ENTITY_IN_WORLD.lock().unwrap())
+            .and_then(|hook| hook(this as u32, name as u32, param_2))
+        {
+            return u32::from(result);
+        }
+        u32::from(ZTMaint(this as u32).is_matching_entity_in_world(name, low_byte_bool(param_2)))
+    }
+
     #[detour(REMOVE_FROM_MAP)]
     unsafe extern "thiscall" fn remove_from_map(this: *const i32, param: bool) {
         ZTMaint(this as u32).remove_from_map(param);
@@ -704,6 +814,10 @@ mod maint_detours {
 
         pub(crate) fn is_targeted(this: u32, tile: u32) -> u32 {
             unsafe { super::IS_TARGETED_DETOUR.call(this as *const i32, tile as i32) }
+        }
+
+        pub(crate) fn is_matching_entity_in_world(this: u32, name: *const u8, param_2: u32) -> u32 {
+            unsafe { super::IS_MATCHING_ENTITY_IN_WORLD_DETOUR.call(this as *const i32, name, param_2) }
         }
 
         pub(crate) fn remove_from_map(this: u32, param: bool) {
@@ -805,5 +919,6 @@ pub(crate) mod live_support {
 
         pub static FINISH_TASK: Mutex<Option<fn(u32) -> bool>> = Mutex::new(None);
         pub static IS_TARGETED: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
+        pub static IS_MATCHING_ENTITY_IN_WORLD: Mutex<Option<fn(u32, u32, u32) -> Option<bool>>> = Mutex::new(None);
     }
 }

@@ -25,7 +25,6 @@ use openzt_detour::{
             CHECK_DONE as ZOODOO_CHECK_DONE, COMPLETE as ZOODOO_COMPLETE, CONSTRUCTOR as ZOODOO_CONSTRUCTOR,
             DECIDE as ZOODOO_DECIDE, GET_TYPE as ZOODOO_GET_TYPE,
         },
-        ztmaint::IS_MATCHING_ENTITY_IN_WORLD as ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD,
         ztunittype::GET_DINO_DIRT_TYPE as ZTUNITTYPE_GET_DINO_DIRT_TYPE,
     },
 };
@@ -257,12 +256,12 @@ fn intercept_set_bs(this: u32, begin: u32, end: u32, call_flag: i8, force: i8, c
     Some(true)
 }
 
-unsafe extern "thiscall" fn stub_is_matching_entity_in_world(this: *const i32, name_ptr: *const u8, flag: u32) -> u32 {
+fn intercept_is_matching_entity_in_world(this: u32, name_ptr: u32, flag: u32) -> Option<bool> {
     let mut g = FAKE.lock().unwrap();
-    let name = String::from_utf8_lossy(&vanilla_string::object_bytes(name_ptr as u32)).into_owned();
+    let name = String::from_utf8_lossy(&vanilla_string::object_bytes(name_ptr)).into_owned();
     let res = g.matching_entity_in_world;
-    g.calls.push(format!("isMatchingEntityInWorld({:#x},{name},{flag})={res}", this as u32));
-    u32::from(res)
+    g.calls.push(format!("isMatchingEntityInWorld({this:#x},{name},{flag})={res}"));
+    Some(res)
 }
 
 unsafe extern "thiscall" fn stub_find_closest_entity(
@@ -405,7 +404,6 @@ impl Drop for FakeWorld {
 }
 
 struct InterceptGuard {
-    d_matching: GenericDetour<unsafe extern "thiscall" fn(*const i32, *const u8, u32) -> u32>,
     d_closest: GenericDetour<unsafe extern "thiscall" fn(*const i32, *const c_void, *const c_void, bool, *const c_void) -> *const u32>,
     d_removed_doo: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32)>,
 }
@@ -416,19 +414,11 @@ impl InterceptGuard {
         *bfunit_intercept::GO_TO_DEST_SUB.lock().unwrap() = Some(intercept_go_to_dest_sub);
         *ztmaint_intercept::FINISH_TASK.lock().unwrap() = Some(intercept_finish_task);
         *ztmaint_intercept::IS_TARGETED.lock().unwrap() = Some(intercept_is_targeted);
+        *ztmaint_intercept::IS_MATCHING_ENTITY_IN_WORLD.lock().unwrap() = Some(intercept_is_matching_entity_in_world);
         *GET_NUM_ANIMALS_OVERRIDE.lock().unwrap() = Some(intercept_get_num_animals);
         *set_bs_override::HOOK.lock().unwrap() = Some(intercept_set_bs);
         *ztworldmgr_intercept::SATISFIES.lock().unwrap() = Some(stub_satisfies);
 
-        let d_matching = unsafe {
-            let d = GenericDetour::new(
-                ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD.original(),
-                stub_is_matching_entity_in_world,
-            )
-            .unwrap();
-            d.enable().unwrap();
-            d
-        };
         let d_closest = unsafe {
             let d = GenericDetour::new(ZTMAINT_FIND_CLOSEST_ENTITY.original(), stub_find_closest_entity).unwrap();
             d.enable().unwrap();
@@ -441,7 +431,6 @@ impl InterceptGuard {
         };
 
         Self {
-            d_matching,
             d_closest,
             d_removed_doo,
         }
@@ -453,11 +442,11 @@ impl Drop for InterceptGuard {
         *ztworldmgr_intercept::SATISFIES.lock().unwrap() = None;
         let _ = unsafe { self.d_removed_doo.disable() };
         let _ = unsafe { self.d_closest.disable() };
-        let _ = unsafe { self.d_matching.disable() };
         *bfunit_intercept::GET_PATH_TO_TILE.lock().unwrap() = None;
         *bfunit_intercept::GO_TO_DEST_SUB.lock().unwrap() = None;
         *ztmaint_intercept::FINISH_TASK.lock().unwrap() = None;
         *ztmaint_intercept::IS_TARGETED.lock().unwrap() = None;
+        *ztmaint_intercept::IS_MATCHING_ENTITY_IN_WORLD.lock().unwrap() = None;
         *GET_NUM_ANIMALS_OVERRIDE.lock().unwrap() = None;
         *set_bs_override::HOOK.lock().unwrap() = None;
     }

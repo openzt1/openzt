@@ -455,6 +455,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZOOSTATUS_SAVE_LOAD", run: tests::zoostatus::run_zoostatus_save_load_test },
             RegisteredTest { name: "ZOOSTATUS_LOAD_LEGACY", run: tests::zoostatus::run_zoostatus_load_legacy_test },
             RegisteredTest { name: "ZTSCENARIO_LOOKUP_TABLES_MATCH_VANILLA", run: tests::ztscenarioeval::run_ztscenario_lookup_tables_test },
+            RegisteredTest { name: "ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD_LIVE", run: tests::ztmaint::run_ztmaint_is_matching_entity_in_world_live_test },
         ]);
         tests
     }

@@ -29,7 +29,6 @@ use openzt_detour::{
             CHECK_DONE as TRASH_PILE_CHECK_DONE, COMPLETE as TRASH_PILE_COMPLETE,
             CONSTRUCTOR as TRASH_PILE_CONSTRUCTOR, DECIDE as TRASH_PILE_DECIDE, GET_TYPE as TRASH_PILE_GET_TYPE,
         },
-        ztmaint::IS_MATCHING_ENTITY_IN_WORLD as ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD,
         ztunittype::GET_TRASH_TYPE as ZTUNITTYPE_GET_TRASH_TYPE,
     },
 };
@@ -273,12 +272,12 @@ fn intercept_set_bs(this: u32, begin: u32, end: u32, call_flag: i8, force: i8, c
     Some(res)
 }
 
-unsafe extern "thiscall" fn stub_is_matching_entity_in_world(this: *const i32, name_ptr: *const u8, flag: u32) -> u32 {
+fn intercept_is_matching_entity_in_world(this: u32, name_ptr: u32, flag: u32) -> Option<bool> {
     let mut g = FAKE.lock().unwrap();
-    let name = String::from_utf8_lossy(&vanilla_string::object_bytes(name_ptr as u32)).into_owned();
+    let name = String::from_utf8_lossy(&vanilla_string::object_bytes(name_ptr)).into_owned();
     let res = g.matching_entity_in_world;
-    g.calls.push(format!("isMatchingEntityInWorld({:#x},{name},{flag})={res}", this as u32));
-    u32::from(res)
+    g.calls.push(format!("isMatchingEntityInWorld({this:#x},{name},{flag})={res}"));
+    Some(res)
 }
 
 unsafe extern "thiscall" fn stub_find_closest_entity(
@@ -338,15 +337,8 @@ impl InterceptGuard {
 
         let mut detours: Vec<Box<dyn std::any::Any>> = Vec::new();
         if with_extra_detours {
+            *ztmaint_intercept::IS_MATCHING_ENTITY_IN_WORLD.lock().unwrap() = Some(intercept_is_matching_entity_in_world);
             unsafe {
-                let d1 = GenericDetour::new(
-                    ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD.hooked(),
-                    stub_is_matching_entity_in_world as unsafe extern "thiscall" fn(*const i32, *const u8, u32) -> u32,
-                )
-                .unwrap();
-                d1.enable().unwrap();
-                detours.push(Box::new(d1));
-
                 let d2 = GenericDetour::new(
                     ZTMAINT_FIND_CLOSEST_ENTITY.hooked(),
                     stub_find_closest_entity
@@ -367,6 +359,7 @@ impl Drop for InterceptGuard {
         *bfunit_intercept::GET_PATH_TO_TILE.lock().unwrap() = None;
         *bfunit_intercept::GO_TO_DEST_SUB.lock().unwrap() = None;
         *ztmaint_intercept::FINISH_TASK.lock().unwrap() = None;
+        *ztmaint_intercept::IS_MATCHING_ENTITY_IN_WORLD.lock().unwrap() = None;
         *ztunit_intercept::FACE_TOWARD_TARGET.lock().unwrap() = None;
         *ztbuilding_intercept::USER_DATA_CHANGED.lock().unwrap() = None;
         *set_bs_override::HOOK.lock().unwrap() = None;
