@@ -16,8 +16,16 @@
 use std::collections::BTreeMap;
 
 use openzt_detour::generated::{
+    bfaimgr::SAVE as BFAIMGR_SAVE,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
+    bfmap::SAVE as BFMAP_SAVE,
+    bfworldmgr::SAVE as BFWORLDMGR_SAVE,
+    poolalloc::DEALLOCATE as POOL_DEALLOCATE,
     standalone::{FCLOSE, FOPEN},
+    ztawardmgr::SAVE as ZTAWARDMGR_SAVE,
+    ztcheat::SAVE as ZTCHEAT_SAVE,
+    zthabitatmgr::SAVE as ZTHABITATMGR_SAVE,
+    ztshowmgr::SAVE as ZTSHOWMGR_SAVE,
     ztui_gameopts::LOAD_FILE as ZTUI_GAMEOPTS_LOAD_FILE,
     ztworldmgr::SAVE as ZTWORLDMGR_SAVE,
 };
@@ -29,9 +37,19 @@ use crate::vanilla_list;
 use crate::vanilla_rbtree;
 use crate::vanilla_string::object_bytes;
 use crate::ztworld::mgr::statics::{
-    static_addr, BUILDING_MAP_RVA, COUNTER_MAP_RVA, GAME_RNG_RVA, GAWK_SCENERY_LIST_RVA, WATER_PLACE_TIMER_RVA, WATER_RECOUNT_TIMER_RVA,
-    WATER_TILE_COUNT_RVA,
+    static_addr, BUILDING_MAP_RVA, COUNTER_MAP_RVA, GAME_RNG_RVA, GAWK_SCENERY_LIST_RVA, PARTICIPANT_LIST_HEAD_RVA,
+    WATER_PLACE_TIMER_RVA, WATER_RECOUNT_TIMER_RVA, WATER_TILE_COUNT_RVA,
 };
+
+const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x0023_8ff8;
+const GLOBAL_ZTAWARDMGR_RVA: u32 = 0x0023_90e8;
+const BFWORLDMGR_BFMAP_OFFSET: u32 = 0x08;
+const PARTICIPANT_VTABLE_SAVE: u32 = 0x3c;
+const ZTSCENARIOMGR_VTABLE_SAVE: u32 = 0x24;
+const ZTGAMEMGR_VTABLE_SAVE: u32 = 0x08;
+const ZTTHOUGHTMGR_VTABLE_SAVE: u32 = 0x04;
+const ZTRESEARCHMGR_VTABLE_SAVE: u32 = 0x08;
+const ZTMARKETINGMGR_VTABLE_SAVE: u32 = 0x08;
 
 /// Current Zoo Tycoon Complete Collection save-file format version (`0x6a`).
 pub(crate) const SAVE_VERSION: u32 = 0x6a;
@@ -97,6 +115,10 @@ pub(crate) struct WorldDigest {
     pub play_time_ms: u32,
     /// `ZTWorldMgr::water_effects` (`+0x1f8`) age fields in slot order.
     pub water_effect_ages: Vec<u32>,
+    /// `ZTWorldMgr::water_effects` (`+0x1f8`) entity-pointer non-null flags in slot order.
+    pub water_effect_present: Vec<bool>,
+    /// `ZTWorldMgr::ambient_effects` (`+0x20c`) entry count.
+    pub ambient_effect_count: usize,
     /// `DAT_006394d0`: water tile recount accumulator (`i32`, ms).
     pub water_recount_timer: i32,
     /// `DAT_006394d4`: water effect placement accumulator (`i32`, ms).
@@ -281,14 +303,17 @@ pub(crate) fn digest() -> WorldDigest {
     let play_time_seconds = world.play_time_seconds;
     let play_time_ms = world.play_time_ms;
 
-    // 9. Water effect vector ages (`+0x1f8`, 8-byte entries `{u32 age_ms, BFEntity*}`).
+    // 9. Water effect vector (`+0x1f8`, 8-byte entries `{u32 age_ms, BFEntity*}`) and ambient vector (`+0x20c`).
     let mut water_effect_ages = Vec::new();
+    let mut water_effect_present = Vec::new();
     let mut water_cursor = world.water_effects_start;
     let water_end = world.water_effects_end;
     while water_cursor < water_end {
         water_effect_ages.push(get_from_memory::<u32>(water_cursor));
+        water_effect_present.push(get_from_memory::<u32>(water_cursor + 4) != 0);
         water_cursor += WATER_EFFECT_ENTRY_SIZE;
     }
+    let ambient_effect_count = (world.ambient_effects_end.wrapping_sub(world.ambient_effects_start) / 4) as usize;
 
     // 10. Static water timers (`0x006394d0`/`d4`/`d8`).
     let water_recount_timer: i32 = get_from_memory(static_addr(WATER_RECOUNT_TIMER_RVA));
@@ -307,6 +332,8 @@ pub(crate) fn digest() -> WorldDigest {
         play_time_seconds,
         play_time_ms,
         water_effect_ages,
+        water_effect_present,
+        ambient_effect_count,
         water_recount_timer,
         water_place_timer,
         water_tile_count,
@@ -366,6 +393,26 @@ fn test_zoo_path() -> String {
 /// as are the three static water timers that `ZTWorldMgr::save`/`load` do not serialize.
 ///
 /// Returns the number of bytes written to the temporary file on success.
+/// Clears both the Rust-owned `ZTThoughtMgr` store and vanilla `ZTThoughtMgr`'s `0x2c`-byte
+/// `PoolAlloc` intrusive list (`sentinel_ptr` at `+0x8`). Vanilla `ZTThoughtMgr::load` appends
+/// without clearing, so callers reloading a save into an already-loaded process must clear first
+/// to avoid duplicating thoughts across reloads.
+pub(crate) fn clear_thought_mgr() {
+    let thought_mgr = globals().ztthoughtmgr();
+    thought_mgr.clear();
+    let sentinel = thought_mgr.sentinel_ptr;
+    if sentinel != 0 {
+        let mut node: u32 = get_from_memory(sentinel);
+        while node != sentinel && node != 0 {
+            let next: u32 = get_from_memory(node);
+            unsafe { POOL_DEALLOCATE.original()(node as *const u32, 0x2c) };
+            node = next;
+        }
+        save_to_memory(sentinel, sentinel);
+        save_to_memory(sentinel + 4, sentinel);
+    }
+}
+
 pub(crate) fn restore(snapshot: &Snapshot) -> Result<usize, String> {
     let path = std::env::temp_dir().join("openzt-world-snapshot.zoo");
     let mut bytes = snapshot.header.to_vec();
@@ -373,6 +420,7 @@ pub(crate) fn restore(snapshot: &Snapshot) -> Result<usize, String> {
     std::fs::write(&path, &bytes).map_err(|e| format!("world_snapshot::restore could not write {}: {e}", path.display()))?;
     let path_cstring = std::ffi::CString::new(path.to_string_lossy().as_bytes()).map_err(|e| format!("world_snapshot::restore: bad path: {e}"))?;
 
+    clear_thought_mgr();
     save_to_memory(static_addr(GAME_RNG_RVA), snapshot.load_rng_seed);
     let file = unsafe { FOPEN.original()(path_cstring.as_ptr() as u32, c"rb".as_ptr()) };
     let loaded = if file.is_null() {
@@ -495,6 +543,19 @@ pub(crate) fn diff_digests(expected: &WorldDigest, actual: &WorldDigest) -> Vec<
             actual.water_effect_ages.len()
         ));
     }
+    if expected.water_effect_present != actual.water_effect_present {
+        diffs.push(format!(
+            "water_effect_present differ (len {} vs {})",
+            expected.water_effect_present.len(),
+            actual.water_effect_present.len()
+        ));
+    }
+    if expected.ambient_effect_count != actual.ambient_effect_count {
+        diffs.push(format!(
+            "ambient_effect_count: expected {}, got {}",
+            expected.ambient_effect_count, actual.ambient_effect_count
+        ));
+    }
     if expected.water_recount_timer != actual.water_recount_timer {
         diffs.push(format!(
             "water_recount_timer: expected {}, got {}",
@@ -514,4 +575,328 @@ pub(crate) fn diff_digests(expected: &WorldDigest, actual: &WorldDigest) -> Vec<
         ));
     }
     diffs
+}
+
+// ---------------------------------------------------------------------------
+// Sectioned world save-stream capture & version-editing helpers (stages 5a / 5b)
+// ---------------------------------------------------------------------------
+
+/// A single entity record parsed from `BFWorldMgr::save`'s entity array.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SavedEntityRecord {
+    pub class_name: Vec<u8>,
+    pub type_name: Vec<u8>,
+    pub subtype_name: Vec<u8>,
+    pub payload: Vec<u8>,
+}
+
+/// A `ZTWorldMgr::save` stream decomposed into its top-level manager sections and parsed entity
+/// records so tests can edit older save-format versions (stage 5a) or locate exact truncation
+/// boundaries (stage 5b).
+#[derive(Debug, Clone)]
+pub(crate) struct SectionedWorldStream {
+    pub habitat_mgr: Vec<u8>,
+    pub show_mgr: Vec<u8>,
+    pub bf_tag: [u8; 4],
+    pub bf_map: Vec<u8>,
+    pub entities: Vec<SavedEntityRecord>,
+    pub participants: Vec<u8>,
+    pub scenario_mgr: Vec<u8>,
+    pub counter_map: Vec<u8>,
+    pub game_mgr: Vec<u8>,
+    pub thought_mgr: Vec<u8>,
+    pub ai_mgr: Vec<u8>,
+    pub research_mgr: Vec<u8>,
+    pub award_mgr: Vec<u8>,
+    pub marketing_mgr: Vec<u8>,
+    pub cheat: Vec<u8>,
+    pub play_time_ms: u32,
+    pub play_time_seconds: u32,
+}
+
+unsafe fn call_vtable_save(obj: u32, slot: u32, file: *const u32) -> bool {
+    let vtable: u32 = get_from_memory(obj);
+    let func_addr: u32 = get_from_memory(vtable + slot);
+    let f = unsafe { function_at::<unsafe extern "thiscall" fn(*const u32, *const u32) -> u8>(func_addr) };
+    unsafe { f(obj as *const u32, file) != 0 }
+}
+
+fn capture_section<F: FnOnce(*const u32) -> bool>(label: &str, f: F) -> Result<Vec<u8>, String> {
+    let dummy_file_buf = [0u32; 16];
+    let dummy_file = dummy_file_buf.as_ptr();
+    io_redirect::begin_capture_for(dummy_file as usize);
+    let ok = f(dummy_file);
+    let bytes = io_redirect::end_capture();
+    if !ok {
+        return Err(format!("capture_section({label}) returned false (len={})", bytes.len()));
+    }
+    Ok(bytes)
+}
+
+fn read_u32_le(buf: &[u8], cursor: &mut usize) -> Result<u32, String> {
+    let end = cursor.checked_add(4).ok_or_else(|| "u32 read overflow".to_string())?;
+    let slice = buf.get(*cursor..end).ok_or_else(|| format!("unexpected EOF reading u32 at {cursor:#x}"))?;
+    *cursor = end;
+    Ok(u32::from_le_bytes(slice.try_into().unwrap()))
+}
+
+fn read_len_prefixed(buf: &[u8], cursor: &mut usize) -> Result<Vec<u8>, String> {
+    let len = read_u32_le(buf, cursor)? as usize;
+    let end = cursor.checked_add(len).ok_or_else(|| "string read overflow".to_string())?;
+    let slice = buf
+        .get(*cursor..end)
+        .ok_or_else(|| format!("unexpected EOF reading {len}-byte string at {cursor:#x}"))?;
+    *cursor = end;
+    Ok(slice.to_vec())
+}
+
+pub(crate) fn append_len_prefixed(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(bytes);
+}
+
+impl SectionedWorldStream {
+    /// Captures every top-level section of the live zoo's `ZTWorldMgr::save` stream via vanilla
+    /// save calls and parses `BFWorldMgr`'s entity records.
+    pub(crate) fn try_capture_live() -> Result<Self, String> {
+        let world_ptr = globals().ztworldmgr_ptr() as u32;
+        let hab_mgr = globals().zthabitatmgr_ptr() as *const u32;
+        let show_mgr = globals().ztshowmgr_ptr() as *const u32;
+        let game_mgr = globals().ztgamemgr_ptr() as u32;
+        let thought_mgr = globals().ztthoughtmgr_ptr() as u32;
+        let ai_mgr = globals().ztaimgr_ptr();
+        let research_mgr = globals().ztresearchmgr_ptr() as u32;
+        let award_mgr = static_addr(GLOBAL_ZTAWARDMGR_RVA) as *const u32;
+        let marketing_mgr = globals().ztmarketingmgr_ptr() as u32;
+        let scen_mgr: u32 = get_from_memory(static_addr(GLOBAL_ZTSCENARIOMGR_RVA));
+
+        let habitat_mgr = capture_section("ZTHabitatMgr::save", |f| unsafe { ZTHABITATMGR_SAVE.hooked()(hab_mgr, f as *const i8) })?;
+        let show_mgr = capture_section("ZTShowMgr::save", |f| unsafe { ZTSHOWMGR_SAVE.hooked()(show_mgr, f as *const i8) })?;
+        let bf_world = capture_section("BFWorldMgr::save", |f| unsafe { BFWORLDMGR_SAVE.hooked()(world_ptr as *const u32, f) })?;
+        let bf_map = capture_section("BFMap::save", |f| unsafe { BFMAP_SAVE.hooked()((world_ptr + BFWORLDMGR_BFMAP_OFFSET) as *const u32, f) })?;
+        let participants = capture_section("BFUIMgr participants::save", |f| {
+            let mut ok = true;
+            let part_head: u32 = get_from_memory(static_addr(PARTICIPANT_LIST_HEAD_RVA));
+            if part_head != 0 {
+                let mut node: u32 = get_from_memory(part_head);
+                while node != part_head && node != 0 {
+                    let obj: u32 = get_from_memory(node + 8);
+                    ok &= unsafe { call_vtable_save(obj, PARTICIPANT_VTABLE_SAVE, f) };
+                    node = get_from_memory(node);
+                }
+            }
+            ok
+        })?;
+        let scenario_mgr = capture_section("ZTScenarioMgr::save", |f| unsafe { call_vtable_save(scen_mgr, ZTSCENARIOMGR_VTABLE_SAVE, f) })?;
+        let game_mgr = capture_section("ZTGameMgr::save", |f| unsafe { call_vtable_save(game_mgr, ZTGAMEMGR_VTABLE_SAVE, f) })?;
+        let thought_mgr = capture_section("ZTThoughtMgr::save", |f| unsafe { call_vtable_save(thought_mgr, ZTTHOUGHTMGR_VTABLE_SAVE, f) })?;
+        let ai_mgr = capture_section("BFAIMgr::save", |f| unsafe { BFAIMGR_SAVE.hooked()(ai_mgr, f as *const i8) })?;
+        let research_mgr = capture_section("ZTResearchMgr::save", |f| unsafe { call_vtable_save(research_mgr, ZTRESEARCHMGR_VTABLE_SAVE, f) })?;
+        let award_mgr = capture_section("ZTAwardMgr::save", |f| unsafe { ZTAWARDMGR_SAVE.original()(award_mgr, f as *const i8) })?;
+        let marketing_mgr = capture_section("ZTMarketingMgr::save", |f| unsafe { call_vtable_save(marketing_mgr, ZTMARKETINGMGR_VTABLE_SAVE, f) })?;
+        let cheat = capture_section("ZTCheat::save", |f| unsafe { ZTCHEAT_SAVE.hooked()(f as *const i8) })?;
+
+        let world = globals().ztworldmgr();
+        let play_time_ms = world.play_time_ms;
+        let play_time_seconds = world.play_time_seconds;
+
+        // Parse BFWorldMgr::save: 4-byte tag + bf_map + entities + scenario_mgr + counter_map.
+        if bf_world.len() < 4 + bf_map.len() {
+            return Err("BFWorldMgr::save shorter than tag + map".to_string());
+        }
+        let bf_tag: [u8; 4] = bf_world[0..4].try_into().unwrap();
+        if bf_world[4..4 + bf_map.len()] != bf_map[..] {
+            return Err("BFWorldMgr::save map bytes do not match BFMap::save".to_string());
+        }
+        let mut cursor = 4 + bf_map.len();
+        let entity_count = read_u32_le(&bf_world, &mut cursor)? as usize;
+        let mut entities = Vec::with_capacity(entity_count);
+        for idx in 0..entity_count {
+            let class_name = read_len_prefixed(&bf_world, &mut cursor)?;
+            let type_name = read_len_prefixed(&bf_world, &mut cursor)?;
+            let subtype_name = read_len_prefixed(&bf_world, &mut cursor)?;
+            let record_size = read_u32_le(&bf_world, &mut cursor)? as usize;
+            let payload_end = cursor
+                .checked_add(record_size)
+                .ok_or_else(|| format!("entity {idx} payload overflow"))?;
+            let payload = bf_world
+                .get(cursor..payload_end)
+                .ok_or_else(|| format!("entity {idx} payload EOF at {cursor:#x} (size {record_size})"))?
+                .to_vec();
+            cursor = payload_end;
+            entities.push(SavedEntityRecord {
+                class_name,
+                type_name,
+                subtype_name,
+                payload,
+            });
+        }
+
+        let part_end = cursor + participants.len();
+        if bf_world.get(cursor..part_end) != Some(participants.as_slice()) {
+            return Err(format!(
+                "BFWorldMgr::save participant bytes at {cursor:#x} do not match participants::save (len {})",
+                participants.len()
+            ));
+        }
+        cursor = part_end;
+
+        let scen_end = cursor + scenario_mgr.len();
+        if bf_world.get(cursor..scen_end) != Some(scenario_mgr.as_slice()) {
+            return Err(format!(
+                "BFWorldMgr::save scenario bytes at {cursor:#x} do not match ZTScenarioMgr::save (len {})",
+                scenario_mgr.len()
+            ));
+        }
+        cursor = scen_end;
+        let counter_map = bf_world[cursor..].to_vec();
+
+        Ok(Self {
+            habitat_mgr,
+            show_mgr,
+            bf_tag,
+            bf_map,
+            entities,
+            participants,
+            scenario_mgr,
+            counter_map,
+            game_mgr,
+            thought_mgr,
+            ai_mgr,
+            research_mgr,
+            award_mgr,
+            marketing_mgr,
+            cheat,
+            play_time_ms,
+            play_time_seconds,
+        })
+    }
+
+    /// Encodes a 0-habitat `ZTHabitatMgr` section preserving this stream's `(map_size_x, map_size_y,
+    /// entrance_x, entrance_y)` header, suitable for older format versions (`0x3a..=0x60`) where
+    /// per-habitat fields changed.
+    pub(crate) fn encode_empty_habitats(&self, version: u32) -> Vec<u8> {
+        let mut out = Vec::with_capacity(24);
+        out.extend_from_slice(&self.habitat_mgr[..16]);
+        if version > 0xc {
+            out.extend_from_slice(&0u32.to_le_bytes()); // habitat_count = 0
+            if version > 0x3f {
+                out.extend_from_slice(&1u32.to_le_bytes()); // field_0x68
+            }
+        }
+        out
+    }
+
+    /// Re-encodes this stream for save format `version` (`>= 0x3a`).
+    ///
+    /// - When `use_empty_habitats` is true, emits a 0-habitat `ZTHabitatMgr` header (avoiding
+    ///   per-habitat version gates below `0x6a`).
+    /// - When `use_empty_scenario` is true, emits a 0-byte `ZTScenarioMgr` record (`0u32`).
+    /// - `extra_tail_u32`: the discarded 3rd `u32` read by `ZTWorldMgr::load` when `0x3a <= version < 0x43`.
+    pub(crate) fn encode_for_version(
+        &self,
+        version: u32,
+        use_empty_habitats: bool,
+        use_empty_scenario: bool,
+        extra_tail_u32: Option<u32>,
+    ) -> Vec<u8> {
+        let mut out = Vec::new();
+
+        // 1. ZTHabitatMgr
+        if use_empty_habitats {
+            out.extend_from_slice(&self.encode_empty_habitats(version));
+        } else {
+            out.extend_from_slice(&self.habitat_mgr);
+        }
+
+        // 2. ZTShowMgr (pre-BFWorldMgr slot when version > 0x60)
+        if version > 0x60 {
+            out.extend_from_slice(&self.show_mgr);
+        }
+
+        // 3. BFWorldMgr: tag + map + entities + scenario_mgr + counter_map
+        out.extend_from_slice(&self.bf_tag);
+        out.extend_from_slice(&self.bf_map);
+        out.extend_from_slice(&(self.entities.len() as u32).to_le_bytes());
+        for ent in &self.entities {
+            append_len_prefixed(&mut out, &ent.class_name);
+            append_len_prefixed(&mut out, &ent.type_name);
+            append_len_prefixed(&mut out, &ent.subtype_name);
+            if version > 0x45 {
+                out.extend_from_slice(&(ent.payload.len() as u32).to_le_bytes());
+            }
+            out.extend_from_slice(&ent.payload);
+        }
+        out.extend_from_slice(&self.participants);
+        if use_empty_scenario {
+            out.extend_from_slice(&0u32.to_le_bytes());
+        } else {
+            out.extend_from_slice(&self.scenario_mgr);
+        }
+        out.extend_from_slice(&self.counter_map);
+
+        // 4. ZTGameMgr (ZooStatus omits trailing 8 bytes when version < 0x47; BFGameMgr omits 4 bytes when version < 0x49)
+        let gm_len = self.game_mgr.len();
+        if version >= 0x49 {
+            out.extend_from_slice(&self.game_mgr);
+        } else if version >= 0x47 {
+            out.extend_from_slice(&self.game_mgr[..gm_len - 4]);
+        } else {
+            out.extend_from_slice(&self.game_mgr[..gm_len - 32]);
+            out.extend_from_slice(&self.game_mgr[gm_len - 24..gm_len - 4]);
+        }
+
+        // 5. ZTThoughtMgr (version >= 0x1e)
+        out.extend_from_slice(&self.thought_mgr);
+
+        // 6. BFAIMgr (version > 0x22; event manager only when version >= 0x61)
+        if version > 0x22 {
+            if version >= 0x61 {
+                out.extend_from_slice(&self.ai_mgr);
+            } else {
+                out.extend_from_slice(&self.ai_mgr[..8]);
+            }
+        }
+
+        // 7. ZTResearchMgr (version > 0x22)
+        if version > 0x22 {
+            out.extend_from_slice(&self.research_mgr);
+        }
+
+        // 8. ZTAwardMgr (version > 0x3a)
+        if version > 0x3a {
+            out.extend_from_slice(&self.award_mgr);
+        }
+
+        // 9. ZTMarketingMgr (version > 0x3b)
+        if version > 0x3b {
+            out.extend_from_slice(&self.marketing_mgr);
+        }
+
+        // 9b. ZTShowMgr (post-marketing slot when 0x59..=0x60): emit a 1-script, 0-item ZTShowScriptMgr
+        //     record (no version>0x66 ShowScriptItem fields and no version>0x60 trailing 2+2 counters).
+        if (0x59..=0x60).contains(&version) {
+            out.extend_from_slice(&1u32.to_le_bytes()); // script_count = 1
+            out.extend_from_slice(&42u16.to_le_bytes()); // script id
+            out.extend_from_slice(&0xffff_ffffu32.to_le_bytes()); // sentinel
+            out.extend_from_slice(&0u32.to_le_bytes()); // script_type
+            out.extend_from_slice(&0u32.to_le_bytes()); // item_count = 0
+        }
+
+        // 10. ZTCheat (reads data only when version >= 0x68)
+        if version >= 0x68 {
+            out.extend_from_slice(&self.cheat);
+        }
+
+        // 11. Play-time timer tail (version >= 0x3a; extra discarded u32 when version < 0x43)
+        if version >= 0x3a {
+            out.extend_from_slice(&self.play_time_ms.to_le_bytes());
+            out.extend_from_slice(&self.play_time_seconds.to_le_bytes());
+            if version < 0x43 {
+                out.extend_from_slice(&extra_tail_u32.unwrap_or(0).to_le_bytes());
+            }
+        }
+
+        out
+    }
 }

@@ -3180,3 +3180,445 @@ pub(crate) fn run_world_snapshot_harness_live_test(failure_log: &mut Option<std:
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Stage 5a live comparison test (`bfworldmgr-ztworldmgr-followup-plan.md`):
+/// compares `ZTWorldMgr::load` (including `BFWorldMgr::load`), version gates (`0x45`/`0x46`,
+/// `0x3a`/`0x43`, `0x59`/`0x60`, legacy building fallback + `transToVer2`/`transToVer20`), and
+/// `ZTWorldMgr::clear` (`.vanilla()` with `ztworld::mgr` persistence/lifecycle detours off vs
+/// `.hooked()` with detours on) against the live zoo, restoring the zoo after every case.
+pub(crate) fn run_ztworldmgr_load_compare_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::{
+        alloc_poison, io_redirect,
+        world_snapshot::{self, SavedEntityRecord, SectionedWorldStream, SAVE_VERSION},
+    };
+    use crate::ztworld::mgr::statics::{static_addr, GAME_RNG_RVA};
+    use openzt_detour::generated::ztworldmgr::{
+        CLEAR as ZTWORLDMGR_CLEAR, LOAD as ZTWORLDMGR_LOAD, SAVE as ZTWORLDMGR_SAVE, TRANS_TO_VER2, TRANS_TO_VER20,
+    };
+
+    struct AllocPoisonGuard;
+    impl AllocPoisonGuard {
+        fn enable() -> Self {
+            alloc_poison::set_poison(true);
+            Self
+        }
+    }
+    impl Drop for AllocPoisonGuard {
+        fn drop(&mut self) {
+            alloc_poison::set_poison(false);
+        }
+    }
+
+    let test_name = "ZTWORLDMGR_LOAD_COMPARE_LIVE";
+    let mut failures = Vec::new();
+
+    struct WorldPersistenceDetourGuard;
+    impl WorldPersistenceDetourGuard {
+        fn disable_for_vanilla_pole() -> (Self, usize) {
+            let switched = crate::detour_toggles::set_enabled(false, |module_path, _| {
+                module_path.contains("ztworld::mgr::persistence_and_types")
+                    || module_path.contains("ztworld::mgr::membership_and_lifecycle")
+            });
+            (Self, switched.len())
+        }
+    }
+    impl Drop for WorldPersistenceDetourGuard {
+        fn drop(&mut self) {
+            let _ = crate::detour_toggles::set_enabled(true, |module_path, _| {
+                module_path.contains("ztworld::mgr::persistence_and_types")
+                    || module_path.contains("ztworld::mgr::membership_and_lifecycle")
+            });
+        }
+    }
+
+    // Establish a deterministic fixed-point baseline snapshot (matching WORLD_SNAPSHOT_HARNESS_LIVE).
+    let snap0 = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("initial capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+    if let Err(e) = world_snapshot::restore(&snap0) {
+        failures.push(format!("initial fixed-point restore failed: {e}"));
+        return finish_test(test_name, failures, failure_log);
+    }
+    let baseline = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("baseline capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+    let sectioned = match SectionedWorldStream::try_capture_live() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("SectionedWorldStream::try_capture_live failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+
+    // Sanity check: re-encoding the captured sectioned stream at 0x6a matches baseline.save_bytes byte-for-byte.
+    let reencoded_6a = sectioned.encode_for_version(SAVE_VERSION, false, false, None);
+    if reencoded_6a != baseline.save_bytes {
+        let first_diff = reencoded_6a
+            .iter()
+            .zip(baseline.save_bytes.iter())
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| reencoded_6a.len().min(baseline.save_bytes.len()));
+        failures.push(format!(
+            "sectioned 0x6a re-encode differs from baseline.save_bytes: len {} vs {}, first diff at {first_diff:#x}",
+            reencoded_6a.len(),
+            baseline.save_bytes.len()
+        ));
+    }
+
+    let world_ptr = globals().ztworldmgr_ptr() as *const u32;
+    let loading_flag = (get_module_base("zoo.exe") as u32 + 0x0023_8589) as *mut u8;
+
+    let run_load_pole = |use_hooked: bool, bytes: &[u8], version: u32, capture_save: bool| -> (bool, usize, world_snapshot::WorldDigest, Vec<u8>, usize) {
+        let dummy_file_buf = [0u32; 16];
+        let dummy_file = dummy_file_buf.as_ptr();
+        // Clear vanilla ZTThoughtMgr (whose load appends without clearing) and poison `operator_new`
+        // allocations with `0xA5` so uninitialized struct padding serialized by entities reads
+        // identically on both poles.
+        world_snapshot::clear_thought_mgr();
+        save_to_memory(static_addr(GAME_RNG_RVA), baseline.load_rng_seed);
+        let prev_loading = unsafe { *loading_flag };
+        unsafe { *loading_flag = 1 };
+
+        let _poison = AllocPoisonGuard::enable();
+        let (ok, consumed, toggled_count) = if use_hooked {
+            io_redirect::begin_replay_for(bytes.to_vec(), dummy_file as usize);
+            let ok = unsafe { ZTWORLDMGR_LOAD.hooked()(world_ptr, dummy_file, version) };
+            let consumed = io_redirect::replay_position();
+            io_redirect::end_replay();
+            (ok, consumed, 0)
+        } else {
+            let (_guard, toggled) = WorldPersistenceDetourGuard::disable_for_vanilla_pole();
+            io_redirect::begin_replay_for(bytes.to_vec(), dummy_file as usize);
+            let ok = unsafe { ZTWORLDMGR_LOAD.vanilla()(world_ptr, dummy_file, version) };
+            let consumed = io_redirect::replay_position();
+            io_redirect::end_replay();
+            (ok, consumed, toggled)
+        };
+        drop(_poison);
+
+        unsafe { *loading_flag = prev_loading };
+        let digest = world_snapshot::digest();
+        let save_bytes = if capture_save && ok {
+            io_redirect::begin_capture_for(dummy_file as usize);
+            let save_ok = unsafe { ZTWORLDMGR_SAVE.vanilla()(world_ptr, dummy_file) };
+            let captured = io_redirect::end_capture();
+            if save_ok { captured } else { Vec::new() }
+        } else {
+            Vec::new()
+        };
+        (ok, consumed, digest, save_bytes, toggled_count)
+    };
+
+    // Invariant: the live zoo is at `&baseline` on entry to every case and restored to `&baseline` on exit.
+    let compare_load_case = |failures: &mut Vec<String>,
+                             label: &str,
+                             stream: &[u8],
+                             version: u32,
+                             expect_ok: bool,
+                             check_hooked_digest: Option<&dyn Fn(&world_snapshot::WorldDigest, &mut Vec<String>)>| {
+        let (ok_v, consumed_v, digest_v, save_v, toggled) = run_load_pole(false, stream, version, expect_ok);
+        if toggled == 0 {
+            failures.push(format!("{label}: vanilla pole disabled 0 ztworld::mgr detours"));
+        }
+
+        if let Err(e) = world_snapshot::restore(&baseline) {
+            failures.push(format!("{label}: pre-hooked restore failed: {e}"));
+            return;
+        }
+        let (ok_h, consumed_h, digest_h, save_h, _) = run_load_pole(true, stream, version, expect_ok);
+
+        compare(failures, &format!("{label} ok (vanilla vs hooked)"), ok_v, ok_h);
+        compare(failures, &format!("{label} ok (expected)"), expect_ok, ok_h);
+        compare(failures, &format!("{label} bytes consumed (vanilla vs hooked)"), consumed_v, consumed_h);
+        if expect_ok {
+            compare(failures, &format!("{label} bytes consumed == stream.len()"), stream.len(), consumed_h);
+            for diff in world_snapshot::diff_digests(&digest_v, &digest_h) {
+                failures.push(format!("{label} digest diff: {diff}"));
+            }
+            if save_v.is_empty() || save_h.is_empty() {
+                failures.push(format!("{label}: post-load save failed (v_len={}, h_len={})", save_v.len(), save_h.len()));
+            } else if save_v.len() != save_h.len() {
+                failures.push(format!(
+                    "{label}: post-load save lengths differ (v_len={}, h_len={})",
+                    save_v.len(),
+                    save_h.len()
+                ));
+            } else if save_v != save_h {
+                // With `alloc_poison` active, remaining per-run diffs are wall-clock/pointer
+                // fields (e.g. FILETIME/GetTickCount or live pointers serialized in sub-managers).
+                // Mirror `LOAD_EQUIVALENCE_LIVE`: run a second vanilla and second hooked load;
+                // only a byte that is stable on both sides (`v1 == v2 && h1 == h2`) yet differs
+                // (`v1 != h1`) is a deterministic divergence.
+                let mut stable_diffs: Vec<(usize, u8, u8)> = Vec::new();
+                let mut retry_err = None;
+                if let Err(e) = world_snapshot::restore(&baseline) {
+                    retry_err = Some(format!("{label}: second-vanilla restore failed: {e}"));
+                } else {
+                    let (ok_v2, _, _, save_v2, _) = run_load_pole(false, stream, version, true);
+                    if let Err(e) = world_snapshot::restore(&baseline) {
+                        retry_err = Some(format!("{label}: second-hooked restore failed: {e}"));
+                    } else {
+                        let (ok_h2, _, _, save_h2, _) = run_load_pole(true, stream, version, true);
+                        if !ok_v2 || !ok_h2 || save_v2.len() != save_v.len() || save_h2.len() != save_h.len() {
+                            retry_err = Some(format!(
+                                "{label}: stability re-check failed (ok_v2={ok_v2}, ok_h2={ok_h2}, lens={} / {} vs {})",
+                                save_v2.len(),
+                                save_h2.len(),
+                                save_v.len()
+                            ));
+                        } else {
+                            for i in 0..save_v.len() {
+                                if save_v[i] != save_h[i] && save_v[i] == save_v2[i] && save_h[i] == save_h2[i] {
+                                    stable_diffs.push((i, save_v[i], save_h[i]));
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(err) = retry_err {
+                    failures.push(err);
+                } else if !stable_diffs.is_empty() {
+                    let preview: Vec<String> = stable_diffs
+                        .iter()
+                        .take(10)
+                        .map(|(i, v, h)| format!("{i:#x}:{v:02x}!={h:02x}"))
+                        .collect();
+                    failures.push(format!(
+                        "{label}: {} deterministic post-load save byte diffs (v_len={}, diffs=[{}])",
+                        stable_diffs.len(),
+                        save_v.len(),
+                        preview.join(", ")
+                    ));
+                }
+            }
+        }
+        if let Some(check) = check_hooked_digest {
+            check(&digest_h, failures);
+        }
+        if let Err(e) = world_snapshot::restore(&baseline) {
+            failures.push(format!("{label}: post-case restore failed: {e}"));
+        }
+    };
+
+    // 0. Full 0x6a live-zoo load comparison (vanilla vs hooked): digest A == digest B, save bytes A == B,
+    //    and equal byte consumption from io_redirect::replay_position().
+    compare_load_case(&mut failures, "load_0x6a_full", &baseline.save_bytes, SAVE_VERSION, true, None);
+
+    // 1a. Version 0x46: unknown entity record has 4-byte record_size and is skipped via fseek(SEEK_CUR).
+    {
+        let mut s46 = sectioned.clone();
+        s46.entities = vec![SavedEntityRecord {
+            class_name: b"unknown_cls".to_vec(),
+            type_name: b"unknown_type".to_vec(),
+            subtype_name: b"unknown_sub".to_vec(),
+            payload: vec![0xde, 0xad, 0xbe, 0xef, 0x11, 0x22, 0x33, 0x44],
+        }];
+        let stream46 = s46.encode_for_version(0x46, true, true, None);
+        compare_load_case(
+            &mut failures,
+            "load_0x46_unknown_skip",
+            &stream46,
+            0x46,
+            true,
+            Some(&|d, f| compare(f, "load_0x46_unknown_skip entity_count", 0usize, d.entity_count)),
+        );
+    }
+
+    // 1b. Version 0x45: unknown entity record has no record_size and must fail on both poles at the same byte offset.
+    {
+        let mut s45 = sectioned.clone();
+        s45.entities = vec![SavedEntityRecord {
+            class_name: b"unknown_cls".to_vec(),
+            type_name: b"unknown_type".to_vec(),
+            subtype_name: b"unknown_sub".to_vec(),
+            payload: vec![0xde, 0xad, 0xbe, 0xef],
+        }];
+        let stream45 = s45.encode_for_version(0x45, true, true, None);
+        compare_load_case(&mut failures, "load_0x45_unknown_fails", &stream45, 0x45, false, None);
+    }
+
+    // 1c. Version 0x3a: timer tail reads play_time_ms + play_time_seconds + extra discarded u32 (and omits AwardMgr/MarketingMgr/ShowMgr).
+    {
+        let mut s3a = sectioned.clone();
+        s3a.entities.clear();
+        s3a.play_time_ms = 731;
+        s3a.play_time_seconds = 424_242;
+        let stream3a = s3a.encode_for_version(0x3a, true, true, Some(0x1234_5678));
+        compare_load_case(
+            &mut failures,
+            "load_0x3a_timer_tail_with_extra_u32",
+            &stream3a,
+            0x3a,
+            true,
+            Some(&|d, f| {
+                compare(f, "load_0x3a play_time_ms", 731u32, d.play_time_ms);
+                compare(f, "load_0x3a play_time_seconds", 424_242u32, d.play_time_seconds);
+            }),
+        );
+    }
+
+    // 1d. Version 0x43: timer tail reads play_time_ms + play_time_seconds only (no 3rd u32).
+    {
+        let mut s43 = sectioned.clone();
+        s43.entities.clear();
+        s43.play_time_ms = 512;
+        s43.play_time_seconds = 987_654;
+        let stream43 = s43.encode_for_version(0x43, true, true, None);
+        compare_load_case(
+            &mut failures,
+            "load_0x43_timer_tail_no_extra_u32",
+            &stream43,
+            0x43,
+            true,
+            Some(&|d, f| {
+                compare(f, "load_0x43 play_time_ms", 512u32, d.play_time_ms);
+                compare(f, "load_0x43 play_time_seconds", 987_654u32, d.play_time_seconds);
+            }),
+        );
+    }
+
+    // 1e. Versions 0x59 and 0x60: ZTShowMgr::load runs in the post-marketing slot instead of pre-BFWorldMgr.
+    for &(ver, label) in &[(0x59u32, "load_0x59_post_marketing_show"), (0x60u32, "load_0x60_post_marketing_show")] {
+        let mut s_show = sectioned.clone();
+        s_show.entities.clear();
+        s_show.play_time_ms = 222;
+        s_show.play_time_seconds = 33_333 + ver;
+        let stream_show = s_show.encode_for_version(ver, true, true, None);
+        compare_load_case(
+            &mut failures,
+            label,
+            &stream_show,
+            ver,
+            true,
+            Some(&|d, f| {
+                compare(f, &format!("{label} play_time_ms"), 222u32, d.play_time_ms);
+                compare(f, &format!("{label} play_time_seconds"), 33_333 + ver, d.play_time_seconds);
+            }),
+        );
+    }
+
+    // 1f. Legacy building fallback (`("objects", "buildings", subtype)` -> `("building", "building", subtype)`)
+    //     in BFWorldMgr::load, plus live-world transToVer2 / transToVer20 verification.
+    //     (Note: vanilla ZT CC BFWorldMgr::load / ZTWorldMgr::load do not invoke vtable +0x44/+0x48
+    //     transToVer2/transToVer20 directly; legacy building records are handled by the ("building","building",subtype)
+    //     fallback in BFWorldMgr::load.)
+    {
+        if let Some(bldg) = sectioned
+            .entities
+            .iter()
+            .find(|e| e.class_name == b"building" && e.type_name == b"building")
+            .cloned()
+        {
+            let mut s_legacy = sectioned.clone();
+            let mut rewritten = bldg;
+            rewritten.class_name = b"objects".to_vec();
+            rewritten.type_name = b"buildings".to_vec();
+            s_legacy.entities = vec![rewritten];
+            let stream_legacy = s_legacy.encode_for_version(SAVE_VERSION, false, true, None);
+            compare_load_case(
+                &mut failures,
+                "load_legacy_building_fallback",
+                &stream_legacy,
+                SAVE_VERSION,
+                true,
+                Some(&|d, f| {
+                    if d.entity_count == 0 {
+                        f.push("load_legacy_building_fallback: expected rewritten building record to load".to_string());
+                    }
+                }),
+            );
+        } else {
+            failures.push("load_legacy_building_fallback: no building entity found in captured zoo".to_string());
+        }
+
+        // Direct transToVer2 / transToVer20 comparison on the live ZTWorldMgr with old class/subtype names.
+        for (cls, sub, code) in [("objects", "buildings", "restrm"), ("objects", "others", "bench")] {
+            let r_cls = VanillaString::new(cls);
+            let r_sub = VanillaString::new(sub);
+            let r_code = VanillaString::new(code);
+            unsafe { TRANS_TO_VER2.vanilla()(world_ptr, r_cls.as_ptr(), r_sub.as_ptr(), r_code.as_ptr()) };
+
+            let p_cls = VanillaString::new(cls);
+            let p_sub = VanillaString::new(sub);
+            let p_code = VanillaString::new(code);
+            unsafe { TRANS_TO_VER2.hooked()(world_ptr, p_cls.as_ptr(), p_sub.as_ptr(), p_code.as_ptr()) };
+            compare(
+                &mut failures,
+                &format!("live transToVer2({cls},{sub},{code})"),
+                (r_cls.bytes(), r_sub.bytes(), r_code.bytes()),
+                (p_cls.bytes(), p_sub.bytes(), p_code.bytes()),
+            );
+        }
+        {
+            let r_cls = VanillaString::new("fences");
+            let r_sub = VanillaString::new("old");
+            let r_code = VanillaString::new("wood");
+            unsafe { TRANS_TO_VER20.vanilla()(world_ptr, r_cls.as_ptr(), r_sub.as_ptr(), r_code.as_ptr()) };
+
+            let p_cls = VanillaString::new("fences");
+            let p_sub = VanillaString::new("old");
+            let p_code = VanillaString::new("wood");
+            unsafe { TRANS_TO_VER20.hooked()(world_ptr, p_cls.as_ptr(), p_sub.as_ptr(), p_code.as_ptr()) };
+            compare(
+                &mut failures,
+                "live transToVer20(fences,old,wood)",
+                (r_cls.bytes(), r_sub.bytes(), r_code.bytes()),
+                (p_cls.bytes(), p_sub.bytes(), p_code.bytes()),
+            );
+        }
+    }
+
+    // 2. ZTWorldMgr::clear comparison (vanilla vs hooked) on the same baseline snapshot, including
+    //    the 100-entry water-effect vector and the ambient vector.
+    {
+        let (digest_v, toggled) = {
+            let (_guard, toggled) = WorldPersistenceDetourGuard::disable_for_vanilla_pole();
+            unsafe { ZTWORLDMGR_CLEAR.vanilla()(world_ptr) };
+            (world_snapshot::digest(), toggled)
+        };
+        if toggled == 0 {
+            failures.push("clear: vanilla pole disabled 0 ztworld::mgr detours".to_string());
+        }
+
+        if let Err(e) = world_snapshot::restore(&baseline) {
+            failures.push(format!("clear: pre-hooked restore failed: {e}"));
+        } else {
+            unsafe { ZTWORLDMGR_CLEAR.hooked()(world_ptr) };
+            let digest_h = world_snapshot::digest();
+
+            for diff in world_snapshot::diff_digests(&digest_v, &digest_h) {
+                failures.push(format!("clear digest diff: {diff}"));
+            }
+            compare(&mut failures, "clear entity_count", 0usize, digest_h.entity_count);
+            compare(&mut failures, "clear water_effect_ages.len()", 100usize, digest_h.water_effect_ages.len());
+            compare(
+                &mut failures,
+                "clear water_effect_ages all zero",
+                true,
+                digest_h.water_effect_ages.iter().all(|&a| a == 0),
+            );
+            compare(
+                &mut failures,
+                "clear water_effect_present all false",
+                true,
+                digest_h.water_effect_present.iter().all(|&p| !p),
+            );
+            compare(&mut failures, "clear ambient_effect_count", 0usize, digest_h.ambient_effect_count);
+        }
+    }
+
+    // Final restore so all subsequent battery tests see the untouched baseline zoo.
+    if let Err(e) = world_snapshot::restore(&baseline) {
+        failures.push(format!("final restore failed: {e}"));
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
