@@ -11,7 +11,7 @@ use std::{ffi::c_void, sync::Mutex};
 use retour::GenericDetour;
 
 use openzt_detour::generated::{
-    standalone::OPERATOR_NEW,
+    poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
     ztmaint::GET_FENCE_LIST,
     ztgoalfixfence::{
         CHECK_DONE as FIX_FENCE_CHECK_DONE, COMPLETE as FIX_FENCE_COMPLETE, CONSTRUCTOR as FIX_FENCE_CONSTRUCTOR,
@@ -62,10 +62,11 @@ const MAINT_TASK_2C0: u32 = 0x2c0;
 const MAINT_TYPE_REPAIR_WIDE_1F8: u32 = 0x1f8;
 
 const EDGE_SLOTS: u32 = 0x14;
-/// Words of a fence entity compared and restored around a repair (covers the wear dwords at `+0x15c`/`+0x160` and the
-/// flag at `+0x164`).
+/// Words of a fence entity compared and restored around a repair (covers `+0x150..+0x178`, up to the end of `ZTFence`,
+/// including the wear dwords at `+0x15c`/`+0x160`, broken flag at `+0x164`, and deterioration interval/timer at `+0x168`/`+0x16c`).
 const FENCE_STATE_FIRST: u32 = 0x150;
-const FENCE_STATE_WORDS: u32 = 20;
+const FENCE_STATE_WORDS: u32 = 10;
+const _: () = assert!((FENCE_STATE_FIRST + FENCE_STATE_WORDS * 4) as usize <= crate::reimplementation_tests::vanilla_sizes::ZT_FENCE);
 const WEAR_DWORDS: [u32; 2] = [0x15c, 0x160];
 const FENCE_URGENT_164: u32 = 0x164;
 
@@ -118,13 +119,13 @@ fn reset_fake() -> std::sync::MutexGuard<'static, FakeState> {
 /// is empty in a freshly loaded zoo.
 static FENCE_LIST: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-/// Stand-in for `ZTMaint::getFenceList`: a vector `{begin, end, capacity}` from vanilla's allocator, capacity rounded to
-/// whole 8-byte pool blocks so the caller's pool deallocation returns it to the right size class.
+/// Stand-in for `ZTMaint::getFenceList`: a vector `{begin, end, capacity}` from vanilla's pool allocator, capacity
+/// rounded to whole 8-byte pool blocks so the caller's pool deallocation returns it to the right size class.
 unsafe extern "cdecl" fn stub_get_fence_list(out: *const c_void) -> *const c_void {
     let fences = FENCE_LIST.lock().unwrap().clone();
     let count = fences.len() as u32;
     let capacity_words = (count + 1) & !1;
-    let begin = if capacity_words == 0 { 0 } else { (unsafe { OPERATOR_NEW.hooked()(capacity_words * 4) }) as u32 };
+    let begin = if capacity_words == 0 { 0 } else { (unsafe { POOLALLOC_ALLOCATE.original()(capacity_words * 4) }) as u32 };
     for (i, fence) in fences.iter().enumerate() {
         save_to_memory(begin + i as u32 * 4, *fence);
     }

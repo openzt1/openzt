@@ -492,7 +492,7 @@ fn pool_buckets() -> Vec<usize> {
         .map(|bucket| {
             let mut node: u32 = get_from_memory(base() + 0x0023_8000 + bucket * 4);
             let mut count = 0;
-            while node != 0 && count < 5000 {
+            while node != 0 && count < 1_000_000 {
                 count += 1;
                 node = get_from_memory(node);
             }

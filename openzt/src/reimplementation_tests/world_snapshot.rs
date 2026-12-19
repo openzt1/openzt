@@ -899,4 +899,44 @@ impl SectionedWorldStream {
 
         out
     }
+
+    /// Computes the exact byte offsets of each top-level `BFWorldMgr` field boundary in a
+    /// `SAVE_VERSION` (`0x6a`) stream produced by [`Self::encode_for_version`]:
+    /// `bf_tag`, `bf_map`, `entity_count`, each of the first 5 entity records (`entity_0`..`entity_4`,
+    /// plus `after_entity_4` if there are more than 5 entities), `scenario_mgr`, and `counters`
+    /// (plus `counters_after_count` when the counter map is non-empty).
+    pub(crate) fn truncation_boundaries_0x6a(&self) -> Vec<(String, usize)> {
+        let mut out = Vec::new();
+        let mut pos = self.habitat_mgr.len() + self.show_mgr.len();
+
+        out.push(("bf_tag".to_string(), pos));
+        pos += self.bf_tag.len();
+
+        out.push(("bf_map".to_string(), pos));
+        pos += self.bf_map.len();
+
+        out.push(("entity_count".to_string(), pos));
+        pos += 4;
+
+        for (idx, ent) in self.entities.iter().enumerate() {
+            if idx < 5 {
+                out.push((format!("entity_{idx}"), pos));
+            }
+            pos += 4 + ent.class_name.len() + 4 + ent.type_name.len() + 4 + ent.subtype_name.len() + 4 + ent.payload.len();
+            if idx == 4 && self.entities.len() > 5 {
+                out.push(("after_entity_4".to_string(), pos));
+            }
+        }
+
+        pos += self.participants.len();
+        out.push(("scenario_mgr".to_string(), pos));
+        pos += self.scenario_mgr.len();
+
+        out.push(("counters".to_string(), pos));
+        if self.counter_map.len() > 4 {
+            out.push(("counters_after_count".to_string(), pos + 4));
+        }
+
+        out
+    }
 }

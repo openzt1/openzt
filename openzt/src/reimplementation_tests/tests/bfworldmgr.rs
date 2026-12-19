@@ -3622,3 +3622,430 @@ pub(crate) fn run_ztworldmgr_load_compare_live_test(failure_log: &mut Option<std
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Stage 5b part 1 live comparison test (`bfworldmgr-ztworldmgr-followup-plan.md`):
+/// replays the live zoo's `0x6a` save stream truncated at each top-level `BFWorldMgr` field
+/// boundary (`bf_tag`, `bf_map`, `entity_count`, each of the first 5 entity records,
+/// `scenario_mgr`, and `counters`), comparing `bool` return value and bytes consumed between
+/// `.vanilla()` (with `ztworld::mgr::{persistence_and_types, membership_and_lifecycle}` detours
+/// disabled) and `.hooked()`, restoring the zoo after every case.
+pub(crate) fn run_ztworldmgr_load_truncated_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::{
+        io_redirect,
+        world_snapshot::{self, SectionedWorldStream, SAVE_VERSION},
+    };
+    use crate::ztworld::mgr::statics::{static_addr, GAME_RNG_RVA};
+    use openzt_detour::generated::ztworldmgr::LOAD as ZTWORLDMGR_LOAD;
+
+    struct WorldPersistenceDetourGuard;
+    impl WorldPersistenceDetourGuard {
+        fn disable_for_vanilla_pole() -> (Self, usize) {
+            let switched = crate::detour_toggles::set_enabled(false, |module_path, _| {
+                module_path.contains("ztworld::mgr::persistence_and_types")
+                    || module_path.contains("ztworld::mgr::membership_and_lifecycle")
+            });
+            (Self, switched.len())
+        }
+    }
+    impl Drop for WorldPersistenceDetourGuard {
+        fn drop(&mut self) {
+            let _ = crate::detour_toggles::set_enabled(true, |module_path, _| {
+                module_path.contains("ztworld::mgr::persistence_and_types")
+                    || module_path.contains("ztworld::mgr::membership_and_lifecycle")
+            });
+        }
+    }
+
+    let test_name = "ZTWORLDMGR_LOAD_TRUNCATED_LIVE";
+    let mut failures = Vec::new();
+
+    let snap0 = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("initial capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+    if let Err(e) = world_snapshot::restore(&snap0) {
+        failures.push(format!("initial fixed-point restore failed: {e}"));
+        return finish_test(test_name, failures, failure_log);
+    }
+    let baseline = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("baseline capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+    let sectioned = match SectionedWorldStream::try_capture_live() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("SectionedWorldStream::try_capture_live failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+
+    let reencoded_6a = sectioned.encode_for_version(SAVE_VERSION, false, false, None);
+    if reencoded_6a != baseline.save_bytes {
+        failures.push(format!(
+            "sectioned 0x6a re-encode differs from baseline.save_bytes (len {} vs {})",
+            reencoded_6a.len(),
+            baseline.save_bytes.len()
+        ));
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let boundaries = sectioned.truncation_boundaries_0x6a();
+    if sectioned.entities.len() < 5 {
+        failures.push(format!(
+            "live zoo has fewer than 5 entities ({}), cannot cover first 5 entity boundaries",
+            sectioned.entities.len()
+        ));
+    }
+
+    let world_ptr = globals().ztworldmgr_ptr() as *const u32;
+    let loading_flag = (get_module_base("zoo.exe") as u32 + 0x0023_8589) as *mut u8;
+
+    let run_pole = |use_hooked: bool, truncated: &[u8]| -> (bool, usize, usize) {
+        let dummy_file_buf = [0u32; 16];
+        let dummy_file = dummy_file_buf.as_ptr();
+        world_snapshot::clear_thought_mgr();
+        save_to_memory(static_addr(GAME_RNG_RVA), baseline.load_rng_seed);
+        let prev_loading = unsafe { *loading_flag };
+        unsafe { *loading_flag = 1 };
+
+        let (ok, consumed, toggled_count) = if use_hooked {
+            io_redirect::begin_replay_for(truncated.to_vec(), dummy_file as usize);
+            let ok = unsafe { ZTWORLDMGR_LOAD.hooked()(world_ptr, dummy_file, SAVE_VERSION) };
+            let consumed = io_redirect::replay_position();
+            io_redirect::end_replay();
+            (ok, consumed, 0)
+        } else {
+            let (_guard, toggled) = WorldPersistenceDetourGuard::disable_for_vanilla_pole();
+            io_redirect::begin_replay_for(truncated.to_vec(), dummy_file as usize);
+            let ok = unsafe { ZTWORLDMGR_LOAD.vanilla()(world_ptr, dummy_file, SAVE_VERSION) };
+            let consumed = io_redirect::replay_position();
+            io_redirect::end_replay();
+            (ok, consumed, toggled)
+        };
+
+        unsafe { *loading_flag = prev_loading };
+        (ok, consumed, toggled_count)
+    };
+
+    for (label, cut_offset) in boundaries {
+        if cut_offset > baseline.save_bytes.len() {
+            failures.push(format!("truncate[{label}]: cut_offset {cut_offset:#x} > stream len {:#x}", baseline.save_bytes.len()));
+            continue;
+        }
+        let truncated = &baseline.save_bytes[..cut_offset];
+
+        let (ok_v, consumed_v, toggled) = run_pole(false, truncated);
+        if toggled == 0 {
+            failures.push(format!("truncate[{label}]: vanilla pole disabled 0 ztworld::mgr detours"));
+        }
+        if let Err(e) = world_snapshot::restore(&baseline) {
+            failures.push(format!("truncate[{label}]: pre-hooked restore failed: {e}"));
+            break;
+        }
+
+        let (ok_h, consumed_h, _) = run_pole(true, truncated);
+        if let Err(e) = world_snapshot::restore(&baseline) {
+            failures.push(format!("truncate[{label}]: post-hooked restore failed: {e}"));
+            break;
+        }
+
+        compare(&mut failures, &format!("truncate[{label}] ok (vanilla vs hooked)"), ok_v, ok_h);
+        compare(&mut failures, &format!("truncate[{label}] ok == false"), false, ok_h);
+        compare(&mut failures, &format!("truncate[{label}] bytes consumed"), consumed_v, consumed_h);
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Stage 5b part 2 live comparison test (`bfworldmgr-ztworldmgr-followup-plan.md`):
+/// tests `ZTWorldMgr::loadTypes(false)` repeatability on vanilla alone first (stopping early if
+/// two vanilla runs disagree), then compares vanilla against the Rust port on fresh isolated
+/// `ZTWorldMgr` instances using the `type_snapshot` fixture (`capture()` + `diff()`), type vector
+/// count/order/`getNameId()`s, and the static registries `loadTypeMembers` populates
+/// (`ZTAnimalType` ID map, `ZTItem` map, and `SATISFIERS`).
+pub(crate) fn run_ztworldmgr_load_types_compare_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::ffi::c_void;
+
+    use crate::reimplementation_tests::{alloc_poison, type_snapshot};
+    use crate::ztworld::mgr::statics::{static_addr, SATISFIERS_RVA};
+    use openzt_detour::generated::{
+        msvc_std_basic_string::BASIC_STRING_0,
+        standalone::OPERATOR_DELETE,
+        ztworldmgr::LOAD_TYPES as ZTWORLDMGR_LOAD_TYPES,
+    };
+
+    const ANIMAL_ID_MAP_RVA: u32 = 0x0023_86e0;
+    const ANIMAL_ID_MAP_NODE_SIZE: u32 = 0x18;
+    const ITEM_MAP_RVA: u32 = 0x0023_90c8;
+    const ITEM_MAP_NODE_SIZE: u32 = 0x20;
+    const ZTITEM_ICON_OFFSET: u32 = 0x24;
+    const STRING_MAP_KEY_OFFSET: u32 = 0x10;
+    const STRING_MAP_VALUE_OFFSET: u32 = 0x1c;
+
+    struct AllocPoisonGuard;
+    impl AllocPoisonGuard {
+        fn enable() -> Self {
+            alloc_poison::set_poison(true);
+            Self
+        }
+    }
+    impl Drop for AllocPoisonGuard {
+        fn drop(&mut self) {
+            alloc_poison::set_poison(false);
+        }
+    }
+
+    struct LoadTypesDetourGuard;
+    impl LoadTypesDetourGuard {
+        fn disable_for_vanilla_pole() -> (Self, usize) {
+            let switched = crate::detour_toggles::set_enabled(false, |module_path, name| {
+                module_path.contains("ztworld::mgr::persistence_and_types") && name.contains("LOAD_TYPES")
+            });
+            (Self, switched.len())
+        }
+    }
+    impl Drop for LoadTypesDetourGuard {
+        fn drop(&mut self) {
+            let _ = crate::detour_toggles::set_enabled(true, |module_path, name| {
+                module_path.contains("ztworld::mgr::persistence_and_types") && name.contains("LOAD_TYPES")
+            });
+        }
+    }
+
+    fn destroy_item_node(node: u32) {
+        unsafe { BASIC_STRING_0.original()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
+        let item_ptr: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
+        if item_ptr != 0 {
+            unsafe { BASIC_STRING_0.original()((item_ptr + ZTITEM_ICON_OFFSET) as *const c_void) };
+            unsafe { OPERATOR_DELETE.original()(item_ptr) };
+        }
+    }
+
+    struct LoadTypesOutcome {
+        ok: bool,
+        type_count: usize,
+        type_name_ids: Vec<i32>,
+        snapshot_text: String,
+        animal_map_keys: Vec<u32>,
+        item_map_entries: Vec<(Vec<u8>, i32)>,
+        satisfiers: Vec<Vec<u8>>,
+        toggled_count: usize,
+    }
+
+    let test_name = "ZTWORLDMGR_LOAD_TYPES_COMPARE_LIVE";
+    let mut failures = Vec::new();
+
+    let live_world_vtable: u32 = get_from_memory(globals().ztworldmgr_ptr() as u32);
+    let animal_map_addr = static_addr(ANIMAL_ID_MAP_RVA);
+    let item_map_addr = static_addr(ITEM_MAP_RVA);
+    let satisfiers_addr = static_addr(SATISFIERS_RVA);
+
+    let run_load_types_pole = |use_hooked: bool| -> LoadTypesOutcome {
+        // Isolate scratch ZTWorldMgr with real ZTWorldMgr vtable and empty entity_type_array (+0x98..+0xa4).
+        let mut scratch = FakeObject::<class::ZtWorldMgr>::new();
+        scratch[0] = live_world_vtable;
+        let scratch_addr = scratch.as_ptr() as u32;
+
+        // Save and swap ANIMAL_ID_MAP (0x006386e0) to a fresh 24-byte PoolAlloc sentinel.
+        let saved_animal_head: u32 = get_from_memory(animal_map_addr);
+        let saved_animal_count: u32 = get_from_memory(animal_map_addr + 4);
+        let animal_head = unsafe { POOLALLOC_ALLOCATE.original()(ANIMAL_ID_MAP_NODE_SIZE) as u32 };
+        save_to_memory::<u32>(animal_head, 1);
+        save_to_memory::<u32>(animal_head + 4, 0);
+        save_to_memory::<u32>(animal_head + 8, animal_head);
+        save_to_memory::<u32>(animal_head + 0xc, animal_head);
+        save_to_memory::<u32>(animal_head + 0x10, 0);
+        save_to_memory::<u32>(animal_head + 0x14, 0);
+        save_to_memory::<u32>(animal_map_addr, animal_head);
+        save_to_memory::<u32>(animal_map_addr + 4, 0);
+
+        // Save and swap ITEM_MAP (0x006390c8) to a fresh 32-byte PoolAlloc sentinel.
+        let saved_item_head: u32 = get_from_memory(item_map_addr);
+        let saved_item_count: u32 = get_from_memory(item_map_addr + 4);
+        let item_head = unsafe { POOLALLOC_ALLOCATE.original()(ITEM_MAP_NODE_SIZE) as u32 };
+        for off in (0..ITEM_MAP_NODE_SIZE).step_by(4) {
+            save_to_memory::<u32>(item_head + off, 0);
+        }
+        save_to_memory::<u32>(item_head, 1);
+        save_to_memory::<u32>(item_head + 8, item_head);
+        save_to_memory::<u32>(item_head + 0xc, item_head);
+        save_to_memory::<u32>(item_map_addr, item_head);
+        save_to_memory::<u32>(item_map_addr + 4, 0);
+
+        // Save and zero SATISFIERS (0x00639080) vector header.
+        let saved_sat: [u32; 3] = [
+            get_from_memory(satisfiers_addr),
+            get_from_memory(satisfiers_addr + 4),
+            get_from_memory(satisfiers_addr + 8),
+        ];
+        save_to_memory::<u32>(satisfiers_addr, 0);
+        save_to_memory::<u32>(satisfiers_addr + 4, 0);
+        save_to_memory::<u32>(satisfiers_addr + 8, 0);
+
+        let _world_override = GlobalOverride::install_addr(global::ZT_WORLD_MGR, scratch_addr);
+        let _poison = AllocPoisonGuard::enable();
+
+        let (ok, toggled_count) = if use_hooked {
+            let ok = unsafe { ZTWORLDMGR_LOAD_TYPES.hooked()(scratch_addr as *const u32, false) };
+            (ok, 0)
+        } else {
+            let (_guard, toggled) = LoadTypesDetourGuard::disable_for_vanilla_pole();
+            let ok = unsafe { ZTWORLDMGR_LOAD_TYPES.vanilla()(scratch_addr as *const u32, false) };
+            (ok, toggled)
+        };
+
+        drop(_poison);
+
+        // Capture type vector (count, order, getNameId()) and full type_snapshot rendering.
+        let begin = scratch[0x98 / 4];
+        let end = scratch[0x9c / 4];
+        let cap_end = scratch[0xa0 / 4];
+        let mut type_name_ids = Vec::new();
+        if begin != 0 && end >= begin {
+            let mut cur = begin;
+            while cur < end {
+                let ty: u32 = get_from_memory(cur);
+                let name_id = if ty != 0 {
+                    let vt: u32 = get_from_memory(ty);
+                    let f_addr: u32 = get_from_memory(vt + BFENTITYTYPE_VTABLE_GET_NAME_ID);
+                    let f = unsafe { function_at::<unsafe extern "thiscall" fn(*const u32) -> i32>(f_addr) };
+                    unsafe { f(ty as *const u32) }
+                } else {
+                    0
+                };
+                type_name_ids.push(name_id);
+                cur += 4;
+            }
+        }
+        let type_count = type_name_ids.len();
+        let snapshot_text = type_snapshot::capture().render();
+
+        // Capture static registries populated during loadTypes.
+        let animal_map_keys: Vec<u32> = vanilla_rbtree::walk_nodes(animal_head)
+            .map(|n| get_from_memory::<u32>(n + 0x10))
+            .collect();
+        let item_map_entries: Vec<(Vec<u8>, i32)> = vanilla_rbtree::walk_nodes(item_head)
+            .map(|n| {
+                let key = object_bytes(n + STRING_MAP_KEY_OFFSET);
+                let item_ptr: u32 = get_from_memory(n + STRING_MAP_VALUE_OFFSET);
+                let id = if item_ptr != 0 { get_from_memory::<i32>(item_ptr) } else { 0 };
+                (key, id)
+            })
+            .collect();
+        let sat_begin: u32 = get_from_memory(satisfiers_addr);
+        let sat_end: u32 = get_from_memory(satisfiers_addr + 4);
+        let sat_cap: u32 = get_from_memory(satisfiers_addr + 8);
+        let mut satisfiers = Vec::new();
+        if sat_begin != 0 && sat_end >= sat_begin {
+            let mut cur = sat_begin;
+            while cur < sat_end {
+                satisfiers.push(object_bytes(cur));
+                cur += 12;
+            }
+        }
+
+        // Tear down scratch types and restore all swapped globals.
+        unsafe { REMOVE_ALL_TYPES.hooked()(scratch_addr as *const u32) };
+        if begin != 0 && cap_end > begin {
+            unsafe { POOLALLOC_DEALLOCATE.original()(begin as *const u32, cap_end - begin) };
+        }
+        drop(_world_override);
+
+        // Clean up scratch SATISFIERS vector and restore original.
+        if sat_begin != 0 {
+            let mut cur = sat_begin;
+            while cur < sat_end {
+                unsafe { BASIC_STRING_0.original()(cur as *const c_void) };
+                cur += 12;
+            }
+            if sat_cap > sat_begin {
+                unsafe { POOLALLOC_DEALLOCATE.original()(sat_begin as *const u32, sat_cap - sat_begin) };
+            }
+        }
+        save_to_memory::<u32>(satisfiers_addr, saved_sat[0]);
+        save_to_memory::<u32>(satisfiers_addr + 4, saved_sat[1]);
+        save_to_memory::<u32>(satisfiers_addr + 8, saved_sat[2]);
+
+        // Clean up scratch ITEM_MAP and restore original.
+        vanilla_rbtree::rb_string_map_clear(item_map_addr, &destroy_item_node);
+        unsafe { POOLALLOC_DEALLOCATE.original()(item_head as *const u32, ITEM_MAP_NODE_SIZE) };
+        save_to_memory::<u32>(item_map_addr, saved_item_head);
+        save_to_memory::<u32>(item_map_addr + 4, saved_item_count);
+
+        // Clean up scratch ANIMAL_ID_MAP and restore original.
+        vanilla_rbtree::rb_tree_clear(animal_map_addr, ANIMAL_ID_MAP_NODE_SIZE);
+        unsafe { POOLALLOC_DEALLOCATE.original()(animal_head as *const u32, ANIMAL_ID_MAP_NODE_SIZE) };
+        save_to_memory::<u32>(animal_map_addr, saved_animal_head);
+        save_to_memory::<u32>(animal_map_addr + 4, saved_animal_count);
+
+        LoadTypesOutcome {
+            ok,
+            type_count,
+            type_name_ids,
+            snapshot_text,
+            animal_map_keys,
+            item_map_entries,
+            satisfiers,
+            toggled_count,
+        }
+    };
+
+    // 1. Repeatability check on vanilla alone (per Stage 5b: stop and report if not repeatable).
+    let v1 = run_load_types_pole(false);
+    let v2 = run_load_types_pole(false);
+
+    if v1.toggled_count == 0 {
+        failures.push("vanilla run 1 disabled 0 LOAD_TYPES detours".to_string());
+    }
+    if v1.type_count == 0 {
+        failures.push("vanilla run 1 loaded 0 types".to_string());
+    }
+    let vanilla_snap_diffs = type_snapshot::diff(&v1.snapshot_text, &v2.snapshot_text, true, 10);
+    if v1.ok != v2.ok
+        || v1.type_count != v2.type_count
+        || v1.type_name_ids != v2.type_name_ids
+        || v1.animal_map_keys != v2.animal_map_keys
+        || v1.item_map_entries != v2.item_map_entries
+        || v1.satisfiers != v2.satisfiers
+        || !vanilla_snap_diffs.is_empty()
+    {
+        failures.push(format!(
+            "ZTWorldMgr::loadTypes is NOT repeatable on vanilla alone: ok=({},{}) count=({},{}) name_ids_eq={} animal_map_eq={} item_map_eq={} satisfiers_eq={} snap_diffs={:?}",
+            v1.ok,
+            v2.ok,
+            v1.type_count,
+            v2.type_count,
+            v1.type_name_ids == v2.type_name_ids,
+            v1.animal_map_keys == v2.animal_map_keys,
+            v1.item_map_entries == v2.item_map_entries,
+            v1.satisfiers == v2.satisfiers,
+            vanilla_snap_diffs
+        ));
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    // 2. Compare vanilla against hooked port.
+    let h = run_load_types_pole(true);
+    compare(&mut failures, "loadTypes ok", v1.ok, h.ok);
+    compare(&mut failures, "loadTypes ok == true", true, h.ok);
+    compare(&mut failures, "loadTypes type_count", v1.type_count, h.type_count);
+    compare(&mut failures, "loadTypes type_name_ids (order & values)", v1.type_name_ids, h.type_name_ids);
+    compare(&mut failures, "loadTypes animal_map_keys", v1.animal_map_keys, h.animal_map_keys);
+    compare(&mut failures, "loadTypes item_map_entries", v1.item_map_entries, h.item_map_entries);
+    compare(&mut failures, "loadTypes satisfiers", v1.satisfiers, h.satisfiers);
+
+    let snap_diffs = type_snapshot::diff(&v1.snapshot_text, &h.snapshot_text, true, 20);
+    if !snap_diffs.is_empty() {
+        for diff in snap_diffs {
+            failures.push(format!("type_snapshot diff: {diff}"));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
