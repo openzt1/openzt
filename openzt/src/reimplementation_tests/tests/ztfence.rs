@@ -387,6 +387,7 @@ pub(crate) fn run_ztfence_lifecycle_test(failure_log: &mut Option<std::fs::File>
     }
     let allocate = || Box::leak(vec![0xcdcd_cdcdu32; ZTFENCE_SIZE / 4].into_boxed_slice()).as_mut_ptr() as u32;
     let saved_seed = word(GAME_RNG);
+    let saved_id = word(ID_COUNTER);
     let (mut broken, mut worn_events, mut streams) = (0, 0, 0);
     take_events();
 
@@ -479,6 +480,7 @@ pub(crate) fn run_ztfence_lifecycle_test(failure_log: &mut Option<std::fs::File>
         compare(&mut failures, &format!("{label} destructor vtable"), word(r), word(p));
     }
     save_to_memory(GAME_RNG, saved_seed);
+    save_to_memory(ID_COUNTER, saved_id);
     if broken == 0 {
         failures.push("no fixture was broken by setBroken".to_string());
     }

@@ -6282,3 +6282,352 @@ pub(crate) fn run_ztworldmgr_real_zoo_update_and_membership_live_test(failure_lo
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Stage 8 live fuzz comparison test (`bfworldmgr-ztworldmgr-followup-plan.md`):
+/// runs up to 200 seeded random truncation and bit-flip mutations against `BFWorldMgr::load`
+/// through `io_redirect` replay, comparing only the `bool` result and bytes consumed between
+/// `.vanilla()` (with `ztworld::mgr::{persistence_and_types, membership_and_lifecycle}` detours
+/// disabled) and `.hooked()`.
+///
+/// Uses a compact valid `BFWorldMgr::save` base stream (live `bf_tag` + `bf_map` + up to 5 live
+/// entities + 1 unknown-type record + empty `scenario_mgr` + live `counter_map`), resets world /
+/// map / habitat / megatile / scenario / counter state cheaply between poles, and restores the
+/// full live zoo baseline once at the end of the test. Any case index/seed on which vanilla
+/// itself crashes is listed in `SKIPPED_VANILLA_CRASH_SEEDS` and logged rather than run.
+pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::ffi::c_void;
+
+    use crate::reimplementation_tests::{
+        io_redirect,
+        world_snapshot::{self, append_len_prefixed, SectionedWorldStream, SAVE_VERSION},
+    };
+    use crate::util::function_at;
+    use crate::vanilla_rbtree;
+    use crate::ztworld::mgr::statics::{static_addr, COUNTER_MAP_RVA, GAME_RNG_RVA};
+    use openzt_detour::generated::{
+        bfworldmgr::{LOAD as BFWORLDMGR_LOAD, SET_MAP_DIMENSIONS as BFWORLDMGR_SET_MAP_DIMENSIONS},
+        msvc_std_basic_string::BASIC_STRING_0,
+        zthabitatmgr::{CREATE_WORLD_HABITAT_0 as ZTHABITATMGR_CREATE_WORLD_HABITAT, LOAD as ZTHABITATMGR_LOAD},
+        ztmapview::CLEAR as ZTMAPVIEW_CLEAR,
+        ztmegatilemgr::INIT as ZTMEGATILEMGR_INIT,
+        ztui_general::GET_MAPVIEW as ZTUI_GET_MAPVIEW,
+        ztworldmgr::{CLEAR as ZTWORLDMGR_CLEAR, INIT_BUILDING_MAP as ZTWORLDMGR_INIT_BUILDING_MAP},
+    };
+
+    const FUZZ_CASE_CAP: usize = 200;
+    const DEFAULT_FUZZ_SEED: u64 = 0x5A54_BF08_0000_0001;
+    const WORLD_SAVE_TAG_RVA: u32 = 0x0023_8738;
+    const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x0023_8ff8;
+    const ZTSCENARIOMGR_VTABLE_LOAD: u32 = 0x28;
+    const ZTHABITATMGR_MAP_SIZE_X_OFFSET: u32 = 0x08;
+    const ZTHABITATMGR_MAP_SIZE_Y_OFFSET: u32 = 0x0c;
+    const STRING_MAP_KEY_OFFSET: u32 = 0x10;
+    const LOADING_FLAG_RVA: u32 = 0x0023_8589;
+
+    /// `(case_index, case_seed, reason)` entries skipped because vanilla `BFWorldMgr::load`
+    /// itself crashes on the mutated input. Populated during Stage 8 verification and logged
+    /// on every run.
+    const SKIPPED_VANILLA_CRASH_SEEDS: &[(usize, u64, &str)] = &[];
+
+    struct SplitMix64(u64);
+    impl SplitMix64 {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn next_range(&mut self, lo: usize, hi_excl: usize) -> usize {
+            if hi_excl <= lo {
+                return lo;
+            }
+            lo + (self.next_u64() as usize % (hi_excl - lo))
+        }
+    }
+
+    struct WorldPersistenceDetourGuard;
+    impl WorldPersistenceDetourGuard {
+        fn disable_for_vanilla_pole() -> (Self, usize) {
+            let switched = crate::detour_toggles::set_enabled(false, |module_path, _| {
+                module_path.contains("ztworld::mgr::persistence_and_types")
+                    || module_path.contains("ztworld::mgr::membership_and_lifecycle")
+            });
+            (Self, switched.len())
+        }
+    }
+    impl Drop for WorldPersistenceDetourGuard {
+        fn drop(&mut self) {
+            let _ = crate::detour_toggles::set_enabled(true, |module_path, _| {
+                module_path.contains("ztworld::mgr::persistence_and_types")
+                    || module_path.contains("ztworld::mgr::membership_and_lifecycle")
+            });
+        }
+    }
+
+    fn destroy_counter_node(node: u32) {
+        unsafe { BASIC_STRING_0.original()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
+    }
+
+    let test_name = "BFWORLDMGR_LOAD_FUZZ_LIVE";
+    let mut failures = Vec::new();
+
+    let master_seed: u64 = std::env::var("OPENZT_BFWORLDMGR_FUZZ_SEED")
+        .ok()
+        .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok().or_else(|| s.parse::<u64>().ok()))
+        .unwrap_or(DEFAULT_FUZZ_SEED);
+    let trace_cases = std::env::var("OPENZT_FUZZ_TRACE").is_ok();
+
+    // Capture baseline live zoo and decompose its stream.
+    let baseline = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("baseline capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+    let sectioned = match SectionedWorldStream::try_capture_live() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("SectionedWorldStream::try_capture_live failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+
+    // Build a compact valid BFWorldMgr::load stream:
+    //   [0..4]                       bf_tag
+    //   [4..bf_map_end]              bf_map
+    //   [bf_map_end..entities_end]   entity_count + up to 5 live entities + 1 unknown-type entity
+    //   [entities_end..tail_end]     participants + empty scenario_mgr (4B) + live counter_map
+    let sample_entities = &sectioned.entities[..sectioned.entities.len().min(5)];
+    let mut base_stream = Vec::with_capacity(4 + sectioned.bf_map.len() + 4096);
+    base_stream.extend_from_slice(&sectioned.bf_tag);
+    base_stream.extend_from_slice(&sectioned.bf_map);
+    let bf_map_end = base_stream.len();
+
+    let total_entities = sample_entities.len() + 1;
+    base_stream.extend_from_slice(&(total_entities as u32).to_le_bytes());
+    for ent in sample_entities {
+        append_len_prefixed(&mut base_stream, &ent.class_name);
+        append_len_prefixed(&mut base_stream, &ent.type_name);
+        append_len_prefixed(&mut base_stream, &ent.subtype_name);
+        base_stream.extend_from_slice(&(ent.payload.len() as u32).to_le_bytes());
+        base_stream.extend_from_slice(&ent.payload);
+    }
+    // Append one unknown-type record so mutations also exercise the unknown-record fseek skip path.
+    append_len_prefixed(&mut base_stream, b"fuzz_unknown_class");
+    append_len_prefixed(&mut base_stream, b"fuzz_unknown_type");
+    append_len_prefixed(&mut base_stream, b"fuzz_unknown_sub");
+    let unknown_payload = [0x5Au8; 16];
+    base_stream.extend_from_slice(&(unknown_payload.len() as u32).to_le_bytes());
+    base_stream.extend_from_slice(&unknown_payload);
+    let entities_end = base_stream.len();
+
+    base_stream.extend_from_slice(&sectioned.participants);
+    base_stream.extend_from_slice(&0u32.to_le_bytes()); // empty ZTScenarioMgr
+    base_stream.extend_from_slice(&sectioned.counter_map);
+    let stream_len = base_stream.len();
+
+    let empty_habitats = sectioned.encode_empty_habitats(SAVE_VERSION);
+    let empty_scenario = 0u32.to_le_bytes().to_vec();
+
+    let world_ptr = globals().ztworldmgr_ptr() as *const u32;
+    let hab_mgr = globals().zthabitatmgr_ptr() as u32;
+    let megatile_mgr = globals().ztmegatilemgr_ptr() as *const u32;
+    let scen_mgr: u32 = get_from_memory(static_addr(GLOBAL_ZTSCENARIOMGR_RVA));
+    let loading_flag = static_addr(LOADING_FLAG_RVA) as *mut u8;
+    let saved_tag: u32 = get_from_memory(static_addr(WORLD_SAVE_TAG_RVA));
+
+    // Helper: cheaply reset BFWorldMgr + BFMap + ZTHabitatMgr + ZTMegaTileMgr + ZTScenarioMgr +
+    // counter map to a clean pre-BFWorldMgr::load state matching ZTWorldMgr::load's setup.
+    let reset_for_bfworld_load = || {
+        let dummy_file_buf = [0u32; 16];
+        let dummy_file = dummy_file_buf.as_ptr();
+
+        let mapview = unsafe { ZTUI_GET_MAPVIEW.hooked()() };
+        if !mapview.is_null() {
+            unsafe { ZTMAPVIEW_CLEAR.hooked()(mapview) };
+        }
+        unsafe {
+            ZTWORLDMGR_INIT_BUILDING_MAP.vanilla()();
+            ZTWORLDMGR_CLEAR.vanilla()(world_ptr);
+        }
+
+        io_redirect::begin_replay_for(empty_habitats.clone(), dummy_file as usize);
+        let _ = unsafe { ZTHABITATMGR_LOAD.vanilla()(hab_mgr as *const u32, dummy_file, SAVE_VERSION) };
+        io_redirect::end_replay();
+
+        let map_x: i32 = get_from_memory(hab_mgr + ZTHABITATMGR_MAP_SIZE_X_OFFSET);
+        let map_y: i32 = get_from_memory(hab_mgr + ZTHABITATMGR_MAP_SIZE_Y_OFFSET);
+        unsafe {
+            BFWORLDMGR_SET_MAP_DIMENSIONS.vanilla()(world_ptr, map_x, map_y, 0);
+            ZTHABITATMGR_CREATE_WORLD_HABITAT.vanilla()(hab_mgr as *const u32);
+            ZTMEGATILEMGR_INIT.vanilla()(megatile_mgr, map_x as u32, map_y as u32);
+        }
+
+        // Reset ZTScenarioMgr to empty.
+        io_redirect::begin_replay_for(empty_scenario.clone(), dummy_file as usize);
+        let scen_vtable: u32 = get_from_memory(scen_mgr);
+        let scen_load_addr: u32 = get_from_memory(scen_vtable + ZTSCENARIOMGR_VTABLE_LOAD);
+        let scen_load = unsafe { function_at::<unsafe extern "thiscall" fn(*const u32, *const u32, u32) -> u8>(scen_load_addr) };
+        let _ = unsafe { scen_load(scen_mgr as *const u32, dummy_file, SAVE_VERSION) };
+        io_redirect::end_replay();
+
+        // Clear counter map and pin deterministic globals.
+        vanilla_rbtree::rb_string_map_clear(static_addr(COUNTER_MAP_RVA), &destroy_counter_node);
+        save_to_memory(static_addr(WORLD_SAVE_TAG_RVA), saved_tag);
+        save_to_memory(static_addr(GAME_RNG_RVA), baseline.load_rng_seed);
+    };
+
+    let run_pole = |use_hooked: bool, input: &[u8]| -> (bool, usize, usize) {
+        reset_for_bfworld_load();
+        let dummy_file_buf = [0u32; 16];
+        let dummy_file = dummy_file_buf.as_ptr();
+        let prev_loading = unsafe { *loading_flag };
+        unsafe { *loading_flag = 1 };
+
+        let (ok, consumed, toggled_count) = if use_hooked {
+            io_redirect::begin_replay_for(input.to_vec(), dummy_file as usize);
+            let ok = unsafe { BFWORLDMGR_LOAD.hooked()(world_ptr, dummy_file, SAVE_VERSION) };
+            let consumed = io_redirect::replay_position();
+            io_redirect::end_replay();
+            (ok, consumed, 0)
+        } else {
+            let (_guard, toggled) = WorldPersistenceDetourGuard::disable_for_vanilla_pole();
+            io_redirect::begin_replay_for(input.to_vec(), dummy_file as usize);
+            let ok = unsafe { BFWORLDMGR_LOAD.vanilla()(world_ptr, dummy_file, SAVE_VERSION) };
+            let consumed = io_redirect::replay_position();
+            io_redirect::end_replay();
+            (ok, consumed, toggled)
+        };
+
+        unsafe { *loading_flag = prev_loading };
+        (ok, consumed, toggled_count)
+    };
+
+    // Sanity check: unmodified base_stream succeeds and consumes all bytes on both poles.
+    {
+        let (ok_v, pos_v, toggled) = run_pole(false, &base_stream);
+        if toggled == 0 {
+            failures.push("base_stream: vanilla pole disabled 0 ztworld::mgr detours".to_string());
+        }
+        let (ok_h, pos_h, _) = run_pole(true, &base_stream);
+        compare(&mut failures, "base_stream ok (vanilla vs hooked)", ok_v, ok_h);
+        compare(&mut failures, "base_stream ok == true", true, ok_h);
+        compare(&mut failures, "base_stream consumed (vanilla vs hooked)", pos_v, pos_h);
+        compare(&mut failures, "base_stream consumed == len", stream_len, pos_h);
+    }
+
+    // Run 200 seeded random cases: 100 truncations + 100 bit-flips, stratified across
+    // tag/map, entity headers/payloads, and scenario/counter-map regions.
+    let mut master_rng = SplitMix64(master_seed);
+    let mut ran_cases = 0usize;
+    let mut skipped_cases = 0usize;
+    let mut err_false_cases = 0usize;
+
+    for case_idx in 0..FUZZ_CASE_CAP {
+        let case_seed = master_rng.next_u64();
+        if let Some((_, _, reason)) = SKIPPED_VANILLA_CRASH_SEEDS
+            .iter()
+            .find(|&&(idx, seed, _)| idx == case_idx && seed == case_seed)
+        {
+            tracing::warn!("{test_name}: skipping case {case_idx} (seed={case_seed:#018x}): vanilla crash ({reason})");
+            if let Some(log_file) = failure_log.as_mut() {
+                use std::io::Write;
+                let _ = writeln!(log_file, "Fuzz Skipped {test_name}: case={case_idx} seed={case_seed:#018x} reason={reason}");
+            }
+            skipped_cases += 1;
+            continue;
+        }
+
+        let mut rng = SplitMix64(case_seed);
+        let is_truncation = case_idx < FUZZ_CASE_CAP / 2;
+        let (desc, mutated): (String, Vec<u8>) = if is_truncation {
+            // 25% tag+map, 50% entities, 25% scenario+counters
+            let bucket = case_idx % 4;
+            let cut = match bucket {
+                0 => rng.next_range(0, bf_map_end.max(1)),
+                1 | 2 => rng.next_range(bf_map_end, entities_end.max(bf_map_end + 1)),
+                _ => rng.next_range(entities_end, stream_len.max(entities_end + 1)),
+            };
+            (format!("trunc[{case_idx}] seed={case_seed:#018x} cut={cut:#x}/{stream_len:#x}"), base_stream[..cut].to_vec())
+        } else {
+            // Bit-flip 1..=3 bits in a stratified region:
+            // 15% tag+map, 60% entities, 25% scenario+counters
+            let mut buf = base_stream.clone();
+            let sub = case_idx - FUZZ_CASE_CAP / 2;
+            let (lo, hi) = if sub < 15 {
+                (0, bf_map_end)
+            } else if sub < 75 {
+                (bf_map_end, entities_end)
+            } else {
+                (entities_end, stream_len)
+            };
+            let flip_count = 1 + (rng.next_u64() as usize % 3);
+            let mut flips = Vec::with_capacity(flip_count);
+            for _ in 0..flip_count {
+                let offset = rng.next_range(lo, hi.max(lo + 1));
+                let bit = (rng.next_u64() & 7) as u8;
+                buf[offset] ^= 1u8 << bit;
+                flips.push(format!("{offset:#x}:{bit}"));
+            }
+            (format!("bitflip[{case_idx}] seed={case_seed:#018x} flips=[{}]", flips.join(",")), buf)
+        };
+
+        if trace_cases {
+            if let Some(log_file) = failure_log.as_mut() {
+                use std::io::Write;
+                let _ = writeln!(log_file, "Fuzz Case: {desc}");
+                let _ = log_file.flush();
+            }
+        }
+
+        let (ok_v, pos_v, _) = run_pole(false, &mutated);
+        let (ok_h, pos_h, _) = run_pole(true, &mutated);
+
+        if !ok_v {
+            err_false_cases += 1;
+        }
+        ran_cases += 1;
+
+        if ok_v != ok_h || pos_v != pos_h {
+            failures.push(format!(
+                "{desc}: mismatch vanilla=(ok={ok_v}, pos={pos_v:#x}) hooked=(ok={ok_h}, pos={pos_h:#x})"
+            ));
+            if failures.len() >= 10 {
+                failures.push("stopping early after 10 fuzz mismatches".to_string());
+                break;
+            }
+        }
+    }
+
+    if err_false_cases < FUZZ_CASE_CAP / 2 {
+        failures.push(format!(
+            "expected at least {} error-path (false) returns across {ran_cases} fuzz cases, got {err_false_cases}",
+            FUZZ_CASE_CAP / 2
+        ));
+    }
+
+    // Always restore the untouched baseline live zoo before leaving the test.
+    if let Err(e) = world_snapshot::restore(&baseline) {
+        failures.push(format!("final baseline restore failed: {e}"));
+    }
+
+    if trace_cases {
+        let max_ent_id = baseline.digest.entities.iter().map(|e| e.id).max().unwrap_or(0);
+        let post_tag: u32 = get_from_memory(static_addr(WORLD_SAVE_TAG_RVA));
+        if let Some(log_file) = failure_log.as_mut() {
+            use std::io::Write;
+            let _ = writeln!(
+                log_file,
+                "Fuzz Summary {test_name}: master_seed={master_seed:#018x} ran={ran_cases} skipped={skipped_cases} returned_false={err_false_cases} saved_tag={saved_tag} max_ent_id={max_ent_id} post_tag={post_tag}"
+            );
+        }
+    }
+
+    tracing::info!(
+        "{test_name}: master_seed={master_seed:#018x} ran={ran_cases} skipped={skipped_cases} returned_false={err_false_cases}"
+    );
+
+    finish_test(test_name, failures, failure_log)
+}

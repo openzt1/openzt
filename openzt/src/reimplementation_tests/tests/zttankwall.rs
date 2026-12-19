@@ -216,6 +216,7 @@ pub(crate) fn run_zttankwall_fixture_test(failure_log: &mut Option<std::fs::File
     }
     let allocate = || Box::leak(vec![0xcdcd_cdcdu32; ZTTANKWALL_SIZE / 4].into_boxed_slice()).as_mut_ptr() as u32;
     let saved_seed = word(GAME_RNG);
+    let saved_id = word(ID_COUNTER);
     let (mut gates, mut records, mut sounds, mut portal_ticks) = (0usize, 0usize, 0usize, 0usize);
     let sound_manager = FakeSoundManager::install();
     take_events();
@@ -392,6 +393,7 @@ pub(crate) fn run_zttankwall_fixture_test(failure_log: &mut Option<std::fs::File
     }
     drop(sound_manager);
     save_to_memory(GAME_RNG, saved_seed);
+    save_to_memory(ID_COUNTER, saved_id);
     if gates == 0 {
         failures.push("no live gate wall type: the ladder and platform paths went untested".to_string());
     }
