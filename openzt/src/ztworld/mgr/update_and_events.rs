@@ -34,25 +34,20 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::globals::get_module_base;
 use crate::util::{function_at, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory};
 use crate::vanilla_rbtree;
 use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::vanilla_vector;
 use crate::write_live;
+use crate::ztworld::mgr::statics::{
+    lcg_next, zoo_base, BUILDING_MAP_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA, GRANDSTAND_KEY_RVA, WATER_PLACE_TIMER_RVA,
+    WATER_RECOUNT_TIMER_RVA, WATER_TILE_COUNT_RVA,
+};
 use crate::ztworld::mgr::{sweeps_and_placement, ZTWorldMgr};
 
-/// Static data RVAs in `zoo.exe` (Ghidra VA minus `0x0040_0000`).
-const GLOBAL_ZTWORLDMGR_RVA: u32 = 0x0023_8040;
-const GLOBAL_ZTHABITATMGR_RVA: u32 = 0x0023_805c;
-const GAME_RNG_RVA: u32 = 0x0023_8060;
+/// Module-local static data RVAs in `zoo.exe` (Ghidra VA minus `0x0040_0000`).
 const CAST_ZTAMBIENTTYPE_RVA: u32 = 0x0023_8740;
 const GLOBAL_ZTSHOWMGR_RVA: u32 = 0x0023_9008;
-const BUILDING_MAP_RVA: u32 = 0x0023_9060;
-const GRANDSTAND_KEY_RVA: u32 = 0x0023_9070;
-const WATER_RECOUNT_TIMER_RVA: u32 = 0x0023_94d0;
-const WATER_PLACE_TIMER_RVA: u32 = 0x0023_94d4;
-const WATER_TILE_COUNT_RVA: u32 = 0x0023_94d8;
 
 /// Struct offsets and vtable slots in vanilla game types.
 const BFMAP_OFFSET_IN_WORLD: u32 = 0x08;
@@ -98,20 +93,6 @@ const STRING_MAP_VALUE_OFFSET: u32 = 0x1c;
 const WATER_EFFECT_MAX_AGE_MS: u32 = 4000;
 const WATER_RECOUNT_INTERVAL_MS: i32 = 0xbbb; // 3003 ms (strictly greater)
 const WATER_PLACE_INTERVAL_MS: i32 = 0x2bd; // 701 ms (strictly greater)
-
-#[inline]
-fn zoo_base() -> u32 {
-    get_module_base("zoo.exe") as u32
-}
-
-/// Advances vanilla's shared MSVC LCG (`DAT_00638060`) by one step and returns `(state >> 16) & 0x7fff`.
-#[inline]
-fn lcg_next() -> u32 {
-    let addr = zoo_base() + GAME_RNG_RVA;
-    let next = get_from_memory::<u32>(addr).wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-    save_to_memory(addr, next);
-    (next >> 16) & 0x7fff
-}
 
 /// Calls `BFEntityType` vtable `+0x1c`: `isCastClass(tag_str) -> bool`.
 unsafe fn vtable_entity_type_is_cast_class(type_ptr: u32, tag_ptr: u32) -> bool {

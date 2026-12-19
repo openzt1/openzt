@@ -355,7 +355,7 @@ const TILE_SIZE: u32 = 0x8c;
 const TYPE_HAS_TRICKS: u32 = 0x6f;
 const TYPE_GAWK_VALUE: u32 = 0x120;
 /// `DAT_00639098`: the world's gawk scenery list.
-const GAWK_LIST_RVA: u32 = 0x0023_9098;
+const GAWK_LIST_RVA: u32 = crate::ztworld::mgr::statics::GAWK_SCENERY_LIST_RVA;
 const HABITAT_MGR_SNAPSHOT_BYTES: u32 = 0x100;
 
 fn word(address: u32) -> u32 {

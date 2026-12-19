@@ -11,10 +11,11 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     bfaimgr::{LOAD as BFAIMGR_LOAD, SAVE as BFAIMGR_SAVE},
     bfentity::GET_TILE as BFENTITY_GET_TILE,
-    bfmap::{LOAD as BFMAP_LOAD, SAVE as BFMAP_SAVE, SET_MAP_DIMENSIONS as BFMAP_SET_MAP_DIMENSIONS, VALIDATE_TILES as BFMAP_VALIDATE_TILES},
+    bfmap::{LOAD as BFMAP_LOAD, SAVE as BFMAP_SAVE, VALIDATE_TILES as BFMAP_VALIDATE_TILES},
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     bfworldmgr::{
         CLEAR as BFWORLDMGR_CLEAR, INIT_AFTER_LOAD as BFWORLDMGR_INIT_AFTER_LOAD, LOAD as BFWORLDMGR_LOAD, SAVE as BFWORLDMGR_SAVE,
+        SET_MAP_DIMENSIONS as BFWORLDMGR_SET_MAP_DIMENSIONS,
     },
     msvc_std_basic_string::{ASSIGN_0X4AB456, BASIC_STRING_0},
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
@@ -57,12 +58,15 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::globals::{get_module_base, globals};
+use crate::globals::globals;
 use crate::util::{function_at, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory};
 use crate::vanilla_rbtree;
 use crate::vanilla_string::{self, VanillaString};
 use crate::vanilla_vector::VanillaVector;
 use crate::write_live;
+use crate::ztworld::mgr::statics::{
+    zoo_base, COUNTER_MAP_RVA, GAWK_SCENERY_LIST_RVA, GLOBAL_ZTGAMEMGR_RVA, PARTICIPANT_LIST_HEAD_RVA,
+};
 use crate::ztworld::mgr::{BFWorldMgr, ZTWorldMgr};
 
 // ---------------------------------------------------------------------------
@@ -71,22 +75,14 @@ use crate::ztworld::mgr::{BFWorldMgr, ZTWorldMgr};
 
 /// `DAT_00638140`: splash-screen progress callback function pointer (`extern "stdcall" fn()`).
 const NULL_STARTUP_PTR_RVA: u32 = 0x0023_8140;
-/// `GLOBAL_ZTGameMgr` (`0x00638048`): pointer-typed global (`ZTGameMgr*`).
-const GLOBAL_ZTGAMEMGR_RVA: u32 = 0x0023_8048;
 /// `DAT_00638738`: 4-byte world save/load tag read/written by `BFWorldMgr::{save, load}`.
 const WORLD_SAVE_TAG_RVA: u32 = 0x0023_8738;
-/// `DAT_00638e10`: `BFUIMgr` save/load participant list head pointer (`std::list<T*>`).
-const PARTICIPANT_LIST_HEAD_RVA: u32 = 0x0023_8e10;
 /// `0x00638fa0` (`UNK_00638f99 + 7`): global `ZTMaintTaskPool` embedded instance.
 const GLOBAL_ZTMAINTTASKPOOL_RVA: u32 = 0x0023_8fa0;
 /// `GLOBAL_ZTScenarioMgr` (`0x00638ff8`): pointer-typed global (`ZTScenarioMgr*`).
 const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x0023_8ff8;
-/// `DAT_00639098`: global gawk scenery `std::list<BFEntity*>` head pointer.
-const GAWK_SCENERY_LIST_RVA: u32 = 0x0023_9098;
 /// `GLOBAL_ZTAwardMgr` (`0x006390e8`): directly-embedded `ZTAwardMgr` singleton.
 const GLOBAL_ZTAWARDMGR_RVA: u32 = 0x0023_90e8;
-/// `DAT_0063e260`: global per-codename counter `std::map<std::string, i32>`.
-const COUNTER_MAP_RVA: u32 = 0x0023_e260;
 
 const MAX_SAVE_STRING_LEN: u32 = 0x1000;
 const WATER_EFFECT_COUNT: u32 = 100;
@@ -133,11 +129,6 @@ const ZTRESEARCHMGR_VTABLE_SAVE: u32 = 0x08;
 const ZTRESEARCHMGR_VTABLE_LOAD: u32 = 0x0c;
 const ZTMARKETINGMGR_VTABLE_SAVE: u32 = 0x08;
 const ZTMARKETINGMGR_VTABLE_LOAD: u32 = 0x0c;
-
-#[inline]
-fn zoo_base() -> u32 {
-    get_module_base("zoo.exe") as u32
-}
 
 // ---------------------------------------------------------------------------
 // RAII wrapper for PoolAlloc-backed RVO `std::vector<u32>`
@@ -704,8 +695,8 @@ impl ZTWorldMgr {
 
         let map_x: i32 = get_from_memory(hab_mgr + ZTHABITATMGR_MAP_SIZE_X_OFFSET);
         let map_y: i32 = get_from_memory(hab_mgr + ZTHABITATMGR_MAP_SIZE_Y_OFFSET);
-        // BFWorldMgr::setMapDimensions(this, map_x, map_y, 0) -> BFMap::setMapDimensions(this + 8, map_x, map_y, 0).
-        unsafe { BFMAP_SET_MAP_DIMENSIONS.hooked()((this_ptr + BFWORLDMGR_BFMAP_OFFSET) as *const u32, map_x, map_y, 0) };
+        // Matches vanilla ZTWorldMgr::load (0x00452ea5): calls BFWorldMgr::setMapDimensions(this, map_x, map_y, 0).
+        unsafe { BFWORLDMGR_SET_MAP_DIMENSIONS.hooked()(this_ptr as *const u32, map_x, map_y, 0) };
         unsafe { ZTHABITATMGR_CREATE_WORLD_HABITAT.hooked()(hab_mgr as *const u32) };
         let megatile_mgr = globals().ztmegatilemgr_ptr() as *const u32;
         unsafe { ZTMEGATILEMGR_INIT.hooked()(megatile_mgr, map_x as u32, map_y as u32) };

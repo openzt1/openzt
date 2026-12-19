@@ -59,8 +59,6 @@ const VTABLE_GET_SOUNDS_AI_FILE: u32 = 0x34;
 const ANIM_CACHE_RVA: u32 = 0x0023_8044;
 /// `GLOBAL_DX8SndMgr`: a pointer-typed global, null while sound is unavailable.
 const SOUND_MANAGER_RVA: u32 = 0x0023_80a8;
-/// `DAT_0063e260`: the `map<string, uint>` of unit counts per name (the header is the global itself).
-const UNIT_COUNTS_RVA: u32 = 0x0023_e260;
 
 /// `SNDSound`'s vtable (`.rdata`, a raw address).
 const SND_SOUND_VTABLE: u32 = 0x0063_0bc0;
@@ -189,7 +187,7 @@ pub(crate) unsafe fn get_sound_root(this: u32, out: u32) -> u32 {
 /// `BFEntityType::getUnitCount` (`0x4f6cc5`): how many units of `name` (a string object) exist, adding one first when
 /// `increment` is set. The shared `map<string, uint>` is vanilla's; a name with no entry gets one.
 pub(crate) unsafe fn get_unit_count(name: u32, increment: bool) -> i32 {
-    let node = unsafe { string_entry(module_address(UNIT_COUNTS_RVA), name) };
+    let node = unsafe { string_entry(crate::ztworld::mgr::statics::static_addr(crate::ztworld::mgr::statics::COUNTER_MAP_RVA), name) };
     let count = read_u32(node + STRING_NODE_COUNT);
     if !increment {
         return count as i32;

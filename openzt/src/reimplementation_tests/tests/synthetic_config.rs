@@ -494,7 +494,7 @@ pub(crate) fn run_load_global_first_run_all_test(failure_log: &mut Option<std::f
         ),
     ];
 
-    let satisfiers_hdr = base + 0x0023_9080;
+    let satisfiers_hdr = crate::ztworld::mgr::statics::static_addr(crate::ztworld::mgr::statics::SATISFIERS_RVA);
     let saved_satisfiers: [u32; 3] = std::array::from_fn(|i| get_from_memory::<u32>(satisfiers_hdr + i as u32 * 4));
     let mut checked = 0u32;
 

@@ -162,8 +162,6 @@ mod data {
     pub(super) const SCENERY_FILE_NAME: u32 = 0x0023_f3bc;
     /// `".ai"`.
     pub(super) const AI_SUFFIX: u32 = 0x0023_f550;
-    /// The global `vector<string>` `pushSatisfier` appends to: `{begin, end, capacity}`.
-    pub(super) const SATISFIERS: u32 = 0x0023_9080;
     /// `"Satisfiers"`, and the key `0x63938c` under it.
     pub(super) const SATISFIERS_SECTION: u32 = 0x0024_1618;
     pub(super) const SATISFIERS_KEY: u32 = 0x0023_938c;
@@ -311,7 +309,7 @@ pub(crate) unsafe fn scenery_load_global_characteristics(this: u32) -> bool {
 /// `ZTBuildingType::pushSatisfier` (`0x460f66`): appends a copy of the string `{begin, end, capacity}` to the global
 /// `vector<string>`, then returns the argument's buffer to the pool.
 pub(crate) unsafe fn push_satisfier(begin: u32, end: u32, capacity: u32) {
-    let satisfiers = module_address(data::SATISFIERS);
+    let satisfiers = crate::ztworld::mgr::statics::static_addr(crate::ztworld::mgr::statics::SATISFIERS_RVA);
     let copy = VanillaString::from_bytes(&range_bytes(begin, end)).release();
     let (vector_end, vector_capacity) = (read_u32(satisfiers + 4), read_u32(satisfiers + 8));
     if vector_end == vector_capacity {

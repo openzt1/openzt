@@ -40,25 +40,20 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::globals::get_module_base;
 use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory};
 use crate::vanilla_list;
 use crate::vanilla_rbtree;
 use crate::vanilla_string::{c_string_bytes, object_bytes, objects_equal, VanillaString};
 use crate::vanilla_vector;
+use crate::ztworld::mgr::statics::{
+    lcg_next, zoo_base, BUILDING_MAP_RVA, GAWK_SCENERY_LIST_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA, GRANDSTAND_KEY_RVA,
+    OBJECT_LISTS_MAP_RVA, SATISFIERS_RVA,
+};
 
-/// Static data RVAs in `zoo.exe` (Ghidra VA minus `0x0040_0000`).
-const GLOBAL_ZTWORLDMGR_RVA: u32 = 0x0023_8040;
-const GLOBAL_ZTHABITATMGR_RVA: u32 = 0x0023_805c;
-const GAME_RNG_RVA: u32 = 0x0023_8060;
+/// Module-local static data RVAs in `zoo.exe` (Ghidra VA minus `0x0040_0000`).
 const CAST_ZTGUEST_RVA: u32 = 0x0023_8700;
-const BUILDING_MAP_RVA: u32 = 0x0023_9060;
-const GRANDSTAND_KEY_RVA: u32 = 0x0023_9070;
-const SATISFIERS_RVA: u32 = 0x0023_9080;
-const GAWK_SCENERY_LIST_RVA: u32 = 0x0023_9098;
 const MAX_DIST_TO_GO_TO_SHOW_RVA: u32 = 0x0023_95ac;
 const MAX_DIST_TO_GO_TO_SHOW_INIT_RVA: u32 = 0x0023_95b0;
-const OBJECT_LISTS_MAP_RVA: u32 = 0x0023_b0f0;
 
 /// Offsets within `BFEntity`, `BFEntityType`, `ZTBuilding`, `BFTile`, `BFWorldMgr`, and `ZTHabitatMgr`.
 const BFWORLDMGR_ENTITY_ARRAY_OFFSET: u32 = 0x80;
@@ -73,20 +68,6 @@ const ZTBUILDING_SHOW_ID_OFFSET: u32 = 0x1c4;
 const ZTHABITATMGR_EXHIBIT_ARRAY_START_OFFSET: u32 = 0x1c;
 const ZTHABITATMGR_EXHIBIT_ARRAY_END_OFFSET: u32 = 0x20;
 const STRING_MAP_VALUE_OFFSET: u32 = 0x1c;
-
-#[inline]
-fn zoo_base() -> u32 {
-    get_module_base("zoo.exe") as u32
-}
-
-/// Advances vanilla's shared MSVC LCG (`DAT_00638060`) by one step and returns `(state >> 16) & 0x7fff`.
-#[inline]
-fn lcg_next() -> u32 {
-    let addr = zoo_base() + GAME_RNG_RVA;
-    let next = get_from_memory::<u32>(addr).wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-    save_to_memory(addr, next);
-    (next >> 16) & 0x7fff
-}
 
 /// Calls `BFEntityType` vtable `+0x1c`: `isCastClass(tag_str) -> bool`.
 unsafe fn vtable_entity_type_is_cast_class(type_ptr: u32, tag_ptr: u32) -> bool {

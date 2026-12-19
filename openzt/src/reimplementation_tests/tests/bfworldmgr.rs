@@ -934,12 +934,13 @@ pub(crate) fn run_bfworldmgr_lifecycle_unlocks_live_test(failure_log: &mut Optio
 // Stage 3 live tests: needs, building lists, gawk scenery, object lists, and shows
 // =================================================================================================
 
-const RVA_GAME_RNG: u32 = 0x0023_8060;
-const RVA_BUILDING_MAP: u32 = 0x0023_9060;
-const RVA_GRANDSTAND_KEY: u32 = 0x0023_9070;
-const RVA_SATISFIERS: u32 = 0x0023_9080;
-const RVA_GAWK_SCENERY_LIST: u32 = 0x0023_9098;
-const RVA_OBJECT_LISTS_MAP: u32 = 0x0023_b0f0;
+use crate::ztworld::mgr::statics::{
+    BUILDING_MAP_RVA as RVA_BUILDING_MAP, COUNTER_MAP_RVA as RVA_COUNTER_MAP, GAME_RNG_RVA as RVA_GAME_RNG,
+    GAWK_SCENERY_LIST_RVA as RVA_GAWK_SCENERY_LIST, GRANDSTAND_KEY_RVA as RVA_GRANDSTAND_KEY,
+    OBJECT_LISTS_MAP_RVA as RVA_OBJECT_LISTS_MAP, SATISFIERS_RVA as RVA_SATISFIERS,
+    WATER_PLACE_TIMER_RVA as RVA_WATER_PLACE_TIMER, WATER_RECOUNT_TIMER_RVA as RVA_WATER_RECOUNT_TIMER,
+    WATER_TILE_COUNT_RVA as RVA_WATER_TILE_COUNT,
+};
 const RVA_CAST_ZTGUEST: u32 = 0x0023_8700;
 
 unsafe fn alloc_temp_list() -> u32 {
@@ -1389,7 +1390,6 @@ pub(crate) fn run_ztworldmgr_sweeps_live_test(failure_log: &mut Option<std::fs::
     const RVA_CAST_ZTSCENERYTYPE: u32 = 0x0023_8670;
     const RVA_CAST_ZTANIMAL: u32 = 0x0023_8690;
     const RVA_CAST_ZTGUEST: u32 = 0x0023_8700;
-    const RVA_COUNTER_MAP: u32 = 0x0023_e260;
 
     thread_local! {
         static SWEEP_LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -2025,11 +2025,7 @@ pub(crate) fn run_ztworldmgr_update_and_effects_live_test(failure_log: &mut Opti
     let mut failures: Vec<String> = Vec::new();
     let base = get_module_base("zoo.exe") as u32;
 
-    const RVA_GAME_RNG: u32 = 0x0023_8060;
     const RVA_CAST_ZTAMBIENTTYPE: u32 = 0x0023_8740;
-    const RVA_WATER_RECOUNT_TIMER: u32 = 0x0023_94d0;
-    const RVA_WATER_PLACE_TIMER: u32 = 0x0023_94d4;
-    const RVA_WATER_TILE_COUNT: u32 = 0x0023_94d8;
 
     thread_local! {
         static UPD_LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -2316,16 +2312,16 @@ pub(crate) fn run_ztworldmgr_listen_and_sounds_live_test(failure_log: &mut Optio
         }
         unsafe extern "thiscall" fn syn_aimgr_send(
             _this: *const u32,
-            a: u32,
+            a: u16,
             b: u32,
-            c: u32,
+            c: u8,
             d: u32,
-            e: u32,
+            e: u8,
             f: u32,
-            g: u32,
-            h: u32,
+            g: u16,
+            h: u16,
         ) {
-            AIMGR_EVENTS.with(|v| v.borrow_mut().push([a, b, c, d, e, f, g, h]));
+            AIMGR_EVENTS.with(|v| v.borrow_mut().push([a as u32, b, c as u32, d, e as u32, f, g as u32, h as u32]));
         }
 
         let mut ai_listener_vt = [0u32; 8];

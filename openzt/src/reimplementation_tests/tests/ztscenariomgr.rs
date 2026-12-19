@@ -1298,8 +1298,8 @@ id=5054
     finish_test(test_name, failures, failure_log)
 }
 
-const GLOBAL_ZTHABITATMGR_RVA: u32 = 0x0063_805c - 0x40_0000;
-const UNIT_COUNTS_RVA: u32 = 0x0023_e260;
+const GLOBAL_ZTHABITATMGR_RVA: u32 = crate::ztworld::mgr::statics::GLOBAL_ZTHABITATMGR_RVA;
+const UNIT_COUNTS_RVA: u32 = crate::ztworld::mgr::statics::COUNTER_MAP_RVA;
 const BUILDING_TAG_RVA: u32 = 0x0023_8680;
 const FENCE_TAG_RVA: u32 = 0x0023_8660;
 const FENCE_STRENGTH_OFFSET: u32 = 0x15c;
