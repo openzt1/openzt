@@ -125,6 +125,10 @@ pub(crate) mod generate_faces_recorder;
 #[cfg(target_os = "windows")]
 pub(crate) mod state_diff;
 
+/// Live-zoo snapshot/restore harness and pointer-free structural world digest.
+#[cfg(target_os = "windows")]
+pub(crate) mod world_snapshot;
+
 /// Lets several game processes run at once (`OPENZT_TEST_SHARDED`), for sharded battery runs.
 #[cfg(target_os = "windows")]
 mod instance_bypass;

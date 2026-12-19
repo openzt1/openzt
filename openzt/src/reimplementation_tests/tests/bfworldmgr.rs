@@ -3023,3 +3023,160 @@ pub(crate) fn run_ztworldmgr_persistence_live_test(failure_log: &mut Option<std:
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Live test for `reimplementation_tests::world_snapshot` (`bfworldmgr-ztworldmgr-followup-plan.md`,
+/// stage 4): captures the live zoo, mutates fields, restores through `ZTWORLDMGR_LOAD.vanilla()`,
+/// verifies the structural digest matches the original, and repeats the mutate-and-restore cycle a
+/// second time in a row.
+pub(crate) fn run_world_snapshot_harness_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::world_snapshot;
+    use crate::write_live;
+    use crate::ztworld::mgr::statics::{static_addr, WATER_PLACE_TIMER_RVA, WATER_RECOUNT_TIMER_RVA};
+
+    let test_name = "WORLD_SNAPSHOT_HARNESS_LIVE";
+    let mut failures = Vec::new();
+
+    let snap0 = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(e);
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+
+    if snap0.digest.entity_count == 0 {
+        failures.push("captured zoo has 0 entities".to_string());
+    }
+    if snap0.digest.type_name_ids.is_empty() {
+        failures.push("captured zoo has 0 entity types".to_string());
+    }
+    if snap0.digest.building_lists.is_empty() {
+        failures.push("captured zoo has 0 building list keys".to_string());
+    }
+
+    // Establish the deterministic post-load fixed point: `ZTBuilding::initAfterLoad` calls
+    // `ZTSlot::addDrawUser(unit, -1)` which draws from `DAT_00638060` to place building-occupant
+    // guests in draw slots. One seeded restore settles those slots to `DEFAULT_LOAD_RNG_SEED` so
+    // every subsequent `restore` matches `snap1.digest` down to exact entity positions.
+    if let Err(e) = world_snapshot::restore(&snap0) {
+        failures.push(format!("initial fixed-point restore failed: {e}"));
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let snap1 = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("fixed-point capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+
+    // Confirm the initial restore preserved all non-draw-slot structural state of `snap0`.
+    compare(&mut failures, "initial restore entity_count", snap0.digest.entity_count, snap1.digest.entity_count);
+    compare(&mut failures, "initial restore type_name_ids", snap0.digest.type_name_ids.clone(), snap1.digest.type_name_ids.clone());
+    compare(&mut failures, "initial restore unit_map_keys", snap0.digest.unit_map_keys.clone(), snap1.digest.unit_map_keys.clone());
+    compare(&mut failures, "initial restore unlocked_map", snap0.digest.unlocked_map.clone(), snap1.digest.unlocked_map.clone());
+    // `BFWorldMgr::load` drops counter_map entries whose saved value is 0 (e.g. entries zeroed by
+    // earlier tests such as `ZTWORLDMGR_SWEEPS_LIVE`), so compare non-zero entries across the
+    // initial restore. Subsequent restores compare the full `counter_map` via `diff_digests`.
+    let nonzero_counters0: std::collections::BTreeMap<_, _> = snap0
+        .digest
+        .counter_map
+        .iter()
+        .filter(|&(_, &v)| v != 0)
+        .map(|(k, &v)| (k.clone(), v))
+        .collect();
+    compare(&mut failures, "initial restore counter_map (non-zero)", nonzero_counters0, snap1.digest.counter_map.clone());
+    compare(&mut failures, "initial restore play_time_seconds", snap0.digest.play_time_seconds, snap1.digest.play_time_seconds);
+    compare(&mut failures, "initial restore play_time_ms", snap0.digest.play_time_ms, snap1.digest.play_time_ms);
+    compare(&mut failures, "initial restore water_effect_ages", snap0.digest.water_effect_ages.clone(), snap1.digest.water_effect_ages.clone());
+    compare(&mut failures, "initial restore water_recount_timer", snap0.digest.water_recount_timer, snap1.digest.water_recount_timer);
+    compare(&mut failures, "initial restore water_place_timer", snap0.digest.water_place_timer, snap1.digest.water_place_timer);
+    compare(&mut failures, "initial restore water_tile_count", snap0.digest.water_tile_count, snap1.digest.water_tile_count);
+    let ids0: Vec<(&[u8], &[u8], &[u8], u32)> = snap0
+        .digest
+        .entities
+        .iter()
+        .map(|e| (e.class_name.as_slice(), e.type_name.as_slice(), e.subtype_name.as_slice(), e.id))
+        .collect();
+    let ids1: Vec<(&[u8], &[u8], &[u8], u32)> = snap1
+        .digest
+        .entities
+        .iter()
+        .map(|e| (e.class_name.as_slice(), e.type_name.as_slice(), e.subtype_name.as_slice(), e.id))
+        .collect();
+    if ids0 != ids1 {
+        let first = ids0
+            .iter()
+            .zip(ids1.iter())
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| ids0.len().min(ids1.len()));
+        failures.push(format!(
+            "initial restore entity identities differ (len {} vs {}, first diff at idx {first}: {:?} vs {:?})",
+            ids0.len(),
+            ids1.len(),
+            ids0.get(first),
+            ids1.get(first),
+        ));
+    }
+
+    // Round 1: mutate play_time_seconds and water_recount_timer, verify digest sees the mutation,
+    // then restore and confirm the digest matches the pre-restore zoo.
+    {
+        let world = globals().ztworldmgr();
+        write_live!(world, play_time_seconds, snap1.digest.play_time_seconds.wrapping_add(12345));
+        save_to_memory(static_addr(WATER_RECOUNT_TIMER_RVA), snap1.digest.water_recount_timer.wrapping_add(777));
+
+        let mutated = world_snapshot::digest();
+        let mutated_diffs = world_snapshot::diff_digests(&snap1.digest, &mutated);
+        if mutated_diffs.is_empty() {
+            failures.push("round 1: digest did not detect play_time_seconds / water_recount_timer mutation".to_string());
+        }
+
+        match world_snapshot::restore(&snap1) {
+            Ok(_) => {
+                let restored = world_snapshot::digest();
+                for diff in world_snapshot::diff_digests(&snap1.digest, &restored) {
+                    failures.push(format!("round 1 post-restore diff: {diff}"));
+                }
+            }
+            Err(e) => failures.push(format!("round 1 restore failed: {e}")),
+        }
+    }
+
+    // Round 2: run a second mutate-and-restore cycle immediately in a row, then re-capture and
+    // verify the restored zoo's digest still equals the original.
+    {
+        let world = globals().ztworldmgr();
+        let mutated_ms = if snap1.digest.play_time_ms == 500 { 501 } else { 500 };
+        write_live!(world, play_time_ms, mutated_ms);
+        save_to_memory(static_addr(WATER_PLACE_TIMER_RVA), snap1.digest.water_place_timer.wrapping_add(555));
+
+        let mutated = world_snapshot::digest();
+        let mutated_diffs = world_snapshot::diff_digests(&snap1.digest, &mutated);
+        if mutated_diffs.is_empty() {
+            failures.push("round 2: digest did not detect play_time_ms / water_place_timer mutation".to_string());
+        }
+
+        match world_snapshot::restore(&snap1) {
+            Ok(_) => {
+                let restored = world_snapshot::digest();
+                for diff in world_snapshot::diff_digests(&snap1.digest, &restored) {
+                    failures.push(format!("round 2 post-restore diff: {diff}"));
+                }
+            }
+            Err(e) => failures.push(format!("round 2 restore failed: {e}")),
+        }
+
+        match world_snapshot::try_capture() {
+            Ok(snap2) => {
+                for diff in world_snapshot::diff_digests(&snap1.digest, &snap2.digest) {
+                    failures.push(format!("round 2 re-capture digest diff: {diff}"));
+                }
+            }
+            Err(e) => failures.push(format!("round 2 re-capture failed: {e}")),
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
