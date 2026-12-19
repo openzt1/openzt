@@ -5416,3 +5416,869 @@ pub(crate) fn run_ztworldmgr_real_zoo_placement_and_fence_live_test(failure_log:
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Stage 7b live comparison test (`bfworldmgr-ztworldmgr-followup-plan.md`):
+/// 1. `ZTWorldMgr::update` for 1, 10, and 200 ticks of 55 ms with LCG pinned, once with
+///    `animated_water` set and once clear, comparing save bytes, `WorldDigest`, water-effect ages,
+///    and the three water timers between `.vanilla()` and `.hooked()`.
+/// 2. `addEntity` / `removeEntity` / `addTransient` / `removeTransient` / `getEntity` /
+///    `getEntityReverse` with real entities created through their type's `create`/`createEntity`,
+///    including duplicate IDs forced via `BFEntity + 0x124`, comparing vector, unit map, and
+///    counters on both poles and destroying everything created.
+/// 3. `getUnit`, `getEntity`, `getEntityReverse`, and `getType` over every live ID (all loaded
+///    types and every live entity in `entity_array`, unsampled).
+pub(crate) fn run_ztworldmgr_real_zoo_update_and_membership_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::collections::BTreeMap;
+
+    use openzt_detour::generated::{
+        bfentity::SET_WORLD_POS,
+        bfmap::TILE_TO_WORLD,
+        bftile::{IS_CLEAR_FOR_WALK, IS_IN_ZOO},
+        ztworldmgr::SAVE as ZTWORLDMGR_SAVE,
+    };
+
+    use crate::reimplementation_tests::{alloc_poison, io_redirect, world_snapshot};
+    use crate::ztworld::mgr::statics::{
+        static_addr, COUNTER_MAP_RVA, GAME_RNG_RVA, WATER_PLACE_TIMER_RVA, WATER_RECOUNT_TIMER_RVA, WATER_TILE_COUNT_RVA,
+    };
+
+    const CAST_ZTSTAFF_RVA: u32 = 0x0023_8710;
+    const ENTITY_ID_COUNTER_RVA: u32 = 0x0023_8738;
+    const BFMAP_OFFSET_IN_WORLD: u32 = 0x08;
+    const ZTWORLDMGR_ANIMATED_WATER_OFFSET: u32 = 0x1f0;
+    const BFENTITYTYPE_IS_TRANSIENT_OFFSET: u32 = 0x6d;
+    const BFENTITYTYPE_VTABLE_IS_CAST_CLASS: u32 = 0x1c;
+    const BFENTITYTYPE_VTABLE_CREATE: u32 = 0x24;
+    const BFTILE_SIZE: u32 = 0x8c;
+    const BFTILE_SUBTILES_OFFSET: u32 = 0x04;
+    const BFTILE_POS_X_OFFSET: u32 = 0x34;
+    const BFTILE_POS_Y_OFFSET: u32 = 0x38;
+    const BFTILE_POS_Z_OFFSET: u32 = 0x3c;
+    const STRING_MAP_KEY_OFFSET: u32 = 0x10;
+    const STRING_MAP_VALUE_OFFSET: u32 = 0x1c;
+    const UPDATE_RNG_SEED: u32 = 0x7b55_1234;
+
+    struct AllocPoisonGuard;
+    impl AllocPoisonGuard {
+        fn enable() -> Self {
+            alloc_poison::set_poison(true);
+            Self
+        }
+    }
+    impl Drop for AllocPoisonGuard {
+        fn drop(&mut self) {
+            alloc_poison::set_poison(false);
+        }
+    }
+
+    struct WorldUpdateDetourGuard;
+    impl WorldUpdateDetourGuard {
+        fn disable_for_vanilla_pole() -> (Self, usize) {
+            let switched = crate::detour_toggles::set_enabled(false, |module_path, _| {
+                module_path.contains("ztworld::mgr::update_and_events")
+            });
+            (Self, switched.len())
+        }
+    }
+    impl Drop for WorldUpdateDetourGuard {
+        fn drop(&mut self) {
+            let _ = crate::detour_toggles::set_enabled(true, |module_path, _| {
+                module_path.contains("ztworld::mgr::update_and_events")
+            });
+        }
+    }
+
+    struct WorldMembershipAndLookupDetourGuard;
+    impl WorldMembershipAndLookupDetourGuard {
+        fn disable_for_vanilla_pole() -> (Self, usize) {
+            let switched = crate::detour_toggles::set_enabled(false, |module_path, _| {
+                module_path.contains("ztworld::mgr::membership_and_lifecycle")
+                    || module_path.contains("ztworld::mgr::types_and_lookups")
+            });
+            (Self, switched.len())
+        }
+    }
+    impl Drop for WorldMembershipAndLookupDetourGuard {
+        fn drop(&mut self) {
+            let _ = crate::detour_toggles::set_enabled(true, |module_path, _| {
+                module_path.contains("ztworld::mgr::membership_and_lifecycle")
+                    || module_path.contains("ztworld::mgr::types_and_lookups")
+            });
+        }
+    }
+
+    struct WorldLookupDetourGuard;
+    impl WorldLookupDetourGuard {
+        fn disable_for_vanilla_pole() -> (Self, usize) {
+            let switched = crate::detour_toggles::set_enabled(false, |module_path, _| {
+                module_path.contains("ztworld::mgr::types_and_lookups")
+            });
+            (Self, switched.len())
+        }
+    }
+    impl Drop for WorldLookupDetourGuard {
+        fn drop(&mut self) {
+            let _ = crate::detour_toggles::set_enabled(true, |module_path, _| {
+                module_path.contains("ztworld::mgr::types_and_lookups")
+            });
+        }
+    }
+
+    unsafe fn is_cast_class(entity_type: u32, tag_ptr: u32) -> bool {
+        if entity_type == 0 {
+            return false;
+        }
+        let vt: u32 = get_from_memory(entity_type);
+        let f_addr: u32 = get_from_memory(vt + BFENTITYTYPE_VTABLE_IS_CAST_CLASS);
+        let f = unsafe { function_at::<unsafe extern "thiscall" fn(*const u32, *const u32) -> u8>(f_addr) };
+        unsafe { f(entity_type as *const u32, tag_ptr as *const u32) != 0 }
+    }
+
+    unsafe fn create_real_entity(type_ptr: u32) -> u32 {
+        let vt: u32 = get_from_memory(type_ptr);
+        let create_addr: u32 = get_from_memory(vt + BFENTITYTYPE_VTABLE_CREATE);
+        let create_fn = unsafe { function_at::<unsafe extern "thiscall" fn(*const u32, u32) -> u32>(create_addr) };
+        unsafe { create_fn(type_ptr as *const u32, 0) }
+    }
+
+    fn position_entity_on_tile(world_addr: u32, entity_ptr: u32, tile_ptr: u32) {
+        let tile_pos = IVec3::new(
+            get_from_memory::<i32>(tile_ptr + BFTILE_POS_X_OFFSET),
+            get_from_memory::<i32>(tile_ptr + BFTILE_POS_Y_OFFSET),
+            get_from_memory::<i32>(tile_ptr + BFTILE_POS_Z_OFFSET),
+        );
+        let local_pos = IVec3::new(32, 32, 0);
+        let mut world_pos = IVec3::ZERO;
+        let bfmap_ptr = (world_addr + BFMAP_OFFSET_IN_WORLD) as *const u32;
+        let wp_ptr = unsafe {
+            TILE_TO_WORLD.vanilla()(
+                bfmap_ptr,
+                (&mut world_pos as *mut IVec3) as *const i32,
+                (&tile_pos as *const IVec3) as *const i32,
+                (&local_pos as *const IVec3) as *const i32,
+            )
+        };
+        unsafe { SET_WORLD_POS.hooked()(entity_ptr as *const u32, wp_ptr as *const IVec3) };
+    }
+
+    fn tile_at(world_addr: u32, tx: i32, ty: i32) -> u32 {
+        let map_x = get_from_memory::<i32>(world_addr + 0x34);
+        let map_y = get_from_memory::<i32>(world_addr + 0x38);
+        let tile_array = get_from_memory::<u32>(world_addr + 0x40);
+        if tile_array == 0 || tx < 0 || ty < 0 || tx >= map_x || ty >= map_y {
+            return 0;
+        }
+        tile_array.wrapping_add(((map_x * ty + tx) as u32).wrapping_mul(BFTILE_SIZE))
+    }
+
+    fn find_clear_in_zoo_tiles(world_addr: u32, max_count: usize) -> Vec<(i32, i32)> {
+        let map_x = get_from_memory::<i32>(world_addr + 0x34);
+        let map_y = get_from_memory::<i32>(world_addr + 0x38);
+        let tile_array = get_from_memory::<u32>(world_addr + 0x40);
+        let mut out = Vec::new();
+        if tile_array == 0 || map_x <= 0 || map_y <= 0 {
+            return out;
+        }
+        for y in 0..map_y {
+            for x in 0..map_x {
+                let tile = tile_array.wrapping_add(((map_x * y + x) as u32).wrapping_mul(BFTILE_SIZE));
+                let in_zoo = low_byte_bool(unsafe { IS_IN_ZOO.hooked()(tile as *const u32, 0) });
+                let clear = unsafe { IS_CLEAR_FOR_WALK.hooked()(tile as *const u32) };
+                let subtiles_empty = (0..4u32).all(|i| get_from_memory::<u32>(tile + BFTILE_SUBTILES_OFFSET + i * 4) == 0);
+                if in_zoo && clear && subtiles_empty {
+                    out.push((x, y));
+                    if out.len() >= max_count {
+                        return out;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn find_staff_type(world_addr: u32) -> Option<u32> {
+        let staff_tag = static_addr(CAST_ZTSTAFF_RVA);
+        let start: u32 = get_from_memory(world_addr + 0x98);
+        let end: u32 = get_from_memory(world_addr + 0x9c);
+        let mut cur = start;
+        while cur < end {
+            let ty: u32 = get_from_memory(cur);
+            if ty != 0 && unsafe { is_cast_class(ty, staff_tag) } {
+                return Some(ty);
+            }
+            cur += 4;
+        }
+        None
+    }
+
+    fn find_transient_type(world_addr: u32) -> Option<u32> {
+        let start: u32 = get_from_memory(world_addr + 0x98);
+        let end: u32 = get_from_memory(world_addr + 0x9c);
+        let mut cur = start;
+        let mut fallback = None;
+        while cur < end {
+            let ty: u32 = get_from_memory(cur);
+            if ty != 0 && get_from_memory::<u8>(ty + BFENTITYTYPE_IS_TRANSIENT_OFFSET) != 0 {
+                if object_bytes(ty + BFENTITYTYPE_SUBTYPE_STRING_OFFSET) == b"waterwv1" {
+                    return Some(ty);
+                }
+                if fallback.is_none() {
+                    fallback = Some(ty);
+                }
+            }
+            cur += 4;
+        }
+        fallback
+    }
+
+    fn read_counter_map() -> BTreeMap<Vec<u8>, i32> {
+        let mut out = BTreeMap::new();
+        let head: u32 = get_from_memory(static_addr(COUNTER_MAP_RVA));
+        if head != 0 {
+            for node in vanilla_rbtree::walk_nodes(head) {
+                let key = object_bytes(node + STRING_MAP_KEY_OFFSET);
+                let val: i32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
+                out.insert(key, val);
+            }
+        }
+        out
+    }
+
+    fn entity_array_len(world_addr: u32) -> usize {
+        let start: u32 = get_from_memory(world_addr + 0x80);
+        let end: u32 = get_from_memory(world_addr + 0x84);
+        ((end.wrapping_sub(start)) / 4) as usize
+    }
+
+    fn entity_array_contains(world_addr: u32, target: u32) -> bool {
+        let mut cur: u32 = get_from_memory(world_addr + 0x80);
+        let end: u32 = get_from_memory(world_addr + 0x84);
+        while cur < end {
+            if get_from_memory::<u32>(cur) == target {
+                return true;
+            }
+            cur += 4;
+        }
+        false
+    }
+
+    fn capture_save_bytes(world_ptr: *const u32) -> Vec<u8> {
+        let dummy_file_buf = [0u32; 16];
+        let dummy_file = dummy_file_buf.as_ptr();
+        io_redirect::begin_capture_for(dummy_file as usize);
+        let ok = unsafe { ZTWORLDMGR_SAVE.vanilla()(world_ptr, dummy_file) };
+        let captured = io_redirect::end_capture();
+        if ok { captured } else { Vec::new() }
+    }
+
+    fn compare_save_bytes_stable(
+        failures: &mut Vec<String>,
+        label: &str,
+        save_v: &[u8],
+        save_h: &[u8],
+        rerun_vanilla: &dyn Fn() -> Result<Vec<u8>, String>,
+        rerun_hooked: &dyn Fn() -> Result<Vec<u8>, String>,
+    ) {
+        if save_v.is_empty() || save_h.is_empty() {
+            failures.push(format!("{label}: post-op save failed (v_len={}, h_len={})", save_v.len(), save_h.len()));
+        } else if save_v.len() != save_h.len() {
+            failures.push(format!("{label}: post-op save lengths differ (v_len={}, h_len={})", save_v.len(), save_h.len()));
+        } else if save_v != save_h {
+            let save_v2 = match rerun_vanilla() {
+                Ok(b) => b,
+                Err(e) => {
+                    failures.push(format!("{label}: stability re-check vanilla failed: {e}"));
+                    return;
+                }
+            };
+            let save_h2 = match rerun_hooked() {
+                Ok(b) => b,
+                Err(e) => {
+                    failures.push(format!("{label}: stability re-check hooked failed: {e}"));
+                    return;
+                }
+            };
+            if save_v2.len() != save_v.len() || save_h2.len() != save_h.len() {
+                failures.push(format!(
+                    "{label}: stability re-check length mismatch (v2={}, h2={} vs {})",
+                    save_v2.len(),
+                    save_h2.len(),
+                    save_v.len()
+                ));
+                return;
+            }
+            let mut stable_diffs: Vec<(usize, u8, u8)> = Vec::new();
+            for i in 0..save_v.len() {
+                if save_v[i] != save_h[i] && save_v[i] == save_v2[i] && save_h[i] == save_h2[i] {
+                    stable_diffs.push((i, save_v[i], save_h[i]));
+                }
+            }
+            if !stable_diffs.is_empty() {
+                let preview: Vec<String> = stable_diffs
+                    .iter()
+                    .take(10)
+                    .map(|(i, v, h)| format!("{i:#x}:{v:02x}!={h:02x}"))
+                    .collect();
+                failures.push(format!(
+                    "{label}: {} deterministic post-op save byte diffs (v_len={}, diffs=[{}])",
+                    stable_diffs.len(),
+                    save_v.len(),
+                    preview.join(", ")
+                ));
+            }
+        }
+    }
+
+    let test_name = "ZTWORLDMGR_REAL_ZOO_UPDATE_AND_MEMBERSHIP_LIVE";
+    let mut failures = Vec::new();
+
+    let baseline = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("baseline capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+
+    let world_ptr = globals().ztworldmgr_ptr() as *const u32;
+    let world_addr = world_ptr as u32;
+    let baseline_rng: u32 = get_from_memory(static_addr(GAME_RNG_RVA));
+    let baseline_id_counter: u32 = get_from_memory(static_addr(ENTITY_ID_COUNTER_RVA));
+    let pinned_id_counter: u32 = baseline_id_counter.max(500_000);
+
+    let restore_poisoned = |snap: &world_snapshot::Snapshot| -> Result<usize, String> {
+        let _poison = AllocPoisonGuard::enable();
+        world_snapshot::restore(snap)
+    };
+
+    // ========================================================================
+    // Part 1: Real-zoo `ZTWorldMgr::update` for 1, 10, 200 ticks of 55 ms
+    //         once with `animated_water = 1` and once with `animated_water = 0`
+    // ========================================================================
+    for anim_water in [1u8, 0u8] {
+        for ticks in [1usize, 10, 200] {
+            let label = format!("update(anim_water={anim_water}, ticks={ticks})");
+            let run_update = |use_hooked: bool| -> Result<(u32, (i32, i32, u32), world_snapshot::WorldDigest, Vec<u8>, usize), String> {
+                restore_poisoned(&baseline)?;
+                let _poison = AllocPoisonGuard::enable();
+                save_to_memory(world_addr + ZTWORLDMGR_ANIMATED_WATER_OFFSET, anim_water);
+                save_to_memory(static_addr(ENTITY_ID_COUNTER_RVA), pinned_id_counter);
+                save_to_memory(static_addr(GAME_RNG_RVA), UPDATE_RNG_SEED);
+
+                let toggled = if use_hooked {
+                    for _ in 0..ticks {
+                        unsafe { UPDATE.hooked()(world_ptr, 55) };
+                    }
+                    0
+                } else {
+                    let (_guard, toggled) = WorldUpdateDetourGuard::disable_for_vanilla_pole();
+                    for _ in 0..ticks {
+                        unsafe { UPDATE.vanilla()(world_ptr, 55) };
+                    }
+                    toggled
+                };
+                drop(_poison);
+
+                let post_rng: u32 = get_from_memory(static_addr(GAME_RNG_RVA));
+                let timers = (
+                    get_from_memory::<i32>(static_addr(WATER_RECOUNT_TIMER_RVA)),
+                    get_from_memory::<i32>(static_addr(WATER_PLACE_TIMER_RVA)),
+                    get_from_memory::<u32>(static_addr(WATER_TILE_COUNT_RVA)),
+                );
+                let post_digest = world_snapshot::digest();
+                let post_save = capture_save_bytes(world_ptr);
+                Ok((post_rng, timers, post_digest, post_save, toggled))
+            };
+
+            match (run_update(false), run_update(true)) {
+                (Ok((rng_v, timers_v, dig_v, save_v, toggled)), Ok((rng_h, timers_h, dig_h, save_h, _))) => {
+                    if toggled == 0 {
+                        failures.push(format!("{label}: vanilla pole disabled 0 detours"));
+                    }
+                    compare(&mut failures, &format!("{label} final RNG"), rng_v, rng_h);
+                    compare(&mut failures, &format!("{label} water timers"), timers_v, timers_h);
+                    compare(
+                        &mut failures,
+                        &format!("{label} water_effect_ages"),
+                        &dig_v.water_effect_ages,
+                        &dig_h.water_effect_ages,
+                    );
+                    compare(
+                        &mut failures,
+                        &format!("{label} water_effect_present"),
+                        &dig_v.water_effect_present,
+                        &dig_h.water_effect_present,
+                    );
+                    for diff in world_snapshot::diff_digests(&dig_v, &dig_h) {
+                        failures.push(format!("{label} digest diff: {diff}"));
+                    }
+                    compare_save_bytes_stable(
+                        &mut failures,
+                        &label,
+                        &save_v,
+                        &save_h,
+                        &|| run_update(false).map(|t| t.3),
+                        &|| run_update(true).map(|t| t.3),
+                    );
+                    if anim_water == 1 && ticks == 200 {
+                        let active_water = dig_h.water_effect_present.iter().filter(|&&p| p).count();
+                        tracing::info!(
+                            "{test_name}: update(anim_water=1, ticks=200) water_tile_count={}, active_water_effects={active_water}",
+                            timers_h.2
+                        );
+                    }
+                }
+                (Err(e), _) | (_, Err(e)) => failures.push(format!("{label} failed: {e}")),
+            }
+
+            if let Err(e) = restore_poisoned(&baseline) {
+                failures.push(format!("{label} post-case restore failed: {e}"));
+            }
+        }
+    }
+
+    // ========================================================================
+    // Part 2: Real-zoo membership + duplicate-ID lookups + transient lifecycle
+    // ========================================================================
+    {
+        #[derive(Debug, PartialEq, Eq)]
+        struct MembershipTrace {
+            // Unit (ZTStaff) duplicate-ID add/lookup/remove sequence
+            add1_ok: bool,
+            len_after_add1: usize,
+            e1_in_vec_after_add1: bool,
+            unit_size_after_add1: u32,
+            unit_lookup_after_add1_is_e1: bool,
+            get_entity_t_after_add1_is_e1: bool,
+            get_entity_f_after_add1_is_e1: bool,
+            get_entity_rev_t_after_add1_is_e1: bool,
+            get_entity_rev_f_after_add1_is_e1: bool,
+            counters_after_add1: BTreeMap<Vec<u8>, i32>,
+
+            add2_ok: bool,
+            len_after_add2: usize,
+            e2_in_vec_after_add2: bool,
+            unit_size_after_add2: u32,
+            unit_lookup_dup: (bool, bool),
+            get_entity_t_dup: (bool, bool),
+            get_entity_f_dup: (bool, bool),
+            get_entity_rev_t_dup: (bool, bool),
+            get_entity_rev_f_dup: (bool, bool),
+            counters_after_add2: BTreeMap<Vec<u8>, i32>,
+
+            rem1_ok: bool,
+            len_after_rem1: usize,
+            e1_in_vec_after_rem1: bool,
+            e2_in_vec_after_rem1: bool,
+            unit_size_after_rem1: u32,
+            unit_lookup_after_rem1_is_zero: bool,
+            get_entity_f_after_rem1_is_e2: bool,
+            get_entity_rev_f_after_rem1_is_e2: bool,
+            counters_after_rem1: BTreeMap<Vec<u8>, i32>,
+
+            rem2_ok: bool,
+            len_after_rem2: usize,
+            unit_size_after_rem2: u32,
+            get_entity_t_after_rem2_is_zero: bool,
+            get_entity_f_after_rem2_is_zero: bool,
+            get_entity_rev_f_after_rem2_is_zero: bool,
+            counters_after_rem2: BTreeMap<Vec<u8>, i32>,
+
+            // Transient duplicate-ID addTransient/lookup/removeTransient/removeEntity-forward sequence
+            add_t1_ok: bool,
+            add_t2_ok: bool,
+            len_after_add_t2: usize,
+            unit_size_after_add_t2: u32,
+            trans_unit_lookup_is_zero: bool,
+            trans_get_entity_t_dup: (bool, bool),
+            trans_get_entity_f_dup: (bool, bool),
+            trans_get_entity_rev_t_dup: (bool, bool),
+            trans_get_entity_rev_f_dup: (bool, bool),
+            rem_t1_ok: bool,
+            trans_get_entity_f_after_rem_t1_is_t2: bool,
+            trans_get_entity_rev_f_after_rem_t1_is_t2: bool,
+            rem_t2_via_remove_entity_ok: bool,
+            len_after_rem_t2: usize,
+            unit_size_after_rem_t2: u32,
+            trans_get_entity_f_after_rem_t2_is_zero: bool,
+            counters_after_rem_t2: BTreeMap<Vec<u8>, i32>,
+        }
+
+        let clear_tiles = find_clear_in_zoo_tiles(world_addr, 2);
+        if clear_tiles.len() < 2 {
+            failures.push(format!("membership: need 2 clear in-zoo tiles, found {}", clear_tiles.len()));
+        } else {
+            let (t1_xy, t2_xy) = (clear_tiles[0], clear_tiles[1]);
+
+            let run_membership = |use_hooked: bool| -> Result<(MembershipTrace, world_snapshot::WorldDigest, usize), String> {
+                restore_poisoned(&baseline)?;
+                let staff_ty = find_staff_type(world_addr).ok_or_else(|| "no ZTStaff type found".to_string())?;
+                let trans_ty = find_transient_type(world_addr).ok_or_else(|| "no transient entity type found".to_string())?;
+                let tile1 = tile_at(world_addr, t1_xy.0, t1_xy.1);
+                let tile2 = tile_at(world_addr, t2_xy.0, t2_xy.1);
+                if tile1 == 0 || tile2 == 0 {
+                    return Err("clear tile became invalid after restore".to_string());
+                }
+
+                let _poison = AllocPoisonGuard::enable();
+                save_to_memory(static_addr(ENTITY_ID_COUNTER_RVA), pinned_id_counter);
+                save_to_memory(static_addr(GAME_RNG_RVA), UPDATE_RNG_SEED);
+
+                let (_guard, toggled) = if use_hooked {
+                    (None, 0)
+                } else {
+                    let (g, n) = WorldMembershipAndLookupDetourGuard::disable_for_vanilla_pole();
+                    (Some(g), n)
+                };
+
+                let call_add_entity = |ent: u32| -> bool {
+                    let r = if use_hooked {
+                        unsafe { ADD_ENTITY.hooked()(world_ptr, ent as *const u32) }
+                    } else {
+                        unsafe { ADD_ENTITY.vanilla()(world_ptr, ent as *const u32) }
+                    };
+                    low_byte_bool(r)
+                };
+                let call_remove_entity = |ent: u32, del: bool| -> bool {
+                    let r = if use_hooked {
+                        unsafe { REMOVE_ENTITY.hooked()(world_ptr, ent as *const u32, del) }
+                    } else {
+                        unsafe { REMOVE_ENTITY.vanilla()(world_ptr, ent as *const u32, del) }
+                    };
+                    low_byte_bool(r)
+                };
+                let call_add_transient = |ent: u32, tile: u32| -> bool {
+                    let r = if use_hooked {
+                        unsafe { ADD_TRANSIENT.hooked()(world_ptr, ent as *const u32, tile as *const u32) }
+                    } else {
+                        unsafe { ADD_TRANSIENT.vanilla()(world_ptr, ent as *const u32, tile as *const u32) }
+                    };
+                    low_byte_bool(r)
+                };
+                let call_remove_transient = |ent: u32, del: bool| -> bool {
+                    let r = if use_hooked {
+                        unsafe { REMOVE_TRANSIENT.hooked()(world_ptr, ent as *const u32, del) }
+                    } else {
+                        unsafe { REMOVE_TRANSIENT.vanilla()(world_ptr, ent as *const u32, del) }
+                    };
+                    low_byte_bool(r)
+                };
+                let call_get_unit = |id: i32| -> u32 {
+                    if use_hooked {
+                        unsafe { GET_UNIT.hooked()(world_ptr, id) }
+                    } else {
+                        unsafe { GET_UNIT.vanilla()(world_ptr, id) }
+                    }
+                };
+                let call_get_entity = |id: i32, check_units: bool| -> u32 {
+                    if use_hooked {
+                        unsafe { GET_ENTITY.hooked()(world_ptr, id, check_units) as u32 }
+                    } else {
+                        unsafe { GET_ENTITY.vanilla()(world_ptr, id, check_units) as u32 }
+                    }
+                };
+                let call_get_entity_rev = |id: i32, check_units: bool| -> u32 {
+                    if use_hooked {
+                        unsafe { GET_ENTITY_REVERSE.hooked()(world_ptr, id, check_units) }
+                    } else {
+                        unsafe { GET_ENTITY_REVERSE.vanilla()(world_ptr, id, check_units) }
+                    }
+                };
+
+                // 2a. Real unit (ZTStaff): addEntity, duplicate ID, lookup, removeEntity(delete=true).
+                let e1 = unsafe { create_real_entity(staff_ty) };
+                if e1 == 0 {
+                    return Err("create_real_entity(staff_ty) #1 returned null".to_string());
+                }
+                position_entity_on_tile(world_addr, e1, tile1);
+                let id1 = get_from_memory::<u32>(e1 + BFENTITY_ID_OFFSET);
+                let add1_ok = call_add_entity(e1);
+                let len_after_add1 = entity_array_len(world_addr);
+                let e1_in_vec_after_add1 = entity_array_contains(world_addr, e1);
+                let unit_size_after_add1 = get_from_memory::<u32>(world_addr + 0x90);
+                let unit_lookup_after_add1_is_e1 = call_get_unit(id1 as i32) == e1;
+                let get_entity_t_after_add1_is_e1 = call_get_entity(id1 as i32, true) == e1;
+                let get_entity_f_after_add1_is_e1 = call_get_entity(id1 as i32, false) == e1;
+                let get_entity_rev_t_after_add1_is_e1 = call_get_entity_rev(id1 as i32, true) == e1;
+                let get_entity_rev_f_after_add1_is_e1 = call_get_entity_rev(id1 as i32, false) == e1;
+                let counters_after_add1 = read_counter_map();
+
+                let e2 = unsafe { create_real_entity(staff_ty) };
+                if e2 == 0 {
+                    let _ = call_remove_entity(e1, true);
+                    return Err("create_real_entity(staff_ty) #2 returned null".to_string());
+                }
+                position_entity_on_tile(world_addr, e2, tile2);
+                // Force duplicate entity ID onto e2 before adding it.
+                save_to_memory(e2 + BFENTITY_ID_OFFSET, id1);
+                let add2_ok = call_add_entity(e2);
+                let len_after_add2 = entity_array_len(world_addr);
+                let e2_in_vec_after_add2 = entity_array_contains(world_addr, e2);
+                let unit_size_after_add2 = get_from_memory::<u32>(world_addr + 0x90);
+                let u_dup = call_get_unit(id1 as i32);
+                let ge_t_dup = call_get_entity(id1 as i32, true);
+                let ge_f_dup = call_get_entity(id1 as i32, false);
+                let ger_t_dup = call_get_entity_rev(id1 as i32, true);
+                let ger_f_dup = call_get_entity_rev(id1 as i32, false);
+                let counters_after_add2 = read_counter_map();
+
+                let rem1_ok = call_remove_entity(e1, true);
+                let len_after_rem1 = entity_array_len(world_addr);
+                let e1_in_vec_after_rem1 = entity_array_contains(world_addr, e1);
+                let e2_in_vec_after_rem1 = entity_array_contains(world_addr, e2);
+                let unit_size_after_rem1 = get_from_memory::<u32>(world_addr + 0x90);
+                let unit_lookup_after_rem1_is_zero = call_get_unit(id1 as i32) == 0;
+                let get_entity_f_after_rem1_is_e2 = call_get_entity(id1 as i32, false) == e2;
+                let get_entity_rev_f_after_rem1_is_e2 = call_get_entity_rev(id1 as i32, false) == e2;
+                let counters_after_rem1 = read_counter_map();
+
+                let rem2_ok = call_remove_entity(e2, true);
+                let len_after_rem2 = entity_array_len(world_addr);
+                let unit_size_after_rem2 = get_from_memory::<u32>(world_addr + 0x90);
+                let get_entity_t_after_rem2_is_zero = call_get_entity(id1 as i32, true) == 0;
+                let get_entity_f_after_rem2_is_zero = call_get_entity(id1 as i32, false) == 0;
+                let get_entity_rev_f_after_rem2_is_zero = call_get_entity_rev(id1 as i32, false) == 0;
+                let counters_after_rem2 = read_counter_map();
+
+                // 2b. Real transient (waterwv1): addTransient, duplicate ID, lookup,
+                //     removeTransient(delete=true), and removeEntity forwarding to removeTransient.
+                let t1 = unsafe { create_real_entity(trans_ty) };
+                if t1 == 0 {
+                    return Err("create_real_entity(trans_ty) #1 returned null".to_string());
+                }
+                position_entity_on_tile(world_addr, t1, tile1);
+                let tid1 = get_from_memory::<u32>(t1 + BFENTITY_ID_OFFSET);
+                let add_t1_ok = call_add_transient(t1, tile1);
+
+                let t2 = unsafe { create_real_entity(trans_ty) };
+                if t2 == 0 {
+                    let _ = call_remove_transient(t1, true);
+                    return Err("create_real_entity(trans_ty) #2 returned null".to_string());
+                }
+                position_entity_on_tile(world_addr, t2, tile2);
+                save_to_memory(t2 + BFENTITY_ID_OFFSET, tid1);
+                let add_t2_ok = call_add_transient(t2, tile2);
+
+                let len_after_add_t2 = entity_array_len(world_addr);
+                let unit_size_after_add_t2 = get_from_memory::<u32>(world_addr + 0x90);
+                let trans_unit_lookup_is_zero = call_get_unit(tid1 as i32) == 0;
+                let tge_t = call_get_entity(tid1 as i32, true);
+                let tge_f = call_get_entity(tid1 as i32, false);
+                let tger_t = call_get_entity_rev(tid1 as i32, true);
+                let tger_f = call_get_entity_rev(tid1 as i32, false);
+
+                let rem_t1_ok = call_remove_transient(t1, true);
+                let trans_get_entity_f_after_rem_t1_is_t2 = call_get_entity(tid1 as i32, false) == t2;
+                let trans_get_entity_rev_f_after_rem_t1_is_t2 = call_get_entity_rev(tid1 as i32, false) == t2;
+
+                let rem_t2_via_remove_entity_ok = call_remove_entity(t2, true);
+                let len_after_rem_t2 = entity_array_len(world_addr);
+                let unit_size_after_rem_t2 = get_from_memory::<u32>(world_addr + 0x90);
+                let trans_get_entity_f_after_rem_t2_is_zero = call_get_entity(tid1 as i32, false) == 0;
+                let counters_after_rem_t2 = read_counter_map();
+
+                drop(_guard);
+                drop(_poison);
+
+                let post_digest = world_snapshot::digest();
+                let trace = MembershipTrace {
+                    add1_ok,
+                    len_after_add1,
+                    e1_in_vec_after_add1,
+                    unit_size_after_add1,
+                    unit_lookup_after_add1_is_e1,
+                    get_entity_t_after_add1_is_e1,
+                    get_entity_f_after_add1_is_e1,
+                    get_entity_rev_t_after_add1_is_e1,
+                    get_entity_rev_f_after_add1_is_e1,
+                    counters_after_add1,
+                    add2_ok,
+                    len_after_add2,
+                    e2_in_vec_after_add2,
+                    unit_size_after_add2,
+                    unit_lookup_dup: (u_dup == e1, u_dup == e2),
+                    get_entity_t_dup: (ge_t_dup == e1, ge_t_dup == e2),
+                    get_entity_f_dup: (ge_f_dup == e1, ge_f_dup == e2),
+                    get_entity_rev_t_dup: (ger_t_dup == e1, ger_t_dup == e2),
+                    get_entity_rev_f_dup: (ger_f_dup == e1, ger_f_dup == e2),
+                    counters_after_add2,
+                    rem1_ok,
+                    len_after_rem1,
+                    e1_in_vec_after_rem1,
+                    e2_in_vec_after_rem1,
+                    unit_size_after_rem1,
+                    unit_lookup_after_rem1_is_zero,
+                    get_entity_f_after_rem1_is_e2,
+                    get_entity_rev_f_after_rem1_is_e2,
+                    counters_after_rem1,
+                    rem2_ok,
+                    len_after_rem2,
+                    unit_size_after_rem2,
+                    get_entity_t_after_rem2_is_zero,
+                    get_entity_f_after_rem2_is_zero,
+                    get_entity_rev_f_after_rem2_is_zero,
+                    counters_after_rem2,
+                    add_t1_ok,
+                    add_t2_ok,
+                    len_after_add_t2,
+                    unit_size_after_add_t2,
+                    trans_unit_lookup_is_zero,
+                    trans_get_entity_t_dup: (tge_t == t1, tge_t == t2),
+                    trans_get_entity_f_dup: (tge_f == t1, tge_f == t2),
+                    trans_get_entity_rev_t_dup: (tger_t == t1, tger_t == t2),
+                    trans_get_entity_rev_f_dup: (tger_f == t1, tger_f == t2),
+                    rem_t1_ok,
+                    trans_get_entity_f_after_rem_t1_is_t2,
+                    trans_get_entity_rev_f_after_rem_t1_is_t2,
+                    rem_t2_via_remove_entity_ok,
+                    len_after_rem_t2,
+                    unit_size_after_rem_t2,
+                    trans_get_entity_f_after_rem_t2_is_zero,
+                    counters_after_rem_t2,
+                };
+                Ok((trace, post_digest, toggled))
+            };
+
+            match (run_membership(false), run_membership(true)) {
+                (Ok((trace_v, dig_v, toggled)), Ok((trace_h, dig_h, _))) => {
+                    if toggled == 0 {
+                        failures.push("membership: vanilla pole disabled 0 detours".to_string());
+                    }
+                    compare(&mut failures, "membership add1_ok == true", true, trace_h.add1_ok);
+                    compare(&mut failures, "membership add2_ok == true", true, trace_h.add2_ok);
+                    compare(&mut failures, "membership get_entity_f_dup == (e1, !e2)", (true, false), trace_h.get_entity_f_dup);
+                    compare(&mut failures, "membership get_entity_rev_f_dup == (!e1, e2)", (false, true), trace_h.get_entity_rev_f_dup);
+                    compare(&mut failures, "membership add_t1_ok == true", true, trace_h.add_t1_ok);
+                    compare(&mut failures, "membership add_t2_ok == true", true, trace_h.add_t2_ok);
+                    compare(&mut failures, "membership trans_get_entity_f_dup == (t1, !t2)", (true, false), trace_h.trans_get_entity_f_dup);
+                    compare(&mut failures, "membership trans_get_entity_rev_f_dup == (!t1, t2)", (false, true), trace_h.trans_get_entity_rev_f_dup);
+                    compare(&mut failures, "membership trace", trace_v, trace_h);
+                    for diff in world_snapshot::diff_digests(&dig_v, &dig_h) {
+                        failures.push(format!("membership post-digest diff: {diff}"));
+                    }
+                }
+                (Err(e), _) | (_, Err(e)) => failures.push(format!("membership failed: {e}")),
+            }
+
+            if let Err(e) = restore_poisoned(&baseline) {
+                failures.push(format!("membership post-case restore failed: {e}"));
+            }
+        }
+    }
+
+    // ========================================================================
+    // Part 3: Exhaustive `getType`, `getUnit`, `getEntity`, `getEntityReverse`
+    //         over every live type ID and every live entity ID (unsampled)
+    // ========================================================================
+    {
+        let world = globals().ztworldmgr();
+
+        // 3a. Every loaded type ID.
+        let mut type_ids = Vec::new();
+        let mut cur = world.entity_type_array_start;
+        while cur != world.entity_type_array_end {
+            let ptr = get_from_memory::<u32>(cur);
+            if ptr != 0 {
+                type_ids.push(read_type_name_id(ptr));
+            }
+            cur += 4;
+        }
+        type_ids.extend_from_slice(&[0, -1, 999_999]);
+
+        // 3b. Every live entity ID + every unit_map key + missing IDs.
+        let mut entity_ids = Vec::new();
+        let mut e_cur = world.entity_array_start;
+        while e_cur != world.entity_array_end {
+            let ent = get_from_memory::<u32>(e_cur);
+            if ent != 0 {
+                entity_ids.push(get_from_memory::<i32>(ent + BFENTITY_ID_OFFSET));
+            }
+            e_cur += 4;
+        }
+        let mut unit_ids = Vec::new();
+        if world.unit_map_head != 0 {
+            for node in vanilla_rbtree::walk_nodes(world.unit_map_head) {
+                unit_ids.push(get_from_memory::<i32>(node + 0x10));
+            }
+        }
+        let mut all_id_probes = entity_ids.clone();
+        all_id_probes.extend_from_slice(&[0, -1, 999_999]);
+
+        // Run vanilla pole with `types_and_lookups` detours disabled so internal `getUnit`
+        // dispatches inside `getEntity`/`getEntityReverse` also run vanilla.
+        let (v_types, v_units_map, v_units_all, v_ent_t, v_ent_f, v_rev_t, v_rev_f, toggled) = {
+            let (_guard, toggled) = WorldLookupDetourGuard::disable_for_vanilla_pole();
+            let v_types: Vec<u32> = type_ids
+                .iter()
+                .map(|&id| unsafe { GET_TYPE.vanilla()(world_ptr, id) } as u32)
+                .collect();
+            let v_units_map: Vec<u32> = unit_ids
+                .iter()
+                .map(|&id| unsafe { GET_UNIT.vanilla()(world_ptr, id) })
+                .collect();
+            let v_units_all: Vec<u32> = all_id_probes
+                .iter()
+                .map(|&id| unsafe { GET_UNIT.vanilla()(world_ptr, id) })
+                .collect();
+            let v_ent_t: Vec<u32> = all_id_probes
+                .iter()
+                .map(|&id| unsafe { GET_ENTITY.vanilla()(world_ptr, id, true) as u32 })
+                .collect();
+            let v_ent_f: Vec<u32> = all_id_probes
+                .iter()
+                .map(|&id| unsafe { GET_ENTITY.vanilla()(world_ptr, id, false) as u32 })
+                .collect();
+            let v_rev_t: Vec<u32> = all_id_probes
+                .iter()
+                .map(|&id| unsafe { GET_ENTITY_REVERSE.vanilla()(world_ptr, id, true) })
+                .collect();
+            let v_rev_f: Vec<u32> = all_id_probes
+                .iter()
+                .map(|&id| unsafe { GET_ENTITY_REVERSE.vanilla()(world_ptr, id, false) })
+                .collect();
+            (v_types, v_units_map, v_units_all, v_ent_t, v_ent_f, v_rev_t, v_rev_f, toggled)
+        };
+        if toggled == 0 {
+            failures.push("exhaustive lookups: vanilla pole disabled 0 detours".to_string());
+        }
+
+        for (&id, &v) in type_ids.iter().zip(v_types.iter()) {
+            let h = unsafe { GET_TYPE.hooked()(world_ptr, id) } as u32;
+            compare(&mut failures, &format!("exhaustive getType({id})"), v, h);
+        }
+        for (&id, &v) in unit_ids.iter().zip(v_units_map.iter()) {
+            let h = unsafe { GET_UNIT.hooked()(world_ptr, id) };
+            compare(&mut failures, &format!("exhaustive getUnit(map id={id})"), v, h);
+        }
+        for (idx, &id) in all_id_probes.iter().enumerate() {
+            compare(&mut failures, &format!("exhaustive getUnit({id})"), v_units_all[idx], unsafe {
+                GET_UNIT.hooked()(world_ptr, id)
+            });
+            compare(&mut failures, &format!("exhaustive getEntity({id}, true)"), v_ent_t[idx], unsafe {
+                GET_ENTITY.hooked()(world_ptr, id, true) as u32
+            });
+            compare(&mut failures, &format!("exhaustive getEntity({id}, false)"), v_ent_f[idx], unsafe {
+                GET_ENTITY.hooked()(world_ptr, id, false) as u32
+            });
+            compare(&mut failures, &format!("exhaustive getEntityReverse({id}, true)"), v_rev_t[idx], unsafe {
+                GET_ENTITY_REVERSE.hooked()(world_ptr, id, true)
+            });
+            compare(&mut failures, &format!("exhaustive getEntityReverse({id}, false)"), v_rev_f[idx], unsafe {
+                GET_ENTITY_REVERSE.hooked()(world_ptr, id, false)
+            });
+        }
+
+        tracing::info!(
+            "{test_name}: exhaustive lookups checked types={}, entities={}, unit_map_keys={}",
+            type_ids.len(),
+            entity_ids.len(),
+            unit_ids.len()
+        );
+    }
+
+    // Restore static RNG and entity ID counter.
+    save_to_memory(static_addr(GAME_RNG_RVA), baseline_rng);
+    save_to_memory(static_addr(ENTITY_ID_COUNTER_RVA), baseline_id_counter);
+
+    finish_test(test_name, failures, failure_log)
+}
