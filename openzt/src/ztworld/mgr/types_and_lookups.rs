@@ -131,6 +131,172 @@ fn cstr_i8_slice(buf: &[u8; 512]) -> &[i8] {
     unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const i8, len) }
 }
 
+/// Introsort threshold in elements (`0x40` bytes / 4 bytes per pointer = 16), matching
+/// `BFWorldMgr::sortTypes` (`0x00464ed9`) and `FUN_005feaff`.
+const MSVC_INTROSORT_THRESHOLD: usize = 16;
+
+/// Median-of-three selector matching the inlined SGI STL `__median` in `0x00464ed9` / `0x005feaff`.
+fn median_of_three<T, F: FnMut(&T, &T) -> bool>(a: usize, b: usize, c: usize, slice: &[T], less: &mut F) -> usize {
+    if less(&slice[a], &slice[b]) {
+        if less(&slice[b], &slice[c]) {
+            b
+        } else if less(&slice[a], &slice[c]) {
+            c
+        } else {
+            a
+        }
+    } else if less(&slice[a], &slice[c]) {
+        a
+    } else if less(&slice[b], &slice[c]) {
+        c
+    } else {
+        b
+    }
+}
+
+/// SGI STL `__adjust_heap` + `__push_heap` matching `FUN_006062a1` / `FUN_005fec7a` / `FUN_00600e6b`.
+fn adjust_heap<T: Clone, F: FnMut(&T, &T) -> bool>(slice: &mut [T], mut hole: usize, len: usize, value: T, less: &mut F) {
+    let top_index = hole;
+    let mut second_child = 2 * hole + 2;
+    while second_child < len {
+        if less(&slice[second_child], &slice[second_child - 1]) {
+            second_child -= 1;
+        }
+        slice[hole] = slice[second_child].clone();
+        hole = second_child;
+        second_child = 2 * (second_child + 1);
+    }
+    if second_child == len {
+        slice[hole] = slice[second_child - 1].clone();
+        hole = second_child - 1;
+    }
+    while hole > top_index {
+        let parent = (hole - 1) / 2;
+        if !less(&slice[parent], &value) {
+            break;
+        }
+        slice[hole] = slice[parent].clone();
+        hole = parent;
+    }
+    slice[hole] = value;
+}
+
+/// SGI STL `__make_heap` (`FUN_006062a1`) + `__sort_heap` (`FUN_005fec7a` / `FUN_00600e6b`).
+fn heap_sort<T: Clone, F: FnMut(&T, &T) -> bool>(slice: &mut [T], less: &mut F) {
+    let len = slice.len();
+    if len < 2 {
+        return;
+    }
+    let mut parent = (len - 2) / 2;
+    loop {
+        let value = slice[parent].clone();
+        adjust_heap(slice, parent, len, value, less);
+        if parent == 0 {
+            break;
+        }
+        parent -= 1;
+    }
+    let mut end = len;
+    while end > 1 {
+        end -= 1;
+        let value = slice[end].clone();
+        slice[end] = slice[0].clone();
+        adjust_heap(slice, 0, end, value, less);
+    }
+}
+
+/// SGI STL `__introsort_loop` matching `0x00464ed9` and `FUN_005feaff`.
+fn introsort_loop<T: Clone, F: FnMut(&T, &T) -> bool>(
+    slice: &mut [T],
+    first: usize,
+    mut last: usize,
+    mut depth_limit: usize,
+    less: &mut F,
+) {
+    while last - first > MSVC_INTROSORT_THRESHOLD {
+        if depth_limit == 0 {
+            heap_sort(&mut slice[first..last], less);
+            return;
+        }
+        depth_limit -= 1;
+        let mid = first + (last - first) / 2;
+        let pivot_idx = median_of_three(first, mid, last - 1, slice, less);
+        let pivot = slice[pivot_idx].clone();
+
+        // __unguarded_partition
+        let mut i = first;
+        let mut j = last;
+        loop {
+            while less(&slice[i], &pivot) {
+                i += 1;
+            }
+            j -= 1;
+            while less(&pivot, &slice[j]) {
+                j -= 1;
+            }
+            if i >= j {
+                break;
+            }
+            slice.swap(i, j);
+            i += 1;
+        }
+
+        introsort_loop(slice, i, last, depth_limit, less);
+        last = i;
+    }
+}
+
+/// SGI STL `__unguarded_linear_insert` (`FUN_004ea6e5`).
+fn unguarded_linear_insert<T: Clone, F: FnMut(&T, &T) -> bool>(slice: &mut [T], mut last: usize, less: &mut F) {
+    let val = slice[last].clone();
+    let mut next = last - 1;
+    while less(&val, &slice[next]) {
+        slice[last] = slice[next].clone();
+        last = next;
+        if next == 0 {
+            break;
+        }
+        next -= 1;
+    }
+    slice[last] = val;
+}
+
+/// SGI STL `__insertion_sort` (`FUN_00429b8c` + `FUN_004b1d83` / `FUN_004ea6e5`).
+fn insertion_sort<T: Clone, F: FnMut(&T, &T) -> bool>(slice: &mut [T], less: &mut F) {
+    for i in 1..slice.len() {
+        if less(&slice[i], &slice[0]) {
+            slice[0..=i].rotate_right(1);
+        } else {
+            unguarded_linear_insert(slice, i, less);
+        }
+    }
+}
+
+/// Ports the SGI STL / STLport `std::sort` inlined into `BFWorldMgr::sortTypes` (`0x00464ed9`)
+/// and its helpers (`FUN_005feaff`, `FUN_006062a1`, `FUN_005fec7a`, `FUN_00600e6b`,
+/// `FUN_004ea6e5`, `FUN_00429b8c`), preserving exact tie-breaking pointer order.
+pub(crate) fn msvc_introsort<T: Clone, F: FnMut(&T, &T) -> bool>(slice: &mut [T], mut less: F) {
+    let len = slice.len();
+    if len <= 1 {
+        return;
+    }
+    let mut k = 0usize;
+    let mut n = len;
+    while n != 1 {
+        n >>= 1;
+        k += 1;
+    }
+    introsort_loop(slice, 0, len, k * 2, &mut less);
+    if len > MSVC_INTROSORT_THRESHOLD {
+        insertion_sort(&mut slice[..MSVC_INTROSORT_THRESHOLD], &mut less);
+        for i in MSVC_INTROSORT_THRESHOLD..len {
+            unguarded_linear_insert(slice, i, &mut less);
+        }
+    } else {
+        insertion_sort(slice, &mut less);
+    }
+}
+
 /// Compares two NUL-terminated display-name buffers with `CompareStringA(LOCALE_USER_DEFAULT, 0, ...)`,
 /// matching `BFEntityType::operator_lt` (`0x005fe2b5`) / `entityTypeCompare` (`0x005fea92`).
 fn compare_type_name_buffers(a: &[u8; 512], b: &[u8; 512]) -> Ordering {
@@ -285,6 +451,8 @@ impl BFWorldMgr {
     /// Sorts `entity_type_array` in place by localized display name (`BFApp::loadString` on each
     /// type's `getNameId()`, ordered by `CompareStringA(LOCALE_USER_DEFAULT, 0, ...)`), matching
     /// `entityTypeCompare` (`0x005fea92`) / `BFEntityType::operator_lt` (`0x005fe2b5`).
+    /// Uses `msvc_introsort` so ties preserve vanilla's exact pointer order while still loading
+    /// each display string once into a zero-filled 512-byte buffer.
     pub fn sort_types(&self) {
         let start = self.entity_type_array_start;
         let end = self.entity_type_array_end;
@@ -295,16 +463,18 @@ impl BFWorldMgr {
         let count = (byte_len / 4) as usize;
         let app = unsafe { GET_APP.original()() };
 
-        let mut entries: Vec<(u32, [u8; 512])> = Vec::with_capacity(count);
+        let mut names: Vec<[u8; 512]> = Vec::with_capacity(count);
+        let mut entries: Vec<(u32, usize)> = Vec::with_capacity(count);
         for i in 0..count {
             let type_ptr = get_from_memory::<u32>(start + (i as u32) * 4);
             let name_id = unsafe { vtable_entity_type_get_name_id(type_ptr) };
             let mut buf = [0u8; 512];
             unsafe { LOAD_STRING.hooked()(app, name_id as u32 as *const u32, buf.as_mut_ptr()) };
-            entries.push((type_ptr, buf));
+            names.push(buf);
+            entries.push((type_ptr, i));
         }
 
-        entries.sort_by(|a, b| compare_type_name_buffers(&a.1, &b.1));
+        msvc_introsort(&mut entries, |a, b| compare_type_name_buffers(&names[a.1], &names[b.1]) == Ordering::Less);
 
         for (i, (type_ptr, _)) in entries.into_iter().enumerate() {
             save_to_memory(start + (i as u32) * 4, type_ptr);
@@ -776,5 +946,44 @@ mod tests {
         assert_eq!(LAST_DTOR_FLAG.with(|f| f.get()), 1);
         assert_eq!(world.entity_type_array_end, world.entity_type_array_start);
         assert_eq!(storage[0..3], [0, 0, 0]);
+    }
+
+    #[test]
+    fn msvc_introsort_handles_empty_short_long_all_equal_and_heap_fallback() {
+        let mut empty: Vec<i32> = vec![];
+        msvc_introsort(&mut empty, |a, b| a < b);
+        assert!(empty.is_empty());
+
+        let mut single = vec![7];
+        msvc_introsort(&mut single, |a, b| a < b);
+        assert_eq!(single, vec![7]);
+
+        // Short (< 16) with ties: insertion sort is stable.
+        let mut short: Vec<(u32, usize)> = [2, 0, 1, 0, 2, 1, 0, 3, 1, 2, 3, 0]
+            .into_iter()
+            .enumerate()
+            .map(|(i, k)| (k, i))
+            .collect();
+        msvc_introsort(&mut short, |a, b| a.0 < b.0);
+        assert!(short.windows(2).all(|w| w[0].0 <= w[1].0));
+        assert_eq!(
+            short.iter().filter(|x| x.0 == 0).map(|x| x.1).collect::<Vec<_>>(),
+            vec![1, 3, 6, 11]
+        );
+
+        // Long (>= 40) with ties: sorted by key and preserves exact multiset.
+        let mut long: Vec<(usize, usize)> = (0..64).map(|i| ((i * 7 + (i / 3)) % 5, i)).collect();
+        msvc_introsort(&mut long, |a, b| a.0 < b.0);
+        assert!(long.windows(2).all(|w| w[0].0 <= w[1].0));
+        let mut tags: Vec<usize> = long.iter().map(|x| x.1).collect();
+        tags.sort_unstable();
+        assert_eq!(tags, (0..64).collect::<Vec<_>>());
+
+        // Direct heap_sort check (exercises depth_limit == 0 fallback).
+        let mut heap_input: Vec<i32> = (0..40).map(|i| (i * 13 + 7) % 11).collect();
+        let mut expected = heap_input.clone();
+        expected.sort();
+        heap_sort(&mut heap_input, &mut |a, b| a < b);
+        assert_eq!(heap_input, expected);
     }
 }

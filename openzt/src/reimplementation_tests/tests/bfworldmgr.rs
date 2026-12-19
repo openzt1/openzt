@@ -385,6 +385,87 @@ pub(crate) fn run_bfworldmgr_types_mutators_live_test(failure_log: &mut Option<s
         compare(&mut failures, "sortTypes key sequence", real_keys, port_keys);
     }
 
+    // --- Part 1b: sortTypes tie order on fake types with equal display strings ---
+    // Pick up to 4 distinct non-empty display-name IDs from the live types so `BFApp::loadString`
+    // succeeds deterministically for both `.vanilla()` and `.hooked()`.
+    let mut distinct_name_ids: Vec<i32> = Vec::new();
+    let mut distinct_names: Vec<Vec<u8>> = Vec::new();
+    let mut t_cursor = world.entity_type_array_start;
+    while t_cursor != world.entity_type_array_end && distinct_name_ids.len() < 4 {
+        let ptr = get_from_memory::<u32>(t_cursor);
+        if ptr != 0 {
+            let name = cstr_bytes(&load_type_display_name(ptr));
+            if !name.is_empty() && !distinct_names.contains(&name) {
+                distinct_names.push(name);
+                distinct_name_ids.push(read_type_name_id(ptr));
+            }
+        }
+        t_cursor += 4;
+    }
+    if distinct_name_ids.len() >= 4 {
+        unsafe extern "thiscall" fn fake_sort_get_name_id(this: *const u32) -> i32 {
+            unsafe { (*(this as *const FakeSortType)).name_id }
+        }
+        #[repr(C)]
+        struct FakeSortType {
+            vtable: u32,
+            name_id: i32,
+            tag: u32,
+        }
+        let mut fake_sort_vtable = [0u32; 9];
+        fake_sort_vtable[(BFENTITYTYPE_VTABLE_GET_NAME_ID / 4) as usize] = fake_sort_get_name_id as *const () as u32;
+
+        let mut run_tie_case = |label: &str, name_id_pattern: &[usize]| {
+            let fake_types: Vec<FakeSortType> = name_id_pattern
+                .iter()
+                .enumerate()
+                .map(|(i, &k)| FakeSortType {
+                    vtable: fake_sort_vtable.as_ptr() as u32,
+                    name_id: distinct_name_ids[k],
+                    tag: i as u32,
+                })
+                .collect();
+            let input: Vec<u32> = fake_types.iter().map(|t| t as *const _ as u32).collect();
+            let bytes = (input.len() as u32) * 4;
+
+            let buf_real = unsafe { POOLALLOC_ALLOCATE.original()(bytes) } as u32;
+            let buf_port = unsafe { POOLALLOC_ALLOCATE.original()(bytes) } as u32;
+            for (i, &ptr) in input.iter().enumerate() {
+                save_to_memory(buf_real + (i as u32) * 4, ptr);
+                save_to_memory(buf_port + (i as u32) * 4, ptr);
+            }
+
+            let mut fake_real = FakeObject::<class::ZtWorldMgr>::new();
+            let mut fake_port = FakeObject::<class::ZtWorldMgr>::new();
+            fake_real[0x98 / 4] = buf_real;
+            fake_real[0x9c / 4] = buf_real + bytes;
+            fake_real[0xa0 / 4] = buf_real + bytes;
+            fake_port[0x98 / 4] = buf_port;
+            fake_port[0x9c / 4] = buf_port + bytes;
+            fake_port[0xa0 / 4] = buf_port + bytes;
+
+            unsafe { SORT_TYPES.vanilla()(fake_real.as_ptr() as *const u32) };
+            unsafe { SORT_TYPES.hooked()(fake_port.as_ptr() as *const u32) };
+
+            let real_guard = PoolVec::adopt_sized([buf_real, buf_real + bytes, buf_real + bytes], 4);
+            let port_guard = PoolVec::adopt_sized([buf_port, buf_port + bytes, buf_port + bytes], 4);
+            let real_sorted = read_pool_vec_words(&real_guard);
+            let port_sorted = read_pool_vec_words(&port_guard);
+            compare(&mut failures, &format!("sortTypes tie pointer order ({label})"), real_sorted, port_sorted);
+        };
+
+        // Short run (< 16 entries, insertion-sort path) with several ties.
+        run_tie_case("short_12_ties", &[2, 0, 1, 0, 2, 1, 0, 3, 1, 2, 3, 0]);
+
+        // Long run (>= 40 entries, partition path) with several ties.
+        let long_pattern: Vec<usize> = (0..48).map(|i| (i * 7 + (i / 3)) % 4).collect();
+        run_tie_case("long_48_ties", &long_pattern);
+
+        // Long all-equal run (>= 40 entries, all identical display string).
+        let all_equal = vec![0usize; 44];
+        run_tie_case("long_44_all_equal", &all_equal);
+    }
+
     // --- Part 2: addType + removeAllTypes with synthetic vtable types ---
     thread_local! {
         static LOAD_DATA_HITS: Cell<u32> = const { Cell::new(0) };
