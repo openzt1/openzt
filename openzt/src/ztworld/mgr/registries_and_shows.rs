@@ -11,9 +11,8 @@
 //! - Shows (4): `updateShowAssociations`, `getGrandstandsUpkeep`,
 //!   `findNearestUnseenStartingShow`, `playShowSound`
 //!
-//! The three newly-named helpers (`pruneGawkScenery` `0x005941f2`, `getObjectListObjects`
-//! `0x004a25b5`, `setGrandstandPrice` `0x004742ed`) were renamed in Ghidra during Stage 0 and
-//! await `openzt-detour/src/generated.rs` regeneration before they can be detoured.
+//! `getObjectListObjects` (`0x004a25b5`) and `setGrandstandPrice` (`0x004742ed`) have `generated.rs`
+//! entries but are not ported yet; both read the statics this module owns.
 
 use std::ffi::c_void;
 use std::ptr;

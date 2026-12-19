@@ -47,6 +47,7 @@ use openzt_detour::generated::{
     zttankwalltype::LOAD_TYPE_MEMBERS as ZTTANKWALLTYPE_LOAD_TYPE_MEMBERS,
     ztthoughtmgr::POPULATE_THOUGHTS as ZTTHOUGHTMGR_POPULATE_THOUGHTS,
     ztui_general::GET_MAPVIEW as ZTUI_GET_MAPVIEW,
+    ztcheat::LOAD as ZTCHEAT_LOAD,
     ztworldmgr::{
         CLEAR as ZTWORLDMGR_CLEAR, INIT_AFTER_LOAD as ZTWORLDMGR_INIT_AFTER_LOAD, INIT_BUILDING_MAP as ZTWORLDMGR_INIT_BUILDING_MAP,
         LOAD as ZTWORLDMGR_LOAD, LOAD_TYPES as ZTWORLDMGR_LOAD_TYPES, SAVE as ZTWORLDMGR_SAVE, TRANS_TO_VER2 as ZTWORLDMGR_TRANS_TO_VER2,
@@ -86,8 +87,6 @@ const GAWK_SCENERY_LIST_RVA: u32 = 0x0023_9098;
 const GLOBAL_ZTAWARDMGR_RVA: u32 = 0x0023_90e8;
 /// `DAT_0063e260`: global per-codename counter `std::map<std::string, i32>`.
 const COUNTER_MAP_RVA: u32 = 0x0023_e260;
-/// `ZTCheat::load` (`0x00594197`, renamed in Ghidra in Stage 0, pending `generated.rs` regeneration).
-const ZTCHEAT_LOAD_ADDR: u32 = 0x0059_4197;
 
 const MAX_SAVE_STRING_LEN: u32 = 0x1000;
 const WATER_EFFECT_COUNT: u32 = 100;
@@ -326,8 +325,7 @@ unsafe fn call_create_entity(entity_type: u32) -> u32 {
 /// Calls `ZTCheat::load(file, version)` (`0x00594197`, cdecl, low-byte bool).
 #[inline]
 unsafe fn call_ztcheat_load(file: *const u32, version: u32) -> bool {
-    let f = unsafe { function_at::<unsafe extern "cdecl" fn(*const u32, u32) -> u32>(ZTCHEAT_LOAD_ADDR) };
-    low_byte_bool(unsafe { f(file, version) })
+    low_byte_bool(unsafe { ZTCHEAT_LOAD.original()(file as *const u8, version) })
 }
 
 /// Invokes the splash-screen progress callback at `DAT_00638140` if non-null.

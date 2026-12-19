@@ -173,14 +173,9 @@ unsafe fn vtable_world_remove_transient(world_ptr: u32, entity_ptr: u32, delete_
     unsafe { f(world_ptr as *const u32, entity_ptr as *const u32, delete_entity) }
 }
 
-/// Calls `BFIniFile::write` (`0x004b298d`) with its real 3-argument `cdecl` signature:
-/// `(section_str, key_str, value: i32)`.
-///
-/// `openzt-detour/src/generated.rs`'s `bfinifile::WRITE` currently omits the 3rd `i32` parameter
-/// (retyped in Ghidra during Stage 2, pending `generated.rs` regeneration).
+/// Calls `BFIniFile::write` (`0x004b298d`): `(section_str, key_str, value: i32)`.
 unsafe fn bfinifile_write_int(section: &VanillaString, key: &VanillaString, value: i32) {
-    let f = unsafe { function_at::<unsafe extern "cdecl" fn(*const u32, *const u32, i32)>(BFINIFILE_WRITE.address) };
-    unsafe { f(section.as_ptr(), key.as_ptr(), value) };
+    unsafe { BFINIFILE_WRITE.original()(section.as_ptr(), key.as_ptr(), value) };
 }
 
 /// Address of vanilla's global `"unit"` class-tag `std::string` (`DAT_006386b0`).

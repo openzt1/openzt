@@ -8,8 +8,8 @@
 //!   `findAPlaceForStaffMember`, `findAdjacentElectricFenceToAnimal`,
 //!   `findAdjacentElectricFenceToSubtile`, `checkAdjacentElectricFenceToTileInDirection`
 //!
-//! Newly named in Ghidra during Stage 4 (awaiting `openzt-detour/src/generated.rs` regeneration):
-//! - `ZTWorldMgr::checkAdjacentElectricFenceToSubtileInDirection` (`0x0042ee42`, retyped to `bool`)
+//! Helpers with `generated.rs` entries that are ported as plain functions and not detoured:
+//! - `ZTWorldMgr::checkAdjacentElectricFenceToSubtileInDirection` (`0x0042ee42`)
 //! - `BFMap::getSubtileQuadrant` (`0x0042ee07`)
 
 use std::ffi::c_void;

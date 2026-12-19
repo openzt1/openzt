@@ -6,14 +6,16 @@
 //! - Sounds (4): `playSmileSound_0`, `playSmileSound_1`, `playFrownSound_0`, `playFrownSound_1`
 //!   (`playTrickSound` and `playShowEndSound` remain vanilla as planned; `playShowSound` is in Stage 3.)
 //!
-//! Stage 0/5 helpers renamed/retyped in Ghidra (awaiting `openzt-detour/src/generated.rs` regeneration):
-//! - `ZTWorldMgr::updateAmbientEntities` (`0x00435adf`) — ported inline and called from `update`
-//! - `ZTWorldMgr::placeWaterEffect` (`0x00424708`, retyped to `bool`) — ported inline and called from `update`
-//! - `ZTWorldMgr::getWaterEffect` (`0x004247f9`) — ported inline and called from `place_water_effect`
-//! - `ZTWorldMgr::newWaterEffect` (`0x00424825`) — ported inline and called from `get_water_effect`
-//! - `ZTWorldMgr::removeWaterEffect` (`0x0041e2b0`) — reused from `sweeps_and_placement::remove_water_effect`
-//! - `ZTWorldMgr::sendEvent` (`0x005a8706`, retyped to 6 stack args)
-//! - `ZTWorldMgr::getEvents` (`0x00435b7a`, retyped to 1 stack arg)
+//! Helpers with `generated.rs` entries that are ported as plain functions and not detoured, because
+//! `update` is their only caller:
+//! - `ZTWorldMgr::updateAmbientEntities` (`0x00435adf`), called from `update`
+//! - `ZTWorldMgr::placeWaterEffect` (`0x00424708`), called from `update`
+//! - `ZTWorldMgr::getWaterEffect` (`0x004247f9`), called from `place_water_effect`
+//! - `ZTWorldMgr::newWaterEffect` (`0x00424825`), called from `get_water_effect`
+//! - `ZTWorldMgr::removeWaterEffect` (`0x0041e2b0`), shared with `sweeps_and_placement::remove_water_effect`
+//!
+//! `ZTWorldMgr::sendEvent` (`0x005a8706`) is called through its `generated.rs` entry, and `getEvents`
+//! (`0x00435b7a`) through the listener's vtable slot.
 
 use glam::i32::IVec3;
 use openzt_detour::generated::{
@@ -26,7 +28,7 @@ use openzt_detour::generated::{
     ztshowmgr::GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO,
     ztworldmgr::{
         ADD_AMBIENT_EFFECT, LISTEN, PLAY_FROWN_SOUND_0, PLAY_FROWN_SOUND_1, PLAY_SHOW_SOUND, PLAY_SMILE_SOUND_0,
-        PLAY_SMILE_SOUND_1, UPDATE,
+        PLAY_SMILE_SOUND_1, SEND_EVENT as ZTWORLDMGR_SEND_EVENT, UPDATE,
     },
 };
 use openzt_detour_macro::detour_mod;
@@ -51,9 +53,6 @@ const GRANDSTAND_KEY_RVA: u32 = 0x0023_9070;
 const WATER_RECOUNT_TIMER_RVA: u32 = 0x0023_94d0;
 const WATER_PLACE_TIMER_RVA: u32 = 0x0023_94d4;
 const WATER_TILE_COUNT_RVA: u32 = 0x0023_94d8;
-
-/// Raw VA of `ZTWorldMgr::sendEvent` (not yet in `generated.rs`).
-const ZTWORLDMGR_SEND_EVENT_VA: u32 = 0x005a_8706;
 
 /// Struct offsets and vtable slots in vanilla game types.
 const BFMAP_OFFSET_IN_WORLD: u32 = 0x08;
@@ -180,10 +179,17 @@ unsafe fn call_world_send_event(
     param_5: u32,
     param_6: u32,
 ) {
-    let f = unsafe {
-        function_at::<unsafe extern "thiscall" fn(*const u32, u32, u32, u32, u32, u32, u32)>(ZTWORLDMGR_SEND_EVENT_VA)
+    unsafe {
+        ZTWORLDMGR_SEND_EVENT.original()(
+            listener_ptr as *const u32,
+            event_id as u16,
+            target_id,
+            target_type as u8,
+            param_4,
+            param_5 as u16,
+            param_6 as u16,
+        )
     };
-    unsafe { f(listener_ptr as *const u32, event_id, target_id, target_type, param_4, param_5, param_6) };
 }
 
 /// Pure helper: computes updated `(play_time_seconds, play_time_ms)` after advancing by `delta_ms`.

@@ -2467,7 +2467,7 @@ pub(crate) fn run_ztworldmgr_trans_ver_live_test(failure_log: &mut Option<std::f
 /// 1. Byte-compares `BFWorldMgr::save` (`.vanilla()` vs `.hooked()`) via `io_redirect` (including `fseek`/`ftell`).
 /// 2. Byte-compares `ZTWorldMgr::save` (`.vanilla()` vs `.hooked()`) via `io_redirect`.
 /// 3. Checks `ZTWorldMgr::initAfterLoad` (null `GLOBAL_ZTGameMgr` -> `false` on both poles; live -> `true`).
-/// 4. Replays the captured `ZTWorldMgr::save` stream into `ZTWorldMgr::load.hooked()` at version `0x6b`,
+/// 4. Replays the captured `ZTWorldMgr::save` stream into `ZTWorldMgr::load.hooked()` at version `0x6a`,
 ///    verifying exact byte consumption, `play_time_seconds`/`play_time_ms` round-trip, and `clear`'s 100-slot
 ///    water-effect pool.
 pub(crate) fn run_ztworldmgr_persistence_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
