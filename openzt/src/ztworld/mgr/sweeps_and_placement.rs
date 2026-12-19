@@ -136,6 +136,8 @@ fn zero_counter_map_entry(key: &[u8]) {
 
 /// Removes a single water effect entity, toggling `GLOBAL_ZTHabitatMgr + 0x6d` around the call
 /// (matching `ZTWorldMgr::removeWaterEffect` at `0x0041e2b0`).
+///
+/// Stays inline (not detoured): Ghidra xrefs confirm its only callers are `ZTWorldMgr::getWaterEffect` (`0x004247f9`) and `ZTWorldMgr::removeAllWaterEffects` (`0x00479f0b`), both already ported.
 pub(crate) unsafe fn remove_water_effect(entity_ptr: u32) {
     let hab_mgr: u32 = get_from_memory(zoo_base() + GLOBAL_ZTHABITATMGR_RVA);
     if hab_mgr != 0 {
@@ -158,6 +160,7 @@ fn is_car_name_id(name_id: i32) -> bool {
 /// Pure helper: `BFMap::getSubtileQuadrant` (`0x0042ee07`).
 ///
 /// Computes the subtile quadrant (`1` = NE, `3` = SE, `5` = SW, `7` = NW) from world `(x, y)`.
+/// Stays inline (not detoured): Ghidra xrefs confirm its only caller is `ZTWorldMgr::checkAdjacentElectricFenceToSubtileInDirection` (`0x0042ee42`), which is only called by the already-ported `ZTWorldMgr::findAdjacentElectricFenceToSubtile`.
 fn subtile_quadrant(wx: i32, wy: i32) -> i32 {
     let xm = wx % 64;
     let ym = wy % 64;
@@ -170,8 +173,10 @@ fn subtile_quadrant(wx: i32, wy: i32) -> i32 {
     }
 }
 
-/// Pure helper: whether `checkAdjacentElectricFenceToSubtileInDirection` rejects `(quadrant, direction)`
-/// before checking the tile edge.
+/// Pure helper: whether `ZTWorldMgr::checkAdjacentElectricFenceToSubtileInDirection` (`0x0042ee42`)
+/// rejects `(quadrant, direction)` before checking the tile edge.
+///
+/// Stays inline (not detoured): Ghidra xrefs confirm its only caller is `ZTWorldMgr::findAdjacentElectricFenceToSubtile` (`0x00425e30`), which is already ported.
 fn subtile_direction_blocked(quadrant: i32, direction: u32) -> bool {
     match direction {
         0 => quadrant == 3 || quadrant == 5,

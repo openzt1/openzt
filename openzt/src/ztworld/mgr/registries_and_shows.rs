@@ -1,18 +1,16 @@
 //! Stage 3 of `BFWorldMgr` + `ZTWorldMgr`: needs, building lists, gawk scenery list,
 //! named object lists, and show associations/queries.
 //!
-//! Covers all 22 Stage 3 `ZTWorldMgr` methods present in `generated.rs`:
+//! Covers all 24 Stage 3 + follow-up Stage 1 `ZTWorldMgr` methods present in `generated.rs`:
 //! - Needs & building lists (13): `getNeedIndex`, `getNeedFromIndex`, `satisfies`,
 //!   `initBuildingMap`, `addToBuildingList`, `addToAllBuildingLists`, `removeFromBuildingList`,
 //!   `removeFromAllBuildingLists`, `removeFromMemberLists`, `getBuildingList`, `getAttractions`,
 //!   `getNumSites`, `getStaffList`
-//! - Gawk scenery & object lists (5): `addToGawkSceneryList`, `getGawkScenery`,
-//!   `removeFromGawkSceneryList`, `addToObjectList`, `removeFromObjectList`
-//! - Shows (4): `updateShowAssociations`, `getGrandstandsUpkeep`,
+//! - Gawk scenery & object lists (6): `addToGawkSceneryList`, `getGawkScenery`,
+//!   `removeFromGawkSceneryList`, `addToObjectList`, `removeFromObjectList`,
+//!   `getObjectListObjects`
+//! - Shows (5): `updateShowAssociations`, `getGrandstandsUpkeep`, `setGrandstandPrice`,
 //!   `findNearestUnseenStartingShow`, `playShowSound`
-//!
-//! `getObjectListObjects` (`0x004a25b5`) and `setGrandstandPrice` (`0x004742ed`) have `generated.rs`
-//! entries but are not ported yet; both read the statics this module owns.
 
 use std::ffi::c_void;
 use std::ptr;
@@ -33,8 +31,9 @@ use openzt_detour::generated::{
     ztworldmgr::{
         ADD_TO_ALL_BUILDING_LISTS, ADD_TO_BUILDING_LIST, ADD_TO_GAWK_SCENERY_LIST, ADD_TO_OBJECT_LIST, FIND_NEAREST_UNSEEN_STARTING_SHOW,
         GET_ATTRACTIONS, GET_BUILDING_LIST, GET_GAWK_SCENERY, GET_GRANDSTANDS_UPKEEP, GET_NEED_FROM_INDEX, GET_NEED_INDEX, GET_NUM_SITES,
-        GET_STAFF_LIST, INIT_BUILDING_MAP, PLAY_SHOW_SOUND, REMOVE_FROM_ALL_BUILDING_LISTS, REMOVE_FROM_BUILDING_LIST,
-        REMOVE_FROM_GAWK_SCENERY_LIST, REMOVE_FROM_MEMBER_LISTS, REMOVE_FROM_OBJECT_LIST, SATISFIES, UPDATE_SHOW_ASSOCIATIONS,
+        GET_OBJECT_LIST_OBJECTS, GET_STAFF_LIST, INIT_BUILDING_MAP, PLAY_SHOW_SOUND, REMOVE_FROM_ALL_BUILDING_LISTS,
+        REMOVE_FROM_BUILDING_LIST, REMOVE_FROM_GAWK_SCENERY_LIST, REMOVE_FROM_MEMBER_LISTS, REMOVE_FROM_OBJECT_LIST, SATISFIES,
+        SET_GRANDSTAND_PRICE, UPDATE_SHOW_ASSOCIATIONS,
     },
 };
 use openzt_detour_macro::detour_mod;
@@ -46,8 +45,8 @@ use crate::vanilla_rbtree;
 use crate::vanilla_string::{c_string_bytes, object_bytes, objects_equal, VanillaString};
 use crate::vanilla_vector;
 use crate::ztworld::mgr::statics::{
-    lcg_next, zoo_base, BUILDING_MAP_RVA, GAWK_SCENERY_LIST_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA, GRANDSTAND_KEY_RVA,
-    OBJECT_LISTS_MAP_RVA, SATISFIERS_RVA,
+    lcg_next, zoo_base, BUILDING_MAP_RVA, GAWK_SCENERY_LIST_RVA, GLOBAL_ZTGAMEMGR_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA,
+    GRANDSTAND_KEY_RVA, OBJECT_LISTS_MAP_RVA, SATISFIERS_RVA,
 };
 
 /// Module-local static data RVAs in `zoo.exe` (Ghidra VA minus `0x0040_0000`).
@@ -64,7 +63,11 @@ const BFTILE_POS_X_OFFSET: u32 = 0x34;
 const BFTILE_POS_Y_OFFSET: u32 = 0x38;
 const ZTBUILDING_GUEST_COUNT_OFFSET: u32 = 0x18c;
 const ZTBUILDING_SHOW_STARTING_OFFSET: u32 = 0x19c;
+const ZTBUILDING_COST_OFFSET: u32 = 0x1ac;
 const ZTBUILDING_SHOW_ID_OFFSET: u32 = 0x1c4;
+const ZTBUILDINGTYPE_MIN_COST_OFFSET: u32 = 0x17c;
+const ZTBUILDINGTYPE_MAX_COST_OFFSET: u32 = 0x184;
+const ZTGAMEMGR_MAX_COST_OFFSET: u32 = 0x1178;
 const ZTHABITATMGR_EXHIBIT_ARRAY_START_OFFSET: u32 = 0x1c;
 const ZTHABITATMGR_EXHIBIT_ARRAY_END_OFFSET: u32 = 0x20;
 const STRING_MAP_VALUE_OFFSET: u32 = 0x1c;
@@ -502,6 +505,75 @@ pub unsafe fn remove_from_object_list(list_name_ptr: u32, target: i32) {
     }
 }
 
+/// Ports `ZTWorldMgr::getObjectListObjects` (`0x004a25b5`).
+///
+/// Looks up `list_name_ptr` in `DAT_0063b0f0` and returns the stored `std::vector<u32>*` pointer,
+/// or `0` if no list with that name exists.
+pub fn get_object_list_objects(list_name_ptr: u32) -> u32 {
+    let map_addr = zoo_base() + OBJECT_LISTS_MAP_RVA;
+    let key_bytes = object_bytes(list_name_ptr);
+    let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &key_bytes) else {
+        return 0;
+    };
+    get_from_memory(node + STRING_MAP_VALUE_OFFSET)
+}
+
+/// Pure helper for `ZTBuilding::setCost` (`0x00474ef2`): applies the four sequential float clamps
+/// (zero floor, `GLOBAL_ZTGameMgr +0x1178` global max, building type min `+0x17c`, and building
+/// type max `+0x184`) in vanilla's exact order.
+fn clamp_building_cost(price: f32, global_max: f32, type_min: f32, type_max: f32) -> f32 {
+    let mut cost = price;
+    if cost < 0.0 {
+        cost = 0.0;
+    }
+    if global_max < cost {
+        cost = global_max;
+    }
+    if cost < type_min {
+        cost = type_min;
+    }
+    if type_max < cost {
+        cost = type_max;
+    }
+    cost
+}
+
+/// Plain private port of `ZTBuilding::setCost` (`0x00474ef2`, renamed from `FUN_00474ef2` in
+/// Ghidra; not yet in `generated.rs`).
+///
+/// Stores `price` at `ZTBuilding +0x1ac` after clamping it against `0.0`,
+/// `GLOBAL_ZTGameMgr +0x1178`, `ZTBuildingType +0x17c` (min), and `ZTBuildingType +0x184` (max).
+fn ztbuilding_set_cost(building_ptr: u32, price: f32) {
+    let game_mgr: u32 = get_from_memory(zoo_base() + GLOBAL_ZTGAMEMGR_RVA);
+    let global_max: f32 = get_from_memory(game_mgr + ZTGAMEMGR_MAX_COST_OFFSET);
+    let building_type: u32 = get_from_memory(building_ptr + BFENTITY_TYPE_OFFSET);
+    let type_min: f32 = get_from_memory(building_type + ZTBUILDINGTYPE_MIN_COST_OFFSET);
+    let type_max: f32 = get_from_memory(building_type + ZTBUILDINGTYPE_MAX_COST_OFFSET);
+    let clamped = clamp_building_cost(price, global_max, type_min, type_max);
+    save_to_memory(building_ptr + ZTBUILDING_COST_OFFSET, clamped);
+}
+
+/// Ports `ZTWorldMgr::setGrandstandPrice` (`0x004742ed`).
+pub unsafe fn set_grandstand_price(show_id: i16, price: f32) {
+    let base = zoo_base();
+    let map_addr = base + BUILDING_MAP_RVA;
+    let key_bytes = object_bytes(base + GRANDSTAND_KEY_RVA);
+    let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &key_bytes) else {
+        return;
+    };
+
+    let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
+    let hab_mgr: u32 = get_from_memory(base + GLOBAL_ZTHABITATMGR_RVA);
+    for list_node in vanilla_list::nodes(sentinel) {
+        let building_ptr = vanilla_list::value(list_node);
+        let b_show_id =
+            (unsafe { CAN_SEE_SHOW_FROM_BUILDING.hooked()(hab_mgr as *const u32, building_ptr as *const u32) } & 0xffff) as i16;
+        if b_show_id == show_id {
+            ztbuilding_set_cost(building_ptr, price);
+        }
+    }
+}
+
 /// Ports `ZTWorldMgr::updateShowAssociations` (`0x005b3068`).
 pub unsafe fn update_show_associations() {
     let base = zoo_base();
@@ -770,6 +842,16 @@ mod detours {
         unsafe { remove_from_object_list(list_name as u32, target) }
     }
 
+    #[detour(GET_OBJECT_LIST_OBJECTS)]
+    unsafe extern "stdcall" fn detour_get_object_list_objects(list_name: *const u8) -> u32 {
+        get_object_list_objects(list_name as u32)
+    }
+
+    #[detour(SET_GRANDSTAND_PRICE)]
+    unsafe extern "stdcall" fn detour_set_grandstand_price(show_id: i16, price: f32) {
+        unsafe { set_grandstand_price(show_id, price) }
+    }
+
     #[detour(UPDATE_SHOW_ASSOCIATIONS)]
     unsafe extern "stdcall" fn detour_update_show_associations() {
         unsafe { update_show_associations() }
@@ -811,6 +893,8 @@ mod detours {
             ("ZTWorldMgr::removeFromGawkSceneryList", REMOVE_FROM_GAWK_SCENERY_LIST_DETOUR.is_enabled()),
             ("ZTWorldMgr::addToObjectList", ADD_TO_OBJECT_LIST_DETOUR.is_enabled()),
             ("ZTWorldMgr::removeFromObjectList", REMOVE_FROM_OBJECT_LIST_DETOUR.is_enabled()),
+            ("ZTWorldMgr::getObjectListObjects", GET_OBJECT_LIST_OBJECTS_DETOUR.is_enabled()),
+            ("ZTWorldMgr::setGrandstandPrice", SET_GRANDSTAND_PRICE_DETOUR.is_enabled()),
             ("ZTWorldMgr::updateShowAssociations", UPDATE_SHOW_ASSOCIATIONS_DETOUR.is_enabled()),
             ("ZTWorldMgr::getGrandstandsUpkeep", GET_GRANDSTANDS_UPKEEP_DETOUR.is_enabled()),
             ("ZTWorldMgr::findNearestUnseenStartingShow", FIND_NEAREST_UNSEEN_STARTING_SHOW_DETOUR.is_enabled()),
@@ -849,5 +933,21 @@ mod tests {
     fn get_staff_list_returns_entity_array_offset() {
         let fake_this = 0x1000_2000 as *const u32;
         assert_eq!(get_staff_list(fake_this), 0x1000_2080_u32 as i32);
+    }
+
+    #[test]
+    fn clamp_building_cost_matches_vanilla_bounds() {
+        // Within all bounds.
+        assert_eq!(clamp_building_cost(15.0, 100.0, 5.0, 50.0), 15.0);
+        // Below 0.0 -> clamped to 0.0, then raised to type_min.
+        assert_eq!(clamp_building_cost(-10.0, 100.0, 5.0, 50.0), 5.0);
+        assert_eq!(clamp_building_cost(-10.0, 100.0, 0.0, 50.0), 0.0);
+        // Above global_max -> clamped to global_max (and type_max if lower).
+        assert_eq!(clamp_building_cost(200.0, 100.0, 5.0, 150.0), 100.0);
+        assert_eq!(clamp_building_cost(200.0, 100.0, 5.0, 50.0), 50.0);
+        // Below type_min but non-negative.
+        assert_eq!(clamp_building_cost(2.0, 100.0, 5.0, 50.0), 5.0);
+        // Global max below type_min: type_min still wins (clamped in vanilla's order), then type_max.
+        assert_eq!(clamp_building_cost(20.0, 3.0, 5.0, 50.0), 5.0);
     }
 }

@@ -21,7 +21,6 @@ mod zoo_resource_mgr {
 
     use tracing::{debug, error, info, warn};
 
-    use openzt_configparser::ini::Ini;
     use openzt_detour::generated::bfresource::{ATTEMPT, PREPARE, SET_HANDLE_0};
     use openzt_detour::generated::bfresourcemgr::{ADD_PATH, CONSTRUCTOR};
     use openzt_detour::generated::bfresourceptr::{
@@ -42,7 +41,7 @@ mod zoo_resource_mgr {
             openzt_mods::{discover_mods, get_location_or_habitat_by_id},
             validation::{log_validation_result, validate_load_order},
         },
-        util::{get_ini_path, get_string_from_memory, ref_from_memory, save_to_memory},
+        util::{get_string_from_memory, load_zoo_ini, ref_from_memory, save_to_memory},
         write_live,
     };
 
@@ -149,12 +148,12 @@ mod zoo_resource_mgr {
         let elapsed = now.elapsed();
         info!("Vanilla loading took {:.2?}", elapsed);
 
-        let ini_path = get_ini_path();
-        let mut zoo_ini = Ini::new();
-        zoo_ini.set_comment_symbols(&['#']);
-        if let Err(e) = zoo_ini.load(ini_path) {
-            info!("Failed to load zoo.ini: {}", e);
-            return return_value;
+        let zoo_ini = match load_zoo_ini() {
+            Ok(ini) => ini,
+            Err(e) => {
+                error!("Failed to load zoo.ini: {}", e);
+                return return_value;
+            }
         };
 
         if let Some(paths) = zoo_ini.get("resource", "path") {
@@ -255,6 +254,8 @@ mod zoo_resource_mgr {
                 &discovery_result.pure_legacy_in_mods,
             );
             info!("Resources loaded");
+        } else {
+            error!("zoo.ini missing [resource] path; skipping resource loading");
         }
         return_value
     }

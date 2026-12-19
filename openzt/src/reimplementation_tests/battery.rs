@@ -576,6 +576,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFWORLDMGR_LIFECYCLE_UNLOCKS_LIVE", run: tests::bfworldmgr::run_bfworldmgr_lifecycle_unlocks_live_test },
             RegisteredTest { name: "ZTWORLDMGR_NEEDS_AND_BUILDINGS_LIVE", run: tests::bfworldmgr::run_ztworldmgr_needs_and_buildings_live_test },
             RegisteredTest { name: "ZTWORLDMGR_GAWK_OBJECT_SHOWS_LIVE", run: tests::bfworldmgr::run_ztworldmgr_gawk_object_shows_live_test },
+            RegisteredTest { name: "ZTWORLDMGR_OBJECT_LIST_OBJECTS_LIVE", run: tests::bfworldmgr::run_ztworldmgr_object_list_objects_live_test },
+            RegisteredTest { name: "ZTWORLDMGR_GRANDSTAND_PRICE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_grandstand_price_live_test },
             RegisteredTest { name: "ZTWORLDMGR_SWEEPS_LIVE", run: tests::bfworldmgr::run_ztworldmgr_sweeps_live_test },
             RegisteredTest { name: "ZTWORLDMGR_PLACEMENT_AND_FENCE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_placement_and_fence_live_test },
             RegisteredTest { name: "ZTWORLDMGR_UPDATE_AND_EFFECTS_LIVE", run: tests::bfworldmgr::run_ztworldmgr_update_and_effects_live_test },

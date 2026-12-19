@@ -331,6 +331,8 @@ unsafe fn call_null_startup() {
 
 /// Prunes gawk scenery entries whose tile is outside the zoo or marked with exterior flag `0x20`
 /// (matching `ZTWorldMgr::pruneGawkScenery` at `0x005941f2`).
+///
+/// Stays inline (not detoured): Ghidra xrefs confirm its only caller is `ZTWorldMgr::initAfterLoad` (`0x004534e6`), which is already ported.
 pub(crate) unsafe fn prune_gawk_scenery() {
     let head: u32 = get_from_memory(zoo_base() + GAWK_SCENERY_LIST_RVA);
     if head == 0 {

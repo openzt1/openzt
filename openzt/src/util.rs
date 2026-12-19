@@ -295,6 +295,36 @@ pub fn get_ini_path() -> PathBuf {
     exe_location
 }
 
+/// Loads `zoo.ini` with `#` comments, retrying briefly on transient read errors or a truncated
+/// file (e.g. when another `zoo.exe` shard is concurrently flushing `zoo.ini` via
+/// `WritePrivateProfileStringA` on Windows).
+pub fn load_zoo_ini() -> Result<openzt_configparser::ini::Ini, String> {
+    const MAX_ATTEMPTS: usize = 20;
+    const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(25);
+
+    let ini_path = get_ini_path();
+    let mut last_err = String::new();
+    for attempt in 0..MAX_ATTEMPTS {
+        let mut zoo_ini = openzt_configparser::ini::Ini::new();
+        zoo_ini.set_comment_symbols(&['#']);
+        match zoo_ini.load(&ini_path) {
+            Ok(_) => {
+                if zoo_ini.get("resource", "path").is_some() || attempt + 1 == MAX_ATTEMPTS {
+                    return Ok(zoo_ini);
+                }
+                last_err = format!("{} missing [resource] path", ini_path.display());
+            }
+            Err(e) => {
+                last_err = e;
+            }
+        }
+        if attempt + 1 < MAX_ATTEMPTS {
+            std::thread::sleep(RETRY_DELAY);
+        }
+    }
+    Err(last_err)
+}
+
 #[cfg(target_os = "windows")]
 pub fn patch_nop(address: u32) -> anyhow::Result<()> {
     unsafe {

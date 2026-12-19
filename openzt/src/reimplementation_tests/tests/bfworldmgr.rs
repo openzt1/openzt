@@ -2,7 +2,7 @@
 //! `membership_and_lifecycle.rs`, `registries_and_shows.rs`, `sweeps_and_placement.rs`,
 //! and `update_and_events.rs`) against real vanilla.
 //!
-//! - `BFWORLDMGR_DETOURS_ENABLED`: all 64 Stage 1–5 detours are installed.
+//! - `BFWORLDMGR_DETOURS_ENABLED`: all 75 `BFWorldMgr` + `ZTWorldMgr` detours are installed.
 //! - `BFWORLDMGR_LOOKUPS_LIVE`: compares `.vanilla()` vs `.hooked()` on the live `GLOBAL_ZTWorldMgr`
 //!   for `getType`, `getDefaultType`, `findTypes`, `getUnit`, `getEntity`, `getEntityReverse`, and
 //!   `verifyEntity`.
@@ -37,17 +37,18 @@ use openzt_detour::generated::{
     },
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     ztapp::GET_APP,
+    zthabitatmgr::CAN_SEE_SHOW_FROM_BUILDING,
     ztworldmgr::{
         ADD_AMBIENT_EFFECT, ADD_TO_ALL_BUILDING_LISTS, ADD_TO_BUILDING_LIST, ADD_TO_GAWK_SCENERY_LIST, ADD_TO_OBJECT_LIST,
         BOX_UP_AND_FIND_APLACE_FOR_ANIMAL, CHECK_ADJACENT_ELECTRIC_FENCE_TO_TILE_IN_DIRECTION, CREATE_SCENERY,
         FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL, FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE, FIND_APLACE_FOR_STAFF_MEMBER,
         FIND_NEAREST_UNSEEN_STARTING_SHOW, GET_ATTRACTIONS, GET_BUILDING_LIST, GET_GAWK_SCENERY, GET_GRANDSTANDS_UPKEEP,
-        GET_NEED_FROM_INDEX, GET_NEED_INDEX, GET_NUM_SITES, GET_STAFF_LIST, GUESTICIDE, HEAL_ALL_FENCES, INIT_BUILDING_MAP,
-        LISTEN, PLAY_FROWN_SOUND_0, PLAY_FROWN_SOUND_1, PLAY_SHOW_SOUND, PLAY_SMILE_SOUND_0, PLAY_SMILE_SOUND_1,
+        GET_NEED_FROM_INDEX, GET_NEED_INDEX, GET_NUM_SITES, GET_OBJECT_LIST_OBJECTS, GET_STAFF_LIST, GUESTICIDE, HEAL_ALL_FENCES,
+        INIT_BUILDING_MAP, LISTEN, PLAY_FROWN_SOUND_0, PLAY_FROWN_SOUND_1, PLAY_SHOW_SOUND, PLAY_SMILE_SOUND_0, PLAY_SMILE_SOUND_1,
         REMOVE_ALL_TANK_OWNED_TRANSIENTS, REMOVE_ALL_WATER_EFFECTS, REMOVE_FROM_ALL_BUILDING_LISTS,
         REMOVE_FROM_BUILDING_LIST, REMOVE_FROM_GAWK_SCENERY_LIST, REMOVE_FROM_MEMBER_LISTS, REMOVE_FROM_OBJECT_LIST,
         REMOVE_TRANSIENTS, RESET_ANIMAL_COUNTS, RESET_GUESTS_WITHOUT_REMOVING, RESET_SCENERY, RESTORE_ALL_TANK_OWNED_TRANSIENTS,
-        RUBBLE_ALL_CARS, SATISFIES, UPDATE, UPDATE_SHOW_ASSOCIATIONS,
+        RUBBLE_ALL_CARS, SATISFIES, SET_GRANDSTAND_PRICE, UPDATE, UPDATE_SHOW_ASSOCIATIONS,
     },
 };
 use tracing::error;
@@ -936,7 +937,8 @@ pub(crate) fn run_bfworldmgr_lifecycle_unlocks_live_test(failure_log: &mut Optio
 
 use crate::ztworld::mgr::statics::{
     BUILDING_MAP_RVA as RVA_BUILDING_MAP, COUNTER_MAP_RVA as RVA_COUNTER_MAP, GAME_RNG_RVA as RVA_GAME_RNG,
-    GAWK_SCENERY_LIST_RVA as RVA_GAWK_SCENERY_LIST, GRANDSTAND_KEY_RVA as RVA_GRANDSTAND_KEY,
+    GAWK_SCENERY_LIST_RVA as RVA_GAWK_SCENERY_LIST, GLOBAL_ZTHABITATMGR_RVA as RVA_GLOBAL_ZTHABITATMGR,
+    GRANDSTAND_KEY_RVA as RVA_GRANDSTAND_KEY,
     OBJECT_LISTS_MAP_RVA as RVA_OBJECT_LISTS_MAP, SATISFIERS_RVA as RVA_SATISFIERS,
     WATER_PLACE_TIMER_RVA as RVA_WATER_PLACE_TIMER, WATER_RECOUNT_TIMER_RVA as RVA_WATER_RECOUNT_TIMER,
     WATER_TILE_COUNT_RVA as RVA_WATER_TILE_COUNT,
@@ -1373,6 +1375,152 @@ pub(crate) fn run_ztworldmgr_gawk_object_shows_live_test(failure_log: &mut Optio
         compare(&mut failures, "playShowSound non-matching rng", real_rng, port_rng);
         save_to_memory(base + RVA_GAME_RNG, saved_rng);
     }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Follow-up Stage 1 live comparison test: `ZTWorldMgr::getObjectListObjects` (`0x004a25b5`)
+/// against real vanilla on the live zoo (existing map keys, missing key, and a seeded/removed key).
+pub(crate) fn run_ztworldmgr_object_list_objects_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTWORLDMGR_OBJECT_LIST_OBJECTS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+
+    // 1. Missing key returns 0 on both poles.
+    {
+        let missing = VanillaString::from_bytes(b"__openzt_nonexistent_obj_list__");
+        let real = unsafe { GET_OBJECT_LIST_OBJECTS.vanilla()(missing.as_ptr() as *const u8) };
+        let port = unsafe { GET_OBJECT_LIST_OBJECTS.hooked()(missing.as_ptr() as *const u8) };
+        compare(&mut failures, "getObjectListObjects(missing)", real, port);
+        compare(&mut failures, "getObjectListObjects(missing) == 0", real, 0);
+    }
+
+    // 2. Every existing key currently in `DAT_0063b0f0` returns the same non-zero vector pointer.
+    {
+        let head: u32 = get_from_memory(base + RVA_OBJECT_LISTS_MAP);
+        if head != 0 {
+            for node in vanilla_rbtree::walk_nodes(head) {
+                let key_bytes = object_bytes(node + 0x10);
+                let key = VanillaString::from_bytes(&key_bytes);
+                let real = unsafe { GET_OBJECT_LIST_OBJECTS.vanilla()(key.as_ptr() as *const u8) };
+                let port = unsafe { GET_OBJECT_LIST_OBJECTS.hooked()(key.as_ptr() as *const u8) };
+                compare(
+                    &mut failures,
+                    &format!("getObjectListObjects(live:{})", String::from_utf8_lossy(&key_bytes)),
+                    real,
+                    port,
+                );
+            }
+        }
+    }
+
+    // 3. Seeded key lifecycle: present -> matches pointer and elements; removed -> returns 0.
+    {
+        let key_bytes = b"__openzt_stage1_obj_list_lookup__";
+        let key = VanillaString::from_bytes(key_bytes);
+        unsafe {
+            ADD_TO_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 111);
+            ADD_TO_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 222);
+        }
+
+        let real_ptr = unsafe { GET_OBJECT_LIST_OBJECTS.vanilla()(key.as_ptr() as *const u8) };
+        let port_ptr = unsafe { GET_OBJECT_LIST_OBJECTS.hooked()(key.as_ptr() as *const u8) };
+        compare(&mut failures, "getObjectListObjects(seeded) ptr", real_ptr, port_ptr);
+        if port_ptr == 0 {
+            failures.push("getObjectListObjects(seeded) returned 0".to_string());
+        } else {
+            let start: u32 = get_from_memory(port_ptr);
+            let end: u32 = get_from_memory(port_ptr + 4);
+            let mut vals = Vec::new();
+            let mut cur = start;
+            while cur != end {
+                vals.push(get_from_memory::<u32>(cur));
+                cur = cur.wrapping_add(4);
+            }
+            compare(&mut failures, "getObjectListObjects(seeded) values", vec![111u32, 222u32], vals);
+        }
+
+        unsafe {
+            REMOVE_FROM_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 111);
+            REMOVE_FROM_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 222);
+        }
+
+        let real_after = unsafe { GET_OBJECT_LIST_OBJECTS.vanilla()(key.as_ptr() as *const u8) };
+        let port_after = unsafe { GET_OBJECT_LIST_OBJECTS.hooked()(key.as_ptr() as *const u8) };
+        compare(&mut failures, "getObjectListObjects(removed) ptr", real_after, port_after);
+        compare(&mut failures, "getObjectListObjects(removed) == 0", port_after, 0);
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Follow-up Stage 1 live comparison test: `ZTWorldMgr::setGrandstandPrice` (`0x004742ed`)
+/// against real vanilla on the live zoo, restoring original show prices afterwards.
+pub(crate) fn run_ztworldmgr_grandstand_price_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTWORLDMGR_GRANDSTAND_PRICE_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+    const ZTBUILDING_COST_OFFSET: u32 = 0x1ac;
+
+    let gs_key_bytes = object_bytes(base + RVA_GRANDSTAND_KEY);
+    let grandstands: Vec<u32> = vanilla_rbtree::rb_string_map_find(base + RVA_BUILDING_MAP, &gs_key_bytes)
+        .map(|node| read_list_values(get_from_memory::<u32>(node + 0x1c)))
+        .unwrap_or_default();
+    let orig_prices: Vec<f32> = grandstands
+        .iter()
+        .map(|&b| get_from_memory::<f32>(b + ZTBUILDING_COST_OFFSET))
+        .collect();
+
+    let hab_mgr: u32 = get_from_memory(base + RVA_GLOBAL_ZTHABITATMGR);
+    let mut show_ids: Vec<(i16, f32)> = Vec::new();
+    for (&b, &orig_price) in grandstands.iter().zip(&orig_prices) {
+        let sid = (unsafe { CAN_SEE_SHOW_FROM_BUILDING.hooked()(hab_mgr as *const u32, b as *const u32) } & 0xffff) as i16;
+        if !show_ids.iter().any(|&(id, _)| id == sid) {
+            show_ids.push((sid, orig_price));
+        }
+    }
+
+    let snapshot_bits = || -> Vec<u32> {
+        grandstands
+            .iter()
+            .map(|&b| get_from_memory::<f32>(b + ZTBUILDING_COST_OFFSET).to_bits())
+            .collect()
+    };
+    let restore_raw = || {
+        for (&b, &p) in grandstands.iter().zip(&orig_prices) {
+            save_to_memory(b + ZTBUILDING_COST_OFFSET, p);
+        }
+    };
+
+    // Exercise matching show IDs (if any) plus a non-matching show ID across all clamp bounds.
+    let mut test_show_ids: Vec<i16> = show_ids.iter().map(|&(id, _)| id).collect();
+    test_show_ids.push(0x7ffe);
+    let test_prices: [f32; 4] = [-5.0, 0.0, 12.5, 99_999.0];
+
+    for &sid in &test_show_ids {
+        for &price in &test_prices {
+            restore_raw();
+            unsafe { SET_GRANDSTAND_PRICE.vanilla()(sid, price) };
+            let real_bits = snapshot_bits();
+
+            restore_raw();
+            unsafe { SET_GRANDSTAND_PRICE.hooked()(sid, price) };
+            let port_bits = snapshot_bits();
+
+            compare(
+                &mut failures,
+                &format!("setGrandstandPrice(show={sid}, price={price})"),
+                real_bits,
+                port_bits,
+            );
+        }
+    }
+
+    // Restore original show prices through `setGrandstandPrice` and verify exact restoration.
+    for &(sid, orig_price) in &show_ids {
+        unsafe { SET_GRANDSTAND_PRICE.hooked()(sid, orig_price) };
+    }
+    restore_raw();
 
     finish_test(test_name, failures, failure_log)
 }

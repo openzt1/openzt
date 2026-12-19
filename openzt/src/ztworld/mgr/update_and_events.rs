@@ -209,6 +209,7 @@ fn map_tile_at(world_ptr: u32, x: i32, y: i32) -> u32 {
 ///
 /// Lazily caches the `"objects"/"other"/"waterwv1"` `BFEntityType*` at `this + 0x1f4`, then
 /// creates a new water-effect entity via `vtable[+0x24](0)`.
+/// Stays inline (not detoured): Ghidra xrefs confirm its only caller is `ZTWorldMgr::getWaterEffect` (`0x004247f9`), reached only from the already-ported `ZTWorldMgr::update`.
 pub(crate) fn new_water_effect(this_ptr: u32) -> u32 {
     let world = unsafe { ref_from_memory::<ZTWorldMgr>(this_ptr as *const u32) };
     let mut water_type = world.water_effect_type;
@@ -261,6 +262,7 @@ pub(crate) fn new_water_effect(this_ptr: u32) -> u32 {
 /// Finds the first water-effect slot with `age_ms > 4000`, retires any existing entity in that
 /// slot, resets its age to 0, allocates a fresh entity via [`new_water_effect`], and returns the
 /// slot pointer (or `0` if no slot has expired).
+/// Stays inline (not detoured): Ghidra xrefs confirm its only caller is `ZTWorldMgr::placeWaterEffect` (`0x00424708`), reached only from the already-ported `ZTWorldMgr::update`.
 pub(crate) fn get_water_effect(this_ptr: u32) -> u32 {
     let world = unsafe { ref_from_memory::<ZTWorldMgr>(this_ptr as *const u32) };
     let mut cur = world.water_effects_start;
@@ -287,6 +289,7 @@ pub(crate) fn get_water_effect(this_ptr: u32) -> u32 {
 /// Acquires an expired water-effect slot, assigns a random rotation (`lcg_next() & 7`), positions
 /// the entity at the centre `(0x20, 0x20, 0)` of `tile_ptr`, adds it as a transient while
 /// suppressing habitat updates (`GLOBAL_ZTHabitatMgr + 0x6d`), and validates its position.
+/// Stays inline (not detoured): Ghidra xrefs confirm its only caller is `ZTWorldMgr::update` (`0x00435921`), which is already ported.
 pub(crate) fn place_water_effect(this_ptr: u32, tile_ptr: u32) -> bool {
     let global_world = get_from_memory::<u32>(zoo_base() + GLOBAL_ZTWORLDMGR_RVA);
     let slot = get_water_effect(this_ptr);
@@ -342,6 +345,8 @@ pub(crate) fn place_water_effect(this_ptr: u32, tile_ptr: u32) -> bool {
 }
 
 /// Port of `ZTWorldMgr::updateAmbientEntities` (`0x00435adf`).
+///
+/// Stays inline (not detoured): Ghidra xrefs confirm its only caller is `ZTWorldMgr::update` (`0x00435921`), which is already ported.
 pub(crate) fn update_ambient_entities(this_ptr: u32) {
     let world = unsafe { ref_from_memory::<ZTWorldMgr>(this_ptr as *const u32) };
     let mut cur = world.ambient_effects_start;

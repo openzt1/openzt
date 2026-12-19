@@ -42,7 +42,7 @@ use glam::i32::IVec3;
 
 use crate::{
     globals::{get_module_base, globals},
-    util::{get_from_memory, get_ini_path, ref_from_memory, save_to_memory, write_live_ptr},
+    util::{get_from_memory, ref_from_memory, save_to_memory, write_live_ptr},
     vanilla_string::VanillaString,
     write_live,
     zthabitatmgr::ZTHabitat,
@@ -794,11 +794,13 @@ impl ZooStatus {
         write_live!(self, current_month_index, 1);
         write_live!(self, current_year_index, 0);
 
-        let mut zoo_ini = Ini::new();
-        zoo_ini.set_comment_symbols(&['#']);
-        if let Err(e) = zoo_ini.load(get_ini_path()) {
-            error!("ZooStatus::init: failed to load zoo.ini, using AI-section defaults: {e}");
-        }
+        let zoo_ini = match crate::util::load_zoo_ini() {
+            Ok(ini) => ini,
+            Err(e) => {
+                error!("ZooStatus::init: failed to load zoo.ini, using AI-section defaults: {e}");
+                Ini::new()
+            }
+        };
         write_live!(self, max_guests, zoo_ini.get_parse::<i32>("AI", "maxGuests").unwrap_or(Some(1000)).unwrap_or(1000));
         let escape_decay_baseline = zoo_ini.get_parse::<i32>("AI", "cEscapedAnimalChange").unwrap_or(Some(50)).unwrap_or(50);
         let escape_decay_per_day = zoo_ini.get_parse::<i32>("AI", "cEscapedAnimalTime").unwrap_or(Some(2)).unwrap_or(2);
