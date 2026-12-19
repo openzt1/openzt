@@ -4049,3 +4049,588 @@ pub(crate) fn run_ztworldmgr_load_types_compare_live_test(failure_log: &mut Opti
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Stage 6 live comparison test (`bfworldmgr-ztworldmgr-followup-plan.md`):
+/// compares all 10 `ZTWorldMgr` world sweeps (`guesticide`, `resetScenery`,
+/// `resetGuestsWithoutRemoving`, `resetAnimalCounts`, `healAllFences`, `rubbleAllCars`,
+/// `removeTransients`, `removeAllWaterEffects`, `removeAllTankOwnedTransients`, and
+/// `restoreAllTankOwnedTransients`) on the real loaded zoo, pinning the LCG (and `ZTAIMgr`
+/// path-cache state for `guesticide`), comparing `WorldDigest`, final RNG, and `ZTWorldMgr::save`
+/// bytes between `.vanilla()` and `.hooked()`, and restoring after every case.
+pub(crate) fn run_ztworldmgr_real_zoo_sweeps_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        bftile::{IS_CLEAR_FOR_WALK, IS_IN_ZOO},
+        ztworldmgr::SAVE as ZTWORLDMGR_SAVE,
+    };
+
+    use crate::reimplementation_tests::{alloc_poison, io_redirect, world_snapshot};
+    use crate::ztworld::mgr::statics::{
+        static_addr, GAME_RNG_RVA, GLOBAL_ZTHABITATMGR_RVA, WATER_PLACE_TIMER_RVA, WATER_RECOUNT_TIMER_RVA, WATER_TILE_COUNT_RVA,
+    };
+
+    const CAST_ZTFENCE_RVA: u32 = 0x0023_8660;
+    const CAST_ZTSCENERYTYPE_RVA: u32 = 0x0023_8670;
+    const CAST_ZTANIMAL_RVA: u32 = 0x0023_8690;
+    const CAST_ZTGUEST_RVA: u32 = 0x0023_8700;
+    const ENTITY_ID_COUNTER_RVA: u32 = 0x0023_8738;
+    const GLOBAL_ZTAIMGR_RVA: u32 = 0x0023_8098;
+    const RVA_PATH_CACHE_NEXT_FLUSH: u32 = 0x0023_94b4;
+    const BFENTITY_TYPE_OFFSET: u32 = 0x128;
+    const BFENTITYTYPE_VTABLE_IS_CAST_CLASS: u32 = 0x1c;
+    const ZTHABITATMGR_EXHIBIT_ARRAY_START_OFFSET: u32 = 0x1c;
+    const ZTHABITATMGR_EXHIBIT_ARRAY_END_OFFSET: u32 = 0x20;
+    const ZTHABITAT_VTABLE_IS_TANK: u32 = 0x20;
+    const ZTWORLDMGR_ANIMATED_WATER_OFFSET: u32 = 0x1f0;
+    const BFTILE_SIZE: u32 = 0x8c;
+    const BFTILE_SUBTILES_OFFSET: u32 = 0x04;
+    const CAR_NAME_IDS: [i32; 6] = [0x17fa, 0x17fb, 0x17fc, 0x17fe, 0x1801, 0x1817];
+    const SWEEP_RNG_SEED: u32 = 0x1357_9bdf;
+    const SEED_WATER_RNG: u32 = 0x2468_ace0;
+
+    struct AllocPoisonGuard;
+    impl AllocPoisonGuard {
+        fn enable() -> Self {
+            alloc_poison::set_poison(true);
+            Self
+        }
+    }
+    impl Drop for AllocPoisonGuard {
+        fn drop(&mut self) {
+            alloc_poison::set_poison(false);
+        }
+    }
+
+    struct WorldSweepsDetourGuard;
+    impl WorldSweepsDetourGuard {
+        fn disable_for_vanilla_pole() -> (Self, usize) {
+            let switched = crate::detour_toggles::set_enabled(false, |module_path, _| {
+                module_path.contains("ztworld::mgr::sweeps_and_placement")
+            });
+            (Self, switched.len())
+        }
+    }
+    impl Drop for WorldSweepsDetourGuard {
+        fn drop(&mut self) {
+            let _ = crate::detour_toggles::set_enabled(true, |module_path, _| {
+                module_path.contains("ztworld::mgr::sweeps_and_placement")
+            });
+        }
+    }
+
+    unsafe fn is_cast_class(entity_type: u32, tag_ptr: u32) -> bool {
+        if entity_type == 0 {
+            return false;
+        }
+        let vt: u32 = get_from_memory(entity_type);
+        let f_addr: u32 = get_from_memory(vt + BFENTITYTYPE_VTABLE_IS_CAST_CLASS);
+        let f = unsafe { function_at::<unsafe extern "thiscall" fn(*const u32, *const u32) -> u8>(f_addr) };
+        unsafe { f(entity_type as *const u32, tag_ptr as *const u32) != 0 }
+    }
+
+    unsafe fn get_name_id(entity_type: u32) -> i32 {
+        if entity_type == 0 {
+            return 0;
+        }
+        let vt: u32 = get_from_memory(entity_type);
+        let f_addr: u32 = get_from_memory(vt + BFENTITYTYPE_VTABLE_GET_NAME_ID);
+        let f = unsafe { function_at::<unsafe extern "thiscall" fn(*const u32) -> i32>(f_addr) };
+        unsafe { f(entity_type as *const u32) }
+    }
+
+    fn count_entities_matching(world_ptr: u32, pred: impl Fn(u32, u32) -> bool) -> usize {
+        let start: u32 = get_from_memory(world_ptr + 0x80);
+        let end: u32 = get_from_memory(world_ptr + 0x84);
+        let mut count = 0usize;
+        let mut cur = start;
+        while cur < end {
+            let ent: u32 = get_from_memory(cur);
+            if ent != 0 {
+                let ty: u32 = get_from_memory(ent + BFENTITY_TYPE_OFFSET);
+                if pred(ent, ty) {
+                    count += 1;
+                }
+            }
+            cur += 4;
+        }
+        count
+    }
+
+    fn count_tank_exhibits() -> usize {
+        let hab_mgr: u32 = get_from_memory(static_addr(GLOBAL_ZTHABITATMGR_RVA));
+        if hab_mgr == 0 {
+            return 0;
+        }
+        let mut cur: u32 = get_from_memory(hab_mgr + ZTHABITATMGR_EXHIBIT_ARRAY_START_OFFSET);
+        let end: u32 = get_from_memory(hab_mgr + ZTHABITATMGR_EXHIBIT_ARRAY_END_OFFSET);
+        let mut count = 0usize;
+        while cur < end {
+            let exhibit: u32 = get_from_memory(cur);
+            if exhibit != 0 {
+                let vt: u32 = get_from_memory(exhibit);
+                let is_tank_addr: u32 = get_from_memory(vt + ZTHABITAT_VTABLE_IS_TANK);
+                let is_tank = unsafe { function_at::<unsafe extern "thiscall" fn(*const u32) -> u8>(is_tank_addr) };
+                if unsafe { is_tank(exhibit as *const u32) } != 0 {
+                    count += 1;
+                }
+            }
+            cur += 4;
+        }
+        count
+    }
+
+    fn seed_water_effects(world_ptr: u32) -> usize {
+        save_to_memory(world_ptr + ZTWORLDMGR_ANIMATED_WATER_OFFSET, 1u8);
+        save_to_memory(static_addr(GAME_RNG_RVA), SEED_WATER_RNG);
+        // After load(), all 100 water_effects slots start at age 0 and `getWaterEffect` requires
+        // `age > 4000` before claiming a slot. Tick 4001 ms first so slots become claimable, then
+        // 55 ms ticks to place additional effects; pin recount timer to 0 and water_tile_count to 1
+        // so `lcg_next() % water_tile_count == 0` succeeds on the first eligible open water tile.
+        for (i, &dt) in [4001u32, 55, 55].iter().enumerate() {
+            save_to_memory(static_addr(WATER_RECOUNT_TIMER_RVA), -(dt as i32));
+            save_to_memory(static_addr(WATER_TILE_COUNT_RVA), 1u32);
+            save_to_memory(static_addr(WATER_PLACE_TIMER_RVA), 10_000i32);
+            unsafe { UPDATE.hooked()(world_ptr as *const u32, dt) };
+            let _ = i;
+        }
+        world_snapshot::digest()
+            .water_effect_present
+            .iter()
+            .filter(|&&p| p)
+            .count()
+    }
+
+    fn find_car_type(world_ptr: u32) -> Option<u32> {
+        let scenery_tag = static_addr(CAST_ZTSCENERYTYPE_RVA);
+        let start: u32 = get_from_memory(world_ptr + 0x98);
+        let end: u32 = get_from_memory(world_ptr + 0x9c);
+        let mut cur = start;
+        while cur < end {
+            let ty: u32 = get_from_memory(cur);
+            if ty != 0
+                && unsafe { is_cast_class(ty, scenery_tag) }
+                && CAR_NAME_IDS.contains(&unsafe { get_name_id(ty) })
+            {
+                return Some(ty);
+            }
+            cur += 4;
+        }
+        None
+    }
+
+    fn find_clear_in_zoo_tile(world_ptr: u32) -> Option<u32> {
+        let map_x = get_from_memory::<i32>(world_ptr + 0x34);
+        let map_y = get_from_memory::<i32>(world_ptr + 0x38);
+        let tile_array = get_from_memory::<u32>(world_ptr + 0x40);
+        if tile_array == 0 || map_x <= 0 || map_y <= 0 {
+            return None;
+        }
+        for y in 0..map_y {
+            for x in 0..map_x {
+                let tile = tile_array.wrapping_add(((map_x * y + x) as u32).wrapping_mul(BFTILE_SIZE));
+                let in_zoo = low_byte_bool(unsafe { IS_IN_ZOO.hooked()(tile as *const u32, 0) });
+                let clear = unsafe { IS_CLEAR_FOR_WALK.hooked()(tile as *const u32) };
+                let subtiles_empty = (0..4u32).all(|i| get_from_memory::<u32>(tile + BFTILE_SUBTILES_OFFSET + i * 4) == 0);
+                if in_zoo && clear && subtiles_empty {
+                    return Some(tile);
+                }
+            }
+        }
+        None
+    }
+
+    fn capture_save_bytes(world_ptr: *const u32) -> Vec<u8> {
+        let dummy_file_buf = [0u32; 16];
+        let dummy_file = dummy_file_buf.as_ptr();
+        io_redirect::begin_capture_for(dummy_file as usize);
+        let ok = unsafe { ZTWORLDMGR_SAVE.vanilla()(world_ptr, dummy_file) };
+        let captured = io_redirect::end_capture();
+        if ok { captured } else { Vec::new() }
+    }
+
+    let test_name = "ZTWORLDMGR_REAL_ZOO_SWEEPS_LIVE";
+    let mut failures = Vec::new();
+
+    let baseline = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("baseline capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+
+    let world_ptr = globals().ztworldmgr_ptr() as *const u32;
+    let world_addr = world_ptr as u32;
+    let baseline_next_flush: u32 = get_from_memory(static_addr(RVA_PATH_CACHE_NEXT_FLUSH));
+    let baseline_id_counter: u32 = get_from_memory(static_addr(ENTITY_ID_COUNTER_RVA));
+    let pinned_id_counter: u32 = baseline_id_counter.max(500_000);
+
+    let restore_poisoned = |snap: &world_snapshot::Snapshot| -> Result<usize, String> {
+        let _poison = AllocPoisonGuard::enable();
+        world_snapshot::restore(snap)
+    };
+
+    // Inspect real-zoo baseline coverage for all 10 sweeps and log so any empty categories are reported.
+    let guest_tag = static_addr(CAST_ZTGUEST_RVA);
+    let guest_tag_bytes = object_bytes(guest_tag);
+    let scenery_tag = static_addr(CAST_ZTSCENERYTYPE_RVA);
+    let fence_tag = static_addr(CAST_ZTFENCE_RVA);
+    let animal_tag = static_addr(CAST_ZTANIMAL_RVA);
+
+    let guest_count = count_entities_matching(world_addr, |_, ty| unsafe { is_cast_class(ty, guest_tag) });
+    let scenery_count = count_entities_matching(world_addr, |_, ty| unsafe { is_cast_class(ty, scenery_tag) });
+    let fence_count = count_entities_matching(world_addr, |_, ty| unsafe { is_cast_class(ty, fence_tag) });
+    let car_count = count_entities_matching(world_addr, |_, ty| {
+        let is_scenery = unsafe { is_cast_class(ty, scenery_tag) };
+        is_scenery && CAR_NAME_IDS.contains(&unsafe { get_name_id(ty) })
+    });
+    let animal_count = count_entities_matching(world_addr, |_, ty| unsafe { is_cast_class(ty, animal_tag) });
+    let baseline_animated_water: u8 = get_from_memory(world_addr + ZTWORLDMGR_ANIMATED_WATER_OFFSET);
+    let baseline_water_effects = baseline.digest.water_effect_present.iter().filter(|&&p| p).count();
+    let tank_count = count_tank_exhibits();
+
+    tracing::info!(
+        "{test_name}: baseline coverage: guests={guest_count}, scenery={scenery_count}, fences={fence_count}, cars={car_count}, animals={animal_count}, animated_water={baseline_animated_water}, water_effects={baseline_water_effects}, tanks={tank_count}"
+    );
+
+    let run_pole = |use_hooked: bool,
+                    setup: &dyn Fn(u32),
+                    action: &dyn Fn(u32)|
+     -> (world_snapshot::WorldDigest, u32, Vec<u8>, usize) {
+        let _poison = AllocPoisonGuard::enable();
+        save_to_memory(static_addr(ENTITY_ID_COUNTER_RVA), pinned_id_counter);
+        setup(world_addr);
+        let aimgr: u32 = get_from_memory(static_addr(GLOBAL_ZTAIMGR_RVA));
+        if aimgr != 0 {
+            crate::ztaimgr::live_support::failure_cache_flush(aimgr);
+        }
+        save_to_memory(static_addr(RVA_PATH_CACHE_NEXT_FLUSH), baseline_next_flush);
+        save_to_memory(static_addr(GAME_RNG_RVA), SWEEP_RNG_SEED);
+
+        let toggled = if use_hooked {
+            action(world_addr);
+            0
+        } else {
+            let (_guard, toggled) = WorldSweepsDetourGuard::disable_for_vanilla_pole();
+            action(world_addr);
+            toggled
+        };
+        drop(_poison);
+
+        let post_rng: u32 = get_from_memory(static_addr(GAME_RNG_RVA));
+        let post_digest = world_snapshot::digest();
+        let post_save = capture_save_bytes(world_ptr);
+        (post_digest, post_rng, post_save, toggled)
+    };
+
+    let compare_sweep_case = |failures: &mut Vec<String>,
+                              case_snapshot: &world_snapshot::Snapshot,
+                              restore_after: &world_snapshot::Snapshot,
+                              label: &str,
+                              setup: &dyn Fn(u32),
+                              run_vanilla: &dyn Fn(u32),
+                              run_hooked: &dyn Fn(u32),
+                              verify_effect: &dyn Fn(&world_snapshot::WorldDigest, &mut Vec<String>)| {
+        if let Err(e) = restore_poisoned(case_snapshot) {
+            failures.push(format!("{label}: pre-vanilla restore failed: {e}"));
+            let _ = restore_poisoned(restore_after);
+            return;
+        }
+        let (digest_v, rng_v, save_v, toggled) = run_pole(false, setup, run_vanilla);
+        if toggled == 0 {
+            failures.push(format!("{label}: vanilla pole disabled 0 sweeps_and_placement detours"));
+        }
+
+        if let Err(e) = restore_poisoned(case_snapshot) {
+            failures.push(format!("{label}: pre-hooked restore failed: {e}"));
+            let _ = restore_poisoned(restore_after);
+            return;
+        }
+
+        let (digest_h, rng_h, save_h, _) = run_pole(true, setup, run_hooked);
+
+        for diff in world_snapshot::diff_digests(&digest_v, &digest_h) {
+            failures.push(format!("{label} digest diff: {diff}"));
+        }
+        compare(failures, &format!("{label} final RNG"), rng_v, rng_h);
+
+        if save_v.is_empty() || save_h.is_empty() {
+            failures.push(format!("{label}: post-sweep save failed (v_len={}, h_len={})", save_v.len(), save_h.len()));
+        } else if save_v.len() != save_h.len() {
+            failures.push(format!("{label}: post-sweep save lengths differ (v_len={}, h_len={})", save_v.len(), save_h.len()));
+        } else if save_v != save_h {
+            // Two-pass stability check matching Stage 5a: ignore non-deterministic wall-clock/pointer
+            // bytes, fail on any byte that is stable on both poles yet differs.
+            let mut stable_diffs: Vec<(usize, u8, u8)> = Vec::new();
+            let mut retry_err = None;
+            if let Err(e) = restore_poisoned(case_snapshot) {
+                retry_err = Some(format!("{label}: second-vanilla restore failed: {e}"));
+            } else {
+                let (_, _, save_v2, _) = run_pole(false, setup, run_vanilla);
+                if let Err(e) = restore_poisoned(case_snapshot) {
+                    retry_err = Some(format!("{label}: second-hooked restore failed: {e}"));
+                } else {
+                    let (_, _, save_h2, _) = run_pole(true, setup, run_hooked);
+                    if save_v2.len() != save_v.len() || save_h2.len() != save_h.len() {
+                        retry_err = Some(format!(
+                            "{label}: stability re-check length mismatch (v2={}, h2={} vs {})",
+                            save_v2.len(),
+                            save_h2.len(),
+                            save_v.len()
+                        ));
+                    } else {
+                        for i in 0..save_v.len() {
+                            if save_v[i] != save_h[i] && save_v[i] == save_v2[i] && save_h[i] == save_h2[i] {
+                                stable_diffs.push((i, save_v[i], save_h[i]));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(err) = retry_err {
+                failures.push(err);
+            } else if !stable_diffs.is_empty() {
+                let preview: Vec<String> = stable_diffs
+                    .iter()
+                    .take(10)
+                    .map(|(i, v, h)| format!("{i:#x}:{v:02x}!={h:02x}"))
+                    .collect();
+                failures.push(format!(
+                    "{label}: {} deterministic post-sweep save byte diffs (v_len={}, diffs=[{}])",
+                    stable_diffs.len(),
+                    save_v.len(),
+                    preview.join(", ")
+                ));
+            }
+        }
+
+        verify_effect(&digest_h, failures);
+
+        if let Err(e) = restore_poisoned(restore_after) {
+            failures.push(format!("{label}: post-case restore failed: {e}"));
+        }
+    };
+
+    let noop_setup = |_: u32| {};
+    let noop_verify = |_: &world_snapshot::WorldDigest, _: &mut Vec<String>| {};
+
+    // Case 1: guesticide (also runs ZTAIMgr::update(1000)).
+    compare_sweep_case(
+        &mut failures,
+        &baseline,
+        &baseline,
+        "guesticide",
+        &noop_setup,
+        &|w| unsafe { GUESTICIDE.vanilla()(w as *const u32, ptr::null()) },
+        &|w| unsafe { GUESTICIDE.hooked()(w as *const u32, ptr::null()) },
+        &|d, f| {
+            let guest_counter = d.counter_map.get(guest_tag_bytes.as_slice()).copied().unwrap_or(-1);
+            compare(f, "guesticide counter_map[ZTGuest]", 0i32, guest_counter);
+        },
+    );
+
+    // Case 2: resetScenery.
+    compare_sweep_case(
+        &mut failures,
+        &baseline,
+        &baseline,
+        "resetScenery",
+        &noop_setup,
+        &|w| unsafe { RESET_SCENERY.vanilla()(w as i32) },
+        &|w| unsafe { RESET_SCENERY.hooked()(w as i32) },
+        &noop_verify,
+    );
+
+    // Case 3: resetGuestsWithoutRemoving.
+    compare_sweep_case(
+        &mut failures,
+        &baseline,
+        &baseline,
+        "resetGuestsWithoutRemoving",
+        &noop_setup,
+        &|w| unsafe { RESET_GUESTS_WITHOUT_REMOVING.vanilla()(w as i32) },
+        &|w| unsafe { RESET_GUESTS_WITHOUT_REMOVING.hooked()(w as i32) },
+        &noop_verify,
+    );
+
+    // Case 4: resetAnimalCounts.
+    compare_sweep_case(
+        &mut failures,
+        &baseline,
+        &baseline,
+        "resetAnimalCounts",
+        &noop_setup,
+        &|_| unsafe { RESET_ANIMAL_COUNTS.vanilla()() },
+        &|_| unsafe { RESET_ANIMAL_COUNTS.hooked()() },
+        &noop_verify,
+    );
+
+    // Case 5: healAllFences.
+    compare_sweep_case(
+        &mut failures,
+        &baseline,
+        &baseline,
+        "healAllFences",
+        &noop_setup,
+        &|w| unsafe { HEAL_ALL_FENCES.vanilla()(w as *const u32) },
+        &|w| unsafe { HEAL_ALL_FENCES.hooked()(w as *const u32) },
+        &noop_verify,
+    );
+
+    // Case 6: rubbleAllCars (seed a car if the live zoo has none, then restore baseline).
+    {
+        let seeded_snapshot = if car_count > 0 {
+            None
+        } else {
+            tracing::info!("{test_name}: real zoo has 0 cars; seeding one car scenery entity for rubbleAllCars");
+            match (find_car_type(world_addr), find_clear_in_zoo_tile(world_addr)) {
+                (Some(car_type), Some(tile)) => {
+                    save_to_memory(static_addr(GAME_RNG_RVA), SWEEP_RNG_SEED);
+                    let created = unsafe {
+                        CREATE_SCENERY.hooked()(world_ptr, car_type as *const u32, 0, tile as *const u32, IVec3::new(32, 32, 0))
+                    };
+                    if created.is_null() {
+                        failures.push("rubbleAllCars: failed to seed car via createScenery".to_string());
+                        None
+                    } else {
+                        match world_snapshot::try_capture() {
+                            Ok(snap) => Some(snap),
+                            Err(e) => {
+                                failures.push(format!("rubbleAllCars: failed to capture car-seeded snapshot: {e}"));
+                                let _ = world_snapshot::restore(&baseline);
+                                None
+                            }
+                        }
+                    }
+                }
+                (car_ty, tile) => {
+                    failures.push(format!(
+                        "rubbleAllCars: could not seed car (car_type={car_ty:?}, clear_tile={tile:?})"
+                    ));
+                    None
+                }
+            }
+        };
+
+        let baseline_rubble_count = baseline
+            .digest
+            .entities
+            .iter()
+            .filter(|e| e.class_name == b"rubble")
+            .count();
+        let case_snap = seeded_snapshot.as_ref().unwrap_or(&baseline);
+        compare_sweep_case(
+            &mut failures,
+            case_snap,
+            &baseline,
+            "rubbleAllCars",
+            &noop_setup,
+            &|w| unsafe { RUBBLE_ALL_CARS.vanilla()(w as i32) },
+            &|w| unsafe { RUBBLE_ALL_CARS.hooked()(w as i32) },
+            &|d, f| {
+                let rubble_count = d.entities.iter().filter(|e| e.class_name == b"rubble").count();
+                if rubble_count <= baseline_rubble_count {
+                    f.push(format!(
+                        "rubbleAllCars expected new rubble entity (before={baseline_rubble_count}, after={rubble_count})"
+                    ));
+                }
+            },
+        );
+    }
+
+    // Case 7: removeAllWaterEffects (seed live water effects per pole since water_effects is not serialized).
+    {
+        let seeded_count_cell = Cell::new(0usize);
+        let water_setup = |w: u32| {
+            seeded_count_cell.set(seed_water_effects(w));
+        };
+        compare_sweep_case(
+            &mut failures,
+            &baseline,
+            &baseline,
+            "removeAllWaterEffects",
+            &water_setup,
+            &|w| unsafe { REMOVE_ALL_WATER_EFFECTS.vanilla()(w as i32) },
+            &|w| unsafe { REMOVE_ALL_WATER_EFFECTS.hooked()(w as i32) },
+            &|d, f| {
+                if seeded_count_cell.get() == 0 {
+                    f.push("removeAllWaterEffects: failed to seed any active water effects".to_string());
+                }
+                compare(
+                    f,
+                    "removeAllWaterEffects all slots cleared",
+                    true,
+                    d.water_effect_present.iter().all(|&p| !p),
+                );
+            },
+        );
+    }
+
+    // Case 8: removeAllTankOwnedTransients.
+    {
+        let anim_water_setup = |w: u32| {
+            save_to_memory(w + ZTWORLDMGR_ANIMATED_WATER_OFFSET, 1u8);
+        };
+        compare_sweep_case(
+            &mut failures,
+            &baseline,
+            &baseline,
+            "removeAllTankOwnedTransients",
+            &anim_water_setup,
+            &|w| unsafe { REMOVE_ALL_TANK_OWNED_TRANSIENTS.vanilla()(w as i32) },
+            &|w| unsafe { REMOVE_ALL_TANK_OWNED_TRANSIENTS.hooked()(w as i32) },
+            &noop_verify,
+        );
+    }
+
+    // Case 9: restoreAllTankOwnedTransients (remove tank transients first in setup so restore has work to do).
+    {
+        let remove_first_setup = |w: u32| {
+            save_to_memory(w + ZTWORLDMGR_ANIMATED_WATER_OFFSET, 1u8);
+            unsafe { REMOVE_ALL_TANK_OWNED_TRANSIENTS.hooked()(w as i32) };
+        };
+        compare_sweep_case(
+            &mut failures,
+            &baseline,
+            &baseline,
+            "restoreAllTankOwnedTransients",
+            &remove_first_setup,
+            &|w| unsafe { RESTORE_ALL_TANK_OWNED_TRANSIENTS.vanilla()(w as i32) },
+            &|w| unsafe { RESTORE_ALL_TANK_OWNED_TRANSIENTS.hooked()(w as i32) },
+            &noop_verify,
+        );
+    }
+
+    // Case 10: removeTransients (combines removeAllWaterEffects + removeAllTankOwnedTransients).
+    {
+        let seeded_count_cell = Cell::new(0usize);
+        let transients_setup = |w: u32| {
+            seeded_count_cell.set(seed_water_effects(w));
+        };
+        compare_sweep_case(
+            &mut failures,
+            &baseline,
+            &baseline,
+            "removeTransients",
+            &transients_setup,
+            &|w| unsafe { REMOVE_TRANSIENTS.vanilla()(w as i32) },
+            &|w| unsafe { REMOVE_TRANSIENTS.hooked()(w as i32) },
+            &|d, f| {
+                if seeded_count_cell.get() == 0 {
+                    f.push("removeTransients: failed to seed any active water effects".to_string());
+                }
+                compare(
+                    f,
+                    "removeTransients all water_effect slots cleared",
+                    true,
+                    d.water_effect_present.iter().all(|&p| !p),
+                );
+            },
+        );
+    }
+
+    // Restore static AI path cache next flush timer and entity ID counter.
+    save_to_memory(static_addr(RVA_PATH_CACHE_NEXT_FLUSH), baseline_next_flush);
+    save_to_memory(static_addr(ENTITY_ID_COUNTER_RVA), baseline_id_counter);
+
+    finish_test(test_name, failures, failure_log)
+}

@@ -588,6 +588,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTWORLDMGR_LOAD_COMPARE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_load_compare_live_test },
             RegisteredTest { name: "ZTWORLDMGR_LOAD_TRUNCATED_LIVE", run: tests::bfworldmgr::run_ztworldmgr_load_truncated_live_test },
             RegisteredTest { name: "ZTWORLDMGR_LOAD_TYPES_COMPARE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_load_types_compare_live_test },
+            RegisteredTest { name: "ZTWORLDMGR_REAL_ZOO_SWEEPS_LIVE", run: tests::bfworldmgr::run_ztworldmgr_real_zoo_sweeps_live_test },
             RegisteredTest { name: "BFPATHFINDER_STORAGE", run: tests::bfpathfinder::run_bfpathfinder_storage_test },
             RegisteredTest { name: "BFPATHFINDER_MAKE_ID", run: tests::bfpathfinder::run_bfpathfinder_make_id_test },
             RegisteredTest { name: "BFPATHFINDER_FAILURE_CACHE", run: tests::bfpathfinder::run_bfpathfinder_failure_cache_test },
