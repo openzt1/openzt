@@ -4634,3 +4634,785 @@ pub(crate) fn run_ztworldmgr_real_zoo_sweeps_live_test(failure_log: &mut Option<
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Stage 7a live comparison test (`bfworldmgr-ztworldmgr-followup-plan.md`):
+/// compares `createScenery`, `boxUpAndFindAPlaceForAnimal`, `findAPlaceForStaffMember`,
+/// `findAdjacentElectricFenceToAnimal`, `findAdjacentElectricFenceToSubtile`, and
+/// `checkAdjacentElectricFenceToTileInDirection` on the real loaded zoo grid, pinning the LCG
+/// (`GAME_RNG_RVA`, which also backs `msvc_std::RAND`), comparing returns, created/moved entity
+/// digests, `WorldDigest`, and `ZTWorldMgr::save` bytes between `.vanilla()` and `.hooked()`, and
+/// restoring the baseline zoo after every mutating case.
+pub(crate) fn run_ztworldmgr_real_zoo_placement_and_fence_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::ffi::c_void;
+
+    use openzt_detour::generated::{
+        bfentity::GET_TILE as BFENTITY_GET_TILE,
+        bftile::{IS_CLEAR_FOR_WALK, IS_IN_ZOO},
+        ztfence::IS_ELECTRIFIED,
+        ztworldmgr::SAVE as ZTWORLDMGR_SAVE,
+    };
+
+    use crate::reimplementation_tests::{alloc_poison, io_redirect, world_snapshot};
+    use crate::ztworld::mgr::statics::{static_addr, GAME_RNG_RVA};
+
+    const CAST_ZTFENCE_RVA: u32 = 0x0023_8660;
+    const CAST_ZTSCENERYTYPE_RVA: u32 = 0x0023_8670;
+    const CAST_ZTBUILDING_RVA: u32 = 0x0023_8680;
+    const CAST_ZTANIMAL_RVA: u32 = 0x0023_8690;
+    const CAST_ZTSTAFF_RVA: u32 = 0x0023_8710;
+    const ENTITY_ID_COUNTER_RVA: u32 = 0x0023_8738;
+    const BFENTITY_POS_X_OFFSET: u32 = 0x114;
+    const BFENTITY_POS_Y_OFFSET: u32 = 0x118;
+    const BFENTITY_POS_Z_OFFSET: u32 = 0x11c;
+    const BFENTITY_TYPE_OFFSET: u32 = 0x128;
+    const BFENTITY_ROTATION_OFFSET: u32 = 0x12c;
+    const BFENTITYTYPE_VTABLE_IS_CAST_CLASS: u32 = 0x1c;
+    const ZTANIMAL_IS_BOXED_OFFSET: u32 = 0x395;
+    const ZTANIMAL_VTABLE_GET_TILE_HABITAT: u32 = 0x248;
+    const ZTANIMAL_VTABLE_GET_HABITAT: u32 = 0x24c;
+    const ZTFENCETYPE_IS_ELECTRIFIED_OFFSET: u32 = 0x198;
+    const BFTILE_SIZE: u32 = 0x8c;
+    const BFTILE_SUBTILES_OFFSET: u32 = 0x04;
+    const BFTILE_EDGES_OFFSET: u32 = 0x14;
+    const BFTILE_POS_X_OFFSET: u32 = 0x34;
+    const BFTILE_POS_Y_OFFSET: u32 = 0x38;
+    const PLACE_RNG_SEED: u32 = 0x51a7_c0de;
+
+    struct AllocPoisonGuard;
+    impl AllocPoisonGuard {
+        fn enable() -> Self {
+            alloc_poison::set_poison(true);
+            Self
+        }
+    }
+    impl Drop for AllocPoisonGuard {
+        fn drop(&mut self) {
+            alloc_poison::set_poison(false);
+        }
+    }
+
+    struct WorldSweepsDetourGuard;
+    impl WorldSweepsDetourGuard {
+        fn disable_for_vanilla_pole() -> (Self, usize) {
+            let switched = crate::detour_toggles::set_enabled(false, |module_path, _| {
+                module_path.contains("ztworld::mgr::sweeps_and_placement")
+            });
+            (Self, switched.len())
+        }
+    }
+    impl Drop for WorldSweepsDetourGuard {
+        fn drop(&mut self) {
+            let _ = crate::detour_toggles::set_enabled(true, |module_path, _| {
+                module_path.contains("ztworld::mgr::sweeps_and_placement")
+            });
+        }
+    }
+
+    unsafe fn is_cast_class(entity_type: u32, tag_ptr: u32) -> bool {
+        if entity_type == 0 {
+            return false;
+        }
+        let vt: u32 = get_from_memory(entity_type);
+        let f_addr: u32 = get_from_memory(vt + BFENTITYTYPE_VTABLE_IS_CAST_CLASS);
+        let f = unsafe { function_at::<unsafe extern "thiscall" fn(*const u32, *const u32) -> u8>(f_addr) };
+        unsafe { f(entity_type as *const u32, tag_ptr as *const u32) != 0 }
+    }
+
+    fn tile_at(world_addr: u32, tx: i32, ty: i32) -> u32 {
+        let map_x = get_from_memory::<i32>(world_addr + 0x34);
+        let map_y = get_from_memory::<i32>(world_addr + 0x38);
+        let tile_array = get_from_memory::<u32>(world_addr + 0x40);
+        if tile_array == 0 || tx < 0 || ty < 0 || tx >= map_x || ty >= map_y {
+            return 0;
+        }
+        tile_array.wrapping_add(((map_x * ty + tx) as u32).wrapping_mul(BFTILE_SIZE))
+    }
+
+    fn find_clear_in_zoo_tile_xy(world_addr: u32) -> Option<(i32, i32)> {
+        let map_x = get_from_memory::<i32>(world_addr + 0x34);
+        let map_y = get_from_memory::<i32>(world_addr + 0x38);
+        let tile_array = get_from_memory::<u32>(world_addr + 0x40);
+        if tile_array == 0 || map_x <= 0 || map_y <= 0 {
+            return None;
+        }
+        for y in 0..map_y {
+            for x in 0..map_x {
+                let tile = tile_array.wrapping_add(((map_x * y + x) as u32).wrapping_mul(BFTILE_SIZE));
+                let in_zoo = low_byte_bool(unsafe { IS_IN_ZOO.hooked()(tile as *const u32, 0) });
+                let clear = unsafe { IS_CLEAR_FOR_WALK.hooked()(tile as *const u32) };
+                let subtiles_empty = (0..4u32).all(|i| get_from_memory::<u32>(tile + BFTILE_SUBTILES_OFFSET + i * 4) == 0);
+                if in_zoo && clear && subtiles_empty {
+                    return Some((x, y));
+                }
+            }
+        }
+        None
+    }
+
+    fn find_entity_by_id(world_addr: u32, target_id: u32) -> Option<u32> {
+        let start: u32 = get_from_memory(world_addr + 0x80);
+        let end: u32 = get_from_memory(world_addr + 0x84);
+        let mut cur = start;
+        while cur < end {
+            let ent: u32 = get_from_memory(cur);
+            if ent != 0 && get_from_memory::<u32>(ent + BFENTITY_ID_OFFSET) == target_id {
+                return Some(ent);
+            }
+            cur += 4;
+        }
+        None
+    }
+
+    fn find_placeable_scenery_type(world_addr: u32) -> Option<u32> {
+        let scenery_tag = static_addr(CAST_ZTSCENERYTYPE_RVA);
+        let building_tag = static_addr(CAST_ZTBUILDING_RVA);
+        let start: u32 = get_from_memory(world_addr + 0x98);
+        let end: u32 = get_from_memory(world_addr + 0x9c);
+        let mut cur = start;
+        while cur < end {
+            let ty: u32 = get_from_memory(cur);
+            if ty != 0
+                && unsafe { is_cast_class(ty, scenery_tag) }
+                && !unsafe { is_cast_class(ty, building_tag) }
+            {
+                return Some(ty);
+            }
+            cur += 4;
+        }
+        None
+    }
+
+    fn capture_save_bytes(world_ptr: *const u32) -> Vec<u8> {
+        let dummy_file_buf = [0u32; 16];
+        let dummy_file = dummy_file_buf.as_ptr();
+        io_redirect::begin_capture_for(dummy_file as usize);
+        let ok = unsafe { ZTWORLDMGR_SAVE.vanilla()(world_ptr, dummy_file) };
+        let captured = io_redirect::end_capture();
+        if ok { captured } else { Vec::new() }
+    }
+
+    fn compare_save_bytes_stable(
+        failures: &mut Vec<String>,
+        label: &str,
+        save_v: &[u8],
+        save_h: &[u8],
+        rerun_vanilla: &dyn Fn() -> Result<Vec<u8>, String>,
+        rerun_hooked: &dyn Fn() -> Result<Vec<u8>, String>,
+    ) {
+        if save_v.is_empty() || save_h.is_empty() {
+            failures.push(format!("{label}: post-op save failed (v_len={}, h_len={})", save_v.len(), save_h.len()));
+        } else if save_v.len() != save_h.len() {
+            failures.push(format!("{label}: post-op save lengths differ (v_len={}, h_len={})", save_v.len(), save_h.len()));
+        } else if save_v != save_h {
+            let save_v2 = match rerun_vanilla() {
+                Ok(b) => b,
+                Err(e) => {
+                    failures.push(format!("{label}: stability re-check vanilla failed: {e}"));
+                    return;
+                }
+            };
+            let save_h2 = match rerun_hooked() {
+                Ok(b) => b,
+                Err(e) => {
+                    failures.push(format!("{label}: stability re-check hooked failed: {e}"));
+                    return;
+                }
+            };
+            if save_v2.len() != save_v.len() || save_h2.len() != save_h.len() {
+                failures.push(format!(
+                    "{label}: stability re-check length mismatch (v2={}, h2={} vs {})",
+                    save_v2.len(),
+                    save_h2.len(),
+                    save_v.len()
+                ));
+                return;
+            }
+            let mut stable_diffs: Vec<(usize, u8, u8)> = Vec::new();
+            for i in 0..save_v.len() {
+                if save_v[i] != save_h[i] && save_v[i] == save_v2[i] && save_h[i] == save_h2[i] {
+                    stable_diffs.push((i, save_v[i], save_h[i]));
+                }
+            }
+            if !stable_diffs.is_empty() {
+                let preview: Vec<String> = stable_diffs
+                    .iter()
+                    .take(10)
+                    .map(|(i, v, h)| format!("{i:#x}:{v:02x}!={h:02x}"))
+                    .collect();
+                failures.push(format!(
+                    "{label}: {} deterministic post-op save byte diffs (v_len={}, diffs=[{}])",
+                    stable_diffs.len(),
+                    save_v.len(),
+                    preview.join(", ")
+                ));
+            }
+        }
+    }
+
+    let test_name = "ZTWORLDMGR_REAL_ZOO_PLACEMENT_AND_FENCE_LIVE";
+    let mut failures = Vec::new();
+
+    let baseline = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("baseline capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+
+    let world_ptr = globals().ztworldmgr_ptr() as *const u32;
+    let world_addr = world_ptr as u32;
+    let baseline_rng: u32 = get_from_memory(static_addr(GAME_RNG_RVA));
+    let baseline_id_counter: u32 = get_from_memory(static_addr(ENTITY_ID_COUNTER_RVA));
+    let pinned_id_counter: u32 = baseline_id_counter.max(500_000);
+
+    let restore_poisoned = |snap: &world_snapshot::Snapshot| -> Result<usize, String> {
+        let _poison = AllocPoisonGuard::enable();
+        world_snapshot::restore(snap)
+    };
+
+    // Inspect real-zoo baseline entities for Stage 7a cases.
+    let animal_tag = static_addr(CAST_ZTANIMAL_RVA);
+    let staff_tag = static_addr(CAST_ZTSTAFF_RVA);
+    let fence_tag = static_addr(CAST_ZTFENCE_RVA);
+
+    let mut unboxed_animal_id: Option<u32> = None;
+    let mut staff_id: Option<u32> = None;
+    let mut animal_count = 0usize;
+    let mut staff_count = 0usize;
+    {
+        let start: u32 = get_from_memory(world_addr + 0x80);
+        let end: u32 = get_from_memory(world_addr + 0x84);
+        let mut cur = start;
+        while cur < end {
+            let ent: u32 = get_from_memory(cur);
+            if ent != 0 {
+                let ty: u32 = get_from_memory(ent + BFENTITY_TYPE_OFFSET);
+                if unsafe { is_cast_class(ty, animal_tag) } {
+                    animal_count += 1;
+                    if unboxed_animal_id.is_none()
+                        && get_from_memory::<u8>(ent + ZTANIMAL_IS_BOXED_OFFSET) == 0
+                        && unsafe { BFENTITY_GET_TILE.hooked()(ent as *const u32) } != 0
+                    {
+                        unboxed_animal_id = Some(get_from_memory::<u32>(ent + BFENTITY_ID_OFFSET));
+                    }
+                } else if unsafe { is_cast_class(ty, staff_tag) } {
+                    staff_count += 1;
+                    if staff_id.is_none() && unsafe { BFENTITY_GET_TILE.hooked()(ent as *const u32) } != 0 {
+                        staff_id = Some(get_from_memory::<u32>(ent + BFENTITY_ID_OFFSET));
+                    }
+                }
+            }
+            cur += 4;
+        }
+    }
+
+    // Scan real grid for electrified vs non-electrified fence edges.
+    let mut elec_fence_tiles: Vec<(i32, i32, u32)> = Vec::new();
+    let mut non_elec_fence_tiles: Vec<(i32, i32, u32, u32)> = Vec::new();
+    {
+        let map_x = get_from_memory::<i32>(world_addr + 0x34);
+        let map_y = get_from_memory::<i32>(world_addr + 0x38);
+        let tile_array = get_from_memory::<u32>(world_addr + 0x40);
+        if tile_array != 0 && map_x > 0 && map_y > 0 {
+            for y in 0..map_y {
+                for x in 0..map_x {
+                    let tile = tile_array.wrapping_add(((map_x * y + x) as u32).wrapping_mul(BFTILE_SIZE));
+                    for edge_idx in 0..4u32 {
+                        let edge: u32 = get_from_memory(tile + BFTILE_EDGES_OFFSET + edge_idx * 4);
+                        if edge != 0 {
+                            let ty: u32 = get_from_memory(edge + BFENTITY_TYPE_OFFSET);
+                            if unsafe { is_cast_class(ty, fence_tag) } {
+                                if unsafe { IS_ELECTRIFIED.hooked()(edge as *const c_void) } {
+                                    elec_fence_tiles.push((x, y, edge_idx * 2));
+                                } else {
+                                    non_elec_fence_tiles.push((x, y, edge_idx * 2, edge));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    tracing::info!(
+        "{test_name}: baseline coverage: animals={animal_count} (unboxed_id={unboxed_animal_id:?}), staff={staff_count} (staff_id={staff_id:?}), elec_fence_edges={}, non_elec_fence_edges={}",
+        elec_fence_tiles.len(),
+        non_elec_fence_tiles.len(),
+    );
+
+    // ========================================================================
+    // Case 1: createScenery (null type + real scenery type on a clear in-zoo tile)
+    // ========================================================================
+    {
+        let clear_xy = find_clear_in_zoo_tile_xy(world_addr);
+        let scenery_ty = find_placeable_scenery_type(world_addr);
+        match (scenery_ty, clear_xy) {
+            (Some(sc_ty), Some((tx, ty))) => {
+                // 1a. Null scenery type early-out.
+                {
+                    let tile = tile_at(world_addr, tx, ty) as *const u32;
+                    save_to_memory(static_addr(GAME_RNG_RVA), PLACE_RNG_SEED);
+                    let r_v = {
+                        let (_guard, toggled) = WorldSweepsDetourGuard::disable_for_vanilla_pole();
+                        if toggled == 0 {
+                            failures.push("createScenery(null): vanilla pole disabled 0 detours".to_string());
+                        }
+                        (unsafe { CREATE_SCENERY.vanilla()(world_ptr, ptr::null(), 0, tile, IVec3::ZERO) }) as u32
+                    };
+                    let rng_v: u32 = get_from_memory(static_addr(GAME_RNG_RVA));
+
+                    save_to_memory(static_addr(GAME_RNG_RVA), PLACE_RNG_SEED);
+                    let r_h = unsafe { CREATE_SCENERY.hooked()(world_ptr, ptr::null(), 0, tile, IVec3::ZERO) } as u32;
+                    let rng_h: u32 = get_from_memory(static_addr(GAME_RNG_RVA));
+
+                    compare(&mut failures, "createScenery(null) ptr", r_v, r_h);
+                    compare(&mut failures, "createScenery(null) rng", rng_v, rng_h);
+                }
+
+                // 1b. Real scenery creation on clear in-zoo tile.
+                let offset = IVec3::new(16, 24, 0);
+                let run_create = |use_hooked: bool| -> Result<(Option<world_snapshot::EntityDigest>, Option<u32>, u32, world_snapshot::WorldDigest, Vec<u8>, usize), String> {
+                    restore_poisoned(&baseline)?;
+                    let _poison = AllocPoisonGuard::enable();
+                    save_to_memory(static_addr(ENTITY_ID_COUNTER_RVA), pinned_id_counter);
+                    save_to_memory(static_addr(GAME_RNG_RVA), PLACE_RNG_SEED);
+                    let tile = tile_at(world_addr, tx, ty) as *const u32;
+                    let (ret, toggled) = if use_hooked {
+                        (unsafe { CREATE_SCENERY.hooked()(world_ptr, sc_ty as *const u32, 0, tile, offset) }, 0)
+                    } else {
+                        let (_guard, toggled) = WorldSweepsDetourGuard::disable_for_vanilla_pole();
+                        (unsafe { CREATE_SCENERY.vanilla()(world_ptr, sc_ty as *const u32, 0, tile, offset) }, toggled)
+                    };
+                    drop(_poison);
+                    let post_rng: u32 = get_from_memory(static_addr(GAME_RNG_RVA));
+                    let created_digest = if ret.is_null() { None } else { Some(world_snapshot::digest_entity(ret as u32)) };
+                    let created_rot = if ret.is_null() { None } else { Some(get_from_memory::<u32>(ret as u32 + BFENTITY_ROTATION_OFFSET)) };
+                    let post_digest = world_snapshot::digest();
+                    let post_save = capture_save_bytes(world_ptr);
+                    Ok((created_digest, created_rot, post_rng, post_digest, post_save, toggled))
+                };
+
+                match (run_create(false), run_create(true)) {
+                    (Ok((ent_v, rot_v, rng_v, dig_v, save_v, toggled)), Ok((ent_h, rot_h, rng_h, dig_h, save_h, _))) => {
+                        if toggled == 0 {
+                            failures.push("createScenery: vanilla pole disabled 0 detours".to_string());
+                        }
+                        compare(&mut failures, "createScenery created some", true, ent_h.is_some());
+                        compare(&mut failures, "createScenery created EntityDigest", ent_v, ent_h);
+                        compare(&mut failures, "createScenery rotation", rot_v, rot_h);
+                        compare(&mut failures, "createScenery final RNG", rng_v, rng_h);
+                        for diff in world_snapshot::diff_digests(&dig_v, &dig_h) {
+                            failures.push(format!("createScenery digest diff: {diff}"));
+                        }
+                        compare_save_bytes_stable(
+                            &mut failures,
+                            "createScenery",
+                            &save_v,
+                            &save_h,
+                            &|| run_create(false).map(|t| t.4),
+                            &|| run_create(true).map(|t| t.4),
+                        );
+                    }
+                    (Err(e), _) | (_, Err(e)) => failures.push(format!("createScenery failed: {e}")),
+                }
+
+                if let Err(e) = restore_poisoned(&baseline) {
+                    failures.push(format!("createScenery post-case restore failed: {e}"));
+                }
+            }
+            (ty, xy) => failures.push(format!("createScenery: missing scenery_type={ty:?} or clear_tile={xy:?}")),
+        }
+    }
+
+    // ========================================================================
+    // Case 2: boxUpAndFindAPlaceForAnimal on a real unboxed zoo animal
+    // ========================================================================
+    if let Some(target_animal_id) = unboxed_animal_id {
+        // 2a. Null guards.
+        if let Some(animal_ptr) = find_entity_by_id(world_addr, target_animal_id) {
+            let origin_tile = unsafe { BFENTITY_GET_TILE.hooked()(animal_ptr as *const u32) } as *const u32;
+            let (v_null_a, v_null_t) = {
+                let (_guard, _) = WorldSweepsDetourGuard::disable_for_vanilla_pole();
+                (
+                    unsafe { BOX_UP_AND_FIND_APLACE_FOR_ANIMAL.vanilla()(ptr::null(), origin_tile) },
+                    unsafe { BOX_UP_AND_FIND_APLACE_FOR_ANIMAL.vanilla()(animal_ptr as *const u32, ptr::null()) },
+                )
+            };
+            let h_null_a = unsafe { BOX_UP_AND_FIND_APLACE_FOR_ANIMAL.hooked()(ptr::null(), origin_tile) };
+            let h_null_t = unsafe { BOX_UP_AND_FIND_APLACE_FOR_ANIMAL.hooked()(animal_ptr as *const u32, ptr::null()) };
+            compare(&mut failures, "boxUpAndFindAPlaceForAnimal(null, tile)", low_byte_bool(v_null_a), low_byte_bool(h_null_a));
+            compare(&mut failures, "boxUpAndFindAPlaceForAnimal(animal, null)", low_byte_bool(v_null_t), low_byte_bool(h_null_t));
+        }
+
+        // 2b. Live placement comparison.
+        let run_box_animal = |use_hooked: bool| -> Result<(u32, world_snapshot::EntityDigest, u8, u32, world_snapshot::WorldDigest, Vec<u8>, usize), String> {
+            restore_poisoned(&baseline)?;
+            let animal_ptr = find_entity_by_id(world_addr, target_animal_id)
+                .ok_or_else(|| format!("animal id {target_animal_id} not found after restore"))?;
+            let origin_tile = unsafe { BFENTITY_GET_TILE.hooked()(animal_ptr as *const u32) } as *const u32;
+            if origin_tile.is_null() {
+                return Err(format!("animal id {target_animal_id} has null tile"));
+            }
+
+            let _poison = AllocPoisonGuard::enable();
+            save_to_memory(static_addr(ENTITY_ID_COUNTER_RVA), pinned_id_counter);
+            save_to_memory(static_addr(GAME_RNG_RVA), PLACE_RNG_SEED);
+            let (ret, toggled) = if use_hooked {
+                (unsafe { BOX_UP_AND_FIND_APLACE_FOR_ANIMAL.hooked()(animal_ptr as *const u32, origin_tile) }, 0)
+            } else {
+                let (_guard, toggled) = WorldSweepsDetourGuard::disable_for_vanilla_pole();
+                (unsafe { BOX_UP_AND_FIND_APLACE_FOR_ANIMAL.vanilla()(animal_ptr as *const u32, origin_tile) }, toggled)
+            };
+            drop(_poison);
+
+            let post_rng: u32 = get_from_memory(static_addr(GAME_RNG_RVA));
+            let ent_digest = world_snapshot::digest_entity(animal_ptr);
+            let is_boxed: u8 = get_from_memory(animal_ptr + ZTANIMAL_IS_BOXED_OFFSET);
+            let post_digest = world_snapshot::digest();
+            let post_save = capture_save_bytes(world_ptr);
+            Ok((ret, ent_digest, is_boxed, post_rng, post_digest, post_save, toggled))
+        };
+
+        match (run_box_animal(false), run_box_animal(true)) {
+            (
+                Ok((ret_v, ent_v, boxed_v, rng_v, dig_v, save_v, toggled)),
+                Ok((ret_h, ent_h, boxed_h, rng_h, dig_h, save_h, _)),
+            ) => {
+                if toggled == 0 {
+                    failures.push("boxUpAndFindAPlaceForAnimal: vanilla pole disabled 0 detours".to_string());
+                }
+                compare(&mut failures, "boxUpAndFindAPlaceForAnimal return == true", true, low_byte_bool(ret_h));
+                compare(&mut failures, "boxUpAndFindAPlaceForAnimal return", low_byte_bool(ret_v), low_byte_bool(ret_h));
+                compare(&mut failures, "boxUpAndFindAPlaceForAnimal is_boxed", boxed_v, boxed_h);
+                compare(&mut failures, "boxUpAndFindAPlaceForAnimal EntityDigest", ent_v, ent_h);
+                compare(&mut failures, "boxUpAndFindAPlaceForAnimal final RNG", rng_v, rng_h);
+                for diff in world_snapshot::diff_digests(&dig_v, &dig_h) {
+                    failures.push(format!("boxUpAndFindAPlaceForAnimal digest diff: {diff}"));
+                }
+                compare_save_bytes_stable(
+                    &mut failures,
+                    "boxUpAndFindAPlaceForAnimal",
+                    &save_v,
+                    &save_h,
+                    &|| run_box_animal(false).map(|t| t.5),
+                    &|| run_box_animal(true).map(|t| t.5),
+                );
+            }
+            (Err(e), _) | (_, Err(e)) => failures.push(format!("boxUpAndFindAPlaceForAnimal failed: {e}")),
+        }
+
+        if let Err(e) = restore_poisoned(&baseline) {
+            failures.push(format!("boxUpAndFindAPlaceForAnimal post-case restore failed: {e}"));
+        }
+    } else {
+        failures.push("boxUpAndFindAPlaceForAnimal: no unboxed animal with a tile found in baseline zoo".to_string());
+    }
+
+    // ========================================================================
+    // Case 3: findAPlaceForStaffMember on a real staff member (pins rand() via GAME_RNG_RVA)
+    // ========================================================================
+    if let Some(target_staff_id) = staff_id {
+        // 3a. Null guards.
+        if let Some(staff_ptr) = find_entity_by_id(world_addr, target_staff_id) {
+            let origin_tile = unsafe { BFENTITY_GET_TILE.hooked()(staff_ptr as *const u32) } as *const c_void;
+            let (v_null_s, v_null_t) = {
+                let (_guard, _) = WorldSweepsDetourGuard::disable_for_vanilla_pole();
+                (
+                    unsafe { FIND_APLACE_FOR_STAFF_MEMBER.vanilla()(ptr::null(), origin_tile) },
+                    unsafe { FIND_APLACE_FOR_STAFF_MEMBER.vanilla()(staff_ptr as *const u32, ptr::null()) },
+                )
+            };
+            let h_null_s = unsafe { FIND_APLACE_FOR_STAFF_MEMBER.hooked()(ptr::null(), origin_tile) };
+            let h_null_t = unsafe { FIND_APLACE_FOR_STAFF_MEMBER.hooked()(staff_ptr as *const u32, ptr::null()) };
+            compare(&mut failures, "findAPlaceForStaffMember(null, tile)", low_byte_bool(v_null_s), low_byte_bool(h_null_s));
+            compare(&mut failures, "findAPlaceForStaffMember(staff, null)", low_byte_bool(v_null_t), low_byte_bool(h_null_t));
+        }
+
+        // 3b. Live placement comparison.
+        let run_place_staff = |use_hooked: bool| -> Result<(u32, world_snapshot::EntityDigest, u32, world_snapshot::WorldDigest, Vec<u8>, usize), String> {
+            restore_poisoned(&baseline)?;
+            let staff_ptr = find_entity_by_id(world_addr, target_staff_id)
+                .ok_or_else(|| format!("staff id {target_staff_id} not found after restore"))?;
+            let origin_tile = unsafe { BFENTITY_GET_TILE.hooked()(staff_ptr as *const u32) } as *const c_void;
+            if origin_tile.is_null() {
+                return Err(format!("staff id {target_staff_id} has null tile"));
+            }
+
+            let _poison = AllocPoisonGuard::enable();
+            save_to_memory(static_addr(ENTITY_ID_COUNTER_RVA), pinned_id_counter);
+            save_to_memory(static_addr(GAME_RNG_RVA), PLACE_RNG_SEED);
+            let (ret, toggled) = if use_hooked {
+                (unsafe { FIND_APLACE_FOR_STAFF_MEMBER.hooked()(staff_ptr as *const u32, origin_tile) }, 0)
+            } else {
+                let (_guard, toggled) = WorldSweepsDetourGuard::disable_for_vanilla_pole();
+                (unsafe { FIND_APLACE_FOR_STAFF_MEMBER.vanilla()(staff_ptr as *const u32, origin_tile) }, toggled)
+            };
+            drop(_poison);
+
+            let post_rng: u32 = get_from_memory(static_addr(GAME_RNG_RVA));
+            let ent_digest = world_snapshot::digest_entity(staff_ptr);
+            let post_digest = world_snapshot::digest();
+            let post_save = capture_save_bytes(world_ptr);
+            Ok((ret, ent_digest, post_rng, post_digest, post_save, toggled))
+        };
+
+        match (run_place_staff(false), run_place_staff(true)) {
+            (Ok((ret_v, ent_v, rng_v, dig_v, save_v, toggled)), Ok((ret_h, ent_h, rng_h, dig_h, save_h, _))) => {
+                if toggled == 0 {
+                    failures.push("findAPlaceForStaffMember: vanilla pole disabled 0 detours".to_string());
+                }
+                compare(&mut failures, "findAPlaceForStaffMember return == true", true, low_byte_bool(ret_h));
+                compare(&mut failures, "findAPlaceForStaffMember return", low_byte_bool(ret_v), low_byte_bool(ret_h));
+                compare(&mut failures, "findAPlaceForStaffMember EntityDigest", ent_v, ent_h);
+                compare(&mut failures, "findAPlaceForStaffMember final RNG", rng_v, rng_h);
+                for diff in world_snapshot::diff_digests(&dig_v, &dig_h) {
+                    failures.push(format!("findAPlaceForStaffMember digest diff: {diff}"));
+                }
+                compare_save_bytes_stable(
+                    &mut failures,
+                    "findAPlaceForStaffMember",
+                    &save_v,
+                    &save_h,
+                    &|| run_place_staff(false).map(|t| t.4),
+                    &|| run_place_staff(true).map(|t| t.4),
+                );
+            }
+            (Err(e), _) | (_, Err(e)) => failures.push(format!("findAPlaceForStaffMember failed: {e}")),
+        }
+
+        if let Err(e) = restore_poisoned(&baseline) {
+            failures.push(format!("findAPlaceForStaffMember post-case restore failed: {e}"));
+        }
+    } else {
+        failures.push("findAPlaceForStaffMember: no staff member with a tile found in baseline zoo".to_string());
+    }
+
+    // ========================================================================
+    // Cases 4, 5, 6: Electric fence queries on the real grid
+    //   - checkAdjacentElectricFenceToTileInDirection
+    //   - findAdjacentElectricFenceToSubtile
+    //   - findAdjacentElectricFenceToAnimal
+    // ========================================================================
+    {
+        // Re-scan on the freshly restored baseline so pointers are current.
+        let mut cur_elec_tiles: Vec<(i32, i32)> = Vec::new();
+        let mut cur_non_elec_tiles: Vec<(i32, i32)> = Vec::new();
+        let mut fallback_fence_type_to_electrify: Option<(u32, i32, i32)> = None;
+        let map_x = get_from_memory::<i32>(world_addr + 0x34);
+        let map_y = get_from_memory::<i32>(world_addr + 0x38);
+        let tile_array = get_from_memory::<u32>(world_addr + 0x40);
+        for y in 0..map_y {
+            for x in 0..map_x {
+                let tile = tile_array.wrapping_add(((map_x * y + x) as u32).wrapping_mul(BFTILE_SIZE));
+                for edge_idx in 0..4u32 {
+                    let edge: u32 = get_from_memory(tile + BFTILE_EDGES_OFFSET + edge_idx * 4);
+                    if edge != 0 {
+                        let ty: u32 = get_from_memory(edge + BFENTITY_TYPE_OFFSET);
+                        if unsafe { is_cast_class(ty, fence_tag) } {
+                            if unsafe { IS_ELECTRIFIED.hooked()(edge as *const c_void) } {
+                                if cur_elec_tiles.len() < 8 && !cur_elec_tiles.contains(&(x, y)) {
+                                    cur_elec_tiles.push((x, y));
+                                }
+                            } else {
+                                if fallback_fence_type_to_electrify.is_none() {
+                                    fallback_fence_type_to_electrify = Some((ty, x, y));
+                                }
+                                if cur_non_elec_tiles.len() < 4 && !cur_non_elec_tiles.contains(&(x, y)) {
+                                    cur_non_elec_tiles.push((x, y));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // If the real zoo has no electrified fences, temporarily flip one real fence type's
+        // `is_electrified` byte (+0x198) so positive electric-fence hits are exercised on the real
+        // grid, then restore it immediately after the queries.
+        let mut temp_electrified_type: Option<(u32, u8)> = None;
+        if cur_elec_tiles.is_empty() {
+            if let Some((fence_ty, fx, fy)) = fallback_fence_type_to_electrify {
+                let prev = get_from_memory::<u8>(fence_ty + ZTFENCETYPE_IS_ELECTRIFIED_OFFSET);
+                save_to_memory(fence_ty + ZTFENCETYPE_IS_ELECTRIFIED_OFFSET, 1u8);
+                temp_electrified_type = Some((fence_ty, prev));
+                cur_elec_tiles.push((fx, fy));
+                tracing::info!(
+                    "{test_name}: real zoo has 0 electrified fences; temporarily enabled is_electrified on fence_type {fence_ty:#x} at ({fx},{fy})"
+                );
+            }
+        }
+
+        // Build query tile list: electrified fence tiles + their 4 cardinal neighbors, non-electrified
+        // fence tiles, an open tile, and an OOB coordinate.
+        let mut query_tiles: Vec<(i32, i32)> = Vec::new();
+        for &(x, y) in &cur_elec_tiles {
+            for (nx, ny) in [(x, y), (x, y - 1), (x + 1, y), (x, y + 1), (x - 1, y)] {
+                if nx >= 0 && ny >= 0 && nx < map_x && ny < map_y && !query_tiles.contains(&(nx, ny)) {
+                    query_tiles.push((nx, ny));
+                }
+            }
+        }
+        for &(x, y) in &cur_non_elec_tiles {
+            if !query_tiles.contains(&(x, y)) {
+                query_tiles.push((x, y));
+            }
+        }
+        if let Some((ox, oy)) = find_clear_in_zoo_tile_xy(world_addr) {
+            if !query_tiles.contains(&(ox, oy)) {
+                query_tiles.push((ox, oy));
+            }
+        }
+        // Use (-2, -2) so even (+48, +48) yields (-80, -80) with `pos / 64 == -1 < 0`
+        // (whereas (-1, -1) + (16, 16) = (-48, -48) truncates to tile (0, 0) with negative `% 32`).
+        query_tiles.push((-2, -2));
+
+        let mut dir_true_hits = 0usize;
+        let mut subtile_hits = 0usize;
+        for &(qx, qy) in &query_tiles {
+            let center = [qx * 64 + 32, qy * 64 + 32, 0];
+            for dir in 0..8u32 {
+                let v = {
+                    let (_guard, _) = WorldSweepsDetourGuard::disable_for_vanilla_pole();
+                    unsafe { CHECK_ADJACENT_ELECTRIC_FENCE_TO_TILE_IN_DIRECTION.vanilla()(center.as_ptr(), dir) }
+                };
+                let h = unsafe { CHECK_ADJACENT_ELECTRIC_FENCE_TO_TILE_IN_DIRECTION.hooked()(center.as_ptr(), dir) };
+                if h {
+                    dir_true_hits += 1;
+                }
+                compare(
+                    &mut failures,
+                    &format!("checkAdjacentElectricFenceToTileInDirection(({qx},{qy}), dir={dir})"),
+                    v,
+                    h,
+                );
+            }
+
+            // Vanilla `findAdjacentElectricFenceToSubtile` does not null-check `tile` on OOB coordinates,
+            // so only probe it on in-bounds tiles. Offsets (0,0), (33,0), (0,33), (33,33) keep
+            // `pos % 32` in {0, 1} (subtile slots 0..3) while hitting all four quadrants {7, 1, 5, 3}.
+            if qx >= 0 && qy >= 0 && qx < map_x && qy < map_y {
+                for (dx, dy) in [(0, 0), (33, 0), (0, 33), (33, 33)] {
+                    let pos = IVec3::new(qx * 64 + dx, qy * 64 + dy, 0);
+                    let v = {
+                        let (_guard, _) = WorldSweepsDetourGuard::disable_for_vanilla_pole();
+                        unsafe { FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE.vanilla()(world_ptr, &pos as *const IVec3) }
+                    };
+                    let h = unsafe { FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE.hooked()(world_ptr, &pos as *const IVec3) };
+                    if h != u32::MAX {
+                        subtile_hits += 1;
+                    }
+                    compare(
+                        &mut failures,
+                        &format!("findAdjacentElectricFenceToSubtile(({qx},{qy})+({dx},{dy}))"),
+                        v,
+                        h,
+                    );
+                }
+            }
+        }
+
+        // Case 6: findAdjacentElectricFenceToAnimal across all real animals at their actual
+        // positions plus any same-habitat tiles adjacent to electrified fences.
+        let mut animal_queries = 0usize;
+        let mut animal_hits = 0usize;
+        let start: u32 = get_from_memory(world_addr + 0x80);
+        let end: u32 = get_from_memory(world_addr + 0x84);
+        let mut cur = start;
+        while cur < end {
+            let ent: u32 = get_from_memory(cur);
+            if ent != 0 {
+                let ty: u32 = get_from_memory(ent + BFENTITY_TYPE_OFFSET);
+                if unsafe { is_cast_class(ty, animal_tag) } {
+                    let pos = [
+                        get_from_memory::<i32>(ent + BFENTITY_POS_X_OFFSET),
+                        get_from_memory::<i32>(ent + BFENTITY_POS_Y_OFFSET),
+                        get_from_memory::<i32>(ent + BFENTITY_POS_Z_OFFSET),
+                    ];
+                    let v = {
+                        let (_guard, _) = WorldSweepsDetourGuard::disable_for_vanilla_pole();
+                        unsafe { FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL.vanilla()(world_ptr, ent as *const u32, pos.as_ptr()) }
+                    };
+                    let h = unsafe { FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL.hooked()(world_ptr, ent as *const u32, pos.as_ptr()) };
+                    animal_queries += 1;
+                    if h != u32::MAX {
+                        animal_hits += 1;
+                    }
+                    compare(
+                        &mut failures,
+                        &format!("findAdjacentElectricFenceToAnimal(ent={ent:#x}, live_pos)"),
+                        v,
+                        h,
+                    );
+
+                    // Also probe any electrified fence tiles belonging to this animal's habitat.
+                    let vt: u32 = get_from_memory(ent);
+                    let tile_hab_fn = unsafe {
+                        function_at::<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32>(get_from_memory(
+                            vt + ZTANIMAL_VTABLE_GET_TILE_HABITAT,
+                        ))
+                    };
+                    let self_hab_fn = unsafe {
+                        function_at::<unsafe extern "thiscall" fn(*const u32) -> u32>(get_from_memory(
+                            vt + ZTANIMAL_VTABLE_GET_HABITAT,
+                        ))
+                    };
+                    let self_hab = unsafe { self_hab_fn(ent as *const u32) };
+                    for &(qx, qy) in &query_tiles {
+                        let tile = tile_at(world_addr, qx, qy);
+                        if tile != 0 && unsafe { tile_hab_fn(ent as *const u32, tile as *const u32) } == self_hab {
+                            let qpos = [
+                                get_from_memory::<i32>(tile + BFTILE_POS_X_OFFSET) * 64 + 32,
+                                get_from_memory::<i32>(tile + BFTILE_POS_Y_OFFSET) * 64 + 32,
+                                0,
+                            ];
+                            let v2 = {
+                                let (_guard, _) = WorldSweepsDetourGuard::disable_for_vanilla_pole();
+                                unsafe {
+                                    FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL.vanilla()(world_ptr, ent as *const u32, qpos.as_ptr())
+                                }
+                            };
+                            let h2 = unsafe {
+                                FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL.hooked()(world_ptr, ent as *const u32, qpos.as_ptr())
+                            };
+                            animal_queries += 1;
+                            if h2 != u32::MAX {
+                                animal_hits += 1;
+                            }
+                            compare(
+                                &mut failures,
+                                &format!("findAdjacentElectricFenceToAnimal(ent={ent:#x}, ({qx},{qy}))"),
+                                v2,
+                                h2,
+                            );
+                        }
+                    }
+                }
+            }
+            cur += 4;
+        }
+
+        if let Some((fence_ty, prev)) = temp_electrified_type {
+            save_to_memory(fence_ty + ZTFENCETYPE_IS_ELECTRIFIED_OFFSET, prev);
+        }
+
+        tracing::info!(
+            "{test_name}: fence query coverage: tiles={}, dir_true_hits={dir_true_hits}, subtile_hits={subtile_hits}, animal_queries={animal_queries}, animal_hits={animal_hits}",
+            query_tiles.len(),
+        );
+        if dir_true_hits == 0 {
+            failures.push("checkAdjacentElectricFenceToTileInDirection: 0 true hits on real grid".to_string());
+        }
+        if subtile_hits == 0 {
+            failures.push("findAdjacentElectricFenceToSubtile: 0 non-MAX hits on real grid".to_string());
+        }
+    }
+
+    // Restore static RNG and entity ID counter.
+    save_to_memory(static_addr(GAME_RNG_RVA), baseline_rng);
+    save_to_memory(static_addr(ENTITY_ID_COUNTER_RVA), baseline_id_counter);
+
+    finish_test(test_name, failures, failure_log)
+}
