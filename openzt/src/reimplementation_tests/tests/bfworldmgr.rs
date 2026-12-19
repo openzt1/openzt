@@ -2463,6 +2463,148 @@ pub(crate) fn run_ztworldmgr_update_and_effects_live_test(failure_log: &mut Opti
             compare(&mut failures, &format!("update(add_ok={add_ok})"), r, p);
         }
 
+        // 3. Non-square BFMap fixtures (3x5 and 5x3) to pin vanilla's transposed water loops
+        // (outer loop compares x < map_y, inner loop compares y < map_x).
+        //
+        // Note on vanilla crash (0x00424321 / 0x004245dc): when map_x != map_y, vanilla's inlined
+        // BFMap::getTile returns NULL for out-of-bounds (x, y) and vanilla immediately executes
+        // `TEST byte ptr [EAX + 0x83], 0x3` without a null check, crashing with an access violation
+        // whenever the recount loop finishes or the placement loop walks past min(map_x, map_y).
+        // Therefore:
+        // - 3a compares UPDATE.vanilla() vs UPDATE.hooked() on a 3x5 map with placement primed
+        //   (recount unprimed, water_tile_count pre-seeded) and a pinned LCG seed that places on
+        //   an in-bounds tile (x < 3, y < 3) so vanilla breaks out before reaching x == 3.
+        // - 3b exercises UPDATE.hooked() on 3x5 and 5x3 maps with BOTH recount and placement primed,
+        //   verifying the transposed water_tile_count (7 of 11 on 3x5; 9 of 15 on 5x3), placement,
+        //   and timer resets without crashing.
+        {
+            let make_tiles = |nw: usize, nh: usize, water_mask: &[(usize, usize)]| -> Vec<u8> {
+                let mut ns_tiles = vec![0u8; nw * nh * TSZ];
+                for y in 0..nh {
+                    for x in 0..nw {
+                        let off = (y * nw + x) * TSZ;
+                        ns_tiles[off + 0x34..off + 0x38].copy_from_slice(&(x as i32).to_le_bytes());
+                        ns_tiles[off + 0x38..off + 0x3c].copy_from_slice(&(y as i32).to_le_bytes());
+                    }
+                }
+                for &(wx, wy) in water_mask {
+                    let off = (wy * nw + wx) * TSZ;
+                    ns_tiles[off + 0x83] = 1;
+                }
+                ns_tiles
+            };
+
+            let run_ns = |use_hooked: bool,
+                              nw: usize,
+                              nh: usize,
+                              ns_tiles: &mut [u8],
+                              seed: u32,
+                              recount_timer: i32,
+                              place_timer: i32,
+                              initial_count: i32|
+             -> (i32, Option<(i32, i32)>, u32, i32, i32, [u32; 2], Vec<String>) {
+                save_to_memory(base + RVA_GAME_RNG, seed);
+                save_to_memory(base + RVA_WATER_RECOUNT_TIMER, recount_timer);
+                save_to_memory(base + RVA_WATER_PLACE_TIMER, place_timer);
+                save_to_memory(base + RVA_WATER_TILE_COUNT, initial_count);
+
+                ADD_ENT_RET.with(|r| r.set(1));
+                ADD_TRANSIENT_RET.with(|r| r.set(1));
+
+                let mut water_slots = [4100u32, 0u32];
+                let mut fake_world = FakeObject::<class::ZtWorldMgr>::new();
+                fake_world[0] = world_vt.as_ptr() as u32;
+                fake_world[0x34 / 4] = nw as u32;
+                fake_world[0x38 / 4] = nh as u32;
+                fake_world[0x40 / 4] = ns_tiles.as_mut_ptr() as u32;
+                fake_world[0xb0 / 4] = listener_vt.as_ptr() as u32;
+                fake_world[0x1f0 / 4] = 1; // animated_water = 1
+                fake_world[0x1f4 / 4] = amb_type.as_ptr() as u32;
+                fake_world[0x1f8 / 4] = water_slots.as_mut_ptr() as u32;
+                fake_world[0x1fc / 4] = water_slots.as_mut_ptr() as u32 + 8;
+                fake_world[0x200 / 4] = fake_world[0x1fc / 4];
+
+                let _world_guard = GlobalOverride::install(global::ZT_WORLD_MGR, &fake_world);
+                UPD_LOG.with(|l| l.borrow_mut().clear());
+                if use_hooked {
+                    unsafe { UPDATE.hooked()(fake_world.as_ptr() as *const u32, 250) };
+                } else {
+                    unsafe { UPDATE.vanilla()(fake_world.as_ptr() as *const u32, 250) };
+                }
+                let log = UPD_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+                let placed_tile = log.iter().find_map(|entry| {
+                    let rest = entry.strip_prefix("addTransient(")?;
+                    let tile_hex = rest.split(',').nth(1)?.strip_prefix("0x")?;
+                    let tile_addr = u32::from_str_radix(tile_hex, 16).ok()?;
+                    Some((get_from_memory::<i32>(tile_addr + 0x34), get_from_memory::<i32>(tile_addr + 0x38)))
+                });
+                (
+                    get_from_memory::<i32>(base + RVA_WATER_TILE_COUNT),
+                    placed_tile,
+                    get_from_memory::<u32>(base + RVA_GAME_RNG),
+                    get_from_memory::<i32>(base + RVA_WATER_RECOUNT_TIMER),
+                    get_from_memory::<i32>(base + RVA_WATER_PLACE_TIMER),
+                    water_slots,
+                    log,
+                )
+            };
+
+            // 3x5 water mask: columns 1 and 2 across all 5 rows (10 tiles), plus (0, 1) (11 total).
+            // Transposed loop visits x in 0..5, y in 0..3 -> only x < 3 && y < 3 is in-bounds (7 tiles).
+            let mask_3x5: Vec<(usize, usize)> = vec![
+                (0, 1),
+                (1, 0), (1, 1), (1, 2), (1, 3), (1, 4),
+                (2, 0), (2, 1), (2, 2), (2, 3), (2, 4),
+            ];
+            let mut tiles_3x5 = make_tiles(3, 5, &mask_3x5);
+
+            // Find an LCG seed whose 3rd draw (tile (1, 1), which has all 4 water neighbors) has
+            // `r % 7 == 0` so vanilla breaks out before reaching out-of-bounds x == 3.
+            let mut pinned_seed = 1u32;
+            for candidate in 1u32..4096 {
+                let s1 = candidate.wrapping_mul(0x343fd).wrapping_add(0x269ec3);
+                let s2 = s1.wrapping_mul(0x343fd).wrapping_add(0x269ec3);
+                let s3 = s2.wrapping_mul(0x343fd).wrapping_add(0x269ec3);
+                let r3 = ((s3 >> 16) & 0x7fff) as i32;
+                if r3 % 7 == 0 {
+                    pinned_seed = candidate;
+                    break;
+                }
+            }
+
+            // 3a: vanilla vs hooked on 3x5 (placement primed, recount unprimed so vanilla does not null-deref).
+            let r_3x5 = run_ns(false, 3, 5, &mut tiles_3x5, pinned_seed, 0, 600, 7);
+            let p_3x5 = run_ns(true, 3, 5, &mut tiles_3x5, pinned_seed, 0, 600, 7);
+            if r_3x5.1.is_none() {
+                failures.push(format!("non_square_3x5_placement(seed={pinned_seed:#x}): expected placement"));
+            }
+            compare(&mut failures, &format!("non_square_3x5_placement(seed={pinned_seed:#x})"), r_3x5, p_3x5);
+
+            // 3b: hooked recount + placement on 3x5 (7 of 11 water tiles) and 5x3 (9 of 15 water tiles).
+            let p_recount_3x5 = run_ns(true, 3, 5, &mut tiles_3x5, pinned_seed, 2900, 600, 0);
+            compare(&mut failures, "non_square_3x5_recount water_tile_count", 7i32, p_recount_3x5.0);
+            compare(&mut failures, "non_square_3x5_recount timers", (0i32, 0i32), (p_recount_3x5.3, p_recount_3x5.4));
+            if p_recount_3x5.1.is_none() {
+                failures.push("non_square_3x5_recount: expected water-effect placement".to_string());
+            }
+
+            let mask_5x3: Vec<(usize, usize)> = (0..3).flat_map(|y| (0..5).map(move |x| (x, y))).collect();
+            let mut tiles_5x3 = make_tiles(5, 3, &mask_5x3);
+            let mut seed_5x3 = 1u32;
+            for candidate in 1u32..4096 {
+                let s1 = candidate.wrapping_mul(0x343fd).wrapping_add(0x269ec3);
+                let r1 = ((s1 >> 16) & 0x7fff) as i32;
+                if r1 % 9 == 0 {
+                    seed_5x3 = candidate;
+                    break;
+                }
+            }
+            let p_recount_5x3 = run_ns(true, 5, 3, &mut tiles_5x3, seed_5x3, 2900, 600, 0);
+            compare(&mut failures, "non_square_5x3_recount water_tile_count", 9i32, p_recount_5x3.0);
+            compare(&mut failures, "non_square_5x3_recount timers", (0i32, 0i32), (p_recount_5x3.3, p_recount_5x3.4));
+            compare(&mut failures, "non_square_5x3_recount placed_tile", Some((0i32, 0i32)), p_recount_5x3.1);
+        }
+
         save_to_memory(base + RVA_GAME_RNG, saved_rng);
         save_to_memory(base + RVA_WATER_RECOUNT_TIMER, saved_recount);
         save_to_memory(base + RVA_WATER_PLACE_TIMER, saved_place);
@@ -2559,54 +2701,71 @@ pub(crate) fn run_ztworldmgr_listen_and_sounds_live_test(failure_log: &mut Optio
         fake_ai[0x08 / 4] = ai_listener_vt.as_ptr() as u32;
         let _ai_guard = GlobalOverride::install(global::ZT_AI_MGR, &fake_ai);
 
-        // Empty ZTShowMgr so getShowInfo returns null cleanly.
-        let fake_show_mgr = FakeObject::<class::ZtShowMgr>::new();
-        let _show_guard = GlobalOverride::install(global::ZT_SHOW_MGR, &fake_show_mgr);
+        // Use the real GLOBAL_ZTShowMgr populated from the loaded zoo and pick a real show ID
+        // (preferring one with an associated grandstand so grandstand forwarding is also exercised).
+        let real_shows = crate::ztshowmgr::all_registered_shows();
+        if real_shows.is_empty() {
+            failures.push("listen: no real shows registered in live ZTShowMgr".to_string());
+        } else {
+            let gs_key_bytes = object_bytes(base + RVA_GRANDSTAND_KEY);
+            let grandstands: Vec<u32> = vanilla_rbtree::rb_string_map_find(base + RVA_BUILDING_MAP, &gs_key_bytes)
+                .map(|node| read_list_values(get_from_memory::<u32>(node + 0x1c)))
+                .unwrap_or_default();
+            let real_show_id = real_shows
+                .iter()
+                .map(|&(id, _)| id as u32)
+                .find(|&sid| grandstands.iter().any(|&b| get_from_memory::<u16>(b + 0x1c4) as u32 == sid))
+                .unwrap_or(real_shows[0].0 as u32);
 
-        let mut listener_vt = [0u32; 8];
-        listener_vt[0x08 / 4] = syn_get_events as *const () as u32;
-        let mut fake_world = FakeObject::<class::ZtWorldMgr>::new();
-        fake_world[0xb0 / 4] = listener_vt.as_ptr() as u32;
-        let listener_ptr = fake_world.as_ptr() as u32 + 0xb0;
+            let mut listener_vt = [0u32; 8];
+            listener_vt[0x08 / 4] = syn_get_events as *const () as u32;
+            let mut fake_world = FakeObject::<class::ZtWorldMgr>::new();
+            fake_world[0xb0 / 4] = listener_vt.as_ptr() as u32;
+            let listener_ptr = fake_world.as_ptr() as u32 + 0xb0;
 
-        let make_event = |show_id: u32, param_a: u32, param_b: u16, event_id: u16, age: u16| -> [u32; 7] {
-            [
-                0,
-                0,
-                show_id,
-                0,
-                param_a,
-                (param_b as u32) | ((event_id as u32) << 16),
-                age as u32,
-            ]
-        };
+            let make_event = |show_id: u32, param_a: u32, param_b: u16, event_id: u16, age: u16| -> [u32; 7] {
+                [
+                    0,
+                    0,
+                    show_id,
+                    0,
+                    param_a,
+                    (param_b as u32) | ((event_id as u32) << 16),
+                    age as u32,
+                ]
+            };
 
-        // Case A: 0x2715 (without 0x2717), 0x2711 (dropped: no show_info), stale 0x2715 (age=2, skipped).
-        let batch_a = vec![
-            make_event(7, 0x1234, 5, 0x2715, 0),
-            make_event(7, 0, 0, 0x2711, 0),
-            make_event(7, 99, 0, 0x2715, 2),
-        ];
-        // Case B: 0x2715 + 0x2717 for same show_id (7) -> both trigger 0x2736 instead of 0x2735.
-        let batch_b = vec![
-            make_event(7, 0x1234, 5, 0x2715, 0),
-            make_event(7, 0, 0, 0x2717, 1),
-        ];
+            // Case A: 0x2715 (without 0x2717), 0x2711 (checked against real ZTShowInfo::hasKeeper), stale 0x2715 (age=2, skipped).
+            let batch_a = vec![
+                make_event(real_show_id, 0x1234, 5, 0x2715, 0),
+                make_event(real_show_id, 0, 0, 0x2711, 0),
+                make_event(real_show_id, 99, 0, 0x2715, 2),
+            ];
+            // Case B: 0x2715 + 0x2717 for the same real show_id -> both trigger 0x2736 instead of 0x2735.
+            let batch_b = vec![
+                make_event(real_show_id, 0x1234, 5, 0x2715, 0),
+                make_event(real_show_id, 0, 0, 0x2717, 1),
+            ];
+            // Case C: 0x2713 -> 0x2712 translation for grandstands while forwarding 0x2713 to habitat.
+            let batch_c = vec![make_event(real_show_id, 0x42, 3, 0x2713, 0)];
 
-        for (label, batch) in [("batch_a", batch_a), ("batch_b", batch_b)] {
-            EVENTS_TO_INJECT.with(|ev| *ev.borrow_mut() = batch);
+            for (label, batch) in [("batch_a_0x2715", batch_a), ("batch_b_0x2717", batch_b), ("batch_c_0x2713_to_0x2712", batch_c)] {
+                EVENTS_TO_INJECT.with(|ev| *ev.borrow_mut() = batch);
 
-            AIMGR_EVENTS.with(|v| v.borrow_mut().clear());
-            unsafe { LISTEN.vanilla()(listener_ptr as *const u32) };
-            let r_ev = AIMGR_EVENTS.with(|v| std::mem::take(&mut *v.borrow_mut()));
+                AIMGR_EVENTS.with(|v| v.borrow_mut().clear());
+                unsafe { LISTEN.vanilla()(listener_ptr as *const u32) };
+                let r_ev = AIMGR_EVENTS.with(|v| std::mem::take(&mut *v.borrow_mut()));
 
-            AIMGR_EVENTS.with(|v| v.borrow_mut().clear());
-            unsafe { LISTEN.hooked()(listener_ptr as *const u32) };
-            let p_ev = AIMGR_EVENTS.with(|v| std::mem::take(&mut *v.borrow_mut()));
+                AIMGR_EVENTS.with(|v| v.borrow_mut().clear());
+                unsafe { LISTEN.hooked()(listener_ptr as *const u32) };
+                let p_ev = AIMGR_EVENTS.with(|v| std::mem::take(&mut *v.borrow_mut()));
 
-            compare(&mut failures, &format!("listen({label}) events"), r_ev, p_ev);
+                if r_ev.is_empty() {
+                    failures.push(format!("listen({label}, show_id={real_show_id}): expected non-empty queued events"));
+                }
+                compare(&mut failures, &format!("listen({label}, show_id={real_show_id}) events"), r_ev, p_ev);
+            }
         }
-        let _ = base;
     }
 
     finish_test(test_name, failures, failure_log)
@@ -2766,7 +2925,8 @@ pub(crate) fn run_ztworldmgr_persistence_live_test(failure_log: &mut Option<std:
         ));
     }
 
-    // 3. ZTWorldMgr::initAfterLoad (null GLOBAL_ZTGameMgr returns false on both poles).
+    // 3. ZTWorldMgr::initAfterLoad (null GLOBAL_ZTGameMgr -> false; live GLOBAL_ZTGameMgr -> compares
+    //    return value and ZooStatus rating-check side effects, then restores ZooStatus).
     {
         let game_mgr_slot = (get_module_base("zoo.exe") as u32 + 0x0023_8048) as *mut u32;
         let saved_game_mgr = unsafe { *game_mgr_slot };
@@ -2775,6 +2935,66 @@ pub(crate) fn run_ztworldmgr_persistence_live_test(failure_log: &mut Option<std:
         let p_null = unsafe { ZTWORLDMGR_INIT_AFTER_LOAD.hooked()(world_ptr, SAVE_VERSION) };
         unsafe { *game_mgr_slot = saved_game_mgr };
         compare(&mut failures, "initAfterLoad(null game_mgr)", (false, false), (r_null, p_null));
+
+        if saved_game_mgr == 0 {
+            failures.push("initAfterLoad(live game_mgr): GLOBAL_ZTGameMgr is null".to_string());
+        } else {
+            const ZOO_STATUS_OFFSET: u32 = 0x10;
+            const ZOO_STATUS_SIZE: usize = 0x1180;
+            let status_ptr = (saved_game_mgr + ZOO_STATUS_OFFSET) as *mut u8;
+
+            let snapshot_status = || -> Vec<u8> {
+                let mut buf = vec![0u8; ZOO_STATUS_SIZE];
+                unsafe { ptr::copy_nonoverlapping(status_ptr, buf.as_mut_ptr(), ZOO_STATUS_SIZE) };
+                buf
+            };
+            let restore_status = |buf: &[u8]| {
+                unsafe { ptr::copy_nonoverlapping(buf.as_ptr(), status_ptr, ZOO_STATUS_SIZE) };
+            };
+
+            let orig_status = snapshot_status();
+            // Perturb the rating-check output fields so we verify ratingChecks actually writes them.
+            let mut perturbed = orig_status.clone();
+            let month_idx = i32::from_le_bytes(perturbed[0x14c..0x150].try_into().unwrap()) as usize;
+            let year_idx = i32::from_le_bytes(perturbed[0x150..0x154].try_into().unwrap()) as usize;
+            perturbed[0x0c..0x10].copy_from_slice(&7777i32.to_le_bytes()); // rating_check_elapsed
+            perturbed[0x1c..0x20].copy_from_slice(&(-1i32).to_le_bytes()); // zoo_rating_current
+            let sentinel_f32 = (-1.0f32).to_le_bytes();
+            if month_idx < 12 {
+                let off = 0x450 + month_idx * 4;
+                perturbed[off..off + 4].copy_from_slice(&sentinel_f32);
+            }
+            if year_idx < 20 {
+                let off = 0xc24 + year_idx * 4;
+                perturbed[off..off + 4].copy_from_slice(&sentinel_f32);
+            }
+            perturbed[0x1114..0x1118].copy_from_slice(&sentinel_f32);
+
+            restore_status(&perturbed);
+            let r_live = unsafe { ZTWORLDMGR_INIT_AFTER_LOAD.vanilla()(world_ptr, SAVE_VERSION) };
+            let r_status = snapshot_status();
+
+            restore_status(&perturbed);
+            let p_live = unsafe { ZTWORLDMGR_INIT_AFTER_LOAD.hooked()(world_ptr, SAVE_VERSION) };
+            let p_status = snapshot_status();
+
+            // Always restore the original ZooStatus before checking assertions.
+            restore_status(&orig_status);
+
+            compare(&mut failures, "initAfterLoad(live game_mgr) ok", r_live, p_live);
+            compare(&mut failures, "initAfterLoad(live game_mgr) ok == true", true, p_live);
+            let r_elapsed = i32::from_le_bytes(r_status[0x0c..0x10].try_into().unwrap());
+            let r_rating = i32::from_le_bytes(r_status[0x1c..0x20].try_into().unwrap());
+            compare(&mut failures, "initAfterLoad(live game_mgr) rating_check_elapsed reset", 0i32, r_elapsed);
+            if r_rating < 0 {
+                failures.push(format!("initAfterLoad(live game_mgr): zoo_rating_current was not updated ({r_rating})"));
+            }
+            if r_status != p_status {
+                let first_diff = r_status.iter().zip(&p_status).position(|(a, b)| a != b).unwrap_or(0);
+                failures.push(format!("initAfterLoad(live game_mgr) ZooStatus differs at +0x{first_diff:x}"));
+            }
+            compare(&mut failures, "initAfterLoad(live game_mgr) ZooStatus restored", orig_status, snapshot_status());
+        }
     }
 
     // 4. Full ZTWorldMgr::load round-trip via io_redirect replay (exercises load + clear + BFWorldMgr::load + initAfterLoad).

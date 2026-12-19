@@ -213,6 +213,17 @@ pub unsafe fn satisfies(building_ptr: u32, need_str_ptr: u32, check_config: bool
     u32::from(matched)
 }
 
+/// Pure helper for `initBuildingMap`: returns the deduplicated, byte-wise lexicographically sorted
+/// key order produced when inserting `satisfiers` into `std::map<std::string, std::list<u32>>`.
+#[cfg(test)]
+fn init_building_map_key_order<'a>(satisfiers: &[&'a [u8]]) -> Vec<&'a [u8]> {
+    let mut map = std::collections::BTreeMap::new();
+    for &need in satisfiers {
+        map.insert(need, ());
+    }
+    map.into_keys().collect()
+}
+
 /// Ports `ZTWorldMgr::initBuildingMap` (`0x004c75ae`).
 pub unsafe fn init_building_map() -> u32 {
     let base = zoo_base();
@@ -949,5 +960,37 @@ mod tests {
         assert_eq!(clamp_building_cost(2.0, 100.0, 5.0, 50.0), 5.0);
         // Global max below type_min: type_min still wins (clamped in vanilla's order), then type_max.
         assert_eq!(clamp_building_cost(20.0, 3.0, 5.0, 50.0), 5.0);
+    }
+
+    #[test]
+    fn init_building_map_key_order_is_sorted_and_deduplicated() {
+        assert!(init_building_map_key_order(&[]).is_empty());
+
+        let satisfiers: &[&[u8]] = &[
+            b"thirst",
+            b"hunger",
+            b"fun",
+            b"bathroom",
+            b"hunger", // duplicate: initBuildingMap clears existing list rather than inserting twice
+            b"grandstand",
+            b"fun2",
+            b"Fun", // ASCII uppercase sorts before lowercase in std::string::operator<
+            b"building",
+            b"",
+        ];
+        assert_eq!(
+            init_building_map_key_order(satisfiers),
+            vec![
+                &b""[..],
+                b"Fun",
+                b"bathroom",
+                b"building",
+                b"fun",
+                b"fun2",
+                b"grandstand",
+                b"hunger",
+                b"thirst",
+            ]
+        );
     }
 }

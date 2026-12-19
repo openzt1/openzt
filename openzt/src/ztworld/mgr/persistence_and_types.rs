@@ -189,6 +189,29 @@ pub(crate) fn is_valid_save_string_len(len: u32) -> bool {
     len < MAX_SAVE_STRING_LEN
 }
 
+/// Computes the entity record payload length (`data_end - data_start`) written back at `size_pos`
+/// by `BFWorldMgr::save`.
+#[inline]
+pub(crate) fn compute_entity_record_size(data_start: i32, data_end: i32) -> u32 {
+    data_end.wrapping_sub(data_start) as u32
+}
+
+/// Pure helper modeling `BFWorldMgr::save`'s record-size placeholder/patch sequence against an
+/// in-memory byte stream: reserves 4 zero bytes at `size_pos`, appends `payload`, patches
+/// `compute_entity_record_size(data_start, data_end)` back at `size_pos`, and returns
+/// `(size_pos, record_size, data_end)`.
+#[cfg(test)]
+fn patch_record_size_in_buffer(buf: &mut Vec<u8>, payload: &[u8]) -> (i32, u32, i32) {
+    let size_pos = buf.len() as i32;
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    let data_start = buf.len() as i32;
+    buf.extend_from_slice(payload);
+    let data_end = buf.len() as i32;
+    let record_size = compute_entity_record_size(data_start, data_end);
+    buf[size_pos as usize..(size_pos as usize) + 4].copy_from_slice(&record_size.to_le_bytes());
+    (size_pos, record_size, data_end)
+}
+
 // ---------------------------------------------------------------------------
 // Low-level file I/O helpers (routing through hooked fwrite/fread/fseek/ftell)
 // ---------------------------------------------------------------------------
@@ -422,7 +445,7 @@ impl BFWorldMgr {
                 return false;
             }
             let data_end = unsafe { file_tell(file) };
-            let record_size = data_end.wrapping_sub(data_start) as u32;
+            let record_size = compute_entity_record_size(data_start, data_end);
             if !unsafe { file_seek(file, size_pos, SEEK_SET) } {
                 return false;
             }
@@ -1038,5 +1061,25 @@ mod tests {
         assert!(is_valid_save_string_len(0x0fff));
         assert!(!is_valid_save_string_len(0x1000));
         assert!(!is_valid_save_string_len(u32::MAX));
+    }
+
+    #[test]
+    fn entity_record_size_patching_arithmetic() {
+        assert_eq!(compute_entity_record_size(100, 100), 0);
+        assert_eq!(compute_entity_record_size(104, 256), 152);
+        assert_eq!(compute_entity_record_size(0x7fff_fffc_i32, i32::MAX), 3);
+        assert_eq!(compute_entity_record_size(i32::MAX, i32::MIN), 1);
+
+        // Full placeholder + payload + seek-back patch sequence across consecutive records.
+        let mut stream = vec![0xaa, 0xbb, 0xcc, 0xdd]; // preceding header bytes
+        let (pos0, sz0, end0) = patch_record_size_in_buffer(&mut stream, &[]);
+        assert_eq!((pos0, sz0, end0), (4, 0, 8));
+        assert_eq!(&stream[4..8], &0u32.to_le_bytes());
+
+        let (pos1, sz1, end1) = patch_record_size_in_buffer(&mut stream, &[1, 2, 3, 4, 5]);
+        assert_eq!((pos1, sz1, end1), (8, 5, 17));
+        assert_eq!(&stream[8..12], &5u32.to_le_bytes());
+        assert_eq!(&stream[12..17], &[1, 2, 3, 4, 5]);
+        assert_eq!(stream.len(), end1 as usize);
     }
 }
