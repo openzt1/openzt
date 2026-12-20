@@ -135,6 +135,7 @@ pub(super) mod detour_zoo_main {
         tests.push(RegisteredTest { name: "ZTBUILDING_DETOURS_ENABLED", run: tests::ztbuilding::run_ztbuilding_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTKEEPER_DETOURS_ENABLED", run: tests::ztkeeper::run_ztkeeper_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTMAINT_DETOURS_ENABLED", run: tests::ztmaint::run_ztmaint_detours_enabled_test });
+        tests.push(RegisteredTest { name: "ZTGAMEOPTS_CLICK_GO_DETOURS_ENABLED", run: tests::ztgameopts::run_ztgameopts_click_go_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTHELICOPTER_DETOURS_ENABLED", run: tests::zthelicopter::run_zthelicopter_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTGOALHELI_DETOURS_ENABLED", run: tests::ztgoalheli::run_ztgoalheli_detours_enabled_test });
         tests.push(RegisteredTest { name: "ZTGOALBUILDING_DETOURS_ENABLED", run: tests::ztgoalbuilding::run_ztgoalbuilding_detours_enabled_test });

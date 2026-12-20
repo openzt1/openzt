@@ -371,6 +371,15 @@ fn destroy_counter_node(node: u32) {
     unsafe { BASIC_STRING_0.original()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
 }
 
+/// Clears the global per-codename counter map (`DAT_0063e260`).
+///
+/// Shared between `BFWorldMgr::load` and `ZTUI::gameopts::startNewGame` (`0x004ca15d`) so Stage 5's
+/// Rust-owned counter-map store replaces both clear sites in one place.
+pub(crate) fn clear_counter_map() {
+    let counter_map_addr = zoo_base() + COUNTER_MAP_RVA;
+    vanilla_rbtree::rb_string_map_clear(counter_map_addr, &destroy_counter_node);
+}
+
 // ---------------------------------------------------------------------------
 // Ported method implementations
 // ---------------------------------------------------------------------------
@@ -632,8 +641,8 @@ impl BFWorldMgr {
         let Some(counter_count) = (unsafe { read_u32(file) }) else {
             return false;
         };
+        clear_counter_map();
         let counter_map_addr = zoo_base() + COUNTER_MAP_RVA;
-        vanilla_rbtree::rb_string_map_clear(counter_map_addr, &destroy_counter_node);
 
         for _ in 0..counter_count {
             let Some(key_bytes) = (unsafe { read_len_prefixed_bytes(file) }) else {

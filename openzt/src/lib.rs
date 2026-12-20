@@ -87,6 +87,9 @@ pub(crate) use ztgame as ztgamemgr;
 #[allow(unused_imports)]
 pub(crate) use ztgame::menu_music_handler as ztgamemgr_menumusichandler;
 
+/// ztgameopts module - `ZTUI::gameopts` reimplementation (`startNewGame` / `0x004ca15d`).
+mod ztgameopts;
+
 /// zoostatus module - vanilla ZooStatus reimplementation. ZooStatus is the finance/rating tracker ZTGameMgr
 /// embeds inline at its own +0x10; ztgamemgr.rs's per-method call sites call the reimplemented
 /// `impl ZooStatus` methods directly since both stay vanilla-layout-compatible in the same memory
@@ -484,6 +487,7 @@ mod zoo_init {
             ztbuilding::init();
             ztkeeper::init();
             ztmaint::init();
+            ztgameopts::init();
             zthelicopter::init();
             ztgoalheli::init();
             ztgoalbuilding::init();

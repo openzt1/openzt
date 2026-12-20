@@ -58,6 +58,7 @@ pub(crate) mod ztaimgr;
 pub(crate) mod ztawardmgr;
 pub(crate) mod ztgamemgr;
 pub(crate) mod ztgamemgr_menumusichandler;
+pub(crate) mod ztgameopts;
 pub(crate) mod ztguest;
 pub(crate) mod zthabitat_lifecycle;
 pub(crate) mod zthabitatmgr;

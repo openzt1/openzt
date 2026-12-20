@@ -265,6 +265,7 @@ pub fn init() {
         crate::ztbuilding::init();
         crate::ztkeeper::init();
         crate::ztmaint::init();
+        crate::ztgameopts::init();
         crate::zthelicopter::init();
         crate::ztgoalheli::init();
         crate::ztgoalbuilding::init();
