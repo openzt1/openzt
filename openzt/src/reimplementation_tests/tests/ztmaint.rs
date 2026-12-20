@@ -9,10 +9,11 @@ use std::sync::{
 
 use openzt_detour::generated::{
     bfentity::UPDATE as BFENTITY_UPDATE,
+    bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     standalone::OPERATOR_NEW,
     ztguest::F_ROUTINE,
-    ztmaint::{FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE},
-    ztworldmgr::{ADD_TO_OBJECT_LIST, GET_OBJECT_LIST_OBJECTS, REMOVE_FROM_OBJECT_LIST},
+    ztmaint::{FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE},
+    ztworldmgr::{ADD_TO_OBJECT_LIST, CREATE_SCENERY, GET_OBJECT_LIST_OBJECTS, REMOVE_FROM_OBJECT_LIST},
 };
 
 use super::ztkeeper::{goals_find_predator, goals_goal_set, install_goals_hook, GOALS_INTERCEPT, GOALS_LOG, GOALS_PREDATOR};
@@ -1601,5 +1602,220 @@ pub(crate) fn run_ztmaint_is_matching_entity_in_world_live_test(failure_log: &mu
     save_to_memory(world_buf.addr() + WORLD_ENTITIES_END, 0u32);
     save_to_memory(base() + ENTITY_LIST_RVA, original_entity_list);
 
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTMAINT_FIND_CLOSEST_ENTITY_CANDIDATES_LIVE`: seeds poo piles on the real live zoo (both in world habitat and in
+/// exhibits when available), calls Rust's `ZTMaint::gather_candidates` (passes 1 and 2 of `findClosestEntity`) and
+/// `FIND_CLOSEST_ENTITY.vanilla()` with `rand()` pinned across multiple seeds, positions, `in_exhibit` flags, and
+/// habitat filters, and checks set membership: whenever the Rust candidate set is empty vanilla must return null, and
+/// whenever it is non-empty vanilla's returned entity must be a member of the Rust candidate set. Also checks a
+/// missing object-list name. Removes all seeded piles afterwards.
+pub(crate) fn run_ztmaint_find_closest_entity_candidates_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::ffi::c_void;
+
+    const SLOT_GET_HABITAT_FROM_TILE: u32 = 0x248;
+    const HABITAT_IS_WORLD: u32 = 0x2c;
+    const TILE_CENTRE_SLOT: u32 = 0x10;
+    const TILE_FLAGS: u32 = 0x83;
+
+    let test_name = "ZTMAINT_FIND_CLOSEST_ENTITY_CANDIDATES_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let Some(maint_type) = live_support::find_maint_type() else {
+        failures.push("the live world holds no maintenance-worker type".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+    let dirt_type = crate::ztunittype::dirt_type();
+    if dirt_type == 0 {
+        failures.push("the live world holds no poo (dirt) scenery type".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let worker = live_support::build_standalone_maint(maint_type);
+    let world = globals().ztworldmgr();
+    let world_ptr = globals().ztworldmgr_ptr() as u32;
+    let map_x = world.map_x_size.min(200);
+    let map_y = world.map_y_size.min(200);
+
+    // Seed up to 4 poo piles in world habitat and up to 4 in exhibit habitats, spaced apart across the zoo.
+    let mut seeded: Vec<(u32, i32, i32, u32, bool)> = Vec::new();
+    let mut world_count = 0usize;
+    let mut exhibit_count = 0usize;
+    'seed: for y in (2..map_y.saturating_sub(2)).step_by(3) {
+        for x in (2..map_x.saturating_sub(2)).step_by(3) {
+            let tile = world.get_tile_ptr(x, y);
+            if tile == 0 {
+                continue;
+            }
+            if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 1) }) {
+                continue;
+            }
+            // Skip occupied or water tiles so CREATE_SCENERY lands cleanly.
+            if get_from_memory::<u32>(tile + TILE_CENTRE_SLOT) != 0 {
+                continue;
+            }
+            if get_from_memory::<u8>(tile + TILE_FLAGS) & 0x04 != 0 {
+                continue;
+            }
+            let habitat = ztkeeper::call_slot_1(worker.0, SLOT_GET_HABITAT_FROM_TILE, tile);
+            if habitat == 0 {
+                continue;
+            }
+            let is_world = get_from_memory::<u8>(habitat + HABITAT_IS_WORLD) != 0;
+            if is_world && world_count >= 4 {
+                continue;
+            }
+            if !is_world && exhibit_count >= 4 {
+                continue;
+            }
+            let px = (x as i32) * 64 + 32;
+            let py = (y as i32) * 64 + 32;
+            if seeded.iter().any(|&(_, sx, sy, _, _)| (sx - px).abs() < 256 && (sy - py).abs() < 256) {
+                continue;
+            }
+            let pile = unsafe {
+                CREATE_SCENERY.hooked()(
+                    world_ptr as *const u32,
+                    dirt_type as u32 as *const u32,
+                    0,
+                    tile as *const u32,
+                    glam::IVec3::new(0x20, 0x20, 0),
+                )
+            } as u32;
+            if pile != 0 {
+                seeded.push((pile, px, py, habitat, is_world));
+                if is_world {
+                    world_count += 1;
+                } else {
+                    exhibit_count += 1;
+                }
+                if world_count >= 4 && exhibit_count >= 4 {
+                    break 'seed;
+                }
+            }
+        }
+    }
+
+    if seeded.is_empty() {
+        failures.push("could not seed any poo pile on the live zoo".to_string());
+        live_support::destroy_standalone_maint(worker);
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    // Build target positions: each seeded pile, midpoints between consecutive piles, map centre, and offsets.
+    let mut positions: Vec<[i32; 2]> = seeded.iter().map(|&(_, x, y, _, _)| [x, y]).collect();
+    for pair in seeded.windows(2) {
+        positions.push([(pair[0].1 + pair[1].1) / 2, (pair[0].2 + pair[1].2) / 2]);
+    }
+    positions.push([(map_x as i32) * 32, (map_y as i32) * 32]);
+    positions.push([seeded[0].1 + 128, seeded[0].2 + 64]);
+    positions.push([seeded[0].1 - 192, seeded[0].2 + 128]);
+
+    let mut habitats: Vec<u32> = vec![0];
+    if let Some(&(_, _, _, hab, _)) = seeded.iter().find(|&&(_, _, _, _, is_world)| is_world) {
+        habitats.push(hab);
+    }
+    if let Some(&(_, _, _, hab, _)) = seeded.iter().find(|&&(_, _, _, _, is_world)| !is_world) {
+        if !habitats.contains(&hab) {
+            habitats.push(hab);
+        }
+    }
+
+    let poo_name = VanillaString::from_bytes(b"objectsotherpoo");
+    let missing_name = VanillaString::from_bytes(b"__openzt_stage1_missing__");
+    let seeds = [1u32, 42, 1337, 0x1234_5678];
+
+    let mut non_empty_hits = 0usize;
+    let mut empty_hits = 0usize;
+    let mut total_checks = 0usize;
+
+    for &pos in &positions {
+        for in_exhibit in [false, true] {
+            for &habitat in &habitats {
+                let (candidates, _min_dist_sq) =
+                    live_support::gather_candidates(worker, pos.as_ptr(), poo_name.as_ptr() as *const u8, in_exhibit, habitat);
+                for &seed in &seeds {
+                    pin_rng(seed);
+                    let vanilla_ent = unsafe {
+                        FIND_CLOSEST_ENTITY.vanilla()(
+                            worker.0 as *const i32,
+                            pos.as_ptr() as *const c_void,
+                            poo_name.as_ptr() as *const c_void,
+                            in_exhibit,
+                            habitat as *const c_void,
+                        )
+                    } as u32;
+                    total_checks += 1;
+                    if candidates.is_empty() {
+                        empty_hits += 1;
+                        if vanilla_ent != 0 {
+                            failures.push(format!(
+                                "pos={pos:?} in_exhibit={in_exhibit} hab={habitat:#x} seed={seed}: Rust candidates empty, vanilla returned {vanilla_ent:#x}"
+                            ));
+                        }
+                    } else {
+                        non_empty_hits += 1;
+                        if vanilla_ent == 0 || !candidates.contains(&vanilla_ent) {
+                            failures.push(format!(
+                                "pos={pos:?} in_exhibit={in_exhibit} hab={habitat:#x} seed={seed}: vanilla returned {vanilla_ent:#x}, not in Rust candidates ({} items: {candidates:#x?})",
+                                candidates.len()
+                            ));
+                        }
+                    }
+                    if failures.len() >= 12 {
+                        break;
+                    }
+                }
+                if failures.len() >= 12 {
+                    break;
+                }
+            }
+            if failures.len() >= 12 {
+                break;
+            }
+        }
+        if failures.len() >= 12 {
+            break;
+        }
+    }
+
+    // Missing object-list name must yield empty on both sides.
+    for in_exhibit in [false, true] {
+        let pos = positions[0];
+        let (candidates, _) =
+            live_support::gather_candidates(worker, pos.as_ptr(), missing_name.as_ptr() as *const u8, in_exhibit, 0);
+        pin_rng(42);
+        let vanilla_ent = unsafe {
+            FIND_CLOSEST_ENTITY.vanilla()(
+                worker.0 as *const i32,
+                pos.as_ptr() as *const c_void,
+                missing_name.as_ptr() as *const c_void,
+                in_exhibit,
+                std::ptr::null(),
+            )
+        } as u32;
+        if !candidates.is_empty() || vanilla_ent != 0 {
+            failures.push(format!(
+                "missing list in_exhibit={in_exhibit}: Rust candidates len {}, vanilla {vanilla_ent:#x}",
+                candidates.len()
+            ));
+        }
+    }
+
+    if non_empty_hits == 0 {
+        failures.push(format!("no query produced non-empty candidates (seeded {} piles)", seeded.len()));
+    }
+
+    // Clean up all seeded poo piles and the standalone worker.
+    for &(pile, _, _, _, _) in &seeded {
+        super::world_effects::remove(pile);
+    }
+    live_support::destroy_standalone_maint(worker);
+
+    tracing::info!(
+        "{test_name}: seeded {} piles ({world_count} world, {exhibit_count} exhibit), {total_checks} checks ({non_empty_hits} non-empty, {empty_hits} empty)",
+        seeded.len()
+    );
     finish_test(test_name, failures, failure_log)
 }

@@ -1817,6 +1817,10 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTMAINT_FIND_FENCE_LIVE", run: tests::ztmaint::run_ztmaint_find_fence_live_test },
             RegisteredTest { name: "ZTMAINT_FIND_FENCE_LOWERED_LIVE", run: tests::ztmaint::run_ztmaint_find_fence_lowered_live_test },
             RegisteredTest { name: "ZTMAINT_TASK_POOL_LIVE", run: tests::ztmaint::run_ztmaint_task_pool_live_test },
+            RegisteredTest {
+                name: "ZTMAINT_FIND_CLOSEST_ENTITY_CANDIDATES_LIVE",
+                run: tests::ztmaint::run_ztmaint_find_closest_entity_candidates_live_test,
+            },
             RegisteredTest { name: "ZTGUEST_LEAF_LIVE", run: tests::ztguest_leaf::run_ztguest_leaf_live_test },
             RegisteredTest { name: "ZTGUEST_LEAF_SETTERS_LIVE", run: tests::ztguest_leaf::run_ztguest_leaf_setters_live_test },
             RegisteredTest { name: "ZTGUEST_SAVE_LIVE", run: tests::ztguest_lifecycle::run_ztguest_save_live_test },

@@ -157,8 +157,14 @@ const WORLD_ENTITIES_END_OFFSET: u32 = 0x84;
 const HABITAT_IS_WORLD_OFFSET: u32 = 0x2c;
 /// `ZTHabitatMgr` 2D habitat tile grid vector base pointer at `+0x28` (`col[x]` stride `0xc`, `cell[y]` stride `0x28`).
 const HABITAT_MGR_GRID_OFFSET: u32 = 0x28;
-/// Object-list name (`s_objectsotherpoo_0063949c`) that triggers the extra `ZTFood` scan in `isMatchingEntityInWorld`.
+/// Object-list name (`s_objectsotherpoo_0063949c`) that triggers the extra `ZTFood` scan in `isMatchingEntityInWorld`
+/// and `findClosestEntity`. Confirmed from `zoo.exe` VA `0x0063949c`: `"objectsotherpoo\0"`.
 const POO_OBJECT_LIST_NAME: &[u8] = b"objectsotherpoo";
+/// `BFEntity` world position coordinates (`+0x114` / `+0x118`).
+const ENTITY_POS_X_OFFSET: u32 = 0x114;
+const ENTITY_POS_Y_OFFSET: u32 = 0x118;
+/// Initial running minimum squared distance in `ZTMaint::findClosestEntity` (`3200^2`).
+const FIND_CLOSEST_INITIAL_DIST_SQ: i32 = 0x9c_4000;
 /// A fence's wear value `findFenceToFixOnTile` minimises.
 const FENCE_WEAR_OFFSET: u32 = 0x15c;
 /// Save versions that change what `load` reads.
@@ -384,15 +390,11 @@ impl ZTMaint {
         false
     }
 
-    /// `ZTMaint::isMatchingEntityInWorld` (`0x004a2408`): checks whether any entity matching the named object list
-    /// exists in the world, additionally scanning the world's entity vector for un-targeted `ZTFood` entities on
-    /// in-zoo tiles in a world habitat or animal-free habitat when `name == "objectsotherpoo"`. When `param_2` is
-    /// `false`, any candidate suffices; when `param_2` is `true`, at least one candidate must be a `ZTFood` entity
-    /// or sit on a tile belonging to a world habitat (`+0x2c != 0`).
-    ///
-    /// Vanilla copies `getObjectListObjects(name)` into a stack-local `PoolAlloc`-backed `std::vector<u32>` and
-    /// frees it before returning; because the vector never escapes this function, a Rust `Vec<u32>` is used here.
-    pub fn is_matching_entity_in_world(self, name: *const u8, param_2: bool) -> bool {
+    /// Pass 1 of `isMatchingEntityInWorld` (`0x004a2408`) and `findClosestEntity` (`0x0060c2ca`): copies the named
+    /// object list from `ZTWorldMgr::getObjectListObjects`, and when `name == "objectsotherpoo"`, also scans
+    /// `GLOBAL_ZTWorldMgr`'s entity vector (`+0x80..+0x84`) for untargeted `ZTFood` entities on in-zoo tiles whose
+    /// habitat is a world habitat or has no animals, and (when `habitat_filter != 0`) matches `habitat_filter`.
+    fn gather_object_list_candidates(self, name: *const u8, habitat_filter: u32) -> Vec<u32> {
         let world_mgr: u32 = get_from_memory(static_addr(GLOBAL_ZTWORLDMGR_RVA));
         let list_ptr = unsafe { ZTWORLDMGR_GET_OBJECT_LIST_OBJECTS.hooked()(name) };
         let mut candidates: Vec<u32> = Vec::new();
@@ -432,9 +434,79 @@ impl ZTMaint {
                 if low_byte_bool(unsafe { IS_TARGETED.hooked()(self.0 as *const i32, tile as i32) }) {
                     continue;
                 }
+                if habitat_filter != 0 && habitat != habitat_filter {
+                    continue;
+                }
                 candidates.push(entity);
             }
         }
+
+        candidates
+    }
+
+    /// Passes 1 and 2 of `ZTMaint::findClosestEntity` (`0x0060c2ca`): gathers initial candidates via
+    /// [`Self::gather_object_list_candidates`], then keeps in-zoo, untargeted entities whose squared distance to
+    /// `pos` is strictly below the running minimum (starting at `0x9c4000`, 3200^2), applying the `in_exhibit` and
+    /// `habitat` filters exactly as the `.asm` does (dispatched through vtable slot `+0x248`, `getHabitatFromTile`).
+    /// Returns `(candidates, min_dist_sq)`.
+    fn gather_candidates(self, pos: *const i32, name: *const u8, in_exhibit: bool, habitat: u32) -> (Vec<u32>, i32) {
+        let initial = self.gather_object_list_candidates(name, habitat);
+        let mut best_dist_sq: i32 = FIND_CLOSEST_INITIAL_DIST_SQ;
+        let mut filtered: Vec<u32> = Vec::new();
+
+        for entity in initial {
+            if entity == 0 {
+                continue;
+            }
+            let mut tile = unsafe { BFENTITY_GET_TILE.hooked()(entity as *const u32) } as u32;
+            if tile == 0 {
+                continue;
+            }
+            if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 1) }) {
+                continue;
+            }
+            let pos_x: i32 = get_from_memory(pos as u32);
+            let pos_y: i32 = get_from_memory((pos as u32).wrapping_add(4));
+            let ent_x: i32 = get_from_memory(entity + ENTITY_POS_X_OFFSET);
+            let ent_y: i32 = get_from_memory(entity + ENTITY_POS_Y_OFFSET);
+            let dx = pos_x.wrapping_sub(ent_x);
+            let dy = pos_y.wrapping_sub(ent_y);
+            let dist_sq = dx.wrapping_mul(dx).wrapping_add(dy.wrapping_mul(dy));
+            if dist_sq >= best_dist_sq {
+                continue;
+            }
+            let is_food = unsafe { entity_type_matches(entity, FOOD_TAG_RVA) };
+            if in_exhibit {
+                tile = unsafe { BFENTITY_GET_TILE.hooked()(entity as *const u32) } as u32;
+                let ent_habitat = call_slot_1(self.0, slots::GET_HABITAT_FROM_TILE, tile);
+                let is_world_habitat = ent_habitat != 0 && get_from_memory::<u8>(ent_habitat + HABITAT_IS_WORLD_OFFSET) != 0;
+                if !is_world_habitat && !is_food {
+                    continue;
+                }
+                if habitat != 0 && ent_habitat != habitat {
+                    continue;
+                }
+            }
+            if low_byte_bool(unsafe { IS_TARGETED.hooked()(self.0 as *const i32, tile as i32) }) {
+                continue;
+            }
+            best_dist_sq = dist_sq;
+            filtered.push(entity);
+        }
+
+        (filtered, best_dist_sq)
+    }
+
+    /// `ZTMaint::isMatchingEntityInWorld` (`0x004a2408`): checks whether any entity matching the named object list
+    /// exists in the world, additionally scanning the world's entity vector for un-targeted `ZTFood` entities on
+    /// in-zoo tiles in a world habitat or animal-free habitat when `name == "objectsotherpoo"`. When `param_2` is
+    /// `false`, any candidate suffices; when `param_2` is `true`, at least one candidate must be a `ZTFood` entity
+    /// or sit on a tile belonging to a world habitat (`+0x2c != 0`).
+    ///
+    /// Vanilla copies `getObjectListObjects(name)` into a stack-local `PoolAlloc`-backed `std::vector<u32>` and
+    /// frees it before returning; because the vector never escapes this function, a Rust `Vec<u32>` is used here.
+    pub fn is_matching_entity_in_world(self, name: *const u8, param_2: bool) -> bool {
+        let candidates = self.gather_object_list_candidates(name, 0);
 
         if candidates.is_empty() {
             return false;
@@ -910,6 +982,11 @@ pub(crate) mod live_support {
     /// Tears a worker down through the real scalar-deleting destructor (also not detoured).
     pub fn destroy_standalone_maint(worker: ZTMaint) {
         unsafe { DESTRUCTOR.original()(worker.0 as *const i32, 1) };
+    }
+
+    /// Exposes [`ZTMaint::gather_candidates`] to the live test suite.
+    pub fn gather_candidates(worker: ZTMaint, pos: *const i32, name: *const u8, in_exhibit: bool, habitat: u32) -> (Vec<u32>, i32) {
+        worker.gather_candidates(pos, name, in_exhibit, habitat)
     }
 
     pub(crate) use super::maint_detours::test_real as real;
