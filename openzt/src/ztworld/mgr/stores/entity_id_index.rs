@@ -262,6 +262,19 @@ pub fn rebuild_from_vector(world_addr: u32, array_start: u32, array_end: u32) {
     );
 }
 
+/// Overwrites (`Some`) or removes (`None`) the pointer list for one `id` in the live index,
+/// returning the previous list, so a test can plant a stale hit or a false miss and check the
+/// fallback. Does nothing if `world_addr` has no index.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn test_set_entry(world_addr: u32, id: u32, ptrs: Option<Vec<u32>>) -> Option<Vec<u32>> {
+    let mut guard = store();
+    let entry = guard.get_mut(&world_addr)?;
+    match ptrs {
+        Some(p) => entry.by_id.insert(id, p),
+        None => entry.by_id.remove(&id),
+    }
+}
+
 /// Rebuilds the side index from `(entity_id, entity_ptr)` pairs in vector order (for unit tests).
 #[cfg(test)]
 fn rebuild_from_pairs(world_addr: u32, array_start: u32, array_end: u32, pairs: impl IntoIterator<Item = (u32, u32)>) {

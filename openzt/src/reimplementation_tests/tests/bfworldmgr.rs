@@ -3612,10 +3612,15 @@ pub(crate) fn run_ztworldmgr_load_compare_live_test(failure_log: &mut Option<std
             unsafe { ZTWORLDMGR_CLEAR.hooked()(world_ptr) };
             let digest_h = world_snapshot::digest();
 
-            // Rust-owned unlock_map deliberately resets in ZTWorldMgr::clear (Stage 11), whereas
-            // vanilla ZTWorldMgr::clear leaves +0xa4 untouched until initUnlockedEntities.
-            compare(&mut failures, "clear unlock_map empty", true, digest_h.unlocked_map.is_empty());
-            digest_v.unlocked_map.clear();
+            // Vanilla ZTWorldMgr::clear leaves the unlock map alone, so the Rust store must keep the
+            // baseline's ids. The vanilla pole's digest reads the inert +0xa4 tree, which is empty.
+            compare(
+                &mut failures,
+                "clear leaves unlock_map unchanged",
+                &baseline.digest.unlocked_map,
+                &digest_h.unlocked_map,
+            );
+            digest_v.unlocked_map = digest_h.unlocked_map.clone();
 
             for diff in world_snapshot::diff_digests(&digest_v, &digest_h) {
                 failures.push(format!("clear digest diff: {diff}"));
@@ -6502,7 +6507,7 @@ pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::f
         save_to_memory(static_addr(GAME_RNG_RVA), baseline.load_rng_seed);
     };
 
-    let run_pole = |use_hooked: bool, input: &[u8]| -> (bool, usize, usize) {
+    let run_pole = |use_hooked: bool, input: &[u8]| -> (bool, usize, usize, world_snapshot::WorldDigest) {
         reset_for_bfworld_load();
         let dummy_file_buf = [0u32; 16];
         let dummy_file = dummy_file_buf.as_ptr();
@@ -6525,16 +6530,20 @@ pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::f
         };
 
         unsafe { *loading_flag = prev_loading };
-        (ok, consumed, toggled_count)
+        // The world is left in whatever state the (possibly failed) load reached; both poles must agree on it.
+        (ok, consumed, toggled_count, world_snapshot::digest())
     };
 
     // Sanity check: unmodified base_stream succeeds and consumes all bytes on both poles.
     {
-        let (ok_v, pos_v, toggled) = run_pole(false, &base_stream);
+        let (ok_v, pos_v, toggled, dig_v) = run_pole(false, &base_stream);
         if toggled == 0 {
             failures.push("base_stream: vanilla pole disabled 0 ztworld::mgr detours".to_string());
         }
-        let (ok_h, pos_h, _) = run_pole(true, &base_stream);
+        let (ok_h, pos_h, _, dig_h) = run_pole(true, &base_stream);
+        for diff in world_snapshot::diff_digests(&dig_v, &dig_h) {
+            failures.push(format!("base_stream: world digest diff (vanilla vs hooked): {diff}"));
+        }
         compare(&mut failures, "base_stream ok (vanilla vs hooked)", ok_v, ok_h);
         compare(&mut failures, "base_stream ok == true", true, ok_h);
         compare(&mut failures, "base_stream consumed (vanilla vs hooked)", pos_v, pos_h);
@@ -6605,17 +6614,19 @@ pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::f
             }
         }
 
-        let (ok_v, pos_v, _) = run_pole(false, &mutated);
-        let (ok_h, pos_h, _) = run_pole(true, &mutated);
+        let (ok_v, pos_v, _, dig_v) = run_pole(false, &mutated);
+        let (ok_h, pos_h, _, dig_h) = run_pole(true, &mutated);
 
         if !ok_v {
             err_false_cases += 1;
         }
         ran_cases += 1;
 
-        if ok_v != ok_h || pos_v != pos_h {
+        let digest_diffs = world_snapshot::diff_digests(&dig_v, &dig_h);
+        if ok_v != ok_h || pos_v != pos_h || !digest_diffs.is_empty() {
             failures.push(format!(
-                "{desc}: mismatch vanilla=(ok={ok_v}, pos={pos_v:#x}) hooked=(ok={ok_h}, pos={pos_h:#x})"
+                "{desc}: mismatch vanilla=(ok={ok_v}, pos={pos_v:#x}) hooked=(ok={ok_h}, pos={pos_h:#x}) state diffs: [{}]",
+                digest_diffs.join("; ")
             ));
             if failures.len() >= 10 {
                 failures.push("stopping early after 10 fuzz mismatches".to_string());
@@ -6880,6 +6891,10 @@ pub(crate) fn run_ztworldmgr_gawk_scenery_store_live_test(failure_log: &mut Opti
             })
         });
         gawk_scenery::clear_vanilla_list();
+        // While the vanilla backend was active, the reload's entity removals went to vanilla's list, so
+        // the Rust store still holds the previous load's (now destroyed) entities. Drop them before the
+        // Rust backend runs prune over them.
+        gawk_scenery::clear();
 
         match vanilla_result {
             Ok((vanilla_digest, vanilla_gawk_len, vanilla_save)) => {
@@ -6927,7 +6942,7 @@ pub(crate) fn run_ztworldmgr_gawk_scenery_store_live_test(failure_log: &mut Opti
 /// 3. Vanilla `BFWorldMgr + 0xa4` stays empty/inert while `stores::unlock_map` owns unlocked IDs;
 ///    two-backend comparison of `initUnlockedEntities` and `unlockEntity` (via in-memory mock INI)
 ///    verifies identical INI writes, `setAvailable` calls, and resulting unlock sets.
-/// 4. `ZTWorldMgr::clear` empties `stores::unlock_map`, and a full Stage 4 `world_snapshot::restore`
+/// 4. `ZTWorldMgr::clear` leaves `stores::unlock_map` untouched, and a full Stage 4 `world_snapshot::restore`
 ///    refills it from `[user] unlockCount`/`unlockEntity*` while keeping vanilla `+0xa4` inert.
 pub(crate) fn run_ztworldmgr_type_index_and_unlock_store_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use std::collections::BTreeMap;
@@ -6975,6 +6990,61 @@ pub(crate) fn run_ztworldmgr_type_index_and_unlock_store_live_test(failure_log: 
         let linear_ptr = type_index::with_vanilla_backend(|| unsafe { GET_TYPE.hooked()(world_ptr, missing) } as u32);
         compare(&mut failures, &format!("type_index getType(missing={missing})"), linear_ptr, rust_ptr);
     }
+    // 1b. A planted stale hit or false miss in the live index must not change `getType`'s answer.
+    {
+        let mut distinct: Vec<(i32, u32)> = Vec::new();
+        let mut c = start;
+        while c != end && distinct.len() < 2 {
+            let ptr = get_from_memory::<u32>(c);
+            if ptr != 0 {
+                let id = read_type_name_id(ptr);
+                if !distinct.iter().any(|&(seen, _)| seen == id) {
+                    distinct.push((id, ptr));
+                }
+            }
+            c += 4;
+        }
+        if let [(id_a, _), (id_b, _)] = distinct[..] {
+            let truth = |id: i32| type_index::with_vanilla_backend(|| unsafe { GET_TYPE.hooked()(world_ptr, id) } as u32);
+            let (truth_a, truth_b) = (truth(id_a), truth(id_b));
+            let restore = |id: i32, prev: Option<u32>| {
+                type_index::test_set_entry(world_addr, id, prev);
+            };
+
+            let prev = type_index::test_set_entry(world_addr, id_a, Some(truth_b));
+            compare(
+                &mut failures,
+                "type_index stale hit falls back to scan",
+                truth_a,
+                unsafe { GET_TYPE.hooked()(world_ptr, id_a) } as u32,
+            );
+            restore(id_a, prev);
+
+            let prev = type_index::test_set_entry(world_addr, id_b, None);
+            compare(
+                &mut failures,
+                "type_index false miss falls back to scan",
+                truth_b,
+                unsafe { GET_TYPE.hooked()(world_ptr, id_b) } as u32,
+            );
+            restore(id_b, prev);
+
+            const ABSENT: i32 = 999_999;
+            let prev = type_index::test_set_entry(world_addr, ABSENT, Some(truth_a));
+            compare(
+                &mut failures,
+                "type_index stale hit for an absent id returns null",
+                0u32,
+                unsafe { GET_TYPE.hooked()(world_ptr, ABSENT) } as u32,
+            );
+            restore(ABSENT, prev);
+
+            compare(&mut failures, "type_index restored after planting", live_index_len, type_index::index_len(world_addr, start, end));
+        } else {
+            failures.push("type_index fallback test needs two distinct live type ids".to_string());
+        }
+    }
+
     let step = (live_name_ids.len() / 50).max(1);
     for &name_id in live_name_ids.iter().step_by(step) {
         let rust_def = unsafe { GET_DEFAULT_TYPE.hooked()(world_ptr, name_id) };
@@ -7340,7 +7410,7 @@ pub(crate) fn run_ztworldmgr_type_index_and_unlock_store_live_test(failure_log: 
     }
 
     // -------------------------------------------------------------------------
-    // 5. ZTWorldMgr::clear empties unlock_map + full zoo reload refills it
+    // 5. ZTWorldMgr::clear leaves unlock_map untouched + full zoo reload refills it
     // -------------------------------------------------------------------------
     let baseline = match world_snapshot::try_capture() {
         Ok(s) => s,
@@ -7370,12 +7440,23 @@ pub(crate) fn run_ztworldmgr_type_index_and_unlock_store_live_test(failure_log: 
         unlock_map::replace_rust_store([uid0, uid1]);
 
         unsafe { ZTWORLDMGR_CLEAR.hooked()(world_ptr) };
-        if !unlock_map::snapshot(world_addr).is_empty() {
-            failures.push(format!(
-                "ZTWorldMgr::clear left {} entries in Rust unlock_map",
-                unlock_map::snapshot(world_addr).len()
-            ));
-        }
+        let expected_after_clear: BTreeMap<i32, i32> = [(uid0, 1), (uid1, 1)].into_iter().collect();
+        compare(
+            &mut failures,
+            "ZTWorldMgr::clear leaves unlock_map untouched",
+            expected_after_clear,
+            unlock_map::snapshot(world_addr),
+        );
+        // An already-unlocked id must still early-out straight after clear: no duplicate INI entry.
+        let post_clear_ini = [
+            ("user", "unlockCount", 2),
+            ("user", "unlockEntity0", uid0),
+            ("user", "unlockEntity1", uid1),
+        ];
+        let (_, post_clear_writes, _) = mock_ini::with_mock_ini(post_clear_ini, || unsafe {
+            UNLOCK_ENTITY.hooked()(world_ptr, uid0)
+        });
+        compare(&mut failures, "unlockEntity after clear writes no INI", 0usize, post_clear_writes.len());
 
         let seed_ini = [
             ("user", "unlockCount", 2),
@@ -7723,6 +7804,9 @@ pub(crate) fn run_ztworldmgr_needs_and_buildings_store_live_test(failure_log: &m
     });
     building_map::clear_vanilla_map();
     need_names::clear_vanilla_vector();
+    // While the vanilla backend was active, the reload's removals went to vanilla's map, so the Rust
+    // lists still name the previous load's destroyed buildings. Empty them (keeping the need keys).
+    building_map::replace_rust_store(building_map::rust_snapshot().into_keys().map(|key| (key, Vec::new())).collect());
 
     match (rust_reload_digest, vanilla_reload_res) {
         (Some(r_dig), Ok((v_dig, v_save))) => {
@@ -7826,6 +7910,57 @@ pub(crate) fn run_ztworldmgr_entity_id_index_live_test(failure_log: &mut Option<
         }
         if failures.len() >= 10 {
             break;
+        }
+    }
+
+    // 1b. A planted stale hit in the live index must not change `getEntity` / `getEntityReverse`.
+    {
+        let mut distinct: Vec<i32> = Vec::new();
+        let mut c = start;
+        while c != end && distinct.len() < 2 {
+            let ent = get_from_memory::<u32>(c);
+            if ent != 0 {
+                let id = get_from_memory::<i32>(ent + 0x124);
+                if !distinct.contains(&id) {
+                    distinct.push(id);
+                }
+            }
+            c += 4;
+        }
+        if let [id_a, id_b] = distinct[..] {
+            let fwd = |id: i32| entity_id_index::with_vanilla_backend(|| unsafe { GET_ENTITY.hooked()(world_ptr, id, false) });
+            let rev =
+                |id: i32| entity_id_index::with_vanilla_backend(|| unsafe { GET_ENTITY_REVERSE.hooked()(world_ptr, id, false) });
+            let (fwd_a, rev_a, ptr_b) = (fwd(id_a), rev(id_a), fwd(id_b) as u32);
+
+            // Entity b's pointer filed under id a: its own id differs, so the hit must be rejected.
+            let prev = entity_id_index::test_set_entry(world_addr, id_a as u32, Some(vec![ptr_b]));
+            compare(&mut failures, "entity_id_index stale hit getEntity", fwd_a, unsafe {
+                GET_ENTITY.hooked()(world_ptr, id_a, false)
+            });
+            compare(&mut failures, "entity_id_index stale hit getEntityReverse", rev_a, unsafe {
+                GET_ENTITY_REVERSE.hooked()(world_ptr, id_a, false)
+            });
+            entity_id_index::test_set_entry(world_addr, id_a as u32, prev);
+
+            const ABSENT: i32 = 999_999;
+            let prev = entity_id_index::test_set_entry(world_addr, ABSENT as u32, Some(vec![ptr_b]));
+            compare(&mut failures, "entity_id_index stale hit for an absent id (getEntity)", 0, unsafe {
+                GET_ENTITY.hooked()(world_ptr, ABSENT, false)
+            });
+            compare(&mut failures, "entity_id_index stale hit for an absent id (getEntityReverse)", 0u32, unsafe {
+                GET_ENTITY_REVERSE.hooked()(world_ptr, ABSENT, false)
+            });
+            entity_id_index::test_set_entry(world_addr, ABSENT as u32, prev);
+
+            compare(
+                &mut failures,
+                "entity_id_index restored after planting",
+                live_stats,
+                entity_id_index::index_stats(world_addr, start, end),
+            );
+        } else {
+            failures.push("entity_id_index fallback test needs two distinct live entity ids".to_string());
         }
     }
 

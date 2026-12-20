@@ -169,6 +169,19 @@ pub(crate) fn index_len(world_addr: u32, array_start: u32, array_end: u32) -> Op
     }
 }
 
+/// Overwrites (`Some`) or removes (`None`) one `name_id` entry in the live index, returning the
+/// previous entry, so a test can plant a stale hit or a false miss and check the fallback.
+/// Does nothing if `world_addr` has no index.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn test_set_entry(world_addr: u32, name_id: i32, ptr: Option<u32>) -> Option<u32> {
+    let mut guard = store();
+    let entry = guard.get_mut(&world_addr)?;
+    match ptr {
+        Some(p) => entry.by_name_id.insert(name_id, p),
+        None => entry.by_name_id.remove(&name_id),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

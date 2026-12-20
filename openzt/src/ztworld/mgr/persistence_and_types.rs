@@ -65,7 +65,7 @@ use crate::vanilla_string::{self, VanillaString};
 use crate::vanilla_vector::VanillaVector;
 use crate::write_live;
 use crate::ztworld::mgr::statics::{zoo_base, COUNTER_MAP_RVA, GLOBAL_ZTGAMEMGR_RVA, PARTICIPANT_LIST_HEAD_RVA};
-use crate::ztworld::mgr::stores::{building_map, entity_id_index, gawk_scenery, unlock_map};
+use crate::ztworld::mgr::stores::{entity_id_index, gawk_scenery};
 use crate::ztworld::mgr::{BFWorldMgr, ZTWorldMgr};
 
 // ---------------------------------------------------------------------------
@@ -879,9 +879,10 @@ impl ZTWorldMgr {
         write_live!(self, ambient_effects_end, amb_start);
 
         // Reset Rust-owned world stores.
-        gawk_scenery::clear();
-        unlock_map::clear_on_world_clear();
-        building_map::clear_lists_on_world_clear();
+        // Vanilla `clear` leaves the unlock map (`+0xa4`), the gawk list and the building lists alone:
+        // the first is refilled by `initUnlockedEntities` (clearing it here would let `unlockEntity`
+        // rewrite an already-unlocked id into the user INI in between), the other two are emptied
+        // one entity at a time as `removeAllEntities` destroys each one.
         entity_id_index::clear(this_ptr as u32);
     }
 

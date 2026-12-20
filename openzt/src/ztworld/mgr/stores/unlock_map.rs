@@ -5,7 +5,9 @@
 //! destructor (`0x005fe9b2`). All runtime accesses are ported in `ztworld::mgr`:
 //! - `BFWorldMgr::initUnlockedEntities` (`0x004533bc`, detoured in `membership_and_lifecycle.rs`)
 //! - `BFWorldMgr::unlockEntity` (`0x00598cdc`, detoured in `membership_and_lifecycle.rs`)
-//! - `ZTWorldMgr::clear` (`0x004c6a77`, detoured in `persistence_and_types.rs`)
+//!
+//! `ZTWorldMgr::clear` does not touch the map: it is emptied and refilled only by
+//! `initUnlockedEntities`, as in vanilla.
 //!
 //! Vanilla's RB-tree at `BFWorldMgr + 0xa4` stays empty and inert so vanilla's constructor and
 //! destructor tear it down cleanly without ever touching Rust-owned memory.
@@ -68,17 +70,6 @@ pub fn insert(world_addr: u32, id: i32) {
 pub fn clear(world_addr: u32) {
     if vanilla_backend() {
         return vanilla::clear(world_addr);
-    }
-    store().clear();
-}
-
-/// Resets the Rust-owned unlock store on `ZTWorldMgr::clear`.
-///
-/// Under the test-only vanilla backend this is a no-op because vanilla `ZTWorldMgr::clear` leaves
-/// `+0xa4` untouched until the next `initUnlockedEntities`.
-pub fn clear_on_world_clear() {
-    if vanilla_backend() {
-        return;
     }
     store().clear();
 }
@@ -167,7 +158,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unlock_map_store_insert_contains_clear_and_world_clear() {
+    fn unlock_map_store_insert_contains_and_clear() {
         clear(0);
         assert!(!contains(0, 5001));
 
@@ -179,7 +170,7 @@ mod tests {
         assert!(!contains(0, 5003));
         assert_eq!(store().len(), 2);
 
-        clear_on_world_clear();
+        clear(0);
         assert!(!contains(0, 5001));
         assert!(store().is_empty());
 

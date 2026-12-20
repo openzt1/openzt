@@ -93,10 +93,9 @@ pub fn assign_to_vanilla_list(out_list_ptr: u32) {
     vanilla_list::assign_slice(dst_sentinel, &items);
 }
 
-/// Resets the Rust-owned gawk scenery store (called from `ZTWorldMgr::clear`).
-///
-/// Under the test-only vanilla backend this is a no-op because vanilla `ZTWorldMgr::clear` does
-/// not clear `DAT_00639098` directly (destroyed scenery entities remove themselves individually).
+/// Empties the Rust-owned gawk scenery store. Test-only: `ZTWorldMgr::clear` does not call it,
+/// because vanilla empties the list one entity at a time as each scenery object is destroyed.
+#[cfg(any(test, feature = "reimplementation-tests"))]
 pub fn clear() {
     if vanilla_backend() {
         return;

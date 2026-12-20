@@ -376,7 +376,12 @@ impl BFWorldMgr {
             return ptr::null();
         }
         let world_addr = self as *const Self as u32;
-        if let Some(hit) = type_index::lookup(world_addr, start, end, id) {
+        // A hit is re-checked against the type's live name id, and a miss falls back to the scan, so
+        // a stale index can only cost time, never return a wrong or missing type.
+        if let Some(hit) = type_index::lookup(world_addr, start, end, id)
+            && hit != 0
+            && unsafe { vtable_entity_type_get_name_id(hit) } == id
+        {
             return hit as *const i32;
         }
         let mut cursor = start;
@@ -524,6 +529,13 @@ impl BFWorldMgr {
         type_index::clear(self as *const Self as u32);
     }
 
+    /// Whether an index answer is still consistent with the entity's own id. `0` (indexed and absent)
+    /// has nothing to check; the index's bounds and endpoint check covers that case. A stale hit
+    /// returns `false` so the caller falls back to the linear scan.
+    fn entity_hit_is_current(hit: u32, id: i32) -> bool {
+        hit == 0 || get_from_memory::<i32>(hit + BFENTITY_ID_OFFSET) == id
+    }
+
     /// Forward linear scan of `entity_array` for the first entity with `id`.
     fn linear_scan_entity(&self, id: i32) -> u32 {
         let mut cursor = self.entity_array_start;
@@ -566,7 +578,9 @@ impl BFWorldMgr {
             return 0;
         }
         let world_addr = self as *const Self as u32;
-        if let Some(hit) = entity_id_index::lookup_first(world_addr, start, end, id as u32) {
+        if let Some(hit) = entity_id_index::lookup_first(world_addr, start, end, id as u32)
+            && Self::entity_hit_is_current(hit, id)
+        {
             #[cfg(debug_assertions)]
             {
                 let scanned = self.linear_scan_entity(id);
@@ -594,7 +608,9 @@ impl BFWorldMgr {
             return 0;
         }
         let world_addr = self as *const Self as u32;
-        if let Some(hit) = entity_id_index::lookup_last(world_addr, start, end, id as u32) {
+        if let Some(hit) = entity_id_index::lookup_last(world_addr, start, end, id as u32)
+            && Self::entity_hit_is_current(hit, id)
+        {
             #[cfg(debug_assertions)]
             {
                 let scanned = self.linear_scan_entity_reverse(id);

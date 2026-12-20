@@ -295,21 +295,25 @@ pub fn get_ini_path() -> PathBuf {
     exe_location
 }
 
-/// Loads `zoo.ini` with `#` comments, retrying briefly on transient read errors or a truncated
-/// file (e.g. when another `zoo.exe` shard is concurrently flushing `zoo.ini` via
-/// `WritePrivateProfileStringA` on Windows).
+/// Loads `zoo.ini` with `#` comments.
+///
+/// Reads once, as the game does. Only a sharded test run (`OPENZT_TEST_SHARDED`, set by
+/// `./openzt.bat test-shards`) retries briefly on a read error or a truncated file, because several
+/// `zoo.exe` processes then flush the same `zoo.ini` through `WritePrivateProfileStringA`. An
+/// ordinary install whose `zoo.ini` lacks `[resource] path` fails at once instead of waiting.
 pub fn load_zoo_ini() -> Result<openzt_configparser::ini::Ini, String> {
-    const MAX_ATTEMPTS: usize = 20;
+    const SHARDED_ATTEMPTS: usize = 20;
     const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(25);
+    let max_attempts = if std::env::var_os("OPENZT_TEST_SHARDED").is_some() { SHARDED_ATTEMPTS } else { 1 };
 
     let ini_path = get_ini_path();
     let mut last_err = String::new();
-    for attempt in 0..MAX_ATTEMPTS {
+    for attempt in 0..max_attempts {
         let mut zoo_ini = openzt_configparser::ini::Ini::new();
         zoo_ini.set_comment_symbols(&['#']);
         match zoo_ini.load(&ini_path) {
             Ok(_) => {
-                if zoo_ini.get("resource", "path").is_some() || attempt + 1 == MAX_ATTEMPTS {
+                if zoo_ini.get("resource", "path").is_some() || attempt + 1 == max_attempts {
                     return Ok(zoo_ini);
                 }
                 last_err = format!("{} missing [resource] path", ini_path.display());
@@ -318,7 +322,7 @@ pub fn load_zoo_ini() -> Result<openzt_configparser::ini::Ini, String> {
                 last_err = e;
             }
         }
-        if attempt + 1 < MAX_ATTEMPTS {
+        if attempt + 1 < max_attempts {
             std::thread::sleep(RETRY_DELAY);
         }
     }

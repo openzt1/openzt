@@ -90,6 +90,11 @@ pub fn contains(need: &[u8], building_ptr: u32) -> bool {
 
 /// Appends `building_ptr` to `need`'s list if `need` exists in the map (preserving insertion order
 /// and duplicates, matching vanilla's `rb_string_map_find` + `std::list::push_back`).
+///
+/// A `need` with no key is ignored. Vanilla's `addToBuildingList` (`0x004516a9`) does not check the
+/// lookup and uses the map's header node as if it were a list node, which reads and writes garbage;
+/// the same applies to `removeFromBuildingList` and `getBuildingList`. The port picks the defined
+/// outcome (no change; an empty result) instead of reproducing that.
 pub fn push(need: &[u8], building_ptr: u32) {
     if vanilla_backend() {
         return vanilla::push(need, building_ptr);
@@ -139,22 +144,6 @@ pub fn get_list(need: &[u8]) -> Vec<u32> {
         return vanilla::get_list(need);
     }
     store().get(need).cloned().unwrap_or_default()
-}
-
-/// Clears every building list in the Rust store while preserving the need keys created by
-/// `initBuildingMap` (called from `ZTWorldMgr::clear`).
-///
-/// `ZTWorldMgr::load` invokes `initBuildingMap()` immediately before `this->clear()`, so the keys
-/// must stay present for buildings loaded right after `clear`. Under the test-only vanilla backend
-/// this is a no-op because vanilla `ZTWorldMgr::clear` does not clear `DAT_00639060` directly
-/// (destroyed buildings remove themselves individually).
-pub fn clear_lists_on_world_clear() {
-    if vanilla_backend() {
-        return;
-    }
-    for list in store().values_mut() {
-        list.clear();
-    }
 }
 
 /// Returns a copy of the active backend's building map (`need -> buildings` in insertion order).
@@ -411,8 +400,9 @@ mod tests {
         push(GRANDSTAND_KEY, 0x3000);
         assert_eq!(get_list(GRANDSTAND_KEY), vec![0x3000]);
 
-        // clear_lists_on_world_clear empties lists while preserving keys.
-        clear_lists_on_world_clear();
+        // Removing every listed building leaves the keys in place.
+        remove_all(b"fun", 0x2000);
+        remove_all(GRANDSTAND_KEY, 0x3000);
         assert!(get_list(b"fun").is_empty());
         assert!(get_list(GRANDSTAND_KEY).is_empty());
         assert_eq!(store().len(), 3);

@@ -923,6 +923,9 @@ pub unsafe fn find_adjacent_electric_fence_to_animal(_world_ptr: *const u32, ani
 }
 
 /// Ports `ZTWorldMgr::findAdjacentElectricFenceToSubtile` (`0x00425e30`).
+///
+/// A position outside the map has no tile; vanilla dereferences that null pointer. The port returns `u32::MAX`
+/// (no adjacent fence), the same value it returns for an occupied subtile.
 pub unsafe fn find_adjacent_electric_fence_to_subtile(#[allow(unused_variables)] world_ptr: *const u32, world_pos: *const IVec3) -> u32 {
     #[cfg(feature = "reimplementation-tests")]
     if let Some(dir) = test_intercept::find_adjacent_electric_fence_to_subtile(world_ptr, world_pos) {

@@ -410,6 +410,11 @@ pub(crate) fn update(this_ptr: u32, delta_ms: u32) {
         }
 
         // 2. Periodically recount water tiles (preserves vanilla's transposed loop bounds).
+        //
+        // The loops compare `x` against `+0x38` (the map's y size) and `y` against `+0x34` (its x size). On a
+        // non-square map they therefore reach tiles outside the grid, where vanilla dereferences a null tile
+        // (`NULL + 0x83`) and crashes. The port skips those (`map_tile_at` returns 0) and otherwise matches
+        // vanilla; the real zoo is square, so the two never differ in practice.
         let global_world = get_from_memory::<u32>(zoo_base() + GLOBAL_ZTWORLDMGR_RVA);
         let recount_addr = zoo_base() + WATER_RECOUNT_TIMER_RVA;
         let place_addr = zoo_base() + WATER_PLACE_TIMER_RVA;
