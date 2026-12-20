@@ -6,7 +6,7 @@
 //! comparing return values, call logs, and memory state across all 20 entries.
 
 use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
-use std::{ffi::c_void, sync::Mutex};
+use std::sync::Mutex;
 
 use openzt_detour::{
     generated::{
@@ -54,8 +54,6 @@ const RVA_MSVC_RNG_SEED: u32 = 0x0023_8060;
 const RVA_TAG_ZTBUILDING: u32 = 0x0023_8680;
 const RVA_TAG_ZTFOOD: u32 = 0x0023_86c0;
 const RVA_TAG_ZTMAINT: u32 = 0x0023_8780;
-
-use openzt_detour::generated::ztmaint::FIND_CLOSEST_ENTITY as ZTMAINT_FIND_CLOSEST_ENTITY;
 
 const GOAL_VTABLE_SLOTS: usize = 34;
 const TYPE_VTABLE_SLOTS: usize = 0x24 / 4;
@@ -264,24 +262,21 @@ fn intercept_is_matching_entity_in_world(this: u32, name_ptr: u32, flag: u32) ->
     Some(res)
 }
 
-unsafe extern "thiscall" fn stub_find_closest_entity(
-    this: *const i32,
-    pos: *const c_void,
-    name_ptr: *const c_void,
+fn intercept_find_closest_entity(
+    this: u32,
+    pos: u32,
+    name_ptr: u32,
     in_exhibit: bool,
-    hab: *const c_void,
-) -> *const u32 {
-    let (this, pos, name_ptr) = (this as *const u32, pos as *const u32, name_ptr as *const u8);
+    hab: u32,
+) -> Option<u32> {
     let mut g = FAKE.lock().unwrap();
-    let name = String::from_utf8_lossy(&vanilla_string::object_bytes(name_ptr as u32)).into_owned();
+    let name = String::from_utf8_lossy(&vanilla_string::object_bytes(name_ptr)).into_owned();
     let res = g.closest_entity_result;
     g.calls.push(format!(
-        "findClosestEntity({:#x},pos_off={:#x},{name},{in_exhibit},{:#x})={res:#x}",
-        this as u32,
-        (pos as u32).wrapping_sub(this as u32),
-        hab as u32
+        "findClosestEntity({this:#x},pos_off={:#x},{name},{in_exhibit},{hab:#x})={res:#x}",
+        pos.wrapping_sub(this),
     ));
-    res as *const u32
+    Some(res)
 }
 
 unsafe extern "thiscall" fn stub_removed_zoo_doo(this: *const u32, ent: *const u32) {
@@ -404,7 +399,6 @@ impl Drop for FakeWorld {
 }
 
 struct InterceptGuard {
-    d_closest: GenericDetour<unsafe extern "thiscall" fn(*const i32, *const c_void, *const c_void, bool, *const c_void) -> *const u32>,
     d_removed_doo: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32)>,
 }
 
@@ -415,25 +409,18 @@ impl InterceptGuard {
         *ztmaint_intercept::FINISH_TASK.lock().unwrap() = Some(intercept_finish_task);
         *ztmaint_intercept::IS_TARGETED.lock().unwrap() = Some(intercept_is_targeted);
         *ztmaint_intercept::IS_MATCHING_ENTITY_IN_WORLD.lock().unwrap() = Some(intercept_is_matching_entity_in_world);
+        *ztmaint_intercept::FIND_CLOSEST_ENTITY.lock().unwrap() = Some(intercept_find_closest_entity);
         *GET_NUM_ANIMALS_OVERRIDE.lock().unwrap() = Some(intercept_get_num_animals);
         *set_bs_override::HOOK.lock().unwrap() = Some(intercept_set_bs);
         *ztworldmgr_intercept::SATISFIES.lock().unwrap() = Some(stub_satisfies);
 
-        let d_closest = unsafe {
-            let d = GenericDetour::new(ZTMAINT_FIND_CLOSEST_ENTITY.original(), stub_find_closest_entity).unwrap();
-            d.enable().unwrap();
-            d
-        };
         let d_removed_doo = unsafe {
             let d = GenericDetour::new(ZTGAMEMGR_REMOVED_ZOO_DOO.original(), stub_removed_zoo_doo).unwrap();
             d.enable().unwrap();
             d
         };
 
-        Self {
-            d_closest,
-            d_removed_doo,
-        }
+        Self { d_removed_doo }
     }
 }
 
@@ -441,12 +428,12 @@ impl Drop for InterceptGuard {
     fn drop(&mut self) {
         *ztworldmgr_intercept::SATISFIES.lock().unwrap() = None;
         let _ = unsafe { self.d_removed_doo.disable() };
-        let _ = unsafe { self.d_closest.disable() };
         *bfunit_intercept::GET_PATH_TO_TILE.lock().unwrap() = None;
         *bfunit_intercept::GO_TO_DEST_SUB.lock().unwrap() = None;
         *ztmaint_intercept::FINISH_TASK.lock().unwrap() = None;
         *ztmaint_intercept::IS_TARGETED.lock().unwrap() = None;
         *ztmaint_intercept::IS_MATCHING_ENTITY_IN_WORLD.lock().unwrap() = None;
+        *ztmaint_intercept::FIND_CLOSEST_ENTITY.lock().unwrap() = None;
         *GET_NUM_ANIMALS_OVERRIDE.lock().unwrap() = None;
         *set_bs_override::HOOK.lock().unwrap() = None;
     }

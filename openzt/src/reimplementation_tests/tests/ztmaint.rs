@@ -1819,3 +1819,377 @@ pub(crate) fn run_ztmaint_find_closest_entity_candidates_live_test(failure_log: 
     );
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTMAINT_FIND_CLOSEST_ENTITY_LIVE`: compares `FIND_CLOSEST_ENTITY.vanilla()` and `.hooked()` on the real live zoo
+/// across >= 20 target positions, with and without a habitat argument, with `in_exhibit` both ways, and with `rand()`
+/// pinned to multiple seeds (verifying both returned entity and post-call RNG state, and confirming tie-breaking draws
+/// actually vary across seeds). Also covers the empty case (null return and no `rand()` draw), the missing object-list
+/// case, and the `0x9c4000` (3200-unit) distance cut-off just inside, at, and just outside 3200 units. Removes all
+/// seeded poo piles afterwards.
+pub(crate) fn run_ztmaint_find_closest_entity_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::collections::BTreeSet;
+    use std::ffi::c_void;
+
+    const SLOT_GET_HABITAT_FROM_TILE: u32 = 0x248;
+    const HABITAT_IS_WORLD: u32 = 0x2c;
+    const TILE_CENTRE_SLOT: u32 = 0x10;
+    const TILE_FLAGS: u32 = 0x83;
+
+    let test_name = "ZTMAINT_FIND_CLOSEST_ENTITY_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let saved_rng = rng();
+
+    let Some(maint_type) = live_support::find_maint_type() else {
+        failures.push("the live world holds no maintenance-worker type".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+    let dirt_type = crate::ztunittype::dirt_type();
+    if dirt_type == 0 {
+        failures.push("the live world holds no poo (dirt) scenery type".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let worker = live_support::build_standalone_maint(maint_type);
+    let world = globals().ztworldmgr();
+    let world_ptr = globals().ztworldmgr_ptr() as u32;
+    let map_x = world.map_x_size.min(200);
+    let map_y = world.map_y_size.min(200);
+
+    let mut seeded: Vec<(u32, i32, i32, u32, bool)> = Vec::new();
+    let mut world_count = 0usize;
+    let mut exhibit_count = 0usize;
+    let mut cluster_anchor: Option<(i32, i32)> = None;
+    let mut cluster_count = 0usize;
+
+    // Seed up to 4 world-habitat poo piles (plus a tight cluster of 3 within 640 units for Pass 3 tie-breaking)
+    // and up to 4 exhibit-habitat poo piles.
+    'seed: for y in 2..map_y.saturating_sub(2) {
+        for x in 2..map_x.saturating_sub(2) {
+            let tile = world.get_tile_ptr(x, y);
+            if tile == 0 {
+                continue;
+            }
+            if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 1) }) {
+                continue;
+            }
+            if get_from_memory::<u32>(tile + TILE_CENTRE_SLOT) != 0 {
+                continue;
+            }
+            if get_from_memory::<u8>(tile + TILE_FLAGS) & 0x04 != 0 {
+                continue;
+            }
+            let habitat = ztkeeper::call_slot_1(worker.0, SLOT_GET_HABITAT_FROM_TILE, tile);
+            if habitat == 0 {
+                continue;
+            }
+            let is_world = get_from_memory::<u8>(habitat + HABITAT_IS_WORLD) != 0;
+            let px = (x as i32) * 64 + 32;
+            let py = (y as i32) * 64 + 32;
+
+            let want_cluster = is_world
+                && cluster_count < 3
+                && match cluster_anchor {
+                    None => true,
+                    Some((ax, ay)) => {
+                        let dx = (px - ax).abs();
+                        let dy = (py - ay).abs();
+                        (dx > 0 || dy > 0) && dx <= 256 && dy <= 256 && !seeded.iter().any(|&(_, sx, sy, _, _)| sx == px && sy == py)
+                    }
+                };
+            let want_world = is_world
+                && !want_cluster
+                && world_count < 4
+                && !seeded.iter().any(|&(_, sx, sy, _, _)| (sx - px).abs() < 320 && (sy - py).abs() < 320);
+            let want_exhibit = !is_world
+                && exhibit_count < 4
+                && !seeded.iter().any(|&(_, sx, sy, _, _)| (sx - px).abs() < 256 && (sy - py).abs() < 256);
+
+            if !want_cluster && !want_world && !want_exhibit {
+                continue;
+            }
+
+            let pile = unsafe {
+                CREATE_SCENERY.hooked()(
+                    world_ptr as *const u32,
+                    dirt_type as u32 as *const u32,
+                    0,
+                    tile as *const u32,
+                    glam::IVec3::new(0x20, 0x20, 0),
+                )
+            } as u32;
+            if pile != 0 {
+                seeded.push((pile, px, py, habitat, is_world));
+                if want_cluster {
+                    if cluster_anchor.is_none() {
+                        cluster_anchor = Some((px, py));
+                    }
+                    cluster_count += 1;
+                } else if is_world {
+                    world_count += 1;
+                } else {
+                    exhibit_count += 1;
+                }
+                if cluster_count >= 3 && world_count >= 4 && exhibit_count >= 4 {
+                    break 'seed;
+                }
+            }
+        }
+    }
+
+    if seeded.is_empty() {
+        failures.push("could not seed any poo pile on the live zoo".to_string());
+        pin_rng(saved_rng);
+        live_support::destroy_standalone_maint(worker);
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    // Build >= 20 target positions across the zoo, including pile locations, midpoints, and offsets.
+    let mut positions: Vec<[i32; 2]> = seeded.iter().map(|&(_, x, y, _, _)| [x, y]).collect();
+    for pair in seeded.windows(2) {
+        positions.push([(pair[0].1 + pair[1].1) / 2, (pair[0].2 + pair[1].2) / 2]);
+    }
+    if let Some((ax, ay)) = cluster_anchor {
+        for &(dx, dy) in &[(64, 0), (-64, 64), (128, -128), (320, 192), (-256, -128), (512, 0)] {
+            positions.push([ax + dx, ay + dy]);
+        }
+    }
+    positions.push([(map_x as i32) * 32, (map_y as i32) * 32]);
+    positions.push([0, 0]);
+    positions.push([(map_x as i32) * 64, (map_y as i32) * 64]);
+    if positions.len() < 20 {
+        let (_, bx, by, _, _) = seeded[0];
+        let mut step = 1i32;
+        while positions.len() < 20 {
+            positions.push([bx + step * 96, by - step * 64]);
+            step += 1;
+        }
+    }
+
+    let mut habitats: Vec<u32> = vec![0];
+    if let Some(&(_, _, _, hab, _)) = seeded.iter().find(|&&(_, _, _, _, is_world)| is_world) {
+        habitats.push(hab);
+    }
+    if let Some(&(_, _, _, hab, _)) = seeded.iter().find(|&&(_, _, _, _, is_world)| !is_world) {
+        if !habitats.contains(&hab) {
+            habitats.push(hab);
+        }
+    }
+
+    let poo_name = VanillaString::from_bytes(b"objectsotherpoo");
+    let missing_name = VanillaString::from_bytes(b"__openzt_stage2_missing__");
+    let seeds = [1u32, 7, 42, 1337, 0x1234_5678, 0xdead_beef];
+
+    let mut non_empty_hits = 0usize;
+    let mut empty_hits = 0usize;
+    let mut total_checks = 0usize;
+    let mut tie_break_varied = false;
+
+    for &pos in &positions {
+        for in_exhibit in [false, true] {
+            for &habitat in &habitats {
+                let mut distinct_for_query: BTreeSet<u32> = BTreeSet::new();
+                for &seed in &seeds {
+                    pin_rng(seed);
+                    let vanilla_ent = unsafe {
+                        FIND_CLOSEST_ENTITY.vanilla()(
+                            worker.0 as *const i32,
+                            pos.as_ptr() as *const c_void,
+                            poo_name.as_ptr() as *const c_void,
+                            in_exhibit,
+                            habitat as *const c_void,
+                        )
+                    } as u32;
+                    let vanilla_rng = rng();
+
+                    pin_rng(seed);
+                    let hooked_ent = unsafe {
+                        FIND_CLOSEST_ENTITY.hooked()(
+                            worker.0 as *const i32,
+                            pos.as_ptr() as *const c_void,
+                            poo_name.as_ptr() as *const c_void,
+                            in_exhibit,
+                            habitat as *const c_void,
+                        )
+                    } as u32;
+                    let hooked_rng = rng();
+
+                    total_checks += 1;
+                    if vanilla_ent == 0 {
+                        empty_hits += 1;
+                    } else {
+                        non_empty_hits += 1;
+                        distinct_for_query.insert(vanilla_ent);
+                    }
+                    if vanilla_ent != hooked_ent || vanilla_rng != hooked_rng {
+                        failures.push(format!(
+                            "pos={pos:?} in_exhibit={in_exhibit} hab={habitat:#x} seed={seed:#x}: vanilla=({vanilla_ent:#x}, rng={vanilla_rng:#x}) != hooked=({hooked_ent:#x}, rng={hooked_rng:#x})"
+                        ));
+                    }
+                    if failures.len() >= 12 {
+                        break;
+                    }
+                }
+                if distinct_for_query.len() > 1 {
+                    tie_break_varied = true;
+                }
+                if failures.len() >= 12 {
+                    break;
+                }
+            }
+            if failures.len() >= 12 {
+                break;
+            }
+        }
+        if failures.len() >= 12 {
+            break;
+        }
+    }
+
+    // Empty case: far-away position beyond 3200 units from all piles (but small enough that dx^2 + dy^2 stays
+    // positive in signed 32-bit arithmetic) must return null and draw no rand().
+    {
+        let far_pos = [20_000i32, 20_000i32];
+        let seed = 0x55aa_1234u32;
+        for in_exhibit in [false, true] {
+            pin_rng(seed);
+            let vanilla_ent = unsafe {
+                FIND_CLOSEST_ENTITY.vanilla()(
+                    worker.0 as *const i32,
+                    far_pos.as_ptr() as *const c_void,
+                    poo_name.as_ptr() as *const c_void,
+                    in_exhibit,
+                    std::ptr::null(),
+                )
+            } as u32;
+            let vanilla_rng = rng();
+
+            pin_rng(seed);
+            let hooked_ent = unsafe {
+                FIND_CLOSEST_ENTITY.hooked()(
+                    worker.0 as *const i32,
+                    far_pos.as_ptr() as *const c_void,
+                    poo_name.as_ptr() as *const c_void,
+                    in_exhibit,
+                    std::ptr::null(),
+                )
+            } as u32;
+            let hooked_rng = rng();
+
+            if vanilla_ent != 0 || hooked_ent != 0 || vanilla_rng != seed || hooked_rng != seed {
+                failures.push(format!(
+                    "empty_far in_exhibit={in_exhibit}: vanilla=({vanilla_ent:#x}, rng={vanilla_rng:#x}), hooked=({hooked_ent:#x}, rng={hooked_rng:#x}), expected=(0, rng={seed:#x})"
+                ));
+            }
+        }
+    }
+
+    // Object list missing case: returns null and draws no rand().
+    {
+        let pos = positions[0];
+        let seed = 0x9988_7766u32;
+        for in_exhibit in [false, true] {
+            pin_rng(seed);
+            let vanilla_ent = unsafe {
+                FIND_CLOSEST_ENTITY.vanilla()(
+                    worker.0 as *const i32,
+                    pos.as_ptr() as *const c_void,
+                    missing_name.as_ptr() as *const c_void,
+                    in_exhibit,
+                    std::ptr::null(),
+                )
+            } as u32;
+            let vanilla_rng = rng();
+
+            pin_rng(seed);
+            let hooked_ent = unsafe {
+                FIND_CLOSEST_ENTITY.hooked()(
+                    worker.0 as *const i32,
+                    pos.as_ptr() as *const c_void,
+                    missing_name.as_ptr() as *const c_void,
+                    in_exhibit,
+                    std::ptr::null(),
+                )
+            } as u32;
+            let hooked_rng = rng();
+
+            if vanilla_ent != 0 || hooked_ent != 0 || vanilla_rng != seed || hooked_rng != seed {
+                failures.push(format!(
+                    "missing_list in_exhibit={in_exhibit}: vanilla=({vanilla_ent:#x}, rng={vanilla_rng:#x}), hooked=({hooked_ent:#x}, rng={hooked_rng:#x}), expected=(0, rng={seed:#x})"
+                ));
+            }
+        }
+    }
+
+    // 0x9c4000 (3200^2) cut-off case: place a single seeded world-habitat pile in an isolated custom object list
+    // and probe distances just inside, exactly at, and just outside 3200 units (axis-aligned and diagonal).
+    if let Some(&(pile, px, py, _, _)) = seeded.iter().find(|&&(_, _, _, _, is_world)| is_world).or_else(|| seeded.first()) {
+        let cutoff_name = VanillaString::from_bytes(b"__openzt_stage2_cutoff__");
+        unsafe { ADD_TO_OBJECT_LIST.hooked()(cutoff_name.as_ptr() as *const u8, pile) };
+
+        let cutoff_cases: [(&str, [i32; 2], u32); 5] = [
+            ("axis_inside_3199", [px + 3199, py], pile),
+            ("axis_exact_3200", [px + 3200, py], 0),
+            ("axis_outside_3201", [px + 3201, py], 0),
+            ("diag_inside_2262_2263", [px + 2262, py + 2263], pile),
+            ("diag_outside_2263_2263", [px + 2263, py + 2263], 0),
+        ];
+        let seed = 0x1357_2468u32;
+        for (label, probe_pos, expected) in cutoff_cases {
+            pin_rng(seed);
+            let vanilla_ent = unsafe {
+                FIND_CLOSEST_ENTITY.vanilla()(
+                    worker.0 as *const i32,
+                    probe_pos.as_ptr() as *const c_void,
+                    cutoff_name.as_ptr() as *const c_void,
+                    false,
+                    std::ptr::null(),
+                )
+            } as u32;
+            let vanilla_rng = rng();
+
+            pin_rng(seed);
+            let hooked_ent = unsafe {
+                FIND_CLOSEST_ENTITY.hooked()(
+                    worker.0 as *const i32,
+                    probe_pos.as_ptr() as *const c_void,
+                    cutoff_name.as_ptr() as *const c_void,
+                    false,
+                    std::ptr::null(),
+                )
+            } as u32;
+            let hooked_rng = rng();
+
+            if vanilla_ent != hooked_ent || hooked_ent != expected || vanilla_rng != hooked_rng {
+                failures.push(format!(
+                    "cutoff {label}: vanilla=({vanilla_ent:#x}, rng={vanilla_rng:#x}), hooked=({hooked_ent:#x}, rng={hooked_rng:#x}), expected={expected:#x}"
+                ));
+            }
+            if expected == 0 && hooked_rng != seed {
+                failures.push(format!("cutoff {label}: empty result unexpectedly drew rand() (rng {hooked_rng:#x} != {seed:#x})"));
+            }
+        }
+
+        unsafe { REMOVE_FROM_OBJECT_LIST.hooked()(cutoff_name.as_ptr() as *const u8, pile as i32) };
+    }
+
+    if non_empty_hits == 0 {
+        failures.push(format!("no query produced non-empty results (seeded {} piles)", seeded.len()));
+    }
+    if !tie_break_varied {
+        failures.push(format!("tie-breaking rand() draw never varied across seeds (cluster_count={cluster_count}, seeded={})", seeded.len()));
+    }
+
+    // Clean up all seeded poo piles, restore RNG, and destroy the standalone worker.
+    for &(pile, _, _, _, _) in &seeded {
+        super::world_effects::remove(pile);
+    }
+    pin_rng(saved_rng);
+    live_support::destroy_standalone_maint(worker);
+
+    tracing::info!(
+        "{test_name}: seeded {} piles (cluster={cluster_count}, world={world_count}, exhibit={exhibit_count}), {} positions, {total_checks} checks ({non_empty_hits} non-empty, {empty_hits} empty, tie_break_varied={tie_break_varied})",
+        seeded.len(),
+        positions.len(),
+    );
+    finish_test(test_name, failures, failure_log)
+}

@@ -6,7 +6,7 @@
 //! intercepts, comparing return values, call logs, and memory state across all 25 entries.
 
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
-use std::{ffi::c_void, sync::Mutex};
+use std::sync::Mutex;
 
 use openzt_detour::{
     generated::{
@@ -32,7 +32,6 @@ use openzt_detour::{
         ztunittype::GET_TRASH_TYPE as ZTUNITTYPE_GET_TRASH_TYPE,
     },
 };
-use retour::GenericDetour;
 
 use crate::{
     bfentity::set_bs_override,
@@ -57,8 +56,6 @@ const RVA_MSVC_RNG_SEED: u32 = 0x0023_8060;
 const RVA_TAG_ZTBUILDING: u32 = 0x0023_8680;
 const RVA_TAG_ZTMAINT: u32 = 0x0023_8780;
 const RVA_MAINT_TASK_LIST: u32 = 0x0023_8fa4;
-
-use openzt_detour::generated::ztmaint::FIND_CLOSEST_ENTITY as ZTMAINT_FIND_CLOSEST_ENTITY;
 
 const GOAL_VTABLE_SLOTS: usize = 34;
 const TYPE_VTABLE_SLOTS: usize = 0x24 / 4;
@@ -280,24 +277,21 @@ fn intercept_is_matching_entity_in_world(this: u32, name_ptr: u32, flag: u32) ->
     Some(res)
 }
 
-unsafe extern "thiscall" fn stub_find_closest_entity(
-    this: *const i32,
-    pos: *const c_void,
-    name_ptr: *const c_void,
+fn intercept_find_closest_entity(
+    this: u32,
+    pos: u32,
+    name_ptr: u32,
     in_exhibit: bool,
-    hab: *const c_void,
-) -> *const u32 {
-    let (this, pos, name_ptr) = (this as *const u32, pos as *const u32, name_ptr as *const u8);
+    hab: u32,
+) -> Option<u32> {
     let mut g = FAKE.lock().unwrap();
-    let name = String::from_utf8_lossy(&vanilla_string::object_bytes(name_ptr as u32)).into_owned();
+    let name = String::from_utf8_lossy(&vanilla_string::object_bytes(name_ptr)).into_owned();
     let res = g.closest_entity_result;
     g.calls.push(format!(
-        "findClosestEntity({:#x},pos_off={:#x},{name},{in_exhibit},{:#x})={res:#x}",
-        this as u32,
-        (pos as u32).wrapping_sub(this as u32),
-        hab as u32
+        "findClosestEntity({this:#x},pos_off={:#x},{name},{in_exhibit},{hab:#x})={res:#x}",
+        pos.wrapping_sub(this),
     ));
-    res as *const u32
+    Some(res)
 }
 
 // ---- RAII fixture helpers -------------------------------------------------------------------------------------------
@@ -322,9 +316,7 @@ impl Drop for GlobalGuard {
     }
 }
 
-struct InterceptGuard {
-    _detours: Vec<Box<dyn std::any::Any>>,
-}
+struct InterceptGuard;
 
 impl InterceptGuard {
     fn install(with_extra_detours: bool) -> Self {
@@ -335,31 +327,21 @@ impl InterceptGuard {
         *ztbuilding_intercept::USER_DATA_CHANGED.lock().unwrap() = Some(intercept_user_data_changed);
         *set_bs_override::HOOK.lock().unwrap() = Some(intercept_set_bs);
 
-        let mut detours: Vec<Box<dyn std::any::Any>> = Vec::new();
         if with_extra_detours {
             *ztmaint_intercept::IS_MATCHING_ENTITY_IN_WORLD.lock().unwrap() = Some(intercept_is_matching_entity_in_world);
-            unsafe {
-                let d2 = GenericDetour::new(
-                    ZTMAINT_FIND_CLOSEST_ENTITY.hooked(),
-                    stub_find_closest_entity
-                        as unsafe extern "thiscall" fn(*const i32, *const c_void, *const c_void, bool, *const c_void) -> *const u32,
-                )
-                .unwrap();
-                d2.enable().unwrap();
-                detours.push(Box::new(d2));
-            }
+            *ztmaint_intercept::FIND_CLOSEST_ENTITY.lock().unwrap() = Some(intercept_find_closest_entity);
         }
-        Self { _detours: detours }
+        Self
     }
 }
 
 impl Drop for InterceptGuard {
     fn drop(&mut self) {
-        self._detours.clear();
         *bfunit_intercept::GET_PATH_TO_TILE.lock().unwrap() = None;
         *bfunit_intercept::GO_TO_DEST_SUB.lock().unwrap() = None;
         *ztmaint_intercept::FINISH_TASK.lock().unwrap() = None;
         *ztmaint_intercept::IS_MATCHING_ENTITY_IN_WORLD.lock().unwrap() = None;
+        *ztmaint_intercept::FIND_CLOSEST_ENTITY.lock().unwrap() = None;
         *ztunit_intercept::FACE_TOWARD_TARGET.lock().unwrap() = None;
         *ztbuilding_intercept::USER_DATA_CHANGED.lock().unwrap() = None;
         *set_bs_override::HOOK.lock().unwrap() = None;

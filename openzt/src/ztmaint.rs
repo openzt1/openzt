@@ -23,13 +23,14 @@ use openzt_detour::generated::{
     bfentity::{GET_TILE as BFENTITY_GET_TILE, UPDATE as BFENTITY_UPDATE},
     bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
+    msvc_std::RAND as MSVC_RAND,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztfence::IS_WORTH_FIXING as ZTFENCE_IS_WORTH_FIXING,
     ztguest::F_ROUTINE,
     zthabitat::GET_NUM_ANIMALS_0 as ZTHABITAT_GET_NUM_ANIMALS,
     ztmaint::{
-        FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, INIT_STATUS_VARS, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE, LOAD, REMOVE_FROM_MAP,
-        SAVE, SET_NEW_TASK, UPDATE, UPDATE_GOALS,
+        FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, INIT_STATUS_VARS, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE, LOAD,
+        REMOVE_FROM_MAP, SAVE, SET_NEW_TASK, UPDATE, UPDATE_GOALS,
     },
     ztmainttaskpool::{CLEAR, GET_EVENTS, LISTEN},
     ztworldmgr::GET_OBJECT_LIST_OBJECTS as ZTWORLDMGR_GET_OBJECT_LIST_OBJECTS,
@@ -165,6 +166,8 @@ const ENTITY_POS_X_OFFSET: u32 = 0x114;
 const ENTITY_POS_Y_OFFSET: u32 = 0x118;
 /// Initial running minimum squared distance in `ZTMaint::findClosestEntity` (`3200^2`).
 const FIND_CLOSEST_INITIAL_DIST_SQ: i32 = 0x9c_4000;
+/// Distance slack added to the minimum distance in Pass 3 of `ZTMaint::findClosestEntity` (`DAT_00636180` = `640.0`).
+const FIND_CLOSEST_DIST_SLACK: f64 = 640.0;
 /// A fence's wear value `findFenceToFixOnTile` minimises.
 const FENCE_WEAR_OFFSET: u32 = 0x15c;
 /// Save versions that change what `load` reads.
@@ -175,6 +178,46 @@ mod save_version {
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
+}
+
+/// Computes `sqrt(dist_sq) + slack` on the x87 FPU stack (`FILD` -> `FSQRT` -> `FADD` -> `FSTP`),
+/// matching vanilla's rounding at whatever precision the FPU control word selects (single precision in-game).
+fn x87_sqrt_plus(dist_sq: i32, slack: f64) -> f64 {
+    let mut out = 0.0f64;
+    unsafe {
+        std::arch::asm!(
+            "fild dword ptr [{dist_sq}]",
+            "fsqrt",
+            "fadd qword ptr [{slack}]",
+            "fstp qword ptr [{out}]",
+            dist_sq = in(reg) &dist_sq,
+            slack = in(reg) &slack,
+            out = in(reg) &mut out,
+            out("st(0)") _, out("st(1)") _,
+            options(nostack),
+        );
+    }
+    out
+}
+
+/// Computes `sqrt(dist_sq) < threshold` on the x87 FPU stack (`FILD` -> `FSQRT` -> `FCOMP` -> `FNSTSW AX`),
+/// testing the x87 C0 flag (`AH & 1`, i.e. `AX & 0x0100`) exactly as vanilla's `findClosestEntity` does.
+fn x87_sqrt_lt(dist_sq: i32, threshold: f64) -> bool {
+    let status: u16;
+    unsafe {
+        std::arch::asm!(
+            "fild dword ptr [{dist_sq}]",
+            "fsqrt",
+            "fcomp qword ptr [{threshold}]",
+            "fnstsw ax",
+            dist_sq = in(reg) &dist_sq,
+            threshold = in(reg) &threshold,
+            out("ax") status,
+            out("st(0)") _, out("st(1)") _,
+            options(nostack),
+        );
+    }
+    (status & 0x0100) != 0
 }
 
 /// A `vector<bool>` in vanilla memory, as the four words `{begin word pointer, begin bit offset, end word pointer,
@@ -497,6 +540,40 @@ impl ZTMaint {
         (filtered, best_dist_sq)
     }
 
+    /// `ZTMaint::findClosestEntity` (`0x0060c2ca`): gathers candidates through passes 1 and 2 via
+    /// [`Self::gather_candidates`], then in pass 3 keeps every candidate whose x87 square-root distance to `pos` is
+    /// strictly below `sqrt(min_dist_sq) + 640.0` (`DAT_00636180`), and returns `final_candidates[rand() % count]`
+    /// (drawing from `msvc_std::rand` only when the candidate set is non-empty). Returns `0` when no candidate passes.
+    ///
+    /// Vanilla holds all three intermediate lists in stack-local `PoolAlloc`-backed `std::vector<u32>`s that never
+    /// escape this function and are freed before returning; Rust `Vec<u32>`s are used here instead.
+    pub fn find_closest_entity(self, pos: *const i32, name: *const u8, in_exhibit: bool, habitat: u32) -> u32 {
+        let (filtered, best_dist_sq) = self.gather_candidates(pos, name, in_exhibit, habitat);
+        if filtered.is_empty() {
+            return 0;
+        }
+        let threshold = x87_sqrt_plus(best_dist_sq, FIND_CLOSEST_DIST_SLACK);
+        let mut final_candidates: Vec<u32> = Vec::with_capacity(filtered.len());
+        for entity in filtered {
+            let pos_x: i32 = get_from_memory(pos as u32);
+            let pos_y: i32 = get_from_memory((pos as u32).wrapping_add(4));
+            let ent_x: i32 = get_from_memory(entity + ENTITY_POS_X_OFFSET);
+            let ent_y: i32 = get_from_memory(entity + ENTITY_POS_Y_OFFSET);
+            let dx = pos_x.wrapping_sub(ent_x);
+            let dy = pos_y.wrapping_sub(ent_y);
+            let dist_sq = dx.wrapping_mul(dx).wrapping_add(dy.wrapping_mul(dy));
+            if x87_sqrt_lt(dist_sq, threshold) {
+                final_candidates.push(entity);
+            }
+        }
+        if final_candidates.is_empty() {
+            return 0;
+        }
+        let draw = unsafe { MSVC_RAND.hooked()() } as i32;
+        let idx = (draw % (final_candidates.len() as i32)) as usize;
+        final_candidates[idx]
+    }
+
     /// `ZTMaint::isMatchingEntityInWorld` (`0x004a2408`): checks whether any entity matching the named object list
     /// exists in the world, additionally scanning the world's entity vector for un-targeted `ZTFood` entities on
     /// in-zoo tiles in a world habitat or animal-free habitat when `name == "objectsotherpoo"`. When `param_2` is
@@ -816,6 +893,23 @@ mod maint_detours {
         u32::from(ZTMaint(this as u32).is_matching_entity_in_world(name, low_byte_bool(param_2)))
     }
 
+    #[detour(FIND_CLOSEST_ENTITY)]
+    unsafe extern "thiscall" fn find_closest_entity(
+        this: *const i32,
+        pos: *const c_void,
+        name: *const c_void,
+        in_exhibit: bool,
+        habitat: *const c_void,
+    ) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(result) = (*super::live_support::intercept::FIND_CLOSEST_ENTITY.lock().unwrap())
+            .and_then(|hook| hook(this as u32, pos as u32, name as u32, in_exhibit, habitat as u32))
+        {
+            return result as *const u32;
+        }
+        ZTMaint(this as u32).find_closest_entity(pos as *const i32, name as *const u8, in_exhibit, habitat as u32) as *const u32
+    }
+
     #[detour(REMOVE_FROM_MAP)]
     unsafe extern "thiscall" fn remove_from_map(this: *const i32, param: bool) {
         ZTMaint(this as u32).remove_from_map(param);
@@ -890,6 +984,10 @@ mod maint_detours {
 
         pub(crate) fn is_matching_entity_in_world(this: u32, name: *const u8, param_2: u32) -> u32 {
             unsafe { super::IS_MATCHING_ENTITY_IN_WORLD_DETOUR.call(this as *const i32, name, param_2) }
+        }
+
+        pub(crate) fn find_closest_entity(this: u32, pos: *const c_void, name: *const c_void, in_exhibit: bool, habitat: *const c_void) -> *const u32 {
+            unsafe { super::FIND_CLOSEST_ENTITY_DETOUR.call(this as *const i32, pos, name, in_exhibit, habitat) }
         }
 
         pub(crate) fn remove_from_map(this: u32, param: bool) {
@@ -997,5 +1095,6 @@ pub(crate) mod live_support {
         pub static FINISH_TASK: Mutex<Option<fn(u32) -> bool>> = Mutex::new(None);
         pub static IS_TARGETED: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
         pub static IS_MATCHING_ENTITY_IN_WORLD: Mutex<Option<fn(u32, u32, u32) -> Option<bool>>> = Mutex::new(None);
+        pub static FIND_CLOSEST_ENTITY: Mutex<Option<fn(u32, u32, u32, bool, u32) -> Option<u32>>> = Mutex::new(None);
     }
 }
