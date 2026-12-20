@@ -592,6 +592,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTWORLDMGR_REAL_ZOO_PLACEMENT_AND_FENCE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_real_zoo_placement_and_fence_live_test },
             RegisteredTest { name: "ZTWORLDMGR_REAL_ZOO_UPDATE_AND_MEMBERSHIP_LIVE", run: tests::bfworldmgr::run_ztworldmgr_real_zoo_update_and_membership_live_test },
             RegisteredTest { name: "BFWORLDMGR_LOAD_FUZZ_LIVE", run: tests::bfworldmgr::run_bfworldmgr_load_fuzz_live_test },
+            RegisteredTest { name: "ZTWORLDMGR_GAWK_SCENERY_STORE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_gawk_scenery_store_live_test },
             RegisteredTest { name: "BFPATHFINDER_STORAGE", run: tests::bfpathfinder::run_bfpathfinder_storage_test },
             RegisteredTest { name: "BFPATHFINDER_MAKE_ID", run: tests::bfpathfinder::run_bfpathfinder_make_id_test },
             RegisteredTest { name: "BFPATHFINDER_FAILURE_CACHE", run: tests::bfpathfinder::run_bfpathfinder_failure_cache_test },

@@ -354,8 +354,6 @@ const MAP_HEIGHT: u32 = 0x30;
 const TILE_SIZE: u32 = 0x8c;
 const TYPE_HAS_TRICKS: u32 = 0x6f;
 const TYPE_GAWK_VALUE: u32 = 0x120;
-/// `DAT_00639098`: the world's gawk scenery list.
-const GAWK_LIST_RVA: u32 = crate::ztworld::mgr::statics::GAWK_SCENERY_LIST_RVA;
 const HABITAT_MGR_SNAPSHOT_BYTES: u32 = 0x100;
 
 fn word(address: u32) -> u32 {
@@ -385,16 +383,10 @@ fn entity_count(tile: u32) -> u32 {
 
 /// The gawk list's entity words, with `this` shown as `1`.
 fn gawk_list(this: u32) -> Vec<u32> {
-    let head = word(get_module_base("zoo.exe") as u32 + GAWK_LIST_RVA);
-    if head == 0 {
-        return Vec::new();
-    }
-    let (mut node, mut values) = (word(head), Vec::new());
-    while node != head && values.len() < 100_000 {
-        values.push(if word(node + 8) == this { 1 } else { word(node + 8) });
-        node = word(node);
-    }
-    values
+    crate::ztworld::mgr::stores::gawk_scenery::snapshot()
+        .into_iter()
+        .map(|v| if v == this { 1 } else { v })
+        .collect()
 }
 
 /// Everything a map-path call can change that the test can read: the tiles around `tile`, the gawk list, the habitat

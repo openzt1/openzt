@@ -64,9 +64,8 @@ use crate::vanilla_rbtree;
 use crate::vanilla_string::{self, VanillaString};
 use crate::vanilla_vector::VanillaVector;
 use crate::write_live;
-use crate::ztworld::mgr::statics::{
-    zoo_base, COUNTER_MAP_RVA, GAWK_SCENERY_LIST_RVA, GLOBAL_ZTGAMEMGR_RVA, PARTICIPANT_LIST_HEAD_RVA,
-};
+use crate::ztworld::mgr::statics::{zoo_base, COUNTER_MAP_RVA, GLOBAL_ZTGAMEMGR_RVA, PARTICIPANT_LIST_HEAD_RVA};
+use crate::ztworld::mgr::stores::gawk_scenery;
 use crate::ztworld::mgr::{BFWorldMgr, ZTWorldMgr};
 
 // ---------------------------------------------------------------------------
@@ -87,7 +86,6 @@ const GLOBAL_ZTAWARDMGR_RVA: u32 = 0x0023_90e8;
 const MAX_SAVE_STRING_LEN: u32 = 0x1000;
 const WATER_EFFECT_COUNT: u32 = 100;
 const WATER_EFFECT_ENTRY_SIZE: u32 = 8;
-const LIST_NODE_SIZE: u32 = 12;
 const STRING_MAP_KEY_OFFSET: u32 = 0x10;
 const STRING_MAP_VALUE_OFFSET: u32 = 0x1c;
 
@@ -357,27 +355,15 @@ unsafe fn call_null_startup() {
 ///
 /// Stays inline (not detoured): Ghidra xrefs confirm its only caller is `ZTWorldMgr::initAfterLoad` (`0x004534e6`), which is already ported.
 pub(crate) unsafe fn prune_gawk_scenery() {
-    let head: u32 = get_from_memory(zoo_base() + GAWK_SCENERY_LIST_RVA);
-    if head == 0 {
-        return;
-    }
-    let mut node: u32 = get_from_memory(head);
-    while node != head && node != 0 {
-        let next: u32 = get_from_memory(node);
-        let entity: u32 = get_from_memory(node + 8);
-        if entity != 0 {
-            let tile = unsafe { BFENTITY_GET_TILE.hooked()(entity as *const u32) } as u32;
-            let in_zoo = low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 1) });
-            let flags: u8 = get_from_memory(tile + BFTILE_FLAGS_0X85_OFFSET);
-            if !in_zoo || (flags & BFTILE_EXTERIOR_FLAG_MASK) != 0 {
-                let prev: u32 = get_from_memory(node + 4);
-                save_to_memory(prev, next);
-                save_to_memory(next + 4, prev);
-                unsafe { POOL_DEALLOCATE.original()(node as *const u32, LIST_NODE_SIZE) };
-            }
+    gawk_scenery::retain(|entity| {
+        if entity == 0 {
+            return true;
         }
-        node = next;
-    }
+        let tile = unsafe { BFENTITY_GET_TILE.hooked()(entity as *const u32) } as u32;
+        let in_zoo = low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 1) });
+        let flags: u8 = get_from_memory(tile + BFTILE_FLAGS_0X85_OFFSET);
+        in_zoo && (flags & BFTILE_EXTERIOR_FLAG_MASK) == 0
+    });
 }
 
 /// Destroys the `std::string` key of a counter-map node at `node + 0x10`.
@@ -861,6 +847,9 @@ impl ZTWorldMgr {
         // Clear ambient_effects (+0x20c) keeping its existing buffer.
         let amb_start = self.ambient_effects_start;
         write_live!(self, ambient_effects_end, amb_start);
+
+        // Reset Rust-owned world stores.
+        gawk_scenery::clear();
     }
 
     /// `ZTWorldMgr::loadTypes` (`0x004bf19a`).

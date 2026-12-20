@@ -112,6 +112,29 @@ pub fn assign(dst_sentinel: u32, src_sentinel: u32) {
     }
 }
 
+/// Assigns `values` into `dst_sentinel`, matching MSVC `std::list<u32>::operator=`: overwrites
+/// existing destination nodes in place, erases any excess destination nodes, and appends any
+/// remaining values via [`push_back`].
+pub fn assign_slice(dst_sentinel: u32, values: &[u32]) {
+    let mut dst_node: u32 = get_from_memory(dst_sentinel);
+    let mut iter = values.iter().copied();
+    while dst_node != dst_sentinel {
+        let Some(val) = iter.next() else {
+            break;
+        };
+        save_to_memory(dst_node + NODE_VALUE_OFFSET, val);
+        dst_node = get_from_memory(dst_node);
+    }
+    while dst_node != dst_sentinel {
+        let next: u32 = get_from_memory(dst_node);
+        unlink_and_free(dst_node);
+        dst_node = next;
+    }
+    for val in iter {
+        push_back(dst_sentinel, val);
+    }
+}
+
 /// A vanilla list over any node size, identified by its sentinel and the freelist its nodes come from. Nothing here
 /// allocates: erased nodes go back onto `freelist_rva`'s head exactly as vanilla's erase leaves them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

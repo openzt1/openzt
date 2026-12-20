@@ -45,9 +45,10 @@ use crate::vanilla_rbtree;
 use crate::vanilla_string::{c_string_bytes, object_bytes, objects_equal, VanillaString};
 use crate::vanilla_vector;
 use crate::ztworld::mgr::statics::{
-    lcg_next, zoo_base, BUILDING_MAP_RVA, GAWK_SCENERY_LIST_RVA, GLOBAL_ZTGAMEMGR_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA,
-    GRANDSTAND_KEY_RVA, OBJECT_LISTS_MAP_RVA, SATISFIERS_RVA,
+    lcg_next, zoo_base, BUILDING_MAP_RVA, GLOBAL_ZTGAMEMGR_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA, GRANDSTAND_KEY_RVA,
+    OBJECT_LISTS_MAP_RVA, SATISFIERS_RVA,
 };
+use crate::ztworld::mgr::stores::gawk_scenery;
 
 /// Module-local static data RVAs in `zoo.exe` (Ghidra VA minus `0x0040_0000`).
 const CAST_ZTGUEST_RVA: u32 = 0x0023_8700;
@@ -413,8 +414,7 @@ pub unsafe fn add_to_gawk_scenery_list(entity_ptr: i32) -> bool {
         let tile = unsafe { GET_TILE.hooked()(entity_ptr as *const u32) };
         let in_zoo = unsafe { IS_IN_ZOO.hooked()(tile as *const u32, 1) };
         if low_byte_bool(in_zoo) {
-            let sentinel: u32 = get_from_memory(zoo_base() + GAWK_SCENERY_LIST_RVA);
-            vanilla_list::push_back(sentinel, entity_ptr as u32);
+            gawk_scenery::push(entity_ptr as u32);
         }
     }
     true
@@ -422,20 +422,13 @@ pub unsafe fn add_to_gawk_scenery_list(entity_ptr: i32) -> bool {
 
 /// Ports `ZTWorldMgr::getGawkScenery` (`0x00427fd9`).
 pub fn get_gawk_scenery(out_list_ptr: u32) {
-    let gawk_list_addr = zoo_base() + GAWK_SCENERY_LIST_RVA;
-    if out_list_ptr == gawk_list_addr {
-        return;
-    }
-    let src_sentinel: u32 = get_from_memory(gawk_list_addr);
-    let dst_sentinel: u32 = get_from_memory(out_list_ptr);
-    vanilla_list::assign(dst_sentinel, src_sentinel);
+    gawk_scenery::assign_to_vanilla_list(out_list_ptr);
 }
 
 /// Ports `ZTWorldMgr::removeFromGawkSceneryList` (`0x0050059c`).
 pub fn remove_from_gawk_scenery_list(entity_ptr: *const i32) -> u32 {
     if !entity_ptr.is_null() {
-        let sentinel: u32 = get_from_memory(zoo_base() + GAWK_SCENERY_LIST_RVA);
-        vanilla_list::remove_matching(sentinel, entity_ptr as u32);
+        gawk_scenery::remove_all(entity_ptr as u32);
     }
     1
 }

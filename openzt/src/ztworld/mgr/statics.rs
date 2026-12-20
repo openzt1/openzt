@@ -23,6 +23,9 @@ pub(crate) const GRANDSTAND_KEY_RVA: u32 = 0x0023_9070;
 /// `DAT_00639080`: need names (`std::vector<std::string>`, filled by `ZTBuildingType::pushSatisfier`).
 pub(crate) const SATISFIERS_RVA: u32 = 0x0023_9080;
 /// `DAT_00639098`: global gawk scenery list (`std::list<BFEntity*>`).
+/// Replaced in production by [`crate::ztworld::mgr::stores::gawk_scenery`]; kept for the
+/// test-only vanilla backend and live comparison tests.
+#[cfg_attr(not(feature = "reimplementation-tests"), allow(dead_code))]
 pub(crate) const GAWK_SCENERY_LIST_RVA: u32 = 0x0023_9098;
 /// `DAT_006394d0`: water effect tile-recount accumulator (`i32`, milliseconds).
 pub(crate) const WATER_RECOUNT_TIMER_RVA: u32 = 0x0023_94d0;

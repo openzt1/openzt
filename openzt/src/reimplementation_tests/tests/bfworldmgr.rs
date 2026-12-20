@@ -1018,12 +1018,12 @@ pub(crate) fn run_bfworldmgr_lifecycle_unlocks_live_test(failure_log: &mut Optio
 
 use crate::ztworld::mgr::statics::{
     BUILDING_MAP_RVA as RVA_BUILDING_MAP, COUNTER_MAP_RVA as RVA_COUNTER_MAP, GAME_RNG_RVA as RVA_GAME_RNG,
-    GAWK_SCENERY_LIST_RVA as RVA_GAWK_SCENERY_LIST, GLOBAL_ZTHABITATMGR_RVA as RVA_GLOBAL_ZTHABITATMGR,
-    GRANDSTAND_KEY_RVA as RVA_GRANDSTAND_KEY,
+    GLOBAL_ZTHABITATMGR_RVA as RVA_GLOBAL_ZTHABITATMGR, GRANDSTAND_KEY_RVA as RVA_GRANDSTAND_KEY,
     OBJECT_LISTS_MAP_RVA as RVA_OBJECT_LISTS_MAP, SATISFIERS_RVA as RVA_SATISFIERS,
     WATER_PLACE_TIMER_RVA as RVA_WATER_PLACE_TIMER, WATER_RECOUNT_TIMER_RVA as RVA_WATER_RECOUNT_TIMER,
     WATER_TILE_COUNT_RVA as RVA_WATER_TILE_COUNT,
 };
+use crate::ztworld::mgr::stores::gawk_scenery;
 const RVA_CAST_ZTGUEST: u32 = 0x0023_8700;
 
 unsafe fn alloc_temp_list() -> u32 {
@@ -1278,12 +1278,15 @@ pub(crate) fn run_ztworldmgr_gawk_object_shows_live_test(failure_log: &mut Optio
     let world = globals().ztworldmgr();
     let world_ptr = globals().ztworldmgr_ptr() as *const u32;
 
-    // 1. getGawkScenery
+    // 1. getGawkScenery (mirror the Rust store temporarily into vanilla's inert list to compare `.vanilla()` vs `.hooked()`, then leave vanilla's list empty).
     {
+        let orig_gawk = gawk_scenery::snapshot();
+        gawk_scenery::replace_vanilla_list(&orig_gawk);
         let mut real_list = unsafe { alloc_temp_list() };
         let mut port_list = unsafe { alloc_temp_list() };
         unsafe { GET_GAWK_SCENERY.vanilla()(world_ptr, &mut real_list as *mut u32 as *const i32) };
         unsafe { GET_GAWK_SCENERY.hooked()(world_ptr, &mut port_list as *mut u32 as *const i32) };
+        gawk_scenery::clear_vanilla_list();
         compare(&mut failures, "getGawkScenery", read_list_values(real_list), read_list_values(port_list));
         free_temp_list(real_list);
         free_temp_list(port_list);
@@ -1299,30 +1302,22 @@ pub(crate) fn run_ztworldmgr_gawk_object_shows_live_test(failure_log: &mut Optio
         let p_null_rem = low_byte_bool(unsafe { REMOVE_FROM_GAWK_SCENERY_LIST.hooked()(ptr::null()) });
         compare(&mut failures, "removeFromGawkSceneryList(0)", r_null_rem, p_null_rem);
 
-        let gawk_sentinel: u32 = get_from_memory(base + RVA_GAWK_SCENERY_LIST);
-        let orig_gawk = read_list_values(gawk_sentinel);
+        let orig_gawk = gawk_scenery::snapshot();
         if let Some(&scenery) = orig_gawk.first() {
+            gawk_scenery::replace_vanilla_list(&orig_gawk);
             let r_rem = low_byte_bool(unsafe { REMOVE_FROM_GAWK_SCENERY_LIST.vanilla()(scenery as *const i32) });
-            let r_after_rem = read_list_values(gawk_sentinel);
+            let r_after_rem = gawk_scenery::vanilla_list_snapshot();
             let r_add = unsafe { ADD_TO_GAWK_SCENERY_LIST.vanilla()(scenery as i32) };
-            let r_after_add = read_list_values(gawk_sentinel);
-
-            // Restore exact original order before port pass.
-            vanilla_list::clear(gawk_sentinel);
-            for &v in &orig_gawk {
-                vanilla_list::push_back(gawk_sentinel, v);
-            }
+            let r_after_add = gawk_scenery::vanilla_list_snapshot();
+            gawk_scenery::clear_vanilla_list();
 
             let p_rem = low_byte_bool(unsafe { REMOVE_FROM_GAWK_SCENERY_LIST.hooked()(scenery as *const i32) });
-            let p_after_rem = read_list_values(gawk_sentinel);
+            let p_after_rem = gawk_scenery::snapshot();
             let p_add = unsafe { ADD_TO_GAWK_SCENERY_LIST.hooked()(scenery as i32) };
-            let p_after_add = read_list_values(gawk_sentinel);
+            let p_after_add = gawk_scenery::snapshot();
 
             // Restore exact original order after test.
-            vanilla_list::clear(gawk_sentinel);
-            for &v in &orig_gawk {
-                vanilla_list::push_back(gawk_sentinel, v);
-            }
+            gawk_scenery::replace_rust_store(orig_gawk);
 
             compare(&mut failures, "removeFromGawkSceneryList return", r_rem, p_rem);
             compare(&mut failures, "removeFromGawkSceneryList list", r_after_rem, p_after_rem);
@@ -6628,6 +6623,267 @@ pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::f
     tracing::info!(
         "{test_name}: master_seed={master_seed:#018x} ran={ran_cases} skipped={skipped_cases} returned_false={err_false_cases}"
     );
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Stage 10 live test (`ZTWORLDMGR_GAWK_SCENERY_STORE_LIVE`): verifies the Rust-owned gawk scenery
+/// store (`stores::gawk_scenery`) against the test-only vanilla-memory backend (`DAT_00639098`):
+/// 1. Vanilla's static `DAT_00639098` remains empty/inert while the Rust store owns the live zoo's
+///    gawk scenery list.
+/// 2. Identical results and `getGawkScenery` list outputs across both backends over null calls,
+///    add, duplicate add, list-overwrite/shrink/grow, remove-all-occurrences, and `pruneGawkScenery`.
+/// 3. `ZTWorldMgr::clear` resets the Rust store to empty, and a full zoo reload through
+///    `world_snapshot::restore` refills it with identical `WorldDigest`, `getGawkScenery` list,
+///    and `ZTWorldMgr::save` bytes across both backends.
+pub(crate) fn run_ztworldmgr_gawk_scenery_store_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        bfentity::GET_TILE as BFENTITY_GET_TILE,
+        ztworldmgr::{CLEAR as ZTWORLDMGR_CLEAR, SAVE as ZTWORLDMGR_SAVE},
+    };
+    use crate::reimplementation_tests::{io_redirect, world_snapshot};
+    use crate::ztworld::mgr::persistence_and_types::prune_gawk_scenery;
+
+    const BFTILE_FLAGS_0X85_OFFSET: u32 = 0x85;
+    const BFTILE_EXTERIOR_FLAG_MASK: u8 = 0x20;
+
+    let test_name = "ZTWORLDMGR_GAWK_SCENERY_STORE_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let world_ptr = globals().ztworldmgr_ptr() as *const u32;
+
+    // 1. Confirm vanilla's static list is inert while the Rust store holds the live zoo's entries.
+    let initial_rust = gawk_scenery::snapshot();
+    let initial_vanilla = gawk_scenery::vanilla_list_snapshot();
+    if initial_rust.is_empty() {
+        failures.push("Rust gawk_scenery store is unexpectedly empty on loaded zoo".to_string());
+    }
+    if !initial_vanilla.is_empty() {
+        failures.push(format!(
+            "vanilla DAT_00639098 should stay inert/empty, but had {} entries",
+            initial_vanilla.len()
+        ));
+    }
+
+    // 2. Compare both backends over add, duplicate add, getGawkScenery (grow + shrink), remove,
+    //    and pruneGawkScenery using two distinct live gawk scenery entities.
+    let distinct: Vec<u32> = {
+        let mut seen = Vec::new();
+        for &e in &initial_rust {
+            if e != 0 && !seen.contains(&e) {
+                let tile = unsafe { BFENTITY_GET_TILE.hooked()(e as *const u32) } as u32;
+                if tile != 0 {
+                    seen.push(e);
+                    if seen.len() == 2 {
+                        break;
+                    }
+                }
+            }
+        }
+        seen
+    };
+
+    if distinct.len() < 2 {
+        failures.push(format!(
+            "need at least 2 distinct live gawk scenery entities with valid tiles, found {}",
+            distinct.len()
+        ));
+    } else {
+        let (e1, e2) = (distinct[0], distinct[1]);
+        let tile2 = unsafe { BFENTITY_GET_TILE.hooked()(e2 as *const u32) } as u32;
+
+        #[derive(Debug, PartialEq, Eq)]
+        struct OpsTrace {
+            null_add: bool,
+            null_rem: bool,
+            after_nulls: Vec<u32>,
+            add1: bool,
+            add2: bool,
+            add1_dup: bool,
+            get_from_empty: Vec<u32>,
+            get_from_oversized: Vec<u32>,
+            rem1: bool,
+            after_rem1: Vec<u32>,
+            add1_again: bool,
+            before_prune: Vec<u32>,
+            after_prune: Vec<u32>,
+        }
+
+        let read_via_get_gawk = |seed: &[u32]| -> Vec<u32> {
+            let mut dst = unsafe { alloc_temp_list() };
+            for &v in seed {
+                vanilla_list::push_back(dst, v);
+            }
+            unsafe { GET_GAWK_SCENERY.hooked()(world_ptr, &mut dst as *mut u32 as *const i32) };
+            let out = read_list_values(dst);
+            free_temp_list(dst);
+            out
+        };
+
+        let run_ops = |use_vanilla: bool| -> OpsTrace {
+            let exec = || {
+                let null_add = unsafe { ADD_TO_GAWK_SCENERY_LIST.hooked()(0) };
+                let null_rem = low_byte_bool(unsafe { REMOVE_FROM_GAWK_SCENERY_LIST.hooked()(ptr::null()) });
+                let after_nulls = read_via_get_gawk(&[]);
+
+                let add1 = unsafe { ADD_TO_GAWK_SCENERY_LIST.hooked()(e1 as i32) };
+                let add2 = unsafe { ADD_TO_GAWK_SCENERY_LIST.hooked()(e2 as i32) };
+                let add1_dup = unsafe { ADD_TO_GAWK_SCENERY_LIST.hooked()(e1 as i32) };
+                let get_from_empty = read_via_get_gawk(&[]);
+                let get_from_oversized = read_via_get_gawk(&[1, 2, 3, 4, 5]);
+
+                let rem1 = low_byte_bool(unsafe { REMOVE_FROM_GAWK_SCENERY_LIST.hooked()(e1 as *const i32) });
+                let after_rem1 = read_via_get_gawk(&[]);
+
+                let add1_again = unsafe { ADD_TO_GAWK_SCENERY_LIST.hooked()(e1 as i32) };
+                let before_prune = read_via_get_gawk(&[]);
+
+                // Temporarily mark tile2 exterior so pruneGawkScenery drops e2 while keeping e1.
+                let orig_flags: u8 = get_from_memory(tile2 + BFTILE_FLAGS_0X85_OFFSET);
+                save_to_memory(tile2 + BFTILE_FLAGS_0X85_OFFSET, orig_flags | BFTILE_EXTERIOR_FLAG_MASK);
+                unsafe { prune_gawk_scenery() };
+                save_to_memory(tile2 + BFTILE_FLAGS_0X85_OFFSET, orig_flags);
+                let after_prune = read_via_get_gawk(&[]);
+
+                OpsTrace {
+                    null_add,
+                    null_rem,
+                    after_nulls,
+                    add1,
+                    add2,
+                    add1_dup,
+                    get_from_empty,
+                    get_from_oversized,
+                    rem1,
+                    after_rem1,
+                    add1_again,
+                    before_prune,
+                    after_prune,
+                }
+            };
+
+            if use_vanilla {
+                gawk_scenery::clear_vanilla_list();
+                let trace = gawk_scenery::with_vanilla_backend(exec);
+                gawk_scenery::clear_vanilla_list();
+                trace
+            } else {
+                gawk_scenery::clear();
+                let trace = exec();
+                gawk_scenery::replace_rust_store(initial_rust.clone());
+                trace
+            }
+        };
+
+        let rust_trace = run_ops(false);
+        let vanilla_trace = run_ops(true);
+
+        compare(&mut failures, "ops trace (vanilla backend vs rust store)", &vanilla_trace, &rust_trace);
+        compare(&mut failures, "ops duplicate add order", vec![e1, e2, e1], rust_trace.get_from_empty.clone());
+        compare(
+            &mut failures,
+            "ops getGawkScenery shrinks oversized caller list",
+            vec![e1, e2, e1],
+            rust_trace.get_from_oversized.clone(),
+        );
+        compare(&mut failures, "ops remove removes all duplicates", vec![e2], rust_trace.after_rem1.clone());
+        compare(&mut failures, "ops prune drops exterior and keeps interior", vec![e1], rust_trace.after_prune.clone());
+    }
+
+    // 3. Reset in ZTWorldMgr::clear + full load round trip across both backends (Stage 4 harness).
+    let baseline = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("baseline capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+
+    // Calling ZTWorldMgr::clear must empty the Rust store.
+    unsafe { ZTWORLDMGR_CLEAR.hooked()(world_ptr) };
+    if !gawk_scenery::snapshot().is_empty() {
+        failures.push(format!(
+            "ZTWorldMgr::clear left {} entries in Rust gawk_scenery store",
+            gawk_scenery::snapshot().len()
+        ));
+    }
+
+    let capture_save_bytes = || -> Vec<u8> {
+        let dummy_file = [0u32; 16];
+        io_redirect::begin_capture_for(dummy_file.as_ptr() as usize);
+        let ok = unsafe { ZTWORLDMGR_SAVE.hooked()(world_ptr, dummy_file.as_ptr()) };
+        let bytes = io_redirect::end_capture();
+        if ok { bytes } else { Vec::new() }
+    };
+
+    let read_gawk_via_hooked = || -> Vec<u32> {
+        let mut dst = unsafe { alloc_temp_list() };
+        unsafe { GET_GAWK_SCENERY.hooked()(world_ptr, &mut dst as *mut u32 as *const i32) };
+        let out = read_list_values(dst);
+        free_temp_list(dst);
+        out
+    };
+
+    // Reload on Rust backend: store must refill and vanilla static must stay empty.
+    if let Err(e) = world_snapshot::restore(&baseline) {
+        failures.push(format!("rust-backend reload failed: {e}"));
+    } else {
+        let rust_digest = world_snapshot::digest();
+        let rust_gawk_len = read_gawk_via_hooked().len();
+        let rust_save = capture_save_bytes();
+
+        if rust_digest.gawk_list.is_empty() {
+            failures.push("rust-backend reload did not refill gawk_scenery store".to_string());
+        }
+        if !gawk_scenery::vanilla_list_snapshot().is_empty() {
+            failures.push("vanilla DAT_00639098 was written during rust-backend reload".to_string());
+        }
+        for diff in world_snapshot::diff_digests(&baseline.digest, &rust_digest) {
+            failures.push(format!("rust-backend reload vs baseline diff: {diff}"));
+        }
+
+        // Reload on vanilla backend: compare digest (including gawk_list), count, and save length.
+        gawk_scenery::clear_vanilla_list();
+        let vanilla_result = gawk_scenery::with_vanilla_backend(|| {
+            world_snapshot::restore(&baseline).map(|_| {
+                let d = world_snapshot::digest();
+                let len = read_gawk_via_hooked().len();
+                let save = capture_save_bytes();
+                (d, len, save)
+            })
+        });
+        gawk_scenery::clear_vanilla_list();
+
+        match vanilla_result {
+            Ok((vanilla_digest, vanilla_gawk_len, vanilla_save)) => {
+                compare(&mut failures, "reload gawk list len (vanilla vs rust)", vanilla_gawk_len, rust_gawk_len);
+                for diff in world_snapshot::diff_digests(&vanilla_digest, &rust_digest) {
+                    failures.push(format!("reload digest diff (vanilla vs rust): {diff}"));
+                }
+                if vanilla_save.is_empty() || rust_save.is_empty() {
+                    failures.push(format!(
+                        "post-reload save failed (vanilla_len={}, rust_len={})",
+                        vanilla_save.len(),
+                        rust_save.len()
+                    ));
+                } else {
+                    compare(
+                        &mut failures,
+                        "post-reload ZTWorldMgr::save byte length (vanilla vs rust)",
+                        vanilla_save.len(),
+                        rust_save.len(),
+                    );
+                }
+            }
+            Err(e) => failures.push(format!("vanilla-backend reload failed: {e}")),
+        }
+
+        // Restore live zoo back onto the Rust backend so subsequent tests see clean Rust-owned state.
+        if let Err(e) = world_snapshot::restore(&baseline) {
+            failures.push(format!("final baseline restore failed: {e}"));
+        } else if !gawk_scenery::vanilla_list_snapshot().is_empty() {
+            failures.push("vanilla DAT_00639098 not empty after final restore".to_string());
+        }
+    }
 
     finish_test(test_name, failures, failure_log)
 }

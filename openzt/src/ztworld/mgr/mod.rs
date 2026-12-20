@@ -16,6 +16,7 @@ pub mod membership_and_lifecycle;
 pub mod persistence_and_types;
 pub mod registries_and_shows;
 pub(crate) mod statics;
+pub mod stores;
 pub mod sweeps_and_placement;
 pub mod types_and_lookups;
 pub mod update_and_events;

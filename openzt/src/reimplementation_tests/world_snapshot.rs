@@ -37,9 +37,10 @@ use crate::vanilla_list;
 use crate::vanilla_rbtree;
 use crate::vanilla_string::object_bytes;
 use crate::ztworld::mgr::statics::{
-    static_addr, BUILDING_MAP_RVA, COUNTER_MAP_RVA, GAME_RNG_RVA, GAWK_SCENERY_LIST_RVA, PARTICIPANT_LIST_HEAD_RVA,
-    WATER_PLACE_TIMER_RVA, WATER_RECOUNT_TIMER_RVA, WATER_TILE_COUNT_RVA,
+    static_addr, BUILDING_MAP_RVA, COUNTER_MAP_RVA, GAME_RNG_RVA, PARTICIPANT_LIST_HEAD_RVA, WATER_PLACE_TIMER_RVA,
+    WATER_RECOUNT_TIMER_RVA, WATER_TILE_COUNT_RVA,
 };
+use crate::ztworld::mgr::stores::gawk_scenery;
 
 const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x0023_8ff8;
 const GLOBAL_ZTAWARDMGR_RVA: u32 = 0x0023_90e8;
@@ -267,15 +268,11 @@ pub(crate) fn digest() -> WorldDigest {
         }
     }
 
-    // 6. Gawk scenery list (`DAT_00639098`).
+    // 6. Gawk scenery list (`DAT_00639098`, Rust-owned store when active).
     let mut gawk_list = Vec::new();
-    let gawk_head: u32 = get_from_memory(static_addr(GAWK_SCENERY_LIST_RVA));
-    if gawk_head != 0 {
-        for node in vanilla_list::nodes(gawk_head) {
-            let entity_ptr = vanilla_list::value(node);
-            if entity_ptr != 0 {
-                gawk_list.push(digest_entity(entity_ptr));
-            }
+    for entity_ptr in gawk_scenery::snapshot() {
+        if entity_ptr != 0 {
+            gawk_list.push(digest_entity(entity_ptr));
         }
     }
 
