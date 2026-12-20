@@ -496,6 +496,7 @@ pub(crate) fn run_load_global_first_run_all_test(failure_log: &mut Option<std::f
 
     let satisfiers_hdr = crate::ztworld::mgr::statics::static_addr(crate::ztworld::mgr::statics::SATISFIERS_RVA);
     let saved_satisfiers: [u32; 3] = std::array::from_fn(|i| get_from_memory::<u32>(satisfiers_hdr + i as u32 * 4));
+    let saved_rust_satisfiers = crate::ztworld::mgr::stores::need_names::rust_snapshot();
     let mut checked = 0u32;
 
     for &(class_name, class, flag_addr, run_real, run_port) in scratch_classes {
@@ -509,6 +510,7 @@ pub(crate) fn run_load_global_first_run_all_test(failure_log: &mut Option<std::f
                     for i in 0..3 {
                         save_to_memory::<u32>(satisfiers_hdr + i * 4, 0);
                     }
+                    crate::ztworld::mgr::stores::need_names::clear_rust_store();
                 }
                 let before = pool_lengths();
                 let ok = if pole < 2 { run_real(this) } else { run_port(this) };
@@ -530,6 +532,7 @@ pub(crate) fn run_load_global_first_run_all_test(failure_log: &mut Option<std::f
             for (i, w) in saved_satisfiers.into_iter().enumerate() {
                 save_to_memory::<u32>(satisfiers_hdr + i as u32 * 4, w);
             }
+            crate::ztworld::mgr::stores::need_names::replace_rust_store(saved_rust_satisfiers.clone());
         }
         checked += 1;
     }

@@ -35,14 +35,14 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::util::{function_at, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory};
-use crate::vanilla_rbtree;
-use crate::vanilla_string::{object_bytes, VanillaString};
+use crate::vanilla_string::VanillaString;
 use crate::vanilla_vector;
 use crate::write_live;
 use crate::ztworld::mgr::statics::{
-    lcg_next, zoo_base, BUILDING_MAP_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA, GRANDSTAND_KEY_RVA, WATER_PLACE_TIMER_RVA,
-    WATER_RECOUNT_TIMER_RVA, WATER_TILE_COUNT_RVA,
+    lcg_next, zoo_base, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA, WATER_PLACE_TIMER_RVA, WATER_RECOUNT_TIMER_RVA,
+    WATER_TILE_COUNT_RVA,
 };
+use crate::ztworld::mgr::stores::building_map;
 use crate::ztworld::mgr::{sweeps_and_placement, ZTWorldMgr};
 
 /// Module-local static data RVAs in `zoo.exe` (Ghidra VA minus `0x0040_0000`).
@@ -88,7 +88,6 @@ const BFTILE_FLAG_0X81_OFFSET: u32 = 0x81;
 const BFTILE_FLAG_0X83_OFFSET: u32 = 0x83;
 
 const BFEVENT_SIZE: u32 = 0x1c;
-const STRING_MAP_VALUE_OFFSET: u32 = 0x1c;
 
 const WATER_EFFECT_MAX_AGE_MS: u32 = 4000;
 const WATER_RECOUNT_INTERVAL_MS: i32 = 0xbbb; // 3003 ms (strictly greater)
@@ -562,33 +561,23 @@ pub(crate) fn listen(listener_ptr: u32) {
                     let effective_event_id = if event_id == 0x2713 { 0x2712 } else { event_id };
 
                     // Forward to all grandstands associated with `show_id`.
-                    let map_addr = zoo_base() + BUILDING_MAP_RVA;
-                    let grandstand_key = object_bytes(zoo_base() + GRANDSTAND_KEY_RVA);
-                    if let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &grandstand_key) {
-                        let sentinel = get_from_memory::<u32>(node + STRING_MAP_VALUE_OFFSET);
-                        if sentinel != 0 {
-                            let mut entry = get_from_memory::<u32>(sentinel);
-                            while entry != sentinel {
-                                let building_ptr = get_from_memory::<u32>(entry + 8);
-                                if building_ptr != 0
-                                    && get_from_memory::<u16>(building_ptr + ZTBUILDING_SHOW_ID_OFFSET) as u32 == show_id
-                                {
-                                    let building_id = get_from_memory::<u32>(building_ptr + BFENTITY_ID_OFFSET);
-                                    unsafe {
-                                        BFUNIT_SEND_EVENT.hooked()(
-                                            listener_ptr as *const u32,
-                                            effective_event_id as u16,
-                                            building_id,
-                                            b'B',
-                                            0,
-                                            b'W',
-                                            param_a,
-                                            param_b,
-                                            0,
-                                        );
-                                    }
-                                }
-                                entry = get_from_memory::<u32>(entry);
+                    for building_ptr in building_map::get_list(building_map::GRANDSTAND_KEY) {
+                        if building_ptr != 0
+                            && get_from_memory::<u16>(building_ptr + ZTBUILDING_SHOW_ID_OFFSET) as u32 == show_id
+                        {
+                            let building_id = get_from_memory::<u32>(building_ptr + BFENTITY_ID_OFFSET);
+                            unsafe {
+                                BFUNIT_SEND_EVENT.hooked()(
+                                    listener_ptr as *const u32,
+                                    effective_event_id as u16,
+                                    building_id,
+                                    b'B',
+                                    0,
+                                    b'W',
+                                    param_a,
+                                    param_b,
+                                    0,
+                                );
                             }
                         }
                     }

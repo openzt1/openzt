@@ -6,6 +6,8 @@
 //! In non-test builds only the Rust store compiles in; vanilla's own static container stays empty
 //! and inert, so vanilla's `atexit` destructor tears it down cleanly.
 
+pub mod building_map;
 pub mod gawk_scenery;
+pub mod need_names;
 pub mod type_index;
 pub mod unlock_map;

@@ -65,7 +65,7 @@ use crate::vanilla_string::{self, VanillaString};
 use crate::vanilla_vector::VanillaVector;
 use crate::write_live;
 use crate::ztworld::mgr::statics::{zoo_base, COUNTER_MAP_RVA, GLOBAL_ZTGAMEMGR_RVA, PARTICIPANT_LIST_HEAD_RVA};
-use crate::ztworld::mgr::stores::{gawk_scenery, unlock_map};
+use crate::ztworld::mgr::stores::{building_map, gawk_scenery, unlock_map};
 use crate::ztworld::mgr::{BFWorldMgr, ZTWorldMgr};
 
 // ---------------------------------------------------------------------------
@@ -851,6 +851,7 @@ impl ZTWorldMgr {
         // Reset Rust-owned world stores.
         gawk_scenery::clear();
         unlock_map::clear_on_world_clear();
+        building_map::clear_lists_on_world_clear();
     }
 
     /// `ZTWorldMgr::loadTypes` (`0x004bf19a`).

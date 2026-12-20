@@ -33,14 +33,13 @@ use openzt_detour::generated::{
 use crate::globals::globals;
 use crate::reimplementation_tests::io_redirect;
 use crate::util::{function_at, get_from_memory, save_to_memory};
-use crate::vanilla_list;
 use crate::vanilla_rbtree;
 use crate::vanilla_string::object_bytes;
 use crate::ztworld::mgr::statics::{
-    static_addr, BUILDING_MAP_RVA, COUNTER_MAP_RVA, GAME_RNG_RVA, PARTICIPANT_LIST_HEAD_RVA, WATER_PLACE_TIMER_RVA,
+    static_addr, COUNTER_MAP_RVA, GAME_RNG_RVA, PARTICIPANT_LIST_HEAD_RVA, WATER_PLACE_TIMER_RVA,
     WATER_RECOUNT_TIMER_RVA, WATER_TILE_COUNT_RVA,
 };
-use crate::ztworld::mgr::stores::{gawk_scenery, unlock_map};
+use crate::ztworld::mgr::stores::{building_map, gawk_scenery, unlock_map};
 
 const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x0023_8ff8;
 const GLOBAL_ZTAWARDMGR_RVA: u32 = 0x0023_90e8;
@@ -269,24 +268,16 @@ pub(crate) fn digest() -> WorldDigest {
         }
     }
 
-    // 7. Building lists by need/category name (`DAT_00639060`).
+    // 7. Building lists by need/category name (`DAT_00639060`, Rust-owned store when active).
     let mut building_lists = BTreeMap::new();
-    let building_map_head: u32 = get_from_memory(static_addr(BUILDING_MAP_RVA));
-    if building_map_head != 0 {
-        for node in vanilla_rbtree::walk_nodes(building_map_head) {
-            let need = object_bytes(node + STRING_MAP_KEY_OFFSET);
-            let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-            let mut list = Vec::new();
-            if sentinel != 0 {
-                for list_node in vanilla_list::nodes(sentinel) {
-                    let bldg_ptr = vanilla_list::value(list_node);
-                    if bldg_ptr != 0 {
-                        list.push(digest_entity(bldg_ptr));
-                    }
-                }
+    for (need, bldgs) in building_map::snapshot() {
+        let mut list = Vec::new();
+        for bldg_ptr in bldgs {
+            if bldg_ptr != 0 {
+                list.push(digest_entity(bldg_ptr));
             }
-            building_lists.insert(need, list);
         }
+        building_lists.insert(need, list);
     }
 
     // 8. Play-time fields.

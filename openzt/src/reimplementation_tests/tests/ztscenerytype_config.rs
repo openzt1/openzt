@@ -123,22 +123,25 @@ fn decode_string_vector(address: u32) -> (Vec<Vec<u8>>, u32) {
     ((begin..end).step_by(12).map(object_bytes).collect(), capacity.wrapping_sub(begin) / 12)
 }
 
-/// Replaces the global satisfier vector with an empty one and returns the vanilla one, which stays untouched (and unfreed)
-/// while the scratch one is in use.
-fn swap_in_scratch_satisfiers() -> [u32; 3] {
+/// Replaces the global satisfier stores (both Rust `stores::need_names` and vanilla `DAT_00639080`)
+/// with empty ones and returns their previous contents so they stay untouched across the test.
+fn swap_in_scratch_satisfiers() -> ([u32; 3], Vec<Vec<u8>>) {
     let vector = module_address(SATISFIERS_RVA);
-    let original = [get_from_memory::<u32>(vector), get_from_memory::<u32>(vector + 4), get_from_memory::<u32>(vector + 8)];
+    let original_vanilla = [get_from_memory::<u32>(vector), get_from_memory::<u32>(vector + 4), get_from_memory::<u32>(vector + 8)];
     for word in 0..3 {
         save_to_memory::<u32>(vector + word * 4, 0);
     }
-    original
+    let original_rust = crate::ztworld::mgr::stores::need_names::rust_snapshot();
+    crate::ztworld::mgr::stores::need_names::clear_rust_store();
+    (original_vanilla, original_rust)
 }
 
-fn restore_satisfiers(original: [u32; 3]) {
+fn restore_satisfiers((original_vanilla, original_rust): ([u32; 3], Vec<Vec<u8>>)) {
     let vector = module_address(SATISFIERS_RVA);
-    for (word, value) in original.into_iter().enumerate() {
+    for (word, value) in original_vanilla.into_iter().enumerate() {
         save_to_memory::<u32>(vector + word as u32 * 4, value);
     }
+    crate::ztworld::mgr::stores::need_names::replace_rust_store(original_rust);
 }
 
 /// `ZTSCENERYTYPE_PUSH_SATISFIER`
@@ -171,12 +174,27 @@ pub(crate) fn run_ztscenerytype_config_push_satisfier_test(failure_log: &mut Opt
             if pole == 0 {
                 real::push_satisfier(words[0], words[1], words[2]);
             } else {
-                unsafe { PUSH_SATISFIER.hooked()(words[0] as *const u32, words[1] as i32, words[2] as i32) };
+                crate::ztworld::mgr::stores::need_names::with_vanilla_backend(|| unsafe {
+                    PUSH_SATISFIER.hooked()(words[0] as *const u32, words[1] as i32, words[2] as i32);
+                });
             }
             trace.push(decode_string_vector(vector));
         }
         traces.push(trace);
     }
+
+    // Also verify the default Rust-owned `stores::need_names` backend leaves vanilla `DAT_00639080`
+    // completely untouched while recording the exact same strings.
+    for word in 0..3 {
+        save_to_memory::<u32>(vector + word * 4, 0);
+    }
+    crate::ztworld::mgr::stores::need_names::clear_rust_store();
+    for text in &texts {
+        let words = VanillaString::from_bytes(text).release();
+        unsafe { PUSH_SATISFIER.hooked()(words[0] as *const u32, words[1] as i32, words[2] as i32) };
+    }
+    let rust_strings = crate::ztworld::mgr::stores::need_names::rust_snapshot();
+    let vanilla_after_rust = decode_string_vector(vector).0;
     restore_satisfiers(original);
 
     for (step, (real_step, port_step)) in traces[0].iter().zip(&traces[1]).enumerate() {
@@ -185,6 +203,8 @@ pub(crate) fn run_ztscenerytype_config_push_satisfier_test(failure_log: &mut Opt
     }
     expect(&mut failures, "final length", traces[1].last().map(|(strings, _)| strings.len()), Some(texts.len()));
     expect(&mut failures, "final contents", traces[1].last().map(|(strings, _)| strings.clone()), Some(texts.clone()));
+    expect(&mut failures, "rust store contents", rust_strings, texts);
+    expect(&mut failures, "vanilla vector untouched on rust backend", vanilla_after_rust, Vec::<Vec<u8>>::new());
     finish_test(test_name, failures, failure_log)
 }
 
@@ -236,7 +256,7 @@ fn run_global(case: &GlobalCase, use_port: bool, this: u32) -> (GlobalOutcome, V
         result,
         flags: case.flags.iter().map(|&flag| get_from_memory::<u8>(module_address(flag))).collect(),
         globals: case.globals.iter().map(|&global| get_from_memory::<u32>(module_address(global))).collect(),
-        satisfiers: decode_string_vector(module_address(SATISFIERS_RVA)).0,
+        satisfiers: crate::ztworld::mgr::stores::need_names::snapshot(),
     };
     (outcome, before.iter().zip(&after).map(|(b, a)| *a as i64 - *b as i64).collect())
 }
@@ -285,6 +305,7 @@ pub(crate) fn run_ztscenerytype_config_load_global_test(failure_log: &mut Option
             for word in 0..3 {
                 save_to_memory::<u32>(module_address(SATISFIERS_RVA) + word * 4, 0);
             }
+            crate::ztworld::mgr::stores::need_names::clear_rust_store();
             outcomes.push(run_global(case, pole == 2, this));
         }
         compare(&mut failures, &format!("{}: first call outcome", case.label), &outcomes[1].0, &outcomes[2].0);

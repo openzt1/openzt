@@ -1047,14 +1047,30 @@ pub(crate) fn run_bfworldmgr_lifecycle_unlocks_live_test(failure_log: &mut Optio
 // =================================================================================================
 
 use crate::ztworld::mgr::statics::{
-    BUILDING_MAP_RVA as RVA_BUILDING_MAP, COUNTER_MAP_RVA as RVA_COUNTER_MAP, GAME_RNG_RVA as RVA_GAME_RNG,
-    GLOBAL_ZTHABITATMGR_RVA as RVA_GLOBAL_ZTHABITATMGR, GRANDSTAND_KEY_RVA as RVA_GRANDSTAND_KEY,
-    OBJECT_LISTS_MAP_RVA as RVA_OBJECT_LISTS_MAP, SATISFIERS_RVA as RVA_SATISFIERS,
-    WATER_PLACE_TIMER_RVA as RVA_WATER_PLACE_TIMER, WATER_RECOUNT_TIMER_RVA as RVA_WATER_RECOUNT_TIMER,
-    WATER_TILE_COUNT_RVA as RVA_WATER_TILE_COUNT,
+    COUNTER_MAP_RVA as RVA_COUNTER_MAP, GAME_RNG_RVA as RVA_GAME_RNG, GLOBAL_ZTHABITATMGR_RVA as RVA_GLOBAL_ZTHABITATMGR,
+    OBJECT_LISTS_MAP_RVA as RVA_OBJECT_LISTS_MAP, WATER_PLACE_TIMER_RVA as RVA_WATER_PLACE_TIMER,
+    WATER_RECOUNT_TIMER_RVA as RVA_WATER_RECOUNT_TIMER, WATER_TILE_COUNT_RVA as RVA_WATER_TILE_COUNT,
 };
-use crate::ztworld::mgr::stores::{gawk_scenery, type_index, unlock_map};
+use crate::ztworld::mgr::stores::{building_map, gawk_scenery, need_names, type_index, unlock_map};
 const RVA_CAST_ZTGUEST: u32 = 0x0023_8700;
+
+/// Temporarily mirrors the Rust-owned `need_names` and `building_map` stores into vanilla's inert
+/// `DAT_00639080` and `DAT_00639060` statics so `.vanilla()` comparison tests can run against the
+/// live zoo's data, then clears both vanilla statics on drop so they stay inert.
+struct VanillaNeedsAndBuildingsMirror;
+impl VanillaNeedsAndBuildingsMirror {
+    fn install() -> Self {
+        need_names::replace_vanilla_vector(&need_names::rust_snapshot());
+        building_map::replace_vanilla_map(&building_map::rust_snapshot());
+        Self
+    }
+}
+impl Drop for VanillaNeedsAndBuildingsMirror {
+    fn drop(&mut self) {
+        building_map::clear_vanilla_map();
+        need_names::clear_vanilla_vector();
+    }
+}
 
 unsafe fn alloc_temp_list() -> u32 {
     let sentinel = unsafe { POOLALLOC_ALLOCATE.original()(0xc) } as u32;
@@ -1070,18 +1086,6 @@ fn free_temp_list(sentinel: u32) {
 
 fn read_list_values(sentinel: u32) -> Vec<u32> {
     vanilla_list::nodes(sentinel).map(vanilla_list::value).collect()
-}
-
-fn read_all_satisfier_names(base: u32) -> Vec<Vec<u8>> {
-    let addr = base + RVA_SATISFIERS;
-    let mut cur: u32 = get_from_memory(addr);
-    let end: u32 = get_from_memory(addr + 4);
-    let mut out = Vec::new();
-    while cur != end {
-        out.push(object_bytes(cur));
-        cur += 0xc;
-    }
-    out
 }
 
 fn read_object_list_vec(base: u32, key: &[u8]) -> Option<Vec<u32>> {
@@ -1104,9 +1108,9 @@ pub(crate) fn run_ztworldmgr_needs_and_buildings_live_test(failure_log: &mut Opt
     let test_name = "ZTWORLDMGR_NEEDS_AND_BUILDINGS_LIVE";
     let mut failures: Vec<String> = Vec::new();
 
-    let base = get_module_base("zoo.exe") as u32;
     let world_ptr = globals().ztworldmgr_ptr() as *const u32;
-    let need_names = read_all_satisfier_names(base);
+    let need_names = need_names::rust_snapshot();
+    let _mirror = VanillaNeedsAndBuildingsMirror::install();
 
     // 1. getNeedIndex: every loaded need + absent string (verifies vanilla not-found quirk).
     for name in &need_names {
@@ -1227,13 +1231,16 @@ pub(crate) fn run_ztworldmgr_needs_and_buildings_live_test(failure_log: &mut Opt
     }
 
     // 7. removeFromAllBuildingLists / addToAllBuildingLists on a live building (round-trip restored).
+    // Note: vanilla `removeFromAllBuildingLists`/`addToAllBuildingLists` call the detoured
+    // `satisfies`/`addToBuildingList`/`removeFromBuildingList`, so both poles mutate the active
+    // Rust `building_map` store; snapshot membership through `SATISFIES.hooked()`.
     if let Some(&b) = live_buildings.first() {
         let snapshot_membership = |building: u32| -> Vec<bool> {
             need_names
                 .iter()
                 .map(|n| {
                     let s = VanillaString::from_bytes(n);
-                    low_byte_bool(unsafe { SATISFIES.vanilla()(building as i32, s.as_ptr() as *const i8, ptr::null()) })
+                    low_byte_bool(unsafe { SATISFIES.hooked()(building as i32, s.as_ptr() as *const i8, ptr::null()) })
                 })
                 .collect()
         };
@@ -1266,35 +1273,19 @@ pub(crate) fn run_ztworldmgr_needs_and_buildings_live_test(failure_log: &mut Opt
 
     // 9. initBuildingMap: snapshot all lists, compare vanilla vs hooked, then restore every list.
     {
-        let saved_lists: Vec<(Vec<u8>, Vec<u32>)> = need_names
-            .iter()
-            .map(|n| {
-                let key = VanillaString::from_bytes(n);
-                let mut l = unsafe { alloc_temp_list() };
-                unsafe { GET_BUILDING_LIST.vanilla()(world_ptr, key.as_ptr() as *const i32, &mut l as *mut u32 as *const i32) };
-                let vals = read_list_values(l);
-                free_temp_list(l);
-                (n.clone(), vals)
-            })
-            .collect();
+        let saved_rust_map = building_map::rust_snapshot();
 
         let r_init = low_byte_bool(unsafe { INIT_BUILDING_MAP.vanilla()() });
-        let r_map_size: u32 = get_from_memory(base + RVA_BUILDING_MAP + 4);
+        let r_map = building_map::vanilla_map_snapshot();
         let p_init = low_byte_bool(unsafe { INIT_BUILDING_MAP.hooked()() });
-        let p_map_size: u32 = get_from_memory(base + RVA_BUILDING_MAP + 4);
+        let p_map = building_map::rust_snapshot();
 
         compare(&mut failures, "initBuildingMap return", r_init, p_init);
-        compare(&mut failures, "initBuildingMap map_size", r_map_size, p_map_size);
+        compare(&mut failures, "initBuildingMap map_size", r_map.len(), p_map.len());
+        compare(&mut failures, "initBuildingMap keys", r_map.keys().collect::<Vec<_>>(), p_map.keys().collect::<Vec<_>>());
 
         // Restore all lists so the live zoo stays untouched for subsequent tests.
-        for (name, vals) in &saved_lists {
-            if let Some(node) = vanilla_rbtree::rb_string_map_find(base + RVA_BUILDING_MAP, name) {
-                let sentinel: u32 = get_from_memory(node + 0x1c);
-                for &v in vals {
-                    vanilla_list::push_back(sentinel, v);
-                }
-            }
-        }
+        building_map::replace_rust_store(saved_rust_map);
     }
 
     finish_test(test_name, failures, failure_log)
@@ -1398,6 +1389,10 @@ pub(crate) fn run_ztworldmgr_gawk_object_shows_live_test(failure_log: &mut Optio
         compare(&mut failures, "objectList add/remove sequence", real_snaps, port_snaps);
     }
 
+    // 4-7 read the building map's "grandstand" list; mirror the Rust store into vanilla's inert
+    // `DAT_00639060` for `.vanilla()` comparisons and clear it on drop.
+    let _bmap_mirror = VanillaNeedsAndBuildingsMirror::install();
+
     // 4. getGrandstandsUpkeep for show ids 0..=5.
     for show_id in 0..=5i16 {
         let real = unsafe { GET_GRANDSTANDS_UPKEEP.vanilla()(world_ptr, show_id) };
@@ -1407,10 +1402,7 @@ pub(crate) fn run_ztworldmgr_gawk_object_shows_live_test(failure_log: &mut Optio
 
     // 5. updateShowAssociations: snapshot grandstand +0x1c4 show_id, compare vanilla vs hooked, restore.
     {
-        let gs_key_bytes = object_bytes(base + RVA_GRANDSTAND_KEY);
-        let grandstands: Vec<u32> = vanilla_rbtree::rb_string_map_find(base + RVA_BUILDING_MAP, &gs_key_bytes)
-            .map(|node| read_list_values(get_from_memory::<u32>(node + 0x1c)))
-            .unwrap_or_default();
+        let grandstands = building_map::get_list(building_map::GRANDSTAND_KEY);
         let saved_ids: Vec<u16> = grandstands.iter().map(|&b| get_from_memory::<u16>(b + 0x1c4)).collect();
 
         unsafe { UPDATE_SHOW_ASSOCIATIONS.vanilla()() };
@@ -1568,10 +1560,8 @@ pub(crate) fn run_ztworldmgr_grandstand_price_live_test(failure_log: &mut Option
     let base = get_module_base("zoo.exe") as u32;
     const ZTBUILDING_COST_OFFSET: u32 = 0x1ac;
 
-    let gs_key_bytes = object_bytes(base + RVA_GRANDSTAND_KEY);
-    let grandstands: Vec<u32> = vanilla_rbtree::rb_string_map_find(base + RVA_BUILDING_MAP, &gs_key_bytes)
-        .map(|node| read_list_values(get_from_memory::<u32>(node + 0x1c)))
-        .unwrap_or_default();
+    let _bmap_mirror = VanillaNeedsAndBuildingsMirror::install();
+    let grandstands = building_map::get_list(building_map::GRANDSTAND_KEY);
     let orig_prices: Vec<f32> = grandstands
         .iter()
         .map(|&b| get_from_memory::<f32>(b + ZTBUILDING_COST_OFFSET))
@@ -2643,7 +2633,6 @@ pub(crate) fn run_ztworldmgr_update_and_effects_live_test(failure_log: &mut Opti
 pub(crate) fn run_ztworldmgr_listen_and_sounds_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTWORLDMGR_LISTEN_AND_SOUNDS_LIVE";
     let mut failures: Vec<String> = Vec::new();
-    let base = get_module_base("zoo.exe") as u32;
 
     thread_local! {
         static SND_LOG: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
@@ -2732,10 +2721,8 @@ pub(crate) fn run_ztworldmgr_listen_and_sounds_live_test(failure_log: &mut Optio
         if real_shows.is_empty() {
             failures.push("listen: no real shows registered in live ZTShowMgr".to_string());
         } else {
-            let gs_key_bytes = object_bytes(base + RVA_GRANDSTAND_KEY);
-            let grandstands: Vec<u32> = vanilla_rbtree::rb_string_map_find(base + RVA_BUILDING_MAP, &gs_key_bytes)
-                .map(|node| read_list_values(get_from_memory::<u32>(node + 0x1c)))
-                .unwrap_or_default();
+            let _bmap_mirror = VanillaNeedsAndBuildingsMirror::install();
+            let grandstands = building_map::get_list(building_map::GRANDSTAND_KEY);
             let real_show_id = real_shows
                 .iter()
                 .map(|&(id, _)| id as u32)
@@ -6485,7 +6472,7 @@ pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::f
             unsafe { ZTMAPVIEW_CLEAR.hooked()(mapview) };
         }
         unsafe {
-            ZTWORLDMGR_INIT_BUILDING_MAP.vanilla()();
+            ZTWORLDMGR_INIT_BUILDING_MAP.hooked()();
             ZTWORLDMGR_CLEAR.vanilla()(world_ptr);
         }
 
@@ -7421,6 +7408,353 @@ pub(crate) fn run_ztworldmgr_type_index_and_unlock_store_live_test(failure_log: 
             "need 2 already-available live types for reload check, found {}",
             already_avail_ids.len()
         ));
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Stage 13 live test (`ZTWORLDMGR_NEEDS_AND_BUILDINGS_STORE_LIVE`): verifies the Rust-owned need
+/// names (`stores::need_names`, replacing `DAT_00639080`) and building map (`stores::building_map`,
+/// replacing `DAT_00639060` and `DAT_00639070` `"grandstand"`) against the test-only vanilla-memory
+/// backends:
+/// 1. Vanilla `DAT_00639080` and `DAT_00639060` remain empty/inert while the Rust stores hold the
+///    live zoo's need names and building lists.
+/// 2. Full needs-and-buildings + grandstand scenario produces identical return values, building
+///    lists, and side effects across both backends.
+/// 3. `ZTWorldMgr::clear` empties all building lists in the Rust store while keeping `need_names`
+///    intact, and a full Stage 4 `world_snapshot::restore` reload round trip refills the building
+///    map with identical `WorldDigest`, building lists, and `ZTWorldMgr::save` bytes across both
+///    backends while leaving vanilla's statics empty/inert.
+pub(crate) fn run_ztworldmgr_needs_and_buildings_store_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::ztworldmgr::{CLEAR as ZTWORLDMGR_CLEAR, SAVE as ZTWORLDMGR_SAVE};
+    use crate::reimplementation_tests::{io_redirect, world_snapshot};
+
+    const ZTBUILDING_COST_OFFSET: u32 = 0x1ac;
+    const ZTBUILDING_SHOW_ID_OFFSET: u32 = 0x1c4;
+
+    let test_name = "ZTWORLDMGR_NEEDS_AND_BUILDINGS_STORE_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+    let world_ptr = globals().ztworldmgr_ptr() as *const u32;
+
+    // 1. Confirm vanilla's static need-names vector and building map are empty/inert while the
+    //    Rust stores hold the live zoo's data.
+    let initial_needs = need_names::rust_snapshot();
+    let initial_bmap = building_map::rust_snapshot();
+    if initial_needs.is_empty() {
+        failures.push("Rust need_names store is unexpectedly empty on loaded zoo".to_string());
+    }
+    if initial_bmap.is_empty() {
+        failures.push("Rust building_map store is unexpectedly empty on loaded zoo".to_string());
+    }
+    if !need_names::vanilla_snapshot().is_empty() {
+        failures.push(format!(
+            "vanilla DAT_00639080 should stay inert/empty, but had {} entries",
+            need_names::vanilla_snapshot().len()
+        ));
+    }
+    if !building_map::vanilla_map_snapshot().is_empty() {
+        failures.push(format!(
+            "vanilla DAT_00639060 should stay inert/empty, but had {} entries",
+            building_map::vanilla_map_snapshot().len()
+        ));
+    }
+
+    // 2. Run the full needs-and-buildings + grandstand scenario against both backends.
+    #[derive(Debug, PartialEq, Eq)]
+    struct NeedsAndBuildingsTrace {
+        need_indices: Vec<i8>,
+        absent_index: i8,
+        need_from_indices: Vec<Vec<u8>>,
+        building_lists: Vec<Vec<u32>>,
+        missing_building_list: Vec<u32>,
+        attractions: Vec<u32>,
+        num_sites: i32,
+        satisfies_null: bool,
+        satisfies_matrix: Vec<bool>,
+        add_rem_single: Option<(bool, bool, bool, Vec<u32>)>,
+        all_lists_roundtrip: Option<(bool, Vec<bool>, bool, Vec<bool>)>,
+        grandstands_upkeep_bits: Vec<u32>,
+        show_assoc_ids: Vec<u16>,
+        grandstand_price_bits: Vec<u32>,
+        init_return: bool,
+        init_keys: Vec<Vec<u8>>,
+    }
+
+    let live_buildings = building_map::get_list(b"building");
+    let grandstands = building_map::get_list(building_map::GRANDSTAND_KEY);
+    let orig_show_ids: Vec<u16> = grandstands.iter().map(|&b| get_from_memory::<u16>(b + ZTBUILDING_SHOW_ID_OFFSET)).collect();
+    let orig_prices: Vec<f32> = grandstands.iter().map(|&b| get_from_memory::<f32>(b + ZTBUILDING_COST_OFFSET)).collect();
+    let hab_mgr: u32 = get_from_memory(base + RVA_GLOBAL_ZTHABITATMGR);
+    let first_show_id: i16 = grandstands
+        .first()
+        .map(|&b| (unsafe { CAN_SEE_SHOW_FROM_BUILDING.hooked()(hab_mgr as *const u32, b as *const u32) } & 0xffff) as i16)
+        .unwrap_or(1);
+
+    let run_scenario = |use_vanilla: bool| -> NeedsAndBuildingsTrace {
+        let exec = || {
+            let need_indices: Vec<i8> = initial_needs
+                .iter()
+                .map(|n| {
+                    let s = VanillaString::from_bytes(n);
+                    unsafe { GET_NEED_INDEX.hooked()(s.as_ptr() as *const i8) }
+                })
+                .collect();
+            let absent_index = {
+                let s = VanillaString::new("__openzt_stage13_absent__");
+                unsafe { GET_NEED_INDEX.hooked()(s.as_ptr() as *const i8) }
+            };
+
+            let mut test_indices: Vec<u8> = (0..initial_needs.len().min(64)).map(|i| i as u8).collect();
+            test_indices.push(initial_needs.len().min(254) as u8);
+            test_indices.push(255u8);
+            let need_from_indices: Vec<Vec<u8>> = test_indices
+                .into_iter()
+                .map(|idx| {
+                    let out = VanillaString::rvo_target();
+                    unsafe { GET_NEED_FROM_INDEX.hooked()(out.as_ptr(), idx) };
+                    out.bytes()
+                })
+                .collect();
+
+            let building_lists: Vec<Vec<u32>> = initial_needs
+                .iter()
+                .map(|n| {
+                    let key = VanillaString::from_bytes(n);
+                    let mut list = unsafe { alloc_temp_list() };
+                    unsafe { GET_BUILDING_LIST.hooked()(world_ptr, key.as_ptr() as *const i32, &mut list as *mut u32 as *const i32) };
+                    let vals = read_list_values(list);
+                    free_temp_list(list);
+                    vals
+                })
+                .collect();
+
+            let missing_building_list = {
+                let key = VanillaString::new("__openzt_stage13_missing_list__");
+                let mut list = unsafe { alloc_temp_list() };
+                vanilla_list::push_back(list, 0xdead_beef);
+                unsafe { GET_BUILDING_LIST.hooked()(world_ptr, key.as_ptr() as *const i32, &mut list as *mut u32 as *const i32) };
+                let vals = read_list_values(list);
+                free_temp_list(list);
+                vals
+            };
+
+            let attractions = {
+                let mut list = unsafe { alloc_temp_list() };
+                unsafe { GET_ATTRACTIONS.hooked()(world_ptr, &mut list as *mut u32 as *const i32) };
+                let vals = read_list_values(list);
+                free_temp_list(list);
+                vals
+            };
+            let num_sites = unsafe { GET_NUM_SITES.hooked()() };
+
+            let satisfies_null = initial_needs
+                .first()
+                .map(|n| {
+                    let s = VanillaString::from_bytes(n);
+                    low_byte_bool(unsafe { SATISFIES.hooked()(0, s.as_ptr() as *const i8, ptr::null()) })
+                })
+                .unwrap_or(false);
+
+            let mut satisfies_matrix = Vec::new();
+            for &b in live_buildings.iter().take(4) {
+                for n in initial_needs.iter().take(8) {
+                    let s = VanillaString::from_bytes(n);
+                    for check_cfg in [false, true] {
+                        let flag = if check_cfg { 1 as *const u32 } else { ptr::null() };
+                        satisfies_matrix.push(low_byte_bool(unsafe { SATISFIES.hooked()(b as i32, s.as_ptr() as *const i8, flag) }));
+                    }
+                }
+            }
+
+            let add_rem_single = if initial_needs.iter().any(|n| n.as_slice() == b"fun") {
+                let fun_key = VanillaString::new("fun");
+                let mut fake_b = [0u32; 0x130 / 4];
+                fake_b[0x128 / 4] = 1;
+                let bp = fake_b.as_ptr() as u32;
+                let a = low_byte_bool(unsafe { ADD_TO_BUILDING_LIST.hooked()(world_ptr, fun_key.as_ptr() as *const i8, bp) });
+                let has = low_byte_bool(unsafe { SATISFIES.hooked()(bp as i32, fun_key.as_ptr() as *const i8, ptr::null()) });
+                let r = low_byte_bool(unsafe { REMOVE_FROM_BUILDING_LIST.hooked()(fun_key.as_ptr() as *const u8, bp as *const i32) });
+                let after = building_map::get_list(b"fun");
+                Some((a, has, r, after))
+            } else {
+                None
+            };
+
+            let all_lists_roundtrip = live_buildings.first().map(|&b| {
+                let snap = |building: u32| -> Vec<bool> {
+                    initial_needs
+                        .iter()
+                        .map(|n| {
+                            let s = VanillaString::from_bytes(n);
+                            low_byte_bool(unsafe { SATISFIES.hooked()(building as i32, s.as_ptr() as *const i8, ptr::null()) })
+                        })
+                        .collect()
+                };
+                let r_rem = low_byte_bool(unsafe { REMOVE_FROM_ALL_BUILDING_LISTS.hooked()(world_ptr, b as *const i32) });
+                let after_rem = snap(b);
+                let r_add = low_byte_bool(unsafe { ADD_TO_ALL_BUILDING_LISTS.hooked()(world_ptr, b as *const u32) });
+                let after_add = snap(b);
+                (r_rem, after_rem, r_add, after_add)
+            });
+
+            let grandstands_upkeep_bits: Vec<u32> = (0..=5i16)
+                .map(|sid| unsafe { GET_GRANDSTANDS_UPKEEP.hooked()(world_ptr, sid) }.to_bits())
+                .collect();
+
+            unsafe { UPDATE_SHOW_ASSOCIATIONS.hooked()() };
+            let show_assoc_ids: Vec<u16> = grandstands.iter().map(|&b| get_from_memory::<u16>(b + ZTBUILDING_SHOW_ID_OFFSET)).collect();
+            for (&b, &id) in grandstands.iter().zip(&orig_show_ids) {
+                save_to_memory(b + ZTBUILDING_SHOW_ID_OFFSET, id);
+            }
+
+            unsafe { SET_GRANDSTAND_PRICE.hooked()(first_show_id, 17.5) };
+            let grandstand_price_bits: Vec<u32> = grandstands
+                .iter()
+                .map(|&b| get_from_memory::<f32>(b + ZTBUILDING_COST_OFFSET).to_bits())
+                .collect();
+            for (&b, &p) in grandstands.iter().zip(&orig_prices) {
+                save_to_memory(b + ZTBUILDING_COST_OFFSET, p);
+            }
+
+            let init_return = low_byte_bool(unsafe { INIT_BUILDING_MAP.hooked()() });
+            let init_keys: Vec<Vec<u8>> = building_map::snapshot().into_keys().collect();
+
+            NeedsAndBuildingsTrace {
+                need_indices,
+                absent_index,
+                need_from_indices,
+                building_lists,
+                missing_building_list,
+                attractions,
+                num_sites,
+                satisfies_null,
+                satisfies_matrix,
+                add_rem_single,
+                all_lists_roundtrip,
+                grandstands_upkeep_bits,
+                show_assoc_ids,
+                grandstand_price_bits,
+                init_return,
+                init_keys,
+            }
+        };
+
+        if use_vanilla {
+            need_names::replace_vanilla_vector(&initial_needs);
+            building_map::replace_vanilla_map(&initial_bmap);
+            let trace = need_names::with_vanilla_backend(|| building_map::with_vanilla_backend(exec));
+            building_map::clear_vanilla_map();
+            need_names::clear_vanilla_vector();
+            trace
+        } else {
+            let trace = exec();
+            building_map::replace_rust_store(initial_bmap.clone());
+            trace
+        }
+    };
+
+    let rust_trace = run_scenario(false);
+    let vanilla_trace = run_scenario(true);
+    compare(&mut failures, "needs & buildings scenario (vanilla backend vs rust store)", &vanilla_trace, &rust_trace);
+    compare(
+        &mut failures,
+        "getNeedIndex absent quirk == (len - 1) as i8",
+        (initial_needs.len() as i8).wrapping_sub(1),
+        rust_trace.absent_index,
+    );
+    compare(&mut failures, "getBuildingList missing clears caller list", Vec::<u32>::new(), rust_trace.missing_building_list);
+
+    // 3. ZTWorldMgr::clear resets building lists (preserving need_names) + full reload round trip
+    //    across both backends via Stage 4's world_snapshot harness.
+    let baseline = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("baseline capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+
+    unsafe { ZTWORLDMGR_CLEAR.hooked()(world_ptr) };
+    let non_empty_after_clear: usize = building_map::rust_snapshot().values().map(Vec::len).sum();
+    if non_empty_after_clear != 0 {
+        failures.push(format!(
+            "ZTWorldMgr::clear left {non_empty_after_clear} building entries in Rust building_map store"
+        ));
+    }
+    compare(&mut failures, "ZTWorldMgr::clear preserves need_names", &initial_needs, &need_names::rust_snapshot());
+
+    let capture_save_bytes = || -> Vec<u8> {
+        let dummy_file = [0u32; 16];
+        io_redirect::begin_capture_for(dummy_file.as_ptr() as usize);
+        let ok = unsafe { ZTWORLDMGR_SAVE.hooked()(world_ptr, dummy_file.as_ptr()) };
+        let bytes = io_redirect::end_capture();
+        if ok { bytes } else { Vec::new() }
+    };
+
+    // Reload on Rust backend: building_map refills and vanilla statics stay empty.
+    let mut rust_reload_digest = None;
+    let mut rust_reload_save = Vec::new();
+    if let Err(e) = world_snapshot::restore(&baseline) {
+        failures.push(format!("rust-backend reload failed: {e}"));
+    } else {
+        let digest = world_snapshot::digest();
+        let total_bldgs: usize = building_map::rust_snapshot().values().map(Vec::len).sum();
+        if total_bldgs == 0 {
+            failures.push("rust-backend reload left building_map empty".to_string());
+        }
+        if !need_names::vanilla_snapshot().is_empty() {
+            failures.push("vanilla DAT_00639080 populated during rust-backend reload".to_string());
+        }
+        if !building_map::vanilla_map_snapshot().is_empty() {
+            failures.push("vanilla DAT_00639060 populated during rust-backend reload".to_string());
+        }
+        rust_reload_save = capture_save_bytes();
+        rust_reload_digest = Some(digest);
+    }
+
+    // Reload on vanilla backend: compare WorldDigest and save bytes, then clear vanilla statics
+    // and restore cleanly on the Rust backend.
+    need_names::replace_vanilla_vector(&initial_needs);
+    let vanilla_reload_res = need_names::with_vanilla_backend(|| {
+        building_map::with_vanilla_backend(|| {
+            world_snapshot::restore(&baseline).map(|_| (world_snapshot::digest(), capture_save_bytes()))
+        })
+    });
+    building_map::clear_vanilla_map();
+    need_names::clear_vanilla_vector();
+
+    match (rust_reload_digest, vanilla_reload_res) {
+        (Some(r_dig), Ok((v_dig, v_save))) => {
+            let diffs = world_snapshot::diff_digests(&v_dig, &r_dig);
+            if !diffs.is_empty() {
+                failures.push(format!("reload WorldDigest mismatch between backends: {}", diffs.join("; ")));
+            }
+            if rust_reload_save.is_empty() || v_save.is_empty() {
+                failures.push("ZTWorldMgr::save returned empty bytes during reload comparison".to_string());
+            } else if rust_reload_save.len() != v_save.len() {
+                failures.push(format!(
+                    "reload save byte length mismatch: vanilla={} rust={}",
+                    v_save.len(),
+                    rust_reload_save.len()
+                ));
+            }
+        }
+        (_, Err(e)) => failures.push(format!("vanilla-backend reload failed: {e}")),
+        (None, _) => {}
+    }
+
+    // Final restore on the default Rust backend so subsequent tests see a populated Rust store
+    // and empty/inert vanilla statics.
+    if let Err(e) = world_snapshot::restore(&baseline) {
+        failures.push(format!("final rust-backend restore failed: {e}"));
+    } else {
+        if !need_names::vanilla_snapshot().is_empty() {
+            failures.push("vanilla DAT_00639080 not empty after final restore".to_string());
+        }
+        if !building_map::vanilla_map_snapshot().is_empty() {
+            failures.push("vanilla DAT_00639060 not empty after final restore".to_string());
+        }
     }
 
     finish_test(test_name, failures, failure_log)

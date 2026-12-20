@@ -42,13 +42,12 @@ use tracing::error;
 use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory};
 use crate::vanilla_list;
 use crate::vanilla_rbtree;
-use crate::vanilla_string::{c_string_bytes, object_bytes, objects_equal, VanillaString};
+use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 use crate::vanilla_vector;
 use crate::ztworld::mgr::statics::{
-    lcg_next, zoo_base, BUILDING_MAP_RVA, GLOBAL_ZTGAMEMGR_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA, GRANDSTAND_KEY_RVA,
-    OBJECT_LISTS_MAP_RVA, SATISFIERS_RVA,
+    lcg_next, zoo_base, GLOBAL_ZTGAMEMGR_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA, OBJECT_LISTS_MAP_RVA,
 };
-use crate::ztworld::mgr::stores::gawk_scenery;
+use crate::ztworld::mgr::stores::{building_map, gawk_scenery, need_names};
 
 /// Module-local static data RVAs in `zoo.exe` (Ghidra VA minus `0x0040_0000`).
 const CAST_ZTGUEST_RVA: u32 = 0x0023_8700;
@@ -120,34 +119,13 @@ fn find_need_index_in_slice(needs: &[&[u8]], target: &[u8]) -> i8 {
 
 /// Ports `ZTWorldMgr::getNeedIndex` (`0x0043aa46`).
 pub fn get_need_index(need_str_ptr: u32) -> i8 {
-    let satisfiers_addr = zoo_base() + SATISFIERS_RVA;
-    let start: u32 = get_from_memory(satisfiers_addr);
-    let end: u32 = get_from_memory(satisfiers_addr + 4);
-    let mut idx: i8 = -1;
-    let mut cur = start;
-    while cur != end {
-        idx = idx.wrapping_add(1);
-        if objects_equal(cur, need_str_ptr) {
-            return idx;
-        }
-        cur = cur.wrapping_add(0xc);
-    }
-    idx
+    let target = object_bytes(need_str_ptr);
+    need_names::find_index(&target)
 }
 
 /// Ports `ZTWorldMgr::getNeedFromIndex` (`0x0042aeaf`).
 pub unsafe fn get_need_from_index(out_str_ptr: *const u32, index: u8) -> *const u32 {
-    let satisfiers_addr = zoo_base() + SATISFIERS_RVA;
-    let start: u32 = get_from_memory(satisfiers_addr);
-    let end: u32 = get_from_memory(satisfiers_addr + 4);
-    let count = (end as i32).wrapping_sub(start as i32) / 0xc;
-
-    let bytes = if (index as i32) < count {
-        object_bytes(start.wrapping_add((index as u32) * 0xc))
-    } else {
-        Vec::new()
-    };
-
+    let bytes = need_names::get_from_index(index);
     let words = VanillaString::from_bytes(&bytes).release();
     let dst = out_str_ptr as u32;
     save_to_memory(dst, words[0]);
@@ -168,16 +146,7 @@ pub unsafe fn satisfies(building_ptr: u32, need_str_ptr: u32, check_config: bool
 
     let need_bytes = object_bytes(need_str_ptr);
     if !check_config {
-        let map_addr = zoo_base() + BUILDING_MAP_RVA;
-        if let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &need_bytes) {
-            let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-            for list_node in vanilla_list::nodes(sentinel) {
-                if vanilla_list::value(list_node) == building_ptr {
-                    return 1;
-                }
-            }
-        }
-        return 0;
+        return u32::from(building_map::contains(&need_bytes, building_ptr));
     }
 
     let cfg_ptr = unsafe { vtable_entity_type_get_config_file(entity_type_ptr) };
@@ -227,51 +196,17 @@ fn init_building_map_key_order<'a>(satisfiers: &[&'a [u8]]) -> Vec<&'a [u8]> {
 
 /// Ports `ZTWorldMgr::initBuildingMap` (`0x004c75ae`).
 pub unsafe fn init_building_map() -> u32 {
-    let base = zoo_base();
-    let map_addr = base + BUILDING_MAP_RVA;
-    let map_size: u32 = get_from_memory(map_addr + 4);
-    if map_size != 0 {
-        vanilla_rbtree::rb_string_map_clear(map_addr, &|node| {
-            let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-            free_list_with_sentinel(sentinel);
-            unsafe { BASIC_STRING_0.original()((node + 0x10) as *const c_void) };
-        });
-    }
-
-    let satisfiers_addr = base + SATISFIERS_RVA;
-    let start: u32 = get_from_memory(satisfiers_addr);
-    let mut cur = start;
-    loop {
-        let end: u32 = get_from_memory(satisfiers_addr + 4);
-        if cur == end {
-            break;
-        }
-        let key_bytes = object_bytes(cur);
-        let (node, inserted) =
-            vanilla_rbtree::rb_string_map_find_or_insert(map_addr, &key_bytes, &|b| VanillaString::from_bytes(b).release());
-        if inserted {
-            let sentinel = unsafe { allocate_list_sentinel() };
-            save_to_memory(node + STRING_MAP_VALUE_OFFSET, sentinel);
-        } else {
-            let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-            vanilla_list::clear(sentinel);
-        }
-        cur = cur.wrapping_add(0xc);
-    }
+    let needs = need_names::all();
+    building_map::init_from_needs(&needs);
     1
 }
 
 /// Ports `ZTWorldMgr::addToBuildingList` (`0x004516a9`).
 pub unsafe fn add_to_building_list(need_str_ptr: u32, building_ptr: u32) -> u32 {
-    let base = zoo_base();
-    let map_addr = base + BUILDING_MAP_RVA;
     let need_bytes = object_bytes(need_str_ptr);
-    if let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &need_bytes) {
-        let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-        vanilla_list::push_back(sentinel, building_ptr);
-    }
+    building_map::push(&need_bytes, building_ptr);
     unsafe { ZOOSTATUS_FORCE_UPDATE.hooked()() };
-    if objects_equal(need_str_ptr, base + GRANDSTAND_KEY_RVA) {
+    if need_bytes.as_slice() == building_map::GRANDSTAND_KEY {
         unsafe { UPDATE_SHOW_ASSOCIATIONS.hooked()() };
     }
     1
@@ -281,19 +216,13 @@ pub unsafe fn add_to_building_list(need_str_ptr: u32, building_ptr: u32) -> u32 
 pub unsafe fn add_to_all_building_lists(this: *const u32, building_ptr: *const u32) -> u32 {
     let mut ok: u8 = 1;
     if !building_ptr.is_null() {
-        let satisfiers_addr = zoo_base() + SATISFIERS_RVA;
-        let mut cur: u32 = get_from_memory(satisfiers_addr);
-        loop {
-            let end: u32 = get_from_memory(satisfiers_addr + 4);
-            if cur == end {
-                break;
-            }
-            let sat = unsafe { SATISFIES.hooked()(building_ptr as i32, cur as *const i8, ptr::without_provenance::<u32>(1)) };
+        for need in need_names::all() {
+            let need_str = VanillaString::from_bytes(&need);
+            let sat = unsafe { SATISFIES.hooked()(building_ptr as i32, need_str.as_ptr() as *const i8, ptr::without_provenance::<u32>(1)) };
             if low_byte_bool(sat) {
-                let added = unsafe { ADD_TO_BUILDING_LIST.hooked()(this, cur as *const i8, building_ptr as u32) };
+                let added = unsafe { ADD_TO_BUILDING_LIST.hooked()(this, need_str.as_ptr() as *const i8, building_ptr as u32) };
                 ok &= (added & 0xff) as u8;
             }
-            cur = cur.wrapping_add(0xc);
         }
     }
     ok as u32
@@ -301,12 +230,8 @@ pub unsafe fn add_to_all_building_lists(this: *const u32, building_ptr: *const u
 
 /// Ports `ZTWorldMgr::removeFromBuildingList` (`0x00500339`).
 pub unsafe fn remove_from_building_list(need_str_ptr: u32, building_ptr: u32) -> u32 {
-    let map_addr = zoo_base() + BUILDING_MAP_RVA;
     let need_bytes = object_bytes(need_str_ptr);
-    if let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &need_bytes) {
-        let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-        vanilla_list::remove_matching(sentinel, building_ptr);
-    }
+    building_map::remove_all(&need_bytes, building_ptr);
     unsafe { ZOOSTATUS_FORCE_UPDATE.hooked()() };
     1
 }
@@ -315,19 +240,13 @@ pub unsafe fn remove_from_building_list(need_str_ptr: u32, building_ptr: u32) ->
 pub unsafe fn remove_from_all_building_lists(building_ptr: *const i32) -> u32 {
     let mut ok: u8 = 1;
     if !building_ptr.is_null() {
-        let satisfiers_addr = zoo_base() + SATISFIERS_RVA;
-        let mut cur: u32 = get_from_memory(satisfiers_addr);
-        loop {
-            let end: u32 = get_from_memory(satisfiers_addr + 4);
-            if cur == end {
-                break;
-            }
-            let sat = unsafe { SATISFIES.hooked()(building_ptr as i32, cur as *const i8, ptr::null()) };
+        for need in need_names::all() {
+            let need_str = VanillaString::from_bytes(&need);
+            let sat = unsafe { SATISFIES.hooked()(building_ptr as i32, need_str.as_ptr() as *const i8, ptr::null()) };
             if low_byte_bool(sat) {
-                let removed = unsafe { REMOVE_FROM_BUILDING_LIST.hooked()(cur as *const u8, building_ptr) };
+                let removed = unsafe { REMOVE_FROM_BUILDING_LIST.hooked()(need_str.as_ptr() as *const u8, building_ptr) };
                 ok &= (removed & 0xff) as u8;
             }
-            cur = cur.wrapping_add(0xc);
         }
     }
     ok as u32
@@ -349,22 +268,8 @@ pub unsafe fn remove_from_member_lists(this: *const u32, member_ptr: i32) {
 
 /// Ports `ZTWorldMgr::getBuildingList` (`0x00413db8`).
 pub fn get_building_list(need_str_ptr: u32, out_list_ptr: u32) {
-    let map_addr = zoo_base() + BUILDING_MAP_RVA;
     let need_bytes = object_bytes(need_str_ptr);
-    if let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &need_bytes) {
-        let src_field_addr = node + STRING_MAP_VALUE_OFFSET;
-        if out_list_ptr == src_field_addr {
-            return;
-        }
-        let src_sentinel: u32 = get_from_memory(src_field_addr);
-        let dst_sentinel: u32 = get_from_memory(out_list_ptr);
-        vanilla_list::assign(dst_sentinel, src_sentinel);
-    } else if out_list_ptr != 0 {
-        let dst_sentinel: u32 = get_from_memory(out_list_ptr);
-        if dst_sentinel != 0 {
-            vanilla_list::clear(dst_sentinel);
-        }
-    }
+    building_map::assign_to_vanilla_list(&need_bytes, out_list_ptr);
 }
 
 /// Ports `ZTWorldMgr::getAttractions` (`0x00427f43`).
@@ -559,17 +464,8 @@ fn ztbuilding_set_cost(building_ptr: u32, price: f32) {
 
 /// Ports `ZTWorldMgr::setGrandstandPrice` (`0x004742ed`).
 pub unsafe fn set_grandstand_price(show_id: i16, price: f32) {
-    let base = zoo_base();
-    let map_addr = base + BUILDING_MAP_RVA;
-    let key_bytes = object_bytes(base + GRANDSTAND_KEY_RVA);
-    let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &key_bytes) else {
-        return;
-    };
-
-    let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-    let hab_mgr: u32 = get_from_memory(base + GLOBAL_ZTHABITATMGR_RVA);
-    for list_node in vanilla_list::nodes(sentinel) {
-        let building_ptr = vanilla_list::value(list_node);
+    let hab_mgr: u32 = get_from_memory(zoo_base() + GLOBAL_ZTHABITATMGR_RVA);
+    for building_ptr in building_map::get_list(building_map::GRANDSTAND_KEY) {
         let b_show_id =
             (unsafe { CAN_SEE_SHOW_FROM_BUILDING.hooked()(hab_mgr as *const u32, building_ptr as *const u32) } & 0xffff) as i16;
         if b_show_id == show_id {
@@ -580,17 +476,8 @@ pub unsafe fn set_grandstand_price(show_id: i16, price: f32) {
 
 /// Ports `ZTWorldMgr::updateShowAssociations` (`0x005b3068`).
 pub unsafe fn update_show_associations() {
-    let base = zoo_base();
-    let map_addr = base + BUILDING_MAP_RVA;
-    let key_bytes = object_bytes(base + GRANDSTAND_KEY_RVA);
-    let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &key_bytes) else {
-        return;
-    };
-
-    let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-    let hab_mgr: u32 = get_from_memory(base + GLOBAL_ZTHABITATMGR_RVA);
-    for list_node in vanilla_list::nodes(sentinel) {
-        let building_ptr = vanilla_list::value(list_node);
+    let hab_mgr: u32 = get_from_memory(zoo_base() + GLOBAL_ZTHABITATMGR_RVA);
+    for building_ptr in building_map::get_list(building_map::GRANDSTAND_KEY) {
         let show_id = (unsafe { CAN_SEE_SHOW_FROM_BUILDING.hooked()(hab_mgr as *const u32, building_ptr as *const u32) } & 0xffff) as u16;
         if show_id != 0 {
             save_to_memory(building_ptr + ZTBUILDING_SHOW_ID_OFFSET, show_id);
@@ -600,18 +487,9 @@ pub unsafe fn update_show_associations() {
 
 /// Ports `ZTWorldMgr::getGrandstandsUpkeep` (`0x0059e8f0`).
 pub unsafe fn get_grandstands_upkeep(show_id: i16) -> f32 {
-    let base = zoo_base();
-    let map_addr = base + BUILDING_MAP_RVA;
-    let key_bytes = object_bytes(base + GRANDSTAND_KEY_RVA);
-    let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &key_bytes) else {
-        return 0.0;
-    };
-
-    let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-    let hab_mgr: u32 = get_from_memory(base + GLOBAL_ZTHABITATMGR_RVA);
+    let hab_mgr: u32 = get_from_memory(zoo_base() + GLOBAL_ZTHABITATMGR_RVA);
     let mut total = 0.0f32;
-    for list_node in vanilla_list::nodes(sentinel) {
-        let building_ptr = vanilla_list::value(list_node);
+    for building_ptr in building_map::get_list(building_map::GRANDSTAND_KEY) {
         let b_show_id =
             (unsafe { CAN_SEE_SHOW_FROM_BUILDING.hooked()(hab_mgr as *const u32, building_ptr as *const u32) } & 0xffff) as i16;
         if b_show_id == show_id {
@@ -651,31 +529,25 @@ pub unsafe fn find_nearest_unseen_starting_show(entity_ptr: *const c_void) -> u3
     let mut best_building: u32 = 0;
     let mut best_dist: i32 = i32::MAX;
 
-    let map_addr = base + BUILDING_MAP_RVA;
-    let key_bytes = object_bytes(base + GRANDSTAND_KEY_RVA);
-    if let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &key_bytes) {
-        let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-        for list_node in vanilla_list::nodes(sentinel) {
-            let building_ptr = vanilla_list::value(list_node);
-            if get_from_memory::<i32>(building_ptr + ZTBUILDING_SHOW_STARTING_OFFSET) > 0 {
-                let b_tile = unsafe { GET_TILE.hooked()(building_ptr as *const u32) } as u32;
-                let base_dist = if entity_tile == 0 || b_tile == 0 {
-                    i32::MAX
-                } else {
-                    let dx = get_from_memory::<i32>(b_tile + BFTILE_POS_X_OFFSET)
-                        .wrapping_sub(get_from_memory::<i32>(entity_tile + BFTILE_POS_X_OFFSET))
-                        .wrapping_abs();
-                    let dy = get_from_memory::<i32>(b_tile + BFTILE_POS_Y_OFFSET)
-                        .wrapping_sub(get_from_memory::<i32>(entity_tile + BFTILE_POS_Y_OFFSET))
-                        .wrapping_abs();
-                    dx.wrapping_add(dy)
-                };
-                let jitter = (lcg_next() % 15) as i32;
-                let dist = base_dist.wrapping_add(jitter);
-                if dist < best_dist && guest != 0 && !unsafe { SEEN_SHOW.hooked()(guest as *const u32, building_ptr as i32) } {
-                    best_dist = dist;
-                    best_building = building_ptr;
-                }
+    for building_ptr in building_map::get_list(building_map::GRANDSTAND_KEY) {
+        if get_from_memory::<i32>(building_ptr + ZTBUILDING_SHOW_STARTING_OFFSET) > 0 {
+            let b_tile = unsafe { GET_TILE.hooked()(building_ptr as *const u32) } as u32;
+            let base_dist = if entity_tile == 0 || b_tile == 0 {
+                i32::MAX
+            } else {
+                let dx = get_from_memory::<i32>(b_tile + BFTILE_POS_X_OFFSET)
+                    .wrapping_sub(get_from_memory::<i32>(entity_tile + BFTILE_POS_X_OFFSET))
+                    .wrapping_abs();
+                let dy = get_from_memory::<i32>(b_tile + BFTILE_POS_Y_OFFSET)
+                    .wrapping_sub(get_from_memory::<i32>(entity_tile + BFTILE_POS_Y_OFFSET))
+                    .wrapping_abs();
+                dx.wrapping_add(dy)
+            };
+            let jitter = (lcg_next() % 15) as i32;
+            let dist = base_dist.wrapping_add(jitter);
+            if dist < best_dist && guest != 0 && !unsafe { SEEN_SHOW.hooked()(guest as *const u32, building_ptr as i32) } {
+                best_dist = dist;
+                best_building = building_ptr;
             }
         }
     }
@@ -695,21 +567,13 @@ pub unsafe fn play_show_sound(show_id: u32, param_2: u16, sound_type_raw: *const
         return;
     }
 
-    let base = zoo_base();
-    let map_addr = base + BUILDING_MAP_RVA;
-    let key_bytes = object_bytes(base + GRANDSTAND_KEY_RVA);
+    let hab_mgr: u32 = get_from_memory(zoo_base() + GLOBAL_ZTHABITATMGR_RVA);
     let mut matching: Vec<u32> = Vec::new();
-
-    if let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &key_bytes) {
-        let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-        let hab_mgr: u32 = get_from_memory(base + GLOBAL_ZTHABITATMGR_RVA);
-        for list_node in vanilla_list::nodes(sentinel) {
-            let building_ptr = vanilla_list::value(list_node);
-            let b_show_id =
-                unsafe { CAN_SEE_SHOW_FROM_BUILDING.hooked()(hab_mgr as *const u32, building_ptr as *const u32) } & 0xffff;
-            if b_show_id == show_id {
-                matching.push(building_ptr);
-            }
+    for building_ptr in building_map::get_list(building_map::GRANDSTAND_KEY) {
+        let b_show_id =
+            unsafe { CAN_SEE_SHOW_FROM_BUILDING.hooked()(hab_mgr as *const u32, building_ptr as *const u32) } & 0xffff;
+        if b_show_id == show_id {
+            matching.push(building_ptr);
         }
     }
 

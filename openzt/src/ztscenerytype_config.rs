@@ -307,30 +307,12 @@ pub(crate) unsafe fn scenery_load_global_characteristics(this: u32) -> bool {
 }
 
 /// `ZTBuildingType::pushSatisfier` (`0x460f66`): appends a copy of the string `{begin, end, capacity}` to the global
-/// `vector<string>`, then returns the argument's buffer to the pool.
+/// satisfiers store (`stores::need_names`), then returns the argument's buffer to the pool.
 pub(crate) unsafe fn push_satisfier(begin: u32, end: u32, capacity: u32) {
-    let satisfiers = crate::ztworld::mgr::statics::static_addr(crate::ztworld::mgr::statics::SATISFIERS_RVA);
-    let copy = VanillaString::from_bytes(&range_bytes(begin, end)).release();
-    let (vector_end, vector_capacity) = (read_u32(satisfiers + 4), read_u32(satisfiers + 8));
-    if vector_end == vector_capacity {
-        push_word_triple(satisfiers, copy);
-    } else {
-        for (index, word) in copy.into_iter().enumerate() {
-            save_to_memory::<u32>(vector_end + index as u32 * 4, word);
-        }
-        save_to_memory::<u32>(satisfiers + 4, vector_end + 12);
-    }
+    crate::ztworld::mgr::stores::need_names::push(range_bytes(begin, end));
     if begin != 0 {
         unsafe { POOL_DEALLOCATE.original()(begin as *const u32, capacity.wrapping_sub(begin)) };
     }
-}
-
-fn push_word_triple(vector: u32, words: [u32; 3]) {
-    crate::vanilla_vector::push_words(vector, words, |old_begin, old_capacity_bytes| {
-        if old_begin != 0 {
-            unsafe { POOL_DEALLOCATE.original()(old_begin as *const u32, old_capacity_bytes / 12 * 12) };
-        }
-    });
 }
 
 /// `ZTBuildingType::loadGlobalCharacteristics` (`0x4bbe6a`).

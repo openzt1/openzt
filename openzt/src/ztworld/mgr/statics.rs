@@ -17,10 +17,19 @@ pub(crate) const GAME_RNG_RVA: u32 = 0x0023_8060;
 /// `DAT_00638e10`: `BFUIMgr` save/load participant list head pointer (`std::list<T*>`).
 pub(crate) const PARTICIPANT_LIST_HEAD_RVA: u32 = 0x0023_8e10;
 /// `DAT_00639060`: building lists by need or category (`std::map<std::string, std::list<ZTBuilding*>>`).
+/// Replaced in production by [`crate::ztworld::mgr::stores::building_map`]; kept for the
+/// test-only vanilla backend and live comparison tests.
+#[cfg_attr(not(feature = "reimplementation-tests"), allow(dead_code))]
 pub(crate) const BUILDING_MAP_RVA: u32 = 0x0023_9060;
 /// `DAT_00639070`: category key of show buildings (`std::string`, `"grandstand"`).
+/// Replaced in production by [`crate::ztworld::mgr::stores::building_map::GRANDSTAND_KEY`]; kept
+/// for live comparison tests.
+#[cfg_attr(not(feature = "reimplementation-tests"), allow(dead_code))]
 pub(crate) const GRANDSTAND_KEY_RVA: u32 = 0x0023_9070;
 /// `DAT_00639080`: need names (`std::vector<std::string>`, filled by `ZTBuildingType::pushSatisfier`).
+/// Replaced in production by [`crate::ztworld::mgr::stores::need_names`]; kept for the
+/// test-only vanilla backend and live comparison tests.
+#[cfg_attr(not(feature = "reimplementation-tests"), allow(dead_code))]
 pub(crate) const SATISFIERS_RVA: u32 = 0x0023_9080;
 /// `DAT_00639098`: global gawk scenery list (`std::list<BFEntity*>`).
 /// Replaced in production by [`crate::ztworld::mgr::stores::gawk_scenery`]; kept for the
