@@ -596,6 +596,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTWORLDMGR_GAWK_SCENERY_STORE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_gawk_scenery_store_live_test },
             RegisteredTest { name: "ZTWORLDMGR_TYPE_INDEX_AND_UNLOCK_STORE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_type_index_and_unlock_store_live_test },
             RegisteredTest { name: "ZTWORLDMGR_NEEDS_AND_BUILDINGS_STORE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_needs_and_buildings_store_live_test },
+            RegisteredTest { name: "ZTWORLDMGR_OBJECT_LISTS_STORE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_object_lists_store_live_test },
             RegisteredTest { name: "ZTWORLDMGR_ENTITY_ID_INDEX_LIVE", run: tests::bfworldmgr::run_ztworldmgr_entity_id_index_live_test },
             RegisteredTest { name: "BFPATHFINDER_STORAGE", run: tests::bfpathfinder::run_bfpathfinder_storage_test },
             RegisteredTest { name: "BFPATHFINDER_MAKE_ID", run: tests::bfpathfinder::run_bfpathfinder_make_id_test },

@@ -10,5 +10,6 @@ pub mod building_map;
 pub mod entity_id_index;
 pub mod gawk_scenery;
 pub mod need_names;
+pub mod object_lists;
 pub mod type_index;
 pub mod unlock_map;

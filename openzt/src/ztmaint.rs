@@ -33,7 +33,6 @@ use openzt_detour::generated::{
         REMOVE_FROM_MAP, SAVE, SET_NEW_TASK, UPDATE, UPDATE_GOALS,
     },
     ztmainttaskpool::{CLEAR, GET_EVENTS, LISTEN},
-    ztworldmgr::GET_OBJECT_LIST_OBJECTS as ZTWORLDMGR_GET_OBJECT_LIST_OBJECTS,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -48,6 +47,7 @@ use crate::{
     ztscenerysubtypes::FOOD_TAG_RVA,
     ztstaff::ZTStaff,
     ztworld::mgr::statics::{static_addr, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA},
+    ztworld::mgr::stores::object_lists,
 };
 
 /// `ZTMaintType::createEntity` allocates this many bytes.
@@ -434,24 +434,15 @@ impl ZTMaint {
     }
 
     /// Pass 1 of `isMatchingEntityInWorld` (`0x004a2408`) and `findClosestEntity` (`0x0060c2ca`): copies the named
-    /// object list from `ZTWorldMgr::getObjectListObjects`, and when `name == "objectsotherpoo"`, also scans
+    /// object list from [`object_lists`], and when `name == "objectsotherpoo"`, also scans
     /// `GLOBAL_ZTWorldMgr`'s entity vector (`+0x80..+0x84`) for untargeted `ZTFood` entities on in-zoo tiles whose
     /// habitat is a world habitat or has no animals, and (when `habitat_filter != 0`) matches `habitat_filter`.
     fn gather_object_list_candidates(self, name: *const u8, habitat_filter: u32) -> Vec<u32> {
         let world_mgr: u32 = get_from_memory(static_addr(GLOBAL_ZTWORLDMGR_RVA));
-        let list_ptr = unsafe { ZTWORLDMGR_GET_OBJECT_LIST_OBJECTS.hooked()(name) };
-        let mut candidates: Vec<u32> = Vec::new();
-        if list_ptr != 0 {
-            let begin: u32 = get_from_memory(list_ptr);
-            let end: u32 = get_from_memory(list_ptr + 4);
-            let count = ((end.wrapping_sub(begin) as i32) >> 2).max(0) as usize;
-            candidates.reserve(count);
-            for i in 0..count {
-                candidates.push(get_from_memory::<u32>(begin + (i as u32) * 4));
-            }
-        }
+        let name_bytes = vanilla_string::object_bytes(name as u32);
+        let mut candidates: Vec<u32> = object_lists::get(&name_bytes).unwrap_or_default();
 
-        if vanilla_string::object_bytes(name as u32) == POO_OBJECT_LIST_NAME {
+        if name_bytes == POO_OBJECT_LIST_NAME {
             let mut slot: u32 = get_from_memory(world_mgr + WORLD_ENTITIES_BEGIN_OFFSET);
             while slot != get_from_memory::<u32>(world_mgr + WORLD_ENTITIES_END_OFFSET) {
                 let entity: u32 = get_from_memory(slot);

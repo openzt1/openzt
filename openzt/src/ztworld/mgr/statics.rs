@@ -43,6 +43,9 @@ pub(crate) const WATER_PLACE_TIMER_RVA: u32 = 0x0023_94d4;
 /// `DAT_006394d8`: cached water tile count (`u32`).
 pub(crate) const WATER_TILE_COUNT_RVA: u32 = 0x0023_94d8;
 /// `DAT_0063b0f0`: named object lists (`std::map<std::string, std::vector<u32>*>`).
+/// Replaced in production by [`crate::ztworld::mgr::stores::object_lists`]; kept for the
+/// test-only vanilla backend and live comparison tests.
+#[cfg_attr(not(feature = "reimplementation-tests"), allow(dead_code))]
 pub(crate) const OBJECT_LISTS_MAP_RVA: u32 = 0x0023_b0f0;
 /// `DAT_0063e260`: global per-codename counters (`std::map<std::string, i32>`).
 pub(crate) const COUNTER_MAP_RVA: u32 = 0x0023_e260;

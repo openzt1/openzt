@@ -1051,7 +1051,7 @@ use crate::ztworld::mgr::statics::{
     OBJECT_LISTS_MAP_RVA as RVA_OBJECT_LISTS_MAP, WATER_PLACE_TIMER_RVA as RVA_WATER_PLACE_TIMER,
     WATER_RECOUNT_TIMER_RVA as RVA_WATER_RECOUNT_TIMER, WATER_TILE_COUNT_RVA as RVA_WATER_TILE_COUNT,
 };
-use crate::ztworld::mgr::stores::{building_map, gawk_scenery, need_names, type_index, unlock_map};
+use crate::ztworld::mgr::stores::{building_map, gawk_scenery, need_names, object_lists, type_index, unlock_map};
 const RVA_CAST_ZTGUEST: u32 = 0x0023_8700;
 
 /// Temporarily mirrors the Rust-owned `need_names` and `building_map` stores into vanilla's inert
@@ -1354,6 +1354,13 @@ pub(crate) fn run_ztworldmgr_gawk_object_shows_live_test(failure_log: &mut Optio
 
         let run_seq = |use_port: bool| -> Vec<Option<Vec<u32>>> {
             let mut snaps = Vec::new();
+            let read_snap = || -> Option<Vec<u32>> {
+                if use_port {
+                    object_lists::get(key_bytes)
+                } else {
+                    read_object_list_vec(base, key_bytes)
+                }
+            };
             let add = |v: u32| unsafe {
                 if use_port {
                     ADD_TO_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, v);
@@ -1369,18 +1376,18 @@ pub(crate) fn run_ztworldmgr_gawk_object_shows_live_test(failure_log: &mut Optio
                 }
             };
             add(101);
-            snaps.push(read_object_list_vec(base, key_bytes));
+            snaps.push(read_snap());
             add(202);
             add(303);
-            snaps.push(read_object_list_vec(base, key_bytes));
+            snaps.push(read_snap());
             rem(202);
-            snaps.push(read_object_list_vec(base, key_bytes));
+            snaps.push(read_snap());
             rem(999);
-            snaps.push(read_object_list_vec(base, key_bytes));
+            snaps.push(read_snap());
             rem(101);
-            snaps.push(read_object_list_vec(base, key_bytes));
+            snaps.push(read_snap());
             rem(303);
-            snaps.push(read_object_list_vec(base, key_bytes));
+            snaps.push(read_snap());
             snaps
         };
 
@@ -1477,12 +1484,26 @@ pub(crate) fn run_ztworldmgr_gawk_object_shows_live_test(failure_log: &mut Optio
     finish_test(test_name, failures, failure_log)
 }
 
-/// Follow-up Stage 1 live comparison test: `ZTWorldMgr::getObjectListObjects` (`0x004a25b5`)
+/// Follow-up Stage 1 / Stage 4 live comparison test: `ZTWorldMgr::getObjectListObjects` (`0x004a25b5`)
 /// against real vanilla on the live zoo (existing map keys, missing key, and a seeded/removed key).
 pub(crate) fn run_ztworldmgr_object_list_objects_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTWORLDMGR_OBJECT_LIST_OBJECTS_LIVE";
     let mut failures: Vec<String> = Vec::new();
-    let base = get_module_base("zoo.exe") as u32;
+
+    let read_vec_ptr = |vec_ptr: u32| -> Option<Vec<u32>> {
+        if vec_ptr == 0 {
+            return None;
+        }
+        let start: u32 = get_from_memory(vec_ptr);
+        let end: u32 = get_from_memory(vec_ptr + 4);
+        let mut vals = Vec::new();
+        let mut cur = start;
+        while cur != end {
+            vals.push(get_from_memory::<u32>(cur));
+            cur = cur.wrapping_add(4);
+        }
+        Some(vals)
+    };
 
     // 1. Missing key returns 0 on both poles.
     {
@@ -1493,52 +1514,51 @@ pub(crate) fn run_ztworldmgr_object_list_objects_live_test(failure_log: &mut Opt
         compare(&mut failures, "getObjectListObjects(missing) == 0", real, 0);
     }
 
-    // 2. Every existing key currently in `DAT_0063b0f0` returns the same non-zero vector pointer.
+    // 2. Every existing key currently in the Rust store returns identical elements via vanilla (with
+    //    a temporary mirror in `DAT_0063b0f0`) and the hooked compatibility shim.
     {
-        let head: u32 = get_from_memory(base + RVA_OBJECT_LISTS_MAP);
-        if head != 0 {
-            for node in vanilla_rbtree::walk_nodes(head) {
-                let key_bytes = object_bytes(node + 0x10);
-                let key = VanillaString::from_bytes(&key_bytes);
-                let real = unsafe { GET_OBJECT_LIST_OBJECTS.vanilla()(key.as_ptr() as *const u8) };
-                let port = unsafe { GET_OBJECT_LIST_OBJECTS.hooked()(key.as_ptr() as *const u8) };
-                compare(
-                    &mut failures,
-                    &format!("getObjectListObjects(live:{})", String::from_utf8_lossy(&key_bytes)),
-                    real,
-                    port,
-                );
+        struct VanillaObjectListsMirror;
+        impl Drop for VanillaObjectListsMirror {
+            fn drop(&mut self) {
+                object_lists::clear_vanilla_map();
             }
+        }
+        let live_snapshot = object_lists::rust_snapshot();
+        object_lists::replace_vanilla_map(&live_snapshot);
+        let _mirror = VanillaObjectListsMirror;
+
+        for key_bytes in live_snapshot.keys() {
+            let key = VanillaString::from_bytes(key_bytes);
+            let real_ptr = unsafe { GET_OBJECT_LIST_OBJECTS.vanilla()(key.as_ptr() as *const u8) };
+            let port_ptr = unsafe { GET_OBJECT_LIST_OBJECTS.hooked()(key.as_ptr() as *const u8) };
+            compare(
+                &mut failures,
+                &format!("getObjectListObjects(live:{})", String::from_utf8_lossy(key_bytes)),
+                read_vec_ptr(real_ptr),
+                read_vec_ptr(port_ptr),
+            );
         }
     }
 
-    // 3. Seeded key lifecycle: present -> matches pointer and elements; removed -> returns 0.
+    // 3. Seeded key lifecycle: present -> matches elements; removed -> returns 0 on both poles.
     {
         let key_bytes = b"__openzt_stage1_obj_list_lookup__";
         let key = VanillaString::from_bytes(key_bytes);
         unsafe {
+            ADD_TO_OBJECT_LIST.vanilla()(key.as_ptr() as *const u8, 111);
+            ADD_TO_OBJECT_LIST.vanilla()(key.as_ptr() as *const u8, 222);
             ADD_TO_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 111);
             ADD_TO_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 222);
         }
 
         let real_ptr = unsafe { GET_OBJECT_LIST_OBJECTS.vanilla()(key.as_ptr() as *const u8) };
         let port_ptr = unsafe { GET_OBJECT_LIST_OBJECTS.hooked()(key.as_ptr() as *const u8) };
-        compare(&mut failures, "getObjectListObjects(seeded) ptr", real_ptr, port_ptr);
-        if port_ptr == 0 {
-            failures.push("getObjectListObjects(seeded) returned 0".to_string());
-        } else {
-            let start: u32 = get_from_memory(port_ptr);
-            let end: u32 = get_from_memory(port_ptr + 4);
-            let mut vals = Vec::new();
-            let mut cur = start;
-            while cur != end {
-                vals.push(get_from_memory::<u32>(cur));
-                cur = cur.wrapping_add(4);
-            }
-            compare(&mut failures, "getObjectListObjects(seeded) values", vec![111u32, 222u32], vals);
-        }
+        compare(&mut failures, "getObjectListObjects(seeded) values (real vs port)", read_vec_ptr(real_ptr), read_vec_ptr(port_ptr));
+        compare(&mut failures, "getObjectListObjects(seeded) values", Some(vec![111u32, 222u32]), read_vec_ptr(port_ptr));
 
         unsafe {
+            REMOVE_FROM_OBJECT_LIST.vanilla()(key.as_ptr() as *const u8, 111);
+            REMOVE_FROM_OBJECT_LIST.vanilla()(key.as_ptr() as *const u8, 222);
             REMOVE_FROM_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 111);
             REMOVE_FROM_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 222);
         }
@@ -8222,6 +8242,223 @@ pub(crate) fn run_ztworldmgr_entity_id_index_live_test(failure_log: &mut Option<
         }
         if let Err(e) = world_snapshot::restore(&baseline) {
             failures.push(format!("final perf restore failed: {e}"));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Stage 4 live test (`ZTWORLDMGR_OBJECT_LISTS_STORE_LIVE`): verifies the Rust-owned named object
+/// lists store (`stores::object_lists`, replacing `DAT_0063b0f0`):
+/// 1. Vanilla's static `DAT_0063b0f0` remains empty/inert while the Rust store owns the live zoo's
+///    object lists.
+/// 2. Add, duplicate-add, remove-first (leaving remaining duplicates), remove-absent,
+///    remove-last-erases-key, and lookup via `getObjectListObjects` + `object_lists::get` produce
+///    identical results across both backends.
+/// 3. Full `world_snapshot::restore` round trip on both backends refills the store with matching
+///    key/count summaries, keeps `DAT_0063b0f0` empty on the Rust backend, and holds no entity
+///    pointer that is not in `BFWorldMgr::entity_array`.
+pub(crate) fn run_ztworldmgr_object_lists_store_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::collections::{BTreeMap, HashSet};
+
+    use crate::reimplementation_tests::world_snapshot;
+
+    let test_name = "ZTWORLDMGR_OBJECT_LISTS_STORE_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let read_vec_ptr = |vec_ptr: u32| -> Option<Vec<u32>> {
+        if vec_ptr == 0 {
+            return None;
+        }
+        let start: u32 = get_from_memory(vec_ptr);
+        let end: u32 = get_from_memory(vec_ptr + 4);
+        let mut vals = Vec::new();
+        let mut cur = start;
+        while cur != end {
+            vals.push(get_from_memory::<u32>(cur));
+            cur = cur.wrapping_add(4);
+        }
+        Some(vals)
+    };
+
+    let current_entity_set = || -> HashSet<u32> {
+        let world = globals().ztworldmgr();
+        let mut set = HashSet::new();
+        let mut cur = world.entity_array_start;
+        while cur < world.entity_array_end {
+            let e: u32 = get_from_memory(cur);
+            if e != 0 {
+                set.insert(e);
+            }
+            cur = cur.wrapping_add(4);
+        }
+        set
+    };
+
+    // 1. Confirm vanilla's static DAT_0063b0f0 is empty/inert while the Rust store owns live data.
+    let initial_rust = object_lists::rust_snapshot();
+    let initial_vanilla = object_lists::vanilla_map_snapshot();
+    if !initial_vanilla.is_empty() {
+        failures.push(format!(
+            "vanilla DAT_0063b0f0 should stay inert/empty, but had {} keys",
+            initial_vanilla.len()
+        ));
+    }
+
+    // 2. Run add / duplicate-add / remove-first / remove-absent / remove-last-erases-key / lookup
+    //    on both backends and compare results.
+    #[derive(Debug, PartialEq, Eq)]
+    struct ObjectListsTrace {
+        missing_get: Option<Vec<u32>>,
+        missing_ptr_is_null: bool,
+        after_adds_get: Option<Vec<u32>>,
+        after_adds_shim: Option<Vec<u32>>,
+        after_remove_first: Option<Vec<u32>>,
+        after_remove_absent: Option<Vec<u32>>,
+        after_remove_other: Option<Vec<u32>>,
+        after_remove_dup: Option<Vec<u32>>,
+        after_remove_last_get: Option<Vec<u32>>,
+        after_remove_last_ptr_is_null: bool,
+    }
+
+    let run_ops = |use_vanilla: bool| -> ObjectListsTrace {
+        let key_bytes = b"__openzt_stage4_obj_list_ops__";
+        let key = VanillaString::from_bytes(key_bytes);
+        let exec = || {
+            let missing_get = object_lists::get(key_bytes);
+            let missing_ptr_is_null = unsafe { GET_OBJECT_LIST_OBJECTS.hooked()(key.as_ptr() as *const u8) } == 0;
+
+            unsafe {
+                ADD_TO_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 0x101);
+                ADD_TO_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 0x202);
+                ADD_TO_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 0x101);
+                ADD_TO_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 0x303);
+            }
+            let after_adds_get = object_lists::get(key_bytes);
+            let after_adds_shim = read_vec_ptr(unsafe { GET_OBJECT_LIST_OBJECTS.hooked()(key.as_ptr() as *const u8) });
+
+            // Removes ONLY the first 0x101 (keeps the second 0x101).
+            unsafe { REMOVE_FROM_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 0x101) };
+            let after_remove_first = object_lists::get(key_bytes);
+
+            // Absent value is a no-op.
+            unsafe { REMOVE_FROM_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 0x999) };
+            let after_remove_absent = object_lists::get(key_bytes);
+
+            unsafe { REMOVE_FROM_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 0x202) };
+            let after_remove_other = object_lists::get(key_bytes);
+
+            unsafe { REMOVE_FROM_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 0x101) };
+            let after_remove_dup = object_lists::get(key_bytes);
+
+            // Removing the last element erases the key.
+            unsafe { REMOVE_FROM_OBJECT_LIST.hooked()(key.as_ptr() as *const u8, 0x303) };
+            let after_remove_last_get = object_lists::get(key_bytes);
+            let after_remove_last_ptr_is_null = unsafe { GET_OBJECT_LIST_OBJECTS.hooked()(key.as_ptr() as *const u8) } == 0;
+
+            ObjectListsTrace {
+                missing_get,
+                missing_ptr_is_null,
+                after_adds_get,
+                after_adds_shim,
+                after_remove_first,
+                after_remove_absent,
+                after_remove_other,
+                after_remove_dup,
+                after_remove_last_get,
+                after_remove_last_ptr_is_null,
+            }
+        };
+
+        if use_vanilla {
+            object_lists::clear_vanilla_map();
+            let trace = object_lists::with_vanilla_backend(exec);
+            object_lists::clear_vanilla_map();
+            trace
+        } else {
+            let trace = exec();
+            object_lists::replace_rust_store(initial_rust.clone());
+            trace
+        }
+    };
+
+    let rust_trace = run_ops(false);
+    let vanilla_trace = run_ops(true);
+    compare(&mut failures, "object_lists ops trace (vanilla backend vs rust store)", &vanilla_trace, &rust_trace);
+    compare(&mut failures, "object_lists duplicate-add order", Some(vec![0x101, 0x202, 0x101, 0x303]), rust_trace.after_adds_get);
+    compare(&mut failures, "object_lists remove deletes first match only", Some(vec![0x202, 0x101, 0x303]), rust_trace.after_remove_first);
+    compare(&mut failures, "object_lists remove-last erases key", None, rust_trace.after_remove_last_get);
+    compare(&mut failures, "object_lists vanilla static still inert after ops", true, object_lists::vanilla_map_snapshot().is_empty());
+
+    // 3. Full `world_snapshot::restore` round trip on both backends.
+    let baseline = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("baseline capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+
+    let summarize = |map: &BTreeMap<Vec<u8>, Vec<u32>>| -> BTreeMap<Vec<u8>, usize> {
+        map.iter().map(|(k, v)| (k.clone(), v.len())).collect()
+    };
+
+    // 3a. Reload on the Rust backend: store refills, vanilla static stays empty, and every entity
+    //     pointer in the store is live in `BFWorldMgr::entity_array`.
+    let mut rust_reload_summary = None;
+    if let Err(e) = world_snapshot::restore(&baseline) {
+        failures.push(format!("rust-backend reload failed: {e}"));
+    } else {
+        let reloaded = object_lists::rust_snapshot();
+        if !object_lists::vanilla_map_snapshot().is_empty() {
+            failures.push("vanilla DAT_0063b0f0 was populated during rust-backend reload".to_string());
+        }
+        let live_entities = current_entity_set();
+        let mut dangling = 0usize;
+        for list in reloaded.values() {
+            for &ptr in list {
+                if !live_entities.contains(&ptr) {
+                    dangling += 1;
+                }
+            }
+        }
+        if dangling != 0 {
+            failures.push(format!("rust-backend reload left {dangling} dangling entity pointers in object_lists"));
+        }
+        compare(&mut failures, "rust-backend reload matches initial key counts", summarize(&initial_rust), summarize(&reloaded));
+        rust_reload_summary = Some(summarize(&reloaded));
+    }
+
+    // 3b. Reload on the vanilla backend: compare key counts against the Rust backend, then empty
+    //     BOTH vanilla's map AND the Rust store (removals during the vanilla-backend reload went
+    //     to vanilla's map, so the Rust store would otherwise hold dangling pointers).
+    object_lists::clear_vanilla_map();
+    let vanilla_reload_res = object_lists::with_vanilla_backend(|| {
+        world_snapshot::restore(&baseline).map(|_| summarize(&object_lists::snapshot()))
+    });
+    object_lists::clear_vanilla_map();
+    object_lists::clear_rust_store();
+
+    match (rust_reload_summary, vanilla_reload_res) {
+        (Some(r_sum), Ok(v_sum)) => {
+            compare(&mut failures, "reload object_lists key counts (vanilla vs rust)", v_sum, r_sum);
+        }
+        (_, Err(e)) => failures.push(format!("vanilla-backend reload failed: {e}")),
+        (None, _) => {}
+    }
+
+    // 3c. Final restore onto the default Rust backend so subsequent tests see clean live pointers.
+    if let Err(e) = world_snapshot::restore(&baseline) {
+        failures.push(format!("final rust-backend restore failed: {e}"));
+    } else {
+        if !object_lists::vanilla_map_snapshot().is_empty() {
+            failures.push("vanilla DAT_0063b0f0 not empty after final restore".to_string());
+        }
+        let live_entities = current_entity_set();
+        let final_snap = object_lists::rust_snapshot();
+        let dangling: usize = final_snap.values().flatten().filter(|p| !live_entities.contains(p)).count();
+        if dangling != 0 {
+            failures.push(format!("final restore left {dangling} dangling entity pointers in object_lists"));
         }
     }
 

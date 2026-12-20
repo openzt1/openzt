@@ -20,9 +20,8 @@ use openzt_detour::generated::{
     bfentity::GET_TILE,
     bfinifile::READ as BFINIFILE_READ,
     bftile::IS_IN_ZOO,
-    msvc_std_basic_string::BASIC_STRING_0,
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
-    standalone::{OPERATOR_DELETE, OPERATOR_NEW, PLAY_SHOW_END_SOUND, PLAY_TRICK_SOUND},
+    standalone::{PLAY_SHOW_END_SOUND, PLAY_TRICK_SOUND},
     ztbuilding::{GET_UPKEEP, REMOVE_MEMBER},
     ztguest::SEEN_SHOW,
     zthabitat::GET_NUM_ANIMALS_0,
@@ -41,13 +40,11 @@ use tracing::error;
 
 use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory};
 use crate::vanilla_list;
-use crate::vanilla_rbtree;
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
-use crate::vanilla_vector;
 use crate::ztworld::mgr::statics::{
-    lcg_next, zoo_base, GLOBAL_ZTGAMEMGR_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA, OBJECT_LISTS_MAP_RVA,
+    lcg_next, zoo_base, GLOBAL_ZTGAMEMGR_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA,
 };
-use crate::ztworld::mgr::stores::{building_map, gawk_scenery, need_names};
+use crate::ztworld::mgr::stores::{building_map, gawk_scenery, need_names, object_lists};
 
 /// Module-local static data RVAs in `zoo.exe` (Ghidra VA minus `0x0040_0000`).
 const CAST_ZTGUEST_RVA: u32 = 0x0023_8700;
@@ -70,7 +67,6 @@ const ZTBUILDINGTYPE_MAX_COST_OFFSET: u32 = 0x184;
 const ZTGAMEMGR_MAX_COST_OFFSET: u32 = 0x1178;
 const ZTHABITATMGR_EXHIBIT_ARRAY_START_OFFSET: u32 = 0x1c;
 const ZTHABITATMGR_EXHIBIT_ARRAY_END_OFFSET: u32 = 0x20;
-const STRING_MAP_VALUE_OFFSET: u32 = 0x1c;
 
 /// Calls `BFEntityType` vtable `+0x1c`: `isCastClass(tag_str) -> bool`.
 unsafe fn vtable_entity_type_is_cast_class(type_ptr: u32, tag_ptr: u32) -> bool {
@@ -339,92 +335,26 @@ pub fn remove_from_gawk_scenery_list(entity_ptr: *const i32) -> u32 {
 }
 
 /// Ports `ZTWorldMgr::addToObjectList` (`0x004fdf04`).
-pub unsafe fn add_to_object_list(list_name_ptr: u32, value: u32) {
-    let map_addr = zoo_base() + OBJECT_LISTS_MAP_RVA;
+pub fn add_to_object_list(list_name_ptr: u32, value: u32) {
     let key_bytes = object_bytes(list_name_ptr);
-    let (node, inserted) =
-        vanilla_rbtree::rb_string_map_find_or_insert(map_addr, &key_bytes, &|b| VanillaString::from_bytes(b).release());
-    if inserted {
-        let vec_ptr = unsafe { OPERATOR_NEW.original()(0xc) } as u32;
-        if vec_ptr != 0 {
-            save_to_memory(vec_ptr, 0u32);
-            save_to_memory(vec_ptr + 4, 0u32);
-            save_to_memory(vec_ptr + 8, 0u32);
-        }
-        save_to_memory(node + STRING_MAP_VALUE_OFFSET, vec_ptr);
-    }
-
-    let vec_ptr: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-    if vec_ptr != 0 {
-        vanilla_vector::push_word(vec_ptr, value, |old_buf, byte_cap| unsafe {
-            if old_buf != 0 {
-                POOLALLOC_DEALLOCATE.original()(old_buf as *const u32, byte_cap);
-            }
-        });
-    }
+    object_lists::add(&key_bytes, value);
 }
 
 /// Ports `ZTWorldMgr::removeFromObjectList` (`0x004fe8f7`).
-pub unsafe fn remove_from_object_list(list_name_ptr: u32, target: i32) {
-    let map_addr = zoo_base() + OBJECT_LISTS_MAP_RVA;
+pub fn remove_from_object_list(list_name_ptr: u32, target: i32) {
     let key_bytes = object_bytes(list_name_ptr);
-    let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &key_bytes) else {
-        return;
-    };
-
-    let vec_ptr: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-    if vec_ptr == 0 {
-        return;
-    }
-
-    let start: u32 = get_from_memory(vec_ptr);
-    let end: u32 = get_from_memory(vec_ptr + 4);
-    let cap_end: u32 = get_from_memory(vec_ptr + 8);
-    if start == end {
-        return;
-    }
-
-    let mut cur = start;
-    while cur != end && get_from_memory::<i32>(cur) != target {
-        cur = cur.wrapping_add(4);
-    }
-    if cur == end {
-        return;
-    }
-
-    let mut shift = cur;
-    while shift.wrapping_add(4) != end {
-        let next_val: i32 = get_from_memory(shift.wrapping_add(4));
-        save_to_memory(shift, next_val);
-        shift = shift.wrapping_add(4);
-    }
-
-    let new_end = end.wrapping_sub(4);
-    save_to_memory(vec_ptr + 4, new_end);
-
-    if new_end == start {
-        if start != 0 {
-            let cap_bytes = ((cap_end.wrapping_sub(start)) >> 2) << 2;
-            unsafe { POOLALLOC_DEALLOCATE.original()(start as *const u32, cap_bytes) };
-        }
-        unsafe { OPERATOR_DELETE.original()(vec_ptr) };
-        vanilla_rbtree::rb_string_map_erase_node(map_addr, node, &|key_str_addr| unsafe {
-            BASIC_STRING_0.original()(key_str_addr as *const c_void);
-        });
-    }
+    object_lists::remove(&key_bytes, target as u32);
 }
 
 /// Ports `ZTWorldMgr::getObjectListObjects` (`0x004a25b5`).
 ///
-/// Looks up `list_name_ptr` in `DAT_0063b0f0` and returns the stored `std::vector<u32>*` pointer,
-/// or `0` if no list with that name exists.
+/// Compatibility shim returning a pointer to a vanilla-shaped `std::vector<u32>` rebuilt from
+/// [`object_lists`] on each call, or `0` if no list with that name exists. Both known callers
+/// (`ZTMaint::isMatchingEntityInWorld` and `ZTMaint::findClosestEntity`) now read the Rust store
+/// directly; this shim remains for any unforeseen caller and `.vanilla()` tests.
 pub fn get_object_list_objects(list_name_ptr: u32) -> u32 {
-    let map_addr = zoo_base() + OBJECT_LISTS_MAP_RVA;
     let key_bytes = object_bytes(list_name_ptr);
-    let Some(node) = vanilla_rbtree::rb_string_map_find(map_addr, &key_bytes) else {
-        return 0;
-    };
-    get_from_memory(node + STRING_MAP_VALUE_OFFSET)
+    object_lists::get_vanilla_vector_ptr(&key_bytes)
 }
 
 /// Pure helper for `ZTBuilding::setCost` (`0x00474ef2`): applies the four sequential float clamps
@@ -702,12 +632,12 @@ mod detours {
 
     #[detour(ADD_TO_OBJECT_LIST)]
     unsafe extern "stdcall" fn detour_add_to_object_list(list_name: *const u8, value: u32) {
-        unsafe { add_to_object_list(list_name as u32, value) }
+        add_to_object_list(list_name as u32, value);
     }
 
     #[detour(REMOVE_FROM_OBJECT_LIST)]
     unsafe extern "stdcall" fn detour_remove_from_object_list(list_name: *const u8, target: i32) {
-        unsafe { remove_from_object_list(list_name as u32, target) }
+        remove_from_object_list(list_name as u32, target);
     }
 
     #[detour(GET_OBJECT_LIST_OBJECTS)]

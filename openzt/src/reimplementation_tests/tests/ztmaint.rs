@@ -13,7 +13,7 @@ use openzt_detour::generated::{
     standalone::OPERATOR_NEW,
     ztguest::F_ROUTINE,
     ztmaint::{FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE},
-    ztworldmgr::{ADD_TO_OBJECT_LIST, CREATE_SCENERY, GET_OBJECT_LIST_OBJECTS, REMOVE_FROM_OBJECT_LIST},
+    ztworldmgr::{ADD_TO_OBJECT_LIST, CREATE_SCENERY, REMOVE_FROM_OBJECT_LIST},
 };
 
 use super::ztkeeper::{goals_find_predator, goals_goal_set, install_goals_hook, GOALS_INTERCEPT, GOALS_LOG, GOALS_PREDATOR};
@@ -1507,18 +1507,11 @@ pub(crate) fn run_ztmaint_is_matching_entity_in_world_live_test(failure_log: &mu
     set_pos(scenery_ent.addr(), 0, 0); // non-world habitat
     unsafe { ADD_TO_OBJECT_LIST.hooked()(seeded_str.as_ptr() as *const u8, scenery_ent.addr()) };
 
-    // 2a. Explicitly empty vector in map (temporarily set end = begin).
-    let vec_ptr = unsafe { GET_OBJECT_LIST_OBJECTS.hooked()(seeded_str.as_ptr() as *const u8) };
-    if vec_ptr == 0 {
-        failures.push("seeded object list returned null".to_string());
-    } else {
-        let saved_end: u32 = get_from_memory(vec_ptr + 4);
-        let vec_begin: u32 = get_from_memory(vec_ptr);
-        save_to_memory(vec_ptr + 4, vec_begin);
-        check(&mut failures, "empty_list(false)", seeded_key, 0, false);
-        check(&mut failures, "empty_list(true)", seeded_key, 1, false);
-        save_to_memory(vec_ptr + 4, saved_end);
-    }
+    // 2a. Explicitly empty vector in map (temporarily replace entry with empty Vec).
+    crate::ztworld::mgr::stores::object_lists::set_rust_entry(seeded_key, Vec::new());
+    check(&mut failures, "empty_list(false)", seeded_key, 0, false);
+    check(&mut failures, "empty_list(true)", seeded_key, 1, false);
+    crate::ztworld::mgr::stores::object_lists::set_rust_entry(seeded_key, vec![scenery_ent.addr()]);
 
     // 2b. List exists, wrong name queried.
     check(&mut failures, "wrong_name(false)", b"__openzt_1b_wrong__", 0, false);
