@@ -65,7 +65,7 @@ use crate::vanilla_string::{self, VanillaString};
 use crate::vanilla_vector::VanillaVector;
 use crate::write_live;
 use crate::ztworld::mgr::statics::{zoo_base, COUNTER_MAP_RVA, GLOBAL_ZTGAMEMGR_RVA, PARTICIPANT_LIST_HEAD_RVA};
-use crate::ztworld::mgr::stores::{building_map, gawk_scenery, unlock_map};
+use crate::ztworld::mgr::stores::{building_map, entity_id_index, gawk_scenery, unlock_map};
 use crate::ztworld::mgr::{BFWorldMgr, ZTWorldMgr};
 
 // ---------------------------------------------------------------------------
@@ -375,6 +375,32 @@ fn destroy_counter_node(node: u32) {
 // Ported method implementations
 // ---------------------------------------------------------------------------
 
+/// RAII guard that rebuilds `entity_id_index` from `entity_array` (`+0x80/+0x84`) if `load`
+/// returns `false` halfway through.
+struct LoadFailureIndexGuard {
+    world_addr: u32,
+    succeeded: bool,
+}
+
+impl LoadFailureIndexGuard {
+    fn new(world_addr: u32) -> Self {
+        Self {
+            world_addr,
+            succeeded: false,
+        }
+    }
+}
+
+impl Drop for LoadFailureIndexGuard {
+    fn drop(&mut self) {
+        if !self.succeeded {
+            let start: u32 = get_from_memory(self.world_addr + 0x80);
+            let end: u32 = get_from_memory(self.world_addr + 0x84);
+            entity_id_index::rebuild_from_vector(self.world_addr, start, end);
+        }
+    }
+}
+
 impl BFWorldMgr {
     /// `BFWorldMgr::save` (`0x00477b4e`).
     pub fn save_world(&self, file: *const u32) -> bool {
@@ -489,6 +515,7 @@ impl BFWorldMgr {
     /// `BFWorldMgr::load` (`0x0044f280`).
     pub fn load_world(&self, file: *const u32, version: u32) -> bool {
         let this_ptr = self as *const Self as u32;
+        let mut index_guard = LoadFailureIndexGuard::new(this_ptr);
 
         // 1. 4-byte tag + BFMap::load (both run before checking).
         let tag_addr = zoo_base() + WORLD_SAVE_TAG_RVA;
@@ -625,6 +652,7 @@ impl BFWorldMgr {
 
         // 6. Validate map tiles.
         unsafe { BFMAP_VALIDATE_TILES.hooked()(map_ptr) };
+        index_guard.succeeded = true;
         true
     }
 }
@@ -664,6 +692,7 @@ impl ZTWorldMgr {
     /// `ZTWorldMgr::load` (`0x00452e13`, ported from `.asm` for exact tail and version-gate fidelity).
     pub fn load_world(&self, file: *const u32, version: u32) -> bool {
         let this_ptr = self as *const Self as u32;
+        let mut index_guard = LoadFailureIndexGuard::new(this_ptr);
 
         let mut ok = (unsafe { ZTWORLDMGR_INIT_BUILDING_MAP.hooked()() } & 1) != 0;
         if (7..=10).contains(&version) {
@@ -795,6 +824,7 @@ impl ZTWorldMgr {
             }
         }
 
+        index_guard.succeeded = ok;
         ok
     }
 
@@ -852,6 +882,7 @@ impl ZTWorldMgr {
         gawk_scenery::clear();
         unlock_map::clear_on_world_clear();
         building_map::clear_lists_on_world_clear();
+        entity_id_index::clear(this_ptr as u32);
     }
 
     /// `ZTWorldMgr::loadTypes` (`0x004bf19a`).

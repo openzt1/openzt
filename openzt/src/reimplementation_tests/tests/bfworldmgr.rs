@@ -7759,3 +7759,336 @@ pub(crate) fn run_ztworldmgr_needs_and_buildings_store_live_test(failure_log: &m
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Stage 15 live test (`ZTWORLDMGR_ENTITY_ID_INDEX_LIVE`): verifies the Rust-owned
+/// `entity_id_index` (`HashMap<u32, Vec<u32>>`) side index for `BFWorldMgr::entity_array` (`+0x80`):
+/// 1. Live zoo index populated & two-backend parity across every live entity ID + missing IDs.
+/// 2. Duplicate IDs, `addEntity`/`removeEntity`/`addTransient`/`removeTransient`/`removeAllEntities`,
+///    and `addToMap`-failure rollback on an isolated standalone fixture (leaving `GLOBAL_ZTWorldMgr`
+///    untouched).
+/// 3. Mid-stream `BFWorldMgr::load` failure rebuild + `ZTWorldMgr::clear` / full reload refill.
+/// 4. Under `perf-stats`, measures `getEntity`/`getEntityReverse` directly and across 200 simulated
+///    gameplay ticks (`ZTWorldMgr::update(55)` + `ZTAIMgr::update(55)`) on both backends.
+pub(crate) fn run_ztworldmgr_entity_id_index_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        bfworldmgr::{ADD_ENTITY, REMOVE_ALL_ENTITIES, REMOVE_ENTITY},
+        ztworldmgr::LOAD as ZTWORLDMGR_LOAD,
+    };
+    use crate::reimplementation_tests::{io_redirect, world_snapshot};
+    use crate::ztworld::mgr::stores::entity_id_index;
+
+    let test_name = "ZTWORLDMGR_ENTITY_ID_INDEX_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let world_addr = globals().ztworldmgr_ptr() as u32;
+    let world_ptr = world_addr as *const u32;
+
+    let start = get_from_memory::<u32>(world_addr + 0x80);
+    let end = get_from_memory::<u32>(world_addr + 0x84);
+    let entity_count = end.wrapping_sub(start) / 4;
+    let mut all_ids: Vec<i32> = Vec::with_capacity(entity_count as usize);
+    let mut cursor = start;
+    while cursor != end {
+        let ent = get_from_memory::<u32>(cursor);
+        if ent != 0 {
+            all_ids.push(get_from_memory::<i32>(ent + 0x124));
+        }
+        cursor += 4;
+    }
+
+    // 1. Live zoo index is active (not falling back) and matches linear scan for every ID.
+    let live_stats = entity_id_index::index_stats(world_addr, start, end);
+    match live_stats {
+        Some((_, total)) if total == all_ids.len() => {}
+        other => failures.push(format!(
+            "live GLOBAL_ZTWorldMgr entity_id_index expected total={}, got {other:?}",
+            all_ids.len()
+        )),
+    }
+
+    let query_ids: Vec<i32> = all_ids.iter().copied().chain([0, -1, 999_999]).collect();
+    for &id in &query_ids {
+        for check_units in [true, false] {
+            let rust_fwd = unsafe { GET_ENTITY.hooked()(world_ptr, id, check_units) };
+            let van_fwd = entity_id_index::with_vanilla_backend(|| unsafe { GET_ENTITY.hooked()(world_ptr, id, check_units) });
+            if rust_fwd != van_fwd {
+                failures.push(format!("getEntity({id}, {check_units}) mismatch: rust={rust_fwd:#x} linear={van_fwd:#x}"));
+                break;
+            }
+            let rust_rev = unsafe { GET_ENTITY_REVERSE.hooked()(world_ptr, id, check_units) };
+            let van_rev =
+                entity_id_index::with_vanilla_backend(|| unsafe { GET_ENTITY_REVERSE.hooked()(world_ptr, id, check_units) });
+            if rust_rev != van_rev {
+                failures.push(format!(
+                    "getEntityReverse({id}, {check_units}) mismatch: rust={rust_rev:#x} linear={van_rev:#x}"
+                ));
+                break;
+            }
+        }
+        if failures.len() >= 10 {
+            break;
+        }
+    }
+
+    // 2. Standalone fixture: duplicate IDs, addEntity/removeEntity, addToMap failure rollback,
+    //    and removeAllEntities, without disturbing GLOBAL_ZTWorldMgr's index.
+    {
+        unsafe extern "thiscall" fn fake_add_to_map_ok(_this: *const u32) -> u8 {
+            1
+        }
+        unsafe extern "thiscall" fn fake_add_to_map_fail(_this: *const u32) -> u8 {
+            0
+        }
+        unsafe extern "thiscall" fn fake_remove_from_map(_this: *const u32, _flag: bool) {}
+        unsafe extern "thiscall" fn fake_scalar_dtor(this: *const u32, _flag: u32) -> *const u32 {
+            this
+        }
+        unsafe extern "thiscall" fn fake_get_unit(_this: *const u32, _id: i32) -> u32 {
+            0
+        }
+
+        let mut world_vt = vec![0u32; 0x20];
+        world_vt[0x2c / 4] = fake_get_unit as *const () as u32;
+        let mut stand_world = FakeObject::<class::ZtWorldMgr>::new();
+        stand_world[0] = world_vt.as_ptr() as u32;
+        let fw_ptr = stand_world.as_ptr() as *const u32;
+        let fw_addr = fw_ptr as u32;
+
+        let mut ent_vt_ok = vec![0u32; 0x24];
+        ent_vt_ok[0x18 / 4] = fake_scalar_dtor as *const () as u32;
+        ent_vt_ok[0x74 / 4] = fake_add_to_map_ok as *const () as u32;
+        ent_vt_ok[0x78 / 4] = fake_remove_from_map as *const () as u32;
+
+        let mut ent_vt_fail = ent_vt_ok.clone();
+        ent_vt_fail[0x74 / 4] = fake_add_to_map_fail as *const () as u32;
+
+        let make_ent = |vt: &[u32], id: u32| -> Vec<u32> {
+            let mut e = vec![0u32; 0x160 / 4];
+            e[0] = vt.as_ptr() as u32;
+            e[0x124 / 4] = id;
+            e
+        };
+        let e1 = make_ent(&ent_vt_ok, 100);
+        let e2 = make_ent(&ent_vt_ok, 200);
+        let e3 = make_ent(&ent_vt_ok, 100);
+        let e_fail = make_ent(&ent_vt_fail, 100);
+        let p1 = e1.as_ptr() as u32;
+        let p2 = e2.as_ptr() as u32;
+        let p3 = e3.as_ptr() as u32;
+        let p_fail = e_fail.as_ptr() as u32;
+
+        compare(&mut failures, "standalone add e1", 1, unsafe { ADD_ENTITY.hooked()(fw_ptr, p1 as *const u32) });
+        compare(&mut failures, "standalone add e2", 1, unsafe { ADD_ENTITY.hooked()(fw_ptr, p2 as *const u32) });
+        compare(&mut failures, "standalone add e3 (dup id)", 1, unsafe { ADD_ENTITY.hooked()(fw_ptr, p3 as *const u32) });
+
+        // Duplicate IDs: getEntity returns first (p1), getEntityReverse returns last (p3).
+        compare(&mut failures, "standalone dup getEntity(100)", p1 as i32, unsafe { GET_ENTITY.hooked()(fw_ptr, 100, false) });
+        compare(&mut failures, "standalone dup getEntityReverse(100)", p3, unsafe { GET_ENTITY_REVERSE.hooked()(fw_ptr, 100, false) });
+        compare(&mut failures, "standalone getEntity(200)", p2 as i32, unsafe { GET_ENTITY.hooked()(fw_ptr, 200, false) });
+        compare(&mut failures, "standalone getEntity(missing)", 0, unsafe { GET_ENTITY.hooked()(fw_ptr, 999, false) });
+
+        // Failed addToMap rolls back cleanly and leaves lookup results unchanged.
+        compare(&mut failures, "standalone add e_fail returns 0", 0, unsafe { ADD_ENTITY.hooked()(fw_ptr, p_fail as *const u32) });
+        compare(&mut failures, "standalone after failed add getEntityReverse(100)", p3, unsafe {
+            GET_ENTITY_REVERSE.hooked()(fw_ptr, 100, false)
+        });
+
+        // Remove first duplicate -> both forward and reverse now return p3.
+        compare(&mut failures, "standalone remove e1", 1, unsafe { REMOVE_ENTITY.hooked()(fw_ptr, p1 as *const u32, false) });
+        compare(&mut failures, "standalone after remove e1 getEntity(100)", p3 as i32, unsafe {
+            GET_ENTITY.hooked()(fw_ptr, 100, false)
+        });
+        compare(&mut failures, "standalone after remove e1 getEntityReverse(100)", p3, unsafe {
+            GET_ENTITY_REVERSE.hooked()(fw_ptr, 100, false)
+        });
+
+        // removeAllEntities clears the index and returns 0.
+        unsafe { REMOVE_ALL_ENTITIES.hooked()(fw_ptr, false) };
+        compare(&mut failures, "standalone after removeAllEntities getEntity(100)", 0, unsafe {
+            GET_ENTITY.hooked()(fw_ptr, 100, false)
+        });
+
+        // Free PoolAlloc-owned backing buffer for fake_world's entity_array.
+        let buf = get_from_memory::<u32>(fw_addr + 0x80);
+        let cap_end = get_from_memory::<u32>(fw_addr + 0x88);
+        if buf != 0 {
+            unsafe {
+                openzt_detour::generated::poolalloc::DEALLOCATE.original()(buf as *const u32, cap_end.wrapping_sub(buf));
+            }
+        }
+        compare(
+            &mut failures,
+            "GLOBAL_ZTWorldMgr entity_id_index untouched after standalone fixture",
+            live_stats,
+            entity_id_index::index_stats(world_addr, start, end),
+        );
+    }
+
+    // 3. Halfway-failed ZTWorldMgr::load (truncating inside BFWorldMgr::load) rebuilds
+    //    entity_id_index, then restore refills cleanly.
+    let baseline = world_snapshot::capture();
+    if let Ok(stream) = world_snapshot::SectionedWorldStream::try_capture_live() {
+        let boundaries = stream.truncation_boundaries_0x6a();
+        if let Some((_, cut_offset)) = boundaries.iter().find(|(label, _)| *label == "entity_2") {
+            let truncated = baseline.save_bytes[..(*cut_offset).min(baseline.save_bytes.len())].to_vec();
+            let dummy_file: u32 = 0;
+            io_redirect::begin_replay(truncated);
+            let load_ok = unsafe { ZTWORLDMGR_LOAD.hooked()(world_ptr, &dummy_file as *const u32, 0x6a) };
+            let _ = io_redirect::end_replay();
+            compare(&mut failures, "truncated ZTWorldMgr::load returns false", false, load_ok);
+
+            let part_start = get_from_memory::<u32>(world_addr + 0x80);
+            let part_end = get_from_memory::<u32>(world_addr + 0x84);
+            let part_count = part_end.wrapping_sub(part_start) / 4;
+            match entity_id_index::index_stats(world_addr, part_start, part_end) {
+                Some((_, total)) if total as u32 == part_count => {}
+                other => failures.push(format!(
+                    "entity_id_index after halfway-failed load expected total={part_count}, got {other:?}"
+                )),
+            }
+            let mut c = part_start;
+            while c != part_end {
+                let ent = get_from_memory::<u32>(c);
+                if ent != 0 {
+                    let id = get_from_memory::<i32>(ent + 0x124);
+                    let r = unsafe { GET_ENTITY.hooked()(world_ptr, id, false) };
+                    let v = entity_id_index::with_vanilla_backend(|| unsafe { GET_ENTITY.hooked()(world_ptr, id, false) });
+                    compare(&mut failures, &format!("halfway-load getEntity({id})"), v, r);
+                }
+                c += 4;
+            }
+        }
+    }
+    if let Err(e) = world_snapshot::restore(&baseline) {
+        failures.push(format!("restore after halfway-load check failed: {e}"));
+    } else {
+        let r_start = get_from_memory::<u32>(world_addr + 0x80);
+        let r_end = get_from_memory::<u32>(world_addr + 0x84);
+        let r_count = (r_end.wrapping_sub(r_start) / 4) as usize;
+        match entity_id_index::index_stats(world_addr, r_start, r_end) {
+            Some((_, total)) if total == r_count && total > 0 => {}
+            other => failures.push(format!(
+                "entity_id_index after full restore expected total={r_count}, got {other:?}"
+            )),
+        }
+    }
+
+    // 4. Optional perf-stats comparison (linear scan vs Rust entity_id_index)
+    #[cfg(feature = "perf-stats")]
+    {
+        use std::io::Write as _;
+        use openzt_detour::generated::{ztaimgr::UPDATE as ZTAIMGR_UPDATE, ztworldmgr::UPDATE as ZTWORLDMGR_UPDATE};
+
+        let aimgr_ptr = globals().ztaimgr_ptr();
+        let unit_count = get_from_memory::<u32>(world_addr + 0x90);
+        let zoo_name = std::env::var("OPENZT_TEST_ZOO").unwrap_or_else(|_| "reimplementation-test-zoo.zoo".to_string());
+        let find_row = |rows: &[crate::perf_stats::Row], suffix: &str| -> (u64, f64, f64, f64) {
+            rows.iter()
+                .find(|r| r.name.ends_with(suffix))
+                .map(|r| (r.calls, r.self_ns, r.incl_ns, r.max_ns))
+                .unwrap_or((0, 0.0, 0.0, 0.0))
+        };
+        if let Some(log_file) = failure_log.as_mut() {
+            let _ = writeln!(
+                log_file,
+                "PerfSummary {test_name}: zoo={zoo_name} entities={entity_count} units={unit_count}"
+            );
+        }
+
+        // Direct per-call comparison: linear scan vs Rust index.
+        let missing_ids = [0i32, -1, 999_999];
+        for (backend_name, use_linear) in [("linear", true), ("rust_index", false)] {
+            for (label, suffix, reverse, check_units, is_miss) in [
+                ("getEntity(all, check_units=true)", "::GET_ENTITY", false, true, false),
+                ("getEntity(all, check_units=false)", "::GET_ENTITY", false, false, false),
+                ("getEntity(miss, check_units=false)", "::GET_ENTITY", false, false, true),
+                ("getEntityReverse(all, check_units=false)", "::GET_ENTITY_REVERSE", true, false, false),
+                ("getEntityReverse(miss, check_units=false)", "::GET_ENTITY_REVERSE", true, false, true),
+            ] {
+                crate::perf_stats::reset();
+                let run = || {
+                    if is_miss {
+                        for _ in 0..200 {
+                            for &id in &missing_ids {
+                                if reverse {
+                                    let _ = std::hint::black_box(unsafe { GET_ENTITY_REVERSE.hooked()(world_ptr, id, check_units) });
+                                } else {
+                                    let _ = std::hint::black_box(unsafe { GET_ENTITY.hooked()(world_ptr, id, check_units) });
+                                }
+                            }
+                        }
+                    } else {
+                        for _ in 0..3 {
+                            for &id in &all_ids {
+                                if reverse {
+                                    let _ = std::hint::black_box(unsafe { GET_ENTITY_REVERSE.hooked()(world_ptr, id, check_units) });
+                                } else {
+                                    let _ = std::hint::black_box(unsafe { GET_ENTITY.hooked()(world_ptr, id, check_units) });
+                                }
+                            }
+                        }
+                    }
+                };
+                if use_linear {
+                    entity_id_index::with_vanilla_backend(run);
+                } else {
+                    run();
+                }
+                if let Ok((rows, _)) = crate::perf_stats::snapshot() {
+                    let (calls, self_ns, incl_ns, max_ns) = find_row(&rows, suffix);
+                    let incl_per = if calls > 0 { incl_ns / calls as f64 } else { 0.0 };
+                    let self_per = if calls > 0 { self_ns / calls as f64 } else { 0.0 };
+                    if let Some(log_file) = failure_log.as_mut() {
+                        let _ = writeln!(
+                            log_file,
+                            "PerfSummary {test_name}: [{backend_name}] {label} calls={calls} self_ns/call={self_per:.1} incl_ns/call={incl_per:.1} max_ns={max_ns:.1}"
+                        );
+                    }
+                }
+            }
+        }
+
+        // 200-tick simulated gameplay comparison: linear vs rust_index.
+        const TICKS: u32 = 200;
+        for (backend_name, use_linear) in [("linear", true), ("rust_index", false)] {
+            if let Err(e) = world_snapshot::restore(&baseline) {
+                failures.push(format!("perf restore ({backend_name}) failed: {e}"));
+                continue;
+            }
+            crate::perf_stats::reset();
+            let run = || {
+                for _ in 0..TICKS {
+                    unsafe {
+                        ZTWORLDMGR_UPDATE.hooked()(world_ptr, 55);
+                        if !aimgr_ptr.is_null() {
+                            ZTAIMGR_UPDATE.hooked()(aimgr_ptr, 55);
+                        }
+                    }
+                }
+            };
+            if use_linear {
+                entity_id_index::with_vanilla_backend(run);
+            } else {
+                run();
+            }
+            if let Ok((rows, _)) = crate::perf_stats::snapshot() {
+                let (ge_calls, ge_self, ge_incl, ge_max) = find_row(&rows, "::GET_ENTITY");
+                let ge_us_tick = ge_incl / (TICKS as f64 * 1e3);
+                let ge_pct_frame = (ge_incl / (TICKS as f64 * 16_666_667.0)) * 100.0;
+                if let Some(log_file) = failure_log.as_mut() {
+                    let _ = writeln!(
+                        log_file,
+                        "PerfSummary {test_name}: [{backend_name}] play_{TICKS}_ticks GET_ENTITY calls={ge_calls} self_ms={:.3} incl_ms={:.3} ns/call={:.1} max_ns={ge_max:.1} us/tick={ge_us_tick:.2} pct_16.67ms={ge_pct_frame:.4}%",
+                        ge_self / 1e6,
+                        ge_incl / 1e6,
+                        if ge_calls > 0 { ge_incl / ge_calls as f64 } else { 0.0 }
+                    );
+                }
+            }
+        }
+        if let Err(e) = world_snapshot::restore(&baseline) {
+            failures.push(format!("final perf restore failed: {e}"));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}

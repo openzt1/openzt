@@ -31,7 +31,7 @@ use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::vanilla_vector;
 use crate::write_live;
 
-use super::stores::unlock_map;
+use super::stores::{entity_id_index, unlock_map};
 use super::ztworldmgr::BFWorldMgr;
 
 /// Offset of embedded `BFMap` within `BFWorldMgr`.
@@ -297,12 +297,21 @@ impl BFWorldMgr {
             return 0;
         }
         let world_addr = self.as_addr();
-        vanilla_vector::push_word(world_addr + ENTITY_ARRAY_OFFSET, entity_ptr, free_pool_buffer);
+        let vec_ptr = world_addr + ENTITY_ARRAY_OFFSET;
+        let old_start = get_from_memory::<u32>(vec_ptr);
+        let old_end = get_from_memory::<u32>(vec_ptr + 4);
+        let entity_id = get_from_memory::<u32>(entity_ptr + BFENTITY_ID_OFFSET);
+        vanilla_vector::push_word(vec_ptr, entity_ptr, free_pool_buffer);
+        let new_start = get_from_memory::<u32>(vec_ptr);
+        let new_end = get_from_memory::<u32>(vec_ptr + 4);
+        entity_id_index::record_add(world_addr, old_start, old_end, new_start, new_end, entity_ptr, entity_id);
 
         let added = unsafe { vtable_entity_add_to_map(entity_ptr) };
         if !added {
-            let new_end = get_from_memory::<u32>(world_addr + ENTITY_ARRAY_OFFSET + 4).wrapping_sub(4);
-            write_live!(self, entity_array_end, new_end);
+            let cur_start = get_from_memory::<u32>(vec_ptr);
+            let popped_end = get_from_memory::<u32>(vec_ptr + 4).wrapping_sub(4);
+            write_live!(self, entity_array_end, popped_end);
+            entity_id_index::rebuild_from_vector(world_addr, cur_start, popped_end);
             return 0;
         }
 
@@ -334,8 +343,19 @@ impl BFWorldMgr {
         let Some(slot) = find_entity_slot(world_addr, entity_ptr) else {
             return 0;
         };
+        let vec_ptr = world_addr + ENTITY_ARRAY_OFFSET;
+        let old_start = get_from_memory::<u32>(vec_ptr);
+        let old_end = get_from_memory::<u32>(vec_ptr + 4);
         let found = get_from_memory::<u32>(slot);
-        vanilla_vector::erase_element(world_addr + ENTITY_ARRAY_OFFSET, slot, 4);
+        let found_id = if found != 0 {
+            get_from_memory::<u32>(found + BFENTITY_ID_OFFSET)
+        } else {
+            0
+        };
+        vanilla_vector::erase_element(vec_ptr, slot, 4);
+        let new_start = get_from_memory::<u32>(vec_ptr);
+        let new_end = get_from_memory::<u32>(vec_ptr + 4);
+        entity_id_index::record_remove(world_addr, old_start, old_end, new_start, new_end, found, found_id);
 
         if found == 0 {
             return 0;
@@ -366,7 +386,15 @@ impl BFWorldMgr {
         if !added {
             return 0;
         }
-        vanilla_vector::push_word(self.as_addr() + ENTITY_ARRAY_OFFSET, entity_ptr, free_pool_buffer);
+        let world_addr = self.as_addr();
+        let vec_ptr = world_addr + ENTITY_ARRAY_OFFSET;
+        let old_start = get_from_memory::<u32>(vec_ptr);
+        let old_end = get_from_memory::<u32>(vec_ptr + 4);
+        let entity_id = get_from_memory::<u32>(entity_ptr + BFENTITY_ID_OFFSET);
+        vanilla_vector::push_word(vec_ptr, entity_ptr, free_pool_buffer);
+        let new_start = get_from_memory::<u32>(vec_ptr);
+        let new_end = get_from_memory::<u32>(vec_ptr + 4);
+        entity_id_index::record_add(world_addr, old_start, old_end, new_start, new_end, entity_ptr, entity_id);
         1
     }
 
@@ -379,8 +407,19 @@ impl BFWorldMgr {
         let Some(slot) = find_entity_slot(world_addr, entity_ptr) else {
             return 0;
         };
+        let vec_ptr = world_addr + ENTITY_ARRAY_OFFSET;
+        let old_start = get_from_memory::<u32>(vec_ptr);
+        let old_end = get_from_memory::<u32>(vec_ptr + 4);
         let found = get_from_memory::<u32>(slot);
-        vanilla_vector::erase_element(world_addr + ENTITY_ARRAY_OFFSET, slot, 4);
+        let found_id = if found != 0 {
+            get_from_memory::<u32>(found + BFENTITY_ID_OFFSET)
+        } else {
+            0
+        };
+        vanilla_vector::erase_element(vec_ptr, slot, 4);
+        let new_start = get_from_memory::<u32>(vec_ptr);
+        let new_end = get_from_memory::<u32>(vec_ptr + 4);
+        entity_id_index::record_remove(world_addr, old_start, old_end, new_start, new_end, found, found_id);
 
         if found == 0 {
             return 0;
@@ -402,6 +441,9 @@ impl BFWorldMgr {
     /// and clears any remaining nodes from `unit_map`.
     pub fn remove_all_entities(&self, flag: bool) {
         let world_addr = self.as_addr();
+        // Drop the side index before nulling slots so any reentrant `getEntity` during
+        // `removeFromMap` / destructor falls back cleanly to a linear scan.
+        entity_id_index::clear(world_addr);
         let mut cursor = get_from_memory::<u32>(world_addr + ENTITY_ARRAY_OFFSET);
         while cursor != get_from_memory::<u32>(world_addr + ENTITY_ARRAY_OFFSET + 4) {
             let entity_ptr = get_from_memory::<u32>(cursor);
@@ -422,6 +464,7 @@ impl BFWorldMgr {
 
         let start = get_from_memory::<u32>(world_addr + ENTITY_ARRAY_OFFSET);
         write_live!(self, entity_array_end, start);
+        entity_id_index::clear(world_addr);
 
         if get_from_memory::<u32>(world_addr + UNIT_MAP_OFFSET + 4) != 0 {
             vanilla_rbtree::rb_tree_clear(world_addr + UNIT_MAP_OFFSET, vanilla_rbtree::MAP_NODE_SIZE);
@@ -437,6 +480,7 @@ impl BFWorldMgr {
             vtable_world_remove_all_entities(world_addr, true);
             BFMAP_CLEAR.hooked()((world_addr + BFMAP_OFFSET) as *const u32);
         }
+        entity_id_index::clear(world_addr);
     }
 
     /// Ports `BFWorldMgr::initAfterLoad` (`0x00593f2f`).

@@ -29,7 +29,7 @@ use crate::vanilla_rbtree;
 use crate::vanilla_vector;
 use crate::write_live;
 
-use super::stores::type_index;
+use super::stores::{entity_id_index, type_index};
 use super::ztworldmgr::BFWorldMgr;
 
 /// Offset of `BFWorldMgr::unit_map` (`std::map<u32, BFEntity*>`).
@@ -524,6 +524,34 @@ impl BFWorldMgr {
         type_index::clear(self as *const Self as u32);
     }
 
+    /// Forward linear scan of `entity_array` for the first entity with `id`.
+    fn linear_scan_entity(&self, id: i32) -> u32 {
+        let mut cursor = self.entity_array_start;
+        let end = self.entity_array_end;
+        while cursor != end {
+            let entity_ptr = get_from_memory::<u32>(cursor);
+            if entity_ptr != 0 && get_from_memory::<i32>(entity_ptr + BFENTITY_ID_OFFSET) == id {
+                return entity_ptr;
+            }
+            cursor += 4;
+        }
+        0
+    }
+
+    /// Reverse linear scan of `entity_array` for the last entity with `id`.
+    fn linear_scan_entity_reverse(&self, id: i32) -> u32 {
+        let start = self.entity_array_start;
+        let mut cursor = self.entity_array_end;
+        while cursor != start {
+            cursor -= 4;
+            let entity_ptr = get_from_memory::<u32>(cursor);
+            if entity_ptr != 0 && get_from_memory::<i32>(entity_ptr + BFENTITY_ID_OFFSET) == id {
+                return entity_ptr;
+            }
+        }
+        0
+    }
+
     /// Ports `BFWorldMgr::getEntity` (`0x0041176c`).
     pub fn get_entity(&self, id: i32, check_units: bool) -> i32 {
         if check_units {
@@ -532,16 +560,24 @@ impl BFWorldMgr {
                 return unit as i32;
             }
         }
-        let mut cursor = self.entity_array_start;
+        let start = self.entity_array_start;
         let end = self.entity_array_end;
-        while cursor != end {
-            let entity_ptr = get_from_memory::<u32>(cursor);
-            if entity_ptr != 0 && get_from_memory::<i32>(entity_ptr + BFENTITY_ID_OFFSET) == id {
-                return entity_ptr as i32;
-            }
-            cursor += 4;
+        if start == end {
+            return 0;
         }
-        0
+        let world_addr = self as *const Self as u32;
+        if let Some(hit) = entity_id_index::lookup_first(world_addr, start, end, id as u32) {
+            #[cfg(debug_assertions)]
+            {
+                let scanned = self.linear_scan_entity(id);
+                debug_assert_eq!(
+                    hit, scanned,
+                    "entity_id_index::lookup_first diverged from linear scan for world={world_addr:#x} id={id}"
+                );
+            }
+            return hit as i32;
+        }
+        self.linear_scan_entity(id) as i32
     }
 
     /// Ports `BFWorldMgr::getEntityReverse` (`0x00505348`).
@@ -553,15 +589,23 @@ impl BFWorldMgr {
             }
         }
         let start = self.entity_array_start;
-        let mut cursor = self.entity_array_end;
-        while cursor != start {
-            cursor -= 4;
-            let entity_ptr = get_from_memory::<u32>(cursor);
-            if entity_ptr != 0 && get_from_memory::<i32>(entity_ptr + BFENTITY_ID_OFFSET) == id {
-                return entity_ptr;
-            }
+        let end = self.entity_array_end;
+        if start == end {
+            return 0;
         }
-        0
+        let world_addr = self as *const Self as u32;
+        if let Some(hit) = entity_id_index::lookup_last(world_addr, start, end, id as u32) {
+            #[cfg(debug_assertions)]
+            {
+                let scanned = self.linear_scan_entity_reverse(id);
+                debug_assert_eq!(
+                    hit, scanned,
+                    "entity_id_index::lookup_last diverged from linear scan for world={world_addr:#x} id={id}"
+                );
+            }
+            return hit;
+        }
+        self.linear_scan_entity_reverse(id)
     }
 
     /// Ports `BFWorldMgr::getUnit` (`0x00411797`).

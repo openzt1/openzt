@@ -7,6 +7,7 @@
 //! and inert, so vanilla's `atexit` destructor tears it down cleanly.
 
 pub mod building_map;
+pub mod entity_id_index;
 pub mod gawk_scenery;
 pub mod need_names;
 pub mod type_index;
