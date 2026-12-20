@@ -31,6 +31,7 @@ use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::vanilla_vector;
 use crate::write_live;
 
+use super::stores::unlock_map;
 use super::ztworldmgr::BFWorldMgr;
 
 /// Offset of embedded `BFMap` within `BFWorldMgr`.
@@ -41,9 +42,6 @@ const ENTITY_ARRAY_OFFSET: u32 = 0x80;
 
 /// Offset of `BFWorldMgr::unit_map` (`std::map<u32, BFEntity*>`).
 const UNIT_MAP_OFFSET: u32 = 0x8c;
-
-/// Offset of `BFWorldMgr::unlocked_map` (`std::map<i32, i32>`).
-const UNLOCKED_MAP_OFFSET: u32 = 0xa4;
 
 /// `BFEntity` field offsets.
 const BFENTITY_ID_OFFSET: u32 = 0x124;
@@ -173,8 +171,83 @@ unsafe fn vtable_world_remove_transient(world_ptr: u32, entity_ptr: u32, delete_
     unsafe { f(world_ptr as *const u32, entity_ptr as *const u32, delete_entity) }
 }
 
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod mock_ini {
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct MockIniState {
+        values: BTreeMap<(Vec<u8>, Vec<u8>), i32>,
+        writes: Vec<(Vec<u8>, Vec<u8>, i32)>,
+    }
+
+    thread_local! {
+        static MOCK_INI: RefCell<Option<MockIniState>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `f` with an in-memory mock for `BFIniFile::{read, write}` used by
+    /// `BFWorldMgr::{initUnlockedEntities, unlockEntity}`, returning `(result, recorded_writes,
+    /// final_values)` without touching `zoo.ini` on disk.
+    pub(crate) fn with_mock_ini<R>(
+        initial: impl IntoIterator<Item = (&'static str, &'static str, i32)>,
+        f: impl FnOnce() -> R,
+    ) -> (R, Vec<(Vec<u8>, Vec<u8>, i32)>, BTreeMap<(Vec<u8>, Vec<u8>), i32>) {
+        let mut values = BTreeMap::new();
+        for (sec, key, val) in initial {
+            values.insert((sec.as_bytes().to_vec(), key.as_bytes().to_vec()), val);
+        }
+        let prev = MOCK_INI.with(|cell| cell.borrow_mut().replace(MockIniState { values, writes: Vec::new() }));
+        struct Restore(Option<MockIniState>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                MOCK_INI.with(|cell| *cell.borrow_mut() = self.0.take());
+            }
+        }
+        let mut guard = Restore(prev);
+        let result = f();
+        let state = MOCK_INI.with(|cell| cell.borrow_mut().take()).unwrap_or_default();
+        // Restore previous state before dropping guard.
+        MOCK_INI.with(|cell| *cell.borrow_mut() = guard.0.take());
+        (result, state.writes, state.values)
+    }
+
+    pub(super) fn try_read(section: &[u8], key: &[u8], default: i32) -> Option<i32> {
+        MOCK_INI.with(|cell| {
+            let borrow = cell.borrow();
+            let state = borrow.as_ref()?;
+            Some(state.values.get(&(section.to_vec(), key.to_vec())).copied().unwrap_or(default))
+        })
+    }
+
+    pub(super) fn try_write(section: &[u8], key: &[u8], value: i32) -> bool {
+        MOCK_INI.with(|cell| {
+            let mut borrow = cell.borrow_mut();
+            let Some(state) = borrow.as_mut() else {
+                return false;
+            };
+            state.writes.push((section.to_vec(), key.to_vec(), value));
+            state.values.insert((section.to_vec(), key.to_vec()), value);
+            true
+        })
+    }
+}
+
+/// Calls `BFIniFile::read` (`0x004b2770`): `(section_str, key_str, default: i32) -> i32`.
+unsafe fn bfinifile_read_int(section: &VanillaString, key: &VanillaString, default: i32) -> i32 {
+    #[cfg(feature = "reimplementation-tests")]
+    if let Some(val) = mock_ini::try_read(&section.bytes(), &key.bytes(), default) {
+        return val;
+    }
+    unsafe { BFINIFILE_READ.original()(section.as_ptr(), key.as_ptr(), default as u32) as i32 }
+}
+
 /// Calls `BFIniFile::write` (`0x004b298d`): `(section_str, key_str, value: i32)`.
 unsafe fn bfinifile_write_int(section: &VanillaString, key: &VanillaString, value: i32) {
+    #[cfg(feature = "reimplementation-tests")]
+    if mock_ini::try_write(&section.bytes(), &key.bytes(), value) {
+        return;
+    }
     unsafe { BFINIFILE_WRITE.original()(section.as_ptr(), key.as_ptr(), value) };
 }
 
@@ -412,23 +485,22 @@ impl BFWorldMgr {
     /// Ports `BFWorldMgr::initUnlockedEntities` (`0x004533bc`).
     ///
     /// Reads `[user] unlockCount` and `unlockEntity0..unlockEntity{count-1}` from the user INI,
-    /// clears and repopulates `unlocked_map`, and marks matching entity types available.
+    /// clears and repopulates `stores::unlock_map`, and marks matching entity types available.
     pub fn init_unlocked_entities(&self) {
         let world_addr = self.as_addr();
         let section = VanillaString::new("user");
         let count_key = VanillaString::new("unlockCount");
-        let count = unsafe { BFINIFILE_READ.original()(section.as_ptr(), count_key.as_ptr(), 0) } as i32;
+        let count = unsafe { bfinifile_read_int(&section, &count_key, 0) };
 
-        vanilla_rbtree::rb_tree_clear(world_addr + UNLOCKED_MAP_OFFSET, vanilla_rbtree::MAP_NODE_SIZE);
+        unlock_map::clear(world_addr);
 
         for i in 0..count {
             let key = VanillaString::new(&format!("unlockEntity{i}"));
-            let id = unsafe { BFINIFILE_READ.original()(section.as_ptr(), key.as_ptr(), 0) } as i32;
+            let id = unsafe { bfinifile_read_int(&section, &key, 0) };
             if id > 0 {
                 let entity_type = unsafe { vtable_world_get_type(world_addr, id) };
                 if entity_type != 0 {
-                    let node = vanilla_rbtree::rb_int_map_find_or_insert(world_addr + UNLOCKED_MAP_OFFSET, id);
-                    save_to_memory(node + 0x14, 1i32);
+                    unlock_map::insert(world_addr, id);
                     self.unlock_matching_types(entity_type, id);
                 }
             }
@@ -437,27 +509,26 @@ impl BFWorldMgr {
 
     /// Ports `BFWorldMgr::unlockEntity` (`0x00598cdc`).
     ///
-    /// For a positive `id` not already in `unlocked_map`, writes `unlockEntity{old_count} = id` to
-    /// `[user]` in the user INI, inserts `unlocked_map[id] = 1`, marks matching loaded types
-    /// available, and writes `unlockCount = old_count + 1`.
+    /// For a positive `id` not already in `stores::unlock_map`, writes `unlockEntity{old_count} = id`
+    /// to `[user]` in the user INI, inserts `id` into `stores::unlock_map`, marks matching loaded
+    /// types available, and writes `unlockCount = old_count + 1`.
     pub fn unlock_entity(&self, id: i32) {
         if id <= 0 {
             return;
         }
         let world_addr = self.as_addr();
-        if vanilla_rbtree::rb_int_map_find(world_addr + UNLOCKED_MAP_OFFSET, id).is_some() {
+        if unlock_map::contains(world_addr, id) {
             return;
         }
 
         let section = VanillaString::new("user");
         let count_key = VanillaString::new("unlockCount");
-        let old_count = unsafe { BFINIFILE_READ.original()(section.as_ptr(), count_key.as_ptr(), 0) } as i32;
+        let old_count = unsafe { bfinifile_read_int(&section, &count_key, 0) };
 
         let entity_key = VanillaString::new(&format!("unlockEntity{old_count}"));
         unsafe { bfinifile_write_int(&section, &entity_key, id) };
 
-        let node = vanilla_rbtree::rb_int_map_find_or_insert(world_addr + UNLOCKED_MAP_OFFSET, id);
-        save_to_memory(node + 0x14, 1i32);
+        unlock_map::insert(world_addr, id);
 
         let entity_type = unsafe { vtable_world_get_type(world_addr, id) };
         if entity_type != 0 {

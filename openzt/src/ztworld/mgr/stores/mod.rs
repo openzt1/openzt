@@ -7,3 +7,5 @@
 //! and inert, so vanilla's `atexit` destructor tears it down cleanly.
 
 pub mod gawk_scenery;
+pub mod type_index;
+pub mod unlock_map;

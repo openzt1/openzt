@@ -40,7 +40,7 @@ use crate::ztworld::mgr::statics::{
     static_addr, BUILDING_MAP_RVA, COUNTER_MAP_RVA, GAME_RNG_RVA, PARTICIPANT_LIST_HEAD_RVA, WATER_PLACE_TIMER_RVA,
     WATER_RECOUNT_TIMER_RVA, WATER_TILE_COUNT_RVA,
 };
-use crate::ztworld::mgr::stores::gawk_scenery;
+use crate::ztworld::mgr::stores::{gawk_scenery, unlock_map};
 
 const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x0023_8ff8;
 const GLOBAL_ZTAWARDMGR_RVA: u32 = 0x0023_90e8;
@@ -247,15 +247,8 @@ pub(crate) fn digest() -> WorldDigest {
         Vec::new()
     };
 
-    // 4. Unlocked map (`+0xa4`): `(i32, i32)` entries.
-    let mut unlocked_map = BTreeMap::new();
-    if world.unlocked_map_head != 0 {
-        for node in vanilla_rbtree::walk_nodes(world.unlocked_map_head) {
-            let k: i32 = get_from_memory(node + 0x10);
-            let v: i32 = get_from_memory(node + 0x14);
-            unlocked_map.insert(k, v);
-        }
-    }
+    // 4. Unlocked map (`+0xa4`, Rust-owned store when active).
+    let unlocked_map = unlock_map::snapshot(globals().ztworldmgr_ptr() as u32);
 
     // 5. Counter map (`DAT_0063e260`).
     let mut counter_map = BTreeMap::new();

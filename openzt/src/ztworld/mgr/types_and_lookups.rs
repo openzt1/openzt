@@ -29,6 +29,7 @@ use crate::vanilla_rbtree;
 use crate::vanilla_vector;
 use crate::write_live;
 
+use super::stores::type_index;
 use super::ztworldmgr::BFWorldMgr;
 
 /// Offset of `BFWorldMgr::unit_map` (`std::map<u32, BFEntity*>`).
@@ -348,12 +349,19 @@ impl BFWorldMgr {
         }
         unsafe { vtable_entity_type_load_data(type_ptr) };
 
-        let vec_ptr = (self as *const Self as u32) + ENTITY_TYPE_ARRAY_OFFSET;
+        let world_addr = self as *const Self as u32;
+        let vec_ptr = world_addr + ENTITY_TYPE_ARRAY_OFFSET;
+        let old_start = get_from_memory::<u32>(vec_ptr);
+        let old_end = get_from_memory::<u32>(vec_ptr + 4);
         vanilla_vector::push_word(vec_ptr, type_ptr, |old_begin, old_bytes| {
             if old_begin != 0 {
                 unsafe { POOLALLOC_DEALLOCATE.original()(old_begin as *const u32, old_bytes) };
             }
         });
+        let new_start = get_from_memory::<u32>(vec_ptr);
+        let new_end = get_from_memory::<u32>(vec_ptr + 4);
+        let name_id = unsafe { vtable_entity_type_get_name_id(type_ptr) };
+        type_index::record_add(world_addr, old_start, old_end, new_start, new_end, type_ptr, name_id);
 
         // Vanilla calls `getClass()` after pushing and discards the return value.
         unsafe { vtable_entity_type_get_class(type_ptr) };
@@ -362,8 +370,17 @@ impl BFWorldMgr {
 
     /// Ports `BFWorldMgr::getType` (`0x00410d48`).
     pub fn get_type(&self, id: i32) -> *const i32 {
-        let mut cursor = self.entity_type_array_start;
-        while cursor != self.entity_type_array_end {
+        let start = self.entity_type_array_start;
+        let end = self.entity_type_array_end;
+        if start == end {
+            return ptr::null();
+        }
+        let world_addr = self as *const Self as u32;
+        if let Some(hit) = type_index::lookup(world_addr, start, end, id) {
+            return hit as *const i32;
+        }
+        let mut cursor = start;
+        while cursor != end {
             let type_ptr = get_from_memory::<u32>(cursor);
             if type_ptr != 0 && unsafe { vtable_entity_type_get_name_id(type_ptr) } == id {
                 return type_ptr as *const i32;
@@ -464,21 +481,28 @@ impl BFWorldMgr {
         let app = unsafe { GET_APP.original()() };
 
         let mut names: Vec<[u8; 512]> = Vec::with_capacity(count);
-        let mut entries: Vec<(u32, usize)> = Vec::with_capacity(count);
+        let mut entries: Vec<(u32, i32, usize)> = Vec::with_capacity(count);
         for i in 0..count {
             let type_ptr = get_from_memory::<u32>(start + (i as u32) * 4);
             let name_id = unsafe { vtable_entity_type_get_name_id(type_ptr) };
             let mut buf = [0u8; 512];
             unsafe { LOAD_STRING.hooked()(app, name_id as u32 as *const u32, buf.as_mut_ptr()) };
             names.push(buf);
-            entries.push((type_ptr, i));
+            entries.push((type_ptr, name_id, i));
         }
 
-        msvc_introsort(&mut entries, |a, b| compare_type_name_buffers(&names[a.1], &names[b.1]) == Ordering::Less);
+        msvc_introsort(&mut entries, |a, b| compare_type_name_buffers(&names[a.2], &names[b.2]) == Ordering::Less);
 
-        for (i, (type_ptr, _)) in entries.into_iter().enumerate() {
+        for (i, &(type_ptr, _, _)) in entries.iter().enumerate() {
             save_to_memory(start + (i as u32) * 4, type_ptr);
         }
+        let world_addr = self as *const Self as u32;
+        type_index::rebuild_from_pairs(
+            world_addr,
+            start,
+            end,
+            entries.into_iter().map(|(type_ptr, name_id, _)| (name_id, type_ptr)),
+        );
     }
 
     /// Ports `BFWorldMgr::removeAllTypes` (`0x0050072b`).
@@ -497,6 +521,7 @@ impl BFWorldMgr {
             cursor += 4;
         }
         write_live!(self, entity_type_array_end, self.entity_type_array_start);
+        type_index::clear(self as *const Self as u32);
     }
 
     /// Ports `BFWorldMgr::getEntity` (`0x0041176c`).

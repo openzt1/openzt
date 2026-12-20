@@ -486,14 +486,20 @@ pub(crate) fn run_bfworldmgr_types_mutators_live_test(failure_log: &mut Option<s
         GET_CLASS_HITS.with(|c| c.set(c.get() + 1));
         b"synthetic\0".as_ptr()
     }
+    unsafe extern "thiscall" fn syn_get_name_id(this: *const u32) -> i32 {
+        unsafe { (*(this as *const SynType)).tag as i32 }
+    }
 
-    let syn_vtable: [u32; 6] = [
+    let syn_vtable: [u32; 9] = [
         0,
         0,
         0,
         syn_dtor as *const () as u32,
         syn_load_data as *const () as u32,
         syn_get_class as *const () as u32,
+        0,
+        0,
+        syn_get_name_id as *const () as u32,
     ];
     #[repr(C)]
     struct SynType {
@@ -932,6 +938,10 @@ pub(crate) fn run_bfworldmgr_lifecycle_unlocks_live_test(failure_log: &mut Optio
     init_pool_rb_tree(fake_real.as_ptr() as u32 + 0xa4);
     init_pool_rb_tree(fake_port.as_ptr() as u32 + 0xa4);
 
+    // Save the live Rust unlock_map store before any standalone initAfterLoad / initUnlockedEntities
+    // / unlockEntity call can clear or mutate it.
+    let saved_unlock_ids: Vec<i32> = unlock_map::snapshot(0).into_keys().collect();
+
     // 1. initAfterLoad with all-true entities
     let mut ents_all_true = [e1.as_ptr() as u32, e2.as_ptr() as u32];
     let set_entities = |fake: &mut FakeObject<class::ZtWorldMgr>, slice: &mut [u32]| {
@@ -970,34 +980,54 @@ pub(crate) fn run_bfworldmgr_lifecycle_unlocks_live_test(failure_log: &mut Optio
     // 3. initUnlockedEntities clears pre-existing entries in unlocked_map
     let r_node = vanilla_rbtree::rb_int_map_find_or_insert(fake_real.as_ptr() as u32 + 0xa4, 7777);
     save_to_memory(r_node + 0x14, 1i32);
-    let p_node = vanilla_rbtree::rb_int_map_find_or_insert(fake_port.as_ptr() as u32 + 0xa4, 7777);
-    save_to_memory(p_node + 0x14, 1i32);
+    unlock_map::replace_rust_store([7777]);
 
     unsafe { INIT_UNLOCKED_ENTITIES.vanilla()(fake_real.as_ptr() as *const u32) };
     unsafe { INIT_UNLOCKED_ENTITIES.hooked()(fake_port.as_ptr() as *const u32) };
+    let port_after_init: Vec<(u32, u32)> = unlock_map::snapshot(fake_port.as_ptr() as u32)
+        .into_iter()
+        .map(|(k, v)| (k as u32, v as u32))
+        .collect();
     compare(
         &mut failures,
         "initUnlockedEntities unlocked_map",
         read_rb_map_entries(fake_real.as_ptr() as u32 + 0xa4),
+        port_after_init,
+    );
+    compare(
+        &mut failures,
+        "initUnlockedEntities vanilla +0xa4 inert",
+        Vec::<(u32, u32)>::new(),
         read_rb_map_entries(fake_port.as_ptr() as u32 + 0xa4),
     );
 
     // 4. unlockEntity early-outs (id <= 0, and id already present in unlocked_map) — never touches user INI.
     let r_pre = vanilla_rbtree::rb_int_map_find_or_insert(fake_real.as_ptr() as u32 + 0xa4, 5555);
     save_to_memory(r_pre + 0x14, 1i32);
-    let p_pre = vanilla_rbtree::rb_int_map_find_or_insert(fake_port.as_ptr() as u32 + 0xa4, 5555);
-    save_to_memory(p_pre + 0x14, 1i32);
+    unlock_map::insert(fake_port.as_ptr() as u32, 5555);
 
     for id in [0, -1, -42, 5555] {
         unsafe { UNLOCK_ENTITY.vanilla()(fake_real.as_ptr() as *const u32, id) };
         unsafe { UNLOCK_ENTITY.hooked()(fake_port.as_ptr() as *const u32, id) };
     }
+    let port_after_early: Vec<(u32, u32)> = unlock_map::snapshot(fake_port.as_ptr() as u32)
+        .into_iter()
+        .map(|(k, v)| (k as u32, v as u32))
+        .collect();
     compare(
         &mut failures,
         "unlockEntity early-outs unlocked_map",
         read_rb_map_entries(fake_real.as_ptr() as u32 + 0xa4),
+        port_after_early,
+    );
+    compare(
+        &mut failures,
+        "unlockEntity early-outs vanilla +0xa4 inert",
+        Vec::<(u32, u32)>::new(),
         read_rb_map_entries(fake_port.as_ptr() as u32 + 0xa4),
     );
+
+    unlock_map::replace_rust_store(saved_unlock_ids);
 
     // Zero stack-slice pointers before drop; destroy PoolAlloc RB trees.
     fake_real[0x80 / 4] = 0;
@@ -1023,7 +1053,7 @@ use crate::ztworld::mgr::statics::{
     WATER_PLACE_TIMER_RVA as RVA_WATER_PLACE_TIMER, WATER_RECOUNT_TIMER_RVA as RVA_WATER_RECOUNT_TIMER,
     WATER_TILE_COUNT_RVA as RVA_WATER_TILE_COUNT,
 };
-use crate::ztworld::mgr::stores::gawk_scenery;
+use crate::ztworld::mgr::stores::{gawk_scenery, type_index, unlock_map};
 const RVA_CAST_ZTGUEST: u32 = 0x0023_8700;
 
 unsafe fn alloc_temp_list() -> u32 {
@@ -3300,7 +3330,13 @@ pub(crate) fn run_ztworldmgr_load_compare_live_test(failure_log: &mut Option<std
         drop(_poison);
 
         unsafe { *loading_flag = prev_loading };
-        let digest = world_snapshot::digest();
+        let digest = if use_hooked {
+            world_snapshot::digest()
+        } else {
+            let d = unlock_map::with_vanilla_backend(world_snapshot::digest);
+            unlock_map::clear_vanilla_map(world_ptr as u32);
+            d
+        };
         let save_bytes = if capture_save && ok {
             io_redirect::begin_capture_for(dummy_file as usize);
             let save_ok = unsafe { ZTWORLDMGR_SAVE.vanilla()(world_ptr, dummy_file) };
@@ -3574,10 +3610,10 @@ pub(crate) fn run_ztworldmgr_load_compare_live_test(failure_log: &mut Option<std
     // 2. ZTWorldMgr::clear comparison (vanilla vs hooked) on the same baseline snapshot, including
     //    the 100-entry water-effect vector and the ambient vector.
     {
-        let (digest_v, toggled) = {
+        let (mut digest_v, toggled) = {
             let (_guard, toggled) = WorldPersistenceDetourGuard::disable_for_vanilla_pole();
             unsafe { ZTWORLDMGR_CLEAR.vanilla()(world_ptr) };
-            (world_snapshot::digest(), toggled)
+            (unlock_map::with_vanilla_backend(world_snapshot::digest), toggled)
         };
         if toggled == 0 {
             failures.push("clear: vanilla pole disabled 0 ztworld::mgr detours".to_string());
@@ -3588,6 +3624,11 @@ pub(crate) fn run_ztworldmgr_load_compare_live_test(failure_log: &mut Option<std
         } else {
             unsafe { ZTWORLDMGR_CLEAR.hooked()(world_ptr) };
             let digest_h = world_snapshot::digest();
+
+            // Rust-owned unlock_map deliberately resets in ZTWorldMgr::clear (Stage 11), whereas
+            // vanilla ZTWorldMgr::clear leaves +0xa4 untouched until initUnlockedEntities.
+            compare(&mut failures, "clear unlock_map empty", true, digest_h.unlocked_map.is_empty());
+            digest_v.unlocked_map.clear();
 
             for diff in world_snapshot::diff_digests(&digest_v, &digest_h) {
                 failures.push(format!("clear digest diff: {diff}"));
@@ -6883,6 +6924,503 @@ pub(crate) fn run_ztworldmgr_gawk_scenery_store_live_test(failure_log: &mut Opti
         } else if !gawk_scenery::vanilla_list_snapshot().is_empty() {
             failures.push("vanilla DAT_00639098 not empty after final restore".to_string());
         }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Stage 11 live test (`ZTWORLDMGR_TYPE_INDEX_AND_UNLOCK_STORE_LIVE`): verifies the Rust-owned
+/// type side index (`stores::type_index`, `+0x98`) and unlock map (`stores::unlock_map`, `+0xa4`):
+/// 1. `GLOBAL_ZTWorldMgr` has an active side index matching `(entity_type_array_start, _end)` and
+///    matches the vanilla linear-scan backend on `getType` and `getDefaultType` across all loaded
+///    types plus missing IDs.
+/// 2. Standalone fixture test verifies duplicate `name_id`s keep the first match across `addType`,
+///    update to the new first match after `sortTypes`, clear on `removeAllTypes`, and never
+///    clobber `GLOBAL_ZTWorldMgr`'s index.
+/// 3. Vanilla `BFWorldMgr + 0xa4` stays empty/inert while `stores::unlock_map` owns unlocked IDs;
+///    two-backend comparison of `initUnlockedEntities` and `unlockEntity` (via in-memory mock INI)
+///    verifies identical INI writes, `setAvailable` calls, and resulting unlock sets.
+/// 4. `ZTWorldMgr::clear` empties `stores::unlock_map`, and a full Stage 4 `world_snapshot::restore`
+///    refills it from `[user] unlockCount`/`unlockEntity*` while keeping vanilla `+0xa4` inert.
+pub(crate) fn run_ztworldmgr_type_index_and_unlock_store_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::collections::BTreeMap;
+
+    use openzt_detour::generated::ztworldmgr::CLEAR as ZTWORLDMGR_CLEAR;
+
+    use crate::reimplementation_tests::world_snapshot;
+    use crate::ztworld::mgr::membership_and_lifecycle::mock_ini;
+
+    let test_name = "ZTWORLDMGR_TYPE_INDEX_AND_UNLOCK_STORE_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let world = globals().ztworldmgr();
+    let world_ptr = globals().ztworldmgr_ptr() as *const u32;
+    let world_addr = world_ptr as u32;
+
+    // -------------------------------------------------------------------------
+    // 1. Live GLOBAL_ZTWorldMgr type_index coverage & two-backend comparison
+    // -------------------------------------------------------------------------
+    let start = world.entity_type_array_start;
+    let end = world.entity_type_array_end;
+    let live_index_len = type_index::index_len(world_addr, start, end);
+    if live_index_len.is_none() {
+        failures.push(format!(
+            "GLOBAL_ZTWorldMgr ({world_addr:#x}) has no active type_index for ({start:#x}..{end:#x})"
+        ));
+    }
+
+    let mut live_name_ids: Vec<i32> = Vec::new();
+    let mut cursor = start;
+    while cursor != end {
+        let ptr = get_from_memory::<u32>(cursor);
+        if ptr != 0 {
+            live_name_ids.push(read_type_name_id(ptr));
+        }
+        cursor += 4;
+    }
+
+    for &name_id in &live_name_ids {
+        let rust_ptr = unsafe { GET_TYPE.hooked()(world_ptr, name_id) } as u32;
+        let linear_ptr = type_index::with_vanilla_backend(|| unsafe { GET_TYPE.hooked()(world_ptr, name_id) } as u32);
+        compare(&mut failures, &format!("type_index getType({name_id})"), linear_ptr, rust_ptr);
+    }
+    for missing in [0i32, -1, 999_999] {
+        let rust_ptr = unsafe { GET_TYPE.hooked()(world_ptr, missing) } as u32;
+        let linear_ptr = type_index::with_vanilla_backend(|| unsafe { GET_TYPE.hooked()(world_ptr, missing) } as u32);
+        compare(&mut failures, &format!("type_index getType(missing={missing})"), linear_ptr, rust_ptr);
+    }
+    let step = (live_name_ids.len() / 50).max(1);
+    for &name_id in live_name_ids.iter().step_by(step) {
+        let rust_def = unsafe { GET_DEFAULT_TYPE.hooked()(world_ptr, name_id) };
+        let linear_def = type_index::with_vanilla_backend(|| unsafe { GET_DEFAULT_TYPE.hooked()(world_ptr, name_id) });
+        compare(&mut failures, &format!("type_index getDefaultType({name_id})"), linear_def, rust_def);
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Standalone duplicate name_id order across addType -> sortTypes -> removeAllTypes
+    // -------------------------------------------------------------------------
+    {
+        // Pick two distinct real string IDs whose display names order strictly A < B.
+        let mut ordered_ids: Vec<(Vec<u8>, i32)> = Vec::new();
+        let mut c = start;
+        while c != end && ordered_ids.len() < 8 {
+            let p = get_from_memory::<u32>(c);
+            if p != 0 {
+                let name = cstr_bytes(&load_type_display_name(p));
+                let nid = read_type_name_id(p);
+                if !name.is_empty() && !ordered_ids.iter().any(|(n, _)| n == &name) {
+                    ordered_ids.push((name, nid));
+                }
+            }
+            c += 4;
+        }
+        if ordered_ids.len() >= 2 {
+            let (id_low, id_high) = if ordered_ids[0].0 < ordered_ids[1].0 {
+                (ordered_ids[0].1, ordered_ids[1].1)
+            } else {
+                (ordered_ids[1].1, ordered_ids[0].1)
+            };
+
+            #[repr(C)]
+            struct DupType {
+                vtable: u32,
+                name_id: i32,
+            }
+            unsafe extern "thiscall" fn dup_dtor(_this: *const u32, _flag: u32) -> *const u32 {
+                ptr::null()
+            }
+            unsafe extern "thiscall" fn dup_load_data(_this: *const u32) {}
+            unsafe extern "thiscall" fn dup_get_class(_this: *const u32) -> *const u8 {
+                b"dup\0".as_ptr()
+            }
+            unsafe extern "thiscall" fn dup_get_name_id(this: *const u32) -> i32 {
+                unsafe { (*(this as *const DupType)).name_id }
+            }
+            let dup_vt: [u32; 9] = [
+                0,
+                0,
+                0,
+                dup_dtor as *const () as u32,
+                dup_load_data as *const () as u32,
+                dup_get_class as *const () as u32,
+                0,
+                0,
+                dup_get_name_id as *const () as u32,
+            ];
+
+            let t_high_1 = DupType { vtable: dup_vt.as_ptr() as u32, name_id: id_high };
+            let t_high_2 = DupType { vtable: dup_vt.as_ptr() as u32, name_id: id_high };
+            let t_low = DupType { vtable: dup_vt.as_ptr() as u32, name_id: id_low };
+
+            let fake_world = FakeObject::<class::ZtWorldMgr>::new();
+            let fake_ptr = fake_world.as_ptr() as *const u32;
+
+            unsafe {
+                ADD_TYPE.hooked()(fake_ptr, &t_high_1 as *const _ as *const u32);
+                ADD_TYPE.hooked()(fake_ptr, &t_high_2 as *const _ as *const u32);
+                ADD_TYPE.hooked()(fake_ptr, &t_low as *const _ as *const u32);
+            }
+
+            // Duplicate name_id returns first inserted pointer, matching vanilla.
+            compare(
+                &mut failures,
+                "dup addType getType(id_high) == t_high_1",
+                &t_high_1 as *const _ as u32,
+                unsafe { GET_TYPE.hooked()(fake_ptr, id_high) } as u32,
+            );
+            compare(
+                &mut failures,
+                "dup addType getType(id_high) matches vanilla",
+                unsafe { GET_TYPE.vanilla()(fake_ptr, id_high) } as u32,
+                unsafe { GET_TYPE.hooked()(fake_ptr, id_high) } as u32,
+            );
+            compare(
+                &mut failures,
+                "dup addType getType(id_low) == t_low",
+                &t_low as *const _ as u32,
+                unsafe { GET_TYPE.hooked()(fake_ptr, id_low) } as u32,
+            );
+
+            // Swap order in vector before sortTypes so t_high_2 precedes t_high_1, then sortTypes
+            // must rebuild the index to point at whichever duplicate lands first.
+            unsafe { SORT_TYPES.hooked()(fake_ptr) };
+            compare(
+                &mut failures,
+                "dup sortTypes getType(id_high) matches vanilla",
+                unsafe { GET_TYPE.vanilla()(fake_ptr, id_high) } as u32,
+                unsafe { GET_TYPE.hooked()(fake_ptr, id_high) } as u32,
+            );
+            compare(
+                &mut failures,
+                "dup sortTypes getType(id_low) matches vanilla",
+                unsafe { GET_TYPE.vanilla()(fake_ptr, id_low) } as u32,
+                unsafe { GET_TYPE.hooked()(fake_ptr, id_low) } as u32,
+            );
+
+            unsafe { REMOVE_ALL_TYPES.hooked()(fake_ptr) };
+            compare(
+                &mut failures,
+                "dup removeAllTypes getType(id_high) == 0",
+                0u32,
+                unsafe { GET_TYPE.hooked()(fake_ptr, id_high) } as u32,
+            );
+            compare(
+                &mut failures,
+                "dup removeAllTypes clears index entry",
+                None,
+                type_index::index_len(fake_ptr as u32, fake_world[0x98 / 4], fake_world[0x9c / 4]),
+            );
+
+            // Free fake_world's PoolAlloc type vector buffer.
+            let _free_vec = PoolVec::adopt_sized([fake_world[0x98 / 4], fake_world[0x9c / 4], fake_world[0xa0 / 4]], 4);
+
+            // Confirm GLOBAL_ZTWorldMgr's side index was untouched.
+            compare(
+                &mut failures,
+                "GLOBAL_ZTWorldMgr type_index untouched after standalone fixture",
+                live_index_len,
+                type_index::index_len(world_addr, start, end),
+            );
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Optional perf-stats measurement for getType (linear scan vs HashMap index)
+    // -------------------------------------------------------------------------
+    #[cfg(feature = "perf-stats")]
+    if !live_name_ids.is_empty() {
+        const ROUNDS: usize = 40;
+        let query_ids: Vec<i32> = live_name_ids.iter().copied().chain([0, -1, 999_999]).collect();
+
+        let measure = |use_linear: bool| -> (u64, u64) {
+            crate::perf_stats::reset();
+            let run = || {
+                for _ in 0..ROUNDS {
+                    for &nid in &query_ids {
+                        let _ = std::hint::black_box(unsafe { GET_TYPE.hooked()(world_ptr, nid) });
+                    }
+                }
+            };
+            if use_linear {
+                type_index::with_vanilla_backend(run);
+            } else {
+                run();
+            }
+            if let Ok((rows, _)) = crate::perf_stats::snapshot()
+                && let Some(row) = rows.iter().find(|r| r.name.ends_with("::GET_TYPE"))
+            {
+                return (row.calls, row.self_ns as u64);
+            }
+            (0, 0)
+        };
+
+        let (linear_calls, linear_ns) = measure(true);
+        let (index_calls, index_ns) = measure(false);
+        let linear_per_call = if linear_calls > 0 { linear_ns as f64 / linear_calls as f64 } else { 0.0 };
+        let index_per_call = if index_calls > 0 { index_ns as f64 / index_calls as f64 } else { 0.0 };
+        if let Some(log_file) = failure_log.as_mut() {
+            let _ = writeln!(
+                log_file,
+                "PerfSummary {test_name}: getType linear_scan=({linear_calls} calls, {linear_ns} ns, {linear_per_call:.1} ns/call) rust_index=({index_calls} calls, {index_ns} ns, {index_per_call:.1} ns/call)"
+            );
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Unlock map (+0xa4): inert check + two-backend INI write comparison
+    // -------------------------------------------------------------------------
+    if !unlock_map::vanilla_map_snapshot(world_addr).is_empty() {
+        failures.push(format!(
+            "vanilla GLOBAL_ZTWorldMgr +0xa4 should stay inert/empty, but had {} entries",
+            unlock_map::vanilla_map_snapshot(world_addr).len()
+        ));
+    }
+
+    {
+        thread_local! {
+            static AVAIL_LOG: RefCell<Vec<(i32, bool)>> = const { RefCell::new(Vec::new()) };
+        }
+
+        #[repr(C)]
+        struct FakeUnlockType {
+            vtable: u32,
+            _pad_0x04: [u8; 0x94],
+            type_str: [u32; 3],
+            name_id: i32,
+            class_str: [u32; 3],
+        }
+        unsafe extern "thiscall" fn fu_get_class(this: *const u32) -> u32 {
+            let t = unsafe { &*(this as *const FakeUnlockType) };
+            t.class_str.as_ptr() as u32
+        }
+        unsafe extern "thiscall" fn fu_get_name_id(this: *const u32) -> i32 {
+            unsafe { (*(this as *const FakeUnlockType)).name_id }
+        }
+        unsafe extern "thiscall" fn fu_set_available(this: *const u32, avail: bool) {
+            let nid = unsafe { (*(this as *const FakeUnlockType)).name_id };
+            AVAIL_LOG.with(|l| l.borrow_mut().push((nid, avail)));
+        }
+
+        let mut fu_vt = [0u32; 16];
+        fu_vt[0x14 / 4] = fu_get_class as *const () as u32;
+        fu_vt[0x20 / 4] = fu_get_name_id as *const () as u32;
+        fu_vt[0x3c / 4] = fu_set_available as *const () as u32;
+
+        let cls_bytes = b"animal";
+        let cls_str = [cls_bytes.as_ptr() as u32, cls_bytes.as_ptr() as u32 + cls_bytes.len() as u32, cls_bytes.as_ptr() as u32 + cls_bytes.len() as u32];
+        let t1_bytes = b"unicorn";
+        let t1_str = [t1_bytes.as_ptr() as u32, t1_bytes.as_ptr() as u32 + t1_bytes.len() as u32, t1_bytes.as_ptr() as u32 + t1_bytes.len() as u32];
+        let t2_bytes = b"yeti";
+        let t2_str = [t2_bytes.as_ptr() as u32, t2_bytes.as_ptr() as u32 + t2_bytes.len() as u32, t2_bytes.as_ptr() as u32 + t2_bytes.len() as u32];
+
+        const ID_A: i32 = 81001;
+        const ID_B: i32 = 81002;
+        const ID_C_UNLOADED: i32 = 81003;
+
+        let fake_t1 = FakeUnlockType { vtable: fu_vt.as_ptr() as u32, _pad_0x04: [0; 0x94], type_str: t1_str, name_id: ID_A, class_str: cls_str };
+        let fake_t2 = FakeUnlockType { vtable: fu_vt.as_ptr() as u32, _pad_0x04: [0; 0x94], type_str: t2_str, name_id: ID_B, class_str: cls_str };
+
+        thread_local! {
+            static UNLOCK_FIXTURE_TYPES: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+        }
+        UNLOCK_FIXTURE_TYPES.with(|c| c.set((&fake_t1 as *const _ as u32, &fake_t2 as *const _ as u32)));
+
+        unsafe extern "thiscall" fn fw_get_type(_this: *const u32, id: i32) -> u32 {
+            let (p1, p2) = UNLOCK_FIXTURE_TYPES.with(|c| c.get());
+            match id {
+                ID_A => p1,
+                ID_B => p2,
+                _ => 0,
+            }
+        }
+        unsafe extern "thiscall" fn fw_find_types(
+            _this: *const u32,
+            out_vec: *mut [u32; 3],
+            _cls: *const u32,
+            _typ: *const u32,
+            _sub: u32,
+        ) -> *const u32 {
+            let (p1, p2) = UNLOCK_FIXTURE_TYPES.with(|c| c.get());
+            let buf = unsafe { POOLALLOC_ALLOCATE.original()(8) } as u32;
+            save_to_memory(buf, p1);
+            save_to_memory(buf + 4, p2);
+            unsafe {
+                (*out_vec)[0] = buf;
+                (*out_vec)[1] = buf + 8;
+                (*out_vec)[2] = buf + 8;
+            }
+            out_vec as *const u32
+        }
+
+        let mut fw_vt = [0u32; 16];
+        fw_vt[0x0c / 4] = fw_get_type as *const () as u32;
+        fw_vt[0x14 / 4] = fw_find_types as *const () as u32;
+
+        #[derive(Debug, PartialEq, Eq)]
+        struct UnlockTrace {
+            after_init: BTreeMap<i32, i32>,
+            after_unlocks: BTreeMap<i32, i32>,
+            ini_writes: Vec<(Vec<u8>, Vec<u8>, i32)>,
+            final_ini: BTreeMap<(Vec<u8>, Vec<u8>), i32>,
+            avail_calls: Vec<(i32, bool)>,
+            vanilla_map_empty: bool,
+        }
+
+        let saved_rust_unlocks: Vec<i32> = unlock_map::snapshot(world_addr).into_keys().collect();
+
+        let run_unlock_scenario = |use_vanilla: bool| -> UnlockTrace {
+            let mut fake_world = FakeObject::<class::ZtWorldMgr>::new();
+            fake_world[0] = fw_vt.as_ptr() as u32;
+            init_pool_rb_tree(fake_world.as_ptr() as u32 + 0xa4);
+            let fw_ptr = fake_world.as_ptr() as *const u32;
+            let fw_addr = fw_ptr as u32;
+
+            AVAIL_LOG.with(|l| l.borrow_mut().clear());
+            let initial_ini = [("user", "unlockCount", 1), ("user", "unlockEntity0", ID_A)];
+
+            let exec = || {
+                unsafe { INIT_UNLOCKED_ENTITIES.hooked()(fw_ptr) };
+                let after_init = unlock_map::snapshot(fw_addr);
+
+                // Early-outs: non-positive IDs and already-unlocked ID_A produce zero INI writes.
+                unsafe {
+                    UNLOCK_ENTITY.hooked()(fw_ptr, 0);
+                    UNLOCK_ENTITY.hooked()(fw_ptr, -7);
+                    UNLOCK_ENTITY.hooked()(fw_ptr, ID_A);
+                    // Unlock new loaded type ID_B, then repeat (duplicate early-out).
+                    UNLOCK_ENTITY.hooked()(fw_ptr, ID_B);
+                    UNLOCK_ENTITY.hooked()(fw_ptr, ID_B);
+                    // Unlock new unloaded type ID_C_UNLOADED.
+                    UNLOCK_ENTITY.hooked()(fw_ptr, ID_C_UNLOADED);
+                }
+                let after_unlocks = unlock_map::snapshot(fw_addr);
+                let vanilla_map_empty = unlock_map::vanilla_map_snapshot(fw_addr).is_empty();
+                (after_init, after_unlocks, vanilla_map_empty)
+            };
+
+            let ((after_init, after_unlocks, vanilla_map_empty), ini_writes, final_ini) =
+                mock_ini::with_mock_ini(initial_ini, || {
+                    if use_vanilla {
+                        unlock_map::with_vanilla_backend(exec)
+                    } else {
+                        unlock_map::clear(fw_addr);
+                        exec()
+                    }
+                });
+            let avail_calls = AVAIL_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+            destroy_pool_rb_tree(fw_addr + 0xa4);
+
+            UnlockTrace {
+                after_init,
+                after_unlocks,
+                ini_writes,
+                final_ini,
+                avail_calls,
+                vanilla_map_empty,
+            }
+        };
+
+        let rust_trace = run_unlock_scenario(false);
+        let vanilla_trace = run_unlock_scenario(true);
+        unlock_map::replace_rust_store(saved_rust_unlocks);
+
+        compare(&mut failures, "unlock after_init (vanilla vs rust)", &vanilla_trace.after_init, &rust_trace.after_init);
+        compare(
+            &mut failures,
+            "unlock after_unlocks (vanilla vs rust)",
+            &vanilla_trace.after_unlocks,
+            &rust_trace.after_unlocks,
+        );
+        compare(
+            &mut failures,
+            "unlockEntity INI writes (vanilla vs rust)",
+            &vanilla_trace.ini_writes,
+            &rust_trace.ini_writes,
+        );
+        compare(
+            &mut failures,
+            "unlockEntity final INI (vanilla vs rust)",
+            &vanilla_trace.final_ini,
+            &rust_trace.final_ini,
+        );
+        compare(
+            &mut failures,
+            "unlockEntity setAvailable log (vanilla vs rust)",
+            &vanilla_trace.avail_calls,
+            &rust_trace.avail_calls,
+        );
+        compare(&mut failures, "unlock Rust backend leaves +0xa4 inert", true, rust_trace.vanilla_map_empty);
+        compare(&mut failures, "unlock expected INI write count", 4usize, rust_trace.ini_writes.len());
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. ZTWorldMgr::clear empties unlock_map + full zoo reload refills it
+    // -------------------------------------------------------------------------
+    let baseline = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("baseline capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+
+    // Pick two loaded type IDs that are already available so initUnlockedEntities is idempotent on them.
+    let mut already_avail_ids: Vec<i32> = Vec::new();
+    let mut cur = start;
+    while cur != end && already_avail_ids.len() < 2 {
+        let p = get_from_memory::<u32>(cur);
+        if p != 0 {
+            let nid = read_type_name_id(p);
+            // BFEntityType::is_available is at +0x70 (u8).
+            if nid > 0 && get_from_memory::<u8>(p + 0x70) != 0 && !already_avail_ids.contains(&nid) {
+                already_avail_ids.push(nid);
+            }
+        }
+        cur += 4;
+    }
+
+    if already_avail_ids.len() == 2 {
+        let (uid0, uid1) = (already_avail_ids[0], already_avail_ids[1]);
+        unlock_map::replace_rust_store([uid0, uid1]);
+
+        unsafe { ZTWORLDMGR_CLEAR.hooked()(world_ptr) };
+        if !unlock_map::snapshot(world_addr).is_empty() {
+            failures.push(format!(
+                "ZTWorldMgr::clear left {} entries in Rust unlock_map",
+                unlock_map::snapshot(world_addr).len()
+            ));
+        }
+
+        let seed_ini = [
+            ("user", "unlockCount", 2),
+            ("user", "unlockEntity0", uid0),
+            ("user", "unlockEntity1", uid1),
+        ];
+        let (reload_res, _, _) = mock_ini::with_mock_ini(seed_ini, || world_snapshot::restore(&baseline));
+        match reload_res {
+            Ok(_) => {
+                let expected: BTreeMap<i32, i32> = [(uid0, 1), (uid1, 1)].into_iter().collect();
+                compare(&mut failures, "reload refills unlock_map", expected, unlock_map::snapshot(world_addr));
+                compare(
+                    &mut failures,
+                    "reload keeps vanilla +0xa4 inert",
+                    true,
+                    unlock_map::vanilla_map_snapshot(world_addr).is_empty(),
+                );
+            }
+            Err(e) => failures.push(format!("mock-INI reload failed: {e}")),
+        }
+
+        // Restore untouched baseline without mock INI.
+        if let Err(e) = world_snapshot::restore(&baseline) {
+            failures.push(format!("final baseline restore failed: {e}"));
+        } else if !unlock_map::vanilla_map_snapshot(world_addr).is_empty() {
+            failures.push("vanilla +0xa4 not empty after final restore".to_string());
+        }
+    } else {
+        failures.push(format!(
+            "need 2 already-available live types for reload check, found {}",
+            already_avail_ids.len()
+        ));
     }
 
     finish_test(test_name, failures, failure_log)
