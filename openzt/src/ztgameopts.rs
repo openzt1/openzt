@@ -1,8 +1,7 @@
 //! `ZTUI::gameopts` reimplementation.
 //!
 //! Currently ports `ZTUI::gameopts::startNewGame(const char *scenarioPath, int startCash)` (`0x004ca15d`),
-//! which was mislabeled `clickGo` (`CLICK_GO_0`, 1-arg `fn(i32)`) in `generated.rs` before the Ghidra
-//! rename/retype in Stage 3 of `vanilla-callers-unblock-plan.md` (the real `clickGo(void)` is at `0x004ca34e`,
+//! which an earlier `generated.rs` mislabeled `clickGo` with a 1-arg `fn(i32)` signature (the real `clickGo(void)` is at `0x004ca34e`,
 //! and `0x004ca30e` — previously labeled `ZTUI::gameopts::startNewGame` — is actually the post-`startMenuMusicFade`
 //! tail and epilogue of `0x004ca15d`, jumped to over the embedded 5-instruction `startMenuMusicFade` thunk at
 //! `0x004ca2fb`).
@@ -11,14 +10,12 @@
 //! inline; the clear now goes to [`crate::ztworld::mgr::stores::counter_map`], the Rust-owned store that replaces
 //! vanilla's map.
 
-use openzt_detour::{
-    FunctionDef,
-    generated::{
-        bfuimgr::{HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
-        standalone::SAVE_INI_VALUE_STRING,
-        ztgamemgr::{START as ZTGAMEMGR_START, START_MENU_MUSIC_FADE_2},
-        ztui_general::GET_MAPVIEW,
-    },
+use openzt_detour::generated::{
+    bfuimgr::{HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
+    standalone::SAVE_INI_VALUE_STRING,
+    ztgamemgr::{START as ZTGAMEMGR_START, START_MENU_MUSIC_FADE_2},
+    ztui_gameopts::START_NEW_GAME,
+    ztui_general::GET_MAPVIEW,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -57,13 +54,6 @@ const INITIAL_UPDATE_DELTA_MS: u32 = 2000;
 const INI_SECTION_USER: &str = "user";
 const INI_KEY_LASTFILE: &str = "lastfile";
 const INI_VALUE_EMPTY: &str = "";
-
-/// `ZTUI::gameopts::startNewGame(const char *scenarioPath, int startCash)` (`0x004ca15d`).
-///
-/// `generated.rs` currently exposes this address as `standalone::CLICK_GO_0` with a 1-arg `fn(i32)` signature;
-/// renamed and retyped in Ghidra to `void __cdecl ZTUI::gameopts::startNewGame(char *, int)` for the next
-/// regeneration.
-const START_NEW_GAME_FIXED: FunctionDef<unsafe extern "cdecl" fn(*const i8, i32)> = FunctionDef::new(0x004c_a15d);
 
 #[inline]
 fn zoo_base() -> u32 {
@@ -161,14 +151,14 @@ pub(crate) unsafe fn start_new_game(scenario_path: *const i8, start_cash: i32) {
 mod gameopts_detours {
     use super::*;
 
-    #[detour(START_NEW_GAME_FIXED)]
+    #[detour(START_NEW_GAME)]
     unsafe extern "cdecl" fn start_new_game_detour(scenario_path: *const i8, start_cash: i32) {
         unsafe { start_new_game(scenario_path, start_cash) };
     }
 
     #[cfg(feature = "reimplementation-tests")]
     pub(super) fn detour_status() -> Vec<(&'static str, bool)> {
-        vec![("ZTUI::gameopts::startNewGame", START_NEW_GAME_FIXED_DETOUR.is_enabled())]
+        vec![("ZTUI::gameopts::startNewGame", START_NEW_GAME_DETOUR.is_enabled())]
     }
 }
 

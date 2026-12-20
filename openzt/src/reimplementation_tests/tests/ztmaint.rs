@@ -1488,8 +1488,16 @@ pub(crate) fn run_ztmaint_is_matching_entity_in_world_live_test(failure_log: &mu
 
     let check = |failures: &mut Vec<String>, label: &str, name_bytes: &[u8], param_2: u32, expected: bool| {
         let name = VanillaString::from_bytes(name_bytes);
-        let real_val = low_byte_bool(unsafe { IS_MATCHING_ENTITY_IN_WORLD.vanilla()(worker.addr() as *const i32, name.as_ptr() as *const u8, param_2) });
-        let port_val = low_byte_bool(unsafe { IS_MATCHING_ENTITY_IN_WORLD.hooked()(worker.addr() as *const i32, name.as_ptr() as *const u8, param_2) });
+        // Both poles are called with a raw 32-bit flag slot so the garbage-upper-byte cases still reach the callee.
+        type RawFn = unsafe extern "thiscall" fn(*const i32, *const u8, u32) -> u32;
+        let (vanilla_fn, hooked_fn): (RawFn, RawFn) = unsafe {
+            (
+                std::mem::transmute(IS_MATCHING_ENTITY_IN_WORLD.vanilla()),
+                std::mem::transmute(IS_MATCHING_ENTITY_IN_WORLD.hooked()),
+            )
+        };
+        let real_val = low_byte_bool(unsafe { vanilla_fn(worker.addr() as *const i32, name.as_ptr() as *const u8, param_2) });
+        let port_val = low_byte_bool(unsafe { hooked_fn(worker.addr() as *const i32, name.as_ptr() as *const u8, param_2) });
         if real_val != port_val {
             failures.push(format!("{label}: real {real_val} != port {port_val}"));
         } else if port_val != expected {

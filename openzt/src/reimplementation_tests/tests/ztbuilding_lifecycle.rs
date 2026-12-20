@@ -131,9 +131,9 @@ mod stubs {
     }
 
     #[detour(GET_UNIT_COUNT)]
-    unsafe extern "cdecl" fn get_unit_count(name: *const u8, flag: *const i8) -> i32 {
+    unsafe extern "cdecl" fn get_unit_count(name: *const std::ffi::c_void, flag: bool) -> i32 {
         if scripting() {
-            log(format!("getUnitCount {:#x} {:#x}", name as u32, flag as u32));
+            log(format!("getUnitCount {:#x} {}", name as u32, flag));
             7
         } else {
             unsafe { GET_UNIT_COUNT_DETOUR.call(name, flag) }

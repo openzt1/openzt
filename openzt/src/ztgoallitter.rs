@@ -205,13 +205,13 @@ impl ZooDooGoal {
     /// `ZTGoalZooDoo::checkDone()` (`0x004a25df`).
     pub fn check_done(self) {
         let poo_str = VanillaString::new("objectsotherpoo");
-        let exists = low_byte_bool(unsafe {
+        let exists = unsafe {
             ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD.hooked()(
                 self.maint() as *const i32,
-                poo_str.as_ptr() as *const u8,
-                1,
+                poo_str.as_ptr() as *const std::ffi::c_void,
+                true,
             )
-        });
+        };
         drop(poo_str);
         if !exists {
             self.as_bf_goal().virtual_clear();

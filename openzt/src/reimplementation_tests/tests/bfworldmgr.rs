@@ -8520,14 +8520,14 @@ pub(crate) fn run_ztworldmgr_counter_map_store_live_test(failure_log: &mut Optio
             let strings: Vec<VanillaString> = names.iter().map(|n| VanillaString::from_bytes(n)).collect();
             let read_values: Vec<i32> = strings
                 .iter()
-                .map(|s| unsafe { GET_UNIT_COUNT.hooked()(s.as_ptr() as *const u8, 0 as *const i8) })
+                .map(|s| unsafe { GET_UNIT_COUNT.hooked()(s.as_ptr() as *const std::ffi::c_void, false) })
                 .collect();
             let after_reads = counter_map::snapshot();
 
             let mut increment_values = Vec::new();
             for (i, s) in strings.iter().enumerate() {
                 for _ in 0..(i % 3) + 1 {
-                    increment_values.push(unsafe { GET_UNIT_COUNT.hooked()(s.as_ptr() as *const u8, 1 as *const i8) });
+                    increment_values.push(unsafe { GET_UNIT_COUNT.hooked()(s.as_ptr() as *const std::ffi::c_void, true) });
                 }
             }
             let after_increments = counter_map::snapshot();

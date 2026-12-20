@@ -412,13 +412,13 @@ impl TrashPileGoal {
             return;
         }
         let trash_str = VanillaString::new("objectsothertrash");
-        let exists = low_byte_bool(unsafe {
+        let exists = unsafe {
             ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD.hooked()(
                 self.maint() as *const i32,
-                trash_str.as_ptr() as *const u8,
-                0,
+                trash_str.as_ptr() as *const std::ffi::c_void,
+                false,
             )
-        });
+        };
         drop(trash_str);
         if !exists {
             // Vanilla builds and immediately discards the stripped debug string "Done with trash piles".

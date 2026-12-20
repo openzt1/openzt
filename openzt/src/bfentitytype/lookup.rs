@@ -325,8 +325,8 @@ mod detours {
     }
 
     #[detour(GET_UNIT_COUNT)]
-    unsafe extern "cdecl" fn get_unit_count_detour(name: *const u8, increment: *const i8) -> i32 {
-        unsafe { get_unit_count(name as u32, increment as usize & 0xff != 0) }
+    unsafe extern "cdecl" fn get_unit_count_detour(name: *const c_void, increment: bool) -> i32 {
+        unsafe { get_unit_count(name as u32, increment) }
     }
 
     #[detour(FIND_ANIM)]
@@ -349,7 +349,7 @@ mod detours {
             unsafe { super::GET_SOUND_ROOT_DETOUR.call(this as *const u32, out as *const std::ffi::c_void) as u32 }
         }
         pub(crate) fn get_unit_count(name: u32, increment: bool) -> i32 {
-            unsafe { super::GET_UNIT_COUNT_DETOUR.call(name as *const u8, increment as usize as *const i8) }
+            unsafe { super::GET_UNIT_COUNT_DETOUR.call(name as *const std::ffi::c_void, increment) }
         }
         pub(crate) fn find_anim(this: u32, name: u32) -> u32 {
             unsafe { super::FIND_ANIM_DETOUR.call(this as *const u32, name as *const i8) as u32 }

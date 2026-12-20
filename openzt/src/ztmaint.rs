@@ -874,14 +874,14 @@ mod maint_detours {
     }
 
     #[detour(IS_MATCHING_ENTITY_IN_WORLD)]
-    unsafe extern "thiscall" fn is_matching_entity_in_world(this: *const i32, name: *const u8, param_2: u32) -> u32 {
+    unsafe extern "thiscall" fn is_matching_entity_in_world(this: *const i32, name: *const c_void, param_2: bool) -> bool {
         #[cfg(feature = "reimplementation-tests")]
         if let Some(result) = (*super::live_support::intercept::IS_MATCHING_ENTITY_IN_WORLD.lock().unwrap())
-            .and_then(|hook| hook(this as u32, name as u32, param_2))
+            .and_then(|hook| hook(this as u32, name as u32, u32::from(param_2)))
         {
-            return u32::from(result);
+            return result;
         }
-        u32::from(ZTMaint(this as u32).is_matching_entity_in_world(name, low_byte_bool(param_2)))
+        ZTMaint(this as u32).is_matching_entity_in_world(name as *const u8, param_2)
     }
 
     #[detour(FIND_CLOSEST_ENTITY)]
@@ -974,7 +974,7 @@ mod maint_detours {
         }
 
         pub(crate) fn is_matching_entity_in_world(this: u32, name: *const u8, param_2: u32) -> u32 {
-            unsafe { super::IS_MATCHING_ENTITY_IN_WORLD_DETOUR.call(this as *const i32, name, param_2) }
+            u32::from(unsafe { super::IS_MATCHING_ENTITY_IN_WORLD_DETOUR.call(this as *const i32, name as *const c_void, param_2 != 0) })
         }
 
         pub(crate) fn find_closest_entity(this: u32, pos: *const c_void, name: *const c_void, in_exhibit: bool, habitat: *const c_void) -> *const u32 {

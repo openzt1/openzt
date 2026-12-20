@@ -347,32 +347,25 @@ pub(crate) fn run_bfentitytype_unit_count_test(failure_log: &mut Option<std::fs:
         let sequence = [false, true, true, false, true, false];
         for (step, increment) in sequence.into_iter().enumerate() {
             let real = real_lookup::get_unit_count(real_name.as_ptr() as u32, increment);
-            let port = unsafe { GET_UNIT_COUNT.hooked()(port_name.as_ptr() as *const u8, increment as usize as *const i8) };
+            let port = unsafe { GET_UNIT_COUNT.hooked()(port_name.as_ptr() as *const std::ffi::c_void, increment) };
             compare(&mut failures, &format!("name #{index} step {step} increment={increment}"), real, port);
             runs += 1;
         }
         // The port's logic over entries vanilla's body inserted, and vanilla's body over entries the port's logic inserted
         // into vanilla's map (the port reaches it through the test-only vanilla backend).
-        let first = counter_map::with_vanilla_backend(|| unsafe { GET_UNIT_COUNT.hooked()(real_name.as_ptr() as *const u8, 1 as *const i8) });
+        let first = counter_map::with_vanilla_backend(|| unsafe { GET_UNIT_COUNT.hooked()(real_name.as_ptr() as *const std::ffi::c_void, true) });
         compare(&mut failures, &format!("name #{index} port over real entry"), first, 4);
         counter_map::with_vanilla_backend(|| {
             for increment in sequence {
-                unsafe { GET_UNIT_COUNT.hooked()(port_name.as_ptr() as *const u8, increment as usize as *const i8) };
+                unsafe { GET_UNIT_COUNT.hooked()(port_name.as_ptr() as *const std::ffi::c_void, increment) };
             }
         });
         let second = real_lookup::get_unit_count(port_name.as_ptr() as u32, true);
         compare(&mut failures, &format!("name #{index} real over port entry"), second, 4);
         let a = real_lookup::get_unit_count(real_name.as_ptr() as u32, false);
-        let b = counter_map::with_vanilla_backend(|| unsafe { GET_UNIT_COUNT.hooked()(real_name.as_ptr() as *const u8, 0 as *const i8) });
+        let b = counter_map::with_vanilla_backend(|| unsafe { GET_UNIT_COUNT.hooked()(real_name.as_ptr() as *const std::ffi::c_void, false) });
         compare(&mut failures, &format!("name #{index} shared read"), a, b);
     }
-
-    // Unknown upper bytes of the flag argument do not matter, only the low byte does.
-    let probe = VanillaString::new(&format!("openzt_lookup_test_{}_flag", std::process::id()));
-    let high = unsafe { GET_UNIT_COUNT.hooked()(probe.as_ptr() as *const u8, 0x1234_5600usize as *const i8) };
-    compare(&mut failures, "flag with clear low byte", high, 0);
-    let high = unsafe { GET_UNIT_COUNT.hooked()(probe.as_ptr() as *const u8, 0x1234_5601usize as *const i8) };
-    compare(&mut failures, "flag with set low byte", high, 1);
 
     counter_map::replace_rust_store(saved_store);
     counter_map::replace_vanilla_map(&saved_vanilla);

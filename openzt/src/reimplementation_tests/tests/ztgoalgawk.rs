@@ -373,7 +373,7 @@ struct GawkFixture {
     _tile_buf: FakeObject<class::BfTile>,
     _va_buf: FakeObject<class::ZtViewingArea>,
     _va_species: Vec<u32>,
-    _fence_buf: FakeObject<class::ZtFence>,
+    _fence_buf: FakeObject<class::ZtTankWall>,
     _fence_type_buf: FakeObject<class::AnyEntityType>,
     _bs_str: Option<VanillaString>,
     /// Rust-owned backing buffer for `guest + 0x278` when pre-populated by the test (not PoolAlloc).
@@ -408,7 +408,7 @@ impl GawkFixture {
         let mut target_list_sentinel = Box::new([0u32; 3]);
         let mut tile_buf = FakeObject::<class::BfTile>::new();
         let mut va_buf = FakeObject::<class::ZtViewingArea>::new();
-        let mut fence_buf = FakeObject::<class::ZtFence>::new();
+        let mut fence_buf = FakeObject::<class::ZtTankWall>::new();
         let mut fence_type_buf = FakeObject::<class::AnyEntityType>::new();
 
         let goal_vt_addr = goal_vt.as_ptr() as u32;

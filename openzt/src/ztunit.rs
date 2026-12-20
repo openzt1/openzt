@@ -1067,7 +1067,7 @@ impl ZTUnit {
             return;
         }
         if get_from_memory::<u8>(entity_type + TYPE_NUMBERED_NAMES) != 0 {
-            let count = unsafe { GET_UNIT_COUNT.hooked()((entity_type + TYPE_UNIT_COUNTS) as *const u8, std::ptr::dangling::<i8>()) };
+            let count = unsafe { GET_UNIT_COUNT.hooked()((entity_type + TYPE_UNIT_COUNTS) as *const std::ffi::c_void, true) };
             name.extend(c_string_bytes(base() + COUNT_SEPARATOR_RVA));
             let number = VanillaString::rvo_target();
             unsafe { GET_NUMBER_TEXT.hooked()(number.as_ptr(), count as u32, 0) };

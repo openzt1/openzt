@@ -761,7 +761,7 @@ impl ZTBuilding {
             return;
         }
         if get_from_memory::<u8>(building_type + TYPE_NUMBERED_NAME) != 0 {
-            let number = unsafe { GET_UNIT_COUNT.hooked()((building_type + TYPE_NAME_KEY) as *const u8, 1 as *const i8) };
+            let number = unsafe { GET_UNIT_COUNT.hooked()((building_type + TYPE_NAME_KEY) as *const std::ffi::c_void, true) };
             name.extend(c_string_bytes(base() + NAME_SEPARATOR_RVA));
             let text = VanillaString::rvo_target();
             unsafe { GET_NUMBER_TEXT.hooked()(text.as_ptr(), number as u32, 0) };

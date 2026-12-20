@@ -351,8 +351,11 @@ pub fn remove_from_object_list(list_name_ptr: u32, target: i32) {
 /// Compatibility shim returning a pointer to a vanilla-shaped `std::vector<u32>` rebuilt from
 /// [`object_lists`] on each call, or `0` if no list with that name exists. Both known callers
 /// (`ZTMaint::isMatchingEntityInWorld` and `ZTMaint::findClosestEntity`) now read the Rust store
-/// directly; this shim remains for any unforeseen caller and `.vanilla()` tests.
+/// directly; this shim remains for any unforeseen caller and `.vanilla()` tests. A shipped build
+/// logs a warning on every call, since reaching it means a vanilla caller was missed.
 pub fn get_object_list_objects(list_name_ptr: u32) -> u32 {
+    #[cfg(not(feature = "reimplementation-tests"))]
+    tracing::warn!("ZTWorldMgr::getObjectListObjects called from an unported vanilla caller; returning a transient vector");
     let key_bytes = object_bytes(list_name_ptr);
     object_lists::get_vanilla_vector_ptr(&key_bytes)
 }
