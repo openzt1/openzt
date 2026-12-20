@@ -36,6 +36,7 @@ use crate::pool_vec::PoolVec;
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::{c_string_bytes, VanillaString};
+use crate::ztworld::mgr::stores::counter_map;
 
 const TYPE_WORDS: usize = 0x40;
 const MAX_FAILURES: usize = 40;
@@ -335,6 +336,10 @@ pub(crate) fn run_bfentitytype_unit_count_test(failure_log: &mut Option<std::fs:
     let test_name = "BFENTITYTYPE_UNIT_COUNT";
     let mut failures: Vec<String> = Vec::new();
 
+    // Vanilla's body counts in vanilla's own map, the port in the Rust store; both are put back afterwards.
+    let saved_store = counter_map::rust_snapshot();
+    let saved_vanilla = counter_map::vanilla_map_snapshot();
+
     let names = unit_count_names();
     let mut runs = 0u32;
     for (index, name) in names.iter().enumerate() {
@@ -346,12 +351,19 @@ pub(crate) fn run_bfentitytype_unit_count_test(failure_log: &mut Option<std::fs:
             compare(&mut failures, &format!("name #{index} step {step} increment={increment}"), real, port);
             runs += 1;
         }
-        // Each pole reads what the other inserted, then both bump the same entry.
-        let first = unsafe { GET_UNIT_COUNT.hooked()(real_name.as_ptr() as *const u8, 1 as *const i8) };
-        let second = real_lookup::get_unit_count(port_name.as_ptr() as u32, true);
+        // The port's logic over entries vanilla's body inserted, and vanilla's body over entries the port's logic inserted
+        // into vanilla's map (the port reaches it through the test-only vanilla backend).
+        let first = counter_map::with_vanilla_backend(|| unsafe { GET_UNIT_COUNT.hooked()(real_name.as_ptr() as *const u8, 1 as *const i8) });
         compare(&mut failures, &format!("name #{index} port over real entry"), first, 4);
+        counter_map::with_vanilla_backend(|| {
+            for increment in sequence {
+                unsafe { GET_UNIT_COUNT.hooked()(port_name.as_ptr() as *const u8, increment as usize as *const i8) };
+            }
+        });
+        let second = real_lookup::get_unit_count(port_name.as_ptr() as u32, true);
         compare(&mut failures, &format!("name #{index} real over port entry"), second, 4);
-        let (a, b) = (real_lookup::get_unit_count(real_name.as_ptr() as u32, false), unsafe { GET_UNIT_COUNT.hooked()(real_name.as_ptr() as *const u8, 0 as *const i8) });
+        let a = real_lookup::get_unit_count(real_name.as_ptr() as u32, false);
+        let b = counter_map::with_vanilla_backend(|| unsafe { GET_UNIT_COUNT.hooked()(real_name.as_ptr() as *const u8, 0 as *const i8) });
         compare(&mut failures, &format!("name #{index} shared read"), a, b);
     }
 
@@ -362,6 +374,8 @@ pub(crate) fn run_bfentitytype_unit_count_test(failure_log: &mut Option<std::fs:
     let high = unsafe { GET_UNIT_COUNT.hooked()(probe.as_ptr() as *const u8, 0x1234_5601usize as *const i8) };
     compare(&mut failures, "flag with set low byte", high, 1);
 
+    counter_map::replace_rust_store(saved_store);
+    counter_map::replace_vanilla_map(&saved_vanilla);
     if runs == 0 {
         fail(&mut failures, "vacuous run".to_string());
     }

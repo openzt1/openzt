@@ -18,7 +18,8 @@
 //! - `ZTWorldMgr::listen` (`0x0056c2a0`, `update_and_events.rs`)
 //!
 //! Keys are kept in byte-wise lexicographical order (`BTreeMap<Vec<u8>, Vec<u32>>`), matching
-//! vanilla's `std::map<std::string, std::list<ZTBuilding*>>`, and each value list preserves
+//! vanilla's `std::map<std::string, std::list<ZTBuilding*>>` (the string comparator's disassembly is
+//! read in `counter_map.rs`'s "Key order" section), and each value list preserves
 //! insertion order (and duplicates on repeated `push`, removed together by `remove_all`). Raw
 //! `ZTBuilding*` pointers are stored as `u32` without owning the pointees. Vanilla's static
 //! `DAT_00639060` remains empty and inert so its `atexit` destructor tears down cleanly.

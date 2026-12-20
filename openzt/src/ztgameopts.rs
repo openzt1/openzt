@@ -8,8 +8,8 @@
 //! `0x004ca2fb`).
 //!
 //! Porting `0x004ca15d` removes the last vanilla caller that clears the per-codename counter map (`DAT_0063e260`)
-//! inline, routing it through [`crate::ztworld::mgr::persistence_and_types::clear_counter_map`] so the counter-map
-//! store can replace vanilla's map cleanly.
+//! inline; the clear now goes to [`crate::ztworld::mgr::stores::counter_map`], the Rust-owned store that replaces
+//! vanilla's map.
 
 use openzt_detour::{
     FunctionDef,
@@ -27,7 +27,7 @@ use crate::{
     globals::get_module_base,
     util::{function_at, get_from_memory, low_byte_bool},
     vanilla_string::VanillaString,
-    ztworld::mgr::persistence_and_types::clear_counter_map,
+    ztworld::mgr::stores::counter_map,
 };
 
 /// `GLOBAL_ZTScenarioMgr` (`0x00638ff8`): pointer-typed global (`ZTScenarioMgr*`).
@@ -86,7 +86,7 @@ pub(crate) const fn resolve_scenario_path(scenario_path: *const i8, default_path
 /// because `0x004ca348` is `0x004ca15d`'s own `POP EDI; POP ESI; ADD ESP, 0x30; RET` epilogue).
 pub(crate) unsafe fn start_new_game(scenario_path: *const i8, start_cash: i32) {
     // 1. Clear the global per-codename counter map (`DAT_0063e260`).
-    clear_counter_map();
+    counter_map::clear();
 
     let base = zoo_base();
 

@@ -56,6 +56,7 @@ use crate::{
     ztguest::{guest_offsets, GUEST_TYPE_TAG_RVA},
     zthabitat::support::write_raw_bytes,
     ztmegatilemgr::entity_type_matches,
+    ztworld::mgr::stores::counter_map,
     ztscenario::{
         display::restore_ui,
         manager::{add_goal, mgr_offsets, slot, tree_next},
@@ -1299,7 +1300,6 @@ id=5054
 }
 
 const GLOBAL_ZTHABITATMGR_RVA: u32 = crate::ztworld::mgr::statics::GLOBAL_ZTHABITATMGR_RVA;
-const UNIT_COUNTS_RVA: u32 = crate::ztworld::mgr::statics::COUNTER_MAP_RVA;
 const BUILDING_TAG_RVA: u32 = 0x0023_8680;
 const FENCE_TAG_RVA: u32 = 0x0023_8660;
 const FENCE_STRENGTH_OFFSET: u32 = 0x15c;
@@ -1368,39 +1368,14 @@ fn animal_type_names() -> HashSet<Vec<u8>> {
     names
 }
 
-fn walk_unit_counts(node: u32, out: &mut Vec<(Vec<u8>, u32, u32)>) {
-    if node == 0 || out.len() >= 4096 {
-        return;
-    }
-    walk_unit_counts(get_from_memory::<u32>(node + 8), out);
-    let key = object_bytes(node + 0x10);
-    let count = get_from_memory::<u32>(node + 0x1c);
-    out.push((key, count, node));
-    walk_unit_counts(get_from_memory::<u32>(node + 0x0c), out);
-}
-
 pub(super) fn snapshot_unit_counts() -> Vec<(Vec<u8>, u32)> {
-    let head = get_from_memory::<u32>(module_address(UNIT_COUNTS_RVA));
-    if head == 0 {
-        return Vec::new();
-    }
-    let root = get_from_memory::<u32>(head + 4);
-    let mut entries = Vec::new();
-    walk_unit_counts(root, &mut entries);
-    entries.into_iter().map(|(k, c, _)| (k, c)).collect()
+    counter_map::entries().into_iter().map(|(key, count)| (key, count as u32)).collect()
 }
 
 pub(super) fn restore_unit_counts(saved: &[(Vec<u8>, u32)]) {
-    let head = get_from_memory::<u32>(module_address(UNIT_COUNTS_RVA));
-    if head == 0 {
-        return;
-    }
-    let root = get_from_memory::<u32>(head + 4);
-    let mut nodes = Vec::new();
-    walk_unit_counts(root, &mut nodes);
-    for (key, _, node) in nodes {
+    for (key, _) in counter_map::entries() {
         if let Some((_, count)) = saved.iter().find(|(k, _)| *k == key) {
-            save_to_memory(node + 0x1c, *count);
+            counter_map::set(&key, *count as i32);
         }
     }
 }
@@ -1539,17 +1514,10 @@ pub(crate) fn run_ztscenariomgr_begin_scenario_test(failure_log: &mut Option<std
     }
 
     let animal_names = animal_type_names();
-    // Ensure existing animal entries in DAT_0063e260 have non-zero counts so `resetanimals` has work to do.
-    {
-        let head = get_from_memory::<u32>(module_address(UNIT_COUNTS_RVA));
-        if head != 0 {
-            let mut nodes = Vec::new();
-            walk_unit_counts(get_from_memory::<u32>(head + 4), &mut nodes);
-            for (key, count, node) in nodes {
-                if animal_names.contains(&key) && count == 0 {
-                    save_to_memory(node + 0x1c, 5u32);
-                }
-            }
+    // Ensure existing animal entries in the counter map have non-zero counts so `resetanimals` has work to do.
+    for (key, count) in counter_map::entries() {
+        if animal_names.contains(&key) && count == 0 {
+            counter_map::set(&key, 5);
         }
     }
     let fixture_unit_counts = snapshot_unit_counts();

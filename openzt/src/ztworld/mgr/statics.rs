@@ -48,6 +48,9 @@ pub(crate) const WATER_TILE_COUNT_RVA: u32 = 0x0023_94d8;
 #[cfg_attr(not(feature = "reimplementation-tests"), allow(dead_code))]
 pub(crate) const OBJECT_LISTS_MAP_RVA: u32 = 0x0023_b0f0;
 /// `DAT_0063e260`: global per-codename counters (`std::map<std::string, i32>`).
+/// Replaced in production by [`crate::ztworld::mgr::stores::counter_map`]; kept for the
+/// test-only vanilla backend and live comparison tests.
+#[cfg_attr(not(feature = "reimplementation-tests"), allow(dead_code))]
 pub(crate) const COUNTER_MAP_RVA: u32 = 0x0023_e260;
 
 /// Returns the runtime base address of `zoo.exe`.

@@ -1047,11 +1047,11 @@ pub(crate) fn run_bfworldmgr_lifecycle_unlocks_live_test(failure_log: &mut Optio
 // =================================================================================================
 
 use crate::ztworld::mgr::statics::{
-    COUNTER_MAP_RVA as RVA_COUNTER_MAP, GAME_RNG_RVA as RVA_GAME_RNG, GLOBAL_ZTHABITATMGR_RVA as RVA_GLOBAL_ZTHABITATMGR,
+    GAME_RNG_RVA as RVA_GAME_RNG, GLOBAL_ZTHABITATMGR_RVA as RVA_GLOBAL_ZTHABITATMGR,
     OBJECT_LISTS_MAP_RVA as RVA_OBJECT_LISTS_MAP, WATER_PLACE_TIMER_RVA as RVA_WATER_PLACE_TIMER,
     WATER_RECOUNT_TIMER_RVA as RVA_WATER_RECOUNT_TIMER, WATER_TILE_COUNT_RVA as RVA_WATER_TILE_COUNT,
 };
-use crate::ztworld::mgr::stores::{building_map, gawk_scenery, need_names, object_lists, type_index, unlock_map};
+use crate::ztworld::mgr::stores::{building_map, counter_map, gawk_scenery, need_names, object_lists, type_index, unlock_map};
 const RVA_CAST_ZTGUEST: u32 = 0x0023_8700;
 
 /// Temporarily mirrors the Rust-owned `need_names` and `building_map` stores into vanilla's inert
@@ -1897,17 +1897,17 @@ pub(crate) fn run_ztworldmgr_sweeps_live_test(failure_log: &mut Option<std::fs::
         fake_world[0x9c / 4] = types.as_ptr() as u32 + 4;
         let _w_guard = GlobalOverride::install(global::ZT_WORLD_MGR, &fake_world);
 
-        let map_addr = base + RVA_COUNTER_MAP;
-        let key_bytes = b"__stage4_test_animal__";
+        let key_bytes = b"__stage4_test_animal__".to_vec();
+        let saved_store = counter_map::rust_snapshot();
         // Seed entry = 7, run vanilla -> expect 0; seed entry = 9, run hooked -> expect 0.
-        let (node, _) = vanilla_rbtree::rb_string_map_find_or_insert(map_addr, key_bytes, &|b| VanillaString::from_bytes(b).release());
-        save_to_memory(node + 0x1c, 7i32);
-        unsafe { RESET_ANIMAL_COUNTS.vanilla()() };
-        let r_val: i32 = get_from_memory(node + 0x1c);
+        counter_map::set(&key_bytes, 7);
+        counter_map::run_vanilla_on_store(|| unsafe { RESET_ANIMAL_COUNTS.vanilla()() });
+        let r_val = counter_map::rust_snapshot().get(&key_bytes).copied().unwrap_or(-1);
 
-        save_to_memory(node + 0x1c, 9i32);
+        counter_map::set(&key_bytes, 9);
         unsafe { RESET_ANIMAL_COUNTS.hooked()() };
-        let p_val: i32 = get_from_memory(node + 0x1c);
+        let p_val = counter_map::rust_snapshot().get(&key_bytes).copied().unwrap_or(-1);
+        counter_map::replace_rust_store(saved_store);
         compare(&mut failures, "resetAnimalCounts zeroed counter", r_val, p_val);
         compare(&mut failures, "resetAnimalCounts == 0", p_val, 0);
     }
@@ -1928,28 +1928,20 @@ pub(crate) fn run_ztworldmgr_sweeps_live_test(failure_log: &mut Option<std::fs::
         fake_ai[0] = ai_vt.as_ptr() as u32;
         let _ai_guard = GlobalOverride::install(global::ZT_AI_MGR, &fake_ai);
 
-        let map_addr = base + RVA_COUNTER_MAP;
         let guest_key = object_bytes(base + RVA_CAST_ZTGUEST);
-        let saved_guest_cnt = vanilla_rbtree::rb_string_map_find(map_addr, &guest_key).map(|n| get_from_memory::<i32>(n + 0x1c));
+        let saved_store = counter_map::rust_snapshot();
 
         SWEEP_LOG.with(|l| l.borrow_mut().clear());
-        if let Some(n) = vanilla_rbtree::rb_string_map_find(map_addr, &guest_key) {
-            save_to_memory(n + 0x1c, 42i32);
-        }
-        unsafe { GUESTICIDE.vanilla()(fake_world.as_ptr() as *const u32, excluded_guest.as_ptr() as *const i32) };
+        counter_map::set(&guest_key, 42);
+        counter_map::run_vanilla_on_store(|| unsafe { GUESTICIDE.vanilla()(fake_world.as_ptr() as *const u32, excluded_guest.as_ptr() as *const i32) });
         let r_log = SWEEP_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
-        let r_cnt = vanilla_rbtree::rb_string_map_find(map_addr, &guest_key).map(|n| get_from_memory::<i32>(n + 0x1c));
+        let r_cnt = counter_map::rust_snapshot().get(&guest_key).copied();
 
-        if let Some(n) = vanilla_rbtree::rb_string_map_find(map_addr, &guest_key) {
-            save_to_memory(n + 0x1c, 42i32);
-        }
+        counter_map::set(&guest_key, 42);
         unsafe { GUESTICIDE.hooked()(fake_world.as_ptr() as *const u32, excluded_guest.as_ptr() as *const i32) };
         let p_log = SWEEP_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
-        let p_cnt = vanilla_rbtree::rb_string_map_find(map_addr, &guest_key).map(|n| get_from_memory::<i32>(n + 0x1c));
-
-        if let (Some(orig), Some(n)) = (saved_guest_cnt, vanilla_rbtree::rb_string_map_find(map_addr, &guest_key)) {
-            save_to_memory(n + 0x1c, orig);
-        }
+        let p_cnt = counter_map::rust_snapshot().get(&guest_key).copied();
+        counter_map::replace_rust_store(saved_store);
 
         compare(&mut failures, "guesticide log", r_log, p_log);
         compare(&mut failures, "guesticide counter", r_cnt, p_cnt);
@@ -2906,7 +2898,9 @@ pub(crate) fn run_ztworldmgr_persistence_live_test(failure_log: &mut Option<std:
 
     // 1. Byte-for-byte comparison of BFWorldMgr::save (vanilla vs hooked).
     io_redirect::begin_capture_for(dummy_file as usize);
-    let bf_vanilla_ok = unsafe { BFWORLDMGR_SAVE.vanilla()(world_ptr, dummy_file) };
+    // Vanilla's `BFWorldMgr::save` reads `DAT_0063e260`, which the Rust-owned counter map leaves empty,
+    // so give it a copy of the store.
+    let bf_vanilla_ok = counter_map::run_vanilla_on_store(|| unsafe { BFWORLDMGR_SAVE.vanilla()(world_ptr, dummy_file) });
     let bf_vanilla_bytes = io_redirect::end_capture();
 
     io_redirect::begin_capture_for(dummy_file as usize);
@@ -3329,7 +3323,7 @@ pub(crate) fn run_ztworldmgr_load_compare_live_test(failure_log: &mut Option<std
         } else {
             let (_guard, toggled) = WorldPersistenceDetourGuard::disable_for_vanilla_pole();
             io_redirect::begin_replay_for(bytes.to_vec(), dummy_file as usize);
-            let ok = unsafe { ZTWORLDMGR_LOAD.vanilla()(world_ptr, dummy_file, version) };
+            let ok = counter_map::run_vanilla_on_store(|| unsafe { ZTWORLDMGR_LOAD.vanilla()(world_ptr, dummy_file, version) });
             let consumed = io_redirect::replay_position();
             io_redirect::end_replay();
             (ok, consumed, toggled)
@@ -3771,7 +3765,7 @@ pub(crate) fn run_ztworldmgr_load_truncated_live_test(failure_log: &mut Option<s
         } else {
             let (_guard, toggled) = WorldPersistenceDetourGuard::disable_for_vanilla_pole();
             io_redirect::begin_replay_for(truncated.to_vec(), dummy_file as usize);
-            let ok = unsafe { ZTWORLDMGR_LOAD.vanilla()(world_ptr, dummy_file, SAVE_VERSION) };
+            let ok = counter_map::run_vanilla_on_store(|| unsafe { ZTWORLDMGR_LOAD.vanilla()(world_ptr, dummy_file, SAVE_VERSION) });
             let consumed = io_redirect::replay_position();
             io_redirect::end_replay();
             (ok, consumed, toggled)
@@ -4468,7 +4462,7 @@ pub(crate) fn run_ztworldmgr_real_zoo_sweeps_live_test(failure_log: &mut Option<
         &baseline,
         "guesticide",
         &noop_setup,
-        &|w| unsafe { GUESTICIDE.vanilla()(w as *const u32, ptr::null()) },
+        &|w| counter_map::run_vanilla_on_store(|| unsafe { GUESTICIDE.vanilla()(w as *const u32, ptr::null()) }),
         &|w| unsafe { GUESTICIDE.hooked()(w as *const u32, ptr::null()) },
         &|d, f| {
             let guest_counter = d.counter_map.get(guest_tag_bytes.as_slice()).copied().unwrap_or(-1);
@@ -4507,7 +4501,7 @@ pub(crate) fn run_ztworldmgr_real_zoo_sweeps_live_test(failure_log: &mut Option<
         &baseline,
         "resetAnimalCounts",
         &noop_setup,
-        &|_| unsafe { RESET_ANIMAL_COUNTS.vanilla()() },
+        &|_| counter_map::run_vanilla_on_store(|| unsafe { RESET_ANIMAL_COUNTS.vanilla()() }),
         &|_| unsafe { RESET_ANIMAL_COUNTS.hooked()() },
         &noop_verify,
     );
@@ -5487,7 +5481,7 @@ pub(crate) fn run_ztworldmgr_real_zoo_update_and_membership_live_test(failure_lo
 
     use crate::reimplementation_tests::{alloc_poison, io_redirect, world_snapshot};
     use crate::ztworld::mgr::statics::{
-        static_addr, COUNTER_MAP_RVA, GAME_RNG_RVA, WATER_PLACE_TIMER_RVA, WATER_RECOUNT_TIMER_RVA, WATER_TILE_COUNT_RVA,
+        static_addr, GAME_RNG_RVA, WATER_PLACE_TIMER_RVA, WATER_RECOUNT_TIMER_RVA, WATER_TILE_COUNT_RVA,
     };
 
     const CAST_ZTSTAFF_RVA: u32 = 0x0023_8710;
@@ -5680,16 +5674,7 @@ pub(crate) fn run_ztworldmgr_real_zoo_update_and_membership_live_test(failure_lo
     }
 
     fn read_counter_map() -> BTreeMap<Vec<u8>, i32> {
-        let mut out = BTreeMap::new();
-        let head: u32 = get_from_memory(static_addr(COUNTER_MAP_RVA));
-        if head != 0 {
-            for node in vanilla_rbtree::walk_nodes(head) {
-                let key = object_bytes(node + STRING_MAP_KEY_OFFSET);
-                let val: i32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-                out.insert(key, val);
-            }
-        }
-        out
+        counter_map::snapshot()
     }
 
     fn entity_array_len(world_addr: u32) -> usize {
@@ -6343,18 +6328,14 @@ pub(crate) fn run_ztworldmgr_real_zoo_update_and_membership_live_test(failure_lo
 /// full live zoo baseline once at the end of the test. Any case index/seed on which vanilla
 /// itself crashes is listed in `SKIPPED_VANILLA_CRASH_SEEDS` and logged rather than run.
 pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use std::ffi::c_void;
-
     use crate::reimplementation_tests::{
         io_redirect,
         world_snapshot::{self, append_len_prefixed, SectionedWorldStream, SAVE_VERSION},
     };
     use crate::util::function_at;
-    use crate::vanilla_rbtree;
-    use crate::ztworld::mgr::statics::{static_addr, COUNTER_MAP_RVA, GAME_RNG_RVA};
+    use crate::ztworld::mgr::statics::{static_addr, GAME_RNG_RVA};
     use openzt_detour::generated::{
         bfworldmgr::{LOAD as BFWORLDMGR_LOAD, SET_MAP_DIMENSIONS as BFWORLDMGR_SET_MAP_DIMENSIONS},
-        msvc_std_basic_string::BASIC_STRING_0,
         zthabitatmgr::{CREATE_WORLD_HABITAT_0 as ZTHABITATMGR_CREATE_WORLD_HABITAT, LOAD as ZTHABITATMGR_LOAD},
         ztmapview::CLEAR as ZTMAPVIEW_CLEAR,
         ztmegatilemgr::INIT as ZTMEGATILEMGR_INIT,
@@ -6369,7 +6350,6 @@ pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::f
     const ZTSCENARIOMGR_VTABLE_LOAD: u32 = 0x28;
     const ZTHABITATMGR_MAP_SIZE_X_OFFSET: u32 = 0x08;
     const ZTHABITATMGR_MAP_SIZE_Y_OFFSET: u32 = 0x0c;
-    const STRING_MAP_KEY_OFFSET: u32 = 0x10;
     const LOADING_FLAG_RVA: u32 = 0x0023_8589;
 
     /// `(case_index, case_seed, reason)` entries skipped because vanilla `BFWorldMgr::load`
@@ -6411,10 +6391,6 @@ pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::f
                     || module_path.contains("ztworld::mgr::membership_and_lifecycle")
             });
         }
-    }
-
-    fn destroy_counter_node(node: u32) {
-        unsafe { BASIC_STRING_0.original()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
     }
 
     let test_name = "BFWORLDMGR_LOAD_FUZZ_LIVE";
@@ -6521,8 +6497,9 @@ pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::f
         let _ = unsafe { scen_load(scen_mgr as *const u32, dummy_file, SAVE_VERSION) };
         io_redirect::end_replay();
 
-        // Clear counter map and pin deterministic globals.
-        vanilla_rbtree::rb_string_map_clear(static_addr(COUNTER_MAP_RVA), &destroy_counter_node);
+        // Clear both counter maps and pin deterministic globals.
+        counter_map::clear_rust_store();
+        counter_map::clear_vanilla_map();
         save_to_memory(static_addr(WORLD_SAVE_TAG_RVA), saved_tag);
         save_to_memory(static_addr(GAME_RNG_RVA), baseline.load_rng_seed);
     };
@@ -6534,24 +6511,31 @@ pub(crate) fn run_bfworldmgr_load_fuzz_live_test(failure_log: &mut Option<std::f
         let prev_loading = unsafe { *loading_flag };
         unsafe { *loading_flag = 1 };
 
-        let (ok, consumed, toggled_count) = if use_hooked {
+        // The vanilla pole runs under the vanilla counter-map backend, so vanilla's direct accesses and the hooked
+        // `getUnitCount` its entities reach agree on one map; its digest is read under the same backend.
+        let (ok, consumed, toggled_count, digest) = if use_hooked {
             io_redirect::begin_replay_for(input.to_vec(), dummy_file as usize);
             let ok = unsafe { BFWORLDMGR_LOAD.hooked()(world_ptr, dummy_file, SAVE_VERSION) };
             let consumed = io_redirect::replay_position();
             io_redirect::end_replay();
-            (ok, consumed, 0)
+            unsafe { *loading_flag = prev_loading };
+            (ok, consumed, 0, world_snapshot::digest())
         } else {
             let (_guard, toggled) = WorldPersistenceDetourGuard::disable_for_vanilla_pole();
-            io_redirect::begin_replay_for(input.to_vec(), dummy_file as usize);
-            let ok = unsafe { BFWORLDMGR_LOAD.vanilla()(world_ptr, dummy_file, SAVE_VERSION) };
-            let consumed = io_redirect::replay_position();
-            io_redirect::end_replay();
-            (ok, consumed, toggled)
+            counter_map::with_vanilla_backend(|| {
+                io_redirect::begin_replay_for(input.to_vec(), dummy_file as usize);
+                let ok = unsafe { BFWORLDMGR_LOAD.vanilla()(world_ptr, dummy_file, SAVE_VERSION) };
+                let consumed = io_redirect::replay_position();
+                io_redirect::end_replay();
+                unsafe { *loading_flag = prev_loading };
+                let digest = world_snapshot::digest();
+                counter_map::clear_vanilla_map();
+                (ok, consumed, toggled, digest)
+            })
         };
 
-        unsafe { *loading_flag = prev_loading };
         // The world is left in whatever state the (possibly failed) load reached; both poles must agree on it.
-        (ok, consumed, toggled_count, world_snapshot::digest())
+        (ok, consumed, toggled_count, digest)
     };
 
     // Sanity check: unmodified base_stream succeeds and consumes all bytes on both poles.
@@ -8460,6 +8444,198 @@ pub(crate) fn run_ztworldmgr_object_lists_store_live_test(failure_log: &mut Opti
         if dangling != 0 {
             failures.push(format!("final restore left {dangling} dangling entity pointers in object_lists"));
         }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Live test (`ZTWORLDMGR_COUNTER_MAP_STORE_LIVE`): verifies the Rust-owned per-codename counter map
+/// (`stores::counter_map`, replacing `DAT_0063e260`):
+/// 1. Vanilla's static `DAT_0063e260` stays empty/inert while the Rust store owns the live zoo's counters.
+/// 2. One scenario (reads that create entries through `getUnitCount`, increments, zeroing, a clear, and a
+///    `BFWorldMgr::save` after each stage) gives identical entries and identical save bytes on the Rust store and
+///    on the test-only vanilla backend, and the save bytes match what vanilla's own `BFWorldMgr::save` writes
+///    from a copy of the store.
+/// 3. A full `world_snapshot::restore` round trip on both backends leaves the same non-zero counters, with
+///    vanilla's static still empty after the Rust-backend reload.
+pub(crate) fn run_ztworldmgr_counter_map_store_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::collections::BTreeMap;
+
+    use openzt_detour::generated::{bfentitytype::GET_UNIT_COUNT, bfworldmgr::SAVE as BFWORLDMGR_SAVE};
+
+    use crate::reimplementation_tests::{io_redirect, world_snapshot};
+
+    let test_name = "ZTWORLDMGR_COUNTER_MAP_STORE_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let world_ptr = globals().ztworldmgr_ptr() as *const u32;
+
+    // 1. Vanilla's static is inert while the Rust store owns live data.
+    let initial_rust = counter_map::rust_snapshot();
+    let initial_vanilla = counter_map::vanilla_map_snapshot();
+    if !initial_vanilla.is_empty() {
+        failures.push(format!("vanilla DAT_0063e260 should stay inert/empty, but had {} entries", initial_vanilla.len()));
+    }
+
+    // 2. One scenario, on both backends.
+    // The names share prefixes, include the empty string, and include bytes above 0x7f, so key order is the
+    // unsigned-byte order with a length tie-break that `string_less_0x404a9b` uses.
+    let names: Vec<Vec<u8>> = vec![
+        b"openzt_cm_ab".to_vec(),
+        b"openzt_cm_b".to_vec(),
+        b"openzt_cm_a".to_vec(),
+        b"openzt_cm_abc".to_vec(),
+        b"openzt_cm_a\x80".to_vec(),
+        Vec::new(),
+        vec![0xff],
+        vec![0x01, 0x02],
+    ];
+
+    let dummy_file_buf = [0u32; 16];
+    let dummy_file = dummy_file_buf.as_ptr();
+    let capture_save = |vanilla: bool| -> (bool, Vec<u8>) {
+        io_redirect::begin_capture_for(dummy_file as usize);
+        let ok = if vanilla {
+            unsafe { BFWORLDMGR_SAVE.vanilla()(world_ptr, dummy_file) }
+        } else {
+            unsafe { BFWORLDMGR_SAVE.hooked()(world_ptr, dummy_file) }
+        };
+        (ok, io_redirect::end_capture())
+    };
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct CounterTrace {
+        read_values: Vec<i32>,
+        after_reads: BTreeMap<Vec<u8>, i32>,
+        increment_values: Vec<i32>,
+        after_increments: BTreeMap<Vec<u8>, i32>,
+        after_zero: BTreeMap<Vec<u8>, i32>,
+        save_after_zero: (bool, Vec<u8>),
+        after_clear: BTreeMap<Vec<u8>, i32>,
+        save_after_clear: (bool, Vec<u8>),
+    }
+
+    let run_scenario = |use_vanilla: bool| -> CounterTrace {
+        let exec = || {
+            counter_map::clear();
+            let strings: Vec<VanillaString> = names.iter().map(|n| VanillaString::from_bytes(n)).collect();
+            let read_values: Vec<i32> = strings
+                .iter()
+                .map(|s| unsafe { GET_UNIT_COUNT.hooked()(s.as_ptr() as *const u8, 0 as *const i8) })
+                .collect();
+            let after_reads = counter_map::snapshot();
+
+            let mut increment_values = Vec::new();
+            for (i, s) in strings.iter().enumerate() {
+                for _ in 0..(i % 3) + 1 {
+                    increment_values.push(unsafe { GET_UNIT_COUNT.hooked()(s.as_ptr() as *const u8, 1 as *const i8) });
+                }
+            }
+            let after_increments = counter_map::snapshot();
+
+            // Zeroing keeps the key, and creates one that is absent.
+            counter_map::zero_entry(&names[1]);
+            counter_map::zero_entry(b"openzt_cm_new");
+            let after_zero = counter_map::snapshot();
+            let save_after_zero = capture_save(false);
+
+            counter_map::clear();
+            let after_clear = counter_map::snapshot();
+            let save_after_clear = capture_save(false);
+
+            CounterTrace {
+                read_values,
+                after_reads,
+                increment_values,
+                after_increments,
+                after_zero,
+                save_after_zero,
+                after_clear,
+                save_after_clear,
+            }
+        };
+
+        if use_vanilla {
+            counter_map::clear_vanilla_map();
+            let trace = counter_map::with_vanilla_backend(exec);
+            counter_map::clear_vanilla_map();
+            trace
+        } else {
+            let trace = exec();
+            counter_map::replace_rust_store(initial_rust.clone());
+            trace
+        }
+    };
+
+    let rust_trace = run_scenario(false);
+    let vanilla_trace = run_scenario(true);
+    compare(&mut failures, "counter_map scenario trace (vanilla backend vs rust store)", &vanilla_trace, &rust_trace);
+    compare(&mut failures, "counter_map reads create zero entries", names.len(), rust_trace.after_reads.len());
+    compare(&mut failures, "counter_map reads all zero", true, rust_trace.read_values.iter().all(|&v| v == 0));
+    compare(&mut failures, "counter_map zero_entry keeps the key", Some(0), rust_trace.after_zero.get(&names[1]).copied());
+    compare(&mut failures, "counter_map zero_entry creates an absent key", Some(0), rust_trace.after_zero.get(b"openzt_cm_new".as_slice()).copied());
+    compare(&mut failures, "counter_map clear empties the map", true, rust_trace.after_clear.is_empty());
+    compare(&mut failures, "counter_map save after clear is ok", true, rust_trace.save_after_clear.0);
+    compare(&mut failures, "counter_map vanilla static still inert after scenario", true, counter_map::vanilla_map_snapshot().is_empty());
+
+    // Vanilla's own `BFWorldMgr::save` over a copy of the scenario's state writes the same bytes.
+    counter_map::replace_rust_store(rust_trace.after_zero.clone());
+    let (vanilla_ok, vanilla_bytes) = counter_map::run_vanilla_on_store(|| capture_save(true));
+    counter_map::replace_rust_store(initial_rust.clone());
+    compare(&mut failures, "vanilla BFWorldMgr::save ok over the store's state", true, vanilla_ok);
+    compare(&mut failures, "vanilla BFWorldMgr::save bytes == rust save bytes", rust_trace.save_after_zero.1.clone(), vanilla_bytes);
+    compare(&mut failures, "counter_map vanilla static inert after vanilla save", true, counter_map::vanilla_map_snapshot().is_empty());
+
+    // 3. Full `world_snapshot::restore` round trip on both backends.
+    let baseline = match world_snapshot::try_capture() {
+        Ok(s) => s,
+        Err(e) => {
+            failures.push(format!("baseline capture failed: {e}"));
+            return finish_test(test_name, failures, failure_log);
+        }
+    };
+    // `BFWorldMgr::load` drops entries whose saved value is 0.
+    let nonzero = |map: &BTreeMap<Vec<u8>, i32>| -> BTreeMap<Vec<u8>, i32> {
+        map.iter().filter(|(_, v)| **v != 0).map(|(k, v)| (k.clone(), *v)).collect()
+    };
+
+    // 3a. Rust-backend reload: the store refills with the baseline's non-zero counters; vanilla's static stays empty.
+    let mut rust_reload = None;
+    if let Err(e) = world_snapshot::restore(&baseline) {
+        failures.push(format!("rust-backend reload failed: {e}"));
+    } else {
+        if !counter_map::vanilla_map_snapshot().is_empty() {
+            failures.push("vanilla DAT_0063e260 was populated during rust-backend reload".to_string());
+        }
+        let reloaded = nonzero(&counter_map::rust_snapshot());
+        compare(&mut failures, "rust-backend reload matches baseline non-zero counters", nonzero(&baseline.digest.counter_map), reloaded.clone());
+        rust_reload = Some(reloaded);
+    }
+
+    // 3b. Vanilla-backend reload: same non-zero counters. Both vanilla's map and the Rust store are emptied
+    //     afterwards, because the reload's writes went to vanilla's map and left the Rust store stale.
+    counter_map::clear_vanilla_map();
+    let vanilla_reload = counter_map::with_vanilla_backend(|| world_snapshot::restore(&baseline).map(|_| nonzero(&counter_map::snapshot())));
+    counter_map::clear_vanilla_map();
+    counter_map::clear_rust_store();
+    match (rust_reload, vanilla_reload) {
+        (Some(r), Ok(v)) => compare(&mut failures, "reload counter_map non-zero entries (vanilla vs rust)", v, r),
+        (_, Err(e)) => failures.push(format!("vanilla-backend reload failed: {e}")),
+        (None, _) => {}
+    }
+
+    // 3c. Final restore onto the default Rust backend so subsequent tests see the zoo's own counters.
+    if let Err(e) = world_snapshot::restore(&baseline) {
+        failures.push(format!("final rust-backend restore failed: {e}"));
+    } else {
+        if !counter_map::vanilla_map_snapshot().is_empty() {
+            failures.push("vanilla DAT_0063e260 not empty after final restore".to_string());
+        }
+        compare(
+            &mut failures,
+            "final restore matches baseline non-zero counters",
+            nonzero(&baseline.digest.counter_map),
+            nonzero(&counter_map::rust_snapshot()),
+        );
     }
 
     finish_test(test_name, failures, failure_log)

@@ -3,8 +3,8 @@
 //! The type is read and written in place at its vanilla offsets (style 1). The two lookup tables (`anim_table` at
 //! `+0xd0`, `sound_table` at `+0xe8`) are vanilla `map<const char*, ...>` trees ordered by an unsigned byte-wise
 //! `strcmp`; their nodes (0x18 bytes) come from vanilla's freelist. Lookups and inserts run in Rust through
-//! `vanilla_rbtree` (nodes from `PoolAlloc`'s own freelist), and the `map<string, uint>` behind `getUnitCount`
-//! (`0x63e260`) is kept in vanilla through its insert helper (`0x4527c8`). Key pointers are the config's interned strings and are
+//! `vanilla_rbtree` (nodes from `PoolAlloc`'s own freelist), and the per-codename counters behind `getUnitCount`
+//! (`0x63e260`) live in the Rust-owned `stores::counter_map`. Key pointers are the config's interned strings and are
 //! not owned. The animation and sound config getters, `BFAnimCache` and the sound manager stay in vanilla.
 //!
 //! Subclasses override `getAnimRoot`/`getSoundRoot` (vtable `+0x28`/`+0x2c`), `getClass` (`+0x14`) and the two config
@@ -22,11 +22,9 @@
 //! - A table entry that exists but whose sound is not valid is replaced by a new sound and the old one is leaked,
 //!   exactly as vanilla does.
 
-use std::cmp::Ordering;
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    ai_cls_0x404fd6::TREE_INSERT_HINT_0X4527C8,
     bfanimcache::{FIND_ANIM as CACHE_FIND_ANIM, GET_KEY as CACHE_GET_KEY},
     bfconfigfile::{GET_KEYS, GET_STRING as CONFIG_GET_STRING},
     bfentitytype::{FIND_ANIM, FIND_SOUND, GET_ANIM_ROOT, GET_SOUND_ROOT, GET_UNIT_COUNT},
@@ -42,6 +40,7 @@ use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_rbtree::{rb_c_string_map_find_or_insert as c_string_entry, rb_find_c_string as find_c_string};
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
+use crate::ztworld::mgr::stores::counter_map;
 
 const ANIM_TABLE: u32 = std::mem::offset_of!(BFEntityType, anim_table) as u32;
 const ANIM_SECTION: u32 = std::mem::offset_of!(BFEntityType, anim_section) as u32;
@@ -67,14 +66,8 @@ const SOUND_VTABLE_VALID: u32 = 0x14;
 const SOUND_VTABLE_SET_BASE_ATTENUATION: u32 = 0x48;
 const SOUND_SIZE: u32 = 8;
 
-const NODE_PARENT: u32 = 4;
-const NODE_LEFT: u32 = 8;
-const NODE_RIGHT: u32 = 0xc;
-const NODE_KEY: u32 = 0x10;
 /// The value of a `map<const char*, T>` node.
 const C_STRING_NODE_VALUE: u32 = 0x14;
-/// The count of a `map<string, uint>` node (its key is the 12-byte string at `+0x10`).
-const STRING_NODE_COUNT: u32 = 0x1c;
 
 /// The path separator, extension of an animation file and extension of a sound file in the executable's string table
 /// (`0x6380a4`, `0x63809c`, `0x63952c`).
@@ -92,49 +85,6 @@ fn read_u8(address: u32) -> u8 {
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|window| window == needle)
-}
-
-fn string_range_bytes(begin: u32, end: u32) -> Vec<u8> {
-    if begin == 0 || end <= begin {
-        return Vec::new();
-    }
-    (begin..end).map(read_u8).collect()
-}
-
-/// The first node of the `map<string, uint>` at `table` whose key is not before `name`, or the head node (`0x407216`).
-fn lower_bound_string(table: u32, name: &[u8]) -> u32 {
-    let head = read_u32(table);
-    let mut candidate = head;
-    let mut node = read_u32(head + NODE_PARENT);
-    while node != 0 {
-        let key = string_range_bytes(read_u32(node + NODE_KEY), read_u32(node + NODE_KEY + 4));
-        if key.as_slice().cmp(name) == Ordering::Less {
-            node = read_u32(node + NODE_RIGHT);
-        } else {
-            candidate = node;
-            node = read_u32(node + NODE_LEFT);
-        }
-    }
-    candidate
-}
-
-/// `map::operator[]` over the `map<string, uint>` at `table`: the node for the string object at `name`, inserting
-/// `{name, 0}` (with a vanilla copy of the string) through vanilla's insert when there is none.
-unsafe fn string_entry(table: u32, name: u32) -> u32 {
-    let name_bytes = object_bytes(name);
-    let hint = lower_bound_string(table, &name_bytes);
-    if hint != read_u32(table) {
-        let key = string_range_bytes(read_u32(hint + NODE_KEY), read_u32(hint + NODE_KEY + 4));
-        if name_bytes.cmp(&key) != Ordering::Less {
-            return hint;
-        }
-    }
-    let copy = VanillaString::from_bytes(&name_bytes);
-    let [begin, end, capacity_end] = copy.words();
-    let pair = [begin, end, capacity_end, 0u32];
-    let mut inserted = 0u32;
-    unsafe { TREE_INSERT_HINT_0X4527C8.original()(table as *const u32, &mut inserted as *mut u32 as *const u32, hint as *const i8, pair.as_ptr() as *const u8) };
-    inserted
 }
 
 /// The `/`-terminated directory string of `getAnimRoot`/`getSoundRoot`: the class name, then the type name when there
@@ -185,16 +135,14 @@ pub(crate) unsafe fn get_sound_root(this: u32, out: u32) -> u32 {
 }
 
 /// `BFEntityType::getUnitCount` (`0x4f6cc5`): how many units of `name` (a string object) exist, adding one first when
-/// `increment` is set. The shared `map<string, uint>` is vanilla's; a name with no entry gets one.
+/// `increment` is set. The shared per-codename counters live in `stores::counter_map`; a name with no entry gets one.
 pub(crate) unsafe fn get_unit_count(name: u32, increment: bool) -> i32 {
-    let node = unsafe { string_entry(crate::ztworld::mgr::statics::static_addr(crate::ztworld::mgr::statics::COUNTER_MAP_RVA), name) };
-    let count = read_u32(node + STRING_NODE_COUNT);
-    if !increment {
-        return count as i32;
+    let name = object_bytes(name);
+    if increment {
+        counter_map::add(&name, 1)
+    } else {
+        counter_map::get_or_insert_zero(&name)
     }
-    let next = count.wrapping_add(1);
-    save_to_memory::<u32>(node + STRING_NODE_COUNT, next);
-    next as i32
 }
 
 /// The animation path of `findAnim`: `root + text + "/" + text + ".ani"`, or `text` itself when it already names a
@@ -428,6 +376,8 @@ pub(super) fn detour_status() -> Vec<(&'static str, bool)> {
 
 #[cfg(test)]
 mod tests {
+    use std::cmp::Ordering;
+
     use super::*;
 
     #[test]

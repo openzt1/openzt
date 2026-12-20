@@ -36,10 +36,10 @@ use crate::util::{function_at, get_from_memory, save_to_memory};
 use crate::vanilla_rbtree;
 use crate::vanilla_string::object_bytes;
 use crate::ztworld::mgr::statics::{
-    static_addr, COUNTER_MAP_RVA, GAME_RNG_RVA, PARTICIPANT_LIST_HEAD_RVA, WATER_PLACE_TIMER_RVA,
+    static_addr, GAME_RNG_RVA, PARTICIPANT_LIST_HEAD_RVA, WATER_PLACE_TIMER_RVA,
     WATER_RECOUNT_TIMER_RVA, WATER_TILE_COUNT_RVA,
 };
-use crate::ztworld::mgr::stores::{building_map, gawk_scenery, unlock_map};
+use crate::ztworld::mgr::stores::{building_map, counter_map, gawk_scenery, unlock_map};
 
 const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x0023_8ff8;
 const GLOBAL_ZTAWARDMGR_RVA: u32 = 0x0023_90e8;
@@ -75,8 +75,6 @@ const BFENTITYTYPE_SUBTYPE_NAME_OFFSET: u32 = 0xa4;
 const BFTILE_POS_X_OFFSET: u32 = 0x34;
 const BFTILE_POS_Y_OFFSET: u32 = 0x38;
 
-const STRING_MAP_KEY_OFFSET: u32 = 0x10;
-const STRING_MAP_VALUE_OFFSET: u32 = 0x1c;
 const WATER_EFFECT_ENTRY_SIZE: u32 = 8;
 
 /// Pointer-free identity and spatial summary of a single live `BFEntity`.
@@ -249,16 +247,8 @@ pub(crate) fn digest() -> WorldDigest {
     // 4. Unlocked map (`+0xa4`, Rust-owned store when active).
     let unlocked_map = unlock_map::snapshot(globals().ztworldmgr_ptr() as u32);
 
-    // 5. Counter map (`DAT_0063e260`).
-    let mut counter_map = BTreeMap::new();
-    let counter_head: u32 = get_from_memory(static_addr(COUNTER_MAP_RVA));
-    if counter_head != 0 {
-        for node in vanilla_rbtree::walk_nodes(counter_head) {
-            let key = object_bytes(node + STRING_MAP_KEY_OFFSET);
-            let val: i32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-            counter_map.insert(key, val);
-        }
-    }
+    // 5. Counter map (`DAT_0063e260`, Rust-owned store when active).
+    let counter_map = counter_map::snapshot();
 
     // 6. Gawk scenery list (`DAT_00639098`, Rust-owned store when active).
     let mut gawk_list = Vec::new();

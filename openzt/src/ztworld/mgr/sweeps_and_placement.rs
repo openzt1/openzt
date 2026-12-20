@@ -42,12 +42,12 @@ use tracing::error;
 use windows::Win32::Foundation::FILETIME;
 
 use crate::util::{function_at, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory};
-use crate::vanilla_rbtree;
-use crate::vanilla_string::{object_bytes, VanillaString};
+use crate::vanilla_string::object_bytes;
 use crate::ztguest::ZTGuest;
 use crate::ztworld::mgr::statics::{
-    lcg_next, zoo_base, COUNTER_MAP_RVA, GLOBAL_ZTGAMEMGR_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA,
+    lcg_next, zoo_base, GLOBAL_ZTGAMEMGR_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA,
 };
+use crate::ztworld::mgr::stores::counter_map;
 use crate::ztworld::mgr::ZTWorldMgr;
 
 /// Module-local static data RVAs in `zoo.exe` (Ghidra VA minus `0x0040_0000`).
@@ -97,7 +97,6 @@ const BFTILE_POS_Y_OFFSET: u32 = 0x38;
 const BFTILE_POS_Z_OFFSET: u32 = 0x3c;
 const BFTILE_FLAG_0X81_OFFSET: u32 = 0x81;
 const BFTILE_FLAG_0X83_OFFSET: u32 = 0x83;
-const STRING_MAP_VALUE_OFFSET: u32 = 0x1c;
 
 /// Car scenery name IDs rubbled by `ZTWorldMgr::rubbleAllCars`.
 const CAR_NAME_IDS: [i32; 6] = [0x17fa, 0x17fb, 0x17fc, 0x17fe, 0x1801, 0x1817];
@@ -125,13 +124,6 @@ unsafe fn vtable_entity_type_create(type_ptr: u32, flag: bool) -> u32 {
     let func = get_from_memory::<u32>(vtable + BFENTITYTYPE_VTABLE_CREATE);
     let f = unsafe { function_at::<unsafe extern "thiscall" fn(*const u32, bool) -> u32>(func) };
     unsafe { f(type_ptr as *const u32, flag) }
-}
-
-/// Sets `DAT_0063e260[key] = 0`, inserting the key if not already present.
-fn zero_counter_map_entry(key: &[u8]) {
-    let map_addr = zoo_base() + COUNTER_MAP_RVA;
-    let (node, _) = vanilla_rbtree::rb_string_map_find_or_insert(map_addr, key, &|b| VanillaString::from_bytes(b).release());
-    save_to_memory(node + STRING_MAP_VALUE_OFFSET, 0i32);
 }
 
 /// Removes a single water effect entity, toggling `GLOBAL_ZTHabitatMgr + 0x6d` around the call
@@ -244,7 +236,7 @@ pub unsafe fn guesticide(world_ptr: *const u32, exclude_entity: *const i32) {
     unsafe { ai_update_fn(aimgr as *const u32, 1000) };
 
     let guest_tag_bytes = object_bytes(guest_tag);
-    zero_counter_map_entry(&guest_tag_bytes);
+    counter_map::zero_entry(&guest_tag_bytes);
 }
 
 /// Ports `ZTWorldMgr::resetGuestsWithoutRemoving` (`0x004c9eae`).
@@ -306,7 +298,7 @@ pub unsafe fn reset_animal_counts() {
         let type_ptr: u32 = get_from_memory(cur);
         if type_ptr != 0 && unsafe { vtable_entity_type_is_cast_class(type_ptr, animal_tag) } {
             let codename = object_bytes(type_ptr + BFENTITYTYPE_CODENAME_OFFSET);
-            zero_counter_map_entry(&codename);
+            counter_map::zero_entry(&codename);
         }
         cur = cur.wrapping_add(4);
     }

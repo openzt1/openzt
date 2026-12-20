@@ -17,7 +17,7 @@ use openzt_detour::generated::{
         CLEAR as BFWORLDMGR_CLEAR, INIT_AFTER_LOAD as BFWORLDMGR_INIT_AFTER_LOAD, LOAD as BFWORLDMGR_LOAD, SAVE as BFWORLDMGR_SAVE,
         SET_MAP_DIMENSIONS as BFWORLDMGR_SET_MAP_DIMENSIONS,
     },
-    msvc_std_basic_string::{ASSIGN_0X4AB456, BASIC_STRING_0},
+    msvc_std_basic_string::ASSIGN_0X4AB456,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
     standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, FSEEK, FTELL, WRITE_BYTES_TO_FILE},
     zoostatus::RATING_CHECKS as ZOOSTATUS_RATING_CHECKS,
@@ -59,13 +59,12 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::globals::globals;
-use crate::util::{function_at, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory};
-use crate::vanilla_rbtree;
+use crate::util::{function_at, get_from_memory, low_byte_bool, ref_from_memory};
 use crate::vanilla_string::{self, VanillaString};
 use crate::vanilla_vector::VanillaVector;
 use crate::write_live;
-use crate::ztworld::mgr::statics::{zoo_base, COUNTER_MAP_RVA, GLOBAL_ZTGAMEMGR_RVA, PARTICIPANT_LIST_HEAD_RVA};
-use crate::ztworld::mgr::stores::{entity_id_index, gawk_scenery};
+use crate::ztworld::mgr::statics::{zoo_base, GLOBAL_ZTGAMEMGR_RVA, PARTICIPANT_LIST_HEAD_RVA};
+use crate::ztworld::mgr::stores::{counter_map, entity_id_index, gawk_scenery};
 use crate::ztworld::mgr::{BFWorldMgr, ZTWorldMgr};
 
 // ---------------------------------------------------------------------------
@@ -86,8 +85,6 @@ const GLOBAL_ZTAWARDMGR_RVA: u32 = 0x0023_90e8;
 const MAX_SAVE_STRING_LEN: u32 = 0x1000;
 const WATER_EFFECT_COUNT: u32 = 100;
 const WATER_EFFECT_ENTRY_SIZE: u32 = 8;
-const STRING_MAP_KEY_OFFSET: u32 = 0x10;
-const STRING_MAP_VALUE_OFFSET: u32 = 0x1c;
 
 const SEEK_SET: i32 = 0;
 const SEEK_CUR: i32 = 1;
@@ -264,6 +261,20 @@ unsafe fn write_vanilla_string(string_addr: u32, file: *const u32) -> bool {
     ok
 }
 
+/// Writes `bytes` as `(u32 len, [u8; len])`, rejecting `len >= 0x1000` (same wire format as
+/// [`write_vanilla_string`], for strings held by a Rust-owned store).
+unsafe fn write_bytes_string(bytes: &[u8], file: *const u32) -> bool {
+    let len = bytes.len() as u32;
+    if !is_valid_save_string_len(len) {
+        return false;
+    }
+    let mut ok = unsafe { write_u32(len, file) };
+    if len != 0 {
+        ok = ok && unsafe { write_bytes(bytes.as_ptr(), len, file) };
+    }
+    ok
+}
+
 /// Reads a `(u32 len, [u8; len])` string from `file`, rejecting `len >= 0x1000`.
 unsafe fn read_len_prefixed_bytes(file: *const u32) -> Option<Vec<u8>> {
     let len = unsafe { read_u32(file)? };
@@ -364,20 +375,6 @@ pub(crate) unsafe fn prune_gawk_scenery() {
         let flags: u8 = get_from_memory(tile + BFTILE_FLAGS_0X85_OFFSET);
         in_zoo && (flags & BFTILE_EXTERIOR_FLAG_MASK) == 0
     });
-}
-
-/// Destroys the `std::string` key of a counter-map node at `node + 0x10`.
-fn destroy_counter_node(node: u32) {
-    unsafe { BASIC_STRING_0.original()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
-}
-
-/// Clears the global per-codename counter map (`DAT_0063e260`).
-///
-/// Shared between `BFWorldMgr::load` and `ZTUI::gameopts::startNewGame` (`0x004ca15d`) so Stage 5's
-/// Rust-owned counter-map store replaces both clear sites in one place.
-pub(crate) fn clear_counter_map() {
-    let counter_map_addr = zoo_base() + COUNTER_MAP_RVA;
-    vanilla_rbtree::rb_string_map_clear(counter_map_addr, &destroy_counter_node);
 }
 
 // ---------------------------------------------------------------------------
@@ -497,24 +494,19 @@ impl BFWorldMgr {
         ok &= unsafe { call_vtable_1_u8(scen_mgr, ZTSCENARIOMGR_VTABLE_SAVE, file) };
 
         // 5. Per-codename counter map (DAT_0063e260): count + in-order (string, i32) pairs.
-        let counter_map_addr = zoo_base() + COUNTER_MAP_RVA;
-        let counter_head: u32 = get_from_memory(counter_map_addr);
-        let counter_size: u32 = get_from_memory(counter_map_addr + 4);
-        let size_ok = unsafe { write_u32(counter_size, file) };
+        let counters = counter_map::entries();
+        let size_ok = unsafe { write_u32(counters.len() as u32, file) };
         ok &= size_ok;
         if !ok {
             return false;
         }
 
-        if counter_head != 0 {
-            for node in vanilla_rbtree::walk_nodes(counter_head) {
-                if !unsafe { write_vanilla_string(node + STRING_MAP_KEY_OFFSET, file) } {
-                    return false;
-                }
-                let val: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
-                if !unsafe { write_u32(val, file) } {
-                    return false;
-                }
+        for (name, count) in &counters {
+            if !unsafe { write_bytes_string(name, file) } {
+                return false;
+            }
+            if !unsafe { write_u32(*count as u32, file) } {
+                return false;
             }
         }
 
@@ -641,8 +633,7 @@ impl BFWorldMgr {
         let Some(counter_count) = (unsafe { read_u32(file) }) else {
             return false;
         };
-        clear_counter_map();
-        let counter_map_addr = zoo_base() + COUNTER_MAP_RVA;
+        counter_map::clear();
 
         for _ in 0..counter_count {
             let Some(key_bytes) = (unsafe { read_len_prefixed_bytes(file) }) else {
@@ -652,10 +643,7 @@ impl BFWorldMgr {
                 return false;
             };
             if val != 0 {
-                let (node, _) = vanilla_rbtree::rb_string_map_find_or_insert(counter_map_addr, &key_bytes, &|b| {
-                    VanillaString::from_bytes(b).release()
-                });
-                save_to_memory(node + STRING_MAP_VALUE_OFFSET, val as i32);
+                counter_map::set(&key_bytes, val as i32);
             }
         }
 
