@@ -13,14 +13,12 @@
 
 use crate::bfmap;
 use crate::util::virtual_method;
-use std::ffi::c_void;
 
 use glam::i32::IVec3;
 use openzt_detour::generated::{
     ztui_multistaff::REMOVE_ENTITY as MULTISTAFF_REMOVE_ENTITY,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     
-    msvc_std_listuint::LIST_UINT_CTOR,
     poolalloc::{DEALLOCATE as POOLALLOC_DEALLOCATE, DEALLOCATE_N_12 as POOLALLOC_DEALLOCATE_N_12},
     standalone::OPERATOR_DELETE,
     zthabitat::{GET_GATE_TILE_IN, GET_GATE_TILE_OUT, GET_GATE_TILE_PASS_OUT},
@@ -278,7 +276,7 @@ impl ZTStaff {
     /// 12-byte freelist) and cleared vectors, then the `ZTStaff` vtable.
     pub fn construct(self, staff_type: u32) {
         ZTUnit(self.0).construct(staff_type);
-        unsafe { LIST_UINT_CTOR.original()((self.0 + staff_offsets::ASSIGNED_HABITATS) as *const c_void, 0) };
+        vanilla_list::construct(self.0 + staff_offsets::ASSIGNED_HABITATS, vanilla_list::WORD_NODE_SIZE);
         for offset in (staff_offsets::GATE_TILES_BEGIN..=staff_offsets::SKIP_TILES_CAPACITY).step_by(4) {
             self.write(offset, 0u32);
         }

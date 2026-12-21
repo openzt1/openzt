@@ -282,7 +282,7 @@ impl ZTGuide {
     }
 
     /// `ZTGuide::addGuest` (`0x0058dad9`): appends `guest_id` to the follower list unless it is already there, through
-    /// vanilla's `list<uint>::insert` at the end position so the node comes from the 12-byte freelist.
+    /// [`vanilla_list::push_back`], which takes the node from the 12-byte freelist.
     pub fn add_guest(self, guest_id: i32) {
         let sentinel = self.followers();
         if vanilla_list::nodes(sentinel).any(|node| vanilla_list::value(node) == guest_id as u32) {
@@ -404,7 +404,7 @@ impl ZTGuide {
     /// `ZTGuide::load` (`0x0059b3a1`), from the `.asm`: `+0x298` from version `0x10`; version `0x10` then reads two
     /// discarded bytes and goes straight to `ZTStaff::load`. From `0x36` the countdown; below `0x41` one discarded
     /// dword; from `0x41` the old follower list is emptied, the count read (a failure so far returns `false` here),
-    /// then each id read and appended through vanilla's `list<uint>::insert` (a failed read still appends the previous
+    /// then each id read and appended with [`vanilla_list::push_back`] (a failed read still appends the previous
     /// value); from `0x42` the `+0x2a0` byte. Any failed read returns `false` without running `ZTStaff::load`.
     pub fn load(self, file: *const u32, version: u32) -> bool {
         let mut ok = true;

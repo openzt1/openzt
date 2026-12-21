@@ -216,7 +216,7 @@ mod vanilla {
     pub(super) fn clear() {
         let map_addr = static_addr(COUNTER_MAP_RVA);
         vanilla_rbtree::rb_string_map_clear(map_addr, &|node| unsafe {
-            BASIC_STRING_0.original()((node + STRING_MAP_KEY_OFFSET) as *const c_void);
+            BASIC_STRING_0.vanilla()((node + STRING_MAP_KEY_OFFSET) as *const c_void);
         });
     }
 

@@ -1,13 +1,13 @@
 //! The `list<ZTBuilding*>` that `ZTWorldMgr::getBuildingList` fills, owned for the length of a scope.
 //!
-//! Vanilla builds a fresh list on its stack with `list<uint>`'s constructor, lets `getBuildingList` append the
+//! Vanilla builds a fresh list on its stack with `list<uint>`'s constructor ([`vanilla_list::construct`]), lets `getBuildingList` append the
 //! buildings of one name, walks it and destroys it, which hands every node and the sentinel back to the 12-byte
 //! freelist. [`BuildingList`] does the same: the constructor runs on creation and the destructor's freelist pushes run
 //! on drop, so an early return cannot leak the nodes.
 
 use std::ffi::c_void;
 
-use openzt_detour::generated::{msvc_std_basic_string::BASIC_STRING_RANGE, msvc_std_listuint::LIST_UINT_CTOR, ztworldmgr::GET_BUILDING_LIST};
+use openzt_detour::generated::{msvc_std_basic_string::BASIC_STRING_RANGE, ztworldmgr::GET_BUILDING_LIST};
 
 use super::{base, free_string, WORLD_MGR_RVA};
 use crate::{
@@ -25,10 +25,9 @@ impl BuildingList {
     /// The buildings of the name held by the vanilla string at `name` (a `{begin, end, cap}` object).
     pub(crate) fn named(name: *const i32) -> Self {
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
-        let allocator_dummy: u8 = 0;
         let mut list: u32 = 0;
+        vanilla_list::construct(&mut list as *mut u32 as u32, vanilla_list::WORD_NODE_SIZE);
         unsafe {
-            LIST_UINT_CTOR.hooked()(&mut list as *mut u32 as *const c_void, &allocator_dummy as *const u8 as u32);
             GET_BUILDING_LIST.hooked()(world as *const u32, name, &mut list as *mut u32 as *const i32);
         }
         Self { sentinel: list }

@@ -66,6 +66,7 @@ pub mod geom;
 /// `std::map`/`std::set`, and the 3-word `std::vector` header.
 pub mod msvc_deque;
 pub mod vanilla_list;
+pub mod vanilla_pool;
 pub mod vanilla_rbtree;
 pub mod vanilla_vector;
 
@@ -195,6 +196,9 @@ mod zttankfilter;
 
 /// leaf_queries module reimplements small read-only vanilla functions (`ZTMapView::isUndoing`, `BFApp::getInstalledExpansion`, ...).
 mod leaf_queries;
+
+/// std_containers module reimplements the `std::string` buffer release and the `std::list<T>` operations vanilla shares across its list classes.
+mod std_containers;
 
 /// bfmap module reimplements `BFMap`'s movement rules: `getCollision`, `validateNotBlocked` and `validate`.
 mod bfmap;
@@ -480,6 +484,7 @@ mod zoo_init {
             zttankfilter::init();
             bfmap::init();
             leaf_queries::init();
+            std_containers::init();
             bfpathfinder::init();
             bfgoal::init();
             bfunit::init();

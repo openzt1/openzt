@@ -229,7 +229,7 @@ mod vanilla {
             vanilla_rbtree::rb_string_map_clear(map_addr, &|node| {
                 let sentinel: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
                 free_list_with_sentinel(sentinel);
-                unsafe { BASIC_STRING_0.original()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
+                unsafe { BASIC_STRING_0.vanilla()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
             });
         }
     }

@@ -10404,7 +10404,7 @@ pub(crate) fn run_habitat_is_show_tank_and_species_list_matches_real_live_test(f
 fn new_vanilla_uint_list() -> Box<u32> {
     use openzt_detour::generated::msvc_std_listuint::LIST_UINT_CTOR;
     let mut list = Box::new(0u32);
-    unsafe { LIST_UINT_CTOR.original()(&mut *list as *mut u32 as *const std::ffi::c_void, 0) };
+    unsafe { LIST_UINT_CTOR.vanilla()(&mut *list as *mut u32 as *const std::ffi::c_void, 0) };
     list
 }
 
@@ -10415,7 +10415,7 @@ fn drain_vanilla_uint_list(list: Box<u32>) -> Vec<u32> {
     let mut list = list;
     let list_ptr = &mut *list as *mut u32 as u32;
     let payloads = crate::zthabitat::support::walk_tile_list(get_from_memory::<u32>(list_ptr)).map(|node| get_from_memory::<u32>(node + 8)).collect();
-    unsafe { LIST.original()(list_ptr as *const std::ffi::c_void) };
+    unsafe { LIST.vanilla()(list_ptr as *const std::ffi::c_void) };
     payloads
 }
 
@@ -10521,7 +10521,7 @@ fn restore_staff_habitat_lists(snapshot: &[(u32, Vec<u32>)]) {
             let header: u32 = get_from_memory(staff + 0x260);
             let mut result: i32 = 0;
             let value = payload as i32;
-            unsafe { INSERT.original()(&mut result as *mut i32 as *const i32, header as i32, &value as *const i32) };
+            unsafe { INSERT.vanilla()(&mut result as *mut i32 as *const i32, header as i32, &value as *const i32) };
         }
     }
 }
@@ -14506,7 +14506,7 @@ fn destroy_loaded_records_from(first: u32, base: u32) {
     while record < end {
         unsafe {
             SHOWINFO_DTOR.original()((record + 0x60) as *const u32);
-            STRING_DTOR.original()((record + 0x8) as *const std::ffi::c_void);
+            STRING_DTOR.vanilla()((record + 0x8) as *const std::ffi::c_void);
         }
         record += LOADED_HABITAT_RECORD_SIZE;
     }
@@ -14700,7 +14700,7 @@ pub(crate) fn run_habitat_edge_tiles_matches_real_live_test(failure_log: &mut Op
             let out_ptr = &mut out_list as *mut u32;
             unsafe { openzt_detour::generated::zthabitat::GET_EDGE_TILES.original()(ptr as *const u32, out_ptr as i32, radius) };
             let real: Vec<u32> = walk_tile_list(out_list).map(|node| get_from_memory::<u32>(node + 8)).collect();
-            unsafe { MSVC_LIST_UINT_DTOR.original()(out_ptr as *const std::ffi::c_void) };
+            unsafe { MSVC_LIST_UINT_DTOR.vanilla()(out_ptr as *const std::ffi::c_void) };
             let port = habitat.edge_tiles(radius as i32);
             compared += 1;
             non_empty += !real.is_empty() as u32;

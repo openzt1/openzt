@@ -7,12 +7,10 @@
 //! built from the vanilla pool, and the habitat result is a `vector<int>` sized with `vector<int>::buy`, because
 //! those callers free both through the pool.
 
-use std::ffi::c_void;
 
 use openzt_detour::{
     generated::{
         bfentity::GET_TILE as BFENTITY_GET_TILE,
-        msvc_std_listuint::LIST_UINT_CTOR,
         msvc_std_vectorint::BUY,
         poolalloc::{ALLOCATE, DEALLOCATE_N_12},
         ztguest::{GET_NONSEEN_ATTRACTIONS, GET_NONSEEN_GAWK_SCENERY, GET_NONSEEN_HABITATS, GET_NUM_NONSEEN_GAWK_SCENERY, GET_NUM_NONSEEN_SITES, PICK_GAWK_SCENERY},
@@ -27,6 +25,7 @@ use crate::{
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, save_to_memory},
     util::ref_from_memory,
+    vanilla_list,
     zthabitatmgr::ZTHabitatMgr,
     ztkeeper::{call_slot_0, unit_offsets},
 };
@@ -62,8 +61,7 @@ struct List(u32);
 impl List {
     /// Builds an empty list in the handle slot at `slot` with the vanilla constructor and returns it.
     fn construct(slot: u32) -> List {
-        let dummy = 0u8;
-        unsafe { LIST_UINT_CTOR.hooked()(slot as *const c_void, &dummy as *const u8 as u32) };
+        vanilla_list::construct(slot, vanilla_list::WORD_NODE_SIZE);
         List(get_from_memory(slot))
     }
 

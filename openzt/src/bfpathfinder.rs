@@ -42,8 +42,6 @@ use openzt_detour::{
         bfpathfinder::{CLEAR_LISTS, CONSTRUCTOR, COST, DESTRUCTOR, ESTIMATE, FIND_PATH, GET_PENULTIMATE_POS, INIT, MAKE_ID, SET_NODE_MAX, VALIDATE},
         bfpathfinderinfo::GET as BFPATHFINDERINFO_GET,
         bfunit::GET_PATH_COST,
-        msvc_std_list24::LIST24_CTOR as LIST_CTOR,
-        msvc_std_list_ivec3::INSERT_IVEC3,
         poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     },
@@ -56,7 +54,7 @@ use crate::{
     bfentity::geometry::tile_at,
     globals::get_module_base,
     util::{get_from_memory, save_to_memory},
-    vanilla_list::NodeList,
+    vanilla_list::{self, NodeList},
 };
 
 mod finder {
@@ -693,8 +691,7 @@ fn make_path(finder: u32, best: u32) {
     while node != 0 {
         let position = read_position(node + search_node::POSITION);
         let first: u32 = get_from_memory(sentinel);
-        let mut out = 0i32;
-        unsafe { INSERT_IVEC3.original()(&mut out, first as i32, position.as_ptr()) };
+        vanilla_list::insert_path_step(first, position.as_ptr() as u32);
         node = get_from_memory(node + search_node::PARENT);
     }
     if list.len() == 1 {
@@ -1041,7 +1038,7 @@ pub(crate) fn construct(finder: u32, map: u32, min_cost: u32) {
     for offset in [finder::HEAP_BEGIN, finder::HEAP_END, finder::HEAP_CAPACITY_END] {
         save_to_memory(finder + offset, 0u32);
     }
-    unsafe { LIST_CTOR.original()((finder + finder::PATH_LIST) as *const u32, 0) };
+    vanilla_list::construct(finder + finder::PATH_LIST, vanilla_list::LIST24_NODE_SIZE);
     node_tree::create(finder);
     save_to_memory(finder + finder::TREE_FLAG, min_cost as u8);
     save_to_memory(finder, base() + VTABLE_RVA);

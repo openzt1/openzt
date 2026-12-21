@@ -4,7 +4,6 @@ use openzt_detour::{
         bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
         bfmap::WORLD_TO_VIRTUAL,
         bfsndmgr::ACQUIRE as BFSNDMGR_ACQUIRE,
-        msvc_std_listuint::INSERT as MSVC_LIST_UINT_INSERT,
         msvc_std_mapint_float::{
             CLEAR_0 as MSVC_MAP_INT_FLOAT_CLEAR, OPERATOR_INDEX as MSVC_MAP_INT_FLOAT_OPERATOR_INDEX, TREE as MSVC_MAP_INT_FLOAT_TREE,
         },
@@ -836,20 +835,12 @@ pub fn pathfinding_frontier(world: &ZTWorldMgr, tile_ptr: u32) -> impl Iterator<
 }
 
 /// Splices a new [`TileListNode`] holding `tile_ptr` in immediately before the list's current head
-/// (`sentinel`'s own `next`) - real vanilla's own `msvc_std::list<uint>::insert(&out, head, &value)`
-/// (`generated.rs`'s `msvc_std_listuint::INSERT`), called through rather than reimplemented: it
-/// internally allocates the node from the exact same shared small-object freelist/bump-arena
-/// [`TILE_LIST_NODE_FREELIST_HEAD_RVA`]'s own doc comment documents, so calling through keeps allocation
-/// byte-identical to vanilla instead of hand-rolling the bump-arena chunk-carving path - see `CLAUDE.md`'s
-/// own cross-allocator safety note (this stays consistent with it: nothing here is ever `Box`-allocated,
-/// matching [`ZTHabitat::remove_habitat_tiles`]'s own free-side of the same pool).
+/// (`sentinel`'s own `next`), the way `msvc_std::list<uint>::insert(&out, head, &value)` does: the node comes from
+/// the shared small-object freelist [`TILE_LIST_NODE_FREELIST_HEAD_RVA`]'s own doc comment documents
+/// ([`crate::vanilla_pool::allocate_small`]), never from `Box`, matching [`ZTHabitat::remove_habitat_tiles`]'s own
+/// free-side of the same pool.
 pub fn insert_tile_list_node(sentinel: u32, tile_ptr: u32) {
-    let head: u32 = get_from_memory(sentinel);
-    let mut out_result: i32 = 0;
-    let value: i32 = tile_ptr as i32;
-    unsafe {
-        MSVC_LIST_UINT_INSERT.original()(&mut out_result as *mut i32 as *const i32, head as i32, &value as *const i32);
-    }
+    crate::vanilla_list::push_front(sentinel, tile_ptr);
 }
 
 /// Claims `tile_ptr` for `target` if it isn't already: splices it into `sentinel`'s list

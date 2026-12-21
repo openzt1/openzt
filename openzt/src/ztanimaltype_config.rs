@@ -56,7 +56,7 @@ use openzt_detour::generated::{
     bfconfigfile::{GET_INT_LIST, GET_KEYS, GET_STRING_LIST, GET_STRING_LIST_PTR},
     bfentitytype::{GET_INT, IS_USER_TYPE, LOAD_ANIMATIONS_PREFIX, LOAD_BSFUNCTIONS_PREFIX, LOAD_ICONS},
     bfinifile::READ as INI_READ,
-    msvc_std_basic_string::{APPEND_RANGE_0X4055F1, BASIC_STRING_0, ERASE_RANGE},
+    msvc_std_basic_string::{APPEND_RANGE_0X4055F1, ERASE_RANGE},
     poolalloc::ALLOCATE as POOL_ALLOCATE,
     standalone::OPERATOR_DELETE,
     ztanimaltype::{
@@ -1273,7 +1273,7 @@ unsafe fn load_anim_path(this: u32, config: u32, log_error: bool, ok: &mut bool)
 
 unsafe fn destroy_show_script_item_strings(item: u32) {
     for offset in SHOW_ITEM_STRING_OFFSETS {
-        unsafe { BASIC_STRING_0.original()((item + offset) as *const c_void) };
+        crate::vanilla_string::free_buffer(item + offset);
     }
 }
 

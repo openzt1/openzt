@@ -89,7 +89,7 @@ fn fixture(guide_type: u32, assigned: &[u32], gate: u32) -> ZTGuide {
     let sentinel: u32 = get_from_memory(guide.0 + unit_offsets::ASSIGNED_HABITATS);
     for habitat in assigned {
         let mut result: u32 = 0;
-        unsafe { LIST_UINT_INSERT.original()(&mut result as *mut u32 as *const i32, sentinel as i32, habitat as *const u32 as *const i32) };
+        unsafe { LIST_UINT_INSERT.vanilla()(&mut result as *mut u32 as *const i32, sentinel as i32, habitat as *const u32 as *const i32) };
     }
     guide
 }

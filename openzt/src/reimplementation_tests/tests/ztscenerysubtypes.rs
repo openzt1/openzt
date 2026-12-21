@@ -1460,9 +1460,9 @@ pub(crate) fn run_ztscenerysubtypes_fence_get_anim_root_test(failure_log: &mut O
         expect(&mut failures, &format!("{label}: vtable string"), string_state(vtable_ptr), string_state(real_ptr));
 
         unsafe {
-            BASIC_STRING_0.original()(real_ptr as *const std::ffi::c_void);
-            BASIC_STRING_0.original()(port_ptr as *const std::ffi::c_void);
-            BASIC_STRING_0.original()(vtable_ptr as *const std::ffi::c_void);
+            BASIC_STRING_0.vanilla()(real_ptr as *const std::ffi::c_void);
+            BASIC_STRING_0.vanilla()(port_ptr as *const std::ffi::c_void);
+            BASIC_STRING_0.vanilla()(vtable_ptr as *const std::ffi::c_void);
         }
     }
 

@@ -232,7 +232,7 @@ mod vanilla {
         if start != 0 {
             let mut cur = start;
             while cur < end {
-                unsafe { BASIC_STRING_0.original()(cur as *const c_void) };
+                unsafe { BASIC_STRING_0.vanilla()(cur as *const c_void) };
                 cur = cur.wrapping_add(0xc);
             }
             if cap > start {

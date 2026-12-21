@@ -302,7 +302,7 @@ mod vanilla {
         if new_end == start {
             free_vec(vec_ptr);
             vanilla_rbtree::rb_string_map_erase_node(map_addr, node, &|key_str_addr| unsafe {
-                BASIC_STRING_0.original()(key_str_addr as *const c_void);
+                BASIC_STRING_0.vanilla()(key_str_addr as *const c_void);
             });
         }
     }
@@ -342,7 +342,7 @@ mod vanilla {
             vanilla_rbtree::rb_string_map_clear(map_addr, &|node| {
                 let vec_ptr: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
                 free_vec(vec_ptr);
-                unsafe { BASIC_STRING_0.original()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
+                unsafe { BASIC_STRING_0.vanilla()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
             });
         }
     }

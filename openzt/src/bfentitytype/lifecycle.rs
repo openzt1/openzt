@@ -32,7 +32,7 @@ use openzt_detour::generated::{
     bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, RELEASE as CONFIG_RELEASE},
     bfentitytype::{CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, SET_SUBTYPE, SET_TYPE},
     cls_0x40dce2::FREE_BUFFER_0X40DCE2,
-    msvc_std_basic_string::{APPEND_RANGE, BASIC_STRING_0, BASIC_STRING_4},
+    msvc_std_basic_string::{APPEND_RANGE, BASIC_STRING_4},
     msvc_std_mapint_float::TREE as MAP_TREE,
     msvc_std_tree32::{TREE32_DEFAULT_0X4B3805, TREE32_FLAG},
     msvc_std_vector_t_4::{DESTROY_FLAG_0X4F255F, VECTOR_T_4},
@@ -106,7 +106,7 @@ unsafe fn construct_string(slot: u32) {
 }
 
 unsafe fn destroy_string(slot: u32) {
-    unsafe { BASIC_STRING_0.original()(slot as *const c_void) };
+    crate::vanilla_string::free_buffer(slot);
 }
 
 /// Pushes a tree's head node back on the freelist at `freelist_rva`.

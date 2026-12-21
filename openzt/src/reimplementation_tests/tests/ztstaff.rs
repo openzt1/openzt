@@ -1258,7 +1258,7 @@ pub(crate) fn run_ztstaff_found_escaped_animal_live_test(failure_log: &mut Optio
     let shared = types.clone();
     let saved: Vec<(u32, u8)> = animals.iter().map(|&a| (get_from_memory::<u32>(a + ANIMAL_CAPTURED_BY_OFFSET), get_from_memory::<u8>(a + ANIMAL_ESCAPED_FLAG))).collect();
     let mut holder = 0u32;
-    unsafe { LIST_UINT_CTOR.original()(&mut holder as *mut u32 as *const std::ffi::c_void, 0) };
+    unsafe { LIST_UINT_CTOR.vanilla()(&mut holder as *mut u32 as *const std::ffi::c_void, 0) };
     let sentinel = holder;
     let list_slot = base() + ESCAPED_ANIMAL_LIST_RVA;
     let original_list: u32 = get_from_memory(list_slot);

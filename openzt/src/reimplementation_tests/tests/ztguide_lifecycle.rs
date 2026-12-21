@@ -41,7 +41,7 @@ fn set_followers(guide: ZTGuide, ids: &[u32]) {
     let sentinel: u32 = get_from_memory(guide.0 + FOLLOWERS_OFFSET);
     for id in ids {
         let mut result: u32 = 0;
-        unsafe { LIST_UINT_INSERT.original()(&mut result as *mut u32 as *const i32, sentinel as i32, id as *const u32 as *const i32) };
+        unsafe { LIST_UINT_INSERT.vanilla()(&mut result as *mut u32 as *const i32, sentinel as i32, id as *const u32 as *const i32) };
     }
 }
 

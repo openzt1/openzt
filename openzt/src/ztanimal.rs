@@ -49,7 +49,6 @@ use openzt_detour::generated::{
     msvc_std_tree36::OPERATOR_INDEX as TREE36_OPERATOR_INDEX,
     bfmap::{VALIDATE as BFMAP_VALIDATE},
     bfentity::GET_GRID_POS as BFENTITY_GET_GRID_POS,
-    msvc_std_list_ivec3::INSERT_IVEC3 as LIST_IVEC3_INSERT,
     gxmixer::SET_BASE_0 as GXMIXER_SET_BASE,
     msvc_std::RAND as MSVC_RAND,
     bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
@@ -77,7 +76,6 @@ use openzt_detour::generated::{
     ztui_animalinfo::FORCE_UPDATE as ANIMALINFO_FORCE_UPDATE,
     ztworldmgr::GET_NEED_INDEX,
     ztgamemgr::GET_DATE as GAMEMGR_GET_DATE,
-    msvc_std_listuint::INSERT as LIST_UINT_INSERT,
     standalone::{IS_ANIMAL_BUILDING_SATISFIER, IS_ANIMAL_REST_SATISFIER},
     ztanimal::IS_ON_GRASS as ZTANIMAL_IS_ON_GRASS,
     bfmap::{CAN_ADD_ENTITY as BFMAP_CAN_ADD_ENTITY, GET_NEIGHBORS_1 as BFMAP_GET_NEIGHBORS_AROUND},
@@ -1831,9 +1829,7 @@ impl ZTAnimal {
                     node = next;
                 }
             } else {
-                let mut result: u32 = 0;
-                let value = self.0;
-                unsafe { LIST_UINT_INSERT.original()(&mut result as *mut u32 as *const i32, sentinel as i32, &value as *const u32 as *const i32) };
+                crate::vanilla_list::push_back(sentinel, self.0);
                 save_to_memory(self.0 + lifecycle::ESCAPE_STAGE_A, 0u8);
                 save_to_memory(self.0 + lifecycle::ESCAPE_STAGE_B, 0u8);
             }
@@ -2016,9 +2012,7 @@ impl ZTAnimal {
             read!(lifecycle::ESCAPED, 1);
             if self.flag(lifecycle::ESCAPED) {
                 let sentinel: u32 = get_from_memory(base() + lifecycle::ESCAPE_LIST);
-                let mut result: u32 = 0;
-                let value = self.0;
-                unsafe { LIST_UINT_INSERT.original()(&mut result as *mut u32 as *const i32, sentinel as i32, &value as *const u32 as *const i32) };
+                crate::vanilla_list::push_back(sentinel, self.0);
             }
         }
         if version >= 0x13 {
@@ -5892,8 +5886,7 @@ impl ZTAnimal {
         }
         if found && low_byte_bool(call_slot_0(self.0, movement::SLOT_FEEDING_TAIL)) {
             let list = self.0 + movement::UNIT_PATH_LIST;
-            let mut iterator = 0u32;
-            unsafe { LIST_IVEC3_INSERT.hooked()(&mut iterator as *mut u32 as *const i32, get_from_memory::<u32>(list) as i32, destination as *const i32) };
+            crate::vanilla_list::insert_path_step(get_from_memory::<u32>(list), destination);
             let destination_position: [i32; 3] = [get_from_memory(destination), get_from_memory(destination + 4), get_from_memory(destination + 8)];
             let away = glam::i32::IVec3::new(
                 destination_position[0].wrapping_sub(reached[0]),
@@ -5904,7 +5897,7 @@ impl ZTAnimal {
             let mut step = [0i32; 3];
             unsafe { BFMAP_GET_NEIGHBOR_STEP.original()(step.as_mut_ptr(), destination as *const i32, direction as u32, 0) };
             if unsafe { BFMAP_VALIDATE.hooked()(map as *const u32, destination as *const i32, step.as_ptr(), this as *const i32, walk_flag) } != 0 {
-                unsafe { LIST_IVEC3_INSERT.hooked()(&mut iterator as *mut u32 as *const i32, get_from_memory::<u32>(list) as i32, step.as_ptr()) };
+                crate::vanilla_list::insert_path_step(get_from_memory::<u32>(list), step.as_ptr() as u32);
             }
         }
         drop(candidates);
@@ -5955,8 +5948,7 @@ impl ZTAnimal {
     /// Appends `position` to the unit's path list (`+0x154`).
     fn push_path_position(self, position: &[i32; 3]) {
         let list = self.0 + movement::UNIT_PATH_LIST;
-        let mut iterator = 0u32;
-        unsafe { LIST_IVEC3_INSERT.hooked()(&mut iterator as *mut u32 as *const i32, get_from_memory::<u32>(list) as i32, position.as_ptr()) };
+        crate::vanilla_list::insert_path_step(get_from_memory::<u32>(list), position.as_ptr() as u32);
     }
 
     /// The escape kind a fence pair gives an animal of type `animal_type`: `None` leaves the record's kind alone.

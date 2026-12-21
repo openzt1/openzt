@@ -86,7 +86,6 @@ use openzt_detour::generated::{
     bfconfigfile::GET_KEYS,
     bfentitytype::{CONSTRUCTOR as BASE_CONSTRUCTOR, CONVERT_LIST_TO_INTS, IS_USER_TYPE, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
     msvc_std_basic_string::BASIC_STRING_4,
-    msvc_std_list_ztbuildingupgrade::LIST_ZTBUILDING_UPGRADE as UPGRADE_LIST_CONSTRUCTOR,
     msvc_std_vector_t_12::VECTOR_N_0X4162F6 as VECTOR_T_12_WITH_COUNT,
     msvc_std_vectorbyte::VECTORBYTE,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_4 as POOL_DEALLOCATE_WORDS},
@@ -554,7 +553,7 @@ pub(crate) unsafe fn construct_building_type(this: u32, type_name: u32, subtype:
     unsafe {
         construct_scenery_type(this, type_name, subtype, config_path);
         zero_range(this + SCENERY_TYPE_SIZE, this + BUILDING_TYPE_SIZE);
-        UPGRADE_LIST_CONSTRUCTOR.original()((this + UPGRADES) as *const u32, std::ptr::null());
+        crate::vanilla_list::construct(this + UPGRADES, crate::vanilla_list::UPGRADE_NODE_SIZE);
         for slot in BUILDING_STRINGS {
             construct_string(this + slot);
         }

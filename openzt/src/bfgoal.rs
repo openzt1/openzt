@@ -56,7 +56,6 @@ use openzt_detour::{
             SET_GOAL_ID as SUB_GOAL_SET_GOAL_ID, SET_GOAL_TARGET_GRID_POS as SUB_GOAL_SET_GOAL_TARGET_GRID_POS,
             SET_GOAL_TARGET_POS as SUB_GOAL_SET_GOAL_TARGET_POS, SET_GOAL_TILE as SUB_GOAL_SET_GOAL_TILE,
         },
-        msvc_std_basic_string::BASIC_STRING_0,
         poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
         ztgoalavoid, ztgoalbagdoo, ztgoalbuilding, ztgoalbuildingdo, ztgoalbuildingenter, ztgoalbuildingentrance,
@@ -408,7 +407,7 @@ unsafe fn assign_vanilla_string_bytes(dst_addr: u32, bytes: &[u8]) {
     } else {
         let replacement = VanillaString::from_bytes(bytes);
         if begin != 0 {
-            unsafe { BASIC_STRING_0.original()(dst_addr as *const c_void) };
+            crate::vanilla_string::free_buffer(dst_addr);
         }
         let words = replacement.release();
         save_to_memory(dst_addr, words[0]);

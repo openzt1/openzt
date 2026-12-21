@@ -1,6 +1,5 @@
 //! Manager lifecycle and bookkeeping: `update`, `save`, `load`, `create`, construction and destruction, `checkPath`, `callDone`, `removeEntities`, `getPath`.
 
-use openzt_detour::generated::msvc_std_list_ivec3::INSERT_IVEC3;
 
 use super::*;
 use crate::{
@@ -517,8 +516,7 @@ fn assign_path(destination: u32, source: u32) {
         crate::vanilla_list::unlink_and_free(node);
     }
     for from in source_nodes {
-        let mut out = 0i32;
-        unsafe { INSERT_IVEC3.original()(&mut out, destination as i32, (from + 8) as *const i32) };
+        crate::vanilla_list::insert_path_step(destination, from + 8);
     }
 }
 
@@ -554,8 +552,7 @@ pub unsafe fn bfaimgr_get_path(this: u32, from: u32, to: u32, unit: u32, flag: b
     let unit_list: u32 = get_from_memory(unit + UNIT_PATH_LIST);
     if start == goal || (start_tile == goal_tile && get_from_memory::<u32>(unit + UNIT_STATE) == UNIT_STANDING_STILL) {
         NodeList::path_steps(unit_list).clear();
-        let mut out = 0i32;
-        unsafe { INSERT_IVEC3.original()(&mut out, unit_list as i32, from as *const i32) };
+        crate::vanilla_list::insert_path_step(unit_list, from);
         unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(unit, UNIT_VTABLE_SET_DESTINATION)(unit, to) };
         return true;
     }

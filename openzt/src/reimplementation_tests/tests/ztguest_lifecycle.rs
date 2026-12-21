@@ -402,7 +402,7 @@ pub(crate) fn run_ztguest_remove_from_map_live_test(failure_log: &mut Option<std
                 let sentinel: u32 = get_from_memory::<u32>(base() + MULTIGUEST_LIST_RVA);
                 for _ in 0..2 {
                     let mut result: u32 = 0;
-                    unsafe { LIST_UINT_INSERT.original()(&mut result as *mut u32 as *const i32, sentinel as i32, &guest.0 as *const u32 as *const i32) };
+                    unsafe { LIST_UINT_INSERT.vanilla()(&mut result as *mut u32 as *const i32, sentinel as i32, &guest.0 as *const u32 as *const i32) };
                 }
                 let listed = guest_nodes(guest.0);
                 unsafe {

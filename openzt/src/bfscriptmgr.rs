@@ -36,7 +36,7 @@ use openzt_detour::{
     generated::{
         bffunctioncall::{LOAD as CALL_LOAD, SAVE as CALL_SAVE},
         bfscriptmgr::PARSE_FUNCTION,
-        msvc_std_basic_string::{ASSIGN_RANGE, BASIC_STRING_0, BASIC_STRING_2},
+        msvc_std_basic_string::{ASSIGN_RANGE, BASIC_STRING_2},
         msvc_std_vectorbasic_string::INSERT_0X406DE7,
         standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE},
         uitext::SET_TEXT_0,
@@ -321,7 +321,7 @@ pub(crate) unsafe fn read_file_string_list(file: *const u8, vector: *const u32, 
             construct_empty_string(value.as_mut_ptr() as *mut RawString);
             ok &= read_file_string(file, value.as_ptr() as *const RawString);
             push_back_string(vector, value.as_ptr());
-            BASIC_STRING_0.original()(value.as_ptr() as *const c_void);
+            crate::vanilla_string::free_buffer(value.as_ptr() as u32);
         }
     }
     ok

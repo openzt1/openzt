@@ -18,7 +18,6 @@
 use openzt_detour::generated::{
     bfentity::CONSTRUCTOR as BFENTITY_CONSTRUCTOR,
     bfentitytype::{CREATE, CREATE_ENTITY, LOAD_DATA, LOAD_USER_DATA, UNLOAD_ANIMATIONS, UNLOAD_DATA, UNLOAD_SOUNDS},
-    msvc_std_basic_string::BASIC_STRING_0,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
 };
 use openzt_detour_macro::detour_mod;
@@ -66,7 +65,7 @@ pub(crate) unsafe fn load_data(this: u32) -> u32 {
     let end = unsafe { read_u32(this + ELEMENTS + 4) };
     let mut element = begin;
     while element != end {
-        unsafe { BASIC_STRING_0.original()((element + ELEMENT_STRING) as *const std::ffi::c_void) };
+        crate::vanilla_string::free_buffer(element + ELEMENT_STRING);
         element = element.wrapping_add(ELEMENT_STRIDE);
     }
     save_to_memory::<u32>(this + ELEMENTS + 4, begin);

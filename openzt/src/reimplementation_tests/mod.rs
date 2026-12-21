@@ -208,6 +208,7 @@ pub fn init() {
         crate::zttankfilter::init();
         crate::bfmap::init();
         crate::leaf_queries::init();
+        crate::std_containers::init();
         crate::ztworld::mgr::init_detours();
         crate::bfpathfinder::init();
         crate::bfgoal::init();

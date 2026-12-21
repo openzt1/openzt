@@ -70,7 +70,7 @@ fn escape_sentinel() -> u32 {
 
 fn escape_insert(animal: ZTAnimal) {
     let mut result: u32 = 0;
-    unsafe { LIST_UINT_INSERT.original()(&mut result as *mut u32 as *const i32, escape_sentinel() as i32, &animal.0 as *const u32 as *const i32) };
+    unsafe { LIST_UINT_INSERT.vanilla()(&mut result as *mut u32 as *const i32, escape_sentinel() as i32, &animal.0 as *const u32 as *const i32) };
 }
 
 fn escape_count(animal: ZTAnimal) -> usize {

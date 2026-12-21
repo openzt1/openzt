@@ -12,7 +12,6 @@ use openzt_detour::generated::{
         },
         bfuimgr::DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1,
         bfworldmgr::{ADD_ENTITY as BFWORLDMGR_ADD_ENTITY, GET_TYPE as BFWORLDMGR_GET_TYPE, REMOVE_ENTITY as BFWORLDMGR_REMOVE_ENTITY, VERIFY_ENTITY_0 as BFWORLDMGR_VERIFY_ENTITY_0},
-        msvc_std_listuint::{ERASE as MSVC_LIST_UINT_ERASE_NODES, INSERT as MSVC_LIST_UINT_INSERT_NODE, LIST as MSVC_LIST_UINT_DTOR_NODE, LIST_UINT_CTOR as MSVC_LIST_UINT_CTOR},
         msvc_std_vectorbyte::VECTORBYTE,
         ztshowmgr::GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE, DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4},
@@ -455,15 +454,13 @@ impl ZTHabitatMgr {
     /// Does nothing without a `ZTWorldMgr`, or when the show exists but has no habitat (`ZTShowInfo+0xa0`
     /// is `0`). An unknown show id is not an early-out: it proceeds with a null habitat, as vanilla does.
     ///
-    /// The temporary building list is built and torn down through vanilla's own `list<uint>`
-    /// constructor/destructor so its header node comes from and returns to the same small-object freelist;
-    /// the output list's nodes are likewise allocated by vanilla's `insert`.
+    /// The temporary building list is built and torn down with [`crate::vanilla_list::construct`]/[`crate::vanilla_list::destroy`]
+    /// so its header node comes from and returns to the same small-object freelist; the output list's nodes are
+    /// likewise taken from it by [`crate::vanilla_list::insert_before`].
     pub fn get_grandstands(show_id: u16, out_list_ptr: u32) {
         for building_ptr in Self::grandstands(show_id) {
             let out_header: u32 = get_from_memory(out_list_ptr);
-            let mut insert_result: i32 = 0;
-            let value = building_ptr as i32;
-            unsafe { MSVC_LIST_UINT_INSERT_NODE.original()(&mut insert_result as *mut i32 as *const i32, out_header as i32, &value as *const i32) };
+            crate::vanilla_list::insert_before(crate::vanilla_list::WORD_NODE_SIZE, out_header, &building_ptr as *const _ as u32, 1);
         }
     }
 
@@ -482,15 +479,15 @@ impl ZTHabitatMgr {
         let grandstand_tag = get_module_base("zoo.exe") as u32 + RVA_GRANDSTAND_TAG_STRING;
         let mut temp_list: u32 = 0;
         let temp_list_ptr = &mut temp_list as *mut u32 as u32;
+        crate::vanilla_list::construct(temp_list_ptr, crate::vanilla_list::WORD_NODE_SIZE);
         unsafe {
-            MSVC_LIST_UINT_CTOR.original()(temp_list_ptr as *const std::ffi::c_void, 0);
             ZTWORLDMGR_GET_BUILDING_LIST.hooked()(world_mgr as *const u32, grandstand_tag as *const i32, temp_list_ptr as *const i32);
         }
         let grandstands = walk_tile_list(get_from_memory::<u32>(temp_list_ptr))
             .map(|node| get_from_memory::<u32>(node + 8))
             .filter(|&building_ptr| building_ptr != 0 && low_byte_bool(unsafe { Self::can_see_habitat_from_building(habitat_ptr, building_ptr) }))
             .collect();
-        unsafe { MSVC_LIST_UINT_DTOR_NODE.original()(temp_list_ptr as *const std::ffi::c_void) };
+        crate::vanilla_list::destroy(temp_list_ptr, crate::vanilla_list::WORD_NODE_SIZE);
         grandstands
     }
 
@@ -3728,15 +3725,7 @@ impl ZTHabitatMgr {
                 continue;
             }
             let first: u32 = get_from_memory(header);
-            let mut erase_result: i32 = 0;
-            unsafe {
-                MSVC_LIST_UINT_ERASE_NODES.original()(
-                    list_ptr as *const std::ffi::c_void,
-                    &mut erase_result as *mut i32 as *const i32,
-                    first as *const i32,
-                    header as *const i32,
-                )
-            };
+            crate::vanilla_list::erase_range(crate::vanilla_list::WORD_NODE_SIZE, first, header);
         }
     }
 

@@ -13,8 +13,6 @@ use openzt_detour::generated::{
         bftile::{
             IS_IN_ZOO as BFTILE_IS_IN_ZOO, VALIDATE_POSITIONS as BFTILE_VALIDATE_POSITIONS,
         },
-        msvc_std_basic_string::BASIC_STRING_0 as MSVC_BASIC_STRING_DTOR,
-        msvc_std_listuint::{INSERT_RANGE as MSVC_LIST_UINT_INSERT_RANGE, LIST as MSVC_LIST_UINT_DTOR, LIST_UINT_CTOR as MSVC_LIST_UINT_CTOR},
         msvc_std_tree40::TREE40_CTOR,
         msvc_std_vectorbyte::VECTORBYTE,
         msvc_std_vector_t_4::VECTOR_T_4 as MSVC_VECTOR_T_4_DTOR,
@@ -5471,7 +5469,7 @@ impl ZTHabitat {
             save_to_memory(this_addr + zeroed, 0u32);
         }
         for list_offset in [0x40u32, 0x44] {
-            unsafe { MSVC_LIST_UINT_CTOR.original()((this_addr + list_offset) as *const std::ffi::c_void, junk_arg) };
+            crate::vanilla_list::construct(this_addr + list_offset, crate::vanilla_list::WORD_NODE_SIZE);
         }
         let zeroed_dwords = (0x48u32..=0x88).step_by(4).chain((0xfc..=0x11c).step_by(4)).chain([0x134, 0x13c, 0x140, 0x144]);
         for offset in zeroed_dwords {
@@ -5586,7 +5584,7 @@ impl ZTHabitat {
         unsafe { GET_NUMBER_TEXT.original()(number_text_ptr, number, 0) };
         let (text_begin, text_end) = (number_text[0], number_text[1]);
         name.extend((text_begin..text_end).map(get_from_memory::<u8>));
-        unsafe { MSVC_BASIC_STRING_DTOR.original()(number_text_ptr as *const std::ffi::c_void) };
+        crate::vanilla_string::free_buffer(number_text_ptr as u32);
 
         let begin = name.as_ptr() as u32;
         self.assign_exhibit_name(begin, begin + name.len() as u32);
@@ -6255,8 +6253,8 @@ impl ZTHabitat {
     /// Ports `ZTHabitat::getTilesCopy` (`ZTHabitat_getTilesCopy.c`/`.asm`, `generated.rs`'s
     /// `GET_TILES_COPY`): default-constructs a fresh empty `list<uint>` into the caller's out-param -
     /// vanilla's own inline sequence `*out = 0; PoolAlloc::allocate(0xc); self-ref next/prev;
-    /// *out = sentinel` (the same bucket-1 node pool [`TileListNode`] documents) - then one real
-    /// vanilla `msvc_std::list<uint>::insert_range` of `[owned_tiles begin, end)` into it. The
+    /// *out = sentinel` (the same bucket-1 node pool [`TileListNode`] documents) - then
+    /// `list<uint>::insert_range` ([`crate::std_containers::word_insert_range`]) of `[owned_tiles begin, end)` into it. The
     /// out-param is a `list`, not the master plan's glossed `vector` (both the Windows and macOS
     /// decompiles agree). Every node the copy contains is vanilla-allocated and the vanilla caller frees it. The
     /// only call site is `ZTViewingArea::createOA`, whose port reads [`Self::owned_tiles`] instead.
@@ -6273,14 +6271,7 @@ impl ZTHabitat {
         let src_sentinel = self.owned_tiles_ptr;
         let src_head: u32 = get_from_memory(src_sentinel);
         let where_node: u32 = get_from_memory(out_list_ptr); // out begin() == the fresh sentinel
-        unsafe {
-            MSVC_LIST_UINT_INSERT_RANGE.original()(
-                out_list_ptr as *const std::ffi::c_void,
-                where_node as *const i32,
-                src_head as *const i32,
-                src_sentinel as *const i32,
-            );
-        }
+        crate::std_containers::word_insert_range(where_node, src_head, src_sentinel);
         out_list_ptr
     }
 
@@ -7161,7 +7152,7 @@ impl ZTHabitat {
         Self::free_pool_block(get_from_memory(self_addr + 0x16c), 0x24);
         support::remove_suitability_cache(self_addr + 0x148);
         unsafe {
-            MSVC_BASIC_STRING_DTOR.original()((self_addr + 0x154) as *const std::ffi::c_void);
+            crate::vanilla_string::free_buffer(self_addr + 0x154);
             SPECIES_SUITABILITY_CACHE_CLEAR.original()((self_addr + 0x148) as *const std::ffi::c_void);
             SPECIES_SUITABILITY_CACHE_DTOR.original()((self_addr + 0x148) as *const std::ffi::c_void);
             for vector_offset in [0x13c, 0x78, 0x6c, 0x60] {
@@ -7175,7 +7166,7 @@ impl ZTHabitat {
             let cap_end: u32 = get_from_memory(self_addr + vector_offset + 8);
             Self::free_pool_block(begin, cap_end.wrapping_sub(begin));
         }
-        unsafe { MSVC_LIST_UINT_DTOR.original()((self_addr + 0x44) as *const std::ffi::c_void) };
+        crate::vanilla_list::destroy(self_addr + 0x44, crate::vanilla_list::WORD_NODE_SIZE);
 
         let owned_tiles_head = self.owned_tiles_ptr;
         let mut node: u32 = get_from_memory(owned_tiles_head);

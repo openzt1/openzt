@@ -46,7 +46,7 @@
 
 use openzt_detour::generated::bfentitytype::LOAD_DATA as ENTITY_LOAD_DATA;
 use openzt_detour::generated::bfunittype::DESTRUCTOR_0 as BFUNIT_DESTRUCTOR;
-use openzt_detour::generated::msvc_std_basic_string::{BASIC_STRING_0, BASIC_STRING_4};
+use openzt_detour::generated::msvc_std_basic_string::BASIC_STRING_4;
 use openzt_detour::generated::poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE_N_20};
 use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
 use openzt_detour::generated::ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST;
@@ -287,7 +287,7 @@ unsafe fn construct_string(slot: u32) {
 }
 
 unsafe fn destroy_string(slot: u32) {
-    unsafe { BASIC_STRING_0.original()(slot as *const c_void) };
+    crate::vanilla_string::free_buffer(slot);
 }
 
 /// Destroys the string of every element of the `{begin, end, capacity}` vector at `vector` and returns its `begin`.

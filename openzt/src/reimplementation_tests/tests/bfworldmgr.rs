@@ -3886,10 +3886,10 @@ pub(crate) fn run_ztworldmgr_load_types_compare_live_test(failure_log: &mut Opti
     }
 
     fn destroy_item_node(node: u32) {
-        unsafe { BASIC_STRING_0.original()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
+        unsafe { BASIC_STRING_0.vanilla()((node + STRING_MAP_KEY_OFFSET) as *const c_void) };
         let item_ptr: u32 = get_from_memory(node + STRING_MAP_VALUE_OFFSET);
         if item_ptr != 0 {
-            unsafe { BASIC_STRING_0.original()((item_ptr + ZTITEM_ICON_OFFSET) as *const c_void) };
+            unsafe { BASIC_STRING_0.vanilla()((item_ptr + ZTITEM_ICON_OFFSET) as *const c_void) };
             unsafe { OPERATOR_DELETE.original()(item_ptr) };
         }
     }
@@ -4029,7 +4029,7 @@ pub(crate) fn run_ztworldmgr_load_types_compare_live_test(failure_log: &mut Opti
         if sat_begin != 0 {
             let mut cur = sat_begin;
             while cur < sat_end {
-                unsafe { BASIC_STRING_0.original()(cur as *const c_void) };
+                unsafe { BASIC_STRING_0.vanilla()(cur as *const c_void) };
                 cur += 12;
             }
             if sat_cap > sat_begin {

@@ -49,7 +49,7 @@ fn follow_override(this: u32, guide: u32) -> bool {
     FOLLOW_LOG.lock().unwrap().push(guest_id);
     let sentinel: u32 = get_from_memory(guide + FOLLOWERS_OFFSET);
     let mut result: u32 = 0;
-    unsafe { LIST_UINT_INSERT.original()(&mut result as *mut u32 as *const i32, sentinel as i32, &guest_id as *const u32 as *const i32) };
+    unsafe { LIST_UINT_INSERT.vanilla()(&mut result as *mut u32 as *const i32, sentinel as i32, &guest_id as *const u32 as *const i32) };
     true
 }
 
@@ -102,7 +102,7 @@ pub(super) fn fake_guest(id: u32, is_guest: bool, state: u32, flag: u8, guide_id
 pub(super) fn plant(tile: u32, entity: u32) {
     let sentinel: u32 = get_from_memory(tile);
     let mut result: u32 = 0;
-    unsafe { LIST_UINT_INSERT.original()(&mut result as *mut u32 as *const i32, sentinel as i32, &entity as *const u32 as *const i32) };
+    unsafe { LIST_UINT_INSERT.vanilla()(&mut result as *mut u32 as *const i32, sentinel as i32, &entity as *const u32 as *const i32) };
 }
 
 /// Unlinks `entity`'s node from `tile`'s entity list and returns the node to vanilla's freelist.

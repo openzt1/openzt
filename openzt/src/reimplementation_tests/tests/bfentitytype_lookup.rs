@@ -256,7 +256,7 @@ impl OutString {
 impl Drop for OutString {
     fn drop(&mut self) {
         if unsafe { self.0.as_ptr().read_volatile() } != 0 {
-            unsafe { BASIC_STRING_0.original()(self.0.as_ptr() as *const std::ffi::c_void) };
+            unsafe { BASIC_STRING_0.vanilla()(self.0.as_ptr() as *const std::ffi::c_void) };
         }
     }
 }

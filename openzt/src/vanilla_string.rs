@@ -3,14 +3,22 @@
 //! `MenuMusicHandler_MenuMusicHandler.asm`'s stack-slot accounting). Shared by every
 //! class-reimplementation file that needs to build a temporary vanilla `std::string` argument or
 //! receive one via the hidden-return-pointer (RVO) convention - construction/destruction always go
-//! through vanilla's own allocator (`BASIC_STRING_2`/`BASIC_STRING_0`), never Rust's, per `CLAUDE.md`'s
+//! through vanilla's own allocator (`BASIC_STRING_2` and the pool freelists), never Rust's, per `CLAUDE.md`'s
 //! cross-allocator hazard.
 
 use std::ffi::c_void;
 
-use openzt_detour::generated::msvc_std_basic_string::{BASIC_STRING_0, BASIC_STRING_2};
+use openzt_detour::generated::msvc_std_basic_string::BASIC_STRING_2;
 
-use crate::util::get_from_memory;
+use crate::{util::get_from_memory, vanilla_pool};
+
+/// `std::string`'s buffer release (`0x004012ba`): hands the buffer of the `{begin, end, cap_end}` object at `string` back to
+/// vanilla's allocator, sized `cap_end - begin`. The three words are left as they were. Any vanilla vector of plain
+/// elements frees its buffer the same way.
+pub(crate) fn free_buffer(string: u32) {
+    let (begin, cap_end): (u32, u32) = (get_from_memory(string), get_from_memory(string + 8));
+    vanilla_pool::free(begin, cap_end.wrapping_sub(begin));
+}
 
 /// The bytes of a vanilla `{begin, end}` string range, empty when it is unset (`begin` null or `end` not past it).
 /// Reads volatile bytes straight from vanilla memory, so the string may be one the caller does not own.
@@ -110,6 +118,6 @@ impl VanillaString {
 
 impl Drop for VanillaString {
     fn drop(&mut self) {
-        unsafe { BASIC_STRING_0.original()(self as *mut VanillaString as *const c_void) };
+        free_buffer(self as *mut VanillaString as u32);
     }
 }

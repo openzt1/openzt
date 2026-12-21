@@ -158,8 +158,8 @@ pub(crate) fn run_ztaimgr_create_test(failure_log: &mut Option<std::fs::File>) -
     for offset in (0..0x150u32).step_by(4) {
         // `BFPathFinder`'s constructor, given a null map, derives the row count (`+0xc` of the pathfinder, `+0x1c`
         // here) and the tile count (`+0x20`) from `[pathfinder + 0x38]`, which it never initialises, so both
-        // hold whatever `operator new` returned.
-        if offset == 0x1c || offset == 0x20 {
+        // hold whatever `operator new` returned. `init` then derives the goal id (`+0x3c` here) from that bound.
+        if offset == 0x1c || offset == 0x20 || offset == 0x3c {
             continue;
         }
         // Words and bytes no constructor writes hold whatever block `operator new` handed out, which differs between the

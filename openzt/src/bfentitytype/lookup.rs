@@ -28,7 +28,6 @@ use openzt_detour::generated::{
     bfanimcache::{FIND_ANIM as CACHE_FIND_ANIM, GET_KEY as CACHE_GET_KEY},
     bfconfigfile::{GET_KEYS, GET_STRING as CONFIG_GET_STRING},
     bfentitytype::{FIND_ANIM, FIND_SOUND, GET_ANIM_ROOT, GET_SOUND_ROOT, GET_UNIT_COUNT},
-    msvc_std_basic_string::BASIC_STRING_0,
     standalone::{ATOI, OPERATOR_NEW},
 };
 use openzt_detour_macro::detour_mod;
@@ -180,7 +179,7 @@ impl CalleeString {
 impl Drop for CalleeString {
     fn drop(&mut self) {
         if self.begin() != 0 {
-            unsafe { BASIC_STRING_0.original()(self.0.as_ptr() as *const c_void) };
+            crate::vanilla_string::free_buffer(self.0.as_ptr() as u32);
         }
     }
 }

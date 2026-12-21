@@ -28,7 +28,6 @@
 //! `clear`/`nameLoadedHabitats` free them. Every allocation here goes through `PoolAlloc` as well.
 
 use openzt_detour::generated::{
-    msvc_std_basic_string::BASIC_STRING_0 as MSVC_BASIC_STRING_DTOR,
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     standalone::DEALLOCATE as READ_BYTES_FROM_FILE,
     zttankexhibit::{
@@ -141,7 +140,7 @@ pub fn destroy_loaded_records(base: u32) {
     while record != end {
         unsafe {
             ZTSHOWINFO_DESTRUCTOR_0.original()((record + OFFSET_SHOW_INFO) as *const u32);
-            MSVC_BASIC_STRING_DTOR.original()((record + OFFSET_NAME) as *const std::ffi::c_void);
+            crate::vanilla_string::free_buffer(record + OFFSET_NAME);
         }
         record += LOADED_HABITAT_RECORD_SIZE;
     }
@@ -180,7 +179,7 @@ fn push_record(record: u32) {
     while old != end {
         unsafe {
             ZTSHOWINFO_DESTRUCTOR_0.original()((old + OFFSET_SHOW_INFO) as *const u32);
-            MSVC_BASIC_STRING_DTOR.original()((old + OFFSET_NAME) as *const std::ffi::c_void);
+            crate::vanilla_string::free_buffer(old + OFFSET_NAME);
         }
         old += LOADED_HABITAT_RECORD_SIZE;
     }

@@ -29,7 +29,6 @@
 use openzt_detour::generated::{
     bfentity::{CLEAR_BS, CLEAR_QUEUE, CONSTRUCTOR, DESTRUCTOR_0, LOAD, SAVE, SET_BS, SET_BSNEW, SET_NAME, SET_QUEUED_CALL, SET_QUEUED_CALL_NEW},
     gxmixer::CONSTRUCTOR as GXMIXER_CONSTRUCTOR,
-    msvc_std_basic_string::BASIC_STRING_1,
     standalone::CRT_ISMBCGRAPH,
     msvc_std_dequegxmixerchain::{DESTROY_RANGE_0X411CAD, DESTRUCTOR_0X41DECC},
     msvc_std_vector_t_28::VECTOR_T_28,
@@ -161,7 +160,7 @@ pub(crate) unsafe fn destroy_entity(this: u32) {
 
         string_release((this + NAME_VECTOR) as StringSlot);
         let begin = read(this + 0xfc);
-        BASIC_STRING_1.original()(begin as *const u32, read(this + 0x104).wrapping_sub(begin));
+        crate::vanilla_pool::free(begin, read(this + 0x104).wrapping_sub(begin));
 
         string_release((this + BS_CALL) as StringSlot);
 

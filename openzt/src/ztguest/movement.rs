@@ -16,7 +16,6 @@ use openzt_detour::generated::{
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     msvc_std::RAND,
     msvc_std_basic_string::BASIC_STRING_RANGE,
-    msvc_std_listuint::LIST_UINT_CTOR,
     msvc_std_vectorint::INSERT_N as VECTOR_INT_INSERT_N,
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztguest::{
@@ -34,6 +33,7 @@ use crate::{
     bfunit::BFUnit,
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, position_in_tile_xy, position_in_tile_z, save_to_memory},
+    vanilla_list,
     zthabitat::MAX_PATH_COST_RVA,
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_2_returning},
     ztbuilding::ZTBuilding,
@@ -624,10 +624,9 @@ impl ZTGuest {
     pub fn find_nearby_need_satisfier(self, tile: u32, out_need: u32, out_building: u32, range: i32) -> bool {
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
         let candidates = base() + CANDIDATE_VECTOR_RVA;
-        let allocator_dummy: u8 = 0;
         let mut list: u32 = 0;
+        vanilla_list::construct(&mut list as *mut u32 as u32, vanilla_list::WORD_NODE_SIZE);
         unsafe {
-            LIST_UINT_CTOR.hooked()(&mut list as *mut u32 as *const c_void, &allocator_dummy as *const u8 as u32);
             GET_BUILDING_LIST.hooked()(world as *const u32, (base() + NEARBY_BUILDING_NAME_RVA) as *const i32, &mut list as *mut u32 as *const i32);
         }
         let mut best = range.wrapping_mul(range);
