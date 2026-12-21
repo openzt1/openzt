@@ -71,6 +71,23 @@ const FORCE_POINTERS: &[(&str, u32, u32)] = &[
     ("ZTBuildingType", 0x14c, 0x154),
     ("ZTBuildingType", 0x168, 0x16c),
     ("ZTBuildingType", 0x234, 0x23c),
+    // `ZTUnitType`'s trick list: a pointer to a list's dummy head.
+    ("ZTUnitType", 0x1ac, 0x1b0),
+    ("ZTAnimalType", 0x1ac, 0x1b0),
+    ("ZTGuestType", 0x1ac, 0x1b0),
+    ("ZTStaffType", 0x1ac, 0x1b0),
+    ("ZTGuideType", 0x1ac, 0x1b0),
+    ("ZTKeeperType", 0x1ac, 0x1b0),
+    ("ZTMaintType", 0x1ac, 0x1b0),
+    ("ZTHelicopterType", 0x1ac, 0x1b0),
+    // `ZTStaffType`'s `training_icon_list`, borrowed from the config file, directly ahead of the tooltip id vector.
+    ("ZTStaffType", 0x1d8, 0x1dc),
+    ("ZTGuideType", 0x1d8, 0x1dc),
+    ("ZTKeeperType", 0x1d8, 0x1dc),
+    ("ZTMaintType", 0x1d8, 0x1dc),
+    ("ZTHelicopterType", 0x1d8, 0x1dc),
+    // End of storage of `ZTMaintType`'s `task_availability` `vector<bool>`.
+    ("ZTMaintType", 0x210, 0x214),
 ];
 
 /// `(class, start offset, end offset)` ranges of integers (packed shorts, flags) that must print as hex: a value like

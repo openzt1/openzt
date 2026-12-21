@@ -3808,7 +3808,7 @@ pub(crate) fn run_ztworldmgr_load_truncated_live_test(failure_log: &mut Option<s
 /// Stage 5b part 2 live comparison test (`bfworldmgr-ztworldmgr-followup-plan.md`):
 /// tests `ZTWorldMgr::loadTypes(false)` repeatability on vanilla alone first (stopping early if
 /// two vanilla runs disagree), then compares vanilla against the Rust port on fresh isolated
-/// `ZTWorldMgr` instances using the `type_snapshot` fixture (`capture()` + `diff()`), type vector
+/// `ZTWorldMgr` instances using the `type_snapshot` fixture (`capture_world()` + `diff()`), type vector
 /// count/order/`getNameId()`s, and the static registries `loadTypeMembers` populates
 /// (`ZTAnimalType` ID map, `ZTItem` map, and `SATISFIERS`).
 pub(crate) fn run_ztworldmgr_load_types_compare_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -3967,10 +3967,7 @@ pub(crate) fn run_ztworldmgr_load_types_compare_live_test(failure_log: &mut Opti
             }
         }
         let type_count = type_name_ids.len();
-        // Known gap: this renders the live world, not `scratch`, which holds the types this pole loaded. Rendering `scratch`
-        // shows differences, between two vanilla runs and between vanilla and the port, that are not yet explained. See
-        // `orchestrator/plans/load-types-snapshot-gap.md`.
-        let snapshot_text = type_snapshot::capture_world(live_world).render();
+        let snapshot_text = type_snapshot::capture_world(scratch_addr).render();
 
         // Capture static registries populated during loadTypes.
         let animal_map_keys: Vec<u32> = vanilla_rbtree::walk_nodes(animal_head)
