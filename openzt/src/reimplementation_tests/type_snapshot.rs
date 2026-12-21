@@ -334,7 +334,10 @@ impl<'a> Decoder<'a> {
     fn buffer_contents(&mut self, begin: u32, end: u32, depth: u32) -> String {
         let len = end - begin;
         let Some(bytes) = self.mem.bytes(begin, len) else { return "<unreadable>".to_string() };
-        if printable(&bytes) && len as usize <= MAX_STRING {
+        // A vector of strings or vectors whose heap addresses happen to be all printable bytes is not text: rendering it
+        // as text puts addresses, which differ between loads, into the snapshot.
+        let holds_buffers = len > 0 && len % 12 == 0 && (0..len / 12).all(|index| buffer_at(self.mem, begin + index * 12).is_some());
+        if !holds_buffers && printable(&bytes) && len as usize <= MAX_STRING {
             return format!("s\"{}\"", String::from_utf8_lossy(&bytes));
         }
         // A long run of words inside a vector's element is nearly always a false triple over someone else's heap, whose
