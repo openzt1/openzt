@@ -176,7 +176,7 @@ pub unsafe fn bfaimgr_load(this: u32, file: *const u8, version: u32) -> u32 {
         ok = remainder_read && counter_read;
     }
     if version >= SAVE_VERSION_EVENTS {
-        unsafe { BFEVENTMGR_LOAD.hooked()((this + OFFSET_EVENT_MGR) as *const u32, file as *const u32, version) };
+        crate::bfeventmgr::load(this + OFFSET_EVENT_MGR, file as *const u32, version);
     }
     u32::from(ok)
 }
@@ -204,12 +204,12 @@ pub unsafe fn bfaimgr_send_event(this: u32, kind: u16, target: u32, flag_b: u8, 
         (base.add(0x14) as *mut u16).write_unaligned(count);
         base.add(0x16).write(flag_a);
         base.add(0x17).write(flag_b);
-        BFEVENTMGR_POST_EVENT.hooked()((this + LISTENER_EVENT_MGR) as *const u32, base as *const u32);
+        crate::bfeventmgr::post_event(this + LISTENER_EVENT_MGR, base as u32);
     }
 }
 
 /// `BFAIMgr::getEvents(events, target, kind)` (the listener override, `this` = the subobject): collects the
 /// event manager's events for `target` and `kind` into `events`.
 pub unsafe fn bfaimgr_get_events(this: u32, events: *const c_void, target: u32, kind: i8) {
-    unsafe { BFEVENTMGR_GET_EVENTS.hooked()((this + LISTENER_EVENT_MGR) as *const u32, events, target as i32, kind) };
+    crate::bfeventmgr::get_events(this + LISTENER_EVENT_MGR, events as u32, target as i32, kind);
 }

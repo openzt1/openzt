@@ -353,7 +353,7 @@ impl FakeAiMgr {
     /// (so vanilla growth allocates fresh vanilla storage and never frees this fixture's Rust-owned buffers) and a
     /// valid empty listener set. What vanilla allocates is deliberately leaked.
     pub(super) fn use_real_event_mgr(&mut self) {
-        unsafe { BFEVENTMGR_CONSTRUCTOR.original()((self.base() + 0xa0) as *const u32) };
+        bfeventmgr_live_support::constructor((self.base() + 0xa0) as *const u32);
     }
 
     /// Bytes of every event in both event vectors, `[vector A bytes, vector B bytes]`.

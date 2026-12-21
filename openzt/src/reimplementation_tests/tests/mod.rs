@@ -11,6 +11,7 @@ pub(crate) mod synthetic_config;
 pub(crate) mod lazyresourcemap;
 pub(crate) mod type_snapshot;
 pub(crate) mod bfevent;
+pub(crate) mod bfeventmgr;
 pub(crate) mod bfmove;
 pub(crate) mod bfbehaviorset;
 pub(crate) mod bfentity;

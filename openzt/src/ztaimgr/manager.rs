@@ -40,7 +40,7 @@ pub unsafe fn bfaimgr_update(this: u32, dt: u32) {
             unsafe { call_virtual_args(entity, ENTITY_VTABLE_UPDATE, [dt]) };
         }
     }
-    unsafe { BFEVENTMGR_UPDATE.original()((this + OFFSET_EVENT_MGR) as *const u32) };
+    crate::bfeventmgr::update(this + OFFSET_EVENT_MGR);
 }
 
 /// `ZTAIMgr::update(dt)`: pumps the maintenance task pool and the show manager, then the base update.
@@ -58,7 +58,7 @@ pub unsafe fn bfaimgr_save(this: u32, file: *const i8) -> bool {
     let write = |offset: u32| unsafe { WRITE_BYTES_TO_FILE.hooked()((this + offset) as *const u32, 4, 1, file) == 1 };
     let first = write(OFFSET_AI_TICK_REMAINDER);
     let second = write(OFFSET_AI_TICK_COUNT);
-    let events = unsafe { BFEVENTMGR_SAVE.hooked()((this + OFFSET_EVENT_MGR) as *const u32, file) };
+    let events = crate::bfeventmgr::save(this + OFFSET_EVENT_MGR, file);
     events && first && second
 }
 
@@ -176,10 +176,8 @@ pub(super) const PATH_CACHE_HEAD_SIZE: u32 = 0x18;
 pub unsafe fn bfaimgr_construct(this: u32) -> u32 {
     let base = get_module_base("zoo.exe") as u32;
     save_to_memory(this + 0x4, 0u8);
-    unsafe {
-        crate::bfpathfinder::construct(this + OFFSET_PATHFINDER, 0, 2);
-        BFEVENTMGR_CONSTRUCTOR.original()((this + OFFSET_EVENT_MGR) as *const u32);
-    }
+    crate::bfpathfinder::construct(this + OFFSET_PATHFINDER, 0, 2);
+    crate::bfeventmgr::construct(this + OFFSET_EVENT_MGR);
     let head = unsafe { POOLALLOC_ALLOCATE.original()(PATH_CACHE_HEAD_SIZE) } as u32;
     save_to_memory(this + OFFSET_PATH_CACHE, head);
     save_to_memory(this + OFFSET_PATH_CACHE_SIZE, 0u32);
