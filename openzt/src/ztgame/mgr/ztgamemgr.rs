@@ -69,8 +69,7 @@
 use std::{ffi::c_void, mem::offset_of};
 
 use openzt_detour::generated::{
-    standalone::{DEALLOCATE, OPERATOR_DELETE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
-    ztsoundscape::DESTRUCTOR as ZTSOUNDSCAPE_DESTRUCTOR,
+    standalone::{DEALLOCATE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE},
     ztui_main::{
         SET_ANIMAL_RATING as ZTUI_MAIN_SET_ANIMAL_RATING, SET_DATE_TEXT as ZTUI_MAIN_SET_DATE_TEXT, SET_GUEST_RATING as ZTUI_MAIN_SET_GUEST_RATING,
         SET_MONEY_TEXT as ZTUI_MAIN_SET_MONEY_TEXT, SET_ZOO_RATING as ZTUI_MAIN_SET_ZOO_RATING, UNPAUSE_GAME as ZTUI_MAIN_UNPAUSE_GAME,
@@ -694,7 +693,7 @@ impl ZTGameMgr {
     /// Returns null on allocation failure, matching the real body's own null propagation.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) fn construct() -> *mut Self {
-        let block = unsafe { OPERATOR_NEW.original()(0x11b0) };
+        let block = unsafe { openzt_detour::generated::standalone::OPERATOR_NEW.original()(0x11b0) };
         if block.is_null() {
             return std::ptr::null_mut();
         }
@@ -714,6 +713,13 @@ impl ZTGameMgr {
         write_live!(self, menu_music_handler_ptr, value);
     }
 
+    /// Test-only setter, letting `ZTGAMEMGR_DESTRUCT` give its real-vanilla pole a vanilla-allocated
+    /// soundscape.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn set_soundscape_ptr(&self, value: u32) {
+        write_live!(self, soundscape_ptr, value);
+    }
+
     /// Ports `~ZTGameMgr` (`ztgamemgr::DESTRUCTOR_0`/`DESTRUCTOR_1`'s shared body). Still leaves the
     /// block itself vanilla-owned - freeing `self` is the caller's job, mirroring
     /// `live_support::destroy_standalone_mgr`'s existing `bDelete`-gated shape and `~ZTGameMgr_0` vs
@@ -725,8 +731,8 @@ impl ZTGameMgr {
     ///    then to the base vtable before chaining to the base destructor" idiom), executed before either
     ///    pointer below is even tested. A no-op for this port (nothing here dispatches virtually through
     ///    `self`), reproduced for byte-for-byte fidelity with vanilla's memory shape.
-    /// 2. If `soundscape_ptr != 0`: the reimplemented [`ZTSoundscape::destruct`], then free the block
-    ///    (`standalone::OPERATOR_DELETE`), then zero the pointer.
+    /// 2. If `soundscape_ptr != 0`: [`crate::ztsoundscape::destroy`] (destructor, then free), then zero the
+    ///    pointer.
     /// 3. If `menu_music_handler_ptr != 0`: the real body tail-jumps into `MenuMusicHandler`'s own
     ///    destructor address (`generated.rs`'s `MENU_MUSIC_HANDLER_0`, which is actually this tail-merge
     ///    block viewed from the other side - see the module's migration plan's re-verification section)
@@ -746,8 +752,7 @@ impl ZTGameMgr {
         write_live!(self, vtable, ZTGAMEMGR_VTABLE);
 
         if self.soundscape_ptr != 0 {
-            unsafe { ref_from_memory::<ZTSoundscape>(self.soundscape_ptr) }.destruct();
-            unsafe { OPERATOR_DELETE.original()(self.soundscape_ptr) };
+            crate::ztsoundscape::destroy(self.soundscape_ptr);
             write_live!(self, soundscape_ptr, 0u32);
         }
 
@@ -765,10 +770,8 @@ impl ZTGameMgr {
     /// 1. If already `started`: call [`Self::stop`] first (the real body's `stop(this)` recursive call -
     ///    ported directly rather than via `STOP.original()`, since once `STOP` is detoured this method's
     ///    own reimplementation is the real logic vanilla callers now run).
-    /// 2. `operator_new(0x54)` a fresh `ZTSoundscape` block, constructed on success by the reimplemented
-    ///    [`ZTSoundscape::construct`] called directly (same no-address-call-through rationale as
-    ///    [`Self::update`] below) - `soundscape_ptr` stays `0` on allocation failure, matching the real
-    ///    body's own null-propagation (`pcVar1 = 0` when `operator_new` fails).
+    /// 2. [`crate::ztsoundscape::create`] a fresh, constructed `ZTSoundscape`. Vanilla uses
+    ///    `operator_new(0x54)`; the port's block is on Rust's heap.
     /// 3. Pull the four ambient-sound name/config strings from the live `GLOBAL_ZTScenarioMgr` singleton
     ///    (real vanilla `BFScenarioMgr` getter call-throughs - see [`GLOBAL_ZTSCENARIOMGR_RVA`]), pass all
     ///    four into the reimplemented [`ZTSoundscape::init`] on the new soundscape (direct call, as above;
@@ -779,14 +782,7 @@ impl ZTGameMgr {
             self.stop();
         }
 
-        let new_block = unsafe { OPERATOR_NEW.original()(0x54) };
-        let soundscape_ptr = if new_block.is_null() {
-            0
-        } else {
-            unsafe { ref_from_memory::<ZTSoundscape>(new_block) }.construct();
-            new_block as u32
-        };
-        write_live!(self, soundscape_ptr, soundscape_ptr);
+        write_live!(self, soundscape_ptr, crate::ztsoundscape::create());
 
         let scenariomgr_ptr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + GLOBAL_ZTSCENARIOMGR_RVA);
         let crowd_ambients = unsafe { crate::ztscenario::manager::crowd_ambients_name(scenariomgr_ptr) as *const u8 };
@@ -815,9 +811,7 @@ impl ZTGameMgr {
     /// hide/show/`GLOBAL_DX8SndMgr` block, confirming it belongs to `unpauseGame`, not `stop`).
     ///
     /// Real body, in order:
-    /// 1. If `soundscape_ptr != 0`: real vanilla destructor call-through (`ZTSoundscape::~ZTSoundscape`,
-    ///    `generated.rs`'s `ztsoundscape::DESTRUCTOR` entry, imported here as [`ZTSOUNDSCAPE_DESTRUCTOR`]),
-    ///    then free the block (`standalone::OPERATOR_DELETE`, typed `u32` in `generated.rs`), then zero the
+    /// 1. If `soundscape_ptr != 0`: [`crate::ztsoundscape::destroy`] (destructor, then free), then zero the
     ///    pointer.
     /// 2. `started = false`.
     /// 3. Read the live `GLOBAL_ZTApp` singleton's `+0x440` byte field (`appInitSuccess` - see
@@ -833,8 +827,7 @@ impl ZTGameMgr {
     /// real but never-taken vanilla path.
     pub fn stop(&self) {
         if self.soundscape_ptr != 0 {
-            unsafe { ZTSOUNDSCAPE_DESTRUCTOR.original()(self.soundscape_ptr as *const c_void) };
-            unsafe { OPERATOR_DELETE.original()(self.soundscape_ptr) };
+            crate::ztsoundscape::destroy(self.soundscape_ptr);
             write_live!(self, soundscape_ptr, 0u32);
         }
 

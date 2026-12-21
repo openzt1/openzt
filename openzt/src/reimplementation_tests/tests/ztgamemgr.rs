@@ -32,6 +32,7 @@ use crate::reimplementation_tests::NoopFailurePersistence;
 use crate::util::save_to_memory;
 use crate::ztgamemgr::{self, live_support as gamemgr_live_support};
 use crate::ztgamemgr_menumusichandler::live_support as menumusichandler_live_support;
+use crate::ztsoundscape::live_support as soundscape_live_support;
 use crate::zoostatus::ZooStatus;
 
 /// `ZTGAMEMGR_STANDALONE_ROUNDTRIP` - builds one standalone `ZTGameMgr` via the real vanilla
@@ -1073,6 +1074,12 @@ pub(crate) fn run_gamemgr_destruct_test(failure_log: &mut Option<std::fs::File>)
             (*reimpl_handler).construct();
             (*real_ptr).set_menu_music_handler_ptr(real_handler as u32);
             (*reimpl_ptr).set_menu_music_handler_ptr(reimpl_handler as u32);
+        }
+
+        // `start()` builds the soundscape on Rust's heap, which the vanilla destructor below must not free.
+        unsafe {
+            let soundscape = soundscape_live_support::rehome_to_vanilla_heap((*real_ptr).soundscape_ptr());
+            (*real_ptr).set_soundscape_ptr(soundscape);
         }
 
         // Real pole: the real vanilla deleting destructor - tears down the soundscape and menu-music-

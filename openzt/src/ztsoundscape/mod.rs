@@ -4,10 +4,11 @@
 //! allocates + constructs + `init`s it, `update_sim` calls `update`, `stop` runs the destructor + free).
 
 use std::ffi::c_void;
+use openzt_detour::generated::standalone::OPERATOR_DELETE;
 use openzt_detour::generated::ztsoundscape::{CONSTRUCTOR, INIT, UPDATE};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
-use crate::util::ref_from_memory;
+use crate::{alloc_registry::AllocRegistry, util::ref_from_memory};
 
 pub mod snd_slot;
 #[allow(clippy::module_inception)]
@@ -78,6 +79,33 @@ mod soundscape_detours {
     }
 }
 
+const SOUNDSCAPE_WORDS: usize = std::mem::size_of::<ZTSoundscape>() / 4;
+const _: () = assert!(std::mem::size_of::<ZTSoundscape>() == 0x54);
+
+/// Every soundscape [`create`] built; [`destroy`] frees only these through `Box`.
+pub(crate) static SOUNDSCAPE_ALLOCATIONS: AllocRegistry = AllocRegistry::new("ZTSoundscape");
+
+/// Allocates and constructs a soundscape on Rust's heap. `ZTGameMgr::start` is the game's only construction
+/// site and `ZTGameMgr::stop`/`~ZTGameMgr` its only frees, all ported, so no vanilla code frees this block.
+pub(crate) fn create() -> u32 {
+    let this = Box::into_raw(Box::new([0u32; SOUNDSCAPE_WORDS])) as u32;
+    unsafe { ref_from_memory::<ZTSoundscape>(this) }.construct();
+    SOUNDSCAPE_ALLOCATIONS.register(this as *const u32);
+    this
+}
+
+/// Destructs `this` and frees the block with the allocator that made it: `Box` for a [`create`]d soundscape,
+/// vanilla `operator_delete` otherwise. The `Ambients` objects inside are vanilla-allocated either way and
+/// are freed by [`ZTSoundscape::destruct`].
+pub(crate) fn destroy(this: u32) {
+    unsafe { ref_from_memory::<ZTSoundscape>(this) }.destruct();
+    if SOUNDSCAPE_ALLOCATIONS.release(this as *const u32) {
+        drop(unsafe { Box::from_raw(this as *mut [u32; SOUNDSCAPE_WORDS]) });
+    } else {
+        unsafe { OPERATOR_DELETE.original()(this) };
+    }
+}
+
 /// Installs `ZTSoundscape`'s three address detours. Safe to call once at DLL load (via `lib.rs`),
 /// or before the `ZTSOUNDSCAPE_*` tests in `reimplementation_tests::init`.
 pub fn init() {
@@ -114,6 +142,16 @@ pub mod live_support {
         }
         unsafe { ZTSOUNDSCAPE_DESTRUCTOR.original()(ptr as *const std::ffi::c_void) };
         unsafe { OPERATOR_DELETE.original()(ptr as u32) };
+    }
+
+    /// Moves a [`create`]d soundscape's contents into a vanilla-allocated block and releases the `Box`, for a
+    /// test pole that hands the soundscape to a real vanilla destructor.
+    pub(crate) fn rehome_to_vanilla_heap(this: u32) -> u32 {
+        let block = allocate_uninitialized();
+        unsafe { std::ptr::copy_nonoverlapping(this as *const u8, block as *mut u8, SOUNDSCAPE_WORDS * 4) };
+        assert!(SOUNDSCAPE_ALLOCATIONS.release(this as *const u32), "not a create()d soundscape");
+        drop(unsafe { Box::from_raw(this as *mut [u32; SOUNDSCAPE_WORDS]) });
+        block as u32
     }
 
     pub fn real_constructor(this: *const c_void) -> *const u32 {

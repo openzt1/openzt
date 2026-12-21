@@ -218,6 +218,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTAIMGR_BASE_WRAPPER_GUARDS", run: tests::ztaimgr::run_ztaimgr_base_wrapper_guards_test },
             RegisteredTest { name: "ZTAIMGR_BASE_WRAPPER_FORWARDING", run: tests::ztaimgr::run_ztaimgr_base_wrapper_forwarding_test },
         ]);
+        tests.push(RegisteredTest { name: "ZTSOUNDSCAPE_RUST_ALLOCATION_LIFECYCLE", run: tests::ztsoundscape::run_ztsoundscape_rust_allocation_lifecycle_test });
         #[cfg(debug_assertions)]
         tests.extend([RegisteredTest { name: "ZTSOUNDSCAPE_ORIGINAL_ROUTES_TO_TRAMPOLINE", run: tests::ztsoundscape::run_ztsoundscape_original_routes_to_trampoline_test }]);
         tests.extend([
@@ -582,6 +583,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTTANKFILTER_UPDATE_FIXTURE", run: tests::zttankfilter::run_zttankfilter_update_fixture_test },
             RegisteredTest { name: "ZTTANKFILTER_MAP_FIXTURE", run: tests::zttankfilter::run_zttankfilter_map_fixture_test },
             RegisteredTest { name: "BFMAP_LIVE", run: tests::bfmap::run_bfmap_live_test },
+            RegisteredTest { name: "ZTWORLDMGR_ALLOCATED_BY_RUST", run: tests::bfworldmgr::run_ztworldmgr_allocated_by_rust_test },
             RegisteredTest { name: "BFWORLDMGR_LOOKUPS_LIVE", run: tests::bfworldmgr::run_bfworldmgr_lookups_live_test },
             RegisteredTest { name: "BFWORLDMGR_TYPES_MUTATORS_LIVE", run: tests::bfworldmgr::run_bfworldmgr_types_mutators_live_test },
             RegisteredTest { name: "BFWORLDMGR_MEMBERSHIP_LIVE", run: tests::bfworldmgr::run_bfworldmgr_membership_live_test },

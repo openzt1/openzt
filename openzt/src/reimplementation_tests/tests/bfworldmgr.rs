@@ -2,7 +2,8 @@
 //! `membership_and_lifecycle.rs`, `registries_and_shows.rs`, `sweeps_and_placement.rs`,
 //! and `update_and_events.rs`) against real vanilla.
 //!
-//! - `BFWORLDMGR_DETOURS_ENABLED`: all 75 `BFWorldMgr` + `ZTWorldMgr` detours are installed.
+//! - `BFWORLDMGR_DETOURS_ENABLED`: all 77 `BFWorldMgr` + `ZTWorldMgr` detours are installed.
+//! - `ZTWORLDMGR_ALLOCATED_BY_RUST`: the game's own world manager was built by the `create` detour.
 //! - `BFWORLDMGR_LOOKUPS_LIVE`: compares `.vanilla()` vs `.hooked()` on the live `GLOBAL_ZTWorldMgr`
 //!   for `getType`, `getDefaultType`, `findTypes`, `getUnit`, `getEntity`, `getEntityReverse`, and
 //!   `verifyEntity`.
@@ -99,6 +100,30 @@ pub(crate) fn run_bfworldmgr_detours_enabled_test(failure_log: &mut Option<std::
         }
         true
     }
+}
+
+/// `ZTWORLDMGR_ALLOCATED_BY_RUST` - the game's own world manager came from the `Box` `create` detour and
+/// carries `ZTWorldMgr`'s vtable. No second manager is built: the destructor body clears the cheat list and
+/// other global registries, so tearing one down would damage the running game.
+pub(crate) fn run_ztworldmgr_allocated_by_rust_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    const ZTWORLDMGR_VTABLE: u32 = 0x0063_0cac;
+    let test_name = "ZTWORLDMGR_ALLOCATED_BY_RUST";
+    let mut failures: Vec<String> = Vec::new();
+
+    let manager = globals().ztworldmgr_ptr() as *const u32;
+    if manager.is_null() {
+        failures.push("there is no world manager".to_string());
+    } else {
+        if !crate::ztworld::mgr::WORLD_MGR_ALLOCATIONS.owns(manager) {
+            failures.push(format!("the world manager {manager:p} is not registered as Rust-owned"));
+        }
+        let vtable = get_from_memory::<u32>(manager as u32);
+        if vtable != ZTWORLDMGR_VTABLE {
+            failures.push(format!("vtable {vtable:#010x}, expected {ZTWORLDMGR_VTABLE:#010x}"));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
 }
 
 fn read_type_name_id(type_ptr: u32) -> i32 {
