@@ -9,7 +9,7 @@ use openzt_detour::generated::{
     bfentity::SET_WORLD_POS,
     bfworldmgr::{ADD_TRANSIENT, FIND_TYPES, GET_ENTITY, GET_ENTITY_REVERSE},
     zttankwall::{SET_BOTH_EDGES_FENCE, SET_LEFT_EDGE_FENCE, SET_MIDDLE_FENCE, SET_RIGHT_EDGE_FENCE, SET_WALL_HEIGHT},
-    ztmapview::{ADD_UNDO_ACTION, HAS_UNDO_ACTION, PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY_FROM_MAP},
+    ztmapview::{ADD_UNDO_ACTION, PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY_FROM_MAP},
     standalone::MEMMOVE,
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
     ztui_general::GET_MAPVIEW,
@@ -1982,7 +1982,7 @@ impl ZTTankExhibit {
         let map = Self::world_bfmap();
 
         let mapview = unsafe { GET_MAPVIEW.original()() } as u32;
-        if !low_byte_bool(unsafe { HAS_UNDO_ACTION.original()(mapview as *const u32, 3, 0) }) {
+        if !crate::leaf_queries::has_undo_action(mapview, 3, 0) {
             unsafe { CLEAR_TILE_TERRAIN.original()(map, 1) };
         }
         let mapview = unsafe { GET_MAPVIEW.original()() } as u32;

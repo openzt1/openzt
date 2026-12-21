@@ -193,6 +193,9 @@ mod ztpath;
 /// zttankfilter module reimplements `ZTTankFilter`, the scenery class that cleans a tank's water.
 mod zttankfilter;
 
+/// leaf_queries module reimplements small read-only vanilla functions (`ZTMapView::isUndoing`, `BFApp::getInstalledExpansion`, ...).
+mod leaf_queries;
+
 /// bfmap module reimplements `BFMap`'s movement rules: `getCollision`, `validateNotBlocked` and `validate`.
 mod bfmap;
 
@@ -476,6 +479,7 @@ mod zoo_init {
             ztpath::init();
             zttankfilter::init();
             bfmap::init();
+            leaf_queries::init();
             bfpathfinder::init();
             bfgoal::init();
             bfunit::init();

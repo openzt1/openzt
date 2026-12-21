@@ -228,7 +228,7 @@ pub(crate) fn run_ztshowmgr_init_show_params_test(failure_log: &mut Option<std::
     // no-shared-consts convention.
     let global_ztapp_rva: u32 = 0x00638154 - 0x400000;
     let ztapp_ptr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + global_ztapp_rva);
-    let expansion_2_installed = ztapp_ptr != 0 && unsafe { BFAPP_GET_INSTALLED_EXPANSION.original()(ztapp_ptr as *const u32, 2) };
+    let expansion_2_installed = ztapp_ptr != 0 && unsafe { BFAPP_GET_INSTALLED_EXPANSION.vanilla()(ztapp_ptr as *const u32, 2) };
     let threshold_names = [
         ("badTrick", 0x8),
         ("goodTrick", 0xc),

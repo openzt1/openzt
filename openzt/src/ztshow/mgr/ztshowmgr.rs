@@ -8,7 +8,6 @@ use crate::bfconfigfile;
 use crate::globals::get_module_base;
 use crate::util::get_from_memory;
 use crate::write_live;
-use openzt_detour::generated::bfapp::GET_INSTALLED_EXPANSION;
 use openzt_detour::generated::standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE};
 use openzt_detour::generated::ztshow::CLEAR_SHOW_SCRIPT_STATES;
 use openzt_detour::generated::ztshowscriptmgr::{LOAD as ZTSHOWSCRIPTMGR_LOAD, SAVE as ZTSHOWSCRIPTMGR_SAVE};
@@ -142,7 +141,7 @@ impl ZTShowMgr {
 
         let base = get_module_base("zoo.exe") as u32;
         let ztapp_ptr: u32 = get_from_memory(base + GLOBAL_ZTAPP_RVA);
-        let expansion_2_installed = ztapp_ptr != 0 && unsafe { GET_INSTALLED_EXPANSION.original()(ztapp_ptr as *const u32, 2) };
+        let expansion_2_installed = ztapp_ptr != 0 && crate::leaf_queries::installed_expansion(ztapp_ptr, 2);
 
         if expansion_2_installed
             && let Some(ini) = bfconfigfile::ini_compat::read_cfg("shows.cfg")

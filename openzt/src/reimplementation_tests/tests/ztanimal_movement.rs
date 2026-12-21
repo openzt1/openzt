@@ -694,7 +694,7 @@ fn make_random_fence(rng: &mut Lcg) -> u32 {
     for (offset, odds) in [(0x190u32, 5), (0x191, 5), (0x193, 2), (0x195, 2), (0x196, 2), (0x198, 2), (0x1a0, 2)] {
         save_to_memory(fence_type + offset, (rng.next() % odds == 0) as u8);
     }
-    let mut entity_vtable = vec![0u32; 0x60];
+    let entity_vtable = vec![0u32; 0x60];
     let entity_vtable = Box::leak(entity_vtable.into_boxed_slice());
     let fence = FakeObject::<class::ZtTankWall>::new().leak();
     save_to_memory(fence, entity_vtable.as_ptr() as u32);

@@ -22,7 +22,6 @@ use std::ffi::{CStr, c_void};
 
 use openzt_detour::{
     generated::{
-        bfapp::GET_INSTALLED_EXPANSION,
         bfconfigfile::{ATTEMPT_0, CONSTRUCTOR_2 as DEFAULT_CONFIG_CONSTRUCTOR, GET_INT, GET_INT_LIST, GET_STRING, GET_STRING_LIST, RELEASE},
         bfresource::FIND_0,
         bfscenariomgr::{ADD_GOAL, CLEAR_GOALS, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME},
@@ -383,7 +382,7 @@ fn choose_end(path: &[u8], has_expansion: impl Fn(u32) -> bool) -> EndChoice {
 
 unsafe fn has_installed_expansion(number: u32) -> bool {
     let app = unsafe { GET_APP.hooked()() };
-    unsafe { GET_INSTALLED_EXPANSION.hooked()(app, number) }
+    crate::leaf_queries::installed_expansion(app as u32, number)
 }
 
 unsafe fn expansion_entries() -> (u32, u32) {

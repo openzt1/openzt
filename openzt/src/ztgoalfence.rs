@@ -38,7 +38,7 @@ use openzt_detour::{
             FINISH_TASK as ZTMAINT_FINISH_TASK, FIND_FENCE_TO_FIX_ON_TILE as ZTMAINT_FIND_FENCE_TO_FIX_ON_TILE,
             GET_FENCE_LIST as ZTMAINT_GET_FENCE_LIST, IS_TARGETED as ZTMAINT_IS_TARGETED,
         },
-        ztstaff::{ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE, IS_INVALID_TILE as ZTSTAFF_IS_INVALID_TILE},
+        ztstaff::ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE,
     },
 };
 use openzt_detour_macro::detour_mod;
@@ -325,7 +325,7 @@ impl GoToFenceGoal {
             };
 
             for candidate in [tile, neighbor] {
-                if candidate == 0 || unsafe { ZTSTAFF_IS_INVALID_TILE.hooked()(maint as *const u32, candidate as *const u32) } {
+                if candidate == 0 || crate::leaf_queries::is_invalid_tile(maint, candidate) {
                     continue;
                 }
                 let mut distance = bfmap::distance_cartesian_squared(from, candidate)

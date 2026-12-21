@@ -1,5 +1,4 @@
 use openzt_detour::generated::{
-    bfapp::GET_INSTALLED_EXPANSION,
     standalone::OPERATOR_NEW,
     ztshowinfo::{ADD_SHOW, IS_STARTED, REMOVE_SHOW},
 };
@@ -193,7 +192,7 @@ pub(crate) fn find_pending_script_node(header: u32, unit_type_id: u32) -> Option
 /// `shows.cfg`, read only when Marine Mania is installed. `None` leaves the new entry's price at zero.
 fn default_show_admission() -> Option<f32> {
     let ztapp_ptr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + GLOBAL_ZTAPP_RVA);
-    if ztapp_ptr == 0 || !unsafe { GET_INSTALLED_EXPANSION.original()(ztapp_ptr as *const u32, 2) } {
+    if ztapp_ptr == 0 || !crate::leaf_queries::installed_expansion(ztapp_ptr, 2) {
         return None;
     }
     let ini = ini_compat::read_cfg("shows.cfg")?;

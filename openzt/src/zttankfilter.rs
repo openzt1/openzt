@@ -48,7 +48,7 @@ use openzt_detour::generated::{
         UPDATE_SOUND_VOLUMES, VERIFY_BUBBLES_POSITION,
     },
     ztgamemgr::{GET_DATE, SUBTRACT_CASH},
-    ztmapview::{ADD_UNDO_ACTION, IS_UNDOING, PREPARE_TO_DELETE_ENTITY},
+    ztmapview::{ADD_UNDO_ACTION, PREPARE_TO_DELETE_ENTITY},
     ztui_general::GET_MAPVIEW,
 };
 use openzt_detour_macro::detour_mod;
@@ -901,7 +901,7 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
                 let attached = world_entity(id);
                 if attached != 0 && is_tank_filter_type(type_of(attached)) && is_still_attached(attached, tank) {
                     let map_view = GET_MAPVIEW.hooked()() as u32;
-                    if map_view != 0 && !low_byte_bool(IS_UNDOING.hooked()(map_view as *const u32) as u32) {
+                    if map_view != 0 && crate::leaf_queries::is_undoing(map_view) == 0 {
                         return false;
                     }
                 }

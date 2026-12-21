@@ -97,6 +97,7 @@ mod detours {
         unsafe { ENTER_NEW_MONTH_DETOUR.call(this) }
     }
 
+    #[cfg(feature = "reimplementation-tests")]
     pub(super) fn call_real_update(this: *const u32) {
         unsafe { UPDATE_DETOUR.call(this) }
     }

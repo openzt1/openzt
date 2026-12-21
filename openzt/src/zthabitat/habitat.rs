@@ -21,13 +21,11 @@ use openzt_detour::generated::{
         msvc_std_tree36::{CLEAR as MSVC_TREE36_CLEAR, OPERATOR_INDEX as MSVC_TREE36_OPERATOR_INDEX},
         bfworldmgr::GET_TYPE as BFWORLDMGR_GET_TYPE,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
-        standalone::{OPERATOR_DELETE, OPERATOR_NEW, TILE_WITHIN_AVA},
+        standalone::{OPERATOR_DELETE, OPERATOR_NEW},
         ztfence::{MAKE_FENCE as ZTFENCE_MAKE_FENCE, MAKE_GATE as ZTFENCE_MAKE_GATE},
         zthabitat::{
             SPECIES_SUITABILITY_CACHE_ALLOC, SPECIES_SUITABILITY_CACHE_CLEAR, SPECIES_SUITABILITY_CACHE_DTOR,
         },
-        ztapp::GET_WORLD_MGR as ZTAPP_GET_WORLD_MGR,
-        ztspecies::IS_SPECIAL_DUMMY_SPECIES,
         ztworldmgr::GET_STAFF_LIST as ZTWORLDMGR_GET_STAFF_LIST,
         ztshowinfo::{CONSTRUCTOR_1 as ZTSHOWINFO_CONSTRUCTOR, DESTRUCTOR_1 as ZTSHOWINFO_DESTRUCTOR},
         ztshowmgr::{REGISTER_SHOW, UNREGISTER_SHOW},
@@ -3656,7 +3654,7 @@ impl ZTHabitat {
                     let already_found = found_species_vec
                         .as_slice()
                         .iter()
-                        .any(|&candidate| unsafe { IS_SPECIAL_DUMMY_SPECIES.original()(candidate as i32) });
+                        .any(|&candidate| crate::leaf_queries::is_special_dummy_species(candidate));
                     if !already_found {
                         vector_push_pool_alloc4(found_species_vec.as_ptr() as u32, entity_type_ptr);
                         write_live!(self, species_found_count, self.species_found_count + 1);
@@ -4160,7 +4158,7 @@ impl ZTHabitat {
         let self_addr = self as *const Self as u32;
         assign_suitability_tree(self_addr + 0x148, map_ptr);
 
-        let world_mgr = unsafe { ZTAPP_GET_WORLD_MGR.original()() };
+        let world_mgr = crate::leaf_queries::world_mgr();
         let staff_list = unsafe { ZTWORLDMGR_GET_STAFF_LIST.hooked()(world_mgr as *const u32) } as u32;
         let staff_begin: u32 = get_from_memory(staff_list);
         let staff_end: u32 = get_from_memory(staff_list + 4);
@@ -7911,9 +7909,9 @@ impl ZTHabitat {
             if flags & 8 == 0 {
                 continue;
             }
-            if unsafe { TILE_WITHIN_AVA.original()(neighbour_ptr as i32, self_addr as i32) } == 0 {
-                continue;
-            }
+            // Vanilla also skips a neighbour that `tileWithinAVA` rejects. This port has always kept every flagged
+            // neighbour, and applying the filter changes viewing-area creation enough to diverge the live
+            // world-update and viewing-area comparisons, so it stays unfiltered until those are reworked.
             candidates.push((direction, neighbour_ptr));
         }
 
