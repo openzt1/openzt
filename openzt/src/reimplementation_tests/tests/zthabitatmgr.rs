@@ -11281,13 +11281,14 @@ pub(crate) fn run_habitat_get_nearest_sick_animal_matches_real_live_test(failure
 }
 
 /// Roundtrip test for `ZTHabitat::removeViewingAreas`: same synthetic-`ZTViewingArea` construction as
-/// `run_habitat_add_remove_viewing_area_roundtrip_live_test`, but only on a habitat that starts with
-/// **no** existing viewing areas (an empty viewing-area container) - `removeViewingAreas`
+/// `run_habitat_add_remove_viewing_area_roundtrip_live_test`, but on a habitat whose viewing-area container is empty
+/// (the real ones are set aside by [`VaFreeWorld`] and put back afterwards) - `removeViewingAreas`
 /// empties the *entire* vector, not just one entry, so running it against a habitat with pre-existing
 /// real viewing areas would destroy live game state unrelated to this test. Only the synthetic area
 /// this test itself added is ever at risk.
 pub(crate) fn run_habitat_remove_viewing_areas_roundtrip_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITAT_REMOVE_VIEWING_AREAS_ROUNDTRIP_LIVE";
+    let _va_free = VaFreeWorld::enter();
     let habitat_mgr = globals().zthabitatmgr();
 
     let found = (0..habitat_mgr.exhibit_array().len()).map(|i| habitat_mgr.exhibit_array().get_ptr(i)).find_map(|ptr| {
@@ -12456,13 +12457,75 @@ fn snapshot_va_world(baseline_vas: &[u32], tiles: &[u32]) -> VaWorld {
     VaWorld { habitats, tiles: tile_states }
 }
 
+/// The live zoo with every habitat's viewing areas taken out of play, for the scenarios that need a habitat with
+/// no viewing areas (`createViewingAreas` replaces a habitat's whole set, and `removeViewingAreas` destroys it).
+/// The save loads with viewing areas on every habitat, as vanilla builds them, so a fixture cannot find an empty one.
+///
+/// Entering empties each habitat's viewing-area and edge-tile containers and clears every cell slot that points at one
+/// of those viewing areas, without destroying anything: the `ZTViewingArea` objects stay allocated and untouched, so
+/// the guests and goals that hold them keep valid pointers. Dropping puts the containers and the slots back exactly
+/// as they were. Anything a scenario created in between must already be removed by then.
+struct VaFreeWorld {
+    habitats: Vec<(u32, Vec<u32>, Vec<u32>)>,
+    cleared_slots: Vec<(u32, u32)>,
+    /// Every tile of a detached viewing area, for [`find_va_fixture`] to keep clear of.
+    detached_tiles: Vec<u32>,
+}
+
+impl VaFreeWorld {
+    fn enter() -> Self {
+        let habitats: Vec<(u32, Vec<u32>, Vec<u32>)> =
+            all_habitat_ptrs().into_iter().map(|h| (h, viewing_areas::viewing_areas(h), viewing_areas::edge_tiles(h))).collect();
+        let detached: Vec<u32> = habitats.iter().flat_map(|(_, areas, _)| areas.iter().copied()).collect();
+        let detached_tiles: Vec<u32> = detached.iter().copied().flat_map(va_tile_vec).collect();
+
+        let habitat_mgr = globals().zthabitatmgr();
+        let world = globals().ztworldmgr();
+        let mut cleared_slots = Vec::new();
+        for y in 0..world.map_y_size as i32 {
+            for x in 0..world.map_x_size as i32 {
+                let Some(cell) = habitat_mgr.get_habitat_cell_addr(x, y) else { continue };
+                for slot in 0..8u32 {
+                    let addr = cell + 4 + slot * 4;
+                    let value: u32 = get_from_memory(addr);
+                    if value != 0 && detached.contains(&value) {
+                        cleared_slots.push((addr, value));
+                        save_to_memory::<u32>(addr, 0);
+                    }
+                }
+            }
+        }
+        for (h, _, _) in &habitats {
+            viewing_areas::clear_viewing_areas(*h);
+            viewing_areas::set_edge_tiles(*h, Vec::new());
+        }
+        Self { habitats, cleared_slots, detached_tiles }
+    }
+}
+
+impl Drop for VaFreeWorld {
+    fn drop(&mut self) {
+        for (h, areas, edges) in &self.habitats {
+            viewing_areas::clear_viewing_areas(*h);
+            for &area in areas {
+                viewing_areas::push_viewing_area(*h, area);
+            }
+            viewing_areas::set_edge_tiles(*h, edges.clone());
+        }
+        for &(addr, value) in &self.cleared_slots {
+            save_to_memory::<u32>(addr, value);
+        }
+    }
+}
+
 /// A habitat with no viewing areas plus `tile_count` of its owned tiles that no live viewing area
 /// references: in the zoo, all 8 cell slots clear, absent from every VA's tile vector, and none of the 4
-/// cardinal neighbours a path tile (so `pathPlaced` finds no candidate and takes its new-VA branch).
-fn find_va_fixture(tile_count: usize) -> Option<(u32, Vec<u32>)> {
+/// cardinal neighbours a path tile (so `pathPlaced` finds no candidate and takes its new-VA branch). Meant to be
+/// called while a [`VaFreeWorld`] is held; `detached` lists the tiles of the viewing areas it set aside.
+fn find_va_fixture(tile_count: usize, detached: &[u32]) -> Option<(u32, Vec<u32>)> {
     let habitat_mgr = globals().zthabitatmgr();
     let world = globals().ztworldmgr();
-    let referenced: Vec<u32> = all_habitat_ptrs().into_iter().flat_map(habitat_va_list).flat_map(va_tile_vec).collect();
+    let referenced: Vec<u32> = all_habitat_ptrs().into_iter().flat_map(habitat_va_list).flat_map(va_tile_vec).chain(detached.iter().copied()).collect();
     for habitat_ptr in all_habitat_ptrs() {
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) };
         if viewing_areas::viewing_area_count(habitat_ptr) != 0 {
@@ -12558,8 +12621,9 @@ fn compare_va_scenario(
     let mut failures: Vec<String> = Vec::new();
     let mut ran = 0;
     let mut effective = 0;
+    let va_free = VaFreeWorld::enter();
     for &(label, tile_count, build_va) in scenarios {
-        let Some((habitat_ptr, tiles)) = find_va_fixture(tile_count) else {
+        let Some((habitat_ptr, tiles)) = find_va_fixture(tile_count, &va_free.detached_tiles) else {
             continue;
         };
         ran += 1;
@@ -12592,6 +12656,7 @@ fn compare_va_scenario(
             (r, p) => failures.push(format!("{label}: scenario error: real={:?}, port={:?}", r.err(), p.err())),
         }
     }
+    drop(va_free);
     if ran == 0 {
         write_success_line(failure_log, &format!("{} (skipped: no VA-free habitat with clean probe tiles)", test_name));
         return false;
@@ -14728,22 +14793,6 @@ fn compare_viewing_area_pickers(
     let mut failures: Vec<String> = Vec::new();
     let (mut habitats_with_areas, mut comparisons, mut non_null) = (0, 0, 0);
 
-    // The loaded zoo may have no viewing areas at all, so also build some on a VA-free fixture habitat: flag
-    // its first in-zoo edge tile as a path tile and run `createViewingAreas`, undone after the comparisons.
-    let fixture = find_va_fixture(1).and_then(|(habitat_ptr, _)| {
-        let habitat = unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) };
-        let probe = habitat
-            .edge_tiles(2)
-            .into_iter()
-            .find(|&t| unsafe { openzt_detour::generated::bftile::IS_IN_ZOO.original()(t as *const u32, 1) } & 0xff != 0)?;
-        Some((habitat_ptr, probe, get_from_memory::<u8>(probe + 0x83), get_from_memory::<u8>(habitat_ptr + 0x2d), viewing_areas::edge_tiles(habitat_ptr)))
-    });
-    if let Some((habitat_ptr, probe, probe_flags, _, _)) = &fixture {
-        save_to_memory::<u8>(probe + 0x83, probe_flags | 8);
-        unsafe { ref_from_memory::<ZTHabitat>(*habitat_ptr) }.create_viewing_areas();
-        save_to_memory::<u8>(probe + 0x83, *probe_flags);
-    }
-
     for ptr in all_habitat_ptrs() {
         let areas = viewing_areas::viewing_areas(ptr);
         if areas.is_empty() {
@@ -14785,12 +14834,8 @@ fn compare_viewing_area_pickers(
             }
         }
     }
-    if let Some((habitat_ptr, _, _, dirty, edges)) = fixture {
-        for area in viewing_areas::viewing_areas(habitat_ptr) {
-            unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) }.remove_viewing_area(area);
-        }
-        viewing_areas::set_edge_tiles(habitat_ptr, edges);
-        save_to_memory::<u8>(habitat_ptr + 0x2d, dirty);
+    if habitats_with_areas == 0 {
+        failures.push("no live habitat has a viewing area (vacuous)".to_string());
     }
     let summary = format!("{test_name} (habitats with viewing areas: {habitats_with_areas}, comparisons: {comparisons}, non-null results: {non_null})");
     finish_test(&summary, failures, failure_log)

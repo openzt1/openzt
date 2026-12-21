@@ -7857,8 +7857,8 @@ impl ZTHabitat {
     ///
     /// Early-returns if `tile_ptr` isn't actually in the zoo (real vanilla `BFTile::isInZoo`, called
     /// through). Otherwise gathers up to 4 candidate cardinal neighbours ([`get_neighbour_ptr`]) that are
-    /// themselves path tiles and within an existing viewing area (`generated.rs`'s `standalone::TILE_WITHIN_AVA`,
-    /// called through) - as a plain `Vec<(Direction, u32)>` local scratch (real vanilla backs the equivalent
+    /// themselves path tiles and within an existing viewing area of `self` ([`crate::leaf_queries::tile_within_ava`])
+    /// - as a plain `Vec<(Direction, u32)>` local scratch (real vanilla backs the equivalent
     /// local list with its own small-object allocator; this is pure per-call scratch nothing else reads, so
     /// a plain Rust `Vec` carries no cross-allocator risk, same reasoning as [`ZTHabitatMgr::can_find_path`]'s
     /// own BFS frontier).
@@ -7900,9 +7900,9 @@ impl ZTHabitat {
             if flags & 8 == 0 {
                 continue;
             }
-            // Vanilla also skips a neighbour that `tileWithinAVA` rejects. This port has always kept every flagged
-            // neighbour, and applying the filter changes viewing-area creation enough to diverge the live
-            // world-update and viewing-area comparisons, so it stays unfiltered until those are reworked.
+            if !crate::leaf_queries::tile_within_ava(neighbour_ptr, self_addr) {
+                continue;
+            }
             candidates.push((direction, neighbour_ptr));
         }
 

@@ -1357,7 +1357,13 @@ fn compare_three_poles(
     for (pole, name) in [(1usize, "port"), (2, "hooked")] {
         if snapshots[0] != snapshots[pole] {
             let first = snapshots[0].iter().zip(&snapshots[pole]).position(|(a, b)| a != b);
-            failures.push(format!("{label}: state differs from real for {name} (first differing snapshot byte {first:?})"));
+            let state_len = (0x290u32..0x3b4).len();
+            let tail = |pole: usize| String::from_utf8_lossy(&snapshots[pole][state_len.min(snapshots[pole].len())..]).into_owned();
+            failures.push(format!(
+                "{label}: state differs from real for {name} (first differing snapshot byte {first:?}; tail real {:?}, {name} {:?})",
+                tail(0),
+                tail(pole)
+            ));
         }
     }
     logs.swap_remove(0)
@@ -1775,6 +1781,16 @@ pub(crate) fn run_ztanimal_reproduce_check_live_test(failure_log: &mut Option<st
     let habitats: Vec<u32> = std::iter::once(0).chain(Some(live_habitat).filter(|&h| h != 0)).collect();
     let base = super::ztanimal::base();
     let period: i32 = get_from_memory(base + 0x0023_9454);
+    // A habitat whose characteristics are dirty recalculates on the first query the check makes, which draws from the
+    // shared RNG and clears the flag, so only the first pole would see the draw. Settle it before the poles run.
+    let rng_address = base + 0x0023_8060;
+    let settle_seed: u32 = get_from_memory(rng_address);
+    let settled = habitats.iter().filter(|&&h| h != 0 && get_from_memory::<u8>(h + 0x2d) != 0).count();
+    for &h in habitats.iter().filter(|&&h| h != 0 && get_from_memory::<u8>(h + 0x2d) != 0) {
+        unsafe { crate::util::ref_from_memory::<crate::zthabitat::habitat::ZTHabitat>(h) }.recalculate_characteristics();
+    }
+    save_to_memory(rng_address, settle_seed);
+    let test_name = &format!("{test_name} (settled dirty habitats: {settled})")[..];
     let mut rng = Lcg(0x7e90);
     for &ty in &types {
         let happy_at: i32 = get_from_memory(ty + 0x378);

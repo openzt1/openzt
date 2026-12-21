@@ -5790,6 +5790,7 @@ pub(crate) fn run_ztworldmgr_real_zoo_update_and_membership_live_test(failure_lo
 
     let test_name = "ZTWORLDMGR_REAL_ZOO_UPDATE_AND_MEMBERSHIP_LIVE";
     let mut failures = Vec::new();
+    let _silenced = crate::ambients::live_support::SilencedAmbients::new();
 
     let baseline = match world_snapshot::try_capture() {
         Ok(s) => s,

@@ -336,6 +336,10 @@ impl Ambients {
     /// A miss (empty vector, or no band contains `level`) is a silent no-op, vanilla-faithfully; no null
     /// guard on the group pointer either, matching the `.asm`'s unconditional `[ESI]` deref.
     pub fn play(&self, delta: i32, level: i32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if live_support::play_is_silenced() {
+            return;
+        }
         let mut p = self.groups_begin;
         while p != self.groups_end {
             let group = unsafe { &*(get_from_memory::<u32>(p) as *const AmbientsGroup) };
@@ -704,9 +708,35 @@ pub fn init() {
 /// Live-comparison test support for `reimplementation_tests`.
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
-    use std::ffi::c_void;
+    use std::{
+        ffi::c_void,
+        sync::atomic::{AtomicBool, Ordering},
+    };
 
     use super::*;
+
+    static PLAY_SILENCED: AtomicBool = AtomicBool::new(false);
+
+    pub(super) fn play_is_silenced() -> bool {
+        PLAY_SILENCED.load(Ordering::Relaxed)
+    }
+
+    /// Makes [`Ambients::play`] do nothing until the guard drops. Playing an ambient reaches the sound manager, whose
+    /// random draws depend on what the audio device is doing at that moment, so a real-vs-port comparison of anything
+    /// that updates a viewing area with guests cannot be bit-for-bit while ambients play.
+    pub(crate) struct SilencedAmbients(bool);
+
+    impl SilencedAmbients {
+        pub(crate) fn new() -> Self {
+            Self(PLAY_SILENCED.swap(true, Ordering::Relaxed))
+        }
+    }
+
+    impl Drop for SilencedAmbients {
+        fn drop(&mut self) {
+            PLAY_SILENCED.store(self.0, Ordering::Relaxed);
+        }
+    }
 
     /// `(name, is_enabled)` per detour - see `ambients_detours::status`.
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
