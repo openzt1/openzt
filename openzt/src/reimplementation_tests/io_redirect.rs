@@ -13,6 +13,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
+use std::sync::OnceLock;
 
 use openzt_detour::generated::standalone::{DEALLOCATE, FSEEK, FTELL, WRITE_BYTES_TO_FILE};
 use openzt_detour_macro::detour_mod;
@@ -29,6 +30,64 @@ thread_local! {
     static TARGET_FILE: Cell<Option<usize>> = const { Cell::new(None) };
     static CAPTURE_CURSOR: RefCell<(Vec<u8>, usize)> = const { RefCell::new((Vec::new(), 0)) };
     static REPLAY_CURSOR: RefCell<(Vec<u8>, usize)> = const { RefCell::new((Vec::new(), 0)) };
+}
+
+/// One captured write: where it landed in the stream, its length, and the return addresses above it.
+pub struct WriteRecord {
+    pub offset: usize,
+    pub length: usize,
+    pub callers: [usize; 3],
+}
+
+thread_local! {
+    static WRITE_LOG: RefCell<Option<Vec<WriteRecord>>> = const { RefCell::new(None) };
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn RtlCaptureStackBackTrace(skip: u32, count: u32, frames: *mut *const c_void, hash: *mut u32) -> u16;
+}
+
+/// Records every write of the following captures until [`take_write_log`].
+pub fn begin_write_log() {
+    WRITE_LOG.with(|log| *log.borrow_mut() = Some(Vec::new()));
+}
+
+/// Stops recording and returns the records.
+pub fn take_write_log() -> Vec<WriteRecord> {
+    WRITE_LOG.with(|log| log.borrow_mut().take()).unwrap_or_default()
+}
+
+/// Marks a caller inside our own DLL, stored relative to its base: the DLL moves from run to run.
+const OWN_MODULE: usize = 0x8000_0000;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetModuleHandleExA(flags: u32, address: *const c_void, module: *mut usize) -> i32;
+}
+
+fn stable_address(address: usize) -> usize {
+    const FROM_ADDRESS_UNCHANGED_REFCOUNT: u32 = 0x4 | 0x2;
+    static OWN_RANGE: OnceLock<usize> = OnceLock::new();
+    let base = *OWN_RANGE.get_or_init(|| {
+        let mut module = 0;
+        unsafe { GetModuleHandleExA(FROM_ADDRESS_UNCHANGED_REFCOUNT, stable_address as *const c_void, &mut module) };
+        module
+    });
+    let mut owner = 0;
+    unsafe { GetModuleHandleExA(FROM_ADDRESS_UNCHANGED_REFCOUNT, address as *const c_void, &mut owner) };
+    if owner == base && base != 0 { OWN_MODULE | (address - base) } else { address }
+}
+
+fn log_write(offset: usize, length: usize) {
+    WRITE_LOG.with(|log| {
+        if let Some(records) = log.borrow_mut().as_mut() {
+            let mut frames = [std::ptr::null::<c_void>(); 3];
+            // Skips this function and the detour itself, so the first frame is the writer.
+            unsafe { RtlCaptureStackBackTrace(3, frames.len() as u32, frames.as_mut_ptr(), std::ptr::null_mut()) };
+            records.push(WriteRecord { offset, length, callers: frames.map(|frame| stable_address(frame as usize)) });
+        }
+    });
 }
 
 fn matches_target(file_ptr: usize) -> bool {
@@ -128,6 +187,7 @@ mod detours {
                 let mut cursor = cursor.borrow_mut();
                 let (buf, pos) = &mut *cursor;
                 let end = *pos + total;
+                log_write(*pos, total);
                 if end > buf.len() {
                     buf.resize(end, 0);
                 }

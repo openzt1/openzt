@@ -47,6 +47,8 @@ import check_detour_reentry as base  # noqa: E402
 # (file, kind, FunctionDef name) -> why it is not a self-comparison. Line numbers are left out so edits do not
 # invalidate an entry; an entry that matches nothing is reported and fails the run.
 ALLOWLIST = {
+    # Installed by `install_remaining_ports` in a trace process; a vanilla trace is meant to reach vanilla.
+    ("openzt/src/reimplementation_tests/sim_trace.rs", "uninstalled", "START"): "the trace starts the game on either side",
     ("openzt/src/reimplementation_tests/tests/ztfence.rs", "uninstalled", "TILE_TO_WORLD"):
         "computes a fixture's position, shared by both poles; vanilla is what is wanted",
     ("openzt/src/reimplementation_tests/tests/ztgoalgawk.rs", "uninstalled", "ZTGAMEMGR_GET_DATE"):
@@ -208,6 +210,8 @@ class Resolver:
 USE_STMT_RE = re.compile(r"\buse\s+([^;]+);", re.S)
 CALL_RE = re.compile(r"(?<![\w.])((?:\w+\s*::\s*)*)((?:init|install|setup|register)\w*)\s*\(")
 HARNESS_ENTRY = ("reimplementation_tests",)
+# Installs only in an `OPENZT_SIM_TRACE` process, which runs no tests, so the battery never has these hooks.
+NOT_IN_BATTERY = {"install_remaining_ports"}
 
 
 class Modules:
@@ -300,6 +304,8 @@ class Modules:
                     continue
                 segs = tuple(x for x in re.split(r"\s*::\s*", m.group(1)) if x)
                 name = m.group(2)
+                if name in NOT_IN_BATTERY:
+                    continue
                 target = self.resolve(segs, here)
                 if target is None:
                     continue

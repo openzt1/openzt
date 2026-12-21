@@ -51,6 +51,13 @@ pub(crate) mod type_snapshot;
 #[cfg(target_os = "windows")]
 mod io_redirect;
 
+/// Fixed-step determinism runner that takes the battery's place when `OPENZT_SIM_TRACE` is set.
+#[cfg(target_os = "windows")]
+mod sim_trace;
+
+#[cfg(target_os = "windows")]
+mod draw_trace;
+
 /// Fills fresh `operator_new` blocks with a known byte while a live test asks for it.
 #[cfg(target_os = "windows")]
 pub(crate) mod alloc_poison;
@@ -322,6 +329,10 @@ pub fn init() {
         // `<FN>.original()` directly, which keeps reaching real vanilla in debug builds regardless of
         // hook state.
         crate::zthabitatmgr::init();
+
+        if sim_trace::requested() {
+            sim_trace::install_remaining_ports();
+        }
 
         // Switches ports off for the whole process (`OPENZT_DETOURS_OFF`) and restricts split loaders to some sections
         // (`OPENZT_SECTIONS`) before vanilla boot loads the types - how a vanilla baseline snapshot is taken from a build

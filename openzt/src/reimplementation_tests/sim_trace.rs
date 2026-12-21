@@ -1,0 +1,307 @@
+//! Determinism runner (`orchestrator/plans/standalone-and-accuracy-plan.md`, phase 1): loads a zoo, steps
+//! `ZTApp::updateSim` with a fixed delta from a pinned RNG state, and records the RNG state and the world's save stream
+//! after every tick. Replaces the test battery in a process that has `OPENZT_SIM_TRACE` (an output directory) set.
+//! `openzt/scripts/sim_trace.py` launches the runs and compares their traces.
+//!
+//! - `OPENZT_SIM_TICKS` (default 200), `OPENZT_SIM_DT` (ms per tick, default 55), `OPENZT_SIM_SEED`
+//! - `OPENZT_SIM_SAVE_EVERY` (default 1): capture only every N ticks, to check that capturing changes nothing
+//! - `OPENZT_SIM_DUMP` (comma-separated ticks): also write those ticks' stream and write records
+//! - `OPENZT_TEST_ZOO`: the save to load
+//! - `OPENZT_SIM_DRAWS=1`: log every RNG write made during a tick to `draws.tsv` (see `draw_trace`)
+//! - `OPENZT_SIM_MASK`: file of write-site addresses (hex, one per line) whose bytes are zeroed before hashing
+//! - `OPENZT_SIM_REAL_CLOCK=1`: leave the clocks alone instead of advancing them by the delta per tick
+//! - `OPENZT_DETOURS_OFF=*,!resource_manager,!reimplementation_tests` gives a vanilla run
+
+use std::{
+    collections::HashSet,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        OnceLock,
+    },
+};
+
+use openzt_detour::generated::{
+    standalone::{FCLOSE, FOPEN},
+    ztgamemgr::START,
+    ztworldmgr::SAVE,
+};
+use retour::GenericDetour;
+use windows::{
+    core::s,
+    Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA},
+};
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    safe fn GetCurrentThreadId() -> u32;
+}
+
+use super::{battery::detour_zoo_main::run_load_live_zoo, draw_trace, io_redirect};
+use crate::{
+    globals::globals,
+    util::{get_from_memory, save_to_memory},
+};
+
+/// The clock the game thread sees once [`pin_clock`] has run.
+static VIRTUAL_MS: AtomicU32 = AtomicU32::new(0);
+static GAME_THREAD: AtomicU32 = AtomicU32::new(0);
+
+type Clock = unsafe extern "system" fn() -> u32;
+
+static TICK_COUNT: OnceLock<GenericDetour<Clock>> = OnceLock::new();
+static TIME_GET_TIME: OnceLock<GenericDetour<Clock>> = OnceLock::new();
+
+/// Other threads (sound, the OS) keep the real clock: they would hang on one that only moves between ticks.
+fn read_clock(detour: &OnceLock<GenericDetour<Clock>>) -> u32 {
+    if GetCurrentThreadId() == GAME_THREAD.load(Ordering::Relaxed) {
+        VIRTUAL_MS.load(Ordering::Relaxed)
+    } else {
+        unsafe { detour.get().expect("set before it is enabled").call() }
+    }
+}
+
+unsafe extern "system" fn tick_count() -> u32 {
+    read_clock(&TICK_COUNT)
+}
+
+unsafe extern "system" fn time_get_time() -> u32 {
+    read_clock(&TIME_GET_TIME)
+}
+
+/// Calendar time matters too: a zoo load reseeds the RNG from `time(NULL)`.
+type Calendar = unsafe extern "system" fn(*mut SystemTime);
+
+static SYSTEM_TIME: OnceLock<GenericDetour<Calendar>> = OnceLock::new();
+static LOCAL_TIME: OnceLock<GenericDetour<Calendar>> = OnceLock::new();
+
+/// `SYSTEMTIME`.
+#[repr(C)]
+struct SystemTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    milliseconds: u16,
+}
+
+fn read_calendar(detour: &OnceLock<GenericDetour<Calendar>>, out: *mut SystemTime) {
+    if GetCurrentThreadId() != GAME_THREAD.load(Ordering::Relaxed) {
+        return unsafe { detour.get().expect("set before it is enabled").call(out) };
+    }
+    let ms = VIRTUAL_MS.load(Ordering::Relaxed);
+    // Monday 1 October 2001, from noon; a trace covers far less than the twelve hours left in the day.
+    let now = SystemTime {
+        year: 2001,
+        month: 10,
+        day_of_week: 1,
+        day: 1,
+        hour: 12 + (ms / 3_600_000 % 12) as u16,
+        minute: (ms / 60_000 % 60) as u16,
+        second: (ms / 1000 % 60) as u16,
+        milliseconds: (ms % 1000) as u16,
+    };
+    unsafe { out.write(now) };
+}
+
+unsafe extern "system" fn system_time(out: *mut SystemTime) {
+    read_calendar(&SYSTEM_TIME, out)
+}
+
+unsafe extern "system" fn local_time(out: *mut SystemTime) {
+    read_calendar(&LOCAL_TIME, out)
+}
+
+fn pin_calendar() -> Result<(), String> {
+    for (name, slot, replacement) in [(s!("GetSystemTime"), &SYSTEM_TIME, system_time as Calendar), (s!("GetLocalTime"), &LOCAL_TIME, local_time as Calendar)] {
+        unsafe {
+            let module = LoadLibraryA(s!("kernel32.dll")).map_err(|error| error.to_string())?;
+            let address = GetProcAddress(module, name).ok_or("calendar function not found")?;
+            let original: Calendar = std::mem::transmute(address);
+            let detour = GenericDetour::new(original, replacement).map_err(|error| error.to_string())?;
+            let _ = slot.set(detour);
+            slot.get().expect("just set").enable().map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn pin_clock() -> Result<(), String> {
+    const START_MS: u32 = 1_000_000;
+    VIRTUAL_MS.store(START_MS, Ordering::Relaxed);
+    GAME_THREAD.store(GetCurrentThreadId(), Ordering::Relaxed);
+    for (library, name, slot, replacement) in [
+        (s!("kernel32.dll"), s!("GetTickCount"), &TICK_COUNT, tick_count as Clock),
+        (s!("winmm.dll"), s!("timeGetTime"), &TIME_GET_TIME, time_get_time as Clock),
+    ] {
+        unsafe {
+            let module = LoadLibraryA(library).map_err(|error| error.to_string())?;
+            let address = GetProcAddress(module, name).ok_or("clock function not found")?;
+            let original: Clock = std::mem::transmute(address);
+            let detour = GenericDetour::new(original, replacement).map_err(|error| error.to_string())?;
+            let _ = slot.set(detour);
+            slot.get().expect("just set").enable().map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// The one LCG state vanilla's inlined `rand()` steps.
+const GAME_RNG: u32 = 0x0063_8060;
+
+fn directory() -> Option<PathBuf> {
+    std::env::var_os("OPENZT_SIM_TRACE").map(PathBuf::from)
+}
+
+pub(crate) fn requested() -> bool {
+    directory().is_some()
+}
+
+/// The ports `lib.rs` installs that the battery does not, so that a ported run is the shipped build's set.
+pub(super) fn install_remaining_ports() {
+    crate::ztadvterrainmgr::init();
+    crate::ztgamemgr::init();
+    crate::ztworldmgr::init();
+    crate::ztresearch::init();
+    crate::ztmarketing::init();
+    crate::ztthoughtmgr::init();
+    crate::ztmegatilemgr::init();
+    crate::ztawardmgr::init();
+}
+
+fn number(name: &str, default: u32) -> u32 {
+    std::env::var(name).ok().and_then(|value| value.trim().parse().ok()).unwrap_or(default)
+}
+
+fn hash(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// The world's save stream, into memory. Unlike `ZTUI::gameopts::saveGame` this keeps the transient entities:
+/// removing them does not restore them all, so capturing would change the run. The RNG state is put back afterwards.
+fn capture_save(log: bool) -> Result<(Vec<u8>, Vec<io_redirect::WriteRecord>), String> {
+    let world = globals().ztworldmgr_ptr() as *const u32;
+    let seed: u32 = get_from_memory(GAME_RNG);
+    // A real handle, so anything that writes around the redirected function lands nowhere.
+    let file = unsafe { FOPEN.original()(c"NUL".as_ptr() as u32, c"wb".as_ptr()) };
+    if file.is_null() {
+        return Err("fopen(NUL) failed".to_string());
+    }
+    let mask = masked_sites();
+    if log || !mask.is_empty() {
+        io_redirect::begin_write_log();
+    }
+    io_redirect::begin_capture_for(file as usize);
+    let saved = unsafe { SAVE.hooked()(world, file) };
+    let mut bytes = io_redirect::end_capture();
+    let records = io_redirect::take_write_log();
+    unsafe { FCLOSE.original()(file) };
+    save_to_memory(GAME_RNG, seed);
+    for record in records.iter().filter(|record| mask.contains(&record.callers[0])) {
+        if let Some(field) = bytes.get_mut(record.offset..record.offset + record.length) {
+            field.fill(0);
+        }
+    }
+    if saved { Ok((bytes, records)) } else { Err("ZTWorldMgr::save failed".to_string()) }
+}
+
+/// Call sites that write bytes which differ between two loads of one file (uninitialised memory, pointers).
+fn masked_sites() -> &'static HashSet<usize> {
+    static SITES: OnceLock<HashSet<usize>> = OnceLock::new();
+    SITES.get_or_init(|| {
+        let text = std::env::var_os("OPENZT_SIM_MASK").and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default();
+        text.lines().filter_map(|line| usize::from_str_radix(line.trim().trim_start_matches("0x"), 16).ok()).collect()
+    })
+}
+
+fn dump(directory: &Path, tick: u32, bytes: &[u8], records: &[io_redirect::WriteRecord]) -> std::io::Result<()> {
+    fs::write(directory.join(format!("tick{tick}.bin")), bytes)?;
+    let mut lines = String::new();
+    for record in records {
+        let [a, b, c] = record.callers;
+        lines.push_str(&format!("{}\t{}\t{a:#x}\t{b:#x}\t{c:#x}\n", record.offset, record.length));
+    }
+    fs::write(directory.join(format!("tick{tick}.writes.tsv")), lines)
+}
+
+fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<(), String> {
+    let ticks = number("OPENZT_SIM_TICKS", 200);
+    let delta = number("OPENZT_SIM_DT", 55);
+    let seed = number("OPENZT_SIM_SEED", 0x1234_5678);
+    let save_every = number("OPENZT_SIM_SAVE_EVERY", 1).max(1);
+    let dumps: Vec<u32> = std::env::var("OPENZT_SIM_DUMP").unwrap_or_default().split(',').filter_map(|tick| tick.trim().parse().ok()).collect();
+
+    // Before the load, so that timestamps it takes come from the same clock the ticks do.
+    if std::env::var_os("OPENZT_SIM_REAL_CLOCK").is_none() {
+        pin_clock()?;
+        pin_calendar()?;
+    }
+    // The load draws too (countdowns the save does not hold), so it starts from the pinned state as well.
+    save_to_memory(GAME_RNG, seed);
+    let draws = std::env::var_os("OPENZT_SIM_DRAWS").is_some();
+    if draws {
+        // The load's draws are logged as tick 0.
+        draw_trace::arm(GAME_RNG);
+        draw_trace::set_tick(Some(0));
+    }
+    let loaded = run_load_live_zoo(&mut None);
+    draw_trace::set_tick(None);
+    if !loaded {
+        return Err("the zoo did not load".to_string());
+    }
+    // `updateSim` does nothing while the game is stopped or the app is paused.
+    let manager = globals().ztgamemgr_ptr() as u32;
+    // The UI starts the game after a load; `LOAD_FILE` alone does not.
+    if get_from_memory::<u8>(manager + 4) == 0 {
+        unsafe { START.hooked()(manager as i32) };
+    }
+    let started: u8 = get_from_memory(manager + 4);
+    let paused: u8 = get_from_memory(app + 0x440);
+    if started == 0 || paused != 0 {
+        return Err(format!("the simulation is not running after the load (started {started}, paused {paused})"));
+    }
+    save_to_memory(GAME_RNG, seed);
+
+    let io_error = |error: std::io::Error| error.to_string();
+    let mut trace = fs::File::create(directory.join("trace.tsv")).map_err(io_error)?;
+    for tick in 0..=ticks {
+        if tick > 0 {
+            VIRTUAL_MS.fetch_add(delta, Ordering::Relaxed);
+            if draws {
+                draw_trace::set_tick(Some(tick));
+            }
+            step(delta);
+            draw_trace::set_tick(None);
+        }
+        if tick % save_every != 0 && tick != ticks && !dumps.contains(&tick) {
+            continue;
+        }
+        let rng: u32 = get_from_memory(GAME_RNG);
+        let (bytes, records) = capture_save(dumps.contains(&tick))?;
+        writeln!(trace, "{tick}\t{rng:08x}\t{}\t{:016x}", bytes.len(), hash(&bytes)).map_err(io_error)?;
+        if dumps.contains(&tick) {
+            dump(directory, tick, &bytes, &records).map_err(io_error)?;
+        }
+    }
+    if draws {
+        fs::write(directory.join("draws.tsv"), draw_trace::report()).map_err(io_error)?;
+    }
+    Ok(())
+}
+
+/// Runs the whole trace from inside the first `updateSim` call and ends the process. `step` runs one tick.
+pub(super) fn run_and_exit(app: u32, mut step: impl FnMut(u32)) -> ! {
+    let directory = directory().expect("only called when requested");
+    let result = fs::create_dir_all(&directory).map_err(|error| error.to_string()).and_then(|()| run_ticks(&directory, app, &mut step));
+    let (status, code) = match result {
+        Ok(()) => ("ok".to_string(), 0),
+        Err(error) => (error, 1),
+    };
+    let _ = fs::write(directory.join("status.txt"), status);
+    std::process::exit(code);
+}
