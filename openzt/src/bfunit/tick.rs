@@ -18,7 +18,7 @@ use openzt_detour::generated::{
         CLEAR_BS as BFENTITY_CLEAR_BS, CLEAR_BSAND_QUEUE as BFENTITY_CLEAR_BS_AND_QUEUE, GET_GRID_POS as BFENTITY_GET_GRID_POS,
         SET_BS as BFENTITY_SET_BS, SET_QUEUED_CALL as BFENTITY_SET_QUEUED_CALL,
     },
-    bfmap::GET_NEAREST_DIRECTION_1 as BFMAP_GET_NEAREST_DIRECTION,
+    
     bfunit::{
         ABORT_GOAL, CHECK_DONE, CHECK_DONE_SUB, DECIDE, DECIDE_SUB, GET_NEXT_POS, GOAL_SET, INTO_NEW_TILE, INVALIDATE_TARGET, PICK_DEST, REACHED_DESTINATION,
         RUN_BEHAVIOR_SET, STOP_EVERYTHING, UPDATE_GOALS, UPDATE_POSITION, UPDATE_SUB_GOALS,
@@ -27,7 +27,8 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use super::{bfunit_offsets, map, movement::MoveMod, BFUnit, GLOBAL_ZTAIMGR, MOVE_MODE_3D_PATH, MOVE_MODE_PATH, POSITION};
+use super::{bfunit_offsets, movement::MoveMod, BFUnit, GLOBAL_ZTAIMGR, MOVE_MODE_3D_PATH, MOVE_MODE_PATH, POSITION};
+use crate::bfmap;
 use crate::{
     bfentity::new_owned_name,
     util::{get_from_memory, low_byte_bool, virtual_method},
@@ -91,7 +92,7 @@ fn next_step(position: [i32; 3], destination: [i32; 3], step: u32) -> ([i32; 3],
 
 /// `FILD`, `FSQRT` and a truncating store on the x87 stack, at whatever precision the FPU is set to, keeping the low
 /// dword.
-pub(super) fn truncated_sqrt(value: i32) -> u32 {
+pub(crate) fn truncated_sqrt(value: i32) -> u32 {
     let mut root: i64 = 0;
     unsafe {
         std::arch::asm!(
@@ -286,7 +287,7 @@ impl BFUnit {
     pub fn get_next_pos(self, out: u32, direction_out: u32, step: u32) {
         let (next, delta) = next_step(self.read(POSITION), self.read(bfunit_offsets::DESTINATION), step);
         crate::util::save_to_memory(out, next);
-        let direction = unsafe { BFMAP_GET_NEAREST_DIRECTION.hooked()(map() as u32, 0, delta.as_ptr()) };
+        let direction = bfmap::nearest_direction_of_offset(delta[0], delta[1]);
         crate::util::save_to_memory(direction_out, direction);
     }
 

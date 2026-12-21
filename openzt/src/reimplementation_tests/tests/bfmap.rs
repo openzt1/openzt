@@ -51,7 +51,7 @@ fn compare<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &s
 }
 
 /// Up to `limit` units of the kind `type_check_rva` selects, as `(unit, tile x, tile y)`.
-fn live_units(limit: usize, type_check_rva: u32) -> Vec<(u32, i32, i32)> {
+pub(super) fn live_units(limit: usize, type_check_rva: u32) -> Vec<(u32, i32, i32)> {
     let world = globals().ztworldmgr();
     let type_arg = get_module_base("zoo.exe") as u32 + type_check_rva;
     let mut units = Vec::new();

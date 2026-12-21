@@ -27,7 +27,7 @@ use openzt_detour::{
     generated::{
     bfcoggoal::SET as BFCOGGOAL_SET,
     bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE, INIT_STATUS_VARS as BFENTITY_INIT_STATUS_VARS, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
-    bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION, GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR},
+    
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     bfapp::LOAD_STRING,
     bfentity::{CREATE_NAME as BFENTITY_CREATE_NAME, SET_BS},
@@ -63,6 +63,7 @@ use tracing::error;
 
 use building_list::BuildingList;
 
+use crate::bfmap;
 use crate::{
     bfunit::{BFUnit, MoveMod},
     bfunit::{BF_UNIT_SIZE, MOVE_MODE_3D_PATH, MOVE_MODE_PATH},
@@ -518,7 +519,7 @@ impl ZTUnit {
         }
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
         let direction: u32 = get_from_memory(habitat + HABITAT_GATE_DIRECTION_OFFSET);
-        let neighbour = unsafe { BFMAP_GET_NEIGHBOR.hooked()((world + 8) as *const u32, tile as *const u32, direction) };
+        let neighbour = bfmap::get_neighbor(world + 8, tile, direction);
         if neighbour == 0 {
             0
         } else {
@@ -1402,7 +1403,7 @@ impl ZTUnit {
             return on_tile;
         }
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
-        let neighbour = unsafe { BFMAP_GET_NEIGHBOR.hooked()((world + 8) as *const u32, tile as *const u32, direction) };
+        let neighbour = bfmap::get_neighbor(world + 8, tile, direction);
         if neighbour == 0 {
             return 0;
         }
@@ -1422,7 +1423,7 @@ impl ZTUnit {
         }
         let tile = self.tile();
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
-        let neighbour = unsafe { BFMAP_GET_NEIGHBOR.hooked()((world + 8) as *const u32, tile as *const u32, direction) };
+        let neighbour = bfmap::get_neighbor(world + 8, tile, direction);
         if self.slot_bool(unit_slots::GET_SWIMS) {
             let crosses_water = neighbour == 0
                 || (get_from_memory::<u8>(neighbour + tile_offsets::TERRAIN_FLAGS) & tile_offsets::WATER_BITS != 0) != (get_from_memory::<u8>(tile + tile_offsets::TERRAIN_FLAGS) & tile_offsets::WATER_BITS != 0);
@@ -1434,7 +1435,7 @@ impl ZTUnit {
         }
         if let Some(second) = NodeList::path_steps(self.read(unit_offsets::PATH_LIST)).nodes().nth(1) {
             let next_tile = map_tile(get_from_memory(second + 8), get_from_memory(second + 0xc));
-            let towards = unsafe { BFMAP_GET_DIRECTION.hooked()(tile as i32, next_tile as i32) } as u32;
+            let towards = bfmap::tile_direction(tile, next_tile) as u32;
             let gate = self.gate(tile, towards);
             if gate != 0 && !self.is_animal() {
                 unsafe { ZTFENCE_OPEN_GATE.hooked()(gate as *const c_void) };

@@ -17,7 +17,7 @@
 use openzt_detour::generated::{
     bfcoggoal::SET_ID as COG_GOAL_SET_ID,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
-    bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
+    
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     msvc_std::RAND,
     ztguide::{
@@ -29,6 +29,7 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfmap;
 use crate::ztunit::ZTUnit;
 use crate::{
     bfunit::BFUnit,
@@ -609,7 +610,7 @@ impl ZTGuide {
         }
         let world: u32 = get_from_memory(base() + globals_rva::WORLD_MGR);
         let map = world.wrapping_add(8);
-        let neighbour = unsafe { BFMAP_GET_NEIGHBOR.original()(map as *const u32, tile as *const u32, direction as u32) };
+        let neighbour = bfmap::get_neighbor(map, tile, direction as u32);
         if neighbour == 0 {
             return false;
         }

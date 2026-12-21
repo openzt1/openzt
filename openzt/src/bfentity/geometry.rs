@@ -23,7 +23,7 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfentity::{CHECK_AVOID_EDGES, GET_BLOCKING_RECT, GET_FOOTPRINT, GET_GRID_POS, GET_INSIDE_POS, GET_ORIGIN, GET_PLACEMENT_FOOTPRINT, GET_SHADOW_TILE, GET_TILE, GET_TILES, IS_ON_TILE},
-    bfmap::{DISTANCE_CARTESIAN, GET_NEIGHBOR_0, GET_PROPER_DIRECTION, TILE_TO_WORLD},
+    bfmap::{GET_PROPER_DIRECTION, TILE_TO_WORLD},
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
     ztpath::GET_BLOCKING_RECT as ZTPATH_GET_BLOCKING_RECT,
 };
@@ -31,6 +31,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use super::{read, write, ENTITY_TYPE, POSITION, ROTATION};
+use crate::bfmap;
 use crate::{
     globals::get_module_base,
     pool_vec::PoolVec,
@@ -311,7 +312,7 @@ fn neighbour(map: u32, tile: u32, direction: u32) -> u32 {
     if tile == 0 {
         return 0;
     }
-    unsafe { GET_NEIGHBOR_0.hooked()(map as *const u32, tile as *const u32, direction) }
+    bfmap::get_neighbor(map, tile, direction)
 }
 
 /// `BFEntity::getInsidePos` (`0x42b875`): the tile position nearest `target` (a tile position) along the proper
@@ -342,7 +343,7 @@ pub(crate) unsafe fn inside_pos(this: u32, out: u32, target: u32) -> bool {
     let in_tile_y = read_i32(this + POSITION + 4) % 0x40;
     let is_here = |tile: u32| quadrant_occupant(tile, in_tile_x, in_tile_y) == this;
 
-    let distance = unsafe { DISTANCE_CARTESIAN.hooked()(map, 0, wanted as *const i32, own_tile as *const i32) };
+    let distance = bfmap::distance_cartesian(wanted, own_tile);
     let mut directions = PoolVec::four_byte_elements();
     unsafe { GET_PROPER_DIRECTION.hooked()(directions.out_pointer() as *const c_void, wanted as i32, own_tile as i32) };
     let count = (directions.end().wrapping_sub(directions.begin()) as i32) >> 2;

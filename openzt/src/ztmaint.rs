@@ -21,7 +21,6 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     bfcoggoal::SET_ID as COG_GOAL_SET_ID,
     bfentity::{GET_TILE as BFENTITY_GET_TILE, UPDATE as BFENTITY_UPDATE},
-    bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     msvc_std::RAND as MSVC_RAND,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
@@ -37,6 +36,7 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfmap;
 use crate::{
     bfunit::BFUnit,
     globals::get_module_base,
@@ -702,7 +702,7 @@ pub fn find_fence_to_fix_on_tile(tile: u32, out_wear: u32) -> u32 {
     };
     for direction in [0u32, 2, 4, 6] {
         consider(get_from_memory(tile + TILE_EDGE_SLOTS_OFFSET + (direction / 2) * 4), direction);
-        let neighbour = unsafe { BFMAP_GET_NEIGHBOR.original()(map as *const u32, tile as *const u32, direction) };
+        let neighbour = bfmap::get_neighbor(map, tile, direction);
         let far_edge = direction.wrapping_sub(4) & 7;
         // Vanilla reads the neighbour's edge slot unchecked, so repairing a fence on a map-edge tile is a known vanilla
         // crash (see `docs/vanilla-quirks.md`); the port treats the missing neighbour as no fence.

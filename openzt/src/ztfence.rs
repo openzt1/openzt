@@ -40,7 +40,7 @@ use openzt_detour::{
     generated::{
         bfcategory::GET_VALUE as CATEGORY_GET_VALUE,
         bfentitytype::FIND_ANIM,
-        bfmap::{ADD_EDGE as MAP_ADD_EDGE, GET_ALL_NEIGHBORS as MAP_GET_ALL_NEIGHBORS, GET_NEIGHBOR_0 as MAP_GET_NEIGHBOR, REMOVE_EDGE as MAP_REMOVE_EDGE, TILE_TO_WORLD, WORLD_TO_VIRTUAL},
+        bfmap::{ADD_EDGE as MAP_ADD_EDGE, GET_ALL_NEIGHBORS as MAP_GET_ALL_NEIGHBORS, REMOVE_EDGE as MAP_REMOVE_EDGE, TILE_TO_WORLD, WORLD_TO_VIRTUAL},
         bftile::{IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO, SNAP_TO_EDGE},
         dx8sound::CONSTRUCTOR as SOUND_CONSTRUCTOR,
         gxmixer::SET_BASE_0 as MIXER_SET_BASE,
@@ -59,6 +59,7 @@ use openzt_detour::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfmap;
 use crate::{
     bfentity::{
         geometry::{get_tile, tile_at, world_map},
@@ -329,7 +330,7 @@ pub(crate) unsafe fn has_edge_neighbor(this: u32) -> bool {
         return false;
     }
     let rotation = word(this + ROTATION);
-    let neighbour = unsafe { MAP_GET_NEIGHBOR.hooked()(map as *const u32, tile as *const u32, rotation) };
+    let neighbour = bfmap::get_neighbor(map, tile, rotation);
     if neighbour == 0 || rotation == u32::MAX {
         return false;
     }
@@ -475,7 +476,7 @@ pub(crate) unsafe fn dirty_habitat_escapability(this: u32) {
     let Some(map) = world_map() else { return };
     let edge = [0u32, 2, 4, 6].into_iter().find(|rotation| word(tile + TILE_FENCES + (rotation / 2) * 4) == this);
     if let Some(rotation) = edge {
-        let neighbour = unsafe { MAP_GET_NEIGHBOR.hooked()(map as *const u32, tile as *const u32, rotation) };
+        let neighbour = bfmap::get_neighbor(map, tile, rotation);
         if neighbour != 0 {
             mark_escapability_dirty(this, ztscenery::habitat_at(neighbour));
         }
@@ -577,7 +578,7 @@ pub(crate) unsafe fn get_mw_tile(this: u32, maint: u32) -> u32 {
     let Some(map) = world_map() else { return 0 };
     unsafe {
         let own = get_tile(this);
-        let across = if own == 0 { 0 } else { MAP_GET_NEIGHBOR.hooked()(map as *const u32, own as *const u32, word(this + ROTATION)) };
+        let across = if own == 0 { 0 } else { bfmap::get_neighbor(map, own, word(this + ROTATION)) };
         let (own_habitat, across_habitat) = (ztscenery::habitat_at(own), ztscenery::habitat_at(across));
         if maint != 0 {
             let maint_habitat = ztscenery::habitat_at(get_tile(maint));
@@ -890,7 +891,7 @@ pub(crate) unsafe fn jump_tile_edge(this: u32) {
             return;
         }
         let rotation = word(this + ROTATION);
-        let neighbour = MAP_GET_NEIGHBOR.hooked()(map as *const u32, tile as *const u32, rotation);
+        let neighbour = bfmap::get_neighbor(map, tile, rotation);
         if neighbour == 0 {
             return;
         }
@@ -940,7 +941,7 @@ unsafe fn tick_deterioration(this: u32, step: u32) -> bool {
         if !is_clear_for_walk(tile) || is_wet(tile) {
             let Some(map) = world_map() else { return true };
             let rotation = word(this + ROTATION);
-            let across = MAP_GET_NEIGHBOR.hooked()(map as *const u32, tile as *const u32, rotation);
+            let across = bfmap::get_neighbor(map, tile, rotation);
             if across != 0 {
                 if !is_clear_for_walk(across) || is_wet(across) {
                     return false;

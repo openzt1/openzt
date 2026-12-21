@@ -7,7 +7,7 @@
 
 use openzt_detour::{
     generated::{
-        bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION, GET_TILE_AT as BFMAP_GET_TILE_AT},
+        
         bftile::{IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO},
         ztgoalbuilding::{COMPLETE as BUILDING_COMPLETE, CONSTRUCTOR as BUILDING_CONSTRUCTOR, GET_TYPE as BUILDING_GET_TYPE},
         ztgoalbuildingdo::{
@@ -25,6 +25,7 @@ use openzt_detour::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfmap;
 use crate::{
     bfentity::geometry::{get_grid_pos as bfentity_get_grid_pos, get_inside_pos as bfentity_get_inside_pos, get_tile as bfentity_get_tile},
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
@@ -414,7 +415,7 @@ impl BuildingGoal {
                 let target_tile = tiles + ((inside_pos[1] * map_w + inside_pos[0]) as u32) * TILE_SIZE;
                 if target_tile != 0 {
                     let unit_tile = unsafe { bfentity_get_tile(self.zt_unit()) };
-                    let dir = unsafe { BFMAP_GET_DIRECTION.hooked()(unit_tile as i32, target_tile as i32) };
+                    let dir = bfmap::tile_direction(unit_tile, target_tile);
                     let cost = call_unit_2(self.zt_unit(), UNIT_SLOT_GET_MOVE_COST, unit_tile, dir as u32) as i32;
                     let max_cost: i32 = get_from_memory(base() + RVA_MAX_PATH_COST);
                     if cost < max_cost {
@@ -525,9 +526,9 @@ impl BuildingGoal {
                 let grid_y = world_to_tile(world_pos[1]);
                 let grid_z = world_pos[2].div_euclid(16);
                 let target_grid = [grid_x, grid_y, grid_z];
-                let target_tile = unsafe { BFMAP_GET_TILE_AT.hooked()(map as *const u32, grid_x, grid_y) } as u32;
+                let target_tile = bfmap::get_tile_at(map, grid_x, grid_y);
                 if target_tile != 0 {
-                    let dir = unsafe { BFMAP_GET_DIRECTION.hooked()(unit_tile as i32, target_tile as i32) };
+                    let dir = bfmap::tile_direction(unit_tile, target_tile);
                     let cost = call_unit_2(self.zt_unit(), UNIT_SLOT_GET_MOVE_COST, unit_tile, dir as u32) as i32;
                     let max_cost: i32 = get_from_memory(base() + RVA_MAX_PATH_COST);
                     let basic_ok = cost < max_cost

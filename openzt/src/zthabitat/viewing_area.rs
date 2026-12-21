@@ -15,6 +15,7 @@
 //! manager's per-tile ownership grid, or that recalculates, stays on vanilla; this module calls
 //! `recalculateCharacteristics` through its (un-detoured) address.
 
+use crate::bfmap;
 use crate::util::function_at;
 use openzt_detour::generated::{
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
@@ -22,7 +23,7 @@ use openzt_detour::generated::{
         ADD_TILE, CLEAR_TILE_OF_VA, CONSTRUCTOR, CREATE_OA, DESTRUCTOR, GET_EWEXTENT, GET_NSEXTENT, HAS_OA, RECALCULATE_CHARACTERISTICS, REMOVE_TILE,
         UPDATE_AMBIENTS,
     },
-    bfmap::{DISTANCE_CARTESIAN as BFMAP_DISTANCE_CARTESIAN, GET_DIRECTION_0 as BFMAP_GET_DIRECTION_0},
+    
     poolalloc::{
         ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE,
         DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
@@ -338,7 +339,6 @@ pub fn recalculate_observable_area(observable_area: u32) {
     save_to_memory(observable_area + OA_SEEN_ANIMALS + 4, get_from_memory::<u32>(observable_area + OA_SEEN_ANIMALS));
 
     let factor = get_from_memory::<f64>(get_module_base("zoo.exe") as u32 + RVA_DISTANCE_ATTENUATION);
-    let map = globals().ztworldmgr_ptr() as u32 + WORLD_MGR_BFMAP_OFFSET;
     let mut species_ids: Vec<i32> = Vec::new();
 
     let mut tile_slot = get_from_memory::<u32>(observable_area + OA_TILES_BEGIN);
@@ -382,8 +382,8 @@ pub fn recalculate_observable_area(observable_area: u32) {
                 continue;
             }
             let target = get_from_memory::<u32>(viewing_tiles + (draw % viewing_tile_count) * 4);
-            let distance = unsafe { BFMAP_DISTANCE_CARTESIAN.original()(map, 0, observed_tile as *const i32, target as *const i32) };
-            let direction = unsafe { BFMAP_GET_DIRECTION_0.original()(observed_tile as i32, target as i32) };
+            let distance = bfmap::distance_cartesian(observed_tile, target);
+            let direction = bfmap::tile_direction(observed_tile, target);
 
             let weight = attenuated_weight(guests, distance, factor);
             let (ew_sign, ns_sign) = direction_signs(direction);

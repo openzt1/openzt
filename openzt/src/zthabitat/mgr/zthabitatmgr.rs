@@ -1,12 +1,13 @@
+use crate::bfmap;
 use crate::util::{function_at, virtual_method};
 use openzt_detour::generated::{
     msvc_std_vectorzthabitatcell::{FREE_BUFFER_0X58E81A as FREE_GRID_FILL_VECTOR, RESIZE_0X4C85DA as GRID_RESIZE_CELLS},
     msvc_std_vectorvectorzthabitatcell::RESIZE_0X58E7DA as GRID_RESIZE_COLUMNS,
         bfcategory::GET_VALUE as BFCATEGORY_GET_VALUE,
         bfentity::{DIR_TO_SET as BFENTITY_DIR_TO_SET, GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS
-    },bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION_0, WORLD_TO_TILE, WORLD_TO_VIRTUAL},
+    },bfmap::{WORLD_TO_TILE, WORLD_TO_VIRTUAL},
         bftile::{
-            ADD_EDGE as BFTILE_ADD_EDGE, GET_CORNER_ELEVATION as BFTILE_GET_CORNER_ELEVATION, IS_GENTLY_SLOPED as BFTILE_IS_GENTLY_SLOPED,
+            ADD_EDGE as BFTILE_ADD_EDGE, 
             IS_IN_ZOO as BFTILE_IS_IN_ZOO, REMOVE_EDGE as BFTILE_REMOVE_EDGE, SNAP_TO_EDGE,
         },
         bfuimgr::DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1,
@@ -832,8 +833,8 @@ impl ZTHabitatMgr {
                 } else {
                     let tile_a = get_from_memory::<BFTile>(cand_a);
                     let tile_b = get_from_memory::<BFTile>(cand_b);
-                    let slope_ok = (tile_a.unknown_byte_2 == 0 || unsafe { low_byte_bool(BFTILE_IS_GENTLY_SLOPED.original()(cand_a as *const u32)) })
-                        && (tile_b.unknown_byte_2 == 0 || unsafe { low_byte_bool(BFTILE_IS_GENTLY_SLOPED.original()(cand_b as *const u32)) });
+                    let slope_ok = (tile_a.unknown_byte_2 == 0 || bfmap::is_gently_sloped(cand_a))
+                        && (tile_b.unknown_byte_2 == 0 || bfmap::is_gently_sloped(cand_b));
                     let neighbor_ok = slope_ok && {
                         let neighbor_habitat_ptr = self.get_habitat_ptr(tile_b.pos.x, tile_b.pos.y);
                         neighbor_habitat_ptr != 0 && get_from_memory::<u8>(neighbor_habitat_ptr + 0x2c) != 0
@@ -872,7 +873,7 @@ impl ZTHabitatMgr {
 
         Self::destroy_temp_keeper(keeper_ptr);
 
-        let direction = unsafe { BFMAP_GET_DIRECTION_0.original()(winner_a as i32, winner_b as i32) };
+        let direction = bfmap::tile_direction(winner_a, winner_b);
         let (fence_a, fence_b) = if direction == -1 {
             (0u32, 0u32)
         } else {
@@ -1820,7 +1821,7 @@ impl ZTHabitatMgr {
                 continue;
             }
             let dir_a = if tile_a_ptr != 0 {
-                unsafe { BFMAP_GET_DIRECTION_0.original()(tile_a_ptr as i32, tile_b_ptr as i32) }
+                bfmap::tile_direction(tile_a_ptr, tile_b_ptr)
             } else {
                 -1
             };
@@ -1833,7 +1834,7 @@ impl ZTHabitatMgr {
             };
 
             let dir_b = if tile_a_ptr != 0 {
-                unsafe { BFMAP_GET_DIRECTION_0.original()(tile_b_ptr as i32, tile_a_ptr as i32) }
+                bfmap::tile_direction(tile_b_ptr, tile_a_ptr)
             } else {
                 -1
             };
@@ -1887,7 +1888,7 @@ impl ZTHabitatMgr {
             if tile_a_ptr == 0 || tile_b_ptr == 0 {
                 continue;
             }
-            let dir = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_a_ptr as i32, tile_b_ptr as i32) };
+            let dir = bfmap::tile_direction(tile_a_ptr, tile_b_ptr);
             if dir == -1 {
                 continue;
             }
@@ -1933,7 +1934,7 @@ impl ZTHabitatMgr {
         if tile_a_ptr == 0 || tile_b_ptr == 0 {
             return 4;
         }
-        let dir_ba = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_b_ptr as i32, tile_a_ptr as i32) };
+        let dir_ba = bfmap::tile_direction(tile_b_ptr, tile_a_ptr);
         let (opp_dir, fence_b) = if dir_ba != -1 {
             let opp = ((dir_ba as u32).wrapping_sub(4)) & 7;
             let tile_b = get_from_memory::<BFTile>(tile_b_ptr);
@@ -2076,7 +2077,7 @@ impl ZTHabitatMgr {
                 return false;
             }
             let mut found_flag = false;
-            let dir = unsafe { BFMAP_GET_DIRECTION_0.original()(*cand_b as i32, *cand_a as i32) };
+            let dir = bfmap::tile_direction(*cand_b, *cand_a);
             let mut rot_dir = match dir {
                 0 => 6,
                 2 => 0,
@@ -2224,7 +2225,7 @@ impl ZTHabitatMgr {
             let tile_a = get_from_memory::<BFTile>(tile_a_ptr);
             let tile_b = get_from_memory::<BFTile>(tile_b_ptr);
 
-            let dir_ab = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_a_ptr as i32, tile_b_ptr as i32) };
+            let dir_ab = bfmap::tile_direction(tile_a_ptr, tile_b_ptr);
             let mut fence_a = if dir_ab != -1 {
                 let f = ZTHabitat::fence_slot_by_index(&tile_a, dir_ab / 2);
                 if f != 0 && unsafe { entity_type_matches(f, RVA_FENCE_TYPE_CHECK_ARG) } { f } else { 0 }
@@ -2232,7 +2233,7 @@ impl ZTHabitatMgr {
                 0
             };
 
-            let dir_ba = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_b_ptr as i32, tile_a_ptr as i32) };
+            let dir_ba = bfmap::tile_direction(tile_b_ptr, tile_a_ptr);
             let fence_b = if dir_ba != -1 {
                 let f = ZTHabitat::fence_slot_by_index(&tile_b, dir_ba / 2);
                 if f != 0 && unsafe { entity_type_matches(f, RVA_FENCE_TYPE_CHECK_ARG) } { f } else { 0 }
@@ -2299,7 +2300,7 @@ impl ZTHabitatMgr {
                 unsafe { call_vtable_slot_with_u8(fence_b, 0x84, 1) };
             }
 
-            let dir_ab2 = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_a_ptr as i32, tile_b_ptr as i32) };
+            let dir_ab2 = bfmap::tile_direction(tile_a_ptr, tile_b_ptr);
             if dir_ab2 != -1 {
                 let tile_a_fresh = get_from_memory::<BFTile>(tile_a_ptr);
                 let wall = ZTHabitat::fence_slot_by_index(&tile_a_fresh, dir_ab2 / 2);
@@ -3037,7 +3038,7 @@ impl ZTHabitatMgr {
         }
 
         let tile_a = get_from_memory::<BFTile>(tile_a_ptr);
-        let dir_ab = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_a_ptr as i32, tile_b_ptr as i32) };
+        let dir_ab = bfmap::tile_direction(tile_a_ptr, tile_b_ptr);
         let fence_a = if dir_ab != -1 {
             let f = ZTHabitat::tile_fence_in_direction(&tile_a, dir_ab as u32);
             if f != 0 && unsafe { entity_type_matches(f, RVA_FENCE_TYPE_CHECK_ARG) } { f } else { 0 }
@@ -3045,7 +3046,7 @@ impl ZTHabitatMgr {
             0
         };
 
-        let dir_ba = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_b_ptr as i32, tile_a_ptr as i32) };
+        let dir_ba = bfmap::tile_direction(tile_b_ptr, tile_a_ptr);
         let fence_b = if dir_ba != -1 {
             let f = ZTHabitat::tile_fence_in_direction(&tile_b, dir_ba as u32);
             if f != 0 && unsafe { entity_type_matches(f, RVA_FENCE_TYPE_CHECK_ARG) } { f } else { 0 }
@@ -3089,14 +3090,14 @@ impl ZTHabitatMgr {
         let tank_height: i32 = get_from_memory(candidate_ptr + 0x184);
         let target_elevation = tank_height + extra_height;
 
-        let direction = unsafe { BFMAP_GET_DIRECTION_0.original()(far_tile_ptr as i32, near_tile_ptr as i32) };
+        let direction = bfmap::tile_direction(far_tile_ptr, near_tile_ptr);
         let corner_a = if direction == -1 { -1 } else { (direction + 1) & 7 };
-        let elevation_a = unsafe { BFTILE_GET_CORNER_ELEVATION.original()(far_tile_ptr as *const u32, corner_a) };
+        let elevation_a = bfmap::corner_elevation(far_tile_ptr, corner_a);
         if target_elevation != elevation_a {
             return false;
         }
         let corner_b = if direction == -1 { -1 } else { (direction - 1) & 7 };
-        let elevation_b = unsafe { BFTILE_GET_CORNER_ELEVATION.original()(far_tile_ptr as *const u32, corner_b) };
+        let elevation_b = bfmap::corner_elevation(far_tile_ptr, corner_b);
         if target_elevation != elevation_b {
             return false;
         }
@@ -3221,7 +3222,7 @@ impl ZTHabitatMgr {
         }
 
         let tile_a = get_from_memory::<BFTile>(tile_a_ptr);
-        let direction = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_a_ptr as i32, tile_b_ptr as i32) };
+        let direction = bfmap::tile_direction(tile_a_ptr, tile_b_ptr);
         let fence_a = if direction != -1 {
             let f = ZTHabitat::tile_fence_in_direction(&tile_a, direction as u32);
             if f != 0 && unsafe { entity_type_matches(f, RVA_FENCE_TYPE_CHECK_ARG) } { f } else { 0 }
@@ -3365,14 +3366,14 @@ impl ZTHabitatMgr {
                 let tile_a = get_from_memory::<BFTile>(tile_a_ptr);
                 let tile_b = get_from_memory::<BFTile>(tile_b_ptr);
 
-                let dir_ab = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_a_ptr as i32, tile_b_ptr as i32) };
+                let dir_ab = bfmap::tile_direction(tile_a_ptr, tile_b_ptr);
                 let fence_a = if dir_ab != -1 {
                     let f = ZTHabitat::tile_fence_in_direction(&tile_a, dir_ab as u32);
                     if f != 0 && unsafe { entity_type_matches(f, RVA_FENCE_TYPE_CHECK_ARG) } { f } else { 0 }
                 } else {
                     0
                 };
-                let dir_ba = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_b_ptr as i32, tile_a_ptr as i32) };
+                let dir_ba = bfmap::tile_direction(tile_b_ptr, tile_a_ptr);
                 let fence_b = if dir_ba != -1 {
                     let f = ZTHabitat::tile_fence_in_direction(&tile_b, dir_ba as u32);
                     if f != 0 && unsafe { entity_type_matches(f, RVA_FENCE_TYPE_CHECK_ARG) } { f } else { 0 }
@@ -3834,7 +3835,7 @@ impl ZTHabitatMgr {
         if from == 0 || to == 0 {
             return 0;
         }
-        let dir = unsafe { BFMAP_GET_DIRECTION_0.original()(from as i32, to as i32) };
+        let dir = bfmap::tile_direction(from, to);
         if dir == -1 {
             return 0;
         }
@@ -4247,7 +4248,7 @@ impl ZTHabitatMgr {
     /// `ZTTankWall::setIsCombinedConnector`.
     pub fn break_amphibious_connection(tile_a_ptr: u32, tile_b_ptr: u32) {
         let tank_wall_in_direction = |from_ptr: u32, to_ptr: u32| -> u32 {
-            let dir = unsafe { BFMAP_GET_DIRECTION_0.original()(from_ptr as i32, to_ptr as i32) };
+            let dir = bfmap::tile_direction(from_ptr, to_ptr);
             if dir == -1 {
                 return 0;
             }
@@ -4308,7 +4309,7 @@ impl ZTHabitatMgr {
         let gti_tile = get_from_memory::<BFTile>(gti_ptr);
         let gto_tile = get_from_memory::<BFTile>(gto_ptr);
 
-        let dir = unsafe { BFMAP_GET_DIRECTION_0.original()(gto_ptr as i32, gti_ptr as i32) };
+        let dir = bfmap::tile_direction(gto_ptr, gti_ptr);
         let (fence_a, fence_b) = if dir == -1 {
             (0, 0)
         } else {

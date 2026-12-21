@@ -37,7 +37,7 @@
 
 use openzt_detour::generated::{
     bfentitytype::FIND_ANIM,
-    bfmap::{GET_NEIGHBOR_0 as MAP_GET_NEIGHBOR, TILE_TO_WORLD, WORLD_TO_VIRTUAL},
+    bfmap::{TILE_TO_WORLD, WORLD_TO_VIRTUAL},
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     zoostatus::SPEND_BUILDING_UPKEEP,
@@ -54,6 +54,7 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfmap;
 use crate::{
     bfentity::{
         geometry::{get_tile, world_manager, world_map},
@@ -475,7 +476,7 @@ pub(crate) unsafe fn check_can_place(tile: u32, direction: u32) -> u32 {
         let world = world_manager();
         let mut found = NO_DIRECTION;
         for step in [0u32, 2, 4, 6] {
-            let neighbour = MAP_GET_NEIGHBOR.hooked()(map as *const u32, tile as *const u32, step);
+            let neighbour = bfmap::get_neighbor(map, tile, step);
             if neighbour == 0 {
                 continue;
             }
@@ -889,7 +890,7 @@ unsafe fn is_tank_filter_type(entity_type: u32) -> bool {
 pub(crate) unsafe fn add_to_map(this: u32) -> bool {
     unsafe {
         let facing = match world_map() {
-            Some(map) => MAP_GET_NEIGHBOR.hooked()(map as *const u32, get_tile(this) as *const u32, word(this + ROTATION)),
+            Some(map) => bfmap::get_neighbor(map, get_tile(this), word(this + ROTATION)),
             None => 0,
         };
         put(this + FACING_TILE, facing);
@@ -977,7 +978,7 @@ pub(crate) unsafe fn update(this: u32, elapsed: u32) {
         }
         if word(this + FACING_TILE) == 0 {
             if let Some(map) = world_map() {
-                put(this + FACING_TILE, MAP_GET_NEIGHBOR.hooked()(map as *const u32, own_tile as *const u32, word(this + ROTATION)));
+                put(this + FACING_TILE, bfmap::get_neighbor(map, own_tile, word(this + ROTATION)));
             }
         }
         let facing = word(this + FACING_TILE);

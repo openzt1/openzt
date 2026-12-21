@@ -162,7 +162,7 @@ fn own_tile(entity: u32) -> u32 {
 fn neighbours(tile: u32) -> Vec<u32> {
     let world: u32 = get_from_memory(base() + 0x0023_8040);
     (0..8u32)
-        .map(|direction| unsafe { BFMAP_GET_NEIGHBOR.original()((world + 8) as *const u32, tile as *const u32, direction) })
+        .map(|direction| unsafe { BFMAP_GET_NEIGHBOR.vanilla()((world + 8) as *const u32, tile as *const u32, direction) })
         .filter(|&neighbour| neighbour != 0)
         .collect()
 }
@@ -426,7 +426,7 @@ pub(crate) fn run_ztanimal_movement_escape_live_test(failure_log: &mut Option<st
         failures.push("the first live animal has no tile".to_string());
         return finish_test(test_name, failures, failure_log);
     }
-    let direction = unsafe { BFMAP_GET_DIRECTION.original()(tile as i32, tile as i32) };
+    let direction = unsafe { BFMAP_GET_DIRECTION.vanilla()(tile as i32, tile as i32) };
     if direction != -1 {
         failures.push(format!("getDirection of a tile with itself is {direction}, not -1; the breakEscapeFence cases would break a live fence"));
         return finish_test(test_name, failures, failure_log);
@@ -759,7 +759,7 @@ pub(crate) fn run_ztanimal_fences_ok_live_test(failure_log: &mut Option<std::fs:
             let direction = (rng.next() % 8) as i32;
             let far_edge = (direction - 4) & 7;
             let world: u32 = get_from_memory(base() + 0x0023_8040);
-            let neighbour = unsafe { BFMAP_GET_NEIGHBOR.original()((world + 8) as *const u32, copy_address as *const u32, direction as u32) };
+            let neighbour = unsafe { BFMAP_GET_NEIGHBOR.vanilla()((world + 8) as *const u32, copy_address as *const u32, direction as u32) };
             if neighbour == 0 {
                 continue;
             }
@@ -1071,7 +1071,7 @@ pub(crate) fn run_ztanimal_evaluate_escape_live_test(failure_log: &mut Option<st
     let tiles: u32 = get_from_memory(map + 0x38);
     let aimgr: u32 = get_from_memory(base() + 0x0023_8098);
     let tile_position = |tile: u32| -> [i32; 3] { [get_from_memory(tile + 0x34), get_from_memory(tile + 0x38), get_from_memory(tile + 0x3c)] };
-    let neighbour = |tile: u32, direction: u32| unsafe { BFMAP_GET_NEIGHBOR.original()(map as *const u32, tile as *const u32, direction) };
+    let neighbour = |tile: u32, direction: u32| unsafe { BFMAP_GET_NEIGHBOR.vanilla()(map as *const u32, tile as *const u32, direction) };
     // Every (tile, direction, tile across a fenced edge) of the live map whose starting tile lies in a habitat.
     let mut fenced: Vec<(u32, u32, u32)> = Vec::new();
     for index in 0..(width * height) as u32 {
@@ -1208,7 +1208,7 @@ pub(crate) fn run_ztanimal_pick_random_dest_escape_live_test(failure_log: &mut O
     let tiles: u32 = get_from_memory(map + 0x38);
     let aimgr: u32 = get_from_memory(base() + 0x0023_8098);
     let tile_position = |tile: u32| -> [i32; 3] { [get_from_memory(tile + 0x34), get_from_memory(tile + 0x38), get_from_memory(tile + 0x3c)] };
-    let neighbour = |tile: u32, direction: u32| unsafe { BFMAP_GET_NEIGHBOR.original()(map as *const u32, tile as *const u32, direction) };
+    let neighbour = |tile: u32, direction: u32| unsafe { BFMAP_GET_NEIGHBOR.vanilla()(map as *const u32, tile as *const u32, direction) };
     let mut fenced: Vec<(u32, u32)> = Vec::new();
     for index in 0..(width * height) as u32 {
         let tile = tiles + index * 0x8c;

@@ -10,6 +10,15 @@
 //! All three only read game state. The decompile of `validateNotBlocked` has lost most of its return values, so the
 //! body follows the assembly (and macOS's `BFMap::validateNotBlocked`, whose structure matches it).
 //!
+//! The pure geometry queries ported callers use directly (none of them reads anything but the tiles, the map's size or
+//! the unit's position, and none of them uses the `this` register that `generated.rs` lists for a few):
+//! [`get_tile_at`], [`get_neighbor`], [`tile_direction`] and [`direction_of_offset`] (`getDirection`),
+//! [`nearest_tile_direction`] and [`nearest_direction_of_offset`] (`getNearestDirection`), [`distance_cartesian`],
+//! [`distance_cartesian_squared`], [`are_neighbors`], [`is_close_direction`], [`turning_direction`], and the two `BFTile`
+//! slope queries [`is_gently_sloped`] and [`corner_elevation`]. Each address is detoured too, so un-ported callers get
+//! the same answers. `getNearestDirection` and `distanceCartesian` run on the x87 stack at the precision the FPU is set
+//! to, as vanilla does.
+//!
 //! ## Tile layout read here
 //! `+0x04..+0x14` four occupant slots (two rows of two), `+0x10` is the slot a building footprint tile keeps its
 //! building in, `+0x34` the grid position, `+0x85` flags (`0x20` marks a tank tile).
@@ -23,9 +32,14 @@
 //! treats a null tile as empty. `validateNotBlocked`'s same-tile building branch asks the building two questions
 //! (`+0x94`, `+0xb8`) and then returns `1` whatever the answers are; the port skips them.
 
+use glam::i32::IVec3;
 use openzt_detour::generated::{
     bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE},
-    bfmap::{GET_COLLISION, GET_DIRECTION_0 as MAP_GET_TILE_DIRECTION, VALIDATE, VALIDATE_NOT_BLOCKED},
+    bfmap::{
+        ARE_NEIGHBORS, DISTANCE_CARTESIAN, DISTANCE_CARTESIAN_SQUARED, GET_COLLISION, GET_DIRECTION_0, GET_DIRECTION_1, GET_NEAREST_DIRECTION_0, GET_NEAREST_DIRECTION_1,
+        GET_NEIGHBOR_0, GET_TILE_AT, GET_TURNING_DIRECTION, IS_CLOSE_DIRECTION, VALIDATE, VALIDATE_NOT_BLOCKED,
+    },
+    bftile::{GET_CORNER_ELEVATION, IS_GENTLY_SLOPED},
     bfunit::GET_PATH_COST,
 };
 use openzt_detour_macro::detour_mod;
@@ -33,6 +47,7 @@ use tracing::error;
 
 use crate::{
     bfentity::geometry::tile_at,
+    bfunit::truncated_sqrt,
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, virtual_method},
 };
@@ -44,6 +59,15 @@ const TILE_OCCUPANTS: u32 = 0x04;
 const TILE_BUILDING_SLOT: u32 = 0x10;
 const TILE_FLAGS: u32 = 0x85;
 const TILE_TANK_BIT: u8 = 0x20;
+const TILE_X: u32 = 0x34;
+const TILE_Y: u32 = 0x38;
+const TILE_HEIGHT: u32 = 0x3c;
+/// The byte holding the tile's four two-bit corner slopes.
+const TILE_SLOPE: u32 = 0x81;
+
+const UNIT_POS_X: u32 = 0x114;
+const UNIT_POS_Y: u32 = 0x118;
+const UNIT_FOOTPRINT_AREA: u32 = 0x150;
 
 const ENTITY_TYPE: u32 = 0x128;
 const TYPE_BOTTOM_HEIGHT: u32 = 0x68;
@@ -106,9 +130,204 @@ fn is_empty(tile: u32) -> bool {
     occupants(tile) == [0; 4]
 }
 
-/// `BFMap::getDirection(tile, tile)`: the direction between two tiles, `-1` when either is null or they coincide.
-fn tile_direction(from_tile: u32, to_tile: u32) -> i32 {
-    unsafe { MAP_GET_TILE_DIRECTION.hooked()(from_tile as i32, to_tile as i32) }
+/// `BFMap::getTileAt` (`0x0040fd02`): the tile at tile coordinates `(x, y)`, or `0` outside the map.
+pub(crate) fn get_tile_at(map: u32, x: i32, y: i32) -> u32 {
+    tile_at(map, x, y)
+}
+
+/// `BFMap::getNeighbor(tile, direction)` (`0x0040fa92`): the tile one step from `tile` in `direction` (a value outside
+/// `0..=7` stays put), or `0` for a null `tile` or a step off the map.
+pub(crate) fn get_neighbor(map: u32, tile: u32, direction: u32) -> u32 {
+    if tile == 0 {
+        return 0;
+    }
+    let position = [get_from_memory::<i32>(tile + TILE_X), get_from_memory::<i32>(tile + TILE_Y), 0];
+    let [x, y, _] = neighbor(position, direction as usize, 0);
+    tile_at(map, x, y)
+}
+
+/// A tile's grid `(x, y)`.
+fn tile_xy(tile: u32) -> [i32; 2] {
+    [get_from_memory(tile + TILE_X), get_from_memory(tile + TILE_Y)]
+}
+
+/// `BFMap::getDirection(BFPos*)` (`0x004116a9`): the direction an `(x, y)` offset points in, `-1` for no offset.
+pub(crate) fn direction_of_offset(x: i32, y: i32) -> i32 {
+    match (x.signum(), y.signum()) {
+        (0, -1) => 0,
+        (1, -1) => 1,
+        (1, 0) => 2,
+        (1, 1) => 3,
+        (0, 1) => 4,
+        (-1, 1) => 5,
+        (-1, 0) => 6,
+        (-1, -1) => 7,
+        _ => -1,
+    }
+}
+
+/// `BFMap::getDirection(tile, tile)` (`0x00411654`): the direction from one tile to another, `-1` when either is null
+/// or they coincide.
+pub(crate) fn tile_direction(from_tile: u32, to_tile: u32) -> i32 {
+    if from_tile == 0 || to_tile == 0 {
+        return -1;
+    }
+    let (from, to) = (tile_xy(from_tile), tile_xy(to_tile));
+    direction_of_offset(to[0].wrapping_sub(from[0]), to[1].wrapping_sub(from[1]))
+}
+
+/// `BFMap::distanceCartesianSquared` (`0x004118b1`): the squared tile distance (wrapping, as `imul` is), or `i32::MAX`
+/// when either tile is null.
+pub(crate) fn distance_cartesian_squared(from_tile: u32, to_tile: u32) -> i32 {
+    if from_tile == 0 || to_tile == 0 {
+        return i32::MAX;
+    }
+    let (from, to) = (tile_xy(from_tile), tile_xy(to_tile));
+    let (dx, dy) = (to[0].wrapping_sub(from[0]), to[1].wrapping_sub(from[1]));
+    dx.wrapping_mul(dx).wrapping_add(dy.wrapping_mul(dy))
+}
+
+/// `BFMap::distanceCartesian` (`0x0041180a`): [`distance_cartesian_squared`]'s x87 square root, truncated, or `i32::MAX`
+/// when either tile is null.
+pub(crate) fn distance_cartesian(from_tile: u32, to_tile: u32) -> i32 {
+    if from_tile == 0 || to_tile == 0 {
+        return i32::MAX;
+    }
+    truncated_sqrt(distance_cartesian_squared(from_tile, to_tile)) as i32
+}
+
+/// `BFMap::areNeighbors` (`0x0048b2c3`): whether two tiles are no more than one step apart on both axes (a tile is its
+/// own neighbour). The differences are wrapping `abs` values, so `i32::MIN` counts as close, as in vanilla.
+pub(crate) fn are_neighbors(first: u32, second: u32) -> bool {
+    if first == 0 || second == 0 {
+        return false;
+    }
+    let (first, second) = (tile_xy(first), tile_xy(second));
+    first[0].wrapping_sub(second[0]).wrapping_abs() <= 1 && first[1].wrapping_sub(second[1]).wrapping_abs() <= 1
+}
+
+/// `BFMap::isCloseDirection(direction, other)` (`0x0043e511`): whether `other` is `direction` or one of its two
+/// neighbours on the compass. A `direction` outside `0..=7` answers `direction & 0xffffff00`, as the register vanilla
+/// leaves behind (callers test its low byte only, which is `0`).
+pub(crate) fn is_close_direction(direction: u32, other: i32) -> u32 {
+    if direction > 7 {
+        return direction & 0xffff_ff00;
+    }
+    u32::from((0..=7).contains(&other) && matches!((other - direction as i32).rem_euclid(8), 0 | 1 | 7))
+}
+
+/// `BFMap::getNearestDirection(BFPos*)` (`0x00440b46`): the compass direction (`0..=7`) nearest to the angle of an
+/// `(x, y)` offset, `-1` for no offset. The angle is `atan2(y, x)` turned into eighths of a turn on the x87 stack, so it
+/// rounds at the precision the FPU is set to, as vanilla's does.
+pub(crate) fn nearest_direction_of_offset(x: i32, y: i32) -> i32 {
+    if x == 0 && y == 0 {
+        return -1;
+    }
+    // pi, 1 / (2 pi), 8 and 0.5: the doubles at `0x635818`, `0x635810`, `0x635808` and `0x635420`.
+    static CONSTANTS: [f64; 4] = [f64::from_bits(0x4009_21fb_5441_1744), f64::from_bits(0x3fc4_5f30_6dcc_48b9), 8.0, 0.5];
+    let offset = [x, y];
+    let mut eighths: i64 = 0;
+    unsafe {
+        std::arch::asm!(
+            "fild dword ptr [{offset} + 4]",
+            "fild dword ptr [{offset}]",
+            "fpatan",
+            "fadd qword ptr [{constants}]",
+            "fmul qword ptr [{constants} + 8]",
+            "fmul qword ptr [{constants} + 16]",
+            "fadd qword ptr [{constants} + 24]",
+            "fisttp qword ptr [{out}]",
+            offset = in(reg) offset.as_ptr(),
+            constants = in(reg) CONSTANTS.as_ptr(),
+            out = in(reg) &mut eighths,
+            out("st(0)") _, out("st(1)") _, out("st(2)") _, out("st(3)") _,
+            out("st(4)") _, out("st(5)") _, out("st(6)") _, out("st(7)") _,
+            options(nostack),
+        );
+    }
+    (eighths as i32).wrapping_add(6) % 8
+}
+
+/// `BFMap::getNearestDirection(from, to)` (`0x00426c39`): the compass direction from one tile towards another, `-1`
+/// when either is null or they are the same tile.
+pub(crate) fn nearest_tile_direction(from_tile: u32, to_tile: u32) -> i32 {
+    if from_tile == 0 || to_tile == 0 || from_tile == to_tile {
+        return -1;
+    }
+    let (from, to) = (tile_xy(from_tile), tile_xy(to_tile));
+    nearest_direction_of_offset(to[0].wrapping_sub(from[0]), to[1].wrapping_sub(from[1]))
+}
+
+/// `BFMap::getTurningDirection(travel, wanted, unit)` (`0x0043a28c`): the direction a unit travelling in `travel` turns
+/// to when it wants `wanted`. A diagonal `wanted` is taken as is. A cardinal one that is perpendicular to `travel` is
+/// bent a step towards the unit's travel direction when its offset within the tile (the position modulo `64`, along the
+/// axis it is crossing) is within `20` of the tile's edge (`5` for a unit whose footprint area exceeds `4`).
+pub(crate) fn turning_direction(travel: i32, wanted: i32, unit: u32) -> i32 {
+    if matches!(wanted, 1 | 3 | 5 | 7) {
+        return wanted;
+    }
+    let x_in_tile = get_from_memory::<i32>(unit + UNIT_POS_X) % 64;
+    let y_in_tile = get_from_memory::<i32>(unit + UNIT_POS_Y) % 64;
+    let margin = if get_from_memory::<i32>(unit + UNIT_FOOTPRINT_AREA) > 4 { 5 } else { 0x14 };
+    let (low, high) = (margin, 0x40 - margin);
+    match (travel, wanted) {
+        (0 | 4, 2) => {
+            if y_in_tile > high {
+                1
+            } else if y_in_tile < low {
+                3
+            } else {
+                2
+            }
+        }
+        (0 | 4, 6) => {
+            if y_in_tile > high {
+                7
+            } else if y_in_tile >= low {
+                6
+            } else {
+                5
+            }
+        }
+        (2 | 6, 0) => {
+            if x_in_tile > high {
+                7
+            } else if x_in_tile < low {
+                1
+            } else {
+                0
+            }
+        }
+        (2 | 6, 4) => {
+            if x_in_tile > high {
+                5
+            } else if x_in_tile < low {
+                3
+            } else {
+                4
+            }
+        }
+        _ => wanted,
+    }
+}
+
+/// `BFTile::isGentlySloped` (`0x00416504`): whether the tile's slope byte (`+0x81`) is one of the four gentle shapes.
+pub(crate) fn is_gently_sloped(tile: u32) -> bool {
+    matches!(get_from_memory::<u8>(tile + TILE_SLOPE), 0x41 | 0x50 | 0x14 | 0x05)
+}
+
+/// `BFTile::getCornerElevation(corner)` (`0x0040f4f9`): the tile's height plus the two-bit slope step of `corner`
+/// (`1`, `3` or `5`) less the step of the tile's own corner (`+0x81` bits `0..2`). Any other corner is the bare height.
+pub(crate) fn corner_elevation(tile: u32, corner: i32) -> i32 {
+    let height: i32 = get_from_memory(tile + TILE_HEIGHT);
+    let slope: u8 = get_from_memory(tile + TILE_SLOPE);
+    let step = match corner {
+        1 => slope >> 6,
+        3 => (slope >> 4) & 3,
+        5 => (slope >> 2) & 3,
+        _ => return height,
+    };
+    height.wrapping_add(i32::from(step) - i32::from(slope & 3))
 }
 
 /// `BFMap::getCollision`: whether `entity` blocks `unit` at height `z` of `tile`. An occupant the unit may walk through
@@ -297,6 +516,72 @@ mod detours {
     #[detour(VALIDATE)]
     unsafe extern "thiscall" fn validate_detour(this: *const u32, from: *const i32, to: *const i32, unit: *const i32, tank: i8) -> u32 {
         u32::from(validate(this as u32, read_position(from), read_position(to), unit as u32, tank != 0))
+    }
+
+    #[detour(GET_TILE_AT)]
+    unsafe extern "thiscall" fn get_tile_at_detour(this: *const u32, x: i32, y: i32) -> i32 {
+        get_tile_at(this as u32, x, y) as i32
+    }
+
+    #[detour(GET_NEIGHBOR_0)]
+    unsafe extern "thiscall" fn get_neighbor_detour(this: *const u32, tile: *const u32, direction: u32) -> u32 {
+        get_neighbor(this as u32, tile as u32, direction)
+    }
+
+    #[detour(GET_DIRECTION_0)]
+    unsafe extern "stdcall" fn get_direction_tiles_detour(from_tile: i32, to_tile: i32) -> i32 {
+        tile_direction(from_tile as u32, to_tile as u32)
+    }
+
+    #[detour(GET_DIRECTION_1)]
+    unsafe extern "stdcall" fn get_direction_offset_detour(offset: *const IVec3) -> i32 {
+        let offset = unsafe { &*offset };
+        direction_of_offset(offset.x, offset.y)
+    }
+
+    #[detour(DISTANCE_CARTESIAN)]
+    unsafe extern "fastcall" fn distance_cartesian_detour(_ecx: u32, _edx: u32, from_tile: *const i32, to_tile: *const i32) -> i32 {
+        distance_cartesian(from_tile as u32, to_tile as u32)
+    }
+
+    #[detour(DISTANCE_CARTESIAN_SQUARED)]
+    unsafe extern "thiscall" fn distance_cartesian_squared_detour(_this: *const u32, from_tile: *const u32, to_tile: *const u32) -> i32 {
+        distance_cartesian_squared(from_tile as u32, to_tile as u32)
+    }
+
+    #[detour(ARE_NEIGHBORS)]
+    unsafe extern "thiscall" fn are_neighbors_detour(_this: *const u32, first: *const u32, second: *const u32) -> bool {
+        are_neighbors(first as u32, second as u32)
+    }
+
+    #[detour(IS_CLOSE_DIRECTION)]
+    unsafe extern "stdcall" fn is_close_direction_detour(direction: u32, other: i32) -> u32 {
+        is_close_direction(direction, other)
+    }
+
+    #[detour(GET_NEAREST_DIRECTION_0)]
+    unsafe extern "fastcall" fn get_nearest_direction_tiles_detour(_ecx: u32, _edx: u32, from_tile: i32, to_tile: i32) -> i32 {
+        nearest_tile_direction(from_tile as u32, to_tile as u32)
+    }
+
+    #[detour(GET_NEAREST_DIRECTION_1)]
+    unsafe extern "fastcall" fn get_nearest_direction_offset_detour(_ecx: u32, _edx: u32, offset: *const i32) -> i32 {
+        nearest_direction_of_offset(get_from_memory(offset as u32), get_from_memory(offset as u32 + 4))
+    }
+
+    #[detour(GET_TURNING_DIRECTION)]
+    unsafe extern "stdcall" fn get_turning_direction_detour(travel: i32, wanted: i32, unit: *const u32) -> i32 {
+        turning_direction(travel, wanted, unit as u32)
+    }
+
+    #[detour(IS_GENTLY_SLOPED)]
+    unsafe extern "thiscall" fn is_gently_sloped_detour(this: *const u32) -> u32 {
+        u32::from(is_gently_sloped(this as u32))
+    }
+
+    #[detour(GET_CORNER_ELEVATION)]
+    unsafe extern "thiscall" fn get_corner_elevation_detour(this: *const u32, corner: i32) -> i32 {
+        corner_elevation(this as u32, corner)
     }
 
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.

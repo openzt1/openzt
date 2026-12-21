@@ -13,8 +13,8 @@ use openzt_detour::generated::{
     bfentity::{SET_BS as BFENTITY_SET_BS, SET_DIRECTION as BFENTITY_SET_DIRECTION, SET_WORLD_POS as BFENTITY_SET_WORLD_POS, UPDATE as BFENTITY_UPDATE},
     bfcoggoal::SET as BFCOGGOAL_SET,
     bfmap::{
-        ADD_SHADOW as BFMAP_ADD_SHADOW, GET_HEIGHT_ABOVE_TERRAIN as BFMAP_GET_HEIGHT_ABOVE_TERRAIN, GET_NEAREST_DIRECTION_1 as BFMAP_GET_NEAREST_DIRECTION,
-        GET_TILE_AT as BFMAP_GET_TILE_AT, SET_HEIGHT_ABOVE_TERRAIN as BFMAP_SET_HEIGHT_ABOVE_TERRAIN,
+        ADD_SHADOW as BFMAP_ADD_SHADOW, GET_HEIGHT_ABOVE_TERRAIN as BFMAP_GET_HEIGHT_ABOVE_TERRAIN, 
+        SET_HEIGHT_ABOVE_TERRAIN as BFMAP_SET_HEIGHT_ABOVE_TERRAIN,
     },
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     zthelicopter::{
@@ -29,6 +29,7 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfmap;
 use crate::{
     bfentity::new_owned_name,
     bfunit::BFUnit,
@@ -474,7 +475,7 @@ impl ZTHelicopter {
         let target: Position = get_from_memory(position);
         let current: Position = self.read(unit_offsets::POS_X);
         let delta = [target[0].wrapping_sub(current[0]), target[1].wrapping_sub(current[1]), target[2].wrapping_sub(current[2])];
-        let direction = unsafe { BFMAP_GET_NEAREST_DIRECTION.hooked()(Self::world_map(), 0, delta.as_ptr()) };
+        let direction = bfmap::nearest_direction_of_offset(delta[0], delta[1]);
         self.write(heli_offsets::HEADING, direction);
     }
 
@@ -519,7 +520,7 @@ impl ZTHelicopter {
         };
         let mut next: Position = [current[0].wrapping_add(move_x), current[1].wrapping_add(move_y), current[2]];
         let mut height = unsafe { BFMAP_GET_HEIGHT_ABOVE_TERRAIN.hooked()(map as *const u32, next.as_ptr() as *const glam::IVec3) };
-        let tile = unsafe { BFMAP_GET_TILE_AT.hooked()(map as *const u32, world_to_tile_trunc(next[0]), world_to_tile_trunc(next[1])) } as u32;
+        let tile = bfmap::get_tile_at(map, world_to_tile_trunc(next[0]), world_to_tile_trunc(next[1]));
         if tile != 0 && get_from_memory::<u8>(tile + TILE_FLAGS_OFFSET) & TILE_TANK_FLAG != 0 {
             let tank = globals().zthabitatmgr().get_tank(tile);
             if tank != 0 {

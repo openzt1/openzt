@@ -50,6 +50,7 @@ mod tick;
 
 pub use events::UnitEvent;
 pub(crate) use movement::MoveMod;
+pub(crate) use tick::truncated_sqrt;
 
 /// `BFEntity` fields: the world position (x, y, z), the entity type and the rotation (`0..=7`).
 const POSITION: u32 = 0x114;

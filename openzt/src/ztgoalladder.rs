@@ -10,7 +10,7 @@
 use openzt_detour::{
     generated::{
         bfentity::CLEAR_BS as BFENTITY_CLEAR_BS,
-        bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION, MOVE_ENTITY as BFMAP_MOVE_ENTITY},
+        bfmap::{MOVE_ENTITY as BFMAP_MOVE_ENTITY},
         zthabitat::{GET_GATE_TILE_IN, GET_GATE_TILE_OUT},
         ztgoalladderbaseinside::{
             CHECK_DONE as BASE_INSIDE_CHECK_DONE, COMPLETE as BASE_INSIDE_COMPLETE, CONSTRUCTOR as BASE_INSIDE_CONSTRUCTOR,
@@ -48,6 +48,7 @@ use openzt_detour::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfmap;
 use crate::{
     bfentity::geometry::{get_grid_pos as bfentity_get_grid_pos, get_tile as bfentity_get_tile},
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
@@ -417,7 +418,7 @@ impl LadderGoal {
         }
         let gate_in = get_gate_tile_in(hab);
         let gate_out = get_gate_tile_out(hab);
-        let dir = unsafe { BFMAP_GET_DIRECTION.hooked()(gate_in as i32, gate_out as i32) };
+        let dir = bfmap::tile_direction(gate_in, gate_out);
 
         let mut top_pos = [0i32; 3];
         unsafe { GET_LADDER_TOP_INSIDE_POS.hooked()(hab as *const u32, top_pos.as_mut_ptr()) };
@@ -495,7 +496,7 @@ impl LadderGoal {
         }
         let gate_in = get_gate_tile_in(hab);
         let gate_out = get_gate_tile_out(hab);
-        let dir = unsafe { BFMAP_GET_DIRECTION.hooked()(gate_out as i32, gate_in as i32) };
+        let dir = bfmap::tile_direction(gate_out, gate_in);
 
         let mut top_pos = [0i32; 3];
         unsafe { GET_LADDER_TOP_OUTSIDE_POS.hooked()(hab as *const u32, top_pos.as_mut_ptr()) };
@@ -598,7 +599,7 @@ impl LadderGoal {
 
         let gate_in = get_gate_tile_in(hab);
         let gate_out = get_gate_tile_out(hab);
-        let dir = unsafe { BFMAP_GET_DIRECTION.hooked()(gate_in as i32, gate_out as i32) };
+        let dir = bfmap::tile_direction(gate_in, gate_out);
 
         let unit = self.zt_unit();
         save_to_memory(unit + ENTITY_DIRECTION, dir);
@@ -680,7 +681,7 @@ impl LadderGoal {
 
         let gate_in = get_gate_tile_in(hab);
         let gate_out = get_gate_tile_out(hab);
-        let dir = unsafe { BFMAP_GET_DIRECTION.hooked()(gate_out as i32, gate_in as i32) };
+        let dir = bfmap::tile_direction(gate_out, gate_in);
 
         let unit = self.zt_unit();
         save_to_memory(unit + ENTITY_DIRECTION, dir);

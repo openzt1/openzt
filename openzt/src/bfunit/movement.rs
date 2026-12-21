@@ -28,8 +28,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use openzt_detour::generated::{
     bfentity::{SET_DIRECTION as BFENTITY_SET_DIRECTION, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
     bfmap::{
-        ADD_UNIT as BFMAP_ADD_UNIT, GET_DIRECTION_0 as BFMAP_GET_TILE_DIRECTION, GET_DIRECTION_1 as BFMAP_GET_OFFSET_DIRECTION,
-        GET_TURNING_DIRECTION as BFMAP_GET_TURNING_DIRECTION, REMOVE_UNIT as BFMAP_REMOVE_UNIT, VALIDATE as BFMAP_VALIDATE,
+        ADD_UNIT as BFMAP_ADD_UNIT, 
+        REMOVE_UNIT as BFMAP_REMOVE_UNIT, VALIDATE as BFMAP_VALIDATE,
     },
     bfmovemod::{LOAD as MOVE_MOD_LOAD, SAVE as MOVE_MOD_SAVE, UPDATE as MOVE_MOD_UPDATE},
 };
@@ -40,6 +40,7 @@ use super::{
     bfunit_offsets, map, tick::truncated_sqrt, BFUnit, GLOBAL_ZTAIMGR, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH, POSITION,
     ROTATION,
 };
+use crate::bfmap;
 use crate::{
     bfscriptmgr::{read_file_bytes, write_file_bytes},
     util::{ftol_low32_f64, get_from_memory, save_to_memory, virtual_method},
@@ -544,12 +545,12 @@ impl BFMove {
             } else {
                 0
             };
-            (ahead, unsafe { BFMAP_GET_TILE_DIRECTION.hooked()(current as i32, ahead as i32) })
+            (ahead, bfmap::tile_direction(current, ahead))
         };
 
         let owner = self.owner();
         let travel: i32 = get_from_memory(owner + bfunit_offsets::TRAVEL_DIRECTION);
-        let turned = unsafe { BFMAP_GET_TURNING_DIRECTION.hooked()(travel, heading, owner as *const u32) };
+        let turned = bfmap::turning_direction(travel, heading, owner);
         let limited = !cuts_corners();
         let footprint_area = get_from_memory(self.owner() + FOOTPRINT_AREA);
         let offset = path_step_offset(turned, step, footprint_area, limited);
@@ -572,7 +573,7 @@ impl BFMove {
         unsafe { BFENTITY_SET_WORLD_POS.hooked()(self.owner() as *const u32, next.as_ptr().cast()) };
         unsafe { BFENTITY_SET_DIRECTION.hooked()(self.owner() as *const u32, turned as u32) };
         if !stays {
-            let entered = unsafe { BFMAP_GET_TILE_DIRECTION.hooked()(current as i32, next_tile as i32) };
+            let entered = bfmap::tile_direction(current, next_tile);
             save_to_memory(self.owner() + bfunit_offsets::TRAVEL_DIRECTION, entered);
             unsafe { BFMAP_ADD_UNIT.hooked()(self.map() as *const u32, self.owner() as *const u32) };
             if current != 0 && current == head_tile {
@@ -658,7 +659,7 @@ impl BFMove {
         }
         let to_tile = tile_at(self.map(), x, y);
         if self.move_owner(next, from_tile, to_tile, None) {
-            let direction = unsafe { BFMAP_GET_TILE_DIRECTION.hooked()(to_tile as i32, from_tile as i32) };
+            let direction = bfmap::tile_direction(to_tile, from_tile);
             self.into_new_tile(direction as u32);
         }
         false
@@ -677,7 +678,7 @@ impl BFMove {
         }
         let delta: [i32; 3] = std::array::from_fn(|axis| target[axis].wrapping_sub(current[axis]));
         self.write(move_offsets::DELTA, delta);
-        let direction = unsafe { BFMAP_GET_OFFSET_DIRECTION.hooked()((self.0 + move_offsets::DELTA) as *const glam::IVec3) };
+        let direction = bfmap::direction_of_offset(delta[0], delta[1]);
         unsafe { BFENTITY_SET_DIRECTION.hooked()(owner as *const u32, direction as u32) };
 
         let vertical: i32 = self.read(move_offsets::DELTA + 8);

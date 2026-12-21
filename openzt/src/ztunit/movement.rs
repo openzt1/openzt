@@ -5,8 +5,8 @@
 use openzt_detour::generated::{
     bfaimgr::F_RANDOM_WALK,
     bfentity::GET_GRID_POS,
-    bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION, GET_DIRECTION_1 as BFMAP_GET_DIRECTION_OF_OFFSET, GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR, TILE_TO_WORLD},
-    bftile::GET_CORNER_ELEVATION,
+    bfmap::{TILE_TO_WORLD},
+    
         ztunit::{
         CAN_IGNORE_BLOCKING, CHECK_ELEVATION, CLIFFS_OK, DO_RANDOM_WALK, FACE_TOWARD_TARGET, FACE_TOWARD_TARGET_UNIT, GET_NON_PATH_COST, GET_PATH_TO_TARGET, GET_PATH_AWAY_FROM_TARGET, PICK_RANDOM_DEST, PICK_ZDEST,
         SET_TARGET_GRID_POS, SET_TARGET_POS, SET_TARGET_TILE, VALIDATE_POSITION,
@@ -19,6 +19,7 @@ use super::{
     base, call_slot_2_returning, default_position, game_rand, goal_slots, map_tile, tile_offsets, unit_offsets, unit_slots, ZTUnit, APP_LOADING_FLAG, APP_RVA, BUILDING_TAG_RVA, TANK_LADDER_A, TANK_LADDER_B, UNIT_TYPE_TAG_RVA,
     WORLD_MGR_RVA,
 };
+use crate::bfmap;
 use crate::{
     bfunit::BFUnit,
     util::{get_from_memory, low_byte_bool, world_to_tile},
@@ -228,8 +229,7 @@ impl ZTUnit {
     /// their levels; everything else is `BFUnit`'s (or the plain edge-cliff bits).
     pub fn cliffs_ok(self, tile: u32, direction: u32) -> bool {
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
-        let map = (world + 8) as *const u32;
-        let neighbour = unsafe { BFMAP_GET_NEIGHBOR.hooked()(map, tile as *const u32, direction) };
+        let neighbour = bfmap::get_neighbor(world + 8, tile, direction);
         let fallback = || BFUnit(self.0).cliffs_ok(tile, direction);
         let is_ramp = |tile: u32| tile != 0 && get_from_memory::<u8>(tile + tile_offsets::HABITAT_FLAGS) & tile_offsets::TANK_BIT != 0;
         let (tile_ramp, neighbour_ramp) = (is_ramp(tile), is_ramp(neighbour));
@@ -247,10 +247,10 @@ impl ZTUnit {
                 return fallback();
             }
             let level = get_from_memory::<i32>(habitat + TANK_LADDER_A).wrapping_add(tank_base_level(habitat));
-            let towards = unsafe { BFMAP_GET_DIRECTION.hooked()(first as i32, second as i32) };
+            let towards = bfmap::tile_direction(first, second);
             let corner = |offset: i32| {
                 let index = if towards == -1 { -1 } else { towards.wrapping_add(offset) & 7 };
-                unsafe { GET_CORNER_ELEVATION.hooked()(flat as *const u32, index) }
+                bfmap::corner_elevation(flat, index)
             };
             return level == corner(1) && level == corner(-1);
         }
@@ -427,7 +427,7 @@ impl ZTUnit {
         }
         let own = Self::grid_pos(self.0);
         let at = Self::grid_pos(target);
-        let direction_of = |offset: [i32; 3]| unsafe { BFMAP_GET_DIRECTION_OF_OFFSET.hooked()(offset.as_ptr() as *const glam::IVec3) };
+        let direction_of = |offset: [i32; 3]| bfmap::direction_of_offset(offset[0], offset[1]);
         let heading = direction_of([own[0].wrapping_sub(at[0]), own[1].wrapping_sub(at[1]), own[2].wrapping_sub(at[2])]);
         let mut radius = if self.unit_type() != 0 { get_from_memory::<i32>(base() + FLEE_RADIUS_RVA).wrapping_add(2) } else { 3 };
         loop {

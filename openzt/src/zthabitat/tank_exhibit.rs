@@ -1,3 +1,4 @@
+use crate::bfmap;
 use crate::util::function_at;
 use getset::Getters;
 use glam::i32::IVec3;
@@ -18,7 +19,7 @@ use openzt_detour::generated::{
     standalone::SET_NEEDS_ORDER_RECALCULATE,
     ztui_tankmodify::FETCH_VALUES_FROM_TANK,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
-    bfmap::GET_DIRECTION_0 as BFMAP_GET_DIRECTION_0,
+    
     bftile::SNAP_TO_EDGE,
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     zttankexhibit::{
@@ -538,7 +539,7 @@ impl ZTTankExhibit {
     /// Real `BFMap::getDirection(from, to)` then `BFTile::snapToEdge` on it: the tile-local point on the
     /// edge facing that direction.
     fn snapped_edge(from_tile: u32, to_tile: u32) -> IVec3 {
-        let direction = unsafe { BFMAP_GET_DIRECTION_0.original()(from_tile as i32, to_tile as i32) };
+        let direction = bfmap::tile_direction(from_tile, to_tile);
         let mut snapped = [0i32; 3];
         unsafe { SNAP_TO_EDGE.original()(snapped.as_mut_ptr() as *const u32, direction as u32) };
         IVec3::new(snapped[0], snapped[1], snapped[2])

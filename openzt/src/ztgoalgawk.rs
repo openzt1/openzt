@@ -11,7 +11,7 @@ use windows::Win32::Foundation::FILETIME;
 
 use openzt_detour::{
     generated::{
-        bfmap::{GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR, GET_TILE_AT as BFMAP_GET_TILE_AT, WORLD_TO_TILE as BFMAP_WORLD_TO_TILE},
+        bfmap::{WORLD_TO_TILE as BFMAP_WORLD_TO_TILE},
         bfunit::STOP as BFUNIT_STOP,
         ztgamemgr::{GET_DATE as ZTGAMEMGR_GET_DATE, TIME_AGO as ZTGAMEMGR_TIME_AGO},
         ztgoalgawk::{
@@ -39,6 +39,7 @@ use openzt_detour::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfmap;
 use crate::{
     bfentity::{new_owned_name, set_bs_new},
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
@@ -416,7 +417,7 @@ impl GawkGoal {
             BFMAP_WORLD_TO_TILE.hooked()(tile_coords.as_mut_ptr(), (guest + ENTITY_POS) as *const i32)
         };
         let (tx, ty) = unsafe { (*tile_ptr, *tile_ptr.add(1)) };
-        let tile = unsafe { BFMAP_GET_TILE_AT.hooked()(map as *const u32, tx, ty) as u32 };
+        let tile = bfmap::get_tile_at(map, tx, ty);
         if tile == 0 {
             return false;
         }
@@ -433,7 +434,7 @@ impl GawkGoal {
                     break Some((dir, tile, fence));
                 }
             } else {
-                let neighbor = unsafe { BFMAP_GET_NEIGHBOR.hooked()(map as *const u32, tile as *const u32, dir) };
+                let neighbor = bfmap::get_neighbor(map, tile, dir);
                 if neighbor != 0 {
                     let opp_dir = dir.wrapping_sub(4) & 7;
                     let n_edge_idx = ((opp_dir as i32) / 2) as u32;
@@ -504,7 +505,7 @@ impl GawkGoal {
             BFMAP_WORLD_TO_TILE.hooked()(tile_coords.as_mut_ptr(), (guest + ENTITY_POS) as *const i32)
         };
         let (tx, ty) = unsafe { (*tile_ptr, *tile_ptr.add(1)) };
-        let tile = unsafe { BFMAP_GET_TILE_AT.hooked()(map as *const u32, tx, ty) as u32 };
+        let tile = bfmap::get_tile_at(map, tx, ty);
         if tile == 0 {
             return false;
         }
@@ -512,7 +513,7 @@ impl GawkGoal {
         let edge_idx = ((dir as i32) / 2) as u32;
         let fence = get_from_memory::<u32>(tile + TILE_FENCES + edge_idx * 4);
         if fence == 0 || !entity_casts_to(fence, RVA_TAG_ZTFENCE) {
-            let neighbor = unsafe { BFMAP_GET_NEIGHBOR.hooked()(map as *const u32, tile as *const u32, dir) };
+            let neighbor = bfmap::get_neighbor(map, tile, dir);
             if neighbor != 0 {
                 let opp_dir = dir.wrapping_sub(4) & 7;
                 let n_edge_idx = ((opp_dir as i32) / 2) as u32;

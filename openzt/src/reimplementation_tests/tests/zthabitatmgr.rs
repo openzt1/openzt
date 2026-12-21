@@ -3836,7 +3836,7 @@ fn directional_tile_candidates(tiles: &[u32], from_tile: u32, reference: i32) ->
         .iter()
         .copied()
         .filter(|&tile| {
-            let dir = unsafe { BFMAP_GET_DIRECTION_0.original()(from_tile as i32, tile as i32) };
+            let dir = unsafe { BFMAP_GET_DIRECTION_0.vanilla()(from_tile as i32, tile as i32) };
             is_close_direction(reference, dir)
         })
         .collect()
@@ -3951,7 +3951,7 @@ pub(crate) fn run_habitat_get_random_clear_tile_ahead_live_test(failure_log: &mu
                     if cost >= max_cost {
                         return false;
                     }
-                    let dir = unsafe { BFMAP_GET_DIRECTION_0.original()(unit_tile, tile as i32) };
+                    let dir = unsafe { BFMAP_GET_DIRECTION_0.vanilla()(unit_tile, tile as i32) };
                     !is_close_direction(heading as i32, dir)
                 })
                 .collect();
@@ -5728,7 +5728,7 @@ pub(crate) fn run_habitat_terrain_passability_multi_reimpl_live_test(failure_log
                         if cost >= max_cost {
                             return false;
                         }
-                        let dir = unsafe { BFMAP_GET_DIRECTION_0.original()(unit_tile as i32, tile as i32) };
+                        let dir = unsafe { BFMAP_GET_DIRECTION_0.vanilla()(unit_tile as i32, tile as i32) };
                         !is_close_direction(heading as i32, dir)
                     })
                     .collect();
@@ -12294,7 +12294,7 @@ pub(crate) fn run_zthabitatmgr_update_neighbors_from_tile_matches_real_live_test
         }
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
         for (tile_a, tile_b) in habitat.boundary_tile_pairs() {
-            let direction = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_a as i32, tile_b as i32) };
+            let direction = unsafe { BFMAP_GET_DIRECTION_0.vanilla()(tile_a as i32, tile_b as i32) };
             if tile_a == 0 || tile_b == 0 || direction < 0 {
                 continue;
             }
@@ -14187,7 +14187,7 @@ pub(crate) fn run_add_show_portal_matches_real_live_test(failure_log: &mut Optio
             let mut found = None;
             for (dx, dy) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
                 let tile_a = new_tile(owner_pos.0 + dx, owner_pos.1 + dy);
-                let direction = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_a as i32, tile_b as i32) };
+                let direction = unsafe { BFMAP_GET_DIRECTION_0.vanilla()(tile_a as i32, tile_b as i32) };
                 if direction != -1 {
                     found = Some((tile_a, direction));
                     break;

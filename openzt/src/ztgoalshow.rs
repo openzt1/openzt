@@ -10,7 +10,7 @@ use openzt_detour::{
         bfaimgr::F_RANDOM_WALK as BFAIMGR_F_RANDOM_WALK,
         bfentity::GET_TILE as BFENTITY_GET_TILE,
         bfmap::{
-            GET_DIRECTION_0 as BFMAP_GET_DIRECTION, GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
+            
             MOVE_ENTITY as BFMAP_MOVE_ENTITY, TILE_TO_WORLD as BFMAP_TILE_TO_WORLD,
         },
         bftile::SNAP_TO_EDGE as BFTILE_SNAP_TO_EDGE,
@@ -52,6 +52,7 @@ use openzt_detour::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfmap;
 use crate::{
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
     globals::get_module_base,
@@ -276,7 +277,7 @@ fn cross_show_portal_if_neighbor(animal: u32) -> u32 {
         && unsafe { ZTHABITAT_IS_SHOW_NEIGHBOR.hooked()(cur_hab as *const u32, neighbor as *const u32) }
         && get_from_memory::<i32>(neighbor + HABITAT_TANK_DEPTH_188) > 0
     {
-        let dir = unsafe { BFMAP_GET_DIRECTION.hooked()(dest_tile as i32, cur_tile as i32) };
+        let dir = bfmap::tile_direction(dest_tile, cur_tile);
         let mut snapped = [0i32; 3];
         unsafe { BFTILE_SNAP_TO_EDGE.hooked()(snapped.as_mut_ptr() as *const u32, dir as u32) };
         let mut world_pos = [0i32; 3];
@@ -369,9 +370,7 @@ impl GoToShowGoal {
                     if portal_tile != 0 {
                         let portal_rot = get_from_memory::<u32>(portal + ENTITY_ROTATION_12C);
                         let map = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR) + WORLDMGR_MAP_OFFSET;
-                        let neighbor_tile = unsafe {
-                            BFMAP_GET_NEIGHBOR.hooked()(map as *const u32, portal_tile as *const u32, portal_rot)
-                        };
+                        let neighbor_tile = bfmap::get_neighbor(map, portal_tile, portal_rot);
                         let mut target_grid = [
                             get_from_memory::<i32>(portal_tile + TILE_X_34),
                             get_from_memory::<i32>(portal_tile + TILE_Y_38),
@@ -545,9 +544,7 @@ impl ReturnFromShowGoal {
                 if portal_tile != 0 {
                     let portal_rot = get_from_memory::<u32>(portal + ENTITY_ROTATION_12C);
                     let map = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR) + WORLDMGR_MAP_OFFSET;
-                    let neighbor_tile = unsafe {
-                        BFMAP_GET_NEIGHBOR.hooked()(map as *const u32, portal_tile as *const u32, portal_rot)
-                    };
+                    let neighbor_tile = bfmap::get_neighbor(map, portal_tile, portal_rot);
                     let target_grid = [
                         get_from_memory::<i32>(portal_tile + TILE_X_34),
                         get_from_memory::<i32>(portal_tile + TILE_Y_38),

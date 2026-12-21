@@ -26,7 +26,7 @@ use glam::IVec3;
 use openzt_detour::{
     generated::{
         bfentitytype::FIND_ANIM,
-        bfmap::{GET_NEIGHBOR_0 as MAP_GET_NEIGHBOR, WORLD_TO_TILE},
+        bfmap::{WORLD_TO_TILE},
         bftile::IS_IN_ZOO,
         gxmixer::{SET_BASE_0 as MIXER_SET_BASE, SET_BASE_1 as LINK_VECTOR_INSERT},
         msvc_std_dequegxmixerchain::REALLOCATE_MAP_0X612ABE as QUEUE_GROW_MAP,
@@ -53,6 +53,7 @@ use super::{
     users::{call0, call1, cast, virtual_method, word, ANIMAL_TAG_RVA, GUEST_TAG_RVA, TRASH_CAN_TYPE_ID},
     ZTBuilding, ENTITY_ID, ENTITY_TYPE,
 };
+use crate::bfmap;
 use crate::{
     bfentitytype::{ZTBuildingSlotType, ZTBuildingType},
     globals::{get_module_base, globals},
@@ -698,7 +699,7 @@ impl ZTBuilding {
         }
 
         let rotation: u32 = self.read(ROTATION);
-        let neighbor = |tile: u32, direction: u32| unsafe { MAP_GET_NEIGHBOR.hooked()(map as *const u32, tile as *const u32, direction) };
+        let neighbor = |tile: u32, direction: u32| bfmap::get_neighbor(map, tile, direction);
         let beside = neighbor(start, rotation);
         if beside != 0 && word(beside + NEIGHBOR_CELL) == self.0 {
             let fenced = |tile: u32, direction: u32| word(tile.wrapping_add_signed((direction as i32 / 2) * 4) + TILE_FENCES) != 0;

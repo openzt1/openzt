@@ -15,7 +15,7 @@ use std::ffi::c_void;
 use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BSNEW as BFENTITY_SET_BSNEW},
-        bfmap::{DISTANCE_CARTESIAN_SQUARED as BFMAP_DISTANCE_CARTESIAN_SQUARED, GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR},
+        
         bftile::IS_CLEAR_FOR_WALK as BFTILE_IS_CLEAR_FOR_WALK,
         bfunit::{GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_SUB as BFUNIT_GO_TO_DEST_SUB},
         poolalloc::DEALLOCATE_N_4 as POOL_DEALLOCATE_N_4,
@@ -44,6 +44,7 @@ use openzt_detour::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfmap;
 use crate::{
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
@@ -97,7 +98,7 @@ fn get_neighbor(tile: u32, direction: u32) -> u32 {
     if tile == 0 {
         return 0;
     }
-    unsafe { BFMAP_GET_NEIGHBOR.hooked()(map_address() as *const u32, tile as *const u32, direction) }
+    bfmap::get_neighbor(map_address(), tile, direction)
 }
 
 fn is_fence(entity: u32) -> bool {
@@ -284,7 +285,6 @@ impl GoToFenceGoal {
         save_to_memory(urgent, 0u8);
         let mut best_tile: u32 = 0;
         let mut best_distance: i32 = 0x7fff_ffff;
-        let map = map_address();
         let maint_state = get_from_memory::<i32>(maint + MAINT_PREV_TASK_BIT_298);
 
         for fence in fences {
@@ -328,9 +328,7 @@ impl GoToFenceGoal {
                 if candidate == 0 || unsafe { ZTSTAFF_IS_INVALID_TILE.hooked()(maint as *const u32, candidate as *const u32) } {
                     continue;
                 }
-                let mut distance = unsafe {
-                    BFMAP_DISTANCE_CARTESIAN_SQUARED.hooked()(map as *const u32, from as *const u32, candidate as *const u32)
-                }
+                let mut distance = bfmap::distance_cartesian_squared(from, candidate)
                 .wrapping_sub(wear);
                 if !unsafe { BFTILE_IS_CLEAR_FOR_WALK.hooked()(candidate as *const u32) } {
                     distance = distance.wrapping_add(1000);

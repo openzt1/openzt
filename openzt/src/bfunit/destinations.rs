@@ -12,7 +12,7 @@
 use openzt_detour::generated::{
     bfcoggoal::{SET_TARGET_POS as BFCOGGOAL_SET_TARGET_POS, SET_TARGET_POS_SUB as BFCOGGOAL_SET_TARGET_POS_SUB},
     bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE, SET_BS as BFENTITY_SET_BS, SET_DIRECTION as BFENTITY_SET_DIRECTION, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
-    bfmap::{GET_NEAREST_DIRECTION_0 as BFMAP_GET_NEAREST_DIRECTION, TILE_TO_WORLD},
+    bfmap::{TILE_TO_WORLD},
     bftile::{ADD_UNIT as BFTILE_ADD_UNIT, REMOVE_UNIT as BFTILE_REMOVE_UNIT},
     bfunit::{
         FACE_AWAY_FROM_TILE, FACE_TOWARD_ENTITY, FACE_TOWARD_TILE, GET_DEST_TILE, GET_PATH_0, GET_PATH_1, GO_TO_DEST_0, GO_TO_DEST_1, GO_TO_DEST_SUB, GO_TO_DEST_SUB_0X4A8C55,
@@ -24,6 +24,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use super::{bfunit_offsets, map, movement::MoveMod, no_position, world_manager, BFUnit, GLOBAL_ZTAIMGR, MOVE_MODE_FREE};
+use crate::bfmap;
 use crate::{
     bfentity::new_owned_name,
     owned_strings::OwnedString,
@@ -80,8 +81,7 @@ fn tile_of(entity: u32) -> i32 {
 
 /// The direction from one tile to another, or `-1` when either is null or they are the same.
 fn nearest_direction(from: i32, to: i32) -> i32 {
-    // The second register argument is unused.
-    unsafe { BFMAP_GET_NEAREST_DIRECTION.hooked()(map() as u32, 0, from, to) }
+    bfmap::nearest_tile_direction(from as u32, to as u32)
 }
 
 impl BFUnit {

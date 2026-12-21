@@ -86,7 +86,10 @@ const FORCE_POINTERS: &[(&str, u32, u32)] = &[
     ("ZTKeeperType", 0x1d8, 0x1dc),
     ("ZTMaintType", 0x1d8, 0x1dc),
     ("ZTHelicopterType", 0x1d8, 0x1dc),
-    // End of storage of `ZTMaintType`'s `task_availability` `vector<bool>`.
+    // `ZTMaintType`'s `task_availability` `vector<bool>`: begin word, end word and end of storage. The word buffers they
+    // point at hold bits, which read as text whenever the heap content happens to be printable.
+    ("ZTMaintType", 0x200, 0x204),
+    ("ZTMaintType", 0x208, 0x20c),
     ("ZTMaintType", 0x210, 0x214),
 ];
 

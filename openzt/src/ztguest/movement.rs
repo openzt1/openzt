@@ -5,13 +5,14 @@
 //! Every search ends the same way: the guest walks to the building's tile (virtual `+0x2e4`), takes the building's
 //! position as its position record (`+0x214`) and asks `ZTUnit::updateBuildingTiles` to lock the building in.
 
+use crate::bfmap;
 use crate::util::virtual_method;
 use std::ffi::c_void;
 
 use glam::i32::IVec3;
 use openzt_detour::generated::{
     bfentity::GET_TILE as BFENTITY_GET_TILE,
-    bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
+    
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     msvc_std::RAND,
     msvc_std_basic_string::BASIC_STRING_RANGE,
@@ -344,7 +345,7 @@ impl ZTGuest {
             return true;
         }
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
-        let neighbour = unsafe { BFMAP_GET_NEIGHBOR.hooked()((world + 8) as *const u32, tile as *const u32, direction as u32) };
+        let neighbour = bfmap::get_neighbor(world + 8, tile, direction as u32);
         if neighbour == 0 {
             return false;
         }
@@ -876,7 +877,7 @@ pub(crate) mod live_support {
             return false;
         }
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
-        let neighbour = unsafe { BFMAP_GET_NEIGHBOR.hooked()((world + 8) as *const u32, tile as *const u32, direction as u32) };
+        let neighbour = bfmap::get_neighbor(world + 8, tile, direction as u32);
         if neighbour == 0 || (edge_fence(tile, direction) == 0 && edge_fence(neighbour, direction.wrapping_sub(4) & 7) == 0) {
             return false;
         }

@@ -11,6 +11,7 @@
 //! Every method on [`ZTStaff`] is the base behaviour: the subclasses call it, directly or through the vtable, after their
 //! own part. `ZTHelicopter` is entirely vanilla and reaches these bodies through its inherited vtable slots.
 
+use crate::bfmap;
 use crate::util::virtual_method;
 use std::ffi::c_void;
 
@@ -18,7 +19,7 @@ use glam::i32::IVec3;
 use openzt_detour::generated::{
     ztui_multistaff::REMOVE_ENTITY as MULTISTAFF_REMOVE_ENTITY,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
-    bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
+    
     msvc_std_listuint::LIST_UINT_CTOR,
     poolalloc::{DEALLOCATE as POOLALLOC_DEALLOCATE, DEALLOCATE_N_12 as POOLALLOC_DEALLOCATE_N_12},
     standalone::OPERATOR_DELETE,
@@ -619,7 +620,7 @@ impl ZTStaff {
             return true;
         }
         let world: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + WORLD_MGR_RVA);
-        let neighbour = unsafe { BFMAP_GET_NEIGHBOR.original()((world + 8) as *const u32, tile as *const u32, direction as u32) };
+        let neighbour = bfmap::get_neighbor(world + 8, tile, direction as u32);
         if neighbour == 0 {
             return false;
         }

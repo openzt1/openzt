@@ -11,7 +11,7 @@ use std::{ffi::c_void, mem::offset_of};
 
 use openzt_detour::generated::{
     bfentity::{GET_INSIDE_POS, GET_TILE as BFENTITY_GET_TILE, SET_BS},
-    bfmap::GET_DIRECTION_0 as BFMAP_GET_DIRECTION,
+    
         msvc_std_basic_string::BASIC_STRING_RANGE,
     ztguest::F_GUEST_THOUGHT,
     ztunit::{
@@ -26,6 +26,7 @@ use tracing::error;
 use super::{
     base, call_slot_2_returning, free_string, game_rand, goal_slots, map_tile, tile_offsets, unit_offsets, ZTUnit, BUILDING_NEED_NAME_RVA, BUILDING_TAG_RVA, GUEST_TAG_RVA, WORLD_MGR_RVA,
 };
+use crate::bfmap;
 use crate::{
     bfunit::BFUnit,
     bfentity::new_owned_name,
@@ -351,7 +352,7 @@ impl ZTUnit {
         let inside_position = unsafe { GET_INSIDE_POS.hooked()(building as *const u32, inside.as_mut_ptr() as *const u32, destination.as_ptr()) } as u32;
         let entrance_tile = map_tile(get_from_memory(inside_position), get_from_memory(inside_position + 4));
         if entrance_tile != 0 {
-            let direction = unsafe { BFMAP_GET_DIRECTION.hooked()(destination_tile as i32, entrance_tile as i32) } as u32;
+            let direction = bfmap::tile_direction(destination_tile, entrance_tile) as u32;
             let cost = call_slot_2_returning(self.0, slots::GET_EDGE_COST, destination_tile, direction) as i32;
             if cost >= get_from_memory::<i32>(base() + MAX_EDGE_COST_RVA) {
                 return self.update_building_tiles_tail(abort, false, building);

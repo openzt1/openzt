@@ -38,7 +38,7 @@
 
 use openzt_detour::{
     generated::{
-        bfmap::GET_DIRECTION_1 as MAP_GET_DIRECTION,
+        
         bfpathfinder::{CLEAR_LISTS, CONSTRUCTOR, COST, DESTRUCTOR, ESTIMATE, FIND_PATH, GET_PENULTIMATE_POS, INIT, MAKE_ID, SET_NODE_MAX, VALIDATE},
         bfpathfinderinfo::GET as BFPATHFINDERINFO_GET,
         bfunit::GET_PATH_COST,
@@ -51,6 +51,7 @@ use openzt_detour::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfmap;
 use crate::{
     bfentity::geometry::tile_at,
     globals::get_module_base,
@@ -197,7 +198,7 @@ pub(crate) unsafe fn cost(finder: u32, from_node: u32, to: [i32; 3], unit: u32) 
 
     let penalty: f64 = get_from_memory(finder + finder::TURN_PENALTY);
     if !penalty.is_nan() && penalty != 0.0 {
-        let direction = unsafe { MAP_GET_DIRECTION.hooked()(delta.as_ptr() as *const _) };
+        let direction = bfmap::direction_of_offset(delta[0], delta[1]);
         if direction != get_from_memory::<i32>(from_node + node::DIRECTION) {
             step = x87::add(step, penalty);
         }
@@ -629,7 +630,7 @@ unsafe fn do_child(finder: u32, parent: u32, to: [i32; 3], unit: u32) {
     if !penalty.is_nan() && penalty != 0.0 {
         let from = read_position(parent + search_node::POSITION);
         let delta = [to[0].wrapping_sub(from[0]), to[1].wrapping_sub(from[1]), to[2].wrapping_sub(from[2])];
-        let direction = unsafe { MAP_GET_DIRECTION.hooked()(delta.as_ptr() as *const _) };
+        let direction = bfmap::direction_of_offset(delta[0], delta[1]);
         save_to_memory(node + search_node::DIRECTION, direction);
         save_to_memory(node + search_node::HEIGHT_STEP, delta[2]);
     }

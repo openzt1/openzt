@@ -12,6 +12,7 @@
 //! - a draw index past the slot's draw positions: the record position `(0, 0, 0)`;
 //! - an exit, or the step inside from it, off the map: the exit counts as blocked, so the entrance is tried.
 
+use crate::bfmap;
 use crate::util::function_at;
 use std::mem::{offset_of, size_of};
 
@@ -19,7 +20,7 @@ use glam::IVec3;
 use openzt_detour::{
     generated::{
         bfentity::{GET_GRID_POS, GET_INSIDE_POS},
-        bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION, MOVE_ENTITY},
+        bfmap::{MOVE_ENTITY},
         bftile::{IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO},
         msvc_std::RAND,
         msvc_std_dequegxmixerchain::CLEAR_0X41BF8F as MIXER_CHAIN_DEQUE_CLEAR,
@@ -315,7 +316,7 @@ impl ZTBuilding {
         if inside_tile == 0 {
             return false;
         }
-        let direction = unsafe { BFMAP_GET_DIRECTION.hooked()(inside_tile as i32, exit_tile as i32) } as u32;
+        let direction = bfmap::tile_direction(inside_tile, exit_tile) as u32;
         let cost = virtual_call!(unit, slots::GET_EDGE_COST, inside_tile, direction) as i32;
         cost < get_from_memory::<i32>(base() + MAX_PATH_COST_RVA)
     }

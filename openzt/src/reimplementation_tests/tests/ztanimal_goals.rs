@@ -2,9 +2,10 @@
 //! body, the Rust port and the hooked address on three identically prepared animals (built by the vanilla constructor
 //! over a live animal type). Every collaborator the three bodies reach is scripted by a deterministic generator and
 //! logged - the animal's own vtable slots, the cog goal's vtable, the `BFCogGoal`/`BFUnit`/`ZTUnit` calls, the world
-//! tiles (`getTile`/`getNeighbor` answer fake tiles for the fixtures) and the habitats - so the three poles must agree
-//! on the whole call sequence, the return value, the displayed messages and the animal's memory. Nothing here touches the
-//! live map: `ZTUnit::intoNewTile` and every goal mutation are recorded instead of run.
+//! tiles (`getTile` answers fake tiles for the fixtures) and the habitats - so the three poles must agree
+//! on the whole call sequence, the return value, the displayed messages and the animal's memory. `getNeighbor` is not
+//! scripted (the port calls it directly): the fake tiles stand at the centre of a fence-free block of the live map, so it
+//! answers a real, never-written neighbour. `ZTUnit::intoNewTile` and every goal mutation are recorded instead of run.
 
 use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::{
@@ -15,7 +16,6 @@ use std::sync::{
 use openzt_detour::generated::{
     bfaimgr::F_RANDOM_WALK,
     bfentity::GET_TILE,
-    bfmap::GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR,
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztanimal as generated,
@@ -38,13 +38,11 @@ struct Script {
     log: Vec<String>,
     /// The fixtures `getTile` answers a fake tile for.
     fixtures: Vec<u32>,
-    /// The fake tile `getTile` hands out, and the tiles `getNeighbor` answers for.
+    /// The fake tile `getTile` hands out.
     tile: u32,
-    neighbour: u32,
-    tiles: Vec<u32>,
 }
 
-static SCRIPT: Mutex<Script> = Mutex::new(Script { on: false, state: 0, log: Vec::new(), fixtures: Vec::new(), tile: 0, neighbour: 0, tiles: Vec::new() });
+static SCRIPT: Mutex<Script> = Mutex::new(Script { on: false, state: 0, log: Vec::new(), fixtures: Vec::new(), tile: 0 });
 
 fn roll(modulus: u32) -> u32 {
     let mut script = SCRIPT.lock().unwrap();
@@ -264,16 +262,6 @@ mod goal_seams {
         }
     }
 
-    #[detour(BFMAP_GET_NEIGHBOR)]
-    unsafe extern "thiscall" fn get_neighbor(this: *const u32, tile: *const u32, direction: u32) -> u32 {
-        let fake = scripted() && SCRIPT.lock().unwrap().tiles.contains(&(tile as u32));
-        if fake {
-            record(format!("getNeighbor {direction}"));
-            SCRIPT.lock().unwrap().neighbour
-        } else {
-            unsafe { BFMAP_GET_NEIGHBOR_DETOUR.call(this, tile, direction) }
-        }
-    }
 }
 
 fn scripted_go_to_dest(_unit: u32, name: u32, flag_a: u32, flag_b: i8) -> Option<bool> {
@@ -617,14 +605,41 @@ fn compare(label: &str, outcomes: &[Outcome; 3], mask: u32, failures: &mut Vec<S
 }
 
 /// Starts the scripted run: the fixtures answer a fake tile, and `ZTUnit::updateGoals` is recorded.
+/// The centre of a 3x3 block of live-map tiles with no fence on any edge, or a position off the map when there is none
+/// (every neighbour is then null).
+fn fence_free_block_centre() -> (i32, i32) {
+    static CENTRE: OnceLock<(i32, i32)> = OnceLock::new();
+    *CENTRE.get_or_init(|| {
+        let Some(map) = crate::bfentity::geometry::world_map() else {
+            return (-1000, -1000);
+        };
+        let (width, height): (i32, i32) = (get_from_memory(map + 0x2c), get_from_memory(map + 0x30));
+        let clean = |x: i32, y: i32| {
+            let tile = crate::bfentity::geometry::tile_at(map, x, y);
+            tile != 0 && (0..4).all(|edge| get_from_memory::<u32>(tile + 0x14 + edge * 4) == 0)
+        };
+        for y in 1..height - 1 {
+            for x in 1..width - 1 {
+                if (-1..=1).all(|dy| (-1..=1).all(|dx| clean(x + dx, y + dy))) {
+                    return (x, y);
+                }
+            }
+        }
+        (-1000, -1000)
+    })
+}
+
 fn begin_script(fixtures: &[ZTAnimal; 3]) {
     let tiles = fake_tiles();
     let mut script = SCRIPT.lock().unwrap();
     script.on = true;
     script.fixtures = fixtures.iter().map(|animal| animal.0).collect();
     script.tile = tiles[0];
-    script.neighbour = tiles[1];
-    script.tiles = tiles.clone();
+    let (x, y) = fence_free_block_centre();
+    for &tile in tiles {
+        save_to_memory(tile + 0x34, x);
+        save_to_memory(tile + 0x38, y);
+    }
     GOALS_INTERCEPT.store(1, Ordering::SeqCst);
 }
 

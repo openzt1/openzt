@@ -15,6 +15,7 @@
 //! A null or non-animal entity type makes the vanilla bodies dereference null. The port answers `false`/`0` there
 //! instead of faulting; live animals always carry an animal type.
 
+use crate::bfmap;
 use crate::util::{function_at, virtual_method};
 use std::{ffi::c_void, mem::transmute};
 
@@ -23,7 +24,7 @@ use openzt_detour::generated::{
     bfentity::{CLEAR_BS as BFENTITY_CLEAR_BS, CLEAR_QUEUE as BFENTITY_CLEAR_QUEUE, GET_TILE, UPDATE as BFENTITY_UPDATE},
     ztscenery::SET_AMOUNT_FOOD_UNITS_DELTA,
     zoostatus::ANIMAL_ESCAPED as ZOOSTATUS_ANIMAL_ESCAPED,
-    bfmap::{GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR, GET_SELECTION as BFMAP_GET_SELECTION, PAINT_CELL as BFMAP_PAINT_CELL, SET_SELECTION as BFMAP_SET_SELECTION},
+    bfmap::{GET_SELECTION as BFMAP_GET_SELECTION, PAINT_CELL as BFMAP_PAINT_CELL, SET_SELECTION as BFMAP_SET_SELECTION},
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ai_cls_0x404fd6::{
@@ -42,11 +43,11 @@ use openzt_detour::generated::{
     bfcoggoal::SET_TILE as BFCOGGOAL_SET_TILE,
     bfentity::{CHECK_AVOID_EDGES, SET_BS, SET_DIRECTION as BFENTITY_SET_DIRECTION},
     zthabitat::TRIGGER_DEATH_ARRIVED,
-    bfmap::GET_DIRECTION_0 as BFMAP_GET_DIRECTION,
+    
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     ztfence::{IS_ELECTRIFIED as ZTFENCE_IS_ELECTRIFIED, SET_BROKEN as ZTFENCE_SET_BROKEN},
     msvc_std_tree36::OPERATOR_INDEX as TREE36_OPERATOR_INDEX,
-    bfmap::{GET_DIRECTION_1 as BFMAP_GET_DIRECTION_FROM_OFFSET, VALIDATE as BFMAP_VALIDATE},
+    bfmap::{VALIDATE as BFMAP_VALIDATE},
     bfentity::GET_GRID_POS as BFENTITY_GET_GRID_POS,
     msvc_std_list_ivec3::INSERT_IVEC3 as LIST_IVEC3_INSERT,
     gxmixer::SET_BASE_0 as GXMIXER_SET_BASE,
@@ -1342,7 +1343,7 @@ impl ZTAnimal {
     pub fn cliffs_ok(self, tile: u32, direction: u32) -> bool {
         if self.animal_type().is_some_and(|ty| Self::type_field::<i32>(ty, type_offsets::CLIFF_MODE) == 1) {
             let map = Self::world() + 8;
-            let neighbour = unsafe { BFMAP_GET_NEIGHBOR.hooked()(map as *const u32, tile as *const u32, direction) };
+            let neighbour = bfmap::get_neighbor(map, tile, direction);
             if get_from_memory::<u8>(tile + 0x85) & 0x20 == 0
                 && get_from_memory::<u8>(neighbour + 0x85) & 0x20 == 0
                 && get_from_memory::<i32>(tile + 0x3c).wrapping_sub(get_from_memory::<i32>(neighbour + 0x3c)).wrapping_abs() <= 1
@@ -5457,9 +5458,7 @@ impl ZTAnimal {
             return;
         }
         let tile = self.own_tile();
-        let direction = unsafe {
-            BFMAP_GET_DIRECTION.original()(get_from_memory::<u32>(record + movement::REC_FROM_TILE) as i32, get_from_memory::<u32>(record + movement::REC_TO_TILE) as i32)
-        };
+        let direction = bfmap::tile_direction(get_from_memory::<u32>(record + movement::REC_FROM_TILE), get_from_memory::<u32>(record + movement::REC_TO_TILE));
         let near_edge = if direction == -1 {
             -1
         } else {
@@ -5468,7 +5467,7 @@ impl ZTAnimal {
             edge
         };
         let world: u32 = get_from_memory(base() + globals_rva::WORLD_MGR);
-        let neighbour = unsafe { BFMAP_GET_NEIGHBOR.hooked()((world + 8) as *const u32, tile as *const u32, near_edge as u32) };
+        let neighbour = bfmap::get_neighbor(world + 8, tile, near_edge as u32);
         if direction != -1 {
             Self::break_edge_fence(neighbour, direction);
         }
@@ -5901,7 +5900,7 @@ impl ZTAnimal {
                 destination_position[1].wrapping_sub(reached[1]),
                 destination_position[2].wrapping_sub(reached[2]),
             );
-            let direction = unsafe { BFMAP_GET_DIRECTION_FROM_OFFSET.hooked()(&away as *const glam::i32::IVec3) };
+            let direction = bfmap::direction_of_offset(away.x, away.y);
             let mut step = [0i32; 3];
             unsafe { BFMAP_GET_NEIGHBOR_STEP.original()(step.as_mut_ptr(), destination as *const i32, direction as u32, 0) };
             if unsafe { BFMAP_VALIDATE.hooked()(map as *const u32, destination as *const i32, step.as_ptr(), this as *const i32, walk_flag) } != 0 {
@@ -6059,7 +6058,7 @@ impl ZTAnimal {
             self.push_path_position(current);
             let previous_tile = tile_at(previous[0], previous[1]);
             let current_tile = tile_at(current[0], current[1]);
-            let direction = unsafe { BFMAP_GET_DIRECTION.original()(previous_tile as i32, current_tile as i32) };
+            let direction = bfmap::tile_direction(previous_tile, current_tile);
             let (near, far) = if direction == -1 {
                 (0, 0)
             } else {
@@ -6294,7 +6293,7 @@ impl ZTAnimal {
             return true;
         }
         let world: u32 = get_from_memory(base() + globals_rva::WORLD_MGR);
-        let neighbour = unsafe { BFMAP_GET_NEIGHBOR.hooked()((world + 8) as *const u32, tile as *const u32, direction as u32) };
+        let neighbour = bfmap::get_neighbor(world + 8, tile, direction as u32);
         if neighbour == 0 {
             return false;
         }
@@ -6741,7 +6740,7 @@ impl ZTAnimal {
     pub fn into_new_tile(self, direction: u32) {
         let tile = self.own_tile();
         let world: u32 = get_from_memory(base() + globals_rva::WORLD_MGR);
-        let neighbour = unsafe { BFMAP_GET_NEIGHBOR.hooked()((world + 8) as *const u32, tile as *const u32, direction) };
+        let neighbour = bfmap::get_neighbor(world + 8, tile, direction);
         if self.flag(animal_offsets::HAS_ESCAPE_INFO) {
             self.escape_tile_events(tile, neighbour);
         } else if self.flag(escaped::BYTE_RAMPAGING) {

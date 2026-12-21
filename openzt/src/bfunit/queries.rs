@@ -12,8 +12,8 @@
 
 use openzt_detour::generated::{
     bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS, VALIDATE_POSITION as BFENTITY_VALIDATE_POSITION},
-    bfmap::{GET_HEIGHT_ABOVE_TERRAIN as BFMAP_GET_HEIGHT_ABOVE_TERRAIN, GET_NEIGHBOR_0 as BFMAP_GET_NEIGHBOR, SET_HEIGHT_ABOVE_TERRAIN as BFMAP_SET_HEIGHT_ABOVE_TERRAIN},
-    bftile::{GET_CORNER_ELEVATION, HAS_UNIT, IS_CLEAR_FOR_WALK_BY, IS_GENTLY_SLOPED, IS_IN_ZOO},
+    bfmap::{GET_HEIGHT_ABOVE_TERRAIN as BFMAP_GET_HEIGHT_ABOVE_TERRAIN, SET_HEIGHT_ABOVE_TERRAIN as BFMAP_SET_HEIGHT_ABOVE_TERRAIN},
+    bftile::{HAS_UNIT, IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO},
     bfunit::{
         CAN_IGNORE_BLOCKING, CHECK_ELEVATION, CLIFFS_OK, FENCES_OK, GET_COST, GET_EDGE_COST, GET_HEIGHT_ABOVE_TERRAIN, GET_MAX_HEIGHT, GET_MIN_HEIGHT, GET_PATH_COST,
         GET_TERRAIN_COST, IS_BLOCKED, IS_MAX_COST_FOR_ALL, IS_NON_PATH_STEEP, IS_SAME_TILE, IS_SNAP_TO_GROUND, SET_HEIGHT_ABOVE_TERRAIN, TILE_FILTER, VALIDATE_POSITION,
@@ -23,6 +23,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use super::{bfunit_offsets, map, BFUnit, ENTITY_TYPE, MOVE_MODE_PATH, POSITION, ROTATION, UNIT_TYPE_TAG_RVA};
+use crate::bfmap;
 use crate::{
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
@@ -69,7 +70,7 @@ fn max_cost() -> i32 {
 }
 
 fn neighbor(tile: u32, direction: u32) -> u32 {
-    unsafe { BFMAP_GET_NEIGHBOR.hooked()(map(), tile as *const u32, direction) }
+    bfmap::get_neighbor(map() as u32, tile, direction)
 }
 
 fn tile_byte(tile: u32, offset: u32) -> u8 {
@@ -310,7 +311,7 @@ impl BFUnit {
         if let Some(answer) = super::live_support::intercept::check_elevation(self.0, _from_height, height) {
             return answer;
         }
-        [1, 7, 3, 5].into_iter().any(|corner| height == unsafe { GET_CORNER_ELEVATION.hooked()(to as *const u32, corner) })
+        [1, 7, 3, 5].into_iter().any(|corner| height == bfmap::corner_elevation(to, corner))
     }
 
     /// `BFUnit::canIgnoreBlocking` (`0x006022bf`).
@@ -361,7 +362,7 @@ impl BFUnit {
         if self.is_max_cost_for_all(tile) || self.is_blocked(tile) {
             return max_cost();
         }
-        if !is_path(tile) && tile_byte(tile, TILE_SLOPE) != 0 && !low_byte_bool(unsafe { IS_GENTLY_SLOPED.hooked()(tile as *const u32) }) {
+        if !is_path(tile) && tile_byte(tile, TILE_SLOPE) != 0 && !bfmap::is_gently_sloped(tile) {
             return max_cost().wrapping_sub(4);
         }
         if unsafe { HAS_UNIT.hooked()(tile as *const u32, 0, 0, 0, 0) } {

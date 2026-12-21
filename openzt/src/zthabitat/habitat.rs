@@ -1,3 +1,4 @@
+use crate::bfmap;
 use crate::util::function_at;
 use nt_time::{time::UtcDateTime, FileTime};
 use openzt_detour::generated::{
@@ -8,7 +9,7 @@ use openzt_detour::generated::{
         bfcategory::GET_VALUE as BFCATEGORY_GET_VALUE,
         bfinternat::GET_NUMBER_TEXT,
         bfworldmgr::VERIFY_ENTITY_0 as BFWORLDMGR_VERIFY_ENTITY_0,
-        bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE},bfmap::{GET_DIRECTION_0 as BFMAP_GET_DIRECTION_0, IS_CLOSE_DIRECTION as BFMAP_IS_CLOSE_DIRECTION},
+        bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE},
         bftile::{
             IS_IN_ZOO as BFTILE_IS_IN_ZOO, VALIDATE_POSITIONS as BFTILE_VALIDATE_POSITIONS,
         },
@@ -1538,8 +1539,8 @@ impl ZTHabitat {
         let candidates: Vec<u32> = walk_tile_list(self.owned_tiles_ptr)
             .map(|node| get_from_memory::<u32>(node + 0x8))
             .filter(|&tile| {
-                let dir = unsafe { BFMAP_GET_DIRECTION_0.original()(from_tile as i32, tile as i32) };
-                low_byte_bool(unsafe { BFMAP_IS_CLOSE_DIRECTION.original()(direction, dir) })
+                let dir = bfmap::tile_direction(from_tile, tile);
+                low_byte_bool(bfmap::is_close_direction(direction, dir))
             })
             .collect();
         self.pick_random_candidate_tile(candidates)
@@ -1572,8 +1573,8 @@ impl ZTHabitat {
                 if cost >= max_cost {
                     return false;
                 }
-                let dir = unsafe { BFMAP_GET_DIRECTION_0.original()(unit_tile, tile as i32) };
-                !low_byte_bool(unsafe { BFMAP_IS_CLOSE_DIRECTION.original()(heading, dir) })
+                let dir = bfmap::tile_direction(unit_tile as u32, tile);
+                !low_byte_bool(bfmap::is_close_direction(heading, dir))
             })
             .collect();
         self.pick_random_candidate_tile(candidates)
@@ -6144,7 +6145,7 @@ impl ZTHabitat {
             let tile_a = get_from_memory::<BFTile>(tile_a_ptr);
             let tile_b = get_from_memory::<BFTile>(tile_b_ptr);
 
-            let dir_ab = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_a_ptr as i32, tile_b_ptr as i32) };
+            let dir_ab = bfmap::tile_direction(tile_a_ptr, tile_b_ptr);
             let fence_a = if dir_ab != -1 {
                 let f = Self::tile_fence_in_direction(&tile_a, dir_ab as u32);
                 if f != 0 && unsafe { entity_type_matches(f, RVA_FENCE_TYPE_CHECK_ARG) } { f } else { 0 }
@@ -6152,7 +6153,7 @@ impl ZTHabitat {
                 0
             };
 
-            let dir_ba = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_b_ptr as i32, tile_a_ptr as i32) };
+            let dir_ba = bfmap::tile_direction(tile_b_ptr, tile_a_ptr);
             let fence_b = if dir_ba != -1 {
                 let f = Self::tile_fence_in_direction(&tile_b, dir_ba as u32);
                 if f != 0 && unsafe { entity_type_matches(f, RVA_FENCE_TYPE_CHECK_ARG) } { f } else { 0 }
@@ -7071,7 +7072,7 @@ impl ZTHabitat {
         if fence_count(&tile_a) != 1 || fence_count(&tile_b) != 1 {
             return false;
         }
-        let direction = unsafe { BFMAP_GET_DIRECTION_0.original()(tile_a_ptr as i32, tile_b_ptr as i32) };
+        let direction = bfmap::tile_direction(tile_a_ptr, tile_b_ptr);
         if direction == -1 {
             return false;
         }

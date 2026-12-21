@@ -10,7 +10,7 @@ use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BSNEW as BFENTITY_SET_BSNEW},
         bfmap::{
-            ARE_NEIGHBORS as BFMAP_ARE_NEIGHBORS, DISTANCE_CARTESIAN_SQUARED as BFMAP_DISTANCE_CARTESIAN_SQUARED,
+            
             GET_NEIGHBORS_0 as BFMAP_GET_NEIGHBORS,
         },
         bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
@@ -44,6 +44,7 @@ use openzt_detour::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfmap;
 use crate::{
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
     globals::get_module_base,
@@ -439,10 +440,7 @@ impl TrashCanGoal {
         let cur_tile = unsafe { BFENTITY_GET_TILE.hooked()(self.maint() as *const u32) } as u32;
         let target_tile = get_from_memory::<u32>(self.maint() + MAINT_TARGET_TILE_234);
         if cur_tile != 0 && target_tile != 0 {
-            let map = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR) + WORLDMGR_MAP_OFFSET;
-            let neighbors = unsafe {
-                BFMAP_ARE_NEIGHBORS.hooked()(map as *const u32, cur_tile as *const u32, target_tile as *const u32)
-            };
+            let neighbors = bfmap::are_neighbors(cur_tile, target_tile);
             if neighbors {
                 let goal_tile = self.as_bf_goal().virtual_get_goal_tile();
                 if unsafe { ZTMAINT_TRASH_IN_TILE.hooked()(goal_tile as *const u32) } != 0 {
@@ -553,7 +551,6 @@ impl TrashCanGoal {
     /// `ZTGoalTrashCan::findNearestTrashCan(from_tile, need_str, out_entity)` (`0x0061b146`).
     pub fn find_nearest_trash_can(self, from_tile: i32, need_str: *const i8, out_entity: *const i32) -> bool {
         let world_mgr = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR);
-        let map = world_mgr + WORLDMGR_MAP_OFFSET;
         let mut cur = get_from_memory::<u32>(world_mgr + WORLDMGR_ENTITIES_BEGIN_80);
         let end_ptr_addr = world_mgr + WORLDMGR_ENTITIES_END_84;
 
@@ -573,13 +570,7 @@ impl TrashCanGoal {
                     let trash = get_from_memory::<i32>(ent + BUILDING_TRASH_19C);
                     if trash > 0xc {
                         let ent_tile2 = unsafe { BFENTITY_GET_TILE.hooked()(ent as *const u32) } as u32;
-                        let dist_sq = unsafe {
-                            BFMAP_DISTANCE_CARTESIAN_SQUARED.hooked()(
-                                map as *const u32,
-                                from_tile as *const u32,
-                                ent_tile2 as *const u32,
-                            )
-                        };
+                        let dist_sq = bfmap::distance_cartesian_squared(from_tile as u32, ent_tile2);
                         let rand_val = (unsafe { MSVC_RAND.hooked()() } as i32) % 0x3c;
                         let score = dist_sq.wrapping_add(rand_val.wrapping_sub(trash));
                         if score < best_score {
