@@ -15,7 +15,7 @@ use tracing::{error, info};
 use openzt_detour::generated::bfapp::GET_INSTALLED_EXPANSION as BFAPP_GET_INSTALLED_EXPANSION;
 use openzt_detour::generated::standalone;
 use openzt_detour::generated::ztshowmgr::{
-    CONSTRUCTOR as ZTSHOWMGR_CONSTRUCTOR, ENTER_NEW_MONTH as ZTSHOWMGR_ENTER_NEW_MONTH, GET_SCRIPT as ZTSHOWMGR_GET_SCRIPT,
+    CONSTRUCTOR as ZTSHOWMGR_CONSTRUCTOR, DESTRUCTOR as ZTSHOWMGR_DESTRUCTOR, ENTER_NEW_MONTH as ZTSHOWMGR_ENTER_NEW_MONTH, GET_SCRIPT as ZTSHOWMGR_GET_SCRIPT,
     GET_SCRIPT_ID as ZTSHOWMGR_GET_SCRIPT_ID, GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO, IS_DOING_SHOW as ZTSHOWMGR_IS_DOING_SHOW,
     IS_SHOW_SCRIPT_DONE as ZTSHOWMGR_IS_SHOW_SCRIPT_DONE, LOAD as ZTSHOWMGR_LOAD, REGISTER_SCRIPT as ZTSHOWMGR_REGISTER_SCRIPT,
     REGISTER_SHOW as ZTSHOWMGR_REGISTER_SHOW, SAVE as ZTSHOWMGR_SAVE, UNREGISTER_SCRIPT as ZTSHOWMGR_UNREGISTER_SCRIPT,
@@ -1848,4 +1848,68 @@ pub(crate) fn run_ztshowmgr_real_zoo_store_consistency_live_test(failure_log: &m
         let _ = log_file.write_all(format!("Test Failed {}\n", test_name).as_bytes());
     }
     fail_flag
+}
+
+/// `ZTSHOWMGR_RUST_ALLOCATION_LIFECYCLE`: builds one manager through the real `CreateZTShowMgr` (`.vanilla()`) and one through
+/// the installed create detour (`.hooked()`, so the registry wiring runs), and compares the vtables, `+4`, the eight threshold
+/// fields (both ran `initShowParams` against the same `shows.cfg` and expansion state) and both map sizes. Both maps' headers must
+/// be self-linked empty `_Tree` headers on both sides; the tag bytes (`+0x30`/`+0x40`) are vanilla stack leftover and are not
+/// compared. Then checks the registry: the detour-built manager is owned, the vanilla one is not; the vanilla manager goes
+/// through the real destructor (`.vanilla()`), the detour-built one through the installed destructor detour (`.hooked()`),
+/// and ends released.
+pub(crate) fn run_ztshowmgr_rust_allocation_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSHOWMGR_RUST_ALLOCATION_LIFECYCLE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let real_ptr = unsafe { standalone::CREATE_ZTSHOW_MGR.vanilla()() };
+    let rust_ptr = unsafe { standalone::CREATE_ZTSHOW_MGR.hooked()() };
+    let rust_addr = rust_ptr as u32;
+
+    if real_ptr.is_null() || rust_ptr.is_null() {
+        failures.push(format!("a create returned null (real {real_ptr:?}, port {rust_ptr:?})"));
+        return finish_test(test_name, failures, failure_log);
+    }
+    let real_addr = real_ptr as u32;
+
+    if !ztshowmgr::SHOW_MGR_ALLOCATIONS.owns(rust_ptr) {
+        failures.push("the create detour did not register its manager".to_string());
+    }
+    if ztshowmgr::SHOW_MGR_ALLOCATIONS.owns(real_ptr) {
+        failures.push("the vanilla manager is registered as Rust-owned".to_string());
+    }
+
+    let (real, rust) = unsafe { (std::slice::from_raw_parts(real_ptr as *const u8, 0x44), std::slice::from_raw_parts(rust_ptr as *const u8, 0x44)) };
+    for (label, range) in [
+        ("vtable", 0x00..0x04),
+        ("flag at +4", 0x04..0x05),
+        ("thresholds and lengths", 0x08..0x28),
+        ("show map size", 0x2c..0x30),
+        ("script mgr vtable", 0x34..0x38),
+        ("script map size", 0x3c..0x40),
+    ] {
+        if real[range.clone()] != rust[range.clone()] {
+            failures.push(format!("{label}: real {:02x?}, port {:02x?}", &real[range.clone()], &rust[range]));
+        }
+    }
+    for (addr, who) in [(real_addr, "real"), (rust_addr, "port")] {
+        for (offset, name) in [(0x28, "show map"), (0x38, "script map")] {
+            let header = get_from_memory::<u32>(addr + offset);
+            if header == 0
+                || get_from_memory::<u8>(header) != 0
+                || get_from_memory::<u32>(header + 4) != 0
+                || get_from_memory::<u32>(header + 8) != header
+                || get_from_memory::<u32>(header + 0xc) != header
+            {
+                failures.push(format!("{who} {name} header {header:#x} is not a self-linked empty _Tree header"));
+            }
+        }
+    }
+
+    unsafe { ZTSHOWMGR_DESTRUCTOR.vanilla()(real_ptr, 1) };
+    unsafe { ZTSHOWMGR_DESTRUCTOR.hooked()(rust_ptr, 1) };
+    if ztshowmgr::SHOW_MGR_ALLOCATIONS.owns(rust_ptr) {
+        failures.push("the destructor detour left its manager registered".to_string());
+    }
+
+    finish_test(test_name, failures, failure_log)
 }

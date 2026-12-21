@@ -309,6 +309,7 @@ impl FakeWorldAndHabitats {
         let mut hab_mgr = FakeObject::<class::ZtHabitatMgr>::new();
         let hab_mgr_addr = hab_mgr.as_mut_ptr() as u32;
         save_to_memory(hab_mgr_addr + HABITAT_MGR_COLUMNS, hab_cols.as_ptr() as u32);
+        save_to_memory(hab_mgr_addr + HABITAT_MGR_COLUMNS + 4, hab_cols.as_ptr() as u32 + (MAP_W * 0xc) as u32);
 
         let installed = [
             GlobalOverride::install(global::ZT_WORLD_MGR, &world),

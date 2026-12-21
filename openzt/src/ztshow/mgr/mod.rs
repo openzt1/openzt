@@ -131,7 +131,40 @@ pub(crate) mod intercept {
     }
 }
 
+/// Moves `ZTShowMgr`'s allocation off vanilla's `operator_new`/`operator_delete` onto `Box`: `CreateZTShowMgr` (`0x51f79e`)
+/// builds it with [`ZTShowMgr::construct_boxed`], and the combined destructor-with-delete (`0x57dd9d`, vtable slot 0) tears it
+/// down with [`ZTShowMgr::destruct`] and frees it through `Box`. The registered-shows and script stores are already
+/// Rust-owned, so nothing allocated by vanilla is left in the object. Every `Box` free is gated on [`SHOW_MGR_ALLOCATIONS`];
+/// an unregistered pointer goes to the vanilla destructor through `<NAME>_DETOUR.call`.
+#[detour_mod]
+mod allocator_detours {
+    use super::*;
+    use openzt_detour::generated::{standalone::CREATE_ZTSHOW_MGR, ztshowmgr::DESTRUCTOR};
+
+    #[detour(CREATE_ZTSHOW_MGR)]
+    unsafe extern "stdcall" fn create_zt_show_mgr() -> *const u32 {
+        let this = ZTShowMgr::construct_boxed() as *const u32;
+        SHOW_MGR_ALLOCATIONS.register(this);
+        this
+    }
+
+    #[detour(DESTRUCTOR)]
+    unsafe extern "thiscall" fn destructor(this: *const u32, delete_flag: u32) -> *const u32 {
+        if !SHOW_MGR_ALLOCATIONS.owns(this) {
+            return unsafe { DESTRUCTOR_DETOUR.call(this, delete_flag) };
+        }
+        unsafe { ref_from_memory::<ZTShowMgr>(this) }.destruct();
+        if delete_flag & 1 != 0 && SHOW_MGR_ALLOCATIONS.release(this) {
+            drop(unsafe { Box::from_raw(this as *mut ZTShowMgr) });
+        }
+        this
+    }
+}
+
 pub fn init() {
+    if let Err(e) = unsafe { allocator_detours::init_detours() } {
+        error!("Failed to initialise ztshowmgr allocator detours: {e:?}");
+    }
     let counter_addr = (get_module_base("zoo.exe") as u32 + SHOW_ID_COUNTER_RVA) as *const u16;
     lock_show_store().show_id_counter = unsafe { *counter_addr };
     if let Err(e) = unsafe { detours::init_detours() } {

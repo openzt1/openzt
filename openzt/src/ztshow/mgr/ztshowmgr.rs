@@ -17,6 +17,26 @@ pub(crate) const GLOBAL_ZTAPP_RVA: u32 = 0x00638154 - 0x400000;
 pub(crate) const SHOW_ID_COUNTER_RVA: u32 = 0x0063e480 - 0x400000;
 pub(crate) const ZTSHOWMGR_VTABLE_RVA: u32 = 0x00635120 - 0x400000;
 pub(crate) const ZTSHOWSCRIPTMGR_VTABLE_RVA: u32 = 0x00630d28 - 0x400000;
+const BFMGR_VTABLE_RVA: u32 = 0x006355c0 - 0x400000;
+
+/// Every manager the Rust `create` detour built; its destructor detour frees only these through `Box`.
+pub(crate) static SHOW_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTShowMgr");
+
+/// A self-linked, empty `_Tree` header node (24 bytes: colour byte, parent `0`, left and right pointing at itself).
+fn new_empty_tree_header() -> u32 {
+    let node = Box::into_raw(Box::new([0u32; 6]));
+    unsafe {
+        (*node)[2] = node as u32;
+        (*node)[3] = node as u32;
+    }
+    node as u32
+}
+
+fn free_tree_header(header: u32) {
+    if header != 0 {
+        drop(unsafe { Box::from_raw(header as *mut [u32; 6]) });
+    }
+}
 
 #[repr(C)]
 pub struct ZTShowScriptMgrSlot {
@@ -77,6 +97,37 @@ impl ZTShowMgr {
         write_live!(self.show_script_mgr, tag_byte, (this_addr >> 24) as u8);
 
         self
+    }
+
+    /// Ports `CreateZTShowMgr` (`0x51f79e`, constructor `0x51f73a` and `ZTShowScriptMgr`'s `0x51f7b7` inlined) onto `Box`.
+    /// Unlike [`Self::construct`] (the standalone-fixture port, which leaves both map headers null), each of the two maps
+    /// gets a Rust-owned, self-linked 24-byte header node shaped like vanilla's empty `_Tree` header, so any vanilla reader
+    /// not yet ported sees a valid empty tree. Ends with `initShowParams`, as the vanilla constructor does.
+    pub(crate) fn construct_boxed() -> *mut ZTShowMgr {
+        let ptr = Box::into_raw(Box::new(unsafe { std::mem::zeroed::<ZTShowMgr>() }));
+        let mgr = unsafe { &*ptr };
+        mgr.construct();
+        write_live!(mgr, tree_header, new_empty_tree_header());
+        write_live!(mgr.show_script_mgr, tree_header, new_empty_tree_header());
+        mgr.init_show_params();
+        ptr
+    }
+
+    /// Ports `~ZTShowMgr` (`0x57dd9d`) for a [`Self::construct_boxed`] manager, without the final `operator_delete`:
+    /// the embedded `ZTShowScriptMgr` first (its `clearAllScripts`, which empties the Rust script store, then its map
+    /// header), then this manager's map header, then `BFMgr`'s vtable. Both maps are empty by construction (every writer is
+    /// detoured onto the Rust stores); a non-empty one is logged and its nodes are leaked rather than freed through the
+    /// wrong allocator. Idempotent: freed headers are zeroed.
+    pub(crate) fn destruct(&self) {
+        crate::ztshow::script::mgr::clear_all_scripts();
+        if self.show_script_mgr.tree_size != 0 || self.tree_size != 0 {
+            tracing::error!("ZTShowMgr::destruct: a vanilla map is not empty (script {}, shows {}); leaking its nodes", self.show_script_mgr.tree_size, self.tree_size);
+        }
+        free_tree_header(self.show_script_mgr.tree_header);
+        write_live!(self.show_script_mgr, tree_header, 0);
+        free_tree_header(self.tree_header);
+        write_live!(self, tree_header, 0);
+        write_live!(self, vtable, get_module_base("zoo.exe") as u32 + BFMGR_VTABLE_RVA);
     }
 
     pub fn init_show_params(&self) -> u32 {

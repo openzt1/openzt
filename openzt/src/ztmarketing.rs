@@ -5,10 +5,8 @@
 //!
 //! The funding-level mutators (`increase_funding`/`decrease_funding`/`set_funding_level`), `update`,
 //! `save`/`load`, `getFundingText`, the `.cfg`-driven config-loading pipeline
-//! (`marketing_config_reimplementation`, below), and the vtable destructor (`marketing_dtor_detour`,
-//! below) are all natively reimplemented. Only `ZTMarketingMgr::create`/`instantiate` (construction, not
-//! teardown) remain unreimplemented - `ztmarketingmgr::CONSTRUCTOR`/`CREATE_ZTMARKETING_MGR` in
-//! `generated.rs` are the confirmed addresses, just not yet redirected onto a Rust-side allocation path.
+//! (`marketing_config_reimplementation`, below) and the manager's own allocation, construction and destruction
+//! (`marketing_allocator_detours`, below) are all natively reimplemented; the manager is a `Box`.
 
 use std::mem::size_of;
 
@@ -199,6 +197,12 @@ pub struct ZTMarketingMgr {
     marketing_ptr: u32,    // 0x0c - pointer to the single owned ZTMarketing, null until loadConfigurations succeeds
     pub _live: crate::util::LiveMemory,
 }
+
+/// `ZTMarketingMgr`'s vtable (slot 0 is the scalar deleting destructor, `ztmarketingmgr::DESTRUCTOR_1`).
+const ZTMARKETINGMGR_VTABLE: u32 = 0x0063_5110;
+
+/// Every manager the Rust `create` detour built; its destructor detours free only these through `Box`.
+pub(crate) static MARKETING_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTMarketingMgr");
 
 /// Pure prediction for `ZTMarketingMgr::update`'s accumulator/day-count bookkeeping. Same shape as
 /// `ztresearch::predict_update`: `elapsed_ticks * 0x1c20 / 60000` days, threshold `0x167` (359).
@@ -744,6 +748,19 @@ mod marketing_config_reimplementation {
     }
 
     impl ZTMarketingMgr {
+        /// Ports `CreateZTMarketingMgr` (`0x5257e7`, with `ZTMarketingMgr::ZTMarketingMgr` `0x52580f` inlined):
+        /// a zeroed 16-byte manager with the final vtable stored.
+        pub(crate) fn construct() -> *mut ZTMarketingMgr {
+            Box::into_raw(Box::new(ZTMarketingMgr {
+                vtable: ZTMARKETINGMGR_VTABLE,
+                flag: 0,
+                _pad: [0; 3],
+                tick_accumulator: 0,
+                marketing_ptr: 0,
+                _live: Default::default(),
+            }))
+        }
+
         /// `ZTMarketing` instances in this pipeline are constructed/destroyed via Rust's own allocator
         /// (`Box::new`/`Box::from_raw`) rather than the native constructor/destructor - the
         /// `#[repr(C)]` struct is layout-equivalent, and nothing else in this path touches the embedded
@@ -763,8 +780,7 @@ mod marketing_config_reimplementation {
 
         /// The destructor body: frees the owned `ZTMarketing` (and its funding table) exactly like
         /// `clear_configurations`, since there's nothing left to tear down beyond what that method
-        /// already does. Never frees `self` (`this`) itself - see `marketing_dtor_detour`'s doc comment
-        /// for why.
+        /// already does. Never frees `self` (`this`) itself - `marketing_allocator_detours` does that.
         pub(crate) fn destroy(&self) {
             self.clear_configurations();
         }
@@ -845,20 +861,20 @@ mod marketing_config_reimplementation {
     }
 }
 
-/// Detours `ZTMarketingMgr`'s vtable destructor slot - the scalar deleting destructor at `0x00504f89`
-/// (`ztmarketingmgr::DESTRUCTOR_1` in `generated.rs`) - onto [`ZTMarketingMgr::destroy`]. Vanilla's own version of
-/// this function calls the real destructor body (`ztmarketingmgr::DESTRUCTOR_0`, `0x00504f73`), then conditionally
-/// calls `operator delete` on `this` if the caller-supplied flag byte's low bit is set. Left undetoured,
-/// that real body runs `operator delete` on `marketing_ptr` - the funding-table buffer and `ZTMarketing`
-/// struct our own `marketing_config_reimplementation` allocates through Rust's global allocator - the
-/// same cross-allocator hazard CLAUDE.md's "Live Reimplementation-Comparison Tests" section documents
-/// for `ZTThoughtMgr`. Since `ZTMarketingMgr` is a process-lifetime singleton and no address for the real
-/// vanilla `operator delete` this class would use is known or needed, this reimplementation only ever
-/// frees the funding table and the `Box`-allocated `ZTMarketing`, never the flag-gated `this` itself.
-/// `ztmarketingmgr::DESTRUCTOR_0` (the real destructor body's own address, only ever reached indirectly through
-/// this wrapper) is intentionally left un-detoured: nothing else in vanilla calls it directly.
-mod marketing_dtor_detour {
-    use openzt_detour::generated::ztmarketingmgr::DESTRUCTOR_1 as ZTMARKETINGMGR_DESTRUCTOR;
+/// Moves `ZTMarketingMgr`'s allocation off vanilla's `operator_new`/`operator_delete` onto `Box`:
+/// `CreateZTMarketingMgr` (`0x5257e7`) builds the manager with [`ZTMarketingMgr::construct`] (its constructor,
+/// `0x52580f`, is inlined into `create` and has no other caller), and the destructor body (`0x504f73`) and scalar
+/// deleting wrapper (`0x504f89`, vtable slot 0) run [`ZTMarketingMgr::destroy`] and free the manager through `Box`.
+///
+/// The manager owns a `Box`-allocated `ZTMarketing` and funding table, so vanilla's destructor body (which calls
+/// `clearConfigurations`, itself detoured onto the same Rust teardown) must never see a manager the Rust side did not
+/// build, and the Rust teardown must never see a vanilla one. Every `Box` free is gated on [`MARKETING_MGR_ALLOCATIONS`];
+/// an unregistered pointer goes to the vanilla body through `<NAME>_DETOUR.call`.
+mod marketing_allocator_detours {
+    use openzt_detour::generated::{
+        standalone::CREATE_ZTMARKETING_MGR,
+        ztmarketingmgr::{DESTRUCTOR_0, DESTRUCTOR_1},
+    };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
@@ -869,16 +885,38 @@ mod marketing_dtor_detour {
     mod detours {
         use super::*;
 
-        #[detour(ZTMARKETINGMGR_DESTRUCTOR)]
-        unsafe extern "thiscall" fn ztmarketingmgr_dtor(this: *const u32, _flags: u8) -> *const u32 {
+        #[detour(CREATE_ZTMARKETING_MGR)]
+        unsafe extern "stdcall" fn create_zt_marketing_mgr() -> *const u32 {
+            let this = ZTMarketingMgr::construct() as *const u32;
+            MARKETING_MGR_ALLOCATIONS.register(this);
+            this
+        }
+
+        #[detour(DESTRUCTOR_0)]
+        unsafe extern "thiscall" fn destructor_0(this: *const u32) -> *const u32 {
+            if !MARKETING_MGR_ALLOCATIONS.owns(this) {
+                return unsafe { DESTRUCTOR_0_DETOUR.call(this) };
+            }
             unsafe { ref_from_memory::<ZTMarketingMgr>(this) }.destroy();
+            this
+        }
+
+        #[detour(DESTRUCTOR_1)]
+        unsafe extern "thiscall" fn destructor_1(this: *const u32, delete_flag: u8) -> *const u32 {
+            if !MARKETING_MGR_ALLOCATIONS.owns(this) {
+                return unsafe { DESTRUCTOR_1_DETOUR.call(this, delete_flag) };
+            }
+            unsafe { ref_from_memory::<ZTMarketingMgr>(this) }.destroy();
+            if delete_flag & 1 != 0 && MARKETING_MGR_ALLOCATIONS.release(this) {
+                drop(unsafe { Box::from_raw(this as *mut ZTMarketingMgr) });
+            }
             this
         }
     }
 
     pub fn init() {
         if let Err(e) = unsafe { detours::init_detours() } {
-            error!("Failed to initialise ztmarketingmgr destructor detour: {e:?}");
+            error!("Failed to initialise ztmarketingmgr allocator detours: {e:?}");
         }
     }
 }
@@ -888,7 +926,7 @@ pub fn init() {
     marketing_save_reimplementation::init();
     marketing_config_reimplementation::init();
     marketing_update_reimplementation::init();
-    marketing_dtor_detour::init();
+    marketing_allocator_detours::init();
 }
 
 /// Synthetic `ZTMarketing` construction/teardown for the live `reimplementation_tests` comparison
@@ -961,6 +999,11 @@ pub(crate) mod live_support {
     /// `marketing_ptr` (or none, if null).
     pub(crate) fn build_standalone_marketing_mgr(tick_accumulator: u32, marketing_ptr: *mut ZTMarketing) -> *mut ZTMarketingMgr {
         Box::into_raw(Box::new(ZTMarketingMgr { vtable: 0, flag: 0, _pad: [0; 3], tick_accumulator, marketing_ptr: marketing_ptr as u32, _live: Default::default() }))
+    }
+
+    /// Points a manager at `marketing_ptr`, as `load_configurations` does.
+    pub(crate) fn attach_marketing(mgr: &ZTMarketingMgr, marketing_ptr: *mut ZTMarketing) {
+        write_live!(mgr, marketing_ptr, marketing_ptr as u32);
     }
 
     pub(crate) fn destroy_standalone_marketing_mgr(ptr: *mut ZTMarketingMgr) {

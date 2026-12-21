@@ -747,13 +747,51 @@ pub(crate) unsafe fn destruct(this: u32, flags: u8) -> u32 {
         BASE_DESTRUCTOR.hooked()(this as *const u32);
     }
     if flags & 1 != 0 {
-        unsafe { OPERATOR_DELETE.original()(this) };
+        unsafe { free_manager(this) };
     }
     this
 }
 
+/// `ZTScenarioMgr`'s vtable, stored by `ZTScenarioMgr::ZTScenarioMgr` (`0x524578`) after `BFScenarioMgr`'s constructor.
+const ZTSCENARIOMGR_VTABLE: u32 = 0x0063_0d7c;
+
+/// The allocation `CreateZTScenarioMgr` (`0x525e27`) asks `operator_new` for.
+const MANAGER_BYTES: usize = 0x4c;
+
+/// Every manager the Rust `create` detour built; [`free_manager`] frees only these through `Box`.
+pub(crate) static SCENARIO_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTScenarioMgr");
+
+/// The last step of both scalar deleting destructors: a manager the create detour built goes back through `Box`, anything else
+/// (a manager vanilla built before the detours were installed, or a test's vanilla pole) through vanilla's `operator delete`.
+pub(crate) unsafe fn free_manager(this: u32) {
+    if SCENARIO_MGR_ALLOCATIONS.release(this as *const u32) {
+        drop(unsafe { Box::from_raw(this as *mut [u32; MANAGER_BYTES / 4]) });
+    } else {
+        unsafe { OPERATOR_DELETE.original()(this) };
+    }
+}
+
+/// `CreateZTScenarioMgr` (`0x525e27`) on `Box`: a zeroed `0x4c`-byte block, then vanilla's own `BFScenarioMgr` constructor
+/// (`0x52428d`, which scans the scenario `.cfg` files and builds vanilla-allocated trees and strings that the ported
+/// destructor already frees through vanilla's helpers), then what `ZTScenarioMgr`'s constructor adds: the empty extra-config
+/// vector at `+0x40` and the vtable.
+unsafe fn create_manager() -> u32 {
+    use openzt_detour::generated::bfscenariomgr::CONSTRUCTOR as BASE_CONSTRUCTOR;
+    let this = Box::into_raw(Box::new([0u32; MANAGER_BYTES / 4])) as u32;
+    unsafe { BASE_CONSTRUCTOR.original()(this as *const u32) };
+    save_to_memory(this + EXTRA_CONFIGS, 0u32);
+    save_to_memory(this + EXTRA_CONFIGS + 4, 0u32);
+    save_to_memory(this + EXTRA_CONFIGS + 8, 0u32);
+    save_to_memory(this, ZTSCENARIOMGR_VTABLE);
+    SCENARIO_MGR_ALLOCATIONS.register(this as *const u32);
+    this
+}
+
 mod ztscenariomgr_detours {
-    use openzt_detour::generated::ztscenariomgr::{ADD_CASH, BEGIN_SCENARIO, DESTRUCTOR, END_SCENARIO, PREPARE_SCENARIO, RESUME_SCENARIO, SET_CASH};
+    use openzt_detour::generated::{
+        standalone::CREATE_ZTSCENARIO_MGR,
+        ztscenariomgr::{ADD_CASH, BEGIN_SCENARIO, DESTRUCTOR, END_SCENARIO, PREPARE_SCENARIO, RESUME_SCENARIO, SET_CASH},
+    };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
@@ -811,6 +849,11 @@ mod ztscenariomgr_detours {
         #[detour(GET_DEFAULT_EXPANSION_ID)]
         unsafe extern "thiscall" fn get_default_expansion_id_detour(this: *const u32) -> i32 {
             unsafe { default_expansion_id(this as u32) }
+        }
+
+        #[detour(CREATE_ZTSCENARIO_MGR)]
+        unsafe extern "stdcall" fn create_manager_detour() -> *const u32 {
+            unsafe { create_manager() as *const u32 }
         }
 
         #[detour(DESTRUCTOR)]

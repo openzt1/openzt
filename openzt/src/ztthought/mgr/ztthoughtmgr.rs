@@ -4,6 +4,8 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
+use crate::write_live;
+
 use super::super::thought::{read_dword, resolve_object_own_habitat_ptr, write_dword, ZTThought};
 
 /// The zoo's thought manager - owns the persistent, sentinel-terminated intrusive list of every
@@ -20,6 +22,13 @@ pub struct ZTThoughtMgr {
 }
 
 const _: () = assert!(mem::size_of::<ZTThoughtMgr>() == 0x10);
+
+/// `ZTThoughtMgr`'s vtable, the value `CreateZTThoughtMgr` finally stores at `+0` (slot 0 is the scalar deleting
+/// destructor, `ztthoughtmgr::DESTRUCTOR_1`).
+const ZTTHOUGHTMGR_VTABLE: u32 = 0x0063_55cc;
+
+/// Every manager the Rust `create` detour built; its destructor detours free only these through `Box`.
+pub(crate) static THOUGHT_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTThoughtMgr");
 
 /// Process-global registry backing every `ZTThoughtMgr` instance's persistent list, keyed by that
 /// instance's own `sentinel_ptr` value.
@@ -166,6 +175,39 @@ impl ZTThoughtMgr {
                 thought.populate();
             }
         }
+    }
+
+    /// Ports `CreateZTThoughtMgr` (`0x464b34`) onto Rust's allocator: the manager, plus a self-linked two-word
+    /// sentinel standing in for vanilla's empty `PoolAlloc` list header. No reimplemented method dereferences
+    /// the sentinel (its address is only the [`THOUGHT_STORES`] key); it is a valid empty list for any raw reader.
+    /// Zero-initialised, so the one uninitialised-by-vanilla byte pair (`_pad`) is defined.
+    pub(crate) fn construct() -> *mut Self {
+        let sentinel = Box::into_raw(Box::new([0u32; 2]));
+        unsafe {
+            (*sentinel)[0] = sentinel as u32;
+            (*sentinel)[1] = sentinel as u32;
+        }
+        Box::into_raw(Box::new(Self {
+            vtable: ZTTHOUGHTMGR_VTABLE,
+            flag: 0,
+            _pad: [0; 3],
+            sentinel_ptr: sentinel as u32,
+            max_thoughts: 1000,
+            _live: Default::default(),
+        }))
+    }
+
+    /// Ports `~ZTThoughtMgr` (`0x57d815`) for a [`Self::construct`]-built manager: drops this instance's store
+    /// (which is where its thoughts live, so the thoughts are freed rather than leaked) and frees the sentinel.
+    /// Idempotent: the sentinel pointer is zeroed once freed. Does not free the manager itself.
+    pub(crate) fn destruct(&self) {
+        let sentinel = self.sentinel_ptr;
+        if sentinel == 0 {
+            return;
+        }
+        THOUGHT_STORES.lock().unwrap().remove(&sentinel);
+        write_live!(self, sentinel_ptr, 0);
+        drop(unsafe { Box::from_raw(sentinel as *mut [u32; 2]) });
     }
 
     /// Clears the store for this instance.

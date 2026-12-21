@@ -9,13 +9,13 @@ pub use ztthoughtmgr::*;
 
 /// Registers this module's live detours: the UI-consumer detours, the raw-accessor observability
 /// detours, the mutator detours (`addThought`/`removeThoughtsBy{Thinker,Object,Habitat}`), the
-/// save/load-family detours (`save`/`load`/`populateThoughts`), and the destructor detour.
+/// save/load-family detours (`save`/`load`/`populateThoughts`), and the allocator detours.
 pub fn init() {
     thought_ui_detours::init();
     thought_accessor_detours::init();
     thought_mutator_detours::init();
     thought_save_detours::init();
-    thought_dtor_detour::init();
+    thought_allocator_detours::init();
 }
 
 /// Detours `ZTThoughtMgr`'s three read-only accessors - `getThoughtsBy{Thinker,Object,Habitat}` - purely
@@ -334,17 +334,19 @@ mod thought_save_detours {
     }
 }
 
-/// Detours `ZTThoughtMgr`'s vtable destructor slot - the scalar deleting destructor at `0x0057d852`
-/// (`ztthoughtmgr::DESTRUCTOR_1` in `generated.rs`) - onto [`ZTThoughtMgr::clear`]. Vanilla's own version of this
-/// function calls the real destructor body, then conditionally calls `operator delete` on `this` if the
-/// caller-supplied flag byte's low bit is set. Since `ZTThoughtMgr` is a process-lifetime singleton and
-/// no address for the real vanilla `operator delete` this class would use is known or needed, this
-/// reimplementation only ever frees the list's own `Box`-allocated nodes and never the flag-gated
-/// `this` itself. `ztthoughtmgr::DESTRUCTOR_0` (`0x0057d815`, the real destructor's own address, only ever reached
-/// indirectly through this wrapper) is intentionally left un-detoured: nothing else in vanilla calls it
-/// directly.
-mod thought_dtor_detour {
-    use openzt_detour::generated::ztthoughtmgr::DESTRUCTOR_1 as ZTTHOUGHTMGR_DESTRUCTOR;
+/// Moves `ZTThoughtMgr`'s allocation off vanilla's `operator_new`/`operator_delete` onto `Box`: `CreateZTThoughtMgr`
+/// (`0x464b34`) builds the manager with [`ZTThoughtMgr::construct`], and the destructor (`0x57d815`) and its scalar
+/// deleting wrapper (`0x57d852`, vtable slot 0) tear it down with [`ZTThoughtMgr::destruct`] and free it through `Box`.
+///
+/// Every `Box` free is gated on [`THOUGHT_MGR_ALLOCATIONS`]: a pointer the create detour did not register goes to the
+/// vanilla body through `<NAME>_DETOUR.call`, so a manager built through `.vanilla()` is never freed through Rust.
+/// Vanilla's destructor body would walk the raw sentinel chain, which a Rust-built manager does not use, so it is never
+/// called for one.
+mod thought_allocator_detours {
+    use openzt_detour::generated::{
+        standalone::CREATE_ZTTHOUGHT_MGR,
+        ztthoughtmgr::{DESTRUCTOR_0, DESTRUCTOR_1},
+    };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
@@ -354,16 +356,38 @@ mod thought_dtor_detour {
     mod detours {
         use super::*;
 
-        #[detour(ZTTHOUGHTMGR_DESTRUCTOR)]
-        unsafe extern "thiscall" fn ztthoughtmgr_dtor(this: *const u32, _flags: u8) -> *const u32 {
-            unsafe { ref_from_memory::<ZTThoughtMgr>(this) }.clear();
+        #[detour(CREATE_ZTTHOUGHT_MGR)]
+        unsafe extern "stdcall" fn create_zt_thought_mgr() -> *const u32 {
+            let this = ZTThoughtMgr::construct() as *const u32;
+            THOUGHT_MGR_ALLOCATIONS.register(this);
+            this
+        }
+
+        #[detour(DESTRUCTOR_0)]
+        unsafe extern "thiscall" fn destructor_0(this: *const u32) -> *const u32 {
+            if !THOUGHT_MGR_ALLOCATIONS.owns(this) {
+                return unsafe { DESTRUCTOR_0_DETOUR.call(this) };
+            }
+            unsafe { ref_from_memory::<ZTThoughtMgr>(this) }.destruct();
+            this
+        }
+
+        #[detour(DESTRUCTOR_1)]
+        unsafe extern "thiscall" fn destructor_1(this: *const u32, delete_flag: u8) -> *const u32 {
+            if !THOUGHT_MGR_ALLOCATIONS.owns(this) {
+                return unsafe { DESTRUCTOR_1_DETOUR.call(this, delete_flag) };
+            }
+            unsafe { ref_from_memory::<ZTThoughtMgr>(this) }.destruct();
+            if delete_flag & 1 != 0 && THOUGHT_MGR_ALLOCATIONS.release(this) {
+                drop(unsafe { Box::from_raw(this as *mut ZTThoughtMgr) });
+            }
             this
         }
     }
 
     pub fn init() {
         if let Err(e) = unsafe { detours::init_detours() } {
-            error!("Failed to initialise ztthoughtmgr destructor detour: {e:?}");
+            error!("Failed to initialise ztthoughtmgr allocator detours: {e:?}");
         }
     }
 }

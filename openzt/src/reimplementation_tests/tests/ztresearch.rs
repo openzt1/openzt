@@ -1555,3 +1555,52 @@ pub(crate) fn run_ztresearchmgr_real_zoo_save_roundtrip_live_test(failure_log: &
     }
     fail_flag
 }
+
+/// ZTRESEARCHMGR_RUST_ALLOCATION_LIFECYCLE: builds one manager through the real `CreateZTResearchMgr` and one through
+/// `ZTResearchMgr::construct` (fed the flag the real one read from `[UI] filterChangesProgram`), and compares the vtable,
+/// the zeroed fields and the flag byte at `+0x18`. The port's manager is then torn down with `destroy_mgr` and freed through
+/// `Box`; the vanilla one goes through its own scalar deleting destructor. The production detours are not installed in the
+/// test build, so the registry-gated wiring is covered by the release play-through instead.
+pub(crate) fn run_ztresearchmgr_rust_allocation_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::ztresearch::research_config_reimplementation::destruction;
+    use crate::ztresearch::ztresearchmgr::ZTResearchMgrAllocation;
+
+    let test_name = "ZTRESEARCHMGR_RUST_ALLOCATION_LIFECYCLE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let real_ptr = unsafe { openzt_detour::generated::standalone::CREATE_ZTRESEARCH_MGR.original()() };
+    if real_ptr.is_null() {
+        failures.push("real CreateZTResearchMgr returned null".to_string());
+    } else {
+        let real_flag = get_from_memory::<u8>(real_ptr as u32 + 0x18) != 0;
+        let rust_ptr = ZTResearchMgr::construct(real_flag) as *const u32;
+        let (real, rust) = unsafe { (std::slice::from_raw_parts(real_ptr as *const u8, 0x19), std::slice::from_raw_parts(rust_ptr as *const u8, 0x19)) };
+        // `elapsed_ticks` (+8) is never written by vanilla (heap leftover), so it is not compared. Byte 4 is a `bool` in a word whose other three bytes vanilla leaves as heap leftover; bytes 0x19.. are padding.
+        let compare = |label: &str, range: std::ops::Range<usize>, failures: &mut Vec<String>| {
+            if real[range.clone()] != rust[range.clone()] {
+                failures.push(format!("{label}: real {:02x?}, port {:02x?}", &real[range.clone()], &rust[range]));
+            }
+        };
+        compare("vtable", 0..4, &mut failures);
+        compare("flag at +4", 4..5, &mut failures);
+        compare("branch array", 0xc..0x18, &mut failures);
+        compare("expansion flag at +0x18", 0x18..0x19, &mut failures);
+
+        unsafe { destruction::destroy_mgr(rust_ptr) };
+        drop(unsafe { Box::from_raw(rust_ptr as *mut ZTResearchMgrAllocation) });
+        unsafe { ztresearchmgr::DESTRUCTOR_0.original()(real_ptr, 1) };
+    }
+
+    if failures.is_empty() {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        for msg in &failures {
+            error!("{}: {}", test_name, msg);
+        }
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {}: {}\n", test_name, failures.join("; ")).as_bytes());
+        }
+        true
+    }
+}

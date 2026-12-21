@@ -2278,10 +2278,76 @@ pub(crate) mod intercept {
     }
 }
 
+/// Size `CreateZTHabitatMgr` (`0x464925`) passes to `operator_new`; the only `operator_new(0x70)` site in the decompile corpus.
+const HABITAT_MGR_BYTES: usize = 0x70;
+
+/// Every manager the Rust `create` detour built; the destructor wrapper frees only these through `Box`.
+pub(crate) static HABITAT_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTHabitatMgr");
+
+/// Moves `ZTHabitatMgr`'s allocation onto `Box`. `CreateZTHabitatMgr` builds a zeroed `0x70`-byte block and runs vanilla's own
+/// constructor (`0x463737`, which reads `[AI]`/`[UI]` ini values, builds the embedded `SNDSound` and calls
+/// `ZTTankExhibit::loadProperties`; its only caller is `create`). The destructor body (`0x50363d`) stays vanilla: it frees the
+/// `PoolAlloc`-allocated arrays at `+0x1c`/`+0x28` and tears down the sound, none of which Rust owns. The scalar deleting
+/// wrapper (`0x503712`, vtable slot 0) runs that body for a registered manager and then frees the shell through `Box`.
+/// An unregistered pointer goes to the vanilla wrapper through `<NAME>_DETOUR.call`.
+mod habitat_mgr_allocator_detours {
+    use openzt_detour::generated::{
+        standalone::CREATE_ZTHABITAT_MGR,
+        zthabitatmgr::{CONSTRUCTOR as MANAGER_CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1},
+    };
+    use openzt_detour_macro::detour_mod;
+    use tracing::error;
+
+    use super::{HABITAT_MGR_ALLOCATIONS, HABITAT_MGR_BYTES};
+
+    #[detour_mod]
+    mod detours {
+        use super::*;
+
+        #[detour(CREATE_ZTHABITAT_MGR)]
+        unsafe extern "stdcall" fn create_zt_habitat_mgr() -> *const u32 {
+            let this = Box::into_raw(Box::new([0u32; HABITAT_MGR_BYTES / 4])) as *const u32;
+            unsafe { MANAGER_CONSTRUCTOR.original()(this) };
+            HABITAT_MGR_ALLOCATIONS.register(this);
+            this
+        }
+
+        /// The scalar deleting wrapper (`0x503712`); the generator labels it `DESTRUCTOR_1`.
+        #[detour(DESTRUCTOR_1)]
+        unsafe extern "thiscall" fn scalar_deleting_destructor(this: *const u32, delete_flag: u8) -> *const u32 {
+            if !HABITAT_MGR_ALLOCATIONS.owns(this) {
+                return unsafe { DESTRUCTOR_1_DETOUR.call(this, delete_flag) };
+            }
+            unsafe { DESTRUCTOR_0.original()(this) };
+            if delete_flag & 1 != 0 && HABITAT_MGR_ALLOCATIONS.release(this) {
+                drop(unsafe { Box::from_raw(this as *mut [u32; HABITAT_MGR_BYTES / 4]) });
+            }
+            this
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            error!("Failed to initialise zthabitatmgr allocator detours: {e:?}");
+        }
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(super) fn status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn allocator_detour_status() -> Vec<(&'static str, bool)> {
+    habitat_mgr_allocator_detours::status()
+}
+
 pub fn init() {
     register_lua_commands();
 
     if let Err(e) = unsafe { hooks_zthabitatmgr::init_detours() } {
         error!("Error initialising zthabitatmgr detours: {}", e);
     }
+    habitat_mgr_allocator_detours::init();
 }

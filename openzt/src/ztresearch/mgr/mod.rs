@@ -373,8 +373,77 @@ pub fn register_lua_commands() {
     );
 }
 
+/// Moves `ZTResearchMgr`'s allocation off vanilla's `operator_new`/`operator_delete` onto `Box`: `CreateZTResearchMgr`
+/// (`0x51e293`) builds the manager with [`ZTResearchMgr::construct`], and the destructor body (`0x504d55`) and its scalar
+/// deleting wrapper (`0x504d37`, vtable slot 0) tear it down. The native config loader owns the branch tree and the
+/// branch array buffer, so the Rust teardown frees the buffer that vanilla's destructor would have pushed on its freelist.
+///
+/// Every `Box` free is gated on [`RESEARCH_MGR_ALLOCATIONS`]; an unregistered pointer goes to the vanilla body through
+/// `<NAME>_DETOUR.call`. Absent under `vanilla-research-config`, where vanilla still builds the branch array.
+#[cfg(not(feature = "vanilla-research-config"))]
+mod research_allocator_detours {
+    use openzt_detour::generated::{
+        bfinifile::READ as BFINIFILE_READ,
+        standalone::CREATE_ZTRESEARCH_MGR,
+        ztresearchmgr::{DESTRUCTOR_0, DESTRUCTOR_1},
+    };
+    use openzt_detour_macro::detour_mod;
+
+    use super::*;
+    use crate::{
+        vanilla_string::VanillaString,
+        ztresearch::{research_config_reimplementation::destruction, ztresearchmgr::RESEARCH_MGR_ALLOCATIONS},
+    };
+
+    #[detour_mod]
+    mod detours {
+        use super::*;
+
+        #[detour(CREATE_ZTRESEARCH_MGR)]
+        unsafe extern "stdcall" fn create_zt_research_mgr() -> *const u32 {
+            let section = VanillaString::new("UI");
+            let key = VanillaString::new("filterChangesProgram");
+            let filter_changes_program = unsafe { BFINIFILE_READ.original()(section.as_ptr(), key.as_ptr(), 0) } != 0;
+            let this = ZTResearchMgr::construct(filter_changes_program) as *const u32;
+            RESEARCH_MGR_ALLOCATIONS.register(this);
+            this
+        }
+
+        /// The scalar deleting wrapper (`0x504d37`); the generator labels it `DESTRUCTOR_0`.
+        #[detour(DESTRUCTOR_0)]
+        unsafe extern "thiscall" fn scalar_deleting_destructor(this: *const u32, delete_flag: u8) -> *const u32 {
+            if !RESEARCH_MGR_ALLOCATIONS.owns(this) {
+                return unsafe { DESTRUCTOR_0_DETOUR.call(this, delete_flag) };
+            }
+            unsafe { destruction::destroy_mgr(this) };
+            if delete_flag & 1 != 0 && RESEARCH_MGR_ALLOCATIONS.release(this) {
+                drop(unsafe { Box::from_raw(this as *mut ZTResearchMgrAllocation) });
+            }
+            this
+        }
+
+        /// The destructor body (`0x504d55`); the generator labels it `DESTRUCTOR_1`.
+        #[detour(DESTRUCTOR_1)]
+        unsafe extern "thiscall" fn destructor_body(this: *const u32) -> *const u32 {
+            if !RESEARCH_MGR_ALLOCATIONS.owns(this) {
+                return unsafe { DESTRUCTOR_1_DETOUR.call(this) };
+            }
+            unsafe { destruction::destroy_mgr(this) };
+            this
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            error!("Failed to initialise ztresearchmgr allocator detours: {e:?}");
+        }
+    }
+}
+
 pub fn init() {
     register_lua_commands();
+    #[cfg(not(feature = "vanilla-research-config"))]
+    research_allocator_detours::init();
     save::init();
     research_force_research_reimplementation::init();
     research_program_completion_reimplementation::init();

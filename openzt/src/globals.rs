@@ -113,23 +113,17 @@ unsafe fn resolve_chain(base: usize, offsets: &[usize]) -> Option<usize> {
     Some(addr)
 }
 
-/// Cached global instance wrapper for stable singleton objects.
-///
-/// This type is used for global C++ objects that are created once and live
-/// for the lifetime of the game (e.g., manager singletons). Only a *successful*
-/// (non-null) resolution is cached, since these singletons don't exist yet at
-/// early injection points (e.g. before a scenario/save has finished loading) -
-/// latching a failed lookup would permanently strand every later caller with a
-/// stale null even once the real global becomes valid.
-pub struct CachedGlobalInstance<T> {
+/// A global C++ singleton reached through a pointer chain that is re-read on every [`Self::get`], as vanilla reads its own
+/// globals. Do not cache the result: vanilla nulls these globals when it destroys a manager, and a kept pointer is then a
+/// use-after-free.
+pub struct GlobalInstance<T> {
     base: usize,
     offsets: &'static [usize],
-    cache: std::sync::atomic::AtomicUsize,
     _marker: PhantomData<*mut T>,
 }
 
-impl<T> CachedGlobalInstance<T> {
-    /// Creates a new cached global instance.
+impl<T> GlobalInstance<T> {
+    /// Creates a new global instance.
     ///
     /// # Arguments
     /// * `base` - The base address (usually module_base + offset)
@@ -138,49 +132,34 @@ impl<T> CachedGlobalInstance<T> {
         Self {
             base,
             offsets,
-            cache: std::sync::atomic::AtomicUsize::new(0),
             _marker: PhantomData,
         }
     }
 
     /// Returns a raw pointer to the instance, or null if resolution fails.
-    ///
-    /// A non-null resolution is cached (the chain is re-walked on every call
-    /// until the first success); a failed resolution is never cached, so a
-    /// singleton that doesn't exist yet is retried on the next call instead of
-    /// being stuck at null forever.
     pub unsafe fn get(&self) -> *mut T {
-        use std::sync::atomic::Ordering;
-        let cached = self.cache.load(Ordering::Relaxed);
-        if cached != 0 {
-            return cached as *mut T;
-        }
-        let addr = unsafe { resolve_chain(self.base, self.offsets).unwrap_or(0) };
-        if addr != 0 {
-            self.cache.store(addr, Ordering::Relaxed);
-        }
-        addr as *mut T
+        unsafe { resolve_chain(self.base, self.offsets).unwrap_or(0) as *mut T }
     }
 }
 
-// SAFETY: CachedGlobalInstance only contains plain integers (base address and offsets)
-// and an AtomicUsize, which is thread-safe. It's safe to share across threads.
-unsafe impl<T> Send for CachedGlobalInstance<T> {}
-unsafe impl<T> Sync for CachedGlobalInstance<T> {}
+// SAFETY: GlobalInstance only contains plain integers (base address and offsets)
+// which are safe to share across threads.
+unsafe impl<T> Send for GlobalInstance<T> {}
+unsafe impl<T> Sync for GlobalInstance<T> {}
 
 /// Centralized registry for all global manager instances.
 pub struct Globals {
-    ztworldmgr: CachedGlobalInstance<ZTWorldMgr>,
-    zthabitatmgr: CachedGlobalInstance<ZTHabitatMgr>,
-    ztadvterrainmgr: CachedGlobalInstance<ZTAdvTerrainMgr_raw>,
-    ztgamemgr: CachedGlobalInstance<ZTGameMgr>,
-    bfresourcemgr: CachedGlobalInstance<BFResourceMgr>,
-    ztresearchmgr: CachedGlobalInstance<ZTResearchMgr>,
-    ztmarketingmgr: CachedGlobalInstance<ZTMarketingMgr>,
-    ztthoughtmgr: CachedGlobalInstance<ZTThoughtMgr>,
-    ztmegatilemgr: CachedGlobalInstance<ZTMegatileMgr>,
-    ztshowmgr: CachedGlobalInstance<ZTShowMgr>,
-    ztaimgr: CachedGlobalInstance<ZTAIMgr>,
+    ztworldmgr: GlobalInstance<ZTWorldMgr>,
+    zthabitatmgr: GlobalInstance<ZTHabitatMgr>,
+    ztadvterrainmgr: GlobalInstance<ZTAdvTerrainMgr_raw>,
+    ztgamemgr: GlobalInstance<ZTGameMgr>,
+    bfresourcemgr: GlobalInstance<BFResourceMgr>,
+    ztresearchmgr: GlobalInstance<ZTResearchMgr>,
+    ztmarketingmgr: GlobalInstance<ZTMarketingMgr>,
+    ztthoughtmgr: GlobalInstance<ZTThoughtMgr>,
+    ztmegatilemgr: GlobalInstance<ZTMegatileMgr>,
+    ztshowmgr: GlobalInstance<ZTShowMgr>,
+    ztaimgr: GlobalInstance<ZTAIMgr>,
 }
 
 impl Globals {
@@ -336,7 +315,7 @@ impl Globals {
     }
 }
 
-// SAFETY: Globals only contains CachedGlobalInstance values which are Send + Sync
+// SAFETY: Globals only contains GlobalInstance values which are Send + Sync
 unsafe impl Send for Globals {}
 unsafe impl Sync for Globals {}
 
@@ -380,29 +359,29 @@ fn ensure_globals() -> &'static Globals {
         Globals {
             // All offsets are &[0] because each address points to a pointer to the struct
             // (single indirection)
-            ztworldmgr: CachedGlobalInstance::new(base + 0x00238040, &[0]),
-            zthabitatmgr: CachedGlobalInstance::new(base + 0x0023805c, &[0]),
-            ztadvterrainmgr: CachedGlobalInstance::new(base + 0x00238058, &[0]),
-            ztgamemgr: CachedGlobalInstance::new(base + 0x00238048, &[0]),
+            ztworldmgr: GlobalInstance::new(base + 0x00238040, &[0]),
+            zthabitatmgr: GlobalInstance::new(base + 0x0023805c, &[0]),
+            ztadvterrainmgr: GlobalInstance::new(base + 0x00238058, &[0]),
+            ztgamemgr: GlobalInstance::new(base + 0x00238048, &[0]),
             // BFResourceMgr uses empty offsets because the global address points directly
             // to the struct (no indirection)
-            bfresourcemgr: CachedGlobalInstance::new(base + 0x002380C0, &[]),
+            bfresourcemgr: GlobalInstance::new(base + 0x002380C0, &[]),
             // 0x639010 (Ghidra address, default base 0x400000) -> RVA 0x239010
-            ztresearchmgr: CachedGlobalInstance::new(base + 0x00239010, &[0]),
+            ztresearchmgr: GlobalInstance::new(base + 0x00239010, &[0]),
             // 0x639000 (Ghidra address, default base 0x400000) -> RVA 0x239000
-            ztmarketingmgr: CachedGlobalInstance::new(base + 0x00239000, &[0]),
+            ztmarketingmgr: GlobalInstance::new(base + 0x00239000, &[0]),
             // 0x639090 (Ghidra address, default base 0x400000) -> RVA 0x239090
-            ztthoughtmgr: CachedGlobalInstance::new(base + 0x00239090, &[0]),
+            ztthoughtmgr: GlobalInstance::new(base + 0x00239090, &[0]),
             // 0x639004 (Ghidra address, default base 0x400000) -> RVA 0x239004. Confirmed directly via
             // Ghidra (OOAnalyzer-assigned symbol `GLOBAL_ZTMegatileMgr`), in the same neighborhood as
             // ZTMarketingMgr/ZTResearchMgr/ZTThoughtMgr (0x639000/0x639010/0x639090).
-            ztmegatilemgr: CachedGlobalInstance::new(base + 0x00239004, &[0]),
+            ztmegatilemgr: GlobalInstance::new(base + 0x00239004, &[0]),
             // GLOBAL_ZTShowMgr, Ghidra VA 0x00639008 -> RVA 0x00239008 (same neighborhood cluster as the
             // managers above) - see ztshowscriptmgr-implementation-plan.md's "Composition" section.
-            ztshowmgr: CachedGlobalInstance::new(base + 0x00239008, &[0]),
+            ztshowmgr: GlobalInstance::new(base + 0x00239008, &[0]),
             // GLOBAL_ZTAIMgr, Ghidra VA 0x00638098 -> RVA 0x00238098 (same neighborhood cluster as
             // ZTWorldMgr/ZTGameMgr/ZTAdvTerrainMgr/ZTHabitatMgr at 0x238040-0x23805c above).
-            ztaimgr: CachedGlobalInstance::new(base + 0x00238098, &[0]),
+            ztaimgr: GlobalInstance::new(base + 0x00238098, &[0]),
         }
     })
 }

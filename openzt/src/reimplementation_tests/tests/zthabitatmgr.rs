@@ -42,7 +42,12 @@ use crate::zthabitat::viewing_areas::{self, with_vanilla_viewing_areas};
 /// `ZTHABITATMGR_*`/`ZTHABITAT_*` tests so a wiring failure is visible first.
 pub(crate) fn run_zthabitatmgr_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITATMGR_DETOURS_ENABLED";
-    let disabled: Vec<&'static str> = hooks_zthabitatmgr::status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
+    let disabled: Vec<&'static str> = hooks_zthabitatmgr::status()
+        .into_iter()
+        .chain(crate::zthabitat::mgr::allocator_detour_status())
+        .filter(|(_, enabled)| !enabled)
+        .map(|(name, _)| name)
+        .collect();
     if disabled.is_empty() {
         write_success_line(failure_log, test_name);
         false
@@ -14984,5 +14989,58 @@ pub(crate) fn run_habitat_egg_service_matches_real_live_test(failure_log: &mut O
         write_success_line(failure_log, &format!("{} (skipped: {} staff, {} eggs in the loaded zoo)", test_name, staff.len(), eggs_seen));
         return false;
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTHABITATMGR_RUST_ALLOCATION_LIFECYCLE`: builds one manager through the real `CreateZTHabitatMgr` (`.vanilla()`) and one
+/// through the installed create detour (`.hooked()`), compares the fields the constructor writes by value, checks the registry,
+/// then destroys each through its own wrapper. Both destructors run `removeAllHabitats`, which also empties the live world's
+/// staff habitat lists and the habitat info list, so the test is registered directly before the tests that reload the zoo.
+pub(crate) fn run_zthabitatmgr_rust_allocation_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::zthabitat::mgr::HABITAT_MGR_ALLOCATIONS;
+    use openzt_detour::generated::{standalone::CREATE_ZTHABITAT_MGR, zthabitatmgr::DESTRUCTOR_1};
+
+    let test_name = "ZTHABITATMGR_RUST_ALLOCATION_LIFECYCLE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let real_ptr = unsafe { CREATE_ZTHABITAT_MGR.vanilla()() };
+    let rust_ptr = unsafe { CREATE_ZTHABITAT_MGR.hooked()() };
+    if real_ptr.is_null() || rust_ptr.is_null() {
+        failures.push(format!("a create returned null (real {real_ptr:?}, port {rust_ptr:?})"));
+        return finish_test(test_name, failures, failure_log);
+    }
+    if !HABITAT_MGR_ALLOCATIONS.owns(rust_ptr) {
+        failures.push("the create detour did not register its manager".to_string());
+    }
+    if HABITAT_MGR_ALLOCATIONS.owns(real_ptr) {
+        failures.push("the vanilla manager is registered as Rust-owned".to_string());
+    }
+
+    let (real, rust) = unsafe { (std::slice::from_raw_parts(real_ptr as *const u8, 0x70), std::slice::from_raw_parts(rust_ptr as *const u8, 0x70)) };
+    // Skips the padding the constructor leaves uninitialised and the embedded sound object at +0x5c, whose second word is an
+    // allocation of its own.
+    for (label, range) in [
+        ("vtable", 0x00..0x04),
+        ("byte at +4", 0x04..0x05),
+        ("zoo entrance and pending habitat", 0x10..0x1c),
+        ("exhibit and other arrays", 0x1c..0x34),
+        ("pending gate state", 0x34..0x58),
+        ("popularity scale", 0x58..0x5c),
+        ("sound vtable", 0x5c..0x60),
+        ("service interval", 0x64..0x68),
+        ("habitat number", 0x68..0x6c),
+        ("flags", 0x6c..0x6f),
+    ] {
+        if real[range.clone()] != rust[range.clone()] {
+            failures.push(format!("{label}: real {:02x?}, port {:02x?}", &real[range.clone()], &rust[range]));
+        }
+    }
+
+    unsafe { DESTRUCTOR_1.vanilla()(real_ptr, 1) };
+    unsafe { DESTRUCTOR_1.hooked()(rust_ptr, 1) };
+    if HABITAT_MGR_ALLOCATIONS.owns(rust_ptr) {
+        failures.push("the destructor left the port's manager registered".to_string());
+    }
+
     finish_test(test_name, failures, failure_log)
 }

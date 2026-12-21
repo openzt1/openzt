@@ -1018,6 +1018,8 @@ pub(crate) fn run_ztgoaltrashpile_live_test(failure_log: &mut Option<std::fs::Fi
 pub(crate) fn run_ztgoalsweeptrash_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let mut failures = Vec::new();
     let tables = FakeTables::new();
+    // Resolved before the fake world is installed: the first lookup goes through the world's `findTypes`.
+    let trash_type = unsafe { ZTUNITTYPE_GET_TRASH_TYPE.hooked()() } as u32;
     let world = FakeWorld::new(5, 5);
     let _wm_guard = GlobalGuard::replace(RVA_GLOBAL_ZTWORLDMGR, world.world_mgr_addr());
     let _intercepts = InterceptGuard::install(false);
@@ -1080,7 +1082,6 @@ pub(crate) fn run_ztgoalsweeptrash_live_test(failure_log: &mut Option<std::fs::F
     }
 
     // 5c. removeTrashFromGround + complete: null tile, 4-neighbor sweep, 8-neighbor sweep (type+0x1f4 > 0), no trash.
-    let trash_type = unsafe { ZTUNITTYPE_GET_TRASH_TYPE.hooked()() } as u32;
     let other_type = trash_type.wrapping_add(0x100);
 
     for (case_name, goal_tile, sweep_all, place_trash) in [

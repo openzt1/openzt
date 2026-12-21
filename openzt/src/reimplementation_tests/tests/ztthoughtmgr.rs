@@ -1043,3 +1043,74 @@ pub(crate) fn run_ztthoughtmgr_real_zoo_save_roundtrip_live_test(failure_log: &m
     }
     fail_flag
 }
+
+/// ZTTHOUGHTMGR_RUST_ALLOCATION_LIFECYCLE: builds one manager through the real `CreateZTThoughtMgr` and one through
+/// the port's `ZTThoughtMgr::construct`, and compares the four fields vanilla writes (vtable, flag, empty self-linked
+/// sentinel, cap of 1000). Then checks the port's teardown: `destruct` drops the instance's store entry and the sentinel,
+/// is idempotent, and leaves the manager itself for the caller to free. The vanilla manager goes through its own
+/// scalar deleting destructor, so each allocator frees only what it allocated. The production detours are not installed in
+/// the test build, so the registry-gated `create`/destructor wiring is covered by the build's release play-through instead.
+pub(crate) fn run_thoughtmgr_rust_allocation_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTTHOUGHTMGR_RUST_ALLOCATION_LIFECYCLE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let real_ptr = unsafe { openzt_detour::generated::standalone::CREATE_ZTTHOUGHT_MGR.original()() } as *mut ZTThoughtMgr;
+    let rust_ptr = ZTThoughtMgr::construct();
+
+    if real_ptr.is_null() {
+        failures.push("real CreateZTThoughtMgr returned null".to_string());
+    } else {
+        let (real, rust) = unsafe { (&*real_ptr, &*rust_ptr) };
+        if real.vtable != rust.vtable {
+            failures.push(format!("vtable: real {:#x}, port {:#x}", real.vtable, rust.vtable));
+        }
+        if real.flag != rust.flag {
+            failures.push(format!("flag: real {}, port {}", real.flag, rust.flag));
+        }
+        if real.max_thoughts != rust.max_thoughts {
+            failures.push(format!("max_thoughts: real {}, port {}", real.max_thoughts, rust.max_thoughts));
+        }
+        for (label, mgr) in [("real", real), ("port", rust)] {
+            let sentinel = mgr.sentinel_ptr as *const u32;
+            let (next, prev) = unsafe { (*sentinel, *sentinel.add(1)) };
+            if next != mgr.sentinel_ptr || prev != mgr.sentinel_ptr {
+                failures.push(format!("{label} sentinel is not an empty self-linked list: next {next:#x}, prev {prev:#x}"));
+            }
+        }
+    }
+
+    {
+        let rust = unsafe { &*rust_ptr };
+        rust.insert_front(thought_live_support::new_thought(7, 0, 0, -1, -1, 0, 0, 0));
+        if rust.len() != 1 {
+            failures.push(format!("port manager holds {} thoughts after one insert", rust.len()));
+        }
+        let key = rust.store_key();
+        rust.destruct();
+        if rust.sentinel_ptr != 0 {
+            failures.push("destruct left sentinel_ptr set".to_string());
+        }
+        if crate::ztthoughtmgr::THOUGHT_STORES.lock().unwrap().contains_key(&key) {
+            failures.push("destruct left the store entry behind".to_string());
+        }
+        rust.destruct();
+    }
+    drop(unsafe { Box::from_raw(rust_ptr) });
+
+    if !real_ptr.is_null() {
+        unsafe { gen_ztthoughtmgr::DESTRUCTOR_1.original()(real_ptr as *const u32, 1) };
+    }
+
+    if failures.is_empty() {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        for msg in &failures {
+            error!("{}: {}", test_name, msg);
+        }
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {}: {}\n", test_name, failures.join("; ")).as_bytes());
+        }
+        true
+    }
+}

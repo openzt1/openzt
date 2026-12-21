@@ -482,8 +482,13 @@ fn read_string(address: u32) -> String {
 
 /// Reads every loaded type. Only reads memory; allocates nothing in the game.
 pub(crate) fn capture() -> TypeSnapshot {
+    capture_world(globals().ztworldmgr_ptr() as u32)
+}
+
+/// [`capture`] over the `ZTWorldMgr` at `world_ptr`, whatever `GLOBAL_ZTWorldMgr` currently points at.
+pub(crate) fn capture_world(world_ptr: u32) -> TypeSnapshot {
     let mut mem = Mem::new();
-    let world = globals().ztworldmgr();
+    let world = unsafe { &*(world_ptr as *const crate::ztworldmgr::ZTWorldMgr) };
     let mut types = Vec::new();
     let mut slot = world.entity_type_array_start;
     while slot != world.entity_type_array_end {

@@ -28,6 +28,7 @@ use openzt_detour::generated::{
     msvc_std::COPY_ZTMEGATILE,
     msvc_std_vectorvectorztmegatile::{ERASE_0X47CEA0 as OUTER_VECTOR_ERASE, INSERT_N_0X58E9A0 as OUTER_VECTOR_INSERT_N},
     msvc_std_vectorztmegatile::INSERT_N_0X4C8489 as INNER_VECTOR_INSERT_N,
+    poolalloc::{DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_20, DEALLOCATE_N_24},
     ztmegatile::DESTRUCTOR as ZTMEGATILE_DESTRUCTOR,
     ztmegatilemgr::{INIT, RECALCULATE_CHARACTERISTICS, UPDATE},
 };
@@ -598,14 +599,138 @@ mod megatilemgr_detours {
     }
 }
 
-/// Registers this module's live detours. Deliberately does **not** detour the destructor
-/// (`ZTMEGATILE_MGR_1` in `generated.rs`) - unlike `ztthoughtmgr`'s dtor detour (needed because that
-/// class allocates `Box`-owned nodes), this module never allocates Rust-owned memory anywhere (see the
-/// module doc comment), so there is nothing for a Rust dtor hook to free.
+/// `ZTMegatileMgr`'s vtable (slot 0 is the scalar deleting destructor, `ztmegatilemgr::DESTRUCTOR_1`).
+const ZTMEGATILEMGR_VTABLE: u32 = 0x0063_55c4;
+
+/// `BFMgr`'s vtable, stored by the destructor as its last step.
+const BFMGR_VTABLE: u32 = 0x0063_55c0;
+
+/// Every manager the Rust `create` detour built; its destructor detour frees only these through `Box`.
+pub(crate) static MEGATILE_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTMegatileMgr");
+
+impl ZTMegatileMgr {
+    /// Ports `CreateZTMegatileMgr` (`0x463e1e`, constructor `0x463e49` inlined) onto `Box`: the 0x24-byte shell with the
+    /// vtable stored and an empty grid. Zero-initialised, so the bytes vanilla leaves as heap leftover (`dirty`,
+    /// `tick_accumulator`, the reserved range) start at `0`.
+    /// Ports `~ZTMegatileMgr` (`0x504458`): tears the grid down through vanilla's own `PoolAlloc` helpers, since `init`
+    /// allocates it there. Per row, per element: `std::map<int,float>::clear` (empties the category tree onto the node
+    /// freelist) and the map's header node back to the freelist (even when the map was empty), which is what the inlined
+    /// `vector<ZTMegatile>::destroy_range` (`0x5043d9`) does; then the row's element buffer (`(capacity - begin) / 0x14`
+    /// elements) and finally the outer buffer (`(capacity - begin) / 0xc * 0xc` bytes). Stores `BFMgr`'s vtable last.
+    /// Clears the grid pointers afterwards (vanilla leaves them dangling), so a second call is a no-op.
+    pub(crate) fn destruct(&self) {
+        let outer_start = self.row_start;
+        let outer_end = self.row_end;
+        let outer_capacity_end = self.row_capacity_end;
+        let mut row = outer_start;
+        while row != outer_end {
+            let MegatileRow { start, end, capacity_end } = unsafe { *row };
+            let mut element = start;
+            while element != end {
+                let header = unsafe { (*element).category_map.head };
+                unsafe { category_map_clear(core::ptr::addr_of_mut!((*element).category_map)) };
+                if !header.is_null() {
+                    unsafe { DEALLOCATE_N_24.original()(header.cast(), 1) };
+                }
+                element = unsafe { element.add(1) };
+            }
+            if !start.is_null() {
+                let capacity = (capacity_end as usize - start as usize) / mem::size_of::<ZTMegatile>();
+                unsafe { DEALLOCATE_N_20.original()(start.cast(), capacity as i32) };
+            }
+            row = unsafe { row.add(1) };
+        }
+        if !outer_start.is_null() {
+            let bytes = (outer_capacity_end as usize - outer_start as usize) / mem::size_of::<MegatileRow>() * mem::size_of::<MegatileRow>();
+            unsafe { POOL_DEALLOCATE.original()(outer_start.cast(), bytes as u32) };
+        }
+        write_live!(self, row_start, core::ptr::null_mut());
+        write_live!(self, row_end, core::ptr::null_mut());
+        write_live!(self, row_capacity_end, core::ptr::null_mut());
+        write_live!(self, vtable, BFMGR_VTABLE);
+    }
+
+    pub(crate) fn construct() -> *mut ZTMegatileMgr {
+        Box::into_raw(Box::new(ZTMegatileMgr {
+            vtable: ZTMEGATILEMGR_VTABLE,
+            flag: 0,
+            _pad0: [0; 3],
+            dirty: 0,
+            _pad1: [0; 3],
+            tick_accumulator: 0,
+            _reserved_0x10: [0; 8],
+            row_start: core::ptr::null_mut(),
+            row_end: core::ptr::null_mut(),
+            row_capacity_end: core::ptr::null_mut(),
+            _live: Default::default(),
+        }))
+    }
+}
+
+/// Moves `ZTMegatileMgr`'s allocation off vanilla's `operator_new`/`operator_delete` onto `Box`: `CreateZTMegatileMgr`
+/// (`0x463e1e`) builds the shell with [`ZTMegatileMgr::construct`], and the destructor body (`0x504458`) and scalar deleting
+/// wrapper (`0x5044fd`, vtable slot 0) tear it down with [`ZTMegatileMgr::destruct`] and free the shell through `Box`.
+/// The grid itself stays vanilla-allocated (`init` builds it through `PoolAlloc`), and `destruct` frees it the same way.
+/// Every `Box` free is gated on [`MEGATILE_MGR_ALLOCATIONS`]; an unregistered pointer goes to the vanilla body through
+/// `<NAME>_DETOUR.call`.
+mod megatilemgr_allocator_detours {
+    use openzt_detour::generated::{
+        standalone::CREATE_ZTMEGATILE_MGR,
+        ztmegatilemgr::{DESTRUCTOR_0, DESTRUCTOR_1},
+    };
+    use openzt_detour_macro::detour_mod;
+
+    use super::*;
+    use crate::util::ref_from_memory;
+
+    #[detour_mod]
+    mod detours {
+        use super::*;
+
+        #[detour(CREATE_ZTMEGATILE_MGR)]
+        unsafe extern "stdcall" fn create_zt_megatile_mgr() -> *const u32 {
+            let this = ZTMegatileMgr::construct() as *const u32;
+            MEGATILE_MGR_ALLOCATIONS.register(this);
+            this
+        }
+
+        /// The destructor body (`0x504458`); the generator labels it `DESTRUCTOR_0`.
+        #[detour(DESTRUCTOR_0)]
+        unsafe extern "thiscall" fn destructor_body(this: *const u32) -> *const u32 {
+            if !MEGATILE_MGR_ALLOCATIONS.owns(this) {
+                return unsafe { DESTRUCTOR_0_DETOUR.call(this) };
+            }
+            unsafe { ref_from_memory::<ZTMegatileMgr>(this) }.destruct();
+            this
+        }
+
+        /// The scalar deleting wrapper (`0x5044fd`); the generator labels it `DESTRUCTOR_1`.
+        #[detour(DESTRUCTOR_1)]
+        unsafe extern "thiscall" fn scalar_deleting_destructor(this: *const u32, delete_flag: u8) -> *const u32 {
+            if !MEGATILE_MGR_ALLOCATIONS.owns(this) {
+                return unsafe { DESTRUCTOR_1_DETOUR.call(this, delete_flag) };
+            }
+            unsafe { ref_from_memory::<ZTMegatileMgr>(this) }.destruct();
+            if delete_flag & 1 != 0 && MEGATILE_MGR_ALLOCATIONS.release(this) {
+                drop(unsafe { Box::from_raw(this as *mut ZTMegatileMgr) });
+            }
+            this
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            error!("Failed to initialise ztmegatilemgr allocator detours: {e:?}");
+        }
+    }
+}
+
+/// Registers this module's live detours.
 pub fn init() {
     if let Err(e) = unsafe { megatilemgr_detours::init_detours() } {
         error!("Failed to initialise ztmegatilemgr detours: {e:?}");
     }
+    megatilemgr_allocator_detours::init();
 }
 
 /// Live-comparison test support for `reimplementation_tests`. Mirrors `ztthoughtmgr::live_support`'s
@@ -615,6 +740,32 @@ pub fn init() {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     use super::*;
+    use openzt_detour::generated::msvc_std_mapint_float::OPERATOR_INDEX as OPERATOR_INDEX_FOR_SEED;
+
+    /// Inserts `keys` into the first megatile's category map through vanilla's `map::operator[]`, so a teardown has real
+    /// tree nodes to free. Needs a grid with at least one megatile.
+    pub(crate) fn seed_first_category_map(mgr: &ZTMegatileMgr, keys: &[i32]) {
+        let megatile = mgr.megatile(0, 0).expect("grid has a first megatile");
+        let map = core::ptr::addr_of!(megatile.category_map);
+        for key in keys {
+            unsafe { OPERATOR_INDEX_FOR_SEED.original()(map.cast(), key) };
+        }
+    }
+
+    /// Lengths of the first `count` `PoolAlloc` freelists (`0x638000 + 4 * bucket`), each walked up to a bound.
+    pub(crate) fn pool_freelist_lengths(count: usize) -> Vec<usize> {
+        (0..count)
+            .map(|bucket| {
+                let mut node = get_from_memory::<u32>(0x0063_8000 + 4 * bucket as u32);
+                let mut length = 0usize;
+                while node != 0 && length < 1_000_000 {
+                    node = get_from_memory::<u32>(node);
+                    length += 1;
+                }
+                length
+            })
+            .collect()
+    }
 
     /// Restores the live singleton's `dirty`/`tick_accumulator` scalars - used by
     /// `ZTMEGATILEMGR_UPDATE` to reset state between the real and reimplemented calls under test.

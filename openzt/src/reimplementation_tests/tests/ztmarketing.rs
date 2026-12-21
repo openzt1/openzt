@@ -23,7 +23,7 @@ use crate::reimplementation_tests::io_redirect;
 use crate::reimplementation_tests::NoopFailurePersistence;
 use crate::util::{get_from_memory, ZTBufferString, ZTString};
 use crate::ztmarketing::{
-    live_support as marketing_live_support, marketing_save_reimplementation, predict_mgr_update, ZTMarketing,
+    live_support as marketing_live_support, marketing_save_reimplementation, predict_mgr_update, ZTMarketing, ZTMarketingMgr,
 };
 
 /// funding-level name string ids (`23100`/`23101`/`23102`/`23103` - `"%s none"`/`"%s min"`/
@@ -877,4 +877,52 @@ pub(crate) fn run_ztmarketingmgr_real_zoo_save_load_roundtrip_live_test(failure_
         let _ = log_file.write_all(format!("Test Failed {}\n", test_name).as_bytes());
     }
     fail_flag
+}
+
+/// ZTMARKETINGMGR_RUST_ALLOCATION_LIFECYCLE: builds one manager through the real `CreateZTMarketingMgr` and one through
+/// `ZTMarketingMgr::construct`, and compares all four words of the 16-byte object (vtable, flag, tick accumulator,
+/// `ZTMarketing` pointer). Then tears the port's manager down with `destroy` over a non-empty funding table and frees it
+/// through `Box`; the vanilla one goes through its own scalar deleting destructor. The production detours are not
+/// installed in the test build, so the registry-gated wiring is covered by the release play-through instead.
+pub(crate) fn run_marketingmgr_rust_allocation_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTMARKETINGMGR_RUST_ALLOCATION_LIFECYCLE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let real_ptr = unsafe { standalone::CREATE_ZTMARKETING_MGR.original()() } as *mut ZTMarketingMgr;
+    let rust_ptr = ZTMarketingMgr::construct();
+
+    if real_ptr.is_null() {
+        failures.push("real CreateZTMarketingMgr returned null".to_string());
+    } else {
+        // `flag` shares word 1 with three padding bytes vanilla leaves as heap leftover, so compare byte 4 only.
+        let (real_words, rust_words) = unsafe { (std::slice::from_raw_parts(real_ptr as *const u32, 4), std::slice::from_raw_parts(rust_ptr as *const u32, 4)) };
+        for (i, label) in ["vtable", "flag", "tick_accumulator", "marketing_ptr"].iter().enumerate() {
+            let (r, p) = if i == 1 { (real_words[1] & 0xff, rust_words[1] & 0xff) } else { (real_words[i], rust_words[i]) };
+            if r != p {
+                failures.push(format!("{label}: real {r:#x}, port {p:#x}"));
+            }
+        }
+    }
+
+    let marketing = marketing_live_support::build_standalone_marketing_with_levels(1, &[(100, 5.0), (101, 10.0)]);
+    marketing_live_support::attach_marketing(unsafe { &*rust_ptr }, marketing);
+    unsafe { &*rust_ptr }.destroy();
+    drop(unsafe { Box::from_raw(rust_ptr) });
+
+    if !real_ptr.is_null() {
+        unsafe { ZTMARKETINGMGR_DTOR.original()(real_ptr as *const u32, 1) };
+    }
+
+    if failures.is_empty() {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        for msg in &failures {
+            error!("{}: {}", test_name, msg);
+        }
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {}: {}\n", test_name, failures.join("; ")).as_bytes());
+        }
+        true
+    }
 }

@@ -3883,7 +3883,8 @@ pub(crate) fn run_ztworldmgr_load_types_compare_live_test(failure_log: &mut Opti
     let test_name = "ZTWORLDMGR_LOAD_TYPES_COMPARE_LIVE";
     let mut failures = Vec::new();
 
-    let live_world_vtable: u32 = get_from_memory(globals().ztworldmgr_ptr() as u32);
+    let live_world = globals().ztworldmgr_ptr() as u32;
+    let live_world_vtable: u32 = get_from_memory(live_world);
     let animal_map_addr = static_addr(ANIMAL_ID_MAP_RVA);
     let item_map_addr = static_addr(ITEM_MAP_RVA);
     let satisfiers_addr = static_addr(SATISFIERS_RVA);
@@ -3966,7 +3967,10 @@ pub(crate) fn run_ztworldmgr_load_types_compare_live_test(failure_log: &mut Opti
             }
         }
         let type_count = type_name_ids.len();
-        let snapshot_text = type_snapshot::capture().render();
+        // Known gap: this renders the live world, not `scratch`, which holds the types this pole loaded. Rendering `scratch`
+        // shows differences, between two vanilla runs and between vanilla and the port, that are not yet explained. See
+        // `orchestrator/plans/load-types-snapshot-gap.md`.
+        let snapshot_text = type_snapshot::capture_world(live_world).render();
 
         // Capture static registries populated during loadTypes.
         let animal_map_keys: Vec<u32> = vanilla_rbtree::walk_nodes(animal_head)

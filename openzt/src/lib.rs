@@ -354,6 +354,9 @@ mod mods;
 /// Common structs like ZTString are also defined here
 mod util;
 
+/// Tracks which pointers a class's Rust `create` detour allocated, so its destructor detours free only those through `Box`.
+mod alloc_registry;
+
 /// A shared, vanilla-allocator-owned `std::string` helper for class-reimplementation modules that need
 /// to build temporary vanilla string arguments or receive one via the RVO convention.
 mod vanilla_string;

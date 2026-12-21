@@ -17,6 +17,37 @@ pub struct ZTResearchMgr {
     pub _live: crate::util::LiveMemory,
 }
 
+/// What `operator_new(0x1c)` hands `CreateZTResearchMgr`: the mirrored `0x18` bytes plus the flag byte at `+0x18` that
+/// `ZTResearchBranch::update`/`pickRandomProgram` read past the mirror (see [`ZTResearchMgr::always_check_expansion`]).
+#[repr(C)]
+pub(crate) struct ZTResearchMgrAllocation {
+    pub(crate) mgr: ZTResearchMgr,
+    pub(crate) always_check_expansion_flag: u8,
+    pub(crate) _pad: [u8; 3],
+}
+
+const _: () = assert!(std::mem::size_of::<ZTResearchMgrAllocation>() == 0x1c);
+
+/// `ZTResearchMgr`'s vtable (`CreateZTResearchMgr`'s final store at `+0`; slot 0 is the scalar deleting destructor).
+const ZTRESEARCHMGR_VTABLE: u32 = 0x0063_5100;
+
+/// Every manager the Rust `create` detour built; its destructor detours free only these through `Box`.
+pub(crate) static RESEARCH_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTResearchMgr");
+
+impl ZTResearchMgr {
+    /// Ports `CreateZTResearchMgr` (`0x51e293`) onto `Box`: an empty branch array, the vtable, and the flag byte that
+    /// vanilla sets to whether the `[UI] filterChangesProgram` setting is non-zero.
+    pub(crate) fn construct(filter_changes_program: bool) -> *mut ZTResearchMgr {
+        let mut allocation = Box::new(ZTResearchMgrAllocation {
+            mgr: ZTResearchMgr { pad0: [0; 8], elapsed_ticks: 0, branch_array: ZTArray::from_raw_parts(0, 0, 0), _live: Default::default() },
+            always_check_expansion_flag: filter_changes_program as u8,
+            _pad: [0; 3],
+        });
+        allocation.mgr.pad0[..4].copy_from_slice(&ZTRESEARCHMGR_VTABLE.to_le_bytes());
+        Box::into_raw(allocation) as *mut ZTResearchMgr
+    }
+}
+
 /// Pure prediction for `ZTResearchMgr::update`'s accumulator/day-count bookkeeping, per
 /// `private/resources/decompiles/ZTResearchMgr_update.c`/`.asm`. `delta_ticks` is added to
 /// `elapsed_ticks_before` using plain 32-bit wrapping arithmetic (confirmed by the `.c`/`.asm`'s
@@ -92,15 +123,9 @@ pub(crate) fn global_ztgamemgr_ptr() -> *mut crate::ztgamemgr::ZTGameMgr {
 
 /// Resolves `GLOBAL_ZTResearchMgr` fresh from its raw memory slot and reads its
 /// `ZTResearchMgr::always_check_expansion` flag - used by `ZTResearchBranch::update` instead of
-/// `globals().ztresearchmgr()`, whose `CachedGlobalInstance` resolves the pointer chain **once** and
-/// caches it forever, unlike vanilla's own `MOV EAX, GLOBAL_ZTResearchMgr` (a fresh read every call).
-/// That mismatch is invisible in real gameplay (there is only ever one real singleton, and the cache
-/// resolves to it correctly once constructed), but breaks
-/// `reimplementation_tests::live_support::with_global_ztresearchmgr_ptr`'s test-time redirection - which
-/// patches this same raw slot, exactly like vanilla reads it, but has no way to invalidate `Globals`'
-/// separate cache. Returns `false` if the global hasn't been constructed yet (`globals()`'s own accessors
-/// null-check the same way; vanilla itself has no such guard here, but nothing calls `ZTResearchBranch::
-/// update` before the real singleton exists either way).
+/// `globals().ztresearchmgr()`, which returns a reference and so cannot express a missing manager. Returns `false` if the
+/// global hasn't been constructed yet (vanilla has no such guard here, but nothing calls `ZTResearchBranch::update` before
+/// the real singleton exists).
 pub(crate) fn global_always_check_expansion() -> bool {
     let mgr_ptr = get_from_memory::<u32>(get_module_base("zoo.exe") as u32 + 0x0023_9010);
     if mgr_ptr != 0 {

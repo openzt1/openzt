@@ -602,6 +602,16 @@ pub(crate) mod research_config_reimplementation {
             drop(unsafe { Box::from_raw(ptr) });
         }
 
+        /// The destructor body (`0x504d55`) for a manager whose branch array this module allocated: destroys every
+        /// branch, then frees the array buffer itself (which vanilla's own destructor would hand to its freelist) and
+        /// leaves the array empty.
+        pub(crate) unsafe fn destroy_mgr(this: *const u32) {
+            let mgr = unsafe { crate::util::mut_from_memory::<ZTResearchMgr>(this) };
+            clear_branches(mgr);
+            free_ptr_array(&mgr.branch_array);
+            mgr.branch_array = ZTArray::from_raw_parts(0, 0, 0);
+        }
+
         pub(super) fn clear_branches(mgr: &mut ZTResearchMgr) {
             let (start, end, buffer_end) = mgr.branch_array.raw_parts();
             destroy_each_ptr::<ZTResearchBranch>(start, end, |p| unsafe { destroy_branch(p) });

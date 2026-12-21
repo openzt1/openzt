@@ -29,7 +29,7 @@ use openzt_detour::{
     generated::{
         bfconfigfile::{ATTEMPT_0, GET_INT, GET_STRING, RELEASE},
         poolalloc::DEALLOCATE_N_4,
-        standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE},
+        standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, WRITE_BYTES_TO_FILE},
     },
 };
 
@@ -586,7 +586,7 @@ pub(crate) unsafe fn destruct(this: u32) -> u32 {
 pub(crate) unsafe fn deleting_destruct(this: u32, flags: u8) -> u32 {
     unsafe { destruct(this) };
     if flags & 1 != 0 {
-        unsafe { OPERATOR_DELETE.original()(this) };
+        unsafe { super::ztscenariomgr::free_manager(this) };
     }
     this
 }
