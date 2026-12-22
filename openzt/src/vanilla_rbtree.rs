@@ -384,6 +384,29 @@ pub fn rb_map_find_or_insert(container: u32, key: u32) -> u32 {
     rb_set_insert_node(container, parent, key, MAP_NODE_SIZE)
 }
 
+/// `map<T*, V>::insert({key, value})` over nodes holding an unsigned key and the value words from `+0x14`: the node
+/// already holding `key`, else a new one holding the pair. Stands for vanilla's hinted insert too, for the reason
+/// [`rb_int_map_insert`] gives.
+pub fn rb_map_insert_words(container: u32, key: u32, value: &[u32]) -> u32 {
+    if let Some(node) = rb_find(container, key) {
+        return node;
+    }
+    let head: u32 = get_from_memory(container);
+    let mut parent = head;
+    let mut node = rb_parent(head);
+    while node != 0 {
+        parent = node;
+        node = if key < rb_key(node) { rb_left(node) } else { rb_right(node) };
+    }
+    let go_left = parent == head || key < rb_key(parent);
+    rb_insert_node_with(container, parent, 0x14 + 4 * value.len() as u32, go_left, |node| {
+        save_to_memory(node + 0x10, key);
+        for (word, &value) in (0u32..).zip(value) {
+            save_to_memory(node + 0x14 + word * 4, value);
+        }
+    })
+}
+
 /// Checks the structure of the tree at `container`: every parent pointer, no red node with a red child, equal black
 /// heights, the head's root, leftmost and rightmost slots and the size word. Returns the node count. Key order is the
 /// caller's to check.

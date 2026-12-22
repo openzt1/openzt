@@ -10095,7 +10095,7 @@ pub(crate) fn run_habitat_check_escapability_matches_real_live_test(failure_log:
                 save_to_memory::<i32>(counter_addr, counter);
                 save_to_memory::<u8>(ptr + 0x30, flag);
                 let fake_key = 0xdead_bee0u32;
-                let fake = unsafe { TREE36_OPERATOR_INDEX.original()((ptr + 0x16c) as *const u32, &fake_key as *const u32) } as u32;
+                let fake = unsafe { TREE36_OPERATOR_INDEX.vanilla()((ptr + 0x16c) as *const u32, &fake_key as *const u32) } as u32;
                 save_to_memory::<u8>(fake, 1);
                 if real {
                     hooks_zthabitatmgr::check_escapability_real(ptr as *const u32);

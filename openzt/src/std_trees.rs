@@ -7,6 +7,7 @@
 //! - destructors: `0x004f21c8` (20-byte nodes), `0x0044616d` (the habitat suitability map)
 //! - `map<int, T>` with 4-byte values: `operator[]` `0x0040199b` and the hinted `insert` `0x0040a01d`
 //! - the habitat suitability map's `operator=` `0x00446370`
+//! - `map<T*, V>::operator[]` with a 16-byte value `0x004159cf` (36-byte nodes, `ZTHabitat`'s escape cache)
 //!
 //! The subtree erase helpers under them (`0x005038cc`, `0x004b4212`, `0x0041ed13`, `0x0041ed28`, `0x00402576`,
 //! `0x004024f6`) have no `generated.rs` entry: [`crate::vanilla_rbtree`]'s erase is the Rust form of all of them.
@@ -14,6 +15,11 @@
 //! (with its tail `0x005c0bd8`), `0x005a188c` and `0x0040a0cd`, the pair constructor `0x004030f0`, the insert rebalance
 //! `0x00403035`, the iterator decrement `0x00403103`, the rotations `0x00403347` / `0x0040338e`, and the suitability
 //! map's node copy `0x00446c4d` and subtree copy `0x0058cb06`. [`crate::vanilla_rbtree`]'s insert and copy cover them.
+//!
+//! The 36-byte-node `operator[]` is the only caller of the insert at `0x004a44e3`, which is left in vanilla so that the
+//! `operator[]` trampoline stays vanilla throughout. The helpers under it (the hinted insert `0x004a457b` with its tail
+//! `0x005c8199`, the unique insert `0x00605f37`, the positional insert `0x004a4649`, the node constructors `0x004a471b`
+//! and `0x00606274`) are [`crate::vanilla_rbtree`]'s insert.
 //!
 //! An address here serves every class whose map or set has that node size. Nodes come from and return to vanilla's own
 //! allocator. A container is `{head, size, comparator byte}`; vanilla's layout is described in
@@ -28,7 +34,7 @@ use openzt_detour::generated::{
     },
     msvc_std_tree20::{CLEAR_1 as TREE20_CLEAR, DESTROY as TREE20_DESTROY},
     msvc_std_tree32::{TREE32_DEFAULT_0X4B3805 as TREE32_DEFAULT_CTOR, TREE32_FLAG as TREE32_CTOR},
-    msvc_std_tree36::CLEAR as TREE36_CLEAR,
+    msvc_std_tree36::{CLEAR as TREE36_CLEAR, OPERATOR_INDEX as TREE36_INDEX},
     msvc_std_tree40::TREE40_CTOR,
     standalone::OPERATOR_NEW,
 };
@@ -40,8 +46,8 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     vanilla_pool,
     vanilla_rbtree::{
-        rb_int_map_find_or_insert, rb_int_map_insert, rb_map_copy_tree, rb_tree_clear, rb_tree_destroy, MAP_NODE_SIZE,
-        SET_NODE_SIZE,
+        rb_int_map_find_or_insert, rb_int_map_insert, rb_map_copy_tree, rb_map_insert_words, rb_tree_clear, rb_tree_destroy,
+        MAP_NODE_SIZE, SET_NODE_SIZE,
     },
 };
 
@@ -102,6 +108,12 @@ pub(crate) fn int_map_value(container: u32, key: i32) -> u32 {
     rb_int_map_find_or_insert(container, key) + 0x14
 }
 
+/// `map<T*, V>::operator[]` with a 16-byte value: the address of the value of `key` in the map at `container`, inserting
+/// a zeroed value when the key is absent.
+pub(crate) fn tree36_value(container: u32, key: u32) -> u32 {
+    rb_map_insert_words(container, key, &[0; 4]) + 0x14
+}
+
 /// The habitat suitability map's `operator=`: `destination` is emptied and filled with copies of `source`'s nodes.
 pub(crate) fn assign_suitability_map(destination: u32, source: u32) {
     if destination == source {
@@ -159,6 +171,11 @@ mod detours {
     #[detour(INT_MAP_INDEX)]
     unsafe extern "thiscall" fn int_map_index_detour(this: *const c_void, key: *const i32) -> *const i8 {
         int_map_value(this as u32, get_from_memory(key as u32)) as *const i8
+    }
+
+    #[detour(TREE36_INDEX)]
+    unsafe extern "thiscall" fn tree36_index_detour(this: *const u32, key: *const u32) -> *const i8 {
+        tree36_value(this as u32, get_from_memory(key as u32)) as *const i8
     }
 
     #[detour(SUITABILITY_MAP_ASSIGN)]

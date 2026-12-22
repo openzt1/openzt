@@ -14,7 +14,6 @@ use openzt_detour::generated::{
             IS_IN_ZOO as BFTILE_IS_IN_ZOO, VALIDATE_POSITIONS as BFTILE_VALIDATE_POSITIONS,
         },
         msvc_std_vectorbyte::VECTORBYTE,
-        msvc_std_tree36::OPERATOR_INDEX as MSVC_TREE36_OPERATOR_INDEX,
         bfworldmgr::GET_TYPE as BFWORLDMGR_GET_TYPE,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
@@ -202,7 +201,7 @@ pub struct ZTHabitat {
     pub start_sound_ptr: u32,        // 0x160 // Real vanilla SNDSound* for the configured `[sounds] startSound`, built/acquired by set_is_show_exhibit and torn down by set_is_not_show_exhibit.
     pub end_sound_ptr: u32,          // 0x164 // Real vanilla SNDSound* for the configured `[sounds] endSound` - see start_sound_ptr.
     pub tank_walk_visited_marker: u8, // 0x168 // Scratch cycle-detection flag shared by `getOutermostTank`/`getNeedyNestedTank`'s own gate-chain/boundary-pair walks (`ZTHabitat_getOutermostTank.c`/`.asm`, `ZTHabitat_getNeedyNestedTank.c`/`.asm`): set to `1` on entry, checked before recursing into a candidate neighbour to stop a cycle. Real meaning outside these two calls unconfirmed; part of the ctor's own 0x168-0x178 zero-init range (see pad6's own note).
-    pub pad6: [u8; 0xf],             // ----------------------- padding: 15 bytes (0x169-0x178: the real head is a msvc_std::tree36 sentinel at +0x16c the ctor zero-inits and ~ZTHabitat tears down via tree36::clear/_Erase - `ZTHabitat::checkEscapability`'s own per-species escapability cache, keyed by `entity_type_ptr` with a `{bool can_escape; ...; u32 close_outside_tile_ptr at +8}` value; [`Self::check_escapability`] addresses it directly (`self_addr + 0x16c`) via `MSVC_TREE36_CLEAR`/`MSVC_TREE36_OPERATOR_INDEX` rather than naming sub-fields here, since real vanilla's own tree functions own its internal layout)
+    pub pad6: [u8; 0xf],             // ----------------------- padding: 15 bytes (0x169-0x178: the real head is a msvc_std::tree36 sentinel at +0x16c the ctor zero-inits and ~ZTHabitat tears down via tree36::clear/_Erase - `ZTHabitat::checkEscapability`'s own per-species escapability cache, keyed by `entity_type_ptr` with a `{bool can_escape; ...; u32 close_outside_tile_ptr at +8}` value; [`Self::check_escapability`] addresses it directly (`self_addr + 0x16c`) via `rb_tree_clear`/`std_trees::tree36_value` rather than naming sub-fields here)
     #[getset(skip)]
     pub _live: crate::util::LiveMemory,
 }
@@ -5272,7 +5271,7 @@ impl ZTHabitat {
     ///
     /// Real body once the gate passes:
     /// - Clears `field_0x16c` (real vanilla `msvc_std::map<int, EscapabilityRecord>::clear`,
-    ///   [`MSVC_TREE36_CLEAR`]) - see `field_0x16c`'s own doc comment (`pad6`) for the cache's shape.
+    ///   [`rb_tree_clear`]) - see `field_0x16c`'s own doc comment (`pad6`) for the cache's shape.
     /// - Calls the still-un-ported [`GET_CLOSE_OUTSIDE_TILE`]; a null result ends the pass with the cache
     ///   left empty (already cleared above).
     /// - Reads the tile's own position triple (`tile+0x34/0x38/0x3c`, [`crate::ztmapview::BFTile`]'s
@@ -5309,8 +5308,8 @@ impl ZTHabitat {
     ///   dispatch (`ZTHabitat::getNearestDirtPile`/`getNearestSickAnimal`'s `this=ai_mgr, vtable+0x1c`) -
     ///   confirmed as a different call site (different `this`, different slot) via the real stack-argument
     ///   trace, not assumed identical.
-    /// - When that call returns `true`, inserts/overwrites `field_0x16c[entity_type_ptr]` ([`MSVC_TREE36_
-    ///   OPERATOR_INDEX`], find-or-insert) with `{can_escape: true, close_outside_tile_ptr: tile_ptr}`.
+    /// - When that call returns `true`, inserts/overwrites `field_0x16c[entity_type_ptr]` ([`std_trees::tree36_value`],
+    ///   find-or-insert) with `{can_escape: true, close_outside_tile_ptr: tile_ptr}`.
     ///
     /// Must only be called on a live `ZTHabitat` reference - `self`'s own address feeds `field_0x16c`'s
     /// raw address and the [`GET_CLOSE_OUTSIDE_TILE`] call.
@@ -5383,8 +5382,7 @@ impl ZTHabitat {
             };
 
             if can_reach {
-                let key = *species_key;
-                let value_ptr = unsafe { MSVC_TREE36_OPERATOR_INDEX.original()(cache_head as *const u32, &key as *const u32) } as u32;
+                let value_ptr = std_trees::tree36_value(cache_head, *species_key);
                 save_to_memory(value_ptr, 1u8);
                 save_to_memory(value_ptr + 8, tile_ptr);
             }

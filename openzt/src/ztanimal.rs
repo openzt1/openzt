@@ -47,7 +47,6 @@ use openzt_detour::generated::{
     
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     ztfence::{IS_ELECTRIFIED as ZTFENCE_IS_ELECTRIFIED, SET_BROKEN as ZTFENCE_SET_BROKEN},
-    msvc_std_tree36::OPERATOR_INDEX as TREE36_OPERATOR_INDEX,
     bfmap::{VALIDATE as BFMAP_VALIDATE},
     bfentity::GET_GRID_POS as BFENTITY_GET_GRID_POS,
     gxmixer::SET_BASE_0 as GXMIXER_SET_BASE,
@@ -95,6 +94,7 @@ use tracing::error;
 use crate::{
     bfunit::BFUnit,
     msvc_deque,
+    std_trees,
     bfentity::{new_owned_name, set_bs_overridable as set_bs, set_bs_new, set_pending_bs, set_queued_call_new},
     globals::{get_module_base, globals},
     util::{ftol_low32, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
@@ -6129,12 +6129,11 @@ impl ZTAnimal {
         let mut found = false;
         if !self.flag(movement::UNIT_ESCAPE_PENDING) && !low_byte_bool(call_slot_0(this, movement::SLOT_IS_SHOWING)) {
             let key: u32 = self.read(unit_offsets::ENTITY_TYPE);
-            let entry = unsafe { TREE36_OPERATOR_INDEX.original()((habitat + movement::HABITAT_ESCAPE_TREE) as *const u32, &key as *const u32) } as u32;
+            let entry = std_trees::tree36_value(habitat + movement::HABITAT_ESCAPE_TREE, key);
             if get_from_memory::<u8>(entry) != 0 {
                 self.clear_escape_info();
                 let record = unsafe { OPERATOR_NEW.original()(movement::ESCAPE_ENTRY_SIZE) } as u32;
                 if record != 0 {
-                    let entry = unsafe { TREE36_OPERATOR_INDEX.original()((habitat + movement::HABITAT_ESCAPE_TREE) as *const u32, &key as *const u32) } as u32;
                     for byte in 0..4u32 {
                         save_to_memory(record + byte, get_from_memory::<u8>(entry + byte));
                     }

@@ -8,11 +8,13 @@
 //!   tree constructor; clears and destructors over random tree shapes, empty and rootless trees; the queue destructor;
 //!   table growth over every table size, fill and request, both sliding the used entries and moving to a larger table;
 //!   the queue's `clear` and element range destructor over queues of one to three blocks; `map<int, T>`'s `operator[]`
-//!   and `insert` over random, ascending and descending keys with every kind of hint; and the suitability map's
-//!   assignment between trees of many sizes, to itself included.
+//!   and `insert` over random, ascending and descending keys with every kind of hint; the 36-byte-node map's
+//!   `operator[]` over the same kinds of key; and the suitability map's assignment between trees of many sizes, to itself
+//!   included.
 //! - `STD_TREES_LIVE`: `rand` from the live seed, table growth, `clear` and range destruction on copies of every live
-//!   entity's mixer queue, clears and destructors over copies of the live habitats' and the AI manager's trees, and
-//!   assignments and inserts of the live habitats' suitability species.
+//!   entity's mixer queue, clears and destructors over copies of the live habitats' and the AI manager's trees,
+//!   assignments and inserts of the live habitats' suitability species, and the 36-byte-node `operator[]` over the live
+//!   entities' type pointers.
 
 use std::ffi::c_void;
 use std::io::Write;
@@ -27,7 +29,7 @@ use openzt_detour::generated::{
     },
     msvc_std_tree20::{CLEAR_1 as TREE20_CLEAR, DESTROY as TREE20_DESTROY},
     msvc_std_tree32::{TREE32_DEFAULT_0X4B3805 as TREE32_DEFAULT_CTOR, TREE32_FLAG as TREE32_CTOR},
-    msvc_std_tree36::CLEAR as TREE36_CLEAR,
+    msvc_std_tree36::{CLEAR as TREE36_CLEAR, OPERATOR_INDEX as TREE36_INDEX},
     msvc_std_tree40::TREE40_CTOR,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
 };
@@ -55,6 +57,7 @@ const AI_MGR_LISTENER_TREE: u32 = 0xc0;
 const HABITAT_ESCAPE_TREE: u32 = 0x16c;
 const HABITAT_SUITABILITY: u32 = 0x148;
 const ENTITY_MIXER_QUEUE: u32 = 0x8c;
+const ENTITY_TYPE: u32 = 0x128;
 const POOLED_LIMIT: u32 = vanilla_pool::SMALL_BLOCK_LIMIT;
 /// Words of a deque: two iterators, the table and its length.
 const DEQUE_WORDS: usize = 10;
@@ -766,9 +769,9 @@ fn live_mixer_queue(deque: u32) -> Option<MixerQueue> {
     Some(MixerQueue { start, chains })
 }
 
-/// Every node of the `map<int, T>` at `container`: address, colour, links, key and value, after the container's and the
-/// head's words.
-fn dump_int_map(container: u32) -> Vec<u32> {
+/// Every node of the map at `container`: address, colour, links, key and value, after the container's and the head's
+/// words.
+fn dump_map(container: u32, node_size: u32) -> Vec<u32> {
     let head: u32 = get_from_memory(container);
     let mut out = words(container, 3);
     out.push(u32::from(get_from_memory::<u8>(head)));
@@ -776,7 +779,7 @@ fn dump_int_map(container: u32) -> Vec<u32> {
     for node in walk_nodes(head).take(128) {
         out.push(node);
         out.push(u32::from(get_from_memory::<u8>(node)));
-        out.extend(words(node + 4, 5));
+        out.extend(words(node + 4, node_size / 4 - 1));
     }
     out
 }
@@ -864,7 +867,7 @@ fn check_int_map(failures: &mut Vec<String>, keys: Keys, seed: u32, steps: i32) 
                 vec![result, u32::from(returned_result)]
             };
             log.push(answer);
-            log.push(dump_int_map(container));
+            log.push(dump_map(container, INT_FLOAT_NODE_SIZE));
         }
         rb_tree_destroy(container, INT_FLOAT_NODE_SIZE);
         log
@@ -884,6 +887,56 @@ fn check_int_maps(failures: &mut Vec<String>) -> usize {
     }
     if hints.contains(&0) {
         failures.push(format!("an insert hint kind was never used: {hints:?}"));
+    }
+    cases
+}
+
+fn construct_tree36(container: u32) {
+    let head = allocate(TREE36_NODE_SIZE);
+    save_to_memory(head, 0u8);
+    save_to_memory(head + 4, 0u32);
+    save_to_memory(head + 8, head);
+    save_to_memory(head + 0xc, head);
+    save_to_memory(container, head);
+    save_to_memory(container + 4, 0u32);
+    save_to_memory(container + 8, 0u32);
+}
+
+/// Runs `operator[]` over `keys` in every pole, comparing each slot, the value found in it and the tree.
+fn check_tree36_map(failures: &mut Vec<String>, label: &str, keys: &[u32]) {
+    prime(TREE36_NODE_SIZE);
+    let mut container = Box::new([0u32; 3]);
+    let container = container.as_mut_ptr() as u32;
+    compare_poles(failures, label, TREE36_NODE_SIZE, |pole| {
+        construct_tree36(container);
+        let mut log = Vec::new();
+        for (step, &key) in (0u32..).zip(keys) {
+            let slot = match pole {
+                Pole::Vanilla => unsafe { TREE36_INDEX.vanilla()(container as *const u32, &key) as u32 },
+                Pole::Port => std_trees::tree36_value(container, key),
+                Pole::Hooked => unsafe { TREE36_INDEX.hooked()(container as *const u32, &key) as u32 },
+            };
+            log.push(vec![slot]);
+            log.push(words(slot, 4));
+            for word in 0..4 {
+                save_to_memory(slot + word * 4, key.rotate_left(word) ^ step ^ 0x5a5a_0000);
+            }
+            log.push(dump_map(container, TREE36_NODE_SIZE));
+        }
+        rb_tree_destroy(container, TREE36_NODE_SIZE);
+        log
+    });
+}
+
+fn check_tree36_maps(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    let mut rng = Rng(0x3c6e_f372);
+    for (kind, scripts) in [(Keys::Narrow, 12), (Keys::Wide, 6), (Keys::Ascending, 4), (Keys::Descending, 4)] {
+        for script in 0..scripts {
+            let keys: Vec<u32> = (0..70).map(|step| kind.draw(&mut rng, step) as u32).collect();
+            check_tree36_map(failures, &format!("36-byte-node map of {kind:?} keys, script {script}"), &keys);
+            cases += 1;
+        }
     }
     cases
 }
@@ -1019,7 +1072,8 @@ pub(crate) fn run_std_trees_fixture_test(failure_log: &mut Option<std::fs::File>
     let cleared = check_queue_clears(&mut failures);
     let inserted = check_int_maps(&mut failures);
     let assigned = check_suitability_assigns(&mut failures);
-    let groups = [copies, constructed, torn_down, destroyed, fits, slides, moves, cleared, inserted, assigned];
+    let indexed = check_tree36_maps(&mut failures);
+    let groups = [copies, constructed, torn_down, destroyed, fits, slides, moves, cleared, inserted, assigned, indexed];
     if groups.contains(&0) {
         failures.push(format!("a group ran no cases: {groups:?}"));
     }
@@ -1119,7 +1173,7 @@ pub(crate) fn run_std_trees_live_test(failure_log: &mut Option<std::fs::File>) -
                     Pole::Hooked => unsafe { INT_MAP_INDEX.hooked()(container as *const c_void, &key) as u32 },
                 };
                 log.push(vec![slot]);
-                log.push(dump_int_map(container));
+                log.push(dump_map(container, INT_FLOAT_NODE_SIZE));
             }
             rb_tree_destroy(container, INT_FLOAT_NODE_SIZE);
             log
@@ -1130,6 +1184,21 @@ pub(crate) fn run_std_trees_live_test(failure_log: &mut Option<std::fs::File>) -
         }
     }
 
+    // The escape cache is keyed by entity type pointers; repeats take the existing entry.
+    let mut types: Vec<u32> = Vec::new();
+    let mut slot = world.entity_array_start();
+    while slot != world.entity_array_end() && types.len() < 70 {
+        let entity: u32 = get_from_memory(slot);
+        slot += 4;
+        if entity != 0 {
+            types.push(get_from_memory(entity + ENTITY_TYPE));
+        }
+    }
+    check_tree36_map(&mut failures, "36-byte-node map of the live entity types", &types);
+
+    if types.is_empty() {
+        failures.push("the live zoo has no entity".to_string());
+    }
     if species_maps == 0 {
         failures.push("the live zoo has no habitat with suitability species".to_string());
     }

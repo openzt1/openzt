@@ -863,7 +863,7 @@ pub(crate) fn run_ztanimal_pick_random_dest_live_test(failure_log: &mut Option<s
             let seed = rng.next();
             let key = ty;
             let entry = unsafe {
-                openzt_detour::generated::msvc_std_tree36::OPERATOR_INDEX.original()((habitat + 0x16c) as *const u32, &key as *const u32)
+                openzt_detour::generated::msvc_std_tree36::OPERATOR_INDEX.vanilla()((habitat + 0x16c) as *const u32, &key as *const u32)
             } as u32;
             if !pending && get_from_memory::<u8>(entry) != 0 {
                 continue;
@@ -1250,7 +1250,7 @@ pub(crate) fn run_ztanimal_pick_random_dest_escape_live_test(failure_log: &mut O
             };
             let seed = rng.next();
             let key = ty;
-            let entry = unsafe { openzt_detour::generated::msvc_std_tree36::OPERATOR_INDEX.original()((habitat + 0x16c) as *const u32, &key as *const u32) } as u32;
+            let entry = unsafe { openzt_detour::generated::msvc_std_tree36::OPERATOR_INDEX.vanilla()((habitat + 0x16c) as *const u32, &key as *const u32) } as u32;
             let saved: [u32; 4] = [get_from_memory(entry), get_from_memory(entry + 4), get_from_memory(entry + 8), get_from_memory(entry + 12)];
             save_to_memory(entry, 1u32);
             save_to_memory(entry + 4, from);
