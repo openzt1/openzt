@@ -120,6 +120,35 @@ fn seed_thoughts_both(mgr: &mut ZTThoughtMgr, specs: &[(u32, u32, u32, u32)]) {
     seed_thoughts(mgr, specs);
 }
 
+/// Every word of each node's thought in the vanilla-shaped list at `head`, walked by `next` and again by `prev`, then
+/// frees the list to vanilla's allocator.
+fn take_list_words(head: u32) -> (Vec<[u32; 9]>, Vec<[u32; 9]>) {
+    const NODE_SIZE: u32 = 0x2c;
+    let words = |node: u32| -> [u32; 9] { std::array::from_fn(|i| get_from_memory::<u32>(node + 8 + i as u32 * 4)) };
+    let walk = |link: u32| {
+        let mut nodes = Vec::new();
+        let mut node: u32 = get_from_memory(head + link);
+        while node != head {
+            nodes.push(node);
+            node = get_from_memory(node + link);
+        }
+        nodes
+    };
+    let (forward, backward) = (walk(0), walk(4));
+    let result = (forward.iter().map(|&n| words(n)).collect(), backward.iter().map(|&n| words(n)).collect());
+    for node in forward {
+        crate::vanilla_pool::free(node, NODE_SIZE);
+    }
+    crate::vanilla_pool::free(head, NODE_SIZE);
+    result
+}
+
+fn port_list_words(thoughts: &[ZTThought]) -> (Vec<[u32; 9]>, Vec<[u32; 9]>) {
+    let mut head: u32 = 0;
+    crate::ztthoughtmgr::write_vanilla_list(&raw mut head as u32, thoughts);
+    take_list_words(head)
+}
+
 fn thought_spec_strategy() -> impl Strategy<Value = (u32, u32, u32, u32)> {
     (any::<u32>(), 0u32..5, 0u32..5, 0u32..5)
 }
@@ -287,7 +316,7 @@ pub(crate) fn run_thoughtmgr_get_thoughts_by_thinker_test(failure_log: &mut Opti
     let test_name = "ZTTHOUGHTMGR_GET_THOUGHTS_BY_THINKER";
     let mut fail_flag = false;
 
-    match runner.run(&(prop::collection::vec(thought_spec_strategy(), 0..8), 0u32..5, 1i32..5), |(specs, target, max_count)| {
+    match runner.run(&(prop::collection::vec(thought_spec_strategy(), 0..8), 0u32..5, -1i32..5), |(specs, target, max_count)| {
         let mgr_ptr = thought_live_support::build_standalone_mgr(1000);
         seed_thoughts_both(unsafe { &mut *mgr_ptr }, &specs);
         let mgr = unsafe { &*mgr_ptr };
@@ -302,13 +331,16 @@ pub(crate) fn run_thoughtmgr_get_thoughts_by_thinker_test(failure_log: &mut Opti
             );
         }
         let real_fields: Vec<_> = thought_live_support::read_raw_chain_from_sentinel(real_sentinel).iter().map(thought_fields).collect();
+        let real_words = take_list_words(real_sentinel);
 
         let reimpl_thoughts = mgr.get_thoughts_by_thinker(target, max_count as usize);
         let reimpl_fields: Vec<_> = reimpl_thoughts.iter().map(thought_fields).collect();
+        let port_words = port_list_words(&reimpl_thoughts);
 
         thought_live_support::destroy_standalone_mgr_both(mgr_ptr);
 
         prop_assert_eq!(real_fields, reimpl_fields, "mismatch for specs={:?}, target={}, max_count={}", specs, target, max_count);
+        prop_assert_eq!(real_words, port_words, "list mismatch for specs={:?}, target={}, max_count={}", specs, target, max_count);
         Ok(())
     }) {
         Ok(_) => {
@@ -341,7 +373,7 @@ pub(crate) fn run_thoughtmgr_get_thoughts_by_object_test(failure_log: &mut Optio
     let test_name = "ZTTHOUGHTMGR_GET_THOUGHTS_BY_OBJECT";
     let mut fail_flag = false;
 
-    match runner.run(&(prop::collection::vec(thought_spec_strategy(), 0..8), 0u32..5, 1i32..5), |(specs, target, max_count)| {
+    match runner.run(&(prop::collection::vec(thought_spec_strategy(), 0..8), 0u32..5, -1i32..5), |(specs, target, max_count)| {
         let mgr_ptr = thought_live_support::build_standalone_mgr(1000);
         seed_thoughts_both(unsafe { &mut *mgr_ptr }, &specs);
         let mgr = unsafe { &*mgr_ptr };
@@ -356,13 +388,16 @@ pub(crate) fn run_thoughtmgr_get_thoughts_by_object_test(failure_log: &mut Optio
             );
         }
         let real_fields: Vec<_> = thought_live_support::read_raw_chain_from_sentinel(real_sentinel).iter().map(thought_fields).collect();
+        let real_words = take_list_words(real_sentinel);
 
         let reimpl_thoughts = mgr.get_thoughts_by_object(target, max_count as usize);
         let reimpl_fields: Vec<_> = reimpl_thoughts.iter().map(thought_fields).collect();
+        let port_words = port_list_words(&reimpl_thoughts);
 
         thought_live_support::destroy_standalone_mgr_both(mgr_ptr);
 
         prop_assert_eq!(real_fields, reimpl_fields, "mismatch for specs={:?}, target={}, max_count={}", specs, target, max_count);
+        prop_assert_eq!(real_words, port_words, "list mismatch for specs={:?}, target={}, max_count={}", specs, target, max_count);
         Ok(())
     }) {
         Ok(_) => {
@@ -393,7 +428,7 @@ pub(crate) fn run_thoughtmgr_get_thoughts_by_habitat_test(failure_log: &mut Opti
     let test_name = "ZTTHOUGHTMGR_GET_THOUGHTS_BY_HABITAT";
     let mut fail_flag = false;
 
-    match runner.run(&(prop::collection::vec(thought_spec_strategy(), 0..8), 0u32..5, 1i32..20), |(specs, target, max_count)| {
+    match runner.run(&(prop::collection::vec(thought_spec_strategy(), 0..8), 0u32..5, -1i32..20), |(specs, target, max_count)| {
         let mgr_ptr = thought_live_support::build_standalone_mgr(1000);
         seed_thoughts_both(unsafe { &mut *mgr_ptr }, &specs);
         let mgr = unsafe { &*mgr_ptr };
@@ -408,13 +443,16 @@ pub(crate) fn run_thoughtmgr_get_thoughts_by_habitat_test(failure_log: &mut Opti
             );
         }
         let real_fields: Vec<_> = thought_live_support::read_raw_chain_from_sentinel(real_sentinel).iter().map(thought_fields).collect();
+        let real_words = take_list_words(real_sentinel);
 
         let reimpl_thoughts = mgr.get_thoughts_by_habitat(target, max_count as usize);
         let reimpl_fields: Vec<_> = reimpl_thoughts.iter().map(thought_fields).collect();
+        let port_words = port_list_words(&reimpl_thoughts);
 
         thought_live_support::destroy_standalone_mgr_both(mgr_ptr);
 
         prop_assert_eq!(real_fields, reimpl_fields, "mismatch for specs={:?}, target={}, max_count={}", specs, target, max_count);
+        prop_assert_eq!(real_words, port_words, "list mismatch for specs={:?}, target={}, max_count={}", specs, target, max_count);
         Ok(())
     }) {
         Ok(_) => {
@@ -1113,4 +1151,52 @@ pub(crate) fn run_thoughtmgr_rust_allocation_lifecycle_test(failure_log: &mut Op
         }
         true
     }
+}
+
+/// ZTTHOUGHTMGR_DESTRUCT_VANILLA_LAYOUT: real `~ZTThoughtMgr` against `ZTThoughtMgr::destruct_vanilla_layout`, each on
+/// its own vanilla-allocated manager and list. Compares the order the head and nodes come back onto vanilla's freelist
+/// and the manager's words.
+pub(crate) fn run_thoughtmgr_destruct_vanilla_layout_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
+
+    const NODE_SIZE: u32 = 0x2c;
+    let freelist_head = crate::globals::get_module_base("zoo.exe") as u32 + 0x0023_8000 + ((NODE_SIZE - 1) >> 3) * 4;
+    let mut failures: Vec<String> = Vec::new();
+
+    for count in 0usize..6 {
+        let run = |destroy: &dyn Fn(u32)| {
+            let mgr = unsafe { OPERATOR_NEW.original()(0x10) } as u32;
+            let blocks: Vec<u32> = (0..=count).map(|_| crate::vanilla_pool::allocate_small(NODE_SIZE)).collect();
+            for (i, &node) in blocks.iter().enumerate() {
+                save_to_memory(node, blocks[(i + 1) % blocks.len()]);
+                save_to_memory(node + 4, blocks[(i + blocks.len() - 1) % blocks.len()]);
+            }
+            save_to_memory(mgr, 0u32);
+            save_to_memory(mgr + 4, 0u32);
+            save_to_memory(mgr + 8, blocks[0]);
+            save_to_memory(mgr + 0xc, 1000u32);
+
+            destroy(mgr);
+
+            let mut freed = Vec::new();
+            let mut block: u32 = get_from_memory(freelist_head);
+            for _ in 0..blocks.len() {
+                freed.push(blocks.iter().position(|&b| b == block));
+                block = if block == 0 { 0 } else { get_from_memory(block) };
+            }
+            let words = (get_from_memory::<u32>(mgr), get_from_memory::<u32>(mgr + 8) == blocks[0], get_from_memory::<u32>(mgr + 0xc));
+            unsafe { OPERATOR_DELETE.original()(mgr) };
+            (freed, words)
+        };
+
+        let real = run(&|mgr| {
+            unsafe { gen_ztthoughtmgr::DESTRUCTOR_0.vanilla()(mgr as *const u32) };
+        });
+        let port = run(&|mgr| unsafe { &*(mgr as *const ZTThoughtMgr) }.destruct_vanilla_layout());
+        if real != port {
+            failures.push(format!("{count} node(s): real {real:?}, port {port:?}"));
+        }
+    }
+
+    crate::reimplementation_tests::harness::finish_test("ZTTHOUGHTMGR_DESTRUCT_VANILLA_LAYOUT", failures, failure_log)
 }

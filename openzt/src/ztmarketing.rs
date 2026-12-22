@@ -201,6 +201,8 @@ pub struct ZTMarketingMgr {
 /// `ZTMarketingMgr`'s vtable (slot 0 is the scalar deleting destructor, `ztmarketingmgr::DESTRUCTOR_1`).
 const ZTMARKETINGMGR_VTABLE: u32 = 0x0063_5110;
 
+const BFMGR_VTABLE: u32 = 0x0063_55c0;
+
 /// Every manager the Rust `create` detour built; its destructor detours free only these through `Box`.
 pub(crate) static MARKETING_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTMarketingMgr");
 
@@ -778,11 +780,12 @@ mod marketing_config_reimplementation {
             }
         }
 
-        /// The destructor body: frees the owned `ZTMarketing` (and its funding table) exactly like
-        /// `clear_configurations`, since there's nothing left to tear down beyond what that method
-        /// already does. Never frees `self` (`this`) itself - `marketing_allocator_detours` does that.
+        /// The destructor body (`0x504f73`): frees the owned `ZTMarketing` through `clear_configurations` and leaves
+        /// `BFMgr`'s vtable behind. Never frees `self` - `marketing_allocator_detours` does that.
         pub(crate) fn destroy(&self) {
+            write_live!(self, vtable, ZTMARKETINGMGR_VTABLE);
             self.clear_configurations();
+            write_live!(self, vtable, BFMGR_VTABLE);
         }
 
         /// Always calls `clear_configurations` first, then bails out (returning `false`, with
@@ -866,13 +869,11 @@ mod marketing_config_reimplementation {
 /// `0x52580f`, is inlined into `create` and has no other caller), and the destructor body (`0x504f73`) and scalar
 /// deleting wrapper (`0x504f89`, vtable slot 0) run [`ZTMarketingMgr::destroy`] and free the manager through `Box`.
 ///
-/// The manager owns a `Box`-allocated `ZTMarketing` and funding table, so vanilla's destructor body (which calls
-/// `clearConfigurations`, itself detoured onto the same Rust teardown) must never see a manager the Rust side did not
-/// build, and the Rust teardown must never see a vanilla one. Every `Box` free is gated on [`MARKETING_MGR_ALLOCATIONS`];
-/// an unregistered pointer goes to the vanilla body through `<NAME>_DETOUR.call`.
+/// Every `Box` free of the manager is gated on [`MARKETING_MGR_ALLOCATIONS`]; an unregistered pointer is handed to
+/// `operator delete` instead.
 mod marketing_allocator_detours {
     use openzt_detour::generated::{
-        standalone::CREATE_ZTMARKETING_MGR,
+        standalone::{CREATE_ZTMARKETING_MGR, OPERATOR_DELETE},
         ztmarketingmgr::{DESTRUCTOR_0, DESTRUCTOR_1},
     };
     use openzt_detour_macro::detour_mod;
@@ -894,21 +895,19 @@ mod marketing_allocator_detours {
 
         #[detour(DESTRUCTOR_0)]
         unsafe extern "thiscall" fn destructor_0(this: *const u32) -> *const u32 {
-            if !MARKETING_MGR_ALLOCATIONS.owns(this) {
-                return unsafe { DESTRUCTOR_0_DETOUR.call(this) };
-            }
             unsafe { ref_from_memory::<ZTMarketingMgr>(this) }.destroy();
             this
         }
 
         #[detour(DESTRUCTOR_1)]
         unsafe extern "thiscall" fn destructor_1(this: *const u32, delete_flag: u8) -> *const u32 {
-            if !MARKETING_MGR_ALLOCATIONS.owns(this) {
-                return unsafe { DESTRUCTOR_1_DETOUR.call(this, delete_flag) };
-            }
             unsafe { ref_from_memory::<ZTMarketingMgr>(this) }.destroy();
-            if delete_flag & 1 != 0 && MARKETING_MGR_ALLOCATIONS.release(this) {
-                drop(unsafe { Box::from_raw(this as *mut ZTMarketingMgr) });
+            if delete_flag & 1 != 0 {
+                if MARKETING_MGR_ALLOCATIONS.release(this) {
+                    drop(unsafe { Box::from_raw(this as *mut ZTMarketingMgr) });
+                } else {
+                    unsafe { OPERATOR_DELETE.original()(this as u32) };
+                }
             }
             this
         }

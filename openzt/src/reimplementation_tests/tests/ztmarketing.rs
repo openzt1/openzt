@@ -687,7 +687,7 @@ pub(crate) fn run_marketingmgr_clear_configurations_test(failure_log: &mut Optio
 ///
 /// Two independent halves, like `run_marketingmgr_clear_configurations_test` above:
 /// - **Real**: a fresh, genuinely vanilla-allocated `ZTMarketingMgr`+`ZTMarketing` (empty funding
-///   table, same as that test's real side), torn down via `ZTMARKETINGMGR_DTOR.original()` with
+///   table, same as that test's real side), torn down via `ZTMARKETINGMGR_DTOR.vanilla()` with
 ///   `flags=0` (never deletes `this`) - real-allocated, real-freed, so this is safe regardless of the
 ///   fix and just confirms the real destructor is still callable/well-behaved and returns `this`.
 /// - **Reimplemented**: a standalone, Rust-`Vec`-allocated non-empty funding table (via
@@ -702,12 +702,25 @@ pub(crate) fn run_marketingmgr_dtor_test(failure_log: &mut Option<std::fs::File>
     } else {
         let real_marketing_ptr = unsafe { ztmarketing::CONSTRUCTOR.original()(real_marketing_raw as *const u32) } as *mut ZTMarketing;
         let real_mgr_ptr = marketing_live_support::build_standalone_marketing_mgr(0, real_marketing_ptr);
-        let real_this = unsafe { ZTMARKETINGMGR_DTOR.original()(real_mgr_ptr as *const u32, 0u8) };
+        let real_this = unsafe { ZTMARKETINGMGR_DTOR.vanilla()(real_mgr_ptr as *const u32, 0u8) };
         if real_this != (real_mgr_ptr as *const u32) {
             error!("{}: real destructor returned {:?}, expected {:?} (this)", test_name, real_this, real_mgr_ptr);
             marketing_live_support::destroy_standalone_marketing_mgr(real_mgr_ptr);
             if let Some(log_file) = failure_log {
                 let _ = log_file.write_all(format!("Test Failed {}: real destructor did not return `this`\n", test_name).as_bytes());
+            }
+            return true;
+        }
+        let real_left = unsafe { (get_from_memory::<u32>(real_mgr_ptr as u32), (*real_mgr_ptr).tick_accumulator()) };
+        let port_mgr_ptr = marketing_live_support::build_standalone_marketing_mgr(7, marketing_live_support::build_standalone_marketing(0, 1));
+        unsafe { &*port_mgr_ptr }.destroy();
+        let port_left = unsafe { (get_from_memory::<u32>(port_mgr_ptr as u32), (*port_mgr_ptr).tick_accumulator()) };
+        marketing_live_support::destroy_standalone_marketing_mgr(port_mgr_ptr);
+        if real_left != port_left {
+            error!("{}: destructor left (vtable, ticks): real {:x?}, port {:x?}", test_name, real_left, port_left);
+            marketing_live_support::destroy_standalone_marketing_mgr(real_mgr_ptr);
+            if let Some(log_file) = failure_log {
+                let _ = log_file.write_all(format!("Test Failed {}: destructor state differs\n", test_name).as_bytes());
             }
             return true;
         }
@@ -910,7 +923,7 @@ pub(crate) fn run_marketingmgr_rust_allocation_lifecycle_test(failure_log: &mut 
     drop(unsafe { Box::from_raw(rust_ptr) });
 
     if !real_ptr.is_null() {
-        unsafe { ZTMARKETINGMGR_DTOR.original()(real_ptr as *const u32, 1) };
+        unsafe { ZTMARKETINGMGR_DTOR.vanilla()(real_ptr as *const u32, 1) };
     }
 
     if failures.is_empty() {

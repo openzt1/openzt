@@ -219,6 +219,7 @@ pub fn init() {
         crate::std_trees::init();
         crate::msvc_deque::init();
         crate::game_rand::init();
+        crate::ztresearch::research_branch_detours::init();
         crate::ztworld::mgr::init_detours();
         crate::bfpathfinder::init();
         crate::bfgoal::init();

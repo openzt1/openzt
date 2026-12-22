@@ -1588,7 +1588,7 @@ pub(crate) fn run_ztresearchmgr_rust_allocation_lifecycle_test(failure_log: &mut
 
         unsafe { destruction::destroy_mgr(rust_ptr) };
         drop(unsafe { Box::from_raw(rust_ptr as *mut ZTResearchMgrAllocation) });
-        unsafe { ztresearchmgr::DESTRUCTOR_0.original()(real_ptr, 1) };
+        unsafe { ztresearchmgr::DESTRUCTOR_0.vanilla()(real_ptr, 1) };
     }
 
     if failures.is_empty() {
@@ -1603,4 +1603,139 @@ pub(crate) fn run_ztresearchmgr_rust_allocation_lifecycle_test(failure_log: &mut
         }
         true
     }
+}
+
+/// ZTRESEARCHBRANCH_DETOURS_ENABLED: `reimplementation_tests::init()` installs the `pickRandomProgram` detour.
+pub(crate) fn run_ztresearchbranch_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let failures = crate::ztresearch::research_branch_detours::detour_status()
+        .into_iter()
+        .filter(|&(_, enabled)| !enabled)
+        .map(|(name, _)| format!("detour not enabled: {name}"))
+        .collect();
+    crate::reimplementation_tests::harness::finish_test("ZTRESEARCHBRANCH_DETOURS_ENABLED", failures, failure_log)
+}
+
+/// `(enabled, expansion_id, [(target_cost, current_progress, priority)])`
+type PickCategory = (bool, i32, Vec<(f32, f32, u32)>);
+
+fn pick_category_strategy() -> impl Strategy<Value = PickCategory> {
+    let amount = || prop_oneof![Just(-1.0f32), Just(0.0f32), Just(5.0f32), Just(10.0f32), Just(15.0f32), Just(f32::NAN)];
+    let priority = prop_oneof![0u32..4, Just(u32::MAX), Just(i32::MAX as u32)];
+    // Progress is weighted towards untouched so that the random draw is reached often.
+    let progress = prop_oneof![3 => Just(0.0f32), 1 => amount()];
+    (prop::bool::weighted(0.8), 0i32..3, prop::collection::vec((amount(), progress, priority), 0..5))
+}
+
+/// ZTRESEARCHBRANCH_PICK_RANDOM_PROGRAM: real `pickRandomProgram` against `ZTResearchBranch::pick_random_program` and
+/// the hooked address on one synthetic branch, from the same seed. The selection and the seed left behind must match.
+pub(crate) fn run_ztresearchbranch_pick_random_program_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::util::save_to_memory;
+
+    let test_name = "ZTRESEARCHBRANCH_PICK_RANDOM_PROGRAM";
+    let seed_address = crate::globals::get_module_base("zoo.exe") as u32 + 0x0023_8060;
+    let saved_seed: u32 = get_from_memory(seed_address);
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
+        failure_persistence: Some(Box::new(NoopFailurePersistence)),
+        cases: 512,
+        ..ProptestConfig::default()
+    });
+
+    let result = runner.run(&(prop::collection::vec(pick_category_strategy(), 0..4), any::<bool>(), any::<u32>()), |(categories, always_check, seed)| {
+        let spec = live_support::GeneratedBranch {
+            id: 0,
+            current_funding_level: 0,
+            funding_level_count: 0,
+            categories: categories
+                .iter()
+                .map(|(enabled, _, programs)| live_support::GeneratedCategory {
+                    id: 0,
+                    enabled: *enabled as u8,
+                    programs: programs
+                        .iter()
+                        .map(|&(target_cost, current_progress, _)| live_support::GeneratedProgram { id: 0, target_cost, current_progress, effect_kind_raw: -1 })
+                        .collect(),
+                })
+                .collect(),
+        };
+
+        let outcomes = live_support::with_standalone_mgr(&[spec], |mgr| {
+            live_support::with_global_ztresearchmgr_ptr(mgr, |mgr| {
+                save_to_memory(mgr as *mut ZTResearchMgr as u32 + 0x18, always_check as u8);
+                let branch = mgr.branch(0);
+                for (category, (_, expansion_id, programs)) in branch.categories().zip(&categories) {
+                    crate::write_live!(category, expansion_id, *expansion_id);
+                    for (program, &(_, _, priority)) in category.programs().zip(programs) {
+                        crate::write_live!(program, priority, priority);
+                    }
+                }
+
+                let this = branch as *const ZTResearchBranch as u32;
+                let run = |pick: &dyn Fn()| {
+                    save_to_memory(seed_address, seed);
+                    save_to_memory(this + 0x30, 0xdead_0000u32);
+                    save_to_memory(this + 0x34, 0xdead_0004u32);
+                    pick();
+                    (get_from_memory::<u32>(this + 0x30), get_from_memory::<u32>(this + 0x34), get_from_memory::<u32>(seed_address))
+                };
+                [
+                    run(&|| unsafe { ztresearchbranch::PICK_RANDOM_PROGRAM.vanilla()(this as *const u32) }),
+                    run(&|| branch.pick_random_program()),
+                    run(&|| unsafe { ztresearchbranch::PICK_RANDOM_PROGRAM.hooked()(this as *const u32) }),
+                ]
+            })
+        });
+
+        prop_assert_eq!(outcomes[0], outcomes[1], "port: categories={:?}, always_check={}, seed={:#x}", categories, always_check, seed);
+        prop_assert_eq!(outcomes[0], outcomes[2], "hooked: categories={:?}, always_check={}, seed={:#x}", categories, always_check, seed);
+        Ok(())
+    });
+    save_to_memory(seed_address, saved_seed);
+
+    let failures = result.err().map(|e| format!("{e:?}")).into_iter().collect();
+    crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
+}
+
+/// ZTRESEARCHMGR_DESTRUCT_VANILLA_LAYOUT: real `~ZTResearchMgr` against `destruction::destruct_vanilla_layout` on
+/// vanilla-allocated managers with an empty branch array of several capacities.
+pub(crate) fn run_ztresearchmgr_destruct_vanilla_layout_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::util::save_to_memory;
+    use crate::ztresearch::research_config_reimplementation::destruction;
+    use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
+
+    let freelists = crate::globals::get_module_base("zoo.exe") as u32 + 0x0023_8000;
+    let mut failures: Vec<String> = Vec::new();
+
+    for capacity_bytes in [0u32, 4, 16, 0x80, 0x100] {
+        let run = |destroy: &dyn Fn(*const u32)| {
+            let mgr = unsafe { OPERATOR_NEW.original()(0x1c) } as u32;
+            let buffer = match capacity_bytes {
+                0 => 0,
+                1..=0x80 => crate::vanilla_pool::allocate_small(capacity_bytes),
+                _ => (unsafe { OPERATOR_NEW.original()(capacity_bytes) }) as u32,
+            };
+            save_to_memory(mgr, 0u32);
+            save_to_memory(mgr + 8, 77u32);
+            save_to_memory(mgr + 0xc, buffer);
+            save_to_memory(mgr + 0x10, buffer);
+            save_to_memory(mgr + 0x14, buffer + capacity_bytes);
+
+            destroy(mgr as *const u32);
+
+            let array_kept = [0xc, 0x10].map(|offset| get_from_memory::<u32>(mgr + offset) == buffer);
+            let on_freelist = (1..=0x80).contains(&capacity_bytes) && get_from_memory::<u32>(freelists + ((capacity_bytes - 1) >> 3) * 4) == buffer;
+            let outcome = (get_from_memory::<u32>(mgr), get_from_memory::<u32>(mgr + 8), array_kept, on_freelist);
+            unsafe { OPERATOR_DELETE.original()(mgr) };
+            outcome
+        };
+
+        let real = run(&|mgr| {
+            unsafe { ztresearchmgr::DESTRUCTOR_1.vanilla()(mgr) };
+        });
+        let port = run(&|mgr| unsafe { destruction::destruct_vanilla_layout(mgr) });
+        if real != port {
+            failures.push(format!("capacity {capacity_bytes:#x}: real {real:x?}, port {port:x?}"));
+        }
+    }
+
+    crate::reimplementation_tests::harness::finish_test("ZTRESEARCHMGR_DESTRUCT_VANILLA_LAYOUT", failures, failure_log)
 }

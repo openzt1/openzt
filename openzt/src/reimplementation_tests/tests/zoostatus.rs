@@ -43,8 +43,8 @@ use crate::ztmarketing::live_support as marketing_live_support;
 use crate::zoostatus::{live_support as zoostatus_live_support, ZooStatus};
 
 /// `ZOOSTATUS_DETOURS_ENABLED` - wiring check: `reimplementation_tests::init()` installs
-/// `zoostatus::init()`, and this asserts all 36 of its detours actually report enabled (see
-/// `zoostatus.rs`'s own `zoostatus_detours` module doc comment for the full list and for the three
+/// `zoostatus::init()`, and this asserts all 37 of its detours actually report enabled (see
+/// `zoostatus.rs`'s own `zoostatus_detours` module doc comment for the full list and for the
 /// addresses deliberately left un-hooked). Without it, a silently-failed `init_detours()` (error
 /// logged, game continues on vanilla) would leave the whole battery green while every hooked
 /// production path runs vanilla - the trampoline-based comparisons below can't distinguish that from
@@ -74,7 +74,7 @@ pub(crate) fn run_zoostatus_detours_enabled_test(failure_log: &mut Option<std::f
 /// `ZOOSTATUS_ORIGINAL_ROUTES_TO_TRAMPOLINE` - debug-only anti-regression for `openzt-detour`'s
 /// hook registry, mirroring `MENUMUSICHANDLER_ORIGINAL_ROUTES_TO_TRAMPOLINE`'s own doc comment:
 /// `FunctionDef::original()` must return the *real vanilla* function (routed through the detour's
-/// trampoline) even for the 36 addresses this battery has itself hooked, not silently re-enter our
+/// trampoline) even for the 37 addresses this battery has itself hooked, not silently re-enter our
 /// own Rust detours. For each of them, asserts the registry holds a trampoline, that `.original()`
 /// returns exactly that pointer value, and that it differs from the raw address (`zoo.exe` has no
 /// ASLR, so an un-routed raw cast would compare equal - pointer equality can't pass vacuously here).
@@ -97,7 +97,7 @@ pub(crate) fn run_zoostatus_original_routes_to_trampoline_test(failure_log: &mut
     }
 
     let test_name = "ZOOSTATUS_ORIGINAL_ROUTES_TO_TRAMPOLINE";
-    let hooked: [(&'static str, u32, usize); 36] = [
+    let hooked: [(&'static str, u32, usize); 37] = [
         ("INIT", zs::INIT.address, original_ptr(&zs::INIT)),
         ("OVERRIDE", zs::OVERRIDE.address, original_ptr(&zs::OVERRIDE)),
         ("RESET_FINANCE_INFO", zs::RESET_FINANCE_INFO.address, original_ptr(&zs::RESET_FINANCE_INFO)),
@@ -134,6 +134,7 @@ pub(crate) fn run_zoostatus_original_routes_to_trampoline_test(failure_log: &mut
         ("INCREASE_ADMISSIONS_INCOME", zs::INCREASE_ADMISSIONS_INCOME.address, original_ptr(&zs::INCREASE_ADMISSIONS_INCOME)),
         ("INCREASE_ADMISSIONS", zs::INCREASE_ADMISSIONS.address, original_ptr(&zs::INCREASE_ADMISSIONS)),
         ("GET_STATUS", zs::GET_STATUS.address, original_ptr(&zs::GET_STATUS)),
+        ("F_CHANCE", zs::F_CHANCE.address, original_ptr(&zs::F_CHANCE)),
     ];
 
     let mut failures: Vec<String> = Vec::new();
@@ -162,6 +163,37 @@ pub(crate) fn run_zoostatus_original_routes_to_trampoline_test(failure_log: &mut
     }
 
     finish_test(test_name, failures, failure_log)
+}
+
+/// `ZOOSTATUS_F_CHANCE` - real `fChance` against [`ZooStatus::f_chance`] and the hooked address, over percentages on
+/// both sides of the `0..100` range and several seeds: the answer and the seed left behind must match.
+pub(crate) fn run_zoostatus_f_chance_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::zoostatus::F_CHANCE;
+
+    const SEED_RVA: u32 = 0x0023_8060;
+    let seed_address = get_module_base("zoo.exe") as u32 + SEED_RVA;
+    let saved_seed: u32 = get_from_memory(seed_address);
+    let mut failures: Vec<String> = Vec::new();
+
+    for percent in [i32::MIN, -5, -1, 0, 1, 2, 25, 50, 75, 99, 100, 101, i32::MAX] {
+        for seed in (0u32..64).map(|i| i.wrapping_mul(0x9e37_79b9)) {
+            let run = |call: &dyn Fn() -> bool| {
+                save_to_memory(seed_address, seed);
+                let answer = call();
+                (answer, get_from_memory::<u32>(seed_address))
+            };
+            let real = run(&|| unsafe { F_CHANCE.vanilla()(percent) });
+            let port = run(&|| ZooStatus::f_chance(percent));
+            let hooked = run(&|| unsafe { F_CHANCE.hooked()(percent) });
+            if real != port || real != hooked {
+                failures.push(format!("percent {percent}, seed {seed:#x}: real {real:?}, port {port:?}, hooked {hooked:?}"));
+            }
+        }
+    }
+    save_to_memory(seed_address, saved_seed);
+    failures.truncate(10);
+
+    finish_test("ZOOSTATUS_F_CHANCE", failures, failure_log)
 }
 
 /// `ZOOSTATUS_INIT` - `zoostatus-implementation-plan.md` Stage 2's live comparison: builds two
@@ -452,9 +484,8 @@ pub(crate) fn run_zoostatus_get_status_test(failure_log: &mut Option<std::fs::Fi
 /// [`ZooStatus::newguest_checks`]. Upgraded from a crash/hang-only smoke test to a real full-struct
 /// byte comparison against real vanilla `ZOOSTATUS_NEWGUEST_CHECKS.vanilla()`, by forcing
 /// [`Self::guest_type_arrival_multiplier`] to `[0; 5]` on both poles - whichever of the five entries
-/// [`Self::newguest_dispatch`] would otherwise select, this pins `F_CHANCE`'s roll parameter to `0`,
-/// which (per [`Self::newguest_checks`]'s own doc comment on the `& 0xff == 0` masking) deterministically
-/// fails on both poles regardless of the real, shared `fChance` RNG stream's actual draw - so
+/// [`Self::newguest_dispatch`] would otherwise select, this pins `fChance`'s roll parameter to `0`,
+/// which deterministically fails on both poles without drawing from the shared RNG stream - so
 /// `F_CREATE_GUEST` (the cross-allocator freelist hazard) and [`Self::admission_message`]'s real UI
 /// path (the hang this test's earlier smoke-only form was added to guard against - see
 /// `ZOOSTATUS_CHECKS`'s own doc comment for the incident) are both **provably never reached**, on
@@ -495,7 +526,7 @@ pub(crate) fn run_zoostatus_newguest_checks_smoke_test(failure_log: &mut Option<
 
         for ptr in [real_zoostatus_ptr, reimpl_zoostatus_ptr] {
             (*ptr).init(std::ptr::null());
-            // Pins F_CHANCE's roll parameter to 0 - see this function's own doc comment.
+            // Pins fChance's roll parameter to 0 - see this function's own doc comment.
             (*ptr).guest_type_arrival_multiplier = [0; 5];
         }
 

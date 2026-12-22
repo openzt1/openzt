@@ -4,7 +4,10 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
-use crate::write_live;
+use crate::{
+    util::{get_from_memory, save_to_memory},
+    vanilla_pool, write_live,
+};
 
 use super::super::thought::{read_dword, resolve_object_own_habitat_ptr, write_dword, ZTThought};
 
@@ -26,6 +29,30 @@ const _: () = assert!(mem::size_of::<ZTThoughtMgr>() == 0x10);
 /// `ZTThoughtMgr`'s vtable, the value `CreateZTThoughtMgr` finally stores at `+0` (slot 0 is the scalar deleting
 /// destructor, `ztthoughtmgr::DESTRUCTOR_1`).
 const ZTTHOUGHTMGR_VTABLE: u32 = 0x0063_55cc;
+
+const BFMGR_VTABLE: u32 = 0x0063_55c0;
+const ZTTHOUGHT_VTABLE: u32 = 0x0063_5400;
+
+/// A vanilla `std::list<ZTThought>` node: `next`, `prev`, then the thought. The head node has the same size.
+const THOUGHT_NODE_SIZE: u32 = 0x2c;
+
+/// Builds the `std::list<ZTThought>` that `getThoughtsBy*` construct in their caller's `out`: a head node and a copy of
+/// each thought in order, all from vanilla's freelist so that the caller's inlined destructor can free them.
+pub(crate) fn write_vanilla_list(out: u32, thoughts: &[ZTThought]) {
+    let head = vanilla_pool::allocate_small(THOUGHT_NODE_SIZE);
+    save_to_memory(head, head);
+    save_to_memory(head + 4, head);
+    save_to_memory(out, head);
+    for thought in thoughts {
+        let node = vanilla_pool::allocate_small(THOUGHT_NODE_SIZE);
+        save_to_memory(node + 8, ZTThought { vtable: ZTTHOUGHT_VTABLE, ..*thought });
+        let tail: u32 = get_from_memory(head + 4);
+        save_to_memory(node, head);
+        save_to_memory(node + 4, tail);
+        save_to_memory(tail, node);
+        save_to_memory(head + 4, node);
+    }
+}
 
 /// Every manager the Rust `create` detour built; its destructor detours free only these through `Box`.
 pub(crate) static THOUGHT_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTThoughtMgr");
@@ -208,6 +235,26 @@ impl ZTThoughtMgr {
         THOUGHT_STORES.lock().unwrap().remove(&sentinel);
         write_live!(self, sentinel_ptr, 0);
         drop(unsafe { Box::from_raw(sentinel as *mut [u32; 2]) });
+    }
+
+    /// Ports `~ZTThoughtMgr` (`0x57d815`) for a manager with vanilla's own layout: frees every list node and the head
+    /// back to vanilla's allocator and leaves `BFMgr`'s vtable behind. `sentinel_ptr` is left dangling, as vanilla does.
+    pub(crate) fn destruct_vanilla_layout(&self) {
+        write_live!(self, vtable, ZTTHOUGHTMGR_VTABLE);
+        let head = self.sentinel_ptr;
+        THOUGHT_STORES.lock().unwrap().remove(&head);
+        if head != 0 {
+            let mut node: u32 = get_from_memory(head);
+            while node != head {
+                let next: u32 = get_from_memory(node);
+                vanilla_pool::free(node, THOUGHT_NODE_SIZE);
+                node = next;
+            }
+            save_to_memory(head, head);
+            save_to_memory(head + 4, head);
+            vanilla_pool::free(head, THOUGHT_NODE_SIZE);
+        }
+        write_live!(self, vtable, BFMGR_VTABLE);
     }
 
     /// Clears the store for this instance.

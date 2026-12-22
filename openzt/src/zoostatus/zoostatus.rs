@@ -33,7 +33,7 @@ use openzt_detour::generated::{
     bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1, GET_ELEMENT_0},
     standalone::{DEALLOCATE, GET_OLD_DATE, WRITE_BYTES_TO_FILE},
     uielement::{DISABLE, ENABLE},
-    zoostatus::{F_CHANCE, F_CREATE_GUEST, FINANCE_CHECKS},
+    zoostatus::{F_CREATE_GUEST, FINANCE_CHECKS},
 };
 use openzt_configparser::ini::Ini;
 use tracing::error;
@@ -1412,9 +1412,9 @@ impl ZooStatus {
     /// `WARNING: Removing unreachable block`/`Possible PIC construction... Changing call to branch` notes
     /// confirm Ghidra corrected a real analysis mistake, not just re-formatted the same logic). This
     /// resolves the ambiguity this plan previously flagged and lets `newguestChecks` join the fully-native
-    /// tier alongside `message_checks`/`rating_checks` - only [`F_CHANCE`]/[`F_CREATE_GUEST`] stay
-    /// call-throughs, for the reasons given in [`Self::update`]'s doc comment (shared RNG stream /
-    /// cross-allocator freelist hazard). `fZooMessage` itself (reached via [`Self::admission_message`])
+    /// tier alongside `message_checks`/`rating_checks` - only [`F_CREATE_GUEST`] stays a
+    /// call-through, for the reason given in [`Self::update`]'s doc comment (cross-allocator freelist
+    /// hazard). `fZooMessage` itself (reached via [`Self::admission_message`])
     /// is now native too - see [`f_zoo_message`].
     ///
     /// 1. Resets [`Self::newguest_check_elapsed`] (this check's own interval accumulator, matching
@@ -1434,7 +1434,7 @@ impl ZooStatus {
     ///    [`raw_globals::FLAT_ATTENDANCE_BONUS_FLAG_RVA`] is set.
     /// 5. Buckets that attendance factor into four bands (`>=0x51`, `0x3c..=0x50`, `0x1e..=0x3b`,
     ///    `<=0x1d`) and, per `(band, price tier)`, either returns with no guest or selects one of
-    ///    [`Self::guest_type_arrival_multiplier`]'s five entries as the [`F_CHANCE`] roll parameter - see
+    ///    [`Self::guest_type_arrival_multiplier`]'s five entries as the [`Self::f_chance`] roll parameter - see
     ///    the `(band, tier) -> (multiplier index, shows admissionMessage)` table below, hand-verified
     ///    against every branch/jump target in `ZooStatus_newguestChecks.asm` (the price-tier/attendance
     ///    arithmetic and the `GLOBAL_ZTMarketingMgr`/`DAT_00638fb0` reads were already confirmed against
@@ -1449,7 +1449,7 @@ impl ZooStatus {
     ///    | 3 | `mult[1]` | `mult[2]` | `mult[3]` | `mult[3]`, **shows message** |
     ///    | 4 | `mult[1]` | `mult[3]`, **shows message** | `mult[4]`, **shows message** | `mult[4]`, **shows message** |
     ///
-    /// 6. Rolls [`F_CHANCE`] with the selected multiplier; on success, calls real vanilla
+    /// 6. Rolls [`Self::f_chance`] with the selected multiplier; on success, calls real vanilla
     ///    [`F_CREATE_GUEST`] (a genuine cross-allocator/freelist hazard - see [`Self::update`]'s doc
     ///    comment for why that one specific real dependency stays a call-through even though the
     ///    surrounding dispatch logic is now native), then - only for the table's marked cells -
@@ -1459,7 +1459,7 @@ impl ZooStatus {
     /// ([`Self::price_tier`]/[`Self::newguest_dispatch`]) purely so they're unit-testable without live
     /// game state - `newguest_checks` itself can't get a `#[cfg(test)]` unit test (it reads
     /// `GLOBAL_ZTHabitatMgr`/`GLOBAL_ZTMarketingMgr`/the live escaped-animal list and calls real vanilla
-    /// [`F_CHANCE`]/[`F_CREATE_GUEST`]), but the actual decision logic this stage's own re-derivation
+    /// [`F_CREATE_GUEST`]), but the actual decision logic this stage's own re-derivation
     /// pass exists to get right can be, and is, covered directly.
     pub fn newguest_checks(&self) {
         write_live!(self, newguest_check_elapsed, 0);
@@ -1509,14 +1509,19 @@ impl ZooStatus {
             return;
         };
 
-        let chance = unsafe { F_CHANCE.original()(chance_param) };
-        if !chance {
+        if !Self::f_chance(chance_param) {
             return;
         }
         unsafe { F_CREATE_GUEST.original()(self as *const Self as *const u32) };
         if show_message {
             self.admission_message(0x2721 as *const u32, 0);
         }
+    }
+
+    /// `ZooStatus::fChance` (`0x004244ab`): whether a draw from the game's `rand` stream, taken modulo 100, falls below
+    /// `percent`. A `percent` of zero answers `false` without drawing.
+    pub(crate) fn f_chance(percent: i32) -> bool {
+        percent != 0 && percent > (crate::game_rand::next() % 100) as i32
     }
 
     /// Pure admission-price-tier bucketing for [`Self::newguest_checks`] - the `< , < , <=(<=), else`
@@ -1540,7 +1545,7 @@ impl ZooStatus {
         }
     }
 
-    /// Pure `(attendance band, price tier) -> (F_CHANCE multiplier, shows admissionMessage)` dispatch for
+    /// Pure `(attendance band, price tier) -> (f_chance multiplier, shows admissionMessage)` dispatch for
     /// [`Self::newguest_checks`] - the table documented on that method's own doc comment, hand-verified
     /// against every branch/jump target in `ZooStatus_newguestChecks.c`/`.asm`. `None` means "no new guest
     /// this tick." Pulled out standalone so it's unit-testable without live game state.
@@ -1752,7 +1757,7 @@ impl ZooStatus {
     /// 3. Otherwise, if the counter is still `<= donation_count_bound`: rolls a donation amount uniformly
     ///    in `[donation_amount_min, donation_amount_max)` (real vanilla `msvc_std::RAND` - the Ghidra
     ///    regen that resolved `FUN_0040f103` confirms it's exactly the CRT `rand()`
-    ///    `ZooStatus::fChance`'s own decompile separately inlines), grants it via **the live
+    ///    `ZooStatus::fChance` inlines, see [`Self::f_chance`]), grants it via **the live
     ///    `GLOBAL_ZTGameMgr`'s own embedded `ZooStatus`, not `self`** - matching vanilla's own `LEA
     ///    ECX,[ESI+0x10]` off `GLOBAL_ZTGameMgr` rather than reusing `this`, a real quirk preserved
     ///    verbatim (only observable when this method is ever called against a standalone, non-global test
@@ -2166,8 +2171,8 @@ impl ZooStatus {
     ///    sub-objects).
     /// 3. Dispatches the three interval checks (native [`Self::rating_checks`]/[`Self::message_checks`],
     ///    real vanilla `newguestChecks` call-through - see below), then real vanilla `financeChecks` if
-    ///    [`Self::finance_check_pending`] is set, then a donation roll (`fChance` real vanilla
-    ///    call-through, native [`Self::f_grant_donation`]) gated on the live budget being below
+    ///    [`Self::finance_check_pending`] is set, then a donation roll ([`Self::f_chance`], then
+    ///    [`Self::f_grant_donation`]) gated on the live budget being below
     ///    [`raw_globals::DONATION_CASH_THRESHOLD_RVA`].
     ///
     /// **Deliberate scope reduction from the implementation plan, applied here**: `financeChecks` stays a
@@ -2221,11 +2226,8 @@ impl ZooStatus {
 
         let cash = globals().ztgamemgr().cash();
         let donation_threshold: f32 = get_from_memory(get_module_base("zoo.exe") as u32 + raw_globals::DONATION_CASH_THRESHOLD_RVA);
-        if cash < donation_threshold {
-            let chance = unsafe { F_CHANCE.original()(self.donation_chance_percent) };
-            if chance {
-                self.f_grant_donation();
-            }
+        if cash < donation_threshold && Self::f_chance(self.donation_chance_percent) {
+            self.f_grant_donation();
         }
     }
 

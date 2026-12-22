@@ -789,6 +789,14 @@ impl fmt::Display for ZTResearchCategory {
     }
 }
 
+fn any_expansions_disabled() -> bool {
+    unsafe { ztui_expansionselect::GET_ANY_EXPANSIONS_DISABLED.original()() }
+}
+
+fn expansion_disabled(expansion_id: i32) -> bool {
+    unsafe { ztui_expansionselect::IS_EXPANSION_DISABLED.original()(expansion_id) != 0 }
+}
+
 /// A top-level research branch, e.g. "Animal Care" or "Guest Amenities". Owned (by pointer) by
 /// `ZTResearchMgr`'s `branch_array`. Loaded by `ZTResearchBranch::loadBranch` (which, like
 /// `ZTResearchProgram`, treats `this` directly as a `BFConfigFile*`) from a `.cfg` block of the form
@@ -977,8 +985,7 @@ impl ZTResearchBranch {
     /// misleading). Applies `days` in-game days of progress/cost to the currently selected program (see
     /// `predict_branch_progress`), spending cash via `ZTGameMgr::spend_research`/`subtract_cash` (in
     /// that order, matching vanilla) when affordable, then, on completion, dispatches `on_completion()`
-    /// (native) and picks the next program via `pick_random_program()` (still a call into
-    /// the original implementation - see its own doc comment on why).
+    /// and picks the next program via [`Self::pick_random_program`].
     ///
     /// The eligibility gate mirrors vanilla exactly: with `ZTResearchMgr::always_check_expansion()` or
     /// `getAnyExpansionsDisabled()` true, a null `current_category` short-circuits straight to
@@ -999,8 +1006,7 @@ impl ZTResearchBranch {
     /// side effect (cash, progress, completion effects, program selection) still happens exactly as
     /// vanilla does.
     pub fn update(&self, days: u32) {
-        let should_check_expansion =
-            global_always_check_expansion() || unsafe { ztui_expansionselect::GET_ANY_EXPANSIONS_DISABLED.original()() };
+        let should_check_expansion = global_always_check_expansion() || any_expansions_disabled();
 
         let category = self.current_category();
         if should_check_expansion && category.is_none() {
@@ -1008,7 +1014,7 @@ impl ZTResearchBranch {
             return;
         }
         let eligible = if should_check_expansion {
-            unsafe { ztui_expansionselect::IS_EXPANSION_DISABLED.original()(category.expect("checked above").expansion_id + 1) == 0 }
+            !expansion_disabled(category.expect("checked above").expansion_id + 1)
         } else {
             true
         };
@@ -1046,12 +1052,67 @@ impl ZTResearchBranch {
         show_research_dialog(icon, label_present);
     }
 
-    /// Calls the vanilla `ZTResearchBranch::pickRandomProgram`, which selects the branch's next
-    /// active program (preferring one already in progress) using the game's own RNG stream.
-    /// Reimplementing this natively risks desyncing that RNG stream from the rest of the game, so
-    /// it's left as a call into the original implementation.
+    /// `ZTResearchBranch::pickRandomProgram` (`0x005b09f6`). Clears the selection, then takes the first unfinished
+    /// program already in progress among the researchable categories. Failing that, draws one from the game's `rand`
+    /// stream among the unfinished programs whose `priority` does not exceed the lowest.
     pub fn pick_random_program(&self) {
-        unsafe { ztresearchbranch::PICK_RANDOM_PROGRAM.original()((self as *const Self) as *const u32) }
+        write_live!(self, current_category_ptr, 0);
+        write_live!(self, current_program_ptr, 0);
+
+        let always_check_expansion = global_always_check_expansion();
+        let is_researchable = |category: &ZTResearchCategory| {
+            category.is_enabled() && !((always_check_expansion || any_expansions_disabled()) && expansion_disabled(category.expansion_id + 1))
+        };
+        let is_unfinished = |program: &ZTResearchProgram| {
+            (program.current_progress < program.target_cost || program.current_progress.is_nan()) && program.target_cost > 0.0
+        };
+
+        let mut lowest_priority = i32::MAX;
+        for (category_index, category) in self.categories().enumerate() {
+            if !is_researchable(category) {
+                continue;
+            }
+            for (program_index, program) in category.programs().enumerate() {
+                if !is_unfinished(program) {
+                    continue;
+                }
+                if program.current_progress > 0.0 {
+                    self.set_current_program(category_index, program_index);
+                    return;
+                }
+                lowest_priority = lowest_priority.min(program.priority as i32);
+            }
+        }
+
+        let mut candidates = Vec::new();
+        for (category_index, category) in self.categories().enumerate() {
+            if !is_researchable(category) {
+                continue;
+            }
+            for (program_index, program) in category.programs().enumerate() {
+                if is_unfinished(program) && program.priority as i32 <= lowest_priority {
+                    candidates.push((category_index, program_index));
+                }
+            }
+        }
+        if !candidates.is_empty() {
+            let (category_index, program_index) = candidates[crate::game_rand::next() as usize % candidates.len()];
+            self.set_current_program(category_index, program_index);
+        }
+    }
+
+    /// `ZTResearchBranch::setCurrentProgram` (`0x0058fdef`): selects by category and program index, clearing the
+    /// selection when either is out of range.
+    pub(crate) fn set_current_program(&self, category_index: usize, program_index: usize) {
+        let selected = (category_index < self.category_count())
+            .then(|| self.category_array.get_ptr(category_index))
+            .and_then(|category_ptr| {
+                let category: &ZTResearchCategory = unsafe { ref_from_memory(category_ptr) };
+                (program_index < category.program_count()).then(|| (category_ptr, category.program_array.get_ptr(program_index)))
+            });
+        let (category_ptr, program_ptr) = selected.unwrap_or((0, 0));
+        write_live!(self, current_category_ptr, category_ptr);
+        write_live!(self, current_program_ptr, program_ptr);
     }
 
     /// Calls the vanilla `ZTResearchBranch::loadBranch`, which reads a `.cfg` file (the same shape

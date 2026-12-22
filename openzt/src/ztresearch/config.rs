@@ -518,6 +518,10 @@ pub(crate) mod research_config_reimplementation {
     #[cfg(not(feature = "vanilla-research-config"))]
     pub(crate) mod destruction {
         use super::{raw_mem::*, *};
+        use crate::ztresearch::mgr::ztresearchmgr::ZTRESEARCHMGR_VTABLE;
+        use crate::util::save_to_memory;
+
+        const BFMGR_VTABLE: u32 = 0x0063_55c0;
 
         fn destroy_each_ptr<T>(start_ptr: u32, end_ptr: u32, mut destroy: impl FnMut(*mut T)) {
             let mut addr = start_ptr;
@@ -610,6 +614,18 @@ pub(crate) mod research_config_reimplementation {
             clear_branches(mgr);
             free_ptr_array(&mgr.branch_array);
             mgr.branch_array = ZTArray::from_raw_parts(0, 0, 0);
+        }
+
+        /// The destructor body (`0x504d55`) for a manager this module did not build: destroys every branch, hands the
+        /// branch array buffer to vanilla's allocator and leaves `BFMgr`'s vtable behind, as vanilla does.
+        pub(crate) unsafe fn destruct_vanilla_layout(this: *const u32) {
+            let vtable = this as u32;
+            save_to_memory(vtable, ZTRESEARCHMGR_VTABLE);
+            let mgr = unsafe { crate::util::mut_from_memory::<ZTResearchMgr>(this) };
+            clear_branches(mgr);
+            let (start, _, buffer_end) = mgr.branch_array.raw_parts();
+            crate::vanilla_pool::free(start, (buffer_end - start) & !3);
+            save_to_memory(vtable, BFMGR_VTABLE);
         }
 
         pub(super) fn clear_branches(mgr: &mut ZTResearchMgr) {

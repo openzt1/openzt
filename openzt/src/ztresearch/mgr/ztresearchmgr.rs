@@ -29,7 +29,7 @@ pub(crate) struct ZTResearchMgrAllocation {
 const _: () = assert!(std::mem::size_of::<ZTResearchMgrAllocation>() == 0x1c);
 
 /// `ZTResearchMgr`'s vtable (`CreateZTResearchMgr`'s final store at `+0`; slot 0 is the scalar deleting destructor).
-const ZTRESEARCHMGR_VTABLE: u32 = 0x0063_5100;
+pub(crate) const ZTRESEARCHMGR_VTABLE: u32 = 0x0063_5100;
 
 /// Every manager the Rust `create` detour built; its destructor detours free only these through `Box`.
 pub(crate) static RESEARCH_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTResearchMgr");
@@ -286,8 +286,7 @@ impl ZTResearchMgr {
     /// unconditionally, then, only if `continue_program` is `true`, sets that program's
     /// `current_progress` to its `target_cost` (this is the "optionally carrying remaining progress"
     /// behavior - it does not check whether the program was already complete); once every category in
-    /// a branch has been processed, calls `ZTResearchBranch::pick_random_program` once for that branch
-    /// (left as a call into the original - see `pick_random_program`'s own doc comment on why). Unlike
+    /// a branch has been processed, calls `ZTResearchBranch::pick_random_program` once for that branch. Unlike
     /// the actual in-game cheat button, this does *not* refresh the world/UI afterward - use the free
     /// function `force_research_cheat()` for that (it calls the vanilla standalone cheat function with
     /// `continue_program` hardcoded to `false`, matching what the button does, plus the refresh).

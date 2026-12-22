@@ -70,6 +70,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTTHOUGHTMGR_GET_THOUGHTS_BY_THINKER", run: tests::ztthoughtmgr::run_thoughtmgr_get_thoughts_by_thinker_test },
             RegisteredTest { name: "ZTTHOUGHTMGR_GET_THOUGHTS_BY_OBJECT", run: tests::ztthoughtmgr::run_thoughtmgr_get_thoughts_by_object_test },
             RegisteredTest { name: "ZTTHOUGHTMGR_GET_THOUGHTS_BY_HABITAT", run: tests::ztthoughtmgr::run_thoughtmgr_get_thoughts_by_habitat_test },
+            RegisteredTest { name: "ZTTHOUGHTMGR_DESTRUCT_VANILLA_LAYOUT", run: tests::ztthoughtmgr::run_thoughtmgr_destruct_vanilla_layout_test },
             RegisteredTest { name: "ZTTHOUGHTMGR_SAVE", run: tests::ztthoughtmgr::run_thoughtmgr_save_test },
             RegisteredTest { name: "ZTTHOUGHTMGR_LOAD", run: tests::ztthoughtmgr::run_thoughtmgr_load_test },
             RegisteredTest { name: "ZTMEGATILEMGR_RUST_ALLOCATION_LIFECYCLE", run: tests::ztmegatilemgr::run_megatilemgr_rust_allocation_lifecycle_test },
@@ -85,6 +86,9 @@ pub(super) mod detour_zoo_main {
             // The following seven ran as hand-inlined proptest blocks in `detour_target`, straight after
             // this list, until Stage 6 of the refactor plan folded them into ordinary `RegisteredTest`
             // entries at the same position - order preserved exactly.
+            RegisteredTest { name: "ZTRESEARCHBRANCH_DETOURS_ENABLED", run: tests::ztresearch::run_ztresearchbranch_detours_enabled_test },
+            RegisteredTest { name: "ZTRESEARCHBRANCH_PICK_RANDOM_PROGRAM", run: tests::ztresearch::run_ztresearchbranch_pick_random_program_test },
+            RegisteredTest { name: "ZTRESEARCHMGR_DESTRUCT_VANILLA_LAYOUT", run: tests::ztresearch::run_ztresearchmgr_destruct_vanilla_layout_test },
             RegisteredTest { name: "ZTRESEARCHMGR_SAVE", run: tests::ztresearch::run_ztresearchmgr_save_test },
             RegisteredTest { name: "ZTRESEARCHMGR_LOAD", run: tests::ztresearch::run_ztresearchmgr_load_test },
             RegisteredTest { name: "ZTRESEARCHMGR_LOAD_CORRUPT_STREAM", run: tests::ztresearch::run_ztresearchmgr_load_corrupt_stream_test },
@@ -473,6 +477,7 @@ pub(super) mod detour_zoo_main {
         #[cfg(debug_assertions)]
         tests.extend([RegisteredTest { name: "ZOOSTATUS_ORIGINAL_ROUTES_TO_TRAMPOLINE", run: tests::zoostatus::run_zoostatus_original_routes_to_trampoline_test }]);
         tests.extend([
+            RegisteredTest { name: "ZOOSTATUS_F_CHANCE", run: tests::zoostatus::run_zoostatus_f_chance_test },
             RegisteredTest { name: "ZOOSTATUS_INIT", run: tests::zoostatus::run_zoostatus_init_test },
             RegisteredTest { name: "ZOOSTATUS_ACCUMULATORS", run: tests::zoostatus::run_zoostatus_accumulators_test },
             RegisteredTest { name: "ZOOSTATUS_GET_STATUS", run: tests::zoostatus::run_zoostatus_get_status_test },
