@@ -12,7 +12,10 @@ use std::cell::{Cell, RefCell};
 
 use super::zthabitatmgr::HabitatGridSnapshot;
 
-use openzt_detour::generated::{standalone::OPERATOR_NEW, zthabitatmgr::GET_ZOO_ENTRANCE_TILE};
+use openzt_detour::generated::{
+    standalone::OPERATOR_NEW,
+    zthabitatmgr::{CREATE_WORLD_HABITAT_0, GET_ZOO_ENTRANCE_TILE},
+};
 
 use crate::globals::globals;
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
@@ -372,6 +375,50 @@ pub(crate) fn run_habitat_constructor_matches_real_live_test(failure_log: &mut O
     }
     if real_counter != port_counter {
         failures.push(format!("name counter after: real {real_counter}, port {port_counter}"));
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTHABITATMGR_CREATE_WORLD_HABITAT_FROM_FIELDS_LIVE`: the argument-less `createWorldHabitat` of real vanilla,
+/// the port and the detoured address, on scratch manager blocks with a zero cell or column count so that no habitat
+/// is built (see [`run_zthabitatmgr_create_world_habitat_grid_resize_live_test`]). The grid shape shows which of the
+/// manager's words each pole passed as the map size.
+pub(crate) fn run_zthabitatmgr_create_world_habitat_from_fields_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTHABITATMGR_CREATE_WORLD_HABITAT_FROM_FIELDS_LIVE";
+    let sizes: [(u32, u32); 6] = [(0, 4), (0, 2), (0, 5), (7, 0), (0, 0), (0, 3)];
+    let run = |call: &dyn Fn(u32)| -> Vec<(u32, Vec<u32>, u32)> {
+        let block = FakeObject::<class::ZtHabitatMgr>::new().leak_words();
+        let mgr_addr = block.as_ptr() as u32;
+        sizes
+            .iter()
+            .map(|&(map_x, map_y)| {
+                for (offset, value) in [(0x8, map_x), (0xc, map_y), (0x10, 0x11), (0x14, 0x22)] {
+                    save_to_memory(mgr_addr + offset, value);
+                }
+                call(mgr_addr);
+                let (grid_start, grid_end): (u32, u32) = (get_from_memory(mgr_addr + 0x28), get_from_memory(mgr_addr + 0x2c));
+                let columns = (grid_end - grid_start) / 0xc;
+                let cells = (0..columns)
+                    .map(|column| {
+                        let (begin, end): (u32, u32) = (get_from_memory(grid_start + column * 0xc), get_from_memory(grid_start + column * 0xc + 4));
+                        (end - begin) / 0x28
+                    })
+                    .collect();
+                (columns, cells, get_from_memory(mgr_addr + 0x18))
+            })
+            .collect()
+    };
+
+    let real = run(&|mgr| unsafe { CREATE_WORLD_HABITAT_0.vanilla()(mgr as *const u32) });
+    let port = run(&|mgr| unsafe { ref_from_memory::<crate::zthabitatmgr::ZTHabitatMgr>(mgr) }.create_world_habitat_from_fields());
+    let hooked = run(&|mgr| unsafe { CREATE_WORLD_HABITAT_0.hooked()(mgr as *const u32) });
+
+    let expected: Vec<(u32, Vec<u32>, u32)> = sizes.iter().map(|&(map_x, map_y)| (map_y, vec![map_x; map_y as usize], 0)).collect();
+    let mut failures = Vec::new();
+    for (pole, seen) in [("vanilla", &real), ("port", &port), ("hooked", &hooked)] {
+        if *seen != expected {
+            failures.push(format!("{pole}: {seen:?}, expected {expected:?}"));
+        }
     }
     finish_test(test_name, failures, failure_log)
 }

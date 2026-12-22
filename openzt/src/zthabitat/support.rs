@@ -276,8 +276,8 @@ pub const RVA_BUILDING_TYPE_CHECK_ARG: u32 = 0x0023_8680;
 /// habitat's persistent species-suitability cache (handle = `habitat + 0x148`) and the function-local scratch
 /// maps `ZTHabitat::recalculateCharacteristics` and `additionalScenerySuitabilityChange` fill (handle = the
 /// caller's stack header address, registered by [`init_suitability_scratch_tree`]). The vanilla header at
-/// `habitat + 0x148` is never read or written after construction: it stays the empty sentinel vanilla's
-/// constructor made and `~ZTHabitat` frees, since no un-ported vanilla code reads the cache.
+/// `habitat + 0x148` is never read or written after construction: it stays the empty sentinel the
+/// constructor made and the destructor frees, since no un-ported vanilla code reads the cache.
 ///
 /// Records are `Box`ed so an address returned by [`map_int_habitatsuitability_find_or_insert`] stays valid
 /// across later inserts into the same map, as a vanilla tree node did. A record is `0x70` bytes of plain

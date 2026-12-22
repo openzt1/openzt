@@ -29,7 +29,7 @@ use openzt_detour::generated::{
     ztfoodtype::LOAD_TYPE_MEMBERS as ZTFOODTYPE_LOAD_TYPE_MEMBERS,
     ztguesttype::LOAD_TYPE_MEMBERS as ZTGUESTTYPE_LOAD_TYPE_MEMBERS,
     zthabitatmgr::{
-        CLEAR as ZTHABITATMGR_CLEAR, CREATE_WORLD_HABITAT_0 as ZTHABITATMGR_CREATE_WORLD_HABITAT, LOAD as ZTHABITATMGR_LOAD,
+        CLEAR as ZTHABITATMGR_CLEAR, LOAD as ZTHABITATMGR_LOAD,
         MARK_ZOO_EXTERIOR as ZTHABITATMGR_MARK_ZOO_EXTERIOR, NAME_LOADED_HABITATS as ZTHABITATMGR_NAME_LOADED_HABITATS,
         RECALCULATE_CHARACTERISTICS as ZTHABITATMGR_RECALCULATE_CHARACTERISTICS, SAVE as ZTHABITATMGR_SAVE,
     },
@@ -733,7 +733,7 @@ impl ZTWorldMgr {
         let map_y: i32 = get_from_memory(hab_mgr + ZTHABITATMGR_MAP_SIZE_Y_OFFSET);
         // Matches vanilla ZTWorldMgr::load (0x00452ea5): calls BFWorldMgr::setMapDimensions(this, map_x, map_y, 0).
         unsafe { BFWORLDMGR_SET_MAP_DIMENSIONS.hooked()(this_ptr as *const u32, map_x, map_y, 0) };
-        unsafe { ZTHABITATMGR_CREATE_WORLD_HABITAT.hooked()(hab_mgr as *const u32) };
+        globals().zthabitatmgr().create_world_habitat_from_fields();
         let megatile_mgr = globals().ztmegatilemgr_ptr() as *const u32;
         unsafe { ZTMEGATILEMGR_INIT.hooked()(megatile_mgr, map_x as u32, map_y as u32) };
 

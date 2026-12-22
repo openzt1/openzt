@@ -7,6 +7,8 @@
 //! - destructors: `0x004f21c8` (20-byte nodes), `0x0044616d` (the habitat suitability map)
 //! - `map<int, T>` with 4-byte values: `operator[]` `0x0040199b` and the hinted `insert` `0x0040a01d`
 //! - the habitat suitability map's `operator[]` `0x004470e7` and `operator=` `0x00446370`
+//! - `ZTHabitat`'s own suitability map: the head allocation `0x0044df16`, `clear` `0x00458f8e` and the head release
+//!   `0x00458ecf`
 //! - `map<T*, V>::operator[]` with a 16-byte value `0x004159cf` (36-byte nodes, `ZTHabitat`'s escape cache)
 //!
 //! The subtree erase helpers under them (`0x005038cc`, `0x004b4212`, `0x0041ed13`, `0x0041ed28`, `0x00402576`,
@@ -43,7 +45,11 @@ use openzt_detour::generated::{
     msvc_std_tree32::{TREE32_DEFAULT_0X4B3805 as TREE32_DEFAULT_CTOR, TREE32_FLAG as TREE32_CTOR},
     msvc_std_tree36::{CLEAR as TREE36_CLEAR, OPERATOR_INDEX as TREE36_INDEX},
     msvc_std_tree40::TREE40_CTOR,
-    standalone::OPERATOR_NEW,
+    standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+    zthabitat::{
+        SPECIES_SUITABILITY_CACHE_ALLOC as SUITABILITY_CACHE_ALLOC, SPECIES_SUITABILITY_CACHE_CLEAR as SUITABILITY_CACHE_CLEAR,
+        SPECIES_SUITABILITY_CACHE_DTOR as SUITABILITY_CACHE_DTOR,
+    },
 };
 use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
@@ -100,8 +106,23 @@ pub(crate) fn construct_int_float_map(container: u32, comparator: u8) {
 
 /// The habitat suitability map's constructor (`0x004466d9`); its head is too large for the pool.
 pub(crate) fn construct_suitability_map(container: u32, comparator: u8) {
+    alloc_suitability_head(container);
+    attach_head(container, get_from_memory(container), comparator);
+}
+
+/// `0x0044df16`: allocates a suitability map's head node into `container` and leaves the rest to the caller.
+pub(crate) fn alloc_suitability_head(container: u32) {
+    save_to_memory(container, 0u32);
     let head = unsafe { OPERATOR_NEW.original()(SUITABILITY_NODE_SIZE) } as u32;
-    attach_head(container, head, comparator);
+    save_to_memory(container, head);
+}
+
+/// `0x00458ecf`: releases a suitability map's head node, if it has one. The container's words are left as they are.
+pub(crate) fn delete_suitability_head(container: u32) {
+    let head: u32 = get_from_memory(container);
+    if head != 0 {
+        unsafe { OPERATOR_DELETE.original()(head) };
+    }
 }
 
 /// `0x004ab23b`: allocates a 40-byte-node tree's head into `container` and leaves the rest to the caller.
@@ -221,6 +242,22 @@ mod detours {
     #[detour(SUITABILITY_MAP_DTOR)]
     unsafe extern "thiscall" fn suitability_map_dtor_detour(this: *const i32) {
         rb_tree_destroy(this as u32, SUITABILITY_NODE_SIZE);
+    }
+
+    #[detour(SUITABILITY_CACHE_ALLOC)]
+    unsafe extern "thiscall" fn suitability_cache_alloc_detour(this: *const c_void, _allocator: u32) -> *const u32 {
+        alloc_suitability_head(this as u32);
+        this as *const u32
+    }
+
+    #[detour(SUITABILITY_CACHE_CLEAR)]
+    unsafe extern "thiscall" fn suitability_cache_clear_detour(this: *const c_void) {
+        rb_tree_clear(this as u32, SUITABILITY_NODE_SIZE);
+    }
+
+    #[detour(SUITABILITY_CACHE_DTOR)]
+    unsafe extern "thiscall" fn suitability_cache_dtor_detour(this: *const c_void) {
+        delete_suitability_head(this as u32);
     }
 }
 

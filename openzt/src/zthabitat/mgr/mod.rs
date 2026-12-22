@@ -31,7 +31,7 @@ use crate::{
     lua_fn,
     util::ref_from_memory,
 };
-use super::habitat::ZTHabitat;
+use super::habitat::{ZTHabitat, ZTHabitatSuitabilityRecord};
 
 fn command_get_zt_habitat_mgr(_args: Vec<&str>) -> Result<String, CommandError> {
     let zt_habitat_mgr = globals().zthabitatmgr();
@@ -90,9 +90,15 @@ pub mod hooks_zthabitatmgr {
             GET_OUTERMOST_TANK, GET_NEEDY_NESTED_TANK, ENTITY_ABOUT_TO_BE_PLACED, ENTITY_ABOUT_TO_BE_REMOVED, ENTITY_PLACED, ENTITY_REMOVED,
             BEFORE_ENTITY_CHANGE, TERRAIN_ABOUT_TO_BE_CHANGED, TERRAIN_CHANGED, CREATE_DOUBLE_FENCE,
             UPDATE_GATES, FORMAT_HABITAT_MESSAGE, FIND_BEST_PLACE_FOR_GATE, FIND_BETTER_GATES_FOR_NEIGHBORS, CHECK_GATE, GET_NEXT_FENCE_PAIR, PLACE_GATE,
-            CHECK_EXHIBIT_MORPH, CREATE_WORLD_HABITAT_1,
+            CHECK_EXHIBIT_MORPH, CREATE_WORLD_HABITAT_0, CREATE_WORLD_HABITAT_1,
         },
+        zthabitatsuitabilityrecord::CONSTRUCTOR as SUITABILITY_RECORD_CONSTRUCTOR,
     };
+
+    #[detour(SUITABILITY_RECORD_CONSTRUCTOR)]
+    unsafe extern "thiscall" fn suitability_record_constructor(this: *const u32) -> *const u32 {
+        ZTHabitatSuitabilityRecord::construct(this as u32) as *const u32
+    }
 
     #[detour(SEND_EVENT)]
     unsafe extern "thiscall" fn send_event(this: *const u32, event_id: u16, unused: u32, category: u8, value: u32, value2: u16, flag: u16) {
@@ -1437,6 +1443,11 @@ pub mod hooks_zthabitatmgr {
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) fn get_num_non_show_non_world_habitats_real(this: *const u32) -> i32 {
         crate::zthabitat::neighbour_store::with_real_neighbour_state(|| unsafe { GET_NUM_NON_SHOW_NON_WORLD_HABITATS_DETOUR.call(this) })
+    }
+
+    #[detour(CREATE_WORLD_HABITAT_0)]
+    unsafe extern "thiscall" fn create_world_habitat_from_fields(this: *const u32) {
+        unsafe { ref_from_memory::<ZTHabitatMgr>(this) }.create_world_habitat_from_fields()
     }
 
     #[detour(CREATE_WORLD_HABITAT_1)]

@@ -3606,9 +3606,14 @@ impl ZTHabitatMgr {
         }
     }
 
+    /// `ZTHabitatMgr::createWorldHabitat()` (`CREATE_WORLD_HABITAT_0`, `0x004c842e`):
+    /// [`Self::create_world_habitat`] with the manager's own map size and zoo entrance.
+    pub fn create_world_habitat_from_fields(&self) {
+        self.create_world_habitat(self.map_size_x, self.map_size_y, self.zoo_entrance_x as i32, self.zoo_entrance_y as i32)
+    }
+
     /// Ports `ZTHabitatMgr::createWorldHabitat(x, y, entrance_x, entrance_y)` (`CREATE_WORLD_HABITAT_1`,
-    /// `0x0058e607`, `RET 0x10`; the argument-less `_0` just forwards the manager's own four fields and stays
-    /// vanilla):
+    /// `0x0058e607`, `RET 0x10`):
     /// 1. Resizes the tile-ownership grid (`this+0x28`, see [`Self::get_habitat_cell_addr`]) to `map_y` columns
     ///    of `map_x` zeroed `0x28`-byte cells ([`crate::std_vectors::cell_columns_resize`], then
     ///    [`crate::std_vectors::cells_resize`] per column). The fill cell's tenth dword (`+0x24`, the visited byte) is

@@ -1194,6 +1194,10 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTHABITAT_CREATE_NAME_MATCHES_REAL_LIVE", run: tests::zthabitat_lifecycle::run_habitat_create_name_matches_real_live_test },
             RegisteredTest { name: "ZTHABITAT_CONSTRUCTOR_MATCHES_REAL_LIVE", run: tests::zthabitat_lifecycle::run_habitat_constructor_matches_real_live_test },
             RegisteredTest {
+                name: "ZTHABITATMGR_CREATE_WORLD_HABITAT_FROM_FIELDS_LIVE",
+                run: tests::zthabitat_lifecycle::run_zthabitatmgr_create_world_habitat_from_fields_live_test,
+            },
+            RegisteredTest {
                 name: "ZTHABITATMGR_CREATE_WORLD_HABITAT_GRID_RESIZE_LIVE",
                 run: tests::zthabitat_lifecycle::run_zthabitatmgr_create_world_habitat_grid_resize_live_test,
             },

@@ -32,6 +32,8 @@ use openzt_detour::generated::{
     msvc_std_tree36::{CLEAR as TREE36_CLEAR, OPERATOR_INDEX as TREE36_INDEX},
     msvc_std_tree40::TREE40_CTOR,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+    zthabitat::{SPECIES_SUITABILITY_CACHE_ALLOC, SPECIES_SUITABILITY_CACHE_CLEAR, SPECIES_SUITABILITY_CACHE_DTOR},
+    zthabitatsuitabilityrecord::CONSTRUCTOR as SUITABILITY_RECORD_CTOR,
 };
 use tracing::error;
 
@@ -49,6 +51,7 @@ use crate::std_vectors;
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_pool;
 use crate::vanilla_rbtree::{rb_int_map_insert, rb_tree_clear, rb_tree_destroy, walk_nodes};
+use crate::zthabitat::habitat::ZTHabitatSuitabilityRecord;
 use crate::zthabitat::suitability_cache_keys;
 
 const SEED_RVA: u32 = 0x0023_8060;
@@ -1079,6 +1082,111 @@ fn check_suitability_assigns(failures: &mut Vec<String>) -> usize {
     cases
 }
 
+/// The head allocation, head release and `clear` of `ZTHabitat`'s own suitability map.
+fn check_suitability_cache(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    let mut container = Box::new([0u32; 3]);
+    let container = container.as_mut_ptr() as u32;
+    let delete_head = |container: u32| unsafe { OPERATOR_DELETE.original()(get_from_memory(container)) };
+
+    let mut compare = |failures: &mut Vec<String>, label: &str, script: &dyn Fn(Pole) -> Vec<Vec<u32>>| {
+        let seen: Vec<Vec<Vec<u32>>> = POLES.iter().map(|&pole| script(pole)).collect();
+        if seen[0] != seen[1] || seen[0] != seen[2] {
+            failures.push(format!("{label}: vanilla {:x?}, port {:x?}, hooked {:x?}", seen[0], seen[1], seen[2]));
+        }
+        cases += 1;
+    };
+
+    compare(failures, "suitability head allocation", &|pole| {
+        for (offset, word) in [(0, 0xdead_beef_u32), (4, 0x11), (8, 0x22)] {
+            save_to_memory(container + offset, word);
+        }
+        let this = container as *const c_void;
+        let answered = match pole {
+            Pole::Vanilla => unsafe { SPECIES_SUITABILITY_CACHE_ALLOC.vanilla()(this, 0) as u32 },
+            Pole::Port => {
+                std_trees::alloc_suitability_head(container);
+                container
+            }
+            Pole::Hooked => unsafe { SPECIES_SUITABILITY_CACHE_ALLOC.hooked()(this, 0) as u32 },
+        };
+        let head: u32 = get_from_memory(container);
+        let log = vec![vec![u32::from(answered == container), u32::from(head != 0 && head != 0xdead_beef)], words(container + 4, 2)];
+        delete_head(container);
+        log
+    });
+
+    for with_head in [false, true] {
+        compare(failures, &format!("suitability head release, head present: {with_head}"), &|pole| {
+            let head = if with_head { unsafe { OPERATOR_NEW.original()(SUITABILITY_NODE_SIZE) as u32 } } else { 0 };
+            for (offset, word) in [(0, head), (4, 0x11), (8, 0x22)] {
+                save_to_memory(container + offset, word);
+            }
+            let this = container as *const c_void;
+            match pole {
+                Pole::Vanilla => unsafe { SPECIES_SUITABILITY_CACHE_DTOR.vanilla()(this) },
+                Pole::Port => std_trees::delete_suitability_head(container),
+                Pole::Hooked => unsafe { SPECIES_SUITABILITY_CACHE_DTOR.hooked()(this) },
+            }
+            vec![vec![u32::from(get_from_memory::<u32>(container) == head)], words(container + 4, 2)]
+        });
+    }
+
+    let clear = |pole: Pole| {
+        let this = container as *const c_void;
+        match pole {
+            Pole::Vanilla => unsafe { SPECIES_SUITABILITY_CACHE_CLEAR.vanilla()(this) },
+            Pole::Port => rb_tree_clear(container, SUITABILITY_NODE_SIZE),
+            Pole::Hooked => unsafe { SPECIES_SUITABILITY_CACHE_CLEAR.hooked()(this) },
+        }
+    };
+    for count in [0i32, 1, 2, 3, 7, 40] {
+        let keys: Vec<i32> = (0..count).map(|key| (key * 37) % 101 - 50).collect();
+        compare(failures, &format!("suitability clear of {count} keys"), &|pole| {
+            build_suitability(container, 0x5a, &keys, 0x4000_0004);
+            clear(pole);
+            let log = vec![dump_suitability(container)];
+            rb_tree_destroy(container, SUITABILITY_NODE_SIZE);
+            log
+        });
+    }
+    compare(failures, "suitability clear with a size of 0", &|pole| {
+        std_trees::construct_suitability_map(container, 0x5a);
+        let head: u32 = get_from_memory(container);
+        save_to_memory(head + 8, 0x1234u32);
+        clear(pole);
+        let log = vec![words(head + 4, 1), words(head + 8, 1), words(container + 4, 1)];
+        save_to_memory(head + 8, head);
+        delete_head(container);
+        log
+    });
+    cases
+}
+
+/// `ZTHabitatSuitabilityRecord`'s constructor over a dirty buffer with a guard word past the record.
+fn check_suitability_record_constructor(failures: &mut Vec<String>) -> usize {
+    let mut buffer = Box::new([0u32; 0x1d]);
+    let record = buffer.as_mut_ptr() as u32;
+    let seen: Vec<(bool, Vec<u32>)> = POLES
+        .iter()
+        .map(|&pole| {
+            for word in 0..0x1d {
+                save_to_memory(record + word * 4, 0xa5a5_a5a5u32);
+            }
+            let answered = match pole {
+                Pole::Vanilla => unsafe { SUITABILITY_RECORD_CTOR.vanilla()(record as *const u32) as u32 },
+                Pole::Port => ZTHabitatSuitabilityRecord::construct(record),
+                Pole::Hooked => unsafe { SUITABILITY_RECORD_CTOR.hooked()(record as *const u32) as u32 },
+            };
+            (answered == record, words(record, 0x1d))
+        })
+        .collect();
+    if seen[0] != seen[1] || seen[0] != seen[2] {
+        failures.push(format!("suitability record constructor: vanilla {:x?}, port {:x?}, hooked {:x?}", seen[0], seen[1], seen[2]));
+    }
+    1
+}
+
 pub(crate) fn run_std_trees_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "STD_TREES_DETOURS_ENABLED";
     let disabled: Vec<&'static str> = std_trees::live_support::detour_status()
@@ -1126,7 +1234,9 @@ pub(crate) fn run_std_trees_fixture_test(failure_log: &mut Option<std::fs::File>
     let assigned = check_suitability_assigns(&mut failures);
     let indexed = check_tree36_maps(&mut failures);
     let records = check_suitability_indexes(&mut failures);
-    let groups = [copies, constructed, torn_down, destroyed, fits, slides, moves, cleared, inserted, assigned, indexed, records];
+    let caches = check_suitability_cache(&mut failures);
+    let record_constructors = check_suitability_record_constructor(&mut failures);
+    let groups = [copies, constructed, torn_down, destroyed, fits, slides, moves, cleared, inserted, assigned, indexed, records, caches, record_constructors];
     if groups.contains(&0) {
         failures.push(format!("a group ran no cases: {groups:?}"));
     }

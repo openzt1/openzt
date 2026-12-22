@@ -17,9 +17,6 @@ use openzt_detour::generated::{
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
         ztfence::{MAKE_FENCE as ZTFENCE_MAKE_FENCE, MAKE_GATE as ZTFENCE_MAKE_GATE},
-        zthabitat::{
-            SPECIES_SUITABILITY_CACHE_ALLOC, SPECIES_SUITABILITY_CACHE_CLEAR, SPECIES_SUITABILITY_CACHE_DTOR,
-        },
         ztworldmgr::GET_STAFF_LIST as ZTWORLDMGR_GET_STAFF_LIST,
         ztshowinfo::{CONSTRUCTOR_1 as ZTSHOWINFO_CONSTRUCTOR, DESTRUCTOR_1 as ZTSHOWINFO_DESTRUCTOR},
         ztshowmgr::{REGISTER_SHOW, UNREGISTER_SHOW},
@@ -47,7 +44,7 @@ use crate::{
 };
 use super::mgr::zthabitatmgr::ZTHabitatMgr;
 use super::neighbour_store::{self, NeighbourSet};
-use crate::std_trees::{self, TREE36_NODE_SIZE};
+use crate::std_trees::{self, SUITABILITY_NODE_SIZE, TREE36_NODE_SIZE};
 use crate::vanilla_rbtree::{rb_erase_subtree, rb_tree_clear, rb_tree_destroy};
 use super::viewing_areas;
 
@@ -321,9 +318,15 @@ const _: () = assert!(std::mem::offset_of!(ZTHabitatSuitabilityRecord, need_rock
 const _: () = assert!(std::mem::offset_of!(ZTHabitatSuitabilityRecord, critical_water) == 0x6d);
 const _: () = assert!(std::mem::offset_of!(ZTHabitatSuitabilityRecord, pad_0x6e) == 0x6e);
 
-/// Matches `ZTHabitatSuitabilityRecord::ZTHabitatSuitabilityRecord`'s real body (confirmed live via
-/// Ghidra decompile): every field zero-inited unconditionally, the 22 flag `bool`s and `pad_0x6e`
-/// included.
+impl ZTHabitatSuitabilityRecord {
+    /// The constructor at `0x00446aeb`: zeroes every field, leaving the two padding bytes, and returns `this_addr`.
+    pub(crate) fn construct(this_addr: u32) -> u32 {
+        unsafe { std::ptr::write_bytes(this_addr as *mut u8, 0, offset_of!(ZTHabitatSuitabilityRecord, pad_0x6e)) };
+        this_addr
+    }
+}
+
+/// The constructor's values, with the padding bytes zeroed too.
 impl Default for ZTHabitatSuitabilityRecord {
     fn default() -> Self {
         // SAFETY: every field is a plain integer/float/bool/byte-array type - all-zero bytes is a valid
@@ -5443,15 +5446,12 @@ impl ZTHabitat {
     /// at `this_addr`; returns `this_addr`. `tile_ptr` is the seed tile (null for the world habitat, which
     /// [`Self::resize`] handles) and `is_world` becomes [`Self::unknown_flag_0x2c`].
     ///
-    /// The container constructors stay on vanilla: they allocate their sentinel nodes from vanilla's
-    /// freelist and [`Self::destruct`] frees them through vanilla. The stack arguments the decompile shows
-    /// as `&param_2`/`&local_a` are unused allocator-argument slots, passed as zero.
+    /// Every container's sentinel node comes from vanilla's allocator, and [`Self::destruct`] gives it back there.
     ///
     /// Order matters: `+0x2c` is set before [`Self::create_name`] reads it, and [`Self::resize`] runs
     /// (through the final vtable) before [`Self::set_dirty_characteristics`] and `create_name`. Real vanilla
     /// first installs `BFEventListenerInterface`'s vtable, then the habitat vtable once the containers exist.
     pub fn construct(this_addr: u32, tile_ptr: u32, is_world: bool) -> u32 {
-        let junk_arg = 0u32;
         save_to_memory(this_addr, VTABLE_EVENT_LISTENER_PTR);
         save_to_memory(this_addr + 0x4, 0u32);
         for tree_offset in [0x8u32, 0x14, 0x20] {
@@ -5472,9 +5472,7 @@ impl ZTHabitat {
             save_to_memory(this_addr + offset, 0u32);
         }
 
-        Self::init_tree_header(this_addr + 0x148, is_world, |cache| unsafe {
-            SPECIES_SUITABILITY_CACHE_ALLOC.original()(cache as *const std::ffi::c_void, junk_arg);
-        });
+        Self::init_tree_header(this_addr + 0x148, is_world, std_trees::alloc_suitability_head);
 
         for offset in [0x154u32, 0x158, 0x15c] {
             save_to_memory(this_addr + offset, 0u32);
@@ -7107,9 +7105,8 @@ impl ZTHabitat {
     /// boundary tile-pair; clear the show neighbours; then free every container the constructor
     /// allocated, each back to the `PoolAlloc` size class vanilla uses.
     ///
-    /// The container frees go through [`Self::free_pool_block`]/real vanilla's own container destructors
-    /// (`~vector<T>`, `~list<uint>`, `~basic_string`, the species-suitability cache and `tree36::clear`),
-    /// which are un-detoured, so every allocation stays on vanilla's allocator.
+    /// The container frees go through [`Self::free_pool_block`] and the ported container destructors, so every
+    /// allocation stays on vanilla's allocator.
     pub fn destruct(&self) {
         let self_addr = self as *const Self as u32;
         #[cfg(feature = "reimplementation-tests")]
@@ -7144,13 +7141,11 @@ impl ZTHabitat {
 
         rb_tree_destroy(self_addr + 0x16c, TREE36_NODE_SIZE);
         support::remove_suitability_cache(self_addr + 0x148);
-        unsafe {
-            crate::vanilla_string::free_buffer(self_addr + 0x154);
-            SPECIES_SUITABILITY_CACHE_CLEAR.original()((self_addr + 0x148) as *const std::ffi::c_void);
-            SPECIES_SUITABILITY_CACHE_DTOR.original()((self_addr + 0x148) as *const std::ffi::c_void);
-            for vector_offset in [0x13c, 0x78, 0x6c, 0x60] {
-                crate::std_vectors::free_buffer(self_addr + vector_offset, crate::std_vectors::WORD_SIZE);
-            }
+        crate::vanilla_string::free_buffer(self_addr + 0x154);
+        rb_tree_clear(self_addr + 0x148, SUITABILITY_NODE_SIZE);
+        std_trees::delete_suitability_head(self_addr + 0x148);
+        for vector_offset in [0x13c, 0x78, 0x6c, 0x60] {
+            crate::std_vectors::free_buffer(self_addr + vector_offset, crate::std_vectors::WORD_SIZE);
         }
         // `+0x54` (8-byte pairs), `+0x48` (vanilla's boundary-pair vector) and `+0x34` (vanilla's viewing-area
         // vector) free by capacity; the latter two are never allocated by the port.
