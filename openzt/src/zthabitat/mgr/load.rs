@@ -34,7 +34,7 @@ use openzt_detour::generated::{
         DRAIN as ZTTANKEXHIBIT_DRAIN, FILL as ZTTANKEXHIBIT_FILL, SET_TANK_HEIGHT as ZTTANKEXHIBIT_SET_TANK_HEIGHT,
         SET_WATER_LEVEL as ZTTANKEXHIBIT_SET_WATER_LEVEL, SET_WATER_PURITY as ZTTANKEXHIBIT_SET_WATER_PURITY,
     },
-    ztshowinfo::{CONSTRUCTOR_0 as ZTSHOWINFO_COPY_CONSTRUCTOR, CONSTRUCTOR_1 as ZTSHOWINFO_CONSTRUCTOR, DESTRUCTOR_0 as ZTSHOWINFO_DESTRUCTOR_0},
+    ztshowinfo::CONSTRUCTOR_0 as ZTSHOWINFO_COPY_CONSTRUCTOR,
     ztshowmgr::GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO,
 };
 
@@ -43,6 +43,7 @@ use crate::{
     globals::{get_module_base, globals},
     util::{get_from_memory, ref_from_memory, save_to_memory},
     write_live,
+    ztshowinfo::{construct_show_info, destruct_show_info},
     zthabitat::{
         habitat::ZTHabitat,
         support::{
@@ -83,7 +84,7 @@ fn free_name_buffer(record: u32) {
 }
 
 fn destroy_temp_record(record: u32) {
-    unsafe { ZTSHOWINFO_DESTRUCTOR_0.original()((record + OFFSET_SHOW_INFO) as *const u32) };
+    destruct_show_info(record + OFFSET_SHOW_INFO);
     free_name_buffer(record);
 }
 
@@ -138,10 +139,8 @@ pub fn destroy_loaded_records(base: u32) {
     let end: u32 = get_from_memory(base + RVA_LOADED_HABITAT_RECORDS_END);
     let mut record = begin;
     while record != end {
-        unsafe {
-            ZTSHOWINFO_DESTRUCTOR_0.original()((record + OFFSET_SHOW_INFO) as *const u32);
-            crate::vanilla_string::free_buffer(record + OFFSET_NAME);
-        }
+        destruct_show_info(record + OFFSET_SHOW_INFO);
+        crate::vanilla_string::free_buffer(record + OFFSET_NAME);
         record += LOADED_HABITAT_RECORD_SIZE;
     }
     save_to_memory::<u32>(base + RVA_LOADED_HABITAT_RECORDS_END, begin);
@@ -177,10 +176,8 @@ fn push_record(record: u32) {
 
     let mut old = begin;
     while old != end {
-        unsafe {
-            ZTSHOWINFO_DESTRUCTOR_0.original()((old + OFFSET_SHOW_INFO) as *const u32);
-            crate::vanilla_string::free_buffer(old + OFFSET_NAME);
-        }
+        destruct_show_info(old + OFFSET_SHOW_INFO);
+        crate::vanilla_string::free_buffer(old + OFFSET_NAME);
         old += LOADED_HABITAT_RECORD_SIZE;
     }
     if begin != 0 {
@@ -327,7 +324,7 @@ impl ZTHabitatMgr {
         for _ in 0..record_count.max(0) {
             let mut buffer = RecordBuffer([0; LOADED_HABITAT_RECORD_SIZE as usize]);
             let record = buffer.0.as_mut_ptr() as u32;
-            unsafe { ZTSHOWINFO_CONSTRUCTOR.original()((record + OFFSET_SHOW_INFO) as *const u32) };
+            construct_show_info(record + OFFSET_SHOW_INFO);
 
             let record_ok = read_record(record, file, version, current_date);
             if record_ok {

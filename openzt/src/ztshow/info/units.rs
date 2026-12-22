@@ -2,7 +2,6 @@ use openzt_detour::generated::{
     bfworldmgr::{GET_ENTITY, GET_TYPE, GET_UNIT},
     poolalloc::{self, ALLOCATE as ALLOCATE_UNIT_ARRAY},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-    ztshowscript::CONSTRUCTOR as ZTSHOW_SCRIPT_CONSTRUCTOR,
     ztui_showpanel::FORCE_UPDATE,
 };
 
@@ -276,7 +275,7 @@ pub fn create_default_script(this: u32, unit_type_id: u32) -> u32 {
     if alloc == 0 {
         return 0;
     }
-    let script_ptr = unsafe { ZTSHOW_SCRIPT_CONSTRUCTOR.original()(alloc as *const u32, unit_type_id, true) } as u32;
+    let script_ptr = super::super::script::construct_script(alloc, unit_type_id, true);
     if script_ptr == 0 {
         return 0;
     }

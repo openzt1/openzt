@@ -92,7 +92,6 @@ use openzt_detour::generated::{
     uilistboxitem::DISABLE,
     ztshowinfo::{CREATE_DEFAULT_SCRIPT, VALIDATE_TRICK},
     ztshowmgr::GET_SHOW_INFO,
-    ztshowscript::CONSTRUCTOR as ZTSHOW_SCRIPT_CONSTRUCTOR,
     ztui_showpanel::{FILL_TRICK_LISTS, RECALC_SHOW_STATS},
 };
 use openzt_detour_macro::detour_mod;
@@ -504,11 +503,8 @@ pub(crate) fn validate_trick(show_info: u32, real_item_ptr: u32) -> bool {
 }
 
 /// Reimplementation of `_copyListToScript` (real name `copyListToScript`, the show-editor's "apply"
-/// handler), per `_copyListToScript.c`/`.asm`. Resolves (or constructs, via the real, un-detoured
-/// `ZTShowScript::ZTShowScript` ctor - which itself calls through to Stage 1's real `REGISTER_SCRIPT`
-/// detour, see `ztshowscriptmgr.rs`'s own doc comment on why that's safe, confirmed live by
-/// `reimplementation_tests`'s `ZTSHOWSCRIPT_CTOR_REGISTRATION_LIVE` test) the unit type's *pending*
-/// script id, clears it (`crate::ztshowscriptmgr::clear_all`, not the detoured FFI path - this module
+/// handler), per `_copyListToScript.c`/`.asm`. Resolves (or constructs, via
+/// [`crate::ztshowscriptmgr::construct_script`], which registers it) the unit type's *pending* script id, clears it (`crate::ztshowscriptmgr::clear_all`, not the detoured FFI path - this module
 /// already has the resolved store id/handle in hand), then walks the "assigned tricks" UI listbox
 /// (`0x2b6b`, via the real `UIListBox::getItem`, looping until it returns `0` - confirmed via the mac
 /// `UIListBox::getItem` decompile to bounds-check and return `0` past the end, sidestepping the need to
@@ -538,7 +534,7 @@ pub fn copy_list_to_script() -> u32 {
         if alloc == 0 {
             return 0;
         }
-        let ctor_ptr = unsafe { ZTSHOW_SCRIPT_CONSTRUCTOR.original()(alloc as *const u32, unit_type_id, true) } as u32;
+        let ctor_ptr = crate::ztshowscriptmgr::construct_script(alloc, unit_type_id, true);
         if ctor_ptr == 0 {
             return 0;
         }

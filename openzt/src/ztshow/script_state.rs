@@ -248,7 +248,7 @@ pub fn create_show_script_state(show: u32, key: u32) -> u32 {
     save_to_memory(value + 0x8, key);
     save_to_memory(value + 0xc, 0xffffu16);
 
-    let node = link_new_state_node(header, key, plan);
+    let node = link_new_state_node(show + 0x34, key, plan);
     save_to_memory(node + 0x14, value);
     0
 }

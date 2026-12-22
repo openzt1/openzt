@@ -1808,8 +1808,9 @@ pub(crate) fn run_ztshowinfo_update_from_load_live_test(failure_log: &mut Option
     let real_dest = ztshowinfo_live_support::build_standalone_show_info_via_real_ctor();
     let real_source = ztshowinfo_live_support::build_standalone_show_info_via_real_ctor();
 
-    fn state_header(show_info: u32) -> u32 {
-        get_from_memory::<u32>(show_info + 0x38)
+    /// The script-state map (`{header, size}`) of a `ZTShowInfo`'s embedded `ZTShow`.
+    fn state_map(show_info: u32) -> u32 {
+        show_info + 0x38
     }
 
     const SOURCE_PENDING_KEY: u32 = 0x5555;
@@ -1829,14 +1830,14 @@ pub(crate) fn run_ztshowinfo_update_from_load_live_test(failure_log: &mut Option
         let value = unsafe { OPERATOR_NEW.original()(0x14) } as u32;
         save_to_memory(value, 0u32);
         save_to_memory(value + 0x8, 0x99u32);
-        let state_node = ztshowstate::find_or_insert_state_node(state_header(source), SOURCE_STATE_KEY);
+        let state_node = ztshowstate::find_or_insert_state_node(state_map(source), SOURCE_STATE_KEY);
         save_to_memory(state_node + 0x14, value);
     }
 
     for dest in [rust_dest, real_dest] {
         let old_value = unsafe { OPERATOR_NEW.original()(0x14) } as u32;
         save_to_memory(old_value, 0u32);
-        let old_node = ztshowstate::find_or_insert_state_node(state_header(dest), DEST_STALE_STATE_KEY);
+        let old_node = ztshowstate::find_or_insert_state_node(state_map(dest), DEST_STALE_STATE_KEY);
         save_to_memory(old_node + 0x14, old_value);
     }
 
@@ -1893,7 +1894,7 @@ pub(crate) fn run_ztshowinfo_update_from_load_live_test(failure_log: &mut Option
     }
 
     fn state_keys(show_info: u32) -> Vec<u32> {
-        let header = state_header(show_info);
+        let header: u32 = get_from_memory(state_map(show_info));
         let root = get_from_memory::<u32>(header + 0x4);
         let mut nodes = Vec::new();
         ztshowstate::collect_tree_nodes(root, &mut nodes);
@@ -1911,16 +1912,14 @@ pub(crate) fn run_ztshowinfo_update_from_load_live_test(failure_log: &mut Option
         failures.push(format!("script-state tree should contain source's own key {SOURCE_STATE_KEY:#x}, got {rust_keys:?}"));
     }
 
-    let rust_state_header = state_header(rust_dest);
-    let real_state_header = state_header(real_dest);
-    let rust_state_node = ztshowstate::find_or_insert_state_node(rust_state_header, SOURCE_STATE_KEY);
-    let real_state_node = ztshowstate::find_or_insert_state_node(real_state_header, SOURCE_STATE_KEY);
+    let rust_state_node = ztshowstate::find_or_insert_state_node(state_map(rust_dest), SOURCE_STATE_KEY);
+    let real_state_node = ztshowstate::find_or_insert_state_node(state_map(real_dest), SOURCE_STATE_KEY);
     let rust_value_ptr = get_from_memory::<u32>(rust_state_node + 0x14);
     let real_value_ptr = get_from_memory::<u32>(real_state_node + 0x14);
     if rust_value_ptr == 0 || real_value_ptr == 0 {
         failures.push("expected a cloned script-state value object on both poles".to_string());
     } else {
-        let rust_source_node = ztshowstate::find_or_insert_state_node(state_header(rust_source), SOURCE_STATE_KEY);
+        let rust_source_node = ztshowstate::find_or_insert_state_node(state_map(rust_source), SOURCE_STATE_KEY);
         let rust_source_value = get_from_memory::<u32>(rust_source_node + 0x14);
         if rust_value_ptr == rust_source_value {
             failures.push("dest's cloned value must not alias source's own value pointer".to_string());

@@ -235,10 +235,9 @@ pub fn update_from_load(this: u32, source: u32) {
     let source_state_root = get_from_memory::<u32>(source_state_header + 0x4);
     let mut source_state_nodes = Vec::new();
     super::super::state::collect_tree_nodes(source_state_root, &mut source_state_nodes);
-    let dest_state_header = get_from_memory::<u32>(dest_state + 0x1c);
     for source_state_node in source_state_nodes {
         let key = get_from_memory::<u32>(source_state_node + 0x10);
-        let dest_state_node = super::super::state::find_or_insert_state_node(dest_state_header, key);
+        let dest_state_node = super::super::state::find_or_insert_state_node(dest_state + 0x1c, key);
         let source_value = get_from_memory::<u32>(source_state_node + 0x14);
         let new_value = clone_script_state_value(source_value);
         save_to_memory(dest_state_node + 0x14, new_value);

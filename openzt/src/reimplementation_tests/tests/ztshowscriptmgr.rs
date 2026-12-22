@@ -376,7 +376,7 @@ pub(crate) fn run_ztshowscript_ctor_registration_live_test(failure_log: &mut Opt
 
     const SCRIPT_TYPE: u32 = 0x7ace;
     let alloc = unsafe { standalone::OPERATOR_NEW.original()(0x14) } as u32;
-    let ctor_ptr = unsafe { ZTSHOWSCRIPT_CONSTRUCTOR.original()(alloc as *const u32, SCRIPT_TYPE, true) } as u32;
+    let ctor_ptr = unsafe { ZTSHOWSCRIPT_CONSTRUCTOR.vanilla()(alloc as *const u32, SCRIPT_TYPE, true) } as u32;
 
     let mut fail_flag = false;
     if ctor_ptr == 0 {

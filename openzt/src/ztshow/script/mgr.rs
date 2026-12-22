@@ -5,6 +5,13 @@ use std::{
 
 use openzt_detour::generated::standalone::WRITE_BYTES_TO_FILE;
 
+use crate::{
+    globals::{get_module_base, globals},
+    util::{get_from_memory, save_to_memory},
+    vanilla_list::{self, WORD_NODE_SIZE},
+    vanilla_rbtree::rb_tree_destroy,
+};
+
 use super::{
     item::{GET_ITEM_BY_TRICK_ID_POOL, GET_ITEM_POOL, ItemSnapshot, ShowScriptItem, ZTShowScriptItemRaw},
     script::{
@@ -12,6 +19,49 @@ use super::{
         ShowScriptData,
     },
 };
+
+const RVA_SHOW_SCRIPT_VTABLE: u32 = 0x0023_55e4;
+const RVA_SHOW_SCRIPT_MGR_VTABLE: u32 = 0x0023_0d28;
+/// Node size of the script manager's (empty, vanilla-layout) id map.
+const SCRIPT_MAP_NODE_SIZE: u32 = 0x18;
+
+/// Ports `ZTShowScript`'s constructor (`0x0059f837`) over the `0x14`-byte object at `this`: no id, the unit type,
+/// an empty item list, and registration with the show manager when `register` is set and one exists. Items live
+/// in the Rust store, so the list stays empty.
+pub fn construct_script(this: u32, script_type: u32, register: bool) -> u32 {
+    save_to_memory(this + 0x4, 0u16);
+    save_to_memory(this + 0x8, 0xffff_ffffu32);
+    save_to_memory(this + 0xc, script_type);
+    vanilla_list::construct(this + 0x10, WORD_NODE_SIZE);
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_SCRIPT_VTABLE);
+    if register && !globals().ztshowmgr_ptr().is_null() {
+        register_script_object(this);
+    }
+    this
+}
+
+/// `ZTShowScriptMgr::registerScript` over a script object: assigns the next id, writes it to the object's `+0x4`
+/// and returns `1`, or `0` for a null object.
+pub fn register_script_object(script: u32) -> u32 {
+    if script == 0 {
+        return 0;
+    }
+    match register_script(script, get_from_memory(script + 0xc)) {
+        Some(id) => {
+            save_to_memory::<u16>(script + 4, id);
+            1
+        }
+        None => 0,
+    }
+}
+
+/// Ports `~ZTShowScriptMgr` (`0x0057dd6c`) over a vanilla-layout manager at `this`: empties the script store, then
+/// releases the id map's nodes and head.
+pub fn destruct_script_mgr(this: u32) {
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_SCRIPT_MGR_VTABLE);
+    clear_all_scripts();
+    rb_tree_destroy(this + 0x4, SCRIPT_MAP_NODE_SIZE);
+}
 
 #[derive(Default)]
 pub(crate) struct ShowScriptMgrState {

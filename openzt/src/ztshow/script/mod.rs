@@ -16,7 +16,7 @@ pub fn init() {
 mod ztshowscriptmgr_detours {
     use openzt_detour::generated::{
         ztshowscript::SAVE as SAVE_SCRIPT_OLD,
-        ztshowscriptmgr::{CLEAR_ALL_SCRIPTS, GET_SCRIPT, LOAD, REGISTER_SCRIPT, SAVE, UNREGISTER_SCRIPT},
+        ztshowscriptmgr::{CLEAR_ALL_SCRIPTS, DESTRUCTOR, GET_SCRIPT, LOAD, REGISTER_SCRIPT, SAVE, UNREGISTER_SCRIPT},
     };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
@@ -27,17 +27,13 @@ mod ztshowscriptmgr_detours {
 
         #[detour(REGISTER_SCRIPT)]
         unsafe extern "thiscall" fn register_script(_this: *const u32, script: *const u32) -> u32 {
-            if script.is_null() {
-                return 0;
-            }
-            let script_type = crate::util::get_from_memory::<u32>(script as u32 + 0xc);
-            match super::super::mgr::register_script(script as u32, script_type) {
-                Some(id) => {
-                    crate::util::save_to_memory::<u16>(script as u32 + 4, id);
-                    1
-                }
-                None => 0,
-            }
+            super::super::mgr::register_script_object(script as u32)
+        }
+
+        #[detour(DESTRUCTOR)]
+        unsafe extern "thiscall" fn destructor(this: *const u32) -> *const u32 {
+            super::super::mgr::destruct_script_mgr(this as u32);
+            this
         }
 
         #[detour(SAVE)]
@@ -76,16 +72,26 @@ mod ztshowscriptmgr_detours {
             error!("Failed to initialise ztshowscriptmgr detours: {e:?}");
         }
     }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(super) fn detour_status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
 }
 
 mod ztshowscript_detours {
-    use openzt_detour::generated::ztshowscript::{ADD_ITEM, CLEAR_ALL, GET_ITEM, GET_ITEM_BY_TRICK_ID, LOAD, REMOVE_ITEM, SIZE};
+    use openzt_detour::generated::ztshowscript::{ADD_ITEM, CLEAR_ALL, CONSTRUCTOR, GET_ITEM, GET_ITEM_BY_TRICK_ID, LOAD, REMOVE_ITEM, SIZE};
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
     #[detour_mod]
     mod detours {
         use super::*;
+
+        #[detour(CONSTRUCTOR)]
+        unsafe extern "thiscall" fn constructor(this: *const u32, script_type: u32, register: bool) -> *const u32 {
+            super::super::mgr::construct_script(this as u32, script_type, register) as *const u32
+        }
 
         #[detour(SIZE)]
         unsafe extern "thiscall" fn size(this: *const u32) -> i32 {
@@ -135,11 +141,22 @@ mod ztshowscript_detours {
             error!("Failed to initialise ztshowscript detours: {e:?}");
         }
     }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(super) fn detour_status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
 }
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     use super::*;
+
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        let mut status = super::ztshowscriptmgr_detours::detour_status();
+        status.extend(super::ztshowscript_detours::detour_status());
+        status
+    }
 
     pub(crate) fn reset_state() {
         clear_all_scripts();

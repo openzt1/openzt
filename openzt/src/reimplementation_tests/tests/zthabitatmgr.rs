@@ -14570,7 +14570,7 @@ fn destroy_loaded_records_from(first: u32, base: u32) {
     let mut record = new_end;
     while record < end {
         unsafe {
-            SHOWINFO_DTOR.original()((record + 0x60) as *const u32);
+            SHOWINFO_DTOR.vanilla()((record + 0x60) as *const u32);
             STRING_DTOR.vanilla()((record + 0x8) as *const std::ffi::c_void);
         }
         record += LOADED_HABITAT_RECORD_SIZE;

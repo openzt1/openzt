@@ -6,10 +6,10 @@ use std::{
 
 use crate::bfconfigfile;
 use crate::globals::get_module_base;
-use crate::util::get_from_memory;
+use crate::util::{get_from_memory, save_to_memory};
 use crate::write_live;
-use openzt_detour::generated::standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE};
-use openzt_detour::generated::ztshow::CLEAR_SHOW_SCRIPT_STATES;
+use openzt_detour::generated::standalone::{DEALLOCATE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE};
+use crate::vanilla_rbtree::rb_tree_destroy;
 use openzt_detour::generated::ztshowscriptmgr::{LOAD as ZTSHOWSCRIPTMGR_LOAD, SAVE as ZTSHOWSCRIPTMGR_SAVE};
 
 pub(crate) const GLOBAL_ZTAPP_RVA: u32 = 0x00638154 - 0x400000;
@@ -17,6 +17,8 @@ pub(crate) const SHOW_ID_COUNTER_RVA: u32 = 0x0063e480 - 0x400000;
 pub(crate) const ZTSHOWMGR_VTABLE_RVA: u32 = 0x00635120 - 0x400000;
 pub(crate) const ZTSHOWSCRIPTMGR_VTABLE_RVA: u32 = 0x00630d28 - 0x400000;
 const BFMGR_VTABLE_RVA: u32 = 0x006355c0 - 0x400000;
+/// Node size of the manager's (empty, vanilla-layout) registered-show map.
+const SHOW_MAP_NODE_SIZE: u32 = 0x18;
 
 /// Every manager the Rust `create` detour built; its destructor detour frees only these through `Box`.
 pub(crate) static SHOW_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTShowMgr");
@@ -129,6 +131,24 @@ impl ZTShowMgr {
         write_live!(self, vtable, get_module_base("zoo.exe") as u32 + BFMGR_VTABLE_RVA);
     }
 
+    /// Ports `~ZTShowMgr` (`0x57dd9d`) for a manager whose maps are vanilla freelist nodes: the embedded
+    /// `ZTShowScriptMgr`, this manager's map, `BFMgr`'s vtable, and `operator delete` when `delete_flag & 1`.
+    pub(crate) fn destruct_vanilla_layout(this: u32, delete_flag: u32) {
+        let base = get_module_base("zoo.exe") as u32;
+        save_to_memory(this, base + ZTSHOWMGR_VTABLE_RVA);
+        crate::ztshow::script::mgr::destruct_script_mgr(this + 0x34);
+        rb_tree_destroy(this + 0x28, SHOW_MAP_NODE_SIZE);
+        save_to_memory(this, base + BFMGR_VTABLE_RVA);
+        if delete_flag & 1 != 0 {
+            unsafe { OPERATOR_DELETE.original()(this) };
+        }
+    }
+
+    /// `ZTShowMgr::registerScript` (`0x46e89c`), which forwards to the embedded `ZTShowScriptMgr`.
+    pub fn register_script(script: u32) -> u32 {
+        crate::ztshow::script::mgr::register_script_object(script)
+    }
+
     pub fn init_show_params(&self) -> u32 {
         write_live!(self, threshold_a, 0);
         write_live!(self, threshold_b, 3);
@@ -201,7 +221,7 @@ impl ZTShowMgr {
         if clear {
             let target = if id != 0 { Self::get_show_info(id) } else { show as u32 };
             if target != 0 {
-                unsafe { CLEAR_SHOW_SCRIPT_STATES.hooked()((target + 0x4) as *const u32) };
+                crate::ztshow::clear_show_script_states(target + 0x4);
             }
         }
         lock_show_store().registered_shows.remove(&effective_id);

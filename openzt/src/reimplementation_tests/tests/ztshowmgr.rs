@@ -1715,8 +1715,9 @@ pub(crate) fn run_ztshowmgr_is_show_script_done_test(failure_log: &mut Option<st
 /// no Rust-owned behavior for it to reach (see the implementation plan doc's "Composition with
 /// ZTShowScriptMgr" section).
 ///
-/// These three outer addresses are never detoured anywhere in the repo, so `.original()` on them
-/// is always safe here and correctly routes through vanilla into the (hooked) inner address.
+/// `UNREGISTER_SCRIPT` and `GET_SCRIPT` are not detoured, so `.original()` on them routes through vanilla into
+/// the (hooked) inner address. `REGISTER_SCRIPT` is, so its vanilla body is reached with `.vanilla()` and the port
+/// with `.hooked()`.
 pub(crate) fn run_ztshowmgr_register_unregister_get_script_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSHOWMGR_REGISTER_UNREGISTER_GET_SCRIPT";
 
@@ -1740,17 +1741,23 @@ pub(crate) fn run_ztshowmgr_register_unregister_get_script_test(failure_log: &mu
 
     const SCRIPT_TYPE: u32 = 0x1357;
     let alloc = unsafe { standalone::OPERATOR_NEW.original()(0x14) } as u32;
-    let script_ptr = unsafe { ZTSHOWSCRIPT_CONSTRUCTOR.original()(alloc as *const u32, SCRIPT_TYPE, false) } as u32;
+    let script_ptr = unsafe { ZTSHOWSCRIPT_CONSTRUCTOR.vanilla()(alloc as *const u32, SCRIPT_TYPE, false) } as u32;
     if script_ptr == 0 {
         failures.push("ZTShowScript CONSTRUCTOR returned null".to_string());
     }
 
     // Null-show register: rejected before it ever reaches the embedded sub-object.
-    if unsafe { ZTSHOWMGR_REGISTER_SCRIPT.original()(mgr as *const u32, std::ptr::null()) } != 0 {
+    if unsafe { ZTSHOWMGR_REGISTER_SCRIPT.vanilla()(mgr as *const u32, std::ptr::null()) } != 0
+        || unsafe { ZTSHOWMGR_REGISTER_SCRIPT.hooked()(mgr as *const u32, std::ptr::null()) } != 0
+    {
         failures.push("REGISTER_SCRIPT(mgr, null) should return 0".to_string());
     }
 
-    if unsafe { ZTSHOWMGR_REGISTER_SCRIPT.original()(mgr as *const u32, script_ptr as *const u32) } != 1 {
+    if unsafe { ZTSHOWMGR_REGISTER_SCRIPT.hooked()(mgr as *const u32, script_ptr as *const u32) } != 1 {
+        failures.push("port REGISTER_SCRIPT(mgr, script) should return 1".to_string());
+    }
+    unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.original()(mgr as *const u32, script_ptr as *const u32) };
+    if unsafe { ZTSHOWMGR_REGISTER_SCRIPT.vanilla()(mgr as *const u32, script_ptr as *const u32) } != 1 {
         failures.push("REGISTER_SCRIPT(mgr, script) should return 1".to_string());
     }
 

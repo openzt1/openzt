@@ -8,9 +8,11 @@ use crate::{
     bfconfigfile::ini_compat,
     globals::{get_module_base, globals},
     util::{get_from_memory, save_to_memory},
+    vanilla_list::{self, WORD_NODE_SIZE},
+    vanilla_pool,
 };
 
-use super::{super::mgr::ztshowmgr::GLOBAL_ZTAPP_RVA, units::free_unit_array_buffer};
+use super::super::mgr::ztshowmgr::GLOBAL_ZTAPP_RVA;
 
 pub const PENDING_SCRIPT_NODE_SIZE: u32 = 0x48;
 
@@ -247,28 +249,24 @@ pub fn add_script(show_info: u32, unit_type_id: u32, new_script_id: u16) -> bool
     true
 }
 
+/// The per-unit-type map's subtree erase (`0x005aae1f`) with its node release (`0x005aad9a`): the right subtree,
+/// then the node's unit list and the node, then the left spine.
+fn erase_pending_subtree(mut node: u32) {
+    while node != 0 {
+        erase_pending_subtree(get_from_memory(node + 0xc));
+        let left = get_from_memory(node + 0x8);
+        vanilla_list::destroy(node + 0x18, WORD_NODE_SIZE);
+        vanilla_pool::free(node, PENDING_SCRIPT_NODE_SIZE);
+        node = left;
+    }
+}
+
 pub(crate) fn clear_pending_script_tree(this: u32) {
     let header = get_from_memory::<u32>(this + 0x44);
-    let root = get_from_memory::<u32>(header + 4);
-    let mut nodes = Vec::new();
-    collect_pending_script_nodes(root, &mut nodes);
-
-    for node in nodes {
-        let sentinel = get_from_memory::<u32>(node + 0x18);
-        if sentinel != 0 {
-            let mut cursor = get_from_memory::<u32>(sentinel);
-            while cursor != sentinel {
-                let next = get_from_memory::<u32>(cursor);
-                free_unit_array_buffer(cursor, 0xc);
-                cursor = next;
-            }
-            free_unit_array_buffer(sentinel, 0xc);
-        }
-        free_unit_array_buffer(node, 0x48);
-    }
-
-    save_to_memory(header + 4, 0u32);
+    erase_pending_subtree(get_from_memory(header + 4));
     save_to_memory(header + 8, header);
+    save_to_memory(header + 4, 0u32);
+    save_to_memory(header + 0xc, header);
     save_to_memory(this + 0x48, 0u32);
 }
 

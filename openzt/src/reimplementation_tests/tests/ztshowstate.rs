@@ -172,14 +172,12 @@ pub(crate) fn run_ztshowstate_save_load_roundtrip_test(failure_log: &mut Option<
     save_to_memory(source + 0x10, 0x2000u32);
     save_to_memory(source + 0x14, 0x3000u32);
     save_to_memory(source + 0x18, 0x4000u32);
-    save_to_memory(source + 0x20, 2u32);
 
-    let header = get_from_memory::<u32>(source + 0x1c);
     let value_a = make_script_state_value(0x4242, 101, 5, [0, 1, 0, 0, 1, 0]);
     let value_b = make_script_state_value(0x4242, 202, 0xffff, [1, 0, 0, 0, 0, 1]);
-    let node_a = ztshowstate::find_or_insert_state_node(header, 101);
+    let node_a = ztshowstate::find_or_insert_state_node(source + 0x1c, 101);
     save_to_memory(node_a + 0x14, value_a);
-    let node_b = ztshowstate::find_or_insert_state_node(header, 202);
+    let node_b = ztshowstate::find_or_insert_state_node(source + 0x1c, 202);
     save_to_memory(node_b + 0x14, value_b);
 
     let dummy_file: u32 = 0;

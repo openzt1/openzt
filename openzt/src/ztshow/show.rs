@@ -3,8 +3,9 @@ use openzt_detour::generated::{
     bfworldmgr::{GET_TYPE, GET_UNIT},
     zthabitat::PLAY_SHOW_START_SOUND,
     ztshow::{
-        CALCULATE_PERCENT_ADJUSTMENT, CHECK_SCRIPT, CLEAR_SHOW_SCRIPT_STATES, DO_CURRENT_ITEM, DO_KEEPER_EVENT_0, DO_TRICK_EVENT,
-        GATHER_UNITS, GET_SHOW_SCRIPT_STATE, REINIT, RESOLVE_NEXT_SCHEDULED_SCRIPT_ID, START, STOP_0, VALIDATE, VALIDATE_ITEM,
+        CALCULATE_PERCENT_ADJUSTMENT, CHECK_SCRIPT, CLEAR_SHOW_SCRIPT_STATES, CONSTRUCTOR, DESTRUCTOR_0, DO_CURRENT_ITEM,
+        DO_KEEPER_EVENT_0, DO_TRICK_EVENT, GATHER_UNITS, GET_SHOW_SCRIPT_STATE, REINIT, RESOLVE_NEXT_SCHEDULED_SCRIPT_ID, START,
+        STOP_0, VALIDATE, VALIDATE_ITEM,
     },
     ztshowinfo::{GET_NUM_UNITS, GET_SHOW_UNIT_LIST, IS_STARTED, RECALCULATE_SCHEDULE, SEND_EVENT},
     ztshowmgr::GET_SHOW_INFO,
@@ -13,15 +14,70 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
-    globals::globals,
+    globals::{get_module_base, globals},
     util::{get_from_memory, save_to_memory},
+    vanilla_rbtree::rb_tree_destroy,
     ztmegatilemgr::entity_type_matches,
 };
 
-use super::info::remove_unit;
+use super::{
+    info::{gather_units, get_scheduled_show_script, remove_unit},
+    state::{construct_show_state, show_state_clear},
+};
 
 pub const RVA_SHOW_TRICK_TYPE_CHECK: u32 = 0x0023_86b0;
 pub const RVA_ANIMAL_TYPE_CHECK: u32 = 0x0023_8690;
+const RVA_SHOW_VTABLE: u32 = 0x0023_55a0;
+const RVA_SHOW_STATE_VTABLE: u32 = 0x0023_55b8;
+/// The embedded `ZTShowState` inside a `ZTShow`.
+const SHOW_STATE_OFFSET: u32 = 0x18;
+/// Node size of the script-state map.
+const STATE_MAP_NODE_SIZE: u32 = 0x18;
+
+/// Ports the constructor (`0x004cca2c`): no script, no `ZTShowInfo`, and an empty `ZTShowState`.
+pub fn construct_show(this: u32) -> u32 {
+    save_to_memory(this + 0x4, 0u16);
+    save_to_memory(this + 0x6, 0u16);
+    save_to_memory(this + 0x8, 0u32);
+    save_to_memory(this + 0xc, 0u32);
+    save_to_memory(this + 0x10, 0u32);
+    save_to_memory(this + 0x14, 0u32);
+    construct_show_state(this + SHOW_STATE_OFFSET);
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_VTABLE);
+    this
+}
+
+/// Ports the destructor (`0x004f28c3`): releases the script-state map and its head node. Like vanilla it leaves
+/// the `ZTShowScriptState` values to `clearShowScriptStates`.
+pub fn destruct_show(this: u32) {
+    let base = get_module_base("zoo.exe") as u32;
+    save_to_memory(this, base + RVA_SHOW_VTABLE);
+    save_to_memory(this + SHOW_STATE_OFFSET, base + RVA_SHOW_STATE_VTABLE);
+    rb_tree_destroy(this + SHOW_STATE_OFFSET + 0x1c, STATE_MAP_NODE_SIZE);
+}
+
+/// `ZTShow::clearShowScriptStates` (`0x0059f79e`).
+pub fn clear_show_script_states(this: u32) {
+    show_state_clear(this + SHOW_STATE_OFFSET);
+}
+
+/// `ZTShow::resolveNextScheduledScriptId` (`0x005a3dcc`): the script the owning `ZTShowInfo` has scheduled, or `0`
+/// without a show manager or a `ZTShowInfo`.
+pub fn resolve_next_scheduled_script_id(this: u32) -> u32 {
+    if globals().ztshowmgr_ptr().is_null() {
+        return 0;
+    }
+    let show_info = get_from_memory::<u32>(this + 0x10);
+    if show_info == 0 {
+        return 0;
+    }
+    get_scheduled_show_script(show_info) as u32
+}
+
+/// `ZTShow::gatherUnits` (`0x005a4519`): `true` when no unit of the show's type can be gathered.
+pub fn no_units_gathered(this: u32) -> bool {
+    !gather_units(get_from_memory(this + 0x10), get_from_memory(this + 0x8))
+}
 
 unsafe fn call_unit_vtable_u16_u16(unit_ptr: u32, slot_offset: u32, arg1: u16, arg2: u16) -> i32 {
     let vtable = get_from_memory::<u32>(unit_ptr);
@@ -187,7 +243,7 @@ pub fn validate_item(this: u32, index: u16) -> i32 {
 pub(crate) unsafe fn type_check(type_ptr: u32, type_check_arg_rva: u32) -> bool {
     let vtable = get_from_memory::<u32>(type_ptr);
     let check_fn = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
-    let arg = crate::globals::get_module_base("zoo.exe") as u32 + type_check_arg_rva;
+    let arg = get_module_base("zoo.exe") as u32 + type_check_arg_rva;
     check_fn(type_ptr, arg)
 }
 
@@ -318,7 +374,7 @@ pub fn calculate_percent_adjustment(this: u32) -> i32 {
 /// validation, `4` no script, `10` tank without water, otherwise `createShowScriptState`'s/`gatherUnits`'
 /// own non-zero code). `ZTShow::update` treats any non-zero value as "abort the show".
 pub fn start(this: u32) -> u32 {
-    let script_id = unsafe { RESOLVE_NEXT_SCHEDULED_SCRIPT_ID.original()(this as *const u32) as u16 };
+    let script_id = resolve_next_scheduled_script_id(this) as u16;
     let Some(script_type) = super::script::script_type_by_id(script_id) else { return 4 };
     if script_type == 0 {
         return 4;
@@ -346,7 +402,7 @@ pub fn start(this: u32) -> u32 {
     if validate(this, true) != 0 {
         return 2;
     }
-    unsafe { CLEAR_SHOW_SCRIPT_STATES.original()(this as *const u32) };
+    clear_show_script_states(this);
 
     let unit_type_for_list = get_from_memory::<u32>(this + 0x8);
     let list_ptr = unsafe { GET_SHOW_UNIT_LIST.hooked()(show_info as *const u32, unit_type_for_list) } as u32;
@@ -376,7 +432,7 @@ pub fn start(this: u32) -> u32 {
         node = next_node;
     }
 
-    if unsafe { GATHER_UNITS.original()(this as *const u32) } {
+    if no_units_gathered(this) {
         return 1;
     }
     save_to_memory(this + 0x1e, 0u8);
@@ -393,6 +449,32 @@ pub fn start(this: u32) -> u32 {
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32) -> *const u32 {
+        construct_show(this as u32) as *const u32
+    }
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) -> *const u32 {
+        destruct_show(this as u32);
+        this
+    }
+
+    #[detour(CLEAR_SHOW_SCRIPT_STATES)]
+    unsafe extern "thiscall" fn clear_show_script_states_detour(this: *const u32) {
+        clear_show_script_states(this as u32);
+    }
+
+    #[detour(RESOLVE_NEXT_SCHEDULED_SCRIPT_ID)]
+    unsafe extern "thiscall" fn resolve_next_scheduled_script_id_detour(this: *const u32) -> u32 {
+        resolve_next_scheduled_script_id(this as u32)
+    }
+
+    #[detour(GATHER_UNITS)]
+    unsafe extern "thiscall" fn gather_units_detour(this: *const u32) -> bool {
+        no_units_gathered(this as u32)
+    }
 
     #[detour(GET_SHOW_SCRIPT_STATE)]
     unsafe extern "thiscall" fn get_show_script_state_detour(this: *const u32, key: u32) -> u32 {
@@ -450,6 +532,10 @@ pub fn init() {
 pub(crate) mod live_support {
     use openzt_detour::generated::standalone::OPERATOR_NEW;
     use super::*;
+
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        super::detours::status()
+    }
 
     pub(crate) fn build_standalone_show_info() -> u32 {
         let show_info = unsafe { OPERATOR_NEW.original()(0xa8) } as u32;

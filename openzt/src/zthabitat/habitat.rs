@@ -18,7 +18,6 @@ use openzt_detour::generated::{
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
         ztfence::{MAKE_FENCE as ZTFENCE_MAKE_FENCE, MAKE_GATE as ZTFENCE_MAKE_GATE},
         ztworldmgr::GET_STAFF_LIST as ZTWORLDMGR_GET_STAFF_LIST,
-        ztshowinfo::{CONSTRUCTOR_1 as ZTSHOWINFO_CONSTRUCTOR, DESTRUCTOR_1 as ZTSHOWINFO_DESTRUCTOR},
         ztshowmgr::{REGISTER_SHOW, UNREGISTER_SHOW},
         ztui_showpanel::SET_EXHIBIT,
         ztcheat::RENAME_EXHIBIT as ZTCHEAT_RENAME_EXHIBIT,
@@ -7341,7 +7340,7 @@ impl ZTHabitat {
     }
 
     /// Ports `ZTHabitat::setIsShowExhibit` (vtable `+0x2c`, `ZTHabitat_setIsShowExhibit.c`): allocates
-    /// and constructs a real `ZTShowInfo` (`ztshowinfo::CONSTRUCTOR_1`), registers it with
+    /// and constructs a `ZTShowInfo` ([`ztshowinfo::construct_show_info`]), registers it with
     /// `GLOBAL_ZTShowMgr`. `REGISTER_SHOW`/`UNREGISTER_SHOW` are already detoured by `ztshowmgr.rs`
     /// (Stage 9), so this calls `.hooked()` rather than `.original()` - the correct call-through for an
     /// external caller of an address it doesn't itself own (see `ztshow.rs`'s own `GET_NUM_UNITS.hooked()`
@@ -7361,7 +7360,7 @@ impl ZTHabitat {
         }
 
         let alloc = unsafe { OPERATOR_NEW.original()(0xa8) } as u32;
-        let show_info = if alloc == 0 { 0 } else { unsafe { ZTSHOWINFO_CONSTRUCTOR.original()(alloc as *const u32) as u32 } };
+        let show_info = if alloc == 0 { 0 } else { ztshowinfo::construct_show_info(alloc) };
         write_live!(self, zt_show_info_ptr, show_info);
 
         let zt_show_mgr = globals().ztshowmgr_ptr() as *const u32;
@@ -7371,7 +7370,7 @@ impl ZTHabitat {
 
         let registered = unsafe { REGISTER_SHOW.hooked()(zt_show_mgr, show_info as *const u32, true) };
         if !registered {
-            unsafe { ZTSHOWINFO_DESTRUCTOR.original()(show_info as *const u32, 1) };
+            ztshowinfo::delete_show_info(show_info, 1);
             write_live!(self, zt_show_info_ptr, 0u32);
             return;
         }
@@ -7417,7 +7416,7 @@ impl ZTHabitat {
         let zt_show_mgr = globals().ztshowmgr_ptr() as *const u32;
         unsafe { UNREGISTER_SHOW.hooked()(zt_show_mgr, show_id, std::ptr::null(), true) };
 
-        unsafe { ZTSHOWINFO_DESTRUCTOR.original()(self.zt_show_info_ptr as *const u32, 1) };
+        ztshowinfo::delete_show_info(self.zt_show_info_ptr, 1);
         write_live!(self, zt_show_info_ptr, 0u32);
 
         teardown_sound(self.start_sound_ptr);
