@@ -47,7 +47,7 @@ def run_game(env_extra, folder, timeout):
     log, tsv = folder / "test.log", folder / "timings.tsv"
     for stale in (log, tsv):
         stale.unlink(missing_ok=True)
-    env = {**os.environ, "OPENZT_TEST_SHARDED": "1", "OPENZT_TEST_LOG": str(log), "OPENZT_TEST_TIMINGS": str(tsv),
+    env = {**os.environ, "OPENZT_TEST_SHARDED": "1", "OPENZT_TEST_NO_DRAW": "1", "OPENZT_TEST_LOG": str(log), "OPENZT_TEST_TIMINGS": str(tsv),
            "TEMP": str(folder / "tmp"), "TMP": str(folder / "tmp")}
     env.pop("OPENZT_TEST_ONLY", None)
     env.pop("OPENZT_TEST_SKIP", None)

@@ -34,30 +34,44 @@ GAME = Path(os.environ.get("OPENZT_GAME_DIR", r"C:\Program Files (x86)\Microsoft
 OUT = ROOT / "target" / "shards"
 BATTERY = ROOT / "openzt" / "src" / "reimplementation_tests" / "battery.rs"
 
-# Slow live-zoo tests that are independent of the rest: each passed run alone (with only the zoo load before it).
-HEAVY_LIVE = [
-    "ZTGOAL_ENGINE_TICK_LIVE",
-    "ZTHABITAT_SCENARIO_GOAL_EVAL06_MATCHES_REAL_LIVE",
-    "ZTSCENARIOMGR_BEGIN_SCENARIO_REAL_VS_PORT",
-    "ZTSCENARIOTRIGGERS_AVAILABILITY_REAL_VS_PORT",
-    "ZTSCENARIO_LOAD_DUMP_REAL_VS_PORT",
-    "ZTSCENARIOMGR_COMMON_SETUP_REAL_VS_PORT",
-    "ZTSCENERYSUBTYPES_TANK_FILTER_CHANGE_CHARACTERISTIC",
-    "BFSCRIPTMGR_PARSE_FUNCTION_REAL_DATA",
-]
-# Seconds a unit takes in a debug battery; replaced by measured values after every run.
-DEFAULT_WEIGHTS = {
+# Slow live-zoo tests that are independent of the rest: each passed run alone (with only the zoo load before it) and
+# logged the same detail as in the serial battery. The value is the seconds it takes in a debug battery, used until a
+# run has measured it.
+HEAVY_LIVE = {
+    "ZTWORLDMGR_LOAD_COMPARE_LIVE": 53.3,
     "ZTGOAL_ENGINE_TICK_LIVE": 44.0,
+    "ZTWORLDMGR_LOAD_TRUNCATED_LIVE": 40.2,
+    "ZTWORLDMGR_REAL_ZOO_SWEEPS_LIVE": 36.6,
+    "ZTWORLDMGR_REAL_ZOO_UPDATE_AND_MEMBERSHIP_LIVE": 25.5,
     "ZTHABITAT_SCENARIO_GOAL_EVAL06_MATCHES_REAL_LIVE": 21.0,
     "ZTSCENARIOMGR_BEGIN_SCENARIO_REAL_VS_PORT": 19.0,
     "ZTSCENARIOTRIGGERS_AVAILABILITY_REAL_VS_PORT": 16.0,
     "ZTSCENARIO_LOAD_DUMP_REAL_VS_PORT": 12.0,
+    "ZTWORLDMGR_REAL_ZOO_PLACEMENT_AND_FENCE_LIVE": 11.0,
     "ZTSCENARIOMGR_COMMON_SETUP_REAL_VS_PORT": 9.0,
-    "ZTSCENERYSUBTYPES_TANK_FILTER_CHANGE_CHARACTERISTIC": 1.5,
+    "WORLD_SNAPSHOT_HARNESS_LIVE": 6.1,
+    "BFWORLDMGR_LOAD_FUZZ_LIVE": 6.0,
+    "ZTGOAL_WORLD_TANK_DRAIN_LIVE": 5.7,
+    "ZTGOAL_ENGINE_SAVE_LIVE": 5.5,
+    "LOAD_EQUIVALENCE_LIVE": 4.9,
+    "ZTHABITATMGR_REMOVE_ALL_HABITATS_LIVE": 4.3,
+    "ZTHABITATMGR_CLEAR_LIVE": 4.3,
+    "ZTWORLDMGR_SIMULATED_PLAY_THEN_SAVE_LIVE": 4.0,
+    "ZTWORLDMGR_SAVE_FILE_ROUNDTRIP_LIVE": 4.0,
+    "ZTWORLDMGR_NEEDS_AND_BUILDINGS_STORE_LIVE": 3.7,
+    "ZTWORLDMGR_COUNTER_MAP_STORE_LIVE": 3.6,
+    "ZTWORLDMGR_OBJECT_LISTS_STORE_LIVE": 3.6,
+    "ZTWORLDMGR_LOAD_TYPES_COMPARE_LIVE": 3.2,
+    "ZTSCENARIOTRIGGERS_ANIMAL_REAL_VS_PORT": 3.1,
+    "OWNED_STRINGS_OWNERSHIP_LIVE": 3.0,
+    "ZTSCENARIOEVAL_REAL_VS_PORT": 2.9,
     "BFSCRIPTMGR_PARSE_FUNCTION_REAL_DATA": 2.8,
+    "BFPATHFINDER_SEARCH": 2.5,
+    "ZTWORLDMGR_TYPE_INDEX_AND_UNLOCK_STORE_LIVE": 2.3,
+    "ZTSCENERYSUBTYPES_TANK_FILTER_CHANGE_CHARACTERISTIC": 1.5,
 }
 DEFAULT_LATE_GROUP = 15.6
-DEFAULT_TOTAL = 155.0
+DEFAULT_TOTAL = 500.0
 SHARD_OVERHEAD = 5.0  # game boot and the zoo load every shard pays
 
 
@@ -96,7 +110,7 @@ def plan(shard_count, weights):
         return [([], [])]
     late = late_test_names()
     # A heavy test the battery registers among the late tests already travels with that group.
-    units = [([name], weights.get(name, DEFAULT_WEIGHTS[name])) for name in HEAVY_LIVE if name not in late]
+    units = [([name], weights.get(name, default)) for name, default in HEAVY_LIVE.items() if name not in late]
     late_weight = sum(weights.get(name, 0.0) for name in late) or DEFAULT_LATE_GROUP
     units.append((late, late_weight))
     total = sum(weights.values()) or DEFAULT_TOTAL
@@ -173,7 +187,7 @@ def main():
     for index, (only, skip) in enumerate(shards):
         folder = run_dir / f"shard{index}"
         (folder / "tmp").mkdir(parents=True)
-        env = {**os.environ, "OPENZT_TEST_SHARDED": "1", "OPENZT_TEST_LOG": str(folder / "test.log"),
+        env = {**os.environ, "OPENZT_TEST_SHARDED": "1", "OPENZT_TEST_NO_DRAW": "1", "OPENZT_TEST_LOG": str(folder / "test.log"),
                "OPENZT_TEST_TIMINGS": str(folder / "timings.tsv"), "TEMP": str(folder / "tmp"), "TMP": str(folder / "tmp")}
         env.pop("OPENZT_TEST_ONLY", None)
         env.pop("OPENZT_TEST_SKIP", None)

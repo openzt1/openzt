@@ -540,6 +540,9 @@ the results:
 ./openzt.bat test-shards --shards 3 --no-build
 ```
 
+- The launcher sets `OPENZT_TEST_NO_DRAW` (`reimplementation_tests/no_draw.rs`), which refuses DirectDraw surface device
+  contexts so the game draws no text. That drawing contends badly between processes (a reload-heavy test took 90s with four
+  games running, 19s without it). A test that needs drawn pixels has to run serially.
 - It is test builds only: `OPENZT_TEST_SHARDED` (set by the launcher) makes `reimplementation_tests/instance_bypass.rs` hide
   the game's single-instance check. Each shard gets its own `OPENZT_TEST_LOG`, `OPENZT_TEST_TIMINGS` and `TEMP` under
   `target/shards/run/shardN/` (tests that write to the temp dir would otherwise collide).
