@@ -7,13 +7,14 @@
 //!   which the test varies and restores.
 //! - `MAP_WRITERS_LIVE`: every tile and entity of the live map.
 
+use std::ffi::c_void;
 use std::fmt::Debug;
 
 use glam::i32::IVec3;
 use openzt_detour::generated::{
     bfmap::{
-        ADD_EDGE as MAP_ADD_EDGE, ADD_OVERLAY, ADD_SHADOW, CLEAR_TILE_TERRAIN, GET_ALL_NEIGHBORS, GET_HEIGHT_ABOVE_TERRAIN, GET_NEIGHBORS_0, GET_NEIGHBORS_1, GET_SELECTION,
-        REMOVE_EDGE as MAP_REMOVE_EDGE, REMOVE_OVERLAY, REMOVE_SHADOW, SET_HEIGHT_ABOVE_TERRAIN, WORLD_TO_TILE, WORLD_TO_VIRTUAL,
+        ADD_EDGE as MAP_ADD_EDGE, ADD_OVERLAY, ADD_SHADOW, CLEAR_TILE_TERRAIN, GET_ALL_NEIGHBORS, GET_HEIGHT_ABOVE_TERRAIN, GET_NEIGHBORS_0, GET_NEIGHBORS_1, GET_PROPER_DIRECTION, GET_SELECTION,
+        REMOVE_EDGE as MAP_REMOVE_EDGE, REMOVE_OVERLAY, REMOVE_SHADOW, SAVE_TILE_TERRAIN, SET_HEIGHT_ABOVE_TERRAIN, WORLD_TO_TILE, WORLD_TO_VIRTUAL,
     },
     bfterrainimage::COMPUTE_IMAGE_SIZE,
     bftile::{ADD_EDGE, ADD_UNIT, GET_LOCAL_ELEVATION, IS_IN_ZOO, REMOVE_EDGE, REMOVE_UNIT},
@@ -32,7 +33,7 @@ use crate::reimplementation_tests::harness::finish_test;
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_list::{self, WORD_NODE_SIZE};
 use crate::vanilla_pool;
-use crate::vanilla_rbtree::{rb_int_map_insert_words, rb_tree_destroy, SET_NODE_SIZE};
+use crate::vanilla_rbtree::{rb_int_map_insert_words, rb_tree_destroy, walk_nodes, SET_NODE_SIZE};
 use crate::ztmapview::BFTile;
 use crate::ztmegatilemgr::live_support::pool_freelist_lengths;
 
@@ -532,7 +533,11 @@ fn overlays(checks: &mut Checks) {
 
 /// Refills the freelist for `size`-byte nodes so no pole takes a fresh batch, which would count as growth.
 fn stock_freelist(size: u32) {
-    let spare: Vec<u32> = (0..64).map(|_| vanilla_pool::allocate_small(size)).collect();
+    stock_freelist_with(size, 64);
+}
+
+fn stock_freelist_with(size: u32, count: usize) {
+    let spare: Vec<u32> = (0..count).map(|_| vanilla_pool::allocate_small(size)).collect();
     spare.into_iter().for_each(|node| vanilla_pool::free(node, size));
 }
 
@@ -788,6 +793,115 @@ fn terrain_clear(checks: &mut Checks) {
     }
 }
 
+fn check_proper_directions(checks: &mut Checks, from: u32, to: u32) {
+    let position = |tile: u32| (tile != 0).then(|| words::<2>(tile + 0x34).map(|word| word as i32));
+    check!(checks, format!("getProperDirection({:?}, {:?})", position(from), position(to)), |pole| filled_vector(|out| {
+        let pointer = out as *const c_void;
+        match pole {
+            Pole::Port => bfmap::write_proper_directions(out, from, to),
+            Pole::Vanilla => assert_eq!(unsafe { GET_PROPER_DIRECTION.vanilla()(pointer, from as i32, to as i32) }, pointer),
+            Pole::Hooked => assert_eq!(unsafe { GET_PROPER_DIRECTION.hooked()(pointer, from as i32, to as i32) }, pointer),
+        }
+    }));
+}
+
+fn proper_directions(checks: &mut Checks) {
+    let map = Map::new(2, 1);
+    let [from, to] = [0, 1].map(|x| bfmap::get_tile_at(map.address(), x, 0));
+    stock_freelist(16);
+    let extremes = [i32::MIN, i32::MIN + 1, -1, 0, 1, i32::MAX];
+    let near = (-6..=6).flat_map(|x| (-6..=6).map(move |y| (x, y)));
+    let far = extremes.iter().flat_map(|&x| extremes.iter().map(move |&y| (x, y)));
+    for (x, y) in near.chain(far) {
+        for [origin_x, origin_y] in [[0i32, 0], [7, -3]] {
+            save_to_memory(from + 0x34, [origin_x, origin_y]);
+            save_to_memory(to + 0x34, [origin_x.wrapping_add(x), origin_y.wrapping_add(y)]);
+            check_proper_directions(checks, from, to);
+        }
+    }
+    for (from, to) in [(0, to), (from, 0), (0, 0), (from, from)] {
+        check_proper_directions(checks, from, to);
+    }
+}
+
+fn save_tile_terrain(pole: Pole, map: u32, tile: u32) {
+    match pole {
+        Pole::Port => bfmap::save_tile_terrain(map, tile),
+        Pole::Vanilla => unsafe { SAVE_TILE_TERRAIN.vanilla()(map as *const u32, tile as *const u32) },
+        Pole::Hooked => unsafe { SAVE_TILE_TERRAIN.hooked()(map as *const u32, tile as *const u32) },
+    }
+}
+
+type TerrainTree = (u32, Vec<Option<(u8, u32)>>, Vec<(u32, [u32; 6])>);
+
+/// A terrain map's size, shape and records, without the record byte vanilla leaves unset.
+fn terrain_tree(container: u32) -> TerrainTree {
+    let head: u32 = get_from_memory(container);
+    let mut shape = Vec::new();
+    tree_shape(get_from_memory(head + 4), &mut shape);
+    let records = walk_nodes(head)
+        .map(|node| {
+            let mut record = words::<6>(node + 0x14);
+            record[4] &= 0x00ff_ffff;
+            (get_from_memory(node + 0x10), record)
+        })
+        .collect();
+    (get_from_memory(container + 4), shape, records)
+}
+
+fn terrain_save(checks: &mut Checks) {
+    const COUNT: usize = 64;
+    let mut map = Map::new(1, 1);
+    let address = map.address();
+    let tiles = Map::new(COUNT as i32, 1);
+    let tile = |index: usize| bfmap::get_tile_at(tiles.address(), index as i32, 0);
+    let set_up = || {
+        for index in 0..COUNT {
+            let seed = (index as u32).wrapping_mul(0x9e37_79b9);
+            // Positions that repeat, and some whose key wraps.
+            let position = match index % 16 {
+                13 => [-1i32, -1],
+                14 => [0x10000, 5],
+                15 => [0x8000, -7],
+                _ => [(index * 7 % 3) as i32, (index * 29 % 101) as i32],
+            };
+            save_to_memory(tile(index) + 0x34, position);
+            save_to_memory(tile(index) + 0x3c, index as i32 - 30);
+            save_to_memory(tile(index) + 0x4c, seed.rotate_left(7));
+            // +0x80..+0x83 hold the slope byte at +0x81; +0x85 is the flag byte.
+            save_to_memory(tile(index) + 0x80, seed);
+            save_to_memory(tile(index) + 0x85, (seed >> 24) as u8);
+        }
+    };
+    // More than the seeded and saved entries of both trees together.
+    stock_freelist_with(TERRAIN_NODE_SIZE, 512);
+    for (saved, pending) in [(0, 0), (20, 7), (1, 40), (90, 90)] {
+        check!(checks, format!("saveTileTerrain with {saved} saved, {pending} pending"), |pole| {
+            set_up();
+            new_terrain_tree(address + 0x3c, saved);
+            new_terrain_tree(address + 0x4c, pending);
+            let change = freelist_change(|| {
+                for index in 0..COUNT {
+                    save_tile_terrain(pole, address, tile(index));
+                }
+                // A second save after the terrain changed keeps the first record.
+                for index in 0..COUNT {
+                    save_to_memory(tile(index) + 0x3c, 100 + index as i32);
+                    save_tile_terrain(pole, address, tile(index));
+                }
+            });
+            let flags: Vec<u8> = (0..COUNT).map(|index| get_from_memory(tile(index) + 0x85)).collect();
+            let result = (terrain_tree(address + 0x3c), terrain_tree(address + 0x4c), flags, change);
+            rb_tree_destroy(address + 0x3c, TERRAIN_NODE_SIZE);
+            rb_tree_destroy(address + 0x4c, TERRAIN_NODE_SIZE);
+            result
+        });
+    }
+    for offset in [0x3c, 0x40, 0x4c, 0x50] {
+        map.set(offset, 0);
+    }
+}
+
 fn run_compute_image_size(pole: Pole, this: u32) -> [i32; 4] {
     match pole {
         Pole::Port => crate::bfterrainimage::compute_image_size(this),
@@ -837,6 +951,8 @@ pub(crate) fn run_map_writers_fixture_test(failure_log: &mut Option<std::fs::Fil
     fence_placement(&mut checks);
     shadows(&mut checks);
     neighbor_vectors(&mut checks);
+    proper_directions(&mut checks);
+    terrain_save(&mut checks);
     finish_test(&format!("MAP_WRITERS_FIXTURE ({} cases)", checks.cases), checks.failures, failure_log)
 }
 
@@ -850,6 +966,8 @@ pub(crate) fn run_map_writers_live_test(failure_log: &mut Option<std::fs::File>)
     for size in [16, 32, 48] {
         stock_freelist(size);
     }
+    let mut live_tiles = Vec::new();
+    let centre = bfmap::get_tile_at(map, width / 2, height / 2);
     let mut tiles = 0;
     for y in 0..height {
         for x in 0..width {
@@ -868,7 +986,35 @@ pub(crate) fn run_map_writers_live_test(failure_log: &mut Option<std::fs::File>)
             check!(checks, format!("computeImageSize(tile {x}, {y})"), |pole| run_compute_image_size(pole, tile + 0x50));
             check_tile_neighbors(&mut checks, map, tile);
             check_position_neighbors(&mut checks, map, [x, y, 0], 0);
+            check_proper_directions(&mut checks, tile, centre);
+            check_proper_directions(&mut checks, centre, tile);
+            live_tiles.push(tile);
         }
+    }
+
+    // Every live tile recorded into the empty maps of a standalone map header, restoring the live tiles' flags.
+    let mut view = Map::new(1, 1);
+    let view_address = view.address();
+    check!(checks, "saveTileTerrain(every live tile)".to_string(), |pole| {
+        new_terrain_tree(view_address + 0x3c, 0);
+        new_terrain_tree(view_address + 0x4c, 0);
+        let flags: Vec<u8> = live_tiles
+            .iter()
+            .map(|&tile| {
+                let before: u8 = get_from_memory(tile + 0x85);
+                save_tile_terrain(pole, view_address, tile);
+                let after: u8 = get_from_memory(tile + 0x85);
+                save_to_memory(tile + 0x85, before);
+                after
+            })
+            .collect();
+        let result = (terrain_tree(view_address + 0x3c), terrain_tree(view_address + 0x4c), flags);
+        rb_tree_destroy(view_address + 0x3c, TERRAIN_NODE_SIZE);
+        rb_tree_destroy(view_address + 0x4c, TERRAIN_NODE_SIZE);
+        result
+    });
+    for offset in [0x3c, 0x40, 0x4c, 0x50] {
+        view.set(offset, 0);
     }
 
     check!(checks, "getSelection(live map)".to_string(), |pole| {

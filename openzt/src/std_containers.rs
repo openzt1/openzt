@@ -6,6 +6,7 @@
 //!   `0x0040146c`, `erase(first, last)` `0x00412fb8`, `insert(position, first, last)` `0x004f323f`
 //! - the 20-byte-node `insert` of a unit's path steps `0x00411013`, the 24-byte-node list constructor `0x00406db6` and
 //!   the `list<ZTBuildingUpgrade>` (40-byte nodes) constructor `0x004bbec4`
+//! - `_Tree::find` over unsigned keys `0x004031b1`, shared by every such `set` and `map`
 //!
 //! Vanilla's `list<uint>::_Insert_range` (`0x0040fc5f`) and the shared constructor tail `0x0059c3b2` have no
 //! `generated.rs` entry and no caller outside these functions; the loops are inlined here.
@@ -26,14 +27,21 @@ use openzt_detour::generated::{
         LIST_UINT_CTOR as LIST_WORD_CTOR,
     },
 };
+use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
     util::{get_from_memory, save_to_memory},
     vanilla_list::{self, LIST24_NODE_SIZE, PATH_STEP_NODE_SIZE, UPGRADE_NODE_SIZE, WORD_NODE_SIZE},
-    vanilla_pool, vanilla_string,
+    vanilla_pool,
+    vanilla_rbtree::rb_find,
+    vanilla_string,
 };
+
+/// `_Tree::find(result, key)` (`0x004031b1`). It answers its output pointer in `EAX`, which every vanilla caller reads and
+/// the `void` `generated.rs` entry does not say.
+pub(crate) const TREE_FIND_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const u32) -> *mut u32> = FunctionDef::new(0x0040_31b1);
 
 /// `list<uint>::insert(position, value)`: links a node holding `*value` before `position`, writes it to `*result` and
 /// returns `result`.
@@ -58,6 +66,14 @@ pub(crate) fn word_insert_range(position: u32, first: u32, last: u32) {
         vanilla_list::insert_before(WORD_NODE_SIZE, position, cursor + 8, 1);
         cursor = get_from_memory(cursor);
     }
+}
+
+/// `_Tree::find` over a tree with unsigned keys at `container`: writes the node holding `*key`, or the head (`end()`), to
+/// `*result` and returns `result`.
+pub(crate) fn tree_find(container: u32, result: u32, key: u32) -> u32 {
+    let node = rb_find(container, get_from_memory(key)).unwrap_or_else(|| get_from_memory(container));
+    save_to_memory(result, node);
+    result
 }
 
 #[detour_mod]
@@ -109,6 +125,11 @@ mod detours {
     unsafe extern "thiscall" fn list24_ctor_detour(this: *const u32, _allocator: u32) -> *const u32 {
         vanilla_list::construct(this as u32, LIST24_NODE_SIZE);
         this
+    }
+
+    #[detour(TREE_FIND_WITH_RESULT)]
+    unsafe extern "thiscall" fn tree_find_detour(this: *const u32, result: *mut u32, key: *const u32) -> *mut u32 {
+        tree_find(this as u32, result as u32, key as u32) as *mut u32
     }
 
     #[detour(LIST_UPGRADE_CTOR)]

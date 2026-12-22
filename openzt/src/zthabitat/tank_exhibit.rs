@@ -4,7 +4,7 @@ use getset::Getters;
 use glam::i32::IVec3;
 use openzt_detour::generated::{
     bfcategory::GET_VALUE,
-    bfmap::{ADJUST_CELL, PAINT_CELL, SAVE_TILE_TERRAIN, SET_SELECTION, VALIDATE_TILES},
+    bfmap::{ADJUST_CELL, PAINT_CELL, SET_SELECTION, VALIDATE_TILES},
     bfuimgr::{CONFIRM_DIALOG_1, DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     bfentity::SET_WORLD_POS,
     bfworldmgr::{ADD_TRANSIENT, FIND_TYPES, GET_ENTITY, GET_ENTITY_REVERSE},
@@ -1985,7 +1985,7 @@ impl ZTTankExhibit {
         let mapview = unsafe { GET_MAPVIEW.original()() } as u32;
         if get_from_memory::<u8>(mapview + MAPVIEW_SHOW_EDIT_OFFSET) == 0 {
             for node in walk_tile_list(tank.owned_tiles_ptr) {
-                unsafe { SAVE_TILE_TERRAIN.original()(map, get_from_memory::<u32>(node + OWNED_TILE_NODE_TILE_OFFSET) as *const u32) };
+                crate::bfmap::save_tile_terrain(map as u32, get_from_memory(node + OWNED_TILE_NODE_TILE_OFFSET));
             }
         }
 

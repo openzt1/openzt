@@ -23,7 +23,7 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfentity::{CHECK_AVOID_EDGES, GET_BLOCKING_RECT, GET_FOOTPRINT, GET_GRID_POS, GET_INSIDE_POS, GET_ORIGIN, GET_PLACEMENT_FOOTPRINT, GET_SHADOW_TILE, GET_TILE, GET_TILES, IS_ON_TILE},
-    bfmap::{GET_PROPER_DIRECTION, TILE_TO_WORLD},
+    bfmap::TILE_TO_WORLD,
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
     ztpath::GET_BLOCKING_RECT as ZTPATH_GET_BLOCKING_RECT,
 };
@@ -34,7 +34,6 @@ use super::{read, write, ENTITY_TYPE, POSITION, ROTATION};
 use crate::bfmap;
 use crate::{
     globals::get_module_base,
-    pool_vec::PoolVec,
     util::{get_from_memory, virtual_method, world_to_tile},
 };
 
@@ -344,43 +343,35 @@ pub(crate) unsafe fn inside_pos(this: u32, out: u32, target: u32) -> bool {
     let is_here = |tile: u32| quadrant_occupant(tile, in_tile_x, in_tile_y) == this;
 
     let distance = bfmap::distance_cartesian(wanted, own_tile);
-    let mut directions = PoolVec::four_byte_elements();
-    unsafe { GET_PROPER_DIRECTION.hooked()(directions.out_pointer() as *const c_void, wanted as i32, own_tile as i32) };
-    let count = (directions.end().wrapping_sub(directions.begin()) as i32) >> 2;
-
     let mut found = 0u32;
-    if count > 0 {
-        let mut from = wanted;
-        for index in 0..count as u32 {
-            let direction = unsafe { read(directions.begin() + index * 4) };
-            if direction == u32::MAX {
-                found = from;
-            } else {
-                found = neighbour(map, from, direction);
-                left_map |= found == 0;
-                let mut step = 1;
-                if distance > 0 {
-                    loop {
-                        let current = found;
-                        if is_here(current) {
-                            break;
-                        }
-                        found = neighbour(map, current, direction);
-                        left_map |= found == 0;
-                        step += 1;
-                        from = current;
-                        if step > distance {
-                            break;
-                        }
+    let mut from = wanted;
+    for &direction in bfmap::proper_directions(wanted, own_tile) {
+        if direction == u32::MAX {
+            found = from;
+        } else {
+            found = neighbour(map, from, direction);
+            left_map |= found == 0;
+            let mut step = 1;
+            if distance > 0 {
+                loop {
+                    let current = found;
+                    if is_here(current) {
+                        break;
+                    }
+                    found = neighbour(map, current, direction);
+                    left_map |= found == 0;
+                    step += 1;
+                    from = current;
+                    if step > distance {
+                        break;
                     }
                 }
             }
-            if is_here(found) {
-                break;
-            }
+        }
+        if is_here(found) {
+            break;
         }
     }
-    drop(directions);
 
     let position = if found != 0 { [read_i32(found + TILE_X), read_i32(found + TILE_Y), read_i32(target + 8)] } else { no_position };
     unsafe { write_words(out, position) };

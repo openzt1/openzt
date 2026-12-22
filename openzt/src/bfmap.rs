@@ -21,8 +21,9 @@
 //!
 //! The map's own writers and coordinate queries are here too: [`selection`], [`world_to_grid`], [`world_to_virtual`],
 //! [`height_above_terrain`], [`set_height_above_terrain`], the overlay list, the shadow set (a `std::set<BFEntity*>` at
-//! `+0x68`), [`add_edge`], [`remove_edge`], [`clear_tile_terrain`] and the three neighbour vectors
-//! ([`write_neighbors`], [`write_all_neighbors`], [`write_position_neighbors`]).
+//! `+0x68`), [`add_edge`], [`remove_edge`], [`save_tile_terrain`], [`clear_tile_terrain`], the three neighbour vectors
+//! ([`write_neighbors`], [`write_all_neighbors`], [`write_position_neighbors`]) and the direction vector
+//! ([`proper_directions`], [`write_proper_directions`]).
 //!
 //! ## Tile layout read here
 //! `+0x04..+0x14` four occupant slots (two rows of two), `+0x10` is the slot a building footprint tile keeps its
@@ -38,14 +39,16 @@
 //! (`+0x94`, `+0xb8`) and then returns `1` whatever the answers are; the port skips them. `removeShadow` of an entity
 //! that is not in the shadow set erases the set's `end()`, corrupting the tree; the port leaves the set alone.
 
+use std::ffi::c_void;
+
 use glam::i32::IVec3;
 use openzt_detour::{
     generated::{
         bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE},
         bfmap::{
             ADD_EDGE, ADD_OVERLAY, ADD_SHADOW, ARE_NEIGHBORS, CLEAR_TILE_TERRAIN, DISTANCE_CARTESIAN, DISTANCE_CARTESIAN_SQUARED, GET_ALL_NEIGHBORS, GET_COLLISION, GET_DIRECTION_0,
-            GET_DIRECTION_1, GET_HEIGHT_ABOVE_TERRAIN, GET_NEAREST_DIRECTION_0, GET_NEAREST_DIRECTION_1, GET_NEIGHBORS_0, GET_NEIGHBORS_1, GET_NEIGHBOR_0, GET_SELECTION, GET_TILE_AT,
-            GET_TURNING_DIRECTION, IS_CLOSE_DIRECTION, REMOVE_EDGE, REMOVE_OVERLAY, REMOVE_SHADOW, SET_HEIGHT_ABOVE_TERRAIN, VALIDATE, VALIDATE_NOT_BLOCKED, WORLD_TO_TILE,
+            GET_DIRECTION_1, GET_HEIGHT_ABOVE_TERRAIN, GET_NEAREST_DIRECTION_0, GET_NEAREST_DIRECTION_1, GET_NEIGHBORS_0, GET_NEIGHBORS_1, GET_NEIGHBOR_0, GET_PROPER_DIRECTION, GET_SELECTION, GET_TILE_AT,
+            GET_TURNING_DIRECTION, IS_CLOSE_DIRECTION, REMOVE_EDGE, REMOVE_OVERLAY, REMOVE_SHADOW, SAVE_TILE_TERRAIN, SET_HEIGHT_ABOVE_TERRAIN, VALIDATE, VALIDATE_NOT_BLOCKED, WORLD_TO_TILE,
             WORLD_TO_VIRTUAL,
         },
         bftile::{GET_CORNER_ELEVATION, IS_GENTLY_SLOPED},
@@ -63,7 +66,7 @@ use crate::{
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, position_in_tile_xy, save_to_memory, virtual_method, world_to_tile},
     vanilla_list,
-    vanilla_rbtree::{rb_set_erase, rb_set_insert, rb_tree_clear},
+    vanilla_rbtree::{rb_map_insert_words, rb_set_erase, rb_set_insert, rb_tree_clear},
     vanilla_vector::construct_words,
     ztmapview::BFTile,
 };
@@ -91,6 +94,8 @@ const TILE_OCCUPANTS: u32 = 0x04;
 const TILE_BUILDING_SLOT: u32 = 0x10;
 const TILE_FLAGS: u32 = 0x85;
 const TILE_TANK_BIT: u8 = 0x20;
+/// The flag bit at `+0x85` of a tile whose terrain has been recorded as changed.
+const TILE_TERRAIN_CHANGED_BIT: u8 = 0x2;
 const TILE_X: u32 = 0x34;
 const TILE_Y: u32 = 0x38;
 const TILE_HEIGHT: u32 = 0x3c;
@@ -666,6 +671,71 @@ pub(crate) fn set_height_above_terrain(map: u32, position: u32, height: i32) {
     }
 }
 
+/// What `BFMap::saveTileTerrain` records of a tile: the elevations of corners 1, 3, 5 and 7, the bytes at `+0x82`,
+/// `+0x81` and `+0x80` (vanilla leaves the fourth byte of that word unset) and the word at `+0x4c`.
+fn tile_terrain_record(tile: u32) -> [u32; 6] {
+    let corner = |corner| corner_elevation(tile, corner) as u32;
+    let [at_80, at_81, at_82]: [u8; 3] = get_from_memory(tile + 0x80);
+    [corner(1), corner(3), corner(5), corner(7), u32::from_le_bytes([at_82, at_81, at_80, 0]), get_from_memory(tile + 0x4c)]
+}
+
+/// `BFMap::saveTileTerrain` (`0x00459245`): flags `tile` as changed and records its terrain in both terrain-change maps
+/// (`+0x3c` and `+0x4c`), keyed by its position. A map that already holds the tile keeps its record.
+pub(crate) fn save_tile_terrain(map: u32, tile: u32) {
+    if tile == 0 {
+        return;
+    }
+    let flags: u8 = get_from_memory(tile + TILE_FLAGS);
+    save_to_memory(tile + TILE_FLAGS, flags | TILE_TERRAIN_CHANGED_BIT);
+    let (x, y): (u32, u32) = (get_from_memory(tile + TILE_X), get_from_memory(tile + TILE_Y));
+    let key = x.wrapping_shl(16).wrapping_add(y);
+    let record = tile_terrain_record(tile);
+    rb_map_insert_words(map + MAP_SAVED_TERRAIN, key, &record);
+    rb_map_insert_words(map + MAP_PENDING_TERRAIN, key, &record);
+}
+
+/// The directions from tile `from` towards tile `to`: the straight direction along the longer axis, both straight
+/// directions beside an exact diagonal, and `u32::MAX` alone for the same position or a null tile.
+pub(crate) fn proper_directions(from: u32, to: u32) -> &'static [u32] {
+    if from == 0 || to == 0 {
+        return &[u32::MAX];
+    }
+    let delta = |offset| get_from_memory::<i32>(to + offset).wrapping_sub(get_from_memory(from + offset));
+    let (dx, dy) = (delta(TILE_X), delta(TILE_Y));
+    if dx == 0 && dy == 0 {
+        return &[u32::MAX];
+    }
+    // `i32::MIN` stays negative under `wrapping_abs`, as under vanilla's `CDQ`/`XOR`/`SUB`.
+    let (width, height) = (dx.wrapping_abs(), dy.wrapping_abs());
+    if width < height {
+        if dy < 0 {
+            return &[0];
+        }
+        if dy > 0 {
+            return &[4];
+        }
+    }
+    match (dx.signum(), dy.signum()) {
+        (1, _) if width > height => &[2],
+        (-1, _) if width > height => &[6],
+        (1, -1) => &[0, 2],
+        (1, 1) => &[2, 4],
+        (-1, -1) => &[0, 6],
+        (-1, 1) => &[4, 6],
+        _ => &[],
+    }
+}
+
+/// `BFMap::getProperDirection(from, to)` (`0x0042b79a`): writes a new `vector<int>` of [`proper_directions`] to `out`.
+pub(crate) fn write_proper_directions(out: u32, from: u32, to: u32) {
+    let directions = proper_directions(from, to);
+    if directions.is_empty() {
+        save_to_memory(out, [0u32; 3]);
+    } else {
+        construct_words(out, directions);
+    }
+}
+
 /// `BFMap::clearTileTerrain` (`0x005b342e`): with `pending` set, empties the terrain-change map at `+0x4c`; otherwise
 /// empties the one at `+0x3c` and the list at `+0x48`.
 pub(crate) fn clear_tile_terrain(map: u32, pending: bool) {
@@ -730,6 +800,17 @@ mod map_detours {
     #[detour(SET_HEIGHT_ABOVE_TERRAIN)]
     unsafe extern "thiscall" fn set_height_above_terrain_detour(this: *const u32, position: *const u32, height: i32) {
         set_height_above_terrain(this as u32, position as u32, height);
+    }
+
+    #[detour(SAVE_TILE_TERRAIN)]
+    unsafe extern "thiscall" fn save_tile_terrain_detour(this: *const u32, tile: *const u32) {
+        save_tile_terrain(this as u32, tile as u32);
+    }
+
+    #[detour(GET_PROPER_DIRECTION)]
+    unsafe extern "stdcall" fn get_proper_direction_detour(out: *const c_void, from: i32, to: i32) -> *const c_void {
+        write_proper_directions(out as u32, from as u32, to as u32);
+        out
     }
 
     #[detour(CLEAR_TILE_TERRAIN)]

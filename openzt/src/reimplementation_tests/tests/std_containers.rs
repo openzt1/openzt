@@ -28,10 +28,11 @@ use tracing::error;
 
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
-use crate::std_containers::{self, live_support};
+use crate::std_containers::{self, live_support, TREE_FIND_WITH_RESULT};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_list::{self, LIST24_NODE_SIZE, PATH_STEP_NODE_SIZE, UPGRADE_NODE_SIZE, WORD_NODE_SIZE};
 use crate::vanilla_pool;
+use crate::vanilla_rbtree::{rb_set_insert, rb_tree_destroy, SET_NODE_SIZE};
 use crate::vanilla_string;
 use crate::ztmegatilemgr::entity_type_matches;
 use crate::ztstaff::{staff_offsets::ASSIGNED_HABITATS, STAFF_TYPE_TAG_RVA};
@@ -509,6 +510,40 @@ fn check_buffer_release(failures: &mut Vec<String>) -> usize {
     cases + 1
 }
 
+fn check_tree_find(failures: &mut Vec<String>) -> usize {
+    let head = vanilla_pool::allocate_small(SET_NODE_SIZE);
+    save_to_memory(head, [0, 0, head, head]);
+    let header = Box::new([head, 0u32]);
+    let container = header.as_ptr() as u32;
+    let keys: Vec<u32> = (1..=40u32).map(|index| index.wrapping_mul(0x9e37_79b9) & !3).chain([0, 4, u32::MAX, 0x8000_0000, 0x7fff_fffc]).collect();
+    let mut cases = 0;
+    // The first round probes the empty tree; each later one probes after another insert.
+    for inserted in std::iter::once(None).chain(keys.iter().step_by(2).map(Some)) {
+        if let Some(&key) = inserted {
+            rb_set_insert(container, key);
+        }
+        for key in keys.iter().flat_map(|&key| [key, key.wrapping_add(1), key.wrapping_sub(1)]) {
+            let run = |pole: Pole| {
+                let mut result = 0u32;
+                let slot = &mut result as *mut u32;
+                let returned = match pole {
+                    Pole::Port => std_containers::tree_find(container, slot as u32, &key as *const u32 as u32) as *mut u32,
+                    Pole::Vanilla => unsafe { TREE_FIND_WITH_RESULT.vanilla()(container as *const u32, slot, &key) },
+                    Pole::Hooked => unsafe { TREE_FIND_WITH_RESULT.hooked()(container as *const u32, slot, &key) },
+                };
+                (result, returned == slot)
+            };
+            let (vanilla, port, hooked) = (run(Pole::Vanilla), run(Pole::Port), run(Pole::Hooked));
+            cases += 1;
+            if (vanilla != port || vanilla != hooked) && failures.len() < 40 {
+                failures.push(format!("find({key:#x}) after {inserted:?}: vanilla={vanilla:?} port={port:?} hooked={hooked:?}"));
+            }
+        }
+    }
+    rb_tree_destroy(container, SET_NODE_SIZE);
+    cases
+}
+
 pub(crate) fn run_std_containers_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "STD_CONTAINERS_DETOURS_ENABLED";
     let disabled: Vec<&'static str> = live_support::detour_status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
@@ -530,6 +565,7 @@ pub(crate) fn run_std_containers_fixture_test(failure_log: &mut Option<std::fs::
     let mut failures: Vec<String> = Vec::new();
 
     let released = check_buffer_release(&mut failures);
+    let found = check_tree_find(&mut failures);
 
     prime(WORD_NODE_SIZE);
     let mut word_cases = 0;
@@ -559,7 +595,7 @@ pub(crate) fn run_std_containers_fixture_test(failure_log: &mut Option<std::fs::
         refill_cases += 1;
     }
 
-    if released == 0 || word_cases == 0 || path_cases == 0 || refill_cases == 0 {
+    if released == 0 || found == 0 || word_cases == 0 || path_cases == 0 || refill_cases == 0 {
         failures.push("fixture ran no cases".to_string());
     }
     finish_test(test_name, failures, failure_log)
