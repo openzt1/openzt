@@ -11,9 +11,9 @@
 //!   constructors, the reallocating insert, erase, the `GXMixerLink` copies and destructor, the `BFEvent`
 //!   allocate-and-copy, and the constructors with an empty freelist (the refill path). Also the word store, the
 //!   in-capacity and reallocating `insert(position, n, value)` of bytes and words, the draw-record copy and `push_back`,
-//!   the building slot copy constructor and insert, and the habitat cell `resize`.
+//!   the building slot copy constructor and insert, and the habitat cell and cell column `resize`s.
 //! - `STD_VECTORS_LIVE`: copies the live entities' mixer link, event and byte vectors, the live habitats' word vectors,
-//!   the live buildings' slot vectors, the live tank walls' draw records, columns of the live habitat cell grid and
+//!   the live buildings' slot vectors, the live tank walls' draw records, the live habitat cell grid and its columns and
 //!   live megatiles, then edits and destroys the copies.
 //!
 //! Both also run the `vector<bool>` and `vector<ZTMegatile>` cases of [`super::std_vectors_megatile`].
@@ -33,6 +33,7 @@ use openzt_detour::generated::{
     msvc_std_vectorgxmixerlink::{CONSTRUCT_0X612956, COPY_CTOR_0X4A047E, DESTRUCTOR_0X411C0F, FREE_BUFFER_0X402970},
     msvc_std_vectorgxrgb::SCALAR_DELETING_DESTRUCTOR_0X4F25A5,
     msvc_std_vectorint::{BUY, BUY_40190A, INSERT_N as INT_INSERT_N, VECTORINT_0},
+    msvc_std_vectorvectorzthabitatcell::RESIZE_0X58E7DA,
     msvc_std_vectoruchar::INSERT_N as BYTE_INSERT_FILL,
     msvc_std_vectoruint::INSERT_N as WORD_INSERT_FILL,
     msvc_std_vectorzthabitatcell::{FREE_BUFFER_0X58E81A, RESIZE_0X4C85DA},
@@ -48,7 +49,7 @@ use super::std_vectors_megatile;
 use crate::globals::globals;
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
-use crate::std_vectors::{self, live_support, CELL_SIZE, EVENT_SIZE, MIXER_LINK_SIZE, RECORD_SIZE, SLOT_SIZE, WORD_SIZE};
+use crate::std_vectors::{self, live_support, CELL_COLUMN_SIZE, CELL_SIZE, EVENT_SIZE, MIXER_LINK_SIZE, RECORD_SIZE, SLOT_SIZE, WORD_SIZE};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_pool;
 use crate::ztbuilding::building_offsets;
@@ -891,6 +892,113 @@ fn check_cells(failures: &mut Vec<String>) -> usize {
     cases
 }
 
+fn resize_columns(pole: Pole, vector: u32, count: u32, value: u32) {
+    match pole {
+        Pole::Vanilla => unsafe { RESIZE_0X58E7DA.vanilla()(vector as *const u32, count, value as *const c_void) },
+        Pole::Port => std_vectors::cell_columns_resize(vector, count, value),
+        Pole::Hooked => unsafe { RESIZE_0X58E7DA.hooked()(vector as *const u32, count, value as *const c_void) },
+    }
+}
+
+/// A grid of `columns` with room for `capacity`, taking over each column's buffer.
+fn grid_of(columns: Vec<Header>, capacity: u32) -> Header {
+    let begin = allocate(capacity * CELL_COLUMN_SIZE);
+    let length = columns.len() as u32;
+    for (index, mut column) in columns.into_iter().enumerate() {
+        save_to_memory(begin + index as u32 * CELL_COLUMN_SIZE, column.words());
+    }
+    Header::new(begin, begin + length * CELL_COLUMN_SIZE, begin + capacity * CELL_COLUMN_SIZE)
+}
+
+/// The grid's shape, then every column's shape and cell bytes.
+fn grid_log(grid: &mut Header) -> Vec<Vec<u32>> {
+    let [begin, end, _] = grid.words();
+    let mut log = vec![grid.shape()];
+    for column in (begin..end).step_by(CELL_COLUMN_SIZE as usize) {
+        let [first, last, capacity]: [u32; 3] = get_from_memory(column);
+        let mut header = Header::new(first, last, capacity);
+        log.push(header.shape());
+        log.push(bytes_of(&mut header));
+    }
+    log
+}
+
+fn release_grid(grid: &mut Header) {
+    let [begin, end, _] = grid.words();
+    for column in (begin..end).step_by(CELL_COLUMN_SIZE as usize) {
+        std_vectors::free_buffer(column, CELL_SIZE);
+    }
+    grid.release();
+}
+
+fn check_cell_columns(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    let cell_sizes = [1u32, 2, 3].map(|cells| cells * CELL_SIZE);
+    cell_sizes.iter().for_each(|&size| prime(size));
+    for length in [0u32, 1, 2, 3] {
+        for spare in [0u32, 1, 3] {
+            for count in 0..=length + spare + 2 {
+                let old = class_of((length + spare) * CELL_COLUMN_SIZE);
+                let new = class_of((length + length.max(count.saturating_sub(length))) * CELL_COLUMN_SIZE);
+                prime(old);
+                prime(new);
+                let sizes = [old, new, cell_sizes[0], cell_sizes[1], cell_sizes[2]];
+                // `None` passes one of the grid's own columns as the value.
+                for value_cells in [Some(0u32), Some(1), Some(3), Some(4), None] {
+                    if value_cells.is_none() && length == 0 {
+                        continue;
+                    }
+                    compare_poles_sizes(failures, &format!("resize {length}+{spare} columns to {count} with {value_cells:?} cells"), &sizes, |pole| {
+                        let columns = (0..length).map(|index| patterned(CELL_SIZE, (index + 1) % 3, (index + 1) % 3 + index % 2, 0x51 + index)).collect();
+                        let mut grid = grid_of(columns, length + spare);
+                        let mut value = value_cells.map(|cells| patterned(CELL_SIZE, cells, cells, 0x61));
+                        let value_address = match value.as_mut() {
+                            Some(value) => value.address(),
+                            None => grid.words()[0],
+                        };
+                        resize_columns(pole, grid.address(), count, value_address);
+                        let mut log = grid_log(&mut grid);
+                        log.extend(sizes.iter().map(|&size| Allocator::dump(size)));
+                        release_grid(&mut grid);
+                        if let Some(value) = value.as_mut() {
+                            std_vectors::free_buffer(value.address(), CELL_SIZE);
+                        }
+                        log
+                    });
+                    cases += 1;
+                }
+            }
+        }
+    }
+    cases
+}
+
+/// Resizes a copy of the first columns of the live habitat cell grid. Returns how many columns it copied.
+fn check_live_grid(failures: &mut Vec<String>, grid: u32) -> usize {
+    let [first_column, end_column]: [u32; 2] = get_from_memory(grid);
+    let columns: Vec<u32> = (first_column..end_column).step_by(CELL_COLUMN_SIZE as usize).take(3).collect();
+    let length = columns.len() as u32;
+    if length < 2 {
+        return 0;
+    }
+    let sizes = [class_of(length * CELL_COLUMN_SIZE), class_of(length * 2 * CELL_COLUMN_SIZE)];
+    sizes.iter().for_each(|&size| prime(size));
+    compare_poles_sizes(failures, &format!("resize a copy of the cell grid at {grid:#x}"), &sizes, |pole| {
+        let mut copy = grid_of(columns.iter().map(|&column| clone_of(column)).collect(), length);
+        let address = copy.address();
+        let mut log = Vec::new();
+        // Grow past the capacity, truncate, then grow back within it.
+        for (count, value) in [(length + 2, columns[0]), (length - 1, columns[1]), (length + 1, columns[1])] {
+            resize_columns(pole, address, count, value);
+            log.extend(grid_log(&mut copy));
+        }
+        log.extend(sizes.iter().map(|&size| Allocator::dump(size)));
+        release_grid(&mut copy);
+        log
+    });
+    columns.len()
+}
+
 /// A copy of the elements of the vector at `source`, with no spare capacity.
 fn clone_of(source: u32) -> Header {
     let [begin, end]: [u32; 2] = get_from_memory(source);
@@ -907,13 +1015,13 @@ fn live_entity_addresses() -> Vec<u32> {
     (world.entity_array_start()..world.entity_array_end()).step_by(4).map(get_from_memory::<u32>).filter(|&entity| entity != 0).collect()
 }
 
-/// Returns how many live byte, slot, draw record and cell vectors were copied and edited.
-fn check_live_elements(failures: &mut Vec<String>) -> [usize; 4] {
+/// Returns how many live byte, slot, draw record, cell and cell column vectors were copied and edited.
+fn check_live_elements(failures: &mut Vec<String>) -> [usize; 5] {
     const ENTITY_BYTES: u32 = 0xfc;
     const WALL_RECORDS: u32 = 0x458;
     const MGR_CELL_GRID: u32 = 0x28;
     let entities = live_entity_addresses();
-    let mut copied = [0usize; 4];
+    let mut copied = [0usize; 5];
 
     for &entity in &entities {
         let source = entity + ENTITY_BYTES;
@@ -1016,6 +1124,7 @@ fn check_live_elements(failures: &mut Vec<String>) -> [usize; 4] {
         });
         copied[3] += 1;
     }
+    copied[4] = check_live_grid(failures, grid);
     copied
 }
 
@@ -1052,6 +1161,7 @@ pub(crate) fn run_std_vectors_fixture_test(failure_log: &mut Option<std::fs::Fil
         check_records(&mut failures),
         check_slots(&mut failures),
         check_cells(&mut failures),
+        check_cell_columns(&mut failures),
     ];
     let megatile_cases = std_vectors_megatile::check_fixtures(&mut failures);
     if cases.contains(&0) || megatile_cases.contains(&0) {
@@ -1168,7 +1278,7 @@ pub(crate) fn run_std_vectors_live_test(failure_log: &mut Option<std::fs::File>)
         }
     }
 
-    let [bytes_copied, slots_copied, records_copied, columns_copied] = check_live_elements(&mut failures);
+    let [bytes_copied, slots_copied, records_copied, columns_copied, grid_columns_copied] = check_live_elements(&mut failures);
     let category_maps_copied = std_vectors_megatile::check_live(&mut failures);
     let megatiles_inserted = std_vectors_megatile::check_live_inserts(&mut failures);
     for (label, copied) in [
@@ -1181,6 +1291,7 @@ pub(crate) fn run_std_vectors_live_test(failure_log: &mut Option<std::fs::File>)
         ("building slot", slots_copied),
         ("tank wall draw record", records_copied),
         ("habitat cell", columns_copied),
+        ("habitat cell column", grid_columns_copied),
     ] {
         if copied == 0 {
             failures.push(format!("the live zoo has no {label} vector to copy"));

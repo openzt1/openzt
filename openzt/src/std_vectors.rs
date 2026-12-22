@@ -13,6 +13,9 @@
 //! - `vector<ZTBuilding::Slot>` (36 bytes): element copy constructor `0x00451fb3`, reallocating insert `0x004513c7`
 //! - `vector<ZTHabitatCell>` (40 bytes): `resize` `0x004c85da`, with its reallocating insert `0x004c8c76` and placement
 //!   copy `0x0060559c`
+//! - `vector<vector<ZTHabitatCell>>` (12 bytes), the habitat grid: `resize` `0x0058e7da`, with its reallocating insert
+//!   `0x004c8d9b`, the column copy constructor `0x004c8e92`, the reserving constructor `0x00604d54`, the column release
+//!   `0x00504aec` / `0x0057e4c8` and the uninitialised copy and fill loops `0x00605abc` / `0x006059d3`
 //! - the 4-byte copy constructor `0x0040190a` and placement copy `0x004010b6`
 //! - `vector<bool>` (`{start word, start bit, finish word, finish bit, end word}`): `insert(position, n, value)`
 //!   `0x004c5e75` / `0x004c5bec` and the iterator's `operator+=` `0x004a9711`
@@ -26,8 +29,10 @@
 //!   `0x00401e9d` are inlined.
 //!
 //! The fill, refill and copy loops at `0x005bce5e`, `0x005f470c`, `0x005b27ea`, `0x005b27f8` and `0x005d8b9f` are pieces
-//! of the functions above and are inlined here. The cell assignment at `0x00604af2` is only reached by the `resize`
-//! paths that move elements behind the insert position, which `resize` never has, so it stays in vanilla.
+//! of the functions above and are inlined here. Both habitat-cell `resize`s only insert at the end, so the branches that
+//! move elements behind the insert position never run. The functions only those branches reach stay in vanilla: the cell
+//! assignment `0x00604af2`, the column assignment `0x0060538c`, the column copy loops `0x006055b4` / `0x006058e8` and
+//! the column placement copy `0x006052ce`.
 //!
 //! The `vector<bool>` iterator helpers at `0x00403150`, `0x004c5a6f`, `0x004c5aab`, `0x004c5ae0`, `0x004c5b32`,
 //! `0x004c5b70`, `0x0060c85d`, `0x0060c8b2` and `0x0060c900` and the node copy at `0x004f9283` are not detoured:
@@ -63,6 +68,7 @@ use openzt_detour::generated::{
     msvc_std_vectoruchar::INSERT_N as BYTE_INSERT_FILL,
     msvc_std_vectoruint::INSERT_N as WORD_INSERT_FILL,
     msvc_std_vectorzthabitatcell::{FREE_BUFFER_0X58E81A as FREE_40, RESIZE_0X4C85DA as CELLS_RESIZE},
+    msvc_std_vectorvectorzthabitatcell::RESIZE_0X58E7DA as CELL_COLUMNS_RESIZE,
     msvc_std_vectorztmegatile::INSERT_N_0X4C8489 as MEGATILE_INSERT_N,
     msvc_std_vectorzttankwalldrawrecord::{FREE_BUFFER as FREE_16, PUSH_BACK as RECORD_PUSH_BACK},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
@@ -87,6 +93,8 @@ pub(crate) const RECORD_SIZE: u32 = 0x10;
 pub(crate) const EVENT_SIZE: u32 = 0x1c;
 pub(crate) const SLOT_SIZE: u32 = size_of::<ZTBuildingSlot>() as u32;
 pub(crate) const CELL_SIZE: u32 = 0x28;
+/// A `vector<ZTHabitatCell>` as a column of the habitat grid.
+pub(crate) const CELL_COLUMN_SIZE: u32 = 0xc;
 pub(crate) const MEGATILE_SIZE: u32 = 0x14;
 /// A `vector<ZTMegatile>` as an element of the megatile grid.
 pub(crate) const MEGATILE_COLUMN_SIZE: u32 = 0xc;
@@ -160,6 +168,7 @@ const WORD: Element = Element { size: WORD_SIZE, construct: word_construct, dest
 const RECORD: Element = Element { size: RECORD_SIZE, construct: record_construct, destroy: None };
 const SLOT: Element = Element { size: SLOT_SIZE, construct: slot_construct, destroy: Some(slot_destroy) };
 const CELL: Element = Element { size: CELL_SIZE, construct: cell_construct, destroy: None };
+const CELL_COLUMN: Element = Element { size: CELL_COLUMN_SIZE, construct: cell_column_construct, destroy: Some(cell_column_destroy) };
 const MEGATILE: Element = Element { size: MEGATILE_SIZE, construct: megatile_construct, destroy: Some(megatile_destroy) };
 
 fn byte_construct(destination: u32, source: u32) {
@@ -354,6 +363,48 @@ pub(crate) fn cells_resize(vector: u32, count: u32, value: u32) {
     let held = held.as_mut_ptr() as u32;
     cell_construct(held, value);
     save_to_memory(vector + 4, fill(&CELL, end, held, extra));
+}
+
+/// The `vector<ZTHabitatCell>` copy constructor, unless `destination` is null. The buffer holds exactly the source's
+/// cells.
+fn cell_column_construct(destination: u32, source: u32) {
+    if destination == 0 {
+        return;
+    }
+    let count = element_count(&CELL, get_from_memory(source), get_from_memory(source + 4));
+    reserve_empty(destination, count, CELL_SIZE);
+    let end = copy_range(&CELL, get_from_memory(destination), get_from_memory(source), get_from_memory(source + 4));
+    save_to_memory(destination + 4, end);
+}
+
+fn cell_column_destroy(column: u32) {
+    free_buffer(column, CELL_SIZE);
+}
+
+/// `vector<vector<ZTHabitatCell>>::resize(count, *value)`.
+pub(crate) fn cell_columns_resize(vector: u32, count: u32, value: u32) {
+    let begin: u32 = get_from_memory(vector);
+    let end: u32 = get_from_memory(vector + 4);
+    let size = element_count(&CELL_COLUMN, begin, end);
+    if count < size {
+        let new_end = begin.wrapping_add(count.wrapping_mul(CELL_COLUMN_SIZE));
+        destroy_range(&CELL_COLUMN, new_end, end);
+        save_to_memory(vector + 4, new_end);
+        return;
+    }
+    let extra = count - size;
+    if extra == 0 {
+        return;
+    }
+    if element_count(&CELL_COLUMN, end, get_from_memory(vector + 8)) < extra {
+        reallocate_insert(&CELL_COLUMN, vector, end, value, extra);
+        return;
+    }
+    let mut held = [0u32; (CELL_COLUMN_SIZE / 4) as usize];
+    let held = held.as_mut_ptr() as u32;
+    cell_column_construct(held, value);
+    save_to_memory(vector + 4, fill(&CELL_COLUMN, end, held, extra));
+    cell_column_destroy(held);
 }
 
 /// The `vector<int>` copy constructor: the buffer holds exactly the source's elements.
@@ -923,6 +974,11 @@ mod detours {
     #[detour(CELLS_RESIZE)]
     unsafe extern "thiscall" fn cells_resize_detour(this: *const u32, count: u32, value: *const u32) {
         cells_resize(this as u32, count, value as u32);
+    }
+
+    #[detour(CELL_COLUMNS_RESIZE)]
+    unsafe extern "thiscall" fn cell_columns_resize_detour(this: *const u32, count: u32, value: *const c_void) {
+        cell_columns_resize(this as u32, count, value as u32);
     }
 
     #[detour(EVENTS_COPY)]

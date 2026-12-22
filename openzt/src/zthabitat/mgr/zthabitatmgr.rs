@@ -1,7 +1,6 @@
 use crate::bfmap;
 use crate::util::{function_at, virtual_method};
 use openzt_detour::generated::{
-    msvc_std_vectorvectorzthabitatcell::RESIZE_0X58E7DA as GRID_RESIZE_COLUMNS,
         bfcategory::GET_VALUE as BFCATEGORY_GET_VALUE,
         bfentity::{DIR_TO_SET as BFENTITY_DIR_TO_SET, GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS
     },bfmap::{WORLD_TO_TILE, WORLD_TO_VIRTUAL},
@@ -3623,9 +3622,9 @@ impl ZTHabitatMgr {
     /// `0x0058e607`, `RET 0x10`; the argument-less `_0` just forwards the manager's own four fields and stays
     /// vanilla):
     /// 1. Resizes the tile-ownership grid (`this+0x28`, see [`Self::get_habitat_cell_addr`]) to `map_y` columns
-    ///    of `map_x` zeroed `0x28`-byte cells. The column `std::vector::resize` ([`GRID_RESIZE_COLUMNS`]) stays
-    ///    vanilla; the cell one is [`crate::std_vectors::cells_resize`]. The fill cell's tenth dword (`+0x24`, the
-    ///    visited byte) is stack garbage in vanilla; it is zero here, and the next step masks the byte anyway.
+    ///    of `map_x` zeroed `0x28`-byte cells ([`crate::std_vectors::cell_columns_resize`], then
+    ///    [`crate::std_vectors::cells_resize`] per column). The fill cell's tenth dword (`+0x24`, the visited byte) is
+    ///    stack garbage in vanilla; it is zero here, and the next step masks the byte anyway.
     /// 2. Clears every cell: the occupant and the eight direction slots, setting bit 0 of the matching map
     ///    tile's `+0x85` byte for each slot that held a value, then masks the visited bits (`+0x24 &= 0xfc`).
     ///    Like [`Self::clear_pathfinding`], this walks `x`/`y` directly instead of reproducing vanilla's
@@ -3642,11 +3641,9 @@ impl ZTHabitatMgr {
         let grid_addr = this_addr + 0x28;
 
         let scratch_fill_vector = [0u32; 3];
-        let fill_vector = std::ptr::from_ref(&scratch_fill_vector).cast::<std::ffi::c_void>();
-        unsafe {
-            GRID_RESIZE_COLUMNS.original()(grid_addr as *const u32, map_y, fill_vector);
-            crate::std_vectors::free_buffer(fill_vector as u32, 0x28);
-        }
+        let fill_vector = std::ptr::from_ref(&scratch_fill_vector) as u32;
+        crate::std_vectors::cell_columns_resize(grid_addr, map_y, fill_vector);
+        crate::std_vectors::free_buffer(fill_vector, 0x28);
 
         let fill_cell = [0u32; 10];
                 for column in 0..map_y {
