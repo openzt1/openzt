@@ -11,8 +11,8 @@
 //! - the two `BFConfigFile`s (`+0x80`, `+0x8c`) by the vanilla tree constructors `0x401e21`/`0x4b3805` and
 //!   `BFConfigFile::release` (`0x40a5bc`), so their `tree_root` is a real header node; the clear `0x401e85` and the
 //!   return of the head node to the 0x20-byte freelist `0x63800c` follow in the destructor;
-//! - the vectors by [`crate::std_vectors::free_buffer`] (4- and 12-byte elements), `0x40dce2` (20-byte elements) and
-//!   the element destroyer `0x500eb1`.
+//! - the vectors by [`crate::std_vectors::free_buffer`] (4-, 12- and 20-byte elements) and the element destroyer
+//!   `0x500eb1`.
 //!
 //! The constructor ends with the ported `setType` and `setSubtype`.
 //!
@@ -31,7 +31,6 @@ use openzt_detour::generated::{
     ai_cls_0x404fd6::TREE_CLEAR_0X401E85,
     bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, RELEASE as CONFIG_RELEASE},
     bfentitytype::{CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, SET_SUBTYPE, SET_TYPE},
-    cls_0x40dce2::FREE_BUFFER_0X40DCE2,
     msvc_std_basic_string::{APPEND_RANGE, BASIC_STRING_4},
     standalone::OPERATOR_DELETE,
 };
@@ -272,7 +271,7 @@ pub(crate) unsafe fn destroy(this: u32) {
             std_vectors::destroy_element_20(element, 0);
             element = element.wrapping_add(ELEMENTS_STRIDE);
         }
-        FREE_BUFFER_0X40DCE2.original()((this + ELEMENTS) as *const u32);
+        std_vectors::free_buffer(this + ELEMENTS, std_vectors::ELEMENT_20_SIZE);
     }
 }
 

@@ -29,8 +29,7 @@ use openzt_detour::generated::{
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ai_cls_0x404fd6::{
-        TREE_ERASE_RANGE_0X4FE4AF as TREE_ERASE_RANGE, TREE_INSERT_UNIQUE_0X453BCC as TREE_INSERT_UNIQUE, TREE_LOWER_BOUND_0X4FE4F5 as TREE_LOWER_BOUND,
-        TREE_UPPER_BOUND_0X4FE532 as TREE_UPPER_BOUND,
+        TREE_ERASE_RANGE_0X4FE4AF as TREE_ERASE_RANGE, TREE_INSERT_UNIQUE_0X453BCC as TREE_INSERT_UNIQUE,
     },
     ztui_multianimal::{ADD_ENTITY as MULTIANIMAL_ADD_ENTITY, FORCE_UPDATE as MULTIANIMAL_FORCE_UPDATE, REMOVE_ENTITY as MULTIANIMAL_REMOVE_ENTITY},
     bf3dsorter::SORT_POSITIONS as BF3DSORTER_SORT_POSITIONS,
@@ -49,9 +48,8 @@ use openzt_detour::generated::{
     bfentity::GET_GRID_POS as BFENTITY_GET_GRID_POS,
     bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
     bfmap::TILE_TO_WORLD as BFMAP_TILE_TO_WORLD,
-    ztunit::STOP_EVERYTHING as ZTUNIT_STOP_EVERYTHING,
     ztanimal::{
-        COMPARE_LT, GET_IDLE_ANIM_SYMBOL, GET_MOVE_ANIM, GET_ONLY_SWIMS,
+        COMPARE_LT, GET_IDLE_ANIM_SYMBOL, GET_MOVE_ANIM, GET_ONLY_SWIMS, GET_PATH_TO_TARGET, IS_ON_GRASS,
         BREAK_ESCAPE_FENCE, FIND_PREY, GET_TERRAIN_COST, INVALIDATE_TARGET, SET_REACHED_ESCAPE_DESTINATION_TILE, SET_REACHED_ESCAPE_TILE,
         SET_REACHED_ESCAPE_TRANSITION_TILE, STOP_EVERYTHING, TILE_FILTER, FENCES_OK, EVALUATE_ESCAPE, PICK_RANDOM_DEST, GET_FEEDING_PATH,
         SET_FOOD, SET_KEEPER_ARRIVES, FACE_TOWARD_FOOD, REMOVE_FOOD_TARGET_FOR_ALL, F_REDUCE_FOOD, F_REMOVE_ANIMAL, DROP_TEST_FENCE_CHANCE, ADD_CHANGES,
@@ -72,7 +70,6 @@ use openzt_detour::generated::{
     ztworldmgr::GET_NEED_INDEX,
     ztgamemgr::GET_DATE as GAMEMGR_GET_DATE,
     standalone::{IS_ANIMAL_BUILDING_SATISFIER, IS_ANIMAL_REST_SATISFIER},
-    ztanimal::IS_ON_GRASS as ZTANIMAL_IS_ON_GRASS,
     bfmap::CAN_ADD_ENTITY as BFMAP_CAN_ADD_ENTITY,
     ztworldmgr::{CREATE_SCENERY as ZTWORLDMGR_CREATE_SCENERY, FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL as ZTWORLDMGR_FIND_FENCE},
     ztui_animalinfo::SET_ANIMAL_ESCAPED as ANIMALINFO_SET_ANIMAL_ESCAPED,
@@ -83,6 +80,7 @@ use openzt_detour::generated::{
     zthabitat::SET_DIRTY_CHARACTERISTICS as ZTHABITAT_SET_DIRTY_CHARACTERISTICS,
 };
 use glam::i32::IVec3;
+use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -419,6 +417,54 @@ mod multianimal {
     /// Tile bytes `addToMap` reads: `+0x83` (low two bits: land) and `+0x85` (bit 3: preys on man, bit 5: water).
     pub const TILE_FLAGS_A: u32 = 0x83;
     pub const TILE_FLAGS_B: u32 = 0x85;
+    /// The tile's terrain type byte.
+    pub const TILE_TERRAIN: u32 = 0x80;
+}
+
+/// A node of the panel's `std::set<ZTAnimal*>`: `_Left`, `_Right` and the key. The head's `_Parent` is the root.
+mod animal_set_node {
+    pub const PARENT: u32 = 0x4;
+    pub const LEFT: u32 = 0x8;
+    pub const RIGHT: u32 = 0xc;
+    pub const KEY: u32 = 0x10;
+}
+
+/// The set's `lower_bound(result, key)` and `upper_bound(result, key)`. Both answer their output pointer in `EAX`, which
+/// every vanilla caller reads and the `void` `generated.rs` entries do not say.
+pub(crate) const SET_LOWER_BOUND_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const u32) -> *mut u32> = FunctionDef::new(0x004f_e4f5);
+pub(crate) const SET_UPPER_BOUND_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const u32) -> *mut u32> = FunctionDef::new(0x004f_e532);
+
+/// `lower_bound` of a `std::set<ZTAnimal*>` ordered by `compareLT` (`0x004fe4f5`): the first node whose animal does not
+/// order before `key`, or the head when there is none. `set` is the container (`{head, size}`).
+pub(crate) fn animal_set_lower_bound(set: u32, key: u32) -> u32 {
+    let head: u32 = get_from_memory(set);
+    let mut bound = head;
+    let mut node: u32 = get_from_memory(head + animal_set_node::PARENT);
+    while node != 0 {
+        if ZTAnimal(get_from_memory(node + animal_set_node::KEY)).compare_lt(key) {
+            node = get_from_memory(node + animal_set_node::RIGHT);
+        } else {
+            bound = node;
+            node = get_from_memory(node + animal_set_node::LEFT);
+        }
+    }
+    bound
+}
+
+/// `upper_bound` of the same set (`0x004fe532`): the first node whose animal orders after `key`, or the head.
+pub(crate) fn animal_set_upper_bound(set: u32, key: u32) -> u32 {
+    let head: u32 = get_from_memory(set);
+    let mut bound = head;
+    let mut node: u32 = get_from_memory(head + animal_set_node::PARENT);
+    while node != 0 {
+        if ZTAnimal(key).compare_lt(get_from_memory(node + animal_set_node::KEY)) {
+            bound = node;
+            node = get_from_memory(node + animal_set_node::LEFT);
+        } else {
+            node = get_from_memory(node + animal_set_node::RIGHT);
+        }
+    }
+    bound
 }
 
 /// Fields, periods and slots the per-tick checks use.
@@ -1241,6 +1287,22 @@ impl ZTAnimal {
             return false;
         }
         self.read::<i32>(unit_offsets::ENTITY_ID) < get_from_memory::<i32>(other + unit_offsets::ENTITY_ID)
+    }
+
+    /// `ZTAnimal::isOnGrass` (`0x00613bde`): whether the animal's tile has terrain `0`, `1`, `4`, `0xb` or `0xd`.
+    /// `false` off the map.
+    pub fn is_on_grass(self) -> bool {
+        let tile = unsafe { GET_TILE.hooked()(self.0 as *const u32) } as u32;
+        tile != 0 && matches!(get_from_memory::<u8>(tile + multianimal::TILE_TERRAIN), 0 | 1 | 4 | 0xb | 0xd)
+    }
+
+    /// `ZTAnimal::getPathToTarget` (`0x004a5d60`): `ZTUnit::getPathToTarget` with its flag clear.
+    pub fn get_path_to_target(self) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(answer) = live_support::intercept::get_path_to_target(self.0) {
+            return answer;
+        }
+        low_byte_bool(ZTUnit(self.0).get_path_to_target(false))
     }
 
     /// The bytes of a `(begin, end)` pointer pair; an empty or inverted pair reads as empty.
@@ -2270,17 +2332,13 @@ impl ZTAnimal {
         base() + multianimal::SET_RVA
     }
 
-    /// Erases every node of the panel's set that holds this animal: `upper_bound`, `lower_bound`, then
-    /// `erase(lower, upper)`, all through vanilla's own tree helpers (pool nodes stay with the vanilla allocator).
+    /// Erases every node of the panel's set that holds this animal: `upper_bound`, `lower_bound`, then vanilla's
+    /// `erase(lower, upper)` (pool nodes stay with the vanilla allocator).
     fn erase_from_multianimal_set(self) {
         let set = Self::multianimal_set();
-        let (mut upper, mut lower): (u32, u32) = (0, 0);
-        let key = self.0;
-        unsafe {
-            TREE_UPPER_BOUND.original()(set as *const u32, &mut upper as *mut u32 as *const i32, &key as *const u32 as *const c_void);
-            TREE_LOWER_BOUND.original()(set as *const u32, &mut lower as *mut u32 as *const i32, &key as *const u32);
-            TREE_ERASE_RANGE.original()(set as *const u32, lower as i32, upper as i32);
-        }
+        let upper = animal_set_upper_bound(set, self.0);
+        let lower = animal_set_lower_bound(set, self.0);
+        unsafe { TREE_ERASE_RANGE.original()(set as *const u32, lower as i32, upper as i32) };
     }
 
     /// Inserts this animal into the panel's set (vanilla's `set::insert`).
@@ -4029,7 +4087,7 @@ impl ZTAnimal {
         if ((next_game_random() % 100) as i32) >= cap {
             return;
         }
-        if !unsafe { ZTANIMAL_IS_ON_GRASS.original()(self.0 as *const c_void) } {
+        if !self.is_on_grass() {
             return;
         }
         let mut clear = true;
@@ -5415,7 +5473,7 @@ impl ZTAnimal {
     /// `ZTAnimal::stopEverything` (`0x00427664`): the pending-flag byte (`+0x3a8`) is cleared, then `ZTUnit::stopEverything`.
     pub fn stop_everything(self, a: bool, b: bool, c: bool) {
         save_to_memory(self.0 + movement::UNIT_STOP_FLAG, 0u8);
-        unsafe { ZTUNIT_STOP_EVERYTHING.hooked()(self.0 as *const u32, a, b, c) };
+        ZTUnit(self.0).stop_everything(a, b, c);
     }
 
     /// `ZTAnimal::invalidateTarget` (`0x005b24b3`): `clearEscapeInfo`, then `BFUnit::invalidateTarget`.
@@ -5572,7 +5630,7 @@ impl ZTAnimal {
     /// Walks the unit to `destination` through a freshly stopped unit: `ZTUnit::stopEverything(1, 1, 1)`, vtable `+0x1a8`
     /// (the destination tile) and `BFUnit::goToDest("bWalk", 1, 1)`.
     fn walk_to_tile(self, destination: u32) {
-        unsafe { ZTUNIT_STOP_EVERYTHING.hooked()(self.0 as *const u32, true, true, true) };
+        ZTUnit(self.0).stop_everything(true, true, true);
         call_slot_1(self.0, movement::SLOT_SET_DEST_TILE, destination);
         let name = VanillaString::new(movement::ANIM_WALK);
         BFUnit(self.0).go_to_dest(name.as_ptr() as u32, 1, 1);
@@ -7394,6 +7452,28 @@ mod animal_detours {
         ZTAnimal(this as u32).get_move_anim(name)
     }
 
+    #[detour(IS_ON_GRASS)]
+    unsafe extern "fastcall" fn is_on_grass(this: *const c_void) -> bool {
+        ZTAnimal(this as u32).is_on_grass()
+    }
+
+    #[detour(GET_PATH_TO_TARGET)]
+    unsafe extern "thiscall" fn get_path_to_target(this: *const u32) -> bool {
+        ZTAnimal(this as u32).get_path_to_target()
+    }
+
+    #[detour(SET_LOWER_BOUND_WITH_RESULT)]
+    unsafe extern "thiscall" fn set_lower_bound(this: *const u32, out: *mut u32, key: *const u32) -> *mut u32 {
+        save_to_memory(out as u32, animal_set_lower_bound(this as u32, get_from_memory(key as u32)));
+        out
+    }
+
+    #[detour(SET_UPPER_BOUND_WITH_RESULT)]
+    unsafe extern "thiscall" fn set_upper_bound(this: *const u32, out: *mut u32, key: *const u32) -> *mut u32 {
+        save_to_memory(out as u32, animal_set_upper_bound(this as u32, get_from_memory(key as u32)));
+        out
+    }
+
     #[detour(COMPARE_LT)]
     unsafe extern "thiscall" fn compare_lt(this: *const c_void, other: *const u8) -> bool {
         ZTAnimal(this as u32).compare_lt(other as u32)
@@ -8018,6 +8098,29 @@ mod animal_detours {
             unsafe { super::GET_MOVE_ANIM_DETOUR.call(this as *const u32, name as *const i8) as u32 }
         }
 
+        pub(crate) fn is_on_grass(this: u32) -> bool {
+            unsafe { super::IS_ON_GRASS_DETOUR.call(this as *const c_void) }
+        }
+
+        pub(crate) fn get_path_to_target(this: u32) -> bool {
+            unsafe { super::GET_PATH_TO_TARGET_DETOUR.call(this as *const u32) }
+        }
+
+        /// The bound node, and whether the body answered its output pointer.
+        pub(crate) fn set_lower_bound(set: u32, key: u32) -> (u32, bool) {
+            let mut out = 0u32;
+            let slot = &mut out as *mut u32;
+            let returned = unsafe { super::SET_LOWER_BOUND_WITH_RESULT_DETOUR.call(set as *const u32, slot, &key) };
+            (out, returned == slot)
+        }
+
+        pub(crate) fn set_upper_bound(set: u32, key: u32) -> (u32, bool) {
+            let mut out = 0u32;
+            let slot = &mut out as *mut u32;
+            let returned = unsafe { super::SET_UPPER_BOUND_WITH_RESULT_DETOUR.call(set as *const u32, slot, &key) };
+            (out, returned == slot)
+        }
+
         pub(crate) fn compare_lt(this: u32, other: u32) -> bool {
             unsafe { super::COMPARE_LT_DETOUR.call(this as *const c_void, other as *const u8) }
         }
@@ -8175,6 +8278,12 @@ pub(crate) mod live_support {
         pub(crate) static SET_MAX_HEALTH: Mutex<Option<fn(u32) -> bool>> = Mutex::new(None);
         pub(crate) static BOX: Mutex<Option<fn(u32) -> Option<bool>>> = Mutex::new(None);
         pub(crate) static CAN_CAPTURE: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
+        pub(crate) static GET_PATH_TO_TARGET: Mutex<Option<fn(u32) -> Option<bool>>> = Mutex::new(None);
+
+        pub(in crate::ztanimal) fn get_path_to_target(animal: u32) -> Option<bool> {
+            let hook = *GET_PATH_TO_TARGET.lock().unwrap();
+            hook.and_then(|hook| hook(animal))
+        }
 
         pub(in crate::ztanimal) fn get_feeding_path(animal: u32, dest: u32, shortcut: u8) -> Option<bool> {
             let hook = *GET_FEEDING_PATH.lock().unwrap();

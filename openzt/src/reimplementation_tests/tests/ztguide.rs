@@ -6,6 +6,8 @@ use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use openzt_detour::generated::{
+    standalone::OPERATOR_NEW,
+    ztguide::CONSTRUCTOR,
     ztguide::{DO_CONDITIONALS, FENCES_OK, F_ROUTINE, F_VAROUTINE, GET_TERRAIN_COST, IS_SPEAKING, TILE_FILTER},
 };
 
@@ -108,6 +110,38 @@ pub(crate) fn run_ztguide_fixture_layout_live_test(failure_log: &mut Option<std:
         let value: u32 = get_from_memory(guide.0 + offset);
         if value != 0 {
             failures.push(format!("the constructor left +{offset:#x} at {value}"));
+        }
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTGUIDE_CONSTRUCT_LIVE`: the constructor over every fill of a fresh block leaves the same guide as the real body,
+/// with an empty follower list of its own.
+pub(crate) fn run_ztguide_construct_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTGUIDE_CONSTRUCT_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let Some(guide_type) = live_support::find_guide_type() else {
+        failures.push("the live world holds no guide type".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+    for fill in [0u8, 0xa5] {
+        let [real_guide, port_guide] = std::array::from_fn(|_| {
+            let memory = unsafe { OPERATOR_NEW.original()(GUIDE_SIZE) } as u32;
+            unsafe { std::ptr::write_bytes(memory as *mut u8, fill, GUIDE_SIZE as usize) };
+            ZTGuide(memory)
+        });
+        let real_returned = live_support::real::constructor(real_guide.0, guide_type);
+        let port_returned = unsafe { CONSTRUCTOR.hooked()(port_guide.0 as *const u32, guide_type as *const u32) } as u32;
+        if real_returned != real_guide.0 || port_returned != port_guide.0 {
+            failures.push(format!("fill {fill:#x}: returned {real_returned:#x} / {port_returned:#x}"));
+        }
+        compare_memory(&format!("fill {fill:#x}"), real_guide, port_guide, &[guide_type], &mut failures);
+        for guide in [real_guide, port_guide] {
+            let sentinel: u32 = get_from_memory(guide.0 + FOLLOWERS_OFFSET);
+            if get_from_memory::<u32>(sentinel) != sentinel || get_from_memory::<u32>(sentinel + 4) != sentinel {
+                failures.push(format!("fill {fill:#x}: the follower list sentinel {sentinel:#x} is not self-linked"));
+            }
+            live_support::destroy_standalone_guide(guide);
         }
     }
     finish_test(test_name, failures, failure_log)

@@ -49,8 +49,8 @@
 //!   Keeper characteristic `0` changes `+0x100` (bit 1 for expansion `2`, bit 4 for expansion `1`, otherwise bit 2);
 //!   keeper characteristic `1` changes `+0x200` and runs only for expansion `1`. Maintenance `0`/`1` change `+0x1f4`/`+0x1f8`
 //!   (bits 1 and 2); guide `0` changes `+0x1f8` (bit 1).
-//!   The port runs `setCharacteristic` and `forceUIUpdate` at their vanilla addresses (`.hooked()`, so a later port of either
-//!   is reached); `setCharacteristic` is `bfentitytype::SET_CHARACTERISTIC`, a stdcall of `(field, value, change_type)`.
+//!   The port changes the field with [`set_characteristic`] and runs `forceUIUpdate` at its vanilla address (`.hooked()`,
+//!   so a later port is reached).
 //!   The dirty bit is ORed into the low byte of
 //!   `dirty_flags` only (vanilla's `OR byte ptr`), after the field change and before the panel refresh. The refresh touches
 //!   the byte `0x63885c` and the throttle word `0x643cd4` through `staffinfo::update(0)`; with no staff-info panel, or a
@@ -64,12 +64,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    bfentitytype::{GET_ANIM_ROOT as ENTITY_GET_ANIM_ROOT, SET_CHARACTERISTIC},
+    bfentitytype::GET_ANIM_ROOT as ENTITY_GET_ANIM_ROOT,
     standalone::OPERATOR_NEW,
     ztui_staffinfo::FORCE_UIUPDATE as STAFFINFO_FORCE_UIUPDATE,
     zthelicopter::CONSTRUCTOR as ZTHELICOPTER_CONSTRUCTOR,
     ztguest::CONSTRUCTOR as ZTGUEST_CONSTRUCTOR,
-    ztguide::CONSTRUCTOR as ZTGUIDE_CONSTRUCTOR,
     ztkeeper::CONSTRUCTOR as ZTKEEPER_CONSTRUCTOR,
     ztmaint::CONSTRUCTOR as ZTMAINT_CONSTRUCTOR,
     ztstaff::CONSTRUCTOR as ZTSTAFF_CONSTRUCTOR,
@@ -77,14 +76,14 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::bfentitytype::{BFEntityType, BFUnitType, ZTGuideType, ZTKeeperType, ZTMaintType, ZTStaffType};
+use crate::bfentitytype::{set_characteristic, BFEntityType, BFUnitType, ZTGuideType, ZTKeeperType, ZTMaintType, ZTStaffType};
 use crate::globals::get_module_base;
 use crate::std_vectors::{self, BitIterator};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_string::objects_equal;
 use crate::zthelicopter::HELICOPTER_SIZE;
 use crate::ztguest::GUEST_SIZE;
-use crate::ztguide::GUIDE_SIZE;
+use crate::ztguide::{ZTGuide, GUIDE_SIZE};
 use crate::ztkeeper::KEEPER_SIZE;
 use crate::ztmaint::MAINT_SIZE;
 use crate::ztstaff::STAFF_SIZE;
@@ -235,7 +234,7 @@ unsafe fn construct_entity(class: TypeClass, memory: u32, ty: u32) -> u32 {
             TypeClass::Staff => ZTSTAFF_CONSTRUCTOR.hooked()(at, ty) as u32,
             TypeClass::Keeper => ZTKEEPER_CONSTRUCTOR.hooked()(at, ty_ptr) as u32,
             TypeClass::Maint => ZTMAINT_CONSTRUCTOR.hooked()(memory as *const i32, ty as *const i32) as u32,
-            TypeClass::Guide => ZTGUIDE_CONSTRUCTOR.hooked()(at, ty_ptr) as u32,
+            TypeClass::Guide => ZTGuide(memory).construct(ty),
             TypeClass::Helicopter => ZTHELICOPTER_CONSTRUCTOR.hooked()(at, ty_ptr) as u32,
         }
     }
@@ -278,7 +277,7 @@ const DIRTY_BIT_THIRD: u8 = 4;
 /// The `setCharacteristic` / dirty bit / `forceUIUpdate` tail every `changeCharacteristic` case shares. The bit is ORed into
 /// the low byte of `dirty_flags` only, as vanilla's `OR byte ptr [ESI + 0x1f0]` does.
 unsafe fn change_field(this: u32, field_offset: u32, value: i32, change_type: u32, dirty_bit: u8) {
-    unsafe { SET_CHARACTERISTIC.hooked()((this + field_offset) as *const i32, value, change_type as i32) };
+    unsafe { set_characteristic(this + field_offset, value, change_type) };
     unsafe { mark_dirty_and_refresh(this, dirty_bit) };
 }
 
@@ -294,7 +293,7 @@ unsafe fn mark_dirty_and_refresh(this: u32, dirty_bit: u8) {
 pub(crate) unsafe fn keeper_change_characteristic(this: u32, characteristic: i32, value: i32, change_type: u32) {
     match characteristic {
         0 => {
-            unsafe { SET_CHARACTERISTIC.hooked()((this + SLOW_RATE_OFFSET) as *const i32, value, change_type as i32) };
+            unsafe { set_characteristic(this + SLOW_RATE_OFFSET, value, change_type) };
             let dirty_bit = match get_from_memory::<u8>(this + EXPANSION_ID_OFFSET) {
                 2 => DIRTY_BIT_FIRST,
                 1 => DIRTY_BIT_THIRD,

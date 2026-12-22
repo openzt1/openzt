@@ -5,14 +5,14 @@ use super::*;
 
 /// `BFAIMgr` forwarding wrappers whose real body is safe to run over fakes: the argument-count guards (which return before
 /// touching the unit or manager), compared real vs port, plus `fPlayStopAtEndF`'s virtual call on a fake entity.
-/// Paths that reach a real `fPlayF`/`fFlyF`/`fPlayTime`/`fPlaySound`/`fPlayWithSound`/`fPlaySet`/`setMoving`
+/// Paths that reach a real `fPlayF`/`fFlyF`/`fPlayTime`/`fPlaySound`/`fPlayWithSound`/`fPlaySet`
 /// need live animation state, so those are checked port-only in the forwarding test with recording stand-ins.
 pub(crate) fn run_ztaimgr_base_wrapper_guards_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use crate::ztaimgr::live_support::{
         real_f_face_direction_f, real_f_fly_reverse_f, real_f_move_entity_special_f, real_f_play_ping_pong_f, real_f_play_reverse_f, real_f_play_set_f, real_f_play_sound_f, real_f_play_stop_at_end_f, real_f_play_time_f,
     };
     use openzt_detour::generated::bfaimgr::{
-        F_FACE_DIRECTION_F, F_FLY_REVERSE_F, F_MOVE_ENTITY_SPECIAL_F, F_PLAY_PING_PONG_F, F_PLAY_REVERSE_F, F_PLAY_SET_F, F_PLAY_SOUND_F, F_PLAY_STOP_AT_END_F, F_PLAY_TIME_F,
+        F_HALT_F, F_FACE_DIRECTION_F, F_FLY_REVERSE_F, F_MOVE_ENTITY_SPECIAL_F, F_PLAY_PING_PONG_F, F_PLAY_REVERSE_F, F_PLAY_SET_F, F_PLAY_SOUND_F, F_PLAY_STOP_AT_END_F, F_PLAY_TIME_F,
     };
     let test_name = "ZTAIMGR_BASE_WRAPPER_GUARDS";
     let mut failures: Vec<String> = Vec::new();
@@ -62,6 +62,23 @@ pub(crate) fn run_ztaimgr_base_wrapper_guards_test(failure_log: &mut Option<std:
         let port = unsafe { F_MOVE_ENTITY_SPECIAL_F.hooked()(this, port_call.ptr(), std::ptr::null()) } & 0xff;
         if real != 0 || port != 0 || real_call.flag() != 0xaa || port_call.flag() != 0xaa {
             failures.push(format!("fMoveEntitySpecialF {count} params: real {real} port {port}, flags {:#x}/{:#x}", real_call.flag(), port_call.flag()));
+        }
+    }
+
+    // fHaltF: the unit stops moving (unless it has finished, which `setMoving` keeps) and the call finishes.
+    for finished in [0u8, 1] {
+        let outcome = |port: bool| {
+            let mut unit = FakeObject::<class::AnyUnit>::new();
+            unit[0x20c / 4] = u32::from_le_bytes([1, finished, 0, 0]);
+            let call = Call::new("fHalt", &[]);
+            call.raw_mut_flag(0);
+            let unit_ptr = unit.as_ptr();
+            let result = if port { unsafe { F_HALT_F.hooked()(call.ptr(), unit_ptr) } } else { crate::ztaimgr::live_support::real_f_halt_f(call.ptr(), unit_ptr) };
+            (result, call.flag(), unit.iter().copied().collect::<Vec<u32>>())
+        };
+        let (real, port) = (outcome(false), outcome(true));
+        if real != port || !port.0 || port.1 != 1 {
+            failures.push(format!("fHaltF finished={finished}: real {:?}/{} port {:?}/{}, unit equal {}", real.0, real.1, port.0, port.1, real.2 == port.2));
         }
     }
 
@@ -165,9 +182,9 @@ pub(crate) fn run_ztaimgr_base_wrapper_forwarding_test(failure_log: &mut Option<
         failures.push("fPlayStopAtEndF with a null unit should defer".to_string());
     }
     let call = Call::new("fHalt", &[]);
-    call.raw_mut_flag(0xaa);
-    if unsafe { f_halt_f(call.ptr() as u32, 0) }.is_some() || call.flag() != 0xaa {
-        failures.push("fHaltF with a null unit should defer and leave the call alone".to_string());
+    call.raw_mut_flag(0);
+    if !unsafe { f_halt_f(call.ptr() as u32, 0) } || call.flag() != 1 {
+        failures.push("fHaltF with a null unit should finish the call".to_string());
     }
     if !unsafe { f_face_direction_f(Call::new("fFaceDirection", &["n"]).ptr() as u32) } {
         failures.push("fFaceDirectionF with one parameter should be true".to_string());

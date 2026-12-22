@@ -38,8 +38,8 @@
 //!   so the port returns the low byte alone.
 //! - `ZTFoodType::changeCharacteristic` (`0x59aef5`): characteristic `0` is the purchase cost (`+0x100`). The cost times
 //!   `100.0` (`DAT_00630d64`) is truncated to an integer (`FISTP` qword with truncation, low dword kept), that integer is
-//!   changed in place through `BFEntityType::setCharacteristic` (`0x5b0fa3`, called at its address with the integer's address
-//!   in the field slot), and the result is converted back with `FILD` and multiplied by `0.01` (`DAT_00635418`). Both
+//!   changed in place through `BFEntityType::setCharacteristic` (`0x5b0fa3`, [`set_characteristic`] with the integer's
+//!   address in the field slot), and the result is converted back with `FILD` and multiplied by `0.01` (`DAT_00635418`). Both
 //!   conversions run on the x87 stack because the game keeps the FPU at 24-bit precision; any other characteristic does
 //!   nothing.
 //! - `ZTTankFilterType::changeCharacteristic` (`0x59b849`): characteristic `0` first calls the receiver's own vtable slot
@@ -86,7 +86,7 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfentitytype::{GET_ANIM_ROOT as BASE_GET_ANIM_ROOT, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY, SET_CHARACTERISTIC},
+    bfentitytype::{GET_ANIM_ROOT as BASE_GET_ANIM_ROOT, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
     standalone::OPERATOR_NEW,
     ztfence::CONSTRUCTOR as ZTFENCE_CONSTRUCTOR,
     ztfood::CONSTRUCTOR as ZTFOOD_CONSTRUCTOR,
@@ -106,7 +106,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::bfentity::ENTITY_TYPE;
-use crate::bfentitytype::{ZTAnimalType, ZTSceneryType, ZTStaffType, ZTTankFilterType};
+use crate::bfentitytype::{set_characteristic, ZTAnimalType, ZTSceneryType, ZTStaffType, ZTTankFilterType};
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
@@ -365,7 +365,7 @@ pub(crate) unsafe fn food_change_characteristic(this: u32, characteristic: i32, 
     let to_cents: f32 = get_from_memory(base + COST_TO_CENTS_RVA);
     let from_cents: f32 = get_from_memory(base + CENTS_TO_COST_RVA);
     let mut cents = x87_scaled_truncation(get_from_memory(this + SCENERY_PURCHASE_COST), to_cents);
-    unsafe { SET_CHARACTERISTIC.hooked()(&mut cents as *mut i32 as *const i32, value, change_type as i32) };
+    unsafe { set_characteristic(&mut cents as *mut i32 as u32, value, change_type) };
     save_to_memory::<f32>(this + SCENERY_PURCHASE_COST, x87_scaled_float(cents, from_cents));
 }
 

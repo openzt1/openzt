@@ -607,6 +607,7 @@ pub(crate) mod live_support {
 
     pub(crate) use super::building_detours::test_real;
     pub(crate) use super::geometry::test_real as geometry_real;
+    pub(crate) use super::lifecycle::destroy_slot;
     pub(crate) use super::lifecycle::test_real as lifecycle_real;
     pub(crate) use super::rubble::test_real as rubble_real;
     pub(crate) use super::tick::test_real as tick_real;

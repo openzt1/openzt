@@ -317,7 +317,7 @@ impl ZTBuilding {
         let (begin, end) = vector_bounds(vector);
         let mut slot = begin;
         while slot != end {
-            unsafe { SLOT_DESTRUCTOR.original()(slot as *const u32, 0) };
+            destroy_slot(slot, 0);
             slot += slot_size;
         }
         save_to_memory(vector + 4, begin);
@@ -799,6 +799,16 @@ impl ZTBuilding {
     }
 }
 
+/// `ZTBuilding::Slot`'s scalar deleting destructor (`0x00612c15`): releases the draw-user vector, and the slot itself
+/// when bit 0 of `flags` is set. Returns `slot`.
+pub(crate) fn destroy_slot(slot: u32, flags: u8) -> u32 {
+    std_vectors::free_buffer(slot + offset_of!(ZTBuildingSlot, draw_users) as u32, std_vectors::WORD_SIZE);
+    if flags & 1 != 0 {
+        unsafe { OPERATOR_DELETE.original()(slot) };
+    }
+    slot
+}
+
 #[detour_mod]
 mod lifecycle_detours {
     use super::*;
@@ -821,6 +831,11 @@ mod lifecycle_detours {
             unsafe { OPERATOR_DELETE.original()(this as u32) };
         }
         this
+    }
+
+    #[detour(SLOT_DESTRUCTOR)]
+    unsafe extern "thiscall" fn slot_destructor(this: *const u32, flags: u8) -> *const c_void {
+        destroy_slot(this as u32, flags) as *const c_void
     }
 
     #[detour(INIT_STATUS_VARS)]
@@ -881,6 +896,10 @@ mod lifecycle_detours {
 
         pub(crate) fn delete(this: u32) {
             unsafe { super::DESTRUCTOR_1_DETOUR.call(this as *const u32, 1) };
+        }
+
+        pub(crate) fn destroy_slot(slot: u32, flags: u8) -> u32 {
+            unsafe { super::SLOT_DESTRUCTOR_DETOUR.call(slot as *const u32, flags) as u32 }
         }
 
         pub(crate) fn init_status_vars(this: u32) {

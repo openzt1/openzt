@@ -41,8 +41,6 @@ use openzt_detour::generated::{
     msvc_std_basic_string::{ASSIGN_RANGE, ERASE_RANGE},
     ztgamemgr::{GET_DATE as GAMEMGR_GET_DATE, IS_GAME_DATE as GAMEMGR_IS_GAME_DATE, IS_REAL_WORLD_DATE as GAMEMGR_IS_REAL_WORLD_DATE},
     ztui_multiguest::{ADD_ENTITY as MULTIGUEST_ADD_ENTITY, REMOVE_ENTITY as MULTIGUEST_REMOVE_ENTITY},
-    ztunit::{
-        INIT as ZTUNIT_INIT, },
     ztworldmgr::GET_NEED_INDEX as ZTWORLDMGR_GET_NEED_INDEX,
 };
 use openzt_detour_macro::detour_mod;
@@ -686,7 +684,7 @@ impl ZTGuest {
     /// viewing area cleared (`+0x32c` zero, `+0x328` `-1`) and `+0x230` set to the default dword. Returns what vanilla
     /// leaves in `EAX`: the default dword for a typed guest, the RNG quotient otherwise.
     pub fn init(self, param: bool) -> u32 {
-        unsafe { ZTUNIT_INIT.original()(self.0 as *const u32, param) };
+        ZTUnit(self.0).init(param);
         let draw = next_game_random();
         self.write(guest_offsets::VIEWING_AREA, 0u32);
         self.write(guest_offsets::VIEWING_AREA_ID, -1i32);

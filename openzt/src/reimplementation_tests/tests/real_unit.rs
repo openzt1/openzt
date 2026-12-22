@@ -1163,7 +1163,7 @@ impl Kind {
                     ztmaint::CONSTRUCTOR.original()(at as *const i32, ty as *const i32);
                 }
                 Kind::Guide => {
-                    ztguide::CONSTRUCTOR.original()(at as *const u32, ty as *const u32);
+                    ztguide::CONSTRUCTOR.vanilla()(at as *const u32, ty as *const u32);
                 }
                 Kind::Scenery => {
                     ztscenery::CONSTRUCTOR.vanilla()(at as *const u32, ty as i32);
@@ -1265,7 +1265,12 @@ struct Handler {
 }
 
 fn handlers() -> Vec<Handler> {
-    use openzt_detour::generated::ztaimgr::{F_CAUGHT_PREY, F_DIE, F_FACE_TOWARD_FOOD, F_FACE_TOWARD_TARGET, F_HATCH, F_HIDE_PREDATOR, F_KILL_PREY, F_SHOW_PREDATOR};
+    use openzt_detour::generated::ztaimgr::{
+        F_CAUGHT_PREY, F_DIE, F_FACE_TOWARD_FOOD, F_FACE_TOWARD_TARGET, F_FACE_TOWARD_TARGET_F, F_HATCH, F_HATCH_F, F_HIDE_PREDATOR, F_HIDE_PREDATOR_F, F_KILL_PREY,
+        F_SHOW_PREDATOR, F_SHOW_PREDATOR_F,
+    };
+    // An `F` wrapper takes the call object whose done byte is at `+0x18`.
+    const DONE: u32 = 0x18;
     const ALL: &[Kind] = &[Kind::Animal, Kind::Guest, Kind::Keeper, Kind::Maint, Kind::Guide, Kind::Scenery];
     const NOT_GUEST: &[Kind] = &[Kind::Animal, Kind::Keeper, Kind::Maint, Kind::Guide, Kind::Scenery];
     const NOT_ANIMAL: &[Kind] = &[Kind::Guest, Kind::Keeper, Kind::Maint, Kind::Guide, Kind::Scenery];
@@ -1317,6 +1322,38 @@ fn handlers() -> Vec<Handler> {
             run_on: &[Kind::Animal],
             defers_on: NOT_ANIMAL,
             defers: Some(|u, d| !unsafe { crate::ztaimgr::f_hatch(u, d as *const bool) }),
+        },
+        Handler {
+            name: "fShowPredatorF",
+            real: |u, d| u32::from(ztaimgr_live_support::real_f_show_predator_f((d - DONE) as i32, u as *const i32)),
+            port: |u, d| u32::from(unsafe { F_SHOW_PREDATOR_F.hooked()((d - DONE) as i32, u as *const i32) }),
+            run_on: &[Kind::Guest],
+            defers_on: &[],
+            defers: None,
+        },
+        Handler {
+            name: "fHidePredatorF",
+            real: |u, d| u32::from(ztaimgr_live_support::real_f_hide_predator_f((d - DONE) as i32, u as *const u8)),
+            port: |u, d| u32::from(unsafe { F_HIDE_PREDATOR_F.hooked()((d - DONE) as i32, u as *const u8) }),
+            run_on: &[Kind::Guest],
+            defers_on: &[],
+            defers: None,
+        },
+        Handler {
+            name: "fHatchF",
+            real: |u, d| u32::from(ztaimgr_live_support::real_f_hatch_f((d - DONE) as i32, u as *const i32)),
+            port: |u, d| u32::from(unsafe { F_HATCH_F.hooked()((d - DONE) as i32, u as *const i32) }),
+            run_on: &[Kind::Animal],
+            defers_on: &[],
+            defers: None,
+        },
+        Handler {
+            name: "fFaceTowardTargetF",
+            real: |u, d| u32::from(ztaimgr_live_support::real_f_face_toward_target_f((d - DONE) as i32, u as *const std::ffi::c_void)),
+            port: |u, d| u32::from(unsafe { F_FACE_TOWARD_TARGET_F.hooked()((d - DONE) as i32, u as *const std::ffi::c_void) }),
+            run_on: ALL,
+            defers_on: &[],
+            defers: None,
         },
         Handler {
             name: "fFaceTowardFood",
@@ -1383,7 +1420,7 @@ pub(crate) fn run_entity_handlers_real_unit_test(failure_log: &mut Option<std::f
                 continue;
             }
             let mut variants = vec![Variant::Plain];
-            if matches!(handler.name, "fFaceTowardFood" | "fFaceTowardTarget" | "fCaughtPrey" | "fKillPrey") {
+            if matches!(handler.name, "fFaceTowardFood" | "fFaceTowardTarget" | "fFaceTowardTargetF" | "fCaughtPrey" | "fKillPrey") {
                 variants.push(Variant::WithTargetTile);
             }
             if handler.name == "fDie" && habitat.is_some() {

@@ -82,7 +82,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfcategory::SET_FROM_STRING_LIST,
-    bfentitytype::{CONVERT_LIST_TO_INTS, CONVERT_STRING_TO_ID, FIND_ANIM, IS_USER_TYPE, SET_CHARACTERISTIC},
+    bfentitytype::{CONVERT_LIST_TO_INTS, CONVERT_STRING_TO_ID, FIND_ANIM, IS_USER_TYPE},
     standalone::OPERATOR_NEW,
     ztanimal::CONSTRUCTOR as ZTANIMAL_CONSTRUCTOR,
     ztanimaltype::{
@@ -96,7 +96,7 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::bfentitytype::{BFEntityType, ZTAnimalType, ZTStaffType};
+use crate::bfentitytype::{set_characteristic, BFEntityType, ZTAnimalType, ZTStaffType};
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
@@ -369,7 +369,7 @@ pub(crate) unsafe fn change_characteristic(this: u32, kind: i32, value: i32, cha
         5 => NUMBER_ANIMALS_MAX,
         _ => return,
     };
-    unsafe { SET_CHARACTERISTIC.hooked()((this + field) as *const i32, value, change_type as i32) };
+    unsafe { set_characteristic(this + field, value, change_type) };
     match kind {
         0 => unsafe { flag_keeper_types(this) },
         4 => unsafe { update_death_checks(this, value, change_type) },

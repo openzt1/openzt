@@ -4,7 +4,10 @@
 //! Twin units are compared over the `BFUnit` part (`0x154..0x214`); words that are each side's own heap pointers are
 //! checked through what they point at instead.
 
-use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
+use openzt_detour::generated::{
+    standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+    ztunit::DESTRUCTOR_0 as ZTUNIT_DESTRUCTOR,
+};
 
 use super::bfentity::{pool_lengths, warm_pool};
 use super::real_unit::{build_unit, destroy_unit, live_animal_types, place_at, playback_state, sample_tiles};
@@ -18,6 +21,7 @@ use crate::reimplementation_tests::io_redirect;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::ztaimgr::live_support::{TargetList, VanillaPool};
+use crate::ztunit::{live_support::real as real_unit, ZTUnit};
 
 const ENTITY_ID: u32 = 0x124;
 const ENTITY_TYPE: u32 = 0x128;
@@ -207,6 +211,24 @@ pub(crate) fn run_bfunit_construct_destruct_test(failure_log: &mut Option<std::f
         failures.extend(tail_differences(a, b).into_iter().map(|d| format!("type {ty:#x} construct: {d}")));
         destroy_twins(a, b);
         for (steps, name) in [(0, ""), (3, "surface"), (7, "a name that outgrows the first capacity")] {
+            let (a, b) = twins(ty);
+            fill_containers(a, steps, name);
+            fill_containers(b, steps, name);
+            warm_pool();
+            let mut vtables = [0u32; 2];
+            let real_growth = pool_growth(|| {
+                real_unit::destructor(a);
+                vtables[0] = get_from_memory(a);
+                unsafe { OPERATOR_DELETE.hooked()(a) };
+            });
+            let port_growth = pool_growth(|| {
+                unsafe { ZTUNIT_DESTRUCTOR.hooked()(b as *const u32) };
+                vtables[1] = get_from_memory(b);
+                unsafe { OPERATOR_DELETE.hooked()(b) };
+            });
+            if real_growth != port_growth || vtables[0] != vtables[1] {
+                failures.push(format!("type {ty:#x} ~ZTUnit with {steps} steps and {name:?}: pool real={real_growth:?} port={port_growth:?}, vtables {vtables:x?}"));
+            }
             for deleting in [false, true] {
                 let (a, b) = twins(ty);
                 fill_containers(a, steps, name);
@@ -278,6 +300,19 @@ pub(crate) fn run_bfunit_init_test(failure_log: &mut Option<std::fs::File>) -> b
                     }
                 }
                 failures.extend(tail_differences(a, b).into_iter().map(|d| format!("{label} after load: {d}")));
+                destroy_twins(a, b);
+
+                let (a, b) = twins(ty);
+                for unit in [a, b] {
+                    save_to_memory(unit + ENTITY_ID, id);
+                    save_to_memory(unit + ROTATION, rotation);
+                }
+                real_unit::init(a, flag);
+                ZTUnit(b).init(flag);
+                failures.extend(tail_differences(a, b).into_iter().map(|d| format!("{label} ZTUnit::init: {d}")));
+                if events(a) != events(b) || playback_state(a) != playback_state(b) {
+                    failures.push(format!("{label} ZTUnit::init: events or playback differ"));
+                }
                 destroy_twins(a, b);
             }
         }

@@ -11,7 +11,7 @@ use std::io::Write;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
 use openzt_detour::generated::{
-    bfentitytype::{GET_BASE_ANIM, GET_BASE_USER_ID, GET_ICON_NAME, GET_USER_DATA, GET_USER_DATA_INDEX, IS_USER_TYPE, IS_USER_TYPE_ID, IS_WALKABLE_BY, NUM_ICONS, SET_AVAILABLE},
+    bfentitytype::{GET_BASE_ANIM, GET_BASE_USER_ID, GET_ICON_NAME, GET_USER_DATA, GET_USER_DATA_INDEX, IS_USER_TYPE, IS_USER_TYPE_ID, IS_WALKABLE_BY, NUM_ICONS, SET_AVAILABLE, SET_CHARACTERISTIC},
     poolalloc::DEALLOCATE as POOL_DEALLOCATE,
 };
 use tracing::error;
@@ -111,6 +111,35 @@ pub(crate) fn run_bfentitytype_detours_enabled_test(failure_log: &mut Option<std
         }
         true
     }
+}
+
+/// `BFENTITYTYPE_SET_CHARACTERISTIC`: every change type (and two unknown ones) over values that wrap and truncate, real
+/// body against the port and the hooked address.
+pub(crate) fn run_bfentitytype_set_characteristic_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFENTITYTYPE_SET_CHARACTERISTIC";
+    let mut failures: Vec<String> = Vec::new();
+    const VALUES: [i32; 11] = [0, 1, -1, 7, 50, -50, 99, 101, 250_000, i32::MAX, i32::MIN];
+    let mut changed = 0u32;
+    for start in VALUES {
+        for value in VALUES {
+            for change_type in [0u32, 1, 2, 3, u32::MAX] {
+                let (mut by_real, mut by_port, mut by_hooked) = (start, start, start);
+                real::set_characteristic(&mut by_real, value, change_type);
+                unsafe {
+                    crate::bfentitytype::set_characteristic(&mut by_port as *mut i32 as u32, value, change_type);
+                    SET_CHARACTERISTIC.hooked()(&mut by_hooked as *mut i32 as *const i32, value, change_type as i32);
+                }
+                if (by_port != by_real || by_hooked != by_real) && failures.len() < MAX_FAILURES {
+                    failures.push(format!("{start} change {change_type} by {value}: real {by_real} port {by_port} hooked {by_hooked}"));
+                }
+                changed += u32::from(by_real != start);
+            }
+        }
+    }
+    if changed == 0 {
+        failures.push("no case changed the value".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
 }
 
 fn id_sweep() -> Vec<i32> {

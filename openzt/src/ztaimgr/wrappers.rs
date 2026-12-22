@@ -22,15 +22,14 @@ pub unsafe fn f_face_direction_f(call: u32) -> bool {
     unsafe { call_param_count(call) == 1 && !(*(call_params_begin(call) as *const RawCallString)).bytes().is_empty() }
 }
 
-/// `fHaltF(call, unit)`: stops the unit's movement and finishes. `None` (defer to vanilla) for a null unit,
-/// where vanilla calls `setMoving` on null. Returns `1`, the low byte vanilla leaves in `AL`.
-pub unsafe fn f_halt_f(call: u32, unit: u32) -> Option<u8> {
-    if unit == 0 {
-        return None;
+/// `BFAIMgr::fHaltF(call, unit)` (`0x00601da3`): stops the unit's movement and finishes. A null unit only finishes,
+/// where vanilla calls `setMoving` on null. Returns `true`.
+pub unsafe fn f_halt_f(call: u32, unit: u32) -> bool {
+    if unit != 0 {
+        crate::bfunit::BFUnit(unit).set_moving(0, 0);
     }
-    crate::bfunit::BFUnit(unit).set_moving(0, 0);
     unsafe { set_done(call_done_flag(call)) };
-    Some(1)
+    true
 }
 
 /// Unit fields read by `fMoveEntitySpecialF`: facing direction and tile-fraction position pair.

@@ -10,7 +10,7 @@
 //!   (its allocate-and-copy `0x0040e5cc`, `copy` `0x004016d4` / `0x00410bb7`, uninitialised copy `0x0040e1a6`, element
 //!   assignment `0x00401718` and element destructors `0x00404f42` / `0x00422b05`)
 //! - `vector<BFEvent>` (28 bytes): allocate-and-copy `0x00602c8b`
-//! - a 20-byte element with a buffer of its own: destructor `0x00500eb1`
+//! - a 20-byte element with a buffer of its own: destructor `0x00500eb1`, vector buffer release `0x0040dce2`
 //! - `insert(position, n, value)` filling spare capacity or reallocating: 1-byte `0x004128c5`, 4-byte `0x0040e344`
 //! - `vector<ZTTankWallDrawRecord>` (16 bytes): element copy `0x0044ad3b`, `push_back` `0x0044af96`
 //! - `vector<ZTBuilding::Slot>` (36 bytes): element copy constructor `0x00451fb3`, reallocating insert `0x004513c7`
@@ -55,6 +55,7 @@ use std::{
 };
 
 use openzt_detour::generated::{
+    cls_0x40dce2::FREE_BUFFER_0X40DCE2 as FREE_20,
     gxmixer::SET_BASE_1 as MIXER_LINKS_INSERT_N,
     gxmixerlink::COPY_0X40DDD5 as MIXER_LINK_COPY,
     msvc_std::{COPY_UINT_0X404A04 as WORDS_COPY, COPY_ZTMEGATILE as MEGATILES_COPY, STORE4 as STORE_WORD},
@@ -98,6 +99,8 @@ use crate::{
 
 pub(crate) const WORD_SIZE: u32 = 4;
 pub(crate) const MIXER_LINK_SIZE: u32 = 0xc;
+/// An element with a buffer of its own ([`destroy_element_20`]).
+pub(crate) const ELEMENT_20_SIZE: u32 = 0x14;
 pub(crate) const RECORD_SIZE: u32 = 0x10;
 pub(crate) const EVENT_SIZE: u32 = 0x1c;
 pub(crate) const SLOT_SIZE: u32 = size_of::<ZTBuildingSlot>() as u32;
@@ -1003,6 +1006,11 @@ mod detours {
     #[detour(FREE_28)]
     unsafe extern "thiscall" fn free_28_detour(this: *const u32) {
         free_buffer(this as u32, EVENT_SIZE);
+    }
+
+    #[detour(FREE_20)]
+    unsafe extern "thiscall" fn free_20_detour(this: *const u32) {
+        free_buffer(this as u32, ELEMENT_20_SIZE);
     }
 
     #[detour(FREE_40)]

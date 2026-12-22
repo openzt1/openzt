@@ -8,9 +8,9 @@
 //! goes through that freelist and never through Rust's allocator.
 //!
 //! This module holds `fRoutine`, `fVARoutine`, `getTerrainCost`, `fencesOK`, `isSpeaking`, `doConditionals`, the
-//! follower-list methods (`addGuest`, `removeGuest`, `releaseGuests`, `clearGoal`, `removeFromMap`, `initStatusVars`) and
-//! `save`/`load`. The constructor and destructor stay vanilla: the constructor allocates the list sentinel from the
-//! 12-byte freelist, and the destructor frees it through helpers `generated.rs` does not expose.
+//! follower-list methods (`addGuest`, `removeGuest`, `releaseGuests`, `clearGoal`, `removeFromMap`, `initStatusVars`),
+//! `save`/`load` and the constructor. The destructor stays vanilla: it frees the follower list through helpers
+//! `generated.rs` does not expose.
 //! The `"Doing VA Duties"` debug string `fVARoutine` builds and frees has no observable effect and is not
 //! reproduced.
 
@@ -20,7 +20,7 @@ use openzt_detour::generated::{
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     
     ztguide::{
-        ADD_GUEST, CLEAR_GOAL, DO_CONDITIONALS, FENCES_OK, F_ROUTINE, F_VAROUTINE, GET_HAB_FROM_VA, GET_NEEDIEST_VA, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST,
+        ADD_GUEST, CLEAR_GOAL, CONSTRUCTOR, DO_CONDITIONALS, FENCES_OK, F_ROUTINE, F_VAROUTINE, GET_HAB_FROM_VA, GET_NEEDIEST_VA, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST,
         INIT_STATUS_VARS, IS_SPEAKING, LOAD, RELEASE_GUESTS, REMOVE_FROM_MAP, REMOVE_GUEST, SAVE, TILE_FILTER, TRIGGER_NEARBY_GUESTS, UPDATE_GOALS,
     },
     ztguest::FOLLOW_GUIDE,
@@ -335,6 +335,15 @@ impl ZTGuide {
                 break;
             }
         }
+    }
+
+    /// `ZTGuide::ZTGuide` (`0x0059b50b`): `ZTStaff`'s constructor over `staff_type`, an empty follower list and the
+    /// `ZTGuide` vtable. Returns `this`.
+    pub fn construct(self, staff_type: u32) -> u32 {
+        ZTStaff(self.0).construct(staff_type);
+        vanilla_list::construct(self.0 + FOLLOWERS_OFFSET, vanilla_list::WORD_NODE_SIZE);
+        save_to_memory(self.0, base() + GUIDE_VTABLE_RVA);
+        self.0
     }
 
     /// `ZTGuide::clearGoal` (`0x0061b9a8`, vtable `+0x174`): `ZTUnit::clearGoal`, then the follower list is emptied
@@ -741,6 +750,11 @@ fn fence_lets_through(fence: u32) -> bool {
 mod guide_detours {
     use super::*;
 
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor(this: *const u32, staff_type: *const u32) -> *const u32 {
+        ZTGuide(this as u32).construct(staff_type as u32) as *const u32
+    }
+
     #[detour(F_ROUTINE)]
     unsafe extern "thiscall" fn f_routine(this: *const u32, done: *const bool) -> bool {
         ZTGuide::f_routine(this as u32, done)
@@ -942,6 +956,10 @@ mod guide_detours {
         pub(crate) fn load(this: u32, file: *const u32, version: u32) -> bool {
             unsafe { super::LOAD_DETOUR.call(this as *const u32, file, version) }
         }
+
+        pub(crate) fn constructor(this: u32, staff_type: u32) -> u32 {
+            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, staff_type as *const u32) as u32 }
+        }
     }
 }
 
@@ -991,14 +1009,14 @@ pub(crate) mod live_support {
     /// Guides built by [`build_standalone_guide`] and not yet destroyed.
     static LIVE_FIXTURES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
-    /// A zeroed guide built by the real vanilla constructor over `guide_type` (not detoured). It is torn down through
+    /// A zeroed guide built by the real vanilla constructor over `guide_type`. It is torn down through
     /// the real scalar-deleting destructor by [`destroy_standalone_guide`], or by [`teardown_standalone_guides`] when the
     /// test finishes. A test that points a field of the guide at memory it owns must put the original value back first:
     /// the destructor frees whatever the fields hold.
     pub fn build_standalone_guide(guide_type: u32) -> ZTGuide {
         let memory = unsafe { OPERATOR_NEW.original()(GUIDE_SIZE) } as u32;
         unsafe { std::ptr::write_bytes(memory as *mut u8, 0, GUIDE_SIZE as usize) };
-        unsafe { CONSTRUCTOR.original()(memory as *const u32, guide_type as *const u32) };
+        unsafe { CONSTRUCTOR.vanilla()(memory as *const u32, guide_type as *const u32) };
         LIVE_FIXTURES.lock().unwrap().push(memory);
         ZTGuide(memory)
     }

@@ -629,7 +629,7 @@ pub(crate) fn run_bfunittype_constructor_test(failure_log: &mut Option<std::fs::
         let (type_string, subtype_string) = (VanillaString::new("warm"), VanillaString::new("w"));
         let path = c_string(MISSING_CONFIG);
         real::constructor(this, type_string.as_ptr() as u32, subtype_string.as_ptr() as u32, path.as_ptr() as u32);
-        unsafe { DESTRUCTOR_0.original()(this as *const u32) };
+        unsafe { DESTRUCTOR_0.vanilla()(this as *const u32) };
     }
 
     let mut runs = 0u32;
@@ -651,8 +651,8 @@ pub(crate) fn run_bfunittype_constructor_test(failure_log: &mut Option<std::fs::
                 expect(&mut failures, &format!("{label}: type name"), object_bytes(port_this + 0x98), type_name.as_bytes().to_vec());
                 expect(&mut failures, &format!("{label}: subtype name"), object_bytes(port_this + 0xa4), subtype.as_bytes().to_vec());
 
-                unsafe { DESTRUCTOR_0.original()(real_this as *const u32) };
-                unsafe { DESTRUCTOR_0.original()(port_this as *const u32) };
+                unsafe { DESTRUCTOR_0.vanilla()(real_this as *const u32) };
+                unsafe { DESTRUCTOR_0.hooked()(port_this as *const u32) };
                 expect(&mut failures, &format!("{label}: pool freelists balanced"), pool_lengths(), before);
                 runs += 1;
             }
@@ -687,7 +687,11 @@ pub(crate) fn run_bfunittype_constructor_live_test(failure_log: &mut Option<std:
         expect(&mut failures, &format!("pole {pole}: vtable"), word(this), unit_vtable());
         expect(&mut failures, &format!("pole {pole}: type name"), object_bytes(this + 0x98), b"openzt_unit_type".to_vec());
         expect(&mut failures, &format!("pole {pole}: second config untouched"), tree_shape(this + 0x8c), (0, true, true));
-        unsafe { DESTRUCTOR_0.original()(this as *const u32) };
+        if pole == 0 {
+            unsafe { DESTRUCTOR_0.vanilla()(this as *const u32) };
+        } else {
+            unsafe { DESTRUCTOR_0.hooked()(this as *const u32) };
+        }
         let after = pool_lengths();
         deltas.push(before.iter().zip(&after).map(|(b, a)| *a as i64 - *b as i64).collect());
     }

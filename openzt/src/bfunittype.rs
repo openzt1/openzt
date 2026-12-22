@@ -27,8 +27,7 @@
 //! The constructor runs `BFEntityType`'s (the port, through `.hooked()`) and then installs `BFUnitType`'s vtable.
 //! `createEntity` allocates the unit through vanilla's `operator_new` and builds it with `BFUnit`'s constructor (the
 //! port, through `.hooked()`); the entity belongs to vanilla's allocator and is freed by vanilla's deleting
-//! destructor. The destructors (`0x500bda` and the deleting form `0x5ffd1f`) stay vanilla until `ZTUnitType` is ported,
-//! since only its destructor calls them.
+//! destructor. The destructor (`0x500bda`) is [`destroy`]; the deleting form (`0x5ffd1f`) stays vanilla.
 //!
 //! The forwards call the base address through `.hooked()`, so they reach `BFEntityType`'s port. `loadData` and
 //! `loadAnimations` are 5-byte `jmp` thunks in vanilla. `loadAIPrefs` (`+0x74`) is the shared 3-byte `vf_returnTrue`
@@ -64,7 +63,7 @@ use openzt_detour::generated::{
     bfunit::CONSTRUCTOR as BFUNIT_CONSTRUCTOR,
     bfunittype::{
         CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, GET_SOUND_ROOT, IS_CAST_CLASS, IS_CLASS, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS,
-        LOAD_DATA, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS, SET_IDLE_ANIMATION, VALIDATE_AIFILE,
+        LOAD_DATA, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS, SET_IDLE_ANIMATION, VALIDATE_AIFILE, DESTRUCTOR_0,
     },
     standalone::OPERATOR_NEW,
 };
@@ -465,9 +464,24 @@ pub(crate) unsafe fn create_entity(this: u32) -> u32 {
     unsafe { BFUNIT_CONSTRUCTOR.hooked()(memory as *const u32, this) as u32 }
 }
 
+/// `BFUnitType::~BFUnitType` (`0x500bda`): restores `BFUnitType`'s vtable, then runs the `BFEntityType` destructor.
+///
+/// # Safety
+/// `this` is a constructed type that nothing uses afterwards.
+pub(crate) unsafe fn destroy(this: u32) {
+    save_to_memory(this, module_address(VTABLE_BFUNITTYPE_RVA));
+    unsafe { crate::bfentitytype::destroy_entity_type(this) };
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { destroy(this as u32) };
+        this
+    }
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {

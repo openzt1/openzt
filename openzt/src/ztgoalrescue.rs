@@ -29,7 +29,6 @@ use openzt_detour::{
             CHECK_DONE as TRANQ_ANIMAL_CHECK_DONE, COMPLETE as TRANQ_ANIMAL_COMPLETE,
             CONSTRUCTOR as TRANQ_ANIMAL_CONSTRUCTOR, GET_TYPE as TRANQ_ANIMAL_GET_TYPE,
         },
-        ztunit::IS_TARGET_UNIT_IN_RANGE as ZTUNIT_IS_TARGET_UNIT_IN_RANGE,
     },
 };
 use openzt_detour_macro::detour_mod;
@@ -40,6 +39,7 @@ use crate::{
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
     vanilla_string::{self, VanillaString},
+    ztunit::ZTUnit,
 };
 
 /// Vtable RVAs (`va - 0x00400000`).
@@ -337,7 +337,7 @@ impl RetrieveAnimalGoal {
             return;
         }
         let staff = self.staff();
-        if unsafe { ZTUNIT_IS_TARGET_UNIT_IN_RANGE.hooked()(staff as *const u32, 1) } {
+        if ZTUnit(staff).is_target_unit_in_range(1) {
             goal.virtual_set_done(true);
             return;
         }

@@ -38,8 +38,9 @@ use openzt_detour::generated::{
     msvc_std_vectoruint::INSERT_N as WORD_INSERT_FILL,
     msvc_std_vectorzthabitatcell::{FREE_BUFFER_0X58E81A, RESIZE_0X4C85DA},
     msvc_std_vectorzttankwalldrawrecord::{FREE_BUFFER, PUSH_BACK},
-    standalone::OPERATOR_NEW,
-    ztbuilding_slot::SLOT_0,
+    standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+    ztbuilding_slot::{SLOT_0, SLOT_1},
+    cls_0x40dce2::FREE_BUFFER_0X40DCE2,
     zttankwalldrawrecord::COPY,
 };
 use tracing::error;
@@ -121,6 +122,7 @@ impl Header {
 
 #[derive(Clone, Copy, Debug)]
 enum Release {
+    Free20,
     Free4,
     Free12,
     Free16,
@@ -131,7 +133,8 @@ enum Release {
 }
 
 impl Release {
-    const ALL: [Release; 7] = [Release::Free4, Release::Free12, Release::Free16, Release::Free28, Release::Free40, Release::Destroy3, Release::Destroy4];
+    const ALL: [Release; 8] =
+        [Release::Free4, Release::Free12, Release::Free16, Release::Free20, Release::Free28, Release::Free40, Release::Destroy3, Release::Destroy4];
 
     fn element_size(self) -> u32 {
         match self {
@@ -139,6 +142,7 @@ impl Release {
             Release::Free4 | Release::Destroy4 => 4,
             Release::Free12 => 12,
             Release::Free16 => 16,
+            Release::Free20 => std_vectors::ELEMENT_20_SIZE,
             Release::Free28 => 28,
             Release::Free40 => 40,
         }
@@ -150,9 +154,10 @@ impl Release {
         let this = vector as *const u32;
         let element_size = self.element_size();
         match self {
-            Release::Free4 | Release::Free12 | Release::Free28 => {
+            Release::Free4 | Release::Free12 | Release::Free20 | Release::Free28 => {
                 let function = match self {
                     Release::Free4 => VECTOR_T_4,
+                    Release::Free20 => FREE_BUFFER_0X40DCE2,
                     Release::Free12 => FREE_BUFFER_0X402970,
                     _ => VECTOR_T_28,
                 };
@@ -233,6 +238,33 @@ fn check_releases(failures: &mut Vec<String>) -> usize {
             vec![Allocator::dump(bytes), vec![(returned == object) as u32]]
         });
         cases += 1;
+    }
+    // `ZTBuilding::Slot`'s deleting destructor: a slot-sized object holding the draw-user vector.
+    for capacity in [0u32, 1, 3, 40] {
+        for flags in [0u8, 1] {
+            let bytes = capacity.max(1) * WORD_SIZE;
+            let size = class_of(bytes);
+            prime(size);
+            compare_poles(failures, &format!("slot destructor capacity {capacity} flags {flags}"), size, |pole| {
+                let begin = if capacity == 0 { 0 } else { allocate(bytes) };
+                let slot = unsafe { OPERATOR_NEW.original()(SLOT_SIZE) } as u32;
+                let mut words = [0u32; (SLOT_SIZE / 4) as usize];
+                words[6] = begin;
+                words[7] = begin;
+                words[8] = if begin == 0 { 0 } else { begin + bytes };
+                save_to_memory(slot, words);
+                let returned = match pole {
+                    Pole::Vanilla => unsafe { SLOT_1.vanilla()(slot as *const u32, flags) as u32 },
+                    Pole::Port => crate::ztbuilding::live_support::destroy_slot(slot, flags),
+                    Pole::Hooked => unsafe { SLOT_1.hooked()(slot as *const u32, flags) as u32 },
+                };
+                if flags & 1 == 0 {
+                    unsafe { OPERATOR_DELETE.hooked()(slot) };
+                }
+                vec![Allocator::dump(size), vec![(returned == slot) as u32]]
+            });
+            cases += 1;
+        }
     }
     cases
 }

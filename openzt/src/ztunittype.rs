@@ -45,7 +45,6 @@
 //! - `isAmphibious`: the return is a clean `0`/`1`; vanilla's is too.
 
 use openzt_detour::generated::bfentitytype::LOAD_DATA as ENTITY_LOAD_DATA;
-use openzt_detour::generated::bfunittype::DESTRUCTOR_0 as BFUNIT_DESTRUCTOR;
 use openzt_detour::generated::msvc_std_basic_string::BASIC_STRING_4;
 use openzt_detour::generated::poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE_N_20};
 use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
@@ -368,7 +367,7 @@ pub(crate) unsafe fn destroy(this: u32) {
 
         destroy_string(this + LIST_IMAGE_NAME);
         destroy_string(this + INFO_IMAGE_NAME);
-        BFUNIT_DESTRUCTOR.original()(this as *const u32);
+        crate::bfunittype::destroy(this);
     }
 }
 

@@ -1,5 +1,5 @@
 //! `BFEntityType`'s leaf methods: icon-name accessors, the user-type id helpers, `getUserData`, `setAvailable`,
-//! `isWalkableBy` and `getBaseAnim`.
+//! `isWalkableBy`, `getBaseAnim` and `setCharacteristic`.
 //!
 //! The type is read and written in place at its vanilla offsets (style 1): every access is a volatile read or
 //! write at an `offset_of!` offset, never a reference.
@@ -18,7 +18,7 @@ use openzt_detour::generated::{
     bfanimcache::FIND_ANIM as CACHE_FIND_ANIM,
     bfentitytype::{
         FIND_ANIM as TYPE_FIND_ANIM, GET_ANIMATIONS_AIFILE, GET_BASE_ANIM, IS_CAST_CLASS, IS_CLASS, GET_BASE_USER_ID, GET_ICON_NAME, GET_USER_DATA, GET_USER_DATA_INDEX, IS_USER_TYPE, IS_USER_TYPE_ID, IS_WALKABLE_BY, NUM_ICONS,
-        SET_AVAILABLE,
+        SET_AVAILABLE, SET_CHARACTERISTIC,
     },
     poolalloc::DEALLOCATE as POOL_DEALLOCATE,
 };
@@ -254,9 +254,33 @@ pub(crate) unsafe fn is_cast_class(this: u32, class: u32) -> bool {
     unsafe { class_object(this) == class }
 }
 
+/// `BFEntityType::setCharacteristic` (`0x5b0fa3`): changes the `i32` at `field`. `change_type` `0` adds `value`, `1`
+/// assigns it and `2` adds `value` percent of the current value; anything else does nothing. Arithmetic wraps and the
+/// percentage truncates toward zero.
+///
+/// # Safety
+/// `field` points at a writable `i32` when `change_type` is `0`, `1` or `2`.
+pub(crate) unsafe fn set_characteristic(field: u32, value: i32, change_type: u32) {
+    let changed = match change_type {
+        0 => get_from_memory::<i32>(field).wrapping_add(value),
+        1 => value,
+        2 => {
+            let current = get_from_memory::<i32>(field);
+            current.wrapping_add(current.wrapping_mul(value) / 100)
+        }
+        _ => return,
+    };
+    save_to_memory(field, changed);
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(SET_CHARACTERISTIC)]
+    unsafe extern "stdcall" fn set_characteristic_detour(field: *const i32, value: i32, change_type: i32) {
+        unsafe { set_characteristic(field as u32, value, change_type as u32) }
+    }
 
     #[detour(NUM_ICONS)]
     unsafe extern "thiscall" fn num_icons_detour(this: *const u32) -> i32 {
@@ -326,6 +350,9 @@ mod detours {
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        pub(crate) fn set_characteristic(field: *mut i32, value: i32, change_type: u32) {
+            unsafe { super::SET_CHARACTERISTIC_DETOUR.call(field, value, change_type as i32) }
+        }
         pub(crate) fn num_icons(this: u32) -> i32 {
             unsafe { super::NUM_ICONS_DETOUR.call(this as *const u32) }
         }

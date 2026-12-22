@@ -3,6 +3,7 @@
 //! scripted so the calls made can be compared as well as the memory.
 
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
+use openzt_detour::generated::ztunit::IS_TARGET_UNIT_IN_RANGE;
 use std::{
     collections::HashMap,
     sync::{
@@ -19,9 +20,10 @@ use crate::{
     globals::{get_module_base, globals},
     reimplementation_tests::harness::finish_test,
     util::{get_from_memory, save_to_memory},
+    ztanimal::{live_support::real as real_animal, ZTAnimal},
     ztmegatilemgr::entity_type_matches,
     ztunit::{
-        live_support::{real_movement, real_satisfiers},
+        live_support::{real as real_unit, real_movement, real_satisfiers},
         unit_offsets, ZTUnit,
     },
 };
@@ -862,6 +864,7 @@ pub(crate) fn run_ztunit_paths_live_test(failure_log: &mut Option<std::fs::File>
     let units = live_entities(UNIT_TAG_RVA);
     start_stubbing();
     let mut with_steps = 0;
+    let mut in_range = [0u32; 2];
     for (type_index, &unit_type) in types.iter().enumerate() {
         let twins = scripted_twins(unit_type);
         let label = format!("type {type_index}");
@@ -880,6 +883,25 @@ pub(crate) fn run_ztunit_paths_live_test(failure_log: &mut Option<std::fs::File>
             for &(x, y) in &tiles {
                 place_at_tile(twins.real, x, y);
                 place_at_tile(twins.port, x, y);
+                for range in [-3i32, 0, 1, 5, 20, 200] {
+                    let real_answer = real_unit::is_target_unit_in_range(twins.real.0, range);
+                    let port_answer = twins.port.is_target_unit_in_range(range);
+                    let hooked = unsafe { IS_TARGET_UNIT_IN_RANGE.hooked()(twins.port.0 as *const u32, range) };
+                    check(&mut failures, &format!("{label} isTargetUnitInRange({range}) target {target:#x} at ({x},{y})"), (real_answer, real_answer), (port_answer, hooked));
+                    in_range[usize::from(real_answer)] += 1;
+                }
+                {
+                    take_log();
+                    pin_rng(0x1111);
+                    let real_value = real_animal::get_path_to_target(twins.real.0);
+                    let real_calls = take_log();
+                    pin_rng(0x1111);
+                    let port_value = ZTAnimal(twins.port.0).get_path_to_target();
+                    let port_calls = take_log();
+                    let name = format!("{label} ZTAnimal::getPathToTarget target {target:#x} at ({x},{y})");
+                    check(&mut failures, &format!("{name} value"), real_value, port_value);
+                    compare_log(&name, &real_calls, &port_calls, &mut failures);
+                }
                 for flag in [false, true] {
                     for seed in [0x1111u32, 0x7a7a_7a7a] {
                         take_log();

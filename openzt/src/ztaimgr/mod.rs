@@ -242,6 +242,10 @@ pub(crate) mod live_support {
         base_execute_call as real_base_execute_call, execute_call as real_execute_call, f_caught_prey as real_f_caught_prey, f_die as real_f_die, f_face_toward_food as real_f_face_toward_food, f_face_toward_target as real_f_face_toward_target, f_exit_building as real_f_exit_building, f_kill_prey as real_f_kill_prey,
     };
     pub(crate) use ztaimgr_detours::test_real::{bfaimgr_init as real_bfaimgr_init, bfaimgr_init_ai_params as real_bfaimgr_init_ai_params};
+    pub(crate) use ztaimgr_detours::test_real::{
+        f_face_toward_target_f as real_f_face_toward_target_f, f_halt_f as real_f_halt_f, f_hatch_f as real_f_hatch_f, f_hide_predator_f as real_f_hide_predator_f,
+        f_show_predator_f as real_f_show_predator_f,
+    };
     pub(crate) use ztaimgr_detours::test_real::{f_play_set_prob as real_f_play_set_prob, f_random_walk as real_f_random_walk};
     pub(crate) use ztaimgr_detours::test_real::{
         f_move_f as real_f_move_f, f_move_fast_f as real_f_move_fast_f, f_move_medium_f as real_f_move_medium_f, f_move_slow_f as real_f_move_slow_f, f_move_with_sound_f as real_f_move_with_sound_f, f_play_set as real_f_play_set, f_play_special_f as real_f_play_special_f,

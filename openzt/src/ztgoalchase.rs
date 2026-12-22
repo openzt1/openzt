@@ -28,7 +28,7 @@ use openzt_detour::{
             GO_TO_DEST_SUB_0X4A8C55 as BFUNIT_GO_TO_DEST_SUB_NAMED,
         },
         ztanimal::{
-            GET_FEEDING_PATH as ZTANIMAL_GET_FEEDING_PATH, GET_PATH_TO_TARGET as ZTANIMAL_GET_PATH_TO_TARGET,
+            GET_FEEDING_PATH as ZTANIMAL_GET_FEEDING_PATH,
             IS_PREATTACK as ZTANIMAL_IS_PREATTACK, SET_DYING as ZTANIMAL_SET_DYING,
             STOP_CHASE as ZTANIMAL_STOP_CHASE, WITHIN_PREATTACK_RANGE as ZTANIMAL_WITHIN_PREATTACK_RANGE,
         },
@@ -50,7 +50,6 @@ use openzt_detour::{
         ztunit::{
             FACE_TOWARD_TARGET_UNIT as ZTUNIT_FACE_TOWARD_TARGET_UNIT, F_WAS_CAUGHT as ZTUNIT_F_WAS_CAUGHT,
             GET_TARGET_UNIT as ZTUNIT_GET_TARGET_UNIT, IN_FRIENDLY_CHASE as ZTUNIT_IN_FRIENDLY_CHASE,
-            IS_TARGET_UNIT_IN_RANGE as ZTUNIT_IS_TARGET_UNIT_IN_RANGE,
         },
     },
 };
@@ -64,6 +63,8 @@ use crate::{
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
     vanilla_string::{self, VanillaString},
     ztaimgr::target_list::TargetList,
+    ztanimal::ZTAnimal,
+    ztunit::ZTUnit,
 };
 
 /// `ZTGoalChase` and `ZTGoalAvoid` are `0x1c` bytes; `ZTGoalChaseAnimal` is `0x18` bytes.
@@ -401,7 +402,7 @@ impl ChaseGoal {
             let pos_ptr = unsafe { BFENTITY_GET_GRID_POS.hooked()(target as *const u32, grid_pos.as_mut_ptr()) };
             low_byte_bool(unsafe { ZTANIMAL_GET_FEEDING_PATH.hooked()(animal as *const c_void, pos_ptr, 1) })
         } else {
-            unsafe { ZTANIMAL_GET_PATH_TO_TARGET.hooked()(animal as *const u32) }
+            ZTAnimal(animal).get_path_to_target()
         };
         if got_path {
             let bs = VanillaString::from_bytes(BS_CHASE_PREY);
@@ -556,7 +557,7 @@ impl ChaseGoal {
         } else {
             return;
         };
-        if unsafe { ZTUNIT_IS_TARGET_UNIT_IN_RANGE.hooked()(staff as *const u32, range) } {
+        if ZTUnit(staff).is_target_unit_in_range(range) {
             goal.virtual_set_done(true);
             return;
         }

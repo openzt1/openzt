@@ -23,9 +23,7 @@ use openzt_detour::generated::{
         CHECK_DONE as TRANQ_ANIMAL_CHECK_DONE, COMPLETE as TRANQ_ANIMAL_COMPLETE,
         CONSTRUCTOR as TRANQ_ANIMAL_CONSTRUCTOR, GET_TYPE as TRANQ_ANIMAL_GET_TYPE,
     },
-    ztunit::IS_TARGET_UNIT_IN_RANGE as ZTUNIT_IS_TARGET_UNIT_IN_RANGE,
 };
-use retour::GenericDetour;
 
 use crate::{
     bfgoal::{goal_slots, live_support::intercept as bfgoal_intercept, BFGOAL_VTABLE_RVA, UNIT_COG_GOAL_OFFSET},
@@ -35,6 +33,7 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     vanilla_string::{self, VanillaString},
     ztanimal::live_support::intercept as ztanimal_intercept,
+    ztunit::live_support::intercept as ztunit_intercept,
     ztgoalrescue::{
         goal_offsets, live_support, CAPTURE_ANIMAL_DESTRUCTOR, CAPTURE_ANIMAL_GOAL_SIZE, CAPTURE_ANIMAL_GOAL_TYPE,
         CAPTURE_ANIMAL_VTABLE_RVA, RETRIEVE_ANIMAL_DESTRUCTOR, RETRIEVE_ANIMAL_GOAL_SIZE, RETRIEVE_ANIMAL_GOAL_TYPE,
@@ -184,7 +183,7 @@ fn make_staff_vtable() -> Box<[u32; 0x340 / 4]> {
     vt
 }
 
-// ---- Intercept hooks & temporary detours ----
+// ---- Intercept hooks --------------------------
 
 fn hook_can_capture(animal: u32, other: u32) -> Option<bool> {
     let (is_animal, is_staff, ok) = with_state(|s| (animal == s.animal_addr, other == s.staff_addr, s.can_capture_ok));
@@ -233,10 +232,10 @@ fn hook_go_to_dest_sub_named(unit: u32, name_ptr: u32, call_flag: u8, force: u8)
     Some(ok)
 }
 
-unsafe extern "thiscall" fn detour_is_target_unit_in_range(unit: *const u32, range: i32) -> bool {
-    let (is_staff, ok) = with_state(|s| (unit as u32 == s.staff_addr, s.in_range_ok));
+fn hook_is_target_unit_in_range(unit: u32, range: i32) -> Option<bool> {
+    let (is_staff, ok) = with_state(|s| (unit == s.staff_addr, s.in_range_ok));
     log(format!("unit::isTargetUnitInRange(is_staff={is_staff}, range={range})->{ok}"));
-    ok
+    Some(ok)
 }
 
 // ============================================================================
@@ -244,7 +243,6 @@ unsafe extern "thiscall" fn detour_is_target_unit_in_range(unit: *const u32, ran
 // ============================================================================
 
 struct TestEnv {
-    _d_in_range: GenericDetour<unsafe extern "thiscall" fn(*const u32, i32) -> bool>,
     _world_installed: GlobalOverride,
     _world_mgr: FakeObject<class::ZtWorldMgr>,
     tiles: Box<[u8; MAP_W * MAP_H * TILE_STRIDE]>,
@@ -278,14 +276,9 @@ impl TestEnv {
         *bfunit_intercept::GET_PATH_TO_TILE.lock().unwrap() = Some(hook_get_path_tile);
         *bfunit_intercept::GO_TO_DEST_SUB_NAMED.lock().unwrap() = Some(hook_go_to_dest_sub_named);
 
-        let d_in_range = unsafe {
-            let d = GenericDetour::new(ZTUNIT_IS_TARGET_UNIT_IN_RANGE.original(), detour_is_target_unit_in_range).unwrap();
-            d.enable().unwrap();
-            d
-        };
+        *ztunit_intercept::IS_TARGET_UNIT_IN_RANGE.lock().unwrap() = Some(hook_is_target_unit_in_range);
 
         Self {
-            _d_in_range: d_in_range,
             _world_installed: world_installed,
             _world_mgr: world_mgr,
             tiles,
@@ -299,6 +292,7 @@ impl TestEnv {
 
 impl Drop for TestEnv {
     fn drop(&mut self) {
+        *ztunit_intercept::IS_TARGET_UNIT_IN_RANGE.lock().unwrap() = None;
         *ztanimal_intercept::CAN_CAPTURE.lock().unwrap() = None;
         *ztanimal_intercept::STOP_CHASE.lock().unwrap() = None;
         *ztanimal_intercept::BOX.lock().unwrap() = None;

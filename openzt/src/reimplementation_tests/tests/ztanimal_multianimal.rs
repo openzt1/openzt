@@ -5,11 +5,12 @@
 
 use std::ffi::c_void;
 
+use openzt_detour::FunctionDef;
 use openzt_detour::generated::{
     ai_cls_0x404fd6::{TREE_ERASE_RANGE_0X4FE4AF, TREE_INSERT_UNIQUE_0X453BCC, TREE_LOWER_BOUND_0X4FE4F5},
     bfentity::GET_TILE,
     msvc_std_listuint::INSERT as LIST_UINT_INSERT,
-    ztanimal::{ADD_TO_MAP, REMOVE_FROM_MAP, SET_DYING, SET_NAME},
+    ztanimal::{ADD_TO_MAP, IS_ON_GRASS, REMOVE_FROM_MAP, SET_DYING, SET_NAME},
     ai_cls_0x404fd6::TREE_UPPER_BOUND_0X4FE532 as UPPER_BOUND,
 };
 
@@ -18,7 +19,7 @@ use crate::{
     reimplementation_tests::harness::finish_test,
     util::{get_from_memory, save_to_memory},
     vanilla_string::VanillaString,
-    ztanimal::{live_support::real, ZTAnimal},
+    ztanimal::{animal_set_lower_bound, animal_set_upper_bound, live_support::real, ZTAnimal, SET_LOWER_BOUND_WITH_RESULT, SET_UPPER_BOUND_WITH_RESULT},
 };
 
 const SET_RVA: u32 = 0x0023_9460;
@@ -58,8 +59,8 @@ fn erase(animal: ZTAnimal) {
     let (mut upper, mut lower): (u32, u32) = (0, 0);
     let key = animal.0;
     unsafe {
-        UPPER_BOUND.original()(set_object() as *const u32, &mut upper as *mut u32 as *const i32, &key as *const u32 as *const c_void);
-        TREE_LOWER_BOUND_0X4FE4F5.original()(set_object() as *const u32, &mut lower as *mut u32 as *const i32, &key as *const u32);
+        UPPER_BOUND.vanilla()(set_object() as *const u32, &mut upper as *mut u32 as *const i32, &key as *const u32 as *const c_void);
+        TREE_LOWER_BOUND_0X4FE4F5.vanilla()(set_object() as *const u32, &mut lower as *mut u32 as *const i32, &key as *const u32);
         TREE_ERASE_RANGE_0X4FE4AF.original()(set_object() as *const u32, lower as i32, upper as i32);
     }
 }
@@ -229,6 +230,97 @@ pub(crate) fn run_ztanimal_multianimal_set_live_test(failure_log: &mut Option<st
     }
     failures.truncate(40);
     finish_test(&format!("{test_name} ({cases} cases)"), failures, failure_log)
+}
+
+/// `ZTANIMAL_IS_ON_GRASS_LIVE`: `isOnGrass` on live animals with each terrain byte written to their tile (and restored),
+/// and on a fixture off the map. Real, port and hooked agree.
+pub(crate) fn run_ztanimal_is_on_grass_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTANIMAL_IS_ON_GRASS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let answers = |animal: ZTAnimal| (real::is_on_grass(animal.0), animal.is_on_grass(), unsafe { IS_ON_GRASS.hooked()(animal.0 as *const c_void) });
+    let (mut grass, mut other) = (0u32, 0u32);
+    for address in live_animals().into_iter().take(4) {
+        let tile = unsafe { GET_TILE.vanilla()(address as *const u32) } as u32;
+        if tile == 0 {
+            continue;
+        }
+        let saved: u8 = get_from_memory(tile + 0x80);
+        for terrain in (0u8..0x20).chain([0x80, 0xff]) {
+            save_to_memory(tile + 0x80, terrain);
+            let (real_answer, port, hooked) = answers(ZTAnimal(address));
+            if (port != real_answer || hooked != real_answer) && failures.len() < 20 {
+                failures.push(format!("animal {address:#x} terrain {terrain:#x}: real {real_answer} port {port} hooked {hooked}"));
+            }
+            if real_answer {
+                grass += 1;
+            } else {
+                other += 1;
+            }
+        }
+        save_to_memory(tile + 0x80, saved);
+    }
+    if let Some(&ty) = live_animal_types(1).first() {
+        let animal = build_animal(ty);
+        save_to_memory(animal.0 + 0x114, -100_000i32);
+        save_to_memory(animal.0 + 0x118, -100_000i32);
+        if answers(animal) != (false, false, false) {
+            failures.push(format!("off the map: (real, port, hooked) = {:?}", answers(animal)));
+        }
+    }
+    if grass == 0 || other == 0 {
+        failures.push(format!("the cases did not answer both ways: grass {grass}, other {other}"));
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTANIMAL_SET_BOUNDS_LIVE`: `lower_bound` and `upper_bound` of the panel's set, for members with distinct and equal
+/// names and for an animal that is not in it. Real, port and hooked return the same node.
+pub(crate) fn run_ztanimal_set_bounds_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTANIMAL_SET_BOUNDS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let types = live_animal_types(2);
+    if types.is_empty() {
+        return finish_test(test_name, vec!["the live world holds no animal type".to_string()], failure_log);
+    }
+    let animals: Vec<ZTAnimal> = ["Mm", "Aardvark", "Zed", "Mm", "Nn", "Absent"]
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let animal = build_animal(types[index % types.len()]);
+            let text = VanillaString::new(name);
+            animal.set_name(text.as_ptr() as u32);
+            animal
+        })
+        .collect();
+    let members = &animals[..5];
+    let head: u32 = get_from_memory(set_object());
+    let mut found = 0u32;
+    for filled in [false, true] {
+        if filled {
+            members.iter().for_each(|&animal| insert(animal));
+        }
+        for animal in &animals {
+            let hooked = |function: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const u32) -> *mut u32>| {
+                let (mut out, key) = (0u32, animal.0);
+                let slot = &mut out as *mut u32;
+                let returned = unsafe { function.hooked()(set_object() as *const u32, slot, &key) };
+                (out, returned == slot)
+            };
+            let lower = (real::set_lower_bound(set_object(), animal.0), animal_set_lower_bound(set_object(), animal.0), hooked(SET_LOWER_BOUND_WITH_RESULT));
+            let upper = (real::set_upper_bound(set_object(), animal.0), animal_set_upper_bound(set_object(), animal.0), hooked(SET_UPPER_BOUND_WITH_RESULT));
+            for (which, (from_real, port, through_hook)) in [("lower_bound", lower), ("upper_bound", upper)] {
+                if from_real != (port, true) || through_hook != (port, true) {
+                    failures.push(format!("{which} of {:#x} (filled {filled}): real {from_real:x?} port {port:#x} hooked {through_hook:x?}", animal.0));
+                }
+                found += u32::from(port != head);
+            }
+        }
+    }
+    members.iter().for_each(|&animal| erase(animal));
+    if found == 0 {
+        failures.push("no bound was a node of the set".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
 }
 
 /// `ZTANIMAL_ADD_REMOVE_LIVE`: one live animal is taken off the map by the real body, put back by each pole, then taken

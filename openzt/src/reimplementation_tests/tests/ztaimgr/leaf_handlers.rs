@@ -278,8 +278,8 @@ pub(crate) fn run_ztaimgr_f_wrapper_returns_test(failure_log: &mut Option<std::f
 /// `ZTAIMGR_BUILDING_WRAPPERS`: `fEnterBuildingF`, `fReturnToBuildingF` and `fExitBuildingF` (through the hooked
 /// address, so the port) against the real wrappers over every non-scenery kind: the `done` flag
 /// at `call + 0x18` and the virtual that ran. The real wrappers fault on a non-unit target (scenery, null), so those
-/// are left out, as in `ZTAIMGR_BUILDING_AND_TRICK_HANDLERS`. `fHatchF`, `fShowPredatorF` and `fHidePredatorF` are not
-/// covered here: their port arm only runs on a real animal or guest, and the real wrappers fault on the fake kinds.
+/// are left out, as in `ZTAIMGR_BUILDING_AND_TRICK_HANDLERS`. `fHatchF`, `fShowPredatorF` and `fHidePredatorF` need a
+/// real animal or guest and are covered by `ZTAIMGR_ENTITY_HANDLERS_REAL_UNIT_LIVE`.
 pub(crate) fn run_ztaimgr_building_wrappers_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use openzt_detour::generated::ztaimgr::{F_ENTER_BUILDING_F, F_EXIT_BUILDING_F, F_RETURN_TO_BUILDING_F};
     let test_name = "ZTAIMGR_BUILDING_WRAPPERS";

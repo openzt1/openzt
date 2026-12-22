@@ -174,10 +174,7 @@ impl Handlers for VanillaHandlers {
                 Handler::FaceDirectionF => F_FACE_DIRECTION_F.hooked()(c, u) as u32,
                 Handler::FlyF => F_FLY_F.hooked()(t, c, u, trailing[0] as i8) as u32,
                 Handler::FlyReverseF => F_FLY_REVERSE_F.hooked()(t, c, u) as u32,
-                Handler::HaltF => match f_halt_f(call, unit) {
-                    Some(result) => u32::from(result),
-                    None => F_HALT_F.original()(c, u) as u32,
-                },
+                Handler::HaltF => F_HALT_F.hooked()(c, u) as u32,
             }
         }
     }

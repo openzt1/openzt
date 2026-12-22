@@ -46,7 +46,7 @@ use openzt_detour::{
         NO_UNDER_PART, SET_TANK_MODE,
         ADD_TO_MAP, CREATE_NAME, INIT_AFTER_LOAD, ABORT_GOAL, CLEAR_GOAL, CLEAR_STATE_VARIABLES, CONSTRUCTOR, DO_BUILDING, GET_RANDOM_OK, GOAL_SET, INIT_STATUS_VARS, INTO_NEW_TILE, IS_DOING_SOMETHING, LOAD,
         REMOVE_FROM_MAP, RESET_AI, SAVE, SET_IS_REMOVED, UPDATE_GOALS,
-        VALIDATE_TANK_POSITION,
+        VALIDATE_TANK_POSITION, DESTRUCTOR_0, INIT, IS_TARGET_UNIT_IN_RANGE, STOP_EVERYTHING,
     },
     zthabitat::{ADD_SHOW_UNIT as ZTHABITAT_ADD_SHOW_UNIT, GET_GATE_TILE_IN, GET_GATE_TILE_OUT, REMOVE_SHOW_UNIT as ZTHABITAT_REMOVE_SHOW_UNIT},
     zttankexhibit::{GET_LADDER_BASE_INSIDE_POS, GET_LADDER_BASE_OUTSIDE_POS, GET_LADDER_TOP_INSIDE_POS, GET_LADDER_TOP_OUTSIDE_POS},
@@ -852,6 +852,43 @@ impl ZTUnit {
         self.0
     }
 
+    /// `ZTUnit::~ZTUnit` (`0x004f9cf0`, non-deleting): restores the `ZTUnit` vtable, then runs the `BFUnit` destructor.
+    /// Returns `this`.
+    ///
+    /// # Safety
+    /// `self` is a constructed unit that nothing uses afterwards.
+    pub unsafe fn destruct(self) -> u32 {
+        self.write(0, base() + UNIT_VTABLE_RVA);
+        unsafe { BFUnit(self.0).destruct() };
+        self.0
+    }
+
+    /// `ZTUnit::init` (`0x004f5c4b`): `BFUnit::init` alone.
+    pub fn init(self, flag: bool) {
+        BFUnit(self.0).init(flag);
+    }
+
+    /// `ZTUnit::stopEverything` (`0x004275d8`): `BFUnit::stopEverything` alone.
+    pub fn stop_everything(self, clear_goal: bool, idle: bool, clear_queue: bool) {
+        BFUnit(self.0).stop_everything(clear_goal, idle, clear_queue);
+    }
+
+    /// `ZTUnit::isTargetUnitInRange` (`0x0050cf5b`): whether the target unit's tile is within `range` tiles of this
+    /// unit's. `false` without a live target; a unit or target off the map is at distance `i32::MAX`.
+    pub fn is_target_unit_in_range(self, range: i32) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(answer) = live_support::intercept::is_target_unit_in_range(self.0, range) {
+            return answer;
+        }
+        let target = self.get_target_unit();
+        if target == 0 {
+            return false;
+        }
+        let target_tile = unsafe { BFENTITY_GET_TILE.hooked()(target as *const u32) } as u32;
+        let own_tile = unsafe { BFENTITY_GET_TILE.hooked()(self.0 as *const u32) } as u32;
+        bfmap::distance_cartesian_squared(own_tile, target_tile) <= range.wrapping_mul(range)
+    }
+
     /// `ZTUnit::initStatusVars` (`0x004f5c58`).
     pub fn init_status_vars(self) {
         unsafe { BFENTITY_INIT_STATUS_VARS.hooked()(self.0 as *const u32) };
@@ -1471,6 +1508,26 @@ mod unit_detours {
         ZTUnit(this as u32).is_in_tank()
     }
 
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor(this: *const u32) -> *const u32 {
+        unsafe { ZTUnit(this as u32).destruct() as *const u32 }
+    }
+
+    #[detour(INIT)]
+    unsafe extern "thiscall" fn init_unit(this: *const u32, flag: bool) {
+        ZTUnit(this as u32).init(flag);
+    }
+
+    #[detour(STOP_EVERYTHING)]
+    unsafe extern "thiscall" fn stop_everything(this: *const u32, clear_goal: bool, idle: bool, clear_queue: bool) {
+        ZTUnit(this as u32).stop_everything(clear_goal, idle, clear_queue);
+    }
+
+    #[detour(IS_TARGET_UNIT_IN_RANGE)]
+    unsafe extern "thiscall" fn is_target_unit_in_range(this: *const u32, range: i32) -> bool {
+        ZTUnit(this as u32).is_target_unit_in_range(range)
+    }
+
     #[detour(IS_ON_WATER)]
     unsafe extern "fastcall" fn is_on_water(this: *const u32) -> bool {
         ZTUnit(this as u32).is_on_water()
@@ -1875,6 +1932,23 @@ mod unit_detours {
         pub(crate) fn validate_tank_position(this: u32) {
             unsafe { super::VALIDATE_TANK_POSITION_DETOUR.call(this as *const u32) }
         }
+
+        pub(crate) fn init(this: u32, flag: bool) {
+            unsafe { super::INIT_DETOUR.call(this as *const u32, flag) }
+        }
+
+        pub(crate) fn destructor(this: u32) {
+            crate::bfunit::delete_own_object(this);
+            unsafe { super::DESTRUCTOR_0_DETOUR.call(this as *const u32) };
+        }
+
+        pub(crate) fn stop_everything(this: u32, clear_goal: bool, idle: bool, clear_queue: bool) {
+            unsafe { super::STOP_EVERYTHING_DETOUR.call(this as *const u32, clear_goal, idle, clear_queue) }
+        }
+
+        pub(crate) fn is_target_unit_in_range(this: u32, range: i32) -> bool {
+            unsafe { super::IS_TARGET_UNIT_IN_RANGE_DETOUR.call(this as *const u32, range) }
+        }
     }
 }
 
@@ -1957,6 +2031,13 @@ pub(crate) mod live_support {
         pub(crate) static RANDOM_WALK: Mutex<Option<fn(u32, bool) -> Option<bool>>> = Mutex::new(None);
         /// `(unit, id, kind, tile, entity, force) -> handled`.
         pub(crate) static F_ZOO_MESSAGE_TILE: Mutex<Option<fn(u32, u32, i32, u32, u32, u8) -> bool>> = Mutex::new(None);
+        /// `(unit, range)`.
+        pub(crate) static IS_TARGET_UNIT_IN_RANGE: Mutex<Option<fn(u32, i32) -> Option<bool>>> = Mutex::new(None);
+
+        pub(in crate::ztunit) fn is_target_unit_in_range(unit: u32, range: i32) -> Option<bool> {
+            let hook = *IS_TARGET_UNIT_IN_RANGE.lock().unwrap();
+            hook.and_then(|hook| hook(unit, range))
+        }
 
         pub(in crate::ztunit) fn update_building_tiles(unit: u32, abort: bool) -> Option<bool> {
             let hook = *UPDATE_BUILDING_TILES.lock().unwrap();

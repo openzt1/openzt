@@ -20,7 +20,7 @@ use openzt_detour::generated::{
     },
     ztbuilding::{GET_SLOT_FACING, GET_SLOT_LOC, USER_DATA_CHANGED},
     zttankexhibit::GET_TANK_HEIGHT,
-    ztunit::{INIT as ZTUNIT_INIT, VALIDATE_POSITION as ZTUNIT_VALIDATE_POSITION},
+    ztunit::VALIDATE_POSITION as ZTUNIT_VALIDATE_POSITION,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -218,7 +218,7 @@ impl ZTHelicopter {
 
     /// `ZTHelicopter::init` (`0x004e5629`): `ZTUnit::init`, then `+0x1bc` is set to `1`.
     pub fn init(self, flag: bool) {
-        unsafe { ZTUNIT_INIT.hooked()(self.0 as *const u32, flag) };
+        ZTUnit(self.0).init(flag);
         self.write(UNIT_INIT_FLAG_OFFSET, 1u32);
     }
 

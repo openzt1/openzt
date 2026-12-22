@@ -17,6 +17,8 @@ mod wrapper;
 pub use ambient::*;
 pub use base::*;
 pub(crate) use config::{get_array, get_string};
+pub(crate) use leaves::set_characteristic;
+pub(crate) use lifecycle::destroy as destroy_entity_type;
 #[allow(unused_imports)]
 pub use fence::*;
 #[allow(unused_imports)]

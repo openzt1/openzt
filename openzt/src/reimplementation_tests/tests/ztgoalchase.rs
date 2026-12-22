@@ -7,11 +7,6 @@
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::Mutex;
 
-use openzt_detour::generated::{
-    ztanimal::GET_PATH_TO_TARGET as ZTANIMAL_GET_PATH_TO_TARGET,
-    ztunit::IS_TARGET_UNIT_IN_RANGE as ZTUNIT_IS_TARGET_UNIT_IN_RANGE,
-};
-use retour::GenericDetour;
 
 use crate::{
     bfentity::set_bs_override,
@@ -265,47 +260,24 @@ unsafe extern "thiscall" fn fake_unit_get_avoid_path_30c(_this: u32) -> u32 {
     u32::from(v)
 }
 
-// ---- Test-only temporary detours & intercepts -----------------------------------------------------------------------
-
-unsafe extern "thiscall" fn stub_get_path_to_target(_animal: *const u32) -> bool {
-    let mut g = FAKE.lock().unwrap();
-    let v = g.get_path_to_target;
-    g.calls.push(format!("animal.getPathToTarget()->{v}"));
-    v
-}
-
-unsafe extern "thiscall" fn stub_is_target_unit_in_range(_unit: *const u32, range: i32) -> bool {
-    let mut g = FAKE.lock().unwrap();
-    let v = g.in_range;
-    g.calls.push(format!("unit.isTargetUnitInRange({range})->{v}"));
-    v
-}
-
-struct TempDetours {
-    _get_path_to_target: GenericDetour<unsafe extern "thiscall" fn(*const u32) -> bool>,
-    _is_target_unit_in_range: GenericDetour<unsafe extern "thiscall" fn(*const u32, i32) -> bool>,
-}
-
-impl TempDetours {
-    fn install() -> Self {
-        let d1 = unsafe {
-            let d = GenericDetour::new(ZTANIMAL_GET_PATH_TO_TARGET.original(), stub_get_path_to_target).unwrap();
-            d.enable().unwrap();
-            d
-        };
-        let d2 = unsafe {
-            let d = GenericDetour::new(ZTUNIT_IS_TARGET_UNIT_IN_RANGE.original(), stub_is_target_unit_in_range).unwrap();
-            d.enable().unwrap();
-            d
-        };
-        Self { _get_path_to_target: d1, _is_target_unit_in_range: d2 }
-    }
-}
+// ---- Test-only intercepts -----------------------------------------------------------------------------------------------
 
 struct InterceptGuard;
 
 impl InterceptGuard {
     fn install() -> Self {
+        *ztanimal_intercept::GET_PATH_TO_TARGET.lock().unwrap() = Some(|_a| {
+            let mut g = FAKE.lock().unwrap();
+            let v = g.get_path_to_target;
+            g.calls.push(format!("animal.getPathToTarget()->{v}"));
+            Some(v)
+        });
+        *ztunit_intercept::IS_TARGET_UNIT_IN_RANGE.lock().unwrap() = Some(|_u, range| {
+            let mut g = FAKE.lock().unwrap();
+            let v = g.in_range;
+            g.calls.push(format!("unit.isTargetUnitInRange({range})->{v}"));
+            Some(v)
+        });
         *ztunit_intercept::GET_TARGET_UNIT.lock().unwrap() = Some(|_u| Some(FAKE.lock().unwrap().target_unit));
         *ztunit_intercept::IN_FRIENDLY_CHASE.lock().unwrap() = Some(|_u| {
             let mut g = FAKE.lock().unwrap();
@@ -395,6 +367,8 @@ impl InterceptGuard {
 
 impl Drop for InterceptGuard {
     fn drop(&mut self) {
+        *ztanimal_intercept::GET_PATH_TO_TARGET.lock().unwrap() = None;
+        *ztunit_intercept::IS_TARGET_UNIT_IN_RANGE.lock().unwrap() = None;
         *ztunit_intercept::GET_TARGET_UNIT.lock().unwrap() = None;
         *ztunit_intercept::IN_FRIENDLY_CHASE.lock().unwrap() = None;
         *ztunit_intercept::FACE_TOWARD_TARGET_UNIT.lock().unwrap() = None;
@@ -759,7 +733,6 @@ pub(crate) fn run_ztgoalchase_lifecycle_live_test(failure_log: &mut Option<std::
 pub(crate) fn run_ztgoalchase_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTGOALCHASE_LIVE";
     let mut failures = Vec::new();
-    let _detours = TempDetours::install();
     let _guard = InterceptGuard::install();
     let b = base();
 
@@ -1062,7 +1035,6 @@ pub(crate) fn run_ztgoalchase_live_test(failure_log: &mut Option<std::fs::File>)
 pub(crate) fn run_ztgoalchaseanimal_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTGOALCHASEANIMAL_LIVE";
     let mut failures = Vec::new();
-    let _detours = TempDetours::install();
     let _guard = InterceptGuard::install();
     let b = base();
 
@@ -1145,7 +1117,6 @@ pub(crate) fn run_ztgoalchaseanimal_live_test(failure_log: &mut Option<std::fs::
 pub(crate) fn run_ztgoalavoid_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTGOALAVOID_LIVE";
     let mut failures = Vec::new();
-    let _detours = TempDetours::install();
     let _guard = InterceptGuard::install();
     let b = base();
 

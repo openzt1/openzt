@@ -29,9 +29,6 @@ use openzt_detour::generated::{
         SET_TARGET_TILE,
     },
     ztui_multistaff::ADD_ENTITY as MULTISTAFF_ADD_ENTITY,
-    ztunit::{
-        DESTRUCTOR_0 as ZTUNIT_DESTRUCTOR_0,
-    },
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -308,7 +305,7 @@ impl ZTStaff {
         if sentinel != 0 {
             unsafe { POOLALLOC_DEALLOCATE.original()(sentinel as *const u32, 0xc) };
         }
-        unsafe { ZTUNIT_DESTRUCTOR_0.original()(self.0 as *const u32) }
+        unsafe { ZTUnit(self.0).destruct() as *const u32 }
     }
 
     /// The `ZTStaffType` this unit's entity type is, or `0` when it is missing or not a staff type.

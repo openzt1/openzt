@@ -8,6 +8,7 @@ use openzt_detour::generated::{
 };
 
 use super::real_unit::{flush_path_failure_cache, owned_ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
+use crate::ztunit::{live_support::real as real_unit, ZTUnit};
 use crate::bfbehaviorset::live_support::bind as bind_behavior_set;
 use crate::bfunit::{bfunit_offsets, live_support::move_offsets, live_support::real_destinations, live_support::real_tick as real, BFUnit, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH};
 use crate::globals::globals;
@@ -144,6 +145,12 @@ pub(crate) fn run_bfunit_goal_methods_test(failure_log: &mut Option<std::fs::Fil
                     let label = format!("{label} stopEverything {clear_goal} {idle} {clear_queue}");
                     compare(&mut failures, &label, state(a), state(b));
                     compare(&mut failures, &format!("{label} behavior set"), owned_ambient_state(a), owned_ambient_state(b));
+                    destroy((a, b));
+
+                    let (a, b) = setup();
+                    with_rand_seed(7, || real_unit::stop_everything(a, clear_goal, idle, clear_queue));
+                    with_rand_seed(7, || ZTUnit(b).stop_everything(clear_goal, idle, clear_queue));
+                    compare(&mut failures, &format!("{label} ZTUnit"), state(a), state(b));
                     destroy((a, b));
                 }
 
