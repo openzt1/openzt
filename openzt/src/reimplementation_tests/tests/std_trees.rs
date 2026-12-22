@@ -9,12 +9,12 @@
 //!   table growth over every table size, fill and request, both sliding the used entries and moving to a larger table;
 //!   the queue's `clear` and element range destructor over queues of one to three blocks; `map<int, T>`'s `operator[]`
 //!   and `insert` over random, ascending and descending keys with every kind of hint; the 36-byte-node map's
-//!   `operator[]` over the same kinds of key; and the suitability map's assignment between trees of many sizes, to itself
-//!   included.
+//!   `operator[]` over the same kinds of key; and the suitability map's `operator[]` over the same kinds of key and its
+//!   assignment between trees of many sizes, to itself included.
 //! - `STD_TREES_LIVE`: `rand` from the live seed, table growth, `clear` and range destruction on copies of every live
 //!   entity's mixer queue, clears and destructors over copies of the live habitats' and the AI manager's trees,
-//!   assignments and inserts of the live habitats' suitability species, and the 36-byte-node `operator[]` over the live
-//!   entities' type pointers.
+//!   assignments, inserts and `operator[]` of the live habitats' suitability species, and the 36-byte-node `operator[]`
+//!   over the live entities' type pointers.
 
 use std::ffi::c_void;
 use std::io::Write;
@@ -1011,6 +1011,58 @@ fn check_suitability_assign(failures: &mut Vec<String>, source_keys: &[i32], des
     }
 }
 
+/// Runs `operator[]` over `keys` in every pole, comparing where each record sits, what it holds and the tree.
+fn check_suitability_index(failures: &mut Vec<String>, label: &str, keys: &[i32]) {
+    let mut container = Box::new([0u32; 3]);
+    let container = container.as_mut_ptr() as u32;
+    let seen: Vec<Vec<Vec<u32>>> = POLES
+        .iter()
+        .map(|&pole| {
+            std_trees::construct_suitability_map(container, 0x5a);
+            let head: u32 = get_from_memory(container);
+            let mut log = Vec::new();
+            for (step, &key) in (0u32..).zip(keys) {
+                let slot = match pole {
+                    Pole::Vanilla => unsafe { SUITABILITY_MAP_INDEX.vanilla()(container as *const i32, &key) as u32 },
+                    Pole::Port => std_trees::suitability_map_value(container, key),
+                    Pole::Hooked => unsafe { SUITABILITY_MAP_INDEX.hooked()(container as *const i32, &key) as u32 },
+                };
+                let position = walk_nodes(head).position(|node| node + 0x14 == slot).map_or(u32::MAX, |at| at as u32);
+                let mut record = words(slot, 0x1c);
+                // A new record's last two bytes are padding vanilla copies from its stack.
+                record[0x1b] &= 0xffff;
+                log.push(vec![position]);
+                log.push(record);
+                for word in 0..0x1c {
+                    save_to_memory(slot + word * 4, step ^ (key as u32).rotate_left(word) ^ 0x3000_0003);
+                }
+                log.push(dump_suitability(container));
+            }
+            rb_tree_destroy(container, SUITABILITY_NODE_SIZE);
+            log
+        })
+        .collect();
+    for (pole, log) in POLES.iter().zip(&seen).skip(1) {
+        if *log != seen[0] {
+            let at = (0..seen[0].len()).find(|&i| seen[0].get(i) != log.get(i));
+            failures.push(format!("{label}: {pole:?} differs from vanilla at entry {at:?}"));
+        }
+    }
+}
+
+fn check_suitability_indexes(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    let mut rng = Rng(0xa54f_f53a);
+    for (kind, scripts) in [(Keys::Narrow, 8), (Keys::Wide, 4), (Keys::Ascending, 2), (Keys::Descending, 2)] {
+        for script in 0..scripts {
+            let keys: Vec<i32> = (0..60).map(|step| kind.draw(&mut rng, step)).collect();
+            check_suitability_index(failures, &format!("suitability map of {kind:?} keys, script {script}"), &keys);
+            cases += 1;
+        }
+    }
+    cases
+}
+
 fn check_suitability_assigns(failures: &mut Vec<String>) -> usize {
     let mut cases = 0;
     let mut rng = Rng(0xbb67_ae85);
@@ -1073,7 +1125,8 @@ pub(crate) fn run_std_trees_fixture_test(failure_log: &mut Option<std::fs::File>
     let inserted = check_int_maps(&mut failures);
     let assigned = check_suitability_assigns(&mut failures);
     let indexed = check_tree36_maps(&mut failures);
-    let groups = [copies, constructed, torn_down, destroyed, fits, slides, moves, cleared, inserted, assigned, indexed];
+    let records = check_suitability_indexes(&mut failures);
+    let groups = [copies, constructed, torn_down, destroyed, fits, slides, moves, cleared, inserted, assigned, indexed, records];
     if groups.contains(&0) {
         failures.push(format!("a group ran no cases: {groups:?}"));
     }
@@ -1159,6 +1212,9 @@ pub(crate) fn run_std_trees_live_test(failure_log: &mut Option<std::fs::File>) -
             continue;
         }
         check_suitability_assign(&mut failures, &keys, &[keys[0], -1], false);
+        // Highest first, then every species again so the second half takes the existing entries.
+        let script: Vec<i32> = keys.iter().rev().chain(&keys).copied().take(120).collect();
+        check_suitability_index(&mut failures, &format!("suitability map of the species of {habitat:#x}"), &script);
         prime(INT_FLOAT_NODE_SIZE);
         let mut container = Box::new([0u32; 3]);
         let container = container.as_mut_ptr() as u32;

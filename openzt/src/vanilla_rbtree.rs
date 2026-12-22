@@ -489,6 +489,11 @@ pub fn rb_int_map_find_or_insert(container: u32, key: i32) -> u32 {
 /// pair. Stands for vanilla's hinted insert too (`0x00409fa1`): a new unique key has one leaf position and an existing one
 /// is returned as it is, so the hint never changes the tree.
 pub fn rb_int_map_insert(container: u32, key: i32, value: u32) -> u32 {
+    rb_int_map_insert_words(container, key, &[value])
+}
+
+/// [`rb_int_map_insert`] for a value of any number of words, held from `+0x14` (the habitat suitability map's record).
+pub fn rb_int_map_insert_words(container: u32, key: i32, value: &[u32]) -> u32 {
     let head: u32 = get_from_memory(container);
     let candidate = rb_lower_bound_int(container, key);
     if candidate != head && key >= rb_key(candidate) as i32 {
@@ -501,9 +506,11 @@ pub fn rb_int_map_insert(container: u32, key: i32, value: u32) -> u32 {
         node = if key < rb_key(node) as i32 { rb_left(node) } else { rb_right(node) };
     }
     let go_left = parent == head || key < rb_key(parent) as i32;
-    rb_insert_node_with(container, parent, MAP_NODE_SIZE, go_left, |node| {
+    rb_insert_node_with(container, parent, 0x14 + 4 * value.len() as u32, go_left, |node| {
         save_to_memory(node + 0x10, key as u32);
-        save_to_memory(node + 0x14, value);
+        for (word, &value) in (0u32..).zip(value) {
+            save_to_memory(node + 0x14 + word * 4, value);
+        }
     })
 }
 

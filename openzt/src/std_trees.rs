@@ -6,7 +6,7 @@
 //! - `clear`: `0x00503875` (20-byte nodes), `0x0040f5bb` (36-byte nodes)
 //! - destructors: `0x004f21c8` (20-byte nodes), `0x0044616d` (the habitat suitability map)
 //! - `map<int, T>` with 4-byte values: `operator[]` `0x0040199b` and the hinted `insert` `0x0040a01d`
-//! - the habitat suitability map's `operator=` `0x00446370`
+//! - the habitat suitability map's `operator[]` `0x004470e7` and `operator=` `0x00446370`
 //! - `map<T*, V>::operator[]` with a 16-byte value `0x004159cf` (36-byte nodes, `ZTHabitat`'s escape cache)
 //!
 //! The subtree erase helpers under them (`0x005038cc`, `0x004b4212`, `0x0041ed13`, `0x0041ed28`, `0x00402576`,
@@ -21,6 +21,12 @@
 //! `0x005c8199`, the unique insert `0x00605f37`, the positional insert `0x004a4649`, the node constructors `0x004a471b`
 //! and `0x00606274`) are [`crate::vanilla_rbtree`]'s insert.
 //!
+//! The suitability map's `operator[]` inserts through `0x00446ab3`, which vanilla's habitat suitability getters also call
+//! and which is left in vanilla so that the `operator[]` trampoline stays vanilla throughout. The helpers under it (the
+//! hinted insert `0x004469e5` with its tail `0x005c809f`, the unique insert `0x00605d94`, the positional insert
+//! `0x00446b73`, the node constructors `0x0058c8f5` and `0x00606252`, the iterator copy `0x0040100d`) are
+//! [`crate::vanilla_rbtree`]'s insert.
+//!
 //! An address here serves every class whose map or set has that node size. Nodes come from and return to vanilla's own
 //! allocator. A container is `{head, size, comparator byte}`; vanilla's layout is described in
 //! [`crate::vanilla_rbtree`].
@@ -30,7 +36,8 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     msvc_std_mapint_float::{OPERATOR_INDEX as INT_MAP_INDEX, TREE as INT_FLOAT_MAP_CTOR},
     msvc_std_mapint_habitatsuitability::{
-        OPERATOR_ASSIGN as SUITABILITY_MAP_ASSIGN, TREE as SUITABILITY_MAP_CTOR, TREE_DTOR as SUITABILITY_MAP_DTOR,
+        OPERATOR_ASSIGN as SUITABILITY_MAP_ASSIGN, OPERATOR_INDEX as SUITABILITY_MAP_INDEX, TREE as SUITABILITY_MAP_CTOR,
+        TREE_DTOR as SUITABILITY_MAP_DTOR,
     },
     msvc_std_tree20::{CLEAR_1 as TREE20_CLEAR, DESTROY as TREE20_DESTROY},
     msvc_std_tree32::{TREE32_DEFAULT_0X4B3805 as TREE32_DEFAULT_CTOR, TREE32_FLAG as TREE32_CTOR},
@@ -46,8 +53,8 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     vanilla_pool,
     vanilla_rbtree::{
-        rb_int_map_find_or_insert, rb_int_map_insert, rb_map_copy_tree, rb_map_insert_words, rb_tree_clear, rb_tree_destroy,
-        MAP_NODE_SIZE, SET_NODE_SIZE,
+        rb_int_map_find_or_insert, rb_int_map_insert, rb_int_map_insert_words, rb_map_copy_tree, rb_map_insert_words,
+        rb_tree_clear, rb_tree_destroy, MAP_NODE_SIZE, SET_NODE_SIZE,
     },
 };
 
@@ -106,6 +113,13 @@ pub(crate) fn construct_tree40(container: u32) {
 /// the key is absent.
 pub(crate) fn int_map_value(container: u32, key: i32) -> u32 {
     rb_int_map_find_or_insert(container, key) + 0x14
+}
+
+/// The habitat suitability map's `operator[]`: the address of the record of `key` in the map at `container`, inserting a
+/// zeroed `0x70`-byte record when the key is absent. Vanilla leaves the last two (padding) bytes of a new record
+/// undefined.
+pub(crate) fn suitability_map_value(container: u32, key: i32) -> u32 {
+    rb_int_map_insert_words(container, key, &[0; (SUITABILITY_NODE_SIZE as usize - 0x14) / 4]) + 0x14
 }
 
 /// `map<T*, V>::operator[]` with a 16-byte value: the address of the value of `key` in the map at `container`, inserting
@@ -176,6 +190,11 @@ mod detours {
     #[detour(TREE36_INDEX)]
     unsafe extern "thiscall" fn tree36_index_detour(this: *const u32, key: *const u32) -> *const i8 {
         tree36_value(this as u32, get_from_memory(key as u32)) as *const i8
+    }
+
+    #[detour(SUITABILITY_MAP_INDEX)]
+    unsafe extern "thiscall" fn suitability_map_index_detour(this: *const i32, key: *const i32) -> i32 {
+        suitability_map_value(this as u32, get_from_memory(key as u32)) as i32
     }
 
     #[detour(SUITABILITY_MAP_ASSIGN)]

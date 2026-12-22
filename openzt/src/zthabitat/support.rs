@@ -5,7 +5,6 @@ use openzt_detour::{
         bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
         bfmap::WORLD_TO_VIRTUAL,
         bfsndmgr::ACQUIRE as BFSNDMGR_ACQUIRE,
-        msvc_std_mapint_habitatsuitability::OPERATOR_INDEX as MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_INDEX,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
     },
@@ -339,12 +338,10 @@ pub(crate) fn with_vanilla_suitability_maps<R>(f: impl FnOnce() -> R) -> R {
 /// decompile's field-declaration order, which does not track true layout for a couple of these fields.
 ///
 /// A persistent habitat handle with no entry yet is created empty, as vanilla's constructor leaves the cache
-/// empty. Under [`with_vanilla_suitability_maps`] this delegates to real vanilla's `map::operator[]`
-/// (`OPERATOR_INDEX`) instead; a hand-rolled lower-bound-walk-then-`INSERT_WRAPPER` crashed inside vanilla's
-/// generic tree insert, so vanilla's own single entry point is used.
+/// empty. Under [`with_vanilla_suitability_maps`] this works on the vanilla-layout tree at `map_ptr` instead.
 pub fn map_int_habitatsuitability_find_or_insert(map_ptr: u32, key: i32) -> u32 {
     if vanilla_backend() {
-        return (unsafe { MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_INDEX.original()(map_ptr as *const i32, &key as *const i32) }) as u32;
+        return std_trees::suitability_map_value(map_ptr, key);
     }
     let mut maps = suitability_maps();
     let record = maps.entry(map_ptr).or_default().entry(key).or_insert_with(|| Box::new([0u32; 0x1c]));
