@@ -22,7 +22,7 @@ use std::ffi::{CStr, c_void};
 
 use openzt_detour::{
     generated::{
-        bfconfigfile::{ATTEMPT_0, CONSTRUCTOR_2 as DEFAULT_CONFIG_CONSTRUCTOR, GET_INT, GET_INT_LIST, GET_STRING, GET_STRING_LIST, RELEASE},
+        bfconfigfile::{ATTEMPT_0, CONSTRUCTOR_2 as DEFAULT_CONFIG_CONSTRUCTOR, GET_INT, GET_INT_LIST, RELEASE},
         bfresource::FIND_0,
         bfscenariomgr::{ADD_GOAL, CLEAR_GOALS, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME},
         bfuimgr::{CONFIRM_DIALOG_0, GET_ELEMENT_0, HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
@@ -30,7 +30,6 @@ use openzt_detour::{
         standalone::{FCLOSE, FOPEN, OPERATOR_DELETE, OPERATOR_NEW},
         uicontrol::SET_ANIMATION,
         zoostatus::RESET_FINANCE_INFO,
-        ztapp::GET_APP,
         ztcheat::START_OF_GAME,
         ztgamemgr::{ADD_CASH as GAME_MGR_ADD_CASH, OVERRIDE_NEW_GAME_DEFAULTS},
         ztmarketingmgr::{CLEAR_CONFIGURATIONS, LOAD_CONFIGURATIONS},
@@ -255,9 +254,7 @@ pub(crate) unsafe fn begin_scenario(this: u32, cash: i32) -> u32 {
     save_to_memory(this + STATE, 0u32);
     let config = this + CONFIG;
     let mut savegame = 0u32;
-    let found = unsafe {
-        GET_STRING.hooked()(config as *const u32, pointer_global(names::START) as *const u32, pointer_global(names::SAVEGAME) as *const u32, &raw mut savegame as *const u32)
-    };
+    let found = crate::bfconfigfile::get_string(config, pointer_global(names::START), pointer_global(names::SAVEGAME), &raw mut savegame as u32);
     if !found || savegame == 0 {
         unsafe { hide_busy_cursor() };
         return 0;
@@ -376,8 +373,7 @@ fn choose_end(path: &[u8], has_expansion: impl Fn(u32) -> bool) -> EndChoice {
 }
 
 unsafe fn has_installed_expansion(number: u32) -> bool {
-    let app = unsafe { GET_APP.hooked()() };
-    crate::leaf_queries::installed_expansion(app as u32, number)
+    crate::leaf_queries::installed_expansion(crate::leaf_queries::app(), number)
 }
 
 unsafe fn expansion_entries() -> (u32, u32) {
@@ -525,7 +521,7 @@ unsafe fn find_resources(first: &[u8], second: &[u8]) -> Vec<u32> {
 
 unsafe fn string_list(config: u32, section: u32, key: u32) -> PoolVec {
     let mut list = PoolVec::four_byte_elements();
-    unsafe { GET_STRING_LIST.hooked()(config as *const u32, list.out_pointer() as *mut u32, section as *const i8, key as *const i8) };
+    crate::bfconfigfile::get_string_list(config, list.out_pointer() as u32, section, key);
     list
 }
 
@@ -583,7 +579,7 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
             OVERRIDE_NEW_GAME_DEFAULTS.hooked()(game as *const u32, temp_address as *const u32);
         }
         let mut economy = 0u32;
-        if GET_STRING.hooked()(config as *const u32, pointer_global(names::START) as *const u32, pointer_global(names::ECONOMY) as *const u32, &raw mut economy as *const u32)
+        if crate::bfconfigfile::get_string(config, pointer_global(names::START), pointer_global(names::ECONOMY), &raw mut economy as u32)
             && ATTEMPT_0.hooked()(temp_address as *const u32, economy as *const i8)
         {
             OVERRIDE_NEW_GAME_DEFAULTS.hooked()(game as *const u32, temp_address as *const u32);
@@ -602,13 +598,13 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
 
     unsafe {
         let mut marketing_file = 0u32;
-        if GET_STRING.hooked()(config as *const u32, pointer_global(names::START) as *const u32, pointer_global(names::MARKETING) as *const u32, &raw mut marketing_file as *const u32) {
+        if crate::bfconfigfile::get_string(config, pointer_global(names::START), pointer_global(names::MARKETING), &raw mut marketing_file as u32) {
             LOAD_CONFIGURATIONS.hooked()(marketing as *const u32, marketing_file as *const i8);
         } else {
             CLEAR_CONFIGURATIONS.hooked()(marketing as *const u32);
         }
         let mut layouts = 0u32;
-        if GET_STRING.hooked()(config as *const u32, pointer_global(names::START) as *const u32, pointer_global(names::LAYOUTS) as *const u32, &raw mut layouts as *const u32) {
+        if crate::bfconfigfile::get_string(config, pointer_global(names::START), pointer_global(names::LAYOUTS), &raw mut layouts as u32) {
             function_at::<unsafe extern "thiscall" fn(u32, u32) -> u32>(vanilla_address::UI_LOAD)(ui_mgr() as u32, layouts);
         }
         multi_trigger(config, section, key);

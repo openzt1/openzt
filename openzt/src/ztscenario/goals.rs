@@ -22,10 +22,9 @@ use std::{
 };
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_INT, GET_STRING, GET_STRING_LIST},
+    bfconfigfile::GET_INT,
     bfapp::BUILD_STRING,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-    ztapp::GET_APP,
     ztscenariosimplegoal::EVAL,
 };
 
@@ -189,7 +188,7 @@ unsafe fn load_int(config: u32, section: u32, key_rva: u32, out: u32) -> bool {
 /// pushes exactly the arguments the format takes and cleans up after the call.
 pub(super) unsafe fn build_text(id: u32, args: &[i32]) -> VanillaString {
     let text = VanillaString::rvo_target();
-    let app = unsafe { GET_APP.hooked()() };
+    let app = crate::leaf_queries::app() as *const u32;
     let address = BUILD_STRING.address;
     unsafe {
         match *args {
@@ -254,7 +253,7 @@ pub(crate) unsafe fn construct_simple(this: u32, config: u32, section: u32, skip
 /// Reads a string-valued key (`getString`), the pointer it yields lives in the config. `None` when absent or empty.
 unsafe fn load_string(config: u32, section: u32, key_rva: u32) -> Option<u32> {
     let mut value = 0u32;
-    let found = unsafe { GET_STRING.hooked()(config as *const u32, section as *const u32, module_address(key_rva) as *const u32, &raw mut value as *const u32) };
+    let found = crate::bfconfigfile::get_string(config, section, module_address(key_rva), &raw mut value as u32);
     (found && value != 0).then_some(value)
 }
 
@@ -301,7 +300,7 @@ pub(crate) unsafe fn construct_group(this: u32, config: u32, section: u32) -> u3
     unsafe { load_int(config, section, KEY_OPTIONAL_RVA, this + OPTIONAL) };
 
     let mut names = PoolVec::sized(4);
-    unsafe { GET_STRING_LIST.hooked()(config as *const u32, names.out_pointer() as *mut u32, section as *const i8, module_address(KEY_CHILD_RVA) as *const i8) };
+    crate::bfconfigfile::get_string_list(config, names.out_pointer() as u32, section, module_address(KEY_CHILD_RVA));
     let [begin, end, _] = names.words();
     let count = (end.wrapping_sub(begin) as i32 >> 2).max(0) as u32;
     let mut children = Vec::with_capacity(count as usize);

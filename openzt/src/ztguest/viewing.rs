@@ -23,8 +23,9 @@ use tracing::error;
 
 use super::ZTGuest;
 use crate::{
+    bfentity::geometry::get_tile,
     bfunit::BFUnit,
-    globals::get_module_base,
+    globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool},
     zthabitat::next_game_random,
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_3},
@@ -87,6 +88,12 @@ const OVERJOYED_BONUS_TYPE_OFFSET: u32 = 0x28c;
 /// Tile fields.
 const TILE_X: u32 = 0x34;
 const TILE_Y: u32 = 0x38;
+/// The facing direction (`0..8`) of a unit.
+pub(crate) const FACING_DIRECTION: u32 = 0x12c;
+/// The tile step of each facing direction.
+const FACING_STEPS: [(i32, i32); 8] = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)];
+/// How many tiles ahead `habitatFacing` looks.
+const FACING_DISTANCE: i32 = 3;
 /// A viewing area's tile row holds eight directions after one leading word, ten words per tile.
 const VIEWING_AREA_ROW_WORDS: u32 = 10;
 
@@ -102,10 +109,32 @@ pub(crate) mod overrides {
     /// Replaces the guide's `addGuest` detour body (reached from the real and the ported `followGuide`); answers `true`
     /// once it has handled the call.
     pub type AddGuest = fn(guide: u32, guest_id: i32) -> bool;
+    /// Replaces `habitatFacing` (reached from the real and the ported `viewNearbyExhibit`); `Some` answers the call.
+    pub type HabitatFacing = fn(unit: u32) -> Option<u32>;
 
+    pub static HABITAT_FACING: Mutex<Option<HabitatFacing>> = Mutex::new(None);
     pub static ADD_GUEST: Mutex<Option<AddGuest>> = Mutex::new(None);
     pub static FOLLOW: Mutex<Option<Follow>> = Mutex::new(None);
     pub static SET_BS: Mutex<Option<SetBs>> = Mutex::new(None);
+}
+
+/// `habitatFacing` (`0x005a0774`): the habitat three tiles ahead of `unit`, or `0`. A facing direction outside `0..8`
+/// looks at the unit's own tile.
+pub(crate) fn habitat_facing(unit: u32) -> u32 {
+    #[cfg(feature = "reimplementation-tests")]
+    if let Some(answer) = overrides::HABITAT_FACING.lock().ok().and_then(|hook| *hook).and_then(|hook| hook(unit)) {
+        return answer;
+    }
+    let tile = unsafe { get_tile(unit) };
+    let manager = globals().zthabitatmgr_ptr();
+    if tile == 0 || manager.is_null() {
+        return 0;
+    }
+    let direction: u32 = get_from_memory(unit + FACING_DIRECTION);
+    let (dx, dy) = FACING_STEPS.get(direction as usize).copied().unwrap_or((0, 0));
+    let x = get_from_memory::<i32>(tile + TILE_X).wrapping_add(dx * FACING_DISTANCE);
+    let y = get_from_memory::<i32>(tile + TILE_Y).wrapping_add(dy * FACING_DISTANCE);
+    unsafe { &*manager }.get_habitat_ptr(x, y)
 }
 
 impl ZTGuest {
@@ -228,7 +257,7 @@ impl ZTGuest {
     /// of its overjoyed animals (happiness `0x51..=0x64`), takes the guest type's bonus into its happiness change
     /// (`+0x2ac`) and thinks `0x2772` about it.
     pub fn view_nearby_exhibit(self) {
-        let habitat = unsafe { HABITAT_FACING.hooked()(self.0 as *const u32) } as u32;
+        let habitat = habitat_facing(self.0);
         if habitat == 0 || get_from_memory::<u8>(habitat + HABITAT_IS_EXHIBIT) != 0 {
             return;
         }
@@ -322,6 +351,11 @@ impl ZTGuest {
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(HABITAT_FACING)]
+    unsafe extern "cdecl" fn habitat_facing_detour(unit: *const u32) -> *const c_void {
+        habitat_facing(unit as u32) as *const c_void
+    }
 
     #[detour(CHECK_VIEWING_AREA)]
     unsafe extern "thiscall" fn check_viewing_area(this: *const u32, direction: u32) -> bool {

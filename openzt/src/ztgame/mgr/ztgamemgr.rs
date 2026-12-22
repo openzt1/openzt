@@ -555,6 +555,13 @@ impl ZTGameMgr {
         }
     }
 
+    /// `ZTGameMgr::startMenuMusicFade` (`0x004ca2fb`): arms the menu music's fade when a `MenuMusicHandler` exists.
+    pub fn start_menu_music_fade(&self) {
+        if self.menu_music_handler_ptr != 0 {
+            unsafe { ref_from_memory::<MenuMusicHandler>(self.menu_music_handler_ptr) }.start_fade();
+        }
+    }
+
     /// Ports `ZTGameMgr::updateSim` (vtable `+0x14`). Per the decompile/`.asm` (`ZTGameMgr_updateSim.c`/
     /// `.asm`), in order:
     /// 1. `elapsed_sim_ticks += delta` (`BFGameMgr::updateSim`'s own base body, inlined - see the module

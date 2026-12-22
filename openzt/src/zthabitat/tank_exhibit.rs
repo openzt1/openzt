@@ -3,7 +3,6 @@ use crate::util::function_at;
 use getset::Getters;
 use glam::i32::IVec3;
 use openzt_detour::generated::{
-    bfcategory::GET_VALUE,
     bfmap::{ADJUST_CELL, PAINT_CELL, SET_SELECTION, VALIDATE_TILES},
     bfuimgr::{CONFIRM_DIALOG_1, DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     bfentity::SET_WORLD_POS,
@@ -16,7 +15,6 @@ use openzt_detour::generated::{
     ztworldmgr::{BOX_UP_AND_FIND_APLACE_FOR_ANIMAL, FIND_APLACE_FOR_STAFF_MEMBER},
     msvc_std_basic_string::BASIC_STRING_RANGE,
     msvc_std_vectorbyte::VECTORBYTE,
-    standalone::SET_NEEDS_ORDER_RECALCULATE,
     ztui_tankmodify::FETCH_VALUES_FROM_TANK,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     
@@ -1143,7 +1141,7 @@ impl ZTTankExhibit {
 
         unsafe {
             FETCH_VALUES_FROM_TANK.original()();
-            SET_NEEDS_ORDER_RECALCULATE.original()(1);
+            crate::leaf_queries::set_needs_order_recalculate(1);
         }
     }
 
@@ -1783,8 +1781,8 @@ impl ZTTankExhibit {
     /// every other entity-type consumer here passes).
     pub fn is_right_salinity(&self, animal_type_ptr: u32) -> bool {
         let category_map = animal_type_ptr + ANIMAL_TYPE_WATER_SUITABILITY_MAP_OFFSET;
-        let category_10 = unsafe { GET_VALUE.original()(category_map as *const u32, SALINITY_CATEGORY_10) };
-        let category_9 = unsafe { GET_VALUE.original()(category_map as *const u32, SALINITY_CATEGORY_9) };
+        let category_10 = crate::bfcategory::get_value(category_map, SALINITY_CATEGORY_10);
+        let category_9 = crate::bfcategory::get_value(category_map, SALINITY_CATEGORY_9);
         Self::salinity_result(category_10, category_9, self.current_water_type)
     }
 
@@ -1939,7 +1937,7 @@ impl ZTTankExhibit {
         unsafe { FETCH_VALUES_FROM_TANK.original()() };
         habitat_mgr.update_amphibious_neighbors(this);
         self.habitat.recreate_oas();
-        unsafe { SET_NEEDS_ORDER_RECALCULATE.original()(1) };
+        crate::leaf_queries::set_needs_order_recalculate(1);
     }
 
     /// Ports `ZTTankExhibit::setWaterClean` (`0x005052b1`): sets the purity to `initialWaterPurity`

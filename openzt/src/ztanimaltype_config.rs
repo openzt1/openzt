@@ -52,8 +52,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
-    bfcategory::SET_FROM_INT_LIST,
-    bfconfigfile::{GET_INT_LIST, GET_KEYS, GET_STRING_LIST, GET_STRING_LIST_PTR},
+    bfconfigfile::GET_INT_LIST,
     bfentitytype::{GET_INT, IS_USER_TYPE, LOAD_ANIMATIONS_PREFIX, LOAD_BSFUNCTIONS_PREFIX, LOAD_ICONS},
     bfinifile::READ as INI_READ,
     msvc_std_basic_string::{APPEND_RANGE_0X4055F1, ERASE_RANGE},
@@ -398,12 +397,12 @@ unsafe fn is_user_type(this: u32) -> bool {
 
 pub(crate) unsafe fn keys_non_empty(config: u32, section: &[u8]) -> bool {
     let mut keys = PoolVec::four_byte_elements();
-    unsafe { GET_KEYS.original()(config as *const u32, keys.out_pointer() as *mut u32, section.as_ptr()) };
+    crate::bfconfigfile::get_keys(config, keys.out_pointer() as u32, section.as_ptr() as u32);
     !keys.is_empty()
 }
 
 pub(crate) unsafe fn string_list_ptr(config: u32, section: u32, key: u32) -> u32 {
-    unsafe { GET_STRING_LIST_PTR.original()(config as *const u32, section as *const i8, key as *const i8) as u32 }
+    crate::bfconfigfile::get_string_list_ptr(config, section, key)
 }
 
 pub(crate) unsafe fn int_list(config: u32, section: u32, key: u32) -> PoolVec {
@@ -414,7 +413,7 @@ pub(crate) unsafe fn int_list(config: u32, section: u32, key: u32) -> PoolVec {
 
 pub(crate) unsafe fn string_list(config: u32, section: &[u8], key: u32) -> PoolVec {
     let mut list = PoolVec::four_byte_elements();
-    unsafe { GET_STRING_LIST.original()(config as *const u32, list.out_pointer() as *mut u32, section.as_ptr() as *const i8, key as *const i8) };
+    crate::bfconfigfile::get_string_list(config, list.out_pointer() as u32, section.as_ptr() as u32, key);
     list
 }
 
@@ -449,7 +448,7 @@ unsafe fn set_category_from_int_list(category: u32, list: &PoolVec) {
         save_to_memory::<u32>(buffer + word * 4, read_u32(list.begin() + word * 4));
     }
     let end = buffer + count * 4;
-    unsafe { SET_FROM_INT_LIST.hooked()(category as *const u32, buffer as *const i32, end as i32, end as i32) };
+    crate::bfcategory::set_from_int_list(category, buffer, end, end);
 }
 
 pub(crate) fn concat_section(prefix: &[u8], suffix_rva: u32) -> Vec<u8> {

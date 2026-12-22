@@ -16,7 +16,6 @@
 
 use openzt_detour::generated::{
     bfanimcache::FIND_ANIM as CACHE_FIND_ANIM,
-    bfconfigfile::GET_KEYS,
     bfentitytype::{
         FIND_ANIM as TYPE_FIND_ANIM, GET_ANIMATIONS_AIFILE, GET_BASE_ANIM, IS_CAST_CLASS, IS_CLASS, GET_BASE_USER_ID, GET_ICON_NAME, GET_USER_DATA, GET_USER_DATA_INDEX, IS_USER_TYPE, IS_USER_TYPE_ID, IS_WALKABLE_BY, NUM_ICONS,
         SET_AVAILABLE,
@@ -217,7 +216,7 @@ pub(crate) unsafe fn get_base_anim(this: u32) -> u32 {
     }
     let mut keys = [0u32; 3];
     let section = unsafe { read_u32(this + ANIM_SECTION) };
-    unsafe { GET_KEYS.original()(config as *const u32, keys.as_mut_ptr() as *const u32, section as *const u8) };
+    crate::bfconfigfile::get_keys(config, keys.as_mut_ptr() as u32, section);
     let (begin, end, capacity_end) = unsafe { (keys.as_ptr().read_volatile(), keys.as_ptr().add(1).read_volatile(), keys.as_ptr().add(2).read_volatile()) };
     let anim = if begin == 0 || begin == end { 0 } else { unsafe { TYPE_FIND_ANIM.hooked()(this as *const u32, read_u32(begin) as *const i8) as u32 } };
     if begin != 0 {

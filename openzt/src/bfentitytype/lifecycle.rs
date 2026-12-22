@@ -33,7 +33,7 @@ use openzt_detour::generated::{
     bfentitytype::{CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, SET_SUBTYPE, SET_TYPE},
     cls_0x40dce2::FREE_BUFFER_0X40DCE2,
     msvc_std_basic_string::{APPEND_RANGE, BASIC_STRING_4},
-    standalone::{ELEM20_DESTROY_FLAG_0X500EB1, OPERATOR_DELETE},
+    standalone::OPERATOR_DELETE,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -269,7 +269,7 @@ pub(crate) unsafe fn destroy(this: u32) {
         let mut element = read(this + ELEMENTS);
         let elements_end = read(this + ELEMENTS + 4);
         while element != elements_end {
-            ELEM20_DESTROY_FLAG_0X500EB1.original()(element as *const c_void, 0);
+            std_vectors::destroy_element_20(element, 0);
             element = element.wrapping_add(ELEMENTS_STRIDE);
         }
         FREE_BUFFER_0X40DCE2.original()((this + ELEMENTS) as *const u32);

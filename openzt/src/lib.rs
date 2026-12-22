@@ -81,6 +81,8 @@ mod bfentitytype;
 /// BFConfigFile is the vanilla base class for anything that loads itself from a .cfg-style INI
 /// block (e.g. the ZTResearch* classes); this module models its raw memory layout.
 mod bfconfigfile;
+/// bfcategory module reimplements the vanilla BFCategory id-to-value map.
+mod bfcategory;
 
 /// ztgame module has commands to interact with the live zoo stats such as cash, num animals, species, guests, etc. via the vanilla ZTGameMgr class, and MenuMusicHandler.
 mod ztgame;
@@ -501,6 +503,8 @@ mod zoo_init {
             bftile::init();
             bfterrainimage::init();
             leaf_queries::init();
+            bfcategory::init();
+            bfconfigfile::init();
             std_containers::init();
             std_vectors::init();
             std_trees::init();

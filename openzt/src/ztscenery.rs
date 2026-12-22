@@ -30,11 +30,9 @@ use openzt_detour::{
     generated::{
         bfapp::LOAD_STRING,
         bfentitytype::{FIND_ANIM as TYPE_FIND_ANIM, GET_BASE_ANIM},
-        bfcategory::GET_VALUE as CATEGORY_GET_VALUE,
         bfmap::REMOVE_ENTITY as MAP_REMOVE_ENTITY,
         gxmixer::SET_BASE_0 as MIXER_SET_BASE,
         standalone::LISTABLE_OBJECT,
-        ztapp::GET_APP,
         ztcheat::RENAME_ENTITY,
         ztmapview::CHECK_UNDO_BUFFER,
         ztrubble::{PLAY_EXPLOSION_ANIMATION, PLAY_EXPLOSION_SOUND},
@@ -317,7 +315,7 @@ pub(crate) unsafe fn get_esthetic_bonus(this: u32, category: u32) -> i32 {
     if entity_type == 0 {
         return 0;
     }
-    unsafe { CATEGORY_GET_VALUE.original()((entity_type + TYPE_ESTHETIC) as *const u32, category as i32) }
+    crate::bfcategory::get_value(entity_type + TYPE_ESTHETIC, category as i32)
 }
 
 /// Whether the entity's type is one of the dino poo piles that grow and shrink with their unit count.
@@ -803,7 +801,7 @@ pub(crate) unsafe fn get_gawk_tile(this: u32) -> u32 {
 pub(crate) unsafe fn turn_to_rubble(this: u32) {
     unsafe {
         let name = VanillaString::rvo_target();
-        build_string(GET_APP.original()(), name.as_ptr(), RUBBLE_NAME_STRING, word(this + ENTITY_NAME_POINTER));
+        build_string(crate::leaf_queries::app() as *const u32, name.as_ptr(), RUBBLE_NAME_STRING, word(this + ENTITY_NAME_POINTER));
         let world = world_manager();
         let position: [i32; 3] = std::array::from_fn(|axis| get_from_memory(this + POSITION + axis as u32 * 4));
         let footprint = footprint_of(this);

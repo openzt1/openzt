@@ -83,7 +83,6 @@ use std::mem::{offset_of, size_of};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::GET_KEYS,
     bfentitytype::{CONSTRUCTOR as BASE_CONSTRUCTOR, CONVERT_LIST_TO_INTS, IS_USER_TYPE, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
     msvc_std_basic_string::BASIC_STRING_4,
     msvc_std_vectorbyte::VECTORBYTE,
@@ -334,7 +333,7 @@ pub(crate) unsafe fn is_zoo_gate(this: u32) -> bool {
         return false;
     }
     let mut keys = PoolVec::four_byte_elements();
-    unsafe { GET_KEYS.original()(config as *const u32, keys.out_pointer() as *const u32, module_address(MEMBER_SECTION_RVA) as *const u8) };
+    crate::bfconfigfile::get_keys(config, keys.out_pointer() as u32, module_address(MEMBER_SECTION_RVA));
     (keys.begin()..keys.end()).step_by(4).any(|slot| c_string_bytes(get_from_memory(slot)) == ZOO_GATE_KEY)
 }
 

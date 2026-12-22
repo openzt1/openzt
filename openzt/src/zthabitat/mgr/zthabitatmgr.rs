@@ -1,7 +1,6 @@
 use crate::bfmap;
 use crate::util::{function_at, virtual_method};
 use openzt_detour::generated::{
-        bfcategory::GET_VALUE as BFCATEGORY_GET_VALUE,
         bfentity::{DIR_TO_SET as BFENTITY_DIR_TO_SET, GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS
     },bfuimgr::DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1,
         bfworldmgr::{ADD_ENTITY as BFWORLDMGR_ADD_ENTITY, GET_TYPE as BFWORLDMGR_GET_TYPE, REMOVE_ENTITY as BFWORLDMGR_REMOVE_ENTITY, VERIFY_ENTITY_0 as BFWORLDMGR_VERIFY_ENTITY_0},
@@ -2754,7 +2753,7 @@ impl ZTHabitatMgr {
         let scenery_type = if is_type(RVA_SCENERY_TYPE_CHECK_ARG) { entity_type_ptr } else { 0 };
         let is_fence_type = is_type(RVA_FENCE_TYPE_CHECK_ARG);
         let module_base = get_module_base("zoo.exe") as u32;
-        let category_value = |category: u32, index: i32| unsafe { BFCATEGORY_GET_VALUE.original()(category as *const u32, index) };
+        let category_value = crate::bfcategory::get_value;
         let signed = |sum: i32| if removal { sum.wrapping_neg() } else { sum };
         let generate_faces = |species_ptr: u32, smile: bool| unsafe {
             GENERATE_FACES.hooked()(habitat_ptr as *const u32, species_ptr as *const u32, smile, std::ptr::null())

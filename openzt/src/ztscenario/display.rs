@@ -37,7 +37,6 @@ use std::{
 };
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_STRING, GET_STRING_LIST},
     bfuimgr::{GET_ELEMENT_0, HIDE_PERSISTENT_TEXT},
     uicallbackmgr::REMOVE_GLOBAL_TRIGGER,
     uilistbox::ADD_STRING_2,
@@ -228,14 +227,7 @@ pub(crate) unsafe fn group_display_goal(this: u32, list: u32) {
 pub(crate) unsafe fn set_icons(config: u32) {
     let mut raw = [0u32; 3];
     for (slot, key) in raw.iter_mut().zip([names::ICON_PENDING, names::ICON_COMPLETE, names::ICON_FAILED]) {
-        unsafe {
-            GET_STRING.hooked()(
-                config as *const u32,
-                pointer_global(names::DESC) as *const u32,
-                pointer_global(key) as *const u32,
-                slot as *mut u32 as *const u32,
-            );
-        }
+        crate::bfconfigfile::get_string(config, pointer_global(names::DESC), pointer_global(key), std::ptr::from_mut(slot) as u32);
     }
     let to_cstr = |ptr: u32| (ptr != 0).then(|| unsafe { CStr::from_ptr(ptr as *const c_char) });
     ICON_TABLE
@@ -269,7 +261,7 @@ pub(crate) unsafe fn restore_ui() {
 /// that reads only its trigger keys from that entry's section and fires it as a live change.
 pub(crate) unsafe fn multi_trigger(config: u32, section: u32, key: u32) {
     let mut entries = PoolVec::sized(4);
-    unsafe { GET_STRING_LIST.hooked()(config as *const u32, entries.out_pointer() as *mut u32, section as *const i8, key as *const i8) };
+    crate::bfconfigfile::get_string_list(config, entries.out_pointer() as u32, section, key);
     let [begin, end, _] = entries.words();
     for index in 0..(end.wrapping_sub(begin) as i32 >> 2).max(0) as u32 {
         let mut goal = [0u32; SIMPLE_GOAL_SIZE as usize / 4];

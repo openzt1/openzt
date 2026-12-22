@@ -42,7 +42,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_KEYS, GET_STRING},
     bfentitytype::{CHECK_TYPE, SET_TYPE},
     bfresource::{FIND_0 as RESOURCE_FIND_PREFIX_SUFFIX, FIND_1 as RESOURCE_FIND_SUFFIX},
     standalone::OPERATOR_NEW,
@@ -221,7 +220,7 @@ impl Drop for ResourceSet {
 /// (which remain owned by `config` until `config.release()`).
 unsafe fn config_keys(config: &ScratchConfig, section_cstr: *const u8) -> Vec<u32> {
     let mut keys = PoolVec::four_byte_elements();
-    unsafe { GET_KEYS.original()(config.address() as *const u32, keys.out_pointer() as *const u32, section_cstr) };
+    crate::bfconfigfile::get_keys(config.address(), keys.out_pointer() as u32, section_cstr as u32);
     let begin = keys.begin();
     let end = keys.end();
     if begin == 0 || end <= begin {
@@ -236,14 +235,7 @@ unsafe fn config_keys(config: &ScratchConfig, section_cstr: *const u8) -> Vec<u3
 unsafe fn config_get_string(config: &ScratchConfig, section_cstr: u32, key_cstr: u32, buf: &mut [u8; 512]) -> *const u8 {
     buf[0] = 0;
     let mut out_ptr: u32 = buf.as_mut_ptr() as u32;
-    unsafe {
-        GET_STRING.original()(
-            config.address() as *const u32,
-            section_cstr as *const u32,
-            key_cstr as *const u32,
-            (&mut out_ptr as *mut u32) as *const u32,
-        );
-    }
+    crate::bfconfigfile::get_string(config.address(), section_cstr, key_cstr, &raw mut out_ptr as u32);
     out_ptr as *const u8
 }
 

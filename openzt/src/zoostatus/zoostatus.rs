@@ -34,7 +34,6 @@ use openzt_detour::generated::{
     standalone::{DEALLOCATE, GET_OLD_DATE, WRITE_BYTES_TO_FILE},
     uielement::{DISABLE, ENABLE},
     zoostatus::{F_CHANCE, F_CREATE_GUEST, FINANCE_CHECKS},
-    ztapp::GET_APP,
 };
 use openzt_configparser::ini::Ini;
 use tracing::error;
@@ -405,7 +404,7 @@ pub(crate) fn donation_outcome(count_after_increment: f32, bound: i32) -> Donati
 /// into memory we supplied, never allocates/frees anything of its own here. `loadString` goes through
 /// `.hooked()` so it's string-registry-aware, the same as vanilla's own `fGrantDonation` call.
 fn load_localized_string(id: u32) -> String {
-    let app_ptr = unsafe { GET_APP.original()() };
+    let app_ptr = crate::leaf_queries::app() as *const u32;
     let mut buffer = [0u8; 512];
     unsafe { LOAD_STRING.hooked()(app_ptr, id as *const u32, buffer.as_mut_ptr()) };
     unsafe { CStr::from_ptr(buffer.as_ptr() as *const i8) }.to_string_lossy().into_owned()

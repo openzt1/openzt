@@ -1,10 +1,9 @@
 //! Live reimplementation-comparison tests for `ztgoalsite.rs` (`ZTGoalSite`).
 
 use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
-use std::{ffi::c_void, sync::Mutex};
+use std::sync::Mutex;
 
-use openzt_detour::generated::standalone::{OPERATOR_NEW, PICK_ATTRACTIVE_ATTRACTION, PICK_ATTRACTIVE_HABITAT};
-use retour::GenericDetour;
+use openzt_detour::generated::standalone::OPERATOR_NEW;
 
 use crate::{
     bfgoal::BFGOAL_VTABLE_RVA,
@@ -12,7 +11,7 @@ use crate::{
     globals::get_module_base,
     reimplementation_tests::harness::finish_test,
     util::{get_from_memory, save_to_memory},
-    ztgoalsite::{goal_offsets, live_support, SiteGoal, SITE_GOAL_SIZE, SITE_GOAL_TYPE, SITE_VTABLE_RVA},
+    ztgoalsite::{goal_offsets, live_support, pick_overrides, SiteGoal, SITE_GOAL_SIZE, SITE_GOAL_TYPE, SITE_VTABLE_RVA},
     ztguest::sites::overrides as ztguest_overrides,
     zthabitatmgr::intercept as zthabitat_intercept,
     ztscenery::live_support::intercept as ztscenery_intercept,
@@ -194,18 +193,18 @@ unsafe extern "cdecl" fn stub_get_need_index(_s: *const i8) -> i8 {
     idx
 }
 
-unsafe extern "cdecl" fn stub_pick_attractive_habitat(_tile: *const u32, fav: u32, _vec: *const i32) -> *const i32 {
+fn stub_pick_attractive_habitat(_tile: u32, fav: u32, _habitats: u32) -> u32 {
     let mut g = FAKE.lock().unwrap();
     let h = g.picked_hab;
     g.calls.push(format!("pickAttractiveHabitat(fav={fav})->{}", h != 0));
-    h as *const i32
+    h
 }
 
-unsafe extern "cdecl" fn stub_pick_attractive_attraction(_tile: *const u32, _list: *const c_void) -> *const u32 {
+fn stub_pick_attractive_attraction(_tile: u32, _list: u32) -> u32 {
     let mut g = FAKE.lock().unwrap();
     let b = g.picked_attr;
     g.calls.push(format!("pickAttractiveAttraction->{}", b != 0));
-    b as *const u32
+    b
 }
 
 fn hook_get_nonseen_habitats(guest: u32) -> Option<Vec<u32>> {
@@ -305,8 +304,6 @@ struct SiteEnv {
     saved_rng: u32,
     saved_attr_flag: u32,
     saved_show_default: u32,
-    d_pick_hab: GenericDetour<unsafe extern "cdecl" fn(*const u32, u32, *const i32) -> *const i32>,
-    d_pick_attr: GenericDetour<unsafe extern "cdecl" fn(*const u32, *const c_void) -> *const u32>,
 }
 
 impl SiteEnv {
@@ -351,16 +348,8 @@ impl SiteEnv {
         *ztworldmgr_intercept::GET_NUM_SITES.lock().unwrap() = Some(stub_get_num_sites);
         *ztworldmgr_intercept::GET_NEED_INDEX.lock().unwrap() = Some(stub_get_need_index);
 
-        let d_pick_hab = unsafe {
-            let d = GenericDetour::new(PICK_ATTRACTIVE_HABITAT.original(), stub_pick_attractive_habitat).unwrap();
-            d.enable().unwrap();
-            d
-        };
-        let d_pick_attr = unsafe {
-            let d = GenericDetour::new(PICK_ATTRACTIVE_ATTRACTION.original(), stub_pick_attractive_attraction).unwrap();
-            d.enable().unwrap();
-            d
-        };
+        *pick_overrides::HABITAT.lock().unwrap() = Some(stub_pick_attractive_habitat);
+        *pick_overrides::ATTRACTION.lock().unwrap() = Some(stub_pick_attractive_attraction);
 
         Self {
             _installed: installed,
@@ -369,8 +358,6 @@ impl SiteEnv {
             saved_rng,
             saved_attr_flag,
             saved_show_default,
-            d_pick_hab,
-            d_pick_attr,
         }
     }
 
@@ -382,8 +369,8 @@ impl SiteEnv {
 impl Drop for SiteEnv {
     fn drop(&mut self) {
         let _ = (&self.world_mgr, &self.tiles);
-        let _ = unsafe { self.d_pick_attr.disable() };
-        let _ = unsafe { self.d_pick_hab.disable() };
+        *pick_overrides::ATTRACTION.lock().unwrap() = None;
+        *pick_overrides::HABITAT.lock().unwrap() = None;
         *ztworldmgr_intercept::GET_NEED_INDEX.lock().unwrap() = None;
         *ztworldmgr_intercept::GET_NUM_SITES.lock().unwrap() = None;
         *ztguest_overrides::GET_NONSEEN_HABITATS.lock().unwrap() = None;
@@ -474,8 +461,8 @@ impl GuestFixture {
 pub fn run_ztgoalsite_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let mut failures = Vec::new();
     let status = live_support::detour_status();
-    if status.len() != 5 {
-        failures.push(format!("expected 5 detours, got {}", status.len()));
+    if status.len() != 7 {
+        failures.push(format!("expected 7 detours, got {}", status.len()));
     }
     for (name, enabled) in status {
         if !enabled {

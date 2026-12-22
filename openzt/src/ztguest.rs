@@ -1928,5 +1928,6 @@ pub(crate) mod live_support {
     pub(crate) use super::movement::overrides as movement_overrides;
     pub(crate) use super::viewing::live_support::real as viewing_real;
     pub(crate) use super::viewing::overrides as viewing_overrides;
+    pub(crate) use super::viewing::{habitat_facing, FACING_DIRECTION};
     pub(crate) use super::movement::live_support::real_fences_ok_would_fault as movement_fences_would_fault;
 }

@@ -1,5 +1,5 @@
-//! Small vanilla functions that only read: a field of one object, a global, or a short list. Each is a leaf, so the Rust
-//! version is the single implementation and the detour makes vanilla's own callers use it too.
+//! Small vanilla leaf functions: reads of one object's field, a global or a short list, and single global writes. Each
+//! Rust version is the single implementation and the detour makes vanilla's own callers use it too.
 //!
 //! - `ZTMapView::isUndoing` (`0x0041749d`) and `ZTMapView::hasUndoAction` (`0x00458b5f`)
 //! - `ZTApp::getWorldMgr` (`0x00446429`)
@@ -7,17 +7,22 @@
 //! - `ZTSpecies::isSpecialDummySpecies` (`0x00446ce1`)
 //! - `ZTStaff::isInvalidTile` (`0x004167a9`)
 //! - `tileWithinAVA` (`0x0044ed0c`)
+//! - `ZTApp::getApp` (`0x004010c7`) and `setNeedsOrderRecalculate` (`0x0040f15b`)
 
 use crate::{
     globals::{get_module_base, globals},
-    util::get_from_memory,
+    util::{get_from_memory, save_to_memory},
     vanilla_list,
     zthabitat::support::RVA_CURRENT_SPECIES_ID_STASH,
     ztstaff::staff_offsets::{SKIP_TILES_BEGIN, SKIP_TILES_END},
 };
 use openzt_detour::generated::{
-    bfapp::GET_INSTALLED_EXPANSION, standalone::TILE_WITHIN_AVA, ztapp::GET_WORLD_MGR, ztmapview::{HAS_UNDO_ACTION, IS_UNDOING},
-    ztspecies::IS_SPECIAL_DUMMY_SPECIES, ztstaff::IS_INVALID_TILE,
+    bfapp::GET_INSTALLED_EXPANSION,
+    standalone::{SET_NEEDS_ORDER_RECALCULATE, TILE_WITHIN_AVA},
+    ztapp::{GET_APP, GET_WORLD_MGR},
+    ztmapview::{HAS_UNDO_ACTION, IS_UNDOING},
+    ztspecies::IS_SPECIAL_DUMMY_SPECIES,
+    ztstaff::IS_INVALID_TILE,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -33,6 +38,16 @@ const UNDO_RECORD_TARGET_OFFSET: u32 = 0xc;
 /// The record kind `hasUndoAction` treats specially.
 const UNDO_KIND_TERRAIN: i32 = 3;
 
+/// The `ZTApp` object (`0x00638148`).
+pub(crate) const APP_RVA: u32 = 0x0023_8148;
+/// The `ZTApp` word `getApp` fills in the first time it runs.
+pub(crate) const APP_LAZY_WORD_OFFSET: u32 = 0xc;
+/// The address `getApp` stores there (`0x00441880`).
+const APP_LAZY_VALUE_RVA: u32 = 0x0004_1880;
+
+/// The byte `setNeedsOrderRecalculate` writes (`0x0063ae34`): set while the map view's draw order is stale.
+pub(crate) const NEEDS_ORDER_RECALCULATE_RVA: u32 = 0x0023_ae34;
+
 /// `BFApp` word whose bits mark the installed expansions.
 const APP_INSTALLED_EXPANSIONS_OFFSET: u32 = 0x444;
 
@@ -45,6 +60,21 @@ const TILE_Y_OFFSET: u32 = 0x38;
 /// A habitat cell holds eight viewing-area pointers from `+0x4`; the first dword of each is its owning habitat.
 const CELL_VIEWING_AREAS_OFFSET: u32 = 0x4;
 const CELL_VIEWING_AREA_COUNT: u32 = 8;
+
+/// `ZTApp::getApp`: the address of the static app object, after filling in its lazily written word.
+pub(crate) fn app() -> u32 {
+    let base = get_module_base("zoo.exe") as u32;
+    let app = base + APP_RVA;
+    if get_from_memory::<u32>(app + APP_LAZY_WORD_OFFSET) == 0 {
+        save_to_memory(app + APP_LAZY_WORD_OFFSET, base + APP_LAZY_VALUE_RVA);
+    }
+    app
+}
+
+/// `setNeedsOrderRecalculate`.
+pub(crate) fn set_needs_order_recalculate(value: u8) {
+    save_to_memory(get_module_base("zoo.exe") as u32 + NEEDS_ORDER_RECALCULATE_RVA, value);
+}
 
 /// `ZTMapView::isUndoing`: the byte at `+0x378`, which vanilla leaves in `AL`.
 pub(crate) fn is_undoing(map_view: u32) -> u8 {
@@ -106,6 +136,16 @@ pub(crate) fn tile_within_ava(tile: u32, habitat: u32) -> bool {
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(GET_APP)]
+    unsafe extern "stdcall" fn get_app_detour() -> *const u32 {
+        app() as *const u32
+    }
+
+    #[detour(SET_NEEDS_ORDER_RECALCULATE)]
+    unsafe extern "stdcall" fn set_needs_order_recalculate_detour(value: u8) {
+        set_needs_order_recalculate(value);
+    }
 
     #[detour(IS_UNDOING)]
     unsafe extern "fastcall" fn is_undoing_detour(this: *const u32) -> u8 {

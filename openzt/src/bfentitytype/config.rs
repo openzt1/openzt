@@ -27,7 +27,7 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_INT_LIST, GET_STRING as CONFIG_GET_STRING, GET_STRING_LIST},
+    bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_INT_LIST},
     bfentitytype::{GET_ARRAY, GET_INT, GET_STRING, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS},
     msvc_std_basic_string::ASSIGN_RANGE,
 };
@@ -147,7 +147,7 @@ pub(super) fn section_name(parts: &[&[u8]]) -> Vec<u8> {
 /// `BFConfigFile::getStringList` into a fresh pool vector.
 pub(super) unsafe fn string_list(config: u32, section: *const u8, key: u32) -> PoolVec {
     let mut list = PoolVec::four_byte_elements();
-    unsafe { GET_STRING_LIST.original()(config as *const u32, list.out_pointer() as *mut u32, section as *const i8, key as *const i8) };
+    crate::bfconfigfile::get_string_list(config, list.out_pointer() as u32, section as u32, key);
     list
 }
 
@@ -177,7 +177,7 @@ pub(crate) unsafe fn get_string(this: u32, section: u32, key: u32, out: u32, con
         return false;
     }
     let mut value = 0u32;
-    let found = unsafe { CONFIG_GET_STRING.original()(config as *const u32, section as *const u32, key as *const u32, &mut value as *mut u32 as *const u32) };
+    let found = crate::bfconfigfile::get_string(config, section, key, &raw mut value as u32);
     if found {
         save_to_memory::<u32>(out, value);
         return true;

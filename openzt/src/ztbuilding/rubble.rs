@@ -14,7 +14,6 @@ use glam::IVec3;
 use openzt_detour::{
     generated::{
         bfapp::BUILD_STRING,
-        ztapp::GET_APP,
         ztbuilding::TURN_TO_RUBBLE,
         ztmapview::CHECK_UNDO_BUFFER,
         ztrubble::{PLAY_EXPLOSION_ANIMATION, PLAY_EXPLOSION_SOUND},
@@ -219,7 +218,7 @@ impl ZTBuilding {
 
         let name = VanillaString::rvo_target();
         unsafe {
-            build_string(GET_APP.original()(), name.as_ptr(), RUBBLE_NAME_STRING, word(self.0 + ENTITY_NAME));
+            build_string(crate::leaf_queries::app() as *const u32, name.as_ptr(), RUBBLE_NAME_STRING, word(self.0 + ENTITY_NAME));
         }
         let world = globals().ztworldmgr_ptr() as u32;
         if world == 0 {

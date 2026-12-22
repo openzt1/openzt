@@ -23,7 +23,6 @@ use crate::util::function_at;
 use std::mem;
 
 use openzt_detour::generated::{
-    bfcategory::GET_VALUE,
     poolalloc::{DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_20},
     ztmegatilemgr::{INIT, RECALCULATE_CHARACTERISTICS, UPDATE},
 };
@@ -320,7 +319,7 @@ impl ZTMegatileMgr {
                         // `ZTMegatileMgr_recalculateCharacteristics.asm` (`LEA EBP,[EBX+0x154]` then
                         // `MOV ECX,EBP` / `MOV EAX,[ESP+0x10]` then `PUSH EAX` at the `getValue` call
                         // site), not from the (less reliable) decompiled C's `piVar11+0x55` rendering.
-                        let raw_value = unsafe { GET_VALUE.original()((entity_type_ptr + 0x154) as *const u32, category_id) };
+                        let raw_value = crate::bfcategory::get_value(entity_type_ptr + 0x154, category_id);
                         let delta = raw_value as f32 / divisor;
                         unsafe { accumulate_category_value(core::ptr::addr_of!(megatile.category_map).cast_mut(), category_id, delta) };
                     }

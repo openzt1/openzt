@@ -26,13 +26,12 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
-    bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_KEYS, GET_STRING as CONFIG_GET_STRING, GET_STRING_LIST_PTR},
+    bfconfigfile::GET_INT as CONFIG_GET_INT,
     bfentitytype::{LOAD_ANIMATIONS, LOAD_ANIMATIONS_PREFIX, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS, LOAD_USER_DATA},
     gxgraphicsmgr::{COPY_PALETTE_MAP, LOAD_PALETTE_MAP},
     msvc_std_basic_string::ASSIGN_RANGE,
     poolalloc::DEALLOCATE_N_4,
     standalone::OPERATOR_NEW,
-    ztapp::GET_APP,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -208,7 +207,7 @@ pub(crate) unsafe fn load_sounds(this: u32) -> bool {
     let config = unsafe { sounds_config(this) };
     let has_keys = config != 0 && {
         let mut keys = PoolVec::four_byte_elements();
-        unsafe { GET_KEYS.original()(config as *const u32, keys.out_pointer() as *const u32, read_u32(this + SOUND_SECTION) as *const u8) };
+        crate::bfconfigfile::get_keys(config, keys.out_pointer() as u32, read_u32(this + SOUND_SECTION));
         !keys.is_empty()
     };
     if !has_keys {
@@ -254,17 +253,13 @@ pub(crate) unsafe fn load_color_rep_info(this: u32, section: u32, config_param: 
     let mut ncolors = 0i32;
     let mut full_palette = 0u32;
     let mut color_palette = 0u32;
-    let found_color = unsafe { CONFIG_GET_STRING.original()(own as *const u32, section as *const u32, module_address(names::KEY_COLOR_RVA) as *const u32, &mut color_name as *mut u32 as *const u32) };
+    let found_color = crate::bfconfigfile::get_string(own, section, module_address(names::KEY_COLOR_RVA), &raw mut color_name as u32);
     if !found_color {
         return false;
     }
     let found_ncolors = unsafe { CONFIG_GET_INT.original()(own as *const u32, color_name, module_address(names::KEY_NCOLORS_RVA), &mut ncolors as *mut i32 as *const u32) };
-    let found_full = unsafe {
-        CONFIG_GET_STRING.original()(own as *const u32, color_name as *const u32, module_address(names::KEY_FULL_PALETTE_RVA) as *const u32, &mut full_palette as *mut u32 as *const u32)
-    };
-    let found_palette = unsafe {
-        CONFIG_GET_STRING.original()(own as *const u32, color_name as *const u32, module_address(names::KEY_COLOR_PALETTE_RVA) as *const u32, &mut color_palette as *mut u32 as *const u32)
-    };
+    let found_full = crate::bfconfigfile::get_string(own, color_name, module_address(names::KEY_FULL_PALETTE_RVA), &raw mut full_palette as u32);
+    let found_palette = crate::bfconfigfile::get_string(own, color_name, module_address(names::KEY_COLOR_PALETTE_RVA), &raw mut color_palette as u32);
     if !(found_ncolors && found_full && found_palette) {
         return false;
     }
@@ -329,7 +324,7 @@ fn user_default_lcid_text() -> Vec<u8> {
 
 fn keys_of(config: u32, section: &[u8]) -> PoolVec {
     let mut keys = PoolVec::four_byte_elements();
-    unsafe { GET_KEYS.original()(config as *const u32, keys.out_pointer() as *const u32, section.as_ptr()) };
+    crate::bfconfigfile::get_keys(config, keys.out_pointer() as u32, section.as_ptr() as u32);
     keys
 }
 
@@ -351,7 +346,7 @@ unsafe fn user_data_section(config: u32) -> Vec<u8> {
     }
 
     let mut text = 0u32;
-    let found = unsafe { CONFIG_GET_STRING.original()(config as *const u32, module_address(names::SECTION_DEFAULT_LCID_RVA) as *const u32, module_address(names::KEY_LCID_RVA) as *const u32, &mut text as *mut u32 as *const u32) };
+    let found = crate::bfconfigfile::get_string(config, module_address(names::SECTION_DEFAULT_LCID_RVA), module_address(names::KEY_LCID_RVA), &raw mut text as u32);
     section = c_string_bytes(if found { text } else { module_address(names::FALLBACK_LCID_RVA) });
     section.push(0);
     section
@@ -385,14 +380,14 @@ pub(crate) unsafe fn load_user_data(this: u32, config: u32) -> bool {
         get_string_direct(config, section_ptr, names::KEY_THE_STRING_RVA, block + USER_DATA_THE_STRING);
         get_string_direct(config, section_ptr, names::KEY_GENERAL_INFO_FILE_NAME_RVA, block + USER_DATA_GENERAL_INFO_FILE_NAME);
     }
-    let thoughts = unsafe { GET_STRING_LIST_PTR.original()(config as *const u32, section_ptr as *const i8, module_address(names::KEY_USED_THOUGHT_RVA) as *const i8) as u32 };
+    let thoughts = crate::bfconfigfile::get_string_list_ptr(config, section_ptr, module_address(names::KEY_USED_THOUGHT_RVA));
     save_to_memory::<u32>(block + USER_DATA_THOUGHTS, thoughts);
 
     if found_name {
         let is_stock_type = object_bytes(this + ZT_TYPE) == c_string_bytes(module_address(names::STOCK_TYPE_RVA));
         let is_stock_subtype = object_bytes(this + ZT_SUB_TYPE) == c_string_bytes(module_address(names::STOCK_SUBTYPE_RVA));
         if !is_stock_type && !is_stock_subtype {
-            let app = unsafe { GET_APP.original()() } as u32;
+            let app = crate::leaf_queries::app();
             save_to_memory::<u8>(app + APP_CUSTOM_TYPE_FLAG, 1);
         }
     }
@@ -401,7 +396,7 @@ pub(crate) unsafe fn load_user_data(this: u32, config: u32) -> bool {
 
 /// `BFConfigFile::getString` writing its interned pointer straight to `out`.
 unsafe fn get_string_direct(config: u32, section: u32, key_rva: u32, out: u32) -> bool {
-    unsafe { CONFIG_GET_STRING.original()(config as *const u32, section as *const u32, module_address(key_rva) as *const u32, out as *const u32) }
+    crate::bfconfigfile::get_string(config, section, module_address(key_rva), out)
 }
 
 #[detour_mod]

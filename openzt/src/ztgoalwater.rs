@@ -46,7 +46,7 @@ use tracing::error;
 use crate::{
     bfentity::new_owned_name,
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
-    globals::get_module_base,
+    globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
     vanilla_string::{self, VanillaString},
     ztaimgr::target_list::{TargetList, VanillaPool},
@@ -369,7 +369,7 @@ impl WaterGoal {
                         }
                         let ty = base_y + dy;
                         let tile = map_tile_at(map, tx, ty);
-                        if unsafe { OK_TO_TELEPORT_TO.hooked()(tile as *const u32) } {
+                        if ok_to_teleport_to(tile) {
                             let tile_pos = [tx, ty, 0i32];
                             let sub_pos = [0x20i32, 0x20i32, 0i32];
                             let mut world_pos = [0i32; 3];
@@ -570,6 +570,56 @@ impl WaterGoal {
             call_slot_1(self.zt_unit(), UNIT_SLOT_SET_WATER_FLAG, 0);
             call_slot_1(self.zt_unit(), UNIT_SLOT_SET_ENTERING, 0);
         }
+    }
+}
+
+/// Replaces `okToTeleportTo` in the live tests, for the real and the ported goals alike.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) static OK_TO_TELEPORT_OVERRIDE: std::sync::Mutex<Option<fn(u32) -> bool>> = std::sync::Mutex::new(None);
+
+/// Tile fields `okToTeleportTo` reads.
+const TELEPORT_TILE_X: u32 = 0x34;
+const TELEPORT_TILE_Y: u32 = 0x38;
+const TELEPORT_BLOCK_FLAGS_83: u32 = 0x83;
+const TELEPORT_BLOCK_BITS_83: u8 = 0x3;
+const TELEPORT_BLOCK_FLAGS_85: u32 = 0x85;
+const TELEPORT_BLOCK_BIT_85: u8 = 0x20;
+const TELEPORT_HABITAT_FLAG_2C: u32 = 0x2c;
+
+/// `okToTeleportTo` (`0x0061aaff`): whether a unit may be dropped on `tile`: in the zoo, neither of the blocking tile
+/// flags set, and in a habitat whose `+0x2c` byte is set. A tile without a habitat answers `false`; vanilla faults.
+pub(crate) fn ok_to_teleport_to(tile: u32) -> bool {
+    #[cfg(feature = "reimplementation-tests")]
+    if let Some(hook) = OK_TO_TELEPORT_OVERRIDE.lock().ok().and_then(|hook| *hook) {
+        return hook(tile);
+    }
+    if tile == 0
+        || !crate::bftile::is_in_zoo(tile, true)
+        || get_from_memory::<u8>(tile + TELEPORT_BLOCK_FLAGS_83) & TELEPORT_BLOCK_BITS_83 != 0
+        || get_from_memory::<u8>(tile + TELEPORT_BLOCK_FLAGS_85) & TELEPORT_BLOCK_BIT_85 != 0
+    {
+        return false;
+    }
+    let manager = globals().zthabitatmgr_ptr();
+    if manager.is_null() {
+        return false;
+    }
+    let habitat = unsafe { &*manager }.get_habitat_ptr(get_from_memory(tile + TELEPORT_TILE_X), get_from_memory(tile + TELEPORT_TILE_Y));
+    habitat != 0 && get_from_memory::<u8>(habitat + TELEPORT_HABITAT_FLAG_2C) != 0
+}
+
+#[detour_mod]
+mod teleport_detours {
+    use super::*;
+
+    #[detour(OK_TO_TELEPORT_TO)]
+    unsafe extern "cdecl" fn ok_to_teleport_to_detour(tile: *const u32) -> bool {
+        ok_to_teleport_to(tile as u32)
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        status()
     }
 }
 
@@ -787,6 +837,9 @@ mod water_recover_detours {
 }
 
 pub fn init() {
+    if let Err(e) = unsafe { teleport_detours::init_detours() } {
+        error!("Failed to initialise okToTeleportTo detour: {e:?}");
+    }
     if let Err(e) = unsafe { surface_breath_detours::init_detours() } {
         error!("Failed to initialise ZTGoalSurfaceBreath detours: {e:?}");
     }
@@ -806,6 +859,7 @@ pub(crate) mod live_support {
 
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         let mut out = Vec::new();
+        out.extend(teleport_detours::detour_status());
         out.extend(surface_breath_detours::test_real::status());
         out.extend(water_drown_detours::test_real::status());
         out.extend(water_recover_detours::test_real::status());

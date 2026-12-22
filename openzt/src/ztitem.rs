@@ -22,7 +22,7 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_KEYS as CONFIG_GET_KEYS, GET_STRING as CONFIG_GET_STRING},
+    bfconfigfile::GET_INT as CONFIG_GET_INT,
     bfresource::FIND_0 as RESOURCE_FIND_PREFIX_SUFFIX,
     msvc_std_basic_string::ASSIGN_RANGE,
     standalone::OPERATOR_NEW,
@@ -158,20 +158,13 @@ unsafe fn config_get_int(cfg: u32, key: &[u8]) -> Option<i32> {
 unsafe fn config_get_string(cfg: u32, section: *const u8, key: *const u8, buf: &mut [u8; 512]) -> (bool, u32) {
     buf[0] = 0;
     let mut out_ptr: u32 = buf.as_mut_ptr() as u32;
-    let found = unsafe {
-        CONFIG_GET_STRING.original()(
-            cfg as *const u32,
-            section as *const u32,
-            key as *const u32,
-            (&mut out_ptr as *mut u32) as *const u32,
-        )
-    };
+    let found = crate::bfconfigfile::get_string(cfg, section as u32, key as u32, &raw mut out_ptr as u32);
     (found, out_ptr)
 }
 
 unsafe fn config_keys(cfg: &ScratchConfig, section: *const u8) -> Vec<u32> {
     let mut keys = PoolVec::four_byte_elements();
-    unsafe { CONFIG_GET_KEYS.original()(cfg.address() as *const u32, keys.out_pointer() as *const u32, section) };
+    crate::bfconfigfile::get_keys(cfg.address(), keys.out_pointer() as u32, section as u32);
     let begin = keys.begin();
     let end = keys.end();
     if begin == 0 || end <= begin {

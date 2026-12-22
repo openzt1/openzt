@@ -82,7 +82,6 @@ use openzt_detour::generated::{
     bfcoggoal::{CLEAR as BFCOGGOAL_CLEAR, SET as BFCOGGOAL_SET, SET_ID as BFCOGGOAL_SET_ID, SET_TARGET_POS as BFCOGGOAL_SET_TARGET_POS},
     bfuimgr::{CONFIRM_DIALOG_0 as BFUIMGR_CONFIRM_DIALOG, DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1, GET_ELEMENT_0 as BFUIMGR_GET_ELEMENT},
     uicontrol::SET_ANIMATION as UICONTROL_SET_ANIMATION,
-    ztapp::GET_APP,
     zthabitat::SET_DIRTY_CHARACTERISTICS as ZTHABITAT_SET_DIRTY_CHARACTERISTICS,
 };
 use glam::i32::IVec3;
@@ -4487,7 +4486,7 @@ impl ZTAnimal {
             let build: unsafe extern "cdecl" fn(*const u32, *const u32, u32, u32, u32) -> *const u32 = unsafe { transmute(goal_flow::BUILD_STRING) };
             unsafe {
                 build(
-                    GET_APP.original()(),
+                    crate::leaf_queries::app() as *const u32,
                     text.as_ptr(),
                     alerts::STAFF_CONSUMED_MESSAGE,
                     get_from_memory::<u32>(unit + alerts::NAME_WORD),
@@ -6706,7 +6705,7 @@ impl ZTAnimal {
         let build: unsafe extern "cdecl" fn(*const u32, *const u32, u32, u32, u32) -> *const u32 = unsafe { transmute(goal_flow::BUILD_STRING) };
         unsafe {
             build(
-                GET_APP.original()(),
+                crate::leaf_queries::app() as *const u32,
                 text.as_ptr(),
                 goal_flow::LEFT_HABITAT_MESSAGE,
                 self.read(goal_flow::ANIMAL_NAME_WORD),

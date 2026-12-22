@@ -908,18 +908,15 @@ pub(crate) fn run_ztbuildingtype_synthetic_test(failure_log: &mut Option<std::fs
     let colorrep_donor = types.iter().find(|b| read_u32(b.address + 0x2c) > read_u32(b.address + 0x28)).unwrap_or(donor);
     let (mut full_pal_path, mut color_pal_path) = (String::new(), String::new());
     {
-        use openzt_detour::generated::bfconfigfile::GET_STRING as CONFIG_GET_STRING;
         let own = colorrep_donor.address + 0x80;
         let mut color_sec = 0u32;
-        let found_col = unsafe {
-            CONFIG_GET_STRING.original()(own as *const u32, b"colorrep\0".as_ptr() as *const u32, b"color\0".as_ptr() as *const u32, &mut color_sec as *mut u32 as *const u32)
-        };
+        let found_col = crate::bfconfigfile::get_string(own, b"colorrep\0".as_ptr() as u32, b"color\0".as_ptr() as u32, &raw mut color_sec as u32);
         if found_col && color_sec != 0 {
             let (mut fp, mut cp) = (0u32, 0u32);
-            if unsafe { CONFIG_GET_STRING.original()(own as *const u32, color_sec as *const u32, b"fullpal\0".as_ptr() as *const u32, &mut fp as *mut u32 as *const u32) } && fp != 0 {
+            if crate::bfconfigfile::get_string(own, color_sec, b"fullpal\0".as_ptr() as u32, &raw mut fp as u32) && fp != 0 {
                 full_pal_path = String::from_utf8_lossy(&c_string_bytes(fp)).into_owned();
             }
-            if unsafe { CONFIG_GET_STRING.original()(own as *const u32, color_sec as *const u32, b"colorpal\0".as_ptr() as *const u32, &mut cp as *mut u32 as *const u32) } && cp != 0 {
+            if crate::bfconfigfile::get_string(own, color_sec, b"colorpal\0".as_ptr() as u32, &raw mut cp as u32) && cp != 0 {
                 color_pal_path = String::from_utf8_lossy(&c_string_bytes(cp)).into_owned();
             }
         }

@@ -22,7 +22,6 @@ use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     bfentity::{ADD_TO_MAP, CLEAR_BSAND_QUEUE, CREATE_NAME, GET_COLOR_REP_INFO, INIT, INIT_STATUS_VARS, MORPH, REMOVE_FROM_MAP},
     bfmap::{ADD_ENTITY, REMOVE_ENTITY},
-    standalone::SET_NEEDS_ORDER_RECALCULATE,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -197,7 +196,7 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
         let [width, depth, _] = footprint_of(this);
         write(this + FOOTPRINT_AREA, depth.wrapping_mul(width) as u32);
         if read_i32(this + FOOTPRINT_AREA) > ORDER_RECALCULATE_AREA {
-            SET_NEEDS_ORDER_RECALCULATE.original()(1);
+            crate::leaf_queries::set_needs_order_recalculate(1);
         }
         match world_map() {
             Some(map) => ADD_ENTITY.hooked()(map as *const u32, this as *const i32),
@@ -212,7 +211,7 @@ pub(crate) unsafe fn remove_from_map(this: u32) {
     let Some(map) = world_map() else { return };
     unsafe {
         if read_i32(this + FOOTPRINT_AREA) > ORDER_RECALCULATE_AREA {
-            SET_NEEDS_ORDER_RECALCULATE.original()(1);
+            crate::leaf_queries::set_needs_order_recalculate(1);
         }
         REMOVE_ENTITY.hooked()(map as *const u32, this);
     }

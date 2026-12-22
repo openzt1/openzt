@@ -39,7 +39,6 @@ use std::ffi::c_void;
 
 use openzt_detour::{
     generated::{
-        bfcategory::GET_VALUE as CATEGORY_GET_VALUE,
         bfentitytype::FIND_ANIM,
         bfmap::TILE_TO_WORLD,
         bftile::{IS_CLEAR_FOR_WALK_BY},
@@ -47,7 +46,6 @@ use openzt_detour::{
         gxmixer::SET_BASE_0 as MIXER_SET_BASE,
         standalone::OPERATOR_DELETE,
         standalone::OPERATOR_NEW,
-        standalone::SET_NEEDS_ORDER_RECALCULATE,
         zthabitat::GET_GATE as HABITAT_GET_GATE,
         zthabitatmgr::{FENCE_PLACED, FENCE_REMOVED, RECALCULATE_DETERIORATION, REPLACE_GATE},
         ztfence::{
@@ -272,7 +270,7 @@ pub(crate) unsafe fn get_esthetic_bonus(this: u32, category: i32) -> i32 {
     if type_flag(entity_type, TYPE_ZOO_WALL) {
         return 0;
     }
-    let mut bonus = unsafe { CATEGORY_GET_VALUE.original()((entity_type + TYPE_ESTHETIC) as *const u32, category) };
+    let mut bonus = crate::bfcategory::get_value(entity_type + TYPE_ESTHETIC, category);
     if byte(this + BROKEN) != 0 {
         bonus = bonus.wrapping_sub(BROKEN_ESTHETIC_PENALTY);
     }
@@ -741,7 +739,7 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
         if tile != 0 {
             refresh_around_edge(map, tile, word(this + ROTATION), true);
         }
-        SET_NEEDS_ORDER_RECALCULATE.original()(1);
+        crate::leaf_queries::set_needs_order_recalculate(1);
     }
     true
 }
@@ -760,7 +758,7 @@ pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
                 refresh_around_edge(map, tile, rotation, false);
             }
         }
-        SET_NEEDS_ORDER_RECALCULATE.original()(1);
+        crate::leaf_queries::set_needs_order_recalculate(1);
     }
 }
 
@@ -825,7 +823,7 @@ pub(crate) unsafe fn morph(this: u32, new_type: u32, replace: bool) {
                 REPLACE_GATE.hooked()(manager as *const u32);
             }
         }
-        SET_NEEDS_ORDER_RECALCULATE.original()(1);
+        crate::leaf_queries::set_needs_order_recalculate(1);
     }
 }
 

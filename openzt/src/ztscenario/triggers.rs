@@ -27,7 +27,6 @@ use std::ffi::c_void;
 
 use glam::IVec3;
 use openzt_detour::generated::{
-    bfconfigfile::{GET_KEYS, GET_STRING},
     bfentity::SET_WORLD_POS,
     bfinternat::GET_MONEY_TEXT_1,
     bfmap::TILE_TO_WORLD,
@@ -358,13 +357,13 @@ unsafe fn trigger02_keys(this: u32, completing: bool) {
     let config = field(this, simple_offsets::CONFIG) as u32;
     let section = section_name(field(this, simple_offsets::TARGA));
     let mut keys = PoolVec::four_byte_elements();
-    unsafe { GET_KEYS.hooked()(config as *const u32, keys.out_pointer() as *const u32, section.as_ptr()) };
+    crate::bfconfigfile::get_keys(config, keys.out_pointer() as u32, section.as_ptr() as u32);
     let count = keys.end().wrapping_sub(keys.begin()) >> 2;
     for index in 0..count {
         let key = get_from_memory::<u32>(keys.begin() + index * 4);
         let id = unsafe { ATOI.hooked()(key as *const i8) };
         let mut value = 0u32;
-        let found = unsafe { GET_STRING.hooked()(config as *const u32, section.as_ptr() as *const u32, key as *const u32, &raw mut value as *const u32) };
+        let found = crate::bfconfigfile::get_string(config, section.as_ptr() as u32, key, &raw mut value as u32);
         if !found || value == 0 {
             continue;
         }

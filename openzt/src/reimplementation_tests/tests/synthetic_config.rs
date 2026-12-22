@@ -181,7 +181,7 @@ pub(crate) fn run_synthetic_config_visibility_test(failure_log: &mut Option<std:
                 let mut buf = [0u8; 64];
                 let mut out_ptr = buf.as_mut_ptr() as u32;
                 let got_str_ok = unsafe {
-                    CONFIG_GET_STRING.original()(
+                    CONFIG_GET_STRING.vanilla()(
                         cfg.address() as *const u32,
                         sec.as_ptr() as *const u32,
                         key_str.as_ptr() as *const u32,
@@ -240,7 +240,7 @@ fn read_live_ai_bytes(manifest_prefix: &str, section: &str, key: &str) -> Option
             let mut buf = [0u8; 512];
             let mut out_ptr = buf.as_mut_ptr() as u32;
             let got = unsafe {
-                CONFIG_GET_STRING.original()(
+                CONFIG_GET_STRING.vanilla()(
                     cfg.address() as *const u32,
                     sec_c.as_ptr() as *const u32,
                     key_c.as_ptr() as *const u32,

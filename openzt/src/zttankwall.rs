@@ -35,7 +35,7 @@ use openzt_detour::{
     generated::{
         bfentitytype::FIND_ANIM,
         gxmixer::{CONSTRUCTOR as MIXER_CONSTRUCTOR, SET_BASE_0 as MIXER_SET_BASE},
-        standalone::{OPERATOR_DELETE, SET_NEEDS_ORDER_RECALCULATE},
+        standalone::OPERATOR_DELETE,
         zttankexhibit::UPDATE_TANK_INFO,
         zttankwall::{
             CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, IS_OPEN_PORTAL, IS_PORTAL, LOAD, MORPH, SAVE, SET_BOTH_EDGES_FENCE, SET_GATE_MIXERS, SET_IMAGES, SET_IS_COMBINED_CONNECTOR, SET_IS_OPEN_PORTAL,
@@ -180,7 +180,7 @@ pub(crate) unsafe fn set_is_portal(this: u32, is_portal: bool) {
     save_to_memory(this + IS_PORTAL_FIELD, u8::from(is_portal));
     unsafe {
         if world_manager() != 0 {
-            SET_NEEDS_ORDER_RECALCULATE.original()(1);
+            crate::leaf_queries::set_needs_order_recalculate(1);
         }
         if app_byte(APP_LOADING_BYTE) == 0 {
             save_to_memory(this + PORTAL_OPEN, 0u8);

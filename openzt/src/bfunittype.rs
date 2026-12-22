@@ -54,7 +54,7 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, CONSTRUCTOR_0 as CONFIG_CONSTRUCTOR_FROM_PATH, GET_KEYS, RELEASE as CONFIG_RELEASE},
+    bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, CONSTRUCTOR_0 as CONFIG_CONSTRUCTOR_FROM_PATH, RELEASE as CONFIG_RELEASE},
     ai_cls_0x404fd6::TREE_CLEAR_0X401E85,
     bfentitytype::{
         CONSTRUCTOR as ENTITY_CONSTRUCTOR, FIND_ANIM, GET_INT as ENTITY_GET_INT, GET_SOUND_ROOT as ENTITY_GET_SOUND_ROOT, LOAD_ANIMATIONS as ENTITY_LOAD_ANIMATIONS,
@@ -213,7 +213,7 @@ pub(crate) unsafe fn validate_ai_file(this: u32) -> bool {
     }
     let section = get_from_memory::<u32>(module_address(ANIMATIONS_SECTION_RVA));
     let mut keys = PoolVec::sized(4);
-    unsafe { GET_KEYS.original()((this + CONFIG_FILE) as *const u32, keys.out_pointer() as *const u32, section as *const u8) };
+    crate::bfconfigfile::get_keys(this + CONFIG_FILE, keys.out_pointer() as u32, section);
     !keys.is_empty()
 }
 

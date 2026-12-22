@@ -25,9 +25,12 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
+    bfentity::geometry::get_tile,
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
+    ztanimaltype::type_from_id,
+    zthabitat::habitat::ZTHabitat,
     ztguest::ZTGuest,
 };
 
@@ -78,6 +81,13 @@ const TILE_Z_3C: u32 = 0x3c;
 const TILE_INFO_PASSABLE_2C: u32 = 0x2c;
 const VA_TILES_BEGIN_40: u32 = 0x40;
 const VA_TILES_END_44: u32 = 0x44;
+/// `ZTHabitat`'s species list (`vector<species type*>`).
+const HABITAT_SPECIES_BEGIN_60: u32 = 0x60;
+const HABITAT_SPECIES_END_64: u32 = 0x64;
+/// What a habitat holding the guest's favourite species adds to its score.
+const FAVOURITE_SPECIES_BONUS: i32 = 500;
+/// The squared distance past which both site picks stop telling places apart.
+const MAX_PICK_DISTANCE: i32 = 990;
 
 const ENTITY_POS_X_114: u32 = 0x114;
 const ENTITY_POS_Y_118: u32 = 0x118;
@@ -216,13 +226,7 @@ impl SiteGoal {
                     // `pickAttractiveHabitat` only reads the `vector<int>`, so a header over the `Vec` serves.
                     let end = habitats.as_ptr_range().end as u32;
                     let header = [habitats.as_ptr() as u32, end, end];
-                    let hab = unsafe {
-                        PICK_ATTRACTIVE_HABITAT.hooked()(
-                            cur_tile as *const u32,
-                            fav_species,
-                            header.as_ptr() as *const i32,
-                        )
-                    } as u32;
+                    let hab = pick_attractive_habitat(cur_tile, fav_species, header.as_ptr() as u32);
                     if hab != 0 {
                         let va = unsafe { ZTHABITAT_GET_RANDOM_VIEWING_AREA.hooked()(hab as *const u32, false) } as u32;
                         if va != 0 {
@@ -271,7 +275,7 @@ impl SiteGoal {
                 } else {
                     let cur_tile = unsafe { BFENTITY_GET_TILE.hooked()(self.guest() as *const u32) } as u32;
                     let list = BorrowedList::new(&attractions);
-                    unsafe { PICK_ATTRACTIVE_ATTRACTION.hooked()(cur_tile as *const u32, list.handle()) as u32 }
+                    pick_attractive_attraction(cur_tile, list.handle() as u32)
                 };
 
                 if building != 0 && get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR).wrapping_add(WORLDMGR_MAP_OFFSET) != 0 {
@@ -409,6 +413,117 @@ impl BorrowedList {
     }
 }
 
+/// Replaces the two site picks in the live tests, for the real and the ported goal alike.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod pick_overrides {
+    use std::sync::Mutex;
+
+    pub(crate) static HABITAT: Mutex<Option<fn(u32, u32, u32) -> u32>> = Mutex::new(None);
+    pub(crate) static ATTRACTION: Mutex<Option<fn(u32, u32) -> u32>> = Mutex::new(None);
+}
+
+/// The score penalty both site picks share: a tenth of `1000` less the squared distance from the tile `(x, y)` to `tile`,
+/// capped at [`MAX_PICK_DISTANCE`], so nearer places cost more.
+fn proximity_penalty(x: i32, y: i32, tile: u32) -> i32 {
+    let dx = get_from_memory::<i32>(tile + TILE_X_34).wrapping_sub(x);
+    let dy = get_from_memory::<i32>(tile + TILE_Y_38).wrapping_sub(y);
+    let distance = dx.wrapping_mul(dx).wrapping_add(dy.wrapping_mul(dy)).min(MAX_PICK_DISTANCE);
+    1000i32.wrapping_sub(distance) / 10
+}
+
+/// `pickAttractiveAttraction` (`0x0060b086`): the entity of the `list<BFEntity*>` whose tile is farthest from `tile`
+/// (the first of equals), or `0` for an empty list. `list` points at the list's head pointer.
+pub(crate) fn pick_attractive_attraction(tile: u32, list: u32) -> u32 {
+    #[cfg(feature = "reimplementation-tests")]
+    if let Some(hook) = pick_overrides::ATTRACTION.lock().ok().and_then(|hook| *hook) {
+        return hook(tile, list);
+    }
+    let (x, y): (i32, i32) = (get_from_memory(tile + TILE_X_34), get_from_memory(tile + TILE_Y_38));
+    let mut best = 0;
+    let mut best_score = -1;
+    let mut node: u32 = get_from_memory(get_from_memory::<u32>(list));
+    while node != get_from_memory::<u32>(list) {
+        let entity: u32 = get_from_memory(node + 8);
+        node = get_from_memory(node);
+        let entity_tile = unsafe { get_tile(entity) };
+        // Vanilla faults on an entity outside the map.
+        if entity_tile == 0 {
+            continue;
+        }
+        let score = 100i32.wrapping_sub(proximity_penalty(x, y, entity_tile));
+        if score > best_score {
+            best = entity;
+            best_score = score;
+        }
+    }
+    best
+}
+
+/// `pickAttractiveHabitat` (`0x00428917`): of the `vector<ZTHabitat*>` at `habitats`, the habitat with the best score
+/// for a guest at `tile` favouring species `species_id`, or `0`. A habitat without a viewing area is skipped. The others
+/// score their attractiveness, [`FAVOURITE_SPECIES_BONUS`] more when they hold the species, plus `100`, less the
+/// proximity penalty of one randomly drawn viewing tile.
+pub(crate) fn pick_attractive_habitat(tile: u32, species_id: u32, habitats: u32) -> u32 {
+    #[cfg(feature = "reimplementation-tests")]
+    if let Some(hook) = pick_overrides::HABITAT.lock().ok().and_then(|hook| *hook) {
+        return hook(tile, species_id, habitats);
+    }
+    let species = type_from_id(species_id);
+    let (x, y): (i32, i32) = (get_from_memory(tile + TILE_X_34), get_from_memory(tile + TILE_Y_38));
+    let mut best = 0;
+    let mut best_score = -1;
+    let mut slot: u32 = get_from_memory(habitats);
+    while slot != get_from_memory::<u32>(habitats + 4) {
+        let address: u32 = get_from_memory(slot);
+        slot += 4;
+        let habitat = unsafe { ref_from_memory::<ZTHabitat>(address as *const u32) };
+        let area = habitat.get_random_viewing_area(false);
+        if area == 0 {
+            continue;
+        }
+        let tiles_begin: u32 = get_from_memory(area + VA_TILES_BEGIN_40);
+        let tiles_end: u32 = get_from_memory(area + VA_TILES_END_44);
+        let count = (tiles_end.wrapping_sub(tiles_begin) as i32 >> 2) as u32;
+        // Vanilla divides by zero on an area without tiles.
+        let Some(index) = lcg_next().checked_rem(count) else {
+            continue;
+        };
+        let penalty = proximity_penalty(x, y, get_from_memory(tiles_begin + index * 4));
+        let mut score = habitat.get_attractiveness();
+        let species_begin: u32 = get_from_memory(address + HABITAT_SPECIES_BEGIN_60);
+        let species_end: u32 = get_from_memory(address + HABITAT_SPECIES_END_64);
+        if (species_begin..species_end).step_by(4).any(|entry| get_from_memory::<u32>(entry) == species) {
+            score = score.wrapping_add(FAVOURITE_SPECIES_BONUS);
+        }
+        let score = score.wrapping_sub(penalty).wrapping_add(100);
+        if score > best_score {
+            best = address;
+            best_score = score;
+        }
+    }
+    best
+}
+
+#[detour_mod]
+mod pick_detours {
+    use super::*;
+
+    #[detour(PICK_ATTRACTIVE_ATTRACTION)]
+    unsafe extern "cdecl" fn pick_attraction_detour(tile: *const u32, list: *const c_void) -> *const u32 {
+        pick_attractive_attraction(tile as u32, list as u32) as *const u32
+    }
+
+    #[detour(PICK_ATTRACTIVE_HABITAT)]
+    unsafe extern "cdecl" fn pick_habitat_detour(tile: *const u32, species_id: u32, habitats: *const i32) -> *const i32 {
+        pick_attractive_habitat(tile as u32, species_id, habitats as u32) as *const i32
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        status()
+    }
+}
+
 #[detour_mod]
 mod site_goal_detours {
     use super::*;
@@ -443,13 +558,15 @@ mod site_goal_detours {
         use super::*;
 
         pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
-            vec![
+            let mut out = super::super::pick_detours::detour_status();
+            out.extend([
                 ("ZTGoalSite::ZTGoalSite", SITE_CONSTRUCTOR_DETOUR.is_enabled()),
                 ("ZTGoalSite::~ZTGoalSite", SITE_DESTRUCTOR_DETOUR.is_enabled()),
                 ("ZTGoalSite::getType", SITE_GET_TYPE_DETOUR.is_enabled()),
                 ("ZTGoalSite::decide", SITE_DECIDE_DETOUR.is_enabled()),
                 ("ZTGoalSite::setSiteGoal", SITE_SET_SITE_GOAL_DETOUR.is_enabled()),
-            ]
+            ]);
+            out
         }
 
         pub(crate) fn real_construct(this: u32, unit: u32, goal_id: i32) -> u32 {
@@ -475,6 +592,9 @@ mod site_goal_detours {
 }
 
 pub fn init() {
+    if let Err(e) = unsafe { pick_detours::init_detours() } {
+        error!("Failed to initialise site pick detours: {e:?}");
+    }
     if let Err(e) = unsafe { site_goal_detours::init_detours() } {
         error!("Failed to initialise ZTGoalSite detours: {e:?}");
     }

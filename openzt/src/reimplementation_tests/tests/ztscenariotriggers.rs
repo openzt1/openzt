@@ -17,7 +17,6 @@
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
-    ztapp::GET_APP,
     ztscenariosimplegoal::{DO_DIALOG, TRIGGER, TRIGGER01, TRIGGER02, TRIGGER03, TRIGGER04, TRIGGER05, TRIGGER06, TRIGGER07, TRIGGER08, TRIGGER09, TRIGGER10},
     bfuimgr::GET_ELEMENT_0,
     ztmapview::PREPARE_TO_DELETE_ENTITY,
@@ -200,7 +199,7 @@ pub(crate) fn run_ztscenariotriggers_detours_enabled_test(failure_log: &mut Opti
 /// Up to `count` string ids whose text formats an integer (`%d`, no `%s`), or a string (`%s`, no `%d`): what the message triggers
 /// pass their argument to, so a swapped or wrong argument shows in the text.
 fn format_string_ids(wants_string: bool, count: usize) -> Vec<i32> {
-    let app = unsafe { GET_APP.original()() };
+    let app = crate::leaf_queries::app() as *const u32;
     let mut buffer = [0u8; 512];
     let mut found = Vec::new();
     for id in 1u32..40_000 {

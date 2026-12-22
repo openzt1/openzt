@@ -24,11 +24,143 @@
 //! vanilla caller reads by raw offset must stay real vanilla memory - CLAUDE.md's style-1 constraint -
 //! regardless of how the parsing step itself is done).
 
-use std::fmt;
+//!
+//! The lookups over a live vanilla config (`getString`, `getStringList`, `getStringListPtr`, `getKeys` and the map search
+//! they share) are ported below. A config is a `map<const char*, map<const char*, vector<const char*>>>`: the section map
+//! is the object's first word, a section node holds its key map at `+0x14`, and a key node holds its value vector there.
+
+use std::{ffi::c_void, fmt};
 
 use openzt_configparser::ini::Ini;
+use openzt_detour::{
+    generated::bfconfigfile::{GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR},
+    FunctionDef,
+};
+use openzt_detour_macro::detour_mod;
+use tracing::error;
 
-use crate::{encoding_utils::decode_game_text, resource_manager::lazyresourcemap::get_file};
+use crate::{
+    encoding_utils::decode_game_text,
+    resource_manager::lazyresourcemap::get_file,
+    util::{get_from_memory, save_to_memory},
+    vanilla_rbtree::{rb_find_c_string, walk_nodes},
+    vanilla_vector,
+};
+
+/// `searchConfigMethod(out, key)` (`0x00401eb1`): `key` points at the key's `char*`. It answers `out` in `EAX`, which
+/// every vanilla caller reads and the `void` `generated.rs` entry does not say.
+pub(crate) const SEARCH_CONFIG_METHOD_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const u32) -> *mut u32> =
+    FunctionDef::new(0x0040_1eb1);
+
+/// A tree node's key (`const char*`) and value.
+const NODE_KEY: u32 = 0x10;
+const NODE_VALUE: u32 = 0x14;
+
+/// `searchConfigMethod`: writes to `out` the node of the C-string-keyed map at `map` that holds the key `*key_slot`, or
+/// the head node (`end()`), and returns `out`.
+pub(crate) fn search(map: u32, out: u32, key_slot: u32) -> u32 {
+    let node = rb_find_c_string(map, get_from_memory(key_slot)).unwrap_or_else(|| get_from_memory(map));
+    save_to_memory(out, node);
+    out
+}
+
+/// The address of the map of keys of `section` in the config at `config`.
+fn section_keys(config: u32, section: u32) -> Option<u32> {
+    rb_find_c_string(config, section).map(|node| node + NODE_VALUE)
+}
+
+/// `BFConfigFile::getStringListPtr`: the address of the config's own `vector<const char*>` for `key` in `section`, or `0`.
+pub(crate) fn get_string_list_ptr(config: u32, section: u32, key: u32) -> u32 {
+    section_keys(config, section).and_then(|keys| rb_find_c_string(keys, key)).map_or(0, |node| node + NODE_VALUE)
+}
+
+/// `BFConfigFile::getString`: stores the first value of `key` at `out`. Leaves `out` alone and answers `false` when the
+/// key is absent or has no value.
+pub(crate) fn get_string(config: u32, section: u32, key: u32, out: u32) -> bool {
+    let list = get_string_list_ptr(config, section, key);
+    if list == 0 {
+        return false;
+    }
+    let (begin, end): (u32, u32) = (get_from_memory(list), get_from_memory(list + 4));
+    if begin == end {
+        return false;
+    }
+    save_to_memory(out, get_from_memory::<u32>(begin));
+    true
+}
+
+/// Constructs at `out` an exact-size `vector<const char*>` of `words`; an empty one holds no buffer.
+fn construct_string_vector(out: u32, words: &[u32]) {
+    save_to_memory(out, [0u32; 3]);
+    if !words.is_empty() {
+        vanilla_vector::construct_words(out, words);
+    }
+}
+
+/// `BFConfigFile::getStringList`: constructs at `out` a copy of the values of `key` in `section`, empty when the key is
+/// absent. Returns `out`.
+pub(crate) fn get_string_list(config: u32, out: u32, section: u32, key: u32) -> u32 {
+    let list = get_string_list_ptr(config, section, key);
+    let words: Vec<u32> = if list == 0 {
+        Vec::new()
+    } else {
+        let (begin, end): (u32, u32) = (get_from_memory(list), get_from_memory(list + 4));
+        (begin..end).step_by(4).map(get_from_memory).collect()
+    };
+    construct_string_vector(out, &words);
+    out
+}
+
+/// `BFConfigFile::getKeys`: constructs at `out` the keys of `section` in the map's order, empty when the section is
+/// absent. The strings stay the config's own. Returns `out`.
+pub(crate) fn get_keys(config: u32, out: u32, section: u32) -> u32 {
+    let keys: Vec<u32> = section_keys(config, section).map_or_else(Vec::new, |map| walk_nodes(get_from_memory(map)).map(|node| get_from_memory(node + NODE_KEY)).collect());
+    construct_string_vector(out, &keys);
+    out
+}
+
+#[detour_mod]
+mod detours {
+    use super::*;
+
+    #[detour(SEARCH_CONFIG_METHOD_WITH_RESULT)]
+    unsafe extern "thiscall" fn search_detour(this: *const u32, out: *mut u32, key_slot: *const u32) -> *mut u32 {
+        search(this as u32, out as u32, key_slot as u32) as *mut u32
+    }
+
+    #[detour(GET_STRING_LIST_PTR)]
+    unsafe extern "thiscall" fn get_string_list_ptr_detour(this: *const u32, section: *const i8, key: *const i8) -> *const c_void {
+        get_string_list_ptr(this as u32, section as u32, key as u32) as *const c_void
+    }
+
+    #[detour(GET_STRING)]
+    unsafe extern "thiscall" fn get_string_detour(this: *const u32, section: *const u32, key: *const u32, out: *const u32) -> bool {
+        get_string(this as u32, section as u32, key as u32, out as u32)
+    }
+
+    #[detour(GET_STRING_LIST)]
+    unsafe extern "thiscall" fn get_string_list_detour(this: *const u32, out: *mut u32, section: *const i8, key: *const i8) -> *const u32 {
+        get_string_list(this as u32, out as u32, section as u32, key as u32) as *const u32
+    }
+
+    #[detour(GET_KEYS)]
+    unsafe extern "thiscall" fn get_keys_detour(this: *const u32, out: *const u32, section: *const u8) -> *const u32 {
+        get_keys(this as u32, out as u32, section as u32) as *const u32
+    }
+}
+
+pub fn init() {
+    if let Err(e) = unsafe { detours::init_detours() } {
+        error!("Failed to initialise BFConfigFile detours: {e:?}");
+    }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod live_support {
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        super::detours::status()
+    }
+}
 
 /// Confirmed via `resources/decompiles/BFConfigFile_BFConfigFile.c`/`_attempt.c`/`_parse.c` and
 /// cross-checked against every `ZTResearch*::load*` function that inherits it.

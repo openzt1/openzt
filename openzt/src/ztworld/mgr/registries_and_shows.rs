@@ -16,7 +16,6 @@ use std::ffi::c_void;
 use std::ptr;
 
 use openzt_detour::generated::{
-    bfconfigfile::GET_KEYS as BFCONFIGFILE_GET_KEYS,
     bfentity::GET_TILE,
     bfinifile::READ as BFINIFILE_READ,
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
@@ -150,13 +149,7 @@ pub unsafe fn satisfies(building_ptr: u32, need_str_ptr: u32, check_config: bool
     }
 
     let mut keys_vec = [0u32; 3];
-    unsafe {
-        BFCONFIGFILE_GET_KEYS.hooked()(
-            cfg_ptr as *const u32,
-            keys_vec.as_mut_ptr(),
-            c"Satisfies".as_ptr() as *const u8,
-        );
-    }
+    crate::bfconfigfile::get_keys(cfg_ptr, keys_vec.as_mut_ptr() as u32, c"Satisfies".as_ptr() as u32);
 
     let mut matched = false;
     let mut cur = keys_vec[0];

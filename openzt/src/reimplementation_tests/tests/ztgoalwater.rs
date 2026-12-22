@@ -12,11 +12,11 @@ use std::sync::{
 
 use openzt_detour::generated::{
     bfmap::CAN_ADD_ENTITY as BFMAP_CAN_ADD_ENTITY,
-    standalone::OK_TO_TELEPORT_TO,
 };
 use retour::GenericDetour;
 
 use crate::{
+    ztgoalwater::OK_TO_TELEPORT_OVERRIDE,
     bfentity::set_bs_override,
     bfgoal::BFGOAL_VTABLE_RVA,
     bfunit::live_support::intercept as bfunit_intercept,
@@ -346,9 +346,9 @@ fn intercept_teleport(_unit: u32, tile: u32) -> Option<bool> {
     Some(true)
 }
 
-unsafe extern "cdecl" fn stub_ok_to_teleport_to(tile: *const u32) -> bool {
+fn stub_ok_to_teleport_to(tile: u32) -> bool {
     let target = OK_TO_TELEPORT_TILE.load(Ordering::Relaxed);
-    target != 0 && (tile as u32) == target
+    target != 0 && tile == target
 }
 
 unsafe extern "thiscall" fn stub_can_add_entity(_map: *const u32, _unit: *const u32, pos: *const i32, a: bool, b: *const u32) -> bool {
@@ -360,7 +360,6 @@ unsafe extern "thiscall" fn stub_can_add_entity(_map: *const u32, _unit: *const 
 }
 
 struct StubGuard {
-    _ok_tp: GenericDetour<unsafe extern "cdecl" fn(*const u32) -> bool>,
     _can_add: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32, *const i32, bool, *const u32) -> bool>,
 }
 
@@ -375,12 +374,11 @@ impl StubGuard {
         *ztunit_intercept::F_ZOO_MESSAGE_TILE.lock().unwrap() = Some(intercept_zoo_msg);
         *ztguest_intercept::F_GUEST_THOUGHT.lock().unwrap() = Some(intercept_guest_thought);
         *set_bs_override::HOOK.lock().unwrap() = Some(override_set_bs);
+        *OK_TO_TELEPORT_OVERRIDE.lock().unwrap() = Some(stub_ok_to_teleport_to);
         unsafe {
-            let ok_tp = GenericDetour::new(OK_TO_TELEPORT_TO.original(), stub_ok_to_teleport_to).unwrap();
-            ok_tp.enable().unwrap();
             let can_add = GenericDetour::new(BFMAP_CAN_ADD_ENTITY.original(), stub_can_add_entity).unwrap();
             can_add.enable().unwrap();
-            Self { _ok_tp: ok_tp, _can_add: can_add }
+            Self { _can_add: can_add }
         }
     }
 }
@@ -396,6 +394,7 @@ impl Drop for StubGuard {
         *ztunit_intercept::F_ZOO_MESSAGE_TILE.lock().unwrap() = None;
         *ztguest_intercept::F_GUEST_THOUGHT.lock().unwrap() = None;
         *set_bs_override::HOOK.lock().unwrap() = None;
+        *OK_TO_TELEPORT_OVERRIDE.lock().unwrap() = None;
     }
 }
 
@@ -567,8 +566,8 @@ pub(crate) fn run_ztgoalwater_detours_enabled_test(failure_log: &mut Option<std:
     let test_name = "ZTGOALWATER_DETOURS_ENABLED";
     let status = live_support::detour_status();
     let mut failures = Vec::new();
-    if status.len() != 19 {
-        failures.push(format!("expected 19 detours, got {}", status.len()));
+    if status.len() != 20 {
+        failures.push(format!("expected 20 detours, got {}", status.len()));
     }
     for (name, enabled) in status {
         if !enabled {

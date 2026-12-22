@@ -36,7 +36,6 @@ use openzt_detour::generated::{
     bfuimgr::GET_ELEMENT_0,
     standalone::CHECK_TRIGGER_ELE,
     uilistbox::GET_ITEM_STRING,
-    ztapp::GET_APP,
     ztscenariosimplegoal::EVAL06,
 };
 
@@ -468,7 +467,7 @@ pub(crate) fn eval11(goal: u32) -> u32 {
         return selection;
     }
     let mut wanted = [0u8; 512];
-    let app = unsafe { GET_APP.hooked()() };
+    let app = crate::leaf_queries::app() as *const u32;
     let length = unsafe { LOAD_STRING.hooked()(app, field(goal, simple_offsets::ARGB) as u32 as *const u32, wanted.as_mut_ptr()) } as i32;
     if length <= 0 {
         return NOT_SELECTED;

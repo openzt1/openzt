@@ -8,6 +8,7 @@
 //! - `vector<GXMixerLink>` (12 bytes): element copy `0x0040ddd5`, copy constructor `0x004a047e`, placement copy
 //!   `0x00612956`, destructor `0x00411c0f`
 //! - `vector<BFEvent>` (28 bytes): allocate-and-copy `0x00602c8b`
+//! - a 20-byte element with a buffer of its own: destructor `0x00500eb1`
 //! - `insert(position, n, value)` filling spare capacity or reallocating: 1-byte `0x004128c5`, 4-byte `0x0040e344`
 //! - `vector<ZTTankWallDrawRecord>` (16 bytes): element copy `0x0044ad3b`, `push_back` `0x0044af96`
 //! - `vector<ZTBuilding::Slot>` (36 bytes): element copy constructor `0x00451fb3`, reallocating insert `0x004513c7`
@@ -76,7 +77,7 @@ use openzt_detour::generated::{
     msvc_std_vectorvectorzthabitatcell::RESIZE_0X58E7DA as CELL_COLUMNS_RESIZE,
     msvc_std_vectorztmegatile::INSERT_N_0X4C8489 as MEGATILE_INSERT_N,
     msvc_std_vectorzttankwalldrawrecord::{FREE_BUFFER as FREE_16, PUSH_BACK as RECORD_PUSH_BACK},
-    standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+    standalone::{ELEM20_DESTROY_FLAG_0X500EB1, OPERATOR_DELETE, OPERATOR_NEW},
     ztbuilding_slot::SLOT_0 as SLOT_COPY_CTOR,
     ztmegatile::DESTRUCTOR as MEGATILE_DESTRUCT,
     zttankwalldrawrecord::COPY as RECORD_COPY,
@@ -133,6 +134,19 @@ pub(crate) fn free_buffer(vector: u32, element_size: u32) {
     }
     let capacity = get_from_memory::<u32>(vector + 8).wrapping_sub(begin) as i32 / element_size as i32;
     vanilla_pool::free(begin, (capacity as u32).wrapping_mul(element_size));
+}
+
+/// The destructor of a 20-byte element (`0x00500eb1`), which owns the buffer at `+0x8` (capacity end at `+0x10`):
+/// releases the buffer, and the element too when bit 0 of `flags` is set. Returns `element`.
+pub(crate) fn destroy_element_20(element: u32, flags: u8) -> u32 {
+    let begin: u32 = get_from_memory(element + 0x8);
+    if begin != 0 {
+        vanilla_pool::free(begin, get_from_memory::<u32>(element + 0x10).wrapping_sub(begin));
+    }
+    if flags & 1 != 0 {
+        unsafe { OPERATOR_DELETE.original()(element) };
+    }
+    element
 }
 
 /// Releases a buffer of `capacity` 16-byte elements.
@@ -1006,6 +1020,11 @@ mod detours {
     unsafe extern "thiscall" fn record_copy_detour(this: *const u32, source: *const u32) -> *const u32 {
         record_copy(this as u32, source as u32);
         this
+    }
+
+    #[detour(ELEM20_DESTROY_FLAG_0X500EB1)]
+    unsafe extern "thiscall" fn element_20_destroy_detour(this: *const c_void, flags: u8) -> u32 {
+        destroy_element_20(this as u32, flags)
     }
 
     #[detour(RECORD_PUSH_BACK)]

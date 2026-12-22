@@ -11,7 +11,6 @@ use std::io::Write;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::GET_KEYS,
     bfentitytype::{GET_BASE_ANIM, GET_BASE_USER_ID, GET_ICON_NAME, GET_USER_DATA, GET_USER_DATA_INDEX, IS_USER_TYPE, IS_USER_TYPE_ID, IS_WALKABLE_BY, NUM_ICONS, SET_AVAILABLE},
     poolalloc::DEALLOCATE as POOL_DEALLOCATE,
 };
@@ -305,7 +304,7 @@ fn base_anim_is_safe(entity_type: u32) -> bool {
         return false;
     }
     let mut keys = [0u32; 3];
-    unsafe { GET_KEYS.original()(config as *const u32, keys.as_mut_ptr() as *const u32, section as *const u8) };
+    crate::bfconfigfile::get_keys(config, keys.as_mut_ptr() as u32, section);
     let (begin, end, capacity_end) = (keys[0], keys[1], keys[2]);
     if begin != 0 {
         unsafe { POOL_DEALLOCATE.original()(begin as *const u32, ((capacity_end.wrapping_sub(begin) as i32) >> 2 << 2) as u32) };

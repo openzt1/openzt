@@ -63,7 +63,7 @@ use std::ffi::CStr;
 
 use openzt_configparser::ini::Ini;
 use openzt_detour::generated::bfconfigfile::RELEASE as CONFIG_RELEASE;
-use openzt_detour::generated::bfconfigfile::{GET_INT, GET_INT_LIST, GET_STRING_LIST};
+use openzt_detour::generated::bfconfigfile::{GET_INT, GET_INT_LIST};
 use openzt_detour::generated::bfsndmgr::NEW_SOUND_GROUP;
 use openzt_detour::generated::msvc_std_vectorint::VECTORINT_1;
 /// Frees the `vector<T>` result buffers a real `GET_STRING_LIST`/`GET_INT_LIST` call over the
@@ -408,7 +408,7 @@ impl AmbientsGroup {
         let mut sound_buf = [0u32; 3];
         let mut prob_buf = [0u32; 3];
         unsafe {
-            GET_STRING_LIST.original()(config, sound_buf.as_mut_ptr(), name_section, (base + SOUND_KEY_RVA) as *const i8);
+            crate::bfconfigfile::get_string_list(config as u32, sound_buf.as_mut_ptr() as u32, name_section as u32, base + SOUND_KEY_RVA);
             GET_INT_LIST.original()(config, prob_buf.as_mut_ptr(), name_section, (base + PROB_KEY_RVA) as *const i8);
         }
         // `NEW_SOUND_GROUP` takes fresh copies of both lists - vanilla's own transient `sound_buf`/
@@ -815,15 +815,15 @@ pub(crate) mod live_support {
     }
 
     /// Reads the first `"ambientlevels"` entry (name pointer, `range_lo`, `range_hi`) off an
-    /// already-successfully-`attempt`-ed `BFConfigFile` via the same real `GET_STRING_LIST`/
-    /// `GET_INT_LIST` calls real vanilla `Ambients::Ambients` makes over the `"group"`/`"value"`
+    /// already-successfully-`attempt`-ed `BFConfigFile` via the same `getStringList`/
+    /// `getIntList` lookups vanilla's `Ambients::Ambients` makes over the `"group"`/`"value"`
     /// sections (production code reads this same data through `bfconfigfile::ini_compat` instead - see
     /// [`Ambients::build_groups_from_ini`] - this test helper stays real-`BFConfigFile`-based since its
     /// caller in `reimplementation_tests` needs a real config to feed [`AmbientsGroup::construct`]'s own
     /// real-vanilla-pole comparison), reading only the first entry rather than building every group.
     /// `None` if the config has no `"ambientlevels"` entries at all.
     /// The returned name pointer aliases the config's own live tree-node memory (not owned by the
-    /// caller); the `GET_STRING_LIST`/`GET_INT_LIST` output-vector buffers themselves are freed here via
+    /// caller); the two output-vector buffers themselves are freed here via
     /// [`DEALLOCATE_VECTOR`], which does not free the strings/ints the name pointer and range values
     /// point at.
     pub(crate) fn first_ambient_level(config_ptr: *const u32) -> Option<(*const u8, i32, i32)> {
@@ -832,7 +832,7 @@ pub(crate) mod live_support {
         unsafe {
             let base = get_module_base("zoo.exe") as u32;
             let key = (base + AMBIENTLEVELS_KEY_RVA) as *const i8;
-            GET_STRING_LIST.original()(config_ptr, string_buf.as_mut_ptr(), key, (base + GROUP_SECTION_RVA) as *const i8);
+            crate::bfconfigfile::get_string_list(config_ptr as u32, string_buf.as_mut_ptr() as u32, key as u32, base + GROUP_SECTION_RVA);
             GET_INT_LIST.original()(config_ptr, int_buf.as_mut_ptr(), key, (base + VALUE_SECTION_RVA) as *const i8);
         }
         let names = ZTArray::<u32>::from_raw_parts(string_buf[0], string_buf[1], string_buf[2]);

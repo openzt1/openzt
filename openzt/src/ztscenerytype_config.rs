@@ -61,12 +61,11 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_FLOAT as CONFIG_GET_FLOAT, GET_INT as CONFIG_GET_INT, GET_INT_LIST, GET_STRING as CONFIG_GET_STRING, GET_STRING_LIST},
+    bfconfigfile::{GET_FLOAT as CONFIG_GET_FLOAT, GET_INT as CONFIG_GET_INT, GET_INT_LIST},
     bfentitytype::{
         GET_INT as ENTITY_GET_INT, IS_USER_TYPE, IS_USER_TYPE_ID, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS,
         LOAD_GLOBAL_CHARACTERISTICS as ENTITY_LOAD_GLOBAL_CHARACTERISTICS,
     },
-    bfcategory::SET_FROM_INT_LIST,
     ztbuildingtype::PUSH_SATISFIER,
     msvc_std_basic_string::ASSIGN_RANGE,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
@@ -330,14 +329,12 @@ pub(crate) unsafe fn building_load_global_characteristics(this: u32) -> bool {
     let attempted = unsafe { config.attempt(&path) };
     if attempted && config.entries() != 0 {
         let mut satisfiers = PoolVec::four_byte_elements();
-        unsafe {
-            GET_STRING_LIST.original()(
-                config.address() as *const u32,
-                satisfiers.out_pointer() as *mut u32,
-                module_address(data::SATISFIERS_SECTION) as *const i8,
-                module_address(data::SATISFIERS_KEY) as *const i8,
-            )
-        };
+        crate::bfconfigfile::get_string_list(
+            config.address(),
+            satisfiers.out_pointer() as u32,
+            module_address(data::SATISFIERS_SECTION),
+            module_address(data::SATISFIERS_KEY),
+        );
         for slot in (satisfiers.begin()..satisfiers.end()).step_by(4) {
             let name = VanillaString::from_bytes(&c_string_bytes(read_u32(slot))).release();
             unsafe { PUSH_SATISFIER.hooked()(name[0] as *const u32, name[1] as i32, name[2] as i32) };
@@ -440,7 +437,7 @@ unsafe fn set_esthetic_bonus(this: u32, list: &PoolVec) {
         save_to_memory::<u32>(buffer + word * 4, read_u32(list.begin() + word * 4));
     }
     let end = buffer + count * 4;
-    unsafe { SET_FROM_INT_LIST.hooked()((this + ESTHETIC_BONUS) as *const u32, buffer as *const i32, end as i32, end as i32) };
+    crate::bfcategory::set_from_int_list(this + ESTHETIC_BONUS, buffer, end, end);
 }
 
 /// `cInfoImageName` into the type's info-image string.
@@ -646,9 +643,7 @@ pub(crate) unsafe fn rubble_load_characteristics_noargs(this: u32) -> bool {
         return false;
     }
     unsafe { SCENERY_NOARGS.hooked()(this as *const c_void) };
-    let found = unsafe {
-        CONFIG_GET_STRING.original()(config as *const u32, module_address(names::SECTION_INTEGERS) as *const u32, module_address(names::KEY_EXPLOSION_SOUND) as *const u32, (this + RUBBLE_EXPLOSION_SOUND) as *const u32)
-    };
+    let found = crate::bfconfigfile::get_string(config, module_address(names::SECTION_INTEGERS), module_address(names::KEY_EXPLOSION_SOUND), this + RUBBLE_EXPLOSION_SOUND);
     if found {
         unsafe { entity_int(this, names::KEY_EXPLOSION_SOUND_ATTEN, this + RUBBLE_EXPLOSION_SOUND_ATTEN) };
     } else {

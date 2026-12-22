@@ -6,7 +6,6 @@ use openzt_detour::generated::{
     msvc_std_basic_string::APPEND_RANGE as BUFFER_STRING_APPEND_RANGE,
         bfaimgr::CHECK_PATH as BFAIMGR_CHECK_PATH,
         bfapp::LOAD_STRING,
-        bfcategory::GET_VALUE as BFCATEGORY_GET_VALUE,
         bfinternat::GET_NUMBER_TEXT,
         bfworldmgr::VERIFY_ENTITY_0 as BFWORLDMGR_VERIFY_ENTITY_0,
         bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE},
@@ -3394,8 +3393,8 @@ impl ZTHabitat {
                     let entity_type_ptr: u32 = get_from_memory(entity_ptr + 0x128);
                     let arg1: i32 = get_from_memory(entity_type_ptr + 0x10c);
                     let arg2 = unsafe { call_entity_vtable_u32_noargs(entity_type_ptr, 0x20) } as i32;
-                    let val1 = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, arg1) };
-                    let val2 = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, arg2) };
+                    let val1 = crate::bfcategory::get_value(category_ptr, arg1);
+                    let val2 = crate::bfcategory::get_value(category_ptr, arg2);
                     let divisor: i32 = get_from_memory(entity_ptr + 0x150);
                     if divisor == 0 {
                         tracing::warn!("ZTHabitat::additionalScenerySuitabilityChange: entity {:#010x} has a zero +0x150 divisor, skipping its score", entity_ptr);
@@ -3474,8 +3473,8 @@ impl ZTHabitat {
                 }
                 let arg1: i32 = get_from_memory(entity_type_ptr + 0x10c);
                 let arg2 = unsafe { call_entity_vtable_u32_noargs(entity_type_ptr, 0x20) } as i32;
-                let val1 = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, arg1) };
-                let val2 = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, arg2) };
+                let val1 = crate::bfcategory::get_value(category_ptr, arg1);
+                let val2 = crate::bfcategory::get_value(category_ptr, arg2);
                 let score = val2.wrapping_add(val1);
                 let undesirable = if want_viewing_areas { score < -5 } else { (-5..0).contains(&score) };
                 if undesirable && !found.contains(&entity_type_ptr) {
@@ -4307,7 +4306,7 @@ impl ZTHabitat {
             save_to_memory::<f32>(record_ptr + 0xc, 100.0);
         } else {
             let category_ptr = species_type_ptr + 0x2d8;
-            let get_category_value = |index: i32| unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, index) };
+            let get_category_value = |index: i32| crate::bfcategory::get_value(category_ptr, index);
             let species_pred = unsafe { call_vtable_slot_noargs_ret_bool(species_type_ptr, 0xcc) };
 
             let fresh_adjustment = tile_count_adjustment(species_pred, get_category_value(9), histogram[9], owned_tile_total, phase5.freshwater_filled_size);
@@ -4402,9 +4401,9 @@ impl ZTHabitat {
             }
             let attrib2: i32 = get_from_memory(companion + 0x1e4);
             let attrib1: i32 = get_from_memory(companion + 0x1e8);
-            let by_id = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, companion_id) };
-            let by_attrib1 = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, attrib1) };
-            let by_attrib2 = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, attrib2) };
+            let by_id = crate::bfcategory::get_value(category_ptr, companion_id);
+            let by_attrib1 = crate::bfcategory::get_value(category_ptr, attrib1);
+            let by_attrib2 = crate::bfcategory::get_value(category_ptr, attrib2);
             let current: f32 = get_from_memory(record_ptr + 0x38);
             save_to_memory::<f32>(record_ptr + 0x38, current + by_attrib2.wrapping_add(by_attrib1).wrapping_add(by_id) as f32);
         }
@@ -4503,9 +4502,9 @@ impl ZTHabitat {
             }
             let entity_type_ptr: u32 = get_from_memory(entity_ptr + 0x128);
 
-            let val1 = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, get_from_memory(entity_type_ptr + 0x10c)) };
+            let val1 = crate::bfcategory::get_value(category_ptr, get_from_memory(entity_type_ptr + 0x10c));
             let arg2 = unsafe { call_entity_vtable_u32_noargs(entity_type_ptr, 0x20) } as i32;
-            let val2 = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, arg2) };
+            let val2 = crate::bfcategory::get_value(category_ptr, arg2);
             if val1.wrapping_add(val2) < 0 {
                 continue;
             }
@@ -4657,9 +4656,9 @@ impl ZTHabitat {
 
                 if flags & 0x0800_0000 != 0 {
                     let adv_ptr: u32 = get_from_memory(tile_ptr + 0x4c);
-                    let val_a = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, get_from_memory(adv_ptr + 0x10c)) };
+                    let val_a = crate::bfcategory::get_value(category_ptr, get_from_memory(adv_ptr + 0x10c));
                     let raw_b = unsafe { call_entity_vtable_u32_noargs(adv_ptr, 0x20) } as i32;
-                    let val_b = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, raw_b) };
+                    let val_b = crate::bfcategory::get_value(category_ptr, raw_b);
                     let scaled = val_b.wrapping_mul(100);
                     let val_b_scaled = scaled.wrapping_add((scaled >> 31) & 3) >> 2;
                     let current: f32 = get_from_memory(record_ptr + 0x10);
@@ -4676,8 +4675,8 @@ impl ZTHabitat {
 
                     let arg1: i32 = get_from_memory(entity_type_ptr + 0x10c);
                     let arg2 = unsafe { call_entity_vtable_u32_noargs(entity_type_ptr, 0x20) } as i32;
-                    let val1 = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, arg1) };
-                    let val2 = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, arg2) };
+                    let val1 = crate::bfcategory::get_value(category_ptr, arg1);
+                    let val2 = crate::bfcategory::get_value(category_ptr, arg2);
                     let divisor: i32 = get_from_memory(entity_ptr + 0x150);
                     if divisor == 0 {
                         tracing::warn!(
@@ -4902,8 +4901,8 @@ impl ZTHabitat {
 
             let arg1: i32 = get_from_memory(entity_type_ptr + 0x10c);
             let arg2 = unsafe { call_entity_vtable_u32_noargs(entity_type_ptr, 0x20) } as i32;
-            let val1 = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, arg1) };
-            let val2 = unsafe { BFCATEGORY_GET_VALUE.original()(category_ptr as *const u32, arg2) };
+            let val1 = crate::bfcategory::get_value(category_ptr, arg1);
+            let val2 = crate::bfcategory::get_value(category_ptr, arg2);
             let divisor: i32 = get_from_memory(entity_ptr + 0x150);
             if divisor == 0 {
                 tracing::warn!(
@@ -5220,7 +5219,7 @@ impl ZTHabitat {
             if is_tank {
                 continue;
             }
-            let config_value = unsafe { BFCATEGORY_GET_VALUE.original()(category_list_ptr as *const u32, i) };
+            let config_value = crate::bfcategory::get_value(category_list_ptr, i);
 
             if config_value < 0 {
                 let count = get_from_memory::<i32>(terrain_histogram_ptr + (i as u32) * 4);

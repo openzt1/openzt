@@ -18,7 +18,6 @@ use std::{
 use openzt_detour::{
     generated::{
     bfentity::GET_TILE,
-    standalone::HABITAT_FACING,
     ztanimal::PREYS_ON_MAN,
     ztguest::{
         CHECK_LEAVE_ZOO, CHECK_PREDATOR, DO_BATHROOM_CHECK, DO_BUY_SOUVENIR_CHECK, DO_CHASE_CHECK, DO_CONDITIONALS, DO_ENERGY_CHECK, DO_ENVIRONMENT_EFFECT_CHECK,
@@ -406,17 +405,6 @@ mod check_hooks {
         }
     }
 
-    #[detour(HABITAT_FACING)]
-    unsafe extern "cdecl" fn habitat_in_front(guest: *const u32) -> *const std::ffi::c_void {
-        if scripted() {
-            let answer = if roll(4) == 0 { 0 } else { fake_habitat() };
-            record(format!("habitatFacing {}", answer != 0));
-            answer as *const std::ffi::c_void
-        } else {
-            unsafe { HABITAT_FACING_DETOUR.call(guest) }
-        }
-    }
-
     #[detour(GET_ALL_ANIMALS)]
     unsafe extern "thiscall" fn all_animals(this: *const u32, flag: i8) -> *const i32 {
         if scripted() {
@@ -563,6 +551,14 @@ fn scripted_escape(_this: u32, arg: i32) -> bool {
     true
 }
 
+fn scripted_habitat_facing(_guest: u32) -> Option<u32> {
+    scripted().then(|| {
+        let answer = if roll(4) == 0 { 0 } else { fake_habitat() };
+        record(format!("habitatFacing {}", answer != 0));
+        answer
+    })
+}
+
 pub(super) fn install_hooks() -> Result<(), String> {
     static INSTALLED: Once = Once::new();
     let mut result = Ok(());
@@ -570,6 +566,7 @@ pub(super) fn install_hooks() -> Result<(), String> {
         crate::bfgoal::live_support::intercept::SET.lock().unwrap().push(scripted_cog_set);
         crate::bfgoal::live_support::intercept::SET_ID.lock().unwrap().push(scripted_cog_set_id);
         *live_support::viewing_overrides::ADD_GUEST.lock().unwrap() = Some(scripted_add_guest);
+        *live_support::viewing_overrides::HABITAT_FACING.lock().unwrap() = Some(scripted_habitat_facing);
         *live_support::movement_overrides::FIND_PLACE.lock().unwrap() = Some(scripted_find_place);
         *live_support::movement_overrides::FIND_TRASH.lock().unwrap() = Some(scripted_find_trash);
         *live_support::movement_overrides::ESCAPE.lock().unwrap() = Some(scripted_escape);

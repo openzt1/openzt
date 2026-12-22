@@ -26,8 +26,9 @@ use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 
+use crate::{bfconfigfile, leaf_queries};
 use openzt_detour::generated::{
-    bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_KEYS, GET_STRING as CONFIG_GET_STRING, GET_STRING_LIST},
+    bfconfigfile::GET_INT as CONFIG_GET_INT,
     bfentitytype::{
         GET_ARRAY, GET_INT, GET_STRING, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS,
         LOAD_USER_DATA,
@@ -35,7 +36,6 @@ use openzt_detour::generated::{
     msvc_std_vector_pod::INSERT_N as WORD_INSERT_N,
     poolalloc::DEALLOCATE_N_4,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-    ztapp::GET_APP,
 };
 
 use crate::bfentitytype::live_support::{real_config, real_resources};
@@ -313,7 +313,7 @@ fn c_string(text: &str) -> Vec<u8> {
 /// Up to `limit` key names (NUL-terminated) of `section` in `config`.
 fn config_keys(config: u32, section: &[u8], limit: usize) -> Vec<Vec<u8>> {
     let mut keys = PoolVec::four_byte_elements();
-    unsafe { GET_KEYS.original()(config as *const u32, keys.out_pointer() as *const u32, section.as_ptr()) };
+    bfconfigfile::get_keys(config, keys.out_pointer() as u32, section.as_ptr() as u32);
     if keys.is_empty() {
         return Vec::new();
     }
@@ -537,7 +537,7 @@ fn prefix_object(prefix: &[u8]) -> (Option<VanillaString>, u32) {
 fn icon_section_has_names(config: u32, section: &[u8]) -> bool {
     let key = c_string("Icon");
     let mut list = PoolVec::four_byte_elements();
-    unsafe { GET_STRING_LIST.original()(config as *const u32, list.out_pointer() as *mut u32, section.as_ptr() as *const i8, key.as_ptr() as *const i8) };
+    bfconfigfile::get_string_list(config, list.out_pointer() as u32, section.as_ptr() as u32, key.as_ptr() as u32);
     !list.is_empty()
 }
 
@@ -754,19 +754,17 @@ struct ColorRepProbe {
 /// Whether the four reads that `loadColorRepInfo` needs all succeed for `section`.
 fn probe_color_rep(config: u32, section: &[u8]) -> Option<ColorRepProbe> {
     let (mut color_name, mut ncolors, mut full, mut palette) = (0u32, 0i32, 0u32, 0u32);
-    unsafe {
-        if !CONFIG_GET_STRING.original()(config as *const u32, section.as_ptr() as *const u32, module_address(KEY_COLOR_RVA) as *const u32, &mut color_name as *mut u32 as *const u32) {
-            return None;
-        }
-        if !CONFIG_GET_INT.original()(config as *const u32, color_name, module_address(KEY_NCOLORS_RVA), &mut ncolors as *mut i32 as *const u32) {
-            return None;
-        }
-        if !CONFIG_GET_STRING.original()(config as *const u32, color_name as *const u32, module_address(KEY_FULL_PALETTE_RVA) as *const u32, &mut full as *mut u32 as *const u32) {
-            return None;
-        }
-        if !CONFIG_GET_STRING.original()(config as *const u32, color_name as *const u32, module_address(KEY_COLOR_PALETTE_RVA) as *const u32, &mut palette as *mut u32 as *const u32) {
-            return None;
-        }
+    if !bfconfigfile::get_string(config, section.as_ptr() as u32, module_address(KEY_COLOR_RVA), &raw mut color_name as u32) {
+        return None;
+    }
+    if !unsafe { CONFIG_GET_INT.original()(config as *const u32, color_name, module_address(KEY_NCOLORS_RVA), &mut ncolors as *mut i32 as *const u32) } {
+        return None;
+    }
+    if !bfconfigfile::get_string(config, color_name, module_address(KEY_FULL_PALETTE_RVA), &raw mut full as u32) {
+        return None;
+    }
+    if !bfconfigfile::get_string(config, color_name, module_address(KEY_COLOR_PALETTE_RVA), &raw mut palette as u32) {
+        return None;
     }
     Some(ColorRepProbe { ncolors })
 }
@@ -780,7 +778,7 @@ fn palette_map_count() -> u32 {
 fn replace_entry_names(config: u32, section: &[u8]) -> Vec<Vec<u8>> {
     let key = c_string("replace");
     let mut list = PoolVec::four_byte_elements();
-    unsafe { GET_STRING_LIST.original()(config as *const u32, list.out_pointer() as *mut u32, section.as_ptr() as *const i8, key.as_ptr() as *const i8) };
+    bfconfigfile::get_string_list(config, list.out_pointer() as u32, section.as_ptr() as u32, key.as_ptr() as u32);
     if list.is_empty() {
         return Vec::new();
     }
@@ -797,7 +795,7 @@ fn replace_entry_names(config: u32, section: &[u8]) -> Vec<Vec<u8>> {
 fn entry_has_palette_list(config: u32, name: &[u8]) -> bool {
     let key = c_string("pal");
     let mut list = PoolVec::four_byte_elements();
-    unsafe { GET_STRING_LIST.original()(config as *const u32, list.out_pointer() as *mut u32, name.as_ptr() as *const i8, key.as_ptr() as *const i8) };
+    bfconfigfile::get_string_list(config, list.out_pointer() as u32, name.as_ptr() as u32, key.as_ptr() as u32);
     !list.is_empty()
 }
 
@@ -908,7 +906,7 @@ pub(crate) fn run_bfentitytype_load_color_rep_info_live_test(failure_log: &mut O
 }
 
 fn app_flag_address() -> u32 {
-    unsafe { GET_APP.original()() as u32 + APP_FLAG }
+    leaf_queries::app() + APP_FLAG
 }
 
 /// `BFENTITYTYPE_LOAD_USER_DATA_LIVE`

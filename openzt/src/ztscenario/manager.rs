@@ -27,7 +27,7 @@
 
 use openzt_detour::{
     generated::{
-        bfconfigfile::{ATTEMPT_0, GET_INT, GET_STRING, RELEASE},
+        bfconfigfile::{ATTEMPT_0, GET_INT, RELEASE},
         poolalloc::DEALLOCATE_N_4,
         standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, WRITE_BYTES_TO_FILE},
     },
@@ -368,7 +368,7 @@ unsafe fn start_string(this: u32, key_rva: u32, default_rva: u32) -> u32 {
     let mut value = pointer_global(default_rva);
     let section = pointer_global(START_SECTION_RVA);
     let key = pointer_global(key_rva);
-    unsafe { GET_STRING.hooked()((this + mgr_offsets::CONFIG) as *const u32, section as *const u32, key as *const u32, &raw mut value as *const u32) };
+    crate::bfconfigfile::get_string(this + mgr_offsets::CONFIG, section, key, &raw mut value as u32);
     value
 }
 

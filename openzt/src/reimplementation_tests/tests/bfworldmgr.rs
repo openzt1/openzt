@@ -37,7 +37,6 @@ use openzt_detour::generated::{
         UNLOCK_ENTITY, VERIFY_ENTITY_0,
     },
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
-    ztapp::GET_APP,
     zthabitatmgr::CAN_SEE_SHOW_FROM_BUILDING,
     ztworldmgr::{
         ADD_AMBIENT_EFFECT, ADD_TO_ALL_BUILDING_LISTS, ADD_TO_BUILDING_LIST, ADD_TO_GAWK_SCENERY_LIST, ADD_TO_OBJECT_LIST,
@@ -322,7 +321,7 @@ pub(crate) fn run_bfworldmgr_lookups_live_test(failure_log: &mut Option<std::fs:
 }
 
 fn load_type_display_name(type_ptr: u32) -> [u8; 512] {
-    let app = unsafe { GET_APP.original()() };
+    let app = crate::leaf_queries::app() as *const u32;
     let name_id = read_type_name_id(type_ptr);
     let mut buf = [0u8; 512];
     unsafe { LOAD_STRING.vanilla()(app, name_id as u32 as *const u32, buf.as_mut_ptr()) };

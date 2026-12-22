@@ -25,7 +25,6 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use openzt_detour::generated::{
-    bfconfigfile::GET_KEYS,
     bfentitytype::{FIND_ANIM, FIND_SOUND, GET_ANIM_ROOT, GET_SOUND_ROOT, GET_UNIT_COUNT},
     msvc_std_basic_string::BASIC_STRING_0,
 };
@@ -202,7 +201,7 @@ fn c_string(text: &str) -> Vec<u8> {
 
 fn section_keys(config: u32, section: u32, limit: usize) -> Vec<Vec<u8>> {
     let mut keys = PoolVec::four_byte_elements();
-    unsafe { GET_KEYS.original()(config as *const u32, keys.out_pointer() as *const u32, section as *const u8) };
+    crate::bfconfigfile::get_keys(config, keys.out_pointer() as u32, section);
     if keys.is_empty() {
         return Vec::new();
     }

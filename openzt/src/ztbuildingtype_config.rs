@@ -69,7 +69,7 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_FLOAT, GET_INT, GET_INT_LIST, GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR},
+    bfconfigfile::{GET_FLOAT, GET_INT, GET_INT_LIST},
     bfentitytype::{IS_USER_TYPE, LOAD_COLOR_REP_INFO as ENTITY_LOAD_COLOR_REP_INFO},
     gxgraphicsmgr::LOAD_PALETTE_MAP,
     msvc_std_basic_string::{APPEND_RANGE_0X4055F1, ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F, ERASE_RANGE},
@@ -316,7 +316,7 @@ unsafe fn config_float(config: u32, section: u32, key: u32, out: u32) -> bool {
 
 /// `BFConfigFile::getString`: `*out` becomes the config's own string pointer when the key is present.
 unsafe fn config_string(config: u32, section: u32, key: u32, out: u32) -> bool {
-    low_byte_bool(unsafe { GET_STRING.original()(config as *const u32, section as *const u32, key as *const u32, out as *const u32) } as u32)
+    crate::bfconfigfile::get_string(config, section, key, out)
 }
 
 /// `BFConfigFile::getIntList` into a fresh pool vector.
@@ -328,13 +328,13 @@ unsafe fn int_list(config: u32, section: u32, key: u32) -> PoolVec {
 
 unsafe fn string_list(config: u32, section: u32, key: u32) -> PoolVec {
     let mut list = PoolVec::four_byte_elements();
-    unsafe { GET_STRING_LIST.original()(config as *const u32, list.out_pointer() as *mut u32, section as *const i8, key as *const i8) };
+    crate::bfconfigfile::get_string_list(config, list.out_pointer() as u32, section, key);
     list
 }
 
 /// The config's own `vector<char*>` for `section`/`key`, or `0`.
 unsafe fn string_list_ptr(config: u32, section: u32, key: u32) -> u32 {
-    unsafe { GET_STRING_LIST_PTR.original()(config as *const u32, section as *const i8, key as *const i8) as u32 }
+    crate::bfconfigfile::get_string_list_ptr(config, section, key)
 }
 
 /// Element `index` of an int list, `0` past its end.
@@ -751,7 +751,7 @@ unsafe fn load_sounds(this: u32, config: u32, locals: &mut Locals) {
 /// `Sells` / `Removes`: the section's key pointers, assigned to the vector at `target`.
 unsafe fn load_key_list(config: u32, section_rva: u32, target: u32) {
     let mut keys = PoolVec::four_byte_elements();
-    unsafe { GET_KEYS.original()(config as *const u32, keys.out_pointer() as *const u32, rva(section_rva) as *const u8) };
+    crate::bfconfigfile::get_keys(config, keys.out_pointer() as u32, rva(section_rva));
     assign_words(target, keys.begin(), keys.end());
 }
 

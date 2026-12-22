@@ -26,7 +26,6 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfanimcache::{FIND_ANIM as CACHE_FIND_ANIM, GET_KEY as CACHE_GET_KEY},
-    bfconfigfile::{GET_KEYS, GET_STRING as CONFIG_GET_STRING},
     bfentitytype::{FIND_ANIM, FIND_SOUND, GET_ANIM_ROOT, GET_SOUND_ROOT, GET_UNIT_COUNT},
     standalone::{ATOI, OPERATOR_NEW},
 };
@@ -199,7 +198,7 @@ unsafe fn cache_find_anim(path: u32) -> u32 {
 
 unsafe fn config_string(config: u32, section: u32, name: u32) -> Option<u32> {
     let mut text = 0u32;
-    let found = unsafe { CONFIG_GET_STRING.original()(config as *const u32, section as *const u32, name as *const u32, &mut text as *mut u32 as *const u32) };
+    let found = crate::bfconfigfile::get_string(config, section, name, &raw mut text as u32);
     (found && text != 0).then_some(text)
 }
 
@@ -227,7 +226,7 @@ pub(crate) unsafe fn find_anim(this: u32, name: u32) -> u32 {
     let path = animation_path(&c_string_bytes(root.begin()), &c_string_bytes(text));
 
     let mut keys = PoolVec::four_byte_elements();
-    unsafe { GET_KEYS.original()(config as *const u32, keys.out_pointer() as *const u32, section as *const u8) };
+    crate::bfconfigfile::get_keys(config, keys.out_pointer() as u32, section);
     let Some(key) = find_key(&keys, &c_string_bytes(name)) else {
         return 0;
     };
@@ -284,7 +283,7 @@ pub(crate) unsafe fn find_sound(this: u32, name: u32) -> u32 {
     let path = sound_path(&c_string_bytes(root.begin()), &c_string_bytes(text));
 
     let mut keys = PoolVec::four_byte_elements();
-    unsafe { GET_KEYS.original()(config as *const u32, keys.out_pointer() as *const u32, section as *const u8) };
+    crate::bfconfigfile::get_keys(config, keys.out_pointer() as u32, section);
     let Some(key) = find_key(&keys, &c_string_bytes(name)) else {
         return 0;
     };

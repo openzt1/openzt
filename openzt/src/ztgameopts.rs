@@ -13,7 +13,7 @@
 use openzt_detour::generated::{
     bfuimgr::{HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
     standalone::SAVE_INI_VALUE_STRING,
-    ztgamemgr::{START as ZTGAMEMGR_START, START_MENU_MUSIC_FADE_2},
+    ztgamemgr::START as ZTGAMEMGR_START,
     ztui_gameopts::START_NEW_GAME,
     ztui_general::GET_MAPVIEW,
 };
@@ -22,8 +22,9 @@ use tracing::error;
 
 use crate::{
     globals::get_module_base,
-    util::{function_at, get_from_memory, low_byte_bool},
+    util::{function_at, get_from_memory, low_byte_bool, ref_from_memory},
     vanilla_string::VanillaString,
+    ztgame::mgr::ZTGameMgr,
     ztworld::mgr::stores::counter_map,
 };
 
@@ -122,7 +123,7 @@ pub(crate) unsafe fn start_new_game(scenario_path: *const i8, start_cash: i32) {
 
     // 5. Fade out menu music.
     let game_mgr: u32 = get_from_memory(base + GLOBAL_ZTGAMEMGR_RVA);
-    unsafe { START_MENU_MUSIC_FADE_2.original()(game_mgr as *const u32) };
+    unsafe { ref_from_memory::<ZTGameMgr>(game_mgr as *const u32) }.start_menu_music_fade();
 
     // 6. Tail (`0x004ca30e`..`0x004ca347`): start game manager, reset mapview, tick 2000ms, hide busy cursor.
     let game_mgr: u32 = get_from_memory(base + GLOBAL_ZTGAMEMGR_RVA);

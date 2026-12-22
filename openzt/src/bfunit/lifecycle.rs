@@ -14,7 +14,7 @@ use std::ffi::CStr;
 use openzt_detour::generated::{
     bfbscall::{CONSTRUCTOR as BFBSCALL_CONSTRUCTOR, LOAD as BFBSCALL_LOAD, SAVE as BFBSCALL_SAVE},
     bfcoggoal::{CONSTRUCTOR as BFCOGGOAL_CONSTRUCTOR, DESTRUCTOR as BFCOGGOAL_DESTRUCTOR, LOAD as BFCOGGOAL_LOAD, SAVE as BFCOGGOAL_SAVE},
-    bfconfigfile::{GET_INT_LIST, GET_STRING_LIST},
+    bfconfigfile::GET_INT_LIST,
     bfentity::{INIT as BFENTITY_INIT, MORPH as BFENTITY_MORPH},
     bfmap::{ADD_ENTITY as BFMAP_ADD_ENTITY, ADD_UNIT as BFMAP_ADD_UNIT, REMOVE_ENTITY as BFMAP_REMOVE_ENTITY, REMOVE_UNIT as BFMAP_REMOVE_UNIT, TILE_TO_WORLD},
     bfunit::{ADD_TO_MAP, CLEAR_STATE_VARIABLES, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, INIT, INIT_AFTER_LOAD, INIT_AMBIENT_ANIMS, LOAD, MORPH, REMOVE_FROM_MAP, SAVE},
@@ -478,7 +478,7 @@ impl BFUnit {
         let mut names = [0u32; 3];
         unsafe {
             GET_INT_LIST.hooked()(config as *const u32, levels.as_mut_ptr(), section, INT_LIST_KEY as *const i8);
-            GET_STRING_LIST.hooked()(config as *const u32, names.as_mut_ptr(), section, STRING_LIST_KEY as *const i8);
+            crate::bfconfigfile::get_string_list(config, names.as_mut_ptr() as u32, section as u32, STRING_LIST_KEY);
         }
         let level_count = (levels[1].wrapping_sub(levels[0]) as i32) >> 2;
         let name_count = (names[1].wrapping_sub(names[0]) as i32) >> 2;

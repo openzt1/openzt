@@ -17,7 +17,6 @@ use openzt_detour::generated::{
         VERIFY_ENTITY_0,
     },
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
-    ztapp::GET_APP,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -483,7 +482,7 @@ impl BFWorldMgr {
             return;
         }
         let count = (byte_len / 4) as usize;
-        let app = unsafe { GET_APP.original()() };
+        let app = crate::leaf_queries::app() as *const u32;
 
         let mut names: Vec<[u8; 512]> = Vec::with_capacity(count);
         let mut entries: Vec<(u32, i32, usize)> = Vec::with_capacity(count);

@@ -18,7 +18,6 @@ use openzt_detour::generated::{
     bfentitytype::FIND_ANIM,
     gxmixer::SET_BASE_0 as MIXER_SET_BASE,
     standalone::OPERATOR_DELETE,
-    ztapp::GET_APP,
     ztfood::{CHANGED_FOOD_VALUE, CONSTRUCTOR, CREATE_NAME, DESTRUCTOR_0, DESTRUCTOR_1, GET_FULLNESS, SET_ANIMATION},
 };
 use openzt_detour_macro::detour_mod;
@@ -111,7 +110,7 @@ pub(crate) unsafe fn create_name(this: u32) {
         let mut buffer = [0u8; NAME_BUFFER_SIZE];
         LOAD_STRING.hooked()(APP as *const u32, (STRING_FULLNESS_BASE + fullness) as *const u32, buffer.as_mut_ptr());
         let name = VanillaString::rvo_target();
-        build_string(GET_APP.original()(), name.as_ptr(), id, buffer.as_ptr() as u32);
+        build_string(crate::leaf_queries::app() as *const u32, name.as_ptr(), id, buffer.as_ptr() as u32);
         let set_name: unsafe extern "thiscall" fn(u32, *const u32) = virtual_method(this, VTABLE_SET_NAME);
         set_name(this, name.as_ptr());
     }

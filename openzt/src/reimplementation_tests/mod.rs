@@ -212,6 +212,8 @@ pub fn init() {
         crate::bftile::init();
         crate::bfterrainimage::init();
         crate::leaf_queries::init();
+        crate::bfcategory::init();
+        crate::bfconfigfile::init();
         crate::std_containers::init();
         crate::std_vectors::init();
         crate::std_trees::init();
@@ -261,6 +263,7 @@ pub fn init() {
         // release (raw address cast; debug builds route through the hook registry - see
         // ztgamemgr_menumusichandler's menu_music_handler_detours::test_real doc comment).
         crate::ztgamemgr_menumusichandler::init();
+        crate::ztgame::mgr::init_music_detours();
 
         // Ambients/AmbientsGroup: installs the two classes' five detours (same rationale as the
         // MenuMusicHandler/ZTSoundscape blocks above) so AMBIENTS_DETOURS_ENABLED can assert the wiring
