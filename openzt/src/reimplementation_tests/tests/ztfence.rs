@@ -627,7 +627,7 @@ const ENTITY_NAME_POINTER: u32 = 0x108;
 /// Where `rotation` puts a fence on `tile`, in world units.
 fn edge_position(map: u32, tile: u32, rotation: u32) -> [i32; 3] {
     let mut snapped = [0i32; 3];
-    unsafe { openzt_detour::generated::bftile::SNAP_TO_EDGE.original()(snapped.as_mut_ptr() as *const u32, rotation) };
+    unsafe { openzt_detour::generated::bftile::SNAP_TO_EDGE.vanilla()(snapped.as_mut_ptr() as *const u32, rotation) };
     let mut world = [0i32; 3];
     unsafe { openzt_detour::generated::bfmap::TILE_TO_WORLD.hooked()(map as *const u32, world.as_mut_ptr(), (tile + 0x34) as *const i32, snapped.as_ptr()) };
     world

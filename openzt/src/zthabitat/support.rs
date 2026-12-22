@@ -3,7 +3,6 @@ use crate::util::function_at;
 use openzt_detour::{
     generated::{
         bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
-        bfmap::WORLD_TO_VIRTUAL,
         bfsndmgr::ACQUIRE as BFSNDMGR_ACQUIRE,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
@@ -608,20 +607,14 @@ pub fn swap_fence_positions(world_map_ptr: u32, fence_a: u32, fence_b: u32) {
     let fence_b_pos = get_from_memory::<IVec3>(fence_b + 0x114);
     let fence_b_rotation: i32 = get_from_memory(fence_b + 0x12c);
 
-    let mut virtual_pos_for_b = [0i32; 3];
-    unsafe {
-        WORLD_TO_VIRTUAL.original()(world_map_ptr as *const u32, virtual_pos_for_b.as_mut_ptr() as *const i32, &fence_a_pos as *const IVec3 as *const i32)
-    };
+    let virtual_pos_for_b = crate::bfmap::world_to_virtual(world_map_ptr, fence_a_pos.to_array());
     save_to_memory(fence_b + 0xb4, virtual_pos_for_b[0]);
     save_to_memory(fence_b + 0xb8, virtual_pos_for_b[1]);
     save_to_memory(fence_b + 0xbc, virtual_pos_for_b[2]);
     unsafe { BFENTITY_SET_WORLD_POS.hooked()(fence_b as *const u32, &fence_a_pos as *const IVec3) };
     save_to_memory(fence_b + 0x12c, fence_a_rotation);
 
-    let mut virtual_pos_for_a = [0i32; 3];
-    unsafe {
-        WORLD_TO_VIRTUAL.original()(world_map_ptr as *const u32, virtual_pos_for_a.as_mut_ptr() as *const i32, &fence_b_pos as *const IVec3 as *const i32)
-    };
+    let virtual_pos_for_a = crate::bfmap::world_to_virtual(world_map_ptr, fence_b_pos.to_array());
     save_to_memory(fence_a + 0xb4, virtual_pos_for_a[0]);
     save_to_memory(fence_a + 0xb8, virtual_pos_for_a[1]);
     save_to_memory(fence_a + 0xbc, virtual_pos_for_a[2]);

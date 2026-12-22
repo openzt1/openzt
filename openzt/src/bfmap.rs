@@ -19,6 +19,9 @@
 //! the same answers. `getNearestDirection` and `distanceCartesian` run on the x87 stack at the precision the FPU is set
 //! to, as vanilla does.
 //!
+//! The map's own writers and coordinate queries are here too: [`selection`], [`world_to_grid`], [`world_to_virtual`],
+//! [`height_above_terrain`], [`set_height_above_terrain`], the overlay list, [`remove_edge`] and [`clear_tile_terrain`].
+//!
 //! ## Tile layout read here
 //! `+0x04..+0x14` four occupant slots (two rows of two), `+0x10` is the slot a building footprint tile keeps its
 //! building in, `+0x34` the grid position, `+0x85` flags (`0x20` marks a tank tile).
@@ -33,25 +36,48 @@
 //! (`+0x94`, `+0xb8`) and then returns `1` whatever the answers are; the port skips them.
 
 use glam::i32::IVec3;
-use openzt_detour::generated::{
-    bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE},
-    bfmap::{
-        ARE_NEIGHBORS, DISTANCE_CARTESIAN, DISTANCE_CARTESIAN_SQUARED, GET_COLLISION, GET_DIRECTION_0, GET_DIRECTION_1, GET_NEAREST_DIRECTION_0, GET_NEAREST_DIRECTION_1,
-        GET_NEIGHBOR_0, GET_TILE_AT, GET_TURNING_DIRECTION, IS_CLOSE_DIRECTION, VALIDATE, VALIDATE_NOT_BLOCKED,
+use openzt_detour::{
+    generated::{
+        bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE},
+        bfmap::{
+            ADD_OVERLAY, ARE_NEIGHBORS, CLEAR_TILE_TERRAIN, DISTANCE_CARTESIAN, DISTANCE_CARTESIAN_SQUARED, GET_COLLISION, GET_DIRECTION_0, GET_DIRECTION_1, GET_HEIGHT_ABOVE_TERRAIN,
+            GET_NEAREST_DIRECTION_0, GET_NEAREST_DIRECTION_1, GET_NEIGHBOR_0, GET_SELECTION, GET_TILE_AT, GET_TURNING_DIRECTION, IS_CLOSE_DIRECTION, REMOVE_EDGE, REMOVE_OVERLAY,
+            SET_HEIGHT_ABOVE_TERRAIN, VALIDATE, VALIDATE_NOT_BLOCKED, WORLD_TO_TILE, WORLD_TO_VIRTUAL,
+        },
+        bftile::{GET_CORNER_ELEVATION, IS_GENTLY_SLOPED},
+        bfunit::GET_PATH_COST,
     },
-    bftile::{GET_CORNER_ELEVATION, IS_GENTLY_SLOPED},
-    bfunit::GET_PATH_COST,
+    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
     bfentity::geometry::tile_at,
+    bftile,
     bfunit::truncated_sqrt,
     globals::get_module_base,
-    util::{get_from_memory, low_byte_bool, virtual_method},
+    util::{get_from_memory, low_byte_bool, position_in_tile_xy, save_to_memory, virtual_method, world_to_tile},
+    vanilla_list,
+    vanilla_rbtree::rb_tree_clear,
+    ztmapview::BFTile,
 };
 
+/// `BFMap::getNeighbor(BFPos*, direction, dz)` (`0x0044048b`). It answers its output pointer in `EAX`, which every
+/// vanilla caller reads and the `void` `generated.rs` entry does not say.
+pub(crate) const GET_NEIGHBOR_WITH_RESULT: FunctionDef<unsafe extern "stdcall" fn(*mut i32, *const i32, u32, i32) -> *mut i32> = FunctionDef::new(0x0044_048b);
+
+const MAP_ZOOM: u32 = 0xc;
+const MAP_ROTATION: u32 = 0x10;
+const MAP_SELECTION_LEFT: u32 = 0x1c;
+const MAP_SELECTION_TOP: u32 = 0x20;
+const MAP_SELECTION_RIGHT: u32 = 0x24;
+/// `map`s of `0x2c`-byte nodes holding changed tile terrain, and the `list` kept beside the first.
+const MAP_SAVED_TERRAIN: u32 = 0x3c;
+const MAP_SAVED_TERRAIN_LIST: u32 = 0x48;
+const MAP_PENDING_TERRAIN: u32 = 0x4c;
+const TILE_TERRAIN_NODE_SIZE: u32 = 0x2c;
+const MAP_OVERLAYS: u32 = 0x64;
 const MAP_WIDTH: u32 = 0x2c;
 const MAP_HEIGHT: u32 = 0x30;
 
@@ -70,6 +96,7 @@ const UNIT_POS_Y: u32 = 0x118;
 const UNIT_FOOTPRINT_AREA: u32 = 0x150;
 
 const ENTITY_TYPE: u32 = 0x128;
+const ENTITY_ROTATION: u32 = 0x12c;
 const TYPE_BOTTOM_HEIGHT: u32 = 0x68;
 /// The unit byte that selects the edge-cost rule over the path-cost rule.
 const UNIT_USES_EDGE_COST: u32 = 0x210;
@@ -499,6 +526,167 @@ fn read_position(address: *const i32) -> GridPos {
     [get_from_memory(address as u32), get_from_memory(address as u32 + 4), get_from_memory(address as u32 + 8)]
 }
 
+/// `BFMap::getSelection` (`0x004447e5`): the selection's middle tile `(x, y)` and its size, from the selection rectangle
+/// (`+0x1c..+0x28`). An even size takes the tile before the middle.
+pub(crate) fn selection(map: u32) -> (i32, i32, u32) {
+    let left: i32 = get_from_memory(map + MAP_SELECTION_LEFT);
+    let size = get_from_memory::<i32>(map + MAP_SELECTION_RIGHT).wrapping_sub(left);
+    let half = if size % 2 == 0 { (size / 2).wrapping_sub(1) } else { size / 2 };
+    (left.wrapping_add(half), get_from_memory::<i32>(map + MAP_SELECTION_TOP).wrapping_add(half), size as u32)
+}
+
+/// `BFMap::worldToTile` (`0x0040fa48`): the grid position of a world position. `x` and `y` truncate towards zero (`64` to
+/// a tile), the height rounds down (`16` to a level).
+pub(crate) fn world_to_grid(position: [i32; 3]) -> GridPos {
+    let [x, y, z] = position;
+    let biased = if z < 0 { z.wrapping_sub(15) } else { z };
+    [world_to_tile(x), world_to_tile(y), biased.wrapping_add((biased >> 31) & 15) >> 4]
+}
+
+/// `BFMap::addOverlay` (`0x004fc42e`): appends `entity` to the map's overlay list. False for a null entity.
+pub(crate) fn add_overlay(map: u32, entity: u32) -> bool {
+    if entity == 0 {
+        return false;
+    }
+    vanilla_list::push_back(get_from_memory(map + MAP_OVERLAYS), entity);
+    true
+}
+
+/// `BFMap::removeOverlay` (`0x00420594`): takes every entry for `entity` out of the map's overlay list.
+pub(crate) fn remove_overlay(map: u32, entity: u32) {
+    if entity != 0 {
+        vanilla_list::remove_matching(get_from_memory(map + MAP_OVERLAYS), entity);
+    }
+}
+
+/// `BFMap::removeEdge` (`0x004ffdd8`): takes `entity` (a fence) off the edge its rotation names, on the tile it stands on.
+/// Vanilla faults for an entity off the map; the port does nothing.
+pub(crate) fn remove_edge(map: u32, entity: u32) {
+    if entity == 0 {
+        return;
+    }
+    let x = world_to_tile(get_from_memory(entity + UNIT_POS_X));
+    let y = world_to_tile(get_from_memory(entity + UNIT_POS_Y));
+    bftile::remove_edge(tile_at(map, x, y), get_from_memory(entity + ENTITY_ROTATION));
+}
+
+/// `BFMap::worldToVirtual` (`0x0040f041`): the screen position of a world position, for the view's rotation (`+0x10`) and
+/// zoom (`+0xc`). A rotation outside `0..=3` flattens `x` and `y` to nothing.
+pub(crate) fn world_to_virtual(map: u32, position: [i32; 3]) -> [i32; 3] {
+    let [x, y, z] = position;
+    let (a, b): (i32, i32) = match get_from_memory::<u32>(map + MAP_ROTATION) {
+        0 => (0, 1),
+        1 => (1, 0),
+        2 => (0, -1),
+        3 => (-1, 0),
+        _ => (0, 0),
+    };
+    let u = x.wrapping_mul(a).wrapping_add(y.wrapping_mul(b));
+    let v = x.wrapping_mul(b).wrapping_sub(y.wrapping_mul(a));
+    let screen_x = world_to_tile(u.wrapping_add(v).wrapping_shl(5));
+    let screen_y = world_to_tile(u.wrapping_sub(v).wrapping_shl(4)).wrapping_sub(z);
+    let zoom: i32 = get_from_memory(map + MAP_ZOOM);
+    [bftile::zoomed(screen_x, zoom), bftile::zoomed(screen_y, zoom), 0]
+}
+
+/// The height of the ground under a world position, or `None` off the map: the tile's level plus its slope at that point.
+fn terrain_height(map: u32, position: [i32; 3]) -> Option<i32> {
+    let [x, y, z] = position;
+    let tile = tile_at(map, world_to_tile(x), world_to_tile(y));
+    if tile == 0 {
+        return None;
+    }
+    let z_in_level = if z < 0 { z % 16 + 16 } else { z & 15 };
+    let local = IVec3::new(position_in_tile_xy(x), position_in_tile_xy(y), z_in_level);
+    let slope = get_from_memory::<BFTile>(tile as *const BFTile).get_local_elevation(local);
+    Some(get_from_memory::<i32>(tile + TILE_HEIGHT).wrapping_shl(4).wrapping_add(slope))
+}
+
+/// `BFMap::getHeightAboveTerrain` (`0x00410183`): how far a world position is above the ground, `0` off the map.
+pub(crate) fn height_above_terrain(map: u32, position: [i32; 3]) -> i32 {
+    terrain_height(map, position).map_or(0, |ground| position[2].wrapping_sub(ground))
+}
+
+/// `BFMap::setHeightAboveTerrain` (`0x00492a9f`): moves the world position at `position` to `height` above the ground;
+/// off the map it is left alone.
+pub(crate) fn set_height_above_terrain(map: u32, position: u32, height: i32) {
+    if let Some(ground) = terrain_height(map, get_from_memory(position)) {
+        save_to_memory(position + 8, ground.wrapping_add(height));
+    }
+}
+
+/// `BFMap::clearTileTerrain` (`0x005b342e`): with `pending` set, empties the terrain-change map at `+0x4c`; otherwise
+/// empties the one at `+0x3c` and the list at `+0x48`.
+pub(crate) fn clear_tile_terrain(map: u32, pending: bool) {
+    if pending {
+        rb_tree_clear(map + MAP_PENDING_TERRAIN, TILE_TERRAIN_NODE_SIZE);
+    } else {
+        rb_tree_clear(map + MAP_SAVED_TERRAIN, TILE_TERRAIN_NODE_SIZE);
+        vanilla_list::clear(get_from_memory(map + MAP_SAVED_TERRAIN_LIST));
+    }
+}
+
+#[detour_mod]
+mod map_detours {
+    use super::*;
+
+    #[detour(GET_NEIGHBOR_WITH_RESULT)]
+    unsafe extern "stdcall" fn get_neighbor_position_detour(out: *mut i32, position: *const i32, direction: u32, dz: i32) -> *mut i32 {
+        save_to_memory(out as u32, neighbor(read_position(position), direction as usize, dz));
+        out
+    }
+
+    #[detour(GET_SELECTION)]
+    unsafe extern "thiscall" fn get_selection_detour(this: *const u32, x: *const i32, y: *const i32, size: *const u32) {
+        let (selected_x, selected_y, selected_size) = selection(this as u32);
+        save_to_memory(size as u32, selected_size);
+        save_to_memory(x as u32, selected_x);
+        save_to_memory(y as u32, selected_y);
+    }
+
+    #[detour(WORLD_TO_TILE)]
+    unsafe extern "stdcall" fn world_to_tile_detour(out: *const i32, position: *const i32) -> *const i32 {
+        save_to_memory(out as u32, world_to_grid(read_position(position)));
+        out
+    }
+
+    #[detour(ADD_OVERLAY)]
+    unsafe extern "thiscall" fn add_overlay_detour(this: *const u32, entity: i32) -> u32 {
+        u32::from(add_overlay(this as u32, entity as u32))
+    }
+
+    #[detour(REMOVE_OVERLAY)]
+    unsafe extern "thiscall" fn remove_overlay_detour(this: *const u32, entity: *const i32) {
+        remove_overlay(this as u32, entity as u32);
+    }
+
+    #[detour(REMOVE_EDGE)]
+    unsafe extern "thiscall" fn remove_edge_detour(this: *const u32, entity: i32) {
+        remove_edge(this as u32, entity as u32);
+    }
+
+    #[detour(WORLD_TO_VIRTUAL)]
+    unsafe extern "thiscall" fn world_to_virtual_detour(this: *const u32, out: *const i32, position: *const i32) -> *const i32 {
+        save_to_memory(out as u32, world_to_virtual(this as u32, read_position(position)));
+        out
+    }
+
+    #[detour(GET_HEIGHT_ABOVE_TERRAIN)]
+    unsafe extern "thiscall" fn get_height_above_terrain_detour(this: *const u32, position: *const IVec3) -> i32 {
+        height_above_terrain(this as u32, read_position(position.cast()))
+    }
+
+    #[detour(SET_HEIGHT_ABOVE_TERRAIN)]
+    unsafe extern "thiscall" fn set_height_above_terrain_detour(this: *const u32, position: *const u32, height: i32) {
+        set_height_above_terrain(this as u32, position as u32, height);
+    }
+
+    #[detour(CLEAR_TILE_TERRAIN)]
+    unsafe extern "thiscall" fn clear_tile_terrain_detour(this: *const u32, pending: i8) {
+        clear_tile_terrain(this as u32, pending != 0);
+    }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -603,6 +791,9 @@ pub fn init() {
     if let Err(e) = unsafe { detours::init_detours() } {
         error!("Failed to initialise bfmap detours: {e:?}");
     }
+    if let Err(e) = unsafe { map_detours::init_detours() } {
+        error!("Failed to initialise bfmap map detours: {e:?}");
+    }
 }
 
 #[cfg(feature = "reimplementation-tests")]
@@ -611,6 +802,8 @@ pub(crate) use detours::test_real;
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
-        super::detours::status()
+        let mut status = super::detours::status();
+        status.extend(super::map_detours::status());
+        status
     }
 }

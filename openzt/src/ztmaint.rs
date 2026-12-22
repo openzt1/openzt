@@ -22,7 +22,6 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     bfcoggoal::SET_ID as COG_GOAL_SET_ID,
     bfentity::{GET_TILE as BFENTITY_GET_TILE, UPDATE as BFENTITY_UPDATE},
-    bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztfence::IS_WORTH_FIXING as ZTFENCE_IS_WORTH_FIXING,
     ztguest::F_ROUTINE,
@@ -454,7 +453,7 @@ impl ZTMaint {
                 if tile == 0 {
                     continue;
                 }
-                if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 1) }) {
+                if !crate::bftile::is_in_zoo(tile, true) {
                     continue;
                 }
                 let habitat = call_slot_1(self.0, slots::GET_HABITAT_FROM_TILE, tile);
@@ -496,7 +495,7 @@ impl ZTMaint {
             if tile == 0 {
                 continue;
             }
-            if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 1) }) {
+            if !crate::bftile::is_in_zoo(tile, true) {
                 continue;
             }
             let pos_x: i32 = get_from_memory(pos as u32);

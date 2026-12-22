@@ -19,8 +19,8 @@ use std::ptr;
 use glam::i32::IVec3;
 use openzt_detour::generated::{
     bfentity::SET_WORLD_POS,
-    bfmap::{GET_NEIGHBOR_1, TILE_TO_WORLD, WORLD_TO_TILE},
-    bftile::{IS_CLEAR_FOR_WALK, IS_IN_ZOO},
+    bfmap::{GET_NEIGHBOR_1, TILE_TO_WORLD},
+    bftile::{IS_CLEAR_FOR_WALK},
     zoostatus::INCREASE_DONATIONS,
     ztanimal::{BOX, SET_EGG},
     ztbuilding::REMOVE_USER_IF_PRESENT,
@@ -581,7 +581,7 @@ pub unsafe fn box_up_and_find_a_place_for_animal(animal_ptr: *const u32, origin_
                 }
                 let hab_mgr: u32 = get_from_memory(base + GLOBAL_ZTHABITATMGR_RVA);
                 let hab = habitat_for_tile(hab_mgr, tile);
-                if !low_byte_bool(unsafe { IS_IN_ZOO.original()(tile as *const u32, 1) }) {
+                if !crate::bftile::is_in_zoo(tile, true) {
                     continue;
                 }
                 if hab == 0 {
@@ -701,7 +701,7 @@ pub unsafe fn find_a_place_for_staff_member(staff_ptr: *const u32, origin_tile_p
                 }
                 let hab_mgr: u32 = get_from_memory(base + GLOBAL_ZTHABITATMGR_RVA);
                 let hab = habitat_for_tile(hab_mgr, tile);
-                if !low_byte_bool(unsafe { IS_IN_ZOO.original()(tile as *const u32, 1) }) {
+                if !crate::bftile::is_in_zoo(tile, true) {
                     continue;
                 }
                 if hab == 0 {
@@ -793,10 +793,7 @@ pub unsafe fn check_adjacent_electric_fence_to_tile_in_direction(pos: *const i32
     let world = unsafe { ref_from_memory::<ZTWorldMgr>(world_ptr as *const u32) };
     let bfmap_ptr = (world_ptr + BFMAP_OFFSET_IN_WORLD) as *const u32;
 
-    let mut tile_pos = [0i32; 3];
-    let tile_pos_ptr = unsafe { WORLD_TO_TILE.original()(tile_pos.as_mut_ptr(), pos) };
-    let tx = unsafe { *tile_pos_ptr };
-    let ty = unsafe { *tile_pos_ptr.add(1) };
+    let [tx, ty, _] = crate::bfmap::world_to_grid(get_from_memory(pos as u32));
 
     let map_x = world.map_x_size as i32;
     let map_y = world.map_y_size as i32;

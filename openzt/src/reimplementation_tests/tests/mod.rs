@@ -39,6 +39,7 @@ pub(crate) mod ztpath;
 pub(crate) mod zttankfilter;
 pub(crate) mod bfmap;
 pub(crate) mod bfmap_geometry;
+pub(crate) mod map_writers;
 pub(crate) mod leaf_queries;
 pub(crate) mod std_containers;
 pub(crate) mod std_trees;

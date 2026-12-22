@@ -21,7 +21,6 @@
 use std::{ffi::c_void, fmt, fmt::Display};
 
 use openzt_detour::generated::{
-    bfterrainimage,
     bfuimgr::{HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
     ztadvterrainmgr::{LOAD_TEXTURES, SETUP_RENDER, SET_AUX_IMAGE, SET_GROUND_IMAGE, SET_IMAGE, START, START2D, START_D3D, UPDATE},
 };
@@ -203,7 +202,7 @@ impl ZTAdvTerrainMgr_raw {
             SET_AUX_IMAGE.original()(this, image, map as *const i8, tile as *const c_void);
             let ground_flag = (self.state() > 1) as i32;
             let result = SET_GROUND_IMAGE.original()(this, image, map, tile, ground_flag);
-            bfterrainimage::COMPUTE_IMAGE_SIZE.original()(image as *const c_void);
+            crate::bfterrainimage::compute_image_size(image as u32);
             result
         }
     }

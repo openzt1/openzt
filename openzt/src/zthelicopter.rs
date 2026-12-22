@@ -13,8 +13,7 @@ use openzt_detour::generated::{
     bfentity::{SET_BS as BFENTITY_SET_BS, SET_DIRECTION as BFENTITY_SET_DIRECTION, SET_WORLD_POS as BFENTITY_SET_WORLD_POS, UPDATE as BFENTITY_UPDATE},
     bfcoggoal::SET as BFCOGGOAL_SET,
     bfmap::{
-        ADD_SHADOW as BFMAP_ADD_SHADOW, GET_HEIGHT_ABOVE_TERRAIN as BFMAP_GET_HEIGHT_ABOVE_TERRAIN, 
-        SET_HEIGHT_ABOVE_TERRAIN as BFMAP_SET_HEIGHT_ABOVE_TERRAIN,
+        ADD_SHADOW as BFMAP_ADD_SHADOW,
     },
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     zthelicopter::{
@@ -488,7 +487,7 @@ impl ZTHelicopter {
         let maximum = call_slot_0(self.0, unit_slots::GET_MAX_HEIGHT) as i32;
         let minimum = call_slot_0(self.0, unit_slots::GET_MIN_HEIGHT) as i32;
         let height = minimum.wrapping_add(maximum) / 2;
-        unsafe { BFMAP_SET_HEIGHT_ABOVE_TERRAIN.hooked()(Self::world_map() as *const u32, destination.as_mut_ptr() as *const u32, height) };
+        crate::bfmap::set_height_above_terrain(Self::world_map(), destination.as_mut_ptr() as u32, height);
         call_slot_1(self.0, unit_slots::SET_WORLD_DEST, destination.as_ptr() as u32);
     }
 
@@ -519,7 +518,7 @@ impl ZTHelicopter {
             (dx, dy)
         };
         let mut next: Position = [current[0].wrapping_add(move_x), current[1].wrapping_add(move_y), current[2]];
-        let mut height = unsafe { BFMAP_GET_HEIGHT_ABOVE_TERRAIN.hooked()(map as *const u32, next.as_ptr() as *const glam::IVec3) };
+        let mut height = bfmap::height_above_terrain(map, next);
         let tile = bfmap::get_tile_at(map, world_to_tile_trunc(next[0]), world_to_tile_trunc(next[1]));
         if tile != 0 && get_from_memory::<u8>(tile + TILE_FLAGS_OFFSET) & TILE_TANK_FLAG != 0 {
             let tank = globals().zthabitatmgr().get_tank(tile);

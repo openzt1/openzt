@@ -25,7 +25,7 @@ use openzt_detour::generated::{
     bfentity::{CLEAR_BS as BFENTITY_CLEAR_BS, CLEAR_QUEUE as BFENTITY_CLEAR_QUEUE, GET_TILE, UPDATE as BFENTITY_UPDATE},
     ztscenery::SET_AMOUNT_FOOD_UNITS_DELTA,
     zoostatus::ANIMAL_ESCAPED as ZOOSTATUS_ANIMAL_ESCAPED,
-    bfmap::{GET_SELECTION as BFMAP_GET_SELECTION, PAINT_CELL as BFMAP_PAINT_CELL, SET_SELECTION as BFMAP_SET_SELECTION},
+    bfmap::{PAINT_CELL as BFMAP_PAINT_CELL, SET_SELECTION as BFMAP_SET_SELECTION},
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ai_cls_0x404fd6::{
@@ -34,7 +34,6 @@ use openzt_detour::generated::{
     },
     ztui_multianimal::{ADD_ENTITY as MULTIANIMAL_ADD_ENTITY, FORCE_UPDATE as MULTIANIMAL_FORCE_UPDATE, REMOVE_ENTITY as MULTIANIMAL_REMOVE_ENTITY},
     bf3dsorter::SORT_POSITIONS as BF3DSORTER_SORT_POSITIONS,
-    bfmap::GET_NEIGHBOR_2 as BFMAP_GET_NEIGHBOR_STEP,
     bftile::IS_CLEAR_FOR_WALK_BY as BFTILE_IS_CLEAR_FOR_WALK_BY,
     ztui_animalinfo::SET_ANIMAL_DYING as ANIMALINFO_SET_ANIMAL_DYING,
     ztscenery::SET_NAME as ZTSCENERY_SET_NAME,
@@ -45,7 +44,6 @@ use openzt_detour::generated::{
     bfentity::{CHECK_AVOID_EDGES, SET_BS, SET_DIRECTION as BFENTITY_SET_DIRECTION},
     zthabitat::TRIGGER_DEATH_ARRIVED,
     
-    bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     ztfence::{IS_ELECTRIFIED as ZTFENCE_IS_ELECTRIFIED, SET_BROKEN as ZTFENCE_SET_BROKEN},
     bfmap::{VALIDATE as BFMAP_VALIDATE},
     bfentity::GET_GRID_POS as BFENTITY_GET_GRID_POS,
@@ -4872,9 +4870,8 @@ impl ZTAnimal {
             return;
         }
         let map = (world + 8) as *const u32;
-        let (mut x, mut y, mut flag) = (0i32, 0i32, 0u32);
+        let (x, y, flag) = crate::bfmap::selection(map as u32);
         unsafe {
-            BFMAP_GET_SELECTION.original()(map, &mut x, &mut y, &mut flag);
             BFMAP_SET_SELECTION.original()(map, get_from_memory::<i32>(tile + handling::TILE_X), get_from_memory::<i32>(tile + handling::TILE_Y), 1);
         }
         let begin: u32 = get_from_memory(terrain_mgr + handling::TERRAIN_INFO_BEGIN);
@@ -5553,7 +5550,7 @@ impl ZTAnimal {
         if tile == 0 || own_habitat != target_habitat {
             return false;
         }
-        if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 0) }) {
+        if !crate::bftile::is_in_zoo(tile, false) {
             return false;
         }
         let terrain = tile_byte(tile, movement::TILE_TERRAIN);
@@ -5893,8 +5890,7 @@ impl ZTAnimal {
                 destination_position[2].wrapping_sub(reached[2]),
             );
             let direction = bfmap::direction_of_offset(away.x, away.y);
-            let mut step = [0i32; 3];
-            unsafe { BFMAP_GET_NEIGHBOR_STEP.original()(step.as_mut_ptr(), destination as *const i32, direction as u32, 0) };
+            let step = bfmap::neighbor(get_from_memory(destination), direction as usize, 0);
             if unsafe { BFMAP_VALIDATE.hooked()(map as *const u32, destination as *const i32, step.as_ptr(), this as *const i32, walk_flag) } != 0 {
                 crate::vanilla_list::insert_path_step(get_from_memory::<u32>(list), step.as_ptr() as u32);
             }
@@ -6071,8 +6067,7 @@ impl ZTAnimal {
                 let record: u32 = self.read(animal_offsets::ESCAPE_RECORD);
                 save_to_memory(record + movement::REC_KIND, kind);
             }
-            let mut across = [0i32; 3];
-            unsafe { BFMAP_GET_NEIGHBOR_STEP.original()(across.as_mut_ptr(), current.as_ptr(), direction as u32, 0) };
+            let across = bfmap::neighbor(*current, direction as usize, 0);
             let mut final_position = *current;
             let record: u32 = self.read(animal_offsets::ESCAPE_RECORD);
             if get_from_memory::<i32>(record + movement::REC_KIND) != 0 {

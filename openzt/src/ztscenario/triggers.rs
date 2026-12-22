@@ -31,7 +31,6 @@ use openzt_detour::generated::{
     bfentity::SET_WORLD_POS,
     bfinternat::GET_MONEY_TEXT_1,
     bfmap::TILE_TO_WORLD,
-    bftile::IS_IN_ZOO,
     bfuimgr::{CONFIGURE_AND_SHOW_DIALOG, CONFIRM_DIALOG_1, DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1, GET_ELEMENT_0},
     bfworldmgr::UNLOCK_ENTITY,
     standalone::ATOI,
@@ -499,7 +498,7 @@ unsafe fn tile_score(tile: u32) -> i32 {
 unsafe fn candidate_score(tile: u32) -> Option<i32> {
     let (x, y) = (get_from_memory::<i32>(tile + tile::POSITION), get_from_memory::<i32>(tile + tile::POSITION + 4));
     let habitat = globals().zthabitatmgr().get_habitat_ptr(x, y);
-    let in_zoo = low_byte_bool(unsafe { IS_IN_ZOO.hooked()(tile as *const u32, 1) });
+    let in_zoo = crate::bftile::is_in_zoo(tile, true);
     if !in_zoo || habitat == 0 {
         return None;
     }

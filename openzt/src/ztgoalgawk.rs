@@ -12,7 +12,6 @@ use windows::Win32::Foundation::FILETIME;
 
 use openzt_detour::{
     generated::{
-        bfmap::{WORLD_TO_TILE as BFMAP_WORLD_TO_TILE},
         bfunit::STOP as BFUNIT_STOP,
         ztgamemgr::{GET_DATE as ZTGAMEMGR_GET_DATE, TIME_AGO as ZTGAMEMGR_TIME_AGO},
         ztgoalgawk::{
@@ -405,11 +404,7 @@ impl GawkGoal {
             return false;
         }
         let map = world_mgr + WORLDMGR_MAP_OFFSET;
-        let mut tile_coords = [0i32; 3];
-        let tile_ptr = unsafe {
-            BFMAP_WORLD_TO_TILE.hooked()(tile_coords.as_mut_ptr(), (guest + ENTITY_POS) as *const i32)
-        };
-        let (tx, ty) = unsafe { (*tile_ptr, *tile_ptr.add(1)) };
+        let [tx, ty, _] = bfmap::world_to_grid(get_from_memory(guest + ENTITY_POS));
         let tile = bfmap::get_tile_at(map, tx, ty);
         if tile == 0 {
             return false;
@@ -493,11 +488,7 @@ impl GawkGoal {
         }
 
         let map = world_mgr + WORLDMGR_MAP_OFFSET;
-        let mut tile_coords = [0i32; 3];
-        let tile_ptr = unsafe {
-            BFMAP_WORLD_TO_TILE.hooked()(tile_coords.as_mut_ptr(), (guest + ENTITY_POS) as *const i32)
-        };
-        let (tx, ty) = unsafe { (*tile_ptr, *tile_ptr.add(1)) };
+        let [tx, ty, _] = bfmap::world_to_grid(get_from_memory(guest + ENTITY_POS));
         let tile = bfmap::get_tile_at(map, tx, ty);
         if tile == 0 {
             return false;

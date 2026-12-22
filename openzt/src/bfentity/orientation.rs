@@ -21,7 +21,7 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     bfanimcache::FIND_ANIM as ANIM_CACHE_FIND_ANIM,
     bfentity::{DIR_TO_SET, FORCE_ANIM, SET_DIRECTION, SET_WORLD_POS, SNAP_TO_GRID, UPDATE_ANIMATION, VALIDATE_POSITION},
-    bfmap::{GET_HEIGHT_ABOVE_TERRAIN, TILE_TO_WORLD, WORLD_TO_VIRTUAL},
+    bfmap::{TILE_TO_WORLD},
     bftile::GET_LOCAL_ELEVATION,
     gxmixer::SET_BASE_0 as MIXER_SET_BASE,
 };
@@ -148,7 +148,7 @@ pub(crate) unsafe fn set_direction(this: u32, direction: u32) {
 
 /// The height above the terrain of the world position at `position`.
 fn height_above_terrain(map: u32, position: u32) -> i32 {
-    unsafe { GET_HEIGHT_ABOVE_TERRAIN.hooked()(map as *const u32, position as *const glam::IVec3) }
+    crate::bfmap::height_above_terrain(map, get_from_memory(position))
 }
 
 /// `BFEntity::setWorldPos` (`0x410141`): moves the entity to `position` and refreshes its height above the terrain.
@@ -166,8 +166,7 @@ pub(crate) unsafe fn set_world_pos(this: u32, position: u32) {
 
 /// The virtual (screen) position of the world position `position`, written to the entity's cache.
 unsafe fn cache_virtual_position(this: u32, map: u32, position: u32) {
-    let mut virtual_position = [0i32; 3];
-    unsafe { WORLD_TO_VIRTUAL.hooked()(map as *const u32, virtual_position.as_mut_ptr(), position as *const i32) };
+    let virtual_position = crate::bfmap::world_to_virtual(map, get_from_memory(position));
     for (axis, value) in virtual_position.into_iter().enumerate() {
         unsafe { write(this + VIRTUAL_POSITION + axis as u32 * 4, value) };
     }

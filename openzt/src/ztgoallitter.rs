@@ -15,7 +15,6 @@ use openzt_detour::{
             
             GET_NEIGHBORS_0 as BFMAP_GET_NEIGHBORS,
         },
-        bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
         bfunit::{GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_SUB as BFUNIT_GO_TO_DEST_SUB},
         poolalloc::DEALLOCATE_N_4 as POOL_DEALLOCATE_N_4,
         ztgamemgr::REMOVED_ZOO_DOO as ZTGAMEMGR_REMOVED_ZOO_DOO,
@@ -555,7 +554,7 @@ impl TrashCanGoal {
             let ent = get_from_memory::<u32>(cur);
             if ent != 0 && entity_casts_to(ent, RVA_TAG_ZTBUILDING) {
                 let ent_tile = unsafe { BFENTITY_GET_TILE.hooked()(ent as *const u32) } as u32;
-                let in_zoo = low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(ent_tile as *const u32, 1) });
+                let in_zoo = crate::bftile::is_in_zoo(ent_tile, true);
                 if in_zoo
                     && low_byte_bool(unsafe {
                         ZTWORLDMGR_SATISFIES.hooked()(ent as i32, need_str, std::ptr::null())

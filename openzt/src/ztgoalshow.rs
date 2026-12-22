@@ -13,7 +13,6 @@ use openzt_detour::{
             
             MOVE_ENTITY as BFMAP_MOVE_ENTITY, TILE_TO_WORLD as BFMAP_TILE_TO_WORLD,
         },
-        bftile::SNAP_TO_EDGE as BFTILE_SNAP_TO_EDGE,
         bfuimgr::DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1,
         bfunit::{
             FACE_AWAY_FROM_TILE as BFUNIT_FACE_AWAY_FROM_TILE, GET_PATH_0 as BFUNIT_GET_PATH_POS,
@@ -278,8 +277,7 @@ fn cross_show_portal_if_neighbor(animal: u32) -> u32 {
         && get_from_memory::<i32>(neighbor + HABITAT_TANK_DEPTH_188) > 0
     {
         let dir = bfmap::tile_direction(dest_tile, cur_tile);
-        let mut snapped = [0i32; 3];
-        unsafe { BFTILE_SNAP_TO_EDGE.hooked()(snapped.as_mut_ptr() as *const u32, dir as u32) };
+        let snapped = crate::bftile::snap_to_edge(dir as u32);
         let mut world_pos = [0i32; 3];
         let map = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR) + WORLDMGR_MAP_OFFSET;
         unsafe {

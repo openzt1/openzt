@@ -19,7 +19,6 @@ use openzt_detour::generated::{
     bfconfigfile::GET_KEYS as BFCONFIGFILE_GET_KEYS,
     bfentity::GET_TILE,
     bfinifile::READ as BFINIFILE_READ,
-    bftile::IS_IN_ZOO,
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     standalone::{PLAY_SHOW_END_SOUND, PLAY_TRICK_SOUND},
     ztbuilding::{GET_UPKEEP, REMOVE_MEMBER},
@@ -313,8 +312,7 @@ pub fn get_staff_list(this: *const u32) -> i32 {
 pub unsafe fn add_to_gawk_scenery_list(entity_ptr: i32) -> bool {
     if entity_ptr != 0 {
         let tile = unsafe { GET_TILE.hooked()(entity_ptr as *const u32) };
-        let in_zoo = unsafe { IS_IN_ZOO.hooked()(tile as *const u32, 1) };
-        if low_byte_bool(in_zoo) {
+        if crate::bftile::is_in_zoo(tile as u32, true) {
             gawk_scenery::push(entity_ptr as u32);
         }
     }

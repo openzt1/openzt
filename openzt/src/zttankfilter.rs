@@ -37,7 +37,7 @@
 
 use openzt_detour::generated::{
     bfentitytype::FIND_ANIM,
-    bfmap::{TILE_TO_WORLD, WORLD_TO_VIRTUAL},
+    bfmap::{TILE_TO_WORLD},
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     zoostatus::SPEND_BUILDING_UPKEEP,
@@ -865,9 +865,7 @@ pub(crate) unsafe fn verify_bubbles_position(this: u32) {
         let position = [x, y, z];
         orientation::set_world_pos(bubbles, position.as_ptr() as u32);
         let Some(map) = world_map() else { return };
-        let mut virtual_position = [0i32; 3];
-        let result = WORLD_TO_VIRTUAL.hooked()(map as *const u32, virtual_position.as_mut_ptr(), position.as_ptr());
-        let [vx, vy, vz] = get_from_memory::<[i32; 3]>(result as u32);
+        let [vx, vy, vz] = crate::bfmap::world_to_virtual(map, position);
         put(bubbles + VIRTUAL_POSITION, vx as u32);
         put(bubbles + VIRTUAL_POSITION + 4, vy as u32);
         put(bubbles + VIRTUAL_POSITION + 8, vz as u32);

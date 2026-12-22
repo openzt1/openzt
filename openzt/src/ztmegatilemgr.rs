@@ -549,11 +549,11 @@ impl ZTMegatileMgr {
 /// (`0x463e1e`) builds the shell with [`ZTMegatileMgr::construct`], and the destructor body (`0x504458`) and scalar deleting
 /// wrapper (`0x5044fd`, vtable slot 0) tear it down with [`ZTMegatileMgr::destruct`] and free the shell through `Box`.
 /// The grid itself stays vanilla-allocated (`init` builds it through `PoolAlloc`), and `destruct` frees it the same way.
-/// Every `Box` free is gated on [`MEGATILE_MGR_ALLOCATIONS`]; an unregistered pointer goes to the vanilla body through
-/// `<NAME>_DETOUR.call`.
+/// Every `Box` free is gated on [`MEGATILE_MGR_ALLOCATIONS`]; an unregistered shell came from vanilla's `operator new`
+/// and goes back through `operator delete`.
 mod megatilemgr_allocator_detours {
     use openzt_detour::generated::{
-        standalone::CREATE_ZTMEGATILE_MGR,
+        standalone::{CREATE_ZTMEGATILE_MGR, OPERATOR_DELETE},
         ztmegatilemgr::{DESTRUCTOR_0, DESTRUCTOR_1},
     };
     use openzt_detour_macro::detour_mod;
@@ -575,9 +575,6 @@ mod megatilemgr_allocator_detours {
         /// The destructor body (`0x504458`); the generator labels it `DESTRUCTOR_0`.
         #[detour(DESTRUCTOR_0)]
         unsafe extern "thiscall" fn destructor_body(this: *const u32) -> *const u32 {
-            if !MEGATILE_MGR_ALLOCATIONS.owns(this) {
-                return unsafe { DESTRUCTOR_0_DETOUR.call(this) };
-            }
             unsafe { ref_from_memory::<ZTMegatileMgr>(this) }.destruct();
             this
         }
@@ -585,12 +582,13 @@ mod megatilemgr_allocator_detours {
         /// The scalar deleting wrapper (`0x5044fd`); the generator labels it `DESTRUCTOR_1`.
         #[detour(DESTRUCTOR_1)]
         unsafe extern "thiscall" fn scalar_deleting_destructor(this: *const u32, delete_flag: u8) -> *const u32 {
-            if !MEGATILE_MGR_ALLOCATIONS.owns(this) {
-                return unsafe { DESTRUCTOR_1_DETOUR.call(this, delete_flag) };
-            }
             unsafe { ref_from_memory::<ZTMegatileMgr>(this) }.destruct();
-            if delete_flag & 1 != 0 && MEGATILE_MGR_ALLOCATIONS.release(this) {
-                drop(unsafe { Box::from_raw(this as *mut ZTMegatileMgr) });
+            if delete_flag & 1 != 0 {
+                if MEGATILE_MGR_ALLOCATIONS.release(this) {
+                    drop(unsafe { Box::from_raw(this as *mut ZTMegatileMgr) });
+                } else {
+                    unsafe { OPERATOR_DELETE.original()(this as u32) };
+                }
             }
             this
         }

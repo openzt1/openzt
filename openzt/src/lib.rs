@@ -212,6 +212,12 @@ mod game_rand;
 /// bfmap module reimplements `BFMap`'s movement rules: `getCollision`, `validateNotBlocked` and `validate`.
 mod bfmap;
 
+/// bftile module reimplements `BFTile`'s edge and unit writers and the screen-rectangle helpers beneath them.
+mod bftile;
+
+/// bfterrainimage module reimplements `BFTerrainImage::computeImageSize`.
+mod bfterrainimage;
+
 /// bfpathfinder module reimplements `BFPathFinder`'s cost, estimate and validity callbacks and `getPenultimatePos`.
 mod bfpathfinder;
 
@@ -492,6 +498,8 @@ mod zoo_init {
             ztpath::init();
             zttankfilter::init();
             bfmap::init();
+            bftile::init();
+            bfterrainimage::init();
             leaf_queries::init();
             std_containers::init();
             std_vectors::init();

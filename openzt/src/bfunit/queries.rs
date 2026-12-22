@@ -12,8 +12,7 @@
 
 use openzt_detour::generated::{
     bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS, VALIDATE_POSITION as BFENTITY_VALIDATE_POSITION},
-    bfmap::{GET_HEIGHT_ABOVE_TERRAIN as BFMAP_GET_HEIGHT_ABOVE_TERRAIN, SET_HEIGHT_ABOVE_TERRAIN as BFMAP_SET_HEIGHT_ABOVE_TERRAIN},
-    bftile::{HAS_UNIT, IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO},
+    bftile::{HAS_UNIT, IS_CLEAR_FOR_WALK_BY},
     bfunit::{
         CAN_IGNORE_BLOCKING, CHECK_ELEVATION, CLIFFS_OK, FENCES_OK, GET_COST, GET_EDGE_COST, GET_HEIGHT_ABOVE_TERRAIN, GET_MAX_HEIGHT, GET_MIN_HEIGHT, GET_PATH_COST,
         GET_TERRAIN_COST, IS_BLOCKED, IS_MAX_COST_FOR_ALL, IS_NON_PATH_STEEP, IS_SAME_TILE, IS_SNAP_TO_GROUND, SET_HEIGHT_ABOVE_TERRAIN, TILE_FILTER, VALIDATE_POSITION,
@@ -237,7 +236,7 @@ impl BFUnit {
     /// `BFUnit::isMaxCostForAll` (`0x004146d4`): outside the zoo, water for a unit that cannot swim, or a tank tile
     /// for a unit that cannot go under water.
     pub fn is_max_cost_for_all(self, tile: u32) -> bool {
-        if !low_byte_bool(unsafe { IS_IN_ZOO.hooked()(tile as *const u32, 0) }) {
+        if !crate::bftile::is_in_zoo(tile, false) {
             return true;
         }
         if !self.slot_bool(SLOT_GET_SWIMS) && tile_byte(tile, TILE_TERRAIN_FLAGS) & TERRAIN_WATER_BITS != 0 {
@@ -294,15 +293,15 @@ impl BFUnit {
     /// `BFUnit::setHeightAboveTerrain` (`0x00492a51`): moves the unit to `height` above the terrain under it.
     pub fn set_height_above_terrain(self, height: i32) {
         let mut position: [i32; 3] = self.read(POSITION);
+        crate::bfmap::set_height_above_terrain(map() as u32, position.as_mut_ptr() as u32, height);
         unsafe {
-            BFMAP_SET_HEIGHT_ABOVE_TERRAIN.hooked()(map(), position.as_mut_ptr() as *const u32, height);
             BFENTITY_SET_WORLD_POS.hooked()(self.entity_ptr(), position.as_ptr() as *const glam::IVec3);
         }
     }
 
     /// `BFUnit::getHeightAboveTerrain` (`0x00602c74`).
     pub fn get_height_above_terrain(self) -> i32 {
-        unsafe { BFMAP_GET_HEIGHT_ABOVE_TERRAIN.hooked()(map(), (self.0 + POSITION) as *const glam::IVec3) }
+        crate::bfmap::height_above_terrain(map() as u32, self.read(POSITION))
     }
 
     /// `BFUnit::checkElevation` (`0x00493e1c`): `height` is the elevation of one of the corners of `to`.

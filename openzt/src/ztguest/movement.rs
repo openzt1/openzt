@@ -14,7 +14,6 @@ use glam::i32::IVec3;
 use openzt_detour::generated::{
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     
-    bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     msvc_std_basic_string::BASIC_STRING_RANGE,
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztguest::{
@@ -273,7 +272,7 @@ impl ZTGuest {
         if BFUnit(self.0).is_same_tile(tile) {
             return 1;
         }
-        if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 0) }) {
+        if !crate::bftile::is_in_zoo(tile, false) {
             return max_cost;
         }
         let own = self.own_tile();
@@ -390,7 +389,7 @@ impl ZTGuest {
             own_open = get_from_memory::<u8>(own_habitat + 0x2c) == 0;
             own_blocks = low_byte_bool(call_slot_0(own_habitat, movement_slots::HABITAT_IS_EXHIBIT));
         }
-        if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 0) }) || !Self::tile_slot_open(tile) {
+        if !crate::bftile::is_in_zoo(tile, false) || !Self::tile_slot_open(tile) {
             return false;
         }
         let walkable = self.read::<i32>(guest_fields::TILE_FILTER_MODE) == 3

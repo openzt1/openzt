@@ -21,7 +21,6 @@ use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_DIRECTION, SET_WORLD_POS},
         bfentitytype::FIND_ANIM,
-        bfmap::WORLD_TO_VIRTUAL,
         poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
         ztbuilding::{
             ADD_USER, BUY_ITEM, CAN_ADD_USER, EMPTY_GRANDSTANDS, GET_FUN_GIFT_IF_AVAILABLE, HAS_OPEN_SLOT, REMOVE_ALL_USERS, REMOVE_ITEMS,
@@ -183,8 +182,7 @@ fn place_unit(unit: u32, position: [i32; 3], facing: u32) {
     save_to_memory(unit + UNIT_PLACING, 1u8);
     call1(unit, slots::BEFORE_PLACE, 0);
     let map = globals().ztworldmgr_ptr() as u32 + 8;
-    let mut virtual_position = [0i32; 3];
-    unsafe { WORLD_TO_VIRTUAL.hooked()(map as *const u32, virtual_position.as_mut_ptr(), position.as_ptr()) };
+    let virtual_position = crate::bfmap::world_to_virtual(map, position);
     for (index, value) in virtual_position.into_iter().enumerate() {
         save_to_memory(unit + UNIT_VIRTUAL_POS + index as u32 * 4, value);
     }

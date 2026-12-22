@@ -26,8 +26,6 @@ use glam::IVec3;
 use openzt_detour::{
     generated::{
         bfentitytype::FIND_ANIM,
-        bfmap::{WORLD_TO_TILE},
-        bftile::IS_IN_ZOO,
         gxmixer::{SET_BASE_0 as MIXER_SET_BASE, SET_BASE_1 as LINK_VECTOR_INSERT},
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         sndutil::COMPUTE_VOLUME_AND_PAN,
@@ -687,10 +685,7 @@ impl ZTBuilding {
         };
         let map = globals().ztworldmgr_ptr() as u32 + 8;
         let exit = self.slot_exit(slot);
-        let mut position = [0i32; 3];
-        unsafe { WORLD_TO_TILE.hooked()(position.as_mut_ptr(), exit.as_ptr()) };
-        // Volatile: vanilla wrote it.
-        let [x, y, _]: [i32; 3] = get_from_memory(position.as_ptr() as u32);
+        let [x, y, _] = crate::bfmap::world_to_grid(exit);
         let start = map_tile(x, y);
         if start == 0 || !is_open_water(start) {
             return 0;
@@ -718,7 +713,7 @@ impl ZTBuilding {
             for (side, back) in sides {
                 if side != 0
                     && byte(side + TILE_WATER_FLAGS) & TILE_WATER_MASK != 0
-                    && low_byte_bool(unsafe { IS_IN_ZOO.hooked()(side as *const u32, 1) })
+                    && crate::bftile::is_in_zoo(side, true)
                     && is_unoccupied(side)
                     && word(side + back) == 0
                     && !seen.contains(&side)

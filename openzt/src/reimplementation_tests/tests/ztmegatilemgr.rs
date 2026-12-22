@@ -248,7 +248,7 @@ pub(crate) fn run_megatilemgr_rust_allocation_lifecycle_test(failure_log: &mut O
                 failures.push(format!("{label}: real {:02x?}, port {:02x?}", &real[range.clone()], &rust[range]));
             }
         }
-        unsafe { gen_ztmegatilemgr::DESTRUCTOR_1.original()(real_ptr, 1) };
+        unsafe { gen_ztmegatilemgr::DESTRUCTOR_1.vanilla()(real_ptr, 1) };
     }
     unsafe { &*(rust_ptr as *const ZTMegatileMgr) }.destruct();
     drop(unsafe { Box::from_raw(rust_ptr as *mut ZTMegatileMgr) });
@@ -289,7 +289,7 @@ pub(crate) fn run_megatilemgr_destruct_matches_real_test(failure_log: &mut Optio
     let rust_ptr = build();
 
     let before = megatile_live_support::pool_freelist_lengths(16);
-    unsafe { gen_ztmegatilemgr::DESTRUCTOR_0.original()(real_ptr as *const u32) };
+    unsafe { gen_ztmegatilemgr::DESTRUCTOR_0.vanilla()(real_ptr as *const u32) };
     let after_real = megatile_live_support::pool_freelist_lengths(16);
     unsafe { &*rust_ptr }.destruct();
     let after_port = megatile_live_support::pool_freelist_lengths(16);

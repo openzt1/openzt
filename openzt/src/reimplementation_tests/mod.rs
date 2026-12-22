@@ -209,6 +209,8 @@ pub fn init() {
         crate::ztpath::init();
         crate::zttankfilter::init();
         crate::bfmap::init();
+        crate::bftile::init();
+        crate::bfterrainimage::init();
         crate::leaf_queries::init();
         crate::std_containers::init();
         crate::std_vectors::init();

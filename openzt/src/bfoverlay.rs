@@ -17,7 +17,7 @@
 
 use openzt_detour::{
     generated::{
-        bfmap::{ADD_OVERLAY, ADD_SHADOW, REMOVE_OVERLAY, REMOVE_SHADOW},
+        bfmap::{ADD_SHADOW, REMOVE_SHADOW},
         bfoverlay::{ADD_TO_MAP, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, LOAD, REMOVE_FROM_MAP, SAVE},
         standalone::OPERATOR_DELETE,
     },
@@ -72,7 +72,7 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
             create_name(this);
         }
         let Some(map) = world_map() else { return false };
-        low_byte_bool(ADD_SHADOW.hooked()(map as *const u32, this as *const u32)) && low_byte_bool(ADD_OVERLAY.hooked()(map as *const u32, this as i32))
+        low_byte_bool(ADD_SHADOW.hooked()(map as *const u32, this as *const u32)) && crate::bfmap::add_overlay(map, this)
     }
 }
 
@@ -80,7 +80,7 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
 pub(crate) unsafe fn remove_from_map(this: u32) {
     let Some(map) = world_map() else { return };
     unsafe {
-        REMOVE_OVERLAY.hooked()(map as *const u32, this as *const i32);
+        crate::bfmap::remove_overlay(map, this);
         REMOVE_SHADOW.hooked()(map as *const u32, this);
     }
 }

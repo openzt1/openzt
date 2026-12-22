@@ -28,7 +28,6 @@ use openzt_detour::{
     bfcoggoal::SET as BFCOGGOAL_SET,
     bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE, INIT_STATUS_VARS as BFENTITY_INIT_STATUS_VARS, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
     
-    bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     bfapp::LOAD_STRING,
     bfentity::{CREATE_NAME as BFENTITY_CREATE_NAME, SET_BS},
     bfentitytype::GET_UNIT_COUNT,
@@ -1195,7 +1194,7 @@ impl ZTUnit {
         }
         if game_rand() % 15 == 0 {
             let tile = self.tile();
-            if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 1) }) {
+            if !crate::bftile::is_in_zoo(tile, true) {
                 self.set_is_removed(1);
                 BFUnit(self.0).update_goals();
                 return;

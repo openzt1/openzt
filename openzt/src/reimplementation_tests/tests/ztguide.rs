@@ -491,7 +491,7 @@ pub(crate) fn run_ztguide_tile_filter_live_test(failure_log: &mut Option<std::fs
                 for flag in [false, true] {
                     check(format!("guide at {position:?}, tile ({x},{y}), flag {flag}"), tile, flag, &mut failures);
                 }
-                if in_zoo_tile == 0 && unsafe { openzt_detour::generated::bftile::IS_IN_ZOO.original()(tile as *const u32, 0) } & 0xff != 0 {
+                if in_zoo_tile == 0 && unsafe { openzt_detour::generated::bftile::IS_IN_ZOO.vanilla()(tile as *const u32, 0) } & 0xff != 0 {
                     in_zoo_tile = tile;
                 }
             }

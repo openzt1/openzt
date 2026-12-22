@@ -19,7 +19,6 @@ use openzt_detour::generated::{
     bfcoggoal::SET_ID as COG_GOAL_SET_ID,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     
-    bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     ztguide::{
         ADD_GUEST, CLEAR_GOAL, DO_CONDITIONALS, FENCES_OK, F_ROUTINE, F_VAROUTINE, GET_HAB_FROM_VA, GET_NEEDIEST_VA, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST,
         INIT_STATUS_VARS, IS_SPEAKING, LOAD, RELEASE_GUESTS, REMOVE_FROM_MAP, REMOVE_GUEST, SAVE, TILE_FILTER, TRIGGER_NEARBY_GUESTS, UPDATE_GOALS,
@@ -561,7 +560,7 @@ impl ZTGuide {
     /// `+0x83`) or, with `flag` set, the guide's own tile lacks it, and has an open entity slot.
     pub fn tile_filter(self, tile: u32, flag: bool) -> bool {
         let own_tile = unsafe { BFENTITY_GET_TILE.hooked()(self.0 as *const u32) } as u32;
-        if tile == 0 || !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.original()(tile as *const u32, 0) }) {
+        if tile == 0 || !crate::bftile::is_in_zoo(tile, false) {
             return false;
         }
         let passes = (flag && get_from_memory::<u8>(own_tile + tile_offsets::FLAGS_83) & 0x8 == 0)

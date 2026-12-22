@@ -4,7 +4,7 @@ use getset::Getters;
 use glam::i32::IVec3;
 use openzt_detour::generated::{
     bfcategory::GET_VALUE,
-    bfmap::{ADJUST_CELL, CLEAR_TILE_TERRAIN, PAINT_CELL, SAVE_TILE_TERRAIN, SET_SELECTION, VALIDATE_TILES},
+    bfmap::{ADJUST_CELL, PAINT_CELL, SAVE_TILE_TERRAIN, SET_SELECTION, VALIDATE_TILES},
     bfuimgr::{CONFIRM_DIALOG_1, DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     bfentity::SET_WORLD_POS,
     bfworldmgr::{ADD_TRANSIENT, FIND_TYPES, GET_ENTITY, GET_ENTITY_REVERSE},
@@ -20,7 +20,6 @@ use openzt_detour::generated::{
     ztui_tankmodify::FETCH_VALUES_FROM_TANK,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     
-    bftile::SNAP_TO_EDGE,
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     zttankexhibit::{
         CONSTRUCTOR as ZTTANKEXHIBIT_CONSTRUCTOR, DESTRUCTOR_0 as ZTTANKEXHIBIT_DESTRUCTOR_0,
@@ -540,9 +539,7 @@ impl ZTTankExhibit {
     /// edge facing that direction.
     fn snapped_edge(from_tile: u32, to_tile: u32) -> IVec3 {
         let direction = bfmap::tile_direction(from_tile, to_tile);
-        let mut snapped = [0i32; 3];
-        unsafe { SNAP_TO_EDGE.original()(snapped.as_mut_ptr() as *const u32, direction as u32) };
-        IVec3::new(snapped[0], snapped[1], snapped[2])
+        IVec3::from_array(crate::bftile::snap_to_edge(direction as u32))
     }
 
     /// Ports `ZTTankExhibit::getPlatformPos` (`0x00499cfa`): the in-gate tile's centre in world space,
@@ -1983,7 +1980,7 @@ impl ZTTankExhibit {
 
         let mapview = unsafe { GET_MAPVIEW.original()() } as u32;
         if !crate::leaf_queries::has_undo_action(mapview, 3, 0) {
-            unsafe { CLEAR_TILE_TERRAIN.original()(map, 1) };
+            crate::bfmap::clear_tile_terrain(map as u32, true);
         }
         let mapview = unsafe { GET_MAPVIEW.original()() } as u32;
         if get_from_memory::<u8>(mapview + MAPVIEW_SHOW_EDIT_OFFSET) == 0 {

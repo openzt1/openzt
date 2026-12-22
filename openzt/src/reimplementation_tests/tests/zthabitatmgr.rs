@@ -9022,7 +9022,7 @@ pub(crate) fn run_zthabitatmgr_entity_about_to_be_placed_smoke_live_test(failure
             continue;
         }
         let mut tile_xyz = [0i32; 3];
-        unsafe { WORLD_TO_TILE.original()(tile_xyz.as_mut_ptr() as *const i32, (entity_ptr + 0x114) as *const i32) };
+        unsafe { WORLD_TO_TILE.vanilla()(tile_xyz.as_mut_ptr() as *const i32, (entity_ptr + 0x114) as *const i32) };
         let habitat_ptr = habitat_mgr.get_habitat_ptr(tile_xyz[0], tile_xyz[1]);
         if habitat_ptr == 0 {
             continue;
@@ -9069,7 +9069,7 @@ pub(crate) fn run_zthabitatmgr_entity_placed_smoke_live_test(failure_log: &mut O
             continue;
         }
         let mut tile_xyz = [0i32; 3];
-        unsafe { WORLD_TO_TILE.original()(tile_xyz.as_mut_ptr() as *const i32, (entity_ptr + 0x114) as *const i32) };
+        unsafe { WORLD_TO_TILE.vanilla()(tile_xyz.as_mut_ptr() as *const i32, (entity_ptr + 0x114) as *const i32) };
         let (tile_x, tile_y) = (tile_xyz[0], tile_xyz[1]);
         if tile_x < 0 || tile_y < 0 || tile_x as u32 >= world_mgr.map_x_size || tile_y as u32 >= world_mgr.map_y_size {
             continue;
@@ -12534,7 +12534,7 @@ fn find_va_fixture(tile_count: usize, detached: &[u32]) -> Option<(u32, Vec<u32>
         let tiles: Vec<u32> = walk_tile_list(*habitat.owned_tiles_ptr())
             .map(|node| get_from_memory::<u32>(node + 0x8))
             .filter(|&t| t != 0)
-            .filter(|&t| unsafe { openzt_detour::generated::bftile::IS_IN_ZOO.original()(t as *const u32, 1) } & 0xff != 0)
+            .filter(|&t| unsafe { openzt_detour::generated::bftile::IS_IN_ZOO.vanilla()(t as *const u32, 1) } & 0xff != 0)
             .filter(|&t| tile_cell_slots(t).iter().all(|&s| s == 0) && !referenced.contains(&t))
             .filter(|&t| {
                 [0u32, 2, 4, 6].iter().all(|&dir| {
@@ -14712,7 +14712,7 @@ pub(crate) fn run_habitat_create_viewing_areas_matches_real_live_test(failure_lo
         let probe = habitat
             .edge_tiles(2)
             .into_iter()
-            .find(|&t| unsafe { openzt_detour::generated::bftile::IS_IN_ZOO.original()(t as *const u32, 1) } & 0xff != 0);
+            .find(|&t| unsafe { openzt_detour::generated::bftile::IS_IN_ZOO.vanilla()(t as *const u32, 1) } & 0xff != 0);
         let saved_flags = probe.map(|t| (t, get_from_memory::<u8>(t + 0x83)));
         if let Some((t, flags)) = saved_flags {
             save_to_memory::<u8>(t + 0x83, flags | 8);

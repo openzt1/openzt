@@ -41,8 +41,8 @@ use openzt_detour::{
     generated::{
         bfcategory::GET_VALUE as CATEGORY_GET_VALUE,
         bfentitytype::FIND_ANIM,
-        bfmap::{ADD_EDGE as MAP_ADD_EDGE, GET_ALL_NEIGHBORS as MAP_GET_ALL_NEIGHBORS, REMOVE_EDGE as MAP_REMOVE_EDGE, TILE_TO_WORLD, WORLD_TO_VIRTUAL},
-        bftile::{IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO, SNAP_TO_EDGE},
+        bfmap::{ADD_EDGE as MAP_ADD_EDGE, GET_ALL_NEIGHBORS as MAP_GET_ALL_NEIGHBORS, TILE_TO_WORLD},
+        bftile::{IS_CLEAR_FOR_WALK_BY},
         dx8sound::CONSTRUCTOR as SOUND_CONSTRUCTOR,
         gxmixer::SET_BASE_0 as MIXER_SET_BASE,
         standalone::OPERATOR_DELETE,
@@ -754,7 +754,7 @@ pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
     let Some(map) = world_map() else { return };
     unsafe {
         let rotation = word(this + ROTATION);
-        MAP_REMOVE_EDGE.original()(map as *const u32, this as i32);
+        crate::bfmap::remove_edge(map, this);
         if !keep_contents {
             let tile = get_tile(this);
             if tile != 0 {
@@ -896,8 +896,7 @@ pub(crate) unsafe fn jump_tile_edge(this: u32) {
             return;
         }
         let facing = if rotation == NO_ROTATION { NO_ROTATION } else { rotation.wrapping_sub(4) & 7 };
-        let mut snapped = [0i32; 3];
-        SNAP_TO_EDGE.original()(snapped.as_mut_ptr() as *const u32, facing);
+        let snapped = crate::bftile::snap_to_edge(facing);
         let mut world = [0i32; 3];
         TILE_TO_WORLD.hooked()(map as *const u32, world.as_mut_ptr(), (neighbour + TILE_X) as *const i32, snapped.as_ptr());
         let habitat = ztscenery::habitat_at(tile);
@@ -907,8 +906,7 @@ pub(crate) unsafe fn jump_tile_edge(this: u32) {
             save_to_memory(habitat + HABITAT_GATE_TILE, neighbour);
         }
         call_slot_u32(this, VTABLE_REMOVE_FROM_MAP, 0);
-        let mut virtual_position = [0i32; 3];
-        WORLD_TO_VIRTUAL.hooked()(map as *const u32, virtual_position.as_mut_ptr(), world.as_ptr());
+        let virtual_position = crate::bfmap::world_to_virtual(map, world);
         save_to_memory(this + VIRTUAL_POSITION, virtual_position);
         orientation::set_world_pos(this, world.as_ptr() as u32);
         save_to_memory(this + ROTATION, facing);
@@ -931,7 +929,7 @@ fn is_wet(tile: u32) -> bool {
 unsafe fn tick_deterioration(this: u32, step: u32) -> bool {
     unsafe {
         let tile = get_tile(this);
-        if tile == 0 || !low_byte_bool(IS_IN_ZOO.hooked()(tile as *const u32, 1)) {
+        if tile == 0 || !crate::bftile::is_in_zoo(tile, true) {
             return true;
         }
         let Some(entity_type) = fence_type(this) else { return true };

@@ -3,12 +3,7 @@ use crate::util::{function_at, virtual_method};
 use openzt_detour::generated::{
         bfcategory::GET_VALUE as BFCATEGORY_GET_VALUE,
         bfentity::{DIR_TO_SET as BFENTITY_DIR_TO_SET, GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS
-    },bfmap::{WORLD_TO_TILE, WORLD_TO_VIRTUAL},
-        bftile::{
-            ADD_EDGE as BFTILE_ADD_EDGE, 
-            IS_IN_ZOO as BFTILE_IS_IN_ZOO, REMOVE_EDGE as BFTILE_REMOVE_EDGE, SNAP_TO_EDGE,
-        },
-        bfuimgr::DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1,
+    },bfuimgr::DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1,
         bfworldmgr::{ADD_ENTITY as BFWORLDMGR_ADD_ENTITY, GET_TYPE as BFWORLDMGR_GET_TYPE, REMOVE_ENTITY as BFWORLDMGR_REMOVE_ENTITY, VERIFY_ENTITY_0 as BFWORLDMGR_VERIFY_ENTITY_0},
         msvc_std_vectorbyte::VECTORBYTE,
         ztshowmgr::GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO,
@@ -1513,7 +1508,7 @@ impl ZTHabitatMgr {
         } else {
             (tile_2_ptr, tile_3_ptr)
         };
-        while !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.original()(cand_b as *const u32, 1) }) {
+        while !crate::bftile::is_in_zoo(cand_b, true) {
             self.get_next_fence_pair(habitat_ptr, &mut cand_a, &mut cand_b, false);
         }
 
@@ -1803,7 +1798,7 @@ impl ZTHabitatMgr {
             if tile_b_ptr == 0 {
                 continue;
             }
-            if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.original()(tile_b_ptr as *const u32, 1) }) {
+            if !crate::bftile::is_in_zoo(tile_b_ptr, true) {
                 continue;
             }
             let tile_b = get_from_memory::<BFTile>(tile_b_ptr);
@@ -1996,10 +1991,10 @@ impl ZTHabitatMgr {
 
         if status == 0 {
             if fence_b != 0 && dir_ba != -1 {
-                unsafe { BFTILE_REMOVE_EDGE.original()(tile_b_ptr as *const u32, dir_ba as *const u32) };
+                crate::bftile::remove_edge(tile_b_ptr, dir_ba);
             }
             if fence_a != 0 && opp_dir != -1 {
-                unsafe { BFTILE_REMOVE_EDGE.original()(tile_a_ptr as *const u32, opp_dir as *const u32) };
+                crate::bftile::remove_edge(tile_a_ptr, opp_dir);
             }
 
             let cost_forward = if keeper_ptr != 0 {
@@ -2018,10 +2013,10 @@ impl ZTHabitatMgr {
             }
 
             if fence_b != 0 && dir_ba != -1 {
-                unsafe { BFTILE_ADD_EDGE.original()(tile_b_ptr as *const u32, fence_b as *const u32, dir_ba as u32) };
+                crate::bftile::add_edge(tile_b_ptr, fence_b, dir_ba);
             }
             if fence_a != 0 && opp_dir != -1 {
-                unsafe { BFTILE_ADD_EDGE.original()(tile_a_ptr as *const u32, fence_a as *const u32, opp_dir as u32) };
+                crate::bftile::add_edge(tile_a_ptr, fence_a, opp_dir);
             }
 
             if max_cost < infinite_cost - 1 {
@@ -2139,7 +2134,7 @@ impl ZTHabitatMgr {
                 // `hab_a` outside and `hab_b` inside: real vanilla jumps past the "found" flag.
             }
 
-            if !check_in_zoo || low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.original()(*cand_b as *const u32, 0) }) {
+            if !check_in_zoo || crate::bftile::is_in_zoo(*cand_b, false) {
                 return found_flag;
             }
         }
@@ -2380,8 +2375,7 @@ impl ZTHabitatMgr {
             opposite
         };
 
-        let mut snapped = [0i32; 3];
-        unsafe { SNAP_TO_EDGE.original()(snapped.as_mut_ptr() as *const u32, direction) };
+        let snapped = crate::bftile::snap_to_edge(direction);
         let world_pos = world.tile_to_world(neighbour_tile.pos, IVec3::new(snapped[0], snapped[1], snapped[2]));
 
         let entity_type_ptr: u32 = get_from_memory(fence_ptr + 0x128);
@@ -2414,10 +2408,7 @@ impl ZTHabitatMgr {
         };
         crate::gxmixer::set_set(gxmixer_ptr, set_index, flip as u8);
 
-        let mut virtual_pos = [0i32; 3];
-        unsafe {
-            WORLD_TO_VIRTUAL.original()(world_map_ptr as *const u32, virtual_pos.as_mut_ptr() as *const i32, &world_pos as *const IVec3 as *const i32)
-        };
+        let virtual_pos = crate::bfmap::world_to_virtual(world_map_ptr, world_pos.to_array());
         save_to_memory(new_fence_ptr + 0xb4, virtual_pos[0]);
         save_to_memory(new_fence_ptr + 0xb8, virtual_pos[1]);
         save_to_memory(new_fence_ptr + 0xbc, virtual_pos[2]);
@@ -2631,8 +2622,7 @@ impl ZTHabitatMgr {
     /// the entity's own `pos` field (`entity_ptr + 0x114`, [`crate::ztworldmgr::BFEntity::pos`]) rather
     /// than via [`BFENTITY_GET_TILE`] - the entity has no tile assigned yet at this point.
     pub fn entity_about_to_be_placed(&self, entity_ptr: u32) {
-        let mut tile_xyz = [0i32; 3];
-        unsafe { WORLD_TO_TILE.original()(tile_xyz.as_mut_ptr() as *const i32, (entity_ptr + 0x114) as *const i32) };
+        let tile_xyz = crate::bfmap::world_to_grid(get_from_memory(entity_ptr + 0x114));
         let habitat_ptr = self.get_habitat_ptr(tile_xyz[0], tile_xyz[1]);
         if habitat_ptr == 0 {
             return;
@@ -2663,8 +2653,7 @@ impl ZTHabitatMgr {
     /// arguments - re-derived from this call site's own `.asm` push order independently of
     /// `entity_removed`'s, not assumed symmetric.
     pub fn entity_placed(&self, entity_ptr: u32) {
-        let mut tile_xyz = [0i32; 3];
-        unsafe { WORLD_TO_TILE.original()(tile_xyz.as_mut_ptr() as *const i32, (entity_ptr + 0x114) as *const i32) };
+        let tile_xyz = crate::bfmap::world_to_grid(get_from_memory(entity_ptr + 0x114));
         let (tile_x, tile_y) = (tile_xyz[0], tile_xyz[1]);
         let world_mgr = globals().ztworldmgr();
         if tile_x < 0 || tile_y < 0 || tile_x as u32 >= world_mgr.map_x_size || tile_y as u32 >= world_mgr.map_y_size {
@@ -3986,7 +3975,7 @@ impl ZTHabitatMgr {
             if habitat_ptr == 0 || get_from_memory::<u8>(habitat_ptr + 0x2c) == 0 {
                 continue;
             }
-            if low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.original()(second as *const u32, 1) }) {
+            if crate::bftile::is_in_zoo(second, true) {
                 return if first == 0 { defaults } else { (first, second, first) };
             }
         }
@@ -4486,7 +4475,7 @@ impl ZTHabitatMgr {
             if tile_ptr == 0 {
                 continue;
             }
-            if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.original()(tile_ptr as *const u32, 0) }) {
+            if !crate::bftile::is_in_zoo(tile_ptr, false) {
                 continue;
             }
             let existing: u8 = get_from_memory(tile_ptr + 0x83);

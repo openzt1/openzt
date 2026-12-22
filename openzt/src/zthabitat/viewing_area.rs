@@ -18,7 +18,6 @@
 use crate::bfmap;
 use crate::util::function_at;
 use openzt_detour::generated::{
-    bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     ztviewingarea::{
         ADD_TILE, CLEAR_TILE_OF_VA, CONSTRUCTOR, CREATE_OA, DESTRUCTOR, GET_EWEXTENT, GET_NSEXTENT, HAS_OA, RECALCULATE_CHARACTERISTICS, REMOVE_TILE,
         UPDATE_AMBIENTS,
@@ -439,7 +438,7 @@ pub fn construct(viewing_area: u32, habitat: u32, seed_tile: u32) {
         save_to_memory(viewing_area + offset, 0u32);
     }
     save_to_memory(viewing_area + OFFSET_CHARACTERISTICS_DIRTY, 1u8);
-    if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.original()(seed_tile as *const u32, 1) }) {
+    if !crate::bftile::is_in_zoo(seed_tile, true) {
         return;
     }
     add_tile(viewing_area, seed_tile);
@@ -578,7 +577,7 @@ pub fn clear_tile_of_va(viewing_area: u32, tile: u32) {
 /// tile vector, then for each of the eight directions walks up to three steps from the tile looking for a
 /// tile owned by this viewing area's habitat and records this viewing area in the tile's grid cell slot.
 pub fn add_tile(viewing_area: u32, tile: u32) {
-    if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.original()(tile as *const u32, 1) }) {
+    if !crate::bftile::is_in_zoo(tile, true) {
         return;
     }
     push_word(viewing_area + OFFSET_TILES_BEGIN, tile, free_event_vector_buffer);

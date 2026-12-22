@@ -18,7 +18,6 @@ use openzt_detour::{
             SET_BS as BFENTITY_SET_BS,
         },
         bfmap::{CAN_ADD_ENTITY as BFMAP_CAN_ADD_ENTITY, TILE_TO_WORLD as BFMAP_TILE_TO_WORLD},
-        bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
         bfunit::{
             GET_PATH_0 as BFUNIT_GET_PATH_POS, GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_0 as BFUNIT_GO_TO_DEST_NAMED,
             GO_TO_DEST_1 as BFUNIT_GO_TO_DEST_MOVING, TELEPORT as BFUNIT_TELEPORT,
@@ -516,7 +515,7 @@ impl WaterGoal {
             let world_mgr: u32 = get_from_memory(base() + RVA_GLOBAL_ZTWORLDMGR);
             let mut tile = map_tile_at(world_mgr + MAP_OFFSET_IN_WORLDMGR, tx, ty);
             if tile != 0 {
-                while low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 1) })
+                while crate::bftile::is_in_zoo(tile, true)
                     && (get_from_memory::<u8>(tile + TILE_WATER_FLAGS) & 0x3) != 0
                 {
                     tx += 1;
@@ -527,7 +526,7 @@ impl WaterGoal {
                     }
                 }
                 if tile != 0
-                    && low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 1) })
+                    && crate::bftile::is_in_zoo(tile, true)
                     && (get_from_memory::<u8>(tile + TILE_WATER_FLAGS) & 0x3) == 0
                     && unsafe { BFUNIT_GET_PATH_TILE.hooked()(self.zt_unit() as *const u32, tile as *const u32, false) }
                 {

@@ -12,7 +12,6 @@ use openzt_detour::generated::{
     bfaimgr::{LOAD as BFAIMGR_LOAD, SAVE as BFAIMGR_SAVE},
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     bfmap::{LOAD as BFMAP_LOAD, SAVE as BFMAP_SAVE, VALIDATE_TILES as BFMAP_VALIDATE_TILES},
-    bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     bfworldmgr::{
         CLEAR as BFWORLDMGR_CLEAR, INIT_AFTER_LOAD as BFWORLDMGR_INIT_AFTER_LOAD, LOAD as BFWORLDMGR_LOAD, SAVE as BFWORLDMGR_SAVE,
         SET_MAP_DIMENSIONS as BFWORLDMGR_SET_MAP_DIMENSIONS,
@@ -371,7 +370,7 @@ pub(crate) unsafe fn prune_gawk_scenery() {
             return true;
         }
         let tile = unsafe { BFENTITY_GET_TILE.hooked()(entity as *const u32) } as u32;
-        let in_zoo = low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.hooked()(tile as *const u32, 1) });
+        let in_zoo = crate::bftile::is_in_zoo(tile, true);
         let flags: u8 = get_from_memory(tile + BFTILE_FLAGS_0X85_OFFSET);
         in_zoo && (flags & BFTILE_EXTERIOR_FLAG_MASK) == 0
     });

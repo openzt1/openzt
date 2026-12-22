@@ -9,7 +9,7 @@ use crate::game_rand::next as lcg_next;
 use openzt_detour::{
     generated::{
         
-        bftile::{IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO},
+        bftile::{IS_CLEAR_FOR_WALK_BY},
         ztgoalbuilding::{COMPLETE as BUILDING_COMPLETE, CONSTRUCTOR as BUILDING_CONSTRUCTOR, GET_TYPE as BUILDING_GET_TYPE},
         ztgoalbuildingdo::{
             CHECK_DONE as DO_CHECK_DONE, COMPLETE as DO_COMPLETE, CONSTRUCTOR as DO_CONSTRUCTOR, DECIDE as DO_DECIDE, GET_TYPE as DO_GET_TYPE,
@@ -525,7 +525,7 @@ impl BuildingGoal {
                     let cost = call_unit_2(self.zt_unit(), UNIT_SLOT_GET_MOVE_COST, unit_tile, dir as u32) as i32;
                     let max_cost: i32 = get_from_memory(base() + RVA_MAX_PATH_COST);
                     let basic_ok = cost < max_cost
-                        && low_byte_bool(unsafe { IS_IN_ZOO.hooked()(target_tile as *const u32, 0) })
+                        && crate::bftile::is_in_zoo(target_tile, false)
                         && unsafe { IS_CLEAR_FOR_WALK_BY.hooked()(target_tile as *const u32, self.zt_unit() as *const u32) };
                     if !basic_ok {
                         blocked = true;

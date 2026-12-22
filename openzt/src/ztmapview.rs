@@ -123,13 +123,6 @@ impl BFTile {
             16 * val / 64
         }
 
-        // Helper function for negative scaling with proper rounding
-        // Equivalent to: ((((-16 * val) >> 31) & 0x3F) - 16 * val) >> 6
-        fn negative_scale_and_divide(val: i32) -> i32 {
-            let neg_scaled = -16 * val;
-            ((neg_scaled >> 31) & (0x3f + neg_scaled)) >> 6
-        }
-
         let x = pos.x;
         let y = pos.y;
 
@@ -151,7 +144,7 @@ impl BFTile {
                 }
             }
 
-            0x5 => negative_scale_and_divide(x),
+            0x5 => scale_and_divide(-x),
 
             0x10 => {
                 if 64 - x >= y {
@@ -191,7 +184,7 @@ impl BFTile {
                 }
             }
 
-            0x41 => negative_scale_and_divide(y),
+            0x41 => scale_and_divide(-y),
 
             0x44 => {
                 if x >= y {
@@ -206,7 +199,7 @@ impl BFTile {
                 if 64 - x >= y {
                     0
                 } else {
-                    negative_scale_and_divide(x) - scale_and_divide(y) + 16
+                    scale_and_divide(-x) - scale_and_divide(y) + 16
                 }
             }
 

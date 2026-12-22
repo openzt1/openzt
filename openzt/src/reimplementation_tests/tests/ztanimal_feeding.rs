@@ -733,7 +733,7 @@ pub(crate) fn run_ztanimal_change_to_dirt_live_test(failure_log: &mut Option<std
     let restore = |saved: &[u8]| unsafe { std::ptr::copy_nonoverlapping(saved.as_ptr(), tiles as *mut u8, bytes) };
     let selection = || {
         let (mut x, mut y, mut flag) = (0i32, 0i32, 0u32);
-        unsafe { openzt_detour::generated::bfmap::GET_SELECTION.original()(map as *const u32, &mut x, &mut y, &mut flag) };
+        unsafe { openzt_detour::generated::bfmap::GET_SELECTION.vanilla()(map as *const u32, &mut x, &mut y, &mut flag) };
         (x, y, flag)
     };
     let original = read_tiles();

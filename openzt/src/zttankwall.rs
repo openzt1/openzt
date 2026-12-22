@@ -34,7 +34,6 @@ use std::ffi::CStr;
 use openzt_detour::{
     generated::{
         bfentitytype::FIND_ANIM,
-        bfmap::WORLD_TO_VIRTUAL,
         gxmixer::{CONSTRUCTOR as MIXER_CONSTRUCTOR, SET_BASE_0 as MIXER_SET_BASE},
         standalone::{OPERATOR_DELETE, SET_NEEDS_ORDER_RECALCULATE},
         zttankexhibit::UPDATE_TANK_INFO,
@@ -386,8 +385,7 @@ pub(crate) unsafe fn set_images(this: u32) {
         top = top.wrapping_add(TILE_HEIGHT);
         push_record(this, record(top, MIXER_LADDER));
         let Some(map) = world_map() else { return };
-        let mut virtual_position = [0i32; 3];
-        WORLD_TO_VIRTUAL.hooked()(map as *const u32, virtual_position.as_mut_ptr(), [x, y, top].as_ptr());
+        let virtual_position = crate::bfmap::world_to_virtual(map, [x, y, top]);
         save_to_memory(this + PLATFORM_VIRTUAL_POSITION, virtual_position);
     }
 }

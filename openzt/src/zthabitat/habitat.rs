@@ -11,7 +11,7 @@ use openzt_detour::generated::{
         bfworldmgr::VERIFY_ENTITY_0 as BFWORLDMGR_VERIFY_ENTITY_0,
         bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE},
         bftile::{
-            IS_IN_ZOO as BFTILE_IS_IN_ZOO, VALIDATE_POSITIONS as BFTILE_VALIDATE_POSITIONS,
+            VALIDATE_POSITIONS as BFTILE_VALIDATE_POSITIONS,
         },
         msvc_std_vectorbyte::VECTORBYTE,
         bfworldmgr::GET_TYPE as BFWORLDMGR_GET_TYPE,
@@ -7876,7 +7876,7 @@ impl ZTHabitat {
     ///
     /// Must only be called on a live `ZTHabitat` reference, same precondition as [`Self::get_attractiveness`].
     pub fn path_placed(&self, tile_ptr: u32) {
-        if unsafe { BFTILE_IS_IN_ZOO.original()(tile_ptr as *const u32, 1) } == 0 {
+        if !crate::bftile::is_in_zoo(tile_ptr, true) {
             return;
         }
 
