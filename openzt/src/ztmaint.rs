@@ -8,9 +8,7 @@
 //! nodes come from vanilla's allocator (`ZTMaintTaskPool::listen`); this module frees them only through the same
 //! paths vanilla uses (`operator_delete` for a task, the 12-byte small-block freelist for a list node).
 //!
-//! The constructor and destructors stay vanilla: the constructor builds the task-availability bit vector through
-//! vanilla's `vector<bool>` helpers (`0x4c5e75` and friends, not in `generated.rs`), and the destructor frees that
-//! vector through the small-block freelist. Neither is hot, and a Rust copy would only duplicate them.
+//! The destructors stay vanilla: they free the task-availability bit vector through the small-block freelist.
 //!
 //! `ZTMaint::doConditionals` (`0x439c6e`, a bare 5-byte `JMP ZTStaff::doConditionals`) and
 //! `getRandomAssignedHabitat` (`0x4a95c9`, `XOR EAX,EAX; RET`, 3 bytes, referenced only by the vtable) are too short
@@ -27,7 +25,7 @@ use openzt_detour::generated::{
     ztguest::F_ROUTINE,
     zthabitat::GET_NUM_ANIMALS_0 as ZTHABITAT_GET_NUM_ANIMALS,
     ztmaint::{
-        FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, INIT_STATUS_VARS, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE, LOAD,
+        CONSTRUCTOR, FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, INIT_STATUS_VARS, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE, LOAD,
         REMOVE_FROM_MAP, SAVE, SET_NEW_TASK, UPDATE, UPDATE_GOALS,
     },
     ztmainttaskpool::{CLEAR, GET_EVENTS, LISTEN},
@@ -36,6 +34,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::bfmap;
+use crate::std_vectors;
 use crate::{
     bfunit::BFUnit,
     globals::get_module_base,
@@ -78,6 +77,9 @@ pub const TASK_BITS_CAPACITY_OFFSET: u32 = 0x2b8;
 pub const AVAILABLE_TASK_COUNT_OFFSET: u32 = 0x2bc;
 /// The worker's current task node (see [`task_offsets`]); null when idle.
 pub const CURRENT_TASK_OFFSET: u32 = 0x2c0;
+
+/// Task kinds a worker carries an availability bit for.
+const TASK_KIND_COUNT: u32 = 4;
 
 /// Fields of a `0x10`-byte task node, allocated by `ZTMaintTaskPool::listen`.
 pub mod task_offsets {
@@ -265,6 +267,31 @@ pub struct ZTMaint(pub u32);
 
 #[allow(dead_code)]
 impl ZTMaint {
+    /// `ZTMaint::ZTMaint` (`0x004c5ecf`): `ZTStaff`'s constructor over `staff_type`, the own fields and vtable, no
+    /// target tile, then a bit per task kind, set for each kind the type allows. Returns `this`.
+    pub fn construct(self, staff_type: u32) -> u32 {
+        ZTStaff(self.0).construct(staff_type);
+        save_to_memory(self.0 + FIELD_0X294_OFFSET, 2u32);
+        save_to_memory(self.0 + FIELD_0X298_OFFSET, 2u32);
+        save_to_memory(self.0 + FIELD_0X2A4_OFFSET, 0u8);
+        for offset in (TASK_BITS_BEGIN_OFFSET..=TASK_BITS_CAPACITY_OFFSET).step_by(4) {
+            save_to_memory(self.0 + offset, 0u32);
+        }
+        self.set_current_task(0);
+        save_to_memory(self.0, base() + MAINT_VTABLE_RVA);
+        ZTStaff(self.0).set_target_tile(0, true);
+        std_vectors::bool_resize(self.0 + TASK_BITS_BEGIN_OFFSET, TASK_KIND_COUNT, false);
+        save_to_memory(self.0 + AVAILABLE_TASK_COUNT_OFFSET, 0u16);
+        for kind in 0..TASK_KIND_COUNT {
+            let available = self.is_task_available(kind);
+            self.set_task_bit(kind, available);
+            if available {
+                save_to_memory(self.0 + AVAILABLE_TASK_COUNT_OFFSET, self.available_task_count().wrapping_add(1));
+            }
+        }
+        self.0
+    }
+
     pub fn timer(self) -> i32 {
         get_from_memory(self.0 + TIMER_OFFSET)
     }
@@ -819,6 +846,11 @@ fn pool_clear(pool: u32) {
 mod maint_detours {
     use super::*;
 
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor(this: *const i32, staff_type: *const i32) -> *const i32 {
+        ZTMaint(this as u32).construct(staff_type as u32) as *const i32
+    }
+
     /// The body `ZTGuest` and `ZTMaint` share (`0x0042201e`).
     #[detour(F_ROUTINE)]
     unsafe extern "thiscall" fn f_routine(this: *const u32, done: *const bool) -> bool {
@@ -944,6 +976,10 @@ mod maint_detours {
             unsafe { super::F_ROUTINE_DETOUR.call(this as *const u32, done) }
         }
 
+        pub(crate) fn constructor(this: u32, staff_type: u32) -> u32 {
+            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const i32, staff_type as *const i32) as u32 }
+        }
+
         pub(crate) fn update(this: u32, elapsed: u32) {
             unsafe { super::UPDATE_DETOUR.call(this as *const i32, elapsed) }
         }
@@ -1021,7 +1057,7 @@ pub fn init() {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     use crate::util::function_at;
-    use openzt_detour::generated::{standalone::OPERATOR_NEW, ztmaint::CONSTRUCTOR, ztmaint::DESTRUCTOR};
+    use openzt_detour::generated::{standalone::OPERATOR_NEW, ztmaint::DESTRUCTOR};
 
     use super::{ZTMaint, MAINT_SIZE, MAINT_TYPE_TAG_RVA};
     use crate::{
@@ -1060,14 +1096,14 @@ pub(crate) mod live_support {
         ZTMaint(memory)
     }
 
-    /// A zeroed worker built by the real vanilla constructor over `maint_type`. The constructor is not detoured.
+    /// A zeroed worker built by the real vanilla constructor over `maint_type`.
     pub fn build_standalone_maint(maint_type: u32) -> ZTMaint {
         let worker = allocate_zeroed_maint();
-        unsafe { CONSTRUCTOR.original()(worker.0 as *const i32, maint_type as *const i32) };
+        real::constructor(worker.0, maint_type);
         worker
     }
 
-    /// Tears a worker down through the real scalar-deleting destructor (also not detoured).
+    /// Tears a worker down through the real scalar-deleting destructor (not detoured).
     pub fn destroy_standalone_maint(worker: ZTMaint) {
         unsafe { DESTRUCTOR.original()(worker.0 as *const i32, 1) };
     }

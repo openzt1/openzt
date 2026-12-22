@@ -282,12 +282,8 @@ mod names {
     pub(super) const KEY_TITLE_RVA: u32 = 0x0023_f568;
 }
 
-/// `vector<int[3]>::resize(this, count, &fill)` (`0x4c16bb`, thiscall, `RET 8`).
-const POSITION_VECTOR_RESIZE_ADDRESS: u32 = 0x004c_16bb;
 /// `vector<vector<byte[3]>>::resize(this, count, &fill)` (`0x4c1d0c`, thiscall, `RET 8`).
 const COLOR_LIST_RESIZE_ADDRESS: u32 = 0x004c_1d0c;
-/// `vector<byte>::resize(this, count, &fill)` (`0x4c200c`, thiscall, `RET 8`).
-const BYTE_VECTOR_RESIZE_ADDRESS: u32 = 0x004c_200c;
 
 fn read_u8(address: u32) -> u8 {
     get_from_memory::<u8>(address)
@@ -557,9 +553,8 @@ unsafe fn load_slot(this: u32, config: u32, slot: u32, name: u32) {
         let entrances = int_list(config, name, rva(names::KEY_ENTRANCE_POS_RVA));
         let entrance_z = int_list(config, name, rva(names::KEY_ENTRANCE_POS_Z_RVA));
         let entrance_count = list_len(&entrances) >> 1;
-        let resize_positions: unsafe extern "thiscall" fn(u32, u32, *const u32) = function_at(POSITION_VECTOR_RESIZE_ADDRESS);
         let fill = [0u32; 3];
-        resize_positions(slot + SLOT_ENTRANCES, entrance_count, fill.as_ptr());
+        std_vectors::int3_resize(slot + SLOT_ENTRANCES, entrance_count, fill.as_ptr() as u32);
         for index in 0..entrance_count {
             let element = read_u32(slot + SLOT_ENTRANCES) + index * POSITION_SIZE;
             save_to_memory::<i32>(element, list_word(&entrances, index * 2));
@@ -592,9 +587,8 @@ unsafe fn load_draw_slots(config: u32, slot: u32, draw_section: u32) {
         save_to_memory::<u8>(slot + SLOT_HAS_DRAW_SLOTS, 1);
         let positions = int_list(config, draw_section, rva(names::KEY_DRAW_POSITIONS_RVA));
         // Vanilla sizes the vector to half the int count (not a third), so the entries past the filled ones stay zero.
-        let resize_positions: unsafe extern "thiscall" fn(u32, u32, *const u32) = function_at(POSITION_VECTOR_RESIZE_ADDRESS);
         let fill = [0u32; 3];
-        resize_positions(slot + SLOT_DRAW_POSITIONS, list_len(&positions) >> 1, fill.as_ptr());
+        std_vectors::int3_resize(slot + SLOT_DRAW_POSITIONS, list_len(&positions) >> 1, fill.as_ptr() as u32);
         for index in 0..list_len(&positions) / 3 {
             let element = read_u32(slot + SLOT_DRAW_POSITIONS) + index * POSITION_SIZE;
             for part in 0..3 {
@@ -900,9 +894,8 @@ pub(crate) unsafe fn load_color_rep_info(this: u32, config_param: u32) -> bool {
 
         let palettes = this + REPLACE_COLOR_PALETTES;
         let palette_count = read_u32(palettes + 4).wrapping_sub(read_u32(palettes)) / PALETTE_LIST_STRIDE;
-        let resize_bytes: unsafe extern "thiscall" fn(u32, u32, *const u8) = function_at(BYTE_VECTOR_RESIZE_ADDRESS);
         let zero = 0u8;
-        resize_bytes(this + COLOR_DEFAULT_PALETTE, palette_count, &zero);
+        std_vectors::byte_resize(this + COLOR_DEFAULT_PALETTE, palette_count, std::ptr::from_ref(&zero) as u32);
         for index in 0..palette_count {
             save_to_memory::<u8>(read_u32(this + COLOR_DEFAULT_PALETTE) + index, 0);
         }

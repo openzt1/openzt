@@ -52,7 +52,8 @@ use crate::globals::globals;
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::std_vectors::{
-    self, live_support, BYTE3_INSERT_N, BYTE3_SIZE, CELL_COLUMN_SIZE, CELL_SIZE, EVENT_SIZE, MIXER_LINK_SIZE, RECORD_SIZE, SLOT_SIZE, WORD_INSERT_N_4BBEA9, WORD_RESIZE, WORD_SIZE,
+    self, live_support, BYTE3_INSERT_N, BYTE3_SIZE, BYTE_RESIZE, CELL_COLUMN_SIZE, CELL_SIZE, EVENT_SIZE, INT3_RESIZE, INT3_SIZE, MIXER_LINK_SIZE, RECORD_SIZE, SLOT_SIZE,
+    WORD_INSERT_N_4BBEA9, WORD_RESIZE, WORD_SIZE,
 };
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_pool;
@@ -772,6 +773,41 @@ fn check_word_resize(failures: &mut Vec<String>) -> usize {
     cases
 }
 
+/// `vector<uchar>::resize` and `vector<int[3]>::resize`, across the 128-byte pool limit.
+fn check_small_resize(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    for size in [1u32, INT3_SIZE] {
+        for length in [0u32, 1, 3, 4, 9, 11, 33, 130] {
+            for spare in [0u32, 2, 5] {
+                for wanted in [0, 1, length.saturating_sub(1), length, length + 1, length + 2, length + spare, length + spare + 1, length * 2 + 3] {
+                    let old = class_of((length + spare) * size);
+                    let new = class_of((length + length.max(wanted.saturating_sub(length))) * size);
+                    prime(old);
+                    prime(new);
+                    compare_poles_sizes(failures, &format!("resize {length}+{spare} elements of {size} to {wanted}"), &[old, new], |pole| {
+                        let mut header = patterned(size, length, length + spare, 0x39);
+                        let value = Box::new([0x1122_3344u32, 0x5566_7788, 0x99aa_bbcc]);
+                        let (this, words, bytes) = (header.address() as *const u32, value.as_ptr(), value.as_ptr() as *const u8);
+                        match (pole, size == 1) {
+                            (Pole::Vanilla, true) => unsafe { BYTE_RESIZE.vanilla()(this, wanted, bytes) },
+                            (Pole::Vanilla, false) => unsafe { INT3_RESIZE.vanilla()(this, wanted, words) },
+                            (Pole::Port, true) => std_vectors::byte_resize(this as u32, wanted, bytes as u32),
+                            (Pole::Port, false) => std_vectors::int3_resize(this as u32, wanted, words as u32),
+                            (Pole::Hooked, true) => unsafe { BYTE_RESIZE.hooked()(this, wanted, bytes) },
+                            (Pole::Hooked, false) => unsafe { INT3_RESIZE.hooked()(this, wanted, words) },
+                        }
+                        let log = vec![header.shape(), bytes_of(&mut header), Allocator::dump(old), Allocator::dump(new)];
+                        header.release();
+                        log
+                    });
+                    cases += 1;
+                }
+            }
+        }
+    }
+    cases
+}
+
 /// The reallocating `insert(position, n, value)` of 3-byte elements, across the 128-byte pool limit.
 fn check_byte3_insert(failures: &mut Vec<String>) -> usize {
     let mut cases = 0;
@@ -1306,6 +1342,7 @@ pub(crate) fn run_std_vectors_fixture_test(failure_log: &mut Option<std::fs::Fil
         check_store(&mut failures),
         check_fill_insert(&mut failures),
         check_word_resize(&mut failures),
+        check_small_resize(&mut failures),
         check_byte3_insert(&mut failures),
         check_invalid_tile(&mut failures),
         check_records(&mut failures),

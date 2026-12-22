@@ -980,13 +980,21 @@ fn rb_erase_key(container: u32, key: u32, node_size: u32) {
         }
     }
 
-    if lower == rb_left(head) && upper == head {
+    rb_erase_range(container, lower, upper, node_size);
+}
+
+/// `_Tree::erase(first, last)` over the node iterators `first` and `last`: erasing the whole tree takes the clear path
+/// ([`rb_tree_clear`], `0x005006e2` under it), otherwise each node of the range is unlinked, freed to `PoolAlloc` and
+/// counted off.
+pub fn rb_erase_range(container: u32, mut first: u32, last: u32, node_size: u32) {
+    let head: u32 = get_from_memory(container);
+    if first == rb_left(head) && last == head {
         rb_tree_clear(container, node_size);
         return;
     }
-    while lower != upper {
-        let erased = lower;
-        lower = rb_increment(lower);
+    while first != last {
+        let erased = first;
+        first = rb_increment(first);
         let freed = rb_rebalance_for_erase(erased, head);
         free_node(freed, node_size);
         save_to_memory(container + 0x4, get_from_memory::<u32>(container + 0x4) - 1);

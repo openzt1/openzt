@@ -1160,7 +1160,7 @@ impl Kind {
                     crate::ztkeeper::live_support::real::constructor(at, ty);
                 }
                 Kind::Maint => {
-                    ztmaint::CONSTRUCTOR.original()(at as *const i32, ty as *const i32);
+                    ztmaint::CONSTRUCTOR.vanilla()(at as *const i32, ty as *const i32);
                 }
                 Kind::Guide => {
                     ztguide::CONSTRUCTOR.vanilla()(at as *const u32, ty as *const u32);

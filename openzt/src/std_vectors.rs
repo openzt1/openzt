@@ -13,7 +13,8 @@
 //! - a 20-byte element with a buffer of its own: destructor `0x00500eb1`, vector buffer release `0x0040dce2`
 //! - `insert(position, n, value)` filling spare capacity or reallocating: 1-byte `0x004128c5`, 4-byte `0x0040e344` /
 //!   `0x004bbea9`
-//! - `vector<int>::resize(n, value)` `0x004bb471`
+//! - `resize(n, value)` of `vector<int>` `0x004bb471`, `vector<uchar>` `0x004c200c` (its byte copy `0x00404c2d` is
+//!   inlined) and `vector<int[3]>` `0x004c16bb`
 //! - `vector` of 3-byte elements: the reallocating `insert(position, n, value)` `0x004c1ed6`
 //! - `vector<ZTTankWallDrawRecord>` (16 bytes): element copy `0x0044ad3b`, `push_back` `0x0044af96`
 //! - `vector<ZTBuilding::Slot>` (36 bytes): element copy constructor `0x00451fb3`, reallocating insert `0x004513c7`
@@ -24,7 +25,7 @@
 //!   `0x00504aec` / `0x0057e4c8` and the uninitialised copy and fill loops `0x00605abc` / `0x006059d3`
 //! - the 4-byte copy constructor `0x0040190a`, placement copy `0x004010b6` and range copy `0x00404a04`
 //! - `vector<bool>` (`{start word, start bit, finish word, finish bit, end word}`): `insert(position, n, value)`
-//!   `0x004c5e75` / `0x004c5bec` and the iterator's `operator+=` `0x004a9711`
+//!   `0x004c5e75` / `0x004c5bec`, `erase` `0x0060c7f5`, `begin` `0x004c5acf` and the iterator's `operator+=` `0x004a9711`
 //! - `vector<ZTMegatile>` (20 bytes, a `map<int,float>` at `+0x4`): element destructor `0x0047cda7`, `copy`
 //!   `0x0047cdfe`, uninitialised copy `0x00609688`, range destroy `0x0047ce5b`, and the outer
 //!   `vector<vector<ZTMegatile>>::erase` `0x0047cea0`
@@ -63,7 +64,7 @@ use openzt_detour::generated::{
     gxmixerlink::COPY_0X40DDD5 as MIXER_LINK_COPY,
     msvc_std::{COPY_UINT_0X404A04 as WORDS_COPY, COPY_ZTMEGATILE as MEGATILES_COPY, STORE4 as STORE_WORD},
     msvc_std_mapint_float::{CLEAR_0 as MAP_CLEAR, COPY as MAP_COPY, ERASE as MAP_ERASE, MAPIF_COPY_DD33A as MAP_COPY_CTOR},
-    msvc_std_vector_bool::INSERT_N as BOOL_INSERT_N,
+    msvc_std_vector_bool::{ERASE as BOOL_ERASE, INSERT_N as BOOL_INSERT_N},
     msvc_std_vector_bool_iterator::OPERATOR_PLUS_EQUAL as BIT_ITERATOR_ADD,
     msvc_std_vectorvectorztmegatile::{ERASE_0X47CEA0 as MEGATILE_COLUMNS_ERASE, INSERT_N_0X58E9A0 as MEGATILE_COLUMNS_INSERT_N},
     msvc_std_vector_pod::{ERASE as WORD_ERASE, INSERT_N as WORD_INSERT_N},
@@ -107,9 +108,17 @@ pub(crate) const BYTE3_INSERT_N: FunctionDef<unsafe extern "thiscall" fn(*const 
 pub(crate) const WORD_INSERT_N_4BBEA9: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32, *const u32)> = FunctionDef::new(0x004b_bea9);
 /// `vector<int>::resize(n, value)`. No `generated.rs` entry.
 pub(crate) const WORD_RESIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, *const u32)> = FunctionDef::new(0x004b_b471);
+/// `vector<uchar>::resize(n, value)`. No `generated.rs` entry.
+pub(crate) const BYTE_RESIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, *const u8)> = FunctionDef::new(0x004c_200c);
+/// `vector<int[3]>::resize(n, value)`. No `generated.rs` entry.
+pub(crate) const INT3_RESIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, *const u32)> = FunctionDef::new(0x004c_16bb);
+/// `vector<bool>::begin(out)`. It answers `out` in `EAX`, which both vanilla callers dereference and the `void`
+/// `generated.rs` entry does not say.
+pub(crate) const BOOL_BEGIN_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32) -> *mut u32> = FunctionDef::new(0x004c_5acf);
 
 pub(crate) const BYTE3_SIZE: u32 = 3;
 pub(crate) const WORD_SIZE: u32 = 4;
+pub(crate) const INT3_SIZE: u32 = 0xc;
 pub(crate) const MIXER_LINK_SIZE: u32 = 0xc;
 /// An element with a buffer of its own ([`destroy_element_20`]).
 pub(crate) const ELEMENT_20_SIZE: u32 = 0x14;
@@ -204,6 +213,7 @@ struct Element {
 const BYTE: Element = Element { size: 1, construct: byte_construct, destroy: None };
 const BYTE3: Element = Element { size: BYTE3_SIZE, construct: byte3_construct, destroy: None };
 const WORD: Element = Element { size: WORD_SIZE, construct: word_construct, destroy: None };
+const INT3: Element = Element { size: INT3_SIZE, construct: int3_construct, destroy: None };
 const RECORD: Element = Element { size: RECORD_SIZE, construct: record_construct, destroy: None };
 const SLOT: Element = Element { size: SLOT_SIZE, construct: slot_construct, destroy: Some(slot_destroy) };
 const CELL: Element = Element { size: CELL_SIZE, construct: cell_construct, destroy: None };
@@ -227,6 +237,12 @@ fn byte3_construct(destination: u32, source: u32) {
 pub(crate) fn word_construct(destination: u32, source: u32) {
     if destination != 0 {
         save_to_memory(destination, get_from_memory::<u32>(source));
+    }
+}
+
+fn int3_construct(destination: u32, source: u32) {
+    if destination != 0 {
+        save_to_memory(destination, get_from_memory::<[u32; 3]>(source));
     }
 }
 
@@ -330,7 +346,8 @@ fn reallocate_insert(element: &Element, vector: u32, position: u32, value: u32, 
     save_to_memory(vector + 8, buffer.wrapping_add(bytes));
 }
 
-/// `insert(position, count, *value)` over plain elements: shifts the tail up within the capacity, else reallocates.
+/// `insert(position, count, *value)` over plain elements of at most 12 bytes: shifts the tail up within the capacity,
+/// else reallocates.
 fn insert_fill(element: &Element, vector: u32, position: u32, value: u32, count: u32) {
     if count == 0 {
         return;
@@ -341,8 +358,8 @@ fn insert_fill(element: &Element, vector: u32, position: u32, value: u32, count:
         return;
     }
     // `value` may be one of the elements about to move.
-    let mut held = 0u32;
-    let held = std::ptr::from_mut(&mut held) as u32;
+    let mut held = [0u32; 3];
+    let held = held.as_mut_ptr() as u32;
     (element.construct)(held, value);
     let after = element_count(element, position, end);
     let bytes = count.wrapping_mul(element.size);
@@ -382,16 +399,31 @@ pub(crate) fn word_insert_n(vector: u32, position: u32, value: u32, count: u32) 
     reallocate_insert(&WORD, vector, position, value, count);
 }
 
-/// `resize(count, *value)` over 4-byte elements: a shorter `count` pulls the end back, a longer one appends copies.
-pub(crate) fn word_resize(vector: u32, count: u32, value: u32) {
+/// `resize(count, *value)` over plain elements: a shorter `count` pulls the end back, a longer one appends copies.
+fn resize_fill(element: &Element, vector: u32, count: u32, value: u32) {
     let begin: u32 = get_from_memory(vector);
     let end: u32 = get_from_memory(vector + 4);
-    let size = element_count(&WORD, begin, end);
+    let size = element_count(element, begin, end);
     if count < size {
-        save_to_memory(vector + 4, begin.wrapping_add(count * WORD_SIZE));
+        save_to_memory(vector + 4, begin.wrapping_add(count.wrapping_mul(element.size)));
     } else {
-        word_insert_fill(vector, end, value, count - size);
+        insert_fill(element, vector, end, value, count - size);
     }
+}
+
+/// `vector<uchar>::resize(count, *value)`.
+pub(crate) fn byte_resize(vector: u32, count: u32, value: u32) {
+    resize_fill(&BYTE, vector, count, value);
+}
+
+/// `resize(count, *value)` over 4-byte elements.
+pub(crate) fn word_resize(vector: u32, count: u32, value: u32) {
+    resize_fill(&WORD, vector, count, value);
+}
+
+/// `vector<int[3]>::resize(count, *value)`.
+pub(crate) fn int3_resize(vector: u32, count: u32, value: u32) {
+    resize_fill(&INT3, vector, count, value);
 }
 
 /// `insert(position, count, *value)` over 3-byte elements: always moves the elements to a new buffer.
@@ -773,6 +805,24 @@ pub(crate) fn bool_insert_n(vector: u32, position: BitIterator, count: u32, valu
     save_to_memory(vector + 0x10, buffer.wrapping_add(words * WORD_SIZE));
 }
 
+/// `vector<bool>::erase(first, last)`: the bits from `last` on move down to `first`, and the finish follows them.
+pub(crate) fn bool_erase(vector: u32, first: BitIterator, last: BitIterator) {
+    let finish = BitIterator::read(vector + 8);
+    bits_copy(last, finish, first).write(vector + 8);
+}
+
+/// `vector<bool>::resize(count, value)`, which vanilla inlines into `ZTMaint` and `ZTMaintType`.
+pub(crate) fn bool_resize(vector: u32, count: u32, value: bool) {
+    let start = BitIterator::read(vector);
+    let finish = BitIterator::read(vector + 8);
+    let size = start.distance_to(finish) as u32;
+    if size <= count {
+        bool_insert_n(vector, finish, count - size, value);
+    } else {
+        bool_erase(vector, start.offset(count as i32), finish);
+    }
+}
+
 /// `map<int,float>`'s copy constructor.
 pub(crate) fn map_copy_construct(map: u32, source: u32) {
     let head = vanilla_pool::allocate_small(MAP_NODE_SIZE);
@@ -973,6 +1023,19 @@ mod detours {
         bool_insert_n(this as u32, BitIterator { word: word as u32, bit }, count, value as u8 != 0);
     }
 
+    #[detour(BOOL_ERASE)]
+    unsafe extern "thiscall" fn bool_erase_detour(this: *const bool, out: *const u32, first_word: *const u32, first_bit: u32, last_word: *const u32, last_bit: u32) {
+        let first = BitIterator { word: first_word as u32, bit: first_bit };
+        bool_erase(this as u32, first, BitIterator { word: last_word as u32, bit: last_bit });
+        first.write(out as u32);
+    }
+
+    #[detour(BOOL_BEGIN_WITH_RESULT)]
+    unsafe extern "thiscall" fn bool_begin_detour(this: *const u32, out: *mut u32) -> *mut u32 {
+        BitIterator::read(this as u32).write(out as u32);
+        out
+    }
+
     #[detour(BIT_ITERATOR_ADD)]
     unsafe extern "thiscall" fn bit_iterator_add_detour(this: *const bool, count: i32) {
         BitIterator::read(this as u32).offset(count).write(this as u32);
@@ -1155,6 +1218,16 @@ mod detours {
     #[detour(BYTE3_INSERT_N)]
     unsafe extern "thiscall" fn byte3_insert_n_detour(this: *const u32, position: *const u8, value: *const u8, count: u32) {
         byte3_insert_n(this as u32, position as u32, value as u32, count);
+    }
+
+    #[detour(BYTE_RESIZE)]
+    unsafe extern "thiscall" fn byte_resize_detour(this: *const u32, count: u32, value: *const u8) {
+        byte_resize(this as u32, count, value as u32);
+    }
+
+    #[detour(INT3_RESIZE)]
+    unsafe extern "thiscall" fn int3_resize_detour(this: *const u32, count: u32, value: *const u32) {
+        int3_resize(this as u32, count, value as u32);
     }
 
     #[detour(WORD_INSERT_N_4BBEA9)]

@@ -2340,13 +2340,13 @@ impl ZTAnimal {
         base() + multianimal::SET_RVA
     }
 
-    /// Erases every node of the panel's set that holds this animal: `upper_bound`, `lower_bound`, then vanilla's
-    /// `erase(lower, upper)` (pool nodes stay with the vanilla allocator).
+    /// Erases every node of the panel's set that holds this animal: `upper_bound`, `lower_bound`, then
+    /// `erase(lower, upper)` (`0x004fe4af`).
     fn erase_from_multianimal_set(self) {
         let set = Self::multianimal_set();
         let upper = animal_set_upper_bound(set, self.0);
         let lower = animal_set_lower_bound(set, self.0);
-        unsafe { TREE_ERASE_RANGE.original()(set as *const u32, lower as i32, upper as i32) };
+        crate::vanilla_rbtree::rb_erase_range(set, lower, upper, crate::vanilla_rbtree::SET_NODE_SIZE);
     }
 
     /// Inserts this animal into the panel's set (vanilla's `set::insert`).
@@ -7475,6 +7475,11 @@ mod animal_detours {
         out
     }
 
+    #[detour(TREE_ERASE_RANGE)]
+    unsafe extern "thiscall" fn set_erase_range(this: *const u32, first: i32, last: i32) {
+        crate::vanilla_rbtree::rb_erase_range(this as u32, first as u32, last as u32, crate::vanilla_rbtree::SET_NODE_SIZE);
+    }
+
     #[detour(SET_LOWER_BOUND_WITH_RESULT)]
     unsafe extern "thiscall" fn set_lower_bound(this: *const u32, out: *mut u32, key: *const u32) -> *mut u32 {
         save_to_memory(out as u32, animal_set_lower_bound(this as u32, get_from_memory(key as u32)));
@@ -8128,6 +8133,10 @@ mod animal_detours {
         }
 
         /// The bound node, and whether the body answered its output pointer.
+        pub(crate) fn set_erase_range(set: u32, first: u32, last: u32) {
+            unsafe { super::TREE_ERASE_RANGE_DETOUR.call(set as *const u32, first as i32, last as i32) }
+        }
+
         pub(crate) fn set_lower_bound(set: u32, key: u32) -> (u32, bool) {
             let mut out = 0u32;
             let slot = &mut out as *mut u32;

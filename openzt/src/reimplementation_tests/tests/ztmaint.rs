@@ -12,7 +12,7 @@ use openzt_detour::generated::{
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     standalone::OPERATOR_NEW,
     ztguest::F_ROUTINE,
-    ztmaint::{FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE},
+    ztmaint::{CONSTRUCTOR, FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE},
     ztworldmgr::{ADD_TO_OBJECT_LIST, CREATE_SCENERY, REMOVE_FROM_OBJECT_LIST},
 };
 
@@ -2192,5 +2192,58 @@ pub(crate) fn run_ztmaint_find_closest_entity_live_test(failure_log: &mut Option
         seeded.len(),
         positions.len(),
     );
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTMAINT_CONSTRUCT_LIVE`: the constructor over each fill of a fresh block, with the type allowing several sets of
+/// task kinds and holding a short task vector, leaves the same worker as the real body, task bits included.
+pub(crate) fn run_ztmaint_construct_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTMAINT_CONSTRUCT_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let Some(maint_type) = live_support::find_maint_type() else {
+        failures.push("the live world holds no maintenance-worker type".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+    let [begin, begin_bit, end, end_bit]: [u32; 4] = get_from_memory(maint_type + 0x200);
+    if begin == 0 || begin != end || begin_bit != 0 {
+        failures.push(format!("the type's task vector is not one word: {begin:#x}+{begin_bit} to {end:#x}+{end_bit}"));
+        return finish_test(test_name, failures, failure_log);
+    }
+    let saved_word: u32 = get_from_memory(begin);
+    for (allowed, length) in [(0b0000u32, 4u32), (0b1111, 4), (0b0101, 4), (0b1010, 4), (0b1111, 2)] {
+        save_to_memory(begin, (saved_word & !0xf) | allowed);
+        save_to_memory(maint_type + 0x20c, length);
+        let expected = (allowed & ((1 << length) - 1)).count_ones() as u16;
+        for fill in [0u8, 0xa5] {
+            let label = format!("allowed {allowed:#b} of {length}, fill {fill:#x}");
+            let workers: [ZTMaint; 3] = std::array::from_fn(|_| {
+                let worker = live_support::allocate_zeroed_maint();
+                unsafe { std::ptr::write_bytes(worker.0 as *mut u8, fill, MAINT_SIZE as usize) };
+                worker
+            });
+            let returned = [
+                real::constructor(workers[0].0, maint_type),
+                workers[1].construct(maint_type),
+                unsafe { CONSTRUCTOR.hooked()(workers[2].0 as *const i32, maint_type as *const i32) } as u32,
+            ];
+            if returned != workers.map(|worker| worker.0) {
+                failures.push(format!("{label}: returned {returned:x?}"));
+            }
+            let bits = |worker: ZTMaint| (worker.task_bit_count(), (0..4).map(|index| worker.task_bit(index)).collect::<Vec<_>>(), worker.available_task_count());
+            if bits(workers[0]).2 != expected {
+                failures.push(format!("{label}: the real body counted {} tasks, expected {expected}", bits(workers[0]).2));
+            }
+            for (pole, &worker) in ["port", "hooked"].iter().zip(&workers[1..]) {
+                if bits(worker) != bits(workers[0]) {
+                    failures.push(format!("{label}: task bits real {:?}, {pole} {:?}", bits(workers[0]), bits(worker)));
+                }
+                compare_memory(&format!("{label} {pole}"), workers[0], worker, &[maint_type], &mut failures);
+            }
+            workers.into_iter().for_each(live_support::destroy_standalone_maint);
+        }
+    }
+    save_to_memory(begin, saved_word);
+    save_to_memory(maint_type + 0x20c, end_bit);
+    failures.truncate(20);
     finish_test(test_name, failures, failure_log)
 }

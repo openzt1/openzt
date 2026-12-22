@@ -14,12 +14,13 @@ use openzt_detour::generated::{
     ai_cls_0x404fd6::TREE_UPPER_BOUND_0X4FE532 as UPPER_BOUND,
 };
 
+use super::std_containers::{compare_poles, prime, Allocator, Pole};
 use super::ztanimal::{base, build_animal, live_animal_types, live_animals};
 use crate::{
     reimplementation_tests::harness::finish_test,
     util::{get_from_memory, save_to_memory},
     vanilla_string::VanillaString,
-    vanilla_rbtree::{rb_tree_destroy, rb_validate, walk_nodes, SET_NODE_SIZE},
+    vanilla_rbtree::{rb_erase_range, rb_set_insert, rb_tree_destroy, rb_validate, walk_nodes, SET_NODE_SIZE},
     ztanimal::{animal_set_insert, animal_set_lower_bound, animal_set_upper_bound, live_support::real, ZTAnimal, SET_LOWER_BOUND_WITH_RESULT, SET_UPPER_BOUND_WITH_RESULT},
 };
 
@@ -62,7 +63,7 @@ fn erase(animal: ZTAnimal) {
     unsafe {
         UPPER_BOUND.vanilla()(set_object() as *const u32, &mut upper as *mut u32 as *const i32, &key as *const u32 as *const c_void);
         TREE_LOWER_BOUND_0X4FE4F5.vanilla()(set_object() as *const u32, &mut lower as *mut u32 as *const i32, &key as *const u32);
-        TREE_ERASE_RANGE_0X4FE4AF.original()(set_object() as *const u32, lower as i32, upper as i32);
+        TREE_ERASE_RANGE_0X4FE4AF.vanilla()(set_object() as *const u32, lower as i32, upper as i32);
     }
 }
 
@@ -465,4 +466,64 @@ pub(crate) fn run_ztanimal_set_insert_live_test(failure_log: &mut Option<std::fs
     }
     failures.truncate(20);
     finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTANIMAL_SET_ERASE_RANGE_LIVE`: the set's `erase(first, last)` over private sets, for ranges of sets of several
+/// sizes. Real, port and hooked leave the same tree, size and freelist.
+pub(crate) fn run_ztanimal_set_erase_range_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTANIMAL_SET_ERASE_RANGE_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    prime(SET_NODE_SIZE);
+    let (mut cases, mut whole, mut partial) = (0u32, 0u32, 0u32);
+    for count in [0u32, 1, 2, 3, 7, 12, 25] {
+        let step = if count > 12 { 3 } else { 1 };
+        for first in (0..=count).step_by(step) {
+            for last in (first..count).step_by(step).chain(std::iter::once(count)) {
+                let label = format!("erase {first}..{last} of {count}");
+                let invalid = std::cell::RefCell::new(None);
+                compare_poles(&mut failures, &label, SET_NODE_SIZE, |pole| {
+                    let head = crate::vanilla_pool::allocate_small(SET_NODE_SIZE);
+                    save_to_memory(head, 0u8);
+                    save_to_memory(head + 4, 0u32);
+                    save_to_memory(head + 8, head);
+                    save_to_memory(head + 0xc, head);
+                    let mut set = [head, 0u32];
+                    let set_address = set.as_mut_ptr() as u32;
+                    for index in 0..count {
+                        rb_set_insert(set_address, (index * 11) % count + 1);
+                    }
+                    let nodes: Vec<u32> = walk_nodes(head).collect();
+                    let at = |index: u32| nodes.get(index as usize).copied().unwrap_or(head);
+                    let (from, to) = (at(first), at(last));
+                    match pole {
+                        Pole::Vanilla => real::set_erase_range(set_address, from, to),
+                        Pole::Port => rb_erase_range(set_address, from, to, SET_NODE_SIZE),
+                        Pole::Hooked => unsafe { TREE_ERASE_RANGE_0X4FE4AF.hooked()(set_address as *const u32, from as i32, to as i32) },
+                    }
+                    if let Err(error) = rb_validate(set_address) {
+                        *invalid.borrow_mut() = Some(error);
+                    }
+                    let mut log = vec![vec![get_from_memory(set_address + 4), get_from_memory(head + 4), get_from_memory(head + 8), get_from_memory(head + 0xc)]];
+                    log.extend(walk_nodes(head).map(|node| {
+                        let [parent, left, right, key]: [u32; 4] = get_from_memory(node + 4);
+                        vec![node, u32::from(get_from_memory::<u8>(node)), parent, left, right, key]
+                    }));
+                    log.push(Allocator::dump(SET_NODE_SIZE));
+                    rb_tree_destroy(set_address, SET_NODE_SIZE);
+                    log
+                });
+                if let Some(error) = invalid.into_inner() {
+                    failures.push(format!("{label}: {error}"));
+                }
+                cases += 1;
+                whole += u32::from(first == 0 && last == count && count != 0);
+                partial += u32::from(first < last && last - first < count);
+            }
+        }
+    }
+    if whole == 0 || partial == 0 {
+        failures.push(format!("the cases did not cover both paths: whole {whole}, partial {partial}"));
+    }
+    failures.truncate(20);
+    finish_test(&format!("{test_name} ({cases} cases)"), failures, failure_log)
 }

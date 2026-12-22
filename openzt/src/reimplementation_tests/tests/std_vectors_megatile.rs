@@ -8,7 +8,7 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     msvc_std::COPY_ZTMEGATILE,
     msvc_std_mapint_float::{CLEAR_0 as MAP_CLEAR, COPY as MAP_COPY, ERASE as MAP_ERASE, MAPIF_COPY_DD33A as MAP_COPY_CTOR},
-    msvc_std_vector_bool::INSERT_N as BOOL_INSERT_N,
+    msvc_std_vector_bool::{ERASE as BOOL_ERASE, INSERT_N as BOOL_INSERT_N},
     msvc_std_vector_bool_iterator::OPERATOR_PLUS_EQUAL,
     msvc_std_vectorvectorztmegatile::{ERASE_0X47CEA0, INSERT_N_0X58E9A0},
     msvc_std_vectorztmegatile::INSERT_N_0X4C8489 as MEGATILE_INSERT_N,
@@ -19,7 +19,7 @@ use openzt_detour::generated::{
 
 use super::std_containers::{compare_poles, compare_poles_sizes, head_address, prime, Allocator, Pole, Rng};
 use crate::globals::globals;
-use crate::std_vectors::{self, BitIterator, MEGATILE_COLUMN_SIZE, MEGATILE_MAP, MEGATILE_SIZE, MEGATILE_STINK, WORD_SIZE};
+use crate::std_vectors::{self, BitIterator, BOOL_BEGIN_WITH_RESULT, MEGATILE_COLUMN_SIZE, MEGATILE_MAP, MEGATILE_SIZE, MEGATILE_STINK, WORD_SIZE};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_pool;
 use crate::vanilla_rbtree::{rb_erase_subtree, rb_int_map_find_or_insert, rb_map_copy_subtree, rb_tree_clear, walk_nodes, MAP_NODE_SIZE};
@@ -206,6 +206,62 @@ fn check_bool_insert(failures: &mut Vec<String>) -> usize {
     for (length, words, count) in [(1000u32, 32u32, 200u32), (1100, 35, 100), (900, 40, 60)] {
         BitCase { start_bit: 0, length, words: Some(words), position: length / 3, count, value: true }.run(failures);
         cases += 1;
+    }
+    cases
+}
+
+/// `vector<bool>::erase` over every kind of range and `begin`.
+fn check_bool_erase_and_begin(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    for start_bit in [0u32, 3, 31] {
+        for length in [0u32, 1, 4, 7, 33, 70] {
+            let mut firsts = vec![0, 1.min(length), 4.min(length), length / 2, length];
+            firsts.dedup();
+            for first in firsts {
+                let mut lasts = vec![first, (first + 1).min(length), length];
+                lasts.dedup();
+                for last in lasts {
+                    let label = format!("erase bits {first}..{last} of {length}, start bit {start_bit}");
+                    compare_poles(failures, &label, WORD_SIZE, |pole| {
+                        let mut rng = Rng(0x2545_f491 ^ (length * 131 + first * 17 + last));
+                        let mut buffer: Vec<u32> = (0..(start_bit + length).div_ceil(32).max(1)).map(|_| rng.next() as u32).collect();
+                        let base = buffer.as_mut_ptr() as u32;
+                        let start = BitIterator { word: base, bit: start_bit };
+                        let mut header = Box::new([0u32; 5]);
+                        let vector = header.as_mut_ptr() as u32;
+                        start.write(vector);
+                        start.offset(length as i32).write(vector + 8);
+                        let (from, to) = (start.offset(first as i32), start.offset(last as i32));
+                        let mut out = Box::new([0u32; 2]);
+                        let out_words = out.as_mut_ptr();
+                        match pole {
+                            Pole::Vanilla => unsafe { BOOL_ERASE.vanilla()(vector as *const bool, out_words, from.word as *const u32, from.bit, to.word as *const u32, to.bit) },
+                            Pole::Port => {
+                                std_vectors::bool_erase(vector, from, to);
+                                from.write(out_words as u32);
+                            }
+                            Pole::Hooked => unsafe { BOOL_ERASE.hooked()(vector as *const bool, out_words, from.word as *const u32, from.bit, to.word as *const u32, to.bit) },
+                        }
+                        let finish = BitIterator::read(vector + 8);
+                        let mut begin = [0u32; 2];
+                        let returned = match pole {
+                            Pole::Vanilla => unsafe { BOOL_BEGIN_WITH_RESULT.vanilla()(vector as *const u32, begin.as_mut_ptr()) },
+                            Pole::Port => {
+                                BitIterator::read(vector).write(begin.as_mut_ptr() as u32);
+                                begin.as_mut_ptr()
+                            }
+                            Pole::Hooked => unsafe { BOOL_BEGIN_WITH_RESULT.hooked()(vector as *const u32, begin.as_mut_ptr()) },
+                        };
+                        vec![
+                            vec![out[0].wrapping_sub(base), out[1], finish.word.wrapping_sub(base), finish.bit],
+                            vec![u32::from(returned == begin.as_mut_ptr()), begin[0].wrapping_sub(base), begin[1]],
+                            buffer,
+                        ]
+                    });
+                    cases += 1;
+                }
+            }
+        }
     }
     cases
 }
@@ -837,10 +893,11 @@ pub(super) fn check_live_column_inserts(failures: &mut Vec<String>) -> usize {
 }
 
 /// Returns the number of cases per group.
-pub(super) fn check_fixtures(failures: &mut Vec<String>) -> [usize; 9] {
+pub(super) fn check_fixtures(failures: &mut Vec<String>) -> [usize; 10] {
     [
         check_bit_iterator(failures),
         check_bool_insert(failures),
+        check_bool_erase_and_begin(failures),
         check_destructor(failures),
         check_map_erase_and_copy(failures),
         check_megatile_copy(failures),

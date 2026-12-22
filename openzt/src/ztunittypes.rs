@@ -70,7 +70,6 @@ use openzt_detour::generated::{
     zthelicopter::CONSTRUCTOR as ZTHELICOPTER_CONSTRUCTOR,
     ztguest::CONSTRUCTOR as ZTGUEST_CONSTRUCTOR,
     ztkeeper::CONSTRUCTOR as ZTKEEPER_CONSTRUCTOR,
-    ztmaint::CONSTRUCTOR as ZTMAINT_CONSTRUCTOR,
     ztstaff::CONSTRUCTOR as ZTSTAFF_CONSTRUCTOR,
 };
 use openzt_detour_macro::detour_mod;
@@ -78,14 +77,14 @@ use tracing::error;
 
 use crate::bfentitytype::{set_characteristic, BFEntityType, BFUnitType, ZTGuideType, ZTKeeperType, ZTMaintType, ZTStaffType};
 use crate::globals::get_module_base;
-use crate::std_vectors::{self, BitIterator};
+use crate::std_vectors;
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_string::objects_equal;
 use crate::zthelicopter::HELICOPTER_SIZE;
 use crate::ztguest::GUEST_SIZE;
 use crate::ztguide::{ZTGuide, GUIDE_SIZE};
 use crate::ztkeeper::KEEPER_SIZE;
-use crate::ztmaint::MAINT_SIZE;
+use crate::ztmaint::{ZTMaint, MAINT_SIZE};
 use crate::ztstaff::STAFF_SIZE;
 use crate::ztunittype::{get_sound_root as unit_get_sound_root, is_cast_class as unit_is_cast_class, is_class as unit_is_class};
 
@@ -233,7 +232,7 @@ unsafe fn construct_entity(class: TypeClass, memory: u32, ty: u32) -> u32 {
             TypeClass::Guest => ZTGUEST_CONSTRUCTOR.hooked()(at, ty) as u32,
             TypeClass::Staff => ZTSTAFF_CONSTRUCTOR.hooked()(at, ty) as u32,
             TypeClass::Keeper => ZTKEEPER_CONSTRUCTOR.hooked()(at, ty_ptr) as u32,
-            TypeClass::Maint => ZTMAINT_CONSTRUCTOR.hooked()(memory as *const i32, ty as *const i32) as u32,
+            TypeClass::Maint => ZTMaint(memory).construct(ty),
             TypeClass::Guide => ZTGuide(memory).construct(ty),
             TypeClass::Helicopter => ZTHELICOPTER_CONSTRUCTOR.hooked()(at, ty_ptr) as u32,
         }
@@ -333,27 +332,7 @@ unsafe fn set_vec_bool_bit(start_word: u32, start_bit: u32, index: u32, value: b
 /// always false.)
 pub(crate) unsafe fn maint_init_task_availability(this: u32) {
     let vec = this + MAINT_TASK_AVAILABILITY_OFFSET;
-    let start_word = get_from_memory::<u32>(vec);
-    let start_bit = get_from_memory::<u32>(vec + 4);
-    let finish_word = get_from_memory::<u32>(vec + 8);
-    let finish_bit = get_from_memory::<u32>(vec + 12);
-
-    let bit_len = ((finish_word.wrapping_sub(start_word) as i32 >> 2)
-        .wrapping_mul(32)
-        .wrapping_sub(start_bit as i32)
-        .wrapping_add(finish_bit as i32)) as u32;
-
-    if bit_len <= MAINT_TASK_COUNT {
-        let missing = MAINT_TASK_COUNT - bit_len;
-        if missing > 0 {
-            std_vectors::bool_insert_n(vec, BitIterator { word: finish_word, bit: finish_bit }, missing, false);
-        }
-    } else {
-        // Equivalent to `erase(begin + 4, end)`: no elements follow `end`, so just move the finish iterator back.
-        let total_bits = start_bit.wrapping_add(MAINT_TASK_COUNT);
-        save_to_memory::<u32>(vec + 8, start_word.wrapping_add((total_bits / 32) * 4));
-        save_to_memory::<u32>(vec + 12, total_bits % 32);
-    }
+    std_vectors::bool_resize(vec, MAINT_TASK_COUNT, false);
 
     let start_word = get_from_memory::<u32>(vec);
     let start_bit = get_from_memory::<u32>(vec + 4);
