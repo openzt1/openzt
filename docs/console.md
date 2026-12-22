@@ -1,0 +1,163 @@
+# Lua console and console commands
+
+Reference for the runtime Lua console and adding commands. Linked from `AGENTS.md`.
+
+## Lua Console (Runtime Scripting)
+
+The console executes Lua code directly on the game thread. Connect after OpenZT is running:
+
+```bash
+./openzt.bat console
+```
+
+**Example Commands**:
+```lua
+-- List all available functions
+help()
+
+-- Search for specific functions
+help("cash")
+
+-- Game management
+get_date()                           -- Get current in-game date
+add_cash(10000)                      -- Add $10000 to budget
+enable_dev_mode(true)                -- Enable developer mode
+zoostats()                           -- Display zoo statistics
+
+-- Settings
+get_setting("AI", "cKeeperMaxTiredness")
+set_setting("AI", "cKeeperMaxTiredness", "100")
+list_settings()                      -- List all settings
+list_settings("AI")                  -- List AI settings only
+
+-- Entity management
+get_selected_entity()                -- Get selected entity details
+sel_type()                           -- Get selected entity type config
+sel_type("-v")                       -- Verbose entity type info
+make_sel(9500)                       -- Make entity type selectable
+
+-- World/Habitat info
+list_entities()                      -- List all entities in world
+list_exhibits()                      -- List all exhibits/habitats
+get_zt_world_mgr()                   -- World manager debug info
+
+-- Expansions
+list_expansion()                     -- List loaded expansions
+get_current_expansion()              -- Get active expansion
+get_members()                        -- List expansion member sets
+
+-- Resources
+list_resources()                     -- List BF resource directories
+list_openzt_mods()                   -- List OpenZT mod IDs
+get_string(9211)                     -- Get game string by ID
+
+-- UI
+ui("click_continue")                 -- Click continue button
+continue()                           -- Shorthand for above
+get_buy_tab()                        -- Get current buy tab
+```
+
+**Error Handling**:
+```lua
+-- Functions return (nil, error_string) on failure
+result, err = get_string(999999)
+if err then
+    print("Error: " .. err)
+else
+    print("Result: " .. result)
+end
+
+-- Or check for nil
+local date = get_date()
+if date then
+    print("Date: " .. date)
+end
+```
+
+**Migration Note**: The old command-style syntax (e.g., `add_cash 1000`) is deprecated. Use Lua function calls (e.g., `add_cash(1000)`) instead.
+
+## Creating Console Commands
+
+Adding new console commands to OpenZT is done using the `lua_fn!` macro in `openzt/src/scripting.rs`. This macro handles function registration, metadata for `help()`, and Lua integration automatically.
+
+### Registration Location
+
+All commands are registered in the `init()` function in `openzt/src/scripting.rs` (around line 136). Add your command at the end of this function, before the closing brace.
+
+### Command Patterns
+
+**No Arguments:**
+```rust
+lua_fn!("ping", "Test console connectivity", "ping()", || {
+    Ok("pong".to_string())
+});
+```
+
+**Single Argument:**
+```rust
+lua_fn!("get_string", "Get game string by ID", "get_string(id)", |id: u32| {
+    Ok(format!("String: {}", id))
+});
+```
+
+**Multiple Arguments:**
+```rust
+lua_fn!("set_setting", "Set a configuration value", "set_setting(section, key, value)",
+    |section: String, key: String, value: String| {
+        Ok(format!("Set {}.{} = {}", section, key, value))
+    }
+);
+```
+
+**Optional Arguments:**
+```rust
+lua_fn!("help", "List functions or search by keyword", "help([search_term])",
+    |search: Option<String>| {
+        match search {
+            Some(term) => Ok(format!("Searching for: {}", term)),
+            None => Ok("All functions:".to_string()),
+        }
+    }
+);
+```
+
+### Return Value Patterns
+
+**Simple string:**
+```rust
+Ok("result".to_string())
+```
+
+**Tuple (value, error):**
+```rust
+Ok(("Success message".to_string(), None::<String>))
+// On error: Ok((String::new(), "Error message".to_string()))
+```
+
+**Unit/void:**
+```rust
+Ok(())
+```
+
+### Error Handling
+
+Functions should return errors as a tuple with the error string in the second position:
+
+```rust
+lua_fn!("get_entity", "Get entity by ID", "get_entity(id)", |id: u32| {
+    match find_entity(id) {
+        Some(entity) => Ok((entity.name, None::<String>)),
+        None => Ok((String::new(), format!("Entity {} not found", id))),
+    }
+});
+```
+
+In Lua, callers check for errors like:
+```lua
+result, err = get_entity(123)
+if err then
+    print("Error: " .. err)
+else
+    print("Result: " .. result)
+end
+```
