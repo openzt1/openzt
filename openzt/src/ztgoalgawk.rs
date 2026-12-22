@@ -58,7 +58,7 @@ pub const GAWK_VTABLE_RVA: u32 = 0x0023_2ffc;
 /// `ZTGoalGawk::getType` return value (main goal id 112).
 pub const GAWK_GOAL_TYPE: i32 = 0x70;
 
-use openzt_detour::generated::{msvc_std_vector_pod::INSERT_N, ztgoalgawk::DESTRUCTOR as GAWK_DESTRUCTOR};
+use openzt_detour::generated::ztgoalgawk::DESTRUCTOR as GAWK_DESTRUCTOR;
 
 /// Offsets of `ZTGoalGawk` fields (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {
@@ -666,14 +666,7 @@ impl GawkGoal {
             let vec_end = get_from_memory::<u32>(guest + GUEST_SPECIES_VEC + 4);
             let vec_cap = get_from_memory::<u32>(guest + GUEST_SPECIES_VEC + 8);
             if vec_end == vec_cap {
-                unsafe {
-                    INSERT_N.original()(
-                        (guest + GUEST_SPECIES_VEC) as *const std::ffi::c_void,
-                        vec_end as *const u32,
-                        &val as *const u32,
-                        1,
-                    );
-                }
+                crate::std_vectors::word_insert_n(guest + GUEST_SPECIES_VEC, vec_end, &val as *const u32 as u32, 1);
             } else {
                 if vec_end != 0 {
                     save_to_memory(vec_end, val);

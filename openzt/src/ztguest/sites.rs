@@ -11,7 +11,6 @@
 use openzt_detour::{
     generated::{
         bfentity::GET_TILE as BFENTITY_GET_TILE,
-        msvc_std_vectorint::BUY,
         poolalloc::{ALLOCATE, DEALLOCATE_N_12},
         ztguest::{GET_NONSEEN_ATTRACTIONS, GET_NONSEEN_GAWK_SCENERY, GET_NONSEEN_HABITATS, GET_NUM_NONSEEN_GAWK_SCENERY, GET_NUM_NONSEEN_SITES, PICK_GAWK_SCENERY},
         ztworldmgr::{GET_ATTRACTIONS, GET_GAWK_SCENERY},
@@ -23,6 +22,7 @@ use tracing::error;
 use super::ZTGuest;
 use crate::{
     globals::get_module_base,
+    std_vectors,
     util::{get_from_memory, low_byte_bool, save_to_memory},
     util::ref_from_memory,
     vanilla_list,
@@ -170,8 +170,7 @@ impl ZTGuest {
     /// `ZTGuest::getNonseenHabitats` (`0x00427b08`): [`Self::nonseen_habitats`] as a `vector<int>` written into `out`.
     pub fn get_nonseen_habitats(self, out: u32) -> u32 {
         let habitats = self.nonseen_habitats();
-        let dummy = 0u32;
-        unsafe { BUY.hooked()(out as *const i32, habitats.len() as i32, &dummy as *const u32 as u32) };
+        std_vectors::reserve_empty(out, habitats.len() as u32, std_vectors::WORD_SIZE);
         let begin: u32 = get_from_memory(out);
         for (index, habitat) in habitats.iter().enumerate() {
             save_to_memory(begin + index as u32 * 4, *habitat);

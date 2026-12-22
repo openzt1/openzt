@@ -23,7 +23,6 @@ use openzt_detour::{
         bfentity::{CREATE_NAME as BFENTITY_CREATE_NAME, GET_TILE as BFENTITY_GET_TILE, INIT_STATUS_VARS as BFENTITY_INIT_STATUS_VARS},
         bfentitytype::GET_UNIT_COUNT,
         bfinternat::GET_NUMBER_TEXT,
-        msvc_std_vector_t_4::VECTOR_T_4 as VECTOR_T_4_DESTRUCTOR,
         msvc_std_vector_ztbuilding_slot::INSERT_N as SLOT_VECTOR_INSERT,
         msvc_std_vectoruchar::INSERT_N as BYTE_VECTOR_INSERT,
         msvc_std_vectoruint::INSERT_N as WORD_VECTOR_INSERT,
@@ -52,6 +51,7 @@ use super::{
 use crate::{
     bfentitytype::{ZTBuildingSlotType, ZTBuildingType},
     globals::{get_module_base, globals},
+    std_vectors,
     util::{get_from_memory, low_byte_bool, save_to_memory},
     vanilla_string::{c_string_bytes, object_bytes, VanillaString},
     vanilla_vector::{erase_element, push_pair, push_word},
@@ -260,7 +260,7 @@ impl ZTBuilding {
         let (begin, end) = vector_bounds(self.0 + building_offsets::SLOTS);
         let mut slot = begin;
         while slot != end {
-            unsafe { VECTOR_T_4_DESTRUCTOR.original()((slot + offset_of!(ZTBuildingSlot, draw_users) as u32) as *const u32) };
+            std_vectors::free_buffer(slot + offset_of!(ZTBuildingSlot, draw_users) as u32, std_vectors::WORD_SIZE);
             slot += slot_size;
         }
         let capacity_end = |offset: u32| -> u32 { self.read(offset + 8) };
@@ -332,7 +332,7 @@ impl ZTBuilding {
                 let empty = empty.as_mut_ptr();
                 unsafe {
                     SLOT_VECTOR_INSERT.original()(vector as *const u32, end as *const u32, empty, 1);
-                    VECTOR_T_4_DESTRUCTOR.original()(empty.add(offset_of!(ZTBuildingSlot, draw_users) / 4));
+                    std_vectors::free_buffer(empty.add(offset_of!(ZTBuildingSlot, draw_users) / 4) as u32, std_vectors::WORD_SIZE);
                 }
             } else {
                 for offset in (0..slot_size).step_by(4) {

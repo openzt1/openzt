@@ -15,7 +15,7 @@ use std::sync::{
 
 use openzt_detour::generated::{bfentity as generated_bfentity, ztanimal as generated};
 
-use super::ztanimal::{build_animal, live_animal_types, live_animals, Lcg};
+use super::ztanimal::{build_animal, rebuild_habitat_lists, live_animal_types, live_animals, Lcg};
 use crate::{
     reimplementation_tests::harness::finish_test,
     util::{get_from_memory, save_to_memory},
@@ -2352,6 +2352,7 @@ pub(crate) fn run_ztanimal_check_reproduction_spawn_live_test(failure_log: &mut 
     if covered_births > 0 && covered_eggs == 0 {
         failures.push("no egg was placed by real vanilla, so the egg branch was not compared".to_string());
     }
+    rebuild_habitat_lists();
     finish_test(test_name, failures, failure_log)
 }
 

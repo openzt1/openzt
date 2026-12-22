@@ -622,7 +622,7 @@ pub(crate) fn run_bfpathfinder_heap_growth_test(failure_log: &mut Option<std::fs
                 if is_port {
                     bfpathfinder_live_support::heap_push_back_full(triple, value);
                 } else {
-                    unsafe { VECTOR_INSERT_N.original()(triple as *const i32, end as *const u32, &value, 1) };
+                    unsafe { VECTOR_INSERT_N.vanilla()(triple as *const i32, end as *const u32, &value, 1) };
                 }
             } else {
                 if end != 0 {

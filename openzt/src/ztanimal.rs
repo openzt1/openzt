@@ -81,7 +81,6 @@ use openzt_detour::generated::{
     bfmap::{CAN_ADD_ENTITY as BFMAP_CAN_ADD_ENTITY, GET_NEIGHBORS_1 as BFMAP_GET_NEIGHBORS_AROUND},
     ztworldmgr::{CREATE_SCENERY as ZTWORLDMGR_CREATE_SCENERY, FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL as ZTWORLDMGR_FIND_FENCE},
     msvc_std_dequegxmixerchain::CLEAR_0X41BF8F as MIXER_CHAIN_DEQUE_CLEAR,
-    gxmixerlink::COPY_0X40DDD5 as GXMIXERLINK_COPY,
     ztui_animalinfo::SET_ANIMAL_ESCAPED as ANIMALINFO_SET_ANIMAL_ESCAPED,
     bfaimgr::F_RANDOM_WALK as BFAIMGR_F_RANDOM_WALK,
     bfcoggoal::{CLEAR as BFCOGGOAL_CLEAR, SET as BFCOGGOAL_SET, SET_ID as BFCOGGOAL_SET_ID, SET_TARGET_POS as BFCOGGOAL_SET_TARGET_POS},
@@ -4689,10 +4688,10 @@ impl ZTAnimal {
     pub fn rebase_mixer_on_idle_anim(self) {
         let idle = call_slot_1(self.0, eating::SLOT_IDLE_ANIM, 0);
         let mut link = [0u32; 3];
-        let element = [0u32; 3];
+        let mut element = [0u32; 3];
         unsafe {
             GXMIXERLINK_CONSTRUCTOR.original()(link.as_mut_ptr() as *const c_void, idle as i32, 0, 0);
-            GXMIXERLINK_COPY.original()(element.as_ptr() as *const c_void, link.as_ptr());
+            crate::std_vectors::mixer_link_copy(element.as_mut_ptr() as u32, link.as_ptr() as u32);
             let begin = element.as_ptr() as u32;
             let vector = [begin, begin + 12, begin + 12];
             GXMIXER_SET_BASE.original()((self.0 + eating::MIXER) as *const u32, vector.as_ptr() as *const i32, 1);

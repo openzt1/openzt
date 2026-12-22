@@ -32,8 +32,8 @@
 //! Every query computes `count = (slots_end - slots_begin) / 0x88` and tests the index with an *unsigned* compare, so a
 //! negative index is out of range. Out of range, `getSlotLoc`/`getSlotExit`/`getSlotDrawLoc` zero the three-word out
 //! position, `getSlotEntrances` leaves an empty `{0, 0, 0}` vector, `getSlotOrdering` returns `0` and
-//! `getSlotIsExitOnWater` returns `0`. `getSlotEntrances` builds its out vector through vanilla's `vector<12 bytes>(n)`
-//! constructor (`0x4162f6`), so the buffer comes from the pool the caller frees it into.
+//! `getSlotIsExitOnWater` returns `0`. `getSlotEntrances` builds its out vector with [`std_vectors::reserve_empty`], so the
+//! buffer comes from the pool the caller frees it into.
 //!
 //! ## Upgrades
 //! The type holds the head node of a circular `list<ZTBuildingUpgrade>` at `+0x168`; a node is `{next, prev, payload}`
@@ -86,7 +86,6 @@ use openzt_detour::generated::{
     bfconfigfile::GET_KEYS,
     bfentitytype::{CONSTRUCTOR as BASE_CONSTRUCTOR, CONVERT_LIST_TO_INTS, IS_USER_TYPE, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
     msvc_std_basic_string::BASIC_STRING_4,
-    msvc_std_vector_t_12::VECTOR_N_0X4162F6 as VECTOR_T_12_WITH_COUNT,
     msvc_std_vectorbyte::VECTORBYTE,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_4 as POOL_DEALLOCATE_WORDS},
     standalone::OPERATOR_NEW,
@@ -100,6 +99,7 @@ use crate::bfentity::ENTITY_TYPE;
 use crate::bfentitytype::{BFEntityType, ZTBuildingSlotType, ZTBuildingType, ZTSceneryType};
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
+use crate::std_vectors;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::ztbuilding::BUILDING_SIZE;
 use crate::ztscenery::ZTSCENERY_SIZE;
@@ -469,8 +469,7 @@ pub(crate) unsafe fn get_slot_entrances(this: u32, out: u32, index: u32) -> u32 
     let begin: u32 = get_from_memory(record + SLOT_ENTRANCES);
     let end: u32 = get_from_memory(record + SLOT_ENTRANCES + 4);
     let count = ((end.wrapping_sub(begin) as i32) / POSITION_SIZE as i32).max(0) as u32;
-    let allocator_argument = 0u32;
-    unsafe { VECTOR_T_12_WITH_COUNT.hooked()(out as *const u32, count as i32, &allocator_argument as *const u32 as *const std::ffi::c_void) };
+    std_vectors::reserve_empty(out, count, POSITION_SIZE);
     let buffer: u32 = get_from_memory(out);
     if buffer != 0 {
         for element in 0..count {

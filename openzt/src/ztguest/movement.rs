@@ -16,7 +16,6 @@ use openzt_detour::generated::{
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     msvc_std::RAND,
     msvc_std_basic_string::BASIC_STRING_RANGE,
-    msvc_std_vectorint::INSERT_N as VECTOR_INT_INSERT_N,
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztguest::{
         ADD_ITEM, ADD_TRASH, DROP, FENCES_OK, FIND_NEARBY_NEED_SATISFIER, FIND_PLACE_TO_SIT, FIND_TRASH_CAN, F_GUEST_THOUGHT, GET_TERRAIN_COST, GOTO_NEARBY_NEED,
@@ -32,6 +31,7 @@ use super::{checks::need_names, ZTGuest};
 use crate::{
     bfunit::BFUnit,
     globals::get_module_base,
+    std_vectors,
     util::{get_from_memory, low_byte_bool, position_in_tile_xy, position_in_tile_z, save_to_memory},
     vanilla_list,
     zthabitat::MAX_PATH_COST_RVA,
@@ -692,13 +692,13 @@ impl ZTGuest {
         (distance <= best).then_some(distance)
     }
 
-    /// Appends `building` to the `{begin, end, cap}` word vector at `vector`, growing through vanilla's `insert_n`.
+    /// Appends `building` to the `{begin, end, cap}` word vector at `vector`.
     fn push_candidate(vector: u32, building: u32) {
         let end: u32 = get_from_memory(vector + 4);
         let cap: u32 = get_from_memory(vector + 8);
         if end == cap {
             let value = building;
-            unsafe { VECTOR_INT_INSERT_N.hooked()(vector as *const i32, end as *const u32, &value as *const u32, 1) };
+            std_vectors::word_insert_n(vector, end, &value as *const u32 as u32, 1);
         } else {
             save_to_memory(end, building);
             save_to_memory(vector + 4, end + 4);

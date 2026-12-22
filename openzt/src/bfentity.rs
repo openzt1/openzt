@@ -31,8 +31,6 @@ use openzt_detour::generated::{
     gxmixer::CONSTRUCTOR as GXMIXER_CONSTRUCTOR,
     standalone::CRT_ISMBCGRAPH,
     msvc_std_dequegxmixerchain::{DESTROY_RANGE_0X411CAD, DESTRUCTOR_0X41DECC},
-    msvc_std_vector_t_28::VECTOR_T_28,
-    msvc_std_vectorgxmixerlink::{DESTRUCTOR_0X411C0F, FREE_BUFFER_0X402970},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -41,6 +39,7 @@ use crate::{
     bfbehaviorset::{clear_string, construct_set_members, destroy_set_members, BfBehaviorSet},
     bfscriptmgr::{clear_call_args, read_file_bytes, reset_call, write_file_bytes, write_file_string, RawString},
     owned_strings::{free_buffer, string_construct, string_fill_new, string_release, string_assign, StringSlot},
+    std_vectors,
     util::{get_from_memory, ref_from_memory},
     zthabitat::habitat::name_has_meaningful_byte,
     vanilla_string::VanillaString,
@@ -138,7 +137,7 @@ pub(crate) unsafe fn destroy_mixer(mixer: u32) {
             read(deque + 0x1c),
         );
         DESTRUCTOR_0X41DECC.original()(deque as *const u32);
-        DESTRUCTOR_0X411C0F.original()((mixer + 0xc) as *const u32);
+        std_vectors::mixer_links_destroy(mixer + 0xc);
 
         let mut entry = read(mixer);
         let end = read(mixer + 4);
@@ -149,7 +148,7 @@ pub(crate) unsafe fn destroy_mixer(mixer: u32) {
             }
             entry += 12;
         }
-        FREE_BUFFER_0X402970.original()(mixer as *const u32);
+        std_vectors::free_buffer(mixer, std_vectors::MIXER_LINK_SIZE);
     }
 }
 
@@ -167,7 +166,7 @@ pub(crate) unsafe fn destroy_entity(this: u32) {
         destroy_mixer(this + MIXER);
 
         destroy_set_members(this + EMBEDDED_SET);
-        VECTOR_T_28.original()((this + 4) as *const u32);
+        std_vectors::free_buffer(this + 4, std_vectors::EVENT_SIZE);
     }
 }
 

@@ -1,7 +1,7 @@
 use crate::bfmap;
 use crate::util::{function_at, virtual_method};
 use openzt_detour::generated::{
-    msvc_std_vectorzthabitatcell::{FREE_BUFFER_0X58E81A as FREE_GRID_FILL_VECTOR, RESIZE_0X4C85DA as GRID_RESIZE_CELLS},
+    msvc_std_vectorzthabitatcell::{RESIZE_0X4C85DA as GRID_RESIZE_CELLS},
     msvc_std_vectorvectorzthabitatcell::RESIZE_0X58E7DA as GRID_RESIZE_COLUMNS,
         bfcategory::GET_VALUE as BFCATEGORY_GET_VALUE,
         bfentity::{DIR_TO_SET as BFENTITY_DIR_TO_SET, GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS
@@ -3647,7 +3647,7 @@ impl ZTHabitatMgr {
         let fill_vector = std::ptr::from_ref(&scratch_fill_vector).cast::<std::ffi::c_void>();
         unsafe {
             GRID_RESIZE_COLUMNS.original()(grid_addr as *const u32, map_y, fill_vector);
-            FREE_GRID_FILL_VECTOR.original()(fill_vector);
+            crate::std_vectors::free_buffer(fill_vector as u32, 0x28);
         }
 
         let fill_cell = [0u32; 10];

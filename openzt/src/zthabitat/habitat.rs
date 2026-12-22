@@ -15,7 +15,6 @@ use openzt_detour::generated::{
         },
         msvc_std_tree40::TREE40_CTOR,
         msvc_std_vectorbyte::VECTORBYTE,
-        msvc_std_vector_t_4::VECTOR_T_4 as MSVC_VECTOR_T_4_DTOR,
         msvc_std_tree36::{CLEAR as MSVC_TREE36_CLEAR, OPERATOR_INDEX as MSVC_TREE36_OPERATOR_INDEX},
         bfworldmgr::GET_TYPE as BFWORLDMGR_GET_TYPE,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
@@ -7156,7 +7155,7 @@ impl ZTHabitat {
             SPECIES_SUITABILITY_CACHE_CLEAR.original()((self_addr + 0x148) as *const std::ffi::c_void);
             SPECIES_SUITABILITY_CACHE_DTOR.original()((self_addr + 0x148) as *const std::ffi::c_void);
             for vector_offset in [0x13c, 0x78, 0x6c, 0x60] {
-                MSVC_VECTOR_T_4_DTOR.original()((self_addr + vector_offset) as *const u32);
+                crate::std_vectors::free_buffer(self_addr + vector_offset, crate::std_vectors::WORD_SIZE);
             }
         }
         // `+0x54` (8-byte pairs), `+0x48` (vanilla's boundary-pair vector) and `+0x34` (vanilla's viewing-area
@@ -7179,7 +7178,7 @@ impl ZTHabitat {
         save_to_memory(owned_tiles_head + 4, owned_tiles_head);
         Self::free_pool_block(owned_tiles_head, 0xc);
 
-        unsafe { MSVC_VECTOR_T_4_DTOR.original()((self_addr + 0x34) as *const u32) };
+        crate::std_vectors::free_buffer(self_addr + 0x34, crate::std_vectors::WORD_SIZE);
 
         // The three `std::set`/`std::map` containers: their members live in `neighbour_store` (emptied above), so the
         // raw trees hold no nodes and only the header node (0x14/0x18 bytes, same size class) remains. Any stray

@@ -73,7 +73,6 @@ use openzt_detour::generated::{
     bfentitytype::{IS_USER_TYPE, LOAD_COLOR_REP_INFO as ENTITY_LOAD_COLOR_REP_INFO},
     gxgraphicsmgr::LOAD_PALETTE_MAP,
     msvc_std_basic_string::{APPEND_RANGE_0X4055F1, ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F, ERASE_RANGE},
-    msvc_std_vector_pod::ERASE as WORD_VECTOR_ERASE,
     msvc_std_vector_slottype::RESIZE as SLOT_VECTOR_RESIZE,
     poolalloc::DEALLOCATE_N_4,
     ztbuildingtype_slottype::{SLOT_TYPE_0, SLOT_TYPE_1},
@@ -86,6 +85,7 @@ use crate::bfentitytype::{BFEntityType, ZTBuildingSlotType, ZTBuildingType};
 use crate::bfunittype::ScratchConfig;
 use crate::detour_toggles::section_enabled;
 use crate::pool_vec::PoolVec;
+use crate::std_vectors;
 use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::{c_string_bytes, object_bytes};
 use crate::vanilla_vector::{assign_words, push_word};
@@ -292,8 +292,6 @@ const COLOR_LIST_RESIZE_ADDRESS: u32 = 0x004c_1d0c;
 const BYTE_VECTOR_RESIZE_ADDRESS: u32 = 0x004c_200c;
 /// `vector<byte[3]>::_Insert_n(this, position, &value, count)` (`0x4c1ed6`, thiscall, `RET 0xc`).
 const BYTE3_VECTOR_INSERT_N_ADDRESS: u32 = 0x004c_1ed6;
-/// The scalar-deleting destructor of a `vector<byte[3]>` (`0x4f25a5`, thiscall, `RET 4`; bit 0 of the argument frees the object).
-const BYTE3_VECTOR_DESTROY_ADDRESS: u32 = 0x004f_25a5;
 
 fn read_u8(address: u32) -> u8 {
     get_from_memory::<u8>(address)
@@ -513,11 +511,10 @@ unsafe fn write_defaults(this: u32) -> bool {
 
 /// Empties the colour-rep vectors: the `0x218` elements are destroyed, and `0x224` and `0x230` end back at begin.
 unsafe fn rebuild_color_vectors(this: u32) {
-    let destroy: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { function_at(BYTE3_VECTOR_DESTROY_ADDRESS) };
     let (begin, end) = (read_u32(this + COLOR_UI_INFO), read_u32(this + COLOR_UI_INFO + 4));
     if begin != 0 && end > begin {
         for element in (begin..end).step_by(PALETTE_LIST_STRIDE as usize) {
-            unsafe { destroy(element, 0) };
+            std_vectors::free_buffer(element, 3);
         }
     }
     save_to_memory::<u32>(this + COLOR_UI_INFO + 4, begin);
@@ -624,7 +621,7 @@ unsafe fn load_draw_slots(config: u32, slot: u32, draw_section: u32) {
             let wanted = list_len(&order);
             let current = read_u32(vector + 4).wrapping_sub(read_u32(vector)) >> 2;
             if wanted < current {
-                WORD_VECTOR_ERASE.original()(vector as *const c_void, (read_u32(vector) + wanted * 4) as *const u32, read_u32(vector + 4) as i32);
+                std_vectors::word_erase(vector, read_u32(vector) + wanted * 4, read_u32(vector + 4));
             } else {
                 let zero = 0u32;
                 insert_n(vector, read_u32(vector + 4), wanted - current, &zero);

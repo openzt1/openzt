@@ -41,6 +41,7 @@ pub(crate) mod bfmap;
 pub(crate) mod bfmap_geometry;
 pub(crate) mod leaf_queries;
 pub(crate) mod std_containers;
+pub(crate) mod std_vectors;
 pub(crate) mod bfworldmgr;
 pub(crate) mod bfpathfinder;
 pub(crate) mod bfgoal;

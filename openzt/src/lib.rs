@@ -200,6 +200,9 @@ mod leaf_queries;
 /// std_containers module reimplements the `std::string` buffer release and the `std::list<T>` operations vanilla shares across its list classes.
 mod std_containers;
 
+/// std_vectors module reimplements the `std::vector<T>` operations vanilla shares across its classes.
+mod std_vectors;
+
 /// bfmap module reimplements `BFMap`'s movement rules: `getCollision`, `validateNotBlocked` and `validate`.
 mod bfmap;
 
@@ -485,6 +488,7 @@ mod zoo_init {
             bfmap::init();
             leaf_queries::init();
             std_containers::init();
+            std_vectors::init();
             bfpathfinder::init();
             bfgoal::init();
             bfunit::init();

@@ -19,9 +19,7 @@ use openzt_detour::generated::{
     bfmap::{ADD_ENTITY as BFMAP_ADD_ENTITY, ADD_UNIT as BFMAP_ADD_UNIT, REMOVE_ENTITY as BFMAP_REMOVE_ENTITY, REMOVE_UNIT as BFMAP_REMOVE_UNIT, TILE_TO_WORLD},
     bfunit::{ADD_TO_MAP, CLEAR_STATE_VARIABLES, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, INIT, INIT_AFTER_LOAD, INIT_AMBIENT_ANIMS, LOAD, MORPH, REMOVE_FROM_MAP, SAVE},
     gxmixer::SET_BASE_0 as GXMIXER_SET_BASE,
-    msvc_std_vector_t_4::VECTOR_T_4,
     msvc_std_vectorambientanim::{CONSTRUCT_ELEMENT as AMBIENT_CONSTRUCT, INSERT_N as AMBIENT_INSERT_N},
-    msvc_std_vectorbfevent::ALLOCATE_AND_COPY as EVENTS_ALLOCATE_AND_COPY,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_28},
     standalone::OPERATOR_DELETE,
 };
@@ -32,6 +30,7 @@ use super::{bfunit_offsets, map, movement::MoveMod, no_position, BFUnit, ENTITY_
 use crate::{
     bfentity::{construct_entity, destroy_entity, load_entity, save_entity},
     bfscriptmgr::{read_file_bytes, read_file_string, write_file_bytes, write_file_string, RawString},
+    std_vectors,
     util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     vanilla_string::{c_string_bytes, VanillaString},
     ztaimgr::{make_link, release_anim, LinkVector, TargetList, VanillaPool},
@@ -221,7 +220,7 @@ impl BFUnit {
         let buffer = if begin == 0 {
             unsafe { POOL_ALLOCATE.hooked()(bytes) as u32 }
         } else {
-            let copy = unsafe { EVENTS_ALLOCATE_AND_COPY.hooked()(EVENTS_RESERVED, begin as *const u32, end as *const u32) as u32 };
+            let copy = std_vectors::events_allocate_and_copy(EVENTS_RESERVED, begin, end);
             unsafe { DEALLOCATE_N_28.hooked()(begin as *const u32, count(begin, capacity)) };
             copy
         };
@@ -500,10 +499,8 @@ impl BFUnit {
         // Vanilla calls this slot of the type after parsing and ignores the answer.
         let notify = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(self.read(ENTITY_TYPE), TYPE_SLOT_AMBIENT) };
         unsafe { notify(self.read(ENTITY_TYPE)) };
-        unsafe {
-            VECTOR_T_4.hooked()(names.as_ptr());
-            VECTOR_T_4.hooked()(levels.as_ptr());
-        }
+        std_vectors::free_buffer(names.as_ptr() as u32, std_vectors::WORD_SIZE);
+        std_vectors::free_buffer(levels.as_ptr() as u32, std_vectors::WORD_SIZE);
     }
 }
 

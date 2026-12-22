@@ -1,0 +1,725 @@
+//! Compares the `std::vector<T>` operations in `openzt/src/std_vectors.rs` against vanilla. As in the `std_containers`
+//! tests, each scenario runs three poles from the same restored allocator state: vanilla's own body through
+//! `.vanilla()`, the Rust function called directly, and the address through `.hooked()` (the detour glue). A pole's
+//! log holds the vector's words, its elements and the freelists it used.
+//!
+//! A buffer above 128 bytes comes from `operator new`, which need not hand every pole the same block, so its address is
+//! left out of the logs.
+//!
+//! - `STD_VECTORS_DETOURS_ENABLED`: every detour is installed.
+//! - `STD_VECTORS_FIXTURE`: every buffer release, both scalar deleting destructors, the reserving and copy
+//!   constructors, the reallocating insert, erase, the `GXMixerLink` copies and destructor, the `BFEvent`
+//!   allocate-and-copy, and the constructors with an empty freelist (the refill path).
+//! - `STD_VECTORS_LIVE`: copies the live entities' mixer link and event vectors and the live habitats' word vectors,
+//!   then edits and destroys the copies.
+
+use std::ffi::c_void;
+use std::io::Write;
+
+use openzt_detour::generated::{
+    gxmixerlink::COPY_0X40DDD5,
+    msvc_std_vector_pod::{ERASE, INSERT_N},
+    msvc_std_vector_t_12::VECTOR_N_0X4162F6,
+    msvc_std_vector_t_28::VECTOR_T_28,
+    msvc_std_vector_t_4::{DESTROY_FLAG_0X4F255F, VECTOR_T_4},
+    msvc_std_vectorbfevent::ALLOCATE_AND_COPY,
+    msvc_std_vectorgxmixerlink::{CONSTRUCT_0X612956, COPY_CTOR_0X4A047E, DESTRUCTOR_0X411C0F, FREE_BUFFER_0X402970},
+    msvc_std_vectorgxrgb::SCALAR_DELETING_DESTRUCTOR_0X4F25A5,
+    msvc_std_vectorint::{BUY, INSERT_N as INT_INSERT_N, VECTORINT_0},
+    msvc_std_vectorzthabitatcell::FREE_BUFFER_0X58E81A,
+    msvc_std_vectorzttankwalldrawrecord::FREE_BUFFER,
+    standalone::OPERATOR_NEW,
+};
+use tracing::error;
+
+use super::std_containers::{base, compare_poles, compare_poles_sizes, head_address, prime, Allocator, Pole, Rng, ARENA_CURRENT_RVA, ARENA_END_RVA};
+use crate::globals::globals;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
+use crate::reimplementation_tests::harness::{finish_test, write_success_line};
+use crate::std_vectors::{self, live_support, EVENT_SIZE, MIXER_LINK_SIZE, WORD_SIZE};
+use crate::util::{get_from_memory, save_to_memory};
+use crate::vanilla_pool;
+
+const POOLED_LIMIT: u32 = vanilla_pool::SMALL_BLOCK_LIMIT;
+const ENTITY_MIXER: u32 = 0x74;
+const ENTITY_EVENTS: u32 = 0x4;
+/// The mixer's two link vectors.
+const MIXER_LINK_VECTORS: [u32; 2] = [0x0, 0xc];
+const HABITAT_WORD_VECTORS: [u32; 3] = [0x60, 0x6c, 0x78];
+/// A loaded animation's last-use time and reference count.
+const ANIM_STAMP: usize = 0x1c;
+const ANIM_REFCOUNT: usize = 0x20;
+
+/// The size class a buffer of `bytes` uses; an empty or large buffer uses none, so any class stands in.
+fn class_of(bytes: u32) -> u32 {
+    if bytes == 0 || bytes > POOLED_LIMIT {
+        WORD_SIZE
+    } else {
+        bytes
+    }
+}
+
+fn allocate(bytes: u32) -> u32 {
+    match bytes {
+        0 => 0,
+        bytes if bytes > POOLED_LIMIT => unsafe { OPERATOR_NEW.original()(bytes) as u32 },
+        bytes => vanilla_pool::allocate_small(bytes),
+    }
+}
+
+/// A vector object in test memory.
+struct Header(Box<[u32; 3]>);
+
+impl Header {
+    fn new(begin: u32, end: u32, capacity: u32) -> Self {
+        Header(Box::new([begin, end, capacity]))
+    }
+
+    fn address(&mut self) -> u32 {
+        self.0.as_mut_ptr() as u32
+    }
+
+    fn words(&mut self) -> [u32; 3] {
+        get_from_memory(self.address())
+    }
+
+    /// The begin address when it is a pooled block, then the size and capacity in bytes.
+    fn shape(&mut self) -> Vec<u32> {
+        let [begin, end, capacity] = self.words();
+        let bytes = capacity.wrapping_sub(begin);
+        let address = if begin == 0 || bytes <= POOLED_LIMIT { begin } else { 1 };
+        vec![address, end.wrapping_sub(begin), bytes]
+    }
+
+    fn elements(&mut self) -> Vec<u32> {
+        let [begin, end, _] = self.words();
+        (begin..end).step_by(4).map(get_from_memory::<u32>).collect()
+    }
+
+    fn release(&mut self) {
+        let [begin, _, capacity] = self.words();
+        vanilla_pool::free(begin, capacity.wrapping_sub(begin));
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Release {
+    Free4,
+    Free12,
+    Free16,
+    Free28,
+    Free40,
+    Destroy3,
+    Destroy4,
+}
+
+impl Release {
+    const ALL: [Release; 7] = [Release::Free4, Release::Free12, Release::Free16, Release::Free28, Release::Free40, Release::Destroy3, Release::Destroy4];
+
+    fn element_size(self) -> u32 {
+        match self {
+            Release::Destroy3 => 3,
+            Release::Free4 | Release::Destroy4 => 4,
+            Release::Free12 => 12,
+            Release::Free16 => 16,
+            Release::Free28 => 28,
+            Release::Free40 => 40,
+        }
+    }
+
+    /// Releases the buffer of the vector at `vector`; `flags` only reaches the two deleting destructors. Returns the
+    /// deleting destructors' result.
+    fn run(self, pole: Pole, vector: u32, flags: u8) -> u32 {
+        let this = vector as *const u32;
+        let element_size = self.element_size();
+        match self {
+            Release::Free4 | Release::Free12 | Release::Free28 => {
+                let function = match self {
+                    Release::Free4 => VECTOR_T_4,
+                    Release::Free12 => FREE_BUFFER_0X402970,
+                    _ => VECTOR_T_28,
+                };
+                match pole {
+                    Pole::Vanilla => unsafe { function.vanilla()(this) },
+                    Pole::Port => std_vectors::free_buffer(vector, element_size),
+                    Pole::Hooked => unsafe { function.hooked()(this) },
+                }
+                0
+            }
+            Release::Free40 => {
+                match pole {
+                    Pole::Vanilla => unsafe { FREE_BUFFER_0X58E81A.vanilla()(vector as *const c_void) },
+                    Pole::Port => std_vectors::free_buffer(vector, element_size),
+                    Pole::Hooked => unsafe { FREE_BUFFER_0X58E81A.hooked()(vector as *const c_void) },
+                }
+                0
+            }
+            Release::Free16 => {
+                let begin: u32 = get_from_memory(vector);
+                let capacity = (get_from_memory::<u32>(vector + 8).wrapping_sub(begin) / element_size) as i32;
+                match pole {
+                    Pole::Vanilla => unsafe { FREE_BUFFER.vanilla()(begin as *const u32, capacity) },
+                    Pole::Port => std_vectors::free_records_16(begin, capacity),
+                    Pole::Hooked => unsafe { FREE_BUFFER.hooked()(begin as *const u32, capacity) },
+                }
+                0
+            }
+            Release::Destroy3 | Release::Destroy4 => {
+                let function = match self {
+                    Release::Destroy3 => SCALAR_DELETING_DESTRUCTOR_0X4F25A5,
+                    _ => DESTROY_FLAG_0X4F255F,
+                };
+                match pole {
+                    Pole::Vanilla => unsafe { function.vanilla()(this, flags) as u32 },
+                    Pole::Port => std_vectors::destroy(vector, element_size, flags),
+                    Pole::Hooked => unsafe { function.hooked()(this, flags) as u32 },
+                }
+            }
+        }
+    }
+}
+
+fn check_releases(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    for release in Release::ALL {
+        for capacity in [1u32, 2, 3, 5, 8, 11, 40] {
+            let bytes = capacity * release.element_size();
+            let size = class_of(bytes);
+            prime(size);
+            compare_poles(failures, &format!("{release:?} capacity {capacity}"), size, |pole| {
+                let begin = allocate(bytes);
+                let mut header = Header::new(begin, begin, begin + bytes);
+                let address = header.address();
+                let returned = release.run(pole, address, 0);
+                let words = header.words();
+                let returned_ok = matches!(release, Release::Destroy3 | Release::Destroy4) && returned == address;
+                vec![Allocator::dump(size), vec![words[0] - begin, words[1] - begin, words[2] - begin, returned_ok as u32]]
+            });
+            cases += 1;
+        }
+        compare_poles(failures, &format!("{release:?} null buffer"), WORD_SIZE, |pole| {
+            let mut header = Header::new(0, 0, 0);
+            let address = header.address();
+            release.run(pole, address, 0);
+            vec![Allocator::dump(WORD_SIZE), header.words().to_vec()]
+        });
+        cases += 1;
+    }
+    for release in [Release::Destroy3, Release::Destroy4] {
+        let bytes = 2 * release.element_size();
+        prime(bytes);
+        compare_poles(failures, &format!("{release:?} deleting"), bytes, |pole| {
+            let begin = allocate(bytes);
+            let object = unsafe { OPERATOR_NEW.original()(12) } as u32;
+            save_to_memory(object, [begin, begin, begin + bytes]);
+            let returned = release.run(pole, object, 1);
+            vec![Allocator::dump(bytes), vec![(returned == object) as u32]]
+        });
+        cases += 1;
+    }
+    cases
+}
+
+fn reserve(pole: Pole, vector: u32, count: u32, element_size: u32) -> u32 {
+    let allocator = 0u32;
+    match (pole, element_size) {
+        (Pole::Port, _) => {
+            std_vectors::reserve_empty(vector, count, element_size);
+            vector
+        }
+        (Pole::Vanilla, WORD_SIZE) => unsafe { BUY.vanilla()(vector as *const i32, count as i32, allocator) as u32 },
+        (Pole::Hooked, WORD_SIZE) => unsafe { BUY.hooked()(vector as *const i32, count as i32, allocator) as u32 },
+        (Pole::Vanilla, _) => unsafe { VECTOR_N_0X4162F6.vanilla()(vector as *const u32, count as i32, &allocator as *const u32 as *const c_void) as u32 },
+        (Pole::Hooked, _) => unsafe { VECTOR_N_0X4162F6.hooked()(vector as *const u32, count as i32, &allocator as *const u32 as *const c_void) as u32 },
+    }
+}
+
+fn word_copy(pole: Pole, vector: u32, source: u32) -> u32 {
+    match pole {
+        Pole::Vanilla => unsafe { VECTORINT_0.vanilla()(vector as *const i32, source as *const i32) as u32 },
+        Pole::Port => {
+            std_vectors::word_copy_construct(vector, source);
+            vector
+        }
+        Pole::Hooked => unsafe { VECTORINT_0.hooked()(vector as *const i32, source as *const i32) as u32 },
+    }
+}
+
+fn check_constructors(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    for count in [0u32, 1, 2, 3, 7, 10, 11, 32, 33, 100] {
+        for element_size in [WORD_SIZE, 12] {
+            let size = class_of(count * element_size);
+            prime(size);
+            compare_poles(failures, &format!("reserve {count} x {element_size}"), size, |pole| {
+                let mut header = Header::new(0x1111_1111, 0x2222_2222, 0x3333_3333);
+                let address = header.address();
+                let returned = reserve(pole, address, count, element_size);
+                let log = vec![header.shape(), Allocator::dump(size), vec![(returned == address) as u32]];
+                header.release();
+                log
+            });
+            cases += 1;
+        }
+        let size = class_of(count * WORD_SIZE);
+        prime(size);
+        compare_poles(failures, &format!("copy {count} words"), size, |pole| {
+            let source_words: Vec<u32> = (0..count).map(|index| 0x1000 + index).collect();
+            let begin = source_words.as_ptr() as u32;
+            let mut source = Header::new(begin, begin + count * WORD_SIZE, begin + count * WORD_SIZE);
+            let mut header = Header::new(0x1111_1111, 0x2222_2222, 0x3333_3333);
+            let address = header.address();
+            let returned = word_copy(pole, address, source.address());
+            let log = vec![header.shape(), header.elements(), Allocator::dump(size), vec![(returned == address) as u32]];
+            header.release();
+            log
+        });
+        cases += 1;
+    }
+    cases
+}
+
+/// `int_entry` picks which of the two identical insert functions the pole calls.
+fn insert_n(pole: Pole, int_entry: bool, vector: u32, position: u32, value: u32, count: u32) {
+    let (position_pointer, value_pointer) = (position as *const u32, value as *const u32);
+    match (pole, int_entry) {
+        (Pole::Port, _) => std_vectors::word_insert_n(vector, position, value, count),
+        (Pole::Vanilla, false) => unsafe { INSERT_N.vanilla()(vector as *const c_void, position_pointer, value_pointer, count) },
+        (Pole::Hooked, false) => unsafe { INSERT_N.hooked()(vector as *const c_void, position_pointer, value_pointer, count) },
+        (Pole::Vanilla, true) => unsafe { INT_INSERT_N.vanilla()(vector as *const i32, position_pointer, value_pointer, count) },
+        (Pole::Hooked, true) => unsafe { INT_INSERT_N.hooked()(vector as *const i32, position_pointer, value_pointer, count) },
+    }
+}
+
+fn check_insert(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    for length in [0u32, 1, 2, 3, 4, 7, 8, 16, 32, 40] {
+        for count in [0u32, 1, 2, 5] {
+            if length == 0 && count == 0 {
+                continue;
+            }
+            let old = class_of(length * WORD_SIZE);
+            let new = class_of((length + length.max(count)) * WORD_SIZE);
+            prime(old);
+            prime(new);
+            for index in [0, length / 2, length] {
+                for (int_entry, aliased) in [(false, false), (true, false), (false, true)] {
+                    if aliased && length == 0 {
+                        continue;
+                    }
+                    compare_poles_sizes(failures, &format!("insert {count} into {length} at {index} int={int_entry} aliased={aliased}"), &[old, new], |pole| {
+                        let begin = allocate(length * WORD_SIZE);
+                        for element in 0..length {
+                            save_to_memory(begin + element * WORD_SIZE, 0x100 + element);
+                        }
+                        let end = begin + length * WORD_SIZE;
+                        let mut header = Header::new(begin, end, end);
+                        let value = Box::new(0xabcd_0000u32 + count);
+                        let value_address = if aliased { end - WORD_SIZE } else { &*value as *const u32 as u32 };
+                        insert_n(pole, int_entry, header.address(), begin + index * WORD_SIZE, value_address, count);
+                        let log = vec![header.shape(), header.elements(), Allocator::dump(old), Allocator::dump(new)];
+                        header.release();
+                        log
+                    });
+                    cases += 1;
+                }
+            }
+        }
+    }
+    cases
+}
+
+fn check_erase(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    for length in 0..=6u32 {
+        for first in 0..=length {
+            for last in first..=length {
+                compare_poles(failures, &format!("erase {first}..{last} of {length}"), WORD_SIZE, |pole| {
+                    let mut words: [u32; 8] = std::array::from_fn(|index| 0x200 + index as u32);
+                    let begin = words.as_mut_ptr() as u32;
+                    let mut header = Header::new(begin, begin + length * WORD_SIZE, begin + 8 * WORD_SIZE);
+                    let (vector, from, to) = (header.address(), begin + first * WORD_SIZE, begin + last * WORD_SIZE);
+                    match pole {
+                        Pole::Vanilla => unsafe { ERASE.vanilla()(vector as *const c_void, from as *const u32, to as i32) },
+                        Pole::Port => std_vectors::word_erase(vector, from, to),
+                        Pole::Hooked => unsafe { ERASE.hooked()(vector as *const c_void, from as *const u32, to as i32) },
+                    }
+                    let header_words = header.words();
+                    let after: [u32; 8] = get_from_memory(begin);
+                    vec![vec![header_words[0] - begin, header_words[1] - begin, header_words[2] - begin], after.to_vec()]
+                });
+                cases += 1;
+            }
+        }
+    }
+    cases
+}
+
+fn copy_link(pole: Pole, destination: u32, source: u32) {
+    match pole {
+        Pole::Vanilla => unsafe { COPY_0X40DDD5.vanilla()(destination as *const c_void, source as *const u32) },
+        Pole::Port => std_vectors::mixer_link_copy(destination, source),
+        Pole::Hooked => unsafe { COPY_0X40DDD5.hooked()(destination as *const c_void, source as *const u32) },
+    }
+}
+
+fn copy_links(pole: Pole, vector: u32, source: u32) -> u32 {
+    match pole {
+        Pole::Vanilla => unsafe { COPY_CTOR_0X4A047E.vanilla()(vector as *const u32, source as *const i32) as u32 },
+        Pole::Port => {
+            std_vectors::mixer_links_copy_construct(vector, source);
+            vector
+        }
+        Pole::Hooked => unsafe { COPY_CTOR_0X4A047E.hooked()(vector as *const u32, source as *const i32) as u32 },
+    }
+}
+
+fn place_links(pole: Pole, destination: u32, source: u32) {
+    match pole {
+        Pole::Vanilla => unsafe { CONSTRUCT_0X612956.vanilla()(destination as *const u32, source as *const i32) },
+        Pole::Port => {
+            if destination != 0 {
+                std_vectors::mixer_links_copy_construct(destination, source);
+            }
+        }
+        Pole::Hooked => unsafe { CONSTRUCT_0X612956.hooked()(destination as *const u32, source as *const i32) },
+    }
+}
+
+fn destroy_links(pole: Pole, vector: u32) {
+    match pole {
+        Pole::Vanilla => unsafe { DESTRUCTOR_0X411C0F.vanilla()(vector as *const u32) },
+        Pole::Port => std_vectors::mixer_links_destroy(vector),
+        Pole::Hooked => unsafe { DESTRUCTOR_0X411C0F.hooked()(vector as *const u32) },
+    }
+}
+
+/// The animation, sound and flag byte of every link; the three bytes after the flag are padding.
+fn link_fields(header: &mut Header) -> Vec<u32> {
+    let [begin, end, _] = header.words();
+    (begin..end).step_by(MIXER_LINK_SIZE as usize).flat_map(|link| [get_from_memory(link), get_from_memory(link + 4), get_from_memory::<u8>(link + 8) as u32]).collect()
+}
+
+fn check_mixer_links(failures: &mut Vec<String>) -> usize {
+    // Stand-ins for loaded animations: only the stamp and reference count words are touched.
+    let mut animations: Vec<FakeObject<class::BfEntity>> = (0..3).map(|_| FakeObject::new()).collect();
+    let addresses: Vec<u32> = animations.iter().map(|animation| animation.addr()).collect();
+    let reset = || {
+        for &animation in &addresses {
+            save_to_memory(animation + ANIM_STAMP as u32, 0u32);
+            save_to_memory(animation + ANIM_REFCOUNT as u32, 5u32);
+        }
+    };
+    let counts = || -> Vec<u32> {
+        addresses.iter().flat_map(|&animation| [get_from_memory(animation + ANIM_STAMP as u32), get_from_memory(animation + ANIM_REFCOUNT as u32)]).collect()
+    };
+    let mut cases = 0;
+
+    for flag_word in [0xcdcd_cd00u32, 0xcdcd_cd01, 0x1234_56ff] {
+        compare_poles(failures, &format!("link copy {flag_word:#x}"), WORD_SIZE, |pole| {
+            reset();
+            let source = Box::new([addresses[0], 0x1234, flag_word]);
+            let mut destination = Header::new(0xeeee_eeee, 0xeeee_eeee, 0xeeee_eeee);
+            copy_link(pole, destination.address(), source.as_ptr() as u32);
+            vec![destination.words().to_vec(), counts()]
+        });
+        cases += 1;
+    }
+    // Vanilla reads through the null animation pointer, so only the port's two poles take a link without one.
+    for pole in [Pole::Port, Pole::Hooked] {
+        let source = Box::new([0u32, 0x1234, 0xcdcd_cd07]);
+        let mut destination = Header::new(0xeeee_eeee, 0xeeee_eeee, 0xeeee_eeee);
+        copy_link(pole, destination.address(), source.as_ptr() as u32);
+        if destination.words() != [0, 0x1234, 0xeeee_ee07] {
+            failures.push(format!("link copy without an animation ({pole:?}): {:x?}", destination.words()));
+        }
+        cases += 1;
+    }
+
+    for length in [0u32, 1, 2, 3, 5, 10, 11, 12] {
+        let size = class_of(length * MIXER_LINK_SIZE);
+        prime(size);
+        let links: Vec<u32> = (0..length).flat_map(|index| [addresses[index as usize % 3], 1000 + index, 0xcdcd_cd00 | index]).collect();
+        let begin = links.as_ptr() as u32;
+        let end = begin + length * MIXER_LINK_SIZE;
+        compare_poles(failures, &format!("copy and destroy {length} links"), size, |pole| {
+            reset();
+            let mut source = Header::new(begin, end, end);
+            let mut header = Header::new(0x1111_1111, 0x2222_2222, 0x3333_3333);
+            let address = header.address();
+            let returned = copy_links(pole, address, source.address());
+            let mut log = vec![header.shape(), link_fields(&mut header), counts(), Allocator::dump(size), vec![(returned == address) as u32]];
+            destroy_links(pole, address);
+            log.push(counts());
+            log.push(Allocator::dump(size));
+            log
+        });
+        compare_poles(failures, &format!("place {length} links"), size, |pole| {
+            reset();
+            let mut source = Header::new(begin, end, end);
+            let mut header = Header::new(0x1111_1111, 0x2222_2222, 0x3333_3333);
+            let address = header.address();
+            place_links(pole, address, source.address());
+            let log = vec![header.shape(), link_fields(&mut header), counts(), Allocator::dump(size)];
+            std_vectors::mixer_links_destroy(address);
+            log
+        });
+        cases += 2;
+    }
+    compare_poles(failures, "place links at null", WORD_SIZE, |pole| {
+        reset();
+        let mut source = Header::new(0, 0, 0);
+        place_links(pole, 0, source.address());
+        vec![counts()]
+    });
+    let bytes = 3 * MIXER_LINK_SIZE;
+    prime(bytes);
+    compare_poles(failures, "destroy a link without an animation", bytes, |pole| {
+        reset();
+        let begin = allocate(bytes);
+        for (index, animation) in [addresses[0], 0, addresses[1]].into_iter().enumerate() {
+            save_to_memory(begin + index as u32 * MIXER_LINK_SIZE, animation);
+        }
+        let mut header = Header::new(begin, begin + bytes, begin + bytes);
+        destroy_links(pole, header.address());
+        vec![counts(), Allocator::dump(bytes)]
+    });
+    animations.iter_mut().for_each(FakeObject::reset);
+    cases + 2
+}
+
+fn copy_events(pole: Pole, count: u32, first: u32, last: u32) -> u32 {
+    let (from, to) = (first as *const u32, last as *const u32);
+    match pole {
+        Pole::Vanilla => unsafe { ALLOCATE_AND_COPY.vanilla()(count, from, to) as u32 },
+        Pole::Port => std_vectors::events_allocate_and_copy(count, first, last),
+        Pole::Hooked => unsafe { ALLOCATE_AND_COPY.hooked()(count, from, to) as u32 },
+    }
+}
+
+/// The copied words of a buffer of `capacity` events holding the `copied` first ones of `[first, last)`.
+fn events_log(pole: Pole, capacity: u32, first: u32, last: u32) -> Vec<Vec<u32>> {
+    let bytes = capacity * EVENT_SIZE;
+    let size = class_of(bytes);
+    let buffer = copy_events(pole, capacity, first, last);
+    let address = if bytes <= POOLED_LIMIT { buffer } else { 1 };
+    let words = (0..(last - first) / 4).map(|index| get_from_memory::<u32>(buffer + index * 4)).collect();
+    let log = vec![vec![address], words, Allocator::dump(size)];
+    vanilla_pool::free(buffer, bytes);
+    log
+}
+
+fn check_events(failures: &mut Vec<String>) -> usize {
+    let mut rng = Rng(0x5eed_1234);
+    let mut cases = 0;
+    for capacity in 0..=6u32 {
+        let size = class_of(capacity * EVENT_SIZE);
+        prime(size);
+        for copied in 0..=capacity {
+            let events: Vec<u32> = (0..copied * EVENT_SIZE / 4).map(|_| rng.next()).collect();
+            let first = events.as_ptr() as u32;
+            let last = first + copied * EVENT_SIZE;
+            compare_poles(failures, &format!("copy {copied} events into {capacity}"), size, |pole| events_log(pole, capacity, first, last));
+            cases += 1;
+        }
+    }
+    cases
+}
+
+/// The constructors with their size class's freelist emptied, so every pole takes vanilla's refill path.
+fn check_refill(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    for (label, size) in [("reserve words", 10 * WORD_SIZE), ("reserve positions", 3 * 12), ("events", 2 * EVENT_SIZE), ("insert", 6 * WORD_SIZE)] {
+        let remaining = get_from_memory::<u32>(base() + ARENA_END_RVA).wrapping_sub(get_from_memory::<u32>(base() + ARENA_CURRENT_RVA));
+        if remaining < 0x1000 {
+            // A refill that needs a new chunk calls `operator new`, so two poles would not carve the same block.
+            failures.push(format!("refill {label} skipped: only {remaining:#x} arena bytes left"));
+            continue;
+        }
+        prime(size);
+        let old = 3 * WORD_SIZE;
+        prime(old);
+        compare_poles_sizes(failures, &format!("refill {label}"), &[size, old], |pole| {
+            let mut header = Header::new(0, 0, 0);
+            match label {
+                "reserve words" => {
+                    save_to_memory(head_address(size), 0u32);
+                    reserve(pole, header.address(), 10, WORD_SIZE);
+                }
+                "reserve positions" => {
+                    save_to_memory(head_address(size), 0u32);
+                    reserve(pole, header.address(), 3, 12);
+                }
+                "events" => {
+                    save_to_memory(head_address(size), 0u32);
+                    let buffer = copy_events(pole, 2, 0, 0);
+                    header = Header::new(buffer, buffer, buffer + size);
+                }
+                _ => {
+                    let begin = allocate(old);
+                    save_to_memory(begin, [1u32, 2, 3]);
+                    header = Header::new(begin, begin + old, begin + old);
+                    save_to_memory(head_address(size), 0u32);
+                    let value = Box::new(9u32);
+                    insert_n(pole, false, header.address(), begin, &*value as *const u32 as u32, 1);
+                }
+            }
+            let log = vec![header.shape(), Allocator::dump(size)];
+            header.release();
+            log
+        });
+        cases += 1;
+    }
+    cases
+}
+
+pub(crate) fn run_std_vectors_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "STD_VECTORS_DETOURS_ENABLED";
+    let disabled: Vec<&'static str> = live_support::detour_status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
+    if disabled.is_empty() {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        let msg = format!("detours not enabled: {disabled:?}");
+        error!("{}: {}", test_name, msg);
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {}: {}\n", test_name, msg).as_bytes());
+        }
+        true
+    }
+}
+
+pub(crate) fn run_std_vectors_fixture_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "STD_VECTORS_FIXTURE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let cases = [
+        check_releases(&mut failures),
+        check_constructors(&mut failures),
+        check_insert(&mut failures),
+        check_erase(&mut failures),
+        check_mixer_links(&mut failures),
+        check_events(&mut failures),
+        check_refill(&mut failures),
+    ];
+    if cases.contains(&0) {
+        failures.push(format!("a fixture group ran no cases: {cases:?}"));
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+pub(crate) fn run_std_vectors_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "STD_VECTORS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let world = globals().ztworldmgr();
+
+    let (mut link_vectors, mut event_vectors) = (Vec::new(), Vec::new());
+    let mut slot = world.entity_array_start();
+    while slot != world.entity_array_end() {
+        let entity: u32 = get_from_memory(slot);
+        slot += 4;
+        if entity == 0 {
+            continue;
+        }
+        for offset in MIXER_LINK_VECTORS {
+            let vector = entity + ENTITY_MIXER + offset;
+            let [begin, end]: [u32; 2] = get_from_memory(vector);
+            if begin != end && link_vectors.len() < 150 {
+                link_vectors.push(vector);
+            }
+        }
+        // The queues are empty between ticks, so it is the reserved records that get copied.
+        let [begin, _, capacity]: [u32; 3] = get_from_memory(entity + ENTITY_EVENTS);
+        if capacity.wrapping_sub(begin) >= EVENT_SIZE && event_vectors.len() < 150 {
+            event_vectors.push(entity + ENTITY_EVENTS);
+        }
+    }
+
+    let mut links_copied = 0usize;
+    for &source in &link_vectors {
+        let [begin, end]: [u32; 2] = get_from_memory(source);
+        let size = class_of(end - begin);
+        prime(size);
+        let animations: Vec<u32> = (begin..end).step_by(MIXER_LINK_SIZE as usize).map(get_from_memory::<u32>).filter(|&animation| animation != 0).collect();
+        // Vanilla's copy reads through a null animation pointer.
+        if animations.len() as u32 != (end - begin) / MIXER_LINK_SIZE {
+            continue;
+        }
+        let counts = || -> Vec<u32> {
+            animations.iter().flat_map(|&animation| [get_from_memory(animation + ANIM_STAMP as u32), get_from_memory(animation + ANIM_REFCOUNT as u32)]).collect()
+        };
+        let stamps: Vec<u32> = animations.iter().map(|&animation| get_from_memory(animation + ANIM_STAMP as u32)).collect();
+        compare_poles(&mut failures, &format!("copy links at {source:#x}"), size, |pole| {
+            let mut header = Header::new(0, 0, 0);
+            let address = header.address();
+            copy_links(pole, address, source);
+            let mut log = vec![header.shape(), link_fields(&mut header), counts()];
+            destroy_links(pole, address);
+            log.push(counts());
+            log.push(Allocator::dump(size));
+            log
+        });
+        for (&animation, &stamp) in animations.iter().zip(&stamps) {
+            save_to_memory(animation + ANIM_STAMP as u32, stamp);
+        }
+        links_copied += 1;
+    }
+
+    let mut events_copied = 0usize;
+    for &source in &event_vectors {
+        let [first, _, capacity]: [u32; 3] = get_from_memory(source);
+        let count = ((capacity - first) / EVENT_SIZE).min(4);
+        let last = first + count * EVENT_SIZE;
+        prime(class_of(count * EVENT_SIZE));
+        compare_poles(&mut failures, &format!("copy events at {source:#x}"), class_of(count * EVENT_SIZE), |pole| events_log(pole, count, first, last));
+        events_copied += 1;
+    }
+
+    let exhibits = globals().zthabitatmgr().exhibit_array();
+    let mut words_copied = 0usize;
+    for index in 0..exhibits.len().min(40) {
+        let habitat = exhibits.get_ptr(index);
+        for offset in HABITAT_WORD_VECTORS {
+            let source = habitat + offset;
+            let [begin, end]: [u32; 2] = get_from_memory(source);
+            let bytes = end - begin;
+            if bytes == 0 || bytes > 0x1000 {
+                continue;
+            }
+            let (old, new) = (class_of(bytes), class_of(bytes * 2));
+            prime(old);
+            prime(new);
+            compare_poles_sizes(&mut failures, &format!("copy, insert and erase words at {source:#x}"), &[old, new], |pole| {
+                let mut header = Header::new(0, 0, 0);
+                let address = header.address();
+                word_copy(pole, address, source);
+                let mut log = vec![header.shape(), header.elements()];
+                let value = Box::new(0xfeed_f00du32);
+                let copied: u32 = get_from_memory(address);
+                insert_n(pole, false, address, copied + bytes / WORD_SIZE / 2 * WORD_SIZE, &*value as *const u32 as u32, 1);
+                log.push(header.shape());
+                log.push(header.elements());
+                let [grown, grown_end, _] = header.words();
+                match pole {
+                    Pole::Vanilla => unsafe { ERASE.vanilla()(address as *const c_void, grown as *const u32, (grown + WORD_SIZE) as i32) },
+                    Pole::Port => std_vectors::word_erase(address, grown, grown + WORD_SIZE),
+                    Pole::Hooked => unsafe { ERASE.hooked()(address as *const c_void, grown as *const u32, (grown + WORD_SIZE) as i32) },
+                }
+                log.push(vec![grown_end - header.words()[1]]);
+                log.push(header.elements());
+                Release::Free4.run(pole, address, 0);
+                log.push(Allocator::dump(old));
+                log.push(Allocator::dump(new));
+                log
+            });
+            words_copied += 1;
+        }
+    }
+
+    for (label, copied) in [("mixer link", links_copied), ("event", events_copied), ("habitat word", words_copied)] {
+        if copied == 0 {
+            failures.push(format!("the live zoo has no {label} vector to copy"));
+        }
+    }
+    finish_test(test_name, failures, failure_log)
+}

@@ -30,9 +30,6 @@ use openzt_detour::{
         bftile::IS_IN_ZOO,
         gxmixer::{SET_BASE_0 as MIXER_SET_BASE, SET_BASE_1 as LINK_VECTOR_INSERT},
         msvc_std_dequegxmixerchain::REALLOCATE_MAP_0X612ABE as QUEUE_GROW_MAP,
-        msvc_std_vectorgxmixerlink::{
-            CONSTRUCT_0X612956 as LINK_VECTOR_CONSTRUCT, COPY_CTOR_0X4A047E as LINK_VECTOR_COPY, DESTRUCTOR_0X411C0F as LINK_VECTOR_DESTRUCTOR,
-        },
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         sndutil::COMPUTE_VOLUME_AND_PAN,
         standalone::OPERATOR_DELETE,
@@ -57,6 +54,7 @@ use crate::bfmap;
 use crate::{
     bfentitytype::{ZTBuildingSlotType, ZTBuildingType},
     globals::{get_module_base, globals},
+    std_vectors,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     vanilla_string::{c_string_bytes, object_bytes, VanillaString},
     zthabitat::next_game_random,
@@ -261,7 +259,7 @@ impl ZTBuilding {
         let (cur, last) = (word(finish), word(finish + 8));
         if cur != last.wrapping_sub(LINK_VECTOR_BYTES) {
             if cur != 0 {
-                unsafe { LINK_VECTOR_COPY.original()(cur as *const u32, links as *const i32) };
+                std_vectors::mixer_links_copy_construct(cur, links);
             }
             save_to_memory(finish, cur.wrapping_add(LINK_VECTOR_BYTES));
             return;
@@ -269,21 +267,21 @@ impl ZTBuilding {
         // The last element of a block: the next block and its map slot come first.
         let mut copy = [0u32; 3];
         let copy = copy.as_mut_ptr() as u32;
-        unsafe {
-            LINK_VECTOR_COPY.original()(copy as *const u32, links as *const i32);
-            QUEUE_GROW_MAP.original()(queue as *const u32, 1);
-        }
+        std_vectors::mixer_links_copy_construct(copy, links);
+        unsafe { QUEUE_GROW_MAP.original()(queue as *const u32, 1) };
         let block = unsafe { POOLALLOC_ALLOCATE.original()(QUEUE_BLOCK_BYTES) } as u32;
         let node = word(finish + 12);
         save_to_memory(node + 4, block);
-        unsafe { LINK_VECTOR_CONSTRUCT.original()(word(finish) as *const u32, copy as *const i32) };
+        if word(finish) != 0 {
+            std_vectors::mixer_links_copy_construct(word(finish), copy);
+        }
         let node = word(finish + 12) + 4;
         let first = word(node);
         save_to_memory(finish + 12, node);
         save_to_memory(finish + 4, first);
         save_to_memory(finish + 8, first.wrapping_add(QUEUE_BLOCK_BYTES));
         save_to_memory(finish, first);
-        unsafe { LINK_VECTOR_DESTRUCTOR.original()(copy as *const u32) };
+        std_vectors::mixer_links_destroy(copy);
     }
 
     /// The named animation of the type when it is a building type other than a trash can's, `0` otherwise.

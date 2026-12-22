@@ -38,8 +38,8 @@ use crate::ztstaff::{staff_offsets::ASSIGNED_HABITATS, STAFF_TYPE_TAG_RVA};
 
 const MAX_FAILURES: usize = 40;
 const FREELIST_TABLE_RVA: u32 = 0x0023_8000;
-const ARENA_CURRENT_RVA: u32 = 0x0023_8088;
-const ARENA_END_RVA: u32 = 0x0023_808c;
+pub(super) const ARENA_CURRENT_RVA: u32 = 0x0023_8088;
+pub(super) const ARENA_END_RVA: u32 = 0x0023_808c;
 const ARENA_TOTAL_RVA: u32 = 0x0023_8144;
 const CHAIN_DEPTH: usize = 96;
 const DUMP_CHAIN: usize = 6;
@@ -47,25 +47,25 @@ const UNIT_PATH_LIST: u32 = 0x154;
 const UNIT_TAG_RVA: u32 = 0x0023_86b0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Pole {
+pub(super) enum Pole {
     Vanilla,
     Port,
     Hooked,
 }
 
-const POLES: [Pole; 3] = [Pole::Vanilla, Pole::Port, Pole::Hooked];
+pub(super) const POLES: [Pole; 3] = [Pole::Vanilla, Pole::Port, Pole::Hooked];
 
-fn base() -> u32 {
+pub(super) fn base() -> u32 {
     get_module_base("zoo.exe") as u32
 }
 
-fn head_address(size: u32) -> u32 {
+pub(super) fn head_address(size: u32) -> u32 {
     base() + FREELIST_TABLE_RVA + ((size - 1) >> 3) * 4
 }
 
 /// The head of the freelist for `size`, its first [`CHAIN_DEPTH`] blocks' first words and the allocator's arena words,
 /// enough to put the allocator back exactly as it was before a pole ran.
-struct Allocator {
+pub(super) struct Allocator {
     head_address: u32,
     head: u32,
     chain: Vec<(u32, u32)>,
@@ -73,7 +73,7 @@ struct Allocator {
 }
 
 impl Allocator {
-    fn capture(size: u32) -> Self {
+    pub(super) fn capture(size: u32) -> Self {
         let head_address = head_address(size);
         let head: u32 = get_from_memory(head_address);
         let mut chain = Vec::new();
@@ -102,7 +102,7 @@ impl Allocator {
     }
 
     /// The allocator words a dump records: arena words, freelist head and the first blocks of the chain.
-    fn dump(size: u32) -> Vec<u32> {
+    pub(super) fn dump(size: u32) -> Vec<u32> {
         let mut out = vec![get_from_memory(base() + ARENA_CURRENT_RVA), get_from_memory(base() + ARENA_END_RVA), get_from_memory(base() + ARENA_TOTAL_RVA)];
         let mut node: u32 = get_from_memory(head_address(size));
         out.push(node);
@@ -118,7 +118,7 @@ impl Allocator {
 }
 
 /// Makes sure the freelist for `size` holds more than [`CHAIN_DEPTH`] blocks, so a script never reaches the refill path.
-fn prime(size: u32) {
+pub(super) fn prime(size: u32) {
     loop {
         let mut length = 0;
         let mut node: u32 = get_from_memory(head_address(size));
@@ -147,10 +147,10 @@ fn prime(size: u32) {
     }
 }
 
-struct Rng(u32);
+pub(super) struct Rng(pub(super) u32);
 
 impl Rng {
-    fn next(&mut self) -> u32 {
+    pub(super) fn next(&mut self) -> u32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
         self.0 ^= self.0 << 5;
@@ -309,14 +309,19 @@ fn string_free_buffer(pole: Pole, string: u32) {
 }
 
 /// Runs `script` once per pole from the allocator state captured now, and reports every step whose dump differs.
-fn compare_poles(failures: &mut Vec<String>, label: &str, size: u32, script: impl Fn(Pole) -> Vec<Vec<u32>>) {
-    let allocator = Allocator::capture(size);
+pub(super) fn compare_poles(failures: &mut Vec<String>, label: &str, size: u32, script: impl Fn(Pole) -> Vec<Vec<u32>>) {
+    compare_poles_sizes(failures, label, &[size], script);
+}
+
+/// [`compare_poles`] for a script that takes or frees blocks of more than one size class.
+pub(super) fn compare_poles_sizes(failures: &mut Vec<String>, label: &str, sizes: &[u32], script: impl Fn(Pole) -> Vec<Vec<u32>>) {
+    let allocators: Vec<Allocator> = sizes.iter().map(|&size| Allocator::capture(size)).collect();
     let mut logs: Vec<Vec<Vec<u32>>> = Vec::new();
     for pole in POLES {
-        allocator.restore();
+        allocators.iter().for_each(Allocator::restore);
         logs.push(script(pole));
     }
-    allocator.restore();
+    allocators.iter().for_each(Allocator::restore);
     for (index, pole) in POLES.iter().enumerate().skip(1) {
         if failures.len() >= MAX_FAILURES {
             return;

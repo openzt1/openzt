@@ -158,6 +158,7 @@ impl Report {
         }
         note(log, &format!("{test_name}: {} case(s), {} not exercised", self.cases, self.not_exercised.len()));
         self.failures.truncate(16);
+        super::ztanimal::rebuild_habitat_lists();
         finish_test(test_name, self.failures, log)
     }
 }

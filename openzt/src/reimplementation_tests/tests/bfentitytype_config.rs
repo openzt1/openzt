@@ -32,6 +32,7 @@ use openzt_detour::generated::{
         GET_ARRAY, GET_INT, GET_STRING, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS,
         LOAD_USER_DATA,
     },
+    msvc_std_vector_pod::INSERT_N as WORD_INSERT_N,
     poolalloc::DEALLOCATE_N_4,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztapp::GET_APP,
@@ -42,7 +43,7 @@ use crate::globals::{get_module_base, globals};
 use crate::pool_vec::PoolVec;
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
 use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
-use crate::util::{function_at, get_from_memory, save_to_memory, virtual_method};
+use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 
 const TYPE_WORDS: usize = 0x40;
@@ -1048,14 +1049,14 @@ pub(crate) fn run_bfentitytype_no_config_test(failure_log: &mut Option<std::fs::
 pub(crate) fn run_bfentitytype_palette_push_growth_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "BFENTITYTYPE_PALETTE_PUSH_GROWTH";
     let mut failures: Vec<String> = Vec::new();
-    let insert_n: unsafe extern "thiscall" fn(u32, u32, *const u32, u32) = unsafe { function_at(0x0040_52d7) };
+    let insert_n = unsafe { WORD_INSERT_N.vanilla() };
 
     let (real_header, port_header) = (Box::leak(Box::new([0u32; 3])).as_ptr() as u32, Box::leak(Box::new([0u32; 3])).as_ptr() as u32);
     for index in 0..40u32 {
         let value = 0x0100 + index;
         let (end, cap_end) = (get_from_memory::<u32>(real_header + 4), get_from_memory::<u32>(real_header + 8));
         if end == cap_end {
-            unsafe { insert_n(real_header, end, &value, 1) };
+            unsafe { insert_n(real_header as *const std::ffi::c_void, end as *const u32, &value, 1) };
         } else {
             write_word(end, value);
             write_word(real_header + 4, end + 4);

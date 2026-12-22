@@ -30,7 +30,6 @@ use openzt_detour::generated::{
     bfentitytype::{LOAD_ANIMATIONS, LOAD_ANIMATIONS_PREFIX, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS, LOAD_USER_DATA},
     gxgraphicsmgr::{COPY_PALETTE_MAP, LOAD_PALETTE_MAP},
     msvc_std_basic_string::ASSIGN_RANGE,
-    msvc_std_vector_t_4::DESTROY_FLAG_0X4F255F,
     poolalloc::DEALLOCATE_N_4,
     standalone::OPERATOR_NEW,
     ztapp::GET_APP,
@@ -42,6 +41,7 @@ use windows::Win32::Globalization::GetUserDefaultLCID;
 use super::base::BFEntityType;
 use super::config::{animations_ai_file, call_get_class, module_address, own_config, section_name, string_list};
 use crate::pool_vec::PoolVec;
+use crate::std_vectors;
 use crate::string_registry::GLOBAL_BFAPP;
 use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
@@ -236,10 +236,6 @@ pub(crate) fn advance_start(running: &mut i32, entry_count: i32) -> i32 {
     start
 }
 
-unsafe fn destroy_int_vector(vector: u32) {
-    unsafe { DESTROY_FLAG_0X4F255F.original()(vector as *const u32, 0) };
-}
-
 /// `BFEntityType::loadColorRepInfo` (`0x4bb159`): reads the `[colorrep]`-style section `section` (the type's own
 /// config unless `config_param` names another for the per-entry lists). The `color` entry names a section with the
 /// base `ncolors`, a `fullpal` palette to copy and a `colorpal` palette to load; the first `ncolors + 1` entries of the
@@ -299,7 +295,7 @@ pub(crate) unsafe fn load_color_rep_info(this: u32, section: u32, config_param: 
     let palettes = this + REPLACE_COLOR_PALETTES;
     let (mut element, end) = (read_u32(palettes), read_u32(palettes + 4));
     while element != end {
-        unsafe { destroy_int_vector(element) };
+        std_vectors::free_buffer(element, std_vectors::WORD_SIZE);
         element += PALETTE_LIST_STRIDE;
     }
     save_to_memory::<u32>(palettes + 4, read_u32(palettes));

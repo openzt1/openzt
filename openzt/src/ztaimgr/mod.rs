@@ -60,7 +60,6 @@ use openzt_detour::generated::{
     gxlleanim::DESTRUCTOR as GXLLEANIM_DESTRUCTOR,
     gxlleanimset::RELEASE as GXLLEANIMSET_RELEASE,
     msvc_std_tree20::CLEAR_1 as TREE20_CLEAR,
-    msvc_std_vector_t_28::VECTOR_T_28,
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE_N_28},
     ztaimgr::{CREATE as ZTAIMGR_CREATE, INIT_AIPARAMS as ZTAIMGR_INIT_AIPARAMS},
     bfmap::MOVE_ENTITY_DELTA as BFMAP_MOVE_ENTITY_DELTA,

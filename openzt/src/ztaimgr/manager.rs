@@ -239,11 +239,9 @@ pub unsafe fn bfaimgr_destruct(this: u32) -> u32 {
     pool_free_bucket_2(get_from_memory::<u32>(this + OFFSET_PATH_CACHE));
     unsafe { TREE20_CLEAR.original()((this + OFFSET_LISTENER_TREE) as *const u32) };
     pool_free_bucket_2(get_from_memory::<u32>(this + OFFSET_LISTENER_TREE));
-    unsafe {
-        VECTOR_T_28.original()((this + OFFSET_EVENT_VECTOR_B) as *const u32);
-        VECTOR_T_28.original()((this + OFFSET_EVENT_MGR) as *const u32);
-        crate::bfpathfinder::destruct(this + OFFSET_PATHFINDER);
-    }
+    crate::std_vectors::free_buffer(this + OFFSET_EVENT_VECTOR_B, crate::std_vectors::EVENT_SIZE);
+    crate::std_vectors::free_buffer(this + OFFSET_EVENT_MGR, crate::std_vectors::EVENT_SIZE);
+    crate::bfpathfinder::destruct(this + OFFSET_PATHFINDER);
     save_to_memory(this, base + RVA_BFMGR_VTABLE);
     this
 }

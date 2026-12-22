@@ -11,8 +11,8 @@
 //! - the two `BFConfigFile`s (`+0x80`, `+0x8c`) by the vanilla tree constructors `0x401e21`/`0x4b3805` and
 //!   `BFConfigFile::release` (`0x40a5bc`), so their `tree_root` is a real header node; the clear `0x401e85` and the
 //!   return of the head node to the 0x20-byte freelist `0x63800c` follow in the destructor;
-//! - the vectors by `0x4012e8` (`vector<int>`), `0x402970`/`0x40dce2` (buffer free for 12/20-byte elements) and the
-//!   element destroyers `0x4f255f`/`0x500eb1`.
+//! - the vectors by [`crate::std_vectors::free_buffer`] (4- and 12-byte elements), `0x40dce2` (20-byte elements) and
+//!   the element destroyer `0x500eb1`.
 //!
 //! The constructor ends with the ported `setType` and `setSubtype`.
 //!
@@ -35,8 +35,6 @@ use openzt_detour::generated::{
     msvc_std_basic_string::{APPEND_RANGE, BASIC_STRING_4},
     msvc_std_mapint_float::TREE as MAP_TREE,
     msvc_std_tree32::{TREE32_DEFAULT_0X4B3805, TREE32_FLAG},
-    msvc_std_vector_t_4::{DESTROY_FLAG_0X4F255F, VECTOR_T_4},
-    msvc_std_vectorgxmixerlink::FREE_BUFFER_0X402970,
     standalone::{ELEM20_DESTROY_FLAG_0X500EB1, OPERATOR_DELETE},
 };
 use openzt_detour_macro::detour_mod;
@@ -44,6 +42,7 @@ use tracing::error;
 
 use super::orchestration::unload_data;
 use crate::globals::get_module_base;
+use crate::std_vectors;
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_rbtree::{rb_tree_clear, MAP_NODE_SIZE};
 
@@ -256,18 +255,18 @@ pub(crate) unsafe fn destroy(this: u32) {
             return_head_node(read(this + config), CONFIG_NODE_FREELIST_RVA);
         }
 
-        VECTOR_T_4.original()((this + REPLACE_COLOR_AUX) as *const u32);
-        VECTOR_T_4.original()((this + REPLACE_COLOR_STARTS) as *const u32);
+        std_vectors::free_buffer(this + REPLACE_COLOR_AUX, std_vectors::WORD_SIZE);
+        std_vectors::free_buffer(this + REPLACE_COLOR_STARTS, std_vectors::WORD_SIZE);
 
         let mut palette = read(this + REPLACE_COLOR_PALETTES);
         let palettes_end = read(this + REPLACE_COLOR_PALETTES + 4);
         while palette != palettes_end {
-            DESTROY_FLAG_0X4F255F.original()(palette as *const u32, 0);
+            std_vectors::free_buffer(palette, std_vectors::WORD_SIZE);
             palette = palette.wrapping_add(PALETTE_STRIDE);
         }
-        FREE_BUFFER_0X402970.original()((this + REPLACE_COLOR_PALETTES) as *const u32);
+        std_vectors::free_buffer(this + REPLACE_COLOR_PALETTES, PALETTE_STRIDE);
 
-        VECTOR_T_4.original()((this + ICON_NAMES) as *const u32);
+        std_vectors::free_buffer(this + ICON_NAMES, std_vectors::WORD_SIZE);
         destroy_string(this + DEFAULT_SUBTYPE);
 
         let mut element = read(this + ELEMENTS);

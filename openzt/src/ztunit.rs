@@ -33,7 +33,6 @@ use openzt_detour::{
     bfentity::{CREATE_NAME as BFENTITY_CREATE_NAME, SET_BS},
     bfentitytype::GET_UNIT_COUNT,
     bfinternat::GET_NUMBER_TEXT,
-    msvc_std_vectorgxmixerlink::DESTRUCTOR_0X411C0F as GXMIXERLINK_VECTOR_DESTRUCTOR,
     gxmixer::{CLEAR_ALL as GXMIXER_CLEAR_ALL, UPDATE as GXMIXER_UPDATE},
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztfence::{CLOSE_GATE as ZTFENCE_CLOSE_GATE, OPEN_GATE as ZTFENCE_OPEN_GATE},
@@ -1082,7 +1081,7 @@ impl ZTUnit {
     fn destroy_mixer_links(begin: u32, end: u32) {
         let mut element = begin;
         while element != end {
-            unsafe { GXMIXERLINK_VECTOR_DESTRUCTOR.hooked()(element as *const u32) };
+            crate::std_vectors::mixer_links_destroy(element);
             element = element.wrapping_add(mixer_queue::ELEMENT_BYTES);
         }
     }

@@ -63,6 +63,20 @@ pub(super) fn live_animal_types(limit: usize) -> Vec<u32> {
     types
 }
 
+/// Rebuilds every habitat's cached lists. `removeEntity` leaves a removed animal in its habitat's animal list, where a
+/// later reader would follow it into freed memory. The rebuild happens here because it draws from the game RNG, which
+/// would otherwise land inside a later test's comparison.
+pub(super) fn rebuild_habitat_lists() {
+    let habitats = globals().zthabitatmgr().exhibit_array();
+    let habitat = |index| unsafe { crate::util::ref_from_memory::<crate::zthabitat::habitat::ZTHabitat>(habitats.get_ptr(index)) };
+    for index in 0..habitats.len() {
+        habitat(index).set_dirty_characteristics();
+    }
+    for index in 0..habitats.len() {
+        let _ = habitat(index).get_all_animals(false);
+    }
+}
+
 /// Every animal entity the live world holds.
 pub(super) fn live_animals() -> Vec<u32> {
     let world = globals().ztworldmgr();

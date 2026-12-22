@@ -6860,6 +6860,16 @@ pub(crate) fn run_ztworldmgr_gawk_scenery_store_live_test(failure_log: &mut Opti
     }
 
     // 3. Reset in ZTWorldMgr::clear + full load round trip across both backends (Stage 4 harness).
+    // Save/load drops ambient effects and a guest's mid-step position, so only a cleared and reloaded world round-trips
+    // exactly.
+    let settled = world_snapshot::try_capture().and_then(|live| {
+        unsafe { ZTWORLDMGR_CLEAR.hooked()(world_ptr) };
+        world_snapshot::restore(&live)
+    });
+    if let Err(e) = settled {
+        failures.push(format!("settling reload failed: {e}"));
+        return finish_test(test_name, failures, failure_log);
+    }
     let baseline = match world_snapshot::try_capture() {
         Ok(s) => s,
         Err(e) => {

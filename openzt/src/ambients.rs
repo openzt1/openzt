@@ -65,21 +65,14 @@ use openzt_configparser::ini::Ini;
 use openzt_detour::generated::bfconfigfile::RELEASE as CONFIG_RELEASE;
 use openzt_detour::generated::bfconfigfile::{GET_INT, GET_INT_LIST, GET_STRING_LIST};
 use openzt_detour::generated::bfsndmgr::NEW_SOUND_GROUP;
-use openzt_detour::generated::msvc_std_vectorint::{VECTORINT_0, VECTORINT_1};
-/// Vanilla's actual `AmbientsGroup::AmbientsGroup`-site free for its own `sound`/`prob`
-/// `getStringList`/`getIntList` result buffers - a 1-arg thiscall taking the whole 3-dword vector
-/// struct's own address, confirmed by all four call sites in `AmbientsGroup_AmbientsGroup.asm`
-/// loading the struct's address into ECX with zero pushed stack args before the `CALL`. Distinct
-/// from [`DEALLOCATE_VECTOR`] (the unrelated free path for `Ambients::Ambients`'s own
-/// `"ambientlevels"` list buffers - see that constant's doc comment).
-use openzt_detour::generated::msvc_std_vector_t_4::VECTOR_T_4;
+use openzt_detour::generated::msvc_std_vectorint::VECTORINT_1;
 /// Frees the `vector<T>` result buffers a real `GET_STRING_LIST`/`GET_INT_LIST` call over the
 /// `"ambientlevels"` name/range lists allocates - confirmed against `Ambients_Ambients.c`'s own
 /// `FUN_004012f3(apuStack_c[0], (dStack_4-apuStack_c[0])>>2)` call sites. Production code no longer
 /// makes that real call (see [`Ambients::build_groups_from_ini`]); only
 /// [`live_support::first_ambient_level`]'s own real-config test helper still does, for the same two
-/// keys. **Not** what real vanilla uses to free [`AmbientsGroup::construct`]'s own `sound`/`prob`
-/// list buffers - see [`VECTOR_T_4`]'s doc comment for that one.
+/// keys. **Not** what vanilla uses to free [`AmbientsGroup::construct`]'s own `sound`/`prob` list
+/// buffers, which go through [`std_vectors::free_buffer`].
 #[cfg(feature = "reimplementation-tests")]
 use openzt_detour::generated::poolalloc::DEALLOCATE_N_4 as DEALLOCATE_VECTOR;
 use openzt_detour::generated::soundgroup::PLAY as SOUNDGROUP_PLAY;
@@ -89,6 +82,7 @@ use tracing::{error, warn};
 
 use crate::bfconfigfile;
 use crate::globals::get_module_base;
+use crate::std_vectors;
 #[cfg(feature = "reimplementation-tests")]
 use crate::util::ZTArray;
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory, write_live_ptr};
@@ -391,11 +385,8 @@ impl AmbientsGroup {
     /// trampoline - see the module doc comment's "two construction paths" section for
     /// [`Self::construct_from_ini`], the path `Ambients::build_groups_from_ini` actually calls.
     ///
-    /// `sound_buf`/`prob_buf` (the `getStringList`/`getIntList` result vectors) are freed at the tail
-    /// via [`VECTOR_T_4`], not [`DEALLOCATE_VECTOR`] - real vanilla frees these two specifically through
-    /// a different function than it uses for `Ambients::Ambients`'s own `"ambientlevels"` list buffers
-    /// (see both constants' doc comments); the `VECTORINT_0`/`VECTORINT_1` copies built from
-    /// them are deliberately never freed here, matching vanilla (absorbed by `NEW_SOUND_GROUP` by value).
+    /// `sound_buf`/`prob_buf` (the `getStringList`/`getIntList` result vectors) are freed at the tail; the
+    /// copies built from them are never freed here, matching vanilla (`NEW_SOUND_GROUP` takes them by value).
     pub fn construct(&self, config: *const u32, name: *const u8, range_lo: i32, range_hi: i32) {
         write_live!(self, range_lo, range_lo);
         write_live!(self, range_hi, range_hi);
@@ -426,9 +417,9 @@ impl AmbientsGroup {
         let mut sound_copy = [0u32; 3];
         let mut prob_copy = [0u32; 3];
         unsafe {
-            VECTORINT_0.original()(sound_copy.as_mut_ptr() as *const i32, sound_buf.as_ptr() as *const i32);
             VECTORINT_1.original()(prob_copy.as_mut_ptr() as *const i32, prob_buf.as_ptr() as *const i32);
         }
+        std_vectors::word_copy_construct(sound_copy.as_mut_ptr() as u32, sound_buf.as_ptr() as u32);
 
         let sndmgr: u32 = get_from_memory(base + GLOBAL_DX8SNDMGR_RVA);
         let sound_group = unsafe {
@@ -445,14 +436,10 @@ impl AmbientsGroup {
         };
         write_live!(self, sound_group, sound_group);
 
-        // Real vanilla frees `sound_buf`/`prob_buf` unconditionally here, prob first then sound
-        // (`AmbientsGroup_AmbientsGroup.asm`'s own tail) - not `DEALLOCATE_VECTOR`, and not guarded by
-        // a non-null check: `VECTOR_T_4` is a self-checking destructor-shaped free that no-ops safely
-        // on an all-zero (never-populated) struct.
-        unsafe {
-            VECTOR_T_4.original()(prob_buf.as_ptr());
-            VECTOR_T_4.original()(sound_buf.as_ptr());
-        }
+        // Vanilla frees `sound_buf`/`prob_buf` unconditionally here, prob first then sound; an all-zero
+        // vector is a no-op.
+        std_vectors::free_buffer(prob_buf.as_ptr() as u32, std_vectors::WORD_SIZE);
+        std_vectors::free_buffer(sound_buf.as_ptr() as u32, std_vectors::WORD_SIZE);
     }
 
     /// `Ini`-backed counterpart to [`Self::construct`], used only by
@@ -472,8 +459,8 @@ impl AmbientsGroup {
     /// once every group in the file has been built, which would be a use-after-free if `newSoundGroup`
     /// kept them - so it is equally safe to free ours once the call returns. The array buffers
     /// themselves need no explicit free on the success path: `NEW_SOUND_GROUP`'s own internal
-    /// `vector_t_4` destructors consume them by value, exactly as they do the `VECTORINT_0`/
-    /// `VECTORINT_1` copies [`Self::construct`] builds.
+    /// `vector_t_4` destructors consume them by value, exactly as they do the copies
+    /// [`Self::construct`] builds.
     pub fn construct_from_ini(&self, ini: &Ini, name: &str, range_lo: i32, range_hi: i32) {
         write_live!(self, range_lo, range_lo);
         write_live!(self, range_hi, range_hi);
