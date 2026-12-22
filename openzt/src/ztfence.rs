@@ -42,8 +42,6 @@ use openzt_detour::{
         bfentitytype::FIND_ANIM,
         bfmap::TILE_TO_WORLD,
         bftile::{IS_CLEAR_FOR_WALK_BY},
-        dx8sound::CONSTRUCTOR as SOUND_CONSTRUCTOR,
-        gxmixer::SET_BASE_0 as MIXER_SET_BASE,
         standalone::OPERATOR_DELETE,
         standalone::OPERATOR_NEW,
         zthabitat::GET_GATE as HABITAT_GET_GATE,
@@ -65,6 +63,7 @@ use crate::{
         orientation, ENTITY_TYPE, POSITION, ROTATION,
     },
     bfscriptmgr::{read_file_bytes, write_file_bytes},
+    dx8sound,
     globals::{get_module_base, globals},
     gxmixer,
     pool_vec::PoolVec,
@@ -396,7 +395,7 @@ pub(crate) unsafe fn set_animation(this: u32, flag: u8, sound: u32) {
             return;
         }
         with_link_entry([anim, sound, u32::from(flag)], |links| {
-            MIXER_SET_BASE.original()((this + MIXER) as *const u32, links as *const i32, 1);
+            gxmixer::set_base(this + MIXER, links, true);
             gxmixer::total_clear(this + MIXER);
             if !gate {
                 gxmixer::update(this + MIXER, (game_rand() % SET_ANIMATION_JITTER) as i32, 0);
@@ -507,7 +506,7 @@ pub(crate) unsafe fn set_healthy(this: u32) {
 unsafe fn start_break_sound(this: u32, entity_type: u32) {
     unsafe {
         let sound = OPERATOR_NEW.original()(SOUND_SIZE) as u32;
-        let sound = if sound == 0 { 0 } else { SOUND_CONSTRUCTOR.original()(sound as *const u32) as u32 };
+        let sound = if sound == 0 { 0 } else { dx8sound::construct(sound) };
         save_to_memory(this + BREAK_SOUND, sound);
         if sound == 0 {
             return;

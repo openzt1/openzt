@@ -64,7 +64,6 @@ use openzt_detour::generated::{
     bfmap::MOVE_ENTITY_DELTA as BFMAP_MOVE_ENTITY_DELTA,
     poolalloc::DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
     bfentity::{FIND_ANIM as BFENTITY_FIND_ANIM, FIND_SOUND as BFENTITY_FIND_SOUND},
-    gxmixer::SET_BASE_0 as GXMIXER_SET_BASE,
     standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, WRITE_BYTES_TO_FILE},
     ztaimgr::UPDATE as ZTAIMGR_UPDATE,
     ztmainttaskpool::LISTEN as ZTMAINTTASKPOOL_LISTEN,

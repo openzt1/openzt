@@ -23,7 +23,6 @@ use openzt_detour::generated::{
     bfentity::{DIR_TO_SET, FORCE_ANIM, SET_DIRECTION, SET_WORLD_POS, SNAP_TO_GRID, UPDATE_ANIMATION, VALIDATE_POSITION},
     bfmap::{TILE_TO_WORLD},
     bftile::GET_LOCAL_ELEVATION,
-    gxmixer::SET_BASE_0 as MIXER_SET_BASE,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -232,7 +231,7 @@ pub(crate) unsafe fn force_anim(this: u32, name: u32) -> bool {
     }
     with_link_vector(anim, 0, |links| unsafe {
         write(this + LINKS_CHANGED, 1u8);
-        MIXER_SET_BASE.original()((this + MIXER) as *const u32, links as *const i32, 1);
+        gxmixer::set_base(this + MIXER, links, true);
     });
     true
 }

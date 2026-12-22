@@ -26,7 +26,6 @@ use glam::IVec3;
 use openzt_detour::{
     generated::{
         bfentitytype::FIND_ANIM,
-        gxmixer::{SET_BASE_0 as MIXER_SET_BASE, SET_BASE_1 as LINK_VECTOR_INSERT},
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         sndutil::COMPUTE_VOLUME_AND_PAN,
         standalone::OPERATOR_DELETE,
@@ -203,14 +202,11 @@ fn free_events(begin: u32, capacity: u32) {
 
 /// A vector of one link to `anim` (playing `sound`), as vanilla builds it for the mixer, handed to `use_it`; the
 /// animation's reference count is back where it started plus whatever `use_it` kept.
-// The `1` passed to the insert is an element count in a pointer-typed argument, not a dangling pointer.
-#[allow(clippy::manual_dangling_ptr)]
 pub(crate) fn with_link_vector(anim: u32, sound: u32, use_it: impl FnOnce(u32)) {
     with_link_entry([anim, sound, 0], use_it);
 }
 
 /// `with_link_vector` for a link whose three words (animation, sound, flag byte) are given in full.
-#[allow(clippy::manual_dangling_ptr)]
 pub(crate) fn with_link_entry(link: [u32; 3], use_it: impl FnOnce(u32)) {
     let anim = link[0];
     let adjust = |anim: u32, by: i32| save_to_memory(anim + ANIM_REFCOUNT, get_from_memory::<i32>(anim + ANIM_REFCOUNT).wrapping_add(by));
@@ -218,9 +214,9 @@ pub(crate) fn with_link_entry(link: [u32; 3], use_it: impl FnOnce(u32)) {
     save_to_memory(anim + ANIM_LAST_USE, word(word(base() + ANIM_CACHE_RVA) + ANIM_CACHE_TIME));
     let mut links = [0u32; 3];
     let header = links.as_mut_ptr();
-    unsafe { LINK_VECTOR_INSERT.original()(header, std::ptr::null(), link.as_ptr() as *const i32, 1 as *const i32) };
+    std_vectors::mixer_links_insert_n(header as u32, 0, link.as_ptr() as u32, 1);
     use_it(header as u32);
-    // Volatile: vanilla filled the header.
+    // Volatile: the insert filled the header through its address.
     let [begin, end, capacity]: [u32; 3] = get_from_memory(header as u32);
     for entry in (begin..end).step_by(LINK_SIZE as usize) {
         if word(entry) != 0 {
@@ -246,7 +242,7 @@ pub fn is_animal_type(entity: u32) -> bool {
 impl ZTBuilding {
     /// Makes `anim` the whole base animation of the building's mixer.
     pub(super) fn set_base_animation(self, anim: u32) {
-        with_link_vector(anim, 0, |links| unsafe { MIXER_SET_BASE.original()((self.0 + MIXER) as *const u32, links as *const i32, 1) });
+        with_link_vector(anim, 0, |links| crate::gxmixer::set_base(self.0 + MIXER, links, true));
     }
 
     /// Appends a copy of the link vector at `links` to the mixer's queue, as `std::deque::push_back` does. Any entity

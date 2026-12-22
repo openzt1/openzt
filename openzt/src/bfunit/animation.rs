@@ -16,7 +16,6 @@ use openzt_detour::generated::{
         DO_AMBIENT_ANIMS, GET_FAST_ANIM_SPEED, GET_FAST_ANIM_SYMBOL, GET_ICON_ANIM, GET_IDLE_ANIM, GET_IDLE_ANIM_SYMBOL, GET_MEDIUM_ANIM_SPEED, GET_MEDIUM_ANIM_SYMBOL,
         GET_MOVE_ANIM_0, GET_MOVE_ANIM_1, GET_SLOW_ANIM_SPEED, GET_SLOW_ANIM_SYMBOL, IDLE, RESET_IDLE_ANIM, RESET_MOVE_ANIM, SET_ANIM_SPEED, UPDATE_ANIMATION,
     },
-    gxmixer::SET_BASE_0 as GXMIXER_SET_BASE,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -221,7 +220,7 @@ impl BFUnit {
         {
             let vector = LinkVector::with(&link);
             before_set();
-            unsafe { GXMIXER_SET_BASE.hooked()((self.0 + MIXER) as *const u32, vector.ptr() as *const i32, 1) };
+            crate::gxmixer::set_base(self.0 + MIXER, vector.ptr(), true);
         }
         release_anim(link[0]);
     }
@@ -246,7 +245,7 @@ impl BFUnit {
         {
             let vector = LinkVector::with(&link);
             self.write(ANIM_RESET_FLAG, 1u8);
-            unsafe { GXMIXER_SET_BASE.hooked()((self.0 + MIXER) as *const u32, vector.ptr() as *const i32, 1) };
+            crate::gxmixer::set_base(self.0 + MIXER, vector.ptr(), true);
             let mut set_flag = 0u8;
             let dir_to_set = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, *mut u8, u32, u32) -> u32>(self.0, SLOT_DIR_TO_SET) };
             let set = unsafe { dir_to_set(self.0, self.read(ROTATION), &mut set_flag, anim, 0) };
@@ -266,10 +265,8 @@ impl BFUnit {
             {
                 let vector = LinkVector::with(&link);
                 self.write(ANIM_RESET_FLAG, 1u8);
-                unsafe {
-                    GXMIXER_SET_BASE.hooked()((self.0 + MIXER) as *const u32, vector.ptr() as *const i32, 1);
-                    crate::gxmixer::total_clear(self.0 + MIXER);
-                }
+                crate::gxmixer::set_base(self.0 + MIXER, vector.ptr(), true);
+                unsafe { crate::gxmixer::total_clear(self.0 + MIXER) };
             }
             release_anim(link[0]);
         }

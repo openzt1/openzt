@@ -6,7 +6,9 @@
 //! - 4-byte elements: copy constructor `0x0040b160`, constructors reserving `n` elements `0x00405270` (4 bytes) and
 //!   `0x004162f6` (12 bytes), the reallocating `insert(position, n, value)` `0x004052d7` / `0x00402119`, `erase` `0x00401f6e`
 //! - `vector<GXMixerLink>` (12 bytes): element copy `0x0040ddd5`, copy constructor `0x004a047e`, placement copy
-//!   `0x00612956`, destructor `0x00411c0f`
+//!   `0x00612956`, destructor `0x00411c0f`, the reallocating insert `0x0040e6c1` and the assignment `GXMixer` inlines
+//!   (its allocate-and-copy `0x0040e5cc`, `copy` `0x004016d4` / `0x00410bb7`, uninitialised copy `0x0040e1a6`, element
+//!   assignment `0x00401718` and element destructors `0x00404f42` / `0x00422b05`)
 //! - `vector<BFEvent>` (28 bytes): allocate-and-copy `0x00602c8b`
 //! - a 20-byte element with a buffer of its own: destructor `0x00500eb1`
 //! - `insert(position, n, value)` filling spare capacity or reallocating: 1-byte `0x004128c5`, 4-byte `0x0040e344`
@@ -53,6 +55,7 @@ use std::{
 };
 
 use openzt_detour::generated::{
+    gxmixer::SET_BASE_1 as MIXER_LINKS_INSERT_N,
     gxmixerlink::COPY_0X40DDD5 as MIXER_LINK_COPY,
     msvc_std::{COPY_UINT_0X404A04 as WORDS_COPY, COPY_ZTMEGATILE as MEGATILES_COPY, STORE4 as STORE_WORD},
     msvc_std_mapint_float::{CLEAR_0 as MAP_CLEAR, COPY as MAP_COPY, ERASE as MAP_ERASE, MAPIF_COPY_DD33A as MAP_COPY_CTOR},
@@ -117,7 +120,7 @@ const EVENT_BASE_VTABLE_RVA: u32 = 0x0063_5568 - 0x40_0000;
 /// `DAT_00638044`: the object whose `+0x20` word a copied mixer link stamps into its mixer.
 const MIXER_CLOCK_RVA: u32 = 0x0063_8044 - 0x40_0000;
 
-fn allocate(size: u32) -> u32 {
+pub(crate) fn allocate(size: u32) -> u32 {
     match size {
         0 => 0,
         size if size > vanilla_pool::SMALL_BLOCK_LIMIT => unsafe { OPERATOR_NEW.original()(size) as u32 },
@@ -496,17 +499,100 @@ pub(crate) fn mixer_links_copy_construct(vector: u32, source: u32) {
     save_to_memory(vector + 4, cursor);
 }
 
-/// The `vector<GXMixerLink>` destructor: drops every link's reference on its mixer, then releases the buffer.
-pub(crate) fn mixer_links_destroy(vector: u32) {
-    let mut element: u32 = get_from_memory(vector);
-    while element != get_from_memory::<u32>(vector + 4) {
-        let mixer: u32 = get_from_memory(element);
-        if mixer != 0 {
-            save_to_memory(mixer + 0x20, get_from_memory::<u32>(mixer + 0x20).wrapping_sub(1));
+/// `GXMixerLink::~GXMixerLink`: drops the link's reference on its mixer.
+pub(crate) fn mixer_link_release(link: u32) {
+    let mixer: u32 = get_from_memory(link);
+    if mixer != 0 {
+        save_to_memory(mixer + 0x20, get_from_memory::<u32>(mixer + 0x20).wrapping_sub(1));
+    }
+}
+
+/// `GXMixerLink::operator=`.
+fn mixer_link_assign(destination: u32, source: u32) {
+    if destination != source {
+        mixer_link_release(destination);
+        mixer_link_copy(destination, source);
+    }
+}
+
+/// Copy-constructs the links of `[first, last)` from `destination` on, skipping a null destination. Returns the end.
+fn mixer_links_uninitialized_copy(first: u32, last: u32, mut destination: u32) -> u32 {
+    let mut element = first;
+    while element != last {
+        if destination != 0 {
+            mixer_link_copy(destination, element);
         }
+        destination = destination.wrapping_add(MIXER_LINK_SIZE);
         element = element.wrapping_add(MIXER_LINK_SIZE);
     }
+    destination
+}
+
+fn mixer_links_release(first: u32, last: u32) {
+    let mut element = first;
+    while element != last {
+        mixer_link_release(element);
+        element = element.wrapping_add(MIXER_LINK_SIZE);
+    }
+}
+
+/// Whole links between two pointers, as vanilla's signed division.
+fn link_count(first: u32, last: u32) -> u32 {
+    (last.wrapping_sub(first) as i32 / MIXER_LINK_SIZE as i32) as u32
+}
+
+/// The `vector<GXMixerLink>` destructor: drops every link's reference on its mixer, then releases the buffer.
+pub(crate) fn mixer_links_destroy(vector: u32) {
+    mixer_links_release(get_from_memory(vector), get_from_memory(vector + 4));
     free_buffer(vector, MIXER_LINK_SIZE);
+}
+
+/// `vector<GXMixerLink>::operator=`, as `GXMixer::setBase` and `setPlaying` inline it.
+pub(crate) fn mixer_links_assign(vector: u32, source: u32) {
+    let [first, last]: [u32; 2] = get_from_memory(source);
+    let [begin, end, capacity_end]: [u32; 3] = get_from_memory(vector);
+    let count = link_count(first, last);
+    if count > link_count(begin, capacity_end) {
+        let bytes = count.wrapping_mul(MIXER_LINK_SIZE);
+        let buffer = allocate(bytes);
+        mixer_links_uninitialized_copy(first, last, buffer);
+        mixer_links_destroy(vector);
+        save_to_memory(vector, buffer);
+        save_to_memory(vector + 8, buffer.wrapping_add(bytes));
+    } else {
+        let size = link_count(begin, end);
+        for index in 0..size.min(count) {
+            mixer_link_assign(begin + index * MIXER_LINK_SIZE, first + index * MIXER_LINK_SIZE);
+        }
+        if size < count {
+            mixer_links_uninitialized_copy(first + size * MIXER_LINK_SIZE, last, end);
+        } else {
+            mixer_links_release(begin + count * MIXER_LINK_SIZE, end);
+        }
+    }
+    let begin: u32 = get_from_memory(vector);
+    save_to_memory(vector + 4, begin.wrapping_add(count.wrapping_mul(MIXER_LINK_SIZE)));
+}
+
+/// The reallocating `vector<GXMixerLink>::insert(position, count, value)` (`0x0040e6c1`): callers fill spare capacity
+/// themselves, so this always moves to a buffer for `size + max(size, count)` links.
+pub(crate) fn mixer_links_insert_n(vector: u32, position: u32, value: u32, count: u32) {
+    let [begin, end]: [u32; 2] = get_from_memory(vector);
+    let size = link_count(begin, end);
+    let bytes = size.wrapping_add(size.max(count)).wrapping_mul(MIXER_LINK_SIZE);
+    let buffer = allocate(bytes);
+    let mut cursor = mixer_links_uninitialized_copy(begin, position, buffer);
+    for _ in 0..count {
+        if cursor != 0 {
+            mixer_link_copy(cursor, value);
+        }
+        cursor = cursor.wrapping_add(MIXER_LINK_SIZE);
+    }
+    cursor = mixer_links_uninitialized_copy(position, end, cursor);
+    mixer_links_destroy(vector);
+    save_to_memory(vector, buffer);
+    save_to_memory(vector + 4, cursor);
+    save_to_memory(vector + 8, buffer.wrapping_add(bytes));
 }
 
 /// Allocates room for `count` `BFEvent`s and copy-constructs `[first, last)` into it. Returns the buffer.
@@ -976,6 +1062,12 @@ mod detours {
     unsafe extern "thiscall" fn mixer_links_copy_detour(this: *const u32, source: *const i32) -> *const u32 {
         mixer_links_copy_construct(this as u32, source as u32);
         this
+    }
+
+    /// The count arrives in a pointer-typed argument.
+    #[detour(MIXER_LINKS_INSERT_N)]
+    unsafe extern "thiscall" fn mixer_links_insert_n_detour(this: *const u32, position: *const i32, value: *const i32, count: *const i32) {
+        mixer_links_insert_n(this as u32, position as u32, value as u32, count as u32);
     }
 
     #[detour(MIXER_LINKS_CONSTRUCT)]

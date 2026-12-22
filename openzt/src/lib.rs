@@ -234,6 +234,9 @@ mod bfunittype;
 
 /// gxmixer module reimplements `GXMixer`'s read-side methods.
 mod gxmixer;
+
+/// dx8sound module reimplements `DX8Sound`'s constructor.
+mod dx8sound;
 #[cfg(feature = "perf-stats")]
 mod perf_stats;
 
@@ -515,6 +518,7 @@ mod zoo_init {
             bfunit::init();
             bfunittype::init();
             gxmixer::init();
+            dx8sound::init();
             ztshow::init();
             ztguest::init();
             ambients::init();

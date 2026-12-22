@@ -45,6 +45,7 @@ pub(crate) mod app_config;
 pub(crate) mod std_containers;
 pub(crate) mod std_trees;
 pub(crate) mod std_vectors;
+pub(crate) mod sound_mixer;
 mod std_vectors_megatile;
 pub(crate) mod bfworldmgr;
 pub(crate) mod bfpathfinder;

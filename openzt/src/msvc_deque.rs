@@ -6,22 +6,23 @@
 //! table itself (`+0x20`, `+0x24` entries) comes from `PoolAlloc`.
 //!
 //! The mixer queue (`deque<vector<GXMixerLink>>`) destructor (`0x0041decc`), table growth (`0x00612abe`), `clear`
-//! (`0x0041bf8f`) and element range destructor (`0x00411cad`) are detoured here. The layers under the range destructor
+//! (`0x0041bf8f`), element range destructor (`0x00411cad`) and construction (`0x0040e4d6`) are detoured here, and the
+//! `pop_front` that `GXMixer::advanceSet` inlines lives here too. The layers under the range destructor
 //! (`0x00411c42`, `0x00411c2f`), the element loop `0x004a9077` and the large-block release `0x0040dcc8` are inlined.
 
 use openzt_detour::generated::{
     msvc_std_dequegxmixerchain::{
         CLEAR_0X41BF8F as QUEUE_CLEAR, DESTROY_RANGE_0X411CAD as QUEUE_DESTROY_RANGE, DESTRUCTOR_0X41DECC as QUEUE_DTOR,
-        REALLOCATE_MAP_0X612ABE as QUEUE_GROW_MAP,
+        INIT_0X40E4D6 as QUEUE_INIT, REALLOCATE_MAP_0X612ABE as QUEUE_GROW_MAP,
     },
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
-    standalone::OPERATOR_DELETE,
+    standalone::{OPERATOR_DELETE, OPERATOR_NEW},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
-    std_vectors::{mixer_links_destroy, MIXER_LINK_SIZE},
+    std_vectors::{allocate, mixer_links_destroy, MIXER_LINK_SIZE},
     util::{get_from_memory, save_to_memory},
     vanilla_pool,
 };
@@ -91,6 +92,41 @@ impl MsvcDeque {
 
     fn finish_word(self, offset: u32) -> u32 {
         get_from_memory(self.finish() + offset)
+    }
+
+    /// The constructor's `_Init(count)`: a block table of at least eight entries with the `count / per_block + 1` blocks
+    /// in its middle, `start` at the first element and `finish` at element `count`.
+    pub fn init(self, count: u32, element_size: u32) {
+        let per_block = self.block_bytes / element_size;
+        let blocks = count / per_block + 1;
+        let map_size = blocks.wrapping_add(2).max(8);
+        save_to_memory(self.start + MAP_SIZE, map_size);
+        let map = allocate(map_size.wrapping_mul(4));
+        save_to_memory(self.start + MAP, map);
+        let first_node = map + ((map_size - blocks) >> 1) * 4;
+        for index in 0..blocks {
+            save_to_memory(first_node + index * 4, unsafe { OPERATOR_NEW.original()(self.block_bytes) } as u32);
+        }
+        self.point_at_node(self.start, first_node);
+        save_to_memory(self.start + iterator::CUR, self.start_word(iterator::FIRST));
+        self.point_at_node(self.finish(), first_node + (blocks - 1) * 4);
+        save_to_memory(self.finish() + iterator::CUR, self.finish_word(iterator::FIRST) + count % per_block * element_size);
+    }
+
+    /// `pop_front()`: `destroy` runs on the front element, and a block left empty goes back to `operator_delete`.
+    pub fn pop_front(self, element_size: u32, destroy: impl FnOnce(u32)) {
+        let element = self.start_word(iterator::CUR);
+        destroy(element);
+        if element != self.start_word(iterator::LAST).wrapping_sub(element_size) {
+            save_to_memory(self.start + iterator::CUR, element.wrapping_add(element_size));
+            return;
+        }
+        let block = self.start_word(iterator::FIRST);
+        if block != 0 {
+            unsafe { OPERATOR_DELETE.original()(block) };
+        }
+        self.point_at_node(self.start, self.start_word(iterator::NODE).wrapping_add(4));
+        save_to_memory(self.start + iterator::CUR, self.start_word(iterator::FIRST));
     }
 
     /// Empties the deque as `clear()` does: `destroy_range(begin, end)` runs over every live element range, the blocks
@@ -208,6 +244,11 @@ mod detours {
     #[detour(QUEUE_DESTROY_RANGE)]
     unsafe extern "cdecl" fn queue_destroy_range_detour(cur: u32, first: u32, last: u32, node: u32, end: u32, _end_first: u32, _end_last: u32, _end_node: u32) {
         destroy_mixer_chains([cur, first, last, node], end);
+    }
+
+    #[detour(QUEUE_INIT)]
+    unsafe extern "thiscall" fn queue_init_detour(this: *const u32, count: u32) {
+        MsvcDeque::new(this as u32, MIXER_QUEUE_BLOCK_BYTES).init(count, MIXER_LINK_SIZE);
     }
 
     #[detour(QUEUE_DTOR)]

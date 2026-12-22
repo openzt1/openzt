@@ -15,7 +15,7 @@ pub(super) unsafe fn mixer_set_set_vanilla(mixer: u32, set: u32, out: u8) {
 }
 
 pub(super) unsafe fn mixer_set_base_vanilla(mixer: u32, vector: u32) {
-    unsafe { GXMIXER_SET_BASE.hooked()(mixer as *const u32, vector as *const i32, 1) };
+    crate::gxmixer::set_base(mixer, vector, true);
 }
 
 pub(crate) const VANILLA_MIXER: MixerOps =
@@ -57,12 +57,9 @@ pub(super) unsafe fn ai_play(this: u32, second: u32, first: u32, unit: u32, with
     let mut scratch = false;
     unsafe { BFAIMGR_F_PLAY.original()(this as *const u32, second as *const c_void, first as *const c_void, unit as *const u32, &mut scratch, with_base) }
 }
-/// `GLOBAL_BFAnimCache` cell and the string cell `fMove` compares the extra string against.
-pub(super) const RVA_ANIM_CACHE: u32 = 0x0023_8044;
+/// The string cell `fMove` compares the extra string against.
 pub(super) const RVA_NO_SOUND_STRING: u32 = 0x0023_950c;
 pub(super) const ANIM_REFCOUNT_OFFSET: u32 = 0x20;
-pub(super) const ANIM_STAMP_OFFSET: u32 = 0x1c;
-pub(super) const ANIM_CACHE_STAMP_OFFSET: u32 = 0x20;
 pub(super) const LINK_SIZE: u32 = 0xc;
 
 /// The arguments of `BFAIMgr::fMove` in stack order.

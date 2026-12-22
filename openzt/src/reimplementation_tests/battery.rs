@@ -330,6 +330,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "STD_CONTAINERS_FIXTURE", run: tests::std_containers::run_std_containers_fixture_test },
             RegisteredTest { name: "STD_VECTORS_DETOURS_ENABLED", run: tests::std_vectors::run_std_vectors_detours_enabled_test },
             RegisteredTest { name: "STD_VECTORS_FIXTURE", run: tests::std_vectors::run_std_vectors_fixture_test },
+            RegisteredTest { name: "SOUND_MIXER_DETOURS_ENABLED", run: tests::sound_mixer::run_sound_mixer_detours_enabled_test },
+            RegisteredTest { name: "SOUND_MIXER_FIXTURE", run: tests::sound_mixer::run_sound_mixer_fixture_test },
             RegisteredTest { name: "STD_TREES_DETOURS_ENABLED", run: tests::std_trees::run_std_trees_detours_enabled_test },
             RegisteredTest { name: "STD_TREES_FIXTURE", run: tests::std_trees::run_std_trees_fixture_test },
             RegisteredTest { name: "BFWORLDMGR_DETOURS_ENABLED", run: tests::bfworldmgr::run_bfworldmgr_detours_enabled_test },

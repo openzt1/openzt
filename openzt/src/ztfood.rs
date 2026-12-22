@@ -16,7 +16,6 @@
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     bfentitytype::FIND_ANIM,
-    gxmixer::SET_BASE_0 as MIXER_SET_BASE,
     standalone::OPERATOR_DELETE,
     ztfood::{CHANGED_FOOD_VALUE, CONSTRUCTOR, CREATE_NAME, DESTRUCTOR_0, DESTRUCTOR_1, GET_FULLNESS, SET_ANIMATION},
 };
@@ -146,7 +145,7 @@ pub(crate) unsafe fn set_animation(this: u32, flag: u8) {
             return;
         }
         with_link_entry([anim, 0, u32::from(flag)], |links| {
-            MIXER_SET_BASE.original()((this + MIXER) as *const u32, links as *const i32, 1);
+            gxmixer::set_base(this + MIXER, links, true);
             gxmixer::total_clear(this + MIXER);
         });
     }

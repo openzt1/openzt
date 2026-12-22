@@ -18,7 +18,6 @@ use openzt_detour::generated::{
     bfentity::{INIT as BFENTITY_INIT, MORPH as BFENTITY_MORPH},
     bfmap::{ADD_ENTITY as BFMAP_ADD_ENTITY, ADD_UNIT as BFMAP_ADD_UNIT, REMOVE_ENTITY as BFMAP_REMOVE_ENTITY, REMOVE_UNIT as BFMAP_REMOVE_UNIT, TILE_TO_WORLD},
     bfunit::{ADD_TO_MAP, CLEAR_STATE_VARIABLES, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, INIT, INIT_AFTER_LOAD, INIT_AMBIENT_ANIMS, LOAD, MORPH, REMOVE_FROM_MAP, SAVE},
-    gxmixer::SET_BASE_0 as GXMIXER_SET_BASE,
     msvc_std_vectorambientanim::{CONSTRUCT_ELEMENT as AMBIENT_CONSTRUCT, INSERT_N as AMBIENT_INSERT_N},
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_28},
     standalone::OPERATOR_DELETE,
@@ -132,7 +131,7 @@ impl BFUnit {
         {
             let vector = LinkVector::with(&link);
             unsafe {
-                GXMIXER_SET_BASE.hooked()(self.address(MIXER) as *const u32, vector.ptr() as *const i32, 1);
+                crate::gxmixer::set_base(self.address(MIXER), vector.ptr(), true);
                 crate::gxmixer::total_clear(self.address(MIXER));
             }
         }

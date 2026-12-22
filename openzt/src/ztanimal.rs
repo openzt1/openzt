@@ -47,10 +47,8 @@ use openzt_detour::generated::{
     ztfence::{IS_ELECTRIFIED as ZTFENCE_IS_ELECTRIFIED, SET_BROKEN as ZTFENCE_SET_BROKEN},
     bfmap::{VALIDATE as BFMAP_VALIDATE},
     bfentity::GET_GRID_POS as BFENTITY_GET_GRID_POS,
-    gxmixer::SET_BASE_0 as GXMIXER_SET_BASE,
     bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
     bfmap::TILE_TO_WORLD as BFMAP_TILE_TO_WORLD,
-    gxmixerlink::{CONSTRUCTOR as GXMIXERLINK_CONSTRUCTOR, DESTRUCTOR as GXMIXERLINK_DESTRUCTOR},
     ztunit::STOP_EVERYTHING as ZTUNIT_STOP_EVERYTHING,
     ztanimal::{
         COMPARE_LT, GET_IDLE_ANIM_SYMBOL, GET_MOVE_ANIM, GET_ONLY_SWIMS,
@@ -4686,15 +4684,13 @@ impl ZTAnimal {
         let idle = call_slot_1(self.0, eating::SLOT_IDLE_ANIM, 0);
         let mut link = [0u32; 3];
         let mut element = [0u32; 3];
-        unsafe {
-            GXMIXERLINK_CONSTRUCTOR.original()(link.as_mut_ptr() as *const c_void, idle as i32, 0, 0);
-            crate::std_vectors::mixer_link_copy(element.as_mut_ptr() as u32, link.as_ptr() as u32);
-            let begin = element.as_ptr() as u32;
-            let vector = [begin, begin + 12, begin + 12];
-            GXMIXER_SET_BASE.original()((self.0 + eating::MIXER) as *const u32, vector.as_ptr() as *const i32, 1);
-            GXMIXERLINK_DESTRUCTOR.original()(element.as_ptr() as *const c_void);
-            GXMIXERLINK_DESTRUCTOR.original()(link.as_ptr() as *const c_void);
-        }
+        crate::gxmixer::construct_link(link.as_mut_ptr() as u32, idle, 0, 0);
+        crate::std_vectors::mixer_link_copy(element.as_mut_ptr() as u32, link.as_ptr() as u32);
+        let begin = element.as_ptr() as u32;
+        let vector = [begin, begin + 12, begin + 12];
+        crate::gxmixer::set_base(self.0 + eating::MIXER, vector.as_ptr() as u32, true);
+        crate::std_vectors::mixer_link_release(element.as_ptr() as u32);
+        crate::std_vectors::mixer_link_release(link.as_ptr() as u32);
     }
 
     /// `ZTAnimal::fEat` (`0x004fd951`): eats `fFoodUnitsActuallyEaten` units and answers that count. An escaped animal, none to

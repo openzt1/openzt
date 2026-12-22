@@ -25,7 +25,6 @@
 
 use openzt_detour::generated::{
     bfentitytype::FIND_ANIM,
-    gxmixer::SET_BASE_0 as MIXER_SET_BASE,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztrubble::{CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, GET_SELL_PRICE, INIT, LOAD, PLAY_EXPLOSION_ANIMATION, PLAY_EXPLOSION_SOUND, REMOVE_FROM_MAP, SAVE, SET_DRAW_DITHERED},
 };
@@ -135,7 +134,7 @@ unsafe fn set_base_animation(this: u32, name_rva: u32) {
             return;
         }
         with_link_vector(anim, 0, |links| {
-            MIXER_SET_BASE.original()((this + MIXER) as *const u32, links as *const i32, 1);
+            gxmixer::set_base(this + MIXER, links, true);
             gxmixer::total_clear(this + MIXER);
         });
     }

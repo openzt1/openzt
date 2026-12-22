@@ -34,7 +34,6 @@ use std::ffi::CStr;
 use openzt_detour::{
     generated::{
         bfentitytype::FIND_ANIM,
-        gxmixer::{CONSTRUCTOR as MIXER_CONSTRUCTOR, SET_BASE_0 as MIXER_SET_BASE},
         standalone::OPERATOR_DELETE,
         zttankexhibit::UPDATE_TANK_INFO,
         zttankwall::{
@@ -235,7 +234,7 @@ unsafe fn set_mixer_base(this: u32, mixer_offset: u32, anim: u32, flag: u8) {
         return;
     }
     with_link_entry([anim, 0, u32::from(flag)], |links| unsafe {
-        MIXER_SET_BASE.original()((this + mixer_offset) as *const u32, links as *const i32, 1);
+        gxmixer::set_base(this + mixer_offset, links, true);
         gxmixer::total_clear(this + mixer_offset);
     });
 }
@@ -523,7 +522,7 @@ pub(crate) unsafe fn construct(this: u32, entity_type: u32) {
     unsafe {
         ztfence::construct(this, entity_type);
         for mixer in MIXERS {
-            MIXER_CONSTRUCTOR.original()((this + mixer) as *const u32);
+            gxmixer::construct(this + mixer);
         }
     }
     for flag in [IS_PORTAL_FIELD, PORTAL_OPEN, PORTAL_ANIMATING, HAS_HEIGHT, FLAG_465, COMBINED_CONNECTOR] {

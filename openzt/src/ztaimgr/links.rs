@@ -2,13 +2,11 @@
 
 use super::*;
 
-/// `GXMixerLink(anim, flag, sound)`: `{anim, sound, flag}`, taking a reference on the animation and stamping it
-/// with the animation cache's current counter.
+/// A `GXMixerLink` by value: `{anim, sound, flag}`, holding a reference on the animation.
 pub(crate) fn make_link(anim: u32, flag: u8, sound: u32) -> [u32; 3] {
-    save_to_memory(anim + ANIM_REFCOUNT_OFFSET, get_from_memory::<u32>(anim + ANIM_REFCOUNT_OFFSET).wrapping_add(1));
-    let cache = get_from_memory::<u32>(get_module_base("zoo.exe") as u32 + RVA_ANIM_CACHE);
-    save_to_memory(anim + ANIM_STAMP_OFFSET, get_from_memory::<u32>(cache + ANIM_CACHE_STAMP_OFFSET));
-    [anim, sound, u32::from(flag)]
+    let mut link = [0u32; 3];
+    crate::gxmixer::construct_link(link.as_mut_ptr() as u32, anim, flag, sound);
+    link
 }
 
 pub(crate) fn release_anim(anim: u32) {

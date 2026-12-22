@@ -31,7 +31,6 @@ use openzt_detour::{
         bfapp::LOAD_STRING,
         bfentitytype::{FIND_ANIM as TYPE_FIND_ANIM, GET_BASE_ANIM},
         bfmap::REMOVE_ENTITY as MAP_REMOVE_ENTITY,
-        gxmixer::SET_BASE_0 as MIXER_SET_BASE,
         standalone::LISTABLE_OBJECT,
         ztcheat::RENAME_ENTITY,
         ztmapview::CHECK_UNDO_BUFFER,
@@ -220,7 +219,7 @@ pub(crate) fn habitat_at(tile: u32) -> u32 {
 /// Makes `anim` the whole base of the entity's mixer and clears the mixer's state.
 pub(crate) fn set_base_animation(this: u32, anim: u32) {
     with_link_vector(anim, 0, |links| unsafe {
-        MIXER_SET_BASE.original()((this + MIXER) as *const u32, links as *const i32, 1);
+        gxmixer::set_base(this + MIXER, links, true);
         gxmixer::total_clear(this + MIXER);
     });
 }

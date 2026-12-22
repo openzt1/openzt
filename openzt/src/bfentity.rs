@@ -28,7 +28,6 @@
 
 use openzt_detour::generated::{
     bfentity::{CLEAR_BS, CLEAR_QUEUE, CONSTRUCTOR, DESTRUCTOR_0, LOAD, SAVE, SET_BS, SET_BSNEW, SET_NAME, SET_QUEUED_CALL, SET_QUEUED_CALL_NEW},
-    gxmixer::CONSTRUCTOR as GXMIXER_CONSTRUCTOR,
     standalone::CRT_ISMBCGRAPH,
 };
 use openzt_detour_macro::detour_mod;
@@ -79,7 +78,7 @@ pub(crate) unsafe fn construct_entity(this: u32, entity_type: u32) {
 
         construct_set_members(this + EMBEDDED_SET);
 
-        GXMIXER_CONSTRUCTOR.original()((this + MIXER) as *const u32);
+        crate::gxmixer::construct(this + MIXER);
 
         // The pending `BFBSCall` is an empty string of capacity 8 and a flag byte (`+0xe8`) of 1. Its buffer is
         // Rust-owned: only this module and `set_pending_bs` write the string, and vanilla only truncates it.
