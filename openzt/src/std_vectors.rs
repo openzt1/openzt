@@ -16,6 +16,10 @@
 //! - `resize(n, value)` of `vector<int>` `0x004bb471`, `vector<uchar>` `0x004c200c` (its byte copy `0x00404c2d` is
 //!   inlined) and `vector<int[3]>` `0x004c16bb`
 //! - `vector` of 3-byte elements: the reallocating `insert(position, n, value)` `0x004c1ed6`
+//! - `vector<vector<byte[3]>>` (12 bytes), a building type's colour lists: `resize` `0x004c1d0c`, with its reallocating
+//!   insert `0x0045f3bc`, the column copy constructors `0x0045f7b3` / `0x00614864`, the reserving constructor
+//!   `0x004c1e8e`, the column release `0x0058f4d4` / `0x00476710`, the uninitialised fill and copy loops `0x0058f457` /
+//!   `0x00615095`, `copy_backward` `0x00614918`, the element copy `0x00614b22` and the column assignment `0x00614b3b`
 //! - `vector<ZTTankWallDrawRecord>` (16 bytes): element copy `0x0044ad3b`, `push_back` `0x0044af96`
 //! - `vector<ZTBuilding::Slot>` (36 bytes): element copy constructor `0x00451fb3`, reallocating insert `0x004513c7`
 //! - `vector<ZTHabitatCell>` (40 bytes): `resize` `0x004c85da`, with its reallocating insert `0x004c8c76` and placement
@@ -112,11 +116,15 @@ pub(crate) const WORD_RESIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32
 pub(crate) const BYTE_RESIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, *const u8)> = FunctionDef::new(0x004c_200c);
 /// `vector<int[3]>::resize(n, value)`. No `generated.rs` entry.
 pub(crate) const INT3_RESIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, *const u32)> = FunctionDef::new(0x004c_16bb);
+/// `vector<vector<byte[3]>>::resize(n, value)`. No `generated.rs` entry.
+pub(crate) const BYTE3_COLUMNS_RESIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, *const u32)> = FunctionDef::new(0x004c_1d0c);
 /// `vector<bool>::begin(out)`. It answers `out` in `EAX`, which both vanilla callers dereference and the `void`
 /// `generated.rs` entry does not say.
 pub(crate) const BOOL_BEGIN_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32) -> *mut u32> = FunctionDef::new(0x004c_5acf);
 
 pub(crate) const BYTE3_SIZE: u32 = 3;
+/// A `vector` of 3-byte elements as an element of another vector.
+pub(crate) const BYTE3_COLUMN_SIZE: u32 = 0xc;
 pub(crate) const WORD_SIZE: u32 = 4;
 pub(crate) const INT3_SIZE: u32 = 0xc;
 pub(crate) const MIXER_LINK_SIZE: u32 = 0xc;
@@ -137,6 +145,7 @@ pub(crate) const MEGATILE_STINK: u32 = 0x10;
 const SLOT_DRAW_USERS: u32 = offset_of!(ZTBuildingSlot, draw_users) as u32;
 const _: () = assert!(SLOT_SIZE == 0x24);
 const _: () = assert!(MEGATILE_COLUMN_SIZE <= MEGATILE_SIZE);
+const _: () = assert!(BYTE3_COLUMN_SIZE <= MEGATILE_SIZE);
 
 /// The two vtables a copied `BFEvent` gets, at `+0x0` and `+0x4`.
 const EVENT_VTABLE_RVA: u32 = 0x0063_556c - 0x40_0000;
@@ -220,6 +229,7 @@ const CELL: Element = Element { size: CELL_SIZE, construct: cell_construct, dest
 const CELL_COLUMN: Element = Element { size: CELL_COLUMN_SIZE, construct: cell_column_construct, destroy: Some(cell_column_destroy) };
 const MEGATILE: Element = Element { size: MEGATILE_SIZE, construct: megatile_construct, destroy: Some(megatile_destroy) };
 const MEGATILE_COLUMN: Element = Element { size: MEGATILE_COLUMN_SIZE, construct: megatile_column_construct, destroy: Some(megatile_column_destroy) };
+const BYTE3_COLUMN: Element = Element { size: BYTE3_COLUMN_SIZE, construct: byte3_column_construct, destroy: Some(byte3_column_destroy) };
 
 fn byte_construct(destination: u32, source: u32) {
     if destination != 0 {
@@ -429,6 +439,34 @@ pub(crate) fn int3_resize(vector: u32, count: u32, value: u32) {
 /// `insert(position, count, *value)` over 3-byte elements: always moves the elements to a new buffer.
 pub(crate) fn byte3_insert_n(vector: u32, position: u32, value: u32, count: u32) {
     reallocate_insert(&BYTE3, vector, position, value, count);
+}
+
+/// The copy constructor of a `vector` of 3-byte elements.
+fn byte3_column_construct(destination: u32, source: u32) {
+    column_construct(&BYTE3, destination, source);
+}
+
+fn byte3_column_destroy(column: u32) {
+    free_buffer(column, BYTE3_SIZE);
+}
+
+/// `operator=` of a `vector` of 3-byte elements.
+pub(crate) fn byte3_column_assign(vector: u32, source: u32) {
+    vector_assign(&BYTE3, byte3_construct, vector, source);
+}
+
+/// `vector<vector<byte[3]>>::resize(count, *value)`.
+pub(crate) fn byte3_columns_resize(vector: u32, count: u32, value: u32) {
+    let begin: u32 = get_from_memory(vector);
+    let end: u32 = get_from_memory(vector + 4);
+    let size = element_count(&BYTE3_COLUMN, begin, end);
+    if count < size {
+        let new_end = begin.wrapping_add(count.wrapping_mul(BYTE3_COLUMN_SIZE));
+        destroy_range(&BYTE3_COLUMN, new_end, end);
+        save_to_memory(vector + 4, new_end);
+        return;
+    }
+    insert_assign(&BYTE3_COLUMN, byte3_column_assign, vector, end, count - size, value);
 }
 
 /// `vector<ZTTankWallDrawRecord>::push_back(*value)`.
@@ -888,14 +926,19 @@ fn destroy_range(element: &Element, mut from: u32, end: u32) {
     }
 }
 
-/// `copy(first, last, destination)` by assignment over live megatiles. Returns the end of the copies.
-pub(crate) fn megatiles_copy(mut first: u32, last: u32, mut destination: u32) -> u32 {
-    for _ in 0..(last.wrapping_sub(first) as i32 / MEGATILE_SIZE as i32).max(0) {
-        megatile_assign(destination, first);
-        first = first.wrapping_add(MEGATILE_SIZE);
-        destination = destination.wrapping_add(MEGATILE_SIZE);
+/// `copy(first, last, destination)` by assignment over live elements. Returns the end of the copies.
+fn copy_assign(element: &Element, assign: fn(u32, u32), mut first: u32, last: u32, mut destination: u32) -> u32 {
+    for _ in 0..(last.wrapping_sub(first) as i32 / element.size as i32).max(0) {
+        assign(destination, first);
+        first = first.wrapping_add(element.size);
+        destination = destination.wrapping_add(element.size);
     }
     destination
+}
+
+/// [`copy_assign`] over megatiles.
+pub(crate) fn megatiles_copy(first: u32, last: u32, destination: u32) -> u32 {
+    copy_assign(&MEGATILE, megatile_assign, first, last, destination)
 }
 
 /// `insert(position, count, *value)` over elements that own memory: unlike [`insert_fill`], elements that already exist
@@ -964,35 +1007,41 @@ fn megatile_column_destroy(column: u32) {
     free_buffer(column, MEGATILE_SIZE);
 }
 
-/// `vector<ZTMegatile>::operator=`.
-fn megatiles_assign(vector: u32, source: u32) {
+/// `vector<T>::operator=`: assigns over the elements it already holds, or moves to a new buffer of exactly the source's
+/// size when the capacity is too small.
+fn vector_assign(element: &Element, assign: fn(u32, u32), vector: u32, source: u32) {
     if vector == source {
         return;
     }
     let first: u32 = get_from_memory(source);
     let last: u32 = get_from_memory(source + 4);
-    let count = element_count(&MEGATILE, first, last);
+    let count = element_count(element, first, last);
     let begin: u32 = get_from_memory(vector);
-    if count > element_count(&MEGATILE, begin, get_from_memory(vector + 8)) {
-        let buffer = allocate(count.wrapping_mul(MEGATILE_SIZE));
-        copy_range(&MEGATILE, buffer, first, last);
-        destroy_range(&MEGATILE, begin, get_from_memory(vector + 4));
-        free_buffer(vector, MEGATILE_SIZE);
+    if count > element_count(element, begin, get_from_memory(vector + 8)) {
+        let buffer = allocate(count.wrapping_mul(element.size));
+        copy_range(element, buffer, first, last);
+        destroy_range(element, begin, get_from_memory(vector + 4));
+        free_buffer(vector, element.size);
         save_to_memory(vector, buffer);
-        save_to_memory(vector + 8, buffer.wrapping_add(count.wrapping_mul(MEGATILE_SIZE)));
+        save_to_memory(vector + 8, buffer.wrapping_add(count.wrapping_mul(element.size)));
     } else {
         let end: u32 = get_from_memory(vector + 4);
-        let size = element_count(&MEGATILE, begin, end);
+        let size = element_count(element, begin, end);
         if size >= count {
-            let new_end = megatiles_copy(first, last, begin);
-            destroy_range(&MEGATILE, new_end, end);
+            let new_end = copy_assign(element, assign, first, last, begin);
+            destroy_range(element, new_end, end);
         } else {
-            let middle = first.wrapping_add(size.wrapping_mul(MEGATILE_SIZE));
-            megatiles_copy(first, middle, begin);
-            copy_range(&MEGATILE, end, middle, last);
+            let middle = first.wrapping_add(size.wrapping_mul(element.size));
+            copy_assign(element, assign, first, middle, begin);
+            copy_range(element, end, middle, last);
         }
     }
-    save_to_memory(vector + 4, get_from_memory::<u32>(vector).wrapping_add(count.wrapping_mul(MEGATILE_SIZE)));
+    save_to_memory(vector + 4, get_from_memory::<u32>(vector).wrapping_add(count.wrapping_mul(element.size)));
+}
+
+/// `vector<ZTMegatile>::operator=`.
+fn megatiles_assign(vector: u32, source: u32) {
+    vector_assign(&MEGATILE, megatile_assign, vector, source);
 }
 
 /// `vector<vector<ZTMegatile>>::erase(first, last)`: assigns the columns behind `last` down to `first`, then destroys
@@ -1275,6 +1324,11 @@ mod detours {
     #[detour(CELL_COLUMNS_RESIZE)]
     unsafe extern "thiscall" fn cell_columns_resize_detour(this: *const u32, count: u32, value: *const c_void) {
         cell_columns_resize(this as u32, count, value as u32);
+    }
+
+    #[detour(BYTE3_COLUMNS_RESIZE)]
+    unsafe extern "thiscall" fn byte3_columns_resize_detour(this: *const u32, count: u32, value: *const u32) {
+        byte3_columns_resize(this as u32, count, value as u32);
     }
 
     #[detour(EVENTS_COPY)]

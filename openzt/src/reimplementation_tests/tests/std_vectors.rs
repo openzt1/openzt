@@ -14,7 +14,7 @@
 //!   the building slot copy constructor and insert, and the habitat cell and cell column `resize`s.
 //! - `STD_VECTORS_LIVE`: copies the live entities' mixer link, event and byte vectors, the live habitats' word vectors,
 //!   the live buildings' slot vectors, the live tank walls' draw records, the live habitat cell grid and its columns and
-//!   live megatiles, then edits and destroys the copies.
+//!   live megatiles and the live building types' colour lists, then edits and destroys the copies.
 //!
 //! Both also run the `vector<bool>` and `vector<ZTMegatile>` cases of [`super::std_vectors_megatile`].
 
@@ -44,15 +44,17 @@ use openzt_detour::generated::{
     zttankwalldrawrecord::COPY,
     ztstaff::ADD_INVALID_TILE,
 };
+use openzt_detour::FunctionDef;
 use tracing::error;
 
 use super::std_containers::{base, compare_poles, compare_poles_sizes, head_address, prime, Allocator, Pole, Rng, ARENA_CURRENT_RVA, ARENA_END_RVA};
 use super::std_vectors_megatile;
+use super::ztbuildingtype_config::live_buildings;
 use crate::globals::globals;
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::std_vectors::{
-    self, live_support, BYTE3_INSERT_N, BYTE3_SIZE, BYTE_RESIZE, CELL_COLUMN_SIZE, CELL_SIZE, EVENT_SIZE, INT3_RESIZE, INT3_SIZE, MIXER_LINK_SIZE, RECORD_SIZE, SLOT_SIZE,
+    self, live_support, BYTE3_COLUMNS_RESIZE, BYTE3_COLUMN_SIZE, BYTE3_INSERT_N, BYTE3_SIZE, BYTE_RESIZE, CELL_COLUMN_SIZE, CELL_SIZE, EVENT_SIZE, INT3_RESIZE, INT3_SIZE, MIXER_LINK_SIZE, RECORD_SIZE, SLOT_SIZE,
     WORD_INSERT_N_4BBEA9, WORD_RESIZE, WORD_SIZE,
 };
 use crate::util::{get_from_memory, save_to_memory};
@@ -841,6 +843,152 @@ fn check_byte3_insert(failures: &mut Vec<String>) -> usize {
     cases
 }
 
+/// `vector<byte[3]>`'s assignment. It is not detoured: nothing but the detoured `resize` reaches it, and only from
+/// branches an appending resize never takes.
+const BYTE3_ASSIGN: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> *const u32> = FunctionDef::new(0x0061_4b3b);
+
+fn check_byte3_assign(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    for length in [0u32, 1, 2, 5, 21, 43] {
+        for spare in [0u32, 2, 5] {
+            for wanted in [0, 1, length.saturating_sub(1), length, length + 1, length + spare, length + spare + 1, 50] {
+                let old = class_of((length + spare) * BYTE3_SIZE);
+                let new = class_of(wanted * BYTE3_SIZE);
+                prime(old);
+                prime(new);
+                compare_poles_sizes(failures, &format!("assign {wanted} triples over {length}+{spare}"), &[old, new], |pole| {
+                    let mut header = patterned(BYTE3_SIZE, length, length + spare, 0x21);
+                    let mut source = patterned(BYTE3_SIZE, wanted, wanted, 0x83);
+                    let (this, from) = (header.address() as *const u32, source.address() as *const u32);
+                    let returned_this = match pole {
+                        Pole::Vanilla => unsafe { BYTE3_ASSIGN.vanilla()(this, from) == this },
+                        Pole::Port => {
+                            std_vectors::byte3_column_assign(this as u32, from as u32);
+                            true
+                        }
+                        Pole::Hooked => unsafe { BYTE3_ASSIGN.hooked()(this, from) == this },
+                    };
+                    let log = vec![header.shape(), bytes_of(&mut header), vec![returned_this as u32], Allocator::dump(old), Allocator::dump(new)];
+                    header.release();
+                    source.release();
+                    log
+                });
+                cases += 1;
+            }
+        }
+    }
+    let size = class_of(3 * BYTE3_SIZE);
+    prime(size);
+    compare_poles(failures, "assign a triple vector to itself", size, |pole| {
+        let mut header = patterned(BYTE3_SIZE, 3, 3, 0x29);
+        let this = header.address() as *const u32;
+        match pole {
+            Pole::Vanilla => unsafe {
+                BYTE3_ASSIGN.vanilla()(this, this);
+            },
+            Pole::Port => std_vectors::byte3_column_assign(this as u32, this as u32),
+            Pole::Hooked => unsafe {
+                BYTE3_ASSIGN.hooked()(this, this);
+            },
+        }
+        let log = vec![header.shape(), bytes_of(&mut header), Allocator::dump(size)];
+        header.release();
+        log
+    });
+    cases + 1
+}
+
+fn resize_byte3_columns(pole: Pole, vector: u32, count: u32, value: u32) {
+    match pole {
+        Pole::Vanilla => unsafe { BYTE3_COLUMNS_RESIZE.vanilla()(vector as *const u32, count, value as *const u32) },
+        Pole::Port => std_vectors::byte3_columns_resize(vector, count, value),
+        Pole::Hooked => unsafe { BYTE3_COLUMNS_RESIZE.hooked()(vector as *const u32, count, value as *const u32) },
+    }
+}
+
+/// `vector<vector<byte[3]>>::resize`, with columns and grids on both sides of the 128-byte pool limit.
+fn check_byte3_columns(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    let column_sizes = [1u32, 2, 3].map(|triples| triples * BYTE3_SIZE);
+    column_sizes.iter().for_each(|&size| prime(size));
+    for length in [0u32, 1, 2, 3, 11] {
+        for spare in [0u32, 1, 3] {
+            for count in [0, 1, length.saturating_sub(1), length, length + 1, length + spare, length + spare + 1, length + spare + 2] {
+                let old = class_of((length + spare) * BYTE3_COLUMN_SIZE);
+                let new = class_of((length + length.max(count.saturating_sub(length))) * BYTE3_COLUMN_SIZE);
+                prime(old);
+                prime(new);
+                let sizes = [old, new, column_sizes[0], column_sizes[1], column_sizes[2]];
+                // `None` passes one of the grid's own columns as the value.
+                for value_triples in [Some(0u32), Some(1), Some(3), Some(43), None] {
+                    if value_triples.is_none() && length == 0 {
+                        continue;
+                    }
+                    compare_poles_sizes(failures, &format!("resize {length}+{spare} triple columns to {count} with {value_triples:?}"), &sizes, |pole| {
+                        let columns = (0..length).map(|index| patterned(BYTE3_SIZE, (index + 1) % 3, (index + 1) % 3 + index % 2, 0x51 + index)).collect();
+                        let mut grid = grid_of(columns, length + spare);
+                        let mut value = value_triples.map(|triples| patterned(BYTE3_SIZE, triples, triples, 0x61));
+                        let value_address = match value.as_mut() {
+                            Some(value) => value.address(),
+                            None => grid.words()[0],
+                        };
+                        resize_byte3_columns(pole, grid.address(), count, value_address);
+                        let mut log = grid_log(&mut grid);
+                        log.extend(sizes.iter().map(|&size| Allocator::dump(size)));
+                        release_grid(&mut grid, BYTE3_SIZE);
+                        if let Some(value) = value.as_mut() {
+                            std_vectors::free_buffer(value.address(), BYTE3_SIZE);
+                        }
+                        log
+                    });
+                    cases += 1;
+                }
+            }
+        }
+    }
+    cases
+}
+
+/// Resizes a copy of each live building type's colour lists. Returns how many types had any.
+fn check_live_color_lists(failures: &mut Vec<String>) -> usize {
+    const COLOR_UI_INFO: u32 = 0x218;
+    let mut copied = 0;
+    for building_type in live_buildings() {
+        let [first_column, end_column]: [u32; 2] = get_from_memory(building_type.address + COLOR_UI_INFO);
+        let columns: Vec<u32> = (first_column..end_column).step_by(BYTE3_COLUMN_SIZE as usize).collect();
+        let length = columns.len() as u32;
+        if length == 0 || copied >= 20 {
+            continue;
+        }
+        let mut sizes: Vec<u32> = columns
+            .iter()
+            .map(|&column| {
+                let [begin, end]: [u32; 2] = get_from_memory(column);
+                class_of(end - begin)
+            })
+            .collect();
+        sizes.extend([class_of(length * BYTE3_COLUMN_SIZE), class_of(length * 2 * BYTE3_COLUMN_SIZE)]);
+        sizes.sort_unstable();
+        sizes.dedup();
+        sizes.iter().for_each(|&size| prime(size));
+        compare_poles_sizes(failures, &format!("resize a copy of the colour lists of {:#x}", building_type.address), &sizes, |pole| {
+            let mut copy = grid_of(columns.iter().map(|&column| clone_of(column)).collect(), length);
+            let address = copy.address();
+            let mut log = Vec::new();
+            // Grow past the capacity, truncate, then grow back within it.
+            for count in [length + 2, length - 1, length + 1] {
+                resize_byte3_columns(pole, address, count, columns[0]);
+                log.extend(grid_log(&mut copy));
+            }
+            log.extend(sizes.iter().map(|&size| Allocator::dump(size)));
+            release_grid(&mut copy, BYTE3_SIZE);
+            log
+        });
+        copied += 1;
+    }
+    copied
+}
+
 /// `ZTStaff::addInvalidTile`, which only touches the vector at `+0x27c`, so `this` is placed that far below a header.
 fn check_invalid_tile(failures: &mut Vec<String>) -> usize {
     let mut cases = 0;
@@ -1106,10 +1254,10 @@ fn grid_log(grid: &mut Header) -> Vec<Vec<u32>> {
     log
 }
 
-fn release_grid(grid: &mut Header) {
+fn release_grid(grid: &mut Header, element_size: u32) {
     let [begin, end, _] = grid.words();
     for column in (begin..end).step_by(CELL_COLUMN_SIZE as usize) {
-        std_vectors::free_buffer(column, CELL_SIZE);
+        std_vectors::free_buffer(column, element_size);
     }
     grid.release();
 }
@@ -1142,7 +1290,7 @@ fn check_cell_columns(failures: &mut Vec<String>) -> usize {
                         resize_columns(pole, grid.address(), count, value_address);
                         let mut log = grid_log(&mut grid);
                         log.extend(sizes.iter().map(|&size| Allocator::dump(size)));
-                        release_grid(&mut grid);
+                        release_grid(&mut grid, CELL_SIZE);
                         if let Some(value) = value.as_mut() {
                             std_vectors::free_buffer(value.address(), CELL_SIZE);
                         }
@@ -1176,7 +1324,7 @@ fn check_live_grid(failures: &mut Vec<String>, grid: u32) -> usize {
             log.extend(grid_log(&mut copy));
         }
         log.extend(sizes.iter().map(|&size| Allocator::dump(size)));
-        release_grid(&mut copy);
+        release_grid(&mut copy, CELL_SIZE);
         log
     });
     columns.len()
@@ -1344,6 +1492,8 @@ pub(crate) fn run_std_vectors_fixture_test(failure_log: &mut Option<std::fs::Fil
         check_word_resize(&mut failures),
         check_small_resize(&mut failures),
         check_byte3_insert(&mut failures),
+        check_byte3_assign(&mut failures),
+        check_byte3_columns(&mut failures),
         check_invalid_tile(&mut failures),
         check_records(&mut failures),
         check_slots(&mut failures),
@@ -1481,6 +1631,7 @@ pub(crate) fn run_std_vectors_live_test(failure_log: &mut Option<std::fs::File>)
         ("tank wall draw record", records_copied),
         ("habitat cell", columns_copied),
         ("habitat cell column", grid_columns_copied),
+        ("building colour list", check_live_color_lists(&mut failures)),
     ] {
         if copied == 0 {
             failures.push(format!("the live zoo has no {label} vector to copy"));

@@ -51,7 +51,7 @@
 //! ## `loadColorRepInfo`
 //! `BFEntityType::loadColorRepInfo` (the port) runs first over the constant `"colorrep"` (the section argument is
 //! ignored) and its result is the loader's result; the rest only runs when it succeeded. The `replace` entries size the
-//! `vector<vector<byte[3]>>` at `0x218` (vanilla's `resize`); each entry's `ui_info` names contribute one RGB triple, read
+//! `vector<vector<byte[3]>>` at `0x218`; each entry's `ui_info` names contribute one RGB triple, read
 //! from `forecolor` of the config passed in, to that entry's vector. The `title` ints are appended to the vector at
 //! `0x224`, the byte vector at `0x230` is sized to the palette-list count and zeroed, and every `defaultpal` name is
 //! loaded as a palette map and its position in the matching palette list is recorded.
@@ -86,7 +86,7 @@ use crate::bfunittype::ScratchConfig;
 use crate::detour_toggles::section_enabled;
 use crate::pool_vec::PoolVec;
 use crate::std_vectors;
-use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method};
+use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::{c_string_bytes, object_bytes};
 use crate::vanilla_vector::{assign_words, push_word};
 use crate::ztscenerytype::building_class_tag;
@@ -281,9 +281,6 @@ mod names {
     pub(super) const KEY_FORE_COLOR_RVA: u32 = 0x0023_f55c;
     pub(super) const KEY_TITLE_RVA: u32 = 0x0023_f568;
 }
-
-/// `vector<vector<byte[3]>>::resize(this, count, &fill)` (`0x4c1d0c`, thiscall, `RET 8`).
-const COLOR_LIST_RESIZE_ADDRESS: u32 = 0x004c_1d0c;
 
 fn read_u8(address: u32) -> u8 {
     get_from_memory::<u8>(address)
@@ -846,7 +843,7 @@ pub(crate) unsafe fn load_characteristics_noargs(this: u32) -> bool {
 // ------------------------------------------------------------------------------------------------------------------
 
 /// Appends one RGB triple to the `vector<byte[3]>` at `vector`: stored in place when there is room, otherwise through
-/// vanilla's grow-and-insert.
+/// the reallocating insert.
 fn push_color(vector: u32, color: [u8; 3]) {
     let (end, capacity) = (read_u32(vector + 4), read_u32(vector + 8));
     if end == capacity {
@@ -871,9 +868,8 @@ pub(crate) unsafe fn load_color_rep_info(this: u32, config_param: u32) -> bool {
 
     unsafe {
         let entries = string_list(own, section, rva(names::KEY_REPLACE_RVA));
-        let resize_lists: unsafe extern "thiscall" fn(u32, u32, *const u32) = function_at(COLOR_LIST_RESIZE_ADDRESS);
         let fill = [0u32; 3];
-        resize_lists(this + COLOR_UI_INFO, list_len(&entries), fill.as_ptr());
+        std_vectors::byte3_columns_resize(this + COLOR_UI_INFO, list_len(&entries), fill.as_ptr() as u32);
         for index in 0..list_len(&entries) {
             let ui_infos = string_list(entry_config, read_u32(entries.begin() + index * 4), rva(names::KEY_UI_INFO_RVA));
             for ui_index in 0..list_len(&ui_infos) {
