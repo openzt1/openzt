@@ -13,7 +13,7 @@ pub use schedule::*;
 pub use units::*;
 
 use openzt_detour::generated::ztshowinfo::{
-    ADD_SCRIPT, ADD_SHOW, ADD_UNIT, ADD_UNIT_TO_LIST, CHECK_PENDING_SCRIPTS, CHECK_UNIT, CHECK_UNIT_TYPE, CLEANUP_EVENTS,
+    ADD_SCRIPT, ADD_SHOW, ADD_UNIT, ADD_UNIT_TO_LIST, CALCULATE_ALL_FROM_TYPES, CHECK_PENDING_SCRIPTS, CHECK_UNIT, CHECK_UNIT_TYPE, CLEANUP_EVENTS,
     CONSTRUCTOR_1, CREATE_DEFAULT_SCRIPT, DESTRUCTOR_0, DESTRUCTOR_1, ENTER_NEW_MONTH, GATHER_UNITS, GET_EVENTS, GET_NUM_UNITS, GET_SCHEDULED_SHOW_KEEPER_TYPE,
     GET_SCHEDULED_SHOW_SCRIPT, GET_SHOW_UNIT_LIST, HAS_KEEPER, INCREMENT_ATTENDANCE, INCREMENT_RECEIPTS, IS_READY, IS_STARTED,
     IS_STOPPED, LISTEN, LOAD, NEEDS_KEEPER, RECALCULATE_SCHEDULE, REMOVE_SHOW, REMOVE_UNIT, SAVE, SEND_EVENT, SET_SHOW_FREQUENCY,
@@ -41,6 +41,11 @@ mod detours {
     unsafe extern "thiscall" fn scalar_deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
         delete_show_info(this as u32, flags);
         this
+    }
+
+    #[detour(CALCULATE_ALL_FROM_TYPES)]
+    unsafe extern "thiscall" fn calculate_all_from_types_detour(this: *const u32) {
+        calculate_all_from_types(this as u32);
     }
 
     #[detour(GET_SCHEDULED_SHOW_SCRIPT)]

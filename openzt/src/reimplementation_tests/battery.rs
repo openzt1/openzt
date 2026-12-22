@@ -452,6 +452,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSHOWINFO_DETOURS_ENABLED", run: tests::ztshowinfo::run_ztshowinfo_detours_enabled_test },
             RegisteredTest { name: "ZTSHOWINFO_STATUS_PREDICATES_LIVE", run: tests::ztshowinfo::run_ztshowinfo_status_predicates_live_test },
             RegisteredTest { name: "ZTSHOWINFO_ACCUMULATORS_LIVE", run: tests::ztshowinfo::run_ztshowinfo_accumulators_live_test },
+            RegisteredTest { name: "ZTSHOWINFO_CALCULATE_ALL_FROM_TYPES_FIXTURE", run: tests::ztshowinfo::run_ztshowinfo_calculate_all_from_types_fixture_test },
             RegisteredTest { name: "ZTSHOWINFO_ADD_REMOVE_SHOW_LIVE", run: tests::ztshowinfo::run_ztshowinfo_add_remove_show_live_test },
             RegisteredTest { name: "ZTSHOWINFO_EVENT_SYSTEM_LIVE", run: tests::ztshowinfo::run_ztshowinfo_event_system_live_test },
             RegisteredTest { name: "ZTSHOWINFO_UNIT_ROSTER_READ_LIVE", run: tests::ztshowinfo::run_ztshowinfo_unit_roster_read_live_test },

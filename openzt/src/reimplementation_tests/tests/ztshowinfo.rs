@@ -14,7 +14,7 @@ use tracing::error;
 
 use openzt_detour::generated::standalone::OPERATOR_NEW;
 use openzt_detour::generated::ztshowinfo::{
-    ADD_SHOW, ADD_UNIT, ADD_UNIT_TO_LIST, CHECK_UNIT, CLEANUP_EVENTS, CREATE_DEFAULT_SCRIPT, ENTER_NEW_MONTH, GATHER_UNITS, GET_EVENTS,
+    ADD_SHOW, ADD_UNIT, ADD_UNIT_TO_LIST, CALCULATE_ALL_FROM_TYPES, CHECK_UNIT, CLEANUP_EVENTS,CREATE_DEFAULT_SCRIPT, ENTER_NEW_MONTH, GATHER_UNITS, GET_EVENTS,
     GET_NUM_UNITS, GET_SCHEDULED_SHOW_KEEPER_TYPE, GET_SCHEDULED_SHOW_SCRIPT, GET_SHOW_UNIT_LIST, HAS_KEEPER, INCREMENT_ATTENDANCE,
     INCREMENT_RECEIPTS, IS_READY, IS_STARTED, IS_STOPPED, LISTEN, LOAD, NEEDS_KEEPER, RECALCULATE_SCHEDULE, REMOVE_SHOW, REMOVE_UNIT,
     SAVE, SEND_EVENT, SET_SHOW_FREQUENCY, SET_SHOW_INFO_ID, UPDATE, UPDATE_FROM_LOAD,
@@ -1595,6 +1595,58 @@ pub(crate) fn run_ztshowinfo_standalone_roundtrip_test(failure_log: &mut Option<
 
     ztshowinfo_live_support::destroy_standalone_show_info_via_real_dtor(copy_built);
     ztshowinfo_live_support::destroy_standalone_show_info_via_real_dtor(default_built);
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTSHOWINFO_CALCULATE_ALL_FROM_TYPES_FIXTURE`: the six instance totals rebuilt by `.vanilla()` and by the port
+/// over the same per-unit-type records, for an empty tree, one record, and several records whose float sums depend on
+/// the order they are added in.
+pub(crate) fn run_ztshowinfo_calculate_all_from_types_fixture_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSHOWINFO_CALCULATE_ALL_FROM_TYPES_FIXTURE";
+    let mut failures: Vec<String> = Vec::new();
+
+    const TOTALS: [u32; 6] = [0x7c, 0x80, 0x84, 0x94, 0x98, 0x9c];
+    let poison = |info: u32| {
+        for total in TOTALS {
+            save_to_memory(info + total, 0x7f12_3456u32);
+        }
+    };
+    let totals = |info: u32| TOTALS.map(|total| get_from_memory::<u32>(info + total));
+
+    // (key, receipts, last receipts, total receipts, attendance, last attendance, total attendance)
+    type Record = (u32, f32, f32, f32, i32, i32, i32);
+    const ONE: [Record; 1] = [(7, 12.5, -3.25, 1000.0, 4, 9, 250)];
+    const MANY: [Record; 5] = [
+        (50, 1.0, 0.1, -0.0, i32::MAX, -1, 3),
+        (20, 16_777_216.0, 0.2, 3.0e38, 1, i32::MIN, 5),
+        (80, 1.0, 0.3, 3.0e38, 2, -7, 7),
+        (10, 1.0, 1.0e8, -3.0e38, 3, 11, 11),
+        (60, -16_777_216.0, -1.0e8, 1.0, 4, 13, 13),
+    ];
+
+    for (label, records) in [("empty", &[] as &[Record]), ("one record", &ONE), ("many records", &MANY)] {
+        let info = ztshowinfo_live_support::build_standalone_show_info_via_real_ctor();
+        for &(key, receipts, last_receipts, total_receipts, attendance, last_attendance, total_attendance) in records {
+            let (node, _) = find_or_insert_pending_script_node(info, key);
+            save_to_memory(node + 0x28, receipts);
+            save_to_memory(node + 0x2c, last_receipts);
+            save_to_memory(node + 0x30, total_receipts);
+            save_to_memory(node + 0x34, attendance);
+            save_to_memory(node + 0x38, last_attendance);
+            save_to_memory(node + 0x3c, total_attendance);
+        }
+
+        poison(info);
+        unsafe { CALCULATE_ALL_FROM_TYPES.vanilla()(info as *const u32) };
+        let real = totals(info);
+        poison(info);
+        unsafe { CALCULATE_ALL_FROM_TYPES.hooked()(info as *const u32) };
+        let rust = totals(info);
+        if rust != real {
+            failures.push(format!("{label}: totals mismatch rust={rust:08x?} real={real:08x?}"));
+        }
+    }
 
     finish_test(test_name, failures, failure_log)
 }

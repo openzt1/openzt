@@ -3,7 +3,6 @@ use openzt_detour::generated::{
     poolalloc::ALLOCATE as ALLOCATE_UNIT_ARRAY,
     standalone::{DEALLOCATE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
     ztshow::{ABORT_SHOW, LOAD as ZTSHOW_LOAD, SAVE as ZTSHOW_SAVE},
-    ztshowinfo::CALCULATE_ALL_FROM_TYPES as SET_DEFAULT_SATISFACTION_FIELDS,
     ztworldmgr::GET_GRANDSTANDS_UPKEEP,
 };
 use windows::Win32::Foundation::FILETIME;
@@ -14,7 +13,7 @@ use crate::{
 };
 
 use super::{
-    attendance::{apply_engagement_sample, roll_monthly_totals},
+    attendance::{apply_engagement_sample, calculate_all_from_types, roll_monthly_totals},
     pending_scripts::{clear_pending_script_tree, collect_pending_script_nodes, find_or_insert_pending_script_node},
     schedule::{get_scheduled_show_keeper_type, get_scheduled_show_script},
     units::{add_show, free_unit_array_buffer, get_num_units, merge_registered_unit_types},
@@ -499,7 +498,7 @@ pub fn show_info_load(this: u32, file: *const u32, version: u32) -> bool {
     }
 
     if version < 0x6a {
-        unsafe { SET_DEFAULT_SATISFACTION_FIELDS.original()(this as *const u32) };
+        calculate_all_from_types(this);
     } else {
         ok &= read_field(this + 0x94, 4, file);
         ok &= read_field(this + 0x98, 4, file);
