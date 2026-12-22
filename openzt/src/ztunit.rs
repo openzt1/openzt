@@ -793,11 +793,7 @@ mod mixer_queue {
 
 /// Advances the game's `rand` state and returns the `rand()` result (`0..=0x7fff`).
 fn game_rand() -> i32 {
-    let state_address = base() + RNG_STATE_RVA;
-    let state: u32 = get_from_memory(state_address);
-    let next = state.wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-    save_to_memory(state_address, next);
-    ((next >> 16) & 0x7fff) as i32
+    crate::game_rand::next() as i32
 }
 
 fn default_position() -> [u32; 3] {

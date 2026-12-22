@@ -23,6 +23,7 @@
 //! - A missing entity type, tile, world manager or habitat manager is skipped where vanilla faults.
 //! - `getGawkTile` keeps its candidate tiles in Rust vectors; vanilla's pool vectors never leave the function.
 
+use crate::game_rand::next as game_rand;
 use std::ffi::c_void;
 
 use openzt_detour::{
@@ -57,7 +58,7 @@ use crate::{
     bfentity::{
         construct_entity, destroy_entity,
         geometry::{footprint_of, get_origin, get_tile, get_tiles, tile_at, world_manager, world_map},
-        lifecycle::{self, game_rand},
+        lifecycle,
         load_entity, orientation, save_entity, set_name as entity_set_name, tick, APP, APP_GUARD, APP_GUARD_INIT, ENTITY_TYPE, POSITION, ROTATION,
     },
     bfscriptmgr::{read_file_bytes, write_file_bytes},
@@ -785,7 +786,7 @@ pub(crate) unsafe fn get_gawk_tile(this: u32) -> u32 {
     if candidates.is_empty() {
         return 0;
     }
-    let (x, y) = candidates[unsafe { game_rand() } as usize % candidates.len()];
+    let (x, y) = candidates[game_rand() as usize % candidates.len()];
     tile_at(map, x, y)
 }
 

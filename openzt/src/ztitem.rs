@@ -25,7 +25,6 @@ use openzt_detour::generated::{
     bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_KEYS as CONFIG_GET_KEYS, GET_STRING as CONFIG_GET_STRING},
     bfresource::FIND_0 as RESOURCE_FIND_PREFIX_SUFFIX,
     msvc_std_basic_string::ASSIGN_RANGE,
-    msvc_std_tree20::DESTROY as TREE20_DESTROY,
     standalone::OPERATOR_NEW,
     ztitem::{CONSTRUCTOR as ZTITEM_CTOR, GET_ITEM, GET_ITEM_BY_ID, LOAD_CHARACTERISTICS, LOAD_TYPE_MEMBERS},
 };
@@ -36,7 +35,9 @@ use crate::bfunittype::ScratchConfig;
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory, LiveMemory};
+use crate::std_trees::TREE20_NODE_SIZE;
 use crate::vanilla_rbtree::{
+    rb_tree_destroy,
     rb_string_map_find, rb_string_map_find_or_insert, walk_nodes, STRING_MAP_VALUE,
 };
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
@@ -137,7 +138,7 @@ impl ResourceSet {
 
 impl Drop for ResourceSet {
     fn drop(&mut self) {
-        unsafe { TREE20_DESTROY.original()(self.words.as_ptr()) };
+        rb_tree_destroy(self.words.as_mut_ptr() as u32, TREE20_NODE_SIZE);
     }
 }
 

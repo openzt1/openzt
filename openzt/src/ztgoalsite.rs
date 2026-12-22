@@ -5,6 +5,7 @@
 //! vtable, so the class keeps its layout (`0x18` bytes: `BFGoal` + `guest` at `+0x14`) and vtable (`0x0063354c`)
 //! and the Rust bodies run in place.
 
+use crate::game_rand::next as lcg_next;
 use std::ffi::c_void;
 
 use openzt_detour::{
@@ -103,13 +104,6 @@ const GUEST_SLOT_SET_BUILDING_TILE_2E4: u32 = 0x2e4;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
-}
-
-fn lcg_next() -> u32 {
-    let addr = base() + RVA_MSVC_RNG_SEED;
-    let next = get_from_memory::<u32>(addr).wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-    save_to_memory(addr, next);
-    (next >> 16) & 0x7fff
 }
 
 fn entity_casts_to(entity: u32, tag_rva: u32) -> bool {

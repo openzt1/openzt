@@ -7,12 +7,12 @@
 //! vanilla faults, the port does this instead:
 //! - a building without a type, or no world: nothing happens beyond emptying the building;
 
+use crate::game_rand::rand;
 use std::mem::offset_of;
 
 use glam::IVec3;
 use openzt_detour::{
     generated::{
-        msvc_std::RAND as MSVC_RAND,
         bfapp::BUILD_STRING,
         ztapp::GET_APP,
         ztbuilding::TURN_TO_RUBBLE,
@@ -255,7 +255,7 @@ impl ZTBuilding {
             if tile == 0 {
                 continue;
             }
-            let rubble_type = types[unsafe { MSVC_RAND.hooked()() } as usize % types.len()];
+            let rubble_type = types[rand() as usize % types.len()];
             let offset = if small { offset_in_tile(piece) } else { IVec3::new(32, 32, 0) };
             let rubble =
                 unsafe { CREATE_SCENERY.hooked()(world as *const u32, rubble_type as *const u32, 0, tile as *const u32, offset) } as u32;

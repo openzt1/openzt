@@ -585,6 +585,16 @@ pub fn rb_tree_clear(container: u32, node_size: u32) {
     save_to_memory(container + 0x4, 0u32);
 }
 
+/// The destructor of a vanilla-layout tree container: [`rb_tree_clear`], then the head node goes back too. The
+/// container's words are left as they are.
+pub fn rb_tree_destroy(container: u32, node_size: u32) {
+    rb_tree_clear(container, node_size);
+    let head: u32 = get_from_memory(container);
+    if head != 0 {
+        free_node(head, node_size);
+    }
+}
+
 /// Allocates a copy of a [`MAP_NODE_SIZE`] node's colour, key and value, with no children. The parent is not set.
 fn rb_copy_node(source: u32) -> u32 {
     let node = alloc_node(MAP_NODE_SIZE);

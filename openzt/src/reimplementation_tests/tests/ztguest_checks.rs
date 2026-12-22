@@ -1043,7 +1043,7 @@ pub(crate) fn run_ztguest_viewing_live_test(failure_log: &mut Option<std::fs::Fi
 
     use openzt_detour::generated::ztguest::{DO_BUILDING, FOLLOW_GUIDE, RUN_SCREAMING, SET_VISIBLE, VIEW_NEARBY_EXHIBIT};
 
-    use super::ztguide_habitats::{install_rand_hook, rand_calls, script_rand, set_rand_intercept};
+    use crate::game_rand::live_support::{rand_calls, script_rand, set_rand_intercept};
 
     let test_name = "ZTGUEST_VIEWING_LIVE";
     let mut failures: Vec<String> = Vec::new();
@@ -1051,7 +1051,7 @@ pub(crate) fn run_ztguest_viewing_live_test(failure_log: &mut Option<std::fs::Fi
         failures.push("the live world holds no guest type".to_string());
         return finish_test(test_name, failures, failure_log);
     };
-    if let Err(message) = install_hooks().and_then(|()| install_rand_hook()) {
+    if let Err(message) = install_hooks() {
         failures.push(message);
         return finish_test(test_name, failures, failure_log);
     }

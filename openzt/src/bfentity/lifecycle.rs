@@ -115,15 +115,6 @@ pub(crate) unsafe fn init(this: u32) {
     }
 }
 
-/// One advance of the game's `rand`: the next 15-bit value.
-pub(crate) unsafe fn game_rand() -> u32 {
-    unsafe {
-        let seed = read(GAME_RNG).wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-        write(GAME_RNG, seed);
-        (seed >> 16) & 0x7fff
-    }
-}
-
 /// `BFEntity::initStatusVars` (`0x4128e0`): resizes the colour-choice vector (`+0xfc`) to the type's set count, zero
 /// filling new entries, then sets each entry to a random choice among its set's colours.
 pub(crate) unsafe fn init_status_vars(this: u32) {
@@ -146,7 +137,7 @@ pub(crate) unsafe fn init_status_vars(this: u32) {
         for index in 0..count {
             let set = read(entity_type + TYPE_COLOR_SETS) + index * COLOR_SET_SIZE as u32;
             let choices = (read_i32(set + 4).wrapping_sub(read_i32(set)) >> 2) as u32;
-            let roll = game_rand();
+            let roll = crate::game_rand::next();
             let choice = if choices == 0 { 0 } else { roll % choices };
             write(read(this + EXTRA_BYTES) + index, choice as u8);
         }

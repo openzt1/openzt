@@ -7,6 +7,7 @@
 //! `0x00633c34`), so each class keeps its layout and the Rust bodies run in place. All four cache the owning
 //! `ZTKeeper*` at `+0x14` (`0` unless the unit passes `isCastClass(CAST_ZTKeeper)`).
 
+use crate::game_rand::rand;
 use std::ffi::c_void;
 
 use openzt_detour::{
@@ -20,7 +21,6 @@ use openzt_detour::{
             FACE_TOWARD_ENTITY as BFUNIT_FACE_TOWARD_ENTITY, GET_PATH_0 as BFUNIT_GET_PATH_POS,
             GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_SUB as BFUNIT_GO_TO_DEST_SUB,
         },
-        msvc_std::RAND as MSVC_RAND,
         poolalloc::DEALLOCATE_N_4 as POOL_DEALLOCATE_N_4,
         zoostatus::HEAL_ANIMAL as ZOOSTATUS_HEAL_ANIMAL,
         ztanimal::SET_MAX_HEALTH as ZTANIMAL_SET_MAX_HEALTH,
@@ -437,7 +437,7 @@ impl HealingAnimalGoal {
 
             // Easter egg: when DAT_0064e83a is non-zero, 1-in-10 heals morph the animal into another animal type
             // of the same subtype that has byte[+0x404] != 0 and a different type id.
-            if get_from_memory::<u8>(base() + RVA_HEAL_MORPH_EASTER_EGG) != 0 && (unsafe { MSVC_RAND.original()() } as i32) % 10 == 0 {
+            if get_from_memory::<u8>(base() + RVA_HEAL_MORPH_EASTER_EGG) != 0 && (rand() as i32) % 10 == 0 {
                 let class_str = VanillaString::from_bytes(&vanilla_string::object_bytes(base() + RVA_TAG_ZTANIMAL));
                 let subtype_str = VanillaString::from_bytes(&vanilla_string::object_bytes(animal_type + ENTITY_TYPE_SUBTYPE_STR_A4));
                 let mut found: [u32; 3] = [0; 3];
@@ -468,7 +468,7 @@ impl HealingAnimalGoal {
                 }
 
                 if !candidates.is_empty() {
-                    let idx = ((unsafe { MSVC_RAND.original()() } as i32) % (candidates.len() as i32)) as usize;
+                    let idx = ((rand() as i32) % (candidates.len() as i32)) as usize;
                     let chosen = candidates[idx];
                     if chosen != 0 {
                         let morph = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, u8)>(animal, ENTITY_MORPH_7C) };

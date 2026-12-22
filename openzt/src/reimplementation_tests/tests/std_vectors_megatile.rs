@@ -44,7 +44,7 @@ fn allocate(bytes: u32) -> u32 {
 
 /// Writes `pattern` over everything but the chain word of the next blocks of `size`'s freelist, so bits a vector never
 /// writes read the same in every pole.
-fn pattern_free_blocks(size: u32, pattern: u32) {
+pub(super) fn pattern_free_blocks(size: u32, pattern: u32) {
     let rounded = (size + 7) & !7;
     let mut block: u32 = get_from_memory(head_address(size));
     for _ in 0..4 {

@@ -15,6 +15,7 @@
 //! A null or non-animal entity type makes the vanilla bodies dereference null. The port answers `false`/`0` there
 //! instead of faulting; live animals always carry an animal type.
 
+use crate::game_rand::rand;
 use crate::bfmap;
 use crate::util::{function_at, virtual_method};
 use std::{ffi::c_void, mem::transmute};
@@ -50,7 +51,6 @@ use openzt_detour::generated::{
     bfmap::{VALIDATE as BFMAP_VALIDATE},
     bfentity::GET_GRID_POS as BFENTITY_GET_GRID_POS,
     gxmixer::SET_BASE_0 as GXMIXER_SET_BASE,
-    msvc_std::RAND as MSVC_RAND,
     bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
     bfmap::TILE_TO_WORLD as BFMAP_TILE_TO_WORLD,
     gxmixerlink::{CONSTRUCTOR as GXMIXERLINK_CONSTRUCTOR, DESTRUCTOR as GXMIXERLINK_DESTRUCTOR},
@@ -4585,7 +4585,7 @@ impl ZTAnimal {
         let search_empty = VanillaString::from_bytes(&Self::c_string_bytes(base() + birth::EMPTY_SEARCH_RVA));
         let mut found = Self::find_types_by(world, search_class.as_ptr(), search_name.as_ptr(), search_empty.as_ptr());
         if found.is_empty() {
-            let gendered = if unsafe { MSVC_RAND.hooked()() } & 1 == 0 { baby_to_adult::FEMALE_RVA } else { baby_to_adult::MALE_RVA };
+            let gendered = if rand() & 1 == 0 { baby_to_adult::FEMALE_RVA } else { baby_to_adult::MALE_RVA };
             let search_gendered = VanillaString::from_bytes(&Self::c_string_bytes(base() + gendered));
             let second = Self::find_types_by(world, search_class.as_ptr(), search_name.as_ptr(), search_gendered.as_ptr());
             // Assigning drops (and frees) the first, empty result.

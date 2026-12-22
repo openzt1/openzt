@@ -16,7 +16,7 @@
 //! - `vector<vector<ZTHabitatCell>>` (12 bytes), the habitat grid: `resize` `0x0058e7da`, with its reallocating insert
 //!   `0x004c8d9b`, the column copy constructor `0x004c8e92`, the reserving constructor `0x00604d54`, the column release
 //!   `0x00504aec` / `0x0057e4c8` and the uninitialised copy and fill loops `0x00605abc` / `0x006059d3`
-//! - the 4-byte copy constructor `0x0040190a` and placement copy `0x004010b6`
+//! - the 4-byte copy constructor `0x0040190a`, placement copy `0x004010b6` and range copy `0x00404a04`
 //! - `vector<bool>` (`{start word, start bit, finish word, finish bit, end word}`): `insert(position, n, value)`
 //!   `0x004c5e75` / `0x004c5bec` and the iterator's `operator+=` `0x004a9711`
 //! - `vector<ZTMegatile>` (20 bytes, a `map<int,float>` at `+0x4`): element destructor `0x0047cda7`, `copy`
@@ -53,7 +53,7 @@ use std::{
 
 use openzt_detour::generated::{
     gxmixerlink::COPY_0X40DDD5 as MIXER_LINK_COPY,
-    msvc_std::{COPY_ZTMEGATILE as MEGATILES_COPY, STORE4 as STORE_WORD},
+    msvc_std::{COPY_UINT_0X404A04 as WORDS_COPY, COPY_ZTMEGATILE as MEGATILES_COPY, STORE4 as STORE_WORD},
     msvc_std_mapint_float::{CLEAR_0 as MAP_CLEAR, COPY as MAP_COPY, ERASE as MAP_ERASE, MAPIF_COPY_DD33A as MAP_COPY_CTOR},
     msvc_std_vector_bool::INSERT_N as BOOL_INSERT_N,
     msvc_std_vector_bool_iterator::OPERATOR_PLUS_EQUAL as BIT_ITERATOR_ADD,
@@ -233,6 +233,16 @@ pub(crate) fn cell_construct(destination: u32, source: u32) {
             save_to_memory(destination + offset, get_from_memory::<u32>(source + offset));
         }
     }
+}
+
+/// `std::copy` over 4-byte elements: assigns `[first, last)` from `destination` on, front first. Returns the end of the
+/// copies.
+pub(crate) fn copy_words(first: u32, last: u32, destination: u32) -> u32 {
+    let count = (last.wrapping_sub(first) as i32 >> 2).max(0) as u32;
+    for index in 0..count {
+        save_to_memory(destination + index * 4, get_from_memory::<u32>(first + index * 4));
+    }
+    destination.wrapping_add(count * 4)
 }
 
 /// Copy-constructs `[from, end)` at `to`. Returns the end of the copies.
@@ -964,6 +974,11 @@ mod detours {
     #[detour(MIXER_LINKS_DESTROY)]
     unsafe extern "thiscall" fn mixer_links_destroy_detour(this: *const u32) {
         mixer_links_destroy(this as u32);
+    }
+
+    #[detour(WORDS_COPY)]
+    unsafe extern "cdecl" fn words_copy_detour(first: *const u32, last: *const u32, destination: *const u32) -> *const u32 {
+        copy_words(first as u32, last as u32, destination as u32) as *const u32
     }
 
     #[detour(STORE_WORD)]

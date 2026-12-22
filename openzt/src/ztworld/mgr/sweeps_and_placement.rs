@@ -12,6 +12,7 @@
 //! - `ZTWorldMgr::checkAdjacentElectricFenceToSubtileInDirection` (`0x0042ee42`)
 //! - `BFMap::getSubtileQuadrant` (`0x0042ee07`)
 
+use crate::game_rand::rand;
 use std::ffi::c_void;
 use std::ptr;
 
@@ -20,7 +21,6 @@ use openzt_detour::generated::{
     bfentity::SET_WORLD_POS,
     bfmap::{GET_NEIGHBOR_1, TILE_TO_WORLD, WORLD_TO_TILE},
     bftile::{IS_CLEAR_FOR_WALK, IS_IN_ZOO},
-    msvc_std::RAND,
     zoostatus::INCREASE_DONATIONS,
     ztanimal::{BOX, SET_EGG},
     ztbuilding::REMOVE_USER_IF_PRESENT,
@@ -751,9 +751,9 @@ pub unsafe fn find_a_place_for_staff_member(staff_ptr: *const u32, origin_tile_p
         let mut wy = unsafe { *world_pos_ptr.add(1) };
         let wz = unsafe { *world_pos_ptr.add(2) };
 
-        let jitter_x = (unsafe { RAND.original()() } as i32) % 32;
+        let jitter_x = (rand() as i32) % 32;
         wx = wx.wrapping_add(jitter_x);
-        let jitter_y = (unsafe { RAND.original()() } as i32) % 32;
+        let jitter_y = (rand() as i32) % 32;
         wy = wy.wrapping_add(jitter_y);
 
         let world_pos = IVec3::new(wx, wy, wz);

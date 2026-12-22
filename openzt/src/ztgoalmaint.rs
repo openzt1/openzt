@@ -8,6 +8,7 @@
 //! `0x0063332c`), so each class keeps its layout and the Rust bodies run in place. All four cache the owning
 //! `ZTMaint*` at `+0x14` (`0` unless the unit passes `isCastClass(CAST_ZTMaint)`).
 
+use crate::game_rand::next as lcg_next;
 use std::ffi::c_void;
 
 use openzt_detour::{
@@ -140,13 +141,6 @@ const UNIT_SLOT_SET_GOAL_TILE_2D8: u32 = 0x2d8;
 
 pub(crate) fn base() -> u32 {
     get_module_base("zoo.exe") as u32
-}
-
-fn lcg_next() -> u32 {
-    let addr = base() + RVA_MSVC_RNG_SEED;
-    let next = get_from_memory::<u32>(addr).wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-    save_to_memory(addr, next);
-    ((next as i32) >> 16) as u32 & 0x7fff
 }
 
 pub(crate) fn type_casts_to(entity_type: u32, tag_rva: u32) -> bool {

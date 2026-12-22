@@ -34,6 +34,7 @@
 //! - `dirtyHabitatEscapability` and `getMWTile` treat a missing tile or habitat record as "nothing to mark" and "not
 //!   clear to walk"; vanilla dereferences it.
 
+use crate::game_rand::next as game_rand;
 use std::ffi::c_void;
 
 use openzt_detour::{
@@ -63,7 +64,6 @@ use crate::bfmap;
 use crate::{
     bfentity::{
         geometry::{get_tile, tile_at, world_map},
-        lifecycle::game_rand,
         orientation, ENTITY_TYPE, POSITION, ROTATION,
     },
     bfscriptmgr::{read_file_bytes, write_file_bytes},
@@ -492,7 +492,7 @@ pub(crate) unsafe fn set_healthy(this: u32) {
     save_to_memory(this + CONDITION, entity_type.map_or(0, |entity_type| word(entity_type + TYPE_LIFE)));
     let shortest = word(base() + INTERVAL_MIN_RVA) as i32;
     let span = (word(base() + INTERVAL_MAX_RVA) as i32).wrapping_sub(shortest);
-    let draw = unsafe { game_rand() };
+    let draw = game_rand();
     let scaled = (draw as f32) * get_from_memory::<f32>(base() + RAND_SCALE_RVA) * (span as f32);
     let interval = ftol_low32(scaled).wrapping_add(shortest);
     save_to_memory(this + BROKEN, 0u8);

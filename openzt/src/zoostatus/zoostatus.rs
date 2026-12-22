@@ -22,6 +22,7 @@
 //! i.e. it genuinely is guest-related after all. See [`ZooStatus::guest_tile_count`]'s own doc comment
 //! for the full evidence trail; `ZTGameMgr`'s own mirrored copy is renamed to match.
 
+use crate::game_rand::rand;
 use crate::util::function_at;
 use std::{ffi::{c_void, CStr}, mem};
 
@@ -30,7 +31,6 @@ use openzt_detour::generated::{
     bfconfigfile::{GET_FLOAT, GET_FLOAT_LIST, GET_INT},
     bfinternat::{GET_MONEY_TEXT_0, SET_MONEY_TEXT_1},
     bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1, GET_ELEMENT_0},
-    msvc_std::RAND,
     standalone::{DEALLOCATE, GET_OLD_DATE, WRITE_BYTES_TO_FILE},
     uielement::{DISABLE, ENABLE},
     zoostatus::{F_CHANCE, F_CREATE_GUEST, FINANCE_CHECKS},
@@ -1794,7 +1794,7 @@ impl ZooStatus {
             DonationOutcome::Grant => {
                 let range = self.donation_amount_max - self.donation_amount_min;
                 let amount = if range > 0 {
-                    self.donation_amount_min + (unsafe { RAND.original()() } as i32 % range)
+                    self.donation_amount_min + (rand() as i32 % range)
                 } else {
                     self.donation_amount_min
                 };

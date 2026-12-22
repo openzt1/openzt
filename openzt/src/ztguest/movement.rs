@@ -5,6 +5,7 @@
 //! Every search ends the same way: the guest walks to the building's tile (virtual `+0x2e4`), takes the building's
 //! position as its position record (`+0x214`) and asks `ZTUnit::updateBuildingTiles` to lock the building in.
 
+use crate::game_rand::rand;
 use crate::bfmap;
 use crate::util::virtual_method;
 use std::ffi::c_void;
@@ -14,7 +15,6 @@ use openzt_detour::generated::{
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
-    msvc_std::RAND,
     msvc_std_basic_string::BASIC_STRING_RANGE,
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztguest::{
@@ -651,7 +651,7 @@ impl ZTGuest {
             let begin: u32 = get_from_memory(candidates);
             let end: u32 = get_from_memory(candidates + 4);
             let count = (end.wrapping_sub(begin) as i32) >> 2;
-            let roll = unsafe { RAND.hooked()() } as i32;
+            let roll = rand() as i32;
             let pick: u32 = get_from_memory(begin + (roll.wrapping_rem(count) as u32).wrapping_mul(4));
             save_to_memory(out_building, pick);
         }

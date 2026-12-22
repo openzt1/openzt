@@ -7,6 +7,7 @@
 //! - `ZTGoalWaterDrown`: `0x18` bytes (`BFGoal` + `zt_unit` at `+0x14`, `ZTUnit*` or `0`).
 //! - `ZTGoalWaterRecover`: `0x1c` bytes (`BFGoal` + `zt_unit` at `+0x14` + `attempts_remaining` at `+0x18`).
 
+use crate::game_rand::next as lcg_next;
 use std::ffi::c_void;
 
 use openzt_detour::{
@@ -182,14 +183,6 @@ fn entity_casts_to(entity: u32, tag_rva: u32) -> bool {
     }
     let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
     type_casts_to(entity_type, tag_rva)
-}
-
-/// Advances the vanilla MSVC LCG (`DAT_00638060`) by one step and returns `(state >> 16) & 0x7fff`.
-fn lcg_next() -> u32 {
-    let addr = base() + RVA_GAME_RNG;
-    let seed = get_from_memory::<u32>(addr).wrapping_mul(0x0003_43fd).wrapping_add(0x0026_9ec3);
-    save_to_memory(addr, seed);
-    (seed >> 16) & 0x7fff
 }
 
 fn call_slot_0(obj: u32, slot: u32) -> u32 {

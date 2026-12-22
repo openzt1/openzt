@@ -7,6 +7,7 @@
 //! Note: `ZTGoalGuideVA::getType` is ICF-merged with `ZTGoalGuestVA::getType` (`0x0058ce66`, returning `0x76` / `118`),
 //! which is already detoured in `ztgoalguest.rs`.
 
+use crate::game_rand::next as vanilla_rand;
 use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BSNEW as BFENTITY_SET_BSNEW},
@@ -97,14 +98,6 @@ fn entity_casts_to(entity: u32, tag_rva: u32) -> bool {
         virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(entity_type, ENTITY_TYPE_SLOT_IS_CAST_CLASS)
     };
     low_byte_bool(unsafe { f(entity_type, base() + tag_rva) })
-}
-
-/// Advance vanilla's inline MSVC LCG (`DAT_00638060 = state * 0x343fd + 0x269ec3`) and return `(state >> 16) & 0x7fff`.
-fn vanilla_rand() -> u32 {
-    let addr = base() + RVA_RNG_STATE;
-    let state = get_from_memory::<u32>(addr).wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-    save_to_memory(addr, state);
-    ((state as i32) >> 16) as u32 & 0x7fff
 }
 
 fn construct_guide_goal(this: u32, unit: u32, goal_id: i32, vtable_rva: u32) -> u32 {

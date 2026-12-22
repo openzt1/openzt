@@ -3,8 +3,8 @@
 //! Every constant here is a `zoo.exe` RVA (Ghidra virtual address minus `0x0040_0000`) from the
 //! `BFWorldMgr`/`ZTWorldMgr` statics table. Resolve to a runtime address with [`static_addr`].
 
+pub(crate) use crate::game_rand::next as lcg_next;
 use crate::globals::get_module_base;
-use crate::util::{get_from_memory, save_to_memory};
 
 /// `GLOBAL_ZTWorldMgr` (`0x00638040`): pointer-typed global (`ZTWorldMgr*`).
 pub(crate) const GLOBAL_ZTWORLDMGR_RVA: u32 = 0x0023_8040;
@@ -65,11 +65,3 @@ pub(crate) fn static_addr(rva: u32) -> u32 {
     zoo_base() + rva
 }
 
-/// Advances vanilla's shared MSVC LCG (`DAT_00638060`) by one step and returns `(state >> 16) & 0x7fff`.
-#[inline]
-pub(crate) fn lcg_next() -> u32 {
-    let addr = static_addr(GAME_RNG_RVA);
-    let next = get_from_memory::<u32>(addr).wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-    save_to_memory(addr, next);
-    (next >> 16) & 0x7fff
-}

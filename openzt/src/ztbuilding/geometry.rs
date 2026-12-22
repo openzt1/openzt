@@ -12,6 +12,7 @@
 //! - a draw index past the slot's draw positions: the record position `(0, 0, 0)`;
 //! - an exit, or the step inside from it, off the map: the exit counts as blocked, so the entrance is tried.
 
+use crate::game_rand::rand;
 use crate::bfmap;
 use crate::util::function_at;
 use std::mem::{offset_of, size_of};
@@ -22,7 +23,6 @@ use openzt_detour::{
         bfentity::{GET_GRID_POS, GET_INSIDE_POS},
         bfmap::{MOVE_ENTITY},
         bftile::{IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO},
-        msvc_std::RAND,
         msvc_std_dequegxmixerchain::CLEAR_0X41BF8F as MIXER_CHAIN_DEQUE_CLEAR,
         poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
         ztbuilding::{
@@ -385,7 +385,7 @@ impl ZTBuilding {
         let mut slot = 0;
         while slot < count {
             if random {
-                slot = unsafe { RAND.hooked()() } % count;
+                slot = rand() % count;
             }
             if self.can_add_user(unit, slot) {
                 for entrance in self.slot_entrances(slot) {

@@ -16,13 +16,13 @@
 //! `getRandomAssignedHabitat` (`0x4a95c9`, `XOR EAX,EAX; RET`, 3 bytes, referenced only by the vtable) are too short
 //! for a detour and stay vanilla. `getTerrainCost` forwards to `ZTStaff::getTerrainCost` and is left as is.
 
+use crate::game_rand::rand;
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfcoggoal::SET_ID as COG_GOAL_SET_ID,
     bfentity::{GET_TILE as BFENTITY_GET_TILE, UPDATE as BFENTITY_UPDATE},
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
-    msvc_std::RAND as MSVC_RAND,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztfence::IS_WORTH_FIXING as ZTFENCE_IS_WORTH_FIXING,
     ztguest::F_ROUTINE,
@@ -560,7 +560,7 @@ impl ZTMaint {
         if final_candidates.is_empty() {
             return 0;
         }
-        let draw = unsafe { MSVC_RAND.hooked()() } as i32;
+        let draw = rand() as i32;
         let idx = (draw % (final_candidates.len() as i32)) as usize;
         final_candidates[idx]
     }

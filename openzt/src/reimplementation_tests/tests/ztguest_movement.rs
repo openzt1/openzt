@@ -4,6 +4,7 @@
 //! out values, tile bytes, the shared RNG and the guest's memory are compared. The scripted-environment searches
 //! (`findPlaceToSit`, `findTrashCan`, `gotoNearbyNeed`, `drop`, `addTrash`) are in `ztguest_checks.rs`.
 
+use crate::game_rand::live_support::{rand_calls, script_rand, set_rand_intercept};
 use std::sync::atomic::Ordering;
 
 use glam::i32::IVec3;
@@ -14,7 +15,6 @@ use openzt_detour::generated::{ztunit::GET_HABITAT_FROM_TILE, ztguest::{
 
 use super::{
     ztguide::{base, make_fake_fence, pin_rng, rng, FENCE_CAST_RESULT},
-    ztguide_habitats::{install_rand_hook, rand_calls, script_rand, set_rand_intercept},
 };
 use crate::{
     globals::globals,
@@ -373,10 +373,6 @@ pub(crate) fn run_ztguest_nearby_need_live_test(failure_log: &mut Option<std::fs
     let Some(Standalone { guest }) = standalone(&mut failures) else {
         return finish_test(test_name, failures, failure_log);
     };
-    if let Err(message) = install_rand_hook() {
-        failures.push(message);
-        return finish_test(test_name, failures, failure_log);
-    }
     let world = globals().ztworldmgr();
     let saved_rng = rng();
     let mut mismatches = 0;

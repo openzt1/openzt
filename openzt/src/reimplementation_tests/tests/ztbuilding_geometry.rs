@@ -14,7 +14,7 @@ use std::{
 use glam::IVec3;
 use openzt_detour::generated::bfmap::MOVE_ENTITY;
 
-use super::ztguide_habitats::{install_rand_hook, rand_calls, script_rand, set_rand_intercept};
+use crate::game_rand::live_support::{rand_calls, script_rand, set_rand_intercept};
 use crate::{
     bfentitytype::{ZTBuildingSlotType, ZTBuildingType},
     globals::{get_module_base, globals},
@@ -440,9 +440,6 @@ pub(crate) fn run_ztbuilding_exit_via_live_test(failure_log: &mut Option<std::fs
 pub(crate) fn run_ztbuilding_find_slot_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTBUILDING_FIND_SLOT_LIVE";
     let mut failures: Vec<String> = Vec::new();
-    if let Err(e) = install_rand_hook() {
-        return finish_test(test_name, vec![e], failure_log);
-    }
     let Some(guest_type) = find_guest_type() else {
         return finish_test(test_name, vec!["no guest type".to_string()], failure_log);
     };

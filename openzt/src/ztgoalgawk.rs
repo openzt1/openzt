@@ -4,6 +4,7 @@
 //! vtable, so the class keeps its layout (`0x18` bytes: `BFGoal` + `guest` at `+0x14`) and vtable (`0x00632ffc`) and
 //! the Rust bodies run in place.
 
+use crate::game_rand::next as lcg_next;
 use std::ffi::c_void;
 
 use glam::IVec3;
@@ -136,14 +137,6 @@ const DONATION_CAP: f32 = 10.0;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
-}
-
-/// Advances the vanilla MSVC LCG (`DAT_00638060`) by one step and returns `(state >> 16) & 0x7fff`.
-fn lcg_next() -> u32 {
-    let addr = base() + RVA_RNG_STATE;
-    let state = get_from_memory::<u32>(addr).wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-    save_to_memory(addr, state);
-    (state >> 16) & 0x7fff
 }
 
 fn entity_casts_to(entity: u32, tag_rva: u32) -> bool {

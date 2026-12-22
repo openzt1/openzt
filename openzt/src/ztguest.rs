@@ -22,6 +22,7 @@
 //! `stink_threshold` field-offset matches, and the `GLOBAL_ZTMegatileMgr`/`MegatileRow`/`ZTMegatile`
 //! stride matches).
 
+use crate::game_rand::rand;
 use crate::util::function_at;
 use std::ffi::c_void;
 
@@ -37,7 +38,6 @@ use openzt_detour::generated::{
         SET_WATER_RECOVERING, ABORT_GOAL, ADD_TO_MAP, CLEAR_GOAL, FIND_PLACE_TO_SIT, FIND_TRASH_CAN, INIT, INIT_STATUS_VARS, LOAD, REMOVE_FROM_MAP, RESET_AI, SAVE,
     },
     poolalloc::{DEALLOCATE as POOLALLOC_DEALLOCATE, DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4},
-    msvc_std::RAND,
     msvc_std_basic_string::{ASSIGN_RANGE, ERASE_RANGE},
     ztgamemgr::{GET_DATE as GAMEMGR_GET_DATE, IS_GAME_DATE as GAMEMGR_IS_GAME_DATE, IS_REAL_WORLD_DATE as GAMEMGR_IS_REAL_WORLD_DATE},
     ztui_multiguest::{ADD_ENTITY as MULTIGUEST_ADD_ENTITY, REMOVE_ENTITY as MULTIGUEST_REMOVE_ENTITY},
@@ -1246,11 +1246,11 @@ impl ZTGuest {
                 1 if flag(status_globals::THIRST_RANGE) => thirst = ranged(status_globals::THIRST_RANGE, i64::from(Self::rng_draw())),
                 2 if flag(status_globals::ENERGY_RANGE) => {
                     let (low, high): (i32, i32) = (get_from_memory(global(status_globals::ENERGY_RANGE.0)), get_from_memory(global(status_globals::ENERGY_RANGE.1)));
-                    energy = (unsafe { RAND.hooked()() } as i32).wrapping_rem(high.wrapping_sub(low)).wrapping_add(low);
+                    energy = (rand() as i32).wrapping_rem(high.wrapping_sub(low)).wrapping_add(low);
                 }
                 3 if flag(status_globals::BATHROOM_RANGE) => {
                     let (low, high): (i32, i32) = (get_from_memory(global(status_globals::BATHROOM_RANGE.0)), get_from_memory(global(status_globals::BATHROOM_RANGE.1)));
-                    bathroom = (unsafe { RAND.hooked()() } as i32).wrapping_rem(high.wrapping_sub(low)).wrapping_add(low);
+                    bathroom = (rand() as i32).wrapping_rem(high.wrapping_sub(low)).wrapping_add(low);
                 }
                 _ => {}
             }

@@ -8,6 +8,7 @@
 //! passes `isCastClass(CAST_ZTAnimal)`); `PutFood` and `PuttingFood` cache the owning `ZTKeeper*` at `+0x14` (`0`
 //! unless the unit passes `isCastClass(CAST_ZTKeeper)`).
 
+use crate::game_rand::next as next_lcg;
 use std::ffi::c_void;
 
 use openzt_detour::{
@@ -19,7 +20,6 @@ use openzt_detour::{
             FACE_TOWARD_TILE as BFUNIT_FACE_TOWARD_TILE, GET_PATH_0 as BFUNIT_GET_PATH_POS, GO_TO_DEST_0 as BFUNIT_GO_TO_DEST_NAMED,
             GO_TO_DEST_SUB as BFUNIT_GO_TO_DEST_SUB,
         },
-        msvc_std::COPY_UINT_0X404A04 as MSVC_COPY_UINT,
         zoostatus::PURCHASE_FOOD as ZOOSTATUS_PURCHASE_FOOD,
         ztanimal::{F_EAT as ZTANIMAL_F_EAT, GET_FEEDING_PATH as ZTANIMAL_GET_FEEDING_PATH, SET_FOOD as ZTANIMAL_SET_FOOD},
         ztfood::CHANGED_FOOD_VALUE as ZTFOOD_CHANGED_FOOD_VALUE,
@@ -150,14 +150,6 @@ const MSG_CANNOT_REACH_ANIMAL: u32 = 0x2afc;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
-}
-
-/// Advances vanilla's inline MSVC LCG (`DAT_00638060`) and returns the 15-bit draw `(state >> 16) & 0x7fff`.
-fn next_lcg() -> u32 {
-    let addr = base() + RVA_LCG_STATE;
-    let next = get_from_memory::<u32>(addr).wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-    save_to_memory::<u32>(addr, next);
-    (next >> 16) & 0x7fff
 }
 
 fn type_casts_to(entity_type: u32, tag_rva: u32) -> bool {
@@ -456,7 +448,7 @@ impl PutFoodGoal {
 
             let begin = get_from_memory::<u32>(keeper + KEEPER_INVALID_TILES_BEGIN_27C);
             let end = get_from_memory::<u32>(keeper + KEEPER_INVALID_TILES_END_280);
-            let new_end = unsafe { MSVC_COPY_UINT.hooked()(end as *const u32, end as *const u32, begin as *const u32) } as u32;
+            let new_end = crate::std_vectors::copy_words(end, end, begin);
             save_to_memory::<u32>(keeper + KEEPER_INVALID_TILES_END_280, new_end);
 
             let msg = VanillaString::rvo_target();

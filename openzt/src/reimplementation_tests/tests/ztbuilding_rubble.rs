@@ -4,6 +4,7 @@
 //! footprint and removal slots, the map view, `findTypes` (which still asks the real world unless a name is scripted as
 //! missing), `createScenery`, the pieces' name, animation and sound, the `ZTScenery` base and the CRT `rand()`.
 
+use crate::game_rand::live_support::{script_rand, set_rand_intercept};
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::util::{function_at, virtual_method};
 use std::{
@@ -25,7 +26,6 @@ use super::{
         fake_set_removed, fake_type_id, install_stubs, ready_building, Patches, Scripted, SCENERY_CREATED, TYPE_ID,
     },
     ztbuilding_users::{building_types, log, scripted_vtable, word},
-    ztguide_habitats::{install_rand_hook, script_rand, set_rand_intercept},
 };
 use crate::{
     globals::globals,
@@ -150,7 +150,7 @@ pub(crate) fn run_ztbuilding_rubble_live_test(failure_log: &mut Option<std::fs::
         installed = unsafe { stubs::init_detours() }.map_err(|e| format!("could not install the rubble stubs: {e:?}"));
         install_explosion_hooks();
     });
-    if let Err(e) = installed.and_then(|()| install_stubs()).and_then(|()| install_rand_hook()) {
+    if let Err(e) = installed.and_then(|()| install_stubs()) {
         return finish_test(test_name, vec![e], failure_log);
     }
     let Some(building_type) = building_types().first().copied() else {

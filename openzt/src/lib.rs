@@ -203,6 +203,12 @@ mod std_containers;
 /// std_vectors module reimplements the `std::vector<T>` operations vanilla shares across its classes.
 mod std_vectors;
 
+/// std_trees module reimplements the `std::map`/`std::set` constructors, clears and destructors vanilla shares by node size.
+mod std_trees;
+
+/// game_rand module reimplements the game's `rand`.
+mod game_rand;
+
 /// bfmap module reimplements `BFMap`'s movement rules: `getCollision`, `validateNotBlocked` and `validate`.
 mod bfmap;
 
@@ -489,6 +495,9 @@ mod zoo_init {
             leaf_queries::init();
             std_containers::init();
             std_vectors::init();
+            std_trees::init();
+            msvc_deque::init();
+            game_rand::init();
             bfpathfinder::init();
             bfgoal::init();
             bfunit::init();

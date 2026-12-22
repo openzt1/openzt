@@ -4,6 +4,8 @@
 //! Vanilla-layout-compatible (style 1): the vanilla `BFCogGoal` allocates, runs, and frees these objects through
 //! their vtables, so each class keeps its layout (`0x18` bytes) and vtable and the Rust bodies run in place.
 
+use crate::game_rand::next as lcg_next;
+use crate::game_rand::rand;
 use std::ffi::c_void;
 
 use openzt_detour::{
@@ -15,7 +17,6 @@ use openzt_detour::{
         },
         bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
         bfunit::{GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_SUB as BFUNIT_GO_TO_DEST_SUB},
-        msvc_std::RAND as MSVC_RAND,
         poolalloc::DEALLOCATE_N_4 as POOL_DEALLOCATE_N_4,
         ztgamemgr::REMOVED_ZOO_DOO as ZTGAMEMGR_REMOVED_ZOO_DOO,
         ztgoalbagdoo::{
@@ -122,13 +123,6 @@ const UNIT_SLOT_SET_GOAL_TILE_2D8: u32 = 0x2d8;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
-}
-
-fn lcg_next() -> u32 {
-    let addr = base() + RVA_MSVC_RNG_SEED;
-    let next = get_from_memory::<u32>(addr).wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-    save_to_memory(addr, next);
-    ((next as i32) >> 16) as u32 & 0x7fff
 }
 
 fn entity_casts_to(entity: u32, tag_rva: u32) -> bool {
@@ -571,7 +565,7 @@ impl TrashCanGoal {
                     if trash > 0xc {
                         let ent_tile2 = unsafe { BFENTITY_GET_TILE.hooked()(ent as *const u32) } as u32;
                         let dist_sq = bfmap::distance_cartesian_squared(from_tile as u32, ent_tile2);
-                        let rand_val = (unsafe { MSVC_RAND.hooked()() } as i32) % 0x3c;
+                        let rand_val = (rand() as i32) % 0x3c;
                         let score = dist_sq.wrapping_add(rand_val.wrapping_sub(trash));
                         if score < best_score {
                             let ent_tile3 = unsafe { BFENTITY_GET_TILE.hooked()(ent as *const u32) };

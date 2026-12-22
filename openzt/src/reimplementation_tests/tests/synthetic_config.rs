@@ -70,7 +70,7 @@ fn find_prefix_suffix_paths(prefix: &str, suffix: &str) -> Vec<String> {
             .map(|node| String::from_utf8_lossy(&c_string_bytes(get_from_memory::<u32>(node + 0x10))).into_owned())
             .collect()
     };
-    unsafe { TREE20_DESTROY.original()(set.as_ptr()) };
+    unsafe { TREE20_DESTROY.vanilla()(set.as_ptr()) };
     paths
 }
 
@@ -88,7 +88,7 @@ fn find_suffix_paths(suffix: &str) -> Vec<String> {
             .map(|node| String::from_utf8_lossy(&c_string_bytes(get_from_memory::<u32>(node + 0x10))).into_owned())
             .collect()
     };
-    unsafe { TREE20_DESTROY.original()(set.as_ptr()) };
+    unsafe { TREE20_DESTROY.vanilla()(set.as_ptr()) };
     paths
 }
 

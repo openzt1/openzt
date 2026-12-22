@@ -2,13 +2,13 @@
 //! `findViewingArea`), `viewNearbyExhibit`, `doBuilding`, `setVisible`, `startPuking` and `runScreaming`. Reads and
 //! writes guest memory in place through [`ZTGuest`].
 
+use crate::game_rand::rand;
 use std::ffi::c_void;
 
 use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BSNEW},
         bfmap::GET_NEIGHBORS_0 as GET_NEIGHBORS,
-        msvc_std::RAND,
         msvc_std_basic_string::BASIC_STRING_RANGE,
         poolalloc::DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
         ztguide::ADD_GUEST as GUIDE_ADD_GUEST,
@@ -238,7 +238,7 @@ impl ZTGuest {
         if (bytes & !3) as i32 <= 0 {
             return;
         }
-        let roll = unsafe { RAND.hooked()() } % (bytes >> 2);
+        let roll = rand() % (bytes >> 2);
         let begin: u32 = get_from_memory(animals);
         let count = get_from_memory::<u32>(animals + 4).wrapping_sub(begin) >> 2;
         let mut chosen = 0;

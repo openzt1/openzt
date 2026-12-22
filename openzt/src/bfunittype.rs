@@ -66,7 +66,6 @@ use openzt_detour::generated::{
         CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, GET_SOUND_ROOT, IS_CAST_CLASS, IS_CLASS, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS,
         LOAD_DATA, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS, SET_IDLE_ANIMATION, VALIDATE_AIFILE,
     },
-    msvc_std_tree32::TREE32_FLAG,
     standalone::OPERATOR_NEW,
 };
 use openzt_detour_macro::detour_mod;
@@ -381,9 +380,8 @@ pub(crate) struct ScratchConfig {
 impl ScratchConfig {
     /// An empty config over vanilla's tree constructor (`0x401e21`), the shape the unit and scenery loaders build.
     pub(crate) unsafe fn new_empty() -> Self {
-        let config = Self { words: Box::new([0; 3]) };
-        let comparator = 0u8;
-        unsafe { TREE32_FLAG.original()(config.address() as *const u32, &comparator, 0) };
+        let mut config = Self { words: Box::new([0; 3]) };
+        crate::std_trees::construct_tree32(config.words.as_mut_ptr() as u32, 0);
         config
     }
 

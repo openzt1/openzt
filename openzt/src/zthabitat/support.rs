@@ -1,16 +1,14 @@
+pub(crate) use crate::game_rand::next as next_game_random;
 use crate::util::function_at;
 use openzt_detour::{
     generated::{
         bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
         bfmap::WORLD_TO_VIRTUAL,
         bfsndmgr::ACQUIRE as BFSNDMGR_ACQUIRE,
-        msvc_std_mapint_float::{
-            OPERATOR_INDEX as MSVC_MAP_INT_FLOAT_OPERATOR_INDEX, TREE as MSVC_MAP_INT_FLOAT_TREE,
-        },
+        msvc_std_mapint_float::OPERATOR_INDEX as MSVC_MAP_INT_FLOAT_OPERATOR_INDEX,
         msvc_std_mapint_habitatsuitability::{
             OPERATOR_ASSIGN as MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_ASSIGN,
-            OPERATOR_INDEX as MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_INDEX, TREE as MSVC_MAP_INT_HABITATSUITABILITY_TREE,
-            TREE_DTOR as MSVC_MAP_INT_HABITATSUITABILITY_TREE_DTOR,
+            OPERATOR_INDEX as MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_INDEX,
         },
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
@@ -24,6 +22,7 @@ use std::{
 
 use crate::{
     globals::get_module_base,
+    std_trees,
     util::{get_from_memory, save_to_memory},
     ztmapview::BFTile,
     ztmegatilemgr::entity_type_matches,
@@ -156,16 +155,8 @@ pub const TILE_LIST_NODE_FREELIST_HEAD_RVA: u32 = RVA_EVENT_VECTOR_FREELIST_BUCK
 pub const GLOBAL_ZTAPP_RVA: u32 = 0x00638154 - 0x400000;
 
 /// The shared game RNG state (`DAT_00638060`) [`ZTHabitat::update`] rerolls its two lazy-recalculate
-/// timers through - the same dword LCG state `ztsoundscape.rs`'s own `GAME_RNG_RVA`/`lcg_next`
-/// document and advance for their own, unrelated purpose (ambient position jitter); duplicated locally
-/// per this codebase's existing per-file convention (see e.g. this file's own `GLOBAL_DX8SNDMGR_RVA`).
+/// timers through, drawn with [`next_game_random`].
 pub const GAME_RNG_RVA: u32 = 0x00638060 - 0x400000;
-
-/// One MSVC LCG advance over the shared game RNG state: `state = state * 0x343fd + 0x269ec3` with full
-/// 32-bit wrap - see `ztsoundscape.rs`'s own `lcg_next` for the identical formula/derivation.
-pub fn lcg_next(state: u32) -> u32 {
-    state.wrapping_mul(0x343fd).wrapping_add(0x269ec3)
-}
 
 /// Biome predicates shared by the `add*Tiles`/`get*Tiles`/`getNum*Tiles`/`getRandom*Tile` families: a tile
 /// is land when `+0x85 & 0x20` is set, water when the water-class flags `+0x83 & 3` are set, and underwater
@@ -191,15 +182,6 @@ pub fn tile_is_unoccupied(tile: u32) -> bool {
     }
     let list_head: u32 = get_from_memory(tile);
     get_from_memory::<u32>(list_head) == list_head
-}
-
-/// Advances the shared game RNG and returns the 15-bit draw vanilla's `rand()`-style call sites take: `(state >> 16) & 0x7fff`
-/// of the new state. Callers reduce it with `% count`; consumption order is observable, so each call advances exactly once.
-pub fn next_game_random() -> u32 {
-    let rng_addr = get_module_base("zoo.exe") as u32 + GAME_RNG_RVA;
-    let state = lcg_next(get_from_memory::<u32>(rng_addr));
-    save_to_memory(rng_addr, state);
-    (state >> 0x10) & 0x7fff
 }
 
 /// The per-habitat field rotation [`ZTHabitatMgr::enter_new_month`] applies identically to every
@@ -380,11 +362,7 @@ pub fn map_int_habitatsuitability_find_or_insert(map_ptr: u32, key: i32) -> u32 
 /// map header in place instead (`header_ptr` needs 12 bytes; a `[u32; 4]` is the convention).
 pub fn init_suitability_scratch_tree(header_ptr: u32) {
     if vanilla_backend() {
-        let dummy_comparator: i32 = 0;
-        let dummy_allocator: i8 = 0;
-        unsafe {
-            MSVC_MAP_INT_HABITATSUITABILITY_TREE.original()(header_ptr as *const i32, &dummy_comparator as *const i32, &dummy_allocator as *const i8);
-        }
+        std_trees::construct_suitability_map(header_ptr, 0);
         return;
     }
     suitability_maps().insert(header_ptr, SuitabilityMap::new());
@@ -395,7 +373,7 @@ pub fn init_suitability_scratch_tree(header_ptr: u32) {
 /// rules).
 pub fn destroy_suitability_scratch_tree(header_ptr: u32) {
     if vanilla_backend() {
-        unsafe { MSVC_MAP_INT_HABITATSUITABILITY_TREE_DTOR.original()(header_ptr as *const i32) };
+        crate::vanilla_rbtree::rb_tree_destroy(header_ptr, std_trees::SUITABILITY_NODE_SIZE);
         return;
     }
     suitability_maps().remove(&header_ptr);
@@ -463,15 +441,9 @@ pub fn map_int_float_find_or_insert(map_ptr: u32, key: i32) -> u32 {
 /// stack-local-buffer convention as [`init_suitability_scratch_tree`] (a `[u32; 4]`/16-byte caller-owned
 /// buffer), confirmed via disassembly at `0x004452ab`-`0x004452d2` (real vanilla constructs two of these
 /// back-to-back, `local_c30` then `local_bc0`, right after step (2)'s own `local_c1c`/`local_c10` arrays).
-/// Unlike the habitat-suitability tree's own 3-argument ctor, `msvc_std_mapint_float::TREE` takes only one
-/// extra argument (the comparator/allocator functor, `std::less<int>` - stateless, dead in practice, same
-/// caveat as `init_suitability_scratch_tree`'s own dummy arguments).
-///
 /// Tear it down with [`clear_float_scratch_tree`].
 pub fn init_float_scratch_tree(header_ptr: u32) {
-    // Both stack arguments are dead.
-    let (dummy_a, dummy_b) = (0u8, 0u8);
-    unsafe { MSVC_MAP_INT_FLOAT_TREE.original()(header_ptr as *const std::ffi::c_void, &dummy_a, &dummy_b) };
+    std_trees::construct_int_float_map(header_ptr, 0);
 }
 
 /// `map<int, float>::clear` on a tree built by [`init_float_scratch_tree`], as `recalculateCharacteristics`'s own
@@ -1365,22 +1337,9 @@ pub(super) mod test_fixtures {
 #[cfg(test)]
 mod tests {
     use super::test_fixtures::{leak_neighbor_set, leak_tile_list, leak_tile_node, leak_tree_node};
-    use super::{lcg_next, rotate_cardinal_direction, walk_tile_list};
+    use super::{rotate_cardinal_direction, walk_tile_list};
     use crate::vanilla_rbtree::walk_nodes as walk_neighbor_tree;
     use crate::util::get_from_memory;
-
-    #[test]
-    fn lcg_next_known_sequence() {
-        assert_eq!(lcg_next(0), 0x269ec3);
-        assert_eq!(lcg_next(0x269ec3), 0x269ec3u32.wrapping_mul(0x343fd).wrapping_add(0x269ec3));
-        assert_eq!(lcg_next(1), 0x343fd + 0x269ec3);
-    }
-
-    #[test]
-    fn lcg_next_wraps_at_u32_max() {
-        // u32::MAX * 0x343fd == -0x343fd (mod 2^32), so the result is 0x269ec3 - 0x343fd.
-        assert_eq!(lcg_next(u32::MAX), 0x269ec3u32.wrapping_sub(0x343fd));
-    }
 
     #[test]
     fn walk_tile_list_empty_yields_nothing() {

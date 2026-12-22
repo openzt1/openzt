@@ -14,12 +14,12 @@
 //! The `"Doing VA Duties"` debug string `fVARoutine` builds and frees has no observable effect and is not
 //! reproduced.
 
+use crate::game_rand::rand;
 use openzt_detour::generated::{
     bfcoggoal::SET_ID as COG_GOAL_SET_ID,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     
     bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
-    msvc_std::RAND,
     ztguide::{
         ADD_GUEST, CLEAR_GOAL, DO_CONDITIONALS, FENCES_OK, F_ROUTINE, F_VAROUTINE, GET_HAB_FROM_VA, GET_NEEDIEST_VA, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST,
         INIT_STATUS_VARS, IS_SPEAKING, LOAD, RELEASE_GUESTS, REMOVE_FROM_MAP, REMOVE_GUEST, SAVE, TILE_FILTER, TRIGGER_NEARBY_GUESTS, UPDATE_GOALS,
@@ -464,7 +464,7 @@ impl ZTGuide {
             return 0;
         }
         // `.hooked()`: what vanilla's direct call runs, so a test can script the draw.
-        let start = (unsafe { RAND.hooked()() } as i32).wrapping_rem(8);
+        let start = (rand() as i32).wrapping_rem(8);
         let row = globals().zthabitatmgr().get_habitat_cell_addr(get_from_memory(tile + tile_offsets::X), get_from_memory(tile + tile_offsets::Y));
         for step in 0..8i32 {
             let slot = step.wrapping_add(start).wrapping_rem(8);

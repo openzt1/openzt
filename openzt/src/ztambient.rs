@@ -28,6 +28,7 @@
 //! - `initStatusVars` destroys and frees the `Ambients` already there; vanilla leaks it. No memory for the `Ambients` is not a
 //!   case: the block comes from Rust.
 
+use crate::game_rand::next as game_rand;
 use openzt_detour::generated::{
     bfentitytype::GET_BASE_ANIM,
     bfmap::TILE_TO_WORLD,
@@ -41,7 +42,7 @@ use crate::{
     ambients::Ambients,
     bfentity::{
         geometry::{world_manager, world_map},
-        lifecycle::{self, game_rand},
+        lifecycle,
         orientation, ENTITY_TYPE, POSITION, ROTATION,
     },
     bfoverlay,

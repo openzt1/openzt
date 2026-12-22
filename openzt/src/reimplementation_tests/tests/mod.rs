@@ -41,6 +41,7 @@ pub(crate) mod bfmap;
 pub(crate) mod bfmap_geometry;
 pub(crate) mod leaf_queries;
 pub(crate) mod std_containers;
+pub(crate) mod std_trees;
 pub(crate) mod std_vectors;
 mod std_vectors_megatile;
 pub(crate) mod bfworldmgr;

@@ -45,7 +45,6 @@ use openzt_detour::generated::{
     bfconfigfile::{GET_KEYS, GET_STRING},
     bfentitytype::{CHECK_TYPE, SET_TYPE},
     bfresource::{FIND_0 as RESOURCE_FIND_PREFIX_SUFFIX, FIND_1 as RESOURCE_FIND_SUFFIX},
-    msvc_std_tree20::DESTROY as TREE20_DESTROY,
     standalone::OPERATOR_NEW,
     ztambienttype::{CONSTRUCTOR as ZTAMBIENTTYPE_CTOR, LOAD_TYPE_MEMBERS as AMBIENT_LOAD_TYPE_MEMBERS},
     ztanimaltype::{CONSTRUCTOR as ZTANIMALTYPE_CTOR, LOAD_TYPE_MEMBERS as ANIMAL_LOAD_TYPE_MEMBERS},
@@ -71,7 +70,8 @@ use crate::bfunittype::ScratchConfig;
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method};
-use crate::vanilla_rbtree::{rb_map_find_or_insert, rb_tree_clear, walk_nodes};
+use crate::std_trees::TREE20_NODE_SIZE;
+use crate::vanilla_rbtree::{rb_map_find_or_insert, rb_tree_clear, rb_tree_destroy, walk_nodes};
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 
 /// `GLOBAL_ZTWorldMgr` pointer cell (`0x00638040`) as an RVA from the `zoo.exe` base.
@@ -213,7 +213,7 @@ impl ResourceSet {
 
 impl Drop for ResourceSet {
     fn drop(&mut self) {
-        unsafe { TREE20_DESTROY.original()(self.words.as_ptr()) };
+        rb_tree_destroy(self.words.as_mut_ptr() as u32, TREE20_NODE_SIZE);
     }
 }
 

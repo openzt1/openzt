@@ -33,8 +33,6 @@ use openzt_detour::generated::{
     bfentitytype::{CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, SET_SUBTYPE, SET_TYPE},
     cls_0x40dce2::FREE_BUFFER_0X40DCE2,
     msvc_std_basic_string::{APPEND_RANGE, BASIC_STRING_4},
-    msvc_std_mapint_float::TREE as MAP_TREE,
-    msvc_std_tree32::{TREE32_DEFAULT_0X4B3805, TREE32_FLAG},
     standalone::{ELEM20_DESTROY_FLAG_0X500EB1, OPERATOR_DELETE},
 };
 use openzt_detour_macro::detour_mod;
@@ -42,7 +40,7 @@ use tracing::error;
 
 use super::orchestration::unload_data;
 use crate::globals::get_module_base;
-use crate::std_vectors;
+use crate::{std_trees, std_vectors};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_rbtree::{rb_tree_clear, MAP_NODE_SIZE};
 
@@ -156,10 +154,9 @@ pub(crate) unsafe fn construct(this: u32, type_name: u32, subtype: u32, config_p
         write_u32(this + 0x70, 0);
         write_u32(this + 0x74, 0);
 
-        let comparator = 0u8;
-        TREE32_FLAG.original()((this + TYPE_CONFIG_FILE) as *const u32, &comparator, 0);
+        std_trees::construct_tree32(this + TYPE_CONFIG_FILE, 0);
         config_release(this + TYPE_CONFIG_FILE);
-        TREE32_DEFAULT_0X4B3805.original()((this + SECOND_CONFIG_FILE) as *const u32);
+        std_trees::construct_tree32_default(this + SECOND_CONFIG_FILE);
         config_release(this + SECOND_CONFIG_FILE);
 
         construct_string(this + ZT_TYPE);
@@ -167,9 +164,9 @@ pub(crate) unsafe fn construct(this: u32, type_name: u32, subtype: u32, config_p
         write_zero_words(this + 0xb0, 7);
         write_u8(this + 0xcc, 1);
 
-        MAP_TREE.original()((this + ANIM_TABLE) as *const c_void, &comparator, &comparator);
+        std_trees::construct_int_float_map(this + ANIM_TABLE, 0);
         construct_string(this + ANIM_SECTION);
-        MAP_TREE.original()((this + SOUND_TABLE) as *const c_void, &comparator, &comparator);
+        std_trees::construct_int_float_map(this + SOUND_TABLE, 0);
         construct_string(this + SOUND_SECTION);
 
         write_u32(this, module_address(VTABLE_BFENTITYTYPE_RVA));

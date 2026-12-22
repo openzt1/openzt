@@ -47,13 +47,15 @@ use openzt_detour::{
 
 use super::display::{multi_trigger, restore_ui, set_icons};
 use super::manager::{
-    clear_tree, expansion_id, mgr_offsets, release_head, tree_next,
+    expansion_id, mgr_offsets, tree_next,
 };
 use crate::{
     globals::get_module_base,
     owned_strings::{alloc_buffer, free_buffer},
     pool_vec::PoolVec,
+    std_trees::{self, TREE20_NODE_SIZE},
     util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method},
+    vanilla_rbtree::rb_tree_destroy,
     vanilla_string::c_string_bytes,
 };
 
@@ -129,16 +131,9 @@ pub(crate) mod scenario_paths {
     pub const SCN28B: &CStr = c"scenario/scn28b/scn28b.scn";
 }
 
-/// Freelist head of the size class the resource search tree's head node (`0x14` bytes) belongs to.
-const TREE20_HEAD_FREELIST_RVA: u32 = 0x0063_8008 - 0x40_0000;
-
 mod vanilla_address {
-    /// `BFConfigFile`'s (a `tree32`) default constructor.
-    pub const CONFIG_CONSTRUCTOR: u32 = 0x004b_3805;
     /// The config tree's teardown: erases the nodes and hands the head back (`FUN_004ab2f7`, `fastcall`).
     pub const CONFIG_TREE_DESTRUCTOR: u32 = 0x004a_b2f7;
-    /// The recursive node free of the `BFResource::find` result tree.
-    pub const RESOURCE_TREE_ERASE_SUBTREE: u32 = 0x004b_4212;
     /// `BFUIMgr::load(path)`.
     pub const UI_LOAD: u32 = 0x0051_1054;
 }
@@ -524,10 +519,7 @@ unsafe fn find_resources(first: &[u8], second: &[u8]) -> Vec<u32> {
         found.push(get_from_memory::<u32>(node + 0x10));
         node = tree_next(node);
     }
-    unsafe {
-        clear_tree(tree_address, 4, vanilla_address::RESOURCE_TREE_ERASE_SUBTREE);
-    }
-    release_head(tree_address, module_address(TREE20_HEAD_FREELIST_RVA));
+    rb_tree_destroy(tree_address, TREE20_NODE_SIZE);
     found
 }
 
@@ -551,7 +543,7 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
     let mut temp = [0u32; 3];
     let temp_address = temp.as_mut_ptr() as u32;
     unsafe {
-        function_at::<unsafe extern "thiscall" fn(u32)>(vanilla_address::CONFIG_CONSTRUCTOR)(temp_address);
+        std_trees::construct_tree32_default(temp_address);
         RELEASE.hooked()(temp_address as *const u32);
     }
     let world = pointer_variable(GLOBAL_ZTWORLDMGR_RVA);

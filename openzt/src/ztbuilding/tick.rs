@@ -29,7 +29,6 @@ use openzt_detour::{
         bfmap::{WORLD_TO_TILE},
         bftile::IS_IN_ZOO,
         gxmixer::{SET_BASE_0 as MIXER_SET_BASE, SET_BASE_1 as LINK_VECTOR_INSERT},
-        msvc_std_dequegxmixerchain::REALLOCATE_MAP_0X612ABE as QUEUE_GROW_MAP,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         sndutil::COMPUTE_VOLUME_AND_PAN,
         standalone::OPERATOR_DELETE,
@@ -54,6 +53,7 @@ use crate::bfmap;
 use crate::{
     bfentitytype::{ZTBuildingSlotType, ZTBuildingType},
     globals::{get_module_base, globals},
+    msvc_deque::MsvcDeque,
     std_vectors,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     vanilla_string::{c_string_bytes, object_bytes, VanillaString},
@@ -268,7 +268,7 @@ impl ZTBuilding {
         let mut copy = [0u32; 3];
         let copy = copy.as_mut_ptr() as u32;
         std_vectors::mixer_links_copy_construct(copy, links);
-        unsafe { QUEUE_GROW_MAP.original()(queue as *const u32, 1) };
+        MsvcDeque::new(queue, QUEUE_BLOCK_BYTES).reallocate_map(1);
         let block = unsafe { POOLALLOC_ALLOCATE.original()(QUEUE_BLOCK_BYTES) } as u32;
         let node = word(finish + 12);
         save_to_memory(node + 4, block);

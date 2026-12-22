@@ -237,8 +237,7 @@ pub unsafe fn bfaimgr_destruct(this: u32) -> u32 {
     failure_cache::discard(this);
     crate::vanilla_rbtree::rb_tree_clear(this + OFFSET_PATH_CACHE, PATH_CACHE_NODE_SIZE);
     pool_free_bucket_2(get_from_memory::<u32>(this + OFFSET_PATH_CACHE));
-    unsafe { TREE20_CLEAR.original()((this + OFFSET_LISTENER_TREE) as *const u32) };
-    pool_free_bucket_2(get_from_memory::<u32>(this + OFFSET_LISTENER_TREE));
+    crate::vanilla_rbtree::rb_tree_destroy(this + OFFSET_LISTENER_TREE, crate::std_trees::TREE20_NODE_SIZE);
     crate::std_vectors::free_buffer(this + OFFSET_EVENT_VECTOR_B, crate::std_vectors::EVENT_SIZE);
     crate::std_vectors::free_buffer(this + OFFSET_EVENT_MGR, crate::std_vectors::EVENT_SIZE);
     crate::bfpathfinder::destruct(this + OFFSET_PATHFINDER);

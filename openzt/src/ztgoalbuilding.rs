@@ -5,6 +5,7 @@
 //! vtables, so the classes keep their layout and vtables and the Rust bodies run in place. Each object holds the
 //! `BFGoal` header (`+0x00..+0x10`) plus `zt_unit` (`+0x14`, the unit cast to `ZTUnit`, or `0`).
 
+use crate::game_rand::next as lcg_next;
 use openzt_detour::{
     generated::{
         
@@ -191,14 +192,6 @@ fn type_casts_to(entity_type: u32, tag_rva: u32) -> bool {
     }
     let f = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(entity_type, ENTITY_TYPE_SLOT_IS_CAST_CLASS) };
     low_byte_bool(unsafe { f(entity_type, base() + tag_rva) })
-}
-
-/// Advances the vanilla MSVC LCG (`DAT_00638060`) by one step and returns `(state >> 16) & 0x7fff`.
-fn lcg_next() -> u32 {
-    let addr = base() + RVA_GAME_RNG;
-    let seed = get_from_memory::<u32>(addr).wrapping_mul(0x0003_43fd).wrapping_add(0x0026_9ec3);
-    save_to_memory(addr, seed);
-    (seed >> 16) & 0x7fff
 }
 
 fn call_unit_0(unit: u32, slot: u32) -> u32 {

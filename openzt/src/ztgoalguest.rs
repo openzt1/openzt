@@ -4,6 +4,7 @@
 //! Vanilla-layout-compatible (style 1): the vanilla `BFCogGoal` allocates, runs, and frees these objects through
 //! their vtables, so each class keeps its layout (`0x18` bytes) and vtable and the Rust bodies run in place.
 
+use crate::game_rand::next as lcg_next;
 use openzt_detour::{
     generated::{
         bfaimgr::F_RANDOM_WALK as BFAIMGR_F_RANDOM_WALK,
@@ -124,14 +125,6 @@ const THOUGHT_LEAVE_PANICKED: u32 = 0x2807;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
-}
-
-/// Advances the vanilla MSVC LCG (`DAT_00638060`) by one step and returns `(state >> 16) & 0x7fff`.
-fn lcg_next() -> u32 {
-    let addr = base() + RVA_RNG_STATE;
-    let state = get_from_memory::<u32>(addr).wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-    save_to_memory(addr, state);
-    (state >> 16) & 0x7fff
 }
 
 fn type_casts_to(entity_type: u32, tag_rva: u32) -> bool {

@@ -5,18 +5,17 @@
 
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::sync::{
-    atomic::{AtomicU32, AtomicUsize, Ordering},
-    Mutex, Once,
+    atomic::{AtomicU32, Ordering},
 };
 
 use openzt_detour::generated::{
-    msvc_std::RAND,
     msvc_std_listuint::INSERT as LIST_UINT_INSERT,
     ztguide::{GET_HAB_FROM_VA, GET_NEEDIEST_VA, GET_RANDOM_ASSIGNED_HABITAT},
 };
 
 use super::ztguide::{base, compare_memory, pin_rng, rng};
 use crate::{
+    game_rand::live_support::{script_rand, set_rand_intercept},
     globals::globals,
     reimplementation_tests::harness::finish_test,
     util::{get_from_memory, save_to_memory},
@@ -29,52 +28,6 @@ use crate::{
 
 /// `GLOBAL_ZTHabitatMgr`, as an RVA.
 const HABITAT_MGR_RVA: u32 = 0x0023_805c;
-
-static RAND_INTERCEPT: AtomicU32 = AtomicU32::new(0);
-static RAND_VALUES: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-static RAND_POSITION: AtomicUsize = AtomicUsize::new(0);
-
-#[openzt_detour_macro::detour_mod]
-mod rand_hook {
-    use super::*;
-
-    #[detour(RAND)]
-    unsafe extern "stdcall" fn rand() -> u32 {
-        if RAND_INTERCEPT.load(Ordering::SeqCst) != 0 {
-            let values = RAND_VALUES.lock().unwrap();
-            let position = RAND_POSITION.fetch_add(1, Ordering::SeqCst);
-            values[position % values.len()]
-        } else {
-            unsafe { RAND_DETOUR.call() }
-        }
-    }
-}
-
-pub(super) fn install_rand_hook() -> Result<(), String> {
-    static INSTALLED: Once = Once::new();
-    let mut result = Ok(());
-    INSTALLED.call_once(|| {
-        if let Err(e) = unsafe { rand_hook::init_detours() } {
-            result = Err(format!("could not install the rand hook: {e:?}"));
-        }
-    });
-    result
-}
-
-pub(super) fn script_rand(values: &[u32]) {
-    *RAND_VALUES.lock().unwrap() = values.to_vec();
-    RAND_POSITION.store(0, Ordering::SeqCst);
-}
-
-/// Turns the scripted `rand()` on or off for tests outside this file.
-pub(super) fn set_rand_intercept(on: bool) {
-    RAND_INTERCEPT.store(on as u32, Ordering::SeqCst);
-}
-
-/// How many scripted `rand()` calls have been served since the last [`script_rand`].
-pub(super) fn rand_calls() -> usize {
-    RAND_POSITION.load(Ordering::SeqCst)
-}
 
 /// The live zoo's habitats, in `exhibit_array` order.
 fn live_habitats() -> Vec<u32> {
@@ -129,10 +82,6 @@ fn viewing_area_slots(x: u32, y: u32) -> u32 {
 pub(crate) fn run_ztguide_get_hab_from_va_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTGUIDE_GET_HAB_FROM_VA_LIVE";
     let mut failures: Vec<String> = Vec::new();
-    if let Err(message) = install_rand_hook() {
-        failures.push(message);
-        return finish_test(test_name, failures, failure_log);
-    }
     let Some(guide_type) = live_support::find_guide_type() else {
         failures.push("the live world holds no guide type".to_string());
         return finish_test(test_name, failures, failure_log);
@@ -155,7 +104,7 @@ pub(crate) fn run_ztguide_get_hab_from_va_live_test(failure_log: &mut Option<std
 
     let mut results = std::collections::BTreeSet::new();
     let mut mismatches = 0;
-    RAND_INTERCEPT.store(1, Ordering::SeqCst);
+    set_rand_intercept(true);
     let configurations: [(&str, Vec<u32>); 4] =
         [("none assigned", vec![]), ("A assigned", vec![habitat_a]), ("B assigned", vec![habitat_b]), ("unrelated assigned", vec![unrelated])];
     for (label, assigned) in &configurations {
@@ -210,7 +159,7 @@ pub(crate) fn run_ztguide_get_hab_from_va_live_test(failure_log: &mut Option<std
             NULL_MANAGER_FAILED.store(1, Ordering::SeqCst);
         }
     });
-    RAND_INTERCEPT.store(0, Ordering::SeqCst);
+    set_rand_intercept(false);
     if NULL_MANAGER_FAILED.swap(0, Ordering::SeqCst) == 1 {
         failures.push("with no habitat manager the result was not 0".to_string());
     }

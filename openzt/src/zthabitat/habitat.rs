@@ -13,9 +13,8 @@ use openzt_detour::generated::{
         bftile::{
             IS_IN_ZOO as BFTILE_IS_IN_ZOO, VALIDATE_POSITIONS as BFTILE_VALIDATE_POSITIONS,
         },
-        msvc_std_tree40::TREE40_CTOR,
         msvc_std_vectorbyte::VECTORBYTE,
-        msvc_std_tree36::{CLEAR as MSVC_TREE36_CLEAR, OPERATOR_INDEX as MSVC_TREE36_OPERATOR_INDEX},
+        msvc_std_tree36::OPERATOR_INDEX as MSVC_TREE36_OPERATOR_INDEX,
         bfworldmgr::GET_TYPE as BFWORLDMGR_GET_TYPE,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
@@ -50,7 +49,8 @@ use crate::{
 };
 use super::mgr::zthabitatmgr::ZTHabitatMgr;
 use super::neighbour_store::{self, NeighbourSet};
-use crate::vanilla_rbtree::rb_erase_subtree;
+use crate::std_trees::{self, TREE36_NODE_SIZE};
+use crate::vanilla_rbtree::{rb_erase_subtree, rb_tree_clear, rb_tree_destroy};
 use super::viewing_areas;
 
 /// Number of times [`ZTHabitat::destruct`] has run - lets the live battery prove the destructor port was
@@ -1422,7 +1422,7 @@ impl ZTHabitat {
     /// `all_animals_end` reads [`Self::get_species_animals`] makes, since the decompile consumes the
     /// returned vector header itself (element count, then one indexed element) rather than iterating.
     /// Returns null on an empty habitat without touching the shared game RNG state; otherwise advances
-    /// `DAT_00638060` with exactly one MSVC LCG step ([`lcg_next`], the `.asm`'s own `IMUL`/`ADD` dword
+    /// `DAT_00638060` with exactly one MSVC LCG step ([`next_game_random`], the `.asm`'s own `IMUL`/`ADD` dword
     /// pair) and returns the animal pointer at index `(seed >> 0x10 & 0x7fff) % count` - on a `u32` the
     /// shift/mask pair equals the `.asm`'s `SAR 0x10` + `AND 0x7fff`, and the modulo is the same
     /// unsigned `DIV` (both operands non-negative).
@@ -1470,7 +1470,7 @@ impl ZTHabitat {
     /// same owned-tile node count [`walk_tile_list`] walks - and the same port
     /// [`ZTHabitatMgr::fence_removed`]'s neighbor-size reads use), bails null on an
     /// empty list without touching the shared game RNG state (the `.asm`'s `JLE` sitting before the
-    /// LCG pair), then advances `DAT_00638060` with exactly one MSVC LCG step ([`lcg_next`]) and walks
+    /// LCG pair), then advances `DAT_00638060` with exactly one MSVC LCG step ([`next_game_random`]) and walks
     /// the owned-tile list ([`Self::owned_tiles_ptr`] sentinel, the same `+0x0`=next / `+0x8`=payload
     /// node shape every corroborating walker reads) to index `(seed >> 0x10 & 0x7fff) % count`,
     /// returning that node's `BFTile*` payload. On a `u32` the shift/mask pair equals the `.asm`'s
@@ -1682,7 +1682,7 @@ impl ZTHabitat {
     /// re-enters this file's port under the live battery). `animal_ptr` may be null - [`Self::add_clear_tiles`]
     /// treats it as its own short-circuit, so the pool degenerates to "every unoccupied owned tile".
     ///
-    /// When the pool is non-empty, advances `DAT_00638060` with exactly one MSVC LCG step ([`lcg_next`])
+    /// When the pool is non-empty, advances `DAT_00638060` with exactly one MSVC LCG step ([`next_game_random`])
     /// and returns the tile at index `(seed >> 0x10 & 0x7fff) % count` (on a `u32` the shift/mask pair
     /// equals the `.asm`'s `SAR 0x10` + `AND 0x7fff`, and the modulo is the same unsigned `DIV`); an
     /// empty pool returns null without touching the shared game RNG state (the `.asm`'s emptiness `JZ`
@@ -1742,7 +1742,7 @@ impl ZTHabitat {
     /// call site is Ghidra struct garbage; the macOS listing's plain two-arg virtual dispatch at the
     /// platform's own `+0x16c` slot settles the real shape, same corroboration as [`Self::add_clear_tiles`]).
     ///
-    /// A non-empty candidate list advances `DAT_00638060` with exactly one MSVC LCG step ([`lcg_next`])
+    /// A non-empty candidate list advances `DAT_00638060` with exactly one MSVC LCG step ([`next_game_random`])
     /// and returns the tile at index `(seed >> 0x10 & 0x7fff) % count`; an empty list returns `base_tile`
     /// itself, untouched, without advancing the shared RNG state (the `.asm`'s own count check gates the
     /// `IMUL`/`ADD` pair) - unlike [`Self::get_random_tile_in_direction`]/[`Self::get_random_clear_tile_ahead`]'s
@@ -1949,7 +1949,7 @@ impl ZTHabitat {
     ///    no corroborating name anywhere in the corpus).
     ///
     /// A tile passing everything is pushed ([`vector_push_pool_alloc4`]). The non-empty pool
-    /// advances `DAT_00638060` with exactly one MSVC LCG step ([`lcg_next`]) and returns the tile at
+    /// advances `DAT_00638060` with exactly one MSVC LCG step ([`next_game_random`]) and returns the tile at
     /// index `(seed >> 0x10 & 0x7fff) % count`; an empty pool falls back without touching the shared
     /// RNG state (the `.asm`'s emptiness `JZ` sits before the `IMUL`/`ADD` pair). The scratch buffer
     /// is freed by **capacity** via [`free_event_vector_buffer`] - the `.asm`'s own tail. Both
@@ -2289,7 +2289,7 @@ impl ZTHabitat {
     /// Only a strictly positive count reaches the draw - the `.asm`'s signed `TEST %ESI,%ESI`/`JLE`
     /// gate sits before any RNG touch, so an empty pool returns null and leaves `DAT_00638060` alone -
     /// and the picked tile (`(seed >> 0x10 & 0x7fff) % count` after exactly one MSVC LCG step,
-    /// [`lcg_next`], new value stored and used) is read out of the buffer **before** the teardown,
+    /// [`next_game_random`], new value stored and used) is read out of the buffer **before** the teardown,
     /// since the freelist push overwrites the buffer's first word (`begin` itself). The scratch buffer
     /// is freed via [`free_event_vector_buffer`] by **byte capacity** - the `.asm`'s own
     /// `TEST %EAX,%EAX`/`JZ`-guarded manual freelist-bucket/`operator_delete` split (the `SAR 2`/
@@ -2740,7 +2740,7 @@ impl ZTHabitat {
     /// `category` - the count comes from [`Self::get_num_keeper_food_tiles`] (call-the-port convention:
     /// real vanilla's own `CALL getNumKeeperFoodTiles` hits that entry's detour address too, re-entering
     /// the port under the live battery), and a non-empty pool advances the shared game RNG
-    /// ([`lcg_next`] over `DAT_00638060`, same one-step shape as
+    /// ([`next_game_random`] over `DAT_00638060`, same one-step shape as
     /// [`Self::get_random_clear_tile_for_animal`]) exactly once and returns the
     /// `((rng >> 0x10) & 0x7fff) % count`-th matching entity in owned-tile-list order. An empty pool
     /// returns the first non-null neighbor hit (each neighbor resolving through the same function with
@@ -5327,7 +5327,7 @@ impl ZTHabitat {
         write_live!(self, unknown_flag_0x30, 0u8);
 
         let cache_head = self as *const Self as u32 + 0x16c;
-        unsafe { MSVC_TREE36_CLEAR.original()(cache_head as *const u32) };
+        rb_tree_clear(cache_head, TREE36_NODE_SIZE);
 
         let tile_ptr = self.get_close_outside_tile();
         if tile_ptr == 0 {
@@ -5488,9 +5488,7 @@ impl ZTHabitat {
         save_to_memory(this_addr + 0x164, 0u32);
         save_to_memory(this_addr + 0x168, 0u8);
 
-        Self::init_tree_header(this_addr + 0x16c, is_world, |tree| unsafe {
-            TREE40_CTOR.original()(tree as *const u32, junk_arg);
-        });
+        Self::init_tree_header(this_addr + 0x16c, is_world, std_trees::construct_tree40);
 
         save_to_memory(this_addr, VTABLE_HABITAT_PTR);
         save_to_memory(this_addr + 0x64, get_from_memory::<u32>(this_addr + 0x60));
@@ -7147,8 +7145,7 @@ impl ZTHabitat {
         viewing_areas::take_viewing_areas(self_addr);
         viewing_areas::take_edge_tiles(self_addr);
 
-        unsafe { MSVC_TREE36_CLEAR.original()((self_addr + 0x16c) as *const u32) };
-        Self::free_pool_block(get_from_memory(self_addr + 0x16c), 0x24);
+        rb_tree_destroy(self_addr + 0x16c, TREE36_NODE_SIZE);
         support::remove_suitability_cache(self_addr + 0x148);
         unsafe {
             crate::vanilla_string::free_buffer(self_addr + 0x154);
@@ -7440,7 +7437,7 @@ impl ZTHabitat {
     /// Ports `ZTHabitat::update` (vtable `+0x24`, `ZTHabitat_update.c`/`.asm`, confirmed against the
     /// macOS decompile's identical shape): plays every queued ambient sound
     /// (`ambients_begin`/`ambients_end`), advances the species-list/characteristics lazy-recalculate
-    /// timers - rerolling each via the shared game RNG ([`lcg_next`]) and calling through to the
+    /// timers - rerolling each via the shared game RNG ([`next_game_random`]) and calling through to the
     /// still-un-ported real vanilla `reviseSpeciesList` and [`Self::recalculate_characteristics`] once
     /// its own threshold trips, the same dirty-flag/timer shape [`Self::get_attractiveness`] already relies on
     /// for `characteristics_dirty` - ticks every viewing area's own ambient state

@@ -2,13 +2,13 @@
 //! prepared fixtures with the shared RNG pinned and the CRT `rand()` scripted; the process-wide range caches the method
 //! reads and writes are saved and restored around every case.
 
+use crate::game_rand::live_support::{rand_calls, script_rand, set_rand_intercept};
 use openzt_detour::generated::ztguest::INIT_STATUS_VARS;
 
 use super::{
     ztguest_leaf::compare_guests,
     ztguest_lifecycle::container_contents,
     ztguide::{base, pin_rng, rng},
-    ztguide_habitats::{install_rand_hook, rand_calls, script_rand, set_rand_intercept},
 };
 use crate::{
     reimplementation_tests::harness::finish_test,
@@ -57,10 +57,6 @@ pub(crate) fn run_ztguest_init_status_vars_live_test(failure_log: &mut Option<st
         failures.push("the live world holds no guest type".to_string());
         return finish_test(test_name, failures, failure_log);
     };
-    if let Err(message) = install_rand_hook() {
-        failures.push(message);
-        return finish_test(test_name, failures, failure_log);
-    }
     let saved_statics = status_snapshot();
     let saved_rng = rng();
     let type_int = |offset: u32| get_from_memory::<i32>(guest_type + offset);

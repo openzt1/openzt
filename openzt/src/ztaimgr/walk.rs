@@ -144,7 +144,7 @@ pub unsafe fn f_random_walk(this: u32, unit: u32, ops: &RandomWalkOps) -> Option
 }
 
 pub(super) unsafe fn random_vanilla() -> u32 {
-    unsafe { RAND.original()() }
+    crate::game_rand::rand()
 }
 
 pub(super) unsafe fn world_vanilla() -> u32 {

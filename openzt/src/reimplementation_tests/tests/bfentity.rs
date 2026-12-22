@@ -145,7 +145,7 @@ const DEQUE_BLOCK_ELEMENTS: u32 = 42;
 fn populate_mixer_deque(mixer: u32, chains: usize, links: &mut Vec<u32>) {
     let deque = mixer + 0x18;
     unsafe {
-        DESTRUCTOR_0X41DECC.original()(deque as *const u32);
+        DESTRUCTOR_0X41DECC.vanilla()(deque as *const u32);
         INIT_0X40E4D6.original()(deque as *const u32, chains as u32);
     }
     let map_node = get_from_memory::<u32>(deque + 0xc);
