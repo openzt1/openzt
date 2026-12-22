@@ -366,17 +366,23 @@ fn live_entity_id() -> u32 {
     *ID.get_or_init(|| live_support::find_live_guests().first().map(|(entity, _)| get_from_memory::<u32>(*entity + unit_offsets::ENTITY_ID)).unwrap_or(0xdead))
 }
 
+fn scripted_pick_random_building(name: u32, out: u32) -> bool {
+    if !scripted() {
+        return false;
+    }
+    let building = if roll(2) == 0 { 0 } else { fake_building() };
+    save_to_memory(out, building);
+    record(format!("pickRandomBuildingOfType {:#x} {}", name - base(), building != 0));
+    true
+}
+
 #[openzt_detour_macro::detour_mod]
 mod check_hooks {
     use super::*;
 
     #[detour(PICK_RANDOM_BUILDING_OF_TYPE)]
     unsafe extern "stdcall" fn pick(name: *const i32, out: *const i32) {
-        if scripted() {
-            let building = if roll(2) == 0 { 0 } else { fake_building() };
-            save_to_memory(out as u32, building);
-            record(format!("pickRandomBuildingOfType {:#x} {}", name as u32 - base(), building != 0));
-        } else {
+        if !scripted_pick_random_building(name as u32, out as u32) {
             unsafe { PICK_RANDOM_BUILDING_OF_TYPE_DETOUR.call(name, out) }
         }
     }
@@ -581,6 +587,7 @@ pub(super) fn install_hooks() -> Result<(), String> {
         *live_support::check_overrides::DIFFERENT_SPECIES.lock().unwrap() = Some(scripted_different_species);
         *live_support::check_overrides::FIND_ANIMAL.lock().unwrap() = Some(scripted_find_animal);
         *live_support::check_overrides::CROWD_DENSITY.lock().unwrap() = Some(scripted_crowd_density);
+        *live_support::check_overrides::PICK_RANDOM_BUILDING.lock().unwrap() = Some(scripted_pick_random_building);
         *crate::ztunit::live_support::on_water_override::HOOK.lock().unwrap() = Some(scripted_on_water);
         *crate::bfunit::live_support::intercept::GET_PATH_TO_TILE.lock().unwrap() = Some(scripted_get_path);
         *crate::bfunit::live_support::intercept::GO_TO_DEST_MOVING.lock().unwrap() = Some(scripted_go_to_dest_moving);

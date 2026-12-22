@@ -257,7 +257,7 @@ pub(crate) fn run_ztguest_viewing_stats_live_test(failure_log: &mut Option<std::
     HABITAT_ANSWER.store(exhibit, std::sync::atomic::Ordering::SeqCst);
     let ranges = [(-100, 100), (0x51, 100), (0x3d, 0x50), (0, 0x3c), (-0x3d, -1), (-0x50, -0x3d), (-100, -0x51)];
     let (mut mismatches, mut with_area, mut with_animals, mut with_sick, mut found) = (0, 0u32, 0u32, 0u32, 0u32);
-    let mut crowd_ported = 0u32;
+    let mut crowd_computed = 0u32;
     let mut crowd_values = std::collections::BTreeSet::new();
     let this = guest.0 as *const std::ffi::c_void;
     {
@@ -281,16 +281,13 @@ pub(crate) fn run_ztguest_viewing_stats_live_test(failure_log: &mut Option<std::
                     }
                 }
                 let (real_crowd, port_crowd, hooked_crowd) = (checks_real::crowd_density(guest.0), guest.crowd_density(), unsafe { F_CROWD_DENSITY.hooked()(this) });
-                // The fallback path leaves whatever vanilla leaves in the upper dword; callers read the low one.
-                let port_low = port_crowd.map_or(real_crowd as i32, |value| value as i32);
-                let full_match = port_crowd.is_none_or(|value| value == real_crowd);
-                if real_crowd as i32 != port_low || real_crowd as i32 != hooked_crowd as i32 || !full_match {
+                if real_crowd != port_crowd || real_crowd != hooked_crowd {
                     mismatches += 1;
                     if mismatches <= 10 {
-                        failures.push(format!("fCrowdDensity ({x},{y}) direction {direction}: real {real_crowd:#x}, port {port_crowd:x?}, hooked {hooked_crowd:#x}"));
+                        failures.push(format!("fCrowdDensity ({x},{y}) direction {direction}: real {real_crowd:#x}, port {port_crowd:#x}, hooked {hooked_crowd:#x}"));
                     }
                 }
-                crowd_ported += port_crowd.is_some() as u32;
+                crowd_computed += u32::from(port_crowd != 0);
                 crowd_values.insert(real_crowd as i32);
                 with_animals += (queries[0].1 > 0) as u32;
                 with_sick += (queries[2].1 > 0) as u32;
@@ -326,8 +323,8 @@ pub(crate) fn run_ztguest_viewing_stats_live_test(failure_log: &mut Option<std::
     if mismatches > 10 {
         failures.push(format!("{mismatches} mismatches in all"));
     }
-    if crowd_ported == 0 || crowd_values.len() < 3 {
-        failures.push(format!("fCrowdDensity coverage too thin: {crowd_ported} ported-path calls, values {crowd_values:?}"));
+    if crowd_computed == 0 || crowd_values.len() < 3 {
+        failures.push(format!("fCrowdDensity coverage too thin: {crowd_computed} non-zero results, values {crowd_values:?}"));
     }
     if with_area == 0 || with_animals == 0 || found == 0 {
         failures.push(format!("coverage too thin: {with_area} areas, {with_animals} with animals, {with_sick} with sick animals, {found} animals found over {live_sites} planted viewing-area slots"));
@@ -434,5 +431,51 @@ pub(crate) fn run_ztguest_start_puking_live_test(failure_log: &mut Option<std::f
         }
     }
     *crate::ztguest::live_support::viewing_overrides::SET_BS.lock().unwrap() = None;
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTGUEST_PICK_RANDOM_BUILDING_LIVE`: `pickRandomBuildingOfType` for every need against the live world's building
+/// lists. Real, port and hooked choose the same building (or leave the answer alone) and leave the shared RNG alike.
+pub(crate) fn run_ztguest_pick_random_building_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::ztguest::PICK_RANDOM_BUILDING_OF_TYPE;
+
+    use crate::ztguest::live_support::{checks_pick_random_building as pick_random_building_of_type, checks_real};
+
+    let test_name = "ZTGUEST_PICK_RANDOM_BUILDING_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let (mut chosen, mut empty) = (0u32, 0u32);
+    let saved = rng();
+    let needs = ["building", "fun", "thirst", "hunger", "bathroom", "energy", "souvenir", "grandstand", "restroom", "no such need"];
+    for need in needs {
+        let name = crate::vanilla_string::VanillaString::new(need);
+        let name_address = name.as_ptr() as u32;
+        for seed in [0u32, 1, 2, 3, 0x1234_5678, 0xdead_beef, 0xffff_ffff] {
+            let mut outcomes = Vec::new();
+            for pole in 0..3 {
+                pin_rng(seed);
+                let mut answer = 0xaaaa_aaaau32;
+                let out = &mut answer as *mut u32 as u32;
+                match pole {
+                    0 => checks_real::pick_random_building(name_address, out),
+                    1 => pick_random_building_of_type(name_address, out),
+                    _ => unsafe { PICK_RANDOM_BUILDING_OF_TYPE.hooked()(name_address as *const i32, out as *const i32) },
+                }
+                outcomes.push((get_from_memory::<u32>(out), rng()));
+            }
+            if outcomes[0] != outcomes[1] || outcomes[0] != outcomes[2] {
+                failures.push(format!("{need} seed {seed:#x}: (building, rng) real {:x?}, port {:x?}, hooked {:x?}", outcomes[0], outcomes[1], outcomes[2]));
+            }
+            if outcomes[0].0 == 0xaaaa_aaaa {
+                empty += 1;
+            } else {
+                chosen += 1;
+            }
+        }
+    }
+    pin_rng(saved);
+    if chosen == 0 || empty == 0 {
+        failures.push(format!("the cases did not answer both ways: chosen {chosen}, empty {empty}"));
+    }
+    failures.truncate(20);
     finish_test(test_name, failures, failure_log)
 }

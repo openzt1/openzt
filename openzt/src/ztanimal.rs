@@ -467,6 +467,14 @@ pub(crate) fn animal_set_upper_bound(set: u32, key: u32) -> u32 {
     bound
 }
 
+/// `insert` into a `std::set<ZTAnimal*>` ordered by `compareLT` (`0x00453bcc`): writes `{node, inserted}` at `out`,
+/// where `node` holds the animal that now stands for `key`.
+pub(crate) fn animal_set_insert(set: u32, out: u32, key: u32) {
+    let (node, inserted) = crate::vanilla_rbtree::rb_set_insert_by(set, key, &|a, b| ZTAnimal(a).compare_lt(b));
+    save_to_memory(out, node);
+    save_to_memory(out + 4, inserted as u8);
+}
+
 /// Fields, periods and slots the per-tick checks use.
 mod pipeline {
     pub const BREATH_COUNTDOWN: u32 = 0x364;
@@ -2344,8 +2352,7 @@ impl ZTAnimal {
     /// Inserts this animal into the panel's set (vanilla's `set::insert`).
     fn insert_into_multianimal_set(self) {
         let mut result = [0u32; 2];
-        let key = self.0;
-        unsafe { TREE_INSERT_UNIQUE.original()(Self::multianimal_set() as *const u32, result.as_mut_ptr() as *const i8, &key as *const u32 as *const c_void) };
+        animal_set_insert(Self::multianimal_set(), result.as_mut_ptr() as u32, self.0);
     }
 
     /// `ZTUI::multianimal::removeEntity`: drops the animal's row from the panel's list box.
@@ -7462,6 +7469,12 @@ mod animal_detours {
         ZTAnimal(this as u32).get_path_to_target()
     }
 
+    #[detour(TREE_INSERT_UNIQUE)]
+    unsafe extern "thiscall" fn set_insert(this: *const u32, out: *const i8, key: *const c_void) -> *const i8 {
+        animal_set_insert(this as u32, out as u32, get_from_memory(key as u32));
+        out
+    }
+
     #[detour(SET_LOWER_BOUND_WITH_RESULT)]
     unsafe extern "thiscall" fn set_lower_bound(this: *const u32, out: *mut u32, key: *const u32) -> *mut u32 {
         save_to_memory(out as u32, animal_set_lower_bound(this as u32, get_from_memory(key as u32)));
@@ -8104,6 +8117,14 @@ mod animal_detours {
 
         pub(crate) fn get_path_to_target(this: u32) -> bool {
             unsafe { super::GET_PATH_TO_TARGET_DETOUR.call(this as *const u32) }
+        }
+
+        /// The `{node, inserted}` pair, and whether the body answered its output pointer.
+        pub(crate) fn set_insert(set: u32, key: u32) -> ([u32; 2], bool) {
+            let mut out = [0u32; 2];
+            let slot = out.as_mut_ptr() as *const i8;
+            let returned = unsafe { super::TREE_INSERT_UNIQUE_DETOUR.call(set as *const u32, slot, &key as *const u32 as *const std::ffi::c_void) };
+            (out, returned == slot)
         }
 
         /// The bound node, and whether the body answered its output pointer.

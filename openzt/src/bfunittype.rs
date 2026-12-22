@@ -54,7 +54,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, CONSTRUCTOR_0 as CONFIG_CONSTRUCTOR_FROM_PATH, RELEASE as CONFIG_RELEASE},
-    ai_cls_0x404fd6::TREE_CLEAR_0X401E85,
     bfentitytype::{
         CONSTRUCTOR as ENTITY_CONSTRUCTOR, FIND_ANIM, GET_INT as ENTITY_GET_INT, GET_SOUND_ROOT as ENTITY_GET_SOUND_ROOT, LOAD_ANIMATIONS as ENTITY_LOAD_ANIMATIONS,
         LOAD_BSFUNCTIONS as ENTITY_LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS, LOAD_DATA as ENTITY_LOAD_DATA,
@@ -410,9 +409,9 @@ impl ScratchConfig {
         unsafe { CONFIG_ATTEMPT.original()(self.address() as *const u32, path.as_ptr() as *const i8) }
     }
 
-    /// Clears the tree (vanilla's `0x401e85`) and puts the header node back on the pool freelist.
+    /// Clears the section map and puts the header node back on the pool freelist.
     pub(crate) unsafe fn tear_down(self) {
-        unsafe { TREE_CLEAR_0X401E85.original()(self.address() as *const u32) };
+        crate::bfconfigfile::clear_sections(self.address());
         let head = self.words[0];
         if head != 0 {
             let freelist = module_address(CONFIG_NODE_FREELIST_RVA);

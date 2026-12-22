@@ -8,6 +8,7 @@
 //! `0x0063332c`), so each class keeps its layout and the Rust bodies run in place. All four cache the owning
 //! `ZTMaint*` at `+0x14` (`0` unless the unit passes `isCastClass(CAST_ZTMaint)`).
 
+use crate::ztstaff::ZTStaff;
 use crate::game_rand::next as lcg_next;
 use std::ffi::c_void;
 
@@ -40,7 +41,6 @@ use openzt_detour::{
             IS_TASK_AVAILABLE as ZTMAINT_IS_TASK_AVAILABLE, SET_NEW_TASK as ZTMAINT_SET_NEW_TASK,
             TRASH_IN_TILE as ZTMAINT_TRASH_IN_TILE,
         },
-        ztstaff::ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE,
         ztunit::FACE_TOWARD_TARGET as ZTUNIT_FACE_TOWARD_TARGET,
         ztunittype::GET_TRASH_TYPE as ZTUNITTYPE_GET_TRASH_TYPE,
     },
@@ -451,7 +451,7 @@ impl TrashPileGoal {
             let moved = if has_path {
                 unsafe { BFUNIT_GO_TO_DEST_SUB.hooked()(self.maint() as *const u32, 0) }
             } else {
-                let _ = unsafe { ZTSTAFF_ADD_INVALID_TILE.hooked()(self.maint() as *const u32, tile as *const u32) };
+                ZTStaff(self.maint()).add_invalid_tile(tile);
                 false
             };
             if moved {

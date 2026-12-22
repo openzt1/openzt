@@ -28,12 +28,21 @@
 //! The lookups over a live vanilla config (`getString`, `getStringList`, `getStringListPtr`, `getKeys` and the map search
 //! they share) are ported below. A config is a `map<const char*, map<const char*, vector<const char*>>>`: the section map
 //! is the object's first word, a section node holds its key map at `+0x14`, and a key node holds its value vector there.
+//!
+//! The section map's teardown is ported too: `clear` (`0x00401e85`) and its subtree erase (`0x0040a959`, with the
+//! outlined half `0x0040d74d`), over the key map's destructor (`0x005fe6a2`), subtree erase (`0x0040a944`), node release
+//! (`0x0040d83c`, `0x0040a5e5`) and value destructor (`0x0040aa2f`). Every node of both maps, heads included, is
+//! [`TREE_NODE_SIZE`] bytes of vanilla's pool. The strings belong to vanilla's string table and are not released here.
 
 use std::{ffi::c_void, fmt};
 
 use openzt_configparser::ini::Ini;
 use openzt_detour::{
-    generated::bfconfigfile::{GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR},
+    generated::{
+        ai_cls_0x404fd6::TREE_CLEAR_0X401E85,
+        bfconfigfile::{GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR},
+        msvc_std_tree32::ERASE_SUBTREE_0X40A959,
+    },
     FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
@@ -43,6 +52,7 @@ use crate::{
     encoding_utils::decode_game_text,
     resource_manager::lazyresourcemap::get_file,
     util::{get_from_memory, save_to_memory},
+    vanilla_pool,
     vanilla_rbtree::{rb_find_c_string, walk_nodes},
     vanilla_vector,
 };
@@ -55,6 +65,13 @@ pub(crate) const SEARCH_CONFIG_METHOD_WITH_RESULT: FunctionDef<unsafe extern "th
 /// A tree node's key (`const char*`) and value.
 const NODE_KEY: u32 = 0x10;
 const NODE_VALUE: u32 = 0x14;
+const NODE_PARENT: u32 = 0x4;
+const NODE_LEFT: u32 = 0x8;
+const NODE_RIGHT: u32 = 0xc;
+/// A tree object's size word, after its head pointer.
+const TREE_SIZE: u32 = 0x4;
+/// The size of every node of the section map and of a key map.
+pub(crate) const TREE_NODE_SIZE: u32 = 0x20;
 
 /// `searchConfigMethod`: writes to `out` the node of the C-string-keyed map at `map` that holds the key `*key_slot`, or
 /// the head node (`end()`), and returns `out`.
@@ -119,6 +136,58 @@ pub(crate) fn get_keys(config: u32, out: u32, section: u32) -> u32 {
     out
 }
 
+/// Releases the buffer of the value vector at `values`.
+fn free_values(values: u32) {
+    let begin: u32 = get_from_memory(values);
+    if begin != 0 {
+        let capacity = get_from_memory::<u32>(values + 8).wrapping_sub(begin);
+        vanilla_pool::free(begin, capacity & !3);
+    }
+}
+
+/// Frees a key map's subtree: each node's right subtree, then the node with its values, down the left spine.
+fn erase_key_subtree(mut node: u32) {
+    while node != 0 {
+        erase_key_subtree(get_from_memory(node + NODE_RIGHT));
+        let left = get_from_memory(node + NODE_LEFT);
+        free_values(node + NODE_VALUE);
+        vanilla_pool::free(node, TREE_NODE_SIZE);
+        node = left;
+    }
+}
+
+/// Empties the tree at `tree`, freeing its nodes through `erase` and leaving its head self-linked. An empty tree is left
+/// alone.
+fn clear_tree(tree: u32, erase: fn(u32)) {
+    if get_from_memory::<u32>(tree + TREE_SIZE) == 0 {
+        return;
+    }
+    let head: u32 = get_from_memory(tree);
+    erase(get_from_memory(head + NODE_PARENT));
+    save_to_memory(head + NODE_LEFT, head);
+    save_to_memory(head + NODE_PARENT, 0u32);
+    save_to_memory(head + NODE_RIGHT, head);
+    save_to_memory(tree + TREE_SIZE, 0u32);
+}
+
+/// `map<const char*, map<...>>::_Erase` (`0x0040a959`): frees a section map's subtree, each node with its key map.
+pub(crate) fn erase_section_subtree(mut node: u32) {
+    while node != 0 {
+        erase_section_subtree(get_from_memory(node + NODE_RIGHT));
+        let left = get_from_memory(node + NODE_LEFT);
+        let keys = node + NODE_VALUE;
+        clear_tree(keys, erase_key_subtree);
+        vanilla_pool::free(get_from_memory(keys), TREE_NODE_SIZE);
+        vanilla_pool::free(node, TREE_NODE_SIZE);
+        node = left;
+    }
+}
+
+/// `clear` of the section map of the config at `config` (`0x00401e85`). The head node stays.
+pub(crate) fn clear_sections(config: u32) {
+    clear_tree(config, erase_section_subtree);
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -141,6 +210,16 @@ mod detours {
     #[detour(GET_STRING_LIST)]
     unsafe extern "thiscall" fn get_string_list_detour(this: *const u32, out: *mut u32, section: *const i8, key: *const i8) -> *const u32 {
         get_string_list(this as u32, out as u32, section as u32, key as u32) as *const u32
+    }
+
+    #[detour(TREE_CLEAR_0X401E85)]
+    unsafe extern "thiscall" fn clear_sections_detour(this: *const u32) {
+        clear_sections(this as u32);
+    }
+
+    #[detour(ERASE_SUBTREE_0X40A959)]
+    unsafe extern "thiscall" fn erase_section_subtree_detour(_this: *const u32, node: *const c_void) {
+        erase_section_subtree(node as u32);
     }
 
     #[detour(GET_KEYS)]

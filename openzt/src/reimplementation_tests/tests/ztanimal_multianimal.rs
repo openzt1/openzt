@@ -19,7 +19,8 @@ use crate::{
     reimplementation_tests::harness::finish_test,
     util::{get_from_memory, save_to_memory},
     vanilla_string::VanillaString,
-    ztanimal::{animal_set_lower_bound, animal_set_upper_bound, live_support::real, ZTAnimal, SET_LOWER_BOUND_WITH_RESULT, SET_UPPER_BOUND_WITH_RESULT},
+    vanilla_rbtree::{rb_tree_destroy, rb_validate, walk_nodes, SET_NODE_SIZE},
+    ztanimal::{animal_set_insert, animal_set_lower_bound, animal_set_upper_bound, live_support::real, ZTAnimal, SET_LOWER_BOUND_WITH_RESULT, SET_UPPER_BOUND_WITH_RESULT},
 };
 
 const SET_RVA: u32 = 0x0023_9460;
@@ -52,7 +53,7 @@ fn set_len() -> u32 {
 fn insert(animal: ZTAnimal) {
     let mut result = [0u32; 2];
     let key = animal.0;
-    unsafe { TREE_INSERT_UNIQUE_0X453BCC.original()(set_object() as *const u32, result.as_mut_ptr() as *const i8, &key as *const u32 as *const c_void) };
+    unsafe { TREE_INSERT_UNIQUE_0X453BCC.vanilla()(set_object() as *const u32, result.as_mut_ptr() as *const i8, &key as *const u32 as *const c_void) };
 }
 
 fn erase(animal: ZTAnimal) {
@@ -388,5 +389,80 @@ pub(crate) fn run_ztanimal_add_remove_live_test(failure_log: &mut Option<std::fs
             failures.push(format!("flag {flag}: real {:?}, port {:?}, hooked {:?}", outcomes[0], outcomes[1], outcomes[2]));
         }
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTANIMAL_SET_INSERT_LIVE`: the set's `insert` over private sets, one per pole, fed the same animals in several
+/// orders with repeats. Real, port and hooked answer the same `{node key, inserted}` pairs and build the same tree.
+pub(crate) fn run_ztanimal_set_insert_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTANIMAL_SET_INSERT_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let types = live_animal_types(2);
+    if types.is_empty() {
+        return finish_test(test_name, vec!["the live world holds no animal type".to_string()], failure_log);
+    }
+    let animals: Vec<ZTAnimal> = (0..24)
+        .map(|index| {
+            let animal = build_animal(types[index % types.len()]);
+            let text = VanillaString::new(["Mm", "Aardvark", "Zed", "Nn", "Bb", "Yy", "Kit"][index % 7]);
+            animal.set_name(text.as_ptr() as u32);
+            animal
+        })
+        .collect();
+    let (mut inserted, mut refused) = (0u32, 0u32);
+    for (stride, start) in [(1usize, 0usize), (5, 3), (23, 23), (7, 11)] {
+        let mut outcomes = Vec::new();
+        for pole in 0..3 {
+            let head = crate::vanilla_pool::allocate_small(SET_NODE_SIZE);
+            save_to_memory(head, 0u8);
+            save_to_memory(head + 4, 0u32);
+            save_to_memory(head + 8, head);
+            save_to_memory(head + 0xc, head);
+            let set = [head, 0u32];
+            let set_address = set.as_ptr() as u32;
+            let mut answers = Vec::new();
+            for step in 0..animals.len() * 2 {
+                let key = animals[(start + step * stride) % animals.len()].0;
+                let (node, was_inserted) = match pole {
+                    0 => {
+                        let (out, returned) = real::set_insert(set_address, key);
+                        assert!(returned);
+                        (out[0], out[1] & 0xff != 0)
+                    }
+                    1 => {
+                        let mut out = [0u32; 2];
+                        animal_set_insert(set_address, out.as_mut_ptr() as u32, key);
+                        (out[0], out[1] & 0xff != 0)
+                    }
+                    _ => {
+                        let mut out = [0u32; 2];
+                        unsafe { TREE_INSERT_UNIQUE_0X453BCC.hooked()(set_address as *const u32, out.as_mut_ptr() as *const i8, &key as *const u32 as *const c_void) };
+                        (out[0], out[1] & 0xff != 0)
+                    }
+                };
+                inserted += u32::from(was_inserted);
+                refused += u32::from(!was_inserted);
+                answers.push((get_from_memory::<u32>(node + 0x10), was_inserted));
+            }
+            if let Err(error) = rb_validate(set_address) {
+                failures.push(format!("pole {pole} stride {stride}: {error}"));
+            }
+            let shape: Vec<(u32, u8, u32)> = walk_nodes(head)
+                .map(|node| {
+                    let parent: u32 = get_from_memory(node + 4);
+                    (get_from_memory(node + 0x10), get_from_memory(node), if parent == head { 0 } else { get_from_memory(parent + 0x10) })
+                })
+                .collect();
+            rb_tree_destroy(set_address, SET_NODE_SIZE);
+            outcomes.push((answers, shape));
+        }
+        if outcomes[0] != outcomes[1] || outcomes[0] != outcomes[2] {
+            failures.push(format!("stride {stride} from {start}: real {:x?}, port {:x?}, hooked {:x?}", outcomes[0].1, outcomes[1].1, outcomes[2].1));
+        }
+    }
+    if inserted == 0 || refused == 0 {
+        failures.push(format!("the cases did not answer both ways: inserted {inserted}, refused {refused}"));
+    }
+    failures.truncate(20);
     finish_test(test_name, failures, failure_log)
 }

@@ -5,6 +5,7 @@
 //! standalone fixtures with recording vtables, fake map/habitat/world/game managers, and RAII test intercepts,
 //! comparing return values, call logs, and memory state across all 16 entries.
 
+use crate::ztstaff::live_support::invalid_tile_override;
 use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::{Mutex, MutexGuard};
 
@@ -22,7 +23,6 @@ use openzt_detour::{
             CHECK_DONE as PUTTING_FOOD_CHECK_DONE, COMPLETE as PUTTING_FOOD_COMPLETE,
             CONSTRUCTOR as PUTTING_FOOD_CONSTRUCTOR, GET_TYPE as PUTTING_FOOD_GET_TYPE, INIT as PUTTING_FOOD_INIT,
         },
-        ztstaff::ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE,
     },
 };
 use retour::GenericDetour;
@@ -342,9 +342,9 @@ unsafe extern "cdecl" fn detour_food_create(cat: i32) -> *const u32 {
     res as *const u32
 }
 
-unsafe extern "thiscall" fn detour_add_invalid_tile(_staff: *const u32, tile: *const u32) -> u32 {
-    log(format!("staff::addInvalidTile(non_null={})", !tile.is_null()));
-    0
+fn hook_add_invalid_tile(_staff: u32, tile: u32) -> bool {
+    log(format!("staff::addInvalidTile(non_null={})", tile != 0));
+    true
 }
 
 unsafe extern "cdecl" fn detour_format_double_arg(out: *const std::ffi::c_void, id: u32, a: *const i8, b: *const i8) -> *const std::ffi::c_void {
@@ -369,7 +369,6 @@ struct TestEnv {
     _lcg_saved: u32,
     _d_get_food_type: GenericDetour<unsafe extern "cdecl" fn(i32) -> *const u32>,
     _d_food_create: GenericDetour<unsafe extern "cdecl" fn(i32) -> *const u32>,
-    _d_add_invalid_tile: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32>,
     _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
     world_mgr: FakeObject<class::ZtWorldMgr>,
     world_vt: Box<[u32; 16]>,
@@ -429,11 +428,7 @@ impl TestEnv {
             d.enable().unwrap();
             d
         };
-        let d_add_invalid_tile = unsafe {
-            let d = GenericDetour::new(ZTSTAFF_ADD_INVALID_TILE.original(), detour_add_invalid_tile).unwrap();
-            d.enable().unwrap();
-            d
-        };
+        *invalid_tile_override::HOOK.lock().unwrap() = Some(hook_add_invalid_tile);
         let d_format_double = unsafe {
             let d = GenericDetour::new(UI_FORMAT_DOUBLE_ARG.original(), detour_format_double_arg).unwrap();
             d.enable().unwrap();
@@ -446,7 +441,6 @@ impl TestEnv {
             _lcg_saved: lcg_saved,
             _d_get_food_type: d_get_food_type,
             _d_food_create: d_food_create,
-            _d_add_invalid_tile: d_add_invalid_tile,
             _d_format_double: d_format_double,
             world_mgr,
             world_vt,
@@ -475,7 +469,7 @@ impl Drop for TestEnv {
     fn drop(&mut self) {
         let _ = unsafe { self._d_get_food_type.disable() };
         let _ = unsafe { self._d_food_create.disable() };
-        let _ = unsafe { self._d_add_invalid_tile.disable() };
+        *invalid_tile_override::HOOK.lock().unwrap() = None;
         let _ = unsafe { self._d_format_double.disable() };
         *CHANGED_FOOD_VALUE_OVERRIDE.lock().unwrap() = None;
         *set_bs_override::HOOK.lock().unwrap() = None;

@@ -36,7 +36,6 @@ use openzt_detour::{
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    msvc_std_tree32::ERASE_SUBTREE_0X40A959,
     msvc_std_tree80::ERASE_SUBTREE_0X504FEC,
     standalone::{FSEEK, S_GET_KEY, S_SET_KEY},
 };
@@ -535,9 +534,8 @@ unsafe fn load_old_layout(this: u32, file: u32, size: u32) -> bool {
     resumed
 }
 
-/// Empties a red-black tree whose head is the pointer at `tree` (`tree` is the manager's `+0x08` or the config's `+0x00`): the
-/// nodes go back to vanilla's pool through `erase_subtree` (`0x504fec` for the scenario tree, `0x40a959` for the config's), and
-/// the head is reset to an empty tree.
+/// Empties a red-black tree whose head is the pointer at `tree`, such as the manager's `+0x08`: the nodes go back to
+/// vanilla's pool through `erase_subtree`, and the head is reset to an empty tree.
 pub(crate) unsafe fn clear_tree(tree: u32, count_offset: u32, erase_subtree: u32) {
     if get_from_memory::<u32>(tree + count_offset) == 0 {
         return;
@@ -573,7 +571,7 @@ pub(crate) unsafe fn destruct(this: u32) -> u32 {
         DEALLOCATE_N_4.original()(goals_begin as *const u32, (goals_capacity.wrapping_sub(goals_begin) as i32) >> 2);
         string_release((this + PATH) as StringSlot);
         RELEASE.hooked()((this + CONFIG) as *const u32);
-        clear_tree(this + CONFIG, 4, ERASE_SUBTREE_0X40A959.address);
+        crate::bfconfigfile::clear_sections(this + CONFIG);
     }
     release_head(this + CONFIG, module_address(CONFIG_HEAD_FREELIST_RVA));
     unsafe { clear_tree(this + TREE_HEAD, 4, ERASE_SUBTREE_0X504FEC.address) };

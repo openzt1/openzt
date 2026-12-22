@@ -8,6 +8,7 @@
 //! passes `isCastClass(CAST_ZTAnimal)`); `PutFood` and `PuttingFood` cache the owning `ZTKeeper*` at `+0x14` (`0`
 //! unless the unit passes `isCastClass(CAST_ZTKeeper)`).
 
+use crate::ztstaff::ZTStaff;
 use crate::game_rand::next as next_lcg;
 use std::ffi::c_void;
 
@@ -41,7 +42,6 @@ use openzt_detour::{
             SET_DIRTY_CHARACTERISTICS as ZTHABITAT_SET_DIRTY_CHARACTERISTICS,
         },
         ztscenery::SET_FOOD_UNITS as ZTSCENERY_SET_FOOD_UNITS,
-        ztstaff::ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE,
     },
 };
 use openzt_detour_macro::detour_mod;
@@ -436,7 +436,7 @@ impl PutFoodGoal {
         }
 
         // Vanilla builds and discards the stripped debug string "Couldn't reach place to put food".
-        let _ = unsafe { ZTSTAFF_ADD_INVALID_TILE.hooked()(keeper as *const u32, tile as *const u32) };
+        ZTStaff(keeper).add_invalid_tile(tile);
         keeper_set_goal_tile(keeper, 0, 1);
         self.as_bf_goal().virtual_clear();
 

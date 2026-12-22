@@ -110,8 +110,6 @@ mod names {
     pub(super) const FALLBACK_LCID_RVA: u32 = 0x0024_f098;
 }
 
-/// Vanilla's `vector<int>::resize(n, &value)` (`0x4bb471`, thiscall, `RET 8`).
-const INT_VECTOR_RESIZE_ADDRESS: u32 = 0x004b_b471;
 /// Vanilla's `vector<vector<int>>::resize(n, &value)` (`0x4bb4cd`, thiscall, `RET 8`).
 const INT_VECTOR_LIST_RESIZE_ADDRESS: u32 = 0x004b_b4cd;
 
@@ -281,11 +279,9 @@ pub(crate) unsafe fn load_color_rep_info(this: u32, section: u32, config_param: 
     save_to_memory::<i32>(this + REPLACE_COLOR_COUNT, entry_count);
 
     let zero = 0i32;
-    let resize_ints: unsafe extern "thiscall" fn(u32, u32, *const i32) = unsafe { function_at(INT_VECTOR_RESIZE_ADDRESS) };
-    unsafe {
-        resize_ints(this + REPLACE_COLOR_STARTS, entry_count as u32, &zero);
-        resize_ints(this + REPLACE_COLOR_AUX, entry_count as u32, &zero);
-    }
+    let zero_address = &zero as *const i32 as u32;
+    std_vectors::word_resize(this + REPLACE_COLOR_STARTS, entry_count as u32, zero_address);
+    std_vectors::word_resize(this + REPLACE_COLOR_AUX, entry_count as u32, zero_address);
 
     let palettes = this + REPLACE_COLOR_PALETTES;
     let (mut element, end) = (read_u32(palettes), read_u32(palettes + 4));

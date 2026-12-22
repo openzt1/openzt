@@ -568,31 +568,35 @@ pub fn rb_string_map_find_or_insert(container: u32, key: &[u8], make_key: &dyn F
 /// `std::set<ptr>::insert` over a vanilla-layout set whose `{head*, size}` pair lives at `container`
 /// (`ZTHabitat+0x8` amphibious neighbours, `+0x14` show neighbours). Returns whether `key` was newly
 /// inserted. Matches `addAmphibiousNeighbor`'s inline find-then-`_Insert` (and `0x005b355e` for the show
-/// set): descend to the would-be parent, and for a left-going leaf that isn't the leftmost node compare
-/// against its in-order predecessor before inserting.
+/// set).
 pub fn rb_set_insert(container: u32, key: u32) -> bool {
+    rb_set_insert_by(container, key, &|a, b| a < b).1
+}
+
+/// `_Tree::insert` of a unique key into a set ordered by `key_less` over the raw key words: descend to the would-be
+/// parent, and for a left-going leaf that isn't the leftmost node compare against its in-order predecessor before
+/// inserting. Returns the node holding the key (the new one, or the one already there) and whether it was inserted.
+pub fn rb_set_insert_by(container: u32, key: u32, key_less: &dyn Fn(u32, u32) -> bool) -> (u32, bool) {
     let head: u32 = get_from_memory(container);
     let mut parent = head;
     let mut went_left = true;
     let mut node = rb_parent(head);
     while node != 0 {
         parent = node;
-        went_left = key < rb_key(node);
+        went_left = key_less(key, rb_key(node));
         node = if went_left { rb_left(node) } else { rb_right(node) };
     }
     let mut predecessor = parent;
     if went_left {
         if parent == rb_left(head) {
-            rb_set_insert_node(container, parent, key, SET_NODE_SIZE);
-            return true;
+            return (rb_insert_node_by(container, parent, key, SET_NODE_SIZE, key_less), true);
         }
         predecessor = rb_decrement(parent);
     }
-    if rb_key(predecessor) < key {
-        rb_set_insert_node(container, parent, key, SET_NODE_SIZE);
-        true
+    if key_less(rb_key(predecessor), key) {
+        (rb_insert_node_by(container, parent, key, SET_NODE_SIZE, key_less), true)
     } else {
-        false
+        (predecessor, false)
     }
 }
 

@@ -4,6 +4,7 @@
 //! Vanilla-layout-compatible (style 1): the vanilla `BFCogGoal` allocates, runs, and frees these objects through
 //! their vtables, so each class keeps its layout (`0x18` bytes) and vtable and the Rust bodies run in place.
 
+use crate::ztstaff::ZTStaff;
 use crate::game_rand::next as lcg_next;
 use crate::game_rand::rand;
 use std::ffi::c_void;
@@ -32,7 +33,6 @@ use openzt_detour::{
             FINISH_TASK as ZTMAINT_FINISH_TASK, IS_MATCHING_ENTITY_IN_WORLD as ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD,
             IS_TARGETED as ZTMAINT_IS_TARGETED, TRASH_IN_TILE as ZTMAINT_TRASH_IN_TILE,
         },
-        ztstaff::ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE,
         ztunittype::GET_DINO_DIRT_TYPE as ZTUNITTYPE_GET_DINO_DIRT_TYPE,
         ztworldmgr::SATISFIES as ZTWORLDMGR_SATISFIES,
     },
@@ -258,7 +258,7 @@ impl ZooDooGoal {
             let moved = if has_path {
                 unsafe { BFUNIT_GO_TO_DEST_SUB.hooked()(self.maint() as *const u32, 0) }
             } else {
-                let _ = unsafe { ZTSTAFF_ADD_INVALID_TILE.hooked()(self.maint() as *const u32, tile as *const u32) };
+                ZTStaff(self.maint()).add_invalid_tile(tile);
                 false
             };
             if moved {
@@ -482,7 +482,7 @@ impl TrashCanGoal {
         let mut has_path =
             unsafe { BFUNIT_GET_PATH_TILE.hooked()(self.maint() as *const u32, tile as *const u32, false) };
         if !has_path {
-            let _ = unsafe { ZTSTAFF_ADD_INVALID_TILE.hooked()(self.maint() as *const u32, tile as *const u32) };
+            ZTStaff(self.maint()).add_invalid_tile(tile);
             let mut neighbors = [0u32; 3];
             let map = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR) + WORLDMGR_MAP_OFFSET;
             bfmap::write_neighbors(map, neighbors.as_mut_ptr() as u32, tile);
@@ -494,9 +494,7 @@ impl TrashCanGoal {
                     BFUNIT_GET_PATH_TILE.hooked()(self.maint() as *const u32, neighbor_tile as *const u32, false)
                 };
                 if !has_path {
-                    let _ = unsafe {
-                        ZTSTAFF_ADD_INVALID_TILE.hooked()(self.maint() as *const u32, neighbor_tile as *const u32)
-                    };
+                    ZTStaff(self.maint()).add_invalid_tile(neighbor_tile);
                 }
             }
             if neighbors[0] != 0 {

@@ -42,6 +42,7 @@ use openzt_detour::generated::{
     ztbuilding_slot::{SLOT_0, SLOT_1},
     cls_0x40dce2::FREE_BUFFER_0X40DCE2,
     zttankwalldrawrecord::COPY,
+    ztstaff::ADD_INVALID_TILE,
 };
 use tracing::error;
 
@@ -50,11 +51,14 @@ use super::std_vectors_megatile;
 use crate::globals::globals;
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
-use crate::std_vectors::{self, live_support, CELL_COLUMN_SIZE, CELL_SIZE, EVENT_SIZE, MIXER_LINK_SIZE, RECORD_SIZE, SLOT_SIZE, WORD_SIZE};
+use crate::std_vectors::{
+    self, live_support, BYTE3_INSERT_N, BYTE3_SIZE, CELL_COLUMN_SIZE, CELL_SIZE, EVENT_SIZE, MIXER_LINK_SIZE, RECORD_SIZE, SLOT_SIZE, WORD_INSERT_N_4BBEA9, WORD_RESIZE, WORD_SIZE,
+};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_pool;
 use crate::ztbuilding::building_offsets;
 use crate::ztmegatilemgr::entity_type_matches;
+use crate::ztstaff::{live_support::real as staff_real, staff_offsets, ZTStaff};
 use crate::ztscenerysubtypes::TANK_WALL_TAG_RVA;
 use crate::ztscenerytype::BUILDING_TAG_RVA;
 
@@ -718,6 +722,117 @@ fn check_fill_insert(failures: &mut Vec<String>) -> usize {
     cases
 }
 
+/// `vector<uint>::insert(position, n, value)`'s second instantiation and `vector<int>::resize`.
+fn check_word_resize(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    for length in [0u32, 1, 3, 4, 9, 33] {
+        for spare in [0u32, 2, 5] {
+            for wanted in [0, 1, length.saturating_sub(1), length, length + 1, length + 2, length + spare, length + spare + 1, length * 2 + 3] {
+                let old = class_of((length + spare) * WORD_SIZE);
+                let new = class_of((length + length.max(wanted.saturating_sub(length))) * WORD_SIZE);
+                prime(old);
+                prime(new);
+                compare_poles_sizes(failures, &format!("resize {length}+{spare} to {wanted}"), &[old, new], |pole| {
+                    let mut header = patterned(WORD_SIZE, length, length + spare, 0x47);
+                    let value = Box::new(0x5566_7788u32);
+                    let (this, value_pointer) = (header.address() as *const u32, &*value as *const u32);
+                    match pole {
+                        Pole::Vanilla => unsafe { WORD_RESIZE.vanilla()(this, wanted, value_pointer) },
+                        Pole::Port => std_vectors::word_resize(this as u32, wanted, value_pointer as u32),
+                        Pole::Hooked => unsafe { WORD_RESIZE.hooked()(this, wanted, value_pointer) },
+                    }
+                    let log = vec![header.shape(), header.elements(), Allocator::dump(old), Allocator::dump(new)];
+                    header.release();
+                    log
+                });
+                cases += 1;
+
+                let count = wanted.min(5);
+                let new = class_of((length + length.max(count)) * WORD_SIZE);
+                prime(new);
+                let index = wanted.min(length);
+                compare_poles_sizes(failures, &format!("insert {count} words into {length}+{spare} at {index}"), &[old, new], |pole| {
+                    let mut header = patterned(WORD_SIZE, length, length + spare, 0x53);
+                    let begin = header.words()[0];
+                    let value = Box::new(0x0bad_cafeu32);
+                    let (this, position, value_pointer) = (header.address() as *const u32, (begin + index * WORD_SIZE) as *const u32, &*value as *const u32);
+                    match pole {
+                        Pole::Vanilla => unsafe { WORD_INSERT_N_4BBEA9.vanilla()(this, position, count, value_pointer) },
+                        Pole::Port => std_vectors::word_insert_fill(this as u32, position as u32, value_pointer as u32, count),
+                        Pole::Hooked => unsafe { WORD_INSERT_N_4BBEA9.hooked()(this, position, count, value_pointer) },
+                    }
+                    let log = vec![header.shape(), header.elements(), Allocator::dump(old), Allocator::dump(new)];
+                    header.release();
+                    log
+                });
+                cases += 1;
+            }
+        }
+    }
+    cases
+}
+
+/// The reallocating `insert(position, n, value)` of 3-byte elements, across the 128-byte pool limit.
+fn check_byte3_insert(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    for length in [0u32, 1, 2, 5, 10, 21, 42, 43, 50] {
+        for count in [0u32, 1, 2, 5] {
+            let old = class_of(length * BYTE3_SIZE);
+            let new = class_of((length + length.max(count)) * BYTE3_SIZE);
+            prime(old);
+            prime(new);
+            let mut indices = vec![0, length / 2, length];
+            indices.dedup();
+            for index in indices {
+                compare_poles_sizes(failures, &format!("insert {count} triples into {length} at {index}"), &[old, new], |pole| {
+                    let mut header = patterned(BYTE3_SIZE, length, length, 0x61);
+                    let begin = header.words()[0];
+                    let value = Box::new([0xa1u8, 0xb2, 0xc3]);
+                    let (this, position, value_pointer) = (header.address() as *const u32, (begin + index * BYTE3_SIZE) as *const u8, value.as_ptr());
+                    match pole {
+                        Pole::Vanilla => unsafe { BYTE3_INSERT_N.vanilla()(this, position, value_pointer, count) },
+                        Pole::Port => std_vectors::byte3_insert_n(this as u32, position as u32, value_pointer as u32, count),
+                        Pole::Hooked => unsafe { BYTE3_INSERT_N.hooked()(this, position, value_pointer, count) },
+                    }
+                    let log = vec![header.shape(), bytes_of(&mut header), Allocator::dump(old), Allocator::dump(new)];
+                    header.release();
+                    log
+                });
+                cases += 1;
+            }
+        }
+    }
+    cases
+}
+
+/// `ZTStaff::addInvalidTile`, which only touches the vector at `+0x27c`, so `this` is placed that far below a header.
+fn check_invalid_tile(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    for length in [0u32, 1, 2, 3, 4, 7, 8, 16, 32, 40] {
+        for spare in [0u32, 1] {
+            let old = class_of((length + spare) * WORD_SIZE);
+            let new = class_of(length.max(1) * 2 * WORD_SIZE);
+            prime(old);
+            prime(new);
+            compare_poles_sizes(failures, &format!("add an invalid tile to {length}+{spare}"), &[old, new], |pole| {
+                let mut header = patterned(WORD_SIZE, length, length + spare, 0x71);
+                let staff = header.address().wrapping_sub(staff_offsets::SKIP_TILES_BEGIN);
+                let tile = 0x00ab_cdefu32;
+                let answer = match pole {
+                    Pole::Vanilla => staff_real::add_invalid_tile(staff, tile) & 0xff != 0,
+                    Pole::Port => ZTStaff(staff).add_invalid_tile(tile),
+                    Pole::Hooked => unsafe { ADD_INVALID_TILE.hooked()(staff as *const u32, tile as *const u32) & 0xff != 0 },
+                };
+                let log = vec![header.shape(), header.elements(), vec![answer as u32], Allocator::dump(old), Allocator::dump(new)];
+                header.release();
+                log
+            });
+            cases += 1;
+        }
+    }
+    cases
+}
+
 fn push_record(pole: Pole, vector: u32, value: u32) {
     match pole {
         Pole::Vanilla => unsafe { PUSH_BACK.vanilla()(vector as *const u32, value as *const u32) },
@@ -1190,6 +1305,9 @@ pub(crate) fn run_std_vectors_fixture_test(failure_log: &mut Option<std::fs::Fil
         check_refill(&mut failures),
         check_store(&mut failures),
         check_fill_insert(&mut failures),
+        check_word_resize(&mut failures),
+        check_byte3_insert(&mut failures),
+        check_invalid_tile(&mut failures),
         check_records(&mut failures),
         check_slots(&mut failures),
         check_cells(&mut failures),

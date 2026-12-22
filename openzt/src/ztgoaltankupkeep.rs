@@ -21,6 +21,7 @@
 //! port reads `0` instead, and `findTileNearFilter` skips the null neighbour `BFMap::getNeighbors` reports for an edge
 //! off the map.
 
+use crate::ztstaff::ZTStaff;
 use std::ffi::c_void;
 
 use openzt_detour::{
@@ -54,7 +55,6 @@ use openzt_detour::{
             FIND_TILE_NEAR_FILTER as GO_TO_FILTER_FIND_TILE_NEAR_FILTER, GET_TYPE as GO_TO_FILTER_GET_TYPE,
         },
         ztmaint::FINISH_TASK as ZTMAINT_FINISH_TASK,
-        ztstaff::ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE,
         zttankexhibit::CLEAN_WATER_AMOUNT as ZTTANKEXHIBIT_CLEAN_WATER_AMOUNT,
         zttankfilter::SERVICE as ZTTANKFILTER_SERVICE,
     },
@@ -452,7 +452,7 @@ impl GoToFilterGoal {
                 GO_TO_FILTER_FIND_TILE_NEAR_FILTER.hooked()(self.0 as *const u32, filter_tile as *const u32)
             } as u32;
             if destination == 0 {
-                let _ = unsafe { ZTSTAFF_ADD_INVALID_TILE.hooked()(maint as *const u32, filter_tile as *const u32) };
+                ZTStaff(maint).add_invalid_tile(filter_tile);
             }
             let task = get_from_memory::<u32>(maint + MAINT_TASK_2C0);
             let urgent = if task != 0 { get_from_memory::<u8>(task + 0xc) } else { 0 };

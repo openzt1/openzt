@@ -519,12 +519,12 @@ fn donation_spots(limit: usize) -> Result<Vec<(u32, u32)>, String> {
             reached[0] += 1;
             reached[1] += u32::from(viewer.num_animals() > 0);
             reached[2] += u32::from(viewer.animal_happy() > 0);
-            reached[3] += u32::from(viewer.crowd_density().is_some_and(|crowd| (crowd as i32) < 0x32));
+            reached[3] += u32::from((viewer.crowd_density() as i32) < 0x32);
         }
         if viewer.num_animals() == 0
             || low_byte_bool(viewer.sick_animals())
             || viewer.animal_happy() <= 0
-            || !viewer.crowd_density().is_some_and(|crowd| (crowd as i32) < 0x32)
+            || (viewer.crowd_density() as i32) >= 0x32
         {
             continue;
         }

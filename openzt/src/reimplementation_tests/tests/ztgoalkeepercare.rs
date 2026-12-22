@@ -5,6 +5,7 @@
 //! standalone fixtures with recording vtables, fake world/game managers, pinned RNG seed, and RAII test intercepts,
 //! comparing return values, call logs, and memory state across all 23 entries.
 
+use crate::ztstaff::live_support::invalid_tile_override;
 use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::{Mutex, MutexGuard};
 
@@ -31,7 +32,6 @@ use openzt_detour::{
             CONSTRUCTOR as HEALING_ANIMAL_CONSTRUCTOR, GET_TYPE as HEALING_ANIMAL_GET_TYPE,
             INIT as HEALING_ANIMAL_INIT,
         },
-        ztstaff::ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE,
     },
 };
 use retour::GenericDetour;
@@ -335,9 +335,9 @@ fn hook_set_max_health(animal: u32) -> bool {
     true
 }
 
-unsafe extern "thiscall" fn detour_add_invalid_tile(_staff: *const u32, tile: *const u32) -> u32 {
-    log(format!("staff::addInvalidTile(tile_nz={})", !tile.is_null()));
-    1
+fn hook_add_invalid_tile(_staff: u32, tile: u32) -> bool {
+    log(format!("staff::addInvalidTile(tile_nz={})", tile != 0));
+    true
 }
 
 fn hook_add_invalid_entity(_staff: u32, id: u32) -> bool {
@@ -368,7 +368,6 @@ struct TestEnv {
     _game_installed: GlobalOverride,
     lcg_saved: u32,
     easter_egg_saved: u8,
-    _d_add_invalid_tile: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32>,
     _d_removed_zoo_doo: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32)>,
     _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
     world_mgr: FakeObject<class::ZtWorldMgr>,
@@ -418,11 +417,7 @@ impl TestEnv {
         *ztanimal_intercept::SET_MAX_HEALTH.lock().unwrap() = Some(hook_set_max_health);
         *ztgoaltankupkeep_intercept::ADD_INVALID_ENTITY.lock().unwrap() = Some(hook_add_invalid_entity);
 
-        let d_add_invalid_tile = unsafe {
-            let d = GenericDetour::new(ZTSTAFF_ADD_INVALID_TILE.original(), detour_add_invalid_tile).unwrap();
-            d.enable().unwrap();
-            d
-        };
+        *invalid_tile_override::HOOK.lock().unwrap() = Some(hook_add_invalid_tile);
         let d_removed_zoo_doo = unsafe {
             let d = GenericDetour::new(ZTGAMEMGR_REMOVED_ZOO_DOO.original(), detour_removed_zoo_doo).unwrap();
             d.enable().unwrap();
@@ -439,7 +434,6 @@ impl TestEnv {
             _game_installed: game_installed,
             lcg_saved,
             easter_egg_saved,
-            _d_add_invalid_tile: d_add_invalid_tile,
             _d_removed_zoo_doo: d_removed_zoo_doo,
             _d_format_double: d_format_double,
             world_mgr,
@@ -474,6 +468,7 @@ impl Drop for TestEnv {
         *set_bs_override::HOOK.lock().unwrap() = None;
         *ztanimal_intercept::SET_MAX_HEALTH.lock().unwrap() = None;
         *ztgoaltankupkeep_intercept::ADD_INVALID_ENTITY.lock().unwrap() = None;
+        *invalid_tile_override::HOOK.lock().unwrap() = None;
         save_to_memory::<u32>(base() + RVA_LCG_STATE, self.lcg_saved);
         save_to_memory::<u8>(base() + RVA_HEAL_MORPH_EASTER_EGG, self.easter_egg_saved);
         *state() = None;

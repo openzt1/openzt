@@ -10,6 +10,7 @@
 //! `findFenceToFix` skips a fence without a tile or neighbour, and `fixFence` passes a missing neighbour on to
 //! `fixFenceOnTile`, which ignores it.
 
+use crate::ztstaff::ZTStaff;
 use std::ffi::c_void;
 
 use openzt_detour::{
@@ -38,7 +39,6 @@ use openzt_detour::{
             FINISH_TASK as ZTMAINT_FINISH_TASK, FIND_FENCE_TO_FIX_ON_TILE as ZTMAINT_FIND_FENCE_TO_FIX_ON_TILE,
             GET_FENCE_LIST as ZTMAINT_GET_FENCE_LIST, IS_TARGETED as ZTMAINT_IS_TARGETED,
         },
-        ztstaff::ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE,
     },
 };
 use openzt_detour_macro::detour_mod;
@@ -238,9 +238,7 @@ impl GoToFenceGoal {
                     }
                     destination = path_tile;
                 } else {
-                    let _ = unsafe {
-                        ZTSTAFF_ADD_INVALID_TILE.hooked()(maint as *const u32, target_tile as *const u32)
-                    };
+                    ZTStaff(maint).add_invalid_tile(target_tile);
                     moving = false;
                 }
             } else {
@@ -344,7 +342,7 @@ impl GoToFenceGoal {
         if best_tile != 0
             && !unsafe { BFUNIT_GET_PATH_TILE.hooked()(maint as *const u32, best_tile as *const u32, false) }
         {
-            let _ = unsafe { ZTSTAFF_ADD_INVALID_TILE.hooked()(maint as *const u32, best_tile as *const u32) };
+            ZTStaff(maint).add_invalid_tile(best_tile);
             best_tile = 0;
         }
         best_tile

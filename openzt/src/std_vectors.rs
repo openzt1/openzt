@@ -11,7 +11,10 @@
 //!   assignment `0x00401718` and element destructors `0x00404f42` / `0x00422b05`)
 //! - `vector<BFEvent>` (28 bytes): allocate-and-copy `0x00602c8b`
 //! - a 20-byte element with a buffer of its own: destructor `0x00500eb1`, vector buffer release `0x0040dce2`
-//! - `insert(position, n, value)` filling spare capacity or reallocating: 1-byte `0x004128c5`, 4-byte `0x0040e344`
+//! - `insert(position, n, value)` filling spare capacity or reallocating: 1-byte `0x004128c5`, 4-byte `0x0040e344` /
+//!   `0x004bbea9`
+//! - `vector<int>::resize(n, value)` `0x004bb471`
+//! - `vector` of 3-byte elements: the reallocating `insert(position, n, value)` `0x004c1ed6`
 //! - `vector<ZTTankWallDrawRecord>` (16 bytes): element copy `0x0044ad3b`, `push_back` `0x0044af96`
 //! - `vector<ZTBuilding::Slot>` (36 bytes): element copy constructor `0x00451fb3`, reallocating insert `0x004513c7`
 //! - `vector<ZTHabitatCell>` (40 bytes): `resize` `0x004c85da`, with its reallocating insert `0x004c8c76` and placement
@@ -86,6 +89,7 @@ use openzt_detour::generated::{
     ztmegatile::DESTRUCTOR as MEGATILE_DESTRUCT,
     zttankwalldrawrecord::COPY as RECORD_COPY,
 };
+use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -97,6 +101,14 @@ use crate::{
     ztbuilding::ZTBuildingSlot,
 };
 
+/// `vector<byte[3]>::_Insert_n(this, position, value, count)`, which only ever reallocates. No `generated.rs` entry.
+pub(crate) const BYTE3_INSERT_N: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u8, *const u8, u32)> = FunctionDef::new(0x004c_1ed6);
+/// The second instantiation of `vector<uint>::insert(position, n, value)`. No `generated.rs` entry.
+pub(crate) const WORD_INSERT_N_4BBEA9: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32, *const u32)> = FunctionDef::new(0x004b_bea9);
+/// `vector<int>::resize(n, value)`. No `generated.rs` entry.
+pub(crate) const WORD_RESIZE: FunctionDef<unsafe extern "thiscall" fn(*const u32, u32, *const u32)> = FunctionDef::new(0x004b_b471);
+
+pub(crate) const BYTE3_SIZE: u32 = 3;
 pub(crate) const WORD_SIZE: u32 = 4;
 pub(crate) const MIXER_LINK_SIZE: u32 = 0xc;
 /// An element with a buffer of its own ([`destroy_element_20`]).
@@ -190,6 +202,7 @@ struct Element {
 }
 
 const BYTE: Element = Element { size: 1, construct: byte_construct, destroy: None };
+const BYTE3: Element = Element { size: BYTE3_SIZE, construct: byte3_construct, destroy: None };
 const WORD: Element = Element { size: WORD_SIZE, construct: word_construct, destroy: None };
 const RECORD: Element = Element { size: RECORD_SIZE, construct: record_construct, destroy: None };
 const SLOT: Element = Element { size: SLOT_SIZE, construct: slot_construct, destroy: Some(slot_destroy) };
@@ -201,6 +214,12 @@ const MEGATILE_COLUMN: Element = Element { size: MEGATILE_COLUMN_SIZE, construct
 fn byte_construct(destination: u32, source: u32) {
     if destination != 0 {
         save_to_memory(destination, get_from_memory::<u8>(source));
+    }
+}
+
+fn byte3_construct(destination: u32, source: u32) {
+    if destination != 0 {
+        save_to_memory(destination, get_from_memory::<[u8; 3]>(source));
     }
 }
 
@@ -361,6 +380,23 @@ pub(crate) fn word_insert_fill(vector: u32, position: u32, value: u32, count: u3
 /// of `size + max(size, count)` elements.
 pub(crate) fn word_insert_n(vector: u32, position: u32, value: u32, count: u32) {
     reallocate_insert(&WORD, vector, position, value, count);
+}
+
+/// `resize(count, *value)` over 4-byte elements: a shorter `count` pulls the end back, a longer one appends copies.
+pub(crate) fn word_resize(vector: u32, count: u32, value: u32) {
+    let begin: u32 = get_from_memory(vector);
+    let end: u32 = get_from_memory(vector + 4);
+    let size = element_count(&WORD, begin, end);
+    if count < size {
+        save_to_memory(vector + 4, begin.wrapping_add(count * WORD_SIZE));
+    } else {
+        word_insert_fill(vector, end, value, count - size);
+    }
+}
+
+/// `insert(position, count, *value)` over 3-byte elements: always moves the elements to a new buffer.
+pub(crate) fn byte3_insert_n(vector: u32, position: u32, value: u32, count: u32) {
+    reallocate_insert(&BYTE3, vector, position, value, count);
 }
 
 /// `vector<ZTTankWallDrawRecord>::push_back(*value)`.
@@ -1114,6 +1150,21 @@ mod detours {
     #[detour(WORD_INSERT_FILL)]
     unsafe extern "thiscall" fn word_insert_fill_detour(this: *const u32, position: *const u32, count: *const u32, value: *const u32) {
         word_insert_fill(this as u32, position as u32, value as u32, count as u32);
+    }
+
+    #[detour(BYTE3_INSERT_N)]
+    unsafe extern "thiscall" fn byte3_insert_n_detour(this: *const u32, position: *const u8, value: *const u8, count: u32) {
+        byte3_insert_n(this as u32, position as u32, value as u32, count);
+    }
+
+    #[detour(WORD_INSERT_N_4BBEA9)]
+    unsafe extern "thiscall" fn word_insert_n_4bbea9_detour(this: *const u32, position: *const u32, count: u32, value: *const u32) {
+        word_insert_fill(this as u32, position as u32, value as u32, count);
+    }
+
+    #[detour(WORD_RESIZE)]
+    unsafe extern "thiscall" fn word_resize_detour(this: *const u32, count: u32, value: *const u32) {
+        word_resize(this as u32, count, value as u32);
     }
 
     #[detour(RECORD_COPY)]

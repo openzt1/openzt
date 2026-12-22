@@ -21,6 +21,7 @@ use openzt_detour::generated::{
         UPDATE_STATUS_VARIABLES,
     },
     zthabitat::GET_ALL_ANIMALS,
+    ztworldmgr::GET_BUILDING_LIST,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -31,7 +32,8 @@ use super::{
 use crate::{
     bfunit::BFUnit,
     globals::{get_module_base, globals},
-    util::{get_from_memory, low_byte_bool, position_in_tile_xy, position_in_tile_z},
+    util::{get_from_memory, low_byte_bool, position_in_tile_xy, position_in_tile_z, save_to_memory},
+    vanilla_list,
     zthabitat::{
         next_game_random,
         viewing_area::{recalculate_characteristics as recalculate_viewing_area, recalculate_observable_area},
@@ -400,7 +402,7 @@ impl ZTGuest {
             self.take_building_position(found);
         } else {
             let mut random: i32 = 0;
-            unsafe { PICK_RANDOM_BUILDING_OF_TYPE.hooked()(name_address, &mut random as *mut i32 as *const i32) };
+            pick_random_building_of_type(name_address as u32, &mut random as *mut i32 as u32);
             if random != 0 {
                 self.thought(0x2803, random as u32);
             } else {
@@ -952,32 +954,31 @@ impl ZTGuest {
     }
 
     /// `ZTGuest::fCrowdDensity` (`0x00425f6a`): the viewing area's `+0x54` count over its `+0x40..+0x44` vector length,
-    /// scaled and truncated to a 64-bit result (the x87 `FISTP` truncation, so an out-of-range value is `i64::MIN`).
-    /// Callers read the low dword. The vector length is read before the dirty characteristics are recalculated, as
-    /// vanilla does. `None` when there is no viewing area or the length equals the guard constant (`DAT_00630d5c`):
-    /// vanilla then returns whatever `__ftol` and a CRT helper leave in `EDX:EAX`, which the detour leaves to the real
-    /// body.
-    pub fn crowd_density(self) -> Option<i64> {
+    /// scaled and truncated to a 64-bit result. Callers read the low dword. The vector length is read before the dirty
+    /// characteristics are recalculated, as vanilla does. `0` when there is no viewing area or the length equals the
+    /// guard constant (`DAT_00630d5c`).
+    pub fn crowd_density(self) -> i64 {
         #[cfg(feature = "reimplementation-tests")]
         {
             if let Some(answer) = super::check_overrides::CROWD_DENSITY.lock().ok().and_then(|hook| *hook).and_then(|hook| hook(self.0)) {
-                return Some(answer);
+                return answer;
             }
         }
         let area = self.viewing_area();
         if area == 0 {
-            return None;
+            return 0;
         }
         let length = get_from_memory::<u32>(area + viewing_area_fields::CROWD_VECTOR_END).wrapping_sub(get_from_memory::<u32>(area + viewing_area_fields::CROWD_VECTOR_BEGIN));
         let slots = (length as i32 >> 2) as f32;
         if get_from_memory::<u8>(area + viewing_area_fields::CHARACTERISTICS_DIRTY) != 0 {
             recalculate_viewing_area(area);
         }
-        if slots == get_from_memory::<f32>(base() + CROWD_GUARD_RVA) {
-            return None;
+        let guard = get_from_memory::<f32>(base() + CROWD_GUARD_RVA);
+        if slots == guard || guard.is_nan() {
+            return 0;
         }
-        let scaled = (get_from_memory::<i32>(area + viewing_area_fields::CROWD_COUNT) as f64 / slots as f64) * get_from_memory::<f32>(base() + CROWD_SCALE_RVA) as f64;
-        Some(if scaled.is_nan() || scaled >= -(i64::MIN as f64) || scaled < i64::MIN as f64 { i64::MIN } else { scaled as i64 })
+        let count: i32 = get_from_memory(area + viewing_area_fields::CROWD_COUNT);
+        crowd_percentage(count, slots, get_from_memory(base() + CROWD_SCALE_RVA))
     }
 
     /// `ZTGuest::findAnimalByHappiness` (`0x00426049`): an animal of the viewing area's habitat whose happiness lies in
@@ -1042,6 +1043,65 @@ impl ZTGuest {
         }
         false
     }
+}
+
+/// `ZTGuest::pickRandomBuildingOfType` (`0x004fb995`): writes to `out` one of the world's buildings that satisfy the
+/// need string at `name`, chosen by one draw of the game RNG. With none, no draw is made and `out` is left alone.
+pub(crate) fn pick_random_building_of_type(name: u32, out: u32) {
+    #[cfg(feature = "reimplementation-tests")]
+    {
+        let hook = *super::check_overrides::PICK_RANDOM_BUILDING.lock().unwrap();
+        if hook.is_some_and(|hook| hook(name, out)) {
+            return;
+        }
+    }
+    let mut list = 0u32;
+    let list_address = &mut list as *mut u32 as u32;
+    vanilla_list::construct(list_address, vanilla_list::WORD_NODE_SIZE);
+    let world = globals().ztworldmgr_ptr() as u32;
+    unsafe { GET_BUILDING_LIST.hooked()(world as *const u32, name as *const i32, list_address as *const i32) };
+    let sentinel: u32 = get_from_memory(list_address);
+    let buildings = vanilla_list::nodes(sentinel).count() as u32;
+    if buildings != 0 {
+        let draw = next_game_random() % buildings;
+        if let Some(node) = vanilla_list::nodes(sentinel).nth(draw as usize) {
+            save_to_memory::<u32>(out, vanilla_list::value(node));
+        }
+    }
+    vanilla_list::destroy(list_address, vanilla_list::WORD_NODE_SIZE);
+}
+
+/// `count / slots * scale` as vanilla computes it: on the x87 stack at the game's precision, then `FISTP qword` with
+/// truncation.
+fn crowd_percentage(count: i32, slots: f32, scale: f32) -> i64 {
+    #[repr(C)]
+    struct Operands {
+        result: i64,
+        count: i32,
+        slots: f32,
+        scale: f32,
+        saved: u16,
+        truncating: u16,
+    }
+    let mut operands = Operands { result: 0, count, slots, scale, saved: 0, truncating: 0 };
+    unsafe {
+        std::arch::asm!(
+            "fild dword ptr [{operands} + 8]",
+            "fdiv dword ptr [{operands} + 12]",
+            "fmul dword ptr [{operands} + 16]",
+            "fnstcw word ptr [{operands} + 20]",
+            "mov {word:x}, word ptr [{operands} + 20]",
+            "or {word:x}, 0x0c00",
+            "mov word ptr [{operands} + 22], {word:x}",
+            "fldcw word ptr [{operands} + 22]",
+            "fistp qword ptr [{operands}]",
+            "fldcw word ptr [{operands} + 20]",
+            operands = in(reg) &mut operands,
+            word = out(reg) _,
+            options(nostack),
+        );
+    }
+    operands.result
 }
 
 #[detour_mod]
@@ -1140,10 +1200,12 @@ mod detours {
 
     #[detour(F_CROWD_DENSITY)]
     unsafe extern "fastcall" fn crowd_density(this: *const c_void) -> i64 {
-        match ZTGuest(this as u32).crowd_density() {
-            Some(value) => value,
-            None => unsafe { F_CROWD_DENSITY_DETOUR.call(this) },
-        }
+        ZTGuest(this as u32).crowd_density()
+    }
+
+    #[detour(PICK_RANDOM_BUILDING_OF_TYPE)]
+    unsafe extern "stdcall" fn pick_random_building(name: *const i32, out: *const i32) {
+        super::pick_random_building_of_type(name as u32, out as u32);
     }
 
     #[detour(FIND_ANIMAL_BY_HAPPINESS)]
@@ -1227,6 +1289,9 @@ mod detours {
         pub(crate) fn different_species(this: u32) -> u32 {
             unsafe { super::F_DIFFERENT_SPECIES_DETOUR.call(this as *const std::ffi::c_void) }
         }
+        pub(crate) fn pick_random_building(name: u32, out: u32) {
+            unsafe { super::PICK_RANDOM_BUILDING_OF_TYPE_DETOUR.call(name as *const i32, out as *const i32) }
+        }
         pub(crate) fn crowd_density(this: u32) -> i64 {
             unsafe { super::F_CROWD_DENSITY_DETOUR.call(this as *const std::ffi::c_void) }
         }
@@ -1249,6 +1314,7 @@ pub fn init() {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     pub(crate) use super::detours::test_real as real;
+    pub(crate) use super::pick_random_building_of_type;
 
     pub fn detour_status() -> Vec<(&'static str, bool)> {
         super::detours::status()

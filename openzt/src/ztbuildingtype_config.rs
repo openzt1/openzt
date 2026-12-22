@@ -282,16 +282,12 @@ mod names {
     pub(super) const KEY_TITLE_RVA: u32 = 0x0023_f568;
 }
 
-/// `vector<u32>::_Insert_n(this, position, count, &value)` (`0x4bbea9`, thiscall, `RET 0xc`).
-const WORD_VECTOR_INSERT_N_ADDRESS: u32 = 0x004b_bea9;
 /// `vector<int[3]>::resize(this, count, &fill)` (`0x4c16bb`, thiscall, `RET 8`).
 const POSITION_VECTOR_RESIZE_ADDRESS: u32 = 0x004c_16bb;
 /// `vector<vector<byte[3]>>::resize(this, count, &fill)` (`0x4c1d0c`, thiscall, `RET 8`).
 const COLOR_LIST_RESIZE_ADDRESS: u32 = 0x004c_1d0c;
 /// `vector<byte>::resize(this, count, &fill)` (`0x4c200c`, thiscall, `RET 8`).
 const BYTE_VECTOR_RESIZE_ADDRESS: u32 = 0x004c_200c;
-/// `vector<byte[3]>::_Insert_n(this, position, &value, count)` (`0x4c1ed6`, thiscall, `RET 0xc`).
-const BYTE3_VECTOR_INSERT_N_ADDRESS: u32 = 0x004c_1ed6;
 
 fn read_u8(address: u32) -> u8 {
     get_from_memory::<u8>(address)
@@ -614,7 +610,6 @@ unsafe fn load_draw_slots(config: u32, slot: u32, draw_section: u32) {
         if names_begin == 0 || names_end <= names_begin {
             return;
         }
-        let insert_n: unsafe extern "thiscall" fn(u32, u32, u32, *const u32) = function_at(WORD_VECTOR_INSERT_N_ADDRESS);
         for (order_index, name_slot) in (names_begin..names_end).step_by(4).enumerate().take(DRAW_ORDER_COUNT) {
             let order = int_list(config, read_u32(name_slot), rva(names::KEY_DRAW_ORDER_RVA));
             let vector = slot + SLOT_DRAW_ORDERS + order_index as u32 * POSITION_SIZE;
@@ -624,7 +619,7 @@ unsafe fn load_draw_slots(config: u32, slot: u32, draw_section: u32) {
                 std_vectors::word_erase(vector, read_u32(vector) + wanted * 4, read_u32(vector + 4));
             } else {
                 let zero = 0u32;
-                insert_n(vector, read_u32(vector + 4), wanted - current, &zero);
+                std_vectors::word_insert_fill(vector, read_u32(vector + 4), &zero as *const u32 as u32, wanted - current);
             }
             for word in 0..wanted {
                 save_to_memory::<i32>(read_u32(vector) + word * 4, list_word(&order, word));
@@ -858,11 +853,10 @@ pub(crate) unsafe fn load_characteristics_noargs(this: u32) -> bool {
 
 /// Appends one RGB triple to the `vector<byte[3]>` at `vector`: stored in place when there is room, otherwise through
 /// vanilla's grow-and-insert.
-unsafe fn push_color(vector: u32, color: [u8; 3]) {
+fn push_color(vector: u32, color: [u8; 3]) {
     let (end, capacity) = (read_u32(vector + 4), read_u32(vector + 8));
     if end == capacity {
-        let insert: unsafe extern "thiscall" fn(u32, u32, *const u8, u32) = unsafe { function_at(BYTE3_VECTOR_INSERT_N_ADDRESS) };
-        unsafe { insert(vector, end, color.as_ptr(), 1) };
+        std_vectors::byte3_insert_n(vector, end, color.as_ptr() as u32, 1);
     } else {
         for (index, byte) in color.into_iter().enumerate() {
             save_to_memory::<u8>(end + index as u32, byte);

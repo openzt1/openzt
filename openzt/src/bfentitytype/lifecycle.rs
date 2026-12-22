@@ -28,7 +28,6 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    ai_cls_0x404fd6::TREE_CLEAR_0X401E85,
     bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, RELEASE as CONFIG_RELEASE},
     bfentitytype::{CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, SET_SUBTYPE, SET_TYPE},
     msvc_std_basic_string::{APPEND_RANGE, BASIC_STRING_4},
@@ -247,7 +246,7 @@ pub(crate) unsafe fn destroy(this: u32) {
 
         for config in [SECOND_CONFIG_FILE, TYPE_CONFIG_FILE] {
             config_release(this + config);
-            TREE_CLEAR_0X401E85.original()((this + config) as *const u32);
+            crate::bfconfigfile::clear_sections(this + config);
             return_head_node(read(this + config), CONFIG_NODE_FREELIST_RVA);
         }
 

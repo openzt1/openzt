@@ -610,3 +610,104 @@ pub(crate) fn run_app_config_lookups_live_test(failure_log: &mut Option<std::fs:
         failure_log,
     )
 }
+
+/// The blocks of a parsed config that clearing its section map releases: each section node, its key map's head, each
+/// key node and each pooled value buffer, in map order, with the size each goes back under.
+fn config_blocks(config: u32) -> Vec<(u32, u32)> {
+    let mut blocks = Vec::new();
+    for section in walk_nodes(get_from_memory(config)) {
+        let keys: u32 = get_from_memory(section + 0x14);
+        blocks.push((section, bfconfigfile::TREE_NODE_SIZE));
+        blocks.push((keys, bfconfigfile::TREE_NODE_SIZE));
+        for key in walk_nodes(keys) {
+            blocks.push((key, bfconfigfile::TREE_NODE_SIZE));
+            let (begin, capacity_end): (u32, u32) = (get_from_memory(key + 0x14), get_from_memory(key + 0x1c));
+            if begin != 0 && capacity_end - begin <= vanilla_pool::SMALL_BLOCK_LIMIT {
+                blocks.push((begin, capacity_end - begin));
+            }
+        }
+    }
+    blocks
+}
+
+/// For each size class the blocks use, the order its freelist now hands them back in, as indices into `blocks`.
+fn freed_order(blocks: &[(u32, u32)]) -> Vec<(u32, Vec<usize>)> {
+    let classes: BTreeSet<u32> = blocks.iter().map(|&(_, size)| (size - 1) >> 3).collect();
+    classes
+        .into_iter()
+        .map(|class| {
+            let mut order = Vec::new();
+            let mut node: u32 = get_from_memory(base() + FREELIST_TABLE_RVA + class * 4);
+            while node != 0 && order.len() < blocks.len() {
+                let Some(index) = blocks.iter().position(|&(block, size)| block == node && (size - 1) >> 3 == class) else {
+                    break;
+                };
+                order.push(index);
+                node = get_from_memory(node);
+            }
+            (class, order)
+        })
+        .collect()
+}
+
+/// `BFCONFIGFILE_CLEAR_SECTIONS`: `clear` of a parsed config's section map releases the same blocks in the same order
+/// for vanilla's body, the port and the hooked address, and leaves the same empty head. The subtree erase is also run
+/// on its own over the root.
+pub(crate) fn run_bfconfigfile_clear_sections_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{ai_cls_0x404fd6::TREE_CLEAR_0X401E85, msvc_std_tree32::ERASE_SUBTREE_0X40A959};
+
+    let test_name = "BFCONFIGFILE_CLEAR_SECTIONS";
+    let mut failures: Vec<String> = Vec::new();
+    let long_list: String = (0..40).map(|index| format!("many = v{index}\r\n")).collect();
+    let mut texts = vec!["[only]\r\nk = v\r\n".to_string(), format!("{CONFIG_TEXT}[long]\r\n{long_list}")];
+    texts.push((0..12).map(|section| format!("[s{section}]\r\n{}", (0..section).map(|key| format!("k{key} = a\r\n").repeat(1 + key % 3)).collect::<String>())).collect());
+    let mut cases = 0;
+    for (number, text) in texts.iter().enumerate() {
+        let synthetic = SyntheticConfig::new(text);
+        for erase_only in [false, true] {
+            let mut outcomes = Vec::new();
+            for pole in [Pole::Vanilla, Pole::Port, Pole::Hooked] {
+                let config = unsafe { ScratchConfig::new_empty() };
+                unsafe { config.release() };
+                if !unsafe { synthetic.attempt_into(config.address()) } {
+                    failures.push(format!("config {number}: BFConfigFile::attempt failed"));
+                    unsafe { config.tear_down() };
+                    continue;
+                }
+                let this = config.address();
+                let blocks = config_blocks(this);
+                let head: u32 = get_from_memory(this);
+                if erase_only {
+                    let root: u32 = get_from_memory(head + 4);
+                    match pole {
+                        Pole::Vanilla => unsafe { ERASE_SUBTREE_0X40A959.vanilla()(this as *const u32, root as *const std::ffi::c_void) },
+                        Pole::Port => bfconfigfile::erase_section_subtree(root),
+                        Pole::Hooked => unsafe { ERASE_SUBTREE_0X40A959.hooked()(this as *const u32, root as *const std::ffi::c_void) },
+                    }
+                    save_to_memory(head + 4, 0u32);
+                    save_to_memory(head + 8, head);
+                    save_to_memory(head + 0xc, head);
+                    save_to_memory(this + 4, 0u32);
+                } else {
+                    match pole {
+                        Pole::Vanilla => unsafe { TREE_CLEAR_0X401E85.vanilla()(this as *const u32) },
+                        Pole::Port => bfconfigfile::clear_sections(this),
+                        Pole::Hooked => unsafe { TREE_CLEAR_0X401E85.hooked()(this as *const u32) },
+                    }
+                }
+                let emptied = [get_from_memory::<u32>(head + 4) == 0, get_from_memory::<u32>(head + 8) == head, get_from_memory::<u32>(head + 0xc) == head];
+                outcomes.push((freed_order(&blocks), emptied, get_from_memory::<u32>(this + 4), blocks.len()));
+                unsafe { config.tear_down() };
+            }
+            if outcomes.len() == 3 {
+                let released: usize = outcomes[0].0.iter().map(|(_, order)| order.len()).sum();
+                if released != outcomes[0].3 || outcomes[0] != outcomes[1] || outcomes[0] != outcomes[2] {
+                    failures.push(format!("config {number} erase_only {erase_only}: real {:?}, port {:?}, hooked {:?}", outcomes[0], outcomes[1], outcomes[2]));
+                }
+                cases += 1;
+            }
+        }
+    }
+    failures.truncate(MAX_FAILURES);
+    finish_test(&format!("{test_name} ({cases} cases)"), failures, failure_log)
+}

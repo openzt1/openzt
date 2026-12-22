@@ -7,6 +7,7 @@
 //! `0x00633c34`), so each class keeps its layout and the Rust bodies run in place. All four cache the owning
 //! `ZTKeeper*` at `+0x14` (`0` unless the unit passes `isCastClass(CAST_ZTKeeper)`).
 
+use crate::ztstaff::ZTStaff;
 use crate::game_rand::rand;
 use std::ffi::c_void;
 
@@ -48,7 +49,6 @@ use openzt_detour::{
             GET_NEAREST_SICK_ANIMAL as ZTHABITAT_GET_NEAREST_SICK_ANIMAL,
             SET_DIRTY_CHARACTERISTICS as ZTHABITAT_SET_DIRTY_CHARACTERISTICS,
         },
-        ztstaff::ADD_INVALID_TILE as ZTSTAFF_ADD_INVALID_TILE,
     },
 };
 use openzt_detour_macro::detour_mod;
@@ -600,7 +600,7 @@ impl CleanDirtGoal {
         }
 
         // Vanilla builds and passes the stripped debug string "Couldn't reach dirt to clean" to ::nullsub.
-        let _ = unsafe { ZTSTAFF_ADD_INVALID_TILE.hooked()(keeper as *const u32, dirt_tile as *const u32) };
+        ZTStaff(keeper).add_invalid_tile(dirt_tile);
         keeper_set_goal_tile(keeper, 0, 1);
         self.as_bf_goal().virtual_clear();
         display_cannot_reach_message(keeper, dirt);

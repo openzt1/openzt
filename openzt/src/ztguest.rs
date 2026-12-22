@@ -79,6 +79,8 @@ pub(crate) mod check_overrides {
     pub type AreaQuery = fn(this: u32) -> Option<u32>;
     pub type FindAnimal = fn(this: u32, low: i32, high: i32) -> Option<u32>;
     pub type CrowdDensity = fn(this: u32) -> Option<i64>;
+    /// `pickRandomBuildingOfType(name, out)`; `true` when the hook answered.
+    pub type PickRandomBuilding = fn(name: u32, out: u32) -> bool;
 
     pub static FIND_VIEWING_AREA: Mutex<Option<FindViewingArea>> = Mutex::new(None);
     pub static ANIMAL_HAPPY: Mutex<Option<AnimalHappy>> = Mutex::new(None);
@@ -88,6 +90,7 @@ pub(crate) mod check_overrides {
     pub static DIFFERENT_SPECIES: Mutex<Option<AreaQuery>> = Mutex::new(None);
     pub static FIND_ANIMAL: Mutex<Option<FindAnimal>> = Mutex::new(None);
     pub static CROWD_DENSITY: Mutex<Option<CrowdDensity>> = Mutex::new(None);
+    pub static PICK_RANDOM_BUILDING: Mutex<Option<PickRandomBuilding>> = Mutex::new(None);
 }
 
 /// `ZTGuestType::createEntity` allocates this many bytes.
@@ -1916,6 +1919,7 @@ pub(crate) mod live_support {
 
     pub(crate) use super::detours::test_real as real;
     pub(crate) use super::checks::live_support::real as checks_real;
+    pub(crate) use super::checks::live_support::pick_random_building_of_type as checks_pick_random_building;
     pub(crate) use super::goals::live_support::real as goals_real;
     pub(crate) use super::goals::overrides as goals_overrides;
     pub(crate) use super::check_overrides;

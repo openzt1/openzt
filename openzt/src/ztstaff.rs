@@ -23,7 +23,7 @@ use openzt_detour::generated::{
     standalone::OPERATOR_DELETE,
     zthabitat::{GET_GATE_TILE_IN, GET_GATE_TILE_OUT, GET_GATE_TILE_PASS_OUT},
     ztstaff::{
-        ADD_TO_MAP, ASSIGN_HABITAT, CLEAR_ASSIGNED_HABITATS, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, DO_CONDITIONALS, DONE_CAPTURE, DROP, FENCES_OK,
+        ADD_INVALID_TILE, ADD_TO_MAP, ASSIGN_HABITAT, CLEAR_ASSIGNED_HABITATS, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, DO_CONDITIONALS, DONE_CAPTURE, DROP, FENCES_OK,
         FOUND_ESCAPED_ANIMAL, GET_ASSIGNED_HABITAT, GET_MONTHLY_COST, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST, INIT_AFTER_LOAD, INIT_STATUS_VARS,
         IS_HABITAT_ASSIGNED, LOAD, PICK_RANDOM_DEST, REASSIGN_HABITATS, REMOVE_ASSIGNED_HABITAT, REMOVE_ASSIGNED_HABITAT_AT, REMOVE_FROM_MAP, SAVE,
         SET_TARGET_TILE,
@@ -250,6 +250,20 @@ impl ZTStaff {
     pub fn drop_staff(self) {
         self.write(staff_offsets::SKIP_ENTITIES_END, self.read::<u32>(staff_offsets::SKIP_ENTITIES_BEGIN));
         self.write(staff_offsets::SKIP_TILES_END, self.read::<u32>(staff_offsets::SKIP_TILES_BEGIN));
+    }
+
+    /// `ZTStaff::addInvalidTile` (`0x004a97ed`): appends `tile` to the tiles the unit skips. Always succeeds.
+    pub fn add_invalid_tile(self, tile: u32) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(answer) = live_support::invalid_tile_override::intercept(self.0, tile) {
+            return answer;
+        }
+        vanilla_vector::push_word(self.0 + staff_offsets::SKIP_TILES_BEGIN, tile, |begin, byte_capacity| {
+            if begin != 0 {
+                unsafe { POOLALLOC_DEALLOCATE.original()(begin as *const u32, byte_capacity) };
+            }
+        });
+        true
     }
 
     /// `ZTStaff::doneCapture` (`0x0050d3e0`): releases the escaped animal being chased (its capturing-staff field is
@@ -691,6 +705,11 @@ fn is_gate(fence: u32) -> bool {
 mod staff_detours {
     use super::*;
 
+    #[detour(ADD_INVALID_TILE)]
+    unsafe extern "thiscall" fn add_invalid_tile(this: *const u32, tile: *const u32) -> u32 {
+        u32::from(ZTStaff(this as u32).add_invalid_tile(tile as u32))
+    }
+
     #[detour(IS_HABITAT_ASSIGNED)]
     unsafe extern "thiscall" fn is_habitat_assigned(this: *const u32, habitat: *const u32) -> bool {
         ZTStaff(this as u32).is_habitat_assigned(habitat as u32)
@@ -830,6 +849,10 @@ mod staff_detours {
     /// Live-test access to the real vanilla bodies.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        pub(crate) fn add_invalid_tile(this: u32, tile: u32) -> u32 {
+            unsafe { super::ADD_INVALID_TILE_DETOUR.call(this as *const u32, tile as *const u32) }
+        }
+
         pub(crate) fn is_habitat_assigned(this: u32, habitat: u32) -> bool {
             unsafe { super::IS_HABITAT_ASSIGNED_DETOUR.call(this as *const u32, habitat as *const u32) }
         }
@@ -982,6 +1005,20 @@ pub(crate) mod live_support {
     }
 
     pub(crate) use super::staff_detours::test_real as real;
+
+    /// Stands in for `ZTStaff::add_invalid_tile` while set.
+    pub(crate) mod invalid_tile_override {
+        use std::sync::Mutex;
+
+        pub(crate) type Hook = fn(staff: u32, tile: u32) -> bool;
+
+        pub(crate) static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
+
+        pub(in crate::ztstaff) fn intercept(staff: u32, tile: u32) -> Option<bool> {
+            let hook = *HOOK.lock().unwrap();
+            hook.map(|hook| hook(staff, tile))
+        }
+    }
 
     /// While active, `ZTStaff::do_conditionals` only counts its calls: the subclasses' conditionals end in it, and
     /// running it over a bare fixture reaches live-game state the fixture does not have.
