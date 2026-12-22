@@ -641,7 +641,7 @@ pub(crate) fn map_copy_construct(map: u32, source: u32) {
     save_to_memory(map + 4, 0u32);
     save_to_memory(map + 8, get_from_memory::<u8>(source + 8));
     save_to_memory(head, 0u8);
-    rb_map_copy_tree(map, source);
+    rb_map_copy_tree(map, source, MAP_NODE_SIZE);
     save_to_memory(map + 4, get_from_memory::<u32>(source + 4));
 }
 
@@ -653,7 +653,7 @@ fn map_assign(map: u32, source: u32) {
     rb_tree_clear(map, MAP_NODE_SIZE);
     save_to_memory(map + 4, 0u32);
     save_to_memory(map + 8, get_from_memory::<u8>(source + 8));
-    if rb_map_copy_tree(map, source) {
+    if rb_map_copy_tree(map, source, MAP_NODE_SIZE) {
         save_to_memory(map + 4, get_from_memory::<u32>(source + 4));
     }
 }
@@ -866,7 +866,7 @@ mod detours {
 
     #[detour(MAP_COPY)]
     unsafe extern "thiscall" fn map_copy_detour(_this: *const c_void, source: u32, parent: u32) -> *const u32 {
-        rb_map_copy_subtree(source, parent) as *const u32
+        rb_map_copy_subtree(source, parent, MAP_NODE_SIZE) as *const u32
     }
 
     #[detour(MAP_CLEAR)]

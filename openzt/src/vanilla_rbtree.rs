@@ -459,6 +459,13 @@ pub fn rb_int_map_find(container: u32, key: i32) -> Option<u32> {
 /// the node for the signed key, inserting a zero-valued node from `PoolAlloc` when absent. Keys order as signed ints, as
 /// `std::less<int>` does; [`rb_map_find_or_insert`] orders unsigned (pointer keys).
 pub fn rb_int_map_find_or_insert(container: u32, key: i32) -> u32 {
+    rb_int_map_insert(container, key, 0)
+}
+
+/// `map<int, T>::insert({key, value})` over `0x18`-byte nodes: the node already holding `key`, else a new one holding the
+/// pair. Stands for vanilla's hinted insert too (`0x00409fa1`): a new unique key has one leaf position and an existing one
+/// is returned as it is, so the hint never changes the tree.
+pub fn rb_int_map_insert(container: u32, key: i32, value: u32) -> u32 {
     let head: u32 = get_from_memory(container);
     let candidate = rb_lower_bound_int(container, key);
     if candidate != head && key >= rb_key(candidate) as i32 {
@@ -473,7 +480,7 @@ pub fn rb_int_map_find_or_insert(container: u32, key: i32) -> u32 {
     let go_left = parent == head || key < rb_key(parent) as i32;
     rb_insert_node_with(container, parent, MAP_NODE_SIZE, go_left, |node| {
         save_to_memory(node + 0x10, key as u32);
-        save_to_memory(node + 0x14, 0u32);
+        save_to_memory(node + 0x14, value);
     })
 }
 
@@ -595,33 +602,34 @@ pub fn rb_tree_destroy(container: u32, node_size: u32) {
     }
 }
 
-/// Allocates a copy of a [`MAP_NODE_SIZE`] node's colour, key and value, with no children. The parent is not set.
-fn rb_copy_node(source: u32) -> u32 {
-    let node = alloc_node(MAP_NODE_SIZE);
-    save_to_memory(node + 0x10, get_from_memory::<u32>(source + 0x10));
-    save_to_memory(node + 0x14, get_from_memory::<u32>(source + 0x14));
+/// Allocates a copy of a node's colour and payload (`+0x10` onwards), with no children. The parent is not set.
+fn rb_copy_node(source: u32, node_size: u32) -> u32 {
+    let node = alloc_node(node_size);
+    for offset in (0x10..node_size).step_by(4) {
+        save_to_memory(node + offset, get_from_memory::<u32>(source + offset));
+    }
     save_to_memory(node, rb_color(source));
     save_to_memory(node + 0x8, 0u32);
     save_to_memory(node + 0xc, 0u32);
     node
 }
 
-/// Copies the subtree of a map with [`MAP_NODE_SIZE`] nodes rooted at `source` and hangs it under `parent`
-/// (`0x00604f2d`): each right subtree recursively, then down the left spine. Returns the new root.
-pub fn rb_map_copy_subtree(source: u32, parent: u32) -> u32 {
-    let root = rb_copy_node(source);
+/// Copies the subtree of a map with `node_size`-byte nodes rooted at `source` and hangs it under `parent`
+/// (`0x00604f2d`, `0x0058cb06`): each right subtree recursively, then down the left spine. Returns the new root.
+pub fn rb_map_copy_subtree(source: u32, parent: u32, node_size: u32) -> u32 {
+    let root = rb_copy_node(source, node_size);
     save_to_memory(root + 0x4, parent);
     if rb_right(source) != 0 {
-        save_to_memory(root + 0xc, rb_map_copy_subtree(rb_right(source), root));
+        save_to_memory(root + 0xc, rb_map_copy_subtree(rb_right(source), root, node_size));
     }
     let mut tail = root;
     let mut source = rb_left(source);
     while source != 0 {
-        let node = rb_copy_node(source);
+        let node = rb_copy_node(source, node_size);
         save_to_memory(tail + 0x8, node);
         save_to_memory(node + 0x4, tail);
         if rb_right(source) != 0 {
-            save_to_memory(node + 0xc, rb_map_copy_subtree(rb_right(source), node));
+            save_to_memory(node + 0xc, rb_map_copy_subtree(rb_right(source), node, node_size));
         }
         tail = node;
         source = rb_left(source);
@@ -631,7 +639,7 @@ pub fn rb_map_copy_subtree(source: u32, parent: u32) -> u32 {
 
 /// Fills the empty map at `destination` with a copy of the tree of the map at `source` and links its head's root,
 /// leftmost and rightmost slots. The size word is left to the caller. Returns whether there was anything to copy.
-pub fn rb_map_copy_tree(destination: u32, source: u32) -> bool {
+pub fn rb_map_copy_tree(destination: u32, source: u32, node_size: u32) -> bool {
     let head: u32 = get_from_memory(destination);
     let source_root = rb_parent(get_from_memory(source));
     if source_root == 0 {
@@ -640,7 +648,7 @@ pub fn rb_map_copy_tree(destination: u32, source: u32) -> bool {
         save_to_memory(head + 0xc, head);
         return false;
     }
-    let root = rb_map_copy_subtree(source_root, head);
+    let root = rb_map_copy_subtree(source_root, head, node_size);
     save_to_memory(head + 0x4, root);
     let (mut leftmost, mut rightmost) = (root, root);
     while rb_left(leftmost) != 0 {
@@ -1198,7 +1206,7 @@ mod tests {
                 save_to_memory(rb_map_find_or_insert(source, 0x1000 + index * 4) + 0x14, index);
             }
             let copy = new_tree();
-            assert_eq!(rb_map_copy_tree(copy, source), count != 0);
+            assert_eq!(rb_map_copy_tree(copy, source, MAP_NODE_SIZE), count != 0);
             save_to_memory(copy + 4, count);
             check_tree(copy, &(0..count).map(|index| 0x1000 + index * 4).collect::<Vec<_>>());
             let shape = |container: u32| -> Vec<(u8, u32, u32)> {

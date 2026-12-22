@@ -203,7 +203,7 @@ mod std_containers;
 /// std_vectors module reimplements the `std::vector<T>` operations vanilla shares across its classes.
 mod std_vectors;
 
-/// std_trees module reimplements the `std::map`/`std::set` constructors, clears and destructors vanilla shares by node size.
+/// std_trees module reimplements the `std::map`/`std::set` constructors, clears, destructors, inserts and assignment vanilla shares by node size.
 mod std_trees;
 
 /// game_rand module reimplements the game's `rand`.

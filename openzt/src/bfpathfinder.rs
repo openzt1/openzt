@@ -278,9 +278,6 @@ const UNIT_START_DIRECTION: u32 = 0x12c;
 const UNIT_START_HEIGHT_STEP: u32 = 0x208;
 const UNIT_STATE: u32 = 0x1bc;
 
-/// `std::map<int, Node*>::insert(hint, pair)` (`0x0040a01d`, `RET 0xc`): writes the iterator of the new tree node to
-/// the first argument.
-
 fn node_f64(node: u32, field: u32) -> f64 {
     get_from_memory(node + field)
 }

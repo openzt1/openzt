@@ -23,7 +23,6 @@ use openzt_detour::{
         bfentity::{GET_GRID_POS, GET_INSIDE_POS},
         bfmap::{MOVE_ENTITY},
         bftile::{IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO},
-        msvc_std_dequegxmixerchain::CLEAR_0X41BF8F as MIXER_CHAIN_DEQUE_CLEAR,
         poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
         ztbuilding::{
             EXIT_VIA_EXIT, FIND_NEAREST_OPEN_SLOT, GET_SLOT_DRAW_LOC, GET_SLOT_ENTRANCES, GET_SLOT_EXIT, GET_SLOT_FACING,
@@ -38,6 +37,7 @@ use super::{
     ZTBuilding,
 };
 use crate::{
+    msvc_deque,
     bfentitytype::{ZTBuildingSlotType, ZTBuildingType},
     globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, save_to_memory, world_to_tile},
@@ -332,7 +332,7 @@ impl ZTBuilding {
         if cast(unit, UNIT_TAG_RVA) == 0 || self.entity_type() == 0 {
             return false;
         }
-        unsafe { MIXER_CHAIN_DEQUE_CLEAR.hooked()((unit + UNIT_MIXER_CHAINS) as *const u32) };
+        msvc_deque::clear_mixer_queue(unit + UNIT_MIXER_CHAINS);
         virtual_call!(unit, slots::STOP_EVERYTHING, 1, 1, 1);
         let mut exit = [0i32; 3];
         let valid = self.valid_exit(&mut exit, unit, slot);

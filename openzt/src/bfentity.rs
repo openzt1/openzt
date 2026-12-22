@@ -30,7 +30,6 @@ use openzt_detour::generated::{
     bfentity::{CLEAR_BS, CLEAR_QUEUE, CONSTRUCTOR, DESTRUCTOR_0, LOAD, SAVE, SET_BS, SET_BSNEW, SET_NAME, SET_QUEUED_CALL, SET_QUEUED_CALL_NEW},
     gxmixer::CONSTRUCTOR as GXMIXER_CONSTRUCTOR,
     standalone::CRT_ISMBCGRAPH,
-    msvc_std_dequegxmixerchain::DESTROY_RANGE_0X411CAD,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -38,7 +37,7 @@ use tracing::error;
 use crate::{
     bfbehaviorset::{clear_string, construct_set_members, destroy_set_members, BfBehaviorSet},
     bfscriptmgr::{clear_call_args, read_file_bytes, reset_call, write_file_bytes, write_file_string, RawString},
-    msvc_deque::{MsvcDeque, MIXER_QUEUE_BLOCK_BYTES},
+    msvc_deque::{self, MsvcDeque, MIXER_QUEUE_BLOCK_BYTES},
     owned_strings::{free_buffer, string_construct, string_fill_new, string_release, string_assign, StringSlot},
     std_vectors,
     util::{get_from_memory, ref_from_memory},
@@ -125,18 +124,7 @@ unsafe fn read(address: u32) -> u32 {
 pub(crate) unsafe fn destroy_mixer(mixer: u32) {
     unsafe {
         let deque = mixer + 0x18;
-        // `0x411cad` clears the deque's elements between its first and last iterators, passed by value (four
-        // words each).
-        DESTROY_RANGE_0X411CAD.original()(
-            read(deque),
-            read(deque + 4),
-            read(deque + 8),
-            read(deque + 0xc),
-            read(deque + 0x10),
-            read(deque + 0x14),
-            read(deque + 0x18),
-            read(deque + 0x1c),
-        );
+        msvc_deque::destroy_mixer_chains([read(deque), read(deque + 4), read(deque + 8), read(deque + 0xc)], read(deque + 0x10));
         MsvcDeque::new(deque, MIXER_QUEUE_BLOCK_BYTES).destroy();
         std_vectors::mixer_links_destroy(mixer + 0xc);
 

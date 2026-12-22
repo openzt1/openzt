@@ -367,7 +367,7 @@ fn check_map_erase_and_copy(failures: &mut Vec<String>) -> usize {
             let this = (at + MEGATILE_MAP) as *const c_void;
             let copy = match pole {
                 Pole::Vanilla => unsafe { MAP_COPY.vanilla()(this, root, parent) as u32 },
-                Pole::Port => rb_map_copy_subtree(root, parent),
+                Pole::Port => rb_map_copy_subtree(root, parent, MAP_NODE_SIZE),
                 Pole::Hooked => unsafe { MAP_COPY.hooked()(this, root, parent) as u32 },
             };
             let shape = tree_shape(copy, parent);

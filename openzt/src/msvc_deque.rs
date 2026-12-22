@@ -5,10 +5,15 @@
 //! Every block is a fixed number of bytes from `operator_new`, so a block goes back through `operator_delete`. The
 //! table itself (`+0x20`, `+0x24` entries) comes from `PoolAlloc`.
 //!
-//! The mixer queue's destructor (`0x0041decc`) and table growth (`0x00612abe`) are detoured here.
+//! The mixer queue (`deque<vector<GXMixerLink>>`) destructor (`0x0041decc`), table growth (`0x00612abe`), `clear`
+//! (`0x0041bf8f`) and element range destructor (`0x00411cad`) are detoured here. The layers under the range destructor
+//! (`0x00411c42`, `0x00411c2f`), the element loop `0x004a9077` and the large-block release `0x0040dcc8` are inlined.
 
 use openzt_detour::generated::{
-    msvc_std_dequegxmixerchain::{DESTRUCTOR_0X41DECC as QUEUE_DTOR, REALLOCATE_MAP_0X612ABE as QUEUE_GROW_MAP},
+    msvc_std_dequegxmixerchain::{
+        CLEAR_0X41BF8F as QUEUE_CLEAR, DESTROY_RANGE_0X411CAD as QUEUE_DESTROY_RANGE, DESTRUCTOR_0X41DECC as QUEUE_DTOR,
+        REALLOCATE_MAP_0X612ABE as QUEUE_GROW_MAP,
+    },
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
     standalone::OPERATOR_DELETE,
 };
@@ -16,12 +21,40 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
+    std_vectors::{mixer_links_destroy, MIXER_LINK_SIZE},
     util::{get_from_memory, save_to_memory},
     vanilla_pool,
 };
 
-/// The block size of the deque of mixer link vectors, the one the two detoured functions serve.
+/// The block size of the deque of mixer link vectors, the one the detoured functions serve.
 pub(crate) const MIXER_QUEUE_BLOCK_BYTES: u32 = 0x1f8;
+
+const _: () = assert!(MIXER_QUEUE_BLOCK_BYTES.is_multiple_of(MIXER_LINK_SIZE));
+
+/// Destroys the `vector<GXMixerLink>` elements of a mixer queue from the iterator `first` (`{cur, first, last, node}`) up
+/// to the element at `end`.
+pub(crate) fn destroy_mixer_chains(first: [u32; 4], end: u32) {
+    let [mut element, _, mut block_end, mut node] = first;
+    while element != end {
+        mixer_links_destroy(element);
+        element = element.wrapping_add(MIXER_LINK_SIZE);
+        if element == block_end {
+            node = node.wrapping_add(4);
+            element = get_from_memory(node);
+            block_end = element.wrapping_add(MIXER_QUEUE_BLOCK_BYTES);
+        }
+    }
+}
+
+/// `clear()` of the mixer queue whose `start` iterator is at `deque`.
+pub(crate) fn clear_mixer_queue(deque: u32) {
+    MsvcDeque::new(deque, MIXER_QUEUE_BLOCK_BYTES).clear(|mut element, end| {
+        while element != end {
+            mixer_links_destroy(element);
+            element = element.wrapping_add(MIXER_LINK_SIZE);
+        }
+    });
+}
 
 const MAP: u32 = 0x20;
 const MAP_SIZE: u32 = 0x24;
@@ -165,6 +198,17 @@ impl MsvcDeque {
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(QUEUE_CLEAR)]
+    unsafe extern "thiscall" fn queue_clear_detour(this: *const u32) {
+        clear_mixer_queue(this as u32);
+    }
+
+    /// Both iterators arrive by value; only the end iterator's `cur` is read.
+    #[detour(QUEUE_DESTROY_RANGE)]
+    unsafe extern "cdecl" fn queue_destroy_range_detour(cur: u32, first: u32, last: u32, node: u32, end: u32, _end_first: u32, _end_last: u32, _end_node: u32) {
+        destroy_mixer_chains([cur, first, last, node], end);
+    }
 
     #[detour(QUEUE_DTOR)]
     unsafe extern "thiscall" fn queue_dtor_detour(this: *const u32) {

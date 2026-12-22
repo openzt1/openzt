@@ -138,12 +138,17 @@ def expand_use(tree, prefix=()):
 USE_RE = re.compile(r"\buse\s+([^;]+);", re.S)
 
 
+# A locally declared `const NAME: FunctionDef<..> = FunctionDef::new(0x..);`.
+LOCAL_DEF_RE = re.compile(r"\bconst\s+(\w+)\s*:\s*FunctionDef<[^=]*=\s*FunctionDef::new\(\s*(0x[0-9a-fA-F_]+)\s*\)")
+
+
 class FileRefs:
     def __init__(self, text, gen):
         self.gen = gen
         self.names = {}  # local name -> (module, CONST)
         self.mod_alias = {}  # local name -> generated module
         self.globs = []  # generated modules glob-imported
+        self.local = {m.group(1): int(m.group(2), 16) for m in LOCAL_DEF_RE.finditer(text)}
         for m in USE_RE.finditer(text):
             body = m.group(1)
             if "generated" not in body:
@@ -169,6 +174,8 @@ class FileRefs:
             if mod and name in self.gen[mod]:
                 return self.gen[mod][name]
             return None
+        if name in self.local:
+            return self.local[name]
         if name in self.names:
             mod, const = self.names[name]
             return self.gen[mod][const]

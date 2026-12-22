@@ -80,7 +80,6 @@ use openzt_detour::generated::{
     ztanimal::IS_ON_GRASS as ZTANIMAL_IS_ON_GRASS,
     bfmap::{CAN_ADD_ENTITY as BFMAP_CAN_ADD_ENTITY, GET_NEIGHBORS_1 as BFMAP_GET_NEIGHBORS_AROUND},
     ztworldmgr::{CREATE_SCENERY as ZTWORLDMGR_CREATE_SCENERY, FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL as ZTWORLDMGR_FIND_FENCE},
-    msvc_std_dequegxmixerchain::CLEAR_0X41BF8F as MIXER_CHAIN_DEQUE_CLEAR,
     ztui_animalinfo::SET_ANIMAL_ESCAPED as ANIMALINFO_SET_ANIMAL_ESCAPED,
     bfaimgr::F_RANDOM_WALK as BFAIMGR_F_RANDOM_WALK,
     bfcoggoal::{CLEAR as BFCOGGOAL_CLEAR, SET as BFCOGGOAL_SET, SET_ID as BFCOGGOAL_SET_ID, SET_TARGET_POS as BFCOGGOAL_SET_TARGET_POS},
@@ -95,6 +94,7 @@ use tracing::error;
 
 use crate::{
     bfunit::BFUnit,
+    msvc_deque,
     bfentity::{new_owned_name, set_bs_overridable as set_bs, set_bs_new, set_pending_bs, set_queued_call_new},
     globals::{get_module_base, globals},
     util::{ftol_low32, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
@@ -1777,7 +1777,7 @@ impl ZTAnimal {
     pub fn set_egg(self, reset_timer: bool) {
         let entity_type: u32 = self.read(unit_offsets::ENTITY_TYPE);
         save_to_memory(self.0 + animal_offsets::EGG, 1u8);
-        unsafe { MIXER_CHAIN_DEQUE_CLEAR.original()((self.0 + lifecycle::BLOCK_8C) as *const u32) };
+        msvc_deque::clear_mixer_queue(self.0 + lifecycle::BLOCK_8C);
         call_slot_3(self.0, lifecycle::SLOT_STOP_EVERYTHING, 1, 1, 1);
         save_to_memory(self.0 + lifecycle::VEC_END, self.read::<u32>(lifecycle::VEC_BEGIN));
         call_slot_1(self.0, lifecycle::SLOT_UPDATE_ANIMATION, 0);
@@ -4832,7 +4832,7 @@ impl ZTAnimal {
     fn refresh_after_boxing_change(self) {
         call_slot_0(self.0, handling::SLOT_REFRESH_A);
         call_slot_0(self.0, handling::SLOT_REFRESH_B);
-        unsafe { MIXER_CHAIN_DEQUE_CLEAR.original()((self.0 + lifecycle::BLOCK_8C) as *const u32) };
+        msvc_deque::clear_mixer_queue(self.0 + lifecycle::BLOCK_8C);
         call_slot_3(self.0, handling::SLOT_STOP_EVERYTHING, 1, 1, 1);
     }
 

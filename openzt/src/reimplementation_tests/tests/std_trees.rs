@@ -6,18 +6,25 @@
 //! - `STD_TREES_DETOURS_ENABLED`: every tree, deque and `rand` detour is installed.
 //! - `STD_TREES_FIXTURE`: `rand` over many seeds and its test script; range copies of every length and overlap; every
 //!   tree constructor; clears and destructors over random tree shapes, empty and rootless trees; the queue destructor;
-//!   and table growth over every table size, fill and request, both sliding the used entries and moving to a larger table.
-//! - `STD_TREES_LIVE`: `rand` from the live seed, table growth on copies of every live entity's mixer queue, and clears
-//!   and destructors over copies of the live habitats' and the AI manager's trees.
+//!   table growth over every table size, fill and request, both sliding the used entries and moving to a larger table;
+//!   the queue's `clear` and element range destructor over queues of one to three blocks; `map<int, T>`'s `operator[]`
+//!   and `insert` over random, ascending and descending keys with every kind of hint; and the suitability map's
+//!   assignment between trees of many sizes, to itself included.
+//! - `STD_TREES_LIVE`: `rand` from the live seed, table growth, `clear` and range destruction on copies of every live
+//!   entity's mixer queue, clears and destructors over copies of the live habitats' and the AI manager's trees, and
+//!   assignments and inserts of the live habitats' suitability species.
 
 use std::ffi::c_void;
 use std::io::Write;
 
 use openzt_detour::generated::{
     msvc_std::{COPY_UINT_0X404A04, RAND},
-    msvc_std_dequegxmixerchain::{DESTRUCTOR_0X41DECC, REALLOCATE_MAP_0X612ABE},
-    msvc_std_mapint_float::TREE as INT_FLOAT_MAP_CTOR,
-    msvc_std_mapint_habitatsuitability::{TREE as SUITABILITY_MAP_CTOR, TREE_DTOR as SUITABILITY_MAP_DTOR},
+    msvc_std_dequegxmixerchain::{CLEAR_0X41BF8F, DESTROY_RANGE_0X411CAD, DESTRUCTOR_0X41DECC, REALLOCATE_MAP_0X612ABE},
+    msvc_std_mapint_float::{OPERATOR_INDEX as INT_MAP_INDEX, TREE as INT_FLOAT_MAP_CTOR},
+    msvc_std_mapint_habitatsuitability::{
+        OPERATOR_ASSIGN as SUITABILITY_MAP_ASSIGN, OPERATOR_INDEX as SUITABILITY_MAP_INDEX, TREE as SUITABILITY_MAP_CTOR,
+        TREE_DTOR as SUITABILITY_MAP_DTOR,
+    },
     msvc_std_tree20::{CLEAR_1 as TREE20_CLEAR, DESTROY as TREE20_DESTROY},
     msvc_std_tree32::{TREE32_DEFAULT_0X4B3805 as TREE32_DEFAULT_CTOR, TREE32_FLAG as TREE32_CTOR},
     msvc_std_tree36::CLEAR as TREE36_CLEAR,
@@ -33,17 +40,20 @@ use crate::globals::globals;
 use crate::msvc_deque::{self, MsvcDeque, MIXER_QUEUE_BLOCK_BYTES};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::std_trees::{
-    self, INT_FLOAT_NODE_SIZE, SUITABILITY_NODE_SIZE, TREE20_NODE_SIZE, TREE32_NODE_SIZE, TREE36_NODE_SIZE, TREE40_NODE_SIZE,
+    self, INT_FLOAT_NODE_SIZE, INT_MAP_INSERT, SUITABILITY_NODE_SIZE, TREE20_NODE_SIZE, TREE32_NODE_SIZE, TREE36_NODE_SIZE,
+    TREE40_NODE_SIZE,
 };
 use crate::std_vectors;
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_pool;
-use crate::vanilla_rbtree::{rb_tree_clear, rb_tree_destroy};
+use crate::vanilla_rbtree::{rb_int_map_insert, rb_tree_clear, rb_tree_destroy, walk_nodes};
+use crate::zthabitat::suitability_cache_keys;
 
 const SEED_RVA: u32 = 0x0023_8060;
 const AI_MGR_RVA: u32 = 0x0023_8098;
 const AI_MGR_LISTENER_TREE: u32 = 0xc0;
 const HABITAT_ESCAPE_TREE: u32 = 0x16c;
+const HABITAT_SUITABILITY: u32 = 0x148;
 const ENTITY_MIXER_QUEUE: u32 = 0x8c;
 const POOLED_LIMIT: u32 = vanilla_pool::SMALL_BLOCK_LIMIT;
 /// Words of a deque: two iterators, the table and its length.
@@ -570,6 +580,400 @@ fn check_queue_growth(failures: &mut Vec<String>) -> (usize, usize, usize) {
     (fits, slides, moves)
 }
 
+const CHAIN_BYTES: u32 = 0xc;
+const CHAINS_PER_BLOCK: u32 = MIXER_QUEUE_BLOCK_BYTES / CHAIN_BYTES;
+const QUEUE_TABLE: usize = 8;
+/// Words no pole may follow: a destroyed element or block outside the queue would fault.
+const POISON: u32 = 0xdead_0000;
+/// The freelists the link vectors of up to ten links come from.
+const LINK_CLASSES: [u32; 10] = [12, 24, 36, 48, 60, 72, 84, 96, 108, 120];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QueueOperation {
+    Clear,
+    DestroyRange,
+}
+
+/// A mixer queue holding the elements `start..end` (positions counted from the first block's first element), each with a
+/// `(links, capacity)` link vector.
+#[derive(Clone, Debug)]
+struct MixerQueue {
+    start: u32,
+    chains: Vec<(u32, u32)>,
+}
+
+impl MixerQueue {
+    fn random(rng: &mut Rng, start: u32, length: u32) -> Self {
+        let chains = (0..length)
+            .map(|_| {
+                let capacity = rng.next() % 13;
+                (rng.next() % (capacity + 1), capacity)
+            })
+            .collect();
+        MixerQueue { start, chains }
+    }
+
+    fn compare(&self, operation: QueueOperation, failures: &mut Vec<String>) {
+        LINK_CLASSES.iter().for_each(|&size| prime(size));
+        let end = self.start + self.chains.len() as u32;
+        let used = end / CHAINS_PER_BLOCK + 1;
+        let mut deque = Box::new([0u32; DEQUE_WORDS]);
+        let address = deque.as_mut_ptr() as u32;
+        let mut table = Box::new([0u32; QUEUE_TABLE]);
+        let table_address = table.as_mut_ptr() as u32;
+        let mut mixers = Box::new([[0u32; 16]; 4]);
+        let mixers_address = mixers.as_mut_ptr() as u32;
+        let label = format!("{operation:?} of a queue of {} chains from {}", self.chains.len(), self.start);
+        compare_poles_sizes(failures, &label, &LINK_CLASSES, |pole| {
+            let blocks: Vec<u32> = (0..used).map(|_| unsafe { OPERATOR_NEW.original()(MIXER_QUEUE_BLOCK_BYTES) as u32 }).collect();
+            for &block in &blocks {
+                (0..MIXER_QUEUE_BLOCK_BYTES).step_by(4).for_each(|offset| save_to_memory(block + offset, POISON));
+            }
+            for index in 0..QUEUE_TABLE as u32 {
+                save_to_memory(table_address + index * 4, blocks.get(index as usize).copied().unwrap_or(POISON));
+            }
+            for mixer in 0..4 {
+                save_to_memory(mixers_address + mixer * 0x40 + 0x20, 1000u32);
+            }
+            let element = |position: u32| blocks[(position / CHAINS_PER_BLOCK) as usize] + position % CHAINS_PER_BLOCK * CHAIN_BYTES;
+            for (index, &(links, capacity)) in self.chains.iter().enumerate() {
+                let bytes = capacity * CHAIN_BYTES;
+                let buffer = if bytes == 0 { 0 } else { allocate(bytes) };
+                for link in 0..capacity {
+                    let mixer = (index as u32 + link) % 5;
+                    let target = if link >= links { POISON } else if mixer == 4 { 0 } else { mixers_address + mixer * 0x40 };
+                    for (word, value) in [target, link, index as u32].into_iter().enumerate() {
+                        save_to_memory(buffer + link * CHAIN_BYTES + word as u32 * 4, value);
+                    }
+                }
+                let at = element(self.start + index as u32);
+                save_to_memory(at, buffer);
+                save_to_memory(at + 4, buffer + links * CHAIN_BYTES);
+                save_to_memory(at + 8, buffer + bytes);
+            }
+            let iterator = |position: u32| {
+                let block = position / CHAINS_PER_BLOCK;
+                let first = blocks[block as usize];
+                [element(position), first, first + MIXER_QUEUE_BLOCK_BYTES, table_address + block * 4]
+            };
+            let (start, finish) = (iterator(self.start), iterator(end));
+            for (offset, &word) in start.iter().chain(&finish).chain(&[table_address, QUEUE_TABLE as u32]).enumerate() {
+                save_to_memory(address + offset as u32 * 4, word);
+            }
+            match (operation, pole) {
+                (QueueOperation::Clear, Pole::Vanilla) => unsafe { CLEAR_0X41BF8F.vanilla()(address as *const u32) },
+                (QueueOperation::Clear, Pole::Port) => msvc_deque::clear_mixer_queue(address),
+                (QueueOperation::Clear, Pole::Hooked) => unsafe { CLEAR_0X41BF8F.hooked()(address as *const u32) },
+                (QueueOperation::DestroyRange, Pole::Port) => msvc_deque::destroy_mixer_chains(start, finish[0]),
+                (QueueOperation::DestroyRange, _) => {
+                    let [a, b, c, d] = start;
+                    let [e, f, g, h] = finish;
+                    let destroy = match pole {
+                        Pole::Vanilla => unsafe { DESTROY_RANGE_0X411CAD.vanilla() },
+                        _ => unsafe { DESTROY_RANGE_0X411CAD.hooked() },
+                    };
+                    unsafe { destroy(a, b, c, d, e, f, g, h) };
+                }
+            }
+            // Block addresses differ between poles, so each iterator word is recorded relative to its block.
+            let mut state = Vec::new();
+            for iterator in 0..2u32 {
+                let words = words(address + iterator * 0x10, 4);
+                let node = words[3].wrapping_sub(table_address) / 4;
+                let block = blocks.get(node as usize).copied().unwrap_or(0);
+                state.extend(words[..3].iter().map(|word| word.wrapping_sub(block)));
+                state.push(node);
+            }
+            state.extend([0, 1, 2, 3].map(|mixer| get_from_memory::<u32>(mixers_address + mixer * 0x40 + 0x20)));
+            let mut log = vec![state];
+            log.extend(LINK_CLASSES.iter().map(|&size| freelist(size)));
+            // `clear` keeps the first block and frees the rest.
+            let surviving = if operation == QueueOperation::Clear { 1 } else { blocks.len() };
+            for &block in blocks.iter().take(surviving) {
+                unsafe { OPERATOR_DELETE.original()(block) };
+            }
+            log
+        });
+    }
+}
+
+fn check_queue_clears(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    let mut rng = Rng(0x6a09_e667);
+    let last = CHAINS_PER_BLOCK - 1;
+    let spans = [
+        (0, 0),
+        (5, 0),
+        (last, 0),
+        (0, 1),
+        (3, 7),
+        (0, last),
+        (last, 1),
+        (30, 12),
+        (30, 20),
+        (0, CHAINS_PER_BLOCK),
+        (7, CHAINS_PER_BLOCK + 9),
+        (last, CHAINS_PER_BLOCK + 2),
+        (40, CHAINS_PER_BLOCK + 2),
+        (2, 2 * CHAINS_PER_BLOCK),
+    ];
+    for (start, length) in spans {
+        let queue = MixerQueue::random(&mut rng, start, length);
+        for operation in [QueueOperation::Clear, QueueOperation::DestroyRange] {
+            queue.compare(operation, failures);
+            cases += 1;
+        }
+    }
+    // A queue that never allocated anything.
+    for pole in POLES {
+        let mut deque = Box::new([0u32; DEQUE_WORDS]);
+        let address = deque.as_mut_ptr() as u32;
+        match pole {
+            Pole::Vanilla => unsafe { CLEAR_0X41BF8F.vanilla()(address as *const u32) },
+            Pole::Port => msvc_deque::clear_mixer_queue(address),
+            Pole::Hooked => unsafe { CLEAR_0X41BF8F.hooked()(address as *const u32) },
+        }
+        if *deque != [0; DEQUE_WORDS] {
+            failures.push(format!("{pole:?} changed an empty queue: {deque:x?}"));
+        }
+        cases += 1;
+    }
+    cases
+}
+
+/// The shape of the live queue at `deque` as a [`MixerQueue`], if it has a table and is small enough to copy.
+fn live_mixer_queue(deque: u32) -> Option<MixerQueue> {
+    let queue = live_queue(deque)?;
+    let (start_cur, start_first): (u32, u32) = (get_from_memory(deque), get_from_memory(deque + 4));
+    let (finish_cur, finish_first): (u32, u32) = (get_from_memory(deque + 0x10), get_from_memory(deque + 0x14));
+    let blocks = queue.blocks.len() as u32;
+    if blocks as usize > 3 {
+        return None;
+    }
+    let start = start_cur.wrapping_sub(start_first) / CHAIN_BYTES;
+    let end = (blocks - 1) * CHAINS_PER_BLOCK + finish_cur.wrapping_sub(finish_first) / CHAIN_BYTES;
+    if start >= CHAINS_PER_BLOCK || end < start {
+        return None;
+    }
+    let chains = (start..end)
+        .map(|position| {
+            let at = queue.blocks[(position / CHAINS_PER_BLOCK) as usize] + position % CHAINS_PER_BLOCK * CHAIN_BYTES;
+            let (begin, last, capacity): (u32, u32, u32) = (get_from_memory(at), get_from_memory(at + 4), get_from_memory(at + 8));
+            let capacity = (capacity.wrapping_sub(begin) / CHAIN_BYTES).min(12);
+            ((last.wrapping_sub(begin) / CHAIN_BYTES).min(capacity), capacity)
+        })
+        .collect();
+    Some(MixerQueue { start, chains })
+}
+
+/// Every node of the `map<int, T>` at `container`: address, colour, links, key and value, after the container's and the
+/// head's words.
+fn dump_int_map(container: u32) -> Vec<u32> {
+    let head: u32 = get_from_memory(container);
+    let mut out = words(container, 3);
+    out.push(u32::from(get_from_memory::<u8>(head)));
+    out.extend(words(head + 4, 3));
+    for node in walk_nodes(head).take(128) {
+        out.push(node);
+        out.push(u32::from(get_from_memory::<u8>(node)));
+        out.extend(words(node + 4, 5));
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Keys {
+    Narrow,
+    Wide,
+    Ascending,
+    Descending,
+}
+
+impl Keys {
+    fn draw(self, rng: &mut Rng, step: i32) -> i32 {
+        match self {
+            Keys::Narrow => (rng.next() % 41) as i32 - 20,
+            Keys::Wide => match rng.next() % 6 {
+                0 => i32::MIN,
+                1 => i32::MAX,
+                2 => 0,
+                _ => rng.next() as i32,
+            },
+            Keys::Ascending => step * 3 - 100,
+            Keys::Descending => 100 - step * 3,
+        }
+    }
+}
+
+/// Runs a script of `operator[]` calls and hinted inserts in every pole; returns how often each hint kind was used.
+fn check_int_map(failures: &mut Vec<String>, keys: Keys, seed: u32, steps: i32) -> [usize; 4] {
+    prime(INT_FLOAT_NODE_SIZE);
+    let mut container = Box::new([0u32; 3]);
+    let container = container.as_mut_ptr() as u32;
+    let used = std::cell::Cell::new([0usize; 4]);
+    compare_poles(failures, &format!("int map of {keys:?} keys, seed {seed:#x}"), INT_FLOAT_NODE_SIZE, |pole| {
+        let mut rng = Rng(seed);
+        save_to_memory(container + 8, 0u32);
+        std_trees::construct_int_float_map(container, 0);
+        let head: u32 = get_from_memory(container);
+        let mut log = Vec::new();
+        for step in 0..steps {
+            let key = keys.draw(&mut rng, step);
+            let value = rng.next();
+            let answer = if rng.next() % 3 == 0 {
+                let slot = match pole {
+                    Pole::Vanilla => unsafe { INT_MAP_INDEX.vanilla()(container as *const c_void, &key) as u32 },
+                    Pole::Port => std_trees::int_map_value(container, key),
+                    Pole::Hooked => unsafe { INT_MAP_INDEX.hooked()(container as *const c_void, &key) as u32 },
+                };
+                let found: u32 = get_from_memory(slot);
+                save_to_memory(slot, value);
+                vec![slot, found]
+            } else {
+                let nodes: Vec<u32> = walk_nodes(head).take(128).collect();
+                let kind = (rng.next() % 4) as usize;
+                // The end, the beginning, the key's successor (the hint vanilla takes) and any node at all.
+                let hint = match kind {
+                    0 => head,
+                    1 => get_from_memory(head + 8),
+                    2 => nodes.iter().copied().find(|&node| get_from_memory::<i32>(node + 0x10) > key).unwrap_or(head),
+                    _ => nodes.get(rng.next() as usize % (nodes.len() + 1)).copied().unwrap_or(head),
+                };
+                if pole == Pole::Port {
+                    let mut counts = used.get();
+                    counts[kind] += 1;
+                    used.set(counts);
+                }
+                let pair = [key, value as i32];
+                let mut result = 0u32;
+                let result_address = std::ptr::addr_of_mut!(result);
+                let returned_result = match pole {
+                    Pole::Port => {
+                        result = rb_int_map_insert(container, key, value);
+                        true
+                    }
+                    _ => {
+                        let insert = match pole {
+                            Pole::Vanilla => unsafe { INT_MAP_INSERT.vanilla() },
+                            _ => unsafe { INT_MAP_INSERT.hooked() },
+                        };
+                        let returned = unsafe { insert(container as *const c_void, result_address, hint as *const i8, pair.as_ptr()) };
+                        returned == result_address as *const u32
+                    }
+                };
+                vec![result, u32::from(returned_result)]
+            };
+            log.push(answer);
+            log.push(dump_int_map(container));
+        }
+        rb_tree_destroy(container, INT_FLOAT_NODE_SIZE);
+        log
+    });
+    used.get()
+}
+
+fn check_int_maps(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    let mut hints = [0usize; 4];
+    for (keys, seeds) in [(Keys::Narrow, 12), (Keys::Wide, 6), (Keys::Ascending, 4), (Keys::Descending, 4)] {
+        for seed in 1..=seeds {
+            let used = check_int_map(failures, keys, u32::wrapping_mul(seed, 0x9e37_79b9), 70);
+            hints.iter_mut().zip(used).for_each(|(total, used)| *total += used);
+            cases += 1;
+        }
+    }
+    if hints.contains(&0) {
+        failures.push(format!("an insert hint kind was never used: {hints:?}"));
+    }
+    cases
+}
+
+/// The suitability tree at `container` by structure: its size and comparator, then every node's colour, parent link and
+/// payload in pre-order, then the keys the head calls first and last.
+fn dump_suitability(container: u32) -> Vec<u32> {
+    fn walk(node: u32, parent: u32, depth: u32, out: &mut Vec<u32>) {
+        if node == 0 || depth > 32 {
+            out.push(0);
+            return;
+        }
+        out.push(1);
+        out.push(u32::from(get_from_memory::<u8>(node)));
+        out.push(u32::from(get_from_memory::<u32>(node + 4) == parent));
+        out.extend(words(node + 0x10, 0x1d));
+        walk(get_from_memory(node + 8), node, depth + 1, out);
+        walk(get_from_memory(node + 0xc), node, depth + 1, out);
+    }
+    let head: u32 = get_from_memory(container);
+    let mut out = vec![get_from_memory(container + 4), u32::from(get_from_memory::<u8>(container + 8)), u32::from(get_from_memory::<u8>(head))];
+    walk(get_from_memory(head + 4), head, 0, &mut out);
+    for offset in [8, 0xc] {
+        let end: u32 = get_from_memory(head + offset);
+        out.extend([u32::from(end == head), if end == head { 0 } else { get_from_memory(end + 0x10) }]);
+    }
+    out
+}
+
+fn build_suitability(container: u32, comparator: u8, keys: &[i32], salt: u32) {
+    std_trees::construct_suitability_map(container, comparator);
+    for &key in keys {
+        let record = unsafe { SUITABILITY_MAP_INDEX.vanilla()(container as *const i32, &key) } as u32;
+        for word in 0..0x1c {
+            save_to_memory(record + word * 4, salt ^ (key as u32).rotate_left(word) ^ word);
+        }
+    }
+}
+
+/// Assigns a map of `source_keys` to one of `destination_keys` (or to itself) in every pole.
+fn check_suitability_assign(failures: &mut Vec<String>, source_keys: &[i32], destination_keys: &[i32], to_itself: bool) {
+    let mut containers = Box::new([[0u32; 3]; 2]);
+    let destination = containers[0].as_mut_ptr() as u32;
+    let source = containers[1].as_mut_ptr() as u32;
+    let seen: Vec<Vec<Vec<u32>>> = POLES
+        .iter()
+        .map(|&pole| {
+            build_suitability(source, 0x5a, source_keys, 0x1000_0001);
+            build_suitability(destination, 0x11, destination_keys, 0x2000_0002);
+            let target = if to_itself { source } else { destination };
+            let answered = match pole {
+                Pole::Vanilla => unsafe { SUITABILITY_MAP_ASSIGN.vanilla()(target as *const i32, source as *const i32) as u32 },
+                Pole::Port => {
+                    std_trees::assign_suitability_map(target, source);
+                    target
+                }
+                Pole::Hooked => unsafe { SUITABILITY_MAP_ASSIGN.hooked()(target as *const i32, source as *const i32) as u32 },
+            };
+            let log = vec![vec![u32::from(answered == target)], dump_suitability(destination), dump_suitability(source)];
+            rb_tree_destroy(destination, SUITABILITY_NODE_SIZE);
+            rb_tree_destroy(source, SUITABILITY_NODE_SIZE);
+            log
+        })
+        .collect();
+    if seen[0] != seen[1] || seen[0] != seen[2] {
+        let which: Vec<usize> = (0..3).filter(|&step| seen[0][step] != seen[1][step] || seen[0][step] != seen[2][step]).collect();
+        failures.push(format!(
+            "suitability map assignment, {} keys over {} (to itself: {to_itself}) differs in steps {which:?}",
+            source_keys.len(),
+            destination_keys.len()
+        ));
+    }
+}
+
+fn check_suitability_assigns(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    let mut rng = Rng(0xbb67_ae85);
+    let mut keys = |count: usize| (0..count).map(|_| (rng.next() % 500) as i32 - 100).collect::<Vec<i32>>();
+    for source in [0usize, 1, 2, 3, 7, 20, 60] {
+        for destination in [0usize, 1, 5, 30] {
+            let (source, destination) = (keys(source), keys(destination));
+            check_suitability_assign(failures, &source, &destination, false);
+            cases += 1;
+        }
+        check_suitability_assign(failures, &keys(source), &[], true);
+        cases += 1;
+    }
+    cases
+}
+
 pub(crate) fn run_std_trees_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "STD_TREES_DETOURS_ENABLED";
     let disabled: Vec<&'static str> = std_trees::live_support::detour_status()
@@ -612,10 +1016,12 @@ pub(crate) fn run_std_trees_fixture_test(failure_log: &mut Option<std::fs::File>
     let torn_down = check_teardowns(&mut failures);
     let destroyed = check_queue_destructor(&mut failures);
     let (fits, slides, moves) = check_queue_growth(&mut failures);
-    if copies == 0 || constructed == 0 || torn_down == 0 || destroyed == 0 || fits == 0 || slides == 0 || moves == 0 {
-        failures.push(format!(
-            "a group ran no cases: copies {copies}, constructors {constructed}, teardowns {torn_down}, destructors {destroyed}, growth {fits}/{slides}/{moves}"
-        ));
+    let cleared = check_queue_clears(&mut failures);
+    let inserted = check_int_maps(&mut failures);
+    let assigned = check_suitability_assigns(&mut failures);
+    let groups = [copies, constructed, torn_down, destroyed, fits, slides, moves, cleared, inserted, assigned];
+    if groups.contains(&0) {
+        failures.push(format!("a group ran no cases: {groups:?}"));
     }
     finish_test(test_name, failures, failure_log)
 }
@@ -657,6 +1063,10 @@ pub(crate) fn run_std_trees_live_test(failure_log: &mut Option<std::fs::File>) -
             for count in [1, queue.map_size] {
                 Growth { count, ..queue.clone() }.compare(&mut failures);
             }
+            if let Some(shape) = live_mixer_queue(entity + ENTITY_MIXER_QUEUE) {
+                shape.compare(QueueOperation::Clear, &mut failures);
+                shape.compare(QueueOperation::DestroyRange, &mut failures);
+            }
             queues += 1;
         }
     }
@@ -684,6 +1094,45 @@ pub(crate) fn run_std_trees_live_test(failure_log: &mut Option<std::fs::File>) -
         teardown.compare(&mut failures, &format!("copy of the live tree at {tree:#x}"), &shape, count);
     }
 
+    let mut species_maps = 0;
+    for index in 0..habitats.len() {
+        let habitat = habitats.get_ptr(index);
+        if habitat == 0 {
+            continue;
+        }
+        let keys = suitability_cache_keys(habitat + HABITAT_SUITABILITY);
+        if keys.is_empty() {
+            continue;
+        }
+        check_suitability_assign(&mut failures, &keys, &[keys[0], -1], false);
+        prime(INT_FLOAT_NODE_SIZE);
+        let mut container = Box::new([0u32; 3]);
+        let container = container.as_mut_ptr() as u32;
+        compare_poles(&mut failures, &format!("int map of the species of {habitat:#x}"), INT_FLOAT_NODE_SIZE, |pole| {
+            save_to_memory(container + 8, 0u32);
+            std_trees::construct_int_float_map(container, 0);
+            let mut log = Vec::new();
+            for &key in keys.iter().take(60) {
+                let slot = match pole {
+                    Pole::Vanilla => unsafe { INT_MAP_INDEX.vanilla()(container as *const c_void, &key) as u32 },
+                    Pole::Port => std_trees::int_map_value(container, key),
+                    Pole::Hooked => unsafe { INT_MAP_INDEX.hooked()(container as *const c_void, &key) as u32 },
+                };
+                log.push(vec![slot]);
+                log.push(dump_int_map(container));
+            }
+            rb_tree_destroy(container, INT_FLOAT_NODE_SIZE);
+            log
+        });
+        species_maps += 1;
+        if species_maps == 6 {
+            break;
+        }
+    }
+
+    if species_maps == 0 {
+        failures.push("the live zoo has no habitat with suitability species".to_string());
+    }
     if queues == 0 {
         failures.push("the live zoo has no mixer queue".to_string());
     }

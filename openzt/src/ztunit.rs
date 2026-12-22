@@ -67,7 +67,7 @@ use crate::{
     bfunit::{BFUnit, MoveMod},
     bfunit::{BF_UNIT_SIZE, MOVE_MODE_3D_PATH, MOVE_MODE_PATH},
     globals::{get_module_base, globals},
-    msvc_deque::MsvcDeque,
+    msvc_deque,
     vanilla_list::NodeList,
     util::{get_from_memory, low_byte_bool, position_in_tile, ref_from_memory, save_to_memory, world_to_tile},
     bfentity::new_owned_name,
@@ -782,14 +782,8 @@ const FENCE_TYPE_NAME: u32 = 0xa4;
 /// `isCastClass` tag for `ZTFence` (`DAT_00638660`).
 const FENCE_TAG_RVA: u32 = 0x0023_8660;
 
-/// The mixer queue `initAfterLoad` empties: a `std::deque<vector<GXMixerLink>>` whose `start` iterator sits at `0x8c`
-/// (`{cur, first, last, node}`, the `finish` iterator following at `0x9c`). Each block holds `0x1f8` bytes of
-/// `vector<GXMixerLink>` elements (`0xc` bytes each).
-mod mixer_queue {
-    pub const DEQUE_START: u32 = 0x8c;
-    pub const BLOCK_BYTES: u32 = 0x1f8;
-    pub const ELEMENT_BYTES: u32 = 0xc;
-}
+/// The `start` iterator of the mixer queue (`std::deque<vector<GXMixerLink>>`) `initAfterLoad` empties.
+const MIXER_QUEUE: u32 = 0x8c;
 
 /// Advances the game's `rand` state and returns the `rand()` result (`0..=0x7fff`).
 fn game_rand() -> i32 {
@@ -1073,15 +1067,6 @@ impl ZTUnit {
         call_slot_1(self.0, goal_slots::SET_NAME, name.as_ptr() as u32);
     }
 
-    /// Runs the `vector<GXMixerLink>` destructor over each element in `[begin, end)`.
-    fn destroy_mixer_links(begin: u32, end: u32) {
-        let mut element = begin;
-        while element != end {
-            crate::std_vectors::mixer_links_destroy(element);
-            element = element.wrapping_add(mixer_queue::ELEMENT_BYTES);
-        }
-    }
-
     /// `ZTUnit::initAfterLoad` (`0x005951b3`): a unit holding a building-use goal (`0x68`-`0x6a`) that the virtual
     /// `validateBuilding` does not confirm is shown and has its mixer queue emptied (every block freed through vanilla's
     /// `operator_delete`) and stops everything; then the tank position is validated and a move animation restarted.
@@ -1107,7 +1092,7 @@ impl ZTUnit {
 
     fn empty_mixer_queue(self) {
         call_slot_1(self.0, goal_slots::SET_VISIBLE, 1);
-        MsvcDeque::new(self.0 + mixer_queue::DEQUE_START, mixer_queue::BLOCK_BYTES).clear(Self::destroy_mixer_links);
+        msvc_deque::clear_mixer_queue(self.0 + MIXER_QUEUE);
         call_slot_3(self.0, goal_slots::STOP_EVERYTHING, 1, 1, 1);
     }
 

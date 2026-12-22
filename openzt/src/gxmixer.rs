@@ -29,7 +29,6 @@ use crate::util::function_at;
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    msvc_std_dequegxmixerchain::CLEAR_0X41BF8F as DEQUE_CLEAR,
     gxlleanim::ACQUIRE as GXLLEANIM_ACQUIRE,
     gxmixer::{ADVANCE_SET, CLEAR_ALL, GET_CURRENT_FRAME, GET_TOTAL_TIME, SET_PLAYING, GET_ANIM, GET_ANIM_SET, SET_SET, SET_TIME, TOTAL_CLEAR, UPDATE},
 };
@@ -38,6 +37,7 @@ use tracing::error;
 
 use crate::{
     globals::get_module_base,
+    msvc_deque,
     util::{get_from_memory, save_to_memory},
 };
 
@@ -361,7 +361,7 @@ fn release_links(mixer: u32, array_offset: u32) {
 /// flags "hold the last frame".
 pub(crate) unsafe fn total_clear(mixer: u32) {
     unsafe {
-        DEQUE_CLEAR.original()((mixer + MIXER_DEQUE) as *const u32);
+        msvc_deque::clear_mixer_queue(mixer + MIXER_DEQUE);
         SET_PLAYING.original()(mixer as *const u32, (mixer + MIXER_LINKS_B) as *const std::ffi::c_void);
     }
     save_to_memory(mixer + MIXER_HOLD_LAST, 1u8);
@@ -370,7 +370,7 @@ pub(crate) unsafe fn total_clear(mixer: u32) {
 /// `GXMixer::clearAll`: clears the chain deque, resets the time state and set index, and releases and empties both
 /// link arrays (vanilla assigns each from an empty vector, which keeps their buffers).
 pub(crate) unsafe fn clear_all(mixer: u32) {
-    unsafe { DEQUE_CLEAR.original()((mixer + MIXER_DEQUE) as *const u32) };
+    msvc_deque::clear_mixer_queue(mixer + MIXER_DEQUE);
     for offset in [TIME_A, TIME_B, SET_INDEX, TIME_C] {
         save_to_memory(mixer + offset, 0u32);
     }

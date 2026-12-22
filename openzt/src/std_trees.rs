@@ -5,9 +5,15 @@
 //!   (`map<int,float>`), `0x004466d9` (the habitat suitability map), `0x004ab23b` (the head node of a 40-byte-node tree)
 //! - `clear`: `0x00503875` (20-byte nodes), `0x0040f5bb` (36-byte nodes)
 //! - destructors: `0x004f21c8` (20-byte nodes), `0x0044616d` (the habitat suitability map)
+//! - `map<int, T>` with 4-byte values: `operator[]` `0x0040199b` and the hinted `insert` `0x0040a01d`
+//! - the habitat suitability map's `operator=` `0x00446370`
 //!
 //! The subtree erase helpers under them (`0x005038cc`, `0x004b4212`, `0x0041ed13`, `0x0041ed28`, `0x00402576`,
 //! `0x004024f6`) have no `generated.rs` entry: [`crate::vanilla_rbtree`]'s erase is the Rust form of all of them.
+//! Neither do the helpers under the insert and assignment: the hinted, unique and positional inserts `0x00409fa1`
+//! (with its tail `0x005c0bd8`), `0x005a188c` and `0x0040a0cd`, the pair constructor `0x004030f0`, the insert rebalance
+//! `0x00403035`, the iterator decrement `0x00403103`, the rotations `0x00403347` / `0x0040338e`, and the suitability
+//! map's node copy `0x00446c4d` and subtree copy `0x0058cb06`. [`crate::vanilla_rbtree`]'s insert and copy cover them.
 //!
 //! An address here serves every class whose map or set has that node size. Nodes come from and return to vanilla's own
 //! allocator. A container is `{head, size, comparator byte}`; vanilla's layout is described in
@@ -16,21 +22,27 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    msvc_std_mapint_float::TREE as INT_FLOAT_MAP_CTOR,
-    msvc_std_mapint_habitatsuitability::{TREE as SUITABILITY_MAP_CTOR, TREE_DTOR as SUITABILITY_MAP_DTOR},
+    msvc_std_mapint_float::{OPERATOR_INDEX as INT_MAP_INDEX, TREE as INT_FLOAT_MAP_CTOR},
+    msvc_std_mapint_habitatsuitability::{
+        OPERATOR_ASSIGN as SUITABILITY_MAP_ASSIGN, TREE as SUITABILITY_MAP_CTOR, TREE_DTOR as SUITABILITY_MAP_DTOR,
+    },
     msvc_std_tree20::{CLEAR_1 as TREE20_CLEAR, DESTROY as TREE20_DESTROY},
     msvc_std_tree32::{TREE32_DEFAULT_0X4B3805 as TREE32_DEFAULT_CTOR, TREE32_FLAG as TREE32_CTOR},
     msvc_std_tree36::CLEAR as TREE36_CLEAR,
     msvc_std_tree40::TREE40_CTOR,
     standalone::OPERATOR_NEW,
 };
+use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
     util::{get_from_memory, save_to_memory},
     vanilla_pool,
-    vanilla_rbtree::{rb_tree_clear, rb_tree_destroy, MAP_NODE_SIZE, SET_NODE_SIZE},
+    vanilla_rbtree::{
+        rb_int_map_find_or_insert, rb_int_map_insert, rb_map_copy_tree, rb_tree_clear, rb_tree_destroy, MAP_NODE_SIZE,
+        SET_NODE_SIZE,
+    },
 };
 
 pub(crate) const TREE20_NODE_SIZE: u32 = SET_NODE_SIZE;
@@ -39,6 +51,11 @@ pub(crate) const TREE32_NODE_SIZE: u32 = 0x20;
 pub(crate) const TREE36_NODE_SIZE: u32 = 0x24;
 pub(crate) const TREE40_NODE_SIZE: u32 = 0x28;
 pub(crate) const SUITABILITY_NODE_SIZE: u32 = 0x84;
+
+/// `map<int, T>::insert(hint, pair)`. It answers its result pointer in `EAX`, which callers dereference and the `void`
+/// `generated.rs` entry does not say.
+pub(crate) const INT_MAP_INSERT: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *const u32, *const i8, *const i32) -> *const u32> =
+    FunctionDef::new(0x0040_a01d);
 
 /// Makes `container` an empty tree headed by `head`: a red head with no root whose leftmost and rightmost links point
 /// back at itself.
@@ -79,6 +96,25 @@ pub(crate) fn construct_tree40(container: u32) {
     save_to_memory(container, vanilla_pool::allocate_small(TREE40_NODE_SIZE));
 }
 
+/// `map<int, T>::operator[]`: the address of the value of `key` in the map at `container`, inserting a zero value when
+/// the key is absent.
+pub(crate) fn int_map_value(container: u32, key: i32) -> u32 {
+    rb_int_map_find_or_insert(container, key) + 0x14
+}
+
+/// The habitat suitability map's `operator=`: `destination` is emptied and filled with copies of `source`'s nodes.
+pub(crate) fn assign_suitability_map(destination: u32, source: u32) {
+    if destination == source {
+        return;
+    }
+    rb_tree_clear(destination, SUITABILITY_NODE_SIZE);
+    save_to_memory(destination + 4, 0u32);
+    save_to_memory(destination + 8, get_from_memory::<u8>(source + 8));
+    if rb_map_copy_tree(destination, source, SUITABILITY_NODE_SIZE) {
+        save_to_memory(destination + 4, get_from_memory::<u32>(source + 4));
+    }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -111,6 +147,24 @@ mod detours {
     unsafe extern "thiscall" fn tree40_ctor_detour(this: *const u32, _allocator: u32) -> *const u32 {
         construct_tree40(this as u32);
         this
+    }
+
+    #[detour(INT_MAP_INSERT)]
+    unsafe extern "thiscall" fn int_map_insert_detour(this: *const c_void, result: *const u32, _hint: *const i8, pair: *const i32) -> *const u32 {
+        let pair = pair as u32;
+        save_to_memory(result as u32, rb_int_map_insert(this as u32, get_from_memory(pair), get_from_memory(pair + 4)));
+        result
+    }
+
+    #[detour(INT_MAP_INDEX)]
+    unsafe extern "thiscall" fn int_map_index_detour(this: *const c_void, key: *const i32) -> *const i8 {
+        int_map_value(this as u32, get_from_memory(key as u32)) as *const i8
+    }
+
+    #[detour(SUITABILITY_MAP_ASSIGN)]
+    unsafe extern "thiscall" fn suitability_map_assign_detour(this: *const i32, source: *const i32) -> *const u32 {
+        assign_suitability_map(this as u32, source as u32);
+        this as *const u32
     }
 
     #[detour(TREE20_CLEAR)]

@@ -5,11 +5,7 @@ use openzt_detour::{
         bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
         bfmap::WORLD_TO_VIRTUAL,
         bfsndmgr::ACQUIRE as BFSNDMGR_ACQUIRE,
-        msvc_std_mapint_float::OPERATOR_INDEX as MSVC_MAP_INT_FLOAT_OPERATOR_INDEX,
-        msvc_std_mapint_habitatsuitability::{
-            OPERATOR_ASSIGN as MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_ASSIGN,
-            OPERATOR_INDEX as MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_INDEX,
-        },
+        msvc_std_mapint_habitatsuitability::OPERATOR_INDEX as MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_INDEX,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
     },
@@ -384,7 +380,7 @@ pub fn destroy_suitability_scratch_tree(header_ptr: u32) {
 /// invalidated, as the freed vanilla nodes were.
 pub fn assign_suitability_tree(dest_header_ptr: u32, source_header_ptr: u32) {
     if vanilla_backend() {
-        unsafe { MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_ASSIGN.original()(dest_header_ptr as *const i32, source_header_ptr as *const i32) };
+        std_trees::assign_suitability_map(dest_header_ptr, source_header_ptr);
         return;
     }
     let mut maps = suitability_maps();
@@ -421,12 +417,8 @@ pub fn suitability_store_handles() -> Vec<u32> {
     suitability_maps().keys().copied().collect()
 }
 
-/// Finds (or default-inserts, `0.0`) the value for `key` in a real vanilla `msvc_std::map<int, float>` at
-/// `map_ptr`, returning the value's own address - real vanilla's `OPERATOR_INDEX`
-/// (`msvc_std_mapint_float::OPERATOR_INDEX`), the same "don't hand-roll the find/insert dance" precedent
-/// [`map_int_habitatsuitability_find_or_insert`]'s own doc comment already established (same shared
-/// `FIND`/`ITERATOR_ASSIGN` navigation primitives underneath - `generated.rs`'s `msvc_std_tree` module -
-/// confirmed via disassembly to be reused, value-type-agnostic, across both map instantiations).
+/// Finds (or default-inserts, `0.0`) the value for `key` in a vanilla-layout `map<int, float>` at `map_ptr`, returning
+/// the value's own address.
 ///
 /// `ZTHabitat::recalculateCharacteristics` builds two of these (`local_c30`/`local_bc0`, the plan's own
 /// Stage 7 "five distinct passes" breakdown step (3)) but - per that same breakdown's step (5) - they are
@@ -434,10 +426,10 @@ pub fn suitability_store_handles() -> Vec<u32> {
 /// `GET_SURROUNDING_ANIMALS` scan (confirmed via disassembly this session) does not touch either despite
 /// initially looking like it might.
 pub fn map_int_float_find_or_insert(map_ptr: u32, key: i32) -> u32 {
-    (unsafe { MSVC_MAP_INT_FLOAT_OPERATOR_INDEX.original()(map_ptr as *const std::ffi::c_void, &key as *const i32) }) as u32
+    std_trees::int_map_value(map_ptr, key)
 }
 
-/// Constructs a real vanilla `msvc_std::map<int, float>` header in place at `header_ptr` - same
+/// Constructs a vanilla-layout `map<int, float>` header in place at `header_ptr` - same
 /// stack-local-buffer convention as [`init_suitability_scratch_tree`] (a `[u32; 4]`/16-byte caller-owned
 /// buffer), confirmed via disassembly at `0x004452ab`-`0x004452d2` (real vanilla constructs two of these
 /// back-to-back, `local_c30` then `local_bc0`, right after step (2)'s own `local_c1c`/`local_c10` arrays).

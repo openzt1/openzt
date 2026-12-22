@@ -23,7 +23,6 @@ use crate::util::function_at;
 use std::mem;
 
 use openzt_detour::generated::{
-    msvc_std_mapint_float::INSERT as CATEGORY_MAP_FIND_OR_INSERT,
     bfcategory::GET_VALUE,
     poolalloc::{DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_20},
     ztmegatilemgr::{INIT, RECALCULATE_CHARACTERISTICS, UPDATE},
@@ -36,7 +35,7 @@ use crate::{
     globals::{get_module_base, globals},
     std_vectors,
     util::{get_from_memory, write_live_ptr},
-    vanilla_rbtree::{rb_tree_clear, MAP_NODE_SIZE},
+    vanilla_rbtree::{rb_int_map_find_or_insert, rb_tree_clear, MAP_NODE_SIZE},
     write_live,
 };
 
@@ -134,14 +133,6 @@ struct TreeNode {
 }
 
 const _: () = assert!(mem::size_of::<TreeNode>() == 0x18);
-
-/// `std::pair<int,float>`, the map's `value_type` - used as the insert argument to the confirmed
-/// find-or-insert helper (see `category_map_find_or_insert`).
-#[repr(C)]
-struct CategoryKv {
-    key: i32,
-    value: f32,
-}
 
 impl ZTMegatile {
     pub fn guest_count(&self) -> i32 {
@@ -432,60 +423,15 @@ fn empty_category_map_sentinel() -> *mut TreeNode {
     }) as *mut TreeNode
 }
 
-/// Vanilla `std::map<int,float>`'s hinted find-or-insert, confirmed via `BFTile::meth_0x40a01d`
-/// (address `0x0040a01d`) - both its call site in `ZTMegatileMgr_recalculateCharacteristics.c` and the
-/// smaller, clearer `BFCategory_setFromIntList.c` (`OOAnalyzer::BFTile::meth_0x40a01d((BFTile*)this,
-/// &local_c, local_1c, &local_8)`) show the same 4-arg shape: `(map, sret_out, hint_node,
-/// &key_value_pair)`, matching MSVC's hidden-sret-as-first-explicit-arg convention for a thiscall member
-/// returning `pair<iterator,bool>` by value - the sret pointer is also returned in EAX, so callers that
-/// only need the found/inserted node (as this file does) can read it directly out of the buffer they
-/// passed rather than trust the return value.
-///
-/// Performs `recalculate_characteristics`'s find-or-insert-then-accumulate step for one category id:
-/// re-runs the same lower-bound walk [`ZTMegatile::category_value`] uses (natively, no allocation risk)
-/// to find an existing node or the insertion hint; only calls through to vanilla
-/// ([`CATEGORY_MAP_FIND_OR_INSERT`]) when the key doesn't already exist. Writing an existing node's
-/// `value` field is a plain memory write regardless of which branch found it - safe against either
-/// allocator, per the module doc comment.
+/// `recalculate_characteristics`'s find-or-insert-then-accumulate step for one category id: the id's node in the
+/// `map<int,float>`, inserted with `0.0` from vanilla's allocator when absent, gains `delta`.
 unsafe fn accumulate_category_value(map: *mut MapHeader, category_id: i32, delta: f32) {
-    let head = unsafe { (*map).head };
-    if head.is_null() {
+    if unsafe { (*map).head }.is_null() {
         return;
     }
-    let mut node = unsafe { (*head).parent };
-    let mut candidate = head;
-    // See ZTMegatile::category_value's own doc comment for why this loop is capped.
-    for _ in 0..256 {
-        if node.is_null() {
-            break;
-        }
-        let n = unsafe { &*node };
-        if n.key < category_id {
-            node = n.right;
-        } else {
-            candidate = node;
-            node = n.left;
-        }
-    }
-
-    let target = if candidate == head || category_id < unsafe { (*candidate).key } {
-        let kv = CategoryKv { key: category_id, value: 0.0 };
-        let mut sret_buf = [0u32; 2];
-        unsafe {
-            CATEGORY_MAP_FIND_OR_INSERT.original()(
-                map as *const std::ffi::c_void,
-                sret_buf.as_mut_ptr(),
-                candidate as *const i8,
-                std::ptr::from_ref(&kv).cast(),
-            )
-        };
-        sret_buf[0] as *mut TreeNode
-    } else {
-        candidate
-    };
-
-    if !target.is_null() {
-        unsafe { (*target).value += delta };
+    let node = rb_int_map_find_or_insert(map as u32, category_id) as *mut TreeNode;
+    if !node.is_null() {
+        unsafe { (*node).value += delta };
     }
 }
 
@@ -680,7 +626,7 @@ pub(crate) mod live_support {
         let megatile = mgr.megatile(0, 0).expect("grid has a first megatile");
         let map = core::ptr::addr_of!(megatile.category_map);
         for key in keys {
-            unsafe { OPERATOR_INDEX_FOR_SEED.original()(map.cast(), key) };
+            unsafe { OPERATOR_INDEX_FOR_SEED.vanilla()(map.cast(), key) };
         }
     }
 
