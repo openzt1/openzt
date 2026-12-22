@@ -11,10 +11,6 @@ use std::ffi::c_void;
 use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BSNEW as BFENTITY_SET_BSNEW},
-        bfmap::{
-            
-            GET_NEIGHBORS_0 as BFMAP_GET_NEIGHBORS,
-        },
         bfunit::{GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_SUB as BFUNIT_GO_TO_DEST_SUB},
         poolalloc::DEALLOCATE_N_4 as POOL_DEALLOCATE_N_4,
         ztgamemgr::REMOVED_ZOO_DOO as ZTGAMEMGR_REMOVED_ZOO_DOO,
@@ -489,7 +485,7 @@ impl TrashCanGoal {
             let _ = unsafe { ZTSTAFF_ADD_INVALID_TILE.hooked()(self.maint() as *const u32, tile as *const u32) };
             let mut neighbors = [0u32; 3];
             let map = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR) + WORLDMGR_MAP_OFFSET;
-            let _ = unsafe { BFMAP_GET_NEIGHBORS.hooked()(map as *const u32, neighbors.as_mut_ptr(), tile as i32) };
+            bfmap::write_neighbors(map, neighbors.as_mut_ptr() as u32, tile);
             let count = (neighbors[1].wrapping_sub(neighbors[0]) as i32) >> 2;
             if count != 0 {
                 let idx = (lcg_next() as i32) % count;

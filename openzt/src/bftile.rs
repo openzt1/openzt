@@ -6,11 +6,11 @@
 //! `0x1` set when the tile needs redrawing.
 //!
 //! ## Differences from vanilla
-//! Vanilla faults on a null tile, a null fence or before the world exists; the port does nothing for those.
+//! Vanilla faults on a null tile, a null fence or unit, or before the world exists; the port does nothing for those.
 
 use openzt_detour::{
     generated::{
-        bftile::{ADD_EDGE, IS_IN_ZOO, REMOVE_EDGE, REMOVE_UNIT},
+        bftile::{ADD_EDGE, ADD_UNIT, IS_IN_ZOO, REMOVE_EDGE, REMOVE_UNIT},
         standalone::{EXPAND_RECT, SCALE_RECT},
     },
     FunctionDef,
@@ -33,8 +33,8 @@ const TILE_DIRTY_FLAGS: u32 = 0x85;
 const APP_DEV_MODE: u32 = 0x442;
 /// The zoom level of the map embedded in the world manager.
 const WORLD_MAP_ZOOM: u32 = 0x14;
-/// The image a fence draws with, inside the fence.
-const FENCE_IMAGE: u32 = 0x74;
+/// The image an entity draws with, inside the entity.
+const ENTITY_IMAGE: u32 = 0x74;
 /// An image's frames are a `vector` of 12-byte elements, each starting with a pointer to the frame's rectangle.
 const IMAGE_FRAMES_BEGIN: u32 = 0x0;
 const IMAGE_FRAMES_END: u32 = 0x4;
@@ -97,10 +97,29 @@ pub(crate) fn add_edge(tile: u32, fence: u32, direction: i32) -> bool {
         return false;
     }
     save_to_memory(slot, fence);
-    let world = world_manager();
-    if fence != 0 && world != 0 {
-        expand_rect(tile + TILE_SCREEN_RECT, fence + FENCE_IMAGE, get_from_memory(world + WORLD_MAP_ZOOM));
+    if fence != 0 {
+        cover_image(tile, fence);
     }
+    mark_dirty(tile);
+    true
+}
+
+/// Grows the tile's screen rectangle to cover `entity`'s image.
+fn cover_image(tile: u32, entity: u32) {
+    let world = world_manager();
+    if world != 0 {
+        expand_rect(tile + TILE_SCREEN_RECT, entity + ENTITY_IMAGE, get_from_memory(world + WORLD_MAP_ZOOM));
+    }
+}
+
+/// `BFTile::addUnit` (`0x00410b0f`): appends `unit` to the tile's unit list and grows the tile's screen rectangle to
+/// cover its image. False, doing nothing, for a null tile or unit.
+pub(crate) fn add_unit(tile: u32, unit: u32) -> bool {
+    if tile == 0 || unit == 0 {
+        return false;
+    }
+    vanilla_list::push_back(get_from_memory(tile), unit);
+    cover_image(tile, unit);
     mark_dirty(tile);
     true
 }
@@ -188,6 +207,11 @@ mod detours {
     #[detour(ADD_EDGE)]
     unsafe extern "thiscall" fn add_edge_detour(this: *const u32, fence: *const u32, direction: u32) -> u32 {
         u32::from(add_edge(this as u32, fence as u32, direction as i32))
+    }
+
+    #[detour(ADD_UNIT)]
+    unsafe extern "thiscall" fn add_unit_detour(this: *const u32, unit: *const u32) -> bool {
+        add_unit(this as u32, unit as u32)
     }
 
     #[detour(REMOVE_UNIT)]

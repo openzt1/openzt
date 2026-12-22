@@ -75,7 +75,7 @@ use openzt_detour::generated::{
     ztgamemgr::GET_DATE as GAMEMGR_GET_DATE,
     standalone::{IS_ANIMAL_BUILDING_SATISFIER, IS_ANIMAL_REST_SATISFIER},
     ztanimal::IS_ON_GRASS as ZTANIMAL_IS_ON_GRASS,
-    bfmap::{CAN_ADD_ENTITY as BFMAP_CAN_ADD_ENTITY, GET_NEIGHBORS_1 as BFMAP_GET_NEIGHBORS_AROUND},
+    bfmap::CAN_ADD_ENTITY as BFMAP_CAN_ADD_ENTITY,
     ztworldmgr::{CREATE_SCENERY as ZTWORLDMGR_CREATE_SCENERY, FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL as ZTWORLDMGR_FIND_FENCE},
     ztui_animalinfo::SET_ANIMAL_ESCAPED as ANIMALINFO_SET_ANIMAL_ESCAPED,
     bfaimgr::F_RANDOM_WALK as BFAIMGR_F_RANDOM_WALK,
@@ -5861,7 +5861,7 @@ impl ZTAnimal {
             return BFUnit(this as u32).get_path(destination, 0);
         }
         let mut candidates = PoolVec::sized(movement::POSITION_BYTES);
-        unsafe { BFMAP_GET_NEIGHBORS_AROUND.original()(map as *const u32, candidates.out_pointer() as *const i32, destination as *const i32, 0) };
+        crate::bfmap::write_position_neighbors(candidates.out_pointer() as u32, get_from_memory(destination), 0);
         let mut scratch = [0i32; 3];
         let grid_position = unsafe { BFENTITY_GET_GRID_POS.hooked()(this, scratch.as_mut_ptr()) } as u32;
         let own_position: [i32; 3] = [get_from_memory(grid_position), get_from_memory(grid_position + 4), get_from_memory(grid_position + 8)];

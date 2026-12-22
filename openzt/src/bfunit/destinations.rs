@@ -13,7 +13,6 @@ use openzt_detour::generated::{
     bfcoggoal::{SET_TARGET_POS as BFCOGGOAL_SET_TARGET_POS, SET_TARGET_POS_SUB as BFCOGGOAL_SET_TARGET_POS_SUB},
     bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE, SET_BS as BFENTITY_SET_BS, SET_DIRECTION as BFENTITY_SET_DIRECTION, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
     bfmap::{TILE_TO_WORLD},
-    bftile::{ADD_UNIT as BFTILE_ADD_UNIT},
     bfunit::{
         FACE_AWAY_FROM_TILE, FACE_TOWARD_ENTITY, FACE_TOWARD_TILE, GET_DEST_TILE, GET_PATH_0, GET_PATH_1, GO_TO_DEST_0, GO_TO_DEST_1, GO_TO_DEST_SUB, GO_TO_DEST_SUB_0X4A8C55,
         SET_DEST_TILE, SET_GRID_DEST, SET_MOVE_TARGET, SET_SPEED, SET_WORLD_DEST_0, SET_WORLD_DEST_1, TELEPORT,
@@ -304,8 +303,7 @@ impl BFUnit {
         if own != 0 {
             crate::bftile::remove_unit(own, self.0);
         }
-        // `addUnit` always answers true.
-        unsafe { BFTILE_ADD_UNIT.hooked()(tile as *const u32, self.0 as *const u32) };
+        crate::bftile::add_unit(tile, self.0);
         let grid = (tile + TILE_GRID_POSITION) as *const i32;
         let mut world = [0i32; 3];
         let result = unsafe { TILE_TO_WORLD.hooked()(map(), world.as_mut_ptr(), grid, TILE_CENTRE.as_ptr()) };

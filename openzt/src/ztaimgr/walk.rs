@@ -153,7 +153,7 @@ pub(super) unsafe fn world_vanilla() -> u32 {
 
 pub(super) unsafe fn neighbors_vanilla(map: u32, tile: u32) -> Vec<u32> {
     let mut header = [0u32; 3];
-    unsafe { BFMAP_GET_NEIGHBORS.original()(map as *const u32, header.as_mut_ptr() as *const u32, tile as i32) };
+    crate::bfmap::write_neighbors(map, header.as_mut_ptr() as u32, tile);
     let (begin, end, cap) = (header[0], header[1], header[2]);
     let list = (begin..end).step_by(4).map(get_from_memory::<u32>).collect();
     if begin != 0 {

@@ -10,7 +10,6 @@ use openzt_detour::generated::{
     bfentity::GET_TILE,
     bfinifile::{READ as BFINIFILE_READ, WRITE as BFINIFILE_WRITE},
     bfmap::CLEAR as BFMAP_CLEAR,
-    bftile::{ADD_UNIT as BFTILE_ADD_UNIT},
     bfworldmgr::{
         ADD_ENTITY, ADD_TRANSIENT, CLEAR, INIT_AFTER_LOAD, INIT_UNLOCKED_ENTITIES, REMOVE_ALL_ENTITIES, REMOVE_ENTITY, REMOVE_TRANSIENT,
         UNLOCK_ENTITY,
@@ -382,8 +381,7 @@ impl BFWorldMgr {
         if entity_ptr == 0 {
             return 0;
         }
-        let added = unsafe { BFTILE_ADD_UNIT.hooked()(tile_ptr as *const u32, entity_ptr as *const u32) };
-        if !added {
+        if !crate::bftile::add_unit(tile_ptr, entity_ptr) {
             return 0;
         }
         let world_addr = self.as_addr();

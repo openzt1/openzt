@@ -26,7 +26,6 @@ use std::ffi::c_void;
 use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BSNEW as BFENTITY_SET_BSNEW},
-        bfmap::GET_NEIGHBORS_0 as BFMAP_GET_NEIGHBORS,
         bftile::IS_CLEAR_FOR_WALK_BY as BFTILE_IS_CLEAR_FOR_WALK_BY,
         bfunit::{
             GET_PATH_0 as BFUNIT_GET_PATH_POS, GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_SUB as BFUNIT_GO_TO_DEST_SUB,
@@ -479,7 +478,7 @@ impl GoToFilterGoal {
         let maint = self.maint();
 
         let mut neighbors = [0u32; 3];
-        unsafe { BFMAP_GET_NEIGHBORS.hooked()(map_address() as *const u32, neighbors.as_mut_ptr(), filter_tile as i32) };
+        crate::bfmap::write_neighbors(map_address(), neighbors.as_mut_ptr() as u32, filter_tile);
         let count = ((neighbors[1].wrapping_sub(neighbors[0]) as i32) >> 2).max(0) as usize;
         let tiles: Vec<u32> =
             (0..count).map(|i| get_from_memory::<u32>(neighbors[0].wrapping_add((i * 4) as u32))).collect();

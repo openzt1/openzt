@@ -12,9 +12,6 @@
 use openzt_detour::generated::{
     bfentity::{SET_BS as BFENTITY_SET_BS, SET_DIRECTION as BFENTITY_SET_DIRECTION, SET_WORLD_POS as BFENTITY_SET_WORLD_POS, UPDATE as BFENTITY_UPDATE},
     bfcoggoal::SET as BFCOGGOAL_SET,
-    bfmap::{
-        ADD_SHADOW as BFMAP_ADD_SHADOW,
-    },
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     zthelicopter::{
         CONSTRUCTOR, DESTRUCTOR_1 as DESTRUCTOR, DO_AMBIENT_ANIMS, DONE_TRANQ, GET_IDLE_ANIM_SYMBOL, GET_MOVE_ANIM, GET_NEXT_POS, INIT, INIT_AFTER_LOAD, INIT_STATUS_VARS, LOAD, SAVE, SET_BUILDING_GOAL, SET_DEST_TILE,
@@ -69,8 +66,6 @@ pub mod heli_offsets {
 /// `GLOBAL_ZTWorldMgr` as an RVA from the `zoo.exe` base; its `BFMap` starts at `+0x8`.
 const WORLD_MGR_RVA: u32 = 0x0023_8040;
 const WORLD_MAP_OFFSET: u32 = 0x8;
-/// `BFMap::removeShadow` (`0x004204bd`, `RET 4`): erases an entity from the map's shadow set. Not in `generated.rs`.
-const BFMAP_REMOVE_SHADOW_ADDRESS: u32 = 0x0042_04bd;
 /// `ZTHelicopter` fields inherited from `ZTUnit`: set to `1` by `init`.
 const UNIT_INIT_FLAG_OFFSET: u32 = 0x1bc;
 /// `ZTHelicopterType`'s block that the unit's behaviour set links to, and the byte that says it is present.
@@ -202,7 +197,7 @@ impl ZTHelicopter {
         self.write(0, get_module_base("zoo.exe") as u32 + HELICOPTER_VTABLE_RVA);
         let map = Self::world_map();
         if map != 0 {
-            unsafe { BFMAP_ADD_SHADOW.original()(map as *const u32, self.0 as *const u32) };
+            bfmap::add_shadow(map, self.0);
         }
         self.write(heli_offsets::SOUND, 0u32);
         self.write(heli_offsets::SOUND_FADING, 0u8);
@@ -215,8 +210,7 @@ impl ZTHelicopter {
         self.write(0, get_module_base("zoo.exe") as u32 + HELICOPTER_VTABLE_RVA);
         let map = Self::world_map();
         if map != 0 {
-            let remove_shadow = unsafe { function_at::<unsafe extern "thiscall" fn(u32, u32)>(BFMAP_REMOVE_SHADOW_ADDRESS) };
-            unsafe { remove_shadow(map, self.0) };
+            bfmap::remove_shadow(map, self.0);
         }
         self.stop_loop_sound();
         ZTStaff(self.0).destruct()

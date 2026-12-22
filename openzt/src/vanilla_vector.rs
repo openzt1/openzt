@@ -63,6 +63,21 @@ pub fn push_words<const N: usize>(vector_ptr: u32, words: [u32; N], free_old_buf
     }
 }
 
+/// Gives the `{begin, end, cap_end}` header at `dest` a fresh `PoolAlloc` buffer holding exactly `words`, as a vector
+/// copy constructor does. The header's old words are overwritten, not freed. A null buffer from the allocator leaves
+/// the header alone.
+pub fn construct_words(dest: u32, words: &[u32]) {
+    let bytes = words.len() as u32 * 4;
+    let buffer = unsafe { POOLALLOC_ALLOCATE.original()(bytes) } as u32;
+    if buffer == 0 {
+        return;
+    }
+    for (index, word) in words.iter().enumerate() {
+        save_to_memory(buffer + index as u32 * 4, *word);
+    }
+    save_to_memory(dest, [buffer, buffer + bytes, buffer + bytes]);
+}
+
 /// Whether [`assign_words`] must replace the destination buffer: the source has more elements than the destination's
 /// capacity (both in four-byte elements).
 pub fn assign_needs_new_buffer(count: u32, capacity: u32) -> bool {

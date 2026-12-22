@@ -10,24 +10,21 @@
 //!   (`BFMap::addShadow`) and overlay list (`BFMap::addOverlay`, `0x4fc42e`). `removeFromMap` ignores its argument and
 //!   removes it from the overlay list (`0x420594`) and then the shadow set (`0x4204bd`).
 //!
-//! The map's overlay list (`+0x64`) and shadow set (`+0x68`) are `BFMap`'s; they are reached through the vanilla helpers.
+//! The map's overlay list (`+0x64`) and shadow set (`+0x68`) are `BFMap`'s; `bfmap.rs` edits them.
 //!
 //! ## Differences from vanilla
 //! A missing world manager is skipped where vanilla faults.
 
-use openzt_detour::{
-    generated::{
-        bfmap::{ADD_SHADOW, REMOVE_SHADOW},
-        bfoverlay::{ADD_TO_MAP, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, LOAD, REMOVE_FROM_MAP, SAVE},
-        standalone::OPERATOR_DELETE,
-    },
+use openzt_detour::generated::{
+    bfoverlay::{ADD_TO_MAP, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, LOAD, REMOVE_FROM_MAP, SAVE},
+    standalone::OPERATOR_DELETE,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
     bfentity::{construct_entity, destroy_entity, geometry::world_map, load_entity, save_entity},
-    util::{low_byte_bool, save_to_memory, virtual_method},
+    util::{save_to_memory, virtual_method},
     vanilla_string::{c_string_bytes, object_bytes},
 };
 
@@ -72,17 +69,15 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
             create_name(this);
         }
         let Some(map) = world_map() else { return false };
-        low_byte_bool(ADD_SHADOW.hooked()(map as *const u32, this as *const u32)) && crate::bfmap::add_overlay(map, this)
+        crate::bfmap::add_shadow(map, this) && crate::bfmap::add_overlay(map, this)
     }
 }
 
 /// `BFOverlay::removeFromMap` (`0x420565`): removes the entity from the map's overlay list, then its shadow set.
 pub(crate) unsafe fn remove_from_map(this: u32) {
     let Some(map) = world_map() else { return };
-    unsafe {
-        crate::bfmap::remove_overlay(map, this);
-        REMOVE_SHADOW.hooked()(map as *const u32, this);
-    }
+    crate::bfmap::remove_overlay(map, this);
+    crate::bfmap::remove_shadow(map, this);
 }
 
 #[detour_mod]

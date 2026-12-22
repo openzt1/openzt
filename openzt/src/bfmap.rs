@@ -20,7 +20,9 @@
 //! to, as vanilla does.
 //!
 //! The map's own writers and coordinate queries are here too: [`selection`], [`world_to_grid`], [`world_to_virtual`],
-//! [`height_above_terrain`], [`set_height_above_terrain`], the overlay list, [`remove_edge`] and [`clear_tile_terrain`].
+//! [`height_above_terrain`], [`set_height_above_terrain`], the overlay list, the shadow set (a `std::set<BFEntity*>` at
+//! `+0x68`), [`add_edge`], [`remove_edge`], [`clear_tile_terrain`] and the three neighbour vectors
+//! ([`write_neighbors`], [`write_all_neighbors`], [`write_position_neighbors`]).
 //!
 //! ## Tile layout read here
 //! `+0x04..+0x14` four occupant slots (two rows of two), `+0x10` is the slot a building footprint tile keeps its
@@ -33,16 +35,18 @@
 //! ## Differences from vanilla
 //! Vanilla reads an occupant slot of a null tile (a neighbour of an edge tile that is off the map) and faults; the port
 //! treats a null tile as empty. `validateNotBlocked`'s same-tile building branch asks the building two questions
-//! (`+0x94`, `+0xb8`) and then returns `1` whatever the answers are; the port skips them.
+//! (`+0x94`, `+0xb8`) and then returns `1` whatever the answers are; the port skips them. `removeShadow` of an entity
+//! that is not in the shadow set erases the set's `end()`, corrupting the tree; the port leaves the set alone.
 
 use glam::i32::IVec3;
 use openzt_detour::{
     generated::{
         bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE},
         bfmap::{
-            ADD_OVERLAY, ARE_NEIGHBORS, CLEAR_TILE_TERRAIN, DISTANCE_CARTESIAN, DISTANCE_CARTESIAN_SQUARED, GET_COLLISION, GET_DIRECTION_0, GET_DIRECTION_1, GET_HEIGHT_ABOVE_TERRAIN,
-            GET_NEAREST_DIRECTION_0, GET_NEAREST_DIRECTION_1, GET_NEIGHBOR_0, GET_SELECTION, GET_TILE_AT, GET_TURNING_DIRECTION, IS_CLOSE_DIRECTION, REMOVE_EDGE, REMOVE_OVERLAY,
-            SET_HEIGHT_ABOVE_TERRAIN, VALIDATE, VALIDATE_NOT_BLOCKED, WORLD_TO_TILE, WORLD_TO_VIRTUAL,
+            ADD_EDGE, ADD_OVERLAY, ADD_SHADOW, ARE_NEIGHBORS, CLEAR_TILE_TERRAIN, DISTANCE_CARTESIAN, DISTANCE_CARTESIAN_SQUARED, GET_ALL_NEIGHBORS, GET_COLLISION, GET_DIRECTION_0,
+            GET_DIRECTION_1, GET_HEIGHT_ABOVE_TERRAIN, GET_NEAREST_DIRECTION_0, GET_NEAREST_DIRECTION_1, GET_NEIGHBORS_0, GET_NEIGHBORS_1, GET_NEIGHBOR_0, GET_SELECTION, GET_TILE_AT,
+            GET_TURNING_DIRECTION, IS_CLOSE_DIRECTION, REMOVE_EDGE, REMOVE_OVERLAY, REMOVE_SHADOW, SET_HEIGHT_ABOVE_TERRAIN, VALIDATE, VALIDATE_NOT_BLOCKED, WORLD_TO_TILE,
+            WORLD_TO_VIRTUAL,
         },
         bftile::{GET_CORNER_ELEVATION, IS_GENTLY_SLOPED},
         bfunit::GET_PATH_COST,
@@ -59,7 +63,8 @@ use crate::{
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, position_in_tile_xy, save_to_memory, virtual_method, world_to_tile},
     vanilla_list,
-    vanilla_rbtree::rb_tree_clear,
+    vanilla_rbtree::{rb_set_erase, rb_set_insert, rb_tree_clear},
+    vanilla_vector::construct_words,
     ztmapview::BFTile,
 };
 
@@ -78,6 +83,7 @@ const MAP_SAVED_TERRAIN_LIST: u32 = 0x48;
 const MAP_PENDING_TERRAIN: u32 = 0x4c;
 const TILE_TERRAIN_NODE_SIZE: u32 = 0x2c;
 const MAP_OVERLAYS: u32 = 0x64;
+const MAP_SHADOWS: u32 = 0x68;
 const MAP_WIDTH: u32 = 0x2c;
 const MAP_HEIGHT: u32 = 0x30;
 
@@ -559,15 +565,60 @@ pub(crate) fn remove_overlay(map: u32, entity: u32) {
     }
 }
 
+/// The tile an entity's world position falls on, or `0` off the map.
+fn tile_under(map: u32, entity: u32) -> u32 {
+    let x = world_to_tile(get_from_memory(entity + UNIT_POS_X));
+    let y = world_to_tile(get_from_memory(entity + UNIT_POS_Y));
+    tile_at(map, x, y)
+}
+
+/// `BFMap::addEdge` (`0x0044d4f8`): puts `entity` (a fence) on the edge `direction` names of the tile it stands on. False
+/// for a null entity, a position off the map, an odd direction or an edge already taken.
+pub(crate) fn add_edge(map: u32, entity: u32, direction: u32) -> bool {
+    entity != 0 && bftile::add_edge(tile_under(map, entity), entity, direction as i32)
+}
+
 /// `BFMap::removeEdge` (`0x004ffdd8`): takes `entity` (a fence) off the edge its rotation names, on the tile it stands on.
 /// Vanilla faults for an entity off the map; the port does nothing.
 pub(crate) fn remove_edge(map: u32, entity: u32) {
-    if entity == 0 {
-        return;
+    if entity != 0 {
+        bftile::remove_edge(tile_under(map, entity), get_from_memory(entity + ENTITY_ROTATION));
     }
-    let x = world_to_tile(get_from_memory(entity + UNIT_POS_X));
-    let y = world_to_tile(get_from_memory(entity + UNIT_POS_Y));
-    bftile::remove_edge(tile_at(map, x, y), get_from_memory(entity + ENTITY_ROTATION));
+}
+
+/// `BFMap::addShadow` (`0x004fc088`): inserts `entity` into the map's shadow set. False for a null entity, true even
+/// when it was already there.
+pub(crate) fn add_shadow(map: u32, entity: u32) -> bool {
+    if entity == 0 {
+        return false;
+    }
+    rb_set_insert(map + MAP_SHADOWS, entity);
+    true
+}
+
+/// `BFMap::removeShadow` (`0x004204bd`): takes `entity` out of the map's shadow set.
+pub(crate) fn remove_shadow(map: u32, entity: u32) {
+    if entity != 0 {
+        rb_set_erase(map + MAP_SHADOWS, entity);
+    }
+}
+
+/// `BFMap::getNeighbors(tile)` (`0x004171a1`): writes a new `vector<BFTile*>` to `out` holding the tiles north, east,
+/// south and west of `tile`, `0` for each one off the map.
+pub(crate) fn write_neighbors(map: u32, out: u32, tile: u32) {
+    construct_words(out, &[0, 2, 4, 6].map(|direction| get_neighbor(map, tile, direction)));
+}
+
+/// `BFMap::getAllNeighbors(tile)` (`0x005b3835`): [`write_neighbors`] for all eight directions, clockwise from north.
+pub(crate) fn write_all_neighbors(map: u32, out: u32, tile: u32) {
+    construct_words(out, &std::array::from_fn::<u32, 8, _>(|direction| get_neighbor(map, tile, direction as u32)));
+}
+
+/// `BFMap::getNeighbors(position, dz)` (`0x0043d464`): writes a new `vector<BFPos>` to `out` holding the positions
+/// north, east, south and west of `position`, each `dz` higher, on the map or not.
+pub(crate) fn write_position_neighbors(out: u32, position: GridPos, dz: i32) {
+    let positions = [0, 2, 4, 6].map(|direction| neighbor(position, direction, dz).map(|part| part as u32));
+    construct_words(out, positions.as_flattened());
 }
 
 /// `BFMap::worldToVirtual` (`0x0040f041`): the screen position of a world position, for the view's rotation (`+0x10`) and
@@ -684,6 +735,39 @@ mod map_detours {
     #[detour(CLEAR_TILE_TERRAIN)]
     unsafe extern "thiscall" fn clear_tile_terrain_detour(this: *const u32, pending: i8) {
         clear_tile_terrain(this as u32, pending != 0);
+    }
+
+    #[detour(ADD_EDGE)]
+    unsafe extern "thiscall" fn add_edge_detour(this: *const u32, entity: i32, direction: u32) -> u32 {
+        u32::from(add_edge(this as u32, entity as u32, direction))
+    }
+
+    #[detour(ADD_SHADOW)]
+    unsafe extern "thiscall" fn add_shadow_detour(this: *const u32, entity: *const u32) -> u32 {
+        u32::from(add_shadow(this as u32, entity as u32))
+    }
+
+    #[detour(REMOVE_SHADOW)]
+    unsafe extern "thiscall" fn remove_shadow_detour(this: *const u32, entity: u32) {
+        remove_shadow(this as u32, entity);
+    }
+
+    #[detour(GET_NEIGHBORS_0)]
+    unsafe extern "thiscall" fn get_neighbors_detour(this: *const u32, out: *const u32, tile: i32) -> *const u32 {
+        write_neighbors(this as u32, out as u32, tile as u32);
+        out
+    }
+
+    #[detour(GET_ALL_NEIGHBORS)]
+    unsafe extern "thiscall" fn get_all_neighbors_detour(this: *const u32, out: *const u32, tile: i32) -> *const u32 {
+        write_all_neighbors(this as u32, out as u32, tile as u32);
+        out
+    }
+
+    #[detour(GET_NEIGHBORS_1)]
+    unsafe extern "thiscall" fn get_position_neighbors_detour(_this: *const u32, out: *const i32, position: *const i32, dz: i32) -> *const u32 {
+        write_position_neighbors(out as u32, read_position(position), dz);
+        out.cast()
     }
 }
 

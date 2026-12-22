@@ -14,7 +14,6 @@ use std::ffi::c_void;
 use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BSNEW as BFENTITY_SET_BSNEW},
-        bfmap::{GET_ALL_NEIGHBORS as BFMAP_GET_ALL_NEIGHBORS, GET_NEIGHBORS_0 as BFMAP_GET_NEIGHBORS},
         bfunit::{GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_SUB as BFUNIT_GO_TO_DEST_SUB},
         poolalloc::DEALLOCATE_N_4 as POOL_DEALLOCATE_N_4,
         ztbuilding::USER_DATA_CHANGED as ZTBUILDING_USER_DATA_CHANGED,
@@ -51,6 +50,7 @@ use tracing::error;
 
 use crate::{
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
+    bfmap::{write_all_neighbors, write_neighbors},
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
     vanilla_string::{self, VanillaString},
@@ -560,9 +560,9 @@ impl SweepTrashGoal {
         let mut raw_vec = [0u32; 3];
         let map = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTWORLDMGR) + WORLDMGR_MAP_OFFSET;
         if use_all_neighbors {
-            let _ = unsafe { BFMAP_GET_ALL_NEIGHBORS.hooked()(map as *const u32, raw_vec.as_mut_ptr(), goal_tile as i32) };
+            write_all_neighbors(map, raw_vec.as_mut_ptr() as u32, goal_tile);
         } else {
-            let _ = unsafe { BFMAP_GET_NEIGHBORS.hooked()(map as *const u32, raw_vec.as_mut_ptr(), goal_tile as i32) };
+            write_neighbors(map, raw_vec.as_mut_ptr() as u32, goal_tile);
         }
 
         let count = ((raw_vec[1].wrapping_sub(raw_vec[0]) as i32) >> 2).max(0) as usize;

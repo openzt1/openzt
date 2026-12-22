@@ -12,11 +12,11 @@ use std::fmt::Debug;
 use glam::i32::IVec3;
 use openzt_detour::generated::{
     bfmap::{
-        ADD_OVERLAY, CLEAR_TILE_TERRAIN, GET_HEIGHT_ABOVE_TERRAIN, GET_SELECTION, REMOVE_EDGE as MAP_REMOVE_EDGE, REMOVE_OVERLAY, SET_HEIGHT_ABOVE_TERRAIN, WORLD_TO_TILE,
-        WORLD_TO_VIRTUAL,
+        ADD_EDGE as MAP_ADD_EDGE, ADD_OVERLAY, ADD_SHADOW, CLEAR_TILE_TERRAIN, GET_ALL_NEIGHBORS, GET_HEIGHT_ABOVE_TERRAIN, GET_NEIGHBORS_0, GET_NEIGHBORS_1, GET_SELECTION,
+        REMOVE_EDGE as MAP_REMOVE_EDGE, REMOVE_OVERLAY, REMOVE_SHADOW, SET_HEIGHT_ABOVE_TERRAIN, WORLD_TO_TILE, WORLD_TO_VIRTUAL,
     },
     bfterrainimage::COMPUTE_IMAGE_SIZE,
-    bftile::{ADD_EDGE, GET_LOCAL_ELEVATION, IS_IN_ZOO, REMOVE_EDGE, REMOVE_UNIT},
+    bftile::{ADD_EDGE, ADD_UNIT, GET_LOCAL_ELEVATION, IS_IN_ZOO, REMOVE_EDGE, REMOVE_UNIT},
     standalone::{EXPAND_RECT, SCALE_RECT},
 };
 
@@ -32,7 +32,7 @@ use crate::reimplementation_tests::harness::finish_test;
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_list::{self, WORD_NODE_SIZE};
 use crate::vanilla_pool;
-use crate::vanilla_rbtree::{rb_int_map_insert_words, rb_tree_destroy};
+use crate::vanilla_rbtree::{rb_int_map_insert_words, rb_tree_destroy, SET_NODE_SIZE};
 use crate::ztmapview::BFTile;
 use crate::ztmegatilemgr::live_support::pool_freelist_lengths;
 
@@ -530,6 +530,216 @@ fn overlays(checks: &mut Checks) {
     map.set(0x64, 0);
 }
 
+/// Refills the freelist for `size`-byte nodes so no pole takes a fresh batch, which would count as growth.
+fn stock_freelist(size: u32) {
+    let spare: Vec<u32> = (0..64).map(|_| vanilla_pool::allocate_small(size)).collect();
+    spare.into_iter().for_each(|node| vanilla_pool::free(node, size));
+}
+
+fn units(checks: &mut Checks) {
+    let world = world_manager();
+    if world == 0 {
+        checks.failures.push("no world manager, addUnit was not exercised".to_string());
+        return;
+    }
+    let real_zoom: i32 = get_from_memory(world + 0x14);
+    let mut unit = Fence::new();
+    let mut tile = FakeObject::<class::BfTile>::new();
+    stock_freelist(WORD_NODE_SIZE);
+    for zoom in [-2, 0, 1, 3] {
+        save_to_memory(world + 0x14, zoom);
+        for frame in [0, 1, 2, 3] {
+            for (rect, offset) in RECTS.into_iter().zip([(0, 0), (100, -50), (-7, 9), (i32::MAX, i32::MIN)]) {
+                unit.set(offset.0, offset.1, frame);
+                let entity = unit.fence.addr();
+                check!(checks, format!("addUnit(frame {frame}, zoom {zoom}, {rect:?})"), |pole| {
+                    tile.reset();
+                    tile.write(0x24, rect);
+                    new_list(tile.addr(), &[7, 8]);
+                    let mut added = false;
+                    let change = freelist_change(|| {
+                        added = match pole {
+                            Pole::Port => bftile::add_unit(tile.addr(), entity),
+                            Pole::Vanilla => unsafe { ADD_UNIT.vanilla()(tile.addr() as *const u32, entity as *const u32) },
+                            Pole::Hooked => unsafe { ADD_UNIT.hooked()(tile.addr() as *const u32, entity as *const u32) },
+                        }
+                    });
+                    let values = list_values(tile.addr());
+                    vanilla_list::destroy(tile.addr(), WORD_NODE_SIZE);
+                    // The first word is the list's sentinel, a fresh allocation in every pole.
+                    (added, values, words::<TILE_WORDS>(tile.addr())[1..].to_vec(), change)
+                });
+            }
+        }
+    }
+    save_to_memory(world + 0x14, real_zoom);
+}
+
+fn fence_placement(checks: &mut Checks) {
+    let mut map = Map::new(3, 2);
+    let mut fence = Fence::new();
+    fence.set(3, -4, 0);
+    for (x, y) in [(0, 0), (70, 65), (191, 127), (-1, -63), (-64, 0), (192, 0), (0, 128), (i32::MIN, i32::MAX)] {
+        fence.fence.write(0x114, x);
+        fence.fence.write(0x118, y);
+        for direction in -3i32..=9 {
+            for occupied in [false, true] {
+                let (address, entity) = (map.address(), fence.fence.addr());
+                check!(checks, format!("BFMap::addEdge(at {x}, {y}, direction {direction}, occupied {occupied})"), |pole| {
+                    map.tiles.iter_mut().enumerate().for_each(|(index, word)| *word = if occupied && (5..9).contains(&(index % TILE_WORDS)) { 0x1111 } else { 0 });
+                    for (index, tile) in map.tiles.chunks_mut(TILE_WORDS).enumerate() {
+                        tile[0x34 / 4] = (index as i32 % 3) as u32;
+                        tile[0x38 / 4] = (index as i32 / 3) as u32;
+                    }
+                    let added = match pole {
+                        Pole::Port => u32::from(bfmap::add_edge(address, entity, direction as u32)),
+                        Pole::Vanilla => unsafe { MAP_ADD_EDGE.vanilla()(address as *const u32, entity as i32, direction as u32) },
+                        Pole::Hooked => unsafe { MAP_ADD_EDGE.hooked()(address as *const u32, entity as i32, direction as u32) },
+                    };
+                    (added & 0xff, map.tiles.clone())
+                });
+            }
+        }
+        let (address, port_answer) = (map.address(), bfmap::add_edge(map.address(), 0, 0));
+        let vanilla_answer = unsafe { MAP_ADD_EDGE.vanilla()(address as *const u32, 0, 0) } & 0xff;
+        checks.compare(|| "BFMap::addEdge(null)".to_string(), vanilla_answer, u32::from(port_answer), u32::from(port_answer));
+    }
+}
+
+/// A node's colour and key, then its subtrees, in pre-order; `None` marks a missing child.
+fn tree_shape(node: u32, shape: &mut Vec<Option<(u8, u32)>>) {
+    if node == 0 {
+        shape.push(None);
+        return;
+    }
+    shape.push(Some((get_from_memory(node), get_from_memory(node + 0x10))));
+    tree_shape(get_from_memory(node + 8), shape);
+    tree_shape(get_from_memory(node + 0xc), shape);
+}
+
+fn shadows(checks: &mut Checks) {
+    let mut map = Map::new(1, 1);
+    let address = map.address();
+    let container = address + 0x68;
+    stock_freelist(SET_NODE_SIZE);
+    // Scattered keys with repeats, then every other one removed, then all of them.
+    let keys: Vec<u32> = (0..48u32).map(|index| (index.wrapping_mul(29) % 41 + 1) * 4).chain([u32::MAX, 0x8000_0000, 4]).collect();
+    check!(checks, "addShadow/removeShadow sequence".to_string(), |pole| {
+        let head = vanilla_pool::allocate_small(SET_NODE_SIZE);
+        save_to_memory(head, 0u32);
+        save_to_memory(head + 4, 0u32);
+        save_to_memory(head + 8, head);
+        save_to_memory(head + 0xc, head);
+        save_to_memory(container, [head, 0]);
+
+        let mut present = std::collections::BTreeSet::new();
+        let mut seen = Vec::new();
+        let adds = std::iter::once(0).chain(keys.iter().copied()).map(|key| (true, key));
+        let removes = keys.iter().copied().step_by(2).chain(keys.iter().copied()).map(|key| (false, key));
+        let change = freelist_change(|| {
+            for (add, key) in adds.chain(removes) {
+                let answer = if add {
+                    if key != 0 {
+                        present.insert(key);
+                    }
+                    match pole {
+                        Pole::Port => u32::from(bfmap::add_shadow(address, key)),
+                        Pole::Vanilla => unsafe { ADD_SHADOW.vanilla()(address as *const u32, key as *const u32) & 0xff },
+                        Pole::Hooked => unsafe { ADD_SHADOW.hooked()(address as *const u32, key as *const u32) & 0xff },
+                    }
+                } else {
+                    // Vanilla corrupts the tree removing a key that is not in it.
+                    if !present.remove(&key) {
+                        continue;
+                    }
+                    match pole {
+                        Pole::Port => bfmap::remove_shadow(address, key),
+                        Pole::Vanilla => unsafe { REMOVE_SHADOW.vanilla()(address as *const u32, key) },
+                        Pole::Hooked => unsafe { REMOVE_SHADOW.hooked()(address as *const u32, key) },
+                    }
+                    0
+                };
+                let mut shape = Vec::new();
+                tree_shape(get_from_memory(head + 4), &mut shape);
+                let ends = [head + 8, head + 0xc].map(|slot| {
+                    let node: u32 = get_from_memory(slot);
+                    (node != head).then(|| get_from_memory::<u32>(node + 0x10))
+                });
+                seen.push((answer, get_from_memory::<u32>(container + 4), ends, shape));
+            }
+        });
+        rb_tree_destroy(container, SET_NODE_SIZE);
+        (seen, change)
+    });
+
+    // Removing an absent key, which only the port survives.
+    let head = vanilla_pool::allocate_small(SET_NODE_SIZE);
+    save_to_memory(head, 0u32);
+    save_to_memory(head + 4, 0u32);
+    save_to_memory(head + 8, head);
+    save_to_memory(head + 0xc, head);
+    save_to_memory(container, [head, 0]);
+    bfmap::add_shadow(address, 8);
+    let before = (words::<4>(head), get_from_memory::<u32>(container + 4));
+    bfmap::remove_shadow(address, 12);
+    bfmap::remove_shadow(address, 0);
+    let after = (words::<4>(head), get_from_memory::<u32>(container + 4));
+    checks.compare(|| "removeShadow(absent)".to_string(), before, after, after);
+    rb_tree_destroy(container, SET_NODE_SIZE);
+    map.set(0x68, 0);
+    map.set(0x6c, 0);
+}
+
+/// Runs a call that fills a `vector` header and returns its words, its spare capacity and the freelist change, then
+/// frees the buffer.
+fn filled_vector(fill: impl FnOnce(u32)) -> (Vec<u32>, u32, Vec<isize>) {
+    let mut header = [0u32; 3];
+    let out = header.as_mut_ptr() as u32;
+    let change = freelist_change(|| fill(out));
+    let [begin, end, capacity_end] = header;
+    let values = (begin..end).step_by(4).map(get_from_memory::<u32>).collect();
+    vanilla_pool::free(begin, capacity_end - begin);
+    (values, capacity_end - end, change)
+}
+
+fn check_tile_neighbors(checks: &mut Checks, map: u32, tile: u32) {
+    let map_pointer = map as *const u32;
+    check!(checks, format!("getNeighbors(tile {tile:#x})"), |pole| filled_vector(|out| match pole {
+        Pole::Port => bfmap::write_neighbors(map, out, tile),
+        Pole::Vanilla => assert_eq!(unsafe { GET_NEIGHBORS_0.vanilla()(map_pointer, out as *const u32, tile as i32) }, out as *const u32),
+        Pole::Hooked => assert_eq!(unsafe { GET_NEIGHBORS_0.hooked()(map_pointer, out as *const u32, tile as i32) }, out as *const u32),
+    }));
+    check!(checks, format!("getAllNeighbors(tile {tile:#x})"), |pole| filled_vector(|out| match pole {
+        Pole::Port => bfmap::write_all_neighbors(map, out, tile),
+        Pole::Vanilla => assert_eq!(unsafe { GET_ALL_NEIGHBORS.vanilla()(map_pointer, out as *const u32, tile as i32) }, out as *const u32),
+        Pole::Hooked => assert_eq!(unsafe { GET_ALL_NEIGHBORS.hooked()(map_pointer, out as *const u32, tile as i32) }, out as *const u32),
+    }));
+}
+
+fn check_position_neighbors(checks: &mut Checks, map: u32, position: [i32; 3], dz: i32) {
+    let map_pointer = map as *const u32;
+    check!(checks, format!("getNeighbors({position:?}, {dz})"), |pole| filled_vector(|out| match pole {
+        Pole::Port => bfmap::write_position_neighbors(out, position, dz),
+        Pole::Vanilla => assert_eq!(unsafe { GET_NEIGHBORS_1.vanilla()(map_pointer, out as *const i32, position.as_ptr(), dz) }, out as *const u32),
+        Pole::Hooked => assert_eq!(unsafe { GET_NEIGHBORS_1.hooked()(map_pointer, out as *const i32, position.as_ptr(), dz) }, out as *const u32),
+    }));
+}
+
+fn neighbor_vectors(checks: &mut Checks) {
+    let map = Map::new(4, 3);
+    for size in [16, 32, 48] {
+        stock_freelist(size);
+    }
+    for tile in (0..12).map(|index| bfmap::get_tile_at(map.address(), index % 4, index / 4)).chain([0]) {
+        check_tile_neighbors(checks, map.address(), tile);
+    }
+    for position in [[0, 0, 0], [5, -5, 2], [-1, 1, -1], [i32::MAX, i32::MIN, i32::MAX]] {
+        for dz in [-1, 0, 1, i32::MAX] {
+            check_position_neighbors(checks, map.address(), position, dz);
+        }
+    }
+}
+
 /// An empty tree of tile-terrain nodes at `container`, then `count` entries.
 fn new_terrain_tree(container: u32, count: i32) {
     let head = vanilla_pool::allocate_small(TERRAIN_NODE_SIZE);
@@ -623,6 +833,10 @@ pub(crate) fn run_map_writers_fixture_test(failure_log: &mut Option<std::fs::Fil
     overlays(&mut checks);
     terrain_clear(&mut checks);
     image_sizes(&mut checks);
+    units(&mut checks);
+    fence_placement(&mut checks);
+    shadows(&mut checks);
+    neighbor_vectors(&mut checks);
     finish_test(&format!("MAP_WRITERS_FIXTURE ({} cases)", checks.cases), checks.failures, failure_log)
 }
 
@@ -633,6 +847,9 @@ pub(crate) fn run_map_writers_live_test(failure_log: &mut Option<std::fs::File>)
         return finish_test(&format!("{test_name} (skipped: no map)"), checks.failures, failure_log);
     };
     let (width, height): (i32, i32) = (get_from_memory(map + 0x2c), get_from_memory(map + 0x30));
+    for size in [16, 32, 48] {
+        stock_freelist(size);
+    }
     let mut tiles = 0;
     for y in 0..height {
         for x in 0..width {
@@ -649,6 +866,8 @@ pub(crate) fn run_map_writers_live_test(failure_log: &mut Option<std::fs::File>)
                 });
             }
             check!(checks, format!("computeImageSize(tile {x}, {y})"), |pole| run_compute_image_size(pole, tile + 0x50));
+            check_tile_neighbors(&mut checks, map, tile);
+            check_position_neighbors(&mut checks, map, [x, y, 0], 0);
         }
     }
 

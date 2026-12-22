@@ -24,8 +24,7 @@
 //! `ZTPath::getBlockingRect` stays in `bfentity/geometry.rs`, next to the `BFEntity` method it specialises.
 
 use openzt_detour::generated::{
-    bfmap::{GET_NEIGHBORS_0 as GET_NEIGHBORS, REMOVE_UNIT as MAP_REMOVE_UNIT},
-    bftile::ADD_UNIT as TILE_ADD_UNIT,
+    bfmap::REMOVE_UNIT as MAP_REMOVE_UNIT,
     standalone::{CAN_PUT_PATH, OPERATOR_DELETE, VALIDATE_NEIGHBOR_PATHS},
     zthabitatmgr::{PATH_PLACED, PATH_REMOVED},
     ztpath::{ADD_TO_MAP, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, LOAD, REMOVE_FROM_MAP, SAVE, SET_SHAPE, VALIDATE_POSITION, VERIFY_SHAPE},
@@ -39,6 +38,8 @@ use crate::{
         geometry::{tile_at, world_manager, world_map},
         ENTITY_TYPE,
     },
+    bfmap::write_neighbors,
+    bftile::add_unit,
     globals::globals,
     gxmixer,
     pool_vec::PoolVec,
@@ -141,7 +142,7 @@ pub(crate) unsafe fn can_put_path(path_type: u32, tile: u32, rotation: u32) -> b
 /// `rotation` gives.
 unsafe fn flat_shape(map: u32, tile: u32, rotation: u32) -> u32 {
     let mut neighbours = PoolVec::four_byte_elements();
-    unsafe { GET_NEIGHBORS.original()(map as *const u32, neighbours.out_pointer() as *const u32, tile as i32) };
+    write_neighbors(map, neighbours.out_pointer() as u32, tile);
     let count = (neighbours.end().wrapping_sub(neighbours.begin()) as i32 >> 2) as u32;
     let mut shape = FLAT_SHAPE;
     for index in 0..count {
@@ -246,7 +247,7 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
         let Some(map) = world_map() else { return false };
         let tile = tile_under(map, this);
         let path_type = path_type(this);
-        if path_type == 0 || tile == 0 || !can_put_path(path_type, tile, word(map + MAP_ROTATION)) || !TILE_ADD_UNIT.original()(tile as *const u32, this as *const u32) {
+        if path_type == 0 || tile == 0 || !can_put_path(path_type, tile, word(map + MAP_ROTATION)) || !add_unit(tile, this) {
             return false;
         }
         let flags = get_from_memory::<u8>(tile + TILE_FLAGS);
@@ -293,7 +294,7 @@ pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
 /// `validateNeighborPaths` (`0x451aa6`): revalidates the first path on each neighbour of `tile` that has one.
 pub(crate) unsafe fn validate_neighbor_paths(map: u32, tile: u32) {
     let mut neighbours = PoolVec::four_byte_elements();
-    unsafe { GET_NEIGHBORS.original()(map as *const u32, neighbours.out_pointer() as *const u32, tile as i32) };
+    write_neighbors(map, neighbours.out_pointer() as u32, tile);
     let count = (neighbours.end().wrapping_sub(neighbours.begin()) as i32 >> 2) as u32;
     for index in 0..count {
         let neighbour = word(neighbours.begin().wrapping_add(index * 4));

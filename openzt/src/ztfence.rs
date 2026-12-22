@@ -41,7 +41,7 @@ use openzt_detour::{
     generated::{
         bfcategory::GET_VALUE as CATEGORY_GET_VALUE,
         bfentitytype::FIND_ANIM,
-        bfmap::{ADD_EDGE as MAP_ADD_EDGE, GET_ALL_NEIGHBORS as MAP_GET_ALL_NEIGHBORS, TILE_TO_WORLD},
+        bfmap::TILE_TO_WORLD,
         bftile::{IS_CLEAR_FOR_WALK_BY},
         dx8sound::CONSTRUCTOR as SOUND_CONSTRUCTOR,
         gxmixer::SET_BASE_0 as MIXER_SET_BASE,
@@ -705,7 +705,7 @@ fn mark_species_state_stale(habitat: u32) {
 unsafe fn refresh_around_edge(map: u32, tile: u32, rotation: u32, placed: bool) {
     mark_tile_redraw(tile);
     let mut neighbours = PoolVec::sized(4);
-    unsafe { MAP_GET_ALL_NEIGHBORS.original()(map as *const u32, neighbours.out_pointer() as *const u32, tile as i32) };
+    bfmap::write_all_neighbors(map, neighbours.out_pointer() as u32, tile);
     for slot in (neighbours.begin()..neighbours.end()).step_by(4) {
         let neighbour = word(slot);
         if neighbour != 0 {
@@ -731,8 +731,7 @@ unsafe fn refresh_around_edge(map: u32, tile: u32, rotation: u32, placed: bool) 
 pub(crate) unsafe fn add_to_map(this: u32) -> bool {
     let Some(map) = world_map() else { return false };
     unsafe {
-        let added = MAP_ADD_EDGE.original()(map as *const u32, this as i32, word(this + ROTATION));
-        if !low_byte_bool(added) {
+        if !bfmap::add_edge(map, this, word(this + ROTATION)) {
             return false;
         }
         if object_bytes(this + ENTITY_NAME) == c_string_bytes(base() + DEFAULT_NAME_RVA) {

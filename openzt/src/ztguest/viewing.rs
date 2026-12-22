@@ -8,7 +8,6 @@ use std::ffi::c_void;
 use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BSNEW},
-        bfmap::GET_NEIGHBORS_0 as GET_NEIGHBORS,
         msvc_std_basic_string::BASIC_STRING_RANGE,
         poolalloc::DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
         ztguide::ADD_GUEST as GUIDE_ADD_GUEST,
@@ -159,7 +158,7 @@ impl ZTGuest {
     fn path_to_neighbour(self, destination: u32) -> Option<u32> {
         let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
         let mut neighbours = [0u32; 3];
-        unsafe { GET_NEIGHBORS.hooked()((world + 8) as *const u32, neighbours.as_mut_ptr() as *const u32, destination as i32) };
+        crate::bfmap::write_neighbors(world + 8, neighbours.as_mut_ptr() as u32, destination);
         let count = (neighbours[1].wrapping_sub(neighbours[0]) as i32) >> 2;
         let mut found = None;
         if count > 0 {
