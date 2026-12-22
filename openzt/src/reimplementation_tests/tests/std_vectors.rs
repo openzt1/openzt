@@ -13,8 +13,10 @@
 //!   in-capacity and reallocating `insert(position, n, value)` of bytes and words, the draw-record copy and `push_back`,
 //!   the building slot copy constructor and insert, and the habitat cell `resize`.
 //! - `STD_VECTORS_LIVE`: copies the live entities' mixer link, event and byte vectors, the live habitats' word vectors,
-//!   the live buildings' slot vectors, the live tank walls' draw records and columns of the live habitat cell grid,
-//!   then edits and destroys the copies.
+//!   the live buildings' slot vectors, the live tank walls' draw records, columns of the live habitat cell grid and
+//!   live megatiles, then edits and destroys the copies.
+//!
+//! Both also run the `vector<bool>` and `vector<ZTMegatile>` cases of [`super::std_vectors_megatile`].
 
 use std::ffi::c_void;
 use std::io::Write;
@@ -42,6 +44,7 @@ use openzt_detour::generated::{
 use tracing::error;
 
 use super::std_containers::{base, compare_poles, compare_poles_sizes, head_address, prime, Allocator, Pole, Rng, ARENA_CURRENT_RVA, ARENA_END_RVA};
+use super::std_vectors_megatile;
 use crate::globals::globals;
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
@@ -1050,8 +1053,9 @@ pub(crate) fn run_std_vectors_fixture_test(failure_log: &mut Option<std::fs::Fil
         check_slots(&mut failures),
         check_cells(&mut failures),
     ];
-    if cases.contains(&0) {
-        failures.push(format!("a fixture group ran no cases: {cases:?}"));
+    let megatile_cases = std_vectors_megatile::check_fixtures(&mut failures);
+    if cases.contains(&0) || megatile_cases.contains(&0) {
+        failures.push(format!("a fixture group ran no cases: {cases:?} {megatile_cases:?}"));
     }
     finish_test(test_name, failures, failure_log)
 }
@@ -1165,7 +1169,9 @@ pub(crate) fn run_std_vectors_live_test(failure_log: &mut Option<std::fs::File>)
     }
 
     let [bytes_copied, slots_copied, records_copied, columns_copied] = check_live_elements(&mut failures);
+    let category_maps_copied = std_vectors_megatile::check_live(&mut failures);
     for (label, copied) in [
+        ("megatile category map", category_maps_copied),
         ("mixer link", links_copied),
         ("event", events_copied),
         ("habitat word", words_copied),

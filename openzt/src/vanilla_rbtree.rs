@@ -585,6 +585,65 @@ pub fn rb_tree_clear(container: u32, node_size: u32) {
     save_to_memory(container + 0x4, 0u32);
 }
 
+/// Allocates a copy of a [`MAP_NODE_SIZE`] node's colour, key and value, with no children. The parent is not set.
+fn rb_copy_node(source: u32) -> u32 {
+    let node = alloc_node(MAP_NODE_SIZE);
+    save_to_memory(node + 0x10, get_from_memory::<u32>(source + 0x10));
+    save_to_memory(node + 0x14, get_from_memory::<u32>(source + 0x14));
+    save_to_memory(node, rb_color(source));
+    save_to_memory(node + 0x8, 0u32);
+    save_to_memory(node + 0xc, 0u32);
+    node
+}
+
+/// Copies the subtree of a map with [`MAP_NODE_SIZE`] nodes rooted at `source` and hangs it under `parent`
+/// (`0x00604f2d`): each right subtree recursively, then down the left spine. Returns the new root.
+pub fn rb_map_copy_subtree(source: u32, parent: u32) -> u32 {
+    let root = rb_copy_node(source);
+    save_to_memory(root + 0x4, parent);
+    if rb_right(source) != 0 {
+        save_to_memory(root + 0xc, rb_map_copy_subtree(rb_right(source), root));
+    }
+    let mut tail = root;
+    let mut source = rb_left(source);
+    while source != 0 {
+        let node = rb_copy_node(source);
+        save_to_memory(tail + 0x8, node);
+        save_to_memory(node + 0x4, tail);
+        if rb_right(source) != 0 {
+            save_to_memory(node + 0xc, rb_map_copy_subtree(rb_right(source), node));
+        }
+        tail = node;
+        source = rb_left(source);
+    }
+    root
+}
+
+/// Fills the empty map at `destination` with a copy of the tree of the map at `source` and links its head's root,
+/// leftmost and rightmost slots. The size word is left to the caller. Returns whether there was anything to copy.
+pub fn rb_map_copy_tree(destination: u32, source: u32) -> bool {
+    let head: u32 = get_from_memory(destination);
+    let source_root = rb_parent(get_from_memory(source));
+    if source_root == 0 {
+        save_to_memory(head + 0x4, 0u32);
+        save_to_memory(head + 0x8, head);
+        save_to_memory(head + 0xc, head);
+        return false;
+    }
+    let root = rb_map_copy_subtree(source_root, head);
+    save_to_memory(head + 0x4, root);
+    let (mut leftmost, mut rightmost) = (root, root);
+    while rb_left(leftmost) != 0 {
+        leftmost = rb_left(leftmost);
+    }
+    while rb_right(rightmost) != 0 {
+        rightmost = rb_right(rightmost);
+    }
+    save_to_memory(head + 0x8, leftmost);
+    save_to_memory(head + 0xc, rightmost);
+    true
+}
+
 /// Iterator increment (`msvc_std::tree::meth_0x427950`), including the climb off the rightmost node
 /// onto the header.
 fn rb_increment(node: u32) -> u32 {
@@ -1118,6 +1177,26 @@ mod tests {
             }
             rb_tree_clear(container, MAP_NODE_SIZE);
             check_tree(container, &[]);
+        }
+    }
+
+    #[test]
+    fn map_copy_reproduces_keys_values_and_shape() {
+        for count in [0u32, 1, 2, 7, 64] {
+            let source = new_tree();
+            for index in 0..count {
+                save_to_memory(rb_map_find_or_insert(source, 0x1000 + index * 4) + 0x14, index);
+            }
+            let copy = new_tree();
+            assert_eq!(rb_map_copy_tree(copy, source), count != 0);
+            save_to_memory(copy + 4, count);
+            check_tree(copy, &(0..count).map(|index| 0x1000 + index * 4).collect::<Vec<_>>());
+            let shape = |container: u32| -> Vec<(u8, u32, u32)> {
+                walk_nodes(head_of(container)).map(|node| (rb_color(node), rb_key(node), get_from_memory(node + 0x14))).collect()
+            };
+            assert_eq!(shape(copy), shape(source));
+            rb_tree_clear(source, MAP_NODE_SIZE);
+            rb_tree_clear(copy, MAP_NODE_SIZE);
         }
     }
 
