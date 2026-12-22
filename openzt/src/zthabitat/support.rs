@@ -5,7 +5,7 @@ use openzt_detour::{
         bfmap::WORLD_TO_VIRTUAL,
         bfsndmgr::ACQUIRE as BFSNDMGR_ACQUIRE,
         msvc_std_mapint_float::{
-            CLEAR_0 as MSVC_MAP_INT_FLOAT_CLEAR, OPERATOR_INDEX as MSVC_MAP_INT_FLOAT_OPERATOR_INDEX, TREE as MSVC_MAP_INT_FLOAT_TREE,
+            OPERATOR_INDEX as MSVC_MAP_INT_FLOAT_OPERATOR_INDEX, TREE as MSVC_MAP_INT_FLOAT_TREE,
         },
         msvc_std_mapint_habitatsuitability::{
             OPERATOR_ASSIGN as MSVC_MAP_INT_HABITATSUITABILITY_OPERATOR_ASSIGN,
@@ -474,11 +474,10 @@ pub fn init_float_scratch_tree(header_ptr: u32) {
     unsafe { MSVC_MAP_INT_FLOAT_TREE.original()(header_ptr as *const std::ffi::c_void, &dummy_a, &dummy_b) };
 }
 
-/// Frees every node of a tree built by [`init_float_scratch_tree`] through real vanilla's own
-/// `map<int, float>::clear` (`0x0041e7f6`), exactly as `recalculateCharacteristics`'s own teardown does.
-/// Like vanilla, this leaves the tree's sentinel node allocated.
+/// `map<int, float>::clear` on a tree built by [`init_float_scratch_tree`], as `recalculateCharacteristics`'s own
+/// teardown does. Like vanilla, this leaves the tree's sentinel node allocated.
 pub fn clear_float_scratch_tree(header_ptr: u32) {
-    unsafe { MSVC_MAP_INT_FLOAT_CLEAR.original()(header_ptr as *const std::ffi::c_void) };
+    crate::vanilla_rbtree::rb_tree_clear(header_ptr, crate::vanilla_rbtree::MAP_NODE_SIZE);
 }
 
 /// `DAT_006393c8`'s RVA - a shared, stateless scratch dword `ZTHabitat::recalculateCharacteristics`

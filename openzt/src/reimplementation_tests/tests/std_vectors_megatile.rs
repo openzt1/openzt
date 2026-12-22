@@ -7,10 +7,11 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     msvc_std::COPY_ZTMEGATILE,
-    msvc_std_mapint_float::{COPY as MAP_COPY, ERASE as MAP_ERASE},
+    msvc_std_mapint_float::{CLEAR_0 as MAP_CLEAR, COPY as MAP_COPY, ERASE as MAP_ERASE, MAPIF_COPY_DD33A as MAP_COPY_CTOR},
     msvc_std_vector_bool::INSERT_N as BOOL_INSERT_N,
     msvc_std_vector_bool_iterator::OPERATOR_PLUS_EQUAL,
     msvc_std_vectorvectorztmegatile::ERASE_0X47CEA0,
+    msvc_std_vectorztmegatile::INSERT_N_0X4C8489 as MEGATILE_INSERT_N,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztmegatile::DESTRUCTOR,
     ztmegatilemgr::RECALCULATE_CHARACTERISTICS,
@@ -21,7 +22,7 @@ use crate::globals::globals;
 use crate::std_vectors::{self, BitIterator, MEGATILE_COLUMN_SIZE, MEGATILE_MAP, MEGATILE_SIZE, MEGATILE_STINK, WORD_SIZE};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_pool;
-use crate::vanilla_rbtree::{rb_erase_subtree, rb_int_map_find_or_insert, rb_map_copy_subtree, walk_nodes, MAP_NODE_SIZE};
+use crate::vanilla_rbtree::{rb_erase_subtree, rb_int_map_find_or_insert, rb_map_copy_subtree, rb_tree_clear, walk_nodes, MAP_NODE_SIZE};
 
 const POOLED_LIMIT: u32 = vanilla_pool::SMALL_BLOCK_LIMIT;
 
@@ -497,8 +498,166 @@ fn check_column_erase(failures: &mut Vec<String>) -> usize {
     cases
 }
 
+fn clear_map(pole: Pole, map: u32) {
+    match pole {
+        Pole::Vanilla => unsafe { MAP_CLEAR.vanilla()(map as *const c_void) },
+        Pole::Port => rb_tree_clear(map, MAP_NODE_SIZE),
+        Pole::Hooked => unsafe { MAP_CLEAR.hooked()(map as *const c_void) },
+    }
+}
+
+/// Copy-constructs the map at `source` in the header at `map`. Returns whether the call returned `map`.
+fn construct_map(pole: Pole, map: u32, source: u32) -> bool {
+    let (this, from) = (map as *const c_void, source as *const i32);
+    let returned = match pole {
+        Pole::Vanilla => unsafe { MAP_COPY_CTOR.vanilla()(this, from) as u32 },
+        Pole::Port => {
+            std_vectors::map_copy_construct(map, source);
+            map
+        }
+        Pole::Hooked => unsafe { MAP_COPY_CTOR.hooked()(this, from) as u32 },
+    };
+    returned == map
+}
+
+fn check_map_clear_and_construct(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    prime(MAP_NODE_SIZE);
+    for keys in [0u32, 1, 2, 3, 5, 8, 11] {
+        let wrong = std::cell::Cell::new(false);
+        compare_poles(failures, &format!("clear a map of {keys}"), MAP_NODE_SIZE, |pole| {
+            let mut megatile = Box::new([0u32; 5]);
+            let at = megatile.as_mut_ptr() as u32;
+            build_megatile(at, 4, keys);
+            let freed = nodes_of_map(at);
+            clear_map(pole, at + MEGATILE_MAP);
+            if freelist(MAP_NODE_SIZE, freed.len()) != freed || megatile[2] != 0 {
+                wrong.set(true);
+            }
+            vec![dump_megatile(at), Allocator::dump(MAP_NODE_SIZE)]
+        });
+        if wrong.get() {
+            failures.push(format!("clear a map of {keys}: the map is not empty or its nodes were freed out of order"));
+        }
+
+        let wrong = std::cell::Cell::new(false);
+        compare_poles(failures, &format!("copy construct a map of {keys}"), MAP_NODE_SIZE, |pole| {
+            let mut source = Box::new([0u32; 5]);
+            let source = source.as_mut_ptr() as u32;
+            build_megatile(source, 4, keys);
+            // The words around the map, and the bytes after its comparator, must keep their pattern.
+            let mut copy = Box::new([0xcdcd_cdcdu32; 5]);
+            let at = copy.as_mut_ptr() as u32;
+            let returned = construct_map(pole, at + MEGATILE_MAP, source + MEGATILE_MAP);
+            let root = |megatile: u32| get_from_memory::<u32>(get_from_memory::<u32>(megatile + MEGATILE_MAP) + 4);
+            let head: u32 = get_from_memory(at + MEGATILE_MAP);
+            if tree_shape(root(at), head) != tree_shape(root(source), head) || copy[2] != keys {
+                wrong.set(true);
+            }
+            vec![dump_megatile(at), vec![copy[3], returned as u32], Allocator::dump(MAP_NODE_SIZE)]
+        });
+        if wrong.get() {
+            failures.push(format!("copy construct a map of {keys}: the copy differs from its source"));
+        }
+        cases += 2;
+    }
+    cases
+}
+
+fn insert_megatiles(pole: Pole, vector: u32, position: u32, count: u32, value: u32) {
+    let (this, at, from) = (vector as *const u32, position as *const c_void, value as *const c_void);
+    match pole {
+        Pole::Vanilla => unsafe { MEGATILE_INSERT_N.vanilla()(this, at, count, from) },
+        Pole::Port => std_vectors::megatile_insert_n(vector, position, count, value),
+        Pole::Hooked => unsafe { MEGATILE_INSERT_N.hooked()(this, at, count, from) },
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct InsertCase {
+    size: u32,
+    capacity: u32,
+    position: u32,
+    count: u32,
+    /// The element inserted when it is one of the vector's own.
+    own_value: Option<u32>,
+}
+
+impl InsertCase {
+    fn run(self, failures: &mut Vec<String>, sizes: &[u32]) {
+        let InsertCase { size, capacity, position, count, own_value } = self;
+        let wrong = std::cell::Cell::new(false);
+        compare_poles_sizes(failures, &format!("insert megatiles, {self:?}"), sizes, |pole| {
+            let begin = allocate(capacity * MEGATILE_SIZE);
+            for index in 0..size {
+                build_megatile(begin + index * MEGATILE_SIZE, index + 1, index % 3);
+            }
+            let mut outside = Box::new([0u32; 5]);
+            let outside = outside.as_mut_ptr() as u32;
+            build_megatile(outside, 9, 2);
+            let value = own_value.map_or(outside, |index| begin + index * MEGATILE_SIZE);
+            let mut expected: Vec<Vec<u32>> = (0..size).map(|index| megatile_contents(begin + index * MEGATILE_SIZE)).collect();
+            let inserted = megatile_contents(value);
+            expected.splice(position as usize..position as usize, std::iter::repeat_n(inserted, count as usize));
+            let mut header = Box::new([begin, begin + size * MEGATILE_SIZE, begin + capacity * MEGATILE_SIZE]);
+            insert_megatiles(pole, header.as_mut_ptr() as u32, begin + position * MEGATILE_SIZE, count, value);
+            let [first, end, capacity_end] = *header;
+            let elements = || (first..end).step_by(MEGATILE_SIZE as usize);
+            if elements().map(megatile_contents).ne(expected.iter().cloned()) {
+                wrong.set(true);
+            }
+            let bytes = capacity_end - first;
+            let pooled = bytes <= POOLED_LIMIT;
+            let mut log = vec![vec![if pooled { first } else { 1 }, end - first, bytes]];
+            log.extend(elements().map(dump_megatile));
+            log.push(dump_megatile(outside));
+            log.extend(sizes.iter().map(|&size| Allocator::dump(size)));
+            if !pooled {
+                unsafe { OPERATOR_DELETE.original()(first) };
+            }
+            log
+        });
+        if wrong.get() {
+            failures.push(format!("insert megatiles, {self:?}: the elements are not the inserted sequence"));
+        }
+    }
+}
+
+fn check_megatile_insert(failures: &mut Vec<String>) -> usize {
+    let sizes = megatile_sizes();
+    sizes.iter().for_each(|&size| prime(size));
+    let mut cases = 0;
+    let mut run = |case: InsertCase, failures: &mut Vec<String>| {
+        case.run(failures, &sizes);
+        cases += 1;
+    };
+    for size in 0..=3u32 {
+        for spare in [0u32, 1, 3] {
+            for count in 0..=3u32 {
+                let mut positions = vec![0, size / 2, size];
+                positions.dedup();
+                for position in positions {
+                    let mut values = vec![None];
+                    if size > 0 {
+                        values.extend([Some(0), Some(size - 1)]);
+                        values.dedup();
+                    }
+                    for own_value in values {
+                        run(InsertCase { size, capacity: size + spare, position, count, own_value }, failures);
+                    }
+                }
+            }
+        }
+    }
+    // Buffers above the freelist limit, on both sides of the move, and a tail longer than the insert.
+    for (size, capacity, position, count) in [(5u32, 5u32, 2u32, 3u32), (6, 9, 1, 2), (5, 7, 0, 1), (2, 8, 1, 5)] {
+        run(InsertCase { size, capacity, position, count, own_value: Some(size - 1) }, failures);
+    }
+    cases
+}
+
 /// Returns the number of cases per group.
-pub(super) fn check_fixtures(failures: &mut Vec<String>) -> [usize; 6] {
+pub(super) fn check_fixtures(failures: &mut Vec<String>) -> [usize; 8] {
     [
         check_bit_iterator(failures),
         check_bool_insert(failures),
@@ -506,7 +665,72 @@ pub(super) fn check_fixtures(failures: &mut Vec<String>) -> [usize; 6] {
         check_map_erase_and_copy(failures),
         check_megatile_copy(failures),
         check_column_erase(failures),
+        check_map_clear_and_construct(failures),
+        check_megatile_insert(failures),
     ]
+}
+
+/// Inserts copies of live megatiles into a new vector, through both the reallocating and the in-place paths, and copies
+/// and clears their category maps. Returns how many megatiles were used.
+pub(super) fn check_live_inserts(failures: &mut Vec<String>) -> usize {
+    let mgr_ptr = globals().ztmegatilemgr_ptr();
+    if mgr_ptr.is_null() {
+        failures.push("the live zoo has no megatile manager".to_string());
+        return 0;
+    }
+    let mgr = unsafe { &*mgr_ptr };
+    let sizes = megatile_sizes();
+    sizes.iter().for_each(|&size| prime(size));
+    let mut used = 0;
+    let cells = (0..mgr.megatile_columns()).flat_map(|column| (0..mgr.megatile_rows_in_column(column)).map(move |row| (column, row)));
+    for megatile in cells.filter_map(|(column, row)| mgr.megatile(column, row)) {
+        let source = std::ptr::from_ref(megatile) as u32;
+        let keys: u32 = get_from_memory(source + MEGATILE_MAP + 4);
+        // The copies must fit the primed freelist.
+        if keys == 0 || keys > 6 {
+            continue;
+        }
+        if used >= 12 {
+            break;
+        }
+        let contents = megatile_contents(source);
+        let wrong = std::cell::Cell::new(false);
+        compare_poles_sizes(failures, &format!("insert the live megatile at {source:#x}"), &sizes, |pole| {
+            let mut header = Box::new([0u32; 3]);
+            let vector = header.as_mut_ptr() as u32;
+            let at = |index: u32| get_from_memory::<u32>(vector) + index * MEGATILE_SIZE;
+            insert_megatiles(pole, vector, 0, 2, source);
+            insert_megatiles(pole, vector, at(0), 1, at(1));
+            insert_megatiles(pole, vector, at(1), 1, source);
+            let [first, end, capacity_end]: [u32; 3] = get_from_memory(vector);
+            let elements = || (first..end).step_by(MEGATILE_SIZE as usize);
+            if end - first != 4 * MEGATILE_SIZE || elements().any(|element| megatile_contents(element) != contents) {
+                wrong.set(true);
+            }
+            let mut log = vec![vec![first, end - first, capacity_end - first]];
+            log.extend(elements().map(dump_megatile));
+
+            let mut copy = Box::new([0u32; 5]);
+            let copy = copy.as_mut_ptr() as u32;
+            construct_map(pole, copy + MEGATILE_MAP, source + MEGATILE_MAP);
+            log.push(dump_megatile(copy));
+            clear_map(pole, copy + MEGATILE_MAP);
+            log.push(dump_megatile(copy));
+            vanilla_pool::free(get_from_memory(copy + MEGATILE_MAP), MAP_NODE_SIZE);
+
+            for element in elements() {
+                destruct_megatile(pole, element, 0);
+            }
+            vanilla_pool::free(first, capacity_end - first);
+            log.extend(sizes.iter().map(|&size| Allocator::dump(size)));
+            log
+        });
+        if wrong.get() {
+            failures.push(format!("insert the live megatile at {source:#x}: the elements differ from it"));
+        }
+        used += 1;
+    }
+    used
 }
 
 /// Copies the live megatile grid's columns and category maps, then destroys the copies. Returns how many non-empty maps

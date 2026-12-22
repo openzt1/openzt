@@ -19,7 +19,11 @@
 //! - `vector<ZTMegatile>` (20 bytes, a `map<int,float>` at `+0x4`): element destructor `0x0047cda7`, `copy`
 //!   `0x0047cdfe`, uninitialised copy `0x00609688`, range destroy `0x0047ce5b`, and the outer
 //!   `vector<vector<ZTMegatile>>::erase` `0x0047cea0`
-//! - that map's subtree erase `0x0041e7bd` and subtree copy `0x00604f2d` ([`crate::vanilla_rbtree`])
+//! - `vector<ZTMegatile>`: `insert(position, n, value)` `0x004c8489`, its reallocating half `0x004c8962`, the element
+//!   copy constructor `0x004c8a5a` and assignment `0x00608d26`
+//! - that map's `clear` `0x0041e7f6`, copy constructor `0x004dd33a`, assignment `0x00608e51`, subtree erase `0x0041e7bd`
+//!   and subtree copy `0x00604f2d` ([`crate::vanilla_rbtree`]). Its node allocation at `0x00404b2d` and head release at
+//!   `0x00401e9d` are inlined.
 //!
 //! The fill, refill and copy loops at `0x005bce5e`, `0x005f470c`, `0x005b27ea`, `0x005b27f8` and `0x005d8b9f` are pieces
 //! of the functions above and are inlined here. The cell assignment at `0x00604af2` is only reached by the `resize`
@@ -40,7 +44,7 @@ use std::{
 use openzt_detour::generated::{
     gxmixerlink::COPY_0X40DDD5 as MIXER_LINK_COPY,
     msvc_std::{COPY_ZTMEGATILE as MEGATILES_COPY, STORE4 as STORE_WORD},
-    msvc_std_mapint_float::{COPY as MAP_COPY, ERASE as MAP_ERASE},
+    msvc_std_mapint_float::{CLEAR_0 as MAP_CLEAR, COPY as MAP_COPY, ERASE as MAP_ERASE, MAPIF_COPY_DD33A as MAP_COPY_CTOR},
     msvc_std_vector_bool::INSERT_N as BOOL_INSERT_N,
     msvc_std_vector_bool_iterator::OPERATOR_PLUS_EQUAL as BIT_ITERATOR_ADD,
     msvc_std_vectorvectorztmegatile::ERASE_0X47CEA0 as MEGATILE_COLUMNS_ERASE,
@@ -59,6 +63,7 @@ use openzt_detour::generated::{
     msvc_std_vectoruchar::INSERT_N as BYTE_INSERT_FILL,
     msvc_std_vectoruint::INSERT_N as WORD_INSERT_FILL,
     msvc_std_vectorzthabitatcell::{FREE_BUFFER_0X58E81A as FREE_40, RESIZE_0X4C85DA as CELLS_RESIZE},
+    msvc_std_vectorztmegatile::INSERT_N_0X4C8489 as MEGATILE_INSERT_N,
     msvc_std_vectorzttankwalldrawrecord::{FREE_BUFFER as FREE_16, PUSH_BACK as RECORD_PUSH_BACK},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztbuilding_slot::SLOT_0 as SLOT_COPY_CTOR,
@@ -556,8 +561,8 @@ pub(crate) fn bool_insert_n(vector: u32, position: BitIterator, count: u32, valu
     save_to_memory(vector + 0x10, buffer.wrapping_add(words * WORD_SIZE));
 }
 
-/// `map<int,float>`'s copy constructor, as inlined in `ZTMegatile`'s.
-fn map_copy_construct(map: u32, source: u32) {
+/// `map<int,float>`'s copy constructor.
+pub(crate) fn map_copy_construct(map: u32, source: u32) {
     let head = vanilla_pool::allocate_small(MAP_NODE_SIZE);
     save_to_memory(map, head);
     save_to_memory(map + 4, 0u32);
@@ -567,7 +572,7 @@ fn map_copy_construct(map: u32, source: u32) {
     save_to_memory(map + 4, get_from_memory::<u32>(source + 4));
 }
 
-/// `map<int,float>`'s assignment, as inlined in `ZTMegatile`'s.
+/// `map<int,float>`'s assignment.
 fn map_assign(map: u32, source: u32) {
     if map == source {
         return;
@@ -580,12 +585,20 @@ fn map_assign(map: u32, source: u32) {
     }
 }
 
+/// `ZTMegatile`'s copy constructor, unless `destination` is null.
 fn megatile_construct(destination: u32, source: u32) {
     if destination != 0 {
         save_to_memory(destination, get_from_memory::<u32>(source));
         map_copy_construct(destination + MEGATILE_MAP, source + MEGATILE_MAP);
         save_to_memory(destination + MEGATILE_STINK, get_from_memory::<u32>(source + MEGATILE_STINK));
     }
+}
+
+/// `ZTMegatile`'s assignment.
+fn megatile_assign(destination: u32, source: u32) {
+    map_assign(destination + MEGATILE_MAP, source + MEGATILE_MAP);
+    save_to_memory(destination, get_from_memory::<u32>(source));
+    save_to_memory(destination + MEGATILE_STINK, get_from_memory::<u32>(source + MEGATILE_STINK));
 }
 
 /// `~ZTMegatile`: empties the category map and returns its head node, leaving the head pointer in place.
@@ -616,13 +629,55 @@ fn destroy_range(element: &Element, mut from: u32, end: u32) {
 /// `copy(first, last, destination)` by assignment over live megatiles. Returns the end of the copies.
 pub(crate) fn megatiles_copy(mut first: u32, last: u32, mut destination: u32) -> u32 {
     for _ in 0..(last.wrapping_sub(first) as i32 / MEGATILE_SIZE as i32).max(0) {
-        map_assign(destination + MEGATILE_MAP, first + MEGATILE_MAP);
-        save_to_memory(destination, get_from_memory::<u32>(first));
-        save_to_memory(destination + MEGATILE_STINK, get_from_memory::<u32>(first + MEGATILE_STINK));
+        megatile_assign(destination, first);
         first = first.wrapping_add(MEGATILE_SIZE);
         destination = destination.wrapping_add(MEGATILE_SIZE);
     }
     destination
+}
+
+/// `vector<ZTMegatile>::insert(position, count, *value)`. Unlike [`insert_fill`], elements that already exist are
+/// assigned over rather than constructed over.
+pub(crate) fn megatile_insert_n(vector: u32, position: u32, count: u32, value: u32) {
+    if count == 0 {
+        return;
+    }
+    let end: u32 = get_from_memory(vector + 4);
+    if element_count(&MEGATILE, end, get_from_memory(vector + 8)) < count {
+        reallocate_insert(&MEGATILE, vector, position, value, count);
+        return;
+    }
+    // `value` may be one of the elements about to move.
+    let mut held = [0u32; (MEGATILE_SIZE / 4) as usize];
+    let held = held.as_mut_ptr() as u32;
+    megatile_construct(held, value);
+    let after = element_count(&MEGATILE, position, end);
+    let bytes = count.wrapping_mul(MEGATILE_SIZE);
+    let new_end = end.wrapping_add(bytes);
+    let assigned_end = if after > count {
+        let tail = end.wrapping_sub(bytes);
+        copy_range(&MEGATILE, end, tail, end);
+        save_to_memory(vector + 4, new_end);
+        let (mut from, mut to) = (tail, end);
+        while from != position {
+            from = from.wrapping_sub(MEGATILE_SIZE);
+            to = to.wrapping_sub(MEGATILE_SIZE);
+            megatile_assign(to, from);
+        }
+        position.wrapping_add(bytes)
+    } else {
+        let moved_to = fill(&MEGATILE, end, held, count - after);
+        save_to_memory(vector + 4, moved_to);
+        copy_range(&MEGATILE, moved_to, position, end);
+        save_to_memory(vector + 4, new_end);
+        end
+    };
+    let mut element = position;
+    while element != assigned_end {
+        megatile_assign(element, held);
+        element = element.wrapping_add(MEGATILE_SIZE);
+    }
+    megatile_destroy(held);
 }
 
 /// `vector<ZTMegatile>::operator=`, as inlined in the grid's `erase`.
@@ -713,6 +768,22 @@ mod detours {
     #[detour(MAP_COPY)]
     unsafe extern "thiscall" fn map_copy_detour(_this: *const c_void, source: u32, parent: u32) -> *const u32 {
         rb_map_copy_subtree(source, parent) as *const u32
+    }
+
+    #[detour(MAP_CLEAR)]
+    unsafe extern "thiscall" fn map_clear_detour(this: *const c_void) {
+        rb_tree_clear(this as u32, MAP_NODE_SIZE);
+    }
+
+    #[detour(MAP_COPY_CTOR)]
+    unsafe extern "thiscall" fn map_copy_ctor_detour(this: *const c_void, source: *const i32) -> *const u32 {
+        map_copy_construct(this as u32, source as u32);
+        this as *const u32
+    }
+
+    #[detour(MEGATILE_INSERT_N)]
+    unsafe extern "thiscall" fn megatile_insert_n_detour(this: *const u32, position: *const c_void, count: u32, value: *const c_void) {
+        megatile_insert_n(this as u32, position as u32, count, value as u32);
     }
 
     #[detour(FREE_16)]

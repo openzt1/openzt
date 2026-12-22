@@ -7,9 +7,9 @@
 //! live-owned memory directly, not a migrated Rust store.
 //!
 //! Allocator strategy: the outer `vector<vector<ZTMegatile>>` grid and every embedded
-//! `std::map<int,float>` stay in vanilla's allocator and layout. Erasing columns and destroying
-//! elements run the ports in [`crate::std_vectors`]; vector insert, map find-or-insert and map
-//! `clear` call vanilla. The one Rust allocation is
+//! `std::map<int,float>` stay in vanilla's allocator and layout. Erasing columns, destroying
+//! elements, inserting into a column and clearing a map run the ports in [`crate::std_vectors`] and
+//! [`crate::vanilla_rbtree`]; the outer vector's insert and map find-or-insert call vanilla. The one Rust allocation is
 //! [`empty_category_map_sentinel`]'s leaked, read-only sentinel node - handed to vanilla to copy
 //! *from* and never freed by either side, so `CLAUDE.md`'s Box-vs-vanilla-freelist warning has no
 //! bite here.
@@ -23,10 +23,9 @@ use crate::util::function_at;
 use std::mem;
 
 use openzt_detour::generated::{
-    msvc_std_mapint_float::{CLEAR_0 as CATEGORY_MAP_CLEAR, INSERT as CATEGORY_MAP_FIND_OR_INSERT},
+    msvc_std_mapint_float::INSERT as CATEGORY_MAP_FIND_OR_INSERT,
     bfcategory::GET_VALUE,
     msvc_std_vectorvectorztmegatile::INSERT_N_0X58E9A0 as OUTER_VECTOR_INSERT_N,
-    msvc_std_vectorztmegatile::INSERT_N_0X4C8489 as INNER_VECTOR_INSERT_N,
     poolalloc::{DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_20},
     ztmegatilemgr::{INIT, RECALCULATE_CHARACTERISTICS, UPDATE},
 };
@@ -38,6 +37,7 @@ use crate::{
     globals::{get_module_base, globals},
     std_vectors,
     util::{get_from_memory, write_live_ptr},
+    vanilla_rbtree::{rb_tree_clear, MAP_NODE_SIZE},
     write_live,
 };
 
@@ -261,8 +261,7 @@ impl ZTMegatileMgr {
     /// Reimplementation of `OOAnalyzer::ZTMegatileMgr::recalculateCharacteristics`, per
     /// `ZTMegatileMgr_recalculateCharacteristics.c`. Two passes over the live map:
     ///
-    /// 1. Reset every currently-allocated megatile: `guest_count = 0`, `category_map.clear()` (via
-    ///    [`category_map_clear`]), `stink = 0.0`.
+    /// 1. Reset every currently-allocated megatile: `guest_count = 0`, `category_map.clear()`, `stink = 0.0`.
     /// 2. For every real map tile `(x, y)`, walk its guest-occupant list (an intrusive circular list
     ///    whose sentinel pointer lives at the tile's own `+0x0`, node shape `{next, prev, entity_ptr}`)
     ///    counting residents whose entity type passes the `ZTGuestType` check
@@ -283,7 +282,7 @@ impl ZTMegatileMgr {
             for i in 0..row.len() {
                 let megatile = unsafe { &*row.start.add(i) };
                 write_live!(megatile, guest_count, 0);
-                unsafe { category_map_clear(core::ptr::addr_of!(megatile.category_map).cast_mut()) };
+                rb_tree_clear(core::ptr::addr_of!(megatile.category_map) as u32, MAP_NODE_SIZE);
                 write_live!(megatile, stink, 0.0);
             }
         }
@@ -349,12 +348,6 @@ impl ZTMegatileMgr {
     /// `recalculate_characteristics`'s own x/5-outer, y/5-inner indexing (see that method's doc
     /// comment), but preserved exactly as the decompile has it: a faithful translation of vanilla's own
     /// behavior rather than something this reimplementation tries to "fix".
-    ///
-    /// The riskiest code in this file: the outer/inner vector resize helpers
-    /// ([`outer_vector_erase`]/[`outer_vector_insert_n`]/[`inner_vector_erase_tail`]/
-    /// [`inner_vector_insert_n`]) have calling conventions reconstructed from a decompile that reuses
-    /// the same stack slots for multiple, logically-unrelated purposes across the function - see each
-    /// helper's own doc comment for specifics.
     pub fn init(&self, tile_x_count: i32, tile_y_count: i32) {
         let outer_target = tile_y_count.max(0) as usize;
         let current_outer = self.megatile_columns();
@@ -380,24 +373,17 @@ impl ZTMegatileMgr {
         let inner_target = tile_x_count as usize;
         for column in 0..self.megatile_columns() {
             let row_ptr = unsafe { self.row_start.add(column) };
-            let row = unsafe { &*row_ptr };
+            let row = unsafe { *row_ptr };
             let current_inner = row.len();
             if inner_target < current_inner {
                 unsafe {
                     inner_vector_erase_tail(row_ptr, inner_target);
                 }
             } else if inner_target > current_inner {
-                // A null value pointer here makes the callee skip per-element construction entirely,
-                // leaving new slots as raw uninitialized allocator memory - confirmed by disassembling
-                // the fast-path helper (`0x4c8962`) the insert dispatcher calls into: it does
-                // `test esi,esi; je <skip>` on the value pointer before the per-element
-                // construct-from-value call. A `category_map.head: null` within that value isn't safe
-                // either - see [`empty_category_map_sentinel`]'s own doc comment. The fill value needs a
-                // real empty-tree sentinel for `head` (`parent: null`, `left`/`right` self-referential).
+                // The new elements are copies of an empty megatile, whose map needs a real head node: see
+                // [`empty_category_map_sentinel`].
                 let fill = ZTMegatile { guest_count: 0, category_map: MapHeader { head: empty_category_map_sentinel(), size: 0, _reserved: 0 }, stink: 0.0, _live: Default::default() };
-                unsafe {
-                    inner_vector_insert_n(row_ptr, (inner_target - current_inner) as u32, &fill);
-                }
+                std_vectors::megatile_insert_n(row_ptr as u32, row.end as u32, (inner_target - current_inner) as u32, std::ptr::from_ref(&fill) as u32);
             }
         }
 
@@ -431,26 +417,12 @@ pub(crate) unsafe fn entity_type_matches(entity_ptr: u32, type_check_arg_rva: u3
     type_check_fn(entity_type_ptr, arg)
 }
 
-/// Vanilla `std::map<int,float>::clear()`, confirmed via `BFTile::meth_0x41e7f6` in
-/// `ZTMegatileMgr_recalculateCharacteristics.c` (address `0x0041e7f6`; cross-checked against the macOS
-/// build's clean, named `_clear__...__tree<...>` call at the equivalent call site).
-unsafe fn category_map_clear(map: *mut MapHeader) {
-    unsafe { CATEGORY_MAP_CLEAR.original()(map as *const std::ffi::c_void) };
-}
-
-/// A `head: null` `MapHeader` is *not* a safe "empty map" to hand to vanilla's own map/tree code as a
-/// copy-construction source: the `category_map` copy-constructor (`zoo.exe` RVA `0xdd35f`, called from
-/// the "sufficient capacity" insert path at `0x5cccb7`) does `mov edx,[ecx]; cmp [edx+4],edi`,
-/// unconditionally dereferencing `head` (`edx`) to read its `parent` field before ever checking `size`,
-/// unlike [`category_map_clear`]. That `parent == NULL` comparison is the copy-ctor's actual "is the
-/// source subtree empty" check, so `parent` must be genuinely null (not self-referential) for the
-/// empty-tree fast path to be taken; a self-referential `parent` gets walked as if it were a real data
-/// node instead. `left`/`right` are left self-referential to match a real empty-tree header's usual
-/// shape, though this copy-ctor's own check never inspects them.
+/// A `head: null` `MapHeader` is not a usable "empty map" copy source: the map copy constructor
+/// ([`std_vectors::map_copy_construct`]) reads the root from `head->parent` before anything else, so an empty map needs a
+/// head node whose `parent` is null. `left`/`right` point back at the head, as in a real empty tree.
 ///
-/// Leaked (`'static`, so it outlives every call that might reference it - see `CLAUDE.md`'s
-/// cross-allocator warning: this is read-only data handed to vanilla to copy *from*, never freed by
-/// either side, so there is no Box-vs-vanilla-freelist hazard), and reused for every call.
+/// Leaked, so it outlives every copy made from it. It is only ever copied from and never freed, so no Rust allocation
+/// reaches vanilla's freelists.
 fn empty_category_map_sentinel() -> *mut TreeNode {
     use std::sync::OnceLock;
     static SENTINEL: OnceLock<usize> = OnceLock::new();
@@ -545,21 +517,6 @@ unsafe fn inner_vector_erase_tail(row: *mut MegatileRow, new_len: usize) {
         elem = unsafe { elem.add(1) };
     }
     unsafe { write_live_ptr(core::ptr::addr_of!((*row).end), erase_start) };
-}
-
-/// Inner `vector<ZTMegatile>::insert(end(), n, value)`. `ZTMegatileMgr_init.c` renders the value
-/// argument as `&local_14` (`undefined1 local_14 [4]`, unconditionally zeroed just before the call),
-/// not the unrelated `local_10`/`cls_0x4012a6` tree scratch object a few lines above. The insert
-/// dispatcher's fast-path helper (`0x4c8962`) does `test esi,esi; je <skip-construct>` on the value
-/// pointer (null skips per-element construction, leaving raw allocator memory), and any non-null
-/// pointer - including `&local_14` - reaches a real per-element construct-from-value call reading a
-/// full `ZTMegatile`-shaped source. Vanilla's own `local_14` therefore over-reads into whatever's
-/// adjacent to it on the stack for the trailing bytes; this reimplementation instead passes a genuinely
-/// valid, correctly-sized, zeroed `ZTMegatile` (`category_map` `head: null, size: 0`) so the
-/// copy-construct path sees a well-defined empty source.
-unsafe fn inner_vector_insert_n(row: *mut MegatileRow, n: u32, value: &ZTMegatile) {
-    let end = unsafe { (*row).end };
-    unsafe { INNER_VECTOR_INSERT_N.original()(row.cast(), end.cast(), n, std::ptr::from_ref(value).cast()) };
 }
 
 #[detour_mod]
