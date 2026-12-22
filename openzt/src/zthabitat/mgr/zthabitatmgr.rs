@@ -1,7 +1,6 @@
 use crate::bfmap;
 use crate::util::{function_at, virtual_method};
 use openzt_detour::generated::{
-    msvc_std_vectorzthabitatcell::{RESIZE_0X4C85DA as GRID_RESIZE_CELLS},
     msvc_std_vectorvectorzthabitatcell::RESIZE_0X58E7DA as GRID_RESIZE_COLUMNS,
         bfcategory::GET_VALUE as BFCATEGORY_GET_VALUE,
         bfentity::{DIR_TO_SET as BFENTITY_DIR_TO_SET, GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS
@@ -3624,10 +3623,9 @@ impl ZTHabitatMgr {
     /// `0x0058e607`, `RET 0x10`; the argument-less `_0` just forwards the manager's own four fields and stays
     /// vanilla):
     /// 1. Resizes the tile-ownership grid (`this+0x28`, see [`Self::get_habitat_cell_addr`]) to `map_y` columns
-    ///    of `map_x` zeroed `0x28`-byte cells. The two `std::vector::resize` instantiations
-    ///    ([`GRID_RESIZE_COLUMNS`], [`GRID_RESIZE_CELLS`]) stay vanilla so the grid's buffers keep
-    ///    coming from, and returning to, vanilla's allocator. The fill cell's tenth dword (`+0x24`, the visited
-    ///    byte) is stack garbage in vanilla; it is zero here, and the next step masks the byte anyway.
+    ///    of `map_x` zeroed `0x28`-byte cells. The column `std::vector::resize` ([`GRID_RESIZE_COLUMNS`]) stays
+    ///    vanilla; the cell one is [`crate::std_vectors::cells_resize`]. The fill cell's tenth dword (`+0x24`, the
+    ///    visited byte) is stack garbage in vanilla; it is zero here, and the next step masks the byte anyway.
     /// 2. Clears every cell: the occupant and the eight direction slots, setting bit 0 of the matching map
     ///    tile's `+0x85` byte for each slot that held a value, then masks the visited bits (`+0x24 &= 0xfc`).
     ///    Like [`Self::clear_pathfinding`], this walks `x`/`y` directly instead of reproducing vanilla's
@@ -3653,7 +3651,7 @@ impl ZTHabitatMgr {
         let fill_cell = [0u32; 10];
                 for column in 0..map_y {
             let column_ptr = get_from_memory::<u32>(grid_addr) + column * 0xc;
-            unsafe { GRID_RESIZE_CELLS.original()(column_ptr as *const u32, map_x, fill_cell.as_ptr()) };
+            crate::std_vectors::cells_resize(column_ptr, map_x, fill_cell.as_ptr() as u32);
         }
 
         let world = globals().ztworldmgr();

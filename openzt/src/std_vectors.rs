@@ -8,17 +8,28 @@
 //! - `vector<GXMixerLink>` (12 bytes): element copy `0x0040ddd5`, copy constructor `0x004a047e`, placement copy
 //!   `0x00612956`, destructor `0x00411c0f`
 //! - `vector<BFEvent>` (28 bytes): allocate-and-copy `0x00602c8b`
+//! - `insert(position, n, value)` filling spare capacity or reallocating: 1-byte `0x004128c5`, 4-byte `0x0040e344`
+//! - `vector<ZTTankWallDrawRecord>` (16 bytes): element copy `0x0044ad3b`, `push_back` `0x0044af96`
+//! - `vector<ZTBuilding::Slot>` (36 bytes): element copy constructor `0x00451fb3`, reallocating insert `0x004513c7`
+//! - `vector<ZTHabitatCell>` (40 bytes): `resize` `0x004c85da`, with its reallocating insert `0x004c8c76` and placement
+//!   copy `0x0060559c`
+//! - the 4-byte copy constructor `0x0040190a` and placement copy `0x004010b6`
 //!
-//! The fill and refill loops at `0x005bce5e`, `0x005f470c`, `0x005b27ea` and `0x005b27f8` are pieces of the functions
-//! above and are inlined here.
+//! The fill, refill and copy loops at `0x005bce5e`, `0x005f470c`, `0x005b27ea`, `0x005b27f8` and `0x005d8b9f` are pieces
+//! of the functions above and are inlined here. The cell assignment at `0x00604af2` is only reached by the `resize`
+//! paths that move elements behind the insert position, which `resize` never has, so it stays in vanilla.
 //!
 //! Several addresses serve every element type of one size, so a detour here changes every vanilla class that uses
 //! them. Buffers always come from and return to vanilla's own allocator ([`crate::vanilla_pool`]).
 
-use std::ffi::c_void;
+use std::{
+    ffi::c_void,
+    mem::{offset_of, size_of},
+};
 
 use openzt_detour::generated::{
     gxmixerlink::COPY_0X40DDD5 as MIXER_LINK_COPY,
+    msvc_std::STORE4 as STORE_WORD,
     msvc_std_vector_pod::{ERASE as WORD_ERASE, INSERT_N as WORD_INSERT_N},
     msvc_std_vector_t_12::VECTOR_N_0X4162F6 as RESERVE_12,
     msvc_std_vector_t_28::VECTOR_T_28 as FREE_28,
@@ -29,10 +40,15 @@ use openzt_detour::generated::{
         FREE_BUFFER_0X402970 as FREE_12,
     },
     msvc_std_vectorgxrgb::SCALAR_DELETING_DESTRUCTOR_0X4F25A5 as DESTROY_3,
-    msvc_std_vectorint::{BUY as RESERVE_4, INSERT_N as INT_INSERT_N, VECTORINT_0 as WORD_COPY_CTOR},
-    msvc_std_vectorzthabitatcell::FREE_BUFFER_0X58E81A as FREE_40,
-    msvc_std_vectorzttankwalldrawrecord::FREE_BUFFER as FREE_16,
+    msvc_std_vector_ztbuilding_slot::INSERT_N as SLOT_INSERT_N,
+    msvc_std_vectorint::{BUY as RESERVE_4, BUY_40190A as WORD_COPY_CTOR_40190A, INSERT_N as INT_INSERT_N, VECTORINT_0 as WORD_COPY_CTOR},
+    msvc_std_vectoruchar::INSERT_N as BYTE_INSERT_FILL,
+    msvc_std_vectoruint::INSERT_N as WORD_INSERT_FILL,
+    msvc_std_vectorzthabitatcell::{FREE_BUFFER_0X58E81A as FREE_40, RESIZE_0X4C85DA as CELLS_RESIZE},
+    msvc_std_vectorzttankwalldrawrecord::{FREE_BUFFER as FREE_16, PUSH_BACK as RECORD_PUSH_BACK},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+    ztbuilding_slot::SLOT_0 as SLOT_COPY_CTOR,
+    zttankwalldrawrecord::COPY as RECORD_COPY,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -41,11 +57,17 @@ use crate::{
     globals::get_module_base,
     util::{get_from_memory, save_to_memory},
     vanilla_pool,
+    ztbuilding::ZTBuildingSlot,
 };
 
 pub(crate) const WORD_SIZE: u32 = 4;
 pub(crate) const MIXER_LINK_SIZE: u32 = 0xc;
+pub(crate) const RECORD_SIZE: u32 = 0x10;
 pub(crate) const EVENT_SIZE: u32 = 0x1c;
+pub(crate) const SLOT_SIZE: u32 = size_of::<ZTBuildingSlot>() as u32;
+pub(crate) const CELL_SIZE: u32 = 0x28;
+const SLOT_DRAW_USERS: u32 = offset_of!(ZTBuildingSlot, draw_users) as u32;
+const _: () = assert!(SLOT_SIZE == 0x24);
 
 /// The two vtables a copied `BFEvent` gets, at `+0x0` and `+0x4`.
 const EVENT_VTABLE_RVA: u32 = 0x0063_556c - 0x40_0000;
@@ -98,15 +120,212 @@ pub(crate) fn reserve_empty(vector: u32, count: u32, element_size: u32) {
     save_to_memory(vector + 8, buffer.wrapping_add(bytes));
 }
 
-fn copy_words(mut to: u32, mut from: u32, end: u32) -> u32 {
-    while from != end {
-        if to != 0 {
-            save_to_memory(to, get_from_memory::<u32>(from));
+/// One element type: its size, its copy constructor (which ignores a null destination) and what the vector does to an
+/// element before releasing the buffer that holds it.
+struct Element {
+    size: u32,
+    construct: fn(u32, u32),
+    destroy: Option<fn(u32)>,
+}
+
+const BYTE: Element = Element { size: 1, construct: byte_construct, destroy: None };
+const WORD: Element = Element { size: WORD_SIZE, construct: word_construct, destroy: None };
+const RECORD: Element = Element { size: RECORD_SIZE, construct: record_construct, destroy: None };
+const SLOT: Element = Element { size: SLOT_SIZE, construct: slot_construct, destroy: Some(slot_destroy) };
+const CELL: Element = Element { size: CELL_SIZE, construct: cell_construct, destroy: None };
+
+fn byte_construct(destination: u32, source: u32) {
+    if destination != 0 {
+        save_to_memory(destination, get_from_memory::<u8>(source));
+    }
+}
+
+/// Copies the word at `source` unless `destination` is null.
+pub(crate) fn word_construct(destination: u32, source: u32) {
+    if destination != 0 {
+        save_to_memory(destination, get_from_memory::<u32>(source));
+    }
+}
+
+/// `ZTTankWallDrawRecord`'s copy: its four words, one at a time.
+pub(crate) fn record_copy(destination: u32, source: u32) {
+    for offset in (0..RECORD_SIZE).step_by(4) {
+        save_to_memory(destination + offset, get_from_memory::<u32>(source + offset));
+    }
+}
+
+fn record_construct(destination: u32, source: u32) {
+    if destination != 0 {
+        record_copy(destination, source);
+    }
+}
+
+/// The `ZTBuilding::Slot` copy constructor. The three bytes after the flag are padding and are not copied.
+pub(crate) fn slot_copy_construct(destination: u32, source: u32) {
+    for offset in [0x0, 0x4, 0x8] {
+        save_to_memory(destination + offset, get_from_memory::<u32>(source + offset));
+    }
+    save_to_memory(destination + 0xc, get_from_memory::<u8>(source + 0xc));
+    for offset in [0x10, 0x14] {
+        save_to_memory(destination + offset, get_from_memory::<u32>(source + offset));
+    }
+    word_copy_construct(destination + SLOT_DRAW_USERS, source + SLOT_DRAW_USERS);
+}
+
+fn slot_construct(destination: u32, source: u32) {
+    if destination != 0 {
+        slot_copy_construct(destination, source);
+    }
+}
+
+fn slot_destroy(slot: u32) {
+    free_buffer(slot + SLOT_DRAW_USERS, WORD_SIZE);
+}
+
+/// Copies the ten words of a `ZTHabitatCell` unless `destination` is null.
+pub(crate) fn cell_construct(destination: u32, source: u32) {
+    if destination != 0 {
+        for offset in (0..CELL_SIZE).step_by(4) {
+            save_to_memory(destination + offset, get_from_memory::<u32>(source + offset));
         }
-        to = to.wrapping_add(WORD_SIZE);
-        from = from.wrapping_add(WORD_SIZE);
+    }
+}
+
+/// Copy-constructs `[from, end)` at `to`. Returns the end of the copies.
+fn copy_range(element: &Element, mut to: u32, mut from: u32, end: u32) -> u32 {
+    while from != end {
+        (element.construct)(to, from);
+        to = to.wrapping_add(element.size);
+        from = from.wrapping_add(element.size);
     }
     to
+}
+
+/// Constructs `count` copies of `*value` from `to` on. Returns the end of the copies.
+fn fill(element: &Element, mut to: u32, value: u32, count: u32) -> u32 {
+    for _ in 0..count {
+        (element.construct)(to, value);
+        to = to.wrapping_add(element.size);
+    }
+    to
+}
+
+fn element_count(element: &Element, from: u32, to: u32) -> u32 {
+    (to.wrapping_sub(from) as i32 / element.size as i32) as u32
+}
+
+/// Moves the vector to a new buffer of `size + max(size, count)` elements, with `count` copies of `*value` before
+/// `position`. `value` may be one of the old elements.
+fn reallocate_insert(element: &Element, vector: u32, position: u32, value: u32, count: u32) {
+    let begin: u32 = get_from_memory(vector);
+    let size = element_count(element, begin, get_from_memory(vector + 4));
+    let bytes = size.wrapping_add(size.max(count)).wrapping_mul(element.size);
+    let buffer = allocate(bytes);
+    let mut cursor = copy_range(element, buffer, begin, position);
+    cursor = fill(element, cursor, value, count);
+    cursor = copy_range(element, cursor, position, get_from_memory(vector + 4));
+    if let Some(destroy) = element.destroy {
+        let mut old: u32 = get_from_memory(vector);
+        while old != get_from_memory::<u32>(vector + 4) {
+            destroy(old);
+            old = old.wrapping_add(element.size);
+        }
+    }
+    free_buffer(vector, element.size);
+    save_to_memory(vector, buffer);
+    save_to_memory(vector + 4, cursor);
+    save_to_memory(vector + 8, buffer.wrapping_add(bytes));
+}
+
+/// `insert(position, count, *value)` over plain elements: shifts the tail up within the capacity, else reallocates.
+fn insert_fill(element: &Element, vector: u32, position: u32, value: u32, count: u32) {
+    if count == 0 {
+        return;
+    }
+    let end: u32 = get_from_memory(vector + 4);
+    if element_count(element, end, get_from_memory(vector + 8)) < count {
+        reallocate_insert(element, vector, position, value, count);
+        return;
+    }
+    // `value` may be one of the elements about to move.
+    let mut held = 0u32;
+    let held = std::ptr::from_mut(&mut held) as u32;
+    (element.construct)(held, value);
+    let after = element_count(element, position, end);
+    let bytes = count.wrapping_mul(element.size);
+    if after > count {
+        let tail = end.wrapping_sub(bytes);
+        copy_range(element, end, tail, end);
+        save_to_memory(vector + 4, end.wrapping_add(bytes));
+        let (mut from, mut to) = (tail, end);
+        while from != position {
+            from = from.wrapping_sub(element.size);
+            to = to.wrapping_sub(element.size);
+            (element.construct)(to, from);
+        }
+        fill(element, position, held, count);
+    } else {
+        let moved_to = fill(element, end, held, count - after);
+        save_to_memory(vector + 4, moved_to);
+        let new_end = copy_range(element, moved_to, position, end);
+        save_to_memory(vector + 4, new_end);
+        fill(element, position, held, after);
+    }
+}
+
+/// `vector<byte>::insert(position, count, *value)`.
+pub(crate) fn byte_insert_fill(vector: u32, position: u32, value: u32, count: u32) {
+    insert_fill(&BYTE, vector, position, value, count);
+}
+
+/// `insert(position, count, *value)` over 4-byte elements.
+pub(crate) fn word_insert_fill(vector: u32, position: u32, value: u32, count: u32) {
+    insert_fill(&WORD, vector, position, value, count);
+}
+
+/// `insert(position, count, *value)` into a full vector of 4-byte elements: always moves the elements to a new buffer
+/// of `size + max(size, count)` elements.
+pub(crate) fn word_insert_n(vector: u32, position: u32, value: u32, count: u32) {
+    reallocate_insert(&WORD, vector, position, value, count);
+}
+
+/// `vector<ZTTankWallDrawRecord>::push_back(*value)`.
+pub(crate) fn record_push_back(vector: u32, value: u32) {
+    let end: u32 = get_from_memory(vector + 4);
+    if end == get_from_memory(vector + 8) {
+        reallocate_insert(&RECORD, vector, end, value, 1);
+        return;
+    }
+    record_construct(end, value);
+    save_to_memory(vector + 4, get_from_memory::<u32>(vector + 4).wrapping_add(RECORD_SIZE));
+}
+
+/// `insert(position, count, *value)` into a full `vector<ZTBuilding::Slot>`.
+pub(crate) fn slot_insert_n(vector: u32, position: u32, value: u32, count: u32) {
+    reallocate_insert(&SLOT, vector, position, value, count);
+}
+
+/// `vector<ZTHabitatCell>::resize(count, *value)`.
+pub(crate) fn cells_resize(vector: u32, count: u32, value: u32) {
+    let begin: u32 = get_from_memory(vector);
+    let end: u32 = get_from_memory(vector + 4);
+    let size = element_count(&CELL, begin, end);
+    if count < size {
+        save_to_memory(vector + 4, begin.wrapping_add(count.wrapping_mul(CELL_SIZE)));
+        return;
+    }
+    let extra = count - size;
+    if extra == 0 {
+        return;
+    }
+    if element_count(&CELL, end, get_from_memory(vector + 8)) < extra {
+        reallocate_insert(&CELL, vector, end, value, extra);
+        return;
+    }
+    let mut held = [0u32; (CELL_SIZE / 4) as usize];
+    let held = held.as_mut_ptr() as u32;
+    cell_construct(held, value);
+    save_to_memory(vector + 4, fill(&CELL, end, held, extra));
 }
 
 /// The `vector<int>` copy constructor: the buffer holds exactly the source's elements.
@@ -115,30 +334,8 @@ pub(crate) fn word_copy_construct(vector: u32, source: u32) {
     let last: u32 = get_from_memory(source + 4);
     reserve_empty(vector, (last.wrapping_sub(first) as i32 >> 2) as u32, WORD_SIZE);
     let buffer: u32 = get_from_memory(vector);
-    let end = copy_words(buffer, first, get_from_memory(source + 4));
+    let end = copy_range(&WORD, buffer, first, get_from_memory(source + 4));
     save_to_memory(vector + 4, end);
-}
-
-/// `insert(position, count, *value)` into a full vector of 4-byte elements: always moves the elements to a new buffer
-/// of `size + max(size, count)` elements.
-pub(crate) fn word_insert_n(vector: u32, position: u32, value: u32, count: u32) {
-    let begin: u32 = get_from_memory(vector);
-    let size = (get_from_memory::<u32>(vector + 4).wrapping_sub(begin) as i32 >> 2) as u32;
-    let capacity = size.wrapping_add(size.max(count));
-    let bytes = capacity.wrapping_mul(WORD_SIZE);
-    let buffer = allocate(bytes);
-    let mut cursor = copy_words(buffer, begin, position);
-    for _ in 0..count {
-        if cursor != 0 {
-            save_to_memory(cursor, get_from_memory::<u32>(value));
-        }
-        cursor = cursor.wrapping_add(WORD_SIZE);
-    }
-    cursor = copy_words(cursor, position, get_from_memory(vector + 4));
-    free_buffer(vector, WORD_SIZE);
-    save_to_memory(vector, buffer);
-    save_to_memory(vector + 4, cursor);
-    save_to_memory(vector + 8, buffer.wrapping_add(bytes));
 }
 
 /// `erase(first, last)` over 4-byte elements: moves the tail down to `first` and shortens the vector.
@@ -316,6 +513,54 @@ mod detours {
     #[detour(MIXER_LINKS_DESTROY)]
     unsafe extern "thiscall" fn mixer_links_destroy_detour(this: *const u32) {
         mixer_links_destroy(this as u32);
+    }
+
+    #[detour(STORE_WORD)]
+    unsafe extern "cdecl" fn store_word_detour(destination: *const u32, source: *const u32) {
+        word_construct(destination as u32, source as u32);
+    }
+
+    #[detour(WORD_COPY_CTOR_40190A)]
+    unsafe extern "thiscall" fn word_copy_ctor_40190a_detour(this: *const i32, source: *const i32) -> *const u32 {
+        word_copy_construct(this as u32, source as u32);
+        this as *const u32
+    }
+
+    #[detour(BYTE_INSERT_FILL)]
+    unsafe extern "thiscall" fn byte_insert_fill_detour(this: *const u8, position: *const u32, count: *const u32, value: *const u32) {
+        byte_insert_fill(this as u32, position as u32, value as u32, count as u32);
+    }
+
+    #[detour(WORD_INSERT_FILL)]
+    unsafe extern "thiscall" fn word_insert_fill_detour(this: *const u32, position: *const u32, count: *const u32, value: *const u32) {
+        word_insert_fill(this as u32, position as u32, value as u32, count as u32);
+    }
+
+    #[detour(RECORD_COPY)]
+    unsafe extern "thiscall" fn record_copy_detour(this: *const u32, source: *const u32) -> *const u32 {
+        record_copy(this as u32, source as u32);
+        this
+    }
+
+    #[detour(RECORD_PUSH_BACK)]
+    unsafe extern "thiscall" fn record_push_back_detour(this: *const u32, value: *const u32) {
+        record_push_back(this as u32, value as u32);
+    }
+
+    #[detour(SLOT_COPY_CTOR)]
+    unsafe extern "thiscall" fn slot_copy_ctor_detour(this: *const u32, source: *const u32) -> *const u32 {
+        slot_copy_construct(this as u32, source as u32);
+        this
+    }
+
+    #[detour(SLOT_INSERT_N)]
+    unsafe extern "thiscall" fn slot_insert_n_detour(this: *const u32, position: *const u32, value: *const u32, count: u32) {
+        slot_insert_n(this as u32, position as u32, value as u32, count);
+    }
+
+    #[detour(CELLS_RESIZE)]
+    unsafe extern "thiscall" fn cells_resize_detour(this: *const u32, count: u32, value: *const u32) {
+        cells_resize(this as u32, count, value as u32);
     }
 
     #[detour(EVENTS_COPY)]

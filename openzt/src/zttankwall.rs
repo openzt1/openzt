@@ -38,7 +38,6 @@ use openzt_detour::{
         gxmixer::{CONSTRUCTOR as MIXER_CONSTRUCTOR, SET_BASE_0 as MIXER_SET_BASE},
         standalone::{OPERATOR_DELETE, SET_NEEDS_ORDER_RECALCULATE},
         zttankexhibit::UPDATE_TANK_INFO,
-        msvc_std_vectorzttankwalldrawrecord::{PUSH_BACK as DRAW_RECORD_PUSH_BACK},
         zttankwall::{
             CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, IS_OPEN_PORTAL, IS_PORTAL, LOAD, MORPH, SAVE, SET_BOTH_EDGES_FENCE, SET_GATE_MIXERS, SET_IMAGES, SET_IS_COMBINED_CONNECTOR, SET_IS_OPEN_PORTAL,
             SET_IS_PORTAL, SET_LEFT_EDGE_FENCE, SET_MIDDLE_FENCE, SET_PORTAL_ANIMATION, SET_RIGHT_EDGE_FENCE, SET_WALL_HEIGHT, START_PORTAL_CLOSE_SOUND, START_PORTAL_OPEN_SOUND, UPDATE_ANIMATION,
@@ -332,9 +331,9 @@ pub(crate) unsafe fn set_portal_animation(this: u32, flag: bool) {
     unsafe { set_images(this) };
 }
 
-/// Adds one draw record to the end of the wall's record vector, through vanilla's `push_back`.
-unsafe fn push_record(this: u32, record: [u32; 4]) {
-    unsafe { DRAW_RECORD_PUSH_BACK.original()((this + DRAW_BEGIN) as *const u32, record.as_ptr() as *const u32) };
+/// Adds one draw record to the end of the wall's record vector.
+fn push_record(this: u32, record: [u32; 4]) {
+    crate::std_vectors::record_push_back(this + DRAW_BEGIN, record.as_ptr() as u32);
 }
 
 /// `ZTTankWall::setImages` (`0x44a8b1`): empties the draw-record vector and refills it for the wall height. A wall of

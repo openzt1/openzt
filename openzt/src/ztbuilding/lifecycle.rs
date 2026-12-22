@@ -23,9 +23,6 @@ use openzt_detour::{
         bfentity::{CREATE_NAME as BFENTITY_CREATE_NAME, GET_TILE as BFENTITY_GET_TILE, INIT_STATUS_VARS as BFENTITY_INIT_STATUS_VARS},
         bfentitytype::GET_UNIT_COUNT,
         bfinternat::GET_NUMBER_TEXT,
-        msvc_std_vector_ztbuilding_slot::INSERT_N as SLOT_VECTOR_INSERT,
-        msvc_std_vectoruchar::INSERT_N as BYTE_VECTOR_INSERT,
-        msvc_std_vectoruint::INSERT_N as WORD_VECTOR_INSERT,
         poolalloc::{DEALLOCATE as POOLALLOC_DEALLOCATE, DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
         ztbuilding::{
@@ -196,7 +193,7 @@ fn resize_bytes(vector: u32, length: u32) {
         save_to_memory(vector + 4, begin + length);
     } else {
         let zero = 0u8;
-        unsafe { BYTE_VECTOR_INSERT.original()(vector as *const u8, end as *const u32, (length - size) as *const u32, std::ptr::from_ref(&zero).cast()) };
+        std_vectors::byte_insert_fill(vector, end, std::ptr::from_ref(&zero) as u32, length - size);
     }
 }
 
@@ -208,7 +205,7 @@ fn resize_words(vector: u32, length: u32) {
         save_to_memory(vector + 4, begin + length * 4);
     } else {
         let zero = 0u32;
-        unsafe { WORD_VECTOR_INSERT.original()(vector as *const u32, end as *const u32, (length - size) as *const u32, &zero) };
+        std_vectors::word_insert_fill(vector, end, std::ptr::from_ref(&zero) as u32, length - size);
     }
 }
 
@@ -330,10 +327,8 @@ impl ZTBuilding {
             if end == get_from_memory(vector + 8) {
                 let mut empty = [0u32; 9];
                 let empty = empty.as_mut_ptr();
-                unsafe {
-                    SLOT_VECTOR_INSERT.original()(vector as *const u32, end as *const u32, empty, 1);
-                    std_vectors::free_buffer(empty.add(offset_of!(ZTBuildingSlot, draw_users) / 4) as u32, std_vectors::WORD_SIZE);
-                }
+                std_vectors::slot_insert_n(vector, end, empty as u32, 1);
+                std_vectors::free_buffer(empty as u32 + offset_of!(ZTBuildingSlot, draw_users) as u32, std_vectors::WORD_SIZE);
             } else {
                 for offset in (0..slot_size).step_by(4) {
                     save_to_memory(end + offset, 0u32);

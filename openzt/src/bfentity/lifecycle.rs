@@ -23,7 +23,6 @@ use openzt_detour::generated::{
     bfentity::{ADD_TO_MAP, CLEAR_BSAND_QUEUE, CREATE_NAME, GET_COLOR_REP_INFO, INIT, INIT_STATUS_VARS, MORPH, REMOVE_FROM_MAP},
     bfmap::{ADD_ENTITY, REMOVE_ENTITY},
     standalone::SET_NEEDS_ORDER_RECALCULATE,
-    msvc_std_vectoruchar::INSERT_N as BYTE_VECTOR_INSERT,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -141,7 +140,7 @@ pub(crate) unsafe fn init_status_vars(this: u32) {
             write(this + EXTRA_BYTES + 4, begin.wrapping_add(count));
         } else {
             let zero = 0u8;
-            BYTE_VECTOR_INSERT.original()((this + EXTRA_BYTES) as *const u8, end as *const u32, count.wrapping_sub(size) as *const u32, std::ptr::from_ref(&zero).cast());
+            crate::std_vectors::byte_insert_fill(this + EXTRA_BYTES, end, std::ptr::from_ref(&zero) as u32, count.wrapping_sub(size));
         }
 
         for index in 0..count {

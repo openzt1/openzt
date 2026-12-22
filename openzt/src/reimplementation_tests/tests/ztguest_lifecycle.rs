@@ -806,7 +806,7 @@ pub(crate) fn run_ztguest_load_legacy_live_test(failure_log: &mut Option<std::fs
         let value = 7u8;
         let end = get_from_memory::<u32>(vector + 4) as *const u32;
         unsafe {
-            openzt_detour::generated::msvc_std_vectoruchar::INSERT_N.original()(vector as *const u8, end, count as *const u32, std::ptr::from_ref(&value).cast())
+            openzt_detour::generated::msvc_std_vectoruchar::INSERT_N.vanilla()(vector as *const u8, end, count as *const u32, std::ptr::from_ref(&value).cast())
         };
     };
     for version in versions {

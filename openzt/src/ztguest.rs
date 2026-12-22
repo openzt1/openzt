@@ -28,7 +28,6 @@ use std::ffi::c_void;
 use openzt_detour::FunctionDef;
 use openzt_detour::generated::{
     standalone::{IS_ENERGY_SATISFIER, IS_TRASH_SATISFIER},
-    msvc_std_vectoruchar::INSERT_N as BYTE_VECTOR_INSERT,
     bfentity::{GET_COLOR_REP_INFO as BFENTITY_GET_COLOR_REP_INFO, GET_TILE as BFENTITY_GET_TILE},
     ztguest::{
         CHECK_VIEWING_AREA, DIAGONAL_OK, DO_ANGRY_PRICE_CHANGE, DO_HAPPY_PRICE_CHANGE, DO_TOURGUIDE_BONUS, F_ANIMAL_HAPPY, F_CROWD_DENSITY_MEGATILE,
@@ -885,9 +884,8 @@ impl ZTGuest {
         let size = get_from_memory::<u32>(vector + 4).wrapping_sub(get_from_memory::<u32>(vector));
         if (size as i32) < SLOT_MARK_COUNT as i32 + 1 {
             let zero = 0u8;
-            let end = get_from_memory::<u32>(vector + 4) as *const u32;
-            let count = (SLOT_MARK_COUNT - size) as *const u32;
-            unsafe { BYTE_VECTOR_INSERT.original()(vector as *const u8, end, count, std::ptr::from_ref(&zero).cast()) };
+            let end = get_from_memory::<u32>(vector + 4);
+            crate::std_vectors::byte_insert_fill(vector, end, std::ptr::from_ref(&zero) as u32, SLOT_MARK_COUNT - size);
         } else {
             save_to_memory(vector + 4, get_from_memory::<u32>(vector) + SLOT_MARK_COUNT);
         }
