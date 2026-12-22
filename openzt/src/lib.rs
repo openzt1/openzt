@@ -235,6 +235,9 @@ mod bfunittype;
 /// gxmixer module reimplements `GXMixer`'s read-side methods.
 mod gxmixer;
 
+/// gxlleanim module reimplements the `GXLLEAnim` and `GXLLEAnimSet` teardown.
+mod gxlleanim;
+
 /// dx8sound module reimplements `DX8Sound`'s constructor.
 mod dx8sound;
 #[cfg(feature = "perf-stats")]
@@ -518,6 +521,7 @@ mod zoo_init {
             bfunit::init();
             bfunittype::init();
             gxmixer::init();
+            gxlleanim::init();
             dx8sound::init();
             ztshow::init();
             ztguest::init();

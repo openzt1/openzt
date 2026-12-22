@@ -1,0 +1,345 @@
+//! Real-vs-port comparisons for the `GXLLEAnim` and `GXLLEAnimSet` teardown in `openzt/src/gxlleanim.rs`.
+//!
+//! - `GXLLEANIM_DETOURS_ENABLED`: the detours are installed.
+//! - `GXLLEANIM_TEARDOWN_FIXTURE`: every case runs against the vanilla body, the Rust function and the detoured address
+//!   over standalone objects whose handles hold real counted resources and whose buffers come from vanilla's pool.
+//! - `GXLLEANIM_REAL_SET_LIVE`: the same three poles over an animation set vanilla loads from the game's files.
+
+use std::{collections::BTreeMap, ffi::c_void, fmt::Debug};
+
+use openzt_detour::generated::{
+    bfresource::{PREPARE, RELEASE_2, SET_HANDLE_6},
+    bfresourceptr::DELREF_0,
+    gxlleanim::{DESTRUCTOR, RELEASE},
+    gxlleanimset::{ATTEMPT_0 as SET_ATTEMPT, DESTRUCTOR as SET_DESTRUCTOR, RELEASE as SET_RELEASE},
+};
+
+use crate::{
+    globals::get_module_base,
+    gxlleanim::{self, ANIM_SIZE},
+    reimplementation_tests::{harness::finish_test, synthetic_config::SyntheticConfig},
+    resource_manager::{bfresourcemgr::BFResourcePtr, lazyresourcemap::get_ref_count},
+    std_vectors, vanilla_pool,
+    util::{get_from_memory, save_to_memory, ZTString},
+};
+
+#[derive(Clone, Copy, Debug)]
+enum Pole {
+    Vanilla,
+    Port,
+    Hooked,
+}
+
+fn compare_poles<T: PartialEq + Debug>(failures: &mut Vec<String>, label: &str, mut case: impl FnMut(Pole) -> T) -> T {
+    let vanilla = case(Pole::Vanilla);
+    for pole in [Pole::Port, Pole::Hooked] {
+        let other = case(pole);
+        if other != vanilla && failures.len() < 20 {
+            failures.push(format!("{label}: {pole:?} {other:x?} != vanilla {vanilla:x?}"));
+        }
+    }
+    vanilla
+}
+
+fn word(address: u32) -> u32 {
+    get_from_memory(address)
+}
+
+fn set_handle(pole: Pole, slot: u32, resource: u32) {
+    unsafe {
+        match pole {
+            Pole::Vanilla => SET_HANDLE_6.vanilla()(slot as *const u32, resource as *const u32),
+            Pole::Port => gxlleanim::set_handle(slot, resource),
+            Pole::Hooked => SET_HANDLE_6.hooked()(slot as *const u32, resource as *const u32),
+        }
+    }
+}
+
+fn release_handle(pole: Pole, slot: u32) {
+    unsafe {
+        match pole {
+            Pole::Vanilla => RELEASE_2.vanilla()(slot as *const c_void),
+            Pole::Port => gxlleanim::set_handle(slot, 0),
+            Pole::Hooked => RELEASE_2.hooked()(slot as *const c_void),
+        }
+    }
+}
+
+fn release_anim(pole: Pole, anim: u32) {
+    unsafe {
+        match pole {
+            Pole::Vanilla => RELEASE.vanilla()(anim as *const u32),
+            Pole::Port => gxlleanim::release_anim(anim),
+            Pole::Hooked => RELEASE.hooked()(anim as *const u32),
+        }
+    }
+}
+
+fn destruct_anim(pole: Pole, anim: u32) {
+    unsafe {
+        match pole {
+            Pole::Vanilla => DESTRUCTOR.vanilla()(anim as *const u32),
+            Pole::Port => gxlleanim::destruct_anim(anim),
+            Pole::Hooked => DESTRUCTOR.hooked()(anim as *const u32),
+        }
+    }
+}
+
+fn release_set(pole: Pole, set: u32) {
+    unsafe {
+        match pole {
+            Pole::Vanilla => SET_RELEASE.vanilla()(set as *const c_void),
+            Pole::Port => gxlleanim::release_set(set),
+            Pole::Hooked => SET_RELEASE.hooked()(set as *const c_void),
+        }
+    }
+}
+
+/// A resource registered in the resource map, so a release shows up in its holder count.
+struct Resource {
+    config: SyntheticConfig,
+}
+
+impl Resource {
+    fn new() -> Self {
+        Resource { config: SyntheticConfig::new("[a]\nk=1\n") }
+    }
+
+    /// Takes one holder into `slot`, as the game's lookup does.
+    fn hold(&self, slot: u32) -> u32 {
+        save_to_memory(slot, 0u32);
+        unsafe { PREPARE.hooked()(slot as *const u32, self.config.path_cstr().as_ptr() as *const u8) };
+        word(slot)
+    }
+
+    fn count(&self) -> Option<u32> {
+        get_ref_count(self.config.path())
+    }
+}
+
+fn drop_holder(resource: u32) {
+    unsafe { DELREF_0.hooked()(resource as *const u32) }
+}
+
+/// Whether `block` of `bytes` bytes is the block last handed back to its freelist.
+fn is_freelist_head(block: u32, bytes: u32) -> bool {
+    if block == 0 || bytes == 0 || bytes > vanilla_pool::SMALL_BLOCK_LIMIT {
+        return false;
+    }
+    word(get_module_base("zoo.exe") as u32 + 0x0023_8000 + ((bytes - 1) >> 3) * 4) == block
+}
+
+fn check_handles(failures: &mut Vec<String>, first: &Resource, second: &Resource) {
+    let (mut slot, mut keeper) = (Box::new(0u32), Box::new(0u32));
+    let (slot, keeper) = (&mut *slot as *mut u32 as u32, &mut *keeper as *mut u32 as u32);
+    // 0 is no resource, 1 the slot's first resource, 2 the other one.
+    for (old, new) in [(0u32, 0u32), (1, 1), (1, 0), (0, 2), (1, 2)] {
+        compare_poles(failures, &format!("setHandle {old} -> {new}"), |pole| {
+            let held = first.hold(slot);
+            let other = second.hold(keeper);
+            if old == 0 {
+                save_to_memory(slot, 0u32);
+                drop_holder(held);
+            }
+            let holders = word(other);
+            set_handle(pole, slot, [0, held, other][new as usize]);
+            let stored = word(slot);
+            let which = if stored == 0 {
+                0
+            } else if stored == held {
+                1
+            } else if stored == other {
+                2
+            } else {
+                3
+            };
+            let outcome = (which, first.count(), second.count(), word(other).wrapping_sub(holders));
+            save_to_memory(other, holders);
+            if stored == held && held != 0 {
+                drop_holder(held);
+            }
+            drop_holder(other);
+            outcome
+        });
+    }
+    for held in [false, true] {
+        compare_poles(failures, &format!("BFResource::release held={held}"), |pole| {
+            save_to_memory(slot, 0u32);
+            if held {
+                first.hold(slot);
+            }
+            release_handle(pole, slot);
+            (word(slot), first.count())
+        });
+    }
+}
+
+/// Writes a `GXLLEAnim` at `anim` with a `capacity`-frame buffer holding `frames` frames. Returns the buffer.
+fn build_anim(anim: u32, capacity: u32, frames: u32, resource: Option<&Resource>) -> u32 {
+    let buffer = std_vectors::allocate(capacity * 4);
+    for (offset, value) in [(0x00, 0x1111u32), (0x04, 0x2222), (0x08, buffer), (0x0c, buffer + frames * 4), (0x10, buffer + capacity * 4), (0x14, 0), (0x18, 0xcdcd_cd01)] {
+        save_to_memory(anim + offset, value);
+    }
+    if let Some(resource) = resource {
+        resource.hold(anim + 0x14);
+    }
+    buffer
+}
+
+/// An animation's words with its frame buffer pointers made relative to `buffer`.
+fn anim_words(anim: u32, buffer: u32) -> [u32; 7] {
+    let mut words: [u32; 7] = std::array::from_fn(|index| word(anim + index as u32 * 4));
+    if buffer != 0 {
+        for value in &mut words[2..5] {
+            *value = value.wrapping_sub(buffer);
+        }
+    }
+    words
+}
+
+fn check_anims(failures: &mut Vec<String>, resource: &Resource) {
+    let mut storage = Box::new([0u32; 7]);
+    let anim = storage.as_mut_ptr() as u32;
+    for (capacity, frames) in [(0u32, 0u32), (4, 3), (32, 32), (40, 10)] {
+        for held in [false, true] {
+            for destruct in [false, true] {
+                let label = format!("GXLLEAnim {} capacity={capacity} held={held}", if destruct { "destructor" } else { "release" });
+                compare_poles(failures, &label, |pole| {
+                    let buffer = build_anim(anim, capacity, frames, held.then_some(resource));
+                    if destruct {
+                        destruct_anim(pole, anim);
+                    } else {
+                        release_anim(pole, anim);
+                    }
+                    let outcome = (anim_words(anim, buffer), resource.count(), is_freelist_head(buffer, capacity * 4));
+                    if !destruct {
+                        vanilla_pool::free(buffer, capacity * 4);
+                    }
+                    outcome
+                });
+            }
+        }
+    }
+}
+
+fn check_sets(failures: &mut Vec<String>, first: &Resource, second: &Resource) {
+    const CAPACITY: u32 = 4;
+    let mut set_storage = Box::new([0u32; 10]);
+    let mut anim_storage = Box::new([0u32; 7 * 4]);
+    let set = set_storage.as_mut_ptr() as u32;
+    let anims = anim_storage.as_mut_ptr() as u32;
+    for count in [0u32, 1, 3] {
+        for releases in [1, 2] {
+            compare_poles(failures, &format!("GXLLEAnimSet::release count={count} times={releases}"), |pole| {
+                for index in 0..10 {
+                    save_to_memory(set + index * 4, 0x100 + index);
+                }
+                save_to_memory(set + 0x10, anims);
+                save_to_memory(set + 0x14, anims + count * ANIM_SIZE);
+                save_to_memory(set + 0x18, anims + 4 * ANIM_SIZE);
+                let buffers: Vec<u32> = (0..count)
+                    .map(|index| build_anim(anims + index * ANIM_SIZE, CAPACITY, index + 1, [Some(first), None, Some(second)][index as usize]))
+                    .collect();
+                for _ in 0..releases {
+                    release_set(pole, set);
+                }
+                let mut set_words: [u32; 10] = std::array::from_fn(|index| word(set + index as u32 * 4));
+                for value in &mut set_words[4..7] {
+                    *value = value.wrapping_sub(anims);
+                }
+                let elements: Vec<[u32; 7]> = (0..count).map(|index| anim_words(anims + index * ANIM_SIZE, buffers[index as usize])).collect();
+                // The freed frame buffers in freelist order, by animation index.
+                let mut block = word(get_module_base("zoo.exe") as u32 + 0x0023_8000 + ((CAPACITY * 4 - 1) >> 3) * 4);
+                let mut freed = Vec::new();
+                for _ in 0..count {
+                    freed.push(buffers.iter().position(|&buffer| buffer == block));
+                    if block == 0 {
+                        break;
+                    }
+                    block = word(block);
+                }
+                (set_words, elements, freed, first.count(), second.count())
+            });
+        }
+    }
+}
+
+/// `GXLLEANIM_DETOURS_ENABLED` - wiring check.
+pub(crate) fn run_gxlleanim_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let failures = gxlleanim::live_support::detour_status()
+        .into_iter()
+        .filter(|(_, enabled)| !enabled)
+        .map(|(name, _)| format!("detour not enabled: {name}"))
+        .collect();
+    finish_test("GXLLEANIM_DETOURS_ENABLED", failures, failure_log)
+}
+
+/// `GXLLEANIM_TEARDOWN_FIXTURE` - see the module documentation.
+pub(crate) fn run_gxlleanim_teardown_fixture_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let (first, second) = (Resource::new(), Resource::new());
+    let mut probe = Box::new(0u32);
+    let probe = &mut *probe as *mut u32 as u32;
+    let held = first.hold(probe);
+    if held == 0 || first.count() != Some(1) {
+        failures.push(format!("the test resource was not served: {held:#x}, count {:?}", first.count()));
+    } else {
+        drop_holder(held);
+        check_handles(&mut failures, &first, &second);
+        check_anims(&mut failures, &first);
+        check_sets(&mut failures, &first, &second);
+    }
+    finish_test("GXLLEANIM_TEARDOWN_FIXTURE", failures, failure_log)
+}
+
+/// The holder count of every resource the set's animations hold, by name.
+fn holder_counts(names: &[String]) -> BTreeMap<String, Option<u32>> {
+    names.iter().map(|name| (name.clone(), get_ref_count(name))).collect()
+}
+
+/// `GXLLEANIM_REAL_SET_LIVE` - see the module documentation.
+pub(crate) fn run_gxlleanim_real_set_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let mut storage = Box::new([0u32; 10]);
+    let set = storage.as_mut_ptr() as u32;
+    for name in [c"objects/smile/idle/idle.ani", c"objects/frown/idle/idle.ani"] {
+        let outcome = compare_poles(&mut failures, &format!("{name:?}"), |pole| {
+            storage.fill(0);
+            if !unsafe { SET_ATTEMPT.hooked()(set as *const c_void, name.as_ptr()) } {
+                return None;
+            }
+            let (begin, end) = (word(set + 0x10), word(set + 0x14));
+            let anims: Vec<u32> = (begin..end).step_by(ANIM_SIZE as usize).collect();
+            let names: Vec<String> = anims
+                .iter()
+                .map(|&anim| word(anim + 0x14))
+                .filter(|&resource| resource != 0)
+                .map(|resource| get_from_memory::<BFResourcePtr>(resource).bf_resource_name.copy_to_string())
+                .collect();
+            let frames: Vec<u32> = anims.iter().map(|&anim| word(anim + 0x0c).wrapping_sub(word(anim + 0x08))).collect();
+            let before = holder_counts(&names);
+            release_set(pole, set);
+            let after = holder_counts(&names);
+            let emptied = word(set + 0x14) == word(set + 0x10);
+            let cleared = [0x00, 0x04, 0x08].iter().all(|&offset| word(set + offset) == 0);
+            let handles: Vec<u32> = anims.iter().map(|&anim| word(anim + 0x14)).collect();
+            unsafe { SET_DESTRUCTOR.vanilla()(set as *const c_void) };
+            Some((frames, names, before, after, emptied, cleared, handles))
+        });
+        match outcome {
+            None => failures.push(format!("{name:?}: the set did not load")),
+            Some((_, names, before, after, ..)) => {
+                if names.is_empty() {
+                    failures.push(format!("{name:?}: the set holds no resources"));
+                }
+                for (resource, count) in &before {
+                    let held = names.iter().filter(|name| *name == resource).count() as u32;
+                    if after[resource] != count.map(|count| count.saturating_sub(held)) {
+                        failures.push(format!("{resource}: holders went {count:?} -> {:?} with {held} handles released", after[resource]));
+                    }
+                }
+            }
+        }
+    }
+    finish_test("GXLLEANIM_REAL_SET_LIVE", failures, failure_log)
+}

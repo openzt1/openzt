@@ -4,6 +4,7 @@
 use super::*;
 use crate::{
     bfentity::geometry::{tile_at, world_map},
+    gxlleanim::ANIM_SIZE,
     util::virtual_method,
     vanilla_list::NodeList,
 };
@@ -162,9 +163,8 @@ pub(super) const OFFSET_PATH_CACHE_SIZE: u32 = 0x130;
 pub(super) const OFFSET_PATH_CACHE_FLAG: u32 = 0x134;
 /// Pool freelist bucket for sizes `9..=0x18` (`DAT_00638008`): tree heads of `0x14`/`0x18` bytes.
 pub(super) const RVA_POOL_FREELIST_BUCKET_2: u32 = 0x0023_8008;
-/// `GXLLEAnimSet` allocation size, and its animation elements (`+0x10` begin, `+0x14` end, `+0x18` capacity end).
+/// `GXLLEAnimSet` allocation size. Its animations are at `+0x10` begin, `+0x14` end, `+0x18` capacity end.
 pub(super) const ANIM_SET_SIZE: u32 = 0x28;
-pub(super) const ANIM_ELEMENT_SIZE: u32 = 0x1c;
 pub(super) const PATH_CACHE_HEAD_SIZE: u32 = 0x18;
 
 /// `BFAIMgr::BFAIMgr()` (`0x00525e90`): constructs the embedded `BFPathFinder` and `BFEventMgr`, builds the empty
@@ -222,15 +222,15 @@ pub unsafe fn bfaimgr_destruct(this: u32) -> u32 {
     save_to_memory(this + 8, base + RVA_BFAIMGR_LISTENER_TABLE);
     let anim_set = get_from_memory::<u32>(this + OFFSET_ANIM_SET);
     if anim_set != 0 {
-        unsafe { GXLLEANIMSET_RELEASE.original()(anim_set as *const c_void) };
+        crate::gxlleanim::release_set(anim_set);
         let begin = get_from_memory::<u32>(anim_set + 0x10);
         let end = get_from_memory::<u32>(anim_set + 0x14);
         let mut element = begin;
         while element != end {
-            unsafe { GXLLEANIM_DESTRUCTOR.original()(element as *const u32) };
-            element += ANIM_ELEMENT_SIZE;
+            crate::gxlleanim::destruct_anim(element);
+            element += ANIM_SIZE;
         }
-        let capacity = (get_from_memory::<u32>(anim_set + 0x18).wrapping_sub(begin) as i32) / ANIM_ELEMENT_SIZE as i32;
+        let capacity = (get_from_memory::<u32>(anim_set + 0x18).wrapping_sub(begin) as i32) / ANIM_SIZE as i32;
         unsafe { DEALLOCATE_N_28.original()(begin as *const u32, capacity) };
         unsafe { OPERATOR_DELETE.original()(anim_set) };
     }

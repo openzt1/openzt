@@ -57,8 +57,6 @@ use openzt_detour::generated::{
     },
     bfinifile::READ as BFINIFILE_READ,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-    gxlleanim::DESTRUCTOR as GXLLEANIM_DESTRUCTOR,
-    gxlleanimset::RELEASE as GXLLEANIMSET_RELEASE,
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE_N_28},
     ztaimgr::{CREATE as ZTAIMGR_CREATE, INIT_AIPARAMS as ZTAIMGR_INIT_AIPARAMS},
     bfmap::MOVE_ENTITY_DELTA as BFMAP_MOVE_ENTITY_DELTA,

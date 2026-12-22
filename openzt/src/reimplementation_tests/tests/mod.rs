@@ -58,6 +58,7 @@ pub(crate) mod bfunit_queries;
 pub(crate) mod bfunit_tick;
 pub(crate) mod bfunittype;
 pub(crate) mod gxmixer;
+pub(crate) mod gxlleanim;
 pub(crate) mod owned_strings;
 pub(crate) mod real_unit;
 pub(crate) mod bfscenariomgr;
