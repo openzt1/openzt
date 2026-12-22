@@ -390,12 +390,12 @@ impl Observation {
 
 /// Whether the word at `offset` of the region `name` is a number whatever it looks like: a money `f32` or a timestamp can
 /// fall in mapped memory. The game manager holds nothing a goal reallocates, and a habitat's donations, upkeep and
-/// times are at `+0xfc..+0x130`; `filter` is the service date of a tank filter. `+0x34c` of a `neighbour` animal is its
-/// death timer.
+/// times are at `+0xfc..+0x130`, and its `+0x30` word is two flag bytes and two bytes of uninitialised padding;
+/// `filter` is the service date of a tank filter. `+0x34c` of a `neighbour` animal is its death timer.
 fn is_number(name: &str, offset: u32) -> bool {
     name == "game manager"
         || name == "filter"
-        || (name.starts_with("habitat ") && (0xfc..0x130).contains(&offset))
+        || (name.starts_with("habitat ") && (offset == 0x30 || (0xfc..0x130).contains(&offset)))
         || (name == "neighbour" && offset == 0x34c)
 }
 

@@ -1281,9 +1281,11 @@ pub(crate) fn run_std_vectors_live_test(failure_log: &mut Option<std::fs::File>)
     let [bytes_copied, slots_copied, records_copied, columns_copied, grid_columns_copied] = check_live_elements(&mut failures);
     let category_maps_copied = std_vectors_megatile::check_live(&mut failures);
     let megatiles_inserted = std_vectors_megatile::check_live_inserts(&mut failures);
+    let megatile_columns_inserted = std_vectors_megatile::check_live_column_inserts(&mut failures);
     for (label, copied) in [
         ("megatile category map", category_maps_copied),
         ("megatile", megatiles_inserted),
+        ("megatile grid column", megatile_columns_inserted),
         ("mixer link", links_copied),
         ("event", events_copied),
         ("habitat word", words_copied),

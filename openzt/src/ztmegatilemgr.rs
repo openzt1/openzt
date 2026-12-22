@@ -25,7 +25,6 @@ use std::mem;
 use openzt_detour::generated::{
     msvc_std_mapint_float::INSERT as CATEGORY_MAP_FIND_OR_INSERT,
     bfcategory::GET_VALUE,
-    msvc_std_vectorvectorztmegatile::INSERT_N_0X58E9A0 as OUTER_VECTOR_INSERT_N,
     poolalloc::{DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_20},
     ztmegatilemgr::{INIT, RECALCULATE_CHARACTERISTICS, UPDATE},
 };
@@ -355,9 +354,7 @@ impl ZTMegatileMgr {
             outer_vector_erase(self, unsafe { self.row_start.add(outer_target) }, self.row_end);
         } else if outer_target > current_outer {
             let fill = MegatileRow { start: std::ptr::null_mut(), end: std::ptr::null_mut(), capacity_end: std::ptr::null_mut() };
-            unsafe {
-                outer_vector_insert_n(self, self.row_end, (outer_target - current_outer) as u32, &fill);
-            }
+            outer_vector_insert_n(self, self.row_end, (outer_target - current_outer) as u32, &fill);
         }
 
         // Guards on `tile_y_count` (`param_2`, the just-applied outer/column target), not
@@ -498,11 +495,9 @@ fn outer_vector_erase(mgr: &ZTMegatileMgr, first: *mut MegatileRow, last: *mut M
     std_vectors::megatile_columns_erase(core::ptr::addr_of!(mgr.row_start) as u32, first as u32, last as u32);
 }
 
-/// Outer `vector<MegatileRow>::insert(pos, n, value)`, called by `init()`'s grow branch. Thiscall member
-/// signature `(this, pos, n, &value)` from `ZTMegatileMgr_init.c`'s `FUN_0058e9a0(this_00, old_end,
-/// count, &fill)` call, with `this = &mgr->row_start` (offset `0x18`).
-unsafe fn outer_vector_insert_n(mgr: &ZTMegatileMgr, pos: *mut MegatileRow, n: u32, value: &MegatileRow) {
-    unsafe { OUTER_VECTOR_INSERT_N.original()(core::ptr::addr_of!(mgr.row_start).cast(), pos.cast(), n, std::ptr::from_ref(value).cast()) };
+/// Outer `vector<MegatileRow>::insert(pos, n, value)`, called by `init()`'s grow branch.
+fn outer_vector_insert_n(mgr: &ZTMegatileMgr, pos: *mut MegatileRow, n: u32, value: &MegatileRow) {
+    std_vectors::megatile_columns_insert_n(core::ptr::addr_of!(mgr.row_start) as u32, pos as u32, n, std::ptr::from_ref(value) as u32);
 }
 
 /// Inner `vector<ZTMegatile>` tail-erase (shrink to `new_len`), as `ZTMegatileMgr_init.c` inlines it: `copy` of the

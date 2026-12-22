@@ -10,7 +10,7 @@ use openzt_detour::generated::{
     msvc_std_mapint_float::{CLEAR_0 as MAP_CLEAR, COPY as MAP_COPY, ERASE as MAP_ERASE, MAPIF_COPY_DD33A as MAP_COPY_CTOR},
     msvc_std_vector_bool::INSERT_N as BOOL_INSERT_N,
     msvc_std_vector_bool_iterator::OPERATOR_PLUS_EQUAL,
-    msvc_std_vectorvectorztmegatile::ERASE_0X47CEA0,
+    msvc_std_vectorvectorztmegatile::{ERASE_0X47CEA0, INSERT_N_0X58E9A0},
     msvc_std_vectorztmegatile::INSERT_N_0X4C8489 as MEGATILE_INSERT_N,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztmegatile::DESTRUCTOR,
@@ -656,8 +656,188 @@ fn check_megatile_insert(failures: &mut Vec<String>) -> usize {
     cases
 }
 
+fn insert_columns(pole: Pole, vector: u32, position: u32, count: u32, value: u32) {
+    let (this, at, from) = (vector as *const u32, position as *const c_void, value as *const c_void);
+    match pole {
+        Pole::Vanilla => unsafe { INSERT_N_0X58E9A0.vanilla()(this, at, count, from) },
+        Pole::Port => std_vectors::megatile_columns_insert_n(vector, position, count, value),
+        Pole::Hooked => unsafe { INSERT_N_0X58E9A0.hooked()(this, at, count, from) },
+    }
+}
+
+/// Builds at `column` a vector of `size` megatiles with room for `capacity`.
+fn build_column(column: u32, seed: u32, size: u32, capacity: u32) {
+    let begin = allocate(capacity * MEGATILE_SIZE);
+    for index in 0..size {
+        build_megatile(begin + index * MEGATILE_SIZE, seed + index, (seed + index) % 3);
+    }
+    save_to_memory(column, begin);
+    save_to_memory(column + 4, begin + size * MEGATILE_SIZE);
+    save_to_memory(column + 8, begin + capacity * MEGATILE_SIZE);
+}
+
+fn megatiles_of(column: u32) -> impl Iterator<Item = u32> {
+    let [begin, end]: [u32; 2] = get_from_memory(column);
+    (begin..end).step_by(MEGATILE_SIZE as usize)
+}
+
+fn column_contents(column: u32) -> Vec<Vec<u32>> {
+    megatiles_of(column).map(megatile_contents).collect()
+}
+
+/// The block sizes the column scripts take from the freelists, for megatiles, nodes and outer buffers.
+fn column_sizes() -> Vec<u32> {
+    let mut sizes = megatile_sizes();
+    sizes.extend((1..=10).map(|count| count * MEGATILE_COLUMN_SIZE));
+    sizes
+}
+
+impl InsertCase {
+    /// [`InsertCase::run`] one level up: the elements are columns of megatiles.
+    fn run_columns(self, failures: &mut Vec<String>, sizes: &[u32]) {
+        let InsertCase { size, capacity, position, count, own_value } = self;
+        let wrong = std::cell::Cell::new(false);
+        compare_poles_sizes(failures, &format!("insert megatile columns, {self:?}"), sizes, |pole| {
+            let begin = allocate(capacity * MEGATILE_COLUMN_SIZE);
+            for index in 0..size {
+                let length = [2, 1, 0, 1][index as usize % 4];
+                build_column(begin + index * MEGATILE_COLUMN_SIZE, index * 3 + 1, length, length + index % 2);
+            }
+            let mut outside = Box::new([0u32; 3]);
+            let outside = outside.as_mut_ptr() as u32;
+            build_column(outside, 40, 2, 3);
+            let value = own_value.map_or(outside, |index| begin + index * MEGATILE_COLUMN_SIZE);
+            let mut expected: Vec<Vec<Vec<u32>>> = (0..size).map(|index| column_contents(begin + index * MEGATILE_COLUMN_SIZE)).collect();
+            let inserted = column_contents(value);
+            expected.splice(position as usize..position as usize, std::iter::repeat_n(inserted, count as usize));
+            let mut header = Box::new([begin, begin + size * MEGATILE_COLUMN_SIZE, begin + capacity * MEGATILE_COLUMN_SIZE]);
+            insert_columns(pole, header.as_mut_ptr() as u32, begin + position * MEGATILE_COLUMN_SIZE, count, value);
+            let [first, end, capacity_end] = *header;
+            let columns = || (first..end).step_by(MEGATILE_COLUMN_SIZE as usize);
+            if columns().map(column_contents).ne(expected.iter().cloned()) {
+                wrong.set(true);
+            }
+            let bytes = capacity_end - first;
+            let pooled = bytes <= POOLED_LIMIT;
+            let mut log = vec![vec![if pooled { first } else { 1 }, end - first, bytes]];
+            for column in columns().chain([outside]) {
+                log.push(get_from_memory::<[u32; 3]>(column).to_vec());
+                log.extend(megatiles_of(column).map(dump_megatile));
+            }
+            log.extend(sizes.iter().map(|&size| Allocator::dump(size)));
+            if !pooled {
+                unsafe { OPERATOR_DELETE.original()(first) };
+            }
+            log
+        });
+        if wrong.get() {
+            failures.push(format!("insert megatile columns, {self:?}: the columns are not the inserted sequence"));
+        }
+    }
+}
+
+fn check_column_insert(failures: &mut Vec<String>) -> usize {
+    let sizes = column_sizes();
+    sizes.iter().for_each(|&size| prime(size));
+    let mut cases = 0;
+    for size in 0..=3u32 {
+        for spare in [0u32, 1, 3] {
+            for count in 0..=3u32 {
+                let mut positions = vec![0, size / 2, size];
+                positions.dedup();
+                for position in positions {
+                    let mut values = vec![None];
+                    if size > 0 {
+                        values.extend([Some(0), Some(size - 1)]);
+                        values.dedup();
+                    }
+                    for own_value in values {
+                        InsertCase { size, capacity: size + spare, position, count, own_value }.run_columns(failures, &sizes);
+                        cases += 1;
+                    }
+                }
+            }
+        }
+    }
+    // Outer buffers above the freelist limit, on both sides of the move and in place.
+    for (size, capacity, position, count) in [(6u32, 6u32, 2u32, 6u32), (11, 11, 3, 1), (8, 13, 1, 2), (2, 11, 1, 5)] {
+        InsertCase { size, capacity, position, count, own_value: Some(size - 1) }.run_columns(failures, &sizes);
+        cases += 1;
+    }
+    cases
+}
+
+/// Inserts copies of runs of live megatiles, as columns, into a new grid, through both the reallocating and the in-place
+/// paths, then erases them. Returns how many runs were used.
+pub(super) fn check_live_column_inserts(failures: &mut Vec<String>) -> usize {
+    let mgr_ptr = globals().ztmegatilemgr_ptr();
+    if mgr_ptr.is_null() {
+        failures.push("the live zoo has no megatile manager".to_string());
+        return 0;
+    }
+    let mgr = unsafe { &*mgr_ptr };
+    let sizes = column_sizes();
+    sizes.iter().for_each(|&size| prime(size));
+    let mut used = 0;
+    let starts = (0..mgr.megatile_columns()).flat_map(|column| (0..mgr.megatile_rows_in_column(column)).map(move |row| (column, row)));
+    for (column, row) in starts {
+        if used >= 8 {
+            break;
+        }
+        let Some(first_megatile) = mgr.megatile(column, row) else {
+            continue;
+        };
+        let source = std::ptr::from_ref(first_megatile) as u32;
+        // A run short enough that the copies stay within the primed freelist.
+        let (mut length, mut nodes, mut keys) = (0, 0, 0);
+        while length < (mgr.megatile_rows_in_column(column) - row).min(5) as u32 {
+            let size: u32 = get_from_memory(source + length * MEGATILE_SIZE + MEGATILE_MAP + 4);
+            if nodes + size + 1 > 14 {
+                break;
+            }
+            (length, nodes, keys) = (length + 1, nodes + size + 1, keys + size);
+        }
+        // Runs starting on a filled map, so the eight used differ from each other.
+        if keys == 0 || get_from_memory::<u32>(source + MEGATILE_MAP + 4) == 0 {
+            continue;
+        }
+        let end = source + length * MEGATILE_SIZE;
+        let mut live = Box::new([source, end, end]);
+        let live = live.as_mut_ptr() as u32;
+        let contents = column_contents(live);
+        let wrong = std::cell::Cell::new(false);
+        compare_poles_sizes(failures, &format!("insert the live megatiles from column {column} row {row}"), &sizes, |pole| {
+            let mut header = Box::new([0u32; 3]);
+            let vector = header.as_mut_ptr() as u32;
+            let at = |index: u32| get_from_memory::<u32>(vector) + index * MEGATILE_COLUMN_SIZE;
+            insert_columns(pole, vector, 0, 2, live);
+            insert_columns(pole, vector, at(0), 1, at(1));
+            insert_columns(pole, vector, at(1), 1, live);
+            let [first, end, capacity_end]: [u32; 3] = get_from_memory(vector);
+            let columns = || (first..end).step_by(MEGATILE_COLUMN_SIZE as usize);
+            if end - first != 4 * MEGATILE_COLUMN_SIZE || columns().any(|copy| column_contents(copy) != contents) {
+                wrong.set(true);
+            }
+            let mut log = vec![vec![first, end - first, capacity_end - first]];
+            for copy in columns() {
+                log.push(get_from_memory::<[u32; 3]>(copy).to_vec());
+                log.extend(megatiles_of(copy).map(dump_megatile));
+            }
+            erase_columns(pole, vector, first, end);
+            vanilla_pool::free(first, capacity_end - first);
+            log.extend(sizes.iter().map(|&size| Allocator::dump(size)));
+            log
+        });
+        if wrong.get() {
+            failures.push(format!("insert the live megatiles from column {column} row {row}: the copies differ from them"));
+        }
+        used += 1;
+    }
+    used
+}
+
 /// Returns the number of cases per group.
-pub(super) fn check_fixtures(failures: &mut Vec<String>) -> [usize; 8] {
+pub(super) fn check_fixtures(failures: &mut Vec<String>) -> [usize; 9] {
     [
         check_bit_iterator(failures),
         check_bool_insert(failures),
@@ -667,6 +847,7 @@ pub(super) fn check_fixtures(failures: &mut Vec<String>) -> [usize; 8] {
         check_column_erase(failures),
         check_map_clear_and_construct(failures),
         check_megatile_insert(failures),
+        check_column_insert(failures),
     ]
 }
 
