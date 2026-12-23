@@ -164,7 +164,6 @@ pub(crate) fn requested() -> bool {
 
 /// The ports `lib.rs` installs that the battery does not, so that a ported run is the shipped build's set.
 pub(super) fn install_remaining_ports() {
-    crate::ztadvterrainmgr::init();
     crate::ztgamemgr::init();
     crate::ztworldmgr::init();
     crate::ztresearch::init();

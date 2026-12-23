@@ -7,6 +7,7 @@
 //! - the 20-byte-node `insert` of a unit's path steps `0x00411013`, the 24-byte-node list constructor `0x00406db6` and
 //!   the `list<ZTBuildingUpgrade>` (40-byte nodes) constructor `0x004bbec4`
 //! - `_Tree::find` over unsigned keys `0x004031b1`, shared by every such `set` and `map`
+//! - `pair<int, float>`'s constructor `0x00403192`, shared by every pair of two words
 //!
 //! Vanilla's `list<uint>::_Insert_range` (`0x0040fc5f`) and the shared constructor tail `0x0059c3b2` have no
 //! `generated.rs` entry and no caller outside these functions; the loops are inlined here.
@@ -26,6 +27,7 @@ use openzt_detour::generated::{
         ERASE as LIST_WORD_ERASE, INSERT as LIST_WORD_INSERT, INSERT_RANGE as LIST_WORD_INSERT_RANGE, LIST as LIST_WORD_DTOR,
         LIST_UINT_CTOR as LIST_WORD_CTOR,
     },
+    msvc_std_pairint_float::PAIR as PAIR_CTOR,
 };
 use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
@@ -74,6 +76,13 @@ pub(crate) fn tree_find(container: u32, result: u32, key: u32) -> u32 {
     let node = rb_find(container, get_from_memory(key)).unwrap_or_else(|| get_from_memory(container));
     save_to_memory(result, node);
     result
+}
+
+/// `pair<int, float>(first, second)`: copies the two words into `pair`, reading `second` after `first` is written.
+pub(crate) fn construct_pair(pair: u32, first: u32, second: u32) -> u32 {
+    save_to_memory(pair, get_from_memory::<u32>(first));
+    save_to_memory(pair + 4, get_from_memory::<u32>(second));
+    pair
 }
 
 #[detour_mod]
@@ -130,6 +139,11 @@ mod detours {
     #[detour(TREE_FIND_WITH_RESULT)]
     unsafe extern "thiscall" fn tree_find_detour(this: *const u32, result: *mut u32, key: *const u32) -> *mut u32 {
         tree_find(this as u32, result as u32, key as u32) as *mut u32
+    }
+
+    #[detour(PAIR_CTOR)]
+    unsafe extern "thiscall" fn pair_ctor_detour(this: *const c_void, first: *const u32, second: *const u32) -> *const u32 {
+        construct_pair(this as u32, first as u32, second as u32) as *const u32
     }
 
     #[detour(LIST_UPGRADE_CTOR)]

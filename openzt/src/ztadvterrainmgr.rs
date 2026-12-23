@@ -1,16 +1,17 @@
-//! `ZTAdvTerrainMgr` - thin-shell reimplementation. Vanilla's actual terrain-rendering behavior
-//! (`setAuxImage`/`setGroundImage`/`renderShape`/`renderPass`/`setupRender`/`start2D`/`startD3D`/
-//! `loadTextures`) is almost entirely D3D internals OpenZT has no reason to replace - porting that math
-//! would just recompute vanilla's own pixels for no behavioral gain, at real risk (device state, texture
-//! atlases, vertex geometry). This file instead ports only the orchestration/decision logic of `start()`,
-//! `setImage()`, and `update()`, delegating every D3D-facing internal to real vanilla via `.original()`.
+//! `ZTAdvTerrainMgr` - thin-shell reimplementation. Vanilla's terrain-rendering internals
+//! (`setGroundImage`/`renderShape`/`renderPass`/`setupRender`/`start2D`/`startD3D`/`loadTextures`) are almost
+//! entirely D3D work OpenZT has no reason to replace - porting that math would just recompute vanilla's own
+//! pixels for no behavioral gain, at real risk (device state, texture atlases, vertex geometry). This file ports
+//! the orchestration/decision logic of `start()`, `setImage()` and `update()`, and `setAuxImage`, which only picks
+//! the cliff and shape images of a tile.
 //!
-//! Allocator strategy: `start()`/`setImage()` never allocate. `update()`'s pending-tile queue
-//! (`std::list<BFPos>`, sentinel pointer at `+0x1d8`) is populated only by other, un-reimplemented
-//! vanilla code - this file only ever reads and pops front nodes, so every node it touches was allocated
-//! by vanilla's own small-object freelist. Per CLAUDE.md's cross-allocator rule, popped nodes are never
-//! freed through Rust's `Box`/allocator - they're spliced back onto vanilla's own freelist head
-//! (`DAT_00638008`, confirmed directly in `update()`'s own disassembly) via [`release_bfpos_node`].
+//! Allocator strategy: `setAuxImage` grows the image's `vector<BFTerrainImage::ImageWithOffset>` and the manager's
+//! image maps through vanilla's allocator. `update()`'s pending-tile queue (`std::list<BFPos>`, sentinel pointer
+//! at `+0x1d8`) is populated only by other, un-reimplemented vanilla code - this file only ever reads and pops
+//! front nodes, so every node it touches was allocated by vanilla's own small-object freelist. Per CLAUDE.md's
+//! cross-allocator rule, popped nodes are never freed through Rust's `Box`/allocator - they're spliced back onto
+//! vanilla's own freelist head (`DAT_00638008`, confirmed directly in `update()`'s own disassembly) via
+//! [`release_bfpos_node`].
 //!
 //! `stop()` and the destructor are deliberately **not** detoured: `stop()` is straight-line vanilla-owned
 //! cleanup with no decision logic, and this module never allocates a byte of Rust-owned memory (state/
@@ -30,14 +31,43 @@ use windows::Win32::System::SystemInformation::GetTickCount;
 use glam::i32::IVec3;
 
 use crate::{
+    bfmap,
     command_console::CommandError,
     globals::{get_module_base, globals},
-    lua_fn,
+    lua_fn, std_trees, std_vectors,
     util::{get_from_memory, save_to_memory, ZTBufferString},
     write_live,
 };
 
 const BFTERRAINTYPEINFO_SIZE: usize = 0x30;
+
+/// `BFMap`'s view rotation.
+const MAP_ROTATION: u32 = 0x10;
+/// `BFTile`'s four two-bit corner slopes.
+const TILE_SHAPE: u32 = 0x81;
+/// Two bits per orthogonal side of a `BFTile`; a value above `1` draws a cliff on that side.
+const TILE_SIDE_KINDS: u32 = 0x82;
+
+/// The manager's `map<int, BFImage*>` of cliff pieces.
+const CLIFF_PIECE_IMAGES: u32 = 0x1b4;
+/// The manager's `map<int, BFImage*>`s keyed by tile shape, each with the `BFTerrainImage` field it fills.
+const SHAPE_IMAGES: [(u32, u32); 3] = [(0x1a8, 0x10), (0x1c0, 0x14), (0x1cc, 0x18)];
+/// `BFTerrainImage`'s two flag bytes, one per cliff side.
+const IMAGE_SIDE_FLAGS: u32 = 0x2c;
+/// How far one elevation step moves a cliff piece.
+const CLIFF_STEP: i32 = 0x10;
+
+/// One of the two tile sides that can show a cliff.
+struct CliffSide {
+    /// Directions clockwise from the first visible side.
+    turn: u32,
+    /// The pieces' `y` offset.
+    y: i32,
+    /// Added to a piece's number to make its key in [`CLIFF_PIECE_IMAGES`].
+    first_key: i32,
+}
+
+const CLIFF_SIDES: [CliffSide; 2] = [CliffSide { turn: 0, y: 0x10, first_key: 10 }, CliffSide { turn: 2, y: 0x30, first_key: 0 }];
 
 /// Offset of the `std::list<BFPos>` sentinel-pointer field `update()`'s queue-drain loop reads -
 /// confirmed directly from `ZTAdvTerrainMgr_update.asm` (`LEA ESI,[EBX+0x1d8]`). Windows-only; not a
@@ -193,13 +223,83 @@ impl ZTAdvTerrainMgr_raw {
         }
     }
 
+    /// Appends one `{image, y, x}` cliff piece to the terrain image at `image`.
+    fn push_cliff_piece(&self, image: u32, key: i32, y: i32, x: i32) {
+        let piece_image: u32 = get_from_memory(std_trees::int_map_value(self.base_addr() + CLIFF_PIECE_IMAGES, key));
+        let piece = [piece_image, y as u32, x as u32];
+        std_vectors::int3_push_back(image, piece.as_ptr() as u32);
+    }
+
+    /// Appends the pieces of the cliff between `tile` and `neighbor`, its neighbour in `direction`, from `x` upwards.
+    /// Returns whether the drop, or the slope of the tile's own edge, is negative.
+    fn add_cliff(&self, image: u32, tile: u32, neighbor: u32, direction: u32, side: &CliffSide, mut x: i32) -> bool {
+        let left = direction.wrapping_sub(1) & 7;
+        let right = direction.wrapping_add(1) & 7;
+        let opposite = |direction: u32| (direction.wrapping_sub(4) & 7) as i32;
+        let tile_left = bfmap::corner_elevation(tile, left as i32);
+        let tile_right = bfmap::corner_elevation(tile, right as i32);
+        let neighbor_left = bfmap::corner_elevation(neighbor, opposite(right));
+        let neighbor_right = bfmap::corner_elevation(neighbor, opposite(left));
+
+        let drop = neighbor_left.min(neighbor_right).wrapping_sub(tile_left.max(tile_right));
+        let tile_slope = tile_left.wrapping_sub(tile_right);
+        let irregular = drop < 0 || tile_slope < 0;
+        if drop < 0 {
+            return irregular;
+        }
+
+        if tile_slope != 0 {
+            let piece = if tile_slope > 0 { 5 } else { 4 };
+            self.push_cliff_piece(image, side.first_key + piece, side.y, x.wrapping_add(0x20));
+            if tile_slope < 0 {
+                x = x.wrapping_sub(CLIFF_STEP);
+            }
+        }
+        for _ in 0..drop {
+            self.push_cliff_piece(image, side.first_key + 3, side.y, x.wrapping_add(0x20));
+            x = x.wrapping_sub(CLIFF_STEP);
+        }
+        let neighbor_slope = neighbor_left.wrapping_sub(neighbor_right);
+        if neighbor_slope != 0 {
+            let piece = if neighbor_slope < 0 { 2 } else { 1 };
+            self.push_cliff_piece(image, side.first_key + piece, side.y, x.wrapping_add(0x20));
+        }
+        irregular
+    }
+
+    /// `ZTAdvTerrainMgr::setAuxImage` (`0x004aecb2`): refills the `BFTerrainImage` at `image` with the cliff pieces of
+    /// `tile`'s two visible sides and the images that depend on the tile's shape as seen at the map's rotation.
+    pub(crate) fn set_aux_image(&self, image: u32, map: u32, tile: u32) {
+        let rotation: u32 = get_from_memory(map + MAP_ROTATION);
+        let shape = get_from_memory::<u8>(tile + TILE_SHAPE).rotate_right(rotation.wrapping_mul(2));
+        std_vectors::int3_erase(image, get_from_memory(image), get_from_memory(image + 4));
+
+        let first_direction = rotation.wrapping_mul(2).wrapping_neg();
+        // Only the second side's pieces start at the height of the tile's own shape.
+        let starts = [0, (i32::from(shape & 3) - i32::from(shape >> 6)) * CLIFF_STEP];
+        let mut irregular = [false; 2];
+        for (index, side) in CLIFF_SIDES.iter().enumerate() {
+            let direction = first_direction.wrapping_add(side.turn) & 7;
+            let neighbor = bfmap::get_neighbor(map, tile, direction);
+            if neighbor != 0 && (get_from_memory::<u8>(tile + TILE_SIDE_KINDS) >> direction) & 3 > 1 {
+                irregular[index] = self.add_cliff(image, tile, neighbor, direction, side, starts[index]);
+            }
+        }
+
+        for (images, field) in SHAPE_IMAGES {
+            let shape_image: u32 = get_from_memory(std_trees::int_map_value(self.base_addr() + images, i32::from(shape)));
+            save_to_memory(image + field, shape_image);
+        }
+        save_to_memory(image + IMAGE_SIDE_FLAGS, irregular.map(u8::from));
+    }
+
     /// 3-call dispatcher, per `ZTAdvTerrainMgr_setImage.c` (both platforms agree): `setAuxImage`, then
     /// `setGroundImage` (with `ground` set from `state > 1`), then `BFTerrainImage::computeImageSize`,
     /// returning `setGroundImage`'s result.
     pub fn set_image(&self, image: *const u32, map: *const u32, tile: *const u32) -> i8 {
         let this = self.base_addr() as *const u32;
+        self.set_aux_image(image as u32, map as u32, tile as u32);
         unsafe {
-            SET_AUX_IMAGE.original()(this, image, map as *const i8, tile as *const c_void);
             let ground_flag = (self.state() > 1) as i32;
             let result = SET_GROUND_IMAGE.original()(this, image, map, tile, ground_flag);
             crate::bfterrainimage::compute_image_size(image as u32);
@@ -322,6 +422,11 @@ mod ztadvterrainmgr_detours {
         unsafe { ref_from_memory::<ZTAdvTerrainMgr_raw>(this) }.start() as u32
     }
 
+    #[detour(SET_AUX_IMAGE)]
+    unsafe extern "thiscall" fn set_aux_image(this: *const u32, image: *const u32, map: *const i8, tile: *const c_void) {
+        unsafe { ref_from_memory::<ZTAdvTerrainMgr_raw>(this) }.set_aux_image(image as u32, map as u32, tile as u32);
+    }
+
     #[detour(SET_IMAGE)]
     unsafe extern "thiscall" fn set_image(this: *const u32, image: *const u32, map: *const u32, tile: *const u32) -> u32 {
         unsafe { ref_from_memory::<ZTAdvTerrainMgr_raw>(this) }.set_image(image, map, tile) as u32
@@ -345,6 +450,13 @@ pub fn init() {
 
     if let Err(e) = unsafe { ztadvterrainmgr_detours::init_detours() } {
         error!("Failed to initialise ztadvterrainmgr detours: {e:?}");
+    }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod live_support {
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        super::ztadvterrainmgr_detours::status()
     }
 }
 

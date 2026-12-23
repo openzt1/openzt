@@ -211,6 +211,7 @@ pub fn init() {
         crate::bfmap::init();
         crate::bftile::init();
         crate::bfterrainimage::init();
+        crate::ztadvterrainmgr::init();
         crate::leaf_queries::init();
         crate::ui_leaves::init();
         crate::bfcategory::init();

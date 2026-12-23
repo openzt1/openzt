@@ -21,6 +21,9 @@
 //!   `0x004c1e8e`, the column release `0x0058f4d4` / `0x00476710`, the uninitialised fill and copy loops `0x0058f457` /
 //!   `0x00615095`, `copy_backward` `0x00614918`, the element copy `0x00614b22` and the column assignment `0x00614b3b`
 //! - `vector<ZTTankWallDrawRecord>` (16 bytes): element copy `0x0044ad3b`, `push_back` `0x0044af96`
+//! - `vector<BFTerrainImage::ImageWithOffset>` (12 bytes): `erase` `0x004aee25`, `push_back` `0x004af7af` and its
+//!   reallocating insert `0x0043244f` (with its outlined fill loop `0x005c98ba`). Only `setAuxImage`'s own calls are
+//!   ported, so these have no detour
 //! - `vector<ZTBuilding::Slot>` (36 bytes): element copy constructor `0x00451fb3`, reallocating insert `0x004513c7`
 //! - `vector<ZTHabitatCell>` (40 bytes): `resize` `0x004c85da`, with its reallocating insert `0x004c8c76` and placement
 //!   copy `0x0060559c`
@@ -469,15 +472,32 @@ pub(crate) fn byte3_columns_resize(vector: u32, count: u32, value: u32) {
     insert_assign(&BYTE3_COLUMN, byte3_column_assign, vector, end, count - size, value);
 }
 
-/// `vector<ZTTankWallDrawRecord>::push_back(*value)`.
-pub(crate) fn record_push_back(vector: u32, value: u32) {
+/// `push_back(*value)`: constructs at the end within the capacity, else reallocates.
+fn push_back(element: &Element, vector: u32, value: u32) {
     let end: u32 = get_from_memory(vector + 4);
     if end == get_from_memory(vector + 8) {
-        reallocate_insert(&RECORD, vector, end, value, 1);
+        reallocate_insert(element, vector, end, value, 1);
         return;
     }
-    record_construct(end, value);
-    save_to_memory(vector + 4, get_from_memory::<u32>(vector + 4).wrapping_add(RECORD_SIZE));
+    (element.construct)(end, value);
+    save_to_memory(vector + 4, get_from_memory::<u32>(vector + 4).wrapping_add(element.size));
+}
+
+/// `vector<ZTTankWallDrawRecord>::push_back(*value)`.
+pub(crate) fn record_push_back(vector: u32, value: u32) {
+    push_back(&RECORD, vector, value);
+}
+
+/// `push_back(*value)` over 12-byte elements.
+pub(crate) fn int3_push_back(vector: u32, value: u32) {
+    push_back(&INT3, vector, value);
+}
+
+/// `erase(first, last)` over 12-byte elements: moves the tail down to `first` and shortens the vector. Returns `first`.
+pub(crate) fn int3_erase(vector: u32, first: u32, last: u32) -> u32 {
+    let end = copy_range(&INT3, first, last, get_from_memory(vector + 4));
+    save_to_memory(vector + 4, end);
+    first
 }
 
 /// `insert(position, count, *value)` into a full `vector<ZTBuilding::Slot>`.

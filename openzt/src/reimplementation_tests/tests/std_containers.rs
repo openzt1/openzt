@@ -21,6 +21,7 @@ use openzt_detour::generated::{
     msvc_std_list_ivec3::INSERT_IVEC3,
     msvc_std_list_ztbuildingupgrade::LIST_ZTBUILDING_UPGRADE,
     msvc_std_listuint::{ERASE, INSERT, INSERT_RANGE, LIST, LIST_UINT_CTOR},
+    msvc_std_pairint_float::PAIR,
     poolalloc::REFILL,
     standalone::OPERATOR_NEW,
 };
@@ -510,6 +511,32 @@ fn check_buffer_release(failures: &mut Vec<String>) -> usize {
     cases + 1
 }
 
+/// The pair constructor with separate sources and with sources that overlap the pair being built.
+fn check_pair(failures: &mut Vec<String>) -> usize {
+    let mut cases = 0;
+    // Word 0 and 1 are the pair; 2 and 3 are outside it.
+    for (first, second) in [(2usize, 3usize), (3, 2), (2, 2), (2, 0), (1, 2), (1, 0)] {
+        let run = |pole: Pole| {
+            let mut words = [0x1111_1111u32, 0x2222_2222, 0x3333_3333, 0x4444_4444];
+            let base = words.as_mut_ptr();
+            let pair = base as u32;
+            let (first, second) = (unsafe { base.add(first) }, unsafe { base.add(second) });
+            let returned = match pole {
+                Pole::Port => std_containers::construct_pair(pair, first as u32, second as u32),
+                Pole::Vanilla => unsafe { PAIR.vanilla()(pair as *const c_void, first, second) as u32 },
+                Pole::Hooked => unsafe { PAIR.hooked()(pair as *const c_void, first, second) as u32 },
+            };
+            (words, returned == pair)
+        };
+        let (vanilla, port, hooked) = (run(Pole::Vanilla), run(Pole::Port), run(Pole::Hooked));
+        cases += 1;
+        if vanilla != port || vanilla != hooked {
+            failures.push(format!("pair from words {first} and {second}: vanilla={vanilla:x?} port={port:x?} hooked={hooked:x?}"));
+        }
+    }
+    cases
+}
+
 fn check_tree_find(failures: &mut Vec<String>) -> usize {
     let head = vanilla_pool::allocate_small(SET_NODE_SIZE);
     save_to_memory(head, [0, 0, head, head]);
@@ -566,6 +593,7 @@ pub(crate) fn run_std_containers_fixture_test(failure_log: &mut Option<std::fs::
 
     let released = check_buffer_release(&mut failures);
     let found = check_tree_find(&mut failures);
+    let paired = check_pair(&mut failures);
 
     prime(WORD_NODE_SIZE);
     let mut word_cases = 0;
@@ -595,7 +623,7 @@ pub(crate) fn run_std_containers_fixture_test(failure_log: &mut Option<std::fs::
         refill_cases += 1;
     }
 
-    if released == 0 || found == 0 || word_cases == 0 || path_cases == 0 || refill_cases == 0 {
+    if released == 0 || found == 0 || paired == 0 ||word_cases == 0 || path_cases == 0 || refill_cases == 0 {
         failures.push("fixture ran no cases".to_string());
     }
     finish_test(test_name, failures, failure_log)
