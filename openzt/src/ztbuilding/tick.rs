@@ -2,9 +2,8 @@
 //! animation and its timer, the use and ambient sounds, the water tiles behind a building's water exit, the behaviour
 //! set name a rented ride carries away, and what a show's events make the audience do.
 //!
-//! The `ZTScenery` update and dead animation, `sndutil::computeVolumeAndPan`, the sound objects' and sound manager's
-//! virtual methods and the mixer's container helpers are still vanilla's. Everything pushed onto the mixer is allocated
-//! by vanilla.
+//! The `ZTScenery` update and dead animation, the sound objects' and sound manager's virtual methods and the mixer's
+//! container helpers are called in vanilla. Everything pushed onto the mixer is allocated by vanilla.
 //!
 //! Where vanilla faults, the port does this instead:
 //! - a building without a type: no sound starts, nothing animates and the behaviour set name has no type name;
@@ -22,12 +21,10 @@ use std::{
     mem::{offset_of, size_of},
 };
 
-use glam::IVec3;
 use openzt_detour::{
     generated::{
         bfentitytype::FIND_ANIM,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
-        sndutil::COMPUTE_VOLUME_AND_PAN,
         standalone::OPERATOR_DELETE,
         ztbuilding::{
             CALCULATE_RELEVANT_WATER_TILES, CALCULATE_WATER_CAPACITY, FORCE_DEAD_ANIM, GET_NUM_RETURN_MOVES, GET_RETURN_BS,
@@ -51,6 +48,7 @@ use crate::{
     bfentitytype::{ZTBuildingSlotType, ZTBuildingType},
     globals::{get_module_base, globals},
     msvc_deque::MsvcDeque,
+    sound::compute_volume_and_pan,
     std_vectors,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     vanilla_string::{c_string_bytes, object_bytes, VanillaString},
@@ -438,9 +436,8 @@ impl ZTBuilding {
     /// The volume of a sound at the building's position, as the view hears it.
     fn volume_here(self) -> i32 {
         let (mut volume, mut pan) = (0i32, 0i32);
-        unsafe { COMPUTE_VOLUME_AND_PAN.original()((self.0 + VIRTUAL_POS) as *const IVec3, &mut volume, &mut pan) };
-        // Volatile: vanilla wrote it.
-        get_from_memory(&volume as *const i32 as u32)
+        compute_volume_and_pan(self.0 + VIRTUAL_POS, &mut volume as *mut i32 as u32, &mut pan as *mut i32 as u32);
+        volume
     }
 
     /// `ZTBuilding::mightStartAmbientSound` (`0x0041e3f8`): starts the ambient sound when the view is near enough, at

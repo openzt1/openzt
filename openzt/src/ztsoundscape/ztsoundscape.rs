@@ -6,14 +6,8 @@ use crate::bfconfigfile::ini_compat;
 use openzt_configparser::ini::Ini;
 use std::ffi::{CStr, CString};
 use std::sync::Mutex;
-use openzt_detour::generated::bfsndmgr::GET_SCREEN_CENTER;
+use crate::sound::{get_screen_center, Sound};
 use glam::IVec3;
-use openzt_detour::generated::sndsound::{
-    ATTEMPT as SNDSOUND_ATTEMPT, PLAY_LOOPED_1 as SNDSOUND_PLAY_LOOPED_1, RELEASE as SNDSOUND_RELEASE,
-    SET_BASE_ATTENUATION as SNDSOUND_SET_BASE_ATTENUATION,
-    SET_FADE_ATTENUATION as SNDSOUND_SET_FADE_ATTENUATION, SET_VOLUME as SNDSOUND_SET_VOLUME,
-    STOP as SNDSOUND_STOP, VALID as SNDSOUND_VALID,
-};
 use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
 
 use super::snd_slot::{
@@ -326,12 +320,10 @@ impl ZTSoundscape {
         let world_name = self.world_name;
         let sndmgr: u32 = get_from_memory(base + GLOBAL_DX8SNDMGR_RVA);
         if world_name != 0 {
-            let slot = &self.world_snd as *const SndSlot as *const u32;
-            unsafe {
-                if SNDSOUND_ATTEMPT.original()(slot, sndmgr as *const u32, world_name as *const i8) {
-                    SNDSOUND_SET_BASE_ATTENUATION.original()(slot, self.world_atten);
-                    SNDSOUND_PLAY_LOOPED_1.original()(slot);
-                }
+            let slot = Sound(&self.world_snd as *const SndSlot as u32);
+            if slot.attempt(sndmgr, world_name as *const i8) {
+                slot.set_base_attenuation(self.world_atten);
+                slot.play_looped();
             }
         }
 
@@ -354,13 +346,9 @@ impl ZTSoundscape {
 
         // Step 3: screen center.
         let sndmgr: u32 = get_from_memory(base + GLOBAL_DX8SNDMGR_RVA);
-        let out = IVec3::ZERO;
-        let center = unsafe { GET_SCREEN_CENTER.original()(sndmgr as *const u32, &out as *const IVec3) };
-        let (x, y, z) = (
-            get_from_memory::<i32>(center as u32),
-            get_from_memory::<i32>(center as u32 + 4),
-            get_from_memory::<i32>(center as u32 + 8),
-        );
+        let mut center = IVec3::ZERO;
+        get_screen_center(&mut center as *mut IVec3 as u32);
+        let IVec3 { x, y, z } = center;
 
         // Step 4: re-jitter both Ambients blocks through the shared game RNG, crowd first.
         for ambients in [self.crowd_ambients, self.world_ambients] {
@@ -385,32 +373,26 @@ impl ZTSoundscape {
             let c3: f32 = get_from_memory(base + DAT_00635490_RVA);
             write_live!(self, fade, advance_fade(self.fade, self.fade_step_in, delta));
 
-            let slot_a = &self.crowd_snd_a as *const SndSlot as *const u32;
-            let slot_b = &self.crowd_snd_b as *const SndSlot as *const u32;
-            unsafe {
-                if (SNDSOUND_VALID.original()(slot_a) & 0xff) != 0 {
-                    SNDSOUND_SET_FADE_ATTENUATION.original()(slot_a, fade_atten_a(self.fade, c1, c2));
-                    SNDSOUND_SET_VOLUME.original()(slot_a, 0);
-                }
-                if (SNDSOUND_VALID.original()(slot_b) & 0xff) != 0 {
-                    SNDSOUND_SET_FADE_ATTENUATION.original()(slot_b, fade_atten_b(self.fade, c1, c2, c3));
-                    SNDSOUND_SET_VOLUME.original()(slot_b, 0);
-                }
+            let slot_a = Sound(&self.crowd_snd_a as *const SndSlot as u32);
+            let slot_b = Sound(&self.crowd_snd_b as *const SndSlot as u32);
+            if slot_a.valid() {
+                slot_a.set_fade_attenuation(fade_atten_a(self.fade, c1, c2));
+                slot_a.set_volume(0);
+            }
+            if slot_b.valid() {
+                slot_b.set_fade_attenuation(fade_atten_b(self.fade, c1, c2, c3));
+                slot_b.set_volume(0);
             }
             if self.fade == 0 {
-                if (unsafe { SNDSOUND_VALID.original()(slot_b) } & 0xff) != 0 {
-                    unsafe {
-                        SNDSOUND_STOP.original()(slot_b);
-                        SNDSOUND_RELEASE.original()(slot_b);
-                    }
+                if slot_b.valid() {
+                    slot_b.stop();
+                    slot_b.release();
                 }
                 write_live!(self, fading, 0);
             } else if self.fade == 10000 {
-                if (unsafe { SNDSOUND_VALID.original()(slot_a) } & 0xff) != 0 {
-                    unsafe {
-                        SNDSOUND_STOP.original()(slot_a);
-                        SNDSOUND_RELEASE.original()(slot_a);
-                    }
+                if slot_a.valid() {
+                    slot_a.stop();
+                    slot_a.release();
                 }
                 write_live!(self, fading, 0);
             }
@@ -422,17 +404,15 @@ impl ZTSoundscape {
             && let Some(target) = target
         {
             let index = target as usize;
-            let slot = if self.next_slot_is_b == 0 {
-                &self.crowd_snd_a as *const SndSlot as *const u32
+            let slot = Sound(if self.next_slot_is_b == 0 {
+                &self.crowd_snd_a as *const SndSlot as u32
             } else {
-                &self.crowd_snd_b as *const SndSlot as *const u32
-            };
-            if unsafe { SNDSOUND_ATTEMPT.original()(slot, sndmgr as *const u32, self.crowd_filename[index] as *const i8) } {
-                unsafe {
-                    SNDSOUND_SET_BASE_ATTENUATION.original()(slot, self.crowd_atten[index]);
-                    SNDSOUND_SET_FADE_ATTENUATION.original()(slot, START_FADE_ATTEN);
-                    SNDSOUND_PLAY_LOOPED_1.original()(slot);
-                }
+                &self.crowd_snd_b as *const SndSlot as u32
+            });
+            if slot.attempt(sndmgr, self.crowd_filename[index] as *const i8) {
+                slot.set_base_attenuation(self.crowd_atten[index]);
+                slot.set_fade_attenuation(START_FADE_ATTEN);
+                slot.play_looped();
                 let old = self.next_slot_is_b;
                 write_live!(self, fading, 1);
                 write_live!(self, fade_step_in, old);
@@ -447,12 +427,13 @@ impl ZTSoundscape {
     pub fn destruct(&self) {
         // Pass 1: valid→release.
         for slot in [
-            &self.world_snd as *const SndSlot as *const u32,
-            &self.crowd_snd_a as *const SndSlot as *const u32,
-            &self.crowd_snd_b as *const SndSlot as *const u32,
+            &self.world_snd as *const SndSlot as u32,
+            &self.crowd_snd_a as *const SndSlot as u32,
+            &self.crowd_snd_b as *const SndSlot as u32,
         ] {
-            if (unsafe { SNDSOUND_VALID.original()(slot) } & 0xff) != 0 {
-                unsafe { SNDSOUND_RELEASE.original()(slot) };
+            let slot = Sound(slot);
+            if slot.valid() {
+                slot.release();
             }
         }
 

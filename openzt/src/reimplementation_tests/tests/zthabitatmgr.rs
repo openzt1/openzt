@@ -1480,18 +1480,10 @@ pub(crate) fn run_habitat_listen_smoke_live_test(failure_log: &mut Option<std::f
 /// state). Exercises the real `ZTShowInfo`/`ZTShowMgr` registration dance end-to-end, then asserts the
 /// round trip leaves `zt_show_info_ptr` null again.
 ///
-/// Temporarily zeroes `DAT_0063e49c`/`DAT_0063e4a0` (the configured `[sounds] startSound`/`endSound`
-/// name buffers `zthabitatmgr.rs`'s own `START_SOUND_NAME_RVA`/`END_SOUND_NAME_RVA` read) for the
-/// duration of this test, restoring the original bytes afterward. This harness's own init sequence
-/// never runs real vanilla `showpanel_init` (that only happens when the game's Show Panel UI screen is
-/// actually set up), so those buffers hold whatever garbage happened to be there rather than a real,
-/// null-terminated config string - discovered live: a first version of this test hung indefinitely
-/// inside `BFSndMgr::acquire`, handed a non-terminated garbage "name" pointer read from there. Zeroing
-/// them makes `set_is_show_exhibit`'s own `DAT_... != 0` check (faithful to real vanilla) correctly see
-/// "no sound configured" and skip sound construction/acquisition entirely - the same outcome a real,
-/// freshly-booted game would have before the player ever opens the Show Panel, so this doesn't
-/// misrepresent real behavior, just avoids exercising a real-vanilla subsystem this harness never
-/// initializes.
+/// `DAT_0063e49c`/`DAT_0063e4a0` hold the `char*` of the configured `[sounds] startSound`/`endSound`, filled by the
+/// show panel's setup, which the harness does not run; both are replaced for the test and restored. Every habitat
+/// round-trips with them null (no sounds), and the first one also with both naming a real file, which must leave
+/// two loaded `SNDSound`s that `set_is_not_show_exhibit` releases.
 pub(crate) fn run_habitat_set_is_show_exhibit_roundtrip_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITAT_SET_IS_SHOW_EXHIBIT_ROUNDTRIP_LIVE";
     let habitat_mgr = globals().zthabitatmgr();
@@ -1536,6 +1528,34 @@ pub(crate) fn run_habitat_set_is_show_exhibit_roundtrip_live_test(failure_log: &
         }
         if *habitat.zt_show_info_ptr() != 0 {
             failures.push(format!("habitat {} ({:#010x}): set_is_not_show_exhibit didn't clear zt_show_info_ptr", i, ptr));
+        }
+    }
+
+    let showless = (0..habitat_mgr.exhibit_array().len())
+        .map(|i| habitat_mgr.exhibit_array().get_ptr(i))
+        .find(|&ptr| ptr != 0 && *unsafe { ref_from_memory::<ZTHabitat>(ptr) }.zt_show_info_ptr() == 0);
+    if let Some(ptr) = showless {
+        let name = b"sounds/quiet.wav\0".as_ptr() as u32;
+        crate::util::save_to_memory(start_sound_name, name);
+        crate::util::save_to_memory(end_sound_name, name);
+        let habitat = unsafe { mut_from_memory::<ZTHabitat>(ptr) };
+        habitat.set_is_show_exhibit();
+        let sndmgr: u32 = crate::util::get_from_memory(base + 0x0023_80a8);
+        let device: u32 = crate::util::get_from_memory(sndmgr + 0x1c);
+        for (label, sound) in [("start", *habitat.start_sound_ptr()), ("end", *habitat.end_sound_ptr())] {
+            if sound == 0 {
+                failures.push(format!("{label} sound was not built"));
+                continue;
+            }
+            let vtable: u32 = crate::util::get_from_memory(sound);
+            let inner: u32 = crate::util::get_from_memory(sound + 4);
+            if vtable != base + 0x0023_0bc0 || (device != 0 && inner == 0) {
+                failures.push(format!("{label} sound: vtable {vtable:#x}, inner {inner:#x}, device {device:#x}"));
+            }
+        }
+        habitat.set_is_not_show_exhibit();
+        if *habitat.start_sound_ptr() != 0 || *habitat.end_sound_ptr() != 0 {
+            failures.push("set_is_not_show_exhibit left a sound behind".to_string());
         }
     }
 

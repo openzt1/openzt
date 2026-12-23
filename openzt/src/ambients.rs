@@ -74,7 +74,6 @@ use openzt_detour::generated::bfsndmgr::NEW_SOUND_GROUP;
 /// buffers, which go through [`std_vectors::free_buffer`].
 #[cfg(feature = "reimplementation-tests")]
 use openzt_detour::generated::poolalloc::DEALLOCATE_N_4 as DEALLOCATE_VECTOR;
-use openzt_detour::generated::soundgroup::PLAY as SOUNDGROUP_PLAY;
 use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
 use openzt_detour_macro::detour_mod;
 use tracing::{error, warn};
@@ -489,7 +488,7 @@ impl AmbientsGroup {
     /// level it range-matched on). Not yet detoured; real vanilla callers still reach vanilla through
     /// `ambientsgroup::PLAY.original()` today.
     pub fn play(&self, delta: i32, position: *const i32) {
-        unsafe { SOUNDGROUP_PLAY.original()(self.sound_group as *const u32, delta, position as u32) };
+        crate::sound::sound_group_play(self.sound_group, delta, position as u32);
     }
 }
 

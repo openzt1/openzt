@@ -1,9 +1,9 @@
 pub(crate) use crate::game_rand::next as next_game_random;
+use crate::sound::{sndsound, SoundManager};
 use crate::util::function_at;
 use openzt_detour::{
     generated::{
         bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
-        bfsndmgr::ACQUIRE as BFSNDMGR_ACQUIRE,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
     },
@@ -906,11 +906,6 @@ pub const SHOWPANEL_CURRENT_HABITAT_RVA: u32 = 0x0063_e44c - 0x400000;
 /// already document, duplicated locally per this codebase's existing per-file convention.
 pub const GLOBAL_DX8SNDMGR_RVA: u32 = 0x0063_80a8 - 0x400000;
 
-/// Real vanilla `SNDSound`'s static vtable (`SNDSound__vtable_00630bc0`, confirmed directly in
-/// `ZTHabitat_setIsShowExhibit.c`'s `param2->vftptr_0x0 = &SNDSound__vtable_00630bc0` assignment) - a
-/// data address, RVA'd like every other non-code address in this codebase.
-pub const SNDSOUND_VTABLE_RVA: u32 = 0x0063_0bc0 - 0x400000;
-
 /// The 3-word (`begin`, `end`, `cap_end`) vanilla `std::vector`-shaped out-param `ZTHabitat::getEvents`
 /// (still real vanilla - not yet ported) RVO-constructs into, mirroring `zoostatus.rs`'s
 /// `VanillaFloatVector` for the same MSVC out-param convention.
@@ -1016,52 +1011,15 @@ fn vector_push_pool_alloc4_with_dealloc(vector_ptr: u32, value: u32, dealloc_old
     crate::vanilla_vector::push_word(vector_ptr, value, dealloc_old_buffer);
 }
 
-/// Allocates and constructs a real vanilla `SNDSound` (`operator_new(8)`, `mbr_0x4 = 0`, real vanilla
-/// vtable pointer - see [`SNDSOUND_VTABLE_RVA`]'s doc comment for why the second of
-/// `ZTHabitat_setIsShowExhibit.c`'s two identical-shaped allocations, decompiled as a
-/// `cls_0x405ec9::~cls_0x405ec9` *destructor* call, is treated as the same construction here: both
-/// allocations are 8 bytes and both get acquired through the identical `BFSndMgr::acquire` call
-/// immediately after, and the first (unambiguous) allocation explicitly writes `SNDSound`'s own vtable -
-/// this reads as the same OOAnalyzer ctor/dtor mislabeling this vtable doc's own "+0x18 slot" correction
-/// and `ztshowstate.rs`'s `CONSTRUCTOR` bug both document elsewhere in this codebase, not a genuinely
-/// different class), then acquires it by name through `dx8_sndmgr`. Returns `0` (matching vanilla's own
-/// null-on-allocation-failure behavior) if `operator_new` fails.
-/// Whether `[sounds] startSound`/`endSound` (`DAT_0063e49c`/`DAT_0063e4a0`) genuinely holds a
-/// real, `BFConfigFile::getString`-populated name rather than uninitialized memory. Real vanilla's own
-/// check is a bare `DAT_... != 0` (first 4 bytes nonzero) - safe in actual gameplay, where
-/// `ZTUI::showpanel::init` (which alone ever writes these buffers, and only when expansion 2's gate is
-/// open) always runs during normal game boot, long before any save can be loaded. This reimplementation-
-/// tests harness's own stripped init sequence never calls it, though, and the memory left there wasn't
-/// zero either - live-bisecting a real hang (see this module's own history in
-/// `zthabitatmgr-implementation-plan.md`) found genuinely non-printable garbage bytes there, which
-/// vanilla's bare nonzero check can't distinguish from a real name and which then hung real vanilla
-/// `BFSndMgr::acquire` indefinitely. A real config-loaded name is always a short, printable filename;
-/// garbage memory essentially never is - scanning for a null terminator within a generous bound and
-/// requiring every byte before it be printable ASCII reliably tells the two apart without changing
-/// behavior for any real, correctly-booted game (where this always finds a real name or a clean empty
-/// string).
-pub fn looks_like_configured_sound_name(addr: u32) -> bool {
-pub const MAX_LEN: u32 = 64;
-    for i in 0..MAX_LEN {
-        let byte = get_from_memory::<u8>(addr + i);
-        if byte == 0 {
-            return i > 0;
-        }
-        if !(0x20..=0x7e).contains(&byte) {
-            return false;
-        }
-    }
-    false
-}
-
+/// Allocates an `SNDSound` and has the sound manager load the file `name_ptr` names into it, as
+/// `ZTHabitat::setIsShowExhibit` does for each of its two sounds. Returns `0` when the allocation fails.
 pub fn construct_and_acquire_sound(dx8_sndmgr: u32, name_ptr: u32) -> u32 {
     let sound = unsafe { OPERATOR_NEW.original()(8) } as u32;
     if sound == 0 {
         return 0;
     }
-    save_to_memory(sound, 0u32);
-    save_to_memory(sound + 4, get_module_base("zoo.exe") as u32 + SNDSOUND_VTABLE_RVA);
-    unsafe { BFSNDMGR_ACQUIRE.original()(dx8_sndmgr as *const u32, sound as *const u32, name_ptr as *const i8) };
+    sndsound::construct(sound);
+    SoundManager(dx8_sndmgr).acquire(sound, name_ptr as *const i8);
     sound
 }
 

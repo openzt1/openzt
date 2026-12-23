@@ -233,6 +233,7 @@ pub fn init() {
         crate::gxmixer::init();
         crate::gxlleanim::init();
         crate::dx8sound::init();
+        crate::sound::init();
         crate::ztshowscriptmgr::init();
         crate::ztshow::init();
         crate::ztshowstate::init();

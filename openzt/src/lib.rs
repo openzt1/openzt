@@ -246,6 +246,8 @@ mod gxlleanim;
 
 /// dx8sound module reimplements `DX8Sound`'s constructor.
 mod dx8sound;
+/// sound module reimplements the `SNDSound` handle, the sound manager's small methods and `SoundGroup::play`.
+mod sound;
 #[cfg(feature = "perf-stats")]
 mod perf_stats;
 
@@ -531,6 +533,7 @@ mod zoo_init {
             gxmixer::init();
             gxlleanim::init();
             dx8sound::init();
+            sound::init();
             ztshow::init();
             ztguest::init();
             ambients::init();

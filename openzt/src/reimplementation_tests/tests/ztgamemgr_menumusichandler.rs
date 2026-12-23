@@ -586,8 +586,8 @@ pub(crate) fn run_menumusichandler_start_fade_test(failure_log: &mut Option<std:
 ///    `fading`/`fade_counter`/`sound_ptr`.
 ///
 /// The `IS_PLAYING`-**true** completion path (`STOP` + slot-0 release + `sound_ptr` = 0) needs genuinely
-/// playing audio to enter live, so it isn't exercised here - its teardown calls are the exact
-/// `SNDSOUND_DESTRUCTOR` release idiom `MENUMUSICHANDLER_INIT`'s teardown path already runs for real.
+/// playing audio to enter live, so it isn't exercised here - its teardown calls are the same
+/// `Sound::delete` release `MENUMUSICHANDLER_INIT`'s teardown path already runs for real.
 pub(crate) fn run_menumusichandler_update_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "MENUMUSICHANDLER_UPDATE";
 

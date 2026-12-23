@@ -16,6 +16,10 @@ pub(crate) const ZT_HABITAT_MGR: usize = 0x70;
 pub(crate) const ZT_SHOW_MGR: usize = 0x44;
 /// `0x005280c5`, `CreateDXSndMgr`
 pub(crate) const DX_SND_MGR: usize = 0x30;
+/// `0x005ab832`, `ZTHabitat::setIsShowExhibit`
+pub(crate) const SND_SOUND: usize = 0x8;
+/// `0x004505ff`, `BFSndMgr::newSoundGroup`
+pub(crate) const SOUND_GROUP: usize = 0x14;
 
 // Entities
 /// `0x005fe1d0`, `BFEntityType::createEntity`

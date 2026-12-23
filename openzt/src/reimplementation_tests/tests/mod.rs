@@ -47,6 +47,7 @@ pub(crate) mod std_containers;
 pub(crate) mod std_strings;
 pub(crate) mod std_trees;
 pub(crate) mod std_vectors;
+pub(crate) mod sound;
 pub(crate) mod sound_mixer;
 mod std_vectors_megatile;
 pub(crate) mod bfworldmgr;

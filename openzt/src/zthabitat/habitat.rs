@@ -7361,10 +7361,8 @@ impl ZTHabitat {
     /// precedent). On registration failure, tears the just-built `ZTShowInfo` back down via its own
     /// scalar-deleting-destructor slot and leaves `zt_show_info_ptr` null, matching vanilla exactly.
     ///
-    /// Also constructs the two configured ambient sounds (`[sounds] startSound`/`endSound`) and acquires
-    /// each through `GLOBAL_DX8SndMgr` - see [`construct_and_acquire_sound`]'s doc comment for why both
-    /// are treated as `SNDSound`. Gated on [`looks_like_configured_sound_name`] rather than real
-    /// vanilla's own bare `DAT_... != 0` check - see that function's own doc comment for why.
+    /// Also constructs the two configured show sounds (`[sounds] startSound`/`endSound`, a `char*` each,
+    /// null until the show panel's config has been read) through [`construct_and_acquire_sound`].
     ///
     /// Must only be called on a live `ZTHabitat` reference (own address passed to real vanilla calls),
     /// same precondition as [`Self::get_attractiveness`].
@@ -7392,13 +7390,12 @@ impl ZTHabitat {
 
         let base = get_module_base("zoo.exe") as u32;
         let dx8_sndmgr: u32 = get_from_memory(base + GLOBAL_DX8SNDMGR_RVA);
-        let start_sound_name = base + START_SOUND_NAME_RVA;
-        let end_sound_name = base + END_SOUND_NAME_RVA;
-
-        if looks_like_configured_sound_name(start_sound_name) {
+        let start_sound_name: u32 = get_from_memory(base + START_SOUND_NAME_RVA);
+        if start_sound_name != 0 {
             write_live!(self, start_sound_ptr, construct_and_acquire_sound(dx8_sndmgr, start_sound_name));
         }
-        if looks_like_configured_sound_name(end_sound_name) {
+        let end_sound_name: u32 = get_from_memory(base + END_SOUND_NAME_RVA);
+        if end_sound_name != 0 {
             write_live!(self, end_sound_ptr, construct_and_acquire_sound(dx8_sndmgr, end_sound_name));
         }
     }

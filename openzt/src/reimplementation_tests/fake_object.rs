@@ -108,6 +108,8 @@ pub(crate) mod class {
         ZtShowInfo => vanilla::ZT_SHOW_INFO,
         ZtShow => vanilla::ZT_SHOW,
         Dx8Sound => vanilla::DX8_SOUND,
+        SndSound => vanilla::SND_SOUND,
+        SoundGroup => vanilla::SOUND_GROUP,
         // An entity type whose class is not fixed: the largest entity type.
         AnyEntityType => vanilla::ZT_ANIMAL_TYPE,
     }
