@@ -51,6 +51,7 @@ mod inventory;
 mod movement;
 pub(crate) mod sites;
 mod viewing;
+pub(crate) use viewing::view_nearby_exhibit;
 
 use crate::ztunit::ZTUnit;
 use crate::{
@@ -1803,6 +1804,10 @@ pub(crate) mod live_support {
         pub(crate) static GET_GAWK_TIME: Mutex<Option<fn(u32) -> Option<i32>>> = Mutex::new(None);
         /// `(guest) -> Some(bonus)`.
         pub(crate) static F_TOUR_GUIDE_BONUS: Mutex<Option<fn(u32) -> Option<u32>>> = Mutex::new(None);
+        /// `(guest, out_string) -> handled`.
+        pub(crate) static GET_GAWK_OBJECT_STRING: Mutex<Option<fn(u32, u32) -> bool>> = Mutex::new(None);
+        /// `(guest, tile) -> Some(placed)`.
+        pub(crate) static THROW_TRASH: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
 
         pub(in crate::ztguest) fn f_guest_thought(guest: u32, thought: u32, subject: u32, habitat: u32) -> bool {
             let hook = *F_GUEST_THOUGHT.lock().unwrap();
@@ -1847,6 +1852,16 @@ pub(crate) mod live_support {
         pub(in crate::ztguest) fn f_tour_guide_bonus(guest: u32) -> Option<u32> {
             let hook = *F_TOUR_GUIDE_BONUS.lock().unwrap();
             hook.and_then(|hook| hook(guest))
+        }
+
+        pub(in crate::ztguest) fn get_gawk_object_string(guest: u32, out: u32) -> bool {
+            let hook = *GET_GAWK_OBJECT_STRING.lock().unwrap();
+            hook.is_some_and(|hook| hook(guest, out))
+        }
+
+        pub(in crate::ztguest) fn throw_trash(guest: u32, tile: u32) -> Option<bool> {
+            let hook = *THROW_TRASH.lock().unwrap();
+            hook.and_then(|hook| hook(guest, tile))
         }
     }
 

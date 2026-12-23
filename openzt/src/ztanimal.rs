@@ -96,6 +96,7 @@ use crate::{
     ztunit::ZTUnit,
     ztkeeper::{read_field, call_slot_0, call_slot_1, call_slot_2, call_slot_2_returning, call_slot_3, unit_offsets, write_field},
     ztmegatilemgr::entity_type_matches,
+    ztworld::mgr::registries_and_shows::satisfies,
 };
 
 /// `ZTAnimalType::createEntity` allocates this many bytes.
@@ -122,6 +123,9 @@ pub unsafe fn construct(this: u32, entity_type: u32) -> u32 {
     save_to_memory(this + 0x388, [0u32; 2]);
     this
 }
+
+/// `CAST_ZTBuilding`.
+const BUILDING_TYPE_TAG_RVA: u32 = 0x0023_8680;
 
 /// Class tag (RVA) the entity type's `isCastClass` takes to test for an animal type (`CAST_ZTAnimal`).
 pub const ANIMAL_TYPE_TAG_RVA: u32 = 0x0023_8690;
@@ -1933,10 +1937,10 @@ impl ZTAnimal {
     /// Every path ends by zeroing `+0x24c`/`+0x3a4`/`+0x22c` around a `clearPrey` call.
     pub fn abort_goal(self, flag: bool) {
         if flag {
-            let position: [u32; 3] = [self.read(lifecycle::UNIT_REST_POS), self.read(lifecycle::UNIT_REST_POS + 4), self.read(lifecycle::UNIT_REST_POS + 8)];
+            let position: [i32; 2] = self.read(lifecycle::UNIT_REST_POS);
             if self.need_matches_without_building_goal(lifecycle::NEED_A) {
                 let tile: u32 = self.read(lifecycle::UNIT_REST_TILE);
-                if unsafe { IS_ANIMAL_REST_SATISFIER.hooked()(tile as *const u32, position.as_ptr()) } {
+                if is_animal_rest_satisfier(tile, position) {
                     call_slot_0(self.0, lifecycle::SLOT_CLEAR_GOAL);
                     let found = unsafe { FIND_PLACE_TO_REST.hooked()(self.0 as *const u32, false) };
                     return self.finish_abort(low_byte_bool(found));
@@ -1944,7 +1948,7 @@ impl ZTAnimal {
             }
             if self.need_matches_without_building_goal(lifecycle::NEED_B) {
                 let tile: u32 = self.read(lifecycle::UNIT_REST_TILE);
-                if unsafe { IS_ANIMAL_BUILDING_SATISFIER.hooked()(tile as *const u32, position.as_ptr()) } {
+                if is_animal_building_satisfier(tile, position) {
                     call_slot_0(self.0, lifecycle::SLOT_CLEAR_GOAL);
                     let found = unsafe { TARGET_BUILDING.hooked()(self.0 as *const u32, false) };
                     return self.finish_abort(found);
@@ -6864,9 +6868,42 @@ impl ZTAnimal {
     }
 }
 
+/// Whether the building on the quarter cell of `tile` that holds `position` (`0..64` on each axis) satisfies the need
+/// named by the string object at `need_rva`.
+fn quarter_building_satisfies(tile: u32, [x, y]: [i32; 2], need_rva: u32) -> bool {
+    if tile == 0 || !(0..0x40).contains(&x) || !(0..0x40).contains(&y) {
+        return false;
+    }
+    let entity: u32 = get_from_memory(tile + 4 + (y / 32 + (x / 32) * 2) as u32 * 4);
+    entity != 0
+        && unsafe { entity_type_matches(entity, BUILDING_TYPE_TAG_RVA) }
+        && low_byte_bool(unsafe { satisfies(entity, base() + need_rva, false) })
+}
+
+/// `isAnimalRestSatisfier` (`0x00613426`): whether the building there is one an animal rests in.
+pub fn is_animal_rest_satisfier(tile: u32, position: [i32; 2]) -> bool {
+    quarter_building_satisfies(tile, position, lifecycle::NEED_A)
+}
+
+/// `isAnimalBuildingSatisfier` (`0x0061349c`): whether the building there is one for the second animal need
+/// (`DAT_006463a0`).
+pub fn is_animal_building_satisfier(tile: u32, position: [i32; 2]) -> bool {
+    quarter_building_satisfies(tile, position, lifecycle::NEED_B)
+}
+
 #[detour_mod]
 mod animal_detours {
     use super::*;
+
+    #[detour(IS_ANIMAL_REST_SATISFIER)]
+    unsafe extern "cdecl" fn is_animal_rest_satisfier_detour(tile: *const u32, position: *const u32) -> bool {
+        is_animal_rest_satisfier(tile as u32, get_from_memory(position as u32))
+    }
+
+    #[detour(IS_ANIMAL_BUILDING_SATISFIER)]
+    unsafe extern "cdecl" fn is_animal_building_satisfier_detour(tile: *const u32, position: *const u32) -> bool {
+        is_animal_building_satisfier(tile as u32, get_from_memory(position as u32))
+    }
 
     #[detour(CONSTRUCTOR)]
     unsafe extern "thiscall" fn constructor(this: *const u32, entity_type: u32) -> *const u32 {

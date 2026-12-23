@@ -13,7 +13,6 @@ use openzt_detour::{
     generated::{
         poolalloc::ALLOCATE as POOL_ALLOCATE,
         standalone::OPERATOR_NEW,
-        ztgamemgr::REMOVED_ZOO_DOO as ZTGAMEMGR_REMOVED_ZOO_DOO,
         ztgoalcleandirt::{
             CHECK_DONE as CLEAN_DIRT_CHECK_DONE, COMPLETE as CLEAN_DIRT_COMPLETE, CONSTRUCTOR as CLEAN_DIRT_CONSTRUCTOR,
             DECIDE as CLEAN_DIRT_DECIDE, GET_TYPE as CLEAN_DIRT_GET_TYPE,
@@ -38,6 +37,7 @@ use retour::GenericDetour;
 
 use crate::{
     bfentity::set_bs_override,
+    ztgame::mgr::live_support::REMOVED_ZOO_DOO,
     bfgoal::{goal_slots, BFGOAL_VTABLE_RVA},
     bfunit::live_support::intercept as bfunit_intercept,
     globals::get_module_base,
@@ -345,8 +345,8 @@ fn hook_add_invalid_entity(_staff: u32, id: u32) -> bool {
     true
 }
 
-unsafe extern "thiscall" fn detour_removed_zoo_doo(_game_mgr: *const u32, ent: *const u32) {
-    log(format!("gamemgr::removedZooDoo(ent_nz={})", !ent.is_null()));
+fn hook_removed_zoo_doo(_game_mgr: u32, ent: u32) {
+    log(format!("gamemgr::removedZooDoo(ent_nz={})", ent != 0));
 }
 
 unsafe extern "cdecl" fn detour_format_double_arg(out_str: *const std::ffi::c_void, msg_id: u32, arg1: *const i8, arg2: *const i8) -> *const std::ffi::c_void {
@@ -368,7 +368,6 @@ struct TestEnv {
     _game_installed: GlobalOverride,
     lcg_saved: u32,
     easter_egg_saved: u8,
-    _d_removed_zoo_doo: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32)>,
     _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
     world_mgr: FakeObject<class::ZtWorldMgr>,
     _world_vt: Box<[u32; 16]>,
@@ -418,11 +417,7 @@ impl TestEnv {
         *ztgoaltankupkeep_intercept::ADD_INVALID_ENTITY.lock().unwrap() = Some(hook_add_invalid_entity);
 
         *invalid_tile_override::HOOK.lock().unwrap() = Some(hook_add_invalid_tile);
-        let d_removed_zoo_doo = unsafe {
-            let d = GenericDetour::new(ZTGAMEMGR_REMOVED_ZOO_DOO.original(), detour_removed_zoo_doo).unwrap();
-            d.enable().unwrap();
-            d
-        };
+        *REMOVED_ZOO_DOO.lock().unwrap() = Some(hook_removed_zoo_doo);
         let d_format_double = unsafe {
             let d = GenericDetour::new(UI_FORMAT_DOUBLE_ARG.original(), detour_format_double_arg).unwrap();
             d.enable().unwrap();
@@ -434,7 +429,6 @@ impl TestEnv {
             _game_installed: game_installed,
             lcg_saved,
             easter_egg_saved,
-            _d_removed_zoo_doo: d_removed_zoo_doo,
             _d_format_double: d_format_double,
             world_mgr,
             _world_vt: world_vt,
@@ -461,6 +455,7 @@ impl TestEnv {
 impl Drop for TestEnv {
     fn drop(&mut self) {
         *habitat_intercept::HABITAT_CALL.lock().unwrap() = None;
+        *REMOVED_ZOO_DOO.lock().unwrap() = None;
         *bfunit_intercept::GET_PATH.lock().unwrap() = None;
         *bfunit_intercept::GET_PATH_TO_TILE.lock().unwrap() = None;
         *bfunit_intercept::GO_TO_DEST_SUB.lock().unwrap() = None;

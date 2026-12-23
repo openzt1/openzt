@@ -39,7 +39,6 @@ use openzt_detour::{
         ztmaint::{
             FINISH_TASK as ZTMAINT_FINISH_TASK, IS_MATCHING_ENTITY_IN_WORLD as ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD,
             IS_TASK_AVAILABLE as ZTMAINT_IS_TASK_AVAILABLE, SET_NEW_TASK as ZTMAINT_SET_NEW_TASK,
-            TRASH_IN_TILE as ZTMAINT_TRASH_IN_TILE,
         },
         ztunit::FACE_TOWARD_TARGET as ZTUNIT_FACE_TOWARD_TARGET,
         ztunittype::GET_TRASH_TYPE as ZTUNITTYPE_GET_TRASH_TYPE,
@@ -54,7 +53,7 @@ use crate::{
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
     vanilla_string::{self, VanillaString},
-    ztmaint::ZTMaint,
+    ztmaint::{trash_in_tile, ZTMaint},
 };
 
 /// All four goals are `0x18` bytes (`BFGoal`/`BFSubGoal` `0x14` + `ZTMaint*` `0x4`).
@@ -646,7 +645,7 @@ impl EmptyTrashGoal {
     /// `ZTGoalEmptyTrash::init()` (`0x0048b3f2`).
     pub fn init(self) -> bool {
         let tile = self.as_bf_goal().virtual_get_goal_tile();
-        if tile != 0 && unsafe { ZTMAINT_TRASH_IN_TILE.hooked()(tile as *const u32) } != 0 {
+        if tile != 0 && trash_in_tile(tile) != 0 {
             // Vanilla builds and immediately discards the stripped debug string "Emptying trashcan".
             let cur_tile = unsafe { BFENTITY_GET_TILE.hooked()(self.maint() as *const u32) } as u32;
             if cur_tile != tile {
@@ -709,7 +708,7 @@ impl EmptyTrashGoal {
         }
         let tile = self.as_bf_goal().virtual_get_goal_tile();
         // Vanilla passes a null goal tile straight to `trashInTile` and faults; a null tile holds no trash here.
-        let trash_left = tile != 0 && unsafe { ZTMAINT_TRASH_IN_TILE.hooked()(tile as *const u32) } != 0;
+        let trash_left = tile != 0 && trash_in_tile(tile) != 0;
         if !trash_left {
             self.as_bf_goal().virtual_clear();
             unsafe { ZTMAINT_FINISH_TASK.hooked()(self.maint() as *const c_void) };

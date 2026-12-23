@@ -14,7 +14,6 @@ use openzt_detour::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BSNEW as BFENTITY_SET_BSNEW},
         bfunit::{GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_SUB as BFUNIT_GO_TO_DEST_SUB},
         poolalloc::DEALLOCATE_N_4 as POOL_DEALLOCATE_N_4,
-        ztgamemgr::REMOVED_ZOO_DOO as ZTGAMEMGR_REMOVED_ZOO_DOO,
         ztgoalbagdoo::{
             CHECK_DONE as BAGDOO_CHECK_DONE, COMPLETE as BAGDOO_COMPLETE, CONSTRUCTOR as BAGDOO_CONSTRUCTOR,
             GET_TYPE as BAGDOO_GET_TYPE, INIT as BAGDOO_INIT, REMOVE_ZOODOO as BAGDOO_REMOVE_ZOODOO,
@@ -31,7 +30,7 @@ use openzt_detour::{
         zthabitat::GET_NUM_ANIMALS_0 as ZTHABITAT_GET_NUM_ANIMALS,
         ztmaint::{
             FINISH_TASK as ZTMAINT_FINISH_TASK, IS_MATCHING_ENTITY_IN_WORLD as ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD,
-            IS_TARGETED as ZTMAINT_IS_TARGETED, TRASH_IN_TILE as ZTMAINT_TRASH_IN_TILE,
+            IS_TARGETED as ZTMAINT_IS_TARGETED, 
         },
         ztunittype::GET_DINO_DIRT_TYPE as ZTUNITTYPE_GET_DINO_DIRT_TYPE,
         ztworldmgr::SATISFIES as ZTWORLDMGR_SATISFIES,
@@ -42,7 +41,9 @@ use tracing::error;
 
 use crate::bfmap;
 use crate::{
+    ztmaint::trash_in_tile,
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
+    ztgame::mgr::ZTGameMgr,
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
     vanilla_string::{self, VanillaString},
@@ -385,7 +386,9 @@ impl BagDooGoal {
         unsafe { set_is_removed(ent, 1, 0) };
         if !is_food {
             let game_mgr = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR);
-            unsafe { ZTGAMEMGR_REMOVED_ZOO_DOO.hooked()(game_mgr as *const u32, ent as *const u32) };
+            if game_mgr != 0 {
+                unsafe { ref_from_memory::<ZTGameMgr>(game_mgr as *const u32) }.removed_zoo_doo(ent);
+            }
         }
         true
     }
@@ -432,7 +435,7 @@ impl TrashCanGoal {
             let neighbors = bfmap::are_neighbors(cur_tile, target_tile);
             if neighbors {
                 let goal_tile = self.as_bf_goal().virtual_get_goal_tile();
-                if unsafe { ZTMAINT_TRASH_IN_TILE.hooked()(goal_tile as *const u32) } != 0 {
+                if trash_in_tile(goal_tile) != 0 {
                     // Vanilla builds and immediately discards the stripped debug string "Done reaching trashcan".
                     self.as_bf_goal().virtual_set_done(true);
                     return;
@@ -468,7 +471,7 @@ impl TrashCanGoal {
                 return;
             }
             let ent_tile = unsafe { BFENTITY_GET_TILE.hooked()(found_ent as *const u32) } as u32;
-            if unsafe { ZTMAINT_TRASH_IN_TILE.hooked()(ent_tile as *const u32) } == 0 {
+            if trash_in_tile(ent_tile) == 0 {
                 self.fail_decide();
                 return;
             }

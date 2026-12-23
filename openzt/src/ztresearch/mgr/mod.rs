@@ -48,6 +48,32 @@ pub(crate) mod research_force_research_reimplementation {
     }
 }
 
+/// Detours the standalone `forceResearch` cheat onto [`force_research_cheat`].
+pub(crate) mod research_cheat_reimplementation {
+    use openzt_detour_macro::detour_mod;
+
+    #[detour_mod]
+    mod detours {
+        use openzt_detour::generated::standalone::FORCE_RESEARCH;
+
+        #[detour(FORCE_RESEARCH)]
+        unsafe extern "stdcall" fn force_research() {
+            super::super::force_research_cheat();
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            tracing::error!("Failed to initialise research-cheat-reimplementation detours: {e:?}");
+        }
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
+}
+
 /// Detours `ZTResearchProgram::onCompletion`/`reset` onto `ZTResearchProgram::on_completion`/`reset`.
 pub(crate) mod research_program_completion_reimplementation {
     use openzt_detour_macro::detour_mod;
@@ -482,6 +508,7 @@ pub fn init() {
     research_branch_detours::init();
     save::init();
     research_force_research_reimplementation::init();
+    research_cheat_reimplementation::init();
     research_program_completion_reimplementation::init();
     research_update_reimplementation::init();
 }

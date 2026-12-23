@@ -11,7 +11,7 @@ use openzt_detour::{
         poolalloc::DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
         ztguide::ADD_GUEST as GUIDE_ADD_GUEST,
         ztguest::{CHECK_VIEWING_AREA, DO_BUILDING, FIND_VIEWING_AREA, FOLLOW_GUIDE, RUN_SCREAMING, SET_VISIBLE, START_PUKING, VIEW_NEARBY_EXHIBIT},
-        standalone::HABITAT_FACING,
+        standalone::{HABITAT_FACING, VIEW_NEARBY_EXHIBIT as STANDALONE_VIEW_NEARBY_EXHIBIT},
         zthabitat::GET_ALL_ANIMALS,
         ztui_guestinfo::SET_GUEST_VISIBLE,
         ztviewingarea::HAS_OA,
@@ -28,8 +28,19 @@ use crate::{
     util::{get_from_memory, low_byte_bool},
     zthabitat::next_game_random,
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_3},
+    ztmegatilemgr::entity_type_matches,
     vanilla_string,
 };
+
+/// `CAST_ZTGuest`.
+const GUEST_TAG_RVA: u32 = 0x0023_8700;
+
+/// `viewNearbyExhibit` (`0x005a0706`): [`ZTGuest::view_nearby_exhibit`] for `unit` when it is a guest.
+pub(crate) fn view_nearby_exhibit(unit: u32) {
+    if unit != 0 && unsafe { entity_type_matches(unit, GUEST_TAG_RVA) } {
+        ZTGuest(unit).view_nearby_exhibit();
+    }
+}
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -374,6 +385,11 @@ mod detours {
             }
         }
         ZTGuest(this as u32).follow_guide(guide as u32);
+    }
+
+    #[detour(STANDALONE_VIEW_NEARBY_EXHIBIT)]
+    unsafe extern "cdecl" fn standalone_view_nearby_exhibit(unit: *const u32) {
+        super::view_nearby_exhibit(unit as u32);
     }
 
     #[detour(VIEW_NEARBY_EXHIBIT)]

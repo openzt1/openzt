@@ -20,7 +20,6 @@ use openzt_detour::{
         bftile::IS_CLEAR_FOR_WALK as BFTILE_IS_CLEAR_FOR_WALK,
         bfunit::{GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_SUB as BFUNIT_GO_TO_DEST_SUB},
         poolalloc::DEALLOCATE_N_4 as POOL_DEALLOCATE_N_4,
-        standalone::FIX_FENCE_ON_TILE,
         ztfence::{
             GET_DETERIORATION as ZTFENCE_GET_DETERIORATION, GET_MWTILE as ZTFENCE_GET_MWTILE,
             IS_ELECTRIFIED as ZTFENCE_IS_ELECTRIFIED,
@@ -37,7 +36,7 @@ use openzt_detour::{
         },
         ztmaint::{
             FINISH_TASK as ZTMAINT_FINISH_TASK, FIND_FENCE_TO_FIX_ON_TILE as ZTMAINT_FIND_FENCE_TO_FIX_ON_TILE,
-            GET_FENCE_LIST as ZTMAINT_GET_FENCE_LIST, IS_TARGETED as ZTMAINT_IS_TARGETED,
+            IS_TARGETED as ZTMAINT_IS_TARGETED,
         },
     },
 };
@@ -46,6 +45,8 @@ use tracing::error;
 
 use crate::bfmap;
 use crate::{
+    ztfence::fix_fence_on_tile,
+    ztmaint::get_fence_list,
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     vanilla_string::{self, VanillaString},
@@ -119,11 +120,6 @@ fn is_electrified(fence: u32) -> bool {
 
 fn get_deterioration(fence: u32) -> i32 {
     unsafe { ZTFENCE_GET_DETERIORATION.hooked()(fence as *const c_void) }
-}
-
-/// `fixFenceOnTile(tile, direction)` (`0x0059a4a4`, cdecl): heals the fence on the edge from both sides.
-fn fix_fence_on_tile(tile: u32, direction: u32) {
-    unsafe { FIX_FENCE_ON_TILE.hooked()(tile as *const u32, direction) };
 }
 
 fn release_task(maint: u32) {
@@ -272,7 +268,7 @@ impl GoToFenceGoal {
         let maint = self.maint();
 
         let mut list = [0u32; 3];
-        unsafe { ZTMAINT_GET_FENCE_LIST.hooked()(list.as_mut_ptr() as *const c_void) };
+        get_fence_list(list.as_mut_ptr() as u32);
         let count = ((list[1].wrapping_sub(list[0]) as i32) >> 2).max(0) as usize;
         let fences: Vec<u32> = (0..count).map(|i| get_from_memory::<u32>(list[0].wrapping_add((i * 4) as u32))).collect();
         if list[0] != 0 {
@@ -457,7 +453,7 @@ impl FixFenceGoal {
             tile = get_neighbor(tile, to_fix);
             direction = if to_fix == NO_DIRECTION { NO_DIRECTION } else { to_fix.wrapping_sub(4) & 7 };
         }
-        fix_fence_on_tile(tile, direction);
+        unsafe { fix_fence_on_tile(tile, direction) };
 
         let maint_type = get_from_memory::<u32>(maint + ENTITY_TYPE_128);
         if maint_type != 0
@@ -469,8 +465,8 @@ impl FixFenceGoal {
             } else {
                 (direction.wrapping_sub(2) & 7, direction.wrapping_add(2) & 7)
             };
-            fix_fence_on_tile(get_neighbor(tile, before), direction);
-            fix_fence_on_tile(get_neighbor(tile, after), direction);
+            unsafe { fix_fence_on_tile(get_neighbor(tile, before), direction) };
+            unsafe { fix_fence_on_tile(get_neighbor(tile, after), direction) };
         }
         true
     }

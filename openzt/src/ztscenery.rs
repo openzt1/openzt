@@ -62,8 +62,9 @@ use crate::{
     globals::{get_module_base, globals},
     gxmixer,
     pool_vec::PoolVec,
+    type_setters::{class_name, type_id},
     util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method, world_to_tile},
-    vanilla_string::{c_string_bytes, object_bytes, VanillaString},
+    vanilla_string::{self, c_string_bytes, object_bytes, VanillaString},
     ztbuilding::{
         lifecycle::offset_in_tile,
         rubble::{group_push, new_group, piece_positions, rubble_types, build_string, RUBBLE_GROUP, RUBBLE_NAME_STRING, RUBBLE_SOURCE_TYPE_ID},
@@ -104,7 +105,10 @@ const HABITAT_VTABLE_IS_TANK: u32 = 0x20;
 const TYPE_HEIGHT: u32 = 0x64;
 const TYPE_TRANSIENT: u32 = 0x6d;
 const TYPE_HAS_TRICKS: u32 = 0x6f;
+const TYPE_GROUP_NAME: u32 = 0x98;
 const TYPE_NAME: u32 = 0xa4;
+/// The entity type ids `listableObject` lists.
+const LISTABLE_TYPE_IDS: [i32; 4] = [0x17ae, 0x17ce, 0x18a6, 0x1779];
 const TYPE_INITIAL_FOOD: u32 = 0x118;
 const TYPE_NEEDS_HABITAT: u32 = 0x11c;
 const TYPE_GAWK_VALUE: u32 = 0x120;
@@ -603,9 +607,20 @@ fn empty_name() -> VanillaString {
     VanillaString::from_bytes(b"")
 }
 
-/// Whether `listableObject` (which fills `name`) says the entity is on the world's named object lists.
-unsafe fn listable(this: u32, name: &VanillaString) -> bool {
-    low_byte_bool(unsafe { LISTABLE_OBJECT.hooked()(this as i32, name.as_ptr()) })
+/// `listableObject` (`0x004172e3`): whether `entity` belongs on one of the world's named object lists. If so, assigns
+/// the list's name to the string object at `name`: the type's class, group name and name, with `dinopoo` read as `poo`.
+pub(crate) fn listable_object(entity: u32, name: u32) -> bool {
+    let entity_type = type_of(entity);
+    if entity_type == 0 || !LISTABLE_TYPE_IDS.contains(&type_id(entity_type)) {
+        return false;
+    }
+    let mut list_name = object_bytes(class_name(entity_type));
+    list_name.extend(object_bytes(entity_type + TYPE_GROUP_NAME));
+    let type_name = object_bytes(entity_type + TYPE_NAME);
+    list_name.extend_from_slice(if type_name == b"dinopoo" { b"poo" } else { &type_name });
+    let list_name = VanillaString::from_bytes(&list_name);
+    vanilla_string::assign(name, list_name.as_ptr() as u32);
+    true
 }
 
 /// `ZTScenery::addToMap` (`0x4f40af`): `BFEntity::addToMap`; for an entity that was added, tells the habitat manager its
@@ -635,7 +650,7 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
         if entity_type != 0 && word(entity_type + TYPE_GAWK_VALUE) as i32 > 0 {
             ADD_TO_GAWK_SCENERY_LIST.hooked()(this as i32);
         }
-        if listable(this, &name) {
+        if listable_object(this, name.as_ptr() as u32) {
             ADD_TO_OBJECT_LIST.hooked()(name.as_ptr() as *const u8, this);
         }
         if check_dead_state(this) {
@@ -664,7 +679,7 @@ pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
         if entity_type != 0 && word(entity_type + TYPE_GAWK_VALUE) as i32 > 0 {
             REMOVE_FROM_GAWK_SCENERY_LIST.hooked()(this as *const i32);
         }
-        if listable(this, &name) {
+        if listable_object(this, name.as_ptr() as u32) {
             REMOVE_FROM_OBJECT_LIST.hooked()(name.as_ptr() as *const u8, this as i32);
         }
         if !keep_contents && entity_type != 0 && type_flag(entity_type, TYPE_HAS_TRICKS) {
@@ -855,6 +870,11 @@ mod detours {
     unsafe extern "thiscall" fn constructor_detour(this: *const u32, entity_type: i32) -> *const u32 {
         unsafe { construct(this as u32, entity_type as u32) };
         this
+    }
+
+    #[detour(LISTABLE_OBJECT)]
+    unsafe extern "cdecl" fn listable_object_detour(entity: i32, name: *const u32) -> u32 {
+        u32::from(listable_object(entity as u32, name as u32))
     }
 
     #[detour(DESTRUCTOR_0)]

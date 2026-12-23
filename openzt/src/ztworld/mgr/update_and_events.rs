@@ -14,8 +14,8 @@
 //! - `ZTWorldMgr::newWaterEffect` (`0x00424825`), called from `get_water_effect`
 //! - `ZTWorldMgr::removeWaterEffect` (`0x0041e2b0`), shared with `sweeps_and_placement::remove_water_effect`
 //!
-//! `ZTWorldMgr::sendEvent` (`0x005a8706`) is called through its `generated.rs` entry, and `getEvents`
-//! (`0x00435b7a`) through the listener's vtable slot.
+//! `ZTWorldMgr::sendEvent` (`0x005a8706`) is [`send_event`], and `getEvents` (`0x00435b7a`) is reached through the
+//! listener's vtable slot.
 
 use glam::i32::IVec3;
 use openzt_detour::generated::{
@@ -28,13 +28,13 @@ use openzt_detour::generated::{
     ztshowmgr::GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO,
     ztworldmgr::{
         ADD_AMBIENT_EFFECT, LISTEN, PLAY_FROWN_SOUND_0, PLAY_FROWN_SOUND_1, PLAY_SHOW_SOUND, PLAY_SMILE_SOUND_0,
-        PLAY_SMILE_SOUND_1, SEND_EVENT as ZTWORLDMGR_SEND_EVENT, UPDATE,
+        PLAY_SMILE_SOUND_1, SEND_EVENT, UPDATE,
     },
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::util::{function_at, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory};
+use crate::util::{function_at, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::VanillaString;
 use crate::vanilla_vector;
 use crate::write_live;
@@ -48,6 +48,11 @@ use crate::ztworld::mgr::{sweeps_and_placement, ZTWorldMgr};
 /// Module-local static data RVAs in `zoo.exe` (Ghidra VA minus `0x0040_0000`).
 const CAST_ZTAMBIENTTYPE_RVA: u32 = 0x0023_8740;
 const GLOBAL_ZTSHOWMGR_RVA: u32 = 0x0023_9008;
+const GLOBAL_ZTAIMGR_RVA: u32 = 0x0023_8098;
+const AI_MANAGER_LISTENER_OFFSET: u32 = 0x8;
+const LISTENER_VTABLE_SEND_EVENT: u32 = 0x4;
+/// The tag `sendEvent` stamps on what it forwards.
+const SEND_EVENT_TAG: u32 = 0x57;
 
 /// Struct offsets and vtable slots in vanilla game types.
 const BFMAP_OFFSET_IN_WORLD: u32 = 0x08;
@@ -149,27 +154,17 @@ unsafe fn vtable_world_add_transient(world_ptr: u32, entity_ptr: u32, tile_ptr: 
     low_byte_bool(unsafe { f(world_ptr as *const u32, entity_ptr as *const u32, tile_ptr as *const u32) })
 }
 
-/// Direct call to `ZTWorldMgr::sendEvent` (`0x005a8706`, 6 stack args, `RET 0x18`).
-unsafe fn call_world_send_event(
-    listener_ptr: u32,
-    event_id: u32,
-    target_id: u32,
-    target_type: u32,
-    param_4: u32,
-    param_5: u32,
-    param_6: u32,
-) {
-    unsafe {
-        ZTWORLDMGR_SEND_EVENT.original()(
-            listener_ptr as *const u32,
-            event_id as u16,
-            target_id,
-            target_type as u8,
-            param_4,
-            param_5 as u16,
-            param_6 as u16,
-        )
-    };
+/// `ZTWorldMgr::sendEvent` (`0x005a8706`): hands the event to the AI manager's listener (the sub-object at
+/// `ZTAIMgr +0x8`, virtual `+0x4`) with source id `0` and tag `0x57`. Nothing happens without an AI manager.
+pub(crate) fn send_event(kind: u16, target: u32, flag: u8, value: u32, extra: u16, count: u16) {
+    let ai_manager: u32 = get_from_memory(zoo_base() + GLOBAL_ZTAIMGR_RVA);
+    if ai_manager == 0 {
+        return;
+    }
+    let listener = ai_manager + AI_MANAGER_LISTENER_OFFSET;
+    let send: unsafe extern "thiscall" fn(u32, u32, u32, u32, u32, u32, u32, u32, u32) =
+        unsafe { virtual_method(listener, LISTENER_VTABLE_SEND_EVENT) };
+    unsafe { send(listener, kind as u32, target, flag as u32, 0, SEND_EVENT_TAG, value, extra as u32, count as u32) };
 }
 
 /// Pure helper: computes updated `(play_time_seconds, play_time_ms)` after advancing by `delta_ms`.
@@ -590,12 +585,12 @@ pub(crate) fn listen(listener_ptr: u32) {
                     let in_ended = ended_show_id == Some(show_id);
                     if effective_event_id == 0x2715 {
                         if in_ended {
-                            unsafe { call_world_send_event(listener_ptr, 0x2736, 0, b'W' as u32, show_id, 0, 0x87) };
+                            send_event(0x2736, 0, b'W', show_id, 0, 0x87);
                         } else {
-                            unsafe { call_world_send_event(listener_ptr, 0x2735, 0, b'W' as u32, show_id, param_a, 0x87) };
+                            send_event(0x2735, 0, b'W', show_id, param_a as u16, 0x87);
                         }
                     } else if in_ended || effective_event_id == 0x2717 {
-                        unsafe { call_world_send_event(listener_ptr, 0x2736, 0, b'W' as u32, show_id, 0, 0x87) };
+                        send_event(0x2736, 0, b'W', show_id, 0, 0x87);
                     } else {
                         unsafe { PLAY_SHOW_SOUND.hooked()(show_id, 0, effective_event_id as *const i32) };
                     }
@@ -666,6 +661,11 @@ mod detours {
         update(this as u32, delta_ms);
     }
 
+    #[detour(SEND_EVENT)]
+    unsafe extern "thiscall" fn ztworldmgr_send_event(_this: *const u32, kind: u16, target: u32, flag: u8, value: u32, extra: u16, count: u16) {
+        send_event(kind, target, flag, value, extra, count);
+    }
+
     #[detour(LISTEN)]
     unsafe extern "thiscall" fn ztworldmgr_listen(this: *const u32) {
         listen(this as u32);
@@ -701,6 +701,7 @@ mod detours {
         vec![
             ("ZTWorldMgr::update", UPDATE_DETOUR.is_enabled()),
             ("ZTWorldMgr::listen", LISTEN_DETOUR.is_enabled()),
+            ("ZTWorldMgr::sendEvent", SEND_EVENT_DETOUR.is_enabled()),
             ("ZTWorldMgr::addAmbientEffect", ADD_AMBIENT_EFFECT_DETOUR.is_enabled()),
             ("ZTWorldMgr::playSmileSound_0", PLAY_SMILE_SOUND_0_DETOUR.is_enabled()),
             ("ZTWorldMgr::playSmileSound_1", PLAY_SMILE_SOUND_1_DETOUR.is_enabled()),

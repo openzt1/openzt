@@ -28,7 +28,6 @@ use openzt_detour::{
         },
         ztbuilding_slot::{ADD_DRAW_USER, CLEAR_DRAW_USERS, GET_TOP_USER, REMOVE_DRAW_USER, SET_TOP_USER},
         ztbuildingtype_slottype::CAN_ADD,
-        ztguest::THROW_TRASH,
         ztitem::GET_ITEM as ZTITEM_GET_ITEM,
         ztshow::ABORT_SHOW,
         ztworldmgr::{GET_NEED_FROM_INDEX, SATISFIES},
@@ -784,7 +783,7 @@ impl ZTBuilding {
             let id: i32 = get_from_memory(item);
             if id == TRASH_ITEM_ID {
                 if self.type_state() >= TRASH_CAN_FULL {
-                    unsafe { THROW_TRASH.hooked()(guest as *const u32, std::ptr::null()) };
+                    ZTGuest(guest).throw_trash(0);
                     continue;
                 }
                 self.set_type_state(self.type_state().wrapping_add(1));

@@ -26,19 +26,6 @@
 //!
 //! Each item is confirmed against the decompiles (`private/resources/decompiles/ZTGameMgr_*`):
 //!
-//! - **`removedZooDoo`**: not ported. The logic itself is comprehensible and portable in principle -
-//!   real entry point `0x004a2c98` (`generated.rs`'s `ztgamemgr::REMOVED_ZOO_DOO` carries the corrected
-//!   address/signature; the mangled 11-parameter export Ghidra first produced for it came from analysis
-//!   starting at an internal `JMP` target, `0x004a2ee1`, mistaken for the function boundary - and
-//!   `ztworldmgr::GET_BUILDING_LIST`'s entry is a genuine `thiscall`, both confirmed via `.asm`
-//!   tracing): a tile-distance search over `ZTWorldMgr::getBuildingList("compost")`,
-//!   `ZTBuilding::receiveIncome`, `ZooStatus::refundConstruction`/`addCash`. The only known-working,
-//!   live-tested call shape builds the "compost" tag string through a real vanilla `std::string`
-//!   constructor/destructor; a simpler, self-owned (non-vanilla-allocated) string reproducibly crashes
-//!   `getBuildingList` for a reason never root-caused. A working path depending on unexplained vanilla
-//!   behavior, on top of an already-nontrivial chain of hand-derived ABI facts (parameter order,
-//!   list-node layout, a small-object-free address), is too much unverified surface, so the port is not
-//!   wired up. The `.asm`-traced corrections above remain ground truth for whoever revisits this.
 //! - **`gotoStart(...)`**: `ZTGameMgr_gotoStart.c` is genuinely decompiler-mangled, not just verbose -
 //!   `unaff_EBX`/`unaff_ESI`/`unaff_EDI` register-allocation artifacts stand in for real
 //!   parameters/locals, and the recovered signature (14 params, mostly untyped `undefined`) doesn't
@@ -83,12 +70,16 @@ use windows::Win32::{
 };
 
 use crate::{
+    bfentity::geometry::get_tile,
     command_console::CommandError,
     globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     write_live,
     ztgame::menu_music_handler::MenuMusicHandler,
+    ztbuilding::ZTBuilding,
     ztsoundscape::ZTSoundscape,
+    ztunittype,
+    ztworld::mgr::stores::building_map,
     zoostatus::{self, ZooStatus},
 };
 use crate::systemtime::{filetime_to_ticks, ticks_to_filetime, Systemtime};
@@ -116,6 +107,12 @@ const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x00638ff8 - 0x400000;
 /// "if null, lazily assign a bogus function-pointer sentinel" defensive branch is deliberately not
 /// reproduced here.
 const GLOBAL_ZTAPP_RVA: u32 = 0x00638154 - 0x400000;
+
+/// The need compost buildings satisfy.
+const COMPOST_NEED: &[u8] = b"compost";
+const TILE_X: u32 = 0x34;
+const TILE_Y: u32 = 0x38;
+const ENTITY_TYPE: u32 = 0x128;
 
 /// ZTGameMgr struct. Real allocation size `0x11b0` (`_CreateZTGameMgr.c`, `operator_new(0x11b0)`).
 #[derive(Debug)]
@@ -161,9 +158,7 @@ pub struct ZTGameMgr {
     // here since no `ZTGameMgr` method reads into it directly.
     pad9: [u8; 0x1160 - 0x58], // 0x58
     zoo_admission_cost: f32,   // 0x1160
-    pad10: [u8; 0x1190 - 0x1164], // 0x1164 - includes `removedZooDoo`'s refund-per-item base amount at
-                                   // `+0x117c` (`ZTGameMgr_removedZooDoo.c`/`.asm`), unnamed since that
-                                   // method is not ported - see the module doc comment
+    pad10: [u8; 0x1190 - 0x1164], // 0x1164
     /// `ZTSoundscape*`, read/written by `start`/`stop`/`updateSim`/the destructor. Explicitly zeroed
     /// by `CreateZTGameMgr` (`puVar2[0x464] = 0;`, dword index `0x464` = byte offset `0x1190`).
     soundscape_ptr: u32, // 0x1190
@@ -388,6 +383,52 @@ impl ZTGameMgr {
         } else {
             3
         }
+    }
+
+    /// `ZTGameMgr::removedZooDoo` (`0x004a2c98`): refunds the dung just swept up. The nearest compost building (by
+    /// tile distance) takes the income, and the zoo gets `cZooDooRecyclingAmount`; dinosaur dung earns both twice.
+    /// Without a compost building nothing happens.
+    pub fn removed_zoo_doo(&self, dung: u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(hook) = *super::live_support::REMOVED_ZOO_DOO.lock().unwrap() {
+            hook(self as *const Self as u32, dung);
+            return;
+        }
+        let buildings = building_map::get_list(COMPOST_NEED);
+        if buildings.is_empty() {
+            return;
+        }
+        let dung_tile = unsafe { get_tile(dung) };
+        let tile_position = |tile: u32| [get_from_memory::<i32>(tile + TILE_X), get_from_memory::<i32>(tile + TILE_Y)];
+        let mut nearest = 0;
+        let mut nearest_distance = i32::MAX;
+        for building in buildings {
+            let tile = unsafe { get_tile(building) };
+            if dung_tile == 0 || tile == 0 {
+                continue;
+            }
+            let ([x, y], [dung_x, dung_y]) = (tile_position(tile), tile_position(dung_tile));
+            let distance = x.wrapping_sub(dung_x).wrapping_abs().wrapping_add(y.wrapping_sub(dung_y).wrapping_abs());
+            if distance < nearest_distance {
+                nearest_distance = distance;
+                nearest = building;
+            }
+        }
+        let dinosaur = get_from_memory::<u32>(dung + ENTITY_TYPE) == ztunittype::dino_dirt_type() as u32;
+        if nearest != 0 {
+            ZTBuilding(nearest).receive_income();
+            if dinosaur {
+                ZTBuilding(nearest).receive_income();
+            }
+        }
+        let zoostatus_ptr = (self as *const Self as u32 + 0x10) as *const u32;
+        let zoostatus = unsafe { ref_from_memory::<ZooStatus>(zoostatus_ptr) };
+        let mut refund = zoostatus.zoo_doo_recycling_amount;
+        if dinosaur {
+            refund += refund;
+        }
+        zoostatus.refund_construction(refund);
+        self.add_cash(refund);
     }
 
     /// Calls the vanilla `ZooStatus::spendResearch` on the embedded `ZooStatus` finance-tracker at

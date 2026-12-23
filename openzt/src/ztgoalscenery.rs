@@ -18,7 +18,7 @@ use openzt_detour::{
         },
         ztguest::{
             ADD_VISITED_SITE as ZTGUEST_ADD_VISITED_SITE, F_GUEST_THOUGHT as ZTGUEST_F_GUEST_THOUGHT,
-            GET_GAWK_OBJECT_STRING as ZTGUEST_GET_GAWK_OBJECT_STRING, GET_SCENERY as ZTGUEST_GET_SCENERY,
+            GET_SCENERY as ZTGUEST_GET_SCENERY,
         },
     },
 };
@@ -26,6 +26,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
+    ztguest::ZTGuest,
     bfentity::new_owned_name,
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
     globals::get_module_base,
@@ -206,7 +207,7 @@ impl SceneryGoal {
         }
 
         let gawk_str = VanillaString::rvo_target();
-        unsafe { ZTGUEST_GET_GAWK_OBJECT_STRING.hooked()(self.guest() as *const u32, gawk_str.as_ptr()) };
+        ZTGuest(self.guest()).get_gawk_object_string(gawk_str.as_ptr() as u32);
         let owned = unsafe { new_owned_name(&gawk_str.bytes()) };
         let ok = unsafe {
             BFENTITY_SET_BSNEW.hooked()(

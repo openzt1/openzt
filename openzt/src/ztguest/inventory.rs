@@ -1,11 +1,15 @@
 //! `ZTGuest`'s carried items, visited-site list and the queries over them: `addChanges`, `addVisitedSite`,
-//! `removeItem`, `getItem`, `seenHabitat`/`seenShow`/`seenAttraction`, `leavingShow`, `getScenery` and `getGawkTime`.
+//! `removeItem`, `getItem`, `seenHabitat`/`seenShow`/`seenAttraction`, `leavingShow`, `getScenery`, `getGawkTime`,
+//! `getGawkObjectString` and `throwTrash`.
 //!
 //! The carried-item vector (`+0x26c`, five `u32` slots) is indexed by the item's need name: hunger (`0x63c4e8` or
 //! `0x63c4f8`) slot 0, thirst (`0x63c4c8`) slot 1, `0x63b058` slot 2, souvenir (`0x63c528`) slot 3, trash
 //! (`0x63c508`) slot 4. A vector without storage reads as empty.
 
+use std::ffi::c_void;
+
 use crate::util::virtual_method;
+use glam::IVec3;
 use openzt_detour::generated::{
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztguest::{ADD_VISITED_SITE, GET_ITEM},
@@ -18,12 +22,16 @@ use tracing::error;
 
 use super::{guest_offsets, ZTGuest};
 use crate::{
+    bfentity::geometry::get_tile,
     globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
+    vanilla_string,
     zthabitat::{next_game_random, ZTHabitat},
     ztkeeper::{call_slot_0, call_slot_1, unit_offsets},
     ztbuilding::ZTBuilding,
     ztmegatilemgr::entity_type_matches,
+    ztunittype,
+    ztworld::mgr::sweeps_and_placement::create_scenery,
 };
 
 /// `CAST_ZTBuilding` and `CAST_ZTSceneryType` as RVAs.
@@ -56,6 +64,21 @@ const HAPPY_DELTA: u32 = 0x2ac;
 const TYPE_HAPPINESS_TIMES: u32 = 0x2d0;
 const TYPE_ATTRACTIVENESS_TIMES: u32 = 0x2dc;
 const TYPE_HAPPY_LOW: u32 = 0x1ec;
+/// The entity's world position, three words.
+const WORLD_POSITION: u32 = 0x114;
+/// Set when the guest's last trash found nowhere to land.
+const TRASH_NOT_PLACED: u32 = 0x33d;
+const TRASH_ITEM_ID: i32 = 0x18a6;
+const EVENT_TRASH_THROWN: u32 = 0x272f;
+/// The guest's `sendEvent` virtual, and the tag it reports its own events with.
+const SLOT_SEND_EVENT: u32 = 0x0;
+const EVENT_TAG: u32 = 0x4d;
+/// The tile's flag bytes: water in the low two bits of one, a mark against litter in the other.
+const TILE_WATER: u32 = 0x83;
+const TILE_FLAGS: u32 = 0x85;
+const TILE_NO_LITTER_BIT: u8 = 0x20;
+/// The scenery's virtual rating of a guest type.
+const SCENERY_SLOT_GAWK_RATING: u32 = 0x11c;
 /// Position record words and the building grid pointer.
 const POSITION_RECORD: u32 = 0x214;
 const BUILDING_GRID: u32 = 0x244;
@@ -436,10 +459,100 @@ impl ZTGuest {
     }
 }
 
+/// Where in its tile a dropped piece of trash lands: the guest's position wrapped into the tile, with the height in
+/// `(0, 16]` for a negative one.
+fn trash_offset(x: i32, y: i32, z: i32) -> IVec3 {
+    let height = if z < 0 { z % 16 + 0x10 } else { z % 16 };
+    IVec3::new(x % 64, y % 64, height)
+}
+
+/// The gawking animation for scenery rating the guest's type `rating`.
+fn gawk_object_name(rating: i32) -> &'static str {
+    match rating {
+        i32::MIN..=-1 => "bGawkObject1",
+        6..=10 => "bGawkObject3",
+        11..=15 => "bGawkObject4",
+        16..=25 => "bGawkObject5",
+        26..=100 => "bGawkObject6",
+        _ => "bGawkObject2",
+    }
+}
+
+impl ZTGuest {
+    /// `ZTGuest::getGawkObjectString` (`0x004a6ebd`): constructs at `out` the name of the guest's gawking animation
+    /// for the scenery on its cell. No scenery and no guest type give `bGawkObject2`. Returns `out`.
+    pub fn get_gawk_object_string(self, out: u32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if crate::ztguest::live_support::intercept::get_gawk_object_string(self.0, out) {
+            return out;
+        }
+        let mut name = "bGawkObject2";
+        let scenery = self.get_scenery();
+        let guest_type = self.guest_type();
+        if scenery != 0 && guest_type != 0 {
+            let type_id: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(guest_type, TYPE_SLOT_ID) };
+            let rating: unsafe extern "thiscall" fn(u32, u32) -> i32 = unsafe { virtual_method(scenery, SCENERY_SLOT_GAWK_RATING) };
+            name = gawk_object_name(unsafe { rating(scenery, type_id(guest_type)) });
+        }
+        let first = name.as_ptr() as u32;
+        save_to_memory(out, [0u32; 3]);
+        vanilla_string::construct_range(out, first, first + name.len() as u32);
+        out
+    }
+
+    /// `ZTGuest::throwTrash` (`0x0052da40`): drops a piece of trash on `tile` (`0` for the guest's own) unless the tile
+    /// is water or marked against litter, then takes the trash item off the guest and reports event `0x272f` to the
+    /// guest itself. Returns whether the trash was placed; a failed placement sets the guest's `+0x33d`.
+    ///
+    /// A guest with no tile drops nothing, where vanilla faults.
+    pub fn throw_trash(self, tile: u32) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(answer) = crate::ztguest::live_support::intercept::throw_trash(self.0, tile) {
+            return answer;
+        }
+        let world: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + WORLD_MGR_RVA);
+        if world == 0 {
+            return false;
+        }
+        let tile = if tile != 0 { tile } else { unsafe { get_tile(self.0) } };
+        if tile == 0
+            || get_from_memory::<u8>(tile + TILE_WATER) & 3 != 0
+            || get_from_memory::<u8>(tile + TILE_FLAGS) & TILE_NO_LITTER_BIT != 0
+        {
+            return false;
+        }
+        let trash_type = ztunittype::trash_type() as u32;
+        let [x, y, z]: [i32; 3] = self.read(WORLD_POSITION);
+        let scenery = unsafe { create_scenery(world as *const u32, trash_type as *const u32, 0, tile as *const u32, trash_offset(x, y, z)) };
+        if scenery.is_null() {
+            save_to_memory(self.0 + TRASH_NOT_PLACED, 1u8);
+            return false;
+        }
+        save_to_memory(self.0 + TRASH_NOT_PLACED, 0u8);
+        self.remove_item(TRASH_ITEM_ID);
+        let send: unsafe extern "thiscall" fn(u32, u32, u32, u32, u32, u32, u32) = unsafe { virtual_method(self.0, SLOT_SEND_EVENT) };
+        unsafe { send(self.0, EVENT_TRASH_THROWN, 0, EVENT_TAG, tile, 0, 1) };
+        true
+    }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
-    use openzt_detour::generated::ztguest::{ADD_CHANGES, ADD_ITEM, ADD_VISITED_SITE, CONSUME_ITEM, GET_GAWK_TIME, GET_NEED_ITEM, GET_SCENERY, LEAVING_SHOW, REMOVE_ITEM, SEEN_ATTRACTION, SEEN_HABITAT, SEEN_SHOW};
+    use openzt_detour::generated::ztguest::{
+        ADD_CHANGES, ADD_ITEM, ADD_VISITED_SITE, CONSUME_ITEM, GET_GAWK_OBJECT_STRING, GET_GAWK_TIME, GET_NEED_ITEM, GET_SCENERY, LEAVING_SHOW,
+        REMOVE_ITEM, SEEN_ATTRACTION, SEEN_HABITAT, SEEN_SHOW, THROW_TRASH,
+    };
+
+    #[detour(GET_GAWK_OBJECT_STRING)]
+    unsafe extern "thiscall" fn get_gawk_object_string(this: *const u32, out: *const u32) -> *const u32 {
+        ZTGuest(this as u32).get_gawk_object_string(out as u32) as *const u32
+    }
+
+    #[detour(THROW_TRASH)]
+    unsafe extern "thiscall" fn throw_trash(this: *const u32, tile: *const c_void) -> u32 {
+        u32::from(ZTGuest(this as u32).throw_trash(tile as u32))
+    }
 
     #[detour(ADD_CHANGES)]
     unsafe extern "thiscall" fn add_changes(this: *const u32, changes: *const u32) -> bool {

@@ -119,7 +119,7 @@ pub trait Handlers {
 
 /// The vanilla handlers. A handler this crate has ported is reached through its wrapper address (`hooked()`,
 /// what a vanilla caller would run), so its own deferral to vanilla for faulting inputs still applies; the rest
-/// call the real wrappers.
+/// call the real wrappers. `PlaySetTankF` calls its port directly.
 pub(super) struct VanillaHandlers;
 
 impl Handlers for VanillaHandlers {
@@ -150,10 +150,7 @@ impl Handlers for VanillaHandlers {
                 Handler::HatchF => F_HATCH_F.hooked()(ci, ui) as u32,
                 Handler::EndTrickF => F_END_TRICK_F.hooked()(ci, ui) as u32,
                 Handler::ReturnToBuildingF => F_RETURN_TO_BUILDING_F.hooked()(ci, ui) as u32,
-                Handler::PlaySetTankF => match f_play_set_tank(call, unit, play_set_vanilla) {
-                    Some(result) => result,
-                    None => F_PLAY_SET_TANK_F.original()(ci, unit as *const c_void),
-                },
+                Handler::PlaySetTankF => f_play_set_tank_f(call, unit),
                 Handler::PlayF => F_PLAY_F.hooked()(t, c, u, trailing[0] as i8, trailing[1] as i8) as u32,
                 Handler::SetBaseF => F_SET_BASE_F.hooked()(t, c, u) as u32,
                 Handler::PlayWithBaseF => F_PLAY_WITH_BASE_F.hooked()(t, c, u, trailing[0] as i8, trailing[1] as i8) as u32,

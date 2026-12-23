@@ -6,7 +6,7 @@ use openzt_detour::generated::{
         bfworldmgr::{ADD_ENTITY as BFWORLDMGR_ADD_ENTITY, GET_TYPE as BFWORLDMGR_GET_TYPE, REMOVE_ENTITY as BFWORLDMGR_REMOVE_ENTITY, VERIFY_ENTITY_0 as BFWORLDMGR_VERIFY_ENTITY_0},
         ztshowmgr::GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE, DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4},
-        standalone::{IS_ZOO_GATE, IS_ZOO_WALL, MEMMOVE, OPERATOR_NEW},
+        standalone::{MEMMOVE, OPERATOR_NEW},
         ztfence::{IS_WORTH_FIXING, JUMP_TILE_EDGE as ZTFENCE_JUMP_TILE_EDGE, MAKE_FENCE as ZTFENCE_MAKE_FENCE, MAKE_GATE as ZTFENCE_MAKE_GATE},
         zthabitat::{
             GENERATE_FACES,
@@ -18,7 +18,6 @@ use openzt_detour::generated::{
         ztui_general::GET_MAPVIEW as ZTUI_GENERAL_GET_MAPVIEW,
         ztui_tankmodify::FETCH_VALUES_FROM_TANK as ZTUI_TANKMODIFY_FETCH_VALUES_FROM_TANK,
         ztui_habitatinfo::{ADD_HABITAT as ZTUI_HABITATINFO_ADD_HABITAT, REMOVE_ALL_HABITATS as ZTUI_HABITATINFO_REMOVE_ALL_HABITATS, REMOVE_HABITAT as ZTUI_HABITATINFO_REMOVE_HABITAT},
-        ztvisibilitytesting::TEST_LOS,
         ztworldmgr::{
             PLAY_FROWN_SOUND_1, PLAY_SMILE_SOUND_1,
             GET_BUILDING_LIST as ZTWORLDMGR_GET_BUILDING_LIST, UPDATE_SHOW_ASSOCIATIONS as ZTWORLDMGR_UPDATE_SHOW_ASSOCIATIONS,
@@ -30,6 +29,8 @@ use std::{
 };
 
 use crate::{
+    ztfence::{is_zoo_gate, is_zoo_wall},
+    ztvisibility::test_los,
     bfunit::BFUnit,
     globals::{get_module_base, globals},
     string_registry::load_string_by_id,
@@ -3481,7 +3482,7 @@ impl ZTHabitatMgr {
     /// Ports `ZTHabitatMgr::canSeeHabitatFromBuilding` (`ZTHabitatMgr_canSeeHabitatFromBuilding.c`/`.asm`,
     /// `generated.rs`'s `CAN_SEE_HABITAT_FROM_BUILDING`, `cdecl`) - the previous scoping pass's "genuine
     /// identification blocker" (`FUN_004f2d44`) resolves to `ZTVisibilityTesting::testLOS`
-    /// (`ztvisibilitytesting::TEST_LOS`), confirming that pass's own guess ("likely a line-of-sight
+    /// ([`test_los`]), confirming that pass's own guess ("likely a line-of-sight
     /// raycast/rect-intersection helper") - see `zthabitatmgr-implementation-plan.md`'s "Regeneration
     /// corrections".
     ///
@@ -3532,7 +3533,7 @@ impl ZTHabitatMgr {
         let (near_x, near_y, near_z) = resolve(3);
         let (far_x, far_y, far_z) = resolve(5);
 
-        unsafe { TEST_LOS.original()(near_x << 1, near_y << 1, near_z * 2 + 2, far_x << 1, far_y << 1, far_z * 2 + 2) }
+        u32::from(test_los([near_x << 1, near_y << 1, near_z * 2 + 2], [far_x << 1, far_y << 1, far_z * 2 + 2]))
     }
 
     /// Real vanilla's own combined "reached by [`Self::can_find_path`]'s search-A"/"search-B" bit pair
@@ -4493,9 +4494,9 @@ impl ZTHabitatMgr {
     /// For each tile still marked "in zoo" (`BFTile::isInZoo`), clears its own `0x40` bit at `+0x83` (real
     /// meaning beyond "gates this exact flood-fill" unconfirmed - this is also what makes the walk
     /// self-terminating: a tile visited once never re-passes the `isInZoo` check), then visits every
-    /// cardinal neighbour (`0`/`2`/`4`/`6`) that isn't a zoo gate (`standalone::IS_ZOO_GATE`) and isn't
+    /// cardinal neighbour (`0`/`2`/`4`/`6`) that isn't a zoo gate ([`is_zoo_gate`]) and isn't
     /// blocked by a zoo perimeter wall on either the near tile's own fence slot or the neighbour's own
-    /// reverse-direction slot (`standalone::IS_ZOO_WALL` - **not** [`is_wall`]/
+    /// reverse-direction slot ([`is_zoo_wall`] - **not** [`is_wall`]/
     /// [`RVA_TANK_WALL_TYPE_CHECK_ARG`]'s own `+0x192` "exhibit-fence-passable" flag: `isZooWall` reads the
     /// different, perimeter-specific `+0x190` flag instead, per [`is_wall`]'s own doc comment).
     pub fn fill_zoo_exterior(&self, start_tile_ptr: u32) {
@@ -4517,18 +4518,18 @@ impl ZTHabitatMgr {
                     continue;
                 }
                 let neighbour_entity: u32 = get_from_memory(neighbour_ptr + 0x10);
-                if unsafe { IS_ZOO_GATE.original()(neighbour_entity as *const u32) } {
+                if is_zoo_gate(neighbour_entity) {
                     continue;
                 }
                 let near_tile = get_from_memory::<BFTile>(tile_ptr);
                 let near_fence = ZTHabitat::tile_fence_in_direction(&near_tile, dir_raw);
-                if unsafe { IS_ZOO_WALL.original()(near_fence as *const u32) } {
+                if is_zoo_wall(near_fence) {
                     continue;
                 }
                 let opposite = dir_raw.wrapping_sub(4) & 7;
                 let far_tile = get_from_memory::<BFTile>(neighbour_ptr);
                 let far_fence = ZTHabitat::tile_fence_in_direction(&far_tile, opposite);
-                if unsafe { IS_ZOO_WALL.original()(far_fence as *const u32) } {
+                if is_zoo_wall(far_fence) {
                     continue;
                 }
                 stack.push(neighbour_ptr);

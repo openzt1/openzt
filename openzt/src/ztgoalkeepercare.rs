@@ -25,7 +25,7 @@ use openzt_detour::{
         poolalloc::DEALLOCATE_N_4 as POOL_DEALLOCATE_N_4,
         zoostatus::HEAL_ANIMAL as ZOOSTATUS_HEAL_ANIMAL,
         ztanimal::SET_MAX_HEALTH as ZTANIMAL_SET_MAX_HEALTH,
-        ztgamemgr::{REMOVED_ZOO_DOO as ZTGAMEMGR_REMOVED_ZOO_DOO, SUBTRACT_CASH as ZTGAMEMGR_SUBTRACT_CASH},
+        ztgamemgr::{SUBTRACT_CASH as ZTGAMEMGR_SUBTRACT_CASH},
         ztgoalcleandirt::{
             CHECK_DONE as CLEAN_DIRT_CHECK_DONE, COMPLETE as CLEAN_DIRT_COMPLETE, CONSTRUCTOR as CLEAN_DIRT_CONSTRUCTOR,
             DECIDE as CLEAN_DIRT_DECIDE, GET_TYPE as CLEAN_DIRT_GET_TYPE,
@@ -55,6 +55,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
+    ztgame::mgr::ZTGameMgr,
     bfgoal::BFGoal,
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
@@ -685,7 +686,9 @@ impl CleaningDirtGoal {
             let set_removed = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u8, u8)>(dirt, ENTITY_SET_IS_REMOVED_A8) };
             unsafe { set_removed(dirt, 1, 0) };
             let game_mgr = get_from_memory::<u32>(base() + RVA_GLOBAL_ZTGAMEMGR);
-            unsafe { ZTGAMEMGR_REMOVED_ZOO_DOO.hooked()(game_mgr as *const u32, dirt as *const u32) };
+            if game_mgr != 0 {
+                unsafe { ref_from_memory::<ZTGameMgr>(game_mgr as *const u32) }.removed_zoo_doo(dirt);
+            }
         }
         let habitat = unit_get_habitat(keeper);
         if habitat != 0 {

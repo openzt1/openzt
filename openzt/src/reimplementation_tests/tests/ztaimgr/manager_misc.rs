@@ -2,17 +2,29 @@
 
 use super::*;
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
+use openzt_detour::generated::bfaimgr::F_PLAY_SET;
+use retour::GenericDetour;
+
+type PlaySet = unsafe extern "stdcall" fn(*const i32, *const std::ffi::c_void, i8, u32) -> bool;
+
+/// `(name, unit, child, flag)` of each stubbed `fPlaySet`.
+static STUBBED: Mutex<Vec<(u32, u32, i8, u32)>> = Mutex::new(Vec::new());
+
+unsafe extern "stdcall" fn record_play_set(name: *const i32, unit: *const std::ffi::c_void, child: i8, flag: u32) -> bool {
+    STUBBED.lock().unwrap().push((name as u32, unit as u32, child, flag));
+    true
+}
 
 /// `ZTAIMGR_F_PLAY_SET_TANK`: calls with a parameter count other than two must behave exactly like vanilla (return
 /// `0`, leave the call alone) for every unit kind. With two parameters the port picks the last parameter when
 /// the unit's selector is `4` and the first otherwise, clears the call's result flag and passes the unit; a
 /// non-unit target defers. The play itself is a recording fake, since the real one needs live animation state.
 pub(crate) fn run_ztaimgr_f_play_set_tank_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use crate::ztaimgr::f_play_set_tank;
+    use crate::ztaimgr::{f_play_set_tank, f_play_set_tank_f};
     let test_name = "ZTAIMGR_F_PLAY_SET_TANK";
     let mut failures: Vec<String> = Vec::new();
     let fixture = Fixture::new();
-    let real = unsafe { openzt_detour::generated::ztaimgr::F_PLAY_SET_TANK_F.hooked() };
+    let real = unsafe { openzt_detour::generated::ztaimgr::F_PLAY_SET_TANK_F.vanilla() };
 
     for count in [0usize, 1, 3, 4] {
         let params: Vec<&str> = vec!["tankA"; count];
@@ -57,6 +69,40 @@ pub(crate) fn run_ztaimgr_f_play_set_tank_test(failure_log: &mut Option<std::fs:
     call.raw_mut_flag(0xaa);
     if unsafe { f_play_set_tank(call.ptr() as u32, 0, record) }.is_some() || call.flag() != 0 {
         failures.push("two parameters with a non-unit target should defer after clearing the flag".to_string());
+    }
+
+    // Two parameters through real vanilla and the port, with `fPlaySet` recording what each plays.
+    {
+        let stub = unsafe { GenericDetour::new(F_PLAY_SET.hooked(), record_play_set as PlaySet) };
+        let stub = stub.and_then(|stub| unsafe { stub.enable() }.map(|()| stub));
+        let Ok(_stub) = stub else {
+            failures.push("could not stub fPlaySet".to_string());
+            return finish_test(test_name, failures, failure_log);
+        };
+        let vanilla = unsafe { openzt_detour::generated::ztaimgr::F_PLAY_SET_TANK_F.vanilla() };
+        let mut unit = fixture.entity(Kind::Guest) as *mut u32;
+        unit = unsafe { unit.add(0x258 / 4) };
+        let saved_selector = unsafe { unit.read() };
+        for selector in [4u32, 3, 0] {
+            unsafe { unit.write(selector) };
+            let unit = fixture.entity(Kind::Guest);
+            let call = Call::new("fPlaySetTank", &["first", "second"]);
+            let observe = |port: bool| {
+                call.raw_mut_flag(0xaa);
+                STUBBED.lock().unwrap().clear();
+                let result = if port {
+                    unsafe { f_play_set_tank_f(call.ptr() as u32, unit as u32) }
+                } else {
+                    unsafe { vanilla(call.ptr() as i32, unit as *const std::ffi::c_void) }
+                };
+                (result & 0xff, call.flag(), std::mem::take(&mut *STUBBED.lock().unwrap()))
+            };
+            let (real, ported) = (observe(false), observe(true));
+            if real != ported || real.2.len() != 1 {
+                failures.push(format!("selector {selector}: real {real:x?}, port {ported:x?}"));
+            }
+        }
+        unsafe { unit.write(saved_selector) };
     }
     finish_test(test_name, failures, failure_log)
 }

@@ -250,6 +250,11 @@ pub(super) mod ztaimgr_detours {
         unsafe { f_fly_f(this as u32, call as u32, unit as u32, u32::from(reverse as u8), &FLY_VANILLA) }
     }
 
+    #[detour(F_PLAY_SET_TANK_F)]
+    unsafe extern "stdcall" fn f_play_set_tank_f_detour(call: i32, unit: *const c_void) -> u32 {
+        unsafe { f_play_set_tank_f(call as u32, unit as u32) }
+    }
+
     #[detour(F_PLAY_SET_PROB_F)]
     unsafe extern "stdcall" fn f_play_set_prob_f_detour(call: *const u32, unit: *const u32) -> bool {
         unsafe { f_play_set_prob_f(call as u32, unit as u32, &SET_PROB_VANILLA) }

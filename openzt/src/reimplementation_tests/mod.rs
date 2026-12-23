@@ -225,6 +225,7 @@ pub fn init() {
         crate::msvc_deque::init();
         crate::game_rand::init();
         crate::ztresearch::research_branch_detours::init();
+        crate::ztresearch::research_cheat_reimplementation::init();
         crate::ztworld::mgr::init_detours();
         crate::bfpathfinder::init();
         crate::bfgoal::init();
@@ -236,6 +237,7 @@ pub fn init() {
         crate::sound::init();
         crate::type_setters::init();
         crate::ztcheat::init();
+        crate::ztvisibility::init();
         crate::ztshowscriptmgr::init();
         crate::ztshow::init();
         crate::ztshowstate::init();
@@ -275,6 +277,7 @@ pub fn init() {
         // ztgamemgr_menumusichandler's menu_music_handler_detours::test_real doc comment).
         crate::ztgamemgr_menumusichandler::init();
         crate::ztgame::mgr::init_music_detours();
+        crate::ztgame::mgr::init_zoo_doo_detours();
 
         // Ambients/AmbientsGroup: installs the two classes' five detours (same rationale as the
         // MenuMusicHandler/ZTSoundscape blocks above) so AMBIENTS_DETOURS_ENABLED can assert the wiring

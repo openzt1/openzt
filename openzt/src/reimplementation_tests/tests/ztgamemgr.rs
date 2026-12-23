@@ -637,8 +637,7 @@ pub(crate) fn run_gamemgr_update_sim_test(failure_log: &mut Option<std::fs::File
 /// `set_new_game_defaults`, then proptests
 /// `addCash`/`subtractCash`/`getDate`/`isGameDate`/`isRealWorldDate`/`timeAgo`/`hoursAgo`/
 /// `animalTimeAgo`/`peopleTimeAgo`/`overrideNewGameDefaults` real `.original()` vs the reimplemented
-/// methods. `removedZooDoo` itself is not ported/detoured - see `ztgamemgr.rs`'s module doc comment
-/// for why - so there's no test for it here.
+/// methods. `removedZooDoo` is covered by `GAME_QUERIES_ZOO_DOO_LIVE`.
 ///
 /// `addCash`/`subtractCash` mutate `cash`, so both sides are reseeded to the same generated `cash`
 /// value (`set_cash`) before each call and compared via `normalize_cash_bits` (NaN-safe, see that

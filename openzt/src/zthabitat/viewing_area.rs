@@ -20,7 +20,7 @@ use crate::util::function_at;
 use openzt_detour::generated::{
     ztviewingarea::{
         ADD_TILE, CLEAR_TILE_OF_VA, CONSTRUCTOR, CREATE_OA, DESTRUCTOR, GET_EWEXTENT, GET_NSEXTENT, HAS_OA, RECALCULATE_CHARACTERISTICS, REMOVE_TILE,
-        UPDATE_AMBIENTS,
+        GET_SPECIES_LIST, UPDATE_AMBIENTS,
     },
     
     poolalloc::{
@@ -29,7 +29,6 @@ use openzt_detour::generated::{
     },
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztobservablearea::{ADD_TILE as ZTOBSERVABLEAREA_ADD_TILE, RECALCULATE_CHARACTERISTICS as ZTOBSERVABLEAREA_RECALCULATE_OA},
-    ztvisibilitytesting::TEST_LOS,
 };
 use glam::IVec3;
 use openzt_detour_macro::detour_mod;
@@ -39,7 +38,9 @@ use super::support::{call_vtable_slot_with_ptr_ret_bool, free_event_vector_buffe
 use super::habitat::ZTHabitat;
 use crate::ambients::Ambients;
 use crate::globals::{get_module_base, globals};
-use crate::util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory};
+use crate::std_vectors;
+use crate::util::{get_from_memory, ref_from_memory, save_to_memory};
+use crate::ztvisibility::test_los;
 use crate::vanilla_vector::{erase_element, push_word};
 
 const OFFSET_OA_TILES_BEGIN: u32 = 0x04;
@@ -206,7 +207,7 @@ fn is_observable(viewing_tile: u32, habitat_tile: u32) -> bool {
     let (ax, ay) = tile_pos(viewing_tile);
     let (bx, by) = tile_pos(habitat_tile);
     let (az, bz) = (get_from_memory::<i32>(viewing_tile + TILE_OFFSET_Z), get_from_memory::<i32>(habitat_tile + TILE_OFFSET_Z));
-    low_byte_bool(unsafe { TEST_LOS.original()(ax << 1, ay << 1, az * 2 + 2, bx << 1, by << 1, bz * 2 + 2) })
+    test_los([ax << 1, ay << 1, az * 2 + 2], [bx << 1, by << 1, bz * 2 + 2])
 }
 
 /// Reimplementation of `ZTObservableArea::addTile` (`0x004f3b00`, `this` = the embedded observable area):
@@ -513,6 +514,23 @@ pub fn recalculate_characteristics(viewing_area: u32) {
     recalculate_observable_area(viewing_area + OFFSET_OBSERVABLE_AREA);
 }
 
+/// `ZTObservableArea::getSpeciesList` (`0x0042e909`): recalculates the observable area if dirty, then constructs at `out`
+/// a copy of its species ids. Returns `out`.
+pub fn observable_area_species_list(observable_area: u32, out: u32) -> u32 {
+    if get_from_memory::<u8>(observable_area + OA_DIRTY_CHARACTERISTICS) != 0 {
+        recalculate_observable_area(observable_area);
+    }
+    let begin = get_from_memory::<u32>(observable_area + OA_SPECIES_IDS);
+    let count = (get_from_memory::<u32>(observable_area + OA_SPECIES_IDS + 4).wrapping_sub(begin) as i32 >> 2) as u32;
+    std_vectors::reserve_empty(out, count, 4);
+    let buffer = get_from_memory::<u32>(out);
+    for index in 0..count {
+        save_to_memory(buffer + index * 4, get_from_memory::<u32>(begin + index * 4));
+    }
+    save_to_memory(out + 4, buffer.wrapping_add(count * 4));
+    out
+}
+
 /// Reimplementation of `ZTViewingArea::hasOA` (`0x0043aac6`): recalculates if dirty, then reports whether
 /// the observable-area tile vector holds at least one entry.
 pub fn has_oa(viewing_area: u32) -> bool {
@@ -693,6 +711,11 @@ mod viewing_area_detours {
     #[detour(CLEAR_TILE_OF_VA)]
     unsafe extern "thiscall" fn clear_tile_of_va_detour(this: *const u32, tile: i32) {
         clear_tile_of_va(this as u32, tile as u32);
+    }
+
+    #[detour(GET_SPECIES_LIST)]
+    unsafe extern "thiscall" fn get_species_list_detour(this: *const u32, out: *const std::ffi::c_void) -> *const std::ffi::c_void {
+        observable_area_species_list(this as u32, out as u32) as *const std::ffi::c_void
     }
 
     #[detour(ADD_TILE)]

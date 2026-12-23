@@ -153,6 +153,14 @@ pub(crate) fn set_available(id: i32, available: u32) {
     });
 }
 
+/// Makes every entity type available, as the force research cheat ends.
+pub(crate) fn make_all_types_available() {
+    for_each_type(|entity_type| {
+        let method = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(entity_type, type_slots::SET_AVAILABLE) };
+        unsafe { method(entity_type, 1) };
+    });
+}
+
 /// `setTrickAvailable` (`0x0059b60a`): makes trick `trick` available on every unit type whose id is `id`.
 pub(crate) fn set_trick_available(id: i32, trick: u32) -> bool {
     let mut found = false;

@@ -2,7 +2,8 @@ use std::fmt;
 
 use openzt_detour::generated::{standalone, ztresearchmgr};
 
-use crate::globals::get_module_base;
+use crate::globals::{get_module_base, globals};
+use crate::type_setters::make_all_types_available;
 use crate::util::{get_from_memory, ref_from_memory, ZTArray};
 use crate::write_live;
 use crate::ztresearch::models::{ZTResearchBranch, ZTResearchCategory, ZTResearchProgram};
@@ -320,13 +321,15 @@ impl fmt::Display for ZTResearchMgr {
     }
 }
 
-/// Calls the vanilla standalone `forceResearch` cheat-console function - the one the in-game
-/// "force research" cheat actually triggers, per `private/resources/decompiles/_forceResearch.c`. It calls
-/// `ZTResearchMgr::forceResearch(GLOBAL_ZTResearchMgr, false)` (the `continue_program` flag is
-/// hardcoded `false` here - use `ZTResearchMgr::force_research` directly if you need `true`) and
-/// then notifies every `ZTWorldMgr` entity of the change, so the world/UI actually refreshes; plain
-/// `ZTResearchMgr::force_research` alone does not do that last step. Takes no arguments and needs no
-/// `ZTResearchMgr` reference - it looks up the global instance itself.
+/// `forceResearch` (`0x0047ebd4`), what the in-game "force research" cheat runs: completes every program of the global
+/// research manager ([`ZTResearchMgr::force_research`] with `continue_program` false), then makes every entity type
+/// available, which `force_research` alone does not.
+///
+/// Without a research manager only the types change, where vanilla faults.
 pub fn force_research_cheat() {
-    unsafe { standalone::FORCE_RESEARCH.original()() }
+    let manager = globals().ztresearchmgr_ptr();
+    if !manager.is_null() {
+        unsafe { ref_from_memory::<ZTResearchMgr>(manager as *const u32) }.force_research(false);
+    }
+    make_all_types_available();
 }

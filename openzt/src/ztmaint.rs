@@ -25,8 +25,8 @@ use openzt_detour::generated::{
     ztguest::F_ROUTINE,
     zthabitat::GET_NUM_ANIMALS_0 as ZTHABITAT_GET_NUM_ANIMALS,
     ztmaint::{
-        CONSTRUCTOR, FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, INIT_STATUS_VARS, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE, LOAD,
-        REMOVE_FROM_MAP, SAVE, SET_NEW_TASK, UPDATE, UPDATE_GOALS,
+        CONSTRUCTOR, FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, GET_FENCE_LIST, INIT_STATUS_VARS, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED,
+        IS_TASK_AVAILABLE, LOAD, REMOVE_FROM_MAP, SAVE, SET_NEW_TASK, TRASH_IN_TILE, UPDATE, UPDATE_GOALS,
     },
     ztmainttaskpool::{CLEAR, GET_EVENTS, LISTEN},
 };
@@ -39,7 +39,7 @@ use crate::{
     bfunit::BFUnit,
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, save_to_memory},
-    vanilla_list, vanilla_string,
+    vanilla_list, vanilla_rbtree, vanilla_string,
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_3, read_field, unit_offsets, write_field},
     ztmegatilemgr::entity_type_matches,
     ztscenerysubtypes::FOOD_TAG_RVA,
@@ -145,6 +145,10 @@ mod globals_rva {
     pub const COG_GOAL_ARG: u32 = 0x0023_9360;
     /// `CAST_ZTFence`.
     pub const FENCE_TAG: u32 = 0x0023_8660;
+    /// `CAST_ZTBuilding`.
+    pub const BUILDING_TAG: u32 = 0x0023_8680;
+    /// Value is the head node of the `map<int, ZTMaint*>` of fences queued for repair.
+    pub const FENCE_QUEUE: u32 = 0x0024_1870;
 }
 
 /// Edge slots of a tile: the fence entities on its four edges at `+0x14 + (direction / 2) * 4`.
@@ -701,6 +705,73 @@ impl ZTMaint {
     }
 }
 
+/// `ZTBuilding`'s trash count.
+const BUILDING_TRASH_OFFSET: u32 = 0x19c;
+
+/// `ZTMaint::trashInTile` (`0x0052d2b8`): the trash held by the buildings on `tile`'s four quarter cells.
+///
+/// `0` for a null tile, where vanilla faults.
+pub fn trash_in_tile(tile: u32) -> i32 {
+    if tile == 0 {
+        return 0;
+    }
+    (0..4).fold(0i32, |total, quarter| {
+        let entity: u32 = get_from_memory(tile + 4 + quarter * 4);
+        if entity != 0 && unsafe { entity_type_matches(entity, globals_rva::BUILDING_TAG) } {
+            total.wrapping_add(get_from_memory::<i32>(entity + BUILDING_TRASH_OFFSET))
+        } else {
+            total
+        }
+    })
+}
+
+/// A fence repair queue key as `(tile x, tile y, edge direction)`.
+fn fence_queue_key(key: i32) -> (i32, i32, i32) {
+    const SPAN: i32 = 0x25990;
+    let column = key / SPAN;
+    let row = ((key % SPAN) >> 4) & 0x7fff;
+    let edge = key.wrapping_sub(column.wrapping_mul(0x2599).wrapping_add(row).wrapping_mul(16));
+    (column / 64, row / 64, edge)
+}
+
+/// `ZTMaint::getFenceList` (`0x0060c122`): constructs at `out` a vector of the fences queued for repair that no
+/// worker has claimed, in queue order. Returns `out`.
+///
+/// A queued edge off the map or with no tile is skipped, where vanilla faults.
+pub fn get_fence_list(out: u32) -> u32 {
+    #[cfg(feature = "reimplementation-tests")]
+    if let Some(hook) = *live_support::intercept::GET_FENCE_LIST.lock().unwrap() {
+        hook(out);
+        return out;
+    }
+    let mut fences = Vec::new();
+    let world: u32 = get_from_memory(base() + globals_rva::WORLD_MGR);
+    let queue: u32 = get_from_memory(base() + globals_rva::FENCE_QUEUE);
+    if world != 0 && queue != 0 {
+        for node in vanilla_rbtree::walk_nodes(queue) {
+            if get_from_memory::<u32>(node + 0x14) != 0 {
+                continue;
+            }
+            let (x, y, edge) = fence_queue_key(get_from_memory(node + 0x10));
+            let tile = bfmap::get_tile_at(world + 8, x, y);
+            if tile == 0 || edge == -1 {
+                continue;
+            }
+            let fence: u32 = get_from_memory(tile.wrapping_add(TILE_EDGE_SLOTS_OFFSET).wrapping_add(((edge / 2) * 4) as u32));
+            if fence != 0 && unsafe { entity_type_matches(fence, globals_rva::FENCE_TAG) } {
+                fences.push(fence);
+            }
+        }
+    }
+    std_vectors::reserve_empty(out, fences.len() as u32, 4);
+    let begin: u32 = get_from_memory(out);
+    for (index, fence) in fences.iter().enumerate() {
+        save_to_memory(begin + index as u32 * 4, *fence);
+    }
+    save_to_memory(out + 4, begin.wrapping_add(fences.len() as u32 * 4));
+    out
+}
+
 /// `ZTMaint::findFenceToFixOnTile` (`0x004a1f99`): of the fences on `tile`'s four edges (read from the tile and from
 /// the neighbour on the far side, so each shared edge is looked at from both sides), the one worth fixing with the
 /// least wear. Returns the direction it was found in (`0xffffffff` when none) and stores the wear at `*out_wear`
@@ -947,6 +1018,16 @@ mod maint_detours {
         ZTMaint(this as u32).load(file, version)
     }
 
+    #[detour(TRASH_IN_TILE)]
+    unsafe extern "cdecl" fn trash_in_tile(tile: *const u32) -> i32 {
+        super::trash_in_tile(tile as u32)
+    }
+
+    #[detour(GET_FENCE_LIST)]
+    unsafe extern "cdecl" fn get_fence_list(out: *const c_void) -> *const c_void {
+        super::get_fence_list(out as u32) as *const c_void
+    }
+
     #[detour(FIND_FENCE_TO_FIX_ON_TILE)]
     unsafe extern "stdcall" fn find_fence_to_fix_on_tile(tile: *const u32, out_wear: *const i32) -> u32 {
         super::find_fence_to_fix_on_tile(tile as u32, out_wear as u32)
@@ -1122,5 +1203,20 @@ pub(crate) mod live_support {
         pub static IS_TARGETED: Mutex<Option<fn(u32, u32) -> Option<bool>>> = Mutex::new(None);
         pub static IS_MATCHING_ENTITY_IN_WORLD: Mutex<Option<fn(u32, u32, u32) -> Option<bool>>> = Mutex::new(None);
         pub static FIND_CLOSEST_ENTITY: Mutex<Option<fn(u32, u32, u32, bool, u32) -> Option<u32>>> = Mutex::new(None);
+        /// Fills the out vector in place of [`crate::ztmaint::get_fence_list`].
+        pub static GET_FENCE_LIST: Mutex<Option<fn(u32)>> = Mutex::new(None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fence_queue_key;
+
+    #[test]
+    fn fence_queue_key_splits_column_row_and_edge() {
+        let key = |x: i32, y: i32, edge: i32| (x * 64) * 0x25990 + (y * 64) * 16 + edge;
+        for (x, y, edge) in [(0, 0, 0), (1, 2, 4), (63, 63, 6), (17, 0, 2)] {
+            assert_eq!(fence_queue_key(key(x, y, edge)), (x, y, edge));
+        }
     }
 }

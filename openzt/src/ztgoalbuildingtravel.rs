@@ -12,7 +12,6 @@
 use crate::game_rand::next as lcg_next;
 use openzt_detour::{
     generated::{
-        standalone::VIEW_NEARBY_EXHIBIT as STANDALONE_VIEW_NEARBY_EXHIBIT,
         ztgoalbuildingentrance::{
             CHECK_DONE as ENTRANCE_CHECK_DONE, COMPLETE as ENTRANCE_COMPLETE, CONSTRUCTOR as ENTRANCE_CONSTRUCTOR, DECIDE as ENTRANCE_DECIDE,
             GET_TYPE as ENTRANCE_GET_TYPE,
@@ -38,7 +37,7 @@ use crate::{
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
     vanilla_string::{object_bytes, VanillaString},
     ztbuilding::ZTBuilding,
-    ztguest::ZTGuest,
+    ztguest::{view_nearby_exhibit, ZTGuest},
     ztunit::ZTUnit,
 };
 
@@ -554,7 +553,7 @@ impl BuildingTravelGoal {
         }
 
         if self.read::<u8>(goal_offsets::RETURN_VIEWS_EXHIBITS) != 0 {
-            unsafe { STANDALONE_VIEW_NEARBY_EXHIBIT.original()(self.typed_unit() as *const u32) };
+            view_nearby_exhibit(self.typed_unit());
         }
     }
 

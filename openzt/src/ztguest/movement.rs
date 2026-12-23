@@ -16,7 +16,7 @@ use openzt_detour::generated::{
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztguest::{
         ADD_ITEM, ADD_TRASH, DROP, FENCES_OK, FIND_NEARBY_NEED_SATISFIER, FIND_PLACE_TO_SIT, FIND_TRASH_CAN, F_GUEST_THOUGHT, GET_TERRAIN_COST, GOTO_NEARBY_NEED,
-        IN_GRANDSTAND, IS_NEED_SATISFIER, IS_PRESSING_NEED_SATISFIER, PICK_RANDOM_DEST, THROW_TRASH, TILE_FILTER, TRIGGER_GRANDSTAND_ESCAPE_0, TRIGGER_GRANDSTAND_ESCAPE_1,
+        IN_GRANDSTAND, IS_NEED_SATISFIER, IS_PRESSING_NEED_SATISFIER, PICK_RANDOM_DEST, TILE_FILTER, TRIGGER_GRANDSTAND_ESCAPE_0, TRIGGER_GRANDSTAND_ESCAPE_1,
     },
     zthabitat::GET_GATE_TILE_PASS_OUT,
     ztworldmgr::{GET_BUILDING_LIST, REMOVE_FROM_MEMBER_LISTS, SATISFIES},
@@ -254,10 +254,6 @@ impl ZTGuest {
         call_slot_1(self.0, movement_slots::GO_TO_TILE, tile);
         self.take_building_position(building);
         crate::ztunit::ZTUnit(self.0).update_building_tiles(flag)
-    }
-
-    fn throw_trash(self) {
-        unsafe { THROW_TRASH.hooked()(self.0 as *const u32, std::ptr::null()) };
     }
 
     /// `ZTGuest::getTerrainCost` (`0x0043a8fb`): the pathfinder's cost of stepping onto `tile`. The guest's own tile
@@ -544,7 +540,7 @@ impl ZTGuest {
         let (found, target) = self.run_satisfier_search(nearest, need_names::TRASH);
         if !found {
             if !nearest {
-                self.throw_trash();
+                self.throw_trash(0);
             }
             self.abandon_search();
             return false;
@@ -553,7 +549,7 @@ impl ZTGuest {
             if ZTBuilding(target).type_state() < TRASH_TARGET_RANGE {
                 return true;
             }
-            self.throw_trash();
+            self.throw_trash(0);
             self.abandon_search();
             return false;
         }
@@ -562,7 +558,7 @@ impl ZTGuest {
         }
         if !self.commit_to_building(target, nearest) {
             if !nearest {
-                self.throw_trash();
+                self.throw_trash(0);
             }
             self.abandon_search();
             return false;

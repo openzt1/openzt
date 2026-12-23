@@ -17,7 +17,7 @@ use openzt_detour::generated::ztshowinfo::{
     CONSTRUCTOR_0, CONSTRUCTOR_1, CREATE_DEFAULT_SCRIPT, DESTRUCTOR_0, DESTRUCTOR_1, ENTER_NEW_MONTH, GATHER_UNITS, GET_EVENTS, GET_NUM_UNITS, GET_SCHEDULED_SHOW_KEEPER_TYPE,
     GET_SCHEDULED_SHOW_SCRIPT, GET_SHOW_UNIT_LIST, HAS_KEEPER, INCREMENT_ATTENDANCE, INCREMENT_RECEIPTS, IS_READY, IS_STARTED,
     IS_STOPPED, LISTEN, LOAD, NEEDS_KEEPER, RECALCULATE_SCHEDULE, REMOVE_SHOW, REMOVE_UNIT, SAVE, SEND_EVENT, SET_SHOW_FREQUENCY,
-    SET_SHOW_INFO_ID, UPDATE, UPDATE_FROM_LOAD,
+    SET_SHOW_INFO_ID, UPDATE, UPDATE_FROM_LOAD, VALIDATE_TRICK,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -228,6 +228,11 @@ mod detours {
     #[detour(CHECK_PENDING_SCRIPTS)]
     unsafe extern "thiscall" fn check_pending_scripts_detour(this: *const u32) {
         check_pending_scripts(this as u32);
+    }
+
+    #[detour(VALIDATE_TRICK)]
+    unsafe extern "thiscall" fn validate_trick_detour(this: *const u32, item: *const u32) -> u32 {
+        u32::from(validate_trick(this as u32, item as u32))
     }
 
     #[detour(ADD_SCRIPT)]

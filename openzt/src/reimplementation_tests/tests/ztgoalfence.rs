@@ -6,13 +6,10 @@
 //! each pole sees the same answers; fence wear is set per case and restored afterwards.
 
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
-use std::{ffi::c_void, sync::Mutex};
-
-use retour::GenericDetour;
+use std::sync::Mutex;
 
 use openzt_detour::generated::{
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
-    ztmaint::GET_FENCE_LIST,
     ztgoalfixfence::{
         CHECK_DONE as FIX_FENCE_CHECK_DONE, COMPLETE as FIX_FENCE_COMPLETE, CONSTRUCTOR as FIX_FENCE_CONSTRUCTOR,
         FIX_FENCE as FIX_FENCE_FIX_FENCE, GET_TYPE as FIX_FENCE_GET_TYPE, INIT as FIX_FENCE_INIT,
@@ -121,7 +118,7 @@ static FENCE_LIST: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 /// Stand-in for `ZTMaint::getFenceList`: a vector `{begin, end, capacity}` from vanilla's pool allocator, capacity
 /// rounded to whole 8-byte pool blocks so the caller's pool deallocation returns it to the right size class.
-unsafe extern "cdecl" fn stub_get_fence_list(out: *const c_void) -> *const c_void {
+fn stub_get_fence_list(out: u32) {
     let fences = FENCE_LIST.lock().unwrap().clone();
     let count = fences.len() as u32;
     let capacity_words = (count + 1) & !1;
@@ -129,33 +126,24 @@ unsafe extern "cdecl" fn stub_get_fence_list(out: *const c_void) -> *const c_voi
     for (i, fence) in fences.iter().enumerate() {
         save_to_memory(begin + i as u32 * 4, *fence);
     }
-    save_to_memory(out as u32, begin);
-    save_to_memory(out as u32 + 4, begin + count * 4);
-    save_to_memory(out as u32 + 8, begin + capacity_words * 4);
-    out
+    save_to_memory(out, begin);
+    save_to_memory(out + 4, begin + count * 4);
+    save_to_memory(out + 8, begin + capacity_words * 4);
 }
 
-struct FenceListStub {
-    _detour: GenericDetour<unsafe extern "cdecl" fn(*const c_void) -> *const c_void>,
-}
+struct FenceListStub;
 
 impl FenceListStub {
     fn install(fences: Vec<u32>) -> Self {
         *FENCE_LIST.lock().unwrap() = fences;
-        let detour = unsafe {
-            GenericDetour::new(
-                GET_FENCE_LIST.hooked(),
-                stub_get_fence_list as unsafe extern "cdecl" fn(*const c_void) -> *const c_void,
-            )
-        }
-        .unwrap();
-        unsafe { detour.enable().unwrap() };
-        Self { _detour: detour }
+        *ztmaint_intercept::GET_FENCE_LIST.lock().unwrap() = Some(stub_get_fence_list);
+        Self
     }
 }
 
 impl Drop for FenceListStub {
     fn drop(&mut self) {
+        *ztmaint_intercept::GET_FENCE_LIST.lock().unwrap() = None;
         FENCE_LIST.lock().unwrap().clear();
     }
 }

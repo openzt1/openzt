@@ -2279,8 +2279,7 @@ impl ZooStatus {
     /// unblocked once `GLOBAL_BFUIMgr`'s address was resolved and, for `fGrantDonation`, once a further
     /// regen resolved `FUN_0040f103` as `msvc_std::RAND` - see [`Self::f_grant_donation`]'s own doc
     /// comment for both). `financeChecks` walks `ZTWorldMgr::getBuildingList`'s freelist-backed building list via a real
-    /// vanilla `std::string` tag construction, the pattern that made `removedZooDoo` "too much unverified surface for a
-    /// single pass". Calling `financeChecks` through its real, un-detoured address against this live,
+    /// vanilla `std::string` tag construction. Calling `financeChecks` through its real, un-detoured address against this live,
     /// vanilla-layout-compatible struct is always safe (same call-through convention as `override`/`save`/`load`'s
     /// migration paths elsewhere in this module) - this is a documented, deliberate deferral, not an oversight.
     pub fn update(&self, delta: i32) {

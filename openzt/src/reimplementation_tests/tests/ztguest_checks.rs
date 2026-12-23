@@ -22,7 +22,7 @@ use openzt_detour::{
     ztguest::{
         CHECK_LEAVE_ZOO, CHECK_PREDATOR, DO_BATHROOM_CHECK, DO_BUY_SOUVENIR_CHECK, DO_CHASE_CHECK, DO_CONDITIONALS, DO_ENERGY_CHECK, DO_ENVIRONMENT_EFFECT_CHECK,
         DO_HUNGER_CHECK, DO_LEAVE_ZOO_CHECK, DO_THIRSTY_CHECK, DO_TRASH_CHECK, LEAVE_OK,
-        PICK_RANDOM_BUILDING_OF_TYPE, THROW_TRASH, UPDATE_STATUS_VARIABLES,
+        PICK_RANDOM_BUILDING_OF_TYPE, UPDATE_STATUS_VARIABLES,
     },
     zthabitat::GET_ALL_ANIMALS,
     ztui_guestinfo::SET_GUEST_VISIBLE,
@@ -376,6 +376,18 @@ fn scripted_pick_random_building(name: u32, out: u32) -> bool {
     true
 }
 
+fn scripted_throw_trash(_guest: u32, tile: u32) -> Option<bool> {
+    if scripted() {
+        record(format!("throwTrash {tile}"));
+        Some(true)
+    } else if SANDBOX.load(Ordering::SeqCst) {
+        SANDBOX_LOG.lock().unwrap().push(format!("throwTrash {tile}"));
+        Some(true)
+    } else {
+        None
+    }
+}
+
 #[openzt_detour_macro::detour_mod]
 mod check_hooks {
     use super::*;
@@ -384,19 +396,6 @@ mod check_hooks {
     unsafe extern "stdcall" fn pick(name: *const i32, out: *const i32) {
         if !scripted_pick_random_building(name as u32, out as u32) {
             unsafe { PICK_RANDOM_BUILDING_OF_TYPE_DETOUR.call(name, out) }
-        }
-    }
-
-    #[detour(THROW_TRASH)]
-    unsafe extern "thiscall" fn throw_trash(this: *const u32, arg: *const std::ffi::c_void) -> u32 {
-        if scripted() {
-            record(format!("throwTrash {}", arg as u32));
-            1
-        } else if SANDBOX.load(Ordering::SeqCst) {
-            SANDBOX_LOG.lock().unwrap().push(format!("throwTrash {}", arg as u32));
-            1
-        } else {
-            unsafe { THROW_TRASH_DETOUR.call(this, arg) }
         }
     }
 
@@ -588,6 +587,7 @@ pub(super) fn install_hooks() -> Result<(), String> {
         *live_support::check_overrides::FIND_ANIMAL.lock().unwrap() = Some(scripted_find_animal);
         *live_support::check_overrides::CROWD_DENSITY.lock().unwrap() = Some(scripted_crowd_density);
         *live_support::check_overrides::PICK_RANDOM_BUILDING.lock().unwrap() = Some(scripted_pick_random_building);
+        *live_support::intercept::THROW_TRASH.lock().unwrap() = Some(scripted_throw_trash);
         *crate::ztunit::live_support::on_water_override::HOOK.lock().unwrap() = Some(scripted_on_water);
         *crate::bfunit::live_support::intercept::GET_PATH_TO_TILE.lock().unwrap() = Some(scripted_get_path);
         *crate::bfunit::live_support::intercept::GO_TO_DEST_MOVING.lock().unwrap() = Some(scripted_go_to_dest_moving);

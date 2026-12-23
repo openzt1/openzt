@@ -6,7 +6,7 @@ use openzt_detour::generated::{
     standalone::CREATE_ZTGAME_MGR,
     ztgamemgr::{
         ADD_CASH, ANIMAL_TIME_AGO, DESTRUCTOR_0, DESTRUCTOR_1, GET_DATE, HOURS_AGO, IS_GAME_DATE, IS_REAL_WORLD_DATE, LOAD,
-        OVERRIDE_NEW_GAME_DEFAULTS, PEOPLE_TIME_AGO, SAVE, SET_NEW_GAME_DEFAULTS, START, START_MENU_MUSIC_FADE_2, STOP, SUBTRACT_CASH, TIME_AGO, UPDATE,
+        OVERRIDE_NEW_GAME_DEFAULTS, PEOPLE_TIME_AGO, REMOVED_ZOO_DOO, SAVE, SET_NEW_GAME_DEFAULTS, START, START_MENU_MUSIC_FADE_2, STOP, SUBTRACT_CASH, TIME_AGO, UPDATE,
         UPDATE_SIM,
     },
 };
@@ -63,6 +63,7 @@ pub fn init() {
     });
 
     init_music_detours();
+    init_zoo_doo_detours();
 
     if let Err(e) = unsafe { gamemgr_lifecycle_detours::init_detours() } {
         error!("Failed to initialise ZTGameMgr lifecycle detours: {e:?}");
@@ -81,6 +82,24 @@ pub fn init() {
 pub fn init_music_detours() {
     if let Err(e) = unsafe { gamemgr_music_detours::init_detours() } {
         error!("Failed to initialise ZTGameMgr menu music detour: {e:?}");
+    }
+}
+
+/// Installs the `removedZooDoo` detour. Separate from [`init`] because the battery installs it without the finance
+/// detours.
+pub fn init_zoo_doo_detours() {
+    if let Err(e) = unsafe { gamemgr_zoo_doo_detours::init_detours() } {
+        error!("Failed to initialise ZTGameMgr removedZooDoo detour: {e:?}");
+    }
+}
+
+#[detour_mod]
+mod gamemgr_zoo_doo_detours {
+    use super::*;
+
+    #[detour(REMOVED_ZOO_DOO)]
+    unsafe extern "thiscall" fn removed_zoo_doo(this: *const u32, dung: *const u32) {
+        unsafe { ref_from_memory::<ZTGameMgr>(this) }.removed_zoo_doo(dung as u32);
     }
 }
 
@@ -285,6 +304,13 @@ mod gamemgr_allocator_detours {
 pub mod live_support {
     use super::*;
     use openzt_detour::generated::standalone::OPERATOR_DELETE;
+
+    /// Replaces [`ZTGameMgr::removed_zoo_doo`] as `(game_mgr, dung)`.
+    pub(crate) static REMOVED_ZOO_DOO: std::sync::Mutex<Option<fn(u32, u32)>> = std::sync::Mutex::new(None);
+
+    pub(crate) fn zoo_doo_detour_status() -> Vec<(&'static str, bool)> {
+        gamemgr_zoo_doo_detours::status()
+    }
 
     pub(crate) fn music_detour_status() -> Vec<(&'static str, bool)> {
         gamemgr_music_detours::status()

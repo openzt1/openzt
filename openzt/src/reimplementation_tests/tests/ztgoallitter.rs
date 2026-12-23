@@ -11,7 +11,6 @@ use std::sync::Mutex;
 use openzt_detour::{
     generated::{
         standalone::OPERATOR_NEW,
-        ztgamemgr::REMOVED_ZOO_DOO as ZTGAMEMGR_REMOVED_ZOO_DOO,
         ztgoalbagdoo::{
             CHECK_DONE as BAGDOO_CHECK_DONE, COMPLETE as BAGDOO_COMPLETE, CONSTRUCTOR as BAGDOO_CONSTRUCTOR,
             GET_TYPE as BAGDOO_GET_TYPE, INIT as BAGDOO_INIT, REMOVE_ZOODOO as BAGDOO_REMOVE_ZOODOO,
@@ -28,10 +27,9 @@ use openzt_detour::{
         ztunittype::GET_DINO_DIRT_TYPE as ZTUNITTYPE_GET_DINO_DIRT_TYPE,
     },
 };
-use retour::GenericDetour;
-
 use crate::{
     bfentity::set_bs_override,
+    ztgame::mgr::live_support::REMOVED_ZOO_DOO,
     bfgoal::BFGOAL_VTABLE_RVA,
     bfunit::live_support::intercept as bfunit_intercept,
     globals::get_module_base,
@@ -279,10 +277,10 @@ fn intercept_find_closest_entity(
     Some(res)
 }
 
-unsafe extern "thiscall" fn stub_removed_zoo_doo(this: *const u32, ent: *const u32) {
+fn stub_removed_zoo_doo(this: u32, ent: u32) {
     let mut g = FAKE.lock().unwrap();
-    if this as u32 == g.active_game_mgr {
-        g.calls.push(format!("removedZooDoo({:#x})", ent as u32));
+    if this == g.active_game_mgr {
+        g.calls.push(format!("removedZooDoo({ent:#x})"));
     }
 }
 
@@ -398,9 +396,7 @@ impl Drop for FakeWorld {
     }
 }
 
-struct InterceptGuard {
-    d_removed_doo: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32)>,
-}
+struct InterceptGuard;
 
 impl InterceptGuard {
     fn install() -> Self {
@@ -414,20 +410,16 @@ impl InterceptGuard {
         *set_bs_override::HOOK.lock().unwrap() = Some(intercept_set_bs);
         *ztworldmgr_intercept::SATISFIES.lock().unwrap() = Some(stub_satisfies);
 
-        let d_removed_doo = unsafe {
-            let d = GenericDetour::new(ZTGAMEMGR_REMOVED_ZOO_DOO.original(), stub_removed_zoo_doo).unwrap();
-            d.enable().unwrap();
-            d
-        };
+        *REMOVED_ZOO_DOO.lock().unwrap() = Some(stub_removed_zoo_doo);
 
-        Self { d_removed_doo }
+        Self
     }
 }
 
 impl Drop for InterceptGuard {
     fn drop(&mut self) {
         *ztworldmgr_intercept::SATISFIES.lock().unwrap() = None;
-        let _ = unsafe { self.d_removed_doo.disable() };
+        *REMOVED_ZOO_DOO.lock().unwrap() = None;
         *bfunit_intercept::GET_PATH_TO_TILE.lock().unwrap() = None;
         *bfunit_intercept::GO_TO_DEST_SUB.lock().unwrap() = None;
         *ztmaint_intercept::FINISH_TASK.lock().unwrap() = None;

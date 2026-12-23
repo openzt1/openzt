@@ -63,16 +63,11 @@
 //!   exactly the cross-allocator/invalid-dereference hazard CLAUDE.md warns about, for a branch with no
 //!   real-world reachability. This module just returns `0` for that case instead (see
 //!   [`copy_list_to_script`]'s own doc comment).
-//! - **`ZTShowInfo::validateTrick`'s second half** (a `ZTWorldMgr::getBuildingList` walk gating a
-//!   trick's building requirement) is real, un-detoured vanilla code already safe to call through
-//!   wherever it's handed a *real* `ZTShowScriptItem*` (both halves of `fillTrickLists`' UI-populate
-//!   loop, and `updateAvailableTrickList`, all do exactly this). `fillTrickLists`' second half is the
-//!   one exception: vanilla calls it against `ZTShowScript::getItem`'s return value - i.e. an item that
-//!   lives in *this crate's* store, which has no real, byte-compatible memory representation to hand a
-//!   real vanilla function. This module substitutes the corresponding real item from the unit type's own
-//!   `+0x1ac` trick list (found by matching `id`) instead - see [`fill_trick_lists`]'s own doc comment
-//!   for why this is a sound substitution (the two copies share the same field values in the common,
-//!   non-corrupted case, which is exactly the case this check exists to confirm).
+//! - **Store-owned items handed to `validateTrick`.** [`validate_trick`] reads a real `ZTShowScriptItem`, which the
+//!   items in this crate's store are not. `fillTrickLists`' second half substitutes the corresponding real item from
+//!   the unit type's own `+0x1ac` trick list (found by matching `id`) - see [`fill_trick_lists`]'s own doc comment for
+//!   why this is a sound substitution (the two copies share the same field values in the common, non-corrupted case,
+//!   which is exactly the case this check exists to confirm).
 //! - **`addTrick`** (the "Add" button handler moving a selection from "available" to "assigned"; real
 //!   name confirmed via macOS's `_addTrick.c` - no Windows `generated.rs` entry exists for it, so it
 //!   can't be detoured yet) is left real/un-ported. It only ever reads real vanilla memory this crate
@@ -89,7 +84,7 @@ use openzt_detour::generated::{
     bfuimgr::GET_ELEMENT_0,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     uilistbox::{ADD_STRING_2, CLEAR},
-    ztshowinfo::{CREATE_DEFAULT_SCRIPT, VALIDATE_TRICK},
+    ztshowinfo::CREATE_DEFAULT_SCRIPT,
     ztshowmgr::GET_SHOW_INFO,
     ztui_showpanel::{FILL_TRICK_LISTS, RECALC_SHOW_STATS},
 };
@@ -101,7 +96,7 @@ use crate::{
     string_registry::GLOBAL_BFAPP,
     ui_leaves,
     util::{get_from_memory, save_to_memory},
-    ztshow::{call_entity_vtable_u32_noargs, find_or_insert_pending_script_node},
+    ztshow::{call_entity_vtable_u32_noargs, find_or_insert_pending_script_node, validate_trick},
     ztshowscriptmgr::ZTShowScriptItemRaw,
 };
 
@@ -352,9 +347,8 @@ fn recalc_show_stats(script_handle: u32) {
 /// halves:
 ///
 /// 1. **Available tricks** (`0x2b67`): walks the selected unit type's own real trick list
-///    ([`walk_trick_list`]), validating each non-sentinel item against the real, un-detoured
-///    `ZTShowInfo::validateTrick` (`FUN_0046e5bc`) - safe here since the pointer handed to it is always
-///    real vanilla memory (never this crate's store). Never touches the independent store.
+///    ([`walk_trick_list`]), validating each non-sentinel item with [`validate_trick`] - the pointer handed to it is
+///    always real vanilla memory (never this crate's store). Never touches the independent store.
 /// 2. **Assigned tricks** (`0x2b6b`): resolves the unit type's currently-effective script id (`pending`
 ///    if set, else `current`, via [`find_or_insert_pending_script_node`] - see the module doc comment's
 ///    point 3), falling back to `ZTShowInfo::createDefaultScript` (real, un-detoured, Stage-3-confirmed
@@ -482,24 +476,6 @@ fn add_assigned_trick(list_element: u32, item: &crate::ztshowscriptmgr::ShowScri
     if list_item != 0 {
         save_to_memory(list_item + 0x1c, item.id as u32);
     }
-}
-
-/// Calls the real, un-detoured `ZTShowInfo::validateTrick` (`ztshowinfo::VALIDATE_TRICK`, hand-added to
-/// `generated.rs` - see that entry's own comment) against a *real* item pointer - safe per the module
-/// doc comment's final bullet (never called with a store-owned item from this module). Return
-/// convention matches every other caller in this codebase: non-zero low byte means valid.
-///
-/// **Deliberately left un-detoured** (see `ztshowinfo.rs`'s own module doc comment's Stage 5 section):
-/// its `item->building != 0` sub-path constructs a temporary real STL container via an uncharacterized
-/// helper (`BFTile::cls_0x40143b`, almost certainly a mislabeled generic list constructor per this
-/// codebase's own generator-pass-mislabeling precedent) and tears it down onto a freelist head
-/// (`DAT_00638004`) whose allocate-side refill protocol has no confirmed evidence anywhere in this
-/// corpus - reproducing it would risk exactly the cross-allocator corruption class CLAUDE.md warns
-/// about, for a function every consumer already reaches safely via `.original()`. `pub(crate)` so
-/// `ztshowinfo.rs`'s `create_default_script` can reuse this exact call-through rather than duplicating
-/// it.
-pub(crate) fn validate_trick(show_info: u32, real_item_ptr: u32) -> bool {
-    (unsafe { VALIDATE_TRICK.original()(show_info as *const u32, real_item_ptr as *const u32) } & 0xff) != 0
 }
 
 /// Reimplementation of `_copyListToScript` (real name `copyListToScript`, the show-editor's "apply"

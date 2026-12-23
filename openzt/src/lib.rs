@@ -252,6 +252,7 @@ mod sound;
 mod type_setters;
 /// ztcheat module reimplements vanilla's cheats (`ZTCheat`).
 mod ztcheat;
+mod ztvisibility;
 #[cfg(feature = "perf-stats")]
 mod perf_stats;
 
@@ -540,6 +541,7 @@ mod zoo_init {
             sound::init();
             type_setters::init();
             ztcheat::init();
+            ztvisibility::init();
             ztshow::init();
             ztguest::init();
             ambients::init();

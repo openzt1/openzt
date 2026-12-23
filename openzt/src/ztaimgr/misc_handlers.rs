@@ -5,8 +5,8 @@ use super::*;
 /// `ZTAIMgr::fPlaySetTankF(call, unit)` with the `ZTUnitType` cast already applied to `unit`. A call with
 /// exactly two parameters clears the call's result flag and plays the last parameter's set when the unit's
 /// selector is `4`, the first otherwise (through `play_set(name, unit)`); any other parameter count returns
-/// `0` without touching the call. `None` (defer to vanilla) for a null `unit` with two parameters, where
-/// vanilla reads the selector through null.
+/// `0` without touching the call. `None` for a null `unit` with two parameters, where vanilla reads the selector
+/// through null.
 pub unsafe fn f_play_set_tank(call: u32, unit: u32, play_set: unsafe fn(u32, u32) -> u32) -> Option<u32> {
     let function_call = unsafe { &*(call as *const RawFunctionCall) };
     let (begin, end) = (function_call.params_begin as u32, function_call.params_end as u32);
@@ -19,6 +19,13 @@ pub unsafe fn f_play_set_tank(call: u32, unit: u32, play_set: unsafe fn(u32, u32
     }
     let name = if get_from_memory::<u32>(unit + UNIT_TANK_SELECTOR_OFFSET) == 4 { end - CALL_PARAM_SIZE } else { begin };
     Some(unsafe { play_set(name, unit) })
+}
+
+/// `ZTAIMgr::fPlaySetTankF(call, unit)` (`0x005b2be5`): the `ZTUnitType` cast, then [`f_play_set_tank`]. A call with
+/// two parameters and no unit answers `0`, where vanilla reads through null.
+pub unsafe fn f_play_set_tank_f(call: u32, unit: u32) -> u32 {
+    let unit = if unsafe { unit_is(unit, TYPE_VTABLE_IS_CAST_CLASS, RVA_TAG_ZTUNITTYPE) } { unit } else { 0 };
+    unsafe { f_play_set_tank(call, unit, play_set_vanilla) }.unwrap_or(0)
 }
 
 /// `BFAIMgr::fPlaySet(name, unit, 1, 1)` (stdcall; it ignores `ECX`).

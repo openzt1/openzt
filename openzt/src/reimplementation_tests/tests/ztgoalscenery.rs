@@ -7,9 +7,6 @@
 use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::Mutex;
 
-use openzt_detour::generated::ztguest::GET_GAWK_OBJECT_STRING as ZTGUEST_GET_GAWK_OBJECT_STRING;
-use retour::GenericDetour;
-
 use crate::{
     bfentity::set_bs_override,
     bfgoal::BFGOAL_VTABLE_RVA,
@@ -161,7 +158,7 @@ fn intercept_f_guest_thought(_guest: u32, thought_id: u32, a: u32, b: u32) -> bo
     true
 }
 
-unsafe extern "thiscall" fn stub_get_gawk_object_string(_guest: *const u32, out_str: *const u32) -> *const u32 {
+fn stub_get_gawk_object_string(_guest: u32, out_str: u32) -> bool {
     let text = {
         let mut g = FAKE.lock().unwrap();
         let text = g.gawk_string.clone();
@@ -170,10 +167,8 @@ unsafe extern "thiscall" fn stub_get_gawk_object_string(_guest: *const u32, out_
     };
     let s = VanillaString::new(&text);
     let words = s.release();
-    save_to_memory(out_str as u32, words[0]);
-    save_to_memory(out_str as u32 + 4, words[1]);
-    save_to_memory(out_str as u32 + 8, words[2]);
-    out_str
+    save_to_memory(out_str, words);
+    true
 }
 
 fn override_set_bs(_entity: u32, begin: u32, end: u32, call_flag: i8, force: i8, clear_mode: i32) -> Option<bool> {
@@ -184,9 +179,7 @@ fn override_set_bs(_entity: u32, begin: u32, end: u32, call_flag: i8, force: i8,
     Some(res)
 }
 
-struct StubGuard {
-    _get_gawk: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32) -> *const u32>,
-}
+struct StubGuard;
 
 impl StubGuard {
     fn install() -> Self {
@@ -194,11 +187,8 @@ impl StubGuard {
         *ztguest_intercept::ADD_VISITED_SITE.lock().unwrap() = Some(intercept_add_visited_site);
         *ztguest_intercept::F_GUEST_THOUGHT.lock().unwrap() = Some(intercept_f_guest_thought);
         *set_bs_override::HOOK.lock().unwrap() = Some(override_set_bs);
-        unsafe {
-            let get_gawk = GenericDetour::new(ZTGUEST_GET_GAWK_OBJECT_STRING.original(), stub_get_gawk_object_string).unwrap();
-            get_gawk.enable().unwrap();
-            Self { _get_gawk: get_gawk }
-        }
+        *ztguest_intercept::GET_GAWK_OBJECT_STRING.lock().unwrap() = Some(stub_get_gawk_object_string);
+        Self
     }
 }
 
@@ -208,6 +198,7 @@ impl Drop for StubGuard {
         *ztguest_intercept::ADD_VISITED_SITE.lock().unwrap() = None;
         *ztguest_intercept::F_GUEST_THOUGHT.lock().unwrap() = None;
         *set_bs_override::HOOK.lock().unwrap() = None;
+        *ztguest_intercept::GET_GAWK_OBJECT_STRING.lock().unwrap() = None;
     }
 }
 

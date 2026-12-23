@@ -42,8 +42,7 @@ use openzt_detour::{
         bfentitytype::FIND_ANIM,
         bfmap::TILE_TO_WORLD,
         bftile::{IS_CLEAR_FOR_WALK_BY},
-        standalone::OPERATOR_DELETE,
-        standalone::OPERATOR_NEW,
+        standalone::{FIX_FENCE_ON_TILE, IS_ZOO_GATE, IS_ZOO_WALL, OPERATOR_DELETE, OPERATOR_NEW},
         zthabitat::GET_GATE as HABITAT_GET_GATE,
         zthabitatmgr::{FENCE_PLACED, FENCE_REMOVED, RECALCULATE_DETERIORATION, REPLACE_GATE},
         ztfence::{
@@ -67,10 +66,11 @@ use crate::{
     globals::{get_module_base, globals},
     gxmixer,
     pool_vec::PoolVec,
+    type_setters::is_cast_class,
     util::{ftol_low32, get_from_memory, low_byte_bool, save_to_memory, virtual_method, world_to_tile},
     vanilla_string::{c_string_bytes, object_bytes, VanillaString},
     ztbuilding::tick::with_link_entry,
-    ztscenery,
+    ztscenery, ztscenerytype,
 };
 
 pub(crate) const VTABLE_ZTFENCE: u32 = 0x0062_d808;
@@ -204,6 +204,8 @@ const BROKEN_ESTHETIC_PENALTY: i32 = 0x2d;
 const WORN_ESTHETIC_PENALTY: i32 = 0xb;
 /// The slot in a tile's neighbour table that lists the fence on an edge.
 const TILE_FENCES: u32 = 0x14;
+/// `CAST_ZTSceneryType`.
+const SCENERY_TAG_RVA: u32 = 0x0023_8670;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
@@ -1003,9 +1005,66 @@ pub(crate) unsafe fn update(this: u32, step: u32) {
     }
 }
 
+/// `isZooWall` (`0x005947b2`): whether `entity` is a fence whose type is part of the zoo's outer wall.
+pub(crate) fn is_zoo_wall(entity: u32) -> bool {
+    entity != 0 && fence_type(entity).is_some_and(|entity_type| type_flag(entity_type, TYPE_ZOO_WALL))
+}
+
+/// `isZooGate` (`0x0059486c`): whether `entity` is scenery whose type is a zoo gate.
+pub(crate) fn is_zoo_gate(entity: u32) -> bool {
+    if entity == 0 {
+        return false;
+    }
+    let entity_type = word(entity + ENTITY_TYPE);
+    entity_type != 0 && is_cast_class(entity_type, SCENERY_TAG_RVA) && unsafe { ztscenerytype::is_zoo_gate(entity_type) }
+}
+
+/// Heals the fence on `tile`'s edge in `direction`, if there is one.
+unsafe fn heal_edge(tile: u32, direction: i32) {
+    if direction == -1 {
+        return;
+    }
+    let fence = word(tile.wrapping_add(TILE_FENCES).wrapping_add(((direction / 2) * 4) as u32));
+    if fence != 0 && fence_type(fence).is_some() {
+        unsafe { set_healthy(fence) };
+    }
+}
+
+/// `fixFenceOnTile` (`0x0059a4a4`): heals the fence on `tile`'s edge in `direction`, then the one on the facing edge of
+/// the neighbour that way.
+pub(crate) unsafe fn fix_fence_on_tile(tile: u32, direction: u32) {
+    if tile == 0 {
+        return;
+    }
+    unsafe { heal_edge(tile, direction as i32) };
+    let Some(map) = world_map() else { return };
+    if direction == NO_ROTATION {
+        return;
+    }
+    let neighbour = bfmap::get_neighbor(map, tile, direction);
+    if neighbour != 0 {
+        unsafe { heal_edge(neighbour, (direction.wrapping_sub(4) & 7) as i32) };
+    }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(IS_ZOO_WALL)]
+    unsafe extern "cdecl" fn is_zoo_wall_detour(entity: *const u32) -> bool {
+        is_zoo_wall(entity as u32)
+    }
+
+    #[detour(IS_ZOO_GATE)]
+    unsafe extern "cdecl" fn is_zoo_gate_detour(entity: *const u32) -> bool {
+        is_zoo_gate(entity as u32)
+    }
+
+    #[detour(FIX_FENCE_ON_TILE)]
+    unsafe extern "cdecl" fn fix_fence_on_tile_detour(tile: *const u32, direction: u32) {
+        unsafe { fix_fence_on_tile(tile as u32, direction) };
+    }
 
     #[detour(GET_HEIGHT)]
     unsafe extern "thiscall" fn get_height_detour(this: *const u32) -> u32 {

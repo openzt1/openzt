@@ -30,7 +30,6 @@ use openzt_detour::{
         },
         zthabitat::{ACCEPT_DONATION as ZTHABITAT_ACCEPT_DONATION, GET_RANDOM_TILE as ZTHABITAT_GET_RANDOM_TILE},
         ztviewingarea::{
-            GET_SPECIES_LIST as ZTVIEWINGAREA_GET_SPECIES_LIST,
             RECALCULATE_CHARACTERISTICS as ZTVIEWINGAREA_RECALCULATE_CHARACTERISTICS,
         },
         ztworldmgr::FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE as ZTWORLDMGR_FIND_ADJACENT_ELECTRIC_FENCE_TO_SUBTILE,
@@ -47,6 +46,7 @@ use crate::{
     pool_vec::PoolVec,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
     vanilla_string,
+    zthabitat::viewing_area::observable_area_species_list,
 };
 
 /// `ZTGoalGawk` is `0x18` bytes (`BFGoal` + `ZTGuest*` at `+0x14`).
@@ -613,12 +613,7 @@ impl GawkGoal {
         }
 
         let mut species_vec = PoolVec::sized(4);
-        unsafe {
-            ZTVIEWINGAREA_GET_SPECIES_LIST.hooked()(
-                (va + VIEWING_AREA_SPECIES_SUBOBJ) as *const u32,
-                species_vec.out_pointer().cast(),
-            );
-        }
+        observable_area_species_list(va + VIEWING_AREA_SPECIES_SUBOBJ, species_vec.out_pointer() as u32);
 
         let mut new_count = (species_vec.end().wrapping_sub(species_vec.begin()) as i32) >> 2;
         let cur_begin = get_from_memory::<u32>(guest + GUEST_SPECIES_VEC);
