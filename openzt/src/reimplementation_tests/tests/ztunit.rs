@@ -49,7 +49,7 @@ fn words(unit: ZTUnit) -> Vec<u32> {
 
 /// Whether two words agree: equal, or both heap pointers.
 fn equivalent(real: u32, port: u32) -> bool {
-    real == port || (real >= 0x10000 && port >= 0x10000)
+    real == port || (crate::reimplementation_tests::tests::load_equivalence::strict_pointer(real) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(port))
 }
 
 fn compare_memory(label: &str, real: ZTUnit, port: ZTUnit, failures: &mut Vec<String>) {

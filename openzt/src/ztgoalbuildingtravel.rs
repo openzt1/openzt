@@ -384,7 +384,7 @@ impl BuildingTravelGoal {
                             let base_price: f32 = get_from_memory(btype + BTYPE_BASE_PRICE);
                             let actual_price: f32 = get_from_memory(building + BUILDING_PRICE);
                             // Match x87 `FLD actual; FLD mult; FMUL base; FCOMPP; TEST AH, 0x41; JNZ` (<= or NaN).
-                            if ((price_mult as f64) * (base_price as f64)).partial_cmp(&(actual_price as f64)) != Some(std::cmp::Ordering::Greater) {
+                            if (price_mult * base_price).partial_cmp(&actual_price) != Some(std::cmp::Ordering::Greater) {
                                 let tile: u32 = get_from_memory(self.typed_unit() + UNIT_TARGET_TILE);
                                 let x: u32 = get_from_memory(tile + TILE_GRID_X);
                                 let y: u32 = get_from_memory(tile + TILE_GRID_Y);

@@ -352,7 +352,8 @@ impl ZTUnit {
             let distance = squared(at, own);
             if reach.wrapping_mul(reach) > distance {
                 let standoff: f64 = get_from_memory(base() + PATH_STANDOFF_RVA);
-                let remaining = crate::util::ftol_low32_f64((f64::from(distance)).sqrt() - standoff);
+                let root = f64::from(distance).sqrt() as f32;
+                let remaining = crate::util::ftol_low32((f64::from(root) - standoff) as f32);
                 reach = remaining.max(0);
             }
             let pick = game_rand().checked_rem(reach + 1).unwrap_or(0);

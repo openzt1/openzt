@@ -131,7 +131,7 @@ fn cache_stamp() -> u32 {
 /// Whether two words from the two poles' memory agree: equal, or both heap pointers neither of which is one of
 /// the shared pointers (which must match exactly).
 fn equivalent(real: u32, port: u32, shared: &[u32]) -> bool {
-    real == port || (real >= 0x10000 && port >= 0x10000 && !shared.contains(&real) && !shared.contains(&port))
+    real == port || (crate::reimplementation_tests::tests::load_equivalence::strict_pointer(real) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(port) && !shared.contains(&real) && !shared.contains(&port))
 }
 
 fn words(address: u32, length: u32) -> Vec<u32> {
@@ -1565,6 +1565,10 @@ pub(crate) fn run_hunter_prey_real_unit_test(failure_log: &mut Option<std::fs::F
                 let done = Box::new(0u8);
                 let done_ptr = &*done as *const u8 as u32;
                 let result = if is_port { port(unit, done_ptr) } else { real(unit, done_ptr) };
+                // Each side's hunter was given a different prey, so an untouched target field differs by design.
+                if get_from_memory::<u32>(unit + 0x178) == get_from_memory::<u32>(prey + 0x124) {
+                    save_to_memory(unit + 0x178, 0u32);
+                }
                 changes.borrow_mut().push(changed_words(&before, &words(prey, Kind::Animal.size())));
                 (result & 0xff) | (u32::from(unsafe { (done_ptr as *const u8).read_volatile() }) << 8)
             };

@@ -300,7 +300,7 @@ fn compare_animals(label: &str, real: ZTAnimal, other: ZTAnimal, failures: &mut 
         save_to_memory(other.0 + offset, id);
     }
     for (index, (r, p)) in animal_words(real).into_iter().zip(animal_words(other)).enumerate() {
-        let equivalent = r == p || (r >= 0x10000 && p >= 0x10000 && !is_shared(r) && !is_shared(p));
+        let equivalent = r == p || (crate::reimplementation_tests::tests::load_equivalence::strict_pointer(r) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(p) && !is_shared(r) && !is_shared(p));
         if !equivalent {
             failures.push(format!("{label}: +{:#x} real {r:#x}, other {p:#x}", index * 4));
         }

@@ -108,7 +108,7 @@ fn words(address: u32) -> Vec<u32> {
 
 /// Whether two words agree: equal, or both heap pointers neither of which is a shared pointer.
 fn equivalent(real: u32, port: u32, shared: &[u32]) -> bool {
-    real == port || (real >= 0x10000 && port >= 0x10000 && !shared.contains(&real) && !shared.contains(&port))
+    real == port || (crate::reimplementation_tests::tests::load_equivalence::strict_pointer(real) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(port) && !shared.contains(&real) && !shared.contains(&port))
 }
 
 fn compare_memory(label: &str, real: ZTKeeper, port: ZTKeeper, shared: &[u32], failures: &mut Vec<String>) {

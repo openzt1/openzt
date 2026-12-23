@@ -37,8 +37,8 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use super::{
-    bfunit_offsets, map, tick::truncated_sqrt, BFUnit, GLOBAL_ZTAIMGR, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH, POSITION,
-    ROTATION,
+    bfunit_offsets, map, no_position, tick::truncated_sqrt, BFUnit, GLOBAL_ZTAIMGR, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH,
+    POSITION, ROTATION,
 };
 use crate::bfmap;
 use crate::{
@@ -402,11 +402,12 @@ impl BFMove {
         self.read(move_offsets::MAP)
     }
 
-    /// A zeroed object of `kind` that starts a new 3D step.
+    /// An object of `kind` that starts a new 3D step, its start and delta holding "no position" as
+    /// `BF3DPathMove`'s constructor leaves them.
     fn allocate(owner: u32, kind: u32) -> Self {
         let object = Box::new(MoveObject {
             fields: BFMoveFields { vtable: trap_vtable(), owner, map: map() as u32, kind },
-            state: Path3DState { start: [0; 3], delta: [0; 3], length: 0, covered: 0, new_step: 1, _gap_25: [0; 3] },
+            state: Path3DState { start: no_position(), delta: no_position(), length: 0, covered: 0, new_step: 1, _gap_25: [0; 3] },
         });
         Self(Box::into_raw(object) as u32)
     }

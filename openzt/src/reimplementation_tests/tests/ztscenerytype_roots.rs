@@ -295,7 +295,7 @@ pub(crate) fn run_ztscenerytype_resolve_user_types_test(failure_log: &mut Option
         expect(&mut failures, &format!("{label}: ids"), outcomes[1].0.clone(), outcomes[0].0.clone());
         expect(&mut failures, &format!("{label}: pool freelist change"), deltas[1].clone(), deltas[0].clone());
         for (index, (real_word, port_word)) in outcomes[0].1.iter().zip(&outcomes[1].1).enumerate() {
-            let heap_pointers = *real_word > 0x10000 && *port_word > 0x10000;
+            let heap_pointers = crate::reimplementation_tests::tests::load_equivalence::strict_pointer(*real_word) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(*port_word);
             if real_word != port_word && !heap_pointers {
                 fail(&mut failures, format!("{label}: record word {index} real={real_word:#x} port={port_word:#x}"));
             }

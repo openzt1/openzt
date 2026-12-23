@@ -54,7 +54,9 @@ pub(super) fn guest_words(guest: ZTGuest) -> Vec<u32> {
 /// `shared`.
 pub(super) fn compare_guests(label: &str, real: ZTGuest, port: ZTGuest, shared: &[u32], failures: &mut Vec<String>) {
     for (i, (r, p)) in guest_words(real).into_iter().zip(guest_words(port)).enumerate() {
-        let equivalent = r == p || (r >= 0x10000 && p >= 0x10000 && !shared.contains(&r) && !shared.contains(&p));
+        // Large values that differ are taken for pointers into each fixture's own allocations. Speed is a number.
+        let pointer_like = i as u32 * 4 != unit_offsets::SPEED && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(r) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(p);
+        let equivalent = r == p || (pointer_like && !shared.contains(&r) && !shared.contains(&p));
         if !equivalent {
             failures.push(format!("{label}: +{:#x} real {r:#x}, port {p:#x}", i * 4));
         }
@@ -319,7 +321,7 @@ pub(crate) fn run_ztguest_leaf_setters_live_test(failure_log: &mut Option<std::f
     for variable in [0u32, 1] {
         save_to_memory(variable_flag_address, variable);
         for energy in [-5i32, 0, 10, 0x13, 0x14, 40, 0x4a, 0x4b, 90, 120] {
-            for speed in [0u32, 7, 40, 250, 0xffff_fff0] {
+            for speed in [0u32, 7, 40, 250, 0xffff_fff0, 0xffff_fffa] {
                 for base_byte in [0u8, 3, 5, 200] {
                     run(&format!("setSpeed var {variable} energy {energy} speed {speed} base {base_byte}"), 3, &|guest, pole| unsafe {
                         save_to_memory(guest.0 + guest_offsets::ENERGY, energy);

@@ -732,7 +732,7 @@ pub(crate) fn run_bfunittype_create_entity_live_test(failure_log: &mut Option<st
         expect(&mut failures, &format!("{label}: real entity type"), word(real_unit + ENTITY_TYPE), ty);
         for offset in (4..BF_ENTITY_BYTES).step_by(4) {
             let (a, b) = (word(real_unit + offset), word(port_unit + offset));
-            let heap_pointers = a > 0x10000 && b > 0x10000;
+            let heap_pointers = crate::reimplementation_tests::tests::load_equivalence::strict_pointer(a) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(b);
             let mask = written_word(&written, offset);
             if a & mask != b & mask && !heap_pointers {
                 fail(&mut failures, format!("{label}: BFEntity word +{offset:#x} real={a:#x} port={b:#x}"));

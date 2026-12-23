@@ -222,3 +222,9 @@ fn compare(port: &[&Snapshot; 2], vanilla: &[&Snapshot; 2], failures: &mut Vec<S
         failures.push("no entities compared".to_string());
     }
 }
+
+/// Whether a word can be a pointer: it, or the byte before it (a one-past-the-end pointer), is readable memory. Two
+/// differing words that both pass are the two sides' own allocations; a differing number fails the comparison.
+pub(crate) fn strict_pointer(value: u32) -> bool {
+    points_into_memory(value) || points_into_memory(value.wrapping_sub(1))
+}

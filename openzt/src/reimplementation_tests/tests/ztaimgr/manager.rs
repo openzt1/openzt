@@ -169,7 +169,7 @@ pub(crate) fn run_ztaimgr_create_test(failure_log: &mut Option<std::fs::File>) -
         }
         let mask = if LOW_BYTE_FIELDS.contains(&offset) { 0xff } else { u32::MAX };
         let (real_word, port_word) = (get_from_memory::<u32>(real + offset) & mask, get_from_memory::<u32>(port + offset) & mask);
-        let both_heap_pointers = real_word >= 0x10000 && port_word >= 0x10000;
+        let both_heap_pointers = crate::reimplementation_tests::tests::load_equivalence::strict_pointer(real_word) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(port_word);
         if real_word != port_word && !both_heap_pointers {
             failures.push(format!("+{offset:#x}: real {real_word:#x} != port {port_word:#x}"));
         }
@@ -213,7 +213,7 @@ pub(crate) fn run_ztaimgr_bfaimgr_construct_destruct_test(failure_log: &mut Opti
                 continue;
             }
             let (real_word, port_word) = (get_from_memory::<u32>(real + offset), get_from_memory::<u32>(port + offset));
-            let both_heap_pointers = real_word >= 0x10000 && port_word >= 0x10000 && !(real_word >= base && real_word < base + 0x300000);
+            let both_heap_pointers = crate::reimplementation_tests::tests::load_equivalence::strict_pointer(real_word) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(port_word) && !(real_word >= base && real_word < base + 0x300000);
             if real_word != port_word && !both_heap_pointers {
                 failures.push(format!("{phase} +{offset:#x}: real {real_word:#x} != port {port_word:#x}"));
             }

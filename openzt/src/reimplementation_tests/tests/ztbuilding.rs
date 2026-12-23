@@ -257,7 +257,16 @@ pub(crate) fn run_ztbuilding_monthly_live_test(failure_log: &mut Option<std::fs:
     for building_type in live_building_types() {
         let real = build_standalone_building(building_type);
         let port = build_standalone_building(building_type);
-        for (price, total, month) in [(0.0f32, 0.0f32, 0.0f32), (3.35, 16_777_216.0, 0.1), (-2.5, 1234.567, 9.875), (1.0e9, 0.3, 1.0e-3)] {
+        let price_factor = building_type + offset_of!(ZTBuildingType, price_factor) as u32;
+        let saved_factor: f32 = get_from_memory(price_factor);
+        for (price, total, month, factor) in [
+            (0.0f32, 0.0f32, 0.0f32, saved_factor),
+            (3.35, 16_777_216.0, 0.1, saved_factor),
+            (-2.5, 1234.567, 9.875, saved_factor),
+            (1.0e9, 0.3, 1.0e-3, saved_factor),
+            (23.0, 16.89436, 16.89436, 0.6),
+        ] {
+            save_to_memory(price_factor, factor);
             for building in [real, port] {
                 save_to_memory(building.0 + building_offsets::PRICE, price);
                 save_to_memory(building.0 + building_offsets::TOTAL_INCOME, total);
@@ -281,6 +290,7 @@ pub(crate) fn run_ztbuilding_monthly_live_test(failure_log: &mut Option<std::fs:
             port.reset_construction_date();
             check(&mut failures, &format!("{label} resetConstructionDate"), tail(real), tail(port));
         }
+        save_to_memory(price_factor, saved_factor);
         destroy_standalone_building(real);
         destroy_standalone_building(port);
     }

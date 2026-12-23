@@ -207,15 +207,25 @@ const AIMGR_VARIABLE_SPEEDS_OFFSET: u32 = 0x11c;
 const SPEED_ENERGETIC_FROM: i32 = 0x4b;
 const SPEED_TIRED_UP_TO: i32 = 0x13;
 
-/// Vanilla's `(int)(longlong)x` on a double: truncate to 64 bits, keep the low dword. A value outside the 64-bit
-/// range (or NaN) gives the x87 "integer indefinite", whose low dword is `0`.
-fn ftol_low32_f64(value: f64) -> i32 {
-    let truncated = value.trunc();
-    const TWO_POW_63: f64 = 9_223_372_036_854_775_808.0;
-    if !(-TWO_POW_63..TWO_POW_63).contains(&truncated) {
-        return 0;
+/// `FILD qword [base]; FMUL qword [factor]` truncated to 64 bits, low dword kept. The product rounds to the FPU's
+/// precision (24 bits in the game) before the truncation, which an SSE `f64` multiply would not do.
+fn x87_scaled_speed(base: u32, factor: f64) -> u32 {
+    let base = u64::from(base);
+    let mut result: i64 = 0;
+    unsafe {
+        std::arch::asm!(
+            "fild qword ptr [{base}]",
+            "fmul qword ptr [{factor}]",
+            "fisttp qword ptr [{result}]",
+            base = in(reg) &base,
+            factor = in(reg) &factor,
+            result = in(reg) &mut result,
+            out("st(0)") _, out("st(1)") _, out("st(2)") _, out("st(3)") _,
+            out("st(4)") _, out("st(5)") _, out("st(6)") _, out("st(7)") _,
+            options(nostack),
+        );
     }
-    (truncated as i64) as i32
+    result as u32
 }
 
 /// A guest in vanilla memory. All reads and writes are volatile through the raw address.
@@ -509,8 +519,8 @@ impl ZTGuest {
 
     /// `ZTGuest::setSpeed` (`0x0042250a`): with variable unit speeds off the speed is stored as given. With them on
     /// it is `speed + byte(+0x204) - 5`, scaled by a double (read live from the binary) when the energy level is
-    /// at or above `0x4b` or at or below `0x13`; the product goes through the 64-bit truncation vanilla's `FISTP`
-    /// does, taking the unsigned dword as the multiplicand.
+    /// at or above `0x4b` or at or below `0x13`; see [`x87_scaled_speed`], which takes the unsigned dword as the
+    /// multiplicand.
     pub fn set_speed(self, speed: u32) {
         let aimgr = globals().ztaimgr_ptr() as u32;
         let variable = aimgr != 0 && get_from_memory::<u32>(aimgr + AIMGR_VARIABLE_SPEEDS_OFFSET) != 0;
@@ -527,7 +537,7 @@ impl ZTGuest {
             match factor_rva {
                 Some(rva) => {
                     let factor: f64 = get_from_memory(get_module_base("zoo.exe") as u32 + rva);
-                    ftol_low32_f64(base as f64 * factor) as u32
+                    x87_scaled_speed(base, factor)
                 }
                 None => base,
             }

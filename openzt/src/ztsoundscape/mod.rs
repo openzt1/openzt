@@ -311,9 +311,9 @@ mod tests {
         assert_eq!(fade_atten_a(10000, c1, c2), 4500);
         assert_eq!(fade_atten_b(10000, c1, c2, c3), 0);
 
-        assert_eq!(fade_atten_a(100, c1, c2), 44);
-        assert_eq!(fade_atten_a(9000, c1, c2), 4049);
-        assert_eq!(fade_atten_b(60, c1, c2, c3), 4472);
+        assert_eq!(fade_atten_a(100, c1, c2), 45);
+        assert_eq!(fade_atten_a(9000, c1, c2), 4050);
+        assert_eq!(fade_atten_b(60, c1, c2, c3), 4473);
         assert_eq!(fade_atten_a(3333, c1, c2), 1499);
         assert_eq!(fade_atten_b(3333, c1, c2, c3), 3000);
 

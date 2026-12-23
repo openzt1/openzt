@@ -243,6 +243,8 @@ pub(crate) fn run_tankexhibit_costs_match_real_live_test(failure_log: &mut Optio
                 failures.push(format!("tank {tank_ptr:#010x} water_type={water_type}: updateAdjustmentCosts fields real={real:x?}, port={port:x?}"));
             }
             compare_cost_to_change_height(tank_ptr, &format!("water_type={water_type}"), &mut failures);
+            save_to_memory(tank_ptr + TANK_COST_FIELDS_OFFSET, [0.35_f32, 1.1, 0.0]);
+            compare_cost_to_change_height(tank_ptr, &format!("water_type={water_type} fractional rates"), &mut failures);
         }
 
         save_to_memory(tank_ptr + TANK_CURRENT_WATER_TYPE_OFFSET, original_water_type);

@@ -669,12 +669,13 @@ impl ZTBuilding {
         let sold = self.entity_type() + TYPE_ITEMS_SOLD;
         let game = globals().ztgamemgr_ptr() as u32;
         if vector_len(sold, 4) == 0 && guest != 0 {
-            let default = f64::from(self.type_field::<f32>(offset_of!(ZTBuildingType, default_cost)));
-            let price = f64::from(self.price());
-            if !(f64::from(get_from_memory::<f32>(game + DEAR_FACTOR)) * default > price) {
+            // The thresholds round to single precision before the compares, as on the game's x87.
+            let default: f32 = self.type_field(offset_of!(ZTBuildingType, default_cost));
+            let price = self.price();
+            if !(get_from_memory::<f32>(game + DEAR_FACTOR) * default > price) {
                 guest_thought(guest, THOUGHT_DEAR, self.0);
                 ZTGuest(guest).do_angry_price_change();
-            } else if f64::from(get_from_memory::<f32>(game + CHEAP_FACTOR)) * default >= price {
+            } else if get_from_memory::<f32>(game + CHEAP_FACTOR) * default >= price {
                 guest_thought(guest, THOUGHT_CHEAP, self.0);
                 ZTGuest(guest).do_happy_price_change();
             }
@@ -742,14 +743,14 @@ impl ZTBuilding {
             return true;
         }
         let game = globals().ztgamemgr_ptr() as u32;
-        let default = f64::from(self.type_field::<f32>(offset_of!(ZTBuildingType, default_cost)));
-        let price = f64::from(self.price());
-        if price >= f64::from(get_from_memory::<f32>(game + DEAR_FACTOR)) * default {
+        let default: f32 = self.type_field(offset_of!(ZTBuildingType, default_cost));
+        let price = self.price();
+        if price >= get_from_memory::<f32>(game + DEAR_FACTOR) * default {
             guest_thought(guest, THOUGHT_DEAR, self.0);
             ZTGuest(guest).do_angry_price_change();
             return true;
         }
-        if !(price > f64::from(get_from_memory::<f32>(game + CHEAP_FACTOR)) * default) {
+        if !(price > get_from_memory::<f32>(game + CHEAP_FACTOR) * default) {
             guest_thought(guest, THOUGHT_CHEAP, self.0);
             ZTGuest(guest).do_happy_price_change();
         }

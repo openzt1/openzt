@@ -102,6 +102,27 @@ const SHOW_TANK_RATING_WEIGHTS: TankRatingWeights =
 const PLAIN_TANK_RATING_WEIGHTS: TankRatingWeights =
     TankRatingWeights { depth: 0x0023_54d0, cleanliness: 0x0023_54d4, salinity: 0x0023_54d8, object: 0x0023_54dc, toy: 0x0023_54e0 };
 
+/// `FLD views; FILD ticks; FDIVP; FMUL scale; FSTP`, as `getPopularity` computes it.
+fn x87_popularity(views: f32, ticks: u64, scale: f32) -> f32 {
+    let mut result = 0f32;
+    unsafe {
+        std::arch::asm!(
+            "fild qword ptr [{ticks}]",
+            "fdivr dword ptr [{views}]",
+            "fmul dword ptr [{scale}]",
+            "fstp dword ptr [{result}]",
+            ticks = in(reg) &ticks,
+            views = in(reg) &views,
+            scale = in(reg) &scale,
+            result = in(reg) &mut result,
+            out("st(0)") _, out("st(1)") _, out("st(2)") _, out("st(3)") _,
+            out("st(4)") _, out("st(5)") _, out("st(6)") _, out("st(7)") _,
+            options(nostack),
+        );
+    }
+    result
+}
+
 /// The accumulation `getHabitatRating` performs. The game runs with the x87 control word at 24-bit
 /// precision (Direct3D's default), so every `FMUL`/`FADD`/`FSUB` result is already rounded to `f32`;
 /// plain `f32` arithmetic reproduces it (a wider intermediate is off by one ULP).
@@ -4093,8 +4114,9 @@ impl ZTHabitat {
 
         if !self.is_tank() {
             if unsafe { call_vtable_slot_noargs_ret_bool(species_type_ptr, 0xcc) } && phase5.tank_neighbor_total_size != 0 {
-                let debt_share = phase5.weighted_purity_debt as f64 / phase5.tank_neighbor_total_size as f64;
-                save_to_memory::<f32>(record_ptr + 0x50, (100.0 - debt_share * 100.0) as f32);
+                // The divide, multiply and subtraction each round to single precision, as on the game's x87.
+                let debt_share = phase5.weighted_purity_debt / phase5.tank_neighbor_total_size as f32;
+                save_to_memory::<f32>(record_ptr + 0x50, 100.0 - debt_share * 100.0);
             }
             return;
         }
@@ -6069,16 +6091,13 @@ impl ZTHabitat {
     /// rounding a `15.9x` result up while real vanilla truncates it down) until corrected to a plain `as
     /// i32` cast, which truncates the same way.
     ///
-    /// The division and multiplication are done in `f64`, not `f32`: the real body computes both in one
-    /// x87 FPU expression (`FDIVR` then `FMUL` over 80-bit extended-precision registers) with a single
-    /// store to `float` only afterward - closer to `f64` intermediate precision than doing the division
-    /// and multiplication as two independently-rounded `f32` operations.
+    /// `views` is stored to a `float` first and the divide and multiply each round to the FPU's precision (24 bits
+    /// in the game) before the clamp and the truncation; see [`x87_popularity`].
     pub fn get_popularity(&self) -> i32 {
-        let views = self.unknown_nt_time.to_raw() as f64;
+        let views = self.unknown_nt_time.to_raw() as f32;
         let ticks_since_creation = globals().ztgamemgr().time_ago(self.created_timestamp.to_raw());
         let scale = globals().zthabitatmgr().popularity_scale_factor;
-        let raw = (views / ticks_since_creation as f64) * scale as f64;
-        raw.clamp(0.0, 100.0) as i32
+        x87_popularity(views, ticks_since_creation, scale).clamp(0.0, 100.0) as i32
     }
 
     pub fn is_tank(&self) -> bool {
@@ -6571,10 +6590,7 @@ impl ZTHabitat {
     /// better. A tank member rates through `getHabitatRating(animal, is_show_set)`; a land member
     /// through the weighted sum of five `get*Suitability(species)` terms.
     ///
-    /// The land sum follows the `.asm`, not the decompile: terrain/object/foliage/rock partial sums are
-    /// each rounded to `f32` (`FSTP`) after the add, but the last add (elevation) stays unrounded in
-    /// `ST0` for the compare against the `f32` best-so-far. x87 uses an 80-bit mantissa; `f64` stands
-    /// in for it here (each product of two `f32`s is exact in both).
+    /// The land sum rounds every multiply and add, as the game's x87 does ([`x87_weighted_sum`]).
     ///
     /// Vanilla dereferences a null `ZTAnimal` cast in the land branch; the port uses species `0` there.
     pub fn find_best_rating(animal_ptr: u32, set_container_ptr: u32, is_show_set: bool) -> u32 {
@@ -6604,11 +6620,13 @@ impl ZTHabitat {
                 let foliage = land.get_foliage_density_suitability(species) as f64;
                 let rock = land.get_rock_density_suitability(species) as f64;
                 let elevation = land.get_elevation_suitability(species) as f64;
-                let sum = (terrain * weight(RVA_SUITABILITY_WEIGHT_TERRAIN)) as f32;
-                let sum = (object * weight(RVA_SUITABILITY_WEIGHT_OBJECT) + sum as f64) as f32;
-                let sum = (foliage * weight(RVA_SUITABILITY_WEIGHT_FOLIAGE) + sum as f64) as f32;
-                let sum = (rock * weight(RVA_SUITABILITY_WEIGHT_ROCK) + sum as f64) as f32;
-                elevation * weight(RVA_SUITABILITY_WEIGHT_ELEVATION) + sum as f64
+                x87_weighted_sum(&[
+                    (terrain, weight(RVA_SUITABILITY_WEIGHT_TERRAIN)),
+                    (object, weight(RVA_SUITABILITY_WEIGHT_OBJECT)),
+                    (foliage, weight(RVA_SUITABILITY_WEIGHT_FOLIAGE)),
+                    (rock, weight(RVA_SUITABILITY_WEIGHT_ROCK)),
+                    (elevation, weight(RVA_SUITABILITY_WEIGHT_ELEVATION)),
+                ])
             };
             if (best_rating as f64) < rating || best == 0 {
                 best_rating = rating as f32;

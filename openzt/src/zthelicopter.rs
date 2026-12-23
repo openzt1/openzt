@@ -30,7 +30,7 @@ use crate::{
     bfentity::new_owned_name,
     bfunit::BFUnit,
     globals::{get_module_base, globals},
-    util::{function_at, ftol_low32_f64, get_from_memory, low_byte_bool, save_to_memory, virtual_method},
+    util::{function_at, ftol_low32, ftol_low32_f64, get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, read_field, write_field},
     ztmegatilemgr::entity_type_matches,
     ztbuilding::building_offsets,
@@ -505,7 +505,8 @@ impl ZTHelicopter {
         let destination: Position = self.read(DESTINATION);
         let (dx, dy) = (destination[0].wrapping_sub(current[0]), destination[1].wrapping_sub(current[1]));
         let squared = dy.wrapping_mul(dy).wrapping_add(dx.wrapping_mul(dx));
-        let distance = ftol_low32_f64((squared as f64).sqrt()) as u32;
+        // The root rounds to single precision before the truncation, as on the game's x87.
+        let distance = ftol_low32((squared as f64).sqrt() as f32) as u32;
         let (move_x, move_y) = if distance > step {
             (dx.wrapping_mul(step as i32).wrapping_div(distance as i32), dy.wrapping_mul(step as i32).wrapping_div(distance as i32))
         } else {

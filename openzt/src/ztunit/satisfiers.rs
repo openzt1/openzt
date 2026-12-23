@@ -342,10 +342,11 @@ impl ZTUnit {
             let building_tile = unsafe { BFENTITY_GET_TILE.hooked()(building as *const u32) } as u32;
             let mut distance = tile_distance_squared(tile, building_tile);
             if building_type != 0 && unsafe { entity_type_matches(building, BUILDING_TAG_RVA) } && get_from_memory::<u8>(building_type + TYPE_COMMERCE) != 0 {
-                let default_cost = f64::from(get_from_memory::<f32>(building_type + TYPE_DEFAULT_COST));
-                let price = f64::from(ZTBuilding(building).price());
-                let low = f64::from(get_from_memory::<f32>(game_manager + GAME_MGR_LOW_THRESHOLD));
-                let high = f64::from(get_from_memory::<f32>(game_manager + GAME_MGR_HIGH_THRESHOLD));
+                // Every product and the root round to single precision, as on the game's x87.
+                let default_cost: f32 = get_from_memory(building_type + TYPE_DEFAULT_COST);
+                let price = ZTBuilding(building).price();
+                let low: f32 = get_from_memory(game_manager + GAME_MGR_LOW_THRESHOLD);
+                let high: f32 = get_from_memory(game_manager + GAME_MGR_HIGH_THRESHOLD);
                 // The x87 compares treat a NaN as "below"/"not above", which the negated comparisons reproduce.
                 let threshold = if !(price >= high * default_cost) {
                     (!(price > low * default_cost)).then_some(low)
@@ -353,7 +354,8 @@ impl ZTUnit {
                     Some(high)
                 };
                 if let Some(threshold) = threshold {
-                    let scaled = crate::util::ftol_low32_f64(f64::from(distance).sqrt() * threshold);
+                    let root = f64::from(distance).sqrt() as f32;
+                    let scaled = crate::util::ftol_low32(root * threshold);
                     distance = scaled.wrapping_mul(scaled);
                 }
             }

@@ -45,9 +45,6 @@ pub(super) fn attach_vanilla_move_object(unit: u32, mode: u32) {
     let create = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32) -> u32>(factory, 4) };
     save_to_memory(unit + bfunit_offsets::MOVE_MODE, mode);
     let object = unsafe { create(factory, unit, mode) };
-    if object != 0 && mode == MOVE_MODE_3D_PATH {
-        MOVE_3D_WORDS.step_by(4).for_each(|offset| save_to_memory(object + offset, 0u32));
-    }
     save_to_memory(unit + bfunit_offsets::MOVE_OBJECT, object);
 }
 
@@ -106,7 +103,7 @@ pub(super) fn written_tail_differences(real_unit: u32, port_unit: u32, written: 
             continue;
         }
         let (a, b): (u32, u32) = (get_from_memory(real_unit + offset), get_from_memory(port_unit + offset));
-        let heap_pointers = (bfunit_offsets::COG_GOAL..bfunit_offsets::MOVE_MODE).contains(&offset) && a > 0x10000 && b > 0x10000;
+        let heap_pointers = (bfunit_offsets::COG_GOAL..bfunit_offsets::MOVE_MODE).contains(&offset) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(a) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(b);
         let mask = written_word(written, offset);
         if a & mask != b & mask && !heap_pointers {
             differences.push(format!("+{offset:#x} real={a:#x} port={b:#x}"));

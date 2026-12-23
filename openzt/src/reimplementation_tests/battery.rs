@@ -686,6 +686,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTHABITAT_GET_SHOW_INFO_ID_LIVE", run: tests::zthabitatmgr::run_habitat_get_show_info_id_live_test },
             RegisteredTest { name: "ZTHABITAT_IS_SHOW_STOPPED_LIVE", run: tests::zthabitatmgr::run_habitat_is_show_stopped_live_test },
             RegisteredTest { name: "ZTHABITAT_GET_POPULARITY_LIVE", run: tests::zthabitatmgr::run_habitat_get_popularity_live_test },
+            RegisteredTest { name: "ZTHABITAT_GET_POPULARITY_ROUNDING_LIVE", run: tests::zthabitatmgr::run_habitat_get_popularity_rounding_live_test },
             RegisteredTest { name: "ZTHABITAT_DO_TANK_CHECK_LIVE", run: tests::zthabitatmgr::run_habitat_do_tank_check_live_test },
             RegisteredTest { name: "ZTHABITAT_IS_RIGHT_SALINITY_LIVE", run: tests::zthabitatmgr::run_habitat_is_right_salinity_live_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_IS_RIGHT_SALINITY_MATCHES_REAL_LIVE", run: tests::zthabitatmgr::run_tankexhibit_is_right_salinity_matches_real_live_test },

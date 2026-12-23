@@ -33,7 +33,7 @@ pub(super) fn words(address: u32) -> Vec<u32> {
 
 /// Whether two words agree: equal, or both heap pointers neither of which is a shared pointer.
 fn equivalent(real: u32, port: u32, shared: &[u32]) -> bool {
-    real == port || (real >= 0x10000 && port >= 0x10000 && !shared.contains(&real) && !shared.contains(&port))
+    real == port || (crate::reimplementation_tests::tests::load_equivalence::strict_pointer(real) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(port) && !shared.contains(&real) && !shared.contains(&port))
 }
 
 pub(super) fn compare_memory(label: &str, real: ZTHelicopter, port: ZTHelicopter, shared: &[u32], failures: &mut Vec<String>) {
@@ -755,6 +755,20 @@ pub(crate) fn run_zthelicopter_movement_live_test(failure_log: &mut Option<std::
         }
     }
     set_both(helis, 0x120, 0i32);
+    // 4232² + 92² is one short of 4233², and only the game's precision rounds the root up to it. Short steps keep
+    // the computed position on the map.
+    let centre = tiles.plain[0].1;
+    let towards = [if centre[0] < max_x / 2 { 1 } else { -1 }, if centre[1] < max_y / 2 { 1 } else { -1 }];
+    place(helis, centre);
+    set_both(helis, DESTINATION, [centre[0] + 4232 * towards[0], centre[1] + 92 * towards[1], centre[2]]);
+    for step in [64u32, 500, 1_000] {
+        let (mut real_out, mut port_out) = ([0i32; 4], [0i32; 4]);
+        real::get_next_pos(real_heli.0, real_out.as_mut_ptr() as u32, real_out.as_mut_ptr() as u32 + 12, step);
+        port_heli.get_next_pos(port_out.as_mut_ptr() as u32, port_out.as_mut_ptr() as u32 + 12, step);
+        if real_out != port_out {
+            failures.push(format!("getNextPos long flight step {step}: real {real_out:?}, port {port_out:?}"));
+        }
+    }
 
     // validateTankPosition and validatePosition (no helibase, then flying).
     let mut spots: Vec<[i32; 3]> = tiles.plain.iter().map(|&(_, centre)| centre).collect();

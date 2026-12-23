@@ -357,7 +357,7 @@ pub(crate) fn run_ztanimaltype_resolve_user_types_test(failure_log: &mut Option<
         for offset in (0..TYPE_EXTENT).step_by(4) {
             let word_at = |image: &[u8]| u32::from_le_bytes(image[offset as usize..offset as usize + 4].try_into().unwrap());
             let (a, b) = (word_at(&outcomes[0].1), word_at(&outcomes[1].1));
-            let heap_pointers = a > 0x10000 && b > 0x10000;
+            let heap_pointers = crate::reimplementation_tests::tests::load_equivalence::strict_pointer(a) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(b);
             if a != b && !heap_pointers && !TRAILING_TREE_PAD_WORDS.contains(&offset) {
                 fail(&mut failures, format!("{label}: word +{offset:#x} real={a:#x} port={b:#x}"));
             }

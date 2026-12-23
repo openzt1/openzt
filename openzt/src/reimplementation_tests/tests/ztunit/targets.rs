@@ -1328,7 +1328,9 @@ pub(crate) fn run_ztunit_find_nearest_live_test(failure_log: &mut Option<std::fs
     let type_id = |entity_type: u32| crate::ztkeeper::call_slot_0(entity_type, 0x20) as i32;
     let first_type_id = type_id(building_types[0]);
     let (mut found_cases, mut scaled_cases, mut compared) = (0u32, 0u32, 0u32);
-    let variants: [(bool, f32, f32, f32); 5] = [(false, 0.0, 0.0, 0.0), (true, 0.3, 0.7, 0.1), (true, 0.3, 0.7, 0.5), (true, 0.3, 0.7, 0.9), (true, f32::NAN, 0.5, 0.5)];
+    // `(scales, low, high, fill price, default cost)`; in the last, `1.2 * 1.25` is `1.5` in single precision and above it in double.
+    let variants: [(bool, f32, f32, f32, f32); 6] =
+        [(false, 0.0, 0.0, 0.0, 0.0), (true, 0.3, 0.7, 0.1, 1.0), (true, 0.3, 0.7, 0.5, 1.0), (true, 0.3, 0.7, 0.9, 1.0), (true, f32::NAN, 0.5, 0.5, 1.0), (true, 0.7, 1.2, 1.5, 1.25)];
     for (type_index, &unit_type) in types.iter().enumerate() {
         let twins = Twins::new(unit_type, false);
         for &anchor in &anchors {
@@ -1337,11 +1339,11 @@ pub(crate) fn run_ztunit_find_nearest_live_test(failure_log: &mut Option<std::fs
                 place_at_tile(unit, x as u32, y as u32);
             }
             let tile = world.get_tile_ptr(x as u32, y as u32);
-            for (variant, &(scales, low, high, fill)) in variants.iter().enumerate() {
+            for (variant, &(scales, low, high, fill, default_cost)) in variants.iter().enumerate() {
                 if scales {
                     for &t in &building_types {
                         save_to_memory(t + 0x23d, 1u8);
-                        save_to_memory(t + 0x178, 1.0f32);
+                        save_to_memory(t + 0x178, default_cost);
                     }
                     for &b in &buildings {
                         save_to_memory(b + 0x1ac, fill);

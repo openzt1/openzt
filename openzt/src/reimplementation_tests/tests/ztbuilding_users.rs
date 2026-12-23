@@ -380,7 +380,7 @@ fn observe(building: ZTBuilding, guests: &[u32]) -> Vec<(String, Vec<u32>)> {
 fn compare_states(label: &str, real: &[(String, Vec<u32>)], port: &[(String, Vec<u32>)], failures: &mut Vec<String>) {
     for ((name, real), (_, port)) in real.iter().zip(port) {
         // Words that differ only in being two separate heap blocks (the guests' strings) agree.
-        let agree = real.len() == port.len() && real.iter().zip(port).all(|(&r, &p)| r == p || (name.starts_with("guest") && r >= 0x10000 && p >= 0x10000));
+        let agree = real.len() == port.len() && real.iter().zip(port).all(|(&r, &p)| r == p || (name.starts_with("guest") && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(r) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(p)));
         if !agree {
             let first = real.iter().zip(port).position(|(r, p)| r != p);
             let detail = match first {
@@ -509,8 +509,14 @@ struct Variant {
     price: f32,
 }
 
+/// `ZTGameMgr`'s multiplier above which a price is dear.
+const DEAR_MULTIPLIER: u32 = 0x118;
+/// `(dear multiplier, default cost, price)` where `1.2 * 1.25` is `1.5` in single precision and above it in double.
+const BOUNDARY_PRICE: (f32, f32, f32) = (1.2, 1.25, 1.5);
+
 const COMMERCE: usize = 0x23d;
-const VARIANTS: [Variant; 6] = [
+const VARIANTS: [Variant; 7] = [
+    Variant { name: "boundary shop", flags: &[(offset_of!(ZTBuildingType, hide_user), 1), (COMMERCE, 1), (0x240, 0)], returning: false, goal: 0x68, show_running: 1, price: BOUNDARY_PRICE.2 },
     Variant { name: "hidden shop", flags: &[(offset_of!(ZTBuildingType, hide_user), 1), (COMMERCE, 1), (0x240, 0)], returning: false, goal: 0x68, show_running: 1, price: 0.5 },
     Variant { name: "dear shop", flags: &[(offset_of!(ZTBuildingType, hide_user), 1), (COMMERCE, 1), (0x23c, 1), (0x240, 0)], returning: false, goal: 0, show_running: 1, price: 5000.0 },
     Variant {
@@ -532,6 +538,16 @@ const VARIANTS: [Variant; 6] = [
     Variant { name: "rental", flags: &[(offset_of!(ZTBuildingType, hide_user), 1), (offset_of!(ZTBuildingType, user_tracker), 1), (0x240, 1)], returning: false, goal: 0x68, show_running: 1, price: 1.0 },
     Variant { name: "rental return", flags: &[(offset_of!(ZTBuildingType, hide_user), 1), (offset_of!(ZTBuildingType, user_tracker), 0), (0x240, 1)], returning: true, goal: 0x68, show_running: 1, price: 1.0 },
 ];
+
+/// Sets the multiplier and the type's default cost to [`BOUNDARY_PRICE`], answering what they held.
+fn plant_boundary_price(building_type: u32) -> (f32, f32) {
+    let dear = globals().ztgamemgr_ptr() as u32 + DEAR_MULTIPLIER;
+    let default_cost = building_type + offset_of!(ZTBuildingType, default_cost) as u32;
+    let saved = (get_from_memory(dear), get_from_memory(default_cost));
+    save_to_memory(dear, BOUNDARY_PRICE.0);
+    save_to_memory(default_cost, BOUNDARY_PRICE.1);
+    saved
+}
 
 /// `ZTBUILDING_USERS_LIVE`: the user methods over live buildings under every type variant.
 pub(crate) fn run_ztbuilding_users_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -577,6 +593,9 @@ pub(crate) fn run_ztbuilding_users_live_test(failure_log: &mut Option<std::fs::F
                 saved.restore(building);
                 empty_building(building);
                 save_to_memory(building.0 + building_offsets::PRICE, variant.price);
+                if variant.name == "boundary shop" {
+                    plant_boundary_price(building_type);
+                }
                 save_to_memory(building.0 + building_offsets::WATER_CAPACITY, 2u32);
                 building.set_type_state(variant.show_running as i32);
                 for &guest in &guests.guests {
@@ -585,6 +604,7 @@ pub(crate) fn run_ztbuilding_users_live_test(failure_log: &mut Option<std::fs::F
                 pin_rng(0x4000 + building_index as u32);
                 take_log();
             };
+            let dear: u32 = get_from_memory(globals().ztgamemgr_ptr() as u32 + DEAR_MULTIPLIER);
             let mut results = [Vec::new(), Vec::new()];
             for (side, result) in results.iter_mut().enumerate() {
                 prepare();
@@ -594,6 +614,7 @@ pub(crate) fn run_ztbuilding_users_live_test(failure_log: &mut Option<std::fs::F
                 }
             }
             saved.restore(building);
+            save_to_memory(globals().ztgamemgr_ptr() as u32 + DEAR_MULTIPLIER, dear);
             let [real, port] = results;
             for ((op, real), port) in SEQUENCE.iter().zip(&real).zip(&port) {
                 let label = format!("building type {building_type:#x} {} {op:?}", variant.name);
@@ -807,7 +828,7 @@ pub(crate) fn run_ztbuilding_items_live_test(failure_log: &mut Option<std::fs::F
         let count = |offset: u32| (word(building_type + offset + 4) - word(building_type + offset)) / 4;
         sold += u32::from(count(0x200) > 0);
         taken += u32::from(count(0x20c) > 0);
-        for price in [0.0f32, 1.0, 5000.0] {
+        for price in [0.0f32, 1.0, BOUNDARY_PRICE.2, 5000.0] {
             for fill in [0i32, 12, 13, 24, 25] {
                 for carried in [[0u32; 5], [0, 0, 0, 0, 0x18a6], [0x18a6, 7, 8, 9, 10]] {
                     let saved = Saved::take(building, &guests.guests);
@@ -815,6 +836,7 @@ pub(crate) fn run_ztbuilding_items_live_test(failure_log: &mut Option<std::fs::F
                     for real in [true, false] {
                         saved.restore(building);
                         save_to_memory(building.0 + building_offsets::PRICE, price);
+                        let saved_prices = (price == BOUNDARY_PRICE.2).then(|| plant_boundary_price(building_type));
                         building.set_type_state(fill);
                         let items = word(guest + GUEST_ITEMS);
                         if items != 0 {
@@ -826,6 +848,10 @@ pub(crate) fn run_ztbuilding_items_live_test(failure_log: &mut Option<std::fs::F
                         for op in [Op::RemoveItems(0), Op::BuyItem(0), Op::Gift(0), Op::RemoveItems(9), Op::BuyItem(9), Op::Gift(9)] {
                             let answer = run(op, real, building, &guests.guests);
                             run_results.push((op, answer, take_log(), observe(building, &guests.guests)));
+                        }
+                        if let Some((dear, default_cost)) = saved_prices {
+                            save_to_memory(globals().ztgamemgr_ptr() as u32 + DEAR_MULTIPLIER, dear);
+                            save_to_memory(building_type + offset_of!(ZTBuildingType, default_cost) as u32, default_cost);
                         }
                         results.push(run_results);
                     }

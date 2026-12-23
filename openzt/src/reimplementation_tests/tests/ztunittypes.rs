@@ -448,7 +448,7 @@ pub(crate) fn run_ztunittypes_create_entity_live_test(failure_log: &mut Option<s
             for entry in &written {
                 let (a, b) = (word(real + entry.offset), word(port + entry.offset));
                 let same_stable_bytes = entry.pointer || (0..4).all(|i| !entry.stable_bytes[i] || (a >> (8 * i)) as u8 == (b >> (8 * i)) as u8);
-                let pointers_ok = !entry.pointer || (a > 0x10000 && b > 0x10000);
+                let pointers_ok = !entry.pointer || (crate::reimplementation_tests::tests::load_equivalence::strict_pointer(a) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(b));
                 if !same_stable_bytes || !pointers_ok {
                     fail(&mut failures, format!("{label}: word +{:#x} real={a:#x} port={b:#x} (stable bytes {:?}, pointer {})", entry.offset, entry.stable_bytes, entry.pointer));
                 }

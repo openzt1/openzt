@@ -1525,7 +1525,7 @@ pub(crate) fn run_ztguest_update_live_test(failure_log: &mut Option<std::fs::Fil
         for (pole, snapshot) in snapshots.iter().enumerate().skip(1) {
             for (index, (real_words, other_words)) in snapshots[0].iter().zip(snapshot).enumerate() {
                 for (offset, (r, p)) in real_words.iter().zip(other_words).enumerate() {
-                    if r != p && !(*r >= 0x10000 && *p >= 0x10000) {
+                    if r != p && !(crate::reimplementation_tests::tests::load_equivalence::strict_pointer(*r) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(*p)) {
                         failures.push(format!("{label}: neighbour {index} pole {pole} +{:#x} real {r:#x}, other {p:#x}", offset * 4));
                     }
                 }

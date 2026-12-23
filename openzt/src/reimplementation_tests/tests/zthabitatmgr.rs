@@ -276,6 +276,34 @@ pub(crate) fn run_habitat_get_popularity_live_test(failure_log: &mut Option<std:
     )
 }
 
+pub(crate) fn run_habitat_get_popularity_rounding_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTHABITAT_GET_POPULARITY_ROUNDING_LIVE";
+    let real = |ptr| with_real_neighbour_state(|| unsafe { zthabitat::GET_POPULARITY.vanilla()(ptr) });
+    let mut failures = Vec::new();
+
+    // Planted views, ages and scales on one habitat, among them quotients that land on a different integer when each
+    // x87 step rounds to single precision.
+    let exhibits = globals().zthabitatmgr().exhibit_array();
+    let Some(ptr) = (0..exhibits.len()).map(|i| exhibits.get_ptr(i)).find(|&ptr| ptr != 0) else {
+        return finish_test(test_name, vec!["no live habitat".to_string()], failure_log);
+    };
+    let now = globals().ztgamemgr().get_date();
+    let scale_address = globals().zthabitatmgr() as *const _ as u32 + 0x58;
+    let saved: ([u64; 2], f32) = (get_from_memory(ptr + 0x120), get_from_memory(scale_address));
+    for (views, ticks, scale) in [(29u64, 50u64, 100.0f32), (1, 3, 100.0), (16_777_217, 20_000_001, 100.0), (7, 10, 10.0)] {
+        save_to_memory(ptr + 0x120, [now.wrapping_sub(ticks), views]);
+        save_to_memory(scale_address, scale);
+        let real_value = real(ptr as *const u32);
+        let port = unsafe { ref_from_memory::<ZTHabitat>(ptr) }.get_popularity();
+        if real_value != port {
+            failures.push(format!("views {views} ticks {ticks} scale {scale}: real={real_value}, port={port}"));
+        }
+    }
+    save_to_memory(ptr + 0x120, saved.0);
+    save_to_memory(scale_address, saved.1);
+    finish_test(test_name, failures, failure_log)
+}
+
 /// Comparison test for `ZTHabitat::getGate`: real vs. reimplemented, over every real habitat in the
 /// loaded zoo's own `exhibit_array`. Safe as a read-only comparison - real vanilla's own body only reads
 /// `entrance_tile_ptr`/`entrance_rotation` and the entrance tile's own fence slots, no mutation.

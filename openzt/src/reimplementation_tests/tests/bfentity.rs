@@ -23,7 +23,7 @@ use crate::util::get_from_memory;
 const HEAP_RANGES: [(usize, usize); 4] = [(0x20, 0x3c), (0x48, 0x60), (0x74, 0xec), (0x108, 0x114)];
 
 fn is_heap_pointer(word: u32, fill: u32) -> bool {
-    word >= 0x10000 && word != fill
+    crate::reimplementation_tests::tests::load_equivalence::strict_pointer(word) && word != fill
 }
 
 fn compare_words(label: &str, real: u32, port: u32, fill: u32, failures: &mut Vec<String>) {

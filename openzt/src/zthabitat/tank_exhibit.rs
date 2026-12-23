@@ -678,18 +678,16 @@ impl ZTTankExhibit {
     /// see [`Self::billable_height_delta`]), at `cost_rate_a` per step plus `cost_rate_b` per step while
     /// the tank is filled.
     ///
-    /// Vanilla computes on the x87 stack and hands the unrounded sum back in `ST0`; this sums in `f64`
-    /// (exact for the two `f32 * i32-as-f32` products) and rounds once, which is what every caller's
-    /// `FSTP float` does to the real value.
+    /// Each product and the sum round to single precision, as the game's x87 does.
     pub fn get_cost_to_change_height(&self, from_height: i32, to_height: i32) -> f32 {
         let initial_height_rva = if self.is_show_tank_dispatched() { INITIAL_HEIGHT_SHOW_RVA } else { INITIAL_HEIGHT_RVA };
         let initial_height: i32 = Self::read_setting(initial_height_rva);
-        let delta = Self::billable_height_delta(from_height, to_height, initial_height) as f32 as f64;
-        let mut cost = self.cost_rate_a as f64 * delta;
+        let delta = Self::billable_height_delta(from_height, to_height, initial_height) as f32;
+        let mut cost = self.cost_rate_a * delta;
         if self.is_filled {
-            cost += self.cost_rate_b as f64 * delta;
+            cost += self.cost_rate_b * delta;
         }
-        cost as f32
+        cost
     }
 
     /// [`Self::get_cost_to_change_height`]'s height delta (signed compares throughout, as the `.asm`'s

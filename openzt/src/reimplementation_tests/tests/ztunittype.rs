@@ -1275,7 +1275,7 @@ pub(crate) fn run_ztunittype_create_entity_live_test(failure_log: &mut Option<st
         expect(&mut failures, &format!("{label}: real entity type"), word(real_unit + ENTITY_TYPE), ty);
         for &offset in &written {
             let (a, b) = (word(real_unit + offset), word(port_unit + offset));
-            let heap_pointers = a > 0x10000 && b > 0x10000;
+            let heap_pointers = crate::reimplementation_tests::tests::load_equivalence::strict_pointer(a) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(b);
             if a != b && !heap_pointers {
                 fail(&mut failures, format!("{label}: word +{offset:#x} real={a:#x} port={b:#x}"));
             }

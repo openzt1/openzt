@@ -717,6 +717,8 @@ pub(crate) fn run_bfmove_path_3d_save_load_test(failure_log: &mut Option<std::fs
         (words, get_from_memory::<u8>(object + move_offsets::NEW_STEP))
     };
 
+    compare(&mut failures, "as constructed", state(objects[0]), state(objects[1]));
+
     for seed in [0u32, 3, 0xff] {
         fill(objects[0], seed);
         fill(objects[1], seed);

@@ -328,7 +328,7 @@ fn run_create(failures: &mut Vec<String>) {
 }
 
 fn is_heap_pointer(word: u32) -> bool {
-    word >= 0x10000
+    crate::reimplementation_tests::tests::load_equivalence::strict_pointer(word)
 }
 
 /// Per-word mask of the bytes the constructor writes. A byte it leaves alone keeps the fill, so it is 0x00 after a zero

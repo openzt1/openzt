@@ -344,10 +344,10 @@ impl ZTBuilding {
         if !self.is_building_type() {
             return;
         }
-        let income = f64::from(self.price()) * f64::from(self.type_field::<f32>(offset_of!(ZTBuildingType, price_factor)));
+        // The product rounds to single precision before either sum, as on the game's x87.
+        let income = self.price() * self.type_field::<f32>(offset_of!(ZTBuildingType, price_factor));
         for offset in [building_offsets::TOTAL_INCOME, building_offsets::THIS_MONTH_INCOME] {
-            let total = (income + f64::from(self.read::<f32>(offset))) as f32;
-            self.write(offset, total);
+            self.write(offset, income + self.read::<f32>(offset));
         }
     }
 
