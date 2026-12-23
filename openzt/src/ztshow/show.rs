@@ -1,6 +1,6 @@
 use crate::util::function_at;
 use openzt_detour::generated::{
-    bfworldmgr::{GET_TYPE, GET_UNIT},
+    bfworldmgr::GET_TYPE,
     zthabitat::PLAY_SHOW_START_SOUND,
     ztshow::{
         CALCULATE_PERCENT_ADJUSTMENT, CHECK_SCRIPT, CLEAR_SHOW_SCRIPT_STATES, CONSTRUCTOR, DESTRUCTOR_0, DO_CURRENT_ITEM,
@@ -21,7 +21,7 @@ use crate::{
 };
 
 use super::{
-    events::{do_keeper_event, reinit},
+    events::{do_keeper_event, get_unit, post_event, reinit},
     info::{gather_units, get_scheduled_show_script, remove_unit},
     state::{construct_show_state, show_state_clear},
 };
@@ -127,8 +127,7 @@ pub fn do_current_item(this: u32, unit_id: u32) -> i32 {
         return 0;
     }
 
-    let world = globals().ztworldmgr_ptr() as *const u32;
-    let unit_ptr = unsafe { GET_UNIT.hooked()(world, unit_id as i32) };
+    let unit_ptr = get_unit(globals().ztworldmgr_ptr() as u32, unit_id);
     if unit_ptr == 0 {
         return -1;
     }
@@ -173,11 +172,8 @@ pub fn do_trick_event(this: u32, state_ptr: u32) {
     let satisfaction_sum = get_from_memory::<i32>(this + 0x2c);
     save_to_memory(this + 0x2c, satisfaction_sum.wrapping_add(item.satisfaction as i32));
 
-    let show_info = get_from_memory::<u32>(this + 0x10);
-    let skip_scoring = get_from_memory::<u8>(state_ptr + 0xf) != 0;
-
-    if skip_scoring {
-        unsafe { send_event(show_info, 0x272a, 0, 0x57, 0, 0, 1) };
+    if get_from_memory::<u8>(state_ptr + 0xf) != 0 {
+        post_event(this, 0x272a, 0, 0x57, 0, 0);
     } else {
         let count = get_from_memory::<i32>(this + 0x28);
         save_to_memory(this + 0x28, count.wrapping_add(1));
@@ -188,29 +184,16 @@ pub fn do_trick_event(this: u32, state_ptr: u32) {
         let mgr_ptr = globals().ztshowmgr_ptr();
         if !mgr_ptr.is_null() {
             let mgr = unsafe { &*mgr_ptr };
-            if mirror <= mgr.threshold_a as i32 {
-                unsafe {
-                    send_event(show_info, 0x272a, 0, 0x57, mirror as u32, (mgr.threshold_a as i32 - mirror) as u16, 1);
-                    do_keeper_event(this, 0x271f, state_ptr);
-                }
-                return;
-            }
-            if mirror < mgr.threshold_c as i32 {
-                unsafe {
-                    if mgr.threshold_b as i32 <= mirror {
-                        send_event(show_info, 0x272c, 0, 0x57, mirror as u32, (mirror - mgr.threshold_b as i32) as u16, 1);
-                    } else {
-                        send_event(show_info, 0x272b, 0, 0x57, mirror as u32, 0, 1);
-                    }
-                    send_event(show_info, 0x271f, 0, 0x4b, 0, trick_index, 1);
-                }
-                return;
-            }
-            unsafe {
-                send_event(show_info, 0x272d, 0, 0x57, mirror as u32, (mirror - mgr.threshold_c as i32) as u16, 1);
-                do_keeper_event(this, 0x271f, state_ptr);
-            }
-            return;
+            let (event, margin) = if mirror <= mgr.threshold_a as i32 {
+                (0x272a, (mgr.threshold_a as i32).wrapping_sub(mirror))
+            } else if mirror >= mgr.threshold_c as i32 {
+                (0x272d, mirror.wrapping_sub(mgr.threshold_c as i32))
+            } else if mirror >= mgr.threshold_b as i32 {
+                (0x272c, mirror.wrapping_sub(mgr.threshold_b as i32))
+            } else {
+                (0x272b, 0)
+            };
+            post_event(this, event, 0, 0x57, mirror as u32, margin as u32);
         }
     }
     do_keeper_event(this, 0x271f, state_ptr);
@@ -227,8 +210,7 @@ pub fn validate_item(this: u32, index: u16) -> i32 {
     let first_node = get_from_memory::<u32>(sentinel);
     let unit_numeric_id = get_from_memory::<u32>(first_node + 0x8);
 
-    let world = globals().ztworldmgr_ptr() as *const u32;
-    let unit_ptr = unsafe { GET_UNIT.hooked()(world, unit_numeric_id as i32) };
+    let unit_ptr = get_unit(globals().ztworldmgr_ptr() as u32, unit_numeric_id);
     if unit_ptr == 0 || !unsafe { entity_type_matches(unit_ptr, RVA_SHOW_TRICK_TYPE_CHECK) } {
         return 0;
     }

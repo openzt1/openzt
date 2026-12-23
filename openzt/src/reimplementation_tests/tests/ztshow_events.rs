@@ -28,29 +28,29 @@ use crate::ztshow::{self, find_or_insert_pending_script_node, live_support as sh
 use crate::ztshowscriptmgr;
 use crate::ztshowstate;
 
-type Log = Vec<(&'static str, Vec<u32>)>;
+pub(super) type Log = Vec<(&'static str, Vec<u32>)>;
 
-static LOG: Mutex<Log> = Mutex::new(Vec::new());
+pub(super) static LOG: Mutex<Log> = Mutex::new(Vec::new());
 /// `(unit id, unit address)` pairs the fake world resolves.
-static UNITS: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+pub(super) static UNITS: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
 
-const UNIT_TYPE: u32 = 0x1234;
-const SHOW_ID: u16 = 0x51;
+pub(super) const UNIT_TYPE: u32 = 0x1234;
+pub(super) const SHOW_ID: u16 = 0x51;
 
-fn record(kind: &'static str, values: &[u32]) {
+pub(super) fn record(kind: &'static str, values: &[u32]) {
     LOG.lock().unwrap().push((kind, values.to_vec()));
 }
 
-fn take_log() -> Log {
+pub(super) fn take_log() -> Log {
     std::mem::take(&mut *LOG.lock().unwrap())
 }
 
 /// The words are cut to the widths `ZTShowInfo::sendEvent` reads.
-extern "thiscall" fn record_send(this: u32, event: u32, target: u32, category: u32, value: u32, value2: u32, flag: u32) {
+pub(super) extern "thiscall" fn record_send(this: u32, event: u32, target: u32, category: u32, value: u32, value2: u32, flag: u32) {
     record("send", &[this, event & 0xffff, target, category & 0xff, value, value2 & 0xffff, flag & 0xffff]);
 }
 
-extern "thiscall" fn record_stop(this: u32) -> u32 {
+pub(super) extern "thiscall" fn record_stop(this: u32) -> u32 {
     record("stop", &[this]);
     0
 }
@@ -60,13 +60,13 @@ extern "thiscall" fn record_state_init(this: u32) -> u32 {
     1
 }
 
-extern "thiscall" fn fake_get_unit(_world: u32, unit_id: u32) -> u32 {
+pub(super) extern "thiscall" fn fake_get_unit(_world: u32, unit_id: u32) -> u32 {
     record("get_unit", &[unit_id]);
     UNITS.lock().unwrap().iter().find(|(id, _)| *id == unit_id).map_or(0, |&(_, unit)| unit)
 }
 
 /// The fake entity type's second word says whether it passes the check.
-extern "thiscall" fn fake_type_check(this: u32, tag: u32) -> bool {
+pub(super) extern "thiscall" fn fake_type_check(this: u32, tag: u32) -> bool {
     record("type_check", &[this, tag]);
     get_from_memory::<u32>(this + 4) != 0
 }
@@ -132,7 +132,7 @@ impl Fixture {
 }
 
 /// Runs `run` once per pole, reporting any pole that differs from vanilla, and returns vanilla's outcome.
-fn compare<T: PartialEq + Debug>(failures: &mut Vec<String>, what: &str, mut run: impl FnMut(Pole) -> T) -> T {
+pub(super) fn compare<T: PartialEq + Debug>(failures: &mut Vec<String>, what: &str, mut run: impl FnMut(Pole) -> T) -> T {
     let vanilla = run(POLES[0]);
     for &pole in &POLES[1..] {
         let result = run(pole);
@@ -143,7 +143,7 @@ fn compare<T: PartialEq + Debug>(failures: &mut Vec<String>, what: &str, mut run
     vanilla
 }
 
-fn expect<T: PartialEq + Debug>(failures: &mut Vec<String>, what: &str, actual: T, expected: T) {
+pub(super) fn expect<T: PartialEq + Debug>(failures: &mut Vec<String>, what: &str, actual: T, expected: T) {
     if actual != expected {
         failures.push(format!("{what}: got {actual:x?}, expected {expected:x?}"));
     }
@@ -252,13 +252,13 @@ pub(crate) fn run_ztshow_event_sends_real_vs_port_test(failure_log: &mut Option<
 }
 
 /// A registered show script of `items` items. Unregisters and frees itself on drop.
-struct Script {
+pub(super) struct Script {
     alloc: u32,
-    id: u16,
+    pub(super) id: u16,
 }
 
 impl Script {
-    fn new(items: u16) -> Self {
+    pub(super) fn new(items: u16) -> Self {
         let alloc = unsafe { OPERATOR_NEW.original()(0x14) } as u32;
         let id = ztshowscriptmgr::register_script(alloc, UNIT_TYPE).expect("a non-null script is registered");
         for trick_id in 0..items {

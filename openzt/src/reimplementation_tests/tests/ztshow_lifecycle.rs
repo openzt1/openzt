@@ -223,6 +223,7 @@ pub(crate) fn run_ztshow_lifecycle_detours_enabled_test(failure_log: &mut Option
         ztshow::show::live_support::detour_status(),
         ztshow::events::live_support::detour_status(),
         ztshow::persistence::live_support::detour_status(),
+        ztshow::tick::live_support::detour_status(),
         crate::ztshowinfo::live_support::detour_status(),
         crate::ztshowmgr::live_support::detour_status(),
         ztshowscriptmgr::live_support::detour_status(),

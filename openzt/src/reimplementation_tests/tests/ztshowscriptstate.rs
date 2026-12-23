@@ -14,7 +14,6 @@ use openzt_detour::generated::standalone;
 use openzt_detour::generated::ztshowscriptstate::{
     CONSTRUCTOR as ZTSHOWSCRIPTSTATE_CONSTRUCTOR, INIT as ZTSHOWSCRIPTSTATE_INIT, LOAD as ZTSHOWSCRIPTSTATE_LOAD,
     SAVE as ZTSHOWSCRIPTSTATE_SAVE, SET_NEXT_ITEM_0 as ZTSHOWSCRIPTSTATE_SET_NEXT_ITEM_0,
-    SET_NEXT_ITEM_1 as ZTSHOWSCRIPTSTATE_SET_NEXT_ITEM_1,
 };
 
 use crate::globals::get_module_base;
@@ -24,7 +23,7 @@ use crate::reimplementation_tests::tests::ztshowscriptmgr::{add_matching_item, m
 use crate::util::{get_from_memory, save_to_memory};
 use crate::ztshowscriptmgr;
 use crate::ztshowscriptstate::live_support as ztshowscriptstate_live_support;
-use crate::ztshowscriptstate::RVA_SCRIPT_STATE_VTABLE;
+use crate::ztshowscriptstate::{RVA_SCRIPT_STATE_VTABLE, SET_NEXT_ITEM_CURRENT_WITH_RESULT};
 
 /// `ZTSHOWSCRIPTSTATE_DETOURS_ENABLED` - wiring check: `reimplementation_tests::init()` installs
 /// `ztshowscriptstate::init()`, and this asserts all seven of its detours actually report enabled
@@ -365,8 +364,8 @@ fn run_set_next_item_case(
 
 /// `ZTSHOWSCRIPTSTATE_SET_NEXT_ITEM` - behavior comparison over the representative cases: the
 /// one-based "assigned item" encoding, the out-of-range and empty-script rejections, the `0xffff`
-/// "assign first" request, and the `()`-returning overload (whose "requested" value is the fixture's
-/// own pre-set trick_index; it has no return value, so the post-state is the whole contract). Both
+/// "assign first" request, and the no-argument overload (whose "requested" value is the fixture's
+/// own pre-set trick_index, and whose result is the one `ZTShow::run` reads). Both
 /// poles resolve item counts through the same hooked `GET_NUM_ITEMS` address into the shared
 /// ztshowscriptmgr store (real setNextItem calls getNumItems as a real call), so counts are
 /// controlled purely by what's registered there. Registered scripts coexist with the rest of the
@@ -399,10 +398,11 @@ pub(crate) fn run_ztshowscriptstate_set_next_item_test(failure_log: &mut Option<
         poison_for_set_next_item(rust_state, script_id, current);
         poison_for_set_next_item(real_state, script_id, current);
 
-        unsafe {
-            ZTSHOWSCRIPTSTATE_SET_NEXT_ITEM_1.hooked()(rust_state as *const u32);
+        let rust_result = unsafe { SET_NEXT_ITEM_CURRENT_WITH_RESULT.hooked()(rust_state as *const u32) };
+        let real_result = ztshowscriptstate_live_support::real_set_next_item_current(real_state);
+        if rust_result != real_result {
+            failures.push(format!("{case}: returned rust={rust_result} real={real_result}"));
         }
-        ztshowscriptstate_live_support::real_set_next_item_current(real_state);
 
         push_field_diffs(&mut failures, rust_state, real_state);
         for (pole, state) in [("rust", rust_state), ("real", real_state)] {

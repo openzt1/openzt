@@ -28,6 +28,7 @@ const SHOW_WARNING_TICKS_RVA: u32 = 0x0023_55bc;
 const SHOW_INFO_SLOT_SEND_EVENT: u32 = 0x0;
 const SHOW_SLOT_STOP: u32 = 0x14;
 const SHOW_STATE_SLOT_INIT: u32 = 0x0;
+const WORLD_SLOT_GET_TYPE: u32 = 0xc;
 const WORLD_SLOT_GET_UNIT: u32 = 0x2c;
 const UNIT_SLOT_CLEAR_GOAL: u32 = 0x174;
 
@@ -44,7 +45,19 @@ const ABORT_REASON_SCORE_TRICK: u32 = 8;
 
 type SendEvent = unsafe extern "thiscall" fn(u32, u32, u32, u32, u32, u32, u32);
 
-fn post_event(this: u32, event: u32, target: u32, category: u32, value: u32, value2: u32) {
+/// The world's `getUnit` through its vtable, `0` for an id that names no unit.
+pub(super) fn get_unit(world: u32, unit_id: u32) -> u32 {
+    let get = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(world, WORLD_SLOT_GET_UNIT) };
+    unsafe { get(world, unit_id) }
+}
+
+/// The world's `getType` through its vtable, `0` for an unknown type id.
+pub(super) fn get_type(world: u32, type_id: u32) -> u32 {
+    let get = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(world, WORLD_SLOT_GET_TYPE) };
+    unsafe { get(world, type_id) }
+}
+
+pub(super) fn post_event(this: u32, event: u32, target: u32, category: u32, value: u32, value2: u32) {
     let show_info = get_from_memory::<u32>(this + 0x10);
     let send = unsafe { virtual_method::<SendEvent>(show_info, SHOW_INFO_SLOT_SEND_EVENT) };
     unsafe { send(show_info, event, target, category, value, value2, 1) };
@@ -187,8 +200,7 @@ pub fn clear_unit_goals(this: u32) {
     let list = get_show_unit_list(get_from_memory(this + 0x10), get_from_memory(this + 0x8));
     let mut node = get_from_memory::<u32>(get_from_memory::<u32>(list));
     while node != get_from_memory::<u32>(list) {
-        let get_unit = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(world, WORLD_SLOT_GET_UNIT) };
-        let unit = unsafe { get_unit(world, get_from_memory(node + 0x8)) };
+        let unit = get_unit(world, get_from_memory(node + 0x8));
         if unit != 0
             && unsafe { entity_type_matches(unit, RVA_SHOW_TRICK_TYPE_CHECK) }
             && get_from_memory::<u16>(unit + 0x254) == get_from_memory::<u16>(this + 0x6)

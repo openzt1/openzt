@@ -18,9 +18,9 @@
 //! `+0x8` `key: u32` (the unit id - also the tree's own map key; persisted redundantly in
 //! `save`/`load`, matching vanilla), `+0xc` `trick_index: u16` (`0xffff` = "no item assigned"
 //! sentinel), then six bool flags at `+0xe`-`+0x13`: `+0xe` gates `ztshow.rs`'s `do_current_item`
-//! early-return, `+0xf` is `skip_scoring` (read by `do_trick_event`), `+0x11` and `+0x13` are read by
-//! real, un-ported `ZTShow::run()`, `+0x12` is `trick_done` (set by `do_current_item` after a
-//! completed trick call). Every flag except `+0x13` is cleared by each successful `setNextItem`;
+//! early-return, `+0xf` is `skip_scoring` (read by `do_trick_event`), `+0x10`, `+0x11` and `+0x13` drive the
+//! show's tick (`ztshow/tick.rs`: trick announced, unit in place, unit through its script), `+0x12` is
+//! `trick_done` (set by `do_current_item` after a completed trick call). Every flag except `+0x13` is cleared by each successful `setNextItem`;
 //! `init` resets all six.
 //!
 //! `ZTShowScriptState` values are plain `operator_new(0x14)` allocations with the real vtable stamped
@@ -37,11 +37,9 @@ use openzt_detour::generated::{
     standalone::{DEALLOCATE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
     // `CONSTRUCTOR` is really `ZTShow::createShowScriptState` (`0x005a4075`, a find-or-insert-and-construct
     // entry point taking a `ZTShow*`, not `ZTShowScriptState*`; belongs under `ztshow` at the next regen).
-    ztshowscriptstate::{
-        CONSTRUCTOR as CREATE_SHOW_SCRIPT_STATE, GET_NUM_ITEMS, INIT, LOAD, SAVE, SET_NEXT_ITEM_0,
-        SET_NEXT_ITEM_1,
-    },
+    ztshowscriptstate::{CONSTRUCTOR as CREATE_SHOW_SCRIPT_STATE, GET_NUM_ITEMS, INIT, LOAD, SAVE, SET_NEXT_ITEM_0},
 };
+use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -65,13 +63,18 @@ pub struct ZTShowScriptState {
     flag_a: u8,       // 0xe - gates do_current_item's early-return
     skip_scoring: u8, // 0xf - read by do_trick_event
     flag_c: u8,       // 0x10
-    flag_d: u8,       // 0x11 - read by real ZTShow::run()
+    flag_d: u8,       // 0x11 - the unit is in place to perform
     trick_done: u8,   // 0x12 - set by do_current_item after a completed trick call
-    flag_f: u8,       // 0x13 - read by real ZTShow::run(); not touched by setNextItem
+    flag_f: u8,       // 0x13 - the unit is through its script; not touched by setNextItem
     pub _live: crate::util::LiveMemory,
 }
 
 const _: () = assert!(mem::size_of::<ZTShowScriptState>() == 0x14);
+
+/// `setNextItem()` (`0x005a67d0`) with its return value: `generated.rs` declares none, but `ZTShow::run` reads the
+/// `setNextItem(u16)` result it leaves in `EAX`.
+pub(crate) const SET_NEXT_ITEM_CURRENT_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> =
+    FunctionDef::new(0x005a_67d0);
 
 /// RVA of `ZTShowScriptState`'s own vtable (`ZTShowScriptState__vftable_63502c_0063502c` in the
 /// decompile corpus - VA `0x0063502c`). Stamped onto every value object - [`create_show_script_state`]'s
@@ -193,9 +196,9 @@ impl ZTShowScriptState {
     /// Reimplementation of `ZTShowScriptState::setNextItem()` (`0x005a67d0`), per
     /// `ZTShowScriptState_setNextItem_1.c`/`.asm` - a one-line forward to [`Self::set_next_item`] with
     /// the current `trick_index`.
-    pub fn set_next_item_current(&self) {
+    pub fn set_next_item_current(&self) -> u32 {
         let current = self.trick_index;
-        self.set_next_item(current);
+        self.set_next_item(current)
     }
 
     /// Clears the five flags every successful `setNextItem` resets (`+0xe`-`+0x12`) - `setNextItem`'s
@@ -210,7 +213,7 @@ impl ZTShowScriptState {
 
     /// Reimplementation of `ZTShowScriptState::getNumItems` (`0x005a218f`), per
     /// `ZTShowScriptState_getNumItems.c`/`.asm` - the item count of this state's own assigned script.
-    /// Called from real, un-ported `ZTShow::run` (twice) and both `setNextItem` overloads.
+    /// Called by `ZTShow::run` and both `setNextItem` overloads.
     ///
     /// The assigned script id is `+0x4` (confirmed via `.asm`: `word ptr [this+0x4]`) - **not**
     /// `ZTShow`'s `+0x4` field despite the coincidental offset, a different struct entirely.
@@ -277,9 +280,9 @@ mod detours {
         unsafe { ref_from_memory::<ZTShowScriptState>(this) }.set_next_item(index)
     }
 
-    #[detour(SET_NEXT_ITEM_1)]
-    unsafe extern "thiscall" fn set_next_item_current_detour(this: *const u32) {
-        unsafe { ref_from_memory::<ZTShowScriptState>(this) }.set_next_item_current();
+    #[detour(SET_NEXT_ITEM_CURRENT_WITH_RESULT)]
+    unsafe extern "thiscall" fn set_next_item_current_detour(this: *const u32) -> u32 {
+        unsafe { ref_from_memory::<ZTShowScriptState>(this) }.set_next_item_current()
     }
 
     #[detour(GET_NUM_ITEMS)]
@@ -319,8 +322,8 @@ mod detours {
             unsafe { super::SET_NEXT_ITEM_0_DETOUR.call(this as *const u32, index) }
         }
 
-        pub(crate) fn set_next_item_current(this: u32) {
-            unsafe { super::SET_NEXT_ITEM_1_DETOUR.call(this as *const u32) }
+        pub(crate) fn set_next_item_current(this: u32) -> u32 {
+            unsafe { super::SET_NEXT_ITEM_CURRENT_WITH_RESULT_DETOUR.call(this as *const u32) }
         }
     }
 }
@@ -368,7 +371,7 @@ pub(crate) mod live_support {
         super::detours::test_real::set_next_item(this, index)
     }
 
-    pub(crate) fn real_set_next_item_current(this: u32) {
+    pub(crate) fn real_set_next_item_current(this: u32) -> u32 {
         super::detours::test_real::set_next_item_current(this)
     }
 
