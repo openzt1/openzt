@@ -81,9 +81,8 @@ use std::ffi::CString;
 
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
-    bfuimgr::GET_ELEMENT_0,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-    uilistbox::{ADD_STRING_2, CLEAR},
+    uilistbox::{ADD_STRING_2},
     ztshowinfo::CREATE_DEFAULT_SCRIPT,
     ztshowmgr::GET_SHOW_INFO,
     ztui_showpanel::{FILL_TRICK_LISTS, RECALC_SHOW_STATS},
@@ -369,9 +368,9 @@ pub fn fill_trick_lists() {
     let all_tricks = walk_trick_list(unit_type_ptr);
     let mut available_ids: std::collections::HashSet<u16> = std::collections::HashSet::new();
 
-    let available_list = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), AVAILABLE_TRICKS_LIST_ELEMENT_ID) } as u32;
+    let available_list = crate::bfuimgr::get_element(AVAILABLE_TRICKS_LIST_ELEMENT_ID);
     if available_list != 0 {
-        unsafe { CLEAR.original()(available_list as *const u32) };
+        crate::ui_leaves::clear_list_box(available_list as *const u32 as u32);
         let mut available_id_order: Vec<u16> = Vec::new();
         for &item_ptr in &all_tricks {
             let id = get_from_memory::<u16>(item_ptr + 0x6);
@@ -386,12 +385,12 @@ pub fn fill_trick_lists() {
         rewrite_available_trick_ids(&available_id_order);
     }
 
-    let assigned_list = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), ASSIGNED_TRICKS_LIST_ELEMENT_ID) } as u32;
+    let assigned_list = crate::bfuimgr::get_element(ASSIGNED_TRICKS_LIST_ELEMENT_ID);
     if assigned_list == 0 {
         recalc_show_stats(0);
         return;
     }
-    unsafe { CLEAR.original()(assigned_list as *const u32) };
+    crate::ui_leaves::clear_list_box(assigned_list as *const u32 as u32);
     if available_ids.is_empty() {
         recalc_show_stats(0);
         return;
@@ -517,7 +516,7 @@ pub fn copy_list_to_script() -> u32 {
     }
     crate::ztshowscriptmgr::clear_all(script_handle);
 
-    let listbox = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), ASSIGNED_TRICKS_LIST_ELEMENT_ID) } as u32;
+    let listbox = crate::bfuimgr::get_element(ASSIGNED_TRICKS_LIST_ELEMENT_ID);
     if listbox == 0 {
         // Real vanilla destroys a freshly-constructed (but never listbox-not-found in practice, see the
         // module doc comment) script here; deliberately not replicated - see the module doc comment.
@@ -640,9 +639,7 @@ pub(crate) mod live_support {
     /// constructed (`ZTUI::showpanel::init`/`show`) - when `false`, [`super::fill_trick_lists`]/
     /// [`super::copy_list_to_script`] take their early-return branch before touching either listbox.
     pub(crate) fn ui_elements_present() -> bool {
-        let available = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), AVAILABLE_TRICKS_LIST_ELEMENT_ID) };
-        let assigned = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), ASSIGNED_TRICKS_LIST_ELEMENT_ID) };
-        !available.is_null() && !assigned.is_null()
+        crate::bfuimgr::get_element(AVAILABLE_TRICKS_LIST_ELEMENT_ID) != 0 && crate::bfuimgr::get_element(ASSIGNED_TRICKS_LIST_ELEMENT_ID) != 0
     }
 
     /// Number of non-[`SENTINEL_TRICK_ID`] items in `unit_type_ptr`'s own real trick list - the count

@@ -35,7 +35,7 @@ use crate::{
     command_console::CommandError,
     globals::{get_module_base, globals},
     lua_fn, std_trees, std_vectors,
-    util::{get_from_memory, save_to_memory, ZTBufferString},
+    util::{get_from_memory, save_to_memory, virtual_method, ZTBufferString},
     write_live,
 };
 
@@ -213,7 +213,7 @@ impl ZTAdvTerrainMgr_raw {
             if !START2D.original()(this) {
                 return false;
             }
-            if !START_D3D.original()(this) {
+            if !self.start_d3d() {
                 return false;
             }
             if !LOAD_TEXTURES.original()(this) {
@@ -221,6 +221,35 @@ impl ZTAdvTerrainMgr_raw {
             }
             SETUP_RENDER.original()(this)
         }
+    }
+
+    /// `ZTAdvTerrainMgr::startD3D` (`0x00523ba3`): replaces the terrain's texture surface and Direct3D device. `false`
+    /// when there is no graphics manager or DirectDraw refuses any step.
+    pub(crate) fn start_d3d(&self) -> bool {
+        let this = self.base_addr();
+        release_com(this + TEXTURE + TEXTURE_SURFACE);
+        release_com(this + D3D_DEVICE);
+        let graphics: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + GRAPHICS_MGR_RVA);
+        if graphics == 0 {
+            return false;
+        }
+        let ddraw: u32 = get_from_memory(graphics + GRAPHICS_MGR_DDRAW);
+        if ddraw == 0 || !create_alpha_surface(ddraw, TEXTURE_SIZE, TEXTURE_SIZE, this + TEXTURE) {
+            return false;
+        }
+        let base = get_module_base("zoo.exe") as u32;
+        let mut d3d = 0u32;
+        let query: unsafe extern "system" fn(u32, u32, *mut u32) -> i32 = unsafe { virtual_method(ddraw, COM_QUERY_INTERFACE) };
+        if unsafe { query(ddraw, base + IID_DIRECT3D7_RVA, &mut d3d) } < 0 {
+            return false;
+        }
+        let surface: u32 = get_from_memory(this + TEXTURE + TEXTURE_SURFACE);
+        let create_device: unsafe extern "system" fn(u32, u32, u32, u32) -> i32 = unsafe { virtual_method(d3d, D3D_CREATE_DEVICE) };
+        if unsafe { create_device(d3d, base + DEVICE_CLASS_RVA, surface, this + D3D_DEVICE) } < 0 {
+            return false;
+        }
+        call_com(d3d, COM_RELEASE);
+        true
     }
 
     /// Appends one `{image, y, x}` cliff piece to the terrain image at `image`.
@@ -412,6 +441,85 @@ fn command_get_bfterraintypeinfo(_args: Vec<&str>) -> Result<String, CommandErro
     Ok(string_array.join("\n"))
 }
 
+const D3D_DEVICE: u32 = 0x28;
+/// The embedded alpha texture: its `DDSURFACEDESC2` at `+0x4`, its surface at `+0x80` and channel masks after it.
+const TEXTURE: u32 = 0x2c;
+const TEXTURE_DESC: u32 = 0x4;
+const TEXTURE_SURFACE: u32 = 0x80;
+const TEXTURE_SIZE: u32 = 0x40;
+const GRAPHICS_MGR_RVA: u32 = 0x0023_8050;
+/// The graphics manager's `IDirectDraw7`.
+const GRAPHICS_MGR_DDRAW: u32 = 0x18;
+const IID_DIRECT3D7_RVA: u32 = 0x0023_59a8;
+const DEVICE_CLASS_RVA: u32 = 0x0023_5998;
+/// `DDSURFACEDESC2`'s size in words.
+const DESC_WORDS: usize = 31;
+
+const COM_QUERY_INTERFACE: u32 = 0x0;
+const COM_ADD_REF: u32 = 0x4;
+const COM_RELEASE: u32 = 0x8;
+const D3D_CREATE_DEVICE: u32 = 0x10;
+const DDRAW_CREATE_SURFACE: u32 = 0x18;
+const SURFACE_GET_DESC: u32 = 0x58;
+
+/// Calls the argument-less COM method at vtable offset `slot`.
+fn call_com(object: u32, slot: u32) {
+    let method: unsafe extern "system" fn(u32) -> u32 = unsafe { virtual_method(object, slot) };
+    unsafe { method(object) };
+}
+
+/// Releases the COM object `field` holds, if any, and clears it.
+fn release_com(field: u32) {
+    let object: u32 = get_from_memory(field);
+    if object != 0 {
+        call_com(object, COM_RELEASE);
+        save_to_memory(field, 0u32);
+    }
+}
+
+/// `createAlphaSurface` (`0x00522a31`): creates a `width` by `height` ARGB texture surface, keeps it in the texture at
+/// `texture` and works out its channel masks. The `generated.rs` entry lists three of the four arguments.
+fn create_alpha_surface(ddraw: u32, width: u32, height: u32, texture: u32) -> bool {
+    let mut desc = [0u32; DESC_WORDS];
+    desc[0] = 0x7c;
+    // DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH | DDSD_PIXELFORMAT
+    desc[1] = 0x1007;
+    desc[2] = height;
+    desc[3] = width;
+    // The pixel format: DDPF_RGB | DDPF_ALPHAPIXELS, 32 bits, then the four masks.
+    desc[18..26].copy_from_slice(&[0x20, 0x41, 0, 0x20, 0x00ff_0000, 0x0000_ff00, 0x0000_00ff, 0xff00_0000]);
+    // DDSCAPS_3DDEVICE | DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY
+    desc[26] = 0x3800;
+
+    let mut surface = 0u32;
+    let create: unsafe extern "system" fn(u32, *mut u32, *mut u32, u32) -> i32 = unsafe { virtual_method(ddraw, DDRAW_CREATE_SURFACE) };
+    if unsafe { create(ddraw, desc.as_mut_ptr(), &mut surface, 0) } < 0 || surface == 0 {
+        release_com(texture + TEXTURE_SURFACE);
+        return false;
+    }
+    if get_from_memory::<u32>(texture + TEXTURE_SURFACE) != surface {
+        release_com(texture + TEXTURE_SURFACE);
+        save_to_memory(texture + TEXTURE_SURFACE, surface);
+        call_com(surface, COM_ADD_REF);
+        save_to_memory(texture + TEXTURE_DESC, 0x7cu32);
+        let get_desc: unsafe extern "system" fn(u32, u32) -> i32 = unsafe { virtual_method(surface, SURFACE_GET_DESC) };
+        unsafe { get_desc(surface, texture + TEXTURE_DESC) };
+
+        let [red, green, blue, alpha] = [0x5c, 0x60, 0x64, 0x68].map(|offset| get_from_memory::<u32>(texture + offset));
+        let lowest = |mask: u32| mask & !mask.wrapping_sub(1);
+        let inner = |mask: u32| mask & (mask >> 1);
+        save_to_memory(texture + 0x94, alpha);
+        let colour_lowest = lowest(red) | lowest(green) | lowest(blue);
+        save_to_memory(texture + 0x84, colour_lowest);
+        save_to_memory(texture + 0x8c, lowest(alpha) | colour_lowest);
+        let colour_inner = inner(red) | inner(green) | inner(blue);
+        save_to_memory(texture + 0x88, colour_inner);
+        save_to_memory(texture + 0x90, inner(alpha) | colour_inner);
+    }
+    call_com(surface, COM_RELEASE);
+    true
+}
+
 #[detour_mod]
 mod ztadvterrainmgr_detours {
     use super::*;
@@ -420,6 +528,11 @@ mod ztadvterrainmgr_detours {
     #[detour(START)]
     unsafe extern "thiscall" fn start(this: *const u32) -> u32 {
         unsafe { ref_from_memory::<ZTAdvTerrainMgr_raw>(this) }.start() as u32
+    }
+
+    #[detour(START_D3D)]
+    unsafe extern "thiscall" fn start_d3d(this: *const u32) -> bool {
+        unsafe { ref_from_memory::<ZTAdvTerrainMgr_raw>(this) }.start_d3d()
     }
 
     #[detour(SET_AUX_IMAGE)]

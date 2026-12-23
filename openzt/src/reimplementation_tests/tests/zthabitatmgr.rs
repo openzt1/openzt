@@ -2728,7 +2728,7 @@ pub(crate) fn run_zthabitatmgr_decrement_habitat_num_live_test(failure_log: &mut
     let mut failures: Vec<String> = Vec::new();
 
     // Gate expectation read independently, exactly as production reads it.
-    let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() } as u32;
+    let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.hooked()() } as u32;
     let gate_set = mapview_ptr != 0 && get_from_memory::<u8>(mapview_ptr + 0x378) != 0;
     let expected_delta: u32 = if gate_set { 0 } else { u32::MAX }; // wrapping -1
 
@@ -11008,7 +11008,7 @@ pub(crate) fn run_zthabitatmgr_get_next_num_live_test(failure_log: &mut Option<s
     let habitat_mgr = globals().zthabitatmgr();
     let mut failures: Vec<String> = Vec::new();
 
-    let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() } as u32;
+    let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.hooked()() } as u32;
     let gate_set = mapview_ptr != 0 && get_from_memory::<u8>(mapview_ptr + 0x378) != 0;
     let expected_delta: u32 = if gate_set { 0 } else { 1 };
     let before: u32 = get_from_memory(mgr_ptr + 0x68);
@@ -15107,7 +15107,7 @@ pub(crate) fn run_zthabitatmgr_rust_allocation_lifecycle_test(failure_log: &mut 
     use crate::zthabitat::mgr::HABITAT_MGR_ALLOCATIONS;
     use super::bfentity::pool_lengths;
     use openzt_detour::generated::{
-        standalone::{CREATE_ZTHABITAT_MGR, OPERATOR_DELETE},
+        standalone::CREATE_ZTHABITAT_MGR,
         zthabitatmgr::{DESTRUCTOR_0, DESTRUCTOR_1},
     };
 
@@ -15175,13 +15175,14 @@ pub(crate) fn run_zthabitatmgr_rust_allocation_lifecycle_test(failure_log: &mut 
     if real_destroyed.3.iter().all(|&change| change == 0) {
         failures.push("vacuous run: the destructors freed nothing".to_string());
     }
-    // The shells: the vanilla one through `operator delete`, the port's through its own wrapper, which runs the
-    // destructor again over the emptied manager.
-    unsafe { OPERATOR_DELETE.original()(real_ptr as u32) };
-    for offset in [0x1cu32, 0x20, 0x24, 0x28, 0x2c, 0x30] {
-        save_to_memory(rust_ptr as u32 + offset, 0u32);
+    // The shells, each through the port's deleting wrapper, which runs the destructor again over the emptied manager
+    // and frees a vanilla-built one with `operator delete`.
+    for manager in [real_ptr, rust_ptr] {
+        for offset in [0x1cu32, 0x20, 0x24, 0x28, 0x2c, 0x30] {
+            save_to_memory(manager as u32 + offset, 0u32);
+        }
+        unsafe { DESTRUCTOR_1.hooked()(manager, 1) };
     }
-    unsafe { DESTRUCTOR_1.hooked()(rust_ptr, 1) };
     if HABITAT_MGR_ALLOCATIONS.owns(rust_ptr) {
         failures.push("the destructor left the port's manager registered".to_string());
     }

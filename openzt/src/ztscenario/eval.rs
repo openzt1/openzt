@@ -33,7 +33,6 @@
 
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
-    bfuimgr::GET_ELEMENT_0,
     standalone::CHECK_TRIGGER_ELE,
     uilistbox::GET_ITEM_STRING,
     ztscenariosimplegoal::EVAL06,
@@ -430,7 +429,7 @@ pub(crate) fn eval09(goal: u32) -> i32 {
 }
 
 fn ui_element(id: i32) -> u32 {
-    unsafe { GET_ELEMENT_0.hooked()((base() + GLOBAL_BFUIMGR_RVA) as *const u32, id) as u32 }
+    crate::bfuimgr::get_element(id)
 }
 
 fn trigger_element_enabled(id: i32) -> bool {

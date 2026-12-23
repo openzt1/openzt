@@ -13,7 +13,6 @@ use openzt_detour::{
         ztguest::{CHECK_VIEWING_AREA, DO_BUILDING, FIND_VIEWING_AREA, FOLLOW_GUIDE, RUN_SCREAMING, SET_VISIBLE, START_PUKING, VIEW_NEARBY_EXHIBIT},
         standalone::{HABITAT_FACING, VIEW_NEARBY_EXHIBIT as STANDALONE_VIEW_NEARBY_EXHIBIT},
         zthabitat::GET_ALL_ANIMALS,
-        ztui_guestinfo::SET_GUEST_VISIBLE,
         ztviewingarea::HAS_OA,
     },
 };
@@ -319,7 +318,7 @@ impl ZTGuest {
     /// `ZTGuest::setVisible` (`0x0042aa0a`): stores the flag (`+0x13f`) and tells the guest info panel.
     pub fn set_visible(self, visible: bool) {
         self.write(guest_fields::VISIBLE, visible as u8);
-        unsafe { SET_GUEST_VISIBLE.hooked()(self.0 as *const u32, visible as i8) };
+        crate::ztui_panels::set_guest_visible(self.0, visible);
     }
 
     /// `ZTGuest::runScreaming` (`0x006191f9`): marks the guest screaming (`+0x33b`) and, off the water, leaving

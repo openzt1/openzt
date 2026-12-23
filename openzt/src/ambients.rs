@@ -62,7 +62,6 @@
 use std::ffi::CStr;
 
 use openzt_configparser::ini::Ini;
-use openzt_detour::generated::bfconfigfile::RELEASE as CONFIG_RELEASE;
 use openzt_detour::generated::bfconfigfile::{GET_INT, GET_INT_LIST};
 use openzt_detour::generated::bfsndmgr::NEW_SOUND_GROUP;
 /// Frees the `vector<T>` result buffers a real `GET_STRING_LIST`/`GET_INT_LIST` call over the
@@ -181,7 +180,7 @@ fn group_matches_level(range_lo: i32, range_hi: i32, level: i32) -> bool {
 /// Releases and destroys a local scratch `BFConfigFile`, whether or not it was ever successfully `attempt`-ed, as
 /// vanilla's inlined `~BFConfigFile` does. Skipping this would leak the tree's head node.
 fn release_scratch_config(config_ptr: *const u32) {
-    unsafe { CONFIG_RELEASE.original()(config_ptr) };
+    crate::bfconfigfile::release(config_ptr as u32);
     crate::bfconfigfile::destroy_sections(config_ptr as u32);
 }
 

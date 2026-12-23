@@ -14,25 +14,17 @@ pub(super) mod ztaimgr_detours {
 
     #[detour(F_ENTER_BUILDING)]
     unsafe extern "stdcall" fn f_enter_building_detour(unit: *const u32, done: *const bool) {
-        if !unsafe { f_enter_building(unit as u32, done) } {
-            unsafe { F_ENTER_BUILDING_DETOUR.call(unit, done) };
-        }
+        unsafe { f_enter_building(unit as u32, done) };
     }
 
     #[detour(F_RETURN_TO_BUILDING)]
     unsafe extern "stdcall" fn f_return_to_building_detour(unit: *const u32, done: *const bool) {
-        if !unsafe { f_return_to_building(unit as u32, done) } {
-            unsafe { F_RETURN_TO_BUILDING_DETOUR.call(unit, done) };
-        }
+        unsafe { f_return_to_building(unit as u32, done) };
     }
 
     #[detour(F_HIDE_PREDATOR)]
     unsafe extern "stdcall" fn f_hide_predator_detour(unit: *const u32, done: *const bool) -> bool {
-        if unsafe { f_hide_predator(unit as u32, done) } {
-            true
-        } else {
-            unsafe { F_HIDE_PREDATOR_DETOUR.call(unit, done) }
-        }
+        unsafe { f_hide_predator(unit as u32, done) }
     }
 
     #[detour(F_GUEST_ROUTINE)]
@@ -64,26 +56,12 @@ pub(super) mod ztaimgr_detours {
 
     #[detour(F_ENTER_BUILDING_F)]
     unsafe extern "stdcall" fn f_enter_building_f_detour(call: i32, unit: *const i32) -> bool {
-        let done = call_done_flag(call as u32);
-        match unsafe { f_enter_building_al(unit as u32, done) } {
-            Some(al) => al != 0,
-            None => {
-                unsafe { f_enter_building_detour(unit as *const u32, done) };
-                false
-            }
-        }
+        unsafe { f_enter_building(unit as u32, call_done_flag(call as u32)) != 0 }
     }
 
     #[detour(F_RETURN_TO_BUILDING_F)]
     unsafe extern "stdcall" fn f_return_to_building_f_detour(call: i32, unit: *const i32) -> bool {
-        let done = call_done_flag(call as u32);
-        match unsafe { f_return_to_building_al(unit as u32, done) } {
-            Some(al) => al != 0,
-            None => {
-                unsafe { f_return_to_building_detour(unit as *const u32, done) };
-                false
-            }
-        }
+        unsafe { f_return_to_building(unit as u32, call_done_flag(call as u32)) != 0 }
     }
 
     #[detour(F_HIDE_PREDATOR_F)]
@@ -114,10 +92,7 @@ pub(super) mod ztaimgr_detours {
     // Prey/predator/death/hatch/exit handlers. Halves are `(unit, done)`; `F` wrappers are `(call, unit)`.
     #[detour(F_SHOW_PREDATOR)]
     unsafe extern "stdcall" fn f_show_predator_detour(unit: *const i32, done: *const u8) -> u32 {
-        match unsafe { f_show_predator(unit as u32, done as *const bool) } {
-            Some(result) => result as u32,
-            None => unsafe { F_SHOW_PREDATOR_DETOUR.call(unit, done) },
-        }
+        u32::from(unsafe { f_show_predator(unit as u32, done as *const bool) })
     }
 
     #[detour(F_SHOW_PREDATOR_F)]
@@ -157,11 +132,7 @@ pub(super) mod ztaimgr_detours {
 
     #[detour(F_HATCH)]
     unsafe extern "stdcall" fn f_hatch_detour(unit: *const i32, done: *const u8) -> u32 {
-        if unsafe { f_hatch(unit as u32, done as *const bool) } {
-            1
-        } else {
-            unsafe { F_HATCH_DETOUR.call(unit, done) }
-        }
+        u32::from(unsafe { f_hatch(unit as u32, done as *const bool) })
     }
 
     #[detour(F_HATCH_F)]
@@ -171,21 +142,12 @@ pub(super) mod ztaimgr_detours {
 
     #[detour(F_EXIT_BUILDING)]
     unsafe extern "stdcall" fn f_exit_building_detour(unit: *const i32, done: *const u8) {
-        if !unsafe { f_exit_building(unit as u32, done as *const bool) } {
-            unsafe { F_EXIT_BUILDING_DETOUR.call(unit, done) };
-        }
+        unsafe { f_exit_building(unit as u32, done as *const bool) };
     }
 
     #[detour(F_EXIT_BUILDING_F)]
     unsafe extern "stdcall" fn f_exit_building_f_detour(call: i32, unit: *const i32) -> bool {
-        let done = call_done_flag(call as u32);
-        match unsafe { f_exit_building_al(unit as u32, done) } {
-            Some(al) => al != 0,
-            None => {
-                unsafe { f_exit_building_detour(unit, done as *const u8) };
-                false
-            }
-        }
+        unsafe { f_exit_building(unit as u32, call_done_flag(call as u32)) != 0 }
     }
 
     #[detour(F_FACE_TOWARD_FOOD)]
@@ -200,11 +162,7 @@ pub(super) mod ztaimgr_detours {
 
     #[detour(F_FACE_TOWARD_TARGET)]
     unsafe extern "stdcall" fn f_face_toward_target_detour(unit: *const c_void, done: *const u8) -> u32 {
-        if unsafe { f_face_toward_target(unit as u32, done as *const bool) } {
-            1
-        } else {
-            unsafe { F_FACE_TOWARD_TARGET_DETOUR.call(unit, done) }
-        }
+        u32::from(unsafe { f_face_toward_target(unit as u32, done as *const bool) })
     }
 
     #[detour(F_FACE_TOWARD_TARGET_F)]
@@ -213,19 +171,18 @@ pub(super) mod ztaimgr_detours {
     }
 
     #[detour(ZTAIMGR_F_PLAY_SET_TERRAIN_F)]
-    unsafe extern "thiscall" fn f_play_set_terrain_f_detour(this: *const u32, call: *const u32, unit: *const u32) -> bool {
-        match unsafe { f_play_set_terrain_f(call as u32, unit as u32, unit_tile_flags_vanilla, play_set_vanilla) } {
-            Some(result) => result,
-            None => unsafe { ZTAIMGR_F_PLAY_SET_TERRAIN_F_DETOUR.call(this, call, unit) },
-        }
+    unsafe extern "thiscall" fn f_play_set_terrain_f_detour(_this: *const u32, call: *const u32, unit: *const u32) -> bool {
+        unsafe { f_play_set_terrain_f(call as u32, unit as u32, unit_tile_flags_vanilla, play_set_vanilla) }
+    }
+
+    #[detour(BFAIMGR_F_PLAY_SET_TERRAIN_F)]
+    unsafe extern "thiscall" fn bfaimgr_f_play_set_terrain_f_detour(_this: *const u32, call: *const u32, unit: *const u32) -> bool {
+        unsafe { base_f_play_set_terrain_f(call as u32, unit as u32, unit_tile_flags_vanilla, play_set_vanilla) }
     }
 
     #[detour(F_DUST_BALL)]
     unsafe extern "thiscall" fn f_dust_ball_detour(this: *const u32, unit: *const i32, done: *const i8) -> bool {
-        match unsafe { f_dust_ball(this as u32, unit as u32, done as *const bool, &DUST_BALL_VANILLA) } {
-            Some(result) => result,
-            None => unsafe { F_DUST_BALL_DETOUR.call(this, unit, done) },
-        }
+        unsafe { f_dust_ball(this as u32, unit as u32, done as *const bool, &DUST_BALL_VANILLA) }
     }
 
     #[detour(F_DUST_BALL_F)]
@@ -239,10 +196,7 @@ pub(super) mod ztaimgr_detours {
         if let Some(result) = crate::ztaimgr::live_support::intercept::f_random_walk(this as u32, unit as u32) {
             return u32::from(result);
         }
-        match unsafe { f_random_walk(this as u32, unit as u32, &RANDOM_WALK_VANILLA) } {
-            Some(result) => u32::from(result),
-            None => unsafe { F_RANDOM_WALK_DETOUR.call(this, unit) },
-        }
+        u32::from(unsafe { f_random_walk(this as u32, unit as u32, &RANDOM_WALK_VANILLA) })
     }
 
     #[detour(F_FLY_F)]
@@ -336,18 +290,12 @@ pub(super) mod ztaimgr_detours {
 
     #[detour(F_MOVE_ENTITY_DELTA_F)]
     unsafe extern "thiscall" fn f_move_entity_delta_f_detour(this: *const u32, call: *const u32, unit: *const u32) -> u32 {
-        match unsafe { f_move_entity_delta_f(this as u32, call as u32, unit as u32, clear_mixer_vanilla, move_entity_delta_vanilla) } {
-            Some(result) => result as u32,
-            None => unsafe { F_MOVE_ENTITY_DELTA_F_DETOUR.call(this, call, unit) },
-        }
+        u32::from(unsafe { f_move_entity_delta_f(this as u32, call as u32, unit as u32, clear_mixer_vanilla, move_entity_delta_vanilla) })
     }
 
     #[detour(F_MOVE_ENTITY_SPECIAL_F)]
     unsafe extern "thiscall" fn f_move_entity_special_f_detour(this: *const u32, call: *const u32, unit: *const u32) -> u32 {
-        match unsafe { f_move_entity_special_f(this as u32, call as u32, unit as u32, move_entity_delta_vanilla) } {
-            Some(result) => result as u32,
-            None => unsafe { F_MOVE_ENTITY_SPECIAL_F_DETOUR.call(this, call, unit) },
-        }
+        u32::from(unsafe { f_move_entity_special_f(this as u32, call as u32, unit as u32, move_entity_delta_vanilla) })
     }
 
     #[detour(F_PLAY_SET_F)]
@@ -368,7 +316,7 @@ pub(super) mod ztaimgr_detours {
     #[detour(F_PLAY_STOP_AT_END_F)]
     unsafe extern "thiscall" fn f_play_stop_at_end_f_detour(this: *const u32, call: *const u32, unit: *const u32) -> bool {
         if !unsafe { f_play_stop_at_end_prepare(unit as u32) } {
-            return unsafe { F_PLAY_STOP_AT_END_F_DETOUR.call(this, call, unit) };
+            return false;
         }
         unsafe { F_PLAY_F.hooked()(this, call, unit, 0, 0) }
     }
@@ -443,10 +391,7 @@ pub(super) mod ztaimgr_detours {
 
     #[detour(F_PLAY_SPECIAL_F)]
     unsafe extern "thiscall" fn f_play_special_f_detour(this: *const u32, call: *const u32, unit: *const u32) -> bool {
-        match unsafe { f_play_special_f(this as u32, call as u32, unit as u32, &PLAY_SPECIAL_F_VANILLA) } {
-            Some(result) => result,
-            None => low_byte_bool(unsafe { F_PLAY_SPECIAL_F_DETOUR.call(this, call, unit) } as u32),
-        }
+        unsafe { f_play_special_f(this as u32, call as u32, unit as u32, &PLAY_SPECIAL_F_VANILLA) }
     }
 
     #[detour(EXECUTE_CALL)]
@@ -809,6 +754,14 @@ pub(super) mod ztaimgr_detours {
 
         pub(crate) fn f_face_direction_f(call: *const u32, unit: *const u32) -> bool {
             unsafe { super::F_FACE_DIRECTION_F_DETOUR.call(call, unit) }
+        }
+
+        pub(crate) fn f_play_set_terrain_f(this: *const u32, call: *const u32, unit: *const u32) -> bool {
+            unsafe { super::ZTAIMGR_F_PLAY_SET_TERRAIN_F_DETOUR.call(this, call, unit) }
+        }
+
+        pub(crate) fn base_f_play_set_terrain_f(this: *const u32, call: *const u32, unit: *const u32) -> bool {
+            unsafe { super::BFAIMGR_F_PLAY_SET_TERRAIN_F_DETOUR.call(this, call, unit) }
         }
 
         pub(crate) fn f_play_set_f(call: *const u32, unit: *const u32) -> bool {

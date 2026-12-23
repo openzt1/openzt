@@ -189,7 +189,7 @@ pub(crate) fn run_gamemgr_construct_test(failure_log: &mut Option<std::fs::File>
 /// (`node->left = node; node->right = node`) as `tree_root` - a *raw* `0` there (what `#[derive(Default)]`
 /// produces) isn't a valid "empty tree", it's a dangling sentinel the search code doesn't guard against.
 /// So this builds a real one via `BFCONFIGFILE_CONSTRUCTOR_0.original()` and tears it down via
-/// `BFCONFIGFILE_RELEASE.original()` - matching the real `BFConfigFile::BFConfigFile`/`::release`
+/// `BFCONFIGFILE_RELEASE.hooked()` - matching the real `BFConfigFile::BFConfigFile`/`::release`
 /// pair, entirely vanilla-allocator-owned (its tree node comes from vanilla's own small-object
 /// freelist - see `BFConfigFile_BFConfigFile_0.c`'s `FUN_00402f85`/freelist-pop shape), so there's no
 /// cross-allocator hazard freeing it via the matching real `release` call.
@@ -242,7 +242,7 @@ pub(crate) fn run_gamemgr_set_new_game_defaults_test(failure_log: &mut Option<st
         (*reimpl_ptr).set_new_game_defaults(config_ptr, false);
     }
 
-    unsafe { BFCONFIGFILE_RELEASE.original()(config_ptr) };
+    unsafe { BFCONFIGFILE_RELEASE.hooked()(config_ptr) };
 
     let real_bytes = unsafe { std::slice::from_raw_parts(real_ptr as *const u8, struct_size) };
     let reimpl_bytes = unsafe { std::slice::from_raw_parts(reimpl_ptr as *const u8, struct_size) };
@@ -345,7 +345,7 @@ pub(crate) fn run_gamemgr_save_load_test(failure_log: &mut Option<std::fs::File>
         ZTGAMEMGR_SET_NEW_GAME_DEFAULTS.original()(real_ptr as *const u32, config_ptr, false);
         (*reimpl_ptr).set_new_game_defaults(config_ptr, false);
     }
-    unsafe { BFCONFIGFILE_RELEASE.original()(config_ptr) };
+    unsafe { BFCONFIGFILE_RELEASE.hooked()(config_ptr) };
 
     let runner_config = ProptestConfig {
         failure_persistence: Some(Box::new(NoopFailurePersistence)),
@@ -514,7 +514,7 @@ pub(crate) fn run_gamemgr_update_sim_test(failure_log: &mut Option<std::fs::File
         ZTGAMEMGR_SET_NEW_GAME_DEFAULTS.original()(real_ptr as *const u32, config_ptr, false);
         (*reimpl_ptr).set_new_game_defaults(config_ptr, false);
     }
-    unsafe { BFCONFIGFILE_RELEASE.original()(config_ptr) };
+    unsafe { BFCONFIGFILE_RELEASE.hooked()(config_ptr) };
 
     // `set_new_game_defaults`'s real `economy.cfg`-driven `override` gives both instances a
     // genuinely non-zero `donation_chance_percent`, and `ZooStatus::update` (called unconditionally
@@ -690,7 +690,7 @@ pub(crate) fn run_gamemgr_finance_date_helpers_test(failure_log: &mut Option<std
         ZTGAMEMGR_SET_NEW_GAME_DEFAULTS.original()(real_ptr as *const u32, config_ptr, false);
         (*reimpl_ptr).set_new_game_defaults(config_ptr, false);
     }
-    unsafe { BFCONFIGFILE_RELEASE.original()(config_ptr) };
+    unsafe { BFCONFIGFILE_RELEASE.hooked()(config_ptr) };
 
     // Dedicated, kept-alive config for the overrideNewGameDefaults comparison below - the one above
     // is released immediately after seeding set_new_game_defaults, matching the rest of this test's
@@ -863,7 +863,7 @@ pub(crate) fn run_gamemgr_finance_date_helpers_test(failure_log: &mut Option<std
         }
     }
 
-    unsafe { BFCONFIGFILE_RELEASE.original()(override_config_ptr) };
+    unsafe { BFCONFIGFILE_RELEASE.hooked()(override_config_ptr) };
 
     if !fail_flag {
         write_success_line(failure_log, test_name);
@@ -930,7 +930,7 @@ pub(crate) fn run_gamemgr_set_new_game_defaults_is_new_game_smoke_test(failure_l
         (*reimpl_ptr).set_new_game_defaults(config_ptr, true);
     }
 
-    unsafe { BFCONFIGFILE_RELEASE.original()(config_ptr) };
+    unsafe { BFCONFIGFILE_RELEASE.hooked()(config_ptr) };
 
     info!("{}: is_new_game=true call-through completed without crashing on both sides", test_name);
     write_success_line(failure_log, test_name);

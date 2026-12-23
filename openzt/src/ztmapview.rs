@@ -4,15 +4,10 @@ use openzt_detour_macro::detour_mod;
 use tracing::info;
 
 use crate::bfentity::geometry;
-use crate::bfentitytype::{BFEntityType, ZTAnimalType, ZTEntityTypeClass, ZTSceneryType, ZTUnitType, zt_entity_type_class_is};
-use crate::globals::globals;
-use crate::util::{get_from_memory, ref_from_memory, MemAddr};
-use crate::zthabitatmgr::ZTTankExhibit;
+use crate::globals::{get_module_base, globals};
+use crate::util::{get_from_memory, low_byte_bool, ref_from_memory, virtual_method, MemAddr};
+use crate::zthabitatmgr::ZTHabitat;
 use glam::i32::IVec3;
-use crate::ztworldmgr::{BFEntity, ZTAnimal};
-// use crate::{
-//     util::get_from_memory,
-// };
 
 // 0049ccc3
 // void __thiscall BFUIMgr::displayMessage(void *this,uint param_1,int param_2,BFTile *param_3,BFEntity *param_4,bool param_5, bool param_6)
@@ -235,54 +230,15 @@ impl BFTile {
 
 #[detour_mod]
 pub mod zoo_ztmapview {
-    use tracing::error;
-
-    use crate::util::{get_from_memory, save_to_memory};
-    use crate::ztmapview::{BFTile, ZTMapView};
+    use crate::util::get_from_memory;
+    use crate::ztmapview::BFTile;
     use glam::i32::IVec3;
     use openzt_detour::generated::bftile::GET_LOCAL_ELEVATION;
-    use openzt_detour::generated::ztmapview::CHECK_TANK_PLACEMENT;
 
     // use crate::{
     //     bfregistry::{add_to_registry, get_from_registry},
     //     util::{get_from_memory, get_string_from_memory},
     // };
-
-    //004df688
-    #[detour(CHECK_TANK_PLACEMENT)]
-    // fn check_tank_placement(ZTMapView *other_this, BFEntity *param_2, BFTile *param_3, int *param_4)
-    unsafe extern "stdcall" fn check_tank_placement(temp_entity_ptr: *const u32, tile: *const u32, response_ptr: *mut u32) -> bool {
-        let _result = unsafe { CHECK_TANK_PLACEMENT_DETOUR.call(temp_entity_ptr, tile, response_ptr) };
-
-        // let entity = get_from_memory(temp_entity);
-
-        if tile.is_null() {
-            return true;
-        }
-
-        // let zt_map_view = get_from_memory::<ZTMapView>(_this);
-
-        let zt_result = if response_ptr.is_null() { 0 } else { get_from_memory::<u32>(response_ptr) };
-        match ZTMapView::check_tank_placement(temp_entity_ptr, tile as u32) {
-            Err(reimplemented_result) => {
-                if zt_result != reimplemented_result.clone() as u32 {
-                    error!("ZTMapView::checkTankPlacement mismatch between reimplementation and game result! Reimplementation: {:?}, Game: {:#x}", reimplemented_result, zt_result);
-                }
-
-                // Vanilla leaves the caller's value alone for a refusal with no message
-                if !response_ptr.is_null() && reimplemented_result != crate::ztmapview::ErrorStringId::UnknownError {
-                    save_to_memory(response_ptr, reimplemented_result as u32);
-                }
-                false
-            }
-            Ok(()) => {
-                if zt_result != 0 {
-                    error!("ZTMapView::checkTankPlacement mismatch: reimplementation returned Ok but game returned {:#x}", zt_result);
-                }
-                true
-            }
-        }
-    }
 
     // #[hook(unsafe extern "thiscall" BFUIMgr_display_message, offset = 0x0009ccc3)]
     // fn prt_get(_this_prt: u32, param_1: u32, param_2: i32, param_3: u32, param_4: u32, param_5: bool, param_6: bool) {
@@ -303,6 +259,44 @@ pub fn init() {
     if let Err(e) = unsafe { zoo_ztmapview::init_detours() } {
         info!("Error initialising zoo_ztmapview detours: {}", e);
     };
+    tank_placement::init();
+}
+
+pub(crate) mod tank_placement {
+    use openzt_detour_macro::detour_mod;
+
+    #[detour_mod]
+    mod detours {
+        use openzt_detour::generated::ztmapview::CHECK_TANK_PLACEMENT;
+
+        use crate::util::save_to_memory;
+        use crate::ztmapview::{ErrorStringId, ZTMapView};
+
+        #[detour(CHECK_TANK_PLACEMENT)]
+        unsafe extern "stdcall" fn check_tank_placement(entity: *const u32, tile: *const u32, response_ptr: *mut u32) -> bool {
+            match ZTMapView::check_tank_placement(entity as u32, tile as u32) {
+                Ok(()) => true,
+                Err(reason) => {
+                    // Vanilla leaves the caller's value alone for a refusal with no message
+                    if !response_ptr.is_null() && reason != ErrorStringId::UnknownError {
+                        save_to_memory(response_ptr, reason as u32);
+                    }
+                    false
+                }
+            }
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            tracing::error!("Error initialising checkTankPlacement detour: {e}");
+        }
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
 }
 
 pub struct ZTMapView {
@@ -326,113 +320,133 @@ pub enum ErrorStringId {
     ObjectCannotBePlacedInShowTank = 0x2941,      // Only show toys and animals that can do tricks can be placed in show tanks.
 }
 
+/// The `isCastClass` tags, as RVAs.
+const RVA_CAST_SCENERY_TYPE: u32 = 0x0023_8670;
+const RVA_CAST_ANIMAL: u32 = 0x0023_8690;
+const RVA_CAST_UNIT: u32 = 0x0023_86b0;
+const RVA_CAST_STAFF: u32 = 0x0023_8710;
+const RVA_CAST_KEEPER: u32 = 0x0023_8760;
+
+const ENTITY_TYPE: u32 = 0x128;
+/// Animal flag bytes: boxed, and an egg.
+const ANIMAL_BOXED: u32 = 0x394;
+const ANIMAL_EGG: u32 = 0x395;
+/// `BFEntityType` fields: the depth a surface object needs, and the show, underwater and surface flags.
+const TYPE_DEPTH: u32 = 0x68;
+const TYPE_SHOW: u32 = 0x6f;
+const TYPE_UNDERWATER: u32 = 0x130;
+const TYPE_SURFACE: u32 = 0x131;
+/// `ZTTankExhibit` fields: the water level and whether the tank is filled.
+const TANK_WATER_LEVEL: u32 = 0x188;
+const TANK_FILLED: u32 = 0x198;
+
+const HABITAT_VT_IS_TANK: u32 = 0x20;
+const TYPE_VT_IS_CAST_CLASS: u32 = 0x1c;
+/// `ZTUnitType`: whether the unit lives in water.
+const TYPE_VT_IS_UNDERWATER: u32 = 0xc4;
+/// `BFEntity::getDepth(tile)`.
+const ENTITY_VT_GET_DEPTH: u32 = 0xe8;
+
+unsafe fn is_cast_class(entity_type: u32, tag: u32) -> bool {
+    if entity_type == 0 {
+        return false;
+    }
+    let cast: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(entity_type, TYPE_VT_IS_CAST_CLASS) };
+    low_byte_bool(unsafe { cast(entity_type, get_module_base("zoo.exe") as u32 + tag) })
+}
+
 impl ZTMapView {
-    /// Whether the entity may be placed on the tile at `tile_ptr`, as far as tank exhibits care.
-    /// `Err(UnknownError)` is a refusal for which vanilla gives no message.
-    pub fn check_tank_placement(temp_entity_ptr: impl MemAddr, tile_ptr: u32) -> Result<(), ErrorStringId> {
-        let temp_entity_ptr = temp_entity_ptr.as_u32();
-        let tile = get_from_memory::<BFTile>(tile_ptr);
-        // info!("Entity Ptr {:#x} -> {:#x}", Addr::of(temp_entity_ptr), get_from_memory::<u32>(temp_entity_ptr));
-        let temp_entity = unsafe { ref_from_memory::<BFEntity>(temp_entity_ptr) };
-        let habitat_mgr = globals().zthabitatmgr();
-        let habitat_ptr = habitat_mgr.get_habitat_ptr(tile.pos.x, tile.pos.y);
-        if habitat_ptr == 0 {
-            info!("No habitat found at tile position: {:?}", tile.pos);
+    /// `ZTMapView::checkTankPlacement` (`0x004df688`): whether the entity may be placed on the tile, as far as
+    /// tank exhibits care. `Err(UnknownError)` is a refusal for which vanilla gives no message. A null entity
+    /// over a tank is refused, where vanilla reads through it.
+    pub fn check_tank_placement(entity: impl MemAddr, tile_ptr: u32) -> Result<(), ErrorStringId> {
+        let entity = entity.as_u32();
+        if tile_ptr == 0 {
             return Ok(());
         }
+        let pos = get_from_memory::<BFTile>(tile_ptr).pos;
+        let habitat = globals().zthabitatmgr().get_habitat_ptr(pos.x, pos.y);
+        if habitat == 0 {
+            return Ok(());
+        }
+        let is_tank: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(habitat, HABITAT_VT_IS_TANK) };
+        if !low_byte_bool(unsafe { is_tank(habitat) }) {
+            return Ok(());
+        }
+        if entity == 0 {
+            return Err(ErrorStringId::UnknownError);
+        }
+
+        let entity_type = get_from_memory::<u32>(entity + ENTITY_TYPE);
+        let is = |tag| unsafe { is_cast_class(entity_type, tag) };
         // By reference: the gate tile lookup compares the habitat's own address
-        let habitat = unsafe { ref_from_memory::<crate::zthabitatmgr::ZTHabitat>(habitat_ptr) };
-        // info!("Found habitat: {}", habitat.exhibit_name().to_string());
-        if !habitat.is_tank(){
-            return Ok(());
-        }
-        // Safe only because `is_tank()` above confirmed this pointer is a real `ZTTankExhibit`
-        // (0x1e8 bytes) - see ZTTankExhibit's own doc comment for why a blind `ZTTankExhibit` read
-        // off an arbitrary, possibly-plain-`ZTHabitat` (0x178 bytes) pointer would over-read.
-        let tank = get_from_memory::<ZTTankExhibit>(habitat_ptr);
-        let entity_type_class = temp_entity.entity_type_class();
-        if !zt_entity_type_class_is(&entity_type_class, &ZTEntityTypeClass::Keeper)
-            && unsafe { geometry::is_on_tile(temp_entity_ptr, habitat.gate_tile_in_ptr()) }
-        {
+        let habitat_ref = unsafe { ref_from_memory::<ZTHabitat>(habitat) };
+        if !is(RVA_CAST_KEEPER) && unsafe { geometry::is_on_tile(entity, habitat_ref.gate_tile_in_ptr()) } {
             return Err(ErrorStringId::ObjectTooCloseToLadderOrPlatform);
         }
-        if zt_entity_type_class_is(&entity_type_class, &ZTEntityTypeClass::Scenery) {
-            let scenery_entity_type = unsafe { ref_from_memory::<ZTSceneryType>(*temp_entity.inner_class_ptr()) };
 
-            if !scenery_entity_type.underwater && !scenery_entity_type.surface {
+        let water_level = || get_from_memory::<i32>(habitat + TANK_WATER_LEVEL);
+        let is_scenery = is(RVA_CAST_SCENERY_TYPE);
+        if is_scenery {
+            let underwater = get_from_memory::<u8>(entity_type + TYPE_UNDERWATER) != 0;
+            let surface = get_from_memory::<u8>(entity_type + TYPE_SURFACE) != 0;
+            if !underwater && !surface {
                 return Err(ErrorStringId::ObjectCannotBePlacedInTank);
             }
-
-            if scenery_entity_type.surface && *tank.water_level() < scenery_entity_type.depth {
+            if surface && water_level() < get_from_memory::<i32>(entity_type + TYPE_DEPTH) {
                 return Err(ErrorStringId::ObjectMustBePlacedInADeeperTank);
             }
         }
 
-        if zt_entity_type_class_is(&entity_type_class, &ZTEntityTypeClass::Animal) {
-            let animal_entity = unsafe { ref_from_memory::<ZTAnimal>(temp_entity_ptr) };
-            let animal_entity_type = unsafe { ref_from_memory::<ZTAnimalType>(*temp_entity.inner_class_ptr()) };
-            // TODO: underwater or only underwater? Assume 'only' as I suspect otherwise they'll get weird animations when spawning in water, under the surface but would need to test
-            // Or potentially underwater and !surface - No onlyUnderwater
-            if *animal_entity.is_egg() && !animal_entity_type.underwater {
+        let is_unit = is(RVA_CAST_UNIT);
+        let is_underwater_unit = || {
+            let underwater: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(entity_type, TYPE_VT_IS_UNDERWATER) };
+            low_byte_bool(unsafe { underwater(entity_type) })
+        };
+        if is(RVA_CAST_ANIMAL) {
+            if get_from_memory::<u8>(entity + ANIMAL_EGG) != 0 {
                 return Err(ErrorStringId::EggsMustBePlacedOnLand);
             }
-            // TankWithWater check; onlyUnderwater?
-            if animal_entity_type.underwater
-                && !animal_entity.is_boxed()
-                && (!tank.is_filled() || *tank.water_level() < 1)
+            if is_unit
+                && is_underwater_unit()
+                && get_from_memory::<u8>(entity + ANIMAL_BOXED) == 0
+                && (get_from_memory::<u8>(habitat + TANK_FILLED) == 0 || water_level() < 1)
             {
                 return Err(ErrorStringId::AnimalMustBePlacedInATankWithWater);
             }
-            if *tank.water_level() < animal_entity_type.ztunit_type.bfunit_type.depth {
-                // TODO: Add an extra message for animals rather than objects
+            let get_depth: unsafe extern "thiscall" fn(u32, u32) -> i32 = unsafe { virtual_method(entity, ENTITY_VT_GET_DEPTH) };
+            if water_level() < unsafe { get_depth(entity, tile_ptr) } {
                 return Err(ErrorStringId::ObjectMustBePlacedInADeeperTank);
             }
         }
-
-        if zt_entity_type_class_is(&entity_type_class, &ZTEntityTypeClass::ZTUnit) {
-            let ztunit_entity_type = unsafe { ref_from_memory::<ZTUnitType>(*temp_entity.inner_class_ptr()) };
-            if !ztunit_entity_type.underwater {
-                // info!("type: {}, subtype: {}, underwater: {}, surface: {}", ztunit_entity_type.bfunit_type.zt_type.to_string(), ztunit_entity_type.bfunit_type.zt_sub_type.to_string(), ztunit_entity_type.underwater, ztunit_entity_type.surface);
-                if zt_entity_type_class_is(&entity_type_class, &ZTEntityTypeClass::Staff) {
-                    return Err(ErrorStringId::StaffCannotBePlacedInTank);
-                } else {
-                    return Err(ErrorStringId::AnimalMustBePlacedOnLand);
-                }
-            }
+        if is_unit && !is_underwater_unit() {
+            return Err(if is(RVA_CAST_STAFF) { ErrorStringId::StaffCannotBePlacedInTank } else { ErrorStringId::AnimalMustBePlacedOnLand });
         }
 
-        let bfentity_entity_type = unsafe { ref_from_memory::<BFEntityType>(*temp_entity.inner_class_ptr()) };
         // Only show scenery (the toys and props) is kept out of normal tanks; show animals are not
-        if zt_entity_type_class_is(&entity_type_class, &ZTEntityTypeClass::Scenery)
-            && bfentity_entity_type.show
-            && !habitat.is_show_tank()
-        {
+        let show_tank = habitat_ref.is_show_tank_dispatched();
+        let shows = entity_type != 0 && get_from_memory::<u8>(entity_type + TYPE_SHOW) != 0;
+        if show_tank && !shows {
+            return Err(ErrorStringId::ObjectCannotBePlacedInShowTank);
+        }
+        if is_scenery && !show_tank && shows {
             return Err(ErrorStringId::ShowObjectMustBePlacedInShowTank);
         }
 
-        if habitat.is_show_tank() && !bfentity_entity_type.show {
-            return Err(ErrorStringId::ObjectCannotBePlacedInShowTank);
-        }
-
-        if unsafe { geometry::check_avoid_edges(temp_entity_ptr, tile_ptr) } {
-            return Err(if zt_entity_type_class_is(&entity_type_class, &ZTEntityTypeClass::Scenery) {
-                ErrorStringId::ObjectCannotBePlacedAgainstTankWall
-            } else {
-                ErrorStringId::UnknownError
-            });
+        if unsafe { geometry::check_avoid_edges(entity, tile_ptr) } {
+            return Err(if is_scenery { ErrorStringId::ObjectCannotBePlacedAgainstTankWall } else { ErrorStringId::UnknownError });
         }
 
         // A unit cannot be placed on a tile with a surface object
-        if zt_entity_type_class_is(&entity_type_class, &ZTEntityTypeClass::ZTUnit) && tile.entity_ptr != 0 {
-            let tile_entity = unsafe { ref_from_memory::<BFEntity>(tile.entity_ptr) };
-            if zt_entity_type_class_is(&tile_entity.entity_type_class(), &ZTEntityTypeClass::Scenery) {
-                let tile_scenery_type = unsafe { ref_from_memory::<ZTSceneryType>(*tile_entity.inner_class_ptr()) };
-                if tile_scenery_type.surface {
+        if is_unit {
+            let occupant = get_from_memory::<BFTile>(tile_ptr).entity_ptr;
+            if occupant != 0 {
+                let occupant_type = get_from_memory::<u32>(occupant + ENTITY_TYPE);
+                if unsafe { is_cast_class(occupant_type, RVA_CAST_SCENERY_TYPE) } && get_from_memory::<u8>(occupant_type + TYPE_SURFACE) != 0 {
                     return Err(ErrorStringId::UnknownError);
                 }
             }
         }
-
         Ok(())
     }
 }

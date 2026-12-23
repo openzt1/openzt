@@ -18,10 +18,12 @@ use openzt_detour::generated::{
         SET_MODE, SET_WORLD_DEST, START_LOOP_SOUND, STOP_LOOP_SOUND, UPDATE, UPDATE_GOALS, UPDATE_LOOP_SOUND, VALIDATE_BUILDING, VALIDATE_POSITION,
         VALIDATE_TANK_POSITION,
     },
+    zthelicoptertype::{GET_FLY_ANIM_SYMBOL, GET_IDLE_ANIM_SYMBOL_AIR, GET_IDLE_ANIM_SYMBOL_GROUND},
     ztbuilding::{GET_SLOT_FACING, GET_SLOT_LOC, USER_DATA_CHANGED},
     zttankexhibit::GET_TANK_HEIGHT,
     ztunit::VALIDATE_POSITION as ZTUNIT_VALIDATE_POSITION,
 };
+use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -153,11 +155,43 @@ const HEIGHT_OFFSET: u32 = 0x120;
 /// Height-above-terrain units per tank height level, as a shift.
 const TANK_HEIGHT_SHIFT: u32 = 4;
 
-/// The lazy static string builders behind `ZTHelicopterType::getIdleAnimSymbolGround`/`Air`/`getFlyAnimSymbol`. Each
-/// takes the type in `ECX` (unused) and returns the address of a static `{begin, end, capacity}` string.
-const IDLE_ANIM_SYMBOL_GROUND_ADDRESS: u32 = 0x0050_68e4;
-const IDLE_ANIM_SYMBOL_AIR_ADDRESS: u32 = 0x0048_c344;
-const FLY_ANIM_SYMBOL_ADDRESS: u32 = 0x0061_a2b4;
+/// One of `ZTHelicopterType`'s lazily built symbol strings: a static `{begin, end, capacity}` string, the bit that
+/// says it is built, the text it copies and the `atexit` function that frees it, all as vanilla's own.
+#[derive(Clone, Copy)]
+pub(crate) struct LazySymbol {
+    pub(crate) guard_rva: u32,
+    pub(crate) string_rva: u32,
+    pub(crate) text_rva: u32,
+    destructor: u32,
+}
+
+/// `getIdleAnimSymbolGround` (`0x005068e4`), `getIdleAnimSymbolAir` (`0x0048c344`) and `getFlyAnimSymbol`
+/// (`0x0061a2b4`).
+pub(crate) const IDLE_GROUND_SYMBOL: LazySymbol =
+    LazySymbol { guard_rva: 0x0064_e62c - 0x40_0000, string_rva: 0x0064_e610 - 0x40_0000, text_rva: 0x0063_87d4 - 0x40_0000, destructor: 0x0047_d4dc };
+pub(crate) const IDLE_AIR_SYMBOL: LazySymbol =
+    LazySymbol { guard_rva: 0x0064_e694 - 0x40_0000, string_rva: 0x0064_e688 - 0x40_0000, text_rva: 0x0063_90bc - 0x40_0000, destructor: 0x0047_d54e };
+pub(crate) const FLY_SYMBOL: LazySymbol =
+    LazySymbol { guard_rva: 0x0065_4d24 - 0x40_0000, string_rva: 0x0065_4d28 - 0x40_0000, text_rva: 0x0065_2564 - 0x40_0000, destructor: 0x0061_a36e };
+
+/// The C runtime's `atexit`, which has no `generated.rs` entry.
+pub(crate) const ATEXIT: FunctionDef<unsafe extern "cdecl" fn(u32) -> i32> = FunctionDef::new(0x0040_d299);
+
+/// The address of the symbol's string, building it on the first call.
+pub(crate) fn lazy_symbol(symbol: LazySymbol) -> u32 {
+    let base = get_module_base("zoo.exe") as u32;
+    let guard: u8 = get_from_memory(base + symbol.guard_rva);
+    let string = base + symbol.string_rva;
+    if guard & 1 == 0 {
+        save_to_memory(base + symbol.guard_rva, guard | 1);
+        let text = base + symbol.text_rva;
+        let length = crate::vanilla_string::c_string_bytes(text).len() as u32;
+        crate::vanilla_string::construct_range(string, text, text + length);
+        unsafe { ATEXIT.original()(symbol.destructor) };
+    }
+    string
+}
+
 /// Goals `updateGoals` sets on the cog goal: rescue the escaped animal (priority `3`, target `+0x290`) or idle.
 const GOAL_RESCUE: i32 = 0x6f;
 const GOAL_IDLE: i32 = 0x67;
@@ -627,16 +661,13 @@ impl ZTHelicopter {
     /// `ZTHelicopter::getIdleAnimSymbol` (`0x00506894`): the type's idle animation symbol, the ground one while landed and
     /// the air one while flying (a static string; its address is returned).
     pub fn get_idle_anim_symbol(self) -> u32 {
-        let entity_type = self.helicopter_type().unwrap_or(0);
-        let address = if self.read_i32(heli_offsets::MODE) == 0 { IDLE_ANIM_SYMBOL_GROUND_ADDRESS } else { IDLE_ANIM_SYMBOL_AIR_ADDRESS };
-        unsafe { function_at::<unsafe extern "thiscall" fn(u32) -> u32>(address)(entity_type) }
+        lazy_symbol(if self.read_i32(heli_offsets::MODE) == 0 { IDLE_GROUND_SYMBOL } else { IDLE_AIR_SYMBOL })
     }
 
     /// `ZTHelicopter::getMoveAnim` (`0x0061a192`): the animation named by the type's fly symbol, `0` when that symbol is
     /// empty. (Vanilla searches with a copy of the symbol string; the symbol itself is searched here.)
     pub fn get_move_anim(self) -> u32 {
-        let entity_type = self.helicopter_type().unwrap_or(0);
-        let symbol = unsafe { function_at::<unsafe extern "thiscall" fn(u32) -> u32>(FLY_ANIM_SYMBOL_ADDRESS)(entity_type) };
+        let symbol = lazy_symbol(FLY_SYMBOL);
         if get_from_memory::<u32>(symbol) == get_from_memory::<u32>(symbol + 4) {
             return 0;
         }
@@ -651,6 +682,26 @@ impl ZTHelicopter {
         let quadrant = ((x >> QUADRANT_SHIFT) * 2 + (y >> QUADRANT_SHIFT)) as u32;
         let entity: u32 = get_from_memory(tile + TILE_QUADRANTS_OFFSET + quadrant * 4);
         (entity != 0 && unsafe { entity_type_matches(entity, BUILDING_TAG_RVA) }).then_some(entity)
+    }
+}
+
+#[detour_mod]
+mod lazy_symbol_detours {
+    use super::*;
+
+    #[detour(GET_IDLE_ANIM_SYMBOL_GROUND)]
+    unsafe extern "stdcall" fn get_idle_anim_symbol_ground() -> *const u32 {
+        lazy_symbol(IDLE_GROUND_SYMBOL) as *const u32
+    }
+
+    #[detour(GET_IDLE_ANIM_SYMBOL_AIR)]
+    unsafe extern "stdcall" fn get_idle_anim_symbol_air() -> *const u32 {
+        lazy_symbol(IDLE_AIR_SYMBOL) as *const u32
+    }
+
+    #[detour(GET_FLY_ANIM_SYMBOL)]
+    unsafe extern "stdcall" fn get_fly_anim_symbol() -> *const u32 {
+        lazy_symbol(FLY_SYMBOL) as *const u32
     }
 }
 
@@ -885,6 +936,9 @@ mod helicopter_detours {
 /// Installs `ZTHelicopter`'s detours. Called once at DLL load (via `lib.rs`) and before the `ZTHELICOPTER_*` tests in
 /// `reimplementation_tests::init`.
 pub fn init() {
+    if let Err(e) = unsafe { lazy_symbol_detours::init_detours() } {
+        error!("Failed to initialise zthelicopter symbol detours: {e}");
+    }
     if let Err(e) = unsafe { helicopter_detours::init_detours() } {
         error!("Failed to initialise zthelicopter detours: {e:?}");
     }

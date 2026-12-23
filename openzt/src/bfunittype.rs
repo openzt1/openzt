@@ -53,7 +53,7 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, CONSTRUCTOR_0 as CONFIG_CONSTRUCTOR_FROM_PATH, RELEASE as CONFIG_RELEASE},
+    bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, CONSTRUCTOR_0 as CONFIG_CONSTRUCTOR_FROM_PATH},
     bfentitytype::{
         CONSTRUCTOR as ENTITY_CONSTRUCTOR, FIND_ANIM, GET_INT as ENTITY_GET_INT, GET_SOUND_ROOT as ENTITY_GET_SOUND_ROOT, LOAD_ANIMATIONS as ENTITY_LOAD_ANIMATIONS,
         LOAD_BSFUNCTIONS as ENTITY_LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS, LOAD_DATA as ENTITY_LOAD_DATA,
@@ -399,7 +399,7 @@ impl ScratchConfig {
     }
 
     pub(crate) unsafe fn release(&self) {
-        unsafe { CONFIG_RELEASE.original()(self.address() as *const u32) };
+        crate::bfconfigfile::release(self.address());
     }
 
     /// `BFConfigFile::attempt`: loads the file named by the NUL-terminated `path`.

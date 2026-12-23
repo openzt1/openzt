@@ -25,7 +25,6 @@ use std::{
 
 use openzt_detour::{
     generated::{
-        bfuimgr::GET_ELEMENT_0,
         standalone::CHECK_TRIGGER_ELE,
         uiradioset::SELECT_BUTTON,
         ztui_scenario::{GRAY_OUT_ELEMENT, HIDE_ELEMENT},
@@ -197,7 +196,7 @@ pub(crate) fn scenario_mgr_trigger(id: i32) {
 /// `ZTUI::scenario::grayOutElement(int id)` (`0x5a0ddb`): grays an element if bit `0x13` is clear, marks bit 0 in the
 /// trigger table, and runs [`handle_ele_disable`].
 pub(crate) unsafe fn gray_out_element(id: i32) -> bool {
-    let element = unsafe { GET_ELEMENT_0.hooked()(ui_mgr() as *const u32, id) } as u32;
+    let element = crate::bfuimgr::get_element(id);
     if element == 0 {
         return false;
     }
@@ -213,7 +212,7 @@ pub(crate) unsafe fn gray_out_element(id: i32) -> bool {
 /// `ZTUI::scenario::hideElement(int id)` (`0x61c1bf`): hides an element if mask `0x10` is clear, sets mask `0x10`, marks
 /// bit 0 in the trigger table, and runs [`handle_ele_disable`].
 pub(crate) unsafe fn hide_element(id: i32) -> bool {
-    let element = unsafe { GET_ELEMENT_0.hooked()(ui_mgr() as *const u32, id) } as u32;
+    let element = crate::bfuimgr::get_element(id);
     if element == 0 {
         return false;
     }

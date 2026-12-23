@@ -97,7 +97,7 @@ fn compare<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &s
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Pole {
     Vanilla,
     Port,
@@ -702,6 +702,187 @@ enum Teardown {
     EraseSubtree,
     Clear,
     Destroy,
+}
+
+/// Every entry of the config string table: the string and its reference count.
+fn string_table_entries() -> Vec<(Vec<u8>, u32)> {
+    let head: u32 = get_from_memory(bfconfigfile::string_table());
+    crate::vanilla_rbtree::walk_nodes(head)
+        .map(|node| {
+            let (begin, end): (u32, u32) = (get_from_memory(node + 0x10), get_from_memory(node + 0x14));
+            ((begin..end).map(get_from_memory::<u8>).collect(), get_from_memory(node + 0x1c))
+        })
+        .collect()
+}
+
+static SIM_CALLS: std::sync::Mutex<Vec<(u32, u32, u32)>> = std::sync::Mutex::new(Vec::new());
+
+extern "thiscall" fn record_sim_update<const SLOT: u32>(this: u32, dt: u32) {
+    SIM_CALLS.lock().unwrap().push((this, SLOT, dt));
+}
+
+/// `ZTAPP_UPDATE_SIM`: the managers ticked and their order, against vanilla's `ZTApp::updateSim`, with each manager
+/// global pointing at a recording stand-in for the call.
+pub(crate) fn run_ztapp_update_sim_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::ztapp::UPDATE_SIM;
+
+    let test_name = "ZTAPP_UPDATE_SIM";
+    let mut failures: Vec<String> = Vec::new();
+
+    let mut vtable = [0u32; 0x60 / 4];
+    vtable[0x4 / 4] = record_sim_update::<0x4> as *const () as u32;
+    vtable[0x8 / 4] = record_sim_update::<0x8> as *const () as u32;
+    vtable[0x14 / 4] = record_sim_update::<0x14> as *const () as u32;
+    vtable[0x20 / 4] = record_sim_update::<0x20> as *const () as u32;
+    vtable[0x50 / 4] = record_sim_update::<0x50> as *const () as u32;
+    // Each manager is its vtable pointer and the game manager's running byte.
+    let mut managers = [[vtable.as_ptr() as u32, 1u32]; 6];
+    let mut app = vec![0u32; 0x500 / 4];
+    let globals: Vec<u32> = crate::ztapp::SIM_MANAGERS.iter().map(|&(rva, _)| get_module_base("zoo.exe") as u32 + rva).collect();
+    let saved: Vec<u32> = globals.iter().map(|&at| get_from_memory(at)).collect();
+
+    for (held, running) in [(0u32, 1u32), (1, 1), (0, 0), (0, 0x100), (1, 0)] {
+        app[0x440 / 4] = held;
+        managers[0][1] = running;
+        for (&at, manager) in globals.iter().zip(&managers) {
+            save_to_memory(at, manager.as_ptr() as u32);
+        }
+        let run = |port: bool| {
+            SIM_CALLS.lock().unwrap().clear();
+            if port {
+                unsafe { crate::ztapp::update_sim(app.as_ptr() as u32, 17) };
+            } else {
+                unsafe { UPDATE_SIM.vanilla()(app.as_ptr(), 17) };
+            }
+            SIM_CALLS.lock().unwrap().clone()
+        };
+        let (real, port) = (run(false), run(true));
+        for (&at, &value) in globals.iter().zip(&saved) {
+            save_to_memory(at, value);
+        }
+        let expected = if held == 0 && running & 0xff != 0 { 6 } else { 0 };
+        if real != port || real.len() != expected {
+            failures.push(format!("held {held} running {running:#x}: real {real:x?}, port {port:x?}"));
+        }
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTHELICOPTERTYPE_SYMBOLS`: the three lazy symbol strings, their address and text, against vanilla's builders.
+pub(crate) fn run_helicopter_symbols_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::zthelicoptertype::{GET_FLY_ANIM_SYMBOL, GET_IDLE_ANIM_SYMBOL_AIR, GET_IDLE_ANIM_SYMBOL_GROUND};
+
+    use crate::zthelicopter::{lazy_symbol, FLY_SYMBOL, IDLE_AIR_SYMBOL, IDLE_GROUND_SYMBOL};
+
+    let test_name = "ZTHELICOPTERTYPE_SYMBOLS";
+    let mut failures: Vec<String> = Vec::new();
+    let mut built = 0;
+    for (name, symbol, def) in [("ground", IDLE_GROUND_SYMBOL, GET_IDLE_ANIM_SYMBOL_GROUND), ("air", IDLE_AIR_SYMBOL, GET_IDLE_ANIM_SYMBOL_AIR), ("fly", FLY_SYMBOL, GET_FLY_ANIM_SYMBOL)] {
+        let base = get_module_base("zoo.exe") as u32;
+        // A symbol nothing has asked for yet is built by the port; vanilla then finds it built.
+        built += u32::from(get_from_memory::<u8>(base + symbol.guard_rva) & 1 == 0);
+        let port = lazy_symbol(symbol);
+        let real = unsafe { def.vanilla()() } as u32;
+        let hooked = unsafe { def.hooked()() } as u32;
+        let text = crate::vanilla_string::c_string_bytes(base + symbol.text_rva);
+        let (begin, end): (u32, u32) = (get_from_memory(port), get_from_memory(port + 4));
+        let held: Vec<u8> = (begin..end).map(get_from_memory::<u8>).collect();
+        if port != real || port != hooked || held != text || text.is_empty() || get_from_memory::<u8>(end) != 0 {
+            failures.push(format!("{name}: port {port:#x} real {real:#x} hooked {hooked:#x}, holds {held:?}, text {text:?}"));
+        }
+    }
+    finish_test(&format!("{test_name} ({built} built by the port)"), failures, failure_log)
+}
+
+/// `ZTADVTERRAINMGR_START_D3D`: the surface, device, surface description and channel masks vanilla and the port leave
+/// in a blank terrain manager, on the first call and on a second that replaces them.
+pub(crate) fn run_start_d3d_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::ztadvterrainmgr::START_D3D;
+
+    let test_name = "ZTADVTERRAINMGR_START_D3D";
+    let mut failures: Vec<String> = Vec::new();
+    let mut managers = [[0u32; 0x100 / 4], [0u32; 0x100 / 4]];
+    let [real, port] = &mut managers;
+    let (real, port) = (real.as_ptr(), port.as_ptr());
+    let mut successes = 0;
+    for round in 0..2 {
+        let results = [unsafe { START_D3D.vanilla()(real) }, unsafe { START_D3D.hooked()(port) }];
+        successes += u32::from(results[0]);
+        let state = |manager: *const u32| {
+            let word = |offset: u32| get_from_memory::<u32>(manager as u32 + offset);
+            // The description without its surface pointer (`+0x24` in it), then the masks.
+            let desc: Vec<u32> = (0..31).filter(|&index| index != 9).map(|index| word(0x30 + index * 4)).collect();
+            let masks: Vec<u32> = (0..5).map(|index| word(0x2c + 0x84 + index * 4)).collect();
+            (word(0x28) != 0, word(0xac) != 0, desc, masks)
+        };
+        if results[0] != results[1] || state(real) != state(port) {
+            failures.push(format!("round {round}: results {results:?}, real {:x?}, port {:x?}", state(real), state(port)));
+        }
+    }
+    for manager in [real, port] {
+        for offset in [0x28u32, 0xac] {
+            let object: u32 = get_from_memory(manager as u32 + offset);
+            if object != 0 {
+                let release: unsafe extern "system" fn(u32) -> u32 = unsafe { crate::util::virtual_method(object, 0x8) };
+                unsafe { release(object) };
+            }
+        }
+    }
+    finish_test(&format!("{test_name} ({successes} of 2 succeeded)"), failures, failure_log)
+}
+
+/// `BFCONFIGFILE_RELEASE`: releasing a parsed config puts the string table back as it was before the parse and empties
+/// the section map, for vanilla's body, the port and the hooked address.
+pub(crate) fn run_bfconfigfile_release_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::bfconfigfile::RELEASE;
+
+    let test_name = "BFCONFIGFILE_RELEASE";
+    let mut failures: Vec<String> = Vec::new();
+    let texts = [
+        "[only]
+k = v
+".to_string(),
+        format!("{CONFIG_TEXT}[stage7]
+shared = openztRelease
+shared = openztRelease
+other = openztRelease
+openztRelease = x
+"),
+    ];
+    let mut cases = 0;
+    for (number, text) in texts.iter().enumerate() {
+        let synthetic = SyntheticConfig::new(text);
+        for pole in [Pole::Vanilla, Pole::Port, Pole::Hooked] {
+            let config = unsafe { ScratchConfig::new_empty() };
+            unsafe { config.release() };
+            let before = string_table_entries();
+            if !unsafe { synthetic.attempt_into(config.address()) } {
+                failures.push(format!("config {number}: BFConfigFile::attempt failed"));
+                unsafe { config.tear_down() };
+                continue;
+            }
+            let this = config.address();
+            if string_table_entries() == before {
+                failures.push(format!("config {number}: the parse interned nothing, so the comparison is vacuous"));
+            }
+            match pole {
+                Pole::Vanilla => unsafe { RELEASE.vanilla()(this as *const u32) },
+                Pole::Port => bfconfigfile::release(this),
+                Pole::Hooked => unsafe { RELEASE.hooked()(this as *const u32) },
+            }
+            let after = string_table_entries();
+            if after != before {
+                let differing = after.iter().filter(|entry| !before.contains(entry)).chain(before.iter().filter(|entry| !after.contains(entry))).take(4);
+                failures.push(format!("config {number} {pole:?}: the string table differs, e.g. {:?}", differing.collect::<Vec<_>>()));
+            }
+            if get_from_memory::<u32>(this + 4) != 0 {
+                failures.push(format!("config {number} {pole:?}: the section map is not empty"));
+            }
+            unsafe { config.tear_down() };
+            cases += 1;
+        }
+    }
+    finish_test(&format!("{test_name} ({cases} cases)"), failures, failure_log)
 }
 
 /// `BFCONFIGFILE_CLEAR_SECTIONS`: `clear` and the destructor of a parsed config's section map release the same blocks in

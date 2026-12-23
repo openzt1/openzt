@@ -16,12 +16,12 @@ pub fn init_hooks() {
 #[detour_mod]
 mod zoo_resource_mgr {
     use std::collections::HashMap;
-    use std::ffi::CString;
+    use std::ffi::{c_void, CString};
     use std::time::Instant;
 
     use tracing::{debug, error, info, warn};
 
-    use openzt_detour::generated::bfresource::{ATTEMPT, PREPARE, SET_HANDLE_0};
+    use openzt_detour::generated::bfresource::{ATTEMPT, FIND_0, FIND_1, PREPARE, SET_HANDLE_0};
     use openzt_detour::generated::bfresourcemgr::{ADD_PATH, CONSTRUCTOR};
     use openzt_detour::generated::bfresourceptr::{
         DELREF_0, DELREF_1, DELREF_10, DELREF_11, DELREF_12, DELREF_13, DELREF_14, DELREF_15, DELREF_16, DELREF_17, DELREF_18, DELREF_19, DELREF_2, DELREF_20,
@@ -39,6 +39,7 @@ mod zoo_resource_mgr {
             legacy_loading::{load_resources, OPENZT_DIR0},
             mod_config::{get_openzt_config, save_openzt_config},
             openzt_mods::{discover_mods, get_location_or_habitat_by_id},
+            vanilla_lookup,
             validation::{log_validation_result, validate_load_order},
         },
         util::{get_string_from_memory, load_zoo_ini, ref_from_memory, save_to_memory},
@@ -51,7 +52,7 @@ mod zoo_resource_mgr {
         if bf_resource_inner(this_ptr as u32, file_name as u32) {
             return true;
         }
-        unsafe { ATTEMPT_DETOUR.call(this_ptr, file_name) }
+        vanilla_lookup::attempt(this_ptr as u32, file_name as u32)
     }
 
     ///When Zoo Tycoon tries to load a resource we check if it's a resource we've already loaded and return that instead
@@ -61,7 +62,19 @@ mod zoo_resource_mgr {
             return true;
         }
 
-        unsafe { PREPARE_DETOUR.call(this_ptr, file_name) }
+        vanilla_lookup::prepare(this_ptr as u32, file_name as u32)
+    }
+
+    #[detour(FIND_0)]
+    unsafe extern "cdecl" fn zoo_bf_resource_find_prefix_suffix(out_set: *const c_void, prefix: u32, suffix: u32) -> *const c_void {
+        vanilla_lookup::find(out_set as u32, Some(prefix), suffix);
+        out_set
+    }
+
+    #[detour(FIND_1)]
+    unsafe extern "cdecl" fn zoo_bf_resource_find_suffix(out_set: *const c_void, suffix: u32) -> *const c_void {
+        vanilla_lookup::find(out_set as u32, None, suffix);
+        out_set
     }
 
     fn bf_resource_inner(this_ptr: u32, file_name: u32) -> bool {
@@ -264,7 +277,7 @@ mod zoo_resource_mgr {
     unsafe extern "cdecl" fn zoo_ui_general_get_info_image_name(id: i32) -> u32 {
         match get_location_or_habitat_by_id(id as u32) {
             Some(resource_ptr) => resource_ptr,
-            None => unsafe { GET_INFO_IMAGE_NAME_DETOUR.call(id) },
+            None => crate::ui_leaves::info_image_name(id),
         }
     }
 

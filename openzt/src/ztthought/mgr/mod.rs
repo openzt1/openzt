@@ -81,9 +81,8 @@ mod thought_accessor_detours {
 /// `getThoughtsBy*` result as a real intrusive list.
 mod thought_ui_detours {
     use openzt_detour::generated::{
-        bfuimgr::GET_ELEMENT_0,
         standalone::{FILL_LIST_BOX_0, FILL_LIST_BOX_1, REFILL_THOUGHTS_LIST},
-        uilistbox::{ADD_STRING_0, CLEAR, RESTORE_STATE},
+        uilistbox::{ADD_STRING_0, RESTORE_STATE},
     };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
@@ -162,11 +161,11 @@ mod thought_ui_detours {
         /// [`OBJECT_THOUGHTS_LIST_ELEMENT_ID`]/[`get_thoughts_by_object`].
         #[detour(FILL_LIST_BOX_0)]
         unsafe extern "cdecl" fn fill_object_thoughts_list_box(object_ptr: *const i32) {
-            let element = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), OBJECT_THOUGHTS_LIST_ELEMENT_ID) };
+            let element = crate::bfuimgr::get_element(OBJECT_THOUGHTS_LIST_ELEMENT_ID) as *const u32;
             if element.is_null() {
                 return;
             }
-            unsafe { CLEAR.original()(element) };
+            crate::ui_leaves::clear_list_box(element as u32);
             for thought in globals().ztthoughtmgr().get_thoughts_by_object(object_ptr as u32, OBJECT_OR_THINKER_THOUGHTS_MAX_COUNT) {
                 add_thought_to_list_box(element, &thought.get_string());
             }
@@ -176,11 +175,11 @@ mod thought_ui_detours {
         /// [`THINKER_THOUGHTS_LIST_ELEMENT_ID`]/[`get_thoughts_by_thinker`].
         #[detour(FILL_LIST_BOX_1)]
         unsafe extern "cdecl" fn fill_thinker_thoughts_list_box(thinker_ptr: *const i32) {
-            let element = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), THINKER_THOUGHTS_LIST_ELEMENT_ID) };
+            let element = crate::bfuimgr::get_element(THINKER_THOUGHTS_LIST_ELEMENT_ID) as *const u32;
             if element.is_null() {
                 return;
             }
-            unsafe { CLEAR.original()(element) };
+            crate::ui_leaves::clear_list_box(element as u32);
             for thought in globals().ztthoughtmgr().get_thoughts_by_thinker(thinker_ptr as u32, OBJECT_OR_THINKER_THOUGHTS_MAX_COUNT) {
                 add_thought_to_list_box(element, &thought.get_string());
             }
@@ -191,14 +190,14 @@ mod thought_ui_detours {
         /// `UIListBox::restoreState` call afterward has something to restore.
         #[detour(REFILL_THOUGHTS_LIST)]
         unsafe extern "cdecl" fn refill_thoughts_list(preserve_scroll: i8) {
-            let element = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), HABITAT_THOUGHTS_LIST_ELEMENT_ID) };
+            let element = crate::bfuimgr::get_element(HABITAT_THOUGHTS_LIST_ELEMENT_ID) as *const u32;
             if element.is_null() {
                 return;
             }
 
             let habitat_ptr = current_habitat_info_habitat_ptr();
             if habitat_ptr == 0 {
-                unsafe { CLEAR.original()(element) };
+                crate::ui_leaves::clear_list_box(element as u32);
                 return;
             }
 
@@ -211,7 +210,7 @@ mod thought_ui_detours {
                 save_to_memory::<u32>(element_addr + 0x3a0, scroll_extent);
             }
 
-            unsafe { CLEAR.original()(element) };
+            crate::ui_leaves::clear_list_box(element as u32);
             for thought in globals().ztthoughtmgr().get_thoughts_by_habitat(habitat_ptr, HABITAT_THOUGHTS_MAX_COUNT) {
                 add_thought_to_list_box(element, &thought.get_string());
             }

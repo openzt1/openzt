@@ -81,7 +81,12 @@ mod ztshowscriptmgr_detours {
 
 mod ztshowscript_detours {
     use openzt_detour::generated::ztshowscript::{ADD_ITEM, CLEAR_ALL, CONSTRUCTOR, GET_ITEM, GET_ITEM_BY_TRICK_ID, LOAD, REMOVE_ITEM, SIZE};
-    use openzt_detour::generated::ztshowscriptitem::CONSTRUCTOR_0 as ITEM_CONSTRUCTOR;
+    use openzt_detour::generated::{
+        ztshowscriptitem::{CONSTRUCTOR_0 as ITEM_CONSTRUCTOR, CONSTRUCTOR_1 as ITEM_COPY_CONSTRUCTOR},
+        ztshowscriptmgr::GET_SHOW_SCRIPT_ITEMS as SCRIPT_MGR_GET_SHOW_SCRIPT_ITEMS,
+        ztunittype::GET_TRICK_LIST,
+    };
+    use crate::ztshow::script::SHOW_MGR_GET_SHOW_SCRIPT_ITEMS;
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
@@ -89,9 +94,29 @@ mod ztshowscript_detours {
     mod detours {
         use super::*;
 
+        #[detour(GET_TRICK_LIST)]
+        unsafe extern "thiscall" fn get_trick_list(this: *const u32, out: *const i32) {
+            super::super::item::unit_type_trick_list(this as u32, out as u32);
+        }
+
+        #[detour(SCRIPT_MGR_GET_SHOW_SCRIPT_ITEMS)]
+        unsafe extern "stdcall" fn get_show_script_items(out: *const u32, type_id: u32) {
+            super::super::item::show_script_items(out as u32, type_id);
+        }
+
+        #[detour(SHOW_MGR_GET_SHOW_SCRIPT_ITEMS)]
+        unsafe extern "thiscall" fn show_mgr_get_show_script_items(_this: *const u32, out: *const u32, type_id: u32) {
+            super::super::item::show_script_items(out as u32, type_id);
+        }
+
         #[detour(ITEM_CONSTRUCTOR)]
         unsafe extern "thiscall" fn item_constructor(this: *const u32, item_type: u32) -> *const u32 {
             super::super::item::construct_item(this as u32, item_type) as *const u32
+        }
+
+        #[detour(ITEM_COPY_CONSTRUCTOR)]
+        unsafe extern "thiscall" fn item_copy_constructor(this: *const u32, source: u32) -> *const u32 {
+            super::super::item::copy_item(this as u32, source) as *const u32
         }
 
         #[detour(CONSTRUCTOR)]

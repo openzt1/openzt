@@ -146,7 +146,7 @@ pub unsafe fn remove_entity(entity: u32) -> bool {
     if world == 0 {
         return false;
     }
-    let mapview = unsafe { GET_MAPVIEW.original()() };
+    let mapview = crate::bfuimgr::map_view() as *const u32;
     if !mapview.is_null() {
         unsafe { PREPARE_TO_DELETE_ENTITY.original()(mapview, entity as *const u32) };
     }

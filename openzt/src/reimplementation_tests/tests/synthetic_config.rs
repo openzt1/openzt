@@ -1,9 +1,7 @@
 //! Stage 0 tests for the synthetic config harness (`orchestrator/plans/type-loaders-followup-plan.md`):
 //!
-//! - `SYNTHETIC_CONFIG_DETOURS_ENABLED`: verifies `synthetic_config::init()` ran and both test-only
-//!   `BFResourceMgr::find` detours are enabled.
 //! - `SYNTHETIC_CONFIG_VISIBILITY`: registers `.cfg`, `.ucs`, `.ucb`, and `.uca` files via [`SyntheticConfig`],
-//!   confirms vanilla `BFResource::find` (prefix+suffix and suffix-only) and `BFConfigFile::attempt` see them
+//!   confirms the game's `BFResource::find` (prefix+suffix and suffix-only) and `BFConfigFile::attempt` see them
 //!   with exact parsed contents, and confirms both stop seeing them after drop.
 //! - `SYNTHETIC_CONFIG_SMOKE`: compares one live `ZTAnimalType` and one live `ZTBuildingType` over their
 //!   own live `.ai` file text loaded through [`with_synthetic_type_pair`], verifying real vs port match
@@ -25,7 +23,7 @@ use crate::{
     reimplementation_tests::{
         harness::{write_battery_marker, write_success_line},
         synthetic_config::{
-            detour_status, initialised, with_synthetic_type, with_synthetic_type_pair, SyntheticConfig, SyntheticSeeds, SyntheticTypeClass,
+            with_synthetic_type, with_synthetic_type_pair, SyntheticConfig, SyntheticSeeds, SyntheticTypeClass,
         },
         tests::{
             bfentitytype_config::{take_get_class_calls, Seeds},
@@ -56,7 +54,7 @@ fn find_prefix_suffix_paths(prefix: &str, suffix: &str) -> Vec<String> {
     let suffix_c = CString::new(suffix).unwrap();
     let set = Box::new([0u32; 3]);
     unsafe {
-        RESOURCE_FIND_PREFIX_SUFFIX.original()(
+        RESOURCE_FIND_PREFIX_SUFFIX.hooked()(
             set.as_ptr() as *const std::ffi::c_void,
             prefix_c.as_ptr() as u32,
             suffix_c.as_ptr() as u32,
@@ -78,7 +76,7 @@ fn find_suffix_paths(suffix: &str) -> Vec<String> {
     let suffix_c = CString::new(suffix).unwrap();
     let set = Box::new([0u32; 3]);
     unsafe {
-        RESOURCE_FIND_SUFFIX.original()(set.as_ptr() as *const std::ffi::c_void, suffix_c.as_ptr() as u32);
+        RESOURCE_FIND_SUFFIX.hooked()(set.as_ptr() as *const std::ffi::c_void, suffix_c.as_ptr() as u32);
     }
     let head = set[0];
     let paths: Vec<String> = if head == 0 {
@@ -107,22 +105,8 @@ fn finish_test(failure_log: &mut Option<std::fs::File>, test_name: &str, failure
     }
 }
 
-/// `SYNTHETIC_CONFIG_DETOURS_ENABLED` - wiring check for the test-only `BFResourceMgr::find` detours.
-pub(crate) fn run_synthetic_config_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    let test_name = "SYNTHETIC_CONFIG_DETOURS_ENABLED";
-    let mut failures = Vec::new();
-    if !initialised() {
-        fail(&mut failures, "synthetic_config::init() was not called".to_string());
-    }
-    let disabled: Vec<&'static str> = detour_status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
-    if !disabled.is_empty() {
-        fail(&mut failures, format!("detours not enabled: {disabled:?}"));
-    }
-    finish_test(failure_log, test_name, &failures)
-}
-
 /// `SYNTHETIC_CONFIG_VISIBILITY` - confirms `.cfg`/`.ucs`/`.ucb`/`.uca` registered via `SyntheticConfig`
-/// are visible to vanilla `BFResource::find` and `BFConfigFile::attempt`, and invisible after drop.
+/// are visible to the game's `BFResource::find` and `BFConfigFile::attempt`, and invisible after drop.
 pub(crate) fn run_synthetic_config_visibility_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "SYNTHETIC_CONFIG_VISIBILITY";
     let mut failures = Vec::new();

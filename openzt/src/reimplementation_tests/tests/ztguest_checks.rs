@@ -25,7 +25,6 @@ use openzt_detour::{
         PICK_RANDOM_BUILDING_OF_TYPE, UPDATE_STATUS_VARIABLES,
     },
     zthabitat::GET_ALL_ANIMALS,
-    ztui_guestinfo::SET_GUEST_VISIBLE,
     ztworldmgr::{GET_NEED_INDEX, REMOVE_FROM_MEMBER_LISTS},
     },
 };
@@ -184,6 +183,14 @@ fn scripted_update_goals(_this: u32) -> bool {
     } else {
         false
     }
+}
+
+fn scripted_set_guest_visible(visible: bool) -> bool {
+    let scripted = scripted();
+    if scripted {
+        record(format!("setGuestVisible {}", u8::from(visible)));
+    }
+    scripted
 }
 
 fn scripted() -> bool {
@@ -420,15 +427,6 @@ mod check_hooks {
         }
     }
 
-    #[detour(SET_GUEST_VISIBLE)]
-    unsafe extern "cdecl" fn set_guest_visible(this: *const u32, flag: i8) {
-        if scripted() {
-            record(format!("setGuestVisible {flag}"));
-        } else {
-            unsafe { SET_GUEST_VISIBLE_DETOUR.call(this, flag) }
-        }
-    }
-
     #[detour(GET_TILE)]
     unsafe extern "thiscall" fn tile(this: *const u32) -> i32 {
         if let Some(tile) = scenery_tile(this as u32) {
@@ -602,6 +600,7 @@ pub(super) fn install_hooks() -> Result<(), String> {
         *crate::ztunit::live_support::intercept::FIND_PREDATOR.lock().unwrap() = Some(sandboxed_find_predator);
         *crate::ztunit::live_support::intercept::FIND_NEAREST_SATISFIER.lock().unwrap() = Some(scripted_find_nearest);
         *crate::ztunit::live_support::intercept::FIND_ANY_SATISFIER.lock().unwrap() = Some(scripted_find_any);
+        *crate::ztui_panels::live_support::SET_GUEST_VISIBLE.lock().unwrap() = Some(scripted_set_guest_visible);
         if let Err(e) = unsafe { check_hooks::init_detours() } {
             result = Err(format!("could not install the check hooks: {e:?}"));
         }

@@ -329,15 +329,15 @@ impl ZTWorldMgr {
         let world_z = match tile {
             Some(tile_ref) => {
                 let local_elevation = tile_ref.get_local_elevation(local_pos);
-                local_elevation + tile_ref.pos.z * ELEVATION_SCALE
+                local_elevation.wrapping_add(tile_ref.pos.z.wrapping_mul(ELEVATION_SCALE))
             }
             None => 0,
         };
 
-        // Convert tile coordinates to world coordinates
+        // Convert tile coordinates to world coordinates, wrapping as vanilla does off the map
         IVec3 {
-            x: tile_x * TILE_SIZE + local_pos.x,
-            y: tile_y * TILE_SIZE + local_pos.y,
+            x: tile_x.wrapping_mul(TILE_SIZE).wrapping_add(local_pos.x),
+            y: tile_y.wrapping_mul(TILE_SIZE).wrapping_add(local_pos.y),
             z: world_z,
         }
     }

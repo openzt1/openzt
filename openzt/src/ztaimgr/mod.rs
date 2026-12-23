@@ -70,13 +70,13 @@ use openzt_detour::generated::{
         F_PLAY_SPECIAL_F, F_PLAY_STOP_AT_END_F, F_PLAY_TIME_F, F_PLAY_WITH_BASE_F, F_PLAY_WITH_SOUND_F, F_SET_BASE_F,
     },
     ztaimgr::F_PLAY_SET_TERRAIN_F as ZTAIMGR_F_PLAY_SET_TERRAIN_F,
+    bfaimgr::F_PLAY_SET_TERRAIN_F as BFAIMGR_F_PLAY_SET_TERRAIN_F,
     ztanimal::TARGET_BUILDING as ZTANIMAL_TARGET_BUILDING,
     bfentitytype::{FIND_ANIM as BFENTITYTYPE_FIND_ANIM, FIND_SOUND as BFENTITYTYPE_FIND_SOUND},
     ztaimgr::{EXECUTE_CALL, F_DUST_BALL_F, F_FACE_TOWARD_FOOD, F_FACE_TOWARD_FOOD_F, F_FACE_TOWARD_TARGET, F_FACE_TOWARD_TARGET_F, F_DUST_BALL, F_PLAY_SET_TANK_F, F_TARGET_BUILDING, F_TARGET_BUILDING_F},
     ztanimal::FACE_TOWARD_FOOD,
     zthabitat::TRIGGER_DEATH_ARRIVED,
     ztmapview::PREPARE_TO_DELETE_ENTITY,
-    ztui_general::GET_MAPVIEW,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -246,6 +246,7 @@ pub(crate) mod live_support {
         f_show_predator_f as real_f_show_predator_f,
     };
     pub(crate) use ztaimgr_detours::test_real::{f_play_set_prob as real_f_play_set_prob, f_random_walk as real_f_random_walk};
+    pub(crate) use ztaimgr_detours::test_real::{base_f_play_set_terrain_f as real_base_f_play_set_terrain_f, f_play_set_terrain_f as real_f_play_set_terrain_f};
     pub(crate) use ztaimgr_detours::test_real::{
         f_move_f as real_f_move_f, f_move_fast_f as real_f_move_fast_f, f_move_medium_f as real_f_move_medium_f, f_move_slow_f as real_f_move_slow_f, f_move_with_sound_f as real_f_move_with_sound_f, f_play_set as real_f_play_set, f_play_special_f as real_f_play_special_f,
         f_set_base_f as real_f_set_base_f, f_target_building as real_f_target_building, f_target_building_f as real_f_target_building_f,

@@ -1,7 +1,9 @@
 //! Small vanilla UI functions that only touch widget memory, the callback manager's list and one dirty flag:
 //!
 //! - `UIElement::setFlag` (`0x004014ac`), `dirty` (`0x00401802`), `enable` (`0x0041914b`) and `disable` (`0x00419191`)
-//! - `UIListBox::getItem` (`0x0041ee59`) and `UIListBoxItem::disable` (`0x0058f57c`)
+//! - `UIListBox::getItem` (`0x0041ee59`), `clear` (`0x004188de`) and `UIListBoxItem::disable` (`0x0058f57c`)
+//! - `UIScrollBar::recalcThumbPosition` (`0x0041755a`)
+//! - `ZTUI::general::getInfoImageName` (`0x004f85d2`)
 //! - `UICallbackMgr::addGlobalTrigger` (`0x0058ec81`) and `removeGlobalTrigger` (`0x00593025`)
 //! - `UIRadioSet::validateSelectedButton` (`0x004179de`, a `uibutton` entry in `generated.rs`) and the list `std::find`
 //!   it calls (`0x0041796a`)
@@ -17,7 +19,8 @@ use openzt_detour::{
         uibutton::VALIDATE_SELECTED_BUTTON,
         uicallbackmgr::{ADD_GLOBAL_TRIGGER, REMOVE_GLOBAL_TRIGGER},
         uielement::{DIRTY, DISABLE, ENABLE, SET_FLAG},
-        uilistbox::GET_ITEM,
+        uilistbox::{CLEAR as LIST_BOX_CLEAR, GET_ITEM},
+        uiscrollbar::RECALC_THUMB_POSITION,
         uilistboxitem::DISABLE as LIST_BOX_ITEM_DISABLE,
         ztui_multianimal::FORCE_UPDATE,
     },
@@ -28,8 +31,9 @@ use tracing::error;
 
 use crate::{
     globals::get_module_base,
-    util::{get_from_memory, save_to_memory},
+    util::{get_from_memory, save_to_memory, virtual_method},
     vanilla_list,
+    vanilla_rbtree::rb_int_map_find,
 };
 
 /// `msvc_std::find_list4` (`0x0041796a`), `std::find` over a list of 4-byte values. It returns `out` in `EAX`, which the
@@ -53,6 +57,29 @@ const ITEM_PARTS_OFFSET: u32 = 0x20;
 const ITEM_PART_DISABLED_OFFSET: u32 = 0x29;
 
 const CALLBACK_MGR_GLOBAL_TRIGGERS_OFFSET: u32 = 0x74;
+/// `UIListBox` fields `clear` resets: its scroll and selection words, and its scroll bar.
+const LIST_BOX_RESET_WORDS: [u32; 5] = [0x36c, 0x370, 0x374, 0x380, 0x384];
+const LIST_BOX_SELECTION: u32 = 0x37c;
+const LIST_BOX_SCROLL_BAR: u32 = 0x368;
+/// `UIScrollBar` range, position, thumb and track fields.
+const SCROLL_MIN: u32 = 0x35c;
+const SCROLL_MAX: u32 = 0x360;
+const SCROLL_POSITION: u32 = 0x364;
+const SCROLL_HORIZONTAL: u32 = 0x36c;
+const SCROLL_THUMB_AXIS: u32 = 0x4c8;
+const SCROLL_TRACK_START: u32 = 0x4cc;
+const SCROLL_TRACK_END: u32 = 0x4d0;
+const SCROLL_DRAGGING: u32 = 0x4e8;
+/// The thumb's `vector` of 12-byte frames and the index of the one shown.
+const SCROLL_FRAMES: u32 = 0x3f0;
+const SCROLL_FRAME_INDEX: u32 = 0x448;
+/// The thumb's centre: `x`, `y` and `0`.
+const SCROLL_CENTRE: u32 = 0x430;
+/// The slot that hides an element, and the flag set on a grayed one.
+const ELEMENT_VT_HIDE: u32 = 0x48;
+pub(crate) const ELEMENT_FLAG_GRAYED: u32 = 0x10;
+/// `map<int, value>` of the info images by object id.
+const INFO_IMAGES_RVA: u32 = 0x0024_20f8;
 /// `UIRadioSet` list of button pointers.
 const RADIO_SET_BUTTONS_OFFSET: u32 = 0xb8;
 /// Set while the multi-animal panel has to redraw.
@@ -100,6 +127,15 @@ pub(crate) fn list_box_item(list_box: u32, index: i32) -> u32 {
     vanilla_list::nodes(sentinel).nth(index).map_or(0, vanilla_list::value)
 }
 
+/// A list box row's value.
+const ITEM_VALUE: u32 = 0x1c;
+
+/// The row of the list box holding `value`, or `0` (`0x00622b8e`).
+pub(crate) fn list_box_row(list_box: u32, value: u32) -> u32 {
+    let sentinel: u32 = get_from_memory(list_box + LIST_BOX_ITEMS_OFFSET);
+    vanilla_list::nodes(sentinel).map(vanilla_list::value).find(|&row| get_from_memory::<u32>(row + ITEM_VALUE) == value).unwrap_or(0)
+}
+
 /// `UIListBoxItem::disable`: stores the flag on the item and each of its parts, then redraws the owning element.
 pub(crate) fn disable_list_box_item(item: u32, disabled: bool) {
     save_to_memory(item + ITEM_DISABLED_OFFSET, u8::from(disabled));
@@ -108,6 +144,87 @@ pub(crate) fn disable_list_box_item(item: u32, disabled: bool) {
         save_to_memory(vanilla_list::value(node) + ITEM_PART_DISABLED_OFFSET, get_from_memory::<u8>(item + ITEM_DISABLED_OFFSET));
     }
     dirty_element(get_from_memory(item + ITEM_OWNER_OFFSET));
+}
+
+/// `UIListBox::clear`: deletes every item and empties the list, resets the scroll and selection state, and hides and
+/// grays the scroll bar.
+pub(crate) fn clear_list_box(list_box: u32) {
+    let sentinel: u32 = get_from_memory(list_box + LIST_BOX_ITEMS_OFFSET);
+    for node in vanilla_list::nodes(sentinel) {
+        let item = vanilla_list::value(node);
+        if item != 0 {
+            let delete: unsafe extern "thiscall" fn(u32, u32) = unsafe { virtual_method(item, 0) };
+            unsafe { delete(item, 1) };
+        }
+    }
+    vanilla_list::clear(get_from_memory(list_box + LIST_BOX_ITEMS_OFFSET));
+    for offset in LIST_BOX_RESET_WORDS {
+        save_to_memory(list_box + offset, 0u32);
+    }
+    save_to_memory(list_box + LIST_BOX_SELECTION, -1i32);
+    let scroll_bar: u32 = get_from_memory(list_box + LIST_BOX_SCROLL_BAR);
+    if scroll_bar != 0 {
+        save_to_memory(scroll_bar + SCROLL_MIN, 0u32);
+        save_to_memory(scroll_bar + SCROLL_MAX, 0u32);
+        recalc_thumb_position(scroll_bar);
+        hide_element(scroll_bar);
+        set_element_flag(scroll_bar, ELEMENT_FLAG_GRAYED, 1);
+    }
+    dirty_element(list_box);
+}
+
+/// Runs the element's hide slot.
+pub(crate) fn hide_element(element: u32) {
+    let hide: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(element, ELEMENT_VT_HIDE) };
+    unsafe { hide(element) };
+}
+
+/// `UIScrollBar::recalcThumbPosition`: clamps the position to the range, moves the thumb along the track unless it is
+/// being dragged, and centres the thumb's frame there. A bar with an empty range is left alone.
+pub(crate) fn recalc_thumb_position(bar: u32) {
+    let min: i32 = get_from_memory(bar + SCROLL_MIN);
+    let max: i32 = get_from_memory(bar + SCROLL_MAX);
+    if min == max {
+        return;
+    }
+    let mut position: i32 = get_from_memory(bar + SCROLL_POSITION);
+    if position < min {
+        position = min;
+        save_to_memory(bar + SCROLL_POSITION, position);
+    }
+    if position > max {
+        position = max;
+        save_to_memory(bar + SCROLL_POSITION, position);
+    }
+    if get_from_memory::<u8>(bar + SCROLL_DRAGGING) == 0 {
+        let start: i32 = get_from_memory(bar + SCROLL_TRACK_START);
+        let end: i32 = get_from_memory(bar + SCROLL_TRACK_END);
+        let along = end.wrapping_sub(start).wrapping_mul(position.wrapping_sub(min)).wrapping_div(max.wrapping_sub(min));
+        save_to_memory(bar + SCROLL_THUMB_AXIS, along.wrapping_add(start));
+    }
+
+    let frames: u32 = get_from_memory(bar + SCROLL_FRAMES);
+    let count = (get_from_memory::<u32>(bar + SCROLL_FRAMES + 4).wrapping_sub(frames) as i32 / 12) as u32;
+    let index: u32 = get_from_memory(bar + SCROLL_FRAME_INDEX);
+    let frame: u32 = if index < count { get_from_memory(frames + index * 12) } else { 0 };
+    if frame != 0 {
+        let [left, top, right, bottom]: [i32; 4] = get_from_memory(frame);
+        let (mut x, mut y) = (right.wrapping_sub(left) / 2, bottom.wrapping_sub(top) / 2);
+        let along: i32 = get_from_memory(bar + SCROLL_THUMB_AXIS);
+        if get_from_memory::<u8>(bar + SCROLL_HORIZONTAL) != 0 {
+            x = x.wrapping_add(along);
+        } else {
+            y = y.wrapping_add(along);
+        }
+        save_to_memory(bar + SCROLL_CENTRE, [x, y, 0]);
+    }
+    dirty_element(bar);
+}
+
+/// `ZTUI::general::getInfoImageName`: the info image of the object `id`, or `0`.
+pub(crate) fn info_image_name(id: i32) -> u32 {
+    let images = get_module_base("zoo.exe") as u32 + INFO_IMAGES_RVA;
+    rb_int_map_find(images, id).map_or(0, |node| get_from_memory(node + 0x14))
 }
 
 /// `UICallbackMgr::addGlobalTrigger`: appends the callback to the list every UI click runs.
@@ -188,6 +305,16 @@ mod detours {
     #[detour(GET_ITEM)]
     unsafe extern "thiscall" fn get_item_detour(this: *const u32, index: i32) -> u32 {
         list_box_item(this as u32, index)
+    }
+
+    #[detour(LIST_BOX_CLEAR)]
+    unsafe extern "thiscall" fn list_box_clear_detour(this: *const u32) {
+        clear_list_box(this as u32);
+    }
+
+    #[detour(RECALC_THUMB_POSITION)]
+    unsafe extern "thiscall" fn recalc_thumb_position_detour(this: *const u32) {
+        recalc_thumb_position(this as u32);
     }
 
     #[detour(LIST_BOX_ITEM_DISABLE)]

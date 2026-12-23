@@ -30,7 +30,7 @@ use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     bfconfigfile::{GET_FLOAT, GET_FLOAT_LIST, GET_INT},
     bfinternat::{GET_MONEY_TEXT_0, SET_MONEY_TEXT_1},
-    bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1, GET_ELEMENT_0},
+    bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     standalone::{DEALLOCATE, GET_OLD_DATE, WRITE_BYTES_TO_FILE},
     zoostatus::FINANCE_CHECKS,
 };
@@ -1971,9 +1971,7 @@ impl ZooStatus {
     /// null rather than replicate a crash.
     pub fn show_prices(&self) {
         let base = get_module_base("zoo.exe") as u32;
-        let bfuimgr_ptr = base + raw_globals::GLOBAL_BFUIMGR_RVA;
-
-        let element_105e = unsafe { GET_ELEMENT_0.original()(bfuimgr_ptr as *const u32, 0x105e) };
+        let element_105e = crate::bfuimgr::get_element(0x105e) as *const u32;
         if !element_105e.is_null() {
             let flags: u32 = get_from_memory(element_105e as u32 + 0x7c);
             if (flags >> 9) & 1 == 0 {
@@ -1986,7 +1984,7 @@ impl ZooStatus {
         let child_scale: f32 = get_from_memory(base + raw_globals::CHILD_ADMISSION_PRICE_SCALE_RVA);
         unsafe { SET_MONEY_TEXT_1.original()(0x1062, (self.admission_price * child_scale).to_bits(), 0) };
 
-        let element_1063 = unsafe { GET_ELEMENT_0.original()(bfuimgr_ptr as *const u32, 0x1063) };
+        let element_1063 = crate::bfuimgr::get_element(0x1063) as *const u32;
         if !element_1063.is_null() {
             if self.admission_price < self.admission_price_max {
                 ui_leaves::enable_element(element_1063 as u32);
@@ -1995,7 +1993,7 @@ impl ZooStatus {
             }
         }
 
-        let element_105f = unsafe { GET_ELEMENT_0.original()(bfuimgr_ptr as *const u32, 0x105f) };
+        let element_105f = crate::bfuimgr::get_element(0x105f) as *const u32;
         if !element_105f.is_null() {
             if self.admission_price <= self.admission_price_min {
                 ui_leaves::disable_element(element_105f as u32);

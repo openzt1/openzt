@@ -47,7 +47,6 @@
 use openzt_detour::generated::bfentitytype::LOAD_DATA as ENTITY_LOAD_DATA;
 use openzt_detour::generated::poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE_N_20};
 use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
-use openzt_detour::generated::ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST;
 use openzt_detour::generated::ztunit::CONSTRUCTOR as ZTUNIT_CONSTRUCTOR;
 use openzt_detour::generated::ztunittype::{
     CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST,
@@ -163,7 +162,7 @@ pub(crate) unsafe fn set_trick_available(this: u32, id: u32, available: bool) {
     let trick = get_trick(this, id);
     if trick != 0 {
         save_to_memory::<u8>(trick + TRICK_AVAILABLE, available as u8);
-        unsafe { UPDATE_AVAILABLE_TRICK_LIST.hooked()(this as *const i32) };
+        crate::ztui_panels::update_available_trick_list(this as *const i32 as u32);
     }
 }
 

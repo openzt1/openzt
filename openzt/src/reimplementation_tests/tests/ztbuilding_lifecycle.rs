@@ -22,7 +22,6 @@ use openzt_detour::{
         bfentitytype::GET_UNIT_COUNT,
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
         ztscenery::{ADD_TO_MAP as SCENERY_ADD_TO_MAP, INIT_AFTER_LOAD as SCENERY_INIT_AFTER_LOAD, LOAD as SCENERY_LOAD, REMOVE_FROM_MAP as SCENERY_REMOVE_FROM_MAP, SAVE as SCENERY_SAVE},
-        ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST,
         ztworldmgr::{ADD_TO_ALL_BUILDING_LISTS, CREATE_SCENERY, REMOVE_FROM_ALL_BUILDING_LISTS},
     },
 };
@@ -92,14 +91,6 @@ mod stubs {
         }
     }
 
-    #[detour(UPDATE_AVAILABLE_TRICK_LIST)]
-    unsafe extern "cdecl" fn trick_list(argument: *const i32) {
-        if scripting() {
-            log(format!("updateAvailableTrickList {:#x}", argument as u32));
-        } else {
-            unsafe { UPDATE_AVAILABLE_TRICK_LIST_DETOUR.call(argument) }
-        }
-    }
 
     #[detour(SCENERY_REMOVE_FROM_MAP)]
     unsafe extern "thiscall" fn scenery_remove_from_map(this: *const c_void, keep: i8) {
@@ -184,6 +175,7 @@ pub(super) fn install_stubs() -> Result<(), String> {
     static INSTALLED: Once = Once::new();
     let mut result = Ok(());
     INSTALLED.call_once(|| {
+        crate::ztui_panels::live_support::UPDATE_AVAILABLE_TRICK_LIST.lock().unwrap().push(intercept_trick_list);
         if let Err(e) = unsafe { stubs::init_detours() } {
             result = Err(format!("could not install the lifecycle stubs: {e:?}"));
         }
@@ -1088,4 +1080,12 @@ pub(crate) fn run_ztbuilding_birth_name_live_test(failure_log: &mut Option<std::
         failures.push(format!("createName: {named} named, {numbered} numbered, {unnamed} left to BFEntity"));
     }
     finish_test(test_name, failures, failure_log)
+}
+
+fn intercept_trick_list(argument: u32) -> bool {
+    let intercept = scripting();
+    if intercept {
+        log(format!("updateAvailableTrickList {:#x}", argument));
+    }
+    intercept
 }

@@ -34,7 +34,6 @@ use openzt_detour::{
             ADD_TO_MAP as ZTSCENERY_ADD_TO_MAP, CONSTRUCTOR as ZTSCENERY_CONSTRUCTOR, DESTRUCTOR_0 as ZTSCENERY_DESTRUCTOR,
             INIT_AFTER_LOAD as SCENERY_INIT_AFTER_LOAD, LOAD as ZTSCENERY_LOAD, REMOVE_FROM_MAP as ZTSCENERY_REMOVE_FROM_MAP, SAVE as ZTSCENERY_SAVE,
         },
-        ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST,
         ztworldmgr::{ADD_TO_ALL_BUILDING_LISTS, CREATE_SCENERY, REMOVE_FROM_ALL_BUILDING_LISTS},
     },
 };
@@ -405,7 +404,7 @@ impl ZTBuilding {
         }
         let listed = low_byte_bool(unsafe { ADD_TO_ALL_BUILDING_LISTS.hooked()(world as *const u32, self.0 as *const u32) });
         if self.type_field::<u8>(TYPE_SHOW_TRICKS as usize) != 0 {
-            unsafe { UPDATE_AVAILABLE_TRICK_LIST.hooked()(std::ptr::null()) };
+            crate::ztui_panels::update_available_trick_list(0);
         }
         listed
     }

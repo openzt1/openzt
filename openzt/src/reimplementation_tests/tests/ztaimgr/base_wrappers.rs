@@ -194,9 +194,12 @@ pub(crate) fn run_ztaimgr_base_wrapper_forwarding_test(failure_log: &mut Option<
 
 /// `ZTAIMGR_F_PLAY_SET_TERRAIN_F`: port only, over a fake unit block and recording stand-ins for the tile lookup
 /// and `fPlaySet`. Checks the parameter choice by selector and tile flags, the string handed to `fPlaySet`, the
-/// call's result flag and the returned low byte, and that other parameter counts and non-unit targets defer.
+/// call's result flag and the returned low byte, and the inputs that fail. Then both detoured bodies, `ZTAIMgr`'s and
+/// `BFAIMgr`'s, against vanilla for the parameter counts that fail before reaching the unit's tile.
 pub(crate) fn run_ztaimgr_f_play_set_terrain_f_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use std::sync::Mutex;
+
+    use openzt_detour::generated::{bfaimgr::F_PLAY_SET_TERRAIN_F as BFAIMGR_F_PLAY_SET_TERRAIN_F, ztaimgr::F_PLAY_SET_TERRAIN_F as ZTAIMGR_F_PLAY_SET_TERRAIN_F};
 
     use crate::ztaimgr::f_play_set_terrain_f;
     let test_name = "ZTAIMGR_F_PLAY_SET_TERRAIN_F";
@@ -215,7 +218,7 @@ pub(crate) fn run_ztaimgr_f_play_set_terrain_f_test(failure_log: &mut Option<std
         0x1234_5677
     }
     unsafe fn must_not_run(_: u32, _: u32) -> u32 {
-        panic!("play_set must not run when the port defers")
+        panic!("play_set must not run for a failing input")
     }
 
     let mut unit_block = FakeObject::<class::AnyUnit>::new();
@@ -232,7 +235,7 @@ pub(crate) fn run_ztaimgr_f_play_set_terrain_f_test(failure_log: &mut Option<std
         call.raw_mut_flag(0xaa);
         let result = unsafe { f_play_set_terrain_f(call.ptr() as u32, unit, tile_flags, record) };
         let played = PLAYED.lock().unwrap().clone();
-        if result != Some(true) || played != vec![(names[expected].to_string(), unit)] || call.flag() != 0 {
+        if !result || played != vec![(names[expected].to_string(), unit)] || call.flag() != 0 {
             failures.push(format!("selector {selector} flags {flags:#x}: result {result:?}, played {played:?}, flag {:#x}, expected {}", call.flag(), names[expected]));
         }
     }
@@ -244,7 +247,7 @@ pub(crate) fn run_ztaimgr_f_play_set_terrain_f_test(failure_log: &mut Option<std
     unit_block[0x258 / 4] = 4;
     let call = Call::new("fPlaySetTerrain", &names);
     let result = unsafe { f_play_set_terrain_f(call.ptr() as u32, unit, tile_flags, record_low_byte_clear) };
-    if result != Some(false) {
+    if result {
         failures.push(format!("low byte clear: result {result:?}"));
     }
 
@@ -257,20 +260,53 @@ pub(crate) fn run_ztaimgr_f_play_set_terrain_f_test(failure_log: &mut Option<std
         failures.push(format!("empty parameter: played {:?}", PLAYED.lock().unwrap()));
     }
 
-    // Deferrals leave the call untouched.
-    for count in [0usize, 1, 2, 3, 5] {
+    // With two parameters and any other count than four, `BFAIMgr`'s form runs: land first, water second.
+    for (flags, expected) in [(0u32, "land"), (1, "water")] {
+        TILE_FLAGS.store(flags, Ordering::Relaxed);
+        PLAYED.lock().unwrap().clear();
+        let call = Call::new("fPlaySetTerrain", &["land", "water"]);
+        call.raw_mut_flag(0xaa);
+        let result = unsafe { f_play_set_terrain_f(call.ptr() as u32, unit, tile_flags, record) };
+        let played = PLAYED.lock().unwrap().clone();
+        if !result || played != vec![(expected.to_string(), unit)] || call.flag() != 0 {
+            failures.push(format!("two parameters, flags {flags}: result {result}, played {played:?}"));
+        }
+    }
+
+    // Failing inputs leave the call untouched.
+    for count in [0usize, 1, 3, 5] {
         let params = vec!["x"; count];
         let call = Call::new("fPlaySetTerrain", &params);
         call.raw_mut_flag(0xaa);
-        if unsafe { f_play_set_terrain_f(call.ptr() as u32, unit, tile_flags, must_not_run) }.is_some() || call.flag() != 0xaa {
-            failures.push(format!("{count} parameters should defer without touching the call"));
+        if unsafe { f_play_set_terrain_f(call.ptr() as u32, unit, tile_flags, must_not_run) } || call.flag() != 0xaa {
+            failures.push(format!("{count} parameters should fail without touching the call"));
         }
     }
     for target in [0u32, fixture.entity(Kind::Scenery) as u32] {
-        let call = Call::new("fPlaySetTerrain", &names);
-        call.raw_mut_flag(0xaa);
-        if unsafe { f_play_set_terrain_f(call.ptr() as u32, target, tile_flags, must_not_run) }.is_some() || call.flag() != 0xaa {
-            failures.push(format!("target {target:#x} should defer without touching the call"));
+        for params in [&names[..], &names[..2]] {
+            let call = Call::new("fPlaySetTerrain", params);
+            call.raw_mut_flag(0xaa);
+            if unsafe { f_play_set_terrain_f(call.ptr() as u32, target, tile_flags, must_not_run) } || call.flag() != 0xaa {
+                failures.push(format!("target {target:#x}, {} parameters should fail without touching the call", params.len()));
+            }
+        }
+    }
+
+    for count in [0usize, 1, 3, 5] {
+        let params = vec!["x"; count];
+        let this = fixture.this();
+        for (which, port, real) in [
+            ("ZTAIMgr", unsafe { ZTAIMGR_F_PLAY_SET_TERRAIN_F.hooked() }, live_support::real_f_play_set_terrain_f as fn(*const u32, *const u32, *const u32) -> bool),
+            ("BFAIMgr", unsafe { BFAIMGR_F_PLAY_SET_TERRAIN_F.hooked() }, live_support::real_base_f_play_set_terrain_f),
+        ] {
+            let (port_call, real_call) = (Call::new("fPlaySetTerrain", &params), Call::new("fPlaySetTerrain", &params));
+            port_call.raw_mut_flag(0xaa);
+            real_call.raw_mut_flag(0xaa);
+            let port_result = unsafe { port(this, port_call.ptr(), unit as *const u32) };
+            let real_result = real(this, real_call.ptr(), unit as *const u32);
+            if port_result != real_result || port_call.flag() != real_call.flag() {
+                failures.push(format!("{which} {count} parameters: port {port_result}/{:#x} real {real_result}/{:#x}", port_call.flag(), real_call.flag()));
+            }
         }
     }
     finish_test(test_name, failures, failure_log)

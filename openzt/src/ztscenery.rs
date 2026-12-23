@@ -35,7 +35,6 @@ use openzt_detour::{
         ztcheat::RENAME_ENTITY,
         ztmapview::CHECK_UNDO_BUFFER,
         ztrubble::{PLAY_EXPLOSION_ANIMATION, PLAY_EXPLOSION_SOUND},
-        ztui_general::GET_MAPVIEW,
         ztfood::CHANGED_FOOD_VALUE,
         zthabitat::GET_NUM_ANIMALS_0,
         zthabitatmgr::SCENERY_ENTITY_CHANGE,
@@ -44,7 +43,7 @@ use openzt_detour::{
             GET_TANK, INIT, INIT_AFTER_LOAD, IS_SELECTABLE, LOAD, MORPH, REMOVE_FROM_MAP, SAVE, SET_AMOUNT_FOOD_UNITS_DELTA, SET_FOOD_UNITS, SET_NAME, TURN_TO_RUBBLE, UPDATE, VALIDATE_POSITION,
         },
         ztthoughtmgr::REMOVE_THOUGHTS_BY_OBJECT,
-        ztui_showpanel::{UPDATE_AVAILABLE_TRICK_LIST, UPDATE_SHOW_TRICK_LIST},
+        ztui_showpanel::{UPDATE_SHOW_TRICK_LIST},
         ztworldmgr::{ADD_TO_GAWK_SCENERY_LIST, ADD_TO_OBJECT_LIST, CREATE_SCENERY, REMOVE_FROM_GAWK_SCENERY_LIST, REMOVE_FROM_OBJECT_LIST},
     },
 };
@@ -683,7 +682,7 @@ pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
             REMOVE_FROM_OBJECT_LIST.hooked()(name.as_ptr() as *const u8, this as i32);
         }
         if !keep_contents && entity_type != 0 && type_flag(entity_type, TYPE_HAS_TRICKS) {
-            UPDATE_AVAILABLE_TRICK_LIST.hooked()(std::ptr::null());
+            crate::ztui_panels::update_available_trick_list(0);
             UPDATE_SHOW_TRICK_LIST.hooked()();
         }
         if let Some(map) = world_map() {
@@ -826,7 +825,7 @@ pub(crate) unsafe fn turn_to_rubble(this: u32) {
         remove(this, 0);
         let set_is_removed: unsafe extern "thiscall" fn(u32, u32, u32) = virtual_method(this, VTABLE_SET_IS_REMOVED);
         set_is_removed(this, 1, 0);
-        let map_view = GET_MAPVIEW.hooked()() as u32;
+        let map_view = crate::bfuimgr::map_view();
         if map_view != 0 {
             CHECK_UNDO_BUFFER.hooked()(map_view as *const u32, this as *const i32);
         }

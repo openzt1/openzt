@@ -68,14 +68,14 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::ztshow::script::construct_item;
+use crate::ztshow::script::{construct_item, list_insert_item};
 use crate::bfentitytype::{load_animations_prefix, load_bs_functions_prefix};
 use crate::bfentitytype::{get_array, get_string, BFEntityType, BFUnitType, ZTAnimalType, ZTUnitType};
 use crate::bfunittype::ScratchConfig;
 use crate::detour_toggles::section_enabled;
 use crate::pool_vec::PoolVec;
 use crate::string_registry::GLOBAL_BFAPP;
-use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method};
+use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::{self, c_string_bytes, object_bytes, VanillaString};
 use crate::ztanimaltype::class_tag;
 use crate::ztscenerytype_config::{global_file_path, module_address, read_u32};
@@ -124,9 +124,6 @@ const VTABLE_IS_AMPHIBIOUS: u32 = 0x44;
 const AI_MGR_PREFS_ENABLED_OFFSET: u32 = 0xf4;
 const SHOW_ITEM_SIZE: usize = 0x7c;
 const SHOW_ITEM_STRING_OFFSETS: [u32; 6] = [0x70, 0x64, 0x34, 0x28, 0x1c, 0x10];
-
-/// `list<ZTShowScriptItem>::insert(out_iter, before_node, item)` (`0x4b919a`, stdcall, `RET 0xc`).
-const TRICK_LIST_INSERT_ADDRESS: u32 = 0x004b_919a;
 
 const _: () = {
     assert!(DEFAULT_SUBTYPE == 0x10 && ICON_ZOOM == 0x50 && CONFIG_FILE == 0x80 && ZT_SUB_TYPE == 0xa4);
@@ -1316,9 +1313,7 @@ unsafe fn load_tricks(this: u32, config: u32, prefix: &[u8]) {
         }
 
         if !duplicate {
-            let mut out_iter = 0u32;
-            let insert: unsafe extern "stdcall" fn(*mut u32, u32, u32) -> *mut u32 = unsafe { function_at(TRICK_LIST_INSERT_ADDRESS) };
-            unsafe { insert(&mut out_iter, sentinel, item_ptr) };
+            list_insert_item(sentinel, item_ptr);
         }
         unsafe { destroy_show_script_item_strings(item_ptr) };
     }

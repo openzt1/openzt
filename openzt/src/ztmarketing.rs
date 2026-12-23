@@ -727,6 +727,20 @@ mod marketing_config_reimplementation {
         drop(unsafe { Vec::<ZTMarketingFundingLevel>::from_raw_parts(marketing.vector_start as *mut ZTMarketingFundingLevel, cap, cap) });
     }
 
+    /// `~ZTMarketing` (`0x00501288`) and `operator delete`, for a `ZTMarketing` vanilla built (the load detour's
+    /// fallback): releases the config, frees the funding table and the config's section map.
+    fn destroy_vanilla_marketing(marketing: u32) {
+        crate::bfconfigfile::release(marketing);
+        let begin: u32 = get_from_memory(marketing + std::mem::offset_of!(ZTMarketing, vector_start) as u32);
+        if begin != 0 {
+            let capacity_end: u32 = get_from_memory(marketing + std::mem::offset_of!(ZTMarketing, vector_capacity_end) as u32);
+            let stride = size_of::<ZTMarketingFundingLevel>() as u32;
+            crate::vanilla_pool::free(begin, (capacity_end - begin) / stride * stride);
+        }
+        crate::bfconfigfile::destroy_sections(marketing);
+        unsafe { openzt_detour::generated::standalone::OPERATOR_DELETE.original()(marketing) };
+    }
+
     impl ZTMarketing {
         /// Unconditionally resets the current funding-level index to `0` and empties the funding table
         /// first, then, if `path` opens and parses, reads the `[marketing] marketing=<block>` list and
@@ -785,7 +799,7 @@ mod marketing_config_reimplementation {
                 free_funding_table(unsafe { &*ptr });
                 drop(unsafe { Box::from_raw(ptr) });
             } else {
-                unsafe { detours::vanilla_clear_configurations(self as *const Self as *const u32) };
+                destroy_vanilla_marketing(ptr as u32);
             }
             write_live!(self, marketing_ptr, 0);
         }
@@ -863,11 +877,6 @@ mod marketing_config_reimplementation {
         unsafe extern "thiscall" fn clear_configurations(this: *const u32) {
             let mgr = unsafe { ref_from_memory::<ZTMarketingMgr>(this) };
             mgr.clear_configurations();
-        }
-
-        /// Vanilla's own `clearConfigurations`, for a `ZTMarketing` vanilla built. It leaves `marketing_ptr` dangling.
-        pub(super) unsafe fn vanilla_clear_configurations(this: *const u32) {
-            unsafe { CLEAR_CONFIGURATIONS_DETOUR.call(this) }
         }
     }
 

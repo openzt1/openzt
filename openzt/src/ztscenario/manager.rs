@@ -27,7 +27,7 @@
 
 use openzt_detour::{
     generated::{
-        bfconfigfile::{ATTEMPT_0, GET_INT, RELEASE},
+        bfconfigfile::{ATTEMPT_0, GET_INT},
         poolalloc::DEALLOCATE_N_4,
         standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, WRITE_BYTES_TO_FILE},
     },
@@ -310,7 +310,7 @@ pub(crate) unsafe fn abort_scenario(this: u32) {
     use mgr_offsets::*;
     unsafe {
         clear_goals(this);
-        RELEASE.hooked()((this + CONFIG) as *const u32);
+        crate::bfconfigfile::release(this + CONFIG);
     }
     let path_begin = get_from_memory::<u32>(this + PATH);
     if path_begin != get_from_memory::<u32>(this + PATH + 4) {
@@ -329,7 +329,7 @@ pub(crate) unsafe fn load_scenario_path(this: u32, path: u32) -> bool {
         return false;
     }
     if !low_byte_bool(unsafe { call_manager_slot(this, slot::PREPARE) }) {
-        unsafe { RELEASE.hooked()((this + CONFIG) as *const u32) };
+        crate::bfconfigfile::release(this + CONFIG);
         return false;
     }
     let text = c_string_bytes(path);
@@ -569,7 +569,7 @@ pub(crate) unsafe fn destruct(this: u32) -> u32 {
         let goals_capacity = get_from_memory::<u32>(this + GOALS + 8);
         DEALLOCATE_N_4.original()(goals_begin as *const u32, (goals_capacity.wrapping_sub(goals_begin) as i32) >> 2);
         string_release((this + PATH) as StringSlot);
-        RELEASE.hooked()((this + CONFIG) as *const u32);
+        crate::bfconfigfile::release(this + CONFIG);
         crate::bfconfigfile::destroy_sections(this + CONFIG);
     }
     unsafe { clear_tree(this + TREE_HEAD, 4, ERASE_SUBTREE_0X504FEC.address) };

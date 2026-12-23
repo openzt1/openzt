@@ -7,27 +7,21 @@
 //!   registered via `add_ztfile_from_memory` is therefore immediately visible to `BFConfigFile::attempt`.
 //! - `BFResource::find` (`0x4b41f2` / `0x4bf910`) delegates to `BFResourceMgr::find` (`0x4b9a40` / `0x4bf92b`),
 //!   which only walks vanilla's `BFResourceDir`/`BFResourceZip` list and does not consult `LazyResourceMap`.
-//! - This test-only module hooks `BFResourceMgr::FIND_0` (`0x4b9a40`) and `BFResourceMgr::FIND_1` (`0x4bf92b`) —
-//!   the narrowest layer below `BFResource::find` so both vanilla callers and `type_members.rs` (which calls
-//!   `BFResource::FIND_*.original()`) see active [`SyntheticConfig`] paths. When no [`SyntheticConfig`] is live,
-//!   both hooks take a single atomic-zero fast path and do nothing.
+//!   The port of `BFResource::find` adds the active [`SyntheticConfig`] paths to its listing (`append_matches`).
 
 use std::{
     ffi::{c_void, CStr, CString},
     path::Path,
     sync::{
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         LazyLock, Mutex,
     },
 };
 
 use openzt_detour::generated::{
     bfconfigfile::ATTEMPT_0 as CONFIG_ATTEMPT,
-    bfresourcemgr::{FIND_0 as RES_MGR_FIND_0, FIND_1 as RES_MGR_FIND_1},
     msvc_std_set_cstr::INSERT as SET_CSTR_INSERT,
 };
-use openzt_detour_macro::detour_mod;
-use tracing::error;
 
 use crate::{
     bfunittype::ScratchConfig,
@@ -67,7 +61,6 @@ struct ActiveSynthetic {
 // SAFETY: `c_ptr` points to an immutable leaked NUL-terminated C string.
 unsafe impl Send for ActiveSynthetic {}
 
-static INITIALISED: AtomicBool = AtomicBool::new(false);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_SYNTHETICS: LazyLock<Mutex<Vec<ActiveSynthetic>>> = LazyLock::new(|| Mutex::new(Vec::new()));
@@ -109,55 +102,17 @@ unsafe fn insert_matching_synthetics(out_set: *const c_void, prefix: Option<&[u8
     }
 }
 
-#[detour_mod]
-mod detours {
-    use super::*;
-
-    #[detour(RES_MGR_FIND_0)]
-    unsafe extern "thiscall" fn find_prefix_suffix(this_ptr: *const u32, out_set: *const c_void, prefix: u32, suffix: u32) -> *const c_void {
-        let result = unsafe { RES_MGR_FIND_0_DETOUR.call(this_ptr, out_set, prefix, suffix) };
-        if ACTIVE_COUNT.load(Ordering::Acquire) != 0 {
-            let prefix_bytes = if prefix != 0 { c_string_bytes(prefix) } else { Vec::new() };
-            let suffix_bytes = if suffix != 0 { c_string_bytes(suffix) } else { Vec::new() };
-            unsafe { insert_matching_synthetics(result, Some(&prefix_bytes), &suffix_bytes) };
-        }
-        result
+/// Adds the registered files matching `prefix` and `suffix` to the listing `BFResource::find` built at `out_set`.
+pub(crate) fn append_matches(out_set: u32, prefix: Option<u32>, suffix: u32) {
+    if ACTIVE_COUNT.load(Ordering::Acquire) == 0 {
+        return;
     }
-
-    #[detour(RES_MGR_FIND_1)]
-    unsafe extern "thiscall" fn find_suffix(this_ptr: *const u32, out_set: *const c_void, suffix: u32) -> *const c_void {
-        let result = unsafe { RES_MGR_FIND_1_DETOUR.call(this_ptr, out_set, suffix) };
-        if ACTIVE_COUNT.load(Ordering::Acquire) != 0 {
-            let suffix_bytes = if suffix != 0 { c_string_bytes(suffix) } else { Vec::new() };
-            unsafe { insert_matching_synthetics(result, None, &suffix_bytes) };
-        }
-        result
-    }
-
-    pub(super) fn enabled_status() -> Vec<(&'static str, bool)> {
-        vec![
-            ("BFResourceMgr::find(prefix, suffix)", RES_MGR_FIND_0_DETOUR.is_enabled()),
-            ("BFResourceMgr::find(suffix)", RES_MGR_FIND_1_DETOUR.is_enabled()),
-        ]
-    }
+    let bytes = |text: u32| if text != 0 { c_string_bytes(text) } else { Vec::new() };
+    let prefix = prefix.map(bytes);
+    unsafe { insert_matching_synthetics(out_set as *const c_void, prefix.as_deref(), &bytes(suffix)) };
 }
 
-pub(crate) fn init() {
-    INITIALISED.store(true, Ordering::SeqCst);
-    if let Err(e) = unsafe { detours::init_detours() } {
-        error!("Failed to install synthetic_config BFResourceMgr::find detours: {e:?}");
-    }
-}
-
-pub(crate) fn initialised() -> bool {
-    INITIALISED.load(Ordering::SeqCst)
-}
-
-pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
-    detours::enabled_status()
-}
-
-/// An in-memory config file registered into `LazyResourceMap` and the test-only `BFResourceMgr::find` hook.
+/// An in-memory config file registered into `LazyResourceMap` and `BFResource::find`'s listing.
 ///
 /// Unregisters from both on drop. Any vanilla `BFConfigFile` parsed from it is left leaked (hazard 4).
 pub(crate) struct SyntheticConfig {

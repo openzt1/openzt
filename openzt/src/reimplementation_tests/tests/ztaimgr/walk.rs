@@ -212,36 +212,38 @@ pub(crate) fn run_ztaimgr_f_random_walk_test(failure_log: &mut Option<std::fs::F
         RANGE.store(1, Ordering::Relaxed);
         LOG.lock().unwrap().clear();
         let result = unsafe { f_random_walk(this, unit, &ops) };
-        if result != case.expect_result || *LOG.lock().unwrap() != case.expect_log || guard(&block) != 0 {
+        if Some(result) != case.expect_result || *LOG.lock().unwrap() != case.expect_log || guard(&block) != 0 {
             failures.push(format!("{}: result {result:?}, log {:?}, guard {}; expected {:?}, {:?}", case.label, LOG.lock().unwrap(), guard(&block), case.expect_result, case.expect_log));
         }
     }
 
-    // Gates and deferrals.
+    // Gates, and the inputs vanilla faults on.
     ring[0][0] = ring.as_ptr() as u32;
     HAS_DEST.store(0, Ordering::Relaxed);
     ADD_TARGET.store(0, Ordering::Relaxed);
     LOG.lock().unwrap().clear();
-    if unsafe { f_random_walk(this, 0, &ops) } != Some(false) {
+    if unsafe { f_random_walk(this, 0, &ops) } {
         failures.push("null unit".into());
     }
-    RANGE.store(0, Ordering::Relaxed);
-    *RAND.lock().unwrap() = VecDeque::new();
-    if unsafe { f_random_walk(this, unit, &ops) }.is_some() {
-        failures.push("zero random extent should defer".into());
-    }
+    let mut faulting = |label: &str, range: u32, pos_x: u32, expected_guard_paths: usize| {
+        RANGE.store(range, Ordering::Relaxed);
+        block[0x114 / 4] = pos_x;
+        *RAND.lock().unwrap() = VecDeque::from([0, 0, 0]);
+        *WALKABLE.lock().unwrap() = vec![];
+        *NEIGHBORS.lock().unwrap() = vec![];
+        *PATH_RESULTS.lock().unwrap() = VecDeque::from([false]);
+        LOG.lock().unwrap().clear();
+        let result = unsafe { f_random_walk(this, unit, &ops) };
+        let paths = LOG.lock().unwrap().iter().filter(|entry| entry.starts_with("path(")).count();
+        if result || paths != expected_guard_paths || guard(&block) != 0 {
+            failures.push(format!("{label}: result {result}, {paths} paths, guard {}, log {:?}", guard(&block), LOG.lock().unwrap()));
+        }
+    };
+    faulting("zero random extent and no neighbours", 0, 5 * 64 + 10, 1);
+    faulting("unit off the map", 1, 100 * 64, 0);
+    faulting("empty neighbour list", 1, 5 * 64 + 10, 1);
     RANGE.store(1, Ordering::Relaxed);
-    block[0x114 / 4] = 100 * 64;
-    if unsafe { f_random_walk(this, unit, &ops) }.is_some() {
-        failures.push("unit off the map should defer".into());
-    }
     block[0x114 / 4] = 5 * 64 + 10;
-    *RAND.lock().unwrap() = VecDeque::from([0, 0, 0]);
-    *WALKABLE.lock().unwrap() = vec![];
-    *NEIGHBORS.lock().unwrap() = vec![];
-    if unsafe { f_random_walk(this, unit, &ops) }.is_some() {
-        failures.push("empty neighbour list should defer".into());
-    }
     let _ = (&mut ring, &tiles, &world_block);
     finish_test(test_name, failures, failure_log)
 }

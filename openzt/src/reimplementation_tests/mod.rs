@@ -181,7 +181,6 @@ pub fn init() {
         // `detour_zoo_main`'s battery runs, letting `ZTMARKETINGMGR_LOAD_CONFIGURATIONS`'s
         // `load_configurations()` call resolve real game resources via `get_file`.
         crate::resource_manager::init();
-        synthetic_config::init();
 
         // Installs the research `SAVE`/`LOAD` detours so the corresponding comparison tests'
         // `mgr.save()`/`mgr.load()` calls exercise the actual promoted live path.
@@ -216,6 +215,8 @@ pub fn init() {
         crate::ztadvterrainmgr::init();
         crate::leaf_queries::init();
         crate::ui_leaves::init();
+        crate::bfuimgr::init();
+        crate::ztui_panels::init();
         crate::bfcategory::init();
         crate::bfconfigfile::init();
         crate::std_containers::init();
@@ -255,6 +256,7 @@ pub fn init() {
         // ZTAIMgr leaf-method detours (getRandomX/Y, the move-speed classifiers, convertConstantParam,
         // removeEntity), installed here for the same reason as the blocks above.
         crate::ztaimgr::init();
+        crate::ztmapview::tank_placement::init();
 
         // ztawardmgr's own-method detours (ADD_AWARD/GET_AWARD/SAVE/LOAD/START) are deliberately NOT
         // installed here - ZTAWARDMGR_ADD_AWARD_SAVE_LOAD/START/GET_AWARD rely on `.original()` reaching

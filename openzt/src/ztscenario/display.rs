@@ -37,11 +37,10 @@ use std::{
 };
 
 use openzt_detour::generated::{
-    bfuimgr::{GET_ELEMENT_0, HIDE_PERSISTENT_TEXT},
+    bfuimgr::{HIDE_PERSISTENT_TEXT},
     uilistbox::ADD_STRING_2,
     ztscenariogoal::{MULTI_TRIGGER, RESTORE_UI, SET_ICONS},
     ztscenariosimplegoal::TRIGGER,
-    ztui_animalinfo::SET_CAN_SELL,
 };
 
 use super::{
@@ -241,7 +240,7 @@ pub(crate) unsafe fn restore_ui() {
     let (entries, was_installed) = take_all_for_restore();
     let ui = ui_mgr();
     for (id, flags) in entries {
-        let element = unsafe { GET_ELEMENT_0.hooked()(ui as *const u32, id) } as u32;
+        let element = crate::bfuimgr::get_element(id);
         if element != 0 && flags.changed {
             unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(element, ELEMENT_ENABLE_SLOT)(element, 0) };
             save_to_memory(element + ELEMENT_FLAGS, get_from_memory::<u32>(element + ELEMENT_FLAGS) & !ELEMENT_FLAG_SCENARIO_HIDDEN);
@@ -253,7 +252,7 @@ pub(crate) unsafe fn restore_ui() {
     }
     unsafe {
         HIDE_PERSISTENT_TEXT.hooked()(ui as *const u32, 1);
-        SET_CAN_SELL.hooked()(1);
+        crate::ztui_panels::set_can_sell(1);
     }
 }
 

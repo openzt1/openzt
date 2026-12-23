@@ -7,7 +7,6 @@ use std::cell::{Cell, RefCell};
 
 use openzt_detour::generated::{
     ztmapview::{ADD_UNDO_ACTION, PREPARE_TO_DELETE_ENTITY},
-    ztui_general::GET_MAPVIEW,
 };
 use openzt_detour_macro::detour_mod;
 
@@ -47,18 +46,17 @@ fn capturing() -> bool {
     ACTIVE.with(|a| a.get())
 }
 
+/// The fake map view `getMapview` answers while capturing.
+pub fn map_view_override() -> Option<u32> {
+    capturing().then(|| {
+        record(MapViewCall::GetMapView);
+        (&raw const FAKE_MAP_VIEW) as u32
+    })
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
-
-    #[detour(GET_MAPVIEW)]
-    unsafe extern "stdcall" fn get_mapview() -> *const u32 {
-        if capturing() {
-            record(MapViewCall::GetMapView);
-            return (&raw const FAKE_MAP_VIEW) as *const u32;
-        }
-        unsafe { GET_MAPVIEW_DETOUR.call() }
-    }
 
     #[detour(PREPARE_TO_DELETE_ENTITY)]
     unsafe extern "thiscall" fn prepare_to_delete_entity(this: *const u32, entity: *const u32) {

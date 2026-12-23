@@ -2350,6 +2350,7 @@ mod habitat_mgr_allocator_detours {
     use tracing::error;
 
     use super::{destruct_manager, HABITAT_MGR_ALLOCATIONS, HABITAT_MGR_BYTES};
+    use openzt_detour::generated::standalone::OPERATOR_DELETE;
 
     #[detour_mod]
     mod detours {
@@ -2372,12 +2373,13 @@ mod habitat_mgr_allocator_detours {
         /// The scalar deleting wrapper (`0x503712`); the generator labels it `DESTRUCTOR_1`.
         #[detour(DESTRUCTOR_1)]
         unsafe extern "thiscall" fn scalar_deleting_destructor(this: *const u32, delete_flag: u8) -> *const u32 {
-            if !HABITAT_MGR_ALLOCATIONS.owns(this) {
-                return unsafe { DESTRUCTOR_1_DETOUR.call(this, delete_flag) };
-            }
             unsafe { destruct_manager(this as u32) };
-            if delete_flag & 1 != 0 && HABITAT_MGR_ALLOCATIONS.release(this) {
-                drop(unsafe { Box::from_raw(this as *mut [u32; HABITAT_MGR_BYTES / 4]) });
+            if delete_flag & 1 != 0 {
+                if HABITAT_MGR_ALLOCATIONS.release(this) {
+                    drop(unsafe { Box::from_raw(this as *mut [u32; HABITAT_MGR_BYTES / 4]) });
+                } else {
+                    unsafe { OPERATOR_DELETE.original()(this as u32) };
+                }
             }
             this
         }

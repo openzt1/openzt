@@ -83,7 +83,7 @@ pub(super) fn run_pole<R>(unit: *const u32, pole: impl FnOnce(*const u32, *const
 /// `ZTAIMGR_BUILDING_AND_TRICK_HANDLERS`: `fEndTrick` over every entity kind and a null unit, and
 /// `fEnterBuilding`/`fReturnToBuilding` over every unit kind, against the real bodies. The real
 /// `fEnterBuilding`/`fReturnToBuilding` fault on a null or non-unit target, so there the test asserts only that
-/// the port defers without acting. The routine handlers are compared only for targets that are not exactly
+/// the port just finishes. The routine handlers are compared only for targets that are not exactly
 /// their class (the real `fRoutine` bodies are not safe to run on fake entities).
 pub(crate) fn run_ztaimgr_building_and_trick_handlers_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTAIMGR_BUILDING_AND_TRICK_HANDLERS";
@@ -128,8 +128,8 @@ pub(crate) fn run_ztaimgr_building_and_trick_handlers_test(failure_log: &mut Opt
             let enter = run_pole(*unit, |u, d| unsafe { live_support::f_enter_building(u as u32, d) });
             let ret = run_pole(*unit, |u, d| unsafe { live_support::f_return_to_building(u as u32, d) });
             for (name, outcome) in [("fEnterBuilding", enter), ("fReturnToBuilding", ret)] {
-                if outcome != (false, false, (0, 0)) {
-                    failures.push(format!("{name} {label}: expected the port to defer untouched, got {outcome:?}"));
+                if outcome != (0, true, (0, 0)) {
+                    failures.push(format!("{name} {label}: expected the port to only finish, got {outcome:?}"));
                 }
             }
         }
@@ -150,8 +150,8 @@ pub(crate) fn run_ztaimgr_building_and_trick_handlers_test(failure_log: &mut Opt
             }
         } else {
             let outcome = run_pole(*unit, |u, d| unsafe { live_support::f_exit_building(u as u32, d) });
-            if outcome != (false, false, (0, 0)) {
-                failures.push(format!("fExitBuilding {label}: expected the port to defer untouched, got {outcome:?}"));
+            if outcome != (0, true, (0, 0)) {
+                failures.push(format!("fExitBuilding {label}: expected the port to only finish, got {outcome:?}"));
             }
         }
         let rust = run_pole(*unit, |u, d| unsafe { F_KILL_PREY.hooked()(u as *const u8, d as *const u8) });
@@ -184,8 +184,8 @@ pub(crate) fn run_ztaimgr_building_and_trick_handlers_test(failure_log: &mut Opt
         }
         let predator = run_pole(*unit, |u, d| unsafe { live_support::f_show_predator(u as u32, d) });
         let hatch = run_pole(*unit, |u, d| unsafe { live_support::f_hatch(u as u32, d) });
-        if predator != (None, false, (0, 0)) || hatch != (false, false, (0, 0)) {
-            failures.push(format!("{label}: show-predator/hatch should defer untouched, got {predator:?} / {hatch:?}"));
+        if predator != (true, true, (0, 0)) || hatch != (true, true, (0, 0)) {
+            failures.push(format!("{label}: show-predator/hatch should only finish, got {predator:?} / {hatch:?}"));
         }
 
         let is_guest = *kind == Some(Kind::Guest);

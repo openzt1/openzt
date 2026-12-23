@@ -584,9 +584,10 @@ pub(crate) fn run_ztunit_save_load_live_test(failure_log: &mut Option<std::fs::F
             if real_bytes != port_bytes {
                 failures.push(format!("{label} save bytes differ: real {} bytes, port {} bytes", real_bytes.len(), port_bytes.len()));
             }
-            // `BFUnit::load` is stubbed for the version sweep: only the current layout matches the saved bytes.
+            // `BFUnit::load` is stubbed for the version sweep: only the current layout matches the saved bytes. Older
+            // versions read other fields from the same stream.
             STUB_BFUNIT_LOAD.store(1, Ordering::SeqCst);
-            for version in [0x5bu32, 0x5f, 0x60, 0x61, 0x62, 0x64, 0x65] {
+            for version in [0x0fu32, 0x10, 0x15, 0x16, 0x22, 0x23, 0x39, 0x3a, 0x55, 0x56, 0x5a, 0x5b, 0x5f, 0x60, 0x61, 0x62, 0x64, 0x65] {
                 let twins = Twins::new(unit_type, false);
                 take_log();
                 let (real_result, real_consumed) = replay_load(twins.real, &real_bytes, version, false);
@@ -597,6 +598,29 @@ pub(crate) fn run_ztunit_save_load_live_test(failure_log: &mut Option<std::fs::F
                 check(&mut failures, &format!("{load_label} result"), real_result, port_result);
                 check(&mut failures, &format!("{load_label} bytes consumed"), real_consumed, port_consumed);
                 compare_log(&load_label, &real_calls, &port_calls, &mut failures);
+                compare_memory(&load_label, twins.real, twins.port, &mut failures);
+                twins.destroy();
+            }
+            // An old-layout stream with tile positions inside the zoo, so `0x56` and earlier convert them.
+            let mut old = Vec::new();
+            old.push(1u8);
+            old.extend_from_slice(&[1u8]);
+            old.extend_from_slice(&7u32.to_le_bytes());
+            old.push(0);
+            for word in [5u32, 6, 7, 8, 0x10, 0x20, 9, 10, 33, 12] {
+                old.extend_from_slice(&word.to_le_bytes());
+            }
+            old.extend_from_slice(&[0; 16]);
+            for version in [0x39u32, 0x3a, 0x55, 0x56] {
+                let bytes = if version < 0x3a { old.clone() } else { old[1..].to_vec() };
+                let twins = Twins::new(unit_type, false);
+                take_log();
+                let (real_result, real_consumed) = replay_load(twins.real, &bytes, version, false);
+                let (port_result, port_consumed) = replay_load(twins.port, &bytes, version, true);
+                take_log();
+                let load_label = format!("{label} old stream v{version:#x}");
+                check(&mut failures, &format!("{load_label} result"), real_result, port_result);
+                check(&mut failures, &format!("{load_label} bytes consumed"), real_consumed, port_consumed);
                 compare_memory(&load_label, twins.real, twins.port, &mut failures);
                 twins.destroy();
             }

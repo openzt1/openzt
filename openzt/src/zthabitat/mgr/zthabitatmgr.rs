@@ -15,9 +15,8 @@ use openzt_detour::generated::{
         ztmapview::{ADD_UNDO_ACTION, REMOVE_ENTITY as ZTMAPVIEW_REMOVE_ENTITY, SET_SELECTED_ENTITY_0 as ZTMAPVIEW_SET_SELECTED_ENTITY_0},
         zttankwall::SET_IS_COMBINED_CONNECTOR,
         ztui_buyh::REFRESH as ZTUI_BUYH_REFRESH,
-        ztui_general::GET_MAPVIEW as ZTUI_GENERAL_GET_MAPVIEW,
         ztui_tankmodify::FETCH_VALUES_FROM_TANK as ZTUI_TANKMODIFY_FETCH_VALUES_FROM_TANK,
-        ztui_habitatinfo::{ADD_HABITAT as ZTUI_HABITATINFO_ADD_HABITAT, REMOVE_ALL_HABITATS as ZTUI_HABITATINFO_REMOVE_ALL_HABITATS, REMOVE_HABITAT as ZTUI_HABITATINFO_REMOVE_HABITAT},
+        ztui_habitatinfo::{ADD_HABITAT as ZTUI_HABITATINFO_ADD_HABITAT, REMOVE_HABITAT as ZTUI_HABITATINFO_REMOVE_HABITAT},
         ztworldmgr::{
             PLAY_FROWN_SOUND_1, PLAY_SMILE_SOUND_1,
             GET_BUILDING_LIST as ZTWORLDMGR_GET_BUILDING_LIST, UPDATE_SHOW_ASSOCIATIONS as ZTWORLDMGR_UPDATE_SHOW_ASSOCIATIONS,
@@ -454,7 +453,7 @@ impl ZTHabitatMgr {
     /// exactly what real vanilla would carry (dev builds have overflow checks on, so plain `-` would panic
     /// where vanilla wraps).
     pub fn decrement_habitat_num(&self) {
-        let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() } as u32;
+        let mapview_ptr = crate::bfuimgr::map_view();
         if mapview_ptr == 0 || get_from_memory::<u8>(mapview_ptr + 0x378) == 0 {
             write_live!(self, habitat_num, self.habitat_num.wrapping_sub(1));
         }
@@ -524,7 +523,7 @@ impl ZTHabitatMgr {
     /// step wraps like vanilla's plain `ADD`.
     pub fn get_next_num(&self) -> u32 {
         let current = self.habitat_num;
-        let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() } as u32;
+        let mapview_ptr = crate::bfuimgr::map_view();
         if mapview_ptr == 0 || get_from_memory::<u8>(mapview_ptr + 0x378) == 0 {
             write_live!(self, habitat_num, current.wrapping_add(1));
         }
@@ -593,7 +592,7 @@ impl ZTHabitatMgr {
 
             let base = get_module_base("zoo.exe") as u32;
             let gate_flag: u8 = get_from_memory(base + RVA_APP_INIT_SUCCESS_BASE + 0x441);
-            let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() } as u32;
+            let mapview_ptr = crate::bfuimgr::map_view();
             let mapview_active = mapview_ptr != 0 && get_from_memory::<u8>(mapview_ptr + 0x378) != 0;
             let start_filled = gate_flag == 0 && !mapview_active;
 
@@ -603,7 +602,7 @@ impl ZTHabitatMgr {
             }
             habitat_ptr = tank_ptr;
 
-            let mapview_ptr2 = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() } as u32;
+            let mapview_ptr2 = crate::bfuimgr::map_view();
             let show_active = mapview_ptr2 != 0 && get_from_memory::<u8>(mapview_ptr2 + 0x378) != 0;
 
             self.snap_tank_walls_inward(tank_ptr);
@@ -615,7 +614,7 @@ impl ZTHabitatMgr {
             let has_illegal_entities = unsafe { ref_from_memory::<super::super::tank_exhibit::ZTTankExhibit>(tank_ptr as *const u32) }.remove_illegal_entities(1, !show_active);
             if !has_illegal_entities {
                 self.add_habitat(tank_ptr);
-                let mapview_ptr3 = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() } as u32;
+                let mapview_ptr3 = crate::bfuimgr::map_view();
                 if mapview_ptr3 != 0 {
                     save_to_memory::<u8>(mapview_ptr3 + 0x455, 1);
                 }
@@ -782,7 +781,7 @@ impl ZTHabitatMgr {
             }
         }
 
-        let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() } as u32;
+        let mapview_ptr = crate::bfuimgr::map_view();
         if mapview_ptr != 0 && get_from_memory::<u8>(mapview_ptr + 0x378) != 0 {
             return true;
         }
@@ -1154,7 +1153,7 @@ impl ZTHabitatMgr {
         save_to_memory::<u8>(undo_name_buf + undo_name_len, 0);
 
         let tile = get_from_memory::<BFTile>(tile_ptr);
-        let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() };
+        let mapview_ptr = crate::bfuimgr::map_view() as *const u32;
         unsafe {
             ADD_UNDO_ACTION.original()(
                 mapview_ptr,
@@ -1498,7 +1497,7 @@ impl ZTHabitatMgr {
         name_buf[1] = name_buf_begin + name_len;
         name_buf[2] = name_buf_begin + name_len + 1;
 
-        let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() };
+        let mapview_ptr = crate::bfuimgr::map_view() as *const u32;
         unsafe {
             ADD_UNDO_ACTION.original()(
                 mapview_ptr,
@@ -2280,7 +2279,7 @@ impl ZTHabitatMgr {
                         unsafe { MEMMOVE.original()(buffer_ptr as *const u32, label_ptr as *const u32, len) };
                         save_to_memory::<u8>(buffer_ptr + len, 0);
 
-                        let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() };
+                        let mapview_ptr = crate::bfuimgr::map_view() as *const u32;
                         unsafe {
                             ADD_UNDO_ACTION.original()(
                                 mapview_ptr,
@@ -2439,7 +2438,7 @@ impl ZTHabitatMgr {
 
         unsafe { BFWORLDMGR_ADD_ENTITY.hooked()(world_map_ptr as *const u32, new_fence_ptr as *const u32) };
 
-        let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() };
+        let mapview_ptr = crate::bfuimgr::map_view() as *const u32;
         let base = get_module_base("zoo.exe") as u32;
         let label_ptr = base + RVA_CREATE_DOUBLE_FENCE_UNDO_LABEL;
         let mut len: u32 = 0;
@@ -3411,7 +3410,7 @@ impl ZTHabitatMgr {
                     if flag {
                         found_show_neighbor = true;
                     }
-                    let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() } as u32;
+                    let mapview_ptr = crate::bfuimgr::map_view();
                     let mapview_flag = mapview_ptr != 0 && get_from_memory::<u8>(mapview_ptr + 0x378) != 0;
                     if (fence_b == 0 || mapview_flag) && !flag {
                         still_valid = false;
@@ -3783,7 +3782,7 @@ impl ZTHabitatMgr {
 
         let (start, _, buffer_end) = self.exhibit_array.raw_parts();
         self.exhibit_array.set_raw_parts(start, start, buffer_end);
-        unsafe { ZTUI_HABITATINFO_REMOVE_ALL_HABITATS.original()() };
+        crate::ztui_panels::remove_all_habitats();
         save_to_memory::<u8>(get_module_base("zoo.exe") as u32 + HABITAT_LIST_DIRTY_RVA, 1);
     }
 
@@ -3890,7 +3889,7 @@ impl ZTHabitatMgr {
                 write_live!(self, pending_gate_fence_ptr, fence);
                 write_live!(habitat, entrance_tile_ptr, 0);
                 write_live!(habitat, entrance_rotation, u32::MAX);
-                let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() } as u32;
+                let mapview_ptr = crate::bfuimgr::map_view();
                 if fence == get_from_memory::<u32>(mapview_ptr + MAPVIEW_SELECTED_ENTITY_OFFSET) {
                     unsafe { ZTMAPVIEW_SET_SELECTED_ENTITY_0.original()(mapview_ptr as *const u32, std::ptr::null(), true) };
                 }
@@ -3972,7 +3971,7 @@ impl ZTHabitatMgr {
             unsafe { ZTUI_TANKMODIFY_FETCH_VALUES_FROM_TANK.original()() };
         }
 
-        let mapview_ptr = unsafe { ZTUI_GENERAL_GET_MAPVIEW.original()() } as u32;
+        let mapview_ptr = crate::bfuimgr::map_view();
         if get_from_memory::<u8>(mapview_ptr + 0x378) == 0 {
             let (begin, end) = (walls[0], walls[1]);
             for slot in (begin..end).step_by(4) {

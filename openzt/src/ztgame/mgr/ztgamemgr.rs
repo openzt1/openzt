@@ -59,7 +59,7 @@ use openzt_detour::generated::{
     standalone::{DEALLOCATE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE},
     ztui_main::{
         SET_ANIMAL_RATING as ZTUI_MAIN_SET_ANIMAL_RATING, SET_DATE_TEXT as ZTUI_MAIN_SET_DATE_TEXT, SET_GUEST_RATING as ZTUI_MAIN_SET_GUEST_RATING,
-        SET_MONEY_TEXT as ZTUI_MAIN_SET_MONEY_TEXT, SET_ZOO_RATING as ZTUI_MAIN_SET_ZOO_RATING, UNPAUSE_GAME as ZTUI_MAIN_UNPAUSE_GAME,
+        SET_MONEY_TEXT as ZTUI_MAIN_SET_MONEY_TEXT, SET_ZOO_RATING as ZTUI_MAIN_SET_ZOO_RATING,
     },
     bfinifile::READ,
 };
@@ -885,7 +885,7 @@ impl ZTGameMgr {
         if ztapp_ptr != 0 {
             let app_init_success: u8 = get_from_memory(ztapp_ptr + 0x440);
             if app_init_success != 0 {
-                unsafe { ZTUI_MAIN_UNPAUSE_GAME.original()() };
+                crate::ztui_panels::unpause_game();
             }
         }
     }

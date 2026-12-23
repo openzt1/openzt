@@ -221,7 +221,7 @@ pub(crate) fn run_awardmgr_show_awards_test(failure_log: &mut Option<std::fs::Fi
     let test_name = "ZTAWARDMGR_SHOW_AWARDS";
 
     let global_bfuimgr = (get_module_base("zoo.exe") as u32 + 0x0023_8de0) as *const u32;
-    let element = unsafe { BFUIMGR_GET_ELEMENT_0.original()(global_bfuimgr, 0x101c) };
+    let element = unsafe { BFUIMGR_GET_ELEMENT_0.hooked()(global_bfuimgr, 0x101c) };
     if element.is_null() {
         info!("Skipping {}: BFUIMgr element 0x101c not resolved", test_name);
         write_success_line(failure_log, &format!("{} (skipped: element not resolved)", test_name));
@@ -243,11 +243,11 @@ pub(crate) fn run_awardmgr_show_awards_test(failure_log: &mut Option<std::fs::Fi
         ztawardmgr::add_award(id);
     }
 
-    unsafe { gen_uilistbox::CLEAR.original()(element) };
+    unsafe { gen_uilistbox::CLEAR.hooked()(element) };
     ztawardmgr::show_awards_detour::call_real();
     let real_count = listbox_item_count(element);
 
-    unsafe { gen_uilistbox::CLEAR.original()(element) };
+    unsafe { gen_uilistbox::CLEAR.hooked()(element) };
     unsafe { openzt_detour::generated::standalone::SHOW_AWARDS.hooked()() };
     let reimpl_count = listbox_item_count(element);
 

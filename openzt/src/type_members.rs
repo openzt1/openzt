@@ -43,7 +43,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfentitytype::SET_TYPE,
-    bfresource::{FIND_0 as RESOURCE_FIND_PREFIX_SUFFIX, FIND_1 as RESOURCE_FIND_SUFFIX},
     standalone::OPERATOR_NEW,
     ztambienttype::{CONSTRUCTOR as ZTAMBIENTTYPE_CTOR, LOAD_TYPE_MEMBERS as AMBIENT_LOAD_TYPE_MEMBERS},
     ztanimaltype::{CONSTRUCTOR as ZTANIMALTYPE_CTOR, LOAD_TYPE_MEMBERS as ANIMAL_LOAD_TYPE_MEMBERS},
@@ -70,6 +69,7 @@ use crate::ztscenerysubtypes::construct_tank_wall_type;
 use crate::bfunittype::ScratchConfig;
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
+use crate::resource_manager::vanilla_lookup;
 use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::std_trees::TREE20_NODE_SIZE;
 use crate::vanilla_rbtree::{rb_map_find_or_insert, rb_tree_clear, rb_tree_destroy, walk_nodes};
@@ -184,21 +184,13 @@ struct ResourceSet {
 impl ResourceSet {
     unsafe fn find_prefix_suffix(prefix_rva: u32, suffix_rva: u32) -> Self {
         let set = Self { words: Box::new([0; 3]) };
-        unsafe {
-            RESOURCE_FIND_PREFIX_SUFFIX.original()(
-                set.words.as_ptr() as *const std::ffi::c_void,
-                rva(prefix_rva),
-                rva(suffix_rva),
-            );
-        }
+        vanilla_lookup::find(set.words.as_ptr() as u32, Some(rva(prefix_rva)), rva(suffix_rva));
         set
     }
 
     unsafe fn find_suffix(suffix_rva: u32) -> Self {
         let set = Self { words: Box::new([0; 3]) };
-        unsafe {
-            RESOURCE_FIND_SUFFIX.original()(set.words.as_ptr() as *const std::ffi::c_void, rva(suffix_rva));
-        }
+        vanilla_lookup::find(set.words.as_ptr() as u32, None, rva(suffix_rva));
         set
     }
 

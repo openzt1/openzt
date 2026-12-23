@@ -8,6 +8,7 @@ pub mod legacy_loading;
 #[cfg(not(feature = "integration-tests"))]
 mod legacy_loading;
 pub(crate) mod openzt_mods;
+pub(crate) mod vanilla_lookup;
 pub(crate) mod ztd;
 pub(crate) mod ztfile;
 

@@ -1,7 +1,5 @@
 use std::fmt;
 
-use openzt_detour::generated::bfuimgr::GET_ELEMENT_0;
-use openzt_detour::generated::ztui_general::GET_SELECTED_ENTITY;
 use tracing::info;
 
 use crate::{
@@ -10,8 +8,6 @@ use crate::{
     util::{get_from_memory, get_string_from_memory_bounded, Addr, ZTBufferString},
     ztworldmgr::read_zt_entity_from_memory,
 };
-
-const BFUIMGR_PTR: u32 = 0x00638de0;
 
 /// UIElementId enum for currently used UI elements
 #[derive(Debug)]
@@ -137,8 +133,7 @@ pub fn init() {
 }
 
 fn command_get_selected_entity(_args: Vec<&str>) -> Result<String, CommandError> {
-    let get_selected_entity_fn = unsafe { GET_SELECTED_ENTITY.original() };
-    let entity_address = unsafe { get_selected_entity_fn() };
+    let entity_address = crate::bfuimgr::selected_entity();
     if entity_address == 0 {
         return Err(Into::into("No entity selected"));
     }
@@ -151,9 +146,8 @@ fn command_get_element(args: Vec<&str>) -> Result<String, CommandError> {
         return Err(Into::into("Expected 1 argument"));
     }
     let address = args[0].parse()?;
-    let get_element_fn = unsafe { GET_ELEMENT_0.original() };
-    let ui_element_addr = unsafe { get_element_fn(BFUIMGR_PTR as *const u32, address) };
-    if ui_element_addr.is_null() {
+    let ui_element_addr = crate::bfuimgr::get_element(address);
+    if ui_element_addr == 0 {
         return Err(Into::into("No element found"));
     }
     let element: UIElement = get_from_memory(ui_element_addr);
@@ -162,9 +156,8 @@ fn command_get_element(args: Vec<&str>) -> Result<String, CommandError> {
 }
 
 fn get_element(id: UIElementId) -> Option<UIElement> {
-    let get_element_fn = unsafe { GET_ELEMENT_0.original() };
-    let ui_element_addr = unsafe { get_element_fn(BFUIMGR_PTR as *const u32, id as i32) };
-    if ui_element_addr.is_null() {
+    let ui_element_addr = crate::bfuimgr::get_element(id as i32);
+    if ui_element_addr == 0 {
         return None;
     }
     Some(get_from_memory(ui_element_addr))
@@ -256,8 +249,7 @@ pub fn get_random_sex() -> Option<Sex> {
 
 /// returns the address of the selected entity
 pub fn get_selected_entity() -> u32 {
-    let get_selected_entity_fn = unsafe { GET_SELECTED_ENTITY.original() };
-    unsafe { get_selected_entity_fn() }
+    crate::bfuimgr::selected_entity()
 }
 
 /// returns the address of the selected entity type

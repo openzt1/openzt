@@ -32,7 +32,6 @@ use openzt_detour::generated::{
         TREE_ERASE_RANGE_0X4FE4AF as TREE_ERASE_RANGE, TREE_INSERT_UNIQUE_0X453BCC as TREE_INSERT_UNIQUE,
     },
     ztui_multianimal::{ADD_ENTITY as MULTIANIMAL_ADD_ENTITY, REMOVE_ENTITY as MULTIANIMAL_REMOVE_ENTITY},
-    bf3dsorter::SORT_POSITIONS as BF3DSORTER_SORT_POSITIONS,
     bftile::IS_CLEAR_FOR_WALK_BY as BFTILE_IS_CLEAR_FOR_WALK_BY,
     ztui_animalinfo::SET_ANIMAL_DYING as ANIMALINFO_SET_ANIMAL_DYING,
     ztscenery::SET_NAME as ZTSCENERY_SET_NAME,
@@ -64,17 +63,15 @@ use openzt_detour::generated::{
         IS_UNHAPPY_WITH_HABITAT, IS_VERY_UNHAPPY_WITH_HABITAT, IS_WALKABLE, NEEDS_BREATH, NO_SHADOW_PART, PREYS_ON_MAN, WITHIN_PREATTACK_RANGE,
         DROP, SET_VISIBLE,
     },
-    ztui_animalinfo::SET_ANIMAL_VISIBLE as ANIMALINFO_SET_ANIMAL_VISIBLE,
     ztui_animalinfo::FORCE_UPDATE as ANIMALINFO_FORCE_UPDATE,
     ztworldmgr::GET_NEED_INDEX,
     ztgamemgr::GET_DATE as GAMEMGR_GET_DATE,
     standalone::{IS_ANIMAL_BUILDING_SATISFIER, IS_ANIMAL_REST_SATISFIER},
     bfmap::CAN_ADD_ENTITY as BFMAP_CAN_ADD_ENTITY,
     ztworldmgr::{CREATE_SCENERY as ZTWORLDMGR_CREATE_SCENERY, FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL as ZTWORLDMGR_FIND_FENCE},
-    ztui_animalinfo::SET_ANIMAL_ESCAPED as ANIMALINFO_SET_ANIMAL_ESCAPED,
     bfaimgr::F_RANDOM_WALK as BFAIMGR_F_RANDOM_WALK,
     bfcoggoal::{CLEAR as BFCOGGOAL_CLEAR, SET as BFCOGGOAL_SET, SET_ID as BFCOGGOAL_SET_ID, SET_TARGET_POS as BFCOGGOAL_SET_TARGET_POS},
-    bfuimgr::{CONFIRM_DIALOG_0 as BFUIMGR_CONFIRM_DIALOG, DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1, GET_ELEMENT_0 as BFUIMGR_GET_ELEMENT},
+    bfuimgr::{CONFIRM_DIALOG_0 as BFUIMGR_CONFIRM_DIALOG, DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1},
     uicontrol::SET_ANIMATION as UICONTROL_SET_ANIMATION,
     zthabitat::SET_DIRTY_CHARACTERISTICS as ZTHABITAT_SET_DIRTY_CHARACTERISTICS,
 };
@@ -1920,7 +1917,7 @@ impl ZTAnimal {
                 save_to_memory(self.0 + lifecycle::ESCAPE_STAGE_B, 0u8);
             }
         }
-        unsafe { ANIMALINFO_SET_ANIMAL_ESCAPED.original()(self.0 as *const u32, flag != 0) };
+        crate::ztui_panels::set_animal_escaped(self.0, flag != 0);
     }
 
     /// Whether the unit's need byte (`+0x24e`) names the need at `need_rva` and the unit has no building-use goal.
@@ -4595,8 +4592,8 @@ impl ZTAnimal {
         let half = |rva: u32| get_from_memory::<u16>(b + rva) as i32;
         let dialog = half(alerts::DIALOG_ID_RVA);
         let manager = (b + alerts::BFUIMGR_RVA) as *const u32;
-        let icon = unsafe { BFUIMGR_GET_ELEMENT.hooked()(manager, half(alerts::ICON_OFFSET_RVA) + dialog) };
-        let label = unsafe { BFUIMGR_GET_ELEMENT.hooked()(manager, half(alerts::LABEL_OFFSET_RVA) + dialog) };
+        let icon = crate::bfuimgr::get_element(half(alerts::ICON_OFFSET_RVA) + dialog) as *const u32;
+        let label = crate::bfuimgr::get_element(half(alerts::LABEL_OFFSET_RVA) + dialog) as *const u32;
         if !icon.is_null() {
             unsafe { UICONTROL_SET_ANIMATION.hooked()(icon, (b + alerts::EXCLAIM_ANIMATION_RVA) as *const i8, true) };
         }
@@ -5947,7 +5944,7 @@ impl ZTAnimal {
         let mut scratch = [0i32; 3];
         let grid_position = unsafe { BFENTITY_GET_GRID_POS.hooked()(this, scratch.as_mut_ptr()) } as u32;
         let own_position: [i32; 3] = [get_from_memory(grid_position), get_from_memory(grid_position + 4), get_from_memory(grid_position + 8)];
-        unsafe { BF3DSORTER_SORT_POSITIONS.original()(candidates.out_pointer() as *const i32, own_position.as_ptr() as *const u32) };
+        crate::std_sort::sort_positions(candidates.out_pointer() as u32, own_position.as_ptr() as u32);
         let walk_flag = (self.read::<i32>(movement::UNIT_WALK_MODE) == movement::WALK_MODE_FLAG) as i8;
         let mut reached = [0i32; 3];
         let mut found = false;
@@ -6860,7 +6857,7 @@ impl ZTAnimal {
     /// `ZTAnimal::setVisible`: stores the byte and refreshes the animal panel.
     pub fn set_visible(self, visible: bool) {
         self.write_visible(visible);
-        unsafe { ANIMALINFO_SET_ANIMAL_VISIBLE.original()(self.0 as *const u32, visible as i8) };
+        crate::ztui_panels::set_animal_visible(self.0, visible);
     }
 
     fn write_visible(self, visible: bool) {

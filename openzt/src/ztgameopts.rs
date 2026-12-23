@@ -15,7 +15,6 @@ use openzt_detour::generated::{
     standalone::SAVE_INI_VALUE_STRING,
     ztgamemgr::START as ZTGAMEMGR_START,
     ztui_gameopts::START_NEW_GAME,
-    ztui_general::GET_MAPVIEW,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -129,7 +128,7 @@ pub(crate) unsafe fn start_new_game(scenario_path: *const i8, start_cash: i32) {
     let game_mgr: u32 = get_from_memory(base + GLOBAL_ZTGAMEMGR_RVA);
     unsafe { ZTGAMEMGR_START.hooked()(game_mgr as i32) };
 
-    let mapview = unsafe { GET_MAPVIEW.hooked()() };
+    let mapview = crate::bfuimgr::map_view() as *const u32;
     if !mapview.is_null() {
         let vtable: u32 = get_from_memory(mapview as u32);
         let addr: u32 = get_from_memory(vtable + MAPVIEW_VTABLE_RESET);

@@ -11,7 +11,6 @@ use openzt_detour::generated::{
     ztmapview::{ADD_UNDO_ACTION, PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY_FROM_MAP},
     standalone::MEMMOVE,
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
-    ztui_general::GET_MAPVIEW,
     ztworldmgr::{BOX_UP_AND_FIND_APLACE_FOR_ANIMAL, FIND_APLACE_FOR_STAFF_MEMBER},
     ztui_tankmodify::FETCH_VALUES_FROM_TANK,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
@@ -1599,7 +1598,7 @@ impl ZTTankExhibit {
             return false;
         }
 
-        let map_view = unsafe { GET_MAPVIEW.original()() } as u32;
+        let map_view = crate::bfuimgr::map_view();
         let first_pair_second_tile = || self.habitat.boundary_tile_pairs().first().map_or(0, |pair| pair.1);
         for entity in flagged {
             if entity == 0 {
@@ -1973,11 +1972,11 @@ impl ZTTankExhibit {
         let owned_tiles_field = this_addr + std::mem::offset_of!(ZTHabitat, owned_tiles_ptr) as u32;
         let map = Self::world_bfmap();
 
-        let mapview = unsafe { GET_MAPVIEW.original()() } as u32;
+        let mapview = crate::bfuimgr::map_view();
         if !crate::leaf_queries::has_undo_action(mapview, 3, 0) {
             crate::bfmap::clear_tile_terrain(map as u32, true);
         }
-        let mapview = unsafe { GET_MAPVIEW.original()() } as u32;
+        let mapview = crate::bfuimgr::map_view();
         if get_from_memory::<u8>(mapview + MAPVIEW_SHOW_EDIT_OFFSET) == 0 {
             for node in walk_tile_list(tank.owned_tiles_ptr) {
                 crate::bfmap::save_tile_terrain(map as u32, get_from_memory(node + OWNED_TILE_NODE_TILE_OFFSET));
@@ -2020,7 +2019,7 @@ impl ZTTankExhibit {
         unsafe { MEMMOVE.original()(label_buf as *const u32, label_ptr as *const u32, label_len) };
         save_to_memory(label_buf + label_len, 0u8);
         // The undo action takes ownership of the label buffer.
-        let mapview = unsafe { GET_MAPVIEW.original()() } as u32;
+        let mapview = crate::bfuimgr::map_view();
         unsafe {
             ADD_UNDO_ACTION.original()(
                 mapview as *const u32,
@@ -2072,7 +2071,7 @@ impl ZTTankExhibit {
         self.set_water_level(0);
         self.for_each_tank_wall(|wall| unsafe { SET_WALL_HEIGHT.hooked()(wall as *const u32, 0) });
 
-        let mapview = unsafe { GET_MAPVIEW.original()() } as u32;
+        let mapview = crate::bfuimgr::map_view();
         if mapview != 0 && get_from_memory::<u8>(mapview + MAPVIEW_SHOW_EDIT_OFFSET) == 0 {
             self.set_base_terrain_type(Self::read_setting(TANK_TERRAIN_RVA));
         }

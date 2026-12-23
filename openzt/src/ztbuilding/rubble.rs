@@ -18,7 +18,6 @@ use openzt_detour::{
         ztmapview::CHECK_UNDO_BUFFER,
         ztrubble::{PLAY_EXPLOSION_ANIMATION, PLAY_EXPLOSION_SOUND},
         ztscenery::TURN_TO_RUBBLE as SCENERY_TURN_TO_RUBBLE,
-        ztui_general::GET_MAPVIEW,
         ztworldmgr::CREATE_SCENERY,
     },
 };
@@ -236,7 +235,7 @@ impl ZTBuilding {
         unsafe {
             virtual_method::<extern "thiscall" fn(u32, u32)>(self.0, slots::REMOVE_FROM_MAP)(self.0, 0);
             virtual_method::<extern "thiscall" fn(u32, u32, u32)>(self.0, slots::SET_IS_REMOVED)(self.0, 1, 0);
-            let map_view = GET_MAPVIEW.hooked()() as u32;
+            let map_view = crate::bfuimgr::map_view();
             if map_view != 0 {
                 CHECK_UNDO_BUFFER.hooked()(map_view as *const u32, self.0 as *const i32);
             }

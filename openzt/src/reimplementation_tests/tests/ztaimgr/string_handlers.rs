@@ -110,7 +110,7 @@ pub(crate) fn run_ztaimgr_f_dust_ball_test(failure_log: &mut Option<std::fs::Fil
         LOG.lock().unwrap().push(format!("caught({unit:#x})"));
     }
     unsafe fn must_not_run_tile(_: u32) -> u8 {
-        panic!("tile lookup must not run when the port defers")
+        panic!("tile lookup must not run without a unit")
     }
     let ops = DustBallOps { tile_flags, find_anim, find_sound, play_special, caught_prey };
 
@@ -155,7 +155,7 @@ pub(crate) fn run_ztaimgr_f_dust_ball_test(failure_log: &mut Option<std::fs::Fil
                     if set_done != 0 {
                         expected.push(format!("caught({unit_ptr:#x})"));
                     }
-                    if result != Some(play_result) || *LOG.lock().unwrap() != expected {
+                    if result != play_result || *LOG.lock().unwrap() != expected {
                         failures.push(format!(
                             "selector {selector} tile {tile:#x} anims {anim_set:?} sounds {sound_set:?} done {set_done}: result {result:?}, log {:?}, expected {expected:?}",
                             LOG.lock().unwrap()
@@ -166,13 +166,14 @@ pub(crate) fn run_ztaimgr_f_dust_ball_test(failure_log: &mut Option<std::fs::Fil
         }
     }
 
-    // Deferral: a null or non-unit target, with nothing called and the flag untouched.
-    *done = 0xaa;
+    // A null or non-unit target only finishes.
     let deferring = DustBallOps { tile_flags: must_not_run_tile, ..ops };
     let non_unit = StringFixtureUnit::new(false, false);
     for target in [0u32, non_unit.ptr()] {
-        if unsafe { f_dust_ball(this, target, done_ptr, &deferring) }.is_some() || *done != 0xaa {
-            failures.push(format!("target {target:#x} should defer"));
+        *done = 0xaa;
+        LOG.lock().unwrap().clear();
+        if unsafe { f_dust_ball(this, target, done_ptr, &deferring) } || *done != 1 || !LOG.lock().unwrap().is_empty() {
+            failures.push(format!("target {target:#x} should only finish"));
         }
     }
     finish_test(test_name, failures, failure_log)

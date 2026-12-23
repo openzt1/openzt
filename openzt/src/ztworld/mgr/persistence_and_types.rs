@@ -44,7 +44,6 @@ use openzt_detour::generated::{
     zttankfiltertype::LOAD_TYPE_MEMBERS as ZTTANKFILTERTYPE_LOAD_TYPE_MEMBERS,
     zttankwalltype::LOAD_TYPE_MEMBERS as ZTTANKWALLTYPE_LOAD_TYPE_MEMBERS,
     ztthoughtmgr::POPULATE_THOUGHTS as ZTTHOUGHTMGR_POPULATE_THOUGHTS,
-    ztui_general::GET_MAPVIEW as ZTUI_GET_MAPVIEW,
     ztworldmgr::{
         CLEAR as ZTWORLDMGR_CLEAR, INIT_AFTER_LOAD as ZTWORLDMGR_INIT_AFTER_LOAD, INIT_BUILDING_MAP as ZTWORLDMGR_INIT_BUILDING_MAP,
         LOAD as ZTWORLDMGR_LOAD, LOAD_TYPES as ZTWORLDMGR_LOAD_TYPES, SAVE as ZTWORLDMGR_SAVE, TRANS_TO_VER2 as ZTWORLDMGR_TRANS_TO_VER2,
@@ -690,7 +689,7 @@ impl ZTWorldMgr {
             ok = ok && r1 && r2 && r3 && r4;
         }
 
-        let mapview = unsafe { ZTUI_GET_MAPVIEW.hooked()() };
+        let mapview = crate::bfuimgr::map_view() as *const u32;
         if !mapview.is_null() {
             unsafe { ZTMAPVIEW_CLEAR.hooked()(mapview) };
         }

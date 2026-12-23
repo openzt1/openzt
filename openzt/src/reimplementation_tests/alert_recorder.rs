@@ -7,7 +7,7 @@
 use std::cell::{Cell, RefCell};
 
 use openzt_detour::generated::{
-    bfuimgr::{CONFIRM_DIALOG_0, GET_ELEMENT_0},
+    bfuimgr::CONFIRM_DIALOG_0,
     uicontrol::SET_ANIMATION,
 };
 use openzt_detour_macro::detour_mod;
@@ -123,57 +123,57 @@ fn capturing() -> bool {
     ACTIVE.with(|a| a.get())
 }
 
+/// What `getElement` answers while capturing, or `None` to let the lookup run.
+pub fn element_override(id: i32) -> Option<u32> {
+    if !capturing() {
+        return None;
+    }
+    enum IdLookup {
+        NotInIdMode,
+        Handled(*const u32),
+        PassThrough,
+    }
+    let lookup = ID_MODE.with(|m| {
+        let borrow = m.borrow();
+        let Some(mode) = borrow.as_ref() else {
+            return IdLookup::NotInIdMode;
+        };
+        if id == mode.icon {
+            record(AlertCall::GetElement(id));
+            IdLookup::Handled((&raw const ICON_OBJECT) as *const u32)
+        } else if id == mode.label {
+            record(AlertCall::GetElement(id));
+            IdLookup::Handled((&raw const LABEL_OBJECT) as *const u32)
+        } else if let Some((_, obj)) = mode.show_ids.iter().find(|(sid, _)| *sid == id) {
+            record(AlertCall::GetElement(id));
+            IdLookup::Handled(obj.as_ptr())
+        } else if mode.null_ids.contains(&id) {
+            record(AlertCall::GetElement(id));
+            IdLookup::Handled(std::ptr::null())
+        } else {
+            IdLookup::PassThrough
+        }
+    });
+    match lookup {
+        IdLookup::Handled(ptr) => return Some(ptr as u32),
+        IdLookup::PassThrough => return None,
+        IdLookup::NotInIdMode => {}
+    }
+    record(AlertCall::GetElement(id));
+    let call = ELEMENT_CALLS.with(|c| {
+        let n = c.get();
+        c.set(n + 1);
+        n
+    });
+    if call >= NULL_FROM_CALL.with(|c| c.get()) {
+        return Some(0);
+    }
+    Some(if call == 0 { (&raw const ICON_OBJECT) as u32 } else { (&raw const LABEL_OBJECT) as u32 })
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
-
-    #[detour(GET_ELEMENT_0)]
-    unsafe extern "thiscall" fn get_element(this: *const u32, id: i32) -> *const u32 {
-        if capturing() {
-            enum IdLookup {
-                NotInIdMode,
-                Handled(*const u32),
-                PassThrough,
-            }
-            let lookup = ID_MODE.with(|m| {
-                let borrow = m.borrow();
-                let Some(mode) = borrow.as_ref() else {
-                    return IdLookup::NotInIdMode;
-                };
-                if id == mode.icon {
-                    record(AlertCall::GetElement(id));
-                    IdLookup::Handled((&raw const ICON_OBJECT) as *const u32)
-                } else if id == mode.label {
-                    record(AlertCall::GetElement(id));
-                    IdLookup::Handled((&raw const LABEL_OBJECT) as *const u32)
-                } else if let Some((_, obj)) = mode.show_ids.iter().find(|(sid, _)| *sid == id) {
-                    record(AlertCall::GetElement(id));
-                    IdLookup::Handled(obj.as_ptr())
-                } else if mode.null_ids.contains(&id) {
-                    record(AlertCall::GetElement(id));
-                    IdLookup::Handled(std::ptr::null())
-                } else {
-                    IdLookup::PassThrough
-                }
-            });
-            match lookup {
-                IdLookup::Handled(ptr) => return ptr,
-                IdLookup::PassThrough => return unsafe { GET_ELEMENT_0_DETOUR.call(this, id) },
-                IdLookup::NotInIdMode => {}
-            }
-            record(AlertCall::GetElement(id));
-            let call = ELEMENT_CALLS.with(|c| {
-                let n = c.get();
-                c.set(n + 1);
-                n
-            });
-            if call >= NULL_FROM_CALL.with(|c| c.get()) {
-                return std::ptr::null();
-            }
-            return if call == 0 { (&raw const ICON_OBJECT) as *const u32 } else { (&raw const LABEL_OBJECT) as *const u32 };
-        }
-        unsafe { GET_ELEMENT_0_DETOUR.call(this, id) }
-    }
 
     #[detour(SET_ANIMATION)]
     unsafe extern "thiscall" fn set_animation(this: *const u32, path: *const i8, flag: bool) {

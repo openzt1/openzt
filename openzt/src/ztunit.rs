@@ -37,7 +37,6 @@ use openzt_detour::{
     ztfence::{CLOSE_GATE as ZTFENCE_CLOSE_GATE, OPEN_GATE as ZTFENCE_OPEN_GATE},
     ztmapview::{CHECK_UNDO_BUFFER, PREPARE_TO_DELETE_ENTITY},
     ztthoughtmgr::REMOVE_THOUGHTS_BY_OBJECT,
-    ztui_general::GET_MAPVIEW,
     ztworldmgr::GET_NEED_INDEX,
     ztunit::{
         DO_AMBIENT_ANIMS, GET_DEPTH, GET_FAST_ANIM_SPEED, GET_FAST_ANIM_SYMBOL, GET_HABITAT, GET_HABITAT_FROM_GATE, GET_HABITAT_FROM_TILE, GET_ICON_ANIM,
@@ -794,6 +793,11 @@ fn default_position() -> [u32; 3] {
     [get_from_memory(at), get_from_memory(at + 4), get_from_memory(at + 8)]
 }
 
+/// The byte only saves of versions `0x10..0x3a` carry.
+const OLD_SAVE_BYTE: u32 = 0x13c;
+/// The offset of a tile's centre from its corner.
+const TILE_CENTRE: u32 = 0x20;
+
 /// The tile of the zoo map at `(x, y)`, or `0` outside the map.
 pub(crate) fn map_tile(x: i32, y: i32) -> u32 {
     let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
@@ -917,7 +921,7 @@ impl ZTUnit {
 
     /// `ZTUnit::setIsRemoved` (`0x004fa78e`): lets the map view prepare to drop the entity, then sets the removed flag.
     pub fn set_is_removed(self, flag: u8) {
-        let map_view = unsafe { GET_MAPVIEW.hooked()() } as u32;
+        let map_view = crate::bfuimgr::map_view();
         if map_view != 0 {
             unsafe {
                 CHECK_UNDO_BUFFER.hooked()(map_view as *const u32, self.0 as *const i32);
@@ -970,29 +974,51 @@ impl ZTUnit {
         base_ok & ok & flag_a & flag_b
     }
 
-    /// `ZTUnit::load` (`0x00454488`). Saves older than version `0x5b` carry the positions in tile units and are read by
-    /// the vanilla body; every later version is read here.
+    /// `ZTUnit::load` (`0x00454488`). Saves older than version `0x5b` carry the target position in tile units, and
+    /// saves older than `0x56` the second position as a tile and an offset within it.
     pub fn load(self, file: u32, version: u32) -> bool {
-        if version < 0x5b {
-            return unit_detours::real_load(self.0, file, version);
-        }
         let file = file as *const u32;
         let read = |offset: u32, size: u32| read_field(self.0 + offset, size, file);
+        // A tile position as old saves store it: the two words read, over the default position's height.
+        let read_tile = |ok: &mut bool| {
+            let mut words = default_position();
+            *ok &= read_field(&mut words[0] as *mut u32 as u32, 4, file);
+            *ok &= read_field(&mut words[1] as *mut u32 as u32, 4, file);
+            words
+        };
+        let to_world = |tile: [u32; 3], offset: [u32; 3]| {
+            let world = globals().ztworldmgr().tile_to_world(glam::i32::IVec3::from_array(tile.map(|word| word as i32)), glam::i32::IVec3::from_array(offset.map(|word| word as i32)));
+            world.to_array()
+        };
         let mut ok = true;
+        if (0x10..0x3a).contains(&version) {
+            ok &= read(OLD_SAVE_BYTE, 1);
+        }
         if version > 0x15 {
             ok &= read(unit_offsets::PREDATOR_CHECK_PENDING, 1);
         }
         if version > 0x22 {
             ok &= read(unit_offsets::PREDATOR, 4);
             ok &= read(unit_offsets::BUSY, 1);
-            for offset in [unit_offsets::TARGET_POSITION, unit_offsets::TARGET_POSITION + 4, unit_offsets::TARGET_POSITION + 8] {
-                ok &= read(offset, 4);
-            }
-            let position: [i32; 3] = [self.read(unit_offsets::TARGET_POSITION), self.read(unit_offsets::TARGET_POSITION + 4), self.read(unit_offsets::TARGET_POSITION + 8)];
-            if position.map(|word| word as u32) == default_position() {
-                self.write(unit_offsets::TARGET_TILE, 0u32);
+            if version < 0x5b {
+                let tile = read_tile(&mut ok);
+                if !ok || tile == default_position() {
+                    self.write(unit_offsets::TARGET_POSITION, default_position());
+                    self.write(unit_offsets::TARGET_TILE, 0u32);
+                } else {
+                    self.write(unit_offsets::TARGET_POSITION, to_world(tile, [TILE_CENTRE, TILE_CENTRE, 0]));
+                    self.write(unit_offsets::TARGET_TILE, map_tile(tile[0] as i32, tile[1] as i32));
+                }
             } else {
-                self.write(unit_offsets::TARGET_TILE, map_tile(world_to_tile(position[0]), world_to_tile(position[1])));
+                for offset in [unit_offsets::TARGET_POSITION, unit_offsets::TARGET_POSITION + 4, unit_offsets::TARGET_POSITION + 8] {
+                    ok &= read(offset, 4);
+                }
+                let position: [i32; 3] = [self.read(unit_offsets::TARGET_POSITION), self.read(unit_offsets::TARGET_POSITION + 4), self.read(unit_offsets::TARGET_POSITION + 8)];
+                if position.map(|word| word as u32) == default_position() {
+                    self.write(unit_offsets::TARGET_TILE, 0u32);
+                } else {
+                    self.write(unit_offsets::TARGET_TILE, map_tile(world_to_tile(position[0]), world_to_tile(position[1])));
+                }
             }
             let mut local = default_position();
             ok &= read_field(&mut local[0] as *mut u32 as u32, 4, file);
@@ -1002,8 +1028,14 @@ impl ZTUnit {
             }
             ok &= read(unit_offsets::BUILDING_OFFSET, 4);
             ok &= read(unit_offsets::BUILDING_OFFSET + 4, 4);
-            for offset in [unit_offsets::POSITION_B, unit_offsets::POSITION_B + 4, unit_offsets::POSITION_B + 8] {
-                ok &= read(offset, 4);
+            if version < 0x56 {
+                let tile = read_tile(&mut ok);
+                let offset = read_tile(&mut ok);
+                self.write(unit_offsets::POSITION_B, to_world(tile, offset));
+            } else {
+                for offset in [unit_offsets::POSITION_B, unit_offsets::POSITION_B + 4, unit_offsets::POSITION_B + 8] {
+                    ok &= read(offset, 4);
+                }
             }
             ok &= read(unit_offsets::NEED_INDEX - 1, 1);
             ok &= read(unit_offsets::NEED_INDEX, 1);
@@ -1731,11 +1763,6 @@ mod unit_detours {
     #[detour(VALIDATE_TANK_POSITION)]
     unsafe extern "thiscall" fn validate_tank_position(this: *const u32) {
         ZTUnit(this as u32).validate_tank_position();
-    }
-
-    /// The vanilla `load`, for the saves `ZTUnit::load` leaves to it.
-    pub(super) fn real_load(this: u32, file: u32, version: u32) -> bool {
-        unsafe { LOAD_DETOUR.call(this as *const u32, file as *const u32, version) }
     }
 
     /// Live-test access to the real vanilla bodies.

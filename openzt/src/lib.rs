@@ -258,6 +258,9 @@ mod perf_stats;
 
 /// ztanimal module reimplements the vanilla ZTAnimal zoo animal entity in place over vanilla memory.
 mod ztanimal;
+mod ztapp;
+mod bfuimgr;
+mod ztui_panels;
 /// ztanimaltype module reimplements the animal entity-type class (`ZTAnimalType`) in place over vanilla memory.
 mod ztanimaltype;
 /// ztscenerytype module reimplements the scenery and building entity-type classes (`ZTSceneryType`, `ZTBuildingType`) in place over vanilla memory.
@@ -475,6 +478,8 @@ mod zoo_init {
         bugfix::init();
         version::init();
         ztui::init();
+        bfuimgr::init();
+        ztui_panels::init();
         ztworldmgr::init();
         bfentitytype::init();
         settings::init();

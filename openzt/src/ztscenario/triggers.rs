@@ -30,7 +30,7 @@ use openzt_detour::generated::{
     bfentity::SET_WORLD_POS,
     bfinternat::GET_MONEY_TEXT_1,
     bfmap::TILE_TO_WORLD,
-    bfuimgr::{CONFIGURE_AND_SHOW_DIALOG, CONFIRM_DIALOG_1, DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1, GET_ELEMENT_0},
+    bfuimgr::{CONFIGURE_AND_SHOW_DIALOG, CONFIRM_DIALOG_1, DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     bfworldmgr::UNLOCK_ENTITY,
     standalone::ATOI,
     uielement::CLICK,
@@ -41,18 +41,16 @@ use openzt_detour::generated::{
     ztgamemgr::ADD_CASH,
     zthabitatmgr::GET_ZOO_ENTRANCE_TILE,
     ztmapview::PREPARE_TO_DELETE_ENTITY,
-    ztresearchmgr::FORCE_RESEARCH,
-    ztui_animalinfo::SET_CAN_SELL,
-    ztui_general::GET_MAPVIEW,
 };
 
 use super::goals::{build_text, simple_offsets};
 use crate::{
     globals::{get_module_base, globals},
     pool_vec::PoolVec,
-    util::{get_from_memory, low_byte_bool, virtual_method},
+    util::{get_from_memory, low_byte_bool, ref_from_memory, virtual_method},
     vanilla_list,
     vanilla_string::{object_bytes, VanillaString},
+    ztresearch::ZTResearchMgr,
     ztanimaltype,
     ztanimaltype_config::int_list,
 };
@@ -189,7 +187,7 @@ unsafe fn for_each_entity_type(mut visit: impl FnMut(u32)) {
 }
 
 unsafe fn element(id: i32) -> u32 {
-    unsafe { GET_ELEMENT_0.hooked()(bfuimgr(), id) as u32 }
+    crate::bfuimgr::get_element(id)
 }
 
 unsafe fn show_message(text: &VanillaString, priority: i32) {
@@ -679,7 +677,7 @@ pub(crate) unsafe fn trigger08(this: u32, completing: bool) {
         };
         if selected {
             unsafe {
-                PREPARE_TO_DELETE_ENTITY.hooked()(GET_MAPVIEW.hooked()(), entity as *const u32);
+                PREPARE_TO_DELETE_ENTITY.hooked()(crate::bfuimgr::map_view() as *const u32, entity as *const u32);
                 virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32)>(world, world_slot::REMOVE_ENTITY)(world, entity, 1);
             }
         }
@@ -690,7 +688,7 @@ pub(crate) unsafe fn trigger08(this: u32, completing: bool) {
 /// `trigger09` (`0x61c408`): allows animals to be sold when `targa` is positive and forbids it otherwise, then opens dialog `targb`.
 pub(crate) unsafe fn trigger09(this: u32, completing: bool) {
     unsafe {
-        SET_CAN_SELL.hooked()((field(this, simple_offsets::TARGA) > 0) as i8);
+        crate::ztui_panels::set_can_sell(u8::from(field(this, simple_offsets::TARGA) > 0));
         do_dialog(this, field(this, simple_offsets::TARGB), completing);
     }
 }
@@ -699,7 +697,7 @@ pub(crate) unsafe fn trigger09(this: u32, completing: bool) {
 /// `GLOBAL_ZTResearchMgr` at the time of the call, as vanilla does.
 pub(crate) unsafe fn trigger10(this: u32) {
     let research_mgr = get_from_memory::<u32>(base() + GLOBAL_ZTRESEARCHMGR_RVA);
-    unsafe { FORCE_RESEARCH.hooked()(research_mgr as *const u32, field(this, simple_offsets::TARGA) > 0) };
+    unsafe { ref_from_memory::<ZTResearchMgr>(research_mgr) }.force_research(field(this, simple_offsets::TARGA) > 0);
 }
 
 mod trigger_detours {

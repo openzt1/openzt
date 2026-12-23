@@ -763,11 +763,11 @@ impl fmt::Display for ZTResearchCategory {
 }
 
 fn any_expansions_disabled() -> bool {
-    unsafe { ztui_expansionselect::GET_ANY_EXPANSIONS_DISABLED.original()() }
+    crate::ztui_panels::any_expansions_disabled()
 }
 
 fn expansion_disabled(expansion_id: i32) -> bool {
-    unsafe { ztui_expansionselect::IS_EXPANSION_DISABLED.original()(expansion_id) != 0 }
+    crate::ztui_panels::expansion_disabled(expansion_id) != 0
 }
 
 /// A top-level research branch, e.g. "Animal Care" or "Guest Amenities". Owned (by pointer) by
@@ -1458,7 +1458,7 @@ const RESEARCH_EXCLAIM_ANIMATION: &[u8] = b"ui/sharedui/exclaim/exclaim\0";
 /// `BFUIMgr::getElement`, returning `None` for a null result (matching vanilla's own null checks
 /// before touching either element further).
 fn get_research_dialog_element(id: i32) -> Option<*const u32> {
-    let element = unsafe { bfuimgr::GET_ELEMENT_0.original()(global_bfuimgr(), id) };
+    let element = crate::bfuimgr::get_element(id) as *const u32;
     (!element.is_null()).then_some(element)
 }
 

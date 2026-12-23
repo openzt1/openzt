@@ -33,7 +33,8 @@
 //! (`0x0040a959`, with the outlined half `0x0040d74d`), over the section node's `pair<name, key map>` destructor
 //! (`0x0040a970`), the key map's destructor (`0x005fe6a2`), subtree erase (`0x0040a944`), node release (`0x0040d83c`,
 //! `0x0040a5e5`) and value destructor (`0x0040aa2f`). Every node of both maps, heads included, is [`TREE_NODE_SIZE`]
-//! bytes of vanilla's pool. The strings belong to vanilla's string table and are not released here.
+//! bytes of vanilla's pool. The strings belong to vanilla's reference-counted string table: `release` (`0x0040a5bc`)
+//! drops them through `delString` (`0x0040a6ad`) before emptying the map.
 
 use std::{ffi::c_void, fmt};
 
@@ -41,7 +42,8 @@ use openzt_configparser::ini::Ini;
 use openzt_detour::{
     generated::{
         ai_cls_0x404fd6::TREE_CLEAR_0X401E85,
-        bfconfigfile::{GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR},
+        bfconfigfile::{GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR, RELEASE},
+        bfconfigstringtable::DEL_STRING,
         msvc_std_tree32::ERASE_SUBTREE_0X40A959,
     },
     FunctionDef,
@@ -52,10 +54,11 @@ use tracing::error;
 use crate::{
     encoding_utils::decode_game_text,
     resource_manager::lazyresourcemap::get_file,
+    globals::get_module_base,
     util::{get_from_memory, save_to_memory},
     vanilla_pool,
-    vanilla_rbtree::{rb_find_c_string, walk_nodes},
-    vanilla_vector,
+    vanilla_rbtree::{rb_find_c_string, rb_string_map_erase_node, rb_string_map_find, walk_nodes},
+    vanilla_string, vanilla_vector,
 };
 
 /// `searchConfigMethod(out, key)` (`0x00401eb1`): `key` points at the key's `char*`. It answers `out` in `EAX`, which
@@ -140,6 +143,45 @@ pub(crate) fn get_keys(config: u32, out: u32, section: u32) -> u32 {
     out
 }
 
+/// The pointer to the string table's `map<string, int>` of reference counts.
+const STRING_TABLE_RVA: u32 = 0x0063_80e4 - 0x40_0000;
+/// A string table node's reference count, after its key string.
+const STRING_COUNT: u32 = 0x1c;
+
+/// The address of the string table's map.
+pub(crate) fn string_table() -> u32 {
+    get_from_memory(get_module_base("zoo.exe") as u32 + STRING_TABLE_RVA)
+}
+
+/// `BFConfigStringTable::delString` (`0x0040a6ad`): drops one reference to the table's copy of `string`, and the
+/// entry with its last one.
+pub(crate) fn delete_string(string: u32) {
+    let table = string_table();
+    let Some(node) = rb_string_map_find(table, &vanilla_string::c_string_bytes(string)) else {
+        return;
+    };
+    let count = get_from_memory::<u32>(node + STRING_COUNT).wrapping_sub(1);
+    save_to_memory(node + STRING_COUNT, count);
+    if count == 0 {
+        rb_string_map_erase_node(table, node, &vanilla_string::free_buffer);
+    }
+}
+
+/// `BFConfigFile::release` (`0x0040a5bc`): drops the strings of every section, key and value, then empties the map.
+pub(crate) fn release(config: u32) {
+    for section in walk_nodes(get_from_memory(config)) {
+        for key in walk_nodes(get_from_memory(section + NODE_VALUE)) {
+            let (begin, end): (u32, u32) = (get_from_memory(key + NODE_VALUE), get_from_memory(key + NODE_VALUE + 4));
+            for value in (begin..end).step_by(4) {
+                delete_string(get_from_memory(value));
+            }
+            delete_string(get_from_memory(key + NODE_KEY));
+        }
+        delete_string(get_from_memory(section + NODE_KEY));
+    }
+    clear_sections(config);
+}
+
 /// Releases the buffer of the value vector at `values`.
 fn free_values(values: u32) {
     let begin: u32 = get_from_memory(values);
@@ -205,6 +247,16 @@ pub(crate) fn destroy_sections(config: u32) {
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(RELEASE)]
+    unsafe extern "thiscall" fn release_detour(this: *const u32) {
+        release(this as u32);
+    }
+
+    #[detour(DEL_STRING)]
+    unsafe extern "cdecl" fn del_string_detour(string: *const u32) {
+        delete_string(string as u32);
+    }
 
     #[detour(SEARCH_CONFIG_METHOD_WITH_RESULT)]
     unsafe extern "thiscall" fn search_detour(this: *const u32, out: *mut u32, key_slot: *const u32) -> *mut u32 {

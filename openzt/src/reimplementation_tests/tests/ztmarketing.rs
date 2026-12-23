@@ -859,6 +859,26 @@ pub(crate) fn run_marketingmgr_load_configurations_test(failure_log: &mut Option
         failures.push(format!("real {real:?}, live singleton {live:?}"));
     }
 
+    // A vanilla-built `ZTMarketing` cleared by the port gives back the same config strings as one vanilla clears.
+    let interned = || {
+        let head: u32 = get_from_memory(crate::bfconfigfile::string_table());
+        crate::vanilla_rbtree::walk_nodes(head).map(|node| get_from_memory::<u32>(node + 0x1c)).collect::<Vec<_>>()
+    };
+    for port in [false, true] {
+        let before = interned();
+        let vanilla_built = marketing_live_support::build_standalone_marketing_mgr(0, std::ptr::null_mut());
+        unsafe { ZTMARKETINGMGR_LOAD_CONFIGURATIONS.vanilla()(vanilla_built as *const u32, path_cstring.as_ptr()) };
+        if port {
+            unsafe { &*vanilla_built }.clear_configurations();
+        } else {
+            unsafe { ZTMARKETINGMGR_CLEAR_CONFIGURATIONS.vanilla()(vanilla_built as *const u32) };
+        }
+        marketing_live_support::destroy_standalone_marketing_mgr(vanilla_built);
+        if interned() != before {
+            failures.push(format!("clearing a vanilla-built marketing (port: {port}) left the config string table changed"));
+        }
+    }
+
     finish_test(test_name, failures, failure_log)
 }
 

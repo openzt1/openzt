@@ -1251,17 +1251,14 @@ fn habitat_tile() -> Option<(u32, u32)> {
 
 type HandlerFn = fn(unit: u32, done: u32) -> u32;
 
-/// One handler under test: its real and port entry points, the classes it is run on, the classes on which the port
-/// must defer to vanilla (checked without running vanilla, which would dereference null for them), and how.
+/// One handler under test: its real and port entry points, the classes it is run on, and the classes vanilla
+/// dereferences null for, on which the port only finishes (checked without running vanilla).
 struct Handler {
     name: &'static str,
     real: HandlerFn,
     port: HandlerFn,
     run_on: &'static [Kind],
-    /// `Some(check)`: `check(kind)` runs the port's pure function on a standalone entity of that kind and says whether it
-    /// deferred.
-    defers_on: &'static [Kind],
-    defers: Option<fn(unit: u32, done: u32) -> bool>,
+    faults_on: &'static [Kind],
 }
 
 fn handlers() -> Vec<Handler> {
@@ -1280,96 +1277,84 @@ fn handlers() -> Vec<Handler> {
             real: |u, d| ztaimgr_live_support::real_f_show_predator(u as *const i32, d as *const u8),
             port: |u, d| unsafe { F_SHOW_PREDATOR.hooked()(u as *const i32, d as *const u8) },
             run_on: &[Kind::Guest],
-            defers_on: NOT_GUEST,
-            defers: Some(|u, d| unsafe { crate::ztaimgr::f_show_predator(u, d as *const bool) }.is_none()),
+            faults_on: NOT_GUEST,
         },
         Handler {
             name: "fHidePredator",
             real: |u, d| u32::from(ztaimgr_live_support::real_f_hide_predator(u as *const u32, d as *const bool)),
             port: |u, d| u32::from(unsafe { F_HIDE_PREDATOR.hooked()(u as *const u32, d as *const bool) }),
             run_on: &[Kind::Guest],
-            defers_on: NOT_GUEST,
-            defers: Some(|u, d| !unsafe { crate::ztaimgr::f_hide_predator(u, d as *const bool) }),
+            faults_on: NOT_GUEST,
         },
         Handler {
             name: "fCaughtPrey",
             real: |u, d| ztaimgr_live_support::real_f_caught_prey(u as *const i32, d as *const u8),
             port: |u, d| unsafe { F_CAUGHT_PREY.hooked()(u as *const i32, d as *const u8) },
             run_on: ALL,
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
         Handler {
             name: "fKillPrey",
             real: |u, d| ztaimgr_live_support::real_f_kill_prey(u as *const u8, d as *const u8),
             port: |u, d| unsafe { F_KILL_PREY.hooked()(u as *const u8, d as *const u8) },
             run_on: ALL,
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
         Handler {
             name: "fDie",
             real: |u, d| ztaimgr_live_support::real_f_die(u as *const i32, d as *const u8),
             port: |u, d| unsafe { F_DIE.hooked()(u as *const i32, d as *const u8) },
             run_on: ALL,
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
         Handler {
             name: "fHatch",
             real: |u, d| ztaimgr_live_support::real_f_hatch(u as *const i32, d as *const u8),
             port: |u, d| unsafe { F_HATCH.hooked()(u as *const i32, d as *const u8) },
             run_on: &[Kind::Animal],
-            defers_on: NOT_ANIMAL,
-            defers: Some(|u, d| !unsafe { crate::ztaimgr::f_hatch(u, d as *const bool) }),
+            faults_on: NOT_ANIMAL,
         },
         Handler {
             name: "fShowPredatorF",
             real: |u, d| u32::from(ztaimgr_live_support::real_f_show_predator_f((d - DONE) as i32, u as *const i32)),
             port: |u, d| u32::from(unsafe { F_SHOW_PREDATOR_F.hooked()((d - DONE) as i32, u as *const i32) }),
             run_on: &[Kind::Guest],
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
         Handler {
             name: "fHidePredatorF",
             real: |u, d| u32::from(ztaimgr_live_support::real_f_hide_predator_f((d - DONE) as i32, u as *const u8)),
             port: |u, d| u32::from(unsafe { F_HIDE_PREDATOR_F.hooked()((d - DONE) as i32, u as *const u8) }),
             run_on: &[Kind::Guest],
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
         Handler {
             name: "fHatchF",
             real: |u, d| u32::from(ztaimgr_live_support::real_f_hatch_f((d - DONE) as i32, u as *const i32)),
             port: |u, d| u32::from(unsafe { F_HATCH_F.hooked()((d - DONE) as i32, u as *const i32) }),
             run_on: &[Kind::Animal],
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
         Handler {
             name: "fFaceTowardTargetF",
             real: |u, d| u32::from(ztaimgr_live_support::real_f_face_toward_target_f((d - DONE) as i32, u as *const std::ffi::c_void)),
             port: |u, d| u32::from(unsafe { F_FACE_TOWARD_TARGET_F.hooked()((d - DONE) as i32, u as *const std::ffi::c_void) }),
             run_on: ALL,
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
         Handler {
             name: "fFaceTowardFood",
             real: |u, d| ztaimgr_live_support::real_f_face_toward_food(u as *const u8, d as *const u8),
             port: |u, d| unsafe { F_FACE_TOWARD_FOOD.hooked()(u as *const u8, d as *const u8) },
             run_on: ALL,
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
         Handler {
             name: "fFaceTowardTarget",
             real: |u, d| ztaimgr_live_support::real_f_face_toward_target(u as *const std::ffi::c_void, d as *const u8),
             port: |u, d| unsafe { F_FACE_TOWARD_TARGET.hooked()(u as *const std::ffi::c_void, d as *const u8) },
             run_on: ALL,
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
     ]
 }
@@ -1392,9 +1377,8 @@ enum Variant {
 /// `ZTAIMGR_ENTITY_HANDLERS_REAL_UNIT_LIVE`: `fShowPredator`, `fHidePredator`, `fCaughtPrey`, `fKillPrey`, `fDie`,
 /// `fHatch`, `fFaceTowardFood` and `fFaceTowardTarget` on real standalone entities of each class (animal, guest,
 /// keeper, maintenance worker, guide, scenery), each built by its vanilla constructor over a real type from the live
-/// zoo. Compared: the return value, the done byte and the entity's whole memory. Where the port defers to vanilla
-/// (which would dereference null), the port's own decision is checked instead. The live zoo is reloaded afterwards
-/// because `fDie` notifies a live habitat.
+/// zoo. Compared: the return value, the done byte and the entity's whole memory. Where vanilla would dereference
+/// null, the port alone is checked. The live zoo is reloaded afterwards because `fDie` notifies a live habitat.
 pub(crate) fn run_entity_handlers_real_unit_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use crate::reimplementation_tests::battery::detour_zoo_main::run_load_live_zoo;
 
@@ -1464,20 +1448,17 @@ pub(crate) fn run_entity_handlers_real_unit_test(failure_log: &mut Option<std::f
                 failures.push(format!("{} on a null unit: result real={real_result} port={port_result}, done real={} port={}", handler.name, *done_real, *done_port));
             }
         }
-        // Classes the port defers on: its own decision, with no vanilla call.
-        if let Some(defers) = handler.defers {
-            for kind in handler.defers_on {
-                let Some((_, ty)) = types.iter().find(|(k, _)| k == kind) else { continue };
-                let unit = build_kind(*kind, *ty);
-                let done = Box::new(0u8);
-                if !defers(unit, &*done as *const u8 as u32) {
-                    failures.push(format!("{} on {kind:?}: the port did not defer to vanilla", handler.name));
-                }
-                if *done != 0 {
-                    failures.push(format!("{} on {kind:?}: the port touched the done flag while deferring", handler.name));
-                }
-                destroy_kind(*kind, unit);
+        // Classes vanilla faults on: the port only finishes.
+        for kind in handler.faults_on {
+            let Some((_, ty)) = types.iter().find(|(k, _)| k == kind) else { continue };
+            let unit = build_kind(*kind, *ty);
+            let done = Box::new(0u8);
+            let result = (handler.port)(unit, &*done as *const u8 as u32) & 0xff;
+            let done = unsafe { (&*done as *const u8).read_volatile() };
+            if result != 1 || done != 1 {
+                failures.push(format!("{} on {kind:?}: the port should only finish, result {result} done {done}", handler.name));
             }
+            destroy_kind(*kind, unit);
         }
     }
     if !run_load_live_zoo(&mut None) {

@@ -49,7 +49,6 @@ use openzt_detour::generated::{
     },
     ztgamemgr::{GET_DATE, SUBTRACT_CASH},
     ztmapview::{ADD_UNDO_ACTION, PREPARE_TO_DELETE_ENTITY},
-    ztui_general::GET_MAPVIEW,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -898,7 +897,7 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
             if id != NO_FILTER {
                 let attached = world_entity(id);
                 if attached != 0 && is_tank_filter_type(type_of(attached)) && is_still_attached(attached, tank) {
-                    let map_view = GET_MAPVIEW.hooked()() as u32;
+                    let map_view = crate::bfuimgr::map_view();
                     if map_view != 0 && crate::leaf_queries::is_undoing(map_view) == 0 {
                         return false;
                     }
@@ -936,7 +935,7 @@ pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
 /// filter afterwards.
 unsafe fn remove_self_with_undo(this: u32) {
     unsafe {
-        let map_view = GET_MAPVIEW.hooked()() as u32;
+        let map_view = crate::bfuimgr::map_view();
         if map_view != 0 {
             PREPARE_TO_DELETE_ENTITY.hooked()(map_view as *const u32, this as *const u32);
             // The undo action owns its (empty) label.

@@ -36,7 +36,7 @@ use super::base::BFEntityType;
 use super::config::{animations_ai_file, call_get_class, module_address, string_list};
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
-use crate::vanilla_rbtree::{rb_c_string_map_find_or_insert as c_string_entry, rb_find_c_string as find_c_string};
+use crate::vanilla_rbtree::{rb_c_string_map_find_or_insert as c_string_entry, rb_find_c_string as find_c_string, rb_string_map_find};
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 use crate::ztanimaltype::world_manager;
 use crate::ztworld::mgr::stores::counter_map;
@@ -233,12 +233,21 @@ pub(crate) unsafe fn find_anim(this: u32, name: u32) -> u32 {
     };
 
     let anim = unsafe { cache_find_anim(path.as_ptr() as u32) };
-    let interned = unsafe { CACHE_GET_KEY.original()(animation_cache() as *const u32, path.as_ptr() as *const i8) as u32 };
+    let interned = cache_key(animation_cache(), path.as_ptr() as u32);
     if interned != 0 {
         let node = c_string_entry(table, key);
         save_to_memory::<u32>(node + C_STRING_NODE_VALUE, interned);
     }
     anim
+}
+
+/// A cache node's key string.
+const CACHE_NODE_KEY: u32 = 0x10;
+
+/// `BFAnimCache::getKey` (`0x0040c904`): the begin pointer of the cache's own copy of the key equal to the C string at
+/// `path`, or `0` when it has none. The cache starts with its `map<string, ...>`.
+pub(crate) fn cache_key(cache: u32, path: u32) -> u32 {
+    rb_string_map_find(cache, &c_string_bytes(path)).map_or(0, |node| read_u32(node + CACHE_NODE_KEY))
 }
 
 fn low_byte_set(value: u32) -> bool {
@@ -332,6 +341,11 @@ pub(crate) unsafe fn check_type(class: u32, type_name: u32, subtype: u32) -> u32
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(CACHE_GET_KEY)]
+    unsafe extern "thiscall" fn cache_get_key_detour(this: *const u32, path: *const i8) -> *const i8 {
+        cache_key(this as u32, path as u32) as *const i8
+    }
 
     #[detour(GET_ANIM_ROOT)]
     unsafe extern "thiscall" fn get_anim_root_detour(this: *const u32, out: *const c_void) -> *const u32 {

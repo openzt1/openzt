@@ -15,6 +15,9 @@
 //!   `0x004bbea9`
 //! - `resize(n, value)` of `vector<int>` `0x004bb471`, `vector<uchar>` `0x004c200c` (its byte copy `0x00404c2d` is
 //!   inlined) and `vector<int[3]>` `0x004c16bb`
+//! - `vector<vector<int>>` (12 bytes): `resize` `0x004bb4cd`, with its reallocating insert `0x004bf704`, the element
+//!   assignment `0x004d3cab` and the fill, construct and copy helpers `0x0058f31f`, `0x005fe710`, `0x005fe7ab` and
+//!   `0x005fe8f2` inlined here
 //! - `vector` of 3-byte elements: the reallocating `insert(position, n, value)` `0x004c1ed6`
 //! - `vector<vector<byte[3]>>` (12 bytes), a building type's colour lists: `resize` `0x004c1d0c`, with its reallocating
 //!   insert `0x0045f3bc`, the column copy constructors `0x0045f7b3` / `0x00614864`, the reserving constructor
@@ -1055,6 +1058,36 @@ fn insert_assign(element: &Element, assign: fn(u32, u32), vector: u32, position:
 /// `vector<ZTMegatile>::insert(position, count, *value)`.
 pub(crate) fn megatile_insert_n(vector: u32, position: u32, count: u32, value: u32) {
     insert_assign(&MEGATILE, megatile_assign, vector, position, count, value);
+}
+
+fn word_column_construct(destination: u32, source: u32) {
+    if destination != 0 {
+        word_copy_construct(destination, source);
+    }
+}
+
+fn word_column_destroy(column: u32) {
+    free_buffer(column, WORD_SIZE);
+}
+
+fn word_column_assign(vector: u32, source: u32) {
+    vector_assign(&WORD, word_construct, vector, source);
+}
+
+const WORD_COLUMN: Element = Element { size: 12, construct: word_column_construct, destroy: Some(word_column_destroy) };
+
+/// `vector<vector<int>>::resize(count, *value)` (`0x004bb4cd`).
+pub(crate) fn word_columns_resize(vector: u32, count: u32, value: u32) {
+    let begin: u32 = get_from_memory(vector);
+    let end: u32 = get_from_memory(vector + 4);
+    let size = element_count(&WORD_COLUMN, begin, end);
+    if count < size {
+        let new_end = begin.wrapping_add(count.wrapping_mul(WORD_COLUMN.size));
+        destroy_range(&WORD_COLUMN, new_end, end);
+        save_to_memory(vector + 4, new_end);
+    } else {
+        insert_assign(&WORD_COLUMN, word_column_assign, vector, end, count - size, value);
+    }
 }
 
 /// `vector<vector<ZTMegatile>>::insert(position, count, *value)`.

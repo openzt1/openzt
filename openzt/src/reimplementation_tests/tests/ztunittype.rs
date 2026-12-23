@@ -28,7 +28,6 @@ use std::sync::atomic::Ordering;
 
 use openzt_detour::generated::bfunittype::GET_SOUND_ROOT as BFUNITTYPE_GET_SOUND_ROOT;
 use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
-use openzt_detour::generated::ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST;
 use openzt_detour::generated::ztunit::{CONSTRUCTOR as ZTUNIT_CONSTRUCTOR, DESTRUCTOR_1 as ZTUNIT_DESTRUCTOR_1};
 use openzt_detour::generated::ztunittype::{
     CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, LOAD_DATA, GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_TRASH_TYPE,
@@ -703,30 +702,11 @@ fn recording_trick_list_updates() -> bool {
     TRICK_LIST_RECORDING.load(Ordering::SeqCst) && *TRICK_LIST_THREAD.lock().unwrap() == Some(std::thread::current().id())
 }
 
-#[openzt_detour_macro::detour_mod]
-mod trick_list_recorder {
-    use super::*;
-
-    /// While recording, `updateAvailableTrickList` is logged instead of run, so a fixture or live type can be passed to it.
-    #[detour(UPDATE_AVAILABLE_TRICK_LIST)]
-    unsafe extern "cdecl" fn update_available_trick_list(argument: *const i32) {
-        if recording_trick_list_updates() {
-            TRICK_LIST_UPDATES.lock().unwrap().push(argument as u32);
-        } else {
-            unsafe { UPDATE_AVAILABLE_TRICK_LIST_DETOUR.call(argument) }
-        }
-    }
-}
-
 pub(super) fn start_recording_trick_list_updates() -> Result<(), String> {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
-    let mut result = Ok(());
     INSTALLED.call_once(|| {
-        if let Err(e) = unsafe { trick_list_recorder::init_detours() } {
-            result = Err(format!("could not install the trick list recorder: {e:?}"));
-        }
+        crate::ztui_panels::live_support::UPDATE_AVAILABLE_TRICK_LIST.lock().unwrap().push(intercept_trick_list);
     });
-    result?;
     TRICK_LIST_UPDATES.lock().unwrap().clear();
     *TRICK_LIST_THREAD.lock().unwrap() = Some(std::thread::current().id());
     TRICK_LIST_RECORDING.store(true, Ordering::SeqCst);
@@ -1327,4 +1307,13 @@ pub(crate) fn run_ztunittype_create_entity_live_test(failure_log: &mut Option<st
     }
     write_battery_marker(failure_log, &format!("{test_name} coverage: unit types={} created={runs} words compared={compared}", types.len()));
     finish_test(test_name, failures, failure_log)
+}
+
+/// While recording, `updateAvailableTrickList` is logged instead of run, so a fixture or live type can be passed to it.
+fn intercept_trick_list(argument: u32) -> bool {
+    let intercept = recording_trick_list_updates();
+    if intercept {
+        TRICK_LIST_UPDATES.lock().unwrap().push(argument);
+    }
+    intercept
 }

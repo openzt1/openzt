@@ -360,9 +360,8 @@ mod award_mgr_detours {
 /// is the same one `ztthoughtmgr.rs`'s `thought_ui_detours::global_bfuimgr` already uses.
 pub(crate) mod show_awards_detour {
     use openzt_detour::generated::{
-        bfuimgr::GET_ELEMENT_0,
         standalone::SHOW_AWARDS,
-        uilistbox::{ADD_STRING_0, CLEAR},
+        uilistbox::{ADD_STRING_0},
     };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
@@ -419,11 +418,11 @@ pub(crate) mod show_awards_detour {
 
         #[detour(SHOW_AWARDS)]
         unsafe extern "stdcall" fn show_awards() {
-            let element = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), AWARDS_LIST_ELEMENT_ID) };
+            let element = crate::bfuimgr::get_element(AWARDS_LIST_ELEMENT_ID) as *const u32;
             if element.is_null() {
                 return;
             }
-            unsafe { CLEAR.original()(element) };
+            crate::ui_leaves::clear_list_box(element as u32);
             for id in crate::ztawardmgr::earned_ids() {
                 let Some(award) = crate::ztawardmgr::get_award(id) else { continue };
                 let Some(text) = load_string_by_id(award.name_id() as u32) else { continue };

@@ -27,7 +27,7 @@
 
 
 use openzt_detour::generated::{
-    bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, RELEASE as CONFIG_RELEASE},
+    bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT},
     bfentitytype::{CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, SET_SUBTYPE, SET_TYPE},
     standalone::OPERATOR_DELETE,
 };
@@ -110,7 +110,7 @@ fn return_head_node(head: u32, freelist_rva: u32) {
 }
 
 unsafe fn config_release(config: u32) {
-    unsafe { CONFIG_RELEASE.original()(config as *const u32) };
+    crate::bfconfigfile::release(config);
 }
 
 /// `BFEntityType::BFEntityType` (`0x4be045`): builds a type in place at `this` (`0x100` bytes of uninitialised memory)

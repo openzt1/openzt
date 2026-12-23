@@ -22,10 +22,9 @@ use std::ffi::{CStr, c_void};
 
 use openzt_detour::{
     generated::{
-        bfconfigfile::{ATTEMPT_0, CONSTRUCTOR_2 as DEFAULT_CONFIG_CONSTRUCTOR, GET_INT, GET_INT_LIST, RELEASE},
-        bfresource::FIND_0,
+        bfconfigfile::{ATTEMPT_0, CONSTRUCTOR_2 as DEFAULT_CONFIG_CONSTRUCTOR, GET_INT, GET_INT_LIST},
         bfscenariomgr::{ADD_GOAL, CLEAR_GOALS, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME},
-        bfuimgr::{CONFIRM_DIALOG_0, GET_ELEMENT_0, HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
+        bfuimgr::{CONFIRM_DIALOG_0, HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
         bfworldmgr::{INIT_UNLOCKED_ENTITIES, UNLOCK_ENTITY},
         standalone::{FCLOSE, FOPEN, OPERATOR_DELETE, OPERATOR_NEW},
         uicontrol::SET_ANIMATION,
@@ -35,7 +34,7 @@ use openzt_detour::{
         ztresearchmgr::{CLEAR_BRANCHES, LOAD_BRANCHES},
         ztscenariogoal::CREATE as CREATE_GOAL,
         ztscenariotimer::CONSTRUCTOR as TIMER_CONSTRUCTOR,
-        ztui_expansionselect::{DISABLE_EXPANSION_ID, ENABLE_EXPANSION_ID, SET_EXPANSION_ID},
+        ztui_expansionselect::{SET_EXPANSION_ID},
         ztscenariomgr::COMMON_SETUP,
         ztui_gameopts::{LOAD_FILE, STOP_GAME},
         ztui_general::HIDE_ALL_LAYOUTS,
@@ -385,7 +384,7 @@ unsafe fn enable_all_expansions() {
     for index in 0..count {
         let (begin, _) = unsafe { expansion_entries() };
         let id = get_from_memory::<u32>(begin + index * EXPANSION_ENTRY_SIZE);
-        unsafe { ENABLE_EXPANSION_ID.hooked()(id as i32) };
+        crate::ztui_panels::enable_expansion(id as i32);
     }
 }
 
@@ -427,8 +426,8 @@ pub(crate) unsafe fn end_scenario(this: u32) -> u32 {
     let lost = get_from_memory::<u32>(this + STATE) != 1;
     let message = choice.message_base + lost as u32;
 
-    let text_panel = unsafe { GET_ELEMENT_0.hooked()(ui_mgr(), (get_from_memory::<u16>(module_address(RESULT_TEXT_ID_RVA)) as u32 + RESULT_ELEMENT_BASE) as i32) } as u32;
-    let control = unsafe { GET_ELEMENT_0.hooked()(ui_mgr(), (get_from_memory::<u16>(module_address(RESULT_CONTROL_ID_RVA)) as u32 + RESULT_ELEMENT_BASE) as i32) } as u32;
+    let text_panel = crate::bfuimgr::get_element((get_from_memory::<u16>(module_address(RESULT_TEXT_ID_RVA)) as u32 + RESULT_ELEMENT_BASE) as i32);
+    let control = crate::bfuimgr::get_element((get_from_memory::<u16>(module_address(RESULT_CONTROL_ID_RVA)) as u32 + RESULT_ELEMENT_BASE) as i32);
     if text_panel == 0 || control == 0 {
         return 0;
     }
@@ -439,7 +438,7 @@ pub(crate) unsafe fn end_scenario(this: u32) -> u32 {
     let answer = unsafe { CONFIRM_DIALOG_0.hooked()(ui_mgr(), RESULT_ELEMENT_BASE as i32, 4, 1, 0, 0) };
     if answer == DIALOG_ANSWER_YES {
         let element_id = if choice.known_scenario { NEXT_SCENARIO_ELEMENT } else { FINAL_SCENARIO_ELEMENT };
-        let element = unsafe { GET_ELEMENT_0.hooked()(ui_mgr(), element_id as i32) } as u32;
+        let element = crate::bfuimgr::get_element(element_id as i32);
         if element != 0 {
             unsafe {
                 STOP_GAME.hooked()();
@@ -504,7 +503,7 @@ unsafe fn find_resources(first: &[u8], second: &[u8]) -> Vec<u32> {
     second.push(0);
     let mut tree = [0u32; 3];
     let tree_address = tree.as_mut_ptr() as u32;
-    unsafe { FIND_0.hooked()(tree_address as *const c_void, first.as_ptr() as u32, second.as_ptr() as u32) };
+    crate::resource_manager::vanilla_lookup::find(tree_address, Some(first.as_ptr() as u32), second.as_ptr() as u32);
     let head = get_from_memory::<u32>(tree_address);
     let mut found = Vec::new();
     let mut node = get_from_memory::<u32>(head + 8);
@@ -535,10 +534,8 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
     let config = this + CONFIG;
     let mut temp = [0u32; 3];
     let temp_address = temp.as_mut_ptr() as u32;
-    unsafe {
-        std_trees::construct_tree32_default(temp_address);
-        RELEASE.hooked()(temp_address as *const u32);
-    }
+    std_trees::construct_tree32_default(temp_address);
+    crate::bfconfigfile::release(temp_address);
     let world = pointer_variable(GLOBAL_ZTWORLDMGR_RVA);
     let game = pointer_variable(GLOBAL_ZTGAMEMGR_RVA);
     let research = pointer_variable(GLOBAL_ZTRESEARCHMGR_RVA);
@@ -557,7 +554,7 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
             let (begin, _) = expansion_entries();
             let id = get_from_memory::<u32>(begin + index * EXPANSION_ENTRY_SIZE);
             if keep != Some(id) {
-                DISABLE_EXPANSION_ID.hooked()(id as i32);
+                crate::ztui_panels::disable_expansion(id as i32);
             }
         }
     };
@@ -617,10 +614,8 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
     }
     drop(ambients);
 
-    unsafe {
-        RELEASE.hooked()(temp_address as *const u32);
-        crate::bfconfigfile::destroy_sections(temp_address);
-    }
+    crate::bfconfigfile::release(temp_address);
+    crate::bfconfigfile::destroy_sections(temp_address);
 }
 
 /// `ZTScenarioMgr::prepareScenario` (`0x58de8a`): a manager that is not running becomes "none" (4) and its goals are rebuilt:
@@ -704,10 +699,8 @@ pub(crate) unsafe fn free_extra_configs(this: u32) {
     let capacity = get_from_memory::<u32>(this + EXTRA_CONFIGS + 8);
     let mut element = begin;
     while element < end {
-        unsafe {
-            RELEASE.hooked()(element as *const u32);
-            crate::bfconfigfile::destroy_sections(element);
-        }
+        crate::bfconfigfile::release(element);
+        crate::bfconfigfile::destroy_sections(element);
         element += CONFIG_SIZE;
     }
     if begin != 0 {

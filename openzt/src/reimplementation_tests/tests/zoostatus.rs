@@ -1026,7 +1026,7 @@ pub(crate) fn run_zoostatus_override_test(failure_log: &mut Option<std::fs::File
         if let Some(log_file) = failure_log {
             let _ = log_file.write_all(format!("Test Failed {}: economy.cfg failed to load\n", test_name).as_bytes());
         }
-        unsafe { BFCONFIGFILE_RELEASE.original()(config_ptr) };
+        unsafe { BFCONFIGFILE_RELEASE.hooked()(config_ptr) };
         gamemgr_live_support::destroy_standalone_mgr(real_mgr_ptr);
         gamemgr_live_support::destroy_standalone_mgr(reimpl_mgr_ptr);
         return true;
@@ -1053,7 +1053,7 @@ pub(crate) fn run_zoostatus_override_test(failure_log: &mut Option<std::fs::File
     let reimpl_boundaries = read_price_tier_boundaries();
 
     unsafe {
-        BFCONFIGFILE_RELEASE.original()(config_ptr);
+        BFCONFIGFILE_RELEASE.hooked()(config_ptr);
     }
 
     // ~BFConfigFile's inlined dtor tail - see `ztshowmgr.rs`'s `init_show_params` for the same pattern.

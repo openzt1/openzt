@@ -64,10 +64,11 @@ pub struct DustBallOps {
 /// and sound names are that name when the unit's type has it, else `dustball` when it has that, else `"0"`
 /// (none); `fPlaySpecial` plays them and, if it left the done flag set, the unit catches its prey.
 ///
-/// `None` (defer to vanilla) for a null or non-`ZTUnitType` unit, where vanilla reads the selector through null.
-pub unsafe fn f_dust_ball(this: u32, unit: u32, done: *const bool, ops: &DustBallOps) -> Option<bool> {
+/// A null or non-`ZTUnitType` unit only finishes, with result `false`; vanilla reads the selector through null.
+pub unsafe fn f_dust_ball(this: u32, unit: u32, done: *const bool, ops: &DustBallOps) -> bool {
     if !unsafe { unit_is(unit, TYPE_VTABLE_IS_CAST_CLASS, RVA_TAG_ZTUNITTYPE) } {
-        return None;
+        unsafe { set_done(done) };
+        return false;
     }
     let base: &'static CStr = match get_from_memory::<u32>(unit + UNIT_BALL_SELECTOR_OFFSET) {
         3 => c"surfaceball",
@@ -93,7 +94,7 @@ pub unsafe fn f_dust_ball(this: u32, unit: u32, done: *const bool, ops: &DustBal
     if unsafe { done.cast::<u8>().read_volatile() } != 0 {
         unsafe { (ops.caught_prey)(unit, done) };
     }
-    Some(result)
+    result
 }
 
 pub(super) unsafe fn play_special_vanilla(this: u32, anim: u32, sound: u32, extra: u32, unit: u32, done: u32) -> bool {

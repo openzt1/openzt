@@ -57,7 +57,7 @@ pub(crate) fn run_ztaimgr_f_play_special_f_test(failure_log: &mut Option<std::fs
         unsafe { *((call.ptr() as u32 + 0x19) as *mut u8) = 0xff };
         let result = unsafe { f_play_special_f(0x1000, call.ptr() as u32, 0x2000, &ops) };
         let flag_b = unsafe { *((call.ptr() as u32 + 0x19) as *const u8) };
-        (result, LOG.lock().unwrap().clone(), flag_b)
+        (Some(result), LOG.lock().unwrap().clone(), flag_b)
     };
     let s = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
 
@@ -87,14 +87,14 @@ pub(crate) fn run_ztaimgr_f_play_special_f_test(failure_log: &mut Option<std::fs
         }
     }
 
-    // Parameter-count guards: a set result flag with another count fails, a clear one defers.
+    // Parameter-count guards: fewer than five parameters fail, whatever the result flag holds.
     LOG.lock().unwrap().clear();
     let short = Call::new("fPlaySpecial", &["a", "none", "0", "0"]);
-    if unsafe { f_play_special_f(0x1000, short.ptr() as u32, 0x2000, &ops) } != None {
-        failures.push("four parameters with a clear flag should defer".to_string());
+    if unsafe { f_play_special_f(0x1000, short.ptr() as u32, 0x2000, &ops) } {
+        failures.push("four parameters with a clear flag should fail".to_string());
     }
     short.raw_mut_flag(1);
-    if unsafe { f_play_special_f(0x1000, short.ptr() as u32, 0x2000, &ops) } != Some(false) {
+    if unsafe { f_play_special_f(0x1000, short.ptr() as u32, 0x2000, &ops) } {
         failures.push("four parameters with the flag set should fail".to_string());
     }
     if !LOG.lock().unwrap().is_empty() {

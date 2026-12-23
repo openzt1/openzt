@@ -41,7 +41,7 @@ use super::config::{animations_ai_file, call_get_class, module_address, own_conf
 use crate::pool_vec::PoolVec;
 use crate::std_vectors;
 use crate::string_registry::GLOBAL_BFAPP;
-use crate::util::{function_at, get_from_memory, save_to_memory, virtual_method};
+use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::{self, c_string_bytes, object_bytes, VanillaString};
 use crate::vanilla_vector::{assign_words, push_word};
 
@@ -112,9 +112,6 @@ mod names {
     /// `"1033"`.
     pub(super) const FALLBACK_LCID_RVA: u32 = 0x0024_f098;
 }
-
-/// Vanilla's `vector<vector<int>>::resize(n, &value)` (`0x4bb4cd`, thiscall, `RET 8`).
-const INT_VECTOR_LIST_RESIZE_ADDRESS: u32 = 0x004b_b4cd;
 
 fn read_u32(address: u32) -> u32 {
     get_from_memory::<u32>(address)
@@ -318,8 +315,7 @@ pub(crate) unsafe fn load_color_rep_info(this: u32, section: u32, config_param: 
     }
     save_to_memory::<u32>(palettes + 4, read_u32(palettes));
     let empty_vector = [0u32; 3];
-    let resize_vectors: unsafe extern "thiscall" fn(u32, u32, *const u32) = unsafe { function_at(INT_VECTOR_LIST_RESIZE_ADDRESS) };
-    unsafe { resize_vectors(palettes, entry_count as u32, empty_vector.as_ptr()) };
+    std_vectors::word_columns_resize(palettes, entry_count as u32, empty_vector.as_ptr() as u32);
 
     let mut running = ncolors;
     let mut count = 0i32;

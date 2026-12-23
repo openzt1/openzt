@@ -292,6 +292,35 @@ fn rb_insert_node_with(container: u32, parent: u32, node_size: u32, go_left: boo
     node
 }
 
+/// Builds an empty tree in the unconstructed `{head*, size}` at `container`, its head from `PoolAlloc`.
+pub fn rb_tree_new(container: u32, node_size: u32) {
+    let head = alloc_node(node_size);
+    save_to_memory(head, RB_RED);
+    save_to_memory(head + 0x4, 0u32);
+    save_to_memory(head + 0x8, head);
+    save_to_memory(head + 0xc, head);
+    save_to_memory(container, head);
+    save_to_memory(container + 0x4, 0u32);
+}
+
+/// `multimap<u32, V>::insert({key, value})`: a new node holding the pair, after any with the same key.
+pub fn rb_multimap_insert_words(container: u32, key: u32, value: &[u32]) -> u32 {
+    let head: u32 = get_from_memory(container);
+    let mut parent = head;
+    let mut node = rb_parent(head);
+    while node != 0 {
+        parent = node;
+        node = if key < rb_key(node) { rb_left(node) } else { rb_right(node) };
+    }
+    let go_left = parent == head || key < rb_key(parent);
+    rb_insert_node_with(container, parent, 0x14 + 4 * value.len() as u32, go_left, |node| {
+        save_to_memory(node + 0x10, key);
+        for (offset, &word) in (0x14u32..).step_by(4).zip(value) {
+            save_to_memory(node + offset, word);
+        }
+    })
+}
+
 /// The node holding `key` in a vanilla-layout tree container at `container`, if any (`lower_bound`
 /// followed by an equality check, as `get_show_portal`'s own inline descent does).
 pub fn rb_find(container: u32, key: u32) -> Option<u32> {
@@ -746,7 +775,7 @@ pub fn rb_map_copy_tree(destination: u32, source: u32, node_size: u32) -> bool {
 
 /// Iterator increment (`msvc_std::tree::meth_0x427950`), including the climb off the rightmost node
 /// onto the header.
-fn rb_increment(node: u32) -> u32 {
+pub fn rb_increment(node: u32) -> u32 {
     let right = rb_right(node);
     if right != 0 {
         let mut result = right;
