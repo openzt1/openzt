@@ -1951,17 +1951,18 @@ pub(crate) fn run_ztshowinfo_update_from_load_live_test(failure_log: &mut Option
     let rust_value_ptr = get_from_memory::<u32>(rust_state_node + 0x14);
     let real_value_ptr = get_from_memory::<u32>(real_state_node + 0x14);
     if rust_value_ptr == 0 || real_value_ptr == 0 {
-        failures.push("expected a cloned script-state value object on both poles".to_string());
+        failures.push("expected a script-state value object on both poles".to_string());
     } else {
-        let rust_source_node = ztshowstate::find_or_insert_state_node(state_map(rust_source), SOURCE_STATE_KEY);
-        let rust_source_value = get_from_memory::<u32>(rust_source_node + 0x14);
-        if rust_value_ptr == rust_source_value {
-            failures.push("dest's cloned value must not alias source's own value pointer".to_string());
+        for (label, source, value) in [("rust", rust_source, rust_value_ptr), ("real", real_source, real_value_ptr)] {
+            let source_node = ztshowstate::find_or_insert_state_node(state_map(source), SOURCE_STATE_KEY);
+            if get_from_memory::<u32>(source_node + 0x14) != value {
+                failures.push(format!("{label}: dest should share source's script-state value"));
+            }
         }
         let rust_byte = get_from_memory::<u32>(rust_value_ptr + 0x8);
         let real_byte = get_from_memory::<u32>(real_value_ptr + 0x8);
         if rust_byte != real_byte || rust_byte != 0x99 {
-            failures.push(format!("cloned script-state value +0x8 mismatch: rust={rust_byte:#x} real={real_byte:#x} (want 0x99)"));
+            failures.push(format!("script-state value +0x8 mismatch: rust={rust_byte:#x} real={real_byte:#x} (want 0x99)"));
         }
     }
 

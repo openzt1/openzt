@@ -75,7 +75,7 @@ fn copy_node(source: u32, parent: u32, size: u32, copy_value: fn(u32, u32)) -> u
 
 /// The subtree copy shared by the two tree copies (`0x005aa3f3`, `0x0046e006`): the top node, its right subtree, then
 /// the left spine with each node's right subtree.
-fn copy_subtree(source: u32, parent: u32, size: u32, copy_value: fn(u32, u32)) -> u32 {
+pub(in crate::ztshow) fn copy_subtree(source: u32, parent: u32, size: u32, copy_value: fn(u32, u32)) -> u32 {
     let top = copy_node(source, parent, size, copy_value);
     let right: u32 = get_from_memory(source + NODE_RIGHT);
     if right != 0 {
@@ -97,7 +97,7 @@ fn copy_subtree(source: u32, parent: u32, size: u32, copy_value: fn(u32, u32)) -
 }
 
 /// The last node reached from `node` by following the child at `side`.
-fn outermost(mut node: u32, side: u32) -> u32 {
+pub(in crate::ztshow) fn outermost(mut node: u32, side: u32) -> u32 {
     loop {
         let child: u32 = get_from_memory(node + side);
         if child == 0 {
@@ -129,7 +129,7 @@ fn copy_tree(tree: u32, source: u32, size: u32, copy_value: fn(u32, u32)) {
 }
 
 /// The value of a script-state map node: the unit type and its state pointer, which the copy shares.
-fn copy_state_value(node: u32, source: u32) {
+pub(in crate::ztshow) fn copy_state_value(node: u32, source: u32) {
     save_to_memory(node + 0x10, get_from_memory::<[u32; 2]>(source + 0x10));
 }
 

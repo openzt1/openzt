@@ -1,8 +1,7 @@
 use crate::util::function_at;
 use openzt_detour::generated::{
     poolalloc::ALLOCATE as ALLOCATE_UNIT_ARRAY,
-    standalone::{DEALLOCATE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
-    ztshow::{LOAD as ZTSHOW_LOAD, SAVE as ZTSHOW_SAVE},
+    standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE},
     ztworldmgr::GET_GRANDSTANDS_UPKEEP,
 };
 use windows::Win32::Foundation::FILETIME;
@@ -10,6 +9,7 @@ use windows::Win32::Foundation::FILETIME;
 use crate::{
     globals::globals,
     util::{get_from_memory, ref_from_memory, save_to_memory},
+    ztshow::{assign_show, load_show, save_show},
 };
 
 use super::{
@@ -162,17 +162,6 @@ fn copy_pending_script_value_fields(dest_node: u32, source_node: u32) {
     save_to_memory(dest_node + 0x44, get_from_memory::<u32>(source_node + 0x44));
 }
 
-fn clone_script_state_value(source_value: u32) -> u32 {
-    let new_value = unsafe { OPERATOR_NEW.original()(0x14) } as u32;
-    if new_value == 0 {
-        return 0;
-    }
-    for offset in (0..0x14u32).step_by(4) {
-        save_to_memory(new_value + offset, get_from_memory::<u32>(source_value + offset));
-    }
-    new_value
-}
-
 pub fn update_from_load(this: u32, source: u32) {
     let mgr_ptr = globals().ztshowmgr_ptr();
     if mgr_ptr.is_null() {
@@ -208,40 +197,7 @@ pub fn update_from_load(this: u32, source: u32) {
     save_to_memory(this + 0x80, get_from_memory::<u32>(source + 0x80));
     save_to_memory(this + 0x84, get_from_memory::<u32>(source + 0x84));
 
-    let dest_ztshow = this + 0x4;
-    let source_ztshow = source + 0x4;
-    save_to_memory(dest_ztshow + 0x4, get_from_memory::<u16>(source_ztshow + 0x4));
-    save_to_memory(dest_ztshow + 0x6, get_from_memory::<u16>(source_ztshow + 0x6));
-    save_to_memory(dest_ztshow + 0x8, get_from_memory::<u32>(source_ztshow + 0x8));
-    save_to_memory(dest_ztshow + 0xc, get_from_memory::<u32>(source_ztshow + 0xc));
-    save_to_memory(dest_ztshow + 0x10, get_from_memory::<u32>(source_ztshow + 0x10));
-    save_to_memory(dest_ztshow + 0x14, get_from_memory::<u32>(source_ztshow + 0x14));
-
-    let dest_state = dest_ztshow + 0x18;
-    let source_state = source_ztshow + 0x18;
-    save_to_memory(dest_state + 0x4, get_from_memory::<u16>(source_state + 0x4));
-    save_to_memory(dest_state + 0x6, get_from_memory::<u8>(source_state + 0x6));
-    save_to_memory(dest_state + 0x7, get_from_memory::<u8>(source_state + 0x7));
-    save_to_memory(dest_state + 0x8, get_from_memory::<u8>(source_state + 0x8));
-    save_to_memory(dest_state + 0xc, get_from_memory::<u32>(source_state + 0xc));
-    save_to_memory(dest_state + 0x10, get_from_memory::<u32>(source_state + 0x10));
-    save_to_memory(dest_state + 0x14, get_from_memory::<u32>(source_state + 0x14));
-    save_to_memory(dest_state + 0x18, get_from_memory::<u32>(source_state + 0x18));
-    save_to_memory(dest_state + 0x24, get_from_memory::<u8>(source_state + 0x24));
-
-    super::super::state::show_state_clear(dest_state);
-    let source_state_header = get_from_memory::<u32>(source_state + 0x1c);
-    let source_state_root = get_from_memory::<u32>(source_state_header + 0x4);
-    let mut source_state_nodes = Vec::new();
-    super::super::state::collect_tree_nodes(source_state_root, &mut source_state_nodes);
-    for source_state_node in source_state_nodes {
-        let key = get_from_memory::<u32>(source_state_node + 0x10);
-        let dest_state_node = super::super::state::find_or_insert_state_node(dest_state + 0x1c, key);
-        let source_value = get_from_memory::<u32>(source_state_node + 0x14);
-        let new_value = clone_script_state_value(source_value);
-        save_to_memory(dest_state_node + 0x14, new_value);
-    }
-    save_to_memory(dest_state + 0x20, get_from_memory::<u32>(source_state + 0x20));
+    assign_show(this + 0x4, source + 0x4);
 
     set_show_info_id(this, new_id);
     let mgr = unsafe { ref_from_memory::<super::super::mgr::ZTShowMgr>(mgr_ptr as u32) };
@@ -325,7 +281,7 @@ pub fn show_info_save(this: u32, file: *const i8) -> bool {
     ok &= write_field(this + 0x80, 4, file);
     ok &= write_field(this + 0x84, 4, file);
 
-    let show_ok = unsafe { ZTSHOW_SAVE.original()((this + 0x4) as *const u32, file as *const u32) };
+    let show_ok = save_show(this + 0x4, file);
     ok && show_ok
 }
 
@@ -508,7 +464,7 @@ pub fn show_info_load(this: u32, file: *const u32, version: u32) -> bool {
         ok &= read_field(this + 0x84, 4, file);
     }
 
-    let show_ok = unsafe { ZTSHOW_LOAD.original()((this + 0x4) as *const u32, file, version) };
+    let show_ok = load_show(this + 0x4, file, version);
     ok && show_ok
 }
 

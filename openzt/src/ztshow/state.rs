@@ -276,11 +276,11 @@ pub(crate) fn link_new_state_node(tree: u32, key: u32, plan: StateNodeInsertPlan
     node
 }
 
-fn write_field(addr: u32, size: u32, file: *const i8) -> bool {
+pub(super) fn write_field(addr: u32, size: u32, file: *const i8) -> bool {
     unsafe { WRITE_BYTES_TO_FILE.hooked()(addr as *const u32, size, 1, file) == 1 }
 }
 
-fn read_field(addr: u32, size: u32, file: *const u32) -> bool {
+pub(super) fn read_field(addr: u32, size: u32, file: *const u32) -> bool {
     unsafe { DEALLOCATE.hooked()(addr as *const u32, size, 1, file as *const u8) == 1 }
 }
 
