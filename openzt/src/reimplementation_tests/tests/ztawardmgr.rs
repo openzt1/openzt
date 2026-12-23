@@ -188,7 +188,7 @@ pub(crate) fn run_awardmgr_get_award_test(failure_log: &mut Option<std::fs::File
 fn listbox_item_count(listbox: *const u32) -> i32 {
     let mut index = 0i32;
     loop {
-        if unsafe { gen_uilistbox::GET_ITEM.original()(listbox, index) } == 0 {
+        if unsafe { gen_uilistbox::GET_ITEM.vanilla()(listbox, index) } == 0 {
             return index;
         }
         index += 1;

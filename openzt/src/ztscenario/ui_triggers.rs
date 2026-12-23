@@ -20,7 +20,6 @@
 
 use std::{
     collections::BTreeMap,
-    ffi::c_void,
     sync::{LazyLock, Mutex},
 };
 
@@ -28,8 +27,6 @@ use openzt_detour::{
     generated::{
         bfuimgr::GET_ELEMENT_0,
         standalone::CHECK_TRIGGER_ELE,
-        uibutton::VALIDATE_SELECTED_BUTTON,
-        uielement::SET_FLAG,
         uiradioset::SELECT_BUTTON,
         ztui_scenario::{GRAY_OUT_ELEMENT, HIDE_ELEMENT},
     },
@@ -38,6 +35,7 @@ use openzt_detour::{
 
 use crate::{
     globals::get_module_base,
+    ui_leaves,
     util::{get_from_memory, virtual_method},
 };
 
@@ -70,10 +68,6 @@ pub(crate) const HANDLE_ELE_DISABLE: FunctionDef<unsafe extern "cdecl" fn(*const
 
 /// `ZTScenarioMgrTrigger(int)` (`0x5b0f51`, created and named in Ghidra; not yet in `generated.rs`).
 pub(crate) const ZT_SCENARIO_MGR_TRIGGER: FunctionDef<unsafe extern "cdecl" fn(i32)> = FunctionDef::new(GLOBAL_TRIGGER_FUNCTION);
-
-/// `UICallbackMgr::addGlobalTrigger(void*)` (`0x58ec81`). `generated.rs` currently has a 1-byte `u8` second parameter
-/// instead of `*const c_void`; fixed in Ghidra for the next regeneration.
-const ADD_GLOBAL_TRIGGER_FIXED: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const c_void)> = FunctionDef::new(0x0058_ec81);
 
 /// Per-element state tracked in the scenario UI trigger table.
 ///
@@ -189,12 +183,7 @@ pub(crate) unsafe fn check_trigger_ele(id: i32) -> bool {
         }
     };
     if need_install {
-        unsafe {
-            ADD_GLOBAL_TRIGGER_FIXED.hooked()(
-                module_address(CALLBACK_MGR_RVA) as *const u32,
-                GLOBAL_TRIGGER_FUNCTION as *const c_void,
-            );
-        }
+        ui_leaves::add_global_trigger(module_address(CALLBACK_MGR_RVA), GLOBAL_TRIGGER_FUNCTION);
         UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner()).callback_installed = true;
     }
     false
@@ -232,7 +221,7 @@ pub(crate) unsafe fn hide_element(id: i32) -> bool {
         return false;
     }
     unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(element, element_slot::HIDE)(element) };
-    unsafe { SET_FLAG.hooked()(element as *const u32, ELEMENT_FLAG_SCENARIO_HIDDEN, 1) };
+    ui_leaves::set_element_flag(element, ELEMENT_FLAG_SCENARIO_HIDDEN, 1);
     UI_TRIGGER_TABLE.lock().unwrap_or_else(|e| e.into_inner()).mark_changed(id);
     unsafe { HANDLE_ELE_DISABLE.hooked()(element as *const u32) };
     true
@@ -260,7 +249,7 @@ pub(crate) unsafe fn handle_ele_disable(element: u32) {
     if get_from_memory::<u32>(radio_set + RADIO_SET_SELECTED_OFFSET) != element {
         return;
     }
-    let replacement = unsafe { VALIDATE_SELECTED_BUTTON.hooked()(radio_set as *const u32, element as *const i32, 1) } as u32;
+    let replacement = ui_leaves::validate_selected_button(radio_set, element, true);
     if replacement != 0 {
         unsafe {
             SELECT_BUTTON.hooked()(radio_set as *const u32, replacement as *const i32);

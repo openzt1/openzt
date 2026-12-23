@@ -32,7 +32,6 @@ use openzt_detour::generated::{
     bfinternat::{GET_MONEY_TEXT_0, SET_MONEY_TEXT_1},
     bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1, GET_ELEMENT_0},
     standalone::{DEALLOCATE, GET_OLD_DATE, WRITE_BYTES_TO_FILE},
-    uielement::{DISABLE, ENABLE},
     zoostatus::{F_CREATE_GUEST, FINANCE_CHECKS},
 };
 use openzt_configparser::ini::Ini;
@@ -41,6 +40,7 @@ use glam::i32::IVec3;
 
 use crate::{
     globals::{get_module_base, globals},
+    ui_leaves,
     util::{get_from_memory, ref_from_memory, save_to_memory, write_live_ptr},
     vanilla_string::VanillaString,
     write_live,
@@ -1893,18 +1893,18 @@ impl ZooStatus {
         let element_1063 = unsafe { GET_ELEMENT_0.original()(bfuimgr_ptr as *const u32, 0x1063) };
         if !element_1063.is_null() {
             if self.admission_price < self.admission_price_max {
-                unsafe { ENABLE.original()(element_1063) };
+                ui_leaves::enable_element(element_1063 as u32);
             } else {
-                unsafe { DISABLE.original()(element_1063) };
+                ui_leaves::disable_element(element_1063 as u32);
             }
         }
 
         let element_105f = unsafe { GET_ELEMENT_0.original()(bfuimgr_ptr as *const u32, 0x105f) };
         if !element_105f.is_null() {
             if self.admission_price <= self.admission_price_min {
-                unsafe { DISABLE.original()(element_105f) };
+                ui_leaves::disable_element(element_105f as u32);
             } else {
-                unsafe { ENABLE.original()(element_105f) };
+                ui_leaves::enable_element(element_105f as u32);
             }
         }
     }

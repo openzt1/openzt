@@ -199,6 +199,9 @@ mod zttankfilter;
 /// leaf_queries module reimplements small read-only vanilla functions (`ZTMapView::isUndoing`, `BFApp::getInstalledExpansion`, ...).
 mod leaf_queries;
 
+/// ui_leaves module reimplements small vanilla UI functions (element flags, list box items, global UI triggers).
+mod ui_leaves;
+
 /// std_containers module reimplements the `std::string` buffer release and the `std::list<T>` operations vanilla shares across its list classes.
 mod std_containers;
 
@@ -509,6 +512,7 @@ mod zoo_init {
             bftile::init();
             bfterrainimage::init();
             leaf_queries::init();
+            ui_leaves::init();
             bfcategory::init();
             bfconfigfile::init();
             std_containers::init();

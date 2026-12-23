@@ -88,8 +88,7 @@ use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     bfuimgr::GET_ELEMENT_0,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-    uilistbox::{ADD_STRING_2, CLEAR, GET_ITEM},
-    uilistboxitem::DISABLE,
+    uilistbox::{ADD_STRING_2, CLEAR},
     ztshowinfo::{CREATE_DEFAULT_SCRIPT, VALIDATE_TRICK},
     ztshowmgr::GET_SHOW_INFO,
     ztui_showpanel::{FILL_TRICK_LISTS, RECALC_SHOW_STATS},
@@ -100,6 +99,7 @@ use tracing::error;
 use crate::{
     globals::{get_module_base, globals},
     string_registry::GLOBAL_BFAPP,
+    ui_leaves,
     util::{get_from_memory, save_to_memory},
     ztshow::{call_entity_vtable_u32_noargs, find_or_insert_pending_script_node},
     ztshowscriptmgr::ZTShowScriptItemRaw,
@@ -318,7 +318,7 @@ fn add_available_trick(list_element: u32, item_ptr: u32, valid: bool) {
     }
     save_to_memory(list_item + 0x1c, id as u32);
     if !valid {
-        unsafe { DISABLE.original()(list_item as *const u32, true) };
+        ui_leaves::disable_list_box_item(list_item, true);
         let grayed_help_id = get_from_memory::<u32>(item_ptr + 0x60);
         save_to_memory(list_item + 0x14, grayed_help_id);
     }
@@ -506,9 +506,7 @@ pub(crate) fn validate_trick(show_info: u32, real_item_ptr: u32) -> bool {
 /// handler), per `_copyListToScript.c`/`.asm`. Resolves (or constructs, via
 /// [`crate::ztshowscriptmgr::construct_script`], which registers it) the unit type's *pending* script id, clears it (`crate::ztshowscriptmgr::clear_all`, not the detoured FFI path - this module
 /// already has the resolved store id/handle in hand), then walks the "assigned tricks" UI listbox
-/// (`0x2b6b`, via the real `UIListBox::getItem`, looping until it returns `0` - confirmed via the mac
-/// `UIListBox::getItem` decompile to bounds-check and return `0` past the end, sidestepping the need to
-/// replicate the listbox's own internal item-count bookkeeping). Each listbox item's stored trick id
+/// (`0x2b6b`, via [`ui_leaves::list_box_item`], looping until it returns `0` past the end). Each listbox item's stored trick id
 /// (`item+0x1c`, set by [`fill_trick_lists`]/`updateAvailableTrickList`) is matched against the unit
 /// type's own real trick list ([`find_trick_by_id`]) and the found item is copied byte-for-byte into the
 /// script via [`crate::ztshowscriptmgr::add_item`] (see the module doc comment's point 2 for why a raw
@@ -553,7 +551,7 @@ pub fn copy_list_to_script() -> u32 {
     let mut complexity_accum: i64 = 0;
     let mut index = 0i32;
     loop {
-        let list_item = unsafe { GET_ITEM.original()(listbox as *const u32, index) };
+        let list_item = ui_leaves::list_box_item(listbox, index);
         if list_item == 0 {
             break;
         }

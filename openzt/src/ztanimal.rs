@@ -31,7 +31,7 @@ use openzt_detour::generated::{
     ai_cls_0x404fd6::{
         TREE_ERASE_RANGE_0X4FE4AF as TREE_ERASE_RANGE, TREE_INSERT_UNIQUE_0X453BCC as TREE_INSERT_UNIQUE,
     },
-    ztui_multianimal::{ADD_ENTITY as MULTIANIMAL_ADD_ENTITY, FORCE_UPDATE as MULTIANIMAL_FORCE_UPDATE, REMOVE_ENTITY as MULTIANIMAL_REMOVE_ENTITY},
+    ztui_multianimal::{ADD_ENTITY as MULTIANIMAL_ADD_ENTITY, REMOVE_ENTITY as MULTIANIMAL_REMOVE_ENTITY},
     bf3dsorter::SORT_POSITIONS as BF3DSORTER_SORT_POSITIONS,
     bftile::IS_CLEAR_FOR_WALK_BY as BFTILE_IS_CLEAR_FOR_WALK_BY,
     ztui_animalinfo::SET_ANIMAL_DYING as ANIMALINFO_SET_ANIMAL_DYING,
@@ -2471,7 +2471,7 @@ impl ZTAnimal {
         unsafe { ZTSCENERY_SET_NAME.hooked()(self.0 as *const c_void, name as *const u8) };
         if listed {
             self.insert_into_multianimal_set();
-            unsafe { MULTIANIMAL_FORCE_UPDATE.original()() };
+            crate::ui_leaves::force_multianimal_update();
         }
     }
 

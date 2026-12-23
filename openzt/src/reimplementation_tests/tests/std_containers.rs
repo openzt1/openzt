@@ -92,7 +92,7 @@ impl Allocator {
         }
     }
 
-    fn restore(&self) {
+    pub(super) fn restore(&self) {
         for &(node, next) in &self.chain {
             save_to_memory(node, next);
         }

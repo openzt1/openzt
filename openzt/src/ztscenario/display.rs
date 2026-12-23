@@ -38,7 +38,6 @@ use std::{
 
 use openzt_detour::generated::{
     bfuimgr::{GET_ELEMENT_0, HIDE_PERSISTENT_TEXT},
-    uicallbackmgr::REMOVE_GLOBAL_TRIGGER,
     uilistbox::ADD_STRING_2,
     ztscenariogoal::{MULTI_TRIGGER, RESTORE_UI, SET_ICONS},
     ztscenariosimplegoal::TRIGGER,
@@ -53,6 +52,7 @@ use super::{
 use crate::{
     globals::get_module_base,
     pool_vec::PoolVec,
+    ui_leaves,
     util::{get_from_memory, save_to_memory, virtual_method},
 };
 
@@ -249,7 +249,7 @@ pub(crate) unsafe fn restore_ui() {
     }
 
     if was_installed {
-        unsafe { REMOVE_GLOBAL_TRIGGER.hooked()(module_address(CALLBACK_MGR_RVA) as *const u32, GLOBAL_TRIGGER_FUNCTION as *const c_void) };
+        ui_leaves::remove_global_trigger(module_address(CALLBACK_MGR_RVA), GLOBAL_TRIGGER_FUNCTION);
     }
     unsafe {
         HIDE_PERSISTENT_TEXT.hooked()(ui as *const u32, 1);
