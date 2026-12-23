@@ -14,6 +14,10 @@ openzt/scripts/*
 !openzt/scripts/check-detour-reentry.sh
 !openzt/scripts/check-live-memory-mut.sh
 !openzt/scripts/check_test_self_compare.py
+# The vanilla call analyzer and the helpers it imports.
+!openzt/scripts/coverage_audit.py
+!openzt/scripts/vanilla_call_opportunities.py
+!openzt/scripts/vanilla_call_stats.py
 orchestrator.bat
 scratchpad
 crash_capture_output.txt
