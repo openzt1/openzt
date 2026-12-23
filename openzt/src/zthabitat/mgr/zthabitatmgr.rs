@@ -128,6 +128,28 @@ pub(crate) static MORPH_EXHIBIT_CALL_LOG: std::sync::Mutex<Vec<(u32, u32, u32)>>
 /// that side is the "world" habitat (or unowned). See [`ZTHabitatMgr::exhibit_morph_boundary_calls`].
 type ExhibitMorphCall = Option<(u32, u32, u32)>;
 
+/// Lets a live test see the arguments `createWorldHabitat` receives from any caller. While recording, nothing is built.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod world_habitat_recorder {
+    use std::sync::Mutex;
+
+    type Arguments = (u32, u32, i32, i32);
+
+    static CALLS: Mutex<Option<Vec<Arguments>>> = Mutex::new(None);
+
+    /// Records `arguments` and answers `true` while a recording is running.
+    pub(super) fn record(arguments: Arguments) -> bool {
+        CALLS.lock().unwrap().as_mut().map(|calls| calls.push(arguments)).is_some()
+    }
+
+    /// Runs `body` and returns the arguments of every call it made.
+    pub(crate) fn capture(body: impl FnOnce()) -> Vec<Arguments> {
+        *CALLS.lock().unwrap() = Some(Vec::new());
+        body();
+        CALLS.lock().unwrap().take().unwrap_or_default()
+    }
+}
+
 impl ZTHabitatMgr {
     // fn get_tank(tile: &BFTile) -> Option<ZTHabitat> {
 
@@ -3630,6 +3652,10 @@ impl ZTHabitatMgr {
     /// Divergence: a failed allocation returns without calling `addHabitat(null)`, which would fault in
     /// vanilla.
     pub fn create_world_habitat(&self, map_x: u32, map_y: u32, entrance_x: i32, entrance_y: i32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if world_habitat_recorder::record((map_x, map_y, entrance_x, entrance_y)) {
+            return;
+        }
         let this_addr = self as *const Self as u32;
         let grid_addr = this_addr + 0x28;
 

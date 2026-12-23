@@ -619,10 +619,13 @@ pub(crate) fn run_marketingmgr_load_test(failure_log: &mut Option<std::fs::File>
 }
 
 /// ZTMARKETINGMGR_CLEAR_CONFIGURATIONS: compares the real `ZTMarketingMgr::clearConfigurations`
-/// against the reimplemented `clear_configurations`, confirming both leave `tick_accumulator == 0`
-/// and `marketing_ptr` left dangling (non-null, pointing at now-freed memory) rather than nulled.
-/// The stale pointer is never dereferenced further here, only checked for non-nullness via
-/// `marketing_ptr_raw()`.
+/// against the reimplemented `clear_configurations`, confirming both leave `tick_accumulator == 0`.
+/// Vanilla leaves `marketing_ptr` dangling and the port nulls it. The stale pointer is never
+/// dereferenced, only checked for non-nullness via `marketing_ptr_raw()`.
+///
+/// The port and the detoured address also clear a vanilla-built `ZTMarketing` (as the
+/// `loadConfigurations` fall-back leaves behind), which must be freed by vanilla, and a second clear
+/// must do nothing.
 ///
 /// `clearConfigurations` **frees** the owned `ZTMarketing`, and freeing a Rust `Box`-allocated one
 /// through vanilla's own destructor/delete path is a cross-heap risk - so the "real" side's
@@ -655,13 +658,31 @@ pub(crate) fn run_marketingmgr_clear_configurations_test(failure_log: &mut Optio
         unsafe { &mut *reimpl_mgr_ptr }.clear_configurations();
         let reimpl_mgr = unsafe { &*reimpl_mgr_ptr };
         let reimpl_tick_accumulator = reimpl_mgr.tick_accumulator();
-        let reimpl_marketing_ptr_nonnull = reimpl_mgr.marketing_ptr_raw() != 0;
+        let reimpl_marketing_ptr_nulled = reimpl_mgr.marketing_ptr_raw() == 0;
         marketing_live_support::destroy_standalone_marketing_mgr(reimpl_mgr_ptr);
+
+        for hooked in [false, true] {
+            let raw = unsafe { standalone::OPERATOR_NEW.original()(size_of::<ZTMarketing>() as u32) };
+            prop_assume!(!raw.is_null());
+            let vanilla_built = unsafe { ztmarketing::CONSTRUCTOR.original()(raw as *const u32) } as *mut ZTMarketing;
+            let mgr_ptr = marketing_live_support::build_standalone_marketing_mgr(tick_accumulator, vanilla_built);
+            let mut left = [0u32; 2];
+            for slot in &mut left {
+                if hooked {
+                    unsafe { ZTMARKETINGMGR_CLEAR_CONFIGURATIONS.hooked()(mgr_ptr as *const u32) };
+                } else {
+                    unsafe { &*mgr_ptr }.clear_configurations();
+                }
+                *slot = unsafe { &*mgr_ptr }.marketing_ptr_raw();
+            }
+            marketing_live_support::destroy_standalone_marketing_mgr(mgr_ptr);
+            prop_assert_eq!(left, [0, 0], "marketing_ptr after clearing a vanilla-built ZTMarketing (hooked={})", hooked);
+        }
 
         prop_assert_eq!(real_tick_accumulator, 0, "real tick_accumulator not reset for tick_accumulator={}", tick_accumulator);
         prop_assert_eq!(reimpl_tick_accumulator, 0, "reimplemented tick_accumulator not reset for tick_accumulator={}", tick_accumulator);
         prop_assert!(real_marketing_ptr_nonnull, "real marketing_ptr unexpectedly nulled for tick_accumulator={}", tick_accumulator);
-        prop_assert!(reimpl_marketing_ptr_nonnull, "reimplemented marketing_ptr unexpectedly nulled for tick_accumulator={}", tick_accumulator);
+        prop_assert!(reimpl_marketing_ptr_nulled, "reimplemented marketing_ptr left dangling for tick_accumulator={}", tick_accumulator);
         Ok(())
     }) {
         Ok(_) => {
@@ -722,8 +743,8 @@ pub(crate) fn run_marketingmgr_dtor_test(failure_log: &mut Option<std::fs::File>
     if real_left != port_left {
         failures.push(format!("destroy left (vtable, ticks): real {real_left:x?}, port {port_left:x?}"));
     }
-    if unsafe { &*port_mgr_ptr }.marketing_ptr_raw() == 0 {
-        failures.push("destroy nulled marketing_ptr, which vanilla leaves dangling".to_string());
+    if unsafe { &*port_mgr_ptr }.marketing_ptr_raw() != 0 {
+        failures.push("destroy left marketing_ptr dangling".to_string());
     }
     marketing_live_support::destroy_standalone_marketing_mgr(port_mgr_ptr);
 
@@ -764,8 +785,7 @@ pub(crate) fn run_marketingmgr_dtor_test(failure_log: &mut Option<std::fs::File>
             if left != real_left {
                 failures.push(format!("{context}: left (vtable, ticks) {left:x?}, vanilla {real_left:x?}"));
             }
-            // The table is already freed, so the deleting call below must not find it.
-            marketing_live_support::attach_marketing(mgr, std::ptr::null_mut());
+            // The deleting call below destroys the same manager again, which must free nothing twice.
             unsafe { ZTMARKETINGMGR_DTOR.hooked()(this, 1) };
             if MARKETING_MGR_ALLOCATIONS.owns(this) {
                 failures.push(format!("{context}: the manager was not released"));

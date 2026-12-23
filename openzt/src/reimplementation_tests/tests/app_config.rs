@@ -27,6 +27,7 @@ use openzt_detour::generated::{
 };
 use tracing::error;
 
+use crate::ztgamemgr_menumusichandler::live_support as menumusichandler_live_support;
 use crate::{
     bfcategory, bfconfigfile,
     bfentity::geometry::{get_tile, world_map},
@@ -147,12 +148,46 @@ fn check_app(failures: &mut Vec<String>) {
     save_to_memory(word, saved);
 }
 
-/// The gates of `startMenuMusicFade`: no handler, a handler already fading and a handler without a sound. Arming the fade
-/// needs a playing sound, which the handler's own tests cannot produce either.
+/// `isPlaying` of the fake sounds below.
+unsafe extern "thiscall" fn fake_is_playing(_this: *const u32) -> bool {
+    true
+}
+
+unsafe extern "thiscall" fn fake_is_stopped(_this: *const u32) -> bool {
+    false
+}
+
+/// `startMenuMusicFade`: its gates (no handler, already fading, no sound, a sound that is not playing) and the arming of
+/// the fade. `startFade` calls slot `+0x50` of the sound's vtable, `SNDSound::isPlaying` (`0x004074a5`), which jumps to
+/// slot `+0x50` of the vtable of the object at `+0x4`. A fake sound has the real method in its own slot and a fake object
+/// behind it.
 fn check_menu_music_fade(failures: &mut Vec<String>) {
+    const IS_PLAYING_SLOT: usize = 0x50 / 4;
+    const SND_SOUND_IS_PLAYING_RVA: u32 = 0x0000_74a5;
+    let mut playing_vtable = [0u32; IS_PLAYING_SLOT + 1];
+    playing_vtable[IS_PLAYING_SLOT] = fake_is_playing as *const () as u32;
+    let mut stopped_vtable = [0u32; IS_PLAYING_SLOT + 1];
+    stopped_vtable[IS_PLAYING_SLOT] = fake_is_stopped as *const () as u32;
+    let playing_buffer = [playing_vtable.as_ptr() as u32];
+    let stopped_buffer = [stopped_vtable.as_ptr() as u32];
+    let mut sound_vtable = [0u32; IS_PLAYING_SLOT + 1];
+    sound_vtable[IS_PLAYING_SLOT] = base() + SND_SOUND_IS_PLAYING_RVA;
+    let sound_vtable = sound_vtable.as_ptr() as u32;
+    let playing = [sound_vtable, playing_buffer.as_ptr() as u32];
+    let stopped = [sound_vtable, stopped_buffer.as_ptr() as u32];
+    let empty = [sound_vtable, 0];
+    let [playing, stopped, empty] = [&playing, &stopped, &empty].map(|sound| sound.as_ptr() as u32);
+
     let mut manager = FakeObject::<class::ZtGameMgr>::new();
-    for (label, handler_start) in [("no handler", None), ("fading", Some([0x1000u32, 1, 0x55, 0, 0])), ("no sound", Some([0, 0, 0x55, 0, 0]))] {
-        each_pole(failures, &format!("startMenuMusicFade({label})"), |pole| {
+    for (label, handler_start, arms) in [
+        ("no handler", None, false),
+        ("fading", Some([playing, 1, 0x55, 0, 0]), false),
+        ("no sound", Some([0, 0, 0x55, 0, 0]), false),
+        ("sound without a buffer", Some([empty, 0, 0x55, 0, 0]), false),
+        ("stopped", Some([stopped, 0, 0x55, 0, 0]), false),
+        ("playing", Some([playing, 0, 0x55, 0, 0]), true),
+    ] {
+        let left = each_pole(failures, &format!("startMenuMusicFade({label})"), |pole| {
             let mut handler = handler_start.unwrap_or_default();
             let handler_address = if handler_start.is_some() { handler.as_mut_ptr() as u32 } else { 0 };
             manager.write::<u32>(GAME_MGR_MENU_MUSIC_HANDLER, handler_address);
@@ -164,6 +199,18 @@ fn check_menu_music_fade(failures: &mut Vec<String>) {
             }
             handler
         });
+        // The detoured `startFade` is on the wrapper's path, so compare real vanilla's arming through its trampoline.
+        if let Some(mut handler) = handler_start {
+            menumusichandler_live_support::real_start_fade(handler.as_mut_ptr() as *const u32);
+            if handler != left {
+                failures.push(format!("startFade({label}): real vanilla left {handler:x?}, expected {left:x?}"));
+            }
+        }
+        let untouched = handler_start.unwrap_or_default();
+        let armed = (left[1] & 0xff, left[2]) == (1, 0);
+        if (arms && !armed) || (!arms && left != untouched) {
+            failures.push(format!("startMenuMusicFade({label}): handler left as {left:x?}"));
+        }
     }
 }
 
