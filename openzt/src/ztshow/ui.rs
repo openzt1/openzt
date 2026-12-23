@@ -42,16 +42,10 @@
 //!    byte-for-byte 124-byte copy of a real item, letting this module read the found item directly as a
 //!    [`crate::ztshowscriptmgr::ZTShowScriptItemRaw`] and hand it straight to
 //!    [`crate::ztshowscriptmgr::add_item`] instead of hand-mapping 18 fields.
-//! 3. **`AI_cls_0x404fd6::meth_0x5a997f`** (called by both `fillTrickLists` and `_copyListToScript` to
-//!    resolve a unit type's pending-scripts map entry) returns a pointer whose `+4`/`+6` fields line up
-//!    exactly with [`crate::ztshow::find_or_insert_pending_script_node`]'s own node's `+0x1c`
-//!    (`current`)/`+0x1e` (`pending`) fields once the base offset (`node+0x18`) is accounted for -
-//!    i.e. it is vanilla's own `map::operator[]`-style find-or-insert on the *exact same tree* Stage 2
-//!    already reimplemented. Rather than resolve `meth_0x5a997f`'s own address and calling convention
-//!    (never found/confirmed - see the plan's Stage 0.2 "hard constraint" list, which never enumerated
-//!    it precisely because it wasn't originally recognized as the same tree operation), this module
-//!    reuses that existing, live-tested Stage 2 helper directly. This is the "reuse/adapt existing code"
-//!    option the handover notes called out as acceptable in place of a real find-only port.
+//! 3. **`msvc_std::map<uint,ZTShowUnitTypeInfo>::operator_index_0x5a997f`** (called by both `fillTrickLists` and `_copyListToScript` to
+//!    resolve a unit type's pending-scripts map entry) is `map::operator[]` on the map at `ZTShowInfo+0x44`: the
+//!    pointer it returns is `node+0x18`, so its `+4`/`+6` fields are the node's `+0x1c` (`current`)/`+0x1e`
+//!    (`pending`). This module calls [`crate::ztshow::find_or_insert_pending_script_node`], its port.
 //!
 //! ## Deliberately not ported
 //!

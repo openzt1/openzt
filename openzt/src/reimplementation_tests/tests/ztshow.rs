@@ -11,6 +11,7 @@ use std::io::Write;
 
 use tracing::{error, info};
 
+use openzt_detour::FunctionDef;
 use openzt_detour::generated::ztshow::GET_SHOW_SCRIPT_STATE;
 use openzt_detour::generated::ztshowinfo;
 use openzt_detour::generated::ztshowinfo::GET_NUM_UNITS as ZTSHOWINFO_GET_NUM_UNITS;
@@ -19,9 +20,11 @@ use crate::globals::globals;
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::reimplementation_tests::io_redirect;
 use crate::util::{get_from_memory, save_to_memory};
+use crate::vanilla_rbtree::rb_validate;
 use crate::zthabitatmgr::ZTHabitat;
 use crate::ztshow::{self, live_support as ztshow_live_support};
 use crate::ztshowscriptmgr;
+use crate::ztshowinfo::live_support as showinfo_live_support;
 use crate::ztshowscriptstate::live_support as ztshowscriptstate_live_support;
 
 use super::ztshowscriptmgr::make_registered_show_script;
@@ -148,16 +151,6 @@ pub(crate) fn run_ztshow_get_show_script_state_test(failure_log: &mut Option<std
 /// via `find_or_insert_pending_script_node` *before* calling the hooked `ADD_SCRIPT`, so its own
 /// internal `find_or_insert` call finds an existing node (`was_inserted == false`) and never reaches
 /// the `GET_DATE` call at all.
-///
-/// **Second, independent bug found and fixed while building this test** (see `ztshow.rs`'s
-/// `find_or_insert_pending_script_node` for the full writeup): that function used to also maintain a
-/// "rightmost" cache at the pending-scripts tree header's `+0xc`, which actually aliases `ZTShowInfo`'s
-/// own real `addShow`/`removeShow` dynamic array's `begin` pointer (`+0x50`) - corrupting it on every
-/// first-ever insert for a given `ZTShowInfo`, which would crash the very next real `ADD_SHOW`/
-/// `REMOVE_SHOW` call (an unbounded scan against a corrupted `begin`/still-null `end`). This is a
-/// genuine, previously-unexercised live gameplay-corruption bug - Stage 2's `addScript`/
-/// `checkPendingScripts` had no live test until now (the plan's own open item 11) - fixed by dropping
-/// the "rightmost" cache concept entirely (no real vanilla consumer of it was ever found).
 pub(crate) fn run_ztshowinfo_add_script_check_pending_scripts_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSHOWINFO_ADD_SCRIPT_CHECK_PENDING_SCRIPTS_LIVE";
 
@@ -298,16 +291,12 @@ pub(crate) fn run_ztshowinfo_add_script_new_entry_live_test(failure_log: &mut Op
     finish_test(test_name, failures, failure_log)
 }
 
-/// ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE:stress-tests `find_or_insert_pending_script_node`'s BST
-/// insert logic (`ztshow.rs` - the exact function `ztshowscriptmgr-open-items.md`'s bug 1, the phantom
-/// "rightmost" cache corruption, was found and fixed in) against a real, standalone `ZTShowInfo`
-/// (`ztshow_live_support::build_standalone_show_info`). Generates a fixed-seed-shuffled sequence of
-/// distinct `unit_type_id`s (a trivial inline xorshift32, no new crate dependency), inserts each in
-/// turn, and after every insert asserts the header's `leftmost` cache (`+0x8`) matches the running
-/// minimum key inserted so far - the exact invariant bug 1 violated. Finishes by re-inserting every id
-/// a second time (asserting `was_inserted == false` and the same node address each time) and a full
-/// in-order walk (`ztshow_live_support::collect_pending_script_nodes`) asserting strictly ascending key
-/// order.
+/// ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE: stress-tests `find_or_insert_pending_script_node` against a real,
+/// standalone `ZTShowInfo` (`ztshow_live_support::build_standalone_show_info`). Inserts a fixed-seed-shuffled
+/// sequence of distinct `unit_type_id`s and after every insert asserts that the header's leftmost (`+0x8`) and
+/// rightmost (`+0xc`) links match the running minimum and maximum, and that the tree is a valid red-black tree.
+/// Finishes by re-inserting every id (asserting `was_inserted == false` and the same node address each time) and
+/// an in-order walk (`ztshow_live_support::collect_pending_script_nodes`) asserting strictly ascending key order.
 pub(crate) fn run_ztshowinfo_pending_script_tree_stress_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE";
     let show_info = ztshow_live_support::build_standalone_show_info();
@@ -331,6 +320,7 @@ pub(crate) fn run_ztshowinfo_pending_script_tree_stress_live_test(failure_log: &
 
     let mut fail_flag = false;
     let mut min_seen: Option<u32> = None;
+    let mut max_seen = 0;
     let mut node_by_id: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
 
     for &id in &ids {
@@ -341,6 +331,7 @@ pub(crate) fn run_ztshowinfo_pending_script_tree_stress_live_test(failure_log: &
         }
         node_by_id.insert(id, node);
         min_seen = Some(min_seen.map_or(id, |m| m.min(id)));
+        max_seen = max_seen.max(id);
 
         let header = get_from_memory::<u32>(show_info + 0x44);
         let leftmost = get_from_memory::<u32>(header + 8);
@@ -351,6 +342,16 @@ pub(crate) fn run_ztshowinfo_pending_script_tree_stress_live_test(failure_log: &
                 test_name, id, leftmost_key, min_seen.unwrap()
             );
             fail_flag = true;
+        }
+        let rightmost_key = get_from_memory::<u32>(get_from_memory::<u32>(header + 0xc) + 0x10);
+        if rightmost_key != max_seen {
+            error!("{}: after inserting id {}, rightmost link key is {} but running maximum is {}", test_name, id, rightmost_key, max_seen);
+            fail_flag = true;
+        }
+        if let Err(problem) = rb_validate(show_info + 0x44) {
+            error!("{}: after inserting id {}: {}", test_name, id, problem);
+            fail_flag = true;
+            break;
         }
     }
 
@@ -393,6 +394,145 @@ pub(crate) fn run_ztshowinfo_pending_script_tree_stress_live_test(failure_log: &
     }
     fail_flag
 }
+/// `map<uint, ZTShowUnitTypeInfo>::operator[]` (`0x005a997f`), vanilla's own insert into the map at
+/// `ZTShowInfo+0x44`: returns the value of the node for `*key`, inserting it if absent. Nothing on its path
+/// (`0x005abe74`, `0x005abde6`, `0x005ac0f5`) is detoured to the port's insert.
+const PENDING_SCRIPT_MAP_INDEX: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32) -> u32> = FunctionDef::new(0x005a_997f);
+/// `_Tree::iterator::_Dec` (`0x00403103`).
+const TREE_ITERATOR_DECREMENT: FunctionDef<unsafe extern "cdecl" fn(*mut u32)> = FunctionDef::new(0x0040_3103);
+
+/// The header of the map at `ZTShowInfo+0x44`, then every node in preorder: colour and links, named by key.
+fn describe_pending_tree(show_info: u32) -> Vec<String> {
+    let header = get_from_memory::<u32>(show_info + 0x44);
+    let word = |address: u32| get_from_memory::<u32>(address);
+    let name = |node: u32| match node {
+        0 => "-".to_string(),
+        node if node == header => "head".to_string(),
+        node => format!("{:#x}", word(node + 0x10)),
+    };
+    let size = word(show_info + 0x48);
+    let mut lines = vec![format!(
+        "head: colour={} root={} leftmost={} rightmost={} size={size}",
+        get_from_memory::<u8>(header),
+        name(word(header + 4)),
+        name(word(header + 8)),
+        name(word(header + 0xc))
+    )];
+    let mut stack = vec![word(header + 4)];
+    while let Some(node) = stack.pop() {
+        if node == 0 || node == header {
+            continue;
+        }
+        if lines.len() > size as usize {
+            lines.push("more nodes than the size word".to_string());
+            break;
+        }
+        lines.push(format!(
+            "{}: colour={} parent={} left={} right={}",
+            name(node),
+            get_from_memory::<u8>(node),
+            name(word(node + 4)),
+            name(word(node + 8)),
+            name(word(node + 0xc))
+        ));
+        stack.extend([word(node + 0xc), word(node + 8)]);
+    }
+    lines
+}
+
+/// The node for `key` after the port's find-or-insert.
+fn port_pending_insert(show_info: u32, key: u32) -> u32 {
+    ztshow::find_or_insert_pending_script_node(show_info, key).0
+}
+
+/// The node for `key` after vanilla's find-or-insert.
+fn vanilla_pending_insert(show_info: u32, key: u32) -> u32 {
+    unsafe { PENDING_SCRIPT_MAP_INDEX.vanilla()((show_info + 0x44) as *const u32, &key) - 0x18 }
+}
+
+/// `_Dec` from `end()`, as the key reached.
+fn last_pending_key(show_info: u32) -> String {
+    let header = get_from_memory::<u32>(show_info + 0x44);
+    let mut iterator = header;
+    unsafe { TREE_ITERATOR_DECREMENT.vanilla()(&mut iterator) };
+    if iterator == header { "end".to_string() } else { format!("{:#x}", get_from_memory::<u32>(iterator + 0x10)) }
+}
+
+/// Inserts `keys` into one constructed show info, the port taking the inserts `port_takes(index, count)` picks and
+/// vanilla the rest, and into another through vanilla alone, comparing the two trees after each insert.
+fn compare_pending_inserts(keys: &[u32], port_takes: fn(usize, usize) -> bool) -> Result<(), String> {
+    let tested = showinfo_live_support::build_standalone_show_info_via_real_ctor();
+    let reference = showinfo_live_support::build_standalone_show_info_via_real_ctor();
+    // A tree that has diverged is leaked: vanilla's destructor is only run over matching ones.
+    for (index, &key) in keys.iter().enumerate() {
+        let node = if port_takes(index, keys.len()) { port_pending_insert(tested, key) } else { vanilla_pending_insert(tested, key) };
+        vanilla_pending_insert(reference, key);
+        let (got, want) = (describe_pending_tree(tested), describe_pending_tree(reference));
+        if got != want {
+            let line = (0..got.len().max(want.len())).find(|&line| got.get(line) != want.get(line)).unwrap_or(0);
+            return Err(format!("after insert {index} (key {key:#x}): tested {:?}, vanilla {:?}", got.get(line), want.get(line)));
+        }
+        let found = get_from_memory::<u32>(node + 0x10);
+        if found != key {
+            return Err(format!("insert {index} (key {key:#x}) returned the node of key {found:#x}"));
+        }
+        let (got, want) = (last_pending_key(tested), last_pending_key(reference));
+        if got != want {
+            return Err(format!("after insert {index} (key {key:#x}): _Dec(end()) reaches {got}, vanilla {want}"));
+        }
+    }
+    showinfo_live_support::destroy_standalone_show_info_via_real_dtor(tested);
+    showinfo_live_support::destroy_standalone_show_info_via_real_dtor(reference);
+    Ok(())
+}
+
+/// `ZTSHOWINFO_PENDING_SCRIPT_TREE_INSERT_REAL_VS_PORT`: the port's insert into the map at `ZTShowInfo+0x44` leaves
+/// the tree vanilla's leaves, and vanilla's insert works on a tree the port built.
+pub(crate) fn run_ztshowinfo_pending_script_tree_insert_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSHOWINFO_PENDING_SCRIPT_TREE_INSERT_REAL_VS_PORT";
+    // The default `ZTShowUnitTypeInfo` vanilla inserts is stamped with the game date.
+    if globals().ztgamemgr_ptr().is_null() {
+        return finish_test(test_name, vec!["GLOBAL_ZTGameMgr is null".to_string()], failure_log);
+    }
+
+    let mut state: u32 = 0x9e37_79b9;
+    let mut mixed: Vec<u32> = (1..=200).collect();
+    for i in (1..mixed.len()).rev() {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        mixed.swap(i, state as usize % (i + 1));
+    }
+    mixed.extend([0x8000_0000, 0xffff_ffff, 0, 0x7fff_ffff]);
+    let sequences: [(&str, Vec<u32>); 4] = [
+        ("ascending", (1..=64).collect()),
+        ("descending", (1..=64).rev().collect()),
+        ("mixed", mixed),
+        ("duplicates", vec![5, 5, 3, 3, 8, 8, 5, 3, 1, 1, 9, 8, 2, 7, 4, 6, 6, 1, 9]),
+    ];
+
+    let mut failures: Vec<String> = Vec::new();
+    for (label, keys) in &sequences {
+        if let Err(difference) = compare_pending_inserts(keys, |_, _| true) {
+            failures.push(format!("{label}: {difference}"));
+        }
+    }
+    // Vanilla inserting into a tree the port built, only once the port's trees are sound.
+    if failures.is_empty() {
+        let owners: [(&str, fn(usize, usize) -> bool); 2] =
+            [("alternating", |index, _| index % 2 == 0), ("port then vanilla", |index, count| index < count / 2)];
+        for (owner, port_takes) in owners {
+            for (label, keys) in &sequences {
+                if let Err(difference) = compare_pending_inserts(keys, port_takes) {
+                    failures.push(format!("{label}, {owner}: {difference}"));
+                }
+            }
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
 /// Scans the live, loaded test zoo's real habitats (`globals().zthabitatmgr().exhibit_array()`) for
 /// one that is both a real tank exhibit (`ZTHabitat::is_tank`) **with water** (`water_level() > 0`) -
 /// i.e. NOT `ztshow::check_owning_habitat`'s blocking predicate - **and** already has a real
@@ -432,11 +572,8 @@ pub(crate) fn find_real_show_tank_habitat() -> Option<(u32, u32)> {
 /// whatever real tree `run_load_live_zoo` already populated: collects every node via `left`(`+8`)/
 /// `right`(`+0xc`), asserting (1) the walk terminates within a generous bound (no cycle), (2) an
 /// in-order traversal's keys (`+0x10`) come out strictly ascending (the BST invariant, not just "no
-/// cycle"), and (3) the header's own leftmost cache (`+0x8`) - what real, un-reimplemented
-/// `enterNewMonth`/`checkPendingScripts` start their own walk from - equals the address of whichever
-/// node the walk found with the smallest key (the exact invariant a previous version of this
-/// function's cache-maintenance code broke, per `find_or_insert_pending_script_node`'s own doc
-/// comment).
+/// cycle"), and (3) the header's own leftmost link (`+0x8`) - what `enterNewMonth`/`checkPendingScripts`
+/// start their own walk from - equals the address of whichever node the walk found with the smallest key.
 pub(crate) fn run_ztshow_pending_script_tree_real_zoo_integrity_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSHOW_PENDING_SCRIPT_TREE_REAL_ZOO_INTEGRITY_LIVE";
     let mut fail_flag = false;
@@ -496,7 +633,7 @@ pub(crate) fn run_ztshow_pending_script_tree_real_zoo_integrity_live_test(failur
         let expected_leftmost = in_order[0].0; // smallest key, since in-order is ascending
         if real_leftmost != expected_leftmost {
             error!(
-                "{}: header leftmost cache is {:#010x} but the smallest real key ({:#x}) lives at {:#010x} - stale cache (the class of bug find_or_insert_pending_script_node's own doc comment already found once)",
+                "{}: header leftmost cache is {:#010x} but the smallest real key ({:#x}) lives at {:#010x} - stale cache",
                 test_name, real_leftmost, in_order[0].1, expected_leftmost
             );
             fail_flag = true;

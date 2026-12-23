@@ -541,10 +541,7 @@ pub(crate) mod live_support {
         let show_info = unsafe { OPERATOR_NEW.original()(0xa8) } as u32;
         unsafe { std::ptr::write_bytes(show_info as *mut u8, 0, 0xa8) };
 
-        let header = unsafe { OPERATOR_NEW.original()(0xc) } as u32;
-        unsafe { std::ptr::write_bytes(header as *mut u8, 0, 0xc) };
-        save_to_memory(header, header);
-        save_to_memory(show_info + 0x44, header);
+        super::super::info::construct_pending_script_tree(show_info + 0x44, 0);
 
         show_info
     }

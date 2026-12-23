@@ -1608,6 +1608,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSHOWINFO_ADD_SCRIPT_CHECK_PENDING_SCRIPTS_LIVE", run: tests::ztshow::run_ztshowinfo_add_script_check_pending_scripts_live_test },
             RegisteredTest { name: "ZTSHOWINFO_ADD_SCRIPT_NEW_ENTRY_LIVE", run: tests::ztshow::run_ztshowinfo_add_script_new_entry_live_test },
             RegisteredTest { name: "ZTSHOWINFO_PENDING_SCRIPT_TREE_STRESS_LIVE",run: tests::ztshow::run_ztshowinfo_pending_script_tree_stress_live_test },
+            RegisteredTest { name: "ZTSHOWINFO_PENDING_SCRIPT_TREE_INSERT_REAL_VS_PORT", run: tests::ztshow::run_ztshowinfo_pending_script_tree_insert_test },
             RegisteredTest { name: "ZTSHOW_CHECK_OWNING_HABITAT_LIVE", run: tests::ztshow::run_ztshow_check_owning_habitat_live_test },
             RegisteredTest { name: "ZTSHOWINFO_SCHEDULE_FREQUENCY_LIVE", run: tests::ztshowinfo::run_ztshowinfo_schedule_frequency_live_test },
             RegisteredTest { name: "ZTSHOWINFO_KEEPER_PREDICATES_LIVE", run: tests::ztshowinfo::run_ztshowinfo_keeper_predicates_live_test },

@@ -145,10 +145,9 @@ fn build_vanilla_show_mgr() -> u32 {
     mgr
 }
 
-/// A node of a show's `+0x44` map, coloured black so vanilla's own insert can rebalance around it.
+/// A node of a show's `+0x44` map carrying `script_id`.
 fn show_map_node(show: u32, unit_type: u32, script_id: u16) -> u32 {
     let (node, _) = find_or_insert_pending_script_node(show, unit_type);
-    save_to_memory::<u8>(node, 1);
     save_to_memory(node + 0x1c, script_id);
     node
 }

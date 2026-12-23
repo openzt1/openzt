@@ -331,8 +331,8 @@ pub(crate) fn run_ztshow_destructors_fixture_test(failure_log: &mut Option<std::
             let (node, inserted) = find_or_insert_pending_script_node(this, key);
             let sentinel: u32 = get_from_memory(node + 0x18);
             pooled &= inserted && node == free_node && sentinel == free_sentinel;
-            // Parent, children, key and unit list are the only words an insert sets.
-            zeroed &= words(node, PENDING_NODE_SIZE as usize / 4).iter().enumerate().all(|(index, &word)| matches!(index, 1..=4 | 6) || word == 0);
+            // Colour (one byte of the first word), parent, children, key and unit list are the only things an insert sets.
+            zeroed &= words(node, PENDING_NODE_SIZE as usize / 4).iter().enumerate().all(|(index, &word)| matches!(index, 0..=4 | 6) || word == 0);
             blocks.note(node);
             blocks.note(sentinel);
             vanilla_list::push_back(sentinel, key);

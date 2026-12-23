@@ -106,22 +106,8 @@ pub(crate) fn run_ztshowinfo_status_predicates_live_test(failure_log: &mut Optio
 
     // Case 2: a populated schedule array pointing at an already-known unit_type_id.
     //
-    // **Deliberately pre-inserts the pending-scripts node via `ztshow::find_or_insert_pending_script_node`
-    // (this module's own safe, unbalanced-BST insert) before calling `GET_SCHEDULED_SHOW_SCRIPT` at
-    // all, on both poles** - never lets either pole's own `getScheduledShowScript` discover a genuine
-    // *miss* here. Real vanilla's own miss branch calls through to the tree's real insert helper
-    // (`AI_cls_0x404fd6::meth_0x5abe74`, per `ztshowinfo.rs`'s own module doc comment) - the exact real,
-    // un-ported STL-glue-heavy routine `ztshow.rs`'s own `find_or_insert_pending_script_node` doc
-    // comment already flags as too risky to invoke against anything but a fully-real, fully-constructed
-    // `AI_cls_0x404fd6` control block. `ztshow_live_support::build_standalone_show_info`'s header is a
-    // deliberately minimal `0xc`-byte stand-in (`self`/`root`/`leftmost` only - see that function's own
-    // doc comment) that was never verified compatible with `meth_0x5abe74`'s own marshalling - calling
-    // `GET_SCHEDULED_SHOW_SCRIPT.vanilla()` against it while the schedule pointed at a fresh id crashed
-    // the live battery outright the first time this test was written (real vanilla's own insert path
-    // corrupting memory against the synthetic fixture). Pre-inserting first means every
-    // `GET_SCHEDULED_SHOW_SCRIPT` call below - on both poles - only ever takes the safe, tree-search-only
-    // "found" branch (confirmed via `.asm`: the `meth_0x5abe74` call is unreachable once the exact key
-    // already exists).
+    // The pending-scripts node is inserted on both poles first, so every `GET_SCHEDULED_SHOW_SCRIPT` call
+    // below takes the search-only "found" branch.
     fn leaked_u32(value: u32) -> u32 {
         let buf: &'static mut [u32] = Box::leak(vec![value].into_boxed_slice());
         buf.as_mut_ptr() as u32
@@ -210,14 +196,10 @@ pub(crate) fn run_ztshowinfo_status_predicates_live_test(failure_log: &mut Optio
 /// one, `.vanilla()` (the pre-detour body) on the other, comparing every accumulator field after each call.
 ///
 /// **Both poles are pre-inserted for the first key before any accumulator call, exactly one of them for
-/// the second** - same reasoning as the status-predicates test's own case 2: a genuine *miss* would send
-/// real vanilla's own insert helper (`AI_cls_0x404fd6::meth_0x5abe74`) against this fixture's deliberately
-/// minimal `0xc`-byte tree header, which crashed the live battery the one time it was allowed to run
-/// (see that test's own doc comment). The second key is pre-inserted on the **real** pole only, so the
-/// Rust pole's accumulator call takes its own find-or-**insert** branch end-to-end (the already-stressed
-/// `ztshow::find_or_insert_pending_script_node` insert, never real vanilla's) while the real pole still
-/// only ever searches. Both poles' node counts are compared after each phase, so a node inserted on one
-/// side only - or a double insert - fails the test rather than silently drifting the trees apart.
+/// the second**: the second key is pre-inserted on the **real** pole only, so the Rust pole's accumulator call
+/// takes its own find-or-**insert** branch end-to-end while the real pole only searches. Both poles' node
+/// counts are compared after each phase, so a node inserted on one side only - or a double insert - fails the
+/// test rather than silently drifting the trees apart.
 pub(crate) fn run_ztshowinfo_accumulators_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSHOWINFO_ACCUMULATORS_LIVE";
     let mut failures: Vec<String> = Vec::new();

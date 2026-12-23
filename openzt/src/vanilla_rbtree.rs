@@ -417,8 +417,19 @@ pub fn rb_map_find_or_insert(container: u32, key: u32) -> u32 {
 /// already holding `key`, else a new one holding the pair. Stands for vanilla's hinted insert too, for the reason
 /// [`rb_int_map_insert`] gives.
 pub fn rb_map_insert_words(container: u32, key: u32, value: &[u32]) -> u32 {
+    rb_map_find_or_insert_with(container, key, 0x14 + 4 * value.len() as u32, |node| {
+        for (word, &value) in (0u32..).zip(value) {
+            save_to_memory(node + 0x14 + word * 4, value);
+        }
+    })
+    .0
+}
+
+/// The node holding the unsigned `key`, else a new `node_size`-byte one whose value `init` fills. `init` is only run,
+/// and a node only allocated, when the key is absent. Returns the node and whether it was inserted.
+pub fn rb_map_find_or_insert_with(container: u32, key: u32, node_size: u32, init: impl FnOnce(u32)) -> (u32, bool) {
     if let Some(node) = rb_find(container, key) {
-        return node;
+        return (node, false);
     }
     let head: u32 = get_from_memory(container);
     let mut parent = head;
@@ -428,12 +439,11 @@ pub fn rb_map_insert_words(container: u32, key: u32, value: &[u32]) -> u32 {
         node = if key < rb_key(node) { rb_left(node) } else { rb_right(node) };
     }
     let go_left = parent == head || key < rb_key(parent);
-    rb_insert_node_with(container, parent, 0x14 + 4 * value.len() as u32, go_left, |node| {
+    let node = rb_insert_node_with(container, parent, node_size, go_left, |node| {
+        init(node);
         save_to_memory(node + 0x10, key);
-        for (word, &value) in (0u32..).zip(value) {
-            save_to_memory(node + 0x14 + word * 4, value);
-        }
-    })
+    });
+    (node, true)
 }
 
 /// Checks the structure of the tree at `container`: every parent pointer, no red node with a red child, equal black
@@ -1226,6 +1236,28 @@ mod tests {
             check_tree(container, &reference.iter().copied().collect::<Vec<_>>());
             rb_tree_clear(container, SET_NODE_SIZE);
             check_tree(container, &[]);
+        }
+    }
+
+    #[test]
+    fn find_or_insert_with_fills_only_new_nodes_and_stays_balanced() {
+        const NODE_SIZE: u32 = 0x48;
+        for descending in [false, true] {
+            let container = new_tree();
+            let mut keys: Vec<u32> = (0..64u32).map(|i| 0x1000 + i * 4).collect();
+            if descending {
+                keys.reverse();
+            }
+            for &key in &keys {
+                let (node, inserted) = rb_map_find_or_insert_with(container, key, NODE_SIZE, |node| save_to_memory(node + 0x14, !key));
+                assert!(inserted);
+                assert_eq!((rb_key(node), get_from_memory::<u32>(node + 0x14)), (key, !key));
+                let again = rb_map_find_or_insert_with(container, key, NODE_SIZE, |_| panic!("key {key:#x} is already there"));
+                assert_eq!(again, (node, false));
+            }
+            keys.sort_unstable();
+            check_tree(container, &keys);
+            rb_tree_clear(container, NODE_SIZE);
         }
     }
 

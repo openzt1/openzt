@@ -37,13 +37,11 @@
 //! `root(header+4) == 0` and `leftmost(header+8) == rightmost(header+0xc) == header` (self-referencing
 //! sentinel, the same shape this codebase's other tree headers already use).
 //!
-//! [`find_or_insert_state_node`]'s insert-with-hint descent is the same shape `ztshow.rs`'s own
-//! `plan_pending_node_insert` already uses for a sibling tree - and matches the vanilla insert
+//! [`find_or_insert_state_node`]'s insert-with-hint descent matches the vanilla insert
 //! `ztshowscriptstate.rs`'s `create_show_script_state` ports (the inlined descent in
 //! `ZTShowScriptState_ZTShowScriptState.c`/`.asm`, which operates on this *exact* tree at
 //! `ZTShow+0x34`, confirming the header/node layout above independently). An unbalanced BST insert, not
-//! a real MSVC red-black insert, matching that sibling tree's own justification: every known reader of
-//! this tree only relies on the ordering invariant, never on a color/balance bit.
+//! a real MSVC red-black insert: nothing is recoloured or rotated.
 //!
 //! ## Allocator note - two different real allocators in play
 //! - **Tree/header nodes (`0x18` bytes each)**: vanilla's shared small-object freelist, head pointer at
@@ -149,9 +147,7 @@ pub(crate) fn collect_tree_nodes(node: u32, out: &mut Vec<u32>) {
 }
 
 /// Decision made by [`plan_state_node_insert`] for a given `(header, key)` pair - see that function's
-/// own doc comment. Same shape as `ztshow.rs`'s `PendingNodeInsertPlan`, plus a rightmost-cache flag on
-/// the right-insert arm since *this* header genuinely maintains one (unlike the pending-scripts header
-/// `ztshow.rs` found only has room for `self`/`root`/`leftmost`).
+/// own doc comment.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum StateNodeInsertPlan {
     /// An existing node with a matching key was found - its address.
@@ -167,7 +163,7 @@ pub(crate) enum StateNodeInsertPlan {
 }
 
 /// Pure decision half of [`find_or_insert_state_node`]'s BST walk - same lower-bound-then-candidate
-/// descent as `ztshow.rs`'s `find_script_state_node`/`plan_pending_node_insert`, matching the vanilla
+/// descent as `ztshow.rs`'s `find_script_state_node`, matching the vanilla
 /// insert `ztshowscriptstate.rs`'s `create_show_script_state` ports
 /// (`ZTShowScriptState_ZTShowScriptState.c`'s own inlined descent over this exact tree).
 pub(crate) fn plan_state_node_insert(header: u32, key: u32) -> StateNodeInsertPlan {

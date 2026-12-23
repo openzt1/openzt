@@ -315,20 +315,6 @@ fn populate_show_info(info: u32, keys: &[u32], units: &[u32], events: u32) {
         let state = crate::ztshow::state::find_or_insert_state_node(info + 0x38, key);
         save_to_memory(state + 0x14, 0x5000 + key);
     }
-    // The port's inserts leave the header's rightmost link alone; vanilla's copy computes it.
-    for tree in [info + 0x38, info + 0x44] {
-        let header = word(tree);
-        let root = word(header + 4);
-        if root != 0 {
-            for side in [0x8u32, 0xc] {
-                let mut node = root;
-                while word(node + side) != 0 {
-                    node = word(node + side);
-                }
-                save_to_memory(header + side, node);
-            }
-        }
-    }
     if !units.is_empty() {
         crate::vanilla_vector::construct_words(info + 0x50, units);
     }

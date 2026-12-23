@@ -32,7 +32,7 @@ const DEFAULT_SHOW_FREQUENCY: i32 = 0x5a;
 const EVENT_SIZE: i32 = 0x1c;
 
 /// The map constructor (`0x004cc976`) for the per-unit-type show scripts at `tree` (`{header, size, byte}`).
-fn construct_pending_script_tree(tree: u32, tag: u8) {
+pub(crate) fn construct_pending_script_tree(tree: u32, tag: u8) {
     save_to_memory(tree, 0u32);
     let header = vanilla_pool::allocate_small(PENDING_SCRIPT_NODE_SIZE);
     save_to_memory(tree, header);
