@@ -27,7 +27,7 @@ use crate::reimplementation_tests::NoopFailurePersistence;
 use crate::util::{get_from_memory, ZTBufferString, ZTString};
 use crate::ztmapview::BFTile;
 use crate::ztresearch::research_save_reimplementation::{self, live_support, SaveRecord};
-use crate::ztresearch::{predict_branch_progress, predict_update, ZTResearchBranch, ZTResearchEffectKind, ZTResearchMgr};
+use crate::ztresearch::{predict_branch_progress, predict_update, ZTResearchBranch, ZTResearchMgr};
 use glam::i32::IVec3;
 
 use super::ztmarketing::funding_level_case_strategy;
@@ -1102,12 +1102,10 @@ pub(crate) fn run_ztresearchmgr_set_effect_discount_test(failure_log: &mut Optio
     match runner.run(
         &(prop::collection::vec(effect_discount_branch_case_strategy(), 0..3), 0i32..=7i32, -50i32..150i32),
         |(cases, kind_raw, discount_pct)| {
-            let kind = ZTResearchEffectKind::try_from(kind_raw).expect("kind_raw generated in 0..=7, always a valid ZTResearchEffectKind");
-
             let real_target_cost_bits = {
                 let branches = effect_discount_generated_branches(&cases);
                 live_support::with_standalone_mgr(&branches, |mgr| {
-                    unsafe { ztresearchmgr::SET_EFFECT_DISCOUNT.original()((mgr as *mut ZTResearchMgr) as *const u32, kind_raw, discount_pct) };
+                    unsafe { ztresearchmgr::SET_EFFECT_DISCOUNT.vanilla()((mgr as *mut ZTResearchMgr) as *const u32, kind_raw, discount_pct) };
                     mgr.branches()
                         .flat_map(|b| b.categories())
                         .flat_map(|c| c.programs())
@@ -1119,7 +1117,7 @@ pub(crate) fn run_ztresearchmgr_set_effect_discount_test(failure_log: &mut Optio
             let reimpl_target_cost_bits = {
                 let branches = effect_discount_generated_branches(&cases);
                 live_support::with_standalone_mgr(&branches, |mgr| {
-                    mgr.set_effect_discount(kind, discount_pct);
+                    mgr.set_effect_discount(kind_raw, discount_pct);
                     mgr.branches()
                         .flat_map(|b| b.categories())
                         .flat_map(|c| c.programs())

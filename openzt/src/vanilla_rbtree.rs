@@ -26,7 +26,7 @@
 //! needs a running game.
 
 use crate::util::{get_from_memory, save_to_memory};
-use crate::vanilla_string::object_bytes;
+use crate::vanilla_string::{construct_range, free_buffer, object_bytes};
 #[cfg(not(test))]
 use openzt_detour::generated::poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE};
 
@@ -563,6 +563,54 @@ pub fn rb_string_map_find_or_insert(container: u32, key: &[u8], make_key: &dyn F
         save_to_memory(node + STRING_MAP_VALUE, 0u32);
     });
     (node, true)
+}
+
+/// A node of a `set<string>`: `0x1c` bytes with the key string (`{begin, end, capacity}`) at `+0x10`.
+pub const STRING_SET_NODE_SIZE: u32 = 0x1c;
+
+/// `set<string>::insert` (`0x00537d5f`) over the set at `container`: unless a node already spells `key`, a node from
+/// `PoolAlloc` takes a vanilla-allocated copy of it. Returns whether it was inserted.
+pub fn rb_string_set_insert(container: u32, key: &[u8]) -> bool {
+    if rb_string_map_find(container, key).is_some() {
+        return false;
+    }
+    let head: u32 = get_from_memory(container);
+    let mut parent = head;
+    let mut node = rb_parent(head);
+    while node != 0 {
+        parent = node;
+        node = if key < rb_string_key(node).as_slice() { rb_left(node) } else { rb_right(node) };
+    }
+    let go_left = parent == head || key < rb_string_key(parent).as_slice();
+    let first = key.as_ptr() as u32;
+    rb_insert_node_with(container, parent, STRING_SET_NODE_SIZE, go_left, |node| {
+        save_to_memory(node + 0x10, [0u32; 3]);
+        construct_range(node + 0x10, first, first + key.len() as u32);
+    });
+    true
+}
+
+/// `clear()` of the `set<string>` at `container`: each right subtree first, then the node's string and the node, then
+/// down the left spine (`0x005372e3`).
+pub fn rb_string_set_clear(container: u32) {
+    fn erase(mut node: u32) {
+        while node != 0 {
+            erase(rb_right(node));
+            let left = rb_left(node);
+            free_buffer(node + 0x10);
+            free_node(node, STRING_SET_NODE_SIZE);
+            node = left;
+        }
+    }
+    if get_from_memory::<u32>(container + 0x4) == 0 {
+        return;
+    }
+    let head: u32 = get_from_memory(container);
+    erase(rb_parent(head));
+    save_to_memory(head + 0x8, head);
+    save_to_memory(head + 0x4, 0u32);
+    save_to_memory(head + 0xc, head);
+    save_to_memory(container + 0x4, 0u32);
 }
 
 /// `std::set<ptr>::insert` over a vanilla-layout set whose `{head*, size}` pair lives at `container`

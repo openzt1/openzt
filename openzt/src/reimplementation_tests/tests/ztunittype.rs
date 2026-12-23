@@ -681,7 +681,7 @@ mod trick_list_recorder {
     }
 }
 
-fn start_recording_trick_list_updates() -> Result<(), String> {
+pub(super) fn start_recording_trick_list_updates() -> Result<(), String> {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     let mut result = Ok(());
     INSTALLED.call_once(|| {
@@ -696,13 +696,13 @@ fn start_recording_trick_list_updates() -> Result<(), String> {
     Ok(())
 }
 
-fn stop_recording_trick_list_updates() {
+pub(super) fn stop_recording_trick_list_updates() {
     TRICK_LIST_RECORDING.store(false, Ordering::SeqCst);
     *TRICK_LIST_THREAD.lock().unwrap() = None;
     TRICK_LIST_UPDATES.lock().unwrap().clear();
 }
 
-fn take_trick_list_updates() -> Vec<u32> {
+pub(super) fn take_trick_list_updates() -> Vec<u32> {
     std::mem::take(&mut *TRICK_LIST_UPDATES.lock().unwrap())
 }
 

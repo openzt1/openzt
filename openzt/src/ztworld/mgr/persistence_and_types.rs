@@ -23,7 +23,6 @@ use openzt_detour::generated::{
     ztanimaltype::LOAD_TYPE_MEMBERS as ZTANIMALTYPE_LOAD_TYPE_MEMBERS,
     ztawardmgr::{LOAD as ZTAWARDMGR_LOAD, SAVE as ZTAWARDMGR_SAVE},
     ztbuildingtype::LOAD_TYPE_MEMBERS as ZTBUILDINGTYPE_LOAD_TYPE_MEMBERS,
-    ztcheat::SAVE as ZTCHEAT_SAVE,
     ztfencetype::LOAD_TYPE_MEMBERS as ZTFENCETYPE_LOAD_TYPE_MEMBERS,
     ztfoodtype::LOAD_TYPE_MEMBERS as ZTFOODTYPE_LOAD_TYPE_MEMBERS,
     ztguesttype::LOAD_TYPE_MEMBERS as ZTGUESTTYPE_LOAD_TYPE_MEMBERS,
@@ -46,7 +45,6 @@ use openzt_detour::generated::{
     zttankwalltype::LOAD_TYPE_MEMBERS as ZTTANKWALLTYPE_LOAD_TYPE_MEMBERS,
     ztthoughtmgr::POPULATE_THOUGHTS as ZTTHOUGHTMGR_POPULATE_THOUGHTS,
     ztui_general::GET_MAPVIEW as ZTUI_GET_MAPVIEW,
-    ztcheat::LOAD as ZTCHEAT_LOAD,
     ztworldmgr::{
         CLEAR as ZTWORLDMGR_CLEAR, INIT_AFTER_LOAD as ZTWORLDMGR_INIT_AFTER_LOAD, INIT_BUILDING_MAP as ZTWORLDMGR_INIT_BUILDING_MAP,
         LOAD as ZTWORLDMGR_LOAD, LOAD_TYPES as ZTWORLDMGR_LOAD_TYPES, SAVE as ZTWORLDMGR_SAVE, TRANS_TO_VER2 as ZTWORLDMGR_TRANS_TO_VER2,
@@ -341,12 +339,6 @@ unsafe fn call_create_entity(entity_type: u32) -> u32 {
     let func_addr: u32 = get_from_memory(vtable + BFENTITYTYPE_VTABLE_CREATE_ENTITY);
     let f = unsafe { function_at::<unsafe extern "thiscall" fn(*const u32, u32) -> u32>(func_addr) };
     unsafe { f(entity_type as *const u32, 0) }
-}
-
-/// Calls `ZTCheat::load(file, version)` (`0x00594197`, cdecl, low-byte bool).
-#[inline]
-unsafe fn call_ztcheat_load(file: *const u32, version: u32) -> bool {
-    low_byte_bool(unsafe { ZTCHEAT_LOAD.original()(file as *const u8, version) })
 }
 
 /// Invokes the splash-screen progress callback at `DAT_00638140` if non-null.
@@ -675,7 +667,7 @@ impl ZTWorldMgr {
                 && call_vtable_1_u8(research_mgr, ZTRESEARCHMGR_VTABLE_SAVE, file)
                 && ZTAWARDMGR_SAVE.hooked()(award_mgr, file as *const i8)
                 && call_vtable_1_u8(marketing_mgr, ZTMARKETINGMGR_VTABLE_SAVE, file)
-                && ZTCHEAT_SAVE.hooked()(file as *const i8)
+                && crate::ztcheat::save(file as *const i8)
         };
 
         // Vanilla ALWAYS writes +0x208 (ms remainder) and +0x204 (play seconds), even if the chain failed.
@@ -786,7 +778,7 @@ impl ZTWorldMgr {
         }
 
         // Vanilla unconditionally calls ZTCheat::load before testing ok (ZTWorldMgr_load.asm .175).
-        let cheat_ok = unsafe { call_ztcheat_load(file, version) };
+        let cheat_ok = crate::ztcheat::load(file as *const u8, version);
         ok &= cheat_ok;
         if !ok {
             return false;

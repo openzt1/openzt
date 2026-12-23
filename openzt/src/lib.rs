@@ -248,6 +248,10 @@ mod gxlleanim;
 mod dx8sound;
 /// sound module reimplements the `SNDSound` handle, the sound manager's small methods and `SoundGroup::play`.
 mod sound;
+/// type_setters module reimplements the functions that change every matching entity type: the research effects.
+mod type_setters;
+/// ztcheat module reimplements vanilla's cheats (`ZTCheat`).
+mod ztcheat;
 #[cfg(feature = "perf-stats")]
 mod perf_stats;
 
@@ -534,6 +538,8 @@ mod zoo_init {
             gxlleanim::init();
             dx8sound::init();
             sound::init();
+            type_setters::init();
+            ztcheat::init();
             ztshow::init();
             ztguest::init();
             ambients::init();

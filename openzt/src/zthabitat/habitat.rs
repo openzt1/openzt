@@ -18,7 +18,6 @@ use openzt_detour::generated::{
         ztworldmgr::GET_STAFF_LIST as ZTWORLDMGR_GET_STAFF_LIST,
         ztshowmgr::{REGISTER_SHOW, UNREGISTER_SHOW},
         ztui_showpanel::SET_EXHIBIT,
-        ztcheat::RENAME_EXHIBIT as ZTCHEAT_RENAME_EXHIBIT,
         ztui_habitatinfo::REFILL_HABITAT_LIST as ZTUI_REFILL_HABITAT_LIST,
     };
 use getset::Getters;
@@ -5446,7 +5445,7 @@ impl ZTHabitat {
                 || unsafe { windows::Win32::Globalization::GetACP() },
             );
             if accepted {
-                unsafe { ZTCHEAT_RENAME_EXHIBIT.original()(self_addr, name_field, new_name_ptr as *const i8) };
+                crate::ztcheat::rename_exhibit(new_name_ptr);
                 if new_name_ptr != name_field {
                     self.assign_exhibit_name(src_begin, src_end);
                 }

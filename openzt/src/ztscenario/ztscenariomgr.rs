@@ -30,7 +30,6 @@ use openzt_detour::{
         standalone::{FCLOSE, FOPEN, OPERATOR_DELETE, OPERATOR_NEW},
         uicontrol::SET_ANIMATION,
         zoostatus::RESET_FINANCE_INFO,
-        ztcheat::START_OF_GAME,
         ztgamemgr::{ADD_CASH as GAME_MGR_ADD_CASH, OVERRIDE_NEW_GAME_DEFAULTS},
         ztmarketingmgr::{CLEAR_CONFIGURATIONS, LOAD_CONFIGURATIONS},
         ztresearchmgr::{CLEAR_BRANCHES, LOAD_BRANCHES},
@@ -606,7 +605,7 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
             function_at::<unsafe extern "thiscall" fn(u32, u32) -> u32>(vanilla_address::UI_LOAD)(ui_mgr() as u32, layouts);
         }
         multi_trigger(config, section, key);
-        START_OF_GAME.hooked()();
+        crate::ztcheat::start_of_game();
     }
 
     let mut ambients = PoolVec::four_byte_elements();

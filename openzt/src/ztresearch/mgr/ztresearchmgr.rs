@@ -5,7 +5,7 @@ use openzt_detour::generated::{standalone, ztresearchmgr};
 use crate::globals::get_module_base;
 use crate::util::{get_from_memory, ref_from_memory, ZTArray};
 use crate::write_live;
-use crate::ztresearch::models::{ZTResearchBranch, ZTResearchCategory, ZTResearchEffectKind, ZTResearchProgram};
+use crate::ztresearch::models::{ZTResearchBranch, ZTResearchCategory, ZTResearchProgram};
 
 /// The global research manager, one per game. Confirmed size `0x18` bytes (`openzt-detour/src/structs.rs`).
 #[derive(Debug)]
@@ -219,11 +219,11 @@ impl ZTResearchMgr {
     }
 
     /// Reimplementation of `OOAnalyzer::ZTResearchMgr::setEffectDiscount`: applies a percentage
-    /// discount to the `target_cost` of every program whose effect kind matches `kind`.
-    pub fn set_effect_discount(&self, kind: ZTResearchEffectKind, discount_pct: i32) {
+    /// discount to the `target_cost` of every program whose effect kind is `effect_kind`.
+    pub fn set_effect_discount(&self, effect_kind: i32, discount_pct: i32) {
         for program in self.branches().flat_map(|b| b.categories()).flat_map(|c| c.programs()) {
-            if program.effect_kind_raw == kind as i32 {
-                write_live!(program, target_cost, (100 - discount_pct) as f32 * program.target_cost * 0.01);
+            if program.effect_kind_raw == effect_kind {
+                write_live!(program, target_cost, 100i32.wrapping_sub(discount_pct) as f32 * program.target_cost * 0.01);
             }
         }
     }

@@ -49,6 +49,7 @@ pub(crate) mod std_trees;
 pub(crate) mod std_vectors;
 pub(crate) mod sound;
 pub(crate) mod sound_mixer;
+pub(crate) mod ztcheat;
 mod std_vectors_megatile;
 pub(crate) mod bfworldmgr;
 pub(crate) mod bfpathfinder;

@@ -234,6 +234,8 @@ pub fn init() {
         crate::gxlleanim::init();
         crate::dx8sound::init();
         crate::sound::init();
+        crate::type_setters::init();
+        crate::ztcheat::init();
         crate::ztshowscriptmgr::init();
         crate::ztshow::init();
         crate::ztshowstate::init();

@@ -142,7 +142,7 @@ pub unsafe fn convert_constant_param(name: *const c_void, entity: u32) -> Option
 /// dispatches the world manager's own `removeEntity(entity, true)`. Returns `false` if there is no world.
 pub unsafe fn remove_entity(entity: u32) -> bool {
     let world = globals().ztworldmgr_ptr() as u32;
-    unsafe { ZTCHEAT_ENTITY_REMOVED.original()(entity as i32) };
+    crate::ztcheat::entity_removed(entity);
     if world == 0 {
         return false;
     }

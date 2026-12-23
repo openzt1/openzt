@@ -19,6 +19,7 @@ use crate::{
     bfconfigfile::BFConfigFile,
     globals::get_module_base,
     string_registry::load_string_by_id,
+    type_setters,
     util::{get_from_memory, ref_from_memory, ZTArray, ZTBufferString, ZTString},
     write_live,
 };
@@ -199,7 +200,7 @@ struct LiveResearchEffects;
 
 impl ResearchEffects for LiveResearchEffects {
     fn set_avail(&mut self, target_id: i32, avail: bool) {
-        unsafe { standalone::SET_AVAIL.original()(target_id, avail as u32) }
+        type_setters::set_available(target_id, u32::from(avail));
     }
 
     fn set_building_upgrade(&mut self, program: &ZTResearchProgram, install: bool) -> bool {
@@ -217,55 +218,27 @@ impl ResearchEffects for LiveResearchEffects {
     }
 
     fn set_entity_characteristic(&mut self, program: &ZTResearchProgram) -> bool {
-        unsafe {
-            standalone::SET_ENTITY_CHARACTERISTIC.original()(
-                program.target_id,
-                program.effect_param_0,
-                program.effect_param_1,
-                program.effect_param_2 as u8,
-            )
-        }
+        type_setters::set_entity_characteristic(program.target_id, program.effect_param_0, program.effect_param_1, program.effect_param_2)
     }
 
     fn set_genus_characteristic(&mut self, program: &ZTResearchProgram) -> bool {
-        unsafe {
-            standalone::SET_GENUS_CHARACTERISTIC.original()(
-                program.target_id,
-                program.effect_param_0,
-                program.effect_param_1,
-                program.effect_param_2 as i8,
-            )
-        }
+        type_setters::set_genus_characteristic(program.target_id, program.effect_param_0, program.effect_param_1, program.effect_param_2)
     }
 
     fn set_family_characteristic(&mut self, program: &ZTResearchProgram) -> bool {
-        unsafe {
-            standalone::SET_FAMILY_CHARACTERISTIC.original()(
-                program.target_id,
-                program.effect_param_0,
-                program.effect_param_1,
-                program.effect_param_2 as i8,
-            )
-        }
+        type_setters::set_family_characteristic(program.target_id, program.effect_param_0, program.effect_param_1, program.effect_param_2)
     }
 
     fn set_food_characteristic(&mut self, program: &ZTResearchProgram) -> bool {
-        unsafe {
-            standalone::SET_FOOD_CHARACTERISTIC.original()(
-                program.target_id,
-                program.effect_param_0,
-                program.effect_param_1,
-                program.effect_param_2 as u32,
-            )
-        }
+        type_setters::set_food_characteristic(program.target_id, program.effect_param_0, program.effect_param_1, program.effect_param_2)
     }
 
     fn set_trick_available(&mut self, program: &ZTResearchProgram) -> bool {
-        unsafe { standalone::SET_TRICK_AVAILABLE.original()(program.target_id, program.effect_param_0 as u32) }
+        type_setters::set_trick_available(program.target_id, program.effect_param_0 as u32)
     }
 
     fn set_effect_discount(&mut self, program: &ZTResearchProgram) -> bool {
-        unsafe { standalone::SET_EFFECT_DISCOUNT.original()(program.target_id, program.effect_param_0, program.effect_param_1, program.effect_param_2) }
+        type_setters::set_effect_discount(program.target_id, program.effect_param_0, program.effect_param_1, program.effect_param_2)
     }
 
     fn add_completed_research(&mut self, program_ptr: *mut ZTResearchProgram) {
