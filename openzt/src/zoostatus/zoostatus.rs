@@ -32,7 +32,7 @@ use openzt_detour::generated::{
     bfinternat::{GET_MONEY_TEXT_0, SET_MONEY_TEXT_1},
     bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1, GET_ELEMENT_0},
     standalone::{DEALLOCATE, GET_OLD_DATE, WRITE_BYTES_TO_FILE},
-    zoostatus::{F_CREATE_GUEST, FINANCE_CHECKS},
+    zoostatus::FINANCE_CHECKS,
 };
 use openzt_configparser::ini::Ini;
 use tracing::error;
@@ -40,13 +40,36 @@ use glam::i32::IVec3;
 
 use crate::{
     globals::{get_module_base, globals},
+    pool_vec::PoolVec,
     ui_leaves,
-    util::{get_from_memory, ref_from_memory, save_to_memory, write_live_ptr},
+    util::{get_from_memory, ref_from_memory, save_to_memory, virtual_method, write_live_ptr},
     vanilla_string::VanillaString,
     write_live,
     zthabitatmgr::ZTHabitat,
     vanilla_vector::VanillaFloatVector,
 };
+
+/// What `fCreateGuest` reads outside `ZooStatus`: the world manager's embedded map and its virtual methods, the map's
+/// size, a tile's position and flags, and the new guest's fields.
+const WORLD_MAP: u32 = 0x8;
+const WORLD_FIND_TYPES_SLOT: u32 = 0x14;
+const WORLD_ADD_ENTITY_SLOT: u32 = 0x18;
+const MAP_SIZE_X: u32 = 0x2c;
+const MAP_SIZE_Y: u32 = 0x30;
+const TILE_POSITION: u32 = 0x34;
+const TILE_FLAGS: u32 = 0x83;
+const TILE_GUESTS_ARRIVE: u8 = 0x8;
+const TILE_CENTRE: i32 = 0x20;
+const TYPE_CREATE_SLOT: u32 = 0x24;
+const ENTITY_SCREEN_POSITION: u32 = 0xb4;
+const GUEST_IS_CHILD: u32 = 0x324;
+const GAME_MGR_ZOO_STATUS: u32 = 0x10;
+/// The float at `0x630d54`.
+const CHILD_PRICE_FACTOR: f32 = 0.5;
+/// The arrival counts `fCreateGuest` keeps beside the ones `increaseAdmissions` writes.
+const MONTHLY_ARRIVALS: u32 = 0x630;
+const YEARLY_ARRIVALS: u32 = 0xf44;
+const TOTAL_ARRIVALS: u32 = 0x113c;
 
 /// Vanilla-layout-compatible view of `ZooStatus`, embedded inline inside `ZTGameMgr` at `+0x10`. Pure
 /// scalars and fixed-size arrays - no STL containers, see the module doc comment.
@@ -630,8 +653,8 @@ pub(crate) fn describe_calculate_sums_fixture() -> String {
 /// boundary, not laziness:
 /// - **Guest/animal/building *presence*, and non-blank map tiles** can't be fabricated by a memory
 ///   write - creating a new entity needs `ZTWorldMgr`'s entity-creation path, which is the exact
-///   cross-allocator/freelist hazard [`ZooStatus::f_create_guest`]'s/`financeChecks`'s own doc comments
-///   already track as unsafe to do from Rust today (see `zoostatus-implementation-plan.md`'s "Open
+///   cross-allocator/freelist hazard `financeChecks`'s own doc comment
+///   already tracks as unsafe to do from Rust today (see `zoostatus-implementation-plan.md`'s "Open
 ///   risks"). If the checklist reports these missing, place more of that entity type in-game before
 ///   saving - there's no safe shortcut here.
 /// - **The research completion mix** is left alone here too, even though no entity creation is
@@ -1190,8 +1213,7 @@ impl ZooStatus {
     /// `ZooStatus_increaseAdmissionsIncome.asm` (read in full): the "income" sign pattern (own **and**
     /// shared slots both `+= amount`, like [`Self::increase_donations`]/[`Self::increase_endowment`]) -
     /// own monthly `0x240`, yearly `0x8b4`, flat `0x10e8`; shared monthly/yearly/flat
-    /// `0x3f0`/`0xb84`/`0x110c`. Called from `fCreateGuest`, which stays a vanilla call-through (see
-    /// [`Self::update`]'s doc comment) - this method itself has no native caller yet, only its own detour.
+    /// `0x3f0`/`0xb84`/`0x110c`. Called from [`Self::create_guest`].
     pub fn increase_admissions_income(&self, amount: f32) {
         self.accumulate(0x240, 0x3f0, 0x8b4, 0xb84, 0x10e8, 0x110c, amount, 1.0);
     }
@@ -1412,10 +1434,8 @@ impl ZooStatus {
     /// `WARNING: Removing unreachable block`/`Possible PIC construction... Changing call to branch` notes
     /// confirm Ghidra corrected a real analysis mistake, not just re-formatted the same logic). This
     /// resolves the ambiguity this plan previously flagged and lets `newguestChecks` join the fully-native
-    /// tier alongside `message_checks`/`rating_checks` - only [`F_CREATE_GUEST`] stays a
-    /// call-through, for the reason given in [`Self::update`]'s doc comment (cross-allocator freelist
-    /// hazard). `fZooMessage` itself (reached via [`Self::admission_message`])
-    /// is now native too - see [`f_zoo_message`].
+    /// tier alongside `message_checks`/`rating_checks`. `fZooMessage` itself (reached via [`Self::admission_message`])
+    /// is native too - see [`f_zoo_message`].
     ///
     /// 1. Resets [`Self::newguest_check_elapsed`] (this check's own interval accumulator, matching
     ///    [`Self::message_checks`]/[`Self::rating_checks`]'s analogous resets).
@@ -1449,17 +1469,14 @@ impl ZooStatus {
     ///    | 3 | `mult[1]` | `mult[2]` | `mult[3]` | `mult[3]`, **shows message** |
     ///    | 4 | `mult[1]` | `mult[3]`, **shows message** | `mult[4]`, **shows message** | `mult[4]`, **shows message** |
     ///
-    /// 6. Rolls [`Self::f_chance`] with the selected multiplier; on success, calls real vanilla
-    ///    [`F_CREATE_GUEST`] (a genuine cross-allocator/freelist hazard - see [`Self::update`]'s doc
-    ///    comment for why that one specific real dependency stays a call-through even though the
-    ///    surrounding dispatch logic is now native), then - only for the table's marked cells -
-    ///    [`Self::admission_message`] with string id `0x2721`.
+    /// 6. Rolls [`Self::f_chance`] with the selected multiplier; on success, [`Self::create_guest`], then - only for the
+    ///    table's marked cells - [`Self::admission_message`] with string id `0x2721`.
     ///
     /// The tier-bucketing and band/tier dispatch are pulled out into the two pure functions below
     /// ([`Self::price_tier`]/[`Self::newguest_dispatch`]) purely so they're unit-testable without live
     /// game state - `newguest_checks` itself can't get a `#[cfg(test)]` unit test (it reads
-    /// `GLOBAL_ZTHabitatMgr`/`GLOBAL_ZTMarketingMgr`/the live escaped-animal list and calls real vanilla
-    /// [`F_CREATE_GUEST`]), but the actual decision logic this stage's own re-derivation
+    /// `GLOBAL_ZTHabitatMgr`/`GLOBAL_ZTMarketingMgr`/the live escaped-animal list and adds a guest to the world),
+    /// but the actual decision logic this stage's own re-derivation
     /// pass exists to get right can be, and is, covered directly.
     pub fn newguest_checks(&self) {
         write_live!(self, newguest_check_elapsed, 0);
@@ -1512,10 +1529,90 @@ impl ZooStatus {
         if !Self::f_chance(chance_param) {
             return;
         }
-        unsafe { F_CREATE_GUEST.original()(self as *const Self as *const u32) };
+        self.create_guest();
         if show_message {
             self.admission_message(0x2721 as *const u32, 0);
         }
+    }
+
+    /// `ZooStatus::fCreateGuest` (`0x004f6e3c`): unless the zoo is at `max_guests`, a guest of a random guest type
+    /// arrives on the entrance tile, or without one on a random tile flagged for arrivals, and pays admission (half
+    /// price for a child). Then `ZTCheat::guestEnters` runs. Nothing happens without an arrival tile or a guest type.
+    pub fn create_guest(&self) {
+        if self.guest_tile_count >= self.max_guests {
+            return;
+        }
+        let base = get_module_base("zoo.exe") as u32;
+        let world = globals().ztworldmgr_ptr() as u32;
+        let map = world + WORLD_MAP;
+        let (size_x, size_y): (i32, i32) = (get_from_memory(map + MAP_SIZE_X), get_from_memory(map + MAP_SIZE_Y));
+
+        let mut tiles = Vec::new();
+        let entrance = globals().zthabitatmgr().get_zoo_entrance_tile_ptr();
+        if entrance != 0 && get_from_memory::<[u32; 2]>(entrance + TILE_POSITION) != [0, 0] {
+            tiles.push(entrance);
+        }
+        if tiles.is_empty() {
+            for x in 0..size_x {
+                for y in 0..size_y {
+                    let tile = crate::bfmap::get_tile_at(map, x, y);
+                    if tile != 0 && get_from_memory::<u8>(tile + TILE_FLAGS) & TILE_GUESTS_ARRIVE != 0 {
+                        tiles.push(tile);
+                    }
+                }
+            }
+        }
+        if tiles.is_empty() {
+            return;
+        }
+
+        type FindTypes = unsafe extern "thiscall" fn(u32, *mut [u32; 3], u32, u32, u32) -> *const [u32; 3];
+        let find_types: FindTypes = unsafe { virtual_method(world, WORLD_FIND_TYPES_SLOT) };
+        let mut types = PoolVec::four_byte_elements();
+        unsafe { find_types(world, types.out_pointer(), base + crate::ztguest::GUEST_TYPE_TAG_RVA, 0, 0) };
+        if types.is_empty() {
+            return;
+        }
+        let type_count = (types.end() - types.begin()) / 4;
+        let guest_type: u32 = get_from_memory(types.begin() + (crate::game_rand::next() % type_count) * 4);
+        let create: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(guest_type, TYPE_CREATE_SLOT) };
+        let guest = unsafe { create(guest_type, 0) };
+        if guest == 0 {
+            return;
+        }
+
+        let tile = tiles[crate::game_rand::next() as usize % tiles.len()];
+        let position = globals()
+            .ztworldmgr()
+            .tile_to_world(get_from_memory::<IVec3>(tile + TILE_POSITION), IVec3::new(TILE_CENTRE, TILE_CENTRE, 0));
+        let on_screen = crate::bfmap::world_to_virtual(map, position.to_array());
+        save_to_memory(guest + ENTITY_SCREEN_POSITION, on_screen);
+        unsafe { crate::bfentity::orientation::set_world_pos(guest, &position as *const IVec3 as u32) };
+        let add_entity: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(world, WORLD_ADD_ENTITY_SLOT) };
+        unsafe { add_entity(world, guest) };
+
+        let game_mgr = globals().ztgamemgr();
+        // Single-precision products in vanilla's order, as the game's x87 precision rounds them.
+        let price = if get_from_memory::<u32>(guest + GUEST_IS_CHILD) == 1 {
+            self.admission_price * CHILD_PRICE_FACTOR
+        } else {
+            self.admission_price
+        };
+        let amount = price * self.admission_income_multiplier;
+        let zoo_status = globals().ztgamemgr_ptr() as u32 + GAME_MGR_ZOO_STATUS;
+        unsafe { ref_from_memory::<ZooStatus>(zoo_status as *const u32) }.increase_admissions_income(amount);
+        game_mgr.add_cash(amount);
+        self.increase_admissions(1);
+
+        let this = self as *const Self as u32;
+        for address in [
+            this + MONTHLY_ARRIVALS + self.current_month_index as u32 * 4,
+            this + YEARLY_ARRIVALS + self.current_year_index as u32 * 4,
+            this + TOTAL_ARRIVALS,
+        ] {
+            save_to_memory(address, get_from_memory::<f32>(address) + 1.0);
+        }
+        crate::ztcheat::guest_enters();
     }
 
     /// `ZooStatus::fChance` (`0x004244ab`): whether a draw from the game's `rand` stream, taken modulo 100, falls below
@@ -2160,7 +2257,7 @@ impl ZooStatus {
     ///    by `delta`, comparing each against its own configured interval
     ///    ([`Self::rating_check_interval`]/[`Self::message_check_interval`]/
     ///    [`Self::newguest_check_interval`]) to decide
-    ///    whether [`Self::rating_checks`]/[`Self::message_checks`]/vanilla `newguestChecks` should run
+    ///    whether [`Self::rating_checks`]/[`Self::message_checks`]/[`Self::newguest_checks`] should run
     ///    this tick - [`Self::rating_checks`]'s own trigger is additionally OR'd with
     ///    [`Self::finance_check_pending`] (read *before* `financeChecks` would clear it later in this same
     ///    call, matching vanilla's own read-before-call ordering).
@@ -2169,7 +2266,7 @@ impl ZooStatus {
     ///    rationale `ztgamemgr.rs`'s own `update`/`update_sim` use for their embedded reimplemented
     ///    sub-objects).
     /// 3. Dispatches the three interval checks (native [`Self::rating_checks`]/[`Self::message_checks`],
-    ///    real vanilla `newguestChecks` call-through - see below), then real vanilla `financeChecks` if
+    ///    [`Self::newguest_checks`]), then real vanilla `financeChecks` if
     ///    [`Self::finance_check_pending`] is set, then a donation roll ([`Self::f_chance`], then
     ///    [`Self::f_grant_donation`]) gated on the live budget being below
     ///    [`raw_globals::DONATION_CASH_THRESHOLD_RVA`].
@@ -2181,21 +2278,11 @@ impl ZooStatus {
     /// ambiguity, see [`Self::newguest_checks`]'s own doc comment; `fZooMessage` and `fGrantDonation`
     /// unblocked once `GLOBAL_BFUIMgr`'s address was resolved and, for `fGrantDonation`, once a further
     /// regen resolved `FUN_0040f103` as `msvc_std::RAND` - see [`Self::f_grant_donation`]'s own doc
-    /// comment for both). `financeChecks` and [`Self::newguest_checks`]'s own `fCreateGuest` call share the
-    /// exact risk profile `ztgamemgr.rs`'s own `removedZooDoo` attempt already hit and explicitly backed
-    /// out from (see that module's doc comment) - **a real, tracked follow-up, not a dead end**: once
-    /// `ZTWorldMgr`'s building list/`ZTBuilding` (for `financeChecks`) or `ZTWorldMgr`'s entity-creation
-    /// path (for `fCreateGuest`) are themselves reimplemented and this codebase genuinely owns those
-    /// structures/freelists, both become safe to port - see `zoostatus-implementation-plan.md`'s "Open
-    /// risks" section for the tracked entry. `financeChecks` walks `ZTWorldMgr::getBuildingList`'s
-    /// freelist-backed building list via a real vanilla `std::string` tag construction, exactly the
-    /// pattern that made `removedZooDoo` "too much unverified surface for a single pass"; `fCreateGuest`
-    /// builds a scratch tile-search buffer through the same small-object freelist
-    /// (`&DAT_00638000`-indexed) `removedZooDoo` got stuck on, then live-spawns a new guest entity via an
-    /// un-ported vtable "create instance" call into `ZTWorldMgr`. Calling `financeChecks` through its
-    /// real, un-detoured address against this live, vanilla-layout-compatible struct is always safe (same
-    /// call-through convention as `override`/`save`/`load`'s migration paths elsewhere in this module) -
-    /// this is a documented, deliberate deferral, not an oversight.
+    /// comment for both). `financeChecks` walks `ZTWorldMgr::getBuildingList`'s freelist-backed building list via a real
+    /// vanilla `std::string` tag construction, the pattern that made `removedZooDoo` "too much unverified surface for a
+    /// single pass". Calling `financeChecks` through its real, un-detoured address against this live,
+    /// vanilla-layout-compatible struct is always safe (same call-through convention as `override`/`save`/`load`'s
+    /// migration paths elsewhere in this module) - this is a documented, deliberate deferral, not an oversight.
     pub fn update(&self, delta: i32) {
         let this_ptr = self as *const Self as *const u32;
 

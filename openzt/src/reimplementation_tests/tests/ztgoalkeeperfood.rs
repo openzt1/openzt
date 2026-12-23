@@ -5,6 +5,7 @@
 //! standalone fixtures with recording vtables, fake map/habitat/world/game managers, and RAII test intercepts,
 //! comparing return values, call logs, and memory state across all 16 entries.
 
+use crate::ztscenerysubtypes::live_support::food_override;
 use crate::ztstaff::live_support::invalid_tile_override;
 use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use std::sync::{Mutex, MutexGuard};
@@ -12,7 +13,6 @@ use std::sync::{Mutex, MutexGuard};
 use openzt_detour::{
     generated::{
         standalone::OPERATOR_NEW,
-        ztfoodtype::{CREATE as ZTFOODTYPE_CREATE, GET_FOOD_TYPE as ZTFOODTYPE_GET_FOOD_TYPE},
         ztgoalkeeperfood::{
             COMPLETE as KEEPER_FOOD_COMPLETE, CONSTRUCTOR as KEEPER_FOOD_CONSTRUCTOR, DECIDE as KEEPER_FOOD_DECIDE,
             GET_TYPE as KEEPER_FOOD_GET_TYPE, INIT as KEEPER_FOOD_INIT,
@@ -329,16 +329,16 @@ fn hook_changed_food_value(_food: u32) -> bool {
     true
 }
 
-unsafe extern "cdecl" fn detour_get_food_type(cat: i32) -> *const u32 {
+fn hook_get_food_type(cat: i32) -> u32 {
     let res = with_state(|s| s.food_type_lookup);
     log(format!("foodType::getFoodType({cat})->non_null={}", res != 0));
-    res as *const u32
+    res
 }
 
-unsafe extern "cdecl" fn detour_food_create(cat: i32) -> *const u32 {
+fn hook_food_create(cat: i32) -> u32 {
     let res = with_state(|s| s.food_create_result);
     log(format!("foodType::create({cat})->non_null={}", res != 0));
-    res as *const u32
+    res
 }
 
 fn hook_add_invalid_tile(_staff: u32, tile: u32) -> bool {
@@ -366,8 +366,6 @@ struct TestEnv {
     _world_installed: GlobalOverride,
     _game_installed: GlobalOverride,
     _lcg_saved: u32,
-    _d_get_food_type: GenericDetour<unsafe extern "cdecl" fn(i32) -> *const u32>,
-    _d_food_create: GenericDetour<unsafe extern "cdecl" fn(i32) -> *const u32>,
     _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
     world_mgr: FakeObject<class::ZtWorldMgr>,
     world_vt: Box<[u32; 16]>,
@@ -417,16 +415,8 @@ impl TestEnv {
         *set_bs_override::HOOK.lock().unwrap() = Some(hook_set_bs_new);
         *CHANGED_FOOD_VALUE_OVERRIDE.lock().unwrap() = Some(hook_changed_food_value);
 
-        let d_get_food_type = unsafe {
-            let d = GenericDetour::new(ZTFOODTYPE_GET_FOOD_TYPE.original(), detour_get_food_type).unwrap();
-            d.enable().unwrap();
-            d
-        };
-        let d_food_create = unsafe {
-            let d = GenericDetour::new(ZTFOODTYPE_CREATE.original(), detour_food_create).unwrap();
-            d.enable().unwrap();
-            d
-        };
+        *food_override::GET.lock().unwrap() = Some(hook_get_food_type);
+        *food_override::CREATE.lock().unwrap() = Some(hook_food_create);
         *invalid_tile_override::HOOK.lock().unwrap() = Some(hook_add_invalid_tile);
         let d_format_double = unsafe {
             let d = GenericDetour::new(UI_FORMAT_DOUBLE_ARG.original(), detour_format_double_arg).unwrap();
@@ -438,8 +428,6 @@ impl TestEnv {
             _world_installed: world_installed,
             _game_installed: game_installed,
             _lcg_saved: lcg_saved,
-            _d_get_food_type: d_get_food_type,
-            _d_food_create: d_food_create,
             _d_format_double: d_format_double,
             world_mgr,
             world_vt,
@@ -466,8 +454,8 @@ impl TestEnv {
 
 impl Drop for TestEnv {
     fn drop(&mut self) {
-        let _ = unsafe { self._d_get_food_type.disable() };
-        let _ = unsafe { self._d_food_create.disable() };
+        *food_override::GET.lock().unwrap() = None;
+        *food_override::CREATE.lock().unwrap() = None;
         *invalid_tile_override::HOOK.lock().unwrap() = None;
         let _ = unsafe { self._d_format_double.disable() };
         *CHANGED_FOOD_VALUE_OVERRIDE.lock().unwrap() = None;

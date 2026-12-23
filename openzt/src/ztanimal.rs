@@ -48,7 +48,7 @@ use openzt_detour::generated::{
     bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
     bfmap::TILE_TO_WORLD as BFMAP_TILE_TO_WORLD,
     ztanimal::{
-        COMPARE_LT, GET_IDLE_ANIM_SYMBOL, GET_MOVE_ANIM, GET_ONLY_SWIMS, GET_PATH_TO_TARGET, IS_ON_GRASS,
+        CONSTRUCTOR, COMPARE_LT, GET_IDLE_ANIM_SYMBOL, GET_MOVE_ANIM, GET_ONLY_SWIMS, GET_PATH_TO_TARGET, IS_ON_GRASS,
         BREAK_ESCAPE_FENCE, FIND_PREY, GET_TERRAIN_COST, INVALIDATE_TARGET, SET_REACHED_ESCAPE_DESTINATION_TILE, SET_REACHED_ESCAPE_TILE,
         SET_REACHED_ESCAPE_TRANSITION_TILE, STOP_EVERYTHING, TILE_FILTER, FENCES_OK, EVALUATE_ESCAPE, PICK_RANDOM_DEST, GET_FEEDING_PATH,
         SET_FOOD, SET_KEEPER_ARRIVES, FACE_TOWARD_FOOD, REMOVE_FOOD_TARGET_FOR_ALL, F_REDUCE_FOOD, F_REMOVE_ANIMAL, DROP_TEST_FENCE_CHANCE, ADD_CHANGES,
@@ -103,6 +103,25 @@ pub const ANIMAL_SIZE: u32 = 0x3b8;
 
 /// Vtable address of `ZTAnimal` (`0x0062ff54`) as an RVA from the `zoo.exe` base.
 pub const ANIMAL_VTABLE_RVA: u32 = 0x0022_ff54;
+
+/// `ZTAnimal::ZTAnimal` (`0x00453cc6`): `ZTUnit`'s constructor, then the animal's vector, its two name strings and
+/// its last three words. Returns `this`.
+///
+/// # Safety
+/// `this` addresses [`ANIMAL_SIZE`] writable bytes that hold no live animal.
+pub unsafe fn construct(this: u32, entity_type: u32) -> u32 {
+    ZTUnit(this).construct(entity_type);
+    save_to_memory(this + 0x260, [0u32; 3]);
+    for string in [this + 0x26c, this + 0x278] {
+        save_to_memory(string, [0u32; 3]);
+        vanilla_string::construct_buffer(string, 8);
+        save_to_memory(get_from_memory::<u32>(string + 4), 0u8);
+    }
+    save_to_memory(this + 0x384, 0u32);
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + ANIMAL_VTABLE_RVA);
+    save_to_memory(this + 0x388, [0u32; 2]);
+    this
+}
 
 /// Class tag (RVA) the entity type's `isCastClass` takes to test for an animal type (`CAST_ZTAnimal`).
 pub const ANIMAL_TYPE_TAG_RVA: u32 = 0x0023_8690;
@@ -6848,6 +6867,11 @@ impl ZTAnimal {
 #[detour_mod]
 mod animal_detours {
     use super::*;
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor(this: *const u32, entity_type: u32) -> *const u32 {
+        unsafe { construct(this as u32, entity_type) as *const u32 }
+    }
 
     #[detour(UPDATE_GOALS)]
     unsafe extern "thiscall" fn update_goals(this: *const u32) {

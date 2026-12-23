@@ -99,7 +99,7 @@ pub(super) fn live_animals() -> Vec<u32> {
 pub(super) fn build_animal(entity_type: u32) -> ZTAnimal {
     let memory = unsafe { OPERATOR_NEW.original()(ANIMAL_SIZE) } as u32;
     unsafe { std::ptr::write_bytes(memory as *mut u8, 0, ANIMAL_SIZE as usize) };
-    unsafe { ZTANIMAL_CONSTRUCTOR.original()(memory as *const u32, entity_type) };
+    unsafe { ZTANIMAL_CONSTRUCTOR.vanilla()(memory as *const u32, entity_type) };
     ZTAnimal(memory)
 }
 

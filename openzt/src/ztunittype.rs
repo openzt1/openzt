@@ -5,7 +5,7 @@
 //! Detoured so far: the eleven one-line readers and class tests (`getNameID`, `getHelpID`, `getSwims`, `getSurface`,
 //! `getUnderwater`, `getOnlyUnderwater`, `isAmphibious`, `getPurchaseCost`, `getSoundRoot`, `isClass`, `isCastClass`),
 //! the three lazy type-id caches (`getDirtType`, `getDinoDirtType`, `getTrashType`), the trick lookups (`getTrick`,
-//! `setTrickAvailable`, `getShowItem`) and the lifecycle (`ZTUnitType::ZTUnitType`, both destructors, `loadData`,
+//! `setTrickAvailable`, `getShowItem`), `setIdleAnimation` and the lifecycle (`ZTUnitType::ZTUnitType`, both destructors, `loadData`,
 //! `createEntity`). Every other entry still runs vanilla. Each reader is at least 7 bytes in vanilla, so retour can patch it.
 //!
 //! The constructor builds the two image-name strings and the trick list's head node through vanilla's own constructor and
@@ -52,7 +52,7 @@ use openzt_detour::generated::ztunit::CONSTRUCTOR as ZTUNIT_CONSTRUCTOR;
 use openzt_detour::generated::ztunittype::{
     CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST,
     GET_SHOW_ITEM, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_TRASH_TYPE, GET_TRICK, GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS, LOAD_DATA,
-    SET_TRICK_AVAILABLE,
+    SET_IDLE_ANIMATION, SET_TRICK_AVAILABLE,
 };
 use openzt_detour_macro::detour_mod;
 use std::ffi::c_void;
@@ -62,11 +62,11 @@ use tracing::error;
 
 use crate::bfentitytype::ZTUnitType;
 use crate::bfunittype::{
-    bfunittype_offsets, construct as bfunit_construct, get_sound_root as bfunit_get_sound_root, is_cast_class as bfunit_is_cast_class, is_class as bfunit_is_class,
+    bfunittype_offsets, construct as bfunit_construct, set_idle_animation as bfunit_set_idle_animation, get_sound_root as bfunit_get_sound_root, is_cast_class as bfunit_is_cast_class, is_class as bfunit_is_class,
 };
 use crate::globals::{get_module_base, globals};
 use crate::pool_vec::PoolVec;
-use crate::util::{get_from_memory, save_to_memory, virtual_method};
+use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::VanillaString;
 use crate::ztunit::UNIT_SIZE;
 
@@ -407,6 +407,18 @@ pub(crate) unsafe fn create_entity(this: u32) -> u32 {
     unsafe { ZTUNIT_CONSTRUCTOR.hooked()(memory as *const u32, this) as u32 }
 }
 
+/// The type's vtable slot `setIdleAnimationWater`.
+const VTABLE_SET_IDLE_ANIMATION_WATER: u32 = 0xd0;
+
+/// `ZTUnitType::setIdleAnimation` (`0x4b54ea`): `BFUnitType`'s step, then the water step through the type's vtable.
+/// Both always run; the answer is the AND of their low bytes.
+pub(crate) unsafe fn set_idle_animation(this: u32) -> bool {
+    let base = unsafe { bfunit_set_idle_animation(this) };
+    let set_water: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(this, VTABLE_SET_IDLE_ANIMATION_WATER) };
+    let water = low_byte_bool(unsafe { set_water(this) });
+    base & water
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -497,6 +509,11 @@ mod detours {
         get_trick(this as u32, id) as *const u32
     }
 
+    #[detour(SET_IDLE_ANIMATION)]
+    unsafe extern "thiscall" fn set_idle_animation_detour(this: *const u32) -> u32 {
+        unsafe { set_idle_animation(this as u32) as u32 }
+    }
+
     #[detour(SET_TRICK_AVAILABLE)]
     unsafe extern "thiscall" fn set_trick_available_detour(this: *const u32, id: u32, available: bool) {
         unsafe { set_trick_available(this as u32, id, available) }
@@ -575,6 +592,9 @@ mod detours {
         }
         pub(crate) fn get_trick(this: u32, id: u32) -> u32 {
             unsafe { super::GET_TRICK_DETOUR.call(this as *const u32, id) as u32 }
+        }
+        pub(crate) fn set_idle_animation(this: u32) -> u32 {
+            unsafe { super::SET_IDLE_ANIMATION_DETOUR.call(this as *const u32) }
         }
         pub(crate) fn set_trick_available(this: u32, id: u32, available: bool) {
             unsafe { super::SET_TRICK_AVAILABLE_DETOUR.call(this as *const u32, id, available) }

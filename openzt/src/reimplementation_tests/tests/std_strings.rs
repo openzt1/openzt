@@ -22,7 +22,7 @@ use std::sync::Mutex;
 use openzt_detour::generated::{
     msvc_std::{FINAL_INSERTION_SORT_0X4112DF, SORT_LOOP_0X49D9C2},
     msvc_std_basic_string::{
-        APPEND_RANGE, APPEND_RANGE_0X4055F1, ASSIGN_0X4AB456, ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F, ASSIGN_RANGE_0X406C55, BASIC_STRING_2,
+        APPEND_RANGE, APPEND_RANGE_0X4055F1, APPEND_RANGE_0X405CC0, ASSIGN_0X4AB456, ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F, ASSIGN_RANGE_0X406C55, BASIC_STRING_2,
         BASIC_STRING_3, BASIC_STRING_4, BASIC_STRING_RANGE, ERASE_RANGE,
     },
     msvc_std_vectorambientanim::{CONSTRUCT_ELEMENT, INSERT_N as AMBIENT_INSERT_N},
@@ -170,14 +170,16 @@ fn assign(pole: Pole, string: u32, source: u32) -> u32 {
 fn append(pole: Pole, which: u32, string: u32, first: u32, last: u32) -> u32 {
     let this = string as *const c_void;
     let (from, to) = (first as *const u32, last as *const u32);
-    let returned = match (pole, which % 3) {
+    let returned = match (pole, which % 4) {
         (Pole::Port, _) => vanilla_string::append_range(string, first, last),
         (Pole::Vanilla, 0) => unsafe { APPEND_RANGE.vanilla()(this, from, to, 0) as u32 },
         (Pole::Vanilla, 1) => unsafe { APPEND_RANGE_0X4055F1.vanilla()(this, from, to, 0) as u32 },
-        (Pole::Vanilla, _) => unsafe { ASSIGN_RANGE_0X405C1F.vanilla()(this, from, to, 0) as u32 },
+        (Pole::Vanilla, 2) => unsafe { ASSIGN_RANGE_0X405C1F.vanilla()(this, from, to, 0) as u32 },
+        (Pole::Vanilla, _) => unsafe { APPEND_RANGE_0X405CC0.vanilla()(this, first as *const u8, last as *const u8, 0) as u32 },
         (Pole::Hooked, 0) => unsafe { APPEND_RANGE.hooked()(this, from, to, 0) as u32 },
         (Pole::Hooked, 1) => unsafe { APPEND_RANGE_0X4055F1.hooked()(this, from, to, 0) as u32 },
-        (Pole::Hooked, _) => unsafe { ASSIGN_RANGE_0X405C1F.hooked()(this, from, to, 0) as u32 },
+        (Pole::Hooked, 2) => unsafe { ASSIGN_RANGE_0X405C1F.hooked()(this, from, to, 0) as u32 },
+        (Pole::Hooked, _) => unsafe { APPEND_RANGE_0X405CC0.hooked()(this, first as *const u8, last as *const u8, 0) as u32 },
     };
     if returned == string {
         0

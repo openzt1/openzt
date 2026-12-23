@@ -1,6 +1,45 @@
 use std::cell::{Cell, RefCell};
 
-use crate::util::{ZTBufferString, ZTString};
+use crate::{
+    globals::get_module_base,
+    util::{get_from_memory, save_to_memory, ZTBufferString, ZTString},
+    vanilla_string,
+};
+
+/// `ZTShowScriptItem`'s vtable (`0x6322b0`) as an RVA from the `zoo.exe` base.
+const ITEM_VTABLE_RVA: u32 = 0x0023_22b0;
+
+/// `ZTShowScriptItem::ZTShowScriptItem` (`0x004b9024`): makes the `0x7c` bytes at `this` an empty item of `item_type`
+/// with no trick id. The two names are one-byte strings and the four other strings empty 8-byte buffers. Returns `this`.
+pub(crate) fn construct_item(this: u32, item_type: u32) -> u32 {
+    save_to_memory(this + 0x4, 0u8);
+    save_to_memory(this + 0x5, 1u8);
+    save_to_memory(this + 0x6, 0u16);
+    save_to_memory(this + 0x8, item_type);
+    save_to_memory(this + 0xc, 0xffff_ffffu32);
+    let empty = 0u8;
+    let empty = &empty as *const u8 as u32;
+    for string in [this + 0x10, this + 0x1c] {
+        save_to_memory(string, [0u32; 3]);
+        vanilla_string::construct_range(string, empty, empty);
+    }
+    let buffer_string = |string: u32| {
+        save_to_memory(string, [0u32; 3]);
+        vanilla_string::construct_buffer(string, 8);
+        save_to_memory(get_from_memory::<u32>(string + 4), 0u8);
+    };
+    buffer_string(this + 0x28);
+    buffer_string(this + 0x34);
+    save_to_memory(this + 0x40, 0u32);
+    save_to_memory(this + 0x44, 1u32);
+    save_to_memory(this + 0x48, 0u8);
+    save_to_memory(this + 0x4c, [1u32; 4]);
+    save_to_memory(this + 0x5c, [0u32; 2]);
+    buffer_string(this + 0x64);
+    buffer_string(this + 0x70);
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + ITEM_VTABLE_RVA);
+    this
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShowScriptItem {

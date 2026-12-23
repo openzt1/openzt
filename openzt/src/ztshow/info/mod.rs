@@ -14,7 +14,7 @@ pub use units::*;
 
 use openzt_detour::generated::ztshowinfo::{
     ADD_SCRIPT, ADD_SHOW, ADD_UNIT, ADD_UNIT_TO_LIST, CALCULATE_ALL_FROM_TYPES, CHECK_PENDING_SCRIPTS, CHECK_UNIT, CHECK_UNIT_TYPE, CLEANUP_EVENTS,
-    CONSTRUCTOR_1, CREATE_DEFAULT_SCRIPT, DESTRUCTOR_0, DESTRUCTOR_1, ENTER_NEW_MONTH, GATHER_UNITS, GET_EVENTS, GET_NUM_UNITS, GET_SCHEDULED_SHOW_KEEPER_TYPE,
+    CONSTRUCTOR_0, CONSTRUCTOR_1, CREATE_DEFAULT_SCRIPT, DESTRUCTOR_0, DESTRUCTOR_1, ENTER_NEW_MONTH, GATHER_UNITS, GET_EVENTS, GET_NUM_UNITS, GET_SCHEDULED_SHOW_KEEPER_TYPE,
     GET_SCHEDULED_SHOW_SCRIPT, GET_SHOW_UNIT_LIST, HAS_KEEPER, INCREMENT_ATTENDANCE, INCREMENT_RECEIPTS, IS_READY, IS_STARTED,
     IS_STOPPED, LISTEN, LOAD, NEEDS_KEEPER, RECALCULATE_SCHEDULE, REMOVE_SHOW, REMOVE_UNIT, SAVE, SEND_EVENT, SET_SHOW_FREQUENCY,
     SET_SHOW_INFO_ID, UPDATE, UPDATE_FROM_LOAD,
@@ -29,6 +29,11 @@ mod detours {
     #[detour(CONSTRUCTOR_1)]
     unsafe extern "thiscall" fn constructor_detour(this: *const u32) -> *const u32 {
         construct_show_info(this as u32) as *const u32
+    }
+
+    #[detour(CONSTRUCTOR_0)]
+    unsafe extern "thiscall" fn copy_constructor_detour(this: *const u32, source: i32) -> *const u32 {
+        copy_construct_show_info(this as u32, source as u32) as *const u32
     }
 
     #[detour(DESTRUCTOR_0)]
@@ -264,7 +269,7 @@ pub(crate) mod live_support {
     pub(crate) fn build_standalone_show_info_copy_via_real_ctor(source: u32) -> u32 {
         let buf = unsafe { OPERATOR_NEW.original()(ZTSHOWINFO_SIZE) } as u32;
         unsafe { std::ptr::write_bytes(buf as *mut u8, 0, ZTSHOWINFO_SIZE as usize) };
-        unsafe { CONSTRUCTOR_0.original()(buf as *const u32, source as i32) };
+        unsafe { CONSTRUCTOR_0.vanilla()(buf as *const u32, source as i32) };
         buf
     }
 

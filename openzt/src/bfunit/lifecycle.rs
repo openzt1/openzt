@@ -12,7 +12,6 @@
 use std::ffi::CStr;
 
 use openzt_detour::generated::{
-    bfbscall::{CONSTRUCTOR as BFBSCALL_CONSTRUCTOR, LOAD as BFBSCALL_LOAD, SAVE as BFBSCALL_SAVE},
     bfcoggoal::{CONSTRUCTOR as BFCOGGOAL_CONSTRUCTOR, DESTRUCTOR as BFCOGGOAL_DESTRUCTOR, LOAD as BFCOGGOAL_LOAD, SAVE as BFCOGGOAL_SAVE},
     bfconfigfile::GET_INT_LIST,
     bfentity::{INIT as BFENTITY_INIT, MORPH as BFENTITY_MORPH},
@@ -24,6 +23,7 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use super::bs_call;
 use super::{bfunit_offsets, map, movement::MoveMod, no_position, BFUnit, ENTITY_TYPE, GLOBAL_ZTAIMGR, MOVE_MODE_PATH, ROTATION, UNIT_TYPE_TAG_RVA};
 use crate::{
     bfentity::{construct_entity, destroy_entity, load_entity, save_entity},
@@ -154,7 +154,7 @@ impl BFUnit {
         self.write(bfunit_offsets::MOVE_OBJECT, 0u32);
         // The call takes the string by value and frees it.
         let name = VanillaString::from_bytes(b"").release();
-        unsafe { BFBSCALL_CONSTRUCTOR.hooked()(self.address(bfunit_offsets::BS_CALL) as *const u32, name[0] as *const u32, name[1] as *const u32, name[2] as *const u32, 1) };
+        bs_call::construct(self.address(bfunit_offsets::BS_CALL), name[0], name[1], name[2], 1);
         self.write(bfunit_offsets::DESTINATION, [0i32; 3]);
         let buffer = unsafe { POOL_ALLOCATE.hooked()(NAME_CAPACITY) } as u32;
         save_to_memory(buffer, 0u8);
@@ -346,7 +346,7 @@ impl BFUnit {
         ok &= write(at(bfunit_offsets::TRAVEL_DIRECTION), 4);
         ok &= write(at(bfunit_offsets::DESTINATION), 0xc);
         ok &= write(at(bfunit_offsets::STEP_REMAINDER), 4);
-        ok &= unsafe { BFBSCALL_SAVE.hooked()(at(bfunit_offsets::BS_CALL) as *const u32, file as *const u32) };
+        ok &= bs_call::save(at(bfunit_offsets::BS_CALL), file);
 
         let steps = TargetList::of_unit(self.0).positions();
         let count = steps.len() as u32;
@@ -412,7 +412,7 @@ impl BFUnit {
             if !ok {
                 return false;
             }
-            ok &= unsafe { BFBSCALL_LOAD.hooked()(at(bfunit_offsets::BS_CALL) as *const u32, bytes, version) } != 0;
+            ok &= bs_call::load(at(bfunit_offsets::BS_CALL), file, version);
             let mut count = 0i32;
             ok &= read(std::ptr::addr_of_mut!(count) as u32, 4);
             if !ok {

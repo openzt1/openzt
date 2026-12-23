@@ -31,7 +31,7 @@ use openzt_detour::generated::{
     standalone::{IS_ENERGY_SATISFIER, IS_TRASH_SATISFIER},
     bfentity::{GET_COLOR_REP_INFO as BFENTITY_GET_COLOR_REP_INFO, GET_TILE as BFENTITY_GET_TILE},
     ztguest::{
-        CHECK_VIEWING_AREA, DIAGONAL_OK, DO_ANGRY_PRICE_CHANGE, DO_HAPPY_PRICE_CHANGE, DO_TOURGUIDE_BONUS, F_ANIMAL_HAPPY, F_CROWD_DENSITY_MEGATILE,
+        CONSTRUCTOR, CHECK_VIEWING_AREA, DIAGONAL_OK, DO_ANGRY_PRICE_CHANGE, DO_HAPPY_PRICE_CHANGE, DO_TOURGUIDE_BONUS, F_ANIMAL_HAPPY, F_CROWD_DENSITY_MEGATILE,
         F_ESTHETIC_BONUS_MEGATILE, F_STINKY_MEGATILE, F_TOUR_GUIDE_BONUS, GET_BATHROOM_PCT, GET_COLOR_REP_INFO, GET_ENERGY_PCT, GET_HABITAT_FROM_VA,
         GET_HAPPY_PCT, GET_HUNGER_PCT, GET_RANDOM_OK, GET_RETURN_BUILDING_NAME_ID, GET_RETURN_BUILDING_STRING, GET_THIRST_PCT, GET_VIEWING_AREA,
         HAS_PRESSING_NEED, IS_DOING_SOMETHING, IS_RETURNING, IS_WATER_RECOVERING, IS_WATER_TRAVELING, RANDOM_DONE, SET_RETURN_BUILDING_NAME_ID, SET_SPEED,
@@ -95,6 +95,25 @@ pub(crate) mod check_overrides {
 
 /// `ZTGuestType::createEntity` allocates this many bytes.
 pub const GUEST_SIZE: u32 = 0x348;
+
+/// Vtable address of `ZTGuest` (`0x00630f88`) as an RVA from the `zoo.exe` base.
+const GUEST_VTABLE_RVA: u32 = 0x0023_0f88;
+
+/// `ZTGuest::ZTGuest` (`0x004f5fd5`): `ZTUnit`'s constructor, then the guest's empty vectors, its return-building
+/// string and its `+0x340` flag. Returns `this`.
+///
+/// # Safety
+/// `this` addresses [`GUEST_SIZE`] writable bytes that hold no live guest.
+pub unsafe fn construct(this: u32, entity_type: u32) -> u32 {
+    ZTUnit(this).construct(entity_type);
+    save_to_memory(this + 0x260, [0u32; 9]);
+    save_to_memory(this + 0x288, [0u32; 3]);
+    vanilla_string::construct_buffer(this + 0x288, 8);
+    save_to_memory(get_from_memory::<u32>(this + 0x28c), 0u8);
+    save_to_memory(this + 0x340, 0u8);
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + GUEST_VTABLE_RVA);
+    this
+}
 
 /// `CAST_ZTGuest` (`0x00638700`) as an RVA: the class tag `isCastClass` takes to test for a guest type.
 pub const GUEST_TYPE_TAG_RVA: u32 = 0x0023_8700;
@@ -1424,6 +1443,11 @@ fn entity_category_id(entity: &BFEntity) -> i32 {
 mod detours {
     use super::*;
 
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor(this: *const u32, entity_type: u32) -> *const u32 {
+        unsafe { construct(this as u32, entity_type) as *const u32 }
+    }
+
     #[detour(F_CROWD_DENSITY_MEGATILE)]
     unsafe extern "thiscall" fn f_crowd_density_megatile(this: *const u32) -> i32 {
         let entity = unsafe { ref_from_memory::<BFEntity>(this) };
@@ -1888,7 +1912,7 @@ pub(crate) mod live_support {
     /// Guests built by [`build_standalone_guest`] and neither destroyed nor forgotten.
     static LIVE_FIXTURES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
-    /// A zeroed guest built by the real vanilla constructor (not detoured) over `guest_type`. It is torn down through
+    /// A zeroed guest built by the real vanilla constructor over `guest_type`. It is torn down through
     /// the real scalar-deleting destructor by [`destroy_standalone_guest`], or by [`teardown_standalone_guests`] when the
     /// test finishes. A test that points a field of the guest at memory it owns must put the original value back first,
     /// or call [`forget_standalone_guest`] to leak the fixture: the destructor frees whatever the fields hold.
@@ -1896,7 +1920,7 @@ pub(crate) mod live_support {
         use openzt_detour::generated::{standalone::OPERATOR_NEW, ztguest::CONSTRUCTOR};
         let memory = unsafe { OPERATOR_NEW.original()(GUEST_SIZE) } as u32;
         unsafe { std::ptr::write_bytes(memory as *mut u8, 0, GUEST_SIZE as usize) };
-        unsafe { CONSTRUCTOR.original()(memory as *const u32, guest_type) };
+        unsafe { CONSTRUCTOR.vanilla()(memory as *const u32, guest_type) };
         LIVE_FIXTURES.lock().unwrap().push(memory);
         ZTGuest(memory)
     }

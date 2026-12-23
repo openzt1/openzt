@@ -30,7 +30,7 @@ use crate::{bfconfigfile, leaf_queries};
 use openzt_detour::generated::{
     bfconfigfile::GET_INT as CONFIG_GET_INT,
     bfentitytype::{
-        GET_ARRAY, GET_INT, GET_STRING, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS,
+        GET_ARRAY, GET_INT, GET_STRING, LOAD_ANIMATIONS_PREFIX, LOAD_BSFUNCTIONS, LOAD_BSFUNCTIONS_PREFIX, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS,
         LOAD_USER_DATA,
     },
     msvc_std_vector_pod::INSERT_N as WORD_INSERT_N,
@@ -745,6 +745,104 @@ pub(crate) fn run_bfentitytype_load_bs_functions_live_test(failure_log: &mut Opt
         fail(&mut failures, format!("vacuous run: types={types} found={found} empty_overwrites={empty_overwrites} no_config={no_config}"));
     }
     write_battery_marker(failure_log, &format!("{test_name} coverage: types={types} runs={runs} found={found} overwritten_by_empty={empty_overwrites} without_config={no_config}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// The animation section name and the animation table's size.
+const ANIM_SECTION: u32 = 0xdc;
+const ANIM_TABLE_SIZE: u32 = 0xd4;
+
+/// `BFENTITYTYPE_LOAD_PREFIX_LIVE`: `loadAnimations_prefix` and `loadBSFunctions_prefix` over prefixes that do and do
+/// not name a section.
+pub(crate) fn run_bfentitytype_load_prefix_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFENTITYTYPE_LOAD_PREFIX_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let (mut runs, mut kept, mut cleared, mut found) = (0u32, 0u32, 0u32, 0u32);
+    let types = for_each_live_type(|live| {
+        let mut prefixes: Vec<Vec<u8>> = vec![Vec::new(), b"NoSuchPrefix_".to_vec()];
+        for text in [object_bytes(live + 0x10), object_bytes(live + 0x98), object_bytes(live + 0xa4)] {
+            if !text.is_empty() {
+                for separator in [b'/', b'\\'] {
+                    let mut prefix = text.clone();
+                    prefix.push(separator);
+                    prefixes.push(prefix);
+                }
+            }
+        }
+
+        for animations in CONFIG_MODES {
+            set_modes(animations, CONFIG_OWN);
+            for prefix in &prefixes {
+                for table_size in [0u32, 3] {
+                    let (real_this, port_this) = (clone_type(live, Seeds::Live), clone_type(live, Seeds::Live));
+                    for this in [real_this, port_this] {
+                        write_word(this + ANIM_TABLE_SIZE, table_size);
+                        set_string(this + ANIM_SECTION, b"Existing");
+                    }
+                    let label = format!("type {live:#x} animations={animations} prefix={:?} table_size={table_size}", String::from_utf8_lossy(prefix));
+                    let (_real_string, real_prefix) = prefix_object(prefix);
+                    let (_port_string, port_prefix) = prefix_object(prefix);
+                    take_get_class_calls();
+                    let real_ret = real_resources::load_animations_prefix(real_this, real_prefix);
+                    let real_calls = take_get_class_calls();
+                    let port_ret = unsafe { LOAD_ANIMATIONS_PREFIX.hooked()(port_this as *const u32, port_prefix as *const i32) };
+                    let port_calls = take_get_class_calls();
+                    compare(&mut failures, &format!("{label} return"), real_ret, port_ret & 0xff != 0);
+                    compare(&mut failures, &format!("{label} getClass calls"), real_calls, port_calls);
+                    let sections = [real_this, port_this].map(|this| object_bytes(this + ANIM_SECTION));
+                    compare(&mut failures, &format!("{label} animation section"), &sections[0], &sections[1]);
+                    for this in [real_this, port_this] {
+                        for word in 0..3 {
+                            write_word(this + ANIM_SECTION + word * 4, 0);
+                        }
+                    }
+                    compare_states(&mut failures, &label, &decode_state(real_this), &decode_state(port_this));
+                    runs += 1;
+                    if table_size == 0 {
+                        kept += u32::from(real_ret);
+                        cleared += u32::from(!real_ret);
+                    }
+                }
+            }
+
+            for prefix in &prefixes {
+                for name in [&b"bWalk"[..], b"bEat", b"NoSuchBehaviorSet"] {
+                    for seed in [&[][..], &[0x1111_1111u32, 0x2222_2222][..]] {
+                        let (real_this, port_this) = (clone_type(live, Seeds::Live), clone_type(live, Seeds::Live));
+                        let (real_out, port_out) = (Box::leak(Box::new([0u32; 3])), Box::leak(Box::new([0u32; 3])));
+                        set_vector(real_out.as_ptr() as u32, seed);
+                        set_vector(port_out.as_ptr() as u32, seed);
+                        let (real_name, port_name) = (VanillaString::from_bytes(name), VanillaString::from_bytes(name));
+                        let (_real_string, real_prefix) = prefix_object(prefix);
+                        let (_port_string, port_prefix) = prefix_object(prefix);
+                        let label = format!("type {live:#x} animations={animations} prefix={:?} name={:?} seed={}", String::from_utf8_lossy(prefix), String::from_utf8_lossy(name), seed.len());
+                        take_get_class_calls();
+                        let real_ret = real_config::load_bs_functions_prefix(real_this, real_out.as_ptr() as u32, real_name.as_ptr() as u32, real_prefix);
+                        let real_calls = take_get_class_calls();
+                        let port_ret = unsafe {
+                            LOAD_BSFUNCTIONS_PREFIX.hooked()(port_this as *const u32, port_out.as_ptr() as *const i32, port_name.as_ptr() as *const i32, port_prefix as *const i32)
+                        };
+                        let port_calls = take_get_class_calls();
+                        compare(&mut failures, &format!("{label} return"), real_ret, port_ret & 0xff != 0);
+                        compare(&mut failures, &format!("{label} getClass calls"), real_calls, port_calls);
+                        compare(&mut failures, &format!("{label} vector"), decode_vector(real_out.as_ptr() as u32), decode_vector(port_out.as_ptr() as u32));
+                        compare_states(&mut failures, &label, &decode_state(real_this), &decode_state(port_this));
+                        runs += 1;
+                        found += u32::from(real_ret);
+                        free_vector(real_out.as_ptr() as u32);
+                        free_vector(port_out.as_ptr() as u32);
+                    }
+                }
+            }
+        }
+    });
+    set_modes(CONFIG_OWN, CONFIG_OWN);
+
+    if types == 0 || kept == 0 || cleared == 0 || found == 0 {
+        fail(&mut failures, format!("vacuous run: types={types} kept={kept} cleared={cleared} found={found}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: types={types} runs={runs} kept={kept} cleared={cleared} functions found={found}"));
     finish_test(test_name, failures, failure_log)
 }
 

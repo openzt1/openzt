@@ -10,7 +10,7 @@ use crate::util::{get_from_memory, save_to_memory};
 use crate::write_live;
 use openzt_detour::generated::standalone::{DEALLOCATE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE};
 use crate::vanilla_rbtree::rb_tree_destroy;
-use openzt_detour::generated::ztshowscriptmgr::{LOAD as ZTSHOWSCRIPTMGR_LOAD, SAVE as ZTSHOWSCRIPTMGR_SAVE};
+use openzt_detour::generated::ztshowscriptmgr::SAVE as ZTSHOWSCRIPTMGR_SAVE;
 
 pub(crate) const GLOBAL_ZTAPP_RVA: u32 = 0x00638154 - 0x400000;
 pub(crate) const SHOW_ID_COUNTER_RVA: u32 = 0x0063e480 - 0x400000;
@@ -274,7 +274,7 @@ impl ZTShowMgr {
 
     #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn load(&self, file: *const u32, version: u32) -> u32 {
-        let mut ok = unsafe { ZTSHOWSCRIPTMGR_LOAD.hooked()(&raw const self.show_script_mgr as *const u32, file, version) };
+        let mut ok = crate::ztshow::script::load_mgr(file, version);
         if version > 0x60 {
             let mut counter: u16 = 0;
             let read_ok =

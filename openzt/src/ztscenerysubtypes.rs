@@ -4,17 +4,16 @@
 //! each class's vanilla `loadTypeMembers` (`operator_new`) and live for the whole session; Rust only reads them in place
 //! through the `#[repr(C)]` mirrors in [`crate::bfentitytype`].
 //!
-//! Detoured so far (thirty entries): the class-tag slots of all six classes (`getClass`, `isClass`, `isCastClass`),
+//! Detoured so far (thirty-three entries): the class-tag slots of all six classes (`getClass`, `isClass`, `isCastClass`),
 //! three behaviour entries (`ZTRubbleType::isWalkableBy`, `ZTFoodType::changeCharacteristic`,
 //! `ZTTankFilterType::changeCharacteristic`), the six `createEntity` factories, `ZTFenceType::getAnimRoot` (shared with
 //! `ZTTankWallType`), and `ZTFenceType::getOpenSound`/`getCloseSound`. Every one is at least 5 bytes in vanilla, so retour
 //! can patch it.
 //!
-//! The five scenery subtype constructors (`ZTFenceType`, `ZTPathType`, `ZTFoodType`, `ZTRubbleType`, `ZTTankFilterType`;
-//! `ZTTankWallType`'s constructor is inlined into `loadTypeMembers`) are kept as ported Rust functions under
-//! `#[cfg(feature = "reimplementation-tests")]` without live detours (`type-loaders-followup-plan.md` stage 7), avoiding
-//! unnecessary boot-path detour risk while `ZTSCENERYSUBTYPES_CONSTRUCTORS` continues to verify them against vanilla
-//! `.original()`.
+//! `ZTTankWallType::ZTTankWallType` is detoured, and so are `ZTFoodType`'s category lookup (`getFoodType`) and factory
+//! (`create`). `ZTFenceType`'s constructor is the tank wall's base step but is not detoured; the other four scenery
+//! subtype constructors are ported only under `reimplementation-tests`, where `ZTSCENERYSUBTYPES_CONSTRUCTORS` checks all
+//! five against vanilla.
 //!
 //! ## Class tags
 //! Each `getClass` answers the string object its class owns: `CAST_ZTFence` (`0x638660`), `CAST_ZTPath` (`0x6386a0`),
@@ -96,11 +95,9 @@ use openzt_detour::generated::{
     zttankwall::CONSTRUCTOR as ZTTANKWALL_CONSTRUCTOR,
     ztui_staffinfo::FORCE_UIUPDATE as STAFFINFO_FORCE_UIUPDATE,
 };
+use openzt_detour::generated::poolalloc::ALLOCATE as POOL_ALLOCATE;
 #[cfg(feature = "reimplementation-tests")]
-use openzt_detour::generated::{
-    poolalloc::ALLOCATE as POOL_ALLOCATE,
-    ztscenerytype::CONSTRUCTOR as SCENERY_CONSTRUCTOR,
-};
+use openzt_detour::generated::ztscenerytype::CONSTRUCTOR as SCENERY_CONSTRUCTOR;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -109,9 +106,7 @@ use crate::bfentitytype::{set_characteristic, ZTAnimalType, ZTSceneryType, ZTSta
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
-use crate::vanilla_string::objects_equal;
-#[cfg(feature = "reimplementation-tests")]
-use crate::vanilla_string;
+use crate::vanilla_string::{self, c_string_bytes, objects_equal, VanillaString};
 use crate::ztanimaltype::{class_tag as animal_class_tag, world_manager};
 use crate::ztfence::ZTFENCE_SIZE;
 use crate::ztfood::ZTFOOD_SIZE;
@@ -119,7 +114,7 @@ use crate::ztpath::ZTPATH_SIZE;
 use crate::ztrubble::ZTRUBBLE_SIZE;
 use crate::zttankfilter::ZTTANKFILTER_SIZE;
 use crate::zttankwall::ZTTANKWALL_SIZE;
-use crate::ztscenerytype::{scenery_is_cast_class, scenery_is_class};
+use crate::ztscenerytype::{construct_scenery_type, scenery_is_cast_class, scenery_is_class};
 use crate::ztunittypes::{class_tag as unit_type_class_tag, TypeClass};
 
 /// `CAST_ZTFence`, the string object `ZTFenceType::getClass` returns, as an RVA from the `zoo.exe` base.
@@ -399,8 +394,9 @@ pub(crate) unsafe fn tank_filter_change_characteristic(this: u32, characteristic
 }
 
 /// `ZTFenceType`'s vtable (`0x63034c`).
-#[cfg(feature = "reimplementation-tests")]
 const FENCE_TYPE_VTABLE_RVA: u32 = 0x0023_034c;
+/// `ZTTankWallType`'s vtable (`0x6305ec`).
+const TANK_WALL_TYPE_VTABLE_RVA: u32 = 0x0023_05ec;
 /// `ZTPathType`'s vtable (`0x63049c`).
 #[cfg(feature = "reimplementation-tests")]
 const PATH_TYPE_VTABLE_RVA: u32 = 0x0023_049c;
@@ -423,11 +419,8 @@ const FILTER_SOUND_CAPACITY: u32 = 8;
 
 /// `ZTFenceType::ZTFenceType` (`0x4bf505`): constructs `ZTSceneryType`, writes fence defaults and zeroes, clears `+0x128`,
 /// and installs `ZTFenceType`'s vtable. Padding `0x19a..0x19c` is left untouched.
-#[cfg(feature = "reimplementation-tests")]
 pub(crate) unsafe fn construct_fence_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
-    unsafe {
-        SCENERY_CONSTRUCTOR.hooked()(this as *const u32, type_name as *const u32, subtype as *const i32, config_path as *const u8);
-    }
+    unsafe { construct_scenery_type(this, type_name, subtype, config_path) };
     save_to_memory::<u32>(this + 0x168, 500);
     save_to_memory::<u32>(this + 0x16c, 10);
     save_to_memory::<u32>(this + 0x170, 0);
@@ -442,6 +435,24 @@ pub(crate) unsafe fn construct_fence_type(this: u32, type_name: u32, subtype: u3
     save_to_memory::<u32>(this + 0x1a0, 0);
     save_to_memory::<u8>(this + 0x128, 0);
     save_to_memory::<u32>(this, module_address(FENCE_TYPE_VTABLE_RVA));
+    this
+}
+
+/// The capacity of each of the tank wall type's two strings.
+const TANK_WALL_STRING_CAPACITY: u32 = 8;
+
+/// `ZTTankWallType::ZTTankWallType` (`0x51d7dc`): the fence constructor, then two empty 8-byte strings (`+0x1a4`,
+/// `+0x1b0`), and installs `ZTTankWallType`'s vtable.
+pub(crate) unsafe fn construct_tank_wall_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe { construct_fence_type(this, type_name, subtype, config_path) };
+    save_to_memory(this + 0x1a4, [0u32; 3]);
+    vanilla_string::construct_buffer(this + 0x1a4, TANK_WALL_STRING_CAPACITY);
+    save_to_memory::<u8>(get_from_memory::<u32>(this + 0x1a8), 0);
+    save_to_memory(this + 0x1b0, [0u32; 3]);
+    let buffer = unsafe { POOL_ALLOCATE.original()(TANK_WALL_STRING_CAPACITY) } as u32;
+    save_to_memory(this + 0x1b0, [buffer, buffer, buffer.wrapping_add(TANK_WALL_STRING_CAPACITY)]);
+    save_to_memory::<u8>(buffer, 0);
+    save_to_memory::<u32>(this, module_address(TANK_WALL_TYPE_VTABLE_RVA));
     this
 }
 
@@ -523,6 +534,51 @@ pub(crate) unsafe fn construct_tank_filter_type(this: u32, type_name: u32, subty
     save_to_memory::<u32>(this + 0x1a0, 0);
     save_to_memory::<u32>(this, module_address(TANK_FILTER_TYPE_VTABLE_RVA));
     this
+}
+
+/// `DAT_0064e6ec`: the `char*` name of each food category.
+const FOOD_CATEGORY_NAMES_RVA: u32 = 0x0024_e6ec;
+/// The entity type's `create(arg)`: builds and initialises an entity of the type.
+const TYPE_VTABLE_CREATE: u32 = 0x24;
+
+/// `ZTFoodType::getFoodType` (`0x5080ee`): the last type the world lists under `ZTFood` and food category `category`'s
+/// name, or `0` when there is none or it fails `isCastClass`.
+pub(crate) unsafe fn get_food_type(category: i32) -> u32 {
+    #[cfg(feature = "reimplementation-tests")]
+    if let Some(answer) = live_support::food_override::get(category) {
+        return answer;
+    }
+    type FindTypes = unsafe extern "thiscall" fn(u32, *mut [u32; 3], u32, u32, u32) -> *const [u32; 3];
+    let name_pointer: u32 = get_from_memory(module_address(FOOD_CATEGORY_NAMES_RVA).wrapping_add((category as u32).wrapping_mul(4)));
+    let name = VanillaString::from_bytes(&c_string_bytes(name_pointer));
+    let world = world_manager();
+    let tag = food_class_tag();
+    let mut found = PoolVec::four_byte_elements();
+    let find_types: FindTypes = unsafe { virtual_method(world, WORLD_VTABLE_FIND_TYPES) };
+    unsafe { find_types(world, found.out_pointer(), tag, tag, name.as_ptr() as u32) };
+    if found.is_empty() {
+        return 0;
+    }
+    let food_type: u32 = get_from_memory(found.end() - 4);
+    if food_type != 0 && unsafe { type_is_cast_class(food_type, tag) } {
+        food_type
+    } else {
+        0
+    }
+}
+
+/// `ZTFoodType::create` (`0x48f7ca`): a new entity of the category's food type, or `0` without one.
+pub(crate) unsafe fn create_food(category: i32) -> u32 {
+    #[cfg(feature = "reimplementation-tests")]
+    if let Some(answer) = live_support::food_override::create(category) {
+        return answer;
+    }
+    let food_type = unsafe { get_food_type(category) };
+    if food_type == 0 {
+        return 0;
+    }
+    let create: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(food_type, TYPE_VTABLE_CREATE) };
+    unsafe { create(food_type, 0) }
 }
 
 /// `ZTFenceType::getAnimRoot` (`0x5b3a44`, inherited by `ZTTankWallType`): delegates directly to `BFEntityType::getAnimRoot`.
@@ -742,7 +798,17 @@ mod path_detours {
 #[detour_mod]
 mod food_detours {
     use super::*;
-    use openzt_detour::generated::ztfoodtype::{CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztfoodtype::{CHANGE_CHARACTERISTIC, CREATE, CREATE_ENTITY, GET_CLASS, GET_FOOD_TYPE, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(GET_FOOD_TYPE)]
+    unsafe extern "cdecl" fn get_food_type_detour(category: i32) -> *const u32 {
+        unsafe { get_food_type(category) as *const u32 }
+    }
+
+    #[detour(CREATE)]
+    unsafe extern "cdecl" fn create_detour(category: i32) -> *const u32 {
+        unsafe { create_food(category) as *const u32 }
+    }
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -793,7 +859,12 @@ mod food_detours {
 #[detour_mod]
 mod tank_wall_detours {
     use super::*;
-    use openzt_detour::generated::zttankwalltype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::zttankwalltype::{CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_tank_wall_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -967,6 +1038,25 @@ pub(crate) mod live_support {
     use std::sync::atomic::Ordering;
 
     use super::INITIALISED;
+
+    /// Stands in for `getFoodType` and `create` while a live test sets an answer.
+    pub(crate) mod food_override {
+        use std::sync::Mutex;
+
+        pub(crate) type Hook = fn(category: i32) -> u32;
+        pub(crate) static GET: Mutex<Option<Hook>> = Mutex::new(None);
+        pub(crate) static CREATE: Mutex<Option<Hook>> = Mutex::new(None);
+
+        pub(in super::super) fn get(category: i32) -> Option<u32> {
+            let hook = *GET.lock().unwrap();
+            hook.map(|hook| hook(category))
+        }
+
+        pub(in super::super) fn create(category: i32) -> Option<u32> {
+            let hook = *CREATE.lock().unwrap();
+            hook.map(|hook| hook(category))
+        }
+    }
 
     pub(crate) use super::fence_detours::test_real as fence_real;
     pub(crate) use super::food_detours::test_real as food_real;

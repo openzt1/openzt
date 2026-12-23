@@ -5,7 +5,7 @@
 //! - `std::string` ([`crate::vanilla_string`]): the range constructors `0x00401a94` / `0x00401cab` / `0x00401da8`, the
 //!   copy constructor `0x0040495e`, the reserving constructors `0x00401d2d` (also vanilla's `vector<byte>(n)`) and
 //!   `0x00404cf4`, `erase(first, last)` `0x00404b60`, `assign(first, last)` `0x00404c52` / `0x00406c55`,
-//!   `assign(other)` `0x004ab456` and `append(first, last)` `0x004055f1` / `0x00405c1f` / `0x00405eff`
+//!   `assign(other)` `0x004ab456` and `append(first, last)` `0x004055f1` / `0x00405c1f` / `0x00405cc0` / `0x00405eff`
 //! - `list<uint>` (`list<T*>`, any list of 12-byte nodes): constructor `0x0040143b`, destructor `0x0040f2f8`, `insert`
 //!   `0x0040146c`, `erase(first, last)` `0x00412fb8`, `insert(position, first, last)` `0x004f323f`
 //! - the 20-byte-node `insert` of a unit's path steps `0x00411013`, the 24-byte-node list constructor `0x00406db6` and
@@ -24,7 +24,7 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     msvc_std_basic_string::{
-        APPEND_RANGE as STRING_APPEND, APPEND_RANGE_0X4055F1 as STRING_APPEND_4055F1, ASSIGN_0X4AB456 as STRING_ASSIGN,
+        APPEND_RANGE as STRING_APPEND, APPEND_RANGE_0X4055F1 as STRING_APPEND_4055F1, APPEND_RANGE_0X405CC0 as STRING_APPEND_405CC0, ASSIGN_0X4AB456 as STRING_ASSIGN,
         ASSIGN_RANGE as STRING_ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F as STRING_APPEND_405C1F, ASSIGN_RANGE_0X406C55 as STRING_ASSIGN_RANGE_406C55,
         BASIC_STRING_0 as STRING_FREE_BUFFER, BASIC_STRING_1 as POOL_FREE, BASIC_STRING_2 as STRING_CTOR_401CAB,
         BASIC_STRING_3 as STRING_CTOR_401DA8, BASIC_STRING_4 as STRING_CTOR_RESERVED, BASIC_STRING_RANGE as STRING_CTOR_RANGE,
@@ -174,6 +174,11 @@ mod detours {
     #[detour(STRING_APPEND_405C1F)]
     unsafe extern "thiscall" fn string_append_405c1f_detour(this: *const c_void, first: *const u32, last: *const u32, _tag: u32) -> *const u32 {
         vanilla_string::append_range(this as u32, first as u32, last as u32) as *const u32
+    }
+
+    #[detour(STRING_APPEND_405CC0)]
+    unsafe extern "thiscall" fn string_append_405cc0_detour(this: *const c_void, first: *const u8, last: *const u8, _tag: i32) -> *const i32 {
+        vanilla_string::append_range(this as u32, first as u32, last as u32) as *const i32
     }
 
     #[detour(LIST_WORD_CTOR)]

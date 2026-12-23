@@ -34,7 +34,6 @@ use openzt_detour::generated::{
         DRAIN as ZTTANKEXHIBIT_DRAIN, FILL as ZTTANKEXHIBIT_FILL, SET_TANK_HEIGHT as ZTTANKEXHIBIT_SET_TANK_HEIGHT,
         SET_WATER_LEVEL as ZTTANKEXHIBIT_SET_WATER_LEVEL, SET_WATER_PURITY as ZTTANKEXHIBIT_SET_WATER_PURITY,
     },
-    ztshowinfo::CONSTRUCTOR_0 as ZTSHOWINFO_COPY_CONSTRUCTOR,
     ztshowmgr::GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO,
 };
 
@@ -43,7 +42,7 @@ use crate::{
     globals::{get_module_base, globals},
     util::{get_from_memory, ref_from_memory, save_to_memory},
     write_live,
-    ztshowinfo::{construct_show_info, destruct_show_info},
+    ztshowinfo::{construct_show_info, copy_construct_show_info, destruct_show_info},
     zthabitat::{
         habitat::ZTHabitat,
         support::{
@@ -120,7 +119,7 @@ fn copy_construct_record(dst: u32, src: u32) {
     }
     save_to_memory::<u8>(dst + OFFSET_HAS_SHOW_INFO, get_from_memory::<u8>(src + OFFSET_HAS_SHOW_INFO));
 
-    unsafe { ZTSHOWINFO_COPY_CONSTRUCTOR.original()((dst + OFFSET_SHOW_INFO) as *const u32, (src + OFFSET_SHOW_INFO) as i32) };
+    copy_construct_show_info(dst + OFFSET_SHOW_INFO, src + OFFSET_SHOW_INFO);
 
     save_to_memory::<u8>(dst + OFFSET_EXTENDED_FLAG, get_from_memory::<u8>(src + OFFSET_EXTENDED_FLAG));
     save_to_memory::<u32>(dst + 0x10c, get_from_memory::<u32>(src + 0x10c));

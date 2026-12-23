@@ -84,14 +84,12 @@ use openzt_detour::generated::{
     bfcategory::SET_FROM_STRING_LIST,
     bfentitytype::{CONVERT_LIST_TO_INTS, CONVERT_STRING_TO_ID, FIND_ANIM, IS_USER_TYPE},
     standalone::OPERATOR_NEW,
-    ztanimal::CONSTRUCTOR as ZTANIMAL_CONSTRUCTOR,
     ztanimaltype::{
         CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CATEGORY_LIST, GET_CLASS, GET_MAX_WATER_DEPTH, GET_MIN_WATER_DEPTH, GET_RANDOM_TYPE_ID, GET_SPECIES_ID,
         GET_SUITABILITY_ATTRIB1, GET_SUITABILITY_ATTRIB2, GET_TYPE_FROM_ID, IS_CAST_CLASS, IS_CLASS, LOAD_DATA, RESOLVE_USER_TYPES, SET_IDLE_ANIMATION,
         SET_IDLE_ANIMATION_BOX, SET_IDLE_ANIMATION_EGG,
     },
     ztui_staffinfo::FORCE_UIUPDATE as STAFFINFO_FORCE_UIUPDATE,
-    ztunittype::SET_IDLE_ANIMATION as UNIT_SET_IDLE_ANIMATION,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -102,9 +100,11 @@ use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_rbtree::{rb_find, walk_nodes};
 use crate::vanilla_string::objects_equal;
-use crate::ztanimal::{ZTAnimal, ANIMAL_SIZE};
+use crate::ztanimal::{construct as construct_animal, ZTAnimal, ANIMAL_SIZE};
 use crate::zthabitat::next_game_random;
-use crate::ztunittype::{is_cast_class as unit_is_cast_class, is_class as unit_is_class, load_data as unit_load_data};
+use crate::ztunittype::{
+    is_cast_class as unit_is_cast_class, is_class as unit_is_class, load_data as unit_load_data, set_idle_animation as unit_set_idle_animation,
+};
 use crate::ztunittypes::{class_tag as unit_type_class_tag, TypeClass};
 
 /// `CAST_ZTAnimal`, the class-tag string object `getClass` returns, as an RVA from the `zoo.exe` base.
@@ -253,7 +253,7 @@ pub(crate) unsafe fn create_entity(this: u32) -> u32 {
     if memory == 0 {
         return 0;
     }
-    unsafe { ZTANIMAL_CONSTRUCTOR.hooked()(memory as *const u32, this) as u32 }
+    unsafe { construct_animal(memory, this) }
 }
 
 
@@ -415,7 +415,7 @@ pub(crate) unsafe fn set_idle_animation_egg(this: u32) -> bool {
 /// `ZTAnimalType::setIdleAnimation` (`0x4b6456`): `ZTUnitType`'s step, then the box and egg steps through their vtable
 /// slots. All three always run; the answer is the AND of their low bytes.
 pub(crate) unsafe fn set_idle_animation(this: u32) -> bool {
-    let unit = low_byte_bool(unsafe { UNIT_SET_IDLE_ANIMATION.hooked()(this as *const u32) });
+    let unit = unsafe { unit_set_idle_animation(this) };
     let set_box: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(this, VTABLE_SET_IDLE_ANIMATION_BOX) };
     let box_idle = low_byte_bool(unsafe { set_box(this) });
     let set_egg: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(this, VTABLE_SET_IDLE_ANIMATION_EGG) };

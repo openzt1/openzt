@@ -8,6 +8,7 @@
 //! passes `isCastClass(CAST_ZTAnimal)`); `PutFood` and `PuttingFood` cache the owning `ZTKeeper*` at `+0x14` (`0`
 //! unless the unit passes `isCastClass(CAST_ZTKeeper)`).
 
+use crate::ztscenerysubtypes::{create_food, get_food_type};
 use crate::ztstaff::ZTStaff;
 use crate::game_rand::next as next_lcg;
 use std::ffi::c_void;
@@ -24,7 +25,6 @@ use openzt_detour::{
         zoostatus::PURCHASE_FOOD as ZOOSTATUS_PURCHASE_FOOD,
         ztanimal::{F_EAT as ZTANIMAL_F_EAT, GET_FEEDING_PATH as ZTANIMAL_GET_FEEDING_PATH, SET_FOOD as ZTANIMAL_SET_FOOD},
         ztfood::CHANGED_FOOD_VALUE as ZTFOOD_CHANGED_FOOD_VALUE,
-        ztfoodtype::{CREATE as ZTFOODTYPE_CREATE, GET_FOOD_TYPE as ZTFOODTYPE_GET_FOOD_TYPE},
         ztgamemgr::SUBTRACT_CASH as ZTGAMEMGR_SUBTRACT_CASH,
         ztgoalkeeperfood::{
             COMPLETE as KEEPER_FOOD_COMPLETE, CONSTRUCTOR as KEEPER_FOOD_CONSTRUCTOR, DECIDE as KEEPER_FOOD_DECIDE, GET_TYPE as KEEPER_FOOD_GET_TYPE,
@@ -382,7 +382,7 @@ impl PutFoodGoal {
         }
 
         let food_category = get_from_memory::<i32>(keeper + KEEPER_FOOD_CATEGORY_2A4);
-        let food_type = unsafe { ZTFOODTYPE_GET_FOOD_TYPE.hooked()(food_category) } as u32;
+        let food_type = unsafe { get_food_type(food_category) };
         if food_type == 0 || habitat == 0 {
             keeper_set_goal_tile(keeper, 0, 1);
             self.as_bf_goal().virtual_clear();
@@ -580,7 +580,7 @@ impl PuttingFoodGoal {
         if get_from_memory::<i32>(keeper + KEEPER_FOOD_TO_LEAVE_294) > 0 {
             let keeper_type = get_from_memory::<u32>(keeper + ENTITY_TYPE_128);
             let food_units = get_from_memory::<i32>(keeper_type + KEEPER_TYPE_FOOD_UNITS_200);
-            let food = unsafe { ZTFOODTYPE_CREATE.hooked()(food_category as i32) } as u32;
+            let food = unsafe { create_food(food_category as i32) };
             if food != 0 {
                 unsafe { ZTSCENERY_SET_FOOD_UNITS.hooked()(food as *const c_void, food_units) };
                 unsafe { ZTFOOD_CHANGED_FOOD_VALUE.hooked()(food as *const u32) };

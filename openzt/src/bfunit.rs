@@ -41,6 +41,7 @@ use crate::{
 };
 
 mod animation;
+mod bs_call;
 mod destinations;
 mod events;
 mod lifecycle;
@@ -425,6 +426,7 @@ pub fn init() {
         error!("Failed to initialise bfunit detours: {e:?}");
     }
     animation::init();
+    bs_call::init();
     destinations::init();
     events::init();
     lifecycle::init();
@@ -468,6 +470,7 @@ pub(crate) mod live_support {
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         let mut status = detours::status();
         status.extend(super::animation::detour_status());
+        status.extend(super::bs_call::detour_status());
         status.extend(super::destinations::detour_status());
         status.extend(super::events::detour_status());
         status.extend(super::lifecycle::detour_status());

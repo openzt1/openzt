@@ -52,14 +52,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     bfconfigfile::GET_INT_LIST,
-    bfentitytype::{GET_INT, IS_USER_TYPE, LOAD_ANIMATIONS_PREFIX, LOAD_BSFUNCTIONS_PREFIX, LOAD_ICONS},
+    bfentitytype::{GET_INT, IS_USER_TYPE, LOAD_ICONS},
     bfinifile::READ as INI_READ,
     poolalloc::ALLOCATE as POOL_ALLOCATE,
     standalone::OPERATOR_DELETE,
     ztanimaltype::{
         LOAD_AIPREFS, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS,
     },
-    ztshowscriptitem::{CONSTRUCTOR_0 as SHOW_ITEM_CTOR, LOAD_1 as SHOW_ITEM_LOAD},
+    ztshowscriptitem::LOAD_1 as SHOW_ITEM_LOAD,
     ztunittype::{
         LOAD_CHARACTERISTICS as UNIT_LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS as UNIT_LOAD_CHARACTERISTICS_NOARGS,
         LOAD_GLOBAL_CHARACTERISTICS as UNIT_LOAD_GLOBAL_CHARACTERISTICS,
@@ -68,6 +68,8 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::ztshow::script::construct_item;
+use crate::bfentitytype::{load_animations_prefix, load_bs_functions_prefix};
 use crate::bfentitytype::{get_array, get_string, BFEntityType, BFUnitType, ZTAnimalType, ZTUnitType};
 use crate::bfunittype::ScratchConfig;
 use crate::detour_toggles::section_enabled;
@@ -626,7 +628,7 @@ pub(crate) unsafe fn load_characteristics_noargs(this: u32) -> bool {
 // ---------------------------------------------------------------------------
 
 unsafe fn call_load_animations_prefix(this: u32, prefix: &VanillaString) -> bool {
-    low_byte_bool(unsafe { LOAD_ANIMATIONS_PREFIX.original()(this as *const u32, prefix.as_ptr() as *const i32) })
+    unsafe { load_animations_prefix(this, prefix.as_ptr() as u32) }
 }
 
 /// `ZTAnimalType::loadAnimations` (`0x4b511d`).
@@ -651,7 +653,7 @@ pub(crate) unsafe fn load_animations(this: u32) -> bool {
 }
 
 unsafe fn call_load_bsfunctions_prefix(this: u32, out_vec: u32, name: u32, prefix: &VanillaString) -> bool {
-    low_byte_bool(unsafe { LOAD_BSFUNCTIONS_PREFIX.original()(this as *const u32, out_vec as *const i32, name as *const i32, prefix.as_ptr() as *const i32) })
+    unsafe { load_bs_functions_prefix(this, out_vec, name, prefix.as_ptr() as u32) }
 }
 
 /// `ZTAnimalType::loadBSFunctions` (`0x43cd37`).
@@ -1293,10 +1295,10 @@ unsafe fn load_tricks(this: u32, config: u32, prefix: &[u8]) {
         item_section.extend_from_slice(&trick_name);
         item_section.push(0);
 
-        let mut item_buf = [0u8; SHOW_ITEM_SIZE];
+        let mut item_buf = [0u32; SHOW_ITEM_SIZE / 4];
         let item_ptr = item_buf.as_mut_ptr() as u32;
         unsafe {
-            SHOW_ITEM_CTOR.original()(item_ptr as *const u32, 0);
+            construct_item(item_ptr, 0);
             SHOW_ITEM_LOAD.original()(item_ptr as *const u32, config as *const u32, item_section.as_ptr() as *const i8);
         }
         save_to_memory::<u32>(item_ptr + 8, read_u32(this + NAME_ID));

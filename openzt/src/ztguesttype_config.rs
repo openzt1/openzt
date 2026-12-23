@@ -36,7 +36,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_INT_LIST},
-    bfentitytype::{GET_INT, LOAD_ANIMATIONS_PREFIX, LOAD_BSFUNCTIONS_PREFIX, LOAD_ICONS},
+    bfentitytype::{GET_INT, LOAD_ICONS},
     gxgraphicsmgr::LOAD_PALETTE_MAP,
     poolalloc::DEALLOCATE_N_4,
     ztguesttype::{
@@ -50,6 +50,7 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfentitytype::{load_animations_prefix, load_bs_functions_prefix};
 use crate::bfentitytype::{get_string, BFEntityType, ZTGuestType};
 use crate::pool_vec::PoolVec;
 use crate::util::{low_byte_bool, save_to_memory, virtual_method};
@@ -316,7 +317,7 @@ pub(crate) unsafe fn load_characteristics_noargs(this: u32) -> bool {
 // ---------------------------------------------------------------------------
 
 unsafe fn call_load_animations_prefix(this: u32, prefix: &VanillaString) -> bool {
-    low_byte_bool(unsafe { LOAD_ANIMATIONS_PREFIX.original()(this as *const u32, prefix.as_ptr() as *const i32) })
+    unsafe { load_animations_prefix(this, prefix.as_ptr() as u32) }
 }
 
 /// `ZTGuestType::loadAnimations` (`0x4c59a5`): `<zt type>/`, then `<default subtype>/` when it is not empty, then no
@@ -342,7 +343,7 @@ pub(crate) unsafe fn load_animations(this: u32) -> bool {
 }
 
 unsafe fn call_load_bsfunctions_prefix(this: u32, out_vec: u32, name: u32, prefix: &VanillaString) -> bool {
-    low_byte_bool(unsafe { LOAD_BSFUNCTIONS_PREFIX.original()(this as *const u32, out_vec as *const i32, name as *const i32, prefix.as_ptr() as *const i32) })
+    unsafe { load_bs_functions_prefix(this, out_vec, name, prefix.as_ptr() as u32) }
 }
 
 /// Copies the global behaviour-function vector at `source` into the caller's vector, unless it is that vector.

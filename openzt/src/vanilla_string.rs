@@ -75,7 +75,7 @@ pub(crate) fn erase_range(string: u32, first: u32, last: u32) -> u32 {
     first
 }
 
-/// `append(first, last)` (`0x004055f1`, `0x00405c1f`, `0x00405eff`). A string that outgrows its buffer moves to one of
+/// `append(first, last)` (`0x004055f1`, `0x00405c1f`, `0x00405cc0`, `0x00405eff`). A string that outgrows its buffer moves to one of
 /// `size + max(size, added) + 1` bytes. Returns `string`.
 ///
 /// A string with no buffer at all takes one too; vanilla writes through null there.

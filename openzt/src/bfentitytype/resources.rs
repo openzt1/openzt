@@ -1,4 +1,4 @@
-//! `BFEntityType`'s resource loaders: `loadAnimations`, `loadIcons` (and its no-argument form), `loadSounds`, `loadColorRepInfo` and
+//! `BFEntityType`'s resource loaders: `loadAnimations` (and its prefixed form), `loadIcons` (and its no-argument form), `loadSounds`, `loadColorRepInfo` and
 //! `loadUserData`.
 //!
 //! Like `config.rs`, every read goes through the type's config files with vanilla's own getters, and the type is
@@ -41,7 +41,7 @@ use super::config::{animations_ai_file, call_get_class, module_address, own_conf
 use crate::pool_vec::PoolVec;
 use crate::std_vectors;
 use crate::string_registry::GLOBAL_BFAPP;
-use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method};
+use crate::util::{function_at, get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::{self, c_string_bytes, object_bytes, VanillaString};
 use crate::vanilla_vector::{assign_words, push_word};
 
@@ -57,6 +57,8 @@ const ZT_TYPE: u32 = std::mem::offset_of!(BFEntityType, zt_type) as u32;
 const ZT_SUB_TYPE: u32 = std::mem::offset_of!(BFEntityType, zt_sub_type) as u32;
 const SOUND_TABLE_SIZE: u32 = std::mem::offset_of!(BFEntityType, sound_table) as u32 + 4;
 const SOUND_SECTION: u32 = std::mem::offset_of!(BFEntityType, sound_section) as u32;
+const ANIM_TABLE_SIZE: u32 = std::mem::offset_of!(BFEntityType, anim_table) as u32 + 4;
+const ANIM_SECTION: u32 = std::mem::offset_of!(BFEntityType, anim_section) as u32;
 
 const VTABLE_GET_SOUNDS_AI_FILE: u32 = 0x34;
 
@@ -88,6 +90,8 @@ mod names {
     pub(super) const ICON_POINTER_RVA: u32 = 0x0023_f898;
     /// `"/"`.
     pub(super) const SLASH_RVA: u32 = 0x0023_80a4;
+    /// `PTR_s_Animations_0063fa90`: a pointer to `"Animations"`.
+    pub(super) const ANIMATIONS_POINTER_RVA: u32 = 0x0023_fa90;
     /// `PTR_s_Sounds_0063f8a4`: a pointer to `"Sounds"`.
     pub(super) const SOUNDS_POINTER_RVA: u32 = 0x0023_f8a4;
     pub(super) const KEY_COLOR_RVA: u32 = 0x0023_f548;
@@ -173,7 +177,31 @@ pub(crate) unsafe fn load_icons(this: u32, prefix: u32) -> bool {
 /// vtable `+0x7c` with their own prefix; only this base slot is detoured.
 pub(crate) unsafe fn load_animations(this: u32) -> bool {
     let prefix = VanillaString::new("");
-    low_byte_bool(unsafe { LOAD_ANIMATIONS_PREFIX.original()(this as *const u32, prefix.as_ptr() as *const i32) })
+    unsafe { load_animations_prefix(this, prefix.as_ptr() as u32) }
+}
+
+/// `BFEntityType::loadAnimations_prefix` (`0x4b4622`): for a type whose animation table is still empty, names the
+/// animation section `<prefix>Animations` and keeps it only if the type's animations config has keys under it. `prefix`
+/// is a string object. False, with the section name cleared, when there is no config or no key.
+pub(crate) unsafe fn load_animations_prefix(this: u32, prefix: u32) -> bool {
+    if read_u32(this + ANIM_TABLE_SIZE) != 0 {
+        return true;
+    }
+    let mut section = object_bytes(prefix);
+    section.extend(c_string_bytes(pointer_target(names::ANIMATIONS_POINTER_RVA)));
+    let begin = section.as_ptr() as u32;
+    vanilla_string::assign_range(this + ANIM_SECTION, begin, begin + section.len() as u32);
+
+    let config = unsafe { animations_ai_file(this) };
+    let has_keys = config != 0 && {
+        let mut keys = PoolVec::four_byte_elements();
+        crate::bfconfigfile::get_keys(config, keys.out_pointer() as u32, read_u32(this + ANIM_SECTION));
+        !keys.is_empty()
+    };
+    if !has_keys {
+        clear_string(this + ANIM_SECTION);
+    }
+    has_keys
 }
 
 /// `BFEntityType::loadIcons_noargs` (`0x4bae81`): the `Icon`/`Icon` list of the type's animations config
@@ -413,6 +441,11 @@ mod detours {
         unsafe { load_animations(this as u32) }
     }
 
+    #[detour(LOAD_ANIMATIONS_PREFIX)]
+    unsafe extern "thiscall" fn load_animations_prefix_detour(this: *const u32, prefix: *const i32) -> u32 {
+        unsafe { load_animations_prefix(this as u32, prefix as u32) as u32 }
+    }
+
     #[detour(LOAD_SOUNDS)]
     unsafe extern "thiscall" fn load_sounds_detour(this: *const u32) -> u32 {
         unsafe { load_sounds(this as u32) as u32 }
@@ -439,6 +472,9 @@ mod detours {
         }
         pub(crate) fn load_animations(this: u32) -> bool {
             unsafe { super::LOAD_ANIMATIONS_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn load_animations_prefix(this: u32, prefix: u32) -> bool {
+            unsafe { super::LOAD_ANIMATIONS_PREFIX_DETOUR.call(this as *const u32, prefix as *const i32) & 0xff != 0 }
         }
         pub(crate) fn load_sounds(this: u32) -> bool {
             unsafe { super::LOAD_SOUNDS_DETOUR.call(this as *const u32) & 0xff != 0 }

@@ -43,7 +43,7 @@ use crate::ztmarketing::live_support as marketing_live_support;
 use crate::zoostatus::{live_support as zoostatus_live_support, ZooStatus};
 
 /// `ZOOSTATUS_DETOURS_ENABLED` - wiring check: `reimplementation_tests::init()` installs
-/// `zoostatus::init()`, and this asserts all 37 of its detours actually report enabled (see
+/// `zoostatus::init()`, and this asserts all 38 of its detours actually report enabled (see
 /// `zoostatus.rs`'s own `zoostatus_detours` module doc comment for the full list and for the
 /// addresses deliberately left un-hooked). Without it, a silently-failed `init_detours()` (error
 /// logged, game continues on vanilla) would leave the whole battery green while every hooked
@@ -74,7 +74,7 @@ pub(crate) fn run_zoostatus_detours_enabled_test(failure_log: &mut Option<std::f
 /// `ZOOSTATUS_ORIGINAL_ROUTES_TO_TRAMPOLINE` - debug-only anti-regression for `openzt-detour`'s
 /// hook registry, mirroring `MENUMUSICHANDLER_ORIGINAL_ROUTES_TO_TRAMPOLINE`'s own doc comment:
 /// `FunctionDef::original()` must return the *real vanilla* function (routed through the detour's
-/// trampoline) even for the 37 addresses this battery has itself hooked, not silently re-enter our
+/// trampoline) even for the 38 addresses this battery has itself hooked, not silently re-enter our
 /// own Rust detours. For each of them, asserts the registry holds a trampoline, that `.original()`
 /// returns exactly that pointer value, and that it differs from the raw address (`zoo.exe` has no
 /// ASLR, so an un-routed raw cast would compare equal - pointer equality can't pass vacuously here).
@@ -97,7 +97,7 @@ pub(crate) fn run_zoostatus_original_routes_to_trampoline_test(failure_log: &mut
     }
 
     let test_name = "ZOOSTATUS_ORIGINAL_ROUTES_TO_TRAMPOLINE";
-    let hooked: [(&'static str, u32, usize); 37] = [
+    let hooked: [(&'static str, u32, usize); 38] = [
         ("INIT", zs::INIT.address, original_ptr(&zs::INIT)),
         ("OVERRIDE", zs::OVERRIDE.address, original_ptr(&zs::OVERRIDE)),
         ("RESET_FINANCE_INFO", zs::RESET_FINANCE_INFO.address, original_ptr(&zs::RESET_FINANCE_INFO)),
@@ -135,6 +135,7 @@ pub(crate) fn run_zoostatus_original_routes_to_trampoline_test(failure_log: &mut
         ("INCREASE_ADMISSIONS", zs::INCREASE_ADMISSIONS.address, original_ptr(&zs::INCREASE_ADMISSIONS)),
         ("GET_STATUS", zs::GET_STATUS.address, original_ptr(&zs::GET_STATUS)),
         ("F_CHANCE", zs::F_CHANCE.address, original_ptr(&zs::F_CHANCE)),
+        ("F_CREATE_GUEST", zs::F_CREATE_GUEST.address, original_ptr(&zs::F_CREATE_GUEST)),
     ];
 
     let mut failures: Vec<String> = Vec::new();
@@ -486,7 +487,7 @@ pub(crate) fn run_zoostatus_get_status_test(failure_log: &mut Option<std::fs::Fi
 /// [`Self::guest_type_arrival_multiplier`] to `[0; 5]` on both poles - whichever of the five entries
 /// [`Self::newguest_dispatch`] would otherwise select, this pins `fChance`'s roll parameter to `0`,
 /// which deterministically fails on both poles without drawing from the shared RNG stream - so
-/// `F_CREATE_GUEST` (the cross-allocator freelist hazard) and [`Self::admission_message`]'s real UI
+/// `fCreateGuest` and [`Self::admission_message`]'s real UI
 /// path (the hang this test's earlier smoke-only form was added to guard against - see
 /// `ZOOSTATUS_CHECKS`'s own doc comment for the incident) are both **provably never reached**, on
 /// either pole, independent of live `GLOBAL_ZTHabitatMgr`/`GLOBAL_ZTMarketingMgr`/escaped-animal-list

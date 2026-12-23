@@ -522,6 +522,43 @@ pub(crate) fn run_ztunittype_readers_live_test(failure_log: &mut Option<std::fs:
     finish_test(test_name, failures, failure_log)
 }
 
+/// `ZTUNITTYPE_SET_IDLE_ANIMATION_LIVE`: `ZTUnitType::setIdleAnimation` over every live unit type, the stored idle and
+/// water idle animations reset to a sentinel before each pole.
+pub(crate) fn run_ztunittype_set_idle_animation_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::ztunittype::SET_IDLE_ANIMATION;
+    const SENTINEL: u32 = 0xdead_beef;
+    let test_name = "ZTUNITTYPE_SET_IDLE_ANIMATION_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let slots = [offset_of!(ZTUnitType, bfunit_type) as u32 + offset_of!(crate::bfentitytype::BFEntityType, idle_anim) as u32, offset_of!(ZTUnitType, water_idle_anim) as u32];
+
+    let types = live_unit_types();
+    let (mut found, mut missed) = (0u32, 0u32);
+    for &(ty, kind) in &types {
+        let label = format!("{kind:?} type {ty:#x}");
+        let saved = slots.map(|slot| word(ty + slot));
+        let observe = |port: bool| {
+            for slot in slots {
+                save_to_memory(ty + slot, SENTINEL);
+            }
+            take_class_calls();
+            let answer = if port { unsafe { SET_IDLE_ANIMATION.hooked()(ty as *const u32) } } else { real::set_idle_animation(ty) };
+            (answer & 0xff, slots.map(|slot| word(ty + slot)), take_class_calls())
+        };
+        let (vanilla, port) = (observe(false), observe(true));
+        compare(&mut failures, &label, vanilla, port);
+        found += vanilla.0;
+        missed += u32::from(vanilla.0 == 0);
+        for (slot, value) in slots.into_iter().zip(saved) {
+            save_to_memory(ty + slot, value);
+        }
+    }
+    if types.is_empty() || found == 0 {
+        fail(&mut failures, format!("vacuous run: types={} found={found}", types.len()));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: types={} found={found} missed={missed}", types.len()));
+    finish_test(test_name, failures, failure_log)
+}
+
 /// `ZTUNITTYPE_TYPE_ID_CACHES_LIVE`: the three getters share one shape, so each runs the same three scenarios: a primed
 /// cache is returned untouched, a cleared cache is filled the same way by both poles, and neither pole changes the pool.
 pub(crate) fn run_ztunittype_type_id_caches_live_test(failure_log: &mut Option<std::fs::File>) -> bool {

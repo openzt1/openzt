@@ -199,8 +199,8 @@ pub(crate) fn run_ztscenerysubtypes_detours_enabled_test(failure_log: &mut Optio
         failures.push("ztscenerysubtypes::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 30 {
-        failures.push(format!("expected 30 detours, found {}", status.len()));
+    if status.len() != 33 {
+        failures.push(format!("expected 33 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -1286,15 +1286,15 @@ impl RawTypeFixture {
     }
 }
 
-/// `ZTSCENERYSUBTYPES_CONSTRUCTORS`: compares real vanilla vs port for all five scenery subtype constructors
-/// (`ZTFenceType`, `ZTPathType`, `ZTFoodType`, `ZTRubbleType`, `ZTTankFilterType`) over 3 fills x 4 name cases,
+/// `ZTSCENERYSUBTYPES_CONSTRUCTORS`: compares real vanilla vs port for all six scenery subtype constructors
+/// (`ZTFenceType`, `ZTPathType`, `ZTFoodType`, `ZTRubbleType`, `ZTTankFilterType`, `ZTTankWallType`) over 3 fills x 4 name cases,
 /// verifying byte-level layout, heap members, pool freelist deltas, and clean teardown via each class's vanilla destructor.
 pub(crate) fn run_ztscenerysubtypes_constructors_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSCENERYSUBTYPES_CONSTRUCTORS";
     let mut failures: Vec<String> = Vec::new();
     let base = get_module_base("zoo.exe") as u32;
     let byte_fills: [u8; 3] = [0x00, 0xff, 0xa5];
-    let classes = [Class::Fence, Class::Path, Class::Food, Class::Rubble, Class::TankFilter];
+    let classes = [Class::Fence, Class::Path, Class::Food, Class::Rubble, Class::TankFilter, Class::TankWall];
     let mut runs = 0u32;
 
     for class in classes {
@@ -1303,6 +1303,7 @@ pub(crate) fn run_ztscenerysubtypes_constructors_test(failure_log: &mut Option<s
         let skipped_words: &[u32] = match class {
             Class::Path => &[0x16c],
             Class::TankFilter => &[0x184, 0x188, 0x18c, 0x190, 0x194, 0x198],
+            Class::TankWall => &[0x1a4, 0x1a8, 0x1ac, 0x1b0, 0x1b4, 0x1b8],
             _ => &[],
         };
         let port_zeroed_bytes: std::ops::Range<u32> = match class {
@@ -1310,7 +1311,7 @@ pub(crate) fn run_ztscenerysubtypes_constructors_test(failure_log: &mut Option<s
             _ => 0..0,
         };
         let padding_bytes: std::ops::Range<u32> = match class {
-            Class::Fence => 0x19a..0x19c,
+            Class::Fence | Class::TankWall => 0x19a..0x19c,
             Class::Path => 0x175..0x178,
             _ => 0..0,
         };
@@ -1333,6 +1334,7 @@ pub(crate) fn run_ztscenerysubtypes_constructors_test(failure_log: &mut Option<s
                         Class::Food => ztfoodtype::CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
                         Class::Rubble => ztrubbletype::CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
                         Class::TankFilter => zttankfiltertype::CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
+                        Class::TankWall => zttankwalltype::CONSTRUCTOR.vanilla()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
                         _ => unreachable!(),
                     }
                 } as u32;
@@ -1344,6 +1346,7 @@ pub(crate) fn run_ztscenerysubtypes_constructors_test(failure_log: &mut Option<s
                         Class::Food => construct_food_type(port_this, t_arg, s_arg, p_arg),
                         Class::Rubble => construct_rubble_type(port_this, t_arg, s_arg, p_arg),
                         Class::TankFilter => construct_tank_filter_type(port_this, t_arg, s_arg, p_arg),
+                        Class::TankWall => zttankwalltype::CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8) as u32,
                         _ => unreachable!(),
                     }
                 };
@@ -1391,6 +1394,12 @@ pub(crate) fn run_ztscenerysubtypes_constructors_test(failure_log: &mut Option<s
                         );
                     }
                 }
+                if class == Class::TankWall {
+                    for (pole, this) in [("real", real_this), ("port", port_this)] {
+                        expect(&mut failures, &format!("{label}: {pole} string +0x1a4"), string_state(this + 0x1a4), (Vec::new(), 8, true));
+                        expect(&mut failures, &format!("{label}: {pole} string +0x1b0"), string_state(this + 0x1b0), (Vec::new(), 8, true));
+                    }
+                }
                 if class == Class::TankFilter {
                     for (pole, this) in [("real", real_this), ("port", port_this)] {
                         expect(&mut failures, &format!("{label}: {pole} sound +0x184"), string_state(this + 0x184), (Vec::new(), 8, true));
@@ -1406,6 +1415,7 @@ pub(crate) fn run_ztscenerysubtypes_constructors_test(failure_log: &mut Option<s
                         Class::Food => { ztfoodtype::DESTRUCTOR_0.original()(this as *const u32, 0); }
                         Class::Rubble => { ztrubbletype::DESTRUCTOR_0.original()(this as *const u32, 0); }
                         Class::TankFilter => { zttankfiltertype::DESTRUCTOR_0.original()(this as *const u32, 0); }
+                        Class::TankWall => { zttankwalltype::DESTRUCTOR_1.original()(this as *const u32, 0); }
                         _ => unreachable!(),
                     }
                 };
@@ -1420,8 +1430,8 @@ pub(crate) fn run_ztscenerysubtypes_constructors_test(failure_log: &mut Option<s
         }
     }
 
-    if runs != 60 {
-        fail(&mut failures, format!("expected 60 runs, got {runs}"));
+    if runs != 72 {
+        fail(&mut failures, format!("expected 72 runs, got {runs}"));
     }
     write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs}"));
     finish_test(test_name, failures, failure_log)

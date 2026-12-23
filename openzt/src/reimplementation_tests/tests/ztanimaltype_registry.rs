@@ -283,7 +283,7 @@ fn construct_filled_animal(ty: u32, fill: u32) -> u32 {
     for offset in (0..ANIMAL_SIZE).step_by(4) {
         save_to_memory::<u32>(block + offset, fill);
     }
-    unsafe { ZTANIMAL_CONSTRUCTOR.original()(block as *const u32, ty) };
+    unsafe { ZTANIMAL_CONSTRUCTOR.vanilla()(block as *const u32, ty) };
     block
 }
 

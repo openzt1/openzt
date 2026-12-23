@@ -27,7 +27,7 @@
 
 use openzt_detour::generated::{
     bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_INT_LIST},
-    bfentitytype::{GET_ARRAY, GET_INT, GET_STRING, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS},
+    bfentitytype::{GET_ARRAY, GET_INT, GET_STRING, LOAD_BSFUNCTIONS, LOAD_BSFUNCTIONS_PREFIX, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -311,6 +311,19 @@ pub(crate) unsafe fn load_bs_functions(this: u32, out: u32, name: u32) -> bool {
     read_u32(out + 4) != read_u32(out)
 }
 
+/// `BFEntityType::loadBSFunctions_prefix` (`0x43c83e`): as [`load_bs_functions`] for the section
+/// `<prefix>BehaviorSet\<name>`, both string objects. Without an animations config, false and `out` untouched.
+pub(crate) unsafe fn load_bs_functions_prefix(this: u32, out: u32, name: u32, prefix: u32) -> bool {
+    let section = section_name(&[&object_bytes(prefix), &c_string_bytes(module_address(names::SECTION_BEHAVIOR_SET_RVA)), &object_bytes(name)]);
+    let config = unsafe { animations_ai_file(this) };
+    if config == 0 {
+        return false;
+    }
+    let list = unsafe { string_list(config, section.as_ptr(), module_address(names::KEY_BEHAVIOR_FUNCTIONS_RVA)) };
+    assign_words(out, list.begin(), list.end());
+    read_u32(out + 4) != read_u32(out)
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -345,6 +358,11 @@ mod detours {
         unsafe { load_bs_functions(this as u32, out as u32, name as u32) }
     }
 
+    #[detour(LOAD_BSFUNCTIONS_PREFIX)]
+    unsafe extern "thiscall" fn load_bs_functions_prefix_detour(this: *const u32, out: *const i32, name: *const i32, prefix: *const i32) -> u32 {
+        unsafe { load_bs_functions_prefix(this as u32, out as u32, name as u32, prefix as u32) as u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -365,6 +383,9 @@ mod detours {
         }
         pub(crate) fn load_bs_functions(this: u32, out: u32, name: u32) -> bool {
             unsafe { super::LOAD_BSFUNCTIONS_DETOUR.call(this as *const u32, out as *const u32, name as *const u32) }
+        }
+        pub(crate) fn load_bs_functions_prefix(this: u32, out: u32, name: u32, prefix: u32) -> bool {
+            unsafe { super::LOAD_BSFUNCTIONS_PREFIX_DETOUR.call(this as *const u32, out as *const i32, name as *const i32, prefix as *const i32) & 0xff != 0 }
         }
     }
 }

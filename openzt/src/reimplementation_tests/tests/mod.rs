@@ -13,6 +13,7 @@ pub(crate) mod type_snapshot;
 pub(crate) mod bfevent;
 pub(crate) mod bfeventmgr;
 pub(crate) mod bfmove;
+pub(crate) mod constructors_loaders;
 pub(crate) mod bfbehaviorset;
 pub(crate) mod bfentity;
 pub(crate) mod bfentity_geometry;

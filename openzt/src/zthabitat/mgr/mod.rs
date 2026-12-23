@@ -27,9 +27,9 @@ use tracing::error;
 
 use crate::{
     command_console::CommandError,
-    globals::globals,
+    globals::{get_module_base, globals},
     lua_fn,
-    util::ref_from_memory,
+    util::{get_from_memory, ref_from_memory, save_to_memory},
 };
 use super::habitat::{ZTHabitat, ZTHabitatSuitabilityRecord};
 
@@ -2295,11 +2295,51 @@ const HABITAT_MGR_BYTES: usize = 0x70;
 /// Every manager the Rust `create` detour built; the destructor wrapper frees only these through `Box`.
 pub(crate) static HABITAT_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTHabitatMgr");
 
+/// `ZTHabitatMgr`'s and `BFMgr`'s vtables as RVAs from the `zoo.exe` base.
+const HABITAT_MGR_VTABLE_RVA: u32 = 0x0023_55c8;
+const BFMGR_VTABLE_RVA: u32 = 0x0023_55c0;
+/// The embedded `SNDSound`.
+const MGR_SOUND: u32 = 0x5c;
+/// The `{begin, end, capacity_end}` vector of cell vectors.
+const MGR_CELL_COLUMNS: u32 = 0x28;
+/// A vector of four-byte elements.
+const MGR_WORDS: u32 = 0x1c;
+const VECTOR_SIZE: u32 = 0xc;
+/// The size of one element of a cell vector.
+const CELL_SIZE: u32 = 0x28;
+
+/// Frees the buffer of the vector at `vector`, sized as vanilla sizes it: its whole capacity in whole elements.
+fn free_vector(vector: u32, element_size: u32) {
+    let begin: u32 = get_from_memory(vector);
+    let capacity = get_from_memory::<u32>(vector + 8).wrapping_sub(begin);
+    crate::vanilla_pool::free(begin, capacity / element_size * element_size);
+}
+
+/// `ZTHabitatMgr::~ZTHabitatMgr` (`0x0050363d`): removes every habitat, destroys the embedded sound, frees the cell
+/// vectors and the two arrays, and leaves `BFMgr`'s vtable. The object's own memory is the caller's.
+///
+/// # Safety
+/// `this` is a constructed habitat manager that nothing uses afterwards.
+pub(crate) unsafe fn destruct_manager(this: u32) {
+    let base = get_module_base("zoo.exe") as u32;
+    save_to_memory(this, base + HABITAT_MGR_VTABLE_RVA);
+    unsafe { ref_from_memory::<ZTHabitatMgr>(this as *const u32) }.remove_all_habitats();
+    crate::sound::sndsound::destruct(this + MGR_SOUND, 0);
+    let (begin, end): (u32, u32) = (get_from_memory(this + MGR_CELL_COLUMNS), get_from_memory(this + MGR_CELL_COLUMNS + 4));
+    for column in (begin..end).step_by(VECTOR_SIZE as usize) {
+        free_vector(column, CELL_SIZE);
+    }
+    free_vector(this + MGR_CELL_COLUMNS, VECTOR_SIZE);
+    free_vector(this + MGR_WORDS, 4);
+    save_to_memory(this, base + BFMGR_VTABLE_RVA);
+}
+
 /// Moves `ZTHabitatMgr`'s allocation onto `Box`. `CreateZTHabitatMgr` builds a zeroed `0x70`-byte block and runs vanilla's own
 /// constructor (`0x463737`, which reads `[AI]`/`[UI]` ini values, builds the embedded `SNDSound` and calls
-/// `ZTTankExhibit::loadProperties`; its only caller is `create`). The destructor body (`0x50363d`) stays vanilla: it frees the
-/// `PoolAlloc`-allocated arrays at `+0x1c`/`+0x28` and tears down the sound, none of which Rust owns. The scalar deleting
-/// wrapper (`0x503712`, vtable slot 0) runs that body for a registered manager and then frees the shell through `Box`.
+/// `ZTTankExhibit::loadProperties`; its only caller is `create`). The destructor body (`0x50363d`, [`destruct_manager`]) frees
+/// the `PoolAlloc`-allocated arrays at `+0x1c`/`+0x28` and tears down the sound, none of which Rust owns. The scalar
+/// deleting wrapper (`0x503712`, vtable slot 0) runs that body for a registered manager and then frees the shell through
+/// `Box`.
 /// An unregistered pointer goes to the vanilla wrapper through `<NAME>_DETOUR.call`.
 mod habitat_mgr_allocator_detours {
     use openzt_detour::generated::{
@@ -2309,7 +2349,7 @@ mod habitat_mgr_allocator_detours {
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
-    use super::{HABITAT_MGR_ALLOCATIONS, HABITAT_MGR_BYTES};
+    use super::{destruct_manager, HABITAT_MGR_ALLOCATIONS, HABITAT_MGR_BYTES};
 
     #[detour_mod]
     mod detours {
@@ -2323,13 +2363,19 @@ mod habitat_mgr_allocator_detours {
             this
         }
 
+        #[detour(DESTRUCTOR_0)]
+        unsafe extern "thiscall" fn destructor(this: *const u32) -> *const u32 {
+            unsafe { destruct_manager(this as u32) };
+            this
+        }
+
         /// The scalar deleting wrapper (`0x503712`); the generator labels it `DESTRUCTOR_1`.
         #[detour(DESTRUCTOR_1)]
         unsafe extern "thiscall" fn scalar_deleting_destructor(this: *const u32, delete_flag: u8) -> *const u32 {
             if !HABITAT_MGR_ALLOCATIONS.owns(this) {
                 return unsafe { DESTRUCTOR_1_DETOUR.call(this, delete_flag) };
             }
-            unsafe { DESTRUCTOR_0.original()(this) };
+            unsafe { destruct_manager(this as u32) };
             if delete_flag & 1 != 0 && HABITAT_MGR_ALLOCATIONS.release(this) {
                 drop(unsafe { Box::from_raw(this as *mut [u32; HABITAT_MGR_BYTES / 4]) });
             }

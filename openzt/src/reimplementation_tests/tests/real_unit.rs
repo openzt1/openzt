@@ -1151,10 +1151,10 @@ impl Kind {
         unsafe {
             match self {
                 Kind::Animal => {
-                    ZTANIMAL_CONSTRUCTOR.original()(at as *const u32, ty);
+                    ZTANIMAL_CONSTRUCTOR.vanilla()(at as *const u32, ty);
                 }
                 Kind::Guest => {
-                    ztguest::CONSTRUCTOR.original()(at as *const u32, ty);
+                    ztguest::CONSTRUCTOR.vanilla()(at as *const u32, ty);
                 }
                 Kind::Keeper => {
                     crate::ztkeeper::live_support::real::constructor(at, ty);

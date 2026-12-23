@@ -68,7 +68,6 @@ use openzt_detour::generated::{
     standalone::OPERATOR_NEW,
     ztui_staffinfo::FORCE_UIUPDATE as STAFFINFO_FORCE_UIUPDATE,
     zthelicopter::CONSTRUCTOR as ZTHELICOPTER_CONSTRUCTOR,
-    ztguest::CONSTRUCTOR as ZTGUEST_CONSTRUCTOR,
     ztkeeper::CONSTRUCTOR as ZTKEEPER_CONSTRUCTOR,
     ztstaff::CONSTRUCTOR as ZTSTAFF_CONSTRUCTOR,
 };
@@ -81,7 +80,7 @@ use crate::std_vectors;
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_string::objects_equal;
 use crate::zthelicopter::HELICOPTER_SIZE;
-use crate::ztguest::GUEST_SIZE;
+use crate::ztguest::{construct as construct_guest, GUEST_SIZE};
 use crate::ztguide::{ZTGuide, GUIDE_SIZE};
 use crate::ztkeeper::KEEPER_SIZE;
 use crate::ztmaint::{ZTMaint, MAINT_SIZE};
@@ -224,12 +223,12 @@ pub(crate) unsafe fn create_entity(class: TypeClass, this: u32) -> u32 {
     unsafe { construct_entity(class, memory, this) }
 }
 
-/// The entity constructor of `class` over `memory`, with `ty` as its type, at its vanilla address.
+/// The entity constructor of `class` over `memory`, with `ty` as its type.
 unsafe fn construct_entity(class: TypeClass, memory: u32, ty: u32) -> u32 {
     let (at, ty_ptr) = (memory as *const u32, ty as *const u32);
     unsafe {
         match class {
-            TypeClass::Guest => ZTGUEST_CONSTRUCTOR.hooked()(at, ty) as u32,
+            TypeClass::Guest => construct_guest(memory, ty),
             TypeClass::Staff => ZTSTAFF_CONSTRUCTOR.hooked()(at, ty) as u32,
             TypeClass::Keeper => ZTKEEPER_CONSTRUCTOR.hooked()(at, ty_ptr) as u32,
             TypeClass::Maint => ZTMaint(memory).construct(ty),

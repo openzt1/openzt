@@ -26,7 +26,7 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfanimcache::{FIND_ANIM as CACHE_FIND_ANIM, GET_KEY as CACHE_GET_KEY},
-    bfentitytype::{FIND_ANIM, FIND_SOUND, GET_ANIM_ROOT, GET_SOUND_ROOT, GET_UNIT_COUNT},
+    bfentitytype::{CHECK_TYPE, FIND_ANIM, FIND_SOUND, GET_ANIM_ROOT, GET_SOUND_ROOT, GET_UNIT_COUNT},
     standalone::{ATOI, OPERATOR_NEW},
 };
 use openzt_detour_macro::detour_mod;
@@ -38,6 +38,7 @@ use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_rbtree::{rb_c_string_map_find_or_insert as c_string_entry, rb_find_c_string as find_c_string};
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
+use crate::ztanimaltype::world_manager;
 use crate::ztworld::mgr::stores::counter_map;
 
 const ANIM_TABLE: u32 = std::mem::offset_of!(BFEntityType, anim_table) as u32;
@@ -308,6 +309,26 @@ pub(crate) unsafe fn find_sound(this: u32, name: u32) -> u32 {
     sound
 }
 
+/// The world manager's `findTypes`: `(out vector*, class string*, type string*, subtype string*)`.
+const WORLD_VTABLE_FIND_TYPES: u32 = 0x14;
+
+/// `BFEntityType::checkType` (`0x4be3ec`): the first type the world lists under the class string object at `class` with
+/// the type and subtype named by the two C strings, or `0`.
+pub(crate) unsafe fn check_type(class: u32, type_name: u32, subtype: u32) -> u32 {
+    type FindTypes = unsafe extern "thiscall" fn(u32, *mut [u32; 3], u32, u32, u32) -> *const [u32; 3];
+    let type_name = VanillaString::from_bytes(&c_string_bytes(type_name));
+    let subtype = VanillaString::from_bytes(&c_string_bytes(subtype));
+    let world = world_manager();
+    let mut found = PoolVec::four_byte_elements();
+    let find_types: FindTypes = unsafe { virtual_method(world, WORLD_VTABLE_FIND_TYPES) };
+    unsafe { find_types(world, found.out_pointer(), class, type_name.as_ptr() as u32, subtype.as_ptr() as u32) };
+    if found.is_empty() {
+        0
+    } else {
+        read_u32(found.begin())
+    }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -325,6 +346,11 @@ mod detours {
     #[detour(GET_UNIT_COUNT)]
     unsafe extern "cdecl" fn get_unit_count_detour(name: *const c_void, increment: bool) -> i32 {
         unsafe { get_unit_count(name as u32, increment) }
+    }
+
+    #[detour(CHECK_TYPE)]
+    unsafe extern "cdecl" fn check_type_detour(class: u32, type_name: *const u32, subtype: *const u32) -> u32 {
+        unsafe { check_type(class, type_name as u32, subtype as u32) }
     }
 
     #[detour(FIND_ANIM)]
@@ -348,6 +374,9 @@ mod detours {
         }
         pub(crate) fn get_unit_count(name: u32, increment: bool) -> i32 {
             unsafe { super::GET_UNIT_COUNT_DETOUR.call(name as *const std::ffi::c_void, increment) }
+        }
+        pub(crate) fn check_type(class: u32, type_name: u32, subtype: u32) -> u32 {
+            unsafe { super::CHECK_TYPE_DETOUR.call(class, type_name as *const u32, subtype as *const u32) }
         }
         pub(crate) fn find_anim(this: u32, name: u32) -> u32 {
             unsafe { super::FIND_ANIM_DETOUR.call(this as *const u32, name as *const i8) as u32 }

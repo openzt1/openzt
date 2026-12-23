@@ -17,12 +17,11 @@ use crate::{
     util::ref_from_memory,
 };
 
-/// Stage 8 (extended by Stage 10) of the implementation plan: real detours for 37 of `zoostatus`'s 39
+/// Stage 8 (extended by Stage 10) of the implementation plan: real detours for 38 of `zoostatus`'s 39
 /// post-macOS-regen `generated.rs` addresses this file has a Rust port for, each routed onto the
 /// `impl ZooStatus` method (or free function, for [`F_ZOO_MESSAGE`]'s this-less helper) of the same
-/// name. Deliberately left un-hooked: the two real-vanilla call-throughs
-/// ([`FINANCE_CHECKS`]/[`F_CREATE_GUEST`] - blocked on `ZTWorldMgr`/`ZTBuilding` reimplementation, see
-/// [`ZooStatus::update`]'s own doc comment). Stage 10 added the last five real Windows methods a fresh Ghidra pass recovered from
+/// name. Deliberately left un-hooked: the real-vanilla call-through [`FINANCE_CHECKS`] (blocked on
+/// `ZTWorldMgr`/`ZTBuilding` reimplementation, see [`ZooStatus::update`]'s own doc comment). Stage 10 added the last five real Windows methods a fresh Ghidra pass recovered from
 /// the macOS-only corpus (`GET_STATUS`/`HEAL_ANIMAL`/`PURCHASE_FOOD`/`INCREASE_ADMISSIONS`/
 /// `INCREASE_ADMISSIONS_INCOME`) and renamed [`BUY_ANIMAL`]'s detour function from its old, partly-wrong
 /// Stage 3 name (`spend_keeper_wages_0`) to [`ZooStatus::buy_animal`] - see that method's own doc comment
@@ -212,6 +211,11 @@ mod zoostatus_detours {
         unsafe { ref_from_memory::<ZooStatus>(this) }.load(file as *const u32, version) != 0
     }
 
+    #[detour(F_CREATE_GUEST)]
+    unsafe extern "thiscall" fn f_create_guest(this: *const u32) {
+        unsafe { ref_from_memory::<ZooStatus>(this) }.create_guest();
+    }
+
     #[detour(HEAL_ANIMAL)]
     unsafe extern "thiscall" fn heal_animal(this: *const u32, amount: f32) {
         unsafe { ref_from_memory::<ZooStatus>(this) }.heal_animal(amount);
@@ -238,7 +242,7 @@ mod zoostatus_detours {
     }
 }
 
-/// Registers this module's 37 live detours (see [`zoostatus_detours`]'s own doc comment for what's
+/// Registers this module's 38 live detours (see [`zoostatus_detours`]'s own doc comment for what's
 /// deliberately excluded).
 pub fn init() {
     if let Err(e) = unsafe { zoostatus_detours::init_detours() } {

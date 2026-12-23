@@ -81,12 +81,18 @@ mod ztshowscriptmgr_detours {
 
 mod ztshowscript_detours {
     use openzt_detour::generated::ztshowscript::{ADD_ITEM, CLEAR_ALL, CONSTRUCTOR, GET_ITEM, GET_ITEM_BY_TRICK_ID, LOAD, REMOVE_ITEM, SIZE};
+    use openzt_detour::generated::ztshowscriptitem::CONSTRUCTOR_0 as ITEM_CONSTRUCTOR;
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
     #[detour_mod]
     mod detours {
         use super::*;
+
+        #[detour(ITEM_CONSTRUCTOR)]
+        unsafe extern "thiscall" fn item_constructor(this: *const u32, item_type: u32) -> *const u32 {
+            super::super::item::construct_item(this as u32, item_type) as *const u32
+        }
 
         #[detour(CONSTRUCTOR)]
         unsafe extern "thiscall" fn constructor(this: *const u32, script_type: u32, register: bool) -> *const u32 {

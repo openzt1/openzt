@@ -1028,8 +1028,7 @@ impl ZTHabitat {
     /// detour's `this` pointer, e.g. `exhibit_array`'s own entries while iterated in place) - `self`'s
     /// address is passed straight into vanilla's `recalculateCharacteristics`, so calling this on a stack
     /// copy (e.g. one returned by `ZTArray::get`) would hand vanilla a bogus pointer. Same precondition
-    /// [`Self::has_keeper_assigned`] carries, and the same one `zoostatus.rs`'s own `newguest_checks`
-    /// documents for its `F_CREATE_GUEST` call-through.
+    /// [`Self::has_keeper_assigned`] carries.
     pub fn get_attractiveness(&self) -> i32 {
         if self.characteristics_dirty != 0 {
             self.recalculate_characteristics();

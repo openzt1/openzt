@@ -16,7 +16,9 @@ mod wrapper;
 #[allow(unused_imports)]
 pub use ambient::*;
 pub use base::*;
-pub(crate) use config::{get_array, get_string};
+pub(crate) use config::{get_array, get_string, load_bs_functions_prefix};
+pub(crate) use lookup::check_type;
+pub(crate) use resources::load_animations_prefix;
 pub(crate) use leaves::set_characteristic;
 pub(crate) use lifecycle::destroy as destroy_entity_type;
 #[allow(unused_imports)]

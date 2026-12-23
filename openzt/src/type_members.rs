@@ -42,7 +42,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfentitytype::{CHECK_TYPE, SET_TYPE},
+    bfentitytype::SET_TYPE,
     bfresource::{FIND_0 as RESOURCE_FIND_PREFIX_SUFFIX, FIND_1 as RESOURCE_FIND_SUFFIX},
     standalone::OPERATOR_NEW,
     ztambienttype::{CONSTRUCTOR as ZTAMBIENTTYPE_CTOR, LOAD_TYPE_MEMBERS as AMBIENT_LOAD_TYPE_MEMBERS},
@@ -60,11 +60,13 @@ use openzt_detour::generated::{
     ztscenerytype::{CONSTRUCTOR as ZTSCENERYTYPE_CTOR, LOAD_TYPE_MEMBERS as SCENERY_LOAD_TYPE_MEMBERS},
     ztstafftype::LOAD_TYPE_MEMBERS as STAFF_LOAD_TYPE_MEMBERS,
     zttankfiltertype::{CONSTRUCTOR as ZTTANKFILTERTYPE_CTOR, LOAD_TYPE_MEMBERS as TANKFILTER_LOAD_TYPE_MEMBERS},
-    zttankwalltype::{CONSTRUCTOR as ZTTANKWALLTYPE_CTOR, LOAD_TYPE_MEMBERS as TANKWALL_LOAD_TYPE_MEMBERS},
+    zttankwalltype::LOAD_TYPE_MEMBERS as TANKWALL_LOAD_TYPE_MEMBERS,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::bfentitytype::check_type as check_entity_type;
+use crate::ztscenerysubtypes::construct_tank_wall_type;
 use crate::bfunittype::ScratchConfig;
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
@@ -239,10 +241,10 @@ unsafe fn config_get_string(config: &ScratchConfig, section_cstr: u32, key_cstr:
     out_ptr as *const u8
 }
 
-/// Calls `BFEntityType::checkType(&class_str, type_cstr, subtype_cstr)`.
+/// `BFEntityType::checkType(&class_str, type_cstr, subtype_cstr)`.
 #[inline]
 unsafe fn check_type(class_str: &VanillaString, type_cstr: u32, subtype_cstr: u32) -> u32 {
-    unsafe { CHECK_TYPE.original()(class_str.as_ptr() as u32, type_cstr as *const u32, subtype_cstr as *const u32) }
+    unsafe { check_entity_type(class_str.as_ptr() as u32, type_cstr, subtype_cstr) }
 }
 
 /// Calls `BFEntityType::setType(existing, &type_name, ai_path_cstr)`.
@@ -727,7 +729,7 @@ hooked_ctor!(ctor_maint, ZTMAINTTYPE_CTOR, *const i32);
 hooked_ctor!(ctor_helicopter, ZTHELICOPTERTYPE_CTOR, *const u32);
 
 unsafe fn ctor_tank_wall(mem: u32, ty: &VanillaString, sub: &VanillaString, path: *const u8) -> u32 {
-    unsafe { ZTTANKWALLTYPE_CTOR.original()(mem as *const u32, ty.as_ptr(), sub.as_ptr() as *const i32, path) as u32 }
+    unsafe { construct_tank_wall_type(mem, ty.as_ptr() as u32, sub.as_ptr() as u32, path as u32) }
 }
 
 /// Dispatches `ZTStaffType`'s concrete subclass size and constructor from the manifest key name.

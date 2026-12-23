@@ -920,7 +920,7 @@ pub(crate) fn run_ztanimaltype_idle_animation_test(failure_log: &mut Option<std:
 
     // setIdleAnimation: all three steps always run, the answer is the AND of the low bytes.
     save_to_memory::<u32>(this, real_vtable);
-    let unit_answer = low_byte_bool(unsafe { UNIT_SET_IDLE_ANIMATION.original()(this as *const u32) });
+    let unit_answer = low_byte_bool(unsafe { UNIT_SET_IDLE_ANIMATION.vanilla()(this as *const u32) });
     let scripted = [0u32, 1, 0xabcd_ef00, 0xabcd_ef01, 0xffff_ffff];
     let mut combos = 0u32;
     for &box_answer in &scripted {

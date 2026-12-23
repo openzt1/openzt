@@ -15080,13 +15080,36 @@ pub(crate) fn run_habitat_egg_service_matches_real_live_test(failure_log: &mut O
     finish_test(test_name, failures, failure_log)
 }
 
+/// Gives an empty manager's two arrays pool buffers: one cell vector of two cells beside an empty one, and room for four
+/// habitats in the exhibit array, which stays empty.
+fn fill_manager_arrays(manager: u32) {
+    use openzt_detour::generated::poolalloc::ALLOCATE;
+
+    let allocate = |size: u32| unsafe { ALLOCATE.original()(size) } as u32;
+    if get_from_memory::<u32>(manager + 0x28) == 0 {
+        let columns = allocate(2 * 0xc);
+        let cells = allocate(2 * 0x28);
+        save_to_memory(columns, [cells, cells + 2 * 0x28, cells + 2 * 0x28]);
+        save_to_memory(columns + 0xc, [0u32; 3]);
+        save_to_memory(manager + 0x28, [columns, columns + 2 * 0xc, columns + 2 * 0xc]);
+    }
+    if get_from_memory::<u32>(manager + 0x1c) == 0 {
+        let words = allocate(0x10);
+        save_to_memory(manager + 0x1c, [words, words, words + 0x10]);
+    }
+}
+
 /// `ZTHABITATMGR_RUST_ALLOCATION_LIFECYCLE`: builds one manager through the real `CreateZTHabitatMgr` (`.vanilla()`) and one
 /// through the installed create detour (`.hooked()`), compares the fields the constructor writes by value, checks the registry,
 /// then destroys each through its own wrapper. Both destructors run `removeAllHabitats`, which also empties the live world's
 /// staff habitat lists and the habitat info list, so the test is registered directly before the tests that reload the zoo.
 pub(crate) fn run_zthabitatmgr_rust_allocation_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use crate::zthabitat::mgr::HABITAT_MGR_ALLOCATIONS;
-    use openzt_detour::generated::{standalone::CREATE_ZTHABITAT_MGR, zthabitatmgr::DESTRUCTOR_1};
+    use super::bfentity::pool_lengths;
+    use openzt_detour::generated::{
+        standalone::{CREATE_ZTHABITAT_MGR, OPERATOR_DELETE},
+        zthabitatmgr::{DESTRUCTOR_0, DESTRUCTOR_1},
+    };
 
     let test_name = "ZTHABITATMGR_RUST_ALLOCATION_LIFECYCLE";
     let mut failures: Vec<String> = Vec::new();
@@ -15124,7 +15147,40 @@ pub(crate) fn run_zthabitatmgr_rust_allocation_lifecycle_test(failure_log: &mut 
         }
     }
 
-    unsafe { DESTRUCTOR_1.vanilla()(real_ptr, 1) };
+    // A throwaway manager first: its destructor empties whatever global state `removeAllHabitats` clears, so the two
+    // compared destructors free only what their own manager holds.
+    let first = unsafe { CREATE_ZTHABITAT_MGR.hooked()() };
+    unsafe { DESTRUCTOR_1.hooked()(first, 1) };
+
+    for manager in [real_ptr, rust_ptr] {
+        fill_manager_arrays(manager as u32);
+    }
+    let destroy = |manager: *const u32, port: bool| {
+        let before = pool_lengths();
+        unsafe {
+            if port {
+                DESTRUCTOR_0.hooked()(manager);
+            } else {
+                DESTRUCTOR_0.vanilla()(manager);
+            }
+        }
+        let after = pool_lengths();
+        let delta: Vec<i64> = after.iter().zip(&before).map(|(&after, &before)| i64::from(after) - i64::from(before)).collect();
+        (get_from_memory::<u32>(manager as u32), get_from_memory::<u32>(manager as u32 + 0x5c), get_from_memory::<u32>(manager as u32 + 0x60), delta)
+    };
+    let (real_destroyed, port_destroyed) = (destroy(real_ptr, false), destroy(rust_ptr, true));
+    if real_destroyed != port_destroyed {
+        failures.push(format!("destructor: real {real_destroyed:x?}, port {port_destroyed:x?}"));
+    }
+    if real_destroyed.3.iter().all(|&change| change == 0) {
+        failures.push("vacuous run: the destructors freed nothing".to_string());
+    }
+    // The shells: the vanilla one through `operator delete`, the port's through its own wrapper, which runs the
+    // destructor again over the emptied manager.
+    unsafe { OPERATOR_DELETE.original()(real_ptr as u32) };
+    for offset in [0x1cu32, 0x20, 0x24, 0x28, 0x2c, 0x30] {
+        save_to_memory(rust_ptr as u32 + offset, 0u32);
+    }
     unsafe { DESTRUCTOR_1.hooked()(rust_ptr, 1) };
     if HABITAT_MGR_ALLOCATIONS.owns(rust_ptr) {
         failures.push("the destructor left the port's manager registered".to_string());
