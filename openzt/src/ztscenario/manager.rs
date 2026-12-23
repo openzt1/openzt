@@ -92,8 +92,7 @@ const SAVE_VERSION_WITH_SIZES: u32 = 0x33;
 
 const BFSCENARIOMGR_VTABLE_RVA: u32 = 0x0063_0dac - 0x40_0000;
 const BFMGR_VTABLE_RVA: u32 = 0x0063_55c0 - 0x40_0000;
-/// Heads of vanilla's size-class freelists that hold a released config tree head and scenario tree head.
-const CONFIG_HEAD_FREELIST_RVA: u32 = 0x0063_800c - 0x40_0000;
+/// Head of vanilla's size-class freelist that holds a released scenario tree head.
 const TREE_HEAD_FREELIST_RVA: u32 = 0x0063_8024 - 0x40_0000;
 /// Set to 1 when `BFConfigFile::attempt` fails to open a scenario file (read by `gameopts::loadFile`).
 const LOAD_FAILED_FLAG_RVA: u32 = 0x0063_bbe0 - 0x40_0000;
@@ -571,9 +570,8 @@ pub(crate) unsafe fn destruct(this: u32) -> u32 {
         DEALLOCATE_N_4.original()(goals_begin as *const u32, (goals_capacity.wrapping_sub(goals_begin) as i32) >> 2);
         string_release((this + PATH) as StringSlot);
         RELEASE.hooked()((this + CONFIG) as *const u32);
-        crate::bfconfigfile::clear_sections(this + CONFIG);
+        crate::bfconfigfile::destroy_sections(this + CONFIG);
     }
-    release_head(this + CONFIG, module_address(CONFIG_HEAD_FREELIST_RVA));
     unsafe { clear_tree(this + TREE_HEAD, 4, ERASE_SUBTREE_0X504FEC.address) };
     release_head(this + TREE_HEAD, module_address(TREE_HEAD_FREELIST_RVA));
     save_to_memory(this, module_address(BFMGR_VTABLE_RVA));

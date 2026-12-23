@@ -104,13 +104,6 @@ const VALUE_SECTION_RVA: u32 = 0x0063_914c - 0x400000; // "value" - getIntList's
 /// singly-linked push). RVA = `0x00638000 - 0x400000`.
 const RVA_GROUP_ARRAY_FREELIST_BUCKETS: u32 = 0x0023_8000;
 
-/// The shared small-object freelist head (`DAT_0063800c`) that a local scratch `BFConfigFile`'s
-/// inlined `~BFConfigFile` tail returns its tree-root node to (see [`Ambients::construct`]'s doc
-/// comment) - the same freelist `ztshowmgr.rs`'s `CONFIG_FREELIST_HEAD_RVA` already documents and uses
-/// for the identical pattern. Note this is a *different* head from [`RVA_GROUP_ARRAY_FREELIST_BUCKETS`]
-/// above - matching free idiom, different size class.
-const CONFIG_FREELIST_HEAD_RVA: u32 = 0x0063800c - 0x400000;
-
 /// The group-pointer array's shared-freelist bucket index for a given byte capacity, per
 /// `Ambients_~Ambients.asm`'s `(byte_capacity - 1) >> 3` - split out as a pure function so the bucketing
 /// math itself is unit-testable without a live process (see `tests` below). Callers must not pass `0`
@@ -187,27 +180,11 @@ fn group_matches_level(range_lo: i32, range_hi: i32, level: i32) -> bool {
     level >= range_lo && level <= range_hi
 }
 
-/// Releases a local scratch `BFConfigFile` (already `CONFIG_RELEASE`-releasable, whether or not it was
-/// ever successfully `attempt`-ed) via the real vanilla `RELEASE` call followed by vanilla's own
-/// inlined `~BFConfigFile` tail - handing the tree-root node back to the shared small-object freelist
-/// it was popped from (`DAT_0063800c`, plain `*node = head; head = node` - the same freelist
-/// `ztshowmgr.rs`'s `CONFIG_FREELIST_HEAD_RVA` already documents and uses for this identical
-/// local-scratch-config pattern). Skipping this would leak one node per call. Factored out of
-/// [`Ambients::construct`] so [`live_support`]'s own standalone-`AmbientsGroup` test helper can build
-/// and tear down a scratch config the identical way.
+/// Releases and destroys a local scratch `BFConfigFile`, whether or not it was ever successfully `attempt`-ed, as
+/// vanilla's inlined `~BFConfigFile` does. Skipping this would leak the tree's head node.
 fn release_scratch_config(config_ptr: *const u32) {
     unsafe { CONFIG_RELEASE.original()(config_ptr) };
-
-    let tree_root: u32 = get_from_memory(config_ptr as u32);
-    if tree_root != 0 {
-        let base = get_module_base("zoo.exe") as u32;
-        let freelist_head = (base + CONFIG_FREELIST_HEAD_RVA) as *mut u32;
-        unsafe {
-            let head = *freelist_head;
-            *(tree_root as *mut u32) = head;
-            *freelist_head = tree_root;
-        }
-    }
+    crate::bfconfigfile::destroy_sections(config_ptr as u32);
 }
 
 impl Ambients {

@@ -148,8 +148,6 @@ const SLASH_RVA: u32 = 0x0023_80a4;
 const AI_SUFFIX_RVA: u32 = 0x0023_f550;
 /// `DAT_00641568`: set once `loadGlobalCharacteristics` has made its attempt, whether or not it succeeded.
 const GLOBAL_LOADED_FLAG_RVA: u32 = 0x0024_1568;
-/// `DAT_0063800c`: head of the freelist a scratch `BFConfigFile`'s header node is taken from and returned to.
-const CONFIG_NODE_FREELIST_RVA: u32 = 0x0023_800c;
 
 /// The key names `loadCharacteristics` reads, from the executable's own string table.
 mod keys {
@@ -409,15 +407,9 @@ impl ScratchConfig {
         unsafe { CONFIG_ATTEMPT.original()(self.address() as *const u32, path.as_ptr() as *const i8) }
     }
 
-    /// Clears the section map and puts the header node back on the pool freelist.
+    /// Destroys the section map, header node included.
     pub(crate) unsafe fn tear_down(self) {
-        crate::bfconfigfile::clear_sections(self.address());
-        let head = self.words[0];
-        if head != 0 {
-            let freelist = module_address(CONFIG_NODE_FREELIST_RVA);
-            save_to_memory::<u32>(head, get_from_memory::<u32>(freelist));
-            save_to_memory::<u32>(freelist, head);
-        }
+        crate::bfconfigfile::destroy_sections(self.address());
     }
 }
 

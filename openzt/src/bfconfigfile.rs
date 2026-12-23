@@ -29,10 +29,11 @@
 //! they share) are ported below. A config is a `map<const char*, map<const char*, vector<const char*>>>`: the section map
 //! is the object's first word, a section node holds its key map at `+0x14`, and a key node holds its value vector there.
 //!
-//! The section map's teardown is ported too: `clear` (`0x00401e85`) and its subtree erase (`0x0040a959`, with the
-//! outlined half `0x0040d74d`), over the key map's destructor (`0x005fe6a2`), subtree erase (`0x0040a944`), node release
-//! (`0x0040d83c`, `0x0040a5e5`) and value destructor (`0x0040aa2f`). Every node of both maps, heads included, is
-//! [`TREE_NODE_SIZE`] bytes of vanilla's pool. The strings belong to vanilla's string table and are not released here.
+//! The section map's teardown is ported too: its destructor (`0x004ab2f7`), `clear` (`0x00401e85`) and the subtree erase
+//! (`0x0040a959`, with the outlined half `0x0040d74d`), over the section node's `pair<name, key map>` destructor
+//! (`0x0040a970`), the key map's destructor (`0x005fe6a2`), subtree erase (`0x0040a944`), node release (`0x0040d83c`,
+//! `0x0040a5e5`) and value destructor (`0x0040aa2f`). Every node of both maps, heads included, is [`TREE_NODE_SIZE`]
+//! bytes of vanilla's pool. The strings belong to vanilla's string table and are not released here.
 
 use std::{ffi::c_void, fmt};
 
@@ -61,6 +62,9 @@ use crate::{
 /// every vanilla caller reads and the `void` `generated.rs` entry does not say.
 pub(crate) const SEARCH_CONFIG_METHOD_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const u32) -> *mut u32> =
     FunctionDef::new(0x0040_1eb1);
+
+/// The destructor of a config's section map (`0x004ab2f7`), which has no `generated.rs` entry.
+pub(crate) const SECTION_MAP_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x004a_b2f7);
 
 /// A tree node's key (`const char*`) and value.
 const NODE_KEY: u32 = 0x10;
@@ -170,14 +174,18 @@ fn clear_tree(tree: u32, erase: fn(u32)) {
     save_to_memory(tree + TREE_SIZE, 0u32);
 }
 
+/// Empties the tree at `tree` and returns its head node to the pool. The tree object's head pointer is left dangling.
+fn destroy_tree(tree: u32, erase: fn(u32)) {
+    clear_tree(tree, erase);
+    vanilla_pool::free(get_from_memory(tree), TREE_NODE_SIZE);
+}
+
 /// `map<const char*, map<...>>::_Erase` (`0x0040a959`): frees a section map's subtree, each node with its key map.
 pub(crate) fn erase_section_subtree(mut node: u32) {
     while node != 0 {
         erase_section_subtree(get_from_memory(node + NODE_RIGHT));
         let left = get_from_memory(node + NODE_LEFT);
-        let keys = node + NODE_VALUE;
-        clear_tree(keys, erase_key_subtree);
-        vanilla_pool::free(get_from_memory(keys), TREE_NODE_SIZE);
+        destroy_tree(node + NODE_VALUE, erase_key_subtree);
         vanilla_pool::free(node, TREE_NODE_SIZE);
         node = left;
     }
@@ -186,6 +194,12 @@ pub(crate) fn erase_section_subtree(mut node: u32) {
 /// `clear` of the section map of the config at `config` (`0x00401e85`). The head node stays.
 pub(crate) fn clear_sections(config: u32) {
     clear_tree(config, erase_section_subtree);
+}
+
+/// The destructor of the section map of the config at `config` (`0x004ab2f7`), the step of `~BFConfigFile` that follows
+/// `release`.
+pub(crate) fn destroy_sections(config: u32) {
+    destroy_tree(config, erase_section_subtree);
 }
 
 #[detour_mod]
@@ -215,6 +229,11 @@ mod detours {
     #[detour(TREE_CLEAR_0X401E85)]
     unsafe extern "thiscall" fn clear_sections_detour(this: *const u32) {
         clear_sections(this as u32);
+    }
+
+    #[detour(SECTION_MAP_DESTRUCTOR)]
+    unsafe extern "thiscall" fn destroy_sections_detour(this: *const u32) {
+        destroy_sections(this as u32);
     }
 
     #[detour(ERASE_SUBTREE_0X40A959)]

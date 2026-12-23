@@ -131,8 +131,6 @@ pub(crate) mod scenario_paths {
 }
 
 mod vanilla_address {
-    /// The config tree's teardown: erases the nodes and hands the head back (`FUN_004ab2f7`, `fastcall`).
-    pub const CONFIG_TREE_DESTRUCTOR: u32 = 0x004a_b2f7;
     /// `BFUIMgr::load(path)`.
     pub const UI_LOAD: u32 = 0x0051_1054;
 }
@@ -622,7 +620,7 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
 
     unsafe {
         RELEASE.hooked()(temp_address as *const u32);
-        function_at::<unsafe extern "fastcall" fn(u32)>(vanilla_address::CONFIG_TREE_DESTRUCTOR)(temp_address);
+        crate::bfconfigfile::destroy_sections(temp_address);
     }
 }
 
@@ -709,7 +707,7 @@ pub(crate) unsafe fn free_extra_configs(this: u32) {
     while element < end {
         unsafe {
             RELEASE.hooked()(element as *const u32);
-            function_at::<unsafe extern "fastcall" fn(u32)>(vanilla_address::CONFIG_TREE_DESTRUCTOR)(element);
+            crate::bfconfigfile::destroy_sections(element);
         }
         element += CONFIG_SIZE;
     }

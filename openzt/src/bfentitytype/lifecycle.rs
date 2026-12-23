@@ -9,8 +9,8 @@
 //! - the animation and sound tables (`+0xd0`, `+0xe8`) by the `map` constructor `0x404b91` (head node from the 0x18-byte
 //!   freelist `0x638008`) and `vanilla_rbtree`'s clear; the head nodes go back to that freelist directly;
 //! - the two `BFConfigFile`s (`+0x80`, `+0x8c`) by the vanilla tree constructors `0x401e21`/`0x4b3805` and
-//!   `BFConfigFile::release` (`0x40a5bc`), so their `tree_root` is a real header node; the clear `0x401e85` and the
-//!   return of the head node to the 0x20-byte freelist `0x63800c` follow in the destructor;
+//!   `BFConfigFile::release` (`0x40a5bc`), so their `tree_root` is a real header node; the section map's destructor
+//!   follows in the destructor;
 //! - the vectors by [`crate::std_vectors::free_buffer`] (4-, 12- and 20-byte elements) and the element destroyer
 //!   `0x500eb1`.
 //!
@@ -48,8 +48,6 @@ const VTABLE_INITIALIZER_RVA: u32 = 0x0023_0d2c;
 const VTABLE_BFENTITYTYPE_RVA: u32 = 0x0022_e28c;
 /// Head of the 0x18-byte node freelist (`DAT_00638008`) the animation and sound tables draw from.
 const MAP_NODE_FREELIST_RVA: u32 = 0x0023_8008;
-/// Head of the 0x20-byte node freelist (`DAT_0063800c`) the config files' tree headers draw from.
-const CONFIG_NODE_FREELIST_RVA: u32 = 0x0023_800c;
 
 /// Initial capacity of every string the constructor builds.
 const STRING_CAPACITY: u32 = 8;
@@ -246,8 +244,7 @@ pub(crate) unsafe fn destroy(this: u32) {
 
         for config in [SECOND_CONFIG_FILE, TYPE_CONFIG_FILE] {
             config_release(this + config);
-            crate::bfconfigfile::clear_sections(this + config);
-            return_head_node(read(this + config), CONFIG_NODE_FREELIST_RVA);
+            crate::bfconfigfile::destroy_sections(this + config);
         }
 
         std_vectors::free_buffer(this + REPLACE_COLOR_AUX, std_vectors::WORD_SIZE);

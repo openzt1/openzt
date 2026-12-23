@@ -650,9 +650,16 @@ fn freed_order(blocks: &[(u32, u32)]) -> Vec<(u32, Vec<usize>)> {
         .collect()
 }
 
-/// `BFCONFIGFILE_CLEAR_SECTIONS`: `clear` of a parsed config's section map releases the same blocks in the same order
-/// for vanilla's body, the port and the hooked address, and leaves the same empty head. The subtree erase is also run
-/// on its own over the root.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Teardown {
+    EraseSubtree,
+    Clear,
+    Destroy,
+}
+
+/// `BFCONFIGFILE_CLEAR_SECTIONS`: `clear` and the destructor of a parsed config's section map release the same blocks in
+/// the same order for vanilla's body, the port and the hooked address, and leave the same head. The subtree erase is
+/// also run on its own over the root.
 pub(crate) fn run_bfconfigfile_clear_sections_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use openzt_detour::generated::{ai_cls_0x404fd6::TREE_CLEAR_0X401E85, msvc_std_tree32::ERASE_SUBTREE_0X40A959};
 
@@ -664,7 +671,7 @@ pub(crate) fn run_bfconfigfile_clear_sections_test(failure_log: &mut Option<std:
     let mut cases = 0;
     for (number, text) in texts.iter().enumerate() {
         let synthetic = SyntheticConfig::new(text);
-        for erase_only in [false, true] {
+        for teardown in [Teardown::Clear, Teardown::EraseSubtree, Teardown::Destroy] {
             let mut outcomes = Vec::new();
             for pole in [Pole::Vanilla, Pole::Port, Pole::Hooked] {
                 let config = unsafe { ScratchConfig::new_empty() };
@@ -675,9 +682,16 @@ pub(crate) fn run_bfconfigfile_clear_sections_test(failure_log: &mut Option<std:
                     continue;
                 }
                 let this = config.address();
-                let blocks = config_blocks(this);
+                let mut blocks = config_blocks(this);
                 let head: u32 = get_from_memory(this);
-                if erase_only {
+                if teardown == Teardown::Destroy {
+                    blocks.push((head, bfconfigfile::TREE_NODE_SIZE));
+                    match pole {
+                        Pole::Vanilla => unsafe { bfconfigfile::SECTION_MAP_DESTRUCTOR.vanilla()(this as *const u32) },
+                        Pole::Port => bfconfigfile::destroy_sections(this),
+                        Pole::Hooked => unsafe { bfconfigfile::SECTION_MAP_DESTRUCTOR.hooked()(this as *const u32) },
+                    }
+                } else if teardown == Teardown::EraseSubtree {
                     let root: u32 = get_from_memory(head + 4);
                     match pole {
                         Pole::Vanilla => unsafe { ERASE_SUBTREE_0X40A959.vanilla()(this as *const u32, root as *const std::ffi::c_void) },
@@ -697,12 +711,15 @@ pub(crate) fn run_bfconfigfile_clear_sections_test(failure_log: &mut Option<std:
                 }
                 let emptied = [get_from_memory::<u32>(head + 4) == 0, get_from_memory::<u32>(head + 8) == head, get_from_memory::<u32>(head + 0xc) == head];
                 outcomes.push((freed_order(&blocks), emptied, get_from_memory::<u32>(this + 4), blocks.len()));
-                unsafe { config.tear_down() };
+                // A destroyed map's head is already on the freelist.
+                if teardown != Teardown::Destroy {
+                    unsafe { config.tear_down() };
+                }
             }
             if outcomes.len() == 3 {
                 let released: usize = outcomes[0].0.iter().map(|(_, order)| order.len()).sum();
                 if released != outcomes[0].3 || outcomes[0] != outcomes[1] || outcomes[0] != outcomes[2] {
-                    failures.push(format!("config {number} erase_only {erase_only}: real {:?}, port {:?}, hooked {:?}", outcomes[0], outcomes[1], outcomes[2]));
+                    failures.push(format!("config {number} {teardown:?}: real {:?}, port {:?}, hooked {:?}", outcomes[0], outcomes[1], outcomes[2]));
                 }
                 cases += 1;
             }
