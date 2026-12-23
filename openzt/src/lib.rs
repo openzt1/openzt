@@ -202,8 +202,11 @@ mod leaf_queries;
 /// ui_leaves module reimplements small vanilla UI functions (element flags, list box items, global UI triggers).
 mod ui_leaves;
 
-/// std_containers module reimplements the `std::string` buffer release and the `std::list<T>` operations vanilla shares across its list classes.
+/// std_containers module reimplements the `std::string` operations and the `std::list<T>` operations vanilla shares across its list classes.
 mod std_containers;
+
+/// std_sort module reimplements the `std::sort` instantiation vanilla shares across its pointer sorts.
+mod std_sort;
 
 /// std_vectors module reimplements the `std::vector<T>` operations vanilla shares across its classes.
 mod std_vectors;
@@ -517,6 +520,7 @@ mod zoo_init {
             bfconfigfile::init();
             std_containers::init();
             std_vectors::init();
+            std_sort::init();
             std_trees::init();
             msvc_deque::init();
             game_rand::init();

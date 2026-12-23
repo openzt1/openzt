@@ -1,7 +1,11 @@
-//! The MSVC `std::string` buffer release and the `std::list<T>` operations vanilla instantiated over its small-block
+//! The MSVC `std::string` operations and the `std::list<T>` operations vanilla instantiated over its small-block
 //! freelists, ported so ported code and vanilla's own callers share one Rust implementation:
 //!
 //! - the pool deallocate clone `0x00401a2f` and the string/vector buffer release `0x004012ba`
+//! - `std::string` ([`crate::vanilla_string`]): the range constructors `0x00401a94` / `0x00401cab` / `0x00401da8`, the
+//!   copy constructor `0x0040495e`, the reserving constructors `0x00401d2d` (also vanilla's `vector<byte>(n)`) and
+//!   `0x00404cf4`, `erase(first, last)` `0x00404b60`, `assign(first, last)` `0x00404c52` / `0x00406c55`,
+//!   `assign(other)` `0x004ab456` and `append(first, last)` `0x004055f1` / `0x00405c1f` / `0x00405eff`
 //! - `list<uint>` (`list<T*>`, any list of 12-byte nodes): constructor `0x0040143b`, destructor `0x0040f2f8`, `insert`
 //!   `0x0040146c`, `erase(first, last)` `0x00412fb8`, `insert(position, first, last)` `0x004f323f`
 //! - the 20-byte-node `insert` of a unit's path steps `0x00411013`, the 24-byte-node list constructor `0x00406db6` and
@@ -19,7 +23,13 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    msvc_std_basic_string::{BASIC_STRING_0 as STRING_FREE_BUFFER, BASIC_STRING_1 as POOL_FREE},
+    msvc_std_basic_string::{
+        APPEND_RANGE as STRING_APPEND, APPEND_RANGE_0X4055F1 as STRING_APPEND_4055F1, ASSIGN_0X4AB456 as STRING_ASSIGN,
+        ASSIGN_RANGE as STRING_ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F as STRING_APPEND_405C1F, ASSIGN_RANGE_0X406C55 as STRING_ASSIGN_RANGE_406C55,
+        BASIC_STRING_0 as STRING_FREE_BUFFER, BASIC_STRING_1 as POOL_FREE, BASIC_STRING_2 as STRING_CTOR_401CAB,
+        BASIC_STRING_3 as STRING_CTOR_401DA8, BASIC_STRING_4 as STRING_CTOR_RESERVED, BASIC_STRING_RANGE as STRING_CTOR_RANGE,
+        ERASE_RANGE as STRING_ERASE,
+    },
     msvc_std_list24::LIST24_CTOR,
     msvc_std_list_ivec3::INSERT_IVEC3 as LIST_PATH_STEP_INSERT,
     msvc_std_list_ztbuildingupgrade::LIST_ZTBUILDING_UPGRADE as LIST_UPGRADE_CTOR,
@@ -28,6 +38,8 @@ use openzt_detour::generated::{
         LIST_UINT_CTOR as LIST_WORD_CTOR,
     },
     msvc_std_pairint_float::PAIR as PAIR_CTOR,
+    msvc_std_vectorbyte::VECTORBYTE as STRING_CTOR_BUFFER,
+    uitext::SET_TEXT_0 as STRING_COPY_CTOR,
 };
 use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
@@ -97,6 +109,71 @@ mod detours {
     #[detour(STRING_FREE_BUFFER)]
     unsafe extern "thiscall" fn string_free_buffer_detour(this: *const c_void) {
         vanilla_string::free_buffer(this as u32);
+    }
+
+    #[detour(STRING_CTOR_RANGE)]
+    unsafe extern "thiscall" fn string_ctor_range_detour(this: *const c_void, first: *const u32, last: i32) {
+        vanilla_string::construct_range(this as u32, first as u32, last as u32);
+    }
+
+    #[detour(STRING_CTOR_401CAB)]
+    unsafe extern "thiscall" fn string_ctor_401cab_detour(this: *const c_void, first: *const u32, last: i32, _allocator: u32) {
+        vanilla_string::construct_range(this as u32, first as u32, last as u32);
+    }
+
+    #[detour(STRING_CTOR_401DA8)]
+    unsafe extern "thiscall" fn string_ctor_401da8_detour(this: *const c_void, first: *const u8, last: i32) {
+        vanilla_string::construct_range(this as u32, first as u32, last as u32);
+    }
+
+    #[detour(STRING_COPY_CTOR)]
+    unsafe extern "thiscall" fn string_copy_ctor_detour(this: *const u32, source: i32) -> *const u32 {
+        vanilla_string::construct_copy(this as u32, source as u32) as *const u32
+    }
+
+    #[detour(STRING_CTOR_BUFFER)]
+    unsafe extern "thiscall" fn string_ctor_buffer_detour(this: *const u8, size: *const u32) {
+        vanilla_string::construct_buffer(this as u32, size as u32);
+    }
+
+    #[detour(STRING_CTOR_RESERVED)]
+    unsafe extern "thiscall" fn string_ctor_reserved_detour(this: *const c_void, _allocator: u32, size: *const u32) -> *const i32 {
+        vanilla_string::construct_reserved(this as u32, size as u32) as *const i32
+    }
+
+    #[detour(STRING_ERASE)]
+    unsafe extern "thiscall" fn string_erase_detour(this: *const c_void, first: *const u32, last: *const u32) -> *const u32 {
+        vanilla_string::erase_range(this as u32, first as u32, last as u32) as *const u32
+    }
+
+    #[detour(STRING_ASSIGN_RANGE)]
+    unsafe extern "thiscall" fn string_assign_range_detour(this: *const c_void, first: *const u32, last: *const u8, _tag: *const u8) -> *const i32 {
+        vanilla_string::assign_range(this as u32, first as u32, last as u32) as *const i32
+    }
+
+    #[detour(STRING_ASSIGN_RANGE_406C55)]
+    unsafe extern "thiscall" fn string_assign_range_406c55_detour(this: *const c_void, first: *const u32, last: *const u32, _tag: u32) -> *const i32 {
+        vanilla_string::assign_range(this as u32, first as u32, last as u32) as *const i32
+    }
+
+    #[detour(STRING_ASSIGN)]
+    unsafe extern "thiscall" fn string_assign_detour(this: *const c_void, source: *const i32) -> *const i32 {
+        vanilla_string::assign(this as u32, source as u32) as *const i32
+    }
+
+    #[detour(STRING_APPEND)]
+    unsafe extern "thiscall" fn string_append_detour(this: *const c_void, first: *const u32, last: *const u32, _tag: u32) -> *const u32 {
+        vanilla_string::append_range(this as u32, first as u32, last as u32) as *const u32
+    }
+
+    #[detour(STRING_APPEND_4055F1)]
+    unsafe extern "thiscall" fn string_append_4055f1_detour(this: *const c_void, first: *const u32, last: *const u32, _tag: u32) -> *const u32 {
+        vanilla_string::append_range(this as u32, first as u32, last as u32) as *const u32
+    }
+
+    #[detour(STRING_APPEND_405C1F)]
+    unsafe extern "thiscall" fn string_append_405c1f_detour(this: *const c_void, first: *const u32, last: *const u32, _tag: u32) -> *const u32 {
+        vanilla_string::append_range(this as u32, first as u32, last as u32) as *const u32
     }
 
     #[detour(LIST_WORD_CTOR)]

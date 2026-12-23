@@ -220,6 +220,7 @@ pub fn init() {
         crate::bfconfigfile::init();
         crate::std_containers::init();
         crate::std_vectors::init();
+        crate::std_sort::init();
         crate::std_trees::init();
         crate::msvc_deque::init();
         crate::game_rand::init();

@@ -38,7 +38,6 @@ use openzt_detour::generated::{
         SET_WATER_RECOVERING, ABORT_GOAL, ADD_TO_MAP, CLEAR_GOAL, FIND_PLACE_TO_SIT, FIND_TRASH_CAN, INIT, INIT_STATUS_VARS, LOAD, REMOVE_FROM_MAP, RESET_AI, SAVE,
     },
     poolalloc::{DEALLOCATE as POOLALLOC_DEALLOCATE, DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4},
-    msvc_std_basic_string::{ASSIGN_RANGE, ERASE_RANGE},
     ztgamemgr::{GET_DATE as GAMEMGR_GET_DATE, IS_GAME_DATE as GAMEMGR_IS_GAME_DATE, IS_REAL_WORLD_DATE as GAMEMGR_IS_REAL_WORLD_DATE},
     ztui_multiguest::{ADD_ENTITY as MULTIGUEST_ADD_ENTITY, REMOVE_ENTITY as MULTIGUEST_REMOVE_ENTITY},
     ztworldmgr::GET_NEED_INDEX as ZTWORLDMGR_GET_NEED_INDEX,
@@ -65,6 +64,7 @@ use crate::{
     ztworldmgr::BFEntity,
     vanilla_list,
     vanilla_vector::{push_word, push_words},
+    vanilla_string,
 };
 
 /// Overrides the live tests install on the viewing-area check's collaborators.
@@ -1039,14 +1039,7 @@ impl ZTGuest {
                             string_ok &= read_field(bytes.as_mut_ptr() as u32, length, file);
                         }
                         let range = bytes.as_ptr() as u32;
-                        unsafe {
-                            ASSIGN_RANGE.original()(
-                                (this + guest_offsets::RETURN_BUILDING_STRING) as *const c_void,
-                                range as *const u32,
-                                (range + length) as *const u8,
-                                std::ptr::null(),
-                            )
-                        };
+                        vanilla_string::assign_range(this + guest_offsets::RETURN_BUILDING_STRING, range, range + length);
                     } else {
                         string_ok = false;
                     }
@@ -1287,7 +1280,7 @@ impl ZTGuest {
         self.write(0x334, 0u16);
         self.write(guest_offsets::RETURN_BUILDING_BITS, 0u32);
         let string = self.0 + guest_offsets::RETURN_BUILDING_STRING;
-        unsafe { ERASE_RANGE.original()(string as *const c_void, get_from_memory::<u32>(string) as *const u32, get_from_memory::<u32>(string + 4) as *const u32) };
+        vanilla_string::erase_range(string, get_from_memory(string), get_from_memory(string + 4));
         self.write(0x337, 0u8);
         self.write(guest_offsets::GUIDE_ID, 0u32);
         self.write(0x338, 0u8);

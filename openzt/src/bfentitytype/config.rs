@@ -19,17 +19,15 @@
 //! - Return values are a clean `0`/`1` (vanilla sets only `AL`; every caller tests `AL`).
 //! - `loadCharacteristics`: the section name is used through the caller's pointer rather than copied into a 512-byte
 //!   stack buffer, so an over-long section name no longer overruns it. The default-subtype string is assigned through
-//!   vanilla's own `assign`, so its content matches but its capacity can differ from the inlined append/grow.
+//!   the out-of-line `assign`, so its content matches but its capacity can differ from the inlined append/grow.
 //! - `loadBSFunctions`: the vanilla wrapper over `0x43c83e` builds the section as `"BehaviorSet\" + name` through
 //!   temporary pool strings; here the section is a plain byte buffer. The helper itself (`0x43c83e`, 4 arguments, also
 //!   called from two other places) is not detoured.
 
-use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_INT_LIST},
     bfentitytype::{GET_ARRAY, GET_INT, GET_STRING, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS},
-    msvc_std_basic_string::ASSIGN_RANGE,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -38,7 +36,7 @@ use super::base::BFEntityType;
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
-use crate::vanilla_string::{c_string_bytes, object_bytes};
+use crate::vanilla_string::{self, c_string_bytes, object_bytes};
 use crate::vanilla_vector::assign_words;
 
 const CONFIG_FILE: u32 = std::mem::offset_of!(BFEntityType, type_config_file) as u32;
@@ -206,7 +204,7 @@ pub(crate) unsafe fn get_array(this: u32, section: u32, key: u32, out: u32, conf
 
 fn assign_default_subtype(this: u32, text: u32) {
     let length = c_string_bytes(text).len() as u32;
-    unsafe { ASSIGN_RANGE.original()((this + DEFAULT_SUBTYPE) as *const c_void, text as *const u32, (text + length) as *const u8, std::ptr::null()) };
+    vanilla_string::assign_range(this + DEFAULT_SUBTYPE, text, text + length);
 }
 
 /// A flag byte from an int that vanilla compares with `1`.

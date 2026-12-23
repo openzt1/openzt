@@ -27,7 +27,6 @@ use std::mem::{offset_of, size_of};
 use std::sync::atomic::Ordering;
 
 use openzt_detour::generated::bfunittype::GET_SOUND_ROOT as BFUNITTYPE_GET_SOUND_ROOT;
-use openzt_detour::generated::msvc_std_basic_string::BASIC_STRING_4;
 use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
 use openzt_detour::generated::ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST;
 use openzt_detour::generated::ztunit::{CONSTRUCTOR as ZTUNIT_CONSTRUCTOR, DESTRUCTOR_1 as ZTUNIT_DESTRUCTOR_1};
@@ -1019,9 +1018,9 @@ pub(crate) fn run_ztunittype_constructor_test(failure_log: &mut Option<std::fs::
     finish_test(test_name, failures, failure_log)
 }
 
-/// An empty string of capacity 8 built in place by vanilla's constructor, as the type's vectors and nodes hold them.
+/// An empty string of capacity 8 built in place, as the type's vectors and nodes hold them.
 unsafe fn construct_empty_string(slot: u32) {
-    unsafe { BASIC_STRING_4.original()(slot as *const std::ffi::c_void, 0, 8 as *const u32) };
+    crate::vanilla_string::construct_reserved(slot, 8);
     save_to_memory::<u8>(word(slot + 4), 0);
 }
 

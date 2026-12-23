@@ -523,12 +523,13 @@ pub(crate) fn run_bfentitytype_load_characteristics_live_test(failure_log: &mut 
     finish_test(test_name, failures, failure_log)
 }
 
-fn prefix_object(prefix: &[u8]) -> (Option<VanillaString>, u32) {
+fn prefix_object(prefix: &[u8]) -> (Option<Box<VanillaString>>, u32) {
     if prefix.is_empty() {
         let words: &'static [u32; 3] = Box::leak(Box::new([0u32; 3]));
         (None, words.as_ptr() as u32)
     } else {
-        let string = VanillaString::from_bytes(prefix);
+        // Boxed so the object stays at `address` when the owner is returned.
+        let string = Box::new(VanillaString::from_bytes(prefix));
         let address = string.as_ptr() as u32;
         (Some(string), address)
     }

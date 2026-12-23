@@ -358,10 +358,9 @@ pub(crate) fn run_bfentity_set_bs_test(failure_log: &mut Option<std::fs::File>) 
 /// A `setBS`-style entity whose set also holds current-call text, and whose queued `BFBSCall` string reads
 /// `"abc"` with its flag byte clear.
 pub(crate) fn build_clear_entity(type_object: u32, with_child: bool, flags: [u8; 5]) -> u32 {
-    use openzt_detour::generated::msvc_std_basic_string::ASSIGN_RANGE;
     let entity = build_set_bs_entity(type_object, with_child, flags);
     let text = b"fWalk(1, 2)";
-    unsafe { ASSIGN_RANGE.original()((entity + 0x14 + 0x34) as *const std::ffi::c_void, text.as_ptr() as *const u32, text.as_ptr_range().end, std::ptr::null()) };
+    crate::vanilla_string::assign_range(entity + 0x14 + 0x34, text.as_ptr() as u32, text.as_ptr_range().end as u32);
     let begin = get_from_memory::<u32>(entity + 0xdc);
     for (i, byte) in b"abc\0".iter().enumerate() {
         unsafe { ((begin + i as u32) as *mut u8).write(*byte) };

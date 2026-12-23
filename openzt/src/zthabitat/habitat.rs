@@ -3,7 +3,6 @@ use crate::util::function_at;
 use nt_time::{time::UtcDateTime, FileTime};
 use openzt_detour::generated::{
     standalone::CRT_ISMBCGRAPH,
-    msvc_std_basic_string::APPEND_RANGE as BUFFER_STRING_APPEND_RANGE,
         bfaimgr::CHECK_PATH as BFAIMGR_CHECK_PATH,
         bfapp::LOAD_STRING,
         bfinternat::GET_NUMBER_TEXT,
@@ -12,7 +11,6 @@ use openzt_detour::generated::{
         bftile::{
             VALIDATE_POSITIONS as BFTILE_VALIDATE_POSITIONS,
         },
-        msvc_std_vectorbyte::VECTORBYTE,
         bfworldmgr::GET_TYPE as BFWORLDMGR_GET_TYPE,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
@@ -44,6 +42,7 @@ use crate::{
 use super::mgr::zthabitatmgr::ZTHabitatMgr;
 use super::neighbour_store::{self, NeighbourSet};
 use crate::std_trees::{self, SUITABILITY_NODE_SIZE, TREE36_NODE_SIZE};
+use crate::vanilla_string;
 use crate::vanilla_rbtree::{rb_erase_subtree, rb_tree_clear, rb_tree_destroy};
 use super::viewing_areas;
 
@@ -5498,7 +5497,7 @@ impl ZTHabitat {
         for offset in [0x154u32, 0x158, 0x15c] {
             save_to_memory(this_addr + offset, 0u32);
         }
-        unsafe { VECTORBYTE.original()((this_addr + 0x154) as *const u8, 8 as *const u32) };
+        vanilla_string::construct_buffer(this_addr + 0x154, 8);
         save_to_memory(get_from_memory::<u32>(this_addr + 0x158), 0u8);
         save_to_memory(this_addr + 0x160, 0u32);
         save_to_memory(this_addr + 0x164, 0u32);
@@ -5613,10 +5612,7 @@ impl ZTHabitat {
         let mut src = src_begin;
         while src != src_end {
             if dest == end {
-                // `RET 0xc`: the third stack argument is never read, but the callee pops it.
-                unsafe {
-                    BUFFER_STRING_APPEND_RANGE.original()(name_field as *const std::ffi::c_void, src as *const u32, src_end as *const u32, 0)
-                };
+                vanilla_string::append_range(name_field, src, src_end);
                 return;
             }
             save_to_memory::<u8>(dest, get_from_memory::<u8>(src));

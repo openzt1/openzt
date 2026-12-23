@@ -9,7 +9,6 @@ use crate::reimplementation_tests::fake_object::{class, global, FakeObject, Glob
 use std::sync::{Mutex, MutexGuard};
 
 use openzt_detour::generated::{
-    msvc_std_vectorbyte::VECTORBYTE,
     standalone::OPERATOR_NEW,
     ztgoalhabitatduties::{
         CHECK_DONE as DUTIES_CHECK_DONE, COMPLETE as DUTIES_COMPLETE, CONSTRUCTOR as DUTIES_CONSTRUCTOR,
@@ -237,7 +236,7 @@ unsafe extern "cdecl" fn stub_format_double_arg(out: *const std::ffi::c_void, id
     let (out, first, second) = (out as *mut u32, first as u32, second as u32);
     log(format!("formatDoubleArg({id:#x},{first:#x},{second:#x})"));
     unsafe {
-        VECTORBYTE.original()(out as *const u8, 1 as *const u32);
+        crate::vanilla_string::construct_buffer(out as u32, 1);
         let begin = *out;
         if begin != 0 {
             save_to_memory(begin, 0u8);

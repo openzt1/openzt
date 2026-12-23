@@ -50,7 +50,7 @@
 //!
 //! ## Differences from vanilla
 //! - Returns are a clean `0`/`1`.
-//! - `cInfoImageName` is assigned through vanilla's `assign`, so its content matches but its capacity can differ from the
+//! - `cInfoImageName` is assigned through the out-of-line `assign`, so its content matches but its capacity can differ from the
 //!   inlined append/grow.
 //! - A shape or a user-type name is inserted by walking the vanilla red-black tree directly (`vanilla_rbtree`), not through
 //!   vanilla's insert helpers; the nodes come from the same pool and the tree shape is the same.
@@ -67,7 +67,6 @@ use openzt_detour::generated::{
         LOAD_GLOBAL_CHARACTERISTICS as ENTITY_LOAD_GLOBAL_CHARACTERISTICS,
     },
     ztbuildingtype::PUSH_SATISFIER,
-    msvc_std_basic_string::ASSIGN_RANGE,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
 };
 use openzt_detour_macro::detour_mod;
@@ -79,7 +78,7 @@ use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_rbtree::{rb_int_map_find_or_insert, rb_string_map_find, rb_string_map_find_or_insert, STRING_MAP_VALUE};
-use crate::vanilla_string::{c_string_bytes, object_bytes, range_bytes, VanillaString};
+use crate::vanilla_string::{self, c_string_bytes, object_bytes, range_bytes, VanillaString};
 use crate::vanilla_vector::push_word;
 use crate::ztscenerytype::building_class_tag;
 
@@ -457,7 +456,7 @@ unsafe fn load_info_image_name(this: u32) {
         return;
     }
     let length = c_string_bytes(text).len() as u32;
-    unsafe { ASSIGN_RANGE.original()((this + INFO_IMAGE_NAME) as *const c_void, text as *const u32, (text + length) as *const u8, std::ptr::null()) };
+    vanilla_string::assign_range(this + INFO_IMAGE_NAME, text, text + length);
 }
 
 /// Refills the thought vector from `cUsedThought`: the vector is emptied first and each id is appended with vanilla's

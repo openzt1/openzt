@@ -25,12 +25,10 @@
 //! - The non-deleting destructor returns `this`; vanilla returns whatever the last helper left in `EAX`, and every caller
 //!   ignores it.
 
-use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, RELEASE as CONFIG_RELEASE},
     bfentitytype::{CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, SET_SUBTYPE, SET_TYPE},
-    msvc_std_basic_string::{APPEND_RANGE, BASIC_STRING_4},
     standalone::OPERATOR_DELETE,
 };
 use openzt_detour_macro::detour_mod;
@@ -38,7 +36,7 @@ use tracing::error;
 
 use super::orchestration::unload_data;
 use crate::globals::get_module_base;
-use crate::{std_trees, std_vectors};
+use crate::{std_trees, std_vectors, vanilla_string};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_rbtree::{rb_tree_clear, MAP_NODE_SIZE};
 
@@ -92,9 +90,9 @@ fn write_zero_words(address: u32, words: u32) {
     }
 }
 
-/// An empty string of capacity 8 with its first byte cleared, built by vanilla's constructor at `slot`.
-unsafe fn construct_string(slot: u32) {
-    unsafe { BASIC_STRING_4.original()(slot as *const c_void, 0, STRING_CAPACITY as *const u32) };
+/// An empty string of capacity 8 with its first byte cleared, constructed at `slot`.
+fn construct_string(slot: u32) {
+    vanilla_string::construct_reserved(slot, STRING_CAPACITY);
     write_u8(read(slot + 4), 0);
 }
 
@@ -180,9 +178,9 @@ fn string_is_empty(string: u32) -> bool {
 }
 
 /// `std::string::assign(first, last)` of the string object at `source` into the one at `target`, as vanilla inlines it:
-/// the characters both strings have room for are copied over, a longer source then goes through vanilla's `append`
+/// the characters both strings have room for are copied over, a longer source then goes through `append`
 /// (which owns the growth policy), and a shorter one cuts the target at the copied length.
-unsafe fn assign_string(target: u32, source: u32) {
+fn assign_string(target: u32, source: u32) {
     let (first, last) = (read(source), read(source + 4));
     let (begin, end) = (read(target), read(target + 4));
     let (source_len, target_len) = (last.wrapping_sub(first), end.wrapping_sub(begin));
@@ -191,7 +189,7 @@ unsafe fn assign_string(target: u32, source: u32) {
         write_u8(begin + offset, get_from_memory::<u8>(first + offset));
     }
     if source_len > copied {
-        unsafe { APPEND_RANGE.original()(target as *const c_void, (first + copied) as *const u32, last as *const u32, 0) };
+        vanilla_string::append_range(target, first + copied, last);
     } else if copied < target_len {
         write_u8(begin + copied, 0);
         write_u32(target + 4, begin + copied);
@@ -206,7 +204,7 @@ pub(crate) unsafe fn set_type(this: u32, type_name: u32, config_path: u32) {
         return;
     }
     if type_name != this + ZT_TYPE {
-        unsafe { assign_string(this + ZT_TYPE, type_name) };
+        assign_string(this + ZT_TYPE, type_name);
     }
     if config_path != 0 && get_from_memory::<u8>(config_path) != 0 {
         unsafe { CONFIG_ATTEMPT.original()((this + TYPE_CONFIG_FILE) as *const u32, config_path as *const i8) };
@@ -219,7 +217,7 @@ pub(crate) unsafe fn set_subtype(this: u32, subtype: u32) {
     if string_is_empty(subtype) || subtype == this + ZT_SUB_TYPE {
         return;
     }
-    unsafe { assign_string(this + ZT_SUB_TYPE, subtype) };
+    assign_string(this + ZT_SUB_TYPE, subtype);
 }
 
 /// `BFEntityType::~BFEntityType` (`0x500783`): tears the type down without freeing it. The vtable is reset first so the

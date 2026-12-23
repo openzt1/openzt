@@ -7,12 +7,11 @@
 //! other collaborators (`ZTBuilding::findNearestOpenSlot`, `BFUnit::goToDest`, `ZTGuest::fGuestThought`) are called
 //! through their `generated.rs` entries.
 
-use std::{ffi::c_void, mem::offset_of};
+use std::mem::offset_of;
 
 use openzt_detour::generated::{
     bfentity::{GET_INSIDE_POS, GET_TILE as BFENTITY_GET_TILE, SET_BS},
     
-        msvc_std_basic_string::BASIC_STRING_RANGE,
     ztguest::F_GUEST_THOUGHT,
     ztunit::{
         F_ENTER_BUILDING, F_EXIT_BUILDING, F_RETURN_TO_BUILDING, GET_HABITAT_FROM_VA, GET_SHOW_ITEM, HAS_BUILDING_USE_GOAL, REMOVE_FROM_BUILDING_IF_PRESENT, SET_BUILDING_GOAL,
@@ -28,6 +27,7 @@ use super::{
 };
 use crate::bfmap;
 use crate::{
+    vanilla_string,
     bfunit::BFUnit,
     bfentity::new_owned_name,
     bfentitytype::ZTBuildingType,
@@ -376,7 +376,7 @@ impl ZTUnit {
         } else {
             let source = call_slot_0(self.0, slots::GET_RETURN_BUILDING_STRING);
             let mut string = [0u32; 3];
-            unsafe { BASIC_STRING_RANGE.hooked()(string.as_mut_ptr() as *const c_void, get_from_memory::<u32>(source) as *const u32, get_from_memory::<u32>(source + 4) as i32) };
+            vanilla_string::construct_range(string.as_mut_ptr() as u32, get_from_memory(source), get_from_memory(source + 4));
             let result = BFUnit(self.0).go_to_dest(string.as_ptr() as u32, 0, 1);
             free_string(&string);
             result

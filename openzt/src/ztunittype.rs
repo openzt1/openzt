@@ -45,7 +45,6 @@
 //! - `isAmphibious`: the return is a clean `0`/`1`; vanilla's is too.
 
 use openzt_detour::generated::bfentitytype::LOAD_DATA as ENTITY_LOAD_DATA;
-use openzt_detour::generated::msvc_std_basic_string::BASIC_STRING_4;
 use openzt_detour::generated::poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE_N_20};
 use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
 use openzt_detour::generated::ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST;
@@ -279,9 +278,9 @@ fn write(address: u32, value: u32) {
     save_to_memory::<u32>(address, value);
 }
 
-/// An empty string of capacity 8 with its first byte cleared, built by vanilla's constructor at `slot`.
-unsafe fn construct_string(slot: u32) {
-    unsafe { BASIC_STRING_4.original()(slot as *const c_void, 0, STRING_CAPACITY as *const u32) };
+/// An empty string of capacity 8 with its first byte cleared, constructed at `slot`.
+fn construct_string(slot: u32) {
+    crate::vanilla_string::construct_reserved(slot, STRING_CAPACITY);
     save_to_memory::<u8>(read(slot + 4), 0);
 }
 

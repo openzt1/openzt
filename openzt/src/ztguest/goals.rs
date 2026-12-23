@@ -11,13 +11,11 @@ use openzt_detour::{
     generated::{
         bfcoggoal::{SET as BFCOGGOAL_SET, SET_ID as BFCOGGOAL_SET_ID},
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BS, UPDATE as BFENTITY_UPDATE},
-        msvc_std_basic_string::BASIC_STRING_RANGE,
         ztguest::{F_GUEST_THOUGHT, GET_NUM_NONSEEN_SITES, INIT_AFTER_LOAD, LISTEN, TRIGGER_GRANDSTAND_ESCAPE_1, UPDATE, UPDATE_GOALS},
         ztthoughtmgr::ADD_THOUGHT,
         ztworldmgr::FIND_NEAREST_UNSEEN_STARTING_SHOW,
     },
 };
-use std::ffi::c_void;
 
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -30,6 +28,7 @@ use crate::{
     util::{get_from_memory, low_byte_bool, position_in_tile_xy, position_in_tile_z},
     zthabitat::next_game_random,
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_3},
+    vanilla_string,
 };
 
 /// `CAST_ZTAnimal` (`0x00638690`) as an RVA.
@@ -554,7 +553,7 @@ impl ZTGuest {
         let mut string = [0u32; 3];
         let start = name.as_ptr();
         unsafe {
-            BASIC_STRING_RANGE.hooked()(string.as_mut_ptr() as *const c_void, start as *const u32, start.add(name.len()) as i32);
+            vanilla_string::construct_range(string.as_mut_ptr() as u32, start as u32, start as u32 + name.len() as u32);
             SET_BS.hooked()(self.0 as *const u32, string[0] as *const u32, string[1] as *const u32, string[2] as *const u32, 1, 1, 2);
         }
     }

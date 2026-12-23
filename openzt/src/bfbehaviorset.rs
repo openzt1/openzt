@@ -696,10 +696,9 @@ pub fn init() {
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
-    use openzt_detour::generated::{msvc_std_basic_string::BASIC_STRING_2, msvc_std_vectorbasic_string::INSERT_0X406DE7, standalone::OPERATOR_NEW};
+    use openzt_detour::generated::standalone::OPERATOR_NEW;
 
     use super::*;
-    use std::ffi::c_void;
 
     use crate::{bfscriptmgr::live_support as call_support, vanilla_string::VanillaString};
 
@@ -745,13 +744,13 @@ pub(crate) mod live_support {
 
     fn construct_string(at: *mut RawString, text: &[u8]) {
         let range = text.as_ptr_range();
-        unsafe { BASIC_STRING_2.original()(at as *const c_void, range.start as *const u32, range.end as i32, 0) };
+        crate::vanilla_string::construct_range(at as u32, range.start as u32, range.end as u32);
     }
 
     fn push_string(vector: *const u32, text: &[u8]) {
         let value = VanillaString::from_bytes(text);
         let end = unsafe { std::ptr::read_volatile((vector as u32 + 4) as *const u32) };
-        unsafe { INSERT_0X406DE7.original()(vector, end as *const u32, value.as_ptr(), 1) };
+        crate::std_vectors::strings_insert_n(vector as u32, end, value.as_ptr() as u32, 1);
     }
 
     /// A set built from vanilla-allocated strings, itself allocated through vanilla's `operator_new` so

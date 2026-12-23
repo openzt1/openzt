@@ -65,7 +65,6 @@ use openzt_configparser::ini::Ini;
 use openzt_detour::generated::bfconfigfile::RELEASE as CONFIG_RELEASE;
 use openzt_detour::generated::bfconfigfile::{GET_INT, GET_INT_LIST};
 use openzt_detour::generated::bfsndmgr::NEW_SOUND_GROUP;
-use openzt_detour::generated::msvc_std_vectorint::VECTORINT_1;
 /// Frees the `vector<T>` result buffers a real `GET_STRING_LIST`/`GET_INT_LIST` call over the
 /// `"ambientlevels"` name/range lists allocates - confirmed against `Ambients_Ambients.c`'s own
 /// `FUN_004012f3(apuStack_c[0], (dStack_4-apuStack_c[0])>>2)` call sites. Production code no longer
@@ -393,9 +392,7 @@ impl AmbientsGroup {
         // same `vector<int>`-copy-constructor calls vanilla makes, into scratch this function owns.
         let mut sound_copy = [0u32; 3];
         let mut prob_copy = [0u32; 3];
-        unsafe {
-            VECTORINT_1.original()(prob_copy.as_mut_ptr() as *const i32, prob_buf.as_ptr() as *const i32);
-        }
+        std_vectors::word_copy_construct(prob_copy.as_mut_ptr() as u32, prob_buf.as_ptr() as u32);
         std_vectors::word_copy_construct(sound_copy.as_mut_ptr() as u32, sound_buf.as_ptr() as u32);
 
         let sndmgr: u32 = get_from_memory(base + GLOBAL_DX8SNDMGR_RVA);

@@ -4,7 +4,6 @@ use openzt_detour::generated::{
         bfentity::{DIR_TO_SET as BFENTITY_DIR_TO_SET, GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS
     },bfuimgr::DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1,
         bfworldmgr::{ADD_ENTITY as BFWORLDMGR_ADD_ENTITY, GET_TYPE as BFWORLDMGR_GET_TYPE, REMOVE_ENTITY as BFWORLDMGR_REMOVE_ENTITY, VERIFY_ENTITY_0 as BFWORLDMGR_VERIFY_ENTITY_0},
-        msvc_std_vectorbyte::VECTORBYTE,
         ztshowmgr::GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE, DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4},
         standalone::{IS_ZOO_GATE, IS_ZOO_WALL, MEMMOVE, OPERATOR_NEW},
@@ -41,6 +40,7 @@ use crate::{
     ztshow::{call_entity_vtable_u32_noargs, type_check, RVA_ANIMAL_TYPE_CHECK},
     geom::Direction,
     write_live,
+    vanilla_string,
 };
 use super::super::habitat::ZTHabitat;
 use super::super::tank_exhibit::{plan_merge, ZTTankExhibit};
@@ -984,7 +984,7 @@ impl ZTHabitatMgr {
     ///    name on whichever new habitat doesn't already carry it, re-derives both neighbour kinds and
     ///    `doShowCheck`, and finally calls [`Self::check_exhibit_morph`]. The name-preservation buffer is
     ///    built/torn down via the same real-`PoolAlloc`-backed `vector<byte>` idiom already established by
-    ///    [`Self::display_gate_placement_message`]'s own `final_buf` ([`VECTORBYTE`]/[`free_event_vector_buffer`]).
+    ///    [`Self::display_gate_placement_message`]'s own `final_buf` ([`vanilla_string::construct_buffer`]/[`free_event_vector_buffer`]).
     ///
     /// A defensive `tile_ptr`/habitat-owner null guard is added ahead of the split/construct step - real
     /// vanilla dereferences the habitat occupying `tile_ptr` unconditionally there with no null check, a
@@ -1131,7 +1131,7 @@ impl ZTHabitatMgr {
         let (name_begin, name_end, _) = old_habitat.exhibit_name.raw_parts();
         let name_len = name_end.saturating_sub(name_begin);
         let mut name_buf = [0u32; 3];
-        unsafe { VECTORBYTE.original()(name_buf.as_mut_ptr() as *const u8, (name_len + 1) as *const u32) };
+        vanilla_string::construct_buffer(name_buf.as_mut_ptr() as u32, name_len + 1);
         let name_buf_begin = name_buf[0];
         for i in 0..name_len {
             save_to_memory::<u8>(name_buf_begin + i, get_from_memory::<u8>(name_begin + i));
@@ -1488,7 +1488,7 @@ impl ZTHabitatMgr {
         let (name_begin, name_end, _) = habitat.exhibit_name.raw_parts();
         let name_len = name_end.saturating_sub(name_begin);
         let mut name_buf = [0u32; 3];
-        unsafe { VECTORBYTE.original()(name_buf.as_mut_ptr() as *const u8, (name_len + 1) as *const u32) };
+        vanilla_string::construct_buffer(name_buf.as_mut_ptr() as u32, name_len + 1);
         let name_buf_begin = name_buf[0];
         for i in 0..name_len {
             save_to_memory::<u8>(name_buf_begin + i, get_from_memory::<u8>(name_begin + i));
@@ -1756,7 +1756,7 @@ impl ZTHabitatMgr {
         let bytes = formatted.as_bytes();
         let total_len = (bytes.len() + 1) as u32;
         unsafe {
-            VECTORBYTE.original()(out_vec as *const u8, total_len as *const u32);
+            vanilla_string::construct_buffer(out_vec as u32, total_len);
             let begin = *out_vec;
             if begin != 0 {
                 for (i, &b) in bytes.iter().enumerate() {
@@ -1778,7 +1778,7 @@ impl ZTHabitatMgr {
         let msg_len = msg_end.saturating_sub(msg_begin);
 
         let mut final_buf = [0u32; 3];
-        unsafe { VECTORBYTE.original()(final_buf.as_mut_ptr() as *const u8, (msg_len + 1) as *const u32) };
+        vanilla_string::construct_buffer(final_buf.as_mut_ptr() as u32, msg_len + 1);
         let final_begin = final_buf[0];
         for i in 0..msg_len {
             save_to_memory::<u8>(final_begin + i, get_from_memory::<u8>(msg_begin + i));

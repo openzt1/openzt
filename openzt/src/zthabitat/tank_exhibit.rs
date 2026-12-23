@@ -13,8 +13,6 @@ use openzt_detour::generated::{
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
     ztui_general::GET_MAPVIEW,
     ztworldmgr::{BOX_UP_AND_FIND_APLACE_FOR_ANIMAL, FIND_APLACE_FOR_STAFF_MEMBER},
-    msvc_std_basic_string::BASIC_STRING_RANGE,
-    msvc_std_vectorbyte::VECTORBYTE,
     ztui_tankmodify::FETCH_VALUES_FROM_TANK,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     
@@ -34,6 +32,7 @@ use tracing::error;
 use super::habitat::ZTHabitat;
 use super::support::{get_neighbour_raw, RVA_CREATE_DOUBLE_FENCE_UNDO_LABEL, write_bytes_to_file, RVA_FENCE_TYPE_CHECK_ARG, call_entity_type_create, call_vtable_slot_noargs, call_vtable_slot_noargs_ret_bool, RVA_STAFF_TYPE_CHECK_ARG, call_vtable_slot_with_u8, call_vtable_slot_with_u8_u8, free_event_vector_buffer, next_game_random, walk_tile_list, RVA_APP_INIT_SUCCESS_BASE, RVA_GLOBAL_BFUIMGR, RVA_TANK_WALL_TYPE_CHECK_ARG};
 use crate::vanilla_rbtree::rb_set_insert;
+use crate::vanilla_string;
 use crate::bfconfigfile::ini_compat;
 use crate::string_registry::load_string_by_id;
 use crate::util::ZTString;
@@ -503,7 +502,7 @@ const TILE_FLAG_TANK_HEIGHT_CHANGED: u8 = 0x2;
 fn display_message_text(text: &str, priority: i32, entity_ptr: u32) {
     let bytes = text.as_bytes();
     let mut message = [0u32; 3];
-    unsafe { VECTORBYTE.original()(message.as_mut_ptr() as *const u8, (bytes.len() + 1) as *const u32) };
+    vanilla_string::construct_buffer(message.as_mut_ptr() as u32, bytes.len() as u32 + 1);
     let begin = message[0];
     for (i, &byte) in bytes.iter().enumerate() {
         save_to_memory::<u8>(begin + i as u32, byte);
@@ -780,7 +779,7 @@ impl ZTTankExhibit {
     fn find_entity_type(name: &[u8]) -> Option<u32> {
         fn build_string(string: &mut [u32; 3], text: &[u8]) {
             let begin = text.as_ptr() as u32;
-            unsafe { BASIC_STRING_RANGE.original()(string.as_mut_ptr() as *const std::ffi::c_void, begin as *const u32, (begin + text.len() as u32) as i32) };
+            vanilla_string::construct_range(string.as_mut_ptr() as u32, begin, begin + text.len() as u32);
         }
         fn free_string(string: &[u32; 3]) {
             free_event_vector_buffer(string[0], string[2].wrapping_sub(string[0]));

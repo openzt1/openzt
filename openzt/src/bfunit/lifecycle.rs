@@ -18,7 +18,6 @@ use openzt_detour::generated::{
     bfentity::{INIT as BFENTITY_INIT, MORPH as BFENTITY_MORPH},
     bfmap::{ADD_ENTITY as BFMAP_ADD_ENTITY, ADD_UNIT as BFMAP_ADD_UNIT, REMOVE_ENTITY as BFMAP_REMOVE_ENTITY, REMOVE_UNIT as BFMAP_REMOVE_UNIT, TILE_TO_WORLD},
     bfunit::{ADD_TO_MAP, CLEAR_STATE_VARIABLES, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, INIT, INIT_AFTER_LOAD, INIT_AMBIENT_ANIMS, LOAD, MORPH, REMOVE_FROM_MAP, SAVE},
-    msvc_std_vectorambientanim::{CONSTRUCT_ELEMENT as AMBIENT_CONSTRUCT, INSERT_N as AMBIENT_INSERT_N},
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_28},
     standalone::OPERATOR_DELETE,
 };
@@ -488,9 +487,9 @@ impl BFUnit {
                 let entry = [get_from_memory(levels[0] + index * 8), get_from_memory(levels[0] + index * 8 + 4), begin, end, capacity];
                 let tail: u32 = get_from_memory(list + 4);
                 if tail == get_from_memory::<u32>(list + 8) {
-                    unsafe { AMBIENT_INSERT_N.hooked()(list as *const u32, tail as *const u32, entry.as_ptr(), 1 as *const u32) };
+                    std_vectors::ambient_insert_n(list, tail, entry.as_ptr() as u32, 1);
                 } else {
-                    unsafe { AMBIENT_CONSTRUCT.hooked()(tail as *const u32, entry.as_ptr()) };
+                    std_vectors::ambient_construct(tail, entry.as_ptr() as u32);
                     save_to_memory(list + 4, get_from_memory::<u32>(list + 4) + AMBIENT_ENTRY_SIZE);
                 }
             }

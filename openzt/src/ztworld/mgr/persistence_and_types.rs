@@ -16,7 +16,6 @@ use openzt_detour::generated::{
         CLEAR as BFWORLDMGR_CLEAR, INIT_AFTER_LOAD as BFWORLDMGR_INIT_AFTER_LOAD, LOAD as BFWORLDMGR_LOAD, SAVE as BFWORLDMGR_SAVE,
         SET_MAP_DIMENSIONS as BFWORLDMGR_SET_MAP_DIMENSIONS,
     },
-    msvc_std_basic_string::ASSIGN_0X4AB456,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
     standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, FSEEK, FTELL, WRITE_BYTES_TO_FILE},
     zoostatus::RATING_CHECKS as ZOOSTATUS_RATING_CHECKS,
@@ -292,9 +291,9 @@ unsafe fn read_len_prefixed_bytes(file: *const u32) -> Option<Vec<u8>> {
 }
 
 /// Assigns `bytes` into an existing caller-owned vanilla `std::string` at `dst_addr`.
-unsafe fn assign_vanilla_string_bytes(dst_addr: u32, bytes: &[u8]) {
+fn assign_vanilla_string_bytes(dst_addr: u32, bytes: &[u8]) {
     let tmp = VanillaString::from_bytes(bytes);
-    unsafe { ASSIGN_0X4AB456.original()(dst_addr as *const c_void, tmp.as_ptr() as *const i32) };
+    vanilla_string::assign(dst_addr, tmp.as_ptr() as u32);
 }
 
 /// Calls a 1-arg `bool`/`u8` returning virtual method `fn(this, arg1) -> u8` at `vtable + slot`.
@@ -933,7 +932,7 @@ impl ZTWorldMgr {
     pub fn trans_to_ver2(&self, _entity_class: *const u32, entity_subtype: *const u32, _entity_codename: *const u32) {
         let subtype_bytes = vanilla_string::object_bytes(entity_subtype as u32);
         if let Some(replacement) = trans_to_ver2_replacement(&subtype_bytes) {
-            unsafe { assign_vanilla_string_bytes(entity_subtype as u32, replacement.as_bytes()) };
+            assign_vanilla_string_bytes(entity_subtype as u32, replacement.as_bytes());
         }
     }
 
@@ -942,9 +941,9 @@ impl ZTWorldMgr {
         let class_bytes = vanilla_string::object_bytes(entity_class as u32);
         if trans_to_ver20_matches(&class_bytes) {
             if entity_subtype != entity_codename {
-                unsafe { ASSIGN_0X4AB456.original()(entity_subtype as *const c_void, entity_codename as *const i32) };
+                vanilla_string::assign(entity_subtype as u32, entity_codename as u32);
             }
-            unsafe { assign_vanilla_string_bytes(entity_codename as u32, b"f") };
+            assign_vanilla_string_bytes(entity_codename as u32, b"f");
         }
     }
 }

@@ -8,13 +8,11 @@
 use crate::game_rand::rand;
 use crate::bfmap;
 use crate::util::virtual_method;
-use std::ffi::c_void;
 
 use glam::i32::IVec3;
 use openzt_detour::generated::{
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     
-    msvc_std_basic_string::BASIC_STRING_RANGE,
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztguest::{
         ADD_ITEM, ADD_TRASH, DROP, FENCES_OK, FIND_NEARBY_NEED_SATISFIER, FIND_PLACE_TO_SIT, FIND_TRASH_CAN, F_GUEST_THOUGHT, GET_TERRAIN_COST, GOTO_NEARBY_NEED,
@@ -37,6 +35,7 @@ use crate::{
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_2_returning},
     ztbuilding::ZTBuilding,
     ztmegatilemgr::entity_type_matches,
+    vanilla_string,
 };
 
 fn base() -> u32 {
@@ -581,7 +580,7 @@ impl ZTGuest {
         let mut name = [0u32; 3];
         let start = NAME.as_ptr();
         unsafe {
-            BASIC_STRING_RANGE.hooked()(name.as_mut_ptr() as *const c_void, start as *const u32, start.add(NAME.len() - 1) as i32);
+            vanilla_string::construct_range(name.as_mut_ptr() as u32, start as u32, start as u32 + NAME.len() as u32 - 1);
             ADD_ITEM.hooked()(self.0 as *const u32, TRASH_ITEM_ID as *const u8, name[0] as *const u32, name[1] as *const u32, name[2] as i32)
         }
     }
@@ -596,7 +595,7 @@ impl ZTGuest {
         let mut empty = [0u32; 3];
         let start = c"".as_ptr();
         unsafe {
-            BASIC_STRING_RANGE.hooked()(empty.as_mut_ptr() as *const c_void, start as *const u32, start as i32);
+            vanilla_string::construct_range(empty.as_mut_ptr() as u32, start as u32, start as u32);
             call_slot_1(self.0, movement_slots::SET_RETURN_BUILDING_STRING, empty.as_ptr() as u32);
             if empty[0] != 0 {
                 POOLALLOC_DEALLOCATE.original()(empty[0] as *const u32, empty[2].wrapping_sub(empty[0]));

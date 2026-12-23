@@ -1766,8 +1766,7 @@ impl ZooStatus {
     /// 4. Any other count (already past the bound this period) is a silent no-op, matching vanilla
     ///    exactly.
     ///
-    /// Both messages build their `std::string` via [`VanillaString`] (real vanilla `BASIC_STRING_2`/
-    /// `BASIC_STRING_0` constructor/destructor) rather than replicating vanilla's own
+    /// Both messages build their `std::string` via [`VanillaString`] (on vanilla's allocator) rather than replicating vanilla's own
     /// `tree::cls_0x4012a6`/`compare` two-call construction sequence for the id-`5` branch - same net
     /// result (a populated, vanilla-allocator-owned string), fewer unresolved intermediate symbols. The
     /// `%s` substitution vanilla does via `BFLog::FormatLogMessage` for the id-`4` branch (whose own real

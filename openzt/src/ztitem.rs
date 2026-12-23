@@ -13,9 +13,9 @@
 //! - `ZTItem::getItemByID` (`0x00449f50`)
 //!
 //! Differences from vanilla:
-//! - `loadCharacteristics` assigns `icon` (`+0x24`) through vanilla's `std::string::assign`
-//!   (`ASSIGN_RANGE`), so the string contents match vanilla identically while capacity growth may
-//!   differ from the inlined append/grow path.
+//! - `loadCharacteristics` assigns `icon` (`+0x24`) through the out-of-line `std::string::assign`
+//!   ([`crate::vanilla_string::assign_range`]), so the string contents match vanilla identically while capacity
+//!   growth may differ from vanilla's inlined append/grow path.
 //! - `getItem` / `getItemByID` return `0` / null safely if the global map head is null (or if
 //!   `getItem`'s string pointer is null).
 
@@ -24,7 +24,6 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     bfconfigfile::GET_INT as CONFIG_GET_INT,
     bfresource::FIND_0 as RESOURCE_FIND_PREFIX_SUFFIX,
-    msvc_std_basic_string::ASSIGN_RANGE,
     standalone::OPERATOR_NEW,
     ztitem::{CONSTRUCTOR as ZTITEM_CTOR, GET_ITEM, GET_ITEM_BY_ID, LOAD_CHARACTERISTICS, LOAD_TYPE_MEMBERS},
 };
@@ -40,7 +39,7 @@ use crate::vanilla_rbtree::{
     rb_tree_destroy,
     rb_string_map_find, rb_string_map_find_or_insert, walk_nodes, STRING_MAP_VALUE,
 };
-use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
+use crate::vanilla_string::{self, c_string_bytes, object_bytes, VanillaString};
 use crate::write_live;
 
 /// `DAT_006390c8`: global `std::map<std::string, ZTItem*>` (`{head*, size}`).
@@ -265,15 +264,8 @@ pub fn load_characteristics(this_ptr: *const c_void, cfg_ptr: *const c_void) -> 
     }
 
     let icon_len = c_string_bytes(icon_ptr).len() as u32;
-    let icon_field = (this + std::mem::offset_of!(ZTItem, icon) as u32) as *const c_void;
-    unsafe {
-        ASSIGN_RANGE.original()(
-            icon_field,
-            icon_ptr as *const u32,
-            (icon_ptr + icon_len) as *const u8,
-            std::ptr::null(),
-        );
-    }
+    let icon_field = this + std::mem::offset_of!(ZTItem, icon) as u32;
+    vanilla_string::assign_range(icon_field, icon_ptr, icon_ptr + icon_len);
 
     write_live!(item, consume_now, u8::from(consume_now == 1));
     write_live!(item, trash_when_consumed, u8::from(trash_when_consumed == 1));

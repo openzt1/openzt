@@ -46,7 +46,6 @@
 //! - `BFApp::loadString` does not reproduce vanilla's null-`GLOBAL_ZTApp` sentinel store; the buffer is zeroed before
 //!   each call so a miss writes `""` deterministically rather than stale stack bytes.
 
-use std::ffi::c_void;
 use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -55,7 +54,6 @@ use openzt_detour::generated::{
     bfconfigfile::GET_INT_LIST,
     bfentitytype::{GET_INT, IS_USER_TYPE, LOAD_ANIMATIONS_PREFIX, LOAD_BSFUNCTIONS_PREFIX, LOAD_ICONS},
     bfinifile::READ as INI_READ,
-    msvc_std_basic_string::{APPEND_RANGE_0X4055F1, ERASE_RANGE},
     poolalloc::ALLOCATE as POOL_ALLOCATE,
     standalone::OPERATOR_DELETE,
     ztanimaltype::{
@@ -76,7 +74,7 @@ use crate::detour_toggles::section_enabled;
 use crate::pool_vec::PoolVec;
 use crate::string_registry::GLOBAL_BFAPP;
 use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method};
-use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
+use crate::vanilla_string::{self, c_string_bytes, object_bytes, VanillaString};
 use crate::ztanimaltype::class_tag;
 use crate::ztscenerytype_config::{global_file_path, module_address, read_u32};
 
@@ -415,24 +413,6 @@ pub(crate) unsafe fn string_list(config: u32, section: &[u8], key: u32) -> PoolV
     let mut list = PoolVec::four_byte_elements();
     crate::bfconfigfile::get_string_list(config, list.out_pointer() as u32, section.as_ptr() as u32, key);
     list
-}
-
-/// Vanilla's inlined `std::string::assign(first, last)`: overwrite existing bytes, then append the remainder or erase
-/// the tail. Matches vanilla's capacity and NUL termination.
-unsafe fn assign_string_inline(string: u32, text: u32, length: u32) {
-    let end = read_u32(string + 4);
-    let mut position = read_u32(string);
-    for index in 0..length {
-        if position == end {
-            unsafe {
-                APPEND_RANGE_0X4055F1.original()(string as *const c_void, (text + index) as *const u32, (text + length) as *const u32, 0);
-            }
-            return;
-        }
-        save_to_memory::<u8>(position, read_u8(text + index));
-        position += 1;
-    }
-    unsafe { ERASE_RANGE.original()(string as *const c_void, position as *const u32, end as *const u32) };
 }
 
 /// `BFCategory::setFromIntList` over a pool-allocated copy of `list` (vanilla passes the vector by value and the callee
@@ -1038,7 +1018,7 @@ unsafe fn load_string_from_app(this: u32, id: u32, target: u32, log_error: bool)
         unsafe { call_get_class(this) };
     }
     let text_len = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len()) as u32;
-    unsafe { assign_string_inline(target, buffer.as_ptr() as u32, text_len) };
+    vanilla_string::assign_range(target, buffer.as_ptr() as u32, buffer.as_ptr() as u32 + text_len);
     len != 0
 }
 
@@ -1056,9 +1036,9 @@ unsafe fn load_strings_section(this: u32, config: u32, prefix: &[u8], ok: &mut b
     let mut text_ptr = 0u32;
     if unsafe { get_string(this, section.as_ptr() as u32, rva(names::KEY_AMBIENTS_RVA), &mut text_ptr as *mut u32 as u32, 0, false) } {
         let len = c_string_bytes(text_ptr).len() as u32;
-        unsafe { assign_string_inline(this + AMBIENTS_NAME, text_ptr, len) };
+        vanilla_string::assign_range(this + AMBIENTS_NAME, text_ptr, text_ptr + len);
     } else {
-        unsafe { assign_string_inline(this + AMBIENTS_NAME, rva(names::EMPTY_STRING_RVA), 0) };
+        vanilla_string::assign_range(this + AMBIENTS_NAME, rva(names::EMPTY_STRING_RVA), rva(names::EMPTY_STRING_RVA));
     }
 
     let pref_list = unsafe { string_list_ptr(config, section.as_ptr() as u32, rva(names::KEY_PREF_ICON_RVA)) };
@@ -1069,21 +1049,21 @@ unsafe fn load_strings_section(this: u32, config: u32, prefix: &[u8], ok: &mut b
     };
     if first_icon != 0 {
         let len = c_string_bytes(first_icon).len() as u32;
-        unsafe { assign_string_inline(this + PREF_ICON, first_icon, len) };
+        vanilla_string::assign_range(this + PREF_ICON, first_icon, first_icon + len);
     } else {
-        unsafe { assign_string_inline(this + PREF_ICON, rva(names::EMPTY_STRING_RVA), 0) };
+        vanilla_string::assign_range(this + PREF_ICON, rva(names::EMPTY_STRING_RVA), rva(names::EMPTY_STRING_RVA));
     }
 
     let found_info = unsafe { get_string(this, section.as_ptr() as u32, rva(names::KEY_GENERAL_INFO_TEXT_NAME_RVA), &mut text_ptr as *mut u32 as u32, 0, false) };
     *ok = found_info;
     if found_info {
         let len = c_string_bytes(text_ptr).len() as u32;
-        unsafe { assign_string_inline(this + GENERAL_INFO_TEXT_NAME, text_ptr, len) };
+        vanilla_string::assign_range(this + GENERAL_INFO_TEXT_NAME, text_ptr, text_ptr + len);
     }
 
     if unsafe { get_string(this, section.as_ptr() as u32, rva(names::KEY_PLAQUE_IMAGE_NAME_RVA), &mut text_ptr as *mut u32 as u32, 0, false) } {
         let len = c_string_bytes(text_ptr).len() as u32;
-        unsafe { assign_string_inline(this + PLAQUE_IMAGE_NAME, text_ptr, len) };
+        vanilla_string::assign_range(this + PLAQUE_IMAGE_NAME, text_ptr, text_ptr + len);
     }
 }
 
@@ -1266,7 +1246,7 @@ unsafe fn load_anim_path(this: u32, config: u32, log_error: bool, ok: &mut bool)
     if *ok {
         let mut combined = c_string_bytes(text_ptr);
         combined.extend_from_slice(&c_string_bytes(rva(names::SLASH_RVA)));
-        unsafe { assign_string_inline(this + ANIM_ROOT, combined.as_ptr() as u32, combined.len() as u32) };
+        vanilla_string::assign_range(this + ANIM_ROOT, combined.as_ptr() as u32, combined.as_ptr() as u32 + combined.len() as u32);
     }
 }
 

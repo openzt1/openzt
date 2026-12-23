@@ -67,7 +67,7 @@
 //! - `ZTFoodType::ZTFoodType` (`0x465634`): zeroes `cKeeperFoodType` (`+0x168`).
 //! - `ZTRubbleType::ZTRubbleType` (`0x51d2cb`): zeroes explosion sound pointer (`+0x168`) and attenuation (`+0x16c`).
 //! - `ZTTankFilterType::ZTTankFilterType` (`0x51de26`): sets the seven default dwords `[10, 5, 200, 200, 350, 10, 5]`, builds
-//!   the two 8-byte empty sound buffers (`+0x184` via `VECTORBYTE`, `+0x190` via `PoolAlloc::allocate(8)`), and zeroes both
+//!   the two 8-byte empty sound buffers (`+0x184` via `vanilla_string::construct_buffer`, `+0x190` via `PoolAlloc::allocate(8)`), and zeroes both
 //!   attenuations (`+0x19c`, `+0x1a0`).
 //! - `ZTFenceType::getAnimRoot` (`0x5b3a44`, inherited by `ZTTankWallType`): forwards directly to `BFEntityType::getAnimRoot`
 //!   (`.hooked()`) and returns `out`.
@@ -98,7 +98,6 @@ use openzt_detour::generated::{
 };
 #[cfg(feature = "reimplementation-tests")]
 use openzt_detour::generated::{
-    msvc_std_vectorbyte::VECTORBYTE,
     poolalloc::ALLOCATE as POOL_ALLOCATE,
     ztscenerytype::CONSTRUCTOR as SCENERY_CONSTRUCTOR,
 };
@@ -111,6 +110,8 @@ use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::objects_equal;
+#[cfg(feature = "reimplementation-tests")]
+use crate::vanilla_string;
 use crate::ztanimaltype::{class_tag as animal_class_tag, world_manager};
 use crate::ztfence::ZTFENCE_SIZE;
 use crate::ztfood::ZTFOOD_SIZE;
@@ -492,7 +493,7 @@ pub(crate) unsafe fn construct_rubble_type(this: u32, type_name: u32, subtype: u
 }
 
 /// `ZTTankFilterType::ZTTankFilterType` (`0x51de26`): constructs `ZTSceneryType`, writes the seven default dwords, builds
-/// both 8-byte empty sound buffers (`+0x184` via `VECTORBYTE`, `+0x190` via `PoolAlloc::allocate(8)`), zeroes both
+/// both 8-byte empty sound buffers (`+0x184` via `vanilla_string::construct_buffer`, `+0x190` via `PoolAlloc::allocate(8)`), zeroes both
 /// attenuations, and installs `ZTTankFilterType`'s vtable.
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) unsafe fn construct_tank_filter_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
@@ -506,7 +507,7 @@ pub(crate) unsafe fn construct_tank_filter_type(this: u32, type_name: u32, subty
     save_to_memory::<u32>(this + 0x184, 0);
     save_to_memory::<u32>(this + 0x188, 0);
     save_to_memory::<u32>(this + 0x18c, 0);
-    unsafe { VECTORBYTE.original()((this + 0x184) as *const u8, FILTER_SOUND_CAPACITY as *const u32) };
+    vanilla_string::construct_buffer(this + 0x184, FILTER_SOUND_CAPACITY);
     save_to_memory::<u8>(get_from_memory::<u32>(this + 0x188), 0);
 
     save_to_memory::<u32>(this + 0x190, 0);

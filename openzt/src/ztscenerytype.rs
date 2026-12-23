@@ -84,8 +84,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfentitytype::{CONSTRUCTOR as BASE_CONSTRUCTOR, CONVERT_LIST_TO_INTS, IS_USER_TYPE, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
-    msvc_std_basic_string::BASIC_STRING_4,
-    msvc_std_vectorbyte::VECTORBYTE,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_4 as POOL_DEALLOCATE_WORDS},
     standalone::OPERATOR_NEW,
     ztbuilding::CONSTRUCTOR as ZTBUILDING_CONSTRUCTOR,
@@ -100,6 +98,7 @@ use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::std_vectors;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
+use crate::vanilla_string;
 use crate::ztbuilding::BUILDING_SIZE;
 use crate::ztscenery::ZTSCENERY_SIZE;
 use crate::vanilla_string::{c_string_bytes, object_bytes, objects_equal, VanillaString};
@@ -513,9 +512,9 @@ fn zero_range(start: u32, end: u32) {
     }
 }
 
-/// An empty string of capacity `STRING_CAPACITY` at `slot`, built by vanilla's constructor, with its first byte cleared.
-unsafe fn construct_string(slot: u32) {
-    unsafe { BASIC_STRING_4.original()(slot as *const c_void, 0, STRING_CAPACITY as *const u32) };
+/// An empty string of capacity `STRING_CAPACITY` at `slot` with its first byte cleared.
+fn construct_string(slot: u32) {
+    vanilla_string::construct_reserved(slot, STRING_CAPACITY);
     save_to_memory(get_from_memory::<u32>(slot + 4), 0u8);
 }
 
@@ -529,7 +528,7 @@ pub(crate) unsafe fn construct_scenery_type(this: u32, type_name: u32, subtype: 
         zero_range(this + BASE_TYPE_SIZE, this + SCENERY_TYPE_SIZE);
         save_to_memory(this + offset_of!(ZTSceneryType, blocks_los) as u32, 1u8);
 
-        VECTORBYTE.original()((this + INFO_IMAGE_NAME) as *const u8, STRING_CAPACITY as *const u32);
+        vanilla_string::construct_buffer(this + INFO_IMAGE_NAME, STRING_CAPACITY);
         save_to_memory(get_from_memory::<u32>(this + INFO_IMAGE_NAME + 4), 0u8);
 
         let head = POOL_ALLOCATE.original()(CATEGORY_NODE_SIZE) as u32;

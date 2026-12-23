@@ -17,7 +17,6 @@ use openzt_detour::generated::{
         FACE_AWAY_FROM_TILE, FACE_TOWARD_ENTITY, FACE_TOWARD_TILE, GET_DEST_TILE, GET_PATH_0, GET_PATH_1, GO_TO_DEST_0, GO_TO_DEST_1, GO_TO_DEST_SUB, GO_TO_DEST_SUB_0X4A8C55,
         SET_DEST_TILE, SET_GRID_DEST, SET_MOVE_TARGET, SET_SPEED, SET_WORLD_DEST_0, SET_WORLD_DEST_1, TELEPORT,
     },
-    msvc_std_basic_string::ASSIGN_0X4AB456 as STRING_ASSIGN,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -28,7 +27,7 @@ use crate::{
     bfentity::new_owned_name,
     owned_strings::OwnedString,
     util::{get_from_memory, low_byte_bool, virtual_method, world_to_tile},
-    vanilla_string::object_bytes,
+    vanilla_string::{self, object_bytes},
     ztmapview::BFTile,
 };
 
@@ -257,7 +256,7 @@ impl BFUnit {
         let cog_goal = self.0 + bfunit_offsets::COG_GOAL;
         let changed = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(cog_goal, COG_GOAL_SLOT_MOVE_TARGET_CHANGED) };
         unsafe { changed(cog_goal) };
-        unsafe { STRING_ASSIGN.hooked()(held as *const std::ffi::c_void, name as *const i32) };
+        vanilla_string::assign(held, name);
     }
 
     /// `BFUnit::setSpeed` (`0x004365e0`).

@@ -38,6 +38,10 @@
 //!   `vector<vector<ZTMegatile>>::erase` `0x0047cea0`
 //! - `vector<ZTMegatile>`: `insert(position, n, value)` `0x004c8489`, its reallocating half `0x004c8962`, the element
 //!   copy constructor `0x004c8a5a` and assignment `0x00608d26`
+//! - `vector<int>`: a second copy constructor `0x004ab1ae`
+//! - `vector<string>` (12 bytes): the reallocating `insert(position, n, value)` `0x00406de7`
+//! - `vector<AmbientAnim>` (20 bytes, two words and a string): placement copy `0x004fce16` and the reallocating
+//!   `insert(position, n, value)` `0x004fca44`. The element copy constructor `0x004fcbad` is inlined
 //! - `vector<vector<ZTMegatile>>` (12 bytes), the megatile grid: `insert(position, n, value)` `0x0058e9a0`, its
 //!   reallocating half `0x004c8b0e`, the column copy constructor `0x004c8c05`, assignment `0x00609331`, reserving
 //!   constructor `0x00609158`, the element copy `0x00609562` and the map destructor `0x0047de0c`. The empty-tree reset
@@ -78,6 +82,8 @@ use openzt_detour::generated::{
     msvc_std_vector_t_12::VECTOR_N_0X4162F6 as RESERVE_12,
     msvc_std_vector_t_28::VECTOR_T_28 as FREE_28,
     msvc_std_vector_t_4::{DESTROY_FLAG_0X4F255F as DESTROY_4, VECTOR_T_4 as FREE_4},
+    msvc_std_vectorambientanim::{CONSTRUCT_ELEMENT as AMBIENT_CONSTRUCT, INSERT_N as AMBIENT_INSERT_N},
+    msvc_std_vectorbasic_string::INSERT_0X406DE7 as STRINGS_INSERT_N,
     msvc_std_vectorbfevent::ALLOCATE_AND_COPY as EVENTS_COPY,
     msvc_std_vectorgxmixerlink::{
         CONSTRUCT_0X612956 as MIXER_LINKS_CONSTRUCT, COPY_CTOR_0X4A047E as MIXER_LINKS_COPY, DESTRUCTOR_0X411C0F as MIXER_LINKS_DESTROY,
@@ -85,7 +91,10 @@ use openzt_detour::generated::{
     },
     msvc_std_vectorgxrgb::SCALAR_DELETING_DESTRUCTOR_0X4F25A5 as DESTROY_3,
     msvc_std_vector_ztbuilding_slot::INSERT_N as SLOT_INSERT_N,
-    msvc_std_vectorint::{BUY as RESERVE_4, BUY_40190A as WORD_COPY_CTOR_40190A, INSERT_N as INT_INSERT_N, VECTORINT_0 as WORD_COPY_CTOR},
+    msvc_std_vectorint::{
+        BUY as RESERVE_4, BUY_40190A as WORD_COPY_CTOR_40190A, INSERT_N as INT_INSERT_N, VECTORINT_0 as WORD_COPY_CTOR,
+        VECTORINT_1 as WORD_COPY_CTOR_4AB1AE,
+    },
     msvc_std_vectoruchar::INSERT_N as BYTE_INSERT_FILL,
     msvc_std_vectoruint::INSERT_N as WORD_INSERT_FILL,
     msvc_std_vectorzthabitatcell::{FREE_BUFFER_0X58E81A as FREE_40, RESIZE_0X4C85DA as CELLS_RESIZE},
@@ -106,6 +115,7 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     vanilla_pool,
     vanilla_rbtree::{rb_erase_subtree, rb_map_copy_subtree, rb_map_copy_tree, rb_tree_clear, MAP_NODE_SIZE},
+    vanilla_string,
     ztbuilding::ZTBuildingSlot,
 };
 
@@ -134,6 +144,10 @@ pub(crate) const MIXER_LINK_SIZE: u32 = 0xc;
 /// An element with a buffer of its own ([`destroy_element_20`]).
 pub(crate) const ELEMENT_20_SIZE: u32 = 0x14;
 pub(crate) const RECORD_SIZE: u32 = 0x10;
+pub(crate) const STRING_SIZE: u32 = 0xc;
+/// An ambient animation entry: two words, then its name string at `+0x8`.
+pub(crate) const AMBIENT_SIZE: u32 = 0x14;
+const AMBIENT_NAME: u32 = 0x8;
 pub(crate) const EVENT_SIZE: u32 = 0x1c;
 pub(crate) const SLOT_SIZE: u32 = size_of::<ZTBuildingSlot>() as u32;
 pub(crate) const CELL_SIZE: u32 = 0x28;
@@ -229,6 +243,8 @@ const INT3: Element = Element { size: INT3_SIZE, construct: int3_construct, dest
 const RECORD: Element = Element { size: RECORD_SIZE, construct: record_construct, destroy: None };
 const SLOT: Element = Element { size: SLOT_SIZE, construct: slot_construct, destroy: Some(slot_destroy) };
 const CELL: Element = Element { size: CELL_SIZE, construct: cell_construct, destroy: None };
+const STRING: Element = Element { size: STRING_SIZE, construct: string_construct, destroy: Some(vanilla_string::free_buffer) };
+const AMBIENT: Element = Element { size: AMBIENT_SIZE, construct: ambient_construct, destroy: Some(ambient_destroy) };
 const CELL_COLUMN: Element = Element { size: CELL_COLUMN_SIZE, construct: cell_column_construct, destroy: Some(cell_column_destroy) };
 const MEGATILE: Element = Element { size: MEGATILE_SIZE, construct: megatile_construct, destroy: Some(megatile_destroy) };
 const MEGATILE_COLUMN: Element = Element { size: MEGATILE_COLUMN_SIZE, construct: megatile_column_construct, destroy: Some(megatile_column_destroy) };
@@ -270,6 +286,35 @@ fn record_construct(destination: u32, source: u32) {
     if destination != 0 {
         record_copy(destination, source);
     }
+}
+
+fn string_construct(destination: u32, source: u32) {
+    if destination != 0 {
+        vanilla_string::construct_copy(destination, source);
+    }
+}
+
+/// Copies an ambient animation entry unless `destination` is null.
+pub(crate) fn ambient_construct(destination: u32, source: u32) {
+    if destination != 0 {
+        save_to_memory(destination, get_from_memory::<u32>(source));
+        save_to_memory(destination + 4, get_from_memory::<u32>(source + 4));
+        vanilla_string::construct_copy(destination + AMBIENT_NAME, source + AMBIENT_NAME);
+    }
+}
+
+fn ambient_destroy(entry: u32) {
+    vanilla_string::free_buffer(entry + AMBIENT_NAME);
+}
+
+/// `insert(position, count, *value)` into a full `vector<string>`.
+pub(crate) fn strings_insert_n(vector: u32, position: u32, value: u32, count: u32) {
+    reallocate_insert(&STRING, vector, position, value, count);
+}
+
+/// `insert(position, count, *value)` into a full `vector<AmbientAnim>`.
+pub(crate) fn ambient_insert_n(vector: u32, position: u32, value: u32, count: u32) {
+    reallocate_insert(&AMBIENT, vector, position, value, count);
 }
 
 /// The `ZTBuilding::Slot` copy constructor. The three bytes after the flag are padding and are not copied.
@@ -1349,6 +1394,29 @@ mod detours {
     #[detour(BYTE3_COLUMNS_RESIZE)]
     unsafe extern "thiscall" fn byte3_columns_resize_detour(this: *const u32, count: u32, value: *const u32) {
         byte3_columns_resize(this as u32, count, value as u32);
+    }
+
+    #[detour(WORD_COPY_CTOR_4AB1AE)]
+    unsafe extern "thiscall" fn word_copy_ctor_4ab1ae_detour(this: *const i32, source: *const i32) -> *const u32 {
+        word_copy_construct(this as u32, source as u32);
+        this as *const u32
+    }
+
+    #[detour(STRINGS_INSERT_N)]
+    unsafe extern "thiscall" fn strings_insert_n_detour(this: *const u32, position: *const u32, value: *const u32, count: u32) {
+        strings_insert_n(this as u32, position as u32, value as u32, count);
+    }
+
+    #[detour(AMBIENT_CONSTRUCT)]
+    unsafe extern "cdecl" fn ambient_construct_detour(destination: *const u32, source: *const u32) {
+        ambient_construct(destination as u32, source as u32);
+    }
+
+    /// The count arrives in a pointer-typed argument.
+    #[detour(AMBIENT_INSERT_N)]
+    unsafe extern "thiscall" fn ambient_insert_n_detour(this: *const u32, position: *const u32, value: *const u32, count: *const u32) -> *const u32 {
+        ambient_insert_n(this as u32, position as u32, value as u32, count as u32);
+        this
     }
 
     #[detour(EVENTS_COPY)]

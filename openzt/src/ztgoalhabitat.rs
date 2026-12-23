@@ -8,8 +8,8 @@
 //! `+0x14`; `HabitatDuties` also keeps a "give up" byte at `+0x18`.
 //!
 //! `KeeperHabitat::getNeediestHabitat` sorts its candidate habitats with a comparator vanilla keeps at `0x0049da35` (a
-//! `cdecl(a, b)` over the keeper stored in a global at `0x0063c5ac`, no Ghidra function), through vanilla's own
-//! `std::sort` instantiations, so ties order exactly as vanilla orders them.
+//! `cdecl(a, b)` over the keeper stored in a global at `0x0063c5ac`, no Ghidra function), through the port of
+//! vanilla's `std::sort` instantiation ([`crate::std_sort`]), so ties order exactly as vanilla orders them.
 
 use std::ffi::c_void;
 
@@ -18,9 +18,6 @@ use openzt_detour::{
         bfentity::GET_TILE as BFENTITY_GET_TILE,
         bfuimgr::DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1,
         bfunit::{GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_1 as BFUNIT_GO_TO_DEST},
-        msvc_std::{
-            FINAL_INSERTION_SORT_0X4112DF as MSVC_FINAL_INSERTION_SORT, SORT_LOOP_0X49D9C2 as MSVC_SORT_LOOP,
-        },
         poolalloc::DEALLOCATE as POOL_DEALLOCATE,
         zthabitat::{
             BLOCK_SERVICE as ZTHABITAT_BLOCK_SERVICE, GET_FOOD_TO_LEAVE as ZTHABITAT_GET_FOOD_TO_LEAVE,
@@ -54,6 +51,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
+    std_sort,
     bfgoal::BFGoal,
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
@@ -606,19 +604,17 @@ impl KeeperHabitatGoal {
 
         save_to_memory(base() + RVA_SORT_KEEPER, keeper);
         let range = candidates.as_mut_ptr_range();
-        let first = range.start as *const c_void;
-        let last = range.end as *const c_void;
+        let first = range.start as u32;
+        let last = range.end as u32;
         let mut depth = 0;
         let mut remaining = candidates.len();
         while remaining != 1 {
             depth += 1;
             remaining >>= 1;
         }
-        let comparator = (base() + RVA_HABITAT_COMPARATOR) as *const c_void;
-        unsafe {
-            MSVC_SORT_LOOP.hooked()(first, last, std::ptr::null(), depth * 2, comparator);
-            MSVC_FINAL_INSERTION_SORT.hooked()(first, last, comparator);
-        }
+        let comparator = base() + RVA_HABITAT_COMPARATOR;
+        std_sort::sort_loop(first, last, depth * 2, comparator);
+        std_sort::final_insertion_sort(first, last, comparator);
 
         let needs = |habitat: u32| {
             low_byte_bool(unsafe { ZTHABITAT_NEEDS_SERVICE.hooked()(habitat as *const u32, keeper as *const u32, true) })

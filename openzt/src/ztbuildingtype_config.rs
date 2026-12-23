@@ -72,7 +72,6 @@ use openzt_detour::generated::{
     bfconfigfile::{GET_FLOAT, GET_INT, GET_INT_LIST},
     bfentitytype::{IS_USER_TYPE, LOAD_COLOR_REP_INFO as ENTITY_LOAD_COLOR_REP_INFO},
     gxgraphicsmgr::LOAD_PALETTE_MAP,
-    msvc_std_basic_string::{APPEND_RANGE_0X4055F1, ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F, ERASE_RANGE},
     msvc_std_vector_slottype::RESIZE as SLOT_VECTOR_RESIZE,
     poolalloc::DEALLOCATE_N_4,
     ztbuildingtype_slottype::{SLOT_TYPE_0, SLOT_TYPE_1},
@@ -87,7 +86,7 @@ use crate::detour_toggles::section_enabled;
 use crate::pool_vec::PoolVec;
 use crate::std_vectors;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
-use crate::vanilla_string::{c_string_bytes, object_bytes};
+use crate::vanilla_string::{self, c_string_bytes, object_bytes};
 use crate::vanilla_vector::{assign_words, push_word};
 use crate::ztscenerytype::building_class_tag;
 use crate::ztscenerytype_config::{global_file_path, module_address, read_u32};
@@ -418,33 +417,10 @@ fn address_of(value: &mut i32) -> u32 {
     value as *mut i32 as u32
 }
 
-/// Overwrites the string object at `string` with the `length` bytes at `text` the way vanilla's inlined `assign` does:
-/// copy over the existing characters, then either hand the rest to an append helper (the text is longer) or erase the
-/// tail (it is not).
-unsafe fn assign_string_inline(string: u32, text: u32, length: u32, ambient: bool) {
-    let end = read_u32(string + 4);
-    let mut position = read_u32(string);
-    for index in 0..length {
-        if position == end {
-            unsafe {
-                if ambient {
-                    ASSIGN_RANGE_0X405C1F.original()(string as *const c_void, (text + index) as *const u32, (text + length) as *const u32, 0);
-                } else {
-                    APPEND_RANGE_0X4055F1.original()(string as *const c_void, (text + index) as *const u32, (text + length) as *const u32, 0);
-                }
-            }
-            return;
-        }
-        save_to_memory::<u8>(position, read_u8(text + index));
-        position += 1;
-    }
-    unsafe { ERASE_RANGE.original()(string as *const c_void, position as *const u32, end as *const u32) };
-}
-
-/// Empties the string at `string` through vanilla's `assign` over the empty constant, as vanilla's defaults do.
-unsafe fn clear_string(string: u32) {
+/// Empties the string at `string` by assigning the empty constant, as vanilla's defaults do.
+fn clear_string(string: u32) {
     let empty = rva(names::EMPTY_STRING_RVA);
-    unsafe { ASSIGN_RANGE.original()(string as *const c_void, empty as *const u32, empty as *const u8, std::ptr::null()) };
+    vanilla_string::assign_range(string, empty, empty);
 }
 
 fn zero_words(address: u32, count: u32) {
@@ -479,13 +455,11 @@ unsafe fn write_defaults(this: u32) -> bool {
     save_to_memory::<u8>(this + SET_USER_FACING, 1);
     save_to_memory::<u8>(this + USER_STAYS_OUTSIDE, 1);
     zero_words(this + ADULT_CHANGE, 6);
-    unsafe {
-        clear_string(this + USER_LOAD_ANIM);
-        clear_string(this + USE_SOUND);
-    }
+    clear_string(this + USER_LOAD_ANIM);
+    clear_string(this + USE_SOUND);
     save_to_memory::<u8>(this + USE_SOUND_LOOPS, 0);
     save_to_memory::<u32>(this + USE_SOUND_ATTENUATION, 0);
-    unsafe { clear_string(this + AMBIENT_SOUND) };
+    clear_string(this + AMBIENT_SOUND);
     save_to_memory::<u32>(this + AMBIENT_SOUND_ATTENUATION, 0);
     save_to_memory::<u8>(this + IS_COLOR_REPLACED, 0);
     save_to_memory::<u8>(this + USER_IN_ANIM, 0);
@@ -712,11 +686,11 @@ unsafe fn load_floats(this: u32, config: u32, locals: &Locals) {
 }
 
 /// Reads a string key and, when found, copies it over the string object at `target`.
-unsafe fn load_sound_name(config: u32, section: u32, key: u32, target: u32, ambient: bool) {
+unsafe fn load_sound_name(config: u32, section: u32, key: u32, target: u32) {
     let mut text = 0u32;
     if unsafe { config_string(config, section, key, &mut text as *mut u32 as u32) } && text != 0 {
         let length = c_string_bytes(text).len() as u32;
-        unsafe { assign_string_inline(target, text, length, ambient) };
+        vanilla_string::assign_range(target, text, text + length);
     }
 }
 
@@ -724,11 +698,11 @@ unsafe fn load_sounds(this: u32, config: u32, locals: &mut Locals) {
     let use_sound = rva(names::SECTION_USE_SOUND_RVA);
     let ambient_sound = rva(names::SECTION_AMBIENT_SOUND_RVA);
     unsafe {
-        load_sound_name(config, rva(names::SECTION_STRINGS_RVA), rva(names::KEY_USER_LOAD_ANIM_RVA), this + USER_LOAD_ANIM, false);
-        load_sound_name(config, use_sound, rva(names::KEY_NAME_RVA), this + USE_SOUND, false);
+        load_sound_name(config, rva(names::SECTION_STRINGS_RVA), rva(names::KEY_USER_LOAD_ANIM_RVA), this + USER_LOAD_ANIM);
+        load_sound_name(config, use_sound, rva(names::KEY_NAME_RVA), this + USE_SOUND);
         config_int(config, use_sound, rva(names::KEY_LOOPS_RVA), address_of(&mut locals.loops));
         config_int(config, use_sound, rva(names::KEY_ATTENUATION_RVA), this + USE_SOUND_ATTENUATION);
-        load_sound_name(config, ambient_sound, rva(names::KEY_NAME_RVA), this + AMBIENT_SOUND, true);
+        load_sound_name(config, ambient_sound, rva(names::KEY_NAME_RVA), this + AMBIENT_SOUND);
         config_int(config, ambient_sound, rva(names::KEY_ATTENUATION_RVA), this + AMBIENT_SOUND_ATTENUATION);
     }
     save_to_memory::<u8>(this + USE_SOUND_LOOPS, flag(locals.loops));

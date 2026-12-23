@@ -47,7 +47,6 @@ use openzt_detour::generated::{
     bfconfigfile::{GET_FLOAT as CONFIG_GET_FLOAT, GET_INT as CONFIG_GET_INT},
     bfentitytype::{GET_INT, LOAD_ICONS},
     bfinifile::READ as INI_READ,
-    msvc_std_basic_string::ASSIGN_RANGE_0X406C55,
     ztguidetype::{
         GET_ANIM_ROOT as GUIDE_GET_ANIM_ROOT, LOAD_AIPREFS as GUIDE_LOAD_AIPREFS, LOAD_CHARACTERISTICS as GUIDE_LOAD_CHARACTERISTICS,
         LOAD_CHARACTERISTICS_NOARGS as GUIDE_LOAD_CHARACTERISTICS_NOARGS, LOAD_GLOBAL_CHARACTERISTICS as GUIDE_LOAD_GLOBAL_CHARACTERISTICS,
@@ -68,7 +67,7 @@ use tracing::error;
 use crate::bfentitytype::{get_array, get_string, BFEntityType, ZTGuideType, ZTHelicopterType, ZTKeeperType, ZTMaintType, ZTStaffType};
 use crate::bfunittype::ScratchConfig;
 use crate::util::{low_byte_bool, save_to_memory, virtual_method};
-use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
+use crate::vanilla_string::{self, c_string_bytes, object_bytes, VanillaString};
 use crate::vanilla_vector::assign_words;
 use crate::ztanimaltype_config::{concat_section, int_list, keys_non_empty, own_config, read_u8, rva, string_list_ptr, with_suffix};
 use crate::ztscenerytype_config::{global_file_path, read_u32};
@@ -180,10 +179,10 @@ pub(crate) mod names {
 
 type LoadFn = unsafe fn(this: u32, prefix: u32, log_error: bool) -> bool;
 
-/// Overwrites the vanilla string at `string` with the C string at `text` through vanilla's `assign(first, last)`.
-unsafe fn assign_string(string: u32, text: u32) {
+/// Overwrites the vanilla string at `string` with the C string at `text`.
+fn assign_string(string: u32, text: u32) {
     let length = c_string_bytes(text).len() as u32;
-    unsafe { ASSIGN_RANGE_0X406C55.original()(string as *const c_void, text as *const u32, (text + length) as *const u32, 0) };
+    vanilla_string::assign_range(string, text, text + length);
 }
 
 /// One integer key read from `section` (a NUL-terminated buffer) into the field at `offset`, with the type's own config.
@@ -247,10 +246,10 @@ pub(crate) unsafe fn staff_load_characteristics(this: u32, prefix_string: u32, _
         let mut text = 0u32;
         let out = &mut text as *mut u32 as u32;
         if unsafe { get_string(this, strings.as_ptr() as u32, rva(names::KEY_GENERAL_INFO_TEXT_NAME_RVA), out, 0, false) } {
-            unsafe { assign_string(this + GENERAL_INFO_TEXT_NAME, text) };
+            assign_string(this + GENERAL_INFO_TEXT_NAME, text);
         }
         if unsafe { get_string(this, strings.as_ptr() as u32, rva(names::KEY_PLAQUE_IMAGE_NAME_RVA), out, 0, false) } {
-            unsafe { assign_string(this + PLAQUE_IMAGE_NAME, text) };
+            assign_string(this + PLAQUE_IMAGE_NAME, text);
         }
         let icons = unsafe { string_list_ptr(config, strings.as_ptr() as u32, rva(names::KEY_TRAINING_ICON_NAME_RVA)) };
         if icons != 0 {

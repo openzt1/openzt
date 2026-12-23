@@ -10,7 +10,6 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfentity::GET_TILE as BFENTITY_GET_TILE,
-    msvc_std_basic_string::BASIC_STRING_RANGE,
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztanimal::PREYS_ON_MAN,
     ztguest::{
@@ -41,6 +40,7 @@ use crate::{
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2_returning, unit_offsets},
     ztbuilding::ZTBuilding,
     ztmegatilemgr::entity_type_matches,
+    vanilla_string,
 };
 
 /// `ZTGuestType` fields and guest slots `doViewingAreaCheck` uses.
@@ -692,7 +692,7 @@ impl ZTGuest {
         let mut name = [0u32; 3];
         let start = NAME.as_ptr();
         unsafe {
-            BASIC_STRING_RANGE.hooked()(name.as_mut_ptr() as *const c_void, start as *const u32, start.add(NAME.len() - 1) as i32);
+            vanilla_string::construct_range(name.as_mut_ptr() as u32, start as u32, start as u32 + NAME.len() as u32 - 1);
             BFUnit(self.0).go_to_dest(name.as_ptr() as u32, 0, 1);
             if name[0] != 0 {
                 POOLALLOC_DEALLOCATE.original()(name[0] as *const u32, name[2].wrapping_sub(name[0]));

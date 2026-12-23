@@ -8,7 +8,6 @@ use std::ffi::c_void;
 use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BSNEW},
-        msvc_std_basic_string::BASIC_STRING_RANGE,
         poolalloc::DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
         ztguide::ADD_GUEST as GUIDE_ADD_GUEST,
         ztguest::{CHECK_VIEWING_AREA, DO_BUILDING, FIND_VIEWING_AREA, FOLLOW_GUIDE, RUN_SCREAMING, SET_VISIBLE, START_PUKING, VIEW_NEARBY_EXHIBIT},
@@ -29,6 +28,7 @@ use crate::{
     util::{get_from_memory, low_byte_bool},
     zthabitat::next_game_random,
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_3},
+    vanilla_string,
 };
 
 fn base() -> u32 {
@@ -333,9 +333,7 @@ impl ZTGuest {
         call_slot_3(self.0, viewing_slots::STOP_EVERYTHING, 1, 0, 1);
         let mut string = [0u32; 3];
         let start = SICK_ANIMATION.as_ptr();
-        unsafe {
-            BASIC_STRING_RANGE.hooked()(string.as_mut_ptr() as *const c_void, start as *const u32, start.add(name.len()) as i32);
-        }
+        vanilla_string::construct_range(string.as_mut_ptr() as u32, start as u32, start as u32 + name.len() as u32);
         #[cfg(feature = "reimplementation-tests")]
         {
             if let Some(hook) = overrides::SET_BS.lock().ok().and_then(|hook| *hook) {

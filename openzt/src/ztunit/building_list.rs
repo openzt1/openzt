@@ -5,12 +5,12 @@
 //! freelist. [`BuildingList`] does the same: the constructor runs on creation and the destructor's freelist pushes run
 //! on drop, so an early return cannot leak the nodes.
 
-use std::ffi::c_void;
 
-use openzt_detour::generated::{msvc_std_basic_string::BASIC_STRING_RANGE, ztworldmgr::GET_BUILDING_LIST};
+use openzt_detour::generated::ztworldmgr::GET_BUILDING_LIST;
 
 use super::{base, free_string, WORLD_MGR_RVA};
 use crate::{
+    vanilla_string,
     util::get_from_memory,
     vanilla_list::{self, NodeList},
 };
@@ -36,7 +36,7 @@ impl BuildingList {
     /// The buildings of `text`, spelled in a temporary vanilla string that is freed before returning.
     pub(crate) fn named_text(text: &[u8]) -> Self {
         let mut name = [0u32; 3];
-        unsafe { BASIC_STRING_RANGE.hooked()(name.as_mut_ptr() as *const c_void, text.as_ptr() as *const u32, text.as_ptr().add(text.len()) as i32) };
+        vanilla_string::construct_range(name.as_mut_ptr() as u32, text.as_ptr() as u32, text.as_ptr() as u32 + text.len() as u32);
         let list = Self::named(name.as_ptr() as *const i32);
         free_string(&name);
         list

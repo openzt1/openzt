@@ -9,7 +9,7 @@
 //! - Return values are a clean `0`/`1` (vanilla sets only `AL`; every caller tests `AL`).
 //! - `loadIcons`: section names are plain byte buffers instead of temporary pool strings copied into a 512-byte stack
 //!   buffer.
-//! - `loadSounds`: `"Sounds"` is assigned into the section string through vanilla's own `assign`, so the content
+//! - `loadSounds`: `"Sounds"` is assigned into the section string through the out-of-line `assign`, so the content
 //!   matches but the capacity can differ from the inlined copy loop.
 //! - `loadColorRepInfo`: a type without a loaded config, or a `[colorrep]` section missing any of `color`, `ncolors`,
 //!   `fullpal` or `colorpal`, returns false without touching the palette tables or the type's vectors (vanilla would
@@ -29,7 +29,6 @@ use openzt_detour::generated::{
     bfconfigfile::GET_INT as CONFIG_GET_INT,
     bfentitytype::{LOAD_ANIMATIONS, LOAD_ANIMATIONS_PREFIX, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS, LOAD_USER_DATA},
     gxgraphicsmgr::{COPY_PALETTE_MAP, LOAD_PALETTE_MAP},
-    msvc_std_basic_string::ASSIGN_RANGE,
     poolalloc::DEALLOCATE_N_4,
     standalone::OPERATOR_NEW,
 };
@@ -43,7 +42,7 @@ use crate::pool_vec::PoolVec;
 use crate::std_vectors;
 use crate::string_registry::GLOBAL_BFAPP;
 use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method};
-use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
+use crate::vanilla_string::{self, c_string_bytes, object_bytes, VanillaString};
 use crate::vanilla_vector::{assign_words, push_word};
 
 const CONFIG_FILE: u32 = std::mem::offset_of!(BFEntityType, type_config_file) as u32;
@@ -131,7 +130,7 @@ fn clear_string(string: u32) {
 
 fn assign_string(string: u32, text: u32) {
     let length = c_string_bytes(text).len() as u32;
-    unsafe { ASSIGN_RANGE.original()(string as *const c_void, text as *const u32, (text + length) as *const u8, std::ptr::null()) };
+    vanilla_string::assign_range(string, text, text + length);
 }
 
 /// `BFEntityType::loadIcons` (`0x4b4da2`): the first non-empty icon-name list among `<prefix>Icon`, then

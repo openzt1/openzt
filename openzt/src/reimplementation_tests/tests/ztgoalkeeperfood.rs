@@ -11,7 +11,6 @@ use std::sync::{Mutex, MutexGuard};
 
 use openzt_detour::{
     generated::{
-        msvc_std_vectorbyte::VECTORBYTE,
         standalone::OPERATOR_NEW,
         ztfoodtype::{CREATE as ZTFOODTYPE_CREATE, GET_FOOD_TYPE as ZTFOODTYPE_GET_FOOD_TYPE},
         ztgoalkeeperfood::{
@@ -1454,6 +1453,5 @@ pub fn run_ztgoalputtingfood_live_test(failure_log: &mut Option<std::fs::File>) 
         }
     }
 
-    let _ = VECTORBYTE;
     finish_test("ZTGOALPUTTINGFOOD_LIVE", failures, failure_log)
 }

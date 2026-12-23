@@ -36,7 +36,6 @@ use openzt_detour::generated::{
     bftile::IS_CLEAR_FOR_WALK_BY as BFTILE_IS_CLEAR_FOR_WALK_BY,
     ztui_animalinfo::SET_ANIMAL_DYING as ANIMALINFO_SET_ANIMAL_DYING,
     ztscenery::SET_NAME as ZTSCENERY_SET_NAME,
-    msvc_std_basic_string::ASSIGN_RANGE,
     zthabitat::GET_GATE_TILE_IN,
     ztworldmgr::SATISFIES as ZTWORLDMGR_SATISFIES,
     bfcoggoal::SET_TILE as BFCOGGOAL_SET_TILE,
@@ -93,7 +92,7 @@ use crate::{
     util::{ftol_low32, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     zthabitat::{next_game_random, write_exact_u32_vector, ZTHabitat, ZTTankExhibit},
     pool_vec::PoolVec,
-    vanilla_string::VanillaString,
+    vanilla_string::{self, VanillaString},
     ztunit::ZTUnit,
     ztkeeper::{read_field, call_slot_0, call_slot_1, call_slot_2, call_slot_2_returning, call_slot_3, unit_offsets, write_field},
     ztmegatilemgr::entity_type_matches,
@@ -2010,7 +2009,7 @@ impl ZTAnimal {
 
     /// One length-prefixed string of `load`: a length of `0x1000` or more, or a failed length read, fails without
     /// touching the string at `offset`; otherwise the bytes (zero-filled when their read fails) are assigned to it.
-    fn load_string(self, offset: u32, file: *const u32, version: u32) -> bool {
+    fn load_string(self, offset: u32, file: *const u32) -> bool {
         let mut length: u32 = 0;
         if !read_field(&mut length as *mut u32 as u32, 4, file) || length >= 0x1000 {
             return false;
@@ -2018,7 +2017,7 @@ impl ZTAnimal {
         let mut bytes = vec![0u8; length as usize];
         let ok = length == 0 || read_field(bytes.as_mut_ptr() as u32, length, file);
         let begin = bytes.as_ptr();
-        unsafe { ASSIGN_RANGE.original()((self.0 + offset) as *const c_void, begin as *const u32, begin.add(bytes.len()), version as *const u8) };
+        vanilla_string::assign_range(self.0 + offset, begin as u32, begin as u32 + bytes.len() as u32);
         ok
     }
 
@@ -2052,8 +2051,8 @@ impl ZTAnimal {
         for offset in [0x2d0u32, 0x2d4, 0x2d8, 0x2dc, 0x2e0] {
             read!(offset, 4);
         }
-        ok &= self.load_string(0x26c, file, version);
-        ok &= self.load_string(0x278, file, version);
+        ok &= self.load_string(0x26c, file);
+        ok &= self.load_string(0x278, file);
         if version >= 5 {
             for offset in [0x2f4u32, 0x2f8, 0x300, 0x308, 0x30c, 0x310, 0x314, 0x318, 0x324, 0x328, 0x334] {
                 read!(offset, 4);
@@ -2223,7 +2222,7 @@ impl ZTAnimal {
         while get_from_memory::<u8>(text + length) != 0 {
             length += 1;
         }
-        unsafe { ASSIGN_RANGE.original()((self.0 + offset) as *const c_void, text as *const u32, (text + length) as *const u8, std::ptr::null()) };
+        vanilla_string::assign_range(self.0 + offset, text, text + length);
     }
 
     /// One draw modulo the period at `period_rva`; `-1` without a draw when the period is zero.
