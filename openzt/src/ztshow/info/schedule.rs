@@ -1,4 +1,4 @@
-use openzt_detour::generated::{bfworldmgr::GET_TYPE, ztshow::ABORT_SHOW};
+use openzt_detour::generated::bfworldmgr::GET_TYPE;
 
 use crate::{
     globals::globals,
@@ -64,7 +64,7 @@ pub fn set_show_frequency(this: u32, frequency: i32) {
     save_to_memory(this + 0x68, frequency);
     recalculate_schedule(this, false);
     if get_from_memory::<i32>(this + 0x68) == -1 && !is_started(this) {
-        unsafe { ABORT_SHOW.original()((this + 0x4) as *const u32) };
+        crate::ztshow::abort_show(this + 0x4);
     }
 }
 

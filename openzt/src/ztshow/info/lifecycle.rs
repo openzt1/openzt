@@ -2,7 +2,7 @@ use crate::util::function_at;
 use openzt_detour::generated::{
     poolalloc::ALLOCATE as ALLOCATE_UNIT_ARRAY,
     standalone::{DEALLOCATE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
-    ztshow::{ABORT_SHOW, LOAD as ZTSHOW_LOAD, SAVE as ZTSHOW_SAVE},
+    ztshow::{LOAD as ZTSHOW_LOAD, SAVE as ZTSHOW_SAVE},
     ztworldmgr::GET_GRANDSTANDS_UPKEEP,
 };
 use windows::Win32::Foundation::FILETIME;
@@ -92,7 +92,7 @@ pub fn listen(this: u32) {
                     unsafe { f(ztshow) };
                 }
                 0x2716 => {
-                    unsafe { ABORT_SHOW.original()((this + 0x4) as *const u32) };
+                    crate::ztshow::abort_show(this + 0x4);
                 }
                 _ => {}
             }

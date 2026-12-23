@@ -179,6 +179,7 @@ pub(crate) mod ztscenariostate;
 pub(crate) mod ztscenariotriggers;
 pub(crate) mod ztscenariouitriggers;
 pub(crate) mod ztshow;
+pub(crate) mod ztshow_events;
 pub(crate) mod ztshow_lifecycle;
 pub(crate) mod ztshowmgr;
 pub(crate) mod ztshowscriptmgr;

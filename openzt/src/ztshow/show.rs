@@ -4,8 +4,8 @@ use openzt_detour::generated::{
     zthabitat::PLAY_SHOW_START_SOUND,
     ztshow::{
         CALCULATE_PERCENT_ADJUSTMENT, CHECK_SCRIPT, CLEAR_SHOW_SCRIPT_STATES, CONSTRUCTOR, DESTRUCTOR_0, DO_CURRENT_ITEM,
-        DO_KEEPER_EVENT_0, DO_TRICK_EVENT, GATHER_UNITS, GET_SHOW_SCRIPT_STATE, REINIT, RESOLVE_NEXT_SCHEDULED_SCRIPT_ID, START,
-        STOP_0, VALIDATE, VALIDATE_ITEM,
+        DO_TRICK_EVENT, GATHER_UNITS, GET_SHOW_SCRIPT_STATE, RESOLVE_NEXT_SCHEDULED_SCRIPT_ID, START, STOP_0, VALIDATE,
+        VALIDATE_ITEM,
     },
     ztshowinfo::{GET_NUM_UNITS, GET_SHOW_UNIT_LIST, IS_STARTED, RECALCULATE_SCHEDULE, SEND_EVENT},
     ztshowmgr::GET_SHOW_INFO,
@@ -21,6 +21,7 @@ use crate::{
 };
 
 use super::{
+    events::{do_keeper_event, reinit},
     info::{gather_units, get_scheduled_show_script, remove_unit},
     state::{construct_show_state, show_state_clear},
 };
@@ -190,7 +191,7 @@ pub fn do_trick_event(this: u32, state_ptr: u32) {
             if mirror <= mgr.threshold_a as i32 {
                 unsafe {
                     send_event(show_info, 0x272a, 0, 0x57, mirror as u32, (mgr.threshold_a as i32 - mirror) as u16, 1);
-                    DO_KEEPER_EVENT_0.original()(this as *const u32, 0x271f, state_ptr as *const u32);
+                    do_keeper_event(this, 0x271f, state_ptr);
                 }
                 return;
             }
@@ -207,12 +208,12 @@ pub fn do_trick_event(this: u32, state_ptr: u32) {
             }
             unsafe {
                 send_event(show_info, 0x272d, 0, 0x57, mirror as u32, (mirror - mgr.threshold_c as i32) as u16, 1);
-                DO_KEEPER_EVENT_0.original()(this as *const u32, 0x271f, state_ptr as *const u32);
+                do_keeper_event(this, 0x271f, state_ptr);
             }
             return;
         }
     }
-    unsafe { DO_KEEPER_EVENT_0.original()(this as *const u32, 0x271f, state_ptr as *const u32) };
+    do_keeper_event(this, 0x271f, state_ptr);
 }
 
 pub fn validate_item(this: u32, index: u16) -> i32 {
@@ -265,7 +266,7 @@ pub fn stop_with_id(this: u32, new_script_id: u16) {
     let current_id = get_from_memory::<u16>(this + 0x4);
     if current_id != new_script_id {
         if current_id != 0 {
-            unsafe { REINIT.original()(this as *const u32) };
+            reinit(this);
         }
         if let Some(script_type) = super::script::script_type_by_id(new_script_id) {
             save_to_memory(this + 0x4, new_script_id);

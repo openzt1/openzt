@@ -1,3 +1,4 @@
+pub mod events;
 pub mod info;
 pub mod mgr;
 pub mod script;
@@ -6,11 +7,13 @@ pub mod show;
 pub mod state;
 pub mod ui;
 
+pub use events::*;
 pub use info::*;
 pub use show::*;
 
 pub fn init() {
     show::init();
+    events::init();
     info::init();
     mgr::init();
     script::init();

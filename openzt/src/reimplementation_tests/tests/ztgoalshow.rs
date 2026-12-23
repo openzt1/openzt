@@ -1657,7 +1657,7 @@ pub fn run_ztgoaltrickfood_live_test(failure_log: &mut Option<std::fs::File>) ->
     let mut show_info = FakeObject::<class::ZtShowInfo>::new();
     let show_info_addr = show_info.as_mut_ptr() as u32;
     let keeper_event_detour = unsafe {
-        let d = GenericDetour::new(ZTSHOW_DO_KEEPER_EVENT.original(), ct_do_keeper_event_stub)
+        let d = GenericDetour::new(ZTSHOW_DO_KEEPER_EVENT.hooked(), ct_do_keeper_event_stub)
             .expect("hook ZTShow::doKeeperEvent");
         d.enable().expect("enable ZTShow::doKeeperEvent");
         d
