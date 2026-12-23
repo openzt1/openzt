@@ -48,6 +48,8 @@ pub(super) mod detour_zoo_main {
     fn early_tests() -> Vec<RegisteredTest> {
         vec![
             RegisteredTest { name: "HOOK_REGISTRY_ROUTES_VANILLA", run: tests::hook_registry::run_hook_registry_routes_vanilla_test },
+            RegisteredTest { name: "ZTMARKETING_DETOURS_ENABLED", run: tests::ztmarketing::run_marketing_detours_enabled_test },
+            RegisteredTest { name: "ZTTHOUGHTMGR_DETOURS_ENABLED", run: tests::ztthoughtmgr::run_thoughtmgr_detours_enabled_test },
             RegisteredTest { name: "BFTILE_GET_LOCAL_ELEVATION", run: tests::ztresearch::run_bftile_get_local_elevation_test },
             RegisteredTest { name: "BFENTITY_GET_FOOTPRINT", run: tests::footprints::run_bfentity_get_footprint_tests },
             RegisteredTest { name: "ZTUNIT_GET_FOOTPRINT", run: tests::footprints::run_ztunit_get_footprint_tests },
@@ -125,7 +127,6 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTMARKETING_UPDATE_BOUNDARY_REPRO", run: tests::ztmarketing::run_marketing_update_boundary_test },
             RegisteredTest { name: "ZTMARKETING_UPDATE_REIMPL_BOUNDARY_REPRO", run: tests::ztmarketing::run_marketing_update_reimpl_boundary_test },
             RegisteredTest { name: "ZTMARKETING_GET_FUNDING_TEXT", run: tests::ztmarketing::run_marketing_funding_text_test },
-            RegisteredTest { name: "ZTMARKETINGMGR_LOAD_CONFIGURATIONS", run: tests::ztmarketing::run_marketingmgr_load_configurations_test },
             RegisteredTest { name: "ZTTHOUGHTMGR_LOAD_MODERN", run: tests::ztthoughtmgr::run_thoughtmgr_load_modern_test },
             RegisteredTest { name: "ZTTHOUGHTMGR_ADD_THOUGHT_ANIMAL_OVERRIDE", run: tests::ztthoughtmgr::run_thoughtmgr_add_thought_animal_override_test },
             RegisteredTest { name: "ZTTHOUGHTMGR_POPULATE_THOUGHTS", run: tests::ztthoughtmgr::run_thoughtmgr_populate_thoughts_test },
@@ -1453,6 +1454,7 @@ pub(super) mod detour_zoo_main {
             // singleton round-trips its own reimplemented state; award/thought read real vanilla memory
             // read-only and only ever mutate their own independent Rust-side stores, reset back to empty
             // afterward where relevant).
+            RegisteredTest { name: "ZTMARKETINGMGR_LOAD_CONFIGURATIONS", run: tests::ztmarketing::run_marketingmgr_load_configurations_test },
             RegisteredTest { name: "ZTMARKETINGMGR_REAL_ZOO_SAVE_LOAD_ROUNDTRIP_LIVE", run: tests::ztmarketing::run_ztmarketingmgr_real_zoo_save_load_roundtrip_live_test },
             RegisteredTest { name: "ZTAWARDMGR_REAL_ZOO_SAVE_LOAD_ROUNDTRIP_LIVE", run: tests::ztawardmgr::run_ztawardmgr_real_zoo_save_load_roundtrip_live_test },
             RegisteredTest { name: "ZTTHOUGHTMGR_REAL_ZOO_SAVE_ROUNDTRIP_LIVE", run: tests::ztthoughtmgr::run_ztthoughtmgr_real_zoo_save_roundtrip_live_test },

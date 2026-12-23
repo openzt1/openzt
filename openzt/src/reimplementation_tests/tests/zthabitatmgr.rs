@@ -10833,12 +10833,9 @@ pub(crate) fn run_zthabitatmgr_remove_all_habitats_live_test(failure_log: &mut O
                     .collect::<Vec<_>>()
             })
             .collect();
-        // The test DLL does not install the thought manager's detours, so real vanilla's thought step cannot see the
-        // Rust store: seed and check thoughts on the port pole only (one per habitat).
-        if pole == "port" {
-            for &habitat in &habitats {
-                globals().ztthoughtmgr().add_thought(1, 0, 0, habitat);
-            }
+        // Both poles reach the thought manager through its installed detours: one thought per habitat to be removed.
+        for &habitat in &habitats {
+            globals().ztthoughtmgr().add_thought(1, 0, 0, habitat);
         }
         let pending_before: u32 = get_from_memory(mgr_ptr + 0x18);
 
@@ -10862,11 +10859,9 @@ pub(crate) fn run_zthabitatmgr_remove_all_habitats_live_test(failure_log: &mut O
         if stale_cells != 0 {
             failures.push(format!("{}: {} former habitat tiles still map to a habitat", pole, stale_cells));
         }
-        if pole == "port" {
-            let stale_thoughts: usize = habitats.iter().map(|&h| globals().ztthoughtmgr().get_thoughts_by_habitat(h, usize::MAX).len()).sum();
-            if stale_thoughts != 0 {
-                failures.push(format!("{}: {} thoughts still reference removed habitats", pole, stale_thoughts));
-            }
+        let stale_thoughts: usize = habitats.iter().map(|&h| globals().ztthoughtmgr().get_thoughts_by_habitat(h, usize::MAX).len()).sum();
+        if stale_thoughts != 0 {
+            failures.push(format!("{}: {} thoughts still reference removed habitats", pole, stale_thoughts));
         }
         summaries.push((
             pole,

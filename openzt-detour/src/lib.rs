@@ -126,8 +126,8 @@ mod hook_registry {
         (address.wrapping_mul(0x9E37_79B1) >> (32 - CAPACITY.trailing_zeros())) as usize
     }
 
-    /// Idempotent: re-registering an address (mutually-exclusive feature-gated modules can
-    /// generate detours for one shared address) overwrites the previous entry, last writer wins.
+    /// The first registration of an address wins: its trampoline was built from the unpatched bytes, while a later
+    /// detour stacked on the same address has a trampoline that runs the one below it.
     pub(super) fn register<T: retour::Function>(address: u32, detour: &GenericDetour<T>) {
         let trampoline = detour.trampoline() as *const () as usize;
         let entry = ((address as u64) << 32) | trampoline as u64;
@@ -138,7 +138,6 @@ mod hook_registry {
                 Ok(_) => return,
                 Err(current) => {
                     if (current >> 32) as u32 == address {
-                        slot.store(entry, Ordering::Release);
                         return;
                     }
                 }

@@ -310,6 +310,49 @@ pub(crate) fn run_ztshow_destructors_fixture_test(failure_log: &mut Option<std::
         });
     }
 
+    // The port's insert takes the node and its unit list's sentinel from the freelists the destructor returns them to.
+    let mut pooled = true;
+    let mut zeroed = true;
+    compare(&mut failures, "ZTShowInfo destructor after inserts", |pole| {
+        let this = fill(&mut show_info[..], 0);
+        construct_show_info(this);
+        let mut blocks = Blocks::default();
+        blocks.note(get_from_memory(this + 0x38));
+        let header: u32 = get_from_memory(this + 0x44);
+        blocks.note(header);
+        for key in [10u32, 5, 15] {
+            for size in [PENDING_NODE_SIZE, WORD_NODE_SIZE] {
+                let block = vanilla_pool::allocate_small(size);
+                unsafe { std::ptr::write_bytes(block as *mut u8, 0xcc, size as usize) };
+                vanilla_pool::free(block, size);
+            }
+            let free_node: u32 = get_from_memory(head_address(PENDING_NODE_SIZE));
+            let free_sentinel: u32 = get_from_memory(head_address(WORD_NODE_SIZE));
+            let (node, inserted) = find_or_insert_pending_script_node(this, key);
+            let sentinel: u32 = get_from_memory(node + 0x18);
+            pooled &= inserted && node == free_node && sentinel == free_sentinel;
+            // Parent, children, key and unit list are the only words an insert sets.
+            zeroed &= words(node, PENDING_NODE_SIZE as usize / 4).iter().enumerate().all(|(index, &word)| matches!(index, 1..=4 | 6) || word == 0);
+            blocks.note(node);
+            blocks.note(sentinel);
+            vanilla_list::push_back(sentinel, key);
+            blocks.note(get_from_memory(sentinel + 4));
+        }
+        info_destructor(pole, this);
+        let freed = blocks.freed();
+        all_freed &= freed.iter().map(Vec::len).sum::<usize>() == blocks.0.len();
+        freed
+    });
+    if !pooled {
+        failures.push("an inserted show-script node or its list sentinel did not come from vanilla's freelist".to_string());
+    }
+    if !zeroed {
+        failures.push("an inserted show-script node was not zeroed".to_string());
+    }
+    if !all_freed {
+        failures.push("ZTShowInfo destructor left inserted blocks allocated".to_string());
+    }
+
     let mut show = Box::new([0u32; SHOW_SIZE / 4]);
     compare(&mut failures, "ZTShow destructor", |pole| {
         let this = fill(&mut show[..], 0);

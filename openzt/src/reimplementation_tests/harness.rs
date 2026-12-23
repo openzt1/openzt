@@ -135,9 +135,8 @@ const KNOWN_ZOO_GAPS: &[(&str, &str)] = &[
     ("ZTHABITAT_REMOVE_SPECIES_SMOKE_LIVE", "no live habitat with a populated ambients vector"),
     ("ZTHABITAT_RECREATE_OAS_SMOKE_LIVE", "no live habitat with a populated viewing-areas vector"),
     ("ZTHABITATMGR_HABITAT_TILE_CHANGED_SMOKE_LIVE", "no non-null neighbor slots found"),
-    // Not zoo content: both need state the battery's boot point has not set up yet.
+    // Not zoo content: needs state the battery's boot point has not set up yet.
     ("ZTSCENARIOSIMPLEGOAL_EVAL_AWARD_COUNT", "ZTGameMgr not initialized"),
-    ("ZTMARKETINGMGR_LOAD_CONFIGURATIONS", "no path captured"),
 ];
 
 fn skip_parts(test_name: &str) -> Option<(&str, &str)> {

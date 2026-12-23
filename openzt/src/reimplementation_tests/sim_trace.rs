@@ -167,8 +167,6 @@ pub(super) fn install_remaining_ports() {
     crate::ztgamemgr::init();
     crate::ztworldmgr::init();
     crate::ztresearch::init();
-    crate::ztmarketing::init();
-    crate::ztthoughtmgr::init();
     crate::ztmegatilemgr::init();
     crate::ztawardmgr::init();
 }

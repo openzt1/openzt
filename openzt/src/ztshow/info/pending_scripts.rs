@@ -1,7 +1,4 @@
-use openzt_detour::generated::{
-    standalone::OPERATOR_NEW,
-    ztshowinfo::{ADD_SHOW, IS_STARTED, REMOVE_SHOW},
-};
+use openzt_detour::generated::ztshowinfo::{ADD_SHOW, IS_STARTED, REMOVE_SHOW};
 use windows::Win32::Foundation::FILETIME;
 
 use crate::{
@@ -75,11 +72,11 @@ pub fn check_pending_scripts(show_info: u32) {
 }
 
 fn allocate_pending_script_node(unit_type_id: u32) -> u32 {
-    let node = unsafe { OPERATOR_NEW.original()(PENDING_SCRIPT_NODE_SIZE) } as u32;
+    let node = vanilla_pool::allocate_small(PENDING_SCRIPT_NODE_SIZE);
     unsafe { std::ptr::write_bytes(node as *mut u8, 0, PENDING_SCRIPT_NODE_SIZE as usize) };
     save_to_memory(node + 0x10, unit_type_id);
 
-    let sentinel = unsafe { OPERATOR_NEW.original()(0xc) } as u32;
+    let sentinel = vanilla_pool::allocate_small(WORD_NODE_SIZE);
     save_to_memory(sentinel, sentinel);
     save_to_memory(sentinel + 4, sentinel);
     save_to_memory(sentinel + 8, 0u32);

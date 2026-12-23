@@ -183,10 +183,12 @@ pub fn init() {
         crate::resource_manager::init();
         synthetic_config::init();
 
-        // Installs the research/marketing `SAVE`/`LOAD` detours so the corresponding comparison tests'
+        // Installs the research `SAVE`/`LOAD` detours so the corresponding comparison tests'
         // `mgr.save()`/`mgr.load()` calls exercise the actual promoted live path.
         crate::ztresearch::research_save_reimplementation::init();
-        crate::ztmarketing::marketing_save_reimplementation::init();
+        // Before boot, so the marketing and thought managers are built by their ported `Create` functions.
+        crate::ztmarketing::init();
+        crate::ztthoughtmgr::init();
 
         // ZTShowScriptMgr reimplementation plan, open item 1: installed here (unconditionally, before
         // `run_load_live_zoo`) rather than only after the real zoo has loaded, specifically to exercise

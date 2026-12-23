@@ -476,7 +476,7 @@ pub(crate) mod marketing_save_reimplementation {
 
     /// Detours `ZTMarketingMgr::save`/`load` onto this module's native reimplementation.
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use openzt_detour::generated::{
             standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE},
             ztmarketingmgr::{LOAD, SAVE},
@@ -532,7 +532,7 @@ pub(crate) mod marketing_update_reimplementation {
     use super::*;
 
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use openzt_detour::generated::ztmarketingmgr::UPDATE;
 
         use super::*;
@@ -824,7 +824,7 @@ mod marketing_config_reimplementation {
     /// Detours `ZTMarketingMgr::loadConfigurations`/`clearConfigurations` onto this module's native
     /// reimplementation - the only two entry points that need detouring.
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use openzt_detour::generated::ztmarketingmgr::{CLEAR_CONFIGURATIONS, LOAD_CONFIGURATIONS};
 
         use super::*;
@@ -883,7 +883,7 @@ mod marketing_allocator_detours {
     use crate::util::ref_from_memory;
 
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use super::*;
 
         #[detour(CREATE_ZTMARKETING_MGR)]
@@ -934,6 +934,14 @@ pub fn init() {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     use super::*;
+
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        let mut status = super::marketing_save_reimplementation::detours::status();
+        status.extend(super::marketing_config_reimplementation::detours::status());
+        status.extend(super::marketing_update_reimplementation::detours::status());
+        status.extend(super::marketing_allocator_detours::detours::status());
+        status
+    }
 
     fn funding_table_from_vec(mut vec: Vec<ZTMarketingFundingLevel>) -> (u32, u32, u32) {
         if vec.is_empty() {

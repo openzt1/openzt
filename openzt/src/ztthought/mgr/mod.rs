@@ -18,6 +18,16 @@ pub fn init() {
     thought_allocator_detours::init();
 }
 
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+    let mut status = thought_ui_detours::detours::status();
+    status.extend(thought_accessor_detours::detours::status());
+    status.extend(thought_mutator_detours::detours::status());
+    status.extend(thought_save_detours::detours::status());
+    status.extend(thought_allocator_detours::detours::status());
+    status
+}
+
 /// Detours `ZTThoughtMgr`'s three accessors, `getThoughtsBy{Thinker,Object,Habitat}`. Their only callers found are the
 /// three UI functions [`thought_ui_detours`] replaces; any other caller gets the `std::list<ZTThought>` vanilla would
 /// build, filled from this manager's own thoughts. `max_count` is passed by value whatever `generated.rs` types it as,
@@ -30,7 +40,7 @@ mod thought_accessor_detours {
     use super::*;
 
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use super::*;
 
         #[detour(GET_THOUGHTS_BY_OBJECT)]
@@ -145,7 +155,7 @@ mod thought_ui_detours {
     }
 
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use super::*;
 
         /// The `_fillListBox` instantiation at `0x00467a33`, using
@@ -234,7 +244,7 @@ mod thought_mutator_detours {
     use super::*;
 
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use super::*;
 
         #[detour(ADD_THOUGHT)]
@@ -277,7 +287,7 @@ mod thought_save_detours {
     use super::*;
 
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use super::*;
 
         #[detour(SAVE)]
@@ -321,7 +331,7 @@ mod thought_allocator_detours {
     use super::*;
 
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use super::*;
 
         #[detour(CREATE_ZTTHOUGHT_MGR)]

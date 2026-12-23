@@ -1035,7 +1035,8 @@ impl CommonSetupWorldGuard {
         // Restore marketing configuration if it was cleared and not reloaded by the save.
         if globals().ztmarketingmgr().marketing_ptr_raw() == 0 {
             let mktg_mgr = get_from_memory::<u32>(module_address(GLOBAL_ZTMARKETINGMGR_RVA));
-            unsafe { LOAD_CONFIGURATIONS.vanilla()(mktg_mgr as *const u32, self.marketing_path.as_ptr()) };
+            // The port loads it, as at boot: the installed destructor frees only what Rust allocated.
+            unsafe { LOAD_CONFIGURATIONS.hooked()(mktg_mgr as *const u32, self.marketing_path.as_ptr()) };
         }
 
         save_to_memory(module_address(CHEAT_START_BYTE_RVA), self.initial_cheat_byte);
