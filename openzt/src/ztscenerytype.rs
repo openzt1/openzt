@@ -688,7 +688,7 @@ pub(crate) unsafe fn destroy_building_type(this: u32) {
 }
 
 /// The scalar deleting form of a type destructor: `destroy`, then `operator_delete` when bit 0 of `flags` is set.
-unsafe fn delete_type(this: u32, flags: u8, destroy: unsafe fn(u32)) -> u32 {
+pub(crate) unsafe fn delete_type(this: u32, flags: u8, destroy: unsafe fn(u32)) -> u32 {
     unsafe {
         destroy(this);
         if flags & 1 != 0 {
@@ -824,6 +824,14 @@ mod scenery_detours {
         }
         pub(crate) fn create_entity(this: u32) -> u32 {
             unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
+        }
+        /// Runs `body` with the constructor detour and the `BFEntityType` constructor's switched off, so that a derived
+        /// class's vanilla constructor chains into vanilla's.
+        pub(crate) fn with_vanilla_constructor<R>(body: impl FnOnce() -> R) -> R {
+            unsafe { super::CONSTRUCTOR_DETOUR.disable().expect("disable scenery type constructor detour") };
+            let result = crate::bfentitytype::live_support::real_lifecycle::with_vanilla_constructor(body);
+            unsafe { super::CONSTRUCTOR_DETOUR.enable().expect("enable scenery type constructor detour") };
+            result
         }
     }
 }

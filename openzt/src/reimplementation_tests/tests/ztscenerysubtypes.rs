@@ -18,6 +18,7 @@ use std::sync::Mutex;
 
 use openzt_detour::generated::{
     msvc_std_basic_string::BASIC_STRING_0,
+    standalone::OPERATOR_NEW,
     ztfencetype, ztfoodtype, ztpathtype, ztrubbletype, zttankfiltertype, zttankwalltype,
 };
 
@@ -26,6 +27,8 @@ use crate::bfentitytype::{ZTFenceType, ZTFoodType, ZTPathType, ZTRubbleType, ZTT
 use crate::globals::get_module_base;
 use crate::reimplementation_tests::alloc_poison;
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
+use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
+use crate::vanilla_rbtree::rb_int_map_insert;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::ztanimaltype::class_tag as animal_class_tag;
@@ -36,9 +39,9 @@ use crate::ztrubble::{VTABLE_ZTRUBBLE, ZTRUBBLE_SIZE};
 use crate::zttankfilter::{VTABLE_ZTTANKFILTER, ZTTANKFILTER_SIZE};
 use crate::zttankwall::{VTABLE_ZTTANKWALL, ZTTANKWALL_SIZE};
 use crate::ztscenerysubtypes::live_support::{detour_status, fence_real, food_real, initialised, path_real, rubble_real, tank_filter_real, tank_wall_real};
+use crate::ztscenerysubtypes::live_support::{with_vanilla_constructors, with_vanilla_destructors};
 use crate::ztscenerysubtypes::{
-    construct_fence_type, construct_food_type, construct_path_type, construct_rubble_type, construct_tank_filter_type, fence_class_tag,
-    fence_create_entity, food_class_tag, food_create_entity, path_class_tag, path_create_entity, rubble_class_tag, rubble_create_entity,
+    fence_class_tag, fence_create_entity, food_class_tag, food_create_entity, path_class_tag, path_create_entity, rubble_class_tag, rubble_create_entity,
     tank_filter_class_tag, tank_filter_create_entity, tank_wall_class_tag, tank_wall_create_entity,
 };
 use crate::ztscenerytype::scenery_class_tag;
@@ -50,6 +53,7 @@ use super::bfentitytype_lifecycle::{c_string, string_state, word, NAME_CASES};
 use super::bfunittype::string_object;
 use super::ztanimaltype::{expect, fail};
 use super::ztscenerytype::{live_types, FILLS};
+use super::ztscenerytype_factory::{populate_type, set_vector, take_image_releases, Kind, Members, OwnedImage, Teardown};
 
 const GUARD_WORD: u32 = 0xc0de_c0de;
 const GUARD_WORDS: usize = 16;
@@ -199,8 +203,8 @@ pub(crate) fn run_ztscenerysubtypes_detours_enabled_test(failure_log: &mut Optio
         failures.push("ztscenerysubtypes::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 33 {
-        failures.push(format!("expected 33 detours, found {}", status.len()));
+    if status.len() != 50 {
+        failures.push(format!("expected 50 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -1286,6 +1290,74 @@ impl RawTypeFixture {
     }
 }
 
+/// The class's constructor through its address, so the detour runs.
+fn construct_hooked(class: Class, this: u32, type_name: u32, subtype: u32, path: u32) -> u32 {
+    let this = this as *const u32;
+    let (type_name, subtype, path) = (type_name as *const u32, subtype as *const i32, path as *const u8);
+    unsafe {
+        (match class {
+            Class::Fence => ztfencetype::CONSTRUCTOR.hooked()(this, type_name, subtype, path),
+            Class::Path => ztpathtype::CONSTRUCTOR.hooked()(this, type_name, subtype, path),
+            Class::Food => ztfoodtype::CONSTRUCTOR.hooked()(this, type_name, subtype, path),
+            Class::Rubble => ztrubbletype::CONSTRUCTOR.hooked()(this, type_name, subtype, path),
+            Class::TankFilter => zttankfiltertype::CONSTRUCTOR.hooked()(this, type_name, subtype, path),
+            Class::TankWall => zttankwalltype::CONSTRUCTOR.hooked()(this, type_name, subtype, path),
+            Class::Animal => unreachable!("the animal type is only a receiver"),
+        }) as u32
+    }
+}
+
+/// Which destructor entry a teardown goes through: the body, or the scalar deleting form with its flags.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Entry {
+    Body,
+    Deleting(u8),
+}
+
+/// The class's destructor entry as vanilla has it. Call it under `with_vanilla_destructors`.
+fn destroy_vanilla(class: Class, entry: Entry, this: u32) -> u32 {
+    let this = this as *const u32;
+    unsafe {
+        (match (class, entry) {
+            (Class::Fence, Entry::Body) => ztfencetype::DESTRUCTOR_0.vanilla()(this),
+            (Class::Fence, Entry::Deleting(flags)) => ztfencetype::DESTRUCTOR_1.vanilla()(this, flags),
+            (Class::Path, Entry::Body) => ztpathtype::DESTRUCTOR_0.vanilla()(this),
+            (Class::Path, Entry::Deleting(flags)) => ztpathtype::DESTRUCTOR_1.vanilla()(this, flags),
+            (Class::Food, Entry::Body) => ztfoodtype::DESTRUCTOR_1.vanilla()(this),
+            (Class::Food, Entry::Deleting(flags)) => ztfoodtype::DESTRUCTOR_0.vanilla()(this, flags),
+            (Class::Rubble, Entry::Body) => ztrubbletype::DESTRUCTOR_1.vanilla()(this),
+            (Class::Rubble, Entry::Deleting(flags)) => ztrubbletype::DESTRUCTOR_0.vanilla()(this, flags),
+            (Class::TankFilter, Entry::Body) => zttankfiltertype::DESTRUCTOR_1.vanilla()(this),
+            (Class::TankFilter, Entry::Deleting(flags)) => zttankfiltertype::DESTRUCTOR_0.vanilla()(this, flags),
+            (Class::TankWall, Entry::Body) => zttankwalltype::DESTRUCTOR_0.vanilla()(this),
+            (Class::TankWall, Entry::Deleting(flags)) => zttankwalltype::DESTRUCTOR_1.vanilla()(this, flags),
+            (Class::Animal, _) => unreachable!("the animal type is only a receiver"),
+        }) as u32
+    }
+}
+
+/// The class's destructor entry through its address, so the detour runs.
+fn destroy_port(class: Class, entry: Entry, this: u32) -> u32 {
+    let this = this as *const u32;
+    unsafe {
+        (match (class, entry) {
+            (Class::Fence, Entry::Body) => ztfencetype::DESTRUCTOR_0.hooked()(this),
+            (Class::Fence, Entry::Deleting(flags)) => ztfencetype::DESTRUCTOR_1.hooked()(this, flags),
+            (Class::Path, Entry::Body) => ztpathtype::DESTRUCTOR_0.hooked()(this),
+            (Class::Path, Entry::Deleting(flags)) => ztpathtype::DESTRUCTOR_1.hooked()(this, flags),
+            (Class::Food, Entry::Body) => ztfoodtype::DESTRUCTOR_1.hooked()(this),
+            (Class::Food, Entry::Deleting(flags)) => ztfoodtype::DESTRUCTOR_0.hooked()(this, flags),
+            (Class::Rubble, Entry::Body) => ztrubbletype::DESTRUCTOR_1.hooked()(this),
+            (Class::Rubble, Entry::Deleting(flags)) => ztrubbletype::DESTRUCTOR_0.hooked()(this, flags),
+            (Class::TankFilter, Entry::Body) => zttankfiltertype::DESTRUCTOR_1.hooked()(this),
+            (Class::TankFilter, Entry::Deleting(flags)) => zttankfiltertype::DESTRUCTOR_0.hooked()(this, flags),
+            (Class::TankWall, Entry::Body) => zttankwalltype::DESTRUCTOR_0.hooked()(this),
+            (Class::TankWall, Entry::Deleting(flags)) => zttankwalltype::DESTRUCTOR_1.hooked()(this, flags),
+            (Class::Animal, _) => unreachable!("the animal type is only a receiver"),
+        }) as u32
+    }
+}
+
 /// `ZTSCENERYSUBTYPES_CONSTRUCTORS`: compares real vanilla vs port for all six scenery subtype constructors
 /// (`ZTFenceType`, `ZTPathType`, `ZTFoodType`, `ZTRubbleType`, `ZTTankFilterType`, `ZTTankWallType`) over 3 fills x 4 name cases,
 /// verifying byte-level layout, heap members, pool freelist deltas, and clean teardown via each class's vanilla destructor.
@@ -1327,29 +1399,21 @@ pub(crate) fn run_ztscenerysubtypes_constructors_test(failure_log: &mut Option<s
                 let (t_arg, s_arg, p_arg) = (type_string.as_ptr() as u32, subtype_string.as_ptr() as u32, path.as_ptr() as u32);
 
                 let before = pool_lengths();
-                let real_ret = unsafe {
+                let real_ret = with_vanilla_constructors(|| unsafe {
+                    let this = real_this as *const u32;
+                    let (t, sub, path) = (t_arg as *const u32, s_arg as *const i32, p_arg as *const u8);
                     match class {
-                        Class::Fence => ztfencetype::CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
-                        Class::Path => ztpathtype::CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
-                        Class::Food => ztfoodtype::CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
-                        Class::Rubble => ztrubbletype::CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
-                        Class::TankFilter => zttankfiltertype::CONSTRUCTOR.original()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
-                        Class::TankWall => zttankwalltype::CONSTRUCTOR.vanilla()(real_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8),
-                        _ => unreachable!(),
+                        Class::Fence => ztfencetype::CONSTRUCTOR.vanilla()(this, t, sub, path),
+                        Class::Path => ztpathtype::CONSTRUCTOR.vanilla()(this, t, sub, path),
+                        Class::Food => ztfoodtype::CONSTRUCTOR.vanilla()(this, t, sub, path),
+                        Class::Rubble => ztrubbletype::CONSTRUCTOR.vanilla()(this, t, sub, path),
+                        Class::TankFilter => zttankfiltertype::CONSTRUCTOR.vanilla()(this, t, sub, path),
+                        Class::TankWall => zttankwalltype::CONSTRUCTOR.vanilla()(this, t, sub, path),
+                        Class::Animal => unreachable!(),
                     }
-                } as u32;
+                }) as u32;
                 let after_real = pool_lengths();
-                let port_ret = unsafe {
-                    match class {
-                        Class::Fence => construct_fence_type(port_this, t_arg, s_arg, p_arg),
-                        Class::Path => construct_path_type(port_this, t_arg, s_arg, p_arg),
-                        Class::Food => construct_food_type(port_this, t_arg, s_arg, p_arg),
-                        Class::Rubble => construct_rubble_type(port_this, t_arg, s_arg, p_arg),
-                        Class::TankFilter => construct_tank_filter_type(port_this, t_arg, s_arg, p_arg),
-                        Class::TankWall => zttankwalltype::CONSTRUCTOR.hooked()(port_this as *const u32, t_arg as *const u32, s_arg as *const i32, p_arg as *const u8) as u32,
-                        _ => unreachable!(),
-                    }
-                };
+                let port_ret = construct_hooked(class, port_this, t_arg, s_arg, p_arg);
                 let after_port = pool_lengths();
 
                 expect(&mut failures, &format!("{label}: real ret"), real_ret, real_this);
@@ -1408,17 +1472,7 @@ pub(crate) fn run_ztscenerysubtypes_constructors_test(failure_log: &mut Option<s
                 }
 
                 // Teardown through each class's vanilla deleting destructor (flags = 0).
-                let destroy = |this: u32| unsafe {
-                    match class {
-                        Class::Fence => { ztfencetype::DESTRUCTOR_1.original()(this as *const u32, 0); }
-                        Class::Path => { ztpathtype::DESTRUCTOR_1.original()(this as *const u32, 0); }
-                        Class::Food => { ztfoodtype::DESTRUCTOR_0.original()(this as *const u32, 0); }
-                        Class::Rubble => { ztrubbletype::DESTRUCTOR_0.original()(this as *const u32, 0); }
-                        Class::TankFilter => { zttankfiltertype::DESTRUCTOR_0.original()(this as *const u32, 0); }
-                        Class::TankWall => { zttankwalltype::DESTRUCTOR_1.original()(this as *const u32, 0); }
-                        _ => unreachable!(),
-                    }
-                };
+                let destroy = |this: u32| with_vanilla_destructors(|| destroy_vanilla(class, Entry::Deleting(0), this));
                 let before_d = pool_lengths();
                 destroy(real_this);
                 let after_real_d = pool_lengths();
@@ -1586,6 +1640,187 @@ pub(crate) fn run_ztscenerysubtypes_fence_sounds_test(failure_log: &mut Option<s
     write_battery_marker(
         failure_log,
         &format!("{test_name} coverage: tested={tested} with_open={with_open} with_close={with_close} without_sound={without_sound}"),
+    );
+    finish_test(test_name, failures, failure_log)
+}
+
+// ---------------------------------------------------------------------------------------------- //
+// Destructors
+// ---------------------------------------------------------------------------------------------- //
+
+/// Sound and scenery settings for every subtype loader; each reads the sections it knows.
+const SUBTYPE_CONFIG: &str = "\
+    [Characteristics/Integers]\r\n\
+    cPurchaseCost = 275\r\n\
+    cUsedThought = 1001\r\n\
+    cUsedThought = 1002\r\n\
+    [Characteristics/Strings]\r\n\
+    cInfoImageName = an_info_image_name_longer_than_eight\r\n\
+    [EstheticBonus]\r\n\
+    v = 9400\r\n\
+    v = 5\r\n\
+    [FilterSounds]\r\n\
+    cHealthySound = a_healthy_filter_sound_name_longer_than_eight\r\n\
+    cDecayedSound = decayed\r\n\
+    [PortalSounds]\r\n\
+    cPortalOpenSound = a_portal_open_sound_name_longer_than_eight\r\n\
+    cPortalCloseSound = close\r\n";
+
+/// Where a loader expects a type's animations config.
+const TYPE_CONFIG_FILE: u32 = 0x80;
+const PATH_SHAPES: u32 = 0x16c;
+const FENCE_SOUND_OBJECTS: [u32; 2] = [0x19c, 0x1a0];
+const ENTITY_TYPE_VTABLE_RVA: u32 = 0x0022_e28c;
+
+/// The offsets of the strings the class owns.
+fn owned_strings(class: Class) -> &'static [u32] {
+    match class {
+        Class::TankFilter => &[0x184, 0x190],
+        Class::TankWall => &[0x1a4, 0x1b0],
+        _ => &[],
+    }
+}
+
+/// Runs the class's `loadCharacteristics_noargs` over its own copy of [`SUBTYPE_CONFIG`], as `loadTypeMembers` does.
+fn load_subtype(class: Class, this: u32, config: &SyntheticConfig) -> bool {
+    let Some(words) = config.parse_into_fresh_config() else {
+        return false;
+    };
+    for (index, value) in words.into_iter().enumerate() {
+        save_to_memory(this + TYPE_CONFIG_FILE + index as u32 * 4, value);
+    }
+    let pointer = this as *const u32;
+    unsafe {
+        match class {
+            Class::Fence => ztfencetype::LOAD_CHARACTERISTICS_NOARGS.hooked()(this as *const std::ffi::c_void),
+            Class::Food => ztfoodtype::LOAD_CHARACTERISTICS_NOARGS.hooked()(this as *const std::ffi::c_void),
+            Class::Path => ztpathtype::LOAD_CHARACTERISTICS_NOARGS.hooked()(pointer),
+            Class::Rubble => ztrubbletype::LOAD_CHARACTERISTICS_NOARGS.hooked()(pointer),
+            Class::TankFilter => zttankfiltertype::LOAD_CHARACTERISTICS_NOARGS.hooked()(pointer),
+            Class::TankWall => zttankwalltype::LOAD_CHARACTERISTICS_NOARGS.hooked()(pointer) != 0,
+            Class::Animal => unreachable!("the animal type is only a receiver"),
+        };
+    }
+    true
+}
+
+/// Gives the constructed type at `this` its own members, on top of the scenery ones. Returns the releases of sound objects
+/// its destructor must make, in order.
+fn populate_subtype(class: Class, this: u32, members: Members, sounds: &[OwnedImage; 2]) -> Vec<(u32, u32)> {
+    let mut releases = Vec::new();
+    if matches!(members, Members::Empty | Members::Loaded) {
+        return releases;
+    }
+    let large = members == Members::Large;
+    if matches!(class, Class::Fence | Class::TankWall) {
+        // Small members leave the open sound unset, so that slot is seen both ways.
+        for (slot, sound) in FENCE_SOUND_OBJECTS.into_iter().zip(sounds).skip(usize::from(!large)) {
+            save_to_memory(this + slot, sound.address());
+            releases.push((sound.address(), 1));
+        }
+    }
+    if class == Class::Path {
+        for key in 0..if large { 11 } else { 2 } {
+            rb_int_map_insert(this + PATH_SHAPES, key, key as u32);
+        }
+    }
+    for (index, &string) in owned_strings(class).iter().enumerate() {
+        crate::vanilla_string::free_buffer(this + string);
+        set_vector(this + string, if large { 200 } else { 16 } + 8 * index as u32);
+    }
+    releases
+}
+
+/// `ZTSCENERYSUBTYPES_DTORS`: both destructor entries of the six classes, real vanilla against the port, over types with
+/// empty, small and large members and over types the class's loader filled from a synthetic config. The pool freelist
+/// change, the released objects and the words of the destroyed type must match.
+pub(crate) fn run_ztscenerysubtypes_dtors_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERYSUBTYPES_DTORS";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+    take_image_releases();
+
+    let image = OwnedImage::new();
+    let sounds = [OwnedImage::new(), OwnedImage::new()];
+    let (type_name, subtype) = NAME_CASES[NAME_CASES.len() - 1];
+    let (type_string, subtype_string) = (VanillaString::new(type_name), VanillaString::new(subtype));
+    let path = c_string("");
+    let entity_type_vtable = module_address(ENTITY_TYPE_VTABLE_RVA);
+
+    let (mut runs, mut freeing_runs, mut compared_words, mut sound_releases) = (0u32, 0u32, 0u32, 0u32);
+    for class in TESTED {
+        let extent = class.extent();
+        for entry in [Entry::Body, Entry::Deleting(0), Entry::Deleting(1)] {
+            for members in [Members::Empty, Members::Small, Members::Large, Members::Loaded] {
+                let label = format!("{class:?} {entry:?} {members:?}");
+                // One type is alive at a time: loaded types of one config share counted data, which only the last frees.
+                let mut run_pole = |pole: &str, destroy: fn(Class, Entry, u32) -> u32| {
+                    let owned = (entry != Entry::Deleting(1)).then(|| RawTypeFixture::new(extent, 0xa5));
+                    let address = match &owned {
+                        Some(fixture) => fixture.address(),
+                        None => unsafe { OPERATOR_NEW.original()(extent) as u32 },
+                    };
+                    construct_hooked(class, address, type_string.as_ptr() as u32, subtype_string.as_ptr() as u32, path.as_ptr() as u32);
+                    populate_type(Kind::Scenery, address, members, image.address());
+                    let mut releases = populate_subtype(class, address, members, &sounds);
+                    sound_releases += releases.len() as u32;
+                    if members != Members::Empty {
+                        releases.push((image.address(), 1));
+                    }
+                    if members == Members::Loaded {
+                        let config = SyntheticConfig::with_extension("ucs", SUBTYPE_CONFIG);
+                        expect(&mut failures, &format!("{label}: {pole} config parsed"), load_subtype(class, address, &config), true);
+                        for &string in owned_strings(class) {
+                            expect(&mut failures, &format!("{label}: {pole} string +{string:#x} loaded"), word(address + string) != word(address + string + 4), true);
+                        }
+                    }
+                    let words = || (0..extent).step_by(4).map(|offset| word(address + offset)).collect::<Vec<_>>();
+                    let built = words();
+                    let before = pool_lengths();
+                    let returned = destroy(class, entry, address);
+                    let freed = pool_delta(&before, &pool_lengths());
+                    expect(&mut failures, &format!("{label}: {pole} releases"), take_image_releases(), releases);
+                    // `Deleting(1)` leaves nothing to read.
+                    let after = if entry == Entry::Deleting(1) { Vec::new() } else { words() };
+                    Teardown { address, returned, freed, built, after }
+                };
+                let real = run_pole("real", |class, entry, this| with_vanilla_destructors(|| destroy_vanilla(class, entry, this)));
+                let port = run_pole("port", destroy_port);
+
+                freeing_runs += real.freed.iter().any(|&change| change != 0) as u32;
+                expect(&mut failures, &format!("{label}: pool freelist change"), port.freed, real.freed);
+                // Vanilla's bodies leave whatever their last helper left in `EAX`.
+                if entry != Entry::Body {
+                    expect(&mut failures, &format!("{label}: real returns this"), real.returned, real.address);
+                }
+                expect(&mut failures, &format!("{label}: port returns this"), port.returned, port.address);
+                runs += 1;
+                if entry == Entry::Deleting(1) {
+                    continue;
+                }
+
+                expect(&mut failures, &format!("{label}: vtable left behind"), port.after[0], entity_type_vtable);
+                for index in 0..real.after.len() {
+                    // Words that differ between the two builds are pointers: only whether they changed is comparable.
+                    let matches = if real.built[index] == port.built[index] {
+                        real.after[index] == port.after[index]
+                    } else {
+                        (real.after[index] == real.built[index]) == (port.after[index] == port.built[index])
+                    };
+                    if !matches {
+                        fail(&mut failures, format!("{label}: word +{:#x} real={:#x} port={:#x}", index * 4, real.after[index], port.after[index]));
+                    }
+                    compared_words += 1;
+                }
+            }
+        }
+    }
+    if freeing_runs == 0 || compared_words == 0 || sound_releases == 0 {
+        fail(&mut failures, format!("vacuous run: runs={runs} freeing={freeing_runs} words={compared_words} sounds={sound_releases}"));
+    }
+    write_battery_marker(
+        failure_log,
+        &format!("{test_name} coverage: runs={runs} freeing runs={freeing_runs} words compared={compared_words} sound releases={sound_releases}"),
     );
     finish_test(test_name, failures, failure_log)
 }

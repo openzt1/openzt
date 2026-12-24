@@ -78,7 +78,7 @@ const GUARD_WORDS: usize = 16;
 const FILLS: [u8; 3] = [0x00, 0xff, 0xa5];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(super) enum Kind {
     Scenery,
     Building,
 }
@@ -352,7 +352,7 @@ struct SlotShape {
     entrances: u32,
 }
 
-fn set_vector(slot: u32, bytes: u32) {
+pub(super) fn set_vector(slot: u32, bytes: u32) {
     if bytes == 0 {
         for index in 0..3 {
             save_to_memory(slot + index * 4, 0u32);
@@ -538,24 +538,24 @@ unsafe extern "thiscall" fn record_image_release(this: u32, flags: u32) -> u32 {
     this
 }
 
-fn take_image_releases() -> Vec<(u32, u32)> {
+pub(super) fn take_image_releases() -> Vec<(u32, u32)> {
     std::mem::take(&mut *IMAGE_RELEASES.lock().unwrap())
 }
 
 /// An object a `GXImage` can own: its vtable's slot `0` records the release and frees nothing.
-struct OwnedImage {
+pub(super) struct OwnedImage {
     object: Box<u32>,
     _vtable: Box<u32>,
 }
 
 impl OwnedImage {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let vtable = Box::new(record_image_release as *const () as u32);
         let object = Box::new(&*vtable as *const u32 as u32);
         Self { object, _vtable: vtable }
     }
 
-    fn address(&self) -> u32 {
+    pub(super) fn address(&self) -> u32 {
         &*self.object as *const u32 as u32
     }
 }
@@ -666,7 +666,7 @@ fn load_type(kind: Kind, this: u32, config: &SyntheticConfig) -> bool {
 
 /// How full a type's members are when it is destroyed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Members {
+pub(super) enum Members {
     /// As the constructor leaves them.
     Empty,
     /// Buffers in the pool's size classes.
@@ -678,7 +678,7 @@ enum Members {
 }
 
 /// Gives the constructed type at `this` the members `members` asks for, over vanilla's allocator.
-fn populate_type(kind: Kind, this: u32, members: Members, image: u32) {
+pub(super) fn populate_type(kind: Kind, this: u32, members: Members, image: u32) {
     if members == Members::Empty {
         return;
     }
@@ -762,12 +762,12 @@ fn build_type(kind: Kind, entry: Entry, members: Members, image: u32, names: (&V
 }
 
 /// What destroying one fixture did.
-struct Teardown {
-    address: u32,
-    returned: u32,
-    freed: Vec<i64>,
-    built: Vec<u32>,
-    after: Vec<u32>,
+pub(super) struct Teardown {
+    pub(super) address: u32,
+    pub(super) returned: u32,
+    pub(super) freed: Vec<i64>,
+    pub(super) built: Vec<u32>,
+    pub(super) after: Vec<u32>,
 }
 
 /// `ZTSCENERYTYPE_DTORS`

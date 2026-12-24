@@ -443,6 +443,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFOVERLAYTYPE_CREATE_ENTITY", run: tests::bfoverlaytype_factory::run_bfoverlaytype_create_entity_test },
             RegisteredTest { name: "ZTSCENERYSUBTYPES_DETOURS_ENABLED", run: tests::ztscenerysubtypes::run_ztscenerysubtypes_detours_enabled_test },
             RegisteredTest { name: "ZTSCENERYSUBTYPES_CONSTRUCTORS", run: tests::ztscenerysubtypes::run_ztscenerysubtypes_constructors_test },
+            RegisteredTest { name: "ZTSCENERYSUBTYPES_DTORS", run: tests::ztscenerysubtypes::run_ztscenerysubtypes_dtors_test },
             RegisteredTest { name: "TYPE_MEMBERS_DETOURS_ENABLED", run: tests::type_members::run_type_members_detours_enabled_test },
             RegisteredTest { name: "TYPE_MEMBERS_NULL_WORLD", run: tests::type_members::run_type_members_null_world_test },
             RegisteredTest { name: "TYPE_MEMBERS_SCRATCH_WORLD_LIVE", run: tests::type_members::run_type_members_scratch_world_live_test },

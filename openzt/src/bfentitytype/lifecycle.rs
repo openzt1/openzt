@@ -325,6 +325,14 @@ mod detours {
         pub(crate) fn destructor(this: u32) {
             unsafe { super::DESTRUCTOR_0_DETOUR.call(this as *const u32) };
         }
+        /// Runs `body` with the constructor detour switched off, so a derived class's vanilla constructor chains into
+        /// vanilla's.
+        pub(crate) fn with_vanilla_constructor<R>(body: impl FnOnce() -> R) -> R {
+            unsafe { super::CONSTRUCTOR_DETOUR.disable().expect("disable entity type constructor detour") };
+            let result = body();
+            unsafe { super::CONSTRUCTOR_DETOUR.enable().expect("enable entity type constructor detour") };
+            result
+        }
         /// Runs `body` with the non-deleting destructor's detour switched off, so a derived class's vanilla destructor
         /// chains into vanilla's.
         pub(crate) fn with_vanilla_destructor<R>(body: impl FnOnce() -> R) -> R {
