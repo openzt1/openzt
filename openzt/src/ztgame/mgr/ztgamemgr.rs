@@ -61,7 +61,6 @@ use openzt_detour::generated::{
         SET_ANIMAL_RATING as ZTUI_MAIN_SET_ANIMAL_RATING, SET_DATE_TEXT as ZTUI_MAIN_SET_DATE_TEXT, SET_GUEST_RATING as ZTUI_MAIN_SET_GUEST_RATING,
         SET_MONEY_TEXT as ZTUI_MAIN_SET_MONEY_TEXT, SET_ZOO_RATING as ZTUI_MAIN_SET_ZOO_RATING,
     },
-    bfinifile::READ,
 };
 use tracing::info;
 use windows::Win32::{
@@ -729,8 +728,7 @@ impl ZTGameMgr {
 
             let section = VanillaString::new("UI");
             let key = VanillaString::new("menuMusicMaxAttenuation");
-            let result = READ.original()(section.as_ptr(), key.as_ptr(), (-1000i32) as u32);
-            (*this).menu_music_max_attenuation = result as i32;
+            (*this).menu_music_max_attenuation = crate::bfinifile::read(section.as_ptr() as u32, key.as_ptr() as u32, -1000);
         }
     }
 

@@ -307,7 +307,7 @@ unsafe fn populate(this: u32, tag: u32) -> bool {
     let text = format!("[openzt_lc_{tag}_a]\nkey_{tag}=value_{tag}\nother=1\n[openzt_lc_{tag}_b]\nk=v\n");
     let mut all_loaded = true;
     for config in [0x80u32, 0x8c] {
-        all_loaded &= unsafe { CONFIG_ATTEMPT_BUFFER.original()((this + config) as *const u32, text.as_ptr() as *const i8, text.len() as u32) };
+        all_loaded &= unsafe { CONFIG_ATTEMPT_BUFFER.vanilla()((this + config) as *const u32, text.as_ptr() as *const i8, text.len() as u32) };
     }
     all_loaded
 }

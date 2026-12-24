@@ -81,6 +81,8 @@ mod bfentitytype;
 /// BFConfigFile is the vanilla base class for anything that loads itself from a .cfg-style INI
 /// block (e.g. the ZTResearch* classes); this module models its raw memory layout.
 mod bfconfigfile;
+/// bfinifile module reimplements BFIniFile, the reader and writer of the game's zoo.ini settings.
+mod bfinifile;
 /// bfcategory module reimplements the vanilla BFCategory id-to-value map.
 mod bfcategory;
 
@@ -530,6 +532,7 @@ mod zoo_init {
             ui_leaves::init();
             bfcategory::init();
             bfconfigfile::init();
+            bfinifile::init();
             std_containers::init();
             std_vectors::init();
             std_sort::init();

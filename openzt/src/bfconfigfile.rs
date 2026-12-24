@@ -39,6 +39,9 @@
 //! Building a config is ported as well: `parse` (`0x0040ade7`), `addBlock` (`0x0040b540`), `addKeyVal` (`0x0040af4f`),
 //! the string table's `addString` (`0x0040ae55`) and the destructor (`0x004ab152`). Every name, key and value is a
 //! reference held on the table's one copy of that string.
+//!
+//! So are the four constructors (`0x004b4516`, `0x004d56f9`, `0x0058e133`, `0x005fed91`), both forms of `attempt`
+//! (`0x00409ac0`, `0x0040aeda`) and `acquire(path)` (`0x004aaf2d`), which load through `BFResource`.
 
 use std::{ffi::c_void, fmt};
 
@@ -47,8 +50,8 @@ use openzt_detour::{
     generated::{
         ai_cls_0x404fd6::TREE_CLEAR_0X401E85,
         bfconfigfile::{
-            ADD_BLOCK, ADD_KEY_VAL, DESTRUCTOR, GET_BLOCKS, GET_FLOAT, GET_FLOAT_LIST, GET_INT, GET_INT_LIST, GET_KEYS, GET_STRING, GET_STRING_LIST,
-            GET_STRING_LIST_PTR, PARSE, RELEASE,
+            ACQUIRE, ADD_BLOCK, ADD_KEY_VAL, ATTEMPT_0, ATTEMPT_1, CONSTRUCTOR_0, CONSTRUCTOR_1, CONSTRUCTOR_2, CONSTRUCTOR_3, DESTRUCTOR, GET_BLOCKS, GET_FLOAT,
+            GET_FLOAT_LIST, GET_INT, GET_INT_LIST, GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR, PARSE, RELEASE,
         },
         bfconfigstringtable::{ADD_STRING, DEL_STRING},
         msvc_std_tree32::ERASE_SUBTREE_0X40A959,
@@ -60,7 +63,11 @@ use tracing::error;
 
 use crate::{
     encoding_utils::decode_game_text,
-    resource_manager::lazyresourcemap::get_file,
+    resource_manager::{
+        lazyresourcemap::get_file,
+        resource_attempt,
+        vanilla_lookup::set_handle,
+    },
     globals::get_module_base,
     util::{get_from_memory, save_to_memory},
     vanilla_pool,
@@ -89,6 +96,14 @@ const NODE_RIGHT: u32 = 0xc;
 const TREE_SIZE: u32 = 0x4;
 /// The size of every node of the section map and of a key map.
 pub(crate) const TREE_NODE_SIZE: u32 = 0x20;
+/// The byte after a config's section map, the map's comparator.
+const COMPARATOR: u32 = 0x8;
+
+/// The path `attempt` is loading, `0` outside a load (`DAT_006380e8`).
+const LOADING_PATH_RVA: u32 = 0x0063_80e8 - 0x40_0000;
+/// A loaded resource's data pointer and size.
+const RESOURCE_DATA: u32 = 0xc;
+const RESOURCE_SIZE: u32 = 0x10;
 
 /// `searchConfigMethod`: writes to `out` the node of the C-string-keyed map at `map` that holds the key `*key_slot`, or
 /// the head node (`end()`), and returns `out`.
@@ -349,6 +364,62 @@ unsafe fn config_text<'a>(data: u32, size: u32) -> &'a [u8] {
     }
 }
 
+/// `BFConfigFile::attempt(data, size)` (`0x0040aeda`, and `acquire(data, size)` at `0x005fedf4`): replaces what the
+/// config holds with the INI text at `data`. Answers `false` when there is no text or it holds no section.
+pub(crate) fn attempt_data(config: u32, data: u32, size: u32) -> bool {
+    release(config);
+    data != 0 && size != 0 && parse(config, unsafe { config_text(data, size) })
+}
+
+/// `BFConfigFile::attempt(path)` (`0x00409ac0`, and `acquire(path)` at `0x004aaf2d`): loads the resource named by the
+/// C string at `path` into the config. A resource that cannot be found leaves the config as it was.
+pub(crate) fn attempt(config: u32, path: u32) -> bool {
+    let loading_path = get_module_base("zoo.exe") as u32 + LOADING_PATH_RVA;
+    let mut handle = 0u32;
+    let slot = &raw mut handle as u32;
+    save_to_memory(loading_path, path);
+    let loaded = resource_attempt(slot, path) && {
+        let resource: u32 = get_from_memory(slot);
+        let (data, size) = if resource == 0 { (0, 0) } else { (get_from_memory(resource + RESOURCE_DATA), get_from_memory(resource + RESOURCE_SIZE)) };
+        attempt_data(config, data, size)
+    };
+    save_to_memory(loading_path, 0u32);
+    set_handle(slot, 0);
+    loaded
+}
+
+/// The empty section map every constructor starts with. The comparator is an empty class, so its byte is whatever
+/// each constructor had at hand.
+fn construct_sections(config: u32, comparator: u8) {
+    save_to_memory(config, 0u32);
+    rb_tree_new(config, TREE_NODE_SIZE);
+    save_to_memory(config + COMPARATOR, comparator);
+}
+
+/// `BFConfigFile::BFConfigFile()` (`0x0058e133`).
+pub(crate) fn construct(config: u32) {
+    construct_sections(config, (config >> 24) as u8);
+    release(config);
+}
+
+/// `BFConfigFile::BFConfigFile(char const*)` (`0x004b4516`): a config of the resource named at `path`.
+pub(crate) fn construct_from_path(config: u32, path: u32) {
+    construct_sections(config, path as u8);
+    attempt(config, path);
+}
+
+/// `BFConfigFile::BFConfigFile(std::string const&)` (`0x004d56f9`): [`construct_from_path`] over the string's buffer.
+pub(crate) fn construct_from_string(config: u32, string: u32) {
+    construct_sections(config, string as u8);
+    attempt(config, get_from_memory(string));
+}
+
+/// `BFConfigFile::BFConfigFile(char const*, unsigned long)` (`0x005fed91`): a config of the INI text at `data`.
+pub(crate) fn construct_from_data(config: u32, data: u32, size: u32) {
+    construct_sections(config, size as u8);
+    attempt_data(config, data, size);
+}
+
 /// Releases the buffer of the value vector at `values`.
 fn free_values(values: u32) {
     let begin: u32 = get_from_memory(values);
@@ -420,6 +491,45 @@ pub(crate) fn destroy(config: u32) {
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(ATTEMPT_0)]
+    unsafe extern "thiscall" fn attempt_path_detour(this: *const u32, path: *const i8) -> bool {
+        attempt(this as u32, path as u32)
+    }
+
+    #[detour(ATTEMPT_1)]
+    unsafe extern "thiscall" fn attempt_data_detour(this: *const u32, data: *const i8, size: u32) -> bool {
+        attempt_data(this as u32, data as u32, size)
+    }
+
+    #[detour(ACQUIRE)]
+    unsafe extern "thiscall" fn acquire_detour(this: *const u32, path: *const u8) {
+        attempt(this as u32, path as u32);
+    }
+
+    #[detour(CONSTRUCTOR_0)]
+    unsafe extern "thiscall" fn constructor_path_detour(this: *const u32, path: *const u8) -> *const u32 {
+        construct_from_path(this as u32, path as u32);
+        this
+    }
+
+    #[detour(CONSTRUCTOR_1)]
+    unsafe extern "thiscall" fn constructor_string_detour(this: *const u32, string: *const u8) -> *const i32 {
+        construct_from_string(this as u32, string as u32);
+        this as *const i32
+    }
+
+    #[detour(CONSTRUCTOR_2)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32) -> *const i32 {
+        construct(this as u32);
+        this as *const i32
+    }
+
+    #[detour(CONSTRUCTOR_3)]
+    unsafe extern "thiscall" fn constructor_data_detour(this: *const u32, data: i32, size: u32) -> *const u32 {
+        construct_from_data(this as u32, data as u32, size);
+        this
+    }
 
     #[detour(RELEASE)]
     unsafe extern "thiscall" fn release_detour(this: *const u32) {
@@ -670,6 +780,26 @@ pub mod ini_compat {
         Some(if negative { value.wrapping_neg() } else { value } as i32)
     }
 
+    /// `sscanf(text, "%d", &out)`: what it writes, or `None` when no digit follows the whitespace and sign and it
+    /// writes nothing.
+    pub fn c_sscanf_int(text: &[u8]) -> Option<i32> {
+        let mut i = 0;
+        while i < text.len() && is_c_space(text[i]) {
+            i += 1;
+        }
+        let negative = text.get(i) == Some(&b'-');
+        if matches!(text.get(i), Some(b'-') | Some(b'+')) {
+            i += 1;
+        }
+        let digits = text.get(i..).unwrap_or_default();
+        let count = digits.iter().take_while(|b| b.is_ascii_digit()).count();
+        if count == 0 {
+            return None;
+        }
+        let value = digits[..count].iter().fold(0i32, |value, digit| value.wrapping_mul(10).wrapping_add(i32::from(digit - b'0')));
+        Some(if negative { value.wrapping_neg() } else { value })
+    }
+
     /// What one real `BFConfigFile::getInt` does to its out-parameter for one stored value string: `Some(v)` when
     /// the game writes `v`, `None` when it writes nothing (a `0x` string with no hex digits after it). Never fails
     /// on non-numeric text: that converts to `0`.
@@ -811,6 +941,19 @@ mod tests {
         assert_eq!(c_atoi("1 2"), 1);
         assert_eq!(c_atoi("0X1F"), 0, "only a lowercase 0x prefix selects the hex path");
         assert_eq!(c_atoi("99999999999"), 1_215_752_191, "accumulates with 32-bit wrapping");
+    }
+
+    #[test]
+    fn sscanf_int_writes_nothing_without_a_digit() {
+        assert_eq!(c_sscanf_int(b"12abc"), Some(12));
+        assert_eq!(c_sscanf_int(b"  -7"), Some(-7));
+        assert_eq!(c_sscanf_int(b"+5"), Some(5));
+        assert_eq!(c_sscanf_int(b"0x10"), Some(0));
+        assert_eq!(c_sscanf_int(b"99999999999"), Some(1_215_752_191));
+        assert_eq!(c_sscanf_int(b""), None);
+        assert_eq!(c_sscanf_int(b"-"), None);
+        assert_eq!(c_sscanf_int(b"abc"), None);
+        assert_eq!(c_sscanf_int(b"- 1"), None);
     }
 
     #[test]

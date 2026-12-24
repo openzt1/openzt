@@ -439,7 +439,6 @@ pub(crate) mod research_branch_detours {
 #[cfg(not(feature = "vanilla-research-config"))]
 mod research_allocator_detours {
     use openzt_detour::generated::{
-        bfinifile::READ as BFINIFILE_READ,
         standalone::{CREATE_ZTRESEARCH_MGR, OPERATOR_DELETE},
         ztresearchmgr::{DESTRUCTOR_0, DESTRUCTOR_1},
     };
@@ -459,7 +458,7 @@ mod research_allocator_detours {
         unsafe extern "stdcall" fn create_zt_research_mgr() -> *const u32 {
             let section = VanillaString::new("UI");
             let key = VanillaString::new("filterChangesProgram");
-            let filter_changes_program = unsafe { BFINIFILE_READ.original()(section.as_ptr(), key.as_ptr(), 0) } != 0;
+            let filter_changes_program = crate::bfinifile::read(section.as_ptr() as u32, key.as_ptr() as u32, 0) != 0;
             let this = ZTResearchMgr::construct(filter_changes_program) as *const u32;
             RESEARCH_MGR_ALLOCATIONS.register(this);
             this

@@ -185,7 +185,7 @@ pub(crate) fn run_synthetic_config_visibility_test(failure_log: &mut Option<std:
         unsafe { cfg.release() };
         let path_c = CString::new(registered_path.as_str()).unwrap();
         let loaded_after_drop = unsafe {
-            openzt_detour::generated::bfconfigfile::ATTEMPT_0.original()(cfg.address() as *const u32, path_c.as_ptr())
+            openzt_detour::generated::bfconfigfile::ATTEMPT_0.vanilla()(cfg.address() as *const u32, path_c.as_ptr())
         };
         if loaded_after_drop {
             fail(&mut failures, format!("{ext}: BFConfigFile::attempt still succeeded for {registered_path:?} after drop"));
@@ -210,7 +210,7 @@ fn read_live_ai_bytes(manifest_prefix: &str, section: &str, key: &str) -> Option
         unsafe { cfg.release() };
         let manifest_c = CString::new(manifest.as_str()).ok()?;
         let ok = unsafe {
-            openzt_detour::generated::bfconfigfile::ATTEMPT_0.original()(cfg.address() as *const u32, manifest_c.as_ptr())
+            openzt_detour::generated::bfconfigfile::ATTEMPT_0.vanilla()(cfg.address() as *const u32, manifest_c.as_ptr())
         };
         let mut found_path: Option<String> = None;
         if ok {

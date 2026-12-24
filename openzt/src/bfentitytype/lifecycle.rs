@@ -27,7 +27,6 @@
 
 
 use openzt_detour::generated::{
-    bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT},
     bfentitytype::{CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, SET_SUBTYPE, SET_TYPE},
     standalone::OPERATOR_DELETE,
 };
@@ -207,7 +206,7 @@ pub(crate) unsafe fn set_type(this: u32, type_name: u32, config_path: u32) {
         assign_string(this + ZT_TYPE, type_name);
     }
     if config_path != 0 && get_from_memory::<u8>(config_path) != 0 {
-        unsafe { CONFIG_ATTEMPT.original()((this + TYPE_CONFIG_FILE) as *const u32, config_path as *const i8) };
+        crate::bfconfigfile::attempt(this + TYPE_CONFIG_FILE, config_path);
     }
 }
 

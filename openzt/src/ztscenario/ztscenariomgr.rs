@@ -22,7 +22,6 @@ use std::ffi::{CStr, c_void};
 
 use openzt_detour::{
     generated::{
-        bfconfigfile::{ATTEMPT_0, CONSTRUCTOR_2 as DEFAULT_CONFIG_CONSTRUCTOR},
         bfscenariomgr::{ADD_GOAL, CLEAR_GOALS, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME},
         bfuimgr::{CONFIRM_DIALOG_0, HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
         bfworldmgr::{INIT_UNLOCKED_ENTITIES, UNLOCK_ENTITY},
@@ -555,12 +554,12 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
     }
 
     unsafe {
-        if ATTEMPT_0.hooked()(temp_address as *const u32, pointer_global(names::ECONOMY_FILE) as *const i8) {
+        if crate::bfconfigfile::attempt(temp_address, pointer_global(names::ECONOMY_FILE)) {
             OVERRIDE_NEW_GAME_DEFAULTS.hooked()(game as *const u32, temp_address as *const u32);
         }
         let mut economy = 0u32;
         if crate::bfconfigfile::get_string(config, pointer_global(names::START), pointer_global(names::ECONOMY), &raw mut economy as u32)
-            && ATTEMPT_0.hooked()(temp_address as *const u32, economy as *const i8)
+            && crate::bfconfigfile::attempt(temp_address, economy)
         {
             OVERRIDE_NEW_GAME_DEFAULTS.hooked()(game as *const u32, temp_address as *const u32);
         }
@@ -647,11 +646,11 @@ pub(crate) unsafe fn prepare_scenario(this: u32) -> u32 {
         save_to_memory(this + EXTRA_CONFIGS + 8, end);
         for index in 0..path_entries.len() {
             let slot = buffer + index as u32 * CONFIG_SIZE;
-            unsafe { DEFAULT_CONFIG_CONSTRUCTOR.hooked()(slot as *const u32) };
+            crate::bfconfigfile::construct(slot);
         }
         for (index, path) in path_entries.iter().enumerate() {
             let extra_config = buffer + index as u32 * CONFIG_SIZE;
-            if unsafe { ATTEMPT_0.hooked()(extra_config as *const u32, *path as *const i8) } {
+            if crate::bfconfigfile::attempt(extra_config, *path) {
                 let goals = unsafe { string_list(extra_config, pointer_global(names::GOALS), pointer_global(names::GOAL)) };
                 for name in list_entries(&goals) {
                     unsafe {

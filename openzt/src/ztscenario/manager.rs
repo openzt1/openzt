@@ -27,7 +27,6 @@
 
 use openzt_detour::{
     generated::{
-        bfconfigfile::ATTEMPT_0,
         poolalloc::DEALLOCATE_N_4,
         standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, WRITE_BYTES_TO_FILE},
     },
@@ -324,7 +323,7 @@ pub(crate) unsafe fn abort_scenario(this: u32) {
 /// `+0x2c` (which releases the config again on failure) and remembers the path.
 pub(crate) unsafe fn load_scenario_path(this: u32, path: u32) -> bool {
     use mgr_offsets::*;
-    if !unsafe { ATTEMPT_0.hooked()((this + CONFIG) as *const u32, path as *const i8) } {
+    if !crate::bfconfigfile::attempt(this + CONFIG, path) {
         save_to_memory(module_address(LOAD_FAILED_FLAG_RVA), 1u32);
         return false;
     }

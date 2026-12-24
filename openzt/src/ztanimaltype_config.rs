@@ -52,7 +52,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     bfentitytype::{GET_INT, IS_USER_TYPE, LOAD_ICONS},
-    bfinifile::READ as INI_READ,
     poolalloc::ALLOCATE as POOL_ALLOCATE,
     standalone::OPERATOR_DELETE,
     ztanimaltype::{
@@ -695,7 +694,7 @@ pub(crate) unsafe fn load_ai_prefs(this: u32) -> bool {
     let key = VanillaString::from_bytes(&c_string_bytes(rva(names::INI_KEY_SHOW_ANIMAL_AI_INFO_RVA)));
     let section = VanillaString::from_bytes(&c_string_bytes(rva(names::INI_SECTION_AI_RVA)));
     let current = read_u32(this + AI_PREFS_WORD);
-    let updated = unsafe { INI_READ.original()(section.as_ptr(), key.as_ptr(), current) };
+    let updated = crate::bfinifile::read(section.as_ptr() as u32, key.as_ptr() as u32, current as i32) as u32;
     save_to_memory::<u32>(this + AI_PREFS_WORD, updated);
     true
 }

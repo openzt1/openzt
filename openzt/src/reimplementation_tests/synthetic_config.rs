@@ -182,7 +182,7 @@ impl SyntheticConfig {
 
     /// Runs real vanilla `BFConfigFile::attempt(config_addr, self.path_cstr())`.
     pub(crate) unsafe fn attempt_into(&self, config_addr: u32) -> bool {
-        unsafe { CONFIG_ATTEMPT.original()(config_addr as *const u32, self.path_cstr.as_ptr()) }
+        unsafe { CONFIG_ATTEMPT.vanilla()(config_addr as *const u32, self.path_cstr.as_ptr()) }
     }
 
     /// Parses this synthetic file into a fresh vanilla `BFConfigFile` via real `BFConfigFile::attempt`.

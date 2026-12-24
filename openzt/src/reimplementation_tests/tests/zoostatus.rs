@@ -1018,7 +1018,7 @@ pub(crate) fn run_zoostatus_override_test(failure_log: &mut Option<std::fs::File
         std::ptr::write_bytes(real_zoostatus_ptr as *mut u8, 0, zoostatus_size);
         std::ptr::write_bytes(reimpl_zoostatus_ptr as *mut u8, 0, zoostatus_size);
 
-        BFCONFIGFILE_CONSTRUCTOR_0.original()(config_ptr, economy_cfg_filename_ptr as *const u8);
+        BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(config_ptr, economy_cfg_filename_ptr as *const u8);
     }
 
     if get_from_memory::<i32>(config_ptr as u32 + 0x4) == 0 {

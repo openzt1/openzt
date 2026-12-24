@@ -22,7 +22,6 @@
 //! stays with the caller, as it does in `~ZTGameMgr`'s own tail.
 
 use openzt_detour::generated::{
-    bfinifile::READ,
     standalone::OPERATOR_NEW,
     ztgamemgr_menumusichandler::{
         INIT, MENU_MUSIC_HANDLER_1 as CONSTRUCTOR, START_FADE, START_PLAY, UPDATE,
@@ -78,7 +77,7 @@ impl MenuMusicHandler {
 
         let section = VanillaString::new("UI");
         let key = VanillaString::new("noMenuMusic");
-        let result = unsafe { READ.original()(section.as_ptr(), key.as_ptr(), 0) };
+        let result = crate::bfinifile::read(section.as_ptr() as u32, key.as_ptr() as u32, 0);
         write_live!(self, ini_menu_music_disabled, (result == 1) as u8);
     }
 

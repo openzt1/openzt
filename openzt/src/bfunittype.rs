@@ -53,7 +53,6 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::{ATTEMPT_0 as CONFIG_ATTEMPT, CONSTRUCTOR_0 as CONFIG_CONSTRUCTOR_FROM_PATH},
     bfentitytype::{
         CONSTRUCTOR as ENTITY_CONSTRUCTOR, FIND_ANIM, GET_INT as ENTITY_GET_INT, GET_SOUND_ROOT as ENTITY_GET_SOUND_ROOT, LOAD_ANIMATIONS as ENTITY_LOAD_ANIMATIONS,
         LOAD_BSFUNCTIONS as ENTITY_LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS, LOAD_DATA as ENTITY_LOAD_DATA,
@@ -385,7 +384,7 @@ impl ScratchConfig {
     /// `path` itself.
     pub(crate) unsafe fn from_path(path: u32) -> Self {
         let config = Self { words: Box::new([0; 3]) };
-        unsafe { CONFIG_CONSTRUCTOR_FROM_PATH.original()(config.address() as *const u32, path as *const u8) };
+        crate::bfconfigfile::construct_from_path(config.address(), path);
         config
     }
 
@@ -404,7 +403,7 @@ impl ScratchConfig {
 
     /// `BFConfigFile::attempt`: loads the file named by the NUL-terminated `path`.
     pub(crate) unsafe fn attempt(&self, path: &[u8]) -> bool {
-        unsafe { CONFIG_ATTEMPT.original()(self.address() as *const u32, path.as_ptr() as *const i8) }
+        crate::bfconfigfile::attempt(self.address(), path.as_ptr() as u32)
     }
 
     /// Destroys the section map, header node included.

@@ -188,7 +188,7 @@ pub(crate) fn run_gamemgr_construct_test(failure_log: &mut Option<std::fs::File>
 /// constructor allocates a red-black-tree sentinel node and links it to itself
 /// (`node->left = node; node->right = node`) as `tree_root` - a *raw* `0` there (what `#[derive(Default)]`
 /// produces) isn't a valid "empty tree", it's a dangling sentinel the search code doesn't guard against.
-/// So this builds a real one via `BFCONFIGFILE_CONSTRUCTOR_0.original()` and tears it down via
+/// So this builds a real one via `BFCONFIGFILE_CONSTRUCTOR_0.vanilla()` and tears it down via
 /// `BFCONFIGFILE_RELEASE.hooked()` - matching the real `BFConfigFile::BFConfigFile`/`::release`
 /// pair, entirely vanilla-allocator-owned (its tree node comes from vanilla's own small-object
 /// freelist - see `BFConfigFile_BFConfigFile_0.c`'s `FUN_00402f85`/freelist-pop shape), so there's no
@@ -235,7 +235,7 @@ pub(crate) fn run_gamemgr_set_new_game_defaults_test(failure_log: &mut Option<st
     let mut config = std::mem::MaybeUninit::<crate::bfconfigfile::BFConfigFile>::uninit();
     let config_ptr = config.as_mut_ptr() as *const u32;
     let kind_tag_byte: u8 = 0;
-    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.original()(config_ptr, &kind_tag_byte as *const u8) };
+    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(config_ptr, &kind_tag_byte as *const u8) };
 
     unsafe {
         ZTGAMEMGR_SET_NEW_GAME_DEFAULTS.original()(real_ptr as *const u32, config_ptr, false);
@@ -340,7 +340,7 @@ pub(crate) fn run_gamemgr_save_load_test(failure_log: &mut Option<std::fs::File>
     let mut config = std::mem::MaybeUninit::<crate::bfconfigfile::BFConfigFile>::uninit();
     let config_ptr = config.as_mut_ptr() as *const u32;
     let kind_tag_byte: u8 = 0;
-    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.original()(config_ptr, &kind_tag_byte as *const u8) };
+    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(config_ptr, &kind_tag_byte as *const u8) };
     unsafe {
         ZTGAMEMGR_SET_NEW_GAME_DEFAULTS.original()(real_ptr as *const u32, config_ptr, false);
         (*reimpl_ptr).set_new_game_defaults(config_ptr, false);
@@ -509,7 +509,7 @@ pub(crate) fn run_gamemgr_update_sim_test(failure_log: &mut Option<std::fs::File
     let mut config = std::mem::MaybeUninit::<crate::bfconfigfile::BFConfigFile>::uninit();
     let config_ptr = config.as_mut_ptr() as *const u32;
     let kind_tag_byte: u8 = 0;
-    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.original()(config_ptr, &kind_tag_byte as *const u8) };
+    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(config_ptr, &kind_tag_byte as *const u8) };
     unsafe {
         ZTGAMEMGR_SET_NEW_GAME_DEFAULTS.original()(real_ptr as *const u32, config_ptr, false);
         (*reimpl_ptr).set_new_game_defaults(config_ptr, false);
@@ -685,7 +685,7 @@ pub(crate) fn run_gamemgr_finance_date_helpers_test(failure_log: &mut Option<std
     let mut config = std::mem::MaybeUninit::<crate::bfconfigfile::BFConfigFile>::uninit();
     let config_ptr = config.as_mut_ptr() as *const u32;
     let kind_tag_byte: u8 = 0;
-    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.original()(config_ptr, &kind_tag_byte as *const u8) };
+    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(config_ptr, &kind_tag_byte as *const u8) };
     unsafe {
         ZTGAMEMGR_SET_NEW_GAME_DEFAULTS.original()(real_ptr as *const u32, config_ptr, false);
         (*reimpl_ptr).set_new_game_defaults(config_ptr, false);
@@ -697,7 +697,7 @@ pub(crate) fn run_gamemgr_finance_date_helpers_test(failure_log: &mut Option<std
     // existing pattern.
     let mut override_config = std::mem::MaybeUninit::<crate::bfconfigfile::BFConfigFile>::uninit();
     let override_config_ptr = override_config.as_mut_ptr() as *const u32;
-    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.original()(override_config_ptr, &kind_tag_byte as *const u8) };
+    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(override_config_ptr, &kind_tag_byte as *const u8) };
 
     let runner_config = ProptestConfig {
         failure_persistence: Some(Box::new(NoopFailurePersistence)),
@@ -923,7 +923,7 @@ pub(crate) fn run_gamemgr_set_new_game_defaults_is_new_game_smoke_test(failure_l
     let mut config = std::mem::MaybeUninit::<crate::bfconfigfile::BFConfigFile>::uninit();
     let config_ptr = config.as_mut_ptr() as *const u32;
     let kind_tag_byte: u8 = 0;
-    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.original()(config_ptr, &kind_tag_byte as *const u8) };
+    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(config_ptr, &kind_tag_byte as *const u8) };
 
     unsafe {
         ZTGAMEMGR_SET_NEW_GAME_DEFAULTS.original()(real_ptr as *const u32, config_ptr, true);

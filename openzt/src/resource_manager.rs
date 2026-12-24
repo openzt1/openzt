@@ -30,6 +30,7 @@ pub(crate) mod mod_config;
 use commands::init_commands;
 pub use handlers::{add_handler, Handler, RunStage};
 use hooks::init_hooks;
+pub(crate) use hooks::resource_attempt;
 pub use legacy_loading::OPENZT_DIR0;
 
 // Export for integration tests

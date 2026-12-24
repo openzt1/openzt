@@ -8,7 +8,6 @@ use std::ptr;
 
 use openzt_detour::generated::{
     bfentity::GET_TILE,
-    bfinifile::{READ as BFINIFILE_READ, WRITE as BFINIFILE_WRITE},
     bfmap::CLEAR as BFMAP_CLEAR,
     bfworldmgr::{
         ADD_ENTITY, ADD_TRANSIENT, CLEAR, INIT_AFTER_LOAD, INIT_UNLOCKED_ENTITIES, REMOVE_ALL_ENTITIES, REMOVE_ENTITY, REMOVE_TRANSIENT,
@@ -232,22 +231,22 @@ pub(crate) mod mock_ini {
     }
 }
 
-/// Calls `BFIniFile::read` (`0x004b2770`): `(section_str, key_str, default: i32) -> i32`.
+/// `BFIniFile::read`: `(section_str, key_str, default: i32) -> i32`.
 unsafe fn bfinifile_read_int(section: &VanillaString, key: &VanillaString, default: i32) -> i32 {
     #[cfg(feature = "reimplementation-tests")]
     if let Some(val) = mock_ini::try_read(&section.bytes(), &key.bytes(), default) {
         return val;
     }
-    unsafe { BFINIFILE_READ.original()(section.as_ptr(), key.as_ptr(), default as u32) as i32 }
+    crate::bfinifile::read(section.as_ptr() as u32, key.as_ptr() as u32, default)
 }
 
-/// Calls `BFIniFile::write` (`0x004b298d`): `(section_str, key_str, value: i32)`.
+/// `BFIniFile::write`: `(section_str, key_str, value: i32)`.
 unsafe fn bfinifile_write_int(section: &VanillaString, key: &VanillaString, value: i32) {
     #[cfg(feature = "reimplementation-tests")]
     if mock_ini::try_write(&section.bytes(), &key.bytes(), value) {
         return;
     }
-    unsafe { BFINIFILE_WRITE.original()(section.as_ptr(), key.as_ptr(), value) };
+    crate::bfinifile::write(section.as_ptr() as u32, key.as_ptr() as u32, value);
 }
 
 /// Address of vanilla's global `"unit"` class-tag `std::string` (`DAT_006386b0`).

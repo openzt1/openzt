@@ -17,7 +17,6 @@ use std::ptr;
 
 use openzt_detour::generated::{
     bfentity::GET_TILE,
-    bfinifile::READ as BFINIFILE_READ,
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     standalone::{PLAY_SHOW_END_SOUND, PLAY_TRICK_SOUND},
     ztbuilding::{GET_UPKEEP, REMOVE_MEMBER},
@@ -445,7 +444,7 @@ pub unsafe fn find_nearest_unseen_starting_show(entity_ptr: *const c_void) -> u3
         let default_val: i32 = get_from_memory(max_dist_addr);
         let section = VanillaString::new("AI");
         let key = VanillaString::new("maxDistToGoToShow");
-        let val = unsafe { BFINIFILE_READ.hooked()(section.as_ptr(), key.as_ptr(), default_val as u32) } as i32;
+        let val = crate::bfinifile::read(section.as_ptr() as u32, key.as_ptr() as u32, default_val);
         save_to_memory(max_dist_addr, val);
     }
 

@@ -13,6 +13,8 @@ pub fn init_hooks() {
     };
 }
 
+pub(crate) use zoo_resource_mgr::resource_attempt;
+
 #[detour_mod]
 mod zoo_resource_mgr {
     use std::collections::HashMap;
@@ -49,10 +51,12 @@ mod zoo_resource_mgr {
     ///When Zoo Tycoon tries to load a resource we check if it's a resource we've already loaded and return that instead
     #[detour(ATTEMPT)]
     unsafe extern "thiscall" fn zoo_bf_resource_attempt(this_ptr: *const u32, file_name: *const i8) -> bool {
-        if bf_resource_inner(this_ptr as u32, file_name as u32) {
-            return true;
-        }
-        vanilla_lookup::attempt(this_ptr as u32, file_name as u32)
+        resource_attempt(this_ptr as u32, file_name as u32)
+    }
+
+    /// `BFResource::attempt` as the game sees it: a resource the lazy map holds, else vanilla's lookup.
+    pub(crate) fn resource_attempt(slot: u32, name: u32) -> bool {
+        bf_resource_inner(slot, name) || vanilla_lookup::attempt(slot, name)
     }
 
     ///When Zoo Tycoon tries to load a resource we check if it's a resource we've already loaded and return that instead

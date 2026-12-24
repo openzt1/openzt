@@ -481,7 +481,7 @@ fn run_cycle(pole: usize, config_text: &str, animation_key: &[u8], masks: &[u32]
         unsafe { CONSTRUCTOR.hooked()(this as *const u32, type_string.as_ptr(), subtype_string.as_ptr(), empty_path.as_ptr() as *const i8) };
     }
     write_word(this, cycle_vtable());
-    let loaded = unsafe { openzt_detour::generated::bfconfigfile::ATTEMPT_1.original()((this + 0x80) as *const u32, config_text.as_ptr() as *const i8, config_text.len() as u32) };
+    let loaded = unsafe { openzt_detour::generated::bfconfigfile::ATTEMPT_1.vanilla()((this + 0x80) as *const u32, config_text.as_ptr() as *const i8, config_text.len() as u32) };
     fact(&mut report, "config attempt", loaded);
 
     let load = if pole == 0 { real_orchestration::load_data(this) } else { unsafe { LOAD_DATA.hooked()(this as *const u32) } };

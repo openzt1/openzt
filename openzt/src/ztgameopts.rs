@@ -12,7 +12,6 @@
 
 use openzt_detour::generated::{
     bfuimgr::{HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
-    standalone::SAVE_INI_VALUE_STRING,
     ztgamemgr::START as ZTGAMEMGR_START,
     ztui_gameopts::START_NEW_GAME,
 };
@@ -115,7 +114,7 @@ pub(crate) unsafe fn start_new_game(scenario_path: *const i8, start_cash: i32) {
     let value = VanillaString::new(value_str);
     let key = VanillaString::new(key_str);
     let section = VanillaString::new(section_str);
-    unsafe { SAVE_INI_VALUE_STRING.original()(section.as_ptr(), key.as_ptr(), value.as_ptr()) };
+    crate::bfinifile::save_value_string(section.as_ptr() as u32, key.as_ptr() as u32, value.as_ptr() as u32);
     drop(section);
     drop(key);
     drop(value);

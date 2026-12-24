@@ -165,7 +165,7 @@ fn prepare_entry(manager: u32, name: u32) -> u32 {
 }
 
 /// `BFResource::setHandle` (`0x004038af`): releases the resource the handle at `slot` holds and holds `found`.
-fn set_handle(slot: u32, found: u32) {
+pub(crate) fn set_handle(slot: u32, found: u32) {
     let old: u32 = get_from_memory(slot);
     if old == found {
         return;

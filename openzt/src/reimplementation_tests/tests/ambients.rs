@@ -388,9 +388,9 @@ pub(crate) fn run_ambientsgroup_standalone_compare_test(failure_log: &mut Option
     let config = std::mem::MaybeUninit::<BFConfigFile>::uninit();
     let config_ptr = config.as_ptr() as *const u32;
     let kind_tag_seed: u8 = 0;
-    unsafe { CONFIG_CONSTRUCTOR.original()(config_ptr, &kind_tag_seed as *const u8) };
+    unsafe { CONFIG_CONSTRUCTOR.vanilla()(config_ptr, &kind_tag_seed as *const u8) };
 
-    let attempted = unsafe { ATTEMPT_0.original()(config_ptr, crowd_ambients_name as *const i8) };
+    let attempted = unsafe { ATTEMPT_0.vanilla()(config_ptr, crowd_ambients_name as *const i8) };
     if !attempted {
         ambients_live_support::release_scratch_config(config_ptr);
         info!("Skipping {}: unable to open the live crowd ambients config", test_name);

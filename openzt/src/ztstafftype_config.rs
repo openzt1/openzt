@@ -45,7 +45,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfentitytype::{GET_INT, LOAD_ICONS},
-    bfinifile::READ as INI_READ,
     ztguidetype::{
         GET_ANIM_ROOT as GUIDE_GET_ANIM_ROOT, LOAD_AIPREFS as GUIDE_LOAD_AIPREFS, LOAD_CHARACTERISTICS as GUIDE_LOAD_CHARACTERISTICS,
         LOAD_CHARACTERISTICS_NOARGS as GUIDE_LOAD_CHARACTERISTICS_NOARGS, LOAD_GLOBAL_CHARACTERISTICS as GUIDE_LOAD_GLOBAL_CHARACTERISTICS,
@@ -475,7 +474,7 @@ pub(crate) unsafe fn load_ai_prefs_with_key(this: u32, key_rva: u32) -> bool {
     let key = VanillaString::from_bytes(&c_string_bytes(rva(key_rva)));
     let section = VanillaString::from_bytes(&c_string_bytes(rva(names::INI_SECTION_AI_RVA)));
     let current = read_u32(this + AI_PREFS_WORD);
-    let updated = unsafe { INI_READ.original()(section.as_ptr(), key.as_ptr(), current) };
+    let updated = crate::bfinifile::read(section.as_ptr() as u32, key.as_ptr() as u32, current as i32) as u32;
     save_to_memory::<u32>(this + AI_PREFS_WORD, updated);
     true
 }

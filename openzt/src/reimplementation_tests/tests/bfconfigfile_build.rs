@@ -40,7 +40,7 @@ enum Pole {
 const POLES: [Pole; 3] = [Pole::Vanilla, Pole::Port, Pole::Hooked];
 
 /// Runs `body` with every detour of the `bfconfigfile` module off, so a vanilla body reaches vanilla's own callees.
-fn with_vanilla<R>(body: impl FnOnce() -> R) -> R {
+pub(super) fn with_vanilla<R>(body: impl FnOnce() -> R) -> R {
     let switched = crate::detour_toggles::set_enabled(false, |module, _| module.contains("bfconfigfile"));
     let result = body();
     crate::detour_toggles::set_enabled(true, |module, name| switched.iter().any(|entry| *entry == format!("{module}::{name}")));
@@ -59,7 +59,7 @@ fn each_pole<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: 
     vanilla
 }
 
-fn table_size() -> u32 {
+pub(super) fn table_size() -> u32 {
     get_from_memory(bfconfigfile::string_table() + 4)
 }
 
@@ -86,7 +86,7 @@ fn dump_tree(node: u32, out: &mut String, payload: &dyn Fn(u32, &mut String)) {
 }
 
 /// Everything a config holds. A tree that is not well formed says so in the dump.
-fn dump_config(config: u32) -> String {
+pub(super) fn dump_config(config: u32) -> String {
     let mut out = String::new();
     if let Err(error) = rb_validate(config) {
         let _ = write!(out, "INVALID sections: {error} ");

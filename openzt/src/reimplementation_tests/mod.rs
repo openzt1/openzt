@@ -219,6 +219,7 @@ pub fn init() {
         crate::ztui_panels::init();
         crate::bfcategory::init();
         crate::bfconfigfile::init();
+        crate::bfinifile::init();
         crate::std_containers::init();
         crate::std_vectors::init();
         crate::std_sort::init();

@@ -21,7 +21,7 @@ pub unsafe fn ztaimgr_init_ai_params(this: u32) -> u32 {
     let section = VanillaString::new(AI_INI_SECTION);
     let values = compute_ai_params(|key, default| {
         let key = VanillaString::new(key);
-        unsafe { BFINIFILE_READ.original()(section.as_ptr(), key.as_ptr(), default as u32) as i32 }
+        crate::bfinifile::read(section.as_ptr() as u32, key.as_ptr() as u32, default)
     });
     let offsets = [OFFSET_GUEST_RANDOM_X, OFFSET_GUEST_RANDOM_Y, OFFSET_STAFF_RANDOM_X, OFFSET_STAFF_RANDOM_Y, OFFSET_ANIMAL_RESET_INTERVAL, OFFSET_GUEST_RESET_INTERVAL];
     for (offset, value) in offsets.into_iter().zip(values) {
@@ -131,7 +131,7 @@ pub unsafe fn bfaimgr_init_ai_params(this: u32) -> u32 {
     let section = VanillaString::new(AI_INI_SECTION);
     let params = compute_bf_ai_params(|key, default| {
         let key = VanillaString::new(key);
-        unsafe { BFINIFILE_READ.original()(section.as_ptr(), key.as_ptr(), default as u32) as i32 }
+        crate::bfinifile::read(section.as_ptr() as u32, key.as_ptr() as u32, default)
     });
     for (offset, field) in BF_AI_PARAM_OFFSETS {
         save_to_memory(this + offset, field(&params));

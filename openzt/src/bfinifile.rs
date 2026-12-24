@@ -1,0 +1,175 @@
+//! `BFIniFile`: the settings of the game's `zoo.ini`, read and written through the Windows profile functions.
+//!
+//! `read` (`0x0041b55d`) and `write` (`0x004b298d`) handle one integer setting, over the string load (`0x0041b4bc`) and
+//! save (`0x004b294a`). Their string arguments are `std::string` objects, or anything else whose first word is a
+//! `char*`. The path of the file is a lazily built global string (`getFileName`, `0x0041b3f7`), which stays vanilla's
+//! own. The imports are called through the game's import table.
+
+use std::ffi::CString;
+
+use openzt_detour::generated::{
+    bfinifile::{READ, WRITE},
+    standalone::{LOAD_INI_VALUE_STRING, SAVE_INI_VALUE_STRING},
+};
+use openzt_detour_macro::detour_mod;
+use tracing::error;
+
+use crate::{
+    bfconfigfile::ini_compat::c_sscanf_int,
+    globals::get_module_base,
+    util::{get_from_memory, save_to_memory},
+    vanilla_string::{self, c_string_bytes, VanillaString},
+    zthelicopter::ATEXIT,
+};
+
+/// `getFileName`, which has no `generated.rs` entry: the path of `zoo.ini`.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) const GET_FILE_NAME: openzt_detour::FunctionDef<unsafe extern "cdecl" fn() -> u32> = openzt_detour::FunctionDef::new(0x0041_b3f7);
+
+/// The scratch buffer every profile call reads into.
+pub(crate) const BUFFER_RVA: u32 = 0x0063_e500 - 0x40_0000;
+const BUFFER_SIZE: u32 = 0x400;
+/// When set, every string load writes what it read back to the file.
+pub(crate) const WRITE_BACK_RVA: u32 = 0x0063_e900 - 0x40_0000;
+/// The `std::string` holding the path, and the bit that says it is constructed.
+pub(crate) const PATH_STRING_RVA: u32 = 0x0063_e4e0 - 0x40_0000;
+const PATH_FLAGS_RVA: u32 = 0x0063_e4f0 - 0x40_0000;
+const PATH_DESTRUCTOR_RVA: u32 = 0x0058_7609 - 0x40_0000;
+/// The pointer to the extension that replaces the executable's.
+const EXTENSION_RVA: u32 = 0x0064_bd28 - 0x40_0000;
+
+const GET_PRIVATE_PROFILE_STRING_IAT_RVA: u32 = 0x0062_d094 - 0x40_0000;
+const WRITE_PRIVATE_PROFILE_STRING_IAT_RVA: u32 = 0x0062_d098 - 0x40_0000;
+const GET_MODULE_FILE_NAME_IAT_RVA: u32 = 0x0062_d198 - 0x40_0000;
+
+type GetPrivateProfileString = unsafe extern "system" fn(u32, u32, u32, u32, u32, u32) -> u32;
+type WritePrivateProfileString = unsafe extern "system" fn(u32, u32, u32, u32) -> i32;
+type GetModuleFileName = unsafe extern "system" fn(u32, u32, u32) -> u32;
+
+fn address(rva: u32) -> u32 {
+    get_module_base("zoo.exe") as u32 + rva
+}
+
+/// The function the game's import table holds at `rva`.
+///
+/// # Safety
+/// `F` is a function pointer type matching that import.
+unsafe fn import<F: Copy>(rva: u32) -> F {
+    let target: u32 = get_from_memory(address(rva));
+    unsafe { std::mem::transmute_copy(&target) }
+}
+
+/// `BFIniFile::getFileName` (`0x0041b3f7`): the executable's path with its extension replaced, built on first use.
+/// Building it goes through the scratch buffer.
+pub(crate) fn file_name() -> u32 {
+    let flags_address = address(PATH_FLAGS_RVA);
+    let flags: u8 = get_from_memory(flags_address);
+    let path = address(PATH_STRING_RVA);
+    if flags & 1 == 0 {
+        save_to_memory(flags_address, flags | 1);
+        vanilla_string::construct_buffer(path, 8);
+        save_to_memory(get_from_memory::<u32>(path + 4), 0u8);
+        unsafe { ATEXIT.original()(address(PATH_DESTRUCTOR_RVA)) };
+    }
+    if get_from_memory::<u32>(path) == get_from_memory::<u32>(path + 4) {
+        let buffer = address(BUFFER_RVA);
+        unsafe { import::<GetModuleFileName>(GET_MODULE_FILE_NAME_IAT_RVA)(0, buffer, BUFFER_SIZE) };
+        let module = c_string_bytes(buffer);
+        let length = module.iter().rposition(|&byte| byte == b'.').unwrap_or(module.len()) as u32;
+        vanilla_string::assign_range(path, buffer, buffer + length);
+        let extension: u32 = get_from_memory(address(EXTENSION_RVA));
+        vanilla_string::append_range(path, extension, extension + c_string_bytes(extension).len() as u32);
+    }
+    get_from_memory(path)
+}
+
+/// Reads the setting `key` of `section` into the scratch buffer, `default` when the file lacks it.
+fn read_into_buffer(section: u32, key: u32, default: u32) {
+    let file = file_name();
+    let buffer = address(BUFFER_RVA);
+    unsafe { import::<GetPrivateProfileString>(GET_PRIVATE_PROFILE_STRING_IAT_RVA)(section, key, default, buffer, BUFFER_SIZE, file) };
+}
+
+fn write_setting(section: u32, key: u32, value: u32) {
+    let file = file_name();
+    unsafe { import::<WritePrivateProfileString>(WRITE_PRIVATE_PROFILE_STRING_IAT_RVA)(section, key, value, file) };
+}
+
+fn write_back(section: u32, key: u32) {
+    if get_from_memory::<u8>(address(WRITE_BACK_RVA)) != 0 {
+        let value = VanillaString::from_bytes(&c_string_bytes(address(BUFFER_RVA)));
+        write_setting(section, key, value.words()[0]);
+    }
+}
+
+/// `LoadIniValueString` (`0x0041b4bc`): constructs at `out` the string value of the setting, from the `std::string`s
+/// `section`, `key` and `default`. Returns `out`.
+pub(crate) fn load_value_string(out: u32, section: u32, key: u32, default: u32) -> u32 {
+    let (section, key): (u32, u32) = (get_from_memory(section), get_from_memory(key));
+    read_into_buffer(section, key, get_from_memory(default));
+    write_back(section, key);
+    let buffer = address(BUFFER_RVA);
+    let length = c_string_bytes(buffer).len() as u32;
+    save_to_memory(out, [0u32; 3]);
+    vanilla_string::construct_range(out, buffer, buffer + length);
+    out
+}
+
+/// `SaveIniValueString` (`0x004b294a`): writes the `std::string` `value` as the setting.
+pub(crate) fn save_value_string(section: u32, key: u32, value: u32) {
+    write_setting(get_from_memory(section), get_from_memory(key), get_from_memory(value));
+}
+
+/// `BFIniFile::read` (`0x0041b55d`): the setting as an integer. `default` stands for a missing setting and for one
+/// that does not start with a number.
+pub(crate) fn read(section: u32, key: u32, default: i32) -> i32 {
+    let (section, key): (u32, u32) = (get_from_memory(section), get_from_memory(key));
+    let text = CString::new(default.to_string()).unwrap_or_default();
+    read_into_buffer(section, key, text.as_ptr() as u32);
+    write_back(section, key);
+    c_sscanf_int(&c_string_bytes(address(BUFFER_RVA))).unwrap_or(default)
+}
+
+/// `BFIniFile::write` (`0x004b298d`): writes the integer as the setting.
+pub(crate) fn write(section: u32, key: u32, value: i32) {
+    let text = CString::new(value.to_string()).unwrap_or_default();
+    write_setting(get_from_memory(section), get_from_memory(key), text.as_ptr() as u32);
+}
+
+#[detour_mod]
+mod detours {
+    use super::*;
+
+    #[detour(READ)]
+    unsafe extern "cdecl" fn read_detour(section: *const u32, key: *const u32, default: u32) -> u32 {
+        read(section as u32, key as u32, default as i32) as u32
+    }
+
+    #[detour(WRITE)]
+    unsafe extern "cdecl" fn write_detour(section: *const u32, key: *const u32, value: i32) {
+        write(section as u32, key as u32, value);
+    }
+
+    #[detour(LOAD_INI_VALUE_STRING)]
+    unsafe extern "cdecl" fn load_value_string_detour(out: *const u32, section: *const u32, key: *const u32, default: *const u32) -> *const u32 {
+        load_value_string(out as u32, section as u32, key as u32, default as u32) as *const u32
+    }
+
+    #[detour(SAVE_INI_VALUE_STRING)]
+    unsafe extern "cdecl" fn save_value_string_detour(section: *const u32, key: *const u32, value: *const u32) {
+        save_value_string(section as u32, key as u32, value as u32);
+    }
+}
+
+pub fn init() {
+    if let Err(e) = unsafe { detours::init_detours() } {
+        error!("Failed to initialise BFIniFile detours: {e:?}");
+    }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod live_support {
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        super::detours::status()
+    }
+}
