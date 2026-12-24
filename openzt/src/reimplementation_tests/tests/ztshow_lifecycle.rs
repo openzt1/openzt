@@ -38,6 +38,7 @@ use openzt_detour::generated::{
 use tracing::info;
 
 use super::std_containers::{base, head_address, Pole};
+use super::ztshow_events::with_vanilla;
 use crate::globals::globals;
 use crate::reimplementation_tests::fake_object::{global, GlobalOverride};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
@@ -60,7 +61,7 @@ const EVENTS_SIZE: u32 = 0x38;
 const UNIT_TYPES_SIZE: u32 = 0x10;
 
 fn compare<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, what: &str, mut run: impl FnMut(Pole) -> T) {
-    let vanilla = run(Pole::Vanilla);
+    let vanilla = with_vanilla(|| run(Pole::Vanilla));
     for pole in [Pole::Port, Pole::Hooked] {
         let result = run(pole);
         if result != vanilla {
@@ -219,17 +220,32 @@ fn info_deleting_destructor(pole: Pole, this: u32, flags: u8) {
 }
 
 pub(crate) fn run_ztshow_lifecycle_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    let status = [
-        ztshow::show::live_support::detour_status(),
-        ztshow::events::live_support::detour_status(),
-        ztshow::persistence::live_support::detour_status(),
-        ztshow::tick::live_support::detour_status(),
+    let switched_by_vanilla_pole = || {
+        [
+            ztshow::show::live_support::detour_status(),
+            ztshow::events::live_support::detour_status(),
+            ztshow::persistence::live_support::detour_status(),
+            ztshow::tick::live_support::detour_status(),
+        ]
+        .concat()
+    };
+    let others = [
         crate::ztshowinfo::live_support::detour_status(),
         crate::ztshowmgr::live_support::detour_status(),
         ztshowscriptmgr::live_support::detour_status(),
         ztshowstate::live_support::detour_status(),
-    ];
-    let failures = status.into_iter().flatten().filter(|(_, enabled)| !enabled).map(|(name, _)| format!("{name} not enabled")).collect();
+    ]
+    .concat();
+    let all_off = with_vanilla(|| switched_by_vanilla_pole().iter().all(|(_, enabled)| !enabled));
+    let mut failures: Vec<String> = switched_by_vanilla_pole()
+        .into_iter()
+        .chain(others)
+        .filter(|(_, enabled)| !enabled)
+        .map(|(name, _)| format!("{name} not enabled"))
+        .collect();
+    if !all_off {
+        failures.push("the vanilla pole did not switch the detours off".to_string());
+    }
     finish_test("ZTSHOW_LIFECYCLE_DETOURS_ENABLED", failures, failure_log)
 }
 
@@ -883,7 +899,7 @@ pub(crate) fn run_ztshow_save_load_real_vs_port_test(failure_log: &mut Option<st
             ztshowscriptstate::create_show_script_state(this, key);
         }
         compare(&mut failures, &format!("save, {label}"), |pole| save(pole, this));
-        let (_, mut bytes) = save(Pole::Vanilla, this);
+        let (_, mut bytes) = with_vanilla(|| save(Pole::Vanilla, this));
         ztshow::clear_show_script_states(this);
         ztshow::destruct_show(this);
 
@@ -935,7 +951,7 @@ pub(crate) fn run_ztshow_save_load_live_test(failure_log: &mut Option<std::fs::F
     for &(id, show_info) in &shows {
         let show = show_info + 0x4;
         compare(&mut failures, &format!("show {id:#x} save"), |pole| save(pole, show));
-        let (ok, bytes) = save(Pole::Vanilla, show);
+        let (ok, bytes) = with_vanilla(|| save(Pole::Vanilla, show));
         compare_load(&mut failures, &format!("show {id:#x} load"), &mut target[..], &bytes, CURRENT_SAVE_VERSION);
         let loaded = load(Pole::Hooked, &mut target[..], bytes.clone(), CURRENT_SAVE_VERSION);
         let saved_words = show_words(show);

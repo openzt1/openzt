@@ -131,9 +131,19 @@ impl Fixture {
     }
 }
 
+/// Runs `body` with every detour of `ztshow`'s `show`, `events`, `tick` and `persistence` modules off, so a vanilla
+/// body's calls into them reach vanilla too. The script, info, manager and state detours stay on. Do not nest.
+pub(super) fn with_vanilla<R>(body: impl FnOnce() -> R) -> R {
+    const MODULES: [&str; 4] = ["ztshow::show::", "ztshow::events::", "ztshow::tick::", "ztshow::persistence::"];
+    let switched = crate::detour_toggles::set_enabled(false, |module, _| MODULES.iter().any(|part| module.contains(part)));
+    let result = body();
+    crate::detour_toggles::set_enabled(true, |module, name| switched.iter().any(|entry| *entry == format!("{module}::{name}")));
+    result
+}
+
 /// Runs `run` once per pole, reporting any pole that differs from vanilla, and returns vanilla's outcome.
 pub(super) fn compare<T: PartialEq + Debug>(failures: &mut Vec<String>, what: &str, mut run: impl FnMut(Pole) -> T) -> T {
-    let vanilla = run(POLES[0]);
+    let vanilla = with_vanilla(|| run(POLES[0]));
     for &pole in &POLES[1..] {
         let result = run(pole);
         if result != vanilla {
@@ -251,7 +261,9 @@ pub(crate) fn run_ztshow_event_sends_real_vs_port_test(failure_log: &mut Option<
     finish_test(test_name, failures, failure_log)
 }
 
-/// A registered show script of `items` items. Unregisters and frees itself on drop.
+/// A registered show script of `items` items, with a vanilla-layout object for `getScript` to return: its item list
+/// at `+0x10` has a node per item, while the items themselves are in the script store. Unregisters and frees itself
+/// on drop.
 pub(super) struct Script {
     alloc: u32,
     pub(super) id: u16,
@@ -261,16 +273,21 @@ impl Script {
     pub(super) fn new(items: u16) -> Self {
         let alloc = unsafe { OPERATOR_NEW.original()(0x14) } as u32;
         let id = ztshowscriptmgr::register_script(alloc, UNIT_TYPE).expect("a non-null script is registered");
+        vanilla_list::construct(alloc + 0x10, vanilla_list::WORD_NODE_SIZE);
         for trick_id in 0..items {
             add_matching_item(alloc, UNIT_TYPE, 100 + trick_id);
+            vanilla_list::push_back(get_from_memory(alloc + 0x10), 0);
         }
+        ztshowscriptmgr::live_support::SCRIPT_OBJECTS.lock().unwrap().push((id, alloc));
         Self { alloc, id }
     }
 }
 
 impl Drop for Script {
     fn drop(&mut self) {
+        ztshowscriptmgr::live_support::SCRIPT_OBJECTS.lock().unwrap().retain(|&(id, _)| id != self.id);
         ztshowscriptmgr::unregister_script(self.alloc);
+        vanilla_list::destroy(self.alloc + 0x10, vanilla_list::WORD_NODE_SIZE);
         unsafe { OPERATOR_DELETE.original()(self.alloc) };
     }
 }

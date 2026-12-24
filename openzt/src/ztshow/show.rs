@@ -199,6 +199,8 @@ pub fn do_trick_event(this: u32, state_ptr: u32) {
     do_keeper_event(this, 0x271f, state_ptr);
 }
 
+/// `ZTShow::validateItem` (`0x005a6d70`): asks the first unit of the show's list whether it can do trick `index`.
+/// `0` yes, `4` no such unit or one that does no tricks, `-1` no such item, else the unit's reason.
 pub fn validate_item(this: u32, index: u16) -> i32 {
     if index == 0xffff {
         return 0;
@@ -212,7 +214,7 @@ pub fn validate_item(this: u32, index: u16) -> i32 {
 
     let unit_ptr = get_unit(globals().ztworldmgr_ptr() as u32, unit_numeric_id);
     if unit_ptr == 0 || !unsafe { entity_type_matches(unit_ptr, RVA_SHOW_TRICK_TYPE_CHECK) } {
-        return 0;
+        return 4;
     }
 
     let script_id = get_from_memory::<u16>(this + 0x4);

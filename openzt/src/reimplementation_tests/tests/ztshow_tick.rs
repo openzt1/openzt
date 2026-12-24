@@ -387,8 +387,11 @@ pub(crate) fn run_ztshow_current_item_real_vs_port_test(failure_log: &mut Option
     let mut stage = Stage::new();
 
     // (label, unit, trick index, flags at +0xe/+0x10/+0x11, validate result, perform result)
-    let cases: [(&str, u32, u16, [u8; 3], u32, u32); 11] = [
+    let cases: [(&str, u32, u16, [u8; 3], u32, u32); 13] = [
         ("unknown unit", 12, 0, [0, 0, 0], 0, 0),
+        // `validateItem` asks the first unit of the show's list.
+        ("first performer missing", 10, 1, [0, 0, 0], 0, 0),
+        ("first performer ineligible", 10, 1, [0, 0, 0], 0, 0),
         ("trick over", 10, 1, [1, 0, 0], 0, 0),
         ("cued, not ready", 10, 1, [0, 1, 0], 0, 0),
         ("cued and ready", 10, 1, [0, 1, 1], 0, 0),
@@ -409,6 +412,11 @@ pub(crate) fn run_ztshow_current_item_real_vs_port_test(failure_log: &mut Option
                 stage.set_flag(10, 0xe, over);
                 stage.set_flag(10, 0x10, cued);
                 stage.set_flag(10, 0x11, ready);
+                match label {
+                    "first performer missing" => stage.set_unit_list(UNIT_TYPE, &[12, 11]),
+                    "first performer ineligible" => stage.units[0].entity_type[1] = 0,
+                    _ => {}
+                }
                 VALIDATE_RESULT.store(validate, Ordering::Relaxed);
                 PERFORM_RESULT.store(perform, Ordering::Relaxed);
                 let mut out = 0xaau8;
@@ -421,6 +429,9 @@ pub(crate) fn run_ztshow_current_item_real_vs_port_test(failure_log: &mut Option
             });
             if label == "unknown unit" {
                 expect(&mut failures, &what, (outcome.0, outcome.1), (5, if whole_item { 0xaa } else { outcome.1 }));
+            }
+            if label.starts_with("first performer") {
+                expect(&mut failures, &what, outcome.0, 4);
             }
             if label == "new trick" {
                 expect(

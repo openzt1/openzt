@@ -48,6 +48,10 @@ mod ztshowscriptmgr_detours {
 
         #[detour(GET_SCRIPT)]
         unsafe extern "thiscall" fn get_script(_this: *const u32, id: u16) -> u32 {
+            #[cfg(feature = "reimplementation-tests")]
+            if let Some(object) = super::super::live_support::script_object(id) {
+                return object;
+            }
             super::super::mgr::get_script(id)
         }
 
@@ -182,6 +186,14 @@ mod ztshowscript_detours {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     use super::*;
+
+    /// Objects the `GET_SCRIPT` hook answers with in place of the synthetic handle, by script id. Vanilla bodies walk
+    /// the item list at `+0x10` of what `getScript` returns, so a vanilla side needs a real object there.
+    pub(crate) static SCRIPT_OBJECTS: std::sync::Mutex<Vec<(u16, u32)>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn script_object(id: u16) -> Option<u32> {
+        SCRIPT_OBJECTS.lock().unwrap().iter().find(|(script, _)| *script == id).map(|&(_, object)| object)
+    }
 
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         let mut status = super::ztshowscriptmgr_detours::detour_status();
