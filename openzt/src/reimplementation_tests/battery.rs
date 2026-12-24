@@ -403,6 +403,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTUNITTYPES_STAFF_ROOTS", run: tests::ztunittypes::run_ztunittypes_staff_roots_test },
             RegisteredTest { name: "ZTUNITTYPES_CHANGE_CHARACTERISTIC", run: tests::ztunittypes::run_ztunittypes_change_characteristic_test },
             RegisteredTest { name: "ZTUNITTYPES_MAINT_INIT_TASK_AVAILABILITY", run: tests::ztunittypes::run_ztunittypes_maint_init_task_availability_test },
+            RegisteredTest { name: "UNITTYPES_CONSTRUCTORS", run: tests::unit_type_lifecycle::run_unittypes_constructors_test },
+            RegisteredTest { name: "UNITTYPES_DTORS", run: tests::unit_type_lifecycle::run_unittypes_dtors_test },
             RegisteredTest { name: "ZTANIMALTYPE_DETOURS_ENABLED", run: tests::ztanimaltype::run_ztanimaltype_detours_enabled_test },
             RegisteredTest { name: "ZTANIMALTYPE_FIXTURE_LAYOUT_LIVE", run: tests::ztanimaltype::run_ztanimaltype_fixture_layout_live_test },
             RegisteredTest { name: "ZTANIMALTYPE_READERS", run: tests::ztanimaltype::run_ztanimaltype_readers_test },

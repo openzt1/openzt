@@ -11,8 +11,7 @@
 //! The constructor builds the two image-name strings and the trick list's head node through vanilla's own constructor and
 //! `PoolAlloc`, and the destructor hands every buffer back the same way, so each block stays with the allocator that frees
 //! it. A standalone fixture (see [`live_support`]) runs the real constructor and destructor over Rust-owned memory.
-//! `ZTAnimalType`, `ZTGuestType` and `ZTStaffType` call the constructor and the destructor as their base step, so those
-//! detours also run for every derived type.
+//! The `ZTAnimalType`, `ZTGuestType` and `ZTStaffType` ports call [`construct`] and [`destroy`] as their base step.
 //!
 //! The list image member at `+0x174` is an embedded object, not a `BFUnitType`: the constructor stores vtable `0x630c24`
 //! and no image, and the destructor deletes the image at `+0x178` through its own virtual destructor (slot 0), then leaves
@@ -278,7 +277,7 @@ fn write(address: u32, value: u32) {
 }
 
 /// An empty string of capacity 8 with its first byte cleared, constructed at `slot`.
-fn construct_string(slot: u32) {
+pub(crate) fn construct_string(slot: u32) {
     crate::vanilla_string::construct_reserved(slot, STRING_CAPACITY);
     save_to_memory::<u8>(read(slot + 4), 0);
 }
@@ -547,6 +546,20 @@ mod detours {
         pub(crate) fn destructor(this: u32) {
             unsafe { super::DESTRUCTOR_0_DETOUR.call(this as *const u32) };
         }
+        /// Runs `body` with the constructor and non-deleting destructor detours switched off, so that vanilla's derived
+        /// constructors, destructors and deleting forms chain into vanilla's.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable ZTUnitType constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable ZTUnitType destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable ZTUnitType constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable ZTUnitType destructor detour");
+            }
+            result
+        }
         pub(crate) fn deleting_destructor(this: u32, flags: u8) -> u32 {
             unsafe { super::DESTRUCTOR_1_DETOUR.call(this as *const u32, flags) as u32 }
         }
@@ -736,9 +749,9 @@ pub(crate) mod live_support {
         let returned = unsafe {
             match kind {
                 UnitTypeKind::Unit => real::constructor(this as u32, type_ptr as u32, subtype_ptr as u32, path.as_ptr() as u32) as *const u32,
-                UnitTypeKind::Animal => ANIMAL_CONSTRUCTOR.original()(this, type_ptr, subtype_ptr, path.as_ptr()),
-                UnitTypeKind::Guest => GUEST_CONSTRUCTOR.original()(this, type_ptr, subtype_ptr, path.as_ptr()),
-                UnitTypeKind::Staff => STAFF_CONSTRUCTOR.original()(this, type_ptr, subtype_ptr, path.as_ptr()),
+                UnitTypeKind::Animal => ANIMAL_CONSTRUCTOR.vanilla()(this, type_ptr, subtype_ptr, path.as_ptr()),
+                UnitTypeKind::Guest => GUEST_CONSTRUCTOR.vanilla()(this, type_ptr, subtype_ptr, path.as_ptr()),
+                UnitTypeKind::Staff => STAFF_CONSTRUCTOR.vanilla()(this, type_ptr, subtype_ptr, path.as_ptr()),
             }
         };
         debug_assert_eq!(returned, this);
@@ -756,9 +769,9 @@ pub(crate) mod live_support {
                     real::destructor(this as u32);
                     this
                 }
-                UnitTypeKind::Animal => ANIMAL_DESTRUCTOR.original()(this),
-                UnitTypeKind::Guest => GUEST_DESTRUCTOR.original()(this),
-                UnitTypeKind::Staff => STAFF_DESTRUCTOR.original()(this),
+                UnitTypeKind::Animal => ANIMAL_DESTRUCTOR.vanilla()(this),
+                UnitTypeKind::Guest => GUEST_DESTRUCTOR.vanilla()(this),
+                UnitTypeKind::Staff => STAFF_DESTRUCTOR.vanilla()(this),
             };
         }
         fixture.guard_intact()

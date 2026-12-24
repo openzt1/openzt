@@ -6,8 +6,24 @@
 //! each with a `size_of` assertion against the `operator_new` size `loadTypeMembers` allocates.
 //!
 //! Detoured so far: the class tag slots of all six classes (`getClass`, `isClass`, `isCastClass`; 18 detours, one
-//! `#[detour_mod]` per class so a single class can be toggled), `createEntity` of all six, `ZTStaffType`'s
-//! `getAnimRoot` and `getSoundRoot`, and `changeCharacteristic` of the keeper, maintenance and guide types.
+//! `#[detour_mod]` per class so a single class can be toggled), `createEntity` of all six, the constructor and both
+//! destructor forms of all six, `ZTStaffType`'s `getAnimRoot` and `getSoundRoot`, `changeCharacteristic` of the keeper,
+//! maintenance and guide types, and `ZTMaintType::initTaskAvailability`.
+//!
+//! ## Constructors and destructors
+//! Each constructor runs its base class's ([`crate::ztunittype::construct`] for the guest and staff types,
+//! [`construct_staff_type`] for the other four), initialises its own fields and installs its vtable:
+//! - `ZTGuestType` (`0x5216f1`): two empty vectors at `+0x2d0` and `+0x2dc`, and the `movable` byte.
+//! - `ZTStaffType` (`0x51bd29`): the plaque and general-info strings (capacity 8), an empty tooltip vector, monthly cost
+//!   `0`, training icon list `0`, weapon range `5`, the dirty word `0` and the `movable` byte.
+//! - `ZTKeeperType` (`0x51bde7`): an empty `cDirt` vector. `ZTMaintType` (`0x51bf9e`): an empty `vector<bool>`, then
+//!   `initTaskAvailability`. `ZTGuideType` (`0x51c2d6`): the vtable alone. `ZTHelicopterType` (`0x51c7b5`): the loop sound
+//!   name and attenuation.
+//!
+//! Each destructor stores its class vtable, hands its own buffers back to vanilla's allocator and runs its base class's
+//! destructor. The guide's and helicopter's bodies are a vtable store and a jump, so their `DESTRUCTOR_1` entry is the body
+//! and `DESTRUCTOR_0` the scalar deleting form; for the other four it is the other way round. Vanilla's non-deleting
+//! bodies leave `EAX` unspecified; the ports return `this`.
 //!
 //! ## `createEntity`
 //! Every class's `createEntity` is `operator_new(size)`, a null check, then the entity constructor with the type as its
@@ -74,9 +90,8 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::bfentitytype::{set_characteristic, BFEntityType, BFUnitType, ZTGuideType, ZTKeeperType, ZTMaintType, ZTStaffType};
+use crate::bfentitytype::{set_characteristic, BFEntityType, BFUnitType, ZTGuestType, ZTGuideType, ZTHelicopterType, ZTKeeperType, ZTMaintType, ZTStaffType};
 use crate::globals::get_module_base;
-use crate::std_vectors;
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_string::objects_equal;
 use crate::zthelicopter::HELICOPTER_SIZE;
@@ -84,8 +99,13 @@ use crate::ztguest::{construct as construct_guest, GUEST_SIZE};
 use crate::ztguide::{ZTGuide, GUIDE_SIZE};
 use crate::ztkeeper::KEEPER_SIZE;
 use crate::ztmaint::{ZTMaint, MAINT_SIZE};
+use crate::ztscenerytype::delete_type;
 use crate::ztstaff::STAFF_SIZE;
-use crate::ztunittype::{get_sound_root as unit_get_sound_root, is_cast_class as unit_is_cast_class, is_class as unit_is_class};
+use crate::ztunittype::{
+    construct as construct_unit_type, construct_string, destroy as destroy_unit_type, get_sound_root as unit_get_sound_root,
+    is_cast_class as unit_is_cast_class, is_class as unit_is_class,
+};
+use crate::{std_vectors, vanilla_pool, vanilla_string};
 
 /// `GLOBAL_KEEPER_SICKLY_ANIMAL_PCT` (`0x6386f8`): the percentage of max health below which an animal counts as sickly.
 pub(crate) const SICKLY_ANIMAL_PCT_RVA: u32 = 0x0023_86f8;
@@ -238,6 +258,167 @@ unsafe fn construct_entity(class: TypeClass, memory: u32, ty: u32) -> u32 {
     }
 }
 
+const MOVABLE: u32 = std::mem::offset_of!(BFEntityType, movable) as u32;
+/// The guest type's two `vector<u32>`s, the last one first in the order its destructor frees them.
+const GUEST_VECTORS: [u32; 2] = [0x2dc, 0x2d0];
+const STAFF_PLAQUE_IMAGE_NAME: u32 = std::mem::offset_of!(ZTStaffType, plaque_image_name) as u32;
+const STAFF_GENERAL_INFO_TEXT_NAME: u32 = std::mem::offset_of!(ZTStaffType, general_info_text_name) as u32;
+const STAFF_MONTHLY_COST: u32 = std::mem::offset_of!(ZTStaffType, monthly_cost) as u32;
+const STAFF_TRAINING_ICON_LIST: u32 = std::mem::offset_of!(ZTStaffType, training_icon_list) as u32;
+const STAFF_TOOLTIP_IDS: u32 = std::mem::offset_of!(ZTStaffType, training_tooltip_ids) as u32;
+const STAFF_WEAPON_RANGE: u32 = std::mem::offset_of!(ZTStaffType, weapon_range) as u32;
+const STAFF_DEFAULT_WEAPON_RANGE: u32 = 5;
+const KEEPER_DIRT: u32 = std::mem::offset_of!(ZTKeeperType, dirt) as u32;
+const HELICOPTER_SOUND_NAME: u32 = std::mem::offset_of!(ZTHelicopterType, loop_sound_name) as u32;
+const HELICOPTER_SOUND_ATTEN: u32 = std::mem::offset_of!(ZTHelicopterType, loop_sound_atten) as u32;
+/// The words of the maintenance type's `vector<bool>`, and the one that ends its storage.
+const VEC_BOOL_WORDS: u32 = 5;
+const VEC_BOOL_END_OF_STORAGE: u32 = 0x10;
+
+const _: () = {
+    assert!(MOVABLE == 0x55 && std::mem::size_of::<ZTGuestType>() >= 0x2e8);
+    assert!(STAFF_PLAQUE_IMAGE_NAME == 0x1c0 && STAFF_GENERAL_INFO_TEXT_NAME == 0x1cc && STAFF_MONTHLY_COST == 0x1bc);
+    assert!(STAFF_TRAINING_ICON_LIST == 0x1d8 && STAFF_TOOLTIP_IDS == 0x1dc && STAFF_WEAPON_RANGE == 0x1ec);
+    assert!(KEEPER_DIRT == 0x20c && HELICOPTER_SOUND_NAME == 0x1f4 && HELICOPTER_SOUND_ATTEN == 0x1f8);
+};
+
+fn vtable(class: TypeClass) -> u32 {
+    get_module_base("zoo.exe") as u32 + class.vtable_rva()
+}
+
+fn zero_words(address: u32, words: u32) {
+    for index in 0..words {
+        save_to_memory::<u32>(address + index * 4, 0);
+    }
+}
+
+/// `ZTGuestType::ZTGuestType` (`0x5216f1`). Returns `this`.
+pub(crate) unsafe fn construct_guest_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe { construct_unit_type(this, type_name, subtype, config_path) };
+    for vector in GUEST_VECTORS {
+        zero_words(this + vector, 3);
+    }
+    save_to_memory::<u32>(this, vtable(TypeClass::Guest));
+    save_to_memory::<u8>(this + MOVABLE, 1);
+    this
+}
+
+/// `ZTGuestType::~ZTGuestType` (`0x4cbb9c`): the two vectors (last first), then the unit type destructor.
+///
+/// # Safety
+/// `this` is a constructed type that nothing uses afterwards.
+pub(crate) unsafe fn destroy_guest_type(this: u32) {
+    save_to_memory::<u32>(this, vtable(TypeClass::Guest));
+    for vector in GUEST_VECTORS {
+        std_vectors::free_buffer(this + vector, std_vectors::WORD_SIZE);
+    }
+    unsafe { destroy_unit_type(this) };
+}
+
+/// `ZTStaffType::ZTStaffType` (`0x51bd29`): the base of the four staff types. Returns `this`.
+pub(crate) unsafe fn construct_staff_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe { construct_unit_type(this, type_name, subtype, config_path) };
+    construct_string(this + STAFF_PLAQUE_IMAGE_NAME);
+    construct_string(this + STAFF_GENERAL_INFO_TEXT_NAME);
+    zero_words(this + STAFF_TOOLTIP_IDS, 3);
+    save_to_memory::<u32>(this, vtable(TypeClass::Staff));
+    save_to_memory::<u16>(this + DIRTY_FLAGS_OFFSET, 0);
+    save_to_memory::<u8>(this + MOVABLE, 1);
+    save_to_memory::<u32>(this + STAFF_TRAINING_ICON_LIST, 0);
+    save_to_memory::<u32>(this + STAFF_WEAPON_RANGE, STAFF_DEFAULT_WEAPON_RANGE);
+    save_to_memory::<u32>(this + STAFF_MONTHLY_COST, 0);
+    this
+}
+
+/// `ZTStaffType::~ZTStaffType` (`0x57ca11`): the tooltip ids and the two strings (last first), then the unit type
+/// destructor.
+///
+/// # Safety
+/// `this` is a constructed type that nothing uses afterwards.
+pub(crate) unsafe fn destroy_staff_type(this: u32) {
+    save_to_memory::<u32>(this, vtable(TypeClass::Staff));
+    std_vectors::free_buffer(this + STAFF_TOOLTIP_IDS, std_vectors::WORD_SIZE);
+    vanilla_string::free_buffer(this + STAFF_GENERAL_INFO_TEXT_NAME);
+    vanilla_string::free_buffer(this + STAFF_PLAQUE_IMAGE_NAME);
+    unsafe { destroy_unit_type(this) };
+}
+
+/// `ZTKeeperType::ZTKeeperType` (`0x51bde7`). Returns `this`.
+pub(crate) unsafe fn construct_keeper_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe { construct_staff_type(this, type_name, subtype, config_path) };
+    zero_words(this + KEEPER_DIRT, 3);
+    save_to_memory::<u32>(this, vtable(TypeClass::Keeper));
+    this
+}
+
+/// `ZTKeeperType::~ZTKeeperType` (`0x57ca95`).
+///
+/// # Safety
+/// `this` is a constructed type that nothing uses afterwards.
+pub(crate) unsafe fn destroy_keeper_type(this: u32) {
+    save_to_memory::<u32>(this, vtable(TypeClass::Keeper));
+    std_vectors::free_buffer(this + KEEPER_DIRT, std_vectors::WORD_SIZE);
+    unsafe { destroy_staff_type(this) };
+}
+
+/// `ZTMaintType::ZTMaintType` (`0x51bf9e`). Returns `this`.
+pub(crate) unsafe fn construct_maint_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe { construct_staff_type(this, type_name, subtype, config_path) };
+    zero_words(this + MAINT_TASK_AVAILABILITY_OFFSET, VEC_BOOL_WORDS);
+    save_to_memory::<u32>(this, vtable(TypeClass::Maint));
+    unsafe { maint_init_task_availability(this) };
+    this
+}
+
+/// `ZTMaintType::~ZTMaintType` (`0x57cafe`): the `vector<bool>`'s words, then the staff type destructor.
+///
+/// # Safety
+/// `this` is a constructed type that nothing uses afterwards.
+pub(crate) unsafe fn destroy_maint_type(this: u32) {
+    save_to_memory::<u32>(this, vtable(TypeClass::Maint));
+    let vector = this + MAINT_TASK_AVAILABILITY_OFFSET;
+    let begin: u32 = get_from_memory(vector);
+    if begin != 0 {
+        let words = get_from_memory::<u32>(vector + VEC_BOOL_END_OF_STORAGE).wrapping_sub(begin) as i32 / 4;
+        vanilla_pool::free(begin, (words as u32).wrapping_mul(4));
+    }
+    unsafe { destroy_staff_type(this) };
+}
+
+/// `ZTGuideType::ZTGuideType` (`0x51c2d6`). Returns `this`.
+pub(crate) unsafe fn construct_guide_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe { construct_staff_type(this, type_name, subtype, config_path) };
+    save_to_memory::<u32>(this, vtable(TypeClass::Guide));
+    this
+}
+
+/// `ZTGuideType::~ZTGuideType` (`0x57cb85`).
+///
+/// # Safety
+/// `this` is a constructed type that nothing uses afterwards.
+pub(crate) unsafe fn destroy_guide_type(this: u32) {
+    save_to_memory::<u32>(this, vtable(TypeClass::Guide));
+    unsafe { destroy_staff_type(this) };
+}
+
+/// `ZTHelicopterType::ZTHelicopterType` (`0x51c7b5`). Returns `this`.
+pub(crate) unsafe fn construct_helicopter_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe { construct_staff_type(this, type_name, subtype, config_path) };
+    save_to_memory::<u32>(this, vtable(TypeClass::Helicopter));
+    save_to_memory::<u32>(this + HELICOPTER_SOUND_NAME, 0);
+    save_to_memory::<u32>(this + HELICOPTER_SOUND_ATTEN, 0);
+    this
+}
+
+/// `ZTHelicopterType::~ZTHelicopterType` (`0x57cbae`).
+///
+/// # Safety
+/// `this` is a constructed type that nothing uses afterwards.
+pub(crate) unsafe fn destroy_helicopter_type(this: u32) {
+    save_to_memory::<u32>(this, vtable(TypeClass::Helicopter));
+    unsafe { destroy_staff_type(this) };
+}
+
 /// `ZTStaffType::getAnimRoot` (`0x4f1d84`): `BFEntityType`'s animation root written to `out`; returns `out`.
 pub(crate) unsafe fn staff_get_anim_root(this: u32, out: u32) -> u32 {
     unsafe { ENTITY_GET_ANIM_ROOT.hooked()(this as *const u32, out as *const c_void) };
@@ -366,7 +547,7 @@ pub(crate) unsafe fn guide_change_characteristic(this: u32, characteristic: i32,
 #[detour_mod]
 mod guest_detours {
     use super::*;
-    use openzt_detour::generated::ztguesttype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztguesttype::{CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -388,9 +569,39 @@ mod guest_detours {
         unsafe { create_entity(TypeClass::Guest, this as u32) as *const u32 }
     }
 
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_guest_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { destroy_guest_type(this as u32) };
+        this
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { delete_type(this as u32, flags, destroy_guest_type) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        /// Runs `body` with this class's constructor and non-deleting destructor detours switched off, so that vanilla's
+        /// deleting form and derived classes reach vanilla's bodies.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable destructor detour");
+            }
+            result
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }
@@ -409,7 +620,9 @@ mod guest_detours {
 #[detour_mod]
 mod staff_detours {
     use super::*;
-    use openzt_detour::generated::ztstafftype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS, GET_ANIM_ROOT, GET_SOUND_ROOT};
+    use openzt_detour::generated::ztstafftype::{
+        CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, GET_ANIM_ROOT, GET_CLASS, GET_SOUND_ROOT, IS_CAST_CLASS, IS_CLASS,
+    };
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -441,9 +654,39 @@ mod staff_detours {
         unsafe { staff_get_sound_root(this as u32, out as u32) as *const u32 }
     }
 
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_staff_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { destroy_staff_type(this as u32) };
+        this
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { delete_type(this as u32, flags, destroy_staff_type) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        /// Runs `body` with this class's constructor and non-deleting destructor detours switched off, so that vanilla's
+        /// deleting form and derived classes reach vanilla's bodies.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable destructor detour");
+            }
+            result
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }
@@ -468,7 +711,9 @@ mod staff_detours {
 #[detour_mod]
 mod keeper_detours {
     use super::*;
-    use openzt_detour::generated::ztkeepertype::{CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztkeepertype::{
+        CHANGE_CHARACTERISTIC, CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, GET_CLASS, IS_CAST_CLASS, IS_CLASS,
+    };
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -495,9 +740,39 @@ mod keeper_detours {
         unsafe { keeper_change_characteristic(this as u32, characteristic, value, change_type) }
     }
 
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_keeper_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { destroy_keeper_type(this as u32) };
+        this
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { delete_type(this as u32, flags, destroy_keeper_type) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        /// Runs `body` with this class's constructor and non-deleting destructor detours switched off, so that vanilla's
+        /// deleting form and derived classes reach vanilla's bodies.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable destructor detour");
+            }
+            result
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }
@@ -519,7 +794,9 @@ mod keeper_detours {
 #[detour_mod]
 mod maint_detours {
     use super::*;
-    use openzt_detour::generated::ztmainttype::{CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CLASS, INIT_TASK_AVAILABILITY, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztmainttype::{
+        CHANGE_CHARACTERISTIC, CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, GET_CLASS, INIT_TASK_AVAILABILITY, IS_CAST_CLASS, IS_CLASS,
+    };
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const i32) -> *const u32 {
@@ -551,9 +828,41 @@ mod maint_detours {
         unsafe { maint_init_task_availability(this as u32) }
     }
 
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const i32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const i32 {
+        unsafe { construct_maint_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const i32 }
+    }
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const i32) -> *const i32 {
+        unsafe { destroy_maint_type(this as u32) };
+        this
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const i32, flags: u8) -> *const u32 {
+        unsafe { delete_type(this as u32, flags, destroy_maint_type) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        /// Runs `body` with this class's constructor and non-deleting destructor detours switched off, so that vanilla's
+        /// deleting form and derived classes reach vanilla's bodies.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable destructor detour");
+                super::INIT_TASK_AVAILABILITY_DETOUR.disable().expect("disable initTaskAvailability detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable destructor detour");
+                super::INIT_TASK_AVAILABILITY_DETOUR.enable().expect("enable initTaskAvailability detour");
+            }
+            result
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const i32) as u32 }
         }
@@ -578,7 +887,9 @@ mod maint_detours {
 #[detour_mod]
 mod guide_detours {
     use super::*;
-    use openzt_detour::generated::ztguidetype::{CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::ztguidetype::{
+        CHANGE_CHARACTERISTIC, CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, GET_CLASS, IS_CAST_CLASS, IS_CLASS,
+    };
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -605,9 +916,39 @@ mod guide_detours {
         unsafe { guide_change_characteristic(this as u32, characteristic, value, change_type) }
     }
 
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_guide_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { destroy_guide_type(this as u32) };
+        this
+    }
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { delete_type(this as u32, flags, destroy_guide_type) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        /// Runs `body` with this class's constructor and non-deleting destructor detours switched off, so that vanilla's
+        /// deleting form and derived classes reach vanilla's bodies.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_1_DETOUR.disable().expect("disable destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_1_DETOUR.enable().expect("enable destructor detour");
+            }
+            result
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }
@@ -629,7 +970,7 @@ mod guide_detours {
 #[detour_mod]
 mod helicopter_detours {
     use super::*;
-    use openzt_detour::generated::zthelicoptertype::{CREATE_ENTITY, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
+    use openzt_detour::generated::zthelicoptertype::{CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, GET_CLASS, IS_CAST_CLASS, IS_CLASS};
 
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
@@ -651,9 +992,39 @@ mod helicopter_detours {
         unsafe { create_entity(TypeClass::Helicopter, this as u32) as *const u32 }
     }
 
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_helicopter_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { destroy_helicopter_type(this as u32) };
+        this
+    }
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { delete_type(this as u32, flags, destroy_helicopter_type) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        /// Runs `body` with this class's constructor and non-deleting destructor detours switched off, so that vanilla's
+        /// deleting form and derived classes reach vanilla's bodies.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_1_DETOUR.disable().expect("disable destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_1_DETOUR.enable().expect("enable destructor detour");
+            }
+            result
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }
@@ -719,6 +1090,31 @@ pub(crate) mod live_support {
             TypeClass::Guide => super::guide_detours::status(),
             TypeClass::Helicopter => super::helicopter_detours::status(),
         }
+    }
+
+    /// Runs `body` with the constructor and destructor-body detours of all six classes, and of their base classes,
+    /// switched off, so that `.vanilla()` of any lifecycle entry runs vanilla's whole chain.
+    pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+        use crate::bfentitytype::live_support::real_lifecycle as entity;
+        entity::with_vanilla_constructor(|| {
+            entity::with_vanilla_destructor(|| {
+                crate::bfunittype::live_support::real::with_vanilla_lifecycle(|| {
+                    crate::ztunittype::live_support::real::with_vanilla_lifecycle(|| {
+                        super::guest_detours::test_real::with_vanilla_lifecycle(|| {
+                            super::staff_detours::test_real::with_vanilla_lifecycle(|| {
+                                super::keeper_detours::test_real::with_vanilla_lifecycle(|| {
+                                    super::maint_detours::test_real::with_vanilla_lifecycle(|| {
+                                        super::guide_detours::test_real::with_vanilla_lifecycle(|| {
+                                            super::helicopter_detours::test_real::with_vanilla_lifecycle(body)
+                                        })
+                                    })
+                                })
+                            })
+                        })
+                    })
+                })
+            })
+        })
     }
 
     /// The real vanilla `getClass` of `class`, bypassing the port.
@@ -956,12 +1352,12 @@ pub(crate) mod live_support {
         let (type_ptr, subtype_ptr, path_ptr) = (type_string.as_ptr(), subtype_string.as_ptr() as *const i32, path.as_ptr());
         let returned = unsafe {
             match class {
-                TypeClass::Guest => GUEST_CONSTRUCTOR.original()(this as *const u32, type_ptr, subtype_ptr, path_ptr) as u32,
-                TypeClass::Staff => STAFF_CONSTRUCTOR.original()(this as *const u32, type_ptr, subtype_ptr, path_ptr) as u32,
-                TypeClass::Keeper => KEEPER_CONSTRUCTOR.original()(this as *const u32, type_ptr, subtype_ptr, path_ptr) as u32,
-                TypeClass::Maint => MAINT_CONSTRUCTOR.original()(this as *const i32, type_ptr, subtype_ptr, path_ptr) as u32,
-                TypeClass::Guide => GUIDE_CONSTRUCTOR.original()(this as *const u32, type_ptr, subtype_ptr, path_ptr) as u32,
-                TypeClass::Helicopter => HELICOPTER_CONSTRUCTOR.original()(this as *const u32, type_ptr, subtype_ptr, path_ptr) as u32,
+                TypeClass::Guest => GUEST_CONSTRUCTOR.vanilla()(this as *const u32, type_ptr, subtype_ptr, path_ptr) as u32,
+                TypeClass::Staff => STAFF_CONSTRUCTOR.vanilla()(this as *const u32, type_ptr, subtype_ptr, path_ptr) as u32,
+                TypeClass::Keeper => KEEPER_CONSTRUCTOR.vanilla()(this as *const u32, type_ptr, subtype_ptr, path_ptr) as u32,
+                TypeClass::Maint => MAINT_CONSTRUCTOR.vanilla()(this as *const i32, type_ptr, subtype_ptr, path_ptr) as u32,
+                TypeClass::Guide => GUIDE_CONSTRUCTOR.vanilla()(this as *const u32, type_ptr, subtype_ptr, path_ptr) as u32,
+                TypeClass::Helicopter => HELICOPTER_CONSTRUCTOR.vanilla()(this as *const u32, type_ptr, subtype_ptr, path_ptr) as u32,
             }
         };
         (fixture, returned)
@@ -973,12 +1369,12 @@ pub(crate) mod live_support {
         let this = fixture.address();
         unsafe {
             match fixture.class {
-                TypeClass::Guest => GUEST_DESTRUCTOR.original()(this as *const u32),
-                TypeClass::Staff => STAFF_DESTRUCTOR.original()(this as *const u32),
-                TypeClass::Keeper => KEEPER_DESTRUCTOR.original()(this as *const u32),
-                TypeClass::Maint => MAINT_DESTRUCTOR.original()(this as *const i32) as *const u32,
-                TypeClass::Guide => GUIDE_DESTRUCTOR.original()(this as *const u32),
-                TypeClass::Helicopter => HELICOPTER_DESTRUCTOR.original()(this as *const u32),
+                TypeClass::Guest => GUEST_DESTRUCTOR.vanilla()(this as *const u32),
+                TypeClass::Staff => STAFF_DESTRUCTOR.vanilla()(this as *const u32),
+                TypeClass::Keeper => KEEPER_DESTRUCTOR.vanilla()(this as *const u32),
+                TypeClass::Maint => MAINT_DESTRUCTOR.vanilla()(this as *const i32) as *const u32,
+                TypeClass::Guide => GUIDE_DESTRUCTOR.vanilla()(this as *const u32),
+                TypeClass::Helicopter => HELICOPTER_DESTRUCTOR.vanilla()(this as *const u32),
             };
         }
         fixture.guard_intact()

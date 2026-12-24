@@ -176,7 +176,7 @@ pub(crate) fn clone_animal(live: u32, force_user_type: bool, seed_base: u32) -> 
     let empty_type = VanillaString::from_bytes(&[]);
     let empty_sub = VanillaString::from_bytes(&[]);
     unsafe {
-        ANIMAL_CONSTRUCTOR.original()(this as *const u32, empty_type.as_ptr(), empty_sub.as_ptr() as *const i32, std::ptr::null());
+        ANIMAL_CONSTRUCTOR.vanilla()(this as *const u32, empty_type.as_ptr(), empty_sub.as_ptr() as *const i32, std::ptr::null());
     }
 
     // Seed plain non-pointer words so unwritten fields are distinguishable and identical across poles.

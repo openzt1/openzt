@@ -1063,7 +1063,7 @@ pub(super) fn fill_vector(this: u32, vector: u32, count: u32, spare: u32) {
 }
 
 /// Links `nodes` vanilla-allocated trick-list nodes (six strings each) after the type's own head node.
-fn add_trick_nodes(this: u32, nodes: u32) {
+pub(super) fn add_trick_nodes(this: u32, nodes: u32) {
     let head = word(this + 0x1ac);
     for _ in 0..nodes {
         let node = unsafe { OPERATOR_NEW.original()(TRICK_NODE_BYTES) } as u32;
@@ -1088,7 +1088,12 @@ extern "thiscall" fn fake_image_delete(this: u32, flags: u32) {
     IMAGE_DELETES.lock().unwrap().push((this, flags));
 }
 
-fn fake_image() -> u32 {
+/// The `(image, flags)` calls fake list images have recorded since the last call.
+pub(super) fn take_image_deletes() -> Vec<(u32, u32)> {
+    std::mem::take(&mut *IMAGE_DELETES.lock().unwrap())
+}
+
+pub(super) fn fake_image() -> u32 {
     let vtable = leak_words(vec![fake_image_delete as extern "thiscall" fn(u32, u32) as usize as u32]);
     leak_words(vec![vtable, 0])
 }

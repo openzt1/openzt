@@ -98,6 +98,7 @@ pub(crate) mod ztstaff;
 pub(crate) mod ztunit;
 pub(crate) mod ztunittype;
 pub(crate) mod ztunittypes;
+pub(crate) mod unit_type_lifecycle;
 pub(crate) mod ztanimal;
 pub(crate) mod ztanimaltype;
 pub(crate) mod ztanimaltype_mutators;

@@ -404,7 +404,7 @@ pub(crate) fn run_bfentitytype_derived_chain_test(failure_log: &mut Option<std::
     type DerivedDestructor = unsafe extern "thiscall" fn(*const u32) -> *const u32;
     let cases: [(&str, DerivedConstructor, DerivedDestructor, u32); 2] = unsafe {
         [
-            ("BFOverlayType", OVERLAY_CONSTRUCTOR.original(), OVERLAY_DESTRUCTOR.original(), OVERLAY_VTABLE_RVA),
+            ("BFOverlayType", OVERLAY_CONSTRUCTOR.vanilla(), OVERLAY_DESTRUCTOR.vanilla(), OVERLAY_VTABLE_RVA),
             ("BFUnitType", UNIT_CONSTRUCTOR.vanilla(), UNIT_DESTRUCTOR.vanilla(), UNIT_VTABLE_RVA),
         ]
     };

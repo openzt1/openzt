@@ -9,7 +9,17 @@
 //! (`getCategoryList`, `getSpeciesID`, `getMinWaterDepth`, `getMaxWaterDepth`, `getSuitabilityAttrib1`,
 //! `getSuitabilityAttrib2`), the registry and factory entries (`getTypeFromID`, `getRandomTypeID`, `createEntity`) and the
 //! mutators (`loadData`, `resolveUserTypes`, `changeCharacteristic`, `setIdleAnimation`, `setIdleAnimationBox`,
-//! `setIdleAnimationEgg`); eighteen detours. Each is at least 6 bytes in vanilla, so retour can patch it.
+//! `setIdleAnimationEgg`) and the lifecycle (the constructor and both destructor forms); twenty-one detours. Each is at
+//! least 6 bytes in vanilla, so retour can patch it.
+//!
+//! ## Constructor and destructor
+//! - `ZTAnimalType::ZTAnimalType` (`0x4bece3`) runs `ZTUnitType`'s constructor, then builds eight strings (seven empty with
+//!   a capacity of 8, `pref_icon` an empty range copy with a buffer of one byte), the three empty category maps (head nodes
+//!   from vanilla's pool), the empty `cPrey` vector, both footprints and the animation and name-list words, and installs
+//!   the vtable. Every other field stays as the allocation held it until `loadCharacteristics` runs.
+//! - `~ZTAnimalType` (`0x500be5`) hands the strings, the `cPrey` buffer and the three maps back to vanilla's allocator and
+//!   runs `ZTUnitType`'s destructor. The two footprints, the `BFCategory` name lists and the animation words own nothing
+//!   it frees. `0x500cc5` is the scalar deleting form.
 //!
 //! ## Class tag
 //! `CAST_ZTAnimal` (`0x638690`) is the class's startup-built `{begin, end, cap}` string object. `getClass` is
@@ -87,7 +97,7 @@ use openzt_detour::generated::{
     ztanimaltype::{
         CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CATEGORY_LIST, GET_CLASS, GET_MAX_WATER_DEPTH, GET_MIN_WATER_DEPTH, GET_RANDOM_TYPE_ID, GET_SPECIES_ID,
         GET_SUITABILITY_ATTRIB1, GET_SUITABILITY_ATTRIB2, GET_TYPE_FROM_ID, IS_CAST_CLASS, IS_CLASS, LOAD_DATA, RESOLVE_USER_TYPES, SET_IDLE_ANIMATION,
-        SET_IDLE_ANIMATION_BOX, SET_IDLE_ANIMATION_EGG,
+        SET_IDLE_ANIMATION_BOX, SET_IDLE_ANIMATION_EGG, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1,
     },
     ztui_staffinfo::FORCE_UIUPDATE as STAFFINFO_FORCE_UIUPDATE,
 };
@@ -98,13 +108,16 @@ use crate::bfentitytype::{set_characteristic, BFEntityType, ZTAnimalType, ZTStaf
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
-use crate::vanilla_rbtree::{rb_find, walk_nodes};
-use crate::vanilla_string::objects_equal;
+use crate::vanilla_rbtree::{rb_find, rb_tree_destroy, walk_nodes, MAP_NODE_SIZE};
+use crate::vanilla_string::{self, c_string_bytes, objects_equal};
 use crate::ztanimal::{construct as construct_animal, ZTAnimal, ANIMAL_SIZE};
 use crate::zthabitat::next_game_random;
 use crate::ztunittype::{
-    is_cast_class as unit_is_cast_class, is_class as unit_is_class, load_data as unit_load_data, set_idle_animation as unit_set_idle_animation,
+    construct as construct_unit_type, construct_string, destroy as destroy_unit_type, is_cast_class as unit_is_cast_class, is_class as unit_is_class,
+    load_data as unit_load_data, set_idle_animation as unit_set_idle_animation,
 };
+use crate::ztscenerytype::delete_type;
+use crate::{std_trees, std_vectors};
 use crate::ztunittypes::{class_tag as unit_type_class_tag, TypeClass};
 
 /// `CAST_ZTAnimal`, the class-tag string object `getClass` returns, as an RVA from the `zoo.exe` base.
@@ -423,6 +436,87 @@ pub(crate) unsafe fn set_idle_animation(this: u32) -> bool {
     unit & box_idle & egg_idle
 }
 
+/// `ZTAnimalType`'s vtable (`0x630268`).
+const VTABLE_RVA: u32 = 0x0023_0268;
+/// `DAT_00638084`: the shared empty C string the constructor copies `pref_icon` from.
+const EMPTY_STRING_RVA: u32 = 0x0023_8084;
+
+const MOVABLE: u32 = offset_of!(BFEntityType, movable) as u32;
+const PLAQUE_IMAGE_NAME: u32 = offset_of!(ZTAnimalType, plaque_image_name) as u32;
+const PREF_ICON: u32 = offset_of!(ZTAnimalType, pref_icon) as u32;
+const ANIM_ROOT: u32 = offset_of!(ZTAnimalType, anim_root) as u32;
+const BOX_FOOTPRINT: u32 = offset_of!(ZTAnimalType, box_footprint) as u32;
+const EGG_FOOTPRINT: u32 = offset_of!(ZTAnimalType, egg_footprint) as u32;
+const AMBIENTS_NAME: u32 = offset_of!(ZTAnimalType, ambients_name) as u32;
+/// The three strings after `ZTUnitType`, and the one between the plaque image name and `pref_icon`.
+const NAME_STRINGS: [u32; 3] = [0x1b4, 0x1c0, 0x1cc];
+const SECOND_PLAQUE_STRING: u32 = 0x45c;
+/// The `map<int, int>`s of `cCompatibleAnimals`, `cSuitableObjects` and `cCompatibleTerrain`.
+const CATEGORY_MAPS: [u32; 3] = [0x2c0, 0x2cc, 0x2d8];
+/// The species id the keyed reader writes, and the animation and name-list words from `box_idle_anim` on.
+const SPECIES_ID_WORD: u32 = 0x1f8;
+const ANIMATION_AND_LIST_WORDS: u32 = 0x484;
+
+const _: () = {
+    assert!(MOVABLE == 0x55 && BOX_FOOTPRINT == 0x1d8 && EGG_FOOTPRINT == 0x410);
+    assert!(PLAQUE_IMAGE_NAME == 0x450 && PREF_ICON == 0x468 && ANIM_ROOT == 0x478 && AMBIENTS_NAME == 0x3bc);
+    assert!(CATEGORY_LIST == CATEGORY_MAPS[0]);
+};
+
+fn zero_words(address: u32, words: u32) {
+    for index in 0..words {
+        save_to_memory::<u32>(address + index * 4, 0);
+    }
+}
+
+/// `ZTAnimalType::ZTAnimalType` (`0x4bece3`): constructs the type in place at `this` (`0x49c` bytes). Returns `this`.
+pub(crate) unsafe fn construct_animal_type(this: u32, type_name: u32, subtype: u32, config_path: u32) -> u32 {
+    unsafe { construct_unit_type(this, type_name, subtype, config_path) };
+    for string in NAME_STRINGS {
+        construct_string(this + string);
+    }
+    zero_words(this + BOX_FOOTPRINT, 3);
+    for map in CATEGORY_MAPS {
+        // Vanilla's comparator byte is the top byte of the map's own address.
+        std_trees::construct_int_float_map(this + map, ((this + map) >> 24) as u8);
+    }
+    zero_words(this + PREY, 3);
+
+    let empty = get_module_base("zoo.exe") as u32 + EMPTY_STRING_RVA;
+    let empty_end = empty + c_string_bytes(empty).len() as u32;
+    vanilla_string::construct_range(this + AMBIENTS_NAME, empty, empty_end);
+    zero_words(this + EGG_FOOTPRINT, 3);
+    for string in [PLAQUE_IMAGE_NAME, SECOND_PLAQUE_STRING, PREF_ICON, ANIM_ROOT] {
+        construct_string(this + string);
+    }
+    save_to_memory::<u32>(this, get_module_base("zoo.exe") as u32 + VTABLE_RVA);
+    save_to_memory::<u32>(this + SPECIES_ID_WORD, 0);
+    zero_words(this + ANIMATION_AND_LIST_WORDS, 6);
+    vanilla_string::assign_range(this + PREF_ICON, empty, empty_end);
+    save_to_memory::<u32>(this + PREF_ICON_ID, 0);
+    save_to_memory::<u8>(this + MOVABLE, 1);
+    this
+}
+
+/// `ZTAnimalType::~ZTAnimalType` (`0x500be5`): the type's own buffers and maps, then `ZTUnitType`'s destructor.
+///
+/// # Safety
+/// `this` is a constructed type that nothing uses afterwards.
+pub(crate) unsafe fn destroy_animal_type(this: u32) {
+    save_to_memory::<u32>(this, get_module_base("zoo.exe") as u32 + VTABLE_RVA);
+    for string in [ANIM_ROOT, PREF_ICON, SECOND_PLAQUE_STRING, PLAQUE_IMAGE_NAME, AMBIENTS_NAME] {
+        vanilla_string::free_buffer(this + string);
+    }
+    std_vectors::free_buffer(this + PREY, std_vectors::WORD_SIZE);
+    for map in CATEGORY_MAPS.into_iter().rev() {
+        rb_tree_destroy(this + map, MAP_NODE_SIZE);
+    }
+    for string in NAME_STRINGS.into_iter().rev() {
+        vanilla_string::free_buffer(this + string);
+    }
+    unsafe { destroy_unit_type(this) };
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -517,9 +611,39 @@ mod detours {
         unsafe { create_entity(this as u32) as *const u32 }
     }
 
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
+        unsafe { construct_animal_type(this as u32, type_name as u32, subtype as u32, config_path as u32) as *const u32 }
+    }
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { destroy_animal_type(this as u32) };
+        this
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { delete_type(this as u32, flags, destroy_animal_type) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        /// Runs `body` with the constructor and non-deleting destructor detours switched off, so that vanilla's deleting
+        /// form reaches vanilla's body.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable destructor detour");
+            }
+            result
+        }
         pub(crate) fn get_class(this: u32) -> u32 {
             unsafe { super::GET_CLASS_DETOUR.call(this as *const u32) as u32 }
         }

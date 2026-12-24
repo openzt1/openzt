@@ -8,7 +8,7 @@
 //!
 //! Detoured so far: the class tag (`getClass`, `isClass`, `isCastClass`), the two small bodies `validateAIFile` and
 //! `setIdleAnimation`, the four forwards to `BFEntityType` (`getSoundRoot`, `loadBSFunctions`, `loadData`,
-//! `loadAnimations`), the lifecycle pair `CONSTRUCTOR` and `createEntity`, and the four config loaders
+//! `loadAnimations`), the lifecycle (the constructor, both destructor forms and `createEntity`), and the four config loaders
 //! (`loadCharacteristics`, `loadCharacteristics_noargs`, `loadIcons_noargs`, `loadGlobalCharacteristics`). Every other
 //! slot still runs vanilla.
 //!
@@ -27,7 +27,8 @@
 //! The constructor runs `BFEntityType`'s (the port, through `.hooked()`) and then installs `BFUnitType`'s vtable.
 //! `createEntity` allocates the unit through vanilla's `operator_new` and builds it with `BFUnit`'s constructor (the
 //! port, through `.hooked()`); the entity belongs to vanilla's allocator and is freed by vanilla's deleting
-//! destructor. The destructor (`0x500bda`) is [`destroy`]; the deleting form (`0x5ffd1f`) stays vanilla.
+//! destructor. The type's destructor (`0x500bda`) is [`destroy`] and its scalar deleting form (`0x5ffd1f`) is
+//! `delete_type` over it.
 //!
 //! The forwards call the base address through `.hooked()`, so they reach `BFEntityType`'s port. `loadData` and
 //! `loadAnimations` are 5-byte `jmp` thunks in vanilla. `loadAIPrefs` (`+0x74`) is the shared 3-byte `vf_returnTrue`
@@ -61,7 +62,7 @@ use openzt_detour::generated::{
     bfunit::CONSTRUCTOR as BFUNIT_CONSTRUCTOR,
     bfunittype::{
         CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, GET_SOUND_ROOT, IS_CAST_CLASS, IS_CLASS, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS,
-        LOAD_DATA, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS, SET_IDLE_ANIMATION, VALIDATE_AIFILE, DESTRUCTOR_0,
+        LOAD_DATA, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS, SET_IDLE_ANIMATION, VALIDATE_AIFILE, DESTRUCTOR_0, DESTRUCTOR_1,
     },
     standalone::OPERATOR_NEW,
 };
@@ -74,6 +75,7 @@ use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::{c_string_bytes, object_bytes, objects_equal, VanillaString};
+use crate::ztscenerytype::delete_type;
 
 /// A unit type in vanilla memory, addressed by its raw pointer. All reads and writes are volatile through the address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -473,6 +475,11 @@ mod detours {
         this
     }
 
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const i32 {
+        unsafe { delete_type(this as u32, flags, destroy) as *const i32 }
+    }
+
     #[detour(GET_CLASS)]
     unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
         get_class() as *const u32
@@ -600,6 +607,20 @@ mod detours {
             let result = body();
             if was_enabled {
                 unsafe { super::LOAD_CHARACTERISTICS_DETOUR.enable().ok() };
+            }
+            result
+        }
+        /// Runs `body` with the constructor and non-deleting destructor detours switched off, so that vanilla's derived
+        /// constructors, destructors and deleting forms chain into vanilla's.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable unit type constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable unit type destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable unit type constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable unit type destructor detour");
             }
             result
         }
