@@ -11,7 +11,10 @@
 
 use openzt_detour::{
     generated::{
-        bftile::{ADD_EDGE, ADD_UNIT, CAN_CHANGE_SHAPE, GET_MAX_ELEVATION, GET_MIN_ELEVATION, HAS_UNIT, IS_CLEAR_FOR_WALK, IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO, REMOVE_EDGE, REMOVE_UNIT, VALIDATE_POSITIONS},
+        bftile::{
+            ADD_EDGE, ADD_UNIT, CAN_CHANGE_SHAPE, GET_MAX_ELEVATION, GET_MIN_ELEVATION, HAS_UNIT, IS_CLEAR_FOR_WALK, IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO, REMOVE_EDGE, REMOVE_UNIT,
+            SET_TERRAIN_TYPE, VALIDATE_POSITIONS,
+        },
         standalone::{EXPAND_RECT, SCALE_RECT},
     },
     FunctionDef,
@@ -40,9 +43,16 @@ const TILE_DIRTY_FLAGS: u32 = 0x85;
 /// The bit of [`TILE_DIRTY_FLAGS`] that marks the tile's terrain as changed.
 const TILE_TERRAIN_CHANGED_BIT: u8 = 0x2;
 const TILE_SHAPE_CHANGEABLE: u32 = 0x86;
-/// Entity vtable slots: the screen rectangle of a unit, revalidating an entity's position, and whether an occupant may be
-/// walked through, asked of nobody in particular or of one unit.
+const TILE_TERRAIN_TYPE: u32 = 0x80;
+/// The bits of [`TILE_TERRAIN_FLAGS`] painting sets from the water depth: water and, at bit `2`, deep water.
+const TILE_DEPTH_BITS: u8 = 0x7;
+const ENTITY_TYPE: u32 = 0x128;
+const TYPE_IS_TRANSIENT: u32 = 0x6d;
+/// Entity vtable slots: the screen rectangle of a unit, revalidating an entity's position, whether an occupant may be
+/// walked through, asked of nobody in particular or of one unit, and whether it can be in water or only in water.
 const SLOT_GET_SCREEN_RECT: u32 = 0x24;
+const SLOT_SWIMS: u32 = 0xbc;
+const SLOT_ONLY_SWIMS: u32 = 0xc0;
 const SLOT_VALIDATE_POSITION: u32 = 0x84;
 const SLOT_IS_WALKABLE: u32 = 0xb4;
 const SLOT_IS_WALKABLE_BY: u32 = 0xb8;
@@ -160,6 +170,60 @@ pub(crate) fn can_change_shape(tile: u32) -> bool {
             let entity = occupant(tile, slot);
             entity == 0 || matches!(unsafe { footprint_of(entity) }, [1, 1, _])
         })
+}
+
+/// Whether an occupant of the tile answers the swimming question `slot` with `answer`. The fourth slot, where a building
+/// sits, is asked first and again in turn.
+fn any_occupant_swims(tile: u32, slot: u32, answer: bool) -> bool {
+    [3, 0, 1, 2, 3].into_iter().any(|index| entity_answers(occupant(tile, index), slot, answer))
+}
+
+fn entity_answers(entity: u32, slot: u32, answer: bool) -> bool {
+    entity != 0 && low_byte_bool(unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(entity, slot)(entity) }) == answer
+}
+
+/// `BFTile::onlySwimmingEntities` (`0x004de3f7`): whether every occupant of the tile can be in water (`+0xbc`).
+pub(crate) fn only_swimming_entities(tile: u32) -> bool {
+    !any_occupant_swims(tile, SLOT_SWIMS, false)
+}
+
+/// `BFTile::hasSwimOnlyEntities` (`0x00489540`): whether an occupant or a fence of the tile needs water (`+0xc0`).
+pub(crate) fn has_swim_only_entities(tile: u32) -> bool {
+    any_occupant_swims(tile, SLOT_ONLY_SWIMS, true) || (0..4).any(|slot| entity_answers(get_from_memory(tile + TILE_FENCES + slot * 4), SLOT_ONLY_SWIMS, true))
+}
+
+/// `BFTile::hasUnits`, inlined into `BFMap::canPaint`: whether the tile lists a unit that is saved (not transient).
+pub(crate) fn has_units(tile: u32) -> bool {
+    vanilla_list::nodes(get_from_memory(tile)).any(|node| {
+        let entity_type: u32 = get_from_memory(vanilla_list::value(node) + ENTITY_TYPE);
+        get_from_memory::<u8>(entity_type + TYPE_IS_TRANSIENT) == 0
+    })
+}
+
+/// `BFTile::setTerrainType` (`0x004f17e0`): gives the tile the terrain of `info` (its type at `+0x4`, its water depth at
+/// `+0x10`), or bare land for `0`, and revalidates everything on the tile when it turns to or from water.
+pub(crate) fn set_terrain_type(tile: u32, info: u32) {
+    if tile == 0 {
+        return;
+    }
+    let flags: u8 = get_from_memory(tile + TILE_TERRAIN_FLAGS);
+    let was_water = flags & TILE_WATER_BITS != 0;
+    if info == 0 {
+        save_to_memory(tile + TILE_TERRAIN_TYPE, 0u8);
+        save_to_memory(tile + TILE_TERRAIN_FLAGS, flags & !TILE_DEPTH_BITS);
+    } else {
+        let terrain = get_from_memory::<u32>(info + 0x4) as u8;
+        if get_from_memory::<u8>(tile + TILE_TERRAIN_TYPE) != terrain {
+            save_to_memory(tile + TILE_DIRTY_FLAGS, get_from_memory::<u8>(tile + TILE_DIRTY_FLAGS) | TILE_TERRAIN_CHANGED_BIT);
+        }
+        save_to_memory(tile + TILE_TERRAIN_TYPE, terrain);
+        let depth: i32 = get_from_memory(info + 0x10);
+        let depth_bits = u8::from(depth > 0) | (u8::from(depth > 1) << 2);
+        save_to_memory(tile + TILE_TERRAIN_FLAGS, get_from_memory::<u8>(tile + TILE_TERRAIN_FLAGS) & !TILE_DEPTH_BITS | depth_bits);
+    }
+    if was_water != (get_from_memory::<u8>(tile + TILE_TERRAIN_FLAGS) & TILE_WATER_BITS != 0) {
+        validate_positions(tile, false);
+    }
 }
 
 /// The occupant slot of a position inside a tile (two rows of two), or `None` for a position outside the tile.
@@ -369,6 +433,11 @@ pub(crate) fn expand_rect(rect: u32, image: u32, zoom: i32) {
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(SET_TERRAIN_TYPE)]
+    unsafe extern "thiscall" fn set_terrain_type_detour(this: *const u32, info: *const i32) {
+        set_terrain_type(this as u32, info as u32);
+    }
 
     #[detour(VALIDATE_POSITIONS)]
     unsafe extern "thiscall" fn validate_positions_detour(this: *const u32, _map: *const u32, mark_changed: bool) {

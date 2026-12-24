@@ -3,7 +3,7 @@ use crate::util::function_at;
 use getset::Getters;
 use glam::i32::IVec3;
 use openzt_detour::generated::{
-    bfmap::{PAINT_CELL, SET_SELECTION, VALIDATE_TILES},
+    bfmap::{SET_SELECTION, VALIDATE_TILES},
     bfuimgr::{CONFIRM_DIALOG_1, DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     bfentity::SET_WORLD_POS,
     bfworldmgr::{ADD_TRANSIENT, FIND_TYPES, GET_ENTITY, GET_ENTITY_REVERSE},
@@ -1257,7 +1257,7 @@ impl ZTTankExhibit {
             let info_begin: u32 = get_from_memory(adv_terrain_mgr + ADV_TERRAIN_MGR_INFO_BEGIN_OFFSET);
             let info_end: u32 = get_from_memory(adv_terrain_mgr + ADV_TERRAIN_MGR_INFO_END_OFFSET);
             let cell = Self::terrain_info_cell(info_begin, info_end, terrain_type as u32);
-            unsafe { PAINT_CELL.original()(map, cell as i32, true) };
+            crate::bfmap::painting::paint_cell(map as u32, cell);
             save_to_memory(tile + TILE_PAINTING_FLAG_OFFSET, 0u8);
         }
     }

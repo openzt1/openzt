@@ -19,18 +19,18 @@ use std::collections::BTreeSet;
 
 use openzt_detour::generated::{
     bfmap::{
-        ADJUST_BOTTOM_NEIGHBORS, ADJUST_CELL, ADJUST_CELL_HEIGHT, ADJUST_LEFT_NEIGHBORS, ADJUST_RIGHT_NEIGHBORS, ADJUST_TOP_NEIGHBORS, CAN_PAINT, COPY_FULL_TO_SINGLE_TILE_TERRAIN,
+        ADJUST_BOTTOM_NEIGHBORS, ADJUST_CELL, ADJUST_CELL_HEIGHT, ADJUST_LEFT_NEIGHBORS, ADJUST_RIGHT_NEIGHBORS, ADJUST_TOP_NEIGHBORS, COPY_FULL_TO_SINGLE_TILE_TERRAIN,
         GET_CHANGED_ELEVATIONS, RESTORE_TERRAIN, TILE_TO_WORLD,
     },
-    bftile::{ADJUST_CORNER, CALCULATE_SHAPE, LOWER, RAISE, SET_CORNER_ELEVATION, SET_TERRAIN_TYPE},
+    bftile::{ADJUST_CORNER, CALCULATE_SHAPE, LOWER, RAISE, SET_CORNER_ELEVATION},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use super::{
-    base, clear_tile_terrain, get_neighbor, save_tile_terrain, tile_in_selection, tile_xy, update_terrain_cost, world_to_virtual, MAP_HEIGHT, MAP_PENDING_TERRAIN, MAP_ROTATION,
-    MAP_SAVED_TERRAIN, MAP_SELECTION_BOTTOM, MAP_SELECTION_LEFT, MAP_SELECTION_RIGHT, MAP_SELECTION_TOP, MAP_TERRAIN_COST, MAP_TILES, MAP_WIDTH, MAP_ZOOM, TERRAIN_MGR_RVA,
-    TERRAIN_TYPES_BEGIN, TERRAIN_TYPES_END, TERRAIN_TYPE_SIZE, TILE_FLAGS, TILE_HEIGHT, TILE_SIZE, TILE_TERRAIN_CHANGED_BIT, TILE_TERRAIN_NODE_SIZE, TILE_X,
+    base, clear_tile_terrain, get_neighbor, painting::can_paint, save_tile_terrain, terrain_type_info, tile_in_selection, tile_xy, update_terrain_cost, world_to_virtual, MAP_HEIGHT,
+    MAP_PENDING_TERRAIN, MAP_ROTATION, MAP_SAVED_TERRAIN, MAP_SELECTION_BOTTOM, MAP_SELECTION_LEFT, MAP_SELECTION_RIGHT, MAP_SELECTION_TOP, MAP_TERRAIN_COST, MAP_TILES, MAP_WIDTH,
+    MAP_ZOOM, TERRAIN_MGR_RVA, TILE_FLAGS, TILE_HEIGHT, TILE_SIZE, TILE_TERRAIN_CHANGED_BIT, TILE_TERRAIN_NODE_SIZE, TILE_X,
 };
 use crate::{
     bfentity::{
@@ -494,20 +494,6 @@ pub(crate) fn adjust_cell(map: u32, level: i32, stepwise: bool) -> bool {
     true
 }
 
-/// The info of terrain type `terrain` in the terrain manager at `manager`, or `0`.
-fn terrain_type_info(manager: u32, terrain: u8) -> u32 {
-    if manager == 0 {
-        return 0;
-    }
-    let begin: u32 = get_from_memory(manager + TERRAIN_TYPES_BEGIN);
-    let end: u32 = get_from_memory(manager + TERRAIN_TYPES_END);
-    let count = (end.wrapping_sub(begin) as i32 / TERRAIN_TYPE_SIZE as i32) as u32;
-    if u32::from(terrain) >= count {
-        return 0;
-    }
-    begin + u32::from(terrain) * TERRAIN_TYPE_SIZE
-}
-
 /// The world position of the middle of `tile`.
 fn tile_centre(map: u32, tile: u32) -> [i32; 3] {
     let mut world = [0i32; 3];
@@ -538,11 +524,11 @@ fn restore_tile(map: u32, manager: u32, record_node: u32) {
     }
     let [_, _, _, corner, terrain_bytes, path]: [u32; 6] = get_from_memory(record_node + 0x14);
     let [edges, slope, terrain, _] = terrain_bytes.to_le_bytes();
-    let info = terrain_type_info(manager, terrain);
+    let info = terrain_type_info(manager, u32::from(terrain));
     let paintable = byte(tile + TILE_PAINTABLE);
     save_to_memory(tile + TILE_PAINTABLE, 1u8);
-    if info != 0 && low_byte_bool(unsafe { CAN_PAINT.original()(tile as *const u32, info as i32) }) {
-        unsafe { SET_TERRAIN_TYPE.original()(tile as *const u32, info as *const i32) };
+    if can_paint(tile, info) {
+        bftile::set_terrain_type(tile, info);
     }
     save_to_memory(tile + TILE_EDGE_FLAGS, edges);
     save_to_memory(tile + TILE_PAINTABLE, paintable);

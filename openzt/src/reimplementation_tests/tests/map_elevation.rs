@@ -16,6 +16,7 @@ use openzt_detour::generated::{
     bftile::{ADJUST_CORNER, CALCULATE_SHAPE, LOWER, RAISE, SET_CORNER_ELEVATION},
 };
 
+use super::map_painting::real_painting;
 use super::map_writers::{check, freelist_change, list_values, new_list, new_terrain_tree, stock_freelist_with, terrain_tree, Checks, Pole, TerrainTree, TERRAIN_NODE_SIZE, TILE_WORDS};
 use crate::bfentity::geometry::{world_map, footprint_of};
 use crate::bfmap::{self, elevation};
@@ -46,7 +47,7 @@ const CORNER_CALLEES: [&str; 6] =
 const HEIGHT_CALLEES: [&str; 2] = ["RAISE", "LOWER"];
 
 /// Runs vanilla's own body with the detours of the elevation functions it reaches off, so those calls reach vanilla too.
-/// The other vanilla bodies compared here reach no elevation detour.
+/// The other vanilla bodies compared here reach no elevation detour (`restoreTerrain` reaches the painting ones).
 fn real<R>(callees: &[&str], body: impl FnOnce() -> R) -> R {
     let select = |module: &str, name: &str| module.contains("bfmap::elevation") && callees.contains(&name);
     assert_eq!(detour_toggles::set_enabled_count(false, select), callees.len(), "elevation detours missing from the toggles");
@@ -62,7 +63,7 @@ fn record(slot: u32, object: u32, argument: u32) {
     CALLS.lock().unwrap().push((slot, object, argument));
 }
 
-fn take_calls() -> Vec<(u32, u32, u32)> {
+pub(super) fn take_calls() -> Vec<(u32, u32, u32)> {
     std::mem::take(&mut *CALLS.lock().unwrap())
 }
 
@@ -114,25 +115,25 @@ fn vtable(slots: &[(u32, *const ())]) -> Box<[u32; 0x200 / 4]> {
     table
 }
 
-struct Rng(u32);
+pub(super) struct Rng(pub(super) u32);
 
 impl Rng {
-    fn below(&mut self, bound: u32) -> u32 {
+    pub(super) fn below(&mut self, bound: u32) -> u32 {
         self.0 = self.0.wrapping_mul(0x0019_660d).wrapping_add(0x3c6e_f35f);
         (self.0 >> 16) % bound
     }
 
-    fn between(&mut self, low: i32, high: i32) -> i32 {
+    pub(super) fn between(&mut self, low: i32, high: i32) -> i32 {
         low + self.below((high - low + 1) as u32) as i32
     }
 
-    fn chance(&mut self, percent: u32) -> bool {
+    pub(super) fn chance(&mut self, percent: u32) -> bool {
         self.below(100) < percent
     }
 }
 
-struct Entities {
-    entities: Vec<FakeObject<class::AnyEntity>>,
+pub(super) struct Entities {
+    pub(super) entities: Vec<FakeObject<class::AnyEntity>>,
     _vtable: Box<[u32; 0x200 / 4]>,
     _type_: Box<[u8; 0x80]>,
     _rect: Box<[i32; 4]>,
@@ -164,35 +165,35 @@ impl Entities {
         Entities { entities, _vtable: table, _type_: type_, _rect: rect, _frames: frames }
     }
 
-    fn address(&self, index: usize) -> u32 {
+    pub(super) fn address(&self, index: usize) -> u32 {
         self.entities[index].addr()
     }
 }
 
 /// Entities `0..SMALL` cover one unit, the rest up to [`ENTITY_COUNT`] may be large.
 const SMALL: u32 = 5;
-const ENTITY_COUNT: u32 = 12;
-const WIDTH: i32 = 6;
-const HEIGHT: i32 = 5;
+pub(super) const ENTITY_COUNT: u32 = 12;
+pub(super) const WIDTH: i32 = 6;
+pub(super) const HEIGHT: i32 = 5;
 const TERRAINS: u32 = 5;
 
 /// The tiles after their list pointers, and each tile's listed units.
-type Tiles = Vec<(Vec<u32>, Vec<u32>)>;
+pub(super) type Tiles = Vec<(Vec<u32>, Vec<u32>)>;
 
 /// A stand-in world manager with its map embedded at `+0x8`, installed as the game's while it lives.
-struct World {
+pub(super) struct World {
     _installed: GlobalOverride,
     width: i32,
     height: i32,
     tiles: Vec<u32>,
     owners: Box<[u32; 3]>,
-    entities: Entities,
+    pub(super) entities: Entities,
     manager: FakeObject<class::ZtWorldMgr>,
     _vtable: Box<[u32; 0x200 / 4]>,
 }
 
 impl World {
-    fn new(width: i32, height: i32) -> Self {
+    pub(super) fn new(width: i32, height: i32) -> Self {
         let tiles = vec![0u32; (width * height) as usize * TILE_WORDS];
         let table = vtable(&[(0x18, add_to_world as *const ())]);
         let mut manager = FakeObject::<class::ZtWorldMgr>::new();
@@ -213,15 +214,15 @@ impl World {
         world
     }
 
-    fn map(&self) -> u32 {
+    pub(super) fn map(&self) -> u32 {
         self.manager.addr() + 8
     }
 
-    fn tile(&self, x: i32, y: i32) -> u32 {
+    pub(super) fn tile(&self, x: i32, y: i32) -> u32 {
         self.tiles.as_ptr() as u32 + (y * self.width + x) as u32 * 0x8c
     }
 
-    fn tile_list(&self) -> impl Iterator<Item = u32> + '_ {
+    pub(super) fn tile_list(&self) -> impl Iterator<Item = u32> + '_ {
         (0..self.height).flat_map(move |y| (0..self.width).map(move |x| self.tile(x, y)))
     }
 
@@ -229,15 +230,15 @@ impl World {
         self.owners.as_ptr() as u32 + owner as u32 * 4
     }
 
-    fn set(&mut self, offset: usize, value: i32) {
+    pub(super) fn set(&mut self, offset: usize, value: i32) {
         self.manager.write(8 + offset, value);
     }
 
-    fn snapshot(&self) -> Tiles {
+    pub(super) fn snapshot(&self) -> Tiles {
         self.tile_list().map(|tile| (get_from_memory::<[u32; TILE_WORDS]>(tile)[1..].to_vec(), list_values(tile))).collect()
     }
 
-    fn restore(&self, tiles: &Tiles) {
+    pub(super) fn restore(&self, tiles: &Tiles) {
         for (tile, (words, units)) in self.tile_list().zip(tiles) {
             for (index, &word) in words.iter().enumerate() {
                 save_to_memory(tile + 4 + index as u32 * 4, word);
@@ -260,7 +261,7 @@ impl World {
 
     /// New contents for every entity, tile and owner list. A `flat` world has level tiles with little on them, so that
     /// elevation edits spread.
-    fn randomize(&mut self, rng: &mut Rng, flat: bool) {
+    pub(super) fn randomize(&mut self, rng: &mut Rng, flat: bool) {
         let (width, height) = (self.width, self.height);
         for index in 0..ENTITY_COUNT {
             let entity = &mut self.entities.entities[index as usize];
@@ -323,16 +324,16 @@ impl World {
         }
     }
 
-    fn new_records(&self) {
+    pub(super) fn new_records(&self) {
         new_terrain_tree(self.map() + 0x3c, 0);
         new_terrain_tree(self.map() + 0x4c, 0);
     }
 
-    fn records(&self) -> (TerrainTree, TerrainTree) {
+    pub(super) fn records(&self) -> (TerrainTree, TerrainTree) {
         (terrain_tree(self.map() + 0x3c), terrain_tree(self.map() + 0x4c))
     }
 
-    fn free_records(&self) {
+    pub(super) fn free_records(&self) {
         rb_tree_destroy(self.map() + 0x3c, TERRAIN_NODE_SIZE);
         rb_tree_destroy(self.map() + 0x4c, TERRAIN_NODE_SIZE);
     }
@@ -406,7 +407,7 @@ fn restore_terrain(pole: Pole, map: u32, pending: bool) {
     let this = map as *const u32;
     match pole {
         Pole::Port => elevation::restore_terrain(map, pending),
-        Pole::Vanilla => unsafe { RESTORE_TERRAIN.vanilla()(this, pending) },
+        Pole::Vanilla => real_painting(|| unsafe { RESTORE_TERRAIN.vanilla()(this, pending) }),
         Pole::Hooked => unsafe { RESTORE_TERRAIN.hooked()(this, pending) },
     }
 }
@@ -554,14 +555,14 @@ fn cells(checks: &mut Checks) {
 }
 
 /// A terrain manager listing [`TERRAINS`] infos, the last two of them water, with a tile image update in its vtable.
-struct TerrainManager {
+pub(super) struct TerrainManager {
     manager: Vec<u32>,
     _infos: Vec<u32>,
     _vtable: Box<[u32; 0x200 / 4]>,
 }
 
 impl TerrainManager {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut infos = vec![0u32; (TERRAINS * 0x30 / 4) as usize];
         for (index, info) in infos.chunks_mut(0x30 / 4).enumerate() {
             info[0x4 / 4] = index as u32;
@@ -577,7 +578,7 @@ impl TerrainManager {
         TerrainManager { manager: fields, _infos: infos, _vtable: table }
     }
 
-    fn address(&self) -> u32 {
+    pub(super) fn address(&self) -> u32 {
         self.manager.as_ptr() as u32
     }
 }
@@ -808,9 +809,9 @@ fn placement(entity: u32) -> Placement {
 type Changes = Vec<(usize, [u32; TILE_WORDS])>;
 
 /// The live map as it was, so that every pole starts from it.
-struct LiveMap {
-    map: u32,
-    tiles: Vec<u32>,
+pub(super) struct LiveMap {
+    pub(super) map: u32,
+    pub(super) tiles: Vec<u32>,
     words: Vec<[u32; TILE_WORDS]>,
     /// The map's words from the selection at `+0x1c` to the terraforming costs.
     header: [u32; 17],
@@ -819,7 +820,7 @@ struct LiveMap {
 }
 
 impl LiveMap {
-    fn save(map: u32, tiles: Vec<u32>) -> Self {
+    pub(super) fn save(map: u32, tiles: Vec<u32>) -> Self {
         let words = tiles.iter().map(|&tile| get_from_memory(tile)).collect();
         let mut entities: Vec<u32> = tiles
             .iter()
@@ -832,7 +833,7 @@ impl LiveMap {
         LiveMap { map, tiles, words, header: get_from_memory(map + 0x1c), entities, order_flag: get_from_memory(order_flag()) }
     }
 
-    fn restore_tiles(&self) {
+    pub(super) fn restore_tiles(&self) {
         for (&tile, words) in self.tiles.iter().zip(&self.words) {
             if get_from_memory::<[u32; TILE_WORDS]>(tile) != *words {
                 save_to_memory(tile, *words);
@@ -844,7 +845,7 @@ impl LiveMap {
         }
     }
 
-    fn changes(&self) -> Changes {
+    pub(super) fn changes(&self) -> Changes {
         self.tiles
             .iter()
             .zip(&self.words)
@@ -856,28 +857,28 @@ impl LiveMap {
             .collect()
     }
 
-    fn moved_entities(&self) -> Vec<(u32, Placement)> {
+    pub(super) fn moved_entities(&self) -> Vec<(u32, Placement)> {
         self.entities.iter().filter(|&&(entity, before)| placement(entity) != before).map(|&(entity, _)| (entity, placement(entity))).collect()
     }
 
     /// Gives the map empty terrain records of its own.
-    fn new_records(&self) {
+    pub(super) fn new_records(&self) {
         new_terrain_tree(self.map + 0x3c, 0);
         new_list(self.map + 0x48, &[]);
         new_terrain_tree(self.map + 0x4c, 0);
     }
 
-    fn free_records(&self) {
+    pub(super) fn free_records(&self) {
         rb_tree_destroy(self.map + 0x3c, TERRAIN_NODE_SIZE);
         vanilla_list::destroy(self.map + 0x48, WORD_NODE_SIZE);
         rb_tree_destroy(self.map + 0x4c, TERRAIN_NODE_SIZE);
     }
 
-    fn records(&self) -> (TerrainTree, TerrainTree) {
+    pub(super) fn records(&self) -> (TerrainTree, TerrainTree) {
         (terrain_tree(self.map + 0x3c), terrain_tree(self.map + 0x4c))
     }
 
-    fn put_back(&self) {
+    pub(super) fn put_back(&self) {
         self.restore_tiles();
         save_to_memory(self.map + 0x1c, self.header);
         save_to_memory(order_flag(), self.order_flag);

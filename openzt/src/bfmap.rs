@@ -36,7 +36,8 @@
 //! `+0x94` footprint, `+0x154` tank-step test, `+0x160` edge cost, `+0x18c` can-ignore-blocking, `+0x1ac` diagonal-ok;
 //! on an occupant `+0xb8` is-walkable-by and `+0xe4` height.
 //!
-//! The per-tile unit lists and occupant slots are written by [`occupancy`], and elevations are edited by [`elevation`].
+//! The per-tile unit lists and occupant slots are written by [`occupancy`], elevations are edited by [`elevation`] and
+//! terrain is painted by [`painting`].
 //!
 //! ## Differences from vanilla
 //! Vanilla reads an occupant slot of a null tile (a neighbour of an edge tile that is off the map) and faults; the port
@@ -46,6 +47,7 @@
 
 pub(crate) mod elevation;
 pub(crate) mod occupancy;
+pub(crate) mod painting;
 
 use std::ffi::c_void;
 
@@ -881,20 +883,28 @@ pub(crate) fn clear_saved_path(map: u32, tile: u32) {
     }
 }
 
-/// Where the info of terrain type `terrain` keeps its cost (an `f32`), or `0` for a type the terrain manager does not
+/// The info of terrain type `terrain` in the terrain manager at `manager`, or `0` for no manager or a type it does not
 /// list.
-fn terrain_type_cost(terrain: u8) -> u32 {
-    let manager: u32 = get_from_memory(base() + TERRAIN_MGR_RVA);
+fn terrain_type_info(manager: u32, terrain: u32) -> u32 {
     if manager == 0 {
         return 0;
     }
     let begin: u32 = get_from_memory(manager + TERRAIN_TYPES_BEGIN);
     let end: u32 = get_from_memory(manager + TERRAIN_TYPES_END);
     let count = (end.wrapping_sub(begin) as i32 / TERRAIN_TYPE_SIZE as i32) as u32;
-    if u32::from(terrain) >= count {
+    if terrain >= count {
         return 0;
     }
-    begin + u32::from(terrain) * TERRAIN_TYPE_SIZE + TERRAIN_TYPE_COST
+    begin + terrain * TERRAIN_TYPE_SIZE
+}
+
+/// Where the info of terrain type `terrain` keeps its cost (an `f32`), or `0` for a type the terrain manager does not
+/// list.
+fn terrain_type_cost(terrain: u8) -> u32 {
+    match terrain_type_info(get_from_memory(base() + TERRAIN_MGR_RVA), u32::from(terrain)) {
+        0 => 0,
+        info => info + TERRAIN_TYPE_COST,
+    }
 }
 
 /// Adds `steps` elevation steps at the map's cost per step to its terraforming cost, then the `f32` at `type_cost` when
@@ -1277,6 +1287,7 @@ pub fn init() {
     }
     occupancy::init();
     elevation::init();
+    painting::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]
@@ -1289,6 +1300,7 @@ pub(crate) mod live_support {
         status.extend(super::map_detours::status());
         status.extend(super::occupancy::detour_status());
         status.extend(super::elevation::detour_status());
+        status.extend(super::painting::detour_status());
         status
     }
 }
