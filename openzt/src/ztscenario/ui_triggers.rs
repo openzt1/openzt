@@ -26,7 +26,6 @@ use std::{
 use openzt_detour::{
     generated::{
         standalone::CHECK_TRIGGER_ELE,
-        uiradioset::SELECT_BUTTON,
         ztui_scenario::{GRAY_OUT_ELEMENT, HIDE_ELEMENT},
     },
     FunctionDef,
@@ -251,12 +250,12 @@ pub(crate) unsafe fn handle_ele_disable(element: u32) {
     let replacement = ui_leaves::validate_selected_button(radio_set, element, true);
     if replacement != 0 {
         unsafe {
-            SELECT_BUTTON.hooked()(radio_set as *const u32, replacement as *const i32);
+            ui_leaves::select_radio_button(radio_set, replacement);
             virtual_method::<unsafe extern "thiscall" fn(u32)>(replacement, element_slot::ON_SELECT_A)(replacement);
             virtual_method::<unsafe extern "thiscall" fn(u32)>(replacement, element_slot::ON_SELECT_B)(replacement);
         }
     } else {
-        unsafe { SELECT_BUTTON.hooked()(radio_set as *const u32, std::ptr::null()) };
+        ui_leaves::select_radio_button(radio_set, 0);
     }
 }
 

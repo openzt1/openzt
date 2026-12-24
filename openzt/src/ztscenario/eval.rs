@@ -34,7 +34,6 @@
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     standalone::CHECK_TRIGGER_ELE,
-    uilistbox::GET_ITEM_STRING,
     ztscenariosimplegoal::EVAL06,
 };
 
@@ -42,6 +41,7 @@ use super::{eval_show_income, eval_show_tricks, goals::simple_offsets, goals::KE
 use crate::{
     globals::{get_module_base, globals},
     ztanimaltype_config,
+    ui_leaves,
     util::{ftol_low32, get_from_memory, ref_from_memory, virtual_method},
     vanilla_list,
     vanilla_string::{object_bytes, VanillaString},
@@ -471,8 +471,8 @@ pub(crate) fn eval11(goal: u32) -> u32 {
     if length <= 0 {
         return NOT_SELECTED;
     }
-    let item = VanillaString::new("");
-    let found = unsafe { GET_ITEM_STRING.hooked()(element as *const u32, selection as i32, item.as_ptr()) };
+    let mut item = VanillaString::new("");
+    let found = ui_leaves::list_box_item_string(element, selection as i32, std::ptr::from_mut(&mut item) as u32);
     if !found {
         return NOT_SELECTED;
     }

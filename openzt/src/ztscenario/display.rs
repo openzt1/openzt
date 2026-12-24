@@ -37,7 +37,6 @@ use std::{
 };
 
 use openzt_detour::generated::{
-    bfuimgr::{HIDE_PERSISTENT_TEXT},
     uilistbox::ADD_STRING_2,
     ztscenariogoal::{MULTI_TRIGGER, RESTORE_UI, SET_ICONS},
     ztscenariosimplegoal::TRIGGER,
@@ -250,10 +249,8 @@ pub(crate) unsafe fn restore_ui() {
     if was_installed {
         ui_leaves::remove_global_trigger(module_address(CALLBACK_MGR_RVA), GLOBAL_TRIGGER_FUNCTION);
     }
-    unsafe {
-        HIDE_PERSISTENT_TEXT.hooked()(ui as *const u32, 1);
-        crate::ztui_panels::set_can_sell(1);
-    }
+    ui_leaves::hide_persistent_text(ui, true);
+    crate::ztui_panels::set_can_sell(1);
 }
 
 /// `ZTScenarioGoal::multiTrigger(config, section, key)` (`0x591375`): for every entry of the `key` list in `section`, builds a goal

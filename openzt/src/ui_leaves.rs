@@ -8,6 +8,9 @@
 //! - `UIRadioSet::validateSelectedButton` (`0x004179de`, a `uibutton` entry in `generated.rs`) and the list `std::find`
 //!   it calls (`0x0041796a`)
 //! - `ZTUI::multianimal::forceUpdate` (`0x00418c35`)
+//! - `UIRadioSet::selectButton` (`0x004438fb`)
+//! - `BFUIMgr::hidePersistentText` (`0x004b28df`)
+//! - `UIListBox::getItemString` (`0x004f05b2`) and `UIListBoxItem::getString` (`0x004f0571`)
 //!
 //! Every UI element class inherits `enable` and `disable` unchanged (vtable slots `+0x68` and `+0x6c`), so calling them
 //! directly is what vanilla's virtual dispatch does.
@@ -16,12 +19,14 @@ use std::ffi::c_void;
 
 use openzt_detour::{
     generated::{
+        bfuimgr::HIDE_PERSISTENT_TEXT,
         uibutton::VALIDATE_SELECTED_BUTTON,
         uicallbackmgr::{ADD_GLOBAL_TRIGGER, REMOVE_GLOBAL_TRIGGER},
         uielement::{DIRTY, DISABLE, ENABLE, SET_FLAG},
-        uilistbox::{CLEAR as LIST_BOX_CLEAR, GET_ITEM},
+        uilistbox::{CLEAR as LIST_BOX_CLEAR, GET_ITEM, GET_ITEM_STRING},
+        uiradioset::SELECT_BUTTON,
         uiscrollbar::RECALC_THUMB_POSITION,
-        uilistboxitem::DISABLE as LIST_BOX_ITEM_DISABLE,
+        uilistboxitem::{DISABLE as LIST_BOX_ITEM_DISABLE, GET_STRING},
         ztui_multianimal::FORCE_UPDATE,
     },
     FunctionDef,
@@ -31,9 +36,10 @@ use tracing::error;
 
 use crate::{
     globals::get_module_base,
-    util::{get_from_memory, save_to_memory, virtual_method},
+    util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     vanilla_list,
     vanilla_rbtree::rb_int_map_find,
+    vanilla_string,
 };
 
 /// `msvc_std::find_list4` (`0x0041796a`), `std::find` over a list of 4-byte values. It returns `out` in `EAX`, which the
@@ -84,6 +90,24 @@ const INFO_IMAGES_RVA: u32 = 0x0024_20f8;
 const RADIO_SET_BUTTONS_OFFSET: u32 = 0xb8;
 /// Set while the multi-animal panel has to redraw.
 pub(crate) const MULTIANIMAL_DIRTY_RVA: u32 = 0x0023_9470;
+
+/// The selected button of a `UIRadioSet`, and the two slots `selectButton` runs on every other button.
+const RADIO_SET_SELECTED_OFFSET: u32 = 0xc0;
+const BUTTON_VT_DESELECT_A: u32 = 0x54;
+const BUTTON_VT_DESELECT_B: u32 = 0xa8;
+
+/// `BFUIMgr` persistent text: the element showing it, a word cleared with the text and the text (a `std::string`).
+const PERSISTENT_TEXT_ELEMENT: u32 = 0x144;
+const PERSISTENT_TEXT_WORD: u32 = 0x148;
+const PERSISTENT_TEXT: u32 = 0x14c;
+/// The NUL-terminated string the persistent text is reset to.
+const EMPTY_TEXT_RVA: u32 = 0x0023_8084;
+
+/// A part of a list box item: its id byte and its text (a `std::string`).
+const ITEM_PART_ID: u32 = 0x8;
+const ITEM_PART_TEXT: u32 = 0xc;
+/// The part `getItemString` reads.
+const ITEM_TEXT_PART: u32 = 1;
 
 /// `ZTUI::multianimal::forceUpdate`.
 pub(crate) fn force_multianimal_update() {
@@ -273,6 +297,66 @@ pub(crate) fn validate_selected_button(radio_set: u32, button: u32, allow_hidden
     candidate
 }
 
+/// `UIRadioSet::selectButton`: records `button` as the selection and deselects every other button of the set.
+///
+/// Vanilla dereferences a null list entry; the port skips it.
+pub(crate) fn select_radio_button(radio_set: u32, button: u32) {
+    save_to_memory(radio_set + RADIO_SET_SELECTED_OFFSET, button);
+    let mut node: u32 = get_from_memory(get_from_memory::<u32>(radio_set + RADIO_SET_BUTTONS_OFFSET));
+    while node != get_from_memory::<u32>(radio_set + RADIO_SET_BUTTONS_OFFSET) {
+        let other = vanilla_list::value(node);
+        if other != button && other != 0 {
+            for slot in [BUTTON_VT_DESELECT_A, BUTTON_VT_DESELECT_B] {
+                let deselect: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(other, slot) };
+                unsafe { deselect(other) };
+            }
+        }
+        node = get_from_memory(node);
+    }
+}
+
+/// `BFUIMgr::hidePersistentText`: empties the text when `clear_text`, then hides and forgets the element showing it.
+pub(crate) fn hide_persistent_text(ui_mgr: u32, clear_text: bool) {
+    if clear_text {
+        save_to_memory(ui_mgr + PERSISTENT_TEXT_WORD, 0u32);
+        let empty = get_module_base("zoo.exe") as u32 + EMPTY_TEXT_RVA;
+        let length = vanilla_string::c_string_bytes(empty).len() as u32;
+        vanilla_string::assign_range(ui_mgr + PERSISTENT_TEXT, empty, empty + length);
+    }
+    let element: u32 = get_from_memory(ui_mgr + PERSISTENT_TEXT_ELEMENT);
+    if element != 0 {
+        hide_element(element);
+        save_to_memory(ui_mgr + PERSISTENT_TEXT_ELEMENT, 0u32);
+    }
+}
+
+/// `UIListBoxItem::getString`: the address of the text of the item's last part with id `part`, else of its first part.
+///
+/// An item with no parts answers from the list's sentinel, as vanilla does.
+pub(crate) fn list_box_item_part_text(item: u32, part: u32) -> u32 {
+    let parts: u32 = get_from_memory(item + ITEM_PARTS_OFFSET);
+    let mut found = vanilla_list::value(get_from_memory(parts));
+    for candidate in vanilla_list::nodes(parts).map(vanilla_list::value) {
+        if u32::from(get_from_memory::<u8>(candidate + ITEM_PART_ID)) == part {
+            found = candidate;
+        }
+    }
+    found.wrapping_add(ITEM_PART_TEXT)
+}
+
+/// `UIListBox::getItemString`: assigns the text of the row at `index` to the `std::string` at `out`. Answers `false`,
+/// leaving `out` alone, for an index outside the list.
+///
+/// Vanilla dereferences a null row; the port answers `false`.
+pub(crate) fn list_box_item_string(list_box: u32, index: i32, out: u32) -> bool {
+    let item = list_box_item(list_box, index);
+    if item == 0 {
+        return false;
+    }
+    vanilla_string::assign(out, list_box_item_part_text(item, ITEM_TEXT_PART));
+    true
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -335,6 +419,26 @@ mod detours {
     #[detour(VALIDATE_SELECTED_BUTTON)]
     unsafe extern "thiscall" fn validate_selected_button_detour(this: *const u32, button: *const i32, allow_hidden: i8) -> *const i32 {
         validate_selected_button(this as u32, button as u32, allow_hidden != 0) as *const i32
+    }
+
+    #[detour(SELECT_BUTTON)]
+    unsafe extern "thiscall" fn select_button_detour(this: *const u32, button: *const i32) {
+        select_radio_button(this as u32, button as u32);
+    }
+
+    #[detour(HIDE_PERSISTENT_TEXT)]
+    unsafe extern "thiscall" fn hide_persistent_text_detour(this: *const u32, clear_text: i32) {
+        hide_persistent_text(this as u32, low_byte_bool(clear_text as u32));
+    }
+
+    #[detour(GET_STRING)]
+    unsafe extern "thiscall" fn get_string_detour(this: *const u32, part: u32) -> *const i32 {
+        list_box_item_part_text(this as u32, part) as *const i32
+    }
+
+    #[detour(GET_ITEM_STRING)]
+    unsafe extern "thiscall" fn get_item_string_detour(this: *const u32, index: i32, out: *const u32) -> bool {
+        list_box_item_string(this as u32, index, out as u32)
     }
 
     #[detour(FIND_LIST4_WITH_RESULT)]

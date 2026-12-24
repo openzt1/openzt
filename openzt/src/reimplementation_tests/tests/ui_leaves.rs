@@ -4,20 +4,28 @@
 //! `dirty` and `std::find` through their detours on every pole, so those two also have cases of their own.
 //!
 //! - `UI_LEAVES_DETOURS_ENABLED`: every detour is installed.
-//! - `UI_LEAVES_FIXTURE`: fake elements with parent chains, list boxes, list box items, a callback manager and radio sets.
-//! - `UI_LEAVES_LIVE`: the live UI's elements (flag changes on each element and its ancestors), list boxes and radio sets.
+//! - `UI_LEAVES_FIXTURE`: fake elements with parent chains, list boxes, list box items and their text parts, a callback
+//!   manager, radio sets and a UI manager's persistent text.
+//! - `UI_LEAVES_LIVE`: the live UI's elements (flag changes on each element and its ancestors), list boxes and their row
+//!   texts, and radio sets (selecting the button already selected).
+//!
+//! Hiding and deselecting draw through vtable slots, so the fixture records those calls and the live test only asserts
+//! control state.
 
 use std::cell::UnsafeCell;
 use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::io::Write;
+use std::sync::Mutex;
 
 use openzt_detour::generated::{
+    bfuimgr::HIDE_PERSISTENT_TEXT,
     uibutton::VALIDATE_SELECTED_BUTTON,
     uicallbackmgr::{ADD_GLOBAL_TRIGGER, REMOVE_GLOBAL_TRIGGER},
     uielement::{DIRTY, DISABLE, ENABLE, SET_FLAG},
-    uilistbox::GET_ITEM,
-    uilistboxitem::DISABLE as LIST_BOX_ITEM_DISABLE,
+    uilistbox::{GET_ITEM, GET_ITEM_STRING},
+    uilistboxitem::{DISABLE as LIST_BOX_ITEM_DISABLE, GET_STRING},
+    uiradioset::SELECT_BUTTON,
     ztui_multianimal::FORCE_UPDATE,
 };
 
@@ -27,6 +35,7 @@ use crate::reimplementation_tests::harness::finish_test;
 use crate::ui_leaves::{self, live_support, FIND_LIST4_WITH_RESULT};
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_list::{self, WORD_NODE_SIZE};
+use crate::vanilla_string::{self, VanillaString};
 
 const MAX_FAILURES: usize = 40;
 const BFUIMGR_RVA: u32 = 0x0023_8de0;
@@ -378,6 +387,194 @@ fn check_radio_set(failures: &mut Vec<String>) {
     }
 }
 
+const RADIO_SET_SELECTED: u32 = 0xc0;
+const HIDE_SLOT: u32 = 0x48;
+const DESELECT_SLOTS: [u32; 2] = [0x54, 0xa8];
+const PERSISTENT_ELEMENT: u32 = 0x144;
+const PERSISTENT_WORD: u32 = 0x148;
+const PERSISTENT_TEXT: u32 = 0x14c;
+const PART_ID: u32 = 0x8;
+const PART_TEXT: u32 = 0xc;
+
+/// The `(slot, object)` of every virtual call the fake vtable received.
+static SLOT_CALLS: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+
+fn record(slot: u32, this: u32) {
+    SLOT_CALLS.lock().unwrap_or_else(|e| e.into_inner()).push((slot, this));
+}
+
+fn take_slot_calls() -> Vec<(u32, u32)> {
+    std::mem::take(&mut *SLOT_CALLS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+unsafe extern "thiscall" fn fake_hide(this: u32) {
+    record(HIDE_SLOT, this);
+}
+
+unsafe extern "thiscall" fn fake_deselect_a(this: u32) {
+    record(DESELECT_SLOTS[0], this);
+}
+
+unsafe extern "thiscall" fn fake_deselect_b(this: u32) {
+    record(DESELECT_SLOTS[1], this);
+}
+
+fn recording_vtable() -> Widget {
+    let vtable = Widget::new();
+    save_to_memory(vtable.addr() + HIDE_SLOT, fake_hide as *const () as usize as u32);
+    save_to_memory(vtable.addr() + DESELECT_SLOTS[0], fake_deselect_a as *const () as usize as u32);
+    save_to_memory(vtable.addr() + DESELECT_SLOTS[1], fake_deselect_b as *const () as usize as u32);
+    vtable
+}
+
+fn select_button(pole: Pole, radio_set: u32, button: u32) {
+    let (this, button_ptr) = (radio_set as *const u32, button as *const i32);
+    match pole {
+        Pole::Vanilla => unsafe { SELECT_BUTTON.vanilla()(this, button_ptr) },
+        Pole::Port => ui_leaves::select_radio_button(radio_set, button),
+        Pole::Hooked => unsafe { SELECT_BUTTON.hooked()(this, button_ptr) },
+    }
+}
+
+fn check_select_button(failures: &mut Vec<String>) {
+    let vtable = recording_vtable();
+    let radio_set = Widget::new();
+    let outsider = Widget::new();
+    for count in 0..=4usize {
+        let buttons: Vec<Widget> = (0..count).map(|_| Widget::new()).collect();
+        for button in &buttons {
+            save_to_memory(button.addr(), vtable.addr());
+        }
+        let mut values: Vec<u32> = buttons.iter().map(Widget::addr).collect();
+        for repeat_first in [false, true] {
+            if repeat_first {
+                values.extend(values.first().copied());
+            }
+            let list = FakeList::new(&values);
+            save_to_memory(radio_set.addr() + RADIO_SET_BUTTONS, list.sentinel());
+            for &selected in values.iter().chain([outsider.addr(), 0].iter()) {
+                let outcomes = poles(|pole| {
+                    save_to_memory(radio_set.addr() + RADIO_SET_SELECTED, 0x1234u32);
+                    take_slot_calls();
+                    select_button(pole, radio_set.addr(), selected);
+                    (get_from_memory::<u32>(radio_set.addr() + RADIO_SET_SELECTED), take_slot_calls())
+                });
+                compare(failures, &format!("selectButton({} entries, {selected:#x})", values.len()), &outcomes);
+            }
+        }
+    }
+}
+
+fn hide_persistent_text(pole: Pole, ui_mgr: u32, clear_text: i32) {
+    match pole {
+        Pole::Vanilla => unsafe { HIDE_PERSISTENT_TEXT.vanilla()(ui_mgr as *const u32, clear_text) },
+        Pole::Port => ui_leaves::hide_persistent_text(ui_mgr, clear_text as u8 != 0),
+        Pole::Hooked => unsafe { HIDE_PERSISTENT_TEXT.hooked()(ui_mgr as *const u32, clear_text) },
+    }
+}
+
+fn check_persistent_text(failures: &mut Vec<String>) {
+    let vtable = recording_vtable();
+    let ui_mgr = Widget::new();
+    let element = Widget::new();
+    save_to_memory(element.addr(), vtable.addr());
+    let string = ui_mgr.addr() + PERSISTENT_TEXT;
+    for text in [&b""[..], b"a", b"a longer persistent text"] {
+        for clear_text in [0, 1, 0x100, 0x101, -1] {
+            for shown in [0, element.addr()] {
+                let outcomes = poles(|pole| {
+                    let first = text.as_ptr() as u32;
+                    vanilla_string::construct_range(string, first, first + text.len() as u32);
+                    let buffer: u32 = get_from_memory(string);
+                    save_to_memory(ui_mgr.addr() + PERSISTENT_ELEMENT, shown);
+                    save_to_memory(ui_mgr.addr() + PERSISTENT_WORD, 0x55u32);
+                    take_slot_calls();
+                    hide_persistent_text(pole, ui_mgr.addr(), clear_text);
+                    let [begin, end, capacity_end]: [u32; 3] = get_from_memory(string);
+                    let outcome = (
+                        (begin == buffer, end.wrapping_sub(begin), capacity_end.wrapping_sub(begin)),
+                        vanilla_string::object_bytes(string),
+                        get_from_memory::<u8>(end),
+                        get_from_memory::<u32>(ui_mgr.addr() + PERSISTENT_ELEMENT),
+                        get_from_memory::<u32>(ui_mgr.addr() + PERSISTENT_WORD),
+                        take_slot_calls(),
+                    );
+                    vanilla_string::free_buffer(string);
+                    outcome
+                });
+                compare(failures, &format!("hidePersistentText({} bytes, {clear_text:#x}, shown {shown:#x})", text.len()), &outcomes);
+            }
+        }
+    }
+}
+
+fn part_text(pole: Pole, item: u32, part: u32) -> u32 {
+    match pole {
+        Pole::Vanilla => (unsafe { GET_STRING.vanilla()(item as *const u32, part) }) as u32,
+        Pole::Port => ui_leaves::list_box_item_part_text(item, part),
+        Pole::Hooked => (unsafe { GET_STRING.hooked()(item as *const u32, part) }) as u32,
+    }
+}
+
+/// The result of reading the row at `index` into a string holding `initial`: the answer, the text, the buffer size and the
+/// byte after the text.
+fn item_string(pole: Pole, list_box: u32, index: i32, initial: &[u8]) -> (bool, Vec<u8>, u32, u8) {
+    let mut out = VanillaString::from_bytes(initial);
+    let address = std::ptr::from_mut(&mut out) as u32;
+    let found = match pole {
+        Pole::Vanilla => unsafe { GET_ITEM_STRING.vanilla()(list_box as *const u32, index, address as *const u32) },
+        Pole::Port => ui_leaves::list_box_item_string(list_box, index, address),
+        Pole::Hooked => unsafe { GET_ITEM_STRING.hooked()(list_box as *const u32, index, address as *const u32) },
+    };
+    let [begin, end, capacity_end] = out.words();
+    (found, out.bytes(), capacity_end.wrapping_sub(begin), get_from_memory(end))
+}
+
+fn check_item_strings(failures: &mut Vec<String>) {
+    let id_sets: [&[u8]; 7] = [&[], &[1], &[0], &[0, 1], &[1, 0, 1, 2], &[2, 0], &[0, 2, 1]];
+    let texts: [&str; 4] = ["", "row", "a row with a much longer text than the others", "x"];
+    let mut items = Vec::new();
+    let mut fixtures = Vec::new();
+    for (row, ids) in id_sets.iter().enumerate() {
+        let parts: Vec<Widget> = ids.iter().map(|_| Widget::new()).collect();
+        for (n, (part, &id)) in parts.iter().zip(ids.iter()).enumerate() {
+            save_to_memory(part.addr() + PART_ID, id);
+            let text = texts[(row + n) % texts.len()].as_bytes();
+            let first = text.as_ptr() as u32;
+            vanilla_string::construct_range(part.addr() + PART_TEXT, first, first + text.len() as u32);
+        }
+        let list = FakeList::new(&parts.iter().map(Widget::addr).collect::<Vec<_>>());
+        let item = Widget::new();
+        save_to_memory(item.addr() + ITEM_PARTS, list.sentinel());
+        for part in [0, 1, 2, 3, 0x101, u32::MAX] {
+            let outcomes = poles(|pole| part_text(pole, item.addr(), part));
+            compare(failures, &format!("UIListBoxItem::getString(ids {ids:?}, {part:#x})"), &outcomes);
+        }
+        // A row with no parts has no text to assign.
+        if !ids.is_empty() {
+            items.push(item.addr());
+        }
+        fixtures.push((item, parts, list));
+    }
+
+    let list_box = Widget::new();
+    for count in [0, 1, items.len()] {
+        let list = FakeList::new(&items[..count]);
+        save_to_memory(list_box.addr() + LIST_BOX_ITEMS, list.sentinel());
+        for index in (-2..count as i32 + 2).chain([i32::MIN, i32::MAX]) {
+            for initial in [&b""[..], b"ab", b"an initial string longer than every row's text, to be cut short"] {
+                let outcomes = poles(|pole| item_string(pole, list_box.addr(), index, initial));
+                compare(failures, &format!("getItemString({count} rows, {index}, {} bytes)", initial.len()), &outcomes);
+            }
+        }
+    }
+    for (_, parts, _) in &fixtures {
+        for part in parts {
+            vanilla_string::free_buffer(part.addr() + PART_TEXT);
+        }
+    }
+}
+
 pub(crate) fn run_ui_leaves_fixture_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "UI_LEAVES_FIXTURE";
     let mut failures = Vec::new();
@@ -389,6 +586,9 @@ pub(crate) fn run_ui_leaves_fixture_test(failure_log: &mut Option<std::fs::File>
     check_global_triggers(&mut failures, &mut rng);
     check_find(&mut failures);
     check_radio_set(&mut failures);
+    check_select_button(&mut failures);
+    check_persistent_text(&mut failures);
+    check_item_strings(&mut failures);
     finish_test(test_name, failures, failure_log)
 }
 
@@ -449,6 +649,25 @@ fn check_live_flags(failures: &mut Vec<String>, element: u32) {
     restore();
 }
 
+/// Selects the button the set already has selected and compares every button's flags, which are put back afterwards.
+fn check_live_selection(failures: &mut Vec<String>, radio_set: u32) {
+    let selected: u32 = get_from_memory(radio_set + RADIO_SET_SELECTED);
+    let buttons: Vec<u32> = vanilla_list::nodes(get_from_memory(radio_set + RADIO_SET_BUTTONS)).map(vanilla_list::value).filter(|&button| button != 0).collect();
+    let saved: Vec<u32> = buttons.iter().map(|&button| get_from_memory(button + FLAGS)).collect();
+    let outcomes = poles(|pole| {
+        for (&button, &flags) in buttons.iter().zip(&saved) {
+            save_to_memory(button + FLAGS, flags);
+        }
+        select_button(pole, radio_set, selected);
+        let flags: Vec<u32> = buttons.iter().map(|&button| get_from_memory(button + FLAGS)).collect();
+        (get_from_memory::<u32>(radio_set + RADIO_SET_SELECTED), flags)
+    });
+    compare(failures, &format!("selectButton(live {radio_set:#x}, {selected:#x})"), &outcomes);
+    for (&button, &flags) in buttons.iter().zip(&saved) {
+        save_to_memory(button + FLAGS, flags);
+    }
+}
+
 pub(crate) fn run_ui_leaves_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "UI_LEAVES_LIVE";
     let mut failures = Vec::new();
@@ -469,6 +688,10 @@ pub(crate) fn run_ui_leaves_live_test(failure_log: &mut Option<std::fs::File>) -
         let count = vanilla_list::nodes(get_from_memory(list_box + LIST_BOX_ITEMS)).count() as i32;
         items += count;
         check_list_box_indices(&mut failures, list_box, &format!("live {list_box:#x}"), count);
+        for index in -1..=count {
+            let outcomes = poles(|pole| item_string(pole, list_box, index, b"initial"));
+            compare(&mut failures, &format!("getItemString(live {list_box:#x}, {index})"), &outcomes);
+        }
     }
 
     let mut radio_sets = 0;
@@ -482,6 +705,7 @@ pub(crate) fn run_ui_leaves_live_test(failure_log: &mut Option<std::fs::File>) -
             let outcomes = poles(|pole| validate_button(pole, radio_set, button, allow_hidden));
             compare(&mut failures, &format!("validateSelectedButton(live {radio_set:#x}, {button:#x}, {allow_hidden})"), &outcomes);
         }
+        check_live_selection(&mut failures, radio_set);
     }
     if radio_sets == 0 {
         failures.push("no live radio buttons".to_string());
