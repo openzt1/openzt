@@ -22,6 +22,7 @@
 use crate::bfentitytype::{ZTGuestType, ZTGuideType, ZTHelicopterType, ZTKeeperType, ZTMaintType, ZTStaffType};
 use crate::bfunittype::CLASS_TAG_RVA;
 use crate::globals::{get_module_base, globals};
+use crate::reimplementation_tests::alloc_poison;
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
 use crate::util::{get_from_memory, ref_from_memory, ZTString};
 use crate::vanilla_string::object_bytes;
@@ -412,8 +413,8 @@ fn written_entity_words(class: TypeClass, ty: u32) -> Vec<WrittenWord> {
     written
 }
 
-/// `ZTUNITTYPES_CREATE_ENTITY_LIVE`: `createEntity` of each class, real against the port, over the live zoo's types. Every
-/// byte the entity constructor writes is compared (a word that holds a pool pointer must be a heap pointer in both), then
+/// `ZTUNITTYPES_CREATE_ENTITY_LIVE`: `createEntity` of each class, real against the port, over the live zoo's types. Both
+/// allocations must have the class's entity size, every byte the entity constructor writes is compared (a word that holds a pool pointer must be a heap pointer in both), then
 /// both entities are destroyed through the class's destructor. The helicopter's constructor registers a shadow, so the
 /// world's shadow count must move identically and return to where it started.
 pub(crate) fn run_ztunittypes_create_entity_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -427,8 +428,13 @@ pub(crate) fn run_ztunittypes_create_entity_live_test(failure_log: &mut Option<s
         for ty in create_entity_subjects(class) {
             let label = format!("{class:?} type {ty:#x}");
             let shadows_before = (class == TypeClass::Helicopter).then(crate::zthelicopter::live_support::shadow_count);
-            let real = real_create_entity(class, ty);
-            let port = hooked_create_entity(class, ty);
+            let size = class.entity_size();
+            alloc_poison::set_poison(true);
+            let (real, real_size) = alloc_poison::make_with_first_size(size, || real_create_entity(class, ty), |entity| destroy_entity(class, entity));
+            let (port, port_size) = alloc_poison::make_with_first_size(size, || hooked_create_entity(class, ty), |entity| destroy_entity(class, entity));
+            alloc_poison::set_poison(false);
+            expect(&mut failures, &format!("{label}: real allocation size"), real_size, size);
+            expect(&mut failures, &format!("{label}: port allocation size"), port_size, size);
             if real == 0 || port == 0 || real == port {
                 fail(&mut failures, format!("{label}: real={real:#x} port={port:#x}"));
                 continue;

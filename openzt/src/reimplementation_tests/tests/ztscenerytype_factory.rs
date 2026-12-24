@@ -39,6 +39,7 @@ use super::bfentitytype_lifecycle::{c_string, string_state, word, NAME_CASES};
 use super::ztanimaltype::{expect, fail};
 use crate::bfentity::ENTITY_TYPE;
 use crate::globals::{get_module_base, globals};
+use crate::reimplementation_tests::alloc_poison;
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
 use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
 use crate::util::{get_from_memory, save_to_memory};
@@ -496,6 +497,15 @@ pub(crate) fn run_ztscenerytype_live_create_entity_test(failure_log: &mut Option
                     Kind::Building => crate::ztscenerytype::building_create_entity(entity_type),
                 }
             };
+            alloc_poison::set_poison(true);
+            for (pole, make) in [("real", &make_real as &dyn Fn() -> u32), ("port", &make_port), ("direct", &make_direct)] {
+                let (entity, allocated) = alloc_poison::make_with_first_size(size, make, |entity| destroy_entity(kind, entity));
+                expect(&mut failures, &format!("{label}: {pole} allocation size"), allocated, size);
+                if entity != 0 {
+                    destroy_entity(kind, entity);
+                }
+            }
+            alloc_poison::set_poison(false);
             let poisoned = |make: &dyn Fn() -> u32| create_over_poison(kind, size, make);
             let (real_first, real_second, port, direct) = (poisoned(&make_real), poisoned(&make_real), poisoned(&make_port), poisoned(&make_direct));
             if [real_first, real_second, port, direct].contains(&0) {

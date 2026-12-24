@@ -35,7 +35,6 @@ const VTABLE_CREATE_ENTITY: u32 = 0x5c;
 const OVERLAY_CREATE_ENTITY_RVA: u32 = 0x0022_4270;
 const AMBIENT_CREATE_ENTITY_RVA: u32 = 0x000f_c358;
 const AMBIENTS: u32 = 0x15c;
-const SIZE_PROBE_ATTEMPTS: u32 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Factory {
@@ -108,20 +107,8 @@ impl Factory {
     }
 }
 
-/// Runs `make` and answers the entity with the size of the first allocation it made. Another thread allocating in the same
-/// window can take the size slot, so a mismatch is retried before it is believed.
-fn build(factory: Factory, make: &dyn Fn() -> u32) -> (u32, u32) {
-    let mut result = (0, 0);
-    for _ in 0..SIZE_PROBE_ATTEMPTS {
-        alloc_poison::take_first_size();
-        let entity = make();
-        result = (entity, alloc_poison::take_first_size());
-        if entity == 0 || result.1 == factory.size() {
-            break;
-        }
-        factory.destroy(entity);
-    }
-    result
+fn build(factory: Factory, make: impl Fn() -> u32) -> (u32, u32) {
+    alloc_poison::make_with_first_size(factory.size(), make, |entity| factory.destroy(entity))
 }
 
 /// Every pole of `factory` on `entity_type` (the vtable slot only when the type's own slot is that factory), over poisoned
@@ -130,15 +117,15 @@ fn build(factory: Factory, make: &dyn Fn() -> u32) -> (u32, u32) {
 fn check_factory(failures: &mut Vec<String>, label: &str, factory: Factory, entity_type: u32) -> u32 {
     alloc_poison::set_poison(true);
     let mut poles: Vec<(&str, (u32, u32))> = vec![
-        ("real", build(factory, &|| factory.real(entity_type))),
-        ("second real", build(factory, &|| factory.real(entity_type))),
-        ("hooked", build(factory, &|| factory.hooked(entity_type))),
-        ("direct", build(factory, &|| factory.direct(entity_type))),
+        ("real", build(factory, || factory.real(entity_type))),
+        ("second real", build(factory, || factory.real(entity_type))),
+        ("hooked", build(factory, || factory.hooked(entity_type))),
+        ("direct", build(factory, || factory.direct(entity_type))),
     ];
     // An ambient type's own slot is the ambient factory, so it is the overlay body's pole only for an overlay type.
     let slot: u32 = get_from_memory(get_from_memory::<u32>(entity_type) + VTABLE_CREATE_ENTITY);
     if slot == get_module_base("zoo.exe") as u32 + factory.slot_rva() {
-        poles.push(("vtable slot", build(factory, &|| factory.through_vtable(entity_type))));
+        poles.push(("vtable slot", build(factory, || factory.through_vtable(entity_type))));
     }
     alloc_poison::set_poison(false);
 

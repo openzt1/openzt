@@ -1075,7 +1075,6 @@ pub(crate) fn run_ztscenerysubtypes_behaviour_live_test(failure_log: &mut Option
 const VTABLE_CREATE_ENTITY: u32 = 0x5c;
 /// An entity's vtable slot `+0x18`: the deleting destructor, taking the delete flag.
 const ENTITY_VTABLE_DELETING_DESTRUCTOR: u32 = 0x18;
-const SIZE_PROBE_ATTEMPTS: u32 = 3;
 
 impl Class {
     /// The instance class this type class builds: its vtable and size.
@@ -1161,20 +1160,8 @@ fn destroy_entity(entity: u32) {
     unsafe { destroy(entity, 1) };
 }
 
-/// Runs `make` and answers the entity with the size of the first allocation it made. Another thread allocating in the same
-/// window can take the size slot, so a mismatch is retried before it is believed.
-fn build_entity(size: u32, make: &dyn Fn() -> u32) -> (u32, u32) {
-    let mut result = (0, 0);
-    for _ in 0..SIZE_PROBE_ATTEMPTS {
-        alloc_poison::take_first_size();
-        let entity = make();
-        result = (entity, alloc_poison::take_first_size());
-        if entity == 0 || result.1 == size {
-            break;
-        }
-        destroy_entity(entity);
-    }
-    result
+fn build_entity(size: u32, make: impl Fn() -> u32) -> (u32, u32) {
+    alloc_poison::make_with_first_size(size, make, destroy_entity)
 }
 
 /// Every pole of the class's factory on `entity_type`, over poisoned allocations: two real entities (a word that differs
@@ -1187,11 +1174,11 @@ fn check_create_entity(failures: &mut Vec<String>, label: &str, class: Class, en
 
     alloc_poison::set_poison(true);
     let poles: Vec<(&str, (u32, u32))> = vec![
-        ("real", build_entity(size, &|| class.real_create_entity(entity_type))),
-        ("second real", build_entity(size, &|| class.real_create_entity(entity_type))),
-        ("hooked", build_entity(size, &|| class.hooked_create_entity(entity_type))),
-        ("direct", build_entity(size, &|| class.direct_create_entity(entity_type))),
-        ("vtable slot", build_entity(size, &|| vtable_create_entity(entity_type))),
+        ("real", build_entity(size, || class.real_create_entity(entity_type))),
+        ("second real", build_entity(size, || class.real_create_entity(entity_type))),
+        ("hooked", build_entity(size, || class.hooked_create_entity(entity_type))),
+        ("direct", build_entity(size, || class.direct_create_entity(entity_type))),
+        ("vtable slot", build_entity(size, || vtable_create_entity(entity_type))),
     ];
     alloc_poison::set_poison(false);
 

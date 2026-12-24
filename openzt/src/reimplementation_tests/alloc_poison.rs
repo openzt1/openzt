@@ -47,3 +47,21 @@ pub(crate) fn set_poison(on: bool) {
 pub(crate) fn take_first_size() -> u32 {
     FIRST_SIZE.swap(0, Ordering::SeqCst)
 }
+
+const SIZE_PROBE_ATTEMPTS: u32 = 3;
+
+/// Runs `make` and answers its object with the size of the first allocation it made, which the caller compares against
+/// `size`. Another thread allocating in the same window can take the size slot, so a mismatch is destroyed and retried.
+pub(crate) fn make_with_first_size(size: u32, make: impl Fn() -> u32, destroy: impl Fn(u32)) -> (u32, u32) {
+    let mut result = (0, 0);
+    for attempt in 1..=SIZE_PROBE_ATTEMPTS {
+        take_first_size();
+        let object = make();
+        result = (object, take_first_size());
+        if object == 0 || result.1 == size || attempt == SIZE_PROBE_ATTEMPTS {
+            break;
+        }
+        destroy(object);
+    }
+    result
+}
