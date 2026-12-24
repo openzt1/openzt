@@ -1,4 +1,4 @@
-//! `BFScenarioMgr`: the scenario manager's tick, goal list, save and load, scenario loading and the scenario tree.
+//! `BFScenarioMgr`: the scenario manager's construction, tick, goal list, save and load, scenario loading and the scenario tree.
 //!
 //! `ZTScenarioMgr` (the global `GLOBAL_ZTScenarioMgr`) extends `BFScenarioMgr` and overrides `beginScenario`,
 //! `resumeScenario`, `endScenario` and `prepareScenario`; everything else here is shared. The manager's layout is
@@ -14,12 +14,15 @@
 //! | `+0x34` | `vector<goal*>` |
 //! | `+0x40` | `vector<BFConfigFile>` of the `extragoals` files |
 //!
-//! Each node of the scenario tree holds the scenario's path at `+0x2c` and its progress key at `+0x38` (both strings).
-//! `endScenario` writes the key through `sSetKey` when the scenario's result beats the stored one.
+//! The scenario tree is a `map<string, BFScenarioInfo>` keyed by the scenario's section name, filled by the constructor
+//! from every scenario `.cfg`. Each `0x50`-byte node holds the name at `+0x10`, then the info: the `name` id at `+0x1c`,
+//! the icon at `+0x20`, the scenario's path at `+0x2c`, its progress key (`unlocks`) at `+0x38` (all strings) and the
+//! `locks` `vector<string>` at `+0x44`. `endScenario` writes the key through `sSetKey` when the scenario's result beats
+//! the stored one.
 //!
 //! The path string at `+0x24` is a Rust-owned buffer once this port assigns it (see [`crate::owned_strings`]); the
-//! destructor releases it either way, and nothing else in vanilla frees it. The scenario tree and its nodes stay
-//! vanilla's (the constructor, which parses every scenario `.cfg` into the tree, is not ported).
+//! destructor releases it either way, and nothing else in vanilla frees it. The scenario tree, its nodes and everything
+//! the constructor builds come from vanilla's allocator.
 //!
 //! `beginScenario`, `prepareScenario` and `resumeScenario` here are `BFScenarioMgr`'s own and only ever flip the
 //! state word (the shipped manager overrides all three). They answer `(old state & ~0xff) | 1` or 0 like vanilla,
@@ -41,10 +44,14 @@ use openzt_detour::generated::{
 
 use super::state::{call_get_state, call_load, call_size, call_update, ftell, read_word, vector_entry, vector_len};
 use crate::{
+    bfentity::{APP, APP_GUARD, APP_GUARD_INIT},
     globals::get_module_base,
     owned_strings::{string_assign, string_bytes, string_release, StringSlot},
+    resource_manager::vanilla_lookup,
+    std_vectors,
     util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method},
-    vanilla_string::c_string_bytes,
+    vanilla_rbtree::{rb_string_map_find_or_insert_with, rb_tree_new, walk_nodes},
+    vanilla_string::{self, c_string_bytes},
 };
 
 /// Field offsets of a `BFScenarioMgr`.
@@ -63,9 +70,22 @@ pub(crate) mod node_offsets {
     pub const PARENT: u32 = 0x04;
     pub const LEFT: u32 = 0x08;
     pub const RIGHT: u32 = 0x0c;
+    pub const NAME: u32 = 0x10;
+    pub const ID: u32 = 0x1c;
+    pub const ICON: u32 = 0x20;
     pub const PATH: u32 = 0x2c;
     pub const KEY: u32 = 0x38;
+    pub const LOCKS: u32 = 0x44;
 }
+
+/// The size of a scenario tree node, the head included.
+pub(crate) const SCENARIO_NODE_SIZE: u32 = 0x50;
+/// The capacity the constructor gives the path string and each string of a scenario block being read.
+const STRING_CAPACITY: u32 = 8;
+/// A `std::string`, the element of the `locks` vector.
+const STRING_SIZE: u32 = 12;
+/// Scenario files with a longer name are skipped.
+const MAX_FILE_NAME_LENGTH: usize = 12;
 
 /// `BFScenarioMgr`'s vtable slots, as byte offsets.
 pub(crate) mod slot {
@@ -109,6 +129,19 @@ const WORLD_CONFIG_DEFAULT_RVA: u32 = 0x0064_18d8 - 0x40_0000;
 /// `getExpansionID` reads `[desc] expansion`.
 const DESC_SECTION_RVA: u32 = 0x0063_e3ac - 0x40_0000;
 const EXPANSION_KEY_RVA: u32 = 0x0063_e3e4 - 0x40_0000;
+
+/// The pointer globals the constructor reads: the scenario files' name prefix and suffix, then the keys of a block.
+const FILE_PREFIX_RVA: u32 = 0x0064_4278 - 0x40_0000;
+const FILE_SUFFIX_RVA: u32 = 0x0064_4284 - 0x40_0000;
+const NAME_KEY_RVA: u32 = 0x0064_4040 - 0x40_0000;
+const ICON_KEY_RVA: u32 = 0x0064_4044 - 0x40_0000;
+const SCENARIO_KEY_RVA: u32 = 0x0064_1530 - 0x40_0000;
+const UNLOCKS_KEY_RVA: u32 = 0x0064_4054 - 0x40_0000;
+const LOCKS_KEY_RVA: u32 = 0x0064_4048 - 0x40_0000;
+/// The function the constructor calls after each scenario it lists, to keep the startup screen alive.
+const STARTUP_CALLBACK_RVA: u32 = 0x0063_8140 - 0x40_0000;
+/// The app object's installed expansion bits (`u16`).
+const APP_EXPANSIONS: u32 = 0x444;
 
 const SEEK_CUR: i32 = 1;
 
@@ -181,7 +214,194 @@ fn strings_equal(a_begin: u32, a_end: u32, b_begin: u32, b_end: u32) -> bool {
     length == b_end.wrapping_sub(b_begin) && (0..length).all(|i| get_from_memory::<u8>(a_begin + i) == get_from_memory::<u8>(b_begin + i))
 }
 
-/// `BFScenarioMgr::update` (`0x435a48`): while running, adds `delta` to the tick and, once it reaches 1500 ms, updates every
+/// `BFScenarioMgr::BFScenarioMgr` (`0x52428d`): an empty manager in state "none", its scenario tree filled from every
+/// scenario file. Returns `this`.
+///
+/// The tree's comparator byte at `+0x10` is uninitialised stack in vanilla; it is zeroed here.
+pub(crate) unsafe fn construct(this: u32) -> u32 {
+    use mgr_offsets::*;
+    save_to_memory(this + 4, 0u8);
+    save_to_memory(this, module_address(BFMGR_VTABLE_RVA));
+    rb_tree_new(this + TREE_HEAD, SCENARIO_NODE_SIZE);
+    save_to_memory(this + TREE_HEAD + 8, 0u8);
+    save_to_memory(this + TICK, 0u32);
+    crate::bfconfigfile::construct(this + CONFIG);
+    construct_empty_string(this + PATH);
+    save_to_memory(this + STATE, 4u32);
+    save_to_memory(this + GOALS, [0u32; 3]);
+    save_to_memory(this, module_address(BFSCENARIOMGR_VTABLE_RVA));
+    unsafe { read_scenario_files(this) };
+    this
+}
+
+fn construct_empty_string(string: u32) {
+    vanilla_string::construct_reserved(string, STRING_CAPACITY);
+    save_to_memory(get_from_memory::<u32>(string + 4), 0u8);
+}
+
+unsafe fn read_scenario_files(this: u32) {
+    let mut names = [0u32; 3];
+    let names_address = names.as_mut_ptr() as u32;
+    vanilla_lookup::find(names_address, Some(pointer_global(FILE_PREFIX_RVA)), pointer_global(FILE_SUFFIX_RVA));
+    // A block with no `name` key keeps the id of the block before it. Vanilla's first value is uninitialised.
+    let mut id = 0u32;
+    for node in walk_nodes(get_from_memory(names_address)) {
+        let file: u32 = get_from_memory(node + 0x10);
+        if c_string_bytes(file).len() > MAX_FILE_NAME_LENGTH {
+            continue;
+        }
+        let mut config = [0u32; 3];
+        let config_address = config.as_mut_ptr() as u32;
+        crate::bfconfigfile::construct(config_address);
+        if crate::bfconfigfile::attempt(config_address, file) {
+            let mut blocks = [0u32; 3];
+            let blocks_address = blocks.as_mut_ptr() as u32;
+            crate::bfconfigfile::get_blocks(config_address, blocks_address);
+            let (begin, end): (u32, u32) = (get_from_memory(blocks_address), get_from_memory(blocks_address + 4));
+            for block in (begin..end).step_by(4) {
+                unsafe { read_scenario_block(this, config_address, get_from_memory(block), &mut id) };
+            }
+            std_vectors::free_buffer(blocks_address, 4);
+        }
+        crate::bfconfigfile::destroy(config_address);
+    }
+    crate::vanilla_rbtree::rb_tree_destroy(names_address, crate::vanilla_rbtree::SET_NODE_SIZE);
+}
+
+/// One `[block]` of a scenario file: its entry in the scenario tree, unless it names an expansion that is not installed.
+unsafe fn read_scenario_block(this: u32, config: u32, block: u32, id: &mut u32) {
+    let mut value = 0u32;
+    let value_address = &raw mut value as u32;
+    let mut strings = [[0u32; 3]; 3];
+    let [icon, path, key] = strings.each_mut().map(|string| string.as_mut_ptr() as u32);
+    for string in [icon, path, key] {
+        construct_empty_string(string);
+    }
+    let mut locks = [0u32; 3];
+    let locks_address = locks.as_mut_ptr() as u32;
+
+    crate::bfconfigfile::get_int(config, block, pointer_global(NAME_KEY_RVA), id as *mut u32 as u32);
+    for (string, key_rva) in [(icon, ICON_KEY_RVA), (path, SCENARIO_KEY_RVA), (key, UNLOCKS_KEY_RVA)] {
+        let found = crate::bfconfigfile::get_string(config, block, pointer_global(key_rva), value_address);
+        let text: u32 = get_from_memory(value_address);
+        if found && text != 0 {
+            vanilla_string::assign_range(string, text, text + c_string_bytes(text).len() as u32);
+        }
+    }
+
+    let mut lock_names = [0u32; 3];
+    let lock_names_address = lock_names.as_mut_ptr() as u32;
+    crate::bfconfigfile::get_string_list(config, lock_names_address, block, pointer_global(LOCKS_KEY_RVA));
+    let (begin, end): (u32, u32) = (get_from_memory(lock_names_address), get_from_memory(lock_names_address + 4));
+    for lock in (begin..end).step_by(4) {
+        push_string(locks_address, get_from_memory(lock));
+    }
+
+    let mut expansion = 0u32;
+    let expansion_address = &raw mut expansion as u32;
+    let listed = !crate::bfconfigfile::get_int(config, block, pointer_global(EXPANSION_KEY_RVA), expansion_address)
+        || expansion_installed(get_from_memory(expansion_address));
+    if listed {
+        let node = scenario_node(this, block);
+        save_to_memory(node + node_offsets::ID, *id);
+        vanilla_string::assign(node + node_offsets::ICON, icon);
+        vanilla_string::assign(node + node_offsets::PATH, path);
+        vanilla_string::assign(node + node_offsets::KEY, key);
+        assign_strings(node + node_offsets::LOCKS, locks_address);
+        let callback: u32 = get_from_memory(module_address(STARTUP_CALLBACK_RVA));
+        if callback != 0 {
+            unsafe { function_at::<unsafe extern "C" fn()>(callback)() };
+        }
+    }
+
+    std_vectors::free_buffer(lock_names_address, 4);
+    destroy_strings(locks_address);
+    for string in [key, path, icon] {
+        vanilla_string::free_buffer(string);
+    }
+}
+
+fn expansion_installed(required: u32) -> bool {
+    let guard = module_address(APP_GUARD - 0x40_0000);
+    if get_from_memory::<u32>(guard) == 0 {
+        save_to_memory(guard, APP_GUARD_INIT);
+    }
+    let installed = u32::from(get_from_memory::<u16>(module_address(APP - 0x40_0000) + APP_EXPANSIONS));
+    installed & required == required
+}
+
+/// `map<string, BFScenarioInfo>::operator[]`: the node of the scenario called the C string at `name`, inserting one with
+/// empty fields when absent.
+fn scenario_node(this: u32, name: u32) -> u32 {
+    use node_offsets::*;
+    let text = c_string_bytes(name);
+    let (node, _) = rb_string_map_find_or_insert_with(this + mgr_offsets::TREE_HEAD, &text, SCENARIO_NODE_SIZE, |node| {
+        vanilla_string::construct_range(node + NAME, name, name + text.len() as u32);
+        for field in [ICON, PATH, KEY] {
+            vanilla_string::construct_range(node + field, 0, 0);
+        }
+        save_to_memory(node + LOCKS, [0u32; 3]);
+    });
+    node
+}
+
+/// `push_back` of a copy of the C string at `text` onto the `vector<string>` at `vector`.
+fn push_string(vector: u32, text: u32) {
+    let mut string = [0u32; 3];
+    let string_address = string.as_mut_ptr() as u32;
+    vanilla_string::construct_range(string_address, text, text + c_string_bytes(text).len() as u32);
+    let (end, capacity_end): (u32, u32) = (get_from_memory(vector + 4), get_from_memory(vector + 8));
+    if end == capacity_end {
+        std_vectors::strings_insert_n(vector, end, string_address, 1);
+    } else {
+        vanilla_string::construct_copy(end, string_address);
+        save_to_memory(vector + 4, end + STRING_SIZE);
+    }
+    vanilla_string::free_buffer(string_address);
+}
+
+/// `vector<string>::operator=` (`0x00524bc7`).
+fn assign_strings(vector: u32, source: u32) {
+    if vector == source {
+        return;
+    }
+    let (source_begin, source_end): (u32, u32) = (get_from_memory(source), get_from_memory(source + 4));
+    let count = (source_end - source_begin) / STRING_SIZE;
+    let [mut begin, end, capacity_end]: [u32; 3] = get_from_memory(vector);
+    if (capacity_end - begin) / STRING_SIZE < count {
+        let buffer = std_vectors::allocate(count * STRING_SIZE);
+        for index in 0..count {
+            vanilla_string::construct_copy(buffer + index * STRING_SIZE, source_begin + index * STRING_SIZE);
+        }
+        destroy_strings(vector);
+        begin = buffer;
+        save_to_memory(vector, begin);
+        save_to_memory(vector + 8, begin + count * STRING_SIZE);
+    } else {
+        let size = (end - begin) / STRING_SIZE;
+        for index in 0..count.min(size) {
+            vanilla_string::assign(begin + index * STRING_SIZE, source_begin + index * STRING_SIZE);
+        }
+        for index in size..count {
+            vanilla_string::construct_copy(begin + index * STRING_SIZE, source_begin + index * STRING_SIZE);
+        }
+        for index in count..size {
+            vanilla_string::free_buffer(begin + index * STRING_SIZE);
+        }
+    }
+    save_to_memory(vector + 4, begin + count * STRING_SIZE);
+}
+
+/// `~vector<string>` (`0x00402466`).
+fn destroy_strings(vector: u32) {
+    let (begin, end): (u32, u32) = (get_from_memory(vector), get_from_memory(vector + 4));
+    for string in (begin..end).step_by(STRING_SIZE as usize) {
+        vanilla_string::free_buffer(string);
+    }
+    std_vectors::free_buffer(vector, STRING_SIZE);
+}
+
+/// `BFScenarioMgr::update` (`0x435a48`):while running, adds `delta` to the tick and, once it reaches 1500 ms, updates every
 /// goal with the elapsed time, then ends the scenario (slot `+0x18`) when any goal has failed, timed out or all are complete.
 pub(crate) unsafe fn update(this: u32, delta: u32) {
     use mgr_offsets::*;
@@ -588,7 +808,7 @@ pub(crate) unsafe fn deleting_destruct(this: u32, flags: u8) -> u32 {
 
 mod manager_detours {
     use openzt_detour::generated::bfscenariomgr::{
-        ABORT_SCENARIO, ADD_GOAL, BEGIN_SCENARIO, CLEAR_GOALS, LOAD_SCENARIO_0, DESTRUCTOR_0, DESTRUCTOR_1, END_SCENARIO, GET_CROWD_AMBIENTS_NAME, GET_CROWD_CONFIG_NAME, GET_EXPANSION_ID,
+        ABORT_SCENARIO, ADD_GOAL, BEGIN_SCENARIO, CLEAR_GOALS, CONSTRUCTOR, LOAD_SCENARIO_0, DESTRUCTOR_0, DESTRUCTOR_1, END_SCENARIO, GET_CROWD_AMBIENTS_NAME, GET_CROWD_CONFIG_NAME, GET_EXPANSION_ID,
         GET_WORLD_AMBIENTS_NAME, GET_WORLD_CONFIG_NAME, LOAD, LOAD_SCENARIO_1, PREPARE_SCENARIO, RESUME_SCENARIO, SAVE, UNLOCK_ALL_SCENARIOS, UPDATE,
     };
     use openzt_detour_macro::detour_mod;
@@ -599,6 +819,11 @@ mod manager_detours {
     #[detour_mod]
     mod detours {
         use super::*;
+
+        #[detour(CONSTRUCTOR)]
+        unsafe extern "thiscall" fn constructor_detour(this: *const u32) -> *const u32 {
+            unsafe { construct(this as u32) as *const u32 }
+        }
 
         #[detour(UPDATE)]
         unsafe extern "thiscall" fn update_detour(this: *const u32, delta: u32) {

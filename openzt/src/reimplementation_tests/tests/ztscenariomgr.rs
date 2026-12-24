@@ -1919,7 +1919,7 @@ pub(crate) fn run_ztscenariomgr_begin_scenario_test(failure_log: &mut Option<std
 }
 
 /// `ZTSCENARIOMGR_RUST_ALLOCATION_LIFECYCLE`: builds one manager through the real `CreateZTScenarioMgr` (`.vanilla()`) and one
-/// through the installed create detour (`.hooked()`, a `Box` block with vanilla's `BFScenarioMgr` constructor run on it), and
+/// through the installed create detour (`.hooked()`, a `Box` block with the ported constructors run on it), and
 /// compares what both constructors write by value: the vtable, the flag at `+4`, the scenario count at `+0xc`, the zeroed
 /// word at `+0x14`, the unlock state words at `+0x30`/`+0x34`..`+0x3c`, and the empty extra-config vector at `+0x40`. Then
 /// checks the registry (the detour-built manager is owned, the vanilla one is not), destroys the vanilla one through the real
@@ -1931,7 +1931,9 @@ pub(crate) fn run_ztscenariomgr_rust_allocation_lifecycle_test(failure_log: &mut
     let test_name = "ZTSCENARIOMGR_RUST_ALLOCATION_LIFECYCLE";
     let mut failures: Vec<String> = Vec::new();
 
-    let real_ptr = unsafe { openzt_detour::generated::standalone::CREATE_ZTSCENARIO_MGR.vanilla()() };
+    let real_ptr = crate::reimplementation_tests::harness::with_ports_off(&["ztscenario::manager"], || unsafe {
+        openzt_detour::generated::standalone::CREATE_ZTSCENARIO_MGR.vanilla()()
+    });
     let rust_ptr = unsafe { openzt_detour::generated::standalone::CREATE_ZTSCENARIO_MGR.hooked()() };
     if real_ptr.is_null() || rust_ptr.is_null() {
         failures.push(format!("a create returned null (real {real_ptr:?}, port {rust_ptr:?})"));

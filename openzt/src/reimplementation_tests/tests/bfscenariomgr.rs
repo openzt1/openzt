@@ -25,7 +25,7 @@ use openzt_detour::generated::{
         GET_EXPANSION_ID, GET_WORLD_AMBIENTS_NAME, GET_WORLD_CONFIG_NAME, LOAD, LOAD_SCENARIO_1, PREPARE_SCENARIO, RESUME_SCENARIO, SAVE,
         UNLOCK_ALL_SCENARIOS, UPDATE,
     },
-    standalone::{FCLOSE, FOPEN, OPERATOR_NEW},
+    standalone::{FCLOSE, FOPEN, OPERATOR_DELETE, OPERATOR_NEW},
 };
 
 use super::ztscenariogoals::{class_of, construct, described, destroy, leak_name, Build, Class, LoadedConfig};
@@ -34,7 +34,7 @@ use crate::{
     globals::get_module_base,
     owned_strings::{self, string_assign, StringSlot},
     reimplementation_tests::{
-        display_message_recorder, harness::finish_test, io_redirect, scenario_dialog_recorder, scenario_key_recorder,
+        display_message_recorder, harness::{finish_test, with_ports_off}, io_redirect, scenario_dialog_recorder, scenario_key_recorder,
         synthetic_config::SyntheticConfig,
     },
     util::{get_from_memory, save_to_memory},
@@ -272,13 +272,141 @@ pub(super) fn tree_paths(mgr: u32) -> Vec<Vec<u8>> {
     tree_nodes(mgr).into_iter().map(|node| object_bytes(node + node_offsets::PATH)).collect()
 }
 
+/// A string object as its text, capacity and terminator.
+fn string_line(string: u32) -> String {
+    let capacity = get_from_memory::<u32>(string + 8).wrapping_sub(get_from_memory(string));
+    let terminator = get_from_memory::<u8>(get_from_memory::<u32>(string + 4));
+    format!("{:?}/{capacity}/{terminator}", String::from_utf8_lossy(&object_bytes(string)))
+}
+
+/// The scenario tree under `node` in preorder, so both the shape and every node's content are compared.
+fn scenario_subtree(node: u32, parent: u32, lines: &mut Vec<String>) {
+    if node == 0 {
+        lines.push("-".to_string());
+        return;
+    }
+    let locks_begin = get_from_memory::<u32>(node + node_offsets::LOCKS);
+    let locks_end = get_from_memory::<u32>(node + node_offsets::LOCKS + 4);
+    let locks_capacity = get_from_memory::<u32>(node + node_offsets::LOCKS + 8).wrapping_sub(locks_begin) / 12;
+    let locks: Vec<String> = (locks_begin..locks_end).step_by(12).map(string_line).collect();
+    lines.push(format!(
+        "{} colour {} parent {} id {} icon {} path {} key {} locks {locks:?} capacity {locks_capacity}",
+        string_line(node + node_offsets::NAME),
+        get_from_memory::<u8>(node),
+        get_from_memory::<u32>(node + node_offsets::PARENT) == parent,
+        get_from_memory::<i32>(node + node_offsets::ID),
+        string_line(node + node_offsets::ICON),
+        string_line(node + node_offsets::PATH),
+        string_line(node + node_offsets::KEY),
+    ));
+    scenario_subtree(get_from_memory(node + node_offsets::LEFT), node, lines);
+    scenario_subtree(get_from_memory(node + node_offsets::RIGHT), node, lines);
+}
+
+/// Every byte of a just-constructed manager, its pointers replaced by what they point at. The scenario tree's comparator
+/// byte at `+0x10` is left out: vanilla copies uninitialised stack into it.
+fn constructed_manager(mgr: u32) -> Vec<String> {
+    use mgr_offsets::*;
+    let bytes = |from: u32, to: u32| (from..to).map(|offset| get_from_memory::<u8>(mgr + offset)).collect::<Vec<_>>();
+    let head = get_from_memory::<u32>(mgr + TREE_HEAD);
+    let nodes = tree_nodes(mgr);
+    let config_head = get_from_memory::<u32>(mgr + CONFIG);
+    let mut lines = vec![
+        format!("vtable {:#x}", get_from_memory::<u32>(mgr).wrapping_sub(module_address(0))),
+        format!("bytes 4..8 {:x?}, 0x11..0x14 {:x?}, 0x21..0x24 {:x?}, 0x40.. {:x?}", bytes(4, 8), bytes(0x11, 0x14), bytes(0x21, 0x24), bytes(0x40, 0x4c)),
+        format!(
+            "tree head colour {} leftmost {} rightmost {} count {}",
+            get_from_memory::<u8>(head),
+            get_from_memory::<u32>(head + node_offsets::LEFT) == nodes.first().copied().unwrap_or(head),
+            get_from_memory::<u32>(head + node_offsets::RIGHT) == nodes.last().copied().unwrap_or(head),
+            get_from_memory::<u32>(mgr + TREE_COUNT)
+        ),
+        format!("tick {} state {}", get_from_memory::<u32>(mgr + TICK), get_from_memory::<u32>(mgr + STATE)),
+        format!(
+            "config head empty {} count {} comparator is top byte {}",
+            get_from_memory::<u32>(config_head + 4) == 0 && get_from_memory::<u32>(config_head + 8) == config_head,
+            get_from_memory::<u32>(mgr + CONFIG_COUNT),
+            get_from_memory::<u8>(mgr + CONFIG + 8) == ((mgr + CONFIG) >> 24) as u8
+        ),
+        format!("path {}", string_line(mgr + PATH)),
+        format!("goals {:x?}", bytes(GOALS, GOALS + 12)),
+    ];
+    scenario_subtree(get_from_memory(head + node_offsets::PARENT), head, &mut lines);
+    lines
+}
+
+/// BFSCENARIOMGR_CONSTRUCTOR_REAL_VS_PORT: the constructor over a poisoned block, with every installed scenario plus
+/// synthetic files that reach each branch: blocks listed twice and three times (the `locks` vector is reallocated, shrunk in
+/// place and grown in place), a block with no `name`, installed and missing expansions, and a file name over the limit.
+pub(crate) fn run_bfscenariomgr_constructor_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFSCENARIOMGR_CONSTRUCTOR_REAL_VS_PORT";
+    let _files = [
+        SyntheticConfig::at_path(
+            "scenar_a.cfg",
+            "[openzt_dup]\nname=501\nicon=ui/openzt/a_long_icon_path\nscenario=scenario/openzt/first.scn\nunlocks=openzt_first_key\n\
+             locks=one\nlocks=a_lock_name_well_over_eight\nlocks=three\n\
+             [openzt_noname]\nscenario=s.scn\n\
+             [openzt_nothing]\nother=1\n\
+             [openzt_skipped]\nname=502\nexpansion=65536\nlocks=never\n\
+             [openzt_vanilla]\nname=503\nexpansion=0\n",
+        ),
+        SyntheticConfig::at_path("scenar_b.cfg", "[openzt_dup]\nname=504\nicon=b\nunlocks=a_much_longer_key_than_the_first_one_had\nlocks=only\n"),
+        SyntheticConfig::at_path("scenar_c.cfg", "[openzt_dup]\nname=505\nscenario=c.scn\nlocks=four\nlocks=five\n"),
+        SyntheticConfig::at_path("scenar_long.cfg", "[openzt_long_file_name]\nname=506\n"),
+    ];
+
+    let block_bytes = (MANAGER_WORDS * 4) as u32;
+    let construct = |port: bool| {
+        let mgr = unsafe { OPERATOR_NEW.original()(block_bytes) } as u32;
+        unsafe { std::ptr::write_bytes(mgr as *mut u8, 0xa5, block_bytes as usize) };
+        let before = freelist_lengths();
+        let returned = if port {
+            unsafe { CONSTRUCTOR.hooked()(mgr as *const u32) as u32 }
+        } else {
+            with_ports_off(&["ztscenario::manager", "::bfconfigfile", "::std_trees", "::std_vectors", "::std_containers"], || unsafe {
+                CONSTRUCTOR.vanilla()(mgr as *const u32) as u32
+            })
+        };
+        let growth = freelist_growth(before, freelist_lengths());
+        let lines = constructed_manager(mgr);
+        unsafe { DESTRUCTOR_0.hooked()(mgr as *const u32) };
+        unsafe { OPERATOR_DELETE.original()(mgr) };
+        (returned == mgr, growth, lines)
+    };
+
+    // A first construction fills the freelists, so that none is refilled while the compared runs allocate.
+    construct(false);
+    let (real, port) = (construct(false), construct(true));
+
+    let mut failures = Vec::new();
+    if !real.0 || !port.0 {
+        failures.push(format!("returned this: real {}, port {}", real.0, port.0));
+    }
+    if real.1 != port.1 {
+        failures.push(format!("freelists grew by {:?} for real and {:?} for port", real.1, port.1));
+    }
+    compare("constructed manager", &real.2, &port.2, &mut failures);
+    // The synthetic entries, so that the comparison cannot pass with them unread.
+    for expected in ["\"openzt_dup\"/", "\"openzt_noname\"/", "\"openzt_nothing\"/", "\"openzt_vanilla\"/", "id 505", "four", "capacity 3"] {
+        if !real.2.iter().any(|line| line.contains(expected)) {
+            failures.push(format!("vanilla's tree has no {expected}"));
+        }
+    }
+    for unexpected in ["openzt_skipped", "openzt_long_file_name"] {
+        if real.2.iter().any(|line| line.contains(unexpected)) {
+            failures.push(format!("vanilla's tree lists {unexpected}"));
+        }
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
 /// BFSCENARIOMGR_DETOURS_ENABLED: the manager detours are installed.
 pub(crate) fn run_bfscenariomgr_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "BFSCENARIOMGR_DETOURS_ENABLED";
     let status = live_support::detour_status();
     let mut failures: Vec<String> = status.iter().filter(|(_, enabled)| !enabled).map(|(name, _)| format!("{name} is not enabled")).collect();
-    if status.len() != 20 {
-        failures.push(format!("expected 20 detours, found {}", status.len()));
+    if status.len() != 21 {
+        failures.push(format!("expected 21 detours, found {}", status.len()));
     }
     finish_test(test_name, failures, failure_log)
 }

@@ -614,6 +614,17 @@ pub fn rb_string_map_find(container: u32, key: &[u8]) -> Option<u32> {
 /// from `PoolAlloc`, its key is the three words `make_key` builds (a vanilla-allocated string, which the tree owns from
 /// then on) and its value is `0`.
 pub fn rb_string_map_find_or_insert(container: u32, key: &[u8], make_key: &dyn Fn(&[u8]) -> [u32; 3]) -> (u32, bool) {
+    rb_string_map_find_or_insert_with(container, key, STRING_MAP_NODE_SIZE, |node| {
+        for (index, word) in make_key(key).into_iter().enumerate() {
+            save_to_memory(node + 0x10 + index as u32 * 4, word);
+        }
+        save_to_memory(node + STRING_MAP_VALUE, 0u32);
+    })
+}
+
+/// [`rb_string_map_find_or_insert`] over `node_size`-byte nodes of any `map<string, T>`: `init` fills the whole payload,
+/// the key string at `+0x10` included, and is only run when the key is absent.
+pub fn rb_string_map_find_or_insert_with(container: u32, key: &[u8], node_size: u32, init: impl FnOnce(u32)) -> (u32, bool) {
     if let Some(node) = rb_string_map_find(container, key) {
         return (node, false);
     }
@@ -625,13 +636,7 @@ pub fn rb_string_map_find_or_insert(container: u32, key: &[u8], make_key: &dyn F
         node = if compare_string_key(node, key).is_gt() { rb_left(node) } else { rb_right(node) };
     }
     let go_left = parent == head || compare_string_key(parent, key).is_gt();
-    let node = rb_insert_node_with(container, parent, STRING_MAP_NODE_SIZE, go_left, |node| {
-        for (index, word) in make_key(key).into_iter().enumerate() {
-            save_to_memory(node + 0x10 + index as u32 * 4, word);
-        }
-        save_to_memory(node + STRING_MAP_VALUE, 0u32);
-    });
-    (node, true)
+    (rb_insert_node_with(container, parent, node_size, go_left, init), true)
 }
 
 /// A node of a `set<string>`: `0x1c` bytes with the key string (`{begin, end, capacity}`) at `+0x10`.

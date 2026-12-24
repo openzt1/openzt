@@ -731,14 +731,11 @@ pub(crate) unsafe fn free_manager(this: u32) {
     }
 }
 
-/// `CreateZTScenarioMgr` (`0x525e27`) on `Box`: a zeroed `0x4c`-byte block, then vanilla's own `BFScenarioMgr` constructor
-/// (`0x52428d`, which scans the scenario `.cfg` files and builds vanilla-allocated trees and strings that the ported
-/// destructor already frees through vanilla's helpers), then what `ZTScenarioMgr`'s constructor adds: the empty extra-config
-/// vector at `+0x40` and the vtable.
+/// `CreateZTScenarioMgr` (`0x525e27`) on `Box`: a zeroed `0x4c`-byte block, then `BFScenarioMgr`'s constructor, then what
+/// `ZTScenarioMgr`'s constructor adds: the empty extra-config vector at `+0x40` and the vtable.
 unsafe fn create_manager() -> u32 {
-    use openzt_detour::generated::bfscenariomgr::CONSTRUCTOR as BASE_CONSTRUCTOR;
     let this = Box::into_raw(Box::new([0u32; MANAGER_BYTES / 4])) as u32;
-    unsafe { BASE_CONSTRUCTOR.original()(this as *const u32) };
+    unsafe { super::manager::construct(this) };
     save_to_memory(this + EXTRA_CONFIGS, 0u32);
     save_to_memory(this + EXTRA_CONFIGS + 4, 0u32);
     save_to_memory(this + EXTRA_CONFIGS + 8, 0u32);

@@ -1607,6 +1607,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSCENARIOTRIGGERS_UNLOCK_ENTITY_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_unlock_entity_test },
             RegisteredTest { name: "ZTSCENARIOTRIGGERS_SELL_RESEARCH_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_sell_research_test },
             RegisteredTest { name: "BFSCENARIOMGR_DETOURS_ENABLED", run: tests::bfscenariomgr::run_bfscenariomgr_detours_enabled_test },
+            RegisteredTest { name: "BFSCENARIOMGR_CONSTRUCTOR_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_constructor_test },
             RegisteredTest { name: "BFSCENARIOMGR_STATE_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_state_test },
             RegisteredTest { name: "BFSCENARIOMGR_UPDATE_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_update_test },
             RegisteredTest { name: "BFSCENARIOMGR_END_SCENARIO_REAL_VS_PORT", run: tests::bfscenariomgr::run_bfscenariomgr_end_scenario_test },
