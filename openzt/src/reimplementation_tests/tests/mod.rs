@@ -46,6 +46,7 @@ pub(crate) mod map_queries;
 pub(crate) mod map_elevation;
 pub(crate) mod map_occupancy;
 pub(crate) mod map_painting;
+pub(crate) mod map_persistence;
 pub(crate) mod map_recompute;
 pub(crate) mod leaf_queries;
 pub(crate) mod ui_leaves;

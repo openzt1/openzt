@@ -648,6 +648,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "MAP_ELEVATION_LIVE", run: tests::map_elevation::run_map_elevation_live_test },
             RegisteredTest { name: "MAP_PAINTING_FIXTURE", run: tests::map_painting::run_map_painting_fixture_test },
             RegisteredTest { name: "MAP_PAINTING_LIVE", run: tests::map_painting::run_map_painting_live_test },
+            RegisteredTest { name: "MAP_PERSISTENCE_FIXTURE", run: tests::map_persistence::run_map_persistence_fixture_test },
+            RegisteredTest { name: "MAP_PERSISTENCE_LIVE", run: tests::map_persistence::run_map_persistence_live_test },
             RegisteredTest { name: "LEAF_QUERIES_LIVE", run: tests::leaf_queries::run_leaf_queries_live_test },
             RegisteredTest { name: "SOUND_LIVE", run: tests::sound::run_sound_live_test },
             RegisteredTest { name: "ZTCHEAT_TYPE_SETTERS_LIVE", run: tests::ztcheat::run_ztcheat_type_setters_live_test },

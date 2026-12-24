@@ -1,21 +1,24 @@
-//! `BFTile`'s queries and writers, and the two screen-rectangle helpers its edge code uses.
+//! `BFTile`'s queries, writers, lifecycle and persistence, and the two screen-rectangle helpers its edge code uses.
 //!
 //! ## Tile layout used here
 //! `+0x00` the unit list's sentinel, `+0x04..+0x14` four occupant slots (two rows of two), `+0x14..+0x24` one fence per
-//! even direction (N, E, S, W), `+0x24..+0x34` the screen rectangle `[x0, y0, x1, y1]` the tile's edges cover, `+0x83`
-//! bits `0x3` water, `0x8` path and `0x40` inside the zoo, `+0x85` bit `0x1` set when the tile needs redrawing, `+0x86`
+//! even direction (N, E, S, W), `+0x24..+0x34` the screen rectangle `[x0, y0, x1, y1]` the tile's edges cover, `+0x34`
+//! the `[x, y]` map position, `+0x3c` the elevation, `+0x4c` the saved path, `+0x50..+0x5c` the terrain image's layer
+//! `vector`, `+0x80` the terrain type, `+0x81` the slope, `+0x82` two edge-flag bits per even direction, `+0x83` bits
+//! `0x3` water, `0x8` path and `0x40` inside the zoo, `+0x85` bit `0x1` set when the tile needs redrawing, `+0x86`
 //! non-zero on a tile whose shape may change.
 //!
 //! ## Differences from vanilla
-//! Vanilla faults on a null tile, a null fence or unit, or before the world exists; the port does nothing for those.
+//! Vanilla faults on a null tile, a null fence or unit, a missing terrain manager, or before the world exists; the port
+//! does nothing for those.
 
 use openzt_detour::{
     generated::{
         bftile::{
-            ADD_EDGE, ADD_UNIT, CAN_CHANGE_SHAPE, GET_MAX_ELEVATION, GET_MIN_ELEVATION, HAS_UNIT, IS_CLEAR_FOR_WALK, IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO, REMOVE_EDGE, REMOVE_UNIT,
-            SET_TERRAIN_TYPE, VALIDATE_POSITIONS,
+            ADD_EDGE, ADD_UNIT, CAN_CHANGE_SHAPE, CLEAR, CONSTRUCTOR, GET_MAX_ELEVATION, GET_MIN_ELEVATION, HAS_UNIT, IS_CLEAR_FOR_WALK, IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO, LOAD,
+            REMOVE_ALL_EDGES, REMOVE_EDGE, REMOVE_UNIT, SAVE, SET_TERRAIN_TYPE, VALIDATE_POSITIONS,
         },
-        standalone::{EXPAND_RECT, SCALE_RECT},
+        standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, EXPAND_RECT, SCALE_RECT, WRITE_BYTES_TO_FILE},
     },
     FunctionDef,
 };
@@ -27,12 +30,24 @@ use crate::{
         geometry::{footprint_of, world_manager},
         APP, APP_GUARD, APP_GUARD_INIT,
     },
-    bfmap::corner_elevation,
+    bfmap::{corner_elevation, elevation::set_edge_flag, loaded_terrain_info},
     util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
-    vanilla_list,
+    vanilla_list::{self, WORD_NODE_SIZE},
 };
 
+/// The size of a tile; the map keeps them in one array.
+pub(crate) const TILE_SIZE: u32 = 0x8c;
 const TILE_OCCUPANTS: u32 = 0x04;
+const TILE_POSITION: u32 = 0x34;
+const TILE_ELEVATION: u32 = 0x3c;
+const TILE_SAVED_PATH: u32 = 0x4c;
+const TILE_IMAGE_LAYERS: u32 = 0x50;
+const TILE_IMAGE_STATE: u32 = 0x7c;
+const TILE_SLOPE: u32 = 0x81;
+const TILE_EDGE_FLAGS: u32 = 0x82;
+const TILE_OVERLAY_STATE: u32 = 0x84;
+const TILE_PAINTABLE: u32 = 0x87;
+const TILE_OWNER: u32 = 0x88;
 const TILE_FENCES: u32 = 0x14;
 const TILE_SCREEN_RECT: u32 = 0x24;
 const TILE_TERRAIN_FLAGS: u32 = 0x83;
@@ -224,6 +239,104 @@ pub(crate) fn set_terrain_type(tile: u32, info: u32) {
     if was_water != (get_from_memory::<u8>(tile + TILE_TERRAIN_FLAGS) & TILE_WATER_BITS != 0) {
         validate_positions(tile, false);
     }
+}
+
+/// `BFTile::removeAllEdges` (`0x004c6a17`): empties the four fence slots and flags the tile for redrawing.
+pub(crate) fn remove_all_edges(tile: u32) {
+    if tile == 0 {
+        return;
+    }
+    for direction in [0, 2, 4, 6] {
+        remove_edge(tile, direction);
+    }
+    mark_dirty(tile);
+}
+
+/// `BFTile::clear` (`0x004c6964`): empties the occupants, fences and unit list and makes the tile bare, dry land inside
+/// the zoo. Its position, elevation and owner stay.
+pub(crate) fn clear(tile: u32) {
+    if tile == 0 {
+        return;
+    }
+    save_to_memory(tile + TILE_FENCES, [0u32; 4]);
+    save_to_memory(tile + TILE_OCCUPANTS, [0u32; 4]);
+    mark_dirty(tile);
+    remove_all_edges(tile);
+    vanilla_list::clear(get_from_memory(tile));
+    mark_dirty(tile);
+    set_terrain_type(tile, 0);
+    save_to_memory(tile + TILE_SLOPE, 0u8);
+    save_to_memory(tile + TILE_EDGE_FLAGS, 0u8);
+    let dirty: u8 = get_from_memory(tile + TILE_DIRTY_FLAGS);
+    save_to_memory(tile + TILE_DIRTY_FLAGS, dirty & 0xc3 | 0x3);
+    save_to_memory(tile + TILE_TERRAIN_FLAGS, TILE_IN_ZOO_BIT);
+    save_to_memory(tile + TILE_SAVED_PATH, 0u32);
+    save_to_memory(tile + TILE_OVERLAY_STATE, 0u8);
+}
+
+/// `BFTile::BFTile` (`0x004c88ea`): builds a tile with an empty unit list at position `(0, 0)` in the memory at `tile`.
+pub(crate) fn construct(tile: u32) {
+    if tile == 0 {
+        return;
+    }
+    vanilla_list::construct(tile, WORD_NODE_SIZE);
+    // The position, the elevation and the three words after it.
+    save_to_memory(tile + TILE_POSITION, [0u32; 6]);
+    save_to_memory(tile + TILE_IMAGE_LAYERS, [0u32; 3]);
+    save_to_memory(tile + TILE_IMAGE_STATE, [0u8; 2]);
+    clear(tile);
+    save_to_memory(tile + TILE_OWNER, 0u32);
+    let terrain_flags: u8 = get_from_memory(tile + TILE_TERRAIN_FLAGS);
+    save_to_memory(tile + TILE_TERRAIN_FLAGS, terrain_flags & 0x3f | TILE_IN_ZOO_BIT);
+    let dirty: u8 = get_from_memory(tile + TILE_DIRTY_FLAGS);
+    save_to_memory(tile + TILE_DIRTY_FLAGS, dirty & 0xef);
+    save_to_memory(tile + TILE_SHAPE_CHANGEABLE, 1u8);
+    save_to_memory(tile + TILE_PAINTABLE, 1u8);
+}
+
+/// The four two-bit fields of the edge flags in reverse order, direction `0` highest, as a save holds them.
+fn saved_edge_flags(flags: u8) -> u32 {
+    [0, 2, 4, 6].into_iter().fold(0, |saved, shift| saved << 2 | u32::from(flags >> shift & 0x3))
+}
+
+/// `BFTile::save` (`0x00479975`): writes the elevation, slope, terrain type and edge flags, each attempted whether or not
+/// the one before it was written.
+pub(crate) fn save(tile: u32, file: *const u32) -> bool {
+    if tile == 0 {
+        return false;
+    }
+    let write = |source: u32, size: u32| unsafe { WRITE_BYTES_TO_FILE.hooked()(source as *const u32, size, 1, file as *const i8) } == 1;
+    let elevation = write(tile + TILE_ELEVATION, 4);
+    let slope = write(tile + TILE_SLOPE, 1);
+    let terrain = write(tile + TILE_TERRAIN_TYPE, 1);
+    let edges = saved_edge_flags(get_from_memory(tile + TILE_EDGE_FLAGS));
+    let edges_written = write(&edges as *const u32 as u32, 4);
+    elevation & slope & terrain & edges_written
+}
+
+/// `BFTile::load` (`0x004c864e`): [`clear`]s the tile and reads what [`save`] wrote. The layout is the same in every save
+/// version. A short stream leaves the tile partly loaded and answers false.
+pub(crate) fn load(tile: u32, file: *const u8) -> bool {
+    if tile == 0 {
+        return false;
+    }
+    clear(tile);
+    let read = |target: u32, size: u32| unsafe { READ_BYTES_FROM_FILE.hooked()(target as *const u32, size, 1, file) } == 1;
+    let elevation = read(tile + TILE_ELEVATION, 4);
+    let slope = read(tile + TILE_SLOPE, 1);
+    let terrain = read(tile + TILE_TERRAIN_TYPE, 1);
+    if !(elevation & slope & terrain) {
+        return false;
+    }
+    set_terrain_type(tile, loaded_terrain_info(u32::from(get_from_memory::<u8>(tile + TILE_TERRAIN_TYPE))));
+    let mut edges = 0u32;
+    if !read(&mut edges as *mut u32 as u32, 4) {
+        return false;
+    }
+    for (direction, shift) in [(0, 6), (2, 4), (4, 2), (6, 0)] {
+        set_edge_flag(tile, direction, (edges >> shift & 0x3) as u8, 0);
+    }
+    true
 }
 
 /// The occupant slot of a position inside a tile (two rows of two), or `None` for a position outside the tile.
@@ -434,6 +547,32 @@ pub(crate) fn expand_rect(rect: u32, image: u32, zoom: i32) {
 mod detours {
     use super::*;
 
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32) -> *const u32 {
+        construct(this as u32);
+        this
+    }
+
+    #[detour(CLEAR)]
+    unsafe extern "thiscall" fn clear_detour(this: *const u32) {
+        clear(this as u32);
+    }
+
+    #[detour(REMOVE_ALL_EDGES)]
+    unsafe extern "thiscall" fn remove_all_edges_detour(this: *const u32) {
+        remove_all_edges(this as u32);
+    }
+
+    #[detour(SAVE)]
+    unsafe extern "thiscall" fn save_detour(this: *const u32, file: *const u32) -> bool {
+        save(this as u32, file)
+    }
+
+    #[detour(LOAD)]
+    unsafe extern "thiscall" fn load_detour(this: *const u32, file: *const u8, _version: u32) -> bool {
+        load(this as u32, file)
+    }
+
     #[detour(SET_TERRAIN_TYPE)]
     unsafe extern "thiscall" fn set_terrain_type_detour(this: *const u32, info: *const i32) {
         set_terrain_type(this as u32, info as u32);
@@ -545,6 +684,12 @@ mod tests {
         assert!(rects_intersect([0, 0, 10, 10], [9, 9, 20, 20]));
         assert!(!rects_intersect([0, 0, 10, 10], [10, 0, 20, 10]));
         assert!(!rects_intersect([0, 0, 10, 10], [5, 5, 5, 8]));
+    }
+
+    #[test]
+    fn saved_edge_flags_reverse_the_two_bit_fields() {
+        assert_eq!(saved_edge_flags(0b11_10_01_00), 0b00_01_10_11);
+        assert_eq!(saved_edge_flags(0x02), 0x80);
     }
 
     #[test]

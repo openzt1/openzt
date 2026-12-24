@@ -284,7 +284,7 @@ fn adjust_neighbors(map: u32, x: i32, y: i32, mode: u32) {
 
 /// `BFTile::setEdgeFlag(direction, value, map)` (`0x004f16a3`): sets the two bits of `+0x82` for `direction`, recording
 /// the tile in `map` (unless it is `0`) before a change.
-fn set_edge_flag(tile: u32, direction: u32, value: u8, map: u32) {
+pub(crate) fn set_edge_flag(tile: u32, direction: u32, value: u8, map: u32) {
     let current = byte(tile + TILE_EDGE_FLAGS);
     let shift = direction & 31;
     let flags = (current & !((3u32 << shift) as u8)) | (u32::from(value) << shift) as u8;

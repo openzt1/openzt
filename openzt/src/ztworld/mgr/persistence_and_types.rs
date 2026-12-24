@@ -11,7 +11,7 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     bfaimgr::{LOAD as BFAIMGR_LOAD, SAVE as BFAIMGR_SAVE},
     bfentity::GET_TILE as BFENTITY_GET_TILE,
-    bfmap::{LOAD as BFMAP_LOAD, SAVE as BFMAP_SAVE, VALIDATE_TILES as BFMAP_VALIDATE_TILES},
+    bfmap::VALIDATE_TILES as BFMAP_VALIDATE_TILES,
     bfworldmgr::{
         CLEAR as BFWORLDMGR_CLEAR, INIT_AFTER_LOAD as BFWORLDMGR_INIT_AFTER_LOAD, LOAD as BFWORLDMGR_LOAD, SAVE as BFWORLDMGR_SAVE,
         SET_MAP_DIMENSIONS as BFWORLDMGR_SET_MAP_DIMENSIONS,
@@ -404,7 +404,7 @@ impl BFWorldMgr {
         // 1. 4-byte tag + BFMap::save (both run before checking either, matching vanilla).
         let tag_addr = zoo_base() + WORLD_SAVE_TAG_RVA;
         let tag_ok = unsafe { write_bytes(tag_addr as *const u8, 4, file) };
-        let map_ok = unsafe { BFMAP_SAVE.hooked()((this_ptr + BFWORLDMGR_BFMAP_OFFSET) as *const u32, file) };
+        let map_ok = crate::bfmap::persistence::save(this_ptr + BFWORLDMGR_BFMAP_OFFSET, file);
         if !tag_ok || !map_ok {
             return false;
         }
@@ -510,8 +510,7 @@ impl BFWorldMgr {
         // 1. 4-byte tag + BFMap::load (both run before checking).
         let tag_addr = zoo_base() + WORLD_SAVE_TAG_RVA;
         let tag_ok = unsafe { read_bytes(tag_addr as *mut u8, 4, file) };
-        let map_ptr = (this_ptr + BFWORLDMGR_BFMAP_OFFSET) as *const u32;
-        let map_ok = unsafe { BFMAP_LOAD.hooked()(map_ptr, file as *const u8, version) };
+        let map_ok = crate::bfmap::persistence::load(this_ptr + BFWORLDMGR_BFMAP_OFFSET, file as *const u8);
         if !tag_ok || !map_ok {
             return false;
         }
@@ -637,7 +636,7 @@ impl BFWorldMgr {
         }
 
         // 6. Validate map tiles.
-        unsafe { BFMAP_VALIDATE_TILES.hooked()(map_ptr) };
+        unsafe { BFMAP_VALIDATE_TILES.hooked()((this_ptr + BFWORLDMGR_BFMAP_OFFSET) as *const u32) };
         index_guard.succeeded = true;
         true
     }

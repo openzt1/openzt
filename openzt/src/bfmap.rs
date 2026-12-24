@@ -48,6 +48,7 @@
 pub(crate) mod elevation;
 pub(crate) mod occupancy;
 pub(crate) mod painting;
+pub(crate) mod persistence;
 
 use std::ffi::c_void;
 
@@ -898,6 +899,11 @@ fn terrain_type_info(manager: u32, terrain: u32) -> u32 {
     begin + terrain * TERRAIN_TYPE_SIZE
 }
 
+/// The info of terrain type `terrain` in the game's terrain manager, or `0` for none.
+pub(crate) fn loaded_terrain_info(terrain: u32) -> u32 {
+    terrain_type_info(get_from_memory(base() + TERRAIN_MGR_RVA), terrain)
+}
+
 /// Where the info of terrain type `terrain` keeps its cost (an `f32`), or `0` for a type the terrain manager does not
 /// list.
 fn terrain_type_cost(terrain: u8) -> u32 {
@@ -1288,6 +1294,7 @@ pub fn init() {
     occupancy::init();
     elevation::init();
     painting::init();
+    persistence::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]
@@ -1301,6 +1308,7 @@ pub(crate) mod live_support {
         status.extend(super::occupancy::detour_status());
         status.extend(super::elevation::detour_status());
         status.extend(super::painting::detour_status());
+        status.extend(super::persistence::detour_status());
         status
     }
 }

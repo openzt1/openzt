@@ -8,7 +8,6 @@ use std::ptr;
 
 use openzt_detour::generated::{
     bfentity::GET_TILE,
-    bfmap::CLEAR as BFMAP_CLEAR,
     bfworldmgr::{
         ADD_ENTITY, ADD_TRANSIENT, CLEAR, INIT_AFTER_LOAD, INIT_UNLOCKED_ENTITIES, REMOVE_ALL_ENTITIES, REMOVE_ENTITY, REMOVE_TRANSIENT,
         UNLOCK_ENTITY,
@@ -473,10 +472,8 @@ impl BFWorldMgr {
     /// Calls virtual `removeAllEntities(true)` (vtable `+0x20`) then `BFMap::clear(&this->bfmap)`.
     pub fn clear(&self) {
         let world_addr = self.as_addr();
-        unsafe {
-            vtable_world_remove_all_entities(world_addr, true);
-            BFMAP_CLEAR.hooked()((world_addr + BFMAP_OFFSET) as *const u32);
-        }
+        unsafe { vtable_world_remove_all_entities(world_addr, true) };
+        crate::bfmap::persistence::clear(world_addr + BFMAP_OFFSET);
         entity_id_index::clear(world_addr);
     }
 
