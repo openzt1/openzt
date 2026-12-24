@@ -1262,7 +1262,7 @@ fn written_unit_words(ty: u32) -> Vec<u32> {
         .collect();
     let written = (0..crate::ztunit::UNIT_SIZE).step_by(4).filter(|offset| word(blocks[0] + offset) == word(blocks[1] + offset)).collect();
     for block in blocks {
-        unsafe { ZTUNIT_DESTRUCTOR_1.original()(block as *const u32, 1) };
+        unsafe { ZTUNIT_DESTRUCTOR_1.vanilla()(block as *const u32, 1) };
     }
     written
 }
@@ -1303,7 +1303,7 @@ pub(crate) fn run_ztunittype_create_entity_live_test(failure_log: &mut Option<st
         }
         compared += written.len();
         for unit in [real_unit, port_unit] {
-            unsafe { ZTUNIT_DESTRUCTOR_1.original()(unit as *const u32, 1) };
+            unsafe { ZTUNIT_DESTRUCTOR_1.vanilla()(unit as *const u32, 1) };
         }
         runs += 1;
     }

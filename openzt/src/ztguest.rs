@@ -28,10 +28,10 @@ use std::ffi::c_void;
 
 use openzt_detour::FunctionDef;
 use openzt_detour::generated::{
-    standalone::{IS_ENERGY_SATISFIER, IS_TRASH_SATISFIER},
+    standalone::{IS_ENERGY_SATISFIER, IS_TRASH_SATISFIER, OPERATOR_DELETE},
     bfentity::{GET_COLOR_REP_INFO as BFENTITY_GET_COLOR_REP_INFO, GET_TILE as BFENTITY_GET_TILE},
     ztguest::{
-        CONSTRUCTOR, CHECK_VIEWING_AREA, DIAGONAL_OK, DO_ANGRY_PRICE_CHANGE, DO_HAPPY_PRICE_CHANGE, DO_TOURGUIDE_BONUS, F_ANIMAL_HAPPY, F_CROWD_DENSITY_MEGATILE,
+        CONSTRUCTOR, CHECK_VIEWING_AREA, DESTRUCTOR_0, DESTRUCTOR_1, DIAGONAL_OK, DO_ANGRY_PRICE_CHANGE, DO_HAPPY_PRICE_CHANGE, DO_TOURGUIDE_BONUS, F_ANIMAL_HAPPY, F_CROWD_DENSITY_MEGATILE,
         F_ESTHETIC_BONUS_MEGATILE, F_STINKY_MEGATILE, F_TOUR_GUIDE_BONUS, GET_BATHROOM_PCT, GET_COLOR_REP_INFO, GET_ENERGY_PCT, GET_HABITAT_FROM_VA,
         GET_HAPPY_PCT, GET_HUNGER_PCT, GET_RANDOM_OK, GET_RETURN_BUILDING_NAME_ID, GET_RETURN_BUILDING_STRING, GET_THIRST_PCT, GET_VIEWING_AREA,
         HAS_PRESSING_NEED, IS_DOING_SOMETHING, IS_RETURNING, IS_WATER_RECOVERING, IS_WATER_TRAVELING, RANDOM_DONE, SET_RETURN_BUILDING_NAME_ID, SET_SPEED,
@@ -65,6 +65,8 @@ use crate::{
     ztworldmgr::BFEntity,
     vanilla_list,
     vanilla_vector::{push_word, push_words},
+    std_vectors,
+    vanilla_pool,
     vanilla_string,
 };
 
@@ -114,6 +116,22 @@ pub unsafe fn construct(this: u32, entity_type: u32) -> u32 {
     save_to_memory(this + 0x340, 0u8);
     save_to_memory(this, get_module_base("zoo.exe") as u32 + GUEST_VTABLE_RVA);
     this
+}
+
+/// `ZTGuest::~ZTGuest` (`0x004fa44c`, non-deleting): restores the `ZTGuest` vtable, frees the return-building string
+/// and the saved-id, item and visited-site vectors in that order, then runs the `ZTUnit` destructor. Returns `this`.
+///
+/// # Safety
+/// `this` is a constructed guest that nothing uses afterwards.
+pub unsafe fn destruct(this: u32) -> u32 {
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + GUEST_VTABLE_RVA);
+    let string = this + guest_offsets::RETURN_BUILDING_STRING;
+    let begin: u32 = get_from_memory(string);
+    vanilla_pool::free(begin, get_from_memory::<u32>(string + 8).wrapping_sub(begin));
+    for (vector, element_size) in [(guest_offsets::SAVED_IDS, 4), (guest_offsets::ITEMS, 4), (guest_offsets::VISITED_SITES, 12)] {
+        std_vectors::free_buffer(this + vector, element_size);
+    }
+    unsafe { ZTUnit(this).destruct() }
 }
 
 /// `CAST_ZTGuest` (`0x00638700`) as an RVA: the class tag `isCastClass` takes to test for a guest type.
@@ -1449,6 +1467,20 @@ mod detours {
         unsafe { construct(this as u32, entity_type) as *const u32 }
     }
 
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor(this: *const u32) -> *const u32 {
+        unsafe { super::destruct(this as u32) as *const u32 }
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { super::destruct(this as u32) };
+        if flags & 1 != 0 {
+            unsafe { OPERATOR_DELETE.original()(this as u32) };
+        }
+        this
+    }
+
     #[detour(F_CROWD_DENSITY_MEGATILE)]
     unsafe extern "thiscall" fn f_crowd_density_megatile(this: *const u32) -> i32 {
         let entity = unsafe { ref_from_memory::<BFEntity>(this) };
@@ -1655,6 +1687,22 @@ mod detours {
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
         use std::ffi::c_void;
+
+        /// Runs `body` with `.vanilla()` reaching vanilla's own constructor and destructors.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable ZTGuest destructor detour");
+                super::DESTRUCTOR_1_DETOUR.disable().expect("disable ZTGuest destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable ZTGuest destructor detour");
+                super::DESTRUCTOR_1_DETOUR.enable().expect("enable ZTGuest destructor detour");
+            }
+            result
+        }
 
         pub(crate) fn is_returning(this: u32) -> bool {
             unsafe { super::IS_RETURNING_DETOUR.call(this as *const u32) }
@@ -1945,17 +1993,17 @@ pub(crate) mod live_support {
         LIVE_FIXTURES.lock().unwrap().retain(|&fixture| fixture != guest.0);
     }
 
-    /// Tears a guest down through the real scalar-deleting destructor (not detoured).
+    /// Tears a guest down through the scalar-deleting destructor.
     pub fn destroy_standalone_guest(guest: ZTGuest) {
         LIVE_FIXTURES.lock().unwrap().retain(|&fixture| fixture != guest.0);
-        unsafe { openzt_detour::generated::ztguest::DESTRUCTOR_1.original()(guest.0 as *const u32, 1) };
+        unsafe { openzt_detour::generated::ztguest::DESTRUCTOR_1.vanilla()(guest.0 as *const u32, 1) };
     }
 
     /// Destroys every guest still tracked from [`build_standalone_guest`].
     pub fn teardown_standalone_guests() {
         let fixtures = std::mem::take(&mut *LIVE_FIXTURES.lock().unwrap());
         for fixture in fixtures {
-            unsafe { openzt_detour::generated::ztguest::DESTRUCTOR_1.original()(fixture as *const u32, 1) };
+            unsafe { openzt_detour::generated::ztguest::DESTRUCTOR_1.vanilla()(fixture as *const u32, 1) };
         }
     }
 

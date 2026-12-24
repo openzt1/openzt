@@ -32,6 +32,7 @@ use openzt_detour::{
     bfentity::{CREATE_NAME as BFENTITY_CREATE_NAME, SET_BS},
     bfentitytype::GET_UNIT_COUNT,
     bfinternat::GET_NUMBER_TEXT,
+    standalone::OPERATOR_DELETE,
     gxmixer::{CLEAR_ALL as GXMIXER_CLEAR_ALL, UPDATE as GXMIXER_UPDATE},
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztfence::{CLOSE_GATE as ZTFENCE_CLOSE_GATE, OPEN_GATE as ZTFENCE_OPEN_GATE},
@@ -45,7 +46,7 @@ use openzt_detour::{
         NO_UNDER_PART, SET_TANK_MODE,
         ADD_TO_MAP, CREATE_NAME, INIT_AFTER_LOAD, ABORT_GOAL, CLEAR_GOAL, CLEAR_STATE_VARIABLES, CONSTRUCTOR, DO_BUILDING, GET_RANDOM_OK, GOAL_SET, INIT_STATUS_VARS, INTO_NEW_TILE, IS_DOING_SOMETHING, LOAD,
         REMOVE_FROM_MAP, RESET_AI, SAVE, SET_IS_REMOVED, UPDATE_GOALS,
-        VALIDATE_TANK_POSITION, DESTRUCTOR_0, INIT, IS_TARGET_UNIT_IN_RANGE, STOP_EVERYTHING,
+        VALIDATE_TANK_POSITION, DESTRUCTOR_0, DESTRUCTOR_1, INIT, IS_TARGET_UNIT_IN_RANGE, STOP_EVERYTHING,
     },
     zthabitat::{ADD_SHOW_UNIT as ZTHABITAT_ADD_SHOW_UNIT, GET_GATE_TILE_IN, GET_GATE_TILE_OUT, REMOVE_SHOW_UNIT as ZTHABITAT_REMOVE_SHOW_UNIT},
     zttankexhibit::{GET_LADDER_BASE_INSIDE_POS, GET_LADDER_BASE_OUTSIDE_POS, GET_LADDER_TOP_INSIDE_POS, GET_LADDER_TOP_OUTSIDE_POS},
@@ -1545,6 +1546,15 @@ mod unit_detours {
         unsafe { ZTUnit(this as u32).destruct() as *const u32 }
     }
 
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { ZTUnit(this as u32).destruct() };
+        if flags & 1 != 0 {
+            unsafe { OPERATOR_DELETE.original()(this as u32) };
+        }
+        this
+    }
+
     #[detour(INIT)]
     unsafe extern "thiscall" fn init_unit(this: *const u32, flag: bool) {
         ZTUnit(this as u32).init(flag);
@@ -1969,6 +1979,22 @@ mod unit_detours {
             unsafe { super::DESTRUCTOR_0_DETOUR.call(this as *const u32) };
         }
 
+        /// Runs `body` with `.vanilla()` reaching vanilla's own constructor and destructors.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable ZTUnit destructor detour");
+                super::DESTRUCTOR_1_DETOUR.disable().expect("disable ZTUnit deleting destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable ZTUnit destructor detour");
+                super::DESTRUCTOR_1_DETOUR.enable().expect("enable ZTUnit deleting destructor detour");
+            }
+            result
+        }
+
         pub(crate) fn stop_everything(this: u32, clear_goal: bool, idle: bool, clear_queue: bool) {
             unsafe { super::STOP_EVERYTHING_DETOUR.call(this as *const u32, clear_goal, idle, clear_queue) }
         }
@@ -2175,9 +2201,9 @@ pub(crate) mod live_support {
         ZTUnit(memory)
     }
 
-    /// Tears a unit down through the real scalar-deleting destructor, which also frees the memory.
+    /// Tears a unit down through the scalar-deleting destructor, which also frees the memory.
     pub fn destroy_standalone_unit(unit: ZTUnit) {
-        unsafe { ZTUNIT_DESTRUCTOR_1.original()(unit.0 as *const u32, 1) };
+        unsafe { ZTUNIT_DESTRUCTOR_1.vanilla()(unit.0 as *const u32, 1) };
     }
 }
 

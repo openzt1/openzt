@@ -104,7 +104,7 @@ pub(super) fn build_animal(entity_type: u32) -> ZTAnimal {
 }
 
 pub(super) fn destroy_animal(animal: ZTAnimal) {
-    unsafe { ZTANIMAL_DESTRUCTOR_1.original()(animal.0 as *const u32, 1) };
+    unsafe { ZTANIMAL_DESTRUCTOR_1.vanilla()(animal.0 as *const u32, 1) };
 }
 
 /// Whether the percentage getters can be compared for `entity_type`: vanilla divides by the range width and faults on

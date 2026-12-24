@@ -19,8 +19,9 @@ use openzt_detour::generated::{
     bfcoggoal::SET_ID as COG_GOAL_SET_ID,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     
+    standalone::OPERATOR_DELETE,
     ztguide::{
-        ADD_GUEST, CLEAR_GOAL, CONSTRUCTOR, DO_CONDITIONALS, FENCES_OK, F_ROUTINE, F_VAROUTINE, GET_HAB_FROM_VA, GET_NEEDIEST_VA, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST,
+        ADD_GUEST, CLEAR_GOAL, CONSTRUCTOR, DESTRUCTOR, DESTRUCTOR_BODY_0X58956D, DO_CONDITIONALS, FENCES_OK, F_ROUTINE, F_VAROUTINE, GET_HAB_FROM_VA, GET_NEEDIEST_VA, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST,
         INIT_STATUS_VARS, IS_SPEAKING, LOAD, RELEASE_GUESTS, REMOVE_FROM_MAP, REMOVE_GUEST, SAVE, TILE_FILTER, TRIGGER_NEARBY_GUESTS, UPDATE_GOALS,
     },
     ztguest::FOLLOW_GUIDE,
@@ -341,6 +342,14 @@ impl ZTGuide {
         vanilla_list::construct(self.0 + FOLLOWERS_OFFSET, vanilla_list::WORD_NODE_SIZE);
         save_to_memory(self.0, base() + GUIDE_VTABLE_RVA);
         self.0
+    }
+
+    /// `ZTGuide::~ZTGuide` (`0x0058956d`, non-deleting): restores the `ZTGuide` vtable, frees the follower list, then
+    /// runs the `ZTStaff` destructor. Returns what that returns.
+    pub fn destruct(self) -> *const u32 {
+        save_to_memory(self.0, base() + GUIDE_VTABLE_RVA);
+        vanilla_list::destroy(self.0 + FOLLOWERS_OFFSET, vanilla_list::WORD_NODE_SIZE);
+        ZTStaff(self.0).destruct()
     }
 
     /// `ZTGuide::clearGoal` (`0x0061b9a8`, vtable `+0x174`): `ZTUnit::clearGoal`, then the follower list is emptied
@@ -743,6 +752,20 @@ mod guide_detours {
         ZTGuide(this as u32).construct(staff_type as u32) as *const u32
     }
 
+    #[detour(DESTRUCTOR_BODY_0X58956D)]
+    unsafe extern "thiscall" fn destructor(this: *const u32) -> *const u32 {
+        ZTGuide(this as u32).destruct()
+    }
+
+    #[detour(DESTRUCTOR)]
+    unsafe extern "thiscall" fn deleting_destructor(this: *const u32, flags: u8) -> *const u32 {
+        ZTGuide(this as u32).destruct();
+        if flags & 1 != 0 {
+            unsafe { OPERATOR_DELETE.original()(this as u32) };
+        }
+        this
+    }
+
     #[detour(F_ROUTINE)]
     unsafe extern "thiscall" fn f_routine(this: *const u32, done: *const bool) -> bool {
         ZTGuide::f_routine(this as u32, done)
@@ -865,6 +888,22 @@ mod guide_detours {
     /// Live-test access to the real vanilla bodies.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        /// Runs `body` with `.vanilla()` reaching vanilla's own constructor and destructors.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_BODY_0X58956D_DETOUR.disable().expect("disable ZTGuide destructor detour");
+                super::DESTRUCTOR_DETOUR.disable().expect("disable ZTGuide destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_BODY_0X58956D_DETOUR.enable().expect("enable ZTGuide destructor detour");
+                super::DESTRUCTOR_DETOUR.enable().expect("enable ZTGuide destructor detour");
+            }
+            result
+        }
+
         pub(crate) fn f_routine(this: u32, done: *const bool) -> bool {
             unsafe { super::F_ROUTINE_DETOUR.call(this as *const u32, done) }
         }
@@ -1009,17 +1048,17 @@ pub(crate) mod live_support {
         ZTGuide(memory)
     }
 
-    /// Tears a guide down through the real scalar-deleting destructor (not detoured).
+    /// Tears a guide down through the scalar-deleting destructor.
     pub fn destroy_standalone_guide(guide: ZTGuide) {
         LIVE_FIXTURES.lock().unwrap().retain(|&fixture| fixture != guide.0);
-        unsafe { DESTRUCTOR.original()(guide.0 as *const u32, 1) };
+        unsafe { DESTRUCTOR.vanilla()(guide.0 as *const u32, 1) };
     }
 
     /// Destroys every guide still alive from [`build_standalone_guide`].
     pub fn teardown_standalone_guides() {
         let fixtures = std::mem::take(&mut *LIVE_FIXTURES.lock().unwrap());
         for fixture in fixtures {
-            unsafe { DESTRUCTOR.original()(fixture as *const u32, 1) };
+            unsafe { DESTRUCTOR.vanilla()(fixture as *const u32, 1) };
         }
     }
 

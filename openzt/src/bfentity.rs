@@ -27,8 +27,8 @@
 //! decremented before its buffer is freed. Everything is freed through vanilla's own helpers.
 
 use openzt_detour::generated::{
-    bfentity::{CLEAR_BS, CLEAR_QUEUE, CONSTRUCTOR, DESTRUCTOR_0, LOAD, SAVE, SET_BS, SET_BSNEW, SET_NAME, SET_QUEUED_CALL, SET_QUEUED_CALL_NEW},
-    standalone::CRT_ISMBCGRAPH,
+    bfentity::{CLEAR_BS, CLEAR_QUEUE, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, LOAD, SAVE, SET_BS, SET_BSNEW, SET_NAME, SET_QUEUED_CALL, SET_QUEUED_CALL_NEW},
+    standalone::{CRT_ISMBCGRAPH, OPERATOR_DELETE},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -652,6 +652,15 @@ mod detours {
         this
     }
 
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { destroy_entity(this as u32) };
+        if flags & 1 != 0 {
+            unsafe { OPERATOR_DELETE.original()(this as u32) };
+        }
+        this
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -687,6 +696,21 @@ mod detours {
         }
         pub(crate) fn destructor(this: u32) {
             unsafe { super::DESTRUCTOR_0_DETOUR.call(this as *const u32) };
+        }
+        /// Runs `body` with `.vanilla()` reaching vanilla's own constructor and destructors.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable entity destructor detour");
+                super::DESTRUCTOR_1_DETOUR.disable().expect("disable entity deleting destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable entity destructor detour");
+                super::DESTRUCTOR_1_DETOUR.enable().expect("enable entity deleting destructor detour");
+            }
+            result
         }
     }
 }

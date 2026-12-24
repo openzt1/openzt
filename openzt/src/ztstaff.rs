@@ -905,6 +905,22 @@ mod staff_detours {
             unsafe { super::DESTRUCTOR_1_DETOUR.call(this as *const u32, flags) }
         }
 
+        /// Runs `body` with `.vanilla()` reaching vanilla's own constructor and destructors.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable ZTStaff destructor detour");
+                super::DESTRUCTOR_1_DETOUR.disable().expect("disable ZTStaff destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable ZTStaff destructor detour");
+                super::DESTRUCTOR_1_DETOUR.enable().expect("enable ZTStaff destructor detour");
+            }
+            result
+        }
+
         pub(crate) fn init_status_vars(this: u32) -> u32 {
             unsafe { super::INIT_STATUS_VARS_DETOUR.call(this as *const u32) }
         }

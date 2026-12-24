@@ -288,7 +288,7 @@ fn construct_filled_animal(ty: u32, fill: u32) -> u32 {
 }
 
 fn destroy_animal(entity: u32) {
-    unsafe { ZTANIMAL_DESTRUCTOR_1.original()(entity as *const u32, 1) };
+    unsafe { ZTANIMAL_DESTRUCTOR_1.vanilla()(entity as *const u32, 1) };
 }
 
 /// The words the constructor writes for `ty`, found by building the entity over blocks filled with three patterns.

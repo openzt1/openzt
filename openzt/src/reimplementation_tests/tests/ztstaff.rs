@@ -516,7 +516,7 @@ fn gate_vector(staff: ZTStaff) -> Vec<u32> {
 
 /// Gives `staff` three assigned habitats, three gate-tile records and pool buffers for both skip vectors, so a
 /// destructor has something of every kind to return to the pool.
-fn populate(staff: ZTStaff, habitats: &[u32]) {
+pub(super) fn populate(staff: ZTStaff, habitats: &[u32]) {
     assign_all(staff, habitats);
     for record in [[1u32, 2, 0], [3, 4, 0], [5, 6, 0]] {
         vanilla_vector::push_words(staff.0 + staff_offsets::GATE_TILES_BEGIN, record, |begin, byte_capacity| {

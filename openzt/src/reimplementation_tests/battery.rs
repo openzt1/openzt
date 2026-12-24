@@ -1694,6 +1694,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFUNIT_AMBIENT_REAL_UNIT_LIVE", run: tests::real_unit::run_bfunit_ambient_real_unit_test },
             RegisteredTest { name: "BFUNIT_HEIGHT_REAL_UNIT_LIVE", run: tests::real_unit::run_bfunit_height_real_unit_test },
             RegisteredTest { name: "BFUNIT_CONSTRUCT_DESTRUCT_LIVE", run: tests::bfunit_lifecycle::run_bfunit_construct_destruct_test },
+            RegisteredTest { name: "ENTITY_DTORS", run: tests::entity_destructors::run_entity_dtors_test },
             RegisteredTest { name: "BFUNIT_INIT_LIVE", run: tests::bfunit_lifecycle::run_bfunit_init_test },
             RegisteredTest { name: "BFUNIT_MORPH_LIVE", run: tests::bfunit_lifecycle::run_bfunit_morph_test },
             RegisteredTest { name: "BFUNIT_SAVE_LOAD_LIVE", run: tests::bfunit_lifecycle::run_bfunit_save_load_test },

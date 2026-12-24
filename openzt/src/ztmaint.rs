@@ -25,7 +25,7 @@ use openzt_detour::generated::{
     ztguest::F_ROUTINE,
     zthabitat::GET_NUM_ANIMALS_0 as ZTHABITAT_GET_NUM_ANIMALS,
     ztmaint::{
-        CONSTRUCTOR, FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, GET_FENCE_LIST, INIT_STATUS_VARS, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED,
+        CONSTRUCTOR, DESTRUCTOR, DESTRUCTOR_BODY_0X50200F, FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, GET_FENCE_LIST, INIT_STATUS_VARS, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED,
         IS_TASK_AVAILABLE, LOAD, REMOVE_FROM_MAP, SAVE, SET_NEW_TASK, TRASH_IN_TILE, UPDATE, UPDATE_GOALS,
     },
     ztmainttaskpool::{CLEAR, GET_EVENTS, LISTEN},
@@ -39,7 +39,7 @@ use crate::{
     bfunit::BFUnit,
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, save_to_memory},
-    vanilla_list, vanilla_rbtree, vanilla_string,
+    vanilla_list, vanilla_pool, vanilla_rbtree, vanilla_string,
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_3, read_field, unit_offsets, write_field},
     ztmegatilemgr::entity_type_matches,
     ztscenerysubtypes::FOOD_TAG_RVA,
@@ -294,6 +294,16 @@ impl ZTMaint {
             }
         }
         self.0
+    }
+
+    /// `ZTMaint::~ZTMaint` (`0x0050200f`, non-deleting): restores the `ZTMaint` vtable, frees the task-kind
+    /// `vector<bool>`'s words, then runs the `ZTStaff` destructor. Returns what that returns.
+    pub fn destruct(self) -> *const u32 {
+        save_to_memory(self.0, base() + MAINT_VTABLE_RVA);
+        let begin: u32 = get_from_memory(self.0 + TASK_BITS_BEGIN_OFFSET);
+        let words = (get_from_memory::<u32>(self.0 + TASK_BITS_CAPACITY_OFFSET).wrapping_sub(begin) as i32) >> 2;
+        vanilla_pool::free(begin, (words as u32).wrapping_mul(4));
+        ZTStaff(self.0).destruct()
     }
 
     pub fn timer(self) -> i32 {
@@ -1018,6 +1028,20 @@ mod maint_detours {
         ZTMaint(this as u32).load(file, version)
     }
 
+    #[detour(DESTRUCTOR_BODY_0X50200F)]
+    unsafe extern "thiscall" fn destructor(this: *const i32) -> *const i32 {
+        ZTMaint(this as u32).destruct() as *const i32
+    }
+
+    #[detour(DESTRUCTOR)]
+    unsafe extern "thiscall" fn deleting_destructor(this: *const i32, flags: u8) -> *const u32 {
+        ZTMaint(this as u32).destruct();
+        if flags & 1 != 0 {
+            unsafe { OPERATOR_DELETE.original()(this as u32) };
+        }
+        this as *const u32
+    }
+
     #[detour(TRASH_IN_TILE)]
     unsafe extern "cdecl" fn trash_in_tile(tile: *const u32) -> i32 {
         super::trash_in_tile(tile as u32)
@@ -1052,6 +1076,22 @@ mod maint_detours {
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
         use std::ffi::c_void;
+
+        /// Runs `body` with `.vanilla()` reaching vanilla's own constructor and destructors.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_BODY_0X50200F_DETOUR.disable().expect("disable ZTMaint destructor detour");
+                super::DESTRUCTOR_DETOUR.disable().expect("disable ZTMaint destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_BODY_0X50200F_DETOUR.enable().expect("enable ZTMaint destructor detour");
+                super::DESTRUCTOR_DETOUR.enable().expect("enable ZTMaint destructor detour");
+            }
+            result
+        }
 
         pub(crate) fn f_routine(this: u32, done: *const bool) -> bool {
             unsafe { super::F_ROUTINE_DETOUR.call(this as *const u32, done) }
@@ -1184,9 +1224,9 @@ pub(crate) mod live_support {
         worker
     }
 
-    /// Tears a worker down through the real scalar-deleting destructor (not detoured).
+    /// Tears a worker down through the scalar-deleting destructor.
     pub fn destroy_standalone_maint(worker: ZTMaint) {
-        unsafe { DESTRUCTOR.original()(worker.0 as *const i32, 1) };
+        unsafe { DESTRUCTOR.vanilla()(worker.0 as *const i32, 1) };
     }
 
     /// Exposes [`ZTMaint::gather_candidates`] to the live test suite.

@@ -14,7 +14,7 @@ use openzt_detour::generated::{
     bfcoggoal::SET as BFCOGGOAL_SET,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     zthelicopter::{
-        CONSTRUCTOR, DESTRUCTOR_1 as DESTRUCTOR, DO_AMBIENT_ANIMS, DONE_TRANQ, GET_IDLE_ANIM_SYMBOL, GET_MOVE_ANIM, GET_NEXT_POS, INIT, INIT_AFTER_LOAD, INIT_STATUS_VARS, LOAD, SAVE, SET_BUILDING_GOAL, SET_DEST_TILE,
+        CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, DO_AMBIENT_ANIMS, DONE_TRANQ, GET_IDLE_ANIM_SYMBOL, GET_MOVE_ANIM, GET_NEXT_POS, INIT, INIT_AFTER_LOAD, INIT_STATUS_VARS, LOAD, SAVE, SET_BUILDING_GOAL, SET_DEST_TILE,
         SET_MODE, SET_WORLD_DEST, START_LOOP_SOUND, STOP_LOOP_SOUND, UPDATE, UPDATE_GOALS, UPDATE_LOOP_SOUND, VALIDATE_BUILDING, VALIDATE_POSITION,
         VALIDATE_TANK_POSITION,
     },
@@ -715,10 +715,15 @@ mod helicopter_detours {
         this
     }
 
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor(this: *const u32) -> *const u32 {
+        ZTHelicopter(this as u32).destruct()
+    }
+
     /// The scalar-deleting destructor (the only one the vtable reaches): destroys, then frees when bit 0 of `flags` is
     /// set.
-    #[detour(DESTRUCTOR)]
-    unsafe extern "thiscall" fn destructor(this: *const u32, flags: u8) -> *const u32 {
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor(this: *const u32, flags: u8) -> *const u32 {
         ZTHelicopter(this as u32).destruct();
         if flags & 1 != 0 {
             unsafe { OPERATOR_DELETE.original()(this as u32) };
@@ -844,7 +849,23 @@ mod helicopter_detours {
         }
 
         pub(crate) fn destructor(this: u32, flags: u8) -> *const u32 {
-            unsafe { super::DESTRUCTOR_DETOUR.call(this as *const u32, flags) }
+            unsafe { super::DESTRUCTOR_1_DETOUR.call(this as *const u32, flags) }
+        }
+
+        /// Runs `body` with `.vanilla()` reaching vanilla's own constructor and destructors.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable ZTHelicopter destructor detour");
+                super::DESTRUCTOR_1_DETOUR.disable().expect("disable ZTHelicopter destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable ZTHelicopter destructor detour");
+                super::DESTRUCTOR_1_DETOUR.enable().expect("enable ZTHelicopter destructor detour");
+            }
+            result
         }
 
         pub(crate) fn init(this: u32, flag: bool) {

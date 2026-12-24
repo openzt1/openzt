@@ -1206,22 +1206,22 @@ pub(super) fn build_kind(kind: Kind, ty: u32) -> u32 {
 }
 
 /// Tears an entity down through its class's non-virtual deleting destructor (the entity vtables have no destructor
-/// slot). `ZTMaint` and `ZTGuide` have no decompiled destructor, so those fixtures are leaked.
+/// slot). `ZTMaint` and `ZTGuide` fixtures are leaked.
 fn destroy_kind(kind: Kind, entity: u32) {
     use openzt_detour::generated::{ztguest, ztscenery};
     unsafe {
         match kind {
             Kind::Animal => {
-                ZTANIMAL_DESTRUCTOR_1.original()(entity as *const u32, 1);
+                ZTANIMAL_DESTRUCTOR_1.vanilla()(entity as *const u32, 1);
             }
             Kind::Guest => {
-                ztguest::DESTRUCTOR_1.original()(entity as *const u32, 1);
+                ztguest::DESTRUCTOR_1.vanilla()(entity as *const u32, 1);
             }
             Kind::Keeper => {
                 crate::ztkeeper::live_support::real::destructor_deleting(entity, 1);
             }
             Kind::Scenery => {
-                ztscenery::DESTRUCTOR_1.original()(entity as *const u32, 1);
+                ztscenery::DESTRUCTOR_1.vanilla()(entity as *const u32, 1);
             }
             Kind::Maint | Kind::Guide => {}
         }

@@ -62,6 +62,10 @@ mod draw_trace;
 #[cfg(target_os = "windows")]
 pub(crate) mod alloc_poison;
 
+/// Records what a live test hands to vanilla's `operator_delete`.
+#[cfg(target_os = "windows")]
+pub(crate) mod delete_recorder;
+
 /// Redirects `zttankwall::SET_IS_OPEN_PORTAL` into an in-memory call record instead of letting it run
 /// for real - lets `battery`'s live `ZTHabitat::updatePortals` comparison call the real `.original()`
 /// path without flipping a real fence's open/close state or firing its sound.

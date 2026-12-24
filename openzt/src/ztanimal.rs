@@ -44,7 +44,7 @@ use openzt_detour::generated::{
     bfentity::SET_WORLD_POS as BFENTITY_SET_WORLD_POS,
     bfmap::TILE_TO_WORLD as BFMAP_TILE_TO_WORLD,
     ztanimal::{
-        CONSTRUCTOR, COMPARE_LT, GET_IDLE_ANIM_SYMBOL, GET_MOVE_ANIM, GET_ONLY_SWIMS, GET_PATH_TO_TARGET, IS_ON_GRASS,
+        CONSTRUCTOR, COMPARE_LT, DESTRUCTOR_0, DESTRUCTOR_1, GET_IDLE_ANIM_SYMBOL, GET_MOVE_ANIM, GET_ONLY_SWIMS, GET_PATH_TO_TARGET, IS_ON_GRASS,
         BREAK_ESCAPE_FENCE, FIND_PREY, GET_TERRAIN_COST, INVALIDATE_TARGET, SET_REACHED_ESCAPE_DESTINATION_TILE, SET_REACHED_ESCAPE_TILE,
         SET_REACHED_ESCAPE_TRANSITION_TILE, STOP_EVERYTHING, TILE_FILTER, FENCES_OK, EVALUATE_ESCAPE, PICK_RANDOM_DEST, GET_FEEDING_PATH,
         SET_FOOD, SET_KEEPER_ARRIVES, FACE_TOWARD_FOOD, REMOVE_FOOD_TARGET_FOR_ALL, F_REDUCE_FOOD, F_REMOVE_ANIMAL, DROP_TEST_FENCE_CHANCE, ADD_CHANGES,
@@ -78,6 +78,8 @@ use tracing::error;
 
 use crate::{
     bfunit::BFUnit,
+    std_vectors,
+    vanilla_pool,
     msvc_deque,
     std_trees,
     bfentity::{new_owned_name, set_bs_overridable as set_bs, set_bs_new, set_pending_bs, set_queued_call_new},
@@ -115,6 +117,25 @@ pub unsafe fn construct(this: u32, entity_type: u32) -> u32 {
     save_to_memory(this, get_module_base("zoo.exe") as u32 + ANIMAL_VTABLE_RVA);
     save_to_memory(this + 0x388, [0u32; 2]);
     this
+}
+
+/// `ZTAnimal::~ZTAnimal` (`0x004f9dac`, non-deleting): restores the `ZTAnimal` vtable, frees the escape record, the
+/// two name strings and the face vector in that order, then runs the `ZTUnit` destructor. Returns `this`.
+///
+/// # Safety
+/// `this` is a constructed animal that nothing uses afterwards.
+pub unsafe fn destruct(this: u32) -> u32 {
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + ANIMAL_VTABLE_RVA);
+    let escape_record: u32 = get_from_memory(this + animal_offsets::ESCAPE_RECORD);
+    if escape_record != 0 {
+        unsafe { OPERATOR_DELETE.original()(escape_record) };
+    }
+    for string in [this + 0x278, this + 0x26c] {
+        let begin: u32 = get_from_memory(string);
+        vanilla_pool::free(begin, get_from_memory::<u32>(string + 8).wrapping_sub(begin));
+    }
+    std_vectors::free_buffer(this + lifecycle::VEC_BEGIN, faces_prey::ENTRY_SIZE);
+    unsafe { ZTUnit(this).destruct() }
 }
 
 /// `CAST_ZTBuilding`.
@@ -6894,6 +6915,20 @@ mod animal_detours {
         is_animal_building_satisfier(tile as u32, get_from_memory(position as u32))
     }
 
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { super::destruct(this as u32) as *const u32 }
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { super::destruct(this as u32) };
+        if flags & 1 != 0 {
+            unsafe { OPERATOR_DELETE.original()(this as u32) };
+        }
+        this
+    }
+
     #[detour(CONSTRUCTOR)]
     unsafe extern "thiscall" fn constructor(this: *const u32, entity_type: u32) -> *const u32 {
         unsafe { construct(this as u32, entity_type) as *const u32 }
@@ -7712,6 +7747,22 @@ mod animal_detours {
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
         use std::ffi::c_void;
+
+        /// Runs `body` with `.vanilla()` reaching vanilla's own constructor and destructors.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable ZTAnimal destructor detour");
+                super::DESTRUCTOR_1_DETOUR.disable().expect("disable ZTAnimal destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable ZTAnimal destructor detour");
+                super::DESTRUCTOR_1_DETOUR.enable().expect("enable ZTAnimal destructor detour");
+            }
+            result
+        }
 
         pub(crate) fn update_goals(this: u32) {
             unsafe { super::UPDATE_GOALS_DETOUR.call(this as *const u32) }

@@ -30,14 +30,14 @@ use openzt_detour::{
     generated::{
         bfapp::LOAD_STRING,
         bfentitytype::{FIND_ANIM as TYPE_FIND_ANIM, GET_BASE_ANIM},
-        standalone::LISTABLE_OBJECT,
+        standalone::{LISTABLE_OBJECT, OPERATOR_DELETE},
         ztcheat::RENAME_ENTITY,
         ztrubble::{PLAY_EXPLOSION_ANIMATION, PLAY_EXPLOSION_SOUND},
         ztfood::CHANGED_FOOD_VALUE,
         zthabitat::GET_NUM_ANIMALS_0,
         zthabitatmgr::SCENERY_ENTITY_CHANGE,
         ztscenery::{
-            ADD_TO_MAP, CHECK_DEAD_STATE, CONSTRUCTOR, CREATE_NAME, DESTRUCTOR_0, FORCE_DEAD_ANIM, FORCE_IDLE_ANIM, GET_ESTHETIC_BONUS, GET_GAWK_TILE, GET_HABITAT, GET_HEIGHT, GET_SELL_PRICE,
+            ADD_TO_MAP, CHECK_DEAD_STATE, CONSTRUCTOR, CREATE_NAME, DESTRUCTOR_0, DESTRUCTOR_1, FORCE_DEAD_ANIM, FORCE_IDLE_ANIM, GET_ESTHETIC_BONUS, GET_GAWK_TILE, GET_HABITAT, GET_HEIGHT, GET_SELL_PRICE,
             GET_TANK, INIT, INIT_AFTER_LOAD, IS_SELECTABLE, LOAD, MORPH, REMOVE_FROM_MAP, SAVE, SET_AMOUNT_FOOD_UNITS_DELTA, SET_FOOD_UNITS, SET_NAME, TURN_TO_RUBBLE, UPDATE, VALIDATE_POSITION,
         },
         ztthoughtmgr::REMOVE_THOUGHTS_BY_OBJECT,
@@ -880,6 +880,15 @@ mod detours {
         this
     }
 
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { destroy(this as u32) };
+        if flags & 1 != 0 {
+            unsafe { OPERATOR_DELETE.original()(this as u32) };
+        }
+        this
+    }
+
     #[detour(INIT)]
     unsafe extern "thiscall" fn init_detour(this: *const c_void, _flag: u8) {
         unsafe { init_scenery(this as u32) }
@@ -1012,6 +1021,21 @@ mod detours {
         }
         pub(crate) fn destructor(this: u32) {
             unsafe { super::DESTRUCTOR_0_DETOUR.call(this as *const u32) };
+        }
+        /// Runs `body` with `.vanilla()` reaching vanilla's own constructor and destructors.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable ZTScenery destructor detour");
+                super::DESTRUCTOR_1_DETOUR.disable().expect("disable ZTScenery destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable ZTScenery destructor detour");
+                super::DESTRUCTOR_1_DETOUR.enable().expect("enable ZTScenery destructor detour");
+            }
+            result
         }
         pub(crate) fn init(this: u32) {
             unsafe { super::INIT_DETOUR.call(this as *const std::ffi::c_void, 0) }

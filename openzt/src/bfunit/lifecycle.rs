@@ -583,6 +583,21 @@ mod detours {
             crate::bfunit::movement::delete_own_object(this);
             unsafe { super::DESTRUCTOR_1_DETOUR.call(this as *const u32, flags) };
         }
+        /// Runs `body` with `.vanilla()` reaching vanilla's own constructor and destructors.
+        pub(crate) fn with_vanilla_lifecycle<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.disable().expect("disable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.disable().expect("disable unit destructor detour");
+                super::DESTRUCTOR_1_DETOUR.disable().expect("disable unit deleting destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::CONSTRUCTOR_DETOUR.enable().expect("enable constructor detour");
+                super::DESTRUCTOR_0_DETOUR.enable().expect("enable unit destructor detour");
+                super::DESTRUCTOR_1_DETOUR.enable().expect("enable unit deleting destructor detour");
+            }
+            result
+        }
         pub(crate) fn init(this: u32, flag: bool) {
             unsafe { super::INIT_DETOUR.call(this as *const u32, flag) }
         }
