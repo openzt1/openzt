@@ -45,6 +45,7 @@ pub(crate) mod map_writers;
 pub(crate) mod leaf_queries;
 pub(crate) mod ui_leaves;
 pub(crate) mod app_config;
+pub(crate) mod bfconfigfile_build;
 pub(crate) mod std_containers;
 pub(crate) mod std_strings;
 pub(crate) mod std_trees;

@@ -35,6 +35,10 @@
 //! `0x0040a5e5`) and value destructor (`0x0040aa2f`). Every node of both maps, heads included, is [`TREE_NODE_SIZE`]
 //! bytes of vanilla's pool. The strings belong to vanilla's reference-counted string table: `release` (`0x0040a5bc`)
 //! drops them through `delString` (`0x0040a6ad`) before emptying the map.
+//!
+//! Building a config is ported as well: `parse` (`0x0040ade7`), `addBlock` (`0x0040b540`), `addKeyVal` (`0x0040af4f`),
+//! the string table's `addString` (`0x0040ae55`) and the destructor (`0x004ab152`). Every name, key and value is a
+//! reference held on the table's one copy of that string.
 
 use std::{ffi::c_void, fmt};
 
@@ -42,8 +46,11 @@ use openzt_configparser::ini::Ini;
 use openzt_detour::{
     generated::{
         ai_cls_0x404fd6::TREE_CLEAR_0X401E85,
-        bfconfigfile::{GET_BLOCKS, GET_FLOAT, GET_FLOAT_LIST, GET_INT, GET_INT_LIST, GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR, RELEASE},
-        bfconfigstringtable::DEL_STRING,
+        bfconfigfile::{
+            ADD_BLOCK, ADD_KEY_VAL, DESTRUCTOR, GET_BLOCKS, GET_FLOAT, GET_FLOAT_LIST, GET_INT, GET_INT_LIST, GET_KEYS, GET_STRING, GET_STRING_LIST,
+            GET_STRING_LIST_PTR, PARSE, RELEASE,
+        },
+        bfconfigstringtable::{ADD_STRING, DEL_STRING},
         msvc_std_tree32::ERASE_SUBTREE_0X40A959,
     },
     FunctionDef,
@@ -57,8 +64,11 @@ use crate::{
     globals::get_module_base,
     util::{get_from_memory, save_to_memory},
     vanilla_pool,
-    vanilla_rbtree::{rb_find_c_string, rb_string_map_erase_node, rb_string_map_find, walk_nodes},
-    vanilla_string, vanilla_vector,
+    vanilla_rbtree::{
+        rb_c_string_map_find_or_insert_with, rb_find_c_string, rb_string_map_erase_node, rb_string_map_find, rb_string_map_find_or_insert, rb_tree_new, walk_nodes,
+    },
+    vanilla_string::{self, VanillaString},
+    vanilla_vector,
 };
 
 /// `searchConfigMethod(out, key)` (`0x00401eb1`): `key` points at the key's `char*`. It answers `out` in `EAX`, which
@@ -240,6 +250,105 @@ pub(crate) fn release(config: u32) {
     clear_sections(config);
 }
 
+/// `BFConfigStringTable::addString` (`0x0040ae55`): the table's copy of `text`, with one more reference.
+pub(crate) fn add_string(text: &[u8]) -> u32 {
+    let (node, _) = rb_string_map_find_or_insert(string_table(), text, &|bytes| VanillaString::from_bytes(bytes).release());
+    save_to_memory(node + STRING_COUNT, get_from_memory::<u32>(node + STRING_COUNT).wrapping_add(1));
+    get_from_memory(node + NODE_KEY)
+}
+
+/// [`add_string`] of a name, key or value without the bytes up to a space around it, or `0` when nothing is left. Bytes
+/// from `0x80` up are text.
+fn add_trimmed(text: &[u8]) -> u32 {
+    let Some(start) = text.iter().position(|&byte| byte > b' ') else {
+        return 0;
+    };
+    let end = text.iter().rposition(|&byte| byte > b' ').map_or(start, |last| last + 1);
+    add_string(&text[start..end])
+}
+
+/// The position of the first byte at or after `from` that `stops` accepts, else the end of `data` (`from` when it is
+/// already past the end).
+fn find_from(data: &[u8], from: usize, stops: impl Fn(u8) -> bool) -> usize {
+    data.get(from..).and_then(|rest| rest.iter().position(|&byte| stops(byte))).map_or(data.len().max(from), |offset| from + offset)
+}
+
+/// The node of the section `name` of the config at `config`, added with an empty key map when absent. The node holds the
+/// pointer `name` itself.
+fn add_section(config: u32, name: u32) -> (u32, bool) {
+    rb_c_string_map_find_or_insert_with(config, name, TREE_NODE_SIZE, |node| rb_tree_new(node + NODE_VALUE, TREE_NODE_SIZE))
+}
+
+/// `BFConfigFile::addBlock` (`0x0040b540`): reads the `[name]` header at `position` and adds a section of that name
+/// unless there is one. Returns the interned name and the position after the `]`. A blank name returns `0`, as does a
+/// header with no `]` on its line, which is skipped.
+pub(crate) fn add_block(config: u32, data: &[u8], position: usize) -> (u32, usize) {
+    let start = position + 1;
+    let close = find_from(data, start, |byte| byte == b']' || byte == b'\n');
+    if data.get(close) != Some(&b']') {
+        let line_end = if position < data.len() { find_from(data, position, |byte| byte == b'\n') } else { position };
+        return (0, line_end);
+    }
+    let name = add_trimmed(&data[start..close]);
+    if name != 0 && !add_section(config, name).1 {
+        delete_string(name);
+    }
+    (name, close + 1)
+}
+
+/// `BFConfigFile::addKeyVal` (`0x0040af4f`): reads the `key` or `key = value` line at `position` into `section`, adding
+/// the section and the key when absent and appending the value to the key's. Returns the position after what it read. A
+/// blank key is read only up to its `=`, so what follows is read as the next line.
+pub(crate) fn add_key_val(config: u32, data: &[u8], position: usize, section: u32) -> usize {
+    let separator = find_from(data, position, |byte| byte == b'\n' || byte == b'=');
+    let key = add_trimmed(data.get(position..separator).unwrap_or_default());
+    let next = separator + 1;
+    if key == 0 {
+        return next;
+    }
+    let keys = add_section(config, section).0 + NODE_VALUE;
+    let (node, inserted) = rb_c_string_map_find_or_insert_with(keys, key, TREE_NODE_SIZE, |node| save_to_memory(node + NODE_VALUE, [0u32; 3]));
+    if !inserted {
+        delete_string(key);
+    }
+    if data.get(separator) != Some(&b'=') {
+        return next;
+    }
+    let line_end = find_from(data, next, |byte| byte == b'\n');
+    let value = add_trimmed(data.get(next..line_end).unwrap_or_default());
+    if value != 0 {
+        vanilla_vector::push_word(node + NODE_VALUE, value, |begin, capacity| vanilla_pool::free(begin, capacity & !3));
+    }
+    line_end + 1
+}
+
+/// `BFConfigFile::parse` (`0x0040ade7`): adds the sections, keys and values of the INI text `data`. A `;` at the start of
+/// a line makes it a comment, and lines outside a section are ignored. Answers whether the config holds any section.
+pub(crate) fn parse(config: u32, data: &[u8]) -> bool {
+    let (mut position, mut section) = (0, 0);
+    while position < data.len() {
+        match data[position] {
+            0..=b' ' => position += 1,
+            b'[' => (section, position) = add_block(config, data, position),
+            byte if byte == b';' || section == 0 => position = find_from(data, position, |byte| byte == b'\n'),
+            _ => position = add_key_val(config, data, position, section),
+        }
+    }
+    get_from_memory::<u32>(config + TREE_SIZE) != 0
+}
+
+/// The `size` bytes of config text at `data`, which may be null when `size` is `0`.
+///
+/// # Safety
+/// `data` points at `size` bytes that outlive the slice and are not written while it lives.
+unsafe fn config_text<'a>(data: u32, size: u32) -> &'a [u8] {
+    if size == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(data as *const u8, size as usize) }
+    }
+}
+
 /// Releases the buffer of the value vector at `values`.
 fn free_values(values: u32) {
     let begin: u32 = get_from_memory(values);
@@ -302,6 +411,12 @@ pub(crate) fn destroy_sections(config: u32) {
     destroy_tree(config, erase_section_subtree);
 }
 
+/// `BFConfigFile::~BFConfigFile` (`0x004ab152`): releases the config's strings and destroys its section map.
+pub(crate) fn destroy(config: u32) {
+    release(config);
+    destroy_sections(config);
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -314,6 +429,36 @@ mod detours {
     #[detour(DEL_STRING)]
     unsafe extern "cdecl" fn del_string_detour(string: *const u32) {
         delete_string(string as u32);
+    }
+
+    #[detour(ADD_STRING)]
+    unsafe extern "cdecl" fn add_string_detour(text: *const i8, length: u32) -> u32 {
+        add_string(unsafe { config_text(text as u32, length) })
+    }
+
+    #[detour(ADD_BLOCK)]
+    unsafe extern "thiscall" fn add_block_detour(this: *const u32, data: *const i8, size: u32, position: *const u32) -> *const u32 {
+        let text = unsafe { config_text(data as u32, size) };
+        let (name, next) = add_block(this as u32, text, get_from_memory::<u32>(position as u32) as usize);
+        save_to_memory(position as u32, next as u32);
+        name as *const u32
+    }
+
+    #[detour(ADD_KEY_VAL)]
+    unsafe extern "thiscall" fn add_key_val_detour(this: *const u32, data: *const i8, size: u32, position: *const u32, section: *const i8) {
+        let text = unsafe { config_text(data as u32, size) };
+        let next = add_key_val(this as u32, text, get_from_memory::<u32>(position as u32) as usize, section as u32);
+        save_to_memory(position as u32, next as u32);
+    }
+
+    #[detour(PARSE)]
+    unsafe extern "thiscall" fn parse_detour(this: *const u32, data: *const i8, size: u32) -> bool {
+        parse(this as u32, unsafe { config_text(data as u32, size) })
+    }
+
+    #[detour(DESTRUCTOR)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) {
+        destroy(this as u32);
     }
 
     #[detour(SEARCH_CONFIG_METHOD_WITH_RESULT)]

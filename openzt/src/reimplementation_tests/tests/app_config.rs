@@ -1075,7 +1075,7 @@ fn check_config_getters(failures: &mut Vec<String>, this: u32, name: &str) -> (u
 }
 
 /// The shipped files the number getters are compared over: `economy.cfg` and a spread of each config suffix's listing.
-fn shipped_config_paths() -> Vec<Vec<u8>> {
+pub(super) fn shipped_config_paths() -> Vec<Vec<u8>> {
     const ECONOMY_CFG_POINTER_RVA: u32 = 0x0024_1bf4;
     let mut paths = vec![c_string_bytes(get_from_memory(base() + ECONOMY_CFG_POINTER_RVA))];
     for suffix in [c".ai", c".cfg", c".scn"] {

@@ -662,6 +662,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFCONFIGFILE_CLEAR_SECTIONS", run: tests::app_config::run_bfconfigfile_clear_sections_test },
             RegisteredTest { name: "BFCONFIGFILE_RELEASE", run: tests::app_config::run_bfconfigfile_release_test },
             RegisteredTest { name: "BFCONFIGFILE_GETTERS", run: tests::app_config::run_bfconfigfile_getters_test },
+            RegisteredTest { name: "BFCONFIGFILE_BUILD_STEPS", run: tests::bfconfigfile_build::run_bfconfigfile_build_steps_test },
+            RegisteredTest { name: "BFCONFIGFILE_PARSE", run: tests::bfconfigfile_build::run_bfconfigfile_parse_test },
             RegisteredTest { name: "ZTAPP_UPDATE_SIM", run: tests::app_config::run_ztapp_update_sim_test },
             RegisteredTest { name: "ZTHELICOPTERTYPE_SYMBOLS", run: tests::app_config::run_helicopter_symbols_test },
             RegisteredTest { name: "ZTADVTERRAINMGR_START_D3D", run: tests::app_config::run_start_d3d_test },

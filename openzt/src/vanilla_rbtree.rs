@@ -26,7 +26,7 @@
 //! needs a running game.
 
 use crate::util::{get_from_memory, save_to_memory};
-use crate::vanilla_string::{construct_range, free_buffer, object_bytes};
+use crate::vanilla_string::{construct_range, free_buffer};
 #[cfg(not(test))]
 use openzt_detour::generated::poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE};
 
@@ -381,8 +381,14 @@ pub fn rb_find_c_string(container: u32, key: u32) -> Option<u32> {
 /// `map<const char*, T>::operator[]`'s insert half over a map with `0x18`-byte nodes: the node for the C string `key`
 /// (the pointer is stored as the key, not copied), inserting a zero-valued node from `PoolAlloc` when absent.
 pub fn rb_c_string_map_find_or_insert(container: u32, key: u32) -> u32 {
+    rb_c_string_map_find_or_insert_with(container, key, MAP_NODE_SIZE, |node| save_to_memory(node + 0x14, 0u32)).0
+}
+
+/// [`rb_c_string_map_find_or_insert`] over `node_size`-byte nodes whose value `init` fills. `init` is only run, and a
+/// node only allocated, when the key is absent. Returns the node and whether it was inserted.
+pub fn rb_c_string_map_find_or_insert_with(container: u32, key: u32, node_size: u32, init: impl FnOnce(u32)) -> (u32, bool) {
     if let Some(node) = rb_find_c_string(container, key) {
-        return node;
+        return (node, false);
     }
     let head: u32 = get_from_memory(container);
     let mut parent = head;
@@ -391,8 +397,12 @@ pub fn rb_c_string_map_find_or_insert(container: u32, key: u32) -> u32 {
         parent = node;
         node = if compare_c_strings(key, rb_key(node)) == std::cmp::Ordering::Less { rb_left(node) } else { rb_right(node) };
     }
-    let less = |a: u32, b: u32| compare_c_strings(a, b) == std::cmp::Ordering::Less;
-    rb_insert_node_by(container, parent, key, MAP_NODE_SIZE, &less)
+    let go_left = parent == head || compare_c_strings(key, rb_key(parent)) == std::cmp::Ordering::Less;
+    let node = rb_insert_node_with(container, parent, node_size, go_left, |node| {
+        save_to_memory(node + 0x10, key);
+        init(node);
+    });
+    (node, true)
 }
 
 /// `std::map<ZTHabitat*, ZTFence*>::operator[]`'s insert half over the show-portal map at `container`
@@ -559,8 +569,12 @@ pub const STRING_MAP_NODE_SIZE: u32 = 0x20;
 /// Offset of a `map<string, int>` node's value.
 pub const STRING_MAP_VALUE: u32 = 0x1c;
 
-fn rb_string_key(node: u32) -> Vec<u8> {
-    object_bytes(node + 0x10)
+/// The order of a node's key string (at `+0x10`) against `key`, compared where the string lies: every config value is
+/// looked up in the string table.
+fn compare_string_key(node: u32, key: &[u8]) -> std::cmp::Ordering {
+    let (begin, end): (u32, u32) = (get_from_memory(node + 0x10), get_from_memory(node + 0x14));
+    let stored: &[u8] = if begin == 0 || end <= begin { &[] } else { unsafe { std::slice::from_raw_parts(begin as *const u8, (end - begin) as usize) } };
+    stored.cmp(key)
 }
 
 /// The node of the `map<string, int>` at `container` whose key spells `key`. The order is vanilla's string compare:
@@ -570,14 +584,14 @@ pub fn rb_string_map_find(container: u32, key: &[u8]) -> Option<u32> {
     let mut candidate = head;
     let mut node = rb_parent(head);
     while node != 0 {
-        if rb_string_key(node).as_slice() < key {
+        if compare_string_key(node, key).is_lt() {
             node = rb_right(node);
         } else {
             candidate = node;
             node = rb_left(node);
         }
     }
-    (candidate != head && key >= rb_string_key(candidate).as_slice()).then_some(candidate)
+    (candidate != head && compare_string_key(candidate, key).is_le()).then_some(candidate)
 }
 
 /// `map<string, int>::operator[]`'s insert half: the node for `key`, and whether it was just inserted. A new node comes
@@ -592,9 +606,9 @@ pub fn rb_string_map_find_or_insert(container: u32, key: &[u8], make_key: &dyn F
     let mut node = rb_parent(head);
     while node != 0 {
         parent = node;
-        node = if key < rb_string_key(node).as_slice() { rb_left(node) } else { rb_right(node) };
+        node = if compare_string_key(node, key).is_gt() { rb_left(node) } else { rb_right(node) };
     }
-    let go_left = parent == head || key < rb_string_key(parent).as_slice();
+    let go_left = parent == head || compare_string_key(parent, key).is_gt();
     let node = rb_insert_node_with(container, parent, STRING_MAP_NODE_SIZE, go_left, |node| {
         for (index, word) in make_key(key).into_iter().enumerate() {
             save_to_memory(node + 0x10 + index as u32 * 4, word);
@@ -618,9 +632,9 @@ pub fn rb_string_set_insert(container: u32, key: &[u8]) -> bool {
     let mut node = rb_parent(head);
     while node != 0 {
         parent = node;
-        node = if key < rb_string_key(node).as_slice() { rb_left(node) } else { rb_right(node) };
+        node = if compare_string_key(node, key).is_gt() { rb_left(node) } else { rb_right(node) };
     }
-    let go_left = parent == head || key < rb_string_key(parent).as_slice();
+    let go_left = parent == head || compare_string_key(parent, key).is_gt();
     let first = key.as_ptr() as u32;
     rb_insert_node_with(container, parent, STRING_SET_NODE_SIZE, go_left, |node| {
         save_to_memory(node + 0x10, [0u32; 3]);
@@ -1090,6 +1104,7 @@ pub fn rb_erase_range(container: u32, mut first: u32, last: u32, node_size: u32)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vanilla_string::object_bytes;
     use std::collections::{BTreeMap, BTreeSet};
 
     /// Allocates a zeroed `{head*, size}` container plus an empty head node, the shape vanilla's
@@ -1477,7 +1492,7 @@ mod tests {
             assert_eq!(rb_string_map_find(container, name), Some(node));
         }
         let head = head_of(container);
-        let in_order: Vec<Vec<u8>> = walk_nodes(head).map(rb_string_key).collect();
+        let in_order: Vec<Vec<u8>> = walk_nodes(head).map(|node| object_bytes(node + 0x10)).collect();
         assert_eq!(in_order, expected.keys().cloned().collect::<Vec<_>>(), "byte-wise order, shorter prefix first");
         assert_eq!(get_from_memory::<u32>(container + 4) as usize, expected.len());
         black_height(rb_parent(head), head);
@@ -1495,7 +1510,7 @@ mod tests {
             assert_eq!(rb_string_map_find(container, key), None);
         }
         assert_eq!(destroyed.get(), to_erase.len());
-        let in_order_after: Vec<Vec<u8>> = walk_nodes(head).map(rb_string_key).collect();
+        let in_order_after: Vec<Vec<u8>> = walk_nodes(head).map(|node| object_bytes(node + 0x10)).collect();
         assert_eq!(in_order_after, expected.keys().cloned().collect::<Vec<_>>());
         assert_eq!(get_from_memory::<u32>(container + 4) as usize, expected.len());
         black_height(rb_parent(head), head);
