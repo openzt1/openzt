@@ -1,4 +1,6 @@
-use std::{ffi::CString, fmt, mem};
+use std::{ffi::CString, mem};
+
+use anyhow::anyhow;
 
 trait TypeSize {
     const SIZE: usize;
@@ -64,15 +66,20 @@ impl EndianWrite for bool {
     }
 }
 
-pub fn read_le_primitive<'a, T, TArray>(bytes: &'a [u8], index: &mut usize) -> Result<T, <TArray as TryFrom<&'a [u8]>>::Error>
+/// Reads a little-endian `T` at `*index` and advances past it. Fails, leaving `*index` unchanged, if the data ends first.
+pub fn read_le_primitive<T, TArray>(bytes: &[u8], index: &mut usize) -> anyhow::Result<T>
 where
     T: EndianRead<TArray>,
-    TArray: TryFrom<&'a [u8]>,
-    <TArray as TryFrom<&'a [u8]>>::Error: fmt::Debug,
+    TArray: for<'a> TryFrom<&'a [u8]>,
 {
-    let value_bytes = &bytes[*index..*index + mem::size_of::<T>()];
-    *index += mem::size_of::<T>();
-    Ok(T::from_le_bytes(value_bytes.try_into()?))
+    let size = mem::size_of::<T>();
+    let end = index
+        .checked_add(size)
+        .filter(|&end| end <= bytes.len())
+        .ok_or_else(|| anyhow!("unexpected end of data: {} bytes needed at offset {}, {} available", size, *index, bytes.len()))?;
+    let array = TArray::try_from(&bytes[*index..end]).map_err(|_| anyhow!("could not read {} bytes at offset {}", size, *index))?;
+    *index = end;
+    Ok(T::from_le_bytes(array))
 }
 
 pub fn write_le_primitive<T: EndianWrite>(vec: &mut Vec<u8>, value: T, accumulator: &mut usize) {
@@ -80,10 +87,17 @@ pub fn write_le_primitive<T: EndianWrite>(vec: &mut Vec<u8>, value: T, accumulat
     vec.extend(value.to_le_bytes());
 }
 
-pub fn read_string(bytes: &[u8], index: &mut usize, length: usize) -> String {
-    let string_bytes = &bytes[*index..*index + length - 1];
-    *index += length;
-    crate::encoding_utils::decode_game_text(string_bytes)
+/// Reads a string stored as `length` bytes including its terminating NUL (not part of the result) and advances past it.
+/// Fails, leaving `*index` unchanged, if `length` is 0 or the data ends first.
+pub fn read_string(bytes: &[u8], index: &mut usize, length: usize) -> anyhow::Result<String> {
+    let text_length = length.checked_sub(1).ok_or_else(|| anyhow!("string length is 0, expected at least its NUL terminator"))?;
+    let end = index
+        .checked_add(length)
+        .filter(|&end| end <= bytes.len())
+        .ok_or_else(|| anyhow!("unexpected end of data: string of {} bytes at offset {}, {} available", length, *index, bytes.len()))?;
+    let string_bytes = &bytes[*index..*index + text_length];
+    *index = end;
+    Ok(crate::encoding_utils::decode_game_text(string_bytes))
 }
 
 pub fn write_string(vec: &mut Vec<u8>, string: &str, accumulator: &mut usize) -> Result<(), std::ffi::NulError> {

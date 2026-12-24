@@ -26,13 +26,13 @@ use openzt_detour::generated::{
         CALL_DONE as BFAIMGR_CALL_DONE, CHECK_PATH as BFAIMGR_CHECK_PATH, GET_PATH_1 as BFAIMGR_GET_PATH_1, LOAD_DATA, REMOVE_ENTITIES as BFAIMGR_REMOVE_ENTITIES,
         SAVE as BFAIMGR_SAVE, UPDATE as BFAIMGR_UPDATE,
     },
-    bfeventmgr::CONSTRUCTOR as BFEVENTMGR_CONSTRUCTOR,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
     ztaimgr::{CREATE, UPDATE as ZTAIMGR_UPDATE},
 };
 
 use crate::{
     bfevent::live_support as bfevent_live_support,
+    bfeventmgr::live_support as bfeventmgr_live_support,
     reimplementation_tests::io_redirect,
     util::{get_from_memory, save_to_memory},
     vanilla_rbtree::{rb_set_insert, rb_tree_clear, walk_nodes},

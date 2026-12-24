@@ -139,7 +139,8 @@ pub(crate) fn run_awardmgr_start_test(failure_log: &mut Option<std::fs::File>) -
 /// ZTAWARDMGR_GET_AWARD: for every id `ZTAWARDMGR_START` found in the real tree (plus one
 /// guaranteed-absent id), compares the real `GET_AWARD.original()`'s dereferenced `+0x14`/`+0x18`
 /// fields (or "not found", when the raw returned pointer is `0`) against the reimplemented
-/// `ztawardmgr::get_award`. Must run after `run_awardmgr_start_test` - relies on both trees already
+/// `ztawardmgr::get_award`, and against what the `GET_AWARD` detour points its caller at
+/// (`ztawardmgr::award_payload_ptr`), read the way vanilla's callers read it. Must run after `run_awardmgr_start_test` - relies on both trees already
 /// being populated identically.
 pub(crate) fn run_awardmgr_get_award_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTAWARDMGR_GET_AWARD";
@@ -161,11 +162,14 @@ pub(crate) fn run_awardmgr_get_award_test(failure_log: &mut Option<std::fs::File
 
         let reimpl = ztawardmgr::get_award(id).map(|a| (a.name_id(), a.tooltip_id()));
 
-        if real != reimpl {
-            error!("{} mismatch for id={}: real={:?}, reimpl={:?}", test_name, id, real, reimpl);
+        let payload_ptr = ztawardmgr::award_payload_ptr(id);
+        let pointed = (payload_ptr != 0).then(|| (get_from_memory::<i32>(payload_ptr), get_from_memory::<i32>(payload_ptr + 4)));
+
+        if real != reimpl || real != pointed {
+            error!("{} mismatch for id={}: real={:?}, reimpl={:?}, pointed={:?}", test_name, id, real, reimpl, pointed);
             if let Some(log_file) = failure_log {
                 let _ =
-                    log_file.write_all(format!("Test Failed {}: id={}, real={:?}, reimpl={:?}\n", test_name, id, real, reimpl).as_bytes());
+                    log_file.write_all(format!("Test Failed {}: id={}, real={:?}, reimpl={:?}, pointed={:?}\n", test_name, id, real, reimpl, pointed).as_bytes());
             }
             fail_flag = true;
         }
@@ -184,7 +188,7 @@ pub(crate) fn run_awardmgr_get_award_test(failure_log: &mut Option<std::fs::File
 fn listbox_item_count(listbox: *const u32) -> i32 {
     let mut index = 0i32;
     loop {
-        if unsafe { gen_uilistbox::GET_ITEM.original()(listbox, index) } == 0 {
+        if unsafe { gen_uilistbox::GET_ITEM.vanilla()(listbox, index) } == 0 {
             return index;
         }
         index += 1;
@@ -217,7 +221,7 @@ pub(crate) fn run_awardmgr_show_awards_test(failure_log: &mut Option<std::fs::Fi
     let test_name = "ZTAWARDMGR_SHOW_AWARDS";
 
     let global_bfuimgr = (get_module_base("zoo.exe") as u32 + 0x0023_8de0) as *const u32;
-    let element = unsafe { BFUIMGR_GET_ELEMENT_0.original()(global_bfuimgr, 0x101c) };
+    let element = unsafe { BFUIMGR_GET_ELEMENT_0.hooked()(global_bfuimgr, 0x101c) };
     if element.is_null() {
         info!("Skipping {}: BFUIMgr element 0x101c not resolved", test_name);
         write_success_line(failure_log, &format!("{} (skipped: element not resolved)", test_name));
@@ -239,13 +243,12 @@ pub(crate) fn run_awardmgr_show_awards_test(failure_log: &mut Option<std::fs::Fi
         ztawardmgr::add_award(id);
     }
 
-    unsafe { gen_uilistbox::CLEAR.original()(element) };
+    unsafe { gen_uilistbox::CLEAR.hooked()(element) };
     ztawardmgr::show_awards_detour::call_real();
     let real_count = listbox_item_count(element);
 
-    unsafe { gen_uilistbox::CLEAR.original()(element) };
-    let hooked = unsafe { std::mem::transmute::<u32, extern "stdcall" fn()>(0x0053167fu32) };
-    hooked();
+    unsafe { gen_uilistbox::CLEAR.hooked()(element) };
+    unsafe { openzt_detour::generated::standalone::SHOW_AWARDS.hooked()() };
     let reimpl_count = listbox_item_count(element);
 
     if real_count == reimpl_count {

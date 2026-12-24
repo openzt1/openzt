@@ -1,0 +1,249 @@
+//! The MSVC `std::string` operations and the `std::list<T>` operations vanilla instantiated over its small-block
+//! freelists, ported so ported code and vanilla's own callers share one Rust implementation:
+//!
+//! - the pool deallocate clone `0x00401a2f` and the string/vector buffer release `0x004012ba`
+//! - `std::string` ([`crate::vanilla_string`]): the range constructors `0x00401a94` / `0x00401cab` / `0x00401da8`, the
+//!   copy constructor `0x0040495e`, the reserving constructors `0x00401d2d` (also vanilla's `vector<byte>(n)`) and
+//!   `0x00404cf4`, `erase(first, last)` `0x00404b60`, `assign(first, last)` `0x00404c52` / `0x00406c55`,
+//!   `assign(other)` `0x004ab456` and `append(first, last)` `0x004055f1` / `0x00405c1f` / `0x00405cc0` / `0x00405eff`
+//! - `list<uint>` (`list<T*>`, any list of 12-byte nodes): constructor `0x0040143b`, destructor `0x0040f2f8`, `insert`
+//!   `0x0040146c`, `erase(first, last)` `0x00412fb8`, `insert(position, first, last)` `0x004f323f`
+//! - the 20-byte-node `insert` of a unit's path steps `0x00411013`, the 24-byte-node list constructor `0x00406db6` and
+//!   the `list<ZTBuildingUpgrade>` (40-byte nodes) constructor `0x004bbec4`
+//! - `_Tree::find` over unsigned keys `0x004031b1`, shared by every such `set` and `map`
+//! - `pair<int, float>`'s constructor `0x00403192`, shared by every pair of two words
+//!
+//! Vanilla's `list<uint>::_Insert_range` (`0x0040fc5f`) and the shared constructor tail `0x0059c3b2` have no
+//! `generated.rs` entry and no caller outside these functions; the loops are inlined here.
+//!
+//! The operations are the same for every element type that shares a node size, so a detour here changes every
+//! vanilla class that uses these addresses. Nodes always come from and return to vanilla's own freelists
+//! ([`crate::vanilla_pool`]).
+
+use std::ffi::c_void;
+
+use openzt_detour::generated::{
+    msvc_std_basic_string::{
+        APPEND_RANGE as STRING_APPEND, APPEND_RANGE_0X4055F1 as STRING_APPEND_4055F1, APPEND_RANGE_0X405CC0 as STRING_APPEND_405CC0, ASSIGN_0X4AB456 as STRING_ASSIGN,
+        ASSIGN_RANGE as STRING_ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F as STRING_APPEND_405C1F, ASSIGN_RANGE_0X406C55 as STRING_ASSIGN_RANGE_406C55,
+        BASIC_STRING_0 as STRING_FREE_BUFFER, BASIC_STRING_1 as POOL_FREE, BASIC_STRING_2 as STRING_CTOR_401CAB,
+        BASIC_STRING_3 as STRING_CTOR_401DA8, BASIC_STRING_4 as STRING_CTOR_RESERVED, BASIC_STRING_RANGE as STRING_CTOR_RANGE,
+        ERASE_RANGE as STRING_ERASE,
+    },
+    msvc_std_list24::LIST24_CTOR,
+    msvc_std_list_ivec3::INSERT_IVEC3 as LIST_PATH_STEP_INSERT,
+    msvc_std_list_ztbuildingupgrade::LIST_ZTBUILDING_UPGRADE as LIST_UPGRADE_CTOR,
+    msvc_std_listuint::{
+        ERASE as LIST_WORD_ERASE, INSERT as LIST_WORD_INSERT, INSERT_RANGE as LIST_WORD_INSERT_RANGE, LIST as LIST_WORD_DTOR,
+        LIST_UINT_CTOR as LIST_WORD_CTOR,
+    },
+    msvc_std_pairint_float::PAIR as PAIR_CTOR,
+    msvc_std_vectorbyte::VECTORBYTE as STRING_CTOR_BUFFER,
+    uitext::SET_TEXT_0 as STRING_COPY_CTOR,
+};
+use openzt_detour::FunctionDef;
+use openzt_detour_macro::detour_mod;
+use tracing::error;
+
+use crate::{
+    util::{get_from_memory, save_to_memory},
+    vanilla_list::{self, LIST24_NODE_SIZE, PATH_STEP_NODE_SIZE, UPGRADE_NODE_SIZE, WORD_NODE_SIZE},
+    vanilla_pool,
+    vanilla_rbtree::rb_find,
+    vanilla_string,
+};
+
+/// `_Tree::find(result, key)` (`0x004031b1`). It answers its output pointer in `EAX`, which every vanilla caller reads and
+/// the `void` `generated.rs` entry does not say.
+pub(crate) const TREE_FIND_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const u32) -> *mut u32> = FunctionDef::new(0x0040_31b1);
+
+/// `list<uint>::insert(position, value)`: links a node holding `*value` before `position`, writes it to `*result` and
+/// returns `result`.
+pub(crate) fn word_insert(result: u32, position: u32, value: u32) -> u32 {
+    let node = vanilla_list::insert_before(WORD_NODE_SIZE, position, value, 1);
+    save_to_memory(result, node);
+    result
+}
+
+/// The 20-byte-node `insert` of a unit's path steps: the same as [`word_insert`] over three value words.
+pub(crate) fn path_step_insert(result: u32, position: u32, value: u32) -> u32 {
+    let node = vanilla_list::insert_before(PATH_STEP_NODE_SIZE, position, value, 3);
+    save_to_memory(result, node);
+    result
+}
+
+/// `list<uint>::insert(position, first, last)`: inserts, in order, the value of every node of another list from
+/// `first` up to, not including, `last`, each before `position`.
+pub(crate) fn word_insert_range(position: u32, first: u32, last: u32) {
+    let mut cursor = first;
+    while cursor != last && cursor != 0 {
+        vanilla_list::insert_before(WORD_NODE_SIZE, position, cursor + 8, 1);
+        cursor = get_from_memory(cursor);
+    }
+}
+
+/// `_Tree::find` over a tree with unsigned keys at `container`: writes the node holding `*key`, or the head (`end()`), to
+/// `*result` and returns `result`.
+pub(crate) fn tree_find(container: u32, result: u32, key: u32) -> u32 {
+    let node = rb_find(container, get_from_memory(key)).unwrap_or_else(|| get_from_memory(container));
+    save_to_memory(result, node);
+    result
+}
+
+/// `pair<int, float>(first, second)`: copies the two words into `pair`, reading `second` after `first` is written.
+pub(crate) fn construct_pair(pair: u32, first: u32, second: u32) -> u32 {
+    save_to_memory(pair, get_from_memory::<u32>(first));
+    save_to_memory(pair + 4, get_from_memory::<u32>(second));
+    pair
+}
+
+#[detour_mod]
+mod detours {
+    use super::*;
+
+    #[detour(POOL_FREE)]
+    unsafe extern "stdcall" fn pool_free_detour(block: *const u32, size: u32) {
+        vanilla_pool::free(block as u32, size);
+    }
+
+    #[detour(STRING_FREE_BUFFER)]
+    unsafe extern "thiscall" fn string_free_buffer_detour(this: *const c_void) {
+        vanilla_string::free_buffer(this as u32);
+    }
+
+    #[detour(STRING_CTOR_RANGE)]
+    unsafe extern "thiscall" fn string_ctor_range_detour(this: *const c_void, first: *const u32, last: i32) {
+        vanilla_string::construct_range(this as u32, first as u32, last as u32);
+    }
+
+    #[detour(STRING_CTOR_401CAB)]
+    unsafe extern "thiscall" fn string_ctor_401cab_detour(this: *const c_void, first: *const u32, last: i32, _allocator: u32) {
+        vanilla_string::construct_range(this as u32, first as u32, last as u32);
+    }
+
+    #[detour(STRING_CTOR_401DA8)]
+    unsafe extern "thiscall" fn string_ctor_401da8_detour(this: *const c_void, first: *const u8, last: i32) {
+        vanilla_string::construct_range(this as u32, first as u32, last as u32);
+    }
+
+    #[detour(STRING_COPY_CTOR)]
+    unsafe extern "thiscall" fn string_copy_ctor_detour(this: *const u32, source: i32) -> *const u32 {
+        vanilla_string::construct_copy(this as u32, source as u32) as *const u32
+    }
+
+    #[detour(STRING_CTOR_BUFFER)]
+    unsafe extern "thiscall" fn string_ctor_buffer_detour(this: *const u8, size: *const u32) {
+        vanilla_string::construct_buffer(this as u32, size as u32);
+    }
+
+    #[detour(STRING_CTOR_RESERVED)]
+    unsafe extern "thiscall" fn string_ctor_reserved_detour(this: *const c_void, _allocator: u32, size: *const u32) -> *const i32 {
+        vanilla_string::construct_reserved(this as u32, size as u32) as *const i32
+    }
+
+    #[detour(STRING_ERASE)]
+    unsafe extern "thiscall" fn string_erase_detour(this: *const c_void, first: *const u32, last: *const u32) -> *const u32 {
+        vanilla_string::erase_range(this as u32, first as u32, last as u32) as *const u32
+    }
+
+    #[detour(STRING_ASSIGN_RANGE)]
+    unsafe extern "thiscall" fn string_assign_range_detour(this: *const c_void, first: *const u32, last: *const u8, _tag: *const u8) -> *const i32 {
+        vanilla_string::assign_range(this as u32, first as u32, last as u32) as *const i32
+    }
+
+    #[detour(STRING_ASSIGN_RANGE_406C55)]
+    unsafe extern "thiscall" fn string_assign_range_406c55_detour(this: *const c_void, first: *const u32, last: *const u32, _tag: u32) -> *const i32 {
+        vanilla_string::assign_range(this as u32, first as u32, last as u32) as *const i32
+    }
+
+    #[detour(STRING_ASSIGN)]
+    unsafe extern "thiscall" fn string_assign_detour(this: *const c_void, source: *const i32) -> *const i32 {
+        vanilla_string::assign(this as u32, source as u32) as *const i32
+    }
+
+    #[detour(STRING_APPEND)]
+    unsafe extern "thiscall" fn string_append_detour(this: *const c_void, first: *const u32, last: *const u32, _tag: u32) -> *const u32 {
+        vanilla_string::append_range(this as u32, first as u32, last as u32) as *const u32
+    }
+
+    #[detour(STRING_APPEND_4055F1)]
+    unsafe extern "thiscall" fn string_append_4055f1_detour(this: *const c_void, first: *const u32, last: *const u32, _tag: u32) -> *const u32 {
+        vanilla_string::append_range(this as u32, first as u32, last as u32) as *const u32
+    }
+
+    #[detour(STRING_APPEND_405C1F)]
+    unsafe extern "thiscall" fn string_append_405c1f_detour(this: *const c_void, first: *const u32, last: *const u32, _tag: u32) -> *const u32 {
+        vanilla_string::append_range(this as u32, first as u32, last as u32) as *const u32
+    }
+
+    #[detour(STRING_APPEND_405CC0)]
+    unsafe extern "thiscall" fn string_append_405cc0_detour(this: *const c_void, first: *const u8, last: *const u8, _tag: i32) -> *const i32 {
+        vanilla_string::append_range(this as u32, first as u32, last as u32) as *const i32
+    }
+
+    #[detour(LIST_WORD_CTOR)]
+    unsafe extern "thiscall" fn list_word_ctor_detour(this: *const c_void, _allocator: u32) -> *const u32 {
+        vanilla_list::construct(this as u32, WORD_NODE_SIZE);
+        this as *const u32
+    }
+
+    #[detour(LIST_WORD_DTOR)]
+    unsafe extern "thiscall" fn list_word_dtor_detour(this: *const c_void) {
+        vanilla_list::destroy(this as u32, WORD_NODE_SIZE);
+    }
+
+    #[detour(LIST_WORD_INSERT)]
+    unsafe extern "stdcall" fn list_word_insert_detour(result: *const i32, position: i32, value: *const i32) -> *const i32 {
+        word_insert(result as u32, position as u32, value as u32) as *const i32
+    }
+
+    #[detour(LIST_WORD_ERASE)]
+    unsafe extern "thiscall" fn list_word_erase_detour(_this: *const c_void, result: *const i32, first: *const i32, last: *const i32) {
+        save_to_memory(result as u32, vanilla_list::erase_range(WORD_NODE_SIZE, first as u32, last as u32));
+    }
+
+    #[detour(LIST_WORD_INSERT_RANGE)]
+    unsafe extern "thiscall" fn list_word_insert_range_detour(_this: *const c_void, position: *const i32, first: *const i32, last: *const i32) {
+        word_insert_range(position as u32, first as u32, last as u32);
+    }
+
+    #[detour(LIST_PATH_STEP_INSERT)]
+    unsafe extern "stdcall" fn list_path_step_insert_detour(result: *const i32, position: i32, value: *const i32) -> *const i32 {
+        path_step_insert(result as u32, position as u32, value as u32) as *const i32
+    }
+
+    #[detour(LIST24_CTOR)]
+    unsafe extern "thiscall" fn list24_ctor_detour(this: *const u32, _allocator: u32) -> *const u32 {
+        vanilla_list::construct(this as u32, LIST24_NODE_SIZE);
+        this
+    }
+
+    #[detour(TREE_FIND_WITH_RESULT)]
+    unsafe extern "thiscall" fn tree_find_detour(this: *const u32, result: *mut u32, key: *const u32) -> *mut u32 {
+        tree_find(this as u32, result as u32, key as u32) as *mut u32
+    }
+
+    #[detour(PAIR_CTOR)]
+    unsafe extern "thiscall" fn pair_ctor_detour(this: *const c_void, first: *const u32, second: *const u32) -> *const u32 {
+        construct_pair(this as u32, first as u32, second as u32) as *const u32
+    }
+
+    #[detour(LIST_UPGRADE_CTOR)]
+    unsafe extern "thiscall" fn list_upgrade_ctor_detour(this: *const u32, _allocator: *const c_void) -> *const u32 {
+        vanilla_list::construct(this as u32, UPGRADE_NODE_SIZE);
+        this
+    }
+}
+
+pub fn init() {
+    if let Err(e) = unsafe { detours::init_detours() } {
+        error!("Failed to initialise std container detours: {e:?}");
+    }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod live_support {
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        super::detours::status()
+    }
+}

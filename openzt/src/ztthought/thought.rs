@@ -1,3 +1,4 @@
+use crate::util::function_at;
 use std::mem;
 
 use openzt_detour::generated::standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE};
@@ -234,13 +235,13 @@ pub fn resolve_object_own_habitat_ptr(object_ptr: u32) -> Option<u32> {
     let entity_type_ptr = *object.inner_class_ptr();
     let entity_type_vtable = get_from_memory::<u32>(entity_type_ptr);
     let type_check_fn =
-        unsafe { mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(entity_type_vtable + 0x1c)) };
+        unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(entity_type_vtable + 0x1c)) };
     let type_check_arg = get_module_base("zoo.exe") as u32 + 0x00238690;
     if !type_check_fn(entity_type_ptr, type_check_arg) {
         return None;
     }
     let object_vtable = *object.vtable();
-    let resolve_habitat_fn = unsafe { mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(object_vtable + 0x24c)) };
+    let resolve_habitat_fn = unsafe { function_at::<extern "thiscall" fn(u32) -> u32>(get_from_memory::<u32>(object_vtable + 0x24c)) };
     Some(resolve_habitat_fn(object_ptr))
 }
 

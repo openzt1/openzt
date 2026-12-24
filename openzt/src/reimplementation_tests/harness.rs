@@ -30,6 +30,47 @@ pub(crate) fn write_battery_marker(failure_log: &mut Option<std::fs::File>, mess
     }
 }
 
+/// Live zoo loads and the time they took, since the last timings line.
+pub(crate) static LOAD_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static LOAD_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Appends `unix seconds, duration in ms, label, detours toggled, toggle ms, zoo loads, load ms` to the timings file (`OPENZT_TEST_TIMINGS`, default
+/// `openzt_test_timings.tsv` in the game directory), truncating it on the first call of the process. Written
+/// unbuffered so a crash keeps everything already timed.
+pub(crate) fn record_timing(label: &str, duration: std::time::Duration) {
+    static FILE: std::sync::OnceLock<std::sync::Mutex<Option<std::fs::File>>> = std::sync::OnceLock::new();
+    let file = FILE.get_or_init(|| {
+        let path = std::env::var("OPENZT_TEST_TIMINGS")
+            .unwrap_or_else(|_| "C:\\Program Files (x86)\\Microsoft Games\\Zoo Tycoon\\openzt_test_timings.tsv".to_string());
+        std::sync::Mutex::new(std::fs::File::create(path).ok())
+    });
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    if let Ok(mut guard) = file.lock()
+        && let Some(file) = guard.as_mut()
+    {
+        use std::sync::atomic::Ordering::Relaxed;
+        let _ = writeln!(
+            file,
+            "{:.3}\t{:.3}\t{label}\t{}\t{:.3}\t{}\t{:.3}",
+            now.as_secs_f64(),
+            duration.as_secs_f64() * 1000.0,
+            crate::detour_toggles::TOGGLE_COUNT.swap(0, Relaxed),
+            crate::detour_toggles::TOGGLE_NANOS.swap(0, Relaxed) as f64 / 1e6,
+            LOAD_COUNT.swap(0, Relaxed),
+            LOAD_NANOS.swap(0, Relaxed) as f64 / 1e6,
+        );
+    }
+}
+
+/// Whether `name` is selected by a comma-separated `OPENZT_TEST_ONLY`/`OPENZT_TEST_SKIP` list: a part is a substring of the
+/// test name, or the whole name when it starts with `=` (what `run_test_shards.py` passes, so one name never selects another).
+fn filter_matches(list: &str, name: &str) -> bool {
+    list.split(',').filter(|part| !part.is_empty()).any(|part| match part.strip_prefix('=') {
+        Some(exact) => name == exact,
+        None => name.contains(part),
+    })
+}
+
 /// Runs every entry in `tests` in order, logging an `info!` trace before each call so a crash mid-test
 /// names the last test attempted in `openzt.log`, even though the per-test pass/fail/skip line only
 /// lands in `failure_log` on that test's own return.
@@ -37,17 +78,98 @@ pub(crate) fn run_registered_tests(tests: &[RegisteredTest], failure_log: &mut O
     let mut fail_flag = false;
     for test in tests {
         if let Ok(only) = std::env::var("OPENZT_TEST_ONLY")
-            && !only.split(',').any(|part| test.name.contains(part))
+            && !only.is_empty()
+            && !filter_matches(&only, test.name)
         {
             continue;
         }
+        if let Ok(skip) = std::env::var("OPENZT_TEST_SKIP")
+            && filter_matches(&skip, test.name)
+        {
+            continue;
+        }
+        if std::env::var_os("OPENZT_TEST_TRACE").is_some()
+            && let Some(log_file) = failure_log
+        {
+            let _ = log_file.write_all(format!("Test Started {}
+", test.name).as_bytes());
+        }
         info!("Running {}", test.name);
+        #[cfg(feature = "perf-stats")]
+        crate::perf_stats::reset();
+        let state_before = super::state_diff::enabled().then(super::state_diff::take);
+        let started = std::time::Instant::now();
         fail_flag |= (test.run)(failure_log);
+        let elapsed = started.elapsed();
+        record_timing(test.name, elapsed);
+        if let Some(before) = state_before
+            && let Some(change) = super::state_diff::describe(&before, &super::state_diff::take())
+        {
+            record_timing(&format!("STATE {}: {change}", test.name), std::time::Duration::ZERO);
+        }
+        // A slow test's busiest detours (self time, which includes the vanilla code each one calls), as `PERF` lines.
+        #[cfg(feature = "perf-stats")]
+        if elapsed >= std::time::Duration::from_secs(1)
+            && let Ok((rows, _)) = crate::perf_stats::snapshot()
+        {
+            for row in rows.iter().take(6) {
+                record_timing(&format!("PERF {} | {} calls | {}", test.name, row.calls, row.name), std::time::Duration::from_nanos(row.self_ns as u64));
+            }
+        }
     }
     fail_flag
 }
 
+/// `(test name, reason)` for every test that logged a `(skipped: reason)` pass line.
+static SKIPS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Skips whose reason is expected in any run: the test cannot run in this build profile.
+const ALLOWED_SKIP_REASONS: &[&str] = &["debug build"];
+
+/// Skips that the current test zoo causes because it lacks the state the test needs (an animal with a food target, a
+/// habitat with ambients, ...). Each entry is a gap in the fixture, not an acceptable outcome: remove it once the zoo
+/// has what the test needs.
+const KNOWN_ZOO_GAPS: &[(&str, &str)] = &[
+    // The zoo has no animal with an active food target (the gap that hid the ZTScenery::load food bug).
+    ("ZTHABITAT_REMOVE_FOOD_TARGET_SMOKE_LIVE", "no live animal with an active food target"),
+    ("ZTHABITAT_REMOVE_SPECIES_SMOKE_LIVE", "no live habitat with a populated ambients vector"),
+    ("ZTHABITAT_RECREATE_OAS_SMOKE_LIVE", "no live habitat with a populated viewing-areas vector"),
+    ("ZTHABITATMGR_HABITAT_TILE_CHANGED_SMOKE_LIVE", "no non-null neighbor slots found"),
+    // Not zoo content: needs state the battery's boot point has not set up yet.
+    ("ZTSCENARIOSIMPLEGOAL_EVAL_AWARD_COUNT", "ZTGameMgr not initialized"),
+];
+
+fn skip_parts(test_name: &str) -> Option<(&str, &str)> {
+    let (name, rest) = test_name.split_once(" (skipped: ")?;
+    // A detail string like "nearest checks: 14 (skipped: 2)" is not a skip; the marker follows the bare test name.
+    if name.contains(' ') {
+        return None;
+    }
+    Some((name, rest.strip_suffix(')').unwrap_or(rest)))
+}
+
+/// The skips the battery recorded, split into `(unexpected, known zoo gaps)`. Unexpected ones fail the battery.
+pub(crate) fn classify_skips() -> (Vec<String>, Vec<String>) {
+    let skips = SKIPS.lock().unwrap();
+    let (mut unexpected, mut gaps) = (Vec::new(), Vec::new());
+    for (name, reason) in skips.iter() {
+        let line = format!("{name} ({reason})");
+        if ALLOWED_SKIP_REASONS.iter().any(|allowed| reason.starts_with(allowed)) {
+            continue;
+        }
+        if KNOWN_ZOO_GAPS.iter().any(|(gap_name, gap_reason)| name.starts_with(gap_name) && reason.starts_with(gap_reason)) {
+            gaps.push(line);
+        } else {
+            unexpected.push(line);
+        }
+    }
+    (unexpected, gaps)
+}
+
 pub(crate) fn write_success_line(failure_log: &mut Option<std::fs::File>, test_name: &str) {
+    if let Some((name, reason)) = skip_parts(test_name) {
+        SKIPS.lock().unwrap().push((name.to_string(), reason.to_string()));
+    }
     let success_line = format!("Test Passed {}\n", test_name);
     if let Some(log_file) = failure_log
         && let Err(write_err) = log_file.write_all(success_line.as_bytes())
@@ -61,6 +183,8 @@ pub(crate) fn write_success_line(failure_log: &mut Option<std::fs::File>, test_n
 /// each message via `error!` and writes one joined `Test Failed` line, matching every hand-written
 /// copy of this tail across `tests/*.rs`. Returns the same "did it fail" bool those copies do.
 pub(crate) fn finish_test(test_name: &str, failures: Vec<String>, failure_log: &mut Option<std::fs::File>) -> bool {
+    crate::ztguide::live_support::teardown_standalone_guides();
+    crate::ztguest::live_support::teardown_standalone_guests();
     if failures.is_empty() {
         write_success_line(failure_log, test_name);
         false

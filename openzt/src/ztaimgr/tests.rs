@@ -79,6 +79,10 @@ fn vanilla_handlers_invoke_the_entry_named_after_each_variant() {
     for arm in arms {
         let variant = leading_ident(arm);
         let expected = format!("F_{}", screaming_snake(variant));
+        // A ported handler may be called directly as the Rust function of the same name.
+        if arm.contains(&format!("{}(", expected.to_ascii_lowercase())) {
+            continue;
+        }
         let first_entry = arm
             .match_indices("F_")
             .map(|(at, _)| leading_ident(&arm[at..]))

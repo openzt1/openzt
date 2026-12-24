@@ -8,22 +8,25 @@
 use openzt_detour::generated::standalone;
 use openzt_detour::generated::ztmarketing;
 use openzt_detour::generated::ztmarketingmgr::{
-    CLEAR_CONFIGURATIONS as ZTMARKETINGMGR_CLEAR_CONFIGURATIONS, UPDATE as ZTMARKETINGMGR_UPDATE,
-    DESTRUCTOR_1 as ZTMARKETINGMGR_DTOR,
+    CLEAR_CONFIGURATIONS as ZTMARKETINGMGR_CLEAR_CONFIGURATIONS, DESTRUCTOR_0 as ZTMARKETINGMGR_DTOR_BODY,
+    DESTRUCTOR_1 as ZTMARKETINGMGR_DTOR, LOAD_CONFIGURATIONS as ZTMARKETINGMGR_LOAD_CONFIGURATIONS,
+    UPDATE as ZTMARKETINGMGR_UPDATE,
 };
 use proptest::prelude::*;
 use std::io::Write;
 use std::mem::size_of;
 use tracing::{error, info};
 
+use crate::detour_toggles;
 use crate::globals::globals;
 use crate::reimplementation_tests::battery::detour_zoo_main::CAPTURED_MARKETING_PATH;
-use crate::reimplementation_tests::harness::write_success_line;
+use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::reimplementation_tests::io_redirect;
 use crate::reimplementation_tests::NoopFailurePersistence;
 use crate::util::{get_from_memory, ZTBufferString, ZTString};
 use crate::ztmarketing::{
-    live_support as marketing_live_support, marketing_save_reimplementation, predict_mgr_update, ZTMarketing,
+    live_support as marketing_live_support, marketing_save_reimplementation, predict_mgr_update, ZTMarketing, ZTMarketingMgr,
+    MARKETING_MGR_ALLOCATIONS,
 };
 
 /// funding-level name string ids (`23100`/`23101`/`23102`/`23103` - `"%s none"`/`"%s min"`/
@@ -215,7 +218,7 @@ pub(crate) fn run_marketingmgr_update_test(failure_log: &mut Option<std::fs::Fil
 
     match runner.run(&(any::<u32>(), any::<u32>()), |(tick_accumulator_before, delta_ticks)| {
         let real_ptr = marketing_live_support::build_standalone_marketing_mgr(tick_accumulator_before, std::ptr::null_mut());
-        unsafe { ZTMARKETINGMGR_UPDATE.original()(real_ptr as *const u32, delta_ticks) };
+        unsafe { ZTMARKETINGMGR_UPDATE.vanilla()(real_ptr as *const u32, delta_ticks) };
         let real_tick_accumulator = unsafe { &*real_ptr }.tick_accumulator();
         marketing_live_support::destroy_standalone_marketing_mgr(real_ptr);
 
@@ -302,7 +305,7 @@ pub(crate) fn run_marketing_update_test(failure_log: &mut Option<std::fs::File>)
             let real_marketing_ptr = marketing_live_support::build_standalone_marketing_with_levels(current_funding_level, &levels);
             let real_mgr_ptr = marketing_live_support::build_standalone_marketing_mgr(0, real_marketing_ptr);
             marketing_live_support::with_ztgamemgr_cash(available_cash, || unsafe {
-                ZTMARKETINGMGR_UPDATE.original()(real_mgr_ptr as *const u32, delta_ticks);
+                ZTMARKETINGMGR_UPDATE.vanilla()(real_mgr_ptr as *const u32, delta_ticks);
             });
             let real_tick_accumulator = unsafe { &*real_mgr_ptr }.tick_accumulator();
             let real_index = unsafe { &*real_marketing_ptr }.current_funding_level();
@@ -386,7 +389,7 @@ pub(crate) fn run_marketing_update_boundary_test(failure_log: &mut Option<std::f
         test_name, cash_delta
     );
     marketing_live_support::with_ztgamemgr_cash(cash_delta, || unsafe {
-        ZTMARKETINGMGR_UPDATE.original()(real_mgr_ptr as *const u32, delta_ticks);
+        ZTMARKETINGMGR_UPDATE.vanilla()(real_mgr_ptr as *const u32, delta_ticks);
     });
     info!("{}: real call returned without crashing", test_name);
 
@@ -616,10 +619,13 @@ pub(crate) fn run_marketingmgr_load_test(failure_log: &mut Option<std::fs::File>
 }
 
 /// ZTMARKETINGMGR_CLEAR_CONFIGURATIONS: compares the real `ZTMarketingMgr::clearConfigurations`
-/// against the reimplemented `clear_configurations`, confirming both leave `tick_accumulator == 0`
-/// and `marketing_ptr` left dangling (non-null, pointing at now-freed memory) rather than nulled.
-/// The stale pointer is never dereferenced further here, only checked for non-nullness via
-/// `marketing_ptr_raw()`.
+/// against the reimplemented `clear_configurations`, confirming both leave `tick_accumulator == 0`.
+/// Vanilla leaves `marketing_ptr` dangling and the port nulls it. The stale pointer is never
+/// dereferenced, only checked for non-nullness via `marketing_ptr_raw()`.
+///
+/// The port and the detoured address also clear a vanilla-built `ZTMarketing` (as the
+/// `loadConfigurations` fall-back leaves behind), which must be freed by vanilla, and a second clear
+/// must do nothing.
 ///
 /// `clearConfigurations` **frees** the owned `ZTMarketing`, and freeing a Rust `Box`-allocated one
 /// through vanilla's own destructor/delete path is a cross-heap risk - so the "real" side's
@@ -641,7 +647,7 @@ pub(crate) fn run_marketingmgr_clear_configurations_test(failure_log: &mut Optio
         let real_marketing_ptr = unsafe { ztmarketing::CONSTRUCTOR.original()(real_raw as *const u32) } as *mut ZTMarketing;
 
         let real_mgr_ptr = marketing_live_support::build_standalone_marketing_mgr(tick_accumulator, real_marketing_ptr);
-        unsafe { ZTMARKETINGMGR_CLEAR_CONFIGURATIONS.original()(real_mgr_ptr as *const u32) };
+        unsafe { ZTMARKETINGMGR_CLEAR_CONFIGURATIONS.vanilla()(real_mgr_ptr as *const u32) };
         let real_mgr = unsafe { &*real_mgr_ptr };
         let real_tick_accumulator = real_mgr.tick_accumulator();
         let real_marketing_ptr_nonnull = real_mgr.marketing_ptr_raw() != 0;
@@ -652,13 +658,31 @@ pub(crate) fn run_marketingmgr_clear_configurations_test(failure_log: &mut Optio
         unsafe { &mut *reimpl_mgr_ptr }.clear_configurations();
         let reimpl_mgr = unsafe { &*reimpl_mgr_ptr };
         let reimpl_tick_accumulator = reimpl_mgr.tick_accumulator();
-        let reimpl_marketing_ptr_nonnull = reimpl_mgr.marketing_ptr_raw() != 0;
+        let reimpl_marketing_ptr_nulled = reimpl_mgr.marketing_ptr_raw() == 0;
         marketing_live_support::destroy_standalone_marketing_mgr(reimpl_mgr_ptr);
+
+        for hooked in [false, true] {
+            let raw = unsafe { standalone::OPERATOR_NEW.original()(size_of::<ZTMarketing>() as u32) };
+            prop_assume!(!raw.is_null());
+            let vanilla_built = unsafe { ztmarketing::CONSTRUCTOR.original()(raw as *const u32) } as *mut ZTMarketing;
+            let mgr_ptr = marketing_live_support::build_standalone_marketing_mgr(tick_accumulator, vanilla_built);
+            let mut left = [0u32; 2];
+            for slot in &mut left {
+                if hooked {
+                    unsafe { ZTMARKETINGMGR_CLEAR_CONFIGURATIONS.hooked()(mgr_ptr as *const u32) };
+                } else {
+                    unsafe { &*mgr_ptr }.clear_configurations();
+                }
+                *slot = unsafe { &*mgr_ptr }.marketing_ptr_raw();
+            }
+            marketing_live_support::destroy_standalone_marketing_mgr(mgr_ptr);
+            prop_assert_eq!(left, [0, 0], "marketing_ptr after clearing a vanilla-built ZTMarketing (hooked={})", hooked);
+        }
 
         prop_assert_eq!(real_tick_accumulator, 0, "real tick_accumulator not reset for tick_accumulator={}", tick_accumulator);
         prop_assert_eq!(reimpl_tick_accumulator, 0, "reimplemented tick_accumulator not reset for tick_accumulator={}", tick_accumulator);
         prop_assert!(real_marketing_ptr_nonnull, "real marketing_ptr unexpectedly nulled for tick_accumulator={}", tick_accumulator);
-        prop_assert!(reimpl_marketing_ptr_nonnull, "reimplemented marketing_ptr unexpectedly nulled for tick_accumulator={}", tick_accumulator);
+        prop_assert!(reimpl_marketing_ptr_nulled, "reimplemented marketing_ptr left dangling for tick_accumulator={}", tick_accumulator);
         Ok(())
     }) {
         Ok(_) => {
@@ -677,82 +701,104 @@ pub(crate) fn run_marketingmgr_clear_configurations_test(failure_log: &mut Optio
     fail_flag
 }
 
-/// ZTMARKETINGMGR_DTOR: exercises the teardown hazard `ztmarketing.rs`'s `marketing_dtor_detour`
-/// module doc comment describes - vanilla's own `ztmarketingmgr::DESTRUCTOR_1` scalar-deleting destructor, if
-/// ever allowed to run over a Rust-`Vec`-allocated funding table, would call `operator delete` on
-/// memory Rust's global allocator owns (the same cross-allocator hazard CLAUDE.md's "Live
-/// Reimplementation-Comparison Tests" section documents for `ZTThoughtMgr`). This deliberately never
-/// calls `.original()()` against Rust-allocated memory - that would just reproduce the crash the
-/// detour exists to prevent.
-///
-/// Two independent halves, like `run_marketingmgr_clear_configurations_test` above:
-/// - **Real**: a fresh, genuinely vanilla-allocated `ZTMarketingMgr`+`ZTMarketing` (empty funding
-///   table, same as that test's real side), torn down via `ZTMARKETINGMGR_DTOR.original()` with
-///   `flags=0` (never deletes `this`) - real-allocated, real-freed, so this is safe regardless of the
-///   fix and just confirms the real destructor is still callable/well-behaved and returns `this`.
-/// - **Reimplemented**: a standalone, Rust-`Vec`-allocated non-empty funding table (via
-///   `live_support::build_standalone_marketing_with_levels`), torn down via `ZTMarketingMgr::destroy`
-///   directly - the actual free path the fix protects.
+/// Switches the destructor body and `clearConfigurations` detours off around `body`, so a vanilla destructor runs vanilla
+/// all the way down (it reaches both by direct calls). The port's teardown must never see a `ZTMarketing` vanilla built.
+fn with_vanilla_teardown<R>(failures: &mut Vec<String>, body: impl FnOnce() -> R) -> R {
+    let select = |module_path: &str, name: &str| module_path.contains("::ztmarketing::") && matches!(name, "DESTRUCTOR_0" | "CLEAR_CONFIGURATIONS");
+    let switched = detour_toggles::set_enabled(false, select);
+    if switched.len() != 2 {
+        failures.push(format!("expected to switch off 2 teardown detours, switched {switched:?}"));
+    }
+    let result = body();
+    detour_toggles::set_enabled(true, select);
+    result
+}
+
+/// ZTMARKETINGMGR_DTOR: vanilla's scalar deleting destructor over a vanilla-built `ZTMarketing` against
+/// `ZTMarketingMgr::destroy` over a Rust-built one, then the two installed destructor detours over a manager built by the
+/// installed `create` detour and one built by vanilla, each owning a non-empty funding table.
 pub(crate) fn run_marketingmgr_dtor_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTMARKETINGMGR_DTOR";
+    let mut failures: Vec<String> = Vec::new();
+    let words = |mgr: *const ZTMarketingMgr| unsafe { (get_from_memory::<u32>(mgr as u32), (*mgr).tick_accumulator()) };
+    let levels: [(i32, f32); 3] = [(100, 5.0), (101, 10.0), (102, 15.0)];
 
     let real_marketing_raw = unsafe { standalone::OPERATOR_NEW.original()(size_of::<ZTMarketing>() as u32) };
     if real_marketing_raw.is_null() {
-        error!("{}: OPERATOR_NEW returned null for ZTMarketing, skipping real-side check", test_name);
-    } else {
-        let real_marketing_ptr = unsafe { ztmarketing::CONSTRUCTOR.original()(real_marketing_raw as *const u32) } as *mut ZTMarketing;
-        let real_mgr_ptr = marketing_live_support::build_standalone_marketing_mgr(0, real_marketing_ptr);
-        let real_this = unsafe { ZTMARKETINGMGR_DTOR.original()(real_mgr_ptr as *const u32, 0u8) };
-        if real_this != (real_mgr_ptr as *const u32) {
-            error!("{}: real destructor returned {:?}, expected {:?} (this)", test_name, real_this, real_mgr_ptr);
-            marketing_live_support::destroy_standalone_marketing_mgr(real_mgr_ptr);
-            if let Some(log_file) = failure_log {
-                let _ = log_file.write_all(format!("Test Failed {}: real destructor did not return `this`\n", test_name).as_bytes());
+        failures.push("OPERATOR_NEW returned null for ZTMarketing".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    let real_marketing_ptr = unsafe { ztmarketing::CONSTRUCTOR.original()(real_marketing_raw as *const u32) } as *mut ZTMarketing;
+    let real_mgr_ptr = marketing_live_support::build_standalone_marketing_mgr(7, real_marketing_ptr);
+    let real_this = with_vanilla_teardown(&mut failures, || unsafe { ZTMARKETINGMGR_DTOR.vanilla()(real_mgr_ptr as *const u32, 0u8) });
+    if real_this != (real_mgr_ptr as *const u32) {
+        failures.push(format!("real destructor returned {real_this:?}, expected {real_mgr_ptr:?}"));
+    }
+    let real_left = words(real_mgr_ptr);
+    marketing_live_support::destroy_standalone_marketing_mgr(real_mgr_ptr);
+
+    let port_mgr_ptr = marketing_live_support::build_standalone_marketing_mgr(7, marketing_live_support::build_standalone_marketing_with_levels(1, &levels));
+    unsafe { &*port_mgr_ptr }.destroy();
+    let port_left = words(port_mgr_ptr);
+    if real_left != port_left {
+        failures.push(format!("destroy left (vtable, ticks): real {real_left:x?}, port {port_left:x?}"));
+    }
+    if unsafe { &*port_mgr_ptr }.marketing_ptr_raw() != 0 {
+        failures.push("destroy left marketing_ptr dangling".to_string());
+    }
+    marketing_live_support::destroy_standalone_marketing_mgr(port_mgr_ptr);
+
+    // `None` is the destructor body, `Some(flag)` the scalar deleting wrapper.
+    for delete_flag in [None, Some(0u8), Some(1u8)] {
+        for rust_built in [true, false] {
+            let context = format!("delete_flag {delete_flag:?}, rust_built {rust_built}");
+            let this = unsafe {
+                if rust_built {
+                    standalone::CREATE_ZTMARKETING_MGR.hooked()()
+                } else {
+                    standalone::CREATE_ZTMARKETING_MGR.vanilla()()
+                }
+            };
+            if this.is_null() || MARKETING_MGR_ALLOCATIONS.owns(this) != rust_built {
+                failures.push(format!("{context}: create returned {this:?}, registered {}", MARKETING_MGR_ALLOCATIONS.owns(this)));
+                continue;
             }
-            return true;
+            let mgr = unsafe { &*(this as *const ZTMarketingMgr) };
+            marketing_live_support::attach_marketing(mgr, marketing_live_support::build_standalone_marketing_with_levels(1, &levels));
+            mgr.set_tick_accumulator(42);
+            let returned = unsafe {
+                match delete_flag {
+                    None => ZTMARKETINGMGR_DTOR_BODY.hooked()(this),
+                    Some(flag) => ZTMARKETINGMGR_DTOR.hooked()(this, flag),
+                }
+            };
+            if returned != this {
+                failures.push(format!("{context}: returned {returned:?}, expected {this:?}"));
+            }
+            if delete_flag == Some(1) {
+                if MARKETING_MGR_ALLOCATIONS.owns(this) {
+                    failures.push(format!("{context}: the manager was not released"));
+                }
+                continue;
+            }
+            let left = words(this as *const ZTMarketingMgr);
+            if left != real_left {
+                failures.push(format!("{context}: left (vtable, ticks) {left:x?}, vanilla {real_left:x?}"));
+            }
+            // The deleting call below destroys the same manager again, which must free nothing twice.
+            unsafe { ZTMARKETINGMGR_DTOR.hooked()(this, 1) };
+            if MARKETING_MGR_ALLOCATIONS.owns(this) {
+                failures.push(format!("{context}: the manager was not released"));
+            }
         }
-        // The real destructor already freed `marketing_ptr`'s ZTMarketing (real-allocated, real-freed)
-        // - only the outer Box-allocated ZTMarketingMgr wrapper remains to free here.
-        marketing_live_support::destroy_standalone_marketing_mgr(real_mgr_ptr);
     }
 
-    let reimpl_marketing_ptr = marketing_live_support::build_standalone_marketing_with_levels(1, &[(100, 5.0), (101, 10.0), (102, 15.0)]);
-    let reimpl_mgr_ptr = marketing_live_support::build_standalone_marketing_mgr(42, reimpl_marketing_ptr);
-    unsafe { &mut *reimpl_mgr_ptr }.destroy();
-    let reimpl_mgr = unsafe { &*reimpl_mgr_ptr };
-    let tick_accumulator_reset = reimpl_mgr.tick_accumulator() == 0;
-    let marketing_ptr_left_dangling = reimpl_mgr.marketing_ptr_raw() != 0;
-    marketing_live_support::destroy_standalone_marketing_mgr(reimpl_mgr_ptr);
-
-    if tick_accumulator_reset && marketing_ptr_left_dangling {
-        info!("{} passed", test_name);
-        write_success_line(failure_log, test_name);
-        false
-    } else {
-        error!(
-            "{} failed: tick_accumulator_reset={}, marketing_ptr_left_dangling={}",
-            test_name, tick_accumulator_reset, marketing_ptr_left_dangling
-        );
-        if let Some(log_file) = failure_log {
-            let _ = log_file.write_all(
-                format!(
-                    "Test Failed {}: tick_accumulator_reset={}, marketing_ptr_left_dangling={}\n",
-                    test_name, tick_accumulator_reset, marketing_ptr_left_dangling
-                )
-                .as_bytes(),
-            );
-        }
-        true
-    }
+    finish_test(test_name, failures, failure_log)
 }
 
-/// ZTMARKETINGMGR_LOAD_CONFIGURATIONS: compares the real, live `globals().ztmarketingmgr()`'s
-/// funding table - populated by vanilla's own untouched boot-time `loadConfigurations` call, whose
-/// path was captured into `CAPTURED_MARKETING_PATH` - against this crate's own
-/// `ZTMarketingMgr::load_configurations` reimplementation, run directly on a standalone
-/// `ZTMarketingMgr` with the same captured path. Not a proptest - there's exactly one real path/one
-/// real answer to compare. Skipped (not failed) if the path was never captured, or if
-/// `GLOBAL_ZTMarketingMgr` itself isn't initialized yet.
+/// ZTMARKETINGMGR_LOAD_CONFIGURATIONS: real vanilla `loadConfigurations` against the port's method, its installed detour
+/// and the live singleton the detour filled at boot, all for the path vanilla's boot-time call passed (captured into
+/// `CAPTURED_MARKETING_PATH`). Skipped if the path was never captured or `GLOBAL_ZTMarketingMgr` isn't initialized.
 pub(crate) fn run_marketingmgr_load_configurations_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTMARKETINGMGR_LOAD_CONFIGURATIONS";
 
@@ -768,43 +814,79 @@ pub(crate) fn run_marketingmgr_load_configurations_test(failure_log: &mut Option
         return false;
     }
 
-    let expected_marketing = globals().ztmarketingmgr().marketing();
-    let expected_levels: Vec<(i32, i32, u32)> =
-        expected_marketing.map(|m| m.funding_levels().iter().map(|l| (l.name_id(), l.benefit(), l.cost().to_bits())).collect()).unwrap_or_default();
-    let expected_index = expected_marketing.map(|m| m.current_funding_level()).unwrap_or(0);
+    let Ok(path_cstring) = std::ffi::CString::new(path.as_str()) else {
+        return finish_test(test_name, vec![format!("path {path:?} holds a NUL")], failure_log);
+    };
+    let table = |mgr: &ZTMarketingMgr| -> (Vec<(i32, i32, u32)>, u32) {
+        let marketing = mgr.marketing();
+        (
+            marketing.map(|m| m.funding_levels().iter().map(|l| (l.name_id(), l.benefit(), l.cost().to_bits())).collect()).unwrap_or_default(),
+            marketing.map(|m| m.current_funding_level()).unwrap_or(0),
+        )
+    };
+    let mut failures: Vec<String> = Vec::new();
 
-    let mgr_ptr = marketing_live_support::build_standalone_marketing_mgr(0, std::ptr::null_mut());
-    let mgr = unsafe { &mut *mgr_ptr };
-    mgr.load_configurations(path);
-
-    let actual_marketing = mgr.marketing();
-    let actual_levels: Vec<(i32, i32, u32)> =
-        actual_marketing.map(|m| m.funding_levels().iter().map(|l| (l.name_id(), l.benefit(), l.cost().to_bits())).collect()).unwrap_or_default();
-    let actual_index = actual_marketing.map(|m| m.current_funding_level()).unwrap_or(0);
-
-    mgr.clear_configurations();
-    marketing_live_support::destroy_standalone_marketing_mgr(mgr_ptr);
-
-    if expected_levels == actual_levels && expected_index == actual_index {
-        info!("{} passed for path '{}'", test_name, path);
-        write_success_line(failure_log, test_name);
-        false
-    } else {
-        error!(
-            "{} failed for path '{}': expected_levels={:?}, actual_levels={:?}, expected_index={}, actual_index={}",
-            test_name, path, expected_levels, actual_levels, expected_index, actual_index
-        );
-        if let Some(log_file) = failure_log {
-            let _ = log_file.write_all(
-                format!(
-                    "Test Failed {}: path '{}', expected_levels={:?}, actual_levels={:?}, expected_index={}, actual_index={}\n",
-                    test_name, path, expected_levels, actual_levels, expected_index, actual_index
-                )
-                .as_bytes(),
-            );
-        }
-        true
+    let real_ptr = marketing_live_support::build_standalone_marketing_mgr(0, std::ptr::null_mut());
+    let real_ok = unsafe { ZTMARKETINGMGR_LOAD_CONFIGURATIONS.vanilla()(real_ptr as *const u32, path_cstring.as_ptr()) };
+    let real = table(unsafe { &*real_ptr });
+    unsafe { ZTMARKETINGMGR_CLEAR_CONFIGURATIONS.vanilla()(real_ptr as *const u32) };
+    marketing_live_support::destroy_standalone_marketing_mgr(real_ptr);
+    if !real_ok || real.0.is_empty() {
+        failures.push(format!("vanilla loaded nothing from {path:?} ({real_ok})"));
     }
+
+    let rust_ptr = marketing_live_support::build_standalone_marketing_mgr(0, std::ptr::null_mut());
+    let rust_mgr = unsafe { &*rust_ptr };
+    let rust_ok = rust_mgr.load_configurations(path);
+    let rust = table(rust_mgr);
+    rust_mgr.clear_configurations();
+    marketing_live_support::destroy_standalone_marketing_mgr(rust_ptr);
+
+    let hooked_ptr = marketing_live_support::build_standalone_marketing_mgr(0, std::ptr::null_mut());
+    let hooked_ok = unsafe { ZTMARKETINGMGR_LOAD_CONFIGURATIONS.hooked()(hooked_ptr as *const u32, path_cstring.as_ptr()) };
+    let hooked = table(unsafe { &*hooked_ptr });
+    unsafe { ZTMARKETINGMGR_CLEAR_CONFIGURATIONS.hooked()(hooked_ptr as *const u32) };
+    marketing_live_support::destroy_standalone_marketing_mgr(hooked_ptr);
+
+    if (real_ok, &real) != (rust_ok, &rust) {
+        failures.push(format!("real ({real_ok}, {real:?}), rust ({rust_ok}, {rust:?})"));
+    }
+    if (real_ok, &real) != (hooked_ok, &hooked) {
+        failures.push(format!("real ({real_ok}, {real:?}), hooked ({hooked_ok}, {hooked:?})"));
+    }
+    let live = table(globals().ztmarketingmgr());
+    if live != real {
+        failures.push(format!("real {real:?}, live singleton {live:?}"));
+    }
+
+    // A vanilla-built `ZTMarketing` cleared by the port gives back the same config strings as one vanilla clears.
+    let interned = || {
+        let head: u32 = get_from_memory(crate::bfconfigfile::string_table());
+        crate::vanilla_rbtree::walk_nodes(head).map(|node| get_from_memory::<u32>(node + 0x1c)).collect::<Vec<_>>()
+    };
+    for port in [false, true] {
+        let before = interned();
+        let vanilla_built = marketing_live_support::build_standalone_marketing_mgr(0, std::ptr::null_mut());
+        unsafe { ZTMARKETINGMGR_LOAD_CONFIGURATIONS.vanilla()(vanilla_built as *const u32, path_cstring.as_ptr()) };
+        if port {
+            unsafe { &*vanilla_built }.clear_configurations();
+        } else {
+            unsafe { ZTMARKETINGMGR_CLEAR_CONFIGURATIONS.vanilla()(vanilla_built as *const u32) };
+        }
+        marketing_live_support::destroy_standalone_marketing_mgr(vanilla_built);
+        if interned() != before {
+            failures.push(format!("clearing a vanilla-built marketing (port: {port}) left the config string table changed"));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// ZTMARKETING_DETOURS_ENABLED: every `ztmarketing` detour is installed in the battery.
+pub(crate) fn run_marketing_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let disabled: Vec<&'static str> = marketing_live_support::detour_status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
+    let failures = if disabled.is_empty() { Vec::new() } else { vec![format!("detours not enabled: {disabled:?}")] };
+    finish_test("ZTMARKETING_DETOURS_ENABLED", failures, failure_log)
 }
 
 /// ZTMARKETINGMGR_REAL_ZOO_SAVE_LOAD_ROUNDTRIP_LIVE: genuine full round-trip against the real, live
@@ -877,4 +959,52 @@ pub(crate) fn run_ztmarketingmgr_real_zoo_save_load_roundtrip_live_test(failure_
         let _ = log_file.write_all(format!("Test Failed {}\n", test_name).as_bytes());
     }
     fail_flag
+}
+
+/// ZTMARKETINGMGR_RUST_ALLOCATION_LIFECYCLE: builds one manager through the real `CreateZTMarketingMgr` and one through
+/// `ZTMarketingMgr::construct`, and compares all four words of the 16-byte object (vtable, flag, tick accumulator,
+/// `ZTMarketing` pointer). Then tears the port's manager down with `destroy` over a non-empty funding table and frees it
+/// through `Box`; the vanilla one goes through its own scalar deleting destructor. `ZTMARKETINGMGR_DTOR` covers the
+/// installed `create` and destructor detours.
+pub(crate) fn run_marketingmgr_rust_allocation_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTMARKETINGMGR_RUST_ALLOCATION_LIFECYCLE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let real_ptr = unsafe { standalone::CREATE_ZTMARKETING_MGR.vanilla()() } as *mut ZTMarketingMgr;
+    let rust_ptr = ZTMarketingMgr::construct();
+
+    if real_ptr.is_null() {
+        failures.push("real CreateZTMarketingMgr returned null".to_string());
+    } else {
+        // `flag` shares word 1 with three padding bytes vanilla leaves as heap leftover, so compare byte 4 only.
+        let (real_words, rust_words) = unsafe { (std::slice::from_raw_parts(real_ptr as *const u32, 4), std::slice::from_raw_parts(rust_ptr as *const u32, 4)) };
+        for (i, label) in ["vtable", "flag", "tick_accumulator", "marketing_ptr"].iter().enumerate() {
+            let (r, p) = if i == 1 { (real_words[1] & 0xff, rust_words[1] & 0xff) } else { (real_words[i], rust_words[i]) };
+            if r != p {
+                failures.push(format!("{label}: real {r:#x}, port {p:#x}"));
+            }
+        }
+    }
+
+    let marketing = marketing_live_support::build_standalone_marketing_with_levels(1, &[(100, 5.0), (101, 10.0)]);
+    marketing_live_support::attach_marketing(unsafe { &*rust_ptr }, marketing);
+    unsafe { &*rust_ptr }.destroy();
+    drop(unsafe { Box::from_raw(rust_ptr) });
+
+    if !real_ptr.is_null() {
+        with_vanilla_teardown(&mut failures, || unsafe { ZTMARKETINGMGR_DTOR.vanilla()(real_ptr as *const u32, 1) });
+    }
+
+    if failures.is_empty() {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        for msg in &failures {
+            error!("{}: {}", test_name, msg);
+        }
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {}: {}\n", test_name, failures.join("; ")).as_bytes());
+        }
+        true
+    }
 }

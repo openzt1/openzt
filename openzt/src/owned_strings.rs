@@ -75,6 +75,12 @@ unsafe fn rust_free(pointer: *mut u8, size: usize, align: usize) -> bool {
     true
 }
 
+/// Allocates a buffer of `size` bytes with `align` from Rust's allocator and records it so [`free_buffer`]
+/// releases it through Rust's allocator rather than vanilla's `PoolAlloc` / `operator delete`.
+pub(crate) fn alloc_buffer(size: usize, align: usize) -> *mut u8 {
+    rust_alloc(size, align)
+}
+
 /// Releases a buffer of `size` bytes: through Rust's allocator when this module allocated it, otherwise the
 /// way vanilla's `PoolAlloc::deallocate` does.
 pub(crate) unsafe fn free_buffer(pointer: *mut u8, size: usize, align: usize) {
@@ -124,7 +130,7 @@ pub(crate) fn vanilla_free_count() -> usize {
 }
 
 /// Whether `pointer` is a buffer this module allocated and has not yet freed.
-#[cfg(test)]
+#[cfg(any(test, feature = "reimplementation-tests"))]
 pub(crate) fn is_tracked(pointer: usize) -> bool {
     tracked_buffers().contains(&pointer)
 }

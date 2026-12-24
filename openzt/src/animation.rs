@@ -111,16 +111,12 @@ impl Animation {
         };
 
         let palette_filename_length = read_le_primitive(data, &mut index)?;
-        let palette_filename = read_string(data, &mut index, palette_filename_length as usize);
-        let num_frames = read_le_primitive(data, &mut index)?;
+        let palette_filename = read_string(data, &mut index, palette_filename_length as usize)?;
+        let num_frames: u32 = read_le_primitive(data, &mut index)?;
         let mut frames = Vec::new();
-        for _ in 0..num_frames + {
-            if header.clone().is_some_and(|h| h.extra_frame) {
-                1
-            } else {
-                0
-            }
-        } {
+        let extra_frame = u32::from(header.as_ref().is_some_and(|h| h.extra_frame));
+        let frame_count = num_frames.checked_add(extra_frame).ok_or_else(|| anyhow::anyhow!("frame count {} is too large", num_frames))?;
+        for _ in 0..frame_count {
             let num_bytes = read_le_primitive(data, &mut index)?;
             let pixel_height = read_le_primitive(data, &mut index)?;
             let pixel_width = read_le_primitive(data, &mut index)?;
@@ -242,6 +238,26 @@ impl Animation {
 mod parsing_tests {
 
     use super::Animation;
+
+    /// Every prefix of a valid file either parses or fails with an error; none panics.
+    #[test]
+    fn test_parse_truncated_input_returns_err() {
+        for data in [&include_bytes!("../resources/test/N-noheader")[..], &include_bytes!("../resources/test/N")[..]] {
+            assert!(Animation::parse(data).is_ok());
+            for length in 0..data.len() {
+                let _ = Animation::parse(&data[..length]);
+            }
+            for length in 0..4 {
+                assert!(Animation::parse(&data[..length]).is_err(), "{length} bytes parsed");
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_zero_length_palette_name_returns_err() {
+        // speed, then a palette name length of 0 (a name always includes its NUL)
+        assert!(Animation::parse(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).is_err());
+    }
 
     #[test]
     fn test_parse_simple_anim_no_header() {

@@ -14,7 +14,7 @@ use tracing::error;
 
 use openzt_detour::generated::standalone::OPERATOR_NEW;
 use openzt_detour::generated::ztshowinfo::{
-    ADD_SHOW, ADD_UNIT, ADD_UNIT_TO_LIST, CHECK_UNIT, CLEANUP_EVENTS, CREATE_DEFAULT_SCRIPT, ENTER_NEW_MONTH, GATHER_UNITS, GET_EVENTS,
+    ADD_SHOW, ADD_UNIT, ADD_UNIT_TO_LIST, CALCULATE_ALL_FROM_TYPES, CHECK_UNIT, CLEANUP_EVENTS,CREATE_DEFAULT_SCRIPT, ENTER_NEW_MONTH, GATHER_UNITS, GET_EVENTS,
     GET_NUM_UNITS, GET_SCHEDULED_SHOW_KEEPER_TYPE, GET_SCHEDULED_SHOW_SCRIPT, GET_SHOW_UNIT_LIST, HAS_KEEPER, INCREMENT_ATTENDANCE,
     INCREMENT_RECEIPTS, IS_READY, IS_STARTED, IS_STOPPED, LISTEN, LOAD, NEEDS_KEEPER, RECALCULATE_SCHEDULE, REMOVE_SHOW, REMOVE_UNIT,
     SAVE, SEND_EVENT, SET_SHOW_FREQUENCY, SET_SHOW_INFO_ID, UPDATE, UPDATE_FROM_LOAD,
@@ -64,13 +64,12 @@ pub(crate) fn run_ztshowinfo_detours_enabled_test(failure_log: &mut Option<std::
 /// (`ZTShowInfo+0x44`, already owned by `ztshow.rs`). Two real, standalone `ZTShowInfo` instances
 /// (`ztshow_live_support::build_standalone_show_info` - real freelist/allocator-backed, includes a
 /// valid pending-scripts tree header) with identical schedule-array setups: `.hooked()` on one,
-/// `.original()` (routed through the debug trampoline to the pre-detour body - see `generated.rs`'s
-/// own module doc comment) on the other, comparing results after each step.
+/// `.vanilla()` (the pre-detour body) on the other, comparing results after each step.
 ///
 /// **Caveat on `IS_STOPPED`'s own real pole**: since this module's `IS_READY`/`IS_STARTED` detours are
 /// installed process-wide once `ztshowinfo::init()` runs, real vanilla `isStopped`'s own internal calls
 /// to `isReady`/`isStarted` land on *this port's* Rust code too (not real vanilla's), even when reached
-/// via `IS_STOPPED.original()` - `.original()`'s trampoline only bypasses `isStopped`'s own detour, not
+/// via `IS_STOPPED.vanilla()` - `.vanilla()`'s trampoline only bypasses `isStopped`'s own detour, not
 /// the ones its body calls into. `isReady`/`isStarted` still get their own direct, unambiguous
 /// real-vs-rust comparisons above/below, so this doesn't leave either of them uncovered - it just means
 /// `IS_STOPPED`'s own comparison here is weaker evidence for its short-circuit logic specifically.
@@ -85,44 +84,30 @@ pub(crate) fn run_ztshowinfo_status_predicates_live_test(failure_log: &mut Optio
     // return 0 without touching the pending-scripts tree at all, and isReady/isStarted/isStopped must
     // agree on their all-zeroed-field defaults.
     let rust_script = unsafe { GET_SCHEDULED_SHOW_SCRIPT.hooked()(rust_info as *const u32) };
-    let real_script = unsafe { GET_SCHEDULED_SHOW_SCRIPT.original()(real_info as *const u32) };
+    let real_script = unsafe { GET_SCHEDULED_SHOW_SCRIPT.vanilla()(real_info as *const u32) };
     if rust_script != real_script {
         failures.push(format!("empty-schedule getScheduledShowScript mismatch: rust={rust_script:#010x} real={real_script:#010x}"));
     }
     let rust_ready = unsafe { IS_READY.hooked()(rust_info as *const u32) };
-    let real_ready = unsafe { IS_READY.original()(real_info as *const u32) };
+    let real_ready = unsafe { IS_READY.vanilla()(real_info as *const u32) };
     if (rust_ready != 0) != (real_ready != 0) {
         failures.push(format!("empty-schedule isReady mismatch: rust={rust_ready:#x} real={real_ready:#x}"));
     }
     let rust_started = unsafe { IS_STARTED.hooked()(rust_info as *const u32) };
-    let real_started = unsafe { IS_STARTED.original()(real_info as *const u32) };
+    let real_started = unsafe { IS_STARTED.vanilla()(real_info as *const u32) };
     if (rust_started != 0) != (real_started != 0) {
         failures.push(format!("empty-schedule isStarted mismatch: rust={rust_started:#x} real={real_started:#x}"));
     }
     let rust_stopped = unsafe { IS_STOPPED.hooked()(rust_info as *const u32) };
-    let real_stopped = unsafe { IS_STOPPED.original()(real_info as *const u32) };
+    let real_stopped = unsafe { IS_STOPPED.vanilla()(real_info as *const u32) };
     if (rust_stopped != 0) != (real_stopped != 0) {
         failures.push(format!("empty-schedule isStopped mismatch: rust={rust_stopped:#x} real={real_stopped:#x}"));
     }
 
     // Case 2: a populated schedule array pointing at an already-known unit_type_id.
     //
-    // **Deliberately pre-inserts the pending-scripts node via `ztshow::find_or_insert_pending_script_node`
-    // (this module's own safe, unbalanced-BST insert) before calling `GET_SCHEDULED_SHOW_SCRIPT` at
-    // all, on both poles** - never lets either pole's own `getScheduledShowScript` discover a genuine
-    // *miss* here. Real vanilla's own miss branch calls through to the tree's real insert helper
-    // (`AI_cls_0x404fd6::meth_0x5abe74`, per `ztshowinfo.rs`'s own module doc comment) - the exact real,
-    // un-ported STL-glue-heavy routine `ztshow.rs`'s own `find_or_insert_pending_script_node` doc
-    // comment already flags as too risky to invoke against anything but a fully-real, fully-constructed
-    // `AI_cls_0x404fd6` control block. `ztshow_live_support::build_standalone_show_info`'s header is a
-    // deliberately minimal `0xc`-byte stand-in (`self`/`root`/`leftmost` only - see that function's own
-    // doc comment) that was never verified compatible with `meth_0x5abe74`'s own marshalling - calling
-    // `GET_SCHEDULED_SHOW_SCRIPT.original()` against it while the schedule pointed at a fresh id crashed
-    // the live battery outright the first time this test was written (real vanilla's own insert path
-    // corrupting memory against the synthetic fixture). Pre-inserting first means every
-    // `GET_SCHEDULED_SHOW_SCRIPT` call below - on both poles - only ever takes the safe, tree-search-only
-    // "found" branch (confirmed via `.asm`: the `meth_0x5abe74` call is unreachable once the exact key
-    // already exists).
+    // The pending-scripts node is inserted on both poles first, so every `GET_SCHEDULED_SHOW_SCRIPT` call
+    // below takes the search-only "found" branch.
     fn leaked_u32(value: u32) -> u32 {
         let buf: &'static mut [u32] = Box::leak(vec![value].into_boxed_slice());
         buf.as_mut_ptr() as u32
@@ -148,7 +133,7 @@ pub(crate) fn run_ztshowinfo_status_predicates_live_test(failure_log: &mut Optio
     // `ztshowinfo.rs`'s own `get_scheduled_show_script` already documents that no known caller reads
     // beyond the low 16 bits.
     let rust_script = unsafe { GET_SCHEDULED_SHOW_SCRIPT.hooked()(rust_info as *const u32) } & 0xffff;
-    let real_script = unsafe { GET_SCHEDULED_SHOW_SCRIPT.original()(real_info as *const u32) } & 0xffff;
+    let real_script = unsafe { GET_SCHEDULED_SHOW_SCRIPT.vanilla()(real_info as *const u32) } & 0xffff;
     if rust_script != real_script {
         failures.push(format!("pre-inserted-node getScheduledShowScript mismatch: rust={rust_script:#06x} real={real_script:#06x}"));
     }
@@ -178,7 +163,7 @@ pub(crate) fn run_ztshowinfo_status_predicates_live_test(failure_log: &mut Optio
     save_to_memory(real_info + 0x23, 1u8);
 
     let rust_ready = unsafe { IS_READY.hooked()(rust_info as *const u32) };
-    let real_ready = unsafe { IS_READY.original()(real_info as *const u32) };
+    let real_ready = unsafe { IS_READY.vanilla()(real_info as *const u32) };
     if (rust_ready != 0) != (real_ready != 0) {
         failures.push(format!("populated-and-ready isReady mismatch: rust={rust_ready:#x} real={real_ready:#x}"));
     }
@@ -186,7 +171,7 @@ pub(crate) fn run_ztshowinfo_status_predicates_live_test(failure_log: &mut Optio
         failures.push("isReady should be true once this+0x22 is set".to_string());
     }
     let rust_started = unsafe { IS_STARTED.hooked()(rust_info as *const u32) };
-    let real_started = unsafe { IS_STARTED.original()(real_info as *const u32) };
+    let real_started = unsafe { IS_STARTED.vanilla()(real_info as *const u32) };
     if (rust_started != 0) != (real_started != 0) {
         failures.push(format!("populated-and-started isStarted mismatch: rust={rust_started:#x} real={real_started:#x}"));
     }
@@ -194,7 +179,7 @@ pub(crate) fn run_ztshowinfo_status_predicates_live_test(failure_log: &mut Optio
         failures.push("isStarted should be true once this+0x23 is set and this+0x8 matches the scheduled script id".to_string());
     }
     let rust_stopped = unsafe { IS_STOPPED.hooked()(rust_info as *const u32) };
-    let real_stopped = unsafe { IS_STOPPED.original()(real_info as *const u32) };
+    let real_stopped = unsafe { IS_STOPPED.vanilla()(real_info as *const u32) };
     if (rust_stopped != 0) != (real_stopped != 0) {
         failures.push(format!("populated-and-ready/started isStopped mismatch: rust={rust_stopped:#x} real={real_stopped:#x}"));
     }
@@ -208,18 +193,13 @@ pub(crate) fn run_ztshowinfo_status_predicates_live_test(failure_log: &mut Optio
 /// `ZTSHOWINFO_ACCUMULATORS_LIVE` - `incrementAttendance`/`incrementReceipts`. Two real, standalone
 /// `ZTShowInfo` instances (`ztshow_live_support::build_standalone_show_info`) with `this+0xc` set to the
 /// same unit-type id (the key both accumulators look the pending-scripts tree up by): `.hooked()` on
-/// one, `.original()` (debug trampoline to the pre-detour body - see `generated.rs`'s own module doc
-/// comment) on the other, comparing every accumulator field after each call.
+/// one, `.vanilla()` (the pre-detour body) on the other, comparing every accumulator field after each call.
 ///
 /// **Both poles are pre-inserted for the first key before any accumulator call, exactly one of them for
-/// the second** - same reasoning as the status-predicates test's own case 2: a genuine *miss* would send
-/// real vanilla's own insert helper (`AI_cls_0x404fd6::meth_0x5abe74`) against this fixture's deliberately
-/// minimal `0xc`-byte tree header, which crashed the live battery the one time it was allowed to run
-/// (see that test's own doc comment). The second key is pre-inserted on the **real** pole only, so the
-/// Rust pole's accumulator call takes its own find-or-**insert** branch end-to-end (the already-stressed
-/// `ztshow::find_or_insert_pending_script_node` insert, never real vanilla's) while the real pole still
-/// only ever searches. Both poles' node counts are compared after each phase, so a node inserted on one
-/// side only - or a double insert - fails the test rather than silently drifting the trees apart.
+/// the second**: the second key is pre-inserted on the **real** pole only, so the Rust pole's accumulator call
+/// takes its own find-or-**insert** branch end-to-end while the real pole only searches. Both poles' node
+/// counts are compared after each phase, so a node inserted on one side only - or a double insert - fails the
+/// test rather than silently drifting the trees apart.
 pub(crate) fn run_ztshowinfo_accumulators_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSHOWINFO_ACCUMULATORS_LIVE";
     let mut failures: Vec<String> = Vec::new();
@@ -251,11 +231,11 @@ pub(crate) fn run_ztshowinfo_accumulators_live_test(failure_log: &mut Option<std
 
     for amount in [1i32, 1, 5] {
         unsafe { INCREMENT_ATTENDANCE.hooked()(rust_info as *const u32, amount) };
-        unsafe { INCREMENT_ATTENDANCE.original()(real_info as *const u32, amount) };
+        unsafe { INCREMENT_ATTENDANCE.vanilla()(real_info as *const u32, amount) };
     }
     for amount in [2.5f32, 0.75] {
         unsafe { INCREMENT_RECEIPTS.hooked()(rust_info as *const u32, amount) };
-        unsafe { INCREMENT_RECEIPTS.original()(real_info as *const u32, amount) };
+        unsafe { INCREMENT_RECEIPTS.vanilla()(real_info as *const u32, amount) };
     }
     // Receipts pairs compared bit-exactly (all values are exact binary fractions); attendance pairs as
     // plain integers. Plus absolute expectations on the rust pole, so "both poles agree" can't mask a
@@ -309,9 +289,9 @@ pub(crate) fn run_ztshowinfo_accumulators_live_test(failure_log: &mut Option<std
         failures.push("phase 2 real-pole pre-insert should have created a fresh node".to_string());
     }
     unsafe { INCREMENT_ATTENDANCE.hooked()(rust_info as *const u32, 3) };
-    unsafe { INCREMENT_ATTENDANCE.original()(real_info as *const u32, 3) };
+    unsafe { INCREMENT_ATTENDANCE.vanilla()(real_info as *const u32, 3) };
     unsafe { INCREMENT_RECEIPTS.hooked()(rust_info as *const u32, 1.5) };
-    unsafe { INCREMENT_RECEIPTS.original()(real_info as *const u32, 1.5) };
+    unsafe { INCREMENT_RECEIPTS.vanilla()(real_info as *const u32, 1.5) };
 
     let (rust_node_b, rust_b_new) = ztshow::find_or_insert_pending_script_node(rust_info, KEY_B);
     if rust_b_new {
@@ -344,8 +324,7 @@ pub(crate) fn run_ztshowinfo_accumulators_live_test(failure_log: &mut Option<std
 
 /// `ZTSHOWINFO_SCHEDULE_FREQUENCY_LIVE` - `setShowFrequency`/`recalculateSchedule`. Two real, standalone
 /// `ZTShowInfo` instances (`ztshow_live_support::build_standalone_show_info`): `.hooked()` on one,
-/// `.original()` (debug trampoline to the pre-detour body - see `generated.rs`'s own module doc
-/// comment) on the other, comparing `this+0x68` (frequency) / `this+0x6c` (next-eligible time) /
+/// `.vanilla()` (the pre-detour body) on the other, comparing `this+0x68` (frequency) / `this+0x6c` (next-eligible time) /
 /// `this+0xa4` (schedule cursor) after each step. Needs a populated `GLOBAL_ZTAIMgr` - the non-sentinel
 /// `+0x6c` recompute reads its `+0xec` global AI-time cursor - hence `live_zoo_tests` rather than
 /// `always_late_tests`.
@@ -366,7 +345,7 @@ pub(crate) fn run_ztshowinfo_accumulators_live_test(failure_log: &mut Option<std
 /// **Same real-pole caveat as `ZTSHOWINFO_STATUS_PREDICATES_LIVE`'s `IS_STOPPED` note**: real vanilla
 /// `setShowFrequency`'s internal `isStarted` call lands on *this port's* detoured `IS_STARTED` address
 /// (installed process-wide), not real vanilla's own body, even when reached via
-/// `SET_SHOW_FREQUENCY.original()` - the trampoline only bypasses `setShowFrequency`'s own detour. The
+/// `SET_SHOW_FREQUENCY.vanilla()` - the trampoline only bypasses `setShowFrequency`'s own detour. The
 /// gate decision is therefore evaluated by this port's `is_started` on both poles; `IS_STARTED` still
 /// gets its own direct real-vs-rust comparison in the status-predicates test.
 pub(crate) fn run_ztshowinfo_schedule_frequency_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -382,7 +361,7 @@ pub(crate) fn run_ztshowinfo_schedule_frequency_live_test(failure_log: &mut Opti
     // byte-comparison test here already makes.
     let cursor = get_from_memory::<i32>(globals().ztaimgr_ptr() as u32 + 0xec);
     unsafe { SET_SHOW_FREQUENCY.hooked()(rust_info as *const u32, 3) };
-    unsafe { SET_SHOW_FREQUENCY.original()(real_info as *const u32, 3) };
+    unsafe { SET_SHOW_FREQUENCY.vanilla()(real_info as *const u32, 3) };
     for (label, base) in [("rust", rust_info), ("real", real_info)] {
         if get_from_memory::<i32>(base + 0x68) != 3 {
             failures.push(format!("phase 1 {label} +0x68 should be 3, holds {}", get_from_memory::<i32>(base + 0x68)));
@@ -400,7 +379,7 @@ pub(crate) fn run_ztshowinfo_schedule_frequency_live_test(failure_log: &mut Opti
     save_to_memory(rust_info + 0x6c, 0xdead_beefu32);
     save_to_memory(real_info + 0x6c, 0xdead_beefu32);
     unsafe { SET_SHOW_FREQUENCY.hooked()(rust_info as *const u32, 3) };
-    unsafe { SET_SHOW_FREQUENCY.original()(real_info as *const u32, 3) };
+    unsafe { SET_SHOW_FREQUENCY.vanilla()(real_info as *const u32, 3) };
     for (label, base) in [("rust", rust_info), ("real", real_info)] {
         if get_from_memory::<u32>(base + 0x6c) != 0xdead_beef {
             failures.push(format!(
@@ -430,7 +409,7 @@ pub(crate) fn run_ztshowinfo_schedule_frequency_live_test(failure_log: &mut Opti
     save_to_memory(real_info + 0xa4, 0u32);
     for expected_slot in [1i32, 2, 0, 1] {
         unsafe { RECALCULATE_SCHEDULE.hooked()(rust_info as *const u32, 1) };
-        unsafe { RECALCULATE_SCHEDULE.original()(real_info as *const u32, 1) };
+        unsafe { RECALCULATE_SCHEDULE.vanilla()(real_info as *const u32, 1) };
         let rust_slot = get_from_memory::<i32>(rust_info + 0xa4);
         let real_slot = get_from_memory::<i32>(real_info + 0xa4);
         if rust_slot != expected_slot || real_slot != expected_slot {
@@ -465,7 +444,7 @@ pub(crate) fn run_ztshowinfo_schedule_frequency_live_test(failure_log: &mut Opti
     save_to_memory(real_info + 0x23, 1u8);
 
     unsafe { SET_SHOW_FREQUENCY.hooked()(rust_info as *const u32, -1) };
-    unsafe { SET_SHOW_FREQUENCY.original()(real_info as *const u32, -1) };
+    unsafe { SET_SHOW_FREQUENCY.vanilla()(real_info as *const u32, -1) };
     for (label, base) in [("rust", rust_info), ("real", real_info)] {
         if get_from_memory::<i32>(base + 0x68) != -1 {
             failures.push(format!("phase 4 {label} +0x68 should be -1, holds {}", get_from_memory::<i32>(base + 0x68)));
@@ -526,7 +505,7 @@ pub(crate) fn run_ztshowinfo_keeper_predicates_live_test(failure_log: &mut Optio
     save_to_memory(real_info + 0xa4, 0u32);
 
     let rust_keeper_type = unsafe { GET_SCHEDULED_SHOW_KEEPER_TYPE.hooked()(rust_info as *const u32) };
-    let real_keeper_type = unsafe { GET_SCHEDULED_SHOW_KEEPER_TYPE.original()(real_info as *const u32) };
+    let real_keeper_type = unsafe { GET_SCHEDULED_SHOW_KEEPER_TYPE.vanilla()(real_info as *const u32) };
     if rust_keeper_type != real_keeper_type {
         failures.push(format!("getScheduledShowKeeperType mismatch: rust={rust_keeper_type:#010x} real={real_keeper_type:#010x}"));
     }
@@ -544,13 +523,13 @@ pub(crate) fn run_ztshowinfo_keeper_predicates_live_test(failure_log: &mut Optio
     ztshow::find_or_insert_pending_script_node(real_info, real_keeper_type);
 
     let rust_has_keeper = unsafe { HAS_KEEPER.hooked()(rust_info as *const u32) };
-    let real_has_keeper = unsafe { HAS_KEEPER.original()(real_info as *const u32) };
+    let real_has_keeper = unsafe { HAS_KEEPER.vanilla()(real_info as *const u32) };
     if rust_has_keeper != real_has_keeper {
         failures.push(format!("hasKeeper mismatch: rust={rust_has_keeper:?} real={real_has_keeper:?}"));
     }
 
     let rust_needs_keeper_match = unsafe { NEEDS_KEEPER.hooked()(rust_info as *const u32, rust_keeper_type) };
-    let real_needs_keeper_match = unsafe { NEEDS_KEEPER.original()(real_info as *const u32, real_keeper_type) };
+    let real_needs_keeper_match = unsafe { NEEDS_KEEPER.vanilla()(real_info as *const u32, real_keeper_type) };
     if rust_needs_keeper_match != real_needs_keeper_match {
         failures.push(format!(
             "needsKeeper(keeper_type) mismatch: rust={rust_needs_keeper_match:?} real={real_needs_keeper_match:?}"
@@ -560,7 +539,7 @@ pub(crate) fn run_ztshowinfo_keeper_predicates_live_test(failure_log: &mut Optio
     // A unit_type_id that is never the scheduled keeper type must short-circuit to false on both poles.
     let mismatched_type_id = unit_type_id.wrapping_add(0x7fff_ffff);
     let rust_needs_keeper_miss = unsafe { NEEDS_KEEPER.hooked()(rust_info as *const u32, mismatched_type_id) };
-    let real_needs_keeper_miss = unsafe { NEEDS_KEEPER.original()(real_info as *const u32, mismatched_type_id) };
+    let real_needs_keeper_miss = unsafe { NEEDS_KEEPER.vanilla()(real_info as *const u32, mismatched_type_id) };
     if rust_needs_keeper_miss != real_needs_keeper_miss {
         failures.push(format!(
             "needsKeeper(mismatched id) mismatch: rust={rust_needs_keeper_miss:?} real={real_needs_keeper_miss:?}"
@@ -575,7 +554,7 @@ pub(crate) fn run_ztshowinfo_keeper_predicates_live_test(failure_log: &mut Optio
 
 /// `ZTSHOWINFO_ADD_REMOVE_SHOW_LIVE` - `addShow`/`removeShow`, Stage 5. Two real, standalone `ZTShowInfo`
 /// instances (`ztshow_live_support::build_standalone_show_info`, all-zeroed `this+0x50/0x54/0x58`
-/// registered-unit-types array): `.hooked()` on one, `.original()` (debug trampoline to the pre-detour
+/// registered-unit-types array): `.hooked()` on one, `.vanilla()` (debug trampoline to the pre-detour
 /// body) on the other. Adds five distinct ids, exercising every growth step from the empty array (`0->1`,
 /// `1->2`, `2->4`), a duplicate (must not grow the array further), then removes one from the middle
 /// (exercising the shift-down path and the `this+0xa4` schedule-cursor reset) - comparing array contents
@@ -602,7 +581,7 @@ pub(crate) fn run_ztshowinfo_add_remove_show_live_test(failure_log: &mut Option<
 
     for id in [0x10u32, 0x20, 0x30, 0x40, 0x50] {
         unsafe { ADD_SHOW.hooked()(rust_info as *const u32, id) };
-        unsafe { ADD_SHOW.original()(real_info as *const u32, id) };
+        unsafe { ADD_SHOW.vanilla()(real_info as *const u32, id) };
         let rust_values = array_contents(rust_info);
         let real_values = array_contents(real_info);
         if rust_values != real_values {
@@ -612,7 +591,7 @@ pub(crate) fn run_ztshowinfo_add_remove_show_live_test(failure_log: &mut Option<
 
     let rust_before = array_contents(rust_info);
     unsafe { ADD_SHOW.hooked()(rust_info as *const u32, 0x20) };
-    unsafe { ADD_SHOW.original()(real_info as *const u32, 0x20) };
+    unsafe { ADD_SHOW.vanilla()(real_info as *const u32, 0x20) };
     let rust_after = array_contents(rust_info);
     let real_after = array_contents(real_info);
     if rust_after != rust_before {
@@ -625,7 +604,7 @@ pub(crate) fn run_ztshowinfo_add_remove_show_live_test(failure_log: &mut Option<
     save_to_memory(rust_info + 0xa4, 4i32);
     save_to_memory(real_info + 0xa4, 4i32);
     unsafe { REMOVE_SHOW.hooked()(rust_info as *const u32, 0x30) };
-    unsafe { REMOVE_SHOW.original()(real_info as *const u32, 0x30) };
+    unsafe { REMOVE_SHOW.vanilla()(real_info as *const u32, 0x30) };
     let rust_values = array_contents(rust_info);
     let real_values = array_contents(real_info);
     if rust_values != real_values {
@@ -644,7 +623,7 @@ pub(crate) fn run_ztshowinfo_add_remove_show_live_test(failure_log: &mut Option<
     }
 
     unsafe { REMOVE_SHOW.hooked()(rust_info as *const u32, 0x9999) };
-    unsafe { REMOVE_SHOW.original()(real_info as *const u32, 0x9999) };
+    unsafe { REMOVE_SHOW.vanilla()(real_info as *const u32, 0x9999) };
     let rust_values = array_contents(rust_info);
     let real_values = array_contents(real_info);
     if rust_values != real_values {
@@ -660,7 +639,7 @@ pub(crate) fn run_ztshowinfo_add_remove_show_live_test(failure_log: &mut Option<
 /// fixture itself never sets this field, and `getEvents`/`listen` are the first Stage 1-6 port to read it
 /// live - see that helper's own doc comment) and `this+0x70` pinned to a sentinel target id
 /// (`SENTINEL_TARGET_ID`) that cannot match any real, already-queued `GLOBAL_ZTAIMgr` event: `.hooked()`
-/// on one, `.original()`/`GET_EVENTS.original()` (debug trampoline to the pre-detour body) on the other.
+/// on one, `.vanilla()`/`GET_EVENTS.vanilla()` (the pre-detour body) on the other.
 ///
 /// **The `listen` loop's own two vtable-dispatch branches (`0x2714`/`0x2716`) are deliberately never
 /// exercised** - same reasoning `ZTSHOWINFO_SCHEDULE_FREQUENCY_LIVE`'s own doc comment already gives for
@@ -675,7 +654,7 @@ pub(crate) fn run_ztshowinfo_add_remove_show_live_test(failure_log: &mut Option<
 ///
 /// `cleanupEvents` is additionally exercised against a **non-empty, Rust-owned scratch range** (never a
 /// real vector allocation) on both poles - this is the live half of `ztshowinfo.rs`'s own "the compaction
-/// loop is dead code" determination (see that module's doc comment): if real vanilla's own `.original()`
+/// loop is dead code" determination (see that module's doc comment): if real vanilla's own `.vanilla()`
 /// call ever actually touched the range's contents (falsifying that determination), this would show up
 /// either as a battery crash or as the scratch bytes changing, not just as a silent pass.
 pub(crate) fn run_ztshowinfo_event_system_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -704,12 +683,12 @@ pub(crate) fn run_ztshowinfo_event_system_live_test(failure_log: &mut Option<std
     // is not a dispatch id `listen` recognizes, so even a same-battery round trip back through `listen`
     // stays in its harmless no-op branch.
     unsafe { SEND_EVENT.hooked()(rust_info as *const u32, 0x1, 0, 0x57, 0, 0, 1) };
-    unsafe { SEND_EVENT.original()(real_info as *const u32, 0x1, 0, 0x57, 0, 0, 1) };
+    unsafe { SEND_EVENT.vanilla()(real_info as *const u32, 0x1, 0, 0x57, 0, 0, 1) };
 
     // listen: re-populates this+0x5c/this+0x60 via getEvents, then walks it. Since no real event can
     // match SENTINEL_TARGET_ID, both poles must end up with an empty (possibly non-null-begin) range.
     unsafe { LISTEN.hooked()(rust_info as *const u32) };
-    unsafe { LISTEN.original()(real_info as *const u32) };
+    unsafe { LISTEN.vanilla()(real_info as *const u32) };
     // Both poles call into the exact same real `GLOBAL_ZTAIMgr` with the exact same target id, so
     // whatever it actually returns (the just-sent `0x1` event above included) must match record-for-record
     // - not necessarily empty, since the earlier `sendEvent` call may have genuinely queued a real,
@@ -736,8 +715,8 @@ pub(crate) fn run_ztshowinfo_event_system_live_test(failure_log: &mut Option<std
 
     // getEvents, called directly (the same call `listen` above already made indirectly) - confirms the
     // real, un-detoured `+0xc` vtable target (`getEvents` at `0x0043f40d`) still runs correctly through
-    // `GET_EVENTS.original()`'s 2-arg signature.
-    unsafe { GET_EVENTS.original()(real_info as *const u32, real_info + 0x5c) };
+    // `GET_EVENTS.vanilla()`'s 2-arg signature.
+    unsafe { GET_EVENTS.vanilla()(real_info as *const u32, real_info + 0x5c) };
 
     // cleanupEvents: a non-empty, Rust-owned scratch range on both poles - see this test's own doc
     // comment for why this is the live half of the "compaction loop is dead code" determination.
@@ -751,7 +730,7 @@ pub(crate) fn run_ztshowinfo_event_system_live_test(failure_log: &mut Option<std
     save_to_memory(real_info + 0x60, real_scratch_begin + 0x1c * 3);
 
     unsafe { CLEANUP_EVENTS.hooked()(rust_info as *const u32) };
-    unsafe { CLEANUP_EVENTS.original()(real_info as *const u32) };
+    unsafe { CLEANUP_EVENTS.vanilla()(real_info as *const u32) };
 
     if get_from_memory::<u32>(rust_info + 0x60) != rust_scratch_begin {
         failures.push("rust pole: cleanupEvents should reset end to begin".to_string());
@@ -794,7 +773,7 @@ pub(crate) fn run_ztshowinfo_create_default_script_live_test(failure_log: &mut O
     }
 
     let rust_script = unsafe { CREATE_DEFAULT_SCRIPT.hooked()(real_show_info_ptr as *const u32, unit_type_id as i32) } as u32;
-    let real_script = unsafe { CREATE_DEFAULT_SCRIPT.original()(real_show_info_ptr as *const u32, unit_type_id as i32) } as u32;
+    let real_script = unsafe { CREATE_DEFAULT_SCRIPT.vanilla()(real_show_info_ptr as *const u32, unit_type_id as i32) } as u32;
 
     if rust_script == 0 || real_script == 0 {
         failures.push(format!(
@@ -828,7 +807,7 @@ pub(crate) fn run_ztshowinfo_create_default_script_live_test(failure_log: &mut O
 
 /// `ZTSHOWINFO_UNIT_ROSTER_READ_LIVE` - `getNumUnits`/`getShowUnitList`, Stage 7. Two real, standalone
 /// `ZTShowInfo` instances (`ztshow_live_support::build_standalone_show_info`): `.hooked()` on one,
-/// `.original()` (debug trampoline to the pre-detour body) on the other - both only ever depend on the
+/// `.vanilla()` (the pre-detour body) on the other - both only ever depend on the
 /// pending-scripts tree (`ZTShowInfo+0x44`), the same tree `ZTSHOWINFO_ACCUMULATORS_LIVE` already exercises
 /// live, so this runs from `always_late_tests` rather than `live_zoo_tests` (no `GLOBAL_ZTWorldMgr` needed -
 /// see the module doc comment's own Stage 7 section).
@@ -862,13 +841,13 @@ pub(crate) fn run_ztshowinfo_unit_roster_read_live_test(failure_log: &mut Option
 
     // A freshly-inserted node's own unit list must be empty on both poles.
     let rust_count = unsafe { GET_NUM_UNITS.hooked()(rust_info as *const u32, KEY_A) };
-    let real_count = unsafe { GET_NUM_UNITS.original()(real_info as *const u32, KEY_A) };
+    let real_count = unsafe { GET_NUM_UNITS.vanilla()(real_info as *const u32, KEY_A) };
     if rust_count != 0 || real_count != 0 {
         failures.push(format!("phase 1 fresh-node count should be 0 on both poles: rust={rust_count} real={real_count}"));
     }
 
     let rust_list_ptr = unsafe { GET_SHOW_UNIT_LIST.hooked()(rust_info as *const u32, KEY_A) } as u32;
-    let real_list_ptr = unsafe { GET_SHOW_UNIT_LIST.original()(real_info as *const u32, KEY_A) } as u32;
+    let real_list_ptr = unsafe { GET_SHOW_UNIT_LIST.vanilla()(real_info as *const u32, KEY_A) } as u32;
     if rust_list_ptr != rust_node_a + 0x18 {
         failures.push(format!(
             "rust getShowUnitList should return node+0x18 ({:#010x}), returned {:#010x}",
@@ -903,7 +882,7 @@ pub(crate) fn run_ztshowinfo_unit_roster_read_live_test(failure_log: &mut Option
     graft_list_entries(real_sentinel, 3);
 
     let rust_count = unsafe { GET_NUM_UNITS.hooked()(rust_info as *const u32, KEY_A) };
-    let real_count = unsafe { GET_NUM_UNITS.original()(real_info as *const u32, KEY_A) };
+    let real_count = unsafe { GET_NUM_UNITS.vanilla()(real_info as *const u32, KEY_A) };
     if rust_count != 3 || real_count != 3 {
         failures.push(format!("phase 1 populated-list count should be 3 on both poles: rust={rust_count} real={real_count}"));
     }
@@ -916,7 +895,7 @@ pub(crate) fn run_ztshowinfo_unit_roster_read_live_test(failure_log: &mut Option
         failures.push("phase 2 real-pole pre-insert should have created a fresh node".to_string());
     }
     let rust_count_b = unsafe { GET_NUM_UNITS.hooked()(rust_info as *const u32, KEY_B) };
-    let real_count_b = unsafe { GET_NUM_UNITS.original()(real_info as *const u32, KEY_B) };
+    let real_count_b = unsafe { GET_NUM_UNITS.vanilla()(real_info as *const u32, KEY_B) };
     if rust_count_b != 0 || real_count_b != 0 {
         failures.push(format!("phase 2 fresh-via-getNumUnits count should be 0 on both poles: rust={rust_count_b} real={real_count_b}"));
     }
@@ -944,7 +923,7 @@ pub(crate) fn run_ztshowinfo_unit_roster_read_live_test(failure_log: &mut Option
 /// `CLAUDE.md` warns about. Entries are allocated via the real `OPERATOR_NEW.original()(0xc)` instead,
 /// matching `ztshow.rs`'s own `allocate_pending_script_node` precedent for this class family's sentinels.
 ///
-/// **Real `REMOVE_UNIT.original()`'s third argument is the raw `u32` value bit-reinterpreted into its
+/// **Real `REMOVE_UNIT.vanilla()`'s third argument is the raw `u32` value bit-reinterpreted into its
 /// pointer-typed slot, not an actual pointer** - see `ztshowinfo.rs`'s own module doc comment on why
 /// `generated.rs`'s `*const i32` typing here is a wart. Passing a genuine dereferenceable pointer would
 /// still "work" only by accident (the real body never dereferences it) - this test passes the value itself,
@@ -985,18 +964,18 @@ pub(crate) fn run_ztshowinfo_remove_unit_live_test(failure_log: &mut Option<std:
 
     // Removing an absent id must be a no-op (both poles still count 2).
     remove_unit(rust_info, TYPE_ID, UNIT_MISSING);
-    unsafe { REMOVE_UNIT.original()(real_info as *const u32, TYPE_ID, UNIT_MISSING as usize as *const i32) };
+    unsafe { REMOVE_UNIT.vanilla()(real_info as *const u32, TYPE_ID, UNIT_MISSING as usize as *const i32) };
     let rust_count = unsafe { GET_NUM_UNITS.hooked()(rust_info as *const u32, TYPE_ID) };
-    let real_count = unsafe { GET_NUM_UNITS.original()(real_info as *const u32, TYPE_ID) };
+    let real_count = unsafe { GET_NUM_UNITS.vanilla()(real_info as *const u32, TYPE_ID) };
     if rust_count != 2 || real_count != 2 {
         failures.push(format!("removing an absent id should be a no-op: rust={rust_count} real={real_count} (want 2, 2)"));
     }
 
     // Remove UNIT_A: one entry left (UNIT_B), on both poles.
     remove_unit(rust_info, TYPE_ID, UNIT_A);
-    unsafe { REMOVE_UNIT.original()(real_info as *const u32, TYPE_ID, UNIT_A as usize as *const i32) };
+    unsafe { REMOVE_UNIT.vanilla()(real_info as *const u32, TYPE_ID, UNIT_A as usize as *const i32) };
     let rust_count = unsafe { GET_NUM_UNITS.hooked()(rust_info as *const u32, TYPE_ID) };
-    let real_count = unsafe { GET_NUM_UNITS.original()(real_info as *const u32, TYPE_ID) };
+    let real_count = unsafe { GET_NUM_UNITS.vanilla()(real_info as *const u32, TYPE_ID) };
     if rust_count != 1 || real_count != 1 {
         failures.push(format!("after removing UNIT_A: rust={rust_count} real={real_count} (want 1, 1)"));
     }
@@ -1009,9 +988,9 @@ pub(crate) fn run_ztshowinfo_remove_unit_live_test(failure_log: &mut Option<std:
 
     // Remove UNIT_B: list empty again on both poles.
     remove_unit(rust_info, TYPE_ID, UNIT_B);
-    unsafe { REMOVE_UNIT.original()(real_info as *const u32, TYPE_ID, UNIT_B as usize as *const i32) };
+    unsafe { REMOVE_UNIT.vanilla()(real_info as *const u32, TYPE_ID, UNIT_B as usize as *const i32) };
     let rust_count = unsafe { GET_NUM_UNITS.hooked()(rust_info as *const u32, TYPE_ID) };
-    let real_count = unsafe { GET_NUM_UNITS.original()(real_info as *const u32, TYPE_ID) };
+    let real_count = unsafe { GET_NUM_UNITS.vanilla()(real_info as *const u32, TYPE_ID) };
     if rust_count != 0 || real_count != 0 {
         failures.push(format!("after removing both units: rust={rust_count} real={real_count} (want 0, 0)"));
     }
@@ -1046,7 +1025,7 @@ pub(crate) fn run_ztshowinfo_check_unit_live_test(failure_log: &mut Option<std::
     };
 
     let rust_result = unsafe { CHECK_UNIT.hooked()(real_show_info_ptr as *const u32, unit_id) };
-    let real_result = unsafe { CHECK_UNIT.original()(real_show_info_ptr as *const u32, unit_id) };
+    let real_result = unsafe { CHECK_UNIT.vanilla()(real_show_info_ptr as *const u32, unit_id) };
     if rust_result != real_result {
         failures.push(format!("checkUnit(eligible unit) mismatch: rust={rust_result} real={real_result}"));
     }
@@ -1056,7 +1035,7 @@ pub(crate) fn run_ztshowinfo_check_unit_live_test(failure_log: &mut Option<std::
     // real unit pointer at all).
     if let Some(non_eligible_id) = find_real_non_trick_eligible_unit() {
         let rust_ineligible = unsafe { CHECK_UNIT.hooked()(real_show_info_ptr as *const u32, non_eligible_id) };
-        let real_ineligible = unsafe { CHECK_UNIT.original()(real_show_info_ptr as *const u32, non_eligible_id) };
+        let real_ineligible = unsafe { CHECK_UNIT.vanilla()(real_show_info_ptr as *const u32, non_eligible_id) };
         if rust_ineligible != real_ineligible {
             failures.push(format!("checkUnit(non-eligible unit) mismatch: rust={rust_ineligible} real={real_ineligible}"));
         }
@@ -1069,7 +1048,7 @@ pub(crate) fn run_ztshowinfo_check_unit_live_test(failure_log: &mut Option<std::
 
     // unit_id == 0 must short-circuit to 0 on both poles.
     let rust_zero = unsafe { CHECK_UNIT.hooked()(real_show_info_ptr as *const u32, 0) };
-    let real_zero = unsafe { CHECK_UNIT.original()(real_show_info_ptr as *const u32, 0) };
+    let real_zero = unsafe { CHECK_UNIT.vanilla()(real_show_info_ptr as *const u32, 0) };
     if rust_zero || real_zero {
         failures.push(format!("checkUnit(0) should be false on both poles: rust={rust_zero} real={real_zero}"));
     }
@@ -1077,7 +1056,7 @@ pub(crate) fn run_ztshowinfo_check_unit_live_test(failure_log: &mut Option<std::
     // A bogus unit id (never resolves via BFWorldMgr::getUnit) must also be 0 on both poles.
     let bogus_id = unit_id.wrapping_add(0x7fff_ffff);
     let rust_bogus = unsafe { CHECK_UNIT.hooked()(real_show_info_ptr as *const u32, bogus_id) };
-    let real_bogus = unsafe { CHECK_UNIT.original()(real_show_info_ptr as *const u32, bogus_id) };
+    let real_bogus = unsafe { CHECK_UNIT.vanilla()(real_show_info_ptr as *const u32, bogus_id) };
     if rust_bogus != real_bogus {
         failures.push(format!("checkUnit(bogus id) mismatch: rust={rust_bogus} real={real_bogus}"));
     }
@@ -1086,7 +1065,7 @@ pub(crate) fn run_ztshowinfo_check_unit_live_test(failure_log: &mut Option<std::
 }
 
 /// `ZTSHOWINFO_ENTER_NEW_MONTH_LIVE` - Stage 9's `enterNewMonth`. Two real, standalone `ZTShowInfo`
-/// instances (`ztshow_live_support::build_standalone_show_info`): `.hooked()` on one, `.original()` (debug
+/// instances (`ztshow_live_support::build_standalone_show_info`): `.hooked()` on one, `.vanilla()` (debug
 /// trampoline to the pre-detour body) on the other. Unlike `update` below, `enterNewMonth` never touches
 /// either object's own vtable pointer (confirmed via `.asm` - no vtable read anywhere in its body), so this
 /// is a full, ordinary real-vs-rust field comparison, needing `live_zoo_tests` only for a populated
@@ -1134,7 +1113,7 @@ pub(crate) fn run_ztshowinfo_enter_new_month_live_test(failure_log: &mut Option<
     }
 
     unsafe { ENTER_NEW_MONTH.hooked()(rust_info as *const u32) };
-    unsafe { ENTER_NEW_MONTH.original()(real_info as *const u32) };
+    unsafe { ENTER_NEW_MONTH.vanilla()(real_info as *const u32) };
 
     let float_fields = [
         ("this+0x98", rust_info + 0x98, real_info + 0x98),
@@ -1205,7 +1184,7 @@ pub(crate) fn run_ztshowinfo_enter_new_month_live_test(failure_log: &mut Option<
 ///
 /// **Same real-pole caveat as `ZTSHOWINFO_STATUS_PREDICATES_LIVE`'s `IS_STOPPED` note**: real vanilla
 /// `update`'s own internal `listen`/`cleanupEvents` calls land on *this port's* detoured addresses
-/// (installed process-wide) even when reached via `UPDATE.original()` - the trampoline only bypasses
+/// (installed process-wide) even when reached via `UPDATE.vanilla()` - the trampoline only bypasses
 /// `update`'s own detour, not the ones its body calls into. Both are already covered by their own direct
 /// comparisons in `ZTSHOWINFO_EVENT_SYSTEM_LIVE`; this test's own value is the call *order* and the
 /// float-decay tail.
@@ -1239,7 +1218,7 @@ pub(crate) fn run_ztshowinfo_update_live_test(failure_log: &mut Option<std::fs::
     }
 
     unsafe { UPDATE.hooked()(rust_info as *const u32) };
-    unsafe { UPDATE.original()(real_info as *const u32) };
+    unsafe { UPDATE.vanilla()(real_info as *const u32) };
 
     for (label, offset) in [("this+0x88", 0x88u32), ("this+0x90", 0x90)] {
         let rust_value = get_from_memory::<f32>(rust_info + offset);
@@ -1266,8 +1245,7 @@ pub(crate) fn run_ztshowinfo_update_live_test(failure_log: &mut Option<std::fs::
 
 /// `ZTSHOWINFO_SET_SHOW_INFO_ID_LIVE` - Stage 10's `setShowInfoID` reconciliation
 /// (`ztshowinfo-implementation-plan.md`'s Stage 10). Two real, standalone `ZTShowInfo` instances
-/// (`ztshow_live_support::build_standalone_show_info`): `.hooked()` on one, `.original()` (debug trampoline
-/// to the pre-detour body - see `generated.rs`'s own module doc comment) on the other, comparing `this+0x70`
+/// (`ztshow_live_support::build_standalone_show_info`): `.hooked()` on one, `.vanilla()` (the pre-detour body) on the other, comparing `this+0x70`
 /// / the embedded `ZTShow`'s `+0x10` back-pointer / `+0x6` id copy after each call. Confirms the real,
 /// now-detoured address produces the same result as the shared [`crate::ztshowinfo::set_show_info_id`]
 /// `ZTShowMgr::register_show` already calls directly - no `GLOBAL_*` dependency, so this runs from
@@ -1286,7 +1264,7 @@ pub(crate) fn run_ztshowinfo_set_show_info_id_live_test(failure_log: &mut Option
 
     // Phase 1 - null back-pointer: must be repointed at `this` itself on both poles.
     unsafe { SET_SHOW_INFO_ID.hooked()(rust_info as *const u32, 0x42) };
-    unsafe { SET_SHOW_INFO_ID.original()(real_info as *const u32, 0x42) };
+    unsafe { SET_SHOW_INFO_ID.vanilla()(real_info as *const u32, 0x42) };
     for (label, base) in [("rust", rust_info), ("real", real_info)] {
         let id = get_from_memory::<u16>(base + 0x70);
         if id != 0x42 {
@@ -1310,7 +1288,7 @@ pub(crate) fn run_ztshowinfo_set_show_info_id_live_test(failure_log: &mut Option
     save_to_memory(rust_info + 0x4 + 0x10, rust_other);
     save_to_memory(real_info + 0x4 + 0x10, real_other);
     unsafe { SET_SHOW_INFO_ID.hooked()(rust_info as *const u32, 0x43) };
-    unsafe { SET_SHOW_INFO_ID.original()(real_info as *const u32, 0x43) };
+    unsafe { SET_SHOW_INFO_ID.vanilla()(real_info as *const u32, 0x43) };
     for (label, base) in [("rust", rust_info), ("real", real_info)] {
         if get_from_memory::<u32>(base + 0x4 + 0x10) != base {
             failures.push(format!("phase 2 {label} stale back-pointer should be repointed at this"));
@@ -1325,7 +1303,7 @@ pub(crate) fn run_ztshowinfo_set_show_info_id_live_test(failure_log: &mut Option
     save_to_memory(rust_info + 0x4 + 0x10, rust_agree);
     save_to_memory(real_info + 0x4 + 0x10, real_agree);
     unsafe { SET_SHOW_INFO_ID.hooked()(rust_info as *const u32, 0x44) };
-    unsafe { SET_SHOW_INFO_ID.original()(real_info as *const u32, 0x44) };
+    unsafe { SET_SHOW_INFO_ID.vanilla()(real_info as *const u32, 0x44) };
     if get_from_memory::<u32>(rust_info + 0x4 + 0x10) != rust_agree {
         failures.push("phase 3 rust: an already-agreeing back-pointer should be left untouched".to_string());
     }
@@ -1370,7 +1348,7 @@ fn install_empty_show_state_tree_header(show_info: u32) {
 /// roundtripped array/node contents.
 ///
 /// **Known limitation: self-consistency only, not a real-vanilla comparison.** Both `SAVE` and `LOAD` are
-/// `.hooked()` on both sides of this round trip - there is no `.original()` pole anywhere in this test - so
+/// `.hooked()` on both sides of this round trip - there is no `.vanilla()` pole anywhere in this test - so
 /// it can only catch a bug that makes the Rust `save`/`load` pair *disagree with itself*; a bug present
 /// identically in both directions (e.g. both writing and reading the same wrong field, or both silently
 /// skipping the same real field) would round-trip cleanly here and never be caught. No practical fix given
@@ -1514,7 +1492,7 @@ pub(crate) fn run_ztshowinfo_save_load_roundtrip_test(failure_log: &mut Option<s
 /// own. Every step is a real vanilla address call over real vanilla-allocated memory
 /// (`ztshowinfo_live_support::build_standalone_show_info_via_real_ctor`/
 /// `build_standalone_show_info_copy_via_real_ctor`/`destroy_standalone_show_info_via_real_dtor`, all
-/// `.original()`-backed) - no Rust allocator crossing anywhere, so unlike most of this class family's
+/// `.vanilla()`-backed) - no Rust allocator crossing anywhere, so unlike most of this class family's
 /// other standalone fixtures, teardown here is a genuine free, not a leak-only one.
 pub(crate) fn run_ztshowinfo_standalone_roundtrip_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTSHOWINFO_STANDALONE_ROUNDTRIP";
@@ -1603,6 +1581,58 @@ pub(crate) fn run_ztshowinfo_standalone_roundtrip_test(failure_log: &mut Option<
     finish_test(test_name, failures, failure_log)
 }
 
+/// `ZTSHOWINFO_CALCULATE_ALL_FROM_TYPES_FIXTURE`: the six instance totals rebuilt by `.vanilla()` and by the port
+/// over the same per-unit-type records, for an empty tree, one record, and several records whose float sums depend on
+/// the order they are added in.
+pub(crate) fn run_ztshowinfo_calculate_all_from_types_fixture_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSHOWINFO_CALCULATE_ALL_FROM_TYPES_FIXTURE";
+    let mut failures: Vec<String> = Vec::new();
+
+    const TOTALS: [u32; 6] = [0x7c, 0x80, 0x84, 0x94, 0x98, 0x9c];
+    let poison = |info: u32| {
+        for total in TOTALS {
+            save_to_memory(info + total, 0x7f12_3456u32);
+        }
+    };
+    let totals = |info: u32| TOTALS.map(|total| get_from_memory::<u32>(info + total));
+
+    // (key, receipts, last receipts, total receipts, attendance, last attendance, total attendance)
+    type Record = (u32, f32, f32, f32, i32, i32, i32);
+    const ONE: [Record; 1] = [(7, 12.5, -3.25, 1000.0, 4, 9, 250)];
+    const MANY: [Record; 5] = [
+        (50, 1.0, 0.1, -0.0, i32::MAX, -1, 3),
+        (20, 16_777_216.0, 0.2, 3.0e38, 1, i32::MIN, 5),
+        (80, 1.0, 0.3, 3.0e38, 2, -7, 7),
+        (10, 1.0, 1.0e8, -3.0e38, 3, 11, 11),
+        (60, -16_777_216.0, -1.0e8, 1.0, 4, 13, 13),
+    ];
+
+    for (label, records) in [("empty", &[] as &[Record]), ("one record", &ONE), ("many records", &MANY)] {
+        let info = ztshowinfo_live_support::build_standalone_show_info_via_real_ctor();
+        for &(key, receipts, last_receipts, total_receipts, attendance, last_attendance, total_attendance) in records {
+            let (node, _) = find_or_insert_pending_script_node(info, key);
+            save_to_memory(node + 0x28, receipts);
+            save_to_memory(node + 0x2c, last_receipts);
+            save_to_memory(node + 0x30, total_receipts);
+            save_to_memory(node + 0x34, attendance);
+            save_to_memory(node + 0x38, last_attendance);
+            save_to_memory(node + 0x3c, total_attendance);
+        }
+
+        poison(info);
+        unsafe { CALCULATE_ALL_FROM_TYPES.vanilla()(info as *const u32) };
+        let real = totals(info);
+        poison(info);
+        unsafe { CALCULATE_ALL_FROM_TYPES.hooked()(info as *const u32) };
+        let rust = totals(info);
+        if rust != real {
+            failures.push(format!("{label}: totals mismatch rust={rust:08x?} real={real:08x?}"));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
 /// `ZTSHOWINFO_CLEAR_PENDING_SCRIPT_TREE_LIVE` - Stage 8b Stage 1: [`clear_pending_script_tree`]'s fixed
 /// teardown (see `ztshowinfo.rs`'s own doc comment on the cross-allocator bug this replaced - the two old
 /// `OPERATOR_DELETE.original()` calls corrupted vanilla's own pool allocator for any pool-carved node).
@@ -1611,7 +1641,7 @@ pub(crate) fn run_ztshowinfo_standalone_roundtrip_test(failure_log: &mut Option<
 /// real, trick-eligible unit's own type-keyed node is pre-inserted the safe way first (same discipline
 /// every other test in this file uses before touching this fixture's minimal tree header - see
 /// `ZTSHOWINFO_STATUS_PREDICATES_LIVE`'s own doc comment), so the subsequent real, still-un-hooked-for-this-
-/// call `ADD_UNIT_TO_LIST.original()` takes only the safe tree "found" branch and performs a genuine,
+/// call `ADD_UNIT_TO_LIST.vanilla()` takes only the safe tree "found" branch and performs a genuine,
 /// pool-carved list insert. Confirms the fixed teardown doesn't crash against that pool-carved node (the
 /// old, buggy version either corrupted vanilla's pool allocator silently or crashed depending on Fault
 /// Tolerant Heap state) and resets the tree to a genuinely empty state.
@@ -1632,7 +1662,7 @@ pub(crate) fn run_ztshowinfo_clear_pending_script_tree_live_test(failure_log: &m
     let entity_type_ptr = get_from_memory::<u32>(entity_ptr + 0x128);
     let unit_type_id = unsafe { call_entity_vtable_u32_noargs(entity_type_ptr, 0x20) };
     ztshow::find_or_insert_pending_script_node(show_info, unit_type_id);
-    unsafe { ADD_UNIT_TO_LIST.original()(show_info as *const u32, entity_ptr as i32) };
+    unsafe { ADD_UNIT_TO_LIST.vanilla()(show_info as *const u32, entity_ptr as i32) };
 
     let node_count_before = ztshow::pending_script_node_count(show_info);
     if node_count_before == 0 {
@@ -1662,7 +1692,7 @@ pub(crate) fn run_ztshowinfo_clear_pending_script_tree_live_test(failure_log: &m
 /// `ZTShowInfo` instances (`ztshow_live_support::build_standalone_show_info`), a real trick-eligible unit's
 /// type-keyed node pre-inserted on both (same discipline as every other test in this file touching this
 /// fixture's tree - see `ZTSHOWINFO_STATUS_PREDICATES_LIVE`'s own doc comment): `.hooked()` on one,
-/// `.original()` (debug trampoline to the pre-detour body) on the other. Confirms a first `addUnit` call
+/// `.vanilla()` (the pre-detour body) on the other. Confirms a first `addUnit` call
 /// links the real, resolvable unit id into the type's own `+0x18` list identically on both poles, and that
 /// a duplicate call is the no-op real vanilla's own idempotent walk-then-insert body makes it (see
 /// `ztshowinfo.rs`'s own module doc comment).
@@ -1695,7 +1725,7 @@ pub(crate) fn run_ztshowinfo_add_unit_live_test(failure_log: &mut Option<std::fs
     }
 
     let rust_result = unsafe { ADD_UNIT.hooked()(rust_info as *const u32, entity_ptr as i32) };
-    let real_result = unsafe { ADD_UNIT.original()(real_info as *const u32, entity_ptr as i32) };
+    let real_result = unsafe { ADD_UNIT.vanilla()(real_info as *const u32, entity_ptr as i32) };
     if (rust_result != 0) != (real_result != 0) {
         failures.push(format!("addUnit mismatch: rust={rust_result:#x} real={real_result:#x}"));
     }
@@ -1710,7 +1740,7 @@ pub(crate) fn run_ztshowinfo_add_unit_live_test(failure_log: &mut Option<std::fs
 
     // Idempotency: a duplicate addUnit call for the same unit must not change the list.
     let rust_result2 = unsafe { ADD_UNIT.hooked()(rust_info as *const u32, entity_ptr as i32) };
-    let real_result2 = unsafe { ADD_UNIT.original()(real_info as *const u32, entity_ptr as i32) };
+    let real_result2 = unsafe { ADD_UNIT.vanilla()(real_info as *const u32, entity_ptr as i32) };
     if (rust_result2 != 0) != (real_result2 != 0) {
         failures.push(format!("duplicate addUnit mismatch: rust={rust_result2:#x} real={real_result2:#x}"));
     }
@@ -1730,7 +1760,7 @@ pub(crate) fn run_ztshowinfo_add_unit_live_test(failure_log: &mut Option<std::fs
 /// `ZTShowInfo` instances, each populated identically via the now-verified [`add_unit_to_list`] (Stage 3)
 /// with the same real, trick-eligible unit, so this genuinely exercises `gatherUnits`' own drain over a
 /// real, pool-carved list rather than a synthetic one it never allocates itself: `.hooked()` on one,
-/// `.original()` (debug trampoline to the pre-detour body) on the other.
+/// `.vanilla()` (the pre-detour body) on the other.
 ///
 /// **A miss (unregistered type) is checked first, and the populated-type call runs only once per pole** -
 /// real vanilla's own decompile never re-derives the unit list's sentinel from the tree after draining it
@@ -1759,7 +1789,7 @@ pub(crate) fn run_ztshowinfo_gather_units_live_test(failure_log: &mut Option<std
 
     const MISSING_TYPE_ID: u32 = 0x7fff_ffff;
     let rust_miss = unsafe { GATHER_UNITS.hooked()(rust_info as *const u32, MISSING_TYPE_ID) };
-    let real_miss = unsafe { GATHER_UNITS.original()(real_info as *const u32, MISSING_TYPE_ID) };
+    let real_miss = unsafe { GATHER_UNITS.vanilla()(real_info as *const u32, MISSING_TYPE_ID) };
     if rust_miss != real_miss {
         failures.push(format!("gatherUnits(missing type) mismatch: rust={rust_miss} real={real_miss}"));
     }
@@ -1768,7 +1798,7 @@ pub(crate) fn run_ztshowinfo_gather_units_live_test(failure_log: &mut Option<std
     }
 
     let rust_result = unsafe { GATHER_UNITS.hooked()(rust_info as *const u32, unit_type_id) };
-    let real_result = unsafe { GATHER_UNITS.original()(real_info as *const u32, unit_type_id) };
+    let real_result = unsafe { GATHER_UNITS.vanilla()(real_info as *const u32, unit_type_id) };
     if rust_result != real_result {
         failures.push(format!("gatherUnits(populated type) mismatch: rust={rust_result} real={real_result}"));
     }
@@ -1784,7 +1814,7 @@ pub(crate) fn run_ztshowinfo_gather_units_live_test(failure_log: &mut Option<std
 /// real_ctor` - needed here, not the lighter `ztshow_live_support::build_standalone_show_info`, because
 /// `update_from_load`'s own script-state-tree half needs a genuinely real, allocated `ZTShowState` header,
 /// which only the real constructor sets up): a `(dest, source)` pair per pole, `.hooked()` on one pair,
-/// `.original()` (debug trampoline to the pre-detour body) on the other.
+/// `.vanilla()` (the pre-detour body) on the other.
 ///
 /// Both `source` fixtures are populated identically (a couple of scalar fields, one registered unit type,
 /// one pending-scripts node with distinct value fields, one script-state node with a distinct value byte)
@@ -1812,8 +1842,9 @@ pub(crate) fn run_ztshowinfo_update_from_load_live_test(failure_log: &mut Option
     let real_dest = ztshowinfo_live_support::build_standalone_show_info_via_real_ctor();
     let real_source = ztshowinfo_live_support::build_standalone_show_info_via_real_ctor();
 
-    fn state_header(show_info: u32) -> u32 {
-        get_from_memory::<u32>(show_info + 0x38)
+    /// The script-state map (`{header, size}`) of a `ZTShowInfo`'s embedded `ZTShow`.
+    fn state_map(show_info: u32) -> u32 {
+        show_info + 0x38
     }
 
     const SOURCE_PENDING_KEY: u32 = 0x5555;
@@ -1833,19 +1864,19 @@ pub(crate) fn run_ztshowinfo_update_from_load_live_test(failure_log: &mut Option
         let value = unsafe { OPERATOR_NEW.original()(0x14) } as u32;
         save_to_memory(value, 0u32);
         save_to_memory(value + 0x8, 0x99u32);
-        let state_node = ztshowstate::find_or_insert_state_node(state_header(source), SOURCE_STATE_KEY);
+        let state_node = ztshowstate::find_or_insert_state_node(state_map(source), SOURCE_STATE_KEY);
         save_to_memory(state_node + 0x14, value);
     }
 
     for dest in [rust_dest, real_dest] {
         let old_value = unsafe { OPERATOR_NEW.original()(0x14) } as u32;
         save_to_memory(old_value, 0u32);
-        let old_node = ztshowstate::find_or_insert_state_node(state_header(dest), DEST_STALE_STATE_KEY);
+        let old_node = ztshowstate::find_or_insert_state_node(state_map(dest), DEST_STALE_STATE_KEY);
         save_to_memory(old_node + 0x14, old_value);
     }
 
     unsafe { UPDATE_FROM_LOAD.hooked()(rust_dest as *const u32, rust_source as *const u32) };
-    unsafe { UPDATE_FROM_LOAD.original()(real_dest as *const u32, real_source as *const u32) };
+    unsafe { UPDATE_FROM_LOAD.vanilla()(real_dest as *const u32, real_source as *const u32) };
 
     if get_from_memory::<i32>(rust_dest + 0x68) != get_from_memory::<i32>(real_dest + 0x68) {
         failures.push("+0x68 (frequency) mismatch after updateFromLoad".to_string());
@@ -1897,7 +1928,7 @@ pub(crate) fn run_ztshowinfo_update_from_load_live_test(failure_log: &mut Option
     }
 
     fn state_keys(show_info: u32) -> Vec<u32> {
-        let header = state_header(show_info);
+        let header: u32 = get_from_memory(state_map(show_info));
         let root = get_from_memory::<u32>(header + 0x4);
         let mut nodes = Vec::new();
         ztshowstate::collect_tree_nodes(root, &mut nodes);
@@ -1915,24 +1946,23 @@ pub(crate) fn run_ztshowinfo_update_from_load_live_test(failure_log: &mut Option
         failures.push(format!("script-state tree should contain source's own key {SOURCE_STATE_KEY:#x}, got {rust_keys:?}"));
     }
 
-    let rust_state_header = state_header(rust_dest);
-    let real_state_header = state_header(real_dest);
-    let rust_state_node = ztshowstate::find_or_insert_state_node(rust_state_header, SOURCE_STATE_KEY);
-    let real_state_node = ztshowstate::find_or_insert_state_node(real_state_header, SOURCE_STATE_KEY);
+    let rust_state_node = ztshowstate::find_or_insert_state_node(state_map(rust_dest), SOURCE_STATE_KEY);
+    let real_state_node = ztshowstate::find_or_insert_state_node(state_map(real_dest), SOURCE_STATE_KEY);
     let rust_value_ptr = get_from_memory::<u32>(rust_state_node + 0x14);
     let real_value_ptr = get_from_memory::<u32>(real_state_node + 0x14);
     if rust_value_ptr == 0 || real_value_ptr == 0 {
-        failures.push("expected a cloned script-state value object on both poles".to_string());
+        failures.push("expected a script-state value object on both poles".to_string());
     } else {
-        let rust_source_node = ztshowstate::find_or_insert_state_node(state_header(rust_source), SOURCE_STATE_KEY);
-        let rust_source_value = get_from_memory::<u32>(rust_source_node + 0x14);
-        if rust_value_ptr == rust_source_value {
-            failures.push("dest's cloned value must not alias source's own value pointer".to_string());
+        for (label, source, value) in [("rust", rust_source, rust_value_ptr), ("real", real_source, real_value_ptr)] {
+            let source_node = ztshowstate::find_or_insert_state_node(state_map(source), SOURCE_STATE_KEY);
+            if get_from_memory::<u32>(source_node + 0x14) != value {
+                failures.push(format!("{label}: dest should share source's script-state value"));
+            }
         }
         let rust_byte = get_from_memory::<u32>(rust_value_ptr + 0x8);
         let real_byte = get_from_memory::<u32>(real_value_ptr + 0x8);
         if rust_byte != real_byte || rust_byte != 0x99 {
-            failures.push(format!("cloned script-state value +0x8 mismatch: rust={rust_byte:#x} real={real_byte:#x} (want 0x99)"));
+            failures.push(format!("script-state value +0x8 mismatch: rust={rust_byte:#x} real={real_byte:#x} (want 0x99)"));
         }
     }
 

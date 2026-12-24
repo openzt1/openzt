@@ -2,14 +2,18 @@ use openzt_detour::generated::{
     bfworldmgr::{GET_ENTITY, GET_TYPE, GET_UNIT},
     poolalloc::{self, ALLOCATE as ALLOCATE_UNIT_ARRAY},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-    ztshowscript::CONSTRUCTOR as ZTSHOW_SCRIPT_CONSTRUCTOR,
     ztui_showpanel::FORCE_UPDATE,
 };
 
 use crate::{
+    bfentity::geometry::get_tile,
     globals::{get_module_base, globals},
+    type_setters::type_id,
     util::{get_from_memory, save_to_memory},
+    ztkeeper::call_slot_0,
     ztmegatilemgr::entity_type_matches,
+    ztscenery::habitat_at,
+    ztworld::mgr::stores::building_map,
 };
 
 use super::pending_scripts::{
@@ -39,7 +43,7 @@ pub fn check_unit(this: u32, unit_id: u32) -> u32 {
         return 0;
     }
     let world = globals().ztworldmgr_ptr() as *const u32;
-    let unit_ptr = unsafe { GET_UNIT.original()(world, unit_id as i32) };
+    let unit_ptr = unsafe { GET_UNIT.hooked()(world, unit_id as i32) };
     if unit_ptr == 0 {
         return 0;
     }
@@ -173,7 +177,7 @@ pub fn gather_units(this: u32, unit_type_id: u32) -> bool {
     while cursor != sentinel {
         let next = get_from_memory::<u32>(cursor);
         let unit_id = get_from_memory::<u32>(cursor + 0x8);
-        let entity_ptr = unsafe { GET_ENTITY.original()(world, unit_id as i32, true) } as u32;
+        let entity_ptr = unsafe { GET_ENTITY.hooked()(world, unit_id as i32, true) } as u32;
         if entity_ptr != 0 && unsafe { entity_type_matches(entity_ptr, super::super::show::RVA_SHOW_TRICK_TYPE_CHECK) } {
             found_eligible = true;
         }
@@ -258,6 +262,45 @@ pub fn remove_show(this: u32, unit_type_id: u32) {
     }
 }
 
+/// The need the buildings a trick can require satisfy.
+const SHOW_TRICK_NEED: &[u8] = b"showtrick";
+/// `ZTShowScriptItem` fields.
+const ITEM_DEFAULT_AVAILABLE: u32 = 0x4;
+const ITEM_VISIBLE: u32 = 0x5;
+/// The entity type id of the building the trick needs, `0` for none.
+const ITEM_BUILDING: u32 = 0x40;
+const ITEM_MINIMUM_DEPTH: u32 = 0x58;
+const SHOW_INFO_HABITAT: u32 = 0xa0;
+const HABITAT_SLOT_IS_TANK: u32 = 0x20;
+const HABITAT_TANK_DEPTH: u32 = 0x188;
+
+/// `ZTShowInfo::validateTrick` (`0x0046e5bc`): whether the show at `this` can perform the trick `item`. The item has to
+/// be available and visible, a show tank at least as deep as the item's minimum depth, and, for an item that needs a
+/// building, one of that type has to stand in the show's habitat.
+///
+/// A show without a habitat performs nothing, where vanilla faults.
+pub fn validate_trick(this: u32, item: u32) -> bool {
+    if get_from_memory::<u8>(item + ITEM_DEFAULT_AVAILABLE) == 0 || get_from_memory::<u8>(item + ITEM_VISIBLE) == 0 {
+        return false;
+    }
+    let habitat: u32 = get_from_memory(this + SHOW_INFO_HABITAT);
+    if habitat == 0 {
+        return false;
+    }
+    if call_slot_0(habitat, HABITAT_SLOT_IS_TANK) & 0xff != 0
+        && get_from_memory::<i32>(item + ITEM_MINIMUM_DEPTH) > get_from_memory::<i32>(habitat + HABITAT_TANK_DEPTH)
+    {
+        return false;
+    }
+    let building: u32 = get_from_memory(item + ITEM_BUILDING);
+    building == 0
+        || building_map::get_list(SHOW_TRICK_NEED).into_iter().any(|entity| {
+            entity != 0
+                && type_id(get_from_memory(entity + 0x128)) as u32 == building
+                && habitat_at(unsafe { get_tile(entity) }) == habitat
+        })
+}
+
 pub const COMPLEXITY_BUDGET_RVA: u32 = 0x0023_e4ac;
 pub const SENTINEL_TRICK_ID: u16 = 0x2c23;
 
@@ -267,7 +310,7 @@ fn dat(rva: u32) -> u32 {
 
 pub fn create_default_script(this: u32, unit_type_id: u32) -> u32 {
     let world = globals().ztworldmgr_ptr() as *const u32;
-    let type_ptr = unsafe { GET_TYPE.original()(world, unit_type_id as i32) } as u32;
+    let type_ptr = unsafe { GET_TYPE.hooked()(world, unit_type_id as i32) } as u32;
     if type_ptr == 0 || !unsafe { super::super::show::type_check(type_ptr, super::super::show::RVA_ANIMAL_TYPE_CHECK) } {
         return 0;
     }
@@ -276,7 +319,7 @@ pub fn create_default_script(this: u32, unit_type_id: u32) -> u32 {
     if alloc == 0 {
         return 0;
     }
-    let script_ptr = unsafe { ZTSHOW_SCRIPT_CONSTRUCTOR.original()(alloc as *const u32, unit_type_id, true) } as u32;
+    let script_ptr = super::super::script::construct_script(alloc, unit_type_id, true);
     if script_ptr == 0 {
         return 0;
     }
@@ -284,7 +327,7 @@ pub fn create_default_script(this: u32, unit_type_id: u32) -> u32 {
     let budget = get_from_memory::<i32>(dat(COMPLEXITY_BUDGET_RVA)) as i64;
     let mut complexity_accum: i64 = 0;
     for item_ptr in super::super::ui::walk_trick_list(type_ptr) {
-        if !super::super::ui::validate_trick(this, item_ptr) {
+        if !validate_trick(this, item_ptr) {
             continue;
         }
         let raw = unsafe { &*(item_ptr as *const super::super::script::ZTShowScriptItemRaw) };

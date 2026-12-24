@@ -5,8 +5,8 @@ use super::*;
 /// `ZTAIMgr::fPlaySetTankF(call, unit)` with the `ZTUnitType` cast already applied to `unit`. A call with
 /// exactly two parameters clears the call's result flag and plays the last parameter's set when the unit's
 /// selector is `4`, the first otherwise (through `play_set(name, unit)`); any other parameter count returns
-/// `0` without touching the call. `None` (defer to vanilla) for a null `unit` with two parameters, where
-/// vanilla reads the selector through null.
+/// `0` without touching the call. `None` for a null `unit` with two parameters, where vanilla reads the selector
+/// through null.
 pub unsafe fn f_play_set_tank(call: u32, unit: u32, play_set: unsafe fn(u32, u32) -> u32) -> Option<u32> {
     let function_call = unsafe { &*(call as *const RawFunctionCall) };
     let (begin, end) = (function_call.params_begin as u32, function_call.params_end as u32);
@@ -21,17 +21,24 @@ pub unsafe fn f_play_set_tank(call: u32, unit: u32, play_set: unsafe fn(u32, u32
     Some(unsafe { play_set(name, unit) })
 }
 
+/// `ZTAIMgr::fPlaySetTankF(call, unit)` (`0x005b2be5`): the `ZTUnitType` cast, then [`f_play_set_tank`]. A call with
+/// two parameters and no unit answers `0`, where vanilla reads through null.
+pub unsafe fn f_play_set_tank_f(call: u32, unit: u32) -> u32 {
+    let unit = if unsafe { unit_is(unit, TYPE_VTABLE_IS_CAST_CLASS, RVA_TAG_ZTUNITTYPE) } { unit } else { 0 };
+    unsafe { f_play_set_tank(call, unit, play_set_vanilla) }.unwrap_or(0)
+}
+
 /// `BFAIMgr::fPlaySet(name, unit, 1, 1)` (stdcall; it ignores `ECX`).
 pub(super) unsafe fn play_set_vanilla(name: u32, unit: u32) -> u32 {
     u32::from(unsafe { F_PLAY_SET.hooked()(name as *const i32, unit as *const c_void, 1, 1) })
 }
 
 pub(super) unsafe fn type_find_anim_vanilla(entity_type: u32, name: *const u8) -> bool {
-    !unsafe { BFENTITYTYPE_FIND_ANIM.original()(entity_type as *const u32, name.cast()) }.is_null()
+    !unsafe { BFENTITYTYPE_FIND_ANIM.hooked()(entity_type as *const u32, name.cast()) }.is_null()
 }
 
 pub(super) unsafe fn type_find_sound_vanilla(entity_type: u32, name: *const u8) -> bool {
-    !unsafe { BFENTITYTYPE_FIND_SOUND.original()(entity_type as *const u32, name.cast()) }.is_null()
+    !unsafe { BFENTITYTYPE_FIND_SOUND.hooked()(entity_type as *const u32, name.cast()) }.is_null()
 }
 
 /// The string vanilla stores for "no animation / no sound" (`DAT_0063ba4c`).
@@ -57,10 +64,11 @@ pub struct DustBallOps {
 /// and sound names are that name when the unit's type has it, else `dustball` when it has that, else `"0"`
 /// (none); `fPlaySpecial` plays them and, if it left the done flag set, the unit catches its prey.
 ///
-/// `None` (defer to vanilla) for a null or non-`ZTUnitType` unit, where vanilla reads the selector through null.
-pub unsafe fn f_dust_ball(this: u32, unit: u32, done: *const bool, ops: &DustBallOps) -> Option<bool> {
+/// A null or non-`ZTUnitType` unit only finishes, with result `false`; vanilla reads the selector through null.
+pub unsafe fn f_dust_ball(this: u32, unit: u32, done: *const bool, ops: &DustBallOps) -> bool {
     if !unsafe { unit_is(unit, TYPE_VTABLE_IS_CAST_CLASS, RVA_TAG_ZTUNITTYPE) } {
-        return None;
+        unsafe { set_done(done) };
+        return false;
     }
     let base: &'static CStr = match get_from_memory::<u32>(unit + UNIT_BALL_SELECTOR_OFFSET) {
         3 => c"surfaceball",
@@ -86,7 +94,7 @@ pub unsafe fn f_dust_ball(this: u32, unit: u32, done: *const bool, ops: &DustBal
     if unsafe { done.cast::<u8>().read_volatile() } != 0 {
         unsafe { (ops.caught_prey)(unit, done) };
     }
-    Some(result)
+    result
 }
 
 pub(super) unsafe fn play_special_vanilla(this: u32, anim: u32, sound: u32, extra: u32, unit: u32, done: u32) -> bool {
@@ -221,6 +229,7 @@ pub unsafe fn f_move_speed_f(this: u32, call: u32, unit: u32, speed: MoveSpeed, 
     unsafe { (ops.f_move)(this, begin, seconds, unit, call + CALL_DONE_FLAG_OFFSET, name, speed_value, empty.as_ptr(), limit) }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn f_move_vanilla_speed(this: u32, first: u32, seconds: u32, unit: u32, done: u32, name: u32, speed: u32, empty: u32, limit: u32) -> bool {
     unsafe { F_MOVE.hooked()(this as *const u32, first as i32, seconds as i32, unit as *const i32, done as *const u8, name as i32, speed, empty as *const i8, 0, limit) }
 }
@@ -230,10 +239,14 @@ pub(super) const MOVE_SPEED_VANILLA: MoveSpeedOps = MoveSpeedOps { f_move: f_mov
 /// The vanilla call `fMoveF`/`fMoveWithSoundF` make, so a test can substitute a recorder.
 /// `BFAIMgr::fMove(this, first_param, a2, unit, done, name, speed, extra, reverse, limit)`; `name` and `extra`
 /// are vanilla strings.
+/// `fMove`'s ten dword parameters.
+pub type FMoveFn = unsafe fn(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32) -> bool;
+
 pub struct MoveOps {
-    pub f_move: unsafe fn(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32) -> bool,
+    pub f_move: FMoveFn,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn f_move_vanilla_full(this: u32, first: u32, a2: u32, unit: u32, done: u32, name: u32, speed: u32, extra: u32, reverse: u32, limit: u32) -> bool {
     unsafe { F_MOVE.hooked()(this as *const u32, first as i32, a2 as i32, unit as *const i32, done as *const u8, name as i32, speed, extra as *const i8, reverse, limit) }
 }

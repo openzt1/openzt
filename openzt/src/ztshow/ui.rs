@@ -1,5 +1,4 @@
-//! Stage 4 (UI consumers) of the vanilla `ZTShowScriptMgr` reimplementation - see
-//! `openzt/plans/ztshowscriptmgr-implementation-plan.md`. Stages 1-3 made `ZTShowScriptMgr`/
+//! Stage 4 (UI consumers) of the vanilla `ZTShowScriptMgr` reimplementation. The earlier stages made `ZTShowScriptMgr`/
 //! `ZTShowScript`/`ZTShowScriptItem` an independent Rust store and ported every `ZTShow`/`ZTShowInfo`
 //! call site that used to raw-dereference that data. This module ports the last two: the show-editor
 //! UI panel's `showpanel_fillTrickLists` (populates the "available"/"assigned" trick list boxes) and
@@ -43,16 +42,10 @@
 //!    byte-for-byte 124-byte copy of a real item, letting this module read the found item directly as a
 //!    [`crate::ztshowscriptmgr::ZTShowScriptItemRaw`] and hand it straight to
 //!    [`crate::ztshowscriptmgr::add_item`] instead of hand-mapping 18 fields.
-//! 3. **`AI_cls_0x404fd6::meth_0x5a997f`** (called by both `fillTrickLists` and `_copyListToScript` to
-//!    resolve a unit type's pending-scripts map entry) returns a pointer whose `+4`/`+6` fields line up
-//!    exactly with [`crate::ztshow::find_or_insert_pending_script_node`]'s own node's `+0x1c`
-//!    (`current`)/`+0x1e` (`pending`) fields once the base offset (`node+0x18`) is accounted for -
-//!    i.e. it is vanilla's own `map::operator[]`-style find-or-insert on the *exact same tree* Stage 2
-//!    already reimplemented. Rather than resolve `meth_0x5a997f`'s own address and calling convention
-//!    (never found/confirmed - see the plan's Stage 0.2 "hard constraint" list, which never enumerated
-//!    it precisely because it wasn't originally recognized as the same tree operation), this module
-//!    reuses that existing, live-tested Stage 2 helper directly. This is the "reuse/adapt existing code"
-//!    option the handover notes called out as acceptable in place of a real find-only port.
+//! 3. **`msvc_std::map<uint,ZTShowUnitTypeInfo>::operator_index_0x5a997f`** (called by both `fillTrickLists` and `_copyListToScript` to
+//!    resolve a unit type's pending-scripts map entry) is `map::operator[]` on the map at `ZTShowInfo+0x44`: the
+//!    pointer it returns is `node+0x18`, so its `+4`/`+6` fields are the node's `+0x1c` (`current`)/`+0x1e`
+//!    (`pending`). This module calls [`crate::ztshow::find_or_insert_pending_script_node`], its port.
 //!
 //! ## Deliberately not ported
 //!
@@ -64,16 +57,11 @@
 //!   exactly the cross-allocator/invalid-dereference hazard CLAUDE.md warns about, for a branch with no
 //!   real-world reachability. This module just returns `0` for that case instead (see
 //!   [`copy_list_to_script`]'s own doc comment).
-//! - **`ZTShowInfo::validateTrick`'s second half** (a `ZTWorldMgr::getBuildingList` walk gating a
-//!   trick's building requirement) is real, un-detoured vanilla code already safe to call through
-//!   wherever it's handed a *real* `ZTShowScriptItem*` (both halves of `fillTrickLists`' UI-populate
-//!   loop, and `updateAvailableTrickList`, all do exactly this). `fillTrickLists`' second half is the
-//!   one exception: vanilla calls it against `ZTShowScript::getItem`'s return value - i.e. an item that
-//!   lives in *this crate's* store, which has no real, byte-compatible memory representation to hand a
-//!   real vanilla function. This module substitutes the corresponding real item from the unit type's own
-//!   `+0x1ac` trick list (found by matching `id`) instead - see [`fill_trick_lists`]'s own doc comment
-//!   for why this is a sound substitution (the two copies share the same field values in the common,
-//!   non-corrupted case, which is exactly the case this check exists to confirm).
+//! - **Store-owned items handed to `validateTrick`.** [`validate_trick`] reads a real `ZTShowScriptItem`, which the
+//!   items in this crate's store are not. `fillTrickLists`' second half substitutes the corresponding real item from
+//!   the unit type's own `+0x1ac` trick list (found by matching `id`) - see [`fill_trick_lists`]'s own doc comment for
+//!   why this is a sound substitution (the two copies share the same field values in the common, non-corrupted case,
+//!   which is exactly the case this check exists to confirm).
 //! - **`addTrick`** (the "Add" button handler moving a selection from "available" to "assigned"; real
 //!   name confirmed via macOS's `_addTrick.c` - no Windows `generated.rs` entry exists for it, so it
 //!   can't be detoured yet) is left real/un-ported. It only ever reads real vanilla memory this crate
@@ -87,13 +75,10 @@ use std::ffi::CString;
 
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
-    bfuimgr::GET_ELEMENT_0,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-    uilistbox::{ADD_STRING_2, CLEAR, GET_ITEM},
-    uilistboxitem::DISABLE,
-    ztshowinfo::{CREATE_DEFAULT_SCRIPT, VALIDATE_TRICK},
+    uilistbox::{ADD_STRING_2},
+    ztshowinfo::CREATE_DEFAULT_SCRIPT,
     ztshowmgr::GET_SHOW_INFO,
-    ztshowscript::CONSTRUCTOR as ZTSHOW_SCRIPT_CONSTRUCTOR,
     ztui_showpanel::{FILL_TRICK_LISTS, RECALC_SHOW_STATS},
 };
 use openzt_detour_macro::detour_mod;
@@ -102,8 +87,9 @@ use tracing::error;
 use crate::{
     globals::{get_module_base, globals},
     string_registry::GLOBAL_BFAPP,
+    ui_leaves,
     util::{get_from_memory, save_to_memory},
-    ztshow::{call_entity_vtable_u32_noargs, find_or_insert_pending_script_node},
+    ztshow::{call_entity_vtable_u32_noargs, find_or_insert_pending_script_node, validate_trick},
     ztshowscriptmgr::ZTShowScriptItemRaw,
 };
 
@@ -295,29 +281,24 @@ fn show_info_for_habitat(habitat_ptr: u32) -> u32 {
 /// `valid` is `false` - the [`fill_trick_lists`] first-half body, factored out for clarity. `item_ptr`'s
 /// `normalIcon`/`grayedIcon` string pointers are real, live vanilla memory - forwarded directly to
 /// `UIListBox::addString` for the duration of this call, never copied/owned by this module.
-///
-/// (`clippy::manual_dangling_ptr` is a false positive below: `ADD_STRING_2`'s `p6` slot is a plain
-/// integer `1`, not a pointer, per both real call sites' `.asm` - Ghidra's parameter typing is simply
-/// imprecise, this isn't an actual dangling-pointer construction.)
-#[allow(clippy::manual_dangling_ptr)]
 fn add_available_trick(list_element: u32, item_ptr: u32, valid: bool) {
     let id = get_from_memory::<u16>(item_ptr + 0x6);
-    let normal_icon = get_from_memory::<u32>(item_ptr + 0x64) as *const i32;
-    let grayed_icon = get_from_memory::<u32>(item_ptr + 0x70) as *const i32;
+    let normal_icon = get_from_memory::<u32>(item_ptr + 0x64) as *const i8;
+    let grayed_icon = get_from_memory::<u32>(item_ptr + 0x70) as i32;
     let normal_help_id = get_from_memory::<u32>(item_ptr + 0x5c);
     let buffer = load_display_string(id);
     let list_item = unsafe {
         ADD_STRING_2.original()(
             list_element as *const u32,
-            buffer.as_ptr() as *const u32,
+            buffer.as_ptr() as *const i8,
             normal_icon,
-            std::ptr::null(),
-            grayed_icon,
-            0xffff_ffffu32 as *const i32,
             0,
-            1 as *const i32,
+            grayed_icon,
+            -1,
+            0,
+            1,
             0x00ff_00ff,
-            normal_help_id as *const i32,
+            normal_help_id as i32,
         )
     };
     if list_item == 0 {
@@ -325,7 +306,7 @@ fn add_available_trick(list_element: u32, item_ptr: u32, valid: bool) {
     }
     save_to_memory(list_item + 0x1c, id as u32);
     if !valid {
-        unsafe { DISABLE.original()(list_item as *const u32, true) };
+        ui_leaves::disable_list_box_item(list_item, true);
         let grayed_help_id = get_from_memory::<u32>(item_ptr + 0x60);
         save_to_memory(list_item + 0x14, grayed_help_id);
     }
@@ -359,9 +340,8 @@ fn recalc_show_stats(script_handle: u32) {
 /// halves:
 ///
 /// 1. **Available tricks** (`0x2b67`): walks the selected unit type's own real trick list
-///    ([`walk_trick_list`]), validating each non-sentinel item against the real, un-detoured
-///    `ZTShowInfo::validateTrick` (`FUN_0046e5bc`) - safe here since the pointer handed to it is always
-///    real vanilla memory (never this crate's store). Never touches the independent store.
+///    ([`walk_trick_list`]), validating each non-sentinel item with [`validate_trick`] - the pointer handed to it is
+///    always real vanilla memory (never this crate's store). Never touches the independent store.
 /// 2. **Assigned tricks** (`0x2b6b`): resolves the unit type's currently-effective script id (`pending`
 ///    if set, else `current`, via [`find_or_insert_pending_script_node`] - see the module doc comment's
 ///    point 3), falling back to `ZTShowInfo::createDefaultScript` (real, un-detoured, Stage-3-confirmed
@@ -382,9 +362,9 @@ pub fn fill_trick_lists() {
     let all_tricks = walk_trick_list(unit_type_ptr);
     let mut available_ids: std::collections::HashSet<u16> = std::collections::HashSet::new();
 
-    let available_list = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), AVAILABLE_TRICKS_LIST_ELEMENT_ID) } as u32;
+    let available_list = crate::bfuimgr::get_element(AVAILABLE_TRICKS_LIST_ELEMENT_ID);
     if available_list != 0 {
-        unsafe { CLEAR.original()(available_list as *const u32) };
+        crate::ui_leaves::clear_list_box(available_list as *const u32 as u32);
         let mut available_id_order: Vec<u16> = Vec::new();
         for &item_ptr in &all_tricks {
             let id = get_from_memory::<u16>(item_ptr + 0x6);
@@ -399,12 +379,12 @@ pub fn fill_trick_lists() {
         rewrite_available_trick_ids(&available_id_order);
     }
 
-    let assigned_list = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), ASSIGNED_TRICKS_LIST_ELEMENT_ID) } as u32;
+    let assigned_list = crate::bfuimgr::get_element(ASSIGNED_TRICKS_LIST_ELEMENT_ID);
     if assigned_list == 0 {
         recalc_show_stats(0);
         return;
     }
-    unsafe { CLEAR.original()(assigned_list as *const u32) };
+    crate::ui_leaves::clear_list_box(assigned_list as *const u32 as u32);
     if available_ids.is_empty() {
         recalc_show_stats(0);
         return;
@@ -468,9 +448,6 @@ pub fn fill_trick_lists() {
 /// [`fill_trick_lists`]'s doc comment) to the "assigned tricks" listbox. Builds temporary
 /// null-terminated buffers for the icon fields since, unlike [`add_available_trick`]'s real-memory
 /// pointers, `item`'s icon strings only exist as owned Rust `String`s.
-///
-/// (`clippy::manual_dangling_ptr` is a false positive below - see [`add_available_trick`]'s own note.)
-#[allow(clippy::manual_dangling_ptr)]
 fn add_assigned_trick(list_element: u32, item: &crate::ztshowscriptmgr::ShowScriptItem) {
     let buffer = load_display_string(item.id);
     let normal_icon = CString::new(item.normal_icon.clone()).unwrap_or_default();
@@ -478,15 +455,15 @@ fn add_assigned_trick(list_element: u32, item: &crate::ztshowscriptmgr::ShowScri
     let list_item = unsafe {
         ADD_STRING_2.original()(
             list_element as *const u32,
-            buffer.as_ptr() as *const u32,
-            normal_icon.as_ptr() as *const i32,
-            std::ptr::null(),
-            grayed_icon.as_ptr() as *const i32,
-            0xffff_ffffu32 as *const i32,
+            buffer.as_ptr() as *const i8,
+            normal_icon.as_ptr(),
             0,
-            1 as *const i32,
+            grayed_icon.as_ptr() as i32,
+            -1,
+            0,
+            1,
             0x00ff_00ff,
-            item.normal_help_id as *const i32,
+            item.normal_help_id as i32,
         )
     };
     if list_item != 0 {
@@ -494,34 +471,11 @@ fn add_assigned_trick(list_element: u32, item: &crate::ztshowscriptmgr::ShowScri
     }
 }
 
-/// Calls the real, un-detoured `ZTShowInfo::validateTrick` (`ztshowinfo::VALIDATE_TRICK`, hand-added to
-/// `generated.rs` - see that entry's own comment) against a *real* item pointer - safe per the module
-/// doc comment's final bullet (never called with a store-owned item from this module). Return
-/// convention matches every other caller in this codebase: non-zero low byte means valid.
-///
-/// **Deliberately left un-detoured** (see `ztshowinfo.rs`'s own module doc comment's Stage 5 section):
-/// its `item->building != 0` sub-path constructs a temporary real STL container via an uncharacterized
-/// helper (`BFTile::cls_0x40143b`, almost certainly a mislabeled generic list constructor per this
-/// codebase's own generator-pass-mislabeling precedent) and tears it down onto a freelist head
-/// (`DAT_00638004`) whose allocate-side refill protocol has no confirmed evidence anywhere in this
-/// corpus - reproducing it would risk exactly the cross-allocator corruption class CLAUDE.md warns
-/// about, for a function every consumer already reaches safely via `.original()`. `pub(crate)` so
-/// `ztshowinfo.rs`'s `create_default_script` can reuse this exact call-through rather than duplicating
-/// it.
-pub(crate) fn validate_trick(show_info: u32, real_item_ptr: u32) -> bool {
-    (unsafe { VALIDATE_TRICK.original()(show_info as *const u32, real_item_ptr as *const u32) } & 0xff) != 0
-}
-
 /// Reimplementation of `_copyListToScript` (real name `copyListToScript`, the show-editor's "apply"
-/// handler), per `_copyListToScript.c`/`.asm`. Resolves (or constructs, via the real, un-detoured
-/// `ZTShowScript::ZTShowScript` ctor - which itself calls through to Stage 1's real `REGISTER_SCRIPT`
-/// detour, see `ztshowscriptmgr.rs`'s own doc comment on why that's safe, confirmed live by
-/// `reimplementation_tests`'s `ZTSHOWSCRIPT_CTOR_REGISTRATION_LIVE` test) the unit type's *pending*
-/// script id, clears it (`crate::ztshowscriptmgr::clear_all`, not the detoured FFI path - this module
+/// handler), per `_copyListToScript.c`/`.asm`. Resolves (or constructs, via
+/// [`crate::ztshowscriptmgr::construct_script`], which registers it) the unit type's *pending* script id, clears it (`crate::ztshowscriptmgr::clear_all`, not the detoured FFI path - this module
 /// already has the resolved store id/handle in hand), then walks the "assigned tricks" UI listbox
-/// (`0x2b6b`, via the real `UIListBox::getItem`, looping until it returns `0` - confirmed via the mac
-/// `UIListBox::getItem` decompile to bounds-check and return `0` past the end, sidestepping the need to
-/// replicate the listbox's own internal item-count bookkeeping). Each listbox item's stored trick id
+/// (`0x2b6b`, via [`ui_leaves::list_box_item`], looping until it returns `0` past the end). Each listbox item's stored trick id
 /// (`item+0x1c`, set by [`fill_trick_lists`]/`updateAvailableTrickList`) is matched against the unit
 /// type's own real trick list ([`find_trick_by_id`]) and the found item is copied byte-for-byte into the
 /// script via [`crate::ztshowscriptmgr::add_item`] (see the module doc comment's point 2 for why a raw
@@ -547,7 +501,7 @@ pub fn copy_list_to_script() -> u32 {
         if alloc == 0 {
             return 0;
         }
-        let ctor_ptr = unsafe { ZTSHOW_SCRIPT_CONSTRUCTOR.original()(alloc as *const u32, unit_type_id, true) } as u32;
+        let ctor_ptr = crate::ztshowscriptmgr::construct_script(alloc, unit_type_id, true);
         if ctor_ptr == 0 {
             return 0;
         }
@@ -556,7 +510,7 @@ pub fn copy_list_to_script() -> u32 {
     }
     crate::ztshowscriptmgr::clear_all(script_handle);
 
-    let listbox = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), ASSIGNED_TRICKS_LIST_ELEMENT_ID) } as u32;
+    let listbox = crate::bfuimgr::get_element(ASSIGNED_TRICKS_LIST_ELEMENT_ID);
     if listbox == 0 {
         // Real vanilla destroys a freshly-constructed (but never listbox-not-found in practice, see the
         // module doc comment) script here; deliberately not replicated - see the module doc comment.
@@ -566,7 +520,7 @@ pub fn copy_list_to_script() -> u32 {
     let mut complexity_accum: i64 = 0;
     let mut index = 0i32;
     loop {
-        let list_item = unsafe { GET_ITEM.original()(listbox as *const u32, index) };
+        let list_item = ui_leaves::list_box_item(listbox, index);
         if list_item == 0 {
             break;
         }
@@ -679,9 +633,7 @@ pub(crate) mod live_support {
     /// constructed (`ZTUI::showpanel::init`/`show`) - when `false`, [`super::fill_trick_lists`]/
     /// [`super::copy_list_to_script`] take their early-return branch before touching either listbox.
     pub(crate) fn ui_elements_present() -> bool {
-        let available = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), AVAILABLE_TRICKS_LIST_ELEMENT_ID) };
-        let assigned = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), ASSIGNED_TRICKS_LIST_ELEMENT_ID) };
-        !available.is_null() && !assigned.is_null()
+        crate::bfuimgr::get_element(AVAILABLE_TRICKS_LIST_ELEMENT_ID) != 0 && crate::bfuimgr::get_element(ASSIGNED_TRICKS_LIST_ELEMENT_ID) != 0
     }
 
     /// Number of non-[`SENTINEL_TRICK_ID`] items in `unit_type_ptr`'s own real trick list - the count

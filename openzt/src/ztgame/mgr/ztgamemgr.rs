@@ -14,7 +14,7 @@
 //! vanilla-layout-compatible struct below never needs to model a `Vec`/map/tree. (The embedded
 //! `ZooStatus` region's own array fields are modeled field-by-field in `zoostatus.rs`.)
 //!
-//! # Construction/destruction (`plans/ztgamemgr-vanilla-storage-migration-plan.md`)
+//! # Construction/destruction
 //!
 //! Unlike every other method below, `CREATE_ZTGAME_MGR`/`DESTRUCTOR_0`/`DESTRUCTOR_1` **are** detoured
 //! (`gamemgr_allocator_detours`, that module's own doc comment has the full detail) - Stage 5 of the
@@ -26,19 +26,6 @@
 //!
 //! Each item is confirmed against the decompiles (`private/resources/decompiles/ZTGameMgr_*`):
 //!
-//! - **`removedZooDoo`**: not ported. The logic itself is comprehensible and portable in principle -
-//!   real entry point `0x004a2c98` (`generated.rs`'s `ztgamemgr::REMOVED_ZOO_DOO` carries the corrected
-//!   address/signature; the mangled 11-parameter export Ghidra first produced for it came from analysis
-//!   starting at an internal `JMP` target, `0x004a2ee1`, mistaken for the function boundary - and
-//!   `ztworldmgr::GET_BUILDING_LIST`'s entry is a genuine `thiscall`, both confirmed via `.asm`
-//!   tracing): a tile-distance search over `ZTWorldMgr::getBuildingList("compost")`,
-//!   `ZTBuilding::receiveIncome`, `ZooStatus::refundConstruction`/`addCash`. The only known-working,
-//!   live-tested call shape builds the "compost" tag string through a real vanilla `std::string`
-//!   constructor/destructor; a simpler, self-owned (non-vanilla-allocated) string reproducibly crashes
-//!   `getBuildingList` for a reason never root-caused. A working path depending on unexplained vanilla
-//!   behavior, on top of an already-nontrivial chain of hand-derived ABI facts (parameter order,
-//!   list-node layout, a small-object-free address), is too much unverified surface, so the port is not
-//!   wired up. The `.asm`-traced corrections above remain ground truth for whoever revisits this.
 //! - **`gotoStart(...)`**: `ZTGameMgr_gotoStart.c` is genuinely decompiler-mangled, not just verbose -
 //!   `unaff_EBX`/`unaff_ESI`/`unaff_EDI` register-allocation artifacts stand in for real
 //!   parameters/locals, and the recovered signature (14 params, mostly untyped `undefined`) doesn't
@@ -69,14 +56,11 @@
 use std::{ffi::c_void, mem::offset_of};
 
 use openzt_detour::generated::{
-    bfscenariomgr::{GET_CROWD_AMBIENTS_NAME, GET_CROWD_CONFIG_NAME, GET_WORLD_AMBIENTS_NAME, GET_WORLD_CONFIG_NAME},
-    standalone::{DEALLOCATE, OPERATOR_DELETE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
-    ztsoundscape::DESTRUCTOR as ZTSOUNDSCAPE_DESTRUCTOR,
+    standalone::{DEALLOCATE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE},
     ztui_main::{
         SET_ANIMAL_RATING as ZTUI_MAIN_SET_ANIMAL_RATING, SET_DATE_TEXT as ZTUI_MAIN_SET_DATE_TEXT, SET_GUEST_RATING as ZTUI_MAIN_SET_GUEST_RATING,
-        SET_MONEY_TEXT as ZTUI_MAIN_SET_MONEY_TEXT, SET_ZOO_RATING as ZTUI_MAIN_SET_ZOO_RATING, UNPAUSE_GAME as ZTUI_MAIN_UNPAUSE_GAME,
+        SET_ZOO_RATING as ZTUI_MAIN_SET_ZOO_RATING,
     },
-    bfinifile::READ,
 };
 use tracing::info;
 use windows::Win32::{
@@ -85,12 +69,16 @@ use windows::Win32::{
 };
 
 use crate::{
+    bfentity::geometry::get_tile,
     command_console::CommandError,
     globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     write_live,
     ztgame::menu_music_handler::MenuMusicHandler,
+    ztbuilding::ZTBuilding,
     ztsoundscape::ZTSoundscape,
+    ztunittype,
+    ztworld::mgr::stores::building_map,
     zoostatus::{self, ZooStatus},
 };
 use crate::systemtime::{filetime_to_ticks, ticks_to_filetime, Systemtime};
@@ -118,6 +106,12 @@ const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x00638ff8 - 0x400000;
 /// "if null, lazily assign a bogus function-pointer sentinel" defensive branch is deliberately not
 /// reproduced here.
 const GLOBAL_ZTAPP_RVA: u32 = 0x00638154 - 0x400000;
+
+/// The need compost buildings satisfy.
+const COMPOST_NEED: &[u8] = b"compost";
+const TILE_X: u32 = 0x34;
+const TILE_Y: u32 = 0x38;
+const ENTITY_TYPE: u32 = 0x128;
 
 /// ZTGameMgr struct. Real allocation size `0x11b0` (`_CreateZTGameMgr.c`, `operator_new(0x11b0)`).
 #[derive(Debug)]
@@ -163,9 +157,7 @@ pub struct ZTGameMgr {
     // here since no `ZTGameMgr` method reads into it directly.
     pad9: [u8; 0x1160 - 0x58], // 0x58
     zoo_admission_cost: f32,   // 0x1160
-    pad10: [u8; 0x1190 - 0x1164], // 0x1164 - includes `removedZooDoo`'s refund-per-item base amount at
-                                   // `+0x117c` (`ZTGameMgr_removedZooDoo.c`/`.asm`), unnamed since that
-                                   // method is not ported - see the module doc comment
+    pad10: [u8; 0x1190 - 0x1164], // 0x1164
     /// `ZTSoundscape*`, read/written by `start`/`stop`/`updateSim`/the destructor. Explicitly zeroed
     /// by `CreateZTGameMgr` (`puVar2[0x464] = 0;`, dword index `0x464` = byte offset `0x1190`).
     soundscape_ptr: u32, // 0x1190
@@ -288,14 +280,14 @@ impl ZTGameMgr {
     /// method's own signature either; the detour wrapper below supplies/discards it.
     pub fn subtract_cash(&self, amount: f32) {
         write_live!(self, cash, self.cash - amount);
-        unsafe { ZTUI_MAIN_SET_MONEY_TEXT.original()() };
+        crate::ztui_panels::set_money_text();
     }
 
     /// Ports `ZTGameMgr::addCash` (`ZTGameMgr_addCash.c`): adds `amount` to the budget,
     /// then refreshes the on-screen money display (`ZTUI::main::setMoneyText`).
     pub fn add_cash(&self, amount: f32) {
         write_live!(self, cash, self.cash + amount);
-        unsafe { ZTUI_MAIN_SET_MONEY_TEXT.original()() };
+        crate::ztui_panels::set_money_text();
     }
 
     /// Ports `ZTGameMgr::getDate` (`ZTGameMgr_getDate.c`/`.asm`): converts `date` to a
@@ -390,6 +382,52 @@ impl ZTGameMgr {
         } else {
             3
         }
+    }
+
+    /// `ZTGameMgr::removedZooDoo` (`0x004a2c98`): refunds the dung just swept up. The nearest compost building (by
+    /// tile distance) takes the income, and the zoo gets `cZooDooRecyclingAmount`; dinosaur dung earns both twice.
+    /// Without a compost building nothing happens.
+    pub fn removed_zoo_doo(&self, dung: u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if let Some(hook) = *super::live_support::REMOVED_ZOO_DOO.lock().unwrap() {
+            hook(self as *const Self as u32, dung);
+            return;
+        }
+        let buildings = building_map::get_list(COMPOST_NEED);
+        if buildings.is_empty() {
+            return;
+        }
+        let dung_tile = unsafe { get_tile(dung) };
+        let tile_position = |tile: u32| [get_from_memory::<i32>(tile + TILE_X), get_from_memory::<i32>(tile + TILE_Y)];
+        let mut nearest = 0;
+        let mut nearest_distance = i32::MAX;
+        for building in buildings {
+            let tile = unsafe { get_tile(building) };
+            if dung_tile == 0 || tile == 0 {
+                continue;
+            }
+            let ([x, y], [dung_x, dung_y]) = (tile_position(tile), tile_position(dung_tile));
+            let distance = x.wrapping_sub(dung_x).wrapping_abs().wrapping_add(y.wrapping_sub(dung_y).wrapping_abs());
+            if distance < nearest_distance {
+                nearest_distance = distance;
+                nearest = building;
+            }
+        }
+        let dinosaur = get_from_memory::<u32>(dung + ENTITY_TYPE) == ztunittype::dino_dirt_type() as u32;
+        if nearest != 0 {
+            ZTBuilding(nearest).receive_income();
+            if dinosaur {
+                ZTBuilding(nearest).receive_income();
+            }
+        }
+        let zoostatus_ptr = (self as *const Self as u32 + 0x10) as *const u32;
+        let zoostatus = unsafe { ref_from_memory::<ZooStatus>(zoostatus_ptr) };
+        let mut refund = zoostatus.zoo_doo_recycling_amount;
+        if dinosaur {
+            refund += refund;
+        }
+        zoostatus.refund_construction(refund);
+        self.add_cash(refund);
     }
 
     /// Calls the vanilla `ZooStatus::spendResearch` on the embedded `ZooStatus` finance-tracker at
@@ -557,6 +595,13 @@ impl ZTGameMgr {
         }
     }
 
+    /// `ZTGameMgr::startMenuMusicFade` (`0x004ca2fb`): arms the menu music's fade when a `MenuMusicHandler` exists.
+    pub fn start_menu_music_fade(&self) {
+        if self.menu_music_handler_ptr != 0 {
+            unsafe { ref_from_memory::<MenuMusicHandler>(self.menu_music_handler_ptr) }.start_fade();
+        }
+    }
+
     /// Ports `ZTGameMgr::updateSim` (vtable `+0x14`). Per the decompile/`.asm` (`ZTGameMgr_updateSim.c`/
     /// `.asm`), in order:
     /// 1. `elapsed_sim_ticks += delta` (`BFGameMgr::updateSim`'s own base body, inlined - see the module
@@ -605,7 +650,7 @@ impl ZTGameMgr {
             unsafe { ZTUI_MAIN_SET_GUEST_RATING.original()(guest_rating) };
 
             unsafe { ZTUI_MAIN_SET_ZOO_RATING.original()(zoostatus.zoo_rating_current) };
-            unsafe { ZTUI_MAIN_SET_MONEY_TEXT.original()() };
+            crate::ztui_panels::set_money_text();
             unsafe { ZTUI_MAIN_SET_DATE_TEXT.original()() };
         }
 
@@ -683,8 +728,7 @@ impl ZTGameMgr {
 
             let section = VanillaString::new("UI");
             let key = VanillaString::new("menuMusicMaxAttenuation");
-            let result = READ.original()(section.as_ptr(), key.as_ptr(), (-1000i32) as u32);
-            (*this).menu_music_max_attenuation = result as i32;
+            (*this).menu_music_max_attenuation = crate::bfinifile::read(section.as_ptr() as u32, key.as_ptr() as u32, -1000);
         }
     }
 
@@ -695,7 +739,7 @@ impl ZTGameMgr {
     /// Returns null on allocation failure, matching the real body's own null propagation.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) fn construct() -> *mut Self {
-        let block = unsafe { OPERATOR_NEW.original()(0x11b0) };
+        let block = unsafe { openzt_detour::generated::standalone::OPERATOR_NEW.original()(0x11b0) };
         if block.is_null() {
             return std::ptr::null_mut();
         }
@@ -715,6 +759,13 @@ impl ZTGameMgr {
         write_live!(self, menu_music_handler_ptr, value);
     }
 
+    /// Test-only setter, letting `ZTGAMEMGR_DESTRUCT` give its real-vanilla pole a vanilla-allocated
+    /// soundscape.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn set_soundscape_ptr(&self, value: u32) {
+        write_live!(self, soundscape_ptr, value);
+    }
+
     /// Ports `~ZTGameMgr` (`ztgamemgr::DESTRUCTOR_0`/`DESTRUCTOR_1`'s shared body). Still leaves the
     /// block itself vanilla-owned - freeing `self` is the caller's job, mirroring
     /// `live_support::destroy_standalone_mgr`'s existing `bDelete`-gated shape and `~ZTGameMgr_0` vs
@@ -726,8 +777,8 @@ impl ZTGameMgr {
     ///    then to the base vtable before chaining to the base destructor" idiom), executed before either
     ///    pointer below is even tested. A no-op for this port (nothing here dispatches virtually through
     ///    `self`), reproduced for byte-for-byte fidelity with vanilla's memory shape.
-    /// 2. If `soundscape_ptr != 0`: the reimplemented [`ZTSoundscape::destruct`], then free the block
-    ///    (`standalone::OPERATOR_DELETE`), then zero the pointer.
+    /// 2. If `soundscape_ptr != 0`: [`crate::ztsoundscape::destroy`] (destructor, then free), then zero the
+    ///    pointer.
     /// 3. If `menu_music_handler_ptr != 0`: the real body tail-jumps into `MenuMusicHandler`'s own
     ///    destructor address (`generated.rs`'s `MENU_MUSIC_HANDLER_0`, which is actually this tail-merge
     ///    block viewed from the other side - see the module's migration plan's re-verification section)
@@ -747,8 +798,7 @@ impl ZTGameMgr {
         write_live!(self, vtable, ZTGAMEMGR_VTABLE);
 
         if self.soundscape_ptr != 0 {
-            unsafe { ref_from_memory::<ZTSoundscape>(self.soundscape_ptr) }.destruct();
-            unsafe { OPERATOR_DELETE.original()(self.soundscape_ptr) };
+            crate::ztsoundscape::destroy(self.soundscape_ptr);
             write_live!(self, soundscape_ptr, 0u32);
         }
 
@@ -766,10 +816,8 @@ impl ZTGameMgr {
     /// 1. If already `started`: call [`Self::stop`] first (the real body's `stop(this)` recursive call -
     ///    ported directly rather than via `STOP.original()`, since once `STOP` is detoured this method's
     ///    own reimplementation is the real logic vanilla callers now run).
-    /// 2. `operator_new(0x54)` a fresh `ZTSoundscape` block, constructed on success by the reimplemented
-    ///    [`ZTSoundscape::construct`] called directly (same no-address-call-through rationale as
-    ///    [`Self::update`] below) - `soundscape_ptr` stays `0` on allocation failure, matching the real
-    ///    body's own null-propagation (`pcVar1 = 0` when `operator_new` fails).
+    /// 2. [`crate::ztsoundscape::create`] a fresh, constructed `ZTSoundscape`. Vanilla uses
+    ///    `operator_new(0x54)`; the port's block is on Rust's heap.
     /// 3. Pull the four ambient-sound name/config strings from the live `GLOBAL_ZTScenarioMgr` singleton
     ///    (real vanilla `BFScenarioMgr` getter call-throughs - see [`GLOBAL_ZTSCENARIOMGR_RVA`]), pass all
     ///    four into the reimplemented [`ZTSoundscape::init`] on the new soundscape (direct call, as above;
@@ -780,20 +828,13 @@ impl ZTGameMgr {
             self.stop();
         }
 
-        let new_block = unsafe { OPERATOR_NEW.original()(0x54) };
-        let soundscape_ptr = if new_block.is_null() {
-            0
-        } else {
-            unsafe { ref_from_memory::<ZTSoundscape>(new_block) }.construct();
-            new_block as u32
-        };
-        write_live!(self, soundscape_ptr, soundscape_ptr);
+        write_live!(self, soundscape_ptr, crate::ztsoundscape::create());
 
         let scenariomgr_ptr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + GLOBAL_ZTSCENARIOMGR_RVA);
-        let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-        let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-        let crowd_config = unsafe { GET_CROWD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
-        let world_config = unsafe { GET_WORLD_CONFIG_NAME.original()(scenariomgr_ptr as i32) };
+        let crowd_ambients = unsafe { crate::ztscenario::manager::crowd_ambients_name(scenariomgr_ptr) as *const u8 };
+        let world_ambients = unsafe { crate::ztscenario::manager::world_ambients_name(scenariomgr_ptr) as *const u8 };
+        let crowd_config = unsafe { crate::ztscenario::manager::crowd_config_name(scenariomgr_ptr) as *const u8 };
+        let world_config = unsafe { crate::ztscenario::manager::world_config_name(scenariomgr_ptr) as *const u8 };
 
         unsafe {
             ref_from_memory::<ZTSoundscape>(self.soundscape_ptr).init(
@@ -816,9 +857,7 @@ impl ZTGameMgr {
     /// hide/show/`GLOBAL_DX8SndMgr` block, confirming it belongs to `unpauseGame`, not `stop`).
     ///
     /// Real body, in order:
-    /// 1. If `soundscape_ptr != 0`: real vanilla destructor call-through (`ZTSoundscape::~ZTSoundscape`,
-    ///    `generated.rs`'s `ztsoundscape::DESTRUCTOR` entry, imported here as [`ZTSOUNDSCAPE_DESTRUCTOR`]),
-    ///    then free the block (`standalone::OPERATOR_DELETE`, typed `u32` in `generated.rs`), then zero the
+    /// 1. If `soundscape_ptr != 0`: [`crate::ztsoundscape::destroy`] (destructor, then free), then zero the
     ///    pointer.
     /// 2. `started = false`.
     /// 3. Read the live `GLOBAL_ZTApp` singleton's `+0x440` byte field (`appInitSuccess` - see
@@ -834,8 +873,7 @@ impl ZTGameMgr {
     /// real but never-taken vanilla path.
     pub fn stop(&self) {
         if self.soundscape_ptr != 0 {
-            unsafe { ZTSOUNDSCAPE_DESTRUCTOR.original()(self.soundscape_ptr as *const c_void) };
-            unsafe { OPERATOR_DELETE.original()(self.soundscape_ptr) };
+            crate::ztsoundscape::destroy(self.soundscape_ptr);
             write_live!(self, soundscape_ptr, 0u32);
         }
 
@@ -845,7 +883,7 @@ impl ZTGameMgr {
         if ztapp_ptr != 0 {
             let app_init_success: u8 = get_from_memory(ztapp_ptr + 0x440);
             if app_init_success != 0 {
-                unsafe { ZTUI_MAIN_UNPAUSE_GAME.original()() };
+                crate::ztui_panels::unpause_game();
             }
         }
     }

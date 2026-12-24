@@ -1,0 +1,253 @@
+//! Compares the `BFIniFile` ports against vanilla. The game's path string is pointed at temporary files for the length
+//! of the test, so the real `zoo.ini` is left alone. Each case runs three poles: vanilla with every `bfinifile` detour
+//! switched off, the Rust function, and the address through `.hooked()`.
+//!
+//! - `BFINIFILE_DETOURS_ENABLED`: every detour is installed.
+//! - `BFINIFILE_SETTINGS`: `read`, `write` and the string load and save, with and without the write-back flag.
+//! - `BFINIFILE_FILE_NAME`: building the path from the executable's.
+
+use std::{ffi::CString, path::PathBuf};
+
+use openzt_detour::generated::{
+    bfinifile::{READ, WRITE},
+    standalone::{LOAD_INI_VALUE_STRING, SAVE_INI_VALUE_STRING},
+};
+use tracing::error;
+
+use crate::{
+    bfinifile::{self, live_support, GET_FILE_NAME, BUFFER_RVA, PATH_STRING_RVA, WRITE_BACK_RVA},
+    globals::get_module_base,
+    reimplementation_tests::harness::{finish_test, write_success_line},
+    util::{get_from_memory, save_to_memory},
+    vanilla_string::{self, c_string_bytes, VanillaString},
+};
+
+const MAX_FAILURES: usize = 20;
+
+#[derive(Clone, Copy, Debug)]
+enum Pole {
+    Vanilla,
+    Port,
+    Hooked,
+}
+
+const POLES: [Pole; 3] = [Pole::Vanilla, Pole::Port, Pole::Hooked];
+
+fn with_vanilla<R>(body: impl FnOnce() -> R) -> R {
+    let switched = crate::detour_toggles::set_enabled(false, |module, _| module.contains("bfinifile"));
+    let result = body();
+    crate::detour_toggles::set_enabled(true, |module, name| switched.iter().any(|entry| *entry == format!("{module}::{name}")));
+    result
+}
+
+fn address(rva: u32) -> u32 {
+    get_module_base("zoo.exe") as u32 + rva
+}
+
+fn each_pole<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &str, mut run: impl FnMut(Pole) -> T) -> T {
+    let [vanilla, port, hooked] = POLES.map(&mut run);
+    if failures.len() < MAX_FAILURES {
+        if vanilla != port {
+            failures.push(format!("{label}: vanilla={vanilla:?} port={port:?}"));
+        } else if vanilla != hooked {
+            failures.push(format!("{label}: vanilla={vanilla:?} hooked={hooked:?}"));
+        }
+    }
+    vanilla
+}
+
+/// The game's path string holding a temporary file's path, restored and the files removed on drop.
+struct RedirectedPath {
+    saved: [u32; 3],
+    path: CString,
+    files: Vec<PathBuf>,
+}
+
+impl RedirectedPath {
+    fn new() -> Self {
+        // Builds the string if nothing has yet, so the game does not rebuild over ours.
+        bfinifile::file_name();
+        Self { saved: get_from_memory(address(PATH_STRING_RVA)), path: CString::default(), files: Vec::new() }
+    }
+
+    /// Points the game at a new file holding `contents`.
+    fn point_at(&mut self, name: &str, contents: &str) -> PathBuf {
+        let file = std::env::temp_dir().join(format!("openzt_bfinifile_{}_{name}.ini", std::process::id()));
+        if let Err(e) = std::fs::write(&file, contents) {
+            error!("BFINIFILE: cannot write {file:?}: {e}");
+        }
+        self.path = CString::new(file.to_string_lossy().into_owned()).unwrap_or_default();
+        let begin = self.path.as_ptr() as u32;
+        let end = begin + self.path.as_bytes().len() as u32;
+        save_to_memory(address(PATH_STRING_RVA), [begin, end, end + 1]);
+        self.files.push(file.clone());
+        file
+    }
+}
+
+impl Drop for RedirectedPath {
+    fn drop(&mut self) {
+        save_to_memory(address(PATH_STRING_RVA), self.saved);
+        for file in &self.files {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+fn buffer_text() -> String {
+    c_string_bytes(address(BUFFER_RVA)).escape_ascii().to_string()
+}
+
+fn file_text(file: &PathBuf) -> String {
+    std::fs::read(file).map_or_else(|e| format!("unreadable: {e}"), |bytes| bytes.escape_ascii().to_string())
+}
+
+/// The bytes and capacity of the string at `string`, whose buffer is then released.
+fn take_string(string: u32) -> (Vec<u8>, u32) {
+    let [begin, end, capacity_end]: [u32; 3] = get_from_memory(string);
+    let bytes = vanilla_string::range_bytes(begin, end);
+    vanilla_string::free_buffer(string);
+    (bytes, capacity_end - begin)
+}
+
+fn read(pole: Pole, section: &VanillaString, key: &VanillaString, default: i32) -> i32 {
+    let (section_at, key_at) = (section.as_ptr(), key.as_ptr());
+    match pole {
+        Pole::Vanilla => with_vanilla(|| unsafe { READ.vanilla()(section_at, key_at, default as u32) as i32 }),
+        Pole::Port => bfinifile::read(section_at as u32, key_at as u32, default),
+        Pole::Hooked => unsafe { READ.hooked()(section_at, key_at, default as u32) as i32 },
+    }
+}
+
+fn settings_text() -> String {
+    format!(
+        "[t]\r\nnum=123\r\nneg=-45\r\nplus=  +7  \r\nword=abc\r\nempty=\r\nbig=99999999999\r\nsuffix=12abc\r\nhex=0x10\r\nquoted=\"55\"\r\nsign=-\r\nlong={}\r\n",
+        "7".repeat(1200)
+    )
+}
+
+const KEYS: [&str; 13] = ["num", "neg", "plus", "word", "empty", "big", "suffix", "hex", "quoted", "sign", "long", "NUM", "missing"];
+
+fn check_reads(failures: &mut Vec<String>, path: &mut RedirectedPath) {
+    path.point_at("read", &settings_text());
+    for section in ["t", "nosection"] {
+        let section_string = VanillaString::new(section);
+        for key in KEYS {
+            let key_string = VanillaString::new(key);
+            for default in [-1000, 0, i32::MAX, i32::MIN] {
+                each_pole(failures, &format!("read([{section}] {key}, {default})"), |pole| (read(pole, &section_string, &key_string, default), buffer_text()));
+            }
+            let default = VanillaString::new("fall back ");
+            each_pole(failures, &format!("LoadIniValueString([{section}] {key})"), |pole| {
+                let mut out = [0u32; 3];
+                let out_at = out.as_mut_ptr() as u32;
+                let (section_at, key_at, default_at) = (section_string.as_ptr(), key_string.as_ptr(), default.as_ptr());
+                let returned = match pole {
+                    Pole::Vanilla => with_vanilla(|| unsafe { LOAD_INI_VALUE_STRING.vanilla()(out_at as *const u32, section_at, key_at, default_at) as u32 }),
+                    Pole::Port => bfinifile::load_value_string(out_at, section_at as u32, key_at as u32, default_at as u32),
+                    Pole::Hooked => unsafe { LOAD_INI_VALUE_STRING.hooked()(out_at as *const u32, section_at, key_at, default_at) as u32 },
+                };
+                (returned == out_at, take_string(out_at), buffer_text())
+            });
+        }
+    }
+}
+
+fn check_writes(failures: &mut Vec<String>, path: &mut RedirectedPath) {
+    let section = VanillaString::new("w");
+    let key = VanillaString::new("k");
+    for value in [0, 5, -1, i32::MIN, i32::MAX] {
+        let written = each_pole(failures, &format!("write({value})"), |pole| {
+            let file = path.point_at("write", "[other]\r\nx=1\r\n");
+            let (section_at, key_at) = (section.as_ptr(), key.as_ptr());
+            match pole {
+                Pole::Vanilla => with_vanilla(|| unsafe { WRITE.vanilla()(section_at, key_at, value) }),
+                Pole::Port => bfinifile::write(section_at as u32, key_at as u32, value),
+                Pole::Hooked => unsafe { WRITE.hooked()(section_at, key_at, value) },
+            }
+            file_text(&file)
+        });
+        if !written.contains(&format!("k={value}")) {
+            failures.push(format!("write({value}) left {written:?}"));
+        }
+    }
+    for text in ["", "a value", "spaced  ", "7"] {
+        let value = VanillaString::new(text);
+        each_pole(failures, &format!("SaveIniValueString({text:?})"), |pole| {
+            let file = path.point_at("save", "[w]\r\nk=old\r\n");
+            let (section_at, key_at, value_at) = (section.as_ptr(), key.as_ptr(), value.as_ptr());
+            match pole {
+                Pole::Vanilla => with_vanilla(|| unsafe { SAVE_INI_VALUE_STRING.vanilla()(section_at, key_at, value_at) }),
+                Pole::Port => bfinifile::save_value_string(section_at as u32, key_at as u32, value_at as u32),
+                Pole::Hooked => unsafe { SAVE_INI_VALUE_STRING.hooked()(section_at, key_at, value_at) },
+            }
+            file_text(&file)
+        });
+    }
+}
+
+/// With the flag set, a read writes what it read back, the default included.
+fn check_write_back(failures: &mut Vec<String>, path: &mut RedirectedPath) {
+    let flag = address(WRITE_BACK_RVA);
+    let saved: u8 = get_from_memory(flag);
+    save_to_memory(flag, 1u8);
+    let section = VanillaString::new("b");
+    for key in ["present", "absent"] {
+        let key_string = VanillaString::new(key);
+        let (_, written) = each_pole(failures, &format!("read of {key:?} with write-back"), |pole| {
+            let file = path.point_at("back", "[b]\r\npresent= 12abc\r\n");
+            (read(pole, &section, &key_string, 77), file_text(&file))
+        });
+        if !written.contains(key) {
+            failures.push(format!("write-back did not leave {key:?} in the file: {written:?}"));
+        }
+    }
+    save_to_memory(flag, saved);
+}
+
+pub(crate) fn run_bfinifile_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFINIFILE_DETOURS_ENABLED";
+    let disabled: Vec<&'static str> = live_support::detour_status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
+    if disabled.is_empty() {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        finish_test(test_name, vec![format!("detours not enabled: {disabled:?}")], failure_log)
+    }
+}
+
+pub(crate) fn run_bfinifile_settings_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    {
+        let mut path = RedirectedPath::new();
+        check_reads(&mut failures, &mut path);
+        check_writes(&mut failures, &mut path);
+        check_write_back(&mut failures, &mut path);
+    }
+    finish_test("BFINIFILE_SETTINGS", failures, failure_log)
+}
+
+pub(crate) fn run_bfinifile_file_name_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    bfinifile::file_name();
+    let string = address(PATH_STRING_RVA);
+    let saved: [u32; 3] = get_from_memory(string);
+    let [vanilla, port] = [Pole::Vanilla, Pole::Port].map(|pole| {
+        vanilla_string::construct_buffer(string, 8);
+        save_to_memory(get_from_memory::<u32>(string + 4), 0u8);
+        let returned = match pole {
+            Pole::Vanilla => unsafe { GET_FILE_NAME.vanilla()() },
+            _ => bfinifile::file_name(),
+        };
+        let returned_begin = returned == get_from_memory::<u32>(string);
+        (returned_begin, take_string(string))
+    });
+    save_to_memory(string, saved);
+    if vanilla != port {
+        failures.push(format!("getFileName: vanilla={vanilla:?} port={port:?}"));
+    }
+    if !vanilla.1 .0.ends_with(b".ini") {
+        failures.push(format!("getFileName gave {:?}", vanilla.1 .0.escape_ascii().to_string()));
+    }
+    finish_test("BFINIFILE_FILE_NAME", failures, failure_log)
+}

@@ -2,7 +2,7 @@ use itertools::Itertools;
 use openzt_detour_macro::detour_mod;
 use std::collections::HashMap;
 use std::str::FromStr;
-use tracing::{error, info};
+use tracing::info;
 
 use crate::bfentitytype::{read_zt_entity_type_from_memory, ZTEntityTypeClass, ZTSceneryType};
 use crate::command_console::CommandError;
@@ -10,11 +10,106 @@ use glam::i32::IVec3;
 use crate::globals::globals;
 use crate::lua_fn;
 use crate::util::{get_from_memory, ref_from_memory};
-use crate::ztmapview::BFTile;
-use crate::ztworld::entity::{read_zt_entity_from_memory, BFEntity, ZTAnimal, ZTEntityClass, ZTEntityWithPtr, ZTEntityTypeWithPtr, ZTUnit};
+use crate::ztworld::entity::{read_zt_entity_from_memory, BFEntity, ZTAnimal, ZTEntityClass, ZTEntityWithPtr, ZTEntityTypeWithPtr, ZTUnitData};
 
+pub mod membership_and_lifecycle;
+pub mod persistence_and_types;
+pub mod registries_and_shows;
+pub(crate) mod statics;
+pub mod stores;
+pub mod sweeps_and_placement;
+pub mod types_and_lookups;
+pub mod update_and_events;
 pub mod ztworldmgr;
 pub use ztworldmgr::*;
+
+/// Installs all `BFWorldMgr`/`ZTWorldMgr` method detours (called by both `ztworld::mgr::init()`
+/// and `reimplementation_tests::init()`).
+pub fn init_detours() {
+    types_and_lookups::init_detours();
+    membership_and_lifecycle::init_detours();
+    registries_and_shows::init_detours();
+    sweeps_and_placement::init_detours();
+    update_and_events::init_detours();
+    persistence_and_types::init_detours();
+    allocator_detours::init();
+}
+
+/// Size `CreateZTWorldMgr` (`0x46498e`) passes to `operator_new`. `ZTStaffType::loadTypeMembers` asks for the
+/// same size for an unrelated object.
+const WORLD_MGR_BYTES: usize = 0x218;
+
+/// Every manager the Rust `create` detour built; the destructor wrapper frees only these through `Box`.
+pub(crate) static WORLD_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTWorldMgr");
+
+/// Moves `ZTWorldMgr`'s allocation onto `Box`. `create` builds a zeroed block and runs vanilla's constructor
+/// (`0x4611d4`, whose only caller is `create`) on it. The destructor body (`0x57cce9`) stays vanilla: it clears
+/// the cheat list and other global registries and frees vanilla-allocated containers and sounds, none of which
+/// Rust owns. The scalar deleting wrapper (`0x57cefb`) runs that body for a registered manager and then frees
+/// the shell through `Box`. An unregistered pointer goes to the vanilla wrapper through `<NAME>_DETOUR.call`.
+mod allocator_detours {
+    use openzt_detour::generated::ztworldmgr::{CONSTRUCTOR, CREATE, DESTRUCTOR_0, DESTRUCTOR_1};
+    use openzt_detour_macro::detour_mod;
+    use tracing::error;
+
+    use super::{WORLD_MGR_ALLOCATIONS, WORLD_MGR_BYTES};
+
+    #[detour_mod]
+    mod detours {
+        use super::*;
+
+        #[detour(CREATE)]
+        unsafe extern "stdcall" fn create_zt_world_mgr() -> *const u32 {
+            let this = Box::into_raw(Box::new([0u32; WORLD_MGR_BYTES / 4])) as *const u32;
+            unsafe { CONSTRUCTOR.original()(this) };
+            WORLD_MGR_ALLOCATIONS.register(this);
+            this
+        }
+
+        /// The scalar deleting wrapper (`0x57cefb`); the generator labels it `DESTRUCTOR_1`.
+        #[detour(DESTRUCTOR_1)]
+        unsafe extern "thiscall" fn scalar_deleting_destructor(this: *const u32, delete_flag: u8) -> *const u32 {
+            if !WORLD_MGR_ALLOCATIONS.owns(this) {
+                return unsafe { DESTRUCTOR_1_DETOUR.call(this, delete_flag) };
+            }
+            unsafe { DESTRUCTOR_0.original()(this) };
+            if delete_flag & 1 != 0 && WORLD_MGR_ALLOCATIONS.release(this) {
+                drop(unsafe { Box::from_raw(this as *mut [u32; WORLD_MGR_BYTES / 4]) });
+            }
+            this
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            error!("Failed to initialise ztworldmgr allocator detours: {e:?}");
+        }
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(super) fn status() -> Vec<(&'static str, bool)> {
+        detours::status()
+    }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod live_support {
+    pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+        let mut status = super::types_and_lookups::detour_status();
+        status.extend(super::membership_and_lifecycle::detour_status());
+        status.extend(super::registries_and_shows::detour_status());
+        status.extend(super::sweeps_and_placement::detour_status());
+        status.extend(super::update_and_events::detour_status());
+        status.extend(super::persistence_and_types::detour_status());
+        status.extend(super::allocator_detours::status());
+        status
+    }
+}
+
+// Note: The three geometry hook modules below (`hooks_ztunit`, `hooks_ztanimal`, `hooks_ztworldmgr`)
+// target `ZTUnit::getFootprint`, `ZTAnimal::getFootprint`, and `BFMap::getNeighbor`/`BFMap::tileToWorld`
+// respectively — they belong to those classes rather than `BFWorldMgr`/`ZTWorldMgr` (kept here for now
+// to avoid churn outside their own modules).
 
 #[detour_mod]
 pub mod hooks_ztunit {
@@ -25,7 +120,7 @@ pub mod hooks_ztunit {
 
     #[detour(GET_FOOTPRINT)]
     unsafe extern "thiscall" fn ztunit_get_footprint(_this: *const u32, param_1: *const u32, use_map_footprint: bool) -> *const u32 {
-        let entity = unsafe { ref_from_memory::<ZTUnit>(_this) };
+        let entity = unsafe { ref_from_memory::<ZTUnitData>(_this) };
         let footprint: IVec3 = entity.get_footprint(use_map_footprint);
 
         save_to_memory(param_1 as u32, footprint.x);
@@ -59,8 +154,6 @@ pub mod hooks_ztanimal {
 #[detour_mod]
 pub mod hooks_ztworldmgr {
     use crate::util::save_to_memory;
-    use openzt_detour::generated::bfentity::{GET_BLOCKING_RECT, GET_FOOTPRINT, IS_ON_TILE};
-    use openzt_detour::generated::ztpath::GET_BLOCKING_RECT as GET_BLOCKING_RECT_VIRT_ZTPATH;
     use openzt_detour::generated::bfmap::{GET_NEIGHBOR_1, TILE_TO_WORLD};
 
     use super::*;
@@ -68,34 +161,6 @@ pub mod hooks_ztworldmgr {
     #[detour(GET_NEIGHBOR_1)]
     unsafe extern "thiscall" fn bfmap_get_neighbour(_this: *const u32, bftile: *const u32, direction: u32) -> u32 {
         globals().ztworldmgr().get_neighbour_ptr_raw(bftile as u32, direction)
-    }
-
-    // 0x0040f916 int * __thiscall OOAnalyzer::BFEntity::getFootprint(BFEntity *this,undefined4 *param_1)
-    #[detour(GET_FOOTPRINT)]
-    unsafe extern "thiscall" fn bfentity_get_footprint(_this: *const u32, param_1: *const u32, use_map_footprint: bool) -> *const u32 {
-        let entity = unsafe { ref_from_memory::<BFEntity>(_this) };
-        let footprint: IVec3 = entity.get_footprint(use_map_footprint);
-        save_to_memory(param_1 as u32, footprint.x);
-        save_to_memory(param_1 as u32 + 0x4, footprint.y);
-        save_to_memory(param_1 as u32 + 0x8, footprint.z);
-
-        param_1
-    }
-
-    // 0x0042721a u32 __thiscall OOAnalyzer::BFEntity::getBlockingRect(BFEntity *this,u32 param_1)
-    #[detour(GET_BLOCKING_RECT)]
-    unsafe extern "thiscall" fn bfentity_get_blocking_rect(_this: *const u32, param_1: *const std::ffi::c_void) -> *const u32 {
-        let entity = unsafe { ref_from_memory::<BFEntity>(_this) };
-        save_to_memory(param_1, entity.get_blocking_rect());
-        param_1 as *const u32
-    }
-
-    // 0x004fbbee u32 __thiscall OOAnalyzer::BFEntity::getBlockingRect(BFEntity *this,u32 param_1)
-    #[detour(GET_BLOCKING_RECT_VIRT_ZTPATH)]
-    unsafe extern "thiscall" fn bfentity_get_blocking_rect_ztpath(_this: *const u32, param_1: *const i32) -> *const u32 {
-        let entity = unsafe { ref_from_memory::<BFEntity>(_this) };
-        save_to_memory(param_1, entity.get_blocking_rect());
-        param_1 as *const u32
     }
 
     // // 0040f26c BFPos * __thiscall OOAnalyzer::BFMap::tileToWorld(BFMap *this,BFPos *param_1,BFPos *param_2,BFPos *param_3)
@@ -107,23 +172,6 @@ pub mod hooks_ztworldmgr {
         let world_pos = ztwm.tile_to_world(tile_pos, local_pos);
         save_to_memory(param_1, world_pos);
         param_1
-    }
-
-    // TODO: Remove this when check_tank_placement is fully implemented
-    // 004e16f1 bool __thiscall OOAnalyzer::BFEntity::isOnTile(BFEntity *this,BFTile *param_1)
-    #[detour(IS_ON_TILE)]
-    unsafe extern "thiscall" fn bfentity_is_on_tile(_this: *const u32, param_1: *const u32) -> bool {
-        let result = unsafe { IS_ON_TILE_DETOUR.call(_this, param_1) };
-        let entity = unsafe { ref_from_memory::<BFEntity>(_this) };
-        let tile = get_from_memory::<BFTile>(param_1);
-        let reimimplented_result = entity.is_on_tile(&tile);
-        if result != reimimplented_result {
-            error!(
-                "BFEntity::is_on_tile: Detour result ({}) does not match reimplemented result ({}) for entity {}",
-                result, reimimplented_result, entity.name()
-            );
-        }
-        reimimplented_result
     }
 }
 
@@ -219,6 +267,7 @@ pub fn init() {
         }
     );
 
+    init_detours();
     unsafe {
         hooks_ztworldmgr::init_detours().unwrap();
         hooks_ztunit::init_detours().unwrap();

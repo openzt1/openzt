@@ -2,10 +2,11 @@ use std::fmt;
 
 use openzt_detour::generated::{standalone, ztresearchmgr};
 
-use crate::globals::get_module_base;
+use crate::globals::{get_module_base, globals};
+use crate::type_setters::make_all_types_available;
 use crate::util::{get_from_memory, ref_from_memory, ZTArray};
 use crate::write_live;
-use crate::ztresearch::models::{ZTResearchBranch, ZTResearchCategory, ZTResearchEffectKind, ZTResearchProgram};
+use crate::ztresearch::models::{ZTResearchBranch, ZTResearchCategory, ZTResearchProgram};
 
 /// The global research manager, one per game. Confirmed size `0x18` bytes (`openzt-detour/src/structs.rs`).
 #[derive(Debug)]
@@ -15,6 +16,37 @@ pub struct ZTResearchMgr {
     pub(crate) elapsed_ticks: u32,                       // 0x08 - accumulates `ZTResearchMgr::update`'s delta; once ~359 in-game days have accrued, every branch is updated and this resets to 0
     pub(crate) branch_array: ZTArray<ZTResearchBranch>,  // 0x0c
     pub _live: crate::util::LiveMemory,
+}
+
+/// What `operator_new(0x1c)` hands `CreateZTResearchMgr`: the mirrored `0x18` bytes plus the flag byte at `+0x18` that
+/// `ZTResearchBranch::update`/`pickRandomProgram` read past the mirror (see [`ZTResearchMgr::always_check_expansion`]).
+#[repr(C)]
+pub(crate) struct ZTResearchMgrAllocation {
+    pub(crate) mgr: ZTResearchMgr,
+    pub(crate) always_check_expansion_flag: u8,
+    pub(crate) _pad: [u8; 3],
+}
+
+const _: () = assert!(std::mem::size_of::<ZTResearchMgrAllocation>() == 0x1c);
+
+/// `ZTResearchMgr`'s vtable (`CreateZTResearchMgr`'s final store at `+0`; slot 0 is the scalar deleting destructor).
+pub(crate) const ZTRESEARCHMGR_VTABLE: u32 = 0x0063_5100;
+
+/// Every manager the Rust `create` detour built; its destructor detours free only these through `Box`.
+pub(crate) static RESEARCH_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTResearchMgr");
+
+impl ZTResearchMgr {
+    /// Ports `CreateZTResearchMgr` (`0x51e293`) onto `Box`: an empty branch array, the vtable, and the flag byte that
+    /// vanilla sets to whether the `[UI] filterChangesProgram` setting is non-zero.
+    pub(crate) fn construct(filter_changes_program: bool) -> *mut ZTResearchMgr {
+        let mut allocation = Box::new(ZTResearchMgrAllocation {
+            mgr: ZTResearchMgr { pad0: [0; 8], elapsed_ticks: 0, branch_array: ZTArray::from_raw_parts(0, 0, 0), _live: Default::default() },
+            always_check_expansion_flag: filter_changes_program as u8,
+            _pad: [0; 3],
+        });
+        allocation.mgr.pad0[..4].copy_from_slice(&ZTRESEARCHMGR_VTABLE.to_le_bytes());
+        Box::into_raw(allocation) as *mut ZTResearchMgr
+    }
 }
 
 /// Pure prediction for `ZTResearchMgr::update`'s accumulator/day-count bookkeeping, per
@@ -92,15 +124,9 @@ pub(crate) fn global_ztgamemgr_ptr() -> *mut crate::ztgamemgr::ZTGameMgr {
 
 /// Resolves `GLOBAL_ZTResearchMgr` fresh from its raw memory slot and reads its
 /// `ZTResearchMgr::always_check_expansion` flag - used by `ZTResearchBranch::update` instead of
-/// `globals().ztresearchmgr()`, whose `CachedGlobalInstance` resolves the pointer chain **once** and
-/// caches it forever, unlike vanilla's own `MOV EAX, GLOBAL_ZTResearchMgr` (a fresh read every call).
-/// That mismatch is invisible in real gameplay (there is only ever one real singleton, and the cache
-/// resolves to it correctly once constructed), but breaks
-/// `reimplementation_tests::live_support::with_global_ztresearchmgr_ptr`'s test-time redirection - which
-/// patches this same raw slot, exactly like vanilla reads it, but has no way to invalidate `Globals`'
-/// separate cache. Returns `false` if the global hasn't been constructed yet (`globals()`'s own accessors
-/// null-check the same way; vanilla itself has no such guard here, but nothing calls `ZTResearchBranch::
-/// update` before the real singleton exists either way).
+/// `globals().ztresearchmgr()`, which returns a reference and so cannot express a missing manager. Returns `false` if the
+/// global hasn't been constructed yet (vanilla has no such guard here, but nothing calls `ZTResearchBranch::update` before
+/// the real singleton exists).
 pub(crate) fn global_always_check_expansion() -> bool {
     let mgr_ptr = get_from_memory::<u32>(get_module_base("zoo.exe") as u32 + 0x0023_9010);
     if mgr_ptr != 0 {
@@ -171,12 +197,34 @@ impl ZTResearchMgr {
             .find(|program| program.id == id)
     }
 
+    /// `ZTResearchMgr::isCompleted(id)` (`0x0060ab1c`): whether the
+    /// program or category with `id` is complete. The first branch, category or program that matches wins, in that order
+    /// per branch. A category is complete when all its programs are, a program when its progress has reached its cost.
+    /// A branch id never reads as complete: `ZTResearchBranch::isCompleted` (`0x0061a565`) ANDs its categories onto a
+    /// result that starts at `false`, so it is always `false` (the macOS build ignores the categories and returns 0).
+    pub fn is_completed(&self, id: i32) -> bool {
+        for branch in self.branches() {
+            if branch.id == id {
+                return false;
+            }
+            for category in branch.categories() {
+                if category.id == id {
+                    return category.programs().all(|program| program.is_complete());
+                }
+                if let Some(program) = category.programs().find(|program| program.id == id) {
+                    return program.is_complete();
+                }
+            }
+        }
+        false
+    }
+
     /// Reimplementation of `OOAnalyzer::ZTResearchMgr::setEffectDiscount`: applies a percentage
-    /// discount to the `target_cost` of every program whose effect kind matches `kind`.
-    pub fn set_effect_discount(&self, kind: ZTResearchEffectKind, discount_pct: i32) {
+    /// discount to the `target_cost` of every program whose effect kind is `effect_kind`.
+    pub fn set_effect_discount(&self, effect_kind: i32, discount_pct: i32) {
         for program in self.branches().flat_map(|b| b.categories()).flat_map(|c| c.programs()) {
-            if program.effect_kind_raw == kind as i32 {
-                write_live!(program, target_cost, (100 - discount_pct) as f32 * program.target_cost * 0.01);
+            if program.effect_kind_raw == effect_kind {
+                write_live!(program, target_cost, 100i32.wrapping_sub(discount_pct) as f32 * program.target_cost * 0.01);
             }
         }
     }
@@ -239,8 +287,7 @@ impl ZTResearchMgr {
     /// unconditionally, then, only if `continue_program` is `true`, sets that program's
     /// `current_progress` to its `target_cost` (this is the "optionally carrying remaining progress"
     /// behavior - it does not check whether the program was already complete); once every category in
-    /// a branch has been processed, calls `ZTResearchBranch::pick_random_program` once for that branch
-    /// (left as a call into the original - see `pick_random_program`'s own doc comment on why). Unlike
+    /// a branch has been processed, calls `ZTResearchBranch::pick_random_program` once for that branch. Unlike
     /// the actual in-game cheat button, this does *not* refresh the world/UI afterward - use the free
     /// function `force_research_cheat()` for that (it calls the vanilla standalone cheat function with
     /// `continue_program` hardcoded to `false`, matching what the button does, plus the refresh).
@@ -274,13 +321,15 @@ impl fmt::Display for ZTResearchMgr {
     }
 }
 
-/// Calls the vanilla standalone `forceResearch` cheat-console function - the one the in-game
-/// "force research" cheat actually triggers, per `private/resources/decompiles/_forceResearch.c`. It calls
-/// `ZTResearchMgr::forceResearch(GLOBAL_ZTResearchMgr, false)` (the `continue_program` flag is
-/// hardcoded `false` here - use `ZTResearchMgr::force_research` directly if you need `true`) and
-/// then notifies every `ZTWorldMgr` entity of the change, so the world/UI actually refreshes; plain
-/// `ZTResearchMgr::force_research` alone does not do that last step. Takes no arguments and needs no
-/// `ZTResearchMgr` reference - it looks up the global instance itself.
+/// `forceResearch` (`0x0047ebd4`), what the in-game "force research" cheat runs: completes every program of the global
+/// research manager ([`ZTResearchMgr::force_research`] with `continue_program` false), then makes every entity type
+/// available, which `force_research` alone does not.
+///
+/// Without a research manager only the types change, where vanilla faults.
 pub fn force_research_cheat() {
-    unsafe { standalone::FORCE_RESEARCH.original()() }
+    let manager = globals().ztresearchmgr_ptr();
+    if !manager.is_null() {
+        unsafe { ref_from_memory::<ZTResearchMgr>(manager as *const u32) }.force_research(false);
+    }
+    make_all_types_available();
 }

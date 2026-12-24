@@ -1,21 +1,23 @@
 pub mod attendance;
+pub mod construction;
 pub mod lifecycle;
 pub mod pending_scripts;
 pub mod schedule;
 pub mod units;
 
 pub use attendance::*;
+pub use construction::*;
 pub use lifecycle::*;
 pub use pending_scripts::*;
 pub use schedule::*;
 pub use units::*;
 
 use openzt_detour::generated::ztshowinfo::{
-    ADD_SCRIPT, ADD_SHOW, ADD_UNIT, ADD_UNIT_TO_LIST, CHECK_PENDING_SCRIPTS, CHECK_UNIT, CHECK_UNIT_TYPE, CLEANUP_EVENTS,
-    CREATE_DEFAULT_SCRIPT, ENTER_NEW_MONTH, GATHER_UNITS, GET_EVENTS, GET_NUM_UNITS, GET_SCHEDULED_SHOW_KEEPER_TYPE,
+    ADD_SCRIPT, ADD_SHOW, ADD_UNIT, ADD_UNIT_TO_LIST, CALCULATE_ALL_FROM_TYPES, CHECK_PENDING_SCRIPTS, CHECK_UNIT, CHECK_UNIT_TYPE, CLEANUP_EVENTS,
+    CONSTRUCTOR_0, CONSTRUCTOR_1, CREATE_DEFAULT_SCRIPT, DESTRUCTOR_0, DESTRUCTOR_1, ENTER_NEW_MONTH, GATHER_UNITS, GET_EVENTS, GET_NUM_UNITS, GET_SCHEDULED_SHOW_KEEPER_TYPE,
     GET_SCHEDULED_SHOW_SCRIPT, GET_SHOW_UNIT_LIST, HAS_KEEPER, INCREMENT_ATTENDANCE, INCREMENT_RECEIPTS, IS_READY, IS_STARTED,
     IS_STOPPED, LISTEN, LOAD, NEEDS_KEEPER, RECALCULATE_SCHEDULE, REMOVE_SHOW, REMOVE_UNIT, SAVE, SEND_EVENT, SET_SHOW_FREQUENCY,
-    SET_SHOW_INFO_ID, UPDATE, UPDATE_FROM_LOAD,
+    SET_SHOW_INFO_ID, UPDATE, UPDATE_FROM_LOAD, VALIDATE_TRICK,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -23,6 +25,33 @@ use tracing::error;
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(CONSTRUCTOR_1)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32) -> *const u32 {
+        construct_show_info(this as u32) as *const u32
+    }
+
+    #[detour(CONSTRUCTOR_0)]
+    unsafe extern "thiscall" fn copy_constructor_detour(this: *const u32, source: i32) -> *const u32 {
+        copy_construct_show_info(this as u32, source as u32) as *const u32
+    }
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn destructor_detour(this: *const u32) -> *const u32 {
+        destruct_show_info(this as u32);
+        this
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn scalar_deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
+        delete_show_info(this as u32, flags);
+        this
+    }
+
+    #[detour(CALCULATE_ALL_FROM_TYPES)]
+    unsafe extern "thiscall" fn calculate_all_from_types_detour(this: *const u32) {
+        calculate_all_from_types(this as u32);
+    }
 
     #[detour(GET_SCHEDULED_SHOW_SCRIPT)]
     unsafe extern "thiscall" fn get_scheduled_show_script_detour(this: *const u32) -> u32 {
@@ -139,6 +168,10 @@ mod detours {
 
     #[detour(REMOVE_UNIT)]
     unsafe extern "thiscall" fn remove_unit_detour(this: *const u32, unit_type_id: u32, unit_id_ptr: *const i32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if live_support::intercept::remove_unit(this as u32, unit_type_id, unit_id_ptr as u32) {
+            return;
+        }
         remove_unit(this as u32, unit_type_id, unit_id_ptr as u32);
     }
 
@@ -197,6 +230,11 @@ mod detours {
         check_pending_scripts(this as u32);
     }
 
+    #[detour(VALIDATE_TRICK)]
+    unsafe extern "thiscall" fn validate_trick_detour(this: *const u32, item: *const u32) -> u32 {
+        u32::from(validate_trick(this as u32, item as u32))
+    }
+
     #[detour(ADD_SCRIPT)]
     unsafe extern "thiscall" fn add_script_detour(this: *const u32, unit_type_id: u32, new_script_id: u16) -> bool {
         add_script(this as u32, unit_type_id, new_script_id)
@@ -229,19 +267,31 @@ pub(crate) mod live_support {
     pub(crate) fn build_standalone_show_info_via_real_ctor() -> u32 {
         let buf = unsafe { OPERATOR_NEW.original()(ZTSHOWINFO_SIZE) } as u32;
         unsafe { std::ptr::write_bytes(buf as *mut u8, 0, ZTSHOWINFO_SIZE as usize) };
-        unsafe { CONSTRUCTOR_1.original()(buf as *const u32) };
+        unsafe { CONSTRUCTOR_1.vanilla()(buf as *const u32) };
         buf
     }
 
     pub(crate) fn build_standalone_show_info_copy_via_real_ctor(source: u32) -> u32 {
         let buf = unsafe { OPERATOR_NEW.original()(ZTSHOWINFO_SIZE) } as u32;
         unsafe { std::ptr::write_bytes(buf as *mut u8, 0, ZTSHOWINFO_SIZE as usize) };
-        unsafe { CONSTRUCTOR_0.original()(buf as *const u32, source as i32) };
+        unsafe { CONSTRUCTOR_0.vanilla()(buf as *const u32, source as i32) };
         buf
     }
 
     pub(crate) fn destroy_standalone_show_info_via_real_dtor(buf: u32) {
-        unsafe { ZTSHOWINFO_DESTRUCTOR.original()(buf as *const u32, 0) };
+        unsafe { ZTSHOWINFO_DESTRUCTOR.vanilla()(buf as *const u32, 0) };
         unsafe { OPERATOR_DELETE.original()(buf) };
+    }
+
+    pub(crate) mod intercept {
+        use std::sync::Mutex;
+
+        /// `(show_info, unit_type_id, entity_id) -> handled`.
+        pub(crate) static REMOVE_UNIT: Mutex<Option<fn(u32, u32, u32) -> bool>> = Mutex::new(None);
+
+        pub(in crate::ztshow::info) fn remove_unit(show_info: u32, unit_type_id: u32, entity_id: u32) -> bool {
+            let hook = *REMOVE_UNIT.lock().unwrap();
+            hook.is_some_and(|hook| hook(show_info, unit_type_id, entity_id))
+        }
     }
 }

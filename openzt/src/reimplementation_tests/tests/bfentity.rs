@@ -23,7 +23,7 @@ use crate::util::get_from_memory;
 const HEAP_RANGES: [(usize, usize); 4] = [(0x20, 0x3c), (0x48, 0x60), (0x74, 0xec), (0x108, 0x114)];
 
 fn is_heap_pointer(word: u32, fill: u32) -> bool {
-    word >= 0x10000 && word != fill
+    crate::reimplementation_tests::tests::load_equivalence::strict_pointer(word) && word != fill
 }
 
 fn compare_words(label: &str, real: u32, port: u32, fill: u32, failures: &mut Vec<String>) {
@@ -145,8 +145,8 @@ const DEQUE_BLOCK_ELEMENTS: u32 = 42;
 fn populate_mixer_deque(mixer: u32, chains: usize, links: &mut Vec<u32>) {
     let deque = mixer + 0x18;
     unsafe {
-        DESTRUCTOR_0X41DECC.original()(deque as *const u32);
-        INIT_0X40E4D6.original()(deque as *const u32, chains as u32);
+        DESTRUCTOR_0X41DECC.vanilla()(deque as *const u32);
+        INIT_0X40E4D6.vanilla()(deque as *const u32, chains as u32);
     }
     let map_node = get_from_memory::<u32>(deque + 0xc);
     for chain in 0..chains as u32 {
@@ -358,10 +358,9 @@ pub(crate) fn run_bfentity_set_bs_test(failure_log: &mut Option<std::fs::File>) 
 /// A `setBS`-style entity whose set also holds current-call text, and whose queued `BFBSCall` string reads
 /// `"abc"` with its flag byte clear.
 pub(crate) fn build_clear_entity(type_object: u32, with_child: bool, flags: [u8; 5]) -> u32 {
-    use openzt_detour::generated::msvc_std_basic_string::ASSIGN_RANGE;
     let entity = build_set_bs_entity(type_object, with_child, flags);
     let text = b"fWalk(1, 2)";
-    unsafe { ASSIGN_RANGE.original()((entity + 0x14 + 0x34) as *const std::ffi::c_void, text.as_ptr() as *const u32, text.as_ptr_range().end, std::ptr::null()) };
+    crate::vanilla_string::assign_range(entity + 0x14 + 0x34, text.as_ptr() as u32, text.as_ptr_range().end as u32);
     let begin = get_from_memory::<u32>(entity + 0xdc);
     for (i, byte) in b"abc\0".iter().enumerate() {
         unsafe { ((begin + i as u32) as *mut u8).write(*byte) };
@@ -564,6 +563,54 @@ pub(crate) fn run_bfentity_set_pending_bs_test(failure_log: &mut Option<std::fs:
                         if real_delta != port_delta {
                             failures.push(format!("{label}: freelist growth real={real_delta:?} port={port_delta:?}"));
                         }
+                    }
+                }
+            }
+        }
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFENTITY_SET_QUEUED_CALL_NEW` - `setQueuedCallNew` (`0x4301b7`) against vanilla: a name equal to the set's current
+/// name (nothing queued, false) and unrelated or empty names, with the queued call's flag clear and set, forced and
+/// not. Compares the return value, the queued text and flag, and the freelist growth.
+pub(crate) fn run_bfentity_set_queued_call_new_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::tests::bfbehaviorset::build_fake_type;
+    use openzt_detour::generated::bfentity::SET_QUEUED_CALL_NEW;
+
+    let test_name = "BFENTITY_SET_QUEUED_CALL_NEW";
+    let mut failures: Vec<String> = Vec::new();
+    let type_object = build_fake_type();
+    for name in ["oldName", "abc", "walk", ""] {
+        for queued_flag in [0u8, 1] {
+            for force in [0u8, 1] {
+                for call_flag in [0u8, 1] {
+                    let label = format!("name={name:?} queued_flag={queued_flag} force={force} call_flag={call_flag}");
+                    let (real, port) = (build_clear_entity(type_object, false, [0; 5]), build_clear_entity(type_object, false, [0; 5]));
+                    unsafe {
+                        ((real + 0xe8) as *mut u8).write(queued_flag);
+                        ((port + 0xe8) as *mut u8).write(queued_flag);
+                    }
+
+                    warm_pool();
+                    let before = pool_lengths();
+                    let real_ret = bfentity_live_support::real::set_queued_call_new(real, string_words(name), call_flag, force);
+                    let middle = pool_lengths();
+                    let [w0, w1, w2] = string_words(name);
+                    let port_ret = unsafe { SET_QUEUED_CALL_NEW.hooked()(port as *const u32, w0 as *const u32, w1 as i32, w2 as i32, call_flag as u32, force as u32) } as u8 != 0;
+                    let after = pool_lengths();
+
+                    if real_ret != port_ret {
+                        failures.push(format!("{label}: returned real={real_ret} port={port_ret}"));
+                    }
+                    let (real_queue, port_queue) = (queue_string(real), queue_string(port));
+                    if real_queue != port_queue {
+                        failures.push(format!("{label}: queue real={real_queue:?} port={port_queue:?}"));
+                    }
+                    let real_delta: Vec<u32> = middle.iter().zip(&before).map(|(a, b)| a.wrapping_sub(*b)).collect();
+                    let port_delta: Vec<u32> = after.iter().zip(&middle).map(|(a, b)| a.wrapping_sub(*b)).collect();
+                    if real_delta != port_delta {
+                        failures.push(format!("{label}: freelist growth real={real_delta:?} port={port_delta:?}"));
                     }
                 }
             }

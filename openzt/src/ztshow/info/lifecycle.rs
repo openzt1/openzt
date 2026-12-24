@@ -1,8 +1,7 @@
+use crate::util::function_at;
 use openzt_detour::generated::{
     poolalloc::ALLOCATE as ALLOCATE_UNIT_ARRAY,
-    standalone::{DEALLOCATE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
-    ztshow::{ABORT_SHOW, LOAD as ZTSHOW_LOAD, SAVE as ZTSHOW_SAVE},
-    ztshowinfo::CALCULATE_ALL_FROM_TYPES as SET_DEFAULT_SATISFACTION_FIELDS,
+    standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE},
     ztworldmgr::GET_GRANDSTANDS_UPKEEP,
 };
 use windows::Win32::Foundation::FILETIME;
@@ -10,10 +9,11 @@ use windows::Win32::Foundation::FILETIME;
 use crate::{
     globals::globals,
     util::{get_from_memory, ref_from_memory, save_to_memory},
+    ztshow::{assign_show, load_show, save_show},
 };
 
 use super::{
-    attendance::{apply_engagement_sample, roll_monthly_totals},
+    attendance::{apply_engagement_sample, calculate_all_from_types, roll_monthly_totals},
     pending_scripts::{clear_pending_script_tree, collect_pending_script_nodes, find_or_insert_pending_script_node},
     schedule::{get_scheduled_show_keeper_type, get_scheduled_show_script},
     units::{add_show, free_unit_array_buffer, get_num_units, merge_registered_unit_types},
@@ -56,7 +56,7 @@ pub fn get_events(this: u32, arg: u32) {
     let field_0x70 = get_from_memory::<u16>(this + 0x70) as u32;
     let vtable = get_from_memory::<u32>(this);
     let slot = get_from_memory::<u32>(vtable + 0xc);
-    let f: unsafe extern "thiscall" fn(u32, u32, u32, u32) = unsafe { std::mem::transmute(slot) };
+    let f: unsafe extern "thiscall" fn(u32, u32, u32, u32) = unsafe { function_at(slot) };
     unsafe { f(this, arg, field_0x70, 0x53) };
 }
 
@@ -69,7 +69,7 @@ pub fn send_event(this: u32, event_id: u16, unused: u32, category: u8, value: u3
     let field_0x70 = get_from_memory::<u16>(this + 0x70);
     let vtable = get_from_memory::<u32>(target);
     let slot = get_from_memory::<u32>(vtable + 0x4);
-    let f: unsafe extern "thiscall" fn(u32, u16, u32, u8, u16, u32, u32, u16, u16) = unsafe { std::mem::transmute(slot) };
+    let f: unsafe extern "thiscall" fn(u32, u16, u32, u8, u16, u32, u32, u16, u16) = unsafe { function_at(slot) };
     unsafe { f(target, event_id, unused, category, field_0x70, 0x53, value, value2, flag) };
 }
 
@@ -88,11 +88,11 @@ pub fn listen(this: u32) {
                     let ztshow = this + 0x4;
                     let vtable = get_from_memory::<u32>(ztshow);
                     let slot = get_from_memory::<u32>(vtable + 0x14);
-                    let f: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { std::mem::transmute(slot) };
+                    let f: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { function_at(slot) };
                     unsafe { f(ztshow) };
                 }
                 0x2716 => {
-                    unsafe { ABORT_SHOW.original()((this + 0x4) as *const u32) };
+                    crate::ztshow::abort_show(this + 0x4);
                 }
                 _ => {}
             }
@@ -115,7 +115,7 @@ pub fn enter_new_month(this: u32) {
 
     let world = globals().ztworldmgr_ptr() as *const u32;
     let target_id = get_from_memory::<u16>(this + 0x70);
-    let sample = unsafe { GET_GRANDSTANDS_UPKEEP.original()(world, target_id as i16) };
+    let sample = unsafe { GET_GRANDSTANDS_UPKEEP.hooked()(world, target_id as i16) };
     apply_engagement_sample(this, sample);
 }
 
@@ -125,7 +125,7 @@ pub fn update(this: u32) {
     let ztshow = this + 0x4;
     let vtable = get_from_memory::<u32>(ztshow);
     let slot = get_from_memory::<u32>(vtable + 0xc);
-    let f: unsafe extern "thiscall" fn(u32) = unsafe { std::mem::transmute(slot) };
+    let f: unsafe extern "thiscall" fn(u32) = unsafe { function_at(slot) };
     unsafe { f(ztshow) };
 
     cleanup_events(this);
@@ -133,7 +133,7 @@ pub fn update(this: u32) {
     save_to_memory(this + 0x90, get_from_memory::<f32>(this + 0x90) - get_from_memory::<f32>(this + 0x88));
     let world = globals().ztworldmgr_ptr() as *const u32;
     let target_id = get_from_memory::<u16>(this + 0x70);
-    let sample = unsafe { GET_GRANDSTANDS_UPKEEP.original()(world, target_id as i16) };
+    let sample = unsafe { GET_GRANDSTANDS_UPKEEP.hooked()(world, target_id as i16) };
     apply_engagement_sample(this, sample);
 }
 
@@ -160,17 +160,6 @@ fn copy_pending_script_value_fields(dest_node: u32, source_node: u32) {
     save_to_memory(dest_node + 0x3c, get_from_memory::<u32>(source_node + 0x3c));
     save_to_memory(dest_node + 0x40, get_from_memory::<u32>(source_node + 0x40));
     save_to_memory(dest_node + 0x44, get_from_memory::<u32>(source_node + 0x44));
-}
-
-fn clone_script_state_value(source_value: u32) -> u32 {
-    let new_value = unsafe { OPERATOR_NEW.original()(0x14) } as u32;
-    if new_value == 0 {
-        return 0;
-    }
-    for offset in (0..0x14u32).step_by(4) {
-        save_to_memory(new_value + offset, get_from_memory::<u32>(source_value + offset));
-    }
-    new_value
 }
 
 pub fn update_from_load(this: u32, source: u32) {
@@ -208,41 +197,7 @@ pub fn update_from_load(this: u32, source: u32) {
     save_to_memory(this + 0x80, get_from_memory::<u32>(source + 0x80));
     save_to_memory(this + 0x84, get_from_memory::<u32>(source + 0x84));
 
-    let dest_ztshow = this + 0x4;
-    let source_ztshow = source + 0x4;
-    save_to_memory(dest_ztshow + 0x4, get_from_memory::<u16>(source_ztshow + 0x4));
-    save_to_memory(dest_ztshow + 0x6, get_from_memory::<u16>(source_ztshow + 0x6));
-    save_to_memory(dest_ztshow + 0x8, get_from_memory::<u32>(source_ztshow + 0x8));
-    save_to_memory(dest_ztshow + 0xc, get_from_memory::<u32>(source_ztshow + 0xc));
-    save_to_memory(dest_ztshow + 0x10, get_from_memory::<u32>(source_ztshow + 0x10));
-    save_to_memory(dest_ztshow + 0x14, get_from_memory::<u32>(source_ztshow + 0x14));
-
-    let dest_state = dest_ztshow + 0x18;
-    let source_state = source_ztshow + 0x18;
-    save_to_memory(dest_state + 0x4, get_from_memory::<u16>(source_state + 0x4));
-    save_to_memory(dest_state + 0x6, get_from_memory::<u8>(source_state + 0x6));
-    save_to_memory(dest_state + 0x7, get_from_memory::<u8>(source_state + 0x7));
-    save_to_memory(dest_state + 0x8, get_from_memory::<u8>(source_state + 0x8));
-    save_to_memory(dest_state + 0xc, get_from_memory::<u32>(source_state + 0xc));
-    save_to_memory(dest_state + 0x10, get_from_memory::<u32>(source_state + 0x10));
-    save_to_memory(dest_state + 0x14, get_from_memory::<u32>(source_state + 0x14));
-    save_to_memory(dest_state + 0x18, get_from_memory::<u32>(source_state + 0x18));
-    save_to_memory(dest_state + 0x24, get_from_memory::<u8>(source_state + 0x24));
-
-    super::super::state::show_state_clear(dest_state);
-    let source_state_header = get_from_memory::<u32>(source_state + 0x1c);
-    let source_state_root = get_from_memory::<u32>(source_state_header + 0x4);
-    let mut source_state_nodes = Vec::new();
-    super::super::state::collect_tree_nodes(source_state_root, &mut source_state_nodes);
-    let dest_state_header = get_from_memory::<u32>(dest_state + 0x1c);
-    for source_state_node in source_state_nodes {
-        let key = get_from_memory::<u32>(source_state_node + 0x10);
-        let dest_state_node = super::super::state::find_or_insert_state_node(dest_state_header, key);
-        let source_value = get_from_memory::<u32>(source_state_node + 0x14);
-        let new_value = clone_script_state_value(source_value);
-        save_to_memory(dest_state_node + 0x14, new_value);
-    }
-    save_to_memory(dest_state + 0x20, get_from_memory::<u32>(source_state + 0x20));
+    assign_show(this + 0x4, source + 0x4);
 
     set_show_info_id(this, new_id);
     let mgr = unsafe { ref_from_memory::<super::super::mgr::ZTShowMgr>(mgr_ptr as u32) };
@@ -326,7 +281,7 @@ pub fn show_info_save(this: u32, file: *const i8) -> bool {
     ok &= write_field(this + 0x80, 4, file);
     ok &= write_field(this + 0x84, 4, file);
 
-    let show_ok = unsafe { ZTSHOW_SAVE.original()((this + 0x4) as *const u32, file as *const u32) };
+    let show_ok = save_show(this + 0x4, file);
     ok && show_ok
 }
 
@@ -499,7 +454,7 @@ pub fn show_info_load(this: u32, file: *const u32, version: u32) -> bool {
     }
 
     if version < 0x6a {
-        unsafe { SET_DEFAULT_SATISFACTION_FIELDS.original()(this as *const u32) };
+        calculate_all_from_types(this);
     } else {
         ok &= read_field(this + 0x94, 4, file);
         ok &= read_field(this + 0x98, 4, file);
@@ -509,7 +464,7 @@ pub fn show_info_load(this: u32, file: *const u32, version: u32) -> bool {
         ok &= read_field(this + 0x84, 4, file);
     }
 
-    let show_ok = unsafe { ZTSHOW_LOAD.original()((this + 0x4) as *const u32, file, version) };
+    let show_ok = load_show(this + 0x4, file, version);
     ok && show_ok
 }
 

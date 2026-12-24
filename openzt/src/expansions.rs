@@ -407,7 +407,6 @@ impl Display for ExpansionList {
 
 #[detour_mod]
 pub mod custom_expansion {
-    use tracing::error;
     // use openzt_detour::{ZTUI_GENERAL_ENTITY_TYPE_IS_DISPLAYED, ZTUI_EXPANSIONSELECT_SETUP};
     use openzt_detour::generated::ztui_expansionselect::SETUP;
     use openzt_detour::generated::ztui_general::ENTITY_TYPE_IS_DISPLAYED;
@@ -415,11 +414,9 @@ pub mod custom_expansion {
     use super::{initialise_expansions, read_current_expansion};
     use crate::{bfentitytype::read_zt_entity_type_from_memory, ztui::get_current_buy_tab};
 
+    /// Replaces vanilla's filter, which knows nothing of the custom expansions.
     #[detour(ENTITY_TYPE_IS_DISPLAYED)]
-    pub unsafe extern "cdecl" fn ztui_general_entity_type_is_displayed(bf_entity: *const i32, param_1: *const i8, param_2: *const i8) -> bool {
-        // TODO: Put this call and subsequent log behind OpenZT debug flag)
-        let result = unsafe { ENTITY_TYPE_IS_DISPLAYED_DETOUR.call(bf_entity, param_1, param_2) };
-
+    pub unsafe extern "cdecl" fn ztui_general_entity_type_is_displayed(bf_entity: *const i32, _param_1: *const i8, _param_2: *const i8) -> bool {
         let Some(current_expansion) = read_current_expansion() else {
             return false;
         };
@@ -430,14 +427,7 @@ pub mod custom_expansion {
             return false;
         };
 
-        let reimplemented_result = super::filter_entity_type(&current_buy_tab, &current_expansion, &entity);
-
-        // TODO: Put this log behind OpenZT debug flag (and ignore if a custom expansion is selected)
-        if result != reimplemented_result {
-            error!("Filtering mismatch {} {} ({} vs {})", entity, current_buy_tab, result, reimplemented_result);
-        }
-
-        reimplemented_result
+        super::filter_entity_type(&current_buy_tab, &current_expansion, &entity)
     }
 
     #[detour(SETUP)]

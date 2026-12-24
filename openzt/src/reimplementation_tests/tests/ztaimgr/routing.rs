@@ -1,6 +1,7 @@
 //! Dispatch routing and animation refcount balance.
 
 use super::*;
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 
 /// `ZTAIMGR_DISPATCH_ROUTING`: runs `ZTAIMgr::executeCall` and `BFAIMgr::executeCall` over a recording handler
 /// table (no vanilla handler runs) for every call name, with a unit that is a `ZTUnitType` and one that is not.
@@ -215,7 +216,7 @@ pub(crate) fn run_ztaimgr_anim_refcount_balance_test(failure_log: &mut Option<st
 
     let mut vtable = Box::new([0u32; 0x80]);
     vtable[0x80 / 4] = fake_dir_to_set as *const () as usize as u32;
-    let mut unit_block = Box::new([0u32; 0x200]);
+    let mut unit_block = FakeObject::<class::AnyUnit>::new();
     unit_block[0] = vtable.as_ptr() as u32;
     let unit = unit_block.as_ptr() as u32;
     let this = 0x7000u32;

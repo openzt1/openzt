@@ -5,10 +5,32 @@
 .idea
 .openzt-build-state
 private/
+/orchestrator/
 .claude/plans/
 .temp/
-openzt/plans/
-openzt/scripts/
+openzt/scripts/*
+# The build-gate audits are tracked; openzt.bat runs them.
+!openzt/scripts/check_detour_reentry.py
+!openzt/scripts/check-detour-reentry.sh
+!openzt/scripts/check-live-memory-mut.sh
+!openzt/scripts/check_test_self_compare.py
+# The vanilla call analyzer and the helpers it imports.
+!openzt/scripts/coverage_audit.py
+!openzt/scripts/vanilla_call_opportunities.py
+!openzt/scripts/vanilla_call_stats.py
 orchestrator.bat
 scratchpad
 crash_capture_output.txt
+# Profiling output and ad-hoc debug captures in the repo root
+/trial*.etl
+/trial*.etl.NGENPDB/
+/*.tracerpt.csv
+/trial*_profile.csv
+/report.xsl
+/cc*.txt
+/*_debug_play.txt
+/debug_play_output.txt
+/*_pageheap.txt
+/stage*_play.txt
+/stage*_panic.txt
+/gxlle_bench_*.txt

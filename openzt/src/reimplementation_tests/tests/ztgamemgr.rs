@@ -32,6 +32,7 @@ use crate::reimplementation_tests::NoopFailurePersistence;
 use crate::util::save_to_memory;
 use crate::ztgamemgr::{self, live_support as gamemgr_live_support};
 use crate::ztgamemgr_menumusichandler::live_support as menumusichandler_live_support;
+use crate::ztsoundscape::live_support as soundscape_live_support;
 use crate::zoostatus::ZooStatus;
 
 /// `ZTGAMEMGR_STANDALONE_ROUNDTRIP` - builds one standalone `ZTGameMgr` via the real vanilla
@@ -86,6 +87,8 @@ pub(crate) fn run_gamemgr_standalone_roundtrip_test(failure_log: &mut Option<std
 /// `0x11b0` block - the vast majority of the embedded `ZooStatus` region included - *is* deterministically
 /// written by one side or the other and stays in the diff:
 ///
+/// - `0x5..0x8` - `_pad1b`: compiler padding after `started: bool` at `+0x4`, never written by either
+///   `CreateZTGameMgr` or `ZTGameMgr::construct`.
 /// - `0x8..0x10` - `elapsed_sim_ticks`/`cash`: real `ZTGameMgr`-own fields `_CreateZTGameMgr.c` never
 ///   touches (only `started`/`soundscape_ptr`/`menu_music_handler_ptr`/the ini-read result are written
 ///   outside the embedded `ZooStatus` call).
@@ -133,7 +136,8 @@ pub(crate) fn run_gamemgr_construct_test(failure_log: &mut Option<std::fs::File>
     let real_bytes = unsafe { std::slice::from_raw_parts(real_ptr as *const u8, struct_size) };
     let reimpl_bytes = unsafe { std::slice::from_raw_parts(reimpl_ptr as *const u8, struct_size) };
 
-    let excluded_ranges: [std::ops::Range<usize>; 12] = [
+    let excluded_ranges: [std::ops::Range<usize>; 13] = [
+        0x5..0x8,
         0x8..0x10,
         0x29..0x2c,
         0x32..0x3c,
@@ -182,10 +186,10 @@ pub(crate) fn run_gamemgr_construct_test(failure_log: &mut Option<std::fs::File>
 /// `standalone::SEARCH_CONFIG_METHOD`, a null-pointer dereference (`mov edi,[edx+4]` with `edx=0`,
 /// confirmed via `./openzt.bat crash-capture`). `BFConfigFile_BFConfigFile_0.c` shows why: a real
 /// constructor allocates a red-black-tree sentinel node and links it to itself
-/// (`node->left = node; node->right = node`) as `tree_root` - a *raw* `0` there (what `#[derive(Default)]`
+/// (`node->left = node; node->right = node`) as the section map's head - a *raw* `0` there (what `#[derive(Default)]`
 /// produces) isn't a valid "empty tree", it's a dangling sentinel the search code doesn't guard against.
-/// So this builds a real one via `BFCONFIGFILE_CONSTRUCTOR_0.original()` and tears it down via
-/// `BFCONFIGFILE_RELEASE.original()` - matching the real `BFConfigFile::BFConfigFile`/`::release`
+/// So this builds a real one via `BFCONFIGFILE_CONSTRUCTOR_0.vanilla()` and tears it down via
+/// `BFCONFIGFILE_RELEASE.hooked()` - matching the real `BFConfigFile::BFConfigFile`/`::release`
 /// pair, entirely vanilla-allocator-owned (its tree node comes from vanilla's own small-object
 /// freelist - see `BFConfigFile_BFConfigFile_0.c`'s `FUN_00402f85`/freelist-pop shape), so there's no
 /// cross-allocator hazard freeing it via the matching real `release` call.
@@ -230,15 +234,15 @@ pub(crate) fn run_gamemgr_set_new_game_defaults_test(failure_log: &mut Option<st
 
     let mut config = std::mem::MaybeUninit::<crate::bfconfigfile::BFConfigFile>::uninit();
     let config_ptr = config.as_mut_ptr() as *const u32;
-    let kind_tag_byte: u8 = 0;
-    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.original()(config_ptr, &kind_tag_byte as *const u8) };
+    let comparator: u8 = 0;
+    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(config_ptr, &comparator as *const u8) };
 
     unsafe {
         ZTGAMEMGR_SET_NEW_GAME_DEFAULTS.original()(real_ptr as *const u32, config_ptr, false);
         (*reimpl_ptr).set_new_game_defaults(config_ptr, false);
     }
 
-    unsafe { BFCONFIGFILE_RELEASE.original()(config_ptr) };
+    unsafe { BFCONFIGFILE_RELEASE.hooked()(config_ptr) };
 
     let real_bytes = unsafe { std::slice::from_raw_parts(real_ptr as *const u8, struct_size) };
     let reimpl_bytes = unsafe { std::slice::from_raw_parts(reimpl_ptr as *const u8, struct_size) };
@@ -335,13 +339,13 @@ pub(crate) fn run_gamemgr_save_load_test(failure_log: &mut Option<std::fs::File>
 
     let mut config = std::mem::MaybeUninit::<crate::bfconfigfile::BFConfigFile>::uninit();
     let config_ptr = config.as_mut_ptr() as *const u32;
-    let kind_tag_byte: u8 = 0;
-    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.original()(config_ptr, &kind_tag_byte as *const u8) };
+    let comparator: u8 = 0;
+    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(config_ptr, &comparator as *const u8) };
     unsafe {
         ZTGAMEMGR_SET_NEW_GAME_DEFAULTS.original()(real_ptr as *const u32, config_ptr, false);
         (*reimpl_ptr).set_new_game_defaults(config_ptr, false);
     }
-    unsafe { BFCONFIGFILE_RELEASE.original()(config_ptr) };
+    unsafe { BFCONFIGFILE_RELEASE.hooked()(config_ptr) };
 
     let runner_config = ProptestConfig {
         failure_persistence: Some(Box::new(NoopFailurePersistence)),
@@ -504,13 +508,13 @@ pub(crate) fn run_gamemgr_update_sim_test(failure_log: &mut Option<std::fs::File
 
     let mut config = std::mem::MaybeUninit::<crate::bfconfigfile::BFConfigFile>::uninit();
     let config_ptr = config.as_mut_ptr() as *const u32;
-    let kind_tag_byte: u8 = 0;
-    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.original()(config_ptr, &kind_tag_byte as *const u8) };
+    let comparator: u8 = 0;
+    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(config_ptr, &comparator as *const u8) };
     unsafe {
         ZTGAMEMGR_SET_NEW_GAME_DEFAULTS.original()(real_ptr as *const u32, config_ptr, false);
         (*reimpl_ptr).set_new_game_defaults(config_ptr, false);
     }
-    unsafe { BFCONFIGFILE_RELEASE.original()(config_ptr) };
+    unsafe { BFCONFIGFILE_RELEASE.hooked()(config_ptr) };
 
     // `set_new_game_defaults`'s real `economy.cfg`-driven `override` gives both instances a
     // genuinely non-zero `donation_chance_percent`, and `ZooStatus::update` (called unconditionally
@@ -633,8 +637,7 @@ pub(crate) fn run_gamemgr_update_sim_test(failure_log: &mut Option<std::fs::File
 /// `set_new_game_defaults`, then proptests
 /// `addCash`/`subtractCash`/`getDate`/`isGameDate`/`isRealWorldDate`/`timeAgo`/`hoursAgo`/
 /// `animalTimeAgo`/`peopleTimeAgo`/`overrideNewGameDefaults` real `.original()` vs the reimplemented
-/// methods. `removedZooDoo` itself is not ported/detoured - see `ztgamemgr.rs`'s module doc comment
-/// for why - so there's no test for it here.
+/// methods. `removedZooDoo` is covered by `GAME_QUERIES_ZOO_DOO_LIVE`.
 ///
 /// `addCash`/`subtractCash` mutate `cash`, so both sides are reseeded to the same generated `cash`
 /// value (`set_cash`) before each call and compared via `normalize_cash_bits` (NaN-safe, see that
@@ -681,20 +684,20 @@ pub(crate) fn run_gamemgr_finance_date_helpers_test(failure_log: &mut Option<std
 
     let mut config = std::mem::MaybeUninit::<crate::bfconfigfile::BFConfigFile>::uninit();
     let config_ptr = config.as_mut_ptr() as *const u32;
-    let kind_tag_byte: u8 = 0;
-    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.original()(config_ptr, &kind_tag_byte as *const u8) };
+    let comparator: u8 = 0;
+    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(config_ptr, &comparator as *const u8) };
     unsafe {
         ZTGAMEMGR_SET_NEW_GAME_DEFAULTS.original()(real_ptr as *const u32, config_ptr, false);
         (*reimpl_ptr).set_new_game_defaults(config_ptr, false);
     }
-    unsafe { BFCONFIGFILE_RELEASE.original()(config_ptr) };
+    unsafe { BFCONFIGFILE_RELEASE.hooked()(config_ptr) };
 
     // Dedicated, kept-alive config for the overrideNewGameDefaults comparison below - the one above
     // is released immediately after seeding set_new_game_defaults, matching the rest of this test's
     // existing pattern.
     let mut override_config = std::mem::MaybeUninit::<crate::bfconfigfile::BFConfigFile>::uninit();
     let override_config_ptr = override_config.as_mut_ptr() as *const u32;
-    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.original()(override_config_ptr, &kind_tag_byte as *const u8) };
+    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(override_config_ptr, &comparator as *const u8) };
 
     let runner_config = ProptestConfig {
         failure_persistence: Some(Box::new(NoopFailurePersistence)),
@@ -860,7 +863,7 @@ pub(crate) fn run_gamemgr_finance_date_helpers_test(failure_log: &mut Option<std
         }
     }
 
-    unsafe { BFCONFIGFILE_RELEASE.original()(override_config_ptr) };
+    unsafe { BFCONFIGFILE_RELEASE.hooked()(override_config_ptr) };
 
     if !fail_flag {
         write_success_line(failure_log, test_name);
@@ -919,15 +922,15 @@ pub(crate) fn run_gamemgr_set_new_game_defaults_is_new_game_smoke_test(failure_l
 
     let mut config = std::mem::MaybeUninit::<crate::bfconfigfile::BFConfigFile>::uninit();
     let config_ptr = config.as_mut_ptr() as *const u32;
-    let kind_tag_byte: u8 = 0;
-    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.original()(config_ptr, &kind_tag_byte as *const u8) };
+    let comparator: u8 = 0;
+    unsafe { BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(config_ptr, &comparator as *const u8) };
 
     unsafe {
         ZTGAMEMGR_SET_NEW_GAME_DEFAULTS.original()(real_ptr as *const u32, config_ptr, true);
         (*reimpl_ptr).set_new_game_defaults(config_ptr, true);
     }
 
-    unsafe { BFCONFIGFILE_RELEASE.original()(config_ptr) };
+    unsafe { BFCONFIGFILE_RELEASE.hooked()(config_ptr) };
 
     info!("{}: is_new_game=true call-through completed without crashing on both sides", test_name);
     write_success_line(failure_log, test_name);
@@ -1013,8 +1016,7 @@ pub(crate) fn run_gamemgr_start_stop_smoke_test(failure_log: &mut Option<std::fs
     fail_flag
 }
 
-/// `ZTGAMEMGR_DESTRUCT` - the migration plan's Stage 4 live test (`plans/ztgamemgr-vanilla-storage-
-/// migration-plan.md`). Builds two standalone `ZTGameMgr` instances, `start()`s both (populating a real
+/// `ZTGAMEMGR_DESTRUCT` - live test of `ZTGameMgr`'s destructor. Builds two standalone `ZTGameMgr` instances, `start()`s both (populating a real
 /// `soundscape_ptr` the same way `ZTGAMEMGR_START_STOP_SMOKE` does) and manually populates
 /// `menu_music_handler_ptr` on both with a real, zero-initialized `MenuMusicHandler` block (via
 /// `set_menu_music_handler_ptr` - `start()`/`set_new_game_defaults()` never touch this field, see that
@@ -1071,6 +1073,12 @@ pub(crate) fn run_gamemgr_destruct_test(failure_log: &mut Option<std::fs::File>)
             (*reimpl_handler).construct();
             (*real_ptr).set_menu_music_handler_ptr(real_handler as u32);
             (*reimpl_ptr).set_menu_music_handler_ptr(reimpl_handler as u32);
+        }
+
+        // `start()` builds the soundscape on Rust's heap, which the vanilla destructor below must not free.
+        unsafe {
+            let soundscape = soundscape_live_support::rehome_to_vanilla_heap((*real_ptr).soundscape_ptr());
+            (*real_ptr).set_soundscape_ptr(soundscape);
         }
 
         // Real pole: the real vanilla deleting destructor - tears down the soundscape and menu-music-

@@ -37,7 +37,7 @@ where
     /// This function will cause issues if the address or signature is not correct.
     pub unsafe fn detour(self, target: T) -> Result<GenericDetour<T>, retour::Error> {
         let detour = unsafe { GenericDetour::<T>::new(::retour::Function::from_ptr(self.address as *const ()), target) };
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "vanilla-registry"))]
         if let Ok(detour) = &detour {
             hook_registry::register(self.address, detour);
         }
@@ -63,6 +63,20 @@ where
         unsafe { ::retour::Function::from_ptr(self.address as *const ()) }
     }
 
+    /// The real vanilla function at this address in every build with the registry: the registered
+    /// trampoline, or the raw address when nothing ever hooked it. A live test's "real vanilla" side calls
+    /// this, so a release test build compares against vanilla too. [`FunctionDef::original`] stays a raw cast
+    /// in release, so production code in a test build behaves as it does when shipped.
+    ///
+    /// # Safety
+    ///
+    /// This function will cause issues if the address is not correct
+    #[cfg(any(debug_assertions, feature = "vanilla-registry"))]
+    pub unsafe fn vanilla(&self) -> T {
+        let address = hook_registry::trampoline_for(self.address).unwrap_or(self.address as usize);
+        unsafe { <T as ::retour::Function>::from_ptr(address as *const ()) }
+    }
+
     /// The function currently installed at this address - this crate's own detour body if a hook
     /// is enabled there, otherwise the real vanilla function. That is exactly what a vanilla
     /// caller invoking the address would execute, and it is byte-identical to a raw cast of
@@ -78,7 +92,7 @@ where
     }
 }
 
-/// Debug-only registry mapping hooked addresses to the trampoline retour generated for them, so
+/// Registry (debug builds, and builds with the `vanilla-registry` feature) mapping hooked addresses to the trampoline retour generated for them, so
 /// [`FunctionDef::original`] keeps returning the real vanilla function in every hook state instead
 /// of silently re-entering the detour. Entries are written once, from `FunctionDef::detour` (the
 /// sole construction path for a `GenericDetour` in this workspace), and the trampoline is built by
@@ -86,23 +100,20 @@ where
 /// lifetime (each one is a macro-generated `static LazyLock`) - so a registered entry is always
 /// dereferenceable.
 ///
-/// Lock-free: registration scans for a free slot, lookups scan all slots. Overflow fails open (the
-/// address stays unregistered and `original()` falls back to a raw cast) and bumps
-/// [`registry_overflow_count`], which the live reimplementation battery asserts is zero.
-#[cfg(debug_assertions)]
+/// Lock-free open-addressing hash table keyed by address, so a lookup is a few probes however many addresses are
+/// hooked (production code calls `original()` per tile and per entity). Slots are never emptied, so a probe that
+/// reaches an empty slot proves the address is not registered. Overflow fails open (the address stays unregistered and
+/// `original()` falls back to a raw cast) and bumps [`registry_overflow_count`], which the live reimplementation
+/// battery asserts is zero.
+#[cfg(any(debug_assertions, feature = "vanilla-registry"))]
 mod hook_registry {
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
     use retour::GenericDetour;
 
-    /// Sized from an audit of the workspace: 172 `#[detour]` sites, ~166 installable
-    /// simultaneously with the `experimental` feature set (the remainder are test-only and never
-    /// co-install with them) at the time this was first sized to 256. The codebase has since grown
-    /// past 350 `#[detour]` sites in total and exhausted that headroom (confirmed live: adding 4 more
-    /// simultaneously-installed detours pushed 3 unrelated, earlier-registered addresses into
-    /// overflow) - bumped to 512 for fresh headroom; a debug-only `AtomicU64` array, so the added
-    /// memory cost is negligible. Bumped again to 1024 once the audit counted ~600 installed detours.
-    const CAPACITY: usize = 1024;
+    /// A power of two, kept at several times the number of hooked addresses (about 2300 at the time of writing) so
+    /// probe sequences stay short. Each slot is 8 bytes.
+    const CAPACITY: usize = 8192;
 
     /// Each slot packs `(address: u32) << 32 | (trampoline as u32)`; `0` = empty (trampolines are
     /// never null). 32-bit pointers only - this crate is i686-only (the `thiscall` ABI it detours
@@ -111,17 +122,22 @@ mod hook_registry {
 
     static OVERFLOW_COUNT: AtomicUsize = AtomicUsize::new(0);
 
-    /// Idempotent: re-registering an address (mutually-exclusive feature-gated modules can
-    /// generate detours for one shared address) overwrites the previous entry, last writer wins.
+    fn first_slot(address: u32) -> usize {
+        (address.wrapping_mul(0x9E37_79B1) >> (32 - CAPACITY.trailing_zeros())) as usize
+    }
+
+    /// The first registration of an address wins: its trampoline was built from the unpatched bytes, while a later
+    /// detour stacked on the same address has a trampoline that runs the one below it.
     pub(super) fn register<T: retour::Function>(address: u32, detour: &GenericDetour<T>) {
         let trampoline = detour.trampoline() as *const () as usize;
         let entry = ((address as u64) << 32) | trampoline as u64;
-        for slot in SLOTS.iter() {
+        let first = first_slot(address);
+        for step in 0..CAPACITY {
+            let slot = &SLOTS[(first + step) % CAPACITY];
             match slot.compare_exchange(0, entry, Ordering::AcqRel, Ordering::Acquire) {
                 Ok(_) => return,
                 Err(current) => {
                     if (current >> 32) as u32 == address {
-                        slot.store(entry, Ordering::Release);
                         return;
                     }
                 }
@@ -131,10 +147,13 @@ mod hook_registry {
     }
 
     pub(super) fn trampoline_for(address: u32) -> Option<usize> {
-        let prefix = (address as u64) << 32;
-        for slot in SLOTS.iter() {
-            let current = slot.load(Ordering::Acquire);
-            if (current & !0xffff_ffff) == prefix {
+        let first = first_slot(address);
+        for step in 0..CAPACITY {
+            let current = SLOTS[(first + step) % CAPACITY].load(Ordering::Acquire);
+            if current == 0 {
+                return None;
+            }
+            if (current >> 32) as u32 == address {
                 return Some((current & 0xffff_ffff) as usize);
             }
         }
@@ -147,9 +166,9 @@ mod hook_registry {
 }
 
 /// The trampoline registered for `address` by [`FunctionDef::detour`], or `None` if no detour has
-/// been constructed for it (debug builds only - the registry does not exist in release). Returned
+/// been constructed for it (only in builds that have the registry). Returned
 /// as a raw pointer value; transmute it back to `FunctionDef`'s function type to call.
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "vanilla-registry"))]
 pub fn trampoline_for(address: u32) -> Option<usize> {
     hook_registry::trampoline_for(address)
 }
@@ -157,8 +176,8 @@ pub fn trampoline_for(address: u32) -> Option<usize> {
 /// Number of addresses that failed to register because [`hook_registry`]'s fixed slot array was
 /// full. Zero is the invariant the live reimplementation battery asserts; nonzero means
 /// [`FunctionDef::original`] silently degrades to a raw cast for the unregistered addresses
-/// (debug builds only - the registry does not exist in release).
-#[cfg(debug_assertions)]
+/// (only in builds that have the registry).
+#[cfg(any(debug_assertions, feature = "vanilla-registry"))]
 pub fn registry_overflow_count() -> usize {
     hook_registry::registry_overflow_count()
 }

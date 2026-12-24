@@ -1,5 +1,3 @@
-use openzt_detour::generated::{bfworldmgr::GET_TYPE, ztshow::ABORT_SHOW};
-
 use crate::{
     globals::globals,
     util::{get_from_memory, save_to_memory},
@@ -31,8 +29,7 @@ pub fn get_scheduled_show_script(this: u32) -> u16 {
 
 pub fn get_scheduled_show_keeper_type(this: u32) -> u32 {
     let unit_type_id = scheduled_unit_type_id(this);
-    let world = globals().ztworldmgr_ptr() as *const u32;
-    let type_ptr = unsafe { GET_TYPE.original()(world, unit_type_id as i32) } as u32;
+    let type_ptr = super::super::events::get_type(globals().ztworldmgr_ptr() as u32, unit_type_id);
     if type_ptr != 0 && unsafe { super::super::show::type_check(type_ptr, super::super::show::RVA_ANIMAL_TYPE_CHECK) } {
         0x2550
     } else {
@@ -64,7 +61,7 @@ pub fn set_show_frequency(this: u32, frequency: i32) {
     save_to_memory(this + 0x68, frequency);
     recalculate_schedule(this, false);
     if get_from_memory::<i32>(this + 0x68) == -1 && !is_started(this) {
-        unsafe { ABORT_SHOW.original()((this + 0x4) as *const u32) };
+        crate::ztshow::abort_show(this + 0x4);
     }
 }
 

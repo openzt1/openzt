@@ -62,7 +62,11 @@ pub mod systemtime;
 /// Basic 2D and 3D geometry types and directions.
 pub mod geom;
 
-/// Vanilla MSVC std::vector layout compatibility types.
+/// Vanilla MSVC container layouts: `std::deque` iterators, `std::list` nodes and freelists, the red-black tree behind
+/// `std::map`/`std::set`, and the 3-word `std::vector` header.
+pub mod msvc_deque;
+pub mod vanilla_list;
+pub mod vanilla_pool;
 pub mod vanilla_rbtree;
 pub mod vanilla_vector;
 
@@ -77,6 +81,12 @@ mod bfentitytype;
 /// BFConfigFile is the vanilla base class for anything that loads itself from a .cfg-style INI
 /// block (e.g. the ZTResearch* classes); this module models its raw memory layout.
 mod bfconfigfile;
+/// bfinifile module reimplements BFIniFile, the reader and writer of the game's zoo.ini settings.
+mod bfinifile;
+/// bfinternat module reimplements vanilla's currency text functions.
+mod bfinternat;
+/// bfcategory module reimplements the vanilla BFCategory id-to-value map.
+mod bfcategory;
 
 /// ztgame module has commands to interact with the live zoo stats such as cash, num animals, species, guests, etc. via the vanilla ZTGameMgr class, and MenuMusicHandler.
 mod ztgame;
@@ -84,8 +94,10 @@ pub(crate) use ztgame as ztgamemgr;
 #[allow(unused_imports)]
 pub(crate) use ztgame::menu_music_handler as ztgamemgr_menumusichandler;
 
-/// zoostatus module - vanilla ZooStatus reimplementation, see
-/// openzt/plans/zoostatus-implementation-plan.md. ZooStatus is the finance/rating tracker ZTGameMgr
+/// ztgameopts module - `ZTUI::gameopts` reimplementation (`startNewGame` / `0x004ca15d`).
+mod ztgameopts;
+
+/// zoostatus module - vanilla ZooStatus reimplementation. ZooStatus is the finance/rating tracker ZTGameMgr
 /// embeds inline at its own +0x10; ztgamemgr.rs's per-method call sites call the reimplemented
 /// `impl ZooStatus` methods directly since both stay vanilla-layout-compatible in the same memory
 /// block. Stage 8 adds this module's own address-level detours (`zoostatus::init()` below).
@@ -119,6 +131,9 @@ mod ztmegatilemgr;
 /// zoo-achievement awards and the award.cfg catalogue.
 mod ztawardmgr;
 
+/// ztscenario module has the scenario goal engine: `ZTScenarioSimpleGoal`'s goal evaluation.
+mod ztscenario;
+
 /// ztaimgr module has the vanilla ZTAIMgr/BFAIMgr AI manager's leaf vtable methods (random-walk extents,
 /// move-speed classifiers, constant parameter lookup, entity removal).
 mod ztaimgr;
@@ -142,6 +157,7 @@ pub(crate) use ztshow::ui as ztshowui;
 /// bfevent module reimplements the `BFEvent` record (constructor/init/load/save) that `ZTShowInfo`'s and
 /// `BFEventMgr`'s event vectors hold by value.
 mod bfevent;
+mod bfeventmgr;
 
 /// owned_strings module holds the Rust-owned buffers behind vanilla-layout strings and `vector<string>`s that the
 /// behavior-set code keeps (`BFFunctionCall`, `BFBehaviorSet`), freeing vanilla-built ones through vanilla's allocator.
@@ -158,23 +174,209 @@ mod bfbehaviorset;
 /// bfentity module reimplements `BFEntity`'s constructor, the base of every entity class.
 mod bfentity;
 
+/// ztscenery module reimplements `ZTScenery`, the base of buildings, fences, food, paths and rubble.
+mod ztscenery;
+/// ztfence module reimplements `ZTFence`, the `ZTScenery` subclass behind fences and gates.
+mod ztfence;
+
+/// zttankwall module reimplements `ZTTankWall`, the `ZTFence` subclass behind tank exhibit walls and gates.
+mod zttankwall;
+
+/// bfoverlay module reimplements `BFOverlay`, the `BFEntity` subclass for map overlays.
+mod bfoverlay;
+
+/// ztambient module reimplements `ZTAmbient`, the drifting ambient overlay (clouds, birds) with its shadow and sounds.
+mod ztambient;
+
+/// ztfood module reimplements `ZTFood`, the food pile scenery class.
+mod ztfood;
+
+/// ztrubble module reimplements `ZTRubble`, the rubble scenery class.
+mod ztrubble;
+
+/// ztpath module reimplements `ZTPath`, the walkable path scenery class.
+mod ztpath;
+
+/// zttankfilter module reimplements `ZTTankFilter`, the scenery class that cleans a tank's water.
+mod zttankfilter;
+
+/// leaf_queries module reimplements small read-only vanilla functions (`ZTMapView::isUndoing`, `BFApp::getInstalledExpansion`, ...).
+mod leaf_queries;
+
+/// ui_leaves module reimplements small vanilla UI functions (element flags, list box items, global UI triggers).
+mod ui_leaves;
+
+/// std_containers module reimplements the `std::string` operations and the `std::list<T>` operations vanilla shares across its list classes.
+mod std_containers;
+
+/// std_sort module reimplements the `std::sort` instantiation vanilla shares across its pointer sorts.
+mod std_sort;
+
+/// std_vectors module reimplements the `std::vector<T>` operations vanilla shares across its classes.
+mod std_vectors;
+
+/// std_trees module reimplements the `std::map`/`std::set` constructors, clears, destructors, inserts and assignment vanilla shares by node size.
+mod std_trees;
+
+/// game_rand module reimplements the game's `rand`.
+mod game_rand;
+
+/// bfmap module reimplements `BFMap`'s movement rules: `getCollision`, `validateNotBlocked` and `validate`.
+mod bfmap;
+
+/// bftile module reimplements `BFTile`'s edge and unit writers and the screen-rectangle helpers beneath them.
+mod bftile;
+
+/// bfterrainimage module reimplements `BFTerrainImage::computeImageSize`.
+mod bfterrainimage;
+
+/// bfpathfinder module reimplements `BFPathFinder`'s cost, estimate and validity callbacks and `getPenultimatePos`.
+mod bfpathfinder;
+
+/// bfgoal module reimplements `BFCogGoal` and holds the layout of `BFGoal`.
+mod bfgoal;
+
 /// bfunit module reimplements `BFUnit::getMoveAnimSpeed`.
 mod bfunit;
+
+/// bfunittype module holds the `BFUnitType` handle and field offsets, the type/factory class for `BFUnit`.
+mod bfunittype;
+
 /// gxmixer module reimplements `GXMixer`'s read-side methods.
 mod gxmixer;
 
+/// gxlleanim module reimplements the `GXLLEAnim` and `GXLLEAnimSet` teardown.
+mod gxlleanim;
+
+/// dx8sound module reimplements `DX8Sound`'s constructor.
+mod dx8sound;
+/// sound module reimplements the `SNDSound` handle, the sound manager's small methods and `SoundGroup::play`.
+mod sound;
+/// type_setters module reimplements the functions that change every matching entity type: the research effects.
+mod type_setters;
+/// ztcheat module reimplements vanilla's cheats (`ZTCheat`).
+mod ztcheat;
+mod ztvisibility;
+#[cfg(feature = "perf-stats")]
+mod perf_stats;
+
+/// ztanimal module reimplements the vanilla ZTAnimal zoo animal entity in place over vanilla memory.
+mod ztanimal;
+mod ztapp;
+mod bfuimgr;
+mod ztui_panels;
+/// ztanimaltype module reimplements the animal entity-type class (`ZTAnimalType`) in place over vanilla memory.
+mod ztanimaltype;
+/// ztscenerytype module reimplements the scenery and building entity-type classes (`ZTSceneryType`, `ZTBuildingType`) in place over vanilla memory.
+mod ztscenerytype;
+/// ztscenerytype_config module reimplements the scenery family's small config loaders (global loaders, `pushSatisfier`, the scenery/food/rubble/path `loadCharacteristics_noargs`).
+mod ztscenerytype_config;
+/// ztbuildingtype_config module reimplements `ZTBuildingType`'s large config loaders (`loadCharacteristics_noargs`, `loadColorRepInfo`).
+mod ztbuildingtype_config;
+/// ztanimaltype_config module reimplements `ZTAnimalType`'s seven config and resource loaders.
+mod ztanimaltype_config;
+/// ztstafftype_config module reimplements the config loaders of `ZTStaffType` and its keeper, maintenance, guide and helicopter subclasses.
+mod ztstafftype_config;
+/// ztguesttype_config module reimplements `ZTGuestType`'s seven config and resource loaders.
+mod ztguesttype_config;
+/// type_members module reimplements the twelve entity-type `loadTypeMembers` boot loaders.
+mod type_members;
+/// ztitem module reimplements `ZTItem`'s type loader, characteristic loader, and global item registry lookups.
+mod ztitem;
+/// bfoverlaytype module reimplements the overlay and ambient entity-type classes (`BFOverlayType`, `ZTAmbientType`) in place over vanilla memory.
+mod bfoverlaytype;
+/// ztscenerysubtypes module reimplements the fence, path, food, tank wall, tank filter and rubble entity-type classes in place over vanilla memory.
+mod ztscenerysubtypes;
 /// ztguest module reimplements ZTGuest's three megatile-reading methods (fCrowdDensityMegatile/
 /// fEstheticBonusMegatile/fStinkyMegatile) - closes the last vanilla read path into ZTMegatileMgr's grid.
 mod ztguest;
 
+/// ztguide module reimplements the vanilla ZTGuide staff entity in place over vanilla memory.
+mod ztguide;
+/// ztbuilding module reimplements the vanilla ZTBuilding building entity in place over vanilla memory.
+mod ztbuilding;
+
+/// ztkeeper module reimplements the vanilla ZTKeeper staff entity in place over vanilla memory.
+mod ztkeeper;
+/// ztstaff module reimplements the vanilla ZTStaff base class (assigned-habitat list, leaf getters) in place over vanilla memory.
+mod ztstaff;
+/// ztunit module reimplements the vanilla ZTUnit base class (getters, animation, lifecycle, goals, movement, satisfiers,
+/// buildings, shows and messages) in place over vanilla memory.
+mod ztunit;
+/// ztunittype module reimplements the vanilla ZTUnitType entity-type class (readers and class tests so far) in place over vanilla memory.
+mod ztunittype;
+/// ztunittypes module covers the guest and staff entity-type classes (`ZTGuestType`, `ZTStaffType` and its keeper,
+/// maintenance, guide and helicopter subclasses); nothing is detoured yet.
+mod ztunittypes;
+/// ztmaint module reimplements the vanilla ZTMaint staff entity (and the ZTMaintTaskPool helpers) in place over vanilla memory.
+mod ztmaint;
+/// zthelicopter module reimplements the vanilla ZTHelicopter rescue helicopter (a ZTStaff subclass) in place over vanilla memory.
+mod zthelicopter;
+/// ztgoalheli module reimplements the vanilla ZTGoalHeli* goal classes (the rescue helicopter's goals) in place over vanilla memory.
+mod ztgoalheli;
+/// ztgoalbuilding module reimplements the vanilla ZTGoalBuilding* doing goals (Building, Do, Enter, Exit) in place over vanilla memory.
+mod ztgoalbuilding;
+/// ztgoalbuildingtravel module reimplements the vanilla building-travel goals (BuildingEntrance, BuildingReturn, TargetBuilding) in place over vanilla memory.
+mod ztgoalbuildingtravel;
+/// ztgoalladder module reimplements the vanilla ladder sub-goals (LadderBaseInside, LadderBaseOutside,
+/// LadderDownInside, LadderDownOutside, LadderUpInside, LadderUpOutside) in place over vanilla memory.
+mod ztgoalladder;
+/// ztgoaltank module reimplements the vanilla tank-door main goals (TankEnter, TankExit) in place over vanilla memory.
+mod ztgoaltank;
+/// ztgoalscenery module reimplements the vanilla scenery-gawking main goals (Scenery, SceneryDo) in place over vanilla memory.
+mod ztgoalscenery;
+/// ztgoalwater module reimplements the vanilla water main goals (SurfaceBreath, WaterDrown, WaterRecover) in place over vanilla memory.
+mod ztgoalwater;
+/// ztgoaleat module reimplements the vanilla eating and drinking main goals (Eat, EatStanding, EatingStanding, DrinkWater) in place over vanilla memory.
+mod ztgoaleat;
+/// ztgoalchase module reimplements the vanilla chasing and avoidance goals (Chase, ChaseAnimal, Avoid) in place over vanilla memory.
+mod ztgoalchase;
+/// ztgoalpreattack module reimplements the vanilla animal preattack/defense sub-goal (ZTGoalPreattack) in place over vanilla memory.
+mod ztgoalpreattack;
+/// ztgoalsick module reimplements the vanilla guest-sickness main goal (ZTGoalSick) in place over vanilla memory.
+mod ztgoalsick;
+/// ztgoalgawk module reimplements the vanilla guest exhibit-gawking main goal (ZTGoalGawk) in place over vanilla memory.
+mod ztgoalgawk;
+/// ztgoalguest module reimplements the vanilla guest viewing & leaving main goals (ZTGoalGuestHabitat, ZTGoalGuestVA, ZTGoalLeave) in place over vanilla memory.
+mod ztgoalguest;
+/// ztgoalguide module reimplements the vanilla tour guide viewing-area & duties main goals (ZTGoalGuideVA, ZTGoalGuideDuties) in place over vanilla memory.
+mod ztgoalguide;
+/// ztgoalshow module reimplements the vanilla marine-show goals (ZTGoalGoToShow, ZTGoalReturnFromShow, ZTGoalConductShow, ZTGoalTrickFood) in place over vanilla memory.
+mod ztgoalshow;
+/// ztgoalotherfood module reimplements ZTGoalOtherFood in place over vanilla memory.
+mod ztgoalotherfood;
+/// ztgoalsite module reimplements ZTGoalSite in place over vanilla memory.
+mod ztgoalsite;
+/// ztgoallitter module reimplements the vanilla guest-litter & maintenance sub-goals (ZTGoalZooDoo, ZTGoalBagDoo, ZTGoalTrashCan) in place over vanilla memory.
+mod ztgoallitter;
+
+/// ztgoalhabitat module reimplements the vanilla keeper habitat goals (ZTGoalHabitatDuties, ZTGoalKeeperHabitat) in place over vanilla memory.
+mod ztgoalhabitat;
+/// ztgoalkeeperfood module reimplements the vanilla keeper food goals (ZTGoalKeeperFood, ZTGoalPutFood, ZTGoalPuttingFood) in place over vanilla memory.
+mod ztgoalkeeperfood;
+
+/// ztgoalkeepercare module reimplements the vanilla keeper health and dirt goals (ZTGoalHealAnimal, ZTGoalHealingAnimal, ZTGoalCleanDirt, ZTGoalCleaningDirt) in place over vanilla memory.
+mod ztgoalkeepercare;
+
+/// ztgoalrescue module reimplements the vanilla rescue goals (ZTGoalCaptureAnimal, ZTGoalTranqAnimal, ZTGoalRetrieveAnimal) in place over vanilla memory.
+mod ztgoalrescue;
+
+/// ztgoalmaint module reimplements the vanilla trash and maintenance goals (ZTGoalMaintDuties, ZTGoalTrashPile, ZTGoalSweepTrash, ZTGoalEmptyTrash) in place over vanilla memory.
+mod ztgoalmaint;
+
+/// ztgoalfence module reimplements the vanilla fence repair goals (ZTGoalGoToFence, ZTGoalFixFence) in place over vanilla memory.
+mod ztgoalfence;
+
+/// ztgoaltankupkeep module reimplements the vanilla tank upkeep goals (ZTGoalCleanTank, ZTGoalCleaningTank, ZTGoalGoToFilter, ZTGoalFixFilter) in place over vanilla memory.
+mod ztgoaltankupkeep;
+
 /// ztsoundscape module reimplements the vanilla ZTSoundscape crowd/world ambient-audio crossfade
-/// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours; see
-/// openzt/plans/ztsoundscape-implementation-plan.md).
+/// class (structs + constructor + init + update, plus the CONSTRUCTOR/INIT/UPDATE detours).
 mod ztsoundscape;
 
 /// ambients module reimplements the vanilla Ambients/AmbientsGroup classes ZTSoundscape (and,
 /// independently, ZTViewingArea/ZTHabitat) own - structs + constructor + destructor + play, plus the
-/// CONSTRUCTOR/PLAY/DESTRUCTOR detours; see openzt/plans/ztsoundscape-ambients-full-port-plan.md.
+/// CONSTRUCTOR/PLAY/DESTRUCTOR detours.
 mod ambients;
 
 mod experimental;
@@ -202,9 +404,14 @@ mod mods;
 /// Common structs like ZTString are also defined here
 mod util;
 
+/// Tracks which pointers a class's Rust `create` detour allocated, so its destructor detours free only those through `Box`.
+mod alloc_registry;
+
 /// A shared, vanilla-allocator-owned `std::string` helper for class-reimplementation modules that need
 /// to build temporary vanilla string arguments or receive one via the RVO convention.
 mod vanilla_string;
+/// pool_vec is a scope guard that returns a vanilla pool vector's buffer to `PoolAlloc`.
+mod pool_vec;
 
 /// Loads settings from the zoo.ini file and commands/functions for reading and writing settings during runtime
 mod settings;
@@ -215,6 +422,10 @@ pub mod scripting;
 /// RPC server for testing OpenZT functionality
 #[cfg(feature = "reimplementation-tests")]
 pub mod reimplementation_tests;
+
+/// Runtime enable/disable switches for every `#[detour_mod]` detour and per-section switches for large ported loaders, used by live
+/// tests to run vanilla's body for a set of ports. Always compiled so the section check costs nothing outside the live-test build.
+mod detour_toggles;
 
 /// Integration tests that run via detours in live game (for CI)
 #[cfg(feature = "integration-tests")]
@@ -271,6 +482,8 @@ mod zoo_init {
         bugfix::init();
         version::init();
         ztui::init();
+        bfuimgr::init();
+        ztui_panels::init();
         ztworldmgr::init();
         bfentitytype::init();
         settings::init();
@@ -297,17 +510,100 @@ mod zoo_init {
             ztthoughtmgr::init();
             ztmegatilemgr::init();
             ztawardmgr::init();
+            ztscenario::init();
             ztaimgr::init();
             bfevent::init();
+            bfeventmgr::init_detours();
             bfscriptmgr::init();
             bfbehaviorset::init();
             bfentity::init();
+            bfentitytype::init_detours();
+            ztscenery::init();
+            ztfence::init();
+            zttankwall::init();
+            bfoverlay::init();
+            ztambient::init();
+            ztfood::init();
+            ztrubble::init();
+            ztpath::init();
+            zttankfilter::init();
+            bfmap::init();
+            bftile::init();
+            bfterrainimage::init();
+            leaf_queries::init();
+            ui_leaves::init();
+            bfcategory::init();
+            bfconfigfile::init();
+            bfinifile::init();
+            bfinternat::init();
+            std_containers::init();
+            std_vectors::init();
+            std_sort::init();
+            std_trees::init();
+            msvc_deque::init();
+            game_rand::init();
+            bfpathfinder::init();
+            bfgoal::init();
             bfunit::init();
+            bfunittype::init();
             gxmixer::init();
+            gxlleanim::init();
+            dx8sound::init();
+            sound::init();
+            type_setters::init();
+            ztcheat::init();
+            ztvisibility::init();
             ztshow::init();
             ztguest::init();
             ambients::init();
             ztsoundscape::init();
+            ztunit::init();
+            ztunittype::init();
+            ztunittypes::init();
+            ztstaff::init();
+            ztbuilding::init();
+            ztkeeper::init();
+            ztmaint::init();
+            ztgameopts::init();
+            zthelicopter::init();
+            ztgoalheli::init();
+            ztgoalbuilding::init();
+            ztgoalbuildingtravel::init();
+            ztgoalladder::init();
+            ztgoaltank::init();
+            ztgoalscenery::init();
+            ztgoalwater::init();
+            ztgoaleat::init();
+            ztgoalchase::init();
+            ztgoalpreattack::init();
+            ztgoalsick::init();
+            ztgoalgawk::init();
+            ztgoalguest::init();
+            ztgoalguide::init();
+            ztgoalshow::init();
+            ztgoalotherfood::init();
+            ztgoalsite::init();
+            ztgoallitter::init();
+            ztgoalhabitat::init();
+            ztgoalkeeperfood::init();
+            ztgoalkeepercare::init();
+            ztgoalrescue::init();
+            ztgoalmaint::init();
+            ztgoalfence::init();
+            ztgoaltankupkeep::init();
+            ztguide::init();
+            ztanimal::init();
+            ztanimaltype::init();
+            ztscenerytype::init();
+            ztscenerytype_config::init();
+            ztbuildingtype_config::init();
+            ztanimaltype_config::init();
+            ztstafftype_config::init();
+            ztguesttype_config::init();
+            type_members::init();
+            ztitem::init();
+            bfoverlaytype::init();
+            ztscenerysubtypes::init();
         }
         unsafe { LOAD_LANG_DLLS_DETOUR.call(this) }
     }

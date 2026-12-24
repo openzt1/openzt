@@ -1,9 +1,11 @@
-//! `GXMixer`'s read-side methods and playback: `getAnimSet` (`0x4010e7`), `setSet` (`0x40165f`), `setTime`
-//! (`0x4340e1`), `getAnim` (`0x411fed`), `update` (`0x40e214`), `totalClear` (`0x40df80`) and `clearAll`
-//! (`0x4b1e62`).
+//! `GXMixer`'s construction, read-side methods and playback: the constructor (`0x40e420`), `getAnimSet` (`0x4010e7`),
+//! `setSet` (`0x40165f`), `setTime` (`0x4340e1`), `getAnim` (`0x411fed`), `getTotalTime` (`0x412096`), `update`
+//! (`0x40e214`), `setBase` (`0x40de33`), `setPlaying` (`0x40dd08`), `advanceSet` (`0x4074de`), `totalClear` (`0x40df80`)
+//! and `clearAll` (`0x4b1e62`), and the `GXMixerLink` constructor (`0x40de05`) and destructor (`0x4016c7`). The outlined
+//! tails `0x0040e0fc` (of `setBase`) and `0x00422b13` (of `advanceSet`) are part of those ports.
 //!
 //! The mixer is shared by `BFEntity` and about a dozen un-ported UI and map classes that build and destroy it with
-//! inlined vanilla code (see `plans/gxmixer-scoping-plan.md`), so its layout and every internal buffer stay vanilla's
+//! inlined vanilla code, so its layout and every internal buffer stay vanilla's
 //! (style 1): these methods read and write the mixer in place and allocate nothing.
 //!
 //! ## Layout used here
@@ -15,27 +17,32 @@
 //! - A `GXLLEAnim` keeps the begin/end of a frame array at `+0x08`/`+0x0c`, a data record pointer at `+0x14` (its
 //!   words at `+0x04`, `+0x08`, `+0x0c` are non-null once loaded; `+0x08` is the animation's name, `+0x10` its size)
 //!   and a count byte at `+0x18`.
-//! - `+0x0c`/`+0x10` is a second array of 12-byte `{anim, sound, flag}` link entries (`GXMixerLink`s; the first word's
-//!   `+0x20` is a reference count). `+0x18` is a `deque<GXMixerChain>`. `+0x61` is the "finished" byte, `+0x62` "the
-//!   links changed" and `+0x63` "hold the last frame".
+//! - Both entry arrays are `vector<GXMixerLink>`s of 12-byte `{anim, sound, flag}` links (the `anim` is the animation
+//!   set above; its `+0x20` is a reference count and `+0x1c` a last-used stamp): `+0x00` is what is playing and `+0x0c`
+//!   the base that plays when the queue is empty.
+//! - `+0x18` is a `deque<GXMixerChain>` (each chain a `vector<GXMixerLink>`). `+0x60` is set when the playing links are
+//!   replaced, `+0x61` is the "finished" byte, `+0x62` "the links changed" and `+0x63` "hold the last frame".
 //!
-//! Vanilla helpers the port still calls: `GXMixer::advanceSet` (`0x4074de`) and `getTotalTime` (`0x412096`), the
-//! deque clear (`0x41bf8f`), `setPlaying` (`0x40dd08`) and the entry's chain object's virtual `+0x24`. Ghidra labels
-//! them `ZTScenarioTimer::meth_0x4074de`, `FUN_00412096`, `ZTScenarioTimer::meth_0x40dd08` and
-//! `cls_0x41bf8f::meth_0x41bf8f`; the macOS binary calls them `advanceSet`, `getTotalTime`, `setPlaying` and the
-//! deque's `clear`. (The `FUN_005ef450` in Ghidra's `update` is the shared acquire block, not a call.)
+//! Vanilla is still called for `GXLLEAnim::acquire` and the entry's chain object's virtual `+0x24`. (The `FUN_005ef450`
+//! in Ghidra's `update` is the shared acquire block, not a call.)
 
+use crate::util::function_at;
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
     gxlleanim::ACQUIRE as GXLLEANIM_ACQUIRE,
-    gxmixer::{CLEAR_ALL, GET_ANIM, GET_ANIM_SET, SET_SET, SET_TIME, TOTAL_CLEAR, UPDATE},
+    gxmixer::{
+        ADVANCE_SET, CLEAR_ALL, CONSTRUCTOR, GET_ANIM, GET_ANIM_SET, GET_CURRENT_FRAME, GET_TOTAL_TIME, SET_BASE_0, SET_PLAYING, SET_SET, SET_TIME, TOTAL_CLEAR, UPDATE,
+    },
+    gxmixerlink::{CONSTRUCTOR as LINK_CONSTRUCTOR, DESTRUCTOR as LINK_DESTRUCTOR},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
     globals::get_module_base,
+    msvc_deque::{self, MsvcDeque, MIXER_QUEUE_BLOCK_BYTES},
+    std_vectors::{mixer_link_release, mixer_links_assign, mixer_links_destroy, MIXER_LINK_SIZE},
     util::{get_from_memory, save_to_memory},
 };
 
@@ -65,6 +72,7 @@ const DATA_SIZE: u32 = 0x10;
 /// `GLOBAL_BFAnimCache`'s cell and the running size total at `+0xc` of the cache it points to.
 const RVA_ANIM_CACHE: u32 = 0x0023_8044;
 const CACHE_TOTAL: u32 = 0x0c;
+const CACHE_CLOCK: u32 = 0x20;
 
 /// Signed 32-bit element count between two pointers, reinterpreted as the unsigned bound vanilla compares
 /// indices against.
@@ -102,7 +110,7 @@ pub(crate) fn set_set(mixer: u32, anim_index: u32, flag: u8) {
     }
 }
 
-/// What the playback code needs from vanilla, so the state machine can run over fake mixers.
+/// What the playback code reaches beyond the mixer's words, so the state machine can run over fake mixers.
 pub(crate) trait MixerOps {
     /// `GXLLEAnim::acquire(anim, name)`.
     fn acquire(&mut self, anim: u32, name: u32);
@@ -116,26 +124,28 @@ pub(crate) trait MixerOps {
     fn release_chain(&mut self, chain: u32, argument: u32);
 }
 
-/// The vanilla implementations.
-pub(crate) struct VanillaOps;
+/// The running game.
+pub(crate) struct LiveOps;
 
-const ADVANCE_SET: u32 = 0x0040_74de;
-const GET_TOTAL_TIME: u32 = 0x0041_2096;
-const SET_PLAYING: u32 = 0x0040_dd08;
-const DEQUE_CLEAR: u32 = 0x0041_bf8f;
 const CHAIN_RELEASE_SLOT: u32 = 0x24;
 const MIXER_DEQUE: u32 = 0x18;
 const MIXER_LINKS_A: u32 = 0x00;
 const MIXER_LINKS_B: u32 = 0x0c;
 const MIXER_CHAIN_ARG: u32 = 0x40;
+const MIXER_REPLACED: u32 = 0x60;
 const MIXER_FINISHED: u32 = 0x61;
 const MIXER_LINKS_CHANGED: u32 = 0x62;
 const MIXER_HOLD_LAST: u32 = 0x63;
 const DEQUE_CURSOR: u32 = 0x28;
 const DEQUE_FIRST: u32 = 0x18;
 const LINK_REFCOUNT: u32 = 0x20;
+const LINK_STAMP: u32 = 0x1c;
+/// The constructor clears up to the deque's block table size, then the playback state; `setSet`'s byte at `+0x64` is
+/// left as it is.
+const DEQUE_MAP_END: u32 = 0x40;
+const STATE_END: u32 = 0x60;
 
-impl MixerOps for VanillaOps {
+impl MixerOps for LiveOps {
     fn acquire(&mut self, anim: u32, name: u32) {
         unsafe { GXLLEANIM_ACQUIRE.original()(anim as *const u32, name as *const i8) };
     }
@@ -145,16 +155,16 @@ impl MixerOps for VanillaOps {
     }
 
     fn advance_set(&mut self, mixer: u32) {
-        unsafe { std::mem::transmute::<u32, unsafe extern "thiscall" fn(u32)>(ADVANCE_SET)(mixer) };
+        advance_set(mixer);
     }
 
     fn total_time(&mut self, mixer: u32) -> u32 {
-        unsafe { std::mem::transmute::<u32, unsafe extern "thiscall" fn(u32) -> u32>(GET_TOTAL_TIME)(mixer) }
+        unsafe { get_total_time(mixer) }
     }
 
     fn release_chain(&mut self, chain: u32, argument: u32) {
         let target = get_from_memory::<u32>(get_from_memory::<u32>(chain) + CHAIN_RELEASE_SLOT);
-        unsafe { std::mem::transmute::<u32, unsafe extern "thiscall" fn(u32, u32)>(target)(chain, argument) };
+        unsafe { function_at::<unsafe extern "thiscall" fn(u32, u32)>(target)(chain, argument) };
     }
 }
 
@@ -209,15 +219,15 @@ pub(crate) fn get_anim_with(mixer: u32, ops: &mut impl MixerOps) -> u32 {
 }
 
 pub(crate) unsafe fn get_anim(mixer: u32) -> u32 {
-    get_anim_with(mixer, &mut VanillaOps)
+    get_anim_with(mixer, &mut LiveOps)
 }
 
-/// Whether the two link arrays (`+0x00` and `+0x0c`) still differ: a different count, or any entry whose first two
-/// words or flag byte differ.
-fn links_differ(mixer: u32) -> bool {
-    let (a, b) = (word(mixer + MIXER_LINKS_A), word(mixer + MIXER_LINKS_B));
-    let count = element_count(a, word(mixer + MIXER_LINKS_A + 4), SET_ENTRY_SIZE);
-    if count != element_count(b, word(mixer + MIXER_LINKS_B + 4), SET_ENTRY_SIZE) {
+/// Whether the link arrays at `first` and `second` differ: a different count, or any entry whose first two words or
+/// flag byte differ.
+fn links_differ(first: u32, second: u32) -> bool {
+    let (a, b) = (word(first), word(second));
+    let count = element_count(a, word(first + 4), SET_ENTRY_SIZE);
+    if count != element_count(b, word(second + 4), SET_ENTRY_SIZE) {
         return true;
     }
     (0..count).any(|index| {
@@ -233,7 +243,7 @@ pub(crate) fn update_with(ops: &mut impl MixerOps, mixer: u32, step: u32, stop_a
     if get_from_memory::<u8>(mixer + MIXER_FINISHED) != 0 {
         return;
     }
-    if get_from_memory::<u8>(mixer + MIXER_LINKS_CHANGED) != 0 && (word(mixer + DEQUE_CURSOR) != word(mixer + DEQUE_FIRST) || links_differ(mixer)) {
+    if get_from_memory::<u8>(mixer + MIXER_LINKS_CHANGED) != 0 && (word(mixer + DEQUE_CURSOR) != word(mixer + DEQUE_FIRST) || links_differ(mixer + MIXER_LINKS_A, mixer + MIXER_LINKS_B)) {
         save_to_memory(mixer + MIXER_LINKS_CHANGED, 0u8);
         ops.advance_set(mixer);
     }
@@ -334,7 +344,7 @@ pub(crate) fn update_with(ops: &mut impl MixerOps, mixer: u32, step: u32, stop_a
 }
 
 pub(crate) unsafe fn update(mixer: u32, step: i32, stop_at_end: i8) {
-    update_with(&mut VanillaOps, mixer, step as u32, stop_at_end != 0);
+    update_with(&mut LiveOps, mixer, step as u32, stop_at_end != 0);
 }
 
 /// `GXMixer::setTime(time, flag)`: clears the time state and runs `update`.
@@ -350,29 +360,107 @@ fn release_links(mixer: u32, array_offset: u32) {
     let (begin, end) = (word(mixer + array_offset), word(mixer + array_offset + 4));
     let mut link = begin;
     while link != end {
-        let anim = word(link);
-        if anim != 0 {
-            save_to_memory(anim + LINK_REFCOUNT, word(anim + LINK_REFCOUNT).wrapping_sub(1));
-        }
+        mixer_link_release(link);
         link += SET_ENTRY_SIZE;
     }
     save_to_memory(mixer + array_offset + 4, begin);
 }
 
-/// `GXMixer::totalClear`: clears the chain deque, runs vanilla's `setPlaying` with the second link array, and
-/// flags "hold the last frame".
+/// `GXMixer::totalClear`: clears the chain deque, plays the base links, and flags "hold the last frame".
 pub(crate) unsafe fn total_clear(mixer: u32) {
-    unsafe {
-        std::mem::transmute::<u32, unsafe extern "thiscall" fn(u32)>(DEQUE_CLEAR)(mixer + MIXER_DEQUE);
-        std::mem::transmute::<u32, unsafe extern "thiscall" fn(u32, u32) -> u32>(SET_PLAYING)(mixer, mixer + MIXER_LINKS_B);
-    }
+    msvc_deque::clear_mixer_queue(mixer + MIXER_DEQUE);
+    set_playing(mixer, mixer + MIXER_LINKS_B);
     save_to_memory(mixer + MIXER_HOLD_LAST, 1u8);
+}
+
+/// `GXMixer::GXMixer`: empty link arrays, an empty queue and the playback state cleared. Returns `mixer`.
+pub(crate) fn construct(mixer: u32) -> u32 {
+    for offset in (MIXER_LINKS_A..DEQUE_MAP_END).step_by(4) {
+        save_to_memory(mixer + offset, 0u32);
+    }
+    MsvcDeque::new(mixer + MIXER_DEQUE, MIXER_QUEUE_BLOCK_BYTES).init(0, MIXER_LINK_SIZE);
+    for offset in (DEQUE_MAP_END..STATE_END).step_by(4) {
+        save_to_memory(mixer + offset, 0u32);
+    }
+    for offset in [MIXER_REPLACED, MIXER_FINISHED, MIXER_LINKS_CHANGED, MIXER_HOLD_LAST] {
+        save_to_memory(mixer + offset, 0u8);
+    }
+    mixer
+}
+
+/// `GXMixer::setPlaying(links)`: clears the time state and set index and, when `links` differs from what is playing,
+/// copies it over, reselects the animation and returns `true`.
+pub(crate) fn set_playing(mixer: u32, links: u32) -> bool {
+    for offset in [TIME_A, TIME_B, SET_INDEX, TIME_C] {
+        save_to_memory(mixer + offset, 0u32);
+    }
+    if !links_differ(mixer + MIXER_LINKS_A, links) {
+        return false;
+    }
+    if links != mixer + MIXER_LINKS_A {
+        mixer_links_assign(mixer + MIXER_LINKS_A, links);
+    }
+    set_set(mixer, word(mixer + ANIM_INDEX), get_from_memory(mixer + SET_FLAG));
+    true
+}
+
+/// `GXMixer::setBase(links, play_now)`: copies `links` over the base array, dropping "hold the last frame" when the
+/// base then differs from what is playing. With `play_now` set and nothing playing, the base starts playing.
+pub(crate) fn set_base(mixer: u32, links: u32, play_now: bool) {
+    let base = mixer + MIXER_LINKS_B;
+    if links != base {
+        mixer_links_assign(base, links);
+    }
+    if links_differ(mixer + MIXER_LINKS_A, base) {
+        save_to_memory(mixer + MIXER_HOLD_LAST, 0u8);
+    }
+    if play_now && word(mixer + MIXER_LINKS_A) == word(mixer + MIXER_LINKS_A + 4) {
+        set_playing(mixer, base);
+        save_to_memory(mixer + MIXER_HOLD_LAST, 1u8);
+    }
+}
+
+/// `GXMixer::advanceSet`: plays the queue's front chain and drops it, or the base links when the queue is empty.
+pub(crate) fn advance_set(mixer: u32) {
+    if word(mixer + DEQUE_CURSOR) != word(mixer + DEQUE_FIRST) {
+        save_to_memory(mixer + MIXER_REPLACED, 1u8);
+        set_playing(mixer, word(mixer + DEQUE_FIRST));
+        MsvcDeque::new(mixer + MIXER_DEQUE, MIXER_QUEUE_BLOCK_BYTES).pop_front(MIXER_LINK_SIZE, mixer_links_destroy);
+    } else {
+        if set_playing(mixer, mixer + MIXER_LINKS_B) {
+            save_to_memory(mixer + MIXER_REPLACED, 1u8);
+        }
+        save_to_memory(mixer + MIXER_HOLD_LAST, 1u8);
+    }
+}
+
+/// `GXMixer::getTotalTime`: the current animation's frames times its frame duration, or `0` with no animation.
+pub(crate) unsafe fn get_total_time(mixer: u32) -> u32 {
+    let anim = unsafe { get_anim(mixer) };
+    if anim == 0 {
+        return 0;
+    }
+    (frames_left(anim) as u32).wrapping_mul(word(anim))
+}
+
+/// `GXMixerLink::GXMixerLink(anim, flag, sound)`: takes a reference on the animation and stamps it with the animation
+/// cache's clock. A null animation only has the words written, where vanilla faults. Returns `link`.
+pub(crate) fn construct_link(link: u32, anim: u32, flag: u8, sound: u32) -> u32 {
+    save_to_memory(link + 4, sound);
+    save_to_memory(link, anim);
+    save_to_memory(link + 8, flag);
+    if anim != 0 {
+        save_to_memory(anim + LINK_REFCOUNT, word(anim + LINK_REFCOUNT).wrapping_add(1));
+        let cache = word(get_module_base("zoo.exe") as u32 + RVA_ANIM_CACHE);
+        save_to_memory(anim + LINK_STAMP, word(cache + CACHE_CLOCK));
+    }
+    link
 }
 
 /// `GXMixer::clearAll`: clears the chain deque, resets the time state and set index, and releases and empties both
 /// link arrays (vanilla assigns each from an empty vector, which keeps their buffers).
 pub(crate) unsafe fn clear_all(mixer: u32) {
-    unsafe { std::mem::transmute::<u32, unsafe extern "thiscall" fn(u32)>(DEQUE_CLEAR)(mixer + MIXER_DEQUE) };
+    msvc_deque::clear_mixer_queue(mixer + MIXER_DEQUE);
     for offset in [TIME_A, TIME_B, SET_INDEX, TIME_C] {
         save_to_memory(mixer + offset, 0u32);
     }
@@ -380,9 +468,75 @@ pub(crate) unsafe fn clear_all(mixer: u32) {
     release_links(mixer, MIXER_LINKS_A);
 }
 
+/// `GXMixer::getNumFrames` (`0x41eb57`): the current animation's frame count, less its count byte; `0` with no
+/// animation.
+pub(crate) unsafe fn get_num_frames(mixer: u32) -> i32 {
+    let anim = unsafe { get_anim(mixer) };
+    if anim == 0 {
+        return 0;
+    }
+    let frames = get_from_memory::<u32>(anim + ANIM_FRAMES_END).wrapping_sub(get_from_memory::<u32>(anim + ANIM_FRAMES_BEGIN)) as i32 >> 2;
+    frames.wrapping_sub(i32::from(get_from_memory::<u8>(anim + ANIM_COUNT_BYTE)))
+}
+
+/// `GXMixer::getCurrentFrame` (`0x43fd53`): the frame being shown, counted from the end when the current set entry's
+/// flag byte (`+0x8`) is set.
+pub(crate) unsafe fn get_current_frame(mixer: u32) -> i32 {
+    let begin = get_from_memory::<u32>(mixer + SETS_BEGIN);
+    let count = element_count(begin, get_from_memory::<u32>(mixer + SETS_END), SET_ENTRY_SIZE);
+    let index = get_from_memory::<u32>(mixer + SET_INDEX);
+    let frame = get_from_memory::<i32>(mixer + TIME_C);
+    let reversed = index < count && get_from_memory::<u8>(begin + index * SET_ENTRY_SIZE + 8) != 0;
+    if reversed {
+        unsafe { get_num_frames(mixer) }.wrapping_sub(frame).wrapping_sub(1)
+    } else {
+        frame
+    }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32) -> *const u32 {
+        construct(this as u32) as *const u32
+    }
+
+    #[detour(SET_BASE_0)]
+    unsafe extern "thiscall" fn set_base_detour(this: *const u32, links: *const i32, play_now: i8) {
+        set_base(this as u32, links as u32, play_now != 0)
+    }
+
+    #[detour(SET_PLAYING)]
+    unsafe extern "thiscall" fn set_playing_detour(this: *const u32, links: *const c_void) -> bool {
+        set_playing(this as u32, links as u32)
+    }
+
+    #[detour(ADVANCE_SET)]
+    unsafe extern "thiscall" fn advance_set_detour(this: *const u32) {
+        advance_set(this as u32)
+    }
+
+    #[detour(GET_TOTAL_TIME)]
+    unsafe extern "thiscall" fn get_total_time_detour(this: *const u32) -> i32 {
+        unsafe { get_total_time(this as u32) as i32 }
+    }
+
+    #[detour(LINK_CONSTRUCTOR)]
+    unsafe extern "thiscall" fn link_constructor_detour(this: *const c_void, anim: i32, flag: u8, sound: i32) -> *const u32 {
+        construct_link(this as u32, anim as u32, flag, sound as u32) as *const u32
+    }
+
+    #[detour(LINK_DESTRUCTOR)]
+    unsafe extern "thiscall" fn link_destructor_detour(this: *const c_void) {
+        mixer_link_release(this as u32)
+    }
+
+    #[detour(GET_CURRENT_FRAME)]
+    unsafe extern "thiscall" fn get_current_frame_detour(this: *const u32) -> i32 {
+        unsafe { get_current_frame(this as u32) }
+    }
 
     #[detour(GET_ANIM_SET)]
     unsafe extern "thiscall" fn get_anim_set_detour(this: *const u32) -> u32 {
@@ -442,6 +596,9 @@ mod detours {
         }
         pub(crate) fn clear_all(this: u32) {
             unsafe { super::CLEAR_ALL_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_current_frame(this: u32) -> i32 {
+            unsafe { super::GET_CURRENT_FRAME_DETOUR.call(this as *const u32) }
         }
     }
 }

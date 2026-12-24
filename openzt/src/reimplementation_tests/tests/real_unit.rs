@@ -8,6 +8,7 @@
 //!
 //! Needs the live zoo (a real animal type) and `GLOBAL_ZTAIMgr`.
 
+use crate::util::function_at;
 use openzt_detour::generated::{
     bfaimgr::{F_PLAY_SPECIAL_F, F_PLAY_WITH_BASE_F, F_SET_BASE_F},
     ztaimgr::{F_DUST_BALL, F_DUST_BALL_F},
@@ -42,7 +43,7 @@ const ANIM_CACHE_STAMP_OFFSET: u32 = 0x20;
 /// Animation names real animals commonly have; the ones the chosen type resolves are used as the "found" cases.
 const CANDIDATE_ANIMS: &[&str] = &["stand", "walk", "run", "trot", "eat", "lieidle", "lie_idle", "jerk", "shake", "rub"];
 
-fn readable(address: u32, length: u32) -> bool {
+pub(super) fn readable(address: u32, length: u32) -> bool {
     if address < 0x10000 {
         return false;
     }
@@ -67,7 +68,7 @@ fn live_animal_type() -> Option<u32> {
             continue;
         }
         let vtable: u32 = get_from_memory(ty);
-        let check = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+        let check = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
         if check(ty, animal_arg) {
             return Some(ty);
         }
@@ -75,12 +76,12 @@ fn live_animal_type() -> Option<u32> {
     None
 }
 
-fn build_unit(ty: u32) -> u32 {
+pub(super) fn build_unit(ty: u32) -> u32 {
     build_kind(Kind::Animal, ty)
 }
 
 /// Tears down an animal built by [`build_unit`].
-fn destroy_unit(unit: u32) {
+pub(super) fn destroy_unit(unit: u32) {
     destroy_kind(Kind::Animal, unit);
 }
 
@@ -130,7 +131,7 @@ fn cache_stamp() -> u32 {
 /// Whether two words from the two poles' memory agree: equal, or both heap pointers neither of which is one of
 /// the shared pointers (which must match exactly).
 fn equivalent(real: u32, port: u32, shared: &[u32]) -> bool {
-    real == port || (real >= 0x10000 && port >= 0x10000 && !shared.contains(&real) && !shared.contains(&port))
+    real == port || (crate::reimplementation_tests::tests::load_equivalence::strict_pointer(real) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(port) && !shared.contains(&real) && !shared.contains(&port))
 }
 
 fn words(address: u32, length: u32) -> Vec<u32> {
@@ -419,7 +420,7 @@ pub(crate) fn run_f_play_with_base_f_real_unit_test(failure_log: &mut Option<std
 }
 
 /// The distinct types of the animals in the live world (up to `limit`).
-fn live_animal_types(limit: usize) -> Vec<u32> {
+pub(super) fn live_animal_types(limit: usize) -> Vec<u32> {
     let world = globals().ztworldmgr();
     let animal_arg = get_module_base("zoo.exe") as u32 + ANIMAL_TYPE_CHECK_RVA;
     let mut types: Vec<u32> = Vec::new();
@@ -435,7 +436,7 @@ fn live_animal_types(limit: usize) -> Vec<u32> {
             continue;
         }
         let vtable: u32 = get_from_memory(ty);
-        let check = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+        let check = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
         if check(ty, animal_arg) {
             types.push(ty);
         }
@@ -698,7 +699,7 @@ impl MoveState {
         save_to_memory(unit + UNIT_FLAG_20C, self.f20c);
         save_to_memory(unit + UNIT_KEEP_MOVING_BYTE, self.keep_moving);
         // `BFCogGoal::reachedTarget` compares the unit's tile with the goal's `+0x24`.
-        let tile = unsafe { openzt_detour::generated::bfentity::GET_TILE.original()(unit as *const u32) } as u32;
+        let tile = unsafe { openzt_detour::generated::bfentity::GET_TILE.vanilla()(unit as *const u32) } as u32;
         save_to_memory(unit + UNIT_COG_GOAL + COG_TARGET_TILE, if self.reached { tile } else { tile.wrapping_add(0x8c) });
         set_target_count(unit, self.targets);
     }
@@ -743,7 +744,7 @@ fn type_has_target(ty: u32) -> bool {
     let probe = build_unit(ty);
     save_to_memory(probe + UNIT_STATE, 0x72u32);
     let target = get_from_memory::<u32>(get_from_memory::<u32>(probe) + 0x180);
-    let has_target = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> u32>(target) }(probe) as u8 != 0;
+    let has_target = unsafe { function_at::<extern "thiscall" fn(u32) -> u32>(target) }(probe) as u8 != 0;
     destroy_unit(probe);
     has_target
 }
@@ -922,12 +923,22 @@ pub(crate) fn run_f_move_real_unit_test(failure_log: &mut Option<std::fs::File>)
 const RAND_SEED_ADDRESS: u32 = 0x0063_8060;
 
 /// Runs `body` with the game's `rand` seed set to `seed`, restoring the previous seed afterwards.
-fn with_rand_seed<R>(seed: u32, body: impl FnOnce() -> R) -> R {
+pub(super) fn with_rand_seed<R>(seed: u32, body: impl FnOnce() -> R) -> R {
     let previous = get_from_memory::<u32>(RAND_SEED_ADDRESS);
     save_to_memory(RAND_SEED_ADDRESS, seed);
     let result = body();
     save_to_memory(RAND_SEED_ADDRESS, previous);
     result
+}
+
+/// Empties the AI manager's path failure cache. `BFAIMgr::getPath` refuses a destination after repeated failures, so a
+/// test that asks the real body, the port and the hooked address the same question must start each from an empty cache
+/// or the later poles are answered from what the earlier ones recorded.
+pub(super) fn flush_path_failure_cache() {
+    let manager = get_from_memory::<u32>(GLOBAL_ZTAIMGR);
+    if manager != 0 {
+        crate::ztaimgr::live_support::failure_cache_flush(manager);
+    }
 }
 
 /// A `vector<(string, weight)>` of 16-byte entries for `fPlaySetProb`, in Rust memory (vanilla only reads it).
@@ -1011,7 +1022,7 @@ pub(crate) fn run_f_play_set_prob_real_unit_test(failure_log: &mut Option<std::f
 }
 
 /// Up to `count` land tiles spread over the live map, then a wet tile and the map corners.
-fn sample_tiles(count: usize) -> Vec<(u32, u32)> {
+pub(super) fn sample_tiles(count: usize) -> Vec<(u32, u32)> {
     let world = globals().ztworldmgr();
     let (width, height) = (world.map_x_size, world.map_y_size);
     let mut tiles: Vec<(u32, u32)> = Vec::new();
@@ -1066,10 +1077,12 @@ pub(crate) fn run_f_random_walk_real_unit_test(failure_log: &mut Option<std::fs:
                     }
                     let state = MoveState { tile, targets: queued, ..MoveState::BASE };
                     let real = move |_call: u32, unit: u32| {
+                        flush_path_failure_cache();
                         state.apply(unit);
                         with_rand_seed(seed, || ztaimgr_live_support::real_f_random_walk(ai as *const u32, unit as *const i32)) & 0xff
                     };
                     let port = move |_call: u32, unit: u32| {
+                        flush_path_failure_cache();
                         state.apply(unit);
                         with_rand_seed(seed, || unsafe { F_RANDOM_WALK.hooked()(ai as *const u32, unit as *const i32) }) & 0xff
                     };
@@ -1092,7 +1105,7 @@ pub(crate) fn run_f_random_walk_real_unit_test(failure_log: &mut Option<std::fs:
 
 /// A class of entity a handler can be run on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(super) enum Kind {
     Animal,
     Guest,
     Keeper,
@@ -1105,7 +1118,7 @@ impl Kind {
     const ALL: [Kind; 6] = [Kind::Animal, Kind::Guest, Kind::Keeper, Kind::Maint, Kind::Guide, Kind::Scenery];
 
     /// What `<Class>Type::createEntity` allocates.
-    fn size(self) -> u32 {
+    pub(super) fn size(self) -> u32 {
         match self {
             Kind::Animal => 0x3b8,
             Kind::Guest => 0x348,
@@ -1122,7 +1135,7 @@ impl Kind {
     }
 
     /// The class tag the entity type's `isCastClass` test takes.
-    fn type_tag_rva(self) -> u32 {
+    pub(super) fn type_tag_rva(self) -> u32 {
         match self {
             Kind::Animal => 0x0023_8690,
             Kind::Guest => 0x0023_8700,
@@ -1134,26 +1147,26 @@ impl Kind {
     }
 
     fn construct(self, at: u32, ty: u32) {
-        use openzt_detour::generated::{ztguide, ztguest, ztkeeper, ztmaint, ztscenery};
+        use openzt_detour::generated::{ztguide, ztguest, ztmaint, ztscenery};
         unsafe {
             match self {
                 Kind::Animal => {
-                    ZTANIMAL_CONSTRUCTOR.original()(at as *const u32, ty);
+                    ZTANIMAL_CONSTRUCTOR.vanilla()(at as *const u32, ty);
                 }
                 Kind::Guest => {
-                    ztguest::CONSTRUCTOR.original()(at as *const u32, ty);
+                    ztguest::CONSTRUCTOR.vanilla()(at as *const u32, ty);
                 }
                 Kind::Keeper => {
-                    ztkeeper::CONSTRUCTOR.original()(at as *const u32, ty as *const u32);
+                    crate::ztkeeper::live_support::real::constructor(at, ty);
                 }
                 Kind::Maint => {
-                    ztmaint::CONSTRUCTOR.original()(at as *const i32, ty as *const i32);
+                    ztmaint::CONSTRUCTOR.vanilla()(at as *const i32, ty as *const i32);
                 }
                 Kind::Guide => {
-                    ztguide::CONSTRUCTOR.original()(at as *const u32, ty as *const u32);
+                    ztguide::CONSTRUCTOR.vanilla()(at as *const u32, ty as *const u32);
                 }
                 Kind::Scenery => {
-                    ztscenery::CONSTRUCTOR.original()(at as *const u32, ty as i32);
+                    ztscenery::CONSTRUCTOR.vanilla()(at as *const u32, ty as i32);
                 }
             }
         }
@@ -1161,7 +1174,7 @@ impl Kind {
 }
 
 /// A live-world entity type of `kind` (the first the world holds), if any.
-fn live_type_of_kind(kind: Kind) -> Option<u32> {
+pub(super) fn live_type_of_kind(kind: Kind) -> Option<u32> {
     let world = globals().ztworldmgr();
     let tag = get_module_base("zoo.exe") as u32 + kind.type_tag_rva();
     let mut slot = world.entity_array_start();
@@ -1176,7 +1189,7 @@ fn live_type_of_kind(kind: Kind) -> Option<u32> {
             continue;
         }
         let vtable: u32 = get_from_memory(ty);
-        let check = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+        let check = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
         if check(ty, tag) {
             return Some(ty);
         }
@@ -1185,7 +1198,7 @@ fn live_type_of_kind(kind: Kind) -> Option<u32> {
 }
 
 /// A zeroed entity of `kind` built by the vanilla constructor over `ty`.
-fn build_kind(kind: Kind, ty: u32) -> u32 {
+pub(super) fn build_kind(kind: Kind, ty: u32) -> u32 {
     let entity = unsafe { OPERATOR_NEW.original()(kind.size()) } as u32;
     unsafe { std::ptr::write_bytes(entity as *mut u8, 0, kind.size() as usize) };
     kind.construct(entity, ty);
@@ -1195,7 +1208,7 @@ fn build_kind(kind: Kind, ty: u32) -> u32 {
 /// Tears an entity down through its class's non-virtual deleting destructor (the entity vtables have no destructor
 /// slot). `ZTMaint` and `ZTGuide` have no decompiled destructor, so those fixtures are leaked.
 fn destroy_kind(kind: Kind, entity: u32) {
-    use openzt_detour::generated::{ztguest, ztkeeper, ztscenery};
+    use openzt_detour::generated::{ztguest, ztscenery};
     unsafe {
         match kind {
             Kind::Animal => {
@@ -1205,7 +1218,7 @@ fn destroy_kind(kind: Kind, entity: u32) {
                 ztguest::DESTRUCTOR_1.original()(entity as *const u32, 1);
             }
             Kind::Keeper => {
-                ztkeeper::DESTRUCTOR_0.original()(entity as *const u32, 1);
+                crate::ztkeeper::live_support::real::destructor_deleting(entity, 1);
             }
             Kind::Scenery => {
                 ztscenery::DESTRUCTOR_1.original()(entity as *const u32, 1);
@@ -1216,7 +1229,7 @@ fn destroy_kind(kind: Kind, entity: u32) {
 }
 
 /// Positions an entity at the centre of a tile.
-fn place_at(entity: u32, tile: (u32, u32)) {
+pub(super) fn place_at(entity: u32, tile: (u32, u32)) {
     save_to_memory(entity + UNIT_POS_X, tile.0 * 64 + 32);
     save_to_memory(entity + UNIT_POS_Y, tile.1 * 64 + 32);
     save_to_memory(entity + UNIT_POS_Z, 0u32);
@@ -1238,21 +1251,23 @@ fn habitat_tile() -> Option<(u32, u32)> {
 
 type HandlerFn = fn(unit: u32, done: u32) -> u32;
 
-/// One handler under test: its real and port entry points, the classes it is run on, the classes on which the port
-/// must defer to vanilla (checked without running vanilla, which would dereference null for them), and how.
+/// One handler under test: its real and port entry points, the classes it is run on, and the classes vanilla
+/// dereferences null for, on which the port only finishes (checked without running vanilla).
 struct Handler {
     name: &'static str,
     real: HandlerFn,
     port: HandlerFn,
     run_on: &'static [Kind],
-    /// `Some(check)`: `check(kind)` runs the port's pure function on a standalone entity of that kind and says whether it
-    /// deferred.
-    defers_on: &'static [Kind],
-    defers: Option<fn(unit: u32, done: u32) -> bool>,
+    faults_on: &'static [Kind],
 }
 
 fn handlers() -> Vec<Handler> {
-    use openzt_detour::generated::ztaimgr::{F_CAUGHT_PREY, F_DIE, F_FACE_TOWARD_FOOD, F_FACE_TOWARD_TARGET, F_HATCH, F_HIDE_PREDATOR, F_KILL_PREY, F_SHOW_PREDATOR};
+    use openzt_detour::generated::ztaimgr::{
+        F_CAUGHT_PREY, F_DIE, F_FACE_TOWARD_FOOD, F_FACE_TOWARD_TARGET, F_FACE_TOWARD_TARGET_F, F_HATCH, F_HATCH_F, F_HIDE_PREDATOR, F_HIDE_PREDATOR_F, F_KILL_PREY,
+        F_SHOW_PREDATOR, F_SHOW_PREDATOR_F,
+    };
+    // An `F` wrapper takes the call object whose done byte is at `+0x18`.
+    const DONE: u32 = 0x18;
     const ALL: &[Kind] = &[Kind::Animal, Kind::Guest, Kind::Keeper, Kind::Maint, Kind::Guide, Kind::Scenery];
     const NOT_GUEST: &[Kind] = &[Kind::Animal, Kind::Keeper, Kind::Maint, Kind::Guide, Kind::Scenery];
     const NOT_ANIMAL: &[Kind] = &[Kind::Guest, Kind::Keeper, Kind::Maint, Kind::Guide, Kind::Scenery];
@@ -1262,64 +1277,84 @@ fn handlers() -> Vec<Handler> {
             real: |u, d| ztaimgr_live_support::real_f_show_predator(u as *const i32, d as *const u8),
             port: |u, d| unsafe { F_SHOW_PREDATOR.hooked()(u as *const i32, d as *const u8) },
             run_on: &[Kind::Guest],
-            defers_on: NOT_GUEST,
-            defers: Some(|u, d| unsafe { crate::ztaimgr::f_show_predator(u, d as *const bool) }.is_none()),
+            faults_on: NOT_GUEST,
         },
         Handler {
             name: "fHidePredator",
             real: |u, d| u32::from(ztaimgr_live_support::real_f_hide_predator(u as *const u32, d as *const bool)),
             port: |u, d| u32::from(unsafe { F_HIDE_PREDATOR.hooked()(u as *const u32, d as *const bool) }),
             run_on: &[Kind::Guest],
-            defers_on: NOT_GUEST,
-            defers: Some(|u, d| !unsafe { crate::ztaimgr::f_hide_predator(u, d as *const bool) }),
+            faults_on: NOT_GUEST,
         },
         Handler {
             name: "fCaughtPrey",
             real: |u, d| ztaimgr_live_support::real_f_caught_prey(u as *const i32, d as *const u8),
             port: |u, d| unsafe { F_CAUGHT_PREY.hooked()(u as *const i32, d as *const u8) },
             run_on: ALL,
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
         Handler {
             name: "fKillPrey",
             real: |u, d| ztaimgr_live_support::real_f_kill_prey(u as *const u8, d as *const u8),
             port: |u, d| unsafe { F_KILL_PREY.hooked()(u as *const u8, d as *const u8) },
             run_on: ALL,
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
         Handler {
             name: "fDie",
             real: |u, d| ztaimgr_live_support::real_f_die(u as *const i32, d as *const u8),
             port: |u, d| unsafe { F_DIE.hooked()(u as *const i32, d as *const u8) },
             run_on: ALL,
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
         Handler {
             name: "fHatch",
             real: |u, d| ztaimgr_live_support::real_f_hatch(u as *const i32, d as *const u8),
             port: |u, d| unsafe { F_HATCH.hooked()(u as *const i32, d as *const u8) },
             run_on: &[Kind::Animal],
-            defers_on: NOT_ANIMAL,
-            defers: Some(|u, d| !unsafe { crate::ztaimgr::f_hatch(u, d as *const bool) }),
+            faults_on: NOT_ANIMAL,
+        },
+        Handler {
+            name: "fShowPredatorF",
+            real: |u, d| u32::from(ztaimgr_live_support::real_f_show_predator_f((d - DONE) as i32, u as *const i32)),
+            port: |u, d| u32::from(unsafe { F_SHOW_PREDATOR_F.hooked()((d - DONE) as i32, u as *const i32) }),
+            run_on: &[Kind::Guest],
+            faults_on: &[],
+        },
+        Handler {
+            name: "fHidePredatorF",
+            real: |u, d| u32::from(ztaimgr_live_support::real_f_hide_predator_f((d - DONE) as i32, u as *const u8)),
+            port: |u, d| u32::from(unsafe { F_HIDE_PREDATOR_F.hooked()((d - DONE) as i32, u as *const u8) }),
+            run_on: &[Kind::Guest],
+            faults_on: &[],
+        },
+        Handler {
+            name: "fHatchF",
+            real: |u, d| u32::from(ztaimgr_live_support::real_f_hatch_f((d - DONE) as i32, u as *const i32)),
+            port: |u, d| u32::from(unsafe { F_HATCH_F.hooked()((d - DONE) as i32, u as *const i32) }),
+            run_on: &[Kind::Animal],
+            faults_on: &[],
+        },
+        Handler {
+            name: "fFaceTowardTargetF",
+            real: |u, d| u32::from(ztaimgr_live_support::real_f_face_toward_target_f((d - DONE) as i32, u as *const std::ffi::c_void)),
+            port: |u, d| u32::from(unsafe { F_FACE_TOWARD_TARGET_F.hooked()((d - DONE) as i32, u as *const std::ffi::c_void) }),
+            run_on: ALL,
+            faults_on: &[],
         },
         Handler {
             name: "fFaceTowardFood",
             real: |u, d| ztaimgr_live_support::real_f_face_toward_food(u as *const u8, d as *const u8),
             port: |u, d| unsafe { F_FACE_TOWARD_FOOD.hooked()(u as *const u8, d as *const u8) },
             run_on: ALL,
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
         Handler {
             name: "fFaceTowardTarget",
             real: |u, d| ztaimgr_live_support::real_f_face_toward_target(u as *const std::ffi::c_void, d as *const u8),
             port: |u, d| unsafe { F_FACE_TOWARD_TARGET.hooked()(u as *const std::ffi::c_void, d as *const u8) },
             run_on: ALL,
-            defers_on: &[],
-            defers: None,
+            faults_on: &[],
         },
     ]
 }
@@ -1342,9 +1377,8 @@ enum Variant {
 /// `ZTAIMGR_ENTITY_HANDLERS_REAL_UNIT_LIVE`: `fShowPredator`, `fHidePredator`, `fCaughtPrey`, `fKillPrey`, `fDie`,
 /// `fHatch`, `fFaceTowardFood` and `fFaceTowardTarget` on real standalone entities of each class (animal, guest,
 /// keeper, maintenance worker, guide, scenery), each built by its vanilla constructor over a real type from the live
-/// zoo. Compared: the return value, the done byte and the entity's whole memory. Where the port defers to vanilla
-/// (which would dereference null), the port's own decision is checked instead. The live zoo is reloaded afterwards
-/// because `fDie` notifies a live habitat.
+/// zoo. Compared: the return value, the done byte and the entity's whole memory. Where vanilla would dereference
+/// null, the port alone is checked. The live zoo is reloaded afterwards because `fDie` notifies a live habitat.
 pub(crate) fn run_entity_handlers_real_unit_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use crate::reimplementation_tests::battery::detour_zoo_main::run_load_live_zoo;
 
@@ -1370,7 +1404,7 @@ pub(crate) fn run_entity_handlers_real_unit_test(failure_log: &mut Option<std::f
                 continue;
             }
             let mut variants = vec![Variant::Plain];
-            if matches!(handler.name, "fFaceTowardFood" | "fFaceTowardTarget" | "fCaughtPrey" | "fKillPrey") {
+            if matches!(handler.name, "fFaceTowardFood" | "fFaceTowardTarget" | "fFaceTowardTargetF" | "fCaughtPrey" | "fKillPrey") {
                 variants.push(Variant::WithTargetTile);
             }
             if handler.name == "fDie" && habitat.is_some() {
@@ -1414,20 +1448,17 @@ pub(crate) fn run_entity_handlers_real_unit_test(failure_log: &mut Option<std::f
                 failures.push(format!("{} on a null unit: result real={real_result} port={port_result}, done real={} port={}", handler.name, *done_real, *done_port));
             }
         }
-        // Classes the port defers on: its own decision, with no vanilla call.
-        if let Some(defers) = handler.defers {
-            for kind in handler.defers_on {
-                let Some((_, ty)) = types.iter().find(|(k, _)| k == kind) else { continue };
-                let unit = build_kind(*kind, *ty);
-                let done = Box::new(0u8);
-                if !defers(unit, &*done as *const u8 as u32) {
-                    failures.push(format!("{} on {kind:?}: the port did not defer to vanilla", handler.name));
-                }
-                if *done != 0 {
-                    failures.push(format!("{} on {kind:?}: the port touched the done flag while deferring", handler.name));
-                }
-                destroy_kind(*kind, unit);
+        // Classes vanilla faults on: the port only finishes.
+        for kind in handler.faults_on {
+            let Some((_, ty)) = types.iter().find(|(k, _)| k == kind) else { continue };
+            let unit = build_kind(*kind, *ty);
+            let done = Box::new(0u8);
+            let result = (handler.port)(unit, &*done as *const u8 as u32) & 0xff;
+            let done = unsafe { (&*done as *const u8).read_volatile() };
+            if result != 1 || done != 1 {
+                failures.push(format!("{} on {kind:?}: the port should only finish, result {result} done {done}", handler.name));
             }
+            destroy_kind(*kind, unit);
         }
     }
     if !run_load_live_zoo(&mut None) {
@@ -1457,7 +1488,7 @@ fn live_animal_entities(count: usize) -> Vec<u32> {
             continue;
         }
         let vtable: u32 = get_from_memory(ty);
-        let check = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
+        let check = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(vtable + 0x1c)) };
         if check(ty, animal_arg) {
             found.push(entity);
         }
@@ -1515,6 +1546,10 @@ pub(crate) fn run_hunter_prey_real_unit_test(failure_log: &mut Option<std::fs::F
                 let done = Box::new(0u8);
                 let done_ptr = &*done as *const u8 as u32;
                 let result = if is_port { port(unit, done_ptr) } else { real(unit, done_ptr) };
+                // Each side's hunter was given a different prey, so an untouched target field differs by design.
+                if get_from_memory::<u32>(unit + 0x178) == get_from_memory::<u32>(prey + 0x124) {
+                    save_to_memory(unit + 0x178, 0u32);
+                }
                 changes.borrow_mut().push(changed_words(&before, &words(prey, Kind::Animal.size())));
                 (result & 0xff) | (u32::from(unsafe { (done_ptr as *const u8).read_volatile() }) << 8)
             };
@@ -1668,7 +1703,7 @@ pub(crate) fn run_bfunit_stop_real_unit_test(failure_log: &mut Option<std::fs::F
                             real,
                             port,
                             |unit| crate::bfunit::live_support::real::stop(unit, clear, idle),
-                            |unit| unsafe { crate::bfunit::stop(unit, clear, idle) },
+                            |unit| crate::bfunit::BFUnit(unit).stop(clear, idle),
                         );
                         destroy_unit(real);
                         destroy_unit(port);
@@ -1699,7 +1734,7 @@ pub(crate) fn run_bfunit_set_moving_real_unit_test(failure_log: &mut Option<std:
                         real,
                         port,
                         |unit| crate::bfunit::live_support::real::set_moving(unit, moving, force),
-                        |unit| unsafe { crate::bfunit::set_moving(unit, moving, force) },
+                        |unit| crate::bfunit::BFUnit(unit).set_moving(moving, force),
                     );
                     destroy_unit(real);
                     destroy_unit(port);
@@ -1722,7 +1757,7 @@ pub(crate) fn run_bfunit_clear_goal_real_unit_test(failure_log: &mut Option<std:
             for flags in [[0u8, 0, 0, 0, 0, 0], [1, 1, 1, 1, 1, 1]] {
                 let label = format!("nodes={nodes} flags={flags:?}");
                 let (real, port) = movement_pair(ty, flags, nodes);
-                compare_movement(&mut failures, &label, real, port, crate::bfunit::live_support::real::clear_goal, |unit| unsafe { crate::bfunit::clear_goal(unit) });
+                compare_movement(&mut failures, &label, real, port, crate::bfunit::live_support::real::clear_goal, |unit| crate::bfunit::BFUnit(unit).clear_goal());
                 // The cog goal holds a vector at `+0x4` (`begin, end, cap`) whose heap pointers differ between units:
                 // compare its sizes, and every other word exactly.
                 let cog = |unit: u32| {
@@ -1897,6 +1932,244 @@ pub(crate) fn run_gxmixer_playback_real_unit_test(failure_log: &mut Option<std::
                 _ => unreachable!(),
             }
             let _ = case;
+            destroy_unit(a);
+            destroy_unit(b);
+        }
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// The unit words the playback methods write: the reset flag (`+0xd6`) and the animation speed percent.
+pub(super) fn playback_state(unit: u32) -> (u8, u16) {
+    (get_from_memory(unit + 0xd6), get_from_memory(unit + 0x1fc))
+}
+
+/// `BFUNIT_PLAYBACK_REAL_UNIT_LIVE`: `idle`, `resetIdleAnim`, `resetMoveAnim` and `updateAnimation` against vanilla on
+/// real animals of several types, with an empty mixer and with animations already playing, comparing the answers, the
+/// mixer, the unit's playback fields and the animation reference counts.
+pub(crate) fn run_bfunit_playback_real_unit_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::bfunit::{live_support::real_animation as real, BFUnit};
+
+    let test_name = "BFUNIT_PLAYBACK_REAL_UNIT_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let Some((_, found)) = live_type_and_anims(&mut failures) else {
+        return finish_test(test_name, failures, failure_log);
+    };
+    let ai = get_from_memory::<u32>(GLOBAL_ZTAIMGR);
+    let mut played = 0usize;
+    for ty in live_animal_types(4) {
+        for install in [None, Some(format!("fSetBaseF({})", found[0].0))] {
+            for operation in ["idle", "resetIdleAnim", "resetMoveAnim", "updateAnimation still", "updateAnimation moving"] {
+                let label = format!("type {ty:#x} {install:?} {operation}");
+                let (a, b) = (build_unit(ty), build_unit(ty));
+                for unit in [a, b] {
+                    save_to_memory(unit + UNIT_STOPPED, 1u8);
+                    if let Some(install) = &install {
+                        let call = build_call(false, install);
+                        ztaimgr_live_support::real_f_set_base_f(ai as *const u32, call as *const u32, unit as *const u32);
+                    }
+                    save_to_memory(unit + 0xd6, 0u8);
+                    save_to_memory(unit + 0x1fc, 250u16);
+                }
+                // Resolve the animations first, so a load on first use is not counted against either pole.
+                let anims: Vec<u32> = [BFUnit(a).get_move_anim() as i32, real::get_idle_anim(a, false), real::get_move_anim(a) as i32]
+                    .into_iter()
+                    .map(|anim| anim as u32)
+                    .filter(|&anim| anim != 0)
+                    .collect();
+                let shared = [vec![ty], anims.clone()].concat();
+                let delta = |before: &[u32]| -> Vec<u32> { anims.iter().zip(before).map(|(anim, b)| refcount(*anim).wrapping_sub(*b)).collect() };
+                let counts = || -> Vec<u32> { anims.iter().map(|anim| refcount(*anim)).collect() };
+
+                if operation == "updateAnimation moving" {
+                    save_to_memory(a + 0x20c, 1u8);
+                    save_to_memory(b + 0x20c, 1u8);
+                }
+                let steps: &[u32] = if operation.starts_with("updateAnimation") { &[0, 1, 7, 40, 1000] } else { &[0] };
+                for &step in steps {
+                    let before = counts();
+                    let real_answer = match operation {
+                        "idle" => {
+                            real::idle(a);
+                            0
+                        }
+                        "resetIdleAnim" => real::reset_idle_anim(a),
+                        "resetMoveAnim" => real::reset_move_anim(a),
+                        _ => {
+                            real::update_animation(a, step);
+                            0
+                        }
+                    };
+                    let real_delta = delta(&before);
+                    let middle = counts();
+                    let port_answer = match operation {
+                        "idle" => {
+                            BFUnit(b).idle();
+                            0
+                        }
+                        "resetIdleAnim" => u8::from(BFUnit(b).reset_idle_anim()),
+                        "resetMoveAnim" => u8::from(BFUnit(b).reset_move_anim()),
+                        _ => {
+                            BFUnit(b).update_animation(step);
+                            0
+                        }
+                    };
+                    let port_delta = delta(&middle);
+                    played += usize::from(real_answer != 0);
+
+                    let (real_words, port_words) = (words(a + UNIT_MIXER, 0x68), words(b + UNIT_MIXER, 0x68));
+                    if !real_words.iter().zip(&port_words).all(|(r, p)| equivalent(*r, *p, &shared)) {
+                        failures.push(format!("{label} step {step}: mixer real={real_words:x?} port={port_words:x?}"));
+                    }
+                    if real_answer != port_answer {
+                        failures.push(format!("{label}: answered real={real_answer} port={port_answer}"));
+                    }
+                    if playback_state(a) != playback_state(b) {
+                        failures.push(format!("{label}: reset flag and speed real={:?} port={:?}", playback_state(a), playback_state(b)));
+                    }
+                    if real_delta != port_delta {
+                        failures.push(format!("{label}: reference-count change real={real_delta:?} port={port_delta:?}"));
+                    }
+                }
+                destroy_unit(a);
+                destroy_unit(b);
+                if failures.len() > 20 {
+                    return finish_test(test_name, failures, failure_log);
+                }
+            }
+        }
+    }
+    if played == 0 {
+        failures.push("no reset found an animation".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// What an ambient start leaves on a unit: the queued name and its flag byte, and the behavior sets.
+pub(super) fn ambient_state(unit: u32) -> (Vec<u8>, u8, Vec<bfbehaviorset_live_support::SetSnapshot>) {
+    (
+        crate::vanilla_string::object_bytes(unit + 0xdc),
+        get_from_memory(unit + 0xe8),
+        bfbehaviorset_live_support::snapshot_chain(unit + 0x14),
+    )
+}
+
+/// [`ambient_state`] with each set's owner reduced to whether it is `unit`, so twins with bound sets compare.
+pub(super) fn owned_ambient_state(unit: u32) -> (Vec<u8>, u8, Vec<bfbehaviorset_live_support::SetSnapshot>) {
+    let mut state = ambient_state(unit);
+    for set in &mut state.2 {
+        set.entity = u32::from(set.entity == unit);
+    }
+    state
+}
+
+/// A leaked ambient list `{begin, end, cap}` of `{minimum, maximum, name}` entries.
+fn ambient_list(entries: &[(i32, i32, &[u8])]) -> u32 {
+    let mut words: Vec<u32> = Vec::new();
+    for &(minimum, maximum, name) in entries {
+        let mut text = name.to_vec();
+        text.push(0);
+        let text = Box::leak(text.into_boxed_slice());
+        let begin = text.as_ptr() as u32;
+        words.extend([minimum as u32, maximum as u32, begin, begin + name.len() as u32, begin + text.len() as u32]);
+    }
+    let words = Box::leak(words.into_boxed_slice());
+    let begin = words.as_ptr() as u32;
+    let end = begin + std::mem::size_of_val(words) as u32;
+    Box::leak(Box::new([begin, end, end])).as_ptr() as u32
+}
+
+/// `BFUNIT_AMBIENT_REAL_UNIT_LIVE`: `doAmbientAnims` against vanilla: the type's own list, an empty list, ranges that
+/// do and do not hold the ambient key, several entries, a queued call and the block byte.
+pub(crate) fn run_bfunit_ambient_real_unit_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::bfunit::{live_support::real_animation as real, BFUnit};
+
+    let test_name = "BFUNIT_AMBIENT_REAL_UNIT_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let types = live_animal_types(4);
+    if types.is_empty() {
+        return finish_test(test_name, vec!["no animal in the live zoo".to_string()], failure_log);
+    }
+    let mut started = 0usize;
+    for ty in types {
+        // A name the type's own list holds, so the behavior set it starts exists.
+        let own: u32 = get_from_memory(ty + 4);
+        let own_end: u32 = get_from_memory(ty + 8);
+        if own == own_end {
+            continue;
+        }
+        let name = crate::vanilla_string::object_bytes(own + 8);
+        let all = (i32::MIN, i32::MAX, name.as_slice());
+        let none = (i32::MAX, i32::MIN, name.as_slice());
+        let lists = [
+            ("the type's list", 0),
+            ("an empty list", ambient_list(&[])),
+            ("no range", ambient_list(&[none])),
+            ("every range", ambient_list(&[all])),
+            ("second entry", ambient_list(&[none, all])),
+        ];
+        for (what, list) in lists {
+            for (queued, blocked) in [(false, 0u8), (true, 0), (false, 1)] {
+                let label = format!("type {ty:#x} {what} queued={queued} blocked={blocked}");
+                let (a, b) = (build_unit(ty), build_unit(ty));
+                for unit in [a, b] {
+                    save_to_memory(unit + 0x6d, blocked);
+                    if queued {
+                        let words = unsafe { crate::bfentity::new_owned_name(b"queued") };
+                        unsafe { crate::bfentity::set_pending_bs(unit, words, 1, 1) };
+                    }
+                }
+                let before = ambient_state(a);
+                real::do_ambient_anims(a, list);
+                BFUnit(b).do_ambient_anims(list);
+                let (real_state, port_state) = (ambient_state(a), ambient_state(b));
+                if real_state != port_state {
+                    failures.push(format!("{label}: real={real_state:?} port={port_state:?}"));
+                }
+                started += usize::from(real_state != before);
+                destroy_unit(a);
+                destroy_unit(b);
+            }
+        }
+    }
+    if started == 0 {
+        failures.push("no case started a behavior set".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFUNIT_HEIGHT_REAL_UNIT_LIVE`: `setHeightAboveTerrain` and `validatePosition` against vanilla on twin animals
+/// placed over a spread of live tiles.
+pub(crate) fn run_bfunit_height_real_unit_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::bfunit::{live_support::real_queries as real, BFUnit};
+
+    let test_name = "BFUNIT_HEIGHT_REAL_UNIT_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let Some(ty) = live_animal_type() else {
+        return finish_test(test_name, vec!["no animal in the live zoo".to_string()], failure_log);
+    };
+    let position = |unit: u32| [get_from_memory::<i32>(unit + UNIT_POS_X), get_from_memory(unit + UNIT_POS_Y), get_from_memory(unit + UNIT_POS_Z)];
+    for tile in sample_tiles(24) {
+        for height in [-16i32, 0, 5, 64] {
+            let (a, b) = (build_unit(ty), build_unit(ty));
+            place_at(a, tile);
+            place_at(b, tile);
+            real::set_height_above_terrain(a, height);
+            BFUnit(b).set_height_above_terrain(height);
+            if position(a) != position(b) {
+                failures.push(format!("{tile:?} setHeightAboveTerrain({height}): real={:?} port={:?}", position(a), position(b)));
+            }
+            let (real_height, port_height) = (real::get_height_above_terrain(a), BFUnit(b).get_height_above_terrain());
+            if real_height != port_height {
+                failures.push(format!("{tile:?} getHeightAboveTerrain: real={real_height} port={port_height}"));
+            }
+            for flag in [false, true] {
+                real::validate_position(a, flag);
+                BFUnit(b).validate_position(flag);
+                if position(a) != position(b) {
+                    failures.push(format!("{tile:?} validatePosition({flag}): real={:?} port={:?}", position(a), position(b)));
+                }
+            }
             destroy_unit(a);
             destroy_unit(b);
         }

@@ -30,16 +30,12 @@
 //! vanilla built (a call object constructed by vanilla's own constructor, as the live tests' "real" side does)
 //! through vanilla's allocator, so an object is always freed by whoever allocated each piece of it.
 
-use std::ffi::c_void;
 
 use openzt_detour::{
     generated::{
         bffunctioncall::{LOAD as CALL_LOAD, SAVE as CALL_SAVE},
         bfscriptmgr::PARSE_FUNCTION,
-        msvc_std_basic_string::{ASSIGN_RANGE, BASIC_STRING_0, BASIC_STRING_2},
-        msvc_std_vectorbasic_string::INSERT_0X406DE7,
         standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE},
-        uitext::SET_TEXT_0,
     },
 };
 use openzt_detour_macro::detour_mod;
@@ -49,6 +45,8 @@ use crate::{
     owned_strings::{string_assign, string_construct, string_release, strvec_clear, strvec_free, strvec_push, StringSlot},
     util::{ref_from_memory, LiveMemory},
     write_live,
+    std_vectors,
+    vanilla_string,
 };
 
 pub const BFFUNCTIONCALL_SIZE: usize = 0x1c;
@@ -242,7 +240,7 @@ pub(crate) unsafe fn read_file_string(file: *const u8, target: *const RawString)
         return false;
     };
     let range = text.as_ptr_range();
-    unsafe { ASSIGN_RANGE.original()(target as *const c_void, range.start as *const u32, range.end, std::ptr::null()) };
+    vanilla_string::assign_range(target as u32, range.start as u32, range.end as u32);
     ok
 }
 
@@ -262,20 +260,20 @@ unsafe fn read_file_text(file: *const u8) -> Option<(Vec<u8>, bool)> {
 pub(crate) unsafe fn construct_empty_string(at: *mut RawString) {
     let empty = [0u8; 1];
     let start = empty.as_ptr();
-    unsafe { BASIC_STRING_2.original()(at as *const c_void, start as *const u32, start as i32, 0) };
+    vanilla_string::construct_range(at as u32, start as u32, start as u32);
 }
 
 /// Appends a copy of the string at `value` to the `vector<string>` at `vector`: in place when there is room,
-/// through vanilla's `insert` when full, as its inlined `push_back` does.
+/// through `insert` when full, as vanilla's inlined `push_back` does.
 pub(crate) unsafe fn push_back_string(vector: *const u32, value: *const u32) {
     unsafe {
         let end = std::ptr::read_volatile((vector as u32 + 4) as *const u32);
         let capacity = std::ptr::read_volatile((vector as u32 + 8) as *const u32);
         if end == capacity {
-            INSERT_0X406DE7.original()(vector, end as *const u32, value, 1);
+            std_vectors::strings_insert_n(vector as u32, end, value as u32, 1);
         } else {
             if end != 0 {
-                SET_TEXT_0.original()(end as *const u32, value as i32);
+                vanilla_string::construct_copy(end, value as u32);
             }
             std::ptr::write_volatile((vector as u32 + 4) as *mut u32, end + 12);
         }
@@ -321,7 +319,7 @@ pub(crate) unsafe fn read_file_string_list(file: *const u8, vector: *const u32, 
             construct_empty_string(value.as_mut_ptr() as *mut RawString);
             ok &= read_file_string(file, value.as_ptr() as *const RawString);
             push_back_string(vector, value.as_ptr());
-            BASIC_STRING_0.original()(value.as_ptr() as *const c_void);
+            crate::vanilla_string::free_buffer(value.as_ptr() as u32);
         }
     }
     ok

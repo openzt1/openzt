@@ -1,4 +1,4 @@
-//! `ZTShowState` reimplementation - Stage 1 of `openzt/plans/ztshowinfo-implementation-plan.md`.
+//! `ZTShowState` reimplementation.
 //!
 //! `ZTShowState` is the base class embedded inside `ZTShow` at `ZTShow`-relative `+0x18`
 //! (`ZTShowInfo`-relative `+0x1c`); `ZTShow`'s own `+0x34` field (already read by `ztshow.rs`'s
@@ -37,13 +37,11 @@
 //! `root(header+4) == 0` and `leftmost(header+8) == rightmost(header+0xc) == header` (self-referencing
 //! sentinel, the same shape this codebase's other tree headers already use).
 //!
-//! [`find_or_insert_state_node`]'s insert-with-hint descent is the same shape `ztshow.rs`'s own
-//! `plan_pending_node_insert` already uses for a sibling tree - and matches the vanilla insert
+//! [`find_or_insert_state_node`]'s insert-with-hint descent matches the vanilla insert
 //! `ztshowscriptstate.rs`'s `create_show_script_state` ports (the inlined descent in
 //! `ZTShowScriptState_ZTShowScriptState.c`/`.asm`, which operates on this *exact* tree at
 //! `ZTShow+0x34`, confirming the header/node layout above independently). An unbalanced BST insert, not
-//! a real MSVC red-black insert, matching that sibling tree's own justification: every known reader of
-//! this tree only relies on the ordering invariant, never on a color/balance bit.
+//! a real MSVC red-black insert: nothing is recoloured or rotated.
 //!
 //! ## Allocator note - two different real allocators in play
 //! - **Tree/header nodes (`0x18` bytes each)**: vanilla's shared small-object freelist, head pointer at
@@ -69,35 +67,15 @@
 //! inline-pop path (mirroring the constructor's own logic exactly) is expected to be the overwhelmingly
 //! common case.
 //!
-//! ## Scope: `CONSTRUCTOR` stays real, un-detoured; `ZTShow`'s own destructor is out of this module's
-//! scope entirely
-//! `ZTShowState` is embedded inside `ZTShow`, which real, un-decompiled-by-us vanilla code
-//! (`ZTHabitat::setIsShowExhibit`'s own `new`) must keep constructing - there is no Rust-owned instance
-//! to redirect construction onto, and the destructor's job (freeing the script-state tree/values, then
-//! the header itself) is memory this module's own [`show_state_clear`] already knows how to correctly
-//! release, so a Rust destructor hook would have nothing left to do differently. `CONSTRUCTOR` is real,
-//! un-detoured.
-//!
-//! There is no standalone `ZTShowState::~ZTShowState(ZTShowState*)` at all: what `generated.rs` first
-//! (mis-)clustered into this module as `ztshowstate::ZTSHOW_STATE` is `ZTShow`'s own complete destructor
-//! (now correctly `ztshow::ZTSHOW_0`, `0x004f28c3`, per `ZTShow_~ZTShow_0.c`/`.asm`) - it takes a
-//! `ZTShow*`, restores `ZTShow`'s own vtable, then adjusts to the embedded `ZTShowState` at `+0x18` and
-//! tears that down inline (gated on `mbr_0x20`, the same script-state-count field [`show_state_load`]
-//! maintains) before finally restoring `ZTShowState`'s own vtable and freeing its tree header - rather
-//! than calling a separate `ZTShowState::~ZTShowState`. This was found the hard way: an earlier version
-//! of this module's own `live_support` called the address with a bare, non-embedded `ZTShowState*`
-//! (assuming it took a plain `ZTShowState*` self parameter) for a standalone live-test fixture, which
-//! read/wrote far past that allocation's own bounds and crashed the live reimplementation-test battery
-//! outright. `live_support::destroy_standalone_show_state` below therefore never calls that address at
-//! all - it uses [`show_state_clear`] (this module's own, already-correct teardown of the tree/values)
-//! plus a direct freelist release of the header block, mirroring only the parts of `ZTShow`'s own
-//! destructor tail that are meaningful for a bare `ZTShowState`. Real gameplay is unaffected either way -
-//! real `ZTShow` teardown always reaches `ztshow::ZTSHOW_0` with a real, fully-formed `ZTShow*`.
+//! ## Construction and destruction
+//! [`construct_show_state`] is the constructor. There is no standalone `~ZTShowState`: `ZTShow`'s destructor
+//! (`ztshow::DESTRUCTOR_0`, [`crate::ztshow::destruct_show`]) tears the embedded state down inline, gated on the
+//! map size at `+0x20`. That address takes a `ZTShow*`, so it must never be given a bare `ZTShowState*`.
 
 use openzt_detour::generated::{
     poolalloc::REFILL as ALLOCATE_SMALL_OBJECT_SLOW,
     standalone::{DEALLOCATE, OPERATOR_DELETE, OPERATOR_NEW, WRITE_BYTES_TO_FILE},
-    ztshowstate::{CLEAR, INIT, LOAD, SAVE},
+    ztshowstate::{CLEAR, CONSTRUCTOR, INIT, LOAD, SAVE},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -105,8 +83,11 @@ use tracing::error;
 use crate::{
     globals::get_module_base,
     util::{get_from_memory, ref_from_memory, save_to_memory},
+    vanilla_pool,
     ztshowscriptstate::{RVA_SCRIPT_STATE_VTABLE, ZTShowScriptState},
 };
+
+const RVA_SHOW_STATE_VTABLE: u32 = 0x0023_55b8;
 
 /// RVA of the shared small-object freelist head for the `0x18`-byte bucket - see the module doc
 /// comment's Allocator section. RVA = `0x00638008 - 0x400000`.
@@ -166,9 +147,7 @@ pub(crate) fn collect_tree_nodes(node: u32, out: &mut Vec<u32>) {
 }
 
 /// Decision made by [`plan_state_node_insert`] for a given `(header, key)` pair - see that function's
-/// own doc comment. Same shape as `ztshow.rs`'s `PendingNodeInsertPlan`, plus a rightmost-cache flag on
-/// the right-insert arm since *this* header genuinely maintains one (unlike the pending-scripts header
-/// `ztshow.rs` found only has room for `self`/`root`/`leftmost`).
+/// own doc comment.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum StateNodeInsertPlan {
     /// An existing node with a matching key was found - its address.
@@ -184,7 +163,7 @@ pub(crate) enum StateNodeInsertPlan {
 }
 
 /// Pure decision half of [`find_or_insert_state_node`]'s BST walk - same lower-bound-then-candidate
-/// descent as `ztshow.rs`'s `find_script_state_node`/`plan_pending_node_insert`, matching the vanilla
+/// descent as `ztshow.rs`'s `find_script_state_node`, matching the vanilla
 /// insert `ztshowscriptstate.rs`'s `create_show_script_state` ports
 /// (`ZTShowScriptState_ZTShowScriptState.c`'s own inlined descent over this exact tree).
 pub(crate) fn plan_state_node_insert(header: u32, key: u32) -> StateNodeInsertPlan {
@@ -226,25 +205,50 @@ pub(crate) fn plan_state_node_insert(header: u32, key: u32) -> StateNodeInsertPl
     }
 }
 
-/// Finds or inserts a node for `key` in the script-state tree headed by `header` (`this+0x1c`). Returns
+/// Ports the constructor (`0x004cc9c6`): default scalars and an empty script-state tree with a freelist head node.
+pub fn construct_show_state(this: u32) -> u32 {
+    save_to_memory(this + 0x4, 0u16);
+    save_to_memory(this + 0x6, 0u8);
+    save_to_memory(this + 0x7, 0u8);
+    save_to_memory(this + 0x8, 1u8);
+    save_to_memory(this + 0xc, 0u32);
+    save_to_memory(this + 0x10, 0u32);
+    save_to_memory(this + 0x14, 0u32);
+    save_to_memory(this + 0x18, 0u32);
+    save_to_memory(this + 0x1c, 0u32);
+    let header = vanilla_pool::allocate_small(TREE_NODE_SIZE);
+    save_to_memory(this + 0x1c, header);
+    save_to_memory(this + 0x20, 0u32);
+    save_to_memory(this + 0x24, (this >> 24) as u8);
+    save_to_memory(header, 0u8);
+    save_to_memory(header + 0x4, 0u32);
+    save_to_memory(header + 0x8, header);
+    save_to_memory(header + 0xc, header);
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_STATE_VTABLE);
+    this
+}
+
+/// Finds or inserts a node for `key` in the script-state map at `tree` (`{header, size}`, `this+0x1c`). Returns
 /// the node's address either way - callers set `node+0x14` (the value pointer) themselves, matching
 /// vanilla's own `pair<iterator, bool>`-shaped insert-then-assign convention (see
 /// [`show_state_load`]'s own call site).
-pub(crate) fn find_or_insert_state_node(header: u32, key: u32) -> u32 {
-    match plan_state_node_insert(header, key) {
+pub(crate) fn find_or_insert_state_node(tree: u32, key: u32) -> u32 {
+    match plan_state_node_insert(get_from_memory(tree), key) {
         StateNodeInsertPlan::Found(node) => node,
-        plan => link_new_state_node(header, key, plan),
+        plan => link_new_state_node(tree, key, plan),
     }
 }
 
-/// Allocates and links a fresh node for `key` into the script-state tree headed by `header`, per
+/// Allocates and links a fresh node for `key` into the script-state map at `tree` and counts it, per
 /// `plan` - [`plan_state_node_insert`]'s three insert outcomes, never `Found` (both callers pre-filter:
 /// [`find_or_insert_state_node`] and [`crate::ztshowscriptstate::create_show_script_state`], which needs
 /// the split so its value allocation happens *before* the node insert - vanilla's own order, stranding
 /// no valueless node if `operator_new` fails). Returns the node's address; callers set `node+0x14` (the
 /// value pointer) themselves.
-pub(crate) fn link_new_state_node(header: u32, key: u32, plan: StateNodeInsertPlan) -> u32 {
+pub(crate) fn link_new_state_node(tree: u32, key: u32, plan: StateNodeInsertPlan) -> u32 {
+    let header: u32 = get_from_memory(tree);
     let node = allocate_tree_node();
+    save_to_memory(tree + 0x4, get_from_memory::<u32>(tree + 0x4) + 1);
     save_to_memory(node + 0x10, key);
     match plan {
         StateNodeInsertPlan::NewRoot => {
@@ -272,11 +276,11 @@ pub(crate) fn link_new_state_node(header: u32, key: u32, plan: StateNodeInsertPl
     node
 }
 
-fn write_field(addr: u32, size: u32, file: *const i8) -> bool {
+pub(super) fn write_field(addr: u32, size: u32, file: *const i8) -> bool {
     unsafe { WRITE_BYTES_TO_FILE.hooked()(addr as *const u32, size, 1, file) == 1 }
 }
 
-fn read_field(addr: u32, size: u32, file: *const u32) -> bool {
+pub(super) fn read_field(addr: u32, size: u32, file: *const u32) -> bool {
     unsafe { DEALLOCATE.hooked()(addr as *const u32, size, 1, file as *const u8) == 1 }
 }
 
@@ -324,6 +328,7 @@ pub fn show_state_clear(this: u32) {
     save_to_memory(header + 0x4, 0u32);
     save_to_memory(header + 0x8, header);
     save_to_memory(header + 0xc, header);
+    save_to_memory(this + 0x20, 0u32);
 }
 
 /// Reimplementation of `ZTShowState::save`, per `ZTShowState_save.c`/`.asm` (both read in full). Writes
@@ -421,7 +426,6 @@ pub fn show_state_load(this: u32, file: *const u32, version: u32) -> bool {
     show_state_clear(this);
 
     if count != 0 {
-        let header = get_from_memory::<u32>(this + 0x1c);
         let vtable_addr = get_module_base("zoo.exe") as u32 + RVA_SCRIPT_STATE_VTABLE;
 
         for _ in 0..count {
@@ -441,7 +445,7 @@ pub fn show_state_load(this: u32, file: *const u32, version: u32) -> bool {
             }
 
             let key = get_from_memory::<u32>(value + 0x8);
-            let node = find_or_insert_state_node(header, key);
+            let node = find_or_insert_state_node(this + 0x1c, key);
             save_to_memory(node + 0x14, value);
         }
     }
@@ -452,6 +456,11 @@ pub fn show_state_load(this: u32, file: *const u32, version: u32) -> bool {
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(CONSTRUCTOR)]
+    unsafe extern "thiscall" fn constructor_detour(this: *const u32) -> *const u32 {
+        construct_show_state(this as u32) as *const u32
+    }
 
     #[detour(INIT)]
     unsafe extern "thiscall" fn init_detour(this: *const u32) -> u32 {
@@ -495,7 +504,6 @@ pub fn init() {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     use super::*;
-    use openzt_detour::generated::ztshowstate::CONSTRUCTOR;
 
     /// Allocates a standalone buffer sized to hold a real `ZTShowState` (`0x28` bytes, rounded up past
     /// the real `0x25`-byte extent for safety) and runs the real vanilla constructor over it - giving
@@ -508,21 +516,13 @@ pub(crate) mod live_support {
         const BUFFER_SIZE: u32 = 0x28;
         let buf = unsafe { OPERATOR_NEW.original()(BUFFER_SIZE) } as u32;
         unsafe { std::ptr::write_bytes(buf as *mut u8, 0, BUFFER_SIZE as usize) };
-        unsafe { CONSTRUCTOR.original()(buf as *const u32) };
+        unsafe { CONSTRUCTOR.vanilla()(buf as *const u32) };
         buf
     }
 
-    /// Tears down a buffer built by [`build_standalone_show_state`]. **Deliberately never calls
-    /// `generated.rs`'s `ztshow::ZTSHOW_0`** (`ZTShow`'s own destructor) - see the module doc comment's
-    /// Scope section: that address's real `this` is a `ZTShow*` (it internally adjusts by `+0x18` before
-    /// touching anything), not a bare `ZTShowState*`, and calling it directly against this standalone
-    /// buffer read/wrote past the allocation and crashed the live battery outright when first tried
-    /// (before the generator pass correctly relabeled this address out of the `ztshowstate` module).
-    /// Instead this reuses
-    /// [`show_state_clear`] (already correct - frees every value via `OPERATOR_DELETE` and every tree
-    /// node via the freelist), then releases the header block itself the same way the real destructor's
-    /// own tail does (push onto the same `DAT_00638008` freelist - see [`release_tree_node`]), then frees
-    /// the outer buffer via `OPERATOR_DELETE`.
+    /// Tears down a buffer built by [`build_standalone_show_state`]: [`show_state_clear`] frees every value and
+    /// node, the header block goes back to its freelist and the buffer to `operator delete`. `ZTShow`'s destructor
+    /// is not usable here, as it takes a `ZTShow*`.
     pub(crate) fn destroy_standalone_show_state(buf: u32) {
         show_state_clear(buf);
         let header = get_from_memory::<u32>(buf + 0x1c);

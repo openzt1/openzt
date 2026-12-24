@@ -3,6 +3,7 @@
 //! round-trip. Script states themselves are separate freelist-allocated nodes owned by each
 //! show's `ZTShowInfo` - see `crate::ztshowstate::live_support` for the standalone fixture.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::io::Write;
 
 use tracing::error;
@@ -48,7 +49,7 @@ pub(crate) fn run_ztshowstate_detours_enabled_test(failure_log: &mut Option<std:
 /// class's one vtable slot. Builds two real, standalone `ZTShowState` instances (via the real,
 /// un-detoured constructor - `ztshowstate_live_support::build_standalone_show_state`), poisons every
 /// field `init` is supposed to reset on both, then runs the Rust port (`.hooked()`) on one and the
-/// real vanilla body (`.original()`, routed through the debug trampoline to the pre-detour body) on
+/// real vanilla body (`.vanilla()`, the pre-detour body) on
 /// the other - comparing every field afterward, including the tree header pointer (`+0x1c`) and the
 /// two trailing fields (`+0x20`/`+0x24`), which `init` must leave untouched.
 pub(crate) fn run_ztshowstate_init_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -78,7 +79,7 @@ pub(crate) fn run_ztshowstate_init_test(failure_log: &mut Option<std::fs::File>)
 
     unsafe {
         ZTSHOWSTATE_INIT.hooked()(rust_state as *const u32);
-        ZTSHOWSTATE_INIT.original()(real_state as *const u32);
+        ZTSHOWSTATE_INIT.vanilla()(real_state as *const u32);
     }
 
     if get_from_memory::<u16>(rust_state + 0x4) != get_from_memory::<u16>(real_state + 0x4) {
@@ -171,14 +172,12 @@ pub(crate) fn run_ztshowstate_save_load_roundtrip_test(failure_log: &mut Option<
     save_to_memory(source + 0x10, 0x2000u32);
     save_to_memory(source + 0x14, 0x3000u32);
     save_to_memory(source + 0x18, 0x4000u32);
-    save_to_memory(source + 0x20, 2u32);
 
-    let header = get_from_memory::<u32>(source + 0x1c);
     let value_a = make_script_state_value(0x4242, 101, 5, [0, 1, 0, 0, 1, 0]);
     let value_b = make_script_state_value(0x4242, 202, 0xffff, [1, 0, 0, 0, 0, 1]);
-    let node_a = ztshowstate::find_or_insert_state_node(header, 101);
+    let node_a = ztshowstate::find_or_insert_state_node(source + 0x1c, 101);
     save_to_memory(node_a + 0x14, value_a);
-    let node_b = ztshowstate::find_or_insert_state_node(header, 202);
+    let node_b = ztshowstate::find_or_insert_state_node(source + 0x1c, 202);
     save_to_memory(node_b + 0x14, value_b);
 
     let dummy_file: u32 = 0;
@@ -227,7 +226,7 @@ pub(crate) fn run_ztshowstate_save_load_roundtrip_test(failure_log: &mut Option<
         failures.push("field +0x20 (entry count) did not round-trip".to_string());
     }
 
-    let show_shim = leaked_bytes(0x38);
+    let show_shim = FakeObject::<class::ZtShow>::new().leak();
     save_to_memory(show_shim + 0x34, get_from_memory::<u32>(target + 0x1c));
 
     let found_a = ztshow::get_show_script_state(show_shim, 101);

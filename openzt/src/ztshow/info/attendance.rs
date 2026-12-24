@@ -18,6 +18,30 @@ pub fn increment_receipts(this: u32, amount: f32) {
     save_to_memory(this + 0x9c, get_from_memory::<f32>(this + 0x9c) + amount);
 }
 
+/// `ZTShowInfo::calculateAllFromTypes` (`0x0048a1d7`): rebuilds the instance totals as the sums of the per-unit-type
+/// records, added in ascending key order.
+pub fn calculate_all_from_types(this: u32) {
+    let header = get_from_memory::<u32>(this + 0x44);
+    let mut nodes = Vec::new();
+    collect_pending_script_nodes(get_from_memory::<u32>(header + 4), &mut nodes);
+
+    for field in [0x94, 0x98, 0x9c] {
+        save_to_memory(this + field, 0f32);
+    }
+    for field in [0x7c, 0x80, 0x84] {
+        save_to_memory(this + field, 0i32);
+    }
+    // Each sum is one `f32 + f32`, which rounds the same under vanilla's 24-bit x87 precision.
+    for node in nodes {
+        for (total, value) in [(0x94, 0x28), (0x98, 0x2c), (0x9c, 0x30)] {
+            save_to_memory(this + total, get_from_memory::<f32>(node + value) + get_from_memory::<f32>(this + total));
+        }
+        for (total, value) in [(0x7c, 0x34), (0x80, 0x38), (0x84, 0x3c)] {
+            save_to_memory(this + total, get_from_memory::<i32>(this + total).wrapping_add(get_from_memory::<i32>(node + value)));
+        }
+    }
+}
+
 pub(crate) fn apply_engagement_sample(this: u32, sample: f32) {
     save_to_memory(this + 0x88, sample);
     save_to_memory(this + 0x90, sample + get_from_memory::<f32>(this + 0x90));

@@ -2,7 +2,7 @@
 //! file `openzt/src/ambients.rs`): detour wiring check, a standalone construct/destruct byte-compare
 //! for the no-config path, a live-zoo group-by-group comparison (name, range, and the borrowed
 //! `SoundGroup*` itself) for the config-driven path, and a standalone `AmbientsGroup`-level
-//! construction compare - see `openzt/plans/ztsoundscape-ambients-full-port-plan.md`'s stage 5.
+//! construction compare.
 //!
 //! `Ambients::play`/`AmbientsGroup::play`'s own dispatch logic is deliberately not exercised by a
 //! dedicated live comparison here: both are pure forwards with no return value and no field writes
@@ -303,8 +303,8 @@ pub(crate) fn run_ambients_live_group_compare_test(failure_log: &mut Option<std:
         return false;
     }
 
-    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
-    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
+    let crowd_ambients = unsafe { GET_CROWD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
+    let world_ambients = unsafe { GET_WORLD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
 
     let mut mismatches: Vec<String> = Vec::new();
     compare_one_ambients_name("crowd", crowd_ambients, &mut mismatches);
@@ -381,16 +381,16 @@ pub(crate) fn run_ambientsgroup_standalone_compare_test(failure_log: &mut Option
         return false;
     }
 
-    let crowd_ambients_name = unsafe { GET_CROWD_AMBIENTS_NAME.original()(scenariomgr_ptr as i32) };
+    let crowd_ambients_name = unsafe { GET_CROWD_AMBIENTS_NAME.hooked()(scenariomgr_ptr as i32) };
 
     // Real vanilla constructor + real teardown tail, same pattern `Ambients::construct` uses for its
     // own local scratch config (see `ambients.rs`'s `release_scratch_config` doc comment).
     let config = std::mem::MaybeUninit::<BFConfigFile>::uninit();
     let config_ptr = config.as_ptr() as *const u32;
-    let kind_tag_seed: u8 = 0;
-    unsafe { CONFIG_CONSTRUCTOR.original()(config_ptr, &kind_tag_seed as *const u8) };
+    let comparator: u8 = 0;
+    unsafe { CONFIG_CONSTRUCTOR.vanilla()(config_ptr, &comparator as *const u8) };
 
-    let attempted = unsafe { ATTEMPT_0.original()(config_ptr, crowd_ambients_name as *const i8) };
+    let attempted = unsafe { ATTEMPT_0.vanilla()(config_ptr, crowd_ambients_name as *const i8) };
     if !attempted {
         ambients_live_support::release_scratch_config(config_ptr);
         info!("Skipping {}: unable to open the live crowd ambients config", test_name);

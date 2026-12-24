@@ -1,3 +1,4 @@
+use crate::util::virtual_method;
 use crate::util::{get_from_memory, write_live_ptr};
 
 /// `SNDSound`'s real vtable VA (`private/docs/vtables/SNDSound.md`), written into each of the three
@@ -43,7 +44,7 @@ pub fn destruct_slot(slot: *const SndSlot) {
     let inner: u32 = get_from_memory(inner_ptr);
     if inner != 0 {
         let deleting_dtor: unsafe extern "thiscall" fn(*const u32, u32) =
-            unsafe { std::mem::transmute(get_from_memory::<u32>(get_from_memory::<u32>(inner))) };
+            unsafe { virtual_method(inner, 0) };
         unsafe { deleting_dtor(inner as *const u32, 1) };
         unsafe { write_live_ptr(inner_ptr, 0) };
     }
@@ -63,24 +64,18 @@ pub fn advance_fade(fade: i32, fade_step_in: u8, delta: i32) -> i32 {
 /// `update` step 6's slot-A per-tick fade attenuation: `trunc(fade * c1 * c2)` where `c1` is
 /// `DAT_0063542c` (~0.0001) and `c2` is `DAT_00635428` (4500.0), passed in as runtime-read arguments.
 ///
-/// Precision parity with the x87 sequence (asm `.2a960`): `FILD`/`FMUL` multiply in 80-bit and `FSTP`
-/// stores the intermediate as **f32** (round-to-nearest); the second multiply runs in 80-bit off that
-/// stored f32 and `FISTP` (under the `OR AH,0xc` truncate control word) truncates **once**, at the end.
-/// Every product here (a ≤14-bit `fade` times f32 mantissas) fits f64's 53-bit mantissa exactly, so
-/// computing the intermediates in `f64` and truncating with `as i32` reproduces the 80-bit sequence
-/// bit-for-bit. An all-`f32` chain double-rounds and crosses integer boundaries x87 wouldn't - e.g.
-/// `fade = 100` yields 44 this way but 45 through all-f32 (pinned by the unit tests).
+/// The x87 sequence is `FILD`/`FMUL`/`FSTP` to an `f32`, then `FMUL` and a truncating `FISTP`. `update` runs on the
+/// game thread, where the FPU rounds every product to single precision, so both multiplies are `f32` ones.
 pub fn fade_atten_a(fade: i32, c1: f32, c2: f32) -> i32 {
-    let t = (fade as f64 * c1 as f64) as f32;
-    (t as f64 * c2 as f64) as i32
+    let t = fade as f32 * c1;
+    (t * c2) as i32
 }
 
 /// `update` step 6's slot-B per-tick fade attenuation: `trunc((c3 - fade * c1) * c2)` where `c3` is
 /// `DAT_00635490` (1.0) - slot B's complement of slot A's ramp, sharing `t`'s f32 intermediate (asm
-/// `.2aa0a` reads the stored `[ESP+0x34]`, it does not recompute). Same precision contract as
-/// [`fade_atten_a`]; the two are complementary within the truncation pair (sum 4499 mid-ramp, exactly
-/// 4500 at both endpoints - `fade = 60` yields 4472 this way but 4473 through all-f32).
+/// `.2aa0a` reads the stored `[ESP+0x34]`, it does not recompute). Same precision as [`fade_atten_a`]; the two sum to
+/// 4499 or 4500.
 pub fn fade_atten_b(fade: i32, c1: f32, c2: f32, c3: f32) -> i32 {
-    let t = (fade as f64 * c1 as f64) as f32;
-    ((c3 as f64 - t as f64) * c2 as f64) as i32
+    let t = fade as f32 * c1;
+    ((c3 - t) * c2) as i32
 }

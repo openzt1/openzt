@@ -224,3 +224,108 @@ pub(crate) fn run_megatilemgr_init_test(failure_log: &mut Option<std::fs::File>)
     fail_flag
 }
 
+
+/// ZTMEGATILEMGR_RUST_ALLOCATION_LIFECYCLE: builds one manager through the real `CreateZTMegatileMgr` and one through
+/// `ZTMegatileMgr::construct`, and compares the vtable, the flag byte and the empty grid header (`+0x18..+0x24`); the fields
+/// vanilla leaves as heap leftover (`+8`, `+0xc`, the reserved range) are not compared. The port's manager then runs its own
+/// `destruct` (as the production wrapper detour does) and is freed through `Box`; the vanilla one goes through its own
+/// scalar deleting destructor. The production detours are not installed in the test build, so the registry-gated wiring is
+/// covered by the release play-through instead.
+pub(crate) fn run_megatilemgr_rust_allocation_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::ztmegatilemgr::ZTMegatileMgr;
+
+    let test_name = "ZTMEGATILEMGR_RUST_ALLOCATION_LIFECYCLE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let real_ptr = unsafe { openzt_detour::generated::standalone::CREATE_ZTMEGATILE_MGR.original()() };
+    let rust_ptr = ZTMegatileMgr::construct() as *const u32;
+    if real_ptr.is_null() {
+        failures.push("real CreateZTMegatileMgr returned null".to_string());
+    } else {
+        let (real, rust) = unsafe { (std::slice::from_raw_parts(real_ptr as *const u8, 0x24), std::slice::from_raw_parts(rust_ptr as *const u8, 0x24)) };
+        for (label, range) in [("vtable", 0..4), ("flag at +4", 4..5), ("grid header", 0x18..0x24)] {
+            if real[range.clone()] != rust[range.clone()] {
+                failures.push(format!("{label}: real {:02x?}, port {:02x?}", &real[range.clone()], &rust[range]));
+            }
+        }
+        unsafe { gen_ztmegatilemgr::DESTRUCTOR_1.vanilla()(real_ptr, 1) };
+    }
+    unsafe { &*(rust_ptr as *const ZTMegatileMgr) }.destruct();
+    drop(unsafe { Box::from_raw(rust_ptr as *mut ZTMegatileMgr) });
+
+    if failures.is_empty() {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        for msg in &failures {
+            error!("{}: {}", test_name, msg);
+        }
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {}: {}\n", test_name, failures.join("; ")).as_bytes());
+        }
+        true
+    }
+}
+
+/// ZTMEGATILEMGR_DESTRUCT_MATCHES_REAL: two identically built managers (a `Box` shell, a grid `init` allocates through vanilla's
+/// `PoolAlloc`, and five category-map nodes seeded into the first megatile) are torn down, one by the real destructor body and
+/// one by the port's `destruct`. Every `PoolAlloc` freelist (the first 16 buckets) must grow by the same number of nodes, which
+/// is what proves each map node, header node, row buffer and the outer buffer went back to the same bucket in the same count.
+/// Also checks both end with `BFMgr`'s vtable (`0x6355c0`), and that a second `destruct` is a no-op.
+pub(crate) fn run_megatilemgr_destruct_matches_real_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::ztmegatilemgr::ZTMegatileMgr;
+
+    let test_name = "ZTMEGATILEMGR_DESTRUCT_MATCHES_REAL";
+    let mut failures: Vec<String> = Vec::new();
+
+    let build = || {
+        let ptr = ZTMegatileMgr::construct();
+        let mgr = unsafe { &*ptr };
+        mgr.init(25, 15);
+        megatile_live_support::seed_first_category_map(mgr, &[1, 2, 3, 4, 5]);
+        ptr
+    };
+    let real_ptr = build();
+    let rust_ptr = build();
+
+    let before = megatile_live_support::pool_freelist_lengths(16);
+    unsafe { gen_ztmegatilemgr::DESTRUCTOR_0.vanilla()(real_ptr as *const u32) };
+    let after_real = megatile_live_support::pool_freelist_lengths(16);
+    unsafe { &*rust_ptr }.destruct();
+    let after_port = megatile_live_support::pool_freelist_lengths(16);
+
+    let real_growth: Vec<usize> = before.iter().zip(&after_real).map(|(b, a)| a.wrapping_sub(*b)).collect();
+    let port_growth: Vec<usize> = after_real.iter().zip(&after_port).map(|(b, a)| a.wrapping_sub(*b)).collect();
+    if real_growth != port_growth {
+        failures.push(format!("freelist growth per bucket: real {real_growth:?}, port {port_growth:?}"));
+    }
+    if real_growth.iter().all(|&n| n == 0) {
+        failures.push("real destructor freed nothing, so the comparison proved nothing".to_string());
+    }
+
+    let (real_vtable, rust_vtable) = unsafe { (*(real_ptr as *const u32), *(rust_ptr as *const u32)) };
+    if real_vtable != 0x0063_55c0 || rust_vtable != real_vtable {
+        failures.push(format!("final vtable: real {real_vtable:#x}, port {rust_vtable:#x}"));
+    }
+
+    unsafe { &*rust_ptr }.destruct();
+    if megatile_live_support::pool_freelist_lengths(16) != after_port {
+        failures.push("a second destruct changed the freelists".to_string());
+    }
+
+    drop(unsafe { Box::from_raw(real_ptr) });
+    drop(unsafe { Box::from_raw(rust_ptr) });
+
+    if failures.is_empty() {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        for msg in &failures {
+            error!("{}: {}", test_name, msg);
+        }
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {}: {}\n", test_name, failures.join("; ")).as_bytes());
+        }
+        true
+    }
+}

@@ -43,8 +43,8 @@ use crate::ztmarketing::live_support as marketing_live_support;
 use crate::zoostatus::{live_support as zoostatus_live_support, ZooStatus};
 
 /// `ZOOSTATUS_DETOURS_ENABLED` - wiring check: `reimplementation_tests::init()` installs
-/// `zoostatus::init()`, and this asserts all 36 of its detours actually report enabled (see
-/// `zoostatus.rs`'s own `zoostatus_detours` module doc comment for the full list and for the three
+/// `zoostatus::init()`, and this asserts all 38 of its detours actually report enabled (see
+/// `zoostatus.rs`'s own `zoostatus_detours` module doc comment for the full list and for the
 /// addresses deliberately left un-hooked). Without it, a silently-failed `init_detours()` (error
 /// logged, game continues on vanilla) would leave the whole battery green while every hooked
 /// production path runs vanilla - the trampoline-based comparisons below can't distinguish that from
@@ -74,20 +74,19 @@ pub(crate) fn run_zoostatus_detours_enabled_test(failure_log: &mut Option<std::f
 /// `ZOOSTATUS_ORIGINAL_ROUTES_TO_TRAMPOLINE` - debug-only anti-regression for `openzt-detour`'s
 /// hook registry, mirroring `MENUMUSICHANDLER_ORIGINAL_ROUTES_TO_TRAMPOLINE`'s own doc comment:
 /// `FunctionDef::original()` must return the *real vanilla* function (routed through the detour's
-/// trampoline) even for the 36 addresses this battery has itself hooked, not silently re-enter our
+/// trampoline) even for the 38 addresses this battery has itself hooked, not silently re-enter our
 /// own Rust detours. For each of them, asserts the registry holds a trampoline, that `.original()`
 /// returns exactly that pointer value, and that it differs from the raw address (`zoo.exe` has no
 /// ASLR, so an un-routed raw cast would compare equal - pointer equality can't pass vacuously here).
 /// Also asserts zero registry overflows: a full slot array fails open into exactly the raw-cast
 /// behavior this test guards against. Release builds cfg this out (the raw cast is release's
-/// documented `.original()`); the release battery is still run once-off since every existing
-/// `ZOOSTATUS_*` comparison test's vanilla pole goes through `.original()` directly rather than a
-/// `real_*` trampoline (none was needed - see the `crate::zoostatus::init()` call site's own comment).
+/// documented `.original()`); the `ZOOSTATUS_*` comparison tests reach vanilla through `.vanilla()`, which
+/// `HOOK_REGISTRY_ROUTES_VANILLA` checks in every build.
 #[cfg(debug_assertions)]
 pub(crate) fn run_zoostatus_original_routes_to_trampoline_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use openzt_detour::generated::zoostatus as zs;
 
-    /// `.original()`'s return value as a raw pointer value. The pointer is only inspected,
+    /// `.vanilla()`'s return value as a raw pointer value. The pointer is only inspected,
     /// never called.
     fn original_ptr<T>(def: &FunctionDef<T>) -> usize
     where
@@ -98,7 +97,7 @@ pub(crate) fn run_zoostatus_original_routes_to_trampoline_test(failure_log: &mut
     }
 
     let test_name = "ZOOSTATUS_ORIGINAL_ROUTES_TO_TRAMPOLINE";
-    let hooked: [(&'static str, u32, usize); 36] = [
+    let hooked: [(&'static str, u32, usize); 38] = [
         ("INIT", zs::INIT.address, original_ptr(&zs::INIT)),
         ("OVERRIDE", zs::OVERRIDE.address, original_ptr(&zs::OVERRIDE)),
         ("RESET_FINANCE_INFO", zs::RESET_FINANCE_INFO.address, original_ptr(&zs::RESET_FINANCE_INFO)),
@@ -135,6 +134,8 @@ pub(crate) fn run_zoostatus_original_routes_to_trampoline_test(failure_log: &mut
         ("INCREASE_ADMISSIONS_INCOME", zs::INCREASE_ADMISSIONS_INCOME.address, original_ptr(&zs::INCREASE_ADMISSIONS_INCOME)),
         ("INCREASE_ADMISSIONS", zs::INCREASE_ADMISSIONS.address, original_ptr(&zs::INCREASE_ADMISSIONS)),
         ("GET_STATUS", zs::GET_STATUS.address, original_ptr(&zs::GET_STATUS)),
+        ("F_CHANCE", zs::F_CHANCE.address, original_ptr(&zs::F_CHANCE)),
+        ("F_CREATE_GUEST", zs::F_CREATE_GUEST.address, original_ptr(&zs::F_CREATE_GUEST)),
     ];
 
     let mut failures: Vec<String> = Vec::new();
@@ -165,12 +166,43 @@ pub(crate) fn run_zoostatus_original_routes_to_trampoline_test(failure_log: &mut
     finish_test(test_name, failures, failure_log)
 }
 
+/// `ZOOSTATUS_F_CHANCE` - real `fChance` against [`ZooStatus::f_chance`] and the hooked address, over percentages on
+/// both sides of the `0..100` range and several seeds: the answer and the seed left behind must match.
+pub(crate) fn run_zoostatus_f_chance_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::zoostatus::F_CHANCE;
+
+    const SEED_RVA: u32 = 0x0023_8060;
+    let seed_address = get_module_base("zoo.exe") as u32 + SEED_RVA;
+    let saved_seed: u32 = get_from_memory(seed_address);
+    let mut failures: Vec<String> = Vec::new();
+
+    for percent in [i32::MIN, -5, -1, 0, 1, 2, 25, 50, 75, 99, 100, 101, i32::MAX] {
+        for seed in (0u32..64).map(|i| i.wrapping_mul(0x9e37_79b9)) {
+            let run = |call: &dyn Fn() -> bool| {
+                save_to_memory(seed_address, seed);
+                let answer = call();
+                (answer, get_from_memory::<u32>(seed_address))
+            };
+            let real = run(&|| unsafe { F_CHANCE.vanilla()(percent) });
+            let port = run(&|| ZooStatus::f_chance(percent));
+            let hooked = run(&|| unsafe { F_CHANCE.hooked()(percent) });
+            if real != port || real != hooked {
+                failures.push(format!("percent {percent}, seed {seed:#x}: real {real:?}, port {port:?}, hooked {hooked:?}"));
+            }
+        }
+    }
+    save_to_memory(seed_address, saved_seed);
+    failures.truncate(10);
+
+    finish_test("ZOOSTATUS_F_CHANCE", failures, failure_log)
+}
+
 /// `ZOOSTATUS_INIT` - `zoostatus-implementation-plan.md` Stage 2's live comparison: builds two
 /// standalone `ZTGameMgr` blocks (same harness `ZTGAMEMGR_SET_NEW_GAME_DEFAULTS` uses), zeroes each
 /// one's *embedded `ZooStatus` sub-region only* (`+0x10..+0x1190`, matching that test's own
 /// "`ZooStatus::init` reads at least one field before ever writing it" finding -
 /// [`crate::zoostatus::ZooStatus::admission_price`] here specifically, never written before
-/// `setAdultAdmissionPrice` reads it back), then runs real vanilla `ZOOSTATUS_INIT.original()`
+/// `setAdultAdmissionPrice` reads it back), then runs real vanilla `ZOOSTATUS_INIT.vanilla()`
 /// against one and [`ZooStatus::init`] against the other, both with a null config pointer.
 ///
 /// **Null config is deliberately safe, not a shortcut**: `ZooStatus::override`'s decompile
@@ -211,7 +243,7 @@ pub(crate) fn run_zoostatus_init_test(failure_log: &mut Option<std::fs::File>) -
         std::ptr::write_bytes(real_zoostatus_ptr as *mut u8, 0, zoostatus_size);
         std::ptr::write_bytes(reimpl_zoostatus_ptr as *mut u8, 0, zoostatus_size);
 
-        ZOOSTATUS_INIT.original()(real_zoostatus_ptr as *const u32, std::ptr::null());
+        ZOOSTATUS_INIT.vanilla()(real_zoostatus_ptr as *const u32, std::ptr::null());
         (*reimpl_zoostatus_ptr).init(std::ptr::null());
     }
 
@@ -250,7 +282,7 @@ pub(crate) fn run_zoostatus_init_test(failure_log: &mut Option<std::fs::File>) -
 /// dynamic `LEA [ECX+EAX*4+<offset>]` index-scaling every one of these 15 methods does, not just the
 /// zero-index case `init`'s own default would otherwise leave untested.
 ///
-/// Runs every one of the 14 "simple accumulator" methods' real `.original()` against one instance and
+/// Runs every one of the 14 "simple accumulator" methods' real `.vanilla()` against one instance and
 /// the matching [`ZooStatus`] method against the other, with the same varied (including negative and
 /// fractional) `f32` amount each time, then [`ZooStatus::change_endowment_members`] three times
 /// (positive/negative/zero delta) to cover its three-way branch - both real
@@ -300,45 +332,45 @@ pub(crate) fn run_zoostatus_accumulators_test(failure_log: &mut Option<std::fs::
             save_to_memory(ptr as u32 + 0x150, 7i32);
         }
 
-        ZOOSTATUS_SPEND_CONSTRUCTION.original()(real_zoostatus_ptr as *const u32, 1234.5);
+        ZOOSTATUS_SPEND_CONSTRUCTION.vanilla()(real_zoostatus_ptr as *const u32, 1234.5);
         (*reimpl_zoostatus_ptr).spend_construction(1234.5);
-        ZOOSTATUS_SPEND_BUILDING_UPKEEP.original()(real_zoostatus_ptr as *const u32, 42.25);
+        ZOOSTATUS_SPEND_BUILDING_UPKEEP.vanilla()(real_zoostatus_ptr as *const u32, 42.25);
         (*reimpl_zoostatus_ptr).spend_building_upkeep(42.25);
-        ZOOSTATUS_SPEND_GUIDE_WAGES.original()(real_zoostatus_ptr as *const u32, 99.0);
+        ZOOSTATUS_SPEND_GUIDE_WAGES.vanilla()(real_zoostatus_ptr as *const u32, 99.0);
         (*reimpl_zoostatus_ptr).spend_guide_wages(99.0);
-        ZOOSTATUS_BUY_ANIMAL.original()(real_zoostatus_ptr as *const u32, 17.5);
+        ZOOSTATUS_BUY_ANIMAL.vanilla()(real_zoostatus_ptr as *const u32, 17.5);
         (*reimpl_zoostatus_ptr).buy_animal(17.5);
-        ZOOSTATUS_HEAL_ANIMAL.original()(real_zoostatus_ptr as *const u32, 8.25);
+        ZOOSTATUS_HEAL_ANIMAL.vanilla()(real_zoostatus_ptr as *const u32, 8.25);
         (*reimpl_zoostatus_ptr).heal_animal(8.25);
-        ZOOSTATUS_PURCHASE_FOOD.original()(real_zoostatus_ptr as *const u32, 4.5);
+        ZOOSTATUS_PURCHASE_FOOD.vanilla()(real_zoostatus_ptr as *const u32, 4.5);
         (*reimpl_zoostatus_ptr).purchase_food(4.5);
-        ZOOSTATUS_INCREASE_ADMISSIONS_INCOME.original()(real_zoostatus_ptr as *const u32, 320.0);
+        ZOOSTATUS_INCREASE_ADMISSIONS_INCOME.vanilla()(real_zoostatus_ptr as *const u32, 320.0);
         (*reimpl_zoostatus_ptr).increase_admissions_income(320.0);
-        ZOOSTATUS_INCREASE_ADMISSIONS.original()(real_zoostatus_ptr as *const u32, 7);
+        ZOOSTATUS_INCREASE_ADMISSIONS.vanilla()(real_zoostatus_ptr as *const u32, 7);
         (*reimpl_zoostatus_ptr).increase_admissions(7);
-        ZOOSTATUS_SPEND_KEEPER_WAGES_1.original()(real_zoostatus_ptr as *const u32, 250.0);
+        ZOOSTATUS_SPEND_KEEPER_WAGES_1.vanilla()(real_zoostatus_ptr as *const u32, 250.0);
         (*reimpl_zoostatus_ptr).spend_keeper_wages_1(250.0);
-        ZOOSTATUS_SPEND_MAINT_WAGES.original()(real_zoostatus_ptr as *const u32, 3.75);
+        ZOOSTATUS_SPEND_MAINT_WAGES.vanilla()(real_zoostatus_ptr as *const u32, 3.75);
         (*reimpl_zoostatus_ptr).spend_maint_wages(3.75);
-        ZOOSTATUS_SPEND_MARKETING.original()(real_zoostatus_ptr as *const u32, 500.0);
+        ZOOSTATUS_SPEND_MARKETING.vanilla()(real_zoostatus_ptr as *const u32, 500.0);
         (*reimpl_zoostatus_ptr).spend_marketing(500.0);
-        ZOOSTATUS_SPEND_RESEARCH.original()(real_zoostatus_ptr as *const u32, 1000.0);
+        ZOOSTATUS_SPEND_RESEARCH.vanilla()(real_zoostatus_ptr as *const u32, 1000.0);
         (*reimpl_zoostatus_ptr).spend_research(1000.0);
-        ZOOSTATUS_REFUND_ANIMAL_COST.original()(real_zoostatus_ptr as *const u32, 60.0);
+        ZOOSTATUS_REFUND_ANIMAL_COST.vanilla()(real_zoostatus_ptr as *const u32, 60.0);
         (*reimpl_zoostatus_ptr).refund_animal_cost(60.0);
-        ZOOSTATUS_REFUND_CONSTRUCTION.original()(real_zoostatus_ptr as *const u32, 80.0);
+        ZOOSTATUS_REFUND_CONSTRUCTION.vanilla()(real_zoostatus_ptr as *const u32, 80.0);
         (*reimpl_zoostatus_ptr).refund_construction(80.0);
-        ZOOSTATUS_INCREASE_DONATIONS.original()(real_zoostatus_ptr as *const u32, 25.0);
+        ZOOSTATUS_INCREASE_DONATIONS.vanilla()(real_zoostatus_ptr as *const u32, 25.0);
         (*reimpl_zoostatus_ptr).increase_donations(25.0);
-        ZOOSTATUS_INCREASE_ENDOWMENT.original()(real_zoostatus_ptr as *const u32, 5000.0);
+        ZOOSTATUS_INCREASE_ENDOWMENT.vanilla()(real_zoostatus_ptr as *const u32, 5000.0);
         (*reimpl_zoostatus_ptr).increase_endowment(5000.0);
-        ZOOSTATUS_INCREASE_SHOW_ADMISSION.original()(real_zoostatus_ptr as *const u32, 12.0);
+        ZOOSTATUS_INCREASE_SHOW_ADMISSION.vanilla()(real_zoostatus_ptr as *const u32, 12.0);
         (*reimpl_zoostatus_ptr).increase_show_admission(12.0);
-        ZOOSTATUS_BUY_PEOPLE_FOOD.original()(real_zoostatus_ptr as *const u32, 6.5);
+        ZOOSTATUS_BUY_PEOPLE_FOOD.vanilla()(real_zoostatus_ptr as *const u32, 6.5);
         (*reimpl_zoostatus_ptr).buy_people_food(6.5);
 
         for delta in [3i32, -4i32, 0i32] {
-            ZOOSTATUS_CHANGE_ENDOWMENT_MEMBERS.original()(real_zoostatus_ptr as *const u32, delta);
+            ZOOSTATUS_CHANGE_ENDOWMENT_MEMBERS.vanilla()(real_zoostatus_ptr as *const u32, delta);
             (*reimpl_zoostatus_ptr).change_endowment_members(delta);
         }
     }
@@ -428,7 +460,7 @@ pub(crate) fn run_zoostatus_get_status_test(failure_log: &mut Option<std::fs::Fi
 
     let mut mismatches: Vec<(i32, i32, i32, f32, f32)> = Vec::new();
     for &(category, when, index) in cases {
-        let real = unsafe { ZOOSTATUS_GET_STATUS.original()(zoostatus_ptr as *const u32, category, when, index) };
+        let real = unsafe { ZOOSTATUS_GET_STATUS.vanilla()(zoostatus_ptr as *const u32, category, when, index) };
         let reimpl = unsafe { (*zoostatus_ptr).get_status(category, when, index) };
         if real != reimpl {
             mismatches.push((category, when, index, real, reimpl));
@@ -451,12 +483,11 @@ pub(crate) fn run_zoostatus_get_status_test(failure_log: &mut Option<std::fs::Fi
 
 /// `ZOOSTATUS_NEWGUEST_CHECKS_SMOKE` - `zoostatus-implementation-plan.md` Stage 4's live coverage for
 /// [`ZooStatus::newguest_checks`]. Upgraded from a crash/hang-only smoke test to a real full-struct
-/// byte comparison against real vanilla `ZOOSTATUS_NEWGUEST_CHECKS.original()`, by forcing
+/// byte comparison against real vanilla `ZOOSTATUS_NEWGUEST_CHECKS.vanilla()`, by forcing
 /// [`Self::guest_type_arrival_multiplier`] to `[0; 5]` on both poles - whichever of the five entries
-/// [`Self::newguest_dispatch`] would otherwise select, this pins `F_CHANCE`'s roll parameter to `0`,
-/// which (per [`Self::newguest_checks`]'s own doc comment on the `& 0xff == 0` masking) deterministically
-/// fails on both poles regardless of the real, shared `fChance` RNG stream's actual draw - so
-/// `F_CREATE_GUEST` (the cross-allocator freelist hazard) and [`Self::admission_message`]'s real UI
+/// [`Self::newguest_dispatch`] would otherwise select, this pins `fChance`'s roll parameter to `0`,
+/// which deterministically fails on both poles without drawing from the shared RNG stream - so
+/// `fCreateGuest` and [`Self::admission_message`]'s real UI
 /// path (the hang this test's earlier smoke-only form was added to guard against - see
 /// `ZOOSTATUS_CHECKS`'s own doc comment for the incident) are both **provably never reached**, on
 /// either pole, independent of live `GLOBAL_ZTHabitatMgr`/`GLOBAL_ZTMarketingMgr`/escaped-animal-list
@@ -496,11 +527,11 @@ pub(crate) fn run_zoostatus_newguest_checks_smoke_test(failure_log: &mut Option<
 
         for ptr in [real_zoostatus_ptr, reimpl_zoostatus_ptr] {
             (*ptr).init(std::ptr::null());
-            // Pins F_CHANCE's roll parameter to 0 - see this function's own doc comment.
+            // Pins fChance's roll parameter to 0 - see this function's own doc comment.
             (*ptr).guest_type_arrival_multiplier = [0; 5];
         }
 
-        ZOOSTATUS_NEWGUEST_CHECKS.original()(real_zoostatus_ptr as *const u32);
+        ZOOSTATUS_NEWGUEST_CHECKS.vanilla()(real_zoostatus_ptr as *const u32);
         (*reimpl_zoostatus_ptr).newguest_checks();
     }
 
@@ -534,12 +565,12 @@ pub(crate) fn run_zoostatus_newguest_checks_smoke_test(failure_log: &mut Option<
 /// values for every field these two methods read (guest/animal counts, message thresholds,
 /// `species_rating_cap`, `field_0x4c`, a past escape timestamp, non-default
 /// `current_month_index`/`current_year_index`), then runs real vanilla
-/// `MESSAGE_CHECKS.original()`/`RATING_CHECKS.original()` against one and
+/// `MESSAGE_CHECKS.vanilla()`/`RATING_CHECKS.vanilla()` against one and
 /// [`ZooStatus::message_checks`]/[`ZooStatus::rating_checks`] against the other, in the same order
 /// vanilla's own `update` would call them.
 ///
 /// `rating_checks` calls [`ZooStatus::calculate_sums`] (native as of Stage 5) - the real pole's
-/// `RATING_CHECKS.original()` calls real vanilla `calculateSums` internally, and the reimpl pole's
+/// `RATING_CHECKS.vanilla()` calls real vanilla `calculateSums` internally, and the reimpl pole's
 /// `rating_checks()` calls the Rust port; since that call only reads live global manager state
 /// (`GLOBAL_ZTWorldMgr`/`GLOBAL_ZTHabitatMgr`/`GLOBAL_ZTResearchMgr`) and never touches anything but
 /// `this`, and both poles read the exact same live globals, the many counters it overwrites
@@ -633,11 +664,11 @@ pub(crate) fn run_zoostatus_checks_test(failure_log: &mut Option<std::fs::File>)
         // three cash-band `fZooMessage` branches - see the seed-value comment above) and restore it
         // afterward, matching the established `with_ztgamemgr_cash` convention.
         marketing_live_support::with_ztgamemgr_cash(50000.0, || {
-            ZOOSTATUS_MESSAGE_CHECKS.original()(real_zoostatus_ptr as *const u32);
+            ZOOSTATUS_MESSAGE_CHECKS.vanilla()(real_zoostatus_ptr as *const u32);
             (*reimpl_zoostatus_ptr).message_checks();
         });
 
-        ZOOSTATUS_RATING_CHECKS.original()(real_zoostatus_ptr as *const u32);
+        ZOOSTATUS_RATING_CHECKS.vanilla()(real_zoostatus_ptr as *const u32);
         (*reimpl_zoostatus_ptr).rating_checks();
     }
 
@@ -685,7 +716,7 @@ pub(crate) fn run_zoostatus_checks_test(failure_log: &mut Option<std::fs::File>)
 /// use), zeroes each one's embedded `ZooStatus` sub-region, seeds `donation_count_this_period`/
 /// `donation_count_bound` on both so the post-increment count (`11.0`) is neither `<= bound` (`3`) nor
 /// exactly `bound + 1` (`4`) - guaranteeing the silent no-op branch and nothing else - then runs real
-/// vanilla `F_GRANT_DONATION.original()` against one and [`ZooStatus::f_grant_donation`] against the
+/// vanilla `F_GRANT_DONATION.vanilla()` against one and [`ZooStatus::f_grant_donation`] against the
 /// other, with a full-struct byte comparison after. No masking needed: this branch touches nothing but
 /// `donation_count_this_period` itself, on `self` - never the live `GLOBAL_ZTGameMgr` singleton.
 pub(crate) fn run_zoostatus_f_grant_donation_no_op_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -721,7 +752,7 @@ pub(crate) fn run_zoostatus_f_grant_donation_no_op_test(failure_log: &mut Option
             status.donation_count_bound = 3;
         }
 
-        ZOOSTATUS_F_GRANT_DONATION.original()(real_zoostatus_ptr as *const u32);
+        ZOOSTATUS_F_GRANT_DONATION.vanilla()(real_zoostatus_ptr as *const u32);
         (*reimpl_zoostatus_ptr).f_grant_donation();
     }
 
@@ -752,7 +783,7 @@ pub(crate) fn run_zoostatus_f_grant_donation_no_op_test(failure_log: &mut Option
 /// [`ZooStatus::set_adult_admission_price`]. Builds two standalone `ZTGameMgr` blocks (same harness
 /// `ZOOSTATUS_INIT`/`ZOOSTATUS_ACCUMULATORS` use), zeroes each one's embedded `ZooStatus` sub-region,
 /// seeds `admission_price_min`/`_max` identically on both, then runs real vanilla
-/// `SET_ADULT_ADMISSION_PRICE.original()` against one and [`ZooStatus::set_adult_admission_price`]
+/// `SET_ADULT_ADMISSION_PRICE.vanilla()` against one and [`ZooStatus::set_adult_admission_price`]
 /// against the other across five representative prices in one sequence (below min, at min, mid-range,
 /// at max, above max - exercising every branch of the clamp), with a full-struct byte comparison
 /// after each call. No masking needed - this method touches nothing but `admission_price` itself.
@@ -790,7 +821,7 @@ pub(crate) fn run_zoostatus_pricing_test(failure_log: &mut Option<std::fs::File>
         }
 
         for price in [1.0f32, 10.0, 55.0, 100.0, 250.0] {
-            ZOOSTATUS_SET_ADULT_ADMISSION_PRICE.original()(real_zoostatus_ptr as *const u32, price);
+            ZOOSTATUS_SET_ADULT_ADMISSION_PRICE.vanilla()(real_zoostatus_ptr as *const u32, price);
             (*reimpl_zoostatus_ptr).set_adult_admission_price(price);
         }
     }
@@ -824,7 +855,7 @@ pub(crate) fn run_zoostatus_pricing_test(failure_log: &mut Option<std::fs::File>
 /// blocks (same harness `ZOOSTATUS_INIT`/`ZOOSTATUS_ACCUMULATORS` use), zeroes each one's embedded
 /// `ZooStatus` sub-region, seeds non-default `current_month_index`/`current_year_index` (`4`/`6`) on
 /// both identically (exercising the dynamic history-slot addressing the same way
-/// `ZOOSTATUS_ACCUMULATORS` does), then runs real vanilla `CALCULATE_SUMS.original()` against one and
+/// `ZOOSTATUS_ACCUMULATORS` does), then runs real vanilla `CALCULATE_SUMS.vanilla()` against one and
 /// [`ZooStatus::calculate_sums`] against the other, with a full-struct byte comparison. No masking
 /// needed: `calculate_sums` only ever reads live global manager state
 /// (`GLOBAL_ZTWorldMgr`/`GLOBAL_ZTHabitatMgr`/`GLOBAL_ZTResearchMgr`) - both poles read the exact
@@ -863,7 +894,7 @@ pub(crate) fn run_zoostatus_calculate_sums_test(failure_log: &mut Option<std::fs
             save_to_memory(ptr as u32 + 0x150, 6i32);
         }
 
-        ZOOSTATUS_CALCULATE_SUMS.original()(real_zoostatus_ptr as *const u32);
+        ZOOSTATUS_CALCULATE_SUMS.vanilla()(real_zoostatus_ptr as *const u32);
         (*reimpl_zoostatus_ptr).calculate_sums();
     }
 
@@ -931,7 +962,7 @@ pub(crate) fn run_zoostatus_show_prices_smoke_test(failure_log: &mut Option<std:
 /// `ztshowmgr.rs`'s `initShowParams` test already established for `shows.cfg` - see that test's own
 /// doc comment; `economy.cfg`'s filename address comes from `ZTScenarioMgr_commonSetup.c`'s own
 /// `BFConfigFile::attempt` call site, the only other place in the decompile corpus that opens this
-/// file). Runs real vanilla `OVERRIDE.original()` against one `ZooStatus` and
+/// file). Runs real vanilla `OVERRIDE.vanilla()` against one `ZooStatus` and
 /// [`ZooStatus::override_config`] against the other, both reading the *same* live, already-parsed
 /// config object (pure reads - safe to reuse across both calls), then full-struct byte-compares.
 ///
@@ -987,7 +1018,7 @@ pub(crate) fn run_zoostatus_override_test(failure_log: &mut Option<std::fs::File
         std::ptr::write_bytes(real_zoostatus_ptr as *mut u8, 0, zoostatus_size);
         std::ptr::write_bytes(reimpl_zoostatus_ptr as *mut u8, 0, zoostatus_size);
 
-        BFCONFIGFILE_CONSTRUCTOR_0.original()(config_ptr, economy_cfg_filename_ptr as *const u8);
+        BFCONFIGFILE_CONSTRUCTOR_0.vanilla()(config_ptr, economy_cfg_filename_ptr as *const u8);
     }
 
     if get_from_memory::<i32>(config_ptr as u32 + 0x4) == 0 {
@@ -995,7 +1026,7 @@ pub(crate) fn run_zoostatus_override_test(failure_log: &mut Option<std::fs::File
         if let Some(log_file) = failure_log {
             let _ = log_file.write_all(format!("Test Failed {}: economy.cfg failed to load\n", test_name).as_bytes());
         }
-        unsafe { BFCONFIGFILE_RELEASE.original()(config_ptr) };
+        unsafe { BFCONFIGFILE_RELEASE.hooked()(config_ptr) };
         gamemgr_live_support::destroy_standalone_mgr(real_mgr_ptr);
         gamemgr_live_support::destroy_standalone_mgr(reimpl_mgr_ptr);
         return true;
@@ -1012,7 +1043,7 @@ pub(crate) fn run_zoostatus_override_test(failure_log: &mut Option<std::fs::File
     };
 
     unsafe {
-        ZOOSTATUS_OVERRIDE.original()(real_zoostatus_ptr as *const u32, config_ptr);
+        ZOOSTATUS_OVERRIDE.vanilla()(real_zoostatus_ptr as *const u32, config_ptr);
     }
     let real_boundaries = read_price_tier_boundaries();
 
@@ -1022,7 +1053,7 @@ pub(crate) fn run_zoostatus_override_test(failure_log: &mut Option<std::fs::File
     let reimpl_boundaries = read_price_tier_boundaries();
 
     unsafe {
-        BFCONFIGFILE_RELEASE.original()(config_ptr);
+        BFCONFIGFILE_RELEASE.hooked()(config_ptr);
     }
 
     // ~BFConfigFile's inlined dtor tail - see `ztshowmgr.rs`'s `init_show_params` for the same pattern.
@@ -1121,11 +1152,11 @@ fn seed_zoostatus_for_save_load(ptr: *mut ZooStatus) {
 ///
 /// Builds two standalone `ZTGameMgr` blocks (same harness `ZOOSTATUS_INIT`/`ZOOSTATUS_OVERRIDE`
 /// use), zeroes each one's embedded `ZooStatus` sub-region, then seeds both identically via
-/// [`seed_zoostatus_for_save_load`]. Runs real `SAVE.original()` against one and [`ZooStatus::save`]
+/// [`seed_zoostatus_for_save_load`]. Runs real `SAVE.vanilla()` against one and [`ZooStatus::save`]
 /// against the other, both captured via `io_redirect` - the two byte streams must be identical,
 /// since a real-vs-reimpl format difference would otherwise only surface later, indirectly, as a
 /// `load` mismatch. Then builds two more fresh, zeroed standalone blocks and replays each side's
-/// own captured bytes into real `LOAD.original()`/[`ZooStatus::load`] respectively
+/// own captured bytes into real `LOAD.vanilla()`/[`ZooStatus::load`] respectively
 /// (`version = 0x47`, the exact boundary this stage's scope claims to support), and full-struct
 /// byte-compares the results - `load` only ever writes into fields `save` persisted, so a
 /// fresh-zeroed destination needs no masking: every byte either round-trips to its seeded value or
@@ -1163,7 +1194,7 @@ pub(crate) fn run_zoostatus_save_load_test(failure_log: &mut Option<std::fs::Fil
     let dummy_file: u32 = 0;
 
     io_redirect::begin_capture();
-    unsafe { ZOOSTATUS_SAVE.original()(real_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const i8) };
+    unsafe { ZOOSTATUS_SAVE.vanilla()(real_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const i8) };
     let real_bytes = io_redirect::end_capture();
 
     io_redirect::begin_capture();
@@ -1207,7 +1238,7 @@ pub(crate) fn run_zoostatus_save_load_test(failure_log: &mut Option<std::fs::Fil
     const CURRENT_VERSION: u32 = 0x47;
 
     io_redirect::begin_replay(real_bytes.clone());
-    let real_load_ok = unsafe { ZOOSTATUS_LOAD.original()(real_load_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const u8, CURRENT_VERSION) };
+    let real_load_ok = unsafe { ZOOSTATUS_LOAD.vanilla()(real_load_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const u8, CURRENT_VERSION) };
     io_redirect::end_replay();
 
     io_redirect::begin_replay(reimpl_bytes.clone());
@@ -1254,7 +1285,7 @@ pub(crate) fn run_zoostatus_save_load_test(failure_log: &mut Option<std::fs::Fil
 /// `version < 0x26` slots are encoded as raw `i32` (matching that range's genuine `FILD` int->float
 /// conversion); `version >= 0x26` slots are encoded as literal `f32` bytes (matching that range's plain
 /// reinterpreting read) - using the wrong encoding for a given version would make real vanilla's own
-/// `LOAD.original()` interpret the stream differently than intended, so this distinction is load-bearing
+/// `LOAD.vanilla()` interpret the stream differently than intended, so this distinction is load-bearing
 /// for the test's own correctness, not just style.
 fn build_legacy_load_bytes(version: u32, category_count: i32, year_count: i32) -> Vec<u8> {
     let mut buf = Vec::new();
@@ -1342,7 +1373,7 @@ fn build_legacy_load_bytes(version: u32, category_count: i32, year_count: i32) -
 /// exercise every threshold this stage added, plus the `category_count`/`year_count` edge shapes real
 /// old saves could plausibly hit - builds a synthetic byte stream via [`build_legacy_load_bytes`],
 /// replays the identical bytes into a fresh, zeroed-then-identically-seeded standalone `ZooStatus` via
-/// both real `LOAD.original()` and this port's [`ZooStatus::load`], and full-struct byte-compares the
+/// both real `LOAD.vanilla()` and this port's [`ZooStatus::load`], and full-struct byte-compares the
 /// result (masking the escape timestamp for `version < 0x47`, since both sides re-seed it from a live,
 /// non-deterministic [`GET_OLD_DATE`] call rather than reading it from the stream).
 ///
@@ -1414,7 +1445,7 @@ pub(crate) fn run_zoostatus_load_legacy_test(failure_log: &mut Option<std::fs::F
         let bytes = build_legacy_load_bytes(version, category_count, year_count);
 
         io_redirect::begin_replay(bytes.clone());
-        let real_ok = unsafe { ZOOSTATUS_LOAD.original()(real_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const u8, version) };
+        let real_ok = unsafe { ZOOSTATUS_LOAD.vanilla()(real_zoostatus_ptr as *const u32, &dummy_file as *const u32 as *const u8, version) };
         io_redirect::end_replay();
 
         io_redirect::begin_replay(bytes);

@@ -243,6 +243,8 @@ pub(crate) fn run_tankexhibit_costs_match_real_live_test(failure_log: &mut Optio
                 failures.push(format!("tank {tank_ptr:#010x} water_type={water_type}: updateAdjustmentCosts fields real={real:x?}, port={port:x?}"));
             }
             compare_cost_to_change_height(tank_ptr, &format!("water_type={water_type}"), &mut failures);
+            save_to_memory(tank_ptr + TANK_COST_FIELDS_OFFSET, [0.35_f32, 1.1, 0.0]);
+            compare_cost_to_change_height(tank_ptr, &format!("water_type={water_type} fractional rates"), &mut failures);
         }
 
         save_to_memory(tank_ptr + TANK_CURRENT_WATER_TYPE_OFFSET, original_water_type);
@@ -1168,11 +1170,10 @@ fn wall_states(tank_ptr: u32) -> Vec<(i32, u8)> {
 }
 
 fn set_all_wall_heights(tank_ptr: u32, height: i32) {
-    use openzt_detour::generated::zttankwall::SET_WALL_HEIGHT;
     for id in read_id_vector(tank_ptr + TANK_WALL_IDS_OFFSET) {
         let wall = resolve_entity(id);
         if wall != 0 {
-            unsafe { SET_WALL_HEIGHT.original()(wall as *const u32, height) };
+            crate::zttankwall::test_real::set_wall_height(wall, height);
         }
     }
 }
@@ -1704,11 +1705,10 @@ fn wall_fence_types(tank_ptr: u32) -> Vec<u32> {
 }
 
 fn reset_walls_to_middle_fence(tank_ptr: u32) {
-    use openzt_detour::generated::zttankwall::SET_MIDDLE_FENCE;
     for id in read_id_vector(tank_ptr + TANK_WALL_IDS_OFFSET) {
         let wall = resolve_entity(id);
         if wall != 0 {
-            unsafe { SET_MIDDLE_FENCE.original()(wall as *const u32) };
+            crate::zttankwall::test_real::set_middle_fence(wall);
         }
     }
 }

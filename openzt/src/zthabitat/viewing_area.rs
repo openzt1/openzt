@@ -15,20 +15,20 @@
 //! manager's per-tile ownership grid, or that recalculates, stays on vanilla; this module calls
 //! `recalculateCharacteristics` through its (un-detoured) address.
 
+use crate::bfmap;
+use crate::util::function_at;
 use openzt_detour::generated::{
-    bftile::IS_IN_ZOO as BFTILE_IS_IN_ZOO,
     ztviewingarea::{
         ADD_TILE, CLEAR_TILE_OF_VA, CONSTRUCTOR, CREATE_OA, DESTRUCTOR, GET_EWEXTENT, GET_NSEXTENT, HAS_OA, RECALCULATE_CHARACTERISTICS, REMOVE_TILE,
-        UPDATE_AMBIENTS,
+        GET_SPECIES_LIST, UPDATE_AMBIENTS,
     },
-    bfmap::{DISTANCE_CARTESIAN as BFMAP_DISTANCE_CARTESIAN, GET_DIRECTION_0 as BFMAP_GET_DIRECTION_0},
+    
     poolalloc::{
-        ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE, DEALLOCATE_N_12 as POOLALLOC_DEALLOCATE_N_12,
+        ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE,
         DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
     },
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztobservablearea::{ADD_TILE as ZTOBSERVABLEAREA_ADD_TILE, RECALCULATE_CHARACTERISTICS as ZTOBSERVABLEAREA_RECALCULATE_OA},
-    ztvisibilitytesting::TEST_LOS,
 };
 use glam::IVec3;
 use openzt_detour_macro::detour_mod;
@@ -38,7 +38,9 @@ use super::support::{call_vtable_slot_with_ptr_ret_bool, free_event_vector_buffe
 use super::habitat::ZTHabitat;
 use crate::ambients::Ambients;
 use crate::globals::{get_module_base, globals};
-use crate::util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory};
+use crate::std_vectors;
+use crate::util::{get_from_memory, ref_from_memory, save_to_memory};
+use crate::ztvisibility::test_los;
 use crate::vanilla_vector::{erase_element, push_word};
 
 const OFFSET_OA_TILES_BEGIN: u32 = 0x04;
@@ -85,8 +87,6 @@ const ADD_TILE_MAX_STEPS: i32 = 3;
 /// Squared tile distance beyond which a habitat tile is never observable from a viewing-area tile.
 const OBSERVATION_RANGE_SQUARED: i32 = 100;
 const TILE_OFFSET_Z: u32 = 0x3c;
-/// Head of vanilla's free list for 12-byte list nodes (`DAT_00638004`).
-const RVA_NODE12_FREELIST_HEAD: u32 = 0x0063_8004 - 0x0040_0000;
 
 // Embedded `ZTObservableArea` layout, relative to the observable area (`viewing area + 4`).
 const OA_TILES_BEGIN: u32 = 0x00;
@@ -207,7 +207,7 @@ fn is_observable(viewing_tile: u32, habitat_tile: u32) -> bool {
     let (ax, ay) = tile_pos(viewing_tile);
     let (bx, by) = tile_pos(habitat_tile);
     let (az, bz) = (get_from_memory::<i32>(viewing_tile + TILE_OFFSET_Z), get_from_memory::<i32>(habitat_tile + TILE_OFFSET_Z));
-    low_byte_bool(unsafe { TEST_LOS.original()(ax << 1, ay << 1, az * 2 + 2, bx << 1, by << 1, bz * 2 + 2) })
+    test_los([ax << 1, ay << 1, az * 2 + 2], [bx << 1, by << 1, bz * 2 + 2])
 }
 
 /// Reimplementation of `ZTObservableArea::addTile` (`0x004f3b00`, `this` = the embedded observable area):
@@ -221,65 +221,29 @@ pub fn observable_area_add_tile(observable_area: u32, tile: u32) {
     push_word(observable_area, tile, free_event_vector_buffer);
 }
 
-/// Unlinks `node` from its circular list and returns it to vanilla's 12-byte node free list, exactly as
-/// vanilla's inlined `list::erase` does.
-fn unlink_and_free_node12(node: u32) {
-    let next = get_from_memory::<u32>(node);
-    let prev = get_from_memory::<u32>(node + 4);
-    save_to_memory(prev, next);
-    save_to_memory(next + 4, prev);
-    let head_addr = get_module_base("zoo.exe") as u32 + RVA_NODE12_FREELIST_HEAD;
-    save_to_memory(node, get_from_memory::<u32>(head_addr));
-    save_to_memory(head_addr, node);
-}
-
 /// Reimplementation of `ZTViewingArea::createOA` (`0x004f380b`): rebuilds the observable-area tile vector.
-/// Takes a copy of the habitat's tile list; for each viewing-area tile, every habitat tile still in the copy
-/// that passes [`is_observable`] is added to the observable area, then all of those tiles are removed from
-/// the copy so each habitat tile is claimed by the first viewing-area tile that sees it.
-///
-/// The copy's nodes and sentinel are vanilla's own 12-byte list nodes and are released through vanilla's
-/// free list. The per-tile "claimed" scratch vector is a plain Rust `Vec` that never reaches vanilla.
+/// Takes the habitat's owned tiles; for each viewing-area tile, every habitat tile still unclaimed that passes
+/// [`is_observable`] is added to the observable area and claimed, so the first viewing-area tile to see it keeps it.
 pub fn create_oa(viewing_area: u32) {
     let observable_area = viewing_area + OFFSET_OBSERVABLE_AREA;
     save_to_memory(viewing_area + OFFSET_OA_TILES_END, get_from_memory::<u32>(viewing_area + OFFSET_OA_TILES_BEGIN));
 
     let habitat = get_from_memory::<u32>(viewing_area + OFFSET_HABITAT);
-    let mut copy_sentinel: u32 = 0;
-    unsafe { ref_from_memory::<ZTHabitat>(habitat) }.get_tiles_copy(&mut copy_sentinel as *mut u32 as u32);
+    let mut unclaimed = unsafe { ref_from_memory::<ZTHabitat>(habitat) }.owned_tiles();
 
     let begin = get_from_memory::<u32>(viewing_area + OFFSET_TILES_BEGIN);
     let end = get_from_memory::<u32>(viewing_area + OFFSET_TILES_END);
-    let mut claimed: Vec<u32> = Vec::new();
     for slot in (begin..end).step_by(4) {
         let viewing_tile = get_from_memory::<u32>(slot);
-        claimed.clear();
-        for node in walk_tile_list(copy_sentinel) {
-            let habitat_tile = get_from_memory::<u32>(node + LIST_NODE_ENTITY_OFFSET);
-            if is_observable(viewing_tile, habitat_tile) {
+        unclaimed.retain(|&habitat_tile| {
+            let observable = is_observable(viewing_tile, habitat_tile);
+            if observable {
                 observable_area_add_tile(observable_area, habitat_tile);
-                claimed.push(habitat_tile);
             }
-        }
-        for &tile in &claimed {
-            for node in walk_tile_list(copy_sentinel) {
-                if get_from_memory::<u32>(node + LIST_NODE_ENTITY_OFFSET) == tile {
-                    unlink_and_free_node12(node);
-                }
-            }
-        }
+            !observable
+        });
     }
     save_to_memory(viewing_area + OFFSET_OA_CHARACTERISTICS_DIRTY, 1u8);
-
-    let mut node = get_from_memory::<u32>(copy_sentinel);
-    while node != copy_sentinel {
-        let next = get_from_memory::<u32>(node);
-        unsafe { POOLALLOC_DEALLOCATE_N_12.original()(node as *const u32, 1) };
-        node = next;
-    }
-    save_to_memory(copy_sentinel, copy_sentinel);
-    save_to_memory(copy_sentinel + 4, copy_sentinel);
-    unsafe { POOLALLOC_DEALLOCATE_N_12.original()(copy_sentinel as *const u32, 1) };
 }
 
 /// Guest weight an animal receives from one viewing area: the guest count attenuated by `factor` once per
@@ -314,7 +278,7 @@ fn animal_species_id(entity: u32) -> i32 {
     let type_object = get_from_memory::<u32>(entity + ENTITY_TYPE_OBJECT_OFFSET);
     let vtable = get_from_memory::<u32>(type_object);
     let target = get_from_memory::<u32>(vtable + VTABLE_SPECIES_ID_SLOT);
-    let f = unsafe { std::mem::transmute::<u32, extern "thiscall" fn(u32) -> i32>(target) };
+    let f = unsafe { function_at::<extern "thiscall" fn(u32) -> i32>(target) };
     f(type_object)
 }
 
@@ -375,7 +339,6 @@ pub fn recalculate_observable_area(observable_area: u32) {
     save_to_memory(observable_area + OA_SEEN_ANIMALS + 4, get_from_memory::<u32>(observable_area + OA_SEEN_ANIMALS));
 
     let factor = get_from_memory::<f64>(get_module_base("zoo.exe") as u32 + RVA_DISTANCE_ATTENUATION);
-    let map = globals().ztworldmgr_ptr() as u32 + WORLD_MGR_BFMAP_OFFSET;
     let mut species_ids: Vec<i32> = Vec::new();
 
     let mut tile_slot = get_from_memory::<u32>(observable_area + OA_TILES_BEGIN);
@@ -419,8 +382,8 @@ pub fn recalculate_observable_area(observable_area: u32) {
                 continue;
             }
             let target = get_from_memory::<u32>(viewing_tiles + (draw % viewing_tile_count) * 4);
-            let distance = unsafe { BFMAP_DISTANCE_CARTESIAN.original()(map, 0, observed_tile as *const i32, target as *const i32) };
-            let direction = unsafe { BFMAP_GET_DIRECTION_0.original()(observed_tile as i32, target as i32) };
+            let distance = bfmap::distance_cartesian(observed_tile, target);
+            let direction = bfmap::tile_direction(observed_tile, target);
 
             let weight = attenuated_weight(guests, distance, factor);
             let (ew_sign, ns_sign) = direction_signs(direction);
@@ -476,7 +439,7 @@ pub fn construct(viewing_area: u32, habitat: u32, seed_tile: u32) {
         save_to_memory(viewing_area + offset, 0u32);
     }
     save_to_memory(viewing_area + OFFSET_CHARACTERISTICS_DIRTY, 1u8);
-    if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.original()(seed_tile as *const u32, 1) }) {
+    if !crate::bftile::is_in_zoo(seed_tile, true) {
         return;
     }
     add_tile(viewing_area, seed_tile);
@@ -551,6 +514,23 @@ pub fn recalculate_characteristics(viewing_area: u32) {
     recalculate_observable_area(viewing_area + OFFSET_OBSERVABLE_AREA);
 }
 
+/// `ZTObservableArea::getSpeciesList` (`0x0042e909`): recalculates the observable area if dirty, then constructs at `out`
+/// a copy of its species ids. Returns `out`.
+pub fn observable_area_species_list(observable_area: u32, out: u32) -> u32 {
+    if get_from_memory::<u8>(observable_area + OA_DIRTY_CHARACTERISTICS) != 0 {
+        recalculate_observable_area(observable_area);
+    }
+    let begin = get_from_memory::<u32>(observable_area + OA_SPECIES_IDS);
+    let count = (get_from_memory::<u32>(observable_area + OA_SPECIES_IDS + 4).wrapping_sub(begin) as i32 >> 2) as u32;
+    std_vectors::reserve_empty(out, count, 4);
+    let buffer = get_from_memory::<u32>(out);
+    for index in 0..count {
+        save_to_memory(buffer + index * 4, get_from_memory::<u32>(begin + index * 4));
+    }
+    save_to_memory(out + 4, buffer.wrapping_add(count * 4));
+    out
+}
+
 /// Reimplementation of `ZTViewingArea::hasOA` (`0x0043aac6`): recalculates if dirty, then reports whether
 /// the observable-area tile vector holds at least one entry.
 pub fn has_oa(viewing_area: u32) -> bool {
@@ -615,7 +595,7 @@ pub fn clear_tile_of_va(viewing_area: u32, tile: u32) {
 /// tile vector, then for each of the eight directions walks up to three steps from the tile looking for a
 /// tile owned by this viewing area's habitat and records this viewing area in the tile's grid cell slot.
 pub fn add_tile(viewing_area: u32, tile: u32) {
-    if !low_byte_bool(unsafe { BFTILE_IS_IN_ZOO.original()(tile as *const u32, 1) }) {
+    if !crate::bftile::is_in_zoo(tile, true) {
         return;
     }
     push_word(viewing_area + OFFSET_TILES_BEGIN, tile, free_event_vector_buffer);
@@ -731,6 +711,11 @@ mod viewing_area_detours {
     #[detour(CLEAR_TILE_OF_VA)]
     unsafe extern "thiscall" fn clear_tile_of_va_detour(this: *const u32, tile: i32) {
         clear_tile_of_va(this as u32, tile as u32);
+    }
+
+    #[detour(GET_SPECIES_LIST)]
+    unsafe extern "thiscall" fn get_species_list_detour(this: *const u32, out: *const std::ffi::c_void) -> *const std::ffi::c_void {
+        observable_area_species_list(this as u32, out as u32) as *const std::ffi::c_void
     }
 
     #[detour(ADD_TILE)]

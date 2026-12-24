@@ -6,6 +6,7 @@
 use openzt_detour::generated::ztthought as gen_ztthought;
 use openzt_detour::generated::ztthoughtmgr as gen_ztthoughtmgr;
 use proptest::prelude::*;
+use proptest::test_runner::TestCaseError;
 use std::io::Write;
 use tracing::{error, info};
 
@@ -57,7 +58,7 @@ pub(crate) fn run_thoughtmgr_add_thought_test(failure_log: &mut Option<std::fs::
 
         for &string_id in &string_ids {
             unsafe {
-                gen_ztthoughtmgr::ADD_THOUGHT.original()(real_ptr as *const u32, string_id, std::ptr::null(), std::ptr::null(), std::ptr::null());
+                gen_ztthoughtmgr::ADD_THOUGHT.vanilla()(real_ptr as *const u32, string_id, std::ptr::null(), std::ptr::null(), std::ptr::null());
             }
             unsafe { &mut *reimpl_ptr }.add_thought(string_id, 0, 0, 0);
         }
@@ -103,7 +104,7 @@ fn seed_thoughts(mgr: &mut ZTThoughtMgr, specs: &[(u32, u32, u32, u32)]) {
 
 /// Seeds `mgr`'s raw `sentinel_ptr` chain (not its reimplemented-side store) with one `ZTThought` per
 /// `specs` entry, front-to-back, via `seed_raw_chain` - for the "real" side of a comparison driven
-/// through a genuine, undetoured `.original()` call, which reads `sentinel_ptr` directly and knows
+/// through a genuine vanilla (`.vanilla()`) call, which reads `sentinel_ptr` directly and knows
 /// nothing about the reimplemented-side store.
 fn seed_thoughts_raw(mgr: &ZTThoughtMgr, specs: &[(u32, u32, u32, u32)]) {
     for &(string_id, thinker_ptr, object_ptr, habitat_ptr) in specs {
@@ -112,12 +113,41 @@ fn seed_thoughts_raw(mgr: &ZTThoughtMgr, specs: &[(u32, u32, u32, u32)]) {
 }
 
 /// Seeds `mgr` on *both* representations at once (raw chain and reimplemented-side store) with
-/// identical content - for tests that drive a *single* instance through both a real `.original()`
+/// identical content - for tests that drive a *single* instance through both a real `.vanilla()`
 /// call (reads the raw chain) and a direct reimplemented-method call (reads the store), e.g. the
 /// `getThoughtsBy*` comparisons below.
 fn seed_thoughts_both(mgr: &mut ZTThoughtMgr, specs: &[(u32, u32, u32, u32)]) {
     seed_thoughts_raw(mgr, specs);
     seed_thoughts(mgr, specs);
+}
+
+/// Every word of each node's thought in the vanilla-shaped list at `head`, walked by `next` and again by `prev`, then
+/// frees the list to vanilla's allocator.
+fn take_list_words(head: u32) -> (Vec<[u32; 9]>, Vec<[u32; 9]>) {
+    const NODE_SIZE: u32 = 0x2c;
+    let words = |node: u32| -> [u32; 9] { std::array::from_fn(|i| get_from_memory::<u32>(node + 8 + i as u32 * 4)) };
+    let walk = |link: u32| {
+        let mut nodes = Vec::new();
+        let mut node: u32 = get_from_memory(head + link);
+        while node != head {
+            nodes.push(node);
+            node = get_from_memory(node + link);
+        }
+        nodes
+    };
+    let (forward, backward) = (walk(0), walk(4));
+    let result = (forward.iter().map(|&n| words(n)).collect(), backward.iter().map(|&n| words(n)).collect());
+    for node in forward {
+        crate::vanilla_pool::free(node, NODE_SIZE);
+    }
+    crate::vanilla_pool::free(head, NODE_SIZE);
+    result
+}
+
+fn port_list_words(thoughts: &[ZTThought]) -> (Vec<[u32; 9]>, Vec<[u32; 9]>) {
+    let mut head: u32 = 0;
+    crate::ztthoughtmgr::write_vanilla_list(&raw mut head as u32, thoughts);
+    take_list_words(head)
 }
 
 fn thought_spec_strategy() -> impl Strategy<Value = (u32, u32, u32, u32)> {
@@ -145,7 +175,7 @@ pub(crate) fn run_thoughtmgr_remove_thoughts_by_thinker_test(failure_log: &mut O
         seed_thoughts(unsafe { &mut *reimpl_ptr }, &specs);
 
         unsafe {
-            gen_ztthoughtmgr::REMOVE_THOUGHTS_BY_THINKER.original()(real_ptr as *const u32, target as *const u32);
+            gen_ztthoughtmgr::REMOVE_THOUGHTS_BY_THINKER.vanilla()(real_ptr as *const u32, target as *const u32);
         }
         unsafe { &mut *reimpl_ptr }.remove_thoughts_by_thinker(target);
 
@@ -193,7 +223,7 @@ pub(crate) fn run_thoughtmgr_remove_thoughts_by_object_test(failure_log: &mut Op
         seed_thoughts(unsafe { &mut *reimpl_ptr }, &specs);
 
         unsafe {
-            gen_ztthoughtmgr::REMOVE_THOUGHTS_BY_OBJECT.original()(real_ptr as *const u32, target as *const u32);
+            gen_ztthoughtmgr::REMOVE_THOUGHTS_BY_OBJECT.vanilla()(real_ptr as *const u32, target as *const u32);
         }
         unsafe { &mut *reimpl_ptr }.remove_thoughts_by_object(target);
 
@@ -242,7 +272,7 @@ pub(crate) fn run_thoughtmgr_remove_thoughts_by_habitat_test(failure_log: &mut O
         seed_thoughts(unsafe { &mut *reimpl_ptr }, &specs);
 
         unsafe {
-            gen_ztthoughtmgr::REMOVE_THOUGHTS_BY_HABITAT.original()(real_ptr as *const u32, target as *const i32, force as i8);
+            gen_ztthoughtmgr::REMOVE_THOUGHTS_BY_HABITAT.vanilla()(real_ptr as *const u32, target as *const i32, force as i8);
         }
         unsafe { &mut *reimpl_ptr }.remove_thoughts_by_habitat(target, force);
 
@@ -271,166 +301,122 @@ pub(crate) fn run_thoughtmgr_remove_thoughts_by_habitat_test(failure_log: &mut O
     fail_flag
 }
 
-/// ZTTHOUGHTMGR_GET_THOUGHTS_BY_THINKER: compares the real, undetoured `getThoughtsByThinker`'s
-/// output - a real vanilla temporary list, walked read-only via
-/// `thought_live_support::read_raw_chain_from_sentinel` - against the reimplemented
-/// `get_thoughts_by_thinker`, on a single standalone manager seeded on both representations via
-/// `seed_thoughts_both` (the real call reads its raw `sentinel_ptr` chain; the reimplemented call
-/// reads its `THOUGHT_STORES` entry - a single instance can drive both since they're independent
-/// storage, no need for two separate instances).
+#[derive(Debug, Clone, Copy)]
+enum Accessor {
+    Thinker,
+    Object,
+    Habitat,
+}
+
+impl Accessor {
+    /// The list `getThoughtsBy*` builds, from real vanilla or through this crate's detour. `max_count` is passed by
+    /// value whatever `generated.rs` types it as.
+    fn build_list(self, vanilla: bool, mgr: *const u32, target: u32, max_count: i32) -> u32 {
+        let mut head: u32 = 0;
+        let out = &raw mut head as *const i32;
+        let target = target as *const i32;
+        unsafe {
+            match self {
+                Accessor::Thinker => {
+                    let function = if vanilla { gen_ztthoughtmgr::GET_THOUGHTS_BY_THINKER.vanilla() } else { gen_ztthoughtmgr::GET_THOUGHTS_BY_THINKER.hooked() };
+                    function(mgr, out, target, max_count);
+                }
+                Accessor::Object => {
+                    let function = if vanilla { gen_ztthoughtmgr::GET_THOUGHTS_BY_OBJECT.vanilla() } else { gen_ztthoughtmgr::GET_THOUGHTS_BY_OBJECT.hooked() };
+                    function(mgr, out, target, max_count as *const i32);
+                }
+                Accessor::Habitat => {
+                    let function = if vanilla { gen_ztthoughtmgr::GET_THOUGHTS_BY_HABITAT.vanilla() } else { gen_ztthoughtmgr::GET_THOUGHTS_BY_HABITAT.hooked() };
+                    function(mgr, out, target, max_count as *const i32);
+                }
+            }
+        }
+        head
+    }
+
+    fn rust_call(self, mgr: &ZTThoughtMgr, target: u32, max_count: usize) -> Vec<ZTThought> {
+        match self {
+            Accessor::Thinker => mgr.get_thoughts_by_thinker(target, max_count),
+            Accessor::Object => mgr.get_thoughts_by_object(target, max_count),
+            Accessor::Habitat => mgr.get_thoughts_by_habitat(target, max_count),
+        }
+    }
+}
+
+/// One accessor call on a single manager seeded on both representations: vanilla reads the raw `sentinel_ptr` chain, the
+/// port its `THOUGHT_STORES` entry. Compares the thoughts and both walks of the vanilla-shaped list, for vanilla, the
+/// direct Rust call and the installed detour. Returns how many thoughts matched.
+fn compare_get_thoughts(accessor: Accessor, specs: &[(u32, u32, u32, u32)], target: u32, max_count: i32) -> Result<usize, String> {
+    let mgr_ptr = thought_live_support::build_standalone_mgr(1000);
+    seed_thoughts_both(unsafe { &mut *mgr_ptr }, specs);
+    let take = |vanilla: bool| {
+        let head = accessor.build_list(vanilla, mgr_ptr as *const u32, target, max_count);
+        let fields: Vec<_> = thought_live_support::read_raw_chain_from_sentinel(head).iter().map(thought_fields).collect();
+        (fields, take_list_words(head))
+    };
+    let (real_fields, real_words) = take(true);
+    let (hooked_fields, hooked_words) = take(false);
+    let thoughts = accessor.rust_call(unsafe { &*mgr_ptr }, target, max_count as usize);
+    let rust_fields: Vec<_> = thoughts.iter().map(thought_fields).collect();
+    let rust_words = port_list_words(&thoughts);
+    thought_live_support::destroy_standalone_mgr_both(mgr_ptr);
+
+    let context = format!("{accessor:?} specs={specs:?} target={target} max_count={max_count}");
+    if real_fields != rust_fields || real_words != rust_words {
+        return Err(format!("{context}: real {real_fields:?}, rust {rust_fields:?}"));
+    }
+    if real_fields != hooked_fields || real_words != hooked_words {
+        return Err(format!("{context}: real {real_fields:?}, hooked {hooked_fields:?}"));
+    }
+    Ok(real_fields.len())
+}
+
+/// Fixed cases with three matching thoughts (unbounded, `0`, smaller than and larger than the list), then generated ones.
+fn run_get_thoughts_test(test_name: &str, accessor: Accessor, failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures: Vec<String> = Vec::new();
+    let specs = [(1, 1, 1, 1), (2, 2, 2, 2), (3, 1, 1, 1), (4, 1, 1, 1)];
+    for (max_count, expected) in [(-1, 3), (0, 0), (2, 2), (8, 3)] {
+        match compare_get_thoughts(accessor, &specs, 1, max_count) {
+            Ok(found) if found == expected => {}
+            Ok(found) => failures.push(format!("{accessor:?} max_count={max_count}: {found} thoughts, expected {expected}")),
+            Err(message) => failures.push(message),
+        }
+    }
+
+    let runner_config = ProptestConfig {
+        failure_persistence: Some(Box::new(NoopFailurePersistence)),
+        ..ProptestConfig::default()
+    };
+    let mut runner = proptest::test_runner::TestRunner::new(runner_config);
+    if let Err(e) = runner.run(&(prop::collection::vec(thought_spec_strategy(), 0..8), 0u32..5, -1i32..8), |(specs, target, max_count)| {
+        compare_get_thoughts(accessor, &specs, target, max_count).map(|_| ()).map_err(TestCaseError::fail)
+    }) {
+        failures.push(format!("{e:?}"));
+    }
+
+    crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
+}
+
+/// ZTTHOUGHTMGR_GET_THOUGHTS_BY_THINKER: `getThoughtsByThinker`, real against port.
 pub(crate) fn run_thoughtmgr_get_thoughts_by_thinker_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    let runner_config = ProptestConfig {
-        failure_persistence: Some(Box::new(NoopFailurePersistence)),
-        ..ProptestConfig::default()
-    };
-    let mut runner = proptest::test_runner::TestRunner::new(runner_config);
-    let test_name = "ZTTHOUGHTMGR_GET_THOUGHTS_BY_THINKER";
-    let mut fail_flag = false;
-
-    match runner.run(&(prop::collection::vec(thought_spec_strategy(), 0..8), 0u32..5, 1i32..5), |(specs, target, max_count)| {
-        let mgr_ptr = thought_live_support::build_standalone_mgr(1000);
-        seed_thoughts_both(unsafe { &mut *mgr_ptr }, &specs);
-        let mgr = unsafe { &*mgr_ptr };
-
-        let mut real_sentinel: u32 = 0;
-        unsafe {
-            gen_ztthoughtmgr::GET_THOUGHTS_BY_THINKER.original()(
-                mgr_ptr as *const u32,
-                &raw mut real_sentinel as *const i32,
-                target as *const i32,
-                max_count,
-            );
-        }
-        let real_fields: Vec<_> = thought_live_support::read_raw_chain_from_sentinel(real_sentinel).iter().map(thought_fields).collect();
-
-        let reimpl_thoughts = mgr.get_thoughts_by_thinker(target, max_count as usize);
-        let reimpl_fields: Vec<_> = reimpl_thoughts.iter().map(thought_fields).collect();
-
-        thought_live_support::destroy_standalone_mgr_both(mgr_ptr);
-
-        prop_assert_eq!(real_fields, reimpl_fields, "mismatch for specs={:?}, target={}, max_count={}", specs, target, max_count);
-        Ok(())
-    }) {
-        Ok(_) => {
-            info!("Proptest passed for {}", test_name);
-            write_success_line(failure_log, test_name);
-        }
-        Err(e) => {
-            error!("Proptest failed: {:?}", e);
-            if let Some(log_file) = failure_log {
-                let _ = log_file.write_all(format!("Test Failed {}: {:?}\n", test_name, e).as_bytes());
-            }
-            fail_flag = true;
-        }
-    }
-
-    fail_flag
+    run_get_thoughts_test("ZTTHOUGHTMGR_GET_THOUGHTS_BY_THINKER", Accessor::Thinker, failure_log)
 }
 
-/// ZTTHOUGHTMGR_GET_THOUGHTS_BY_OBJECT: same shape as
-/// `run_thoughtmgr_get_thoughts_by_thinker_test`, for `getThoughtsByObject`/`get_thoughts_by_object`.
-/// `max_count` is passed as `max_count as *const i32` - `GET_THOUGHTS_BY_OBJECT`'s `*const i32`
-/// signature is a Ghidra type-inference artifact; the real calling convention passes the count by
-/// value for all three `getThoughtsBy*` functions.
+/// ZTTHOUGHTMGR_GET_THOUGHTS_BY_OBJECT: `getThoughtsByObject`, real against port.
 pub(crate) fn run_thoughtmgr_get_thoughts_by_object_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    let runner_config = ProptestConfig {
-        failure_persistence: Some(Box::new(NoopFailurePersistence)),
-        ..ProptestConfig::default()
-    };
-    let mut runner = proptest::test_runner::TestRunner::new(runner_config);
-    let test_name = "ZTTHOUGHTMGR_GET_THOUGHTS_BY_OBJECT";
-    let mut fail_flag = false;
-
-    match runner.run(&(prop::collection::vec(thought_spec_strategy(), 0..8), 0u32..5, 1i32..5), |(specs, target, max_count)| {
-        let mgr_ptr = thought_live_support::build_standalone_mgr(1000);
-        seed_thoughts_both(unsafe { &mut *mgr_ptr }, &specs);
-        let mgr = unsafe { &*mgr_ptr };
-
-        let mut real_sentinel: u32 = 0;
-        unsafe {
-            gen_ztthoughtmgr::GET_THOUGHTS_BY_OBJECT.original()(
-                mgr_ptr as *const u32,
-                &raw mut real_sentinel as *const i32,
-                target as *const i32,
-                max_count as *const i32,
-            );
-        }
-        let real_fields: Vec<_> = thought_live_support::read_raw_chain_from_sentinel(real_sentinel).iter().map(thought_fields).collect();
-
-        let reimpl_thoughts = mgr.get_thoughts_by_object(target, max_count as usize);
-        let reimpl_fields: Vec<_> = reimpl_thoughts.iter().map(thought_fields).collect();
-
-        thought_live_support::destroy_standalone_mgr_both(mgr_ptr);
-
-        prop_assert_eq!(real_fields, reimpl_fields, "mismatch for specs={:?}, target={}, max_count={}", specs, target, max_count);
-        Ok(())
-    }) {
-        Ok(_) => {
-            info!("Proptest passed for {}", test_name);
-            write_success_line(failure_log, test_name);
-        }
-        Err(e) => {
-            error!("Proptest failed: {:?}", e);
-            if let Some(log_file) = failure_log {
-                let _ = log_file.write_all(format!("Test Failed {}: {:?}\n", test_name, e).as_bytes());
-            }
-            fail_flag = true;
-        }
-    }
-
-    fail_flag
+    run_get_thoughts_test("ZTTHOUGHTMGR_GET_THOUGHTS_BY_OBJECT", Accessor::Object, failure_log)
 }
 
-/// ZTTHOUGHTMGR_GET_THOUGHTS_BY_HABITAT: same shape as
-/// `run_thoughtmgr_get_thoughts_by_object_test`, including `max_count`'s own by-value passing - for
-/// `getThoughtsByHabitat`/`get_thoughts_by_habitat`.
+/// ZTTHOUGHTMGR_GET_THOUGHTS_BY_HABITAT: `getThoughtsByHabitat`, real against port.
 pub(crate) fn run_thoughtmgr_get_thoughts_by_habitat_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    let runner_config = ProptestConfig {
-        failure_persistence: Some(Box::new(NoopFailurePersistence)),
-        ..ProptestConfig::default()
-    };
-    let mut runner = proptest::test_runner::TestRunner::new(runner_config);
-    let test_name = "ZTTHOUGHTMGR_GET_THOUGHTS_BY_HABITAT";
-    let mut fail_flag = false;
+    run_get_thoughts_test("ZTTHOUGHTMGR_GET_THOUGHTS_BY_HABITAT", Accessor::Habitat, failure_log)
+}
 
-    match runner.run(&(prop::collection::vec(thought_spec_strategy(), 0..8), 0u32..5, 1i32..20), |(specs, target, max_count)| {
-        let mgr_ptr = thought_live_support::build_standalone_mgr(1000);
-        seed_thoughts_both(unsafe { &mut *mgr_ptr }, &specs);
-        let mgr = unsafe { &*mgr_ptr };
-
-        let mut real_sentinel: u32 = 0;
-        unsafe {
-            gen_ztthoughtmgr::GET_THOUGHTS_BY_HABITAT.original()(
-                mgr_ptr as *const u32,
-                &raw mut real_sentinel as *const i32,
-                target as *const i32,
-                max_count as *const i32,
-            );
-        }
-        let real_fields: Vec<_> = thought_live_support::read_raw_chain_from_sentinel(real_sentinel).iter().map(thought_fields).collect();
-
-        let reimpl_thoughts = mgr.get_thoughts_by_habitat(target, max_count as usize);
-        let reimpl_fields: Vec<_> = reimpl_thoughts.iter().map(thought_fields).collect();
-
-        thought_live_support::destroy_standalone_mgr_both(mgr_ptr);
-
-        prop_assert_eq!(real_fields, reimpl_fields, "mismatch for specs={:?}, target={}, max_count={}", specs, target, max_count);
-        Ok(())
-    }) {
-        Ok(_) => {
-            info!("Proptest passed for {}", test_name);
-            write_success_line(failure_log, test_name);
-        }
-        Err(e) => {
-            error!("Proptest failed: {:?}", e);
-            if let Some(log_file) = failure_log {
-                let _ = log_file.write_all(format!("Test Failed {}: {:?}\n", test_name, e).as_bytes());
-            }
-            fail_flag = true;
-        }
-    }
-
-    fail_flag
+/// ZTTHOUGHTMGR_DETOURS_ENABLED: every `ztthought` detour is installed in the battery.
+pub(crate) fn run_thoughtmgr_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let disabled: Vec<&'static str> = thought_live_support::detour_status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
+    let failures = if disabled.is_empty() { Vec::new() } else { vec![format!("detours not enabled: {disabled:?}")] };
+    crate::reimplementation_tests::harness::finish_test("ZTTHOUGHTMGR_DETOURS_ENABLED", failures, failure_log)
 }
 
 /// ZTTHOUGHTMGR_SAVE: compares the real `ZTThoughtMgr::save`'s captured output (via `io_redirect`)
@@ -458,7 +444,7 @@ pub(crate) fn run_thoughtmgr_save_test(failure_log: &mut Option<std::fs::File>) 
 
         let dummy_file: u32 = 0;
         io_redirect::begin_capture();
-        unsafe { gen_ztthoughtmgr::SAVE.original()(real_ptr as *const u32, &dummy_file as *const u32) };
+        unsafe { gen_ztthoughtmgr::SAVE.vanilla()(real_ptr as *const u32, &dummy_file as *const u32) };
         let real_bytes = io_redirect::end_capture();
 
         io_redirect::begin_capture();
@@ -520,7 +506,7 @@ pub(crate) fn run_thoughtmgr_load_test(failure_log: &mut Option<std::fs::File>) 
         let file_buffer = [0u32; 4];
 
         io_redirect::begin_replay(bytes.clone());
-        let real_ret = unsafe { gen_ztthoughtmgr::LOAD.original()(real_ptr as *const u32, file_buffer.as_ptr(), version) };
+        let real_ret = unsafe { gen_ztthoughtmgr::LOAD.vanilla()(real_ptr as *const u32, file_buffer.as_ptr(), version) };
         io_redirect::end_replay();
 
         io_redirect::begin_replay(bytes);
@@ -606,7 +592,7 @@ pub(crate) fn run_thoughtmgr_load_modern_test(failure_log: &mut Option<std::fs::
         let file_buffer = [0u32; 4];
 
         io_redirect::begin_replay(bytes.clone());
-        let real_ret = unsafe { gen_ztthoughtmgr::LOAD.original()(real_ptr as *const u32, file_buffer.as_ptr(), version) };
+        let real_ret = unsafe { gen_ztthoughtmgr::LOAD.vanilla()(real_ptr as *const u32, file_buffer.as_ptr(), version) };
         io_redirect::end_replay();
 
         io_redirect::begin_replay(bytes);
@@ -658,7 +644,7 @@ pub(crate) fn run_thoughtmgr_load_modern_test(failure_log: &mut Option<std::fs::
 /// at `0x004020cd` and `ZTAnimal::getHabitat` at `0x00410685` (via `calcHabitat` ->
 /// `ZTUnit::getHabitat`).
 ///
-/// Both the "real" (`ADD_THOUGHT.original()`) and "reimplemented" (`add_thought`) sides dispatch
+/// Both the "real" (`ADD_THOUGHT.vanilla()`) and "reimplemented" (`add_thought`) sides dispatch
 /// through the exact same real vanilla function pointers here - `resolve_object_own_habitat_ptr` is a
 /// call-through wrapper around vanilla's own vtable slots, not reimplemented logic. So this test
 /// isn't validating a separate vanilla habitat-resolution algorithm; it's validating that our
@@ -695,7 +681,7 @@ pub(crate) fn run_thoughtmgr_add_thought_animal_override_test(failure_log: &mut 
         let reimpl_ptr = thought_live_support::build_standalone_mgr(1000);
 
         unsafe {
-            gen_ztthoughtmgr::ADD_THOUGHT.original()(
+            gen_ztthoughtmgr::ADD_THOUGHT.vanilla()(
                 real_ptr as *const u32,
                 string_id,
                 std::ptr::null(),
@@ -766,7 +752,7 @@ pub(crate) fn run_thoughtmgr_populate_thoughts_test(failure_log: &mut Option<std
             unsafe { &mut *reimpl_ptr }.insert_front(thought_live_support::new_thought(string_id, thinker_id, object_id, -1, -1, 0, 0, 0));
         }
 
-        unsafe { gen_ztthoughtmgr::POPULATE_THOUGHTS.original()(real_ptr as *const u32) };
+        unsafe { gen_ztthoughtmgr::POPULATE_THOUGHTS.vanilla()(real_ptr as *const u32) };
         unsafe { &mut *reimpl_ptr }.populate_thoughts();
 
         let real_fields: Vec<_> = thought_live_support::read_raw_chain(unsafe { &*real_ptr }).iter().map(thought_fields).collect();
@@ -957,89 +943,208 @@ pub(crate) fn run_thought_get_string_test(failure_log: &mut Option<std::fs::File
     fail_flag
 }
 
-/// ZTTHOUGHTMGR_REAL_ZOO_SAVE_ROUNDTRIP_LIVE: real-zoo SAVE-only coverage for
-/// `openzt/plans/real-zoo-save-load-roundtrip-tests-plan.md`'s `ZTThoughtMgr` item. The real zoo's
-/// own thought list lives in real vanilla memory reachable through the live singleton's own
-/// `sentinel_ptr` chain (this test build never installs `ztthoughtmgr`'s own detours, so real
-/// vanilla `ZTThoughtMgr::load` populated that chain directly, never the Rust-side
-/// `THOUGHT_STORES`) - read read-only via `thought_live_support::read_raw_chain`. Captures real
-/// vanilla `save()`'s own output for the real singleton (`.original()`, undetoured here), then parses
-/// those bytes independently and asserts every record matches the chain snapshot. Deliberately
-/// SAVE-only, not a full round-trip - `ZTThoughtMgr::load`'s `version >= 0x1e` pointer-resolution
-/// step can legitimately drop a record whose referenced object/thinker/habitat no longer resolves,
-/// which isn't a bug (see the plan's own caution).
+/// ZTTHOUGHTMGR_REAL_ZOO_SAVE_ROUNDTRIP_LIVE: the loaded zoo's thoughts, saved by the installed `save` detour from the
+/// real manager, against real vanilla `save` of the same thoughts laid out as vanilla's list. The port's `load` filled
+/// its own store, so the real manager's raw chain must still be empty.
 pub(crate) fn run_ztthoughtmgr_real_zoo_save_roundtrip_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTTHOUGHTMGR_REAL_ZOO_SAVE_ROUNDTRIP_LIVE";
-    let mut fail_flag = false;
-
-    /// One `ZTThoughtMgr::save` wire record: `(string_id, thinker_id, object_id, tile_x, tile_y)`.
-    type SavedThoughtRecord = (u32, u32, u32, i32, i32);
+    let mut failures: Vec<String> = Vec::new();
 
     let mgr = globals().ztthoughtmgr();
-    let expected: Vec<SavedThoughtRecord> = thought_live_support::read_raw_chain(mgr)
-        .iter()
-        .map(|t| (t.string_id(), t.thinker_id(), t.object_id(), t.tile_x(), t.tile_y()))
-        .collect();
-    if expected.is_empty() {
+    let thoughts: Vec<ZTThought> = mgr.iter().collect();
+    if thoughts.is_empty() {
         info!("{}: no real thoughts active in the loaded zoo - nothing to round-trip, skipping", test_name);
         write_success_line(failure_log, &format!("{} (skipped: no real thoughts)", test_name));
         return false;
     }
+    let raw = thought_live_support::read_raw_chain(mgr).len();
+    if raw != 0 {
+        failures.push(format!("the real manager's raw chain holds {raw} thought(s)"));
+    }
 
-    let real_ptr = globals().ztthoughtmgr_ptr() as *const u32;
+    let vanilla_ptr = thought_live_support::build_standalone_mgr(mgr.max_thoughts());
+    for &thought in thoughts.iter().rev() {
+        thought_live_support::seed_raw_chain(unsafe { &*vanilla_ptr }, thought);
+    }
     let dummy_file: u32 = 0;
     io_redirect::begin_capture();
-    let save_ok = unsafe { gen_ztthoughtmgr::SAVE.original()(real_ptr, &dummy_file as *const u32) };
-    let captured_bytes = io_redirect::end_capture();
+    let real_ok = unsafe { gen_ztthoughtmgr::SAVE.vanilla()(vanilla_ptr as *const u32, &dummy_file as *const u32) };
+    let real_bytes = io_redirect::end_capture();
+    thought_live_support::free_raw_chain_mgr(vanilla_ptr);
 
-    if let Some(log_file) = failure_log {
-        let _ = log_file.write_all(format!("CHECKPOINT {} thoughts={} bytes={}\n", test_name, expected.len(), captured_bytes.len()).as_bytes());
+    io_redirect::begin_capture();
+    let port_ok = unsafe { gen_ztthoughtmgr::SAVE.hooked()(globals().ztthoughtmgr_ptr() as *const u32, &dummy_file as *const u32) };
+    let port_bytes = io_redirect::end_capture();
+
+    if !real_ok || !port_ok {
+        failures.push(format!("save failed: real {real_ok}, port {port_ok}"));
+    }
+    if real_bytes.len() != 4 + 20 * thoughts.len() {
+        failures.push(format!("real save wrote {} bytes for {} thoughts", real_bytes.len(), thoughts.len()));
+    }
+    if real_bytes != port_bytes {
+        failures.push(format!("save bytes differ: real {real_bytes:x?}, port {port_bytes:x?}"));
     }
 
-    if !save_ok {
-        error!("{}: real vanilla save() returned failure", test_name);
-        fail_flag = true;
-    }
+    crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
+}
 
-    fn parse(bytes: &[u8]) -> Option<Vec<SavedThoughtRecord>> {
-        if bytes.len() < 4 {
-            return None;
+/// ZTTHOUGHTMGR_RUST_ALLOCATION_LIFECYCLE: builds one manager through real vanilla `CreateZTThoughtMgr` and one through
+/// the port's `ZTThoughtMgr::construct`, and compares the four fields vanilla writes (vtable, flag, empty self-linked
+/// sentinel, cap of 1000). Then checks the port's teardown: `destruct` drops the instance's store entry and the sentinel,
+/// is idempotent, and leaves the manager itself for the caller to free. The same is checked through the installed
+/// `create` and destructor detours. The vanilla manager goes through its own scalar deleting destructor, so each
+/// allocator frees only what it allocated.
+pub(crate) fn run_thoughtmgr_rust_allocation_lifecycle_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::standalone::CREATE_ZTTHOUGHT_MGR;
+
+    let test_name = "ZTTHOUGHTMGR_RUST_ALLOCATION_LIFECYCLE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let real_ptr = unsafe { CREATE_ZTTHOUGHT_MGR.vanilla()() } as *mut ZTThoughtMgr;
+    let rust_ptr = ZTThoughtMgr::construct();
+
+    if real_ptr.is_null() {
+        failures.push("real CreateZTThoughtMgr returned null".to_string());
+    } else {
+        let (real, rust) = unsafe { (&*real_ptr, &*rust_ptr) };
+        if real.vtable != rust.vtable {
+            failures.push(format!("vtable: real {:#x}, port {:#x}", real.vtable, rust.vtable));
         }
-        let count = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
-        let mut offset = 4;
-        let mut records = Vec::with_capacity(count);
-        for _ in 0..count {
-            if offset + 20 > bytes.len() {
-                return None;
+        if real.flag != rust.flag {
+            failures.push(format!("flag: real {}, port {}", real.flag, rust.flag));
+        }
+        if real.max_thoughts != rust.max_thoughts {
+            failures.push(format!("max_thoughts: real {}, port {}", real.max_thoughts, rust.max_thoughts));
+        }
+        for (label, mgr) in [("real", real), ("port", rust)] {
+            let sentinel = mgr.sentinel_ptr as *const u32;
+            let (next, prev) = unsafe { (*sentinel, *sentinel.add(1)) };
+            if next != mgr.sentinel_ptr || prev != mgr.sentinel_ptr {
+                failures.push(format!("{label} sentinel is not an empty self-linked list: next {next:#x}, prev {prev:#x}"));
             }
-            let read_u32 = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
-            let string_id = read_u32(offset);
-            let thinker_id = read_u32(offset + 4);
-            let object_id = read_u32(offset + 8);
-            let tile_x = read_u32(offset + 12) as i32;
-            let tile_y = read_u32(offset + 16) as i32;
-            records.push((string_id, thinker_id, object_id, tile_x, tile_y));
-            offset += 20;
         }
-        Some(records)
     }
 
-    match parse(&captured_bytes) {
-        Some(parsed) if parsed == expected => {}
-        other => {
-            error!("{}: parsed real save bytes don't match the real chain snapshot", test_name);
-            if let Some(log_file) = failure_log {
-                let _ = log_file.write_all(format!("Test Failed {}: expected={:?}\nparsed={:?}\n", test_name, expected, other).as_bytes());
+    /// One thought inserted into a port-built manager, then `teardown` twice.
+    fn check_teardown(label: &str, mgr: &ZTThoughtMgr, teardown: &dyn Fn(), failures: &mut Vec<String>) {
+        mgr.insert_front(thought_live_support::new_thought(7, 0, 0, -1, -1, 0, 0, 0));
+        if mgr.len() != 1 {
+            failures.push(format!("{label}: holds {} thoughts after one insert", mgr.len()));
+        }
+        let key = mgr.store_key();
+        teardown();
+        if mgr.sentinel_ptr != 0 {
+            failures.push(format!("{label}: teardown left sentinel_ptr set"));
+        }
+        if crate::ztthoughtmgr::THOUGHT_STORES.lock().unwrap().contains_key(&key) {
+            failures.push(format!("{label}: teardown left the store entry behind"));
+        }
+        teardown();
+    }
+
+    {
+        let rust = unsafe { &*rust_ptr };
+        check_teardown("destruct", rust, &|| rust.destruct(), &mut failures);
+    }
+    drop(unsafe { Box::from_raw(rust_ptr) });
+
+    for delete_through in ["DESTRUCTOR_0 then DESTRUCTOR_1", "DESTRUCTOR_1"] {
+        let this = unsafe { CREATE_ZTTHOUGHT_MGR.hooked()() };
+        if !crate::ztthoughtmgr::THOUGHT_MGR_ALLOCATIONS.owns(this) {
+            failures.push("the create detour did not register its manager".to_string());
+            continue;
+        }
+        if delete_through == "DESTRUCTOR_0 then DESTRUCTOR_1" {
+            let mgr = unsafe { &*(this as *const ZTThoughtMgr) };
+            let teardown = || {
+                unsafe { gen_ztthoughtmgr::DESTRUCTOR_0.hooked()(this) };
+            };
+            check_teardown("DESTRUCTOR_0", mgr, &teardown, &mut failures);
+        } else {
+            unsafe { &*(this as *const ZTThoughtMgr) }.insert_front(thought_live_support::new_thought(7, 0, 0, -1, -1, 0, 0, 0));
+        }
+        let returned = unsafe { gen_ztthoughtmgr::DESTRUCTOR_1.hooked()(this, 1) };
+        if returned != this || crate::ztthoughtmgr::THOUGHT_MGR_ALLOCATIONS.owns(this) {
+            failures.push(format!("{delete_through}: the manager was not released"));
+        }
+    }
+
+    if !real_ptr.is_null() {
+        unsafe { gen_ztthoughtmgr::DESTRUCTOR_1.vanilla()(real_ptr as *const u32, 1) };
+    }
+
+    crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
+}
+
+/// ZTTHOUGHTMGR_DESTRUCT_VANILLA_LAYOUT: real `~ZTThoughtMgr` against `ZTThoughtMgr::destruct_vanilla_layout` and the
+/// two installed destructor detours, each on its own vanilla-allocated manager and list. Compares the order the head and
+/// nodes come back onto vanilla's freelist and, for the pole that keeps the manager, its words.
+pub(crate) fn run_thoughtmgr_destruct_vanilla_layout_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
+
+    const NODE_SIZE: u32 = 0x2c;
+    let freelist_head = crate::globals::get_module_base("zoo.exe") as u32 + 0x0023_8000 + ((NODE_SIZE - 1) >> 3) * 4;
+    let mut failures: Vec<String> = Vec::new();
+
+    for count in 0usize..6 {
+        // `destroy` returns whether it freed the manager itself.
+        let run = |destroy: &dyn Fn(u32) -> bool| {
+            let mgr = unsafe { OPERATOR_NEW.original()(0x10) } as u32;
+            let blocks: Vec<u32> = (0..=count).map(|_| crate::vanilla_pool::allocate_small(NODE_SIZE)).collect();
+            for (i, &node) in blocks.iter().enumerate() {
+                save_to_memory(node, blocks[(i + 1) % blocks.len()]);
+                save_to_memory(node + 4, blocks[(i + blocks.len() - 1) % blocks.len()]);
             }
-            fail_flag = true;
+            save_to_memory(mgr, 0u32);
+            save_to_memory(mgr + 4, 0u32);
+            save_to_memory(mgr + 8, blocks[0]);
+            save_to_memory(mgr + 0xc, 1000u32);
+
+            let deleted = destroy(mgr);
+
+            let mut freed = Vec::new();
+            let mut block: u32 = get_from_memory(freelist_head);
+            for _ in 0..blocks.len() {
+                freed.push(blocks.iter().position(|&b| b == block));
+                block = if block == 0 { 0 } else { get_from_memory(block) };
+            }
+            let words = (!deleted).then(|| (get_from_memory::<u32>(mgr), get_from_memory::<u32>(mgr + 8) == blocks[0], get_from_memory::<u32>(mgr + 0xc)));
+            if !deleted {
+                unsafe { OPERATOR_DELETE.original()(mgr) };
+            }
+            (freed, words)
+        };
+
+        let real = run(&|mgr| {
+            unsafe { gen_ztthoughtmgr::DESTRUCTOR_0.vanilla()(mgr as *const u32) };
+            false
+        });
+        let rust = run(&|mgr| {
+            unsafe { &*(mgr as *const ZTThoughtMgr) }.destruct_vanilla_layout();
+            false
+        });
+        let destructor_0 = run(&|mgr| {
+            unsafe { gen_ztthoughtmgr::DESTRUCTOR_0.hooked()(mgr as *const u32) };
+            false
+        });
+        let destructor_1 = run(&|mgr| {
+            unsafe { gen_ztthoughtmgr::DESTRUCTOR_1.hooked()(mgr as *const u32, 0) };
+            false
+        });
+        let deleting = run(&|mgr| {
+            unsafe { gen_ztthoughtmgr::DESTRUCTOR_1.hooked()(mgr as *const u32, 1) };
+            true
+        });
+        for (label, port) in [("destruct_vanilla_layout", rust), ("DESTRUCTOR_0", destructor_0), ("DESTRUCTOR_1", destructor_1)] {
+            if real != port {
+                failures.push(format!("{label}, {count} node(s): real {real:?}, port {port:?}"));
+            }
+        }
+        if real.0 != deleting.0 {
+            failures.push(format!("deleting DESTRUCTOR_1, {count} node(s): real {:?}, port {:?}", real.0, deleting.0));
         }
     }
 
-    if !fail_flag {
-        info!("{}: {} real thought(s) round-tripped byte-identically through save()", test_name, expected.len());
-        write_success_line(failure_log, test_name);
-    } else if let Some(log_file) = failure_log {
-        let _ = log_file.write_all(format!("Test Failed {}\n", test_name).as_bytes());
-    }
-    fail_flag
+    crate::reimplementation_tests::harness::finish_test("ZTTHOUGHTMGR_DESTRUCT_VANILLA_LAYOUT", failures, failure_log)
 }

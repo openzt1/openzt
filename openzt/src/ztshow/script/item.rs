@@ -1,6 +1,219 @@
 use std::cell::{Cell, RefCell};
 
-use crate::util::{ZTBufferString, ZTString};
+use openzt_detour::{
+    generated::{
+        standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+        ztshowmgr::GET_SHOW_SCRIPT_ITEMS,
+    },
+    FunctionDef,
+};
+
+use crate::{
+    globals::get_module_base,
+    util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method, ZTBufferString, ZTString},
+    vanilla_string,
+};
+
+/// `ZTShowScriptItem`'s vtable (`0x6322b0`) as an RVA from the `zoo.exe` base.
+const ITEM_VTABLE_RVA: u32 = 0x0023_22b0;
+
+/// `ZTShowScriptItem::ZTShowScriptItem` (`0x004b9024`): makes the `0x7c` bytes at `this` an empty item of `item_type`
+/// with no trick id. The two names are one-byte strings and the four other strings empty 8-byte buffers. Returns `this`.
+pub(crate) fn construct_item(this: u32, item_type: u32) -> u32 {
+    save_to_memory(this + 0x4, 0u8);
+    save_to_memory(this + 0x5, 1u8);
+    save_to_memory(this + 0x6, 0u16);
+    save_to_memory(this + 0x8, item_type);
+    save_to_memory(this + 0xc, 0xffff_ffffu32);
+    let empty = 0u8;
+    let empty = &empty as *const u8 as u32;
+    for string in [this + 0x10, this + 0x1c] {
+        save_to_memory(string, [0u32; 3]);
+        vanilla_string::construct_range(string, empty, empty);
+    }
+    let buffer_string = |string: u32| {
+        save_to_memory(string, [0u32; 3]);
+        vanilla_string::construct_buffer(string, 8);
+        save_to_memory(get_from_memory::<u32>(string + 4), 0u8);
+    };
+    buffer_string(this + 0x28);
+    buffer_string(this + 0x34);
+    save_to_memory(this + 0x40, 0u32);
+    save_to_memory(this + 0x44, 1u32);
+    save_to_memory(this + 0x48, 0u8);
+    save_to_memory(this + 0x4c, [1u32; 4]);
+    save_to_memory(this + 0x5c, [0u32; 2]);
+    buffer_string(this + 0x64);
+    buffer_string(this + 0x70);
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + ITEM_VTABLE_RVA);
+    this
+}
+
+/// The offsets of an item's six strings, in the order they are copied.
+const ITEM_STRINGS: [u32; 5] = [0x10, 0x1c, 0x28, 0x34, 0x64];
+/// The last string, copied with the string copy constructor.
+const ITEM_LAST_STRING: u32 = 0x70;
+/// A `list<ZTShowScriptItem>` node: its links, then the item.
+const ITEM_NODE_SIZE: u32 = 0x84;
+const ITEM_NODE_ITEM: u32 = 0x8;
+
+/// `ZTShowScriptItem`'s copy constructor (`0x004b91d6`): copies the item at `source` into the `0x7c` bytes at `this`,
+/// its strings into buffers of their own. Returns `this`.
+pub(crate) fn copy_item(this: u32, source: u32) -> u32 {
+    save_to_memory(this + 0x4, get_from_memory::<u16>(source + 0x4));
+    save_to_memory(this + 0x6, get_from_memory::<u16>(source + 0x6));
+    save_to_memory(this + 0x8, get_from_memory::<[u32; 2]>(source + 0x8));
+    for offset in ITEM_STRINGS {
+        if offset == 0x64 {
+            save_to_memory(this + 0x40, get_from_memory::<[u32; 2]>(source + 0x40));
+            save_to_memory(this + 0x48, get_from_memory::<u8>(source + 0x48));
+            save_to_memory(this + 0x4c, get_from_memory::<[u32; 6]>(source + 0x4c));
+        }
+        save_to_memory(this + offset, [0u32; 3]);
+        vanilla_string::construct_range(this + offset, get_from_memory(source + offset), get_from_memory(source + offset + 4));
+    }
+    vanilla_string::construct_copy(this + ITEM_LAST_STRING, source + ITEM_LAST_STRING);
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + ITEM_VTABLE_RVA);
+    this
+}
+
+/// `list<ZTShowScriptItem>::insert` (`0x004b919a`): links a node holding a copy of the item at `item` before the node
+/// `before`. Returns the new node.
+pub(crate) fn list_insert_item(before: u32, item: u32) -> u32 {
+    let node = unsafe { OPERATOR_NEW.original()(ITEM_NODE_SIZE) } as u32;
+    copy_item(node + ITEM_NODE_ITEM, item);
+    let previous: u32 = get_from_memory(before + 4);
+    save_to_memory(node, [before, previous]);
+    save_to_memory(previous, node);
+    save_to_memory(before + 4, node);
+    node
+}
+
+/// `ZTShowMgr::getShowScriptItems` (`0x004755d1`) passes its whole second argument on as the type id; the
+/// `generated.rs` entry declares a byte.
+pub(crate) const SHOW_MGR_GET_SHOW_SCRIPT_ITEMS: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32)> =
+    FunctionDef::new(GET_SHOW_SCRIPT_ITEMS.address);
+
+/// Frees an item's strings (`0x0046d633`).
+pub(crate) fn release_item(item: u32) {
+    for offset in [ITEM_LAST_STRING, 0x64, 0x34, 0x28, 0x1c, 0x10] {
+        vanilla_string::free_buffer(item + offset);
+    }
+}
+
+/// `ZTShowScriptItem`'s assignment: everything but the vtable pointer.
+fn assign_item(this: u32, source: u32) {
+    save_to_memory(this + 0x4, get_from_memory::<u16>(source + 0x4));
+    save_to_memory(this + 0x6, get_from_memory::<u16>(source + 0x6));
+    save_to_memory(this + 0x8, get_from_memory::<[u32; 2]>(source + 0x8));
+    for offset in [0x10, 0x1c, 0x28, 0x34] {
+        vanilla_string::assign(this + offset, source + offset);
+    }
+    save_to_memory(this + 0x40, get_from_memory::<[u32; 2]>(source + 0x40));
+    save_to_memory(this + 0x48, get_from_memory::<u8>(source + 0x48));
+    save_to_memory(this + 0x4c, get_from_memory::<[u32; 6]>(source + 0x4c));
+    vanilla_string::assign(this + 0x64, source + 0x64);
+    vanilla_string::assign(this + ITEM_LAST_STRING, source + ITEM_LAST_STRING);
+}
+
+/// Constructs an empty `list<ZTShowScriptItem>` in the list object at `list`, which holds its sentinel node.
+pub(crate) fn list_construct(list: u32) {
+    let sentinel = unsafe { OPERATOR_NEW.original()(ITEM_NODE_SIZE) } as u32;
+    save_to_memory(sentinel, [sentinel, sentinel]);
+    save_to_memory(list, sentinel);
+}
+
+/// Unlinks and frees the nodes from `first` up to `last`.
+fn list_erase(mut first: u32, last: u32) {
+    while first != last {
+        let [next, previous]: [u32; 2] = get_from_memory(first);
+        save_to_memory(previous, next);
+        save_to_memory(next + 4, previous);
+        release_item(first + ITEM_NODE_ITEM);
+        unsafe { OPERATOR_DELETE.original()(first) };
+        first = next;
+    }
+}
+
+/// Destroys the list in the list object at `list`: its items, nodes and sentinel.
+pub(crate) fn list_destroy(list: u32) {
+    let sentinel: u32 = get_from_memory(list);
+    list_erase(get_from_memory(sentinel), sentinel);
+    unsafe { OPERATOR_DELETE.original()(sentinel) };
+}
+
+/// `list<ZTShowScriptItem>::operator=`: assigns the items of the list at `source` over those of the list at
+/// `destination`, then inserts the items left over or erases the nodes left over.
+pub(crate) fn list_assign(destination: u32, source: u32) {
+    if destination == source {
+        return;
+    }
+    let end: u32 = get_from_memory(destination);
+    let source_end: u32 = get_from_memory(source);
+    let mut node: u32 = get_from_memory(end);
+    let mut from: u32 = get_from_memory(source_end);
+    while node != end && from != source_end {
+        assign_item(node + ITEM_NODE_ITEM, from + ITEM_NODE_ITEM);
+        node = get_from_memory(node);
+        from = get_from_memory(from);
+    }
+    if from == source_end {
+        list_erase(node, end);
+        return;
+    }
+    while from != source_end {
+        list_insert_item(end, from + ITEM_NODE_ITEM);
+        from = get_from_memory(from);
+    }
+}
+
+/// A unit type's trick list.
+const UNIT_TYPE_TRICKS: u32 = 0x1ac;
+const UNIT_TYPE_CAST_RVA: u32 = 0x0023_86b0;
+const WORLD_MGR_RVA: u32 = 0x0023_8040;
+const WORLD_VT_GET_TYPE: u32 = 0xc;
+const WORLD_VT_GET_TYPES: u32 = 0x14;
+const TYPE_VT_GET_CLASS: u32 = 0x14;
+const TYPE_VT_IS_CAST_CLASS: u32 = 0x1c;
+/// The type fields `getTypes` matches the type and subtype names by.
+const TYPE_SUBTYPE_NAME: u32 = 0x98;
+const TYPE_TYPE_NAME: u32 = 0x10;
+
+/// `ZTUnitType::getTrickList` (`0x0046e647`): copies the type's trick list into the list at `out`.
+pub(crate) fn unit_type_trick_list(unit_type: u32, out: u32) {
+    list_assign(out, unit_type + UNIT_TYPE_TRICKS);
+}
+
+fn is_unit_type(entity_type: u32) -> bool {
+    let is_cast_class: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(entity_type, TYPE_VT_IS_CAST_CLASS) };
+    low_byte_bool(unsafe { is_cast_class(entity_type, get_module_base("zoo.exe") as u32 + UNIT_TYPE_CAST_RVA) })
+}
+
+/// `ZTShowScriptMgr::getShowScriptItems` (`0x00475505`): copies into the list at `out` the tricks of the first type
+/// matching the unit type `type_id`'s class, type and subtype.
+pub(crate) fn show_script_items(out: u32, type_id: u32) {
+    let world: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + WORLD_MGR_RVA);
+    let get_type: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(world, WORLD_VT_GET_TYPE) };
+    let entity_type = unsafe { get_type(world, type_id) };
+    if entity_type == 0 || !is_unit_type(entity_type) {
+        return;
+    }
+    let mut types = [0u32; 3];
+    let get_class: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(entity_type, TYPE_VT_GET_CLASS) };
+    let get_types: unsafe extern "thiscall" fn(u32, *mut u32, u32, u32, u32) = unsafe { virtual_method(world, WORLD_VT_GET_TYPES) };
+    let class = unsafe { get_class(entity_type) };
+    unsafe { get_types(world, types.as_mut_ptr(), class, entity_type + TYPE_SUBTYPE_NAME, entity_type + TYPE_TYPE_NAME) };
+    let [begin, end, capacity] = types;
+    if (end.wrapping_sub(begin) >> 2) >= 1 {
+        let first: u32 = get_from_memory(begin);
+        if first != 0 && is_unit_type(first) {
+            unit_type_trick_list(first, out);
+        }
+    }
+    if begin != 0 {
+        crate::vanilla_pool::free(begin, capacity.wrapping_sub(begin) & !3);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShowScriptItem {

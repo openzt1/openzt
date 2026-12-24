@@ -1,5 +1,5 @@
 use std::{
-    ffi::{c_char, CStr, CString},
+    ffi::{c_char, CStr},
     fmt,
     mem::size_of,
 };
@@ -8,10 +8,6 @@ use num_enum::TryFromPrimitive;
 use openzt_detour::generated::{
     bfuimgr, standalone, uicontrol, ztresearchbranch, ztresearchcategory, ztresearchprogram, ztui_expansionselect, ztui_zoostatus,
 };
-use windows::{
-    core::{PCSTR, PSTR},
-    Win32::Globalization::{GetCurrencyFormatA, CURRENCYFMTA},
-};
 
 use super::config::research_config_reimplementation;
 use super::mgr::ztresearchmgr::{global_always_check_expansion, global_ztgamemgr_ptr};
@@ -19,6 +15,7 @@ use crate::{
     bfconfigfile::BFConfigFile,
     globals::get_module_base,
     string_registry::load_string_by_id,
+    type_setters,
     util::{get_from_memory, ref_from_memory, ZTArray, ZTBufferString, ZTString},
     write_live,
 };
@@ -82,7 +79,7 @@ impl ZTResearchFundingLevel {
 #[derive(Debug)]
 #[repr(C)]
 pub struct ZTResearchProgram {
-    pub(crate) config_file: BFConfigFile,   // 0x00 - the inherited `BFConfigFile` base (see `bfconfigfile.rs`); `kind_tag` observed to always be 6 for research programs
+    pub(crate) config_file: BFConfigFile,   // 0x00 - the inherited `BFConfigFile` base (see `bfconfigfile.rs`)
     pub(crate) cached_name: ZTBufferString, // 0x0c - confirmed: built via `BFApp::buildString` from `id` (`name`) right after it's loaded
     pub(crate) cached_desc: ZTBufferString, // 0x18 - confirmed: built via `BFApp::buildString` from `desc_id` (`desc`) right after it's loaded
     pub(crate) desc_id: i32,                // 0x24 - confirmed: the `.cfg` `desc` string id, resolves via `get_string()`
@@ -199,7 +196,7 @@ struct LiveResearchEffects;
 
 impl ResearchEffects for LiveResearchEffects {
     fn set_avail(&mut self, target_id: i32, avail: bool) {
-        unsafe { standalone::SET_AVAIL.original()(target_id, avail as u32) }
+        type_setters::set_available(target_id, u32::from(avail));
     }
 
     fn set_building_upgrade(&mut self, program: &ZTResearchProgram, install: bool) -> bool {
@@ -217,55 +214,27 @@ impl ResearchEffects for LiveResearchEffects {
     }
 
     fn set_entity_characteristic(&mut self, program: &ZTResearchProgram) -> bool {
-        unsafe {
-            standalone::SET_ENTITY_CHARACTERISTIC.original()(
-                program.target_id,
-                program.effect_param_0,
-                program.effect_param_1,
-                program.effect_param_2 as u8,
-            )
-        }
+        type_setters::set_entity_characteristic(program.target_id, program.effect_param_0, program.effect_param_1, program.effect_param_2)
     }
 
     fn set_genus_characteristic(&mut self, program: &ZTResearchProgram) -> bool {
-        unsafe {
-            standalone::SET_GENUS_CHARACTERISTIC.original()(
-                program.target_id,
-                program.effect_param_0,
-                program.effect_param_1,
-                program.effect_param_2 as i8,
-            )
-        }
+        type_setters::set_genus_characteristic(program.target_id, program.effect_param_0, program.effect_param_1, program.effect_param_2)
     }
 
     fn set_family_characteristic(&mut self, program: &ZTResearchProgram) -> bool {
-        unsafe {
-            standalone::SET_FAMILY_CHARACTERISTIC.original()(
-                program.target_id,
-                program.effect_param_0,
-                program.effect_param_1,
-                program.effect_param_2 as i8,
-            )
-        }
+        type_setters::set_family_characteristic(program.target_id, program.effect_param_0, program.effect_param_1, program.effect_param_2)
     }
 
     fn set_food_characteristic(&mut self, program: &ZTResearchProgram) -> bool {
-        unsafe {
-            standalone::SET_FOOD_CHARACTERISTIC.original()(
-                program.target_id,
-                program.effect_param_0,
-                program.effect_param_1,
-                program.effect_param_2 as u32,
-            )
-        }
+        type_setters::set_food_characteristic(program.target_id, program.effect_param_0, program.effect_param_1, program.effect_param_2)
     }
 
     fn set_trick_available(&mut self, program: &ZTResearchProgram) -> bool {
-        unsafe { standalone::SET_TRICK_AVAILABLE.original()(program.target_id, program.effect_param_0 as u32) }
+        type_setters::set_trick_available(program.target_id, program.effect_param_0 as u32)
     }
 
     fn set_effect_discount(&mut self, program: &ZTResearchProgram) -> bool {
-        unsafe { standalone::SET_EFFECT_DISCOUNT.original()(program.target_id, program.effect_param_0, program.effect_param_1, program.effect_param_2) }
+        type_setters::set_effect_discount(program.target_id, program.effect_param_0, program.effect_param_1, program.effect_param_2)
     }
 
     fn add_completed_research(&mut self, program_ptr: *mut ZTResearchProgram) {
@@ -307,17 +276,11 @@ impl ZTResearchProgram {
         self.cached_desc.copy_to_string()
     }
 
-    /// `BFConfigFile`'s "has data" flag; effectively always `true` for any program you can reach
+    /// Whether the program's config holds any section; effectively always `true` for any program you can reach
     /// through `ZTResearchMgr`/`ZTResearchCategory`, since `loadProgram` bails out before finishing
     /// construction otherwise.
     pub fn is_config_loaded(&self) -> bool {
-        self.config_file.is_loaded()
-    }
-
-    /// `BFConfigFile`'s internal "kind of config" tag; confirmed to always be `6` for research
-    /// programs so far. Not useful for anything program-specific, just here for completeness.
-    pub fn config_kind_tag(&self) -> u8 {
-        self.config_file.kind_tag()
+        self.config_file.has_sections()
     }
 
     /// The `.cfg` `icon` field, if set.
@@ -681,7 +644,7 @@ impl ZTResearchCategory {
 
     /// See `ZTResearchProgram::is_config_loaded`.
     pub fn is_config_loaded(&self) -> bool {
-        self.config_file.is_loaded()
+        self.config_file.has_sections()
     }
 
     /// Display name, resolved through the same string table `get_string()` uses. Confirmed against
@@ -789,6 +752,14 @@ impl fmt::Display for ZTResearchCategory {
     }
 }
 
+fn any_expansions_disabled() -> bool {
+    crate::ztui_panels::any_expansions_disabled()
+}
+
+fn expansion_disabled(expansion_id: i32) -> bool {
+    crate::ztui_panels::expansion_disabled(expansion_id) != 0
+}
+
 /// A top-level research branch, e.g. "Animal Care" or "Guest Amenities". Owned (by pointer) by
 /// `ZTResearchMgr`'s `branch_array`. Loaded by `ZTResearchBranch::loadBranch` (which, like
 /// `ZTResearchProgram`, treats `this` directly as a `BFConfigFile*`) from a `.cfg` block of the form
@@ -821,7 +792,7 @@ impl ZTResearchBranch {
 
     /// See `ZTResearchProgram::is_config_loaded`.
     pub fn is_config_loaded(&self) -> bool {
-        self.config_file.is_loaded()
+        self.config_file.has_sections()
     }
 
     /// Display name, resolved through the same string table `get_string()` uses. Confirmed against
@@ -977,8 +948,7 @@ impl ZTResearchBranch {
     /// misleading). Applies `days` in-game days of progress/cost to the currently selected program (see
     /// `predict_branch_progress`), spending cash via `ZTGameMgr::spend_research`/`subtract_cash` (in
     /// that order, matching vanilla) when affordable, then, on completion, dispatches `on_completion()`
-    /// (native) and picks the next program via `pick_random_program()` (still a call into
-    /// the original implementation - see its own doc comment on why).
+    /// and picks the next program via [`Self::pick_random_program`].
     ///
     /// The eligibility gate mirrors vanilla exactly: with `ZTResearchMgr::always_check_expansion()` or
     /// `getAnyExpansionsDisabled()` true, a null `current_category` short-circuits straight to
@@ -999,8 +969,7 @@ impl ZTResearchBranch {
     /// side effect (cash, progress, completion effects, program selection) still happens exactly as
     /// vanilla does.
     pub fn update(&self, days: u32) {
-        let should_check_expansion =
-            global_always_check_expansion() || unsafe { ztui_expansionselect::GET_ANY_EXPANSIONS_DISABLED.original()() };
+        let should_check_expansion = global_always_check_expansion() || any_expansions_disabled();
 
         let category = self.current_category();
         if should_check_expansion && category.is_none() {
@@ -1008,7 +977,7 @@ impl ZTResearchBranch {
             return;
         }
         let eligible = if should_check_expansion {
-            unsafe { ztui_expansionselect::IS_EXPANSION_DISABLED.original()(category.expect("checked above").expansion_id + 1) == 0 }
+            !expansion_disabled(category.expect("checked above").expansion_id + 1)
         } else {
             true
         };
@@ -1046,12 +1015,67 @@ impl ZTResearchBranch {
         show_research_dialog(icon, label_present);
     }
 
-    /// Calls the vanilla `ZTResearchBranch::pickRandomProgram`, which selects the branch's next
-    /// active program (preferring one already in progress) using the game's own RNG stream.
-    /// Reimplementing this natively risks desyncing that RNG stream from the rest of the game, so
-    /// it's left as a call into the original implementation.
+    /// `ZTResearchBranch::pickRandomProgram` (`0x005b09f6`). Clears the selection, then takes the first unfinished
+    /// program already in progress among the researchable categories. Failing that, draws one from the game's `rand`
+    /// stream among the unfinished programs whose `priority` does not exceed the lowest.
     pub fn pick_random_program(&self) {
-        unsafe { ztresearchbranch::PICK_RANDOM_PROGRAM.original()((self as *const Self) as *const u32) }
+        write_live!(self, current_category_ptr, 0);
+        write_live!(self, current_program_ptr, 0);
+
+        let always_check_expansion = global_always_check_expansion();
+        let is_researchable = |category: &ZTResearchCategory| {
+            category.is_enabled() && !((always_check_expansion || any_expansions_disabled()) && expansion_disabled(category.expansion_id + 1))
+        };
+        let is_unfinished = |program: &ZTResearchProgram| {
+            (program.current_progress < program.target_cost || program.current_progress.is_nan()) && program.target_cost > 0.0
+        };
+
+        let mut lowest_priority = i32::MAX;
+        for (category_index, category) in self.categories().enumerate() {
+            if !is_researchable(category) {
+                continue;
+            }
+            for (program_index, program) in category.programs().enumerate() {
+                if !is_unfinished(program) {
+                    continue;
+                }
+                if program.current_progress > 0.0 {
+                    self.set_current_program(category_index, program_index);
+                    return;
+                }
+                lowest_priority = lowest_priority.min(program.priority as i32);
+            }
+        }
+
+        let mut candidates = Vec::new();
+        for (category_index, category) in self.categories().enumerate() {
+            if !is_researchable(category) {
+                continue;
+            }
+            for (program_index, program) in category.programs().enumerate() {
+                if is_unfinished(program) && program.priority as i32 <= lowest_priority {
+                    candidates.push((category_index, program_index));
+                }
+            }
+        }
+        if !candidates.is_empty() {
+            let (category_index, program_index) = candidates[crate::game_rand::next() as usize % candidates.len()];
+            self.set_current_program(category_index, program_index);
+        }
+    }
+
+    /// `ZTResearchBranch::setCurrentProgram` (`0x0058fdef`): selects by category and program index, clearing the
+    /// selection when either is out of range.
+    pub(crate) fn set_current_program(&self, category_index: usize, program_index: usize) {
+        let selected = (category_index < self.category_count())
+            .then(|| self.category_array.get_ptr(category_index))
+            .and_then(|category_ptr| {
+                let category: &ZTResearchCategory = unsafe { ref_from_memory(category_ptr) };
+                (program_index < category.program_count()).then(|| (category_ptr, category.program_array.get_ptr(program_index)))
+            });
+        let (category_ptr, program_ptr) = selected.unwrap_or((0, 0));
+        write_live!(self, current_category_ptr, category_ptr);
+        write_live!(self, current_program_ptr, program_ptr);
     }
 
     /// Calls the vanilla `ZTResearchBranch::loadBranch`, which reads a `.cfg` file (the same shape
@@ -1408,7 +1432,7 @@ fn global_bfuimgr() -> *const u32 {
 /// `DAT_0063b942+2`, both confirmed by reading the installed `zoo.exe`'s `.data` section directly: raw
 /// `u16`s `2`/`6` respectively), each added to the shared dialog id `45000` also passed to
 /// `confirmDialog` directly. Fixed data-section literals (not runtime/locale-dependent like
-/// `get_money_text`'s `CURRENCYFMTA` fields, which are read live), so hardcoded rather than read live.
+/// `get_money_text`'s `CURRENCYFMTA`, which is read live), so hardcoded rather than read live.
 const RESEARCH_DIALOG_ICON_ELEMENT_ID: i32 = 45000 + 2;
 const RESEARCH_DIALOG_LABEL_ELEMENT_ID: i32 = 45000 + 6;
 const RESEARCH_DIALOG_ID: i32 = 45000;
@@ -1424,7 +1448,7 @@ const RESEARCH_EXCLAIM_ANIMATION: &[u8] = b"ui/sharedui/exclaim/exclaim\0";
 /// `BFUIMgr::getElement`, returning `None` for a null result (matching vanilla's own null checks
 /// before touching either element further).
 fn get_research_dialog_element(id: i32) -> Option<*const u32> {
-    let element = unsafe { bfuimgr::GET_ELEMENT_0.original()(global_bfuimgr(), id) };
+    let element = crate::bfuimgr::get_element(id) as *const u32;
     (!element.is_null()).then_some(element)
 }
 
@@ -1453,55 +1477,10 @@ fn show_research_dialog(icon: Option<*const u32>, label_present: bool) {
 /// `funding_text` displays as a *daily* cost.
 const MONTHLY_TO_DAILY_COST_SCALE: f32 = 1.0 / 30.0;
 
-/// Reimplementation of the specific `bfinternat::getMoneyText` overload `ZTResearchBranch::getFundingText`
-/// calls - confirmed against the installed `zoo.exe`'s real machine code (not just the decompile) at
-/// address `0x0040eca1`: formats `value` with a plain `%d` (a whole-dollar amount, no cents - unlike
-/// the sibling overload at `0x004ef4d4`, which takes a float and formats with `%.2f`), then hands that
-/// numeral string to `GetCurrencyFormatA`. `getFundingText` always passes `useGrouping = false` for this
-/// call, which - per the same disassembly - temporarily forces `CURRENCYFMTA::Grouping` to `0` around
-/// the call (confirmed live: the real output has no thousands separator). Every other `CURRENCYFMTA`
-/// field, including `NumDigits` (confirmed live to be `0` in the running game, not the `2` the *other*
-/// overload's decompile forces - the two must not be confused), plus the locale id, is read live from
-/// the exact fixed globals vanilla itself reads/mutates around this same call site
-/// (`DAT_0063806c`/`lpFormat_0063b3a8`), rather than hardcoded from the static image, so this matches
-/// whatever the running game's own locale-init code has set them to.
-///
-/// `pub(crate)`: also used by `ztmarketing::ZTMarketing::funding_text`, which calls the same
-/// `bfinternat::getMoneyText` overload with a different pre-scale on `cost` (none, vs.
-/// `MONTHLY_TO_DAILY_COST_SCALE` here).
+/// The localized currency text of a whole `value`, ungrouped, as `ZTResearchBranch::getFundingText` and
+/// `ZTMarketing`'s funding text show it.
 pub(crate) fn get_money_text(value: i32) -> String {
-    let base = get_module_base("zoo.exe") as u32;
-    let num_digits = get_from_memory::<u32>(base + 0x0023_b3a8);
-    let leading_zero = get_from_memory::<u32>(base + 0x0023_b3ac);
-    let decimal_sep = get_from_memory::<u32>(base + 0x0023_b3b4);
-    let thousand_sep = get_from_memory::<u32>(base + 0x0023_b3b8);
-    let negative_order = get_from_memory::<u32>(base + 0x0023_b3bc);
-    let positive_order = get_from_memory::<u32>(base + 0x0023_b3c0);
-    let currency_symbol = get_from_memory::<u32>(base + 0x0023_b3c4);
-    let locale = get_from_memory::<u32>(base + 0x0023_806c);
-
-    let format = CURRENCYFMTA {
-        NumDigits: num_digits,
-        LeadingZero: leading_zero,
-        Grouping: 0,
-        lpDecimalSep: PSTR(decimal_sep as *mut u8),
-        lpThousandSep: PSTR(thousand_sep as *mut u8),
-        NegativeOrder: negative_order,
-        PositiveOrder: positive_order,
-        lpCurrencySymbol: PSTR(currency_symbol as *mut u8),
-    };
-
-    let Ok(value_cstr) = CString::new(value.to_string()) else {
-        return String::new();
-    };
-    let mut buffer = [0u8; 0x200];
-    let written = unsafe {
-        GetCurrencyFormatA(locale, 0, PCSTR(value_cstr.as_ptr() as *const u8), Some(&format as *const CURRENCYFMTA), Some(&mut buffer))
-    };
-    if written <= 0 {
-        return String::new();
-    }
-    crate::encoding_utils::decode_game_text(&buffer[..(written as usize - 1)])
+    crate::encoding_utils::decode_game_text(&crate::bfinternat::money_text(value, false).bytes())
 }
 
 impl fmt::Display for ZTResearchBranch {

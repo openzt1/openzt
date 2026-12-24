@@ -1,5 +1,6 @@
 //! Manager lifecycle: `update`, `save`, `loadData`, `create`, construction, `checkPath`, `getPath`, `callDone`.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use super::*;
 
 /// `ZTAIMGR_BFAIMGR_UPDATE`: tick carry and wraparound, the path-cache flush threshold (`>=`) and refill of the
@@ -130,6 +131,12 @@ pub(crate) fn run_ztaimgr_bfaimgr_load_data_test(failure_log: &mut Option<std::f
 /// each build a manager; both must install the same vtable and listener table, run `initAIParams` to the same
 /// values, and agree on every other word (heap pointers compared only as non-null). Both managers are leaked:
 /// freeing them would run the live destructor, which this test has no reason to exercise.
+/// `ZTAIMgr` words the constructor leaves as the allocator gave them (`+0x14`, `+0x64`, `+0x7c` and `+0x9c` are padding inside
+/// the embedded pathfinder and manager).
+const UNWRITTEN_WORDS: [u32; 6] = [0xc, 0x14, 0x64, 0x7c, 0x9c, 0xcc];
+/// `ZTAIMgr` byte fields followed by padding bytes the constructor does not write.
+const LOW_BYTE_FIELDS: [u32; 6] = [0x4, 0x60, 0x94, 0xc8, 0x120, 0x134];
+
 pub(crate) fn run_ztaimgr_create_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTAIMGR_CREATE";
     let mut failures: Vec<String> = Vec::new();
@@ -151,12 +158,18 @@ pub(crate) fn run_ztaimgr_create_test(failure_log: &mut Option<std::fs::File>) -
     for offset in (0..0x150u32).step_by(4) {
         // `BFPathFinder`'s constructor, given a null map, derives the row count (`+0xc` of the pathfinder, `+0x1c`
         // here) and the tile count (`+0x20`) from `[pathfinder + 0x38]`, which it never initialises, so both
-        // hold whatever `operator new` returned.
-        if offset == 0x1c || offset == 0x20 {
+        // hold whatever `operator new` returned. `init` then derives the goal id (`+0x3c` here) from that bound.
+        if offset == 0x1c || offset == 0x20 || offset == 0x3c {
             continue;
         }
-        let (real_word, port_word) = (get_from_memory::<u32>(real + offset), get_from_memory::<u32>(port + offset));
-        let both_heap_pointers = real_word >= 0x10000 && port_word >= 0x10000;
+        // Words and bytes no constructor writes hold whatever block `operator new` handed out, which differs between the
+        // two poles: padding words are skipped and byte-sized fields are compared by their low byte.
+        if UNWRITTEN_WORDS.contains(&offset) {
+            continue;
+        }
+        let mask = if LOW_BYTE_FIELDS.contains(&offset) { 0xff } else { u32::MAX };
+        let (real_word, port_word) = (get_from_memory::<u32>(real + offset) & mask, get_from_memory::<u32>(port + offset) & mask);
+        let both_heap_pointers = crate::reimplementation_tests::tests::load_equivalence::strict_pointer(real_word) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(port_word);
         if real_word != port_word && !both_heap_pointers {
             failures.push(format!("+{offset:#x}: real {real_word:#x} != port {port_word:#x}"));
         }
@@ -200,7 +213,7 @@ pub(crate) fn run_ztaimgr_bfaimgr_construct_destruct_test(failure_log: &mut Opti
                 continue;
             }
             let (real_word, port_word) = (get_from_memory::<u32>(real + offset), get_from_memory::<u32>(port + offset));
-            let both_heap_pointers = real_word >= 0x10000 && port_word >= 0x10000 && !(real_word >= base && real_word < base + 0x300000);
+            let both_heap_pointers = crate::reimplementation_tests::tests::load_equivalence::strict_pointer(real_word) && crate::reimplementation_tests::tests::load_equivalence::strict_pointer(port_word) && !(real_word >= base && real_word < base + 0x300000);
             if real_word != port_word && !both_heap_pointers {
                 failures.push(format!("{phase} +{offset:#x}: real {real_word:#x} != port {port_word:#x}"));
             }
@@ -280,8 +293,8 @@ pub(crate) fn run_ztaimgr_bfaimgr_check_path_test(failure_log: &mut Option<std::
     let mut world = FakeWorld::new(&[], Vec::new());
     world.words[0x34 / 4] = 37;
     world.words[0x38 / 4] = 23;
-    let from = Box::new([0u32; 0x20]);
-    let to = Box::new([0u32; 0x20]);
+    let from = FakeObject::<class::BfTile>::new();
+    let to = FakeObject::<class::BfTile>::new();
     let list = get_from_memory::<u32>(mgr + 0x80);
     let (saved_first, saved_last) = (get_from_memory::<u32>(list), get_from_memory::<u32>(list + 4));
 
@@ -418,8 +431,8 @@ pub(crate) fn run_ztaimgr_bfaimgr_get_path_tiles_test(failure_log: &mut Option<s
     let test_name = "ZTAIMGR_BFAIMGR_GET_PATH_TILES";
     let mut failures: Vec<String> = Vec::new();
     let mgr = FakeAiMgr::new(0, 0);
-    let from = Box::new([0u32; 0x20]);
-    let to = Box::new([0u32; 0x20]);
+    let from = FakeObject::<class::BfTile>::new();
+    let to = FakeObject::<class::BfTile>::new();
     for result in [0u32, 1, 0x1234_5601, 0x5500, 0xffff_ff00] {
         for flag in [false, true] {
             for unit in [0u32, 0x77, 0xdead_beef] {
@@ -453,7 +466,7 @@ pub(crate) fn run_ztaimgr_bfaimgr_call_done_test(failure_log: &mut Option<std::f
     let test_name = "ZTAIMGR_BFAIMGR_CALL_DONE";
     let mut failures: Vec<String> = Vec::new();
     let mgr = FakeAiMgr::new(0, 0);
-    let mut entity = Box::new([0u32; 0x80]);
+    let mut entity = FakeObject::<class::AnyUnit>::new();
     for entity_flag in [0u32, 1, 0xff, 0x100] {
         for mixer_flag in [0u32, 1, 0x80] {
             for equal in [false, true] {

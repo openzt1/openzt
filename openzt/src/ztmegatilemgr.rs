@@ -7,9 +7,9 @@
 //! live-owned memory directly, not a migrated Rust store.
 //!
 //! Allocator strategy: the outer `vector<vector<ZTMegatile>>` grid and every embedded
-//! `std::map<int,float>` stay vanilla-owned, allocated and mutated through vanilla's own
-//! resolved-address STL helpers (see the raw-address consts below); any write that could allocate/free
-//! (`vector::resize`, `map::insert`, `map::clear`) is call-through only. The one Rust allocation is
+//! `std::map<int,float>` stay in vanilla's allocator and layout. Erasing columns, destroying
+//! elements, inserting into a column and clearing a map run the ports in [`crate::std_vectors`] and
+//! [`crate::vanilla_rbtree`]; the outer vector's insert and map find-or-insert call vanilla. The one Rust allocation is
 //! [`empty_category_map_sentinel`]'s leaked, read-only sentinel node - handed to vanilla to copy
 //! *from* and never freed by either side, so `CLAUDE.md`'s Box-vs-vanilla-freelist warning has no
 //! bite here.
@@ -19,10 +19,11 @@
 //! than confirmed from symbols; the live `reimplementation-tests` battery (see `live_support` below and
 //! `reimplementation_tests::ZTMEGATILEMGR_*`) is the verification mechanism for them, not code review.
 
+use crate::util::function_at;
 use std::mem;
 
 use openzt_detour::generated::{
-    bfcategory::GET_VALUE,
+    poolalloc::{DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_20},
     ztmegatilemgr::{INIT, RECALCULATE_CHARACTERISTICS, UPDATE},
 };
 use openzt_detour_macro::detour_mod;
@@ -31,7 +32,9 @@ use glam::i32::IVec3;
 
 use crate::{
     globals::{get_module_base, globals},
+    std_vectors,
     util::{get_from_memory, write_live_ptr},
+    vanilla_rbtree::{rb_int_map_find_or_insert, rb_tree_clear, MAP_NODE_SIZE},
     write_live,
 };
 
@@ -129,14 +132,6 @@ struct TreeNode {
 }
 
 const _: () = assert!(mem::size_of::<TreeNode>() == 0x18);
-
-/// `std::pair<int,float>`, the map's `value_type` - used as the insert argument to the confirmed
-/// find-or-insert helper (see `category_map_find_or_insert`).
-#[repr(C)]
-struct CategoryKv {
-    key: i32,
-    value: f32,
-}
 
 impl ZTMegatile {
     pub fn guest_count(&self) -> i32 {
@@ -255,8 +250,7 @@ impl ZTMegatileMgr {
     /// Reimplementation of `OOAnalyzer::ZTMegatileMgr::recalculateCharacteristics`, per
     /// `ZTMegatileMgr_recalculateCharacteristics.c`. Two passes over the live map:
     ///
-    /// 1. Reset every currently-allocated megatile: `guest_count = 0`, `category_map.clear()` (via
-    ///    [`category_map_clear`]), `stink = 0.0`.
+    /// 1. Reset every currently-allocated megatile: `guest_count = 0`, `category_map.clear()`, `stink = 0.0`.
     /// 2. For every real map tile `(x, y)`, walk its guest-occupant list (an intrusive circular list
     ///    whose sentinel pointer lives at the tile's own `+0x0`, node shape `{next, prev, entity_ptr}`)
     ///    counting residents whose entity type passes the `ZTGuestType` check
@@ -277,7 +271,7 @@ impl ZTMegatileMgr {
             for i in 0..row.len() {
                 let megatile = unsafe { &*row.start.add(i) };
                 write_live!(megatile, guest_count, 0);
-                unsafe { category_map_clear(core::ptr::addr_of!(megatile.category_map).cast_mut()) };
+                rb_tree_clear(core::ptr::addr_of!(megatile.category_map) as u32, MAP_NODE_SIZE);
                 write_live!(megatile, stink, 0.0);
             }
         }
@@ -325,7 +319,7 @@ impl ZTMegatileMgr {
                         // `ZTMegatileMgr_recalculateCharacteristics.asm` (`LEA EBP,[EBX+0x154]` then
                         // `MOV ECX,EBP` / `MOV EAX,[ESP+0x10]` then `PUSH EAX` at the `getValue` call
                         // site), not from the (less reliable) decompiled C's `piVar11+0x55` rendering.
-                        let raw_value = unsafe { GET_VALUE.original()((entity_type_ptr + 0x154) as *const u32, category_id) };
+                        let raw_value = crate::bfcategory::get_value(entity_type_ptr + 0x154, category_id);
                         let delta = raw_value as f32 / divisor;
                         unsafe { accumulate_category_value(core::ptr::addr_of!(megatile.category_map).cast_mut(), category_id, delta) };
                     }
@@ -343,24 +337,14 @@ impl ZTMegatileMgr {
     /// `recalculate_characteristics`'s own x/5-outer, y/5-inner indexing (see that method's doc
     /// comment), but preserved exactly as the decompile has it: a faithful translation of vanilla's own
     /// behavior rather than something this reimplementation tries to "fix".
-    ///
-    /// The riskiest code in this file: the outer/inner vector resize helpers
-    /// ([`outer_vector_erase`]/[`outer_vector_insert_n`]/[`inner_vector_erase_tail`]/
-    /// [`inner_vector_insert_n`]) have calling conventions reconstructed from a decompile that reuses
-    /// the same stack slots for multiple, logically-unrelated purposes across the function - see each
-    /// helper's own doc comment for specifics.
     pub fn init(&self, tile_x_count: i32, tile_y_count: i32) {
         let outer_target = tile_y_count.max(0) as usize;
         let current_outer = self.megatile_columns();
         if outer_target < current_outer {
-            unsafe {
-                outer_vector_erase(self, self.row_start.add(outer_target), self.row_end);
-            }
+            outer_vector_erase(self, unsafe { self.row_start.add(outer_target) }, self.row_end);
         } else if outer_target > current_outer {
             let fill = MegatileRow { start: std::ptr::null_mut(), end: std::ptr::null_mut(), capacity_end: std::ptr::null_mut() };
-            unsafe {
-                outer_vector_insert_n(self, self.row_end, (outer_target - current_outer) as u32, &fill);
-            }
+            outer_vector_insert_n(self, self.row_end, (outer_target - current_outer) as u32, &fill);
         }
 
         // Guards on `tile_y_count` (`param_2`, the just-applied outer/column target), not
@@ -376,24 +360,17 @@ impl ZTMegatileMgr {
         let inner_target = tile_x_count as usize;
         for column in 0..self.megatile_columns() {
             let row_ptr = unsafe { self.row_start.add(column) };
-            let row = unsafe { &*row_ptr };
+            let row = unsafe { *row_ptr };
             let current_inner = row.len();
             if inner_target < current_inner {
                 unsafe {
                     inner_vector_erase_tail(row_ptr, inner_target);
                 }
             } else if inner_target > current_inner {
-                // A null value pointer here makes the callee skip per-element construction entirely,
-                // leaving new slots as raw uninitialized allocator memory - confirmed by disassembling
-                // the fast-path helper (`0x4c8962`) the insert dispatcher calls into: it does
-                // `test esi,esi; je <skip>` on the value pointer before the per-element
-                // construct-from-value call. A `category_map.head: null` within that value isn't safe
-                // either - see [`empty_category_map_sentinel`]'s own doc comment. The fill value needs a
-                // real empty-tree sentinel for `head` (`parent: null`, `left`/`right` self-referential).
+                // The new elements are copies of an empty megatile, whose map needs a real head node: see
+                // [`empty_category_map_sentinel`].
                 let fill = ZTMegatile { guest_count: 0, category_map: MapHeader { head: empty_category_map_sentinel(), size: 0, _reserved: 0 }, stink: 0.0, _live: Default::default() };
-                unsafe {
-                    inner_vector_insert_n(row_ptr, (inner_target - current_inner) as u32, &fill);
-                }
+                std_vectors::megatile_insert_n(row_ptr as u32, row.end as u32, (inner_target - current_inner) as u32, std::ptr::from_ref(&fill) as u32);
             }
         }
 
@@ -422,35 +399,17 @@ pub(crate) unsafe fn entity_type_matches(entity_ptr: u32, type_check_arg_rva: u3
         return false;
     }
     let entity_type_vtable = get_from_memory::<u32>(entity_type_ptr);
-    let type_check_fn = unsafe { mem::transmute::<u32, extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(entity_type_vtable + 0x1c)) };
+    let type_check_fn = unsafe { function_at::<extern "thiscall" fn(u32, u32) -> bool>(get_from_memory::<u32>(entity_type_vtable + 0x1c)) };
     let arg = get_module_base("zoo.exe") as u32 + type_check_arg_rva;
     type_check_fn(entity_type_ptr, arg)
 }
 
-/// Vanilla `std::map<int,float>::clear()`, confirmed via `BFTile::meth_0x41e7f6` in
-/// `ZTMegatileMgr_recalculateCharacteristics.c` (address `0x0041e7f6`; cross-checked against the macOS
-/// build's clean, named `_clear__...__tree<...>` call at the equivalent call site). RVA =
-/// `0x0041e7f6 - 0x400000`.
-const RVA_CATEGORY_MAP_CLEAR: u32 = 0x0001_e7f6;
-
-unsafe fn category_map_clear(map: *mut MapHeader) {
-    let clear_fn = unsafe { mem::transmute::<u32, extern "thiscall" fn(*mut MapHeader)>(get_module_base("zoo.exe") as u32 + RVA_CATEGORY_MAP_CLEAR) };
-    clear_fn(map);
-}
-
-/// A `head: null` `MapHeader` is *not* a safe "empty map" to hand to vanilla's own map/tree code as a
-/// copy-construction source: the `category_map` copy-constructor (`zoo.exe` RVA `0xdd35f`, called from
-/// the "sufficient capacity" insert path at `0x5cccb7`) does `mov edx,[ecx]; cmp [edx+4],edi`,
-/// unconditionally dereferencing `head` (`edx`) to read its `parent` field before ever checking `size`,
-/// unlike [`category_map_clear`]. That `parent == NULL` comparison is the copy-ctor's actual "is the
-/// source subtree empty" check, so `parent` must be genuinely null (not self-referential) for the
-/// empty-tree fast path to be taken; a self-referential `parent` gets walked as if it were a real data
-/// node instead. `left`/`right` are left self-referential to match a real empty-tree header's usual
-/// shape, though this copy-ctor's own check never inspects them.
+/// A `head: null` `MapHeader` is not a usable "empty map" copy source: the map copy constructor
+/// ([`std_vectors::map_copy_construct`]) reads the root from `head->parent` before anything else, so an empty map needs a
+/// head node whose `parent` is null. `left`/`right` point back at the head, as in a real empty tree.
 ///
-/// Leaked (`'static`, so it outlives every call that might reference it - see `CLAUDE.md`'s
-/// cross-allocator warning: this is read-only data handed to vanilla to copy *from*, never freed by
-/// either side, so there is no Box-vs-vanilla-freelist hazard), and reused for every call.
+/// Leaked, so it outlives every copy made from it. It is only ever copied from and never freed, so no Rust allocation
+/// reaches vanilla's freelists.
 fn empty_category_map_sentinel() -> *mut TreeNode {
     use std::sync::OnceLock;
     static SENTINEL: OnceLock<usize> = OnceLock::new();
@@ -463,134 +422,41 @@ fn empty_category_map_sentinel() -> *mut TreeNode {
     }) as *mut TreeNode
 }
 
-/// Vanilla `std::map<int,float>`'s hinted find-or-insert, confirmed via `BFTile::meth_0x40a01d`
-/// (address `0x0040a01d`) - both its call site in `ZTMegatileMgr_recalculateCharacteristics.c` and the
-/// smaller, clearer `BFCategory_setFromIntList.c` (`OOAnalyzer::BFTile::meth_0x40a01d((BFTile*)this,
-/// &local_c, local_1c, &local_8)`) show the same 4-arg shape: `(map, sret_out, hint_node,
-/// &key_value_pair)`, matching MSVC's hidden-sret-as-first-explicit-arg convention for a thiscall member
-/// returning `pair<iterator,bool>` by value - the sret pointer is also returned in EAX, so callers that
-/// only need the found/inserted node (as this file does) can read it directly out of the buffer they
-/// passed rather than trust the return value. RVA = `0x0040a01d - 0x400000`.
-const RVA_CATEGORY_MAP_FIND_OR_INSERT: u32 = 0x0000_a01d;
-
-/// Performs `recalculate_characteristics`'s find-or-insert-then-accumulate step for one category id:
-/// re-runs the same lower-bound walk [`ZTMegatile::category_value`] uses (natively, no allocation risk)
-/// to find an existing node or the insertion hint; only calls through to vanilla
-/// ([`RVA_CATEGORY_MAP_FIND_OR_INSERT`]) when the key doesn't already exist. Writing an existing node's
-/// `value` field is a plain memory write regardless of which branch found it - safe against either
-/// allocator, per the module doc comment.
+/// `recalculate_characteristics`'s find-or-insert-then-accumulate step for one category id: the id's node in the
+/// `map<int,float>`, inserted with `0.0` from vanilla's allocator when absent, gains `delta`.
 unsafe fn accumulate_category_value(map: *mut MapHeader, category_id: i32, delta: f32) {
-    let head = unsafe { (*map).head };
-    if head.is_null() {
+    if unsafe { (*map).head }.is_null() {
         return;
     }
-    let mut node = unsafe { (*head).parent };
-    let mut candidate = head;
-    // See ZTMegatile::category_value's own doc comment for why this loop is capped.
-    for _ in 0..256 {
-        if node.is_null() {
-            break;
-        }
-        let n = unsafe { &*node };
-        if n.key < category_id {
-            node = n.right;
-        } else {
-            candidate = node;
-            node = n.left;
-        }
-    }
-
-    let target = if candidate == head || category_id < unsafe { (*candidate).key } {
-        let kv = CategoryKv { key: category_id, value: 0.0 };
-        let mut sret_buf = [0u32; 2];
-        let find_or_insert_fn = unsafe {
-            mem::transmute::<u32, extern "thiscall" fn(*mut MapHeader, *mut u32, *mut TreeNode, *const CategoryKv) -> *mut u32>(
-                get_module_base("zoo.exe") as u32 + RVA_CATEGORY_MAP_FIND_OR_INSERT,
-            )
-        };
-        find_or_insert_fn(map, sret_buf.as_mut_ptr(), candidate, &kv as *const CategoryKv);
-        sret_buf[0] as *mut TreeNode
-    } else {
-        candidate
-    };
-
-    if !target.is_null() {
-        unsafe { (*target).value += delta };
+    let node = rb_int_map_find_or_insert(map as u32, category_id) as *mut TreeNode;
+    if !node.is_null() {
+        unsafe { (*node).value += delta };
     }
 }
 
-/// Outer `vector<MegatileRow>::erase(first, last)`, called by `init()`'s shrink branch. Thiscall member
-/// signature `(this, first, last)` from `ZTMegatileMgr_init.c`'s `FUN_0047cea0(this_00, erase_start,
-/// old_end)` call - confirmed directly in `ZTMegatileMgr_init.asm`: `this` (`ECX`) is set from
-/// `LEA ESI,[ECX_orig+0x18]` (i.e. `&mgr->row_start`, the address of the embedded
-/// `vector<MegatileRow>` header at offset `0x18`), **not** the `ZTMegatileMgr*` itself - passing the
-/// manager pointer directly makes the callee read/write `vtable`/`flag`/`dirty`/`tick_accumulator` as if
-/// they were `begin`/`end`/`capacity_end`, corrupting the manager without touching the real vector
-/// header. Address `0x0047cea0`, RVA `0x0007cea0`.
-unsafe fn outer_vector_erase(mgr: &ZTMegatileMgr, first: *mut MegatileRow, last: *mut MegatileRow) {
-    let erase_fn = unsafe {
-        mem::transmute::<u32, extern "thiscall" fn(*mut *mut MegatileRow, *mut MegatileRow, *mut MegatileRow)>(get_module_base("zoo.exe") as u32 + 0x0007_cea0)
-    };
-    erase_fn(core::ptr::addr_of!(mgr.row_start).cast_mut(), first, last);
+/// Outer `vector<MegatileRow>::erase(first, last)`, called by `init()`'s shrink branch. The vector is
+/// the header embedded at `+0x18`, not the manager itself.
+fn outer_vector_erase(mgr: &ZTMegatileMgr, first: *mut MegatileRow, last: *mut MegatileRow) {
+    std_vectors::megatile_columns_erase(core::ptr::addr_of!(mgr.row_start) as u32, first as u32, last as u32);
 }
 
-/// Outer `vector<MegatileRow>::insert(pos, n, value)`, called by `init()`'s grow branch. Thiscall member
-/// signature `(this, pos, n, &value)` from `ZTMegatileMgr_init.c`'s `FUN_0058e9a0(this_00, old_end,
-/// count, &fill)` call - same `this = &mgr->row_start` (offset `0x18`) correction as
-/// [`outer_vector_erase`], confirmed in the same `.asm` block (`MOV ECX,ESI` immediately before the
-/// call, `ESI` still holding `ECX_orig+0x18` from the shared prologue). Address `0x0058e9a0`, RVA
-/// `0x0018e9a0`.
-unsafe fn outer_vector_insert_n(mgr: &ZTMegatileMgr, pos: *mut MegatileRow, n: u32, value: &MegatileRow) {
-    let insert_fn = unsafe {
-        mem::transmute::<u32, extern "thiscall" fn(*mut *mut MegatileRow, *mut MegatileRow, u32, *const MegatileRow)>(
-            get_module_base("zoo.exe") as u32 + 0x0018_e9a0,
-        )
-    };
-    insert_fn(core::ptr::addr_of!(mgr.row_start).cast_mut(), pos, n, value as *const MegatileRow);
+/// Outer `vector<MegatileRow>::insert(pos, n, value)`, called by `init()`'s grow branch.
+fn outer_vector_insert_n(mgr: &ZTMegatileMgr, pos: *mut MegatileRow, n: u32, value: &MegatileRow) {
+    std_vectors::megatile_columns_insert_n(core::ptr::addr_of!(mgr.row_start) as u32, pos as u32, n, std::ptr::from_ref(value) as u32);
 }
 
-/// Inner `vector<ZTMegatile>` tail-erase (shrink to `new_len`), reassembled from
-/// `ZTMegatileMgr_init.c`'s manually-inlined shrink branch: `FUN_0047cdfe(old_end, old_end, new_end)`
-/// (a `std::copy_backward`-shaped free function - confirmed reasonably well, since for a tail erase the
-/// shift is a no-op and the result equals `new_end`, matching the decompile's own use of its return
-/// value as the destroy-loop start), then destroys each trailing element via `FUN_0047cda7(elem, 0)`
-/// (confirmed live at `0x14`-byte/one-`ZTMegatile` stride in the same loop), then updates `row.end`
-/// directly. Addresses `0x0047cdfe`/`0x0047cda7`, RVAs `0x0007cdfe`/`0x0007cda7`.
+/// Inner `vector<ZTMegatile>` tail-erase (shrink to `new_len`), as `ZTMegatileMgr_init.c` inlines it: `copy` of the
+/// empty tail onto `new_end`, destruction of every element from there on, then the new `end`.
 unsafe fn inner_vector_erase_tail(row: *mut MegatileRow, new_len: usize) {
-    let copy_backward_fn = unsafe {
-        mem::transmute::<u32, extern "cdecl" fn(*mut ZTMegatile, *mut ZTMegatile, *mut ZTMegatile) -> *mut ZTMegatile>(
-            get_module_base("zoo.exe") as u32 + 0x0007_cdfe,
-        )
-    };
-    let destroy_fn = unsafe { mem::transmute::<u32, extern "thiscall" fn(*mut ZTMegatile, i32)>(get_module_base("zoo.exe") as u32 + 0x0007_cda7) };
-
     let (start, end) = unsafe { ((*row).start, (*row).end) };
     let new_end = unsafe { start.add(new_len) };
-    let erase_start = copy_backward_fn(end, end, new_end);
+    let erase_start = std_vectors::megatiles_copy(end as u32, end as u32, new_end as u32) as *mut ZTMegatile;
     let mut elem = erase_start;
     while elem != end {
-        destroy_fn(elem, 0);
+        std_vectors::megatile_destruct(elem as u32, 0);
         elem = unsafe { elem.add(1) };
     }
     unsafe { write_live_ptr(core::ptr::addr_of!((*row).end), erase_start) };
-}
-
-/// Inner `vector<ZTMegatile>::insert(end(), n, value)`. `ZTMegatileMgr_init.c` renders the value
-/// argument as `&local_14` (`undefined1 local_14 [4]`, unconditionally zeroed just before the call),
-/// not the unrelated `local_10`/`cls_0x4012a6` tree scratch object a few lines above. The insert
-/// dispatcher's fast-path helper (`0x4c8962`) does `test esi,esi; je <skip-construct>` on the value
-/// pointer (null skips per-element construction, leaving raw allocator memory), and any non-null
-/// pointer - including `&local_14` - reaches a real per-element construct-from-value call reading a
-/// full `ZTMegatile`-shaped source. Vanilla's own `local_14` therefore over-reads into whatever's
-/// adjacent to it on the stack for the trailing bytes; this reimplementation instead passes a genuinely
-/// valid, correctly-sized, zeroed `ZTMegatile` (`category_map` `head: null, size: 0`) so the
-/// copy-construct path sees a well-defined empty source. Address `0x004c8489`, RVA `0x000c8489`.
-unsafe fn inner_vector_insert_n(row: *mut MegatileRow, n: u32, value: &ZTMegatile) {
-    let insert_fn = unsafe {
-        mem::transmute::<u32, extern "thiscall" fn(*mut MegatileRow, *mut ZTMegatile, u32, *const ZTMegatile)>(get_module_base("zoo.exe") as u32 + 0x000c_8489)
-    };
-    let end = unsafe { (*row).end };
-    insert_fn(row, end, n, value as *const ZTMegatile);
 }
 
 #[detour_mod]
@@ -614,14 +480,132 @@ mod megatilemgr_detours {
     }
 }
 
-/// Registers this module's live detours. Deliberately does **not** detour the destructor
-/// (`ZTMEGATILE_MGR_1` in `generated.rs`) - unlike `ztthoughtmgr`'s dtor detour (needed because that
-/// class allocates `Box`-owned nodes), this module never allocates Rust-owned memory anywhere (see the
-/// module doc comment), so there is nothing for a Rust dtor hook to free.
+/// `ZTMegatileMgr`'s vtable (slot 0 is the scalar deleting destructor, `ztmegatilemgr::DESTRUCTOR_1`).
+const ZTMEGATILEMGR_VTABLE: u32 = 0x0063_55c4;
+
+/// `BFMgr`'s vtable, stored by the destructor as its last step.
+const BFMGR_VTABLE: u32 = 0x0063_55c0;
+
+/// Every manager the Rust `create` detour built; its destructor detour frees only these through `Box`.
+pub(crate) static MEGATILE_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTMegatileMgr");
+
+impl ZTMegatileMgr {
+    /// Ports `CreateZTMegatileMgr` (`0x463e1e`, constructor `0x463e49` inlined) onto `Box`: the 0x24-byte shell with the
+    /// vtable stored and an empty grid. Zero-initialised, so the bytes vanilla leaves as heap leftover (`dirty`,
+    /// `tick_accumulator`, the reserved range) start at `0`.
+    /// Ports `~ZTMegatileMgr` (`0x504458`): tears the grid down through vanilla's own `PoolAlloc` helpers, since `init`
+    /// allocates it there. Per row, per element: `~ZTMegatile` (empties the category tree onto the node freelist and
+    /// returns the map's header node even when the map was empty), which is what the inlined
+    /// `vector<ZTMegatile>::destroy_range` (`0x5043d9`) does; then the row's element buffer (`(capacity - begin) / 0x14`
+    /// elements) and finally the outer buffer (`(capacity - begin) / 0xc * 0xc` bytes). Stores `BFMgr`'s vtable last.
+    /// Clears the grid pointers afterwards (vanilla leaves them dangling), so a second call is a no-op.
+    pub(crate) fn destruct(&self) {
+        let outer_start = self.row_start;
+        let outer_end = self.row_end;
+        let outer_capacity_end = self.row_capacity_end;
+        let mut row = outer_start;
+        while row != outer_end {
+            let MegatileRow { start, end, capacity_end } = unsafe { *row };
+            let mut element = start;
+            while element != end {
+                std_vectors::megatile_destruct(element as u32, 0);
+                element = unsafe { element.add(1) };
+            }
+            if !start.is_null() {
+                let capacity = (capacity_end as usize - start as usize) / mem::size_of::<ZTMegatile>();
+                unsafe { DEALLOCATE_N_20.original()(start.cast(), capacity as i32) };
+            }
+            row = unsafe { row.add(1) };
+        }
+        if !outer_start.is_null() {
+            let bytes = (outer_capacity_end as usize - outer_start as usize) / mem::size_of::<MegatileRow>() * mem::size_of::<MegatileRow>();
+            unsafe { POOL_DEALLOCATE.original()(outer_start.cast(), bytes as u32) };
+        }
+        write_live!(self, row_start, core::ptr::null_mut());
+        write_live!(self, row_end, core::ptr::null_mut());
+        write_live!(self, row_capacity_end, core::ptr::null_mut());
+        write_live!(self, vtable, BFMGR_VTABLE);
+    }
+
+    pub(crate) fn construct() -> *mut ZTMegatileMgr {
+        Box::into_raw(Box::new(ZTMegatileMgr {
+            vtable: ZTMEGATILEMGR_VTABLE,
+            flag: 0,
+            _pad0: [0; 3],
+            dirty: 0,
+            _pad1: [0; 3],
+            tick_accumulator: 0,
+            _reserved_0x10: [0; 8],
+            row_start: core::ptr::null_mut(),
+            row_end: core::ptr::null_mut(),
+            row_capacity_end: core::ptr::null_mut(),
+            _live: Default::default(),
+        }))
+    }
+}
+
+/// Moves `ZTMegatileMgr`'s allocation off vanilla's `operator_new`/`operator_delete` onto `Box`: `CreateZTMegatileMgr`
+/// (`0x463e1e`) builds the shell with [`ZTMegatileMgr::construct`], and the destructor body (`0x504458`) and scalar deleting
+/// wrapper (`0x5044fd`, vtable slot 0) tear it down with [`ZTMegatileMgr::destruct`] and free the shell through `Box`.
+/// The grid itself stays vanilla-allocated (`init` builds it through `PoolAlloc`), and `destruct` frees it the same way.
+/// Every `Box` free is gated on [`MEGATILE_MGR_ALLOCATIONS`]; an unregistered shell came from vanilla's `operator new`
+/// and goes back through `operator delete`.
+mod megatilemgr_allocator_detours {
+    use openzt_detour::generated::{
+        standalone::{CREATE_ZTMEGATILE_MGR, OPERATOR_DELETE},
+        ztmegatilemgr::{DESTRUCTOR_0, DESTRUCTOR_1},
+    };
+    use openzt_detour_macro::detour_mod;
+
+    use super::*;
+    use crate::util::ref_from_memory;
+
+    #[detour_mod]
+    mod detours {
+        use super::*;
+
+        #[detour(CREATE_ZTMEGATILE_MGR)]
+        unsafe extern "stdcall" fn create_zt_megatile_mgr() -> *const u32 {
+            let this = ZTMegatileMgr::construct() as *const u32;
+            MEGATILE_MGR_ALLOCATIONS.register(this);
+            this
+        }
+
+        /// The destructor body (`0x504458`); the generator labels it `DESTRUCTOR_0`.
+        #[detour(DESTRUCTOR_0)]
+        unsafe extern "thiscall" fn destructor_body(this: *const u32) -> *const u32 {
+            unsafe { ref_from_memory::<ZTMegatileMgr>(this) }.destruct();
+            this
+        }
+
+        /// The scalar deleting wrapper (`0x5044fd`); the generator labels it `DESTRUCTOR_1`.
+        #[detour(DESTRUCTOR_1)]
+        unsafe extern "thiscall" fn scalar_deleting_destructor(this: *const u32, delete_flag: u8) -> *const u32 {
+            unsafe { ref_from_memory::<ZTMegatileMgr>(this) }.destruct();
+            if delete_flag & 1 != 0 {
+                if MEGATILE_MGR_ALLOCATIONS.release(this) {
+                    drop(unsafe { Box::from_raw(this as *mut ZTMegatileMgr) });
+                } else {
+                    unsafe { OPERATOR_DELETE.original()(this as u32) };
+                }
+            }
+            this
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            error!("Failed to initialise ztmegatilemgr allocator detours: {e:?}");
+        }
+    }
+}
+
+/// Registers this module's live detours.
 pub fn init() {
     if let Err(e) = unsafe { megatilemgr_detours::init_detours() } {
         error!("Failed to initialise ztmegatilemgr detours: {e:?}");
     }
+    megatilemgr_allocator_detours::init();
 }
 
 /// Live-comparison test support for `reimplementation_tests`. Mirrors `ztthoughtmgr::live_support`'s
@@ -631,6 +615,32 @@ pub fn init() {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     use super::*;
+    use openzt_detour::generated::msvc_std_mapint_float::OPERATOR_INDEX as OPERATOR_INDEX_FOR_SEED;
+
+    /// Inserts `keys` into the first megatile's category map through vanilla's `map::operator[]`, so a teardown has real
+    /// tree nodes to free. Needs a grid with at least one megatile.
+    pub(crate) fn seed_first_category_map(mgr: &ZTMegatileMgr, keys: &[i32]) {
+        let megatile = mgr.megatile(0, 0).expect("grid has a first megatile");
+        let map = core::ptr::addr_of!(megatile.category_map);
+        for key in keys {
+            unsafe { OPERATOR_INDEX_FOR_SEED.vanilla()(map.cast(), key) };
+        }
+    }
+
+    /// Lengths of the first `count` `PoolAlloc` freelists (`0x638000 + 4 * bucket`), each walked up to a bound.
+    pub(crate) fn pool_freelist_lengths(count: usize) -> Vec<usize> {
+        (0..count)
+            .map(|bucket| {
+                let mut node = get_from_memory::<u32>(0x0063_8000 + 4 * bucket as u32);
+                let mut length = 0usize;
+                while node != 0 && length < 1_000_000 {
+                    node = get_from_memory::<u32>(node);
+                    length += 1;
+                }
+                length
+            })
+            .collect()
+    }
 
     /// Restores the live singleton's `dirty`/`tick_accumulator` scalars - used by
     /// `ZTMEGATILEMGR_UPDATE` to reset state between the real and reimplemented calls under test.

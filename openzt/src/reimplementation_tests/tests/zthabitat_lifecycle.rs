@@ -7,15 +7,21 @@
 //! The event leaves and the sound call only forward through vtables, so each test points that vtable at a
 //! Rust-owned copy whose one interesting slot records its arguments instead of delivering anything.
 
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::cell::{Cell, RefCell};
 
-use openzt_detour::generated::{standalone::OPERATOR_NEW, zthabitatmgr::GET_ZOO_ENTRANCE_TILE};
+use super::zthabitatmgr::HabitatGridSnapshot;
+
+use openzt_detour::generated::{
+    standalone::OPERATOR_NEW,
+    zthabitatmgr::{CREATE_WORLD_HABITAT_0, GET_ZOO_ENTRANCE_TILE},
+};
 
 use crate::globals::globals;
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory};
 use crate::zthabitat::support::call_vtable_slot_with_u8;
-use crate::zthabitatmgr::{hooks_zthabitatmgr, walk_tile_list, TileListNode, ZTHabitat};
+use crate::zthabitatmgr::{hooks_zthabitatmgr, walk_tile_list, world_habitat_recorder, TileListNode, ZTHabitat};
 
 /// `ZTHABITAT_LIFECYCLE_DETOURS_ENABLED`: the six detours this file's tests compare are installed.
 /// (`ZTHABITATMGR_DETOURS_ENABLED` checks the whole module; this names the ones that would otherwise
@@ -76,7 +82,7 @@ pub(crate) fn run_habitat_send_event_matches_real_live_test(failure_log: &mut Op
     }
     fake_vtable[1] = listener_send_stub as *const () as usize as u32;
 
-    let dummy_habitat = vec![0u32; 0x178 / 4];
+    let dummy_habitat = FakeObject::<class::ZtHabitat>::new();
     let habitat_ptr = dummy_habitat.as_ptr() as u32;
     let habitat = unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) };
     let cases: [(u16, u32, u8, u32, u16, u16); 3] = [
@@ -118,14 +124,14 @@ pub(crate) fn run_habitat_get_events_matches_real_live_test(failure_log: &mut Op
     let test_name = "ZTHABITAT_GET_EVENTS_MATCHES_REAL_LIVE";
     let mut fake_vtable = [0u32; 16];
     fake_vtable[3] = get_events_stub as *const () as usize as u32;
-    let mut show_info = vec![0u8; 0x80];
-    show_info[0x70] = 0x34;
-    show_info[0x71] = 0x12;
+    let mut show_info = FakeObject::<class::ZtShowInfo>::new();
+    show_info.bytes_mut()[0x70] = 0x34;
+    show_info.bytes_mut()[0x71] = 0x12;
     let out_marker = 0xfeed_0000u32;
 
     let mut failures = Vec::new();
     for (label, show_info_ptr) in [("no show info", 0u32), ("show info", show_info.as_ptr() as u32)] {
-        let mut block = vec![0u32; 0x178 / 4];
+        let mut block = FakeObject::<class::ZtHabitat>::new();
         block[0] = fake_vtable.as_ptr() as u32;
         block[1] = show_info_ptr;
         let habitat_ptr = block.as_ptr() as u32;
@@ -232,12 +238,13 @@ fn habitat_counter_addr() -> u32 {
 pub(crate) fn run_habitat_create_name_matches_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITAT_CREATE_NAME_MATCHES_REAL_LIVE";
     let mgr_ptr = globals().zthabitatmgr_ptr() as *const u32;
-    let seed_tile = unsafe { GET_ZOO_ENTRANCE_TILE.original()(mgr_ptr) } as u32;
+    let seed_tile = unsafe { GET_ZOO_ENTRANCE_TILE.vanilla()(mgr_ptr) } as u32;
     if seed_tile == 0 {
         write_success_line(failure_log, &format!("{test_name} (skipped: no zoo entrance tile)"));
         return false;
     }
     let counter_addr = habitat_counter_addr();
+    let snapshot = HabitatGridSnapshot::capture();
     let fixture = build_fixture(seed_tile);
     let habitat = unsafe { ref_from_memory::<ZTHabitat>(fixture) };
     let kind = if habitat.do_tank_check() { "tank" } else { "plain" };
@@ -280,6 +287,7 @@ pub(crate) fn run_habitat_create_name_matches_real_live_test(failure_log: &mut O
         }
     }
     free_fixture(fixture);
+    snapshot.restore(&mut failures);
 
     if failures.is_empty() {
         write_success_line(failure_log, &format!("{test_name} (non-world fixture kind: {kind})"));
@@ -323,13 +331,14 @@ fn snapshot_constructed(habitat: u32) -> ConstructedSnapshot {
 pub(crate) fn run_habitat_constructor_matches_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITAT_CONSTRUCTOR_MATCHES_REAL_LIVE";
     let mgr_ptr = globals().zthabitatmgr_ptr() as *const u32;
-    let seed_tile = unsafe { GET_ZOO_ENTRANCE_TILE.original()(mgr_ptr) } as u32;
+    let seed_tile = unsafe { GET_ZOO_ENTRANCE_TILE.vanilla()(mgr_ptr) } as u32;
     if seed_tile == 0 {
         write_success_line(failure_log, &format!("{test_name} (skipped: no zoo entrance tile)"));
         return false;
     }
     let counter_addr = habitat_counter_addr();
     let counter_before: u32 = get_from_memory(counter_addr);
+    let snapshot = HabitatGridSnapshot::capture();
 
     let build = |use_port: bool| -> (ConstructedSnapshot, u32) {
         save_to_memory(counter_addr, counter_before);
@@ -352,6 +361,7 @@ pub(crate) fn run_habitat_constructor_matches_real_live_test(failure_log: &mut O
     save_to_memory(counter_addr, counter_before);
 
     let mut failures = Vec::new();
+    snapshot.restore(&mut failures);
     for offset in 0..0x178usize {
         if real.bytes[offset] != port.bytes[offset] {
             failures.push(format!("byte +{offset:#x}: real {:#04x}, port {:#04x}", real.bytes[offset], port.bytes[offset]));
@@ -365,6 +375,79 @@ pub(crate) fn run_habitat_constructor_matches_real_live_test(failure_log: &mut O
     }
     if real_counter != port_counter {
         failures.push(format!("name counter after: real {real_counter}, port {port_counter}"));
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTHABITATMGR_CREATE_WORLD_HABITAT_FROM_FIELDS_LIVE`: the argument-less `createWorldHabitat` of real vanilla,
+/// the port and the detoured address, on scratch manager blocks. With a zero cell or column count no habitat is built
+/// (see [`run_zthabitatmgr_create_world_habitat_grid_resize_live_test`]), and the grid shape shows which of the
+/// manager's words each pole passed as the map size. A second pass records the four arguments each pole hands to the
+/// four-argument `createWorldHabitat`, including the zoo entrance, without building anything.
+pub(crate) fn run_zthabitatmgr_create_world_habitat_from_fields_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTHABITATMGR_CREATE_WORLD_HABITAT_FROM_FIELDS_LIVE";
+    let sizes: [(u32, u32); 6] = [(0, 4), (0, 2), (0, 5), (7, 0), (0, 0), (0, 3)];
+    let run = |call: &dyn Fn(u32)| -> Vec<(u32, Vec<u32>, u32)> {
+        let block = FakeObject::<class::ZtHabitatMgr>::new().leak_words();
+        let mgr_addr = block.as_ptr() as u32;
+        sizes
+            .iter()
+            .map(|&(map_x, map_y)| {
+                for (offset, value) in [(0x8, map_x), (0xc, map_y), (0x10, 0x11), (0x14, 0x22)] {
+                    save_to_memory(mgr_addr + offset, value);
+                }
+                call(mgr_addr);
+                let (grid_start, grid_end): (u32, u32) = (get_from_memory(mgr_addr + 0x28), get_from_memory(mgr_addr + 0x2c));
+                let columns = (grid_end - grid_start) / 0xc;
+                let cells = (0..columns)
+                    .map(|column| {
+                        let (begin, end): (u32, u32) = (get_from_memory(grid_start + column * 0xc), get_from_memory(grid_start + column * 0xc + 4));
+                        (end - begin) / 0x28
+                    })
+                    .collect();
+                (columns, cells, get_from_memory(mgr_addr + 0x18))
+            })
+            .collect()
+    };
+
+    let real = run(&|mgr| unsafe { CREATE_WORLD_HABITAT_0.vanilla()(mgr as *const u32) });
+    let port = run(&|mgr| unsafe { ref_from_memory::<crate::zthabitatmgr::ZTHabitatMgr>(mgr) }.create_world_habitat_from_fields());
+    let hooked = run(&|mgr| unsafe { CREATE_WORLD_HABITAT_0.hooked()(mgr as *const u32) });
+
+    let expected: Vec<(u32, Vec<u32>, u32)> = sizes.iter().map(|&(map_x, map_y)| (map_y, vec![map_x; map_y as usize], 0)).collect();
+    let mut failures = Vec::new();
+
+    if let Some((_, false)) = hooks_zthabitatmgr::status().iter().find(|(name, _)| *name == "CREATE_WORLD_HABITAT_1") {
+        failures.push("CREATE_WORLD_HABITAT_1 detour not enabled".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    let fields: [(u32, u32, u32, u32); 3] = [(75, 76, 3, 9), (1, 2, 0xffff_ffff, 0), (200, 100, 0x8000_0000, 0x7fff_ffff)];
+    let record = |call: &dyn Fn(u32)| {
+        let block = FakeObject::<class::ZtHabitatMgr>::new().leak_words();
+        let mgr_addr = block.as_ptr() as u32;
+        world_habitat_recorder::capture(|| {
+            for (map_x, map_y, entrance_x, entrance_y) in fields {
+                for (offset, value) in [(0x8, map_x), (0xc, map_y), (0x10, entrance_x), (0x14, entrance_y)] {
+                    save_to_memory(mgr_addr + offset, value);
+                }
+                call(mgr_addr);
+            }
+        })
+    };
+    let passed: Vec<(u32, u32, i32, i32)> = fields.iter().map(|&(map_x, map_y, x, y)| (map_x, map_y, x as i32, y as i32)).collect();
+    for (pole, seen) in [
+        ("vanilla", record(&|mgr| unsafe { CREATE_WORLD_HABITAT_0.vanilla()(mgr as *const u32) })),
+        ("port", record(&|mgr| unsafe { ref_from_memory::<crate::zthabitatmgr::ZTHabitatMgr>(mgr) }.create_world_habitat_from_fields())),
+        ("hooked", record(&|mgr| unsafe { CREATE_WORLD_HABITAT_0.hooked()(mgr as *const u32) })),
+    ] {
+        if seen != passed {
+            failures.push(format!("{pole} passed {seen:?}, expected {passed:?}"));
+        }
+    }
+    for (pole, seen) in [("vanilla", &real), ("port", &port), ("hooked", &hooked)] {
+        if *seen != expected {
+            failures.push(format!("{pole}: {seen:?}, expected {expected:?}"));
+        }
     }
     finish_test(test_name, failures, failure_log)
 }
@@ -386,7 +469,7 @@ pub(crate) fn run_zthabitatmgr_create_world_habitat_grid_resize_live_test(failur
         return finish_test(test_name, vec!["CREATE_WORLD_HABITAT_1 detour not enabled".to_string()], failure_log);
     }
     let calls: [(u32, u32); 6] = [(0, 4), (0, 2), (0, 5), (7, 0), (0, 0), (0, 3)];
-    let block: &'static mut [u32] = Box::leak(vec![0u32; 0x20].into_boxed_slice());
+    let block = FakeObject::<class::ZtHabitatMgr>::new().leak_words();
     let mgr_addr = block.as_ptr() as u32;
     let mgr = unsafe { ref_from_memory::<crate::zthabitatmgr::ZTHabitatMgr>(mgr_addr) };
 

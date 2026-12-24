@@ -9,86 +9,65 @@ pub use ztthoughtmgr::*;
 
 /// Registers this module's live detours: the UI-consumer detours, the raw-accessor observability
 /// detours, the mutator detours (`addThought`/`removeThoughtsBy{Thinker,Object,Habitat}`), the
-/// save/load-family detours (`save`/`load`/`populateThoughts`), and the destructor detour.
+/// save/load-family detours (`save`/`load`/`populateThoughts`), and the allocator detours.
 pub fn init() {
     thought_ui_detours::init();
     thought_accessor_detours::init();
     thought_mutator_detours::init();
     thought_save_detours::init();
-    thought_dtor_detour::init();
+    thought_allocator_detours::init();
 }
 
-/// Detours `ZTThoughtMgr`'s three read-only accessors - `getThoughtsBy{Thinker,Object,Habitat}` - purely
-/// for observability, not behavior. An exhaustive search of the decompiled call-graph corpus in
-/// `private/resources/decompiles` found exactly three callers of these three addresses -
-/// `_fillListBox_0`/`_fillListBox_1`/`_refillThoughtsList` - all three fully replaced by
-/// [`thought_ui_detours`], which calls the `Vec`-returning `get_thoughts_by_*` methods directly - so
-/// nothing known ever reaches these detours at all.
-///
-/// Reimplementing these accessors properly would mean synthesizing a vanilla-shaped output
-/// `std::list<ZTThought>` into the caller's out-param, which the caller tears down afterward with
-/// vanilla's own *inlined* freelist push - a cross-allocator heap corruption if we built the list with
-/// `Box` - and there's no confirmed Windows address for the generic small-object allocator that would
-/// let us build a genuinely vanilla-freeable list. With zero known callers, that work isn't justified:
-/// each detour just logs (so a real hit gets noticed) and falls through to the real vanilla body via the
-/// `<NAME>_DETOUR.call(...)` trampoline (`.original()` would recurse into the detour itself in release),
-/// which only reads `this`'s own `sentinel_ptr` - still a genuine, permanently self-referencing (i.e.
-/// permanently empty) sentinel node. Worst case, an undiscovered caller sees an always-empty result - a
-/// cosmetic gap, never a crash.
-///
-/// **Flagged for deletion once confident.** This module exists purely to catch a caller the Windows
-/// decompile-corpus grep above might have missed (it wasn't cross-checked against the macOS corpus, and a
-/// grep can't see a computed/indirect call). If the `error!` in each detour below never fires across
-/// enough real play/testing to trust that absence, delete this module (and its `init()` call) entirely -
-/// three plain, un-detoured addresses are strictly simpler than three detours that only log and call
-/// through, for the same runtime behavior either way.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+    let mut status = thought_ui_detours::detours::status();
+    status.extend(thought_accessor_detours::detours::status());
+    status.extend(thought_mutator_detours::detours::status());
+    status.extend(thought_save_detours::detours::status());
+    status.extend(thought_allocator_detours::detours::status());
+    status
+}
+
+/// Detours `ZTThoughtMgr`'s three accessors, `getThoughtsBy{Thinker,Object,Habitat}`. Their only callers found are the
+/// three UI functions [`thought_ui_detours`] replaces; any other caller gets the `std::list<ZTThought>` vanilla would
+/// build, filled from this manager's own thoughts. `max_count` is passed by value whatever `generated.rs` types it as,
+/// and is counted down, so a negative count is unbounded.
 mod thought_accessor_detours {
     use openzt_detour::generated::ztthoughtmgr::{GET_THOUGHTS_BY_HABITAT, GET_THOUGHTS_BY_OBJECT, GET_THOUGHTS_BY_THINKER};
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
+    use super::*;
+
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use super::*;
 
-        /// `max_count` is declared `*const i32` in `generated.rs`, but per
-        /// `ZTThoughtMgr_getThoughtsByObject.c` it's actually passed by value (a Ghidra type-inference
-        /// artifact on this parameter, unlike `getThoughtsByThinker`'s correctly-inferred `i32`) - logged
-        /// via a raw cast back to `i32`, never dereferenced.
         #[detour(GET_THOUGHTS_BY_OBJECT)]
         unsafe extern "thiscall" fn get_thoughts_by_object(this: *const u32, out: *const i32, object_ptr: *const i32, max_count: *const i32) -> *const i32 {
-            error!(
-                "GET_THOUGHTS_BY_OBJECT invoked directly (this={this:p}, object_ptr={object_ptr:p}, max_count={}) - no known caller; falling \
-                 through to vanilla, which reads the permanently-empty sentinel and returns zero matches",
-                max_count as i32
-            );
-            unsafe { GET_THOUGHTS_BY_OBJECT_DETOUR.call(this, out, object_ptr, max_count) }
+            let mgr = unsafe { ref_from_memory::<ZTThoughtMgr>(this) };
+            write_vanilla_list(out as u32, &mgr.get_thoughts_by_object(object_ptr as u32, max_count as usize));
+            out
         }
 
-        /// See `get_thoughts_by_object`'s doc comment re: `max_count`'s pointer typing.
         #[detour(GET_THOUGHTS_BY_HABITAT)]
         unsafe extern "thiscall" fn get_thoughts_by_habitat(this: *const u32, out: *const i32, habitat_ptr: *const i32, max_count: *const i32) -> *const i32 {
-            error!(
-                "GET_THOUGHTS_BY_HABITAT invoked directly (this={this:p}, habitat_ptr={habitat_ptr:p}, max_count={}) - no known caller; falling \
-                 through to vanilla, which reads the permanently-empty sentinel and returns zero matches",
-                max_count as i32
-            );
-            unsafe { GET_THOUGHTS_BY_HABITAT_DETOUR.call(this, out, habitat_ptr, max_count) }
+            let mgr = unsafe { ref_from_memory::<ZTThoughtMgr>(this) };
+            write_vanilla_list(out as u32, &mgr.get_thoughts_by_habitat(habitat_ptr as u32, max_count as usize));
+            out
         }
 
         #[detour(GET_THOUGHTS_BY_THINKER)]
         unsafe extern "thiscall" fn get_thoughts_by_thinker(this: *const u32, out: *const i32, thinker_ptr: *const i32, max_count: i32) -> *const i32 {
-            error!(
-                "GET_THOUGHTS_BY_THINKER invoked directly (this={this:p}, thinker_ptr={thinker_ptr:p}, max_count={max_count}) - no known caller; \
-                 falling through to vanilla, which reads the permanently-empty sentinel and returns zero matches"
-            );
-            unsafe { GET_THOUGHTS_BY_THINKER_DETOUR.call(this, out, thinker_ptr, max_count) }
+            let mgr = unsafe { ref_from_memory::<ZTThoughtMgr>(this) };
+            write_vanilla_list(out as u32, &mgr.get_thoughts_by_thinker(thinker_ptr as u32, max_count as u32 as usize));
+            out
         }
     }
 
     pub fn init() {
         if let Err(e) = unsafe { detours::init_detours() } {
-            error!("Failed to initialise ztthoughtmgr raw-accessor observability detours: {e:?}");
+            error!("Failed to initialise ztthoughtmgr accessor detours: {e:?}");
         }
     }
 }
@@ -102,9 +81,8 @@ mod thought_accessor_detours {
 /// `getThoughtsBy*` result as a real intrusive list.
 mod thought_ui_detours {
     use openzt_detour::generated::{
-        bfuimgr::GET_ELEMENT_0,
         standalone::{FILL_LIST_BOX_0, FILL_LIST_BOX_1, REFILL_THOUGHTS_LIST},
-        uilistbox::{ADD_STRING_0, CLEAR, RESTORE_STATE},
+        uilistbox::{ADD_STRING_0, RESTORE_STATE},
     };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
@@ -176,18 +154,18 @@ mod thought_ui_detours {
     }
 
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use super::*;
 
         /// The `_fillListBox` instantiation at `0x00467a33`, using
         /// [`OBJECT_THOUGHTS_LIST_ELEMENT_ID`]/[`get_thoughts_by_object`].
         #[detour(FILL_LIST_BOX_0)]
         unsafe extern "cdecl" fn fill_object_thoughts_list_box(object_ptr: *const i32) {
-            let element = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), OBJECT_THOUGHTS_LIST_ELEMENT_ID) };
+            let element = crate::bfuimgr::get_element(OBJECT_THOUGHTS_LIST_ELEMENT_ID) as *const u32;
             if element.is_null() {
                 return;
             }
-            unsafe { CLEAR.original()(element) };
+            crate::ui_leaves::clear_list_box(element as u32);
             for thought in globals().ztthoughtmgr().get_thoughts_by_object(object_ptr as u32, OBJECT_OR_THINKER_THOUGHTS_MAX_COUNT) {
                 add_thought_to_list_box(element, &thought.get_string());
             }
@@ -197,11 +175,11 @@ mod thought_ui_detours {
         /// [`THINKER_THOUGHTS_LIST_ELEMENT_ID`]/[`get_thoughts_by_thinker`].
         #[detour(FILL_LIST_BOX_1)]
         unsafe extern "cdecl" fn fill_thinker_thoughts_list_box(thinker_ptr: *const i32) {
-            let element = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), THINKER_THOUGHTS_LIST_ELEMENT_ID) };
+            let element = crate::bfuimgr::get_element(THINKER_THOUGHTS_LIST_ELEMENT_ID) as *const u32;
             if element.is_null() {
                 return;
             }
-            unsafe { CLEAR.original()(element) };
+            crate::ui_leaves::clear_list_box(element as u32);
             for thought in globals().ztthoughtmgr().get_thoughts_by_thinker(thinker_ptr as u32, OBJECT_OR_THINKER_THOUGHTS_MAX_COUNT) {
                 add_thought_to_list_box(element, &thought.get_string());
             }
@@ -212,14 +190,14 @@ mod thought_ui_detours {
         /// `UIListBox::restoreState` call afterward has something to restore.
         #[detour(REFILL_THOUGHTS_LIST)]
         unsafe extern "cdecl" fn refill_thoughts_list(preserve_scroll: i8) {
-            let element = unsafe { GET_ELEMENT_0.original()(global_bfuimgr(), HABITAT_THOUGHTS_LIST_ELEMENT_ID) };
+            let element = crate::bfuimgr::get_element(HABITAT_THOUGHTS_LIST_ELEMENT_ID) as *const u32;
             if element.is_null() {
                 return;
             }
 
             let habitat_ptr = current_habitat_info_habitat_ptr();
             if habitat_ptr == 0 {
-                unsafe { CLEAR.original()(element) };
+                crate::ui_leaves::clear_list_box(element as u32);
                 return;
             }
 
@@ -232,7 +210,7 @@ mod thought_ui_detours {
                 save_to_memory::<u32>(element_addr + 0x3a0, scroll_extent);
             }
 
-            unsafe { CLEAR.original()(element) };
+            crate::ui_leaves::clear_list_box(element as u32);
             for thought in globals().ztthoughtmgr().get_thoughts_by_habitat(habitat_ptr, HABITAT_THOUGHTS_MAX_COUNT) {
                 add_thought_to_list_box(element, &thought.get_string());
             }
@@ -265,7 +243,7 @@ mod thought_mutator_detours {
     use super::*;
 
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use super::*;
 
         #[detour(ADD_THOUGHT)]
@@ -308,7 +286,7 @@ mod thought_save_detours {
     use super::*;
 
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use super::*;
 
         #[detour(SAVE)]
@@ -334,36 +312,66 @@ mod thought_save_detours {
     }
 }
 
-/// Detours `ZTThoughtMgr`'s vtable destructor slot - the scalar deleting destructor at `0x0057d852`
-/// (`ztthoughtmgr::DESTRUCTOR_1` in `generated.rs`) - onto [`ZTThoughtMgr::clear`]. Vanilla's own version of this
-/// function calls the real destructor body, then conditionally calls `operator delete` on `this` if the
-/// caller-supplied flag byte's low bit is set. Since `ZTThoughtMgr` is a process-lifetime singleton and
-/// no address for the real vanilla `operator delete` this class would use is known or needed, this
-/// reimplementation only ever frees the list's own `Box`-allocated nodes and never the flag-gated
-/// `this` itself. `ztthoughtmgr::DESTRUCTOR_0` (`0x0057d815`, the real destructor's own address, only ever reached
-/// indirectly through this wrapper) is intentionally left un-detoured: nothing else in vanilla calls it
-/// directly.
-mod thought_dtor_detour {
-    use openzt_detour::generated::ztthoughtmgr::DESTRUCTOR_1 as ZTTHOUGHTMGR_DESTRUCTOR;
+/// Moves `ZTThoughtMgr`'s allocation off vanilla's `operator_new`/`operator_delete` onto `Box`: `CreateZTThoughtMgr`
+/// (`0x464b34`) builds the manager with [`ZTThoughtMgr::construct`], and the destructor (`0x57d815`) and its scalar
+/// deleting wrapper (`0x57d852`, vtable slot 0) tear it down with [`ZTThoughtMgr::destruct`] and free it through `Box`.
+///
+/// Every `Box` free is gated on [`THOUGHT_MGR_ALLOCATIONS`]: a pointer the create detour did not register is torn down
+/// as vanilla's own layout ([`ZTThoughtMgr::destruct_vanilla_layout`]), so a manager built through `.vanilla()` is never
+/// freed through Rust.
+mod thought_allocator_detours {
+    use openzt_detour::generated::{
+        standalone::{CREATE_ZTTHOUGHT_MGR, OPERATOR_DELETE},
+        ztthoughtmgr::{DESTRUCTOR_0, DESTRUCTOR_1},
+    };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
     use super::*;
 
     #[detour_mod]
-    mod detours {
+    pub(super) mod detours {
         use super::*;
 
-        #[detour(ZTTHOUGHTMGR_DESTRUCTOR)]
-        unsafe extern "thiscall" fn ztthoughtmgr_dtor(this: *const u32, _flags: u8) -> *const u32 {
-            unsafe { ref_from_memory::<ZTThoughtMgr>(this) }.clear();
+        #[detour(CREATE_ZTTHOUGHT_MGR)]
+        unsafe extern "stdcall" fn create_zt_thought_mgr() -> *const u32 {
+            let this = ZTThoughtMgr::construct() as *const u32;
+            THOUGHT_MGR_ALLOCATIONS.register(this);
+            this
+        }
+
+        #[detour(DESTRUCTOR_0)]
+        unsafe extern "thiscall" fn destructor_0(this: *const u32) -> *const u32 {
+            let mgr = unsafe { ref_from_memory::<ZTThoughtMgr>(this) };
+            if THOUGHT_MGR_ALLOCATIONS.owns(this) {
+                mgr.destruct();
+            } else {
+                mgr.destruct_vanilla_layout();
+            }
+            this
+        }
+
+        #[detour(DESTRUCTOR_1)]
+        unsafe extern "thiscall" fn destructor_1(this: *const u32, delete_flag: u8) -> *const u32 {
+            let mgr = unsafe { ref_from_memory::<ZTThoughtMgr>(this) };
+            if !THOUGHT_MGR_ALLOCATIONS.owns(this) {
+                mgr.destruct_vanilla_layout();
+                if delete_flag & 1 != 0 {
+                    unsafe { OPERATOR_DELETE.original()(this as u32) };
+                }
+                return this;
+            }
+            mgr.destruct();
+            if delete_flag & 1 != 0 && THOUGHT_MGR_ALLOCATIONS.release(this) {
+                drop(unsafe { Box::from_raw(this as *mut ZTThoughtMgr) });
+            }
             this
         }
     }
 
     pub fn init() {
         if let Err(e) = unsafe { detours::init_detours() } {
-            error!("Failed to initialise ztthoughtmgr destructor detour: {e:?}");
+            error!("Failed to initialise ztthoughtmgr allocator detours: {e:?}");
         }
     }
 }

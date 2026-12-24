@@ -22,6 +22,7 @@ IF "%~1"=="test" GOTO test
 IF "%~1"=="integration-tests" GOTO integration_tests
 IF "%~1"=="crash-capture" GOTO crash_capture
 IF "%~1"=="debug-play" GOTO debug_play
+IF "%~1"=="test-shards" GOTO test_shards
 IF "%~1"=="update" GOTO update
 IF "%~1"=="tree" GOTO tree
 IF "%~1"=="ghidra-mcp" GOTO ghidra_mcp
@@ -81,6 +82,11 @@ IF "%~1"=="--wait" (
     SHIFT
     GOTO parse_loop
 )
+IF "%~1"=="--perf-stats" (
+    SET CARGO_ARGS=!CARGO_ARGS! --features perf-stats
+    SHIFT
+    GOTO parse_loop
+)
 IF "%~1"=="--" (
     SET PARSING_CARGO_ARGS=1
     SHIFT
@@ -105,6 +111,8 @@ REM ============================================================
 CALL :audit_detour_reentry
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
 CALL :audit_live_memory_mut
+IF !errorlevel! NEQ 0 exit /b !errorlevel!
+CALL :audit_fake_object_sizes
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
 
 REM Set manifest path and DLL name
@@ -143,7 +151,7 @@ cargo build --manifest-path !MANIFEST_PATH! --lib --target=i686-pc-windows-msvc 
 IF !errorlevel! NEQ 0 (
     echo.
     echo Build failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -204,8 +212,7 @@ REM ============================================================
 REM Live-Memory-Mut Audit
 REM ============================================================
 REM Fails if production code calls mut_from_memory::<T> for any T carrying a LiveMemory marker - see
-REM openzt/scripts/check-live-memory-mut.sh's own header comment, and
-REM openzt/plans/live-memory-mut-self-removal-plan.md for the full miscompile story this guards against.
+REM openzt/scripts/check-live-memory-mut.sh's own header comment for the full miscompile story this guards against.
 
 :audit_live_memory_mut
 SET GIT_BASH=
@@ -223,6 +230,26 @@ IF NOT DEFINED GIT_BASH (
 exit /b !errorlevel!
 
 REM ============================================================
+REM Fake-Object-Sizes Audit
+REM ============================================================
+REM Fails on a hand-sized fake game object in the live tests - see openzt/scripts/check_fake_object_sizes.py's header comment.
+
+:audit_fake_object_sizes
+SET GIT_BASH=
+IF EXIST "%ProgramFiles%\Git\bin\bash.exe" SET GIT_BASH=%ProgramFiles%\Git\bin\bash.exe
+IF NOT DEFINED GIT_BASH IF EXIST "%ProgramFiles(x86)%\Git\bin\bash.exe" SET GIT_BASH=%ProgramFiles(x86)%\Git\bin\bash.exe
+IF NOT DEFINED GIT_BASH (
+    where bash >nul 2>nul
+    IF !errorlevel! NEQ 0 (
+        echo Warning: bash not found - skipping fake-object-sizes audit ^(install Git for Windows or add its bin\ to PATH^)
+        exit /b 0
+    )
+    SET GIT_BASH=bash
+)
+"!GIT_BASH!" "%~dp0openzt\scripts\check-fake-object-sizes.sh"
+exit /b !errorlevel!
+
+REM ============================================================
 REM Copy and Run Function
 REM ============================================================
 
@@ -234,7 +261,7 @@ SET SOURCE_DLL=target\i686-pc-windows-msvc\!BUILD_TYPE!\!DLL_NAME!
 REM Check source exists
 IF NOT EXIST "!SOURCE_DLL!" (
     echo Error: Built DLL not found at !SOURCE_DLL!
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b 1
 )
 
@@ -264,7 +291,7 @@ copy "!SOURCE_DLL!" "C:\Program Files (x86)\Microsoft Games\Zoo Tycoon\!DEST_NAM
 IF !errorlevel! NEQ 0 (
     echo.
     echo Copy failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -304,8 +331,7 @@ REM Builds the test DLL (release), copies it in as res-openzttest.dll, then laun
 REM directly under cdb non-interactively (-G, no initial breakpoint stop) so a crash that
 REM reproduces automatically (e.g. off the reimplementation-tests battery, no manual play needed)
 REM is caught, its register/stack state dumped, and the process quit - all without a debugger
-REM window to babysit. See openzt/plans/ztshowscriptmgr-open-items.md item 10 for the technique
-REM this automates.
+REM window to babysit.
 
 :crash_capture
 SHIFT
@@ -327,6 +353,8 @@ GOTO crash_capture_args_loop
 CALL :audit_detour_reentry
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
 CALL :audit_live_memory_mut
+IF !errorlevel! NEQ 0 exit /b !errorlevel!
+CALL :audit_fake_object_sizes
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
 
 echo Building openzttest.dll (release) for crash capture...
@@ -426,6 +454,8 @@ CALL :audit_detour_reentry
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
 CALL :audit_live_memory_mut
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
+CALL :audit_fake_object_sizes
+IF !errorlevel! NEQ 0 exit /b !errorlevel!
 
 SET BUILD_TYPE=debug
 SET BUILD_FLAGS=
@@ -497,6 +527,25 @@ echo ------------------------------------------------------------
 GOTO :EOF
 
 REM ============================================================
+REM Test Shards Function
+REM ============================================================
+REM Builds the test DLL, then runs the reimplementation-test battery as several game processes at once and merges the
+REM results (see openzt/scripts/run_test_shards.py's own header for the partitioning and the checks it makes).
+
+:test_shards
+SHIFT
+SET SHARD_ARGS=
+:test_shards_args_loop
+IF "%~1"=="" GOTO run_test_shards
+SET SHARD_ARGS=!SHARD_ARGS! %1
+SHIFT
+GOTO test_shards_args_loop
+
+:run_test_shards
+py "%~dp0openzt\scripts\run_test_shards.py" !SHARD_ARGS!
+exit /b !errorlevel!
+
+REM ============================================================
 REM Docs Function
 REM ============================================================
 
@@ -507,7 +556,7 @@ cargo rustdoc --manifest-path openzt/Cargo.toml --lib --target i686-pc-windows-m
 IF !errorlevel! NEQ 0 (
     echo.
     echo Documentation generation failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -538,7 +587,7 @@ IF "!CONSOLE_ARGS!"=="" (
 IF !errorlevel! NEQ 0 (
     echo.
     echo Console failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -568,6 +617,8 @@ CALL :audit_detour_reentry
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
 CALL :audit_live_memory_mut
 IF !errorlevel! NEQ 0 exit /b !errorlevel!
+CALL :audit_fake_object_sizes
+IF !errorlevel! NEQ 0 exit /b !errorlevel!
 
 echo Running cargo check on !CHECK_MANIFEST!...
 cargo check --manifest-path !CHECK_MANIFEST! --target i686-pc-windows-msvc !CHECK_ARGS!
@@ -575,7 +626,7 @@ cargo check --manifest-path !CHECK_MANIFEST! --target i686-pc-windows-msvc !CHEC
 IF !errorlevel! NEQ 0 (
     echo.
     echo Cargo check failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -609,7 +660,7 @@ cargo clippy --manifest-path !CLIPPY_MANIFEST! --target i686-pc-windows-msvc !CL
 IF !errorlevel! NEQ 0 (
     echo.
     echo Clippy found issues
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -637,7 +688,7 @@ cargo test --manifest-path openzt/Cargo.toml --target i686-pc-windows-msvc !TEST
 IF !errorlevel! NEQ 0 (
     echo.
     echo Tests failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -665,7 +716,7 @@ cargo update --workspace !UPDATE_ARGS!
 IF !errorlevel! NEQ 0 (
     echo.
     echo Cargo update failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -692,7 +743,7 @@ cargo tree --workspace !TREE_ARGS!
 IF !errorlevel! NEQ 0 (
     echo.
     echo Cargo tree failed
-    pause
+    IF NOT DEFINED OPENZT_NO_PAUSE pause
     exit /b !errorlevel!
 )
 
@@ -741,6 +792,7 @@ echo   clippy             Run cargo clippy on openzt crate (pass --test to check
 echo   test               Run cargo test on openzt crate
 echo   integration-tests  Run integration tests (builds release, launches game, displays results)
 echo   crash-capture      Build test DLL, launch game under cdb non-interactively, dump crash info (--out ^<file^>)
+echo   test-shards        Build test DLL, run the battery as several game processes at once (--release, --shards N, --no-build)
 echo   debug-play         Build real DLL, launch game under cdb WITH symbols, play manually, auto-dump on crash (--release, --out ^<file^>)
 echo   update             Run cargo update on the workspace (forwards extra args, e.g. -p ^<pkg^>)
 echo   tree               Run cargo tree on the workspace (forwards extra args, e.g. -i ^<pkg^>)
@@ -752,6 +804,7 @@ echo.
 echo Build/Run Flags:
 echo   --release      Build with release optimizations
 echo   --test         Build the test DLL (openzt-test-dll)
+echo   --perf-stats   Build with per-detour timing (Lua: perf_stats(), perf_stats_save(path), perf_stats_reset())
 echo   --wait         Wait for Zoo Tycoon to exit before returning
 echo   -- ^<args^>      Forward additional arguments to cargo
 echo.

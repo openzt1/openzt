@@ -6,7 +6,8 @@ use openzt_detour::generated::{
     standalone::CREATE_ZTGAME_MGR,
     ztgamemgr::{
         ADD_CASH, ANIMAL_TIME_AGO, DESTRUCTOR_0, DESTRUCTOR_1, GET_DATE, HOURS_AGO, IS_GAME_DATE, IS_REAL_WORLD_DATE, LOAD,
-        OVERRIDE_NEW_GAME_DEFAULTS, PEOPLE_TIME_AGO, SAVE, SET_NEW_GAME_DEFAULTS, START, STOP, SUBTRACT_CASH, TIME_AGO, UPDATE, UPDATE_SIM,
+        OVERRIDE_NEW_GAME_DEFAULTS, PEOPLE_TIME_AGO, REMOVED_ZOO_DOO, SAVE, SET_NEW_GAME_DEFAULTS, START, START_MENU_MUSIC_FADE_2, STOP, SUBTRACT_CASH, TIME_AGO, UPDATE,
+        UPDATE_SIM,
     },
 };
 use openzt_detour_macro::detour_mod;
@@ -61,6 +62,9 @@ pub fn init() {
         }
     });
 
+    init_music_detours();
+    init_zoo_doo_detours();
+
     if let Err(e) = unsafe { gamemgr_lifecycle_detours::init_detours() } {
         error!("Failed to initialise ZTGameMgr lifecycle detours: {e:?}");
     }
@@ -71,6 +75,41 @@ pub fn init() {
 
     if let Err(e) = unsafe { gamemgr_allocator_detours::init_detours() } {
         error!("Failed to initialise ZTGameMgr allocator detours: {e:?}");
+    }
+}
+
+/// Installs the `startMenuMusicFade` detour. Separate from [`init`] because the battery installs this one alone.
+pub fn init_music_detours() {
+    if let Err(e) = unsafe { gamemgr_music_detours::init_detours() } {
+        error!("Failed to initialise ZTGameMgr menu music detour: {e:?}");
+    }
+}
+
+/// Installs the `removedZooDoo` detour. Separate from [`init`] because the battery installs it without the finance
+/// detours.
+pub fn init_zoo_doo_detours() {
+    if let Err(e) = unsafe { gamemgr_zoo_doo_detours::init_detours() } {
+        error!("Failed to initialise ZTGameMgr removedZooDoo detour: {e:?}");
+    }
+}
+
+#[detour_mod]
+mod gamemgr_zoo_doo_detours {
+    use super::*;
+
+    #[detour(REMOVED_ZOO_DOO)]
+    unsafe extern "thiscall" fn removed_zoo_doo(this: *const u32, dung: *const u32) {
+        unsafe { ref_from_memory::<ZTGameMgr>(this) }.removed_zoo_doo(dung as u32);
+    }
+}
+
+#[detour_mod]
+mod gamemgr_music_detours {
+    use super::*;
+
+    #[detour(START_MENU_MUSIC_FADE_2)]
+    unsafe extern "fastcall" fn start_menu_music_fade(this: *const u32) {
+        unsafe { ref_from_memory::<ZTGameMgr>(this) }.start_menu_music_fade();
     }
 }
 
@@ -192,7 +231,7 @@ mod gamemgr_finance_detours {
     }
 }
 
-/// Stage 5 of `plans/ztgamemgr-vanilla-storage-migration-plan.md`: swaps `ZTGameMgr`'s own allocator
+/// Swaps `ZTGameMgr`'s own allocator
 /// from vanilla `operator_new`/`operator_delete` to Rust's global allocator (`Box`) - the change that
 /// actually moves `GLOBAL_ZTGameMgr` off vanilla storage, rather than porting equivalent logic that
 /// still runs on top of it (Stages 1-4). Confirmed safe to pursue before landing this: a full static
@@ -265,6 +304,17 @@ mod gamemgr_allocator_detours {
 pub mod live_support {
     use super::*;
     use openzt_detour::generated::standalone::OPERATOR_DELETE;
+
+    /// Replaces [`ZTGameMgr::removed_zoo_doo`] as `(game_mgr, dung)`.
+    pub(crate) static REMOVED_ZOO_DOO: std::sync::Mutex<Option<fn(u32, u32)>> = std::sync::Mutex::new(None);
+
+    pub(crate) fn zoo_doo_detour_status() -> Vec<(&'static str, bool)> {
+        gamemgr_zoo_doo_detours::status()
+    }
+
+    pub(crate) fn music_detour_status() -> Vec<(&'static str, bool)> {
+        gamemgr_music_detours::status()
+    }
 
     /// Builds a standalone `ZTGameMgr` via the real vanilla free-function constructor. Confirmed via
     /// `_CreateZTGameMgr.c` that construction explicitly zeroes `started` (offset `0x4`),
