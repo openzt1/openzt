@@ -642,6 +642,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "MAP_QUERIES_LIVE", run: tests::map_queries::run_map_queries_live_test },
             RegisteredTest { name: "MAP_OCCUPANCY_FIXTURE", run: tests::map_occupancy::run_map_occupancy_fixture_test },
             RegisteredTest { name: "MAP_OCCUPANCY_LIVE", run: tests::map_occupancy::run_map_occupancy_live_test },
+            RegisteredTest { name: "MAP_RECOMPUTE_FIXTURE", run: tests::map_recompute::run_map_recompute_fixture_test },
+            RegisteredTest { name: "MAP_RECOMPUTE_LIVE", run: tests::map_recompute::run_map_recompute_live_test },
             RegisteredTest { name: "LEAF_QUERIES_LIVE", run: tests::leaf_queries::run_leaf_queries_live_test },
             RegisteredTest { name: "SOUND_LIVE", run: tests::sound::run_sound_live_test },
             RegisteredTest { name: "ZTCHEAT_TYPE_SETTERS_LIVE", run: tests::ztcheat::run_ztcheat_type_setters_live_test },

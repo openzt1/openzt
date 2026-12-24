@@ -8,9 +8,6 @@ use openzt_detour::generated::{
         bfinternat::GET_NUMBER_TEXT,
         bfworldmgr::VERIFY_ENTITY_0 as BFWORLDMGR_VERIFY_ENTITY_0,
         bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE},
-        bftile::{
-            VALIDATE_POSITIONS as BFTILE_VALIDATE_POSITIONS,
-        },
         bfworldmgr::GET_TYPE as BFWORLDMGR_GET_TYPE,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
@@ -6180,30 +6177,28 @@ impl ZTHabitat {
     }
 
     /// Ports `ZTHabitat::validatePositions` (vtable slot, `ZTHabitat_validatePositions.c`/`.asm`): walks
-    /// the owned-tile list ([`TileListNode`]/[`walk_tile_list`]), calling real vanilla
-    /// `BFTile::validatePositions(tile, tree, false)` for each tile, then does the same for the
-    /// gate-out tile if any. `tree` is `GLOBAL_ZTWorldMgr + 0x8` - real vanilla's own guard on it
-    /// (`&GLOBAL_ZTWorldMgr->field_0x8 != 0`) is dead in practice (would require
+    /// the owned-tile list ([`TileListNode`]/[`walk_tile_list`]), calling
+    /// [`crate::bftile::validate_positions`] for each tile, then does the same for the gate-out tile if
+    /// any. Real vanilla's guard is on the map argument, `GLOBAL_ZTWorldMgr + 0x8`
+    /// (`&GLOBAL_ZTWorldMgr->field_0x8 != 0`), which is dead in practice (would require
     /// `GLOBAL_ZTWorldMgr == -8`), so this checks `GLOBAL_ZTWorldMgr` itself instead: equivalent for
     /// every real value, and additionally guards the one case real vanilla's own check cannot.
     ///
     /// Must only be called on a live `ZTHabitat` reference, same precondition as
     /// [`Self::get_attractiveness`].
     pub fn validate_positions(&self) {
-        let world = globals().ztworldmgr_ptr() as u32;
-        if world == 0 {
+        if globals().ztworldmgr_ptr() as u32 == 0 {
             return;
         }
-        let tree = (world + 0x8) as *const u32;
 
         for node in walk_tile_list(self.owned_tiles_ptr) {
             let tile = get_from_memory::<TileListNode>(node).payload;
-            unsafe { BFTILE_VALIDATE_POSITIONS.original()(tile as *const u32, tree, false) };
+            crate::bftile::validate_positions(tile, false);
         }
 
         let gate_tile_ptr = self.gate_tile_out_ptr();
         if gate_tile_ptr != 0 {
-            unsafe { BFTILE_VALIDATE_POSITIONS.original()(gate_tile_ptr as *const u32, tree, false) };
+            crate::bftile::validate_positions(gate_tile_ptr, false);
         }
     }
 

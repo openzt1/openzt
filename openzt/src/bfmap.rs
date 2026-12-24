@@ -22,7 +22,8 @@
 //! The map's own writers and coordinate queries are here too: [`selection`], [`selection_for_drawing`],
 //! [`tile_in_selection`], [`world_to_grid`], [`world_to_tile_ptr`], [`world_to_tile_offset`], [`subtile_quadrant`],
 //! [`world_to_virtual`], its inverse over the terrain [`virtual_to_world`], [`height_above_terrain`], [`set_height_above_terrain`], the overlay list, the shadow set (a `std::set<BFEntity*>` at
-//! `+0x68`), [`add_edge`], [`remove_edge`], [`save_tile_terrain`], [`clear_tile_terrain`], the four neighbour vectors
+//! `+0x68`), [`add_edge`], [`remove_edge`], [`save_tile_terrain`], [`clear_tile_terrain`], [`clear_saved_path`],
+//! [`update_terrain_cost`], the four neighbour vectors
 //! ([`write_neighbors`], [`write_all_neighbors`], [`write_position_neighbors`],
 //! [`write_all_position_neighbors`]) and the direction vector
 //! ([`proper_directions`], [`write_proper_directions`]).
@@ -55,7 +56,8 @@ use openzt_detour::{
             ADD_EDGE, ADD_OVERLAY, ADD_SHADOW, ARE_NEIGHBORS, CLEAR_TILE_TERRAIN, DISTANCE_CARTESIAN, DISTANCE_CARTESIAN_SQUARED, GET_ALL_NEIGHBORS, GET_COLLISION, GET_DIRECTION_0,
             GET_DIRECTION_1, GET_HEIGHT_ABOVE_TERRAIN, GET_NEAREST_DIRECTION_0, GET_NEAREST_DIRECTION_1, GET_NEIGHBORS_0, GET_NEIGHBORS_1, GET_NEIGHBOR_0, GET_PROPER_DIRECTION, GET_SELECTION, GET_TILE_AT,
             GET_TURNING_DIRECTION, IS_CLOSE_DIRECTION, REMOVE_EDGE, REMOVE_OVERLAY, REMOVE_SHADOW, SAVE_TILE_TERRAIN, SET_HEIGHT_ABOVE_TERRAIN, VALIDATE, VALIDATE_NOT_BLOCKED, WORLD_TO_TILE,
-            WORLD_TO_VIRTUAL, GET_SELECTION_FOR_DRAWING, GET_SUBTILE_QUADRANT, TILE_IN_SELECTION, WORLD_TO_TILE_OFFSET, WORLD_TO_TILE_PTR,
+            WORLD_TO_VIRTUAL, GET_SELECTION_FOR_DRAWING, GET_SUBTILE_QUADRANT, TILE_IN_SELECTION, WORLD_TO_TILE_OFFSET, WORLD_TO_TILE_PTR, CLEAR_SAVED_PATH, UPDATE_TERRAIN_COST, VALIDATE_NEIGHBORS,
+            VALIDATE_NEIGHBORS_TO_ME,
         },
         bftile::{GET_CORNER_ELEVATION, IS_GENTLY_SLOPED},
         bfunit::GET_PATH_COST,
@@ -72,7 +74,7 @@ use crate::{
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, position_in_tile, position_in_tile_xy, save_to_memory, virtual_method, world_to_tile},
     vanilla_list,
-    vanilla_rbtree::{rb_map_insert_words, rb_set_erase, rb_set_insert, rb_tree_clear},
+    vanilla_rbtree::{rb_find, rb_map_insert_words, rb_set_erase, rb_set_insert, rb_tree_clear},
     vanilla_vector::construct_words,
     ztmapview::BFTile,
 };
@@ -99,6 +101,21 @@ const MAP_SAVED_TERRAIN: u32 = 0x3c;
 const MAP_SAVED_TERRAIN_LIST: u32 = 0x48;
 const MAP_PENDING_TERRAIN: u32 = 0x4c;
 const TILE_TERRAIN_NODE_SIZE: u32 = 0x2c;
+/// In a terrain-change node: the four saved corner elevations, the saved terrain type and the saved `+0x4c` word.
+const TERRAIN_NODE_CORNERS: u32 = 0x14;
+const TERRAIN_NODE_TYPE: u32 = 0x26;
+const TERRAIN_NODE_PATH: u32 = 0x28;
+/// The terraforming cost (an `f32`); the cost of one elevation step is the `f32` after it.
+const MAP_TERRAIN_COST: u32 = 0x58;
+const MAP_TILES: u32 = 0x38;
+const TILE_SIZE: u32 = 0x8c;
+const TILE_TERRAIN_TYPE: u32 = 0x80;
+/// `GLOBAL_ZTAdvTerrainMgr`, its vector of terrain type infos and the cost inside one.
+const TERRAIN_MGR_RVA: u32 = 0x0023_8058;
+const TERRAIN_TYPES_BEGIN: u32 = 0x10;
+const TERRAIN_TYPES_END: u32 = 0x14;
+const TERRAIN_TYPE_SIZE: u32 = 0x30;
+const TERRAIN_TYPE_COST: u32 = 0x8;
 const MAP_OVERLAYS: u32 = 0x64;
 const MAP_SHADOWS: u32 = 0x68;
 const MAP_WIDTH: u32 = 0x2c;
@@ -826,6 +843,11 @@ fn tile_terrain_record(tile: u32) -> [u32; 6] {
     [corner(1), corner(3), corner(5), corner(7), u32::from_le_bytes([at_82, at_81, at_80, 0]), get_from_memory(tile + 0x4c)]
 }
 
+/// The key of the tile at `(x, y)` in the terrain-change maps.
+fn terrain_key(x: u32, y: u32) -> u32 {
+    x.wrapping_shl(16).wrapping_add(y)
+}
+
 /// `BFMap::saveTileTerrain` (`0x00459245`): flags `tile` as changed and records its terrain in both terrain-change maps
 /// (`+0x3c` and `+0x4c`), keyed by its position. A map that already holds the tile keeps its record.
 pub(crate) fn save_tile_terrain(map: u32, tile: u32) {
@@ -834,11 +856,96 @@ pub(crate) fn save_tile_terrain(map: u32, tile: u32) {
     }
     let flags: u8 = get_from_memory(tile + TILE_FLAGS);
     save_to_memory(tile + TILE_FLAGS, flags | TILE_TERRAIN_CHANGED_BIT);
-    let (x, y): (u32, u32) = (get_from_memory(tile + TILE_X), get_from_memory(tile + TILE_Y));
-    let key = x.wrapping_shl(16).wrapping_add(y);
+    let key = terrain_key(get_from_memory(tile + TILE_X), get_from_memory(tile + TILE_Y));
     let record = tile_terrain_record(tile);
     rb_map_insert_words(map + MAP_SAVED_TERRAIN, key, &record);
     rb_map_insert_words(map + MAP_PENDING_TERRAIN, key, &record);
+}
+
+/// `BFMap::clearSavedPath` (`0x00600414`): zeroes the word at `+0x4c` in the records both terrain-change maps hold of
+/// `tile`. A map without a record of it, and a tile off the map, are left alone.
+pub(crate) fn clear_saved_path(map: u32, tile: u32) {
+    if tile == 0 {
+        return;
+    }
+    let [x, y] = tile_xy(tile);
+    if !on_map(map, [x, y, 0]) {
+        return;
+    }
+    let key = terrain_key(x as u32, y as u32);
+    for records in [MAP_SAVED_TERRAIN, MAP_PENDING_TERRAIN] {
+        if let Some(node) = rb_find(map + records, key) {
+            save_to_memory(node + TERRAIN_NODE_PATH, 0u32);
+        }
+    }
+}
+
+/// Where the info of terrain type `terrain` keeps its cost (an `f32`), or `0` for a type the terrain manager does not
+/// list.
+fn terrain_type_cost(terrain: u8) -> u32 {
+    let manager: u32 = get_from_memory(base() + TERRAIN_MGR_RVA);
+    if manager == 0 {
+        return 0;
+    }
+    let begin: u32 = get_from_memory(manager + TERRAIN_TYPES_BEGIN);
+    let end: u32 = get_from_memory(manager + TERRAIN_TYPES_END);
+    let count = (end.wrapping_sub(begin) as i32 / TERRAIN_TYPE_SIZE as i32) as u32;
+    if u32::from(terrain) >= count {
+        return 0;
+    }
+    begin + u32::from(terrain) * TERRAIN_TYPE_SIZE + TERRAIN_TYPE_COST
+}
+
+/// Adds `steps` elevation steps at the map's cost per step to its terraforming cost, then the `f32` at `type_cost` when
+/// that is not `0`. Runs on the x87 stack at the precision the FPU is set to, as vanilla does.
+fn add_terrain_cost(map: u32, steps: i32, type_cost: u32) {
+    unsafe {
+        std::arch::asm!(
+            "fild dword ptr [{steps}]",
+            "fmul dword ptr [{map} + 0x5c]",
+            "fadd dword ptr [{map} + 0x58]",
+            "fst dword ptr [{map} + 0x58]",
+            "test {type_cost}, {type_cost}",
+            "jz 2f",
+            "fld dword ptr [{type_cost}]",
+            "fadd st(0), st(1)",
+            "fstp dword ptr [{map} + 0x58]",
+            "2:",
+            "fstp st(0)",
+            steps = in(reg) &steps,
+            map = in(reg) map,
+            type_cost = in(reg) type_cost,
+            out("st(0)") _, out("st(1)") _, out("st(2)") _, out("st(3)") _,
+            out("st(4)") _, out("st(5)") _, out("st(6)") _, out("st(7)") _,
+            options(nostack),
+        );
+    }
+}
+
+/// `BFMap::updateTerrainCost` (`0x004d9c0f`): empties the list at `+0x48` and recomputes what the changed terrain costs
+/// (`+0x58`). Every tile with a record in the map at `+0x3c` pays the map's cost per step (`+0x5c`) for its most moved
+/// corner, and the cost of its terrain type when that has changed. Vanilla faults on a changed type the terrain manager
+/// does not list; the port charges nothing for it.
+pub(crate) fn update_terrain_cost(map: u32) -> f32 {
+    save_to_memory(map + MAP_TERRAIN_COST, 0.0f32);
+    vanilla_list::clear(get_from_memory(map + MAP_SAVED_TERRAIN_LIST));
+    let count = get_from_memory::<i32>(map + MAP_HEIGHT).wrapping_mul(get_from_memory(map + MAP_WIDTH));
+    let tiles: u32 = get_from_memory(map + MAP_TILES);
+    for index in 0..count.max(0) as u32 {
+        let tile = tiles + index * TILE_SIZE;
+        let [x, y] = tile_xy(tile);
+        let Some(node) = rb_find(map + MAP_SAVED_TERRAIN, terrain_key(x as u32, y as u32)) else {
+            continue;
+        };
+        let steps = [1, 3, 5, 7].into_iter().zip(0..).fold(0, |steps, (corner, word)| {
+            let saved: i32 = get_from_memory(node + TERRAIN_NODE_CORNERS + word * 4);
+            saved.wrapping_sub(corner_elevation(tile, corner)).wrapping_abs().max(steps)
+        });
+        let terrain: u8 = get_from_memory(tile + TILE_TERRAIN_TYPE);
+        let changed = get_from_memory::<u8>(node + TERRAIN_NODE_TYPE) != terrain;
+        add_terrain_cost(map, steps, if changed { terrain_type_cost(terrain) } else { 0 });
+    }
+    get_from_memory(map + MAP_TERRAIN_COST)
 }
 
 /// The directions from tile `from` towards tile `to`: the straight direction along the longer axis, both straight
@@ -999,6 +1106,26 @@ mod map_detours {
     unsafe extern "stdcall" fn get_proper_direction_detour(out: *const c_void, from: i32, to: i32) -> *const c_void {
         write_proper_directions(out as u32, from as u32, to as u32);
         out
+    }
+
+    #[detour(CLEAR_SAVED_PATH)]
+    unsafe extern "thiscall" fn clear_saved_path_detour(this: *const u32, tile: u32) {
+        clear_saved_path(this as u32, tile);
+    }
+
+    #[detour(UPDATE_TERRAIN_COST)]
+    unsafe extern "thiscall" fn update_terrain_cost_detour(this: *const u32) -> f32 {
+        update_terrain_cost(this as u32)
+    }
+
+    #[detour(VALIDATE_NEIGHBORS_TO_ME)]
+    unsafe extern "thiscall" fn validate_neighbors_to_me_detour(this: *const u32, position: *const i32, unit: *const i32, tank: i8) -> u32 {
+        u32::from(validate_neighbors_to_me(this as u32, read_position(position), unit as u32, tank != 0))
+    }
+
+    #[detour(VALIDATE_NEIGHBORS)]
+    unsafe extern "thiscall" fn validate_neighbors_detour(this: *const u32, position: *const IVec3, unit: *const u32, tank: bool) -> bool {
+        validate_neighbors(this as u32, read_position(position.cast()), unit as u32, tank)
     }
 
     #[detour(CLEAR_TILE_TERRAIN)]

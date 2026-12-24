@@ -11,7 +11,7 @@
 
 use openzt_detour::{
     generated::{
-        bftile::{ADD_EDGE, ADD_UNIT, CAN_CHANGE_SHAPE, GET_MAX_ELEVATION, GET_MIN_ELEVATION, HAS_UNIT, IS_CLEAR_FOR_WALK, IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO, REMOVE_EDGE, REMOVE_UNIT},
+        bftile::{ADD_EDGE, ADD_UNIT, CAN_CHANGE_SHAPE, GET_MAX_ELEVATION, GET_MIN_ELEVATION, HAS_UNIT, IS_CLEAR_FOR_WALK, IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO, REMOVE_EDGE, REMOVE_UNIT, VALIDATE_POSITIONS},
         standalone::{EXPAND_RECT, SCALE_RECT},
     },
     FunctionDef,
@@ -37,10 +37,13 @@ const TILE_WATER_BITS: u8 = 0x3;
 const TILE_PATH_BIT: u8 = 0x8;
 const TILE_IN_ZOO_BIT: u8 = 0x40;
 const TILE_DIRTY_FLAGS: u32 = 0x85;
+/// The bit of [`TILE_DIRTY_FLAGS`] that marks the tile's terrain as changed.
+const TILE_TERRAIN_CHANGED_BIT: u8 = 0x2;
 const TILE_SHAPE_CHANGEABLE: u32 = 0x86;
-/// Entity vtable slots: the screen rectangle of a unit, and whether an occupant may be walked through, asked of nobody
-/// in particular or of one unit.
+/// Entity vtable slots: the screen rectangle of a unit, revalidating an entity's position, and whether an occupant may be
+/// walked through, asked of nobody in particular or of one unit.
 const SLOT_GET_SCREEN_RECT: u32 = 0x24;
+const SLOT_VALIDATE_POSITION: u32 = 0x84;
 const SLOT_IS_WALKABLE: u32 = 0xb4;
 const SLOT_IS_WALKABLE_BY: u32 = 0xb8;
 /// `ZTApp`'s developer-mode byte.
@@ -280,6 +283,32 @@ pub(crate) fn remove_unit(tile: u32, unit: u32) {
     mark_dirty(tile);
 }
 
+/// `BFTile::validatePositions` (`0x0044a0bf`): has every entity on the tile (occupants, then fences, then listed units)
+/// revalidate its position (`+0x84`), after flagging the terrain as changed when `mark_changed` is set. Each slot and list
+/// link is read as it is reached, so the calls see the changes earlier ones made.
+pub(crate) fn validate_positions(tile: u32, mark_changed: bool) {
+    if tile == 0 {
+        return;
+    }
+    if mark_changed {
+        save_to_memory(tile + TILE_DIRTY_FLAGS, get_from_memory::<u8>(tile + TILE_DIRTY_FLAGS) | TILE_TERRAIN_CHANGED_BIT);
+    }
+    let revalidate = |entity: u32| {
+        if entity != 0 {
+            unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(entity, SLOT_VALIDATE_POSITION)(entity, 1) };
+        }
+    };
+    for slot in 0..4 {
+        revalidate(occupant(tile, slot));
+    }
+    for slot in 0..4 {
+        revalidate(get_from_memory(tile + TILE_FENCES + slot * 4));
+    }
+    for node in vanilla_list::nodes(get_from_memory(tile)) {
+        revalidate(vanilla_list::value(node));
+    }
+}
+
 /// `BFTile::snapToEdge`: the in-tile position of the middle of the edge (or the corner) `direction` points at; the middle
 /// of the tile for a direction outside `0..=7`.
 pub(crate) fn snap_to_edge(direction: u32) -> [i32; 3] {
@@ -340,6 +369,11 @@ pub(crate) fn expand_rect(rect: u32, image: u32, zoom: i32) {
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(VALIDATE_POSITIONS)]
+    unsafe extern "thiscall" fn validate_positions_detour(this: *const u32, _map: *const u32, mark_changed: bool) {
+        validate_positions(this as u32, mark_changed);
+    }
 
     #[detour(IS_CLEAR_FOR_WALK)]
     unsafe extern "thiscall" fn is_clear_for_walk_detour(this: *const u32) -> bool {

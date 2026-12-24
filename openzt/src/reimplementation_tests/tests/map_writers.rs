@@ -39,7 +39,7 @@ use crate::ztmegatilemgr::live_support::pool_freelist_lengths;
 
 const MAX_FAILURES: usize = 40;
 pub(super) const TILE_WORDS: usize = 0x8c / 4;
-const TERRAIN_NODE_SIZE: u32 = 0x2c;
+pub(super) const TERRAIN_NODE_SIZE: u32 = 0x2c;
 
 pub(crate) fn run_map_writers_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let mut status = bftile::live_support::detour_status();
@@ -93,7 +93,7 @@ fn words<const N: usize>(address: u32) -> [u32; N] {
 }
 
 /// How much each of the first 16 freelists grew (or shrank) while `run` ran.
-fn freelist_change(run: impl FnOnce()) -> Vec<isize> {
+pub(super) fn freelist_change(run: impl FnOnce()) -> Vec<isize> {
     let before = pool_freelist_lengths(16);
     run();
     pool_freelist_lengths(16).iter().zip(&before).map(|(&after, &before)| after as isize - before as isize).collect()
@@ -239,11 +239,11 @@ fn edges(checks: &mut Checks) {
     save_to_memory(world + 0x14, real_zoom);
 }
 
-fn list_values(slot: u32) -> Vec<u32> {
+pub(super) fn list_values(slot: u32) -> Vec<u32> {
     vanilla_list::nodes(get_from_memory(slot)).map(vanilla_list::value).collect()
 }
 
-fn new_list(slot: u32, values: &[u32]) {
+pub(super) fn new_list(slot: u32, values: &[u32]) {
     vanilla_list::construct(slot, WORD_NODE_SIZE);
     for &value in values {
         vanilla_list::push_back(get_from_memory(slot), value);
@@ -537,7 +537,7 @@ pub(super) fn stock_freelist(size: u32) {
     stock_freelist_with(size, 64);
 }
 
-fn stock_freelist_with(size: u32, count: usize) {
+pub(super) fn stock_freelist_with(size: u32, count: usize) {
     let spare: Vec<u32> = (0..count).map(|_| vanilla_pool::allocate_small(size)).collect();
     spare.into_iter().for_each(|node| vanilla_pool::free(node, size));
 }
@@ -747,7 +747,7 @@ fn neighbor_vectors(checks: &mut Checks) {
 }
 
 /// An empty tree of tile-terrain nodes at `container`, then `count` entries.
-fn new_terrain_tree(container: u32, count: i32) {
+pub(super) fn new_terrain_tree(container: u32, count: i32) {
     let head = vanilla_pool::allocate_small(TERRAIN_NODE_SIZE);
     save_to_memory(head, 0u32);
     save_to_memory(head + 4, 0u32);
@@ -833,10 +833,10 @@ fn save_tile_terrain(pole: Pole, map: u32, tile: u32) {
     }
 }
 
-type TerrainTree = (u32, Vec<Option<(u8, u32)>>, Vec<(u32, [u32; 6])>);
+pub(super) type TerrainTree = (u32, Vec<Option<(u8, u32)>>, Vec<(u32, [u32; 6])>);
 
 /// A terrain map's size, shape and records, without the record byte vanilla leaves unset.
-fn terrain_tree(container: u32) -> TerrainTree {
+pub(super) fn terrain_tree(container: u32) -> TerrainTree {
     let head: u32 = get_from_memory(container);
     let mut shape = Vec::new();
     tree_shape(get_from_memory(head + 4), &mut shape);
