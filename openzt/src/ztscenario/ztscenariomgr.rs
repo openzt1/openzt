@@ -22,7 +22,7 @@ use std::ffi::{CStr, c_void};
 
 use openzt_detour::{
     generated::{
-        bfconfigfile::{ATTEMPT_0, CONSTRUCTOR_2 as DEFAULT_CONFIG_CONSTRUCTOR, GET_INT, GET_INT_LIST},
+        bfconfigfile::{ATTEMPT_0, CONSTRUCTOR_2 as DEFAULT_CONFIG_CONSTRUCTOR},
         bfscenariomgr::{ADD_GOAL, CLEAR_GOALS, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME},
         bfuimgr::{CONFIRM_DIALOG_0, HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
         bfworldmgr::{INIT_UNLOCKED_ENTITIES, UNLOCK_ENTITY},
@@ -228,7 +228,7 @@ pub(crate) unsafe fn resume_scenario(this: u32) -> u32 {
 
 /// `getInt` of a `[start]` key into `out`.
 unsafe fn start_int(config: u32, key: u32, out: &mut i32) -> bool {
-    unsafe { GET_INT.hooked()(config as *const u32, pointer_global(names::START), pointer_global(key), out as *mut i32 as *const u32) }
+    crate::bfconfigfile::get_int(config, pointer_global(names::START), pointer_global(key), out as *mut i32 as u32)
 }
 
 /// A `[start]` key that is present and above zero.
@@ -404,16 +404,8 @@ pub(crate) unsafe fn end_scenario(this: u32) -> u32 {
         enable_all_expansions();
     }
     if get_from_memory::<u32>(this + STATE) == 1 {
-        let list = unsafe {
-            let mut list = PoolVec::four_byte_elements();
-            GET_INT_LIST.hooked()(
-                (this + CONFIG) as *const u32,
-                list.out_pointer() as *mut u32,
-                pointer_global(names::COMPLETION) as *const i8,
-                pointer_global(names::UNLOCK) as *const i8,
-            );
-            list
-        };
+        let mut list = PoolVec::four_byte_elements();
+        crate::bfconfigfile::get_int_list(this + CONFIG, list.out_pointer() as u32, pointer_global(names::COMPLETION), pointer_global(names::UNLOCK));
         let world = pointer_variable(GLOBAL_ZTWORLDMGR_RVA);
         for index in 0..(list.end().wrapping_sub(list.begin()) >> 2) {
             unsafe { UNLOCK_ENTITY.hooked()(world as *const u32, get_from_memory::<i32>(list.begin() + index * 4)) };
@@ -459,27 +451,21 @@ pub(crate) unsafe fn end_scenario(this: u32) -> u32 {
 /// `BFScenarioMgr::getName` (`0x4fc83c`): `[desc] name`, 0 when the key is missing.
 pub(crate) unsafe fn scenario_name(this: u32) -> i32 {
     let mut value = 0i32;
-    unsafe {
-        GET_INT.hooked()((this + mgr_offsets::CONFIG) as *const u32, pointer_global(names::DESC), pointer_global(names::NAME), &raw mut value as *const u32);
-    }
+    crate::bfconfigfile::get_int(this + mgr_offsets::CONFIG, pointer_global(names::DESC), pointer_global(names::NAME), &raw mut value as u32);
     value
 }
 
 /// `BFScenarioMgr::getExpansionLocked` (`0x592257`): `[desc] expansionLocked` is present and non-zero.
 pub(crate) unsafe fn expansion_locked(this: u32) -> bool {
     let mut value = 0i32;
-    unsafe {
-        GET_INT.hooked()((this + mgr_offsets::CONFIG) as *const u32, pointer_global(names::DESC), pointer_global(names::EXPANSION_LOCKED), &raw mut value as *const u32);
-    }
+    crate::bfconfigfile::get_int(this + mgr_offsets::CONFIG, pointer_global(names::DESC), pointer_global(names::EXPANSION_LOCKED), &raw mut value as u32);
     value != 0
 }
 
 /// `BFScenarioMgr::getDefaultExpansionID` (`0x457816`): `[desc] defaultExpansion`, which defaults to `getExpansionID`.
 pub(crate) unsafe fn default_expansion_id(this: u32) -> i32 {
     let mut value = unsafe { expansion_id(this) } as i32;
-    unsafe {
-        GET_INT.hooked()((this + mgr_offsets::CONFIG) as *const u32, pointer_global(names::DESC), pointer_global(names::DEFAULT_EXPANSION), &raw mut value as *const u32);
-    }
+    crate::bfconfigfile::get_int(this + mgr_offsets::CONFIG, pointer_global(names::DESC), pointer_global(names::DEFAULT_EXPANSION), &raw mut value as u32);
     value
 }
 
@@ -606,9 +592,7 @@ pub(crate) unsafe fn common_setup(this: u32, section: u32, key: u32) {
     }
 
     let mut ambients = PoolVec::four_byte_elements();
-    unsafe {
-        GET_INT_LIST.hooked()(config as *const u32, ambients.out_pointer() as *mut u32, pointer_global(names::AMBIENTS) as *const i8, pointer_global(names::ID) as *const i8);
-    }
+    crate::bfconfigfile::get_int_list(config, ambients.out_pointer() as u32, pointer_global(names::AMBIENTS), pointer_global(names::ID));
     for id in list_entries(&ambients) {
         unsafe { ADD_AMBIENT_EFFECT.hooked()(world as *const u32, id as i32) };
     }

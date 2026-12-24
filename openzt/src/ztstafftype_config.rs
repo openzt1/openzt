@@ -44,7 +44,6 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_FLOAT as CONFIG_GET_FLOAT, GET_INT as CONFIG_GET_INT},
     bfentitytype::{GET_INT, LOAD_ICONS},
     bfinifile::READ as INI_READ,
     ztguidetype::{
@@ -264,12 +263,10 @@ pub(crate) unsafe fn staff_load_characteristics(this: u32, prefix_string: u32, _
             read_int(this, &integers, names::KEY_CHASE_CHECK_RVA, CHASE_CHECK);
             read_int(this, &integers, names::KEY_DUTIES_TEXT_ID_RVA, DUTIES_TEXT_ID);
             read_int(this, &integers, names::KEY_WEAPON_RANGE_RVA, WEAPON_RANGE);
-            CONFIG_GET_FLOAT.original()(config as *const u32, integers.as_ptr() as u32, rva(names::KEY_MONTHLY_COST_RVA), (this + MONTHLY_COST) as *const f32);
         }
+        crate::bfconfigfile::get_float(config, integers.as_ptr() as u32, rva(names::KEY_MONTHLY_COST_RVA), this + MONTHLY_COST);
         let mut color_replaced = 1i32;
-        unsafe {
-            CONFIG_GET_INT.original()(config as *const u32, integers.as_ptr() as u32, rva(names::KEY_IS_COLOR_REPLACED_RVA), &mut color_replaced as *mut i32 as *const u32);
-        }
+        crate::bfconfigfile::get_int(config, integers.as_ptr() as u32, rva(names::KEY_IS_COLOR_REPLACED_RVA), &raw mut color_replaced as u32);
         save_to_memory::<u8>(this + IS_COLOR_REPLACED, (color_replaced == 1) as u8);
 
         let tooltips = unsafe { int_list(config, integers.as_ptr() as u32, rva(names::KEY_TRAINING_TOOLTIP_RVA)) };

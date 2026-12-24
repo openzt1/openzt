@@ -28,7 +28,6 @@ use std::{ffi::{c_void, CStr}, mem};
 
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
-    bfconfigfile::{GET_FLOAT, GET_FLOAT_LIST, GET_INT},
     bfinternat::{GET_MONEY_TEXT_0, SET_MONEY_TEXT_1},
     bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     standalone::{DEALLOCATE, GET_OLD_DATE, WRITE_BYTES_TO_FILE},
@@ -39,6 +38,7 @@ use tracing::error;
 use glam::i32::IVec3;
 
 use crate::{
+    bfconfigfile,
     globals::{get_module_base, globals},
     pool_vec::PoolVec,
     ui_leaves,
@@ -956,7 +956,7 @@ impl ZooStatus {
     /// slot that method doesn't consume. So `cAdultAdmission`'s 5 config values
     /// (real `economy.cfg`: `49`/`29`/`19`/`9`/`0`) are genuinely the live source of `newguestChecks`'
     /// price-tier bucketing - not hardcoded constants, as this plan originally assumed when those globals
-    /// were first named. Implemented here via [`GET_FLOAT_LIST`]/[`VanillaFloatVector`] (see the latter's
+    /// were first named. Implemented here via [`bfconfigfile::get_float_list`]/[`VanillaFloatVector`] (see the latter's
     /// own doc comment for the deliberate-leak teardown choice) -
     /// live-verified byte-identical against real vanilla by `ZOOSTATUS_OVERRIDE`
     /// (`reimplementation_tests/mod.rs`), which runs both poles against the same real, loaded
@@ -968,14 +968,14 @@ impl ZooStatus {
 
         use override_config_keys::*;
 
-        let config_ptr = config as *const u32;
+        let config = config as u32;
         let base = get_module_base("zoo.exe") as u32;
 
-        let get_i = |section: u32, key: u32, out: *mut i32| unsafe {
-            GET_INT.original()(config_ptr, base + section, base + key, out as *const u32);
+        let get_i = |section: u32, key: u32, out: *mut i32| {
+            bfconfigfile::get_int(config, base + section, base + key, out as u32);
         };
-        let get_f = |section: u32, key: u32, out: *mut f32| unsafe {
-            GET_FLOAT.original()(config_ptr, base + section, base + key, out as *const f32);
+        let get_f = |section: u32, key: u32, out: *mut f32| {
+            bfconfigfile::get_float(config, base + section, base + key, out as u32);
         };
 
         get_i(CHECKS_SECTION_RVA, RATING_KEY_RVA, ::core::ptr::addr_of!(self.rating_check_interval).cast_mut());
@@ -986,14 +986,7 @@ impl ZooStatus {
         // this method's own doc comment for how that got resolved). Writes into a global, not `this` -
         // see raw_globals::PRICE_TIER_BOUNDARY_0_RVA..`_4_RVA`'s own doc comments.
         let mut admission_tiers = VanillaFloatVector::rvo_target();
-        unsafe {
-            GET_FLOAT_LIST.original()(
-                config_ptr,
-                admission_tiers.as_ptr(),
-                (base + CHARACTERISTICS_SECTION_RVA) as *const i8,
-                (base + C_ADULT_ADMISSION_KEY_RVA) as *const i8,
-            );
-        }
+        bfconfigfile::get_float_list(config, admission_tiers.as_ptr() as u32, base + CHARACTERISTICS_SECTION_RVA, base + C_ADULT_ADMISSION_KEY_RVA);
         if admission_tiers.as_slice().len() == 5 {
             let boundary_rvas = [
                 raw_globals::PRICE_TIER_BOUNDARY_0_RVA,

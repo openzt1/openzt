@@ -10,7 +10,7 @@
 use std::{ffi::CString, io::Write};
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_STRING as CONFIG_GET_STRING},
+    bfconfigfile::GET_STRING as CONFIG_GET_STRING,
     bfresource::{FIND_0 as RESOURCE_FIND_PREFIX_SUFFIX, FIND_1 as RESOURCE_FIND_SUFFIX},
     msvc_std_tree20::DESTROY as TREE20_DESTROY,
     ztanimaltype::LOAD_CHARACTERISTICS_NOARGS as ANIMAL_LOAD_NOARGS,
@@ -150,14 +150,7 @@ pub(crate) fn run_synthetic_config_visibility_test(failure_log: &mut Option<std:
                 let key_int = CString::new("cMarker").unwrap();
                 let key_str = CString::new("cLabel").unwrap();
                 let mut got_int: i32 = -1;
-                let got_int_ok = unsafe {
-                    CONFIG_GET_INT.original()(
-                        cfg.address() as *const u32,
-                        sec.as_ptr() as u32,
-                        key_int.as_ptr() as u32,
-                        (&mut got_int as *mut i32) as *const u32,
-                    )
-                };
+                let got_int_ok = crate::bfconfigfile::get_int(cfg.address(), sec.as_ptr() as u32, key_int.as_ptr() as u32, &raw mut got_int as u32);
                 if !got_int_ok || got_int != marker_val {
                     fail(&mut failures, format!("{ext}: getInt(ProbeSection, cMarker) ok={got_int_ok} val={got_int} expected={marker_val}"));
                 }

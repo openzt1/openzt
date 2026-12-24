@@ -22,7 +22,6 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    bfconfigfile::GET_INT as CONFIG_GET_INT,
     standalone::OPERATOR_NEW,
     ztitem::{CONSTRUCTOR as ZTITEM_CTOR, GET_ITEM, GET_ITEM_BY_ID, LOAD_CHARACTERISTICS, LOAD_TYPE_MEMBERS},
 };
@@ -137,14 +136,7 @@ impl Drop for ResourceSet {
 
 unsafe fn config_get_int(cfg: u32, key: &[u8]) -> Option<i32> {
     let mut value: i32 = 0;
-    let found = unsafe {
-        CONFIG_GET_INT.original()(
-            cfg as *const u32,
-            SECTION_CHARACTERISTICS.as_ptr() as u32,
-            key.as_ptr() as u32,
-            (&mut value as *mut i32) as *const u32,
-        )
-    };
+    let found = crate::bfconfigfile::get_int(cfg, SECTION_CHARACTERISTICS.as_ptr() as u32, key.as_ptr() as u32, &raw mut value as u32);
     found.then_some(value)
 }
 

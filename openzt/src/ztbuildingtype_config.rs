@@ -69,7 +69,6 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_FLOAT, GET_INT, GET_INT_LIST},
     bfentitytype::{IS_USER_TYPE, LOAD_COLOR_REP_INFO as ENTITY_LOAD_COLOR_REP_INFO},
     gxgraphicsmgr::LOAD_PALETTE_MAP,
     msvc_std_vector_slottype::RESIZE as SLOT_VECTOR_RESIZE,
@@ -295,11 +294,11 @@ fn rva(offset: u32) -> u32 {
 
 /// `BFConfigFile::getInt`: `*out` is written only when the key is present.
 unsafe fn config_int(config: u32, section: u32, key: u32, out: u32) -> bool {
-    low_byte_bool(unsafe { GET_INT.original()(config as *const u32, section, key, out as *const u32) } as u32)
+    crate::bfconfigfile::get_int(config, section, key, out)
 }
 
 unsafe fn config_float(config: u32, section: u32, key: u32, out: u32) -> bool {
-    low_byte_bool(unsafe { GET_FLOAT.original()(config as *const u32, section, key, out as *const f32) } as u32)
+    crate::bfconfigfile::get_float(config, section, key, out)
 }
 
 /// `BFConfigFile::getString`: `*out` becomes the config's own string pointer when the key is present.
@@ -310,7 +309,7 @@ unsafe fn config_string(config: u32, section: u32, key: u32, out: u32) -> bool {
 /// `BFConfigFile::getIntList` into a fresh pool vector.
 unsafe fn int_list(config: u32, section: u32, key: u32) -> PoolVec {
     let mut list = PoolVec::four_byte_elements();
-    unsafe { GET_INT_LIST.original()(config as *const u32, list.out_pointer() as *mut u32, section as *const i8, key as *const i8) };
+    crate::bfconfigfile::get_int_list(config, list.out_pointer() as u32, section, key);
     list
 }
 

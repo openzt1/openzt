@@ -27,7 +27,7 @@
 
 use openzt_detour::{
     generated::{
-        bfconfigfile::{ATTEMPT_0, GET_INT},
+        bfconfigfile::ATTEMPT_0,
         poolalloc::DEALLOCATE_N_4,
         standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, WRITE_BYTES_TO_FILE},
     },
@@ -395,7 +395,7 @@ pub(crate) unsafe fn expansion_id(this: u32) -> u32 {
     let mut value = 0u32;
     let section = pointer_global(DESC_SECTION_RVA);
     let key = pointer_global(EXPANSION_KEY_RVA);
-    unsafe { GET_INT.hooked()((this + mgr_offsets::CONFIG) as *const u32, section, key, &raw mut value as *const u32) };
+    crate::bfconfigfile::get_int(this + mgr_offsets::CONFIG, section, key, &raw mut value as u32);
     value
 }
 

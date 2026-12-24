@@ -25,8 +25,8 @@
 //! regardless of how the parsing step itself is done).
 
 //!
-//! The lookups over a live vanilla config (`getString`, `getStringList`, `getStringListPtr`, `getKeys` and the map search
-//! they share) are ported below. A config is a `map<const char*, map<const char*, vector<const char*>>>`: the section map
+//! The lookups over a live vanilla config (`getString`, `getStringList`, `getStringListPtr`, `getInt`, `getIntList`,
+//! `getFloat`, `getFloatList`, `getKeys`, `getBlocks` and the map search they share) are ported below. A config is a `map<const char*, map<const char*, vector<const char*>>>`: the section map
 //! is the object's first word, a section node holds its key map at `+0x14`, and a key node holds its value vector there.
 //!
 //! The section map's teardown is ported too: its destructor (`0x004ab2f7`), `clear` (`0x00401e85`) and the subtree erase
@@ -42,7 +42,7 @@ use openzt_configparser::ini::Ini;
 use openzt_detour::{
     generated::{
         ai_cls_0x404fd6::TREE_CLEAR_0X401E85,
-        bfconfigfile::{GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR, RELEASE},
+        bfconfigfile::{GET_BLOCKS, GET_FLOAT, GET_FLOAT_LIST, GET_INT, GET_INT_LIST, GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR, RELEASE},
         bfconfigstringtable::DEL_STRING,
         msvc_std_tree32::ERASE_SUBTREE_0X40A959,
     },
@@ -98,23 +98,63 @@ pub(crate) fn get_string_list_ptr(config: u32, section: u32, key: u32) -> u32 {
     section_keys(config, section).and_then(|keys| rb_find_c_string(keys, key)).map_or(0, |node| node + NODE_VALUE)
 }
 
+/// The values of `key` in `section`, empty when the key is absent.
+fn value_list(config: u32, section: u32, key: u32) -> Vec<u32> {
+    let list = get_string_list_ptr(config, section, key);
+    if list == 0 {
+        return Vec::new();
+    }
+    let (begin, end): (u32, u32) = (get_from_memory(list), get_from_memory(list + 4));
+    (begin..end).step_by(4).map(get_from_memory).collect()
+}
+
+fn first_value(config: u32, section: u32, key: u32) -> Option<u32> {
+    let list = get_string_list_ptr(config, section, key);
+    if list == 0 {
+        return None;
+    }
+    let (begin, end): (u32, u32) = (get_from_memory(list), get_from_memory(list + 4));
+    (begin != end).then(|| get_from_memory(begin))
+}
+
+/// The text of the value string at `string`. The number conversions only look at ASCII bytes.
+fn value_text(string: u32) -> String {
+    String::from_utf8_lossy(&vanilla_string::c_string_bytes(string)).into_owned()
+}
+
 /// `BFConfigFile::getString`: stores the first value of `key` at `out`. Leaves `out` alone and answers `false` when the
 /// key is absent or has no value.
 pub(crate) fn get_string(config: u32, section: u32, key: u32, out: u32) -> bool {
-    let list = get_string_list_ptr(config, section, key);
-    if list == 0 {
+    let Some(value) = first_value(config, section, key) else {
         return false;
-    }
-    let (begin, end): (u32, u32) = (get_from_memory(list), get_from_memory(list + 4));
-    if begin == end {
-        return false;
-    }
-    save_to_memory(out, get_from_memory::<u32>(begin));
+    };
+    save_to_memory(out, value);
     true
 }
 
-/// Constructs at `out` an exact-size `vector<const char*>` of `words`; an empty one holds no buffer.
-fn construct_string_vector(out: u32, words: &[u32]) {
+/// `BFConfigFile::getInt` (`0x00409c14`): converts the first value of `key` into the int at `out`. Answers `true`
+/// whenever there is a value, though a `0x` value with no hex digits leaves `out` alone.
+pub(crate) fn get_int(config: u32, section: u32, key: u32, out: u32) -> bool {
+    let Some(value) = first_value(config, section, key).filter(|&value| value != 0) else {
+        return false;
+    };
+    if let Some(number) = ini_compat::vanilla_int(&value_text(value)) {
+        save_to_memory(out, number);
+    }
+    true
+}
+
+/// `BFConfigFile::getFloat` (`0x004b37c3`): converts the first value of `key` into the float at `out`.
+pub(crate) fn get_float(config: u32, section: u32, key: u32, out: u32) -> bool {
+    let Some(value) = first_value(config, section, key).filter(|&value| value != 0) else {
+        return false;
+    };
+    save_to_memory(out, ini_compat::c_atof(&value_text(value)) as f32);
+    true
+}
+
+/// Constructs at `out` an exact-size vector of `words`; an empty one holds no buffer.
+fn construct_vector(out: u32, words: &[u32]) {
     save_to_memory(out, [0u32; 3]);
     if !words.is_empty() {
         vanilla_vector::construct_words(out, words);
@@ -124,14 +164,24 @@ fn construct_string_vector(out: u32, words: &[u32]) {
 /// `BFConfigFile::getStringList`: constructs at `out` a copy of the values of `key` in `section`, empty when the key is
 /// absent. Returns `out`.
 pub(crate) fn get_string_list(config: u32, out: u32, section: u32, key: u32) -> u32 {
-    let list = get_string_list_ptr(config, section, key);
-    let words: Vec<u32> = if list == 0 {
-        Vec::new()
-    } else {
-        let (begin, end): (u32, u32) = (get_from_memory(list), get_from_memory(list + 4));
-        (begin..end).step_by(4).map(get_from_memory).collect()
-    };
-    construct_string_vector(out, &words);
+    construct_vector(out, &value_list(config, section, key));
+    out
+}
+
+/// `BFConfigFile::getIntList` (`0x004aabb8`): constructs at `out` a `vector<int>` with one element per value of `key`,
+/// `0` for a value whose conversion writes nothing. Returns `out`.
+pub(crate) fn get_int_list(config: u32, out: u32, section: u32, key: u32) -> u32 {
+    let numbers: Vec<u32> =
+        value_list(config, section, key).into_iter().map(|value| ini_compat::vanilla_int(&value_text(value)).unwrap_or(0) as u32).collect();
+    construct_vector(out, &numbers);
+    out
+}
+
+/// `BFConfigFile::getFloatList` (`0x00591a5a`): constructs at `out` a `vector<float>` with one element per value of
+/// `key`. Returns `out`.
+pub(crate) fn get_float_list(config: u32, out: u32, section: u32, key: u32) -> u32 {
+    let numbers: Vec<u32> = value_list(config, section, key).into_iter().map(|value| (ini_compat::c_atof(&value_text(value)) as f32).to_bits()).collect();
+    construct_vector(out, &numbers);
     out
 }
 
@@ -139,7 +189,15 @@ pub(crate) fn get_string_list(config: u32, out: u32, section: u32, key: u32) -> 
 /// absent. The strings stay the config's own. Returns `out`.
 pub(crate) fn get_keys(config: u32, out: u32, section: u32) -> u32 {
     let keys: Vec<u32> = section_keys(config, section).map_or_else(Vec::new, |map| walk_nodes(get_from_memory(map)).map(|node| get_from_memory(node + NODE_KEY)).collect());
-    construct_string_vector(out, &keys);
+    construct_vector(out, &keys);
+    out
+}
+
+/// `BFConfigFile::getBlocks` (`0x004b435e`): constructs at `out` the section names in the map's order. The strings stay
+/// the config's own. Returns `out`.
+pub(crate) fn get_blocks(config: u32, out: u32) -> u32 {
+    let names: Vec<u32> = walk_nodes(get_from_memory(config)).map(|node| get_from_memory(node + NODE_KEY)).collect();
+    construct_vector(out, &names);
     out
 }
 
@@ -278,6 +336,31 @@ mod detours {
         get_string_list(this as u32, out as u32, section as u32, key as u32) as *const u32
     }
 
+    #[detour(GET_INT)]
+    unsafe extern "thiscall" fn get_int_detour(this: *const u32, section: u32, key: u32, out: *const u32) -> bool {
+        get_int(this as u32, section, key, out as u32)
+    }
+
+    #[detour(GET_INT_LIST)]
+    unsafe extern "thiscall" fn get_int_list_detour(this: *const u32, out: *mut u32, section: *const i8, key: *const i8) -> *const u32 {
+        get_int_list(this as u32, out as u32, section as u32, key as u32) as *const u32
+    }
+
+    #[detour(GET_FLOAT)]
+    unsafe extern "thiscall" fn get_float_detour(this: *const u32, section: u32, key: u32, out: *const f32) -> bool {
+        get_float(this as u32, section, key, out as u32)
+    }
+
+    #[detour(GET_FLOAT_LIST)]
+    unsafe extern "thiscall" fn get_float_list_detour(this: *const u32, out: *mut u32, section: *const i8, key: *const i8) -> *const u32 {
+        get_float_list(this as u32, out as u32, section as u32, key as u32) as *const u32
+    }
+
+    #[detour(GET_BLOCKS)]
+    unsafe extern "thiscall" fn get_blocks_detour(this: *const u32, out: *const u32) -> *const u32 {
+        get_blocks(this as u32, out as u32) as *const u32
+    }
+
     #[detour(TREE_CLEAR_0X401E85)]
     unsafe extern "thiscall" fn clear_sections_detour(this: *const u32) {
         clear_sections(this as u32);
@@ -414,7 +497,7 @@ pub mod ini_compat {
 
     /// The hex path of `BFConfigFile::getInt`/`getIntList`: `sscanf(text, "0x%x", &out)` for a string that starts
     /// with the exact lowercase prefix `0x`. After the literal `0x` the `%x` conversion skips whitespace, takes an
-    /// optional sign and an optional second `0x`/`0X`, then reads hex digits with 32-bit wrapping arithmetic.
+    /// optional sign and consumes a second `0x`/`0X`, then reads hex digits with 32-bit wrapping arithmetic.
     /// `None` when no digit follows: `sscanf` then writes nothing, so the caller's value is left untouched.
     fn c_sscanf_hex(after_prefix: &str) -> Option<i32> {
         let bytes = after_prefix.as_bytes();
@@ -426,7 +509,7 @@ pub mod ini_compat {
         if matches!(bytes.get(i), Some(b'-') | Some(b'+')) {
             i += 1;
         }
-        if bytes.get(i) == Some(&b'0') && matches!(bytes.get(i + 1), Some(b'x') | Some(b'X')) && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit) {
+        if bytes.get(i) == Some(&b'0') && matches!(bytes.get(i + 1), Some(b'x') | Some(b'X')) {
             i += 2;
         }
         let mut value: u32 = 0;
@@ -455,10 +538,10 @@ pub mod ini_compat {
 
     /// The string-to-float conversion `BFConfigFile::getFloat`/`getFloatList` use (`FUN_004b40ae`), modelled as the
     /// C runtime's `atof`: skip whitespace, then convert the longest prefix of the form
-    /// `[+-]digits[.digits][(e|E)[+-]digits]` (a mantissa needs at least one digit, an exponent needs at least one
-    /// digit or it is not consumed). No match is `0.0`. Not modelled, because `FUN_004b3948` was not read: `inf`/`nan`
-    /// spellings and a `d`/`D` exponent marker. The game converts through an 80-bit intermediate, so a decimal
-    /// string that lands exactly between two doubles can differ in the last bit; the result is then narrowed to `f32`.
+    /// `[+-]digits[.digits][(d|D|e|E)[+-]digits]` (a mantissa needs at least one digit, an exponent needs at least one
+    /// digit or it is not consumed). No match is `0.0`, which covers the `inf`/`nan` spellings. The game keeps 25
+    /// significant digits and converts through an 80-bit intermediate, so a decimal string that lands exactly between
+    /// two doubles can differ in the last bit; the result is then narrowed to `f32`.
     pub fn c_atof(text: &str) -> f64 {
         let bytes = text.as_bytes();
         let mut i = 0;
@@ -488,7 +571,7 @@ pub mod ini_compat {
         if mantissa_digits == 0 {
             return 0.0;
         }
-        if matches!(bytes.get(i), Some(b'e') | Some(b'E')) {
+        if matches!(bytes.get(i), Some(b'd') | Some(b'D') | Some(b'e') | Some(b'E')) {
             let mut j = i + 1;
             if matches!(bytes.get(j), Some(b'-') | Some(b'+')) {
                 j += 1;
@@ -500,7 +583,7 @@ pub mod ini_compat {
                 i = j;
             }
         }
-        text[start..i].parse::<f64>().unwrap_or(0.0)
+        text[start..i].replace(['d', 'D'], "e").parse::<f64>().unwrap_or(0.0)
     }
 
     /// The `Ini`-backed equivalent of one real `BFConfigFile::getInt(section, key, &mut out)`. Returns whether the
@@ -591,6 +674,7 @@ mod tests {
         assert_eq!(vanilla_int("0xff"), Some(255));
         assert_eq!(vanilla_int("0x 1F"), Some(31));
         assert_eq!(vanilla_int("0x0x1F"), Some(31));
+        assert_eq!(vanilla_int("0x0x"), None, "the second prefix is consumed even with no digit after it");
         assert_eq!(vanilla_int("0x-1"), Some(-1));
         assert_eq!(vanilla_int("0xFFFFFFFF"), Some(-1));
         assert_eq!(vanilla_int("0x"), None, "sscanf matches nothing, the out-parameter is left alone");
@@ -610,6 +694,10 @@ mod tests {
         assert_eq!(c_atof("1e"), 1.0);
         assert_eq!(c_atof("1e+"), 1.0);
         assert_eq!(c_atof("2E2"), 200.0);
+        assert_eq!(c_atof("1d3"), 1000.0);
+        assert_eq!(c_atof("1.5D+2"), 150.0);
+        assert_eq!(c_atof("inf"), 0.0);
+        assert_eq!(c_atof("nan"), 0.0);
         assert_eq!(c_atof("e5"), 0.0);
         assert_eq!(c_atof("."), 0.0);
         assert_eq!(c_atof("abc"), 0.0);

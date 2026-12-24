@@ -26,7 +26,6 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
-    bfconfigfile::GET_INT as CONFIG_GET_INT,
     bfentitytype::{LOAD_ANIMATIONS, LOAD_ANIMATIONS_PREFIX, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS, LOAD_USER_DATA},
     gxgraphicsmgr::{COPY_PALETTE_MAP, LOAD_PALETTE_MAP},
     poolalloc::DEALLOCATE_N_4,
@@ -279,7 +278,7 @@ pub(crate) unsafe fn load_color_rep_info(this: u32, section: u32, config_param: 
     if !found_color {
         return false;
     }
-    let found_ncolors = unsafe { CONFIG_GET_INT.original()(own as *const u32, color_name, module_address(names::KEY_NCOLORS_RVA), &mut ncolors as *mut i32 as *const u32) };
+    let found_ncolors = crate::bfconfigfile::get_int(own, color_name, module_address(names::KEY_NCOLORS_RVA), &raw mut ncolors as u32);
     let found_full = crate::bfconfigfile::get_string(own, color_name, module_address(names::KEY_FULL_PALETTE_RVA), &raw mut full_palette as u32);
     let found_palette = crate::bfconfigfile::get_string(own, color_name, module_address(names::KEY_COLOR_PALETTE_RVA), &raw mut color_palette as u32);
     if !(found_ncolors && found_full && found_palette) {
@@ -321,7 +320,7 @@ pub(crate) unsafe fn load_color_rep_info(this: u32, section: u32, config_param: 
     let mut count = 0i32;
     for index in 0..entry_count as u32 {
         let entry_name = read_u32(names_list.begin() + index * 4);
-        all_found &= unsafe { CONFIG_GET_INT.original()(config as *const u32, entry_name, module_address(names::KEY_NCOLORS_RVA), &mut count as *mut i32 as *const u32) };
+        all_found &= crate::bfconfigfile::get_int(config, entry_name, module_address(names::KEY_NCOLORS_RVA), &raw mut count as u32);
         let start = advance_start(&mut running, count);
         save_to_memory::<i32>(read_u32(this + REPLACE_COLOR_STARTS) + index * 4, start);
 

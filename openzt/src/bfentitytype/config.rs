@@ -26,7 +26,6 @@
 
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_INT_LIST},
     bfentitytype::{GET_ARRAY, GET_INT, GET_STRING, LOAD_BSFUNCTIONS, LOAD_BSFUNCTIONS_PREFIX, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS},
 };
 use openzt_detour_macro::detour_mod;
@@ -158,7 +157,7 @@ pub(crate) unsafe fn get_int(this: u32, section: u32, key: u32, out: u32, config
         return false;
     }
     let mut value = 0i32;
-    let found = unsafe { CONFIG_GET_INT.original()(config as *const u32, section, key, &mut value as *mut i32 as *const u32) };
+    let found = crate::bfconfigfile::get_int(config, section, key, &raw mut value as u32);
     if found {
         save_to_memory::<i32>(out, value);
         return true;
@@ -193,7 +192,7 @@ pub(crate) unsafe fn get_array(this: u32, section: u32, key: u32, out: u32, conf
         return false;
     }
     let mut list = PoolVec::four_byte_elements();
-    unsafe { GET_INT_LIST.original()(config as *const u32, list.out_pointer() as *mut u32, section as *const i8, key as *const i8) };
+    crate::bfconfigfile::get_int_list(config, list.out_pointer() as u32, section, key);
     if list.is_empty() || read_u32(list.begin()) == 0 {
         unsafe { call_get_class(this) };
     } else {
@@ -242,7 +241,7 @@ pub(crate) unsafe fn load_characteristics_section(this: u32, section: u32) -> bo
     let integers = module_address(names::SECTION_INTEGERS_RVA);
     let direct = |key_rva: u32, seed_value: i32| -> (bool, i32) {
         let mut value = seed_value;
-        let found = unsafe { CONFIG_GET_INT.original()(config as *const u32, integers, module_address(key_rva), &mut value as *mut i32 as *const u32) };
+        let found = crate::bfconfigfile::get_int(config, integers, module_address(key_rva), &raw mut value as u32);
         (found, value)
     };
     let through_type = |key_rva: u32, seed_value: i32| -> i32 {

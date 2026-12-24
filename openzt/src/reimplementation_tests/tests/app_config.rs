@@ -9,6 +9,8 @@
 //!   element destructor.
 //! - `APP_CONFIG_LOOKUPS_LIVE`: the `BFConfigFile` lookups over a synthetic config parsed by vanilla, `getValue` over live
 //!   entity types, and `habitatFacing`, `okToTeleportTo` and the two site picks over the live zoo.
+//! - `BFCONFIGFILE_GETTERS`: `getBlocks`, `getInt`, `getFloat`, `getIntList` and `getFloatList` over edge-case values and
+//!   over shipped config files.
 
 use std::collections::BTreeSet;
 use std::ffi::CString;
@@ -16,7 +18,7 @@ use std::io::Write;
 
 use openzt_detour::generated::{
     bfcategory::{GET_VALUE, SET_FROM_INT_LIST},
-    bfconfigfile::{GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR},
+    bfconfigfile::{GET_BLOCKS, GET_FLOAT, GET_FLOAT_LIST, GET_INT, GET_INT_LIST, GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR},
     poolalloc::{ALLOCATE, DEALLOCATE},
     standalone::{
         ELEM20_DESTROY_FLAG_0X500EB1, HABITAT_FACING, OK_TO_TELEPORT_TO, OPERATOR_NEW, PICK_ATTRACTIVE_ATTRACTION, PICK_ATTRACTIVE_HABITAT,
@@ -43,7 +45,7 @@ use crate::{
     std_vectors,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     vanilla_pool,
-    vanilla_rbtree::{rb_int_map_insert, rb_tree_destroy, rb_validate, walk_nodes, MAP_NODE_SIZE},
+    vanilla_rbtree::{rb_int_map_insert, rb_tree_destroy, rb_validate, set_members, walk_nodes, MAP_NODE_SIZE},
     vanilla_string::c_string_bytes,
     ztgame::mgr::ZTGameMgr,
     ztgoalsite, ztgoalwater,
@@ -955,4 +957,174 @@ pub(crate) fn run_bfconfigfile_clear_sections_test(failure_log: &mut Option<std:
     }
     failures.truncate(MAX_FAILURES);
     finish_test(&format!("{test_name} ({cases} cases)"), failures, failure_log)
+}
+
+/// One value per key, over the shapes the number conversions treat differently.
+const GETTER_VALUES: &[&str] = &[
+    "0", "7", "-7", "+5", "12abc", "abc", "-", "+", "1 2", "99999999999", "-2147483648", "0x1F", "0xff", "0xFFFFFFFF", "0x123456789", "0X1F", "0x",
+    "0xZZ", "0x 1F", "0x-1", "0x+1F", "0x-", "0x0x1F", "0x0x", "0x0xZ", "0x-0x10", "-0x10", "0x00", "1.5", "-2.25e1xyz", ".5", "5.", "-.5", "1d3",
+    "1D+2", "1.5d-1", "1e", "1e+", "2E2", "1.e5", "e5", ".", "inf", "-inf", "nan", "1.#INF", "1e40", "-1e40", "1e-50", "1e99999", "0e99999", "0.1",
+    "3.14159265358979", "16777217", "0+5", "12+3", "1.0000000596046447753906251", "123456789012345678901234567890",
+    "0.000000000000000000000000000001234567890123456789012345678", "\t9", "- 3",
+];
+
+const GETTER_UNSET: u32 = 0x5a5a_5a5a;
+
+fn getter_config_text() -> String {
+    let mut text = "[values]\r\n".to_string();
+    for (index, value) in GETTER_VALUES.iter().enumerate() {
+        text.push_str(&format!("v{index} = {value}\r\n"));
+    }
+    text.push_str("[lists]\r\nnone =\r\n");
+    for value in GETTER_VALUES {
+        text.push_str(&format!("all = {value}\r\n"));
+    }
+    for index in 0..40 {
+        text.push_str(&format!("many = {index}.5\r\n"));
+    }
+    text.push_str("one = 3\r\nfirst = 4\r\nfirst = 5\r\n[hollow]\r\n[z]\r\nk = 1\r\n[A]\r\nk = 2\r\n");
+    text
+}
+
+/// A vanilla-allocated `vector` of words: whether it is exactly sized, and its words. Releases it.
+fn take_words(header: [u32; 3]) -> (bool, Vec<u32>) {
+    let [begin, end, capacity_end] = header;
+    let words = (begin..end).step_by(4).map(get_from_memory::<u32>).collect();
+    if begin != 0 {
+        unsafe { DEALLOCATE.original()(begin as *const u32, capacity_end - begin) };
+    }
+    (end == capacity_end, words)
+}
+
+/// Runs a vector-returning getter over a junk header: whether it returned the header, and what it built there.
+fn vector_result(run: impl FnOnce(*mut u32) -> u32) -> (bool, (bool, Vec<u32>)) {
+    let mut header = [0xdead_beefu32; 3];
+    let out = header.as_mut_ptr();
+    let returned = run(out);
+    (returned == out as u32, take_words(unsafe { out.cast::<[u32; 3]>().read_volatile() }))
+}
+
+fn section_names(failures: &mut Vec<String>, this: u32, label: &str) -> Vec<u32> {
+    let blocks = each_pole(failures, &format!("{label} getBlocks"), |pole| {
+        vector_result(|out| match pole {
+            Pole::Vanilla => unsafe { GET_BLOCKS.vanilla()(this as *const u32, out) as u32 },
+            Pole::Port => bfconfigfile::get_blocks(this, out as u32),
+            Pole::Hooked => unsafe { GET_BLOCKS.hooked()(this as *const u32, out) as u32 },
+        })
+    });
+    blocks.1 .1
+}
+
+/// Compares the four number getters for one key, and returns how many values the key holds.
+fn check_number_getters(failures: &mut Vec<String>, this: u32, section: u32, key: u32, label: &str) -> usize {
+    each_pole(failures, &format!("{label} getInt"), |pole| {
+        let mut value = GETTER_UNSET;
+        let out = &raw mut value;
+        let found = match pole {
+            Pole::Vanilla => unsafe { GET_INT.vanilla()(this as *const u32, section, key, out) },
+            Pole::Port => bfconfigfile::get_int(this, section, key, out as u32),
+            Pole::Hooked => unsafe { GET_INT.hooked()(this as *const u32, section, key, out) },
+        };
+        (found, unsafe { out.read_volatile() })
+    });
+    each_pole(failures, &format!("{label} getFloat"), |pole| {
+        let mut value = GETTER_UNSET;
+        let out = &raw mut value;
+        let found = match pole {
+            Pole::Vanilla => unsafe { GET_FLOAT.vanilla()(this as *const u32, section, key, out as *const f32) },
+            Pole::Port => bfconfigfile::get_float(this, section, key, out as u32),
+            Pole::Hooked => unsafe { GET_FLOAT.hooked()(this as *const u32, section, key, out as *const f32) },
+        };
+        (found, unsafe { out.read_volatile() })
+    });
+    let ints = each_pole(failures, &format!("{label} getIntList"), |pole| {
+        vector_result(|out| match pole {
+            Pole::Vanilla => unsafe { GET_INT_LIST.vanilla()(this as *const u32, out, section as *const i8, key as *const i8) as u32 },
+            Pole::Port => bfconfigfile::get_int_list(this, out as u32, section, key),
+            Pole::Hooked => unsafe { GET_INT_LIST.hooked()(this as *const u32, out, section as *const i8, key as *const i8) as u32 },
+        })
+    });
+    each_pole(failures, &format!("{label} getFloatList"), |pole| {
+        vector_result(|out| match pole {
+            Pole::Vanilla => unsafe { GET_FLOAT_LIST.vanilla()(this as *const u32, out, section as *const i8, key as *const i8) as u32 },
+            Pole::Port => bfconfigfile::get_float_list(this, out as u32, section, key),
+            Pole::Hooked => unsafe { GET_FLOAT_LIST.hooked()(this as *const u32, out, section as *const i8, key as *const i8) as u32 },
+        })
+    });
+    ints.1 .1.len()
+}
+
+/// Every key of every section of the parsed config at `this`, plus a missing key and a missing section. Returns the
+/// number of keys and of values compared.
+fn check_config_getters(failures: &mut Vec<String>, this: u32, name: &str) -> (usize, usize) {
+    let missing = c"openztMissing".as_ptr() as u32;
+    let (mut keys_checked, mut values) = (0, 0);
+    for section in section_names(failures, this, name) {
+        let mut header = [0u32; 3];
+        bfconfigfile::get_keys(this, header.as_mut_ptr() as u32, section);
+        let keys = take_words(unsafe { header.as_ptr().cast::<[u32; 3]>().read_volatile() }).1;
+        let section_name = String::from_utf8_lossy(&c_string_bytes(section)).into_owned();
+        for &key in keys.iter().chain([&missing]) {
+            let label = format!("{name} [{section_name}] {}", String::from_utf8_lossy(&c_string_bytes(key)));
+            values += check_number_getters(failures, this, section, key, &label);
+            keys_checked += 1;
+        }
+    }
+    values += check_number_getters(failures, this, missing, missing, &format!("{name} missing section"));
+    (keys_checked, values)
+}
+
+/// The shipped files the number getters are compared over: `economy.cfg` and a spread of each config suffix's listing.
+fn shipped_config_paths() -> Vec<Vec<u8>> {
+    const ECONOMY_CFG_POINTER_RVA: u32 = 0x0024_1bf4;
+    let mut paths = vec![c_string_bytes(get_from_memory(base() + ECONOMY_CFG_POINTER_RVA))];
+    for suffix in [c".ai", c".cfg", c".scn"] {
+        let mut set = Box::new([0u32; 3]);
+        let out = set.as_mut_ptr() as u32;
+        crate::resource_manager::vanilla_lookup::find(out, None, suffix.as_ptr() as u32);
+        let names: Vec<Vec<u8>> = set_members(get_from_memory(out)).map(c_string_bytes).collect();
+        rb_tree_destroy(out, crate::std_trees::TREE20_NODE_SIZE);
+        let stride = (names.len() / 24).max(1);
+        paths.extend(names.into_iter().step_by(stride).take(24));
+    }
+    paths
+}
+
+pub(crate) fn run_bfconfigfile_getters_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFCONFIGFILE_GETTERS";
+    let mut failures = Vec::new();
+    let synthetic = SyntheticConfig::new(&getter_config_text());
+    let config = unsafe { ScratchConfig::new_empty() };
+    unsafe { config.release() };
+    // Nothing has been loaded yet, so this is the empty config.
+    section_names(&mut failures, config.address(), "empty config");
+
+    let (mut keys, mut values) = (0, 0);
+    if unsafe { synthetic.attempt_into(config.address()) } {
+        (keys, values) = check_config_getters(&mut failures, config.address(), "synthetic");
+    } else {
+        failures.push("BFConfigFile::attempt failed on the synthetic config".to_string());
+    }
+    unsafe { config.release() };
+
+    let mut files = 0;
+    let paths = shipped_config_paths();
+    let available = paths.len();
+    for mut path in paths {
+        let name = String::from_utf8_lossy(&path).into_owned();
+        path.push(0);
+        if unsafe { config.attempt(&path) } {
+            let (file_keys, file_values) = check_config_getters(&mut failures, config.address(), &name);
+            keys += file_keys;
+            values += file_values;
+            files += 1;
+        }
+        unsafe { config.release() };
+    }
+    unsafe { config.tear_down() };
+    if files < 10 {
+        failures.push(format!("only {files} of {available} shipped configs loaded"));
+    }
+    failures.truncate(MAX_FAILURES);
+    finish_test(&format!("{test_name} ({files} shipped files, {keys} keys, {values} list values)"), failures, failure_log)
 }

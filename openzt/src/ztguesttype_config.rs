@@ -35,7 +35,6 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_INT as CONFIG_GET_INT, GET_INT_LIST},
     bfentitytype::{GET_INT, LOAD_ICONS},
     gxgraphicsmgr::LOAD_PALETTE_MAP,
     poolalloc::DEALLOCATE_N_4,
@@ -201,7 +200,7 @@ unsafe fn read_key(this: u32, section: &[u8], key_rva: u32, offset: u32) -> bool
 /// the way vanilla does.
 unsafe fn append_int_list(config: u32, section: &[u8], key_rva: u32, target: u32) {
     let mut list = PoolVec::four_byte_elements();
-    unsafe { GET_INT_LIST.original()(config as *const u32, list.out_pointer() as *mut u32, section.as_ptr() as *const i8, rva(key_rva) as *const i8) };
+    crate::bfconfigfile::get_int_list(config, list.out_pointer() as u32, section.as_ptr() as u32, rva(key_rva));
     let mut element = list.begin();
     while element != list.end() {
         push_word(target, read_u32(element), |begin, capacity_bytes| unsafe {
@@ -244,9 +243,7 @@ pub(crate) unsafe fn load_characteristics(this: u32, prefix_string: u32, _log_er
     }
 
     let mut color_replaced = 1i32;
-    unsafe {
-        CONFIG_GET_INT.original()(config as *const u32, integers.as_ptr() as u32, rva(staff_names::KEY_IS_COLOR_REPLACED_RVA), &mut color_replaced as *mut i32 as *const u32);
-    }
+    crate::bfconfigfile::get_int(config, integers.as_ptr() as u32, rva(staff_names::KEY_IS_COLOR_REPLACED_RVA), &raw mut color_replaced as u32);
     save_to_memory::<u8>(this + IS_COLOR_REPLACED, (color_replaced == 1) as u8);
 
     let strings = concat_section(&prefix, staff_names::SECTION_STRINGS_RVA);

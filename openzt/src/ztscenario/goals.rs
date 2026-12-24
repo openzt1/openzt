@@ -22,7 +22,6 @@ use std::{
 };
 
 use openzt_detour::generated::{
-    bfconfigfile::GET_INT,
     bfapp::BUILD_STRING,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztscenariosimplegoal::EVAL,
@@ -181,7 +180,7 @@ fn module_address(rva: u32) -> u32 {
 /// `getInt` over `out`, which is zeroed first the way vanilla's constructors do. Returns whether the key was found.
 unsafe fn load_int(config: u32, section: u32, key_rva: u32, out: u32) -> bool {
     save_to_memory(out, 0i32);
-    unsafe { GET_INT.hooked()(config as *const u32, section, module_address(key_rva), out as *const u32) }
+    crate::bfconfigfile::get_int(config, section, module_address(key_rva), out)
 }
 
 /// `BFApp::buildString(app, &text, id, args...)` into a vanilla string. The call is `cdecl` and variadic, so the caller
@@ -270,13 +269,13 @@ pub(crate) unsafe fn construct_timer(this: u32, config: u32) -> u32 {
 
     let section = module_address(SECTION_DURATION_RVA);
     let mut loaded = 0i32;
-    if unsafe { GET_INT.hooked()(config as *const u32, section, module_address(KEY_NUMMONTHS_RVA), &raw mut loaded as *const u32) } {
+    if crate::bfconfigfile::get_int(config, section, module_address(KEY_NUMMONTHS_RVA), &raw mut loaded as u32) {
         save_to_memory(this + MONTHS, loaded);
     }
-    if unsafe { GET_INT.hooked()(config as *const u32, section, module_address(KEY_DISPLAY_RVA), &raw mut loaded as *const u32) } {
+    if crate::bfconfigfile::get_int(config, section, module_address(KEY_DISPLAY_RVA), &raw mut loaded as u32) {
         save_to_memory(this + DISPLAY, 1u8);
     }
-    if unsafe { GET_INT.hooked()(config as *const u32, section, module_address(KEY_TEXT_RVA), &raw mut loaded as *const u32) } {
+    if crate::bfconfigfile::get_int(config, section, module_address(KEY_TEXT_RVA), &raw mut loaded as u32) {
         let months = get_from_memory::<i32>(this + MONTHS);
         unsafe { assign_formatted_text(this + TEXT, loaded as u32, &[months]) };
     }

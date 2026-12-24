@@ -61,7 +61,6 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfconfigfile::{GET_FLOAT as CONFIG_GET_FLOAT, GET_INT as CONFIG_GET_INT, GET_INT_LIST},
     bfentitytype::{
         GET_INT as ENTITY_GET_INT, IS_USER_TYPE, IS_USER_TYPE_ID, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS,
         LOAD_GLOBAL_CHARACTERISTICS as ENTITY_LOAD_GLOBAL_CHARACTERISTICS,
@@ -258,7 +257,7 @@ unsafe fn type_config(this: u32) -> u32 {
 
 /// `BFConfigFile::getInt` on `config`, into `*out` when the key is present.
 unsafe fn config_int(config: u32, key_rva: u32, out: u32) -> bool {
-    low_byte_bool(unsafe { CONFIG_GET_INT.original()(config as *const u32, module_address(names::SECTION_INTEGERS), module_address(key_rva), out as *const u32) } as u32)
+    crate::bfconfigfile::get_int(config, module_address(names::SECTION_INTEGERS), module_address(key_rva), out)
 }
 
 /// `BFEntityType::getInt` (the port) on the type's own config.
@@ -354,8 +353,8 @@ pub(crate) unsafe fn fence_load_global_characteristics(this: u32) -> bool {
         return true;
     }
     let config = unsafe { ScratchConfig::from_path(module_address(data::FENCE_FILE)) };
-    let decay = |key_rva: u32, out_rva: u32| unsafe {
-        low_byte_bool(CONFIG_GET_INT.original()(config.address() as *const u32, module_address(data::DECAY_SECTION), module_address(key_rva), module_address(out_rva) as *const u32) as u32)
+    let decay = |key_rva: u32, out_rva: u32| {
+        crate::bfconfigfile::get_int(config.address(), module_address(data::DECAY_SECTION), module_address(key_rva), module_address(out_rva))
     };
     let min_found = decay(data::MIN_DECAY_TIME_KEY, data::MIN_DECAY_TIME);
     let max_found = decay(data::MAX_DECAY_TIME_KEY, data::MAX_DECAY_TIME);
@@ -468,9 +467,7 @@ unsafe fn load_used_thoughts(this: u32, config: u32) {
         return;
     }
     let mut list = PoolVec::four_byte_elements();
-    unsafe {
-        GET_INT_LIST.original()(config as *const u32, list.out_pointer() as *mut u32, module_address(names::SECTION_INTEGERS) as *const i8, module_address(names::KEY_USED_THOUGHT) as *const i8)
-    };
+    crate::bfconfigfile::get_int_list(config, list.out_pointer() as u32, module_address(names::SECTION_INTEGERS), module_address(names::KEY_USED_THOUGHT));
     for slot in (list.begin()..list.end()).step_by(4) {
         push_word(vector, read_u32(slot), |old_begin, old_capacity_bytes| {
             if old_begin != 0 {
@@ -505,7 +502,7 @@ pub(crate) unsafe fn scenery_load_characteristics_noargs(this: u32) -> bool {
     save_to_memory::<u32>(this + DEAD_STATE_HEIGHT, read_u32(this + HEIGHT));
 
     unsafe {
-        CONFIG_GET_FLOAT.original()(config as *const u32, module_address(names::SECTION_INTEGERS), module_address(names::KEY_PURCHASE_COST), (this + PURCHASE_COST) as *const f32);
+        crate::bfconfigfile::get_float(config, module_address(names::SECTION_INTEGERS), module_address(names::KEY_PURCHASE_COST), this + PURCHASE_COST);
         config_int(config, names::KEY_NAME_ID, this + NAME_ID);
         config_int(config, names::KEY_HELP_ID, this + HELP_ID);
     }
@@ -566,9 +563,7 @@ pub(crate) unsafe fn scenery_load_characteristics_noargs(this: u32) -> bool {
 
     {
         let mut bonus = PoolVec::four_byte_elements();
-        unsafe {
-            GET_INT_LIST.original()(config as *const u32, bonus.out_pointer() as *mut u32, module_address(names::SECTION_ESTHETIC_BONUS) as *const i8, module_address(names::KEY_ESTHETIC_BONUS) as *const i8)
-        };
+        crate::bfconfigfile::get_int_list(config, bonus.out_pointer() as u32, module_address(names::SECTION_ESTHETIC_BONUS), module_address(names::KEY_ESTHETIC_BONUS));
         if bonus.end().wrapping_sub(bonus.begin()) & !3 != 0 {
             unsafe { set_esthetic_bonus(this, &bonus) };
         }
@@ -662,9 +657,7 @@ pub(crate) unsafe fn path_load_characteristics_noargs(this: u32) -> bool {
     }
     let material_found = unsafe { config_int(config, names::KEY_MATERIAL, this + PATH_MATERIAL) };
     let mut shapes = PoolVec::four_byte_elements();
-    unsafe {
-        GET_INT_LIST.original()(config as *const u32, shapes.out_pointer() as *mut u32, module_address(names::SECTION_SHAPES) as *const i8, module_address(names::KEY_SHAPE) as *const i8)
-    };
+    crate::bfconfigfile::get_int_list(config, shapes.out_pointer() as u32, module_address(names::SECTION_SHAPES), module_address(names::KEY_SHAPE));
     for (position, slot) in (shapes.begin()..shapes.end()).step_by(4).enumerate() {
         let node = rb_int_map_find_or_insert(this + PATH_SHAPE_MAP, read_u32(slot) as i32);
         save_to_memory::<u32>(node + 0x14, position as u32);

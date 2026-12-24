@@ -14,7 +14,7 @@
 //! and forwards to the first band that contains the caller's level.
 //!
 //! **Two `AmbientsGroup` construction paths, deliberately kept side by side**: [`AmbientsGroup::construct`]
-//! reads its config through a real vanilla `BFConfigFile*` (`GET_INT`/`GET_STRING_LIST`/`GET_INT_LIST`) -
+//! reads its config through a vanilla `BFConfigFile*` (`bfconfigfile::{get_int, get_string_list, get_int_list}`) -
 //! this is what stays hooked onto the raw `ambientsgroup::CONSTRUCTOR` address, since any caller
 //! reaching that address (the live battery's own real-vanilla-pole trampoline included) hands it an
 //! already-open real config object with no recoverable filename to re-derive anything else from.
@@ -55,14 +55,12 @@
 //! `cap == end` state is a legitimate one vanilla's own growth can also land on exactly, and no code
 //! anywhere distinguishes "grown to fit" from "allocated to fit".
 //!
-//! `generated.rs`'s `bfconfigfile::GET_STRING_LIST`/`GET_INT_LIST` take a caller-owned 3-dword
-//! `begin`/`end`/`cap` output-vector buffer as their second argument, per `Ambients_Ambients.asm`'s own
-//! call site.
+//! `bfconfigfile::get_string_list`/`get_int_list` construct into a caller-owned 3-dword
+//! `begin`/`end`/`cap` output-vector buffer, per `Ambients_Ambients.asm`'s own call site.
 
 use std::ffi::CStr;
 
 use openzt_configparser::ini::Ini;
-use openzt_detour::generated::bfconfigfile::{GET_INT, GET_INT_LIST};
 use openzt_detour::generated::bfsndmgr::NEW_SOUND_GROUP;
 /// Frees the `vector<T>` result buffers a real `GET_STRING_LIST`/`GET_INT_LIST` call over the
 /// `"ambientlevels"` name/range lists allocates - confirmed against `Ambients_Ambients.c`'s own
@@ -377,14 +375,12 @@ impl AmbientsGroup {
         // reproduced; `0` is this port's default instead, matching the all-absent config case the
         // plan document's live capture actually observed (chance == 0 alongside every other field null).
         let mut chance: i32 = 0;
-        unsafe { GET_INT.original()(config, name_section as u32, base + CHANCE_KEY_RVA, &raw mut chance as *const u32) };
+        bfconfigfile::get_int(config as u32, name_section as u32, base + CHANCE_KEY_RVA, &raw mut chance as u32);
 
         let mut sound_buf = [0u32; 3];
         let mut prob_buf = [0u32; 3];
-        unsafe {
-            crate::bfconfigfile::get_string_list(config as u32, sound_buf.as_mut_ptr() as u32, name_section as u32, base + SOUND_KEY_RVA);
-            GET_INT_LIST.original()(config, prob_buf.as_mut_ptr(), name_section, (base + PROB_KEY_RVA) as *const i8);
-        }
+        bfconfigfile::get_string_list(config as u32, sound_buf.as_mut_ptr() as u32, name_section as u32, base + SOUND_KEY_RVA);
+        bfconfigfile::get_int_list(config as u32, prob_buf.as_mut_ptr() as u32, name_section as u32, base + PROB_KEY_RVA);
         // `NEW_SOUND_GROUP` takes fresh copies of both lists - vanilla's own transient `sound_buf`/
         // `prob_buf` above get freed right after this call, unconditionally (below) - built via the
         // same `vector<int>`-copy-constructor calls vanilla makes, into scratch this function owns.
@@ -801,12 +797,10 @@ pub(crate) mod live_support {
     pub(crate) fn first_ambient_level(config_ptr: *const u32) -> Option<(*const u8, i32, i32)> {
         let mut string_buf = [0u32; 3];
         let mut int_buf = [0u32; 3];
-        unsafe {
-            let base = get_module_base("zoo.exe") as u32;
-            let key = (base + AMBIENTLEVELS_KEY_RVA) as *const i8;
-            crate::bfconfigfile::get_string_list(config_ptr as u32, string_buf.as_mut_ptr() as u32, key as u32, base + GROUP_SECTION_RVA);
-            GET_INT_LIST.original()(config_ptr, int_buf.as_mut_ptr(), key, (base + VALUE_SECTION_RVA) as *const i8);
-        }
+        let base = get_module_base("zoo.exe") as u32;
+        let key = base + AMBIENTLEVELS_KEY_RVA;
+        crate::bfconfigfile::get_string_list(config_ptr as u32, string_buf.as_mut_ptr() as u32, key, base + GROUP_SECTION_RVA);
+        crate::bfconfigfile::get_int_list(config_ptr as u32, int_buf.as_mut_ptr() as u32, key, base + VALUE_SECTION_RVA);
         let names = ZTArray::<u32>::from_raw_parts(string_buf[0], string_buf[1], string_buf[2]);
         let ranges = ZTArray::<u32>::from_raw_parts(int_buf[0], int_buf[1], int_buf[2]);
         let count = names.len();

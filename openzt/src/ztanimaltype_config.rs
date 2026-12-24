@@ -51,7 +51,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
-    bfconfigfile::GET_INT_LIST,
     bfentitytype::{GET_INT, IS_USER_TYPE, LOAD_ICONS},
     bfinifile::READ as INI_READ,
     poolalloc::ALLOCATE as POOL_ALLOCATE,
@@ -404,7 +403,7 @@ pub(crate) unsafe fn string_list_ptr(config: u32, section: u32, key: u32) -> u32
 
 pub(crate) unsafe fn int_list(config: u32, section: u32, key: u32) -> PoolVec {
     let mut list = PoolVec::four_byte_elements();
-    unsafe { GET_INT_LIST.original()(config as *const u32, list.out_pointer() as *mut u32, section as *const i8, key as *const i8) };
+    crate::bfconfigfile::get_int_list(config, list.out_pointer() as u32, section, key);
     list
 }
 

@@ -28,7 +28,6 @@ use std::sync::OnceLock;
 
 use crate::{bfconfigfile, leaf_queries};
 use openzt_detour::generated::{
-    bfconfigfile::GET_INT as CONFIG_GET_INT,
     bfentitytype::{
         GET_ARRAY, GET_INT, GET_STRING, LOAD_ANIMATIONS_PREFIX, LOAD_BSFUNCTIONS, LOAD_BSFUNCTIONS_PREFIX, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_COLOR_REP_INFO, LOAD_ICONS, LOAD_ICONS_NOARGS, LOAD_SOUNDS,
         LOAD_USER_DATA,
@@ -856,7 +855,7 @@ fn probe_color_rep(config: u32, section: &[u8]) -> Option<ColorRepProbe> {
     if !bfconfigfile::get_string(config, section.as_ptr() as u32, module_address(KEY_COLOR_RVA), &raw mut color_name as u32) {
         return None;
     }
-    if !unsafe { CONFIG_GET_INT.original()(config as *const u32, color_name, module_address(KEY_NCOLORS_RVA), &mut ncolors as *mut i32 as *const u32) } {
+    if !bfconfigfile::get_int(config, color_name, module_address(KEY_NCOLORS_RVA), &raw mut ncolors as u32) {
         return None;
     }
     if !bfconfigfile::get_string(config, color_name, module_address(KEY_FULL_PALETTE_RVA), &raw mut full as u32) {
@@ -900,7 +899,7 @@ fn entry_has_palette_list(config: u32, name: &[u8]) -> bool {
 
 fn entry_ncolors_found(config: u32, name: &[u8]) -> bool {
     let mut value = 0i32;
-    unsafe { CONFIG_GET_INT.original()(config as *const u32, name.as_ptr() as u32, module_address(KEY_NCOLORS_RVA), &mut value as *mut i32 as *const u32) }
+    bfconfigfile::get_int(config, name.as_ptr() as u32, module_address(KEY_NCOLORS_RVA), &raw mut value as u32)
 }
 
 /// The entry table of the palette map at `index` in the graphics manager's list.
