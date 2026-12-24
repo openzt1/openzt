@@ -43,6 +43,7 @@ use crate::{
 mod animation;
 mod bs_call;
 mod destinations;
+pub(crate) mod draw;
 mod events;
 mod lifecycle;
 mod movement;
@@ -428,6 +429,7 @@ pub fn init() {
     animation::init();
     bs_call::init();
     destinations::init();
+    draw::init();
     events::init();
     lifecycle::init();
     movement::init();
@@ -472,6 +474,7 @@ pub(crate) mod live_support {
         status.extend(super::animation::detour_status());
         status.extend(super::bs_call::detour_status());
         status.extend(super::destinations::detour_status());
+        status.extend(super::draw::detour_status());
         status.extend(super::events::detour_status());
         status.extend(super::lifecycle::detour_status());
         status.extend(super::movement::detour_status());

@@ -11,9 +11,9 @@
 //! `this->getClass()` (vtable `+0x14`) and do nothing else (the debug logger was compiled out). Loaders in this crate
 //! call the Rust functions directly to avoid re-entering the detours.
 //!
-//! `loadGlobalCharacteristics` (`0x4b4d8c`) is left in vanilla. It never reads `this`; it builds a throwaway
-//! `BFConfigFile` from a static path behind a once-only flag, and porting it would mean constructing a real vanilla
-//! `BFConfigFile` for no gain.
+//! `loadGlobalCharacteristics` (`0x4b4d8c`) never reads `this`: once per process it loads `<class tag>.ai` into a
+//! scratch `BFConfigFile` and discards it. `getClass` (`0x5fe1c2`) returns that class-tag string object, and
+//! `getSoundsAIFile` (`0x405ec4`) tail-calls the virtual `getAnimationsAIFile`.
 //!
 //! ## Differences from vanilla
 //! - Return values are a clean `0`/`1` (vanilla sets only `AL`; every caller tests `AL`).
@@ -26,12 +26,16 @@
 
 
 use openzt_detour::generated::{
-    bfentitytype::{GET_ARRAY, GET_INT, GET_STRING, LOAD_BSFUNCTIONS, LOAD_BSFUNCTIONS_PREFIX, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS},
+    bfentitytype::{
+        GET_ARRAY, GET_CLASS, GET_INT, GET_SOUNDS_AIFILE, GET_STRING, LOAD_BSFUNCTIONS, LOAD_BSFUNCTIONS_PREFIX, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS,
+        LOAD_GLOBAL_CHARACTERISTICS,
+    },
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use super::base::BFEntityType;
+use crate::bfunittype::ScratchConfig;
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
@@ -63,6 +67,13 @@ const FOOTPRINTS: [u32; 6] = [
     std::mem::offset_of!(BFEntityType, placement_footprinty) as u32,
     std::mem::offset_of!(BFEntityType, placement_footprintz) as u32,
 ];
+
+/// The class-tag string object `BFEntityType::getClass` returns.
+const CLASS_TAG_RVA: u32 = 0x0023_9360;
+/// `".ai"`.
+const AI_SUFFIX_RVA: u32 = 0x0023_f550;
+/// Set once `loadGlobalCharacteristics` has made its attempt, whether or not it succeeded.
+const GLOBAL_LOADED_FLAG_RVA: u32 = 0x0023_f546;
 
 const VTABLE_GET_CLASS: u32 = 0x14;
 pub(super) const VTABLE_GET_ANIMATIONS_AI_FILE: u32 = 0x30;
@@ -132,6 +143,37 @@ pub(super) unsafe fn call_get_class(this: u32) {
 pub(super) unsafe fn animations_ai_file(this: u32) -> u32 {
     let animations_config: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(this, VTABLE_GET_ANIMATIONS_AI_FILE) };
     unsafe { animations_config(this) }
+}
+
+/// `BFEntityType::getClass` (`0x5fe1c2`).
+pub(crate) fn get_class() -> u32 {
+    module_address(CLASS_TAG_RVA)
+}
+
+/// `BFEntityType::getSoundsAIFile` (`0x405ec4`).
+pub(crate) unsafe fn get_sounds_ai_file(this: u32) -> u32 {
+    unsafe { animations_ai_file(this) }
+}
+
+/// `BFEntityType::loadGlobalCharacteristics` (`0x4b4d8c`): true on later calls, otherwise whether the file loaded.
+pub(crate) unsafe fn load_global_characteristics() -> bool {
+    let flag = module_address(GLOBAL_LOADED_FLAG_RVA);
+    if read_u8(flag) != 0 {
+        return true;
+    }
+    let tag = get_class();
+    let mut path: Vec<u8> = (read_u32(tag)..read_u32(tag + 4)).map(read_u8).collect();
+    path.extend(c_string_bytes(module_address(AI_SUFFIX_RVA)));
+    path.push(0);
+
+    let config = unsafe { ScratchConfig::new_empty() };
+    unsafe { config.release() };
+    let attempted = unsafe { config.attempt(&path) };
+    unsafe { config.release() };
+    save_to_memory::<u8>(flag, 1);
+    unsafe { config.release() };
+    unsafe { config.tear_down() };
+    attempted
 }
 
 /// Concatenates `parts` into a NUL-terminated byte buffer, a section name for a vanilla config getter.
@@ -326,6 +368,21 @@ pub(crate) unsafe fn load_bs_functions_prefix(this: u32, out: u32, name: u32, pr
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(GET_CLASS)]
+    unsafe extern "thiscall" fn get_class_detour(_this: *const u32) -> *const u32 {
+        get_class() as *const u32
+    }
+
+    #[detour(GET_SOUNDS_AIFILE)]
+    unsafe extern "thiscall" fn get_sounds_ai_file_detour(this: *const u32) -> *const u32 {
+        unsafe { get_sounds_ai_file(this as u32) as *const u32 }
+    }
+
+    #[detour(LOAD_GLOBAL_CHARACTERISTICS)]
+    unsafe extern "thiscall" fn load_global_characteristics_detour(_this: *const u32) -> u8 {
+        unsafe { load_global_characteristics() as u8 }
+    }
 
     #[detour(GET_INT)]
     unsafe extern "thiscall" fn get_int_detour(this: *const u32, section: *const i8, key: *const i8, out: *const i32, config: *const u32, log_error: bool) -> bool {

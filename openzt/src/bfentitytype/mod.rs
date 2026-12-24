@@ -13,6 +13,8 @@ mod staff;
 mod units;
 mod wrapper;
 
+pub(crate) use config::load_global_characteristics;
+
 #[allow(unused_imports)]
 pub use ambient::*;
 pub use base::*;

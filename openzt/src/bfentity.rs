@@ -45,6 +45,7 @@ use crate::{
     write_live,
 };
 
+pub(crate) mod draw;
 pub(crate) mod geometry;
 pub(crate) mod leaves;
 pub(crate) mod lifecycle;
@@ -726,6 +727,7 @@ pub fn init() {
     orientation::init();
     lifecycle::init_detours();
     tick::init_detours();
+    draw::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]
@@ -742,6 +744,7 @@ pub(crate) mod live_support {
         status.extend(super::orientation::detour_status());
         status.extend(super::lifecycle::detour_status());
         status.extend(super::tick::detour_status());
+        status.extend(super::draw::detour_status());
         status
     }
 }

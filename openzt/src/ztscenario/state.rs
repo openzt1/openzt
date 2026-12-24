@@ -13,8 +13,8 @@
 //!
 //! Every method calls its siblings through the object's vtable, the way vanilla does, so a goal class that overrides a slot
 //! still works. `ZTScenarioTimer::getState` (`0x40f121`, four bytes with live code either side) is too short for a detour
-//! and stays vanilla; `size` of a simple goal and of the timer is the shared `mov eax, 1; ret` stub at `0x4113d7`, also left
-//! alone.
+//! and stays vanilla; `size` of a simple goal and of the timer is the shared `mov eax, 1; ret` stub at `0x4113d7`, which
+//! `bfunit/draw.rs` ports as `BFUnit::getNonPathCost`.
 //!
 //! A group's `load` returns whatever the last child's `load` leaves in `AL`, and nothing reads it: the manager discards
 //! it. The port returns the same for the path that reads children and `false` for the path that resets them.

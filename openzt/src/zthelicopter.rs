@@ -162,7 +162,7 @@ pub(crate) struct LazySymbol {
     pub(crate) guard_rva: u32,
     pub(crate) string_rva: u32,
     pub(crate) text_rva: u32,
-    destructor: u32,
+    pub(crate) destructor: u32,
 }
 
 /// `getIdleAnimSymbolGround` (`0x005068e4`), `getIdleAnimSymbolAir` (`0x0048c344`) and `getFlyAnimSymbol`

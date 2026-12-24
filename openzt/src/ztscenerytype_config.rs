@@ -63,7 +63,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use openzt_detour::generated::{
     bfentitytype::{
         GET_INT as ENTITY_GET_INT, IS_USER_TYPE, IS_USER_TYPE_ID, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS,
-        LOAD_GLOBAL_CHARACTERISTICS as ENTITY_LOAD_GLOBAL_CHARACTERISTICS,
     },
     ztbuildingtype::PUSH_SATISFIER,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
@@ -285,12 +284,12 @@ pub(crate) fn global_file_path(name: &[u8]) -> Vec<u8> {
 }
 
 /// `ZTSceneryType::loadGlobalCharacteristics` (`0x4bb022`).
-pub(crate) unsafe fn scenery_load_global_characteristics(this: u32) -> bool {
+pub(crate) unsafe fn scenery_load_global_characteristics(_this: u32) -> bool {
     let guard = module_address(data::SCENERY_GLOBAL_LOADED_FLAG);
     if read_u8(guard) != 0 {
         return true;
     }
-    let base = low_byte_bool(unsafe { ENTITY_LOAD_GLOBAL_CHARACTERISTICS.original()(this as *const u32) } as u32);
+    let base = unsafe { crate::bfentitytype::load_global_characteristics() };
     let path = global_file_path(&c_string_bytes(module_address(data::SCENERY_FILE_NAME)));
 
     let config = unsafe { ScratchConfig::new_empty() };

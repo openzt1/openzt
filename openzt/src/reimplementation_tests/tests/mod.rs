@@ -17,6 +17,7 @@ pub(crate) mod constructors_loaders;
 pub(crate) mod game_queries;
 pub(crate) mod bfbehaviorset;
 pub(crate) mod bfentity;
+pub(crate) mod bfentity_draw;
 pub(crate) mod bfentity_geometry;
 pub(crate) mod bfentity_io;
 pub(crate) mod bfentity_leaves;

@@ -189,7 +189,7 @@ fn frames_left(anim: u32) -> i32 {
 
 /// Acquires `anim` unless it is loaded (frames left, and a data record whose three words are set), and adds its
 /// size to the cache total when `set` is flagged.
-fn ensure_loaded(ops: &mut impl MixerOps, set: u32, anim: u32) {
+pub(crate) fn ensure_loaded(ops: &mut impl MixerOps, set: u32, anim: u32) {
     let data = word(anim + ANIM_DATA);
     let loaded = frames_left(anim) != 0 && data != 0 && DATA_WORDS.iter().all(|offset| word(data + offset) != 0);
     if loaded {
@@ -441,6 +441,33 @@ pub(crate) unsafe fn get_total_time(mixer: u32) -> u32 {
         return 0;
     }
     (frames_left(anim) as u32).wrapping_mul(word(anim))
+}
+
+/// `GXMixer::getMSPF` (`0x41eb1b`): the current animation's frame duration, or `0` with no animation.
+unsafe fn get_mspf(mixer: u32) -> u32 {
+    let anim = unsafe { get_anim(mixer) };
+    if anim == 0 {
+        0
+    } else {
+        word(anim)
+    }
+}
+
+/// `GXMixer::getCurrentTime` (`0x43fd9a`): the playback position, counted from the end (less one frame, floored at 0)
+/// when the current set entry is reversed.
+pub(crate) unsafe fn get_current_time(mixer: u32) -> u32 {
+    let time = word(mixer + TIME_B);
+    let index = word(mixer + SET_INDEX);
+    if index >= set_count(mixer) || get_from_memory::<u8>(word(mixer + SETS_BEGIN) + index * SET_ENTRY_SIZE + 8) == 0 {
+        return time;
+    }
+    let total = unsafe { get_total_time(mixer) };
+    let rest = total.wrapping_sub(word(mixer + TIME_B));
+    if rest <= unsafe { get_mspf(mixer) } {
+        0
+    } else {
+        rest.wrapping_sub(unsafe { get_mspf(mixer) })
+    }
 }
 
 /// `GXMixerLink::GXMixerLink(anim, flag, sound)`: takes a reference on the animation and stamps it with the animation

@@ -57,12 +57,12 @@ use openzt_detour::generated::{
     bfentitytype::{
         CONSTRUCTOR as ENTITY_CONSTRUCTOR, FIND_ANIM, GET_INT as ENTITY_GET_INT, GET_SOUND_ROOT as ENTITY_GET_SOUND_ROOT, LOAD_ANIMATIONS as ENTITY_LOAD_ANIMATIONS,
         LOAD_BSFUNCTIONS as ENTITY_LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS, LOAD_DATA as ENTITY_LOAD_DATA,
-        LOAD_GLOBAL_CHARACTERISTICS as ENTITY_LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS as ENTITY_LOAD_ICONS,
+        LOAD_ICONS as ENTITY_LOAD_ICONS,
     },
     bfunit::CONSTRUCTOR as BFUNIT_CONSTRUCTOR,
     bfunittype::{
         CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, GET_SOUND_ROOT, IS_CAST_CLASS, IS_CLASS, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS,
-        LOAD_DATA, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS, SET_IDLE_ANIMATION, VALIDATE_AIFILE, DESTRUCTOR_0, DESTRUCTOR_1,
+        GET_IDLE_ANIM_SYMBOL, LOAD_DATA, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS, SET_IDLE_ANIMATION, VALIDATE_AIFILE, DESTRUCTOR_0, DESTRUCTOR_1,
     },
     standalone::OPERATOR_NEW,
 };
@@ -76,6 +76,7 @@ use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::{c_string_bytes, object_bytes, objects_equal, VanillaString};
 use crate::ztscenerytype::delete_type;
+use crate::zthelicopter::{lazy_symbol, LazySymbol};
 
 /// A unit type in vanilla memory, addressed by its raw pointer. All reads and writes are volatile through the address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +163,9 @@ mod keys {
     pub(super) const FAST_ANIM_SPEED_RVA: u32 = 0x0023_fb84;
 }
 
+/// `getIdleAnimSymbol`'s lazily built `"idle"` string.
+const IDLE_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_86dc, string_rva: 0x0023_86d0, text_rva: 0x0023_87d4, destructor: 0x0057_e91d };
+
 /// The defaults `loadCharacteristics_noargs` writes before it looks at the config.
 const DEFAULT_SLOW_RATE: u32 = 0x12;
 const DEFAULT_MEDIUM_RATE: u32 = 0x1b;
@@ -184,6 +188,11 @@ pub(crate) fn get_class() -> u32 {
 unsafe fn class_object(this: u32) -> u32 {
     let get_class: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(this, VTABLE_GET_CLASS) };
     unsafe { get_class(this) }
+}
+
+/// `BFUnitType::getIdleAnimSymbol` (`0x405bf9`): the address of the symbol's string.
+pub(crate) fn get_idle_anim_symbol() -> u32 {
+    lazy_symbol(IDLE_SYMBOL)
 }
 
 /// `BFUnitType::isClass` (`0x4022e2`): whether the string object `name` equals the class tag, or else the type's own
@@ -417,12 +426,12 @@ impl ScratchConfig {
 /// `BFUnitType::loadGlobalCharacteristics` (`0x460006`): once per process (vanilla's flag byte). Runs `BFEntityType`'s
 /// global loader, then loads `<class tag>.ai` into a scratch `BFConfigFile` and discards it. The flag is set whether or
 /// not the load succeeded. True on later calls, otherwise whether both loads succeeded.
-pub(crate) unsafe fn load_global_characteristics(this: u32) -> bool {
+pub(crate) unsafe fn load_global_characteristics(_this: u32) -> bool {
     let flag = module_address(GLOBAL_LOADED_FLAG_RVA);
     if get_from_memory::<u8>(flag) != 0 {
         return true;
     }
-    let base = unsafe { ENTITY_LOAD_GLOBAL_CHARACTERISTICS.original()(this as *const u32) } != 0;
+    let base = unsafe { crate::bfentitytype::load_global_characteristics() };
 
     let mut path = object_bytes(module_address(CLASS_TAG_RVA));
     path.extend(c_string_bytes(module_address(AI_SUFFIX_RVA)));
@@ -538,6 +547,11 @@ mod detours {
     #[detour(LOAD_ICONS_NOARGS)]
     unsafe extern "thiscall" fn load_icons_noargs_detour(this: *const u32) -> bool {
         unsafe { load_icons_noargs(this as u32) }
+    }
+
+    #[detour(GET_IDLE_ANIM_SYMBOL)]
+    unsafe extern "thiscall" fn get_idle_anim_symbol_detour(_this: *const u32) -> *const u32 {
+        get_idle_anim_symbol() as *const u32
     }
 
     #[detour(LOAD_GLOBAL_CHARACTERISTICS)]
