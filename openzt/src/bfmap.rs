@@ -36,7 +36,7 @@
 //! `+0x94` footprint, `+0x154` tank-step test, `+0x160` edge cost, `+0x18c` can-ignore-blocking, `+0x1ac` diagonal-ok;
 //! on an occupant `+0xb8` is-walkable-by and `+0xe4` height.
 //!
-//! The per-tile unit lists and occupant slots are written by [`occupancy`].
+//! The per-tile unit lists and occupant slots are written by [`occupancy`], and elevations are edited by [`elevation`].
 //!
 //! ## Differences from vanilla
 //! Vanilla reads an occupant slot of a null tile (a neighbour of an edge tile that is off the map) and faults; the port
@@ -44,6 +44,7 @@
 //! (`+0x94`, `+0xb8`) and then returns `1` whatever the answers are; the port skips them. `removeShadow` of an entity
 //! that is not in the shadow set erases the set's `end()`, corrupting the tree; the port leaves the set alone.
 
+pub(crate) mod elevation;
 pub(crate) mod occupancy;
 
 use std::ffi::c_void;
@@ -1275,6 +1276,7 @@ pub fn init() {
         error!("Failed to initialise bfmap map detours: {e:?}");
     }
     occupancy::init();
+    elevation::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]
@@ -1286,6 +1288,7 @@ pub(crate) mod live_support {
         let mut status = super::detours::status();
         status.extend(super::map_detours::status());
         status.extend(super::occupancy::detour_status());
+        status.extend(super::elevation::detour_status());
         status
     }
 }

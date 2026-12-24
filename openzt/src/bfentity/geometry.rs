@@ -153,10 +153,9 @@ pub(crate) unsafe fn get_origin(this: u32, out: u32) -> u32 {
     out
 }
 
-/// `BFEntity::getTiles` (`0x44a3f6`): the tiles under the footprint, one for each of the footprint's units that is on
-/// an even row and an even column, in column-major order, skipping any outside the map. `out` receives a
-/// `vector<BFTile*>` of exactly that many pool-allocated words, or all zeros for none.
-pub(crate) unsafe fn get_tiles(this: u32, out: u32) -> u32 {
+/// The tiles under the footprint, one for each of the footprint's units that is on an even row and an even column, in
+/// column-major order, skipping any outside the map.
+pub(crate) unsafe fn footprint_tiles(this: u32) -> Vec<u32> {
     let mut tiles: Vec<u32> = Vec::new();
     if let Some(map) = world_map() {
         let [width, depth, _] = unsafe { footprint_of(this) };
@@ -175,7 +174,13 @@ pub(crate) unsafe fn get_tiles(this: u32, out: u32) -> u32 {
             }
         }
     }
+    tiles
+}
 
+/// `BFEntity::getTiles` (`0x44a3f6`): `out` receives a `vector<BFTile*>` of exactly the [`footprint_tiles`], pool
+/// allocated, or all zeros for none.
+pub(crate) unsafe fn get_tiles(this: u32, out: u32) -> u32 {
+    let tiles = unsafe { footprint_tiles(this) };
     let (begin, end) = if tiles.is_empty() {
         (0, 0)
     } else {

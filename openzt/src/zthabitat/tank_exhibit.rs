@@ -1,9 +1,9 @@
-use crate::bfmap;
+use crate::bfmap::{self, elevation::adjust_cell};
 use crate::util::function_at;
 use getset::Getters;
 use glam::i32::IVec3;
 use openzt_detour::generated::{
-    bfmap::{ADJUST_CELL, PAINT_CELL, SET_SELECTION, VALIDATE_TILES},
+    bfmap::{PAINT_CELL, SET_SELECTION, VALIDATE_TILES},
     bfuimgr::{CONFIRM_DIALOG_1, DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     bfentity::SET_WORLD_POS,
     bfworldmgr::{ADD_TRANSIENT, FIND_TYPES, GET_ENTITY, GET_ENTITY_REVERSE},
@@ -1287,7 +1287,7 @@ impl ZTTankExhibit {
         let tile_pos: IVec3 = get_from_memory(tile + TILE_POS_OFFSET);
         unsafe {
             SET_SELECTION.original()(map, tile_pos.x, tile_pos.y, 1);
-            ADJUST_CELL.original()(map, level, false);
+            adjust_cell(map as u32, level, false);
         }
         save_to_memory(tile + TILE_ADJUSTING_FLAG_OFFSET, 0u8);
         unsafe {
@@ -1660,7 +1660,7 @@ impl ZTTankExhibit {
         save_to_memory(tile + TILE_ADJUSTING_FLAG_OFFSET, 1u8);
         unsafe {
             SET_SELECTION.original()(map, tile_pos.x, tile_pos.y, 1);
-            ADJUST_CELL.original()(map, BASE_LEVEL_MIN, false);
+            adjust_cell(map as u32, BASE_LEVEL_MIN, false);
         }
         save_to_memory(tile + TILE_ADJUSTING_FLAG_OFFSET, 0u8);
     }
