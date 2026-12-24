@@ -35,7 +35,9 @@ pub(crate) fn run_ui_detours_enabled_test(failure_log: &mut Option<std::fs::File
     let status = bfuimgr::live_support::detour_status()
         .into_iter()
         .chain(ztui_panels::live_support::detour_status())
-        .chain(ztmapview::tank_placement::detour_status());
+        .chain(ztmapview::tank_placement::detour_status())
+        .chain(ztmapview::undo_buffer::live_support::detour_status())
+        .chain(crate::bfinternat::live_support::detour_status());
     let failures: Vec<String> = status.filter(|(_, enabled)| !enabled).map(|(name, _)| format!("{name} is not enabled")).collect();
     finish_test(test_name, failures, failure_log)
 }

@@ -75,7 +75,6 @@ pub(crate) use openzt_detour::generated::{
     ztgoalputfood::DESTRUCTOR as PUT_FOOD_DESTRUCTOR,
     ztgoalputtingfood::DESTRUCTOR as PUTTING_FOOD_DESTRUCTOR,
 };
-use openzt_detour::generated::ztui_general::FORMAT_DOUBLE_ARG as UI_FORMAT_DOUBLE_ARG;
 
 /// Shared `ZTGoal*` field offsets (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {
@@ -451,10 +450,10 @@ impl PutFoodGoal {
             let new_end = crate::std_vectors::copy_words(end, end, begin);
             save_to_memory::<u32>(keeper + KEEPER_INVALID_TILES_END_280, new_end);
 
-            let msg = VanillaString::rvo_target();
+            let mut msg = VanillaString::rvo_target();
             let keeper_name = get_from_memory::<u32>(keeper + ENTITY_NAME_108);
             let target_name = get_from_memory::<u32>(target + ENTITY_NAME_108);
-            unsafe { UI_FORMAT_DOUBLE_ARG.hooked()(msg.as_ptr().cast(), MSG_CANNOT_REACH_ANIMAL, keeper_name as *const i8, target_name as *const i8) };
+            crate::ztui_panels::format_double_arg(std::ptr::from_mut(&mut msg) as u32, MSG_CANNOT_REACH_ANIMAL, keeper_name, target_name);
             unsafe {
                 BFUIMGR_DISPLAY_MESSAGE_1.hooked()(
                     (base() + RVA_GLOBAL_BFUIMGR) as *const u32,

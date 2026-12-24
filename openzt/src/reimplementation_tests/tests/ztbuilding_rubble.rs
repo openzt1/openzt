@@ -15,10 +15,7 @@ use std::{
     },
 };
 
-use openzt_detour::generated::{
-    ztmapview::CHECK_UNDO_BUFFER,
-    ztscenery::TURN_TO_RUBBLE as SCENERY_TURN_TO_RUBBLE,
-};
+use openzt_detour::generated::ztscenery::TURN_TO_RUBBLE as SCENERY_TURN_TO_RUBBLE;
 
 use crate::ztrubble::live_support::intercept;
 use super::{
@@ -55,15 +52,6 @@ fn scripting() -> bool {
 mod stubs {
     use super::*;
 
-    #[detour(CHECK_UNDO_BUFFER)]
-    unsafe extern "thiscall" fn check_undo_buffer(this: *const u32, entity: *const i32) {
-        if scripting() {
-            log(format!("checkUndoBuffer {:#x}", entity as u32));
-        } else {
-            unsafe { CHECK_UNDO_BUFFER_DETOUR.call(this, entity) }
-        }
-    }
-
     #[detour(SCENERY_TURN_TO_RUBBLE)]
     unsafe extern "thiscall" fn scenery_turn_to_rubble(this: *const c_void) {
         if scripting() {
@@ -92,8 +80,17 @@ fn explosion_sound(rubble: u32) -> bool {
     true
 }
 
-/// Routes the explosion methods to the recorders above while a test is scripting.
-fn install_explosion_hooks() {
+fn check_undo_buffer(entity: u32) -> bool {
+    if !scripting() {
+        return false;
+    }
+    log(format!("checkUndoBuffer {entity:#x}"));
+    true
+}
+
+/// Routes the explosion methods and the undo check to the recorders above while a test is scripting.
+fn install_recorders() {
+    *crate::ztmapview::undo_buffer::live_support::CHECK_UNDO_BUFFER.lock().unwrap() = Some(check_undo_buffer);
     *intercept::EXPLOSION_ANIMATION.lock().unwrap() = Some(explosion_animation);
     *intercept::EXPLOSION_SOUND.lock().unwrap() = Some(explosion_sound);
 }
@@ -148,7 +145,7 @@ pub(crate) fn run_ztbuilding_rubble_live_test(failure_log: &mut Option<std::fs::
     let mut installed = Ok(());
     INSTALLED.call_once(|| {
         installed = unsafe { stubs::init_detours() }.map_err(|e| format!("could not install the rubble stubs: {e:?}"));
-        install_explosion_hooks();
+        install_recorders();
     });
     if let Err(e) = installed.and_then(|()| install_stubs()) {
         return finish_test(test_name, vec![e], failure_log);
@@ -280,7 +277,7 @@ pub(crate) fn run_ztscenery_rubble_live_test(failure_log: &mut Option<std::fs::F
     let mut installed = Ok(());
     INSTALLED.call_once(|| {
         installed = unsafe { stubs::init_detours() }.map_err(|e| format!("could not install the rubble stubs: {e:?}"));
-        install_explosion_hooks();
+        install_recorders();
     });
     if let Err(e) = installed.and_then(|()| install_stubs()) {
         return finish_test(test_name, vec![e], failure_log);

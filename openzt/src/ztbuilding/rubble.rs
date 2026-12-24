@@ -15,7 +15,6 @@ use openzt_detour::{
     generated::{
         bfapp::BUILD_STRING,
         ztbuilding::TURN_TO_RUBBLE,
-        ztmapview::CHECK_UNDO_BUFFER,
         ztrubble::{PLAY_EXPLOSION_ANIMATION, PLAY_EXPLOSION_SOUND},
         ztscenery::TURN_TO_RUBBLE as SCENERY_TURN_TO_RUBBLE,
         ztworldmgr::CREATE_SCENERY,
@@ -237,7 +236,7 @@ impl ZTBuilding {
             virtual_method::<extern "thiscall" fn(u32, u32, u32)>(self.0, slots::SET_IS_REMOVED)(self.0, 1, 0);
             let map_view = crate::bfuimgr::map_view();
             if map_view != 0 {
-                CHECK_UNDO_BUFFER.hooked()(map_view as *const u32, self.0 as *const i32);
+                crate::ztmapview::undo_buffer::check_undo_buffer(map_view, self.0);
             }
         }
 

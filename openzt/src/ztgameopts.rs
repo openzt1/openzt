@@ -11,7 +11,6 @@
 //! vanilla's map.
 
 use openzt_detour::generated::{
-    bfuimgr::{HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
     ztgamemgr::START as ZTGAMEMGR_START,
     ztui_gameopts::START_NEW_GAME,
 };
@@ -106,8 +105,8 @@ pub(crate) unsafe fn start_new_game(scenario_path: *const i8, start_cash: i32) {
     }
 
     // 3. Show busy cursor while resetting INI and starting the game.
-    let ui_mgr = (base + GLOBAL_BFUIMGR_RVA) as *const u32;
-    unsafe { SHOW_BUSY_CURSOR.original()(ui_mgr) };
+    let ui_mgr = base + GLOBAL_BFUIMGR_RVA;
+    crate::bfuimgr::show_busy_cursor(ui_mgr);
 
     // 4. Clear `[user] lastfile=""` in zoo.ini (exact vanilla construction/destruction order).
     let (section_str, key_str, value_str) = clear_lastfile_ini_args();
@@ -143,7 +142,7 @@ pub(crate) unsafe fn start_new_game(scenario_path: *const i8, start_cash: i32) {
     };
     unsafe { update_fn(game_mgr as *const u32, INITIAL_UPDATE_DELTA_MS) };
 
-    unsafe { HIDE_BUSY_CURSOR.original()(ui_mgr) };
+    crate::bfuimgr::hide_busy_cursor(ui_mgr);
 }
 
 #[detour_mod]

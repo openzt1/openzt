@@ -113,6 +113,57 @@ impl MsvcDeque {
         save_to_memory(self.finish() + iterator::CUR, self.finish_word(iterator::FIRST) + count % per_block * element_size);
     }
 
+    /// The last element of a deque of 4-byte values, or `None` when it is empty.
+    pub fn back_word(self) -> Option<u32> {
+        let mut end = self.finish_word(iterator::CUR);
+        if end == self.start_word(iterator::CUR) {
+            return None;
+        }
+        if end == self.finish_word(iterator::FIRST) {
+            let node = self.finish_word(iterator::NODE);
+            end = get_from_memory::<u32>(node - 4).wrapping_add(self.block_bytes);
+        }
+        Some(get_from_memory(end - 4))
+    }
+
+    /// `push_back` of a 4-byte value (`0x0044c80a`, with the in-block case its callers inline).
+    pub fn push_back_word(self, value: u32) {
+        let cur = self.finish_word(iterator::CUR);
+        let store = || {
+            if cur != 0 {
+                save_to_memory(cur, value);
+            }
+        };
+        if cur != self.finish_word(iterator::LAST).wrapping_sub(4) {
+            store();
+            save_to_memory(self.finish() + iterator::CUR, cur.wrapping_add(4));
+            return;
+        }
+        self.reallocate_map(1);
+        let block = unsafe { OPERATOR_NEW.original()(self.block_bytes) } as u32;
+        let node = self.finish_word(iterator::NODE).wrapping_add(4);
+        save_to_memory(node, block);
+        store();
+        self.point_at_node(self.finish(), node);
+        save_to_memory(self.finish() + iterator::CUR, self.finish_word(iterator::FIRST));
+    }
+
+    /// `pop_back()` of a non-empty deque of 4-byte values (`0x005b37ef`, `0x00620605`): an emptied last block goes back to
+    /// `operator_delete`.
+    pub fn pop_back_word(self) {
+        let cur = self.finish_word(iterator::CUR);
+        let block = self.finish_word(iterator::FIRST);
+        if cur != block {
+            save_to_memory(self.finish() + iterator::CUR, cur.wrapping_sub(4));
+            return;
+        }
+        if block != 0 {
+            unsafe { OPERATOR_DELETE.original()(block) };
+        }
+        self.point_at_node(self.finish(), self.finish_word(iterator::NODE).wrapping_sub(4));
+        save_to_memory(self.finish() + iterator::CUR, self.finish_word(iterator::LAST).wrapping_sub(4));
+    }
+
     /// `pop_front()`: `destroy` runs on the front element, and a block left empty goes back to `operator_delete`.
     pub fn pop_front(self, element_size: u32, destroy: impl FnOnce(u32)) {
         let element = self.start_word(iterator::CUR);

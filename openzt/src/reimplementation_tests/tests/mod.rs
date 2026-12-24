@@ -44,6 +44,7 @@ pub(crate) mod bfmap_geometry;
 pub(crate) mod map_writers;
 pub(crate) mod leaf_queries;
 pub(crate) mod ui_leaves;
+pub(crate) mod ui_actions;
 pub(crate) mod app_config;
 pub(crate) mod bfconfigfile_build;
 pub(crate) mod bfconfigfile_load;

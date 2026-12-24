@@ -220,6 +220,7 @@ pub fn init() {
         crate::bfcategory::init();
         crate::bfconfigfile::init();
         crate::bfinifile::init();
+        crate::bfinternat::init();
         crate::std_containers::init();
         crate::std_vectors::init();
         crate::std_sort::init();
@@ -258,6 +259,7 @@ pub fn init() {
         // removeEntity), installed here for the same reason as the blocks above.
         crate::ztaimgr::init();
         crate::ztmapview::tank_placement::init();
+        crate::ztmapview::undo_buffer::init();
 
         // ztawardmgr's own-method detours (ADD_AWARD/GET_AWARD/SAVE/LOAD/START) are deliberately NOT
         // installed here - ZTAWARDMGR_ADD_AWARD_SAVE_LOAD/START/GET_AWARD rely on `.original()` reaching

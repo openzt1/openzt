@@ -23,7 +23,7 @@ use std::ffi::{CStr, c_void};
 use openzt_detour::{
     generated::{
         bfscenariomgr::{ADD_GOAL, CLEAR_GOALS, GET_DEFAULT_EXPANSION_ID, GET_EXPANSION_LOCKED, GET_NAME},
-        bfuimgr::{CONFIRM_DIALOG_0, HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
+        bfuimgr::CONFIRM_DIALOG_0,
         bfworldmgr::{INIT_UNLOCKED_ENTITIES, UNLOCK_ENTITY},
         standalone::{FCLOSE, FOPEN, OPERATOR_DELETE, OPERATOR_NEW},
         uicontrol::SET_ANIMATION,
@@ -180,12 +180,12 @@ fn ui_mgr() -> *const u32 {
     module_address(GLOBAL_BFUIMGR_RVA) as *const u32
 }
 
-unsafe fn show_busy_cursor() {
-    unsafe { SHOW_BUSY_CURSOR.hooked()(ui_mgr()) };
+fn show_busy_cursor() {
+    crate::bfuimgr::show_busy_cursor(ui_mgr() as u32);
 }
 
-unsafe fn hide_busy_cursor() {
-    unsafe { HIDE_BUSY_CURSOR.hooked()(ui_mgr()) };
+fn hide_busy_cursor() {
+    crate::bfuimgr::hide_busy_cursor(ui_mgr() as u32);
 }
 
 unsafe fn call_vanilla_cdecl(address: u32, args: &[u32]) {
@@ -215,13 +215,13 @@ pub(crate) unsafe fn add_cash(amount: f32) {
 /// `ZTScenarioMgr::resumeScenario` (`0x58fb34`): a manager that is not running becomes running and runs `commonSetup` over the
 /// `[resume]` triggers. Answers whether it did.
 pub(crate) unsafe fn resume_scenario(this: u32) -> u32 {
-    unsafe { show_busy_cursor() };
+    show_busy_cursor();
     let was_not_running = get_from_memory::<u32>(this + mgr_offsets::STATE) != 0;
     if was_not_running {
         save_to_memory(this + mgr_offsets::STATE, 0u32);
         unsafe { COMMON_SETUP.hooked()(this as *const u32, pointer_global(names::RESUME) as *const i8, pointer_global(names::RESUME_KEY) as *const i8) };
     }
-    unsafe { hide_busy_cursor() };
+    hide_busy_cursor();
     was_not_running as u32
 }
 
@@ -241,9 +241,9 @@ unsafe fn start_flag(config: u32, key: u32) -> bool {
 /// failure leaves the manager running (its state is already 0 by then) and answers 0.
 pub(crate) unsafe fn begin_scenario(this: u32, cash: i32) -> u32 {
     use mgr_offsets::*;
-    unsafe { show_busy_cursor() };
+    show_busy_cursor();
     if get_from_memory::<u32>(this + STATE) == 0 {
-        unsafe { hide_busy_cursor() };
+        hide_busy_cursor();
         return 0;
     }
     save_to_memory(this + STATE, 0u32);
@@ -251,12 +251,12 @@ pub(crate) unsafe fn begin_scenario(this: u32, cash: i32) -> u32 {
     let mut savegame = 0u32;
     let found = crate::bfconfigfile::get_string(config, pointer_global(names::START), pointer_global(names::SAVEGAME), &raw mut savegame as u32);
     if !found || savegame == 0 {
-        unsafe { hide_busy_cursor() };
+        hide_busy_cursor();
         return 0;
     }
     let file = unsafe { FOPEN.hooked()(savegame, module_address(READ_BINARY_MODE_RVA) as *const i8) };
     if file.is_null() {
-        unsafe { hide_busy_cursor() };
+        hide_busy_cursor();
         return 0;
     }
     if !low_byte_bool(unsafe { LOAD_FILE.hooked()(file as *const u8) }) {

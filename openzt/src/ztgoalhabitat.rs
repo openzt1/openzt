@@ -73,7 +73,6 @@ pub const KEEPER_HABITAT_GOAL_TYPE: i32 = 0x65; // 101
 pub(crate) use openzt_detour::generated::{
     ztgoalhabitatduties::{DESTRUCTOR as DUTIES_DESTRUCTOR, NEED_SHOW as DUTIES_NEED_SHOW, NEED_FOOD as DUTIES_NEED_FOOD},
     ztgoalkeeperhabitat::DESTRUCTOR as KEEPER_DESTRUCTOR,
-    ztui_general::FORMAT_DOUBLE_ARG as UI_FORMAT_DOUBLE_ARG,
 };
 
 /// Shared `ZTGoal*` field offsets (`+0x00..+0x10` are `BFGoal`'s).
@@ -668,14 +667,12 @@ impl KeeperHabitatGoal {
 
         let mut text = PoolString::new();
         if message_id == MSG_CANNOT_ENTER {
-            unsafe {
-                UI_FORMAT_DOUBLE_ARG.hooked()(
-                    text.as_mut_ptr().cast(),
-                    MSG_CANNOT_ENTER,
-                    get_from_memory::<u32>(keeper + KEEPER_NAME_108) as *const i8,
-                    get_from_memory::<u32>(habitat + HABITAT_NAME_154) as *const i8,
-                )
-            };
+            crate::ztui_panels::format_double_arg(
+                text.as_mut_ptr() as u32,
+                MSG_CANNOT_ENTER,
+                get_from_memory::<u32>(keeper + KEEPER_NAME_108),
+                get_from_memory::<u32>(habitat + HABITAT_NAME_154),
+            );
         } else {
             unsafe { ZTHABITATMGR_FORMAT_HABITAT_MESSAGE.hooked()(text.as_mut_ptr(), message_id, habitat as i32) };
         }

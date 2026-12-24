@@ -260,6 +260,125 @@ pub fn init() {
         info!("Error initialising zoo_ztmapview detours: {}", e);
     };
     tank_placement::init();
+    undo_buffer::init();
+}
+
+/// The map view's undo buffer: `ZTMapView::checkUndoBuffer` (`0x004fa68c`) and `ZTUndoBuffer::removeAction`
+/// (`0x004fa670`).
+pub(crate) mod undo_buffer {
+    use openzt_detour::generated::{ztmapview::CHECK_UNDO_BUFFER, ztundobuffer::REMOVE_ACTION};
+    use openzt_detour_macro::detour_mod;
+
+    use crate::{
+        bfuimgr::get_element,
+        globals::get_module_base,
+        util::{get_from_memory, save_to_memory, virtual_method},
+        vanilla_pool, vanilla_string,
+    };
+
+    /// The undo buffer in the map view, and the list of actions in the buffer.
+    const MAPVIEW_UNDO_BUFFER: u32 = 0x374;
+    const BUFFER_ACTIONS: u32 = 0x8;
+    /// An action's list node: its links, kind, entity and vector, and the node's size.
+    const ACTION_PREVIOUS: u32 = 0x4;
+    const ACTION_KIND: u32 = 0x8;
+    const ACTION_ENTITY: u32 = 0xc;
+    const ACTION_VECTOR: u32 = 0x38;
+    const ACTION_VECTOR_CAPACITY: u32 = 0x40;
+    const ACTION_NODE_BYTES: u32 = 0x48;
+    /// The kind of action `checkUndoBuffer` drops for a removed entity.
+    const PLACEMENT_ACTION: u32 = 1;
+    const UNDO_BUTTON_ELEMENT: i32 = 0x433;
+    /// The undo button's description string and the word cleared with it.
+    const BUTTON_TEXT: u32 = 0xc;
+    const BUTTON_WORD: u32 = 0x54;
+    const EMPTY_TEXT_RVA: u32 = 0x0023_8084;
+    const ELEMENT_VT_DISABLE: u32 = 0x6c;
+
+    /// Unlinks the action at `node` and frees its vector and itself.
+    fn erase_action(node: u32) {
+        let next: u32 = get_from_memory(node);
+        let previous: u32 = get_from_memory(node + ACTION_PREVIOUS);
+        save_to_memory(previous, next);
+        save_to_memory(next + ACTION_PREVIOUS, previous);
+        let vector: u32 = get_from_memory(node + ACTION_VECTOR);
+        vanilla_pool::free(vector, get_from_memory::<u32>(node + ACTION_VECTOR_CAPACITY).wrapping_sub(vector));
+        vanilla_pool::free(node, ACTION_NODE_BYTES);
+    }
+
+    /// `ZTUndoBuffer::removeAction`: erases every action of `kind` on `entity`, answering whether there was one.
+    pub(crate) fn remove_action(buffer: u32, kind: u32, entity: u32) -> bool {
+        let actions = buffer + BUFFER_ACTIONS;
+        let mut node: u32 = get_from_memory(get_from_memory::<u32>(actions));
+        let mut removed = false;
+        while node != get_from_memory::<u32>(actions) {
+            let next: u32 = get_from_memory(node);
+            if get_from_memory::<u32>(node + ACTION_KIND) == kind && get_from_memory::<u32>(node + ACTION_ENTITY) == entity {
+                erase_action(node);
+                removed = true;
+            }
+            node = next;
+        }
+        removed
+    }
+
+    /// `ZTMapView::checkUndoBuffer`: forgets the placement of `entity`, and empties and disables the undo button when
+    /// nothing is left to undo.
+    pub(crate) fn check_undo_buffer(map_view: u32, entity: u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        {
+            let intercept = *live_support::CHECK_UNDO_BUFFER.lock().unwrap();
+            if intercept.is_some_and(|intercept| intercept(entity)) {
+                return;
+            }
+        }
+        remove_action(map_view + MAPVIEW_UNDO_BUFFER, PLACEMENT_ACTION, entity);
+        let sentinel: u32 = get_from_memory(map_view + MAPVIEW_UNDO_BUFFER + BUFFER_ACTIONS);
+        if get_from_memory::<u32>(sentinel) != sentinel {
+            return;
+        }
+        let button = get_element(UNDO_BUTTON_ELEMENT);
+        if button == 0 {
+            return;
+        }
+        save_to_memory(button + BUTTON_WORD, 0u32);
+        let empty = get_module_base("zoo.exe") as u32 + EMPTY_TEXT_RVA;
+        let length = vanilla_string::c_string_bytes(empty).len() as u32;
+        vanilla_string::assign_range(button + BUTTON_TEXT, empty, empty + length);
+        let disable: unsafe extern "thiscall" fn(u32) = unsafe { virtual_method(button, ELEMENT_VT_DISABLE) };
+        unsafe { disable(button) };
+    }
+
+    #[detour_mod]
+    mod detours {
+        use super::*;
+
+        #[detour(CHECK_UNDO_BUFFER)]
+        unsafe extern "thiscall" fn check_undo_buffer_detour(this: *const u32, entity: *const i32) {
+            check_undo_buffer(this as u32, entity as u32);
+        }
+
+        #[detour(REMOVE_ACTION)]
+        unsafe extern "thiscall" fn remove_action_detour(this: *const u32, kind: *const i32, entity: *const i32) -> u32 {
+            u32::from(remove_action(this as u32, kind as u32, entity as u32))
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            tracing::error!("Failed to initialise undo buffer detours: {e:?}");
+        }
+    }
+
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) mod live_support {
+        /// Answers `true` to stand in for `checkUndoBuffer`, given the entity.
+        pub(crate) static CHECK_UNDO_BUFFER: std::sync::Mutex<Option<fn(u32) -> bool>> = std::sync::Mutex::new(None);
+
+        pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+            super::detours::status()
+        }
+    }
 }
 
 pub(crate) mod tank_placement {

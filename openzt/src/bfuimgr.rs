@@ -1,10 +1,12 @@
-//! The global `BFUIMgr`'s element lookup and the calls built on it:
+//! The global `BFUIMgr`'s element lookup, its cursor and the calls built on them:
 //!
-//! - `BFUIMgr::getElement` (`0x0040157d`), `enableElement` (`0x00443e3e`) and `disableElement` (`0x004df425`)
+//! - `BFUIMgr::getElement` (`0x0040157d`), `enableElement` (`0x00443e3e`), `disableElement` (`0x004df425`),
+//!   `deselectElement` (`0x00443dd0`) and `setControlForeColor` (`0x0040ee08`)
+//! - `BFUIMgr::setCursor` (`0x00418e81`), `showBusyCursor` (`0x00418f43`) and `hideBusyCursor` (`0x00418f2f`)
 //! - `ZTUI::general::getMapview` (`0x004017e5`) and `getSelectedEntity` (`0x00410f84`)
 
 use openzt_detour::generated::{
-    bfuimgr::{DISABLE_ELEMENT, ENABLE_ELEMENT, GET_ELEMENT_0},
+    bfuimgr::{DESELECT_ELEMENT, DISABLE_ELEMENT, ENABLE_ELEMENT, GET_ELEMENT_0, HIDE_BUSY_CURSOR, SET_CONTROL_FORE_COLOR, SET_CURSOR, SHOW_BUSY_CURSOR},
     ztui_general::{GET_MAPVIEW, GET_SELECTED_ENTITY},
 };
 use openzt_detour_macro::detour_mod;
@@ -12,7 +14,10 @@ use tracing::error;
 
 use crate::{
     globals::get_module_base,
-    util::{get_from_memory, save_to_memory, virtual_method},
+    leaf_queries,
+    msvc_deque::MsvcDeque,
+    ui_leaves,
+    util::{game_import, get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     vanilla_list,
     vanilla_rbtree::{rb_int_map_find, rb_int_map_insert},
 };
@@ -34,6 +39,31 @@ const ELEMENT_FLAG_DISABLED: u32 = 0x2;
 const MAPVIEW_RVA: u32 = 0x0023_8068;
 const MAPVIEW_ELEMENT: i32 = 0x1b58;
 const MAPVIEW_SELECTED_ENTITY: u32 = 0x438;
+/// The cursor last set, the busy and default cursors, and the stack of set cursors (a `deque<HCURSOR>`).
+const CURSOR: u32 = 0x50;
+const BUSY_CURSOR: u32 = 0x54;
+const DEFAULT_CURSOR: u32 = 0x58;
+const CURSOR_STACK: u32 = 0x60;
+const CURSOR_STACK_BLOCK_BYTES: u32 = 0x200;
+/// The graphics manager pointer variable and its byte that leaves the window class cursor alone.
+const GRAPHICS_MGR_RVA: u32 = 0x0023_8050;
+const GRAPHICS_MGR_KEEPS_CLASS_CURSOR: u32 = 0x4;
+/// The game window in the `ZTApp` object.
+const APP_WINDOW: u32 = 0x4c4;
+const GCL_HCURSOR: i32 = -12;
+const SET_CURSOR_IAT_RVA: u32 = 0x0062_d248 - 0x40_0000;
+const SET_CLASS_LONG_IAT_RVA: u32 = 0x0062_d200 - 0x40_0000;
+/// `UIElement`'s "selected" flag and deselect slot.
+const ELEMENT_FLAG_SELECTED: u32 = 0x8;
+const ELEMENT_VT_DESELECT: u32 = 0x54;
+/// The callback manager's `multimap` of action callbacks by element id.
+const ACTION_CALLBACKS_RVA: u32 = 0x0023_91c8;
+/// The slot that says whether an element has a text colour, and that colour (red, green, blue).
+const ELEMENT_VT_HAS_FORE_COLOR: u32 = 0x20;
+const ELEMENT_FORE_COLOR: u32 = 0x345;
+
+type SetCursor = unsafe extern "system" fn(u32) -> u32;
+type SetClassLong = unsafe extern "system" fn(u32, i32, u32) -> u32;
 
 /// The address of the game's `BFUIMgr`.
 pub(crate) fn ui_mgr() -> u32 {
@@ -128,6 +158,68 @@ pub(crate) fn selected_entity() -> u32 {
     }
 }
 
+/// `BFUIMgr::setCursor`: makes `cursor` the current one and stacks it, or with `0` drops the last stacked cursor and
+/// returns to the one below (the default with none). `apply` also sets it as the mouse cursor now.
+pub(crate) fn set_cursor(ui: u32, cursor: u32, apply: bool) {
+    if get_from_memory::<u32>(ui + CURSOR) != cursor {
+        let stack = MsvcDeque::new(ui + CURSOR_STACK, CURSOR_STACK_BLOCK_BYTES);
+        if cursor == 0 {
+            if stack.back_word().is_some() {
+                stack.pop_back_word();
+            }
+            let below = stack.back_word().unwrap_or_else(|| get_from_memory(ui + DEFAULT_CURSOR));
+            save_to_memory(ui + CURSOR, below);
+        } else {
+            save_to_memory(ui + CURSOR, cursor);
+            stack.push_back_word(cursor);
+        }
+        let graphics: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + GRAPHICS_MGR_RVA);
+        if get_from_memory::<u8>(graphics + GRAPHICS_MGR_KEEPS_CLASS_CURSOR) == 0 {
+            let window: u32 = get_from_memory(leaf_queries::app() + APP_WINDOW);
+            unsafe { game_import::<SetClassLong>(SET_CLASS_LONG_IAT_RVA)(window, GCL_HCURSOR, get_from_memory(ui + CURSOR)) };
+        }
+    }
+    if apply {
+        unsafe { game_import::<SetCursor>(SET_CURSOR_IAT_RVA)(get_from_memory(ui + CURSOR)) };
+    }
+}
+
+/// `BFUIMgr::showBusyCursor`.
+pub(crate) fn show_busy_cursor(ui: u32) {
+    set_cursor(ui, get_from_memory(ui + BUSY_CURSOR), true);
+}
+
+/// `BFUIMgr::hideBusyCursor`: drops the busy cursor if it is the current one.
+pub(crate) fn hide_busy_cursor(ui: u32) {
+    if get_from_memory::<u32>(ui + CURSOR) == get_from_memory::<u32>(ui + BUSY_CURSOR) {
+        set_cursor(ui, 0, true);
+    }
+}
+
+/// `BFUIMgr::deselectElement`: deselects the element `id` if it is selected, and runs its action callbacks.
+pub(crate) fn deselect_element(id: i32) {
+    let element = get_element(id);
+    if element != 0 && get_from_memory::<u32>(element + ELEMENT_FLAGS) & ELEMENT_FLAG_SELECTED != 0 {
+        call_element(element, ELEMENT_VT_DESELECT);
+        ui_leaves::do_action(get_module_base("zoo.exe") as u32 + ACTION_CALLBACKS_RVA, id, id);
+    }
+}
+
+/// `BFUIMgr::setControlForeColor`: sets the text colour of the element `id`, if it has one, to the low three bytes of
+/// `color`.
+pub(crate) fn set_control_fore_color(ui: u32, id: i32, color: u32) {
+    let element = element_in(ui, id);
+    if element == 0 {
+        return;
+    }
+    let has_color: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(element, ELEMENT_VT_HAS_FORE_COLOR) };
+    if low_byte_bool(unsafe { has_color(element) }) {
+        for (index, byte) in color.to_le_bytes().into_iter().take(3).enumerate() {
+            save_to_memory(element + ELEMENT_FORE_COLOR + index as u32, byte);
+        }
+    }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -145,6 +237,31 @@ mod detours {
     #[detour(DISABLE_ELEMENT)]
     unsafe extern "stdcall" fn disable_element_detour(id: i32) {
         disable_element(id);
+    }
+
+    #[detour(SET_CURSOR)]
+    unsafe extern "thiscall" fn set_cursor_detour(this: *const u32, cursor: *const u32, apply: bool) {
+        set_cursor(this as u32, cursor as u32, apply);
+    }
+
+    #[detour(SHOW_BUSY_CURSOR)]
+    unsafe extern "thiscall" fn show_busy_cursor_detour(this: *const u32) {
+        show_busy_cursor(this as u32);
+    }
+
+    #[detour(HIDE_BUSY_CURSOR)]
+    unsafe extern "thiscall" fn hide_busy_cursor_detour(this: *const u32) {
+        hide_busy_cursor(this as u32);
+    }
+
+    #[detour(DESELECT_ELEMENT)]
+    unsafe extern "stdcall" fn deselect_element_detour(id: i32) {
+        deselect_element(id);
+    }
+
+    #[detour(SET_CONTROL_FORE_COLOR)]
+    unsafe extern "thiscall" fn set_control_fore_color_detour(this: *const u32, id: i32, color: u32) {
+        set_control_fore_color(this as u32, id, color);
     }
 
     #[detour(GET_MAPVIEW)]

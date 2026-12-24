@@ -22,7 +22,6 @@
 use std::{ffi::c_void, fmt, fmt::Display};
 
 use openzt_detour::generated::{
-    bfuimgr::{HIDE_BUSY_CURSOR, SHOW_BUSY_CURSOR},
     ztadvterrainmgr::{LOAD_TEXTURES, SETUP_RENDER, SET_AUX_IMAGE, SET_GROUND_IMAGE, SET_IMAGE, START, START2D, START_D3D, UPDATE},
 };
 use openzt_detour_macro::detour_mod;
@@ -348,7 +347,7 @@ impl ZTAdvTerrainMgr_raw {
             return;
         }
         if show_busy_cursor {
-            unsafe { SHOW_BUSY_CURSOR.original()(global_bfuimgr()) };
+            crate::bfuimgr::show_busy_cursor(crate::bfuimgr::ui_mgr());
         }
 
         let world = globals().ztworldmgr();
@@ -376,15 +375,9 @@ impl ZTAdvTerrainMgr_raw {
         }
 
         if show_busy_cursor {
-            unsafe { HIDE_BUSY_CURSOR.original()(global_bfuimgr()) };
+            crate::bfuimgr::hide_busy_cursor(crate::bfuimgr::ui_mgr());
         }
     }
-}
-
-/// Vanilla `BFUIMgr` singleton address, for `SHOW_BUSY_CURSOR`/`HIDE_BUSY_CURSOR` - same RVA
-/// (`0x0023_8de0`) `ztthoughtmgr.rs`/`ztresearch.rs`/`ztshowui.rs`/`ztawardmgr.rs` already use.
-fn global_bfuimgr() -> *const u32 {
-    (get_module_base("zoo.exe") as u32 + 0x0023_8de0) as *const u32
 }
 
 /// Splices `node_addr` onto vanilla's own `BfPosNode` freelist head (`DAT_00638008`) - never through

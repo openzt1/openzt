@@ -9,8 +9,18 @@
 //! - `ZTUI::habitatinfo::removeAllHabitats` (`0x005b1244`), `updateInfo` (`0x005b108b`) and `checkName`
 //!   (`0x005b10f4`)
 //! - `ZTUI::showpanel::updateAvailableTrickList` (`0x004522ae`) and `availListSelect` (`0x004743cf`)
+//! - `ZTUI::general::formatDoubleArg` (`0x006069e8`), `deselectBulldozer` (`0x00443b60`), `setTempEntityRotation`
+//!   (`0x004df56d`), `hidePlaques` (`0x0044410c`), `hideMiscPanels` (`0x00443af8`), `hideMultiPanels` (`0x005b1426`) and
+//!   `hideObjectPanels` (`0x005b135b`)
+//! - `ZTUI::infoplaque::hide` (`0x004440d6`), `ZTUI::keeperinfo::hide` (`0x004440f1`) and `ZTUI::main::setMoneyText`
+//!   (`0x0040ee3d`)
 
 use openzt_detour::generated::{
+    bfapp::LOAD_STRING,
+    bflog::FORMAT_LOG_MESSAGE,
+    ztui_general::{DESELECT_BULLDOZER, FORMAT_DOUBLE_ARG, HIDE_MISC_PANELS, HIDE_MULTI_PANELS, HIDE_OBJECT_PANELS, HIDE_PLAQUES, SET_TEMP_ENTITY_ROTATION},
+    ztui_infoplaque::HIDE as INFO_PLAQUE_HIDE,
+    ztui_keeperinfo::HIDE as KEEPER_INFO_HIDE,
     ztui_animalinfo::{SET_ANIMAL_ESCAPED, SET_ANIMAL_VISIBLE, SET_CAN_SELL},
     ztui_expansionselect::{DISABLE_EXPANSION_ID, ENABLE_EXPANSION_ID, GET_ANY_EXPANSIONS_DISABLED, IS_EXPANSION_DISABLED},
     ztui_guestinfo::SET_GUEST_VISIBLE,
@@ -18,17 +28,20 @@ use openzt_detour::generated::{
     ztshowmgr::GET_SHOW_INFO,
     ztui_showpanel::UPDATE_AVAILABLE_TRICK_LIST,
     ztui_habitatinfo::REMOVE_ALL_HABITATS,
-    ztui_main::UNPAUSE_GAME,
+    ztui_main::{SET_MONEY_TEXT, UNPAUSE_GAME},
 };
 use openzt_detour::FunctionDef;
+use std::ffi::c_void;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
-    bfuimgr::{disable_element, enable_element, get_element, selected_entity, set_element_enabled},
+    bfinternat,
+    bfuimgr::{deselect_element, disable_element, enable_element, get_element, map_view, selected_entity, set_control_fore_color, set_element_enabled, ui_mgr},
     globals::get_module_base,
+    leaf_queries,
     ui_leaves::{self, ELEMENT_FLAG_GRAYED},
-    util::{get_from_memory, ref_from_memory, save_to_memory, virtual_method},
+    util::{ftol_low32, get_from_memory, ref_from_memory, save_to_memory, virtual_method},
     vanilla_list, vanilla_string,
     zthabitatmgr::ZTHabitat,
     ztshow::script::{list_construct, list_destroy, show_script_items},
@@ -254,7 +267,7 @@ pub(crate) fn update_habitat_info() {
 }
 
 /// Passes a copy of the string at `text` to the label's `setText` slot, which takes it over.
-fn set_label_text(label: u32, text: u32) {
+pub(crate) fn set_label_text(label: u32, text: u32) {
     let mut copy = [0u32; 3];
     vanilla_string::construct_copy(copy.as_mut_ptr() as u32, text);
     let set_text: unsafe extern "thiscall" fn(u32, u32, u32, u32, u32) = unsafe { virtual_method(label, ELEMENT_VT_SET_TEXT) };
@@ -378,6 +391,127 @@ pub(crate) fn update_available_trick_list(unit_type: u32) {
     list_destroy(tricks_list);
 }
 
+/// The buffers `formatDoubleArg` loads the format string into and formats the message in.
+const FORMAT_BUFFER_RVA: u32 = 0x0025_48d8;
+const MESSAGE_BUFFER_RVA: u32 = 0x0025_46d8;
+/// The CRT's `sprintf`, which `generated.rs` declares without its variable arguments.
+type Sprintf = unsafe extern "C" fn(u32, u32, ...) -> i32;
+/// The bulldozer button.
+const BULLDOZER_ELEMENT: i32 = 0x404;
+/// The map view's rotation of the entity being placed.
+const MAPVIEW_TEMP_ROTATION: u32 = 0x370;
+const INFO_PLAQUE_ELEMENT: i32 = 0x1b;
+const KEEPER_INFO_ELEMENT: i32 = 0x1c;
+const MISC_PANELS: [i32; 3] = [0xe, 0x323, 0x29];
+const MULTI_PANELS: [i32; 4] = [0x10, 0xc, 0x1f, 0x1e];
+const OBJECT_PANELS: [i32; 7] = [8, 3, 4, 10, 0xf, 5, 0x22];
+/// The game manager pointer variable and its cash.
+const GAME_MGR_RVA: u32 = 0x0023_8048;
+const GAME_MGR_CASH: u32 = 0xc;
+/// The money label and its text colours, three bytes each.
+const MONEY_ELEMENT: i32 = 0x3f8;
+const MONEY_COLOR_POSITIVE_RVA: u32 = 0x0023_8fbc;
+const MONEY_COLOR_ZERO_RVA: u32 = 0x0024_3184;
+const MONEY_COLOR_NEGATIVE_RVA: u32 = 0x0024_3618;
+
+/// `ZTUI::general::formatDoubleArg`: constructs the string at `out` over the string `string_id` formatted with the two
+/// arguments. Returns `out`.
+pub(crate) fn format_double_arg(out: u32, string_id: u32, first: u32, second: u32) -> u32 {
+    #[cfg(feature = "reimplementation-tests")]
+    {
+        let intercept = *live_support::FORMAT_DOUBLE_ARG.lock().unwrap();
+        if let Some(intercept) = intercept {
+            intercept(out, string_id, first, second);
+            return out;
+        }
+    }
+    let (format, message) = (base() + FORMAT_BUFFER_RVA, base() + MESSAGE_BUFFER_RVA);
+    unsafe {
+        LOAD_STRING.hooked()(leaf_queries::app() as *const u32, string_id as *const u32, format as *const u8);
+        let sprintf: Sprintf = std::mem::transmute(FORMAT_LOG_MESSAGE.address as usize);
+        sprintf(message, format, first, second);
+    }
+    let length = vanilla_string::c_string_bytes(message).len() as u32;
+    vanilla_string::construct_range(out, message, message + length);
+    out
+}
+
+/// `ZTUI::general::deselectBulldozer`.
+pub(crate) fn deselect_bulldozer() {
+    deselect_element(BULLDOZER_ELEMENT);
+}
+
+/// `ZTUI::general::setTempEntityRotation`.
+pub(crate) fn set_temp_entity_rotation(rotation: u32) {
+    let view = map_view();
+    if view != 0 {
+        save_to_memory(view + MAPVIEW_TEMP_ROTATION, rotation);
+    }
+}
+
+fn hide_by_id(id: i32) {
+    let element = get_element(id);
+    if element != 0 {
+        ui_leaves::hide_element(element);
+    }
+}
+
+/// Hides each of `panels` other than `keep`.
+fn hide_all_but(panels: &[i32], keep: i32) {
+    for &panel in panels.iter().filter(|&&panel| panel != keep) {
+        hide_by_id(panel);
+    }
+}
+
+/// `ZTUI::infoplaque::hide`.
+pub(crate) fn hide_info_plaque() {
+    hide_by_id(INFO_PLAQUE_ELEMENT);
+}
+
+/// `ZTUI::keeperinfo::hide`.
+pub(crate) fn hide_keeper_info() {
+    hide_by_id(KEEPER_INFO_ELEMENT);
+}
+
+/// `ZTUI::general::hidePlaques`: hides the info plaque and the keeper panel, other than the element `keep`.
+pub(crate) fn hide_plaques(keep: i32) {
+    if keep != INFO_PLAQUE_ELEMENT {
+        hide_info_plaque();
+    }
+    if keep != KEEPER_INFO_ELEMENT {
+        hide_keeper_info();
+    }
+}
+
+/// `ZTUI::general::hideMiscPanels`.
+pub(crate) fn hide_misc_panels(keep: i32) {
+    hide_all_but(&MISC_PANELS, keep);
+}
+
+/// `ZTUI::general::hideMultiPanels`.
+pub(crate) fn hide_multi_panels(keep: i32) {
+    hide_all_but(&MULTI_PANELS, keep);
+}
+
+/// `ZTUI::general::hideObjectPanels`.
+pub(crate) fn hide_object_panels(keep: i32) {
+    hide_all_but(&OBJECT_PANELS, keep);
+}
+
+/// `ZTUI::main::setMoneyText`: shows the zoo's cash, truncated to a whole amount, in the colour of its sign.
+pub(crate) fn set_money_text() {
+    let manager: u32 = get_from_memory(base() + GAME_MGR_RVA);
+    let cash = ftol_low32(get_from_memory::<f32>(manager + GAME_MGR_CASH));
+    let color_rva = match cash.signum() {
+        1 => MONEY_COLOR_POSITIVE_RVA,
+        0 => MONEY_COLOR_ZERO_RVA,
+        _ => MONEY_COLOR_NEGATIVE_RVA,
+    };
+    let [red, green, blue]: [u8; 3] = get_from_memory(base() + color_rva);
+    set_control_fore_color(ui_mgr(), MONEY_ELEMENT, u32::from_le_bytes([red, green, blue, 0]));
+    bfinternat::set_money_text(MONEY_ELEMENT, cash, true);
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -447,6 +581,56 @@ mod detours {
         update_available_trick_list(unit_type as u32);
     }
 
+    #[detour(FORMAT_DOUBLE_ARG)]
+    unsafe extern "cdecl" fn format_double_arg_detour(out: *const c_void, string_id: u32, first: *const i8, second: *const i8) -> *const c_void {
+        format_double_arg(out as u32, string_id, first as u32, second as u32) as *const c_void
+    }
+
+    #[detour(DESELECT_BULLDOZER)]
+    unsafe extern "stdcall" fn deselect_bulldozer_detour() {
+        deselect_bulldozer();
+    }
+
+    #[detour(SET_TEMP_ENTITY_ROTATION)]
+    unsafe extern "cdecl" fn set_temp_entity_rotation_detour(rotation: u32) {
+        set_temp_entity_rotation(rotation);
+    }
+
+    #[detour(INFO_PLAQUE_HIDE)]
+    unsafe extern "stdcall" fn hide_info_plaque_detour() {
+        hide_info_plaque();
+    }
+
+    #[detour(KEEPER_INFO_HIDE)]
+    unsafe extern "stdcall" fn hide_keeper_info_detour() {
+        hide_keeper_info();
+    }
+
+    #[detour(HIDE_PLAQUES)]
+    unsafe extern "cdecl" fn hide_plaques_detour(keep: i32) {
+        hide_plaques(keep);
+    }
+
+    #[detour(HIDE_MISC_PANELS)]
+    unsafe extern "cdecl" fn hide_misc_panels_detour(keep: i32) {
+        hide_misc_panels(keep);
+    }
+
+    #[detour(HIDE_MULTI_PANELS)]
+    unsafe extern "cdecl" fn hide_multi_panels_detour(keep: i32) {
+        hide_multi_panels(keep);
+    }
+
+    #[detour(HIDE_OBJECT_PANELS)]
+    unsafe extern "cdecl" fn hide_object_panels_detour(keep: i32) {
+        hide_object_panels(keep);
+    }
+
+    #[detour(SET_MONEY_TEXT)]
+    unsafe extern "stdcall" fn set_money_text_detour() {
+        set_money_text();
+    }
+
     #[detour(UNPAUSE_GAME)]
     unsafe extern "stdcall" fn unpause_game_detour() {
         unpause_game();
@@ -465,6 +649,8 @@ pub(crate) mod live_support {
     pub(crate) static UPDATE_AVAILABLE_TRICK_LIST: std::sync::Mutex<Vec<fn(u32) -> bool>> = std::sync::Mutex::new(Vec::new());
     /// Answers `true` to stand in for `setGuestVisible`.
     pub(crate) static SET_GUEST_VISIBLE: std::sync::Mutex<Option<fn(bool) -> bool>> = std::sync::Mutex::new(None);
+    /// Stands in for `formatDoubleArg`, taking `(out, string id, first, second)`; it must construct the string at `out`.
+    pub(crate) static FORMAT_DOUBLE_ARG: std::sync::Mutex<Option<fn(u32, u32, u32, u32)>> = std::sync::Mutex::new(None);
 
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::detours::status()

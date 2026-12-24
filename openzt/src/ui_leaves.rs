@@ -11,6 +11,7 @@
 //! - `UIRadioSet::selectButton` (`0x004438fb`)
 //! - `BFUIMgr::hidePersistentText` (`0x004b28df`)
 //! - `UIListBox::getItemString` (`0x004f05b2`) and `UIListBoxItem::getString` (`0x004f0571`)
+//! - `UICallbackMgr::doAction` (`0x0041ab24`)
 //!
 //! Every UI element class inherits `enable` and `disable` unchanged (vtable slots `+0x68` and `+0x6c`), so calling them
 //! directly is what vanilla's virtual dispatch does.
@@ -21,7 +22,7 @@ use openzt_detour::{
     generated::{
         bfuimgr::HIDE_PERSISTENT_TEXT,
         uibutton::VALIDATE_SELECTED_BUTTON,
-        uicallbackmgr::{ADD_GLOBAL_TRIGGER, REMOVE_GLOBAL_TRIGGER},
+        uicallbackmgr::{ADD_GLOBAL_TRIGGER, DO_ACTION, REMOVE_GLOBAL_TRIGGER},
         uielement::{DIRTY, DISABLE, ENABLE, SET_FLAG},
         uilistbox::{CLEAR as LIST_BOX_CLEAR, GET_ITEM, GET_ITEM_STRING},
         uiradioset::SELECT_BUTTON,
@@ -38,7 +39,7 @@ use crate::{
     globals::get_module_base,
     util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     vanilla_list,
-    vanilla_rbtree::rb_int_map_find,
+    vanilla_rbtree::{rb_increment, rb_int_map_find, rb_int_multimap_range},
     vanilla_string,
 };
 
@@ -261,6 +262,26 @@ pub(crate) fn remove_global_trigger(callback_mgr: u32, function: u32) {
     vanilla_list::remove_matching(get_from_memory(callback_mgr + CALLBACK_MGR_GLOBAL_TRIGGERS_OFFSET), function);
 }
 
+/// An action callback node's value: whether the callback takes the id rather than the argument, and the callback.
+const ACTION_TAKES_ID: u32 = 0x14;
+const ACTION_FUNCTION: u32 = 0x18;
+
+/// `UICallbackMgr::doAction`: runs every callback registered for `id` in the `multimap` at `callbacks`, in order. Each gets
+/// `id` or `argument`, as its registration says.
+pub(crate) fn do_action(callbacks: u32, id: i32, argument: i32) {
+    // Like vanilla, the range's end is taken before any callback runs and each successor after its callback has.
+    let (mut node, end) = rb_int_multimap_range(callbacks, id);
+    while node != end {
+        let function: u32 = get_from_memory(node + ACTION_FUNCTION);
+        if function != 0 {
+            let value = if get_from_memory::<u8>(node + ACTION_TAKES_ID) == 0 { argument } else { id };
+            let callback: unsafe extern "cdecl" fn(i32) = unsafe { std::mem::transmute(function as usize) };
+            unsafe { callback(value) };
+        }
+        node = rb_increment(node);
+    }
+}
+
 /// The first node from `first` holding `value`, or `last`.
 pub(crate) fn find_list_node(first: u32, last: u32, value: u32) -> u32 {
     let mut node = first;
@@ -439,6 +460,11 @@ mod detours {
     #[detour(GET_ITEM_STRING)]
     unsafe extern "thiscall" fn get_item_string_detour(this: *const u32, index: i32, out: *const u32) -> bool {
         list_box_item_string(this as u32, index, out as u32)
+    }
+
+    #[detour(DO_ACTION)]
+    unsafe extern "stdcall" fn do_action_detour(callbacks: *const i32, id: i32, argument: i32) {
+        do_action(callbacks as u32, id, argument);
     }
 
     #[detour(FIND_LIST4_WITH_RESULT)]

@@ -24,7 +24,6 @@ use openzt_detour::{
         },
     },
 };
-use retour::GenericDetour;
 
 use crate::{
     bfentity::set_bs_override,
@@ -51,7 +50,6 @@ const RVA_TAG_ZTANIMAL: u32 = 0x0023_8690;
 const RVA_TAG_ZTFOOD: u32 = 0x0023_86c0;
 const RVA_TAG_ZTKEEPER: u32 = 0x0023_8760;
 
-use openzt_detour::generated::ztui_general::FORMAT_DOUBLE_ARG as UI_FORMAT_DOUBLE_ARG;
 
 const MAP_W: usize = 4;
 const MAP_H: usize = 4;
@@ -346,16 +344,14 @@ fn hook_add_invalid_tile(_staff: u32, tile: u32) -> bool {
     true
 }
 
-unsafe extern "cdecl" fn detour_format_double_arg(out: *const std::ffi::c_void, id: u32, a: *const i8, b: *const i8) -> *const std::ffi::c_void {
-    let (out, a, b) = (out as *mut u32, a as u32, b as u32);
+fn stub_format_double_arg(out: u32, id: u32, a: u32, b: u32) {
     log(format!("formatDoubleArg({id:#x},{a:#x},{b:#x})"));
     // Place an empty valid vanilla string so Drop/PoolAlloc is happy.
     let s = VanillaString::new("fmt");
     let words = s.release();
-    save_to_memory::<u32>(out as u32, words[0]);
-    save_to_memory::<u32>(out as u32 + 4, words[1]);
-    save_to_memory::<u32>(out as u32 + 8, words[2]);
-    out.cast_const().cast()
+    save_to_memory::<u32>(out, words[0]);
+    save_to_memory::<u32>(out + 4, words[1]);
+    save_to_memory::<u32>(out + 8, words[2]);
 }
 
 // ============================================================================
@@ -366,7 +362,6 @@ struct TestEnv {
     _world_installed: GlobalOverride,
     _game_installed: GlobalOverride,
     _lcg_saved: u32,
-    _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
     world_mgr: FakeObject<class::ZtWorldMgr>,
     world_vt: Box<[u32; 16]>,
     _tiles: Box<[u8; MAP_W * MAP_H * TILE_STRIDE]>,
@@ -418,17 +413,12 @@ impl TestEnv {
         *food_override::GET.lock().unwrap() = Some(hook_get_food_type);
         *food_override::CREATE.lock().unwrap() = Some(hook_food_create);
         *invalid_tile_override::HOOK.lock().unwrap() = Some(hook_add_invalid_tile);
-        let d_format_double = unsafe {
-            let d = GenericDetour::new(UI_FORMAT_DOUBLE_ARG.original(), detour_format_double_arg).unwrap();
-            d.enable().unwrap();
-            d
-        };
+        *crate::ztui_panels::live_support::FORMAT_DOUBLE_ARG.lock().unwrap() = Some(stub_format_double_arg);
 
         Self {
             _world_installed: world_installed,
             _game_installed: game_installed,
             _lcg_saved: lcg_saved,
-            _d_format_double: d_format_double,
             world_mgr,
             world_vt,
             _tiles: tiles,
@@ -457,7 +447,7 @@ impl Drop for TestEnv {
         *food_override::GET.lock().unwrap() = None;
         *food_override::CREATE.lock().unwrap() = None;
         *invalid_tile_override::HOOK.lock().unwrap() = None;
-        let _ = unsafe { self._d_format_double.disable() };
+        *crate::ztui_panels::live_support::FORMAT_DOUBLE_ARG.lock().unwrap() = None;
         *CHANGED_FOOD_VALUE_OVERRIDE.lock().unwrap() = None;
         *set_bs_override::HOOK.lock().unwrap() = None;
         *bfunit_intercept::FACE_TOWARD_TILE.lock().unwrap() = None;

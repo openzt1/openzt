@@ -270,6 +270,15 @@ mod ftol_tests {
     }
 }
 
+/// The function the game's import table holds at `rva`.
+///
+/// # Safety
+/// `F` is a function pointer type matching that import.
+pub unsafe fn game_import<F: Copy>(rva: u32) -> F {
+    let target: u32 = get_from_memory(crate::globals::get_module_base("zoo.exe") as u32 + rva);
+    unsafe { std::mem::transmute_copy(&target) }
+}
+
 #[cfg(target_os = "windows")]
 pub fn save_to_protected_memory<T>(address: u32, value: T) -> anyhow::Result<()> {
     unsafe {

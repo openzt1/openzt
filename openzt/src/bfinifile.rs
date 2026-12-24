@@ -17,7 +17,7 @@ use tracing::error;
 use crate::{
     bfconfigfile::ini_compat::c_sscanf_int,
     globals::get_module_base,
-    util::{get_from_memory, save_to_memory},
+    util::{game_import, get_from_memory, save_to_memory},
     vanilla_string::{self, c_string_bytes, VanillaString},
     zthelicopter::ATEXIT,
 };
@@ -50,15 +50,6 @@ fn address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
 }
 
-/// The function the game's import table holds at `rva`.
-///
-/// # Safety
-/// `F` is a function pointer type matching that import.
-unsafe fn import<F: Copy>(rva: u32) -> F {
-    let target: u32 = get_from_memory(address(rva));
-    unsafe { std::mem::transmute_copy(&target) }
-}
-
 /// `BFIniFile::getFileName` (`0x0041b3f7`): the executable's path with its extension replaced, built on first use.
 /// Building it goes through the scratch buffer.
 pub(crate) fn file_name() -> u32 {
@@ -73,7 +64,7 @@ pub(crate) fn file_name() -> u32 {
     }
     if get_from_memory::<u32>(path) == get_from_memory::<u32>(path + 4) {
         let buffer = address(BUFFER_RVA);
-        unsafe { import::<GetModuleFileName>(GET_MODULE_FILE_NAME_IAT_RVA)(0, buffer, BUFFER_SIZE) };
+        unsafe { game_import::<GetModuleFileName>(GET_MODULE_FILE_NAME_IAT_RVA)(0, buffer, BUFFER_SIZE) };
         let module = c_string_bytes(buffer);
         let length = module.iter().rposition(|&byte| byte == b'.').unwrap_or(module.len()) as u32;
         vanilla_string::assign_range(path, buffer, buffer + length);
@@ -87,12 +78,12 @@ pub(crate) fn file_name() -> u32 {
 fn read_into_buffer(section: u32, key: u32, default: u32) {
     let file = file_name();
     let buffer = address(BUFFER_RVA);
-    unsafe { import::<GetPrivateProfileString>(GET_PRIVATE_PROFILE_STRING_IAT_RVA)(section, key, default, buffer, BUFFER_SIZE, file) };
+    unsafe { game_import::<GetPrivateProfileString>(GET_PRIVATE_PROFILE_STRING_IAT_RVA)(section, key, default, buffer, BUFFER_SIZE, file) };
 }
 
 fn write_setting(section: u32, key: u32, value: u32) {
     let file = file_name();
-    unsafe { import::<WritePrivateProfileString>(WRITE_PRIVATE_PROFILE_STRING_IAT_RVA)(section, key, value, file) };
+    unsafe { game_import::<WritePrivateProfileString>(WRITE_PRIVATE_PROFILE_STRING_IAT_RVA)(section, key, value, file) };
 }
 
 fn write_back(section: u32, key: u32) {

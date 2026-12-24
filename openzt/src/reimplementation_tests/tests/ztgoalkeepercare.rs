@@ -33,7 +33,6 @@ use openzt_detour::{
         },
     },
 };
-use retour::GenericDetour;
 
 use crate::{
     bfentity::set_bs_override,
@@ -61,8 +60,6 @@ const RVA_LCG_STATE: u32 = 0x0023_8060;
 const RVA_TAG_ZTANIMAL: u32 = 0x0023_8690;
 const RVA_TAG_ZTKEEPER: u32 = 0x0023_8760;
 const RVA_HEAL_MORPH_EASTER_EGG: u32 = 0x0024_e83a;
-
-use openzt_detour::generated::ztui_general::FORMAT_DOUBLE_ARG as UI_FORMAT_DOUBLE_ARG;
 
 const MAP_W: usize = 4;
 const MAP_H: usize = 4;
@@ -349,16 +346,14 @@ fn hook_removed_zoo_doo(_game_mgr: u32, ent: u32) {
     log(format!("gamemgr::removedZooDoo(ent_nz={})", ent != 0));
 }
 
-unsafe extern "cdecl" fn detour_format_double_arg(out_str: *const std::ffi::c_void, msg_id: u32, arg1: *const i8, arg2: *const i8) -> *const std::ffi::c_void {
-    let (out_str, arg1, arg2) = (out_str as *mut u32, arg1 as u32, arg2 as u32);
+fn stub_format_double_arg(out_str: u32, msg_id: u32, arg1: u32, arg2: u32) {
     let s1 = if arg1 != 0 { String::from_utf8_lossy(&vanilla_string::c_string_bytes(arg1)).into_owned() } else { String::new() };
     let s2 = if arg2 != 0 { String::from_utf8_lossy(&vanilla_string::c_string_bytes(arg2)).into_owned() } else { String::new() };
     log(format!("ui::formatDoubleArg(0x{msg_id:x}, {s1:?}, {s2:?})"));
     let built = VanillaString::new(&format!("msg_{msg_id:x}_{s1}_{s2}")).release();
-    save_to_memory::<u32>(out_str as u32, built[0]);
-    save_to_memory::<u32>(out_str as u32 + 4, built[1]);
-    save_to_memory::<u32>(out_str as u32 + 8, built[2]);
-    out_str.cast_const().cast()
+    save_to_memory::<u32>(out_str, built[0]);
+    save_to_memory::<u32>(out_str + 4, built[1]);
+    save_to_memory::<u32>(out_str + 8, built[2]);
 }
 
 // ---- RAII test environment ----
@@ -368,7 +363,6 @@ struct TestEnv {
     _game_installed: GlobalOverride,
     lcg_saved: u32,
     easter_egg_saved: u8,
-    _d_format_double: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
     world_mgr: FakeObject<class::ZtWorldMgr>,
     _world_vt: Box<[u32; 16]>,
     tiles: Box<[u8; MAP_W * MAP_H * TILE_STRIDE]>,
@@ -418,18 +412,13 @@ impl TestEnv {
 
         *invalid_tile_override::HOOK.lock().unwrap() = Some(hook_add_invalid_tile);
         *REMOVED_ZOO_DOO.lock().unwrap() = Some(hook_removed_zoo_doo);
-        let d_format_double = unsafe {
-            let d = GenericDetour::new(UI_FORMAT_DOUBLE_ARG.original(), detour_format_double_arg).unwrap();
-            d.enable().unwrap();
-            d
-        };
+        *crate::ztui_panels::live_support::FORMAT_DOUBLE_ARG.lock().unwrap() = Some(stub_format_double_arg);
 
         Self {
             _world_installed: world_installed,
             _game_installed: game_installed,
             lcg_saved,
             easter_egg_saved,
-            _d_format_double: d_format_double,
             world_mgr,
             _world_vt: world_vt,
             tiles,
@@ -464,6 +453,7 @@ impl Drop for TestEnv {
         *ztanimal_intercept::SET_MAX_HEALTH.lock().unwrap() = None;
         *ztgoaltankupkeep_intercept::ADD_INVALID_ENTITY.lock().unwrap() = None;
         *invalid_tile_override::HOOK.lock().unwrap() = None;
+        *crate::ztui_panels::live_support::FORMAT_DOUBLE_ARG.lock().unwrap() = None;
         save_to_memory::<u32>(base() + RVA_LCG_STATE, self.lcg_saved);
         save_to_memory::<u8>(base() + RVA_HEAL_MORPH_EASTER_EGG, self.easter_egg_saved);
         *state() = None;

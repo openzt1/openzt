@@ -59,7 +59,7 @@ use openzt_detour::generated::{
     standalone::{DEALLOCATE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE},
     ztui_main::{
         SET_ANIMAL_RATING as ZTUI_MAIN_SET_ANIMAL_RATING, SET_DATE_TEXT as ZTUI_MAIN_SET_DATE_TEXT, SET_GUEST_RATING as ZTUI_MAIN_SET_GUEST_RATING,
-        SET_MONEY_TEXT as ZTUI_MAIN_SET_MONEY_TEXT, SET_ZOO_RATING as ZTUI_MAIN_SET_ZOO_RATING,
+        SET_ZOO_RATING as ZTUI_MAIN_SET_ZOO_RATING,
     },
 };
 use tracing::info;
@@ -280,14 +280,14 @@ impl ZTGameMgr {
     /// method's own signature either; the detour wrapper below supplies/discards it.
     pub fn subtract_cash(&self, amount: f32) {
         write_live!(self, cash, self.cash - amount);
-        unsafe { ZTUI_MAIN_SET_MONEY_TEXT.original()() };
+        crate::ztui_panels::set_money_text();
     }
 
     /// Ports `ZTGameMgr::addCash` (`ZTGameMgr_addCash.c`): adds `amount` to the budget,
     /// then refreshes the on-screen money display (`ZTUI::main::setMoneyText`).
     pub fn add_cash(&self, amount: f32) {
         write_live!(self, cash, self.cash + amount);
-        unsafe { ZTUI_MAIN_SET_MONEY_TEXT.original()() };
+        crate::ztui_panels::set_money_text();
     }
 
     /// Ports `ZTGameMgr::getDate` (`ZTGameMgr_getDate.c`/`.asm`): converts `date` to a
@@ -650,7 +650,7 @@ impl ZTGameMgr {
             unsafe { ZTUI_MAIN_SET_GUEST_RATING.original()(guest_rating) };
 
             unsafe { ZTUI_MAIN_SET_ZOO_RATING.original()(zoostatus.zoo_rating_current) };
-            unsafe { ZTUI_MAIN_SET_MONEY_TEXT.original()() };
+            crate::ztui_panels::set_money_text();
             unsafe { ZTUI_MAIN_SET_DATE_TEXT.original()() };
         }
 

@@ -80,7 +80,6 @@ use openzt_detour::generated::{
     ztgoalreturnfromshow::DESTRUCTOR as RETURN_FROM_SHOW_DESTRUCTOR,
     ztgoalconductshow::DESTRUCTOR as CONDUCT_SHOW_DESTRUCTOR,
     ztgoaltrickfood::DESTRUCTOR as TRICK_FOOD_DESTRUCTOR,
-    ztui_general::FORMAT_DOUBLE_ARG,
 };
 
 /// Shared `ZTGoal*` field offsets (`+0x00..+0x10` are `BFGoal`'s).
@@ -248,7 +247,7 @@ fn display_portal_failure_message(animal: u32, target_hab: u32, msg_id: u32) {
     let animal_name = get_from_memory::<u32>(animal + ENTITY_NAME_CSTR_108) as *const u8;
     let hab_name = get_from_memory::<u32>(target_hab + HABITAT_NAME_CSTR_154) as *const u8;
     let mut msg = VanillaString::rvo_target();
-    unsafe { FORMAT_DOUBLE_ARG.hooked()(std::ptr::from_mut(&mut msg).cast(), msg_id, animal_name.cast(), hab_name.cast()) };
+    crate::ztui_panels::format_double_arg(std::ptr::from_mut(&mut msg) as u32, msg_id, animal_name as u32, hab_name as u32);
     let bfuimgr = base() + RVA_GLOBAL_BFUIMGR;
     unsafe {
         BFUIMGR_DISPLAY_MESSAGE_1.hooked()(

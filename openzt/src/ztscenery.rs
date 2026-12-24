@@ -33,7 +33,6 @@ use openzt_detour::{
         bfmap::REMOVE_ENTITY as MAP_REMOVE_ENTITY,
         standalone::LISTABLE_OBJECT,
         ztcheat::RENAME_ENTITY,
-        ztmapview::CHECK_UNDO_BUFFER,
         ztrubble::{PLAY_EXPLOSION_ANIMATION, PLAY_EXPLOSION_SOUND},
         ztfood::CHANGED_FOOD_VALUE,
         zthabitat::GET_NUM_ANIMALS_0,
@@ -827,7 +826,7 @@ pub(crate) unsafe fn turn_to_rubble(this: u32) {
         set_is_removed(this, 1, 0);
         let map_view = crate::bfuimgr::map_view();
         if map_view != 0 {
-            CHECK_UNDO_BUFFER.hooked()(map_view as *const u32, this as *const i32);
+            crate::ztmapview::undo_buffer::check_undo_buffer(map_view, this);
         }
         let Some(map) = world_map().filter(|_| entity_type != 0 && world != 0) else { return };
 

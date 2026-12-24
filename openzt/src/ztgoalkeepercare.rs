@@ -87,7 +87,6 @@ pub(crate) use openzt_detour::generated::{
     ztgoalcleandirt::DESTRUCTOR as CLEAN_DIRT_DESTRUCTOR,
     ztgoalcleaningdirt::DESTRUCTOR as CLEANING_DIRT_DESTRUCTOR,
 };
-use openzt_detour::generated::ztui_general::FORMAT_DOUBLE_ARG as UI_FORMAT_DOUBLE_ARG;
 
 /// Shared `ZTGoal*` field offsets (`+0x00..+0x10` are `BFGoal`'s).
 pub mod goal_offsets {
@@ -182,11 +181,11 @@ fn animal_type_has_sick_bs(animal: u32) -> bool {
 }
 
 fn display_cannot_reach_message(keeper: u32, target: u32) {
-    let msg = VanillaString::rvo_target();
+    let mut msg = VanillaString::rvo_target();
     let keeper_name = get_from_memory::<u32>(keeper + ENTITY_NAME_108);
     let target_name = get_from_memory::<u32>(target + ENTITY_NAME_108);
     unsafe {
-        UI_FORMAT_DOUBLE_ARG.hooked()(msg.as_ptr().cast(), MSG_CANNOT_REACH, keeper_name as *const i8, target_name as *const i8);
+        crate::ztui_panels::format_double_arg(std::ptr::from_mut(&mut msg) as u32, MSG_CANNOT_REACH, keeper_name, target_name);
         BFUIMGR_DISPLAY_MESSAGE_1.hooked()(
             (base() + RVA_GLOBAL_BFUIMGR) as *const u32,
             msg.as_ptr() as *const i32,

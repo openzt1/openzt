@@ -35,7 +35,7 @@ use openzt_detour::{
     gxmixer::{CLEAR_ALL as GXMIXER_CLEAR_ALL, UPDATE as GXMIXER_UPDATE},
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     ztfence::{CLOSE_GATE as ZTFENCE_CLOSE_GATE, OPEN_GATE as ZTFENCE_OPEN_GATE},
-    ztmapview::{CHECK_UNDO_BUFFER, PREPARE_TO_DELETE_ENTITY},
+    ztmapview::PREPARE_TO_DELETE_ENTITY,
     ztthoughtmgr::REMOVE_THOUGHTS_BY_OBJECT,
     ztworldmgr::GET_NEED_INDEX,
     ztunit::{
@@ -924,7 +924,7 @@ impl ZTUnit {
         let map_view = crate::bfuimgr::map_view();
         if map_view != 0 {
             unsafe {
-                CHECK_UNDO_BUFFER.hooked()(map_view as *const u32, self.0 as *const i32);
+                crate::ztmapview::undo_buffer::check_undo_buffer(map_view, self.0);
                 PREPARE_TO_DELETE_ENTITY.hooked()(map_view as *const u32, self.0 as *const u32);
             }
         }

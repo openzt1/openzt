@@ -20,7 +20,6 @@ use openzt_detour::generated::{
         CONSTRUCTOR as KEEPER_CONSTRUCTOR, DECIDE as KEEPER_DECIDE, GET_NEEDIEST_HABITAT as KEEPER_GET_NEEDIEST_HABITAT,
     },
 };
-use retour::GenericDetour;
 
 use crate::{
     bfgoal::{goal_slots, BFGOAL_VTABLE_RVA},
@@ -31,7 +30,7 @@ use crate::{
     ztgoalhabitat::{
         goal_offsets, live_support, DUTIES_DESTRUCTOR, DUTIES_GOAL_SIZE, DUTIES_GOAL_TYPE, DUTIES_NEED_FOOD,
         DUTIES_NEED_SHOW, DUTIES_VTABLE_RVA, KEEPER_DESTRUCTOR, KEEPER_HABITAT_GOAL_SIZE, KEEPER_HABITAT_GOAL_TYPE,
-        KEEPER_HABITAT_VTABLE_RVA, UI_FORMAT_DOUBLE_ARG,
+        KEEPER_HABITAT_VTABLE_RVA,
     },
     zthabitatmgr::intercept as habitat_intercept,
 };
@@ -232,8 +231,8 @@ unsafe extern "thiscall" fn stub_goal_reached(_this: u32) -> u32 {
 }
 
 /// Answers with an empty string on the vanilla pool, which the caller frees.
-unsafe extern "cdecl" fn stub_format_double_arg(out: *const std::ffi::c_void, id: u32, first: *const i8, second: *const i8) -> *const std::ffi::c_void {
-    let (out, first, second) = (out as *mut u32, first as u32, second as u32);
+fn stub_format_double_arg(out: u32, id: u32, first: u32, second: u32) {
+    let out = out as *mut u32;
     log(format!("formatDoubleArg({id:#x},{first:#x},{second:#x})"));
     unsafe {
         crate::vanilla_string::construct_buffer(out as u32, 1);
@@ -243,7 +242,6 @@ unsafe extern "cdecl" fn stub_format_double_arg(out: *const std::ffi::c_void, id
             *out.add(1) = begin;
         }
     }
-    out.cast_const().cast()
 }
 
 fn addr<T>(value: &T) -> u32 {
@@ -271,7 +269,6 @@ struct Fixture {
     targets: Box<[[u32; 5]; 2]>,
     /// `{next, prev, value}`: the keeper's assigned habitat list sentinel and one node per habitat.
     assigned: Box<[[u32; 3]; HABITATS + 1]>,
-    d_format: GenericDetour<unsafe extern "cdecl" fn(*const std::ffi::c_void, u32, *const i8, *const i8) -> *const std::ffi::c_void>,
 }
 
 impl Fixture {
@@ -301,11 +298,7 @@ impl Fixture {
             goal_vt[(slot / 4) as usize] = f as u32;
         }
 
-        let d_format = unsafe {
-            let d = GenericDetour::new(UI_FORMAT_DOUBLE_ARG.original(), stub_format_double_arg as _).unwrap();
-            d.enable().unwrap();
-            d
-        };
+        *crate::ztui_panels::live_support::FORMAT_DOUBLE_ARG.lock().unwrap() = Some(stub_format_double_arg);
         *habitat_intercept::HABITAT_CALL.lock().unwrap() = Some(habitat_call);
         *habitat_intercept::GET_GATE_TILE_IN.lock().unwrap() = Some(gate_in);
         *habitat_intercept::GET_GATE_TILE_OUT.lock().unwrap() = Some(gate_out);
@@ -332,7 +325,6 @@ impl Fixture {
             ai_mgr: FakeObject::<class::ZtAiMgr>::new(),
             targets: Box::new([[0; 5]; 2]),
             assigned: Box::new([[0; 3]; HABITATS + 1]),
-            d_format,
         };
         fixture._installed = vec![
             GlobalOverride::install(global::ZT_WORLD_MGR, &fixture.world),
@@ -519,7 +511,7 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let _ = unsafe { self.d_format.disable() };
+        *crate::ztui_panels::live_support::FORMAT_DOUBLE_ARG.lock().unwrap() = None;
         *habitat_intercept::HABITAT_CALL.lock().unwrap() = None;
         *habitat_intercept::GET_GATE_TILE_IN.lock().unwrap() = None;
         *habitat_intercept::GET_GATE_TILE_OUT.lock().unwrap() = None;

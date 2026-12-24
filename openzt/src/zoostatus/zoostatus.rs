@@ -28,7 +28,7 @@ use std::{ffi::{c_void, CStr}, mem};
 
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
-    bfinternat::{GET_MONEY_TEXT_0, SET_MONEY_TEXT_1},
+    bfinternat::SET_MONEY_TEXT_1,
     bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     standalone::{DEALLOCATE, GET_OLD_DATE, WRITE_BYTES_TO_FILE},
     zoostatus::FINANCE_CHECKS,
@@ -433,13 +433,9 @@ fn load_localized_string(id: u32) -> String {
     unsafe { CStr::from_ptr(buffer.as_ptr() as *const i8) }.to_string_lossy().into_owned()
 }
 
-/// Real vanilla `bfinternat::getMoneyText` - the same localized currency formatting vanilla's own
-/// `fGrantDonation` uses for the donation-amount text, via the RVO convention (see
-/// [`VanillaString::rvo_target`]).
+/// The localized currency text of a whole `amount`, ungrouped, as `fGrantDonation` shows it.
 fn format_money_text(amount: u32) -> String {
-    let out = VanillaString::rvo_target();
-    unsafe { GET_MONEY_TEXT_0.original()(out.as_ptr(), amount, 0) };
-    out.as_str().into_owned()
+    crate::bfinternat::money_text(amount as i32, false).as_str().into_owned()
 }
 
 /// Real vanilla `BFUIMgr::displayMessage` (the `std::string`-message overload,

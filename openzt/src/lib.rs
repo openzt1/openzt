@@ -83,6 +83,8 @@ mod bfentitytype;
 mod bfconfigfile;
 /// bfinifile module reimplements BFIniFile, the reader and writer of the game's zoo.ini settings.
 mod bfinifile;
+/// bfinternat module reimplements vanilla's currency text functions.
+mod bfinternat;
 /// bfcategory module reimplements the vanilla BFCategory id-to-value map.
 mod bfcategory;
 
@@ -533,6 +535,7 @@ mod zoo_init {
             bfcategory::init();
             bfconfigfile::init();
             bfinifile::init();
+            bfinternat::init();
             std_containers::init();
             std_vectors::init();
             std_sort::init();

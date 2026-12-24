@@ -1,5 +1,5 @@
 use std::{
-    ffi::{c_char, CStr, CString},
+    ffi::{c_char, CStr},
     fmt,
     mem::size_of,
 };
@@ -7,10 +7,6 @@ use std::{
 use num_enum::TryFromPrimitive;
 use openzt_detour::generated::{
     bfuimgr, standalone, uicontrol, ztresearchbranch, ztresearchcategory, ztresearchprogram, ztui_expansionselect, ztui_zoostatus,
-};
-use windows::{
-    core::{PCSTR, PSTR},
-    Win32::Globalization::{GetCurrencyFormatA, CURRENCYFMTA},
 };
 
 use super::config::research_config_reimplementation;
@@ -1442,7 +1438,7 @@ fn global_bfuimgr() -> *const u32 {
 /// `DAT_0063b942+2`, both confirmed by reading the installed `zoo.exe`'s `.data` section directly: raw
 /// `u16`s `2`/`6` respectively), each added to the shared dialog id `45000` also passed to
 /// `confirmDialog` directly. Fixed data-section literals (not runtime/locale-dependent like
-/// `get_money_text`'s `CURRENCYFMTA` fields, which are read live), so hardcoded rather than read live.
+/// `get_money_text`'s `CURRENCYFMTA`, which is read live), so hardcoded rather than read live.
 const RESEARCH_DIALOG_ICON_ELEMENT_ID: i32 = 45000 + 2;
 const RESEARCH_DIALOG_LABEL_ELEMENT_ID: i32 = 45000 + 6;
 const RESEARCH_DIALOG_ID: i32 = 45000;
@@ -1487,55 +1483,10 @@ fn show_research_dialog(icon: Option<*const u32>, label_present: bool) {
 /// `funding_text` displays as a *daily* cost.
 const MONTHLY_TO_DAILY_COST_SCALE: f32 = 1.0 / 30.0;
 
-/// Reimplementation of the specific `bfinternat::getMoneyText` overload `ZTResearchBranch::getFundingText`
-/// calls - confirmed against the installed `zoo.exe`'s real machine code (not just the decompile) at
-/// address `0x0040eca1`: formats `value` with a plain `%d` (a whole-dollar amount, no cents - unlike
-/// the sibling overload at `0x004ef4d4`, which takes a float and formats with `%.2f`), then hands that
-/// numeral string to `GetCurrencyFormatA`. `getFundingText` always passes `useGrouping = false` for this
-/// call, which - per the same disassembly - temporarily forces `CURRENCYFMTA::Grouping` to `0` around
-/// the call (confirmed live: the real output has no thousands separator). Every other `CURRENCYFMTA`
-/// field, including `NumDigits` (confirmed live to be `0` in the running game, not the `2` the *other*
-/// overload's decompile forces - the two must not be confused), plus the locale id, is read live from
-/// the exact fixed globals vanilla itself reads/mutates around this same call site
-/// (`DAT_0063806c`/`lpFormat_0063b3a8`), rather than hardcoded from the static image, so this matches
-/// whatever the running game's own locale-init code has set them to.
-///
-/// `pub(crate)`: also used by `ztmarketing::ZTMarketing::funding_text`, which calls the same
-/// `bfinternat::getMoneyText` overload with a different pre-scale on `cost` (none, vs.
-/// `MONTHLY_TO_DAILY_COST_SCALE` here).
+/// The localized currency text of a whole `value`, ungrouped, as `ZTResearchBranch::getFundingText` and
+/// `ZTMarketing`'s funding text show it.
 pub(crate) fn get_money_text(value: i32) -> String {
-    let base = get_module_base("zoo.exe") as u32;
-    let num_digits = get_from_memory::<u32>(base + 0x0023_b3a8);
-    let leading_zero = get_from_memory::<u32>(base + 0x0023_b3ac);
-    let decimal_sep = get_from_memory::<u32>(base + 0x0023_b3b4);
-    let thousand_sep = get_from_memory::<u32>(base + 0x0023_b3b8);
-    let negative_order = get_from_memory::<u32>(base + 0x0023_b3bc);
-    let positive_order = get_from_memory::<u32>(base + 0x0023_b3c0);
-    let currency_symbol = get_from_memory::<u32>(base + 0x0023_b3c4);
-    let locale = get_from_memory::<u32>(base + 0x0023_806c);
-
-    let format = CURRENCYFMTA {
-        NumDigits: num_digits,
-        LeadingZero: leading_zero,
-        Grouping: 0,
-        lpDecimalSep: PSTR(decimal_sep as *mut u8),
-        lpThousandSep: PSTR(thousand_sep as *mut u8),
-        NegativeOrder: negative_order,
-        PositiveOrder: positive_order,
-        lpCurrencySymbol: PSTR(currency_symbol as *mut u8),
-    };
-
-    let Ok(value_cstr) = CString::new(value.to_string()) else {
-        return String::new();
-    };
-    let mut buffer = [0u8; 0x200];
-    let written = unsafe {
-        GetCurrencyFormatA(locale, 0, PCSTR(value_cstr.as_ptr() as *const u8), Some(&format as *const CURRENCYFMTA), Some(&mut buffer))
-    };
-    if written <= 0 {
-        return String::new();
-    }
-    crate::encoding_utils::decode_game_text(&buffer[..(written as usize - 1)])
+    crate::encoding_utils::decode_game_text(&crate::bfinternat::money_text(value, false).bytes())
 }
 
 impl fmt::Display for ZTResearchBranch {

@@ -516,6 +516,22 @@ fn rb_lower_bound_int(container: u32, key: i32) -> u32 {
     candidate
 }
 
+/// The nodes of a `multimap` keyed by signed `int` at `container` that hold `key`: the first one and the node after the
+/// last, which are equal when there is none.
+pub fn rb_int_multimap_range(container: u32, key: i32) -> (u32, u32) {
+    let mut end: u32 = get_from_memory(container);
+    let mut node = rb_parent(end);
+    while node != 0 {
+        if key < rb_key(node) as i32 {
+            end = node;
+            node = rb_left(node);
+        } else {
+            node = rb_right(node);
+        }
+    }
+    (rb_lower_bound_int(container, key), end)
+}
+
 /// The node of a map keyed by signed `int` at `container` whose key equals `key`, or `None` when absent.
 pub fn rb_int_map_find(container: u32, key: i32) -> Option<u32> {
     let head: u32 = get_from_memory(container);
