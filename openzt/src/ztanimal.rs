@@ -21,7 +21,6 @@ use crate::util::{function_at, virtual_method};
 use std::{ffi::c_void, mem::transmute};
 
 use openzt_detour::generated::{
-    bftile::HAS_UNIT as BFTILE_HAS_UNIT,
     bfentity::{CLEAR_BS as BFENTITY_CLEAR_BS, CLEAR_QUEUE as BFENTITY_CLEAR_QUEUE, GET_TILE, UPDATE as BFENTITY_UPDATE},
     ztscenery::SET_AMOUNT_FOOD_UNITS_DELTA,
     zoostatus::ANIMAL_ESCAPED as ZOOSTATUS_ANIMAL_ESCAPED,
@@ -32,7 +31,6 @@ use openzt_detour::generated::{
         TREE_ERASE_RANGE_0X4FE4AF as TREE_ERASE_RANGE, TREE_INSERT_UNIQUE_0X453BCC as TREE_INSERT_UNIQUE,
     },
     ztui_multianimal::{ADD_ENTITY as MULTIANIMAL_ADD_ENTITY, REMOVE_ENTITY as MULTIANIMAL_REMOVE_ENTITY},
-    bftile::IS_CLEAR_FOR_WALK_BY as BFTILE_IS_CLEAR_FOR_WALK_BY,
     ztui_animalinfo::SET_ANIMAL_DYING as ANIMALINFO_SET_ANIMAL_DYING,
     ztscenery::SET_NAME as ZTSCENERY_SET_NAME,
     zthabitat::GET_GATE_TILE_IN,
@@ -5620,7 +5618,7 @@ impl ZTAnimal {
     /// habitat as the unit's own (vtable `+0x248`), in the zoo, and fit the unit's terrain mode: a tile flagged `0x8` is
     /// refused unless `flag` is set; a swimmer (`+0xbc`) may use water tiles in mode `1`; a land animal needs dry,
     /// unflagged ground in mode `0`; an underwater unit (`+0x16c`) may use flagged tiles in mode `2`. The tile must
-    /// also be clear for the unit to walk by and pass the unnamed `0x427360` test.
+    /// also be clear for the unit to walk by and hold no unit ([`crate::bftile::has_unit`]).
     pub fn tile_filter(self, tile: u32, flag: bool) -> bool {
         let this = self.0;
         let own = self.own_tile();
@@ -5647,10 +5645,10 @@ impl ZTAnimal {
         if !mode_allows {
             return false;
         }
-        if !unsafe { BFTILE_IS_CLEAR_FOR_WALK_BY.original()(tile as *const u32, this as *const u32) } {
+        if !crate::bftile::is_clear_for_walk_by(tile, this) {
             return false;
         }
-        !unsafe { BFTILE_HAS_UNIT.original()(tile as *const u32, 0, 0, 0, 0) }
+        !crate::bftile::has_unit(tile, [0; 4])
     }
 
     /// Walks the unit to `destination` through a freshly stopped unit: `ZTUnit::stopEverything(1, 1, 1)`, vtable `+0x1a8`

@@ -19,10 +19,12 @@
 //! the same answers. `getNearestDirection` and `distanceCartesian` run on the x87 stack at the precision the FPU is set
 //! to, as vanilla does.
 //!
-//! The map's own writers and coordinate queries are here too: [`selection`], [`world_to_grid`], [`world_to_virtual`],
-//! [`height_above_terrain`], [`set_height_above_terrain`], the overlay list, the shadow set (a `std::set<BFEntity*>` at
-//! `+0x68`), [`add_edge`], [`remove_edge`], [`save_tile_terrain`], [`clear_tile_terrain`], the three neighbour vectors
-//! ([`write_neighbors`], [`write_all_neighbors`], [`write_position_neighbors`]) and the direction vector
+//! The map's own writers and coordinate queries are here too: [`selection`], [`selection_for_drawing`],
+//! [`tile_in_selection`], [`world_to_grid`], [`world_to_tile_ptr`], [`world_to_tile_offset`], [`subtile_quadrant`],
+//! [`world_to_virtual`], its inverse over the terrain [`virtual_to_world`], [`height_above_terrain`], [`set_height_above_terrain`], the overlay list, the shadow set (a `std::set<BFEntity*>` at
+//! `+0x68`), [`add_edge`], [`remove_edge`], [`save_tile_terrain`], [`clear_tile_terrain`], the four neighbour vectors
+//! ([`write_neighbors`], [`write_all_neighbors`], [`write_position_neighbors`],
+//! [`write_all_position_neighbors`]) and the direction vector
 //! ([`proper_directions`], [`write_proper_directions`]).
 //!
 //! ## Tile layout read here
@@ -49,7 +51,7 @@ use openzt_detour::{
             ADD_EDGE, ADD_OVERLAY, ADD_SHADOW, ARE_NEIGHBORS, CLEAR_TILE_TERRAIN, DISTANCE_CARTESIAN, DISTANCE_CARTESIAN_SQUARED, GET_ALL_NEIGHBORS, GET_COLLISION, GET_DIRECTION_0,
             GET_DIRECTION_1, GET_HEIGHT_ABOVE_TERRAIN, GET_NEAREST_DIRECTION_0, GET_NEAREST_DIRECTION_1, GET_NEIGHBORS_0, GET_NEIGHBORS_1, GET_NEIGHBOR_0, GET_PROPER_DIRECTION, GET_SELECTION, GET_TILE_AT,
             GET_TURNING_DIRECTION, IS_CLOSE_DIRECTION, REMOVE_EDGE, REMOVE_OVERLAY, REMOVE_SHADOW, SAVE_TILE_TERRAIN, SET_HEIGHT_ABOVE_TERRAIN, VALIDATE, VALIDATE_NOT_BLOCKED, WORLD_TO_TILE,
-            WORLD_TO_VIRTUAL,
+            WORLD_TO_VIRTUAL, GET_SELECTION_FOR_DRAWING, GET_SUBTILE_QUADRANT, TILE_IN_SELECTION, WORLD_TO_TILE_OFFSET, WORLD_TO_TILE_PTR,
         },
         bftile::{GET_CORNER_ELEVATION, IS_GENTLY_SLOPED},
         bfunit::GET_PATH_COST,
@@ -64,7 +66,7 @@ use crate::{
     bftile,
     bfunit::truncated_sqrt,
     globals::get_module_base,
-    util::{get_from_memory, low_byte_bool, position_in_tile_xy, save_to_memory, virtual_method, world_to_tile},
+    util::{get_from_memory, low_byte_bool, position_in_tile, position_in_tile_xy, save_to_memory, virtual_method, world_to_tile},
     vanilla_list,
     vanilla_rbtree::{rb_map_insert_words, rb_set_erase, rb_set_insert, rb_tree_clear},
     vanilla_vector::construct_words,
@@ -75,11 +77,19 @@ use crate::{
 /// vanilla caller reads and the `void` `generated.rs` entry does not say.
 pub(crate) const GET_NEIGHBOR_WITH_RESULT: FunctionDef<unsafe extern "stdcall" fn(*mut i32, *const i32, u32, i32) -> *mut i32> = FunctionDef::new(0x0044_048b);
 
+/// `BFMap::virtualToWorld` (`0x004441ab`). It answers its output pointer in `EAX`, which its vanilla callers read and
+/// the `void` `generated.rs` entry does not say.
+pub(crate) const VIRTUAL_TO_WORLD_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut i32, *const i32) -> *mut i32> = FunctionDef::new(0x0044_41ab);
+
+/// `BFMap::getAllNeighbors(position, dz)` (`0x00420e06`). Its `generated.rs` entry is missing a parameter.
+pub(crate) const GET_ALL_POSITION_NEIGHBORS: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const i32, i32) -> *mut u32> = FunctionDef::new(0x0042_0e06);
+
 const MAP_ZOOM: u32 = 0xc;
 const MAP_ROTATION: u32 = 0x10;
 const MAP_SELECTION_LEFT: u32 = 0x1c;
 const MAP_SELECTION_TOP: u32 = 0x20;
 const MAP_SELECTION_RIGHT: u32 = 0x24;
+const MAP_SELECTION_BOTTOM: u32 = 0x28;
 /// `map`s of `0x2c`-byte nodes holding changed tile terrain, and the `list` kept beside the first.
 const MAP_SAVED_TERRAIN: u32 = 0x3c;
 const MAP_SAVED_TERRAIN_LIST: u32 = 0x48;
@@ -546,6 +556,132 @@ pub(crate) fn selection(map: u32) -> (i32, i32, u32) {
     (left.wrapping_add(half), get_from_memory::<i32>(map + MAP_SELECTION_TOP).wrapping_add(half), size as u32)
 }
 
+/// `BFMap::getSelectionForDrawing` (`0x00432e32`): the selection's first tile `(x, y)` and its width.
+pub(crate) fn selection_for_drawing(map: u32) -> (i32, i32, i32) {
+    let left: i32 = get_from_memory(map + MAP_SELECTION_LEFT);
+    (left, get_from_memory(map + MAP_SELECTION_TOP), get_from_memory::<i32>(map + MAP_SELECTION_RIGHT).wrapping_sub(left))
+}
+
+/// `BFMap::tileInSelection` (`0x0045e3c0`): whether `tile` lies in the selection rectangle, whose right and bottom edges
+/// are exclusive. False for a null tile.
+pub(crate) fn tile_in_selection(map: u32, tile: u32) -> bool {
+    if tile == 0 {
+        return false;
+    }
+    let [x, y] = tile_xy(tile);
+    let bound = |offset| get_from_memory::<i32>(map + offset);
+    x >= bound(MAP_SELECTION_LEFT) && x < bound(MAP_SELECTION_RIGHT) && y >= bound(MAP_SELECTION_TOP) && y < bound(MAP_SELECTION_BOTTOM)
+}
+
+/// `BFMap::getSubtileQuadrant` (`0x0042ee07`): the quadrant of its tile a world `(x, y)` falls in, as the diagonal
+/// direction `1`, `3`, `5` or `7` of that corner.
+pub(crate) fn subtile_quadrant(x: i32, y: i32) -> i32 {
+    match (position_in_tile_xy(x) > 32, position_in_tile_xy(y) > 32) {
+        (true, false) => 1,
+        (true, true) => 3,
+        (false, true) => 5,
+        (false, false) => 7,
+    }
+}
+
+/// `BFMap::worldToTilePtr` (`0x00612a0a`): the tile under a world position, or `0` off the map.
+pub(crate) fn world_to_tile_ptr(map: u32, position: [i32; 3]) -> u32 {
+    tile_at(map, world_to_tile(position[0]), world_to_tile(position[1]))
+}
+
+/// `BFMap::worldToTileOffset` (`0x00612a60`): a world position reduced to the position inside its tile.
+pub(crate) fn world_to_tile_offset([x, y, z]: [i32; 3]) -> [i32; 3] {
+    position_in_tile(x, y, z)
+}
+
+/// The world `(x, y)` that screen position `(x, y)` shows at ground level, for a view whose rotation has the given cosine
+/// and sine. Runs on the x87 stack at the precision the FPU is set to, truncating as vanilla does.
+fn ground_under(x: i32, y: i32, cos: f32, sin: f32) -> [i32; 2] {
+    let twice_y = y.wrapping_add(y);
+    let diamond = [x.wrapping_sub(twice_y).wrapping_shl(4), twice_y.wrapping_add(x).wrapping_shl(4)];
+    let factors = [0.0625f32, cos, sin];
+    let mut world = [0i64; 2];
+    unsafe {
+        std::arch::asm!(
+            "fild dword ptr [{diamond}]",
+            "fmul dword ptr [{factors}]",
+            "fild dword ptr [{diamond} + 4]",
+            "fmul dword ptr [{factors}]",
+            "fld dword ptr [{factors} + 4]",
+            "fmul st(0), st(2)",
+            "fld dword ptr [{factors} + 8]",
+            "fmul st(0), st(2)",
+            "fsubp st(1), st(0)",
+            "fisttp qword ptr [{world}]",
+            "fld dword ptr [{factors} + 8]",
+            "fmul st(0), st(2)",
+            "fld dword ptr [{factors} + 4]",
+            "fmul st(0), st(2)",
+            "faddp st(1), st(0)",
+            "fisttp qword ptr [{world} + 8]",
+            "fstp st(0)",
+            "fstp st(0)",
+            diamond = in(reg) diamond.as_ptr(),
+            factors = in(reg) factors.as_ptr(),
+            world = in(reg) world.as_mut_ptr(),
+            out("st(0)") _, out("st(1)") _, out("st(2)") _, out("st(3)") _,
+            out("st(4)") _, out("st(5)") _, out("st(6)") _, out("st(7)") _,
+            options(nostack),
+        );
+    }
+    world.map(|value| value as i32)
+}
+
+/// The height of `tile`'s ground at the place inside a tile that the world `(x, y)` has.
+fn ground_height_at(tile: u32, [x, y]: [i32; 2]) -> i32 {
+    let local = IVec3::new(position_in_tile_xy(x), position_in_tile_xy(y), 0);
+    let slope = get_from_memory::<BFTile>(tile as *const BFTile).get_local_elevation(local);
+    get_from_memory::<i32>(tile + TILE_HEIGHT).wrapping_shl(4).wrapping_add(slope)
+}
+
+/// `BFMap::virtualToWorld` (`0x004441ab`): the world position a screen position shows. It tries ground heights from `192`
+/// down to `-192` in steps of `4` and keeps the point whose own ground is closest to the height tried, stopping within
+/// `4`. Off the map every time, it answers the ground level point at height `0`.
+pub(crate) fn virtual_to_world(map: u32, position: [i32; 3]) -> [i32; 3] {
+    let (cos, sin): (f32, f32) = match get_from_memory::<u32>(map + MAP_ROTATION).wrapping_neg() & 3 {
+        0 => (1.0, 0.0),
+        1 => (0.0, 1.0),
+        2 => (-1.0, 0.0),
+        _ => (0.0, -1.0),
+    };
+    let zoom: i32 = get_from_memory(map + MAP_ZOOM);
+    let [x, y] = [position[0], position[1]].map(|value| {
+        if zoom < -1 {
+            zoom.wrapping_mul(value).wrapping_neg()
+        } else if zoom > 1 {
+            value / zoom
+        } else {
+            value
+        }
+    });
+
+    let mut best = ground_under(x, y, cos, sin);
+    let mut best_z = 0;
+    let mut best_difference = i32::MAX;
+    for height in (-0xc0..=0xc0).rev().step_by(4) {
+        let point = ground_under(x, y.wrapping_add(height), cos, sin);
+        let tile = tile_at(map, world_to_tile(point[0]), world_to_tile(point[1]));
+        if tile != 0 {
+            let difference = ground_height_at(tile, point).wrapping_sub(height).wrapping_abs();
+            if difference < best_difference {
+                // Vanilla takes the height at the previous best point's place in this tile.
+                best_z = ground_height_at(tile, best);
+                best = point;
+                best_difference = difference;
+            }
+        }
+        if best_difference <= 4 {
+            break;
+        }
+    }
+    [best[0], best[1], best_z]
+}
+
 /// `BFMap::worldToTile` (`0x0040fa48`): the grid position of a world position. `x` and `y` truncate towards zero (`64` to
 /// a tile), the height rounds down (`16` to a level).
 pub(crate) fn world_to_grid(position: [i32; 3]) -> GridPos {
@@ -623,6 +759,13 @@ pub(crate) fn write_all_neighbors(map: u32, out: u32, tile: u32) {
 /// north, east, south and west of `position`, each `dz` higher, on the map or not.
 pub(crate) fn write_position_neighbors(out: u32, position: GridPos, dz: i32) {
     let positions = [0, 2, 4, 6].map(|direction| neighbor(position, direction, dz).map(|part| part as u32));
+    construct_words(out, positions.as_flattened());
+}
+
+/// `BFMap::getAllNeighbors(position, dz)` (`0x00420e06`): [`write_position_neighbors`] for all eight directions,
+/// clockwise from north.
+pub(crate) fn write_all_position_neighbors(out: u32, position: GridPos, dz: i32) {
+    let positions: [[u32; 3]; 8] = std::array::from_fn(|direction| neighbor(position, direction, dz).map(|part| part as u32));
     construct_words(out, positions.as_flattened());
 }
 
@@ -763,6 +906,47 @@ mod map_detours {
         save_to_memory(size as u32, selected_size);
         save_to_memory(x as u32, selected_x);
         save_to_memory(y as u32, selected_y);
+    }
+
+    #[detour(GET_SELECTION_FOR_DRAWING)]
+    unsafe extern "thiscall" fn get_selection_for_drawing_detour(this: *const u32, x: *const i32, y: *const i32, size: *const i32) {
+        let (left, top, width) = selection_for_drawing(this as u32);
+        save_to_memory(size as u32, width);
+        save_to_memory(x as u32, left);
+        save_to_memory(y as u32, top);
+    }
+
+    #[detour(TILE_IN_SELECTION)]
+    unsafe extern "thiscall" fn tile_in_selection_detour(this: *const u32, tile: *const u32) -> i32 {
+        i32::from(tile_in_selection(this as u32, tile as u32))
+    }
+
+    #[detour(GET_SUBTILE_QUADRANT)]
+    unsafe extern "stdcall" fn get_subtile_quadrant_detour(position: *const u32) -> i32 {
+        subtile_quadrant(get_from_memory(position as u32), get_from_memory(position as u32 + 4))
+    }
+
+    #[detour(WORLD_TO_TILE_PTR)]
+    unsafe extern "thiscall" fn world_to_tile_ptr_detour(this: *const u32, position: *const IVec3) -> *const u32 {
+        world_to_tile_ptr(this as u32, read_position(position.cast())) as *const u32
+    }
+
+    #[detour(WORLD_TO_TILE_OFFSET)]
+    unsafe extern "thiscall" fn world_to_tile_offset_detour(_this: *const u32, out: *const IVec3, position: *const IVec3) -> *const IVec3 {
+        save_to_memory(out as u32, world_to_tile_offset(read_position(position.cast())));
+        out
+    }
+
+    #[detour(VIRTUAL_TO_WORLD_WITH_RESULT)]
+    unsafe extern "thiscall" fn virtual_to_world_detour(this: *const u32, out: *mut i32, position: *const i32) -> *mut i32 {
+        save_to_memory(out as u32, virtual_to_world(this as u32, read_position(position)));
+        out
+    }
+
+    #[detour(GET_ALL_POSITION_NEIGHBORS)]
+    unsafe extern "thiscall" fn get_all_position_neighbors_detour(_this: *const u32, out: *mut u32, position: *const i32, dz: i32) -> *mut u32 {
+        write_all_position_neighbors(out as u32, read_position(position), dz);
+        out
     }
 
     #[detour(WORLD_TO_TILE)]
@@ -970,5 +1154,26 @@ pub(crate) mod live_support {
         let mut status = super::detours::status();
         status.extend(super::map_detours::status());
         status
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subtile_quadrants_split_after_the_middle_of_the_tile() {
+        assert_eq!(subtile_quadrant(0, 0), 7);
+        assert_eq!(subtile_quadrant(32, 32), 7);
+        assert_eq!(subtile_quadrant(32, 33), 5);
+        assert_eq!(subtile_quadrant(33, 32), 1);
+        assert_eq!(subtile_quadrant(33, 33), 3);
+        assert_eq!(subtile_quadrant(64 + 40, 64 + 10), 1);
+    }
+
+    #[test]
+    fn ground_under_inverts_the_isometric_projection() {
+        assert_eq!(ground_under(64, 0, 1.0, 0.0), [64, 64]);
+        assert_eq!(ground_under(64, 0, 0.0, 1.0), [-64, 64]);
     }
 }

@@ -156,9 +156,6 @@ const GOAL_NO_HABITAT: u32 = 1;
 const SLOT_GOAL_SET: u32 = 0x1d8;
 const SLOT_SET_TARGET_TILE: u32 = 0x2d8;
 const SLOT_FIND_PREDATOR: u32 = 0x2fc;
-/// Vtable slot dispatched on a tile's entities by `tileFilter`'s open-slot test.
-const SLOT_TILE_ENTITY_BLOCKS: u32 = 0xb4;
-
 /// `BFCogGoal::setID`'s trailing argument (`DAT_00639360`) as an RVA.
 const COG_GOAL_ARG_RVA: u32 = 0x0023_9360;
 /// `ZTHabitatMgr`'s habitat pointer array: begin and end.
@@ -556,15 +553,6 @@ impl ZTGuide {
         true
     }
 
-    /// Whether any of a tile's four entity slots (`+0x4`..`+0x10`) is empty or holds an entity whose vtable `+0xb4`
-    /// answers true (`BFTile::meth_0x43f578`, `0x0043f578`).
-    fn tile_slot_open(tile: u32) -> bool {
-        (1..=4u32).any(|slot| {
-            let entity: u32 = get_from_memory(tile + slot * 4);
-            entity == 0 || call_slot_0(entity, SLOT_TILE_ENTITY_BLOCKS) & 0xff != 0
-        })
-    }
-
     /// `ZTGuide::tileFilter` (`0x0061b639`): whether `tile` is in the zoo and either carries the `0x8` flag (byte
     /// `+0x83`) or, with `flag` set, the guide's own tile lacks it, and has an open entity slot.
     pub fn tile_filter(self, tile: u32, flag: bool) -> bool {
@@ -574,7 +562,7 @@ impl ZTGuide {
         }
         let passes = (flag && get_from_memory::<u8>(own_tile + tile_offsets::FLAGS_83) & 0x8 == 0)
             || get_from_memory::<u8>(tile + tile_offsets::FLAGS_83) & 0x8 != 0;
-        passes && Self::tile_slot_open(tile)
+        passes && crate::bftile::is_clear_for_walk(tile)
     }
 
     /// `ZTGuide::getTerrainCost` (`0x0058cfd6`): the pathfinder's cost of stepping onto `tile`. The unit's own tile

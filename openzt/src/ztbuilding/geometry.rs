@@ -22,7 +22,6 @@ use openzt_detour::{
     generated::{
         bfentity::{GET_GRID_POS, GET_INSIDE_POS},
         bfmap::{MOVE_ENTITY},
-        bftile::{IS_CLEAR_FOR_WALK_BY},
         poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
         ztbuilding::{
             EXIT_VIA_EXIT, FIND_NEAREST_OPEN_SLOT, GET_SLOT_DRAW_LOC, GET_SLOT_ENTRANCES, GET_SLOT_EXIT, GET_SLOT_FACING,
@@ -264,7 +263,7 @@ impl ZTBuilding {
         let tile = map_tile(world_to_tile(position[0]), world_to_tile(position[1]));
         if tile == 0
             || !crate::bftile::is_in_zoo(tile, false)
-            || !unsafe { IS_CLEAR_FOR_WALK_BY.original()(tile as *const u32, unit as *const u32) }
+            || !crate::bftile::is_clear_for_walk_by(tile, unit)
         {
             return false;
         }

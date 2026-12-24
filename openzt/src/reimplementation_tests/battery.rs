@@ -638,6 +638,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFMAP_GEOMETRY_LIVE", run: tests::bfmap_geometry::run_bfmap_geometry_live_test },
             RegisteredTest { name: "MAP_WRITERS_FIXTURE", run: tests::map_writers::run_map_writers_fixture_test },
             RegisteredTest { name: "MAP_WRITERS_LIVE", run: tests::map_writers::run_map_writers_live_test },
+            RegisteredTest { name: "MAP_QUERIES_FIXTURE", run: tests::map_queries::run_map_queries_fixture_test },
+            RegisteredTest { name: "MAP_QUERIES_LIVE", run: tests::map_queries::run_map_queries_live_test },
             RegisteredTest { name: "LEAF_QUERIES_LIVE", run: tests::leaf_queries::run_leaf_queries_live_test },
             RegisteredTest { name: "SOUND_LIVE", run: tests::sound::run_sound_live_test },
             RegisteredTest { name: "ZTCHEAT_TYPE_SETTERS_LIVE", run: tests::ztcheat::run_ztcheat_type_setters_live_test },

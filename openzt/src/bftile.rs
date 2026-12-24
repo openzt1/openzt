@@ -1,16 +1,17 @@
-//! `BFTile`'s writers and the two screen-rectangle helpers its edge code uses.
+//! `BFTile`'s queries and writers, and the two screen-rectangle helpers its edge code uses.
 //!
-//! ## Tile layout written here
-//! `+0x00` the unit list's sentinel, `+0x14..+0x24` one fence per even direction (N, E, S, W), `+0x24..+0x34` the
-//! screen rectangle `[x0, y0, x1, y1]` the tile's edges cover, `+0x83` bit `0x40` set inside the zoo, `+0x85` bit
-//! `0x1` set when the tile needs redrawing.
+//! ## Tile layout used here
+//! `+0x00` the unit list's sentinel, `+0x04..+0x14` four occupant slots (two rows of two), `+0x14..+0x24` one fence per
+//! even direction (N, E, S, W), `+0x24..+0x34` the screen rectangle `[x0, y0, x1, y1]` the tile's edges cover, `+0x83`
+//! bits `0x3` water, `0x8` path and `0x40` inside the zoo, `+0x85` bit `0x1` set when the tile needs redrawing, `+0x86`
+//! non-zero on a tile whose shape may change.
 //!
 //! ## Differences from vanilla
 //! Vanilla faults on a null tile, a null fence or unit, or before the world exists; the port does nothing for those.
 
 use openzt_detour::{
     generated::{
-        bftile::{ADD_EDGE, ADD_UNIT, IS_IN_ZOO, REMOVE_EDGE, REMOVE_UNIT},
+        bftile::{ADD_EDGE, ADD_UNIT, CAN_CHANGE_SHAPE, GET_MAX_ELEVATION, GET_MIN_ELEVATION, HAS_UNIT, IS_CLEAR_FOR_WALK, IS_CLEAR_FOR_WALK_BY, IS_IN_ZOO, REMOVE_EDGE, REMOVE_UNIT},
         standalone::{EXPAND_RECT, SCALE_RECT},
     },
     FunctionDef,
@@ -19,16 +20,29 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
-    bfentity::{geometry::world_manager, APP, APP_GUARD, APP_GUARD_INIT},
-    util::{get_from_memory, save_to_memory},
+    bfentity::{
+        geometry::{footprint_of, world_manager},
+        APP, APP_GUARD, APP_GUARD_INIT,
+    },
+    bfmap::corner_elevation,
+    util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     vanilla_list,
 };
 
+const TILE_OCCUPANTS: u32 = 0x04;
 const TILE_FENCES: u32 = 0x14;
 const TILE_SCREEN_RECT: u32 = 0x24;
 const TILE_TERRAIN_FLAGS: u32 = 0x83;
+const TILE_WATER_BITS: u8 = 0x3;
+const TILE_PATH_BIT: u8 = 0x8;
 const TILE_IN_ZOO_BIT: u8 = 0x40;
 const TILE_DIRTY_FLAGS: u32 = 0x85;
+const TILE_SHAPE_CHANGEABLE: u32 = 0x86;
+/// Entity vtable slots: the screen rectangle of a unit, and whether an occupant may be walked through, asked of nobody
+/// in particular or of one unit.
+const SLOT_GET_SCREEN_RECT: u32 = 0x24;
+const SLOT_IS_WALKABLE: u32 = 0xb4;
+const SLOT_IS_WALKABLE_BY: u32 = 0xb8;
 /// `ZTApp`'s developer-mode byte.
 const APP_DEV_MODE: u32 = 0x442;
 /// The zoom level of the map embedded in the world manager.
@@ -62,6 +76,101 @@ pub(crate) fn is_in_zoo(tile: u32, allow_dev_mode: bool) -> bool {
         save_to_memory(APP_GUARD, APP_GUARD_INIT);
     }
     get_from_memory::<u8>(APP + APP_DEV_MODE) != 0
+}
+
+/// `BFTile::canChangeElevation` (`0x0045d92d`). It answers `isInZoo`'s `AL`, which every vanilla caller reads and the
+/// `void` `generated.rs` entry does not say.
+pub(crate) const CAN_CHANGE_ELEVATION_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = FunctionDef::new(0x0045_d92d);
+
+fn occupant(tile: u32, slot: u32) -> u32 {
+    get_from_memory(tile + TILE_OCCUPANTS + slot * 4)
+}
+
+/// Whether any occupant slot is empty or holds an entity `walkable` accepts, asking the slots in order until one does.
+fn has_open_slot(tile: u32, walkable: impl Fn(u32) -> u32) -> bool {
+    tile != 0
+        && (0..4).any(|slot| {
+            let entity = occupant(tile, slot);
+            entity == 0 || low_byte_bool(walkable(entity))
+        })
+}
+
+/// `BFTile::isClearForWalk` (`0x0043f578`): whether any of the tile's four occupant slots is empty or holds an entity
+/// that may be walked through (`+0xb4`).
+pub(crate) fn is_clear_for_walk(tile: u32) -> bool {
+    has_open_slot(tile, |entity| unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(entity, SLOT_IS_WALKABLE)(entity) })
+}
+
+/// `BFTile::isClearForWalkBy` (`0x004404d9`): [`is_clear_for_walk`] as `unit` sees it (`+0xb8`).
+pub(crate) fn is_clear_for_walk_by(tile: u32, unit: u32) -> bool {
+    has_open_slot(tile, |entity| unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(entity, SLOT_IS_WALKABLE_BY)(entity, unit) })
+}
+
+/// Win32 `IsRectEmpty` on an `[x0, y0, x1, y1]` rectangle.
+fn is_rect_empty([left, top, right, bottom]: [i32; 4]) -> bool {
+    right <= left || bottom <= top
+}
+
+/// Whether Win32 `IntersectRect` finds an overlap between two rectangles.
+fn rects_intersect(first: [i32; 4], second: [i32; 4]) -> bool {
+    first[0].max(second[0]) < first[2].min(second[2]) && first[1].max(second[1]) < first[3].min(second[3])
+}
+
+/// `BFTile::hasUnit(rect)` (`0x00427360`): for an empty `rect`, whether the tile lists any unit; otherwise whether the
+/// screen rectangle of any listed unit meets it. A path tile listing exactly one unit answers false either way.
+pub(crate) fn has_unit(tile: u32, rect: [i32; 4]) -> bool {
+    if tile == 0 {
+        return false;
+    }
+    let units: u32 = get_from_memory(tile);
+    if vanilla_list::nodes(units).count() == 1 && get_from_memory::<u8>(tile + TILE_TERRAIN_FLAGS) & TILE_PATH_BIT != 0 {
+        return false;
+    }
+    if is_rect_empty(rect) {
+        return vanilla_list::nodes(units).next().is_some();
+    }
+    vanilla_list::nodes(units).any(|node| {
+        let unit = vanilla_list::value(node);
+        let mut buffer = [0i32; 4];
+        let bounds = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, *mut i32) -> *const i32>(unit, SLOT_GET_SCREEN_RECT)(unit, buffer.as_mut_ptr()) };
+        rects_intersect(get_from_memory(bounds as u32), rect)
+    })
+}
+
+/// `BFTile::canChangeElevation` (`0x0045d92d`): whether the tile is in the zoo, or developer mode is on.
+pub(crate) fn can_change_elevation(tile: u32) -> bool {
+    is_in_zoo(tile, true)
+}
+
+/// `BFTile::canChangeShape` (`0x0045e028`): a changeable, dry tile in the zoo (or in developer mode) whose occupants all
+/// have a one by one footprint.
+pub(crate) fn can_change_shape(tile: u32) -> bool {
+    if tile == 0 {
+        return false;
+    }
+    let in_zoo = is_in_zoo(tile, true);
+    if get_from_memory::<u8>(tile + TILE_SHAPE_CHANGEABLE) == 0 || get_from_memory::<u8>(tile + TILE_TERRAIN_FLAGS) & TILE_WATER_BITS != 0 {
+        return false;
+    }
+    in_zoo
+        && (0..4).all(|slot| {
+            let entity = occupant(tile, slot);
+            entity == 0 || matches!(unsafe { footprint_of(entity) }, [1, 1, _])
+        })
+}
+
+fn corner_elevations(tile: u32) -> [i32; 4] {
+    [1, 3, 5, 7].map(|corner| corner_elevation(tile, corner))
+}
+
+/// `BFTile::getMaxElevation` (`0x0045d8b5`): the highest of the tile's four corners.
+pub(crate) fn max_elevation(tile: u32) -> i32 {
+    corner_elevations(tile).into_iter().fold(i32::MIN, i32::max)
+}
+
+/// `BFTile::getMinElevation` (`0x00492d80`): the lowest of the tile's four corners.
+pub(crate) fn min_elevation(tile: u32) -> i32 {
+    corner_elevations(tile).into_iter().fold(i32::MAX, i32::min)
 }
 
 /// The fence slot of an even `direction`, computed as vanilla does (no range check), or `None` for an odd one.
@@ -194,6 +303,41 @@ pub(crate) fn expand_rect(rect: u32, image: u32, zoom: i32) {
 mod detours {
     use super::*;
 
+    #[detour(IS_CLEAR_FOR_WALK)]
+    unsafe extern "thiscall" fn is_clear_for_walk_detour(this: *const u32) -> bool {
+        is_clear_for_walk(this as u32)
+    }
+
+    #[detour(IS_CLEAR_FOR_WALK_BY)]
+    unsafe extern "thiscall" fn is_clear_for_walk_by_detour(this: *const u32, unit: *const u32) -> bool {
+        is_clear_for_walk_by(this as u32, unit as u32)
+    }
+
+    #[detour(HAS_UNIT)]
+    unsafe extern "thiscall" fn has_unit_detour(this: *const u32, left: i32, top: i32, right: i32, bottom: i32) -> bool {
+        has_unit(this as u32, [left, top, right, bottom])
+    }
+
+    #[detour(CAN_CHANGE_ELEVATION_WITH_RESULT)]
+    unsafe extern "thiscall" fn can_change_elevation_detour(this: *const u32) -> bool {
+        can_change_elevation(this as u32)
+    }
+
+    #[detour(CAN_CHANGE_SHAPE)]
+    unsafe extern "thiscall" fn can_change_shape_detour(this: *const u32) -> u32 {
+        u32::from(can_change_shape(this as u32))
+    }
+
+    #[detour(GET_MAX_ELEVATION)]
+    unsafe extern "thiscall" fn get_max_elevation_detour(this: *const u32) -> i32 {
+        max_elevation(this as u32)
+    }
+
+    #[detour(GET_MIN_ELEVATION)]
+    unsafe extern "thiscall" fn get_min_elevation_detour(this: *const u32) -> i32 {
+        min_elevation(this as u32)
+    }
+
     #[detour(IS_IN_ZOO)]
     unsafe extern "thiscall" fn is_in_zoo_detour(this: *const u32, allow_dev_mode: i8) -> u32 {
         u32::from(is_in_zoo(this as u32, allow_dev_mode != 0))
@@ -253,6 +397,14 @@ pub(crate) mod live_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rectangles_meet_only_with_a_shared_area() {
+        assert!(is_rect_empty([0, 0, 0, 5]) && is_rect_empty([0, 5, 5, 5]) && !is_rect_empty([0, 0, 1, 1]));
+        assert!(rects_intersect([0, 0, 10, 10], [9, 9, 20, 20]));
+        assert!(!rects_intersect([0, 0, 10, 10], [10, 0, 20, 10]));
+        assert!(!rects_intersect([0, 0, 10, 10], [5, 5, 5, 8]));
+    }
 
     #[test]
     fn zoom_scales_outside_minus_one_to_one() {

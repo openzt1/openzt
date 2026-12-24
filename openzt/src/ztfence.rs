@@ -41,7 +41,6 @@ use openzt_detour::{
     generated::{
         bfentitytype::FIND_ANIM,
         bfmap::TILE_TO_WORLD,
-        bftile::{IS_CLEAR_FOR_WALK_BY},
         standalone::{FIX_FENCE_ON_TILE, IS_ZOO_GATE, IS_ZOO_WALL, OPERATOR_DELETE, OPERATOR_NEW},
         zthabitat::GET_GATE as HABITAT_GET_GATE,
         zthabitatmgr::{FENCE_PLACED, FENCE_REMOVED, RECALCULATE_DETERIORATION, REPLACE_GATE},
@@ -57,6 +56,7 @@ use tracing::error;
 
 use crate::bfmap;
 use crate::{
+    bftile::{is_clear_for_walk, is_clear_for_walk_by},
     bfentity::{
         geometry::{get_tile, tile_at, world_map},
         orientation, ENTITY_TYPE, POSITION, ROTATION,
@@ -98,7 +98,6 @@ const VTABLE_ADD_TO_MAP: u32 = 0x74;
 const VTABLE_REMOVE_FROM_MAP: u32 = 0x78;
 const VTABLE_VALIDATE_POSITION: u32 = 0x84;
 const VTABLE_SET_STOP_AT_END: u32 = 0xdc;
-const ENTITY_VTABLE_IS_WALKABLE: u32 = 0xb4;
 
 const EVENT_FENCE_WORN: u32 = 0x2731;
 const EVENT_FENCE_BROKEN: u32 = 0x2732;
@@ -106,8 +105,6 @@ const EVENT_TAG: u32 = 0x4d;
 
 const TILE_X: u32 = 0x34;
 const TILE_Y: u32 = 0x38;
-/// A tile's four slots (words `1..=4`) that hold entities; `isClearForWalk` asks each one `isWalkable`.
-const TILE_SLOTS: [u32; 4] = [0x4, 0x8, 0xc, 0x10];
 /// The tile's corner heights, two bits each, one per rotation.
 const TILE_CORNERS: u32 = 0x81;
 
@@ -135,8 +132,6 @@ const SOUND_SLOT_PLAY: u32 = 0x24;
 const SOUND_SLOT_SET_VOLUME: u32 = 0x40;
 const SOUND_SLOT_SET_ATTENUATION: u32 = 0x48;
 const SOUND_MANAGER_RVA: u32 = 0x0023_80a8;
-
-/// `ZTFenceType::getOpenSound` (`0x4269b5`) and `getCloseSound` (`0x4268b7`): the type's `SNDSound`, built on first use.
 
 /// The nine animation names `setAnimation` indexes: `slope + 3 * wear` where wear is intact, worn or broken.
 const ANIM_NAME_TABLE_RVA: u32 = 0x0023_87b0;
@@ -548,25 +543,6 @@ pub(crate) unsafe fn set_broken(this: u32, play_sound: bool) {
             start_break_sound(this, entity_type);
         }
     }
-}
-
-/// Whether every one of `tile`'s four entity slots is empty or holds an entity that answers `isWalkable`, searching for
-/// the first that does: `BFTile::isClearForWalk`, inlined in vanilla.
-unsafe fn is_clear_for_walk(tile: u32) -> bool {
-    if tile == 0 {
-        return false;
-    }
-    TILE_SLOTS.into_iter().any(|slot| {
-        let entity = word(tile + slot);
-        entity == 0 || {
-            let walkable: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(entity, ENTITY_VTABLE_IS_WALKABLE) };
-            low_byte_bool(unsafe { walkable(entity) })
-        }
-    })
-}
-
-unsafe fn is_clear_for_walk_by(tile: u32, entity: u32) -> bool {
-    tile != 0 && unsafe { IS_CLEAR_FOR_WALK_BY.hooked()(tile as *const u32, entity as *const u32) }
 }
 
 /// `ZTFence::getMWTile` (`0x49e3e2`): the tile a maintenance worker repairs this fence from: one of the two tiles the

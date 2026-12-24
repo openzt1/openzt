@@ -17,7 +17,6 @@ use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BSNEW as BFENTITY_SET_BSNEW},
         
-        bftile::IS_CLEAR_FOR_WALK as BFTILE_IS_CLEAR_FOR_WALK,
         bfunit::{GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_SUB as BFUNIT_GO_TO_DEST_SUB},
         poolalloc::DEALLOCATE_N_4 as POOL_DEALLOCATE_N_4,
         ztfence::{
@@ -324,7 +323,7 @@ impl GoToFenceGoal {
                 }
                 let mut distance = bfmap::distance_cartesian_squared(from, candidate)
                 .wrapping_sub(wear);
-                if !unsafe { BFTILE_IS_CLEAR_FOR_WALK.hooked()(candidate as *const u32) } {
+                if !crate::bftile::is_clear_for_walk(candidate) {
                     distance = distance.wrapping_add(1000);
                 }
                 if distance < best_distance {

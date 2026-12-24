@@ -38,7 +38,7 @@ use crate::ztmapview::BFTile;
 use crate::ztmegatilemgr::live_support::pool_freelist_lengths;
 
 const MAX_FAILURES: usize = 40;
-const TILE_WORDS: usize = 0x8c / 4;
+pub(super) const TILE_WORDS: usize = 0x8c / 4;
 const TERRAIN_NODE_SIZE: u32 = 0x2c;
 
 pub(crate) fn run_map_writers_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -49,13 +49,13 @@ pub(crate) fn run_map_writers_detours_enabled_test(failure_log: &mut Option<std:
 }
 
 #[derive(Default)]
-struct Checks {
-    failures: Vec<String>,
-    cases: usize,
+pub(super) struct Checks {
+    pub(super) failures: Vec<String>,
+    pub(super) cases: usize,
 }
 
 impl Checks {
-    fn compare<T: PartialEq + Debug>(&mut self, label: impl Fn() -> String, vanilla: T, port: T, hooked: T) {
+    pub(super) fn compare<T: PartialEq + Debug>(&mut self, label: impl Fn() -> String, vanilla: T, port: T, hooked: T) {
         self.cases += 1;
         if self.failures.len() >= MAX_FAILURES {
             return;
@@ -70,22 +70,23 @@ impl Checks {
 
 /// Which of the three implementations a fixture is run through.
 #[derive(Clone, Copy)]
-enum Pole {
+pub(super) enum Pole {
     Vanilla,
     Port,
     Hooked,
 }
 
-fn three<T>(mut run: impl FnMut(Pole) -> T) -> [T; 3] {
+pub(super) fn three<T>(mut run: impl FnMut(Pole) -> T) -> [T; 3] {
     [run(Pole::Vanilla), run(Pole::Port), run(Pole::Hooked)]
 }
 
 macro_rules! check {
     ($checks:expr, $label:expr, $run:expr) => {{
-        let [vanilla, port, hooked] = three($run);
+        let [vanilla, port, hooked] = $crate::reimplementation_tests::tests::map_writers::three($run);
         $checks.compare(|| $label, vanilla, port, hooked);
     }};
 }
+pub(super) use check;
 
 fn words<const N: usize>(address: u32) -> [u32; N] {
     get_from_memory(address)
@@ -291,16 +292,16 @@ fn in_zoo_and_units(checks: &mut Checks) {
 }
 
 /// A map header and tile array holding only the fields the ported functions touch.
-struct Map {
+pub(super) struct Map {
     // fake-size-ok: the functions under test reach no further than the overlay list at +0x64.
     header: Vec<u32>,
-    tiles: Vec<u32>,
+    pub(super) tiles: Vec<u32>,
     width: i32,
     height: i32,
 }
 
 impl Map {
-    fn new(width: i32, height: i32) -> Self {
+    pub(super) fn new(width: i32, height: i32) -> Self {
         let mut tiles = vec![0u32; (width * height) as usize * TILE_WORDS];
         for (index, tile) in tiles.chunks_mut(TILE_WORDS).enumerate() {
             tile[0x34 / 4] = (index as i32 % width) as u32;
@@ -313,11 +314,11 @@ impl Map {
         Map { header, tiles, width, height }
     }
 
-    fn address(&self) -> u32 {
+    pub(super) fn address(&self) -> u32 {
         self.header.as_ptr() as u32
     }
 
-    fn set(&mut self, offset: usize, value: u32) {
+    pub(super) fn set(&mut self, offset: usize, value: u32) {
         self.header[offset / 4] = value;
     }
 }
@@ -532,7 +533,7 @@ fn overlays(checks: &mut Checks) {
 }
 
 /// Refills the freelist for `size`-byte nodes so no pole takes a fresh batch, which would count as growth.
-fn stock_freelist(size: u32) {
+pub(super) fn stock_freelist(size: u32) {
     stock_freelist_with(size, 64);
 }
 
@@ -697,7 +698,7 @@ fn shadows(checks: &mut Checks) {
 
 /// Runs a call that fills a `vector` header and returns its words, its spare capacity and the freelist change, then
 /// frees the buffer.
-fn filled_vector(fill: impl FnOnce(u32)) -> (Vec<u32>, u32, Vec<isize>) {
+pub(super) fn filled_vector(fill: impl FnOnce(u32)) -> (Vec<u32>, u32, Vec<isize>) {
     let mut header = [0u32; 3];
     let out = header.as_mut_ptr() as u32;
     let change = freelist_change(|| fill(out));

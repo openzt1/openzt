@@ -103,7 +103,6 @@ mod movement_slots {
     /// Slots of other classes' vtables.
     pub const WORLD_GET_UNIT: u32 = 0x2c;
     pub const HABITAT_IS_EXHIBIT: u32 = 0x20;
-    pub const ENTITY_BLOCKS: u32 = 0xb4;
 }
 
 const GOAL_STANDING_DOWN: u32 = 0x71;
@@ -358,14 +357,6 @@ impl ZTGuest {
         (near == 0 || is_gate(near)) && (far == 0 || is_gate(far))
     }
 
-    /// Whether one of a tile's four entity slots is empty or holds an entity whose virtual `+0xb4` answers true.
-    fn tile_slot_open(tile: u32) -> bool {
-        (1..=4u32).any(|slot| {
-            let entity: u32 = get_from_memory(tile + slot * 4);
-            entity == 0 || low_byte_bool(call_slot_0(entity, movement_slots::ENTITY_BLOCKS))
-        })
-    }
-
     /// `ZTGuest::tileFilter` (`0x00428f76`): whether `tile` is in the zoo, has an open entity slot, is walkable for
     /// this guest (the guest's own mode is `3`, or `flag` is set with the guest's own tile unflagged, or the tile is
     /// flagged `0x8`) and the habitat rules allow the move: not into a tile whose habitat reports the exhibit
@@ -384,7 +375,7 @@ impl ZTGuest {
             own_open = get_from_memory::<u8>(own_habitat + 0x2c) == 0;
             own_blocks = low_byte_bool(call_slot_0(own_habitat, movement_slots::HABITAT_IS_EXHIBIT));
         }
-        if !crate::bftile::is_in_zoo(tile, false) || !Self::tile_slot_open(tile) {
+        if !crate::bftile::is_in_zoo(tile, false) || !crate::bftile::is_clear_for_walk(tile) {
             return false;
         }
         let walkable = self.read::<i32>(guest_fields::TILE_FILTER_MODE) == 3

@@ -20,7 +20,6 @@ use glam::i32::IVec3;
 use openzt_detour::generated::{
     bfentity::SET_WORLD_POS,
     bfmap::{GET_NEIGHBOR_1, TILE_TO_WORLD},
-    bftile::{IS_CLEAR_FOR_WALK},
     zoostatus::INCREASE_DONATIONS,
     ztanimal::{BOX, SET_EGG},
     ztbuilding::REMOVE_USER_IF_PRESENT,
@@ -147,22 +146,6 @@ pub(crate) unsafe fn remove_water_effect(entity_ptr: u32) {
 /// Pure helper: returns whether a scenery name ID is one of the 6 car IDs rubbled by `rubbleAllCars`.
 fn is_car_name_id(name_id: i32) -> bool {
     CAR_NAME_IDS.contains(&name_id)
-}
-
-/// Pure helper: `BFMap::getSubtileQuadrant` (`0x0042ee07`).
-///
-/// Computes the subtile quadrant (`1` = NE, `3` = SE, `5` = SW, `7` = NW) from world `(x, y)`.
-/// Stays inline (not detoured): Ghidra xrefs confirm its only caller is `ZTWorldMgr::checkAdjacentElectricFenceToSubtileInDirection` (`0x0042ee42`), which is only called by the already-ported `ZTWorldMgr::findAdjacentElectricFenceToSubtile`.
-fn subtile_quadrant(wx: i32, wy: i32) -> i32 {
-    let xm = wx % 64;
-    let ym = wy % 64;
-    if xm <= 32 {
-        if ym <= 32 { 7 } else { 5 }
-    } else if ym <= 32 {
-        1
-    } else {
-        3
-    }
 }
 
 /// Pure helper: whether `ZTWorldMgr::checkAdjacentElectricFenceToSubtileInDirection` (`0x0042ee42`)
@@ -599,7 +582,7 @@ pub unsafe fn box_up_and_find_a_place_for_animal(animal_ptr: *const u32, origin_
                     continue;
                 }
 
-                let is_clear = unsafe { IS_CLEAR_FOR_WALK.original()(tile as *const u32) } as i32;
+                let is_clear = i32::from(crate::bftile::is_clear_for_walk(tile));
                 let subtiles_clear = tile_subtiles_empty(tile) as i32;
                 let flag_81_zero = (get_from_memory::<u8>(tile + BFTILE_FLAG_0X81_OFFSET) == 0) as i32;
                 let score = is_clear + subtiles_clear + flag_81_zero;
@@ -714,7 +697,7 @@ pub unsafe fn find_a_place_for_staff_member(staff_ptr: *const u32, origin_tile_p
                     continue;
                 }
 
-                let is_clear = unsafe { IS_CLEAR_FOR_WALK.original()(tile as *const u32) } as i32;
+                let is_clear = i32::from(crate::bftile::is_clear_for_walk(tile));
                 let subtiles_clear = tile_subtiles_empty(tile) as i32;
                 // Vanilla computes `is_clear + subtiles_clear` (max 2) while testing `== 3` for early exit.
                 let score = is_clear + subtiles_clear;
@@ -950,7 +933,7 @@ pub unsafe fn find_adjacent_electric_fence_to_subtile(#[allow(unused_variables)]
         return u32::MAX;
     }
 
-    let quadrant = subtile_quadrant(pos.x, pos.y);
+    let quadrant = crate::bfmap::subtile_quadrant(pos.x, pos.y);
     let pos_arr = [pos.x, pos.y, pos.z];
     for dir in [0u32, 2, 4, 6] {
         if subtile_direction_blocked(quadrant, dir) {
@@ -1155,13 +1138,7 @@ mod tests {
     }
 
     #[test]
-    fn subtile_quadrant_and_blocking_match_vanilla() {
-        assert_eq!(subtile_quadrant(0, 0), 7);
-        assert_eq!(subtile_quadrant(32, 32), 7);
-        assert_eq!(subtile_quadrant(32, 33), 5);
-        assert_eq!(subtile_quadrant(33, 32), 1);
-        assert_eq!(subtile_quadrant(33, 33), 3);
-        assert_eq!(subtile_quadrant(64 + 40, 64 + 10), 1);
+    fn subtile_blocking_matches_vanilla() {
 
         // North (0) blocked on SE (3) and SW (5)
         assert!(subtile_direction_blocked(3, 0));

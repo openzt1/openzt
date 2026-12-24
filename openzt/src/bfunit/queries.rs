@@ -12,7 +12,6 @@
 
 use openzt_detour::generated::{
     bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS, VALIDATE_POSITION as BFENTITY_VALIDATE_POSITION},
-    bftile::{HAS_UNIT, IS_CLEAR_FOR_WALK_BY},
     bfunit::{
         CAN_IGNORE_BLOCKING, CHECK_ELEVATION, CLIFFS_OK, FENCES_OK, GET_COST, GET_EDGE_COST, GET_HEIGHT_ABOVE_TERRAIN, GET_MAX_HEIGHT, GET_MIN_HEIGHT, GET_PATH_COST,
         GET_TERRAIN_COST, IS_BLOCKED, IS_MAX_COST_FOR_ALL, IS_NON_PATH_STEEP, IS_SAME_TILE, IS_SNAP_TO_GROUND, SET_HEIGHT_ABOVE_TERRAIN, TILE_FILTER, VALIDATE_POSITION,
@@ -264,7 +263,7 @@ impl BFUnit {
     /// `BFUnit::isBlocked` (`0x00423bc6`): the tile is not clear to walk through and the unit cannot ignore that.
     pub fn is_blocked(self, tile: u32) -> bool {
         let entity = if unsafe { entity_type_matches(self.0, ENTITY_TAG_RVA) } { self.0 } else { 0 };
-        if unsafe { IS_CLEAR_FOR_WALK_BY.hooked()(tile as *const u32, entity as *const u32) } {
+        if crate::bftile::is_clear_for_walk_by(tile, entity) {
             return false;
         }
         let ignores = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(self.0, SLOT_CAN_IGNORE_BLOCKING) };
@@ -364,7 +363,7 @@ impl BFUnit {
         if !is_path(tile) && tile_byte(tile, TILE_SLOPE) != 0 && !bfmap::is_gently_sloped(tile) {
             return max_cost().wrapping_sub(4);
         }
-        if unsafe { HAS_UNIT.hooked()(tile as *const u32, 0, 0, 0, 0) } {
+        if crate::bftile::has_unit(tile, [0; 4]) {
             return cost.wrapping_add(3);
         }
         if is_path(tile) {

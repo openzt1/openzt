@@ -27,7 +27,6 @@ use std::ffi::c_void;
 use openzt_detour::{
     generated::{
         bfentity::{GET_TILE as BFENTITY_GET_TILE, SET_BSNEW as BFENTITY_SET_BSNEW},
-        bftile::IS_CLEAR_FOR_WALK_BY as BFTILE_IS_CLEAR_FOR_WALK_BY,
         bfunit::{
             GET_PATH_0 as BFUNIT_GET_PATH_POS, GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_SUB as BFUNIT_GO_TO_DEST_SUB,
             GO_TO_DEST_SUB_0X4A8C55 as BFUNIT_GO_TO_DEST_SUB_NAMED,
@@ -494,7 +493,7 @@ impl GoToFilterGoal {
                 tile != 0
                     && get_from_memory::<u8>(tile + TILE_FLAGS_85) & TILE_NO_WALK_FLAG_20 == 0
                     && get_from_memory::<u8>(tile + TILE_TERRAIN_FLAGS_83) & TILE_WATER_BITS_3 == 0
-                    && unsafe { BFTILE_IS_CLEAR_FOR_WALK_BY.hooked()(tile as *const u32, maint as *const u32) }
+                    && crate::bftile::is_clear_for_walk_by(tile, maint)
             })
             .collect();
         walkable
