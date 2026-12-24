@@ -1015,10 +1015,7 @@ pub(crate) fn run_ztsoundscape_update_attempt_failure_test(failure_log: &mut Opt
 const SNDSOUNDBASE_VTABLE: u32 = 0x00635268;
 
 /// `ZTSOUNDSCAPE_DESTRUCT` - verifies the ported [`ZTSoundscape::destruct`] against the real vanilla
-/// destructor. Unlike every other vanilla pole in the `ZTSOUNDSCAPE_*` tests, this one needs no
-/// trampoline dance: `ztsoundscape::DESTRUCTOR` (`0x005003e2`) is deliberately un-detoured (see
-/// `ztsoundscape.rs`'s module doc), so a plain `.original()` on it is the real vanilla body in
-/// **every** profile - the release-build raw-cast re-entry trap only applies to hooked addresses.
+/// destructor.
 ///
 /// Gate/skip like `ZTSOUNDSCAPE_INIT` (the four `GLOBAL_ZTScenarioMgr` getter captures need the live
 /// zoo-loaded registry); no `GLOBAL_ZTGameMgr` gate - neither `init` nor `destruct` reads the guest
@@ -1123,9 +1120,8 @@ pub(crate) fn run_ztsoundscape_destruct_test(failure_log: &mut Option<std::fs::F
             save_to_memory(vanilla_a as u32 + off, v);
         }
 
-        // Vanilla pole first (plain .original() - un-detoured, real vanilla in every profile; see
-        // this test's doc comment), then the Rust pole.
-        DESTRUCTOR.original()(vanilla_a as *const c_void);
+        // Vanilla pole first, then the Rust pole.
+        DESTRUCTOR.vanilla()(vanilla_a as *const c_void);
         (*reimpl_b).destruct();
 
         // Full byte-diff masking only the two dangling Ambients pointers (null-ness parity below).

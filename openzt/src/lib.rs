@@ -6,6 +6,9 @@ mod globals;
 /// allowed customization via zoo.ini, but in practice it appears unused.
 mod bfregistry;
 
+/// bfmgr module reimplements the destructors of `BFMgr`, the base of every manager.
+mod bfmgr;
+
 /// Hooks into the vanilla game's logging system to re-log messages with the default OpenZT logger.
 mod capture_ztlog;
 
@@ -509,6 +512,7 @@ mod zoo_init {
             ztmarketing::init();
             ztthoughtmgr::init();
             ztmegatilemgr::init();
+            bfmgr::init();
             ztawardmgr::init();
             ztscenario::init();
             ztaimgr::init();

@@ -178,7 +178,28 @@ mod allocator_detours {
     }
 }
 
+#[detour_mod]
+mod lifecycle_detours {
+    use super::*;
+    use openzt_detour::generated::{
+        ztshowmgr::CONSTRUCTOR as SHOW_MGR_CONSTRUCTOR, ztshowscriptmgr::CONSTRUCTOR as SCRIPT_MGR_CONSTRUCTOR,
+    };
+
+    #[detour(SHOW_MGR_CONSTRUCTOR)]
+    unsafe extern "thiscall" fn show_mgr_constructor(this: *const u32) -> *const u32 {
+        ZTShowMgr::construct_at(this as u32) as *const u32
+    }
+
+    #[detour(SCRIPT_MGR_CONSTRUCTOR)]
+    unsafe extern "thiscall" fn script_mgr_constructor(this: *const u32) -> *const u32 {
+        crate::ztshow::script::mgr::construct_script_mgr(this as u32) as *const u32
+    }
+}
+
 pub fn init() {
+    if let Err(e) = unsafe { lifecycle_detours::init_detours() } {
+        error!("Failed to initialise ztshowmgr lifecycle detours: {e:?}");
+    }
     if let Err(e) = unsafe { allocator_detours::init_detours() } {
         error!("Failed to initialise ztshowmgr allocator detours: {e:?}");
     }
@@ -196,6 +217,10 @@ pub(crate) mod live_support {
 
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::detours::status()
+    }
+
+    pub(crate) fn lifecycle_detour_status() -> Vec<(&'static str, bool)> {
+        super::lifecycle_detours::status()
     }
 
     pub(crate) fn allocate_uninitialized() -> *mut ZTShowMgr {

@@ -945,8 +945,38 @@ mod marketing_allocator_detours {
     }
 }
 
+/// `ZTMarketingMgr::ZTMarketingMgr` (`0x0052580f`): an empty manager. `create` inlines it ([`ZTMarketingMgr::construct`]).
+mod marketing_lifecycle_detours {
+    use openzt_detour::generated::ztmarketingmgr::CONSTRUCTOR;
+    use openzt_detour_macro::detour_mod;
+    use tracing::error;
+
+    use crate::util::save_to_memory;
+
+    #[detour_mod]
+    pub(super) mod detours {
+        use super::*;
+
+        #[detour(CONSTRUCTOR)]
+        unsafe extern "thiscall" fn constructor(this: *const u32) -> *const u32 {
+            let address = this as u32;
+            save_to_memory(address + 0x4, 0u8);
+            save_to_memory(address + 0x8, [0u32; 2]);
+            save_to_memory(address, super::super::ZTMARKETINGMGR_VTABLE);
+            this
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            error!("Failed to initialise ztmarketingmgr lifecycle detours: {e:?}");
+        }
+    }
+}
+
 /// registers the marketing module's live detours
 pub fn init() {
+    marketing_lifecycle_detours::init();
     marketing_save_reimplementation::init();
     marketing_config_reimplementation::init();
     marketing_update_reimplementation::init();
@@ -965,6 +995,7 @@ pub(crate) mod live_support {
         status.extend(super::marketing_config_reimplementation::detours::status());
         status.extend(super::marketing_update_reimplementation::detours::status());
         status.extend(super::marketing_allocator_detours::detours::status());
+        status.extend(super::marketing_lifecycle_detours::detours::status());
         status
     }
 

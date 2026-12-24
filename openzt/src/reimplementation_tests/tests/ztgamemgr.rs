@@ -1086,7 +1086,9 @@ pub(crate) fn run_gamemgr_destruct_test(failure_log: &mut Option<std::fs::File>)
         // then frees `real_ptr` itself. Routed through the test_real trampoline (not `.original()`
         // directly) since Stage 5 detours this address - see `gamemgr_live_support::real_destructor_1`'s
         // own doc comment for why a raw `.original()` call isn't safe here in every build profile.
-        gamemgr_live_support::real_destructor_1(real_ptr as *const u32, 1);
+        crate::reimplementation_tests::harness::with_ports_off(&["ztsoundscape::soundscape_detours"], || {
+            gamemgr_live_support::real_destructor_1(real_ptr as *const u32, 1)
+        });
 
         // Reimpl pole: the new Rust-native destruct() followed by a matching OPERATOR_DELETE, mirroring
         // the real deleting destructor's own destruct-then-free split.

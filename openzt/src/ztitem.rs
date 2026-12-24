@@ -23,7 +23,7 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    standalone::OPERATOR_NEW,
+    standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztitem::{CONSTRUCTOR as ZTITEM_CTOR, GET_ITEM, GET_ITEM_BY_ID, LOAD_CHARACTERISTICS, LOAD_TYPE_MEMBERS},
 };
 use openzt_detour_macro::detour_mod;
@@ -36,9 +36,10 @@ use crate::resource_manager::vanilla_lookup;
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory, LiveMemory};
 use crate::std_trees::TREE20_NODE_SIZE;
 use crate::vanilla_rbtree::{
-    rb_tree_destroy,
+    rb_increment, rb_tree_destroy,
     rb_string_map_find, rb_string_map_find_or_insert, walk_nodes, STRING_MAP_VALUE,
 };
+use crate::vanilla_pool;
 use crate::vanilla_string::{self, c_string_bytes, object_bytes, VanillaString};
 use crate::write_live;
 
@@ -389,6 +390,44 @@ pub fn load_type_members() -> bool {
     }
 
     ok
+}
+
+/// Size of a `std::map<std::string, ZTItem*>` node.
+pub(crate) const ITEM_NODE_SIZE: u32 = 0x20;
+
+/// Frees a subtree of the item map's nodes and their key strings: each right subtree first, then down the left spine.
+fn erase_item_nodes(mut node: u32) {
+    while node != 0 {
+        erase_item_nodes(get_from_memory(node + 0xc));
+        let left: u32 = get_from_memory(node + 0x8);
+        vanilla_string::free_buffer(node + 0x10);
+        vanilla_pool::free(node, ITEM_NODE_SIZE);
+        node = left;
+    }
+}
+
+/// `ZTItem::unloadTypeMembers` (`0x0057d336`, no `generated.rs` entry): deletes every registered item and empties the
+/// item map, keeping its head.
+pub(crate) fn unload_type_members() {
+    let map = item_map_addr();
+    let mut node: u32 = get_from_memory(get_from_memory::<u32>(map) + 0x8);
+    while node != get_from_memory::<u32>(map) {
+        let item: u32 = get_from_memory(node + STRING_MAP_VALUE);
+        if item != 0 {
+            vanilla_string::free_buffer(item + std::mem::offset_of!(ZTItem, icon) as u32);
+            unsafe { OPERATOR_DELETE.original()(item) };
+        }
+        node = rb_increment(node);
+    }
+    if get_from_memory::<u32>(map + 4) == 0 {
+        return;
+    }
+    let head: u32 = get_from_memory(map);
+    erase_item_nodes(get_from_memory(head + 0x4));
+    save_to_memory(head + 0x8, head);
+    save_to_memory(head + 0x4, 0u32);
+    save_to_memory(head + 0xc, head);
+    save_to_memory(map + 4, 0u32);
 }
 
 #[detour_mod]

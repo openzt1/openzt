@@ -12,6 +12,7 @@ use crate::lua_fn;
 use crate::util::{get_from_memory, ref_from_memory};
 use crate::ztworld::entity::{read_zt_entity_from_memory, BFEntity, ZTAnimal, ZTEntityClass, ZTEntityWithPtr, ZTEntityTypeWithPtr, ZTUnitData};
 
+pub(crate) mod lifecycle;
 pub mod membership_and_lifecycle;
 pub mod persistence_and_types;
 pub mod registries_and_shows;
@@ -33,6 +34,7 @@ pub fn init_detours() {
     update_and_events::init_detours();
     persistence_and_types::init_detours();
     allocator_detours::init();
+    lifecycle::init();
 }
 
 /// Size `CreateZTWorldMgr` (`0x46498e`) passes to `operator_new`. `ZTStaffType::loadTypeMembers` asks for the
@@ -42,17 +44,19 @@ const WORLD_MGR_BYTES: usize = 0x218;
 /// Every manager the Rust `create` detour built; the destructor wrapper frees only these through `Box`.
 pub(crate) static WORLD_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTWorldMgr");
 
-/// Moves `ZTWorldMgr`'s allocation onto `Box`. `create` builds a zeroed block and runs vanilla's constructor
-/// (`0x4611d4`, whose only caller is `create`) on it. The destructor body (`0x57cce9`) stays vanilla: it clears
-/// the cheat list and other global registries and frees vanilla-allocated containers and sounds, none of which
-/// Rust owns. The scalar deleting wrapper (`0x57cefb`) runs that body for a registered manager and then frees
-/// the shell through `Box`. An unregistered pointer goes to the vanilla wrapper through `<NAME>_DETOUR.call`.
+/// Moves `ZTWorldMgr`'s allocation onto `Box`. `create` builds a zeroed block and constructs the manager in it. The
+/// scalar deleting wrapper (`0x57cefb`) destructs a registered manager and frees the shell through `Box`; the
+/// manager's containers, sounds and animations are vanilla's either way. An unregistered pointer goes to the vanilla
+/// wrapper through `<NAME>_DETOUR.call`.
 mod allocator_detours {
-    use openzt_detour::generated::ztworldmgr::{CONSTRUCTOR, CREATE, DESTRUCTOR_0, DESTRUCTOR_1};
+    use openzt_detour::generated::ztworldmgr::{CREATE, DESTRUCTOR_1};
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
-    use super::{WORLD_MGR_ALLOCATIONS, WORLD_MGR_BYTES};
+    use super::{
+        lifecycle::{construct_zt_world_mgr, destruct_zt_world_mgr},
+        WORLD_MGR_ALLOCATIONS, WORLD_MGR_BYTES,
+    };
 
     #[detour_mod]
     mod detours {
@@ -61,7 +65,7 @@ mod allocator_detours {
         #[detour(CREATE)]
         unsafe extern "stdcall" fn create_zt_world_mgr() -> *const u32 {
             let this = Box::into_raw(Box::new([0u32; WORLD_MGR_BYTES / 4])) as *const u32;
-            unsafe { CONSTRUCTOR.original()(this) };
+            construct_zt_world_mgr(this as u32);
             WORLD_MGR_ALLOCATIONS.register(this);
             this
         }
@@ -72,7 +76,7 @@ mod allocator_detours {
             if !WORLD_MGR_ALLOCATIONS.owns(this) {
                 return unsafe { DESTRUCTOR_1_DETOUR.call(this, delete_flag) };
             }
-            unsafe { DESTRUCTOR_0.original()(this) };
+            destruct_zt_world_mgr(this as u32);
             if delete_flag & 1 != 0 && WORLD_MGR_ALLOCATIONS.release(this) {
                 drop(unsafe { Box::from_raw(this as *mut [u32; WORLD_MGR_BYTES / 4]) });
             }
@@ -102,6 +106,7 @@ pub(crate) mod live_support {
         status.extend(super::update_and_events::detour_status());
         status.extend(super::persistence_and_types::detour_status());
         status.extend(super::allocator_detours::status());
+        status.extend(super::lifecycle::detour_status());
         status
     }
 }

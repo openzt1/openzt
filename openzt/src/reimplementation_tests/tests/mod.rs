@@ -100,6 +100,7 @@ pub(crate) mod ztunittype;
 pub(crate) mod ztunittypes;
 pub(crate) mod unit_type_lifecycle;
 pub(crate) mod entity_destructors;
+pub(crate) mod manager_lifecycle;
 pub(crate) mod record_lifecycle;
 pub(crate) mod ztanimal;
 pub(crate) mod ztanimaltype;

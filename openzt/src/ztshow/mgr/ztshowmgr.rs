@@ -6,7 +6,8 @@ use std::{
 
 use crate::bfconfigfile;
 use crate::globals::get_module_base;
-use crate::util::{get_from_memory, save_to_memory};
+use crate::std_trees;
+use crate::util::{get_from_memory, ref_from_memory, save_to_memory};
 use crate::write_live;
 use openzt_detour::generated::standalone::{DEALLOCATE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE};
 use crate::vanilla_rbtree::rb_tree_destroy;
@@ -16,28 +17,13 @@ pub(crate) const GLOBAL_ZTAPP_RVA: u32 = 0x00638154 - 0x400000;
 pub(crate) const SHOW_ID_COUNTER_RVA: u32 = 0x0063e480 - 0x400000;
 pub(crate) const ZTSHOWMGR_VTABLE_RVA: u32 = 0x00635120 - 0x400000;
 pub(crate) const ZTSHOWSCRIPTMGR_VTABLE_RVA: u32 = 0x00630d28 - 0x400000;
-const BFMGR_VTABLE_RVA: u32 = 0x006355c0 - 0x400000;
 /// Node size of the manager's (empty, vanilla-layout) registered-show map.
 const SHOW_MAP_NODE_SIZE: u32 = 0x18;
+/// The embedded `ZTShowScriptMgr`.
+const SCRIPT_MGR: u32 = 0x34;
 
 /// Every manager the Rust `create` detour built; its destructor detour frees only these through `Box`.
 pub(crate) static SHOW_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTShowMgr");
-
-/// A self-linked, empty `_Tree` header node (24 bytes: colour byte, parent `0`, left and right pointing at itself).
-fn new_empty_tree_header() -> u32 {
-    let node = Box::into_raw(Box::new([0u32; 6]));
-    unsafe {
-        (*node)[2] = node as u32;
-        (*node)[3] = node as u32;
-    }
-    node as u32
-}
-
-fn free_tree_header(header: u32) {
-    if header != 0 {
-        drop(unsafe { Box::from_raw(header as *mut [u32; 6]) });
-    }
-}
 
 #[repr(C)]
 pub struct ZTShowScriptMgrSlot {
@@ -100,45 +86,44 @@ impl ZTShowMgr {
         self
     }
 
-    /// Ports `CreateZTShowMgr` (`0x51f79e`, constructor `0x51f73a` and `ZTShowScriptMgr`'s `0x51f7b7` inlined) onto `Box`.
-    /// Unlike [`Self::construct`] (the standalone-fixture port, which leaves both map headers null), each of the two maps
-    /// gets a Rust-owned, self-linked 24-byte header node shaped like vanilla's empty `_Tree` header, so any vanilla reader
-    /// not yet ported sees a valid empty tree. Ends with `initShowParams`, as the vanilla constructor does.
+    /// `ZTShowMgr::ZTShowMgr` (`0x51f73a`) over the `0x44`-byte object at `this`: an empty registered-show map, the
+    /// embedded script manager and `initShowParams`. Returns `this`. [`Self::construct`] is the same without the two
+    /// map heads and `initShowParams`.
+    pub(crate) fn construct_at(this: u32) -> u32 {
+        save_to_memory(this + 0x4, 0u8);
+        crate::bfmgr::destruct(this);
+        std_trees::construct_tree24(this + 0x28, (this >> 24) as u8);
+        crate::ztshow::script::mgr::construct_script_mgr(this + SCRIPT_MGR);
+        save_to_memory(this, get_module_base("zoo.exe") as u32 + ZTSHOWMGR_VTABLE_RVA);
+        unsafe { ref_from_memory::<ZTShowMgr>(this as *const u32) }.init_show_params();
+        this
+    }
+
+    /// Ports `CreateZTShowMgr` (`0x51f79e`) onto `Box`. The two map heads come from vanilla's pool, as the
+    /// constructor's always do.
     pub(crate) fn construct_boxed() -> *mut ZTShowMgr {
         let ptr = Box::into_raw(Box::new(unsafe { std::mem::zeroed::<ZTShowMgr>() }));
-        let mgr = unsafe { &*ptr };
-        mgr.construct();
-        write_live!(mgr, tree_header, new_empty_tree_header());
-        write_live!(mgr.show_script_mgr, tree_header, new_empty_tree_header());
-        mgr.init_show_params();
+        Self::construct_at(ptr as u32);
         ptr
     }
 
-    /// Ports `~ZTShowMgr` (`0x57dd9d`) for a [`Self::construct_boxed`] manager, without the final `operator_delete`:
-    /// the embedded `ZTShowScriptMgr` first (its `clearAllScripts`, which empties the Rust script store, then its map
-    /// header), then this manager's map header, then `BFMgr`'s vtable. Both maps are empty by construction (every writer is
-    /// detoured onto the Rust stores); a non-empty one is logged and its nodes are leaked rather than freed through the
-    /// wrong allocator. Idempotent: freed headers are zeroed.
+    /// [`Self::destruct_vanilla_layout`] for a manager that stays allocated, with the freed map heads zeroed so that a
+    /// second call does nothing.
     pub(crate) fn destruct(&self) {
-        crate::ztshow::script::mgr::clear_all_scripts();
-        if self.show_script_mgr.tree_size != 0 || self.tree_size != 0 {
-            tracing::error!("ZTShowMgr::destruct: a vanilla map is not empty (script {}, shows {}); leaking its nodes", self.show_script_mgr.tree_size, self.tree_size);
-        }
-        free_tree_header(self.show_script_mgr.tree_header);
+        Self::destruct_vanilla_layout(self as *const ZTShowMgr as u32, 0);
         write_live!(self.show_script_mgr, tree_header, 0);
-        free_tree_header(self.tree_header);
+        write_live!(self.show_script_mgr, tree_size, 0);
         write_live!(self, tree_header, 0);
-        write_live!(self, vtable, get_module_base("zoo.exe") as u32 + BFMGR_VTABLE_RVA);
+        write_live!(self, tree_size, 0);
     }
 
-    /// Ports `~ZTShowMgr` (`0x57dd9d`) for a manager whose maps are vanilla freelist nodes: the embedded
-    /// `ZTShowScriptMgr`, this manager's map, `BFMgr`'s vtable, and `operator delete` when `delete_flag & 1`.
+    /// `~ZTShowMgr` (`0x57dd9d`): the embedded `ZTShowScriptMgr`, this manager's map, `BFMgr`'s vtable, and
+    /// `operator delete` when `delete_flag & 1`.
     pub(crate) fn destruct_vanilla_layout(this: u32, delete_flag: u32) {
-        let base = get_module_base("zoo.exe") as u32;
-        save_to_memory(this, base + ZTSHOWMGR_VTABLE_RVA);
-        crate::ztshow::script::mgr::destruct_script_mgr(this + 0x34);
+        save_to_memory(this, get_module_base("zoo.exe") as u32 + ZTSHOWMGR_VTABLE_RVA);
+        crate::ztshow::script::mgr::destruct_script_mgr(this + SCRIPT_MGR);
         rb_tree_destroy(this + 0x28, SHOW_MAP_NODE_SIZE);
-        save_to_memory(this, base + BFMGR_VTABLE_RVA);
+        crate::bfmgr::destruct(this);
         if delete_flag & 1 != 0 {
             unsafe { OPERATOR_DELETE.original()(this) };
         }

@@ -1,3 +1,4 @@
+pub(crate) mod lifecycle;
 pub mod load;
 pub mod zthabitatmgr;
 pub use zthabitatmgr::*;
@@ -2346,9 +2347,8 @@ pub(crate) unsafe fn destruct_manager(this: u32) {
     save_to_memory(this, base + BFMGR_VTABLE_RVA);
 }
 
-/// Moves `ZTHabitatMgr`'s allocation onto `Box`. `CreateZTHabitatMgr` builds a zeroed `0x70`-byte block and runs vanilla's own
-/// constructor (`0x463737`, which reads `[AI]`/`[UI]` ini values, builds the embedded `SNDSound` and calls
-/// `ZTTankExhibit::loadProperties`; its only caller is `create`). The destructor body (`0x50363d`, [`destruct_manager`]) frees
+/// Moves `ZTHabitatMgr`'s allocation onto `Box`. `CreateZTHabitatMgr` builds a zeroed `0x70`-byte block and constructs
+/// the manager in it ([`lifecycle::construct_manager`]). The destructor body (`0x50363d`, [`destruct_manager`]) frees
 /// the `PoolAlloc`-allocated arrays at `+0x1c`/`+0x28` and tears down the sound, none of which Rust owns. The scalar
 /// deleting wrapper (`0x503712`, vtable slot 0) runs that body for a registered manager and then frees the shell through
 /// `Box`.
@@ -2356,12 +2356,12 @@ pub(crate) unsafe fn destruct_manager(this: u32) {
 mod habitat_mgr_allocator_detours {
     use openzt_detour::generated::{
         standalone::CREATE_ZTHABITAT_MGR,
-        zthabitatmgr::{CONSTRUCTOR as MANAGER_CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1},
+        zthabitatmgr::{DESTRUCTOR_0, DESTRUCTOR_1},
     };
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
-    use super::{destruct_manager, HABITAT_MGR_ALLOCATIONS, HABITAT_MGR_BYTES};
+    use super::{destruct_manager, lifecycle::construct_manager, HABITAT_MGR_ALLOCATIONS, HABITAT_MGR_BYTES};
     use openzt_detour::generated::standalone::OPERATOR_DELETE;
 
     #[detour_mod]
@@ -2371,7 +2371,7 @@ mod habitat_mgr_allocator_detours {
         #[detour(CREATE_ZTHABITAT_MGR)]
         unsafe extern "stdcall" fn create_zt_habitat_mgr() -> *const u32 {
             let this = Box::into_raw(Box::new([0u32; HABITAT_MGR_BYTES / 4])) as *const u32;
-            unsafe { MANAGER_CONSTRUCTOR.original()(this) };
+            construct_manager(this as u32);
             HABITAT_MGR_ALLOCATIONS.register(this);
             this
         }
@@ -2414,6 +2414,11 @@ pub(crate) fn allocator_detour_status() -> Vec<(&'static str, bool)> {
     habitat_mgr_allocator_detours::status()
 }
 
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn lifecycle_detour_status() -> Vec<(&'static str, bool)> {
+    lifecycle::detour_status()
+}
+
 pub fn init() {
     register_lua_commands();
 
@@ -2421,4 +2426,5 @@ pub fn init() {
         error!("Error initialising zthabitatmgr detours: {}", e);
     }
     habitat_mgr_allocator_detours::init();
+    lifecycle::init();
 }

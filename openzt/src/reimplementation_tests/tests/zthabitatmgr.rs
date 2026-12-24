@@ -15114,7 +15114,7 @@ pub(crate) fn run_zthabitatmgr_rust_allocation_lifecycle_test(failure_log: &mut 
     let test_name = "ZTHABITATMGR_RUST_ALLOCATION_LIFECYCLE";
     let mut failures: Vec<String> = Vec::new();
 
-    let real_ptr = unsafe { CREATE_ZTHABITAT_MGR.vanilla()() };
+    let real_ptr = crate::reimplementation_tests::harness::with_ports_off(&["zthabitat::mgr::lifecycle"], || unsafe { CREATE_ZTHABITAT_MGR.vanilla()() });
     let rust_ptr = unsafe { CREATE_ZTHABITAT_MGR.hooked()() };
     if real_ptr.is_null() || rust_ptr.is_null() {
         failures.push(format!("a create returned null (real {real_ptr:?}, port {rust_ptr:?})"));

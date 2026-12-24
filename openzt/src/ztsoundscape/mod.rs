@@ -5,7 +5,7 @@
 
 use std::ffi::c_void;
 use openzt_detour::generated::standalone::OPERATOR_DELETE;
-use openzt_detour::generated::ztsoundscape::{CONSTRUCTOR, INIT, UPDATE};
+use openzt_detour::generated::ztsoundscape::{CONSTRUCTOR, DESTRUCTOR, INIT, UPDATE};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 use crate::{alloc_registry::AllocRegistry, util::ref_from_memory};
@@ -18,11 +18,9 @@ pub mod ztsoundscape;
 pub use snd_slot::*;
 pub use ztsoundscape::*;
 
-/// Hooks `ZTSoundscape`'s three hooked entries (`CONSTRUCTOR`/`INIT`/`UPDATE`) so any caller reaching
-/// those addresses runs the Rust code above. Every detour fully replaces its entry with the
-/// corresponding Rust method (each verified equivalent live by the `ZTSOUNDSCAPE_*` battery tests)
-/// and never calls vanilla. The class's fourth entry - the destructor, `generated.rs`'s
-/// `ztsoundscape::DESTRUCTOR` - is deliberately **not** hooked.
+/// Hooks `ZTSoundscape`'s four entries so any caller reaching those addresses runs the Rust code above. Every
+/// detour fully replaces its entry with the corresponding Rust method (each verified equivalent live by the
+/// `ZTSOUNDSCAPE_*` battery tests) and never calls vanilla.
 #[detour_mod]
 mod soundscape_detours {
     use super::*;
@@ -30,6 +28,12 @@ mod soundscape_detours {
     #[detour(CONSTRUCTOR)]
     unsafe extern "thiscall" fn constructor(this: *const c_void) -> *const u32 {
         unsafe { ref_from_memory::<ZTSoundscape>(this) }.construct();
+        this as *const u32
+    }
+
+    #[detour(DESTRUCTOR)]
+    unsafe extern "thiscall" fn destructor(this: *const c_void) -> *const u32 {
+        unsafe { ref_from_memory::<ZTSoundscape>(this) }.destruct();
         this as *const u32
     }
 
@@ -106,7 +110,7 @@ pub(crate) fn destroy(this: u32) {
     }
 }
 
-/// Installs `ZTSoundscape`'s three address detours. Safe to call once at DLL load (via `lib.rs`),
+/// Installs `ZTSoundscape`'s four address detours. Safe to call once at DLL load (via `lib.rs`),
 /// or before the `ZTSOUNDSCAPE_*` tests in `reimplementation_tests::init`.
 pub fn init() {
     if let Err(e) = unsafe { soundscape_detours::init_detours() } {
@@ -140,7 +144,7 @@ pub mod live_support {
         if ptr.is_null() {
             return;
         }
-        unsafe { ZTSOUNDSCAPE_DESTRUCTOR.original()(ptr as *const std::ffi::c_void) };
+        unsafe { ZTSOUNDSCAPE_DESTRUCTOR.vanilla()(ptr as *const std::ffi::c_void) };
         unsafe { OPERATOR_DELETE.original()(ptr as u32) };
     }
 

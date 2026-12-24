@@ -88,6 +88,12 @@ fn attach_head(container: u32, head: u32, comparator: u8) {
     save_to_memory(head + 0xc, head);
 }
 
+/// An empty tree of 24-byte nodes with the given comparator byte, as the constructor at `0x00404fd6` and the inlined
+/// copies of it leave a container.
+pub(crate) fn construct_tree24(container: u32, comparator: u8) {
+    attach_head(container, vanilla_pool::allocate_small(MAP_NODE_SIZE), comparator);
+}
+
 /// The constructor at `0x00401e21`: an empty tree of 32-byte nodes with the given comparator byte.
 pub(crate) fn construct_tree32(container: u32, comparator: u8) {
     attach_head(container, vanilla_pool::allocate_small(TREE32_NODE_SIZE), comparator);

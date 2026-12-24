@@ -75,6 +75,15 @@ pub fn register_script_object(script: u32) -> u32 {
     }
 }
 
+/// `ZTShowScriptMgr::ZTShowScriptMgr` (`0x0051f7b7`) over the `0x10`-byte object at `this`: an empty id map. Returns
+/// `this`.
+pub(crate) fn construct_script_mgr(this: u32) -> u32 {
+    // The comparator byte is the top byte of `this`, left on vanilla's stack.
+    crate::std_trees::construct_tree24(this + 0x4, (this >> 24) as u8);
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_SCRIPT_MGR_VTABLE);
+    this
+}
+
 /// Ports `~ZTShowScriptMgr` (`0x0057dd6c`) over a vanilla-layout manager at `this`: empties the script store, then
 /// releases the id map's nodes and head.
 pub fn destruct_script_mgr(this: u32) {

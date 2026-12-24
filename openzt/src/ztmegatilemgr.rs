@@ -600,12 +600,53 @@ mod megatilemgr_allocator_detours {
     }
 }
 
+/// `ZTMegatileMgr::ZTMegatileMgr` (`0x00463e49`): an empty grid. `create` inlines it
+/// ([`ZTMegatileMgr::construct`]).
+mod megatilemgr_lifecycle_detours {
+    use openzt_detour::generated::ztmegatilemgr::CONSTRUCTOR;
+    use openzt_detour_macro::detour_mod;
+    use tracing::error;
+
+    use crate::util::save_to_memory;
+
+    #[detour_mod]
+    pub(super) mod detours {
+        use super::*;
+
+        #[detour(CONSTRUCTOR)]
+        unsafe extern "thiscall" fn constructor(this: *const u32) -> *const u32 {
+            let address = this as u32;
+            save_to_memory(address + 0x4, 0u8);
+            save_to_memory(address + 0x18, [0u32; 3]);
+            save_to_memory(address, super::super::ZTMEGATILEMGR_VTABLE);
+            this
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            error!("Failed to initialise ztmegatilemgr lifecycle detours: {e:?}");
+        }
+    }
+}
+
+/// Installs the constructor detour alone, which is all of this module the test DLL takes.
+pub(crate) fn init_lifecycle() {
+    megatilemgr_lifecycle_detours::init();
+}
+
 /// Registers this module's live detours.
 pub fn init() {
     if let Err(e) = unsafe { megatilemgr_detours::init_detours() } {
         error!("Failed to initialise ztmegatilemgr detours: {e:?}");
     }
     megatilemgr_allocator_detours::init();
+    init_lifecycle();
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn lifecycle_detour_status() -> Vec<(&'static str, bool)> {
+    megatilemgr_lifecycle_detours::detours::status()
 }
 
 /// Live-comparison test support for `reimplementation_tests`. Mirrors `ztthoughtmgr::live_support`'s

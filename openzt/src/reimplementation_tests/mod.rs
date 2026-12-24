@@ -307,6 +307,10 @@ pub fn init() {
         // go through soundscape_live_support's real_* trampolines for the same per-profile reason.
         crate::ztsoundscape::init();
 
+        crate::bfmgr::init();
+        // Only the constructor: the rest of the module stays off in the test build.
+        crate::ztmegatilemgr::init_lifecycle();
+
         // ZTKeeper: no detours yet; the call stays here so each method group's detours are installed under the
         // battery as soon as they exist.
         crate::ztunit::init();
