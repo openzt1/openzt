@@ -54,7 +54,7 @@ const UNIT_STATE_START: u32 = 0x1bc;
 const ENTITY_VALUES: Range<u32> = 0xd4..0xd8;
 const UNIT_VALUES: Range<u32> = 0x24c..0x260;
 const GUEST_VALUES: [Range<u32>; 3] = [0x284..0x288, 0x298..0x2a8, 0x334..0x348];
-const ANIMAL_VALUES: [Range<u32>; 2] = [0x284..0x2a8, 0x390..0x3b4];
+const ANIMAL_VALUES: [Range<u32>; 2] = [0x284..0x2a8, 0x390..0x3b8];
 const TILE_VALUES: Range<u32> = 0x80..TILE_SIZE;
 const STAFF_VECTORS: [u32; 2] = [0x270, 0x27c];
 
@@ -863,7 +863,8 @@ pub(crate) fn run_ztgoal_engine_tick_live_test(failure_log: &mut Option<std::fs:
     let saved_rng = rng();
     let saved_thought = goals_overrides::THOUGHT.lock().unwrap().replace(record_thought);
     let mut world = World::new();
-    let mut dirty = false;
+    // Earlier goal tests leave the loaded zoo changed, so the first run starts from a fresh load too.
+    let mut dirty = true;
     let mut goal_ids = BTreeSet::new();
     let mut sub_goal_ids = BTreeSet::new();
 

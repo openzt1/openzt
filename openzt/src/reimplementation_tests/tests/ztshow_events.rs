@@ -6,6 +6,7 @@
 //! - `ZTSHOW_SCORES_REAL_VS_PORT`: satisfaction, rest bonus and the show-ended event.
 //! - `ZTSHOW_ABOUT_TO_START_REAL_VS_PORT`: the run-up warning.
 //! - `ZTSHOW_CLEAR_UNIT_GOALS_REAL_VS_PORT`: `clearUnitGoals` and `reinit`.
+//! - `ZTSHOW_NUM_ITEMS_REAL_VS_PORT`: `ZTShowScriptState::getNumItems`.
 
 use std::fmt::Debug;
 use std::sync::Mutex;
@@ -16,16 +17,18 @@ use openzt_detour::generated::{
         ABORT_CURRENT_ITEM, ABORT_SHOW, ABOUT_TO_START, CALCULATE_REST_BONUS, CALCULATE_SATISFACTION_PERCENT, CLEAR_UNIT_GOALS,
         DO_KEEPER_EVENT_0, DO_KEEPER_EVENT_1, REINIT, SEND_EVENT_GENERIC, SEND_EVENT_TO_UNIT, SEND_SHOW_ENDED_EVENT,
     },
+    ztshowscriptstate::GET_NUM_ITEMS,
 };
 
 use super::std_containers::{base, Pole, POLES};
 use super::ztshowscriptmgr::add_matching_item;
 use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
 use crate::reimplementation_tests::harness::finish_test;
-use crate::util::{get_from_memory, save_to_memory};
+use crate::util::{get_from_memory, ref_from_memory, save_to_memory};
 use crate::vanilla_list;
 use crate::ztshow::{self, find_or_insert_pending_script_node, live_support as show_live_support};
 use crate::ztshowscriptmgr;
+use crate::ztshowscriptstate::ZTShowScriptState;
 use crate::ztshowstate;
 
 pub(super) type Log = Vec<(&'static str, Vec<u32>)>;
@@ -131,10 +134,12 @@ impl Fixture {
     }
 }
 
-/// Runs `body` with every detour of `ztshow`'s `show`, `events`, `tick` and `persistence` modules off, so a vanilla
-/// body's calls into them reach vanilla too. The script, info, manager and state detours stay on. Do not nest.
+/// Runs `body` with every detour of `ztshow`'s `show`, `events`, `tick`, `persistence` and `script_state` modules off,
+/// so a vanilla body's calls into them reach vanilla too. The script, info, manager and state detours stay on. Do not
+/// nest.
 pub(super) fn with_vanilla<R>(body: impl FnOnce() -> R) -> R {
-    const MODULES: [&str; 4] = ["ztshow::show::", "ztshow::events::", "ztshow::tick::", "ztshow::persistence::"];
+    const MODULES: [&str; 5] =
+        ["ztshow::show::", "ztshow::events::", "ztshow::tick::", "ztshow::persistence::", "ztshow::script_state::"];
     let switched = crate::detour_toggles::set_enabled(false, |module, _| MODULES.iter().any(|part| module.contains(part)));
     let result = body();
     crate::detour_toggles::set_enabled(true, |module, name| switched.iter().any(|entry| *entry == format!("{module}::{name}")));
@@ -555,5 +560,31 @@ pub(crate) fn run_ztshow_clear_unit_goals_real_vs_port_test(failure_log: &mut Op
 
     crate::vanilla_pool::free(header, 0x18);
     UNITS.lock().unwrap().clear();
+    finish_test(test_name, failures, failure_log)
+}
+
+pub(crate) fn run_ztshow_num_items_real_vs_port_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSHOW_NUM_ITEMS_REAL_VS_PORT";
+    let mut failures = Vec::new();
+    let scripts = [Script::new(0), Script::new(1), Script::new(3)];
+    let cases = [
+        ("no items", scripts[0].id, 0),
+        ("one item", scripts[1].id, 1),
+        ("three items", scripts[2].id, 3),
+        ("missing script", 0xfffe, 0),
+    ];
+    for (label, script_id, expected) in cases {
+        // `getNumItems` reads only the script id at `+0x4`.
+        let mut state = [0u32; 5];
+        state[1] = script_id.into();
+        let this = state.as_mut_ptr() as u32;
+        let count = compare(&mut failures, label, |pole| match pole {
+            Pole::Vanilla => unsafe { GET_NUM_ITEMS.vanilla()(this as *const u32) },
+            Pole::Port => unsafe { ref_from_memory::<ZTShowScriptState>(this as *const u32) }.get_num_items(),
+            Pole::Hooked => unsafe { GET_NUM_ITEMS.hooked()(this as *const u32) },
+        });
+        expect(&mut failures, label, count, expected);
+    }
+    drop(scripts);
     finish_test(test_name, failures, failure_log)
 }

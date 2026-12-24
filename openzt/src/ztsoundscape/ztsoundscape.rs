@@ -76,7 +76,7 @@ pub struct ZTSoundscape {
     pub next_slot_is_b: u8,       // 0x08 - which crowd slot the *next* start uses (0 -> crowd_snd_a, != 0 -> crowd_snd_b); toggles per start
     // Crossfade direction (`!= 0` -> `fade` rises per tick, `0` -> falls). Deliberately never written by
     // ctor/`init`, vanilla-faithfully (leftover uninitialized allocator memory, like `bfconfigfile.rs`'s
-    // `pad_kind_tag`): it is only ever read while `fading` is set, and every path that sets `fading`
+    // `pad_comparator`): it is only ever read while `fading` is set, and every path that sets `fading`
     // writes this first - so the garbage never escapes. Preserve; do not "fix" by zeroing.
     pub fade_step_in: u8,         // 0x09
     pub fading: u8,               // 0x0a

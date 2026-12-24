@@ -226,6 +226,7 @@ pub(crate) fn run_ztshow_lifecycle_detours_enabled_test(failure_log: &mut Option
             ztshow::events::live_support::detour_status(),
             ztshow::persistence::live_support::detour_status(),
             ztshow::tick::live_support::detour_status(),
+            ztshowscriptstate::live_support::detour_status(),
         ]
         .concat()
     };

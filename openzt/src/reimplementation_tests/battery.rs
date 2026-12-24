@@ -1636,6 +1636,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSHOW_SCORES_REAL_VS_PORT", run: tests::ztshow_events::run_ztshow_scores_real_vs_port_test },
             RegisteredTest { name: "ZTSHOW_ABOUT_TO_START_REAL_VS_PORT", run: tests::ztshow_events::run_ztshow_about_to_start_real_vs_port_test },
             RegisteredTest { name: "ZTSHOW_CLEAR_UNIT_GOALS_REAL_VS_PORT", run: tests::ztshow_events::run_ztshow_clear_unit_goals_real_vs_port_test },
+            RegisteredTest { name: "ZTSHOW_NUM_ITEMS_REAL_VS_PORT", run: tests::ztshow_events::run_ztshow_num_items_real_vs_port_test },
             RegisteredTest { name: "ZTSHOW_TRICK_EVENT_REAL_VS_PORT", run: tests::ztshow_tick::run_ztshow_trick_event_real_vs_port_test },
             RegisteredTest { name: "ZTSHOW_DO_CURRENT_ITEM_REAL_VS_PORT", run: tests::ztshow_tick::run_ztshow_do_current_item_real_vs_port_test },
             RegisteredTest { name: "ZTSHOW_VALIDATE_ITEM_REAL_VS_PORT", run: tests::ztshow_tick::run_ztshow_validate_item_real_vs_port_test },
