@@ -1,9 +1,12 @@
-use crate::bfmap::{self, elevation::adjust_cell};
+use crate::bfmap::{
+    self,
+    elevation::adjust_cell,
+    sizing::{set_selection, validate_tiles},
+};
 use crate::util::function_at;
 use getset::Getters;
 use glam::i32::IVec3;
 use openzt_detour::generated::{
-    bfmap::{SET_SELECTION, VALIDATE_TILES},
     bfuimgr::{CONFIRM_DIALOG_1, DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     bfentity::SET_WORLD_POS,
     bfworldmgr::{ADD_TRANSIENT, FIND_TYPES, GET_ENTITY, GET_ENTITY_REVERSE},
@@ -1253,7 +1256,7 @@ impl ZTTankExhibit {
             let tile: u32 = get_from_memory(node + OWNED_TILE_NODE_TILE_OFFSET);
             save_to_memory(tile + TILE_PAINTING_FLAG_OFFSET, 1u8);
             let tile_pos: IVec3 = get_from_memory(tile + TILE_POS_OFFSET);
-            unsafe { SET_SELECTION.original()(map, tile_pos.x, tile_pos.y, 1) };
+            set_selection(map as u32, tile_pos.x, tile_pos.y, 1);
             let info_begin: u32 = get_from_memory(adv_terrain_mgr + ADV_TERRAIN_MGR_INFO_BEGIN_OFFSET);
             let info_end: u32 = get_from_memory(adv_terrain_mgr + ADV_TERRAIN_MGR_INFO_END_OFFSET);
             let cell = Self::terrain_info_cell(info_begin, info_end, terrain_type as u32);
@@ -1285,15 +1288,13 @@ impl ZTTankExhibit {
         let tile: u32 = get_from_memory(first_node + OWNED_TILE_NODE_TILE_OFFSET);
         save_to_memory(tile + TILE_ADJUSTING_FLAG_OFFSET, 1u8);
         let tile_pos: IVec3 = get_from_memory(tile + TILE_POS_OFFSET);
-        unsafe {
-            SET_SELECTION.original()(map, tile_pos.x, tile_pos.y, 1);
-            adjust_cell(map as u32, level, false);
-        }
+        set_selection(map as u32, tile_pos.x, tile_pos.y, 1);
+        adjust_cell(map as u32, level, false);
         save_to_memory(tile + TILE_ADJUSTING_FLAG_OFFSET, 0u8);
         unsafe {
             call_vtable_slot_noargs(self.this_ptr() as u32, RESET_UNIT_AI_VTABLE_OFFSET);
-            VALIDATE_TILES.original()(map);
         }
+        validate_tiles(map as u32);
         let habitat_mgr = globals().zthabitatmgr();
         habitat_mgr.update_show_neighbors(self.this_ptr() as u32);
         habitat_mgr.update_amphibious_neighbors(self.this_ptr() as u32);
@@ -1658,10 +1659,8 @@ impl ZTTankExhibit {
         let map = Self::world_bfmap();
         let tile_pos: IVec3 = get_from_memory(tile + TILE_POS_OFFSET);
         save_to_memory(tile + TILE_ADJUSTING_FLAG_OFFSET, 1u8);
-        unsafe {
-            SET_SELECTION.original()(map, tile_pos.x, tile_pos.y, 1);
-            adjust_cell(map as u32, BASE_LEVEL_MIN, false);
-        }
+        set_selection(map as u32, tile_pos.x, tile_pos.y, 1);
+        adjust_cell(map as u32, BASE_LEVEL_MIN, false);
         save_to_memory(tile + TILE_ADJUSTING_FLAG_OFFSET, 0u8);
     }
 
@@ -2008,7 +2007,7 @@ impl ZTTankExhibit {
 
         tank.level_all_tiles();
         tank.set_base_level(base_level);
-        unsafe { VALIDATE_TILES.original()(map) };
+        validate_tiles(map as u32);
 
         let label_ptr = get_module_base("zoo.exe") as u32 + RVA_CREATE_DOUBLE_FENCE_UNDO_LABEL;
         let mut label_len = 0u32;

@@ -31,6 +31,7 @@ use crate::{
         APP, APP_GUARD, APP_GUARD_INIT,
     },
     bfmap::{corner_elevation, elevation::set_edge_flag, loaded_terrain_info},
+    std_vectors,
     util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     vanilla_list::{self, WORD_NODE_SIZE},
 };
@@ -45,7 +46,9 @@ const TILE_IMAGE_LAYERS: u32 = 0x50;
 const TILE_IMAGE_STATE: u32 = 0x7c;
 const TILE_SLOPE: u32 = 0x81;
 const TILE_EDGE_FLAGS: u32 = 0x82;
-const TILE_OVERLAY_STATE: u32 = 0x84;
+pub(crate) const TILE_OVERLAY_STATE: u32 = 0x84;
+/// The size of one of the terrain image's layers.
+const IMAGE_LAYER_SIZE: u32 = 0xc;
 const TILE_PAINTABLE: u32 = 0x87;
 const TILE_OWNER: u32 = 0x88;
 const TILE_FENCES: u32 = 0x14;
@@ -292,6 +295,17 @@ pub(crate) fn construct(tile: u32) {
     save_to_memory(tile + TILE_DIRTY_FLAGS, dirty & 0xef);
     save_to_memory(tile + TILE_SHAPE_CHANGEABLE, 1u8);
     save_to_memory(tile + TILE_PAINTABLE, 1u8);
+}
+
+/// `BFTile::~BFTile` (`0x0057d169`, inlined into `BFMap::setMapDimensions`): [`clear`]s the tile, then frees the terrain
+/// image's layers and the unit list.
+pub(crate) fn destroy(tile: u32) {
+    if tile == 0 {
+        return;
+    }
+    clear(tile);
+    std_vectors::free_buffer(tile + TILE_IMAGE_LAYERS, IMAGE_LAYER_SIZE);
+    vanilla_list::destroy(tile, WORD_NODE_SIZE);
 }
 
 /// The four two-bit fields of the edge flags in reverse order, direction `0` highest, as a save holds them.

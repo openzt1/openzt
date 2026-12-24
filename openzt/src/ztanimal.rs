@@ -24,7 +24,6 @@ use openzt_detour::generated::{
     bfentity::{CLEAR_BS as BFENTITY_CLEAR_BS, CLEAR_QUEUE as BFENTITY_CLEAR_QUEUE, GET_TILE, UPDATE as BFENTITY_UPDATE},
     ztscenery::SET_AMOUNT_FOOD_UNITS_DELTA,
     zoostatus::ANIMAL_ESCAPED as ZOOSTATUS_ANIMAL_ESCAPED,
-    bfmap::SET_SELECTION as BFMAP_SET_SELECTION,
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ai_cls_0x404fd6::{
@@ -4947,15 +4946,13 @@ impl ZTAnimal {
         }
         let map = (world + 8) as *const u32;
         let (x, y, flag) = crate::bfmap::selection(map as u32);
-        unsafe {
-            BFMAP_SET_SELECTION.original()(map, get_from_memory::<i32>(tile + handling::TILE_X), get_from_memory::<i32>(tile + handling::TILE_Y), 1);
-        }
+        bfmap::sizing::set_selection(map as u32, get_from_memory(tile + handling::TILE_X), get_from_memory(tile + handling::TILE_Y), 1);
         let begin: u32 = get_from_memory(terrain_mgr + handling::TERRAIN_INFO_BEGIN);
         let end: u32 = get_from_memory(terrain_mgr + handling::TERRAIN_INFO_END);
         let count = (end.wrapping_sub(begin) as i32) / handling::TERRAIN_INFO_SIZE as i32;
         let cell = if count as u32 > handling::DIRT_INFO_INDEX { begin.wrapping_add(handling::DIRT_INFO_INDEX * handling::TERRAIN_INFO_SIZE) } else { 0 };
         crate::bfmap::painting::paint_cell(map as u32, cell);
-        unsafe { BFMAP_SET_SELECTION.original()(map, x, y, flag) };
+        bfmap::sizing::set_selection(map as u32, x, y, flag as i32);
     }
 }
 

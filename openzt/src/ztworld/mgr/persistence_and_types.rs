@@ -11,7 +11,6 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     bfaimgr::{LOAD as BFAIMGR_LOAD, SAVE as BFAIMGR_SAVE},
     bfentity::GET_TILE as BFENTITY_GET_TILE,
-    bfmap::VALIDATE_TILES as BFMAP_VALIDATE_TILES,
     bfworldmgr::{
         CLEAR as BFWORLDMGR_CLEAR, INIT_AFTER_LOAD as BFWORLDMGR_INIT_AFTER_LOAD, LOAD as BFWORLDMGR_LOAD, SAVE as BFWORLDMGR_SAVE,
         SET_MAP_DIMENSIONS as BFWORLDMGR_SET_MAP_DIMENSIONS,
@@ -636,7 +635,7 @@ impl BFWorldMgr {
         }
 
         // 6. Validate map tiles.
-        unsafe { BFMAP_VALIDATE_TILES.hooked()((this_ptr + BFWORLDMGR_BFMAP_OFFSET) as *const u32) };
+        crate::bfmap::sizing::validate_tiles(this_ptr + BFWORLDMGR_BFMAP_OFFSET);
         index_guard.succeeded = true;
         true
     }

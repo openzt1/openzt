@@ -128,6 +128,11 @@ pub(crate) mod send_event_recorder;
 #[cfg(target_os = "windows")]
 pub(crate) mod generate_faces_recorder;
 
+/// Redirects `BF3DSorter::setMap` into an in-memory call record - lets the live map sizing comparisons run on stand-in
+/// maps without the global sorter keeping them.
+#[cfg(target_os = "windows")]
+pub(crate) mod sorter_recorder;
+
 /// Opt-in finder for tests that leave the live zoo changed (`OPENZT_TEST_STATE_DIFF`).
 #[cfg(target_os = "windows")]
 pub(crate) mod state_diff;
@@ -176,6 +181,7 @@ pub fn init() {
         listbox_recorder::init();
         map_view_recorder::init();
         generate_faces_recorder::init();
+        sorter_recorder::init();
 
         // Installs `resource_manager::init()`'s hooks so `LAZY_RESOURCE_MAP` is populated before
         // `detour_zoo_main`'s battery runs, letting `ZTMARKETINGMGR_LOAD_CONFIGURATIONS`'s

@@ -36,8 +36,8 @@
 //! `+0x94` footprint, `+0x154` tank-step test, `+0x160` edge cost, `+0x18c` can-ignore-blocking, `+0x1ac` diagonal-ok;
 //! on an occupant `+0xb8` is-walkable-by and `+0xe4` height.
 //!
-//! The per-tile unit lists and occupant slots are written by [`occupancy`], elevations are edited by [`elevation`] and
-//! terrain is painted by [`painting`].
+//! The per-tile unit lists and occupant slots are written by [`occupancy`], elevations are edited by [`elevation`],
+//! terrain is painted by [`painting`] and the selection and map size are set by [`sizing`].
 //!
 //! ## Differences from vanilla
 //! Vanilla reads an occupant slot of a null tile (a neighbour of an edge tile that is off the map) and faults; the port
@@ -49,6 +49,7 @@ pub(crate) mod elevation;
 pub(crate) mod occupancy;
 pub(crate) mod painting;
 pub(crate) mod persistence;
+pub(crate) mod sizing;
 
 use std::ffi::c_void;
 
@@ -1295,6 +1296,7 @@ pub fn init() {
     elevation::init();
     painting::init();
     persistence::init();
+    sizing::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]
@@ -1309,6 +1311,7 @@ pub(crate) mod live_support {
         status.extend(super::elevation::detour_status());
         status.extend(super::painting::detour_status());
         status.extend(super::persistence::detour_status());
+        status.extend(super::sizing::detour_status());
         status
     }
 }

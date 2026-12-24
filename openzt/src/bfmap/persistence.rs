@@ -18,7 +18,7 @@ const MAP_HEIGHT: u32 = 0x30;
 const MAP_TILES: u32 = 0x38;
 
 /// Every tile of the array, row by row.
-fn tiles(map: u32) -> impl Iterator<Item = u32> {
+pub(super) fn tiles(map: u32) -> impl Iterator<Item = u32> {
     let count = get_from_memory::<i32>(map + MAP_HEIGHT).wrapping_mul(get_from_memory(map + MAP_WIDTH));
     let first: u32 = get_from_memory(map + MAP_TILES);
     let count = if first == 0 { 0 } else { count.max(0) as u32 };

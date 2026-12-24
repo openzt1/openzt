@@ -157,7 +157,7 @@ fn random_record(rng: &mut Rng) -> [u8; SAVED_TILE] {
 }
 
 /// A tile's words after its list pointer, its listed units and whether an empty list links back to its sentinel.
-fn tile_state(tile: u32) -> (Vec<u32>, Vec<u32>, [bool; 2]) {
+pub(super) fn tile_state(tile: u32) -> (Vec<u32>, Vec<u32>, [bool; 2]) {
     let sentinel: u32 = get_from_memory(tile);
     let links = [get_from_memory::<u32>(sentinel) == sentinel, get_from_memory::<u32>(sentinel + 4) == sentinel];
     (get_from_memory::<[u32; TILE_WORDS]>(tile)[1..].to_vec(), list_values(tile), links)
