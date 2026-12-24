@@ -9,7 +9,7 @@
 //! - the animation and sound tables (`+0xd0`, `+0xe8`) by the `map` constructor `0x404b91` (head node from the 0x18-byte
 //!   freelist `0x638008`) and `vanilla_rbtree`'s clear; the head nodes go back to that freelist directly;
 //! - the two `BFConfigFile`s (`+0x80`, `+0x8c`) by the vanilla tree constructors `0x401e21`/`0x4b3805` and
-//!   `BFConfigFile::release` (`0x40a5bc`), so their `tree_root` is a real header node; the section map's destructor
+//!   `BFConfigFile::release` (`0x40a5bc`), so their section maps have a real head node; the section map's destructor
 //!   follows in the destructor;
 //! - the vectors by [`crate::std_vectors::free_buffer`] (4-, 12- and 20-byte elements) and the element destroyer
 //!   `0x500eb1`.

@@ -22,7 +22,7 @@ use crate::{
     },
 };
 
-use openzt_detour::generated::{ztfence::CLOSE_GATE as ARMS_CLOSE_GATE, ztshow::ABORT_SHOW as ARMS_ABORT_SHOW};
+use openzt_detour::generated::ztfence::CLOSE_GATE as ARMS_CLOSE_GATE;
 
 const SPEED_CHEAT_FLAG_RVA: u32 = 0x0023_c2e4;
 const VTABLE_SLOTS: u32 = 204;
@@ -1654,9 +1654,9 @@ pub(crate) fn run_ztkeeper_perf_compare_live_test(failure_log: &mut Option<std::
     }
 }
 
-/// While set, the three calls `ZTKeeper`'s conditionals/removal paths end in (`ZTStaff::doConditionals`, through
-/// `ztstaff::live_support::conditionals_probe`, `ZTFence::closeGate`, `ZTShow::abortShow`) are recorded instead of run:
-/// each reaches live-game state a bare fixture does not have.
+/// While set, `ZTFence::closeGate` is recorded instead of run. It and the other two calls `ZTKeeper`'s
+/// conditionals/removal paths end in (`ZTStaff::doConditionals`, through `ztstaff::live_support::conditionals_probe`,
+/// and `ZTShow::abortShow`, through `ztshow::abort_show_probe`) reach live-game state a bare fixture does not have.
 static ARMS_INTERCEPT: AtomicU32 = AtomicU32::new(0);
 static ARMS_LOG: std::sync::Mutex<Vec<(&'static str, u32)>> = std::sync::Mutex::new(Vec::new());
 
@@ -1670,16 +1670,6 @@ mod arms_hooks {
             ARMS_LOG.lock().unwrap().push(("close_gate", this as u32));
         } else {
             unsafe { ARMS_CLOSE_GATE_DETOUR.call(this) }
-        }
-    }
-
-    #[detour(ARMS_ABORT_SHOW)]
-    unsafe extern "thiscall" fn abort_show(this: *const u32) -> bool {
-        if ARMS_INTERCEPT.load(Ordering::SeqCst) != 0 {
-            ARMS_LOG.lock().unwrap().push(("abort_show", this as u32));
-            true
-        } else {
-            unsafe { ARMS_ABORT_SHOW_DETOUR.call(this) }
         }
     }
 }
@@ -1843,6 +1833,7 @@ pub(crate) fn run_ztkeeper_remove_arms_live_test(failure_log: &mut Option<std::f
     }
 
     // Show arm of removeFromMap.
+    crate::ztshow::abort_show_probe::set_recorder(Some(|show| ARMS_LOG.lock().unwrap().push(("abort_show", show))));
     let probe = build(0);
     let entity_type: u32 = get_from_memory(probe.0 + unit_offsets::ENTITY_TYPE);
     let type_id = call_vtable_slot_0(entity_type, 0x20);
@@ -1902,6 +1893,7 @@ pub(crate) fn run_ztkeeper_remove_arms_live_test(failure_log: &mut Option<std::f
             }
         }
     }
+    crate::ztshow::abort_show_probe::set_recorder(None);
     ARMS_INTERCEPT.store(0, Ordering::SeqCst);
     crate::ztstaff::live_support::conditionals_probe::set_active(false);
     finish_test(test_name, failures, failure_log)

@@ -387,8 +387,8 @@ pub(crate) fn run_ambientsgroup_standalone_compare_test(failure_log: &mut Option
     // own local scratch config (see `ambients.rs`'s `release_scratch_config` doc comment).
     let config = std::mem::MaybeUninit::<BFConfigFile>::uninit();
     let config_ptr = config.as_ptr() as *const u32;
-    let kind_tag_seed: u8 = 0;
-    unsafe { CONFIG_CONSTRUCTOR.vanilla()(config_ptr, &kind_tag_seed as *const u8) };
+    let comparator: u8 = 0;
+    unsafe { CONFIG_CONSTRUCTOR.vanilla()(config_ptr, &comparator as *const u8) };
 
     let attempted = unsafe { ATTEMPT_0.vanilla()(config_ptr, crowd_ambients_name as *const i8) };
     if !attempted {

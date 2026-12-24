@@ -24,7 +24,6 @@ use openzt_detour::generated::{
         UPDATE_GOALS,
     },
     ztfence::CLOSE_GATE as ZTFENCE_CLOSE_GATE,
-    ztshow::ABORT_SHOW as ZTSHOW_ABORT_SHOW,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -40,7 +39,7 @@ use crate::{
     ztstaff::ZTStaff,
     ztmegatilemgr::{entity_type_matches, RVA_SCENERY_TYPE_CHECK_ARG},
     vanilla_string::VanillaString,
-    ztshow::{remove_unit as show_info_remove_unit, script::mgr::{get_item as show_script_get_item, get_script as show_script_get}},
+    ztshow::{abort_show, remove_unit as show_info_remove_unit, script::mgr::{get_item as show_script_get_item, get_script as show_script_get}},
     ztshowmgr::ZTShowMgr,
 };
 
@@ -537,7 +536,7 @@ impl ZTKeeper {
             let entity_type: u32 = get_from_memory(self.0 + unit_offsets::ENTITY_TYPE);
             let type_id = call_slot_0(entity_type, slots::TYPE_GET_ID);
             show_info_remove_unit(show_info, type_id, id);
-            unsafe { ZTSHOW_ABORT_SHOW.hooked()((show_info + 0x4) as *const u32) };
+            abort_show(show_info + 0x4);
         }
         if get_from_memory::<u8>(self.0 + unit_offsets::MBR_0X142) == 0 {
             self.notify_habitat_not_coming(param as u32);

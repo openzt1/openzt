@@ -10,7 +10,6 @@
 use crate::util::virtual_method;
 use openzt_detour::generated::{
     zthabitat::GET_GATE_TILE_IN,
-    ztshow::ABORT_SHOW as ZTSHOW_ABORT_SHOW,
     ztshowinfo::HAS_KEEPER,
     ztshowmgr::{GET_SCRIPT_ID, GET_SHOW_INFO, IS_DOING_SHOW as MGR_IS_DOING_SHOW, IS_SHOW_SCRIPT_DONE as MGR_IS_SHOW_SCRIPT_DONE},
     ztunit::{
@@ -138,7 +137,7 @@ impl ZTUnit {
     pub fn abort_show(self) {
         let info = show_info(self.read(unit_offsets::SHOW_INFO_ID));
         if info != 0 {
-            unsafe { ZTSHOW_ABORT_SHOW.hooked()((info + 4) as *const u32) };
+            crate::ztshow::abort_show(info + 4);
         }
     }
 

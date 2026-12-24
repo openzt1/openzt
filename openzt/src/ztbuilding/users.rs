@@ -29,7 +29,6 @@ use openzt_detour::{
         ztbuilding_slot::{ADD_DRAW_USER, CLEAR_DRAW_USERS, GET_TOP_USER, REMOVE_DRAW_USER, SET_TOP_USER},
         ztbuildingtype_slottype::CAN_ADD,
         ztitem::GET_ITEM as ZTITEM_GET_ITEM,
-        ztshow::ABORT_SHOW,
         ztworldmgr::{GET_NEED_FROM_INDEX, SATISFIES},
     },
 };
@@ -49,6 +48,7 @@ use crate::{
     ztguest::ZTGuest,
     ztmegatilemgr::entity_type_matches,
     ztshow::{
+        abort_show,
         info::{increment_attendance, increment_receipts},
         mgr::ZTShowMgr,
     },
@@ -851,7 +851,7 @@ impl ZTBuilding {
         if info == 0 {
             return;
         }
-        unsafe { ABORT_SHOW.hooked()((info + 4) as *const u32) };
+        abort_show(info + 4);
         self.set_type_state(0);
         self.user_data_changed();
         let habitats = globals().zthabitatmgr_ptr() as u32;

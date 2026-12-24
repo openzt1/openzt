@@ -75,7 +75,7 @@ pub struct ZTMarketing {
 
 impl ZTMarketing {
     pub fn is_config_loaded(&self) -> bool {
-        self.config_file.is_loaded()
+        self.config_file.has_sections()
     }
 
     pub fn current_funding_level(&self) -> u32 {

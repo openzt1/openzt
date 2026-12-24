@@ -121,7 +121,7 @@ const _: () = {
     assert!(CONFIG_FILE == 0x80 && CONFIG_LOADED == 0x84 && IDLE_ANIM == 0xb0);
 };
 
-/// The embedded `BFConfigFile` of the `BFEntityType` base, and its "has data" word.
+/// The embedded `BFConfigFile` of the `BFEntityType` base, and its section map's size.
 const CONFIG_FILE: u32 = offset_of!(BFEntityType, type_config_file) as u32;
 const CONFIG_LOADED: u32 = CONFIG_FILE + 4;
 const IDLE_ANIM: u32 = offset_of!(BFEntityType, idle_anim) as u32;

@@ -79,7 +79,7 @@ impl ZTResearchFundingLevel {
 #[derive(Debug)]
 #[repr(C)]
 pub struct ZTResearchProgram {
-    pub(crate) config_file: BFConfigFile,   // 0x00 - the inherited `BFConfigFile` base (see `bfconfigfile.rs`); `kind_tag` observed to always be 6 for research programs
+    pub(crate) config_file: BFConfigFile,   // 0x00 - the inherited `BFConfigFile` base (see `bfconfigfile.rs`)
     pub(crate) cached_name: ZTBufferString, // 0x0c - confirmed: built via `BFApp::buildString` from `id` (`name`) right after it's loaded
     pub(crate) cached_desc: ZTBufferString, // 0x18 - confirmed: built via `BFApp::buildString` from `desc_id` (`desc`) right after it's loaded
     pub(crate) desc_id: i32,                // 0x24 - confirmed: the `.cfg` `desc` string id, resolves via `get_string()`
@@ -276,17 +276,11 @@ impl ZTResearchProgram {
         self.cached_desc.copy_to_string()
     }
 
-    /// `BFConfigFile`'s "has data" flag; effectively always `true` for any program you can reach
+    /// Whether the program's config holds any section; effectively always `true` for any program you can reach
     /// through `ZTResearchMgr`/`ZTResearchCategory`, since `loadProgram` bails out before finishing
     /// construction otherwise.
     pub fn is_config_loaded(&self) -> bool {
-        self.config_file.is_loaded()
-    }
-
-    /// `BFConfigFile`'s internal "kind of config" tag; confirmed to always be `6` for research
-    /// programs so far. Not useful for anything program-specific, just here for completeness.
-    pub fn config_kind_tag(&self) -> u8 {
-        self.config_file.kind_tag()
+        self.config_file.has_sections()
     }
 
     /// The `.cfg` `icon` field, if set.
@@ -650,7 +644,7 @@ impl ZTResearchCategory {
 
     /// See `ZTResearchProgram::is_config_loaded`.
     pub fn is_config_loaded(&self) -> bool {
-        self.config_file.is_loaded()
+        self.config_file.has_sections()
     }
 
     /// Display name, resolved through the same string table `get_string()` uses. Confirmed against
@@ -798,7 +792,7 @@ impl ZTResearchBranch {
 
     /// See `ZTResearchProgram::is_config_loaded`.
     pub fn is_config_loaded(&self) -> bool {
-        self.config_file.is_loaded()
+        self.config_file.has_sections()
     }
 
     /// Display name, resolved through the same string table `get_string()` uses. Confirmed against

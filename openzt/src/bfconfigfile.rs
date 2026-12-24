@@ -655,25 +655,21 @@ pub(crate) mod live_support {
 #[derive(Debug, Clone, Copy, Default)]
 #[repr(C)]
 pub struct BFConfigFile {
-    tree_root: u32,       // 0x0 - an intrusive rb-tree root holding the parsed config blocks; not meaningful to callers
-    loaded: i32,          // 0x4 - "has data" flag, set once `parse`/`addBlock` populates the tree; a freshly-constructed (not yet `attempt`-ed) instance has this at 0
-    kind_tag: u8,         // 0x8 - one byte written by `BFConfigFile::BFConfigFile`'s constructor from a caller-supplied parameter (e.g. always 6 for `ZTResearchProgram`); presumably identifies what kind of thing owns this config
-    pad_kind_tag: [u8; 3], // 0x9 - the rest of that same word; never written by any code we've seen, so it's leftover/uninitialized allocator memory, not meaningful
+    section_map_head: u32,   // 0x0 - head node of the section map
+    section_count: u32,      // 0x4 - the section map's size
+    comparator: u8,          // 0x8 - the section map's comparator, an empty class: the byte holds no information
+    pad_comparator: [u8; 3], // 0x9 - never written
 }
 
 impl BFConfigFile {
-    pub fn is_loaded(&self) -> bool {
-        self.loaded != 0
-    }
-
-    pub fn kind_tag(&self) -> u8 {
-        self.kind_tag
+    pub fn has_sections(&self) -> bool {
+        self.section_count != 0
     }
 }
 
 impl fmt::Display for BFConfigFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "BFConfigFile {{ loaded: {}, kind_tag: {} }}", self.is_loaded(), self.kind_tag)
+        write!(f, "BFConfigFile {{ section_count: {} }}", self.section_count)
     }
 }
 

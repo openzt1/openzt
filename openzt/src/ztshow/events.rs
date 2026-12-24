@@ -90,10 +90,31 @@ pub fn do_keeper_event_for_unit(this: u32, event: u32, unit_id: u32) {
 
 /// `ZTShow::abortShow` (`0x00612d20`).
 pub fn abort_show(this: u32) -> bool {
+    #[cfg(feature = "reimplementation-tests")]
+    if abort_show_probe::intercept(this) {
+        return true;
+    }
     send_event_generic(this, EVENT_SHOW_ABORTED);
     let stop = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(this, SHOW_SLOT_STOP) };
     unsafe { stop(this) };
     true
+}
+
+/// While a recorder is set, `abort_show` hands it the show and does nothing else: a bare fixture has no show to abort.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) mod abort_show_probe {
+    use std::sync::Mutex;
+
+    static RECORDER: Mutex<Option<fn(u32)>> = Mutex::new(None);
+
+    pub(crate) fn set_recorder(recorder: Option<fn(u32)>) {
+        *RECORDER.lock().unwrap() = recorder;
+    }
+
+    pub(super) fn intercept(this: u32) -> bool {
+        let recorder = *RECORDER.lock().unwrap();
+        recorder.inspect(|record| record(this)).is_some()
+    }
 }
 
 /// `ZTShow::abortCurrentItem` (`0x00612d38`): `false` when the unit has no script state.
