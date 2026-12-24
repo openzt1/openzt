@@ -310,7 +310,8 @@ pub(super) fn measure(
     let added = new
         .iter()
         .map(|&entity| {
-            let mut words = world.words(entity, ENTITY_BYTES, (entity, ENTITY_BYTES), (0, 0));
+            let span = (entity, ENTITY_BYTES);
+            let mut words: Vec<Word> = (0..ENTITY_BYTES).step_by(4).map(|offset| world.unit_word(None, entity, offset, span, (0, 0))).collect();
             // Every entity takes the next id.
             words[ENTITY_ID as usize / 4] = Word::Raw(0);
             (get_from_memory(entity + ENTITY_TYPE), words)

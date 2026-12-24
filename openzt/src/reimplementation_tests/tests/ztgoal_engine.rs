@@ -14,7 +14,7 @@
 //! `ZTGOAL_ENGINE_SAVE_LIVE` saves every unit of the loaded zoo with both and loads each stream into fresh units. It does
 //! not load into, or otherwise write, a live unit.
 
-use std::{collections::BTreeSet, io::Write, sync::Mutex};
+use std::{collections::BTreeSet, io::Write, ops::Range, sync::Mutex};
 
 use openzt_detour::generated::bfcoggoal::{LOAD, SAVE, SET, UPDATE, UPDATE_SUB};
 
@@ -49,6 +49,13 @@ const BS_NAME: u32 = 0x54;
 const TARGET_LIST: u32 = 0x154;
 /// The first unit field past the embedded cog goal.
 const UNIT_STATE_START: u32 = 0x1bc;
+// Words that hold bytes, flags or dates, never pointers. Their values can look like addresses (a unit's `+0x24c` starts
+// as `0x00ffff00`), so they are copied, compared and restored as values.
+const ENTITY_VALUES: Range<u32> = 0xd4..0xd8;
+const UNIT_VALUES: Range<u32> = 0x24c..0x260;
+const GUEST_VALUES: [Range<u32>; 3] = [0x284..0x288, 0x298..0x2a8, 0x334..0x348];
+const ANIMAL_VALUES: [Range<u32>; 2] = [0x284..0x2a8, 0x390..0x3b4];
+const TILE_VALUES: Range<u32> = 0x80..TILE_SIZE;
 const STAFF_VECTORS: [u32; 2] = [0x270, 0x27c];
 
 const COG_TARGET_NAME: u32 = 0x4;
@@ -217,6 +224,37 @@ impl World {
     pub(super) fn words(&self, address: u32, length: u32, unit: (u32, u32), goals: (u32, u32)) -> Vec<Word> {
         (0..length / 4).map(|i| self.word(get_from_memory(address + i * 4), unit, goals)).collect()
     }
+
+    /// The word at `offset` of the entity at `address`, a unit of `kind`.
+    pub(super) fn unit_word(&self, kind: Option<Kind>, address: u32, offset: u32, unit: (u32, u32), goals: (u32, u32)) -> Word {
+        let value = get_from_memory(address + offset);
+        if unit_holds_value(kind, offset) {
+            Word::Raw(value)
+        } else {
+            self.word(value, unit, goals)
+        }
+    }
+}
+
+fn unit_holds_value(kind: Option<Kind>, offset: u32) -> bool {
+    let own: &[Range<u32>] = match kind {
+        Some(Kind::Guest) => &GUEST_VALUES,
+        Some(Kind::Animal) => &ANIMAL_VALUES,
+        _ => &[],
+    };
+    ENTITY_VALUES.contains(&offset) || UNIT_VALUES.contains(&offset) || own.iter().any(|values| values.contains(&offset))
+}
+
+/// Whether the word at `offset` of the snapshot region `name`, `length` bytes long, holds values.
+fn region_holds_value(name: &str, length: u32, offset: u32) -> bool {
+    match name {
+        "tiles" => TILE_VALUES.contains(&(offset % TILE_SIZE)),
+        // A whole unit, whose class its size tells.
+        "patient" | "quarry" | "neighbour" | "mover" | "leaver" => {
+            unit_holds_value([Kind::Guest, Kind::Animal].into_iter().find(|kind| kind.size() == length), offset)
+        }
+        _ => name.starts_with("entity ") && ENTITY_VALUES.contains(&offset),
+    }
 }
 
 /// The allocation of the goal object at `address`, `0` for none.
@@ -322,18 +360,8 @@ impl Observation {
                 node = get_from_memory(node);
             }
         }
-        let mut unit_words = world.words(unit, size, span, goals);
-        // `ZTUnit` tail `+0x24c..+0x260` holds non-pointer bytes/ids/enums (`+0x24c` defaults to `0x00ffff00` because
-        // `building_slot` and `need_index` are `0xff`), which can land inside a fixture's own heap range (`Word::Unit`)
-        // or readable heap (`Word::Heap`). Compare them as raw words so exact values are checked without address
-        // collisions.
-        for offset in (0x24cu32..0x260).step_by(4) {
-            if let Some(slot) = unit_words.get_mut(offset as usize / 4) {
-                *slot = Word::Raw(get_from_memory(unit + offset));
-            }
-        }
         Observation {
-            unit: unit_words,
+            unit: (0..size).step_by(4).map(|offset| world.unit_word(kind, unit, offset, span, goals)).collect(),
             goal: goal_words(goal, false),
             sub_goal: goal_words(sub_goal, true),
             strings: [range_at(unit + BS_NAME), range_at(cog + COG_TARGET_NAME)],
@@ -450,13 +478,14 @@ impl WorldSnapshot {
             if name == ENTITY_ARRAY || skip.contains(address) {
                 continue;
             }
+            let length = before.len() as u32 * 4;
             for (i, old) in before.iter().enumerate() {
                 let at = address + i as u32 * 4;
                 let new: u32 = get_from_memory(at);
                 if new == *old {
                     continue;
                 }
-                if is_number(name, i as u32 * 4) {
+                if is_number(name, i as u32 * 4) || region_holds_value(name, length, i as u32 * 4) {
                     save_to_memory(at, *old);
                     continue;
                 }
@@ -475,6 +504,7 @@ impl WorldSnapshot {
     pub(super) fn changes(&self, world: &World, unit: (u32, u32)) -> Vec<(String, Word, Word)> {
         let mut changes = Vec::new();
         for (name, address, before) in &self.regions {
+            let length = before.len() as u32 * 4;
             for (i, old) in before.iter().enumerate() {
                 let new: u32 = get_from_memory(address + i as u32 * 4);
                 if new != *old {
@@ -483,7 +513,7 @@ impl WorldSnapshot {
                         continue;
                     }
                     let (before, after) = (world.word(*old, unit, (0, 0)), world.word(new, unit, (0, 0)));
-                    let pointer = *old % 4 == 0 && new % 4 == 0 && !matches!(after, Word::Raw(_));
+                    let pointer = !region_holds_value(name, length, i as u32 * 4) && *old % 4 == 0 && new % 4 == 0 && !matches!(after, Word::Raw(_));
                     let (before, after) = if pointer {
                         (before, after)
                     } else {
@@ -632,7 +662,7 @@ fn seed_for(world: &World, case: &Case) -> Result<Seed, String> {
     };
     let word = |address: u32| world.word(get_from_memory(address), (0, 0), (0, 0));
     for offset in (UNIT_STATE_START..case.kind.size()).step_by(4) {
-        seed.fields.push((offset, word(source + offset)));
+        seed.fields.push((offset, world.unit_word(Some(case.kind), source, offset, (0, 0), (0, 0))));
     }
     let cog = source + UNIT_COG_GOAL_OFFSET;
     for i in 0..3 {
@@ -646,9 +676,9 @@ fn seed_for(world: &World, case: &Case) -> Result<Seed, String> {
 }
 
 /// Writes the seed's fields over `unit`, except where the fixture holds an allocation of its own.
-fn apply_seed(world: &World, seed: &Seed, unit: u32) {
+fn apply_seed(world: &World, seed: &Seed, kind: Kind, unit: u32) {
     for &(offset, word) in &seed.fields {
-        if let (Some(value), false) = (world.address(word), matches!(world.word(get_from_memory(unit + offset), (0, 0), (0, 0)), Word::Heap(_))) {
+        if let (Some(value), false) = (world.address(word), matches!(world.unit_word(Some(kind), unit, offset, (0, 0), (0, 0)), Word::Heap(_))) {
             save_to_memory(unit + offset, value);
         }
     }
@@ -724,7 +754,7 @@ fn run_case(world: &World, case: &Case, start: &Seed, seed: u32, port: bool) -> 
     pin_rng(seed);
     let unit = build_kind(case.kind, start.entity_type);
     let size = case.kind.size();
-    apply_seed(world, start, unit);
+    apply_seed(world, start, case.kind, unit);
     let cog = unit + UNIT_COG_GOAL_OFFSET;
     let address = |word: Option<Word>| word.and_then(|word| world.address(word)).unwrap_or(0);
     let (goal, sub_goal, target_id, target_tile) = match case.start {
