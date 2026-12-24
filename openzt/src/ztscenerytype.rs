@@ -3,7 +3,7 @@
 //! (`operator_new`) and live for the whole session; Rust only reads them in place through the `#[repr(C)]` mirrors in
 //! [`crate::bfentitytype`] (`ZTSceneryType`, `ZTBuildingType`).
 //!
-//! Detoured so far (thirty entries): the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the
+//! Detoured (thirty-five entries): the destructor chains of both classes and of the embedded `GXImage`, the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the
 //! accessors `getHelpID`, `getNumThoughts`, `getRandomThought`, `isWalkableBy`, `isZooGate`, the three bodies the
 //! generated table files under `ztbuildingtype` but that belong to `ZTSceneryType` (`getSwims`, `getOnlySwims`,
 //! `getSoundRoot`), the six building slot queries (`getSlotLoc`, `getSlotExit`, `getSlotEntrances`, `getSlotOrdering`,
@@ -49,11 +49,17 @@
 //! leftmost and rightmost node, size `0`, and at `+0x15c` the low byte of `config_path`, vanilla's copy of the comparator
 //! operand), the embedded `GXImage` at `+0x160` (its vtable and a null owned pointer) and the class vtable. `ZTBuildingType`
 //! runs that, then takes the upgrade-list head node from vanilla's `0x24`-byte pool bucket (`0x4bbec4`, a self-linked circle)
-//! and builds three empty capacity-8 strings (`+0x1d0`, `+0x1dc`, `+0x1f0`). Everything stays on vanilla's allocator, since
-//! the destructor chain (never ported) frees the string buffers, the category head and the list nodes through the pool.
+//! and builds three empty capacity-8 strings (`+0x1d0`, `+0x1dc`, `+0x1f0`). Everything stays on vanilla's allocator,
+//! which the destructors return it to.
 //! `SlotType()` is an all-zero record with `capacity` `1000`; `~SlotType` returns the four ordering vectors (last first), the
 //! draw positions, the user-type ids and the entrances to the pool, sized by capacity. `createEntity` is `operator_new` of the
 //! instance size (`0x158` for `ZTScenery`, `0x1d0` for `ZTBuilding`) followed by that instance's constructor.
+//!
+//! ## Destruction
+//! `~ZTSceneryType` stores the class vtable, destroys the `GXImage` (whose owned object goes through its own vtable),
+//! frees the esthetic-bonus map, the info-image string and the thought ids, and ends in `~BFEntityType`.
+//! `~ZTBuildingType` first frees its byte and word vectors, the colour palettes, the three strings, every slot and every
+//! upgrade (name, then node). Both have a scalar deleting form that adds `operator_delete`.
 //!
 //! ## Animation roots and user types
 //! `ZTSceneryType::getAnimRoot` writes the class name from the virtual `getClass`, `/`, and (for a non-empty subtype at
@@ -77,6 +83,9 @@
 //! - `getUpgrade` for a type whose head-node pointer is null returns `0` (vanilla dereferences it).
 //! - `ZTSceneryType::getAnimRoot` for a type whose `getClass` returns null uses an empty class name (vanilla dereferences it).
 //! - `ZTBuildingType::resolveUserTypes` returns `0` in `EAX`; vanilla leaves it unspecified and no caller reads it.
+//! - The non-deleting destructors return `this`; vanilla leaves whatever the last helper left in `EAX` and no caller
+//!   reads it.
+//! - `~ZTBuildingType` for a type whose upgrade head pointer is null skips the list (vanilla dereferences it).
 
 use std::ffi::c_void;
 use std::mem::{offset_of, size_of};
@@ -85,7 +94,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use openzt_detour::generated::{
     bfentitytype::{CONSTRUCTOR as BASE_CONSTRUCTOR, CONVERT_LIST_TO_INTS, IS_USER_TYPE, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_4 as POOL_DEALLOCATE_WORDS},
-    standalone::OPERATOR_NEW,
+    standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztbuilding::CONSTRUCTOR as ZTBUILDING_CONSTRUCTOR,
     ztscenery::CONSTRUCTOR as ZTSCENERY_CONSTRUCTOR,
 };
@@ -93,11 +102,13 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::bfentity::ENTITY_TYPE;
-use crate::bfentitytype::{BFEntityType, ZTBuildingSlotType, ZTBuildingType, ZTSceneryType};
+use crate::bfentitytype::{destroy_entity_type, BFEntityType, ZTBuildingSlotType, ZTBuildingType, ZTSceneryType};
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::std_vectors;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
+use crate::vanilla_list::{NodeList, UPGRADE_NODE_SIZE};
+use crate::vanilla_rbtree::rb_tree_destroy;
 use crate::vanilla_string;
 use crate::ztbuilding::BUILDING_SIZE;
 use crate::ztscenery::ZTSCENERY_SIZE;
@@ -151,6 +162,8 @@ const SCENERY_TYPE_VTABLE_RVA: u32 = 0x0023_03f4;
 const BUILDING_TYPE_VTABLE_RVA: u32 = 0x0023_07e4;
 /// `GXImage`'s vtable (`0x630c24`), the one the embedded image at `+0x160` starts with.
 const GX_IMAGE_VTABLE_RVA: u32 = 0x0023_0c24;
+/// `GXImageBase`'s vtable (`0x635830`), the one a destroyed image is left with.
+const GX_IMAGE_BASE_VTABLE_RVA: u32 = 0x0023_5830;
 const SCENERY_TYPE_SIZE: u32 = size_of::<ZTSceneryType>() as u32;
 const BUILDING_TYPE_SIZE: u32 = size_of::<ZTBuildingType>() as u32;
 const BASE_TYPE_SIZE: u32 = size_of::<BFEntityType>() as u32;
@@ -164,6 +177,16 @@ const CATEGORY_NODE_SIZE: u32 = 0x18;
 const STRING_CAPACITY: u32 = 8;
 /// The three `std::string`s of `ZTBuildingType` (sound and animation names).
 const BUILDING_STRINGS: [u32; 3] = [0x1d0, 0x1dc, 0x1f0];
+/// `vector<vector<GXRGB>>`: one palette of 3-byte colours per entry.
+const BUILDING_PALETTES: u32 = 0x218;
+const PALETTE_VECTOR_SIZE: u32 = 12;
+const COLOUR_SIZE: u32 = 3;
+/// The building's vectors of 4-byte elements, in the order vanilla frees them around the palettes.
+const BUILDING_WORDS_BEFORE_PALETTES: u32 = 0x224;
+const BUILDING_WORDS_AFTER_PALETTES: [u32; 2] = [0x20c, 0x200];
+const BUILDING_BYTE_VECTOR: u32 = 0x230;
+/// The name string at `+0x8` of an upgrade list node.
+const UPGRADE_NAME: u32 = 8;
 
 const SLOT_CAPACITY: u32 = offset_of!(ZTBuildingSlotType, capacity) as u32;
 const SLOT_USER_TYPE_IDS: u32 = offset_of!(ZTBuildingSlotType, user_type_ids) as u32;
@@ -585,6 +608,96 @@ pub(crate) unsafe fn construct_slot_type(this: u32) -> u32 {
     this
 }
 
+/// `GXImage::~GXImage` (`0x501098`): releases the owned object at `+0x4` through its own deleting destructor and leaves
+/// the `GXImageBase` vtable.
+pub(crate) unsafe fn destroy_gx_image(this: u32) {
+    save_to_memory(this, module_address(GX_IMAGE_VTABLE_RVA));
+    let owned: u32 = get_from_memory(this + 4);
+    if owned != 0 {
+        let delete: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { virtual_method(owned, 0) };
+        unsafe { delete(owned, 1) };
+        save_to_memory(this + 4, 0u32);
+    }
+    save_to_memory(this, module_address(GX_IMAGE_BASE_VTABLE_RVA));
+}
+
+/// `ZTSceneryType::~ZTSceneryType` (`0x501080`): the embedded image, the esthetic-bonus map and its head node, the
+/// info-image string, the thought ids and then the `BFEntityType` destructor. Every scenery-derived type ends here.
+pub(crate) unsafe fn destroy_scenery_type(this: u32) {
+    unsafe {
+        save_to_memory(this, module_address(SCENERY_TYPE_VTABLE_RVA));
+        destroy_gx_image(this + GX_IMAGE);
+        rb_tree_destroy(this + ESTHETIC_BONUS, CATEGORY_NODE_SIZE);
+        vanilla_string::free_buffer(this + INFO_IMAGE_NAME);
+        std_vectors::free_buffer(this + USED_THOUGHTS, std_vectors::WORD_SIZE);
+        destroy_entity_type(this);
+    }
+}
+
+/// Frees each upgrade's name and then its node, and last the head node. A list that was never built is left alone
+/// (vanilla dereferences the null head).
+fn destroy_upgrades(slot: u32) {
+    let head: u32 = get_from_memory(slot);
+    if head == 0 {
+        return;
+    }
+    let list = NodeList::sized(head, UPGRADE_NODE_SIZE);
+    for node in list.nodes() {
+        vanilla_string::free_buffer(node + UPGRADE_NAME);
+        list.free_node(node);
+    }
+    save_to_memory(head, head);
+    save_to_memory(head + 4, head);
+    list.free_node(head);
+}
+
+/// The body of `ZTBuildingType::~ZTBuildingType` (`0x504860`): the building's vectors, strings, slots and upgrades, then
+/// the `ZTSceneryType` destructor.
+pub(crate) unsafe fn destroy_building_type(this: u32) {
+    unsafe {
+        save_to_memory(this, module_address(BUILDING_TYPE_VTABLE_RVA));
+        std_vectors::free_buffer(this + BUILDING_BYTE_VECTOR, 1);
+        std_vectors::free_buffer(this + BUILDING_WORDS_BEFORE_PALETTES, std_vectors::WORD_SIZE);
+
+        let mut palette: u32 = get_from_memory(this + BUILDING_PALETTES);
+        let palettes_end: u32 = get_from_memory(this + BUILDING_PALETTES + 4);
+        while palette != palettes_end {
+            std_vectors::free_buffer(palette, COLOUR_SIZE);
+            palette = palette.wrapping_add(PALETTE_VECTOR_SIZE);
+        }
+        std_vectors::free_buffer(this + BUILDING_PALETTES, PALETTE_VECTOR_SIZE);
+
+        for vector in BUILDING_WORDS_AFTER_PALETTES {
+            std_vectors::free_buffer(this + vector, std_vectors::WORD_SIZE);
+        }
+        for string in BUILDING_STRINGS.iter().rev() {
+            vanilla_string::free_buffer(this + string);
+        }
+
+        let mut slot: u32 = get_from_memory(this + SLOTS);
+        let slots_end: u32 = get_from_memory(this + SLOTS + 4);
+        while slot != slots_end {
+            destroy_slot_type(slot);
+            slot = slot.wrapping_add(SLOT_SIZE);
+        }
+        std_vectors::free_buffer(this + SLOTS, SLOT_SIZE);
+
+        destroy_upgrades(this + UPGRADES);
+        destroy_scenery_type(this);
+    }
+}
+
+/// The scalar deleting form of a type destructor: `destroy`, then `operator_delete` when bit 0 of `flags` is set.
+unsafe fn delete_type(this: u32, flags: u8, destroy: unsafe fn(u32)) -> u32 {
+    unsafe {
+        destroy(this);
+        if flags & 1 != 0 {
+            OPERATOR_DELETE.original()(this);
+        }
+    }
+    this
+}
+
 /// Returns the buffer of the `{begin, end, capacity}` vector at `vector` to the pool, sized as vanilla sizes it: the whole
 /// capacity, in whole elements of `element_size` bytes. A vector without a buffer frees nothing.
 unsafe fn free_pool_vector(vector: u32, element_size: i32) {
@@ -712,6 +825,62 @@ mod scenery_detours {
         pub(crate) fn create_entity(this: u32) -> u32 {
             unsafe { super::CREATE_ENTITY_DETOUR.call(this as *const u32) as u32 }
         }
+    }
+}
+
+/// Both type destructor chains and the embedded `GXImage`'s. The fence, food, path, rubble and tank type destructors
+/// reach the `ZTSceneryType` body through its address.
+#[detour_mod]
+mod destructor_detours {
+    use super::*;
+    use openzt_detour::generated::gximage::GXIMAGE_0X501098;
+    use openzt_detour::generated::ztbuildingtype::{DESTRUCTOR, DESTRUCTOR_BODY_0X504860};
+    use openzt_detour::generated::ztscenerytype::{DESTRUCTOR_0, DESTRUCTOR_1};
+
+    #[detour(GXIMAGE_0X501098)]
+    unsafe extern "thiscall" fn gx_image_destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { destroy_gx_image(this as u32) };
+        this
+    }
+
+    #[detour(DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn scenery_destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { destroy_scenery_type(this as u32) };
+        this
+    }
+
+    #[detour(DESTRUCTOR_0)]
+    unsafe extern "thiscall" fn scenery_deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { delete_type(this as u32, flags, destroy_scenery_type) as *const u32 }
+    }
+
+    #[detour(DESTRUCTOR_BODY_0X504860)]
+    unsafe extern "thiscall" fn building_destructor_detour(this: *const u32) -> *const u32 {
+        unsafe { destroy_building_type(this as u32) };
+        this
+    }
+
+    #[detour(DESTRUCTOR)]
+    unsafe extern "thiscall" fn building_deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
+        unsafe { delete_type(this as u32, flags, destroy_building_type) as *const u32 }
+    }
+
+    /// Runs `body` with these detours and the `BFEntityType` destructor's switched off, so that `.vanilla()` of a
+    /// destructor runs vanilla's whole chain.
+    #[cfg(feature = "reimplementation-tests")]
+    pub(crate) fn with_vanilla_destructors<R>(body: impl FnOnce() -> R) -> R {
+        unsafe {
+            GXIMAGE_0X501098_DETOUR.disable().expect("disable GXImage destructor detour");
+            DESTRUCTOR_1_DETOUR.disable().expect("disable scenery type destructor detour");
+            DESTRUCTOR_BODY_0X504860_DETOUR.disable().expect("disable building type destructor detour");
+        }
+        let result = crate::bfentitytype::live_support::real_lifecycle::with_vanilla_destructor(body);
+        unsafe {
+            GXIMAGE_0X501098_DETOUR.enable().expect("enable GXImage destructor detour");
+            DESTRUCTOR_1_DETOUR.enable().expect("enable scenery type destructor detour");
+            DESTRUCTOR_BODY_0X504860_DETOUR.enable().expect("enable building type destructor detour");
+        }
+        result
     }
 }
 
@@ -939,6 +1108,9 @@ pub fn init() {
     if let Err(e) = unsafe { scenery_detours::init_detours() } {
         error!("Failed to initialise ztscenerytype scenery detours: {e:?}");
     }
+    if let Err(e) = unsafe { destructor_detours::init_detours() } {
+        error!("Failed to initialise ztscenerytype destructor detours: {e:?}");
+    }
     if let Err(e) = unsafe { building_detours::init_detours() } {
         error!("Failed to initialise ztscenerytype building detours: {e:?}");
     }
@@ -964,6 +1136,7 @@ pub(crate) mod live_support {
     use super::INITIALISED;
 
     pub(crate) use super::building_detours::test_real as building_real;
+    pub(crate) use super::destructor_detours::with_vanilla_destructors;
     pub(crate) use super::scenery_detours::test_real as scenery_real;
     pub(crate) use super::shared_detours::test_real as shared_real;
     pub(crate) use super::slot_detours::test_real as slot_real;
@@ -975,9 +1148,10 @@ pub(crate) mod live_support {
         INITIALISED.load(Ordering::SeqCst)
     }
 
-    /// `(name, is_enabled)` per detour, over the six detour modules.
+    /// `(name, is_enabled)` per detour, over the seven detour modules.
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         let mut status = super::scenery_detours::status();
+        status.extend(super::destructor_detours::status());
         status.extend(super::building_detours::status());
         status.extend(super::shared_detours::status());
         status.extend(super::slot_detours::status());

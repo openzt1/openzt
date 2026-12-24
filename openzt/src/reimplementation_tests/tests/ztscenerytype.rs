@@ -1,7 +1,7 @@
 //! Live tests for the scenery and building entity-type classes (`ztscenerytype.rs`).
 //!
 //! - `ZTSCENERYTYPE_DETOURS_ENABLED`: `ztscenerytype::init()` ran from `reimplementation_tests::init()`, and every detour of
-//!   the three detour modules is enabled.
+//!   the detour modules is enabled.
 //! - `ZTSCENERYTYPE_CLASS_SLOTS`: `getClass`, `isClass` and `isCastClass` of both classes over fixtures with the scenery and the
 //!   building vtable, real vanilla against the port and against the answer worked out from the hierarchy. Each body is also
 //!   run on the other class's fixture, which reaches the virtual `getClass` branch.
@@ -283,8 +283,8 @@ pub(crate) fn run_ztscenerytype_detours_enabled_test(failure_log: &mut Option<st
         failures.push("ztscenerytype::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 30 {
-        failures.push(format!("expected 30 detours, found {}", status.len()));
+    if status.len() != 35 {
+        failures.push(format!("expected 35 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {

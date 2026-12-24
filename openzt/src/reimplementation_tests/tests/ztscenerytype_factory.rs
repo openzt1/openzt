@@ -1,6 +1,6 @@
-//! Live tests for the construction half of `ztscenerytype.rs`: the two type constructors, the two `createEntity` factories
-//! and `SlotType`'s constructor and destructor. The "real" pole is the pre-detour vanilla body
-//! (`ztscenerytype::live_support::*_real`), the "port" pole runs the address through `.hooked()`.
+//! Live tests for the lifecycle half of `ztscenerytype.rs`: the two type constructors and destructors, the two
+//! `createEntity` factories, `SlotType`'s constructor and destructor and the embedded `GXImage`'s destructor. The "real"
+//! pole is the pre-detour vanilla body, the "port" pole runs the address through `.hooked()`.
 //!
 //! - `ZTSCENERYTYPE_CONSTRUCTORS`: both constructors over three fill patterns and several name shapes. Bytes the vanilla
 //!   constructor writes must match exactly (heap pointers are compared by shape); bytes it leaves as the allocation held them
@@ -11,13 +11,26 @@
 //!   (including blocks over `0x80` bytes and null vectors); the pool freelist change must match.
 //! - `ZTSCENERYTYPE_LIVE_CREATE_ENTITY` (live zoo): `createEntity` of live scenery and building types, against two real
 //!   entities (which tell the words that legitimately differ between calls apart).
+//! - `ZTSCENERYTYPE_GXIMAGE_DTOR`: `~GXImage` with and without an owned object, whose deleting destructor is a recorder.
+//! - `ZTSCENERYTYPE_DTORS`: every destructor entry of both types over types with empty, small and large members, and over
+//!   types the loaders filled from a synthetic config. The pool freelist change, the released image object and the words
+//!   of the destroyed type must match.
+
+use std::sync::Mutex;
 
 use openzt_detour::generated::{
+    gximage::GXIMAGE_0X501098,
     ztbuilding::DESTRUCTOR_1 as ZTBUILDING_DESTRUCTOR_1,
-    ztbuildingtype::{CONSTRUCTOR as BUILDING_CONSTRUCTOR, CREATE_ENTITY as BUILDING_CREATE_ENTITY, DESTRUCTOR as BUILDING_TYPE_DESTRUCTOR},
+    ztbuildingtype::{
+        LOAD_CHARACTERISTICS_NOARGS as BUILDING_LOAD, CONSTRUCTOR as BUILDING_CONSTRUCTOR, CREATE_ENTITY as BUILDING_CREATE_ENTITY, DESTRUCTOR as BUILDING_TYPE_DESTRUCTOR,
+        DESTRUCTOR_BODY_0X504860 as BUILDING_TYPE_DESTRUCTOR_BODY,
+    },
     ztbuildingtype_slottype::{SLOT_TYPE_0, SLOT_TYPE_1},
     ztscenery::DESTRUCTOR_0 as ZTSCENERY_DESTRUCTOR_0,
-    ztscenerytype::{CONSTRUCTOR as SCENERY_CONSTRUCTOR, CREATE_ENTITY as SCENERY_CREATE_ENTITY, DESTRUCTOR_1 as SCENERY_TYPE_DESTRUCTOR},
+    ztscenerytype::{
+        CONSTRUCTOR as SCENERY_CONSTRUCTOR, CREATE_ENTITY as SCENERY_CREATE_ENTITY, DESTRUCTOR_0 as SCENERY_TYPE_DELETING_DESTRUCTOR,
+        DESTRUCTOR_1 as SCENERY_TYPE_DESTRUCTOR, LOAD_CHARACTERISTICS_NOARGS as SCENERY_LOAD,
+    },
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
 };
 
@@ -27,11 +40,14 @@ use super::ztanimaltype::{expect, fail};
 use crate::bfentity::ENTITY_TYPE;
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
+use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
 use crate::util::{get_from_memory, save_to_memory};
+use crate::vanilla_list::{self, UPGRADE_NODE_SIZE};
+use crate::vanilla_rbtree::rb_int_map_insert;
 use crate::vanilla_string::{object_bytes, VanillaString};
 use crate::ztbuilding::BUILDING_SIZE;
 use crate::ztscenery::ZTSCENERY_SIZE;
-use crate::ztscenerytype::live_support::{building_real, scenery_real, slot_type_real};
+use crate::ztscenerytype::live_support::{building_real, scenery_real, slot_type_real, with_vanilla_destructors};
 
 const SCENERY_VTABLE_RVA: u32 = 0x0023_03f4;
 const BUILDING_VTABLE_RVA: u32 = 0x0023_07e4;
@@ -48,6 +64,15 @@ const SLOT_ENTRANCES: u32 = 0x0c;
 const SLOT_USER_TYPE_IDS: u32 = 0x18;
 const SLOT_DRAW_POSITIONS: u32 = 0x4c;
 const SLOT_DRAW_ORDERS: u32 = 0x58;
+const GX_IMAGE: u32 = 0x160;
+const GX_IMAGE_BASE_VTABLE_RVA: u32 = 0x0023_5830;
+const ENTITY_TYPE_VTABLE_RVA: u32 = 0x0022_e28c;
+const USED_THOUGHTS: u32 = 0x13c;
+const BUILDING_SLOTS: u32 = 0x1ac;
+const BUILDING_WORD_VECTORS: [u32; 3] = [0x200, 0x20c, 0x224];
+const BUILDING_PALETTES: u32 = 0x218;
+const BUILDING_BYTE_VECTOR: u32 = 0x230;
+const TYPE_CONFIG_FILE: u32 = 0x80;
 const GUARD_WORD: u32 = 0xc0de_c0de;
 const GUARD_WORDS: usize = 16;
 const FILLS: [u8; 3] = [0x00, 0xff, 0xa5];
@@ -140,17 +165,34 @@ fn check_heap_members(failures: &mut Vec<String>, label: &str, kind: Kind, pole:
     }
 }
 
-/// Runs the vanilla destructor over a constructed type: `~ZTSceneryType` (`0x501080`), or `~ZTBuildingType`'s deleting body
-/// with bit 0 clear so the Rust-owned fixture is not freed.
-fn destroy_type(kind: Kind, this: u32) {
+/// Which destructor entry a teardown goes through: the body, or the scalar deleting form with its flags.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Entry {
+    Body,
+    Deleting(u8),
+}
+
+/// Runs vanilla's whole destructor chain over a type. Returns the entry's result.
+fn destroy_vanilla(kind: Kind, entry: Entry, this: u32) -> u32 {
+    let this = this as *const u32;
+    with_vanilla_destructors(|| unsafe {
+        match (kind, entry) {
+            (Kind::Scenery, Entry::Body) => SCENERY_TYPE_DESTRUCTOR.vanilla()(this) as u32,
+            (Kind::Scenery, Entry::Deleting(flags)) => SCENERY_TYPE_DELETING_DESTRUCTOR.vanilla()(this, flags) as u32,
+            (Kind::Building, Entry::Body) => BUILDING_TYPE_DESTRUCTOR_BODY.vanilla()(this) as u32,
+            (Kind::Building, Entry::Deleting(flags)) => BUILDING_TYPE_DESTRUCTOR.vanilla()(this, flags) as u32,
+        }
+    })
+}
+
+fn destroy_port(kind: Kind, entry: Entry, this: u32) -> u32 {
+    let this = this as *const u32;
     unsafe {
-        match kind {
-            Kind::Scenery => {
-                SCENERY_TYPE_DESTRUCTOR.original()(this as *const u32);
-            }
-            Kind::Building => {
-                BUILDING_TYPE_DESTRUCTOR.original()(this as *const u32, 0);
-            }
+        match (kind, entry) {
+            (Kind::Scenery, Entry::Body) => SCENERY_TYPE_DESTRUCTOR.hooked()(this) as u32,
+            (Kind::Scenery, Entry::Deleting(flags)) => SCENERY_TYPE_DELETING_DESTRUCTOR.hooked()(this, flags) as u32,
+            (Kind::Building, Entry::Body) => BUILDING_TYPE_DESTRUCTOR_BODY.hooked()(this) as u32,
+            (Kind::Building, Entry::Deleting(flags)) => BUILDING_TYPE_DESTRUCTOR.hooked()(this, flags) as u32,
         }
     }
 }
@@ -248,9 +290,9 @@ pub(crate) fn run_ztscenerytype_constructors_test(failure_log: &mut Option<std::
                 port_bytes.push(port_fixture.bytes());
 
                 let before_destroy = pool_lengths();
-                destroy_type(kind, real_this);
+                destroy_vanilla(kind, Entry::Body, real_this);
                 let after_destroy_real = pool_lengths();
-                destroy_type(kind, port_this);
+                destroy_vanilla(kind, Entry::Body, port_this);
                 let after_destroy_port = pool_lengths();
                 expect(
                     &mut failures,
@@ -485,5 +527,327 @@ pub(crate) fn run_ztscenerytype_live_create_entity_test(failure_log: &mut Option
         fail(&mut failures, format!("vacuous run: entities={entities} words={compared_words}"));
     }
     write_battery_marker(failure_log, &format!("{test_name} coverage: entity sets={entities} words compared={compared_words}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `(object, flags)` of every call the recording deleting destructor received.
+static IMAGE_RELEASES: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+
+unsafe extern "thiscall" fn record_image_release(this: u32, flags: u32) -> u32 {
+    IMAGE_RELEASES.lock().unwrap().push((this, flags));
+    this
+}
+
+fn take_image_releases() -> Vec<(u32, u32)> {
+    std::mem::take(&mut *IMAGE_RELEASES.lock().unwrap())
+}
+
+/// An object a `GXImage` can own: its vtable's slot `0` records the release and frees nothing.
+struct OwnedImage {
+    object: Box<u32>,
+    _vtable: Box<u32>,
+}
+
+impl OwnedImage {
+    fn new() -> Self {
+        let vtable = Box::new(record_image_release as *const () as u32);
+        let object = Box::new(&*vtable as *const u32 as u32);
+        Self { object, _vtable: vtable }
+    }
+
+    fn address(&self) -> u32 {
+        &*self.object as *const u32 as u32
+    }
+}
+
+/// `ZTSCENERYTYPE_GXIMAGE_DTOR`
+pub(crate) fn run_ztscenerytype_gximage_dtor_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERYTYPE_GXIMAGE_DTOR";
+    let mut failures: Vec<String> = Vec::new();
+    let image = OwnedImage::new();
+    let base_vtable = get_module_base("zoo.exe") as u32 + GX_IMAGE_BASE_VTABLE_RVA;
+    take_image_releases();
+
+    for owned in [0, image.address()] {
+        let label = format!("owned={owned:#x}");
+        let mut real = Box::new([0xa5a5_a5a5u32, owned, GUARD_WORD]);
+        let mut port = real.clone();
+        with_vanilla_destructors(|| unsafe { GXIMAGE_0X501098.vanilla()(real.as_mut_ptr()) });
+        let real_releases = take_image_releases();
+        let returned = unsafe { GXIMAGE_0X501098.hooked()(port.as_mut_ptr()) };
+        let port_releases = take_image_releases();
+        let words = |fixture: &[u32; 3]| [0, 4, 8].map(|offset| get_from_memory::<u32>(fixture.as_ptr() as u32 + offset));
+        let expected_releases = if owned == 0 { Vec::new() } else { vec![(owned, 1)] };
+        expect(&mut failures, &format!("{label}: real releases"), real_releases, expected_releases.clone());
+        expect(&mut failures, &format!("{label}: port releases"), port_releases, expected_releases);
+        expect(&mut failures, &format!("{label}: words"), words(&port), words(&real));
+        expect(&mut failures, &format!("{label}: port words"), words(&port), [base_vtable, 0, GUARD_WORD]);
+        expect(&mut failures, &format!("{label}: port returns this"), returned, port.as_ptr());
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+const SCENERY_CONFIG: &str = "\
+    [Characteristics/Integers]\r\n\
+    cPurchaseCost = 275\r\n\
+    cFootprintX = 2\r\n\
+    cFootprintY = 2\r\n\
+    cUsedThought = 1001\r\n\
+    cUsedThought = 1002\r\n\
+    cUsedThought = 1003\r\n\
+    [Characteristics/Strings]\r\n\
+    cInfoImageName = an_info_image_name_longer_than_eight\r\n\
+    [EstheticBonus]\r\n\
+    v = 9400\r\n\
+    v = 5\r\n\
+    v = 9600\r\n\
+    v = 7\r\n";
+
+const BUILDING_CONFIG: &str = "\
+    [Characteristics/Integers]\r\n\
+    cPurchaseCost = 450\r\n\
+    cCapacity = 6\r\n\
+    cUsedThought = 1001\r\n\
+    [UseSound]\r\n\
+    name = a_use_sound_name_longer_than_eight\r\n\
+    loops = 1\r\n\
+    attenuation = -100\r\n\
+    [Sells]\r\n\
+    burger = 1\r\n\
+    soda = 1\r\n\
+    [Removes]\r\n\
+    hunger = 1\r\n\
+    thirst = 1\r\n\
+    [slots]\r\n\
+    name = slot_one\r\n\
+    name = slot_two\r\n\
+    [slot_one]\r\n\
+    id = 100\r\n\
+    id = 101\r\n\
+    slotpos = 16\r\n\
+    slotpos = 32\r\n\
+    exitpos = 8\r\n\
+    exitpos = 12\r\n\
+    capacity = 2\r\n\
+    [slot_two]\r\n\
+    slotpos = 0\r\n\
+    slotpos = 0\r\n\
+    entrpos = 4\r\n\
+    entrpos = 8\r\n\
+    exitpos = 4\r\n\
+    exitpos = 4\r\n\
+    cHasDrawSlots = draw_sec\r\n\
+    [draw_sec]\r\n\
+    p = 1\r\n\
+    p = 2\r\n\
+    p = 3\r\n\
+    order = ord0\r\n\
+    [ord0]\r\n\
+    o = 0\r\n\
+    o = 1\r\n";
+
+/// Gives the constructed type at `this` its own copy of `config`, then runs the class's loader over it, as
+/// `loadTypeMembers` does.
+fn load_type(kind: Kind, this: u32, config: &SyntheticConfig) -> bool {
+    let Some(words) = config.parse_into_fresh_config() else {
+        return false;
+    };
+    for (index, value) in words.into_iter().enumerate() {
+        save_to_memory(this + TYPE_CONFIG_FILE + index as u32 * 4, value);
+    }
+    unsafe {
+        match kind {
+            Kind::Scenery => SCENERY_LOAD.hooked()(this as *const std::ffi::c_void),
+            Kind::Building => BUILDING_LOAD.hooked()(this as *const u32),
+        };
+    }
+    true
+}
+
+/// How full a type's members are when it is destroyed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Members {
+    /// As the constructor leaves them.
+    Empty,
+    /// Buffers in the pool's size classes.
+    Small,
+    /// Some buffers over the pool's `0x80`-byte limit.
+    Large,
+    /// As the loaders leave them.
+    Loaded,
+}
+
+/// Gives the constructed type at `this` the members `members` asks for, over vanilla's allocator.
+fn populate_type(kind: Kind, this: u32, members: Members, image: u32) {
+    if members == Members::Empty {
+        return;
+    }
+    save_to_memory(this + GX_IMAGE + 4, image);
+    if members == Members::Loaded {
+        return;
+    }
+    let large = members == Members::Large;
+    set_vector(this + USED_THOUGHTS, if large { 160 } else { 16 });
+    crate::vanilla_string::free_buffer(this + INFO_IMAGE_NAME);
+    set_vector(this + INFO_IMAGE_NAME, if large { 200 } else { 24 });
+    for key in 0..if large { 9 } else { 2 } {
+        rb_int_map_insert(this + ESTHETIC_BONUS, key, key as u32);
+    }
+    if kind == Kind::Scenery {
+        return;
+    }
+
+    set_vector(this + BUILDING_BYTE_VECTOR, if large { 240 } else { 16 });
+    for (index, vector) in BUILDING_WORD_VECTORS.into_iter().enumerate() {
+        set_vector(this + vector, 8 * (index as u32 + 1) + if large { 160 } else { 0 });
+    }
+
+    let palette_bytes: &[u32] = if large { &[12, 0, 24, 6, 192, 0, 3, 12, 12, 12, 12, 12] } else { &[12, 0, 6] };
+    set_vector(this + BUILDING_PALETTES, palette_bytes.len() as u32 * 12);
+    let palettes: u32 = get_from_memory(this + BUILDING_PALETTES);
+    for (index, &bytes) in palette_bytes.iter().enumerate() {
+        set_vector(palettes + index as u32 * 12, bytes);
+    }
+
+    for (index, string) in BUILDING_STRING_OFFSETS.into_iter().enumerate() {
+        crate::vanilla_string::free_buffer(this + string);
+        set_vector(this + string, 16 * (index as u32 + 1));
+    }
+
+    let slot_count = if large { 3 } else { 1 };
+    set_vector(this + BUILDING_SLOTS, slot_count * SLOT_EXTENT);
+    let slots: u32 = get_from_memory(this + BUILDING_SLOTS);
+    for index in 0..slot_count {
+        let slot = slots + index * SLOT_EXTENT;
+        for offset in (0..SLOT_EXTENT).step_by(4) {
+            save_to_memory(slot + offset, 0u32);
+        }
+        populate_slot(slot, &SlotShape { orders: [8, 0, 24, 32], draw_positions: 36, user_type_ids: 12, entrances: 24 });
+    }
+
+    let head: u32 = get_from_memory(this + UPGRADES);
+    for index in 0..if large { 4 } else { 1 } {
+        let name_bytes = 8 + 24 * index;
+        let name = pool_buffer(name_bytes);
+        let mut value = [0u32; 8];
+        value[..3].copy_from_slice(&[name, name, name + name_bytes]);
+        vanilla_list::insert_before(UPGRADE_NODE_SIZE, head, value.as_ptr() as u32, value.len() as u32);
+    }
+}
+
+/// A type built by the constructor and filled by [`populate_type`], in vanilla's allocator when the entry under test
+/// frees it and in a [`RawFixture`] otherwise.
+struct TypeFixture {
+    address: u32,
+    _owned: Option<RawFixture>,
+}
+
+fn build_type(kind: Kind, entry: Entry, members: Members, image: u32, names: (&VanillaString, &VanillaString, &[u8])) -> TypeFixture {
+    let (address, owned) = if entry == Entry::Deleting(1) {
+        (unsafe { OPERATOR_NEW.original()(kind.extent()) } as u32, None)
+    } else {
+        let fixture = RawFixture::new(kind.extent(), 0xa5);
+        (fixture.address(), Some(fixture))
+    };
+    let (type_name, subtype, path) = names;
+    let (this, type_arg, subtype_arg) = (address as *const u32, type_name.as_ptr() as *const u32, subtype.as_ptr() as *const i32);
+    unsafe {
+        match kind {
+            Kind::Scenery => SCENERY_CONSTRUCTOR.hooked()(this, type_arg, subtype_arg, path.as_ptr()),
+            Kind::Building => BUILDING_CONSTRUCTOR.hooked()(this, type_arg, subtype_arg, path.as_ptr()),
+        }
+    };
+    populate_type(kind, address, members, image);
+    TypeFixture { address, _owned: owned }
+}
+
+/// What destroying one fixture did.
+struct Teardown {
+    address: u32,
+    returned: u32,
+    freed: Vec<i64>,
+    built: Vec<u32>,
+    after: Vec<u32>,
+}
+
+/// `ZTSCENERYTYPE_DTORS`
+pub(crate) fn run_ztscenerytype_dtors_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERYTYPE_DTORS";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+    take_image_releases();
+
+    let image = OwnedImage::new();
+    let (type_name, subtype) = NAME_CASES[NAME_CASES.len() - 1];
+    let (type_string, subtype_string) = (VanillaString::new(type_name), VanillaString::new(subtype));
+    let path = c_string("");
+    let names = (&type_string, &subtype_string, path.as_slice());
+    let entity_type_vtable = get_module_base("zoo.exe") as u32 + ENTITY_TYPE_VTABLE_RVA;
+
+    let (mut runs, mut freeing_runs, mut compared_words) = (0u32, 0u32, 0u32);
+    for kind in [Kind::Scenery, Kind::Building] {
+        for entry in [Entry::Body, Entry::Deleting(0), Entry::Deleting(1)] {
+            for members in [Members::Empty, Members::Small, Members::Large, Members::Loaded] {
+                let label = format!("{kind:?} {entry:?} {members:?}");
+                let releases = if members == Members::Empty { Vec::new() } else { vec![(image.address(), 1)] };
+                // One type is alive at a time: loaded types of one config share counted data, which only the last frees.
+                let mut run_pole = |pole: &str, destroy: fn(Kind, Entry, u32) -> u32| {
+                    let fixture = build_type(kind, entry, members, image.address(), names);
+                    let address = fixture.address;
+                    if members == Members::Loaded {
+                        let (extension, text) = if kind == Kind::Building { ("ucb", BUILDING_CONFIG) } else { ("ucs", SCENERY_CONFIG) };
+                        let config = SyntheticConfig::with_extension(extension, text);
+                        expect(&mut failures, &format!("{label}: {pole} config parsed"), load_type(kind, address, &config), true);
+                        let filled = |vector: u32| word(address + vector) != word(address + vector + 4);
+                        expect(&mut failures, &format!("{label}: {pole} thoughts loaded"), filled(USED_THOUGHTS), true);
+                        if kind == Kind::Building {
+                            expect(&mut failures, &format!("{label}: {pole} slots loaded"), filled(BUILDING_SLOTS), true);
+                        }
+                    }
+                    let words = || (0..kind.extent()).step_by(4).map(|offset| word(address + offset)).collect::<Vec<_>>();
+                    let built = words();
+                    let before = pool_lengths();
+                    let returned = destroy(kind, entry, address);
+                    let freed = delta(&before, &pool_lengths());
+                    expect(&mut failures, &format!("{label}: {pole} releases"), take_image_releases(), releases.clone());
+                    // `Deleting(1)` leaves nothing to read.
+                    let after = if entry == Entry::Deleting(1) { Vec::new() } else { words() };
+                    Teardown { address, returned, freed, built, after }
+                };
+                let real = run_pole("real", destroy_vanilla);
+                let port = run_pole("port", destroy_port);
+
+                freeing_runs += real.freed.iter().any(|&change| change != 0) as u32;
+                expect(&mut failures, &format!("{label}: pool freelist change"), port.freed, real.freed);
+                // Vanilla's bodies leave whatever their last helper left in `EAX`.
+                if entry != Entry::Body {
+                    expect(&mut failures, &format!("{label}: real returns this"), real.returned, real.address);
+                }
+                expect(&mut failures, &format!("{label}: port returns this"), port.returned, port.address);
+                runs += 1;
+                if entry == Entry::Deleting(1) {
+                    continue;
+                }
+
+                expect(&mut failures, &format!("{label}: vtable left behind"), port.after[0], entity_type_vtable);
+                for index in 0..real.after.len() {
+                    // Words that differ between the two builds are pointers: only whether they changed is comparable.
+                    let matches = if real.built[index] == port.built[index] {
+                        real.after[index] == port.after[index]
+                    } else {
+                        (real.after[index] == real.built[index]) == (port.after[index] == port.built[index])
+                    };
+                    if !matches {
+                        fail(&mut failures, format!("{label}: word +{:#x} real={:#x} port={:#x}", index * 4, real.after[index], port.after[index]));
+                    }
+                    compared_words += 1;
+                }
+            }
+        }
+    }
+    if freeing_runs == 0 || compared_words == 0 {
+        fail(&mut failures, format!("vacuous run: runs={runs} freeing={freeing_runs} words={compared_words}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs} freeing runs={freeing_runs} words compared={compared_words}"));
     finish_test(test_name, failures, failure_log)
 }

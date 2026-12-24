@@ -432,6 +432,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSCENERYTYPE_CONSTRUCTORS", run: tests::ztscenerytype_factory::run_ztscenerytype_constructors_test },
             RegisteredTest { name: "ZTSCENERYTYPE_SLOT_TYPE_CTOR", run: tests::ztscenerytype_factory::run_ztscenerytype_slot_type_ctor_test },
             RegisteredTest { name: "ZTSCENERYTYPE_SLOT_TYPE_DTOR", run: tests::ztscenerytype_factory::run_ztscenerytype_slot_type_dtor_test },
+            RegisteredTest { name: "ZTSCENERYTYPE_GXIMAGE_DTOR", run: tests::ztscenerytype_factory::run_ztscenerytype_gximage_dtor_test },
+            RegisteredTest { name: "ZTSCENERYTYPE_DTORS", run: tests::ztscenerytype_factory::run_ztscenerytype_dtors_test },
             RegisteredTest { name: "ZTSCENERYTYPE_ANIM_ROOTS", run: tests::ztscenerytype_roots::run_ztscenerytype_anim_roots_test },
             RegisteredTest { name: "ZTSCENERYTYPE_RESOLVE_USER_TYPES", run: tests::ztscenerytype_roots::run_ztscenerytype_resolve_user_types_test },
             RegisteredTest { name: "BFOVERLAYTYPE_DETOURS_ENABLED", run: tests::bfoverlaytype::run_bfoverlaytype_detours_enabled_test },
