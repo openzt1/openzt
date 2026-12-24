@@ -14,14 +14,10 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use super::{
-    base, save_tile_terrain, terrain_type_info, MAP_SELECTION_BOTTOM, MAP_SELECTION_LEFT, MAP_SELECTION_RIGHT, MAP_SELECTION_TOP, TERRAIN_MGR_RVA, TILE_FLAGS, TILE_SLOPE,
-    TILE_TANK_BIT, TILE_TERRAIN_TYPE,
+    base, save_tile_terrain, terrain_type_info, MAP_SELECTION_BOTTOM, MAP_SELECTION_LEFT, MAP_SELECTION_RIGHT, MAP_SELECTION_TOP, TERRAIN_MGR_RVA,
 };
 use crate::{bfentity::geometry::tile_at, bftile, util::get_from_memory};
-
-const TILE_TERRAIN_FLAGS: u32 = 0x83;
-const TILE_WATER_BITS: u8 = 0x3;
-const TILE_PAINTABLE: u32 = 0x87;
+use crate::bftile::layout::{TILE_FLAGS, TILE_PAINTABLE, TILE_SLOPE, TILE_TANK_BIT, TILE_TERRAIN_FLAGS, TILE_TERRAIN_TYPE, TILE_WATER_BITS};
 
 const INFO_TERRAIN_TYPE: u32 = 0x4;
 const INFO_COST: u32 = 0x8;

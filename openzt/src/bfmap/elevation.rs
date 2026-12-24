@@ -2,12 +2,7 @@
 //! carrying neighbours along, the edge flags between tiles), restoring and committing the terrain records, and
 //! `BFTile::calculateShape`, which rebuilds a changed tile's image and screen rectangle.
 //!
-//! ## Tile fields
-//! `+0x00` unit list, `+0x04..+0x14` occupants, `+0x14..+0x24` fences, `+0x24..+0x34` screen rectangle, `+0x34` grid
-//! position, `+0x3c` height (the elevation of corner `7`), `+0x40` virtual position, `+0x50` terrain image with its
-//! rectangle at `+0x6c`, `+0x80` terrain type, `+0x81` two-bit slope step per corner, `+0x82` two-bit edge flag per
-//! cardinal direction, `+0x84` moved corners (bit per corner `1`, `3`, `5`, `7`), `+0x85` flags (`0x1` redraw, `0x2`
-//! terrain changed, `0x20` tank), `+0x87` paintable, `+0x88` the tile list of the habitat owning the tile.
+//! The tile's offsets are in [`crate::bftile::layout`].
 //!
 //! Corners are numbered `1` (north east), `3` (south east), `5` (south west) and `7` (north west).
 //!
@@ -28,9 +23,9 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use super::{
-    base, clear_tile_terrain, get_neighbor, painting::can_paint, save_tile_terrain, terrain_type_info, tile_in_selection, tile_xy, update_terrain_cost, world_to_virtual, MAP_HEIGHT,
-    MAP_PENDING_TERRAIN, MAP_ROTATION, MAP_SAVED_TERRAIN, MAP_SELECTION_BOTTOM, MAP_SELECTION_LEFT, MAP_SELECTION_RIGHT, MAP_SELECTION_TOP, MAP_TERRAIN_COST, MAP_TILES, MAP_WIDTH,
-    MAP_ZOOM, TERRAIN_MGR_RVA, TILE_FLAGS, TILE_HEIGHT, TILE_SIZE, TILE_TERRAIN_CHANGED_BIT, TILE_TERRAIN_NODE_SIZE, TILE_X,
+    base, clear_tile_terrain, get_neighbor, painting::can_paint, save_tile_terrain, terrain_type_info, tile_in_selection, tile_xy, update_terrain_cost,
+    world_to_virtual, MAP_HEIGHT, MAP_PENDING_TERRAIN, MAP_ROTATION, MAP_SAVED_TERRAIN, MAP_SELECTION_BOTTOM, MAP_SELECTION_LEFT, MAP_SELECTION_RIGHT,
+    MAP_SELECTION_TOP, MAP_TERRAIN_COST, MAP_TILES, MAP_WIDTH, MAP_ZOOM, TERRAIN_MGR_RVA, TILE_TERRAIN_NODE_SIZE,
 };
 use crate::{
     bfentity::{
@@ -46,25 +41,14 @@ use crate::{
     vanilla_rbtree::{rb_increment, rb_map_copy_tree, rb_tree_clear},
     ztmapview::BFTile,
 };
+use crate::bftile::layout::{
+    TILE_BUILDING_SLOT, TILE_CORNER_FLAGS, TILE_EDGE_FLAGS, TILE_FLAGS, TILE_HEIGHT, TILE_IMAGE_RECT, TILE_OCCUPANTS, TILE_OWNER, TILE_PAINTABLE, TILE_PATH_BIT,
+    TILE_POSITION, TILE_REDRAW_BIT, TILE_SCREEN_RECT, TILE_SIZE, TILE_SLOPE, TILE_TANK_BIT, TILE_TERRAIN_CHANGED_BIT, TILE_TERRAIN_FLAGS, TILE_TERRAIN_IMAGE,
+    TILE_VIRTUAL_POSITION, TILE_WATER_BITS,
+};
 
-const TILE_OCCUPANTS: u32 = 0x04;
 /// The four occupant slots and the four fences that follow them.
 const TILE_ENTITY_SLOTS: u32 = 8;
-const TILE_LAST_OCCUPANT: u32 = 0x10;
-const TILE_SCREEN_RECT: u32 = 0x24;
-const TILE_VIRTUAL_POSITION: u32 = 0x40;
-const TILE_TERRAIN_IMAGE: u32 = 0x50;
-const TILE_IMAGE_RECT: u32 = 0x6c;
-const TILE_SLOPE: u32 = 0x81;
-const TILE_EDGE_FLAGS: u32 = 0x82;
-const TILE_TERRAIN_FLAGS: u32 = 0x83;
-const TILE_WATER_BITS: u8 = 0x3;
-const TILE_PATH_BIT: u8 = 0x8;
-const TILE_CORNER_FLAGS: u32 = 0x84;
-const TILE_REDRAW_BIT: u8 = 0x1;
-const TILE_TANK_BIT: u8 = 0x20;
-const TILE_PAINTABLE: u32 = 0x87;
-const TILE_OWNER_LIST: u32 = 0x88;
 
 const ENTITY_IMAGE: u32 = 0x74;
 /// `ZTTankExhibit`'s water height.
@@ -222,7 +206,7 @@ pub(crate) fn adjust_corner(tile: u32, corner: i32, level: i32, map: u32, mode: 
     if tile == 0 {
         return false;
     }
-    let building: u32 = get_from_memory(tile + TILE_LAST_OCCUPANT);
+    let building: u32 = get_from_memory(tile + TILE_BUILDING_SLOT);
     let [width, depth, _] = if building == 0 { [0; 3] } else { unsafe { footprint_of(building) } };
     let mut changed = false;
     if bftile::can_change_elevation(tile) && (byte(tile + TILE_TERRAIN_FLAGS) & TILE_WATER_BITS == 0 || width > 2 || depth > 2) {
@@ -379,7 +363,7 @@ fn collect_tied_tiles(tile: u32, tiles: &mut BTreeSet<u32>) {
             add_footprint(vanilla_list::value(node));
         }
     }
-    let owner: u32 = get_from_memory(tile + TILE_OWNER_LIST);
+    let owner: u32 = get_from_memory(tile + TILE_OWNER);
     if owner != 0 {
         tiles.extend(vanilla_list::nodes(get_from_memory(owner)).map(vanilla_list::value));
     }
@@ -497,7 +481,7 @@ pub(crate) fn adjust_cell(map: u32, level: i32, stepwise: bool) -> bool {
 /// The world position of the middle of `tile`.
 fn tile_centre(map: u32, tile: u32) -> [i32; 3] {
     let mut world = [0i32; 3];
-    let result = unsafe { TILE_TO_WORLD.hooked()(map as *const u32, world.as_mut_ptr(), (tile + TILE_X) as *const i32, TILE_CENTRE.as_ptr()) };
+    let result = unsafe { TILE_TO_WORLD.hooked()(map as *const u32, world.as_mut_ptr(), (tile + TILE_POSITION) as *const i32, TILE_CENTRE.as_ptr()) };
     get_from_memory(result as u32)
 }
 

@@ -24,6 +24,7 @@ use crate::{
     util::{get_from_memory, low_byte_bool, position_in_tile_xy, save_to_memory, virtual_method, world_to_tile},
     vanilla_list,
 };
+use crate::bftile::layout::{TILE_EDGE_FLAGS, TILE_FENCES, TILE_HEIGHT, TILE_PATH_BIT, TILE_SLOPE, TILE_TERRAIN_FLAGS, TILE_WATER_BITS};
 
 const SLOT_GET_SCREEN_RECT: u32 = 0x24;
 const SLOT_ADD_TO_MAP: u32 = 0x74;
@@ -44,15 +45,6 @@ const ENTITY_MOVING_ON_MAP: u32 = 0x142;
 /// `ZTApp`'s byte that lets `addEntity` skip `canAddEntity`.
 const APP_SKIP_PLACEMENT_CHECK: u32 = 0x441;
 
-const TILE_FENCES: u32 = 0x14;
-const TILE_HEIGHT: u32 = 0x3c;
-const TILE_SLOPE: u32 = 0x81;
-/// Two bits per even direction, at the direction's bit position: the drop across that edge of the tile.
-const TILE_EDGE_DROPS: u32 = 0x82;
-const TILE_TERRAIN_FLAGS: u32 = 0x83;
-const TILE_WATER_BITS: u8 = 0x3;
-const TILE_PATH_BIT: u8 = 0x8;
-
 /// The tile height `canAddEntity` starts from, before a tile of the footprint has given it one.
 const NO_HEIGHT: i32 = -10000;
 
@@ -65,11 +57,6 @@ fn screen_rect(entity: u32) -> [i32; 4] {
     let mut buffer = [0i32; 4];
     let rect = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, *mut i32) -> *const i32>(entity, SLOT_GET_SCREEN_RECT)(entity, buffer.as_mut_ptr()) };
     get_from_memory(rect as u32)
-}
-
-/// Win32 `IntersectRect`'s answer.
-fn rects_intersect(first: [i32; 4], second: [i32; 4]) -> bool {
-    first[0].max(second[0]) < first[2].min(second[2]) && first[1].max(second[1]) < first[3].min(second[3])
 }
 
 /// The tiles that list `unit`, in the order vanilla visits them, `0` for each one off the map.
@@ -171,7 +158,7 @@ fn units_allow(tile: u32, entity: u32, entity_rect: [i32; 4], other: u32) -> boo
     }
     let mut allowed = true;
     for unit in vanilla_list::nodes(units).map(vanilla_list::value) {
-        if unit != other && rects_intersect(screen_rect(unit), entity_rect) {
+        if unit != other && bftile::rects_intersect(screen_rect(unit), entity_rect) {
             let walkable = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(entity, SLOT_IS_WALKABLE_BY)(entity, unit) };
             allowed &= low_byte_bool(walkable);
         }
@@ -184,7 +171,7 @@ fn units_allow(tile: u32, entity: u32, entity_rect: [i32; 4], other: u32) -> boo
 fn inner_edges_open(tile: u32, [column, row]: [i32; 2], [columns, rows]: [i32; 2]) -> bool {
     let inner = [(row > 1, 0u32), (column < columns.wrapping_sub(2), 2), (row < rows.wrapping_sub(2), 4), (column > 1, 6)];
     inner.into_iter().filter(|&(is_inner, _)| is_inner).all(|(_, direction)| {
-        get_from_memory::<u32>(tile + TILE_FENCES + direction * 2) == 0 && (get_from_memory::<u8>(tile + TILE_EDGE_DROPS) >> direction) & 3 < 2
+        get_from_memory::<u32>(tile + TILE_FENCES + direction * 2) == 0 && (get_from_memory::<u8>(tile + TILE_EDGE_FLAGS) >> direction) & 3 < 2
     })
 }
 

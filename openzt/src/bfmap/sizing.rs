@@ -14,7 +14,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use super::{
-    base, persistence::tiles, MAP_HEIGHT, MAP_SAVED_TERRAIN, MAP_SELECTION_LEFT, MAP_TERRAIN_COST, MAP_TILES, MAP_WIDTH, TILE_SIZE, TILE_TERRAIN_NODE_SIZE, TILE_X,
+    base, persistence::tiles, MAP_HEIGHT, MAP_SAVED_TERRAIN, MAP_SELECTION_LEFT, MAP_TERRAIN_COST, MAP_TILES, MAP_WIDTH, TILE_TERRAIN_NODE_SIZE,
 };
 use crate::{
     bftile,
@@ -22,6 +22,7 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     vanilla_rbtree::rb_tree_clear,
 };
+use crate::bftile::layout::{TILE_CORNER_FLAGS, TILE_POSITION, TILE_SIZE};
 
 /// The `begin` and `end` of the `vector` at the start of the map, which selecting empties.
 const MAP_VECTOR_BEGIN: u32 = 0x0;
@@ -75,7 +76,7 @@ fn rebuild_draw_order(map: u32) {
 /// and rebuilds the draw order.
 pub(crate) fn validate_tiles(map: u32) {
     for tile in tiles(map) {
-        save_to_memory(tile + bftile::TILE_OVERLAY_STATE, 0u8);
+        save_to_memory(tile + TILE_CORNER_FLAGS, 0u8);
         bftile::validate_positions(tile, false);
     }
     rebuild_draw_order(map);
@@ -119,7 +120,7 @@ fn lay_out_tiles(map: u32) {
     while y < get_from_memory::<i32>(map + MAP_HEIGHT) {
         let mut x = 0;
         while x < get_from_memory::<i32>(map + MAP_WIDTH) {
-            save_to_memory(tile + TILE_X, [x, y]);
+            save_to_memory(tile + TILE_POSITION, [x, y]);
             bftile::set_terrain_type(tile, 0);
             tile += TILE_SIZE;
             x += 1;

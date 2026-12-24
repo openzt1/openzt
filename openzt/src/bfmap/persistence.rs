@@ -8,14 +8,11 @@ use openzt_detour::generated::bfmap::{CLEAR, LOAD, SAVE};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use super::{MAP_HEIGHT, MAP_TILES, MAP_WIDTH};
 use crate::{
-    bftile::{self, TILE_SIZE},
+    bftile::{self, layout::TILE_SIZE},
     util::get_from_memory,
 };
-
-const MAP_WIDTH: u32 = 0x2c;
-const MAP_HEIGHT: u32 = 0x30;
-const MAP_TILES: u32 = 0x38;
 
 /// Every tile of the array, row by row.
 pub(super) fn tiles(map: u32) -> impl Iterator<Item = u32> {

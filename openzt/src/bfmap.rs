@@ -83,6 +83,10 @@ use crate::{
     vanilla_vector::construct_words,
     ztmapview::BFTile,
 };
+use crate::bftile::layout::{
+    TILE_BUILDING_SLOT, TILE_FLAGS, TILE_HEIGHT, TILE_OCCUPANTS, TILE_POSITION, TILE_SAVED_PATH, TILE_SIZE, TILE_SLOPE, TILE_TANK_BIT, TILE_TERRAIN_CHANGED_BIT,
+    TILE_TERRAIN_TYPE,
+};
 
 /// `BFMap::getNeighbor(BFPos*, direction, dz)` (`0x0044048b`). It answers its output pointer in `EAX`, which every
 /// vanilla caller reads and the `void` `generated.rs` entry does not say.
@@ -113,8 +117,6 @@ const TERRAIN_NODE_PATH: u32 = 0x28;
 /// The terraforming cost (an `f32`); the cost of one elevation step is the `f32` after it.
 const MAP_TERRAIN_COST: u32 = 0x58;
 const MAP_TILES: u32 = 0x38;
-const TILE_SIZE: u32 = 0x8c;
-const TILE_TERRAIN_TYPE: u32 = 0x80;
 /// `GLOBAL_ZTAdvTerrainMgr`, its vector of terrain type infos and the cost inside one.
 const TERRAIN_MGR_RVA: u32 = 0x0023_8058;
 const TERRAIN_TYPES_BEGIN: u32 = 0x10;
@@ -125,18 +127,6 @@ const MAP_OVERLAYS: u32 = 0x64;
 const MAP_SHADOWS: u32 = 0x68;
 const MAP_WIDTH: u32 = 0x2c;
 const MAP_HEIGHT: u32 = 0x30;
-
-const TILE_OCCUPANTS: u32 = 0x04;
-const TILE_BUILDING_SLOT: u32 = 0x10;
-const TILE_FLAGS: u32 = 0x85;
-const TILE_TANK_BIT: u8 = 0x20;
-/// The flag bit at `+0x85` of a tile whose terrain has been recorded as changed.
-const TILE_TERRAIN_CHANGED_BIT: u8 = 0x2;
-const TILE_X: u32 = 0x34;
-const TILE_Y: u32 = 0x38;
-const TILE_HEIGHT: u32 = 0x3c;
-/// The byte holding the tile's four two-bit corner slopes.
-const TILE_SLOPE: u32 = 0x81;
 
 const UNIT_POS_X: u32 = 0x114;
 const UNIT_POS_Y: u32 = 0x118;
@@ -215,14 +205,14 @@ pub(crate) fn get_neighbor(map: u32, tile: u32, direction: u32) -> u32 {
     if tile == 0 {
         return 0;
     }
-    let position = [get_from_memory::<i32>(tile + TILE_X), get_from_memory::<i32>(tile + TILE_Y), 0];
+    let position = [get_from_memory::<i32>(tile + TILE_POSITION), get_from_memory::<i32>(tile + TILE_POSITION + 4), 0];
     let [x, y, _] = neighbor(position, direction as usize, 0);
     tile_at(map, x, y)
 }
 
 /// A tile's grid `(x, y)`.
 fn tile_xy(tile: u32) -> [i32; 2] {
-    [get_from_memory(tile + TILE_X), get_from_memory(tile + TILE_Y)]
+    [get_from_memory(tile + TILE_POSITION), get_from_memory(tile + TILE_POSITION + 4)]
 }
 
 /// `BFMap::getDirection(BFPos*)` (`0x004116a9`): the direction an `(x, y)` offset points in, `-1` for no offset.
@@ -844,8 +834,8 @@ pub(crate) fn set_height_above_terrain(map: u32, position: u32, height: i32) {
 /// `+0x81` and `+0x80` (vanilla leaves the fourth byte of that word unset) and the word at `+0x4c`.
 fn tile_terrain_record(tile: u32) -> [u32; 6] {
     let corner = |corner| corner_elevation(tile, corner) as u32;
-    let [at_80, at_81, at_82]: [u8; 3] = get_from_memory(tile + 0x80);
-    [corner(1), corner(3), corner(5), corner(7), u32::from_le_bytes([at_82, at_81, at_80, 0]), get_from_memory(tile + 0x4c)]
+    let [at_80, at_81, at_82]: [u8; 3] = get_from_memory(tile + TILE_TERRAIN_TYPE);
+    [corner(1), corner(3), corner(5), corner(7), u32::from_le_bytes([at_82, at_81, at_80, 0]), get_from_memory(tile + TILE_SAVED_PATH)]
 }
 
 /// The key of the tile at `(x, y)` in the terrain-change maps.
@@ -861,7 +851,7 @@ pub(crate) fn save_tile_terrain(map: u32, tile: u32) {
     }
     let flags: u8 = get_from_memory(tile + TILE_FLAGS);
     save_to_memory(tile + TILE_FLAGS, flags | TILE_TERRAIN_CHANGED_BIT);
-    let key = terrain_key(get_from_memory(tile + TILE_X), get_from_memory(tile + TILE_Y));
+    let key = terrain_key(get_from_memory(tile + TILE_POSITION), get_from_memory(tile + TILE_POSITION + 4));
     let record = tile_terrain_record(tile);
     rb_map_insert_words(map + MAP_SAVED_TERRAIN, key, &record);
     rb_map_insert_words(map + MAP_PENDING_TERRAIN, key, &record);
@@ -973,7 +963,7 @@ pub(crate) fn proper_directions(from: u32, to: u32) -> &'static [u32] {
         return &[u32::MAX];
     }
     let delta = |offset| get_from_memory::<i32>(to + offset).wrapping_sub(get_from_memory(from + offset));
-    let (dx, dy) = (delta(TILE_X), delta(TILE_Y));
+    let (dx, dy) = (delta(TILE_POSITION), delta(TILE_POSITION + 4));
     if dx == 0 && dy == 0 {
         return &[u32::MAX];
     }
