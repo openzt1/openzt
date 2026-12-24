@@ -15,7 +15,7 @@ use crate::{
 /// Head of vanilla's 12-byte small-block freelist (`DAT_00638004`) as an RVA from the `zoo.exe` base.
 pub const FREELIST_12_RVA: u32 = 0x0023_8004;
 
-const NODE_VALUE_OFFSET: u32 = 8;
+pub(crate) const NODE_VALUE_OFFSET: u32 = 8;
 
 /// Node size of a `list<uint>` or `list<T*>`.
 pub const WORD_NODE_SIZE: u32 = 0xc;

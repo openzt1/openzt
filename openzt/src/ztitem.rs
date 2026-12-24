@@ -6,7 +6,8 @@
 //! static global `std::map<std::string, ZTItem*>` at `DAT_006390c8` (`ITEM_MAP_RVA = 0x0023_90c8`),
 //! populated at boot by `ZTWorldMgr::loadTypes` calling `ZTItem::loadTypeMembers` (`0x00464b90`).
 //!
-//! Ported detours (4):
+//! Ported detours (5):
+//! - `ZTItem::ZTItem` (`0x004651cf`)
 //! - `ZTItem::loadCharacteristics` (`0x00464f00`)
 //! - `ZTItem::loadTypeMembers` (`0x00464b90`)
 //! - `ZTItem::getItem` (`0x004a84f3`)
@@ -301,6 +302,26 @@ pub fn get_item_by_id(id: i32) -> *const i32 {
     std::ptr::null()
 }
 
+/// Port of `ZTItem::ZTItem` (`0x004651cf`) over the `0x30`-byte record at `this`: gives `icon` an empty 8-byte
+/// buffer, then loads the characteristics from the config file named by the C string at `path`, if it opens.
+/// Returns `this`.
+pub(crate) fn construct(this: u32, path: u32) -> u32 {
+    let icon = this + std::mem::offset_of!(ZTItem, icon) as u32;
+    vanilla_string::construct_reserved(icon, 8);
+    save_to_memory(get_from_memory::<u32>(icon + 4), 0u8);
+
+    let cfg = unsafe { ScratchConfig::new_empty() };
+    unsafe { cfg.release() };
+    if crate::bfconfigfile::attempt(cfg.address(), path) {
+        load_characteristics(this as *const c_void, cfg.address() as *const c_void);
+    }
+    unsafe {
+        cfg.release();
+        cfg.tear_down();
+    }
+    this
+}
+
 /// Port of `ZTItem::loadTypeMembers` (`0x00464b90`).
 ///
 /// Scans `BFResource::find("items", ".cfg")`, parses each manifest's `[items]` section, and for
@@ -333,10 +354,7 @@ pub fn load_type_members() -> bool {
                     if raw == 0 {
                         (0u32, true)
                     } else {
-                        let constructed = unsafe {
-                            ZTITEM_CTOR.original()(raw as *const c_void, value_ptr as *const u8) as u32
-                        };
-                        (constructed, true)
+                        (construct(raw, value_ptr), true)
                     }
                 } else {
                     let mut val_nul = c_string_bytes(value_ptr);
@@ -377,6 +395,11 @@ pub fn load_type_members() -> bool {
 mod ztitem_detours {
     use super::*;
 
+    #[detour(ZTITEM_CTOR)]
+    unsafe extern "thiscall" fn detour_constructor(this: *const c_void, path: *const u8) -> *const c_void {
+        construct(this as u32, path as u32) as *const c_void
+    }
+
     #[detour(LOAD_CHARACTERISTICS)]
     unsafe extern "thiscall" fn detour_load_characteristics(this: *const c_void, cfg: *const c_void) -> bool {
         load_characteristics(this, cfg)
@@ -404,6 +427,7 @@ mod ztitem_detours {
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         vec![
+            ("ZTItem::ZTItem", ZTITEM_CTOR_DETOUR.is_enabled()),
             ("ZTItem::loadCharacteristics", LOAD_CHARACTERISTICS_DETOUR.is_enabled()),
             ("ZTItem::loadTypeMembers", LOAD_TYPE_MEMBERS_DETOUR.is_enabled()),
             ("ZTItem::getItem", GET_ITEM_DETOUR.is_enabled()),
@@ -419,8 +443,16 @@ mod ztitem_detours {
             unsafe { LOAD_CHARACTERISTICS_DETOUR.call(this, cfg) }
         }
 
+        /// Runs `body` with `.vanilla()` reaching vanilla's own constructor.
+        pub(crate) fn with_vanilla_constructor<R>(body: impl FnOnce() -> R) -> R {
+            unsafe { ZTITEM_CTOR_DETOUR.disable().expect("disable ZTItem constructor detour") };
+            let result = body();
+            unsafe { ZTITEM_CTOR_DETOUR.enable().expect("enable ZTItem constructor detour") };
+            result
+        }
+
         pub(crate) unsafe fn load_type_members() -> bool {
-            unsafe { LOAD_TYPE_MEMBERS_DETOUR.call() }
+            with_vanilla_constructor(|| unsafe { LOAD_TYPE_MEMBERS_DETOUR.call() })
         }
 
         pub(crate) unsafe fn get_item(name: *const u8) -> u32 {

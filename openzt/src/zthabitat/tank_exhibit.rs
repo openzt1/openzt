@@ -21,6 +21,7 @@ use openzt_detour::generated::{
     poolalloc::DEALLOCATE as POOLALLOC_DEALLOCATE,
     zttankexhibit::{
         CONSTRUCTOR as ZTTANKEXHIBIT_CONSTRUCTOR, DESTRUCTOR_0 as ZTTANKEXHIBIT_DESTRUCTOR_0,
+        DESTRUCTOR_1 as ZTTANKEXHIBIT_DESTRUCTOR_1,
         CONFIRM_SELL_OFF, REMOVE_ILLEGAL_ENTITIES, ADD_TANK_WALL, CLEAR_WALL_VECTOR, DO_DEPTH_SUITABILITY, GET_ILLEGAL_ENTITIES, IS_ILLEGAL_ENTITY, LEVEL_ALL_TILES, RECLAIM_TILES, UPDATE_TANK_INFO, RESTORE_OWNED_TRANSIENTS, UPDATE_TANK_WALL_INFO, VALIDATE_FILTER_POSITION,
         ADD_RANDOM_SPARKLE, ADD_WATER_RIPPLE, ADD_WATER_RIPPLES, REMOVE_ALL_SPARKLES, REMOVE_ALL_SPARKLES_BY_ID, CAN_BE_IN_TANK, CHECK_ENTITIES_FOR_DRAIN, CHECK_ENTITIES_FOR_FILL, CLEAN_WATER_AMOUNT, DRAIN, FILL, GET_ALL_ENTITIES, REMOVE_OWNED_TRANSIENTS, REMOVE_WATER_RIPPLES, SET_BASE_LEVEL, SET_BASE_TERRAIN_TYPE, SET_SALINITY, SET_WATER_CLEAN, GET_COST_TO_CHANGE_HEIGHT, GET_LADDER_BASE_INSIDE_POS, GET_LADDER_BASE_OUTSIDE_POS, GET_LADDER_TOP_INSIDE_POS, GET_LADDER_TOP_OUTSIDE_POS, GET_MIN_DEPTH, GET_PLATFORM_POS, GET_TANK_HEIGHT,
         LOAD_PROPERTIES, SAVE, SET_IS_NOT_SHOW_EXHIBIT, SET_IS_SHOW_EXHIBIT,
@@ -2505,6 +2506,17 @@ pub mod detours {
     unsafe extern "thiscall" fn tank_destructor(this: *const u32) -> *const u32 {
         unsafe { ref_from_memory::<ZTTankExhibit>(this) }.destruct();
         this
+    }
+
+    /// `ZTTankExhibit`'s scalar-deleting wrapper (`0x00505293`, vtable slot `+0x18`): the body, then vanilla's
+    /// `operator_delete` when bit 0 of `flags` is set.
+    #[detour(ZTTANKEXHIBIT_DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn tank_deleting_destructor(this: *const u32, flags: u8) -> *const i32 {
+        unsafe { ref_from_memory::<ZTTankExhibit>(this) }.destruct();
+        if flags & 1 != 0 {
+            unsafe { openzt_detour::generated::standalone::OPERATOR_DELETE.original()(this as u32) };
+        }
+        this as *const i32
     }
 
     #[detour(UPDATE_TANK_INFO)]

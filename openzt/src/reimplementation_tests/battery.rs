@@ -1301,6 +1301,12 @@ pub(super) mod detour_zoo_main {
             },
             RegisteredTest { name: "ZTHABITAT_CREATE_NAME_MATCHES_REAL_LIVE", run: tests::zthabitat_lifecycle::run_habitat_create_name_matches_real_live_test },
             RegisteredTest { name: "ZTHABITAT_CONSTRUCTOR_MATCHES_REAL_LIVE", run: tests::zthabitat_lifecycle::run_habitat_constructor_matches_real_live_test },
+            RegisteredTest { name: "RECORD_LIFECYCLE_DETOURS_ENABLED", run: tests::record_lifecycle::run_record_lifecycle_detours_enabled_test },
+            RegisteredTest { name: "ZTITEM_CONSTRUCTOR", run: tests::record_lifecycle::run_ztitem_constructor_test },
+            RegisteredTest { name: "ZTOBSERVABLEAREA_LIFECYCLE", run: tests::record_lifecycle::run_ztobservablearea_lifecycle_test },
+            RegisteredTest { name: "ZTRESEARCH_CONSTRUCTORS", run: tests::record_lifecycle::run_ztresearch_constructors_test },
+            RegisteredTest { name: "ZTSHOWSCRIPT_DESTRUCTOR", run: tests::record_lifecycle::run_ztshowscript_destructor_test },
+            RegisteredTest { name: "ZTHABITAT_DELETING_DESTRUCTORS", run: tests::record_lifecycle::run_zthabitat_deleting_destructors_test },
             RegisteredTest {
                 name: "ZTHABITATMGR_CREATE_WORLD_HABITAT_FROM_FIELDS_LIVE",
                 run: tests::zthabitat_lifecycle::run_zthabitatmgr_create_world_habitat_from_fields_live_test,

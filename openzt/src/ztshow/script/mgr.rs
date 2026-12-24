@@ -3,7 +3,7 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
-use openzt_detour::generated::standalone::WRITE_BYTES_TO_FILE;
+use openzt_detour::generated::standalone::{OPERATOR_DELETE, WRITE_BYTES_TO_FILE};
 
 use crate::{
     globals::{get_module_base, globals},
@@ -13,7 +13,7 @@ use crate::{
 };
 
 use super::{
-    item::{GET_ITEM_BY_TRICK_ID_POOL, GET_ITEM_POOL, ItemSnapshot, ShowScriptItem, ZTShowScriptItemRaw},
+    item::{release_item, GET_ITEM_BY_TRICK_ID_POOL, GET_ITEM_POOL, ItemSnapshot, ShowScriptItem, ZTShowScriptItemRaw},
     script::{
         encode_script, next_script_id, read_script, synthetic_script_handle, MAX_SCRIPT_COUNT,
         ShowScriptData,
@@ -37,6 +37,26 @@ pub fn construct_script(this: u32, script_type: u32, register: bool) -> u32 {
     if register && !globals().ztshowmgr_ptr().is_null() {
         register_script_object(this);
     }
+    this
+}
+
+/// Ports `ZTShowScript::~ZTShowScript` (`0x00472f62`): unregisters the script from the show manager, if one
+/// exists, then deletes each item in the list at `+0x10` and frees the list. Returns `this`; vanilla leaves `EAX`
+/// unspecified.
+pub fn destruct_script(this: u32) -> u32 {
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + RVA_SHOW_SCRIPT_VTABLE);
+    if !globals().ztshowmgr_ptr().is_null() {
+        unregister_script(this);
+    }
+    for node in vanilla_list::nodes(get_from_memory(this + 0x10)) {
+        let item = vanilla_list::value(node);
+        if item != 0 {
+            release_item(item);
+            unsafe { OPERATOR_DELETE.original()(item) };
+            save_to_memory(node + vanilla_list::NODE_VALUE_OFFSET, 0u32);
+        }
+    }
+    vanilla_list::destroy(this + 0x10, WORD_NODE_SIZE);
     this
 }
 

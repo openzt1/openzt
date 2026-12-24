@@ -13,6 +13,7 @@ use openzt_detour::generated::{
         SET_DIRTY_CHARACTERISTICS as ZTHABITAT_SET_DIRTY_CHARACTERISTICS,
         GET_OUTERMOST_TANK as ZTHABITAT_GET_OUTERMOST_TANK,
         DESTRUCTOR_0 as ZTHABITAT_DESTRUCTOR_0,
+        DESTRUCTOR_1 as ZTHABITAT_DESTRUCTOR_1,
     },
     zthabitatmgr::{
         SAVE as ZTHABITATMGR_SAVE,
@@ -1008,6 +1009,17 @@ pub mod hooks_zthabitatmgr {
     unsafe extern "thiscall" fn zthabitat_destructor(this: *const u32) -> *const u32 {
         unsafe { ref_from_memory::<ZTHabitat>(this) }.destruct();
         this
+    }
+
+    /// `ZTHabitat`'s scalar-deleting wrapper (`0x00459034`, vtable slot `+0x18`): the body, then vanilla's
+    /// `operator_delete` when bit 0 of `flags` is set.
+    #[detour(ZTHABITAT_DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn zthabitat_deleting_destructor(this: *const u32, flags: u8) -> *const i32 {
+        unsafe { ref_from_memory::<ZTHabitat>(this) }.destruct();
+        if flags & 1 != 0 {
+            unsafe { openzt_detour::generated::standalone::OPERATOR_DELETE.original()(this as u32) };
+        }
+        this as *const i32
     }
 
     /// Release-safe path to real vanilla `~ZTHabitat` for live comparison tests.

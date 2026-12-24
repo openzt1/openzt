@@ -70,7 +70,7 @@ fn make_poisoned_item(poison_seed: u8) -> u32 {
     let raw = unsafe { OPERATOR_NEW.hooked()(ZTITEM_SIZE) as u32 };
     assert!(raw != 0, "operator_new(0x30) returned null");
     let empty = b"\0";
-    let constructed = unsafe { ZTITEM_CTOR.original()(raw as *const c_void, empty.as_ptr()) as u32 };
+    let constructed = unsafe { ZTITEM_CTOR.hooked()(raw as *const c_void, empty.as_ptr()) as u32 };
     for offset in 0..0x24u32 {
         save_to_memory::<u8>(constructed + offset, poison_seed.wrapping_add(offset as u8));
     }

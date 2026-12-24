@@ -6,6 +6,7 @@
 #![allow(unused_imports)]
 
 pub mod config;
+pub mod lifecycle;
 pub mod mgr;
 pub mod models;
 
@@ -25,4 +26,5 @@ pub use models::*;
 pub fn init() {
     config::research_config_reimplementation::init();
     mgr::init();
+    lifecycle::init();
 }

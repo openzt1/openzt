@@ -28,7 +28,10 @@ use openzt_detour::generated::{
         DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4,
     },
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-    ztobservablearea::{ADD_TILE as ZTOBSERVABLEAREA_ADD_TILE, RECALCULATE_CHARACTERISTICS as ZTOBSERVABLEAREA_RECALCULATE_OA},
+    ztobservablearea::{
+        ADD_TILE as ZTOBSERVABLEAREA_ADD_TILE, CONSTRUCTOR as ZTOBSERVABLEAREA_CONSTRUCTOR, DESTRUCTOR as ZTOBSERVABLEAREA_DESTRUCTOR,
+        RECALCULATE_CHARACTERISTICS as ZTOBSERVABLEAREA_RECALCULATE_OA,
+    },
 };
 use glam::IVec3;
 use openzt_detour_macro::detour_mod;
@@ -688,6 +691,17 @@ mod viewing_area_detours {
         destruct(this as u32);
     }
 
+    #[detour(ZTOBSERVABLEAREA_CONSTRUCTOR)]
+    unsafe extern "thiscall" fn observable_area_constructor_detour(this: *const u32) -> *const u32 {
+        construct_observable_area(this as u32);
+        this
+    }
+
+    #[detour(ZTOBSERVABLEAREA_DESTRUCTOR)]
+    unsafe extern "thiscall" fn observable_area_destructor_detour(this: *const u32) {
+        destruct_observable_area(this as u32);
+    }
+
     #[detour(ZTOBSERVABLEAREA_RECALCULATE_OA)]
     unsafe extern "fastcall" fn observable_area_recalculate_detour(this: *const i32) {
         recalculate_observable_area(this as u32);
@@ -760,12 +774,28 @@ mod viewing_area_detours {
             unsafe { super::ZTOBSERVABLEAREA_ADD_TILE_DETOUR.call(this as *const u32, tile as i32) }
         }
 
+        /// Runs `body` with `.vanilla()` reaching vanilla's own observable-area constructor and destructor.
+        pub(crate) fn with_vanilla_observable_area<R>(body: impl FnOnce() -> R) -> R {
+            unsafe {
+                super::ZTOBSERVABLEAREA_CONSTRUCTOR_DETOUR.disable().expect("disable ZTObservableArea constructor detour");
+                super::ZTOBSERVABLEAREA_DESTRUCTOR_DETOUR.disable().expect("disable ZTObservableArea destructor detour");
+            }
+            let result = body();
+            unsafe {
+                super::ZTOBSERVABLEAREA_CONSTRUCTOR_DETOUR.enable().expect("enable ZTObservableArea constructor detour");
+                super::ZTOBSERVABLEAREA_DESTRUCTOR_DETOUR.enable().expect("enable ZTObservableArea destructor detour");
+            }
+            result
+        }
+
         pub(crate) fn construct(this: u32, habitat: u32, seed_tile: u32) {
-            unsafe { super::CONSTRUCTOR_DETOUR.call(this as *const u32, habitat as *const std::ffi::c_void, seed_tile as *const std::ffi::c_void) };
+            with_vanilla_observable_area(|| unsafe {
+                super::CONSTRUCTOR_DETOUR.call(this as *const u32, habitat as *const std::ffi::c_void, seed_tile as *const std::ffi::c_void);
+            });
         }
 
         pub(crate) fn destruct(this: u32) {
-            unsafe { super::DESTRUCTOR_DETOUR.call(this as *const u32) }
+            with_vanilla_observable_area(|| unsafe { super::DESTRUCTOR_DETOUR.call(this as *const u32) })
         }
 
         pub(crate) fn recalculate_observable_area(this: u32) {
