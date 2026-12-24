@@ -41,8 +41,8 @@ pub(super) const OFFSET_UNIT_MOVE_FLAG: u32 = 0x20d;
 /// `GLOBAL_ZTWorldMgr`'s embedded `BFMap` sits at `+8`.
 pub(super) const OFFSET_WORLD_MAP: u32 = 8;
 
-pub(super) unsafe fn move_entity_delta_vanilla(map: u32, unit: u32, delta: *const [i32; 3]) {
-    unsafe { BFMAP_MOVE_ENTITY_DELTA.original()(map as *const u32, unit as *const u32, delta as *const i32) };
+pub(super) unsafe fn move_unit_by(_map: u32, unit: u32, delta: *const [i32; 3]) {
+    crate::bfmap::occupancy::move_entity_delta(unit, delta as u32);
 }
 
 /// The three call parameters converted through the manager's `convertConstantParam` virtual, in order, or

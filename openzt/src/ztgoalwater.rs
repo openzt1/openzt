@@ -17,7 +17,7 @@ use openzt_detour::{
             CLEAR_BS as BFENTITY_CLEAR_BS, GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE,
             SET_BS as BFENTITY_SET_BS,
         },
-        bfmap::{CAN_ADD_ENTITY as BFMAP_CAN_ADD_ENTITY, TILE_TO_WORLD as BFMAP_TILE_TO_WORLD},
+        bfmap::TILE_TO_WORLD as BFMAP_TILE_TO_WORLD,
         bfunit::{
             GET_PATH_0 as BFUNIT_GET_PATH_POS, GET_PATH_1 as BFUNIT_GET_PATH_TILE, GO_TO_DEST_0 as BFUNIT_GO_TO_DEST_NAMED,
             GO_TO_DEST_1 as BFUNIT_GO_TO_DEST_MOVING, TELEPORT as BFUNIT_TELEPORT,
@@ -387,15 +387,7 @@ impl WaterGoal {
                                 get_from_memory::<i32>(out as u32 + 4),
                                 get_from_memory::<i32>(out as u32 + 8),
                             ];
-                            if unsafe {
-                                BFMAP_CAN_ADD_ENTITY.hooked()(
-                                    map as *const u32,
-                                    self.zt_unit() as *const u32,
-                                    check_pos.as_ptr(),
-                                    false,
-                                    std::ptr::null(),
-                                )
-                            } {
+                            if crate::bfmap::occupancy::can_add_entity(map, self.zt_unit(), check_pos.as_ptr() as u32, false, 0) {
                                 found_tile = tile;
                             }
                         }

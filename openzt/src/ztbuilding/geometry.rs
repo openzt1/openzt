@@ -21,7 +21,6 @@ use glam::IVec3;
 use openzt_detour::{
     generated::{
         bfentity::{GET_GRID_POS, GET_INSIDE_POS},
-        bfmap::{MOVE_ENTITY},
         poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
         ztbuilding::{
             EXIT_VIA_EXIT, FIND_NEAREST_OPEN_SLOT, GET_SLOT_DRAW_LOC, GET_SLOT_ENTRANCES, GET_SLOT_EXIT, GET_SLOT_FACING,
@@ -345,7 +344,7 @@ impl ZTBuilding {
             return true;
         }
         let position = IVec3::from_array(exit);
-        unsafe { MOVE_ENTITY.hooked()(unit as *const u32, &position) };
+        crate::bfmap::occupancy::move_entity(unit, &position as *const IVec3 as u32);
         if cast(unit, UNIT_TAG_RVA) != 0 {
             virtual_call!(unit, slots::RESET_IDLE_ANIM);
         }

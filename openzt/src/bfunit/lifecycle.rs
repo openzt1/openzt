@@ -14,7 +14,7 @@ use std::ffi::CStr;
 use openzt_detour::generated::{
     bfcoggoal::{CONSTRUCTOR as BFCOGGOAL_CONSTRUCTOR, DESTRUCTOR as BFCOGGOAL_DESTRUCTOR, LOAD as BFCOGGOAL_LOAD, SAVE as BFCOGGOAL_SAVE},
     bfentity::{INIT as BFENTITY_INIT, MORPH as BFENTITY_MORPH},
-    bfmap::{ADD_ENTITY as BFMAP_ADD_ENTITY, ADD_UNIT as BFMAP_ADD_UNIT, REMOVE_ENTITY as BFMAP_REMOVE_ENTITY, REMOVE_UNIT as BFMAP_REMOVE_UNIT, TILE_TO_WORLD},
+    bfmap::TILE_TO_WORLD,
     bfunit::{ADD_TO_MAP, CLEAR_STATE_VARIABLES, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, INIT, INIT_AFTER_LOAD, INIT_AMBIENT_ANIMS, LOAD, MORPH, REMOVE_FROM_MAP, SAVE},
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_28},
     standalone::OPERATOR_DELETE,
@@ -25,6 +25,7 @@ use tracing::error;
 use super::bs_call;
 use super::{bfunit_offsets, map, movement::MoveMod, no_position, BFUnit, ENTITY_TYPE, GLOBAL_ZTAIMGR, MOVE_MODE_PATH, ROTATION, UNIT_TYPE_TAG_RVA};
 use crate::{
+    bfmap::occupancy,
     bfentity::{construct_entity, destroy_entity, load_entity, save_entity},
     bfscriptmgr::{read_file_bytes, read_file_string, write_file_bytes, write_file_string, RawString},
     std_vectors,
@@ -310,11 +311,11 @@ impl BFUnit {
         let mut out = [0u32; 4];
         let size = unsafe { footprint(self.0, out.as_mut_ptr(), 0) };
         self.write(FOOTPRINT_AREA, get_from_memory::<u32>(size).wrapping_mul(get_from_memory::<u32>(size + 4)));
-        if self.read::<u8>(bfunit_offsets::PLACED_AS_ENTITY) != 0 && unsafe { BFMAP_ADD_ENTITY.hooked()(map(), self.0 as *const i32) } {
+        if self.read::<u8>(bfunit_offsets::PLACED_AS_ENTITY) != 0 && occupancy::add_entity(map() as u32, self.0) {
             return true;
         }
         self.write(bfunit_offsets::PLACED_AS_ENTITY, 0u8);
-        low_byte_bool(unsafe { BFMAP_ADD_UNIT.hooked()(map(), self.0 as *const u32) })
+        occupancy::add_unit(map() as u32, self.0)
     }
 
     /// `BFUnit::removeFromMap(keep)` (`0x00427873`): undoes [`Self::add_to_map`]; `keep` is unused.
@@ -324,9 +325,9 @@ impl BFUnit {
             return;
         }
         if self.read::<u8>(bfunit_offsets::PLACED_AS_ENTITY) == 0 {
-            unsafe { BFMAP_REMOVE_UNIT.hooked()(map(), self.0 as *const u32) };
+            occupancy::remove_unit(map() as u32, self.0);
         } else {
-            unsafe { BFMAP_REMOVE_ENTITY.hooked()(map(), self.0) };
+            occupancy::remove_entity(map() as u32, self.0);
         }
     }
 

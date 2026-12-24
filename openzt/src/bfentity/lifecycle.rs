@@ -21,7 +21,6 @@
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     bfentity::{ADD_TO_MAP, CLEAR_BSAND_QUEUE, CREATE_NAME, GET_COLOR_REP_INFO, INIT, INIT_STATUS_VARS, MORPH, REMOVE_FROM_MAP},
-    bfmap::{ADD_ENTITY, REMOVE_ENTITY},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -199,7 +198,7 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
             crate::leaf_queries::set_needs_order_recalculate(1);
         }
         match world_map() {
-            Some(map) => ADD_ENTITY.hooked()(map as *const u32, this as *const i32),
+            Some(map) => crate::bfmap::occupancy::add_entity(map, this),
             None => false,
         }
     }
@@ -209,12 +208,10 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
 /// four, then removes it from the world map.
 pub(crate) unsafe fn remove_from_map(this: u32) {
     let Some(map) = world_map() else { return };
-    unsafe {
-        if read_i32(this + FOOTPRINT_AREA) > ORDER_RECALCULATE_AREA {
-            crate::leaf_queries::set_needs_order_recalculate(1);
-        }
-        REMOVE_ENTITY.hooked()(map as *const u32, this);
+    if read_i32(this + FOOTPRINT_AREA) > ORDER_RECALCULATE_AREA {
+        crate::leaf_queries::set_needs_order_recalculate(1);
     }
+    crate::bfmap::occupancy::remove_entity(map, this);
 }
 
 /// The class name of `entity_type` (its vtable `+0x14` answers a `{begin, end}` string).

@@ -10,7 +10,6 @@
 use openzt_detour::{
     generated::{
         bfentity::CLEAR_BS as BFENTITY_CLEAR_BS,
-        bfmap::{MOVE_ENTITY as BFMAP_MOVE_ENTITY},
         zthabitat::{GET_GATE_TILE_IN, GET_GATE_TILE_OUT},
         ztgoalladderbaseinside::{
             CHECK_DONE as BASE_INSIDE_CHECK_DONE, COMPLETE as BASE_INSIDE_COMPLETE, CONSTRUCTOR as BASE_INSIDE_CONSTRUCTOR,
@@ -48,7 +47,7 @@ use openzt_detour::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::bfmap;
+use crate::bfmap::{self, occupancy};
 use crate::{
     bfentity::geometry::{get_grid_pos as bfentity_get_grid_pos, get_tile as bfentity_get_tile},
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
@@ -422,7 +421,7 @@ impl LadderGoal {
 
         let mut top_pos = [0i32; 3];
         unsafe { GET_LADDER_TOP_INSIDE_POS.hooked()(hab as *const u32, top_pos.as_mut_ptr()) };
-        unsafe { BFMAP_MOVE_ENTITY.hooked()(unit as *const u32, top_pos.as_ptr() as *const glam::IVec3) };
+        occupancy::move_entity(unit, top_pos.as_ptr() as u32);
 
         let unit = self.zt_unit();
         save_to_memory(unit + ENTITY_DIRECTION, dir);
@@ -500,7 +499,7 @@ impl LadderGoal {
 
         let mut top_pos = [0i32; 3];
         unsafe { GET_LADDER_TOP_OUTSIDE_POS.hooked()(hab as *const u32, top_pos.as_mut_ptr()) };
-        unsafe { BFMAP_MOVE_ENTITY.hooked()(unit as *const u32, top_pos.as_ptr() as *const glam::IVec3) };
+        occupancy::move_entity(unit, top_pos.as_ptr() as u32);
 
         let unit = self.zt_unit();
         save_to_memory(unit + ENTITY_DIRECTION, dir);
@@ -577,7 +576,7 @@ impl LadderGoal {
             let min_z = water_level.wrapping_add(tile_z).wrapping_shl(4);
             if min_z > pos[2] {
                 pos[2] = min_z;
-                unsafe { BFMAP_MOVE_ENTITY.hooked()(self.zt_unit() as *const u32, pos.as_ptr() as *const glam::IVec3) };
+                occupancy::move_entity(self.zt_unit(), pos.as_ptr() as u32);
             }
         }
     }
@@ -595,7 +594,7 @@ impl LadderGoal {
         // Vanilla `.asm` overwrites `pos.z` with the unit's current `pos.z` (`unit + 0x11c`) before moving.
         let unit = self.zt_unit();
         pos[2] = get_from_memory(unit + ENTITY_POS_Z);
-        unsafe { BFMAP_MOVE_ENTITY.hooked()(unit as *const u32, pos.as_ptr() as *const glam::IVec3) };
+        occupancy::move_entity(unit, pos.as_ptr() as u32);
 
         let gate_in = get_gate_tile_in(hab);
         let gate_out = get_gate_tile_out(hab);
@@ -677,7 +676,7 @@ impl LadderGoal {
         }
         let mut pos = [0i32; 3];
         unsafe { GET_LADDER_BASE_OUTSIDE_POS.hooked()(hab as *const u32, pos.as_mut_ptr()) };
-        unsafe { BFMAP_MOVE_ENTITY.hooked()(self.zt_unit() as *const u32, pos.as_ptr() as *const glam::IVec3) };
+        occupancy::move_entity(self.zt_unit(), pos.as_ptr() as u32);
 
         let gate_in = get_gate_tile_in(hab);
         let gate_out = get_gate_tile_out(hab);
@@ -751,7 +750,7 @@ impl LadderGoal {
         if hab != 0 && habitat_is_tank(hab) {
             let mut platform_pos = [0i32; 3];
             unsafe { GET_PLATFORM_POS.hooked()(hab as *const u32, platform_pos.as_mut_ptr()) };
-            unsafe { BFMAP_MOVE_ENTITY.hooked()(self.zt_unit() as *const u32, platform_pos.as_ptr() as *const glam::IVec3) };
+            occupancy::move_entity(self.zt_unit(), platform_pos.as_ptr() as u32);
             unsafe { BFENTITY_CLEAR_BS.hooked()(self.zt_unit() as *const u32) };
             self.as_goal().virtual_clear();
             return;

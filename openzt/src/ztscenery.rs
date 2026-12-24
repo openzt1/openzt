@@ -30,7 +30,6 @@ use openzt_detour::{
     generated::{
         bfapp::LOAD_STRING,
         bfentitytype::{FIND_ANIM as TYPE_FIND_ANIM, GET_BASE_ANIM},
-        bfmap::REMOVE_ENTITY as MAP_REMOVE_ENTITY,
         standalone::LISTABLE_OBJECT,
         ztcheat::RENAME_ENTITY,
         ztrubble::{PLAY_EXPLOSION_ANIMATION, PLAY_EXPLOSION_SOUND},
@@ -685,7 +684,7 @@ pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
             UPDATE_SHOW_TRICK_LIST.hooked()();
         }
         if let Some(map) = world_map() {
-            MAP_REMOVE_ENTITY.hooked()(map as *const u32, this);
+            crate::bfmap::occupancy::remove_entity(map, this);
         }
         let manager = globals().zthabitatmgr_ptr() as u32;
         if manager != 0 {

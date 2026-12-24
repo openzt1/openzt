@@ -10,14 +10,10 @@ use std::sync::{
     Mutex,
 };
 
-use openzt_detour::generated::{
-    bfmap::CAN_ADD_ENTITY as BFMAP_CAN_ADD_ENTITY,
-};
-use retour::GenericDetour;
-
 use crate::{
     ztgoalwater::OK_TO_TELEPORT_OVERRIDE,
     bfentity::set_bs_override,
+    bfmap::occupancy::intercept as map_intercept,
     bfgoal::BFGOAL_VTABLE_RVA,
     bfunit::live_support::intercept as bfunit_intercept,
     globals::get_module_base,
@@ -351,17 +347,15 @@ fn stub_ok_to_teleport_to(tile: u32) -> bool {
     target != 0 && tile == target
 }
 
-unsafe extern "thiscall" fn stub_can_add_entity(_map: *const u32, _unit: *const u32, pos: *const i32, a: bool, b: *const u32) -> bool {
-    let p = [get_from_memory::<i32>(pos as u32), get_from_memory::<i32>(pos as u32 + 4), get_from_memory::<i32>(pos as u32 + 8)];
+fn stub_can_add_entity(_map: u32, _unit: u32, pos: u32, a: bool, b: u32) -> Option<bool> {
+    let p = [get_from_memory::<i32>(pos), get_from_memory::<i32>(pos + 4), get_from_memory::<i32>(pos + 8)];
     let mut g = FAKE.lock().unwrap();
     let ok = g.can_add_entity_ok;
-    g.calls.push(format!("map.canAddEntity({p:?}, {a}, {b:?})={ok}"));
-    ok
+    g.calls.push(format!("map.canAddEntity({p:?}, {a}, {b:#x})={ok}"));
+    Some(ok)
 }
 
-struct StubGuard {
-    _can_add: GenericDetour<unsafe extern "thiscall" fn(*const u32, *const u32, *const i32, bool, *const u32) -> bool>,
-}
+struct StubGuard;
 
 impl StubGuard {
     fn install() -> Self {
@@ -375,11 +369,8 @@ impl StubGuard {
         *ztguest_intercept::F_GUEST_THOUGHT.lock().unwrap() = Some(intercept_guest_thought);
         *set_bs_override::HOOK.lock().unwrap() = Some(override_set_bs);
         *OK_TO_TELEPORT_OVERRIDE.lock().unwrap() = Some(stub_ok_to_teleport_to);
-        unsafe {
-            let can_add = GenericDetour::new(BFMAP_CAN_ADD_ENTITY.original(), stub_can_add_entity).unwrap();
-            can_add.enable().unwrap();
-            Self { _can_add: can_add }
-        }
+        *map_intercept::CAN_ADD_ENTITY.lock().unwrap() = Some(stub_can_add_entity);
+        Self
     }
 }
 
@@ -395,6 +386,7 @@ impl Drop for StubGuard {
         *ztguest_intercept::F_GUEST_THOUGHT.lock().unwrap() = None;
         *set_bs_override::HOOK.lock().unwrap() = None;
         *OK_TO_TELEPORT_OVERRIDE.lock().unwrap() = None;
+        *map_intercept::CAN_ADD_ENTITY.lock().unwrap() = None;
     }
 }
 

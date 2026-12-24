@@ -11,7 +11,7 @@ use openzt_detour::{
         bfentity::GET_TILE as BFENTITY_GET_TILE,
         bfmap::{
             
-            MOVE_ENTITY as BFMAP_MOVE_ENTITY, TILE_TO_WORLD as BFMAP_TILE_TO_WORLD,
+            TILE_TO_WORLD as BFMAP_TILE_TO_WORLD,
         },
         bfuimgr::DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1,
         bfunit::{
@@ -51,7 +51,7 @@ use openzt_detour::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::bfmap;
+use crate::bfmap::{self, occupancy};
 use crate::{
     bfgoal::{BFGoal, ZT_GOAL_SIZE},
     globals::get_module_base,
@@ -288,7 +288,7 @@ fn cross_show_portal_if_neighbor(animal: u32) -> u32 {
             );
         }
         let move_pos = IVec3::new(world_pos[0], world_pos[1], tank_swim_grid_z(neighbor).wrapping_mul(16));
-        unsafe { BFMAP_MOVE_ENTITY.hooked()(animal as *const u32, &move_pos) };
+        occupancy::move_entity(animal, &move_pos as *const IVec3 as u32);
         let new_rot = if dir == -1 { 0xffff_ffffu32 } else { (dir.wrapping_sub(4) as u32) & 7 };
         save_to_memory(animal + ENTITY_ROTATION_12C, new_rot);
     }
@@ -633,9 +633,7 @@ impl ConductShowGoal {
                 get_from_memory::<i32>(pos_ptr as u32 + 4),
                 get_from_memory::<i32>(pos_ptr as u32 + 8),
             );
-            unsafe {
-                BFMAP_MOVE_ENTITY.hooked()(self.keeper() as *const u32, &copied as *const IVec3);
-            }
+            occupancy::move_entity(self.keeper(), &copied as *const IVec3 as u32);
             let gate_out = unsafe { ZTHABITAT_GET_GATE_TILE_OUT.hooked()(hab as *const u32) } as u32;
             unsafe {
                 BFUNIT_FACE_AWAY_FROM_TILE.hooked()(self.keeper() as *const u32, gate_out as *const u32);

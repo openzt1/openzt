@@ -16,7 +16,7 @@
 //! instead of faulting; live animals always carry an animal type.
 
 use crate::game_rand::rand;
-use crate::bfmap;
+use crate::bfmap::{self, occupancy};
 use crate::util::{function_at, virtual_method};
 use std::{ffi::c_void, mem::transmute};
 
@@ -65,7 +65,6 @@ use openzt_detour::generated::{
     ztworldmgr::GET_NEED_INDEX,
     ztgamemgr::GET_DATE as GAMEMGR_GET_DATE,
     standalone::{IS_ANIMAL_BUILDING_SATISFIER, IS_ANIMAL_REST_SATISFIER},
-    bfmap::CAN_ADD_ENTITY as BFMAP_CAN_ADD_ENTITY,
     ztworldmgr::{CREATE_SCENERY as ZTWORLDMGR_CREATE_SCENERY, FIND_ADJACENT_ELECTRIC_FENCE_TO_ANIMAL as ZTWORLDMGR_FIND_FENCE},
     bfaimgr::F_RANDOM_WALK as BFAIMGR_F_RANDOM_WALK,
     bfcoggoal::{CLEAR as BFCOGGOAL_CLEAR, SET as BFCOGGOAL_SET, SET_ID as BFCOGGOAL_SET_ID, SET_TARGET_POS as BFCOGGOAL_SET_TARGET_POS},
@@ -3155,7 +3154,7 @@ impl ZTAnimal {
         }
         if !self.flag(boxed::BYTE_ON_MAP) {
             let world: u32 = get_from_memory(base() + globals_rva::WORLD_MGR);
-            if unsafe { BFMAP_CAN_ADD_ENTITY.original()((world + boxed::WORLD_MAP) as *const u32, self.0 as *const u32, (self.0 + boxed::POSITION) as *const i32, false, self.0 as *const u32) } {
+            if occupancy::can_add_entity(world + boxed::WORLD_MAP, self.0, self.0 + boxed::POSITION, false, self.0) {
                 call_slot_1(self.0, boxed::SLOT_REMOVE_FROM_MAP, 0);
                 save_to_memory(self.0 + boxed::BYTE_ON_MAP, 1u8);
                 call_slot_0(self.0, boxed::SLOT_ADD_TO_MAP);

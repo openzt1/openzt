@@ -7,16 +7,15 @@ use std::{
     mem::{offset_of, size_of},
     sync::{
         atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering},
-        Mutex, Once,
+        Mutex,
     },
 };
 
-use glam::IVec3;
-use openzt_detour::generated::bfmap::MOVE_ENTITY;
 
 use crate::game_rand::live_support::{rand_calls, script_rand, set_rand_intercept};
 use crate::{
     bfentitytype::{ZTBuildingSlotType, ZTBuildingType},
+    bfmap::occupancy::intercept as map_intercept,
     globals::{get_module_base, globals},
     reimplementation_tests::harness::finish_test,
     util::{get_from_memory, save_to_memory},
@@ -269,29 +268,13 @@ fn take_log() -> Vec<String> {
     std::mem::take(&mut *LOG.lock().unwrap())
 }
 
-#[openzt_detour_macro::detour_mod]
-mod stubs {
-    use super::*;
-
-    #[detour(MOVE_ENTITY)]
-    unsafe extern "stdcall" fn move_entity(entity: *const u32, position: *const IVec3) {
-        if STUBBING.load(Ordering::SeqCst) {
-            log(format!("moveEntity {:#x} {:?}", entity as u32, read_position(position as u32)));
-        } else {
-            unsafe { MOVE_ENTITY_DETOUR.call(entity, position) }
-        }
+/// Stands in for `BFMap::moveEntity` while stubbing.
+fn scripted_move_entity(entity: u32, position: u32) -> bool {
+    let stubbing = STUBBING.load(Ordering::SeqCst);
+    if stubbing {
+        log(format!("moveEntity {entity:#x} {:?}", read_position(position)));
     }
-}
-
-fn install() -> Result<(), String> {
-    static INSTALLED: Once = Once::new();
-    let mut result = Ok(());
-    INSTALLED.call_once(|| {
-        if let Err(e) = unsafe { stubs::init_detours() } {
-            result = Err(format!("could not install the exit stubs: {e:?}"));
-        }
-    });
-    result
+    stubbing
 }
 
 extern "thiscall" fn fake_stop_everything(this: u32, a: u32, b: u32, c: u32) {
@@ -371,13 +354,11 @@ fn scripted_guest(guest_type: u32) -> (ZTGuest, u32) {
 pub(crate) fn run_ztbuilding_exit_via_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTBUILDING_EXIT_VIA_LIVE";
     let mut failures: Vec<String> = Vec::new();
-    if let Err(e) = install() {
-        return finish_test(test_name, vec![e], failure_log);
-    }
     let Some(guest_type) = find_guest_type() else {
         return finish_test(test_name, vec!["no guest type".to_string()], failure_log);
     };
     let (guest, real_vtable) = scripted_guest(guest_type);
+    *map_intercept::MOVE_ENTITY.lock().unwrap() = Some(scripted_move_entity);
     let limit: i32 = get_from_memory(base() + MAX_PATH_COST_RVA);
     let flags = [
         offset_of!(ZTBuildingType, user_uses_exit) as u32,
@@ -426,6 +407,7 @@ pub(crate) fn run_ztbuilding_exit_via_live_test(failure_log: &mut Option<std::fs
         }
     }
     STUBBING.store(false, Ordering::SeqCst);
+    *map_intercept::MOVE_ENTITY.lock().unwrap() = None;
     save_to_memory(guest.0, real_vtable);
     destroy_standalone_guest(guest);
     tracing::info!("{test_name}: {moved} moved, {removed} removed, {stepped} steps priced");

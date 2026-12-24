@@ -24,7 +24,6 @@
 //! `ZTPath::getBlockingRect` stays in `bfentity/geometry.rs`, next to the `BFEntity` method it specialises.
 
 use openzt_detour::generated::{
-    bfmap::REMOVE_UNIT as MAP_REMOVE_UNIT,
     standalone::{CAN_PUT_PATH, OPERATOR_DELETE, VALIDATE_NEIGHBOR_PATHS},
     zthabitatmgr::{PATH_PLACED, PATH_REMOVED},
     ztpath::{ADD_TO_MAP, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, LOAD, REMOVE_FROM_MAP, SAVE, SET_SHAPE, VALIDATE_POSITION, VERIFY_SHAPE},
@@ -38,7 +37,7 @@ use crate::{
         geometry::{tile_at, world_manager, world_map},
         ENTITY_TYPE,
     },
-    bfmap::write_neighbors,
+    bfmap::{occupancy, write_neighbors},
     bftile::add_unit,
     globals::globals,
     gxmixer,
@@ -273,7 +272,7 @@ pub(crate) unsafe fn add_to_map(this: u32) -> bool {
 pub(crate) unsafe fn remove_from_map(this: u32, keep_contents: bool) {
     unsafe {
         let Some(map) = world_map() else { return };
-        MAP_REMOVE_UNIT.original()(map as *const u32, this as *const u32);
+        occupancy::remove_unit(map, this);
         let tile = tile_under(map, this);
         if tile == 0 {
             return;

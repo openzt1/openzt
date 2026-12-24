@@ -290,12 +290,12 @@ pub(super) mod ztaimgr_detours {
 
     #[detour(F_MOVE_ENTITY_DELTA_F)]
     unsafe extern "thiscall" fn f_move_entity_delta_f_detour(this: *const u32, call: *const u32, unit: *const u32) -> u32 {
-        u32::from(unsafe { f_move_entity_delta_f(this as u32, call as u32, unit as u32, clear_mixer_vanilla, move_entity_delta_vanilla) })
+        u32::from(unsafe { f_move_entity_delta_f(this as u32, call as u32, unit as u32, clear_mixer_vanilla, move_unit_by) })
     }
 
     #[detour(F_MOVE_ENTITY_SPECIAL_F)]
     unsafe extern "thiscall" fn f_move_entity_special_f_detour(this: *const u32, call: *const u32, unit: *const u32) -> u32 {
-        u32::from(unsafe { f_move_entity_special_f(this as u32, call as u32, unit as u32, move_entity_delta_vanilla) })
+        u32::from(unsafe { f_move_entity_special_f(this as u32, call as u32, unit as u32, move_unit_by) })
     }
 
     #[detour(F_PLAY_SET_F)]

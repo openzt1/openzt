@@ -27,10 +27,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use openzt_detour::generated::{
     bfentity::{SET_DIRECTION as BFENTITY_SET_DIRECTION, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
-    bfmap::{
-        ADD_UNIT as BFMAP_ADD_UNIT, 
-        REMOVE_UNIT as BFMAP_REMOVE_UNIT, VALIDATE as BFMAP_VALIDATE,
-    },
+    bfmap::VALIDATE as BFMAP_VALIDATE,
     bfmovemod::{LOAD as MOVE_MOD_LOAD, SAVE as MOVE_MOD_SAVE, UPDATE as MOVE_MOD_UPDATE},
 };
 use openzt_detour_macro::detour_mod;
@@ -40,7 +37,7 @@ use super::{
     bfunit_offsets, map, no_position, tick::truncated_sqrt, BFUnit, GLOBAL_ZTAIMGR, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH,
     POSITION, ROTATION,
 };
-use crate::bfmap;
+use crate::bfmap::{self, occupancy};
 use crate::{
     bfscriptmgr::{read_file_bytes, write_file_bytes},
     util::{ftol_low32_f64, get_from_memory, save_to_memory, virtual_method},
@@ -464,14 +461,14 @@ impl BFMove {
         let (map, owner) = (self.map(), self.owner());
         let same_tile = to_tile != 0 && to_tile == from_tile;
         if !same_tile {
-            unsafe { BFMAP_REMOVE_UNIT.hooked()(map as *const u32, owner as *const u32) };
+            occupancy::remove_unit(map, owner);
         }
         unsafe { BFENTITY_SET_WORLD_POS.hooked()(owner as *const u32, position.as_ptr().cast()) };
         if let Some(direction) = direction {
             unsafe { BFENTITY_SET_DIRECTION.hooked()(owner as *const u32, direction) };
         }
         if !same_tile {
-            unsafe { BFMAP_ADD_UNIT.hooked()(map as *const u32, owner as *const u32) };
+            occupancy::add_unit(map, owner);
         }
         !same_tile
     }
@@ -569,14 +566,14 @@ impl BFMove {
         }
 
         if !stays {
-            unsafe { BFMAP_REMOVE_UNIT.hooked()(self.map() as *const u32, self.owner() as *const u32) };
+            occupancy::remove_unit(self.map(), self.owner());
         }
         unsafe { BFENTITY_SET_WORLD_POS.hooked()(self.owner() as *const u32, next.as_ptr().cast()) };
         unsafe { BFENTITY_SET_DIRECTION.hooked()(self.owner() as *const u32, turned as u32) };
         if !stays {
             let entered = bfmap::tile_direction(current, next_tile);
             save_to_memory(self.owner() + bfunit_offsets::TRAVEL_DIRECTION, entered);
-            unsafe { BFMAP_ADD_UNIT.hooked()(self.map() as *const u32, self.owner() as *const u32) };
+            occupancy::add_unit(self.map(), self.owner());
             if current != 0 && current == head_tile {
                 unsafe { TargetList::of_unit(self.owner()).pop_front(&mut VanillaPool) };
             }

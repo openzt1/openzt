@@ -159,6 +159,44 @@ pub(crate) fn can_change_shape(tile: u32) -> bool {
         })
 }
 
+/// The occupant slot of a position inside a tile (two rows of two), or `None` for a position outside the tile.
+fn occupant_slot([x, y]: [i32; 2]) -> Option<u32> {
+    ((0..64).contains(&x) && (0..64).contains(&y)).then(|| (x / 32 * 2 + y / 32) as u32)
+}
+
+/// The entity in the slot of the in-tile position `position`, `0` for an empty slot or a position outside the tile.
+pub(crate) fn occupant_at(tile: u32, position: [i32; 2]) -> u32 {
+    occupant_slot(position).map_or(0, |slot| occupant(tile, slot))
+}
+
+/// `BFTile::addEntity` (`0x004f402a`): puts `entity` in the slot of the in-tile position `position` and grows the tile's
+/// screen rectangle to cover its image. False when the position is outside the tile or the slot is taken.
+pub(crate) fn add_entity(tile: u32, entity: u32, position: [i32; 2]) -> bool {
+    let Some(slot) = occupant_slot(position).filter(|_| tile != 0) else {
+        return false;
+    };
+    if occupant(tile, slot) != 0 {
+        return false;
+    }
+    save_to_memory(tile + TILE_OCCUPANTS + slot * 4, entity);
+    cover_image(tile, entity);
+    mark_dirty(tile);
+    true
+}
+
+/// `BFTile::removeEntity` (`0x004fe5c0`): empties the slot of the in-tile position `position` if `entity` is in it.
+pub(crate) fn remove_entity(tile: u32, entity: u32, position: [i32; 2]) -> bool {
+    let Some(slot) = occupant_slot(position).filter(|_| tile != 0) else {
+        return false;
+    };
+    if occupant(tile, slot) != entity {
+        return false;
+    }
+    save_to_memory(tile + TILE_OCCUPANTS + slot * 4, 0u32);
+    mark_dirty(tile);
+    true
+}
+
 fn corner_elevations(tile: u32) -> [i32; 4] {
     [1, 3, 5, 7].map(|corner| corner_elevation(tile, corner))
 }
