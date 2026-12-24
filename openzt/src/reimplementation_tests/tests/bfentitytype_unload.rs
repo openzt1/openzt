@@ -24,6 +24,7 @@ use openzt_detour::generated::{
 };
 
 use super::bfentity::{pool_lengths, warm_pool};
+use super::bfentitytype_orchestration::written_byte_masks;
 use crate::bfentitytype::live_support::{real, real_lifecycle, real_orchestration, real_resources};
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_battery_marker};
@@ -415,27 +416,6 @@ fn cycle_vtable() -> u32 {
     })
 }
 
-/// Per-word mask of the bytes `BFEntity::BFEntity` writes, for comparing entities built from allocator garbage.
-fn entity_written_masks() -> Vec<u32> {
-    let build = |fill: u32| {
-        let buffer = leak_words(vec![fill; crate::bfentity::BFENTITY_SIZE / 4]);
-        unsafe { openzt_detour::generated::bfentity::CONSTRUCTOR.hooked()(buffer as *const u32, 0x1234_5678) };
-        buffer
-    };
-    let (zeros, ones) = (build(0), build(u32::MAX));
-    (0..crate::bfentity::BFENTITY_SIZE as u32)
-        .step_by(4)
-        .map(|offset| {
-            let (zero_word, ones_word) = (word(zeros + offset), word(ones + offset));
-            (0..4).fold(0u32, |mask, byte| {
-                let shift = byte * 8;
-                let untouched = (zero_word >> shift) & 0xff == 0x00 && (ones_word >> shift) & 0xff == 0xff;
-                if untouched { mask } else { mask | 0xff << shift }
-            })
-        })
-        .collect()
-}
-
 fn entity_snapshot(entity: u32, masks: &[u32]) -> Vec<u32> {
     (0..crate::bfentity::BFENTITY_SIZE)
         .step_by(4)
@@ -564,7 +544,7 @@ pub(crate) fn run_bfentitytype_full_cycle_test(failure_log: &mut Option<std::fs:
         text(&key),
         text(&path)
     );
-    let masks = entity_written_masks();
+    let masks = written_byte_masks();
 
     let mut reports = Vec::new();
     for pole in 0..2 {

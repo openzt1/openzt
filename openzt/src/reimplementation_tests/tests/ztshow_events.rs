@@ -159,7 +159,7 @@ pub(super) fn expect<T: PartialEq + Debug>(failures: &mut Vec<String>, what: &st
     }
 }
 
-fn sent(info: u32, event: u32, target: u32, category: u32, value: u32, value2: u32) -> (&'static str, Vec<u32>) {
+pub(super) fn sent(info: u32, event: u32, target: u32, category: u32, value: u32, value2: u32) -> (&'static str, Vec<u32>) {
     ("send", vec![info, event, target, category, value, value2, 1])
 }
 
@@ -280,6 +280,14 @@ impl Script {
         }
         ztshowscriptmgr::live_support::SCRIPT_OBJECTS.lock().unwrap().push((id, alloc));
         Self { alloc, id }
+    }
+
+    /// Appends an item of trick kind `kind` with its two scores.
+    pub(super) fn add_scored_item(&self, kind: u32, satisfaction: u32, mirror: i32) {
+        let mut item = ztshowscriptmgr::live_support::raw_item_with_mirror(UNIT_TYPE, 100, satisfaction, mirror as u32);
+        item.sentinel = kind;
+        ztshowscriptmgr::add_item(self.alloc, &item);
+        vanilla_list::push_back(get_from_memory(self.alloc + 0x10), 0);
     }
 }
 

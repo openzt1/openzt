@@ -333,7 +333,8 @@ fn is_heap_pointer(word: u32) -> bool {
 
 /// Per-word mask of the bytes the constructor writes. A byte it leaves alone keeps the fill, so it is 0x00 after a zero
 /// fill and 0xff after an all-ones fill; the live entity holds allocator garbage there instead.
-fn written_byte_masks() -> Vec<u32> {
+/// A heap pointer's bytes can be 0x00 and 0xff in the two builds too, so a word holding a pointer in both is kept whole.
+pub(super) fn written_byte_masks() -> Vec<u32> {
     let build = |fill: u32| {
         let buffer = Box::leak(vec![fill; BFENTITY_SIZE / 4].into_boxed_slice()).as_mut_ptr() as u32;
         unsafe { BFENTITY_CONSTRUCTOR.hooked()(buffer as *const u32, 0x1234_5678) };
@@ -344,6 +345,9 @@ fn written_byte_masks() -> Vec<u32> {
         .step_by(4)
         .map(|offset| {
             let (zero_word, ones_word) = (get_from_memory::<u32>(zeros + offset), get_from_memory::<u32>(ones + offset));
+            if is_heap_pointer(zero_word) && is_heap_pointer(ones_word) {
+                return u32::MAX;
+            }
             (0..4).fold(0u32, |mask, byte| {
                 let shift = byte * 8;
                 let untouched = (zero_word >> shift) & 0xff == 0x00 && (ones_word >> shift) & 0xff == 0xff;

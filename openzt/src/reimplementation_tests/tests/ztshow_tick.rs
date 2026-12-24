@@ -1,7 +1,11 @@
-//! Real-vs-port comparisons for the running of a show (`ztshow/tick.rs`). Each case runs vanilla's body through
-//! `.vanilla()`, the Rust function and the hooked address over the same stage: a `ZTShow` with a standalone
-//! `ZTShowInfo`, a registered script and fake units, whose vtables record every virtual call made.
+//! Real-vs-port comparisons for the running of a show (`ztshow/tick.rs`) and the trick functions it calls
+//! (`ztshow/show.rs`). Each case runs vanilla's body through `.vanilla()`, the Rust function and the hooked address over
+//! the same stage: a `ZTShow` with a standalone `ZTShowInfo`, a registered script and fake units, whose vtables record
+//! every virtual call made.
 //!
+//! - `ZTSHOW_TRICK_EVENT_REAL_VS_PORT`: `doTrickEvent`'s scores and events.
+//! - `ZTSHOW_DO_CURRENT_ITEM_REAL_VS_PORT`: `doCurrentItem`.
+//! - `ZTSHOW_VALIDATE_ITEM_REAL_VS_PORT`: `validateItem`.
 //! - `ZTSHOW_CURRENT_ITEM_REAL_VS_PORT`: `prepareCurrentItem` and `runCurrentItem`.
 //! - `ZTSHOW_RUN_REAL_VS_PORT`: `run`'s refusals, and a whole show ticked until every unit is through its script.
 //! - `ZTSHOW_STOP_REAL_VS_PORT`: `stop`, with its sound, message and rescheduling.
@@ -11,15 +15,15 @@
 use std::io::Write;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use openzt_detour::generated::{
-    ztshow::{PREPARE_CURRENT_ITEM, RUN, STOP_1, UPDATE},
+use openzt_detour::generated::ztshow::{
+    DO_CURRENT_ITEM, DO_TRICK_EVENT, PREPARE_CURRENT_ITEM, RUN, STOP_1, UPDATE, VALIDATE_ITEM,
 };
 
 use super::std_containers::Pole;
 use super::ztshow::find_real_show_tank_habitat;
 use super::ztshow_events::{
-    compare, expect, fake_get_unit, fake_type_check, record, record_send, record_stop, take_log, Log, Script, SHOW_ID, UNITS,
-    UNIT_TYPE,
+    compare, expect, fake_get_unit, fake_type_check, record, record_send, record_stop, sent, take_log, Log, Script, SHOW_ID,
+    UNITS, UNIT_TYPE,
 };
 use crate::globals::globals;
 use crate::reimplementation_tests::display_message_recorder::{self, RecordedMessage};
@@ -126,7 +130,7 @@ struct Stage {
     units: [Performer; 2],
     habitat: FakeObject<class::ZtTankExhibit>,
     ai_mgr: FakeObject<class::ZtAiMgr>,
-    _show_mgr: FakeObject<class::ZtShowMgr>,
+    show_mgr: FakeObject<class::ZtShowMgr>,
     _world: FakeObject<class::ZtWorldMgr>,
     _globals: [GlobalOverride; 3],
     schedule: Box<[u32; 1]>,
@@ -198,7 +202,7 @@ impl Stage {
             units,
             habitat,
             ai_mgr,
-            _show_mgr: show_mgr,
+            show_mgr,
             _world: world,
             _globals: globals,
             schedule,
@@ -379,6 +383,235 @@ fn update(pole: Pole, show: u32) -> i32 {
         Pole::Port => ztshow::update_show(show),
         Pole::Hooked => unsafe { UPDATE.hooked()(show as *const u32) as i32 },
     }
+}
+
+fn trick_event(pole: Pole, show: u32, state: u32) {
+    match pole {
+        Pole::Vanilla => unsafe { DO_TRICK_EVENT.vanilla()(show as *const u32, state as *const u32) },
+        Pole::Port => ztshow::do_trick_event(show, state),
+        Pole::Hooked => unsafe { DO_TRICK_EVENT.hooked()(show as *const u32, state as *const u32) },
+    }
+}
+
+fn perform_item(pole: Pole, show: u32, unit_id: u32) -> i32 {
+    match pole {
+        Pole::Vanilla => unsafe { DO_CURRENT_ITEM.vanilla()(show as *const u32, unit_id) },
+        Pole::Port => ztshow::do_current_item(show, unit_id),
+        Pole::Hooked => unsafe { DO_CURRENT_ITEM.hooked()(show as *const u32, unit_id) },
+    }
+}
+
+fn validate_trick(pole: Pole, show: u32, index: u16) -> i32 {
+    match pole {
+        Pole::Vanilla => unsafe { VALIDATE_ITEM.vanilla()(show as *const u32, index) as i32 },
+        Pole::Port => ztshow::validate_item(show, index),
+        Pole::Hooked => unsafe { VALIDATE_ITEM.hooked()(show as *const u32, index) as i32 },
+    }
+}
+
+/// The tricks performed, and the satisfaction possible and earned, before `doTrickEvent`.
+const SCORES: [u32; 3] = [5, 100, 200];
+const SATISFACTION: u32 = 7;
+/// A trick kind `doTrickEvent` scores, and the one it ignores.
+const SCORED_KIND: u32 = 1;
+const UNSCORED_KIND: u32 = 3;
+
+struct TrickEventCase {
+    label: &'static str,
+    /// `ZTShowMgr`'s three score thresholds, `None` without a show manager.
+    thresholds: Option<[i32; 3]>,
+    mirror: i32,
+    aborted: bool,
+    /// The score event and its margin.
+    event: Option<(u32, u32)>,
+}
+
+pub(crate) fn run_ztshow_trick_event_real_vs_port_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSHOW_TRICK_EVENT_REAL_VS_PORT";
+    let mut failures = Vec::new();
+    let mut stage = Stage::new();
+
+    const ORDERED: Option<[i32; 3]> = Some([10, 20, 30]);
+    let band = |label, mirror, event, margin| TrickEventCase {
+        label,
+        thresholds: ORDERED,
+        mirror,
+        aborted: false,
+        event: Some((event, margin)),
+    };
+    let cases = [
+        band("negative score", -5, 0x272a, 15),
+        band("under the low threshold", 9, 0x272a, 1),
+        band("on the low threshold", 10, 0x272a, 0),
+        band("over the low threshold", 11, 0x272b, 0),
+        band("under the middle threshold", 19, 0x272b, 0),
+        band("on the middle threshold", 20, 0x272c, 0),
+        band("over the middle threshold", 21, 0x272c, 1),
+        band("under the high threshold", 29, 0x272c, 9),
+        band("on the high threshold", 30, 0x272d, 0),
+        band("over the high threshold", 33, 0x272d, 3),
+        // The low threshold is tested first, then the high one.
+        TrickEventCase { thresholds: Some([25, 20, 15]), ..band("low before the others", 22, 0x272a, 3) },
+        TrickEventCase { thresholds: Some([10, 35, 30]), ..band("high before middle", 32, 0x272d, 2) },
+        TrickEventCase { label: "aborted", thresholds: ORDERED, mirror: 33, aborted: true, event: Some((0x272a, 0)) },
+        TrickEventCase { label: "no show manager", thresholds: None, mirror: 33, aborted: false, event: None },
+    ];
+
+    let script = Script::new(0);
+    for case in &cases {
+        script.add_scored_item(SCORED_KIND, SATISFACTION, case.mirror);
+    }
+    let unscored = cases.len() as u16;
+    script.add_scored_item(UNSCORED_KIND, SATISFACTION, 33);
+
+    let mut run_case = |stage: &mut Stage, what: &str, script_id: u16, trick: u16, aborted: bool, has_state: bool, mgr: bool| {
+        compare(&mut failures, what, |pole| {
+            stage.reset();
+            stage.show.write(0x4, script_id);
+            stage.set_trick(10, trick);
+            stage.set_flag(10, 0xf, u8::from(aborted));
+            for (index, value) in SCORES.into_iter().enumerate() {
+                stage.show[0x28 / 4 + index] = value;
+            }
+            let state = if has_state { stage.state(10) } else { 0 };
+            let _no_mgr = (!mgr).then(|| GlobalOverride::install_addr(global::ZT_SHOW_MGR, 0));
+            trick_event(pole, stage.this(), state);
+            (stage.snapshot().0[3..6].to_vec(), take_log())
+        })
+    };
+
+    let mut outcomes = Vec::new();
+    for (index, case) in cases.iter().enumerate() {
+        if let Some(thresholds) = case.thresholds {
+            for (slot, value) in thresholds.into_iter().enumerate() {
+                stage.show_mgr[0x8 / 4 + slot] = value as u32;
+            }
+        }
+        let outcome =
+            run_case(&mut stage, case.label, script.id, index as u16, case.aborted, true, case.thresholds.is_some());
+        outcomes.push((index as u16, case, outcome));
+    }
+
+    // (label, script, trick index, has a script state)
+    let ignored = [
+        ("null state", script.id, 0, false),
+        ("missing script", 0xfffe, 0, true),
+        ("missing item", script.id, unscored + 1, true),
+        ("no trick", script.id, 0xffff, true),
+        ("unscored kind", script.id, unscored, true),
+    ];
+    let ignored: Vec<_> = ignored
+        .into_iter()
+        .map(|(label, script_id, trick, has_state)| (label, run_case(&mut stage, label, script_id, trick, false, has_state, true)))
+        .collect();
+
+    for (label, outcome) in ignored {
+        expect(&mut failures, label, outcome, (SCORES.to_vec(), vec![]));
+    }
+    for (trick, case, outcome) in outcomes {
+        let [count, possible, earned] = SCORES;
+        let scores = if case.aborted {
+            vec![count, possible + SATISFACTION, earned]
+        } else {
+            vec![count + 1, possible + SATISFACTION, earned.wrapping_add(case.mirror as u32)]
+        };
+        let value = if case.aborted { 0 } else { case.mirror as u32 };
+        let mut log: Log = case.event.iter().map(|&(event, margin)| sent(stage.info, event, 0, 0x57, value, margin)).collect();
+        if !case.aborted {
+            log.push(sent(stage.info, 0x271f, 0, 0x4b, 0, trick.into()));
+        }
+        expect(&mut failures, case.label, outcome, (scores, log));
+    }
+
+    drop(stage);
+    drop(script);
+    finish_test(test_name, failures, failure_log)
+}
+
+pub(crate) fn run_ztshow_do_current_item_real_vs_port_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSHOW_DO_CURRENT_ITEM_REAL_VS_PORT";
+    let mut failures = Vec::new();
+    let mut stage = Stage::new();
+
+    // (label, unit, trick index, trick over, already performed, perform result, expected status, asked to perform)
+    let cases: [(&str, u32, u16, u8, u8, u32, i32, bool); 10] = [
+        ("unknown unit", 12, 1, 0, 0, 0, 5, false),
+        ("trick over", 10, 1, 1, 0, 0, 0, false),
+        ("already performed", 10, 1, 0, 1, 0, 0, false),
+        ("unit missing", 10, 1, 0, 0, 0, -1, false),
+        ("unit ineligible", 10, 1, 0, 0, 0, -1, false),
+        ("past the script", 10, 2, 0, 0, 0, -1, false),
+        // `0xffff` is past any script, so it never reaches the no-trick return.
+        ("no trick", 10, 0xffff, 0, 0, 0, -1, false),
+        ("performance succeeds", 10, 1, 0, 0, 0, 0, true),
+        ("first trick succeeds", 10, 0, 0, 0, 0, 0, true),
+        ("performance fails", 10, 1, 0, 0, 3, 3, true),
+    ];
+    for (label, unit, trick, over, performed, result, status, asked) in cases {
+        let outcome = compare(&mut failures, label, |pole| {
+            stage.reset();
+            stage.set_trick(10, trick);
+            stage.set_flag(10, 0xe, over);
+            stage.set_flag(10, 0x12, performed);
+            match label {
+                "unit missing" => UNITS.lock().unwrap().retain(|&(id, _)| id != 10),
+                "unit ineligible" => stage.units[0].entity_type[1] = 0,
+                _ => {}
+            }
+            PERFORM_RESULT.store(result, Ordering::Relaxed);
+            (perform_item(pole, stage.this(), unit), stage.snapshot(), take_log())
+        });
+        expect(&mut failures, &format!("{label}: status"), outcome.0, status);
+        let marked = outcome.1.1[0].map(|(_, flags)| flags[4]);
+        let expected_mark = u8::from(performed != 0 || (asked && result == 0));
+        expect(&mut failures, &format!("{label}: performed flag"), marked, Some(expected_mark));
+        let performances: Vec<Vec<u32>> = kinds(&outcome.2, "perform").cloned().collect();
+        let expected = if asked {
+            vec![vec![stage.units[0].object.addr(), 100 + u32::from(trick), SHOW_ID.into()]]
+        } else {
+            vec![]
+        };
+        expect(&mut failures, &format!("{label}: performances"), performances, expected);
+    }
+
+    drop(stage);
+    finish_test(test_name, failures, failure_log)
+}
+
+pub(crate) fn run_ztshow_validate_item_real_vs_port_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSHOW_VALIDATE_ITEM_REAL_VS_PORT";
+    let mut failures = Vec::new();
+    let mut stage = Stage::new();
+
+    // (label, trick index, unit list, first unit eligible, unit's answer, expected, unit asked)
+    let cases: [(&str, u16, [u32; 2], bool, u32, i32, Option<usize>); 9] = [
+        ("no trick", 0xffff, [10, 11], true, 7, 0, None),
+        ("can perform", 1, [10, 11], true, 0, 0, Some(0)),
+        ("cannot perform", 1, [10, 11], true, 7, 7, Some(0)),
+        ("negative answer", 0, [10, 11], true, 0xffff_fffe, -2, Some(0)),
+        ("the list's first unit", 1, [11, 10], true, 7, 7, Some(1)),
+        ("missing unit", 1, [12, 11], true, 0, 4, None),
+        ("ineligible unit", 1, [10, 11], false, 0, 4, None),
+        ("missing item", 2, [10, 11], true, 7, -1, None),
+        ("far past the script", 0x8000, [10, 11], true, 7, -1, None),
+    ];
+    for (label, index, list, eligible, answer, expected, asked) in cases {
+        let outcome = compare(&mut failures, label, |pole| {
+            stage.reset();
+            stage.set_unit_list(UNIT_TYPE, &list);
+            stage.units[0].entity_type[1] = u32::from(eligible);
+            VALIDATE_RESULT.store(answer, Ordering::Relaxed);
+            (validate_trick(pole, stage.this(), index), stage.snapshot(), take_log())
+        });
+        expect(&mut failures, label, outcome.0, expected);
+        let validations: Vec<Vec<u32>> = kinds(&outcome.2, "validate").cloned().collect();
+        let expected_calls: Vec<Vec<u32>> =
+            asked.iter().map(|&unit| vec![stage.units[unit].object.addr(), 100 + u32::from(index), 0x42]).collect();
+        expect(&mut failures, &format!("{label}: unit asked"), validations, expected_calls);
+    }
+
+    drop(stage);
+    finish_test(test_name, failures, failure_log)
 }
 
 pub(crate) fn run_ztshow_current_item_real_vs_port_test(failure_log: &mut Option<std::fs::File>) -> bool {
