@@ -9,7 +9,7 @@ pub mod zoostatus;
 pub use zoostatus::*;
 
 use std::ffi::c_void;
-use openzt_detour::generated::zoostatus::*;
+use openzt_detour::generated::{standalone::GET_OLD_DATE, zoostatus::*};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 use crate::{
@@ -239,6 +239,11 @@ mod zoostatus_detours {
     #[detour(GET_STATUS)]
     unsafe extern "thiscall" fn get_status(this: *const u32, category: i32, when: i32, index: i32) -> f32 {
         unsafe { ref_from_memory::<ZooStatus>(this) }.get_status(category, when, index)
+    }
+
+    #[detour(GET_OLD_DATE)]
+    unsafe extern "stdcall" fn get_old_date_detour() -> i64 {
+        get_old_date()
     }
 }
 

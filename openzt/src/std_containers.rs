@@ -28,7 +28,8 @@ use openzt_detour::generated::{
         ASSIGN_RANGE as STRING_ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F as STRING_APPEND_405C1F, ASSIGN_RANGE_0X406C55 as STRING_ASSIGN_RANGE_406C55,
         BASIC_STRING_0 as STRING_FREE_BUFFER, BASIC_STRING_1 as POOL_FREE, BASIC_STRING_2 as STRING_CTOR_401CAB,
         BASIC_STRING_3 as STRING_CTOR_401DA8, BASIC_STRING_4 as STRING_CTOR_RESERVED, BASIC_STRING_RANGE as STRING_CTOR_RANGE,
-        CONSTRUCT_CSTR_0X40505A as STRING_CTOR_CSTR, ERASE_RANGE as STRING_ERASE, RESIZE_0X44F13A as STRING_RESIZE,
+        CONSTRUCT_CSTR_0X40505A as STRING_CTOR_CSTR, DEFAULT_CONSTRUCT_0X404D5E as STRING_CTOR_DEFAULT, ERASE_RANGE as STRING_ERASE,
+        RESIZE_0X44F13A as STRING_RESIZE,
     },
     standalone::{ATOI, ATOL},
     msvc_std_list24::LIST24_CTOR,
@@ -171,6 +172,11 @@ mod detours {
     #[detour(STRING_CTOR_CSTR)]
     unsafe extern "thiscall" fn string_ctor_cstr_detour(this: *const c_void, cstr: *const i8, _allocator: u32) -> *const u32 {
         vanilla_string::construct_cstr(this as u32, cstr as u32) as *const u32
+    }
+
+    #[detour(STRING_CTOR_DEFAULT)]
+    unsafe extern "thiscall" fn string_ctor_default_detour(this: *const c_void) -> *const u32 {
+        vanilla_string::construct_default(this as u32) as *const u32
     }
 
     #[detour(STRING_CTOR_BUFFER)]

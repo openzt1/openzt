@@ -45,6 +45,14 @@ pub(crate) fn construct_reserved(string: u32, size: u32) -> u32 {
     string
 }
 
+/// Default constructor (`0x00404d5e`): zeroes the words, allocates an 8-byte buffer and writes the leading NUL.
+/// Returns `string`.
+pub(crate) fn construct_default(string: u32) -> u32 {
+    construct_reserved(string, 8);
+    save_to_memory(get_from_memory::<u32>(string), 0u8);
+    string
+}
+
 /// Constructs the string at `string` over a copy of the bytes `[first, last)` (`0x00401a94`, `0x00401cab`,
 /// `0x00401da8`). Returns its end.
 pub(crate) fn construct_range(string: u32, first: u32, last: u32) -> u32 {

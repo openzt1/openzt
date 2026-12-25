@@ -349,6 +349,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "STD_VECTORS_FIXTURE", run: tests::std_vectors::run_std_vectors_fixture_test },
             RegisteredTest { name: "STD_STRINGS_FIXTURE", run: tests::std_strings::run_std_strings_fixture_test },
             RegisteredTest { name: "STD_STRINGS_CONSTRUCT_CSTR_LIVE", run: tests::std_strings::run_std_strings_construct_cstr_live_test },
+            RegisteredTest { name: "STD_STRINGS_DEFAULT_CONSTRUCT_LIVE", run: tests::std_strings::run_std_strings_default_construct_live_test },
             RegisteredTest { name: "STD_STRINGS_RESIZE_LIVE", run: tests::std_strings::run_std_strings_resize_live_test },
             RegisteredTest { name: "CRT_ATOL_ATOI_LIVE", run: tests::std_strings::run_crt_atol_atoi_live_test },
             RegisteredTest { name: "STD_STRING_VECTORS_FIXTURE", run: tests::std_strings::run_std_string_vectors_fixture_test },
@@ -526,6 +527,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZOOSTATUS_OVERRIDE", run: tests::zoostatus::run_zoostatus_override_test },
             RegisteredTest { name: "ZOOSTATUS_SAVE_LOAD", run: tests::zoostatus::run_zoostatus_save_load_test },
             RegisteredTest { name: "ZOOSTATUS_LOAD_LEGACY", run: tests::zoostatus::run_zoostatus_load_legacy_test },
+            RegisteredTest { name: "ZOOSTATUS_GET_OLD_DATE_LIVE", run: tests::zoostatus::run_zoostatus_get_old_date_live_test },
             RegisteredTest { name: "ZTSCENARIO_LOOKUP_TABLES_MATCH_VANILLA", run: tests::ztscenarioeval::run_ztscenario_lookup_tables_test },
             RegisteredTest { name: "ZTMAINT_IS_MATCHING_ENTITY_IN_WORLD_LIVE", run: tests::ztmaint::run_ztmaint_is_matching_entity_in_world_live_test },
         ]);
@@ -729,6 +731,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "STD_VECTORS_COPY4_MEMMOVE_LIVE", run: tests::std_vectors::run_std_vectors_copy4_memmove_live_test },
             RegisteredTest { name: "STD_VECTORS_WORD_ASSIGN_LIVE", run: tests::std_vectors::run_std_vectors_word_assign_live_test },
             RegisteredTest { name: "STD_VECTORS_SLOT_TYPE_INSERT_N_LIVE", run: tests::std_vectors::run_std_vectors_slot_type_insert_n_live_test },
+            RegisteredTest { name: "STD_VECTORS_SLOT_TYPE_RESIZE_LIVE", run: tests::std_vectors::run_std_vectors_slot_type_resize_live_test },
             RegisteredTest { name: "STD_TREES_LIVE", run: tests::std_trees::run_std_trees_live_test },
             RegisteredTest { name: "STD_TREES_STRING_MAP_FIND_LIVE", run: tests::std_trees::run_std_trees_string_map_find_live_test },
             RegisteredTest { name: "STD_TREES_STRING_MAP_LOWER_BOUND_LIVE", run: tests::std_trees::run_std_trees_string_map_lower_bound_live_test },

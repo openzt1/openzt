@@ -25,7 +25,7 @@ use openzt_detour::generated::{
     bfconfigfile::UNRESOLVED_CTOR_0X4D3CAB as WORD_VECTOR_ASSIGN,
     gxmixerlink::COPY_0X40DDD5,
     msvc_std::STORE4,
-    msvc_std_vector_slottype::INSERT_N as SLOT_TYPE_INSERT_N,
+    msvc_std_vector_slottype::{INSERT_N as SLOT_TYPE_INSERT_N, RESIZE as SLOT_TYPE_RESIZE},
     msvc_std_vector_ztbuilding_slot::INSERT_N as SLOT_INSERT_N,
     msvc_std_vector_pod::{ERASE, INSERT_N},
     msvc_std_vector_t_12::VECTOR_N_0X4162F6,
@@ -1688,7 +1688,15 @@ pub(crate) fn run_std_vectors_copy4_unchecked_live_test(failure_log: &mut Option
 fn with_slot_type_callees_disabled<R>(run: impl FnOnce() -> R) -> R {
     let select = |module: &str, name: &str| {
         module.contains("std_vectors")
-            && matches!(name, "reserve_4_detour" | "copy4_memmove_detour" | "free_4_detour" | "free_12_detour")
+            && matches!(
+                name,
+                "reserve_4_detour"
+                    | "copy4_memmove_detour"
+                    | "free_4_detour"
+                    | "free_12_detour"
+                    | "slot_type_insert_n_detour"
+                    | "word_copy_ctor_4ab1ae_detour"
+            )
     };
     let switched = crate::detour_toggles::set_enabled(false, select);
     let result = run();
@@ -2011,4 +2019,85 @@ pub(crate) fn run_std_vectors_slot_type_insert_n_live_test(failure_log: &mut Opt
     }
 
     finish_test("STD_VECTORS_SLOT_TYPE_INSERT_N_LIVE", failures, failure_log)
+}
+
+/// `STD_VECTORS_SLOT_TYPE_RESIZE_LIVE`: compares `msvc_std::vector_slottype::resize` (`0x004c166b`, covering the six
+/// `0x00614*` private helpers) across `.vanilla()` (with `std_vectors` callees disabled), `std_vectors::slot_type_resize`,
+/// and `.hooked()`.
+pub(crate) fn run_std_vectors_slot_type_resize_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let child_sizes = [
+        class_of(WORD_SIZE),
+        class_of(2 * WORD_SIZE),
+        class_of(3 * WORD_SIZE),
+        class_of(INT3_SIZE),
+        class_of(2 * INT3_SIZE),
+    ];
+    child_sizes.iter().for_each(|&s| prime(s));
+
+    // (initial_len, initial_cap, new_len, alias_elem)
+    let cases: &[(u32, u32, u32, bool)] = &[
+        (0, 0, 0, false),
+        (0, 0, 2, false),
+        (2, 2, 2, false),
+        (3, 3, 1, false),
+        (2, 3, 0, false),
+        (1, 3, 3, false),
+        (1, 3, 3, true),
+        (1, 1, 3, false),
+        (1, 1, 3, true),
+    ];
+
+    for &(init_len, init_cap, new_len, alias_elem) in cases {
+        let label = format!("resize slot_type {init_len}/{init_cap} -> {new_len} (alias={alias_elem})");
+        compare_poles_sizes(&mut failures, &label, &child_sizes, |pole| {
+            let begin = allocate(init_cap * SLOT_TYPE_SIZE);
+            for i in 0..init_len {
+                write_slot_type(
+                    begin + i * SLOT_TYPE_SIZE,
+                    20 + i,
+                    (i + 1) % 3,
+                    (i + 2) % 4,
+                    i % 3,
+                    [i % 3, (i + 1) % 3, (i + 2) % 3, 0],
+                );
+            }
+            let end = begin + init_len * SLOT_TYPE_SIZE;
+            let cap_end = begin + init_cap * SLOT_TYPE_SIZE;
+            let mut header = Header::new(begin, end, cap_end);
+            let mut value_buf = Box::new([0u32; (SLOT_TYPE_SIZE / 4) as usize]);
+            let value_ptr = if alias_elem {
+                begin + (init_len - 1) * SLOT_TYPE_SIZE
+            } else {
+                write_slot_type(value_buf.as_mut_ptr() as u32, 91, 2, 3, 1, [1, 0, 2, 3]);
+                value_buf.as_mut_ptr() as u32
+            };
+            match pole {
+                Pole::Vanilla => with_slot_type_callees_disabled(|| unsafe {
+                    SLOT_TYPE_RESIZE.vanilla()(header.address() as *const u32, new_len, value_ptr as *const u32);
+                }),
+                Pole::Port => std_vectors::slot_type_resize(header.address(), new_len, value_ptr),
+                Pole::Hooked => unsafe {
+                    SLOT_TYPE_RESIZE.hooked()(header.address() as *const u32, new_len, value_ptr as *const u32);
+                },
+            }
+            let [new_begin, new_end, new_cap] = header.words();
+            let got_len = new_end.wrapping_sub(new_begin) / SLOT_TYPE_SIZE;
+            let cap_elems = new_cap.wrapping_sub(new_begin) / SLOT_TYPE_SIZE;
+            let mut log = vec![vec![got_len, cap_elems]];
+            for i in 0..got_len {
+                log.push(slot_type_snapshot(new_begin + i * SLOT_TYPE_SIZE));
+            }
+            for &s in &child_sizes {
+                log.push(Allocator::dump(s));
+            }
+            if !alias_elem {
+                std_vectors::slot_type_destroy(value_buf.as_mut_ptr() as u32);
+            }
+            release_slot_types(&mut header);
+            log
+        });
+    }
+
+    finish_test("STD_VECTORS_SLOT_TYPE_RESIZE_LIVE", failures, failure_log)
 }

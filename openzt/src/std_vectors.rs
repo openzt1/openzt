@@ -94,7 +94,7 @@ use openzt_detour::generated::{
         FREE_BUFFER_0X402970 as FREE_12,
     },
     msvc_std_vectorgxrgb::SCALAR_DELETING_DESTRUCTOR_0X4F25A5 as DESTROY_3,
-    msvc_std_vector_slottype::INSERT_N as SLOT_TYPE_INSERT_N,
+    msvc_std_vector_slottype::{INSERT_N as SLOT_TYPE_INSERT_N, RESIZE as SLOT_TYPE_RESIZE},
     msvc_std_vector_ztbuilding_slot::INSERT_N as SLOT_INSERT_N,
     msvc_std_vectorint::{
         BUY as RESERVE_4, BUY_40190A as WORD_COPY_CTOR_40190A, INSERT_N as INT_INSERT_N, VECTORINT_0 as WORD_COPY_CTOR,
@@ -613,6 +613,32 @@ pub(crate) fn int3_erase(vector: u32, first: u32, last: u32) -> u32 {
 /// `insert(position, count, *value)` into a full `vector<ZTBuilding::Slot>`.
 pub(crate) fn slot_insert_n(vector: u32, position: u32, value: u32, count: u32) {
     reallocate_insert(&SLOT, vector, position, value, count);
+}
+
+/// `vector<ZTBuildingType::SlotType>::resize(count, *value)` (`0x004c166b`).
+pub(crate) fn slot_type_resize(vector: u32, count: u32, value: u32) {
+    let begin: u32 = get_from_memory(vector);
+    let end: u32 = get_from_memory(vector + 4);
+    let size = element_count(&SLOT_TYPE, begin, end);
+    if count < size {
+        let new_end = begin.wrapping_add(count.wrapping_mul(SLOT_TYPE_SIZE));
+        destroy_range(&SLOT_TYPE, new_end, end);
+        save_to_memory(vector + 4, new_end);
+        return;
+    }
+    let extra = count - size;
+    if extra == 0 {
+        return;
+    }
+    if element_count(&SLOT_TYPE, end, get_from_memory(vector + 8)) < extra {
+        reallocate_insert(&SLOT_TYPE, vector, end, value, extra);
+        return;
+    }
+    let mut held = [0u32; (SLOT_TYPE_SIZE / 4) as usize];
+    let held = held.as_mut_ptr() as u32;
+    slot_type_copy_construct(held, value);
+    save_to_memory(vector + 4, fill(&SLOT_TYPE, end, held, extra));
+    slot_type_destroy(held);
 }
 
 /// `vector<ZTHabitatCell>::resize(count, *value)`.
@@ -1495,6 +1521,11 @@ mod detours {
     #[detour(SLOT_TYPE_INSERT_N)]
     unsafe extern "thiscall" fn slot_type_insert_n_detour(this: *const u32, position: *const u32, value: *const u32, count: u32) {
         slot_type_insert_n(this as u32, position as u32, value as u32, count);
+    }
+
+    #[detour(SLOT_TYPE_RESIZE)]
+    unsafe extern "thiscall" fn slot_type_resize_detour(this: *const u32, count: u32, value: *const u32) {
+        slot_type_resize(this as u32, count, value as u32);
     }
 
     #[detour(CELLS_RESIZE)]

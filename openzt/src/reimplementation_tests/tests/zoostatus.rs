@@ -1487,3 +1487,22 @@ pub(crate) fn run_zoostatus_load_legacy_test(failure_log: &mut Option<std::fs::F
     }
     any_failed
 }
+
+/// `ZOOSTATUS_GET_OLD_DATE_LIVE`: compares `standalone::GET_OLD_DATE` (`0x004c2bb9`) across `.vanilla()`,
+/// `zoostatus::get_old_date()`, and `.hooked()`.
+pub(crate) fn run_zoostatus_get_old_date_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZOOSTATUS_GET_OLD_DATE_LIVE";
+    let vanilla = unsafe { openzt_detour::generated::standalone::GET_OLD_DATE.vanilla()() };
+    let port = crate::zoostatus::get_old_date();
+    let hooked = unsafe { openzt_detour::generated::standalone::GET_OLD_DATE.hooked()() };
+    if vanilla != port || vanilla != hooked {
+        let msg = format!("getOldDate mismatch: vanilla={vanilla:#018x}, port={port:#018x}, hooked={hooked:#018x}");
+        error!("{test_name}: {msg}");
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {test_name}: {msg}\n").as_bytes());
+        }
+        return true;
+    }
+    write_success_line(failure_log, test_name);
+    false
+}

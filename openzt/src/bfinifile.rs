@@ -9,7 +9,7 @@ use std::ffi::CString;
 
 use openzt_detour::generated::{
     bfinifile::{READ, WRITE},
-    standalone::{LOAD_INI_VALUE_FLOAT, LOAD_INI_VALUE_STRING, SAVE_INI_VALUE_STRING},
+    standalone::{LOAD_INI_DEBUG_SETTINGS, LOAD_INI_VALUE_FLOAT, LOAD_INI_VALUE_STRING, SAVE_INI_VALUE_STRING},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -37,6 +37,14 @@ const PATH_FLAGS_RVA: u32 = 0x0063_e4f0 - 0x40_0000;
 const PATH_DESTRUCTOR_RVA: u32 = 0x0058_7609 - 0x40_0000;
 /// The pointer to the extension that replaces the executable's.
 const EXTENSION_RVA: u32 = 0x0064_bd28 - 0x40_0000;
+
+/// `[debug]` globals read and updated by [`load_ini_debug_settings`] (`0x00579f4c`).
+pub(crate) const LOG_CUTOFF_RVA: u32 = 0x0063_804c - 0x40_0000;
+pub(crate) const SEND_LOGFILE_RVA: u32 = 0x0064_3e48 - 0x40_0000;
+pub(crate) const SEND_DEBUGGER_RVA: u32 = 0x0064_3e44 - 0x40_0000;
+pub(crate) const SEND_MESSAGE_BOX_RVA: u32 = 0x0064_3e4a - 0x40_0000;
+pub(crate) const DELTA_LOG0_RVA: u32 = 0x0063_8054 - 0x40_0000;
+pub(crate) const DELTA_LOG1_RVA: u32 = 0x0064_bd7c - 0x40_0000;
 
 const GET_PRIVATE_PROFILE_STRING_IAT_RVA: u32 = 0x0062_d094 - 0x40_0000;
 const WRITE_PRIVATE_PROFILE_STRING_IAT_RVA: u32 = 0x0062_d098 - 0x40_0000;
@@ -137,6 +145,37 @@ pub(crate) fn load_value_float(section: u32, key: u32, default: f32) -> f32 {
     c_sscanf_float(&c_string_bytes(address(BUFFER_RVA))).unwrap_or(default)
 }
 
+/// `LoadIniDebugSettings` (`0x00579f4c`): reloads the six `[debug]` globals from `zoo.ini`, using each global's
+/// current value as its fallback default. Always returns `1`.
+pub(crate) fn load_ini_debug_settings() -> u32 {
+    let section = c"debug".as_ptr() as u32;
+    let section_ptr = &section as *const u32 as u32;
+    let read_key = |key: &std::ffi::CStr, default: i32| -> i32 {
+        let key_word = key.as_ptr() as u32;
+        read(section_ptr, &key_word as *const u32 as u32, default)
+    };
+
+    let log_cutoff = read_key(c"logCutoff", get_from_memory::<i32>(address(LOG_CUTOFF_RVA)));
+    save_to_memory(address(LOG_CUTOFF_RVA), log_cutoff);
+
+    let send_logfile = read_key(c"sendLogfile", i32::from(get_from_memory::<u8>(address(SEND_LOGFILE_RVA))));
+    save_to_memory(address(SEND_LOGFILE_RVA), u8::from(send_logfile != 0));
+
+    let send_debugger = read_key(c"sendDebugger", i32::from(get_from_memory::<u8>(address(SEND_DEBUGGER_RVA))));
+    save_to_memory(address(SEND_DEBUGGER_RVA), u8::from(send_debugger != 0));
+
+    let send_message_box = read_key(c"sendMessageBox", i32::from(get_from_memory::<u8>(address(SEND_MESSAGE_BOX_RVA))));
+    save_to_memory(address(SEND_MESSAGE_BOX_RVA), u8::from(send_message_box != 0));
+
+    let delta_log0 = read_key(c"deltaLog0", get_from_memory::<i32>(address(DELTA_LOG0_RVA)));
+    save_to_memory(address(DELTA_LOG0_RVA), delta_log0);
+
+    let delta_log1 = read_key(c"deltaLog1", get_from_memory::<i32>(address(DELTA_LOG1_RVA)));
+    save_to_memory(address(DELTA_LOG1_RVA), delta_log1);
+
+    1
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -164,6 +203,11 @@ mod detours {
     #[detour(LOAD_INI_VALUE_FLOAT)]
     unsafe extern "cdecl" fn load_value_float_detour(section: *const u32, key: *const u32, default: f32) -> f32 {
         load_value_float(section as u32, key as u32, default)
+    }
+
+    #[detour(LOAD_INI_DEBUG_SETTINGS)]
+    unsafe extern "stdcall" fn load_ini_debug_settings_detour() -> u32 {
+        load_ini_debug_settings()
     }
 }
 

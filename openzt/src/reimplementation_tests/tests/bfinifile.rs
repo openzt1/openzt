@@ -11,12 +11,15 @@ use std::{ffi::CString, path::PathBuf};
 use openzt_detour::generated::{
     bfinifile::{READ, WRITE},
     bfpathfinderinfo::{GET as BFPATHFINDERINFO_GET, INIT as BFPATHFINDERINFO_INIT},
-    standalone::{LOAD_INI_VALUE_FLOAT, LOAD_INI_VALUE_STRING, SAVE_INI_VALUE_STRING},
+    standalone::{LOAD_INI_DEBUG_SETTINGS, LOAD_INI_VALUE_FLOAT, LOAD_INI_VALUE_STRING, SAVE_INI_VALUE_STRING},
 };
 use tracing::error;
 
 use crate::{
-    bfinifile::{self, live_support, GET_FILE_NAME, BUFFER_RVA, PATH_STRING_RVA, WRITE_BACK_RVA},
+    bfinifile::{
+        self, live_support, BUFFER_RVA, DELTA_LOG0_RVA, DELTA_LOG1_RVA, GET_FILE_NAME, LOG_CUTOFF_RVA, PATH_STRING_RVA, SEND_DEBUGGER_RVA,
+        SEND_LOGFILE_RVA, SEND_MESSAGE_BOX_RVA, WRITE_BACK_RVA,
+    },
     bfpathfinder::{self, PATHFINDER_INFO_INIT_FLAG_RVA, PATHFINDER_INFO_RVA},
     globals::get_module_base,
     reimplementation_tests::harness::{finish_test, write_success_line},
@@ -256,12 +259,68 @@ fn check_float_reads(failures: &mut Vec<String>, path: &mut RedirectedPath) {
     }
 }
 
+fn check_debug_settings(failures: &mut Vec<String>, path: &mut RedirectedPath) {
+    let saved_log_cutoff: i32 = get_from_memory(address(LOG_CUTOFF_RVA));
+    let saved_send_logfile: u8 = get_from_memory(address(SEND_LOGFILE_RVA));
+    let saved_send_debugger: u8 = get_from_memory(address(SEND_DEBUGGER_RVA));
+    let saved_send_message_box: u8 = get_from_memory(address(SEND_MESSAGE_BOX_RVA));
+    let saved_delta_log0: i32 = get_from_memory(address(DELTA_LOG0_RVA));
+    let saved_delta_log1: i32 = get_from_memory(address(DELTA_LOG1_RVA));
+
+    let configs = [
+        ("defaults", ""),
+        (
+            "custom",
+            "[debug]\r\nlogCutoff=3\r\nsendLogfile=1\r\nsendDebugger=2\r\nsendMessageBox=0\r\ndeltaLog0=17\r\ndeltaLog1=-5\r\n",
+        ),
+        (
+            "edge",
+            "[debug]\r\nlogCutoff=notanumber\r\nsendLogfile=0\r\nsendDebugger=1\r\nsendMessageBox=99\r\ndeltaLog0=\r\ndeltaLog1=42abc\r\n",
+        ),
+    ];
+
+    for (name, ini) in configs {
+        path.point_at(&format!("debug_{name}"), ini);
+        each_pole(failures, &format!("LoadIniDebugSettings({name})"), |pole| {
+            save_to_memory(address(LOG_CUTOFF_RVA), 11i32);
+            save_to_memory(address(SEND_LOGFILE_RVA), 1u8);
+            save_to_memory(address(SEND_DEBUGGER_RVA), 0u8);
+            save_to_memory(address(SEND_MESSAGE_BOX_RVA), 1u8);
+            save_to_memory(address(DELTA_LOG0_RVA), 22i32);
+            save_to_memory(address(DELTA_LOG1_RVA), -33i32);
+            let ret = match pole {
+                Pole::Vanilla => with_vanilla(|| unsafe { LOAD_INI_DEBUG_SETTINGS.vanilla()() }) & 0xff,
+                Pole::Port => bfinifile::load_ini_debug_settings() & 0xff,
+                Pole::Hooked => unsafe { LOAD_INI_DEBUG_SETTINGS.hooked()() & 0xff },
+            };
+            (
+                ret,
+                get_from_memory::<i32>(address(LOG_CUTOFF_RVA)),
+                get_from_memory::<u8>(address(SEND_LOGFILE_RVA)),
+                get_from_memory::<u8>(address(SEND_DEBUGGER_RVA)),
+                get_from_memory::<u8>(address(SEND_MESSAGE_BOX_RVA)),
+                get_from_memory::<i32>(address(DELTA_LOG0_RVA)),
+                get_from_memory::<i32>(address(DELTA_LOG1_RVA)),
+                buffer_text(),
+            )
+        });
+    }
+
+    save_to_memory(address(LOG_CUTOFF_RVA), saved_log_cutoff);
+    save_to_memory(address(SEND_LOGFILE_RVA), saved_send_logfile);
+    save_to_memory(address(SEND_DEBUGGER_RVA), saved_send_debugger);
+    save_to_memory(address(SEND_MESSAGE_BOX_RVA), saved_send_message_box);
+    save_to_memory(address(DELTA_LOG0_RVA), saved_delta_log0);
+    save_to_memory(address(DELTA_LOG1_RVA), saved_delta_log1);
+}
+
 pub(crate) fn run_bfinifile_settings_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let mut failures = Vec::new();
     {
         let mut path = RedirectedPath::new();
         check_reads(&mut failures, &mut path);
         check_float_reads(&mut failures, &mut path);
+        check_debug_settings(&mut failures, &mut path);
         check_writes(&mut failures, &mut path);
         check_write_back(&mut failures, &mut path);
     }

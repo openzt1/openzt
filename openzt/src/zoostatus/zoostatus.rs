@@ -30,7 +30,7 @@ use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     bfinternat::SET_MONEY_TEXT_1,
     bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
-    standalone::{DEALLOCATE, GET_OLD_DATE, WRITE_BYTES_TO_FILE},
+    standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE},
     zoostatus::FINANCE_CHECKS,
 };
 use openzt_configparser::ini::Ini;
@@ -48,6 +48,14 @@ use crate::{
     zthabitatmgr::ZTHabitat,
     vanilla_vector::VanillaFloatVector,
 };
+
+/// Windows `FILETIME` for `2000-01-01 00:00:00.000 UTC` (145,731 days after 1601-01-01 in 100 ns ticks).
+pub(crate) const OLD_DATE_FILETIME: i64 = 0x01bf_53eb_256d_4000;
+
+/// `getOldDate` (`0x004c2bb9`): returns the fixed Windows `FILETIME` for `2000-01-01 00:00:00 UTC`.
+pub(crate) fn get_old_date() -> i64 {
+    OLD_DATE_FILETIME
+}
 
 /// What `fCreateGuest` reads outside `ZooStatus`: the world manager's embedded map and its virtual methods, the map's
 /// size, a tile's position and flags, and the new guest's fields.
@@ -890,7 +898,7 @@ impl ZooStatus {
         write_live!(self, zoo_doo_recycling_amount, f32::from_bits(0x42480000)); // 50.0
         write_live!(self, admission_income_multiplier, f32::from_bits(0x3f800000)); // 1.0
 
-        let old_date = unsafe { GET_OLD_DATE.original()() } as u64;
+        let old_date = get_old_date() as u64;
         write_live!(self, last_animal_escape_timestamp_low, old_date as u32);
         write_live!(self, last_animal_escape_timestamp_high, (old_date >> 32) as u32);
 
@@ -2670,7 +2678,7 @@ impl ZooStatus {
         }
 
         if version < 0x47 {
-            let old_date = unsafe { GET_OLD_DATE.original()() } as u64;
+            let old_date = get_old_date() as u64;
             write_live!(self, last_animal_escape_timestamp_low, old_date as u32);
             write_live!(self, last_animal_escape_timestamp_high, (old_date >> 32) as u32);
             return ok as u32;

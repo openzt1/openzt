@@ -71,7 +71,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use openzt_detour::generated::{
     bfentitytype::{IS_USER_TYPE, LOAD_COLOR_REP_INFO as ENTITY_LOAD_COLOR_REP_INFO},
     gxgraphicsmgr::LOAD_PALETTE_MAP,
-    msvc_std_vector_slottype::RESIZE as SLOT_VECTOR_RESIZE,
     poolalloc::DEALLOCATE_N_4,
     ztbuildingtype_slottype::{SLOT_TYPE_0, SLOT_TYPE_1},
     ztscenerytype::LOAD_CHARACTERISTICS_NOARGS as SCENERY_LOAD_CHARACTERISTICS_NOARGS,
@@ -599,7 +598,7 @@ unsafe fn load_slots(this: u32, config: u32) {
         let mut fill = [0u32; (SLOT_SIZE / 4) as usize];
         let fill_address = fill.as_mut_ptr() as u32;
         SLOT_TYPE_0.hooked()(fill_address as *const u32);
-        SLOT_VECTOR_RESIZE.original()((this + SLOTS) as *const u32, list_len(&slot_names), fill_address as *const u32);
+        std_vectors::slot_type_resize(this + SLOTS, list_len(&slot_names), fill_address);
         SLOT_TYPE_1.hooked()(fill_address as *const u32);
 
         for index in 0..list_len(&slot_names) {
