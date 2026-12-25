@@ -38,6 +38,8 @@ extern "thiscall" fn fake_habitat(_this: u32) -> u32 {
 }
 
 fn install_scripted_vtable(animal: ZTAnimal) {
+    // A case that does not set a habitat must not inherit an earlier test's: a live one can be dirty, or destroyed.
+    HABITAT.store(0, Ordering::SeqCst);
     let real_vtable: u32 = get_from_memory(animal.0);
     let mut vtable: Vec<u32> = (0..197u32).map(|slot| get_from_memory(real_vtable + slot * 4)).collect();
     vtable[0x22c / 4] = fake_is_doing_show as *const () as usize as u32;

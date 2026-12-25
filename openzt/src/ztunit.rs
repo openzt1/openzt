@@ -2186,11 +2186,11 @@ pub(crate) mod live_support {
         }
     }
 
-    /// A zeroed allocation for a unit built with the port's constructor. It is guest-sized rather than unit-sized: a unit
-    /// over a guest type makes the base methods write guest fields (`updateBuildingTiles` sets a byte at `+0x33e`), which
-    /// would run past a `0x260`-byte block.
+    /// A zeroed allocation for a unit built with the port's constructor. It is animal-sized rather than unit-sized: the
+    /// unit's entity type decides which fields get touched. A guest type makes the base methods write a byte at `+0x33e`,
+    /// and `ZTSceneryType::isWalkableBy` reads `+0x3b0` of a unit over an animal type.
     pub fn allocate_unit_memory() -> u32 {
-        let size = UNIT_SIZE.max(crate::ztguest::GUEST_SIZE);
+        let size = UNIT_SIZE.max(crate::ztanimal::ANIMAL_SIZE);
         let memory = unsafe { OPERATOR_NEW.original()(size) } as u32;
         unsafe { std::ptr::write_bytes(memory as *mut u8, 0, size as usize) };
         memory

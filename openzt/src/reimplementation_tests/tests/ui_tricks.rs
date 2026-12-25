@@ -59,7 +59,9 @@ fn list_state(list: u32) -> Vec<(Vec<u32>, Vec<Vec<u8>>, bool)> {
     vanilla_list::nodes(sentinel)
         .map(|node| {
             let item = node + 8;
-            let words = (4..0x7cu32).step_by(4).filter(|&offset| !STRINGS.iter().any(|&string| (string..string + 12).contains(&offset))).map(|offset| get_from_memory(item + offset)).collect();
+            // `+0x48` is one byte; the three after it are padding no copy writes, so they hold the heap's leftovers.
+            let word = |offset| if offset == 0x48 { u32::from(get_from_memory::<u8>(item + offset)) } else { get_from_memory(item + offset) };
+            let words = (4..0x7cu32).step_by(4).filter(|&offset| !STRINGS.iter().any(|&string| (string..string + 12).contains(&offset))).map(word).collect();
             let strings = STRINGS.iter().map(|&string| (get_from_memory::<u32>(item + string)..get_from_memory::<u32>(item + string + 4)).map(get_from_memory::<u8>).collect()).collect();
             let next: u32 = get_from_memory(node);
             (words, strings, get_from_memory::<u32>(next + 4) == node)

@@ -140,11 +140,17 @@ pub(crate) fn run_awardmgr_start_test(failure_log: &mut Option<std::fs::File>) -
 /// guaranteed-absent id), compares the real `GET_AWARD.original()`'s dereferenced `+0x14`/`+0x18`
 /// fields (or "not found", when the raw returned pointer is `0`) against the reimplemented
 /// `ztawardmgr::get_award`, and against what the `GET_AWARD` detour points its caller at
-/// (`ztawardmgr::award_payload_ptr`), read the way vanilla's callers read it. Must run after `run_awardmgr_start_test` - relies on both trees already
-/// being populated identically.
+/// (`ztawardmgr::award_payload_ptr`), read the way vanilla's callers read it. Fills whichever catalogue is still empty
+/// itself, so it compares the same ids whether or not `ZTAWARDMGR_START` ran in this process.
 pub(crate) fn run_awardmgr_get_award_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTAWARDMGR_GET_AWARD";
     let real_ptr = award_live_support::real_ptr();
+    if award_live_support::read_vanilla_award_tree().is_empty() {
+        unsafe { gen_ztawardmgr::START.vanilla()(real_ptr) };
+    }
+    if award_live_support::reimplemented_award_triples().is_empty() {
+        ztawardmgr::start();
+    }
     let real_tree = award_live_support::read_vanilla_award_tree();
 
     let mut ids: Vec<i32> = real_tree.iter().map(|&(id, _, _)| id).collect();
@@ -217,6 +223,8 @@ fn listbox_item_count(listbox: *const u32) -> i32 {
 /// both `earned_ids` and `awards`, not just earned-ids), while real vanilla's own catalogue tree is
 /// untouched by that reset (`ZTAwardMgr::load` only resets the earned-ids vector) - so only the Rust
 /// side needs repopulating, and populating it before the reset would leave it empty.
+///
+/// Both sides' earned ids are put back afterwards: later scenario tests evaluate goals over them.
 pub(crate) fn run_awardmgr_show_awards_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTAWARDMGR_SHOW_AWARDS";
 
@@ -229,12 +237,22 @@ pub(crate) fn run_awardmgr_show_awards_test(failure_log: &mut Option<std::fs::Fi
     }
 
     let real_ptr = award_live_support::real_ptr();
+    let earned = (award_live_support::read_vanilla_earned_ids(), ztawardmgr::earned_ids());
+    let restore_earned = || {
+        reset_awardmgr_both_sides();
+        ztawardmgr::start();
+        for &id in &earned.0 {
+            unsafe { gen_ztawardmgr::ADD_AWARD.vanilla()(real_ptr, id) };
+        }
+        earned.1.iter().for_each(|&id| ztawardmgr::add_award(id));
+    };
     reset_awardmgr_both_sides();
     ztawardmgr::start();
     let catalogue = award_live_support::reimplemented_award_triples();
     if catalogue.is_empty() {
         info!("Skipping {}: no award catalogue entries available (ZTAWARDMGR_START found none)", test_name);
         write_success_line(failure_log, &format!("{} (skipped: empty catalogue)", test_name));
+        restore_earned();
         return false;
     }
 
@@ -250,6 +268,7 @@ pub(crate) fn run_awardmgr_show_awards_test(failure_log: &mut Option<std::fs::Fi
     unsafe { gen_uilistbox::CLEAR.hooked()(element) };
     unsafe { openzt_detour::generated::standalone::SHOW_AWARDS.hooked()() };
     let reimpl_count = listbox_item_count(element);
+    restore_earned();
 
     if real_count == reimpl_count {
         info!("{} passed (real_count={}, reimpl_count={})", test_name, real_count, reimpl_count);

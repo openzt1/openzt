@@ -79,13 +79,14 @@ known global. Opt out of a deliberate partial fake with `// fake-size-ok: <reaso
 ## Running the Battery in Parallel
 
 The game is single-threaded, so `run --test --wait` uses one core for the whole battery (several minutes). `./openzt.bat test-shards`
-builds the test DLL and runs the battery as several `zoo.exe` processes at once (about 60s with the default 4 shards), then merges
+builds the test DLL and runs the battery as several `zoo.exe` processes at once (about 2 minutes with the default 4 shards, plus the build), then merges
 the results:
 
 ```bash
 ./openzt.bat test-shards                 # debug, 4 shards
 ./openzt.bat test-shards --release       # release test DLL
 ./openzt.bat test-shards --shards 3 --no-build
+./openzt.bat test-shards --rebalance     # place every test again
 ```
 
 - The launcher sets `OPENZT_TEST_NO_DRAW` (`reimplementation_tests/no_draw.rs`), which refuses DirectDraw surface device
@@ -94,13 +95,23 @@ the results:
 - It is test builds only: `OPENZT_TEST_SHARDED` (set by the launcher) makes `reimplementation_tests/instance_bypass.rs` hide
   the game's single-instance check. Each shard gets its own `OPENZT_TEST_LOG`, `OPENZT_TEST_TIMINGS` and `TEMP` under
   `target/shards/run/shardN/` (tests that write to the temp dir would otherwise collide).
-- Partitioning is in `openzt/scripts/run_test_shards.py`: the slow independent tests (`HEAVY_LIVE`) and the no-zoo "late" tests
-  go to the other shards, and everything else stays together, in order, in shard 0 - those tests share one mutated live zoo and
-  several depend on running after others. A test goes to the other shards only after it has passed alone in its own process.
-  Durations from the previous run (`target/shards/weights-<profile>.json`) balance the next one.
+- Partitioning is in `openzt/scripts/run_test_shards.py`. Tests in `PINNED` stay on shard 0; every other test is placed on the
+  lightest shard, longest first, using the durations of the previous run (`target/shards/weights-<profile>.json`). Each shard
+  runs its tests in the order `battery.rs` registers them, so a "must run last" comment still holds within a shard.
+- The placement is saved in `target/shards/assignment-<profile>.json` and reused, so a failure reproduces on the next run:
+  only new tests are placed and removed ones dropped. A test with no duration yet runs on shard 0. `--rebalance` (or a
+  different `--shards`) computes the placement again. A shard's list is in `target/shards/run/shardN/only.txt` (`skip.txt`
+  for shard 0).
+- **A test must not depend on which tests ran before it.** Set up the state it reads: its own fakes, a fixed RNG seed, or a
+  discarded first pass for caches the comparison cannot restore. Before each test against the live zoo the harness
+  recalculates dirty habitats and puts the RNG back, since the first read of a dirty habitat draws from it
+  (`recalculate_dirty_habitats` in `harness.rs`). Add a test to `PINNED` only when it cannot set up what it needs.
+- `RELOAD_TEST_ZOO_AFTER_TANK_TESTS` cleans up rather than tests, so every process runs it whatever the lists select
+  (`EVERY_PROCESS` in `harness.rs`, `FIXTURES` in the launcher).
 - It passes only if every shard exits 0 and writes its `PASSED` marker, no test ran in two shards, and the number of tests that ran
   equals the battery's expected count. A shard that crashes or hangs fails the run (and is killed after `--timeout` seconds).
 - `OPENZT_TEST_ONLY`/`OPENZT_TEST_SKIP` take substrings, or the whole name when a part starts with `=` (`=ZTGOAL_ENGINE_TICK_LIVE`).
+  `@<path>` reads the list from a file (newlines also separate names); a missing, unreadable or empty file fails the run.
 - Every battery run writes per-test timings (seconds, detours toggled, zoo reloads) to `openzt_test_timings.tsv` in the game
   directory (`OPENZT_TEST_TIMINGS` overrides). With `--perf-stats`, tests over a second also log their busiest detours as `PERF` lines;
   that build fails `ZTSCENERYTYPE_LIVE_TYPES` (the wrapper changes a `-> ()` detour's leftover `EAX`), so use it for attribution only.
@@ -132,3 +143,7 @@ habitat tests whose coverage depends on species lists or characteristics settle 
 leaves lists hundreds of thousands of nodes long. Tests that still check less without an earlier one are listed, with the
 test they need, in `PINNED` in `run_test_shards.py`. The smile and frown counts `ZTHABITAT_AFTER_ENTITY_CHANGE_MATCHES_REAL_LIVE`
 logs differ between identical serial runs, so they are not a sign of order dependence.
+
+The audit only sees dependence on what a test logs, run alone. A test can also pass alone yet fail after some other subset of
+tests, so after changing shared state run `./openzt.bat test-shards --rebalance` as well. To find the earlier test behind
+such a failure, halve the failing shard's preceding tests (its `timings.tsv`) as in the prefix bisect above.

@@ -539,9 +539,6 @@ pub(super) mod detour_zoo_main {
     fn live_zoo_tests() -> Vec<RegisteredTest> {
         vec![
             // Wiring check first (see its own doc comment), then the per-habitat getter comparisons.
-            // ATTRACTIVENESS/HAS_KEEPER_ASSIGNED run before the others: both share a
-            // `characteristics_dirty` side effect (see their own doc comments), so running them
-            // first settles that flag before any other test reads the same live habitats.
             RegisteredTest { name: "TYPE_SNAPSHOT_LIVE_ZOO", run: tests::type_snapshot::run_type_snapshot_live_zoo_test },
             // These two place animals near the zoo entrance, which needs the free tiles of the zoo as loaded: later entries
             // (the habitat tests, one of which empties a real habitat) leave no tile the trigger accepts.
@@ -2150,11 +2147,10 @@ pub(super) mod detour_zoo_main {
             // which read the live GLOBAL_ZTScenarioMgr/GLOBAL_ZTApp singletons, run the Rust
             // soundscape ctor/init + vanilla destructor end to end, and call through to real vanilla
             // unpauseGame.
-            // Counts the whole battery's vanilla calls on the port's move objects, so it follows the unit tests.
+            // Fails on any vanilla call on the port's move objects made before it, so it follows the unit tests.
             RegisteredTest { name: "BFMOVE_TRAP_LIVE", run: tests::bfmove::run_bfmove_trap_test },
             RegisteredTest { name: "ZTGAMEMGR_START_STOP_SMOKE", run: tests::ztgamemgr::run_gamemgr_start_stop_smoke_test },
-            // ZTGameMgr destructor live test: also needs
-            // start() (see ZTGAMEMGR_START_STOP_SMOKE's own note above), so stays right after it.
+            // ZTGameMgr destructor live test: calls start() itself, on the same live singletons the smoke test reads.
             RegisteredTest { name: "ZTGAMEMGR_DESTRUCT", run: tests::ztgamemgr::run_gamemgr_destruct_test },
             RegisteredTest { name: "ZTHABITAT_DESTRUCTOR_REACHED", run: tests::zthabitatmgr::run_habitat_destructor_reached_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_CONSTRUCTOR_REACHED", run: tests::zttankexhibit::run_tankexhibit_constructor_reached_test },
@@ -2327,6 +2323,15 @@ pub(super) mod detour_zoo_main {
             for test in &live_zoo {
                 info!("Skipping {}: live zoo not loaded", test.name);
                 write_success_line(&mut failure_log, &format!("{} (skipped: live zoo not loaded)", test.name));
+            }
+        }
+
+        // `BFMOVE_TRAP_LIVE` only sees the calls made before it in its own process, so every process checks at its end.
+        let stray_trap_hits = tests::bfmove::stray_trap_hits();
+        if stray_trap_hits != 0 {
+            fail_flag = true;
+            if let Some(log_file) = &mut failure_log {
+                let _ = log_file.write_all(format!("Test Failed move object traps: vanilla made {stray_trap_hits} virtual call(s)\n").as_bytes());
             }
         }
 

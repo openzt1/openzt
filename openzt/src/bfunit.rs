@@ -455,10 +455,12 @@ pub(crate) mod live_support {
     pub(crate) use super::tick::test_real as real_tick;
 
     /// A `BFUnit` built by the real vanilla constructor over `entity_type` (`0` or a `BFEntityType` pointer), in
-    /// vanilla's allocator. Its vtable is the base `BFUnit` one.
+    /// vanilla's allocator. Its vtable is the base `BFUnit` one. The block is animal-sized because
+    /// `ZTSceneryType::isWalkableBy` reads `+0x3b0` of a unit over an animal type.
     pub(crate) fn build_standalone_unit(entity_type: u32) -> BFUnit {
-        let memory = unsafe { OPERATOR_NEW.original()(BF_UNIT_SIZE) } as u32;
-        unsafe { std::ptr::write_bytes(memory as *mut u8, 0, BF_UNIT_SIZE as usize) };
+        let size = BF_UNIT_SIZE.max(crate::ztanimal::ANIMAL_SIZE);
+        let memory = unsafe { OPERATOR_NEW.original()(size) } as u32;
+        unsafe { std::ptr::write_bytes(memory as *mut u8, 0, size as usize) };
         real_lifecycle::constructor(memory, entity_type);
         BFUnit(memory)
     }

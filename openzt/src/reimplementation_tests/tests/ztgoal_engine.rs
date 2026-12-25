@@ -862,9 +862,13 @@ pub(crate) fn run_ztgoal_engine_tick_live_test(failure_log: &mut Option<std::fs:
     }
     let saved_rng = rng();
     let saved_thought = goals_overrides::THOUGHT.lock().unwrap().replace(record_thought);
+    // Earlier tests leave the loaded zoo changed, and the cases are chosen from its entities, so they come from a fresh
+    // load.
+    if !run_load_live_zoo(failure_log) {
+        failures.push("the live zoo did not reload before the test".to_string());
+    }
     let mut world = World::new();
-    // Earlier goal tests leave the loaded zoo changed, so the first run starts from a fresh load too.
-    let mut dirty = true;
+    let mut dirty = false;
     let mut goal_ids = BTreeSet::new();
     let mut sub_goal_ids = BTreeSet::new();
 

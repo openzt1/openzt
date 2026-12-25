@@ -854,6 +854,11 @@ pub(crate) fn run_ztshow_check_owning_habitat_live_test(failure_log: &mut Option
         if let Some(log_file) = failure_log {
             let _ = log_file.write_all(format!("CHECKPOINT {} START returned\n", test_name).as_bytes());
         }
+        // Later show tests drive this same show, and `START` leaves it in a state they cannot run it from.
+        if !crate::reimplementation_tests::battery::detour_zoo_main::run_load_live_zoo(&mut None) {
+            error!("{}: the test zoo did not reload after the START smoke test", test_name);
+            fail_flag = true;
+        }
     }
 
     if !fail_flag {

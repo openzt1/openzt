@@ -614,7 +614,9 @@ pub(crate) fn run_ztunit_satisfiers_live_test(failure_log: &mut Option<std::fs::
         for &candidate in &candidates {
             for chasing in [false, true] {
                 for matching_id in [false, true] {
-                    let own_id = if matching_id && candidate != 0 { get_from_memory::<u32>(candidate + 0x2e4) } else { 7 };
+                    // Only a unit is large enough to hold `+0x2e4`: reading it from a building can leave the heap.
+                    let is_unit = animals.contains(&candidate) || units.contains(&candidate);
+                    let own_id = if matching_id && is_unit { get_from_memory::<u32>(candidate + 0x2e4) } else { 7 };
                     for unit in twins.both() {
                         save_to_memory(unit.0 + unit_offsets::ENTITY_ID, own_id);
                     }

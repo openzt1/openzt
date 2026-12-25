@@ -654,6 +654,13 @@ unsafe fn reset_path_to_vanilla_empty(mgr: u32) {
     }
 }
 
+/// Goals count earned awards, which the port keeps in its own store while this build leaves the award detours off, so
+/// each pole starts with none on either side. The zoo reload at the end restores the zoo's.
+fn clear_earned_awards() {
+    super::ztawardmgr::reset_awardmgr_both_sides();
+    crate::ztawardmgr::start();
+}
+
 /// Runs `ZTSCENARIO_LOAD_DUMP_REAL_VS_PORT`: for each scenario in `DEFAULT_COMPARISON_SCENARIOS`, runs the full
 /// load/begin/tick/save/abort/reload dump with all `::ztscenario::` detours off (vanilla) and again with them on
 /// (port), diffs the two dumps in memory, and reloads the test zoo cleanly afterwards.
@@ -687,6 +694,7 @@ pub(crate) fn run_ztscenario_load_dump_real_vs_port_test(failure_log: &mut Optio
         }
         world_guard.restore_non_reloaded_globals();
         restore_unit_counts(&initial_unit_counts);
+        clear_earned_awards();
 
         let mut vanilla_out = String::new();
         let (vanilla_problems, vanilla_unlocks, vanilla_keys) = {
@@ -712,6 +720,7 @@ pub(crate) fn run_ztscenario_load_dump_real_vs_port_test(failure_log: &mut Optio
         }
         world_guard.restore_non_reloaded_globals();
         restore_unit_counts(&initial_unit_counts);
+        clear_earned_awards();
 
         let mut port_out = String::new();
         scenario_key_recorder::begin_capture(0);

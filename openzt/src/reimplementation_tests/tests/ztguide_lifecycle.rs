@@ -271,7 +271,9 @@ pub(crate) fn run_ztguide_release_guests_live_test(failure_log: &mut Option<std:
         failures.push("the live world holds no guide type".to_string());
         return finish_test(test_name, failures, failure_log);
     };
-    let seed = rng();
+    let saved_rng = rng();
+    // Fixed, so the sweep reaches the same release counts (all of 0 to 4) whatever ran before.
+    let seed = 2u32;
     let guide_id = 0x1234u32;
     let mut released_counts = std::collections::BTreeSet::new();
     let followers = [0x2001u32, 0x2002, 0x2004, 0x2005, 0x2006, 0x7777];
@@ -332,7 +334,7 @@ pub(crate) fn run_ztguide_release_guests_live_test(failure_log: &mut Option<std:
             failures.push(format!("removeFromMap(false) released {:?}, expected the four guests of this guide", results[0].0));
         }
     }
-    pin_rng(seed);
+    pin_rng(saved_rng);
     finish_test(test_name, failures, failure_log)
 }
 

@@ -599,14 +599,20 @@ fn fill_registries(vtable: &[u32; 25], sounds: &mut [[u32; 2]; 3], owned: &mut V
         let node = rb_int_map_find_or_insert(module(TRICK_SOUND_MAP_RVA), [4, 1, 3][index]);
         save_to_memory(node + 0x14, sound.as_ptr() as u32);
     }
-    for (index, name) in ["openzt test item with a long name", "item b"].into_iter().enumerate() {
+    let mut keys = ["openzt test item with a long name", "item b"].map(|name| {
+        let first = name.as_ptr() as u32;
+        let mut key = [0u32; 3];
+        vanilla_string::construct_range(key.as_mut_ptr() as u32, first, first + name.len() as u32);
+        key
+    });
+    // The map is ordered by the key's buffer address, which depends on what was freed before; give the items the keys in
+    // that order, so both poles tear them down in the same one.
+    keys.sort_by_key(|key| key[0]);
+    for (index, key) in keys.into_iter().enumerate() {
         let item = new_block(ITEM_SIZE, 0);
         vanilla_string::construct_reserved(item + 0x24, if index == 0 { 0x100 } else { 8 });
         owned.push(get_from_memory(item + 0x24));
         owned.push(item);
-        let first = name.as_ptr() as u32;
-        let mut key = [0u32; 3];
-        vanilla_string::construct_range(key.as_mut_ptr() as u32, first, first + name.len() as u32);
         rb_map_find_or_insert_with(module(ITEM_MAP_RVA), key[0], ITEM_NODE, |node| {
             save_to_memory(node + 0x14, [key[1], key[2]]);
             save_to_memory(node + 0x1c, item);

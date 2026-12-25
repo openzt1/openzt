@@ -4480,6 +4480,13 @@ pub(crate) fn run_ztworldmgr_real_zoo_sweeps_live_test(failure_log: &mut Option<
     let noop_setup = |_: u32| {};
     let noop_verify = |_: &world_snapshot::WorldDigest, _: &mut Vec<String>| {};
 
+    // A world tick after other tests can change state the snapshot does not restore, leaving the first pole that ticks
+    // different from the second, so one tick is run and discarded before any poles are compared.
+    run_pole(false, &|world| _ = seed_water_effects(world), &|_| {});
+    if let Err(e) = restore_poisoned(&baseline) {
+        failures.push(format!("restore after the discarded tick failed: {e}"));
+    }
+
     // Case 1: guesticide (also runs ZTAIMgr::update(1000)).
     compare_sweep_case(
         &mut failures,
@@ -5809,6 +5816,20 @@ pub(crate) fn run_ztworldmgr_real_zoo_update_and_membership_live_test(failure_lo
         let _poison = AllocPoisonGuard::enable();
         world_snapshot::restore(snap)
     };
+
+    // A world tick after other tests can change state the snapshot does not restore, leaving the first pole that ticks
+    // different from the second, so the longest case is run and discarded before any poles are compared.
+    {
+        let _poison = AllocPoisonGuard::enable();
+        save_to_memory(world_addr + ZTWORLDMGR_ANIMATED_WATER_OFFSET, 1u8);
+        save_to_memory(static_addr(GAME_RNG_RVA), UPDATE_RNG_SEED);
+        for _ in 0..200 {
+            unsafe { UPDATE.hooked()(world_ptr, 55) };
+        }
+    }
+    if let Err(e) = restore_poisoned(&baseline) {
+        failures.push(format!("restore after the discarded ticks failed: {e}"));
+    }
 
     // ========================================================================
     // Part 1: Real-zoo `ZTWorldMgr::update` for 1, 10, 200 ticks of 55 ms

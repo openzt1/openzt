@@ -53,7 +53,7 @@ Read these when the task needs them; they are not repeated here.
 ./openzt.bat test                            # cargo test (plain logic unit tests)
 ./openzt.bat docs                            # cargo doc
 ./openzt.bat integration-tests               # mod/patch integration tests in the live game (docs/integration-tests.md)
-./openzt.bat test-shards [--release] [--shards N] [--no-build]   # the live battery in parallel, about 60s (docs/reimplementation-tests.md)
+./openzt.bat test-shards [--release] [--shards N] [--no-build]   # the live battery in parallel, about 2 minutes (docs/reimplementation-tests.md)
 ./openzt.bat crash-capture [--out <file>]    # builds the test DLL, runs the battery under cdb, dumps registers/stack on a crash
 ./openzt.bat debug-play [--release] [--out <file>]   # real DLL under cdb with symbols, play by hand; dump on the first crash
 ```
@@ -87,7 +87,7 @@ Read these when the task needs them; they are not repeated here.
 
 - **Plain unit tests**: `./openzt.bat test`.
 - **Live reimplementation battery** (real vanilla vs Rust port, in the running game): `./openzt.bat build --test`, then
-  `./openzt.bat test-shards` (about 60s) or `./openzt.bat run --test --wait` (serial, much slower). Results append to
+  `./openzt.bat test-shards` (about 2 minutes) or `./openzt.bat run --test --wait` (serial, much slower). Results append to
   `openzt_test.log` in the game directory. Details, and how to add a test, in `docs/reimplementation-tests.md`.
 - **Two test hazards that fail silently** (details in `docs/reimplementation-tests.md`): a test function must be pushed onto
   a list in `reimplementation_tests/battery.rs` or it never runs; and a module's `::init()` must be wired into

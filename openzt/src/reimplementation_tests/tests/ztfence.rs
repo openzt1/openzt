@@ -738,6 +738,9 @@ pub(crate) fn run_ztfence_map_fixture_test(failure_log: &mut Option<std::fs::Fil
     let mut check = |failures: &mut Vec<String>, label: String, entity_type: u32, rotation: u32, op: MapOp| {
         let seed = 0x0bad_cafe ^ entity_type ^ rotation;
         let baseline = area_snapshot(map, site, 0);
+        // Adding a fence can load its animation, which sets the tile bounds the next add writes, so one pole is run and
+        // discarded before the two that are compared.
+        run_map_scenario(map, site, &baseline, entity_type, rotation, op, false, seed);
         let (real_observed, real_before, real_after) = run_map_scenario(map, site, &baseline, entity_type, rotation, op, false, seed);
         let (port_observed, port_before, port_after) = run_map_scenario(map, site, &baseline, entity_type, rotation, op, true, seed);
         if real_observed != port_observed && failures.len() < MAX_FAILURES {

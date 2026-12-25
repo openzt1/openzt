@@ -7,6 +7,11 @@ use std::io::Write;
 
 use tracing::{error, info};
 
+use crate::{
+    util::{get_from_memory, ref_from_memory, save_to_memory},
+    zthabitat::habitat::ZTHabitat,
+};
+
 /// A single named entry in a reimplementation-comparison battery's ordered test list. See
 /// `battery.rs`'s `early_tests`/`always_late_tests`/`live_zoo_tests` for how these lists are
 /// built and why their order matters.
@@ -62,6 +67,39 @@ pub(crate) fn record_timing(label: &str, duration: std::time::Duration) {
     }
 }
 
+/// The comma-separated list `variable` holds, empty when unset. `@<path>` reads the list from a file (a shard's list can
+/// exceed the 32,767 characters Windows allows an environment variable), where newlines also separate names.
+fn filter_list(variable: &str) -> Result<String, String> {
+    let Ok(value) = std::env::var(variable) else {
+        return Ok(String::new());
+    };
+    let Some(path) = value.strip_prefix('@') else {
+        return Ok(value);
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{variable}: cannot read {path:?}: {e}"))?;
+    let names: Vec<&str> = text.split([',', '\r', '\n']).map(str::trim).filter(|part| !part.is_empty()).collect();
+    if names.is_empty() {
+        return Err(format!("{variable}: {path:?} holds no names"));
+    }
+    Ok(names.join(","))
+}
+
+/// `(OPENZT_TEST_ONLY, OPENZT_TEST_SKIP)`, read once. A list that cannot be read ends the run as a failure, since running
+/// with it ignored would select every test or none.
+fn filters(failure_log: &mut Option<std::fs::File>) -> &'static (String, String) {
+    static FILTERS: std::sync::OnceLock<Result<(String, String), String>> = std::sync::OnceLock::new();
+    match FILTERS.get_or_init(|| Ok((filter_list("OPENZT_TEST_ONLY")?, filter_list("OPENZT_TEST_SKIP")?))) {
+        Ok(filters) => filters,
+        Err(reason) => {
+            error!("{reason}");
+            if let Some(log_file) = failure_log {
+                let _ = log_file.write_all(format!("Test Failed test filter: {reason}\n").as_bytes());
+            }
+            std::process::exit(1);
+        }
+    }
+}
+
 /// Whether `name` is selected by a comma-separated `OPENZT_TEST_ONLY`/`OPENZT_TEST_SKIP` list: a part is a substring of the
 /// test name, or the whole name when it starts with `=` (what `run_test_shards.py` passes, so one name never selects another).
 fn filter_matches(list: &str, name: &str) -> bool {
@@ -71,21 +109,41 @@ fn filter_matches(list: &str, name: &str) -> bool {
     })
 }
 
+/// A zoo load, and tests that add or move things, leave habitats dirty. The first read of a dirty habitat recalculates it,
+/// which draws from the game's generator, so only the first pole of a comparison would draw. Recalculating them before
+/// each test, with the generator put back, keeps a test's result independent of which tests ran before it.
+fn recalculate_dirty_habitats() {
+    if !super::state_diff::LIVE_ZOO_LOADED.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let seed_address = crate::globals::get_module_base("zoo.exe") as u32 + GAME_RAND_SEED_RVA;
+    let seed: u32 = get_from_memory(seed_address);
+    let manager = crate::globals::globals().zthabitatmgr();
+    let exhibits = (0..manager.exhibit_array.len()).map(|index| manager.exhibit_array.get_ptr(index));
+    for habitat in exhibits.chain([manager.pending_habitat_ptr]).filter(|&habitat| habitat != 0) {
+        let habitat = unsafe { ref_from_memory::<ZTHabitat>(habitat) };
+        if habitat.characteristics_dirty != 0 {
+            habitat.recalculate_characteristics();
+        }
+    }
+    save_to_memory(seed_address, seed);
+}
+
+const GAME_RAND_SEED_RVA: u32 = 0x0023_8060;
+
+/// Entries that clean up after other tests rather than test anything, so they run in every process whatever
+/// `OPENZT_TEST_ONLY`/`OPENZT_TEST_SKIP` select. `run_test_shards.py` leaves them out of its test count (`FIXTURES`).
+const EVERY_PROCESS: &[&str] = &["RELOAD_TEST_ZOO_AFTER_TANK_TESTS"];
+
 /// Runs every entry in `tests` in order, logging an `info!` trace before each call so a crash mid-test
 /// names the last test attempted in `openzt.log`, even though the per-test pass/fail/skip line only
 /// lands in `failure_log` on that test's own return.
 pub(crate) fn run_registered_tests(tests: &[RegisteredTest], failure_log: &mut Option<std::fs::File>) -> bool {
     let mut fail_flag = false;
+    let (only, skip) = filters(failure_log);
     for test in tests {
-        if let Ok(only) = std::env::var("OPENZT_TEST_ONLY")
-            && !only.is_empty()
-            && !filter_matches(&only, test.name)
-        {
-            continue;
-        }
-        if let Ok(skip) = std::env::var("OPENZT_TEST_SKIP")
-            && filter_matches(&skip, test.name)
-        {
+        let filtered = (!only.is_empty() && !filter_matches(only, test.name)) || filter_matches(skip, test.name);
+        if filtered && !EVERY_PROCESS.contains(&test.name) {
             continue;
         }
         if std::env::var_os("OPENZT_TEST_TRACE").is_some()
@@ -95,6 +153,7 @@ pub(crate) fn run_registered_tests(tests: &[RegisteredTest], failure_log: &mut O
 ", test.name).as_bytes());
         }
         info!("Running {}", test.name);
+        recalculate_dirty_habitats();
         #[cfg(feature = "perf-stats")]
         crate::perf_stats::reset();
         let state_before = super::state_diff::enabled().then(super::state_diff::take);

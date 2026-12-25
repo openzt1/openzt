@@ -1002,6 +1002,15 @@ pub(crate) fn run_bfmove_vtable_test(failure_log: &mut Option<std::fs::File>) ->
     finish_test(test_name, failures, failure_log)
 }
 
+/// The trap hits `BFMOVE_TRAP_LIVE` makes on purpose.
+static DELIBERATE_TRAP_HITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Vanilla's calls on the port's move objects in this process. The battery checks this when it ends, so every shard
+/// covers the tests it ran.
+pub(crate) fn stray_trap_hits() -> u32 {
+    bfunit_live_support::trap_hits().wrapping_sub(DELIBERATE_TRAP_HITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 /// `BFMOVE_TRAP_LIVE`: no vanilla code has made a virtual call on one of the port's move objects, and each trap slot
 /// takes the arguments of the method it stands for and only counts.
 pub(crate) fn run_bfmove_trap_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -1029,6 +1038,7 @@ pub(crate) fn run_bfmove_trap_test(failure_log: &mut Option<std::fs::File>) -> b
         compare(&mut failures, "trap answers", [0u32; 8], answers);
     }
     compare(&mut failures, "counted calls", before + 8, bfunit_live_support::trap_hits());
+    DELIBERATE_TRAP_HITS.fetch_add(8, std::sync::atomic::Ordering::Relaxed);
     compare(&mut failures, "the object after the calls", Some((MOVE_MODE_3D_PATH, Vec::new(), 1)), object_state(unit.0));
     delete_move_object(unit.0);
     bfunit_live_support::destroy_standalone_unit(unit);
