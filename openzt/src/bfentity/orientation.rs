@@ -19,7 +19,6 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
-    bfanimcache::FIND_ANIM as ANIM_CACHE_FIND_ANIM,
     bfentity::{DIR_TO_SET, FORCE_ANIM, SET_DIRECTION, SET_WORLD_POS, SNAP_TO_GRID, UPDATE_ANIMATION, VALIDATE_POSITION},
     bfmap::{TILE_TO_WORLD},
     bftile::GET_LOCAL_ELEVATION,
@@ -99,7 +98,7 @@ pub(crate) unsafe fn dir_to_set(this: u32, direction: u32, mirrored: *mut u8, an
         if entity_type != 0 && unsafe { read(entity_type + TYPE_ANIM_SET_PRESENT) } != 0 {
             let name = unsafe { read(read(read(entity_type + TYPE_ANIM_SET) + 8) + 0x14) };
             let cache = get_from_memory::<u32>(get_module_base("zoo.exe") as u32 + ANIM_CACHE_RVA);
-            let anim = unsafe { ANIM_CACHE_FIND_ANIM.hooked()(cache as *const u32, name as *const u32, 0) } as u32;
+            let anim = crate::bfentitytype::anim_cache_find_anim(cache, name, 0);
             (anim != 0).then(|| view_count(anim))
         } else {
             None

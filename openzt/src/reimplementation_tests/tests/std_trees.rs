@@ -22,6 +22,7 @@ use std::io::Write;
 use openzt_detour::generated::{
     msvc_std::{COPY_UINT_0X404A04, DISTANCE_TREE_ITER_0X4018F7, DISTANCE_TREE_ITER_THUNK_0X42790D, RAND},
     msvc_std_dequegxmixerchain::{CLEAR_0X41BF8F, DESTROY_RANGE_0X411CAD, DESTRUCTOR_0X41DECC, REALLOCATE_MAP_0X612ABE},
+    msvc_std_map_string_word::INSERT_0X40ACB3 as MAP_STRING_WORD_INSERT,
     msvc_std_mapint_float::{OPERATOR_INDEX as INT_MAP_INDEX, TREE as INT_FLOAT_MAP_CTOR},
     msvc_std_mapint_habitatsuitability::{
         OPERATOR_ASSIGN as SUITABILITY_MAP_ASSIGN, OPERATOR_INDEX as SUITABILITY_MAP_INDEX, TREE as SUITABILITY_MAP_CTOR,
@@ -1676,4 +1677,86 @@ pub(crate) fn run_std_trees_distance_live_test(failure_log: &mut Option<std::fs:
     }
 
     finish_test("STD_TREES_DISTANCE_LIVE", failures, failure_log)
+}
+
+/// `STD_TREES_MAP_STRING_WORD_INSERT_LIVE`: compares `msvc_std::map_string_word::insert_0x40acb3` across `.vanilla()`
+/// (with `std_trees` and `std_containers` detours off), the Rust port and `.hooked()`, over new keys, duplicates,
+/// empty and >128-byte keys.
+pub(crate) fn run_std_trees_map_string_word_insert_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let long_key = "k".repeat(150);
+    let entries: Vec<(&str, u32)> = vec![
+        ("mango", 10),
+        ("apple", 20),
+        ("zebra", 30),
+        ("", 40),
+        ("mango", 999),
+        ("banana", 50),
+        ("a", 60),
+        (long_key.as_str(), 70),
+        (long_key.as_str(), 888),
+        ("", 777),
+        ("cherry", 80),
+        ("date", 90),
+    ];
+
+    let run_pole = |pole: Pole| -> Result<(Vec<(bool, Vec<u8>, u32)>, Vec<(Vec<u8>, u32)>), String> {
+        let mut container_storage = Box::new([0u32; 3]);
+        let container = container_storage.as_mut_ptr() as u32;
+        std_trees::construct_tree32(container, 0);
+        let mut results = Vec::new();
+
+        for &(key, value) in &entries {
+            let key_str = crate::vanilla_string::VanillaString::new(key);
+            let [b, e, c] = key_str.words();
+            let pair = [b, e, c, value];
+            let mut out = [0u32; 2];
+            let ret = match pole {
+                Pole::Vanilla => with_ports_off(&["std_trees", "std_containers"], || unsafe {
+                    MAP_STRING_WORD_INSERT.vanilla()(container as *const u32, out.as_mut_ptr() as *const u32, pair.as_ptr() as *const u8) as u32
+                }),
+                Pole::Port => std_trees::string_word_map_insert(container, out.as_mut_ptr() as u32, pair.as_ptr() as u32),
+                Pole::Hooked => unsafe {
+                    MAP_STRING_WORD_INSERT.hooked()(container as *const u32, out.as_mut_ptr() as *const u32, pair.as_ptr() as *const u8) as u32
+                },
+            };
+            if ret != out.as_mut_ptr() as u32 {
+                return Err(format!("{pole:?} key={key:?}: ret {ret:#x} != out {:#x}", out.as_mut_ptr() as u32));
+            }
+            let node = out[0];
+            let inserted = (out[1] & 0xff) != 0;
+            let stored_key = crate::vanilla_string::object_bytes(node + 0x10);
+            let stored_val: u32 = get_from_memory(node + 0x1c);
+            results.push((inserted, stored_key, stored_val));
+        }
+
+        crate::vanilla_rbtree::rb_validate(container)?;
+        let head: u32 = get_from_memory(container);
+        let final_entries: Vec<(Vec<u8>, u32)> = walk_nodes(head)
+            .map(|node| (crate::vanilla_string::object_bytes(node + 0x10), get_from_memory::<u32>(node + 0x1c)))
+            .collect();
+        crate::vanilla_rbtree::rb_string_map_clear(container, &|node| crate::vanilla_string::free_buffer(node + 0x10));
+        rb_tree_destroy(container, crate::vanilla_rbtree::STRING_MAP_NODE_SIZE);
+        Ok((results, final_entries))
+    };
+
+    match (run_pole(Pole::Vanilla), run_pole(Pole::Port), run_pole(Pole::Hooked)) {
+        (Ok(van), Ok(port), Ok(hooked)) => {
+            if port != van {
+                failures.push(format!("port != vanilla: {port:?} vs {van:?}"));
+            }
+            if hooked != van {
+                failures.push(format!("hooked != vanilla: {hooked:?} vs {van:?}"));
+            }
+        }
+        (a, b, c) => {
+            for (name, res) in [("vanilla", a), ("port", b), ("hooked", c)] {
+                if let Err(err) = res {
+                    failures.push(format!("{name}: {err}"));
+                }
+            }
+        }
+    }
+
+    finish_test("STD_TREES_MAP_STRING_WORD_INSERT_LIVE", failures, failure_log)
 }

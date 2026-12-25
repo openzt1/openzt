@@ -15,7 +15,6 @@
 //! - `getBaseAnim`: a null animations config or an empty key list returns null (vanilla dereferences both).
 
 use openzt_detour::generated::{
-    bfanimcache::FIND_ANIM as CACHE_FIND_ANIM,
     bfentitytype::{
         FIND_ANIM as TYPE_FIND_ANIM, GET_ANIMATIONS_AIFILE, GET_BASE_ANIM, IS_CAST_CLASS, IS_CLASS, GET_BASE_USER_ID, GET_ICON_NAME, GET_USER_DATA, GET_USER_DATA_INDEX, IS_USER_TYPE, IS_USER_TYPE_ID, IS_WALKABLE_BY, NUM_ICONS,
         SET_AVAILABLE, SET_CHARACTERISTIC,
@@ -207,7 +206,7 @@ pub(crate) unsafe fn get_base_anim(this: u32) -> u32 {
         let head = unsafe { read_u32(this + ANIM_TABLE) };
         let name = unsafe { read_u32(read_u32(head + 8) + 0x14) };
         let cache = get_from_memory::<u32>(module_address(ANIM_CACHE_RVA));
-        return unsafe { CACHE_FIND_ANIM.hooked()(cache as *const u32, name as *const u32, 0) } as u32;
+        return super::lookup::anim_cache_find_anim(cache, name, 0);
     }
     let animations_config: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(this, VTABLE_GET_ANIMATIONS_AI_FILE) };
     let config = unsafe { animations_config(this) };

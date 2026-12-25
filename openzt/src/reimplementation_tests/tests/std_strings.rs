@@ -23,19 +23,21 @@ use openzt_detour::generated::{
     msvc_std::{FINAL_INSERTION_SORT_0X4112DF, SORT_LOOP_0X49D9C2},
     msvc_std_basic_string::{
         APPEND_RANGE, APPEND_RANGE_0X4055F1, APPEND_RANGE_0X405CC0, ASSIGN_0X4AB456, ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F, ASSIGN_RANGE_0X406C55, BASIC_STRING_2,
-        BASIC_STRING_3, BASIC_STRING_4, BASIC_STRING_RANGE, ERASE_RANGE,
+        BASIC_STRING_3, BASIC_STRING_4, BASIC_STRING_RANGE, ERASE_RANGE, RESIZE_0X44F13A,
     },
     msvc_std_vectorambientanim::{CONSTRUCT_ELEMENT, INSERT_N as AMBIENT_INSERT_N},
     msvc_std_vectorbasic_string::INSERT_0X406DE7,
     msvc_std_vectorbyte::VECTORBYTE,
     msvc_std_vectorint::VECTORINT_1,
+    standalone::{ATOI, ATOL},
     uitext::SET_TEXT_0,
 };
 use tracing::error;
 
 use super::std_containers::{compare_poles_sizes, prime, Pole, Rng};
 use crate::detour_toggles;
-use crate::reimplementation_tests::harness::{finish_test, write_success_line};
+use crate::reimplementation_tests::harness::{finish_test, with_ports_off, write_success_line};
+use crate::std_containers;
 use crate::std_sort;
 use crate::std_vectors::{self, AMBIENT_SIZE, STRING_SIZE, WORD_SIZE};
 use crate::util::{get_from_memory, save_to_memory};
@@ -322,6 +324,90 @@ pub(crate) fn run_std_strings_fixture_test(failure_log: &mut Option<std::fs::Fil
     if cases == 0 {
         failures.push("fixture ran no cases".to_string());
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `STD_STRINGS_RESIZE_LIVE`: compares `msvc_std::basic_string<>::resize_0x44f13a` across `.vanilla()`, the Rust port
+/// and `.hooked()`, checking buffer address, length, capacity, bytes including NUL, and allocator freelists.
+pub(crate) fn run_std_strings_resize_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "STD_STRINGS_RESIZE_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let sizes = size_classes();
+    sizes.iter().for_each(|&size| prime(size));
+
+    let scripts: &[(&[u8], &[(u32, u8)])] = &[
+        (b"", &[(0, b'a'), (1, b'x'), (5, b'y'), (5, b'z'), (2, b'q'), (0, b'w')]),
+        (b"hello", &[(3, b'!'), (5, b'?'), (8, b'.'), (20, b'#'), (128, b'+'), (200, b'-'), (10, b'0')]),
+        (b"0123456789abcdef", &[(16, b'a'), (17, b'b'), (15, b'c'), (64, 0), (140, 0x7f), (1, b'z')]),
+    ];
+
+    for (idx, &(initial, ops)) in scripts.iter().enumerate() {
+        compare_poles_sizes(&mut failures, &format!("resize script {idx}"), &sizes, |pole| {
+            let mut storage = Box::new([0u32; 3]);
+            let string = storage.as_mut_ptr() as u32;
+            let first = initial.as_ptr() as u32;
+            vanilla_string::construct_range(string, first, first + initial.len() as u32);
+            let mut log = vec![[dump_string(string), allocator_dump()].concat()];
+            for &(new_size, fill) in ops {
+                match pole {
+                    Pole::Vanilla => with_ports_off(&["std_containers"], || unsafe {
+                        RESIZE_0X44F13A.vanilla()(string as *const c_void, new_size, fill as i8);
+                    }),
+                    Pole::Port => vanilla_string::resize(string, new_size, fill),
+                    Pole::Hooked => unsafe {
+                        RESIZE_0X44F13A.hooked()(string as *const c_void, new_size, fill as i8);
+                    },
+                }
+                log.push([dump_string(string), allocator_dump()].concat());
+            }
+            vanilla_string::free_buffer(string);
+            log
+        });
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `CRT_ATOL_ATOI_LIVE`: compares `standalone::ATOL` (`0x00405199`) and `standalone::ATOI` (`0x00405218`) across
+/// `.vanilla()` (with `std_containers` detours off so `atoi`'s call to `atol` runs vanilla), `c_atol`, and `.hooked()`.
+pub(crate) fn run_crt_atol_atoi_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "CRT_ATOL_ATOI_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let inputs: &[&[u8]] = &[
+        b"\0",
+        b"0\0",
+        b"42\0",
+        b"-42\0",
+        b"+42\0",
+        b"   \t\r\n\x0b\x0c-123abc\0",
+        b"2147483647\0",
+        b"-2147483648\0",
+        b"999999999999\0",
+        b"-999999999999\0",
+        b"--1\0",
+        b"+-5\0",
+        b"abc123\0",
+        b"0x10\0",
+        b"\x80123\0",
+        b"\xff-5\0",
+        b" 00007 \0",
+        b"123 456\0",
+    ];
+
+    for &bytes in inputs {
+        let ptr = bytes.as_ptr() as *const i8;
+        let atol_van = with_ports_off(&["std_containers"], || unsafe { ATOL.vanilla()(ptr) });
+        let atoi_van = with_ports_off(&["std_containers"], || unsafe { ATOI.vanilla()(ptr) });
+        let port = std_containers::c_atol(ptr);
+        let atol_hooked = unsafe { ATOL.hooked()(ptr) };
+        let atoi_hooked = unsafe { ATOI.hooked()(ptr) };
+        if atol_van != port || atol_van != atol_hooked || atoi_van != port || atoi_van != atoi_hooked {
+            failures.push(format!(
+                "{bytes:?}: atol van={atol_van} hooked={atol_hooked}, atoi van={atoi_van} hooked={atoi_hooked}, port={port}"
+            ));
+        }
+    }
+
     finish_test(test_name, failures, failure_log)
 }
 

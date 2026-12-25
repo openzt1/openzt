@@ -28,8 +28,9 @@ use openzt_detour::generated::{
         ASSIGN_RANGE as STRING_ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F as STRING_APPEND_405C1F, ASSIGN_RANGE_0X406C55 as STRING_ASSIGN_RANGE_406C55,
         BASIC_STRING_0 as STRING_FREE_BUFFER, BASIC_STRING_1 as POOL_FREE, BASIC_STRING_2 as STRING_CTOR_401CAB,
         BASIC_STRING_3 as STRING_CTOR_401DA8, BASIC_STRING_4 as STRING_CTOR_RESERVED, BASIC_STRING_RANGE as STRING_CTOR_RANGE,
-        ERASE_RANGE as STRING_ERASE,
+        ERASE_RANGE as STRING_ERASE, RESIZE_0X44F13A as STRING_RESIZE,
     },
+    standalone::{ATOI, ATOL},
     msvc_std_list24::LIST24_CTOR,
     msvc_std_list_ivec3::INSERT_IVEC3 as LIST_PATH_STEP_INSERT,
     msvc_std_list_ztbuildingupgrade::LIST_ZTBUILDING_UPGRADE as LIST_UPGRADE_CTOR,
@@ -97,6 +98,42 @@ pub(crate) fn construct_pair(pair: u32, first: u32, second: u32) -> u32 {
     pair
 }
 
+/// MSVC CRT `atol` (`0x00405199`) and `atoi` (`0x00405218`): skips C-locale whitespace (`0x09..=0x0d` and `0x20`),
+/// takes an optional `-` or `+`, accumulates ASCII decimal digits with 32-bit wrapping arithmetic, and negates on `-`.
+/// Stops at the first non-digit (including NUL).
+pub(crate) fn c_atol(text: *const i8) -> i32 {
+    let mut ptr = text as u32;
+    loop {
+        let b: u8 = get_from_memory(ptr);
+        if b == b' ' || (0x09..=0x0d).contains(&b) {
+            ptr = ptr.wrapping_add(1);
+        } else {
+            break;
+        }
+    }
+    let first: u8 = get_from_memory(ptr);
+    ptr = ptr.wrapping_add(1);
+    let negative = first == b'-';
+    let mut ch = if first == b'-' || first == b'+' {
+        let next: u8 = get_from_memory(ptr);
+        ptr = ptr.wrapping_add(1);
+        next
+    } else {
+        first
+    };
+    let mut value: i32 = 0;
+    while ch.is_ascii_digit() {
+        value = value.wrapping_mul(10).wrapping_add(i32::from(ch - b'0'));
+        ch = get_from_memory(ptr);
+        ptr = ptr.wrapping_add(1);
+    }
+    if negative {
+        value.wrapping_neg()
+    } else {
+        value
+    }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -144,6 +181,21 @@ mod detours {
     #[detour(STRING_ERASE)]
     unsafe extern "thiscall" fn string_erase_detour(this: *const c_void, first: *const u32, last: *const u32) -> *const u32 {
         vanilla_string::erase_range(this as u32, first as u32, last as u32) as *const u32
+    }
+
+    #[detour(STRING_RESIZE)]
+    unsafe extern "thiscall" fn string_resize_detour(this: *const c_void, new_size: u32, fill: i8) {
+        vanilla_string::resize(this as u32, new_size, fill as u8);
+    }
+
+    #[detour(ATOL)]
+    unsafe extern "cdecl" fn atol_detour(text: *const i8) -> i32 {
+        c_atol(text)
+    }
+
+    #[detour(ATOI)]
+    unsafe extern "cdecl" fn atoi_detour(text: *const i8) -> i32 {
+        c_atol(text)
     }
 
     #[detour(STRING_ASSIGN_RANGE)]

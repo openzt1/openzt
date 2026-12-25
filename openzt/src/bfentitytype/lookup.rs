@@ -27,17 +27,24 @@ use std::ffi::c_void;
 use openzt_detour::generated::{
     bfanimcache::{FIND_ANIM as CACHE_FIND_ANIM, GET_KEY as CACHE_GET_KEY},
     bfentitytype::{CHECK_TYPE, FIND_ANIM, FIND_SOUND, GET_ANIM_ROOT, GET_SOUND_ROOT, GET_UNIT_COUNT},
-    standalone::{ATOI, OPERATOR_NEW},
+    gxlleanimset::{ATTEMPT_0 as ANIM_SET_ATTEMPT, DATA_SIZE as ANIM_SET_DATA_SIZE},
+    standalone::OPERATOR_NEW,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use super::base::BFEntityType;
 use super::config::{animations_ai_file, call_get_class, module_address, string_list};
+use crate::gxlleanim;
 use crate::pool_vec::PoolVec;
+use crate::std_containers::c_atol;
+use crate::std_vectors;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
-use crate::vanilla_rbtree::{rb_c_string_map_find_or_insert as c_string_entry, rb_find_c_string as find_c_string, rb_string_map_find};
-use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
+use crate::vanilla_rbtree::{
+    rb_c_string_map_find_or_insert as c_string_entry, rb_find_c_string as find_c_string, rb_string_map_erase_node_sized,
+    rb_string_map_find, rb_string_map_find_or_insert_with,
+};
+use crate::vanilla_string::{self, c_string_bytes, object_bytes, VanillaString};
 use crate::ztanimaltype::world_manager;
 use crate::ztworld::mgr::stores::counter_map;
 
@@ -193,8 +200,8 @@ fn animation_cache() -> u32 {
     read_u32(module_address(ANIM_CACHE_RVA))
 }
 
-unsafe fn cache_find_anim(path: u32) -> u32 {
-    unsafe { CACHE_FIND_ANIM.hooked()(animation_cache() as *const u32, path as *const u32, 0) as u32 }
+fn cache_find_anim(path: u32) -> u32 {
+    anim_cache_find_anim(animation_cache(), path, 0)
 }
 
 unsafe fn config_string(config: u32, section: u32, name: u32) -> Option<u32> {
@@ -211,7 +218,7 @@ unsafe fn config_string(config: u32, section: u32, name: u32) -> Option<u32> {
 pub(crate) unsafe fn find_anim(this: u32, name: u32) -> u32 {
     let table = this + ANIM_TABLE;
     if let Some(node) = find_c_string(table, name) {
-        return unsafe { cache_find_anim(read_u32(node + C_STRING_NODE_VALUE)) };
+        return cache_find_anim(read_u32(node + C_STRING_NODE_VALUE));
     }
 
     let mut root = CalleeString::new();
@@ -232,7 +239,7 @@ pub(crate) unsafe fn find_anim(this: u32, name: u32) -> u32 {
         return 0;
     };
 
-    let anim = unsafe { cache_find_anim(path.as_ptr() as u32) };
+    let anim = cache_find_anim(path.as_ptr() as u32);
     let interned = cache_key(animation_cache(), path.as_ptr() as u32);
     if interned != 0 {
         let node = c_string_entry(table, key);
@@ -241,8 +248,47 @@ pub(crate) unsafe fn find_anim(this: u32, name: u32) -> u32 {
     anim
 }
 
-/// A cache node's key string.
+/// A cache node's key string (`std::string` at `+0x10`) and value (`GXLLEAnimSet` at `+0x1c`, `0x28` bytes).
 const CACHE_NODE_KEY: u32 = 0x10;
+const CACHE_NODE_SET: u32 = 0x1c;
+const CACHE_NODE_SIZE: u32 = 0x44;
+const CACHE_DATA_SIZE_TOTAL: u32 = 0x0c;
+const CACHE_SET_ANIMS: u32 = 0x10;
+const CACHE_SET_CACHED_FLAG: u32 = 0x24;
+const CACHE_SET_PARAM_FLAG: u32 = 0x25;
+
+/// `BFAnimCache::findAnim` (`0x00401fdd`): returns the cached `GXLLEAnimSet*` for the C string at `path`, loading it
+/// into a new `0x44`-byte tree node on a miss. On load success, adds `GXLLEAnimSet::dataSize` to `cache+0xc` and sets
+/// the two flags at `set+0x24 = 1`, `set+0x25 = flag`. On load failure, erases the inserted node and returns `0`.
+pub(crate) fn anim_cache_find_anim(cache: u32, path: u32, flag: u8) -> u32 {
+    let bytes = c_string_bytes(path);
+    if let Some(node) = rb_string_map_find(cache, &bytes) {
+        return node + CACHE_NODE_SET;
+    }
+    let first = bytes.as_ptr() as u32;
+    let last = first.wrapping_add(bytes.len() as u32);
+    let (node, _inserted) = rb_string_map_find_or_insert_with(cache, &bytes, CACHE_NODE_SIZE, |node| {
+        save_to_memory(node + CACHE_NODE_KEY, [0u32; 3]);
+        vanilla_string::construct_range(node + CACHE_NODE_KEY, first, last);
+        save_to_memory(node + CACHE_NODE_SET, [0u32; 10]);
+    });
+    let set = node + CACHE_NODE_SET;
+    if unsafe { ANIM_SET_ATTEMPT.original()(set as *const c_void, path as *const i8) } {
+        let size = unsafe { ANIM_SET_DATA_SIZE.original()(set as *const c_void) };
+        let total = get_from_memory::<i32>(cache + CACHE_DATA_SIZE_TOTAL).wrapping_add(size);
+        save_to_memory(cache + CACHE_DATA_SIZE_TOTAL, total);
+        save_to_memory(set + CACHE_SET_CACHED_FLAG, 1u8);
+        save_to_memory(set + CACHE_SET_PARAM_FLAG, flag);
+        set
+    } else {
+        rb_string_map_erase_node_sized(cache, node, CACHE_NODE_SIZE, &|erased| {
+            gxlleanim::release_set(erased + CACHE_NODE_SET);
+            std_vectors::free_buffer(erased + CACHE_NODE_SET + CACHE_SET_ANIMS, gxlleanim::ANIM_SIZE);
+            vanilla_string::free_buffer(erased + CACHE_NODE_KEY);
+        });
+        0
+    }
+}
 
 /// `BFAnimCache::getKey` (`0x0040c904`): the begin pointer of the cache's own copy of the key equal to the C string at
 /// `path`, or `0` when it has none. The cache starts with its `map<string, ...>`.
@@ -289,7 +335,7 @@ pub(crate) unsafe fn find_sound(this: u32, name: u32) -> u32 {
 
     let list = unsafe { string_list(config, section as *const u8, name) };
     let entries = list.end().wrapping_sub(list.begin()) / 4;
-    let attenuation = if entries >= 2 { unsafe { ATOI.original()(read_u32(list.begin() + 4) as *const i8) } } else { 0 };
+    let attenuation = if entries >= 2 { c_atol(read_u32(list.begin() + 4) as *const i8) } else { 0 };
     let path = sound_path(&c_string_bytes(root.begin()), &c_string_bytes(text));
 
     let mut keys = PoolVec::four_byte_elements();
@@ -341,6 +387,11 @@ pub(crate) unsafe fn check_type(class: u32, type_name: u32, subtype: u32) -> u32
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(CACHE_FIND_ANIM)]
+    unsafe extern "thiscall" fn cache_find_anim_detour(this: *const u32, path: *const u32, flag: i8) -> *const i8 {
+        anim_cache_find_anim(this as u32, path as u32, flag as u8) as *const i8
+    }
 
     #[detour(CACHE_GET_KEY)]
     unsafe extern "thiscall" fn cache_get_key_detour(this: *const u32, path: *const i8) -> *const i8 {

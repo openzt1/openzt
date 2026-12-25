@@ -3,18 +3,24 @@
 
 use openzt_detour::generated::{
     bf3dsorter::SORT_POSITIONS,
-    bfanimcache::GET_KEY,
+    bfanimcache::{FIND_ANIM, GET_KEY},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztshowscriptitem::CONSTRUCTOR_1,
 };
 use proptest::prelude::*;
 
 use crate::{
+    bfentitytype::anim_cache_find_anim,
+    gxlleanim,
     reimplementation_tests::{
-        harness::{finish_test, write_battery_marker},
+        harness::{finish_test, with_ports_off, write_battery_marker},
         NoopFailurePersistence,
     },
-    std_vectors, util::{function_at, get_from_memory, save_to_memory}, vanilla_pool, vanilla_string,
+    std_vectors,
+    util::{function_at, get_from_memory, save_to_memory},
+    vanilla_pool,
+    vanilla_rbtree::{rb_tree_destroy, rb_tree_new, rb_validate, walk_nodes},
+    vanilla_string,
     ztshow::script::{construct_item, list_insert_item},
 };
 
@@ -99,6 +105,111 @@ pub(crate) fn run_anim_cache_get_key_test(failure_log: &mut Option<std::fs::File
     if cached == 0 {
         failures.push("the animation cache is empty".to_string());
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFANIMCACHE_FIND_ANIM_LIVE`: compares `BFAnimCache::findAnim` (`0x00401fdd`) across `.vanilla()`, the Rust port
+/// and `.hooked()` on live cache hits and on standalone scratch caches for both load-success and load-failure paths.
+pub(crate) fn run_anim_cache_find_anim_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFANIMCACHE_FIND_ANIM_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let cache: u32 = get_from_memory(crate::globals::get_module_base("zoo.exe") as u32 + 0x0023_8044);
+    let head: u32 = get_from_memory(cache);
+    let live_paths: Vec<Vec<u8>> = walk_nodes(head)
+        .take(50)
+        .map(|node| {
+            let (begin, end): (u32, u32) = (get_from_memory(node + 0x10), get_from_memory(node + 0x14));
+            (begin..end).map(get_from_memory::<u8>).collect()
+        })
+        .collect();
+    if live_paths.is_empty() {
+        failures.push("the live animation cache is empty".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    // 1. Cache hits on the live BFAnimCache.
+    for path in &live_paths {
+        let cstr = std::ffi::CString::new(path.clone()).unwrap_or_default();
+        let real = with_ports_off(&["std_containers", "std_trees", "gxlleanim"], || unsafe {
+            FIND_ANIM.vanilla()(cache as *const u32, cstr.as_ptr() as *const u32, 0) as u32
+        });
+        let port = anim_cache_find_anim(cache, cstr.as_ptr() as u32, 0);
+        let hooked = unsafe { FIND_ANIM.hooked()(cache as *const u32, cstr.as_ptr() as *const u32, 0) as u32 };
+        if real != port || real != hooked {
+            failures.push(format!("live hit {cstr:?}: real {real:#x}, port {port:#x}, hooked {hooked:#x}"));
+        }
+    }
+
+    // 2. Miss -> load success, repeat hit, and miss -> load failure on standalone scratch caches.
+    let mut scratch_a = Box::new([0u32; 8]);
+    let mut scratch_b = Box::new([0u32; 8]);
+    let cache_a = scratch_a.as_mut_ptr() as u32;
+    let cache_b = scratch_b.as_mut_ptr() as u32;
+    const NODE_SIZE: u32 = 0x44;
+    rb_tree_new(cache_a, NODE_SIZE);
+    rb_tree_new(cache_b, NODE_SIZE);
+
+    let sample_paths: Vec<(std::ffi::CString, i8, bool)> = live_paths
+        .iter()
+        .take(2)
+        .enumerate()
+        .map(|(i, p)| (std::ffi::CString::new(p.clone()).unwrap_or_default(), i as i8, true))
+        .chain([
+            (std::ffi::CString::new("nonexistent/anim/missing_stage5.ani").unwrap(), 0, false),
+            (std::ffi::CString::new("").unwrap(), 1, false),
+        ])
+        .collect();
+
+    for (cstr, flag, expect_ok) in &sample_paths {
+        let real = with_ports_off(&["std_containers", "std_trees", "gxlleanim"], || unsafe {
+            FIND_ANIM.vanilla()(cache_a as *const u32, cstr.as_ptr() as *const u32, *flag) as u32
+        });
+        let hooked = unsafe { FIND_ANIM.hooked()(cache_b as *const u32, cstr.as_ptr() as *const u32, *flag) as u32 };
+        if (real != 0) != (hooked != 0) || (real != 0) != *expect_ok {
+            failures.push(format!("scratch {cstr:?} flag={flag}: real={real:#x}, hooked={hooked:#x}, expect_ok={expect_ok}"));
+        } else if real != 0 {
+            let total_a: i32 = get_from_memory(cache_a + 0x0c);
+            let total_b: i32 = get_from_memory(cache_b + 0x0c);
+            let count_a: u32 = get_from_memory(cache_a + 4);
+            let count_b: u32 = get_from_memory(cache_b + 4);
+            let flags_a: [u8; 2] = [get_from_memory(real + 0x24), get_from_memory(real + 0x25)];
+            let flags_b: [u8; 2] = [get_from_memory(hooked + 0x24), get_from_memory(hooked + 0x25)];
+            let anims_a = get_from_memory::<u32>(real + 0x14).wrapping_sub(get_from_memory::<u32>(real + 0x10));
+            let anims_b = get_from_memory::<u32>(hooked + 0x14).wrapping_sub(get_from_memory::<u32>(hooked + 0x10));
+            if total_a != total_b || count_a != count_b || flags_a != flags_b || anims_a != anims_b {
+                failures.push(format!(
+                    "scratch state {cstr:?}: total {total_a}/{total_b}, count {count_a}/{count_b}, flags {flags_a:?}/{flags_b:?}, anims {anims_a}/{anims_b}"
+                ));
+            }
+            // Repeat lookup must hit and return the exact same set pointer without changing total.
+            let real_hit = with_ports_off(&["std_containers", "std_trees", "gxlleanim"], || unsafe {
+                FIND_ANIM.vanilla()(cache_a as *const u32, cstr.as_ptr() as *const u32, 1 - *flag) as u32
+            });
+            let hooked_hit = unsafe { FIND_ANIM.hooked()(cache_b as *const u32, cstr.as_ptr() as *const u32, 1 - *flag) as u32 };
+            if real_hit != real || hooked_hit != hooked || get_from_memory::<i32>(cache_b + 0x0c) != total_b {
+                failures.push(format!("scratch repeat hit {cstr:?}: real {real_hit:#x}/{real:#x}, hooked {hooked_hit:#x}/{hooked:#x}"));
+            }
+        }
+        if let Err(err) = rb_validate(cache_a) {
+            failures.push(format!("scratch_a invalid after {cstr:?}: {err}"));
+        }
+        if let Err(err) = rb_validate(cache_b) {
+            failures.push(format!("scratch_b invalid after {cstr:?}: {err}"));
+        }
+    }
+
+    for scratch in [cache_a, cache_b] {
+        let h: u32 = get_from_memory(scratch);
+        for node in walk_nodes(h) {
+            gxlleanim::release_set(node + 0x1c);
+            std_vectors::free_buffer(node + 0x2c, gxlleanim::ANIM_SIZE);
+            vanilla_string::free_buffer(node + 0x10);
+        }
+        rb_tree_destroy(scratch, NODE_SIZE);
+    }
+
+    failures.truncate(12);
+    write_battery_marker(failure_log, &format!("{test_name} coverage: live_hits={}", live_paths.len()));
     finish_test(test_name, failures, failure_log)
 }
 

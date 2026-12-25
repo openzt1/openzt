@@ -19,7 +19,7 @@ pub(crate) use config::load_global_characteristics;
 pub use ambient::*;
 pub use base::*;
 pub(crate) use config::{get_array, get_int, get_string, load_bs_functions_prefix};
-pub(crate) use lookup::{check_type, find_anim};
+pub(crate) use lookup::{anim_cache_find_anim, check_type, find_anim};
 pub(crate) use resources::load_animations_prefix;
 pub(crate) use leaves::{is_user_type_id, set_available, set_characteristic};
 pub(crate) use lifecycle::destroy as destroy_entity_type;

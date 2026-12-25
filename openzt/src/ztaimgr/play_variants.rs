@@ -267,7 +267,7 @@ pub struct SetProbOps {
 }
 
 pub(super) unsafe fn parse_int_vanilla(text: *const u8) -> u32 {
-    unsafe { ATOI.original()(text as *const i8) as u32 }
+    crate::std_containers::c_atol(text as *const i8) as u32
 }
 
 pub(super) unsafe fn play_set_prob_vanilla(vector: u32, unit: u32) -> bool {

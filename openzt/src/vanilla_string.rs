@@ -132,6 +132,47 @@ pub(crate) fn assign(string: u32, source: u32) -> u32 {
     string
 }
 
+/// `resize(new_size, fill)` (`0x0044f13a`): shrinks by moving the terminator down to `begin + new_size`, or grows by
+/// reallocating (with the same `size + max(size, added) + 1` rule as [`append_range`]) and filling the added bytes
+/// with `fill`.
+pub(crate) fn resize(string: u32, new_size: u32, fill: u8) {
+    let [begin, end, capacity_end]: [u32; 3] = get_from_memory(string);
+    let size = end.wrapping_sub(begin);
+    if new_size <= size {
+        let new_end = begin.wrapping_add(new_size);
+        if new_end != end {
+            save_to_memory(new_end, get_from_memory::<u8>(end));
+            save_to_memory(string + 4, new_end);
+        }
+        return;
+    }
+    let added = new_size.wrapping_sub(size);
+    if added > u32::MAX - 1 || size > u32::MAX - 1 - added {
+        length_error();
+    }
+    let cap_minus_one = capacity_end.wrapping_sub(begin).wrapping_sub(1);
+    if new_size > cap_minus_one {
+        let new_len = size.max(added).wrapping_add(size);
+        if new_len > u32::MAX - 1 {
+            length_error();
+        }
+        let alloc_size = new_len.max(size).wrapping_add(1);
+        let buffer = if alloc_size == 0 { 0 } else { std_vectors::allocate(alloc_size) };
+        move_bytes(begin, buffer, size);
+        let new_end = buffer.wrapping_add(size);
+        save_to_memory(new_end, 0u8);
+        vanilla_pool::free(begin, capacity_end.wrapping_sub(begin));
+        save_to_memory(string, [buffer, new_end, buffer.wrapping_add(alloc_size)]);
+    }
+    let cur_end: u32 = get_from_memory(string + 4);
+    for i in 1..added {
+        save_to_memory(cur_end.wrapping_add(i), fill);
+    }
+    save_to_memory(cur_end.wrapping_add(added), 0u8);
+    save_to_memory(cur_end, fill);
+    save_to_memory(string + 4, cur_end.wrapping_add(added));
+}
+
 /// `std::string`'s buffer release (`0x004012ba`): hands the buffer of the `{begin, end, cap_end}` object at `string` back to
 /// vanilla's allocator, sized `cap_end - begin`. The three words are left as they were. Any vanilla vector of plain
 /// elements frees its buffer the same way.

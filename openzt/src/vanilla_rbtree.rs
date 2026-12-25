@@ -1053,18 +1053,25 @@ pub fn rb_map_erase(container: u32, key: u32) {
     rb_erase_key(container, key, MAP_NODE_SIZE);
 }
 
-/// Unlinks and frees a single node from a `map<string, u32>` (`0x20`-byte nodes) at `container`.
-/// Calls `destroy_key(node + 0x10)` on the unlinked node before returning it to `PoolAlloc`, and
-/// decrements the map's size word.
-pub fn rb_string_map_erase_node(container: u32, node: u32, destroy_key: &dyn Fn(u32)) {
+/// Unlinks and frees a single node from a `map<string, V>` with `node_size`-byte nodes at `container`.
+/// Calls `destroy_node(node)` on the unlinked node (to release its value and key string) before
+/// returning it to `PoolAlloc`, and decrements the map's size word.
+pub fn rb_string_map_erase_node_sized(container: u32, node: u32, node_size: u32, destroy_node: &dyn Fn(u32)) {
     let head: u32 = get_from_memory(container);
     if node == 0 || node == head {
         return;
     }
     let freed = rb_rebalance_for_erase(node, head);
-    destroy_key(freed + 0x10);
-    free_node(freed, STRING_MAP_NODE_SIZE);
+    destroy_node(freed);
+    free_node(freed, node_size);
     save_to_memory(container + 0x4, get_from_memory::<u32>(container + 0x4).saturating_sub(1));
+}
+
+/// Unlinks and frees a single node from a `map<string, u32>` (`0x20`-byte nodes) at `container`.
+/// Calls `destroy_key(node + 0x10)` on the unlinked node before returning it to `PoolAlloc`, and
+/// decrements the map's size word.
+pub fn rb_string_map_erase_node(container: u32, node: u32, destroy_key: &dyn Fn(u32)) {
+    rb_string_map_erase_node_sized(container, node, STRING_MAP_NODE_SIZE, &|freed| destroy_key(freed + 0x10));
 }
 
 /// Clears a `map<string, u32>` (`0x20`-byte nodes) at `container`, invoking `destroy_node(node)`

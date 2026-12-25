@@ -32,7 +32,6 @@ use openzt_detour::generated::{
     bfmap::TILE_TO_WORLD,
     bfuimgr::{CONFIGURE_AND_SHOW_DIALOG, CONFIRM_DIALOG_1, DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     bfworldmgr::UNLOCK_ENTITY,
-    standalone::ATOI,
     uielement::CLICK,
     ztui_scenario::{GRAY_OUT_ELEMENT, HIDE_ELEMENT},
     zoostatus::INCREASE_DONATIONS,
@@ -359,7 +358,7 @@ unsafe fn trigger02_keys(this: u32, completing: bool) {
     let count = keys.end().wrapping_sub(keys.begin()) >> 2;
     for index in 0..count {
         let key = get_from_memory::<u32>(keys.begin() + index * 4);
-        let id = unsafe { ATOI.hooked()(key as *const i8) };
+        let id = crate::std_containers::c_atol(key as *const i8);
         let mut value = 0u32;
         let found = crate::bfconfigfile::get_string(config, section.as_ptr() as u32, key, &raw mut value as u32);
         if !found || value == 0 {

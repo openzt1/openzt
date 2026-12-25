@@ -37,6 +37,7 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     msvc_std::{DISTANCE_TREE_ITER_0X4018F7, DISTANCE_TREE_ITER_THUNK_0X42790D},
+    msvc_std_map_string_word::INSERT_0X40ACB3 as MAP_STRING_WORD_INSERT,
     msvc_std_mapint_float::{OPERATOR_INDEX as INT_MAP_INDEX, TREE as INT_FLOAT_MAP_CTOR},
     msvc_std_mapint_habitatsuitability::{
         OPERATOR_ASSIGN as SUITABILITY_MAP_ASSIGN, OPERATOR_INDEX as SUITABILITY_MAP_INDEX, TREE as SUITABILITY_MAP_CTOR,
@@ -61,8 +62,10 @@ use crate::{
     vanilla_pool,
     vanilla_rbtree::{
         rb_increment, rb_int_map_find_or_insert, rb_int_map_insert, rb_int_map_insert_words, rb_map_copy_tree, rb_map_insert_words,
-        rb_string_map_find, rb_string_map_lower_bound, rb_tree_clear, rb_tree_destroy, MAP_NODE_SIZE, SET_NODE_SIZE,
+        rb_string_map_find, rb_string_map_find_or_insert_with, rb_string_map_lower_bound, rb_tree_clear, rb_tree_destroy, MAP_NODE_SIZE,
+        SET_NODE_SIZE, STRING_MAP_NODE_SIZE, STRING_MAP_VALUE,
     },
+    vanilla_string,
 };
 
 pub(crate) const TREE20_NODE_SIZE: u32 = SET_NODE_SIZE;
@@ -109,6 +112,26 @@ pub(crate) fn string_map_lower_bound(container: u32, key_string: u32) -> u32 {
         unsafe { std::slice::from_raw_parts(begin as *const u8, (end - begin) as usize) }
     };
     rb_string_map_lower_bound(container, bytes)
+}
+
+/// `map<string, u32>::insert(pair<string, u32>)` (`0x0040acb3`): inserts a copy of the `{string, u32}` pair at `pair`
+/// if its key is not yet in the `0x20`-byte-node tree at `container`, writes `{node, inserted_byte}` into `out`, and
+/// returns `out`.
+pub(crate) fn string_word_map_insert(container: u32, out: u32, pair: u32) -> u32 {
+    let begin: u32 = get_from_memory(pair);
+    let end: u32 = get_from_memory(pair + 4);
+    let bytes: &[u8] = if begin == 0 || end <= begin {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(begin as *const u8, (end - begin) as usize) }
+    };
+    let (node, inserted) = rb_string_map_find_or_insert_with(container, bytes, STRING_MAP_NODE_SIZE, |node| {
+        vanilla_string::construct_copy(node + 0x10, pair);
+        save_to_memory(node + STRING_MAP_VALUE, get_from_memory::<u32>(pair + 0x0c));
+    });
+    save_to_memory(out, node);
+    save_to_memory(out + 4, u8::from(inserted));
+    out
 }
 
 /// `std::distance(first, last, n)` over red-black tree iterators (`0x004018f7`, thunk `0x0042790d`): adds the number
@@ -256,6 +279,11 @@ mod detours {
     unsafe extern "thiscall" fn string_map_lower_bound_detour(this: *const c_void, result: *mut u32, key: *const u8) -> *mut u32 {
         save_to_memory(result as u32, string_map_lower_bound(this as u32, key as u32));
         result
+    }
+
+    #[detour(MAP_STRING_WORD_INSERT)]
+    unsafe extern "thiscall" fn map_string_word_insert_detour(this: *const u32, out: *const u32, pair: *const u8) -> *const u32 {
+        string_word_map_insert(this as u32, out as u32, pair as u32) as *const u32
     }
 
     #[detour(DISTANCE_TREE_ITER_0X4018F7)]
