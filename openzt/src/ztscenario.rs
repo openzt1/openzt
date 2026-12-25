@@ -11,6 +11,7 @@
 pub(crate) mod display;
 pub(crate) mod eval;
 pub(crate) mod goals;
+pub(crate) mod keys;
 pub(crate) mod manager;
 pub(crate) mod state;
 pub(crate) mod triggers;
@@ -189,6 +190,7 @@ pub fn init() {
     goals::init();
     state::init();
     triggers::init();
+    keys::init();
     manager::init();
     ztscenariomgr::init();
     display::init();
@@ -198,6 +200,8 @@ pub fn init() {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
-        super::scenario_goal_detours::detour_status()
+        let mut status = super::scenario_goal_detours::detour_status();
+        status.extend(super::keys::live_support::detour_status());
+        status
     }
 }

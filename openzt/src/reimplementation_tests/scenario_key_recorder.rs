@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 
 use std::ffi::c_void;
 
-use openzt_detour::generated::standalone::{S_GET_KEY, S_SET_KEY};
+use openzt_detour::generated::standalone::S_SET_KEY;
 use openzt_detour_macro::detour_mod;
 
 use crate::vanilla_string::object_bytes;
@@ -30,18 +30,19 @@ pub fn end_capture() -> Vec<String> {
     RECORDED.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
+/// Called by [`crate::ztscenario::keys::s_get_key`]: when a capture window is open, records the read and returns the
+/// configured value instead of touching `zoo.ini`.
+pub(crate) fn intercept_get_key(key: u32) -> Option<i32> {
+    if ACTIVE.with(|a| a.get()) {
+        RECORDED.with(|r| r.borrow_mut().push(format!("get {}", String::from_utf8_lossy(&object_bytes(key)))));
+        return Some(GET_RESULT.with(|g| g.get()));
+    }
+    None
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
-
-    #[detour(S_GET_KEY)]
-    unsafe extern "cdecl" fn s_get_key(key: *const c_void) -> i32 {
-        if ACTIVE.with(|a| a.get()) {
-            RECORDED.with(|r| r.borrow_mut().push(format!("get {}", String::from_utf8_lossy(&object_bytes(key as u32)))));
-            return GET_RESULT.with(|g| g.get());
-        }
-        unsafe { S_GET_KEY_DETOUR.call(key) }
-    }
 
     #[detour(S_SET_KEY)]
     unsafe extern "cdecl" fn s_set_key(key: *const c_void, value: i32) {

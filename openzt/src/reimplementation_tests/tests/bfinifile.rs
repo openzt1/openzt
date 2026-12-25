@@ -408,3 +408,39 @@ pub(crate) fn run_bfinifile_file_name_test(failure_log: &mut Option<std::fs::Fil
     }
     finish_test("BFINIFILE_FILE_NAME", failures, failure_log)
 }
+
+/// Live real-vs-port test for `sGetKey` (`0x004cab6a`).
+pub(crate) fn run_ztscenario_s_get_key_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::ffi::c_void;
+
+    use openzt_detour::generated::standalone::S_GET_KEY;
+
+    use crate::reimplementation_tests::harness::with_ports_off;
+    use crate::vanilla_string::VanillaString;
+
+    let mut failures = Vec::new();
+    {
+        let mut path = RedirectedPath::new();
+        path.point_at(
+            "scenario_keys",
+            "[scenario]\r\nkey_zero=0\r\nkey_one=1\r\nkey_two=2\r\nkey_neg=-5\r\nkey_bad=notanumber\r\n",
+        );
+
+        let keys: [&[u8]; 7] = [b"", b"key_zero", b"key_one", b"key_two", b"key_neg", b"key_bad", b"key_missing"];
+        for key_bytes in keys {
+            let key_label = String::from_utf8_lossy(key_bytes);
+            each_pole(&mut failures, &format!("sGetKey({key_label:?})"), |pole| {
+                let key = VanillaString::from_bytes(key_bytes);
+                let ptr = key.as_ptr() as *const c_void;
+                match pole {
+                    Pole::Vanilla => with_ports_off(&["bfinifile", "std_containers", "ztscenario::keys"], || unsafe {
+                        S_GET_KEY.vanilla()(ptr)
+                    }),
+                    Pole::Port => crate::ztscenario::keys::s_get_key(ptr as u32),
+                    Pole::Hooked => unsafe { S_GET_KEY.hooked()(ptr) },
+                }
+            });
+        }
+    }
+    finish_test("ZTSCENARIO_S_GET_KEY_LIVE", failures, failure_log)
+}

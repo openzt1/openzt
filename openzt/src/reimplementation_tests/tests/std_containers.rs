@@ -721,3 +721,119 @@ pub(crate) fn run_std_containers_live_test(failure_log: &mut Option<std::fs::Fil
     }
     finish_test(test_name, failures, failure_log)
 }
+
+/// Live real-vs-port test for `list<ZTBuildingUpgrade>`'s `insert` (`0x005902e7`), `erase` (`0x00594f83`),
+/// and destructor (`0x005b0e55`).
+pub(crate) fn run_std_containers_upgrade_list_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        msvc_std_list_ztbuildingupgrade::{ERASE_ZTBUILDING_UPGRADE, INSERT_ZTBUILDING_UPGRADE},
+        msvc_std_listbasic_string::DESTRUCTOR_0X5B0E55,
+    };
+    use crate::reimplementation_tests::harness::with_ports_off;
+    use crate::vanilla_string::VanillaString;
+
+    let test_name = "STD_CONTAINERS_UPGRADE_LIST_LIVE";
+    let mut failures = Vec::new();
+
+    let dump_upgrades = |slot: u32| -> Vec<(Vec<u8>, i32, i32, i32, i32)> {
+        let sentinel: u32 = get_from_memory(slot);
+        vanilla_list::NodeList::sized(sentinel, UPGRADE_NODE_SIZE)
+            .nodes()
+            .map(|node| {
+                let payload = node + 8;
+                (
+                    vanilla_string::object_bytes(payload),
+                    get_from_memory(payload + 0x0c),
+                    get_from_memory(payload + 0x10),
+                    get_from_memory(payload + 0x14),
+                    get_from_memory(payload + 0x18),
+                )
+            })
+            .collect()
+    };
+
+    let run_pole = |pole: Pole| {
+        let mut slot = 0u32;
+        let slot_ptr = &mut slot as *mut u32 as u32;
+        vanilla_list::construct(slot_ptr, UPGRADE_NODE_SIZE);
+        let sentinel: u32 = get_from_memory(slot_ptr);
+
+        let samples: [(&[u8], i32, i32, i32, i32); 3] = [
+            (b"short", 10, 250, 5, 3),
+            (b"", 20, 100, -1, 0),
+            (b"icons/long_upgrade_icon_path_name", 30, 500, 12, 8),
+        ];
+
+        let mut inserted_nodes = Vec::new();
+        for (idx, &(name, id, upkeep, adult, child)) in samples.iter().enumerate() {
+            let s = VanillaString::from_bytes(name);
+            let words = [
+                get_from_memory::<u32>(s.as_ptr() as u32),
+                get_from_memory::<u32>(s.as_ptr() as u32 + 4),
+                get_from_memory::<u32>(s.as_ptr() as u32 + 8),
+                id as u32,
+                upkeep as u32,
+                adult as u32,
+                child as u32,
+            ];
+            let pos = if idx == 1 { inserted_nodes[0] } else { sentinel };
+            let mut out_node = 0i32;
+            match pole {
+                Pole::Vanilla => with_ports_off(&["std_containers"], || unsafe {
+                    INSERT_ZTBUILDING_UPGRADE.vanilla()(&mut out_node as *mut i32, pos as i32, words.as_ptr());
+                }),
+                Pole::Port => {
+                    std_containers::upgrade_insert(&mut out_node as *mut i32 as u32, pos, words.as_ptr() as u32);
+                }
+                Pole::Hooked => unsafe {
+                    INSERT_ZTBUILDING_UPGRADE.hooked()(&mut out_node as *mut i32, pos as i32, words.as_ptr());
+                },
+            }
+            inserted_nodes.push(out_node as u32);
+        }
+        let after_inserts = dump_upgrades(slot_ptr);
+
+        let middle = inserted_nodes[0];
+        let expected_next: u32 = get_from_memory(middle);
+        let mut out_next = 0i32;
+        match pole {
+            Pole::Vanilla => with_ports_off(&["std_containers"], || unsafe {
+                ERASE_ZTBUILDING_UPGRADE.vanilla()(&mut out_next as *mut i32, middle as *const i32);
+            }),
+            Pole::Port => {
+                std_containers::upgrade_erase(&mut out_next as *mut i32 as u32, middle);
+            }
+            Pole::Hooked => unsafe {
+                ERASE_ZTBUILDING_UPGRADE.hooked()(&mut out_next as *mut i32, middle as *const i32);
+            },
+        }
+        let next_matched = out_next as u32 == expected_next;
+        let after_erase = dump_upgrades(slot_ptr);
+
+        match pole {
+            Pole::Vanilla => with_ports_off(&["std_containers"], || unsafe {
+                DESTRUCTOR_0X5B0E55.vanilla()(slot_ptr as *const u32);
+            }),
+            Pole::Port => std_containers::upgrade_destroy(slot_ptr),
+            Pole::Hooked => unsafe {
+                DESTRUCTOR_0X5B0E55.hooked()(slot_ptr as *const u32);
+            },
+        }
+        (after_inserts, next_matched, after_erase)
+    };
+
+    let vanilla = run_pole(Pole::Vanilla);
+    let port = run_pole(Pole::Port);
+    let hooked = run_pole(Pole::Hooked);
+    if vanilla != port {
+        failures.push(format!("port differs from vanilla: vanilla={vanilla:?} port={port:?}"));
+    }
+    if vanilla != hooked {
+        failures.push(format!("hooked differs from vanilla: vanilla={vanilla:?} hooked={hooked:?}"));
+    }
+    if !vanilla.1 {
+        failures.push("erase did not return the erased node's successor".to_string());
+    }
+
+    finish_test(test_name, failures, failure_log)
+}

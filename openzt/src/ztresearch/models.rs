@@ -201,14 +201,14 @@ impl ResearchEffects for LiveResearchEffects {
 
     fn set_building_upgrade(&mut self, program: &ZTResearchProgram, install: bool) -> bool {
         unsafe {
-            standalone::SET_BUILDING_UPGRADE.original()(
+            crate::ztscenerytype::set_building_upgrade(
                 program.target_id,
                 program.id,
-                program.entity_icon_ptr as *const i8,
+                program.entity_icon_ptr,
                 program.effect_param_0,
                 program.effect_param_1,
                 program.effect_param_2,
-                install as i8,
+                install,
             )
         }
     }

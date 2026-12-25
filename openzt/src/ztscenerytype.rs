@@ -95,9 +95,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use openzt_detour::generated::{
     bfentitytype::{CONSTRUCTOR as BASE_CONSTRUCTOR, IS_USER_TYPE, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_4 as POOL_DEALLOCATE_WORDS},
-    standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+    standalone::{OPERATOR_DELETE, OPERATOR_NEW, SET_BUILDING_UPGRADE},
     ztbuilding::CONSTRUCTOR as ZTBUILDING_CONSTRUCTOR,
+    ztbuildingupgrade::CONSTRUCTOR as ZTBUILDINGUPGRADE_CONSTRUCTOR,
     ztscenery::CONSTRUCTOR as ZTSCENERY_CONSTRUCTOR,
+    ztui_ncbuildinginfo::FORCE_UPDATE as NCBUILDINGINFO_FORCE_UPDATE,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -121,6 +123,10 @@ use crate::ztanimaltype::class_tag as animal_class_tag;
 pub(crate) const SCENERY_TAG_RVA: u32 = 0x0023_8670;
 /// `CAST_ZTBuilding`, the string object `ZTBuildingType::getClass` returns.
 pub(crate) const BUILDING_TAG_RVA: u32 = 0x0023_8680;
+/// `GLOBAL_ZTWorldMgr` pointer in `.data` (`0x00638040`).
+const GLOBAL_ZTWORLDMGR_RVA: u32 = 0x0023_8040;
+/// `BFWorldMgr::getType` vtable slot offset.
+const VTABLE_WORLDMGR_GET_TYPE: u32 = 0x0c;
 /// `"Member"`: the section of a type's animations file that `isZooGate` lists the keys of.
 const MEMBER_SECTION_RVA: u32 = 0x0023_904c;
 /// `"zoogate"`: the key that marks a type as a zoo gate.
@@ -465,6 +471,109 @@ pub(crate) unsafe fn get_upgrade(this: u32, index: i32) -> u32 {
     } else {
         node + UPGRADE_NODE_PAYLOAD
     }
+}
+
+/// `ZTBuildingUpgrade::ZTBuildingUpgrade` (`0x00590166`): initializes the 28-byte upgrade record (an 8-byte-capacity
+/// `std::string` at `+0x0`, populated from `icon_cstr` if non-null and non-empty, followed by `id`, `upkeep`,
+/// `adult_change`, and `child_change`) and returns `this`.
+pub(crate) fn construct_upgrade(this: u32, id: u32, icon_cstr: u32, upkeep: u32, adult_change: u32, child_change: i32) -> u32 {
+    vanilla_string::construct_default(this);
+    save_to_memory(this + 0x0c, id);
+    save_to_memory(this + 0x10, upkeep);
+    save_to_memory(this + 0x14, adult_change);
+    save_to_memory(this + 0x18, child_change);
+    if icon_cstr != 0 && get_from_memory::<u8>(icon_cstr) != 0 {
+        let len = c_string_bytes(icon_cstr).len() as u32;
+        vanilla_string::assign_range(this, icon_cstr, icon_cstr.wrapping_add(len));
+    }
+    this
+}
+
+/// `ZTBuildingType::addUpgrade` (`0x0058ff14`): appends a `ZTBuildingUpgrade` if `upgrade_id` is not already in the
+/// building type's upgrade list, stably sorts the list by ascending `upkeep` (`+0x10`), and refreshes the non-commerce
+/// building info panel.
+pub(crate) unsafe fn add_upgrade(this: u32, upgrade_id: i32, icon_cstr: u32, upkeep: i32, adult_change: i32, child_change: i32) {
+    let sentinel: u32 = get_from_memory(this + UPGRADES);
+    let mut found = false;
+    if sentinel != 0 {
+        for node in NodeList::sized(sentinel, UPGRADE_NODE_SIZE).nodes() {
+            if get_from_memory::<i32>(node + UPGRADE_NODE_PAYLOAD + 0x0c) == upgrade_id {
+                found = true;
+                break;
+            }
+        }
+    }
+    if !found && sentinel != 0 {
+        let mut tmp = [0u32; 7];
+        let tmp_ptr = tmp.as_mut_ptr() as u32;
+        construct_upgrade(tmp_ptr, upgrade_id as u32, icon_cstr, upkeep as u32, adult_change as u32, child_change);
+        let mut inserted_node = 0u32;
+        crate::std_containers::upgrade_insert(&mut inserted_node as *mut u32 as u32, sentinel, tmp_ptr);
+        vanilla_string::free_buffer(tmp_ptr);
+
+        let mut nodes: Vec<u32> = NodeList::sized(sentinel, UPGRADE_NODE_SIZE).nodes().collect();
+        if nodes.len() >= 2 {
+            nodes.sort_by_key(|&node| get_from_memory::<i32>(node + UPGRADE_NODE_PAYLOAD + 0x10));
+            let mut prev = sentinel;
+            for &node in &nodes {
+                save_to_memory(prev, node);
+                save_to_memory(node + 4, prev);
+                prev = node;
+            }
+            save_to_memory(prev, sentinel);
+            save_to_memory(sentinel + 4, prev);
+        }
+    }
+    unsafe { NCBUILDINGINFO_FORCE_UPDATE.original()() };
+}
+
+/// `ZTBuildingType::removeUpgrade` (`0x0059012d`): removes the first upgrade whose `id` matches `upgrade_id`.
+pub(crate) fn remove_upgrade(this: u32, upgrade_id: u32) {
+    let sentinel: u32 = get_from_memory(this + UPGRADES);
+    if sentinel == 0 {
+        return;
+    }
+    for node in NodeList::sized(sentinel, UPGRADE_NODE_SIZE).nodes() {
+        if get_from_memory::<u32>(node + UPGRADE_NODE_PAYLOAD + 0x0c) == upgrade_id {
+            let mut next = 0u32;
+            crate::std_containers::upgrade_erase(&mut next as *mut u32 as u32, node);
+            return;
+        }
+    }
+}
+
+/// `setBuildingUpgrade` (`0x0058feb7`): looks up `target_id` via `GLOBAL_ZTWorldMgr->getType`, verifies it casts to
+/// `CAST_ZTBuilding`, and calls `addUpgrade` (`install != 0`) or `removeUpgrade` (`install == 0`).
+pub(crate) unsafe fn set_building_upgrade(
+    target_id: i32,
+    upgrade_id: i32,
+    icon_cstr: u32,
+    upkeep: i32,
+    adult_change: i32,
+    child_change: i32,
+    install: bool,
+) -> bool {
+    let base = get_module_base("zoo.exe") as u32;
+    let world_mgr: u32 = get_from_memory(base + GLOBAL_ZTWORLDMGR_RVA);
+    if world_mgr == 0 {
+        return false;
+    }
+    let get_type: unsafe extern "thiscall" fn(*const u32, i32) -> u32 = unsafe { virtual_method(world_mgr, VTABLE_WORLDMGR_GET_TYPE) };
+    let entity_type = unsafe { get_type(world_mgr as *const u32, target_id) };
+    if entity_type == 0 {
+        return false;
+    }
+    let is_cast_class: unsafe extern "thiscall" fn(*const u32, *const u32) -> u8 =
+        unsafe { virtual_method(entity_type, VTABLE_IS_CAST_CLASS) };
+    if unsafe { is_cast_class(entity_type as *const u32, (base + BUILDING_TAG_RVA) as *const u32) } == 0 {
+        return false;
+    }
+    if install {
+        unsafe { add_upgrade(entity_type, upgrade_id, icon_cstr, upkeep, adult_change, child_change) };
+    } else {
+        remove_upgrade(entity_type, upgrade_id as u32);
+    }
+    true
 }
 
 /// `ZTBuildingType::getSlotLoc` (`0x5ad2f1`): the slot's position written to `out`, which is returned.
@@ -1074,16 +1183,58 @@ mod slot_detours {
     }
 }
 
-/// `ZTBuildingType::getUpgrade`. `addUpgrade`/`removeUpgrade` stay vanilla: they allocate list nodes from the `0x24`-byte pool
-/// bucket, sort the list and refresh the building info UI.
+/// `ZTBuildingType`'s upgrade methods (`getUpgrade`, `addUpgrade`, `removeUpgrade`), `ZTBuildingUpgrade`'s constructor,
+/// and `setBuildingUpgrade`.
 #[detour_mod]
 mod upgrade_detours {
     use super::*;
-    use openzt_detour::generated::ztbuildingtype::GET_UPGRADE;
+    use openzt_detour::generated::ztbuildingtype::{ADD_UPGRADE, GET_UPGRADE, REMOVE_UPGRADE};
 
     #[detour(GET_UPGRADE)]
     unsafe extern "thiscall" fn get_upgrade_detour(this: *const u32, index: i32) -> *const u32 {
         unsafe { get_upgrade(this as u32, index) as *const u32 }
+    }
+
+    #[detour(ZTBUILDINGUPGRADE_CONSTRUCTOR)]
+    unsafe extern "thiscall" fn construct_upgrade_detour(
+        this: *const u32,
+        id: *const u32,
+        icon_cstr: *const u32,
+        upkeep: *const u32,
+        adult_change: u32,
+        child_change: i32,
+    ) -> *const u32 {
+        construct_upgrade(this as u32, id as u32, icon_cstr as u32, upkeep as u32, adult_change, child_change) as *const u32
+    }
+
+    #[detour(ADD_UPGRADE)]
+    unsafe extern "thiscall" fn add_upgrade_detour(
+        this: *const u32,
+        upgrade_id: i32,
+        icon_cstr: *const i8,
+        upkeep: i32,
+        adult_change: i32,
+        child_change: i32,
+    ) {
+        unsafe { add_upgrade(this as u32, upgrade_id, icon_cstr as u32, upkeep, adult_change, child_change) }
+    }
+
+    #[detour(REMOVE_UPGRADE)]
+    unsafe extern "thiscall" fn remove_upgrade_detour(this: *const u32, upgrade_id: *const i32) {
+        remove_upgrade(this as u32, upgrade_id as u32)
+    }
+
+    #[detour(SET_BUILDING_UPGRADE)]
+    unsafe extern "cdecl" fn set_building_upgrade_detour(
+        target_id: i32,
+        upgrade_id: i32,
+        icon_cstr: *const i8,
+        upkeep: i32,
+        adult_change: i32,
+        child_change: i32,
+        install: i8,
+    ) -> bool {
+        unsafe { set_building_upgrade(target_id, upgrade_id, icon_cstr as u32, upkeep, adult_change, child_change, install != 0) }
     }
 
     /// Real vanilla body for the live battery's "real" pole, valid in every profile.

@@ -57,6 +57,10 @@ const SHOW_END_NAME_MAPS_RVA: u32 = 0x0024_63f8;
 const SHOW_END_SOUND_MAP_RVA: u32 = 0x0024_6420;
 const SHOW_END_DEFAULT_ATTENUATION: u32 = 0x1f4;
 const SHOW_END_MAP_STRIDE: u32 = 0xc;
+const TRICK_SOUND_INIT_FLAG_RVA: u32 = 0x0024_ec44;
+const TRICK_SOUND_SOUND_MAP_RVA: u32 = 0x0024_eb78;
+const TRICK_SOUND_ATTEN_MAPS_RVA: u32 = 0x0024_eb88;
+const TRICK_SOUND_NAME_MAPS_RVA: u32 = 0x0024_ebb0;
 const ZTSHOWMGR_MIN_APPLAUSE_RATING_OFFSET: u32 = 0x14;
 const BFENTITY_POS_OFFSET: u32 = 0xb4;
 
@@ -524,9 +528,72 @@ pub unsafe fn play_show_sound(show_id: u32, param_2: u16, sound_type_raw: *const
     let idx = (lcg_next() as usize) % matching.len();
     let chosen = matching[idx];
     if matches!(sound_type, 0x272a | 0x272c | 0x272d) {
-        unsafe { PLAY_TRICK_SOUND.hooked()(chosen as *const u32, sound_type, total_guests) };
+        unsafe { play_trick_sound(chosen, sound_type, total_guests) };
     } else {
         unsafe { play_show_end_sound(chosen, sound_type, total_guests, param_2 as u32) };
+    }
+}
+
+/// Ports `playTrickSound` (`0x005a7601`).
+///
+/// Lazily populates the three guest-count tiers of `map<u16, std::string>` (`0x64ebb0`) and
+/// `map<u16, u32>` (`0x64eb88`) for keys `0x272a` (boo), `0x272c` (applause, tiered by guest
+/// count), and `0x272d` (ovation), then loads and plays the cached `SNDSound` (`0x64eb78`) at
+/// `building + 0xb4`.
+pub unsafe fn play_trick_sound(building: u32, sound_type: u16, total_guests: i32) {
+    let base = zoo_base();
+    if get_from_memory::<u8>(base + TRICK_SOUND_INIT_FLAG_RVA) == 0 {
+        save_to_memory(base + TRICK_SOUND_INIT_FLAG_RVA, 1u8);
+        let name_maps = base + TRICK_SOUND_NAME_MAPS_RVA;
+        let atten_maps = base + TRICK_SOUND_ATTEN_MAPS_RVA;
+        set_show_end_entry(name_maps, atten_maps, 0x272a, b"sounds/boo.wav");
+        set_show_end_entry(name_maps, atten_maps, 0x272c, b"sounds/applsvs.wav");
+        set_show_end_entry(name_maps + SHOW_END_MAP_STRIDE, atten_maps + SHOW_END_MAP_STRIDE, 0x272c, b"sounds/applssm.wav");
+        set_show_end_entry(name_maps + 2 * SHOW_END_MAP_STRIDE, atten_maps + 2 * SHOW_END_MAP_STRIDE, 0x272c, b"sounds/applsmd.wav");
+        set_show_end_entry(name_maps, atten_maps, 0x272d, b"sounds/ovat.wav");
+    }
+
+    if total_guests == 0 {
+        return;
+    }
+
+    let tier: u32 = if sound_type == 0x272c {
+        if total_guests >= 50 {
+            2
+        } else if total_guests >= 30 {
+            1
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+
+    let name_node = rb_u16_map_find_or_insert_string(base + TRICK_SOUND_NAME_MAPS_RVA + tier * SHOW_END_MAP_STRIDE, sound_type);
+    let atten_node = rb_u16_map_find_or_insert_u32(base + TRICK_SOUND_ATTEN_MAPS_RVA + tier * SHOW_END_MAP_STRIDE, sound_type);
+    let attenuation: i32 = get_from_memory::<u32>(atten_node + 0x14) as i32;
+    let snd_mgr: u32 = get_from_memory(base + GLOBAL_DX8SNDMGR_RVA);
+
+    let sound_map = base + TRICK_SOUND_SOUND_MAP_RVA;
+    let sound_node = rb_u16_map_find_or_insert_u32(sound_map, sound_type);
+    if get_from_memory::<u32>(sound_node + 0x14) == 0 {
+        let sound_ptr = unsafe { OPERATOR_NEW.original()(8) } as u32;
+        if sound_ptr != 0 {
+            sndsound::construct(sound_ptr);
+        }
+        save_to_memory(sound_node + 0x14, sound_ptr);
+    }
+
+    let sound_ptr: u32 = get_from_memory(sound_node + 0x14);
+    if sound_ptr != 0 {
+        let name_cstr = get_from_memory::<u32>(name_node + 0x14) as *const i8;
+        Sound(sound_ptr).attempt(snd_mgr, name_cstr);
+    }
+
+    let sound_ptr: u32 = get_from_memory(sound_node + 0x14);
+    if sound_ptr != 0 && Sound(sound_ptr).valid() {
+        Sound(sound_ptr).set_base_attenuation(attenuation);
+        Sound(sound_ptr).play(building.wrapping_add(BFENTITY_POS_OFFSET));
     }
 }
 
@@ -753,6 +820,11 @@ mod detours {
         unsafe { play_show_end_sound(building as u32, sound_type, total_guests, show_rating) }
     }
 
+    #[detour(PLAY_TRICK_SOUND)]
+    unsafe extern "cdecl" fn detour_play_trick_sound(building: *const u32, sound_type: u16, total_guests: i32) {
+        unsafe { play_trick_sound(building as u32, sound_type, total_guests) }
+    }
+
     #[cfg(feature = "reimplementation-tests")]
     pub(super) fn detour_status() -> Vec<(&'static str, bool)> {
         vec![
@@ -781,6 +853,7 @@ mod detours {
             ("ZTWorldMgr::findNearestUnseenStartingShow", FIND_NEAREST_UNSEEN_STARTING_SHOW_DETOUR.is_enabled()),
             ("ZTWorldMgr::playShowSound", PLAY_SHOW_SOUND_DETOUR.is_enabled()),
             ("playShowEndSound", PLAY_SHOW_END_SOUND_DETOUR.is_enabled()),
+            ("playTrickSound", PLAY_TRICK_SOUND_DETOUR.is_enabled()),
         ]
     }
 }

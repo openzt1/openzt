@@ -34,7 +34,11 @@ use openzt_detour::generated::{
     standalone::{ATOI, ATOL},
     msvc_std_list24::LIST24_CTOR,
     msvc_std_list_ivec3::INSERT_IVEC3 as LIST_PATH_STEP_INSERT,
-    msvc_std_list_ztbuildingupgrade::LIST_ZTBUILDING_UPGRADE as LIST_UPGRADE_CTOR,
+    msvc_std_list_ztbuildingupgrade::{
+        ERASE_ZTBUILDING_UPGRADE as LIST_UPGRADE_ERASE, INSERT_ZTBUILDING_UPGRADE as LIST_UPGRADE_INSERT,
+        LIST_ZTBUILDING_UPGRADE as LIST_UPGRADE_CTOR,
+    },
+    msvc_std_listbasic_string::DESTRUCTOR_0X5B0E55 as LIST_UPGRADE_DTOR,
     msvc_std_listuint::{
         ERASE as LIST_WORD_ERASE, INSERT as LIST_WORD_INSERT, INSERT_RANGE as LIST_WORD_INSERT_RANGE, LIST as LIST_WORD_DTOR,
         LIST_UINT_CTOR as LIST_WORD_CTOR,
@@ -97,6 +101,60 @@ pub(crate) fn construct_pair(pair: u32, first: u32, second: u32) -> u32 {
     save_to_memory(pair, get_from_memory::<u32>(first));
     save_to_memory(pair + 4, get_from_memory::<u32>(second));
     pair
+}
+
+/// `list<ZTBuildingUpgrade>::insert(result, position, value)` (`0x005902e7`): allocates a 40-byte node from vanilla's
+/// pool freelist, copy-constructs the `ZTBuildingUpgrade` payload (name string + four words) into `node + 8`, links
+/// `node` before `position`, writes `node` to `*result`, and returns `node`.
+pub(crate) fn upgrade_insert(result: u32, position: u32, value: u32) -> u32 {
+    let node = vanilla_pool::allocate_small(UPGRADE_NODE_SIZE);
+    let payload = node + 8;
+    save_to_memory(payload, 0u32);
+    save_to_memory(payload + 4, 0u32);
+    save_to_memory(payload + 8, 0u32);
+    let name_begin: u32 = get_from_memory(value);
+    let name_end: u32 = get_from_memory(value + 4);
+    vanilla_string::construct_range(payload, name_begin, name_end);
+    for word in 3..7 {
+        save_to_memory(payload + word * 4, get_from_memory::<u32>(value + word * 4));
+    }
+    let previous: u32 = get_from_memory(position + 4);
+    save_to_memory(node, position);
+    save_to_memory(node + 4, previous);
+    save_to_memory(previous, node);
+    save_to_memory(position + 4, node);
+    save_to_memory(result, node);
+    node
+}
+
+/// `list<ZTBuildingUpgrade>::erase(result, node)` (`0x00594f83`): unlinks `node`, releases its name string buffer,
+/// returns `node` to the 40-byte freelist, writes the successor to `*result`, and returns the successor.
+pub(crate) fn upgrade_erase(result: u32, node: u32) -> u32 {
+    let next: u32 = get_from_memory(node);
+    let previous: u32 = get_from_memory(node + 4);
+    save_to_memory(previous, next);
+    save_to_memory(next + 4, previous);
+    vanilla_string::free_buffer(node + 8);
+    vanilla_list::NodeList::sized(0, UPGRADE_NODE_SIZE).free_node(node);
+    save_to_memory(result, next);
+    next
+}
+
+/// `list<ZTBuildingUpgrade>::~list()` (`0x005b0e55`): releases every element's name string and returns every node and
+/// the sentinel to the 40-byte freelist, leaving the list's sentinel pointer field untouched.
+pub(crate) fn upgrade_destroy(list_slot: u32) {
+    let sentinel: u32 = get_from_memory(list_slot);
+    if sentinel == 0 {
+        return;
+    }
+    let list = vanilla_list::NodeList::sized(sentinel, UPGRADE_NODE_SIZE);
+    for node in list.nodes() {
+        vanilla_string::free_buffer(node + 8);
+        list.free_node(node);
+    }
+    save_to_memory(sentinel, sentinel);
+    save_to_memory(sentinel + 4, sentinel);
+    list.free_node(sentinel);
 }
 
 /// MSVC CRT `atol` (`0x00405199`) and `atoi` (`0x00405218`): skips C-locale whitespace (`0x09..=0x0d` and `0x20`),
@@ -295,6 +353,21 @@ mod detours {
     unsafe extern "thiscall" fn list_upgrade_ctor_detour(this: *const u32, _allocator: *const c_void) -> *const u32 {
         vanilla_list::construct(this as u32, UPGRADE_NODE_SIZE);
         this
+    }
+
+    #[detour(LIST_UPGRADE_INSERT)]
+    unsafe extern "stdcall" fn list_upgrade_insert_detour(result: *const i32, position: i32, value: *const u32) {
+        upgrade_insert(result as u32, position as u32, value as u32);
+    }
+
+    #[detour(LIST_UPGRADE_ERASE)]
+    unsafe extern "stdcall" fn list_upgrade_erase_detour(result: *const i32, node: *const i32) {
+        upgrade_erase(result as u32, node as u32);
+    }
+
+    #[detour(LIST_UPGRADE_DTOR)]
+    unsafe extern "thiscall" fn list_upgrade_dtor_detour(this: *const u32) {
+        upgrade_destroy(this as u32);
     }
 }
 

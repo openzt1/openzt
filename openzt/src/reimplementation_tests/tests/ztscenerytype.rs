@@ -287,8 +287,8 @@ pub(crate) fn run_ztscenerytype_detours_enabled_test(failure_log: &mut Option<st
         failures.push("ztscenerytype::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 36 {
-        failures.push(format!("expected 36 detours, found {}", status.len()));
+    if status.len() != 40 {
+        failures.push(format!("expected 40 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -1122,5 +1122,171 @@ pub(crate) fn run_ztscenerytype_live_upgrades_test(failure_log: &mut Option<std:
         failure_log,
         &format!("{test_name} coverage: building types={building_types} with upgrades={types_with_upgrades} node answers={hits}"),
     );
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Live real-vs-port test for `ZTBuildingUpgrade::ZTBuildingUpgrade` (`0x00590166`),
+/// `ZTBuildingType::addUpgrade` (`0x0058ff14`), `ZTBuildingType::removeUpgrade` (`0x0059012d`),
+/// and `setBuildingUpgrade` (`0x0058feb7`).
+pub(crate) fn run_ztscenerytype_upgrades_mutation_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        standalone::SET_BUILDING_UPGRADE,
+        ztbuildingtype::{ADD_UPGRADE, REMOVE_UPGRADE},
+        ztbuildingupgrade::CONSTRUCTOR as UPGRADE_CTOR,
+    };
+
+    use crate::reimplementation_tests::harness::with_ports_off;
+    use crate::vanilla_list::{self, NodeList, UPGRADE_NODE_SIZE};
+    use crate::vanilla_string;
+
+    const PORTS: &[&str] = &["std_containers", "ztscenerytype"];
+    let test_name = "ZTSCENERYTYPE_UPGRADES_MUTATION_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+
+    let dump_list = |btype: u32| -> Vec<(Vec<u8>, i32, i32, i32, i32)> {
+        let sentinel: u32 = get_from_memory(btype + UPGRADES);
+        NodeList::sized(sentinel, UPGRADE_NODE_SIZE)
+            .nodes()
+            .map(|node| {
+                let payload = node + UPGRADE_NODE_PAYLOAD;
+                (
+                    vanilla_string::object_bytes(payload),
+                    get_from_memory(payload + 0x0c),
+                    get_from_memory(payload + 0x10),
+                    get_from_memory(payload + 0x14),
+                    get_from_memory(payload + 0x18),
+                )
+            })
+            .collect()
+    };
+
+    // 1. ZTBuildingUpgrade::ZTBuildingUpgrade (null, empty, short <= 7, long > 7).
+    let icon_cases: [(&str, Option<&[u8]>); 4] = [
+        ("null", None),
+        ("empty", Some(b"\0")),
+        ("short", Some(b"ico\0")),
+        ("long", Some(b"icons/upgrade_restaurant_tier2\0")),
+    ];
+    for (label, icon) in icon_cases {
+        let icon_ptr = icon.map_or(std::ptr::null::<u32>(), |b| b.as_ptr() as *const u32);
+        let run_ctor = |use_port: bool| {
+            let mut buf = [0xAAu32; 7];
+            let ptr = buf.as_mut_ptr() as *const u32;
+            let ret = if use_port {
+                unsafe { UPGRADE_CTOR.hooked()(ptr, 42 as *const u32, icon_ptr, 150 as *const u32, 7, -3) }
+            } else {
+                with_ports_off(PORTS, || unsafe {
+                    UPGRADE_CTOR.vanilla()(ptr, 42 as *const u32, icon_ptr, 150 as *const u32, 7, -3)
+                })
+            };
+            let ret_ok = ret == ptr;
+            let text = vanilla_string::object_bytes(ptr as u32);
+            let tail = [buf[3], buf[4], buf[5], buf[6]];
+            vanilla_string::free_buffer(ptr as u32);
+            (ret_ok, text, tail)
+        };
+        let real = run_ctor(false);
+        let port = run_ctor(true);
+        expect(&mut failures, &format!("ZTBuildingUpgrade::ctor({label})"), port, real);
+    }
+
+    // 2. ZTBuildingType::addUpgrade (duplicate skip + stable sort by upkeep) and removeUpgrade.
+    let run_add_remove = |use_port: bool| {
+        let fake = TypeFixture::new(Kind::Building, 0);
+        let btype = fake.address();
+        vanilla_list::construct(btype + UPGRADES, UPGRADE_NODE_SIZE);
+
+        let entries: [(i32, &[u8], i32, i32, i32); 5] = [
+            (1, b"u1\0", 300, 10, 5),
+            (2, b"u2_long_icon_name\0", 100, 20, 10),
+            (3, b"u3\0", 200, 30, 15),
+            (4, b"u4\0", 100, 40, 20), // equal upkeep to id=2: must stay after id=2
+            (2, b"dup\0", 50, 99, 99), // duplicate id=2: must be ignored
+        ];
+        for (id, icon, upkeep, adult, child) in entries {
+            if use_port {
+                unsafe { ADD_UPGRADE.hooked()(btype as *const u32, id, icon.as_ptr() as *const i8, upkeep, adult, child) };
+            } else {
+                with_ports_off(PORTS, || unsafe {
+                    ADD_UPGRADE.vanilla()(btype as *const u32, id, icon.as_ptr() as *const i8, upkeep, adult, child);
+                });
+            }
+        }
+        let after_adds = dump_list(btype);
+
+        for remove_id in [999i32, 3, 2] {
+            if use_port {
+                unsafe { REMOVE_UPGRADE.hooked()(btype as *const u32, remove_id as *const i32) };
+            } else {
+                with_ports_off(PORTS, || unsafe {
+                    REMOVE_UPGRADE.vanilla()(btype as *const u32, remove_id as *const i32);
+                });
+            }
+        }
+        let after_removes = dump_list(btype);
+
+        crate::std_containers::upgrade_destroy(btype + UPGRADES);
+        (after_adds, after_removes)
+    };
+
+    let real_ar = run_add_remove(false);
+    let port_ar = run_add_remove(true);
+    expect(&mut failures, "ZTBuildingType::addUpgrade/removeUpgrade", port_ar, real_ar);
+
+    // 3. setBuildingUpgrade: unknown id, non-building type, and a real live building type (restored afterwards).
+    let building_vtable = get_module_base("zoo.exe") as u32 + BUILDING_VTABLE_RVA;
+    let types = live_types();
+    let sample_building = types.iter().copied().find(|&t| get_from_memory::<u32>(t) == building_vtable);
+    let sample_other = types.iter().copied().find(|&t| get_from_memory::<u32>(t) != building_vtable);
+
+    let call_set = |use_port: bool, target_id: i32, upgrade_id: i32, icon: &[u8], upkeep: i32, install: bool| -> bool {
+        if use_port {
+            unsafe { SET_BUILDING_UPGRADE.hooked()(target_id, upgrade_id, icon.as_ptr() as *const i8, upkeep, 4, 2, install as i8) }
+        } else {
+            with_ports_off(PORTS, || unsafe {
+                SET_BUILDING_UPGRADE.vanilla()(target_id, upgrade_id, icon.as_ptr() as *const i8, upkeep, 4, 2, install as i8)
+            })
+        }
+    };
+
+    // Unknown target_id
+    expect(
+        &mut failures,
+        "setBuildingUpgrade(unknown)",
+        call_set(true, -999_999, 1, b"x\0", 10, true),
+        call_set(false, -999_999, 1, b"x\0", 10, true),
+    );
+
+    if let Some(other) = sample_other {
+        let other_id: i32 = get_from_memory(other + 0x9c);
+        expect(
+            &mut failures,
+            "setBuildingUpgrade(non-building)",
+            call_set(true, other_id, 1, b"x\0", 10, true),
+            call_set(false, other_id, 1, b"x\0", 10, true),
+        );
+    }
+
+    if let Some(btype) = sample_building {
+        let btype_id: i32 = get_from_memory(btype + 0x9c);
+        let saved_sentinel: u32 = get_from_memory(btype + UPGRADES);
+        let run_live_set = |use_port: bool| {
+            vanilla_list::construct(btype + UPGRADES, UPGRADE_NODE_SIZE);
+            let r1 = call_set(use_port, btype_id, 701, b"ico_a\0", 200, true);
+            let r2 = call_set(use_port, btype_id, 702, b"ico_b\0", 50, true);
+            let after_add = dump_list(btype);
+            let r3 = call_set(use_port, btype_id, 701, b"\0", 0, false);
+            let after_rem = dump_list(btype);
+            crate::std_containers::upgrade_destroy(btype + UPGRADES);
+            (r1, r2, after_add, r3, after_rem)
+        };
+        let real_set = run_live_set(false);
+        let port_set = run_live_set(true);
+        save_to_memory(btype + UPGRADES, saved_sentinel);
+        expect(&mut failures, "setBuildingUpgrade(live building)", port_set, real_set);
+    } else {
+        fail(&mut failures, "vacuous run: no live building type found".to_string());
+    }
+
     finish_test(test_name, failures, failure_log)
 }
