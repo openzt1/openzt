@@ -5,8 +5,14 @@
 //! Detoured so far: the eleven one-line readers and class tests (`getNameID`, `getHelpID`, `getSwims`, `getSurface`,
 //! `getUnderwater`, `getOnlyUnderwater`, `isAmphibious`, `getPurchaseCost`, `getSoundRoot`, `isClass`, `isCastClass`),
 //! the three lazy type-id caches (`getDirtType`, `getDinoDirtType`, `getTrashType`), the trick lookups (`getTrick`,
-//! `setTrickAvailable`, `getShowItem`), `setIdleAnimation` and the lifecycle (`ZTUnitType::ZTUnitType`, both destructors, `loadData`,
-//! `createEntity`). Every other entry still runs vanilla. Each reader is at least 7 bytes in vanilla, so retour can patch it.
+//! `setTrickAvailable`, `getShowItem`), `setIdleAnimation`, `setIdleAnimationWater`, `setAvailable`, the six anim symbol
+//! getters (idle, slow, medium, fast, water idle, water move), the three resource loader forwards (`loadAnimations`,
+//! `loadBSFunctions`, `loadIcons_noargs`) and the lifecycle (`ZTUnitType::ZTUnitType`, both destructors, `loadData`,
+//! `createEntity`). The characteristic loaders are in `crate::ztunittype_config`. Each entry is at least 5 bytes in
+//! vanilla, so retour can patch it.
+//!
+//! The anim symbol getters, `setAvailable` and `setIdleAnimationWater` are folded across the unit subclasses' vtables
+//! (`setAvailable` also across the scenery ones): each reads only the object's own fields and virtuals.
 //!
 //! The constructor builds the two image-name strings and the trick list's head node through vanilla's own constructor and
 //! `PoolAlloc`, and the destructor hands every buffer back the same way, so each block stays with the allocator that frees
@@ -46,11 +52,13 @@
 use openzt_detour::generated::bfentitytype::LOAD_DATA as ENTITY_LOAD_DATA;
 use openzt_detour::generated::poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE_N_20};
 use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
+use openzt_detour::generated::ztui_general::UPDATE_DISPLAY_LISTS;
 use openzt_detour::generated::ztunit::CONSTRUCTOR as ZTUNIT_CONSTRUCTOR;
 use openzt_detour::generated::ztunittype::{
     CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST,
     GET_SHOW_ITEM, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_TRASH_TYPE, GET_TRICK, GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS, LOAD_DATA,
-    SET_IDLE_ANIMATION, SET_TRICK_AVAILABLE,
+    SET_IDLE_ANIMATION, SET_TRICK_AVAILABLE, GET_FAST_ANIM_SYMBOL, GET_IDLE_ANIM_SYMBOL, GET_IDLE_ANIM_SYMBOL_WATER, GET_MEDIUM_ANIM_SYMBOL,
+    GET_MOVE_ANIM_SYMBOL_WATER, GET_SLOW_ANIM_SYMBOL, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_ICONS_NOARGS, SET_AVAILABLE, SET_IDLE_ANIMATION_WATER,
 };
 use openzt_detour_macro::detour_mod;
 use std::ffi::c_void;
@@ -66,6 +74,7 @@ use crate::globals::{get_module_base, globals};
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_string::VanillaString;
+use crate::zthelicopter::{lazy_symbol, LazySymbol};
 use crate::ztunit::UNIT_SIZE;
 
 /// The addresses vanilla reads, as the decompiles show them: a change to [`ZTUnitType`] that moves a field fails the
@@ -417,6 +426,58 @@ pub(crate) unsafe fn set_idle_animation(this: u32) -> bool {
     base & water
 }
 
+/// `ZTUnitType`'s own `"trot"` (medium), `"water_idle"` and `"swim"` (water move) strings. The idle, slow and fast
+/// getters are `jmp`s to `BFUnitType`'s.
+const MEDIUM_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0025_4b08, string_rva: 0x0025_4af8, text_rva: 0x0023_b11c, destructor: 0x0061_5294 };
+const WATER_IDLE_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_facc, string_rva: 0x0023_fac0, text_rva: 0x0024_1584, destructor: 0x0057_e8b7 };
+const WATER_MOVE_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_b0e8, string_rva: 0x0023_b0d8, text_rva: 0x0023_ba88, destructor: 0x0050_70ea };
+
+/// `ZTUnitType::getMediumAnimSymbol` (`0x6151da`): the address of the symbol's string.
+pub(crate) fn get_medium_anim_symbol() -> u32 {
+    lazy_symbol(MEDIUM_SYMBOL)
+}
+
+/// `ZTUnitType::getIdleAnimSymbolWater` (`0x4b6365`).
+pub(crate) fn get_idle_anim_symbol_water() -> u32 {
+    lazy_symbol(WATER_IDLE_SYMBOL)
+}
+
+/// `ZTUnitType::getMoveAnimSymbolWater` (`0x412563`).
+pub(crate) fn get_move_anim_symbol_water() -> u32 {
+    lazy_symbol(WATER_MOVE_SYMBOL)
+}
+
+const VTABLE_GET_CLASS: u32 = 0x14;
+const VTABLE_GET_IDLE_ANIM_SYMBOL_WATER: u32 = 0xb4;
+
+/// `ZTUnitType::setIdleAnimationWater` (`0x4b5504`): a type that swims stores the animation named by its own water idle
+/// symbol (vtable `+0xb4`). True for a type that does not swim; a failed lookup calls `getClass`, as vanilla does.
+pub(crate) unsafe fn set_idle_animation_water(this: u32) -> bool {
+    if swims(this) == 0 {
+        return true;
+    }
+    let idle_symbol: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(this, VTABLE_GET_IDLE_ANIM_SYMBOL_WATER) };
+    let symbol = unsafe { idle_symbol(this) };
+    let name = if symbol == 0 { 0 } else { read(symbol) };
+    let anim = if name == 0 { 0 } else { unsafe { crate::bfentitytype::find_anim(this, name) } };
+    if anim == 0 {
+        let get_class: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(this, VTABLE_GET_CLASS) };
+        unsafe { get_class(this) };
+        return false;
+    }
+    write(this + WATER_IDLE_ANIM, anim);
+    true
+}
+
+/// `ZTUnitType::setAvailable` (`0x40d3ac`): `BFEntityType`'s, then the object lists on screen are rebuilt.
+pub(crate) unsafe fn set_available(this: u32, available: bool) {
+    unsafe {
+        crate::bfentitytype::set_available(this, available);
+        // `.hooked()` so that whatever is installed at the address runs.
+        UPDATE_DISPLAY_LISTS.hooked()(this as *const u32);
+    }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -535,6 +596,61 @@ mod detours {
     #[detour(GET_TRASH_TYPE)]
     unsafe extern "stdcall" fn get_trash_type_detour() -> i32 {
         trash_type()
+    }
+
+    #[detour(SET_AVAILABLE)]
+    unsafe extern "thiscall" fn set_available_detour(this: *const u32, available: bool) {
+        unsafe { set_available(this as u32, available) }
+    }
+
+    #[detour(SET_IDLE_ANIMATION_WATER)]
+    unsafe extern "thiscall" fn set_idle_animation_water_detour(this: *const u32) -> u32 {
+        unsafe { set_idle_animation_water(this as u32) as u32 }
+    }
+
+    #[detour(GET_IDLE_ANIM_SYMBOL)]
+    unsafe extern "thiscall" fn get_idle_anim_symbol_detour(_this: *const u32) -> *const u32 {
+        crate::bfunittype::get_idle_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_SLOW_ANIM_SYMBOL)]
+    unsafe extern "thiscall" fn get_slow_anim_symbol_detour(_this: *const u32) -> *const u32 {
+        crate::bfunittype::get_slow_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_MEDIUM_ANIM_SYMBOL)]
+    unsafe extern "thiscall" fn get_medium_anim_symbol_detour(_this: *const u32) -> *const u32 {
+        get_medium_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_FAST_ANIM_SYMBOL)]
+    unsafe extern "thiscall" fn get_fast_anim_symbol_detour(_this: *const u32) -> *const u32 {
+        crate::bfunittype::get_fast_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_IDLE_ANIM_SYMBOL_WATER)]
+    unsafe extern "thiscall" fn get_idle_anim_symbol_water_detour(_this: *const u32) -> *const u32 {
+        get_idle_anim_symbol_water() as *const u32
+    }
+
+    #[detour(GET_MOVE_ANIM_SYMBOL_WATER)]
+    unsafe extern "thiscall" fn get_move_anim_symbol_water_detour(_this: *const u32) -> *const u32 {
+        get_move_anim_symbol_water() as *const u32
+    }
+
+    #[detour(LOAD_ANIMATIONS)]
+    unsafe extern "thiscall" fn load_animations_detour(this: *const u32) -> bool {
+        unsafe { crate::bfunittype::load_animations(this as u32) }
+    }
+
+    #[detour(LOAD_BSFUNCTIONS)]
+    unsafe extern "thiscall" fn load_bs_functions_detour(this: *const u32, out: *const u32, name: *const u32) -> bool {
+        unsafe { crate::bfunittype::load_bs_functions(this as u32, out as u32, name as u32) }
+    }
+
+    #[detour(LOAD_ICONS_NOARGS)]
+    unsafe extern "thiscall" fn load_icons_noargs_detour(this: *const u32) -> bool {
+        unsafe { crate::bfunittype::load_icons_noargs(this as u32) }
     }
 
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.

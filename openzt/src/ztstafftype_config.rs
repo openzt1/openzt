@@ -54,10 +54,6 @@ use openzt_detour::generated::{
     ztkeepertype::{LOAD_CHARACTERISTICS as KEEPER_LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS as KEEPER_LOAD_CHARACTERISTICS_NOARGS},
     ztmainttype::{LOAD_CHARACTERISTICS as MAINT_LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS as MAINT_LOAD_CHARACTERISTICS_NOARGS},
     ztstafftype::{LOAD_CHARACTERISTICS as STAFF_LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS as STAFF_LOAD_CHARACTERISTICS_NOARGS},
-    ztunittype::{
-        LOAD_CHARACTERISTICS as UNIT_LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS as UNIT_LOAD_CHARACTERISTICS_NOARGS,
-        LOAD_GLOBAL_CHARACTERISTICS as UNIT_LOAD_GLOBAL_CHARACTERISTICS,
-    },
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -219,7 +215,7 @@ unsafe fn named_stage(this: u32, name_offset: u32, loads: &[LoadFn]) {
 }
 
 unsafe fn unit_load_characteristics(this: u32, prefix: u32, _log_error: bool) -> bool {
-    unsafe { UNIT_LOAD_CHARACTERISTICS.original()(this as *const u32, prefix as *const i32, 0) }
+    unsafe { crate::ztunittype_config::load_characteristics(this, prefix) }
 }
 
 unsafe fn load_color_rep_info(this: u32, section: &[u8]) -> bool {
@@ -279,7 +275,7 @@ pub(crate) unsafe fn staff_load_characteristics(this: u32, prefix_string: u32, _
 /// `ZTStaffType::loadCharacteristics_noargs` (`0x4c3081`).
 pub(crate) unsafe fn staff_load_characteristics_noargs(this: u32) -> bool {
     save_to_memory::<u16>(this + DIRTY_FLAGS, 0);
-    let mut ok = unsafe { UNIT_LOAD_CHARACTERISTICS_NOARGS.original()(this as *const u32) };
+    let mut ok = unsafe { crate::ztunittype_config::load_characteristics_noargs(this) };
     save_to_memory::<i32>(this + WORK_CHECK, 5);
     save_to_memory::<i32>(this + CHASE_CHECK, 2);
     save_to_memory::<u32>(this + MONTHLY_COST, read_u32(this + UNIT_MONTHLY_COST_SOURCE));
@@ -451,7 +447,7 @@ pub(crate) unsafe fn guide_load_global_characteristics(this: u32) -> bool {
     if read_u8(flag) != 0 {
         return true;
     }
-    unsafe { UNIT_LOAD_GLOBAL_CHARACTERISTICS.original()(this as *const u32) };
+    unsafe { crate::ztunittype_config::load_global_characteristics(this) };
 
     let path = global_file_path(&object_bytes(rva(names::CLASS_TAG_STAFF_RVA)));
     let config = unsafe { ScratchConfig::new_empty() };
@@ -782,7 +778,7 @@ pub(crate) mod live_support {
     /// Runs `body` with every detour of this module switched off, so a "real" pole that calls into the module's other
     /// addresses (the base loaders) reaches vanilla's own bodies. The detour whose trampoline `body` calls stays usable.
     pub(crate) fn with_vanilla<R>(body: impl FnOnce() -> R) -> R {
-        let switched = crate::detour_toggles::set_enabled(false, |module, _| module.contains("ztstafftype_config"));
+        let switched = crate::detour_toggles::set_enabled(false, |module, _| module.contains("ztstafftype_config") || module.contains("ztunittype_config"));
         let result = body();
         let _ = crate::detour_toggles::set_enabled(true, |module, name| switched.iter().any(|entry| *entry == format!("{module}::{name}")));
         result

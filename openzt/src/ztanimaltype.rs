@@ -9,8 +9,9 @@
 //! (`getCategoryList`, `getSpeciesID`, `getMinWaterDepth`, `getMaxWaterDepth`, `getSuitabilityAttrib1`,
 //! `getSuitabilityAttrib2`), the registry and factory entries (`getTypeFromID`, `getRandomTypeID`, `createEntity`) and the
 //! mutators (`loadData`, `resolveUserTypes`, `changeCharacteristic`, `setIdleAnimation`, `setIdleAnimationBox`,
-//! `setIdleAnimationEgg`) and the lifecycle (the constructor and both destructor forms); twenty-one detours. Each is at
-//! least 6 bytes in vanilla, so retour can patch it.
+//! `setIdleAnimationEgg`), the six anim symbol getters (idle, slow, medium, fast, box, egg), `getAnimRoot` and the
+//! lifecycle (the constructor and both destructor forms). Each is at least 5 bytes in vanilla, so retour can patch it.
+//! The idle, slow and fast getters are `jmp`s to `BFUnitType`'s; the other three build strings of their own.
 //!
 //! ## Constructor and destructor
 //! - `ZTAnimalType::ZTAnimalType` (`0x4bece3`) runs `ZTUnitType`'s constructor, then builds eight strings (seven empty with
@@ -97,7 +98,8 @@ use openzt_detour::generated::{
     ztanimaltype::{
         CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CATEGORY_LIST, GET_CLASS, GET_MAX_WATER_DEPTH, GET_MIN_WATER_DEPTH, GET_RANDOM_TYPE_ID, GET_SPECIES_ID,
         GET_SUITABILITY_ATTRIB1, GET_SUITABILITY_ATTRIB2, GET_TYPE_FROM_ID, IS_CAST_CLASS, IS_CLASS, LOAD_DATA, RESOLVE_USER_TYPES, SET_IDLE_ANIMATION,
-        SET_IDLE_ANIMATION_BOX, SET_IDLE_ANIMATION_EGG, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1,
+        SET_IDLE_ANIMATION_BOX, SET_IDLE_ANIMATION_EGG, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, GET_ANIM_ROOT, GET_FAST_ANIM_SYMBOL,
+        GET_IDLE_ANIM_SYMBOL, GET_IDLE_ANIM_SYMBOL_BOX, GET_IDLE_ANIM_SYMBOL_EGG, GET_MEDIUM_ANIM_SYMBOL, GET_SLOW_ANIM_SYMBOL,
     },
     ztui_staffinfo::FORCE_UIUPDATE as STAFFINFO_FORCE_UIUPDATE,
 };
@@ -108,6 +110,7 @@ use crate::bfentitytype::{set_characteristic, BFEntityType, ZTAnimalType, ZTStaf
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
+use crate::zthelicopter::{lazy_symbol, LazySymbol};
 use crate::vanilla_rbtree::{rb_find, rb_tree_destroy, walk_nodes, MAP_NODE_SIZE};
 use crate::vanilla_string::{self, c_string_bytes, objects_equal};
 use crate::ztanimal::{construct as construct_animal, ZTAnimal, ANIMAL_SIZE};
@@ -517,6 +520,34 @@ pub(crate) unsafe fn destroy_animal_type(this: u32) {
     unsafe { destroy_unit_type(this) };
 }
 
+/// The type's own `"trot"` (medium), `"box_idle"` and `"egg_idle"` strings.
+const MEDIUM_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0024_e4c6, string_rva: 0x0024_e4b8, text_rva: 0x0023_b11c, destructor: 0x0047_df9a };
+const BOX_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_ffb4, string_rva: 0x0023_fab0, text_rva: 0x0024_156c, destructor: 0x0057_e8ea };
+const EGG_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_fae0, string_rva: 0x0023_fad0, text_rva: 0x0024_1578, destructor: 0x0057_e983 };
+
+/// `ZTAnimalType::getMediumAnimSymbol` (`0x4a35aa`): the address of the symbol's string.
+pub(crate) fn get_medium_anim_symbol() -> u32 {
+    lazy_symbol(MEDIUM_SYMBOL)
+}
+
+/// `ZTAnimalType::getIdleAnimSymbolBox` (`0x4b64cf`).
+pub(crate) fn get_idle_anim_symbol_box() -> u32 {
+    lazy_symbol(BOX_SYMBOL)
+}
+
+/// `ZTAnimalType::getIdleAnimSymbolEgg` (`0x4b8fd4`).
+pub(crate) fn get_idle_anim_symbol_egg() -> u32 {
+    lazy_symbol(EGG_SYMBOL)
+}
+
+/// `ZTAnimalType::getAnimRoot` (`0x40cbce`): a copy of `anim_root`, built as a vanilla string in `out`. Returns `out`.
+pub(crate) fn get_anim_root(this: u32, out: u32) -> u32 {
+    let root = this + offset_of!(ZTAnimalType, anim_root) as u32;
+    save_to_memory(out, [0u32; 3]);
+    crate::vanilla_string::construct_range(out, get_from_memory(root), get_from_memory(root + 4));
+    out
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -625,6 +656,41 @@ mod detours {
     #[detour(DESTRUCTOR_1)]
     unsafe extern "thiscall" fn deleting_destructor_detour(this: *const u32, flags: u8) -> *const u32 {
         unsafe { delete_type(this as u32, flags, destroy_animal_type) as *const u32 }
+    }
+
+    #[detour(GET_IDLE_ANIM_SYMBOL)]
+    unsafe extern "thiscall" fn get_idle_anim_symbol_detour(_this: *const u32) -> *const u32 {
+        crate::bfunittype::get_idle_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_SLOW_ANIM_SYMBOL)]
+    unsafe extern "thiscall" fn get_slow_anim_symbol_detour(_this: *const u32) -> *const u32 {
+        crate::bfunittype::get_slow_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_MEDIUM_ANIM_SYMBOL)]
+    unsafe extern "thiscall" fn get_medium_anim_symbol_detour(_this: *const u32) -> *const u32 {
+        get_medium_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_FAST_ANIM_SYMBOL)]
+    unsafe extern "thiscall" fn get_fast_anim_symbol_detour(_this: *const u32) -> *const u32 {
+        crate::bfunittype::get_fast_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_IDLE_ANIM_SYMBOL_BOX)]
+    unsafe extern "thiscall" fn get_idle_anim_symbol_box_detour(_this: *const u32) -> *const u32 {
+        get_idle_anim_symbol_box() as *const u32
+    }
+
+    #[detour(GET_IDLE_ANIM_SYMBOL_EGG)]
+    unsafe extern "thiscall" fn get_idle_anim_symbol_egg_detour(_this: *const u32) -> *const u32 {
+        get_idle_anim_symbol_egg() as *const u32
+    }
+
+    #[detour(GET_ANIM_ROOT)]
+    unsafe extern "thiscall" fn get_anim_root_detour(this: *const u32, out: *const c_void) -> *const u32 {
+        get_anim_root(this as u32, out as u32) as *const u32
     }
 
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.

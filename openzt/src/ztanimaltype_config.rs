@@ -58,10 +58,6 @@ use openzt_detour::generated::{
         LOAD_AIPREFS, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS,
     },
     ztshowscriptitem::LOAD_1 as SHOW_ITEM_LOAD,
-    ztunittype::{
-        LOAD_CHARACTERISTICS as UNIT_LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS as UNIT_LOAD_CHARACTERISTICS_NOARGS,
-        LOAD_GLOBAL_CHARACTERISTICS as UNIT_LOAD_GLOBAL_CHARACTERISTICS,
-    },
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -579,7 +575,7 @@ const DEFAULT_BYTES: &[u32] = &[
 
 /// `ZTAnimalType::loadCharacteristics_noargs` (`0x4b659e`).
 pub(crate) unsafe fn load_characteristics_noargs(this: u32) -> bool {
-    let mut ok = unsafe { UNIT_LOAD_CHARACTERISTICS_NOARGS.original()(this as *const u32) };
+    let mut ok = unsafe { crate::ztunittype_config::load_characteristics_noargs(this) };
 
     for &(offset, value) in DEFAULT_DWORDS {
         save_to_memory::<i32>(this + offset, value);
@@ -611,7 +607,7 @@ pub(crate) unsafe fn load_characteristics_noargs(this: u32) -> bool {
         let prefix = with_suffix(&sub_type, names::SLASH_RVA);
         unsafe {
             LOAD_CHARACTERISTICS.hooked()(this as *const u32, prefix.as_ptr(), false);
-            UNIT_LOAD_CHARACTERISTICS.original()(this as *const u32, prefix.as_ptr() as *const i32, 0);
+            crate::ztunittype_config::load_characteristics(this, prefix.as_ptr() as u32);
         }
     }
 
@@ -772,7 +768,7 @@ pub(crate) unsafe fn load_global_characteristics(this: u32) -> bool {
     if read_u8(flag) != 0 {
         return true;
     }
-    unsafe { UNIT_LOAD_GLOBAL_CHARACTERISTICS.original()(this as *const u32) };
+    unsafe { crate::ztunittype_config::load_global_characteristics(this) };
 
     let path = global_file_path(&object_bytes(class_tag()));
     let config = unsafe { ScratchConfig::new_empty() };
@@ -1429,14 +1425,14 @@ mod detours {
         pub(crate) fn load_characteristics(this: u32, prefix: u32, log_error: bool) -> bool {
             crate::util::low_byte_bool(unsafe { LOAD_CHARACTERISTICS_DETOUR.call(this as *const u32, prefix as *const u32, log_error) })
         }
-        /// Disables the `loadCharacteristics` detour for the duration of `body` so vanilla's
-        /// `loadCharacteristics_noargs` reaches vanilla's own `loadCharacteristics`.
+        /// Disables the `loadCharacteristics` detour and `ZTUnitType`'s loader detours for the duration of `body`, so
+        /// vanilla's `loadCharacteristics_noargs` reaches vanilla's own `loadCharacteristics` and base loader.
         pub(crate) fn with_vanilla_load_characteristics<R>(body: impl FnOnce() -> R) -> R {
             let was_enabled = LOAD_CHARACTERISTICS_DETOUR.is_enabled();
             if was_enabled {
                 let _ = unsafe { LOAD_CHARACTERISTICS_DETOUR.disable() };
             }
-            let result = body();
+            let result = crate::detour_toggles::with_disabled(|path, _| path.contains("ztunittype_config"), body);
             if was_enabled {
                 let _ = unsafe { LOAD_CHARACTERISTICS_DETOUR.enable() };
             }

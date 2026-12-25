@@ -18,6 +18,11 @@
 //! - `ZTGUESTTYPE_SMALL_LOADERS_LIVE`: `loadAnimations`, `loadBSFunctions` (including the two shortcut names),
 //!   `loadIcons_noargs` and `loadAIPrefs`.
 //! - `ZTGUESTTYPE_LOAD_GLOBAL`: `loadGlobalCharacteristics`, comparing the eleven globals and both behaviour vectors.
+//!
+//! The `ZTUnitType` base loaders (`openzt/src/ztunittype_config.rs`) are compared the same way, over unit clones carrying
+//! every live unit-family type's config, with `BFUnitType`'s and `BFEntityType`'s ports off on the vanilla side too:
+//! `ZTUNITTYPE_CONFIG_DETOURS_ENABLED`, `ZTUNITTYPE_NOARGS_LIVE`, `ZTUNITTYPE_LOAD_CHARACTERISTICS_LIVE` (live prefixes,
+//! then synthetic configs with every key, some keys and user type ids) and `ZTUNITTYPE_LOAD_GLOBAL`.
 
 use std::ffi::c_void;
 use std::io::Write;
@@ -37,6 +42,10 @@ use openzt_detour::generated::{
     ztkeepertype::{LOAD_CHARACTERISTICS as KEEPER_LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS as KEEPER_LOAD_CHARACTERISTICS_NOARGS},
     ztmainttype::{LOAD_CHARACTERISTICS as MAINT_LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS as MAINT_LOAD_CHARACTERISTICS_NOARGS},
     ztstafftype::{LOAD_CHARACTERISTICS as STAFF_LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS as STAFF_LOAD_CHARACTERISTICS_NOARGS},
+    ztunittype::{
+        LOAD_CHARACTERISTICS as UNIT_LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS as UNIT_LOAD_CHARACTERISTICS_NOARGS,
+        LOAD_GLOBAL_CHARACTERISTICS as UNIT_LOAD_GLOBAL_CHARACTERISTICS,
+    },
 };
 use tracing::error;
 
@@ -48,6 +57,8 @@ use crate::reimplementation_tests::harness::{finish_test, write_battery_marker, 
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
 use crate::ztguesttype_config::live_support as guest_support;
+use crate::ztunittype::live_support::{build_standalone_unit_type, UnitTypeKind};
+use crate::ztunittype_config::live_support as unit_support;
 use crate::ztstafftype_config::live_support as staff_support;
 use crate::ztunittypes::live_support::build_standalone_type;
 use crate::ztunittypes::TypeClass;
@@ -209,7 +220,10 @@ fn string_capacity(address: u32) -> u32 {
 }
 
 fn snapshot(class: TypeClass, this: u32) -> Snapshot {
-    let layout = layout(class);
+    snapshot_layout(layout(class), this)
+}
+
+fn snapshot_layout(layout: Layout, this: u32) -> Snapshot {
     let mut plain_words = Vec::new();
     for word in 0..layout.size_words {
         let offset = (word * 4) as u32;
@@ -985,5 +999,295 @@ pub(crate) fn run_ztunittypes_synthetic_test(failure_log: &mut Option<std::fs::F
     }
 
     write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs}"));
+    finish_test(test_name, failures, failure_log)
+}
+
+// ---------------------------------------------------------------------------
+// `ZTUnitType`'s base loaders
+// ---------------------------------------------------------------------------
+
+const UNIT_VTABLE_RVA: u32 = 0x0022_e404;
+const ANIMAL_VTABLE_RVA: u32 = 0x0023_0268;
+
+/// Words in the unit loaders' output that lie inside [`BASE_RANGES`]: the footprints and the trick settings.
+const UNIT_EXTRA_WORDS: [u32; 9] = [0xb4, 0xb8, 0xbc, 0xc0, 0xc4, 0xc8, 0x17c, 0x180, 0x184];
+
+/// Every live type of the unit family with a loaded config.
+pub(super) fn live_unit_family_types() -> Vec<u32> {
+    let animal_vtable = get_module_base("zoo.exe") as u32 + ANIMAL_VTABLE_RVA;
+    let world = globals().ztworldmgr();
+    let mut types = Vec::new();
+    let mut slot = world.entity_type_array_start;
+    while slot != world.entity_type_array_end {
+        let entity_type = read_u32(slot);
+        slot += 4;
+        if entity_type != 0 && read_u32(entity_type) == animal_vtable && read_u32(entity_type + 0x84) != 0 {
+            types.push(entity_type);
+        }
+    }
+    for class in [TypeClass::Guest, TypeClass::Keeper, TypeClass::Maint, TypeClass::Guide, TypeClass::Helicopter] {
+        types.extend(live_types_of(class));
+    }
+    types
+}
+
+/// A standalone `ZTUnitType` built by vanilla's constructor, then seeded and given `live`'s config and identity, behind
+/// the fixture vtable. Leaked, as [`clone_type`]'s are.
+pub(super) fn clone_unit_type(live: u32, seed: u32) -> u32 {
+    let fixture = build_standalone_unit_type(UnitTypeKind::Unit, 0, "", "");
+    let this = fixture.address();
+    std::mem::forget(fixture);
+    for offset in (0..UnitTypeKind::Unit.extent()).step_by(4) {
+        if !BASE_RANGES.iter().any(|&(low, high)| offset >= low && offset < high) {
+            save_to_memory::<u32>(this + offset, seed.wrapping_add(offset));
+        }
+    }
+    for offset in [0x50u32, 0x80, 0x84, 0x88, 0xb4, 0xb8, 0xbc, 0xc0, 0xc4, 0xc8, 0x128, 0x12c, 0x130, 0x134, 0x17c] {
+        save_to_memory::<u32>(this + offset, read_u32(live + offset));
+    }
+    set_string(this + 0x10, &object_bytes(live + 0x10));
+    set_string(this + 0x98, &object_bytes(live + 0x98));
+    set_string(this + 0xa4, &object_bytes(live + 0xa4));
+    save_to_memory::<u32>(this, class_fixture_vtable(get_module_base("zoo.exe") as u32 + UNIT_VTABLE_RVA));
+    this
+}
+
+fn unit_snapshot(this: u32) -> (Snapshot, Vec<u32>) {
+    let layout = Layout { size_words: UnitTypeKind::Unit.extent() as usize / 4, ranges: BASE_RANGES.to_vec(), strings: BASE_STRINGS.to_vec(), vectors: Vec::new() };
+    (snapshot_layout(layout, this), UNIT_EXTRA_WORDS.iter().map(|&offset| read_u32(this + offset)).collect())
+}
+
+fn compare_units(failures: &mut Vec<String>, label: &str, real: u32, port: u32) {
+    let ((real_snapshot, real_extra), (port_snapshot, port_extra)) = (unit_snapshot(real), unit_snapshot(port));
+    compare_snapshots(failures, label, &real_snapshot, &port_snapshot);
+    compare(failures, &format!("{label} footprints and trick words"), real_extra, port_extra);
+}
+
+/// `ZTUNITTYPE_CONFIG_DETOURS_ENABLED`.
+pub(crate) fn run_ztunittype_config_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    report_wiring(failure_log, "ZTUNITTYPE_CONFIG_DETOURS_ENABLED", unit_support::initialised(), unit_support::detour_status())
+}
+
+/// `ZTUNITTYPE_NOARGS_LIVE`.
+pub(crate) fn run_ztunittype_noargs_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNITTYPE_NOARGS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let (mut runs, mut trues, mut falses) = (0usize, 0usize, 0usize);
+    let live = live_unit_family_types();
+    for (index, &live_type) in live.iter().enumerate() {
+        for names in ALL_NAMES {
+            for no_config in [false, true] {
+                if no_config && !matches!(names, Names::Live) {
+                    continue;
+                }
+                let real_clone = clone_unit_type(live_type, 0x2c2c_0000);
+                let port_clone = clone_unit_type(live_type, 0x2c2c_0000);
+                for clone in [real_clone, port_clone] {
+                    apply_names(clone, names);
+                    if no_config {
+                        save_to_memory::<u32>(clone + 0x84, 0);
+                    }
+                }
+                let _ = take_get_class_calls();
+                let real_ok = unit_support::with_vanilla(|| unit_support::real::load_noargs(real_clone));
+                let real_get_class = take_get_class_calls();
+                let port_ok = unsafe { UNIT_LOAD_CHARACTERISTICS_NOARGS.hooked()(port_clone as *const u32) };
+                let port_get_class = take_get_class_calls();
+                let label = format!("unit[{index}] {names:?} no_config={no_config}");
+                compare(&mut failures, &format!("{label} ok"), real_ok, port_ok);
+                compare(&mut failures, &format!("{label} getClass"), real_get_class, port_get_class);
+                compare_units(&mut failures, &label, real_clone, port_clone);
+                runs += 1;
+                if real_ok {
+                    trues += 1;
+                } else {
+                    falses += 1;
+                }
+            }
+        }
+    }
+    if trues == 0 || falses == 0 {
+        fail(&mut failures, format!("vacuous run: {trues} true, {falses} false"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: {} types, {runs} runs, {trues} true, {falses} false", live.len()));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Both poles of `loadCharacteristics` over a pair of clones, twice in a row (the second call reuses the image names).
+fn run_unit_load_pair(failures: &mut Vec<String>, label: &str, real_clone: u32, port_clone: u32, prefix: &[u8]) -> bool {
+    let real_prefix = VanillaString::from_bytes(prefix);
+    let port_prefix = VanillaString::from_bytes(prefix);
+    let _ = take_get_class_calls();
+    let real: Vec<bool> = (0..2).map(|_| unit_support::with_vanilla(|| unit_support::real::load_characteristics(real_clone, real_prefix.as_ptr() as u32))).collect();
+    let real_get_class = take_get_class_calls();
+    let port: Vec<bool> = (0..2).map(|_| unsafe { UNIT_LOAD_CHARACTERISTICS.hooked()(port_clone as *const u32, port_prefix.as_ptr() as *const i32, 0) }).collect();
+    let port_get_class = take_get_class_calls();
+    compare(failures, &format!("{label} results"), &real, &port);
+    compare(failures, &format!("{label} getClass"), real_get_class, port_get_class);
+    compare_units(failures, label, real_clone, port_clone);
+    real[0]
+}
+
+/// `ZTUNITTYPE_LOAD_CHARACTERISTICS_LIVE`.
+pub(crate) fn run_ztunittype_load_characteristics_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
+
+    let test_name = "ZTUNITTYPE_LOAD_CHARACTERISTICS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let (mut runs, mut trues, mut falses) = (0usize, 0usize, 0usize);
+    let live = live_unit_family_types();
+    let Some(&donor) = live.first() else {
+        fail(&mut failures, "no live unit-family types".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+    for (index, &live_type) in live.iter().enumerate() {
+        let default_prefix = [object_bytes(live_type + 0x10), b"/".to_vec()].concat();
+        for (prefix_index, prefix) in [Vec::new(), default_prefix, b"NoSuchPrefix/".to_vec()].iter().enumerate() {
+            for no_config in [false, true] {
+                if no_config && prefix_index != 0 {
+                    continue;
+                }
+                let real_clone = clone_unit_type(live_type, 0x3c3c_0000);
+                let port_clone = clone_unit_type(live_type, 0x3c3c_0000);
+                if no_config {
+                    for clone in [real_clone, port_clone] {
+                        save_to_memory::<u32>(clone + 0x84, 0);
+                    }
+                }
+                let label = format!("unit[{index}] prefix={:?} no_config={no_config}", String::from_utf8_lossy(prefix));
+                if run_unit_load_pair(&mut failures, &label, real_clone, port_clone, prefix) {
+                    trues += 1;
+                } else {
+                    falses += 1;
+                }
+                runs += 1;
+            }
+        }
+    }
+
+    let every_key = "[Characteristics/Integers]\r\ncPurchaseCost = 12.5\r\ncNameID = 1234\r\ncHelpID = 1235\r\ncTall = 1\r\ncIconZoom = 3\r\n\
+        cFootprintX = 4\r\ncFootprintY = 6\r\ncFootprintZ = 8\r\ncMapFootprint = 3\r\nwalkable = 1\r\nwalkableByTall = 1\r\ncSwims = 1\r\n\
+        cSurface = 1\r\ncUnderwater = 1\r\ncOnlyUnderwater = 1\r\ncSkipTrickHappiness = 40\r\ncSkipTrickChance = 50\r\ncDepth = 2\r\n\
+        cHeight = 3\r\ncSlowAnimSpeedWater = 80\r\ncMediumAnimSpeedWater = 90\r\ncFastAnimSpeedWater = 110\r\n\
+        [Characteristics/Strings]\r\ncInfoImageName = objects/synth/infoimagewithalongname\r\ncListImageName = a\r\n";
+    let some_keys = "[Characteristics/Integers]\r\ncPurchaseCost = 7\r\ncTall = 0\r\nwalkable = 2\r\ncFootprintY = 9\r\n\
+        cSlowAnimSpeedWater = 0\r\ncDepth = -4\r\n[Characteristics/Strings]\r\ncListImageName = objects/synth/list\r\n";
+    let no_strings = "[Characteristics/Integers]\r\ncNameID = 99\r\n";
+    let user_type = "[Characteristics/Integers]\r\ncPurchaseCost = 1\r\ncNameID = 19500\r\ncHelpID = 5\r\n";
+    let cases = [("every key", every_key), ("some keys", some_keys), ("no strings", no_strings), ("user type", user_type)];
+
+    let counter = get_module_base("zoo.exe") as u32 + 0x0024_3600;
+    let original_counter = read_u32(counter);
+    let empty_prefix = VanillaString::from_bytes(b"");
+    let mut user_runs = 0usize;
+    for (case, text) in cases {
+        let synth = SyntheticConfig::new(text);
+        let Some(config) = synth.parse_into_fresh_config() else {
+            fail(&mut failures, format!("{case}: attempt failed"));
+            continue;
+        };
+        let synthetic_clone = |seed: u32| {
+            let clone = clone_unit_type(donor, seed);
+            for (index, word) in config.into_iter().enumerate() {
+                save_to_memory::<u32>(clone + 0x80 + index as u32 * 4, word);
+            }
+            clone
+        };
+        run_unit_load_pair(&mut failures, case, synthetic_clone(0x3d3d_0000), synthetic_clone(0x3d3d_0000), b"");
+        runs += 1;
+
+        if case != "user type" {
+            continue;
+        }
+        // The type's own id cleared: each pole registers a new zt type name from the same counter value.
+        for start in [original_counter, 0x55f0] {
+            let (real_clone, port_clone) = (synthetic_clone(0x3d3d_0000), synthetic_clone(0x3d3d_0000));
+            for (clone, pole) in [(real_clone, "real"), (port_clone, "port")] {
+                save_to_memory::<u32>(clone + 0x7c, 0);
+                set_string(clone + 0x98, format!("__openzt_unit_{pole}_{start}").as_bytes());
+            }
+            let label = format!("user type, new name, counter {start:#x}");
+            save_to_memory::<u32>(counter, start);
+            let real_ok = unit_support::with_vanilla(|| unit_support::real::load_characteristics(real_clone, empty_prefix.as_ptr() as u32));
+            let counter_after_real = read_u32(counter);
+            save_to_memory::<u32>(counter, start);
+            let port_ok = unsafe { UNIT_LOAD_CHARACTERISTICS.hooked()(port_clone as *const u32, empty_prefix.as_ptr() as *const i32, 0) };
+            compare(&mut failures, &format!("{label} ok"), real_ok, port_ok);
+            compare(&mut failures, &format!("{label} counter"), counter_after_real, read_u32(counter));
+            for offset in [0x7cu32, 0x130, 0x134] {
+                compare(&mut failures, &format!("{label} +{offset:#x}"), read_u32(real_clone + offset), read_u32(port_clone + offset));
+            }
+            // A load under the name the vanilla side registered finds it in the map.
+            let found = synthetic_clone(0x3e3e_0000);
+            save_to_memory::<u32>(found + 0x7c, 0);
+            set_string(found + 0x98, format!("__openzt_unit_real_{start}").as_bytes());
+            unsafe { UNIT_LOAD_CHARACTERISTICS.hooked()(found as *const u32, empty_prefix.as_ptr() as *const i32, 0) };
+            compare(&mut failures, &format!("{label} found id"), read_u32(real_clone + 0x130), read_u32(found + 0x130));
+            user_runs += 1;
+        }
+    }
+    save_to_memory::<u32>(counter, original_counter);
+
+    if trues == 0 || falses == 0 || user_runs == 0 {
+        fail(&mut failures, format!("vacuous run: {trues} true, {falses} false, {user_runs} new user types"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: {runs} runs, {trues} true, {falses} false, {user_runs} new user types"));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTUNITTYPE_LOAD_GLOBAL`.
+pub(crate) fn run_ztunittype_load_global_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNITTYPE_LOAD_GLOBAL";
+    let mut failures: Vec<String> = Vec::new();
+    let flag = unit_support::global_loaded_flag();
+    let Some(&live) = live_unit_family_types().first() else {
+        fail(&mut failures, "no live unit-family types".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+    let this = clone_unit_type(live, 0x6a6a_0000);
+    let original_flag = guest_support::read_byte(flag);
+    if original_flag == 0 {
+        fail(&mut failures, "boot has not run ZTUnitType::loadGlobalCharacteristics: flag is clear".to_string());
+    }
+    let addresses = unit_support::global_addresses();
+    let original_words: Vec<u32> = addresses.iter().map(|&address| read_u32(address)).collect();
+
+    warm_pool();
+    let before = pool_lengths();
+    let real_done = unit_support::real::load_global(this);
+    let port_done = unsafe { UNIT_LOAD_GLOBAL_CHARACTERISTICS.hooked()(this as *const u32) };
+    compare(&mut failures, "flag set: both return true", (real_done, port_done), (true, true));
+    compare(&mut failures, "flag set: pools untouched", pool_lengths(), before);
+
+    let mut outcomes: Vec<(bool, Vec<u32>, Vec<i64>)> = Vec::new();
+    for pole in 0..3 {
+        warm_pool();
+        save_to_memory::<u8>(flag, 0);
+        for (index, &address) in addresses.iter().enumerate() {
+            save_to_memory::<u32>(address, 0x77cc_0000 + index as u32);
+        }
+        let before = pool_lengths();
+        let ok = if pole < 2 {
+            unit_support::with_vanilla(|| unit_support::real::load_global(this))
+        } else {
+            unsafe { UNIT_LOAD_GLOBAL_CHARACTERISTICS.hooked()(this as *const u32) }
+        };
+        let after = pool_lengths();
+        compare(&mut failures, &format!("pole {pole}: flag set afterwards"), guest_support::read_byte(flag), 1);
+        if pole > 0 {
+            outcomes.push((
+                ok,
+                addresses.iter().map(|&address| read_u32(address)).collect(),
+                before.iter().zip(&after).map(|(before, after)| *after as i64 - *before as i64).collect(),
+            ));
+        }
+    }
+    compare(&mut failures, "first call", &outcomes[0], &outcomes[1]);
+
+    save_to_memory::<u8>(flag, original_flag);
+    for (&address, &word) in addresses.iter().zip(&original_words) {
+        save_to_memory::<u32>(address, word);
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: result={} globals={:x?}", outcomes[1].0, outcomes[1].1));
     finish_test(test_name, failures, failure_log)
 }

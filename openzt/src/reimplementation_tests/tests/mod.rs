@@ -114,6 +114,7 @@ pub(crate) mod ztscenerytype_config;
 pub(crate) mod ztbuildingtype_config;
 pub(crate) mod ztanimaltype_config;
 pub(crate) mod ztunittypes_config;
+pub(crate) mod unit_type_virtuals;
 pub(crate) mod type_members;
 pub(crate) mod ztitem;
 pub(crate) mod ztmapview;

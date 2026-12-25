@@ -403,11 +403,17 @@ fn next_user_type_id() -> u32 {
 /// (`+0x7c`) when it has one, else the id the global name map gives the subtype, registering a new name with the next
 /// counter value. `cHelpID` follows the id in every case.
 pub(crate) unsafe fn resolve_user_type_id(this: u32) {
+    resolve_user_type_id_by(this, ZT_SUB_TYPE, NAME_ID, HELP_ID);
+}
+
+/// [`resolve_user_type_id`] for a class that keys the name map by the string at `name_field` and keeps its ids at
+/// `name_id_field` and `help_id_field`.
+pub(crate) fn resolve_user_type_id_by(this: u32, name_field: u32, name_id_field: u32, help_id_field: u32) {
     let known = read_u32(this + USER_TYPE_ID);
     if known != 0 {
-        save_to_memory::<u32>(this + NAME_ID, known);
+        save_to_memory::<u32>(this + name_id_field, known);
     } else {
-        let name_pointer = read_u32(this + ZT_SUB_TYPE);
+        let name_pointer = read_u32(this + name_field);
         let name = if name_pointer == 0 { Vec::new() } else { c_string_bytes(name_pointer) };
         let map = module_address(data::USER_TYPE_MAP);
         let id = match rb_string_map_find(map, &name) {
@@ -419,10 +425,10 @@ pub(crate) unsafe fn resolve_user_type_id(this: u32) {
                 id
             }
         };
-        save_to_memory::<u32>(this + NAME_ID, id);
+        save_to_memory::<u32>(this + name_id_field, id);
         save_to_memory::<u32>(this + USER_TYPE_ID, id);
     }
-    save_to_memory::<u32>(this + HELP_ID, read_u32(this + NAME_ID));
+    save_to_memory::<u32>(this + help_id_field, read_u32(this + name_id_field));
 }
 
 /// `BFCategory::setFromIntList` over a copy of the int list the config returned (vanilla's by-value argument, whose

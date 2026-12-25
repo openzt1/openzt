@@ -41,10 +41,6 @@ use openzt_detour::generated::{
     ztguesttype::{
         LOAD_AIPREFS, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS,
     },
-    ztunittype::{
-        LOAD_CHARACTERISTICS as UNIT_LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS as UNIT_LOAD_CHARACTERISTICS_NOARGS,
-        LOAD_GLOBAL_CHARACTERISTICS as UNIT_LOAD_GLOBAL_CHARACTERISTICS,
-    },
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -270,7 +266,7 @@ unsafe fn load_color_rep_info(this: u32, section: &[u8]) -> bool {
 
 /// `ZTGuestType::loadCharacteristics_noargs` (`0x4c47dd`).
 pub(crate) unsafe fn load_characteristics_noargs(this: u32) -> bool {
-    let mut ok = unsafe { UNIT_LOAD_CHARACTERISTICS_NOARGS.original()(this as *const u32) };
+    let mut ok = unsafe { crate::ztunittype_config::load_characteristics_noargs(this) };
     for &(offset, value) in DEFAULTS {
         save_to_memory::<i32>(this + offset, value);
     }
@@ -303,7 +299,7 @@ pub(crate) unsafe fn load_characteristics_noargs(this: u32) -> bool {
         let prefix = with_suffix(&type_name, staff_names::SLASH_RVA);
         unsafe {
             load_characteristics(this, prefix.as_ptr() as u32, false);
-            UNIT_LOAD_CHARACTERISTICS.original()(this as *const u32, prefix.as_ptr() as *const i32, 0);
+            crate::ztunittype_config::load_characteristics(this, prefix.as_ptr() as u32);
         }
     }
     ok & color_rep
@@ -422,7 +418,7 @@ pub(crate) unsafe fn load_global_characteristics(this: u32) -> bool {
     if read_u8(flag) != 0 {
         return true;
     }
-    let mut ok = unsafe { UNIT_LOAD_GLOBAL_CHARACTERISTICS.original()(this as *const u32) };
+    let mut ok = unsafe { crate::ztunittype_config::load_global_characteristics(this) };
 
     let config = own_config(this);
     if config != 0 {
@@ -564,7 +560,7 @@ pub(crate) mod live_support {
     /// Runs `body` with every detour of this module switched off, so a "real" pole that calls into the module's other
     /// addresses reaches vanilla's own bodies. The detour whose trampoline `body` calls stays usable.
     pub(crate) fn with_vanilla<R>(body: impl FnOnce() -> R) -> R {
-        let switched = crate::detour_toggles::set_enabled(false, |module, _| module.contains("ztguesttype_config"));
+        let switched = crate::detour_toggles::set_enabled(false, |module, _| module.contains("ztguesttype_config") || module.contains("ztunittype_config"));
         let result = body();
         let _ = crate::detour_toggles::set_enabled(true, |module, name| switched.iter().any(|entry| *entry == format!("{module}::{name}")));
         result

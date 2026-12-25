@@ -282,6 +282,8 @@ mod ztanimaltype_config;
 mod ztstafftype_config;
 /// ztguesttype_config module reimplements `ZTGuestType`'s seven config and resource loaders.
 mod ztguesttype_config;
+/// ztunittype_config module reimplements `ZTUnitType`'s three config loaders.
+mod ztunittype_config;
 /// type_members module reimplements the twelve entity-type `loadTypeMembers` boot loaders.
 mod type_members;
 /// ztitem module reimplements `ZTItem`'s type loader, characteristic loader, and global item registry lookups.
@@ -604,6 +606,7 @@ mod zoo_init {
             ztanimaltype_config::init();
             ztstafftype_config::init();
             ztguesttype_config::init();
+            ztunittype_config::init();
             type_members::init();
             ztitem::init();
             bfoverlaytype::init();

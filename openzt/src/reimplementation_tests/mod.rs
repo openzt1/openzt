@@ -109,6 +109,7 @@ pub(crate) mod scenario_key_recorder;
 /// completion and trigger04 kind 10 comparisons run with real entity ids.
 #[cfg(target_os = "windows")]
 pub(crate) mod unlock_entity_recorder;
+pub(crate) mod display_lists_recorder;
 
 /// Redirects `gameopts::stopGame` (ends the active game) into an in-memory call counter - lets live `endScenario`
 /// comparisons run the "yes" confirmation branch without stopping the test zoo.
@@ -184,6 +185,7 @@ pub fn init() {
         scenario_dialog_recorder::init();
         scenario_key_recorder::init();
         unlock_entity_recorder::init();
+        display_lists_recorder::init();
         stop_game_recorder::init();
         ui_click_recorder::init();
         listbox_recorder::init();
@@ -361,6 +363,7 @@ pub fn init() {
         crate::ztanimaltype_config::init();
         crate::ztstafftype_config::init();
         crate::ztguesttype_config::init();
+        crate::ztunittype_config::init();
         crate::type_members::init();
         crate::ztitem::init();
         crate::bfoverlaytype::init();
