@@ -125,5 +125,10 @@ behind, or run slower or check less because of it. Three tools find this:
 
 Fixes found this way: `BFUNITTYPE_CONSTRUCTOR`/`ZTUNITTYPE_CONSTRUCTOR` pay vanilla's one-time pool allocation for a missing config
 file before measuring; `ZTHABITAT_POPULATION_METRICS_MULTI_REIMPL_LIVE` runs vanilla's census once per habitat so the cached
-average happiness it reads is filled; `RELOAD_TEST_ZOO_AFTER_TANK_TESTS` reloads the zoo after the tank tests (below).
-`ZTTANKEXHIBIT_DESTRUCTOR_REACHED` depends on earlier tests by design (it checks that the battery as a whole destroyed a tank).
+average happiness it reads is filled; `RELOAD_TEST_ZOO_AFTER_TANK_TESTS` reloads the zoo after the tank tests (below);
+habitat tests whose coverage depends on species lists or characteristics settle every habitat themselves
+(`settle_habitats`); `ZTTANKEXHIBIT_DESTRUCTOR_REACHED` reloads the zoo when no earlier test has destroyed a tank; and
+`freelist_change` (`tests/map_writers.rs`) walks only the head of each `PoolAlloc` freelist, since the serial battery
+leaves lists hundreds of thousands of nodes long. Tests that still check less without an earlier one are listed, with the
+test they need, in `PINNED` in `run_test_shards.py`. The smile and frown counts `ZTHABITAT_AFTER_ENTITY_CHANGE_MATCHES_REAL_LIVE`
+logs differ between identical serial runs, so they are not a sign of order dependence.

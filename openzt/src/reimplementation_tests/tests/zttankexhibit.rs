@@ -3,7 +3,7 @@
 //! `isRightSalinity`/`update`/`setTankHeight` tests predate this file and live in `zthabitatmgr.rs`.
 
 use crate::globals::{get_module_base, globals};
-use crate::reimplementation_tests::harness::finish_test;
+use crate::reimplementation_tests::{battery::detour_zoo_main::run_load_live_zoo, harness::finish_test};
 use crate::util::{get_from_memory, ref_from_memory, save_to_memory};
 use crate::zthabitatmgr::tank_exhibit::detours;
 use crate::zthabitatmgr::{ZTHabitat, ZTTankExhibit};
@@ -1896,15 +1896,19 @@ pub(crate) fn run_tankexhibit_update_tank_info_matches_real_live_test(failure_lo
 
 /// `ZTTANKEXHIBIT_DESTRUCTOR_REACHED`: the `~ZTTankExhibit` port ([`ZTTankExhibit::destruct`]) has no
 /// standalone-fixture comparison (it tears the tank and its tiles down), so this guards against the
-/// detour silently never firing: vanilla's own habitat removal earlier in the battery must have run it.
+/// detour silently never firing: vanilla's own habitat teardown must have run it. The battery's habitat
+/// removal tests do that; if none has run, reloading the zoo does.
 pub(crate) fn run_tankexhibit_destructor_reached_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTTANKEXHIBIT_DESTRUCTOR_REACHED";
-    let calls = crate::zthabitat::tank_exhibit::DESTRUCT_CALLS.load(std::sync::atomic::Ordering::Relaxed);
+    let destruct_calls = || crate::zthabitat::tank_exhibit::DESTRUCT_CALLS.load(std::sync::atomic::Ordering::Relaxed);
     let mut failures = Vec::new();
-    if calls == 0 {
+    if destruct_calls() == 0 && !run_load_live_zoo(&mut None) {
+        failures.push("the test zoo did not reload".to_string());
+    }
+    if destruct_calls() == 0 {
         failures.push("ZTTankExhibit::destruct never ran during the battery".to_string());
     }
-    finish_test(&format!("{test_name} (destruct ran {calls} time(s))"), failures, failure_log)
+    finish_test(test_name, failures, failure_log)
 }
 
 /// `ZTTANKEXHIBIT_CONSTRUCTOR_REACHED`: as above for [`ZTTankExhibit::construct`], which builds a tank
@@ -1916,7 +1920,7 @@ pub(crate) fn run_tankexhibit_constructor_reached_test(failure_log: &mut Option<
     if calls == 0 {
         failures.push("ZTTankExhibit::construct never ran during the battery".to_string());
     }
-    finish_test(&format!("{test_name} (construct ran {calls} time(s))"), failures, failure_log)
+    finish_test(test_name, failures, failure_log)
 }
 
 /// `setTankHeight` against real vanilla on every live tank: a no-op height, one step up and down, and

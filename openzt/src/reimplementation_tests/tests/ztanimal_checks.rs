@@ -1785,12 +1785,10 @@ pub(crate) fn run_ztanimal_reproduce_check_live_test(failure_log: &mut Option<st
     // shared RNG and clears the flag, so only the first pole would see the draw. Settle it before the poles run.
     let rng_address = base + 0x0023_8060;
     let settle_seed: u32 = get_from_memory(rng_address);
-    let settled = habitats.iter().filter(|&&h| h != 0 && get_from_memory::<u8>(h + 0x2d) != 0).count();
     for &h in habitats.iter().filter(|&&h| h != 0 && get_from_memory::<u8>(h + 0x2d) != 0) {
         unsafe { crate::util::ref_from_memory::<crate::zthabitat::habitat::ZTHabitat>(h) }.recalculate_characteristics();
     }
     save_to_memory(rng_address, settle_seed);
-    let test_name = &format!("{test_name} (settled dirty habitats: {settled})")[..];
     let mut rng = Lcg(0x7e90);
     for &ty in &types {
         let happy_at: i32 = get_from_memory(ty + 0x378);

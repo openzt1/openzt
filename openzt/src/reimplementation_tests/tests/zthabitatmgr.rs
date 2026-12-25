@@ -954,6 +954,7 @@ pub(crate) fn run_habitat_additional_scenery_suitability_change_matches_real_liv
         }
         return true;
     }
+    settle_habitats(&habitat_ptrs);
 
     let mut failures: Vec<String> = Vec::new();
     let mut compared_habitats = 0u32;
@@ -11082,6 +11083,15 @@ fn settle_suitability_caches(ptr: u32) {
     }
 }
 
+/// A freshly loaded zoo's species lists and characteristics lag its animals until something dirties the habitat, so a
+/// test whose coverage depends on them brings every habitat up to date itself.
+fn settle_habitats(habitat_ptrs: &[u32]) {
+    for &ptr in habitat_ptrs {
+        unsafe { ref_from_memory::<ZTHabitat>(ptr) }.set_species_list_dirty();
+        settle_suitability_caches(ptr);
+    }
+}
+
 /// The ten per-factor suitability getters plus `getCompatibleAnimalRating`, real (release-safe `suitability_getter_real` trampoline) vs port,
 /// per live habitat and per key already in its `+0x148` cache plus two absent keys. Compares the returned `f32`
 /// bit patterns and the cache's size: the first absent key goes real-first, the second port-first, and each
@@ -13711,6 +13721,7 @@ pub(crate) fn run_after_entity_change_matches_real_live_test(failure_log: &mut O
     if habitat_ptrs.is_empty() {
         return finish_test(test_name, vec!["no live habitats found".to_string()], failure_log);
     }
+    settle_habitats(&habitat_ptrs);
 
     let entity_type_of = |entity: u32| get_from_memory::<u32>(entity + 0x128);
     let world = globals().ztworldmgr();
@@ -13863,6 +13874,7 @@ pub(crate) fn run_scenario_goal_eval06_matches_real_live_test(failure_log: &mut 
     let test_name = "ZTHABITAT_SCENARIO_GOAL_EVAL06_MATCHES_REAL_LIVE";
     let habitat_mgr = globals().zthabitatmgr();
     let habitat_ptrs: Vec<u32> = (0..habitat_mgr.exhibit_array().len()).map(|i| habitat_mgr.exhibit_array().get_ptr(i)).filter(|&p| p != 0).collect();
+    settle_habitats(&habitat_ptrs);
     let animals_of = |habitat_ptr: u32| unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) }.get_all_animals(false).collect::<Vec<u32>>();
     let all_animals: Vec<u32> = habitat_ptrs.iter().flat_map(|&h| animals_of(h)).collect();
     if all_animals.is_empty() {

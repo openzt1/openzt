@@ -92,11 +92,53 @@ fn words<const N: usize>(address: u32) -> [u32; N] {
     get_from_memory(address)
 }
 
+/// Nodes left in each freelist while a change is measured; more than one measured call takes from a list.
+const MEASURED_NODES: usize = 256;
+
 /// How much each of the first 16 freelists grew (or shrank) while `run` ran.
+///
+/// The rest of each list is set aside meanwhile: earlier tests leave lists hundreds of thousands of nodes long, and the
+/// live tests measure often enough that walking them in full takes hours.
 pub(super) fn freelist_change(run: impl FnOnce()) -> Vec<isize> {
+    let tails = detach_freelist_tails();
     let before = pool_freelist_lengths(16);
     run();
-    pool_freelist_lengths(16).iter().zip(&before).map(|(&after, &before)| after as isize - before as isize).collect()
+    let change = pool_freelist_lengths(16).iter().zip(&before).map(|(&after, &before)| after as isize - before as isize).collect();
+    attach_freelist_tails(tails);
+    change
+}
+
+fn freelist_head(bucket: usize) -> u32 {
+    0x0063_8000 + 4 * bucket as u32
+}
+
+fn detach_freelist_tails() -> [u32; 16] {
+    std::array::from_fn(|bucket| {
+        let mut node: u32 = get_from_memory(freelist_head(bucket));
+        for _ in 1..MEASURED_NODES {
+            if node == 0 {
+                break;
+            }
+            node = get_from_memory(node);
+        }
+        if node == 0 {
+            return 0;
+        }
+        let tail = get_from_memory(node);
+        save_to_memory(node, 0u32);
+        tail
+    })
+}
+
+fn attach_freelist_tails(tails: [u32; 16]) {
+    for (bucket, tail) in tails.into_iter().enumerate().filter(|&(_, tail)| tail != 0) {
+        // The link to write: the head if the list is now empty, else the last node's.
+        let mut link = freelist_head(bucket);
+        while get_from_memory::<u32>(link) != 0 {
+            link = get_from_memory(link);
+        }
+        save_to_memory(link, tail);
+    }
 }
 
 fn snap_and_rects(checks: &mut Checks) {

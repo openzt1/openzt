@@ -70,6 +70,15 @@ HEAVY_LIVE = {
     "ZTWORLDMGR_TYPE_INDEX_AND_UNLOCK_STORE_LIVE": 2.3,
     "ZTSCENERYSUBTYPES_TANK_FILTER_CHANGE_CHARACTERISTIC": 1.5,
 }
+# Tests that must share a shard, in battery order, because `isolation_audit.py` found that one checks less without an
+# earlier one. The partitioning does not read this yet: HEAVY_LIVE still offloads the EVAL06 test below, which therefore
+# runs without the test it needs and evaluates fewer ratings.
+PINNED = {
+    "ZTHABITAT_ADD_HABITAT_TILES_ROUNDTRIP_LIVE": "needed by ZTHABITAT_SCENARIO_GOAL_EVAL06_MATCHES_REAL_LIVE",
+    "ZTHABITATMGR_ENTITY_ABOUT_TO_BE_REMOVED_SMOKE_LIVE": "needed by ZTHABITAT_AFTER_ENTITY_CHANGE_MATCHES_REAL_LIVE",
+    "ZTHABITAT_AFTER_ENTITY_CHANGE_MATCHES_REAL_LIVE": "requests fewer faces without ZTHABITATMGR_ENTITY_ABOUT_TO_BE_REMOVED_SMOKE_LIVE",
+    "ZTHABITAT_SCENARIO_GOAL_EVAL06_MATCHES_REAL_LIVE": "evaluates fewer ratings without ZTHABITAT_ADD_HABITAT_TILES_ROUNDTRIP_LIVE",
+}
 DEFAULT_LATE_GROUP = 15.6
 DEFAULT_TOTAL = 500.0
 SHARD_OVERHEAD = 5.0  # game boot and the zoo load every shard pays

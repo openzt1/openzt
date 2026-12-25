@@ -555,12 +555,16 @@ const GLOBAL_ZTAIMGR: u32 = 0x0063_8098;
 const UNIT_PATH_LIST: u32 = 0x154;
 
 /// One recorded search: where it started and went, whether `getPath` found a path, and the steps it left on the unit.
+/// A failed search that writes no new path records that, not the unit's earlier path, which is whatever the unit was
+/// last doing.
 fn record_search(unit: u32, start: [i32; 3], goal: [i32; 3], flag: u32) -> String {
     let manager: u32 = get_from_memory(GLOBAL_ZTAIMGR);
     let find = unsafe { function_at::<unsafe extern "thiscall" fn(u32, *const i32, *const i32, u32, u32) -> u32>(get_from_memory::<u32>(get_from_memory::<u32>(manager) + AIMGR_SLOT_GET_PATH)) };
+    let before = unit_steps(unit);
     let found = unsafe { find(manager, start.as_ptr(), goal.as_ptr(), unit, flag) } & 0xff;
-    let steps: Vec<[i32; 3]> = NodeList::path_steps(get_from_memory(unit + UNIT_PATH_LIST)).nodes().map(|node| [get_from_memory(node + 8), get_from_memory(node + 12), get_from_memory(node + 16)]).collect();
-    format!("{start:?} -> {goal:?} flag {flag} found {found} steps {} {steps:?}", steps.len())
+    let steps = unit_steps(unit);
+    let left = if found == 0 && (steps == before || steps.is_empty()) { "no new path".to_string() } else { format!("steps {} {steps:?}", steps.len()) };
+    format!("{start:?} -> {goal:?} flag {flag} found {found} {left}")
 }
 
 fn recorder_pass(animals: &[(u32, i32, i32)], tiles: &[(u32, u32)]) -> Vec<String> {
@@ -579,15 +583,17 @@ fn recorder_pass(animals: &[(u32, i32, i32)], tiles: &[(u32, u32)]) -> Vec<Strin
 /// `BFPATHFINDER_RECORDER`: runs vanilla's whole search (`BFAIMgr::getPath` through the manager's vtable, which drives
 /// `findPath`) from live animals to tiles spread over the map, in both partial-path modes, and writes every result to
 /// `bfpathfinder_recorded_paths.txt` next to the test log. The search stages compare their output against this file.
-/// A repeat pass is run to count how many answers the failure cache changes.
+/// The first pass starts from an empty failure cache; a repeat pass counts how many answers the cache then changes.
 pub(crate) fn run_bfpathfinder_recorder_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "BFPATHFINDER_RECORDER";
     let failures: Vec<String> = Vec::new();
-    if get_from_memory::<u32>(GLOBAL_ZTAIMGR) == 0 {
+    let manager: u32 = get_from_memory(GLOBAL_ZTAIMGR);
+    if manager == 0 {
         return finish_test(&format!("{test_name} (skipped: no AI manager)"), failures, failure_log);
     }
     let animals = live_animals(4);
     let tiles = super::real_unit::sample_tiles(8);
+    crate::ztaimgr::live_support::failure_cache_flush(manager);
     let started = std::time::Instant::now();
     let first = recorder_pass(&animals, &tiles);
     let micros_per_search = started.elapsed().as_micros() / first.len().max(1) as u128;
@@ -597,7 +603,7 @@ pub(crate) fn run_bfpathfinder_recorder_test(failure_log: &mut Option<std::fs::F
     let path = std::env::var("OPENZT_TEST_LOG").map(|log| std::path::PathBuf::from(log).with_file_name("bfpathfinder_recorded_paths.txt")).unwrap_or_else(|_| "bfpathfinder_recorded_paths.txt".into());
     let _ = std::fs::write(&path, first.join("\n"));
     let found = first.iter().filter(|record| record.contains("found 1")).count();
-    finish_test(&format!("{test_name} ({} searches, {found} found, {micros_per_search} us per search (vanilla baseline for this build profile), {unstable} differ on a repeat pass (failure cache), written to {})", first.len(), path.display()), failures, failure_log)
+    finish_test(&format!("{test_name} ({} searches, {found} found, took {micros_per_search} us per search (vanilla baseline for this build profile), {unstable} differ on a repeat pass (failure cache), written beside the test log)", first.len()), failures, failure_log)
 }
 
 
