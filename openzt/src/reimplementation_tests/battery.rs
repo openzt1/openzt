@@ -1733,6 +1733,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFMOVE_3D_PROGRESS_LIVE", run: tests::bfmove::run_bfmove_path_3d_progress_test },
             RegisteredTest { name: "BFMOVE_3D_SAVE_LOAD_LIVE", run: tests::bfmove::run_bfmove_path_3d_save_load_test },
             RegisteredTest { name: "BFMOVE_UPDATE_POSITION_LIVE", run: tests::bfmove::run_bfmove_update_position_test },
+            RegisteredTest { name: "BFMOVE_VTABLE_LIVE", run: tests::bfmove::run_bfmove_vtable_test },
             RegisteredTest { name: "BFUNIT_MOVEMENT_TICK_LIVE", run: tests::bfunit_tick::run_bfunit_movement_tick_test },
             RegisteredTest { name: "BFUNIT_PATHED_MOVEMENT_LIVE", run: tests::bfunit_tick::run_bfunit_pathed_movement_test },
             RegisteredTest { name: "BFUNIT_TICK_PERF_LIVE", run: tests::bfunit_tick::run_bfunit_tick_perf_test },

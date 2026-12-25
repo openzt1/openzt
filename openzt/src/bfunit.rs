@@ -449,7 +449,7 @@ pub(crate) mod live_support {
     pub(crate) use super::lifecycle::test_real as real_lifecycle;
     pub(crate) use super::movement::test_real as real_movement;
     pub(crate) use super::movement::{
-        attach_own_object, move_offsets, object_type, trap_hits, BFMove, MoveMod,
+        attach_own_object, move_offsets, object_type, trap_hits, with_vanilla_movement, BFMove, MoveMod,
     };
     pub(crate) use super::queries::test_real as real_queries;
     pub(crate) use super::tick::test_real as real_tick;

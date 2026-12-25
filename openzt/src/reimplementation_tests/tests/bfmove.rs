@@ -1,19 +1,25 @@
 //! `BFUnit`'s movement against the vanilla bodies (production file `openzt/src/bfunit/movement.rs`): `BFMoveMod`'s
 //! `update`, `save` and `load` on stand-in and standalone units, `BFMove::update` on a stand-in object and unit, the
 //! three `doProgress` bodies on twin animals over live tiles, the 3D state's `save` and `load`, whole
-//! `updatePosition` ticks in each of the three modes, and the trap vtable.
+//! `updatePosition` ticks in each of the three modes, the move classes' vtables on vanilla objects, and the trap vtable.
 //!
-//! The "real" pole of each runs on vanilla's own move object and the ported one on ours.
+//! The "real" pole of each runs on vanilla's own move object and the ported one on ours, except where a detour is
+//! compared, which takes a vanilla object on both.
 
 use std::sync::Mutex;
 
-use openzt_detour::generated::bfmap::ADD_UNIT as BFMAP_ADD_UNIT;
+use openzt_detour::generated::{
+    bffreemove::{DO_PROGRESS as FREE_DO_PROGRESS, VF_RETURN1 as MOVE_LOAD_NOTHING},
+    bfmap::ADD_UNIT as BFMAP_ADD_UNIT,
+    bfmove::UPDATE as BFMOVE_UPDATE,
+    bfpathmove::DO_PROGRESS as PATH_DO_PROGRESS,
+};
 
 use super::bfunit_lifecycle::{attach_move_object, attach_vanilla_move_object, move_object_state};
 use super::real_unit::{build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
 use crate::bfunit::{
     bfunit_offsets,
-    live_support::{self as bfunit_live_support, move_offsets, real_movement as real, real_tick, BFMove, MoveMod},
+    live_support::{self as bfunit_live_support, move_offsets, real_movement as real, real_tick, with_vanilla_movement, BFMove, MoveMod},
     BFUnit, BF_UNIT_SIZE, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH,
 };
 use crate::globals::{get_module_base, globals};
@@ -323,7 +329,7 @@ pub(crate) fn run_bfmove_update_test(failure_log: &mut Option<std::fs::File>) ->
     unit_vtable[(UNIT_SLOT_VALIDATE_POSITION / 4) as usize] = record_validate as *const () as u32;
     let mut object_vtable = [0u32; 8];
     object_vtable[7] = record_progress as *const () as u32;
-    // The port takes the progress as an argument and reads only the owner from the object.
+    // Without the trap vtable the object counts as vanilla's, so the port also calls `doProgress` through it.
     let mut unit = vec![0u32; (BF_UNIT_SIZE / 4) as usize];
     unit[0] = unit_vtable.as_ptr() as u32;
     let unit = unit.as_mut_ptr() as u32;
@@ -343,8 +349,7 @@ pub(crate) fn run_bfmove_update_test(failure_log: &mut Option<std::fs::File>) ->
                         save_to_memory(unit + bfunit_offsets::STEP_REMAINDER, 777u32);
                         save_to_memory(unit + bfunit_offsets::IGNORES_BLOCKING, 1u8);
                         if port {
-                            // Only the low byte of the answer is defined.
-                            BFMove(object).update_with(elapsed, |step| unsafe { record_progress(object, step) } as u8 != 0);
+                            unsafe { BFMOVE_UPDATE.hooked()(object as *const u32, elapsed) };
                         } else {
                             real::update(object, elapsed);
                         }
@@ -828,6 +833,96 @@ pub(crate) fn run_bfmove_update_position_test(failure_log: &mut Option<std::fs::
         failures.push(format!("units that moved per mode: {moved_in_mode:?}, mode switches: {switches}"));
     }
     failures.truncate(8);
+    finish_test(test_name, failures, failure_log)
+}
+
+const OBJECT_SLOT_LOAD: u32 = 0x8;
+const OBJECT_SLOT_UPDATE: u32 = 0x10;
+const OBJECT_SLOT_DO_PROGRESS: u32 = 0x1c;
+
+/// `BFMOVE_VTABLE_LIVE`: the move classes' vtables on vanilla-made objects, vanilla's bodies against the detours:
+/// `update` and `doProgress` over repeated steps in each mode, and the folded `load` that reads nothing. The 3D
+/// `doProgress` is vanilla's on both.
+pub(crate) fn run_bfmove_vtable_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFMOVE_VTABLE_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let types = live_animal_types(2);
+    if types.is_empty() {
+        return finish_test(test_name, vec!["no animal in the live zoo".to_string()], failure_log);
+    }
+    let slot = |object: u32, offset: u32| get_from_memory::<u32>(get_from_memory::<u32>(object) + offset);
+
+    for this in [0u32, 1, u32::MAX] {
+        for (file, version) in [(0u32, 0u32), (u32::MAX, 0x65), (0x100, u32::MAX)] {
+            let real = unsafe { MOVE_LOAD_NOTHING.vanilla()(this as *const u32, file, version) };
+            let port = unsafe { MOVE_LOAD_NOTHING.hooked()(this as *const u32, file, version) };
+            compare(&mut failures, &format!("load({this:#x}, {file:#x}, {version:#x})"), real, port);
+        }
+    }
+
+    let paths: [&[[i32; 3]]; 4] = [&[], &[[0, 0, 0], [1, 0, 0], [2, 0, 0]], &[[0, 0, 0], [1, 1, 0], [1, 2, 0]], &[[0, 0, 0], [0, 1, 0]]];
+    let mut moved_in_mode = [0usize; 3];
+    let mut arrivals = 0usize;
+    for &ty in &types {
+        for tile in inner_tiles(3) {
+            for mode in [MOVE_MODE_FREE, MOVE_MODE_PATH, MOVE_MODE_3D_PATH] {
+                for path in paths {
+                    for (offset, step) in [(OBJECT_SLOT_UPDATE, 16u32), (OBJECT_SLOT_UPDATE, 400), (OBJECT_SLOT_DO_PROGRESS, 1), (OBJECT_SLOT_DO_PROGRESS, 48)] {
+                        let run = |detoured: bool| {
+                            let unit = unit_on(ty, tile);
+                            save_to_memory(unit + bfunit_offsets::SPEED, 100u32);
+                            save_to_memory(unit + bfunit_offsets::MOVING, 1u8);
+                            save_to_memory(unit + bfunit_offsets::IGNORES_BLOCKING, 1u8);
+                            let [x, y, z] = grid_of(tile);
+                            let &[dx, dy, dz] = path.last().unwrap_or(&[0, 0, 0]);
+                            let end = [x + dx, y + dy, z + dz];
+                            BFUnit(unit).set_grid_dest(end.as_ptr() as u32);
+                            if mode != MOVE_MODE_FREE {
+                                push_path(unit, tile, path);
+                            }
+                            attach_vanilla_move_object(unit, mode);
+                            let object: u32 = get_from_memory(unit + bfunit_offsets::MOVE_OBJECT);
+                            let address = slot(object, offset);
+                            let method = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(object, offset) };
+                            let snapshots: Vec<(bool, Moved)> = with_rand_seed(9, || {
+                                (0..8)
+                                    .map(|_| {
+                                        let call = || unsafe { method(object, step) };
+                                        let answer = if detoured { call() } else { with_vanilla_movement(call) };
+                                        // `update` answers nothing, and only the low byte of `doProgress`'s answer is defined.
+                                        (offset == OBJECT_SLOT_DO_PROGRESS && answer as u8 != 0, moved(unit, tile))
+                                    })
+                                    .collect()
+                            });
+                            let slots = (address, slot(object, OBJECT_SLOT_LOAD));
+                            remove_unit(unit, tile);
+                            (slots, snapshots)
+                        };
+                        let ((slots, real_run), (_, port_run)) = (run(false), run(true));
+                        let expected = match (offset, mode) {
+                            (OBJECT_SLOT_UPDATE, _) => Some(BFMOVE_UPDATE.address as u32),
+                            (_, MOVE_MODE_FREE) => Some(FREE_DO_PROGRESS.address as u32),
+                            (_, MOVE_MODE_PATH) => Some(PATH_DO_PROGRESS.address as u32),
+                            _ => None,
+                        };
+                        if expected.is_some_and(|expected| slots.0 != expected) {
+                            failures.push(format!("mode {mode} slot {offset:#x} holds {:#x}", slots.0));
+                        }
+                        if mode != MOVE_MODE_3D_PATH && slots.1 != MOVE_LOAD_NOTHING.address as u32 {
+                            failures.push(format!("mode {mode} load slot holds {:#x}", slots.1));
+                        }
+                        moved_in_mode[(mode - 1) as usize] += usize::from(real_run.first().map(|s| s.1.position) != real_run.last().map(|s| s.1.position));
+                        arrivals += usize::from(real_run.iter().any(|s| s.0));
+                        compare(&mut failures, &format!("type {ty:#x} {tile:?} mode {mode} path {path:?} slot {offset:#x} step {step}"), real_run, port_run);
+                    }
+                }
+            }
+        }
+    }
+    if moved_in_mode.contains(&0) || arrivals == 0 {
+        failures.push(format!("units that moved per mode: {moved_in_mode:?}, true answers: {arrivals}"));
+    }
+    failures.truncate(12);
     finish_test(test_name, failures, failure_log)
 }
 

@@ -5,7 +5,11 @@
 //! Rust box ([`MoveObject`]) that stands for all three vanilla classes. It keeps their `{vtable, owner, map}` start,
 //! holds its type in the padding after it and the 3D state where `BF3DPathMove` has it. [`BFMove`] is a handle on one.
 //! Its vtable is a trap whose slots only log, so a vanilla virtual call on the object does not jump into its data.
-//! An object without that vtable is vanilla's: it is freed and reset through its own vtable and never read as ours.
+//! An object without that vtable is vanilla's: it is freed and reset through its own vtable, `BFMove::update` calls its
+//! `doProgress` through it, and only its `{vtable, owner, map}` start is read.
+//!
+//! The vanilla classes' vtables reach `BFMove::update` and the free and path `doProgress` through detours. Their `load`
+//! is a `return true` folded with that of many unrelated classes, detoured for all of them.
 //!
 //! `update` replaces an object whose type is not the mode. `load` answers false for a type with no class, where vanilla
 //! reads through a null object, and frees an object the unit already had, which vanilla leaks. Every method that
@@ -27,8 +31,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use openzt_detour::generated::{
     bfentity::{SET_DIRECTION as BFENTITY_SET_DIRECTION, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
+    bffreemove::{DO_PROGRESS as FREE_DO_PROGRESS, VF_RETURN1 as MOVE_LOAD_NOTHING},
     bfmap::VALIDATE as BFMAP_VALIDATE,
+    bfmove::UPDATE as BFMOVE_UPDATE,
     bfmovemod::{LOAD as MOVE_MOD_LOAD, SAVE as MOVE_MOD_SAVE, UPDATE as MOVE_MOD_UPDATE},
+    bfpathmove::DO_PROGRESS as PATH_DO_PROGRESS,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -155,6 +162,7 @@ const _: () = {
 
 const OBJECT_SLOT_DELETE: u32 = 0x0;
 const OBJECT_SLOT_RESET: u32 = 0x18;
+const OBJECT_SLOT_DO_PROGRESS: u32 = 0x1c;
 const UNIT_SLOT_VALIDATE_POSITION: u32 = 0x84;
 const UNIT_SLOT_RESET_MOVE_ANIM: u32 = 0x138;
 const UNIT_SLOT_INTO_NEW_TILE: u32 = 0x150;
@@ -431,28 +439,33 @@ impl BFMove {
     /// `BFMove::update(elapsed)` (`0x00435c42`): turns the unit's speed over `elapsed` into a distance for
     /// `doProgress` while it moves, and ends with the unit's `validatePosition`.
     pub fn update(self, elapsed: u32) {
-        self.update_with(elapsed, |step| match self.kind() {
-            MOVE_MODE_FREE => self.free_do_progress(step),
-            MOVE_MODE_PATH => self.path_do_progress(step),
-            _ => self.path_3d_do_progress(step),
-        });
-    }
-
-    /// [`Self::update`] around `do_progress`.
-    pub fn update_with(self, elapsed: u32, do_progress: impl FnOnce(u32) -> bool) {
         let owner = self.owner();
         save_to_memory(owner + bfunit_offsets::STEP_REMAINDER, 0u32);
         let speed: u32 = get_from_memory(owner + bfunit_offsets::SPEED);
         if get_from_memory::<u8>(owner + bfunit_offsets::MOVING) != 0 && speed != 0 {
             let (step, remainder) = progress_step(speed.wrapping_mul(elapsed));
             save_to_memory(owner + bfunit_offsets::STEP_REMAINDER, remainder);
-            if do_progress(step) {
+            if self.do_progress(step) {
                 save_to_memory(self.owner() + bfunit_offsets::IGNORES_BLOCKING, 0u8);
             }
         }
         let owner = self.owner();
         let validate = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(owner, UNIT_SLOT_VALIDATE_POSITION) };
         unsafe { validate(owner, 1) };
+    }
+
+    /// `doProgress`, virtual on a vanilla object. Ours has only the trap vtable.
+    fn do_progress(self, step: u32) -> bool {
+        if !self.is_own() {
+            let do_progress = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(self.0, OBJECT_SLOT_DO_PROGRESS) };
+            // Only the low byte of the answer is defined.
+            return unsafe { do_progress(self.0, step) } as u8 != 0;
+        }
+        match self.kind() {
+            MOVE_MODE_FREE => self.free_do_progress(step),
+            MOVE_MODE_PATH => self.path_do_progress(step),
+            _ => self.path_3d_do_progress(step),
+        }
     }
 
     /// Moves the unit to `position` and `direction`, taking it off the map first and putting it back when that changes
@@ -738,7 +751,8 @@ impl BFMove {
     }
 }
 
-/// Set while the live battery's "real" poles run, which reach `BFMoveMod` from inside other vanilla bodies.
+/// Set while the live battery's "real" poles run, which reach `BFMoveMod` and the move objects' methods from inside
+/// other vanilla bodies.
 #[cfg(feature = "reimplementation-tests")]
 static VANILLA_MOVEMENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -781,6 +795,38 @@ mod detours {
         u32::from(MoveMod(this as u32).save(file as u32))
     }
 
+    #[detour(MOVE_LOAD_NOTHING)]
+    unsafe extern "thiscall" fn move_load_nothing(_this: *const u32, _file: u32, _version: u32) -> u8 {
+        1
+    }
+
+    #[detour(BFMOVE_UPDATE)]
+    unsafe extern "thiscall" fn move_update(this: *const u32, elapsed: u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if VANILLA_MOVEMENT.load(Ordering::Relaxed) {
+            return unsafe { BFMOVE_UPDATE_DETOUR.call(this, elapsed) };
+        }
+        BFMove(this as u32).update(elapsed)
+    }
+
+    #[detour(FREE_DO_PROGRESS)]
+    unsafe extern "thiscall" fn free_move_do_progress(this: *const u32, step: u32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if VANILLA_MOVEMENT.load(Ordering::Relaxed) {
+            return unsafe { FREE_DO_PROGRESS_DETOUR.call(this, step) };
+        }
+        u32::from(BFMove(this as u32).free_do_progress(step))
+    }
+
+    #[detour(PATH_DO_PROGRESS)]
+    unsafe extern "thiscall" fn path_move_do_progress(this: *const u32, step: u32) -> i8 {
+        #[cfg(feature = "reimplementation-tests")]
+        if VANILLA_MOVEMENT.load(Ordering::Relaxed) {
+            return unsafe { PATH_DO_PROGRESS_DETOUR.call(this, step) };
+        }
+        i8::from(BFMove(this as u32).path_do_progress(step))
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile. They take vanilla move objects.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -802,14 +848,14 @@ mod detours {
             unsafe { super::MOVE_MOD_SAVE_DETOUR.call(this as *const u32, file as *const i8) as u8 != 0 }
         }
         pub(crate) fn update(this: u32, elapsed: u32) {
-            unsafe { BFMOVE_UPDATE.original()(this as *const u32, elapsed) }
+            unsafe { BFMOVE_UPDATE.vanilla()(this as *const u32, elapsed) }
         }
         pub(crate) fn path_do_progress(this: u32, step: u32) -> bool {
-            unsafe { PATH_DO_PROGRESS.original()(this as *const u32, step) != 0 }
+            unsafe { PATH_DO_PROGRESS.vanilla()(this as *const u32, step) != 0 }
         }
         pub(crate) fn free_do_progress(this: u32, step: u32) -> bool {
             // Only the low byte of the answer is defined.
-            unsafe { FREE_DO_PROGRESS.original()(this as *const u32, step) as u8 != 0 }
+            unsafe { FREE_DO_PROGRESS.vanilla()(this as *const u32, step) as u8 != 0 }
         }
         pub(crate) fn path_3d_do_progress(this: u32, step: u32) -> bool {
             unsafe { PATH_3D_DO_PROGRESS.original()(this as *const u32, step) as u8 != 0 }
