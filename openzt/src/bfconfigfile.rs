@@ -796,6 +796,53 @@ pub mod ini_compat {
         Some(if negative { value.wrapping_neg() } else { value })
     }
 
+    /// `sscanf(text, "%f", &out)`: what it writes, or `None` when no mantissa digit follows the optional whitespace
+    /// and sign and `sscanf` leaves `*out` untouched.
+    pub fn c_sscanf_float(text: &[u8]) -> Option<f32> {
+        let mut i = 0;
+        while i < text.len() && is_c_space(text[i]) {
+            i += 1;
+        }
+        let start = i;
+        if matches!(text.get(i), Some(b'-') | Some(b'+')) {
+            i += 1;
+        }
+        let digits_from = i;
+        while text.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        let mut mantissa_digits = i - digits_from;
+        if text.get(i) == Some(&b'.') {
+            let fraction_from = i + 1;
+            let mut j = fraction_from;
+            while text.get(j).is_some_and(u8::is_ascii_digit) {
+                j += 1;
+            }
+            mantissa_digits += j - fraction_from;
+            if mantissa_digits > 0 {
+                i = j;
+            }
+        }
+        if mantissa_digits == 0 {
+            return None;
+        }
+        if matches!(text.get(i), Some(b'd') | Some(b'D') | Some(b'e') | Some(b'E')) {
+            let mut j = i + 1;
+            if matches!(text.get(j), Some(b'-') | Some(b'+')) {
+                j += 1;
+            }
+            if text.get(j).is_some_and(u8::is_ascii_digit) {
+                while text.get(j).is_some_and(u8::is_ascii_digit) {
+                    j += 1;
+                }
+                i = j;
+            }
+        }
+        let slice = std::str::from_utf8(&text[start..i]).ok()?;
+        let normalized = slice.replace(['d', 'D'], "e");
+        normalized.parse::<f64>().ok().map(|value| value as f32)
+    }
+
     /// What one real `BFConfigFile::getInt` does to its out-parameter for one stored value string: `Some(v)` when
     /// the game writes `v`, `None` when it writes nothing (a `0x` string with no hex digits after it). Never fails
     /// on non-numeric text: that converts to `0`.
@@ -950,6 +997,19 @@ mod tests {
         assert_eq!(c_sscanf_int(b"-"), None);
         assert_eq!(c_sscanf_int(b"abc"), None);
         assert_eq!(c_sscanf_int(b"- 1"), None);
+    }
+
+    #[test]
+    fn sscanf_float_parses_prefix_or_none() {
+        assert_eq!(c_sscanf_float(b"1.75"), Some(1.75));
+        assert_eq!(c_sscanf_float(b"  -0.25abc"), Some(-0.25));
+        assert_eq!(c_sscanf_float(b"+3.5"), Some(3.5));
+        assert_eq!(c_sscanf_float(b"1.5e2"), Some(150.0));
+        assert_eq!(c_sscanf_float(b".5"), Some(0.5));
+        assert_eq!(c_sscanf_float(b""), None);
+        assert_eq!(c_sscanf_float(b"-"), None);
+        assert_eq!(c_sscanf_float(b"abc"), None);
+        assert_eq!(c_sscanf_float(b"."), None);
     }
 
     #[test]

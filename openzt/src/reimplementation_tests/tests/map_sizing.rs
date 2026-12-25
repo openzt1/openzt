@@ -8,6 +8,7 @@
 
 use openzt_detour::generated::{
     bfmap::{COMPUTE_TILES, SET_MAP_DIMENSIONS, SET_SELECTION, VALIDATE_TILES},
+    bfworldmgr::SET_MAP_DIMENSIONS as BFWORLDMGR_SET_MAP_DIMENSIONS,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
 };
 
@@ -37,10 +38,14 @@ const HEADER_POINTERS: [usize; 3] = [0x38 / 4, 0x3c / 4, 0x4c / 4];
 /// The `bftile` detours that vanilla's bodies compared here reach.
 const TILE_CALLEES: [&str; 6] = ["CONSTRUCTOR", "CLEAR", "REMOVE_ALL_EDGES", "REMOVE_EDGE", "SET_TERRAIN_TYPE", "VALIDATE_POSITIONS"];
 
-/// Runs vanilla code with the sizing and tile writer detours off.
+/// Runs vanilla code with the sizing, `BFWorldMgr::setMapDimensions` and tile writer detours off.
 fn real<R>(body: impl FnOnce() -> R) -> R {
-    let select = |module: &str, name: &str| module.contains("bfmap::sizing") || (module.contains("bftile") && TILE_CALLEES.contains(&name));
-    assert_eq!(detour_toggles::set_enabled_count(false, select), TILE_CALLEES.len() + 4, "sizing detours missing from the toggles");
+    let select = |module: &str, name: &str| {
+        module.contains("bfmap::sizing")
+            || (module.contains("bftile") && TILE_CALLEES.contains(&name))
+            || (module.contains("persistence_and_types") && name == "BFWORLDMGR_SET_MAP_DIMENSIONS")
+    };
+    assert_eq!(detour_toggles::set_enabled_count(false, select), TILE_CALLEES.len() + 5, "sizing detours missing from the toggles");
     let answer = body();
     detour_toggles::set_enabled_count(true, select);
     answer
@@ -308,6 +313,41 @@ fn replacements(checks: &mut Checks) {
     }
 }
 
+/// `BFWorldMgr::setMapDimensions` (`0x004c85c0`): forwards to the embedded `BFMap` at `+0x8`.
+fn world_set_map_dimensions(checks: &mut Checks) {
+    let mut world = World::new(WIDTH, HEIGHT);
+    let map = world.map();
+    let world_ptr = map - 8;
+    let mut rng = Rng(0x4c85);
+    let start: [u32; HEADER_WORDS] = get_from_memory(map);
+    for (case, &(width, height, compute)) in [(WIDTH, HEIGHT, false), (WIDTH, HEIGHT, true), (HEIGHT, WIDTH, false), (10, 3, true)].iter().enumerate() {
+        world.randomize(&mut rng, false);
+        scramble(&world, &mut rng);
+        let before = world.snapshot();
+        check!(checks, format!("BFWorldMgr::setMapDimensions(case {case}, {width}x{height}, compute={compute})"), |pole| {
+            save_to_memory(map, start);
+            world.restore(&before);
+            seed_records(&world);
+            save_to_memory(order_flag(), 0u8);
+            take_calls();
+            let mut sorted = Vec::new();
+            let change = freelist_change(|| {
+                sorter_recorder::begin_capture();
+                match pole {
+                    Pole::Port => crate::ztworld::mgr::persistence_and_types::bfworldmgr_set_map_dimensions(world_ptr, width, height, compute),
+                    Pole::Vanilla => real(|| unsafe { BFWORLDMGR_SET_MAP_DIMENSIONS.vanilla()(world_ptr as *const u32, width, height, i8::from(compute)) }),
+                    Pole::Hooked => unsafe { BFWORLDMGR_SET_MAP_DIMENSIONS.hooked()(world_ptr as *const u32, width, height, i8::from(compute)) },
+                }
+                sorted = sorter_recorder::end_capture();
+            });
+            let result = (sorted, take_calls(), header(map), get_from_memory::<u8>(order_flag()), world.snapshot(), world.records(), change);
+            world.free_records();
+            result
+        });
+    }
+    save_to_memory(map, start);
+}
+
 pub(crate) fn run_map_sizing_fixture_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let mut checks = Checks::default();
     let flag: u8 = get_from_memory(order_flag());
@@ -315,6 +355,7 @@ pub(crate) fn run_map_sizing_fixture_test(failure_log: &mut Option<std::fs::File
     tile_passes(&mut checks);
     relayouts(&mut checks);
     replacements(&mut checks);
+    world_set_map_dimensions(&mut checks);
     save_to_memory(order_flag(), flag);
     finish_test(&format!("MAP_SIZING_FIXTURE ({} cases)", checks.cases), checks.failures, failure_log)
 }

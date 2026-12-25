@@ -2,7 +2,6 @@
 
 use openzt_detour::generated::{
     bfmgr::CREATE_MANAGER,
-    standalone::LOAD_INI_VALUE_FLOAT,
     zthabitatmgr::{CONSTRUCTOR, INSTANTIATE},
 };
 use openzt_detour_macro::detour_mod;
@@ -58,7 +57,7 @@ pub(crate) fn construct_manager(this: u32) -> u32 {
     {
         // The result is discarded; the read still writes the setting back when `zoo.ini` asks for that.
         let key = VanillaString::new("popularityScaleFactor");
-        unsafe { LOAD_INI_VALUE_FLOAT.original()(ai.as_ptr(), key.as_ptr(), get_from_memory(this + POPULARITY_SCALE)) };
+        bfinifile::load_value_float(ai.as_ptr() as u32, key.as_ptr() as u32, get_from_memory(this + POPULARITY_SCALE));
     }
     {
         let key = VanillaString::new("completedExhibitAttenuation");

@@ -720,7 +720,7 @@ impl ZTWorldMgr {
         let map_x: i32 = get_from_memory(hab_mgr + ZTHABITATMGR_MAP_SIZE_X_OFFSET);
         let map_y: i32 = get_from_memory(hab_mgr + ZTHABITATMGR_MAP_SIZE_Y_OFFSET);
         // Matches vanilla ZTWorldMgr::load (0x00452ea5): calls BFWorldMgr::setMapDimensions(this, map_x, map_y, 0).
-        unsafe { BFWORLDMGR_SET_MAP_DIMENSIONS.hooked()(this_ptr as *const u32, map_x, map_y, 0) };
+        bfworldmgr_set_map_dimensions(this_ptr, map_x, map_y, false);
         globals().zthabitatmgr().create_world_habitat_from_fields();
         let megatile_mgr = globals().ztmegatilemgr_ptr() as *const u32;
         unsafe { ZTMEGATILEMGR_INIT.hooked()(megatile_mgr, map_x as u32, map_y as u32) };
@@ -941,9 +941,19 @@ impl ZTWorldMgr {
 // Detours
 // ---------------------------------------------------------------------------
 
+/// `BFWorldMgr::setMapDimensions` (`0x004c85c0`): forwards to the embedded `BFMap` at `+0x8`.
+pub(crate) fn bfworldmgr_set_map_dimensions(this: u32, width: i32, height: i32, compute: bool) {
+    crate::bfmap::sizing::set_map_dimensions(this.wrapping_add(8), width, height, compute);
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(BFWORLDMGR_SET_MAP_DIMENSIONS)]
+    unsafe extern "thiscall" fn bfworldmgr_set_map_dimensions_detour(this: *const u32, width: i32, height: i32, compute: i8) {
+        bfworldmgr_set_map_dimensions(this as u32, width, height, compute != 0);
+    }
 
     #[detour(BFWORLDMGR_SAVE)]
     unsafe extern "thiscall" fn bfworldmgr_save(this: *const u32, file: *const u32) -> bool {
@@ -1014,6 +1024,7 @@ mod detours {
         vec![
             ("BFWorldMgr::save", BFWORLDMGR_SAVE_DETOUR.is_enabled()),
             ("BFWorldMgr::load", BFWORLDMGR_LOAD_DETOUR.is_enabled()),
+            ("BFWorldMgr::setMapDimensions", BFWORLDMGR_SET_MAP_DIMENSIONS_DETOUR.is_enabled()),
             ("ZTWorldMgr::save", ZTWORLDMGR_SAVE_DETOUR.is_enabled()),
             ("ZTWorldMgr::load", ZTWORLDMGR_LOAD_DETOUR.is_enabled()),
             ("ZTWorldMgr::initAfterLoad", ZTWORLDMGR_INIT_AFTER_LOAD_DETOUR.is_enabled()),

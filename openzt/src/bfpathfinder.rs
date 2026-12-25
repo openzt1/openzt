@@ -40,7 +40,7 @@ use openzt_detour::{
     generated::{
         
         bfpathfinder::{CLEAR_LISTS, CONSTRUCTOR, COST, DESTRUCTOR, ESTIMATE, FIND_PATH, GET_PENULTIMATE_POS, INIT, MAKE_ID, SET_NODE_MAX, VALIDATE},
-        bfpathfinderinfo::GET as BFPATHFINDERINFO_GET,
+        bfpathfinderinfo::{GET as BFPATHFINDERINFO_GET, INIT as BFPATHFINDERINFO_INIT},
         bfunit::GET_PATH_COST,
         poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
         standalone::{OPERATOR_DELETE, OPERATOR_NEW},
@@ -52,9 +52,12 @@ use tracing::error;
 use crate::bfmap;
 use crate::{
     bfentity::geometry::tile_at,
+    bfinifile,
     globals::get_module_base,
     util::{get_from_memory, save_to_memory},
     vanilla_list::{self, NodeList},
+    vanilla_string::VanillaString,
+    zthelicopter::ATEXIT,
 };
 
 mod finder {
@@ -96,6 +99,50 @@ mod settings {
     pub const HEURISTIC: u32 = 0x14;
     pub const ESTIMATE_FUNC: u32 = 0x18;
     pub const DIAGONAL_MOVES: u32 = 0x1c;
+    pub const INITIALIZED: u32 = 0x1d;
+}
+
+/// The global `BFPathFinderInfo` singleton (`AISettings_006440a0`), its one-time init flag (`DAT_00644128`), and
+/// its no-op `atexit` destructor (`0x0057e7c7`).
+pub(crate) const PATHFINDER_INFO_RVA: u32 = 0x0064_40a0 - 0x40_0000;
+pub(crate) const PATHFINDER_INFO_INIT_FLAG_RVA: u32 = 0x0064_4128 - 0x40_0000;
+const PATHFINDER_INFO_DTOR_RVA: u32 = 0x0057_e7c7 - 0x40_0000;
+
+/// `BFPathFinderInfo::init` (`0x0052609a`): reads the `[AI]` pathfinder settings from `zoo.ini` into `info`.
+/// Always returns `true` (`AL = 1`).
+pub(crate) fn pathfinder_info_init(info: u32) -> bool {
+    let ai = VanillaString::new("AI");
+    let ai_ptr = ai.as_ptr() as u32;
+    let read_i32 = |key_name: &str, default: i32| {
+        let key = VanillaString::new(key_name);
+        bfinifile::read(ai_ptr, key.as_ptr() as u32, default)
+    };
+    save_to_memory(info + settings::MAP_SIZE, read_i32("MapSize", 20));
+    save_to_memory(info + settings::MIN_COST, read_i32("MinCost", 2));
+    save_to_memory(info + settings::NODE_MAX, read_i32("NodeMax", 500));
+    save_to_memory(info + settings::COST_MAX, read_i32("CostMax", 300));
+    save_to_memory(info + settings::VECTOR_INCREMENT, read_i32("VectorIncrement", 20));
+    {
+        let key = VanillaString::new("Heuristic");
+        save_to_memory(info + settings::HEURISTIC, bfinifile::load_value_float(ai_ptr, key.as_ptr() as u32, 1.0));
+    }
+    save_to_memory(info + settings::ESTIMATE_FUNC, read_i32("EstimateFunc", 1));
+    save_to_memory(info + settings::DIAGONAL_MOVES, u8::from(read_i32("AllowDiagonalMoves", 1) == 1));
+    save_to_memory(info + settings::INITIALIZED, 1u8);
+    true
+}
+
+/// `BFPathFinderInfo::get` (`0x00526573`): lazily initialises and returns the global `BFPathFinderInfo` singleton.
+pub(crate) fn pathfinder_info_get() -> u32 {
+    let flag_addr = base() + PATHFINDER_INFO_INIT_FLAG_RVA;
+    let info_addr = base() + PATHFINDER_INFO_RVA;
+    let flag: u8 = get_from_memory(flag_addr);
+    if flag & 1 == 0 {
+        save_to_memory(flag_addr, flag | 1);
+        pathfinder_info_init(info_addr);
+        unsafe { ATEXIT.original()(base() + PATHFINDER_INFO_DTOR_RVA) };
+    }
+    info_addr
 }
 
 /// The finder's vtable (`findPath`, `validate`, `cost`, `estimate`).
@@ -994,7 +1041,7 @@ pub(crate) fn set_node_max(finder: u32, count: u32) {
 /// `BFPathFinder::init`: loads the settings from `BFPathFinderInfo`, empties every container, forgets the start and
 /// goal and sizes the node array.
 pub(crate) fn init_finder(finder: u32) {
-    let info = unsafe { BFPATHFINDERINFO_GET.original()() };
+    let info = pathfinder_info_get();
     save_to_memory(finder + finder::MAP_SIZE, get_from_memory::<u32>(info + settings::MAP_SIZE));
     save_to_memory(finder + finder::MIN_COST, get_from_memory::<u32>(info + settings::MIN_COST));
     save_to_memory(finder + finder::COST_MAX, get_from_memory::<u32>(info + settings::COST_MAX));
@@ -1144,6 +1191,16 @@ mod detours {
             save_to_memory(out as u32 + index as u32 * 4, value);
         }
         out
+    }
+
+    #[detour(BFPATHFINDERINFO_INIT)]
+    unsafe extern "thiscall" fn pathfinder_info_init_detour(this: *const u32) -> u32 {
+        u32::from(pathfinder_info_init(this as u32))
+    }
+
+    #[detour(BFPATHFINDERINFO_GET)]
+    unsafe extern "stdcall" fn pathfinder_info_get_detour() -> u32 {
+        pathfinder_info_get()
     }
 
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.

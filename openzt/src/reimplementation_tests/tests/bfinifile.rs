@@ -10,12 +10,14 @@ use std::{ffi::CString, path::PathBuf};
 
 use openzt_detour::generated::{
     bfinifile::{READ, WRITE},
-    standalone::{LOAD_INI_VALUE_STRING, SAVE_INI_VALUE_STRING},
+    bfpathfinderinfo::{GET as BFPATHFINDERINFO_GET, INIT as BFPATHFINDERINFO_INIT},
+    standalone::{LOAD_INI_VALUE_FLOAT, LOAD_INI_VALUE_STRING, SAVE_INI_VALUE_STRING},
 };
 use tracing::error;
 
 use crate::{
     bfinifile::{self, live_support, GET_FILE_NAME, BUFFER_RVA, PATH_STRING_RVA, WRITE_BACK_RVA},
+    bfpathfinder::{self, PATHFINDER_INFO_INIT_FLAG_RVA, PATHFINDER_INFO_RVA},
     globals::get_module_base,
     reimplementation_tests::harness::{finish_test, write_success_line},
     util::{get_from_memory, save_to_memory},
@@ -35,6 +37,15 @@ const POLES: [Pole; 3] = [Pole::Vanilla, Pole::Port, Pole::Hooked];
 
 fn with_vanilla<R>(body: impl FnOnce() -> R) -> R {
     let switched = crate::detour_toggles::set_enabled(false, |module, _| module.contains("bfinifile"));
+    let result = body();
+    crate::detour_toggles::set_enabled(true, |module, name| switched.iter().any(|entry| *entry == format!("{module}::{name}")));
+    result
+}
+
+fn with_vanilla_pathfinder_info<R>(body: impl FnOnce() -> R) -> R {
+    let switched = crate::detour_toggles::set_enabled(false, |module, _| {
+        module.contains("bfinifile") || module.contains("bfpathfinder") || module.contains("std_containers") || module.contains("std_vectors")
+    });
     let result = body();
     crate::detour_toggles::set_enabled(true, |module, name| switched.iter().any(|entry| *entry == format!("{module}::{name}")));
     result
@@ -117,6 +128,16 @@ fn read(pole: Pole, section: &VanillaString, key: &VanillaString, default: i32) 
         Pole::Port => bfinifile::read(section_at as u32, key_at as u32, default),
         Pole::Hooked => unsafe { READ.hooked()(section_at, key_at, default as u32) as i32 },
     }
+}
+
+fn read_float(pole: Pole, section: &VanillaString, key: &VanillaString, default: f32) -> u32 {
+    let (section_at, key_at) = (section.as_ptr(), key.as_ptr());
+    let value = match pole {
+        Pole::Vanilla => with_vanilla(|| unsafe { LOAD_INI_VALUE_FLOAT.vanilla()(section_at, key_at, default) }),
+        Pole::Port => bfinifile::load_value_float(section_at as u32, key_at as u32, default),
+        Pole::Hooked => unsafe { LOAD_INI_VALUE_FLOAT.hooked()(section_at, key_at, default) },
+    };
+    value.to_bits()
 }
 
 fn settings_text() -> String {
@@ -216,15 +237,92 @@ pub(crate) fn run_bfinifile_detours_enabled_test(failure_log: &mut Option<std::f
     }
 }
 
+fn check_float_reads(failures: &mut Vec<String>, path: &mut RedirectedPath) {
+    path.point_at(
+        "float",
+        "[f]\r\nint=42\r\nfrac=1.75\r\nneg=-0.25\r\nplus=  +3.5  \r\nsci=1.5e2\r\nsci_neg=2.5E-1\r\nword=abc\r\nempty=\r\nsuffix=12.5abc\r\ndot=.5\r\ntrail=5.\r\nsign=-\r\n",
+    );
+    let keys = ["int", "frac", "neg", "plus", "sci", "sci_neg", "word", "empty", "suffix", "dot", "trail", "sign", "missing"];
+    for section in ["f", "nosection"] {
+        let section_string = VanillaString::new(section);
+        for key in keys {
+            let key_string = VanillaString::new(key);
+            for default in [0.0f32, 1.0, 15.0, -2.5] {
+                each_pole(failures, &format!("LoadIniValueFloat([{section}] {key}, {default})"), |pole| {
+                    (read_float(pole, &section_string, &key_string, default), buffer_text())
+                });
+            }
+        }
+    }
+}
+
 pub(crate) fn run_bfinifile_settings_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let mut failures = Vec::new();
     {
         let mut path = RedirectedPath::new();
         check_reads(&mut failures, &mut path);
+        check_float_reads(&mut failures, &mut path);
         check_writes(&mut failures, &mut path);
         check_write_back(&mut failures, &mut path);
     }
     finish_test("BFINIFILE_SETTINGS", failures, failure_log)
+}
+
+pub(crate) fn run_bfpathfinderinfo_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    {
+        let mut path = RedirectedPath::new();
+        let configs = [
+            ("defaults", ""),
+            (
+                "custom",
+                "[AI]\r\nMapSize=64\r\nMinCost=5\r\nNodeMax=1200\r\nCostMax=450\r\nVectorIncrement=32\r\nHeuristic=1.75\r\nEstimateFunc=2\r\nAllowDiagonalMoves=0\r\n",
+            ),
+            (
+                "edge",
+                "[AI]\r\nMapSize=-1\r\nHeuristic=notanumber\r\nAllowDiagonalMoves=2\r\n",
+            ),
+        ];
+        for (name, ini) in configs {
+            path.point_at(&format!("pfinfo_{name}"), ini);
+            each_pole(&mut failures, &format!("BFPathFinderInfo::init({name})"), |pole| {
+                let mut buf = [0xAAu8; 0x20];
+                let ptr = buf.as_mut_ptr() as u32;
+                let ret = match pole {
+                    Pole::Vanilla => with_vanilla_pathfinder_info(|| unsafe { BFPATHFINDERINFO_INIT.vanilla()(ptr as *const u32) }) & 0xff,
+                    Pole::Port => u32::from(bfpathfinder::pathfinder_info_init(ptr)),
+                    Pole::Hooked => unsafe { BFPATHFINDERINFO_INIT.hooked()(ptr as *const u32) & 0xff },
+                };
+                (ret, buf)
+            });
+        }
+
+        // Test BFPathFinderInfo::get (both uninitialized and already-initialized paths), restoring the global singleton.
+        let flag_addr = address(PATHFINDER_INFO_INIT_FLAG_RVA);
+        let info_addr = address(PATHFINDER_INFO_RVA);
+        let saved_flag: u8 = get_from_memory(flag_addr);
+        let saved_info: [u8; 0x20] = get_from_memory(info_addr);
+
+        path.point_at("pfinfo_get", "[AI]\r\nMapSize=40\r\nMinCost=3\r\nNodeMax=600\r\nCostMax=350\r\nVectorIncrement=16\r\nHeuristic=1.25\r\nEstimateFunc=0\r\nAllowDiagonalMoves=1\r\n");
+        for initial_flag in [0u8, 1u8] {
+            each_pole(&mut failures, &format!("BFPathFinderInfo::get(flag={initial_flag})"), |pole| {
+                save_to_memory(flag_addr, initial_flag);
+                save_to_memory(info_addr, [0x55u8; 0x20]);
+                let ret = match pole {
+                    Pole::Vanilla => with_vanilla_pathfinder_info(|| unsafe { BFPATHFINDERINFO_GET.vanilla()() }),
+                    Pole::Port => bfpathfinder::pathfinder_info_get(),
+                    Pole::Hooked => unsafe { BFPATHFINDERINFO_GET.hooked()() },
+                };
+                let after_flag: u8 = get_from_memory(flag_addr);
+                let after_info: [u8; 0x20] = get_from_memory(info_addr);
+                (ret, after_flag, after_info)
+            });
+        }
+
+        save_to_memory(flag_addr, saved_flag);
+        save_to_memory(info_addr, saved_info);
+    }
+    finish_test("BFPATHFINDERINFO_LIVE", failures, failure_log)
 }
 
 pub(crate) fn run_bfinifile_file_name_test(failure_log: &mut Option<std::fs::File>) -> bool {

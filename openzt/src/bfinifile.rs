@@ -9,13 +9,13 @@ use std::ffi::CString;
 
 use openzt_detour::generated::{
     bfinifile::{READ, WRITE},
-    standalone::{LOAD_INI_VALUE_STRING, SAVE_INI_VALUE_STRING},
+    standalone::{LOAD_INI_VALUE_FLOAT, LOAD_INI_VALUE_STRING, SAVE_INI_VALUE_STRING},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
-    bfconfigfile::ini_compat::c_sscanf_int,
+    bfconfigfile::ini_compat::{c_sscanf_float, c_sscanf_int},
     globals::get_module_base,
     util::{game_import, get_from_memory, save_to_memory},
     vanilla_string::{self, c_string_bytes, VanillaString},
@@ -127,6 +127,16 @@ pub(crate) fn write(section: u32, key: u32, value: i32) {
     write_setting(get_from_memory(section), get_from_memory(key), text.as_ptr() as u32);
 }
 
+/// `LoadIniValueFloat` (`0x0052211d`): the setting as a float, formatting `default` with `%f` for the profile default
+/// and parsing the read string with `%f` (`default` stands for a missing or non-numeric setting).
+pub(crate) fn load_value_float(section: u32, key: u32, default: f32) -> f32 {
+    let (section, key): (u32, u32) = (get_from_memory(section), get_from_memory(key));
+    let text = CString::new(format!("{:.6}", f64::from(default))).unwrap_or_default();
+    read_into_buffer(section, key, text.as_ptr() as u32);
+    write_back(section, key);
+    c_sscanf_float(&c_string_bytes(address(BUFFER_RVA))).unwrap_or(default)
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -149,6 +159,11 @@ mod detours {
     #[detour(SAVE_INI_VALUE_STRING)]
     unsafe extern "cdecl" fn save_value_string_detour(section: *const u32, key: *const u32, value: *const u32) {
         save_value_string(section as u32, key as u32, value as u32);
+    }
+
+    #[detour(LOAD_INI_VALUE_FLOAT)]
+    unsafe extern "cdecl" fn load_value_float_detour(section: *const u32, key: *const u32, default: f32) -> f32 {
+        load_value_float(section as u32, key as u32, default)
     }
 }
 

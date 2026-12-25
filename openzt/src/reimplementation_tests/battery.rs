@@ -695,6 +695,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFINIFILE_DETOURS_ENABLED", run: tests::bfinifile::run_bfinifile_detours_enabled_test },
             RegisteredTest { name: "BFINIFILE_SETTINGS", run: tests::bfinifile::run_bfinifile_settings_test },
             RegisteredTest { name: "BFINIFILE_FILE_NAME", run: tests::bfinifile::run_bfinifile_file_name_test },
+            RegisteredTest { name: "BFPATHFINDERINFO_LIVE", run: tests::bfinifile::run_bfpathfinderinfo_live_test },
             RegisteredTest { name: "ZTAPP_UPDATE_SIM", run: tests::app_config::run_ztapp_update_sim_test },
             RegisteredTest { name: "ZTHELICOPTERTYPE_SYMBOLS", run: tests::app_config::run_helicopter_symbols_test },
             RegisteredTest { name: "ZTADVTERRAINMGR_START_D3D", run: tests::app_config::run_start_d3d_test },
