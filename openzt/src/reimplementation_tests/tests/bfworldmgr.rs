@@ -8697,3 +8697,289 @@ pub(crate) fn run_ztworldmgr_counter_map_store_live_test(failure_log: &mut Optio
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Live real-vs-port comparison test for `playShowEndSound` (`0x0047b0d4`).
+///
+/// Swaps in fresh temporary RB-trees for the 7 global maps (`0x6463d0`, `0x6463f8`, `0x646420`)
+/// and resets `DAT_00646224` on each pole, comparing:
+/// 1. Lazy initialization and zero-guest early return (`total_guests == 0`) — all 6 name/attenuation
+///    maps populated identically, sound map still empty.
+/// 2. All three guest-count tiers (`<30`, `30..50`, `>=50`), rating-threshold downgrade (`<= min`
+///    and upper-16-bit masking `0x0001_0000`), and explicit `0x2736` — both with a recording fake
+///    `Sound` vtable (verifying exact `attempt`/`valid`/`setBaseAttenuation`/`play` call sequences)
+///    and with real `SNDSound` heap allocation (verifying vtable and validity).
+///
+/// Switches off `std_containers` and `sound` detours on the `.vanilla()` pole so vanilla runs
+/// un-detoured throughout, and restores the original global map headers and init flag on drop.
+pub(crate) fn run_ztworldmgr_play_show_end_sound_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::ffi::CStr;
+    use std::sync::Mutex;
+
+    use openzt_detour::generated::standalone::PLAY_SHOW_END_SOUND;
+
+    use crate::reimplementation_tests::fake_object::{class::BfEntity, FakeObject};
+    use crate::sound::Sound;
+    use crate::vanilla_rbtree::{rb_tree_destroy, rb_tree_new, rb_u16_map_find_or_insert_u32, walk_nodes};
+    use crate::vanilla_string::{free_buffer, object_bytes};
+
+    const INIT_FLAG_RVA: u32 = 0x0024_6224;
+    const ATTEN_MAPS_RVA: u32 = 0x0024_63d0;
+    const NAME_MAPS_RVA: u32 = 0x0024_63f8;
+    const SOUND_MAP_RVA: u32 = 0x0024_6420;
+    const SHOW_MGR_RVA: u32 = 0x0023_9008;
+    const MAP_STRIDE: u32 = 0xc;
+    const NAME_NODE_SIZE: u32 = 0x20;
+    const WORD_NODE_SIZE: u32 = 0x18;
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum SoundCall {
+        Attempt { key: u16, mgr: u32, name: Vec<u8> },
+        Valid { key: u16 },
+        SetBaseAttenuation { key: u16, attenuation: i32 },
+        Play { key: u16, pos: [i32; 3] },
+    }
+
+    static CALL_LOG: Mutex<Vec<SoundCall>> = Mutex::new(Vec::new());
+    static FAKE_VALID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+    #[repr(C)]
+    struct FakeSound {
+        vtable: u32,
+        key: u16,
+        _pad: u16,
+    }
+
+    unsafe extern "thiscall" fn fake_attempt(this: u32, mgr: u32, name: *const i8) -> u32 {
+        let key: u16 = get_from_memory(this + 4);
+        let bytes = if name.is_null() {
+            Vec::new()
+        } else {
+            unsafe { CStr::from_ptr(name) }.to_bytes().to_vec()
+        };
+        CALL_LOG.lock().unwrap().push(SoundCall::Attempt { key, mgr, name: bytes });
+        1
+    }
+
+    unsafe extern "thiscall" fn fake_valid(this: u32) -> u32 {
+        let key: u16 = get_from_memory(this + 4);
+        CALL_LOG.lock().unwrap().push(SoundCall::Valid { key });
+        u32::from(FAKE_VALID.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    unsafe extern "thiscall" fn fake_play(this: u32, pos_ptr: u32) -> u32 {
+        let key: u16 = get_from_memory(this + 4);
+        let pos: [i32; 3] = [
+            get_from_memory(pos_ptr),
+            get_from_memory(pos_ptr + 4),
+            get_from_memory(pos_ptr + 8),
+        ];
+        CALL_LOG.lock().unwrap().push(SoundCall::Play { key, pos });
+        0
+    }
+
+    unsafe extern "thiscall" fn fake_set_base_atten(this: u32, atten: i32) -> u32 {
+        let key: u16 = get_from_memory(this + 4);
+        CALL_LOG.lock().unwrap().push(SoundCall::SetBaseAttenuation { key, attenuation: atten });
+        0
+    }
+
+    let mut fake_vtable = [0u32; 0x20];
+    fake_vtable[0x08 / 4] = fake_attempt as *const () as usize as u32;
+    fake_vtable[0x14 / 4] = fake_valid as *const () as usize as u32;
+    fake_vtable[0x24 / 4] = fake_play as *const () as usize as u32;
+    fake_vtable[0x48 / 4] = fake_set_base_atten as *const () as usize as u32;
+    let fake_vtable_addr = fake_vtable.as_ptr() as u32;
+
+    let test_name = "ZTWORLDMGR_PLAY_SHOW_END_SOUND_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+
+    let show_mgr: u32 = get_from_memory(base + SHOW_MGR_RVA);
+    let min_rating: u32 = get_from_memory(show_mgr + 0x14);
+
+    // Save original init flag and all 7 RB-tree headers `{head, size}` and restore on drop.
+    struct SavedGlobals {
+        base: u32,
+        init_flag: u8,
+        atten_headers: [[u32; 2]; 3],
+        name_headers: [[u32; 2]; 3],
+        sound_header: [u32; 2],
+    }
+    impl Drop for SavedGlobals {
+        fn drop(&mut self) {
+            save_to_memory(self.base + INIT_FLAG_RVA, self.init_flag);
+            for i in 0..3u32 {
+                save_to_memory(self.base + ATTEN_MAPS_RVA + i * MAP_STRIDE, self.atten_headers[i as usize]);
+                save_to_memory(self.base + NAME_MAPS_RVA + i * MAP_STRIDE, self.name_headers[i as usize]);
+            }
+            save_to_memory(self.base + SOUND_MAP_RVA, self.sound_header);
+        }
+    }
+
+    let saved = SavedGlobals {
+        base,
+        init_flag: get_from_memory(base + INIT_FLAG_RVA),
+        atten_headers: [
+            get_from_memory(base + ATTEN_MAPS_RVA),
+            get_from_memory(base + ATTEN_MAPS_RVA + MAP_STRIDE),
+            get_from_memory(base + ATTEN_MAPS_RVA + 2 * MAP_STRIDE),
+        ],
+        name_headers: [
+            get_from_memory(base + NAME_MAPS_RVA),
+            get_from_memory(base + NAME_MAPS_RVA + MAP_STRIDE),
+            get_from_memory(base + NAME_MAPS_RVA + 2 * MAP_STRIDE),
+        ],
+        sound_header: get_from_memory(base + SOUND_MAP_RVA),
+    };
+
+    let init_temp_trees = || {
+        save_to_memory(base + INIT_FLAG_RVA, 0u8);
+        for i in 0..3u32 {
+            rb_tree_new(base + ATTEN_MAPS_RVA + i * MAP_STRIDE, WORD_NODE_SIZE);
+            rb_tree_new(base + NAME_MAPS_RVA + i * MAP_STRIDE, NAME_NODE_SIZE);
+        }
+        rb_tree_new(base + SOUND_MAP_RVA, WORD_NODE_SIZE);
+    };
+
+    let destroy_temp_trees = |delete_sounds: bool| {
+        for i in 0..3u32 {
+            let name_map = base + NAME_MAPS_RVA + i * MAP_STRIDE;
+            let head: u32 = get_from_memory(name_map);
+            for node in walk_nodes(head) {
+                free_buffer(node + 0x14);
+            }
+            rb_tree_destroy(name_map, NAME_NODE_SIZE);
+            rb_tree_destroy(base + ATTEN_MAPS_RVA + i * MAP_STRIDE, WORD_NODE_SIZE);
+        }
+        let sound_map = base + SOUND_MAP_RVA;
+        if delete_sounds {
+            let head: u32 = get_from_memory(sound_map);
+            for node in walk_nodes(head) {
+                let ptr: u32 = get_from_memory(node + 0x14);
+                if ptr != 0 {
+                    Sound(ptr).delete();
+                }
+            }
+        }
+        rb_tree_destroy(sound_map, WORD_NODE_SIZE);
+    };
+
+    let snapshot_maps = || -> (u8, Vec<Vec<(u16, Vec<u8>)>>, Vec<Vec<(u16, u32)>>, Vec<(u16, bool)>) {
+        let flag: u8 = get_from_memory(base + INIT_FLAG_RVA);
+        let mut names = Vec::new();
+        let mut attens = Vec::new();
+        for i in 0..3u32 {
+            let n_head: u32 = get_from_memory(base + NAME_MAPS_RVA + i * MAP_STRIDE);
+            names.push(
+                walk_nodes(n_head)
+                    .map(|node| (get_from_memory::<u16>(node + 0x10), object_bytes(node + 0x14)))
+                    .collect(),
+            );
+            let a_head: u32 = get_from_memory(base + ATTEN_MAPS_RVA + i * MAP_STRIDE);
+            attens.push(
+                walk_nodes(a_head)
+                    .map(|node| (get_from_memory::<u16>(node + 0x10), get_from_memory::<u32>(node + 0x14)))
+                    .collect(),
+            );
+        }
+        let s_head: u32 = get_from_memory(base + SOUND_MAP_RVA);
+        let sounds = walk_nodes(s_head)
+            .map(|node| (get_from_memory::<u16>(node + 0x10), get_from_memory::<u32>(node + 0x14) != 0))
+            .collect();
+        (flag, names, attens, sounds)
+    };
+
+    struct RestoreDetours(Vec<String>);
+    impl Drop for RestoreDetours {
+        fn drop(&mut self) {
+            if !self.0.is_empty() {
+                crate::detour_toggles::set_enabled(true, |module, name| {
+                    self.0.iter().any(|entry| *entry == format!("{module}::{name}"))
+                });
+            }
+        }
+    }
+
+    let mut building = FakeObject::<BfEntity>::new();
+    building.write(0xb4, 123i32);
+    building.write(0xb8, 456i32);
+    building.write(0xbc, 789i32);
+    let building_ptr = building.as_ptr() as *const u32;
+
+    let high_rating = min_rating.wrapping_add(1) & 0xffff;
+    let low_rating = min_rating & 0xffff;
+    let masked_low_rating = 0x0001_0000u32 | low_rating;
+
+    let run_pole = |use_port: bool| {
+        let _detour_guard = if !use_port {
+            let switched = crate::detour_toggles::set_enabled(false, |module, _| {
+                module.contains("std_containers") || module.contains("sound")
+            });
+            RestoreDetours(switched)
+        } else {
+            RestoreDetours(Vec::new())
+        };
+
+        let call_fn = |sound_type: u16, guests: i32, rating: u32| unsafe {
+            if use_port {
+                PLAY_SHOW_END_SOUND.hooked()(building_ptr, sound_type, guests, rating);
+            } else {
+                PLAY_SHOW_END_SOUND.vanilla()(building_ptr, sound_type, guests, rating);
+            }
+        };
+
+        // Pass A: lazy init + 0 guests, then seeded fake Sound objects to record exact vtable calls.
+        init_temp_trees();
+        call_fn(0x2735, 0, high_rating);
+        let init_snap = snapshot_maps();
+
+        let mut fake_applause = FakeSound { vtable: fake_vtable_addr, key: 0x2735, _pad: 0 };
+        let mut fake_boo = FakeSound { vtable: fake_vtable_addr, key: 0x2736, _pad: 0 };
+        let n1 = rb_u16_map_find_or_insert_u32(base + SOUND_MAP_RVA, 0x2735);
+        save_to_memory(n1 + 0x14, &mut fake_applause as *mut FakeSound as u32);
+        let n2 = rb_u16_map_find_or_insert_u32(base + SOUND_MAP_RVA, 0x2736);
+        save_to_memory(n2 + 0x14, &mut fake_boo as *mut FakeSound as u32);
+
+        CALL_LOG.lock().unwrap().clear();
+        FAKE_VALID.store(true, std::sync::atomic::Ordering::Relaxed);
+        call_fn(0x2735, 10, high_rating);
+        call_fn(0x2735, 29, high_rating);
+        call_fn(0x2735, 30, high_rating);
+        call_fn(0x2735, 49, high_rating);
+        call_fn(0x2735, 50, high_rating);
+        call_fn(0x2735, 10, low_rating);
+        call_fn(0x2735, 50, masked_low_rating);
+        call_fn(0x2736, 40, high_rating);
+        FAKE_VALID.store(false, std::sync::atomic::Ordering::Relaxed);
+        call_fn(0x2735, 10, high_rating);
+        let calls = CALL_LOG.lock().unwrap().clone();
+        destroy_temp_trees(false);
+
+        // Pass B: empty sound_map so both poles allocate real SNDSound objects via operator_new(8).
+        init_temp_trees();
+        call_fn(0x2735, 15, high_rating);
+        call_fn(0x2735, 15, low_rating);
+        let alloc_snap = snapshot_maps();
+        let s_head: u32 = get_from_memory(base + SOUND_MAP_RVA);
+        let alloc_vtables: Vec<(u16, u32)> = walk_nodes(s_head)
+            .map(|node| {
+                let ptr: u32 = get_from_memory(node + 0x14);
+                (get_from_memory::<u16>(node + 0x10), if ptr != 0 { get_from_memory::<u32>(ptr) } else { 0 })
+            })
+            .collect();
+        destroy_temp_trees(true);
+
+        (init_snap, calls, alloc_snap, alloc_vtables)
+    };
+
+    let (real_init, real_calls, real_alloc, real_vtables) = run_pole(false);
+    let (port_init, port_calls, port_alloc, port_vtables) = run_pole(true);
+    drop(saved);
+
+    compare(&mut failures, "playShowEndSound init+zero_guests maps", real_init, port_init);
+    compare(&mut failures, "playShowEndSound vtable call sequence", real_calls, port_calls);
+    compare(&mut failures, "playShowEndSound real SNDSound maps", real_alloc, port_alloc);
+    compare(&mut failures, "playShowEndSound real SNDSound vtables", real_vtables, port_vtables);
+
+    finish_test(test_name, failures, failure_log)
+}

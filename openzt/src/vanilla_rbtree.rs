@@ -26,7 +26,7 @@
 //! needs a running game.
 
 use crate::util::{get_from_memory, save_to_memory};
-use crate::vanilla_string::{construct_range, free_buffer};
+use crate::vanilla_string::{construct_default, construct_range, free_buffer};
 #[cfg(not(test))]
 use openzt_detour::generated::poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE};
 
@@ -577,6 +577,72 @@ pub fn rb_int_map_insert_words(container: u32, key: i32, value: &[u32]) -> u32 {
             save_to_memory(node + 0x14 + word * 4, value);
         }
     })
+}
+
+fn rb_u16_key(node: u32) -> u16 {
+    get_from_memory(node + 0x10)
+}
+
+fn rb_lower_bound_u16(container: u32, key: u16) -> u32 {
+    let head: u32 = get_from_memory(container);
+    let mut candidate = head;
+    let mut node = rb_parent(head);
+    while node != 0 {
+        if rb_u16_key(node) < key {
+            node = rb_right(node);
+        } else {
+            candidate = node;
+            node = rb_left(node);
+        }
+    }
+    candidate
+}
+
+/// The node of a `map<u16, T>` at `container` whose key equals `key`, or `None` when absent.
+pub fn rb_u16_map_find(container: u32, key: u16) -> Option<u32> {
+    let head: u32 = get_from_memory(container);
+    let candidate = rb_lower_bound_u16(container, key);
+    if candidate != head && rb_u16_key(candidate) == key {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
+/// The node of a `map<u16, T>` at `container` holding `key`, else a new `node_size`-byte node whose value `init` fills.
+/// `init` runs only when the key is absent. Returns `(node, inserted)`.
+pub fn rb_u16_map_find_or_insert_with(container: u32, key: u16, node_size: u32, init: impl FnOnce(u32)) -> (u32, bool) {
+    if let Some(node) = rb_u16_map_find(container, key) {
+        return (node, false);
+    }
+    let head: u32 = get_from_memory(container);
+    let mut parent = head;
+    let mut node = rb_parent(head);
+    while node != 0 {
+        parent = node;
+        node = if key < rb_u16_key(node) { rb_left(node) } else { rb_right(node) };
+    }
+    let go_left = parent == head || key < rb_u16_key(parent);
+    let node = rb_insert_node_with(container, parent, node_size, go_left, |node| {
+        save_to_memory(node + 0x10, key);
+        init(node);
+    });
+    (node, true)
+}
+
+/// `map<u16, u32>::operator[]` (`0x005a7d8c`) over `0x18`-byte nodes: returns the node for `key`, inserting a
+/// zero-valued node from `PoolAlloc` when absent.
+pub fn rb_u16_map_find_or_insert_u32(container: u32, key: u16) -> u32 {
+    rb_u16_map_find_or_insert_with(container, key, MAP_NODE_SIZE, |node| save_to_memory(node + 0x14, 0u32)).0
+}
+
+/// `map<u16, std::string>::operator[]` (`0x005a7df7`) over `0x20`-byte nodes: returns the node for `key`, inserting a
+/// default-constructed `std::string` node from `PoolAlloc` when absent.
+pub fn rb_u16_map_find_or_insert_string(container: u32, key: u16) -> u32 {
+    rb_u16_map_find_or_insert_with(container, key, 0x20, |node| {
+        construct_default(node + 0x14);
+    })
+    .0
 }
 
 /// A node of a `map<string, int>`: `0x20` bytes with the key string (`{begin, end, capacity}`) at `+0x10` and the value

@@ -18,7 +18,7 @@ use std::ptr;
 use openzt_detour::generated::{
     bfentity::GET_TILE,
     poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE},
-    standalone::{PLAY_SHOW_END_SOUND, PLAY_TRICK_SOUND},
+    standalone::{OPERATOR_NEW, PLAY_SHOW_END_SOUND, PLAY_TRICK_SOUND},
     ztbuilding::{GET_UPKEEP, REMOVE_MEMBER},
     ztguest::SEEN_SHOW,
     zthabitat::GET_NUM_ANIMALS_0,
@@ -35,9 +35,11 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
+use crate::sound::{sndsound, Sound};
 use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory};
 use crate::vanilla_list;
-use crate::vanilla_string::{c_string_bytes, object_bytes, VanillaString};
+use crate::vanilla_rbtree::{rb_u16_map_find_or_insert_string, rb_u16_map_find_or_insert_u32};
+use crate::vanilla_string::{assign_range, c_string_bytes, object_bytes, VanillaString};
 use crate::ztworld::mgr::statics::{
     lcg_next, zoo_base, GLOBAL_ZTGAMEMGR_RVA, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA,
 };
@@ -47,6 +49,16 @@ use crate::ztworld::mgr::stores::{building_map, gawk_scenery, need_names, object
 const CAST_ZTGUEST_RVA: u32 = 0x0023_8700;
 const MAX_DIST_TO_GO_TO_SHOW_RVA: u32 = 0x0023_95ac;
 const MAX_DIST_TO_GO_TO_SHOW_INIT_RVA: u32 = 0x0023_95b0;
+const GLOBAL_DX8SNDMGR_RVA: u32 = 0x0023_80a8;
+const GLOBAL_ZTSHOWMGR_RVA: u32 = 0x0023_9008;
+const SHOW_END_INIT_FLAG_RVA: u32 = 0x0024_6224;
+const SHOW_END_ATTEN_MAPS_RVA: u32 = 0x0024_63d0;
+const SHOW_END_NAME_MAPS_RVA: u32 = 0x0024_63f8;
+const SHOW_END_SOUND_MAP_RVA: u32 = 0x0024_6420;
+const SHOW_END_DEFAULT_ATTENUATION: u32 = 0x1f4;
+const SHOW_END_MAP_STRIDE: u32 = 0xc;
+const ZTSHOWMGR_MIN_APPLAUSE_RATING_OFFSET: u32 = 0x14;
+const BFENTITY_POS_OFFSET: u32 = 0xb4;
 
 /// Offsets within `BFEntity`, `BFEntityType`, `ZTBuilding`, `BFTile`, `BFWorldMgr`, and `ZTHabitatMgr`.
 const BFWORLDMGR_ENTITY_ARRAY_OFFSET: u32 = 0x80;
@@ -514,7 +526,80 @@ pub unsafe fn play_show_sound(show_id: u32, param_2: u16, sound_type_raw: *const
     if matches!(sound_type, 0x272a | 0x272c | 0x272d) {
         unsafe { PLAY_TRICK_SOUND.hooked()(chosen as *const u32, sound_type, total_guests) };
     } else {
-        unsafe { PLAY_SHOW_END_SOUND.hooked()(chosen as *const u32, sound_type, total_guests, param_2 as u32) };
+        unsafe { play_show_end_sound(chosen, sound_type, total_guests, param_2 as u32) };
+    }
+}
+
+fn set_show_end_entry(name_map: u32, atten_map: u32, key: u16, sound_path: &[u8]) {
+    let name_node = rb_u16_map_find_or_insert_string(name_map, key);
+    let first = sound_path.as_ptr() as u32;
+    let last = first.wrapping_add(sound_path.len() as u32);
+    assign_range(name_node + 0x14, first, last);
+    let atten_node = rb_u16_map_find_or_insert_u32(atten_map, key);
+    save_to_memory(atten_node + 0x14, SHOW_END_DEFAULT_ATTENUATION);
+}
+
+/// Ports `playShowEndSound` (`0x0047b0d4`).
+///
+/// Lazily populates the three guest-count tiers of `map<u16, std::string>` (`0x6463f8`) and
+/// `map<u16, u32>` (`0x6463d0`) for keys `0x2735` (applause) and `0x2736` (boo), then loads and
+/// plays the cached `SNDSound` (`0x646420`) at `building + 0xb4`.
+pub unsafe fn play_show_end_sound(building: u32, mut sound_type: u16, total_guests: i32, show_rating: u32) {
+    let base = zoo_base();
+    if get_from_memory::<u8>(base + SHOW_END_INIT_FLAG_RVA) == 0 {
+        save_to_memory(base + SHOW_END_INIT_FLAG_RVA, 1u8);
+        let name_maps = base + SHOW_END_NAME_MAPS_RVA;
+        let atten_maps = base + SHOW_END_ATTEN_MAPS_RVA;
+        set_show_end_entry(name_maps, atten_maps, 0x2735, b"sounds/clap.wav");
+        set_show_end_entry(name_maps + SHOW_END_MAP_STRIDE, atten_maps + SHOW_END_MAP_STRIDE, 0x2735, b"sounds/applsmd.wav");
+        set_show_end_entry(name_maps + 2 * SHOW_END_MAP_STRIDE, atten_maps + 2 * SHOW_END_MAP_STRIDE, 0x2735, b"sounds/ovat.wav");
+        set_show_end_entry(name_maps, atten_maps, 0x2736, b"sounds/boo.wav");
+        set_show_end_entry(name_maps + SHOW_END_MAP_STRIDE, atten_maps + SHOW_END_MAP_STRIDE, 0x2736, b"sounds/boo.wav");
+        set_show_end_entry(name_maps + 2 * SHOW_END_MAP_STRIDE, atten_maps + 2 * SHOW_END_MAP_STRIDE, 0x2736, b"sounds/boo.wav");
+    }
+
+    if total_guests == 0 {
+        return;
+    }
+
+    let show_mgr: u32 = get_from_memory(base + GLOBAL_ZTSHOWMGR_RVA);
+    if (show_rating & 0xffff) <= get_from_memory::<u32>(show_mgr + ZTSHOWMGR_MIN_APPLAUSE_RATING_OFFSET) {
+        sound_type = 0x2736;
+    }
+
+    let tier: u32 = if total_guests >= 50 {
+        2
+    } else if total_guests >= 30 {
+        1
+    } else {
+        0
+    };
+
+    let name_node = rb_u16_map_find_or_insert_string(base + SHOW_END_NAME_MAPS_RVA + tier * SHOW_END_MAP_STRIDE, sound_type);
+    let atten_node = rb_u16_map_find_or_insert_u32(base + SHOW_END_ATTEN_MAPS_RVA + tier * SHOW_END_MAP_STRIDE, sound_type);
+    let attenuation: i32 = get_from_memory::<u32>(atten_node + 0x14) as i32;
+    let snd_mgr: u32 = get_from_memory(base + GLOBAL_DX8SNDMGR_RVA);
+
+    let sound_map = base + SHOW_END_SOUND_MAP_RVA;
+    let sound_node = rb_u16_map_find_or_insert_u32(sound_map, sound_type);
+    if get_from_memory::<u32>(sound_node + 0x14) == 0 {
+        let sound_ptr = unsafe { OPERATOR_NEW.original()(8) } as u32;
+        if sound_ptr != 0 {
+            sndsound::construct(sound_ptr);
+        }
+        save_to_memory(sound_node + 0x14, sound_ptr);
+    }
+
+    let sound_ptr: u32 = get_from_memory(sound_node + 0x14);
+    if sound_ptr != 0 {
+        let name_cstr = get_from_memory::<u32>(name_node + 0x14) as *const i8;
+        Sound(sound_ptr).attempt(snd_mgr, name_cstr);
+    }
+
+    let sound_ptr: u32 = get_from_memory(sound_node + 0x14);
+    if sound_ptr != 0 && Sound(sound_ptr).valid() {
+        Sound(sound_ptr).set_base_attenuation(attenuation);
+        Sound(sound_ptr).play(building.wrapping_add(BFENTITY_POS_OFFSET));
     }
 }
 
@@ -663,6 +748,11 @@ mod detours {
         unsafe { play_show_sound(show_id, param_2, sound_type) }
     }
 
+    #[detour(PLAY_SHOW_END_SOUND)]
+    unsafe extern "cdecl" fn detour_play_show_end_sound(building: *const u32, sound_type: u16, total_guests: i32, show_rating: u32) {
+        unsafe { play_show_end_sound(building as u32, sound_type, total_guests, show_rating) }
+    }
+
     #[cfg(feature = "reimplementation-tests")]
     pub(super) fn detour_status() -> Vec<(&'static str, bool)> {
         vec![
@@ -690,6 +780,7 @@ mod detours {
             ("ZTWorldMgr::getGrandstandsUpkeep", GET_GRANDSTANDS_UPKEEP_DETOUR.is_enabled()),
             ("ZTWorldMgr::findNearestUnseenStartingShow", FIND_NEAREST_UNSEEN_STARTING_SHOW_DETOUR.is_enabled()),
             ("ZTWorldMgr::playShowSound", PLAY_SHOW_SOUND_DETOUR.is_enabled()),
+            ("playShowEndSound", PLAY_SHOW_END_SOUND_DETOUR.is_enabled()),
         ]
     }
 }
