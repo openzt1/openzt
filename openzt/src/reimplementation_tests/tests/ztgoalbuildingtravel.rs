@@ -16,6 +16,7 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     vanilla_string::{object_bytes, VanillaString},
     ztbuilding::live_support::intercept as ztbuilding_intercept,
+    ztguest::{guest_offsets, live_support::goals_overrides},
     ztgoalbuildingtravel::{goal_offsets, live_support, BuildingTravelGoal, BuildingTravelGoalClass},
     ztunit::live_support::intercept as ztunit_intercept,
 };
@@ -61,6 +62,8 @@ const WORLD_MAP_HEIGHT: u32 = 0x38;
 const WORLD_MAP_TILES: u32 = 0x40;
 const GAMEMGR_MAX_PRICE_MULTIPLIER: u32 = 0x118;
 const AIMGR_CLOCK: u32 = 0xec;
+const GUEST_TYPE_ANGRY_PRICE: u32 = 0x248;
+const GUEST_SITE_COUNTER: u32 = 0x334;
 
 const MAP_W: usize = 12;
 const MAP_H: usize = 12;
@@ -173,6 +176,16 @@ unsafe extern "thiscall" fn fake_unit_can_walk_tile(_this: u32, tile: u32, flag:
     u32::from(ok)
 }
 
+unsafe extern "thiscall" fn fake_unit_mood_change(_this: u32, record: *const [u32; 6]) {
+    let record = unsafe { *record };
+    FAKE.lock().unwrap().calls.push(format!("unit.moodChange({record:x?})"));
+}
+
+fn record_thought(_guest: u32, thought: u32, subject: u32, habitat: u32) -> bool {
+    FAKE.lock().unwrap().calls.push(format!("guest.thought({thought:#x}, subject={}, habitat={habitat})", subject != 0));
+    true
+}
+
 unsafe extern "thiscall" fn fake_unit_clear_goal_flag(_this: u32, flag: u32) {
     FAKE.lock().unwrap().calls.push(format!("unit.clearGoalFlag({flag})"));
 }
@@ -251,6 +264,7 @@ fn make_unit_vtable() -> Box<[u32; UNIT_VTABLE_SLOTS]> {
     let mut vt = Box::new([0u32; UNIT_VTABLE_SLOTS]);
     vt[0x168 / 4] = fake_unit_can_walk_tile as *const () as usize as u32;
     vt[0x178 / 4] = fake_unit_clear_goal_flag as *const () as usize as u32;
+    vt[0x1fc / 4] = fake_unit_mood_change as *const () as usize as u32;
     vt[0x264 / 4] = fake_unit_has_special_enter_bs as *const () as usize as u32;
     vt[0x298 / 4] = fake_unit_get_return_building_type as *const () as usize as u32;
     vt[0x2a0 / 4] = fake_unit_get_special_enter_bs as *const () as usize as u32;
@@ -737,21 +751,30 @@ pub(crate) fn run_ztgoalbuildingentrance_live_test(failure_log: &mut Option<std:
     }
 
     // 3. complete (covers null building, found=0 non-guest, found=1 free/fun/affordable/exact-price/overpriced)
-    mgrs.set_price_mult(2.0);
-    for (label, has_bldg, found, charges, fun, is_guest, base_price, actual_price, special_bs) in [
-        ("no_bldg", false, 0u8, 0u8, false, false, 10.0f32, 10.0f32, false),
-        ("full_non_guest", true, 0u8, 0u8, false, false, 10.0, 10.0, false),
-        ("found_no_charge", true, 1u8, 0u8, true, true, 10.0, 50.0, false),
-        ("found_charge_not_fun", true, 1u8, 1u8, false, true, 10.0, 50.0, false),
-        ("found_charge_non_guest", true, 1u8, 1u8, true, false, 10.0, 50.0, false),
-        ("found_affordable", true, 1u8, 1u8, true, true, 10.0, 19.5, false),
+    let saved_thought = goals_overrides::THOUGHT.lock().unwrap().replace(record_thought);
+    // `one_up * one_up` is just above `two_up`, and rounds down to it in single precision: the game's x87 calls it dear,
+    // wider arithmetic calls it affordable.
+    let (one_up, two_up) = (f32::from_bits(0x3f80_0001), f32::from_bits(0x3f80_0002));
+    for (label, has_bldg, found, charges, fun, is_guest, price_mult, base_price, actual_price, special_bs, dear) in [
+        ("no_bldg", false, 0u8, 0u8, false, false, 2.0f32, 10.0f32, 10.0f32, false, false),
+        ("full_non_guest", true, 0u8, 0u8, false, false, 2.0, 10.0, 10.0, false, false),
+        ("found_no_charge", true, 1u8, 0u8, true, true, 2.0, 10.0, 50.0, false, false),
+        ("found_charge_not_fun", true, 1u8, 1u8, false, true, 2.0, 10.0, 50.0, false, false),
+        ("found_charge_non_guest", true, 1u8, 1u8, true, false, 2.0, 10.0, 50.0, false, false),
+        ("found_affordable", true, 1u8, 1u8, true, true, 2.0, 10.0, 19.5, false, false),
+        ("found_exact_price", true, 1u8, 1u8, true, true, 2.0, 10.0, 20.0, false, true),
+        ("found_overpriced", true, 1u8, 1u8, true, true, 2.0, 10.0, 50.0, false, true),
+        ("found_overpriced_enter_bs", true, 1u8, 1u8, true, true, 2.0, 10.0, 50.0, true, true),
+        ("found_price_rounds_to_dear", true, 1u8, 1u8, true, true, one_up, one_up, two_up, false, true),
     ] {
+        mgrs.set_price_mult(price_mult);
         let real_fx = Fixture::new(BuildingTravelGoalClass::Entrance);
         let port_fx = Fixture::new(BuildingTravelGoalClass::Entrance);
         for fx in [&real_fx, &port_fx] {
             save_to_memory(fx.building_type_addr() + BTYPE_CHARGES_ADMISSION, charges);
             save_to_memory(fx.building_type_addr() + BTYPE_BASE_PRICE, base_price);
             save_to_memory(fx.building_addr() + BUILDING_PRICE, actual_price);
+            save_to_memory(fx.unit_type.as_ptr() as u32 + GUEST_TYPE_ANGRY_PRICE, 0x1234_5678u32);
         }
 
         let setup = |fx: &Fixture| {
@@ -771,17 +794,29 @@ pub(crate) fn run_ztgoalbuildingentrance_live_test(failure_log: &mut Option<std:
         setup(&real_fx);
         live_support::real_entrance_complete(real_fx.goal);
         let r_calls = take_calls();
+        let r_sites = visited_sites(real_fx.unit_addr());
 
         setup(&port_fx);
         port_fx.goal.entrance_complete();
         let p_calls = take_calls();
+        let p_sites = visited_sites(port_fx.unit_addr());
 
-        if r_calls != p_calls {
-            failures.push(format!("Entrance::complete ({label}): real {r_calls:?}, port {p_calls:?}"));
+        if r_calls != p_calls || r_sites != p_sites {
+            failures.push(format!("Entrance::complete ({label}): real {r_calls:?} {r_sites:?}, port {p_calls:?} {p_sites:?}"));
+        }
+        if r_calls.iter().any(|call| call.starts_with("unit.moodChange")) != dear {
+            failures.push(format!("Entrance::complete ({label}): vanilla was expected to find the price dear: {dear}"));
         }
     }
+    *goals_overrides::THOUGHT.lock().unwrap() = saved_thought;
 
     finish_test(test_name, failures, failure_log)
+}
+
+/// The visited-site counter and records of the guest at `unit`.
+fn visited_sites(unit: u32) -> (u16, Vec<u32>) {
+    let (begin, end): (u32, u32) = (get_from_memory(unit + guest_offsets::VISITED_SITES), get_from_memory(unit + guest_offsets::VISITED_SITES + 4));
+    (get_from_memory(unit + GUEST_SITE_COUNTER), (begin..end).step_by(4).map(get_from_memory::<u32>).collect())
 }
 
 // ---- Test 4: ZTGoalBuildingReturn (init, invalidateTarget, checkDone, decide, complete) -----------------------------

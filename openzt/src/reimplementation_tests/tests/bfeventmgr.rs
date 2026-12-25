@@ -138,7 +138,13 @@ pub(crate) fn run_bfeventmgr_construct_init_test(failure_log: &mut Option<std::f
             for vector in [block, block + 0x0c] {
                 let small = unsafe { openzt_detour::generated::poolalloc::ALLOCATE.original()(5 * RECORD) } as u32;
                 for word in 0..held * 7 {
-                    save_to_memory(small + word * 4, 0x100 + word + vector);
+                    // Each record starts with the two vtables vanilla's copy constructor writes.
+                    let value = match word % 7 {
+                        0 => 0x0063_556c,
+                        1 => 0x0063_5568,
+                        _ => 0x100 + word + (vector - block),
+                    };
+                    save_to_memory(small + word * 4, value);
                 }
                 save_to_memory(vector, small);
                 save_to_memory(vector + 4, small + held * RECORD);
@@ -147,11 +153,7 @@ pub(crate) fn run_bfeventmgr_construct_init_test(failure_log: &mut Option<std::f
         }
         live_support::init(real as *const u32);
         unsafe { INIT.hooked()(port as *const u32) };
-        let mut real_state = state(real);
-        let mut port_state = state(port);
-        // The seeded words embed the buffer address; compare only shape.
-        real_state.retain(|word| *word < 0x100 || *word > 0x1000_0000);
-        port_state.retain(|word| *word < 0x100 || *word > 0x1000_0000);
+        compare(&format!("init holding {held}"), &state(real), &state(port), &mut failures);
         let caps = |block: u32| [get_from_memory::<u32>(block + 8) - get_from_memory::<u32>(block), get_from_memory::<u32>(block + 0x14) - get_from_memory::<u32>(block + 0xc)];
         if caps(real) != [0xaf0, 0xaf0] || caps(port) != [0xaf0, 0xaf0] {
             failures.push(format!("held {held}: capacities real {:x?} port {:x?}, expected 0xaf0", caps(real), caps(port)));

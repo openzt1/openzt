@@ -28,6 +28,7 @@ use crate::bfbehaviorset::live_support::{self as bfbehaviorset_live_support, Set
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::bfscriptmgr::live_support as call_support;
 use crate::reimplementation_tests::io_redirect;
+use crate::reimplementation_tests::tests::load_equivalence::strict_pointer;
 use crate::util::{get_from_memory};
 use crate::vanilla_string::VanillaString;
 
@@ -186,7 +187,7 @@ pub(crate) fn run_bfbehaviorset_destructor_test(failure_log: &mut Option<std::fs
         }
         for offset in (0..0x60u32).step_by(4) {
             let (r, p) = (get_from_memory::<u32>(real_set + offset), get_from_memory::<u32>(port_set + offset));
-            if r != p && !(r >= 0x0100_0000 && p >= 0x0100_0000) {
+            if r != p && !(strict_pointer(r) && strict_pointer(p)) {
                 failures.push(format!("{label}: +{offset:#x} real={r:#x} port={p:#x}"));
             }
         }

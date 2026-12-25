@@ -8,8 +8,9 @@
 //! An object without that vtable is vanilla's: it is freed and reset through its own vtable, `BFMove::update` calls its
 //! `doProgress` through it, and only its `{vtable, owner, map}` start is read.
 //!
-//! The vanilla classes' vtables reach `BFMove::update` and the free and path `doProgress` through detours. Their `load`
-//! is a `return true` folded with that of many unrelated classes, detoured for all of them.
+//! The vanilla classes' vtables reach `BFMove::update`, the three `doProgress` bodies and the 3D movement's `reset`,
+//! `save` and `load` through detours. The free and path movements' `load` is a `return true` folded with that of many
+//! unrelated classes, detoured for all of them.
 //!
 //! `update` replaces an object whose type is not the mode. `load` answers false for a type with no class, where vanilla
 //! reads through a null object, and frees an object the unit already had, which vanilla leaks. Every method that
@@ -30,6 +31,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use openzt_detour::generated::{
+    bf3dpathmove::{DO_PROGRESS as PATH_3D_DO_PROGRESS, LOAD as PATH_3D_LOAD, RESET as PATH_3D_RESET, SAVE as PATH_3D_SAVE},
     bfentity::{SET_DIRECTION as BFENTITY_SET_DIRECTION, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
     bffreemove::{DO_PROGRESS as FREE_DO_PROGRESS, VF_RETURN1 as MOVE_LOAD_NOTHING},
     bfmap::VALIDATE as BFMAP_VALIDATE,
@@ -827,9 +829,46 @@ mod detours {
         i8::from(BFMove(this as u32).path_do_progress(step))
     }
 
+    #[detour(PATH_3D_DO_PROGRESS)]
+    unsafe extern "thiscall" fn path_3d_move_do_progress(this: *const u32, step: u32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if VANILLA_MOVEMENT.load(Ordering::Relaxed) {
+            return unsafe { PATH_3D_DO_PROGRESS_DETOUR.call(this, step) };
+        }
+        u32::from(BFMove(this as u32).path_3d_do_progress(step))
+    }
+
+    #[detour(PATH_3D_RESET)]
+    unsafe extern "thiscall" fn path_3d_move_reset(this: *const u32) {
+        #[cfg(feature = "reimplementation-tests")]
+        if VANILLA_MOVEMENT.load(Ordering::Relaxed) {
+            return unsafe { PATH_3D_RESET_DETOUR.call(this) };
+        }
+        BFMove(this as u32).path_3d_reset()
+    }
+
+    #[detour(PATH_3D_SAVE)]
+    unsafe extern "thiscall" fn path_3d_move_save(this: *const u32, file: *const u32) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if VANILLA_MOVEMENT.load(Ordering::Relaxed) {
+            return unsafe { PATH_3D_SAVE_DETOUR.call(this, file) };
+        }
+        BFMove(this as u32).path_3d_save(file as u32)
+    }
+
+    #[detour(PATH_3D_LOAD)]
+    unsafe extern "thiscall" fn path_3d_move_load(this: *const u32, file: *const u32, version: u32) -> bool {
+        #[cfg(feature = "reimplementation-tests")]
+        if VANILLA_MOVEMENT.load(Ordering::Relaxed) {
+            return unsafe { PATH_3D_LOAD_DETOUR.call(this, file, version) };
+        }
+        BFMove(this as u32).path_3d_load(file as u32, version)
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile. They take vanilla move objects.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
+        use super::super::with_vanilla_movement;
         use openzt_detour::generated::{
             bf3dpathmove::{DO_PROGRESS as PATH_3D_DO_PROGRESS, LOAD as PATH_3D_LOAD, RESET as PATH_3D_RESET, SAVE as PATH_3D_SAVE},
             bffreemove::DO_PROGRESS as FREE_DO_PROGRESS,
@@ -857,17 +896,18 @@ mod detours {
             // Only the low byte of the answer is defined.
             unsafe { FREE_DO_PROGRESS.vanilla()(this as *const u32, step) as u8 != 0 }
         }
+        // The 3D bodies reach `reset` through the object's vtable, so the detours hand over while they run.
         pub(crate) fn path_3d_do_progress(this: u32, step: u32) -> bool {
-            unsafe { PATH_3D_DO_PROGRESS.original()(this as *const u32, step) as u8 != 0 }
+            with_vanilla_movement(|| unsafe { PATH_3D_DO_PROGRESS.vanilla()(this as *const u32, step) as u8 != 0 })
         }
         pub(crate) fn path_3d_reset(this: u32) {
-            unsafe { PATH_3D_RESET.original()(this as *const u32) }
+            unsafe { PATH_3D_RESET.vanilla()(this as *const u32) }
         }
         pub(crate) fn path_3d_save(this: u32, file: u32) -> bool {
-            unsafe { PATH_3D_SAVE.original()(this as *const u32, file as *const u32) }
+            unsafe { PATH_3D_SAVE.vanilla()(this as *const u32, file as *const u32) }
         }
         pub(crate) fn path_3d_load(this: u32, file: u32, version: u32) -> bool {
-            unsafe { PATH_3D_LOAD.original()(this as *const u32, file as *const u32, version) }
+            with_vanilla_movement(|| unsafe { PATH_3D_LOAD.vanilla()(this as *const u32, file as *const u32, version) })
         }
     }
 }

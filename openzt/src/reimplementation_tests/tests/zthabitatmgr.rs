@@ -12148,6 +12148,81 @@ pub(crate) fn run_habitat_recalculate_characteristics_matches_real_live_test(fai
     }
 }
 
+/// `ZTHABITAT_PURITY_ROUNDING_LIVE`: `recalculateCharacteristics` on each land habitat with tank neighbours, with the
+/// tanks' water purity set to a value whose guest visibility percentage differs between single precision (the game's
+/// x87) and wider arithmetic. The purity is restored afterwards.
+pub(crate) fn run_habitat_purity_rounding_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    const TANK_PURITY_OFFSET: u32 = 0x1a8;
+    let test_name = "ZTHABITAT_PURITY_ROUNDING_LIVE";
+    let habitat_mgr = globals().zthabitatmgr();
+    let is_tank = |ptr: u32| unsafe { crate::zthabitat::support::call_vtable_slot_noargs_ret_bool(ptr, 0x20) };
+    let debt = |sizes: &[i32], purity: i32| sizes.iter().fold(0.0f32, |debt, &size| debt + (100.0 - purity as f32) * size as f32 * 0.01);
+    let single = |sizes: &[i32], purity: i32| -> f32 { 100.0 - debt(sizes, purity) / sizes.iter().sum::<i32>() as f32 * 100.0 };
+    // Whether rounding only at the store, over the single-precision debt or the unrounded one, gives another value.
+    let distinguishes = |sizes: &[i32], purity: i32| {
+        let total = f64::from(sizes.iter().sum::<i32>());
+        let unrounded = sizes.iter().fold(0.0f64, |debt, &size| debt + f64::from(100 - purity) * f64::from(size) * f64::from(0.01f32));
+        [f64::from(debt(sizes, purity)), unrounded].iter().all(|wide| ((100.0 - wide / total * 100.0) as f32).to_bits() != single(sizes, purity).to_bits())
+    };
+    let recalculate = |ptr: u32| {
+        seed_stale_category_condition_bits(ptr);
+        save_to_memory::<u8>(ptr + 0x30, 0);
+        save_to_memory::<u8>(ptr + 0x2d, 1);
+    };
+
+    let mut failures: Vec<String> = Vec::new();
+    let (mut habitats, mut visibility_records) = (0usize, 0usize);
+    for i in 0..habitat_mgr.exhibit_array().len() {
+        let ptr = habitat_mgr.exhibit_array().get_ptr(i);
+        if ptr == 0 || is_tank(ptr) {
+            continue;
+        }
+        let tanks: Vec<u32> = neighbour_store::members(ptr, NeighbourSet::Amphibious).into_iter().filter(|&p| is_tank(p)).collect();
+        if tanks.is_empty() {
+            continue;
+        }
+        let sizes: Vec<i32> = tanks.iter().map(|&tank| unsafe { ref_from_memory::<ZTHabitat>(tank) }.get_size(false)).collect();
+        let Some(purity) = (1..100).find(|&purity| distinguishes(&sizes, purity)) else {
+            continue;
+        };
+        habitats += 1;
+        let saved: Vec<i32> = tanks.iter().map(|&tank| get_from_memory(tank + TANK_PURITY_OFFSET)).collect();
+        tanks.iter().for_each(|&tank| save_to_memory(tank + TANK_PURITY_OFFSET, purity));
+
+        let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
+        // The first recalculation leaves state behind, so it is not compared.
+        recalculate(ptr);
+        with_vanilla_suitability_maps(|| hooks_zthabitatmgr::recalculate_characteristics_real(ptr as *const u32));
+        recalculate(ptr);
+        let real = with_vanilla_suitability_maps(|| {
+            hooks_zthabitatmgr::recalculate_characteristics_real(ptr as *const u32);
+            recalculate_characteristics_snapshot(ptr)
+        });
+        recalculate(ptr);
+        habitat.recalculate_characteristics();
+        let port = recalculate_characteristics_snapshot(ptr);
+
+        let expected = single(&sizes, purity).to_bits();
+        visibility_records += real.iter().filter(|(name, value)| name.ends_with("]+0x50") && *value == expected).count();
+        if real.len() != port.len() {
+            failures.push(format!("habitat {ptr:#010x}: snapshot length real={}, port={}", real.len(), port.len()));
+        }
+        for ((name, real_value), (_, port_value)) in real.iter().zip(&port).filter(|(a, b)| a != b).take(4) {
+            failures.push(format!("habitat {ptr:#010x} purity {purity} sizes {sizes:?} {name}: real={real_value:#010x} port={port_value:#010x}"));
+        }
+
+        for (&tank, &purity) in tanks.iter().zip(&saved) {
+            save_to_memory(tank + TANK_PURITY_OFFSET, purity);
+        }
+        settle_suitability_caches(ptr);
+    }
+    if visibility_records == 0 {
+        failures.push(format!("no record took its visibility from tank water purity (land habitats with tank neighbours: {habitats})"));
+    }
+    failures.truncate(12);
+    finish_test(&format!("{test_name} (habitats: {habitats}, visibility records: {visibility_records})"), failures, failure_log)
+}
+
 /// Real-vs-port comparison of `ZTHabitatMgr::get_next_fence_pair` (pure query: out-params are the
 /// only thing it writes). For every habitat's own boundary tile-pairs and both `check_in_zoo` values,
 /// runs each side on its own copy of the `(cand_a, cand_b)` out-params and compares the return value and
@@ -13532,6 +13607,81 @@ pub(crate) fn run_most_suitable_habitat_matches_real_live_test(failure_log: &mut
         test_name, most_suitable_calls, neighbor_results, rating_calls, tank_winners, land_winners
     );
     finish_test(&summary, failures, failure_log)
+}
+
+/// `ZTHABITAT_FIND_BEST_RATING_NEAR_TIE_LIVE`: `findBestRating` over two land habitats holding the same suitability
+/// scores, chosen so the weighted sum is inexact in single precision. The game's x87 gives both the same rating and keeps
+/// the first; wider arithmetic rates the second above the rounded first. The records are restored afterwards.
+pub(crate) fn run_find_best_rating_near_tie_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::zthabitat::habitat::ZTHabitatSuitabilityRecord;
+
+    let test_name = "ZTHABITAT_FIND_BEST_RATING_NEAR_TIE_LIVE";
+    let habitat_mgr = globals().zthabitatmgr();
+    let is_tank = |ptr: u32| unsafe { crate::zthabitat::support::call_vtable_slot_noargs_ret_bool(ptr, 0x20) };
+    let mut land: Vec<u32> = (0..habitat_mgr.exhibit_array().len()).map(|i| habitat_mgr.exhibit_array().get_ptr(i)).filter(|&p| p != 0 && !is_tank(p)).collect();
+    land.sort_unstable();
+    let animal = land.iter().flat_map(|&p| unsafe { ref_from_memory::<ZTHabitat>(p) }.get_all_animals(false).collect::<Vec<u32>>()).next();
+    let (Some(&[first, second]), Some(animal)) = (land.first_chunk::<2>(), animal) else {
+        return finish_test(test_name, vec!["the zoo holds no two land habitats with an animal".to_string()], failure_log);
+    };
+    let entity_type: u32 = get_from_memory(animal + 0x128);
+    let species = unsafe { call_entity_vtable_u32_noargs(entity_type, 0x20) } as i32;
+    [first, second].iter().for_each(|&p| settle_suitability_caches(p));
+
+    // `findBestRating`'s terrain weight, and a score whose product with it rounds down.
+    let weight: f32 = get_from_memory(get_module_base("zoo.exe") as u32 + 0x0023_5408);
+    let score = (0..10_000).map(|i| 1.0 + i as f32 * 0.37).find(|&score| f64::from(score) * f64::from(weight) > f64::from(score * weight));
+    let Some(score) = score else {
+        return finish_test(test_name, vec![format!("no score rounds down against the weight {weight}")], failure_log);
+    };
+
+    let scored: [(usize, f32); 5] = [
+        (std::mem::offset_of!(ZTHabitatSuitabilityRecord, terrain_type_score), score),
+        (std::mem::offset_of!(ZTHabitatSuitabilityRecord, scenery_category_score), 0.0),
+        (std::mem::offset_of!(ZTHabitatSuitabilityRecord, score_percent_a), 0.0),
+        (std::mem::offset_of!(ZTHabitatSuitabilityRecord, score_building_count), 0.0),
+        (std::mem::offset_of!(ZTHabitatSuitabilityRecord, score_percent_c), 0.0),
+    ];
+    let write_scores = || {
+        [first, second].map(|habitat| {
+            let record = map_int_habitatsuitability_find_or_insert(habitat + 0x148, species);
+            scored.map(|(offset, value)| {
+                let before: f32 = get_from_memory(record + offset as u32);
+                save_to_memory(record + offset as u32, value);
+                before
+            })
+        })
+    };
+    let restore_scores = |saved: [[f32; 5]; 2]| {
+        for (habitat, values) in [first, second].into_iter().zip(saved) {
+            let record = map_int_habitatsuitability_find_or_insert(habitat + 0x148, species);
+            for ((offset, _), value) in scored.iter().zip(values) {
+                save_to_memory(record + *offset as u32, value);
+            }
+        }
+    };
+    let saved_vanilla = with_vanilla_suitability_maps(write_scores);
+    let saved_port = write_scores();
+
+    let owner = first;
+    let owner_saved = neighbour_store::members(owner, NeighbourSet::Amphibious);
+    neighbour_store::clear(owner, NeighbourSet::Amphibious);
+    neighbour_store::insert(owner, NeighbourSet::Amphibious, first);
+    neighbour_store::insert(owner, NeighbourSet::Amphibious, second);
+    let real = with_vanilla_suitability_maps(|| hooks_zthabitatmgr::find_best_rating_real(animal as *const u32, (owner + 0x8) as *const i32, false)) as u32;
+    let port = ZTHabitat::find_best_rating(animal, owner + 0x8, false);
+    neighbour_store::clear(owner, NeighbourSet::Amphibious);
+    for member in owner_saved {
+        neighbour_store::insert(owner, NeighbourSet::Amphibious, member);
+    }
+    with_vanilla_suitability_maps(|| restore_scores(saved_vanilla));
+    restore_scores(saved_port);
+
+    let mut failures = Vec::new();
+    if real != first || port != first {
+        failures.push(format!("tied sets should keep {first:#x} (other {second:#x}, score {score}): real={real:#x} port={port:#x}"));
+    }
+    finish_test(test_name, failures, failure_log)
 }
 
 /// `ZTHABITAT_AFTER_ENTITY_CHANGE_MATCHES_REAL_LIVE`: real vanilla `afterEntityChange` vs the port on every

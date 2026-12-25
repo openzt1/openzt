@@ -3,7 +3,7 @@
 //! scripted so the calls made can be compared as well as the memory.
 
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
-use openzt_detour::generated::ztunit::IS_TARGET_UNIT_IN_RANGE;
+use openzt_detour::generated::{bfentity::GET_GRID_POS, ztunit::IS_TARGET_UNIT_IN_RANGE};
 use std::{
     collections::HashMap,
     sync::{
@@ -922,6 +922,11 @@ pub(crate) fn run_ztunit_paths_live_test(failure_log: &mut Option<std::fs::File>
             }
         }
 
+        match units.first() {
+            Some(&target) => check_path_standoff_rounding(&mut failures, &label, &twins, target),
+            None => failures.push(format!("{label}: no live unit to be the far target")),
+        }
+
         // pickRandomDest around interior tiles.
         let mut picked = 0;
         for &(x, y) in &tiles {
@@ -980,6 +985,68 @@ pub(crate) fn run_ztunit_paths_live_test(failure_log: &mut Option<std::fs::File>
     tracing::info!("{test_name}: {with_steps} targets with path steps");
     stop_stubbing();
     finish_test(test_name, failures, failure_log)
+}
+
+const PATH_LOOK_AHEAD_RVA: u32 = 0x0023_9528;
+
+/// `getPathToTarget`'s standoff, `root - 1.0` truncated, over a target whose squared grid distance is one short of
+/// `4097` squared. The root rounds up to `4097` in the game's single precision, giving a reach of `4096`; wider
+/// arithmetic gives `4095`. The target's position and path and the look-ahead setting are replaced for the calls.
+fn check_path_standoff_rounding(failures: &mut Vec<String>, label: &str, twins: &Twins, target: u32) {
+    const STEPS: usize = 4100;
+    for unit in twins.both() {
+        place_at_tile(unit, 5, 5);
+        save_to_memory(unit.0 + 0x178, entity_id(target));
+    }
+    let mut own = [0i32; 3];
+    unsafe { GET_GRID_POS.hooked()(twins.real.0 as *const u32, own.as_mut_ptr()) };
+
+    // A sentinel and its nodes, each `{next, prev, x, y, z}`, all near the unit and at distinct positions.
+    let mut nodes = vec![[0u32; 5]; STEPS + 1];
+    let base = nodes.as_ptr() as u32;
+    let address = |index: usize| base + (index % (STEPS + 1) * std::mem::size_of::<[u32; 5]>()) as u32;
+    for (index, node) in nodes.iter_mut().enumerate() {
+        let step = index.saturating_sub(1) as i32;
+        let position = [own[0] + step % 128, own[1] + step / 128, own[2]];
+        *node = [address(index + 1), address(index + STEPS), position[0] as u32, position[1] as u32, position[2] as u32];
+    }
+
+    let saved_position: [i32; 3] = get_from_memory(target + 0x114);
+    let saved_path: u32 = get_from_memory(target + 0x154);
+    let look_ahead = get_module_base("zoo.exe") as u32 + PATH_LOOK_AHEAD_RVA;
+    let saved_look_ahead: i32 = get_from_memory(look_ahead);
+    save_to_memory(target + 0x114, [(own[0] + 4096) * 64 + 32, (own[1] + 64) * 64 + 32, (own[2] + 64) * 16]);
+    save_to_memory(target + 0x154, base);
+    save_to_memory(look_ahead, 5000i32);
+
+    let mut past_reach = 0;
+    for seed in [1u32, 2, 3, 0x1111, 0x7a7a_7a7a, 0x5eed_0001] {
+        take_log();
+        pin_rng(seed);
+        let real_value = real_movement::get_path_to_target(twins.real.0, false);
+        let real_calls = take_log();
+        let real_rng = rng_state();
+        pin_rng(seed);
+        let port_value = twins.port.get_path_to_target(false);
+        let port_calls = take_log();
+        let port_rng = rng_state();
+        let name = format!("{label} getPathToTarget standoff rounding seed {seed:#x}");
+        check(failures, &format!("{name} value"), real_value & 0xff, port_value & 0xff);
+        check(failures, &format!("{name} rng"), real_rng, port_rng);
+        compare_log(&name, &real_calls, &port_calls, failures);
+        if real_calls.is_empty() {
+            failures.push(format!("{name}: vanilla asked for no path"));
+        }
+        // The two reaches pick different nodes only from a draw at or past `4096`.
+        past_reach += u32::from((real_rng >> 16) & 0x7fff >= 4096);
+    }
+
+    save_to_memory(target + 0x114, saved_position);
+    save_to_memory(target + 0x154, saved_path);
+    save_to_memory(look_ahead, saved_look_ahead);
+    if past_reach == 0 {
+        failures.push(format!("{label}: no seed drew past the shorter reach"));
+    }
 }
 
 /// `ZTUNIT_Z_DEST_LIVE`: `pickZDest` over the move-target names, water levels, type minimums and unit heights, with a scripted

@@ -839,6 +839,7 @@ pub(super) mod detour_zoo_main {
                 run: tests::zthabitatmgr::run_habitat_add_habitat_tiles_roundtrip_live_test,
             },
             RegisteredTest { name: "ZTHABITAT_RECALCULATE_CHARACTERISTICS_MATCHES_REAL_LIVE", run: tests::zthabitatmgr::run_habitat_recalculate_characteristics_matches_real_live_test },
+            RegisteredTest { name: "ZTHABITAT_PURITY_ROUNDING_LIVE", run: tests::zthabitatmgr::run_habitat_purity_rounding_live_test },
             RegisteredTest { name: "ZTHABITAT_UPDATE_SMOKE_LIVE", run: tests::zthabitatmgr::run_habitat_update_smoke_live_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_UPDATE_MATCHES_REAL_LIVE", run: tests::zthabitatmgr::run_tankexhibit_update_matches_real_live_test },
             RegisteredTest { name: "ZTHABITAT_SAVE_MATCHES_REAL_LIVE", run: tests::zthabitatmgr::run_habitat_save_matches_real_live_test },
@@ -1445,6 +1446,10 @@ pub(super) mod detour_zoo_main {
                 run: tests::zthabitatmgr::run_most_suitable_habitat_matches_real_live_test,
             },
             RegisteredTest {
+                name: "ZTHABITAT_FIND_BEST_RATING_NEAR_TIE_LIVE",
+                run: tests::zthabitatmgr::run_find_best_rating_near_tie_live_test,
+            },
+            RegisteredTest {
                 name: "ZTHABITAT_NEEDS_SERVICE_MATCHES_REAL_LIVE",
                 run: tests::zthabitatmgr::run_needs_service_matches_real_live_test,
             },
@@ -1749,6 +1754,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFMOVE_PATH_PROGRESS_LIVE", run: tests::bfmove::run_bfmove_path_progress_test },
             RegisteredTest { name: "BFMOVE_3D_PROGRESS_LIVE", run: tests::bfmove::run_bfmove_path_3d_progress_test },
             RegisteredTest { name: "BFMOVE_3D_SAVE_LOAD_LIVE", run: tests::bfmove::run_bfmove_path_3d_save_load_test },
+            RegisteredTest { name: "BFMOVE_3D_VTABLE_LIVE", run: tests::bfmove::run_bfmove_path_3d_vtable_test },
             RegisteredTest { name: "BFMOVE_UPDATE_POSITION_LIVE", run: tests::bfmove::run_bfmove_update_position_test },
             RegisteredTest { name: "BFMOVE_VTABLE_LIVE", run: tests::bfmove::run_bfmove_vtable_test },
             RegisteredTest { name: "BFUNIT_MOVEMENT_TICK_LIVE", run: tests::bfunit_tick::run_bfunit_movement_tick_test },

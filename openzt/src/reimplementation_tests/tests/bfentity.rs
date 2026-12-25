@@ -248,7 +248,7 @@ pub(crate) fn run_bfentity_destructor_test(failure_log: &mut Option<std::fs::Fil
 
         for offset in (0..BFENTITY_SIZE).step_by(4) {
             let (r, p) = (get_from_memory::<u32>(real.entity + offset as u32), get_from_memory::<u32>(port.entity + offset as u32));
-            let both_heap = r >= 0x0100_0000 && p >= 0x0100_0000 && r != 0xcdcd_cdcd && p != 0xcdcd_cdcd;
+            let both_heap = is_heap_pointer(r, 0xcdcd_cdcd) && is_heap_pointer(p, 0xcdcd_cdcd);
             if r != p && !both_heap {
                 failures.push(format!("{label}: +{offset:#x} real={r:#x} port={p:#x}"));
             }
