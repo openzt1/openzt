@@ -6,6 +6,9 @@
 use std::sync::Mutex;
 
 use openzt_detour::generated::{
+    uielement::LOAD_STATE,
+    ztassignhabitatmode::NULLSUB as RETURN_ZERO_ONE_ARGUMENT,
+    ztmapview::VF_RETURN0 as RETURN_ZERO_TWO_ARGUMENTS,
     ztanimal::{FORCE_UIUPDATE as ANIMAL_FORCE_UIUPDATE, GET_HABITAT_FROM_VA, PICK_DEST as ANIMAL_PICK_DEST, VF_RETURN0_0, VF_RETURN0_1},
     ztguest::{DESTRUCTOR_1, FORCE_UIUPDATE as GUEST_FORCE_UIUPDATE, GET_HABITAT, GET_PATH_AWAY_FROM_TARGET, SET_RETURN_BUILDING_STRING, VF_RETURN0},
     ztunit::{GET_RETURN_BUILDING_STRING, GET_TERRAIN_COST, INVALIDATE_TARGET, IS_NEED_SATISFIER, PICK_DEST},
@@ -41,6 +44,13 @@ const ALL_UNITS: [u32; 8] = [0x62fa44, 0x62ea54, 0x62ed84, 0x62f0b4, 0x62f3e4, 0
 const ANIMAL_VTABLE: [u32; 1] = [0x62ff54];
 const GUEST_VTABLE: [u32; 1] = [0x630f88];
 const UNIT_VTABLE: [u32; 1] = [0x62fa44];
+/// `ZTStaff`, `ZTMaint`, `ZTKeeper`, `ZTGuide` and `ZTHelicopter`.
+const STAFF_VTABLES: [u32; 5] = [0x62ed84, 0x62ea54, 0x62f3e4, 0x62f714, 0x62f0b4];
+/// `UIElement` and `ZTMiniMap`, two of the UI classes folded onto `loadState`.
+const UI_VTABLES: [u32; 2] = [0x63203c, 0x631be8];
+/// The one non-unit class folded onto the constant virtuals.
+const OTHER_VTABLE: [u32; 1] = [0x6309c4];
+const JMP: u8 = 0xe9;
 
 fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
@@ -100,6 +110,9 @@ fn answers(unit: u32, port: bool) -> Vec<(String, u32)> {
         push("VF_RETURN0_0".into(), pole!(VF_RETURN0_0)(this, 1, 2, 3));
         push("VF_RETURN0_1".into(), u32::from(pole!(VF_RETURN0_1)(this, 1, 2, 3)));
         push("getReturnBuildingString".into(), pole!(GET_RETURN_BUILDING_STRING)(this) as u32);
+        push("loadState".into(), u32::from(pole!(LOAD_STATE)(this, this, 0x70)));
+        push("+0x220".into(), pole!(RETURN_ZERO_TWO_ARGUMENTS)(this, 1, 2));
+        push("+0x2f8".into(), pole!(RETURN_ZERO_ONE_ARGUMENT)(this, 1));
         for (index, tile) in tiles_around(unit).into_iter().enumerate() {
             push(format!("getTerrainCost tile {index}"), pole!(GET_TERRAIN_COST)(this, tile as *const u32) as u32);
             for direction in 0..8 {
@@ -163,7 +176,15 @@ pub(crate) fn run_unit_virtuals_live_test(failure_log: &mut Option<std::fs::File
         return finish_test(test_name, vec!["the live world needs an animal and a guest".to_string()], failure_log);
     }
 
-    let slots: [(u32, u32, &[u32]); 19] = [
+    let slots: [(u32, u32, &[u32]); 27] = [
+        (LOAD_STATE.address, 0x15c, &STAFF_VTABLES),
+        (LOAD_STATE.address, 0x40, &UI_VTABLES),
+        (RETURN_ZERO_TWO_ARGUMENTS.address, 0x220, &ALL_UNITS),
+        (RETURN_ZERO_TWO_ARGUMENTS.address, 0x224, &ALL_UNITS),
+        (RETURN_ZERO_TWO_ARGUMENTS.address, 0x38, &OTHER_VTABLE),
+        (RETURN_ZERO_TWO_ARGUMENTS.address, 0x3c, &OTHER_VTABLE),
+        (RETURN_ZERO_ONE_ARGUMENT.address, 0x2f8, &[0x62fa44, 0x62ea54, 0x62ed84, 0x62f0b4, 0x62f3e4, 0x62f714, 0x630f88]),
+        (RETURN_ZERO_ONE_ARGUMENT.address, 0x34, &OTHER_VTABLE),
         (ANIMAL_FORCE_UIUPDATE.address, 0x2d0, &ANIMAL_VTABLE),
         (GUEST_FORCE_UIUPDATE.address, 0x2d0, &GUEST_VTABLE),
         (ANIMAL_PICK_DEST.address, 0x1f0, &ANIMAL_VTABLE),
@@ -190,6 +211,13 @@ pub(crate) fn run_unit_virtuals_live_test(failure_log: &mut Option<std::fs::File
             if held != address {
                 failures.push(format!("vtable {vtable:#x} slot {slot:#x} holds {held:#x}, not {address:#x}"));
             }
+        }
+    }
+
+    // A detour that was never installed leaves both poles running vanilla.
+    for address in [LOAD_STATE.address, RETURN_ZERO_TWO_ARGUMENTS.address, RETURN_ZERO_ONE_ARGUMENT.address] {
+        if get_from_memory::<u8>(address) != JMP {
+            failures.push(format!("{address:#x} is not detoured"));
         }
     }
 

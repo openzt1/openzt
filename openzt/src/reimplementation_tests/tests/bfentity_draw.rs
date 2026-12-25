@@ -14,8 +14,6 @@
 //!   `BFMap::drawSorterEntity` is recorded.
 //! - `BUILDING_AI_OVERLAY_LIVE`: the building's `drawAIInfo`, over stand-in slots and user lists.
 //! - `ZTTANKWALL_DRAW_LIVE`: the tank wall's `draw` and `drawPlatform` over the live walls.
-//! - `BUILDING_AI_OVERLAY_LIVE`: the building's `drawAIInfo`, over stand-in slots and user lists.
-//! - `ZTTANKWALL_DRAW_LIVE`: the tank wall's `draw` and `drawPlatform` over the live walls.
 
 use std::{
     collections::{hash_map::DefaultHasher, BTreeMap},
@@ -374,7 +372,7 @@ pub(crate) fn run_bfentity_draw_live_test(failure_log: &mut Option<std::fs::File
 
     for (method, (drawn, compared)) in tallies {
         info!("{test_name}: {method}: {drawn} of {compared} cases drew");
-        if drawn == 0 && method != "drawUnderwaterSection" {
+        if drawn == 0 {
             failures.push(format!("{method}: none of {compared} cases drew anything"));
         }
     }

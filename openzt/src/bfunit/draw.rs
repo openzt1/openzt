@@ -5,7 +5,7 @@
 //!
 //! ## Differences from vanilla
 //! - The text colour is always white; vanilla leaves the colour word's fourth byte to whatever the stack held.
-//! - An animation with no name prints as empty where vanilla faults.
+//! - An animation with no name is handed to `sprintf` as a null string, where vanilla faults copying it.
 
 use openzt_detour::generated::{
     bfunit::{DRAW_AIINFO, GET_NON_PATH_COST, SHOW_GOAL_INFO, VF_RETURN0},

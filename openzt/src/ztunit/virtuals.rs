@@ -1,7 +1,17 @@
 //! `ZTUnit`'s virtuals that forward to `BFUnit` or answer a constant, and its goal overlay. The unit subclasses whose
 //! vtables hold these inherit them unchanged.
+//!
+//! Three constant virtuals on the unit vtables are folded with unrelated classes, so the generated table files them
+//! elsewhere: `+0x15c` answers true (`UIElement::loadState`, `0x41215f`, held by every UI element too), `+0x220` and
+//! `+0x224` answer zero to two arguments (`0x4f0b1e`), and `+0x2f8` answers zero to one (`0x619472`). Each ignores
+//! `this` and its arguments, so one detour is right for every holder.
 
-use openzt_detour::generated::ztunit::{GET_RETURN_BUILDING_STRING, GET_TERRAIN_COST, INVALIDATE_TARGET, IS_NEED_SATISFIER, PICK_DEST, SHOW_GOAL_INFO};
+use openzt_detour::generated::{
+    uielement::LOAD_STATE,
+    ztassignhabitatmode::NULLSUB as RETURN_ZERO_ONE_ARGUMENT,
+    ztmapview::VF_RETURN0 as RETURN_ZERO_TWO_ARGUMENTS,
+    ztunit::{GET_RETURN_BUILDING_STRING, GET_TERRAIN_COST, INVALIDATE_TARGET, IS_NEED_SATISFIER, PICK_DEST, SHOW_GOAL_INFO},
+};
 use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -85,9 +95,34 @@ pub(crate) fn get_return_building_string() -> u32 {
     lazy_symbol(RETURN_BUILDING_STRING)
 }
 
+/// The virtual at `+0x15c` (`0x41215f`): a load that reads nothing and succeeds.
+pub(crate) fn load_nothing() -> u8 {
+    1
+}
+
+/// The virtuals at `+0x220`/`+0x224` (`0x4f0b1e`) and `+0x2f8` (`0x619472`).
+pub(crate) fn return_zero() -> u32 {
+    0
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(LOAD_STATE)]
+    unsafe extern "thiscall" fn load_nothing_detour(_this: *const u32, _file: *const u32, _version: u32) -> u8 {
+        load_nothing()
+    }
+
+    #[detour(RETURN_ZERO_TWO_ARGUMENTS)]
+    unsafe extern "thiscall" fn return_zero_two_detour(_this: *const u32, _a: u32, _b: u32) -> u32 {
+        return_zero()
+    }
+
+    #[detour(RETURN_ZERO_ONE_ARGUMENT)]
+    unsafe extern "thiscall" fn return_zero_one_detour(_this: *const u32, _a: u32) -> u32 {
+        return_zero()
+    }
 
     #[detour(SHOW_GOAL_INFO)]
     unsafe extern "thiscall" fn show_goal_info_detour(this: *const u32, buffer: *const i8, x: *const i32, y: *const i32, line_height: i32, canvas: *const u32) {
