@@ -723,6 +723,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "STD_VECTORS_LIVE", run: tests::std_vectors::run_std_vectors_live_test },
             RegisteredTest { name: "STD_TREES_LIVE", run: tests::std_trees::run_std_trees_live_test },
             RegisteredTest { name: "STD_TREES_STRING_MAP_FIND_LIVE", run: tests::std_trees::run_std_trees_string_map_find_live_test },
+            RegisteredTest { name: "STD_TREES_STRING_MAP_LOWER_BOUND_LIVE", run: tests::std_trees::run_std_trees_string_map_lower_bound_live_test },
+            RegisteredTest { name: "STD_TREES_DISTANCE_LIVE", run: tests::std_trees::run_std_trees_distance_live_test },
             RegisteredTest { name: "ZTWORLDMGR_ALLOCATED_BY_RUST", run: tests::bfworldmgr::run_ztworldmgr_allocated_by_rust_test },
             RegisteredTest { name: "BFWORLDMGR_LOOKUPS_LIVE", run: tests::bfworldmgr::run_bfworldmgr_lookups_live_test },
             RegisteredTest { name: "BFWORLDMGR_TYPES_MUTATORS_LIVE", run: tests::bfworldmgr::run_bfworldmgr_types_mutators_live_test },

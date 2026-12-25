@@ -36,6 +36,7 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
+    msvc_std::{DISTANCE_TREE_ITER_0X4018F7, DISTANCE_TREE_ITER_THUNK_0X42790D},
     msvc_std_mapint_float::{OPERATOR_INDEX as INT_MAP_INDEX, TREE as INT_FLOAT_MAP_CTOR},
     msvc_std_mapint_habitatsuitability::{
         OPERATOR_ASSIGN as SUITABILITY_MAP_ASSIGN, OPERATOR_INDEX as SUITABILITY_MAP_INDEX, TREE as SUITABILITY_MAP_CTOR,
@@ -59,8 +60,8 @@ use crate::{
     util::{get_from_memory, save_to_memory},
     vanilla_pool,
     vanilla_rbtree::{
-        rb_int_map_find_or_insert, rb_int_map_insert, rb_int_map_insert_words, rb_map_copy_tree, rb_map_insert_words,
-        rb_string_map_find, rb_tree_clear, rb_tree_destroy, MAP_NODE_SIZE, SET_NODE_SIZE,
+        rb_increment, rb_int_map_find_or_insert, rb_int_map_insert, rb_int_map_insert_words, rb_map_copy_tree, rb_map_insert_words,
+        rb_string_map_find, rb_string_map_lower_bound, rb_tree_clear, rb_tree_destroy, MAP_NODE_SIZE, SET_NODE_SIZE,
     },
 };
 
@@ -81,6 +82,11 @@ pub(crate) const INT_MAP_INSERT: FunctionDef<unsafe extern "thiscall" fn(*const 
 pub(crate) const STRING_MAP_FIND: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *mut u32, *const u8) -> *mut u32> =
     FunctionDef::new(0x0040_1b9f);
 
+/// `map<string, T>::lower_bound(key)` (`0x00407216`). It writes the first node with key `>= key` (or `head` when
+/// every key is smaller) into `out` and returns `out` in `EAX`, which the `void` `generated.rs` entry does not say.
+pub(crate) const STRING_MAP_LOWER_BOUND: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *mut u32, *const u8) -> *mut u32> =
+    FunctionDef::new(0x0040_7216);
+
 /// `map<string, T>::find(key)` at `0x00401b9f`: returns the matching node address, or `head` when absent.
 pub(crate) fn string_map_find(container: u32, key_string: u32) -> u32 {
     let begin: u32 = get_from_memory(key_string);
@@ -91,6 +97,27 @@ pub(crate) fn string_map_find(container: u32, key_string: u32) -> u32 {
         unsafe { std::slice::from_raw_parts(begin as *const u8, (end - begin) as usize) }
     };
     rb_string_map_find(container, bytes).unwrap_or_else(|| get_from_memory(container))
+}
+
+/// `map<string, T>::lower_bound(key)` at `0x00407216`: returns the first node whose key is `>= key`, or `head`.
+pub(crate) fn string_map_lower_bound(container: u32, key_string: u32) -> u32 {
+    let begin: u32 = get_from_memory(key_string);
+    let end: u32 = get_from_memory(key_string + 4);
+    let bytes: &[u8] = if begin == 0 || end <= begin {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(begin as *const u8, (end - begin) as usize) }
+    };
+    rb_string_map_lower_bound(container, bytes)
+}
+
+/// `std::distance(first, last, n)` over red-black tree iterators (`0x004018f7`, thunk `0x0042790d`): adds the number
+/// of in-order steps from `first` to `last` into the `i32` at `out_count`.
+pub(crate) fn tree_iter_distance(mut first: u32, last: u32, out_count: u32) {
+    while first != last {
+        first = rb_increment(first);
+        save_to_memory(out_count, get_from_memory::<i32>(out_count).wrapping_add(1));
+    }
 }
 
 /// Makes `container` an empty tree headed by `head`: a red head with no root whose leftmost and rightmost links point
@@ -223,6 +250,22 @@ mod detours {
     unsafe extern "thiscall" fn string_map_find_detour(this: *const c_void, result: *mut u32, key: *const u8) -> *mut u32 {
         save_to_memory(result as u32, string_map_find(this as u32, key as u32));
         result
+    }
+
+    #[detour(STRING_MAP_LOWER_BOUND)]
+    unsafe extern "thiscall" fn string_map_lower_bound_detour(this: *const c_void, result: *mut u32, key: *const u8) -> *mut u32 {
+        save_to_memory(result as u32, string_map_lower_bound(this as u32, key as u32));
+        result
+    }
+
+    #[detour(DISTANCE_TREE_ITER_0X4018F7)]
+    unsafe extern "cdecl" fn distance_tree_iter_detour(first: i32, last: i32, out_count: *const i32) {
+        tree_iter_distance(first as u32, last as u32, out_count as u32);
+    }
+
+    #[detour(DISTANCE_TREE_ITER_THUNK_0X42790D)]
+    unsafe extern "cdecl" fn distance_tree_iter_thunk_detour(first: i32, last: i32, out_count: *const i32) {
+        tree_iter_distance(first as u32, last as u32, out_count as u32);
     }
 
     #[detour(INT_MAP_INSERT)]

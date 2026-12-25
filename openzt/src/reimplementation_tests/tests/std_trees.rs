@@ -20,7 +20,7 @@ use std::ffi::c_void;
 use std::io::Write;
 
 use openzt_detour::generated::{
-    msvc_std::{COPY_UINT_0X404A04, RAND},
+    msvc_std::{COPY_UINT_0X404A04, DISTANCE_TREE_ITER_0X4018F7, DISTANCE_TREE_ITER_THUNK_0X42790D, RAND},
     msvc_std_dequegxmixerchain::{CLEAR_0X41BF8F, DESTROY_RANGE_0X411CAD, DESTRUCTOR_0X41DECC, REALLOCATE_MAP_0X612ABE},
     msvc_std_mapint_float::{OPERATOR_INDEX as INT_MAP_INDEX, TREE as INT_FLOAT_MAP_CTOR},
     msvc_std_mapint_habitatsuitability::{
@@ -42,7 +42,7 @@ use super::std_vectors_megatile::pattern_free_blocks;
 use crate::game_rand::{self, live_support as rand_support};
 use crate::globals::globals;
 use crate::msvc_deque::{self, MsvcDeque, MIXER_QUEUE_BLOCK_BYTES};
-use crate::reimplementation_tests::harness::{finish_test, write_success_line};
+use crate::reimplementation_tests::harness::{finish_test, with_ports_off, write_success_line};
 use crate::std_trees::{
     self, INT_FLOAT_NODE_SIZE, INT_MAP_INSERT, SUITABILITY_NODE_SIZE, TREE20_NODE_SIZE, TREE32_NODE_SIZE, TREE36_NODE_SIZE,
     TREE40_NODE_SIZE,
@@ -1473,4 +1473,207 @@ pub(crate) fn run_std_trees_string_map_find_live_test(failure_log: &mut Option<s
     }
 
     finish_test("STD_TREES_STRING_MAP_FIND_LIVE", failures, failure_log)
+}
+
+fn call_string_map_lower_bound(pole: Pole, container: u32, key_bytes: &[u8]) -> (u32, bool) {
+    let key = crate::vanilla_string::VanillaString::from_bytes(key_bytes);
+    let mut out = 0u32;
+    let out_ptr = &mut out as *mut u32;
+    match pole {
+        Pole::Vanilla => {
+            let ret = unsafe { std_trees::STRING_MAP_LOWER_BOUND.vanilla()(container as *const c_void, out_ptr, key.as_ptr() as *const u8) };
+            (out, ret == out_ptr)
+        }
+        Pole::Port => (std_trees::string_map_lower_bound(container, key.as_ptr() as u32), true),
+        Pole::Hooked => {
+            let ret = unsafe { std_trees::STRING_MAP_LOWER_BOUND.hooked()(container as *const c_void, out_ptr, key.as_ptr() as *const u8) };
+            (out, ret == out_ptr)
+        }
+    }
+}
+
+/// `STD_TREES_STRING_MAP_LOWER_BOUND_LIVE`: compares `map<string, T>::lower_bound` (`0x00407216`) across
+/// `.vanilla()`, the Rust port and `.hooked()` on an empty map, a synthetic string map (present, absent, prefix,
+/// before-first, after-last and high-byte keys) and a live `ZTWorldMgr` string map.
+pub(crate) fn run_std_trees_string_map_lower_bound_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let mut container_storage = Box::new([0u32; 3]);
+    let container = container_storage.as_mut_ptr() as u32;
+    std_trees::construct_tree32(container, 0);
+
+    for key in [b"".as_slice(), b"alpha"] {
+        let vanilla = call_string_map_lower_bound(Pole::Vanilla, container, key);
+        for pole in [Pole::Port, Pole::Hooked] {
+            let got = call_string_map_lower_bound(pole, container, key);
+            if got != vanilla {
+                failures.push(format!("empty map key={key:?}: {pole:?} {got:x?} != vanilla {vanilla:x?}"));
+            }
+        }
+    }
+
+    let present: &[&[u8]] = &[b"a", b"aa", b"ab", b"b", b"middle", b"zebra", b"\x80", b"\xfe"];
+    let absent: &[&[u8]] = &[b"", b"\x01", b"aaa", b"ac", b"m", b"middle2", b"z", b"zzzz", b"\x7f", b"\xff"];
+    let make_key = |bytes: &[u8]| -> [u32; 3] {
+        let mut slot = [0u32; 3];
+        let ptr = slot.as_mut_ptr() as u32;
+        let start = bytes.as_ptr() as u32;
+        crate::vanilla_string::construct_range(ptr, start, start + bytes.len() as u32);
+        slot
+    };
+    for &key in present {
+        crate::vanilla_rbtree::rb_string_map_find_or_insert(container, key, &make_key);
+    }
+    for &key in present.iter().chain(absent.iter()) {
+        let vanilla = call_string_map_lower_bound(Pole::Vanilla, container, key);
+        for pole in [Pole::Port, Pole::Hooked] {
+            let got = call_string_map_lower_bound(pole, container, key);
+            if got != vanilla {
+                failures.push(format!("synthetic map key={key:?}: {pole:?} {got:x?} != vanilla {vanilla:x?}"));
+            }
+        }
+    }
+    crate::vanilla_rbtree::rb_string_map_clear(container, &|node| {
+        crate::vanilla_string::free_buffer(node + 0x10);
+    });
+    rb_tree_destroy(container, TREE32_NODE_SIZE);
+
+    let live_map = crate::globals::get_module_base("zoo.exe") as u32 + 0x0023_9060;
+    let live_head: u32 = get_from_memory(live_map);
+    if live_head == 0 {
+        failures.push("live building map head is null".to_string());
+    } else {
+        let mut live_keys: Vec<Vec<u8>> = Vec::new();
+        for node in walk_nodes(live_head).take(40) {
+            let begin: u32 = get_from_memory(node + 0x10);
+            let end: u32 = get_from_memory(node + 0x14);
+            let bytes = if begin == 0 || end <= begin {
+                Vec::new()
+            } else {
+                unsafe { std::slice::from_raw_parts(begin as *const u8, (end - begin) as usize) }.to_vec()
+            };
+            live_keys.push(bytes);
+        }
+        live_keys.push(b"".to_vec());
+        live_keys.push(b"a".to_vec());
+        live_keys.push(b"m".to_vec());
+        live_keys.push(b"__no_such_building__".to_vec());
+        live_keys.push(b"zzzzzz".to_vec());
+        for key in &live_keys {
+            let vanilla = call_string_map_lower_bound(Pole::Vanilla, live_map, key);
+            for pole in [Pole::Port, Pole::Hooked] {
+                let got = call_string_map_lower_bound(pole, live_map, key);
+                if got != vanilla {
+                    failures.push(format!("live map key={:?}: {pole:?} {got:x?} != vanilla {vanilla:x?}", String::from_utf8_lossy(key)));
+                }
+            }
+        }
+    }
+
+    finish_test("STD_TREES_STRING_MAP_LOWER_BOUND_LIVE", failures, failure_log)
+}
+
+fn check_distance_pair(failures: &mut Vec<String>, label: &str, first: u32, last: u32, initial: i32) {
+    let run_direct = |pole: Pole| -> i32 {
+        let mut count = initial;
+        match pole {
+            Pole::Vanilla => unsafe { DISTANCE_TREE_ITER_0X4018F7.vanilla()(first as i32, last as i32, &mut count) },
+            Pole::Port => std_trees::tree_iter_distance(first, last, &mut count as *mut i32 as u32),
+            Pole::Hooked => unsafe { DISTANCE_TREE_ITER_0X4018F7.hooked()(first as i32, last as i32, &mut count) },
+        }
+        count
+    };
+    let run_thunk = |pole: Pole| -> i32 {
+        let mut count = initial;
+        match pole {
+            Pole::Vanilla => with_ports_off(&["std_trees"], || unsafe {
+                DISTANCE_TREE_ITER_THUNK_0X42790D.vanilla()(first as i32, last as i32, &mut count);
+            }),
+            Pole::Port => std_trees::tree_iter_distance(first, last, &mut count as *mut i32 as u32),
+            Pole::Hooked => unsafe { DISTANCE_TREE_ITER_THUNK_0X42790D.hooked()(first as i32, last as i32, &mut count) },
+        }
+        count
+    };
+
+    let d_van = run_direct(Pole::Vanilla);
+    for pole in [Pole::Port, Pole::Hooked] {
+        let got = run_direct(pole);
+        if got != d_van {
+            failures.push(format!("direct {label} init={initial}: {pole:?} {got} != vanilla {d_van}"));
+        }
+    }
+    let t_van = run_thunk(Pole::Vanilla);
+    if t_van != d_van {
+        failures.push(format!("thunk vanilla {label} init={initial}: {t_van} != direct vanilla {d_van}"));
+    }
+    for pole in [Pole::Port, Pole::Hooked] {
+        let got = run_thunk(pole);
+        if got != t_van {
+            failures.push(format!("thunk {label} init={initial}: {pole:?} {got} != vanilla {t_van}"));
+        }
+    }
+}
+
+/// `STD_TREES_DISTANCE_LIVE`: compares `distance_tree_iter_0x4018f7` and its thunk `0x0042790d` across `.vanilla()`
+/// (with `std_trees` detours switched off for the thunk's vanilla pole), the Rust port and `.hooked()`, on empty,
+/// single-node, multi-node synthetic trees and live `ZTWorldMgr` / `BFAIMgr` / `ZTHabitat` trees.
+pub(crate) fn run_std_trees_distance_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let mut container_storage = Box::new([0u32; 3]);
+    let container = container_storage.as_mut_ptr() as u32;
+
+    // Empty tree: head..head.
+    std_trees::construct_int_float_map(container, 0);
+    let head: u32 = get_from_memory(container);
+    check_distance_pair(&mut failures, "empty", head, head, 0);
+    check_distance_pair(&mut failures, "empty", head, head, 7);
+
+    // Single-node tree.
+    rb_int_map_insert(container, 10, 1);
+    let leftmost: u32 = get_from_memory(head + 8);
+    check_distance_pair(&mut failures, "single begin..end", leftmost, head, 0);
+    check_distance_pair(&mut failures, "single begin..begin", leftmost, leftmost, 5);
+
+    // Multi-node tree: test every ordered pair (i <= j) including end = head.
+    for key in [5, 15, 2, 7, 12, 20, 1, 8, 13, 18, 25] {
+        rb_int_map_insert(container, key, key as u32);
+    }
+    let mut iters: Vec<u32> = walk_nodes(head).collect();
+    iters.push(head);
+    for (i, &first) in iters.iter().enumerate() {
+        for (j, &last) in iters.iter().enumerate().skip(i) {
+            let init = if (i + j) % 3 == 0 { 11 } else { 0 };
+            check_distance_pair(&mut failures, &format!("synth[{i}..{j}]"), first, last, init);
+        }
+    }
+    rb_tree_destroy(container, INT_FLOAT_NODE_SIZE);
+
+    // Live trees: ZTWorldMgr building map and BFAIMgr listener tree.
+    let live_building_map = crate::globals::get_module_base("zoo.exe") as u32 + 0x0023_9060;
+    let live_head: u32 = get_from_memory(live_building_map);
+    if live_head == 0 {
+        failures.push("live building map head is null".to_string());
+    } else {
+        let mut nodes: Vec<u32> = walk_nodes(live_head).collect();
+        nodes.push(live_head);
+        let len = nodes.len();
+        let samples = [0, 1.min(len - 1), len / 2, len - 1];
+        for &i in &samples {
+            for &j in &samples {
+                if i <= j {
+                    check_distance_pair(&mut failures, &format!("live_building[{i}..{j}]"), nodes[i], nodes[j], 3);
+                }
+            }
+        }
+    }
+
+    let ai_mgr: u32 = get_from_memory(base() + AI_MGR_RVA);
+    if ai_mgr != 0 {
+        let head: u32 = get_from_memory(ai_mgr + AI_MGR_LISTENER_TREE);
+        if head != 0 {
+            let first: u32 = get_from_memory(head + 8);
+            check_distance_pair(&mut failures, "live_ai_listeners", first, head, 0);
+        }
+    }
+
+    finish_test("STD_TREES_DISTANCE_LIVE", failures, failure_log)
 }
