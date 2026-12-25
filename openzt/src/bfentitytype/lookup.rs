@@ -26,7 +26,9 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     bfanimcache::{FIND_ANIM as CACHE_FIND_ANIM, GET_KEY as CACHE_GET_KEY},
-    bfentitytype::{CHECK_TYPE, FIND_ANIM, FIND_SOUND, GET_ANIM_ROOT, GET_SOUND_ROOT, GET_UNIT_COUNT},
+    bfentitytype::{
+        CHECK_TYPE, CONVERT_LIST_TO_INTS, CONVERT_STRING_TO_ID, FIND_ANIM, FIND_SOUND, GET_ANIM_ROOT, GET_SOUND_ROOT, GET_UNIT_COUNT,
+    },
     gxlleanimset::{ATTEMPT_0 as ANIM_SET_ATTEMPT, DATA_SIZE as ANIM_SET_DATA_SIZE},
     standalone::OPERATOR_NEW,
 };
@@ -42,7 +44,7 @@ use crate::std_vectors;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::vanilla_rbtree::{
     rb_c_string_map_find_or_insert as c_string_entry, rb_find_c_string as find_c_string, rb_string_map_erase_node_sized,
-    rb_string_map_find, rb_string_map_find_or_insert_with,
+    rb_string_map_find, rb_string_map_find_or_insert_with, STRING_MAP_NODE_SIZE, STRING_MAP_VALUE,
 };
 use crate::vanilla_string::{self, c_string_bytes, object_bytes, VanillaString};
 use crate::ztanimaltype::world_manager;
@@ -64,6 +66,8 @@ const VTABLE_GET_SOUNDS_AI_FILE: u32 = 0x34;
 const ANIM_CACHE_RVA: u32 = 0x0023_8044;
 /// `GLOBAL_DX8SndMgr`: a pointer-typed global, null while sound is unavailable.
 const SOUND_MANAGER_RVA: u32 = 0x0023_80a8;
+/// `BFEntityType`'s global string-to-id map (`std::map<std::string, int>`, `0x006435a0`, RVA `0x002435a0`).
+const STRING_TO_ID_MAP_RVA: u32 = 0x0024_35a0;
 
 /// `SNDSound`'s vtable (`.rdata`, a raw address).
 const SND_SOUND_VTABLE: u32 = 0x0063_0bc0;
@@ -384,6 +388,55 @@ pub(crate) unsafe fn check_type(class: u32, type_name: u32, subtype: u32) -> u32
     }
 }
 
+/// `BFEntityType::convertStringToID` (`0x0059779f`): parses `name` (a C string) with `atoi`; returns the number
+/// directly when it is at least `100`, otherwise lowercases the string and looks it up in the global string-to-id map
+/// at `0x006435a0`, inserting `(lowercase_name, 0)` when absent and returning the stored id.
+pub(crate) fn convert_string_to_id(name: u32) -> i32 {
+    let parsed = c_atol(name as *const i8);
+    if parsed >= 100 {
+        return parsed;
+    }
+    let mut lower = c_string_bytes(name);
+    lower.make_ascii_lowercase();
+    let map = module_address(STRING_TO_ID_MAP_RVA);
+    let (node, _) = rb_string_map_find_or_insert_with(map, &lower, STRING_MAP_NODE_SIZE, |node| {
+        vanilla_string::construct_range(
+            node + 0x10,
+            lower.as_ptr() as u32,
+            (lower.as_ptr() as u32).wrapping_add(lower.len() as u32),
+        );
+        save_to_memory(node + STRING_MAP_VALUE, 0i32);
+    });
+    get_from_memory(node + STRING_MAP_VALUE)
+}
+
+/// `BFEntityType::convertListToInts` (`0x00597886`): converts a `vector<const char*>` at `names` into ids in the
+/// `vector<int>` at `out_ids`. Does nothing when `names` is null or empty; otherwise resizes `out_ids` to match
+/// `names`'s length and fills it via [`convert_string_to_id`].
+pub(crate) fn convert_list_to_ints(names: u32, out_ids: u32) {
+    if names == 0 {
+        return;
+    }
+    let begin = read_u32(names);
+    let end = read_u32(names + 4);
+    let byte_len = end.wrapping_sub(begin);
+    if (byte_len & !3) == 0 {
+        return;
+    }
+    let count = (byte_len as i32 >> 2) as u32;
+    let zero = 0u32;
+    std_vectors::word_resize(out_ids, count, &raw const zero as u32);
+    let mut cursor = read_u32(names);
+    let mut offset = 0u32;
+    while cursor != read_u32(names + 4) {
+        let id = convert_string_to_id(read_u32(cursor));
+        let dst = read_u32(out_ids);
+        save_to_memory(dst + offset, id);
+        cursor = cursor.wrapping_add(4);
+        offset = offset.wrapping_add(4);
+    }
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -426,6 +479,16 @@ mod detours {
     #[detour(FIND_SOUND)]
     unsafe extern "thiscall" fn find_sound_detour(this: *const u32, name: *const i8) -> *const i32 {
         unsafe { find_sound(this as u32, name as u32) as *const i32 }
+    }
+
+    #[detour(CONVERT_STRING_TO_ID)]
+    unsafe extern "cdecl" fn convert_string_to_id_detour(name: *const u8) -> i32 {
+        convert_string_to_id(name as u32)
+    }
+
+    #[detour(CONVERT_LIST_TO_INTS)]
+    unsafe extern "stdcall" fn convert_list_to_ints_detour(names: *const i32, out_ids: *const i32) {
+        convert_list_to_ints(names as u32, out_ids as u32);
     }
 
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.

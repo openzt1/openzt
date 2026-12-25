@@ -17,8 +17,9 @@ use std::ffi::CString;
 use std::io::Write;
 
 use openzt_detour::generated::{
-    bfcategory::{GET_VALUE, SET_FROM_INT_LIST},
+    bfcategory::{GET_VALUE, SET_FROM_INT_LIST, SET_FROM_STRING_LIST},
     bfconfigfile::{GET_BLOCKS, GET_FLOAT, GET_FLOAT_LIST, GET_INT, GET_INT_LIST, GET_KEYS, GET_STRING, GET_STRING_LIST, GET_STRING_LIST_PTR},
+    bfentitytype::{CONVERT_LIST_TO_INTS, CONVERT_STRING_TO_ID},
     poolalloc::{ALLOCATE, DEALLOCATE},
     standalone::{
         ELEM20_DESTROY_FLAG_0X500EB1, HABITAT_FACING, OK_TO_TELEPORT_TO, OPERATOR_NEW, PICK_ATTRACTIVE_ATTRACTION, PICK_ATTRACTIVE_HABITAT,
@@ -39,10 +40,10 @@ use crate::{
     leaf_queries,
     reimplementation_tests::{
         fake_object::{class, FakeObject},
-        harness::{finish_test, write_success_line},
+        harness::{finish_test, with_ports_off, write_success_line},
         synthetic_config::SyntheticConfig,
     },
-    std_vectors,
+    std_trees, std_vectors,
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     vanilla_pool,
     vanilla_rbtree::{rb_int_map_insert, rb_tree_destroy, rb_validate, set_members, walk_nodes, MAP_NODE_SIZE},
@@ -1127,4 +1128,243 @@ pub(crate) fn run_bfconfigfile_getters_test(failure_log: &mut Option<std::fs::Fi
     }
     failures.truncate(MAX_FAILURES);
     finish_test(&format!("{test_name} ({files} shipped files, {keys} keys, {values} list values)"), failures, failure_log)
+}
+
+/// RVA of `BFEntityType`'s global string-to-id map (`0x006435a0`).
+const STRING_TO_ID_MAP_RVA: u32 = 0x0024_35a0;
+
+/// Temporarily swaps a fresh `tree32` into `0x006435a0` and restores the game's real map on drop.
+struct ScopedStringToIdMap {
+    map_addr: u32,
+    saved: [u32; 3],
+}
+
+impl ScopedStringToIdMap {
+    fn new(seed: &[(&str, i32)]) -> Self {
+        let map_addr = base() + STRING_TO_ID_MAP_RVA;
+        let saved: [u32; 3] = get_from_memory(map_addr);
+        std_trees::construct_tree32(map_addr, 0);
+        for &(key, id) in seed {
+            let s = crate::vanilla_string::VanillaString::new(key);
+            let [b, e, c] = s.words();
+            let pair = [b, e, c, id as u32];
+            std_trees::string_word_map_insert_hint(map_addr, pair.as_ptr() as u32);
+        }
+        Self { map_addr, saved }
+    }
+
+    fn dump(&self) -> Result<Vec<(Vec<u8>, i32)>, String> {
+        rb_validate(self.map_addr)?;
+        let head: u32 = get_from_memory(self.map_addr);
+        Ok(walk_nodes(head)
+            .map(|node| (crate::vanilla_string::object_bytes(node + 0x10), get_from_memory::<i32>(node + 0x1c)))
+            .collect())
+    }
+}
+
+impl Drop for ScopedStringToIdMap {
+    fn drop(&mut self) {
+        crate::vanilla_rbtree::rb_string_map_clear(self.map_addr, &|node| crate::vanilla_string::free_buffer(node + 0x10));
+        rb_tree_destroy(self.map_addr, crate::vanilla_rbtree::STRING_MAP_NODE_SIZE);
+        save_to_memory(self.map_addr, self.saved);
+    }
+}
+
+/// `BFENTITYTYPE_CONVERT_STRING_TO_ID_LIVE`: compares `BFEntityType::convertStringToID` (`0x0059779f`) and
+/// `BFEntityType::convertListToInts` (`0x00597886`) across `.vanilla()` (with sibling detours off), the Rust port and
+/// `.hooked()`, against both the live zoo's real `0x006435a0` map and isolated seeded maps.
+pub(crate) fn run_bfentitytype_convert_string_to_id_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    const PORTS: &[&str] = &["bfentitytype", "std_trees", "std_containers", "std_vectors"];
+    let mut failures = Vec::new();
+
+    // 1. Live read-only lookups against the real global string-to-id map (keys already present + numeric >= 100).
+    let map_addr = base() + STRING_TO_ID_MAP_RVA;
+    let head: u32 = get_from_memory(map_addr);
+    let mut live_names: Vec<CString> = walk_nodes(head)
+        .take(12)
+        .flat_map(|node| {
+            let bytes = crate::vanilla_string::object_bytes(node + 0x10);
+            let upper: Vec<u8> = bytes.iter().map(u8::to_ascii_uppercase).collect();
+            [CString::new(bytes).ok(), CString::new(upper).ok()].into_iter().flatten()
+        })
+        .collect();
+    for num in ["100", "5000", "99999", "  123"] {
+        live_names.push(CString::new(num).unwrap());
+    }
+    for name in &live_names {
+        let ptr = name.as_ptr() as *const u8;
+        let van = with_ports_off(PORTS, || unsafe { CONVERT_STRING_TO_ID.vanilla()(ptr) });
+        let port = crate::bfentitytype::convert_string_to_id(ptr as u32);
+        let hooked = unsafe { CONVERT_STRING_TO_ID.hooked()(ptr) };
+        if port != van || hooked != van {
+            failures.push(format!("live convertStringToID({name:?}): van={van} port={port} hooked={hooked}"));
+        }
+    }
+
+    // 2. Isolated convertStringToID tests covering numeric <100, >=100, mixed-case, unknown inserts and empty string.
+    let seed = [("lion", 5001), ("zebra", 5002), ("savannah", 7001)];
+    let inputs: Vec<CString> = ["100", "99", "0", "-5", "  250", "Lion", "LION", "zebra", "NewKey", "NEWKEY", ""]
+        .iter()
+        .map(|s| CString::new(*s).unwrap())
+        .collect();
+    let run_str_pole = |pole: Pole| -> Result<(Vec<i32>, Vec<(Vec<u8>, i32)>), String> {
+        let map = ScopedStringToIdMap::new(&seed);
+        let mut out = Vec::with_capacity(inputs.len());
+        for input in &inputs {
+            let ptr = input.as_ptr() as *const u8;
+            let id = match pole {
+                Pole::Vanilla => with_ports_off(PORTS, || unsafe { CONVERT_STRING_TO_ID.vanilla()(ptr) }),
+                Pole::Port => crate::bfentitytype::convert_string_to_id(ptr as u32),
+                Pole::Hooked => unsafe { CONVERT_STRING_TO_ID.hooked()(ptr) },
+            };
+            out.push(id);
+        }
+        Ok((out, map.dump()?))
+    };
+    match (run_str_pole(Pole::Vanilla), run_str_pole(Pole::Port), run_str_pole(Pole::Hooked)) {
+        (Ok(van), Ok(port), Ok(hooked)) => {
+            if port != van {
+                failures.push(format!("convertStringToID port != vanilla: {port:?} vs {van:?}"));
+            }
+            if hooked != van {
+                failures.push(format!("convertStringToID hooked != vanilla: {hooked:?} vs {van:?}"));
+            }
+        }
+        (a, b, c) => {
+            for (name, res) in [("vanilla", a), ("port", b), ("hooked", c)] {
+                if let Err(err) = res {
+                    failures.push(format!("convertStringToID {name}: {err}"));
+                }
+            }
+        }
+    }
+
+    // 3. Isolated convertListToInts tests: null, empty, grow (0->4), shrink (5->2), same-size (3->3).
+    let list_cases: &[(&str, Vec<i32>, Option<&[&str]>)] = &[
+        ("null_list", vec![77, 88], None),
+        ("empty_list", vec![77, 88], Some(&[])),
+        ("grow_0_to_4", vec![], Some(&["Lion", "150", "unknown_a", "ZEBRA"])),
+        ("shrink_5_to_2", vec![1, 2, 3, 4, 5], Some(&["savannah", "200"])),
+        ("same_3_to_3", vec![9, 9, 9], Some(&["99", "100", "lion"])),
+    ];
+    for (label, initial_out, maybe_names) in list_cases {
+        let cstrings: Vec<CString> = maybe_names
+            .unwrap_or(&[])
+            .iter()
+            .map(|s| CString::new(*s).unwrap())
+            .collect();
+        let ptrs: Vec<u32> = cstrings.iter().map(|s| s.as_ptr() as u32).collect();
+        let names_vec = [
+            ptrs.as_ptr() as u32,
+            ptrs.as_ptr() as u32 + ptrs.len() as u32 * 4,
+            ptrs.as_ptr() as u32 + ptrs.len() as u32 * 4,
+        ];
+        let names_arg = if maybe_names.is_some() { names_vec.as_ptr() as u32 } else { 0 };
+
+        let run_list_pole = |pole: Pole| -> Result<(Vec<i32>, Vec<(Vec<u8>, i32)>), String> {
+            let map = ScopedStringToIdMap::new(&seed);
+            let mut out_vec = [0u32; 3];
+            if !initial_out.is_empty() {
+                let bytes = initial_out.len() as u32 * 4;
+                let buf = std_vectors::allocate(bytes);
+                for (i, &w) in initial_out.iter().enumerate() {
+                    save_to_memory(buf + i as u32 * 4, w);
+                }
+                out_vec = [buf, buf + bytes, buf + bytes];
+            }
+            let out_addr = out_vec.as_mut_ptr() as u32;
+            match pole {
+                Pole::Vanilla => with_ports_off(PORTS, || unsafe {
+                    CONVERT_LIST_TO_INTS.vanilla()(names_arg as *const i32, out_addr as *const i32)
+                }),
+                Pole::Port => crate::bfentitytype::convert_list_to_ints(names_arg, out_addr),
+                Pole::Hooked => unsafe { CONVERT_LIST_TO_INTS.hooked()(names_arg as *const i32, out_addr as *const i32) },
+            }
+            let [b, e, _]: [u32; 3] = get_from_memory(out_addr);
+            let elems: Vec<i32> = (b..e).step_by(4).map(get_from_memory::<i32>).collect();
+            std_vectors::free_buffer(out_addr, std_vectors::WORD_SIZE);
+            Ok((elems, map.dump()?))
+        };
+        match (run_list_pole(Pole::Vanilla), run_list_pole(Pole::Port), run_list_pole(Pole::Hooked)) {
+            (Ok(van), Ok(port), Ok(hooked)) => {
+                if port != van {
+                    failures.push(format!("convertListToInts({label}) port != vanilla: {port:?} vs {van:?}"));
+                }
+                if hooked != van {
+                    failures.push(format!("convertListToInts({label}) hooked != vanilla: {hooked:?} vs {van:?}"));
+                }
+            }
+            (a, b, c) => {
+                for (name, res) in [("vanilla", a), ("port", b), ("hooked", c)] {
+                    if let Err(err) = res {
+                        failures.push(format!("convertListToInts({label}) {name}: {err}"));
+                    }
+                }
+            }
+        }
+    }
+
+    finish_test("BFENTITYTYPE_CONVERT_STRING_TO_ID_LIVE", failures, failure_log)
+}
+
+/// `BFCATEGORY_SET_FROM_STRING_LIST_LIVE`: compares `BFCategory::setFromStringList` (`0x005977c4`) across `.vanilla()`
+/// (with sibling detours off), the Rust port and `.hooked()`, over empty, odd-length, numeric, mixed-case, duplicate
+/// and negative-value pairs on both empty and pre-populated category maps.
+pub(crate) fn run_bfcategory_set_from_string_list_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    const PORTS: &[&str] = &["bfcategory", "bfentitytype", "std_trees", "std_containers"];
+    let mut failures = Vec::new();
+    let seed = [("lion", 5001), ("zebra", 5002), ("rock", 6010)];
+    let initial_entries: &[(i32, u32)] = &[(5001, 1), (100, 7)];
+    let cases: &[(&str, &[&str])] = &[
+        ("empty", &[]),
+        ("odd_single", &["lion"]),
+        ("basic_pairs", &["Lion", "15", "200", "-4", "ZEBRA", "8"]),
+        ("duplicate_and_odd_tail", &["lion", "10", "LION", "25", "rock", "-3", "unpaired"]),
+        ("unknown_name", &["new_cat", "42", "100", "99"]),
+    ];
+
+    for &(label, strings) in cases {
+        let cstrings: Vec<CString> = strings.iter().map(|s| CString::new(*s).unwrap()).collect();
+        let ptrs: Vec<u32> = cstrings.iter().map(|s| s.as_ptr() as u32).collect();
+        let list_vec = [
+            ptrs.as_ptr() as u32,
+            ptrs.as_ptr() as u32 + ptrs.len() as u32 * 4,
+            ptrs.as_ptr() as u32 + ptrs.len() as u32 * 4,
+        ];
+        for start in [&initial_entries[..0], initial_entries] {
+            let run_pole = |pole: Pole| -> Result<(Vec<(i32, u32, u8)>, Vec<(Vec<u8>, i32)>), String> {
+                let global_map = ScopedStringToIdMap::new(&seed);
+                let cat = CategoryMap::new(start);
+                match pole {
+                    Pole::Vanilla => with_ports_off(PORTS, || unsafe {
+                        SET_FROM_STRING_LIST.vanilla()(cat.address() as *const u32, list_vec.as_ptr() as *const i32)
+                    }),
+                    Pole::Port => bfcategory::set_from_string_list(cat.address(), list_vec.as_ptr() as u32),
+                    Pole::Hooked => unsafe {
+                        SET_FROM_STRING_LIST.hooked()(cat.address() as *const u32, list_vec.as_ptr() as *const i32)
+                    },
+                }
+                Ok((cat.dump()?, global_map.dump()?))
+            };
+            match (run_pole(Pole::Vanilla), run_pole(Pole::Port), run_pole(Pole::Hooked)) {
+                (Ok(van), Ok(port), Ok(hooked)) => {
+                    if port != van {
+                        failures.push(format!("{label} (start={}): port != vanilla: {port:?} vs {van:?}", start.len()));
+                    }
+                    if hooked != van {
+                        failures.push(format!("{label} (start={}): hooked != vanilla: {hooked:?} vs {van:?}", start.len()));
+                    }
+                }
+                (a, b, c) => {
+                    for (name, res) in [("vanilla", a), ("port", b), ("hooked", c)] {
+                        if let Err(err) = res {
+                            failures.push(format!("{label} (start={}) {name}: {err}", start.len()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    finish_test("BFCATEGORY_SET_FROM_STRING_LIST_LIVE", failures, failure_log)
 }

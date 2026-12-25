@@ -137,6 +137,10 @@ pub(crate) const BYTE3_COLUMNS_RESIZE: FunctionDef<unsafe extern "thiscall" fn(*
 /// `vector<bool>::begin(out)`. It answers `out` in `EAX`, which both vanilla callers dereference and the `void`
 /// `generated.rs` entry does not say.
 pub(crate) const BOOL_BEGIN_WITH_RESULT: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32) -> *mut u32> = FunctionDef::new(0x004c_5acf);
+/// `msvc_std::copy4_unchecked(first, last, destination)` (`0x00404a81`). It answers the destination end in `EAX`,
+/// which callers store and the `void` `generated.rs` entry does not say.
+pub(crate) const COPY4_UNCHECKED: FunctionDef<unsafe extern "cdecl" fn(*const u32, *const u32, *mut u32) -> *mut u32> =
+    FunctionDef::new(0x0040_4a81);
 
 pub(crate) const BYTE3_SIZE: u32 = 3;
 /// A `vector` of 3-byte elements as an element of another vector.
@@ -1339,6 +1343,11 @@ mod detours {
     #[detour(WORDS_COPY)]
     unsafe extern "cdecl" fn words_copy_detour(first: *const u32, last: *const u32, destination: *const u32) -> *const u32 {
         copy_words(first as u32, last as u32, destination as u32) as *const u32
+    }
+
+    #[detour(COPY4_UNCHECKED)]
+    unsafe extern "cdecl" fn copy4_unchecked_detour(first: *const u32, last: *const u32, destination: *mut u32) -> *mut u32 {
+        copy_words(first as u32, last as u32, destination as u32) as *mut u32
     }
 
     #[detour(STORE_WORD)]

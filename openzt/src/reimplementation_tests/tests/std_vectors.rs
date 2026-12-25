@@ -1639,3 +1639,46 @@ pub(crate) fn run_std_vectors_live_test(failure_log: &mut Option<std::fs::File>)
     }
     finish_test(test_name, failures, failure_log)
 }
+
+/// `STD_VECTORS_COPY4_UNCHECKED_LIVE`: compares `msvc_std::copy4_unchecked` (`0x00404a81`) across `.vanilla()`, the
+/// Rust port (`std_vectors::copy_words`) and `.hooked()`, checking empty, reversed, single, multi-word and overlapping
+/// forward-shift ranges plus the returned destination-end pointer.
+pub(crate) fn run_std_vectors_copy4_unchecked_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let cases: [(&str, usize, usize, usize); 6] = [
+        ("empty", 2, 2, 0),
+        ("reversed", 5, 2, 1),
+        ("one", 1, 2, 6),
+        ("seven", 0, 7, 1),
+        ("overlap_left", 3, 8, 1),
+        ("same_place", 2, 6, 2),
+    ];
+
+    for (label, first_idx, last_idx, dst_idx) in cases {
+        let run_pole = |pole: Pole| -> (usize, Vec<u32>) {
+            let mut buf: Vec<u32> = (0..12u32).map(|i| 0x1000_0000 + i * 0x111).collect();
+            let base = buf.as_mut_ptr() as u32;
+            let first = base + first_idx as u32 * 4;
+            let last = base + last_idx as u32 * 4;
+            let dst = base + dst_idx as u32 * 4;
+            let ret = match pole {
+                Pole::Vanilla => unsafe { std_vectors::COPY4_UNCHECKED.vanilla()(first as *const u32, last as *const u32, dst as *mut u32) as u32 },
+                Pole::Port => std_vectors::copy_words(first, last, dst),
+                Pole::Hooked => unsafe { std_vectors::COPY4_UNCHECKED.hooked()(first as *const u32, last as *const u32, dst as *mut u32) as u32 },
+            };
+            let ret_offset = ret.wrapping_sub(base) as usize;
+            (ret_offset, buf)
+        };
+        let van = run_pole(Pole::Vanilla);
+        let port = run_pole(Pole::Port);
+        let hooked = run_pole(Pole::Hooked);
+        if port != van {
+            failures.push(format!("{label}: port {port:?} != vanilla {van:?}"));
+        }
+        if hooked != van {
+            failures.push(format!("{label}: hooked {hooked:?} != vanilla {van:?}"));
+        }
+    }
+
+    finish_test("STD_VECTORS_COPY4_UNCHECKED_LIVE", failures, failure_log)
+}

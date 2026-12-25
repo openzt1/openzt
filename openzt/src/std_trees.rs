@@ -90,6 +90,12 @@ pub(crate) const STRING_MAP_FIND: FunctionDef<unsafe extern "thiscall" fn(*const
 pub(crate) const STRING_MAP_LOWER_BOUND: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *mut u32, *const u8) -> *mut u32> =
     FunctionDef::new(0x0040_7216);
 
+/// `map<string, u32>::insert(hint, pair)` (`0x004527c8`). It writes the resulting node pointer into `out` and returns
+/// `out` in `EAX`, which callers dereference and the `void` `generated.rs` entry does not say.
+pub(crate) const STRING_WORD_MAP_INSERT_HINT: FunctionDef<
+    unsafe extern "thiscall" fn(*const c_void, *mut u32, *const i8, *const u8) -> *mut u32,
+> = FunctionDef::new(0x0045_27c8);
+
 /// `map<string, T>::find(key)` at `0x00401b9f`: returns the matching node address, or `head` when absent.
 pub(crate) fn string_map_find(container: u32, key_string: u32) -> u32 {
     let begin: u32 = get_from_memory(key_string);
@@ -114,10 +120,9 @@ pub(crate) fn string_map_lower_bound(container: u32, key_string: u32) -> u32 {
     rb_string_map_lower_bound(container, bytes)
 }
 
-/// `map<string, u32>::insert(pair<string, u32>)` (`0x0040acb3`): inserts a copy of the `{string, u32}` pair at `pair`
-/// if its key is not yet in the `0x20`-byte-node tree at `container`, writes `{node, inserted_byte}` into `out`, and
-/// returns `out`.
-pub(crate) fn string_word_map_insert(container: u32, out: u32, pair: u32) -> u32 {
+/// Inserts a copy of the `{string, u32}` pair at `pair` into the `0x20`-byte-node tree at `container` if its key is
+/// not yet present, returning `(node, inserted)`.
+fn string_word_map_find_or_insert(container: u32, pair: u32) -> (u32, bool) {
     let begin: u32 = get_from_memory(pair);
     let end: u32 = get_from_memory(pair + 4);
     let bytes: &[u8] = if begin == 0 || end <= begin {
@@ -125,13 +130,26 @@ pub(crate) fn string_word_map_insert(container: u32, out: u32, pair: u32) -> u32
     } else {
         unsafe { std::slice::from_raw_parts(begin as *const u8, (end - begin) as usize) }
     };
-    let (node, inserted) = rb_string_map_find_or_insert_with(container, bytes, STRING_MAP_NODE_SIZE, |node| {
+    rb_string_map_find_or_insert_with(container, bytes, STRING_MAP_NODE_SIZE, |node| {
         vanilla_string::construct_copy(node + 0x10, pair);
         save_to_memory(node + STRING_MAP_VALUE, get_from_memory::<u32>(pair + 0x0c));
-    });
+    })
+}
+
+/// `map<string, u32>::insert(pair<string, u32>)` (`0x0040acb3`): inserts a copy of the `{string, u32}` pair at `pair`
+/// if its key is not yet in the `0x20`-byte-node tree at `container`, writes `{node, inserted_byte}` into `out`, and
+/// returns `out`.
+pub(crate) fn string_word_map_insert(container: u32, out: u32, pair: u32) -> u32 {
+    let (node, inserted) = string_word_map_find_or_insert(container, pair);
     save_to_memory(out, node);
     save_to_memory(out + 4, u8::from(inserted));
     out
+}
+
+/// `map<string, u32>::insert(hint, pair<string, u32>)` (`0x004527c8`): returns the existing or newly inserted node
+/// address for `pair`'s key.
+pub(crate) fn string_word_map_insert_hint(container: u32, pair: u32) -> u32 {
+    string_word_map_find_or_insert(container, pair).0
 }
 
 /// `std::distance(first, last, n)` over red-black tree iterators (`0x004018f7`, thunk `0x0042790d`): adds the number
@@ -284,6 +302,17 @@ mod detours {
     #[detour(MAP_STRING_WORD_INSERT)]
     unsafe extern "thiscall" fn map_string_word_insert_detour(this: *const u32, out: *const u32, pair: *const u8) -> *const u32 {
         string_word_map_insert(this as u32, out as u32, pair as u32) as *const u32
+    }
+
+    #[detour(STRING_WORD_MAP_INSERT_HINT)]
+    unsafe extern "thiscall" fn string_word_map_insert_hint_detour(
+        this: *const c_void,
+        result: *mut u32,
+        _hint: *const i8,
+        pair: *const u8,
+    ) -> *mut u32 {
+        save_to_memory(result as u32, string_word_map_insert_hint(this as u32, pair as u32));
+        result
     }
 
     #[detour(DISTANCE_TREE_ITER_0X4018F7)]

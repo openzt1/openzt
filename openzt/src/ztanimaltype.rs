@@ -92,8 +92,7 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfcategory::SET_FROM_STRING_LIST,
-    bfentitytype::{CONVERT_LIST_TO_INTS, CONVERT_STRING_TO_ID, FIND_ANIM, IS_USER_TYPE},
+    bfentitytype::{FIND_ANIM, IS_USER_TYPE},
     standalone::OPERATOR_NEW,
     ztanimaltype::{
         CHANGE_CHARACTERISTIC, CREATE_ENTITY, GET_CATEGORY_LIST, GET_CLASS, GET_MAX_WATER_DEPTH, GET_MIN_WATER_DEPTH, GET_RANDOM_TYPE_ID, GET_SPECIES_ID,
@@ -284,14 +283,14 @@ pub(crate) unsafe fn resolve_user_types(this: u32) {
     if !unsafe { IS_USER_TYPE.hooked()(this as *const u32) } {
         return;
     }
-    unsafe { CONVERT_LIST_TO_INTS.hooked()(get_from_memory::<u32>(this + PREY_NAMES) as *const i32, (this + PREY) as *const i32) };
+    crate::bfentitytype::convert_list_to_ints(get_from_memory::<u32>(this + PREY_NAMES), this + PREY);
 
     let icon_names: u32 = get_from_memory(this + PREF_ICON_ID_NAMES);
     let mut first_icon_id = 0i32;
     if icon_names != 0 {
         let (begin, end): (u32, u32) = (get_from_memory(icon_names), get_from_memory(icon_names + 4));
         for (index, name) in (begin..end).step_by(4).enumerate() {
-            let id = unsafe { CONVERT_STRING_TO_ID.hooked()(get_from_memory::<u32>(name) as *const u8) };
+            let id = crate::bfentitytype::convert_string_to_id(get_from_memory::<u32>(name));
             if index == 0 {
                 first_icon_id = id;
             }
@@ -302,7 +301,7 @@ pub(crate) unsafe fn resolve_user_types(this: u32) {
     for (names, category) in [(COMPATIBLE_ANIMALS_NAMES, COMPATIBLE_ANIMALS), (SUITABLE_OBJECTS_NAMES, SUITABLE_OBJECTS)] {
         let list: u32 = get_from_memory(this + names);
         if list != 0 && get_from_memory::<u32>(list + 4).wrapping_sub(get_from_memory::<u32>(list)) & !3 != 0 {
-            unsafe { SET_FROM_STRING_LIST.hooked()((this + category) as *const u32, list as *const i32) };
+            crate::bfcategory::set_from_string_list(this + category, list);
         }
     }
 }

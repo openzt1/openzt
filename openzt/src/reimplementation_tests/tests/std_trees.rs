@@ -1760,3 +1760,117 @@ pub(crate) fn run_std_trees_map_string_word_insert_live_test(failure_log: &mut O
 
     finish_test("STD_TREES_MAP_STRING_WORD_INSERT_LIVE", failures, failure_log)
 }
+
+/// `STD_TREES_STRING_WORD_MAP_INSERT_HINT_LIVE`: compares `AI_cls_0x404fd6::tree_insert_hint_0x4527c8` (`0x004527c8`)
+/// across `.vanilla()` (with `std_trees` and `std_containers` detours off), the Rust port and `.hooked()`, exercising
+/// empty-tree, begin, end, exact-middle, wrong-hint, duplicate, empty-key and >128-byte-key insertions.
+pub(crate) fn run_std_trees_string_word_map_insert_hint_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let long_key = "h".repeat(150);
+    #[derive(Clone, Copy)]
+    enum HintKind {
+        End,
+        Begin,
+        LowerBound,
+        FirstNode,
+    }
+    let steps: Vec<(&str, u32, HintKind)> = vec![
+        ("mango", 10, HintKind::End),
+        ("apple", 20, HintKind::Begin),
+        ("zebra", 30, HintKind::End),
+        ("cherry", 40, HintKind::LowerBound),
+        ("banana", 50, HintKind::End),
+        ("mango", 999, HintKind::LowerBound),
+        ("mango", 888, HintKind::End),
+        ("date", 60, HintKind::FirstNode),
+        ("", 70, HintKind::Begin),
+        ("", 777, HintKind::Begin),
+        (long_key.as_str(), 80, HintKind::LowerBound),
+        (long_key.as_str(), 666, HintKind::End),
+        ("fig", 90, HintKind::LowerBound),
+    ];
+
+    let run_pole = |pole: Pole| -> Result<(Vec<(Vec<u8>, u32)>, Vec<(Vec<u8>, u32)>), String> {
+        let mut container_storage = Box::new([0u32; 3]);
+        let container = container_storage.as_mut_ptr() as u32;
+        std_trees::construct_tree32(container, 0);
+        let mut results = Vec::new();
+
+        for &(key, value, hint_kind) in &steps {
+            let key_str = crate::vanilla_string::VanillaString::new(key);
+            let [b, e, c] = key_str.words();
+            let pair = [b, e, c, value];
+            let head: u32 = get_from_memory(container);
+            let hint = match hint_kind {
+                HintKind::End => head,
+                HintKind::Begin => get_from_memory(head + 8),
+                HintKind::LowerBound => crate::vanilla_rbtree::rb_string_map_lower_bound(container, key.as_bytes()),
+                HintKind::FirstNode => walk_nodes(head).next().unwrap_or(head),
+            };
+            let mut out = 0u32;
+            let node = match pole {
+                Pole::Vanilla => {
+                    let ret = with_ports_off(&["std_trees", "std_containers"], || unsafe {
+                        std_trees::STRING_WORD_MAP_INSERT_HINT.vanilla()(
+                            container as *const c_void,
+                            &raw mut out,
+                            hint as *const i8,
+                            pair.as_ptr() as *const u8,
+                        ) as u32
+                    });
+                    if ret != &raw mut out as u32 {
+                        return Err(format!("{pole:?} key={key:?}: ret {ret:#x} != out {:#x}", &raw mut out as u32));
+                    }
+                    out
+                }
+                Pole::Port => std_trees::string_word_map_insert_hint(container, pair.as_ptr() as u32),
+                Pole::Hooked => {
+                    let ret = unsafe {
+                        std_trees::STRING_WORD_MAP_INSERT_HINT.hooked()(
+                            container as *const c_void,
+                            &raw mut out,
+                            hint as *const i8,
+                            pair.as_ptr() as *const u8,
+                        ) as u32
+                    };
+                    if ret != &raw mut out as u32 {
+                        return Err(format!("{pole:?} key={key:?}: ret {ret:#x} != out {:#x}", &raw mut out as u32));
+                    }
+                    out
+                }
+            };
+            let stored_key = crate::vanilla_string::object_bytes(node + 0x10);
+            let stored_val: u32 = get_from_memory(node + 0x1c);
+            results.push((stored_key, stored_val));
+        }
+
+        crate::vanilla_rbtree::rb_validate(container)?;
+        let head: u32 = get_from_memory(container);
+        let final_entries: Vec<(Vec<u8>, u32)> = walk_nodes(head)
+            .map(|node| (crate::vanilla_string::object_bytes(node + 0x10), get_from_memory::<u32>(node + 0x1c)))
+            .collect();
+        crate::vanilla_rbtree::rb_string_map_clear(container, &|node| crate::vanilla_string::free_buffer(node + 0x10));
+        rb_tree_destroy(container, crate::vanilla_rbtree::STRING_MAP_NODE_SIZE);
+        Ok((results, final_entries))
+    };
+
+    match (run_pole(Pole::Vanilla), run_pole(Pole::Port), run_pole(Pole::Hooked)) {
+        (Ok(van), Ok(port), Ok(hooked)) => {
+            if port != van {
+                failures.push(format!("port != vanilla: {port:?} vs {van:?}"));
+            }
+            if hooked != van {
+                failures.push(format!("hooked != vanilla: {hooked:?} vs {van:?}"));
+            }
+        }
+        (a, b, c) => {
+            for (name, res) in [("vanilla", a), ("port", b), ("hooked", c)] {
+                if let Err(err) = res {
+                    failures.push(format!("{name}: {err}"));
+                }
+            }
+        }
+    }
+
+    finish_test("STD_TREES_STRING_WORD_MAP_INSERT_HINT_LIVE", failures, failure_log)
+}

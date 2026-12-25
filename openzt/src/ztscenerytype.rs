@@ -93,7 +93,7 @@ use std::mem::{offset_of, size_of};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use openzt_detour::generated::{
-    bfentitytype::{CONSTRUCTOR as BASE_CONSTRUCTOR, CONVERT_LIST_TO_INTS, IS_USER_TYPE, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
+    bfentitytype::{CONSTRUCTOR as BASE_CONSTRUCTOR, IS_USER_TYPE, IS_WALKABLE_BY as BASE_IS_WALKABLE_BY},
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE, DEALLOCATE_N_4 as POOL_DEALLOCATE_WORDS},
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     ztbuilding::CONSTRUCTOR as ZTBUILDING_CONSTRUCTOR,
@@ -416,7 +416,7 @@ pub(crate) unsafe fn building_resolve_user_types(this: u32) {
     }
     let mut index = 0;
     while let Some(slot) = slot_record(this, index) {
-        unsafe { CONVERT_LIST_TO_INTS.hooked()(get_from_memory::<u32>(slot + SLOT_USER_TYPE_NAMES) as *const i32, (slot + SLOT_USER_TYPE_IDS) as *const i32) };
+        crate::bfentitytype::convert_list_to_ints(get_from_memory::<u32>(slot + SLOT_USER_TYPE_NAMES), slot + SLOT_USER_TYPE_IDS);
         index += 1;
     }
 }
