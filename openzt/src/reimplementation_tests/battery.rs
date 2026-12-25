@@ -699,6 +699,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFINIFILE_DETOURS_ENABLED", run: tests::bfinifile::run_bfinifile_detours_enabled_test },
             RegisteredTest { name: "BFINIFILE_SETTINGS", run: tests::bfinifile::run_bfinifile_settings_test },
             RegisteredTest { name: "ZTSCENARIO_S_GET_KEY_LIVE", run: tests::bfinifile::run_ztscenario_s_get_key_live_test },
+            RegisteredTest { name: "ZTSCENARIO_S_SET_KEY_LIVE", run: tests::bfinifile::run_ztscenario_s_set_key_live_test },
             RegisteredTest { name: "BFINIFILE_FILE_NAME", run: tests::bfinifile::run_bfinifile_file_name_test },
             RegisteredTest { name: "BFPATHFINDERINFO_LIVE", run: tests::bfinifile::run_bfpathfinderinfo_live_test },
             RegisteredTest { name: "ZTAPP_UPDATE_SIM", run: tests::app_config::run_ztapp_update_sim_test },

@@ -4,11 +4,6 @@
 
 use std::cell::{Cell, RefCell};
 
-use std::ffi::c_void;
-
-use openzt_detour::generated::standalone::S_SET_KEY;
-use openzt_detour_macro::detour_mod;
-
 use crate::vanilla_string::object_bytes;
 
 thread_local! {
@@ -40,22 +35,12 @@ pub(crate) fn intercept_get_key(key: u32) -> Option<i32> {
     None
 }
 
-#[detour_mod]
-mod detours {
-    use super::*;
-
-    #[detour(S_SET_KEY)]
-    unsafe extern "cdecl" fn s_set_key(key: *const c_void, value: i32) {
-        if ACTIVE.with(|a| a.get()) {
-            RECORDED.with(|r| r.borrow_mut().push(format!("set {} {value}", String::from_utf8_lossy(&object_bytes(key as u32)))));
-            return;
-        }
-        unsafe { S_SET_KEY_DETOUR.call(key, value) }
+/// Called by [`crate::ztscenario::keys::s_set_key`]: when a capture window is open, records the write instead of
+/// touching `zoo.ini`.
+pub(crate) fn intercept_set_key(key: u32, value: i32) -> bool {
+    if ACTIVE.with(|a| a.get()) {
+        RECORDED.with(|r| r.borrow_mut().push(format!("set {} {value}", String::from_utf8_lossy(&object_bytes(key)))));
+        return true;
     }
-}
-
-pub fn init() {
-    if let Err(e) = unsafe { detours::init_detours() } {
-        tracing::error!("Failed to initialise scenario_key_recorder detours: {e:?}");
-    }
+    false
 }

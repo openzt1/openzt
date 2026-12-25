@@ -39,7 +39,7 @@ use std::ffi::c_void;
 
 use openzt_detour::generated::{
     msvc_std_tree80::ERASE_SUBTREE_0X504FEC,
-    standalone::{FSEEK, S_SET_KEY},
+    standalone::FSEEK,
 };
 
 use super::state::{call_get_state, call_load, call_size, call_update, ftell, read_word, vector_entry, vector_len};
@@ -464,7 +464,7 @@ pub(crate) unsafe fn end_scenario(this: u32) -> u32 {
             if get_from_memory::<u32>(key) != get_from_memory::<u32>(key + 4) {
                 let state = get_from_memory::<i32>(this + STATE);
                 if state < crate::ztscenario::keys::s_get_key(key) {
-                    unsafe { S_SET_KEY.hooked()(key as *const c_void, state) };
+                    crate::ztscenario::keys::s_set_key(key, state);
                 }
             }
         }
@@ -575,7 +575,7 @@ pub(crate) unsafe fn unlock_all_scenarios(this: u32) {
     let head = tree_head(this);
     let mut node = get_from_memory::<u32>(head + node_offsets::LEFT);
     while node != head {
-        unsafe { S_SET_KEY.hooked()((node + node_offsets::KEY) as *const c_void, 0) };
+        crate::ztscenario::keys::s_set_key(node + node_offsets::KEY, 0);
         node = tree_next(node);
     }
 }

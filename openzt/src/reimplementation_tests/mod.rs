@@ -183,7 +183,6 @@ pub fn init() {
         display_message_recorder::init();
         alert_recorder::init();
         scenario_dialog_recorder::init();
-        scenario_key_recorder::init();
         unlock_entity_recorder::init();
         display_lists_recorder::init();
         stop_game_recorder::init();

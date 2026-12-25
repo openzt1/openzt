@@ -444,3 +444,46 @@ pub(crate) fn run_ztscenario_s_get_key_live_test(failure_log: &mut Option<std::f
     }
     finish_test("ZTSCENARIO_S_GET_KEY_LIVE", failures, failure_log)
 }
+
+/// Live real-vs-port test for `sSetKey` (`0x0048a80a`).
+pub(crate) fn run_ztscenario_s_set_key_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::ffi::c_void;
+
+    use openzt_detour::generated::standalone::S_SET_KEY;
+
+    use crate::reimplementation_tests::harness::with_ports_off;
+    use crate::vanilla_string::VanillaString;
+
+    let mut failures = Vec::new();
+    {
+        let mut path = RedirectedPath::new();
+        let cases: [(&[u8], i32); 5] = [
+            (b"key_new", 0),
+            (b"key_existing", 1),
+            (b"key_neg", -5),
+            (b"key_large", 123456),
+            (b"", 2),
+        ];
+
+        for (index, (key_bytes, value)) in cases.into_iter().enumerate() {
+            let key_label = String::from_utf8_lossy(key_bytes);
+            each_pole(&mut failures, &format!("sSetKey({key_label:?}, {value})"), |pole| {
+                let file = path.point_at(
+                    &format!("scenario_set_{index}_{pole:?}"),
+                    "[scenario]\r\nkey_existing=3\r\n",
+                );
+                let key = VanillaString::from_bytes(key_bytes);
+                let ptr = key.as_ptr() as *const c_void;
+                match pole {
+                    Pole::Vanilla => with_ports_off(&["bfinifile", "std_containers", "ztscenario::keys"], || unsafe {
+                        S_SET_KEY.vanilla()(ptr, value);
+                    }),
+                    Pole::Port => crate::ztscenario::keys::s_set_key(ptr as u32, value),
+                    Pole::Hooked => unsafe { S_SET_KEY.hooked()(ptr, value) },
+                }
+                file_text(&file)
+            });
+        }
+    }
+    finish_test("ZTSCENARIO_S_SET_KEY_LIVE", failures, failure_log)
+}

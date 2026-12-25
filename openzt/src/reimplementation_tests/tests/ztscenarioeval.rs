@@ -283,8 +283,8 @@ pub(crate) fn run_ztscenarioeval_detours_enabled_test(failure_log: &mut Option<s
     let test_name = "ZTSCENARIOEVAL_DETOURS_ENABLED";
     let status = scenario_live_support::detour_status();
     let mut failures: Vec<String> = status.iter().filter(|(_, enabled)| !enabled).map(|(name, _)| format!("{name} is not enabled")).collect();
-    if status.len() != 9 {
-        failures.push(format!("expected 9 detours, found {}", status.len()));
+    if status.len() != 10 {
+        failures.push(format!("expected 10 detours, found {}", status.len()));
     }
     finish_test(test_name, failures, failure_log)
 }

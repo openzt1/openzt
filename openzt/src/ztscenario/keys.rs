@@ -1,8 +1,8 @@
-//! Scenario progress INI key helpers: `sGetKey` (`0x004cab6a`).
+//! Scenario progress INI key helpers: `sGetKey` (`0x004cab6a`) and `sSetKey` (`0x0048a80a`).
 
 use std::ffi::c_void;
 
-use openzt_detour::generated::standalone::S_GET_KEY;
+use openzt_detour::generated::standalone::{S_GET_KEY, S_SET_KEY};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -32,6 +32,19 @@ pub(crate) fn s_get_key(key: u32) -> i32 {
     bfinifile::read(&section_cstr as *const u32 as u32, key, 3)
 }
 
+/// `sSetKey` (`0x0048a80a`): writes the scenario progress integer `value` for `key` (a vanilla `std::string`) to the
+/// `[scenario]` section of `zoo.ini`.
+pub(crate) fn s_set_key(key: u32, value: i32) {
+    #[cfg(feature = "reimplementation-tests")]
+    if crate::reimplementation_tests::scenario_key_recorder::intercept_set_key(key, value) {
+        return;
+    }
+
+    let base = get_module_base("zoo.exe") as u32;
+    let section_cstr: u32 = get_from_memory(base + SCENARIO_SECTION_PTR_RVA);
+    bfinifile::write(&section_cstr as *const u32 as u32, key, value);
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -39,6 +52,11 @@ mod detours {
     #[detour(S_GET_KEY)]
     unsafe extern "cdecl" fn s_get_key_detour(key: *const c_void) -> i32 {
         s_get_key(key as u32)
+    }
+
+    #[detour(S_SET_KEY)]
+    unsafe extern "cdecl" fn s_set_key_detour(key: *const c_void, value: i32) {
+        s_set_key(key as u32, value);
     }
 }
 
