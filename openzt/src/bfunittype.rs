@@ -9,8 +9,8 @@
 //! Detoured so far: the class tag (`getClass`, `isClass`, `isCastClass`), the two small bodies `validateAIFile` and
 //! `setIdleAnimation`, the four forwards to `BFEntityType` (`getSoundRoot`, `loadBSFunctions`, `loadData`,
 //! `loadAnimations`), the lifecycle (the constructor, both destructor forms and `createEntity`), and the four config loaders
-//! (`loadCharacteristics`, `loadCharacteristics_noargs`, `loadIcons_noargs`, `loadGlobalCharacteristics`). Every other
-//! slot still runs vanilla.
+//! (`loadCharacteristics`, `loadCharacteristics_noargs`, `loadIcons_noargs`, `loadGlobalCharacteristics`), and the four
+//! anim symbol getters (idle, slow, medium, fast). Every other slot still runs vanilla.
 //!
 //! ## Config loaders
 //! Every read goes through `BFEntityType::getInt` (the port, via `.hooked()`) on the config vanilla's `setType` already
@@ -62,7 +62,8 @@ use openzt_detour::generated::{
     bfunit::CONSTRUCTOR as BFUNIT_CONSTRUCTOR,
     bfunittype::{
         CONSTRUCTOR, CREATE_ENTITY, GET_CLASS, GET_SOUND_ROOT, IS_CAST_CLASS, IS_CLASS, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS,
-        GET_IDLE_ANIM_SYMBOL, LOAD_DATA, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS, SET_IDLE_ANIMATION, VALIDATE_AIFILE, DESTRUCTOR_0, DESTRUCTOR_1,
+        GET_FAST_ANIM_SYMBOL, GET_IDLE_ANIM_SYMBOL, GET_MEDIUM_ANIM_SYMBOL, GET_SLOW_ANIM_SYMBOL, LOAD_DATA, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS, SET_IDLE_ANIMATION,
+        VALIDATE_AIFILE, DESTRUCTOR_0, DESTRUCTOR_1,
     },
     standalone::OPERATOR_NEW,
 };
@@ -163,8 +164,12 @@ mod keys {
     pub(super) const FAST_ANIM_SPEED_RVA: u32 = 0x0023_fb84;
 }
 
-/// `getIdleAnimSymbol`'s lazily built `"idle"` string.
-const IDLE_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_86dc, string_rva: 0x0023_86d0, text_rva: 0x0023_87d4, destructor: 0x0057_e91d };
+/// The lazily built strings of the four anim symbol getters: `"idle"`, `"walk"` (slow and medium each own a copy) and
+/// `"run"`.
+pub(crate) const IDLE_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_86dc, string_rva: 0x0023_86d0, text_rva: 0x0023_87d4, destructor: 0x0057_e91d };
+pub(crate) const SLOW_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_93a0, string_rva: 0x0023_9390, text_rva: 0x0023_b110, destructor: 0x0057_e950 };
+pub(crate) const MEDIUM_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0025_44c4, string_rva: 0x0025_44b8, text_rva: 0x0023_b110, destructor: 0x005f_fdfd };
+pub(crate) const FAST_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_b10c, string_rva: 0x0023_b100, text_rva: 0x0023_b118, destructor: 0x0050_711d };
 
 /// The defaults `loadCharacteristics_noargs` writes before it looks at the config.
 const DEFAULT_SLOW_RATE: u32 = 0x12;
@@ -193,6 +198,21 @@ unsafe fn class_object(this: u32) -> u32 {
 /// `BFUnitType::getIdleAnimSymbol` (`0x405bf9`): the address of the symbol's string.
 pub(crate) fn get_idle_anim_symbol() -> u32 {
     lazy_symbol(IDLE_SYMBOL)
+}
+
+/// `BFUnitType::getSlowAnimSymbol` (`0x413792`): the address of the symbol's string.
+pub(crate) fn get_slow_anim_symbol() -> u32 {
+    lazy_symbol(SLOW_SYMBOL)
+}
+
+/// `BFUnitType::getMediumAnimSymbol` (`0x5ffd43`): the address of the symbol's string.
+pub(crate) fn get_medium_anim_symbol() -> u32 {
+    lazy_symbol(MEDIUM_SYMBOL)
+}
+
+/// `BFUnitType::getFastAnimSymbol` (`0x4a5294`): the address of the symbol's string.
+pub(crate) fn get_fast_anim_symbol() -> u32 {
+    lazy_symbol(FAST_SYMBOL)
 }
 
 /// `BFUnitType::isClass` (`0x4022e2`): whether the string object `name` equals the class tag, or else the type's own
@@ -552,6 +572,21 @@ mod detours {
     #[detour(GET_IDLE_ANIM_SYMBOL)]
     unsafe extern "thiscall" fn get_idle_anim_symbol_detour(_this: *const u32) -> *const u32 {
         get_idle_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_SLOW_ANIM_SYMBOL)]
+    unsafe extern "thiscall" fn get_slow_anim_symbol_detour(_this: *const u32) -> *const u32 {
+        get_slow_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_MEDIUM_ANIM_SYMBOL)]
+    unsafe extern "thiscall" fn get_medium_anim_symbol_detour(_this: *const u32) -> *const u32 {
+        get_medium_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_FAST_ANIM_SYMBOL)]
+    unsafe extern "thiscall" fn get_fast_anim_symbol_detour(_this: *const u32) -> *const u32 {
+        get_fast_anim_symbol() as *const u32
     }
 
     #[detour(LOAD_GLOBAL_CHARACTERISTICS)]

@@ -19,11 +19,12 @@ use openzt_detour::generated::{
     bfentity::{DRAW_0, DRAW_1, DRAW_SELECTION_GRAPHIC, DRAW_SHADOW, DRAW_UNDERWATER_SECTION, REPLACE_COLORS, VF_RETURN1_0},
     bfentitytype::{GET_CLASS, GET_SOUNDS_AIFILE, LOAD_GLOBAL_CHARACTERISTICS},
     bfunit::{DRAW_AIINFO, GET_NON_PATH_COST, SHOW_GOAL_INFO, VF_RETURN0},
-    bfunittype::GET_IDLE_ANIM_SYMBOL,
+    bfunittype::{GET_FAST_ANIM_SYMBOL, GET_IDLE_ANIM_SYMBOL, GET_MEDIUM_ANIM_SYMBOL, GET_SLOW_ANIM_SYMBOL},
     gxmixer::GET_ANIM,
 };
 use tracing::info;
 
+use crate::bfunittype::{FAST_SYMBOL, IDLE_SYMBOL, MEDIUM_SYMBOL, SLOW_SYMBOL};
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, with_ports_off};
 use crate::util::{function_at, get_from_memory, save_to_memory};
@@ -50,6 +51,7 @@ const GLOBAL_LOADED_FLAG_RVA: u32 = 0x0023_f546;
 const TEXT_STRING_RVA: u32 = 0x0024_8770;
 const TEXT_BUFFER_RVA: u32 = 0x0025_43b8;
 const TYPE_TAG_RVA: u32 = 0x0023_86b0;
+const VTABLE_BFUNITTYPE_RVA: u32 = 0x0022_e4d8;
 
 fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
@@ -567,12 +569,27 @@ pub(crate) fn run_game_virtuals_small_live_test(failure_log: &mut Option<std::fs
     let position = glam::IVec3::new(1, 2, 3);
     compare("VF_RETURN0", unsafe { VF_RETURN0.vanilla()(unit as *const u32, &position) } as u32, unsafe { VF_RETURN0.hooked()(unit as *const u32, &position) } as u32);
 
-    let port = unsafe { GET_IDLE_ANIM_SYMBOL.hooked()(unit_type as *const u32) } as u32;
-    compare("getIdleAnimSymbol", unsafe { GET_IDLE_ANIM_SYMBOL.vanilla()(unit_type as *const u32) } as u32, port);
-    let symbol: Vec<u8> = (word(port)..word(port + 4)).map(get_from_memory::<u8>).collect();
-    if symbol != b"idle" {
-        failures.push(format!("getIdleAnimSymbol holds {symbol:?}"));
+    // Only `BFUnitType`'s own vtable holds these; the getters ignore `this`, so a live unit type stands in for one.
+    let vtable = module_address(VTABLE_BFUNITTYPE_RVA);
+    let mut built = 0;
+    for (name, slot, symbol, def, text) in [
+        ("idle", 0xa4, IDLE_SYMBOL, GET_IDLE_ANIM_SYMBOL, "idle"),
+        ("slow", 0xa8, SLOW_SYMBOL, GET_SLOW_ANIM_SYMBOL, "walk"),
+        ("medium", 0xac, MEDIUM_SYMBOL, GET_MEDIUM_ANIM_SYMBOL, "walk"),
+        ("fast", 0xb0, FAST_SYMBOL, GET_FAST_ANIM_SYMBOL, "run"),
+    ] {
+        // A symbol nothing has asked for yet is built by the port; vanilla then finds it built.
+        built += u32::from(get_from_memory::<u8>(module_address(symbol.guard_rva)) & 1 == 0);
+        let port = unsafe { def.hooked()(unit_type as *const u32) } as u32;
+        compare(name, unsafe { def.vanilla()(unit_type as *const u32) } as u32, port);
+        compare(name, module_address(symbol.string_rva), port);
+        compare(name, def.address, word(vtable + slot));
+        let (begin, end, capacity) = (word(port), word(port + 4), word(port + 8));
+        let held: Vec<u8> = (begin..end).map(get_from_memory::<u8>).collect();
+        let shape = u32::from(held == text.as_bytes() && get_from_memory::<u8>(end) == 0 && capacity == end + 1);
+        compare(&format!("{name} holds {held:?}"), 1, shape);
     }
+    info!("{test_name}: {built} anim symbols built by the port");
 
     let flag = module_address(GLOBAL_LOADED_FLAG_RVA);
     let saved: u8 = get_from_memory(flag);
