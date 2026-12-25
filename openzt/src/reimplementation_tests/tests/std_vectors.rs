@@ -2101,3 +2101,31 @@ pub(crate) fn run_std_vectors_slot_type_resize_live_test(failure_log: &mut Optio
 
     finish_test("STD_VECTORS_SLOT_TYPE_RESIZE_LIVE", failures, failure_log)
 }
+
+/// `STD_VECTORS_POD_INIT_LIVE`: compares `.vanilla()`, `std_vectors::vector_pod_init`, and `.hooked()` on
+/// `msvc_std::vector_pod<>::init` (`0x00401070`), checking both the zeroed `{begin, end, capacity}` words and the
+/// returned `this` pointer in `EAX`.
+pub(crate) fn run_std_vectors_pod_init_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    for &(seed0, seed1, seed2, alloc_arg) in &[
+        (0x1111_2222u32, 0x3333_4444u32, 0x5555_6666u32, 0u32),
+        (0xffff_ffffu32, 0xdead_beefu32, 0x0000_0001u32, 0x1234_5678u32),
+        (0u32, 0u32, 0u32, 1u32),
+    ] {
+        let label = format!("vector_pod::init({seed0:#x}, {seed1:#x}, {seed2:#x}, {alloc_arg:#x})");
+        compare_poles(&mut failures, &label, WORD_SIZE, |pole| {
+            let mut header = Header::new(seed0, seed1, seed2);
+            let addr = header.address();
+            let ret = match pole {
+                Pole::Vanilla => unsafe { std_vectors::VECTOR_POD_INIT.vanilla()(addr as *const c_void, alloc_arg) as u32 },
+                Pole::Port => {
+                    std_vectors::vector_pod_init(addr);
+                    addr
+                }
+                Pole::Hooked => unsafe { std_vectors::VECTOR_POD_INIT.hooked()(addr as *const c_void, alloc_arg) as u32 },
+            };
+            vec![vec![u32::from(ret == addr), header.words()[0], header.words()[1], header.words()[2]]]
+        });
+    }
+    finish_test("STD_VECTORS_POD_INIT_LIVE", failures, failure_log)
+}

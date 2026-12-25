@@ -93,7 +93,10 @@ pub(crate) fn run_ztaimgr_convert_constant_param_test(failure_log: &mut Option<s
             let text = CallString::new(name);
             let name_ptr = text.raw.as_ptr() as *const std::ffi::c_void;
             let rust = unsafe { CONVERT_CONSTANT_PARAM.hooked()(fixture.this(), name_ptr, entity) };
-            let real = live_support::real_convert_constant_param(fixture.this(), name_ptr, entity);
+            let real = crate::detour_toggles::with_disabled(
+                |module, _| module.contains("std_containers"),
+                || live_support::real_convert_constant_param(fixture.this(), name_ptr, entity),
+            );
             if rust != real {
                 failures.push(format!("{kind:?} {name:?}: rust {rust:#x} != real {real:#x}"));
             }

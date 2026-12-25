@@ -245,6 +245,11 @@ mod zoostatus_detours {
     unsafe extern "stdcall" fn get_old_date_detour() -> i64 {
         get_old_date()
     }
+
+    #[detour(FINANCE_CHECKS)]
+    unsafe extern "thiscall" fn finance_checks(this: *const u32) {
+        unsafe { ref_from_memory::<ZooStatus>(this) }.finance_checks();
+    }
 }
 
 /// Registers this module's 38 live detours (see [`zoostatus_detours`]'s own doc comment for what's

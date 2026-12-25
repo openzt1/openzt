@@ -1506,3 +1506,220 @@ pub(crate) fn run_zoostatus_get_old_date_live_test(failure_log: &mut Option<std:
     write_success_line(failure_log, test_name);
     false
 }
+
+/// `ZOOSTATUS_FINANCE_CHECKS_LIVE`: compares `.vanilla()`, `ZooStatus::finance_checks`, and `.hooked()` on
+/// `ZooStatus::financeChecks` (`0x00483f11`) across:
+/// - normal month rollover (month 3 -> 4) with endowment members (attrition + x87 gift income),
+/// - year rollover (month 12 -> 1, year 5 -> 6),
+/// - year-ring wrap (month 12 -> 1, year 19 -> 0),
+/// - fake staff entities of all 4 kinds (keeper, helicopter, guide, maint) + non-staff + null.
+///
+/// Retries if `time(NULL)` crosses a 1-second boundary across the three poles so every pole sees the exact same seed,
+/// and switches off sibling detours on the `.vanilla()` pole.
+pub(crate) fn run_zoostatus_finance_checks_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{standalone::TIME, zoostatus::FINANCE_CHECKS};
+    use crate::{
+        detour_toggles,
+        globals::{get_module_base, globals},
+        reimplementation_tests::{
+            fake_object::{class, FakeObject},
+            harness::finish_test,
+            type_snapshot,
+        },
+        util::{get_from_memory, save_to_memory},
+    };
+
+    const STAFF_WAGE_SLOT: usize = 0x314 / 4;
+    const RAND_SEED_RVA: u32 = 0x0063_8060 - 0x40_0000;
+
+    unsafe extern "thiscall" fn fake_wage(this: u32) -> f32 {
+        get_from_memory::<f32>(this + 0x10)
+    }
+
+    let base = get_module_base("zoo.exe") as u32;
+    let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
+    let live_status_ptr = game_mgr_ptr + 0x10;
+    let world_ptr = globals().ztworldmgr_ptr() as u32;
+    let hab_mgr_ptr = globals().zthabitatmgr_ptr() as u32;
+
+    // Pick real entity types for each staff class + a non-staff class from the live zoo.
+    let snap = type_snapshot::capture();
+    let find_type = |cls: &str| snap.types.iter().find(|r| r.class == cls).map(|r| r.address);
+    let keeper_type = find_type("ZTKeeperType");
+    let guide_type = find_type("ZTGuideType");
+    let maint_type = find_type("ZTMaintType");
+    let heli_type = find_type("ZTHelicopterType");
+    let guest_type = find_type("ZTGuestType");
+
+    let mut vtable = [0u32; STAFF_WAGE_SLOT + 1];
+    vtable[STAFF_WAGE_SLOT] = fake_wage as *const () as u32;
+
+    let make_staff = |etype: Option<u32>, wage: f32| -> Option<FakeObject<class::BfEntity>> {
+        let etype = etype?;
+        let mut obj = FakeObject::<class::BfEntity>::new();
+        obj.write(0x0, vtable.as_ptr() as u32);
+        obj.write(0x10, wage);
+        obj.write(0x128, etype);
+        Some(obj)
+    };
+    let staff_objs: Vec<FakeObject<class::BfEntity>> = [
+        make_staff(keeper_type, 250.5),
+        make_staff(guide_type, 175.25),
+        make_staff(maint_type, 120.75),
+        make_staff(heli_type, 400.0),
+        make_staff(guest_type, 999.0),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut entity_ptrs: Vec<u32> = staff_objs.iter().map(|o| o.addr()).collect();
+    entity_ptrs.push(0); // null slot
+
+    // Snapshot live state we temporarily swap or mutate.
+    let saved_cash: u32 = get_from_memory(game_mgr_ptr + 0x8);
+    let saved_status: Vec<u8> = (0..std::mem::size_of::<ZooStatus>() as u32)
+        .map(|o| get_from_memory::<u8>(live_status_ptr + o))
+        .collect();
+    let saved_entities: [u32; 2] = get_from_memory(world_ptr + 0x80);
+    let saved_pending_hab: u32 = get_from_memory(hab_mgr_ptr + 0x18);
+    let saved_habitats: [u32; 2] = get_from_memory(hab_mgr_ptr + 0x1c);
+    let saved_seed: u32 = get_from_memory(base + RAND_SEED_RVA);
+
+    // Swap in our controlled staff vector, empty exhibit_array (+0x1c), and a fake pending_habitat (+0x18)
+    // (vanilla ZTHabitatMgr::enterNewMonth dereferences pending_habitat_ptr unconditionally without a null check).
+    let fake_pending_hab = FakeObject::<class::ZtHabitat>::new();
+    let ent_begin = entity_ptrs.as_ptr() as u32;
+    let ent_end = ent_begin + (entity_ptrs.len() as u32) * 4;
+    save_to_memory(world_ptr + 0x80, [ent_begin, ent_end]);
+    save_to_memory(hab_mgr_ptr + 0x18, fake_pending_hab.addr());
+    save_to_memory(hab_mgr_ptr + 0x1c, [0u32, 0u32]);
+
+    // Also snapshot live buildings' monthly fields so each pole starts from identical building state.
+    let buildings_list = crate::ztunit::building_list::BuildingList::named_text(b"building");
+    let live_buildings: Vec<u32> = buildings_list.buildings().collect();
+    drop(buildings_list);
+    let saved_buildings: Vec<(u32, [u32; 6])> = live_buildings
+        .iter()
+        .map(|&b| {
+            (
+                b,
+                [
+                    get_from_memory(b + 0x170),
+                    get_from_memory(b + 0x174),
+                    get_from_memory(b + 0x178),
+                    get_from_memory(b + 0x17c),
+                    get_from_memory(b + 0x180),
+                    get_from_memory(b + 0x184),
+                ],
+            )
+        })
+        .collect();
+
+    let restore_buildings = || {
+        for &(b, words) in &saved_buildings {
+            for (i, &w) in words.iter().enumerate() {
+                save_to_memory(b + 0x170 + (i as u32) * 4, w);
+            }
+        }
+    };
+
+    let cases: [(&str, i32, i32, f32, i32, i32, i32, i32); 3] = [
+        ("month_3_endowment", 3, 2, 5.0, 60, 10, 10000, 20000),
+        ("year_rollover_12_to_1", 12, 5, 2.0, 80, 5, 5000, 12000),
+        ("year_wrap_19_to_0", 12, 19, 0.0, 50, 10, 10000, 10000),
+    ];
+
+    let mut failures = Vec::new();
+    for &(label, month, year, members, rating, join_factor, gift_low, gift_high) in &cases {
+        let mut results: Option<[(u32, Vec<u8>, u32); 3]> = None;
+        for _attempt in 0..5 {
+            let t0 = unsafe { TIME.original()(std::ptr::null()) };
+            let mut pole_out: Vec<(u32, Vec<u8>, u32)> = Vec::with_capacity(3);
+            for pole in 0..3u8 {
+                restore_buildings();
+                save_to_memory(game_mgr_ptr + 0x8, 50000.0f32.to_bits());
+                for (i, &byte_val) in saved_status.iter().enumerate() {
+                    save_to_memory(live_status_ptr + i as u32, byte_val);
+                }
+                save_to_memory(live_status_ptr + 0x18, 1u8); // finance_check_pending
+                save_to_memory(live_status_ptr + 0x1c, rating);
+                save_to_memory(live_status_ptr + 0x13c, join_factor);
+                save_to_memory(live_status_ptr + 0x140, gift_low);
+                save_to_memory(live_status_ptr + 0x144, gift_high);
+                save_to_memory(live_status_ptr + 0x14c, month);
+                save_to_memory(live_status_ptr + 0x150, year);
+                save_to_memory(live_status_ptr + 0x10e4, 42.5f32.to_bits());
+                save_to_memory(live_status_ptr + 0x1128, members.to_bits());
+
+                match pole {
+                    0 => detour_toggles::with_disabled(
+                        |module, _| {
+                            module.contains("zoostatus")
+                                || module.contains("ztgame")
+                                || module.contains("zthabitat")
+                                || module.contains("ztbuilding")
+                                || module.contains("std_containers")
+                                || module.contains("std_vectors")
+                        },
+                        || unsafe { FINANCE_CHECKS.vanilla()(live_status_ptr as *const u32) },
+                    ),
+                    1 => unsafe { crate::util::ref_from_memory::<ZooStatus>(live_status_ptr as *const u32) }.finance_checks(),
+                    _ => unsafe { FINANCE_CHECKS.hooked()(live_status_ptr as *const u32) },
+                }
+
+                let cash_after: u32 = get_from_memory(game_mgr_ptr + 0x8);
+                let status_after: Vec<u8> = (0..std::mem::size_of::<ZooStatus>() as u32)
+                    .map(|o| get_from_memory::<u8>(live_status_ptr + o))
+                    .collect();
+                let seed_after: u32 = get_from_memory(base + RAND_SEED_RVA);
+                pole_out.push((cash_after, status_after, seed_after));
+            }
+            let t1 = unsafe { TIME.original()(std::ptr::null()) };
+            if t0 == t1 {
+                results = Some([
+                    pole_out.remove(0),
+                    pole_out.remove(0),
+                    pole_out.remove(0),
+                ]);
+                break;
+            }
+        }
+        match results {
+            Some([vanilla, port, hooked]) => {
+                for (name, other) in [("Port", &port), ("Hooked", &hooked)] {
+                    if other.0 != vanilla.0 {
+                        failures.push(format!("{label}: {name} cash {:#x} != vanilla {:#x}", other.0, vanilla.0));
+                    }
+                    if other.2 != vanilla.2 {
+                        failures.push(format!("{label}: {name} seed {:#x} != vanilla {:#x}", other.2, vanilla.2));
+                    }
+                    if other.1 != vanilla.1 {
+                        let diff = other
+                            .1
+                            .iter()
+                            .zip(vanilla.1.iter())
+                            .enumerate()
+                            .find(|&(_, (a, b))| a != b)
+                            .map(|(off, (a, b))| format!("offset {off:#x}: {a:#x} != {b:#x}"))
+                            .unwrap_or_default();
+                        failures.push(format!("{label}: {name} ZooStatus mismatch ({diff})"));
+                    }
+                }
+            }
+            None => failures.push(format!("{label}: time(NULL) kept crossing second boundary")),
+        }
+    }
+
+    // Restore all live state.
+    restore_buildings();
+    save_to_memory(world_ptr + 0x80, saved_entities);
+    save_to_memory(hab_mgr_ptr + 0x18, saved_pending_hab);
+    save_to_memory(hab_mgr_ptr + 0x1c, saved_habitats);
+    save_to_memory(game_mgr_ptr + 0x8, saved_cash);
+    for (i, &byte_val) in saved_status.iter().enumerate() {
+        save_to_memory(live_status_ptr + i as u32, byte_val);
+    }
+    save_to_memory(base + RAND_SEED_RVA, saved_seed);
+
+    finish_test("ZOOSTATUS_FINANCE_CHECKS_LIVE", failures, failure_log)
+}

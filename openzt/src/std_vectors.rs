@@ -82,7 +82,7 @@ use openzt_detour::generated::{
     msvc_std_vector_bool::{ERASE as BOOL_ERASE, INSERT_N as BOOL_INSERT_N},
     msvc_std_vector_bool_iterator::OPERATOR_PLUS_EQUAL as BIT_ITERATOR_ADD,
     msvc_std_vectorvectorztmegatile::{ERASE_0X47CEA0 as MEGATILE_COLUMNS_ERASE, INSERT_N_0X58E9A0 as MEGATILE_COLUMNS_INSERT_N},
-    msvc_std_vector_pod::{ERASE as WORD_ERASE, INSERT_N as WORD_INSERT_N},
+    msvc_std_vector_pod::{ERASE as WORD_ERASE, INIT as VECTOR_POD_INIT_GEN, INSERT_N as WORD_INSERT_N},
     msvc_std_vector_t_12::VECTOR_N_0X4162F6 as RESERVE_12,
     msvc_std_vector_t_28::VECTOR_T_28 as FREE_28,
     msvc_std_vector_t_4::{DESTROY_FLAG_0X4F255F as DESTROY_4, VECTOR_T_4 as FREE_4},
@@ -1249,9 +1249,27 @@ pub(crate) fn megatile_columns_erase(vector: u32, first: u32, last: u32) -> u32 
     first
 }
 
+/// `msvc_std::vector_pod<>::init` (`0x00401070`): zeroes `{begin, end, capacity}` and returns `this` in `EAX`
+/// (`generated.rs` declares `void`; retyped in Ghidra to `void *`).
+pub(crate) const VECTOR_POD_INIT: FunctionDef<unsafe extern "thiscall" fn(*const c_void, u32) -> *const c_void> =
+    FunctionDef::new(VECTOR_POD_INIT_GEN.address);
+
+/// `msvc_std::vector_pod<>::init` (`0x00401070`): zeroes `{begin, end, capacity}`.
+pub(crate) fn vector_pod_init(vector: u32) {
+    save_to_memory(vector, 0u32);
+    save_to_memory(vector + 4, 0u32);
+    save_to_memory(vector + 8, 0u32);
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(VECTOR_POD_INIT)]
+    unsafe extern "thiscall" fn vector_pod_init_detour(this: *const c_void, _alloc: u32) -> *const c_void {
+        vector_pod_init(this as u32);
+        this
+    }
 
     #[detour(BOOL_INSERT_N)]
     unsafe extern "thiscall" fn bool_insert_n_detour(this: *const bool, word: *const u32, bit: u32, count: u32, value: u32) {

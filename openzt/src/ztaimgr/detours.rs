@@ -441,11 +441,8 @@ pub(super) mod ztaimgr_detours {
     }
 
     #[detour(CONVERT_CONSTANT_PARAM)]
-    unsafe extern "thiscall" fn convert_constant_param_detour(this: *const u32, name: *const c_void, entity: *const u32) -> i32 {
-        match unsafe { convert_constant_param(name, entity as u32) } {
-            Some(value) => value,
-            None => unsafe { CONVERT_CONSTANT_PARAM_DETOUR.call(this, name, entity) },
-        }
+    unsafe extern "thiscall" fn convert_constant_param_detour(_this: *const u32, name: *const c_void, entity: *const u32) -> i32 {
+        unsafe { convert_constant_param(name, entity as u32) }
     }
 
     #[detour(ZTAIMGR_UPDATE)]

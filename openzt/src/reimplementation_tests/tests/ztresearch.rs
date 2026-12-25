@@ -1025,23 +1025,25 @@ pub(crate) fn run_ztresearchmgr_lookups_test(failure_log: &mut Option<std::fs::F
 
     match runner.run(&(prop::collection::vec(lookup_branch_case_strategy(), 0..4), any::<i32>()), |(cases, lookup_id)| {
         let branches = lookup_generated_branches(&cases);
-        let (real_branch, real_category, real_program, reimpl_branch, reimpl_category, reimpl_program) =
+        let (real_branch, real_category, real_program, reimpl_branch, reimpl_category, reimpl_program, hooked_program) =
             live_support::with_standalone_mgr(&branches, |mgr| {
                 let mgr_ptr = (mgr as *mut ZTResearchMgr) as *const u32;
                 let real_branch = unsafe { ztresearchmgr::GET_BRANCH.original()(mgr_ptr, lookup_id) } as u32;
                 let real_category = unsafe { ztresearchmgr::GET_CATEGORY.original()(mgr_ptr, lookup_id) } as u32;
-                let real_program = unsafe { ztresearchmgr::GET_PROGRAM.original()(mgr_ptr, lookup_id) } as u32;
+                let real_program = unsafe { ztresearchmgr::GET_PROGRAM.vanilla()(mgr_ptr, lookup_id) } as u32;
 
                 let reimpl_branch = mgr.get_branch(lookup_id).map_or(0u32, |b| b as *const _ as u32);
                 let reimpl_category = mgr.get_category(lookup_id).map_or(0u32, |c| c as *const _ as u32);
                 let reimpl_program = mgr.get_program(lookup_id).map_or(0u32, |p| p as *const _ as u32);
+                let hooked_program = unsafe { ztresearchmgr::GET_PROGRAM.hooked()(mgr_ptr, lookup_id) } as u32;
 
-                (real_branch, real_category, real_program, reimpl_branch, reimpl_category, reimpl_program)
+                (real_branch, real_category, real_program, reimpl_branch, reimpl_category, reimpl_program, hooked_program)
             });
 
         prop_assert_eq!(real_branch, reimpl_branch, "get_branch mismatch for lookup_id={} cases: {:?}", lookup_id, cases);
         prop_assert_eq!(real_category, reimpl_category, "get_category mismatch for lookup_id={} cases: {:?}", lookup_id, cases);
         prop_assert_eq!(real_program, reimpl_program, "get_program mismatch for lookup_id={} cases: {:?}", lookup_id, cases);
+        prop_assert_eq!(real_program, hooked_program, "get_program hooked mismatch for lookup_id={} cases: {:?}", lookup_id, cases);
         Ok(())
     }) {
         Ok(_) => {

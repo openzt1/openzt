@@ -30,8 +30,7 @@ use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     bfinternat::SET_MONEY_TEXT_1,
     bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
-    standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE},
-    zoostatus::FINANCE_CHECKS,
+    standalone::{DEALLOCATE, TIME, WRITE_BYTES_TO_FILE},
 };
 use openzt_configparser::ini::Ini;
 use tracing::error;
@@ -55,6 +54,171 @@ pub(crate) const OLD_DATE_FILETIME: i64 = 0x01bf_53eb_256d_4000;
 /// `getOldDate` (`0x004c2bb9`): returns the fixed Windows `FILETIME` for `2000-01-01 00:00:00 UTC`.
 pub(crate) fn get_old_date() -> i64 {
     OLD_DATE_FILETIME
+}
+
+const STAFF_TAG_RVA: u32 = 0x0063_8710 - 0x40_0000;
+const KEEPER_TAG_RVA: u32 = 0x0063_8760 - 0x40_0000;
+const GUIDE_TAG_RVA: u32 = 0x0063_8770 - 0x40_0000;
+const MAINT_TAG_RVA: u32 = 0x0063_8780 - 0x40_0000;
+const HELICOPTER_TAG_RVA: u32 = 0x0063_8790 - 0x40_0000;
+const STAFF_WAGE_SLOT: u32 = 0x314;
+const RAND_SEED_RVA: u32 = 0x0063_8060 - 0x40_0000;
+/// `0.01f64` at `0x00635048`, multiplied on x87 in `ZooStatus::financeChecks`.
+const ENDOWMENT_PERCENT_SCALE: f64 = 0.01;
+
+/// Computes `((roll * spread * 0.01) + low) * members` on the x87 stack, matching `0x0048401c..0x00484036`.
+fn compute_endowment_gift(roll: i32, spread: f32, low: i32, members: f32) -> f32 {
+    #[repr(C)]
+    struct Args {
+        roll: i32,
+        spread: f32,
+        scale: f64,
+        low: i32,
+        members: f32,
+        out: f32,
+    }
+    let mut args = Args {
+        roll,
+        spread,
+        scale: ENDOWMENT_PERCENT_SCALE,
+        low,
+        members,
+        out: 0.0,
+    };
+    unsafe {
+        core::arch::asm!(
+            "fild dword ptr [{p}]",
+            "fmul dword ptr [{p} + 4]",
+            "fmul qword ptr [{p} + 8]",
+            "fiadd dword ptr [{p} + 16]",
+            "fmul dword ptr [{p} + 20]",
+            "fstp dword ptr [{p} + 24]",
+            p = in(reg) &mut args,
+            options(nostack),
+        );
+    }
+    args.out
+}
+
+/// `ZooStatus::financeChecks` (`0x00483f11`): monthly endowment attrition & gift income, rolling month/year
+/// finance-history cursors, monthly habitat/show/building rollover, staff wages, and building upkeep.
+impl ZooStatus {
+    pub fn finance_checks(&self) {
+        let base = get_module_base("zoo.exe") as u32;
+        let this_addr = self as *const Self as u32;
+
+        write_live!(self, finance_check_pending, false);
+
+        // Reseed the CRT/game LCG from `time(NULL)`, matching `0x00483f23..0x00483f35`.
+        let seed = unsafe { TIME.original()(std::ptr::null()) } as u32;
+        save_to_memory(base + RAND_SEED_RVA, seed);
+
+        // Endowment member attrition: each member rolls `[0..=100] - membership_join_factor > zoo_rating_current`.
+        let mut lost = 0i32;
+        let initial_members = get_from_memory::<f32>(this_addr + 0x1128);
+        if 0.0f32 < initial_members {
+            let mut i = 0i32;
+            loop {
+                let roll = (crate::game_rand::next() as i32) % 101;
+                if roll - self.membership_join_factor > self.zoo_rating_current {
+                    lost += 1;
+                }
+                i += 1;
+                if (i as f32) < get_from_memory::<f32>(this_addr + 0x1128) {
+                    continue;
+                }
+                break;
+            }
+        }
+        self.change_endowment_members(-lost);
+
+        // Endowment gift income for remaining members.
+        let members = get_from_memory::<f32>(this_addr + 0x1128);
+        if members > 0.0f32 {
+            let mut spread = (self.endowment_gift_high - self.endowment_gift_low) as f32;
+            if spread < 0.0f32 {
+                spread = 0.0f32;
+            }
+            let roll = (crate::game_rand::next() as i32) % 101;
+            let gift = compute_endowment_gift(roll, spread, self.endowment_gift_low, members);
+            let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
+            let game_mgr = unsafe { ref_from_memory::<crate::ztgamemgr::ZTGameMgr>(game_mgr_ptr as *const u32) };
+            let live_zoo_status = unsafe { ref_from_memory::<ZooStatus>((game_mgr_ptr + GAME_MGR_ZOO_STATUS) as *const u32) };
+            live_zoo_status.increase_endowment(gift);
+            game_mgr.add_cash(gift);
+        }
+
+        // Advance month cursor (1..=12), wrapping year cursor (0..=19) and clearing the new year/month columns.
+        let next_month = self.current_month_index + 1;
+        write_live!(self, current_month_index, next_month);
+        if next_month > 12 {
+            write_live!(self, current_month_index, 1);
+            let mut next_year = self.current_year_index + 1;
+            if next_year >= 20 {
+                next_year = 0;
+            }
+            write_live!(self, current_year_index, next_year);
+            for row in 0..31u32 {
+                let col = self.current_year_index as u32;
+                save_to_memory(this_addr + 0x724 + (row * 20 + col) * 4, 0u32);
+            }
+        }
+        for row in 0..31u32 {
+            let month = self.current_month_index as u32;
+            save_to_memory(this_addr + (0x54 + row * 12 + month) * 4, 0u32);
+        }
+        let month = self.current_month_index as u32;
+        let flat_4 = get_from_memory::<u32>(this_addr + 0x10e4);
+        save_to_memory(this_addr + 0x5d0 + month * 4, flat_4);
+
+        // Monthly rollovers for habitats, shows, and buildings.
+        unsafe { &*globals().zthabitatmgr_ptr() }.enter_new_month();
+        crate::ztshow::mgr::ztshowmgr::ZTShowMgr::enter_new_month();
+
+        let buildings = crate::ztunit::building_list::BuildingList::named_text(b"building");
+        let mut total_upkeep = 0.0f32;
+        for building_ptr in buildings.buildings() {
+            let building = crate::ztbuilding::ZTBuilding(building_ptr);
+            building.enter_new_month();
+            total_upkeep += building.upkeep();
+        }
+
+        // Monthly wages for every live staff entity.
+        let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
+        let game_mgr = unsafe { ref_from_memory::<crate::ztgamemgr::ZTGameMgr>(game_mgr_ptr as *const u32) };
+        let zoo_status = unsafe { ref_from_memory::<ZooStatus>((game_mgr_ptr + GAME_MGR_ZOO_STATUS) as *const u32) };
+        let world = globals().ztworldmgr_ptr() as u32;
+        let mut cur: u32 = get_from_memory(world + 0x80);
+        while cur != get_from_memory::<u32>(world + 0x84) {
+            let entity: u32 = get_from_memory(cur);
+            if entity != 0 && crate::type_setters::is_cast_class(get_from_memory(entity + 0x128), STAFF_TAG_RVA) {
+                let get_wage = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> f32>(entity, STAFF_WAGE_SLOT) };
+                let wage = unsafe { get_wage(entity) };
+                let etype: u32 = get_from_memory(entity + 0x128);
+                let paid = if crate::type_setters::is_cast_class(etype, KEEPER_TAG_RVA)
+                    || crate::type_setters::is_cast_class(etype, HELICOPTER_TAG_RVA)
+                {
+                    zoo_status.spend_keeper_wages_1(wage);
+                    true
+                } else if crate::type_setters::is_cast_class(etype, GUIDE_TAG_RVA) {
+                    zoo_status.spend_guide_wages(wage);
+                    true
+                } else if crate::type_setters::is_cast_class(etype, MAINT_TAG_RVA) {
+                    zoo_status.spend_maint_wages(wage);
+                    true
+                } else {
+                    false
+                };
+                if paid {
+                    game_mgr.subtract_cash(wage);
+                }
+            }
+            cur = cur.wrapping_add(4);
+        }
+
+        zoo_status.spend_building_upkeep(total_upkeep);
+        game_mgr.subtract_cash(total_upkeep);
+    }
 }
 
 /// What `fCreateGuest` reads outside `ZooStatus`: the world manager's embedded map and its virtual methods, the map's
@@ -2278,8 +2442,6 @@ impl ZooStatus {
     /// vanilla-layout-compatible struct is always safe (same call-through convention as `override`/`save`/`load`'s
     /// migration paths elsewhere in this module) - this is a documented, deliberate deferral, not an oversight.
     pub fn update(&self, delta: i32) {
-        let this_ptr = self as *const Self as *const u32;
-
         write_live!(self, rating_check_elapsed, self.rating_check_elapsed + delta);
         let rating_pending = self.rating_check_elapsed > self.rating_check_interval || self.finance_check_pending;
 
@@ -2301,7 +2463,7 @@ impl ZooStatus {
             self.newguest_checks();
         }
         if self.finance_check_pending {
-            unsafe { FINANCE_CHECKS.original()(this_ptr) };
+            self.finance_checks();
         }
 
         let cash = globals().ztgamemgr().cash();

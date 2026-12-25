@@ -3,8 +3,9 @@
 
 use openzt_detour::{
     generated::{
-        standalone::{DEALLOCATE, FLYINGOBJECT, OPERATOR_NEW, PERMANENTFLYINGOBJECT, POO_ROCK, WRITE_BYTES_TO_FILE},
+        standalone::{COLLOSEUM, DEALLOCATE, FLYINGOBJECT, GEORGE_W, HITCHCOCK, OPERATOR_NEW, PERMANENTFLYINGOBJECT, POO_ROCK, WRITE_BYTES_TO_FILE},
         ztcheat::{ENTITY_REMOVED, GUEST_ENTERS, LOAD, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
+        ztmapview::{PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY as MAPVIEW_REMOVE_ENTITY},
     },
     FunctionDef,
 };
@@ -41,9 +42,17 @@ pub(crate) const CHEAT_SOUND_RVAS: [(u32, u32); 2] =
     [(0x0063_8fac - 0x40_0000, 0x0063_e414 - 0x40_0000), (0x0063_8fa8 - 0x40_0000, 0x0063_e410 - 0x40_0000)];
 
 const GUEST_TAG_RVA: u32 = 0x0063_8700 - 0x40_0000;
+const FENCE_TAG_RVA: u32 = 0x0063_8660 - 0x40_0000;
 const BUILDING_TAG_RVA: u32 = 0x0063_8680 - 0x40_0000;
 const SCENERY_TAG_RVA: u32 = 0x0063_8670 - 0x40_0000;
 const AMBIENT_TAG_RVA: u32 = 0x0063_8740 - 0x40_0000;
+/// `DAT_0063b954`: set to `1` while `georgeW` removes foliage entities, cleared to `0` afterwards.
+pub(crate) const GEORGE_W_DELETING_FLAG_RVA: u32 = 0x0063_b954 - 0x40_0000;
+const SCENERY_IS_FOLIAGE: u32 = 0x12a;
+const ENTITY_UPDATE_SLOT: u32 = 0x28;
+const GUEST_HITCHCOCK_FLAG: u32 = 0x33b;
+const HITCHCOCK_BIRD_IDS: [i32; 2] = [0x13bc, 0x13bd];
+const HITCHCOCK_WAVE_COUNT: usize = 15;
 
 const ENTITY_TYPE: u32 = 0x128;
 /// An entity's `vector<uint8_t>` of chosen colour replacements.
@@ -331,6 +340,57 @@ pub(crate) fn poo_rock() {
     });
 }
 
+/// `georgeW` (`0x00607174`): removes every foliage scenery entity via `ZTMapView::prepareToDeleteEntity` +
+/// `ZTMapView::removeEntity(entity, true)`, then refunds $300 construction and adds $300 cash.
+pub(crate) fn george_w() {
+    let mut foliage = Vec::new();
+    for_each_entity(|entity| {
+        let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+        if entity_type != 0 && is_cast_class(entity_type, SCENERY_TAG_RVA) && get_from_memory::<u8>(entity_type + SCENERY_IS_FOLIAGE) != 0 {
+            foliage.push(entity);
+        }
+    });
+    save_to_memory(base() + GEORGE_W_DELETING_FLAG_RVA, 1u8);
+    let mapview = crate::bfuimgr::map_view() as *const u32;
+    for entity in foliage {
+        unsafe { PREPARE_TO_DELETE_ENTITY.original()(mapview, entity as *const u32) };
+        unsafe { MAPVIEW_REMOVE_ENTITY.original()(mapview, entity as *const i32, 1) };
+    }
+    save_to_memory(base() + GEORGE_W_DELETING_FLAG_RVA, 0u8);
+    let game_mgr_ptr: u32 = get_from_memory(base() + GAME_MGR_RVA);
+    let game_mgr = unsafe { ref_from_memory::<ZTGameMgr>(game_mgr_ptr as *const u32) };
+    let zoo_status = unsafe { ref_from_memory::<crate::zoostatus::ZooStatus>((game_mgr_ptr + 0x10) as *const u32) };
+    zoo_status.refund_construction(300.0);
+    game_mgr.add_cash(300.0);
+}
+
+/// `colloseum` (`0x006074ed`): breaks every deteriorating fence and updates it with `i32::MAX`.
+pub(crate) fn colloseum() {
+    for_each_entity(|entity| {
+        let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+        if is_cast_class(entity_type, FENCE_TAG_RVA) && unsafe { crate::ztfence::can_deteriorate(entity) } {
+            unsafe { crate::ztfence::set_broken(entity, false) };
+            let update = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, i32)>(entity, ENTITY_UPDATE_SLOT) };
+            unsafe { update(entity, i32::MAX) };
+        }
+    });
+}
+
+/// `hitchcock` (`0x00607552`): sets the Hitchcock flag (`+0x33b`) on every guest and spawns 15 pairs of bird
+/// ambient effects (`0x13bc`, `0x13bd`).
+pub(crate) fn hitchcock() {
+    for_each_entity(|entity| {
+        if is_cast_class(get_from_memory(entity + ENTITY_TYPE), GUEST_TAG_RVA) {
+            save_to_memory(entity + GUEST_HITCHCOCK_FLAG, 1u8);
+        }
+    });
+    for _ in 0..HITCHCOCK_WAVE_COUNT {
+        for id in HITCHCOCK_BIRD_IDS {
+            flying_object(id);
+        }
+    }
+}
+
 /// `ZTCheat::startOfGame` (`0x00591426`): locks the reward types again, and dresses the zoo up on Halloween.
 pub(crate) fn start_of_game() {
     for rva in START_FLAG_RVAS {
@@ -480,6 +540,21 @@ mod detours {
     #[detour(PERMANENT_FLYING_OBJECT)]
     unsafe extern "cdecl" fn permanent_flying_object_detour(id: i32, value: u32) {
         permanent_flying_object(id, value);
+    }
+
+    #[detour(GEORGE_W)]
+    unsafe extern "stdcall" fn george_w_detour() {
+        george_w();
+    }
+
+    #[detour(COLLOSEUM)]
+    unsafe extern "stdcall" fn colloseum_detour() {
+        colloseum();
+    }
+
+    #[detour(HITCHCOCK)]
+    unsafe extern "stdcall" fn hitchcock_detour() {
+        hitchcock();
     }
 }
 

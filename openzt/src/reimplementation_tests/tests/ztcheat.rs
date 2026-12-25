@@ -15,8 +15,8 @@ use openzt_detour::{
     generated::{
         poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
         standalone::{
-            POO_ROCK, SET_AVAIL, SET_EFFECT_DISCOUNT, SET_ENTITY_CHARACTERISTIC, SET_FAMILY_CHARACTERISTIC, SET_FOOD_CHARACTERISTIC,
-            SET_GENUS_CHARACTERISTIC, SET_TRICK_AVAILABLE,
+            COLLOSEUM, GEORGE_W, HITCHCOCK, POO_ROCK, SET_AVAIL, SET_EFFECT_DISCOUNT, SET_ENTITY_CHARACTERISTIC,
+            SET_FAMILY_CHARACTERISTIC, SET_FOOD_CHARACTERISTIC, SET_GENUS_CHARACTERISTIC, SET_TRICK_AVAILABLE,
         },
         ztcheat::{ENTITY_REMOVED, LOAD, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
     },
@@ -861,4 +861,167 @@ pub(crate) fn run_ztcheat_detours_enabled_test(failure_log: &mut Option<std::fs:
         .filter(|(_, enabled)| !enabled)
         .map(|(name, _)| format!("{name} not enabled"));
     finish_test("ZTCHEAT_DETOURS_ENABLED", disabled.collect(), failure_log)
+}
+
+/// `ZTCHEAT_STAGE14_LIVE`: compares `.vanilla()`, Port, and `.hooked()` on `georgeW` (`0x00607174`),
+/// `colloseum` (`0x006074ed`), and `hitchcock` (`0x00607552`) over controlled fake entity lists, restoring all
+/// live game state afterwards.
+pub(crate) fn run_ztcheat_stage14_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::detour_toggles;
+
+    const UPDATE_SLOT: usize = 0x28 / 4;
+    static UPDATE_CALLS: Mutex<Vec<(u32, i32)>> = Mutex::new(Vec::new());
+    unsafe extern "thiscall" fn record_update(this: u32, delta: i32) {
+        UPDATE_CALLS.lock().unwrap().push((this, delta));
+    }
+
+    let test_name = "ZTCHEAT_STAGE14_LIVE";
+    let mut failures = Vec::new();
+    let types = LiveTypes::capture();
+
+    // 1. colloseum: deteriorating fence, non-deteriorating fence, and non-fence entity.
+    let mut vtable = [0u32; UPDATE_SLOT + 1];
+    vtable[UPDATE_SLOT] = record_update as *const () as u32;
+    let fence_types: Vec<u32> = types.of_class("ZTFenceType").collect();
+    let guest_type = types.of_class("ZTGuestType").next();
+    if let (Some(&fence_type), Some(guest_type)) = (fence_types.first(), guest_type) {
+        let mut f1 = FakeObject::<class::ZtFence>::new();
+        let mut f2 = FakeObject::<class::ZtFence>::new();
+        let mut g1 = FakeObject::<class::ZtGuest>::new();
+        for f in [&mut f1, &mut f2] {
+            f.write(0x0, vtable.as_ptr() as u32);
+            f.write(0x128, fence_type);
+        }
+        g1.write(0x0, vtable.as_ptr() as u32);
+        g1.write(0x128, guest_type);
+        let f1_addr = f1.addr();
+        let f2_addr = f2.addr();
+        let _swap = FakeEntities::new(vec![f1_addr, f2_addr, g1.addr(), 0]);
+
+        compare_poles(&mut failures, "colloseum", |pole| {
+            // Reset broken/strength fields on both fences before each pole.
+            save_to_memory(f1_addr + 0x160, 100i32);
+            save_to_memory(f1_addr + 0x164, 0u8);
+            save_to_memory(f2_addr + 0x160, 0i32);
+            save_to_memory(f2_addr + 0x164, 1u8);
+            UPDATE_CALLS.lock().unwrap().clear();
+            match pole {
+                Pole::Vanilla => detour_toggles::with_disabled(
+                    |module, _| module.contains("ztfence"),
+                    || unsafe { COLLOSEUM.vanilla()() },
+                ),
+                Pole::Port => ztcheat::colloseum(),
+                Pole::Hooked => unsafe { COLLOSEUM.hooked()() },
+            }
+            let calls = UPDATE_CALLS.lock().unwrap().clone();
+            (byte(f1_addr + 0x164), byte(f2_addr + 0x164), calls)
+        });
+    } else {
+        failures.push("colloseum: missing ZTFenceType or ZTGuestType in live zoo".into());
+    }
+
+    // 2. georgeW: non-foliage scenery + non-scenery entity (exercises scan, DAT_0063b954, refundConstruction(300), addCash(300)).
+    let non_foliage_scenery = types.of_class("ZTSceneryType").find(|&t| byte(t + 0x12a) == 0);
+    if let (Some(scenery_type), Some(guest_type)) = (non_foliage_scenery, guest_type) {
+        let mut s1 = FakeObject::<class::ZtScenery>::new();
+        s1.write(0x128, scenery_type);
+        let mut g1 = FakeObject::<class::ZtGuest>::new();
+        g1.write(0x128, guest_type);
+        let _swap = FakeEntities::new(vec![s1.addr(), g1.addr(), 0]);
+
+        let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
+        let saved_cash: u32 = word(game_mgr_ptr + 0x8);
+        let live_status_ptr = game_mgr_ptr + 0x10;
+        let saved_status: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
+            .map(|o| byte(live_status_ptr + o))
+            .collect();
+        let flag_addr = base() + ztcheat::GEORGE_W_DELETING_FLAG_RVA;
+        let saved_flag = byte(flag_addr);
+
+        compare_poles(&mut failures, "georgeW", |pole| {
+            save_to_memory(game_mgr_ptr + 0x8, 10000.0f32.to_bits());
+            for (i, &b) in saved_status.iter().enumerate() {
+                save_to_memory(live_status_ptr + i as u32, b);
+            }
+            save_to_memory(flag_addr, 0u8);
+            match pole {
+                Pole::Vanilla => detour_toggles::with_disabled(
+                    |module, _| {
+                        module.contains("zoostatus")
+                            || module.contains("ztgame")
+                            || module.contains("std_vectors")
+                            || module.contains("bfuimgr")
+                    },
+                    || unsafe { GEORGE_W.vanilla()() },
+                ),
+                Pole::Port => ztcheat::george_w(),
+                Pole::Hooked => unsafe { GEORGE_W.hooked()() },
+            }
+            let status_after: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
+                .map(|o| byte(live_status_ptr + o))
+                .collect();
+            (word(game_mgr_ptr + 0x8), byte(flag_addr), status_after)
+        });
+
+        save_to_memory(game_mgr_ptr + 0x8, saved_cash);
+        for (i, &b) in saved_status.iter().enumerate() {
+            save_to_memory(live_status_ptr + i as u32, b);
+        }
+        save_to_memory(flag_addr, saved_flag);
+    } else {
+        failures.push("georgeW: missing non-foliage ZTSceneryType or ZTGuestType in live zoo".into());
+    }
+
+    // 3. hitchcock: guest +0x33b flag + ambient vector entries on the live world, cleaning up spawned birds after each pole.
+    {
+        const WORLD_REMOVE_ENTITY_SLOT: u32 = 0x1c;
+        let world_ptr = type_setters::world();
+        let amb_vec = world_ptr + AMBIENT_VECTOR;
+        let mut live_guests = Vec::new();
+        type_setters::for_each_entity(|entity| {
+            if type_setters::is_cast_class(word(entity + 0x128), 0x0063_8700 - 0x40_0000) {
+                live_guests.push((entity, byte(entity + 0x33b)));
+            }
+        });
+
+        compare_poles(&mut failures, "hitchcock", |pole| {
+            for &(g, _) in &live_guests {
+                save_to_memory(g + 0x33b, 0u8);
+            }
+            let ent_count_before = (word(world_ptr + 0x84) - word(world_ptr + 0x80)) / 4;
+            let amb_len_before = word(amb_vec + 4) - word(amb_vec);
+            match pole {
+                Pole::Vanilla => detour_toggles::with_disabled(
+                    |module, _| module.contains("ztcheat") || module.contains("ztworld"),
+                    || unsafe { HITCHCOCK.vanilla()() },
+                ),
+                Pole::Port => ztcheat::hitchcock(),
+                Pole::Hooked => unsafe { HITCHCOCK.hooked()() },
+            }
+            let guest_flags: Vec<u8> = live_guests.iter().map(|&(g, _)| byte(g + 0x33b)).collect();
+            let amb_added: Vec<u32> = (word(amb_vec) + amb_len_before..word(amb_vec + 4)).step_by(4).map(word).collect();
+            let ent_begin = word(world_ptr + 0x80);
+            let ent_count_after = (word(world_ptr + 0x84) - ent_begin) / 4;
+            let spawned: Vec<u32> = (ent_count_before..ent_count_after)
+                .map(|i| word(ent_begin + i * 4))
+                .filter(|&e| e != 0)
+                .collect();
+            let spawned_count = spawned.len();
+            // Clean up spawned bird entities through BFWorldMgr::removeEntity(entity, true).
+            let remove_entity = unsafe {
+                crate::util::virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32) -> u32>(world_ptr, WORLD_REMOVE_ENTITY_SLOT)
+            };
+            for bird in spawned.into_iter().rev() {
+                unsafe { remove_entity(world_ptr, bird, 1) };
+            }
+            save_to_memory(amb_vec + 4, word(amb_vec) + amb_len_before);
+            (guest_flags, amb_added, spawned_count)
+        });
+
+        for (g, saved) in live_guests {
+            save_to_memory(g + 0x33b, saved);
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
 }
