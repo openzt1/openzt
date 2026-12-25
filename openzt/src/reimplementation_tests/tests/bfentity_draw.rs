@@ -7,6 +7,7 @@
 //!   `replaceColors` draw into identical in-memory canvases; the canvases (and the palettes) must match.
 //! - `BFUNIT_AI_OVERLAY_LIVE`: `drawAIInfo` and `showGoalInfo` write text through a fake surface onto a GDI bitmap.
 //! - `GAME_VIRTUALS_SMALL_LIVE`: the constant and getter virtuals.
+//! - `UNIT_DRAW_VIRTUALS_LIVE`: the animal and guest `draw` and `drawAIInfo`, and `ZTUnit::showGoalInfo`.
 
 use std::{
     collections::{hash_map::DefaultHasher, BTreeMap},
@@ -26,6 +27,7 @@ use tracing::info;
 
 use crate::bfunittype::{FAST_SYMBOL, IDLE_SYMBOL, MEDIUM_SYMBOL, SLOW_SYMBOL};
 use crate::globals::{get_module_base, globals};
+use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::reimplementation_tests::harness::{finish_test, with_ports_off};
 use crate::util::{function_at, get_from_memory, save_to_memory};
 
@@ -606,5 +608,276 @@ pub(crate) fn run_game_virtuals_small_live_test(failure_log: &mut Option<std::fs
         }
     }
     save_to_memory(flag, saved);
+    finish_test(test_name, failures, failure_log)
+}
+
+const UNIT_DRAW_PORTS: &[&str] =
+    &["ztanimal", "ztguest", "ztunit", "bfentity::draw", "bfunit::draw", "bfentitytype::config", "bfentitytype::lookup", "gxmixer", "gxlle", "bfmap", "bfuimgr", "bfconfigfile"];
+
+const ANIMAL_TAG_RVA: u32 = 0x0023_8690;
+const GUEST_TAG_RVA: u32 = 0x0023_8700;
+const BUILDING_TAG_RVA: u32 = 0x0023_8680;
+const MIXER_BYTES: usize = 0x68;
+const STATUS_MIXER_OFFSETS: [u32; 2] = [0xc0, 0x128];
+const ICONS_BEGIN: u32 = 0x260;
+const ICONS_SHOWN: u32 = 0x392;
+const TYPE_ICON_OFFSET_Y: u32 = 0x41c;
+const DRAWN: u32 = 0x13e;
+const GOAL: u32 = 0x170;
+const SUBGOAL: u32 = 0x174;
+const TARGET_SUBPOSITION: u32 = 0x214;
+const TARGET_TILE: u32 = 0x244;
+const GUEST_WORDS: usize = 0x348 / 4;
+const VIEW_FLAGS: u32 = 0x3e;
+const MAP_VIEW_LIST: u32 = 0x36c;
+const TYPE_BUILDING_FLAG: u32 = 0x194;
+
+fn casts_to(entity: u32, tag_rva: u32) -> bool {
+    let entity_type = word(entity + ENTITY_TYPE);
+    let is_cast_class: unsafe extern "thiscall" fn(u32, u32) -> u8 = unsafe { function_at(slot(entity_type, 0x1c)) };
+    unsafe { is_cast_class(entity_type, module_address(tag_rva)) != 0 }
+}
+
+/// Draws the animal through one pole with `icons` as its status icons, on mixers that start alike: the world manager's own,
+/// or copies of the sprite's when `borrow` is set so that the icons are sure to show something. The icons are drawn
+/// above the sprite.
+fn animal_draw(animal: u32, world: u32, icons: &[[u32; 2]], shown: u8, borrow: bool, zoom: i32, port: bool) -> (u64, Vec<u32>) {
+    let saved_entity = words(animal, 0x3b8 / 4);
+    let saved_mixers = STATUS_MIXER_OFFSETS.map(|offset| words(world + offset, MIXER_BYTES / 4));
+    if borrow {
+        for offset in STATUS_MIXER_OFFSETS {
+            restore(world + offset, &words(animal + MIXER, MIXER_BYTES / 4));
+        }
+    }
+    let offset = word(animal + ENTITY_TYPE) + TYPE_ICON_OFFSET_Y;
+    let saved_offset = word(offset);
+    save_to_memory(offset, -100i32);
+    let range = icons.as_ptr_range();
+    save_to_memory(animal + ICONS_BEGIN, range.start as u32);
+    save_to_memory(animal + ICONS_BEGIN + 4, range.end as u32);
+    save_to_memory(animal + ICONS_SHOWN, shown);
+    save_to_memory(animal + VISIBLE, 1u8);
+    save_to_memory(animal + SHADOW_PENDING, 0u8);
+    let (x, y) = screen_of(animal);
+    let canvas = Canvas::new();
+    let target = unsafe { if port { openzt_detour::generated::ztanimal::DRAW.hooked() } else { openzt_detour::generated::ztanimal::DRAW.vanilla() } };
+    unsafe { target(animal as *const u32, canvas.address() as *const u32, x, y, zoom, std::ptr::null()) };
+    // The mixers' screen positions, which `draw` copies from the animal.
+    let positions = if shown == 0 { Vec::new() } else { STATUS_MIXER_OFFSETS.iter().flat_map(|&offset| words(world + offset + 0x40, 3)).collect() };
+    for (offset, saved) in STATUS_MIXER_OFFSETS.into_iter().zip(&saved_mixers) {
+        restore(world + offset, saved);
+    }
+    restore(animal, &saved_entity);
+    save_to_memory(offset, saved_offset);
+    (hash(&canvas.pixels), positions)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct GuestScene {
+    /// The world manager's view flag bits.
+    flags: u8,
+    /// Goal `0x68` with its target tile holding this building, or the guest's own goal.
+    building: Option<u32>,
+    building_flag: u8,
+    listed: bool,
+}
+
+/// Draws the guest in `scene` through one pole: the canvas hash and the drawn byte.
+fn guest_draw(guest: u32, world: u32, scene: GuestScene, port: bool) -> (u64, u8) {
+    let saved_guest = words(guest, GUEST_WORDS);
+    let saved_flags: u8 = get_from_memory(world + VIEW_FLAGS);
+    let view = crate::bfuimgr::map_view();
+    let saved_list = word(view + MAP_VIEW_LIST);
+    let mut tile = FakeObject::<class::BfTile>::new();
+    // A list head, one node at `+8`, and the node's value at `+20`, whose object is at `+0x10`.
+    let mut list = Box::new([0u32; 10]);
+    let head = list.as_ptr() as u32;
+    let (node, value) = (head + 8, head + 20);
+    list[0] = if scene.listed { node } else { head };
+    list[2] = head;
+    list[4] = value;
+    list[9] = guest;
+    save_to_memory(world + VIEW_FLAGS, saved_flags & !0x6 | scene.flags);
+    save_to_memory(view + MAP_VIEW_LIST, head);
+    let mut saved_building_flag = None;
+    if let Some(building) = scene.building {
+        // Sub-position (40, 10) is in the third quadrant.
+        tile.write(4 + 2 * 4, building);
+        save_to_memory(guest + GOAL, 0x68u32);
+        save_to_memory(guest + TARGET_SUBPOSITION, [40i32, 10]);
+        save_to_memory(guest + TARGET_TILE, tile.addr());
+        let flag = word(building + ENTITY_TYPE) + TYPE_BUILDING_FLAG;
+        saved_building_flag = Some((flag, get_from_memory::<u8>(flag)));
+        save_to_memory(flag, scene.building_flag);
+    }
+    save_to_memory(guest + VISIBLE, 1u8);
+    save_to_memory(guest + SHADOW_PENDING, 0u8);
+    save_to_memory(guest + DRAWN, 0x55u8);
+    let (x, y) = screen_of(guest);
+    let canvas = Canvas::new();
+    let target = unsafe { if port { openzt_detour::generated::ztguest::DRAW.hooked() } else { openzt_detour::generated::ztguest::DRAW.vanilla() } };
+    unsafe { target(guest as *const u32, canvas.address() as *const u32, x, y, 0, std::ptr::null()) };
+    let drawn = get_from_memory(guest + DRAWN);
+    if let Some((flag, saved)) = saved_building_flag {
+        save_to_memory(flag, saved);
+    }
+    save_to_memory(view + MAP_VIEW_LIST, saved_list);
+    save_to_memory(world + VIEW_FLAGS, saved_flags);
+    restore(guest, &saved_guest);
+    (hash(&canvas.pixels), drawn)
+}
+
+pub(crate) fn run_unit_draw_virtuals_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "UNIT_DRAW_VIRTUALS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let entities = live_entities();
+    let sampled = sample(&entities);
+    let units: Vec<u32> = sampled.iter().copied().filter(|&entity| is_unit(entity)).collect();
+    let animals: Vec<u32> = units.iter().copied().filter(|&entity| casts_to(entity, ANIMAL_TAG_RVA)).take(6).collect();
+    let guests: Vec<u32> = units.iter().copied().filter(|&entity| casts_to(entity, GUEST_TAG_RVA)).take(3).collect();
+    let mut building_types = std::collections::HashSet::new();
+    let buildings: Vec<u32> =
+        entities.iter().copied().filter(|&entity| casts_to(entity, BUILDING_TAG_RVA) && building_types.insert(word(entity + ENTITY_TYPE))).collect();
+    let world = crate::bfentity::geometry::world_manager();
+    if world == 0 {
+        return finish_test(test_name, vec!["no world manager".to_string()], failure_log);
+    }
+    if animals.is_empty() || guests.is_empty() {
+        return finish_test(test_name, vec!["the live world needs an animal and a guest".to_string()], failure_log);
+    }
+    let draw_globals = DrawGlobals::capture();
+
+    let icon_sets: [Vec<[u32; 2]>; 3] = [Vec::new(), vec![[0, 0]], vec![[1, 0], [0, 0]]];
+    let mut icons_showed = 0;
+    for &animal in &animals {
+        for icons in &icon_sets {
+            for (shown, borrow, zoom) in [(1u8, true, 0), (1, true, -1), (1, false, 0), (0, true, 0)] {
+                draw_globals.reset();
+                let real = with_ports_off(UNIT_DRAW_PORTS, || animal_draw(animal, world, icons, shown, borrow, zoom, false));
+                draw_globals.reset();
+                let port = animal_draw(animal, world, icons, shown, borrow, zoom, true);
+                if shown == 1 && borrow && zoom == 0 && !icons.is_empty() {
+                    draw_globals.reset();
+                    icons_showed += usize::from(animal_draw(animal, world, &[], 0, false, 0, true).0 != port.0);
+                }
+                if real != port && failures.len() < MAX_FAILURES {
+                    failures.push(format!("ZTAnimal::draw {animal:#x} icons {icons:?} shown {shown} borrow {borrow} zoom {zoom}: real {real:x?} port {port:x?}"));
+                }
+            }
+        }
+    }
+
+    let (mut hidden, mut drawn, mut hidden_in_building) = (0, 0, 0);
+    for &guest in &guests {
+        let mut scenes = Vec::new();
+        for flags in [0x6u8, 0x4, 0x2, 0] {
+            for listed in [false, true] {
+                scenes.push(GuestScene { flags, building: None, building_flag: 0, listed });
+                for &building in &buildings {
+                    scenes.push(GuestScene { flags, building: Some(building), building_flag: 0, listed });
+                }
+                if let Some(&building) = buildings.first() {
+                    scenes.push(GuestScene { flags, building: Some(building), building_flag: 1, listed });
+                }
+            }
+        }
+        let real: Vec<(u64, u8)> = with_ports_off(UNIT_DRAW_PORTS, || {
+            scenes
+                .iter()
+                .map(|&scene| {
+                    draw_globals.reset();
+                    guest_draw(guest, world, scene, false)
+                })
+                .collect()
+        });
+        for (&scene, real) in scenes.iter().zip(real) {
+            draw_globals.reset();
+            let port = guest_draw(guest, world, scene, true);
+            hidden += usize::from(real.1 == 0);
+            drawn += usize::from(real.1 == 1);
+            hidden_in_building += usize::from(real.1 == 0 && scene.flags == 0x4);
+            if real != port && failures.len() < MAX_FAILURES {
+                failures.push(format!("ZTGuest::draw {guest:#x} {scene:?}: real {real:x?} port {port:x?}"));
+            }
+        }
+    }
+
+    let canvas = TextCanvas::new();
+    let manager = word(module_address(AI_MGR_RVA));
+    let toggle_offsets = [0xf8u32, 0xfc, 0x100, 0x108, 0x114, 0x118];
+    let saved_toggles = toggle_offsets.map(|offset| word(manager + offset));
+    let mut overlays_drew = 0;
+    for (name, definition, unit) in animals
+        .iter()
+        .map(|&unit| ("ZTAnimal", openzt_detour::generated::ztanimal::DRAW_AIINFO, unit))
+        .chain(guests.iter().map(|&unit| ("ZTGuest", openzt_detour::generated::ztguest::DRAW_AIINFO, unit)))
+    {
+        let overlay = |toggles: [u32; 6], port: bool| {
+            for (&offset, value) in toggle_offsets.iter().zip(toggles) {
+                save_to_memory(manager + offset, value);
+            }
+            let (x, y) = (get_from_memory::<i32>(unit + 0xb4) - 40, get_from_memory::<i32>(unit + 0xb8) - 320);
+            canvas.clear();
+            let target = unsafe { if port { definition.hooked() } else { definition.vanilla() } };
+            unsafe { target(unit as *const u32, canvas.address() as *const u32, x, y, 0) };
+            let pixels = canvas.pixels();
+            (pixels.iter().any(|&pixel| pixel != 0), hash(&pixels), text_state())
+        };
+        for toggles in [[0u32; 6], [1; 6], [0, 0, 1, 0, 0, 0], [1, 1, 0, 1, 1, 1]] {
+            let real = with_ports_off(UNIT_DRAW_PORTS, || overlay(toggles, false));
+            let port = overlay(toggles, true);
+            overlays_drew += usize::from(real.0);
+            if real != port && failures.len() < MAX_FAILURES {
+                failures.push(format!("{name}::drawAIInfo {unit:#x} toggles {toggles:?}: real {:?} port {:?}", real.2, port.2));
+            }
+        }
+    }
+    for (&offset, value) in toggle_offsets.iter().zip(saved_toggles) {
+        save_to_memory(manager + offset, value);
+    }
+
+    let unit = guests[0];
+    let goal_name = |goal: u32, subgoal: u32, port: bool| {
+        let saved = (word(unit + GOAL), word(unit + SUBGOAL));
+        save_to_memory(unit + GOAL, goal);
+        save_to_memory(unit + SUBGOAL, subgoal);
+        let mut buffer = [0u8; 256];
+        let (mut x, mut y) = (5i32, 100i32);
+        canvas.clear();
+        let definition = openzt_detour::generated::ztunit::SHOW_GOAL_INFO;
+        let target = unsafe { if port { definition.hooked() } else { definition.vanilla() } };
+        unsafe { target(unit as *const u32, buffer.as_mut_ptr() as *const i8, &raw mut x, &raw mut y, 12, canvas.address() as *const u32) };
+        save_to_memory(unit + GOAL, saved.0);
+        save_to_memory(unit + SUBGOAL, saved.1);
+        (hash(&canvas.pixels()), buffer.to_vec(), x, y)
+    };
+    // The unit goals `100..=134` and the subgoals `0..30` name the table entries.
+    let goals: Vec<(u32, u32)> =
+        [(0, 0), (1, 3), (2, 0)].into_iter().chain((100..135).map(|goal| (goal, goal * 7 % 30))).chain((0..30).map(|subgoal| (103, subgoal))).collect();
+    let real: Vec<_> = with_ports_off(UNIT_DRAW_PORTS, || goals.iter().map(|&(goal, subgoal)| goal_name(goal, subgoal, false)).collect());
+    for (&(goal, subgoal), real) in goals.iter().zip(real) {
+        let port = goal_name(goal, subgoal, true);
+        if real != port && failures.len() < MAX_FAILURES {
+            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes.split(|&byte| byte == 0).next().unwrap_or_default()).into_owned();
+            failures.push(format!("ZTUnit::showGoalInfo goal {goal} subgoal {subgoal}: real {:?} at {},{} port {:?} at {},{}", text(&real.1), real.2, real.3, text(&port.1), port.2, port.3));
+        }
+    }
+    draw_globals.restore();
+
+    info!(
+        "{test_name}: {} animals ({icons_showed} icon cases showed), {} guests with {} building types ({drawn} drawn, {hidden} hidden, {hidden_in_building} inside a structure), {overlays_drew} overlays drew text",
+        animals.len(),
+        guests.len(),
+        buildings.len()
+    );
+    if icons_showed == 0 {
+        failures.push("ZTAnimal::draw: no status icon showed".to_string());
+    }
+    if drawn == 0 || hidden == 0 || hidden_in_building == 0 {
+        failures.push(format!("ZTGuest::draw: {drawn} drawn, {hidden} hidden, {hidden_in_building} hidden inside a structure"));
+    }
+    if overlays_drew == 0 {
+        failures.push("drawAIInfo drew no text".to_string());
+    }
     finish_test(test_name, failures, failure_log)
 }

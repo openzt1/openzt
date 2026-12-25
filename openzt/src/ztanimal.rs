@@ -138,6 +138,8 @@ pub unsafe fn destruct(this: u32) -> u32 {
     unsafe { ZTUnit(this).destruct() }
 }
 
+pub(crate) mod virtuals;
+
 /// `CAST_ZTBuilding`.
 const BUILDING_TYPE_TAG_RVA: u32 = 0x0023_8680;
 
@@ -8383,12 +8385,15 @@ pub fn init() {
     if let Err(e) = unsafe { animal_detours::init_detours() } {
         error!("Failed to initialise ztanimal detours: {e:?}");
     }
+    virtuals::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     pub fn detour_status() -> Vec<(&'static str, bool)> {
-        super::animal_detours::status()
+        let mut status = super::animal_detours::status();
+        status.extend(super::virtuals::detour_status());
+        status
     }
 
     pub(crate) use super::animal_detours::test_real as real;

@@ -51,6 +51,7 @@ mod inventory;
 mod movement;
 pub(crate) mod sites;
 mod viewing;
+mod virtuals;
 pub(crate) use viewing::view_nearby_exhibit;
 
 use crate::ztunit::ZTUnit;
@@ -1823,6 +1824,7 @@ pub fn init() {
     movement::init();
     sites::init();
     viewing::init();
+    virtuals::init();
 }
 
 /// Live-comparison test support for `reimplementation_tests`.
@@ -1949,6 +1951,7 @@ pub(crate) mod live_support {
         status.extend(super::movement::live_support::detour_status());
         status.extend(super::sites::live_support::detour_status());
         status.extend(super::viewing::live_support::detour_status());
+        status.extend(super::virtuals::detour_status());
         status
     }
 

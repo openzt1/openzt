@@ -18,6 +18,7 @@ pub(crate) mod game_queries;
 pub(crate) mod bfbehaviorset;
 pub(crate) mod bfentity;
 pub(crate) mod bfentity_draw;
+pub(crate) mod unit_virtuals;
 pub(crate) mod bfentity_geometry;
 pub(crate) mod bfentity_io;
 pub(crate) mod bfentity_leaves;

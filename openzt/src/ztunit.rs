@@ -20,6 +20,7 @@ mod movement;
 mod satisfiers;
 mod messages;
 mod shows;
+pub(crate) mod virtuals;
 
 use std::ffi::c_void;
 
@@ -2016,6 +2017,7 @@ pub fn init() {
     buildings::init();
     shows::init();
     messages::init();
+    virtuals::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]
@@ -2034,6 +2036,7 @@ pub(crate) mod live_support {
         status.extend(super::buildings::status());
         status.extend(super::shows::status());
         status.extend(super::messages::status());
+        status.extend(super::virtuals::detour_status());
         status
     }
 

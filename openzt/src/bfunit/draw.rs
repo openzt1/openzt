@@ -58,11 +58,11 @@ const AI_SHOW_CALLS: u32 = 0x108;
 const AI_SHOW_ANIM: u32 = 0x114;
 const AI_SHOW_GOAL: u32 = 0x118;
 
-const AI_MGR_RVA: u32 = 0x0023_8098;
-const LINE_HEIGHT_RVA: u32 = 0x0023_6170;
+pub(crate) const AI_MGR_RVA: u32 = 0x0023_8098;
+pub(crate) const LINE_HEIGHT_RVA: u32 = 0x0023_6170;
 /// The global `std::string` each overlay line's text goes through, and the `sprintf` buffer.
 const TEXT_STRING_RVA: u32 = 0x0024_8770;
-const TEXT_BUFFER_RVA: u32 = 0x0025_43b8;
+pub(crate) const TEXT_BUFFER_RVA: u32 = 0x0025_43b8;
 /// The class-tag string object `drawAIInfo` asks the type to be castable to.
 const TYPE_TAG_RVA: u32 = 0x0023_86b0;
 /// The goal mode names: `""`, `"random"`, `"special"`.
@@ -90,7 +90,7 @@ fn word(address: u32) -> u32 {
 }
 
 /// Draws the C string at `text` in white.
-unsafe fn draw_line(canvas: u32, text: u32, x: i32, y: i32) {
+pub(crate) unsafe fn draw_line(canvas: u32, text: u32, x: i32, y: i32) {
     let white = 0x00ff_ffffu32;
     unsafe { STRING.original()(canvas as *const u32, text, &raw const white, x, y) };
 }
