@@ -8,7 +8,8 @@
 
 `--record` runs one side (`port`, or `vanilla`) twice, the second time with the run recorder
 (`reimplementation_tests/run_recorder.rs`) over every function in `private/resources/call_graph.tsv` that is not
-detoured, checks the two traces are the same and writes `target/sim/executed.tsv`.
+detoured, checks the two traces are the same and writes `target/sim/executed_<zoo>_<side>.tsv`, then merges every such
+file into `target/sim/executed.tsv`. A port run leaves out every function behind a port's detour.
 
 Each side is `vanilla` (every port switched off) or `port`. Traces go to `target/sim/<n>_<side>/`. On a divergence
 both sides are rerun dumping the first differing tick, and the differing bytes are listed with the vanilla function
@@ -136,13 +137,37 @@ def compare_dumps(a, b, tick, limit=6):
             print(f"    B {writer_at(b, tick, first, starts, rows)}")
 
 
-def save_record(folder):
-    """Copies a recorded run's `executed.tsv` to `target/sim/` and prints what it holds."""
-    executed = ROOT / "target" / "sim" / "executed.tsv"
-    shutil.copyfile(folder / "executed.tsv", executed)
-    rows = [line.split("\t") for line in executed.read_text().splitlines()[1:]]
+def merge_records(sim):
+    """Rebuilds `executed.tsv` from every `executed_<zoo>_<side>.tsv`, one column per run: the first tick that entered
+    the function, `load` if only the zoo load did, `-` if neither did."""
+    runs, names = {}, {}
+    for path in sorted([*sim.glob("executed_*_port.tsv"), *sim.glob("executed_*_vanilla.tsv")]):
+        run_name = path.stem.removeprefix("executed_")
+        runs[run_name] = {}
+        for line in path.read_text().splitlines()[1:]:
+            address, name, _, tick = line.split("\t")
+            names[address] = name
+            runs[run_name][address] = "load" if tick == "-" else tick
+    # Older records keep the names Ghidra had then.
+    if CALL_GRAPH.exists():
+        for line in CALL_GRAPH.read_text(encoding="utf-8").splitlines()[1:]:
+            columns = line.split("\t")
+            if columns[0] in names:
+                names[columns[0]] = columns[-1]
+    lines = ["\t".join(["address", "name", *runs])]
+    lines += ["\t".join([a, names[a], *(run.get(a, "-") for run in runs.values())]) for a in sorted(names)]
+    (sim / "executed.tsv").write_text("\n".join(lines) + "\n")
+
+
+def save_record(folder, side, zoo):
+    """Keeps a recorded run's `executed.tsv` as `target/sim/executed_<zoo>_<side>.tsv` and merges the runs."""
+    sim = ROOT / "target" / "sim"
+    record = sim / f"executed_{Path(zoo).stem.replace(' ', '_') if zoo else 'default'}_{side}.tsv"
+    shutil.copyfile(folder / "executed.tsv", record)
+    rows = [line.split("\t") for line in record.read_text().splitlines()[1:]]
     ticks = sum(1 for row in rows if row[3] != "-")
-    print(f"{executed}: {len(rows)} functions entered, {ticks} during ticks, {len(rows) - ticks} only during the load")
+    print(f"{record}: {len(rows)} functions entered, {ticks} during ticks, {len(rows) - ticks} only during the load")
+    merge_records(sim)
 
 
 def vtable_names():
@@ -240,7 +265,7 @@ def main():
     a, rows_a = run(args.a, f"a_{args.a}", args, mask=masks[args.a])
     b, rows_b = run(args.b, f"b_{args.b}", args, mask=masks[args.b], record=record)
     if record:
-        save_record(b)
+        save_record(b, args.b, args.zoo)
     shared = sorted(rows_a.keys() & rows_b.keys())
     bad = [t for t in shared if rows_a[t] != rows_b[t]]
     rng_bad = [t for t in shared if rows_a[t][0] != rows_b[t][0]]

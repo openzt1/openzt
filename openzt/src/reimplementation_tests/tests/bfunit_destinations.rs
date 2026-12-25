@@ -1,11 +1,14 @@
 //! `BFUnit` live comparison of destinations, path requests, facing and `teleport` against the real bodies, on twin
 //! animals over live tiles (production file `openzt/src/bfunit/destinations.rs`).
 
+use std::mem::{offset_of, size_of};
+
 use openzt_detour::generated::bfentity::GET_TILE as BFENTITY_GET_TILE;
 
 use super::bfunit_lifecycle::{attach_move_object, move_object_state};
 use super::real_unit::{flush_path_failure_cache, owned_ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
 use crate::bfbehaviorset::live_support::bind as bind_behavior_set;
+use crate::bfgoal::BFCogGoal;
 use crate::bfunit::{bfunit_offsets, live_support::real_destinations as real, BFUnit, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH};
 use crate::globals::globals;
 use crate::reimplementation_tests::harness::finish_test;
@@ -25,15 +28,29 @@ fn position(unit: u32) -> [i32; 3] {
     get_from_memory(unit + POSITION)
 }
 
-/// The cog goal's words, with heap pointers reduced to whether they are set.
-fn cog_goal(unit: u32) -> Vec<u32> {
-    (bfunit_offsets::COG_GOAL..bfunit_offsets::MOVE_MODE)
+/// The cog goal as two twins can be compared on it: the target name's contents and capacity, then the other words
+/// without the owner, the goal allocations reduced to whether they are set and the padding after the done flags
+/// dropped. Heap addresses have no fixed range, so no word is judged a pointer by its value.
+pub(super) fn cog_goal(unit: u32) -> (Vec<u8>, u32, Vec<u32>) {
+    let base = unit + bfunit_offsets::COG_GOAL;
+    let name = offset_of!(BFCogGoal, target_name) as u32;
+    let goals = [offset_of!(BFCogGoal, goal) as u32, offset_of!(BFCogGoal, sub_goal) as u32];
+    let [begin, _, capacity_end]: [u32; 3] = get_from_memory(base + name);
+    let words = (0..size_of::<BFCogGoal>() as u32)
         .step_by(4)
-        .filter(|&offset| offset != bfunit_offsets::COG_GOAL_OWNER)
-        .map(|offset| get_from_memory::<u32>(unit + offset))
-        // Heap pointers can lie above 2 GiB; the top 64 KiB is left alone so that `-1` and its neighbours compare.
-        .map(|word| if word > 0x0100_0000 && word < 0xFFFF_0000 { 1 } else { word })
-        .collect()
+        .filter(|&offset| !(name..name + 12).contains(&offset) && offset != offset_of!(BFCogGoal, owner) as u32)
+        .map(|offset| {
+            let word: u32 = get_from_memory(base + offset);
+            if goals.contains(&offset) {
+                u32::from(word != 0)
+            } else if offset == offset_of!(BFCogGoal, done) as u32 {
+                word & 0xffff
+            } else {
+                word
+            }
+        })
+        .collect();
+    (object_bytes(base + name), capacity_end - begin, words)
 }
 
 fn compare<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: &str, real_value: T, port_value: T) {

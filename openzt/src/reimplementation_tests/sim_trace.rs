@@ -171,6 +171,10 @@ pub(super) fn install_remaining_ports() {
     crate::ztresearch::init();
     crate::ztmegatilemgr::init();
     crate::ztawardmgr::init();
+    // Only this one: the rest of `ztmapview::init` is already installed for the battery.
+    if let Err(error) = unsafe { crate::ztmapview::zoo_ztmapview::init_detours() } {
+        tracing::error!("Failed to initialise zoo_ztmapview detours: {error}");
+    }
 }
 
 fn number(name: &str, default: u32) -> u32 {

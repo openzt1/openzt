@@ -7,7 +7,8 @@ use openzt_detour::generated::{
     bfunit::UPDATE_POSITION,
 };
 
-use super::real_unit::{flush_path_failure_cache, owned_ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
+use super::bfunit_destinations::cog_goal;
+use super::real_unit::{flush_path_failure_cache,owned_ambient_state, build_unit, destroy_unit, live_animal_types, place_at, sample_tiles, with_rand_seed};
 use crate::ztunit::{live_support::real as real_unit, ZTUnit};
 use crate::bfbehaviorset::live_support::bind as bind_behavior_set;
 use crate::bfunit::{bfunit_offsets, live_support::move_offsets, live_support::real_destinations, live_support::real_tick as real, BFUnit, MOVE_MODE_3D_PATH, MOVE_MODE_FREE, MOVE_MODE_PATH};
@@ -36,22 +37,10 @@ fn tile_pointers(count: usize) -> Vec<((u32, u32), u32)> {
     sample_tiles(count).into_iter().map(|tile| (tile, world.get_tile_ptr(tile.0, tile.1))).collect()
 }
 
-/// The cog goal's words, with heap pointers reduced to whether they are set.
-fn cog_goal(unit: u32) -> Vec<u32> {
-    (bfunit_offsets::COG_GOAL..bfunit_offsets::MOVE_MODE)
-        .step_by(4)
-        .filter(|&offset| offset != bfunit_offsets::COG_GOAL_OWNER)
-        .map(|offset| get_from_memory::<u32>(unit + offset))
-        // The game's heap starts around 8 MiB (above the 6.5 MiB image) and can reach above 2 GiB; the top 64 KiB is
-        // left alone so that `-1` and its neighbours compare.
-        .map(|word| if word > 0x0080_0000 && word < 0xFFFF_0000 { 1 } else { word })
-        .collect()
-}
-
 /// Everything a tick method can change on a unit that two twins can be compared on.
 #[derive(Debug, PartialEq)]
 struct State {
-    cog_goal: Vec<u32>,
+    cog_goal: (Vec<u8>, u32, Vec<u32>),
     path: Vec<[i32; 3]>,
     destination: [i32; 3],
     position: [i32; 3],
