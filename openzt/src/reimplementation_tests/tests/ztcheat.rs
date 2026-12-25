@@ -9,13 +9,13 @@
 //! - `ZTCHEAT_CHEATS_LIVE`: `renameExhibit`, `startOfGame` and `permanentflyingobject` in a loaded zoo.
 //! - `ZTCHEAT_ENTITY_WALKS_LIVE`: `pooRock` and the two recolouring helpers over fake entities of live types.
 
-use std::{fmt::Debug, sync::Mutex};
+use std::{ffi::c_void, fmt::Debug, sync::Mutex};
 
 use openzt_detour::{
     generated::{
         poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
         standalone::{
-            COLLOSEUM, GEORGE_W, HITCHCOCK, POO_ROCK, SET_AVAIL, SET_EFFECT_DISCOUNT, SET_ENTITY_CHARACTERISTIC,
+            ASSIGN_IF_POSITIVE, COLLOSEUM, GEORGE_W, HITCHCOCK, POO_ROCK, SET_AVAIL, SET_EFFECT_DISCOUNT, SET_ENTITY_CHARACTERISTIC,
             SET_FAMILY_CHARACTERISTIC, SET_FOOD_CHARACTERISTIC, SET_GENUS_CHARACTERISTIC, SET_TRICK_AVAILABLE,
         },
         ztcheat::{ENTITY_REMOVED, LOAD, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
@@ -1024,4 +1024,30 @@ pub(crate) fn run_ztcheat_stage14_live_test(failure_log: &mut Option<std::fs::Fi
     }
 
     finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTCHEAT_ASSIGN_IF_POSITIVE_LIVE`: compares `standalone::ASSIGN_IF_POSITIVE` (`0x0060875c`) across `.vanilla()`,
+/// `ztcheat::assign_if_positive` and `.hooked()` on fake entities with empty, single-byte and 4-byte colour vectors
+/// over in-bounds, boundary and out-of-bounds indices.
+pub(crate) fn run_ztcheat_assign_if_positive_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    for len in [0usize, 1, 4] {
+        for &(index, colour) in &[(0i32, 0x0au8), (1, 0x0b), (3, 0x0c), (4, 0x0d), (100, 0x0e)] {
+            compare_poles(&mut failures, &format!("assignIfPositive(len={len}, index={index}, colour={colour})"), |pole| {
+                let mut buf = vec![0x55u8; len.max(1)];
+                let begin = buf.as_mut_ptr() as u32;
+                let end = begin + len as u32;
+                let mut entity = FakeObject::<class::ZtGuest>::new();
+                entity.write(0xfc, begin);
+                entity.write(0x100, end);
+                match pole {
+                    Pole::Vanilla => unsafe { ASSIGN_IF_POSITIVE.vanilla()(entity.addr() as *const c_void, index, colour) },
+                    Pole::Port => ztcheat::assign_if_positive(entity.addr(), index, colour),
+                    Pole::Hooked => unsafe { ASSIGN_IF_POSITIVE.hooked()(entity.addr() as *const c_void, index, colour) },
+                }
+                buf
+            });
+        }
+    }
+    finish_test("ZTCHEAT_ASSIGN_IF_POSITIVE_LIVE", failures, failure_log)
 }

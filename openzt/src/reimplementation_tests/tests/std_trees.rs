@@ -1874,3 +1874,203 @@ pub(crate) fn run_std_trees_string_word_map_insert_hint_live_test(failure_log: &
 
     finish_test("STD_TREES_STRING_WORD_MAP_INSERT_HINT_LIVE", failures, failure_log)
 }
+
+/// `STD_TREES_STRING_SET_INSERT_LIVE`: compares `msvc_std::set<string>::insert_0x607ab7` (`0x00607ab7`) across
+/// `.vanilla()` (with `std_trees` and `std_containers` detours off), the Rust port and `.hooked()`, exercising
+/// empty-tree, ascending, descending, duplicate, empty-string and >128-byte-string insertions.
+pub(crate) fn run_std_trees_string_set_insert_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let long_key = "s".repeat(150);
+    let keys: Vec<&str> = vec![
+        "mango",
+        "apple",
+        "zebra",
+        "cherry",
+        "mango",
+        "banana",
+        "",
+        "",
+        long_key.as_str(),
+        long_key.as_str(),
+        "date",
+        "apple",
+        "fig",
+    ];
+
+    let run_pole = |pole: Pole| -> Result<(Vec<(Vec<u8>, bool)>, Vec<Vec<u8>>), String> {
+        let mut container_storage = Box::new([0u32; 3]);
+        let container = container_storage.as_mut_ptr() as u32;
+        let head = allocate(crate::vanilla_rbtree::STRING_SET_NODE_SIZE);
+        save_to_memory(head, 0u8);
+        save_to_memory(head + 4, 0u32);
+        save_to_memory(head + 8, head);
+        save_to_memory(head + 0xc, head);
+        save_to_memory(container, head);
+        save_to_memory(container + 4, 0u32);
+        save_to_memory(container + 8, 0u32);
+
+        let mut results = Vec::new();
+        for &key in &keys {
+            let key_str = crate::vanilla_string::VanillaString::new(key);
+            let words = key_str.words();
+            let mut out = [0u32; 2];
+            let ret = match pole {
+                Pole::Vanilla => with_ports_off(&["std_trees", "std_containers"], || unsafe {
+                    std_trees::STRING_SET_INSERT.vanilla()(container as *const c_void, out.as_mut_ptr(), words.as_ptr() as *const u8) as u32
+                }),
+                Pole::Port => std_trees::string_set_insert(container, out.as_mut_ptr() as u32, words.as_ptr() as u32),
+                Pole::Hooked => unsafe {
+                    std_trees::STRING_SET_INSERT.hooked()(container as *const c_void, out.as_mut_ptr(), words.as_ptr() as *const u8) as u32
+                },
+            };
+            if ret != out.as_mut_ptr() as u32 {
+                return Err(format!("{pole:?} key={key:?}: ret {ret:#x} != out {:#x}", out.as_mut_ptr() as u32));
+            }
+            let node = out[0];
+            let inserted = (out[1] & 0xff) != 0;
+            let stored = crate::vanilla_string::object_bytes(node + 0x10);
+            results.push((stored, inserted));
+        }
+
+        crate::vanilla_rbtree::rb_validate(container)?;
+        let final_keys: Vec<Vec<u8>> = walk_nodes(head).map(|node| crate::vanilla_string::object_bytes(node + 0x10)).collect();
+        crate::vanilla_rbtree::rb_string_set_clear(container);
+        rb_tree_destroy(container, crate::vanilla_rbtree::STRING_SET_NODE_SIZE);
+        Ok((results, final_keys))
+    };
+
+    match (run_pole(Pole::Vanilla), run_pole(Pole::Port), run_pole(Pole::Hooked)) {
+        (Ok(van), Ok(port), Ok(hooked)) => {
+            if port != van {
+                failures.push(format!("port != vanilla: {port:?} vs {van:?}"));
+            }
+            if hooked != van {
+                failures.push(format!("hooked != vanilla: {hooked:?} vs {van:?}"));
+            }
+        }
+        (a, b, c) => {
+            for (name, res) in [("vanilla", a), ("port", b), ("hooked", c)] {
+                if let Err(err) = res {
+                    failures.push(format!("{name}: {err}"));
+                }
+            }
+        }
+    }
+
+    finish_test("STD_TREES_STRING_SET_INSERT_LIVE", failures, failure_log)
+}
+
+/// `STD_TREES_PTR_SET_INSERT_LIVE`: compares `msvc_std::set<ptr>::insert_0x5b355e` (`0x005b355e`) across `.vanilla()`
+/// (with `std_trees` detours off), the Rust port and `.hooked()`, checking return value, `inserted` flag, stored key,
+/// tree validity and final sorted keys across ascending, descending and pseudo-random sequences with duplicates.
+pub(crate) fn run_std_trees_ptr_set_insert_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let mut state = 0x9e37_79b9u32;
+    let mut keys: Vec<u32> = (1..=16).map(|i| 0x1000 + i * 0x10).collect();
+    keys.extend((1..=16).rev().map(|i| 0x2000 + i * 0x10));
+    for _ in 0..80 {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        keys.push(0x1000 + ((state >> 16) % 32) * 0x10);
+    }
+
+    let run_pole = |pole: Pole| -> Result<(Vec<(u32, bool)>, Vec<u32>), String> {
+        let mut container_storage = Box::new([0u32; 3]);
+        let container = container_storage.as_mut_ptr() as u32;
+        let head = allocate(TREE20_NODE_SIZE);
+        save_to_memory(head, 0u8);
+        save_to_memory(head + 4, 0u32);
+        save_to_memory(head + 8, head);
+        save_to_memory(head + 0xc, head);
+        save_to_memory(container, head);
+        save_to_memory(container + 4, 0u32);
+        save_to_memory(container + 8, 0u32);
+
+        let mut results = Vec::new();
+        for &key in &keys {
+            let mut out = [0u32; 2];
+            let ret = match pole {
+                Pole::Vanilla => with_ports_off(&["std_trees"], || unsafe {
+                    openzt_detour::generated::msvc_std_setptr::INSERT_0X5B355E.vanilla()(
+                        container as *const u32,
+                        out.as_mut_ptr() as *const i8,
+                        &key,
+                    ) as u32
+                }),
+                Pole::Port => std_trees::ptr_set_insert(container, out.as_mut_ptr() as u32, key),
+                Pole::Hooked => unsafe {
+                    openzt_detour::generated::msvc_std_setptr::INSERT_0X5B355E.hooked()(
+                        container as *const u32,
+                        out.as_mut_ptr() as *const i8,
+                        &key,
+                    ) as u32
+                },
+            };
+            if ret != out.as_mut_ptr() as u32 {
+                return Err(format!("{pole:?} key={key:#x}: ret {ret:#x} != out {:#x}", out.as_mut_ptr() as u32));
+            }
+            let node = out[0];
+            let inserted = (out[1] & 0xff) != 0;
+            let stored: u32 = get_from_memory(node + 0x10);
+            results.push((stored, inserted));
+        }
+
+        crate::vanilla_rbtree::rb_validate(container)?;
+        let final_keys: Vec<u32> = walk_nodes(head).map(|node| get_from_memory::<u32>(node + 0x10)).collect();
+        rb_tree_destroy(container, TREE20_NODE_SIZE);
+        Ok((results, final_keys))
+    };
+
+    match (run_pole(Pole::Vanilla), run_pole(Pole::Port), run_pole(Pole::Hooked)) {
+        (Ok(van), Ok(port), Ok(hooked)) => {
+            if port != van {
+                failures.push(format!("port != vanilla: {port:?} vs {van:?}"));
+            }
+            if hooked != van {
+                failures.push(format!("hooked != vanilla: {hooked:?} vs {van:?}"));
+            }
+        }
+        (a, b, c) => {
+            for (name, res) in [("vanilla", a), ("port", b), ("hooked", c)] {
+                if let Err(err) = res {
+                    failures.push(format!("{name}: {err}"));
+                }
+            }
+        }
+    }
+
+    finish_test("STD_TREES_PTR_SET_INSERT_LIVE", failures, failure_log)
+}
+
+/// `STD_TREES_ITERATOR_HELPERS_LIVE`: compares `msvc_std_tree::ITERATOR_ASSIGN` (`0x00401000`),
+/// `msvc_std_tree::ITERATOR_DEREF` (`0x004017d8`) and `msvc_std_listuint::BEGIN` (`0x00404a67`) across `.vanilla()`,
+/// the Rust port and `.hooked()`, verifying both `*out` and that `EAX == out`.
+pub(crate) fn run_std_trees_iterator_helpers_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let head = [0x1111_2222u32, 0x3333_4444, 0x5555_6666, 0x7777_8888];
+    let container = [head.as_ptr() as u32, 3u32, 0u32];
+
+    for (label, which) in [("iterator_assign", 0u8), ("iterator_deref", 1u8), ("tree_begin", 2u8)] {
+        let mut results = Vec::new();
+        for pole in [Pole::Vanilla, Pole::Port, Pole::Hooked] {
+            let mut out = 0xdead_beefu32;
+            let ret = match (which, pole) {
+                (0, Pole::Vanilla) => unsafe { std_trees::TREE_ITERATOR_ASSIGN.vanilla()(container.as_ptr(), &raw mut out) as u32 },
+                (0, Pole::Port) => std_trees::tree_iterator_assign(container.as_ptr() as u32, &raw mut out as u32),
+                (0, Pole::Hooked) => unsafe { std_trees::TREE_ITERATOR_ASSIGN.hooked()(container.as_ptr(), &raw mut out) as u32 },
+                (1, Pole::Vanilla) => unsafe { std_trees::TREE_ITERATOR_DEREF.vanilla()(container.as_ptr(), &raw mut out) as u32 },
+                (1, Pole::Port) => std_trees::tree_iterator_deref(container.as_ptr() as u32, &raw mut out as u32),
+                (1, Pole::Hooked) => unsafe { std_trees::TREE_ITERATOR_DEREF.hooked()(container.as_ptr(), &raw mut out) as u32 },
+                (2, Pole::Vanilla) => unsafe { std_trees::TREE_BEGIN.vanilla()(container.as_ptr() as *const c_void, &raw mut out) as u32 },
+                (2, Pole::Port) => std_trees::tree_begin(container.as_ptr() as u32, &raw mut out as u32),
+                (2, Pole::Hooked) => unsafe { std_trees::TREE_BEGIN.hooked()(container.as_ptr() as *const c_void, &raw mut out) as u32 },
+                _ => unreachable!(),
+            };
+            results.push((ret == &raw mut out as u32, out));
+        }
+        if results[0] != results[1] || results[0] != results[2] || !results[0].0 {
+            failures.push(format!("{label}: mismatch {results:x?}"));
+        }
+    }
+
+    finish_test("STD_TREES_ITERATOR_HELPERS_LIVE", failures, failure_log)
+}

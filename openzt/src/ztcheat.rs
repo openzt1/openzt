@@ -1,9 +1,14 @@
 //! `ZTCheat`, vanilla's hidden cheats: names typed for an exhibit, the Halloween changes at the start of a game, the
 //! sounds a cheat plays, and the set of names (`std::set<std::string>`) a saved game keeps.
 
+use std::ffi::c_void;
+
 use openzt_detour::{
     generated::{
-        standalone::{COLLOSEUM, DEALLOCATE, FLYINGOBJECT, GEORGE_W, HITCHCOCK, OPERATOR_NEW, PERMANENTFLYINGOBJECT, POO_ROCK, WRITE_BYTES_TO_FILE},
+        standalone::{
+            ASSIGN_IF_POSITIVE, COLLOSEUM, DEALLOCATE, FLYINGOBJECT, GEORGE_W, HITCHCOCK, OPERATOR_NEW, PERMANENTFLYINGOBJECT, POO_ROCK,
+            WRITE_BYTES_TO_FILE,
+        },
         ztcheat::{ENTITY_REMOVED, GUEST_ENTERS, LOAD, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
         ztmapview::{PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY as MAPVIEW_REMOVE_ENTITY},
     },
@@ -129,6 +134,14 @@ fn colour_count(entity: u32) -> i32 {
 
 fn set_colour(entity: u32, index: u32, colour: u8) {
     save_to_memory(get_from_memory::<u32>(entity + COLOURS_BEGIN) + index, colour);
+}
+
+/// `assignIfPositive` (`0x0060875c`): sets `entity`'s colour replacement at `index` to `colour` when
+/// `index < colour_count(entity)` (signed comparison matching vanilla `CMP EAX, EDX; JGE`).
+pub(crate) fn assign_if_positive(entity: u32, index: i32, colour: u8) {
+    if index < colour_count(entity) {
+        save_to_memory(get_from_memory::<u32>(entity + COLOURS_BEGIN).wrapping_add(index as u32), colour);
+    }
 }
 
 /// `setAllGuestColors` (`0x0060739a`): the first two colours of every guest; a guest with `+0x320` set takes
@@ -555,6 +568,11 @@ mod detours {
     #[detour(HITCHCOCK)]
     unsafe extern "stdcall" fn hitchcock_detour() {
         hitchcock();
+    }
+
+    #[detour(ASSIGN_IF_POSITIVE)]
+    unsafe extern "thiscall" fn assign_if_positive_detour(this: *const c_void, index: i32, colour: u8) {
+        assign_if_positive(this as u32, index, colour);
     }
 }
 

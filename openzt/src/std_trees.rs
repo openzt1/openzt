@@ -43,6 +43,7 @@ use openzt_detour::generated::{
         OPERATOR_ASSIGN as SUITABILITY_MAP_ASSIGN, OPERATOR_INDEX as SUITABILITY_MAP_INDEX, TREE as SUITABILITY_MAP_CTOR,
         TREE_DTOR as SUITABILITY_MAP_DTOR,
     },
+    msvc_std_setptr::INSERT_0X5B355E as SET_PTR_INSERT,
     msvc_std_tree20::{CLEAR_1 as TREE20_CLEAR, DESTROY as TREE20_DESTROY},
     msvc_std_tree32::{TREE32_DEFAULT_0X4B3805 as TREE32_DEFAULT_CTOR, TREE32_FLAG as TREE32_CTOR},
     msvc_std_tree36::{CLEAR as TREE36_CLEAR, OPERATOR_INDEX as TREE36_INDEX},
@@ -62,8 +63,8 @@ use crate::{
     vanilla_pool,
     vanilla_rbtree::{
         rb_increment, rb_int_map_find_or_insert, rb_int_map_insert, rb_int_map_insert_words, rb_map_copy_tree, rb_map_insert_words,
-        rb_string_map_find, rb_string_map_find_or_insert_with, rb_string_map_lower_bound, rb_tree_clear, rb_tree_destroy, MAP_NODE_SIZE,
-        SET_NODE_SIZE, STRING_MAP_NODE_SIZE, STRING_MAP_VALUE,
+        rb_set_insert_by, rb_string_map_find, rb_string_map_find_or_insert_with, rb_string_map_lower_bound, rb_tree_clear, rb_tree_destroy,
+        MAP_NODE_SIZE, SET_NODE_SIZE, STRING_MAP_NODE_SIZE, STRING_MAP_VALUE, STRING_SET_NODE_SIZE,
     },
     vanilla_string,
 };
@@ -95,6 +96,26 @@ pub(crate) const STRING_MAP_LOWER_BOUND: FunctionDef<unsafe extern "thiscall" fn
 pub(crate) const STRING_WORD_MAP_INSERT_HINT: FunctionDef<
     unsafe extern "thiscall" fn(*const c_void, *mut u32, *const i8, *const u8) -> *mut u32,
 > = FunctionDef::new(0x0045_27c8);
+
+/// `set<string>::insert(key)` (`0x00607ab7`). Writes `{node, inserted_byte}` into `out` and returns `out` in `EAX`,
+/// which the `void` `generated.rs` entry does not say.
+pub(crate) const STRING_SET_INSERT: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *mut u32, *const u8) -> *mut u32> =
+    FunctionDef::new(0x0060_7ab7);
+
+/// `tree::end()` / `list::end()` / `iterator_assign` (`0x00401000`): copies `*this` into `*out` and returns `out` in
+/// `EAX`, which callers dereference and the `void` `generated.rs` entry does not say.
+pub(crate) const TREE_ITERATOR_ASSIGN: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32) -> *mut u32> =
+    FunctionDef::new(0x0040_1000);
+
+/// `list::begin()` / `iterator_deref` (`0x004017d8`): copies `**this` into `*out` and returns `out` in `EAX`, which
+/// callers dereference and the `void` `generated.rs` entry does not say.
+pub(crate) const TREE_ITERATOR_DEREF: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32) -> *mut u32> =
+    FunctionDef::new(0x0040_17d8);
+
+/// `tree::begin()` (`0x00404a67`, named `msvc_std_listuint::BEGIN` in `generated.rs`): copies `*(*this + 8)`
+/// (`head->left`) into `*out` and returns `out` in `EAX`, which callers dereference and the `void` `generated.rs`
+/// entry does not say.
+pub(crate) const TREE_BEGIN: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *mut u32) -> *mut u32> = FunctionDef::new(0x0040_4a67);
 
 /// `map<string, T>::find(key)` at `0x00401b9f`: returns the matching node address, or `head` when absent.
 pub(crate) fn string_map_find(container: u32, key_string: u32) -> u32 {
@@ -150,6 +171,55 @@ pub(crate) fn string_word_map_insert(container: u32, out: u32, pair: u32) -> u32
 /// address for `pair`'s key.
 pub(crate) fn string_word_map_insert_hint(container: u32, pair: u32) -> u32 {
     string_word_map_find_or_insert(container, pair).0
+}
+
+/// `set<string>::insert(key)` (`0x00607ab7`, covering `0x006085ce`): inserts a copy of the `std::string` at
+/// `key_string` into the `0x1c`-byte-node set at `container` if absent, writes `{node, inserted_byte}` into `out`,
+/// and returns `out`.
+pub(crate) fn string_set_insert(container: u32, out: u32, key_string: u32) -> u32 {
+    let begin: u32 = get_from_memory(key_string);
+    let end: u32 = get_from_memory(key_string + 4);
+    let bytes: &[u8] = if begin == 0 || end <= begin {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(begin as *const u8, (end - begin) as usize) }
+    };
+    let (node, inserted) = rb_string_map_find_or_insert_with(container, bytes, STRING_SET_NODE_SIZE, |node| {
+        vanilla_string::construct_copy(node + 0x10, key_string);
+    });
+    save_to_memory(out, node);
+    save_to_memory(out + 4, u8::from(inserted));
+    out
+}
+
+/// `set<ptr>::insert(key)` (`0x005b355e`, covering `0x00404f5f`): inserts `key` into the 20-byte-node set at
+/// `container` if absent, writes `{node, inserted_byte}` into `out`, and returns `out`.
+pub(crate) fn ptr_set_insert(container: u32, out: u32, key: u32) -> u32 {
+    let (node, inserted) = rb_set_insert_by(container, key, &|a, b| a < b);
+    save_to_memory(out, node);
+    save_to_memory(out + 4, u8::from(inserted));
+    out
+}
+
+/// `0x00401000` (`msvc_std_tree::ITERATOR_ASSIGN`): copies `*this` into `*out` and returns `out`.
+pub(crate) fn tree_iterator_assign(this: u32, out: u32) -> u32 {
+    save_to_memory(out, get_from_memory::<u32>(this));
+    out
+}
+
+/// `0x004017d8` (`msvc_std_tree::ITERATOR_DEREF`): copies `**this` into `*out` and returns `out`.
+pub(crate) fn tree_iterator_deref(this: u32, out: u32) -> u32 {
+    let head: u32 = get_from_memory(this);
+    save_to_memory(out, get_from_memory::<u32>(head));
+    out
+}
+
+/// `0x00404a67` (`msvc_std_listuint::BEGIN`, really `tree::begin()`): copies `*(*this + 8)` into `*out` and returns
+/// `out`.
+pub(crate) fn tree_begin(this: u32, out: u32) -> u32 {
+    let head: u32 = get_from_memory(this);
+    save_to_memory(out, get_from_memory::<u32>(head + 8));
+    out
 }
 
 /// `std::distance(first, last, n)` over red-black tree iterators (`0x004018f7`, thunk `0x0042790d`): adds the number
@@ -313,6 +383,31 @@ mod detours {
     ) -> *mut u32 {
         save_to_memory(result as u32, string_word_map_insert_hint(this as u32, pair as u32));
         result
+    }
+
+    #[detour(STRING_SET_INSERT)]
+    unsafe extern "thiscall" fn string_set_insert_detour(this: *const c_void, out: *mut u32, key: *const u8) -> *mut u32 {
+        string_set_insert(this as u32, out as u32, key as u32) as *mut u32
+    }
+
+    #[detour(SET_PTR_INSERT)]
+    unsafe extern "thiscall" fn set_ptr_insert_detour(this: *const u32, out: *const i8, key: *const u32) -> *const i8 {
+        ptr_set_insert(this as u32, out as u32, get_from_memory(key as u32)) as *const i8
+    }
+
+    #[detour(TREE_ITERATOR_ASSIGN)]
+    unsafe extern "thiscall" fn tree_iterator_assign_detour(this: *const u32, out: *mut u32) -> *mut u32 {
+        tree_iterator_assign(this as u32, out as u32) as *mut u32
+    }
+
+    #[detour(TREE_ITERATOR_DEREF)]
+    unsafe extern "thiscall" fn tree_iterator_deref_detour(this: *const u32, out: *mut u32) -> *mut u32 {
+        tree_iterator_deref(this as u32, out as u32) as *mut u32
+    }
+
+    #[detour(TREE_BEGIN)]
+    unsafe extern "thiscall" fn tree_begin_detour(this: *const c_void, out: *mut u32) -> *mut u32 {
+        tree_begin(this as u32, out as u32) as *mut u32
     }
 
     #[detour(DISTANCE_TREE_ITER_0X4018F7)]

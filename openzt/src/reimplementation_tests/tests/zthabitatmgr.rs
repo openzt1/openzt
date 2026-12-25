@@ -12905,7 +12905,7 @@ fn compare_tree_shapes(a: u32, a_parent: u32, b: u32, b_parent: u32) -> Result<u
 pub(crate) fn run_neighbor_set_insert_clear_matches_real_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use crate::vanilla_rbtree::{rb_set_insert, rb_tree_clear};
     let test_name = "ZTHABITAT_NEIGHBOR_SET_INSERT_CLEAR_MATCHES_REAL";
-    let vanilla_insert = unsafe { openzt_detour::generated::msvc_std_setptr::INSERT_0X5B355E.original() };
+    let vanilla_insert = unsafe { openzt_detour::generated::msvc_std_setptr::INSERT_0X5B355E.vanilla() };
 
     let mut sequences: Vec<(&str, Vec<u32>)> = Vec::new();
     sequences.push(("ascending", (1..=64).map(|i| 0x1000 + i * 0x10).collect()));
