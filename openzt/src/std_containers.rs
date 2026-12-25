@@ -3,7 +3,7 @@
 //!
 //! - the pool deallocate clone `0x00401a2f` and the string/vector buffer release `0x004012ba`
 //! - `std::string` ([`crate::vanilla_string`]): the range constructors `0x00401a94` / `0x00401cab` / `0x00401da8`, the
-//!   copy constructor `0x0040495e`, the reserving constructors `0x00401d2d` (also vanilla's `vector<byte>(n)`) and
+//!   copy constructor `0x0040495e`, the C-string constructor `0x0040505a`, the reserving constructors `0x00401d2d` (also vanilla's `vector<byte>(n)`) and
 //!   `0x00404cf4`, `erase(first, last)` `0x00404b60`, `assign(first, last)` `0x00404c52` / `0x00406c55`,
 //!   `assign(other)` `0x004ab456` and `append(first, last)` `0x004055f1` / `0x00405c1f` / `0x00405cc0` / `0x00405eff`
 //! - `list<uint>` (`list<T*>`, any list of 12-byte nodes): constructor `0x0040143b`, destructor `0x0040f2f8`, `insert`
@@ -28,7 +28,7 @@ use openzt_detour::generated::{
         ASSIGN_RANGE as STRING_ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F as STRING_APPEND_405C1F, ASSIGN_RANGE_0X406C55 as STRING_ASSIGN_RANGE_406C55,
         BASIC_STRING_0 as STRING_FREE_BUFFER, BASIC_STRING_1 as POOL_FREE, BASIC_STRING_2 as STRING_CTOR_401CAB,
         BASIC_STRING_3 as STRING_CTOR_401DA8, BASIC_STRING_4 as STRING_CTOR_RESERVED, BASIC_STRING_RANGE as STRING_CTOR_RANGE,
-        ERASE_RANGE as STRING_ERASE, RESIZE_0X44F13A as STRING_RESIZE,
+        CONSTRUCT_CSTR_0X40505A as STRING_CTOR_CSTR, ERASE_RANGE as STRING_ERASE, RESIZE_0X44F13A as STRING_RESIZE,
     },
     standalone::{ATOI, ATOL},
     msvc_std_list24::LIST24_CTOR,
@@ -166,6 +166,11 @@ mod detours {
     #[detour(STRING_COPY_CTOR)]
     unsafe extern "thiscall" fn string_copy_ctor_detour(this: *const u32, source: i32) -> *const u32 {
         vanilla_string::construct_copy(this as u32, source as u32) as *const u32
+    }
+
+    #[detour(STRING_CTOR_CSTR)]
+    unsafe extern "thiscall" fn string_ctor_cstr_detour(this: *const c_void, cstr: *const i8, _allocator: u32) -> *const u32 {
+        vanilla_string::construct_cstr(this as u32, cstr as u32) as *const u32
     }
 
     #[detour(STRING_CTOR_BUFFER)]

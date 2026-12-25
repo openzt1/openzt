@@ -23,7 +23,7 @@ use openzt_detour::generated::{
     msvc_std::{FINAL_INSERTION_SORT_0X4112DF, SORT_LOOP_0X49D9C2},
     msvc_std_basic_string::{
         APPEND_RANGE, APPEND_RANGE_0X4055F1, APPEND_RANGE_0X405CC0, ASSIGN_0X4AB456, ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F, ASSIGN_RANGE_0X406C55, BASIC_STRING_2,
-        BASIC_STRING_3, BASIC_STRING_4, BASIC_STRING_RANGE, ERASE_RANGE, RESIZE_0X44F13A,
+        BASIC_STRING_3, BASIC_STRING_4, BASIC_STRING_RANGE, CONSTRUCT_CSTR_0X40505A, ERASE_RANGE, RESIZE_0X44F13A,
     },
     msvc_std_vectorambientanim::{CONSTRUCT_ELEMENT, INSERT_N as AMBIENT_INSERT_N},
     msvc_std_vectorbasic_string::INSERT_0X406DE7,
@@ -324,6 +324,40 @@ pub(crate) fn run_std_strings_fixture_test(failure_log: &mut Option<std::fs::Fil
     if cases == 0 {
         failures.push("fixture ran no cases".to_string());
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `STD_STRINGS_CONSTRUCT_CSTR_LIVE`: compares `msvc_std::basic_string<>::construct_cstr_0x40505a` across
+/// `.vanilla()` (with `std_containers` detours off), the Rust port, and `.hooked()`, checking return value, buffer
+/// address, length, capacity, bytes including NUL, and allocator freelists across small-block and heap sizes.
+pub(crate) fn run_std_strings_construct_cstr_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "STD_STRINGS_CONSTRUCT_CSTR_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let sizes = size_classes();
+    sizes.iter().for_each(|&size| prime(size));
+
+    let lengths: &[usize] = &[0, 1, 7, 8, 9, 15, 16, 17, 31, 63, 126, 127, 128, 129, 200];
+    for &len in lengths {
+        let mut cstr: Vec<u8> = (0..len).map(|i| b'a' + (i % 26) as u8).collect();
+        cstr.push(0);
+        let cstr_ptr = cstr.as_ptr() as *const i8;
+        compare_poles_sizes(&mut failures, &format!("construct_cstr len {len}"), &sizes, |pole| {
+            let mut storage = Box::new([0xdead_beefu32, 0xcafe_babe, 0x1234_5678]);
+            let string = storage.as_mut_ptr() as u32;
+            let returned = match pole {
+                Pole::Vanilla => with_ports_off(&["std_containers"], || unsafe {
+                    CONSTRUCT_CSTR_0X40505A.vanilla()(string as *const c_void, cstr_ptr, 0) as u32
+                }),
+                Pole::Port => vanilla_string::construct_cstr(string, cstr_ptr as u32),
+                Pole::Hooked => unsafe { CONSTRUCT_CSTR_0X40505A.hooked()(string as *const c_void, cstr_ptr, 0) as u32 },
+            };
+            let ret_ok = u32::from(returned == string);
+            let snapshot = [vec![ret_ok], dump_string(string), allocator_dump()].concat();
+            vanilla_string::free_buffer(string);
+            vec![snapshot, allocator_dump()]
+        });
+    }
+
     finish_test(test_name, failures, failure_log)
 }
 

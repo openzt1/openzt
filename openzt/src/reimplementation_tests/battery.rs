@@ -348,6 +348,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "STD_VECTORS_DETOURS_ENABLED", run: tests::std_vectors::run_std_vectors_detours_enabled_test },
             RegisteredTest { name: "STD_VECTORS_FIXTURE", run: tests::std_vectors::run_std_vectors_fixture_test },
             RegisteredTest { name: "STD_STRINGS_FIXTURE", run: tests::std_strings::run_std_strings_fixture_test },
+            RegisteredTest { name: "STD_STRINGS_CONSTRUCT_CSTR_LIVE", run: tests::std_strings::run_std_strings_construct_cstr_live_test },
             RegisteredTest { name: "STD_STRINGS_RESIZE_LIVE", run: tests::std_strings::run_std_strings_resize_live_test },
             RegisteredTest { name: "CRT_ATOL_ATOI_LIVE", run: tests::std_strings::run_crt_atol_atoi_live_test },
             RegisteredTest { name: "STD_STRING_VECTORS_FIXTURE", run: tests::std_strings::run_std_string_vectors_fixture_test },

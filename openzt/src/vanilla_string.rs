@@ -65,6 +65,17 @@ pub(crate) fn construct_copy(string: u32, source: u32) -> u32 {
     string
 }
 
+/// Constructs the string at `string` from a NUL-terminated C string at `cstr` (`0x0040505a`). Returns `string`.
+pub(crate) fn construct_cstr(string: u32, cstr: u32) -> u32 {
+    save_to_memory(string, [0u32; 3]);
+    let mut len = 0u32;
+    while get_from_memory::<u8>(cstr.wrapping_add(len)) != 0 {
+        len = len.wrapping_add(1);
+    }
+    construct_range(string, cstr, cstr.wrapping_add(len));
+    string
+}
+
 /// `erase(first, last)` (`0x00404b60`): moves the tail and its terminator down to `first`. Returns `first`.
 pub(crate) fn erase_range(string: u32, first: u32, last: u32) -> u32 {
     if first != last {
