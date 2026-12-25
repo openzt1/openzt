@@ -72,6 +72,7 @@ pub fn detour_mod(_attr: TokenStream, input: TokenStream) -> TokenStream {
                         crate::detour_toggles::register(
                             ::std::module_path!(),
                             ::std::stringify!(#detour_name),
+                            #detour_name.address,
                             |on| unsafe {
                                 let _ = if on { #detour_static_name.enable() } else { #detour_static_name.disable() };
                             },

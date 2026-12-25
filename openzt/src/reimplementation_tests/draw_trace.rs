@@ -14,26 +14,29 @@ use std::{
 use crate::util::get_from_memory;
 
 /// `zoo.exe`'s code, and its read-only data (where its vtables live).
-const CODE: std::ops::Range<u32> = 0x0040_1000..0x0062_d000;
+pub(super) const CODE: std::ops::Range<u32> = 0x0040_1000..0x0062_d000;
 const RDATA: std::ops::Range<u32> = 0x0062_d000..0x0063_8000;
 
 const ARM_EXCEPTION: u32 = 0xE05A_5401;
 const SINGLE_STEP: u32 = 0x8000_0004;
-const CONTINUE_EXECUTION: i32 = -1;
-const CONTINUE_SEARCH: i32 = 0;
+pub(super) const CONTINUE_EXECUTION: i32 = -1;
+pub(super) const CONTINUE_SEARCH: i32 = 0;
 const CONTEXT_DEBUG_REGISTERS: u32 = 0x0001_0010;
 /// Enable `Dr0` locally, break on writes, four bytes wide.
 const DR7_WRITE_DWORD: u32 = 0x000d_0001;
 const CAPACITY: usize = 2_000_000;
 
 #[repr(C)]
-struct ExceptionRecord {
-    code: u32,
+pub(super) struct ExceptionRecord {
+    pub(super) code: u32,
+    flags: u32,
+    nested: *const ExceptionRecord,
+    pub(super) address: u32,
 }
 
 /// The x86 `CONTEXT` up to `Esp`.
 #[repr(C)]
-struct Context {
+pub(super) struct Context {
     flags: u32,
     dr0: u32,
     dr1: u32,
@@ -50,7 +53,7 @@ struct Context {
     ecx: u32,
     eax: u32,
     ebp: u32,
-    eip: u32,
+    pub(super) eip: u32,
     seg_cs: u32,
     eflags: u32,
     esp: u32,
@@ -59,14 +62,14 @@ struct Context {
 const _: () = assert!(std::mem::offset_of!(Context, edi) == 0x9c && std::mem::offset_of!(Context, esp) == 0xc4);
 
 #[repr(C)]
-struct ExceptionPointers {
-    record: *const ExceptionRecord,
-    context: *mut Context,
+pub(super) struct ExceptionPointers {
+    pub(super) record: *const ExceptionRecord,
+    pub(super) context: *mut Context,
 }
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn AddVectoredExceptionHandler(first: u32, handler: unsafe extern "system" fn(*const ExceptionPointers) -> i32) -> *const c_void;
+    pub(super) fn AddVectoredExceptionHandler(first: u32, handler: unsafe extern "system" fn(*const ExceptionPointers) -> i32) -> *const c_void;
     fn RaiseException(code: u32, flags: u32, count: u32, arguments: *const usize);
 }
 

@@ -10,6 +10,8 @@
 //! - `OPENZT_SIM_DRAWS=1`: log every RNG write made during a tick to `draws.tsv` (see `draw_trace`)
 //! - `OPENZT_SIM_MASK`: file of write-site addresses (hex, one per line) whose bytes are zeroed before hashing
 //! - `OPENZT_SIM_REAL_CLOCK=1`: leave the clocks alone instead of advancing them by the delta per tick
+//! - `OPENZT_SIM_RECORD` (a call graph `.tsv`): write the functions the load and the ticks enter to `executed.tsv` (see
+//!   `run_recorder`)
 //! - `OPENZT_DETOURS_OFF=*,!resource_manager,!reimplementation_tests` gives a vanilla run
 
 use std::{
@@ -39,7 +41,7 @@ unsafe extern "system" {
     safe fn GetCurrentThreadId() -> u32;
 }
 
-use super::{battery::detour_zoo_main::run_load_live_zoo, draw_trace, io_redirect};
+use super::{battery::detour_zoo_main::run_load_live_zoo, draw_trace, io_redirect, run_recorder};
 use crate::{
     globals::globals,
     util::{get_from_memory, save_to_memory},
@@ -238,6 +240,9 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
         pin_clock()?;
         pin_calendar()?;
     }
+    if let Some(call_graph) = std::env::var_os("OPENZT_SIM_RECORD") {
+        run_recorder::init(Path::new(&call_graph))?;
+    }
     // The load draws too (countdowns the save does not hold), so it starts from the pinned state as well.
     save_to_memory(GAME_RNG, seed);
     let draws = std::env::var_os("OPENZT_SIM_DRAWS").is_some();
@@ -246,17 +251,23 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
         draw_trace::arm(GAME_RNG);
         draw_trace::set_tick(Some(0));
     }
-    let loaded = run_load_live_zoo(&mut None);
-    draw_trace::set_tick(None);
-    if !loaded {
+    let manager = run_recorder::during(run_recorder::LOAD, || {
+        let loaded = run_load_live_zoo(&mut None);
+        draw_trace::set_tick(None);
+        if !loaded {
+            return None;
+        }
+        // `updateSim` does nothing while the game is stopped or the app is paused.
+        let manager = globals().ztgamemgr_ptr() as u32;
+        // The UI starts the game after a load; `LOAD_FILE` alone does not.
+        if get_from_memory::<u8>(manager + 4) == 0 {
+            unsafe { START.hooked()(manager as i32) };
+        }
+        Some(manager)
+    });
+    let Some(manager) = manager else {
         return Err("the zoo did not load".to_string());
-    }
-    // `updateSim` does nothing while the game is stopped or the app is paused.
-    let manager = globals().ztgamemgr_ptr() as u32;
-    // The UI starts the game after a load; `LOAD_FILE` alone does not.
-    if get_from_memory::<u8>(manager + 4) == 0 {
-        unsafe { START.hooked()(manager as i32) };
-    }
+    };
     let started: u8 = get_from_memory(manager + 4);
     let paused: u8 = get_from_memory(app + 0x440);
     if started == 0 || paused != 0 {
@@ -272,7 +283,7 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
             if draws {
                 draw_trace::set_tick(Some(tick));
             }
-            step(delta);
+            run_recorder::during(tick, || step(delta));
             draw_trace::set_tick(None);
         }
         if tick % save_every != 0 && tick != ticks && !dumps.contains(&tick) {
@@ -287,6 +298,9 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
     }
     if draws {
         fs::write(directory.join("draws.tsv"), draw_trace::report()).map_err(io_error)?;
+    }
+    if let Some(report) = run_recorder::report() {
+        fs::write(directory.join("executed.tsv"), report).map_err(io_error)?;
     }
     Ok(())
 }

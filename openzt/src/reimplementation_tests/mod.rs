@@ -58,6 +58,10 @@ mod sim_trace;
 #[cfg(target_os = "windows")]
 mod draw_trace;
 
+/// Records which vanilla functions a determinism run enters.
+#[cfg(target_os = "windows")]
+mod run_recorder;
+
 /// Fills fresh `operator_new` blocks with a known byte while a live test asks for it.
 #[cfg(target_os = "windows")]
 pub(crate) mod alloc_poison;

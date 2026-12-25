@@ -4,6 +4,11 @@
     py openzt/scripts/sim_trace.py                      # vanilla against vanilla
     py openzt/scripts/sim_trace.py --b port             # vanilla against port
     py openzt/scripts/sim_trace.py --no-build --ticks 50
+    py openzt/scripts/sim_trace.py --record             # which vanilla functions a ported run enters
+
+`--record` runs one side (`port`, or `vanilla`) twice, the second time with the run recorder
+(`reimplementation_tests/run_recorder.rs`) over every function in `private/resources/call_graph.tsv` that is not
+detoured, checks the two traces are the same and writes `target/sim/executed.tsv`.
 
 Each side is `vanilla` (every port switched off) or `port`. Traces go to `target/sim/<n>_<side>/`. On a divergence
 both sides are rerun dumping the first differing tick, and the differing bytes are listed with the vanilla function
@@ -21,9 +26,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_test_shards import GAME, ROOT, build, install, zoo_running  # noqa: E402
 
 VANILLA_OFF = "*,!resource_manager,!reimplementation_tests"
+CALL_GRAPH = ROOT / "private" / "resources" / "call_graph.tsv"
 
 
-def run(side, label, args, dump=None, mask=None):
+def run(side, label, args, dump=None, mask=None, record=False):
     folder = ROOT / "target" / "sim" / label
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
@@ -44,6 +50,8 @@ def run(side, label, args, dump=None, mask=None):
         env["OPENZT_SIM_DUMP"] = str(dump)
     if mask is not None:
         env["OPENZT_SIM_MASK"] = str(mask)
+    if record:
+        env["OPENZT_SIM_RECORD"] = str(CALL_GRAPH)
     process = subprocess.Popen([str(GAME / "zoo.exe")], cwd=GAME, env=env)
     try:
         code = process.wait(timeout=args.timeout)
@@ -128,6 +136,15 @@ def compare_dumps(a, b, tick, limit=6):
             print(f"    B {writer_at(b, tick, first, starts, rows)}")
 
 
+def save_record(folder):
+    """Copies a recorded run's `executed.tsv` to `target/sim/` and prints what it holds."""
+    executed = ROOT / "target" / "sim" / "executed.tsv"
+    shutil.copyfile(folder / "executed.tsv", executed)
+    rows = [line.split("\t") for line in executed.read_text().splitlines()[1:]]
+    ticks = sum(1 for row in rows if row[3] != "-")
+    print(f"{executed}: {len(rows)} functions entered, {ticks} during ticks, {len(rows) - ticks} only during the load")
+
+
 def vtable_names():
     path = ROOT / "private" / "resources" / "windows_vtables.csv"
     lines = path.read_text(encoding="utf-8").splitlines()[1:] if path.exists() else []
@@ -184,12 +201,20 @@ def main():
                         help="do not fill fresh operator_new blocks with a fixed byte (uninitialised fields then differ per run)")
     parser.add_argument("--draws", action="store_true", help="vanilla pairs: find the first RNG draw that differs")
     parser.add_argument("--attempts", type=int, default=6)
+    parser.add_argument("--record", nargs="?", const="port", choices=["vanilla", "port"],
+                        help="compare a recorded run of this side (default port) with an unrecorded one; ignores --a/--b")
     parser.add_argument("--real-clock", action="store_true")
     parser.add_argument("--dump", type=int, help="compare this tick instead of the first differing one")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args()
+    if args.record:
+        if args.draws:
+            parser.error("--record and --draws are separate tools")
+        if not CALL_GRAPH.exists():
+            parser.error(f"{CALL_GRAPH} is missing (ghidra/ExportCallGraph.java writes it)")
+        args.a = args.b = args.record
 
     if zoo_running():
         sys.exit("Zoo Tycoon is already running")
@@ -211,8 +236,11 @@ def main():
         masks[side].write_text("".join(f"{site:#x}\n" for site in sites))
         print(f"{side} noise mask: {len(sites)} write sites: {', '.join(name_of(s, starts, rows) for s in sites)}")
 
+    record = bool(args.record)
     a, rows_a = run(args.a, f"a_{args.a}", args, mask=masks[args.a])
-    b, rows_b = run(args.b, f"b_{args.b}", args, mask=masks[args.b])
+    b, rows_b = run(args.b, f"b_{args.b}", args, mask=masks[args.b], record=record)
+    if record:
+        save_record(b)
     shared = sorted(rows_a.keys() & rows_b.keys())
     bad = [t for t in shared if rows_a[t] != rows_b[t]]
     rng_bad = [t for t in shared if rows_a[t][0] != rows_b[t][0]]
@@ -224,7 +252,7 @@ def main():
         return 0
     tick = bad[0] if args.dump is None else args.dump
     a, again_a = run(args.a, f"a_{args.a}_dump", args, dump=tick, mask=masks[args.a])
-    b, again_b = run(args.b, f"b_{args.b}_dump", args, dump=tick, mask=masks[args.b])
+    b, again_b = run(args.b, f"b_{args.b}_dump", args, dump=tick, mask=masks[args.b], record=record)
     print(f"rerun reproduces side A at tick {tick}: {again_a[tick] == rows_a[tick]}, side B: {again_b[tick] == rows_b[tick]}; "
           f"RNG in the reruns {again_a[tick][0]} / {again_b[tick][0]}")
     compare_dumps(a, b, tick)

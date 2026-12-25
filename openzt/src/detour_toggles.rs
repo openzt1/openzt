@@ -25,6 +25,7 @@ use std::sync::{
 struct Toggle {
     module_path: &'static str,
     name: &'static str,
+    address: u32,
     set_enabled: fn(bool),
     is_enabled: fn() -> bool,
 }
@@ -33,8 +34,18 @@ struct Toggle {
 static TOGGLES: Mutex<Vec<Toggle>> = Mutex::new(Vec::new());
 
 #[cfg(feature = "reimplementation-tests")]
-pub(crate) fn register(module_path: &'static str, name: &'static str, set_enabled: fn(bool), is_enabled: fn() -> bool) {
-    TOGGLES.lock().unwrap().push(Toggle { module_path, name, set_enabled, is_enabled });
+pub(crate) fn register(module_path: &'static str, name: &'static str, address: u32, set_enabled: fn(bool), is_enabled: fn() -> bool) {
+    TOGGLES.lock().unwrap().push(Toggle { module_path, name, address, set_enabled, is_enabled });
+}
+
+/// Addresses that the live-test harness detours and no port does (or whose port is switched off): vanilla's body still
+/// runs behind them, through the trampoline.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn harness_only_addresses() -> Vec<u32> {
+    let toggles = TOGGLES.lock().unwrap();
+    let harness = |toggle: &Toggle| toggle.module_path.contains("::reimplementation_tests::");
+    let ported: std::collections::HashSet<u32> = toggles.iter().filter(|toggle| !harness(toggle) && (toggle.is_enabled)()).map(|toggle| toggle.address).collect();
+    toggles.iter().filter(|toggle| harness(toggle) && !ported.contains(&toggle.address)).map(|toggle| toggle.address).collect()
 }
 
 /// Runs `body` with every enabled detour for which `select(module_path, name)` holds switched off, then switches exactly
