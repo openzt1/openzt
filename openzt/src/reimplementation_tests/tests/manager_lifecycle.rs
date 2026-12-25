@@ -1,5 +1,5 @@
-//! Live real-vs-port comparisons for the managers' constructors and destructors. The vanilla pole runs with the
-//! compared ports switched off.
+//! Live real-vs-port comparisons for the managers' constructors and destructors. The vanilla pole runs with every port
+//! switched off except [`KEPT_ON`].
 //!
 //! - `MANAGER_LIFECYCLE_DETOURS_ENABLED`: the detours are installed.
 //! - `BFMGR_DESTRUCTORS`: `BFMgr`'s destructor and its scalar deleting wrapper, both flag values.
@@ -34,13 +34,17 @@ use crate::{
     reimplementation_tests::{
         delete_recorder,
         fake_object::{global, GlobalOverride},
-        harness::{finish_test, with_ports_off, write_success_line},
+        harness::{finish_test, with_all_ports_off, write_success_line},
     },
     util::{get_from_memory, save_to_memory},
     vanilla_pool,
     vanilla_rbtree::{rb_int_map_find_or_insert, rb_map_find_or_insert_with, rb_tree_destroy, rb_tree_new},
     vanilla_string::{self, VanillaString},
 };
+
+/// The ports a vanilla pole keeps. Every loaded resource lives in the resource manager port's `LazyResourceMap`, which
+/// vanilla's resource lookup and release cannot see.
+const KEPT_ON: &[&str] = &["resource_manager"];
 
 const SCENARIO_MGR_RVA: u32 = 0x0023_8ff8;
 const NAME_STRING_RVA: u32 = 0x0024_15b0;
@@ -162,10 +166,7 @@ fn construct(definition: &openzt_detour::FunctionDef<Constructor>, port: bool, s
     let returned = if port {
         unsafe { definition.hooked()(block as *const u32) as u32 }
     } else {
-        with_ports_off(
-            &["ztshow::mgr::lifecycle_detours", "ztmarketing::marketing_lifecycle_detours", "ztmegatilemgr::megatilemgr_lifecycle_detours"],
-            || unsafe { definition.vanilla()(block as *const u32) as u32 },
-        )
+        with_all_ports_off(KEPT_ON, || unsafe { definition.vanilla()(block as *const u32) as u32 })
     };
     let mut left = bytes(block, size);
     let mut shapes = Vec::new();
@@ -211,7 +212,7 @@ pub(crate) fn run_zthabitatmgr_constructor_test(failure_log: &mut Option<std::fs
         let returned = if port {
             unsafe { HABITAT_MGR_CONSTRUCTOR.hooked()(block as *const u32) as u32 }
         } else {
-            with_ports_off(&["zthabitat::mgr::lifecycle"], || unsafe { HABITAT_MGR_CONSTRUCTOR.vanilla()(block as *const u32) as u32 })
+            with_all_ports_off(KEPT_ON, || unsafe { HABITAT_MGR_CONSTRUCTOR.vanilla()(block as *const u32) as u32 })
         };
         let mut left = bytes(block, 0x70);
         let sound: u32 = get_from_memory(block + 0x60);
@@ -272,7 +273,7 @@ pub(crate) fn run_zthabitatmgr_instantiate_test(failure_log: &mut Option<std::fs
                 if port {
                     INSTANTIATE.hooked()(argument as *const i8) as u32
                 } else {
-                    with_ports_off(&["zthabitat::mgr::lifecycle"], || INSTANTIATE.vanilla()(argument as *const i8) as u32)
+                    with_all_ports_off(KEPT_ON, || INSTANTIATE.vanilla()(argument as *const i8) as u32)
                 }
             };
             let created: u32 = get_from_memory(module(global::ZT_HABITAT_MGR));
@@ -320,7 +321,7 @@ fn bfmap_noise(construct: impl Fn() -> u32, destroy: impl Fn(u32)) -> Vec<usize>
 
 fn vanilla_bf_world_mgr() -> u32 {
     let block = new_block(BF_WORLD_MGR_SIZE, 0xa5);
-    with_ports_off(&["ztworld::mgr::lifecycle"], || unsafe { BFWORLD_CONSTRUCTOR.vanilla()(block as *const u32) });
+    with_all_ports_off(KEPT_ON, || unsafe { BFWORLD_CONSTRUCTOR.vanilla()(block as *const u32) });
     block
 }
 
@@ -371,7 +372,7 @@ fn destroy_filled_bf_world_mgr(port: bool, flags: u32) -> Option<Teardown> {
             if port {
                 BFWORLD_DESTRUCTOR.hooked()(block as *const u32, flags) as u32
             } else {
-                with_ports_off(&["ztworld::mgr::lifecycle"], || BFWORLD_DESTRUCTOR.vanilla()(block as *const u32, flags) as u32)
+                with_all_ports_off(KEPT_ON, || BFWORLD_DESTRUCTOR.vanilla()(block as *const u32, flags) as u32)
             }
         })
     });
@@ -528,7 +529,7 @@ fn construct_world_mgr(port: bool) -> u32 {
     if port {
         unsafe { WORLD_CONSTRUCTOR.hooked()(block as *const u32) };
     } else {
-        with_ports_off(&["ztworld::mgr::lifecycle"], || unsafe { WORLD_CONSTRUCTOR.vanilla()(block as *const u32) });
+        with_all_ports_off(KEPT_ON, || unsafe { WORLD_CONSTRUCTOR.vanilla()(block as *const u32) });
     }
     block
 }
@@ -649,7 +650,7 @@ fn destroy_world_mgr(port: bool) -> Option<WorldTeardown> {
             if port {
                 WORLD_DESTRUCTOR.hooked()(block as *const u32);
             } else {
-                with_ports_off(&["ztworld::mgr::lifecycle"], || WORLD_DESTRUCTOR.vanilla()(block as *const u32));
+                with_all_ports_off(KEPT_ON, || WORLD_DESTRUCTOR.vanilla()(block as *const u32));
             }
         })
     });
@@ -731,8 +732,11 @@ fn destroy_soundscape(port: bool, names: [u32; 4]) -> Option<(Vec<i64>, Vec<Opti
     let owned: Vec<u32> = [0x10, 0x18, 0x40, 0x4c, 0x50].iter().map(|&offset| get_from_memory(this + offset)).collect();
     let lists = freelist_lengths();
     let captured = delete_recorder::capture(|| unsafe {
-        let function = if port { SOUNDSCAPE_DESTRUCTOR.hooked() } else { SOUNDSCAPE_DESTRUCTOR.vanilla() };
-        function(this as *const std::ffi::c_void);
+        if port {
+            SOUNDSCAPE_DESTRUCTOR.hooked()(this as *const std::ffi::c_void);
+        } else {
+            with_all_ports_off(KEPT_ON, || SOUNDSCAPE_DESTRUCTOR.vanilla()(this as *const std::ffi::c_void));
+        }
     });
     let growth = freelist_growth(lists, freelist_lengths());
     crate::ztsoundscape::live_support::destroy_standalone(soundscape);

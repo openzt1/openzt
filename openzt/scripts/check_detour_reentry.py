@@ -185,6 +185,56 @@ class FileRefs:
         return None
 
 
+def blank(text):
+    """Blanks comments, strings and char literals, keeping offsets and newlines."""
+    pattern = re.compile(r'//[^\n]*|/\*.*?\*/|r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\[^\']+|[^\\\'\n])\'', re.S)
+    return pattern.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
+INLINE_MOD_RE = re.compile(r"\bmod\s+\w+\s*\{")
+
+
+def module_blocks(text):
+    """(start, end) of every inline `mod name { .. }` block, outermost first."""
+    blanked = blank(text)
+    close, stack = {}, []
+    for m in re.finditer(r"[{}]", blanked):
+        if m.group() == "{":
+            stack.append(m.start())
+        elif stack:
+            close[stack.pop()] = m.end()
+    return [(m.start(), close.get(m.end() - 1, len(text))) for m in INLINE_MOD_RE.finditer(blanked)]
+
+
+class ScopedRefs:
+    """`FileRefs` per inline module: two modules of one file may import the same name from different modules.
+
+    A name is looked up in the module holding the reference, then in its parents, and last in the file's other
+    modules when they agree on one address."""
+
+    def __init__(self, text, gen):
+        blocks = [(0, len(text))] + module_blocks(text)
+        self.scopes = []
+        for start, end in blocks:
+            own, cursor = [], start
+            for child_start, child_end in blocks:
+                if child_start >= cursor and child_end <= end and (child_start, child_end) != (start, end):
+                    own.append(text[cursor:child_start])
+                    cursor = child_end
+            own.append(text[cursor:end])
+            self.scopes.append((start, end, FileRefs("".join(own), gen)))
+
+    def resolve(self, qualifier, name, pos):
+        """Returns the address of the reference at offset `pos`, or None."""
+        for start, end, refs in reversed(self.scopes):
+            if start <= pos < end:
+                addr = refs.resolve(qualifier, name)
+                if addr is not None:
+                    return addr
+        hits = {addr for _, _, refs in self.scopes if (addr := refs.resolve(qualifier, name)) is not None}
+        return hits.pop() if len(hits) == 1 else None
+
+
 DETOUR_RE = re.compile(r"#\[detour\(\s*(?:(\w+)::)*(\w+)\s*\)\]")
 DETOUR_Q_RE = re.compile(r"#\[detour\(\s*(?:\w+::)*?(?:(\w+)::)?(\w+)\s*\)\]")
 ORIG_RE = re.compile(r"(?:(\w+)::)?\b([A-Za-z_]\w*)\.original\(\)")
@@ -208,12 +258,12 @@ def main():
     detoured = {}  # address -> list of "file:NAME"
     per_file = {}
     for rel, text in files:
-        refs = FileRefs(text, gen)
+        refs = ScopedRefs(text, gen)
         det_names = set()
         for m in DETOUR_Q_RE.finditer(text):
             q, name = m.group(1), m.group(2)
             det_names.add(name)
-            addr = refs.resolve(q, name)
+            addr = refs.resolve(q, name, m.start())
             if addr is not None:
                 detoured.setdefault(addr, []).append(f"{rel}:{name}")
         per_file[rel] = (refs, det_names, text)
@@ -225,7 +275,7 @@ def main():
             q, name = m.group(1), m.group(2)
             if (rel, name) in ALLOWLIST:
                 continue
-            addr = refs.resolve(q, name)
+            addr = refs.resolve(q, name, m.start())
             if addr is not None:
                 if addr in detoured:
                     where = ", ".join(sorted(set(detoured[addr])))

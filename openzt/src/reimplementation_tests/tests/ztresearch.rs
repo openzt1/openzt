@@ -1737,3 +1737,65 @@ pub(crate) fn run_ztresearchmgr_destruct_vanilla_layout_test(failure_log: &mut O
 
     crate::reimplementation_tests::harness::finish_test("ZTRESEARCHMGR_DESTRUCT_VANILLA_LAYOUT", failures, failure_log)
 }
+
+/// `(branch id, [(category id, [program id])])` for every branch of a manager.
+type LoadedBranches = Vec<(i32, Vec<(i32, Vec<i32>)>)>;
+
+fn loaded_branches(this: u32) -> LoadedBranches {
+    let mgr = unsafe { crate::util::ref_from_memory::<ZTResearchMgr>(this as *const u32) };
+    mgr.branches()
+        .map(|branch| (branch.id(), branch.categories().map(|category| (category.id(), category.programs().map(|program| program.id()).collect())).collect()))
+        .collect()
+}
+
+/// ZTRESEARCHMGR_LOAD_BRANCHES_PARSE_FAILURE: the port's `loadBranches` against a manifest listing an unreadable branch
+/// file, a branch with no name and a good one, and against an unreadable manifest, each followed by the port's clear and
+/// destroy. Vanilla's loader over the same files says what should load. Every manager is a standalone one, so the zoo's
+/// research data is untouched.
+pub(crate) fn run_ztresearchmgr_load_branches_parse_failure_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::{harness::with_all_ports_off, synthetic_config::SyntheticConfig};
+    use crate::ztresearch::research_config_reimplementation::{destruction, load_branches};
+    use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
+
+    let program = SyntheticConfig::new("[research]\nname = 4201\ncost = 0\n");
+    let category = SyntheticConfig::new(&format!("[category]\nname = 4202\nprogram = {}\n", program.path()));
+    let branch = SyntheticConfig::new(&format!("[branch]\nname = 4203\ncategory = {}\n", category.path()));
+    let nameless = SyntheticConfig::new(&format!("[branch]\ncategory = {}\n", category.path()));
+    let manifest = SyntheticConfig::new(&format!(
+        "[branches]\nbranch = openzt_synth/missing_branch.cfg\nbranch = {}\nbranch = {}\n",
+        nameless.path(),
+        branch.path()
+    ));
+    let cases = [
+        ("skipped branches", manifest.path_cstr(), true, vec![(4203, vec![(4202, vec![4201])])]),
+        ("unreadable manifest", c"openzt_synth/missing_manifest.cfg", false, Vec::new()),
+    ];
+
+    let mut failures = Vec::new();
+    for (label, path, expected_result, expected) in cases {
+        let vanilla = {
+            let mgr = unsafe { OPERATOR_NEW.original()(0x1c) } as u32;
+            unsafe { std::ptr::write_bytes(mgr as *mut u8, 0, 0x1c) };
+            let outcome = with_all_ports_off(&["resource_manager"], || {
+                let result = unsafe { ztresearchmgr::LOAD_BRANCHES.vanilla()(mgr as *const u32, path.as_ptr()) };
+                let loaded = loaded_branches(mgr);
+                unsafe { ztresearchmgr::DESTRUCTOR_1.vanilla()(mgr as *const u32) };
+                (result, loaded)
+            });
+            unsafe { OPERATOR_DELETE.original()(mgr) };
+            outcome
+        };
+        let port = live_support::with_standalone_mgr(&[], |mgr| {
+            let this = mgr as *mut ZTResearchMgr as *const u32;
+            let result = load_branches(this, &path.to_string_lossy());
+            let loaded = loaded_branches(this as u32);
+            unsafe { destruction::destroy_mgr(this) };
+            (result, loaded)
+        });
+        let expected = (expected_result, expected);
+        if vanilla != expected || port != expected {
+            failures.push(format!("{label}: expected {expected:?}, vanilla {vanilla:?}, port {port:?}"));
+        }
+    }
+    crate::reimplementation_tests::harness::finish_test("ZTRESEARCHMGR_LOAD_BRANCHES_PARSE_FAILURE", failures, failure_log)
+}

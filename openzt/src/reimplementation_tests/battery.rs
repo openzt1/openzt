@@ -1554,6 +1554,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSHOW_PENDING_SCRIPT_TREE_REAL_ZOO_INTEGRITY_LIVE", run: tests::ztshow::run_ztshow_pending_script_tree_real_zoo_integrity_live_test },
             RegisteredTest { name: "ZTSHOWINFO_REAL_SAVE_LOAD_BYTE_COUNT_LIVE", run: tests::ztshow::run_ztshowinfo_real_save_load_byte_count_live_test },
             RegisteredTest { name: "ZTRESEARCHMGR_REAL_ZOO_SAVE_ROUNDTRIP_LIVE", run: tests::ztresearch::run_ztresearchmgr_real_zoo_save_roundtrip_live_test },
+            RegisteredTest { name: "ZTRESEARCHMGR_LOAD_BRANCHES_PARSE_FAILURE", run: tests::ztresearch::run_ztresearchmgr_load_branches_parse_failure_test },
             // Order-independent: none of these three mutates real vanilla memory (marketing's real
             // singleton round-trips its own reimplemented state; award/thought read real vanilla memory
             // read-only and only ever mutate their own independent Rust-side stores, reset back to empty

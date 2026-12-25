@@ -26,14 +26,38 @@ struct Toggle {
     module_path: &'static str,
     name: &'static str,
     set_enabled: fn(bool),
+    is_enabled: fn() -> bool,
 }
 
 #[cfg(feature = "reimplementation-tests")]
 static TOGGLES: Mutex<Vec<Toggle>> = Mutex::new(Vec::new());
 
 #[cfg(feature = "reimplementation-tests")]
-pub(crate) fn register(module_path: &'static str, name: &'static str, set_enabled: fn(bool)) {
-    TOGGLES.lock().unwrap().push(Toggle { module_path, name, set_enabled });
+pub(crate) fn register(module_path: &'static str, name: &'static str, set_enabled: fn(bool), is_enabled: fn() -> bool) {
+    TOGGLES.lock().unwrap().push(Toggle { module_path, name, set_enabled, is_enabled });
+}
+
+/// Runs `body` with every enabled detour for which `select(module_path, name)` holds switched off, then switches exactly
+/// those back on.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn with_disabled<R>(select: impl Fn(&str, &str) -> bool, body: impl FnOnce() -> R) -> R {
+    let switched: Vec<fn(bool)> = TOGGLES
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|toggle| select(toggle.module_path, toggle.name) && (toggle.is_enabled)())
+        .map(|toggle| toggle.set_enabled)
+        .collect();
+    switched.iter().for_each(|set_enabled| set_enabled(false));
+    let result = body();
+    switched.iter().for_each(|set_enabled| set_enabled(true));
+    result
+}
+
+/// Whether some registered detour's module path contains `module`.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn has_module(module: &str) -> bool {
+    TOGGLES.lock().unwrap().iter().any(|toggle| toggle.module_path.contains(module))
 }
 
 /// Enables or disables every registered detour for which `select(module_path, name)` holds. Returns the

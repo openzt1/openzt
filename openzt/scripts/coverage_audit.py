@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Detoured vs total `generated.rs` entries, per module (the roadmap's "Coverage audit").
 
-Resolution reuses `check_detour_reentry.py` (a detour name -> an address through the file's own
+Resolution reuses `check_detour_reentry.py` (a detour name -> an address through the enclosing module's
 `use ...::generated::...` imports). That resolver stops at the file, so a detour module that says only
 `use super::*;` (every `ztaimgr/*` file, for one) resolves to nothing and its class reads 0. This script
 adds a fallback: an unresolved name is looked up through the file's parent module files and then its
@@ -56,12 +56,13 @@ def collect():
         rel = path.relative_to(audit.ROOT).as_posix()
         if any(f"/{d}/" in rel for d in audit.EXCLUDED_DIRS):
             continue
-        refs = parse(path)
+        parse(path)
         text = cache[path][1]
+        refs = audit.ScopedRefs(text, gen)
         fallback = None
         for m in audit.DETOUR_Q_RE.finditer(text):
             q, name = m.group(1), m.group(2)
-            addr = refs.resolve(q, name)
+            addr = refs.resolve(q, name, m.start())
             if addr is None:
                 if fallback is None:
                     fallback = candidate_refs(path, parse)

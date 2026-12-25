@@ -178,20 +178,33 @@ pub(crate) fn write_success_line(failure_log: &mut Option<std::fs::File>, test_n
     }
 }
 
+fn assert_modules_registered(modules: &[&str]) {
+    for module in modules {
+        assert!(crate::detour_toggles::has_module(module), "no detour matched {module:?}");
+    }
+}
+
+/// Runs `body` with the detours of every module whose path contains one of `modules` switched off, so a vanilla pole
+/// reaches vanilla in the callees too.
+pub(crate) fn with_ports_off<R>(modules: &[&str], body: impl FnOnce() -> R) -> R {
+    assert_modules_registered(modules);
+    crate::detour_toggles::with_disabled(|path, _| modules.iter().any(|module| path.contains(module)), body)
+}
+
+/// Runs `body` with every port switched off except those of modules whose path contains one of `keep`, so a vanilla pole
+/// reaches vanilla in every callee, vtable calls included. The harness's own recorders stay on.
+pub(crate) fn with_all_ports_off<R>(keep: &[&str], body: impl FnOnce() -> R) -> R {
+    assert_modules_registered(keep);
+    crate::detour_toggles::with_disabled(
+        |path, _| !path.contains("reimplementation_tests") && !keep.iter().any(|module| path.contains(module)),
+        body,
+    )
+}
+
 /// Common tail for a `run_..._test` function that accumulates mismatch messages into a
 /// `Vec<String>` as it goes: logs and writes a pass line if `failures` is empty, otherwise logs
 /// each message via `error!` and writes one joined `Test Failed` line, matching every hand-written
 /// copy of this tail across `tests/*.rs`. Returns the same "did it fail" bool those copies do.
-/// Runs `body` with the detours of every module whose path contains one of `modules` switched off, so a vanilla pole
-/// reaches vanilla in the callees too.
-pub(crate) fn with_ports_off<R>(modules: &[&str], body: impl FnOnce() -> R) -> R {
-    let switched = crate::detour_toggles::set_enabled(false, |path, _| modules.iter().any(|module| path.contains(module)));
-    assert!(!switched.is_empty(), "no detour matched {modules:?}");
-    let result = body();
-    crate::detour_toggles::set_enabled(true, |path, name| switched.iter().any(|entry| *entry == format!("{path}::{name}")));
-    result
-}
-
 pub(crate) fn finish_test(test_name: &str, failures: Vec<String>, failure_log: &mut Option<std::fs::File>) -> bool {
     crate::ztguide::live_support::teardown_standalone_guides();
     crate::ztguest::live_support::teardown_standalone_guests();

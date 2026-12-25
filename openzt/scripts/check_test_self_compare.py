@@ -70,12 +70,6 @@ FN_RE = re.compile(r"\bfn\s+(\w+)")
 MOD_RE = re.compile(r"\bmod\s+(\w+)\s*(?=\{)")
 
 
-def blank(text):
-    """Blanks comments, strings and char literals, keeping offsets and newlines."""
-    pattern = re.compile(r'//[^\n]*|/\*.*?\*/|r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\[^\']+|[^\\\'\n])\'', re.S)
-    return pattern.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
-
-
 BRACE_RE = re.compile(r"[{}]")
 SIGNATURE_RE = re.compile(r"[\[\](){;]")
 
@@ -113,7 +107,7 @@ def block_end(text, start, close):
 class Source:
     def __init__(self, rel, raw, gen):
         self.rel = rel
-        self.text = blank(raw)
+        self.text = base.blank(raw)
         self.is_harness = any(f"/{d}/" in rel for d in base.EXCLUDED_DIRS)
         # `cfg(feature = "...")` loses its string to blank(), so spans are found in the raw text.
         self.close = brace_map(self.text)
@@ -124,7 +118,7 @@ class Source:
                 self.test_spans.append((m.start(), end))
         # Debug-only items never run in release; the routing tests call `.original()` on hooks on purpose.
         self.debug_spans = [(m.start(), end) for m in DEBUG_CFG_RE.finditer(self.text) if (end := block_end(self.text, m.end(), self.close))]
-        self.refs = base.FileRefs(self.text, gen)
+        self.refs = base.ScopedRefs(self.text, gen)
         self.local = {}
         self.addr_consts = {n: int(v.replace("_", ""), 16) for n, v in ADDR_CONST_RE.findall(self.text)}
         self.fns = self._blocks(FN_RE)
@@ -198,10 +192,10 @@ class Resolver:
         hits = self.global_addr.get(name, set())
         return next(iter(hits)) if len(hits) == 1 else None
 
-    def resolve(self, source, qualifier, name):
+    def resolve(self, source, qualifier, name, pos):
         if not qualifier and name in source.local:
             return source.local[name]
-        addr = source.refs.resolve(qualifier, name)
+        addr = source.refs.resolve(qualifier, name, pos)
         if addr is None and len(self.global_local.get(name, ())) == 1:
             addr = next(iter(self.global_local[name]))
         return addr
@@ -337,7 +331,7 @@ def split_detours(sources, resolver, modules):
         if s.is_harness:
             continue
         for m in base.DETOUR_Q_RE.finditer(s.text):
-            addr = resolver.resolve(s, m.group(1), m.group(2))
+            addr = resolver.resolve(s, m.group(1), m.group(2), m.start())
             if addr is None:
                 continue
             owner = modules.detour_owner.get((s.rel, m.start()))
@@ -358,7 +352,7 @@ def indirect_targets(source, resolver, fn_block):
             depth += {"(": 1, ")": -1}.get(source.text[k], 0)
             k += 1
         for a in re.finditer(r"(?:\b(\w+)::)?\b([A-Z][A-Z0-9_]+)\b", source.text[m.end() : k]):
-            addr = resolver.resolve(source, a.group(1), a.group(2))
+            addr = resolver.resolve(source, a.group(1), a.group(2), m.end() + a.start())
             if addr is not None:
                 targets.append((addr, a.group(2), m.start()))
     return targets
@@ -369,7 +363,7 @@ def label(source, resolver, pos, addr):
     mod = source.enclosing(source.mods, pos)
     if fn:
         body = source.text[fn[0] : fn[1]]
-        if any(resolver.resolve(source, m.group(1), m.group(2)) == addr for m in HOOKED_RE.finditer(body)):
+        if any(resolver.resolve(source, m.group(1), m.group(2), pos) == addr for m in HOOKED_RE.finditer(body)):
             return "paired"
         if fn[2].startswith("real") or re.search(r"\bif\s+(real|hooked|port|use_real|vanilla)\b", body):
             return "helper" if fn[2].startswith("real") else "paired"
@@ -387,7 +381,7 @@ def audit(sources, resolver, detoured, later, never):
     for s in sources:
         stubbed = set()
         for m in re.finditer(r"GenericDetour::new\(\s*(?:(\w+)::)?([A-Z]\w*)\s*\.\s*original\(\)", s.text):
-            addr = resolver.resolve(s, m.group(1), m.group(2))
+            addr = resolver.resolve(s, m.group(1), m.group(2), m.start())
             stubbed.add(s.text.find(".", m.start(2)))
             if addr in detoured and s.in_test_code(m.start()):
                 add(s, m.start(), "stub", m.group(2), addr)
@@ -397,7 +391,7 @@ def audit(sources, resolver, detoured, later, never):
             pos = m.start(2)
             if not s.in_test_code(pos) or s.in_debug_only(pos) or s.text.find(".", pos) in stubbed:
                 continue
-            addr = resolver.resolve(s, q, name)
+            addr = resolver.resolve(s, q, name, pos)
             if addr is not None:
                 if addr in detoured:
                     add(s, pos, "release", name, addr, label(s, resolver, pos, addr))
@@ -430,7 +424,7 @@ def audit(sources, resolver, detoured, later, never):
             h = HOOKED_RE.search(rhs)
             if not h or not re.fullmatch(r"\s*(?:unsafe\s*\{\s*)?", rhs[: h.start()]):
                 continue
-            addr = resolver.resolve(s, h.group(1), h.group(2))
+            addr = resolver.resolve(s, h.group(1), h.group(2), m.start())
             if addr in detoured:
                 add(s, m.start(), "both", h.group(2), addr, "hooked as real")
 
@@ -442,7 +436,7 @@ def audit(sources, resolver, detoured, later, never):
             mod = s.enclosing(s.mods, pos)
             if not ((fn and fn[2].startswith("real_")) or (mod and mod[2] in ("real", "test_real"))):
                 continue
-            addr = resolver.resolve(s, m.group(1), m.group(2))
+            addr = resolver.resolve(s, m.group(1), m.group(2), pos)
             if addr in detoured:
                 add(s, pos, "both", m.group(2), addr, "hooked in real helper")
 
@@ -451,16 +445,16 @@ def audit(sources, resolver, detoured, later, never):
             pos = m.start(2)
             if not s.in_test_code(pos):
                 continue
-            addr = resolver.resolve(s, m.group(1), m.group(2))
+            addr = resolver.resolve(s, m.group(1), m.group(2), pos)
             fn = s.enclosing(s.fns, pos)
             if addr in never and fn:
                 body = s.text[fn[0] : fn[1]]
-                both = any(resolver.resolve(s, o.group(1), o.group(2)) == addr for o in ORIG_RE.finditer(body))
+                both = any(resolver.resolve(s, o.group(1), o.group(2), pos) == addr for o in ORIG_RE.finditer(body))
                 add(s, pos, "uninstalled", m.group(2), addr, "both poles vanilla" if both else "port side is vanilla")
         for m in s.scan(ORIG_RE):
             pos = m.start(2)
             if s.in_test_code(pos):
-                addr = resolver.resolve(s, m.group(1), m.group(2))
+                addr = resolver.resolve(s, m.group(1), m.group(2), pos)
                 if addr in later:
                     add(s, pos, "late", m.group(2), addr, "hooked by another test")
 
