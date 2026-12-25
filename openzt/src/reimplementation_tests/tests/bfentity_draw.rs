@@ -9,6 +9,9 @@
 //! - `GAME_VIRTUALS_SMALL_LIVE`: the constant and getter virtuals.
 //! - `UNIT_DRAW_VIRTUALS_LIVE`: the animal and guest `draw` and `drawAIInfo`, and `ZTUnit::showGoalInfo`.
 //! - `STAFF_DRAW_VIRTUALS_LIVE`: the staff classes' `drawAIInfo`.
+//! - `SCENERY_DRAW_VIRTUALS_LIVE`: the scenery and building `draw`, the building's `drawUnderwaterSection` and
+//!   `getAIInfoOn`, and the scenery `getOnlySwims`/`getSwims`. Building users are stand-in slots holding live guests, and
+//!   `BFMap::drawSorterEntity` is recorded.
 
 use std::{
     collections::{hash_map::DefaultHasher, BTreeMap},
@@ -30,6 +33,7 @@ use crate::bfunittype::{FAST_SYMBOL, IDLE_SYMBOL, MEDIUM_SYMBOL, SLOW_SYMBOL};
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::reimplementation_tests::harness::{finish_test, with_ports_off};
+use crate::reimplementation_tests::sorter_recorder;
 use crate::util::{function_at, get_from_memory, save_to_memory};
 
 const PORTS: &[&str] = &["bfentity::draw", "bfunit::draw", "bfentitytype::config", "bfentitytype::lookup", "gxmixer", "gxlle", "bfmap"];
@@ -687,19 +691,9 @@ struct GuestScene {
 fn guest_draw(guest: u32, world: u32, scene: GuestScene, port: bool) -> (u64, u8) {
     let saved_guest = words(guest, GUEST_WORDS);
     let saved_flags: u8 = get_from_memory(world + VIEW_FLAGS);
-    let view = crate::bfuimgr::map_view();
-    let saved_list = word(view + MAP_VIEW_LIST);
     let mut tile = FakeObject::<class::BfTile>::new();
-    // A list head, one node at `+8`, and the node's value at `+20`, whose object is at `+0x10`.
-    let mut list = Box::new([0u32; 10]);
-    let head = list.as_ptr() as u32;
-    let (node, value) = (head + 8, head + 20);
-    list[0] = if scene.listed { node } else { head };
-    list[2] = head;
-    list[4] = value;
-    list[9] = guest;
+    let view_list = ViewList::install(guest, scene.listed);
     save_to_memory(world + VIEW_FLAGS, saved_flags & !0x6 | scene.flags);
-    save_to_memory(view + MAP_VIEW_LIST, head);
     let mut saved_building_flag = None;
     if let Some(building) = scene.building {
         // Sub-position (40, 10) is in the third quadrant.
@@ -722,10 +716,40 @@ fn guest_draw(guest: u32, world: u32, scene: GuestScene, port: bool) -> (u64, u8
     if let Some((flag, saved)) = saved_building_flag {
         save_to_memory(flag, saved);
     }
-    save_to_memory(view + MAP_VIEW_LIST, saved_list);
+    drop(view_list);
     save_to_memory(world + VIEW_FLAGS, saved_flags);
     restore(guest, &saved_guest);
     (hash(&canvas.pixels), drawn)
+}
+
+/// Gives the map view a list whose first object is `object`, or an empty one, until dropped.
+struct ViewList {
+    /// A list head, one node at `+8`, and the node's value at `+20`, whose object is at `+0x10`.
+    _list: Box<[u32; 10]>,
+    view: u32,
+    saved: u32,
+}
+
+impl ViewList {
+    fn install(object: u32, listed: bool) -> Self {
+        let view = crate::bfuimgr::map_view();
+        let saved = word(view + MAP_VIEW_LIST);
+        let mut list = Box::new([0u32; 10]);
+        let head = list.as_ptr() as u32;
+        let (node, value) = (head + 8, head + 20);
+        list[0] = if listed { node } else { head };
+        list[2] = head;
+        list[4] = value;
+        list[9] = object;
+        save_to_memory(view + MAP_VIEW_LIST, head);
+        Self { _list: list, view, saved }
+    }
+}
+
+impl Drop for ViewList {
+    fn drop(&mut self) {
+        save_to_memory(self.view + MAP_VIEW_LIST, self.saved);
+    }
 }
 
 pub(crate) fn run_unit_draw_virtuals_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -930,5 +954,428 @@ pub(crate) fn run_staff_draw_virtuals_live_test(failure_log: &mut Option<std::fs
         failures.push("drawAIInfo drew no text".to_string());
     }
     info!("{test_name}: {overlays_drew} overlays drew text");
+    finish_test(test_name, failures, failure_log)
+}
+
+const SCENERY_DRAW_PORTS: &[&str] = &[
+    "ztbuilding",
+    "ztscenery",
+    "bfentity::draw",
+    "bfunit::draw",
+    "bfentitytype::config",
+    "bfentitytype::lookup",
+    "gxmixer",
+    "gxlle",
+    "bfmap",
+    "bfuimgr",
+    "bfconfigfile",
+    "bfinifile",
+];
+
+const BUILDING_WORDS: usize = 0x1d0 / 4;
+const SCENERY_WORDS: usize = 0x158 / 4;
+const ROTATION: u32 = 0x12c;
+const TYPE_FOLIAGE: u32 = 0x12a;
+const TYPE_HIDE_USER: u32 = 0x194;
+const TYPE_DRAW_USER: u32 = 0x196;
+const TYPE_HIDE_BUILDING: u32 = 0x1a5;
+const TYPE_STAYS_OUTSIDE: u32 = 0x1a6;
+const TYPE_SLOTS: u32 = 0x1ac;
+const USERS: u32 = 0x164;
+const SLOTS: u32 = 0x170;
+const OCCUPANCY: u32 = 0x18c;
+const RECORD_WORDS: usize = 0x88 / 4;
+const SLOT_WORDS: usize = 0x24 / 4;
+/// A goal a building accepts as its top user's.
+const USE_GOAL: u32 = 0x68;
+const AI_INFO_READ_FLAG_RVA: u32 = 0x0023_8fc0;
+const AI_INFO_SETTING_RVA: u32 = 0x0023_8fc8;
+const AI_MGR_BUILDING_INFO: u32 = 0xf4;
+const SCENERY_DRAW: u32 = 0x0043_306b;
+const BUILDING_DRAW: u32 = 0x0043_3aaf;
+/// The scenery classes' vtable slot `getSwims`.
+const ENTITY_VTABLE_GET_SWIMS: u32 = 0xbc;
+
+#[derive(Clone, Copy, Debug)]
+struct SceneryScene {
+    flags: u8,
+    foliage: u8,
+    listed: bool,
+    zoom: i32,
+}
+
+/// Draws the scenery object in `scene` through one pole: the canvas hash, whether anything was drawn and the drawn byte.
+fn scenery_draw(entity: u32, world: u32, scene: SceneryScene, port: bool) -> (u64, bool, u8) {
+    let saved = words(entity, SCENERY_WORDS);
+    let saved_flags: u8 = get_from_memory(world + VIEW_FLAGS);
+    let foliage = word(entity + ENTITY_TYPE) + TYPE_FOLIAGE;
+    let saved_foliage: u8 = get_from_memory(foliage);
+    let view_list = ViewList::install(entity, scene.listed);
+    save_to_memory(world + VIEW_FLAGS, saved_flags & !0x3 | scene.flags);
+    save_to_memory(foliage, scene.foliage);
+    save_to_memory(entity + VISIBLE, 1u8);
+    save_to_memory(entity + SHADOW_PENDING, 0u8);
+    save_to_memory(entity + DRAWN, 0x55u8);
+    let (x, y) = screen_of(entity);
+    let canvas = Canvas::new();
+    let definition = openzt_detour::generated::ztscenery::DRAW;
+    let target = unsafe { if port { definition.hooked() } else { definition.vanilla() } };
+    unsafe { target(entity as *const c_void, canvas.address() as *const u32, x, y, scene.zoom, std::ptr::null()) };
+    let drawn = get_from_memory(entity + DRAWN);
+    drop(view_list);
+    save_to_memory(foliage, saved_foliage);
+    save_to_memory(world + VIEW_FLAGS, saved_flags);
+    restore(entity, &saved);
+    (hash(&canvas.pixels), canvas.drawn(), drawn)
+}
+
+/// Two slot records, the first showing its users in an order per rotation, and three slots: one of the first record, one
+/// of the second, and one past the type's records.
+struct FakeSlots {
+    records: Box<[u32; 2 * RECORD_WORDS]>,
+    slots: Box<[u32; 3 * SLOT_WORDS]>,
+    users: Box<[u32; 2]>,
+    _orders: Box<[[u32; 3]; 4]>,
+    _draw_users: Box<[u32; 3]>,
+}
+
+impl FakeSlots {
+    fn new(building: u32, guests: [u32; 2], top_users: [u32; 2]) -> Self {
+        let orders: Box<[[u32; 3]; 4]> = Box::new([[0, 1, 2], [2, 1, 0], [1, 0, 2], [2, 0, 1]]);
+        let draw_users = Box::new([guests[0], 0, guests[1]]);
+        let mut records = Box::new([0u32; 2 * RECORD_WORDS]);
+        records[0x44 / 4] = 1;
+        for (rotation, order) in orders.iter().enumerate() {
+            let begin = order.as_ptr() as u32;
+            let vector = 0x58 / 4 + rotation * 3;
+            records[vector..vector + 3].copy_from_slice(&[begin, begin + 12, begin + 12]);
+        }
+        let mut slots = Box::new([0u32; 3 * SLOT_WORDS]);
+        let entries = draw_users.as_ptr() as u32;
+        for (index, top) in [0, top_users[0], top_users[1]].into_iter().enumerate() {
+            let slot = &mut slots[index * SLOT_WORDS..(index + 1) * SLOT_WORDS];
+            slot.copy_from_slice(&[index as u32, 1, 3, 1, building, top, entries, entries + 12, entries + 12]);
+        }
+        Self { records, slots, users: Box::new([0xffff_fff0, 0]), _orders: orders, _draw_users: draw_users }
+    }
+
+    fn install(&self, building: u32, building_type: u32, occupied: bool) {
+        let records = self.records.as_ptr() as u32;
+        let end = records + (2 * RECORD_WORDS * 4) as u32;
+        save_to_memory(building_type + TYPE_SLOTS, [records, end, end]);
+        let slots = self.slots.as_ptr() as u32;
+        let end = slots + (3 * SLOT_WORDS * 4) as u32;
+        save_to_memory(building + SLOTS, [slots, end, end]);
+        let users = self.users.as_ptr() as u32;
+        let end = users + if occupied { 8 } else { 0 };
+        save_to_memory(building + USERS, [users, end, end]);
+        save_to_memory(building + OCCUPANCY, 5i32);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BuildingScene {
+    flags: u8,
+    listed: bool,
+    occupied: bool,
+    /// `[hide_building, draw_user, hide_user, user_stays_outside]`.
+    type_flags: [u8; 4],
+    rotation: u32,
+    /// The goals of the two guests standing as top users.
+    goals: [u32; 2],
+    top_users: bool,
+}
+
+#[derive(Debug, PartialEq)]
+struct BuildingOutcome {
+    canvas: u64,
+    drawn: u8,
+    sorted: Vec<u32>,
+    occupancy: i32,
+    guests: [Vec<u32>; 2],
+}
+
+fn building_draw(building: u32, world: u32, guests: [u32; 2], scene: BuildingScene, port: bool) -> BuildingOutcome {
+    let building_type = word(building + ENTITY_TYPE);
+    let saved_building = words(building, BUILDING_WORDS);
+    let saved_guests = guests.map(|guest| words(guest, GUEST_WORDS));
+    let saved_flags: u8 = get_from_memory(world + VIEW_FLAGS);
+    let flag_offsets = [TYPE_HIDE_BUILDING, TYPE_DRAW_USER, TYPE_HIDE_USER, TYPE_STAYS_OUTSIDE];
+    let saved_type_flags = flag_offsets.map(|offset| get_from_memory::<u8>(building_type + offset));
+    let saved_slots: [u32; 3] = get_from_memory(building_type + TYPE_SLOTS);
+
+    let fake = FakeSlots::new(building, guests, if scene.top_users { guests } else { [0, 0] });
+    fake.install(building, building_type, scene.occupied);
+    for (offset, value) in flag_offsets.into_iter().zip(scene.type_flags) {
+        save_to_memory(building_type + offset, value);
+    }
+    for (guest, goal) in guests.into_iter().zip(scene.goals) {
+        save_to_memory(guest + GOAL, goal);
+    }
+    let view_list = ViewList::install(building, scene.listed);
+    save_to_memory(world + VIEW_FLAGS, saved_flags & !0x3 | scene.flags);
+    save_to_memory(building + ROTATION, scene.rotation);
+    save_to_memory(building + VISIBLE, 1u8);
+    save_to_memory(building + SHADOW_PENDING, 0u8);
+    save_to_memory(building + DRAWN, 0x55u8);
+    let (x, y) = screen_of(building);
+    let canvas = Canvas::new();
+    let definition = openzt_detour::generated::ztbuilding::DRAW;
+    let target = unsafe { if port { definition.hooked() } else { definition.vanilla() } };
+    sorter_recorder::begin_entity_capture();
+    unsafe { target(building as *const u32, canvas.address() as *const u32, x, y, 0, std::ptr::null()) };
+    let sorted = sorter_recorder::end_entity_capture();
+    let outcome = BuildingOutcome {
+        canvas: hash(&canvas.pixels),
+        drawn: get_from_memory(building + DRAWN),
+        sorted,
+        occupancy: get_from_memory(building + OCCUPANCY),
+        guests: guests.map(|guest| words(guest, GUEST_WORDS)),
+    };
+    drop(view_list);
+    save_to_memory(world + VIEW_FLAGS, saved_flags);
+    save_to_memory(building_type + TYPE_SLOTS, saved_slots);
+    for (offset, value) in flag_offsets.into_iter().zip(saved_type_flags) {
+        save_to_memory(building_type + offset, value);
+    }
+    for (guest, saved) in guests.into_iter().zip(&saved_guests) {
+        restore(guest, saved);
+    }
+    restore(building, &saved_building);
+    outcome
+}
+
+fn underwater_draw(building: u32, occupied: bool, hide_building: u8, port: bool) -> (u64, bool) {
+    let building_type = word(building + ENTITY_TYPE);
+    let saved = words(building, BUILDING_WORDS);
+    let flags = [building_type + TYPE_HAS_UNDERWATER_SECTION, building_type + TYPE_HIDE_BUILDING];
+    let saved_flags = flags.map(get_from_memory::<u8>);
+    let users = [0xffff_fff0u32, 0];
+    let begin = users.as_ptr() as u32;
+    let end = begin + if occupied { 8 } else { 0 };
+    save_to_memory(building + USERS, [begin, end, end]);
+    save_to_memory(flags[0], 1u8);
+    save_to_memory(flags[1], hide_building);
+    save_to_memory(building + VISIBLE, 1u8);
+    let canvas = Canvas::new();
+    let definition = openzt_detour::generated::ztbuilding::DRAW_UNDERWATER_SECTION;
+    let target = unsafe { if port { definition.hooked() } else { definition.vanilla() } };
+    with_view_on(building, || unsafe { target(building as *const u32, canvas.address() as *const u32, 0, 0, 0, std::ptr::null()) });
+    for (address, value) in flags.into_iter().zip(saved_flags) {
+        save_to_memory(address, value);
+    }
+    restore(building, &saved);
+    (hash(&canvas.pixels), canvas.drawn())
+}
+
+/// `(answer, once flag, setting)` of `getAIInfoOn` from the given state.
+fn ai_info_on(building: u32, read: bool, setting: u32, toggle: u32, port: bool) -> (u32, u8, u32) {
+    let manager = word(module_address(AI_MGR_RVA));
+    let (flag, value) = (module_address(AI_INFO_READ_FLAG_RVA), module_address(AI_INFO_SETTING_RVA));
+    let saved = (get_from_memory::<u8>(flag), word(value), word(manager + AI_MGR_BUILDING_INFO));
+    save_to_memory(flag, saved.0 & !1 | u8::from(read));
+    save_to_memory(value, setting);
+    save_to_memory(manager + AI_MGR_BUILDING_INFO, toggle);
+    let definition = openzt_detour::generated::ztbuilding::GET_AIINFO_ON;
+    let target = unsafe { if port { definition.hooked() } else { definition.vanilla() } };
+    let answer = unsafe { target(building as *const u32) };
+    let outcome = (answer, get_from_memory::<u8>(flag) & 1, word(value));
+    save_to_memory(flag, saved.0);
+    save_to_memory(value, saved.1);
+    save_to_memory(manager + AI_MGR_BUILDING_INFO, saved.2);
+    outcome
+}
+
+/// `(answer of getOnlySwims, answer of getSwims)` with the type's two flags forced.
+fn swim_answers(entity: u32, forced: [u8; 2], port: bool) -> (u8, u8) {
+    let entity_type = word(entity + ENTITY_TYPE);
+    let flags = [entity_type + 0x12f, entity_type + 0x133];
+    let saved = flags.map(get_from_memory::<u8>);
+    for (address, value) in flags.into_iter().zip(forced) {
+        save_to_memory(address, value);
+    }
+    let answer = |definition: openzt_detour::FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32>| {
+        let target = unsafe { if port { definition.hooked() } else { definition.vanilla() } };
+        unsafe { target(entity as *const u32) as u8 }
+    };
+    let answers = (answer(crate::ztscenery::GET_ONLY_SWIMS), answer(crate::ztscenery::GET_SWIMS));
+    for (address, value) in flags.into_iter().zip(saved) {
+        save_to_memory(address, value);
+    }
+    answers
+}
+
+pub(crate) fn run_scenery_draw_virtuals_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SCENERY_DRAW_VIRTUALS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let entities = live_entities();
+    let sampled = sample(&entities);
+    let world = crate::bfentity::geometry::world_manager();
+    let guests: Vec<u32> = entities.iter().copied().filter(|&entity| is_unit(entity) && casts_to(entity, GUEST_TAG_RVA)).take(2).collect();
+    let scenery: Vec<u32> = sampled.iter().copied().filter(|&entity| slot(entity, 0x58) == SCENERY_DRAW).collect();
+    let mut building_types = std::collections::HashSet::new();
+    let buildings: Vec<u32> =
+        entities.iter().copied().filter(|&entity| slot(entity, 0x58) == BUILDING_DRAW && building_types.insert(word(entity + ENTITY_TYPE))).collect();
+    let (Some(&building), &[first, second]) = (buildings.first(), &guests[..]) else {
+        return finish_test(test_name, vec!["the live world needs a building and two guests".to_string()], failure_log);
+    };
+    let guests = [first, second];
+    if world == 0 || scenery.is_empty() {
+        return finish_test(test_name, vec!["the live world needs a world manager and scenery".to_string()], failure_log);
+    }
+    let draw_globals = DrawGlobals::capture();
+
+    // ZTScenery::draw
+    let mut scenery_scenes = Vec::new();
+    for flags in 0..4u8 {
+        for foliage in [0u8, 1] {
+            for listed in [false, true] {
+                scenery_scenes.push(SceneryScene { flags, foliage, listed, zoom: 0 });
+            }
+        }
+    }
+    scenery_scenes.push(SceneryScene { flags: 1, foliage: 1, listed: false, zoom: -1 });
+    let scenery_cases: Vec<(u32, SceneryScene)> = scenery.iter().flat_map(|&entity| scenery_scenes.iter().map(move |&scene| (entity, scene))).collect();
+    let (mut scenery_drew, mut scenery_hidden) = (0, 0);
+    let real: Vec<_> = with_ports_off(SCENERY_DRAW_PORTS, || {
+        scenery_cases
+            .iter()
+            .map(|&(entity, scene)| {
+                draw_globals.reset();
+                scenery_draw(entity, world, scene, false)
+            })
+            .collect()
+    });
+    for (&(entity, scene), real) in scenery_cases.iter().zip(real) {
+        draw_globals.reset();
+        let port = scenery_draw(entity, world, scene, true);
+        scenery_drew += usize::from(real.1);
+        scenery_hidden += usize::from(real.2 == 0);
+        if real != port && failures.len() < MAX_FAILURES {
+            failures.push(format!("ZTScenery::draw {entity:#x} class {:#x} {scene:?}: real {real:x?} port {port:x?}", word(entity)));
+        }
+    }
+
+    // ZTBuilding::draw
+    let plain = BuildingScene { flags: 0x3, listed: false, occupied: true, type_flags: [0, 1, 0, 0], rotation: 0, goals: [USE_GOAL, USE_GOAL], top_users: true };
+    let mut building_scenes = vec![plain];
+    for flags in [0u8, 0x2] {
+        for listed in [false, true] {
+            for occupied in [false, true] {
+                building_scenes.push(BuildingScene { flags, listed, occupied, ..plain });
+            }
+        }
+    }
+    // Every building type runs the scenes above; the first runs the rest too.
+    let shared_scenes = building_scenes.len();
+    for type_flags in 0..16u8 {
+        building_scenes.push(BuildingScene { type_flags: std::array::from_fn(|bit| (type_flags >> bit) & 1), ..plain });
+    }
+    for rotation in [1u32, 2, 4, 6, 7] {
+        building_scenes.push(BuildingScene { rotation, ..plain });
+    }
+    for goals in [[0, USE_GOAL], [USE_GOAL, 0], [0, 0]] {
+        building_scenes.push(BuildingScene { goals, ..plain });
+    }
+    building_scenes.push(BuildingScene { top_users: false, ..plain });
+    let building_cases: Vec<(u32, BuildingScene)> = buildings
+        .iter()
+        .flat_map(|&entity| {
+            let count = if entity == building { building_scenes.len() } else { shared_scenes };
+            building_scenes[..count].iter().map(move |&scene| (entity, scene))
+        })
+        .collect();
+    let (mut building_hidden, mut sorted, mut yanked) = (0, 0, 0);
+    let real: Vec<_> = with_ports_off(SCENERY_DRAW_PORTS, || {
+        building_cases
+            .iter()
+            .map(|&(entity, scene)| {
+                draw_globals.reset();
+                building_draw(entity, world, guests, scene, false)
+            })
+            .collect()
+    });
+    for (&(entity, scene), real) in building_cases.iter().zip(real) {
+        draw_globals.reset();
+        let port = building_draw(entity, world, guests, scene, true);
+        building_hidden += usize::from(real.drawn == 0);
+        sorted += real.sorted.len();
+        yanked += usize::from(real.occupancy != 5);
+        if real != port && failures.len() < MAX_FAILURES {
+            failures.push(format!(
+                "ZTBuilding::draw {entity:#x} {scene:?}: same canvas {} drawn {}/{} sorted {:x?}/{:x?} occupancy {}/{} same guests {}",
+                real.canvas == port.canvas,
+                real.drawn,
+                port.drawn,
+                real.sorted,
+                port.sorted,
+                real.occupancy,
+                port.occupancy,
+                real.guests == port.guests,
+            ));
+        }
+    }
+
+    // ZTBuilding::drawUnderwaterSection
+    let underwater_cases: Vec<(u32, bool, u8)> =
+        buildings.iter().flat_map(|&entity| [(false, 0u8), (false, 1), (true, 0), (true, 1)].map(|(occupied, hide)| (entity, occupied, hide))).collect();
+    let mut underwater_drew = 0;
+    let real: Vec<_> = with_ports_off(SCENERY_DRAW_PORTS, || {
+        underwater_cases
+            .iter()
+            .map(|&(entity, occupied, hide)| {
+                draw_globals.reset();
+                underwater_draw(entity, occupied, hide, false)
+            })
+            .collect()
+    });
+    for (&(entity, occupied, hide), real) in underwater_cases.iter().zip(real) {
+        draw_globals.reset();
+        let port = underwater_draw(entity, occupied, hide, true);
+        underwater_drew += usize::from(real.1);
+        if real != port && failures.len() < MAX_FAILURES {
+            failures.push(format!("ZTBuilding::drawUnderwaterSection {entity:#x} occupied {occupied} hide {hide}: real {real:x?} port {port:x?}"));
+        }
+    }
+
+    // ZTBuilding::getAIInfoOn
+    let ai_cases: Vec<(bool, u32, u32)> =
+        [false, true].into_iter().flat_map(|read| [0u32, 1, 0x55].into_iter().flat_map(move |setting| [0u32, 1].map(|toggle| (read, setting, toggle)))).collect();
+    let mut ai_on = 0;
+    let real: Vec<_> = with_ports_off(SCENERY_DRAW_PORTS, || ai_cases.iter().map(|&(read, setting, toggle)| ai_info_on(building, read, setting, toggle, false)).collect());
+    for (&(read, setting, toggle), real) in ai_cases.iter().zip(real) {
+        let port = ai_info_on(building, read, setting, toggle, true);
+        ai_on += real.0;
+        if real != port && failures.len() < MAX_FAILURES {
+            failures.push(format!("ZTBuilding::getAIInfoOn read {read} setting {setting} toggle {toggle}: real {real:?} port {port:?}"));
+        }
+    }
+
+    // ZTScenery::getOnlySwims and getSwims
+    let holders: Vec<u32> = sampled.iter().copied().filter(|&entity| slot(entity, ENTITY_VTABLE_GET_SWIMS) == crate::ztscenery::GET_SWIMS.address).collect();
+    let swim_cases: Vec<(u32, [u8; 2])> = holders.iter().flat_map(|&entity| [[0u8, 0], [1, 0], [0, 1], [1, 1]].map(|forced| (entity, forced))).collect();
+    let real: Vec<_> = with_ports_off(SCENERY_DRAW_PORTS, || swim_cases.iter().map(|&(entity, forced)| swim_answers(entity, forced, false)).collect());
+    let mut swimmers = 0;
+    for (&(entity, forced), real) in swim_cases.iter().zip(real) {
+        let port = swim_answers(entity, forced, true);
+        swimmers += usize::from(real.1 != 0);
+        if real != port && failures.len() < MAX_FAILURES {
+            failures.push(format!("ZTScenery swims {entity:#x} flags {forced:?}: real {real:?} port {port:?}"));
+        }
+    }
+    draw_globals.restore();
+
+    let classes: std::collections::HashSet<u32> = holders.iter().map(|&entity| word(entity)).collect();
+    info!(
+        "{test_name}: {} scenery objects ({scenery_drew} draws drew, {scenery_hidden} hidden), {} building types ({building_hidden} hidden, {sorted} users sorted, {yanked} yanks), {underwater_drew} underwater draws drew, {ai_on} AI overlays on, {} swim classes",
+        scenery.len(),
+        buildings.len(),
+        classes.len()
+    );
+    if scenery_drew == 0 || scenery_hidden == 0 || building_hidden == 0 || sorted == 0 || yanked == 0 || ai_on == 0 || swimmers == 0 {
+        failures.push(format!(
+            "vacuous run: scenery drew {scenery_drew} hidden {scenery_hidden}, buildings hidden {building_hidden} sorted {sorted} yanked {yanked}, ai {ai_on}, swimmers {swimmers}"
+        ));
+    }
     finish_test(test_name, failures, failure_log)
 }

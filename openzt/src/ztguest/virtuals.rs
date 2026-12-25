@@ -13,7 +13,6 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
-    bfconfigfile,
     bfentity::{self, geometry::world_manager},
     bfuimgr,
     bfunit::{
@@ -22,8 +21,9 @@ use crate::{
     },
     globals::get_module_base,
     util::{get_from_memory, save_to_memory, virtual_method},
-    vanilla_string::{self, c_string_bytes},
+    vanilla_string,
     ztanimal::virtuals::AI_SHOW_STATS,
+    ztbuilding::draw::lists_structures,
     ztgoalmaint::entity_casts_to,
     ztunit::ZTUnit,
 };
@@ -43,16 +43,10 @@ const BUILDING_TAG_RVA: u32 = 0x0023_8680;
 /// Building type flags that rule out hiding its guests.
 const TYPE_FLAG_A: u32 = 0x194;
 const TYPE_FLAG_B: u32 = 0x1a6;
-const VTABLE_TYPE_GET_CONFIG: u32 = 0x30;
-/// `"Member"` and `"structures"`.
-const MEMBER_SECTION_RVA: u32 = 0x0023_904c;
-const STRUCTURES_RVA: u32 = 0x0023_cf4c;
 
 const VIEW_FLAGS: u32 = 0x3e;
 const SHOW_STRUCTURE_GUESTS: u8 = 0x2;
 const SHOW_GUESTS: u8 = 0x4;
-/// The map view's `list` whose first element's object is drawn even while guests are hidden.
-const VIEW_LIST: u32 = 0x36c;
 
 const VTABLE_GET_NON_PATH: u32 = 0x194;
 const STATS_FORMAT_RVA: u32 = 0x0025_24dc;
@@ -85,24 +79,13 @@ pub(crate) fn set_return_building_string(this: u32, string: u32) {
     vanilla_string::assign(this + RETURN_BUILDING_STRING, string);
 }
 
-/// Whether `building`'s config lists `structures` among the keys of its `Member` section.
+/// Whether `building`'s config lists `structures` under `Member` and its type does not rule out hiding its guests.
 fn is_structures_member(building: u32) -> bool {
     let entity_type = word(building + ENTITY_TYPE);
     if get_from_memory::<u8>(entity_type + TYPE_FLAG_A) != 0 || get_from_memory::<u8>(entity_type + TYPE_FLAG_B) != 0 {
         return false;
     }
-    let get_config: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(entity_type, VTABLE_TYPE_GET_CONFIG) };
-    let config = unsafe { get_config(entity_type) };
-    if config == 0 {
-        return false;
-    }
-    let mut keys = [0u32; 3];
-    let keys = keys.as_mut_ptr() as u32;
-    bfconfigfile::get_keys(config, keys, module_address(MEMBER_SECTION_RVA));
-    let structures = c_string_bytes(module_address(STRUCTURES_RVA));
-    let found = (word(keys)..word(keys + 4)).step_by(4).any(|key| c_string_bytes(word(key)) == structures);
-    vanilla_string::free_buffer(keys);
-    found
+    lists_structures(entity_type)
 }
 
 /// Whether the guest is using a building that [`is_structures_member`].
@@ -123,17 +106,6 @@ fn is_inside_structure(this: u32) -> bool {
     building != 0 && entity_casts_to(building, BUILDING_TAG_RVA) && is_structures_member(building)
 }
 
-/// The object of the first element of the map view's list, or `0` for an empty list.
-fn first_listed_object() -> u32 {
-    let head = word(bfuimgr::map_view() + VIEW_LIST);
-    let first = word(head);
-    if first == head {
-        0
-    } else {
-        word(word(first + 8) + 0x10)
-    }
-}
-
 /// `ZTGuest::draw(canvas, x, y, zoom, tint)` (`0x434029`): `BFEntity::draw` unless the view hides the guest.
 pub(crate) unsafe fn draw(this: u32, canvas: u32, x: i32, y: i32, zoom: i32, tint: u32) {
     let world = world_manager();
@@ -147,7 +119,7 @@ pub(crate) unsafe fn draw(this: u32, canvas: u32, x: i32, y: i32, zoom: i32, tin
     }
     if flags & SHOW_GUESTS == 0 {
         save_to_memory(this + DRAWN, 0u8);
-        if this != first_listed_object() && !is_inside_structure(this) {
+        if this != bfuimgr::map_view_first_listed_object() && !is_inside_structure(this) {
             return;
         }
     }

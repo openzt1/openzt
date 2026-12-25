@@ -16,6 +16,7 @@
 //! answering the clone's own config; the base fixture vtable would leave `isUserType`'s slot pure virtual), fresh owned members (info-image string, thought vector, esthetic-bonus category, the
 //! path shape map) and `0x100..0x13c` seeded with distinct words. The config tree at `+0x80` stays the live type's, which
 //! loaders only read. Clones are never destroyed.
+//! - `ZTFENCETYPE_LOADERS_LIVE`: the fence loaders over the same clones of the fence and tank wall types.
 
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use std::ffi::c_void;
@@ -731,6 +732,178 @@ pub(crate) fn run_ztscenerytype_config_noargs_live_test(failure_log: &mut Option
             tally.category_loaded,
             tally.info_loaded,
             tally.shapes_loaded
+        ),
+    );
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Every key the fence loader reads set, both fence section names and a `zoowall` member. `cSeeThrough` does not
+/// convert, so it takes the value the flag before it left.
+const FENCE_ALL_KEYS: &str = "\
+    [synthfence/Characteristics/Integers]\r\n\
+    cPurchaseCost = 125\r\n\
+    cNameID = 5000\r\n\
+    cHelpID = 5001\r\n\
+    cStrength = 700\r\n\
+    cLife = 12\r\n\
+    cDecayedLife = 3\r\n\
+    cDecayDelta = 9\r\n\
+    cHeight = 44\r\n\
+    cSelectable = 1\r\n\
+    cSeeThrough = 0x\r\n\
+    cNoDrawWater = 1\r\n\
+    cIsJumpable = 1\r\n\
+    cIsClimbable = 1\r\n\
+    cIsElectrified = 1\r\n\
+    cIndestructible = 1\r\n\
+    cIsShowFence = 1\r\n\
+    cBreakSound = synth/break.wav\r\n\
+    cBreakSoundAtten = -100\r\n\
+    cOpenSound = synth/open.wav\r\n\
+    cOpenSoundAtten = -200\r\n\
+    cCloseSound = synth/close.wav\r\n\
+    cCloseSoundAtten = -300\r\n\
+    [HabitatFence]\r\n\
+    present = 1\r\n\
+    [Member]\r\n\
+    zoowall = 1\r\n";
+
+/// No purchase cost, every flag off, no sounds, a lower-case tank fence section and no `zoowall` member.
+const FENCE_FEW_KEYS: &str = "\
+    [synthfence/Characteristics/Integers]\r\n\
+    cNameID = 5000\r\n\
+    cSelectable = 0\r\n\
+    cNoDrawWater = 0\r\n\
+    cIsJumpable = 0\r\n\
+    [tankfence]\r\n\
+    present = 1\r\n\
+    [Member]\r\n\
+    zoowalls = 1\r\n";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FenceMethod {
+    Noargs,
+    Characteristics,
+    Icons,
+}
+
+/// Which config a fence clone holds.
+#[derive(Clone, Copy, Debug)]
+enum FenceConfig {
+    Own,
+    Missing,
+    Synthetic([u32; 3]),
+}
+
+fn run_fence(method: FenceMethod, this: u32, path: &VanillaString, port: bool) -> bool {
+    use openzt_detour::generated::ztfencetype::{LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_ICONS_NOARGS};
+    unsafe {
+        match method {
+            FenceMethod::Noargs => {
+                let target = if port { LOAD_CHARACTERISTICS_NOARGS.hooked() } else { LOAD_CHARACTERISTICS_NOARGS.vanilla() };
+                target(this as *const c_void)
+            }
+            FenceMethod::Characteristics => {
+                let target = if port { LOAD_CHARACTERISTICS.hooked() } else { LOAD_CHARACTERISTICS.vanilla() };
+                target(this as *const u32, path.as_ptr() as *const i32, 0)
+            }
+            FenceMethod::Icons => {
+                let target = if port { LOAD_ICONS_NOARGS.hooked() } else { LOAD_ICONS_NOARGS.vanilla() };
+                target(this as *const c_void)
+            }
+        }
+    }
+}
+
+/// `ZTFENCETYPE_LOADERS_LIVE`: `ZTFenceType`'s `loadCharacteristics_noargs`, `loadCharacteristics` and
+/// `loadIcons_noargs` over clones of every live fence and tank wall type, with the type's own config, none, and two
+/// synthetic ones.
+pub(crate) fn run_ztfencetype_loaders_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::harness::with_ports_off;
+    use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
+
+    let test_name = "ZTFENCETYPE_LOADERS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let types: Vec<LiveType> = live_family_types().into_iter().filter(|live| live.label == "fence" || live.label == "tank wall").collect();
+    let synthetic: Vec<[u32; 3]> = [FENCE_ALL_KEYS, FENCE_FEW_KEYS].into_iter().filter_map(|text| SyntheticConfig::new(text).parse_into_fresh_config()).collect();
+    if types.is_empty() || synthetic.len() != 2 {
+        fail(&mut failures, format!("needs live fence types and both synthetic configs: {} types, {} configs", types.len(), synthetic.len()));
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let mut cases = Vec::new();
+    for live in &types {
+        for (config, seeds) in [
+            (FenceConfig::Own, Seeds::Live),
+            (FenceConfig::Own, Seeds::Flipped),
+            (FenceConfig::Missing, Seeds::Live),
+            (FenceConfig::Synthetic(synthetic[0]), Seeds::Live),
+            (FenceConfig::Synthetic(synthetic[1]), Seeds::Flipped),
+        ] {
+            for method in [FenceMethod::Noargs, FenceMethod::Characteristics, FenceMethod::Icons] {
+                let clones = [clone_family_type(live, seeds), clone_family_type(live, seeds)];
+                for this in clones {
+                    match config {
+                        FenceConfig::Own => {}
+                        FenceConfig::Missing => clear_config(this),
+                        FenceConfig::Synthetic(words) => {
+                            for (index, word) in words.into_iter().enumerate() {
+                                save_to_memory::<u32>(this + 0x80 + index as u32 * 4, word);
+                            }
+                            set_subtype(this, leaked_string_words(b"synthfence"));
+                        }
+                    }
+                }
+                // Both clones name the same subtype string, so the states compare by content.
+                set_subtype(clones[1], std::array::from_fn(|index| get_from_memory::<u32>(clones[0] + ZT_SUB_TYPE + index as u32 * 4)));
+                let mut path = object_bytes(clones[0] + ZT_SUB_TYPE);
+                path.push(b'/');
+                cases.push((live, config, method, clones, VanillaString::from_bytes(&path)));
+            }
+        }
+    }
+
+    let real: Vec<(bool, u32)> = with_ports_off(&["ztscenerytype_config", "bfentitytype", "bfconfigfile"], || {
+        cases
+            .iter()
+            .map(|(_, _, method, clones, path)| {
+                take_get_class_calls();
+                let result = run_fence(*method, clones[0], path, false);
+                (result, take_get_class_calls())
+            })
+            .collect()
+    });
+
+    let (mut succeeded, mut refused, mut zoo_walls, mut habitat_fences, mut tank_fences, mut sounds, mut icons) = (0, 0, 0, 0, 0, 0, 0);
+    for ((live, config, method, clones, path), real) in cases.iter().zip(real) {
+        let label = format!("{} {:#x} {method:?} {config:?}", live.label, live.address);
+        take_get_class_calls();
+        let result = run_fence(*method, clones[1], path, true);
+        compare(&mut failures, &format!("{label} return and getClass calls"), real, (result, take_get_class_calls()));
+        let state = compare_family(&mut failures, &label, clones[0], clones[1], live);
+        succeeded += usize::from(real.0);
+        refused += usize::from(!real.0);
+        zoo_walls += usize::from(get_from_memory::<u8>(clones[0] + 0x190) == 1);
+        habitat_fences += usize::from(get_from_memory::<u8>(clones[0] + 0x192) == 1);
+        tank_fences += usize::from(get_from_memory::<u8>(clones[0] + 0x193) == 1);
+        sounds += usize::from(get_from_memory::<u32>(clones[0] + 0x188) != 0);
+        icons += usize::from(*method == FenceMethod::Icons && !state.base.icon_names.0.is_empty());
+    }
+
+    if succeeded == 0 || refused == 0 || zoo_walls == 0 || habitat_fences == 0 || tank_fences == 0 || sounds == 0 || icons == 0 {
+        fail(
+            &mut failures,
+            format!("vacuous run: true={succeeded} false={refused} zoo_walls={zoo_walls} habitat={habitat_fences} tank={tank_fences} sounds={sounds} icons={icons}"),
+        );
+    }
+    write_battery_marker(
+        failure_log,
+        &format!(
+            "{test_name} coverage: types={} runs={} true={succeeded} false={refused} zoo_walls={zoo_walls} habitat={habitat_fences} tank={tank_fences} sounds={sounds} icons={icons}",
+            types.len(),
+            cases.len()
         ),
     );
     finish_test(test_name, failures, failure_log)

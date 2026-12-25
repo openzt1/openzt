@@ -2,7 +2,7 @@
 //! This module holds the layout, the handle ported code reads building fields through, and the ported leaf accessors
 //! and bookkeeping methods; `users` holds the users and slots, `geometry` the slot positions and exits,
 //! `lifecycle` construction, the map, persistence and the name, `tick` the update, animations, sounds, water and
-//! events, and `rubble` the building's destruction.
+//! events, `draw` the drawing virtuals, and `rubble` the building's destruction.
 //!
 //! The object stays in vanilla layout because the `ZTScenery`/`BFEntity` base, saves, the UI and the goal classes read
 //! it directly. `0x000`-`0x157` is that base. The three vectors and each slot's draw-user vector are vanilla pool
@@ -38,6 +38,7 @@ use crate::{
     ztscenerytype::get_upgrade,
 };
 
+pub mod draw;
 pub mod geometry;
 pub mod lifecycle;
 pub mod rubble;
@@ -599,6 +600,7 @@ pub fn init() {
     lifecycle::init();
     tick::init();
     rubble::init();
+    draw::init();
 }
 
 #[cfg(feature = "reimplementation-tests")]
@@ -621,6 +623,7 @@ pub(crate) mod live_support {
         status.extend(super::lifecycle::status());
         status.extend(super::tick::status());
         status.extend(super::rubble::status());
+        status.extend(super::draw::status());
         status
     }
 

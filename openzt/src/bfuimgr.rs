@@ -39,6 +39,7 @@ const ELEMENT_FLAG_DISABLED: u32 = 0x2;
 const MAPVIEW_RVA: u32 = 0x0023_8068;
 const MAPVIEW_ELEMENT: i32 = 0x1b58;
 const MAPVIEW_SELECTED_ENTITY: u32 = 0x438;
+const MAPVIEW_LIST: u32 = 0x36c;
 /// The cursor last set, the busy and default cursors, and the stack of set cursors (a `deque<HCURSOR>`).
 const CURSOR: u32 = 0x50;
 const BUSY_CURSOR: u32 = 0x54;
@@ -148,6 +149,18 @@ pub(crate) fn map_view() -> u32 {
     let view = get_element(MAPVIEW_ELEMENT);
     save_to_memory(cell, view);
     view
+}
+
+/// The object of the first element of the map view's list, or `0` for an empty list. The draw methods keep that object
+/// visible while the view hides its kind.
+pub(crate) fn map_view_first_listed_object() -> u32 {
+    let head: u32 = get_from_memory(map_view() + MAPVIEW_LIST);
+    let first: u32 = get_from_memory(head);
+    if first == head {
+        0
+    } else {
+        get_from_memory(get_from_memory::<u32>(first + 8) + 0x10)
+    }
 }
 
 /// `ZTUI::general::getSelectedEntity`: the entity the map view has selected, or `0`.

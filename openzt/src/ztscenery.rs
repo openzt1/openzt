@@ -9,8 +9,8 @@
 //! ## Type fields used here
 //! `+0x64`/`+0x124` the height standing and dead; `+0x6d` transient (not saved); `+0x6f` has show tricks; `+0xa4` the
 //! type's name string; `+0x118` initial food units; `+0x11c`/`+0x12c` marks a type that needs a habitat; `+0x120`
-//! gawk value (types above `0` are on the gawk list); `+0x128` selectable; `+0x131` must be in water at a depth
-//! below the tank level, `+0x132` follows the tank level; `+0x135` gawk only from the facing side; `+0x136` must be on
+//! gawk value (types above `0` are on the gawk list); `+0x128` selectable; `+0x12a` foliage, which the view can hide;
+//! `+0x131` must be in water at a depth below the tank level, `+0x132` follows the tank level; `+0x135` gawk only from the facing side; `+0x136` must be on
 //! land or a tank; `+0x137` dies on a water tile; `+0x138` dies in a tank with water; `+0x154` the esthetic category.
 //!
 //! ## Animation
@@ -27,6 +27,7 @@ use crate::game_rand::next as game_rand;
 use std::ffi::c_void;
 
 use openzt_detour::{
+    FunctionDef,
     generated::{
         bfapp::LOAD_STRING,
         bfentitytype::{FIND_ANIM as TYPE_FIND_ANIM, GET_BASE_ANIM},
@@ -37,7 +38,7 @@ use openzt_detour::{
         zthabitat::GET_NUM_ANIMALS_0,
         zthabitatmgr::SCENERY_ENTITY_CHANGE,
         ztscenery::{
-            ADD_TO_MAP, CHECK_DEAD_STATE, CONSTRUCTOR, CREATE_NAME, DESTRUCTOR_0, DESTRUCTOR_1, FORCE_DEAD_ANIM, FORCE_IDLE_ANIM, GET_ESTHETIC_BONUS, GET_GAWK_TILE, GET_HABITAT, GET_HEIGHT, GET_SELL_PRICE,
+            ADD_TO_MAP, CHECK_DEAD_STATE, CONSTRUCTOR, CREATE_NAME, DESTRUCTOR_0, DESTRUCTOR_1, DRAW, FORCE_DEAD_ANIM, FORCE_IDLE_ANIM, GET_ESTHETIC_BONUS, GET_GAWK_TILE, GET_HABITAT, GET_HEIGHT, GET_SELL_PRICE,
             GET_TANK, INIT, INIT_AFTER_LOAD, IS_SELECTABLE, LOAD, MORPH, REMOVE_FROM_MAP, SAVE, SET_AMOUNT_FOOD_UNITS_DELTA, SET_FOOD_UNITS, SET_NAME, TURN_TO_RUBBLE, UPDATE, VALIDATE_POSITION,
         },
         ztthoughtmgr::REMOVE_THOUGHTS_BY_OBJECT,
@@ -50,12 +51,13 @@ use tracing::error;
 
 use crate::{
     bfentity::{
-        construct_entity, destroy_entity,
+        self, construct_entity, destroy_entity,
         geometry::{footprint_of, get_origin, get_tile, get_tiles, tile_at, world_manager, world_map},
         lifecycle,
         load_entity, orientation, save_entity, set_name as entity_set_name, tick, APP, APP_GUARD, APP_GUARD_INIT, ENTITY_TYPE, POSITION, ROTATION,
     },
     bfscriptmgr::{read_file_bytes, write_file_bytes},
+    bfuimgr,
     globals::{get_module_base, globals},
     gxmixer,
     pool_vec::PoolVec,
@@ -118,6 +120,12 @@ const TYPE_GAWK_FACING: u32 = 0x135;
 const TYPE_MUST_BE_WET: u32 = 0x136;
 const TYPE_DIES_ON_WATER: u32 = 0x137;
 const TYPE_DIES_IN_TANK: u32 = 0x138;
+const TYPE_FOLIAGE: u32 = 0x12a;
+const TYPE_VTABLE_GET_SWIMS: u32 = 0x44;
+const TYPE_VTABLE_GET_ONLY_SWIMS: u32 = 0x48;
+const DRAWN: u32 = 0x13e;
+const VIEW_FLAGS: u32 = 0x3e;
+const SHOW_FOLIAGE: u8 = 0x1;
 const TYPE_ESTHETIC: u32 = 0x154;
 /// The type leaves a stump (`bstump1`) rather than a small rubble pile (`brubls1`).
 const TYPE_LEAVES_STUMP: u32 = 0x139;
@@ -859,9 +867,63 @@ pub(crate) unsafe fn turn_to_rubble(this: u32) {
     }
 }
 
+/// `ZTScenery::draw(canvas, x, y, zoom, tint)` (`0x43306b`): `BFEntity::draw` unless the view hides foliage and this
+/// is a foliage object other than the map view's first listed one.
+pub(crate) unsafe fn draw(this: u32, canvas: u32, x: i32, y: i32, zoom: i32, tint: u32) {
+    let world = world_manager();
+    if world == 0 {
+        return;
+    }
+    if get_from_memory::<u8>(world + VIEW_FLAGS) & SHOW_FOLIAGE == 0
+        && get_from_memory::<u8>(get_from_memory::<u32>(this + ENTITY_TYPE) + TYPE_FOLIAGE) != 0
+        && this != bfuimgr::map_view_first_listed_object()
+    {
+        save_to_memory(this + DRAWN, 0u8);
+        return;
+    }
+    save_to_memory(this + DRAWN, 1u8);
+    unsafe { bfentity::draw::draw(this, canvas, x, y, zoom, tint) };
+}
+
+/// Answers the type's virtual at `offset`, whose result only defines `AL`.
+unsafe fn type_answer(this: u32, offset: u32) -> u32 {
+    let entity_type: u32 = get_from_memory(this + ENTITY_TYPE);
+    let answer: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(entity_type, offset) };
+    unsafe { answer(entity_type) }
+}
+
+/// `ZTScenery::getOnlySwims` (`0x4f84b0`).
+pub(crate) unsafe fn get_only_swims(this: u32) -> u32 {
+    unsafe { type_answer(this, TYPE_VTABLE_GET_ONLY_SWIMS) }
+}
+
+/// `ZTScenery::getSwims` (`0x4f84c2`).
+pub(crate) unsafe fn get_swims(this: u32) -> u32 {
+    unsafe { type_answer(this, TYPE_VTABLE_GET_SWIMS) }
+}
+
+/// `ZTScenery::getOnlySwims` and `getSwims` forward a `bool` that `generated.rs` omits.
+pub(crate) const GET_ONLY_SWIMS: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef::new(0x004f_84b0);
+pub(crate) const GET_SWIMS: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> u32> = FunctionDef::new(0x004f_84c2);
+
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(DRAW)]
+    unsafe extern "thiscall" fn draw_detour(this: *const c_void, canvas: *const u32, x: i32, y: i32, zoom: i32, tint: *const u32) {
+        unsafe { draw(this as u32, canvas as u32, x, y, zoom, tint as u32) }
+    }
+
+    #[detour(GET_ONLY_SWIMS)]
+    unsafe extern "thiscall" fn get_only_swims_detour(this: *const u32) -> u32 {
+        unsafe { get_only_swims(this as u32) }
+    }
+
+    #[detour(GET_SWIMS)]
+    unsafe extern "thiscall" fn get_swims_detour(this: *const u32) -> u32 {
+        unsafe { get_swims(this as u32) }
+    }
 
     #[detour(CONSTRUCTOR)]
     unsafe extern "thiscall" fn constructor_detour(this: *const u32, entity_type: i32) -> *const u32 {

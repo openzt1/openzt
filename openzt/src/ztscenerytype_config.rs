@@ -1,7 +1,7 @@
-//! The scenery family's small config loaders: `ZTSceneryType`/`ZTBuildingType`/`ZTFenceType`/`ZTFoodType`/`ZTPathType`
-//! `loadGlobalCharacteristics`, `ZTBuildingType::pushSatisfier`, and `loadCharacteristics_noargs` for the scenery base, food,
-//! rubble and path types. `ZTBuildingType::loadCharacteristics_noargs`/`loadColorRepInfo` and every `loadTypeMembers`
-//! are not here.
+//! The scenery family's config loaders: `ZTSceneryType`/`ZTBuildingType`/`ZTFenceType`/`ZTFoodType`/`ZTPathType`
+//! `loadGlobalCharacteristics`, `ZTBuildingType::pushSatisfier`, `loadCharacteristics_noargs` for the scenery base, fence,
+//! food, rubble and path types, and `ZTFenceType::loadCharacteristics`/`loadIcons_noargs`.
+//! `ZTBuildingType::loadCharacteristics_noargs`/`loadColorRepInfo` and every `loadTypeMembers` are not here.
 //!
 //! Every read goes through vanilla's `BFConfigFile` getters on the config vanilla's `setType` already loaded, the type is
 //! written in place at its vanilla offsets, and everything a loader allocates (container buffers, map nodes, key strings)
@@ -48,8 +48,17 @@
 //!   `cMaterial` and the `Shapes/shape` list into the `map<int, int>` at `+0x16c`, shape -> position in the list (a repeated
 //!   shape keeps its last position).
 //!
+//! ## Fence types
+//! `ZTFenceType::loadCharacteristics_noargs` (`0x4bb6f6`, inherited by the tank wall's own loader) runs the scenery
+//! loader, then `loadCharacteristics` (`0x4bb8ed`) with the path `<subtype>/`, then sets the habitat and tank fence flags
+//! from the config's section names (`HabitatFence`, `TankFence`, case-insensitive). `loadCharacteristics` reads
+//! `<path>Characteristics/Integers` and marks a type whose animation config lists `zoowall` under `Member`.
+//! `loadIcons_noargs` (`0x4bb822`) is `loadIcons` with the `<subtype>/` prefix, retried with an empty one.
+//!
 //! ## Differences from vanilla
 //! - Returns are a clean `0`/`1`.
+//! - The fence loader's section name is not truncated at 512 bytes, and a flag whose value does not convert before any
+//!   other flag converted reads as clear (vanilla leaves stack garbage).
 //! - `cInfoImageName` is assigned through the out-of-line `assign`, so its content matches but its capacity can differ from the
 //!   inlined append/grow.
 //! - A shape or a user-type name is inserted by walking the vanilla red-black tree directly (`vanilla_rbtree`), not through
@@ -63,6 +72,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use openzt_detour::generated::{
     bfentitytype::{
         GET_INT as ENTITY_GET_INT, IS_USER_TYPE, IS_USER_TYPE_ID, LOAD_CHARACTERISTICS_NOARGS as ENTITY_LOAD_CHARACTERISTICS_NOARGS,
+        LOAD_ICONS as ENTITY_LOAD_ICONS,
     },
     ztbuildingtype::PUSH_SATISFIER,
     poolalloc::{ALLOCATE as POOL_ALLOCATE, DEALLOCATE as POOL_DEALLOCATE},
@@ -70,7 +80,7 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::bfentitytype::{get_string, BFEntityType, ZTPathType, ZTSceneryType};
+use crate::bfentitytype::{get_string, BFEntityType, ZTFenceType, ZTPathType, ZTSceneryType};
 use crate::bfunittype::ScratchConfig;
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
@@ -133,6 +143,28 @@ const RUBBLE_EXPLOSION_SOUND: u32 = 0x168;
 const RUBBLE_EXPLOSION_SOUND_ATTEN: u32 = 0x16c;
 const PATH_MATERIAL: u32 = offset_of!(ZTPathType, material) as u32;
 const PATH_SHAPE_MAP: u32 = offset_of!(ZTPathType, shape_map_head) as u32;
+const CONFIG: u32 = offset_of!(BFEntityType, type_config_file) as u32;
+const SHOW: u32 = 0x6f;
+const FENCE_STRENGTH: u32 = offset_of!(ZTFenceType, strength) as u32;
+const FENCE_LIFE: u32 = offset_of!(ZTFenceType, life) as u32;
+const FENCE_DECAYED_LIFE: u32 = offset_of!(ZTFenceType, decayed_life) as u32;
+const FENCE_DECAY_DELTA: u32 = offset_of!(ZTFenceType, decayed_delta) as u32;
+const FENCE_BREAK_SOUND_ATTEN: u32 = offset_of!(ZTFenceType, break_sound_atten) as u32;
+const FENCE_OPEN_SOUND_ATTEN: u32 = offset_of!(ZTFenceType, open_sound_atten) as u32;
+const FENCE_CLOSE_SOUND_ATTEN: u32 = offset_of!(ZTFenceType, close_sound_atten) as u32;
+const FENCE_BREAK_SOUND: u32 = 0x184;
+const FENCE_OPEN_SOUND: u32 = 0x188;
+const FENCE_CLOSE_SOUND: u32 = 0x18c;
+const FENCE_ZOO_WALL: u32 = offset_of!(ZTFenceType, is_zoo_wall) as u32;
+const FENCE_PLAIN: u32 = offset_of!(ZTFenceType, is_plain) as u32;
+const FENCE_HABITAT_FENCE: u32 = offset_of!(ZTFenceType, is_habitat_fence) as u32;
+const FENCE_TANK_FENCE: u32 = offset_of!(ZTFenceType, is_tank_fence) as u32;
+const FENCE_SEE_THROUGH: u32 = offset_of!(ZTFenceType, see_through) as u32;
+const FENCE_JUMPABLE: u32 = offset_of!(ZTFenceType, is_jumpable) as u32;
+const FENCE_CLIMBABLE: u32 = offset_of!(ZTFenceType, is_climbable) as u32;
+const FENCE_INDESTRUCTIBLE: u32 = offset_of!(ZTFenceType, indestructible) as u32;
+const FENCE_ELECTRIFIED: u32 = offset_of!(ZTFenceType, is_electrified) as u32;
+const FENCE_NO_DRAW_WATER: u32 = offset_of!(ZTFenceType, no_draw_water) as u32;
 
 const _: () = {
     assert!(CONFIG_LOADED == 0x84 && ZT_SUB_TYPE == 0xa4 && USER_TYPE_ID == 0x7c && AVOID_EDGES == 0x74 && HEIGHT == 0x64 && DEPTH == 0x68);
@@ -144,6 +176,10 @@ const _: () = {
     assert!(GAWK_ONLY_FROM_FRONT == 0x135 && DEAD_ON_LAND == 0x136 && DEAD_ON_FLAT_WATER == 0x137 && DEAD_UNDERWATER == 0x138);
     assert!(USES_TREE_RUBBLE == 0x139 && FORCES_SCENERY_RUBBLE == 0x13a && BLOCKS_LOS == 0x13b && USED_THOUGHTS == 0x13c);
     assert!(INFO_IMAGE_NAME == 0x148 && PATH_MATERIAL == 0x168 && PATH_SHAPE_MAP == 0x16c);
+    assert!(CONFIG == 0x80 && FENCE_STRENGTH == 0x168 && FENCE_DECAY_DELTA == 0x174 && FENCE_BREAK_SOUND_ATTEN == 0x178);
+    assert!(FENCE_CLOSE_SOUND_ATTEN == 0x180 && FENCE_ZOO_WALL == 0x190 && FENCE_PLAIN == 0x191 && FENCE_TANK_FENCE == 0x193);
+    assert!(FENCE_SEE_THROUGH == 0x194 && FENCE_JUMPABLE == 0x195 && FENCE_CLIMBABLE == 0x196);
+    assert!(FENCE_INDESTRUCTIBLE == 0x197 && FENCE_ELECTRIFIED == 0x198 && FENCE_NO_DRAW_WATER == 0x199);
 };
 
 /// Data addresses as RVAs from the `zoo.exe` base (the executable loads at its preferred base, but a data address is
@@ -229,6 +265,28 @@ mod names {
     pub(super) const KEY_MATERIAL: u32 = 0x0023_f7e0;
     pub(super) const SECTION_SHAPES: u32 = 0x0023_f7d0;
     pub(super) const KEY_SHAPE: u32 = 0x0023_f7d8;
+    pub(super) const KEY_STRENGTH: u32 = 0x0023_ff84;
+    pub(super) const KEY_LIFE: u32 = 0x0023_ff7c;
+    pub(super) const KEY_DECAYED_LIFE: u32 = 0x0023_ff6c;
+    pub(super) const KEY_DECAY_DELTA: u32 = 0x0023_ff60;
+    pub(super) const KEY_SEE_THROUGH: u32 = 0x0023_ff54;
+    pub(super) const KEY_NO_DRAW_WATER: u32 = 0x0023_ff44;
+    pub(super) const KEY_IS_JUMPABLE: u32 = 0x0023_ff38;
+    pub(super) const KEY_IS_CLIMBABLE: u32 = 0x0023_ff28;
+    pub(super) const KEY_IS_ELECTRIFIED: u32 = 0x0023_ff18;
+    pub(super) const KEY_INDESTRUCTIBLE: u32 = 0x0023_ff08;
+    pub(super) const KEY_IS_SHOW_FENCE: u32 = 0x0023_fef8;
+    pub(super) const KEY_BREAK_SOUND: u32 = 0x0023_feec;
+    pub(super) const KEY_BREAK_SOUND_ATTEN: u32 = 0x0023_ff90;
+    pub(super) const KEY_OPEN_SOUND: u32 = 0x0023_fee0;
+    pub(super) const KEY_OPEN_SOUND_ATTEN: u32 = 0x0023_f800;
+    pub(super) const KEY_CLOSE_SOUND: u32 = 0x0023_fed4;
+    pub(super) const KEY_CLOSE_SOUND_ATTEN: u32 = 0x0023_f7ec;
+    pub(super) const HABITAT_FENCE: u32 = 0x0023_fec4;
+    pub(super) const TANK_FENCE: u32 = 0x0023_feb8;
+    pub(super) const SLASH: u32 = 0x0023_80a4;
+    pub(super) const SECTION_MEMBER: u32 = 0x0023_904c;
+    pub(super) const ZOO_WALL: u32 = 0x0023_931c;
 }
 
 /// The first user type id, and the value the counter stops at: a new name takes the counter and bumps it, and from this
@@ -671,6 +729,126 @@ pub(crate) unsafe fn path_load_characteristics_noargs(this: u32) -> bool {
 }
 
 // ------------------------------------------------------------------------------------------------------------------
+// ZTFenceType's loaders
+// ------------------------------------------------------------------------------------------------------------------
+
+/// The string `{begin, end}` of the type's subtype with `/` appended.
+fn subtype_path(this: u32) -> Vec<u8> {
+    let mut path = object_bytes(this + ZT_SUB_TYPE);
+    path.extend(c_string_bytes(module_address(names::SLASH)));
+    path
+}
+
+/// `ZTFenceType::loadCharacteristics` (`0x4bb8ed`): the `<path>Characteristics/Integers` section of the type's config,
+/// then whether its `Member` keys make it a zoo wall. Answers whether both `cPurchaseCost` and `cNameID` were read.
+pub(crate) unsafe fn fence_load_characteristics(this: u32, path: &[u8]) -> bool {
+    if read_u32(this + CONFIG_LOADED) == 0 {
+        return false;
+    }
+    let config = this + CONFIG;
+    let mut section = path.to_vec();
+    section.extend(c_string_bytes(module_address(names::SECTION_INTEGERS)));
+    section.push(0);
+    let section = section.as_ptr() as u32;
+
+    let int = |key_rva: u32, out: u32| low_byte_bool(unsafe {
+        ENTITY_GET_INT.hooked()(this as *const u32, section as *const i8, module_address(key_rva) as *const i8, out as *const i32, std::ptr::null(), false)
+    } as u32);
+    let string = |key_rva: u32, out: u32| crate::bfconfigfile::get_string(config, section, module_address(key_rva), out);
+
+    let cost_found = crate::bfconfigfile::get_float(config, section, module_address(names::KEY_PURCHASE_COST), this + PURCHASE_COST);
+    let name_found = int(names::KEY_NAME_ID, this + NAME_ID);
+    int(names::KEY_HELP_ID, this + HELP_ID);
+    int(names::KEY_STRENGTH, this + FENCE_STRENGTH);
+    int(names::KEY_LIFE, this + FENCE_LIFE);
+    int(names::KEY_DECAYED_LIFE, this + FENCE_DECAYED_LIFE);
+    int(names::KEY_DECAY_DELTA, this + FENCE_DECAY_DELTA);
+    int(names::KEY_HEIGHT, this + HEIGHT);
+
+    // One scratch int serves every flag, as in vanilla: a value that does not convert leaves the previous one.
+    let mut value = 0i32;
+    let value = &raw mut value;
+    let flag = |key_rva: u32, out: u32| {
+        if int(key_rva, value as u32) {
+            save_to_memory::<u8>(this + out, (unsafe { value.read() } != 0) as u8);
+        }
+    };
+    flag(names::KEY_SELECTABLE, SELECTABLE);
+    flag(names::KEY_SEE_THROUGH, FENCE_SEE_THROUGH);
+    unsafe { value.write(0) };
+    flag(names::KEY_NO_DRAW_WATER, FENCE_NO_DRAW_WATER);
+    flag(names::KEY_IS_JUMPABLE, FENCE_JUMPABLE);
+    flag(names::KEY_IS_CLIMBABLE, FENCE_CLIMBABLE);
+    flag(names::KEY_IS_ELECTRIFIED, FENCE_ELECTRIFIED);
+    flag(names::KEY_INDESTRUCTIBLE, FENCE_INDESTRUCTIBLE);
+    flag(names::KEY_IS_SHOW_FENCE, SHOW);
+
+    for (name, atten_key, name_offset, atten_offset) in [
+        (names::KEY_BREAK_SOUND, names::KEY_BREAK_SOUND_ATTEN, FENCE_BREAK_SOUND, FENCE_BREAK_SOUND_ATTEN),
+        (names::KEY_OPEN_SOUND, names::KEY_OPEN_SOUND_ATTEN, FENCE_OPEN_SOUND, FENCE_OPEN_SOUND_ATTEN),
+        (names::KEY_CLOSE_SOUND, names::KEY_CLOSE_SOUND_ATTEN, FENCE_CLOSE_SOUND, FENCE_CLOSE_SOUND_ATTEN),
+    ] {
+        if string(name, this + name_offset) {
+            int(atten_key, this + atten_offset);
+        } else {
+            save_to_memory::<u32>(this + name_offset, 0);
+        }
+    }
+
+    save_to_memory::<u8>(this + FENCE_ZOO_WALL, 0);
+    let members = unsafe { type_config(this) };
+    if members != 0 {
+        let mut keys = PoolVec::four_byte_elements();
+        crate::bfconfigfile::get_keys(members, keys.out_pointer() as u32, module_address(names::SECTION_MEMBER));
+        let zoo_wall = c_string_bytes(module_address(names::ZOO_WALL));
+        if (keys.begin()..keys.end()).step_by(4).any(|key| c_string_bytes(read_u32(key)) == zoo_wall) {
+            save_to_memory::<u8>(this + FENCE_ZOO_WALL, 1);
+        }
+    }
+    let plain = read_u8(this + FENCE_HABITAT_FENCE) == 0 && read_u8(this + FENCE_ZOO_WALL) == 0;
+    save_to_memory::<u8>(this + FENCE_PLAIN, plain as u8);
+    cost_found & name_found
+}
+
+/// `ZTFenceType::loadCharacteristics_noargs` (`0x4bb6f6`): the scenery loader, the fence's own characteristics, then
+/// the habitat and tank fence flags the config's section names ask for. Answers the scenery loader's result, `false`
+/// without a config.
+pub(crate) unsafe fn fence_load_characteristics_noargs(this: u32) -> bool {
+    let base = unsafe { scenery_load_characteristics_noargs(this) };
+    unsafe { fence_load_characteristics(this, &subtype_path(this)) };
+    if read_u32(this + CONFIG_LOADED) == 0 {
+        return false;
+    }
+    let mut blocks = PoolVec::four_byte_elements();
+    crate::bfconfigfile::get_blocks(this + CONFIG, blocks.out_pointer() as u32);
+    let habitat_fence = c_string_bytes(module_address(names::HABITAT_FENCE));
+    let tank_fence = c_string_bytes(module_address(names::TANK_FENCE));
+    for slot in (blocks.begin()..blocks.end()).step_by(4) {
+        let name = c_string_bytes(read_u32(slot));
+        if name.eq_ignore_ascii_case(&habitat_fence) {
+            save_to_memory::<u8>(this + FENCE_HABITAT_FENCE, 1);
+        } else if name.eq_ignore_ascii_case(&tank_fence) {
+            save_to_memory::<u8>(this + FENCE_HABITAT_FENCE, 1);
+            save_to_memory::<u8>(this + FENCE_TANK_FENCE, 1);
+        }
+    }
+    base
+}
+
+/// `ZTFenceType::loadIcons_noargs` (`0x4bb822`): `loadIcons` with the `<subtype>/` prefix, and again with an empty one
+/// when that finds nothing. Always `true`.
+pub(crate) unsafe fn fence_load_icons_noargs(this: u32) -> bool {
+    let load = |prefix: &[u8]| {
+        let prefix = VanillaString::from_bytes(prefix);
+        low_byte_bool(unsafe { ENTITY_LOAD_ICONS.hooked()(this as *const u32, prefix.as_ptr()) })
+    };
+    if !load(&subtype_path(this)) {
+        load(&[]);
+    }
+    true
+}
+
+// ------------------------------------------------------------------------------------------------------------------
 // Detours
 // ------------------------------------------------------------------------------------------------------------------
 
@@ -679,7 +857,10 @@ mod detours {
     use super::*;
     use openzt_detour::generated::{
         ztbuildingtype::LOAD_GLOBAL_CHARACTERISTICS as BUILDING_LOAD_GLOBAL,
-        ztfencetype::LOAD_GLOBAL_CHARACTERISTICS as FENCE_LOAD_GLOBAL,
+        ztfencetype::{
+            LOAD_CHARACTERISTICS as FENCE_LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS as FENCE_LOAD_NOARGS,
+            LOAD_GLOBAL_CHARACTERISTICS as FENCE_LOAD_GLOBAL, LOAD_ICONS_NOARGS as FENCE_LOAD_ICONS_NOARGS,
+        },
         ztfoodtype::{LOAD_CHARACTERISTICS_NOARGS as FOOD_LOAD_NOARGS, LOAD_GLOBAL_CHARACTERISTICS as FOOD_LOAD_GLOBAL},
         ztpathtype::{LOAD_CHARACTERISTICS_NOARGS as PATH_LOAD_NOARGS, LOAD_GLOBAL_CHARACTERISTICS as PATH_LOAD_GLOBAL},
         ztrubbletype::LOAD_CHARACTERISTICS_NOARGS as RUBBLE_LOAD_NOARGS,
@@ -734,6 +915,21 @@ mod detours {
     #[detour(PATH_LOAD_NOARGS)]
     unsafe extern "thiscall" fn path_load_noargs_detour(this: *const u32) -> bool {
         unsafe { path_load_characteristics_noargs(this as u32) }
+    }
+
+    #[detour(FENCE_LOAD_CHARACTERISTICS)]
+    unsafe extern "thiscall" fn fence_load_characteristics_detour(this: *const u32, path: *const i32, _unused: u32) -> bool {
+        unsafe { fence_load_characteristics(this as u32, &object_bytes(path as u32)) }
+    }
+
+    #[detour(FENCE_LOAD_NOARGS)]
+    unsafe extern "thiscall" fn fence_load_noargs_detour(this: *const c_void) -> bool {
+        unsafe { fence_load_characteristics_noargs(this as u32) }
+    }
+
+    #[detour(FENCE_LOAD_ICONS_NOARGS)]
+    unsafe extern "thiscall" fn fence_load_icons_noargs_detour(this: *const c_void) -> bool {
+        unsafe { fence_load_icons_noargs(this as u32) }
     }
 
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile.
