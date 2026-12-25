@@ -10,7 +10,7 @@
 
 use crate::util::function_at;
 use openzt_detour::generated::{
-    bfaimgr::{F_PLAY_SPECIAL_F, F_PLAY_WITH_BASE_F, F_SET_BASE_F},
+    bfaimgr::{F_PLAY, F_PLAY_SPECIAL_F, F_PLAY_WITH_BASE_F, F_SET_BASE_F},
     ztaimgr::{F_DUST_BALL, F_DUST_BALL_F},
     bfentity::FIND_ANIM as BFENTITY_FIND_ANIM,
     gxmixer::GET_ANIM as GXMIXER_GET_ANIM,
@@ -417,6 +417,172 @@ pub(crate) fn run_f_play_with_base_f_real_unit_test(failure_log: &mut Option<std
         }
     }
     finish_test(&format!("{test_name} (type {ty:#x}, {} cases; first: {})", seen.len(), seen.first().cloned().unwrap_or_default()), failures, failure_log)
+}
+
+/// Builds a `vector<GXMixerLink>` in `slot` containing one link per anim pointer (sound = 0, flag = 0).
+fn build_link_vec(slot: &mut [u32; 3], anims: &[u32]) {
+    let addr = slot.as_mut_ptr() as u32;
+    crate::std_vectors::reserve_empty(addr, anims.len() as u32, 12);
+    let mut cursor: u32 = get_from_memory(addr);
+    for &anim in anims {
+        let mut link = [anim, 0u32, 0u32];
+        crate::std_vectors::mixer_link_copy(cursor, link.as_mut_ptr() as u32);
+        cursor = cursor.wrapping_add(12);
+    }
+    save_to_memory(addr + 4, cursor);
+}
+
+/// Snapshot of a unit's mixer state and its `deque<vector<GXMixerLink>>` queue contents.
+#[derive(Debug, PartialEq, Eq)]
+struct FPlaySnapshot {
+    ret: bool,
+    scratch: bool,
+    anim_index: u32,
+    set_flag: u8,
+    mixer_flag: u8,
+    base: Vec<[u32; 3]>,
+    playing: Vec<[u32; 3]>,
+    queued: Vec<Vec<[u32; 3]>>,
+}
+
+fn snapshot_f_play(ret: bool, scratch: bool, unit: u32) -> FPlaySnapshot {
+    let mixer = unit + UNIT_MIXER;
+    let queue = mixer + 0x18;
+    let mut queued = Vec::new();
+    let mut cur: u32 = get_from_memory(queue);
+    let mut last: u32 = get_from_memory(queue + 8);
+    let mut node: u32 = get_from_memory(queue + 12);
+    let finish_cur: u32 = get_from_memory(queue + 16);
+    while cur != finish_cur {
+        let mut chain = read_triples(get_from_memory(cur), get_from_memory(cur + 4));
+        for entry in &mut chain {
+            entry[2] &= 0xff;
+        }
+        queued.push(chain);
+        cur = cur.wrapping_add(12);
+        if cur == last && cur != finish_cur {
+            node = node.wrapping_add(4);
+            cur = get_from_memory(node);
+            last = cur.wrapping_add(crate::msvc_deque::MIXER_QUEUE_BLOCK_BYTES);
+        }
+    }
+    let mut playing = read_triples(get_from_memory(mixer), get_from_memory(mixer + 4));
+    for entry in &mut playing {
+        entry[2] &= 0xff;
+    }
+    let mut base = read_triples(get_from_memory(mixer + 0xc), get_from_memory(mixer + 0x10));
+    for entry in &mut base {
+        entry[2] &= 0xff;
+    }
+    FPlaySnapshot {
+        ret,
+        scratch,
+        anim_index: get_from_memory(mixer + 0x4c),
+        set_flag: get_from_memory(mixer + 0x64),
+        mixer_flag: get_from_memory(mixer + 0x60),
+        base,
+        playing,
+        queued,
+    }
+}
+
+/// `ZTAIMGR_F_PLAY_LIVE`: compares `BFAIMgr::fPlay` (`0x0042296d`) across `.vanilla()` (with sibling detours
+/// switched off) and `.hooked()` on real `ZTAnimal`s: `with_base` false/true, single and multi-link vectors,
+/// rotations `0..8`, clearing an existing multi-block queue, and pushing onto a block at its last slot (triggering
+/// `reallocate_map` + new block allocation).
+pub(crate) fn run_f_play_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTAIMGR_F_PLAY_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let Some((ty, found)) = live_type_and_anims(&mut failures) else {
+        return finish_test(test_name, failures, failure_log);
+    };
+    let ai = get_from_memory::<u32>(GLOBAL_ZTAIMGR);
+    let a0 = found[0].1;
+    let a1 = found[1].1;
+    let a2 = found.get(2).map(|x| x.1).unwrap_or(a1);
+    let watched = [a0, a1, a2];
+    let baseline: Vec<u32> = watched.iter().map(|&a| refcount(a)).collect();
+
+    let run_case = |failures: &mut Vec<String>, label: &str, rotation: u32, with_base: bool, first_anims: &[u32], second_anims: &[u32], prefill: usize, advance_to_block_end: bool| {
+        let mut results = Vec::new();
+        for is_port in [false, true] {
+            let unit = build_unit(ty);
+            save_to_memory(unit + 0x12c, rotation);
+            let queue = unit + UNIT_MIXER + 0x18;
+            let deque = crate::msvc_deque::MsvcDeque::new(queue, crate::msvc_deque::MIXER_QUEUE_BLOCK_BYTES);
+            if advance_to_block_end {
+                let mut dummy = [0u32; 3];
+                build_link_vec(&mut dummy, &[a0]);
+                for _ in 0..41 {
+                    deque.push_back_mixer_chain(dummy.as_ptr() as u32);
+                    deque.pop_front(12, crate::std_vectors::mixer_links_destroy);
+                }
+                crate::std_vectors::mixer_links_destroy(dummy.as_ptr() as u32);
+            }
+            if prefill > 0 {
+                let mut extra = [0u32; 3];
+                build_link_vec(&mut extra, &[a0]);
+                for _ in 0..prefill {
+                    deque.push_back_mixer_chain(extra.as_ptr() as u32);
+                }
+                crate::std_vectors::mixer_links_destroy(extra.as_ptr() as u32);
+            }
+            let mut first_vec = [0u32; 3];
+            let mut second_vec = [0u32; 3];
+            build_link_vec(&mut first_vec, first_anims);
+            build_link_vec(&mut second_vec, second_anims);
+            let mut scratch = false;
+            let ret = if is_port {
+                unsafe {
+                    F_PLAY.hooked()(
+                        ai as *const u32,
+                        second_vec.as_ptr() as *const std::ffi::c_void,
+                        first_vec.as_ptr() as *const std::ffi::c_void,
+                        unit as *const u32,
+                        &mut scratch,
+                        with_base,
+                    )
+                }
+            } else {
+                crate::reimplementation_tests::harness::with_ports_off(&["gxmixer", "std_vectors", "msvc_deque", "bfentity"], || unsafe {
+                    F_PLAY.vanilla()(
+                        ai as *const u32,
+                        second_vec.as_ptr() as *const std::ffi::c_void,
+                        first_vec.as_ptr() as *const std::ffi::c_void,
+                        unit as *const u32,
+                        &mut scratch,
+                        with_base,
+                    )
+                })
+            };
+            let snap = snapshot_f_play(ret, scratch, unit);
+            let mid_rc: Vec<u32> = watched.iter().map(|&a| refcount(a)).collect();
+            crate::std_vectors::mixer_links_destroy(first_vec.as_ptr() as u32);
+            crate::std_vectors::mixer_links_destroy(second_vec.as_ptr() as u32);
+            destroy_unit(unit);
+            results.push((snap, mid_rc));
+        }
+        if results[0] != results[1] && failures.len() < 20 {
+            failures.push(format!("{label}: vanilla {:?} != port {:?}", results[0], results[1]));
+        }
+    };
+
+    for with_base in [false, true] {
+        for rotation in [0u32, 2, 5, 7] {
+            run_case(&mut failures, &format!("single wb={with_base} rot={rotation}"), rotation, with_base, &[a0], &[a1], 0, false);
+        }
+        run_case(&mut failures, &format!("multi wb={with_base}"), 1, with_base, &[a0, a1], &[a1, a2], 3, false);
+    }
+    // Multi-block queue clear (50 chains spans 2 blocks of 42).
+    run_case(&mut failures, "multi-block clear", 0, true, &[a0], &[a1], 50, false);
+    // Start iterator at the last slot of its block -> triggers reallocate_map + new block allocation in fPlay.
+    run_case(&mut failures, "full-block push", 3, false, &[a0], &[a1, a2], 0, true);
+
+    let after: Vec<u32> = watched.iter().map(|&a| refcount(a)).collect();
+    if after != baseline {
+        failures.push(format!("anim refcounts leaked: before={baseline:?} after={after:?}"));
+    }
+    finish_test(test_name, failures, failure_log)
 }
 
 /// The distinct types of the animals in the live world (up to `limit`).

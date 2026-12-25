@@ -550,6 +550,18 @@ pub(super) mod ztaimgr_detours {
         unsafe { ztaimgr_create() }
     }
 
+    #[detour(BFAIMGR_F_PLAY)]
+    unsafe extern "thiscall" fn f_play_detour(
+        this: *const u32,
+        second: *const c_void,
+        first: *const c_void,
+        unit: *const u32,
+        scratch: *const bool,
+        with_base: bool,
+    ) -> bool {
+        unsafe { f_play(this as u32, second as u32, first as u32, unit as u32, scratch as *mut bool, with_base) }
+    }
+
     #[detour(REMOVE_ENTITY)]
     unsafe extern "thiscall" fn remove_entity_detour(_this: *const u32, entity: *const u32) -> bool {
         unsafe { remove_entity(entity as u32) }

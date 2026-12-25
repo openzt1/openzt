@@ -593,9 +593,9 @@ fn compare_string_key(node: u32, key: &[u8]) -> std::cmp::Ordering {
     stored.cmp(key)
 }
 
-/// The node of the `map<string, int>` at `container` whose key spells `key`. The order is vanilla's string compare:
-/// unsigned bytes over the common length, then the shorter string first.
-pub fn rb_string_map_find(container: u32, key: &[u8]) -> Option<u32> {
+/// `lower_bound(key)` on a `map<string, T>` (`0x004053e4`): the first node whose key is `>= key`, or `head` when
+/// every key is smaller.
+pub fn rb_string_map_lower_bound(container: u32, key: &[u8]) -> u32 {
     let head: u32 = get_from_memory(container);
     let mut candidate = head;
     let mut node = rb_parent(head);
@@ -607,6 +607,14 @@ pub fn rb_string_map_find(container: u32, key: &[u8]) -> Option<u32> {
             node = rb_left(node);
         }
     }
+    candidate
+}
+
+/// The node of the `map<string, T>` at `container` whose key spells `key`. The order is vanilla's string compare:
+/// unsigned bytes over the common length, then the shorter string first.
+pub fn rb_string_map_find(container: u32, key: &[u8]) -> Option<u32> {
+    let head: u32 = get_from_memory(container);
+    let candidate = rb_string_map_lower_bound(container, key);
     (candidate != head && compare_string_key(candidate, key).is_le()).then_some(candidate)
 }
 

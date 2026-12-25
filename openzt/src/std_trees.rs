@@ -60,7 +60,7 @@ use crate::{
     vanilla_pool,
     vanilla_rbtree::{
         rb_int_map_find_or_insert, rb_int_map_insert, rb_int_map_insert_words, rb_map_copy_tree, rb_map_insert_words,
-        rb_tree_clear, rb_tree_destroy, MAP_NODE_SIZE, SET_NODE_SIZE,
+        rb_string_map_find, rb_tree_clear, rb_tree_destroy, MAP_NODE_SIZE, SET_NODE_SIZE,
     },
 };
 
@@ -75,6 +75,23 @@ pub(crate) const SUITABILITY_NODE_SIZE: u32 = 0x84;
 /// `generated.rs` entry does not say.
 pub(crate) const INT_MAP_INSERT: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *const u32, *const i8, *const i32) -> *const u32> =
     FunctionDef::new(0x0040_a01d);
+
+/// `map<string, T>::find(key)` (`0x00401b9f`). It writes the matching node (or `head` when absent) into `out` and
+/// returns `out` in `EAX`, which the `void` `generated.rs` entry does not say.
+pub(crate) const STRING_MAP_FIND: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *mut u32, *const u8) -> *mut u32> =
+    FunctionDef::new(0x0040_1b9f);
+
+/// `map<string, T>::find(key)` at `0x00401b9f`: returns the matching node address, or `head` when absent.
+pub(crate) fn string_map_find(container: u32, key_string: u32) -> u32 {
+    let begin: u32 = get_from_memory(key_string);
+    let end: u32 = get_from_memory(key_string + 4);
+    let bytes: &[u8] = if begin == 0 || end <= begin {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(begin as *const u8, (end - begin) as usize) }
+    };
+    rb_string_map_find(container, bytes).unwrap_or_else(|| get_from_memory(container))
+}
 
 /// Makes `container` an empty tree headed by `head`: a red head with no root whose leftmost and rightmost links point
 /// back at itself.
@@ -200,6 +217,12 @@ mod detours {
     unsafe extern "thiscall" fn tree40_ctor_detour(this: *const u32, _allocator: u32) -> *const u32 {
         construct_tree40(this as u32);
         this
+    }
+
+    #[detour(STRING_MAP_FIND)]
+    unsafe extern "thiscall" fn string_map_find_detour(this: *const c_void, result: *mut u32, key: *const u8) -> *mut u32 {
+        save_to_memory(result as u32, string_map_find(this as u32, key as u32));
+        result
     }
 
     #[detour(INT_MAP_INSERT)]

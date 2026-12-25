@@ -343,3 +343,125 @@ pub(crate) fn run_gxlleanim_real_set_live_test(failure_log: &mut Option<std::fs:
     }
     finish_test("GXLLEANIM_REAL_SET_LIVE", failures, failure_log)
 }
+
+fn uninit_copy(pole: Pole, first: u32, last: u32, dst: u32) -> u32 {
+    unsafe {
+        match pole {
+            Pole::Vanilla => gxlleanim::UNINITIALIZED_COPY_GXLLEANIM.vanilla()(first as *const u32, last as *const u32, dst as *mut u32) as u32,
+            Pole::Port => gxlleanim::uninitialized_copy_gxlleanim(first, last, dst),
+            Pole::Hooked => gxlleanim::UNINITIALIZED_COPY_GXLLEANIM.hooked()(first as *const u32, last as *const u32, dst as *mut u32) as u32,
+        }
+    }
+}
+
+/// `GXLLEANIM_UNINITIALIZED_COPY_LIVE` - compares `msvc_std::vector_GXLLEAnim::uninitialized_copy_GXLLEAnim`
+/// (`0x004bff2d`) across `.vanilla()`, the Rust port and `.hooked()` on empty, null-dst, synthetic multi-element
+/// (pooled and heap frame buffers, held and null handles) and real `GXLLEAnimSet` animations.
+pub(crate) fn run_gxlleanim_uninitialized_copy_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let (first, second) = (Resource::new(), Resource::new());
+    let mut src_storage = Box::new([0u32; 7 * 4]);
+    let mut dst_storage = Box::new([0u32; 7 * 4]);
+    let src = src_storage.as_mut_ptr() as u32;
+    let dst = dst_storage.as_mut_ptr() as u32;
+
+    // Empty range: returns dst unchanged.
+    compare_poles(&mut failures, "empty range", |pole| {
+        dst_storage.fill(0xdead_beef);
+        let ret = uninit_copy(pole, src, src, dst);
+        (ret.wrapping_sub(dst), dst_storage[0])
+    });
+
+    // Null destination: skips writes, still returns count * ANIM_SIZE.
+    compare_poles(&mut failures, "null dst", |pole| {
+        let b0 = build_anim(src, 4, 2, Some(&first));
+        let ret = uninit_copy(pole, src, src + ANIM_SIZE, 0);
+        let rc = first.count();
+        gxlleanim::destruct_anim(src);
+        let _ = b0;
+        (ret, rc)
+    });
+
+    // Synthetic multi-element copies covering empty, pooled (4, 16) and heap (40) frame buffers.
+    let specs: [(u32, u32, Option<&Resource>, u8); 4] = [
+        (0, 0, None, 0),
+        (4, 3, Some(&first), 1),
+        (16, 12, None, 0x7f),
+        (40, 35, Some(&second), 0xff),
+    ];
+    for count in [1usize, 2, 4] {
+        compare_poles(&mut failures, &format!("synthetic count={count}"), |pole| {
+            let mut src_bufs = Vec::new();
+            for (i, &(cap, frames, res, flag)) in specs.iter().take(count).enumerate() {
+                let elem = src + i as u32 * ANIM_SIZE;
+                let buf = build_anim(elem, cap, frames, res);
+                save_to_memory(elem, 0x1000 + i as u32);
+                save_to_memory(elem + 4, 0x2000 + i as u32);
+                for f in 0..frames {
+                    save_to_memory(buf + f * 4, 0x5000 + i as u32 * 100 + f);
+                }
+                save_to_memory(elem + 0x18, flag);
+                src_bufs.push(buf);
+            }
+            dst_storage.fill(0xaaaa_aaaa);
+            let ret = uninit_copy(pole, src, src + count as u32 * ANIM_SIZE, dst);
+            let mut copied = Vec::new();
+            for i in 0..count {
+                let d = dst + i as u32 * ANIM_SIZE;
+                let dbuf = word(d + 0x08);
+                let dend = word(d + 0x0c);
+                let dcap = word(d + 0x10);
+                let n = dend.wrapping_sub(dbuf) / 4;
+                let frames: Vec<u32> = (0..n).map(|f| word(dbuf + f * 4)).collect();
+                copied.push((word(d), word(d + 4), n, dcap.wrapping_sub(dbuf), word(d + 0x14), get_from_memory::<u8>(d + 0x18), frames));
+            }
+            let counts = (first.count(), second.count());
+            for i in 0..count {
+                gxlleanim::destruct_anim(dst + i as u32 * ANIM_SIZE);
+                gxlleanim::destruct_anim(src + i as u32 * ANIM_SIZE);
+            }
+            let after_counts = (first.count(), second.count());
+            (ret.wrapping_sub(dst), copied, counts, after_counts)
+        });
+    }
+
+    // Real loaded GXLLEAnimSet from the live game.
+    let mut set_storage = Box::new([0u32; 10]);
+    let set = set_storage.as_mut_ptr() as u32;
+    let name = c"objects/smile/idle/idle.ani";
+    let real_outcome = compare_poles(&mut failures, "real GXLLEAnimSet copy", |pole| {
+        set_storage.fill(0);
+        if !unsafe { SET_ATTEMPT.hooked()(set as *const c_void, name.as_ptr()) } {
+            return None;
+        }
+        let (begin, end) = (word(set + 0x10), word(set + 0x14));
+        let count = end.wrapping_sub(begin) / ANIM_SIZE;
+        let mut copy_buf = vec![0u32; (count * 7) as usize];
+        let copy_addr = copy_buf.as_mut_ptr() as u32;
+        let names: Vec<String> = (0..count)
+            .map(|i| word(begin + i * ANIM_SIZE + 0x14))
+            .filter(|&r| r != 0)
+            .map(|r| get_from_memory::<BFResourcePtr>(r).bf_resource_name.copy_to_string())
+            .collect();
+        let before = holder_counts(&names);
+        let ret = uninit_copy(pole, begin, end, copy_addr);
+        let mid = holder_counts(&names);
+        let mut summary = Vec::new();
+        for i in 0..count {
+            let d = copy_addr + i * ANIM_SIZE;
+            let dbuf = word(d + 0x08);
+            let dend = word(d + 0x0c);
+            let frames: Vec<u32> = (0..dend.wrapping_sub(dbuf) / 4).map(|f| word(dbuf + f * 4)).collect();
+            summary.push((word(d), word(d + 4), frames, word(d + 0x14) != 0, get_from_memory::<u8>(d + 0x18)));
+            gxlleanim::destruct_anim(d);
+        }
+        let after = holder_counts(&names);
+        unsafe { SET_DESTRUCTOR.vanilla()(set as *const c_void) };
+        Some((ret.wrapping_sub(copy_addr), summary, before, mid, after))
+    });
+    if real_outcome.is_none() {
+        failures.push(format!("{name:?}: the set did not load"));
+    }
+
+    finish_test("GXLLEANIM_UNINITIALIZED_COPY_LIVE", failures, failure_log)
+}

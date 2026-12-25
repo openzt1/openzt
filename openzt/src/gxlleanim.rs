@@ -24,11 +24,12 @@ use openzt_detour::generated::{
     gxlleanim::{DESTRUCTOR, RELEASE},
     gxlleanimset::RELEASE as SET_RELEASE,
 };
+use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
-    resource_manager::lazyresourcemap::deref_resource_ptr,
+    resource_manager::lazyresourcemap::{deref_resource_ptr, increment_ref_ptr},
     std_vectors::{self, WORD_SIZE},
     util::{get_from_memory, save_to_memory},
 };
@@ -87,6 +88,47 @@ pub(crate) fn release_set(set: u32) {
     save_to_memory(set, 0u32);
 }
 
+/// `msvc_std::vector_GXLLEAnim::uninitialized_copy_GXLLEAnim` (`0x004bff2d`). It returns the advanced destination
+/// pointer in `EAX`, which callers store as the vector's `end` and the `void` `generated.rs` entry does not say.
+pub(crate) const UNINITIALIZED_COPY_GXLLEANIM: FunctionDef<unsafe extern "cdecl" fn(*const u32, *const u32, *mut u32) -> *mut u32> =
+    FunctionDef::new(0x004b_ff2d);
+
+/// `uninitialized_copy(first, last, dst)` for `GXLLEAnim` (`0x1c`-byte elements): placement-copies each animation
+/// (copying its frame vector into a new buffer and taking a reference on its `BFResource` handle) and returns `dst`
+/// advanced past the last element.
+pub(crate) fn uninitialized_copy_gxlleanim(mut first: u32, last: u32, mut dst: u32) -> u32 {
+    while first != last {
+        if dst != 0 {
+            save_to_memory(dst, get_from_memory::<u32>(first));
+            save_to_memory(dst + 4, get_from_memory::<u32>(first + 4));
+            let frames_begin: u32 = get_from_memory(first + ANIM_FRAMES);
+            let frames_end: u32 = get_from_memory(first + ANIM_FRAMES + 4);
+            let count = (frames_end.wrapping_sub(frames_begin) as i32 >> 2) as u32;
+            std_vectors::reserve_empty(dst + ANIM_FRAMES, count, WORD_SIZE);
+            let mut out: u32 = get_from_memory(dst + ANIM_FRAMES);
+            let mut src = frames_begin;
+            while src != frames_end {
+                if out != 0 {
+                    save_to_memory(out, get_from_memory::<u32>(src));
+                }
+                src = src.wrapping_add(4);
+                out = out.wrapping_add(4);
+            }
+            save_to_memory(dst + ANIM_FRAMES + 4, out);
+            save_to_memory(dst + ANIM_HANDLE, 0u32);
+            let handle: u32 = get_from_memory(first + ANIM_HANDLE);
+            set_handle(dst + ANIM_HANDLE, handle);
+            if handle != 0 {
+                increment_ref_ptr(handle);
+            }
+            save_to_memory(dst + 0x18, get_from_memory::<u8>(first + 0x18));
+        }
+        first = first.wrapping_add(ANIM_SIZE);
+        dst = dst.wrapping_add(ANIM_SIZE);
+    }
+    dst
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -114,6 +156,11 @@ mod detours {
     #[detour(SET_RELEASE)]
     unsafe extern "thiscall" fn set_release_detour(this: *const c_void) {
         release_set(this as u32);
+    }
+
+    #[detour(UNINITIALIZED_COPY_GXLLEANIM)]
+    unsafe extern "cdecl" fn uninitialized_copy_gxlleanim_detour(first: *const u32, last: *const u32, dst: *mut u32) -> *mut u32 {
+        uninitialized_copy_gxlleanim(first as u32, last as u32, dst as u32) as *mut u32
     }
 }
 

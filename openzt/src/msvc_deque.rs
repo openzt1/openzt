@@ -22,7 +22,7 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
-    std_vectors::{allocate, mixer_links_destroy, MIXER_LINK_SIZE},
+    std_vectors::{allocate, mixer_links_copy_construct, mixer_links_destroy, MIXER_LINK_SIZE},
     util::{get_from_memory, save_to_memory},
     vanilla_pool,
 };
@@ -162,6 +162,32 @@ impl MsvcDeque {
         }
         self.point_at_node(self.finish(), self.finish_word(iterator::NODE).wrapping_sub(4));
         save_to_memory(self.finish() + iterator::CUR, self.finish_word(iterator::LAST).wrapping_sub(4));
+    }
+
+    /// Pushes a copy of the `vector<GXMixerLink>` at `source` onto the back of the mixer queue (`deque::push_back`).
+    pub(crate) fn push_back_mixer_chain(self, source: u32) {
+        let cur = self.finish_word(iterator::CUR);
+        if cur != self.finish_word(iterator::LAST).wrapping_sub(MIXER_LINK_SIZE) {
+            if cur != 0 {
+                mixer_links_copy_construct(cur, source);
+            }
+            save_to_memory(self.finish() + iterator::CUR, cur.wrapping_add(MIXER_LINK_SIZE));
+            return;
+        }
+        let mut tmp = [0u32; 3];
+        let tmp_addr = tmp.as_mut_ptr() as u32;
+        mixer_links_copy_construct(tmp_addr, source);
+        self.reallocate_map(1);
+        let block = unsafe { OPERATOR_NEW.original()(self.block_bytes) } as u32;
+        let node = self.finish_word(iterator::NODE).wrapping_add(4);
+        save_to_memory(node, block);
+        let cur = self.finish_word(iterator::CUR);
+        if cur != 0 {
+            mixer_links_copy_construct(cur, tmp_addr);
+        }
+        self.point_at_node(self.finish(), node);
+        save_to_memory(self.finish() + iterator::CUR, self.finish_word(iterator::FIRST));
+        mixer_links_destroy(tmp_addr);
     }
 
     /// `pop_front()`: `destroy` runs on the front element, and a block left empty goes back to `operator_delete`.

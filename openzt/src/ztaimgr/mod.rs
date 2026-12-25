@@ -39,6 +39,7 @@ use std::{
 use openzt_detour::generated::{
     bfaimgr::{F_FLY, F_MOVE_REVERSE_F, F_PLAY as BFAIMGR_F_PLAY, F_PLAY_TIME},
     bfcoggoal::REACHED_TARGET as BFCOGGOAL_REACHED_TARGET,
+    gxmixer::GET_LLE as GXMIXER_GET_LLE,
     gxmixerlink::DURATION as LINK_DURATION,
     standalone::{ATOI, TIME},
     ztaimgr::{
