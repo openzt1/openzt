@@ -73,6 +73,7 @@ use std::{
 };
 
 use openzt_detour::generated::{
+    bfconfigfile::UNRESOLVED_CTOR_0X4D3CAB as WORD_VECTOR_ASSIGN,
     cls_0x40dce2::FREE_BUFFER_0X40DCE2 as FREE_20,
     gxmixer::SET_BASE_1 as MIXER_LINKS_INSERT_N,
     gxmixerlink::COPY_0X40DDD5 as MIXER_LINK_COPY,
@@ -93,6 +94,7 @@ use openzt_detour::generated::{
         FREE_BUFFER_0X402970 as FREE_12,
     },
     msvc_std_vectorgxrgb::SCALAR_DELETING_DESTRUCTOR_0X4F25A5 as DESTROY_3,
+    msvc_std_vector_slottype::INSERT_N as SLOT_TYPE_INSERT_N,
     msvc_std_vector_ztbuilding_slot::INSERT_N as SLOT_INSERT_N,
     msvc_std_vectorint::{
         BUY as RESERVE_4, BUY_40190A as WORD_COPY_CTOR_40190A, INSERT_N as INT_INSERT_N, VECTORINT_0 as WORD_COPY_CTOR,
@@ -104,7 +106,7 @@ use openzt_detour::generated::{
     msvc_std_vectorvectorzthabitatcell::RESIZE_0X58E7DA as CELL_COLUMNS_RESIZE,
     msvc_std_vectorztmegatile::INSERT_N_0X4C8489 as MEGATILE_INSERT_N,
     msvc_std_vectorzttankwalldrawrecord::{FREE_BUFFER as FREE_16, PUSH_BACK as RECORD_PUSH_BACK},
-    standalone::{ELEM20_DESTROY_FLAG_0X500EB1, OPERATOR_DELETE, OPERATOR_NEW},
+    standalone::{COPY4_MEMMOVE, ELEM20_DESTROY_FLAG_0X500EB1, OPERATOR_DELETE, OPERATOR_NEW},
     ztbuilding_slot::SLOT_0 as SLOT_COPY_CTOR,
     ztmegatile::DESTRUCTOR as MEGATILE_DESTRUCT,
     zttankwalldrawrecord::COPY as RECORD_COPY,
@@ -157,6 +159,9 @@ pub(crate) const AMBIENT_SIZE: u32 = 0x14;
 const AMBIENT_NAME: u32 = 0x8;
 pub(crate) const EVENT_SIZE: u32 = 0x1c;
 pub(crate) const SLOT_SIZE: u32 = size_of::<ZTBuildingSlot>() as u32;
+/// `ZTBuildingType::SlotType` (`0x88` bytes): position, `entrances`, `user_type_ids`, exit/flags, `draw_positions` and
+/// four `vector<int>`s.
+pub(crate) const SLOT_TYPE_SIZE: u32 = 0x88;
 pub(crate) const CELL_SIZE: u32 = 0x28;
 /// A `vector<ZTHabitatCell>` as a column of the habitat grid.
 pub(crate) const CELL_COLUMN_SIZE: u32 = 0xc;
@@ -249,6 +254,7 @@ const WORD: Element = Element { size: WORD_SIZE, construct: word_construct, dest
 const INT3: Element = Element { size: INT3_SIZE, construct: int3_construct, destroy: None };
 const RECORD: Element = Element { size: RECORD_SIZE, construct: record_construct, destroy: None };
 const SLOT: Element = Element { size: SLOT_SIZE, construct: slot_construct, destroy: Some(slot_destroy) };
+const SLOT_TYPE: Element = Element { size: SLOT_TYPE_SIZE, construct: slot_type_construct, destroy: Some(slot_type_destroy) };
 const CELL: Element = Element { size: CELL_SIZE, construct: cell_construct, destroy: None };
 const STRING: Element = Element { size: STRING_SIZE, construct: string_construct, destroy: Some(vanilla_string::free_buffer) };
 const AMBIENT: Element = Element { size: AMBIENT_SIZE, construct: ambient_construct, destroy: Some(ambient_destroy) };
@@ -346,6 +352,47 @@ fn slot_destroy(slot: u32) {
     free_buffer(slot + SLOT_DRAW_USERS, WORD_SIZE);
 }
 
+/// Copy constructor of `ZTBuildingType::SlotType` (`0x88` bytes, `0x0045f0b7`). Leaves the two padding bytes at
+/// `+0x4a..+0x4c` untouched.
+pub(crate) fn slot_type_copy_construct(destination: u32, source: u32) {
+    for offset in [0x0, 0x4, 0x8] {
+        save_to_memory(destination + offset, get_from_memory::<u32>(source + offset));
+    }
+    column_construct(&INT3, destination + 0x0c, source + 0x0c);
+    word_copy_construct(destination + 0x18, source + 0x18);
+    for offset in (0x24..0x44).step_by(4) {
+        save_to_memory(destination + offset, get_from_memory::<u32>(source + offset));
+    }
+    for offset in 0x44..0x4a {
+        save_to_memory(destination + offset, get_from_memory::<u8>(source + offset));
+    }
+    column_construct(&INT3, destination + 0x4c, source + 0x4c);
+    for offset in [0x58, 0x64, 0x70, 0x7c] {
+        word_copy_construct(destination + offset, source + offset);
+    }
+}
+
+fn slot_type_construct(destination: u32, source: u32) {
+    if destination != 0 {
+        slot_type_copy_construct(destination, source);
+    }
+}
+
+/// Releases all seven child vector buffers of a `ZTBuildingType::SlotType` in vanilla's reverse-member destruction order.
+pub(crate) fn slot_type_destroy(slot_type: u32) {
+    for offset in [0x7c, 0x70, 0x64, 0x58] {
+        free_buffer(slot_type + offset, WORD_SIZE);
+    }
+    free_buffer(slot_type + 0x4c, INT3_SIZE);
+    free_buffer(slot_type + 0x18, WORD_SIZE);
+    free_buffer(slot_type + 0x0c, INT3_SIZE);
+}
+
+/// `insert(position, count, *value)` into a full `vector<ZTBuildingType::SlotType>` (`0x0045efc6`).
+pub(crate) fn slot_type_insert_n(vector: u32, position: u32, value: u32, count: u32) {
+    reallocate_insert(&SLOT_TYPE, vector, position, value, count);
+}
+
 /// Copies the ten words of a `ZTHabitatCell` unless `destination` is null.
 pub(crate) fn cell_construct(destination: u32, source: u32) {
     if destination != 0 {
@@ -363,6 +410,17 @@ pub(crate) fn copy_words(first: u32, last: u32, destination: u32) -> u32 {
         save_to_memory(destination + index * 4, get_from_memory::<u32>(first + index * 4));
     }
     destination.wrapping_add(count * 4)
+}
+
+/// `copy4_memmove(first, last, destination)` (`0x00409ca6`): `memmove` over 4-byte elements, handling overlapping
+/// ranges. Returns the end of the copies (`destination + count * 4`).
+pub(crate) fn copy_words_memmove(first: u32, last: u32, destination: u32) -> u32 {
+    let count = last.wrapping_sub(first) as i32 >> 2;
+    let bytes = count.wrapping_shl(2);
+    if bytes > 0 {
+        unsafe { std::ptr::copy(first as *const u8, destination as *mut u8, bytes as usize) };
+    }
+    destination.wrapping_add(bytes as u32)
 }
 
 /// Copy-constructs `[from, end)` at `to`. Returns the end of the copies.
@@ -1074,7 +1132,7 @@ fn word_column_destroy(column: u32) {
     free_buffer(column, WORD_SIZE);
 }
 
-fn word_column_assign(vector: u32, source: u32) {
+pub(crate) fn word_column_assign(vector: u32, source: u32) {
     vector_assign(&WORD, word_construct, vector, source);
 }
 
@@ -1350,6 +1408,17 @@ mod detours {
         copy_words(first as u32, last as u32, destination as u32) as *mut u32
     }
 
+    #[detour(COPY4_MEMMOVE)]
+    unsafe extern "cdecl" fn copy4_memmove_detour(first: *const u32, last: i32, destination: *const u32) -> *const u32 {
+        copy_words_memmove(first as u32, last as u32, destination as u32) as *const u32
+    }
+
+    #[detour(WORD_VECTOR_ASSIGN)]
+    unsafe extern "thiscall" fn word_vector_assign_detour(this: *const u32, source: *const i32) -> *const u32 {
+        word_column_assign(this as u32, source as u32);
+        this
+    }
+
     #[detour(STORE_WORD)]
     unsafe extern "cdecl" fn store_word_detour(destination: *const u32, source: *const u32) {
         word_construct(destination as u32, source as u32);
@@ -1421,6 +1490,11 @@ mod detours {
     #[detour(SLOT_INSERT_N)]
     unsafe extern "thiscall" fn slot_insert_n_detour(this: *const u32, position: *const u32, value: *const u32, count: u32) {
         slot_insert_n(this as u32, position as u32, value as u32, count);
+    }
+
+    #[detour(SLOT_TYPE_INSERT_N)]
+    unsafe extern "thiscall" fn slot_type_insert_n_detour(this: *const u32, position: *const u32, value: *const u32, count: u32) {
+        slot_type_insert_n(this as u32, position as u32, value as u32, count);
     }
 
     #[detour(CELLS_RESIZE)]

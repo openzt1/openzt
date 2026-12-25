@@ -322,6 +322,7 @@ struct Decoder<'a> {
     plain: Vec<(u32, u32)>,
     /// Offsets that hold integers.
     ints: Vec<(u32, u32)>,
+    is_building_type: bool,
 }
 
 fn ranges_for(table: &[(&str, u32, u32)], class: &str) -> Vec<(u32, u32)> {
@@ -330,7 +331,13 @@ fn ranges_for(table: &[(&str, u32, u32)], class: &str) -> Vec<(u32, u32)> {
 
 impl<'a> Decoder<'a> {
     fn for_class(mem: &'a mut Mem, class: &str) -> Self {
-        Decoder { mem, unmapped_heap: 0, plain: ranges_for(FORCE_POINTERS, class), ints: ranges_for(FORCE_INTS, class) }
+        Decoder {
+            mem,
+            unmapped_heap: 0,
+            plain: ranges_for(FORCE_POINTERS, class),
+            ints: ranges_for(FORCE_INTS, class),
+            is_building_type: class == "ZTBuildingType",
+        }
     }
 
     /// Renders a buffer's contents on one line, without its capacity.
@@ -347,7 +354,7 @@ impl<'a> Decoder<'a> {
         // contents (stale pointers, partly written flags) differ between boots; only its length is stable.
         let nested_limit = if depth == 0 { MAX_NESTED_WORDS } else { MAX_NESTED_ELEMENT_WORDS };
         if len % 4 == 0 && depth < MAX_DEPTH && len / 4 <= nested_limit {
-            return format!("[{}]", self.inline_words(begin, len / 4, depth + 1));
+            return format!("[{}]", self.inline_words(begin, len / 4, depth + 1, false));
         }
         if len <= 64 {
             return format!("bytes {}", hex_bytes(&bytes));
@@ -359,7 +366,10 @@ impl<'a> Decoder<'a> {
     }
 
     /// Renders `count` words at `address` on one line, recognising nested members.
-    fn inline_words(&mut self, address: u32, count: u32, depth: u32) -> String {
+    /// When `mask_slot_type_padding` is set, word 18 (`+0x48`) of each 34-word (`0x88`-byte) `ZTBuildingType::SlotType`
+    /// is masked to its low 16 bits (`exit_on_water`, `exit_on_land`), dropping the two uninitialised padding bytes at
+    /// `+0x4a..+0x4c` that vanilla's copy constructor (`0x0045f0b7`) never writes.
+    fn inline_words(&mut self, address: u32, count: u32, depth: u32, mask_slot_type_padding: bool) -> String {
         let mut parts = Vec::new();
         let mut index = 0;
         while index < count {
@@ -373,7 +383,11 @@ impl<'a> Decoder<'a> {
                 }
             }
             let value = read_u32(at);
-            parts.push(render_word(self.mem, value, &mut self.unmapped_heap));
+            if mask_slot_type_padding && index % 34 == 18 {
+                parts.push(format!("{:#x}", value & 0xffff));
+            } else {
+                parts.push(render_word(self.mem, value, &mut self.unmapped_heap));
+            }
             index += 1;
         }
         parts.join(" ")
@@ -410,7 +424,12 @@ impl<'a> Decoder<'a> {
             let int = self.is_int(offset);
             if !plain && !int && offset + 12 <= size {
                 if let Some((begin, end, cap)) = buffer_at(self.mem, at) {
-                    let contents = self.buffer_contents(begin, end, 0);
+                    let len = end - begin;
+                    let contents = if self.is_building_type && offset == BUILDING_SLOTS && len > 0 && len % 0x88 == 0 && len / 4 <= MAX_NESTED_WORDS {
+                        format!("[{}]", self.inline_words(begin, len / 4, 1, true))
+                    } else {
+                        self.buffer_contents(begin, end, 0)
+                    };
                     lines.push(format!("+{offset:#05x} buf cap={} {contents}", cap - begin));
                     offset += 12;
                     continue;

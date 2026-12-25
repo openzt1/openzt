@@ -22,8 +22,10 @@ use std::ffi::c_void;
 use std::io::Write;
 
 use openzt_detour::generated::{
+    bfconfigfile::UNRESOLVED_CTOR_0X4D3CAB as WORD_VECTOR_ASSIGN,
     gxmixerlink::COPY_0X40DDD5,
     msvc_std::STORE4,
+    msvc_std_vector_slottype::INSERT_N as SLOT_TYPE_INSERT_N,
     msvc_std_vector_ztbuilding_slot::INSERT_N as SLOT_INSERT_N,
     msvc_std_vector_pod::{ERASE, INSERT_N},
     msvc_std_vector_t_12::VECTOR_N_0X4162F6,
@@ -38,7 +40,7 @@ use openzt_detour::generated::{
     msvc_std_vectoruint::INSERT_N as WORD_INSERT_FILL,
     msvc_std_vectorzthabitatcell::{FREE_BUFFER_0X58E81A, RESIZE_0X4C85DA},
     msvc_std_vectorzttankwalldrawrecord::{FREE_BUFFER, PUSH_BACK},
-    standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+    standalone::{COPY4_MEMMOVE, OPERATOR_DELETE, OPERATOR_NEW},
     ztbuilding_slot::{SLOT_0, SLOT_1},
     cls_0x40dce2::FREE_BUFFER_0X40DCE2,
     zttankwalldrawrecord::COPY,
@@ -55,7 +57,7 @@ use crate::reimplementation_tests::fake_object::{class, FakeObject};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::std_vectors::{
     self, live_support, BYTE3_COLUMNS_RESIZE, BYTE3_COLUMN_SIZE, BYTE3_INSERT_N, BYTE3_SIZE, BYTE_RESIZE, CELL_COLUMN_SIZE, CELL_SIZE, EVENT_SIZE, INT3_RESIZE, INT3_SIZE, MIXER_LINK_SIZE, RECORD_SIZE, SLOT_SIZE,
-    WORD_INSERT_N_4BBEA9, WORD_RESIZE, WORD_SIZE,
+    SLOT_TYPE_SIZE, WORD_INSERT_N_4BBEA9, WORD_RESIZE, WORD_SIZE,
 };
 use crate::util::{get_from_memory, save_to_memory};
 use crate::vanilla_pool;
@@ -1681,4 +1683,332 @@ pub(crate) fn run_std_vectors_copy4_unchecked_live_test(failure_log: &mut Option
     }
 
     finish_test("STD_VECTORS_COPY4_UNCHECKED_LIVE", failures, failure_log)
+}
+
+fn with_slot_type_callees_disabled<R>(run: impl FnOnce() -> R) -> R {
+    let select = |module: &str, name: &str| {
+        module.contains("std_vectors")
+            && matches!(name, "reserve_4_detour" | "copy4_memmove_detour" | "free_4_detour" | "free_12_detour")
+    };
+    let switched = crate::detour_toggles::set_enabled(false, select);
+    let result = run();
+    crate::detour_toggles::set_enabled(true, |module, name| switched.iter().any(|entry| *entry == format!("{module}::{name}")));
+    result
+}
+
+/// `STD_VECTORS_COPY4_MEMMOVE_LIVE`: compares `standalone::COPY4_MEMMOVE` (`0x00409ca6`) across `.vanilla()`,
+/// `std_vectors::copy_words_memmove` and `.hooked()`, including left- and right-overlapping ranges.
+pub(crate) fn run_std_vectors_copy4_memmove_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let cases: [(&str, usize, usize, usize); 7] = [
+        ("empty", 3, 3, 1),
+        ("one", 1, 2, 7),
+        ("seven", 0, 7, 4),
+        ("overlap_left", 4, 9, 2),
+        ("overlap_right", 2, 7, 4),
+        ("same_place", 3, 8, 3),
+        ("disjoint_end", 0, 4, 8),
+    ];
+
+    for (label, first_idx, last_idx, dst_idx) in cases {
+        let run_pole = |pole: Pole| -> (usize, Vec<u32>) {
+            let mut buf: Vec<u32> = (0..12u32).map(|i| 0x2000_0000 + i * 0x135).collect();
+            let base = buf.as_mut_ptr() as u32;
+            let first = base + first_idx as u32 * 4;
+            let last = base + last_idx as u32 * 4;
+            let dst = base + dst_idx as u32 * 4;
+            let ret = match pole {
+                Pole::Vanilla => unsafe { COPY4_MEMMOVE.vanilla()(first as *const u32, last as i32, dst as *const u32) as u32 },
+                Pole::Port => std_vectors::copy_words_memmove(first, last, dst),
+                Pole::Hooked => unsafe { COPY4_MEMMOVE.hooked()(first as *const u32, last as i32, dst as *const u32) as u32 },
+            };
+            (ret.wrapping_sub(base) as usize, buf)
+        };
+        let van = run_pole(Pole::Vanilla);
+        let port = run_pole(Pole::Port);
+        let hooked = run_pole(Pole::Hooked);
+        if port != van {
+            failures.push(format!("{label}: port {port:?} != vanilla {van:?}"));
+        }
+        if hooked != van {
+            failures.push(format!("{label}: hooked {hooked:?} != vanilla {van:?}"));
+        }
+    }
+
+    finish_test("STD_VECTORS_COPY4_MEMMOVE_LIVE", failures, failure_log)
+}
+
+/// `STD_VECTORS_WORD_ASSIGN_LIVE`: compares `vector<int>::operator=` (`0x004d3cab`) across `.vanilla()`,
+/// `std_vectors::word_column_assign` and `.hooked()`, covering self-assign, shrink, grow-in-capacity, and
+/// reallocating (both pooled and heap-sized) paths.
+pub(crate) fn run_std_vectors_word_assign_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let cases: [(&str, u32, u32, u32, bool); 9] = [
+        ("self_assign", 3, 4, 3, true),
+        ("shrink_in_cap", 5, 6, 2, false),
+        ("equal_in_cap", 4, 6, 4, false),
+        ("grow_in_cap", 2, 6, 5, false),
+        ("empty_src", 3, 4, 0, false),
+        ("empty_dst_small", 0, 0, 3, false),
+        ("realloc_pooled", 2, 2, 5, false),
+        ("realloc_to_heap", 2, 3, 40, false),
+        ("realloc_from_heap", 35, 35, 50, false),
+    ];
+
+    let build_vec = |len: u32, cap: u32, seed: u32| -> Header {
+        let begin = allocate(cap * WORD_SIZE);
+        for i in 0..len {
+            save_to_memory(begin + i * WORD_SIZE, seed + i * 17);
+        }
+        Header::new(begin, begin + len * WORD_SIZE, begin + cap * WORD_SIZE)
+    };
+
+    for (label, dst_len, dst_cap, src_len, is_self) in cases {
+        let sizes = [
+            class_of(dst_cap * WORD_SIZE),
+            class_of(src_len * WORD_SIZE),
+        ];
+        sizes.iter().for_each(|&s| prime(s));
+        compare_poles_sizes(&mut failures, label, &sizes, |pole| {
+            let mut dst = build_vec(dst_len, dst_cap, 0x100);
+            let mut src = if is_self { Header::new(0, 0, 0) } else { build_vec(src_len, src_len, 0x500) };
+            let src_addr = if is_self { dst.address() } else { src.address() };
+            let ret = match pole {
+                Pole::Vanilla => unsafe { WORD_VECTOR_ASSIGN.vanilla()(dst.address() as *const u32, src_addr as *const i32) as u32 },
+                Pole::Port => {
+                    std_vectors::word_column_assign(dst.address(), src_addr);
+                    dst.address()
+                }
+                Pole::Hooked => unsafe {
+                    WORD_VECTOR_ASSIGN.hooked()(dst.address() as *const u32, src_addr as *const i32) as u32
+                },
+            };
+            let [begin, end, cap_end] = dst.words();
+            let len = end.wrapping_sub(begin) / WORD_SIZE;
+            let cap = cap_end.wrapping_sub(begin) / WORD_SIZE;
+            let elems: Vec<u32> = (0..len).map(|i| get_from_memory(begin + i * WORD_SIZE)).collect();
+            let mut log = vec![vec![(ret == dst.address()) as u32, len, cap], elems];
+            for &s in &sizes {
+                if s <= POOLED_LIMIT {
+                    log.push(Allocator::dump(s));
+                }
+            }
+            dst.release();
+            if !is_self {
+                src.release();
+            }
+            log
+        });
+    }
+
+    finish_test("STD_VECTORS_WORD_ASSIGN_LIVE", failures, failure_log)
+}
+
+fn write_slot_type(address: u32, seed: u32, entrances_n: u32, users_n: u32, draw_n: u32, extra_lens: [u32; 4]) {
+    // +0x00..+0x0c: position (3 words)
+    for i in 0..3u32 {
+        save_to_memory(address + i * 4, seed.wrapping_mul(10) + i);
+    }
+    // +0x0c..+0x18: entrances (vector<BFPos>, 12 bytes)
+    let ent_begin = allocate(entrances_n * INT3_SIZE);
+    for i in 0..(entrances_n * 3) {
+        save_to_memory(ent_begin + i * 4, seed.wrapping_mul(100) + i);
+    }
+    save_to_memory(address + 0x0c, ent_begin);
+    save_to_memory(address + 0x10, ent_begin + entrances_n * INT3_SIZE);
+    save_to_memory(address + 0x14, ent_begin + entrances_n * INT3_SIZE);
+    // +0x18..+0x24: user_type_ids (vector<uint>, 4 bytes)
+    let usr_begin = allocate(users_n * WORD_SIZE);
+    for i in 0..users_n {
+        save_to_memory(usr_begin + i * 4, seed.wrapping_mul(200) + i);
+    }
+    save_to_memory(address + 0x18, usr_begin);
+    save_to_memory(address + 0x1c, usr_begin + users_n * WORD_SIZE);
+    save_to_memory(address + 0x20, usr_begin + users_n * WORD_SIZE);
+    // +0x24..+0x44: 8 scalar words
+    for i in 0..8u32 {
+        save_to_memory(address + 0x24 + i * 4, seed.wrapping_mul(300) + i);
+    }
+    // +0x44..+0x4a: 6 bool flags
+    for i in 0..6u32 {
+        save_to_memory(address + 0x44 + i, ((seed + i) & 1) as u8);
+    }
+    // +0x4c..+0x58: draw_positions (vector<BFPos>, 12 bytes)
+    let drw_begin = allocate(draw_n * INT3_SIZE);
+    for i in 0..(draw_n * 3) {
+        save_to_memory(drw_begin + i * 4, seed.wrapping_mul(400) + i);
+    }
+    save_to_memory(address + 0x4c, drw_begin);
+    save_to_memory(address + 0x50, drw_begin + draw_n * INT3_SIZE);
+    save_to_memory(address + 0x54, drw_begin + draw_n * INT3_SIZE);
+    // +0x58..+0x88: 4 vector<int>s
+    for (k, &len) in extra_lens.iter().enumerate() {
+        let off = 0x58 + (k as u32) * 0x0c;
+        let b = allocate(len * WORD_SIZE);
+        for i in 0..len {
+            save_to_memory(b + i * 4, seed.wrapping_mul(500 + k as u32) + i);
+        }
+        save_to_memory(address + off, b);
+        save_to_memory(address + off + 4, b + len * WORD_SIZE);
+        save_to_memory(address + off + 8, b + len * WORD_SIZE);
+    }
+}
+
+fn slot_type_snapshot(address: u32) -> Vec<u32> {
+    let mut out = Vec::new();
+    for off in [0x0, 0x4, 0x8] {
+        out.push(get_from_memory::<u32>(address + off));
+    }
+    // entrances (12-byte elements)
+    let ent_b: u32 = get_from_memory(address + 0x0c);
+    let ent_e: u32 = get_from_memory(address + 0x10);
+    let ent_c: u32 = get_from_memory(address + 0x14);
+    let ent_n = ent_e.wrapping_sub(ent_b) / INT3_SIZE;
+    out.push(ent_n);
+    out.push(ent_c.wrapping_sub(ent_b) / INT3_SIZE);
+    for i in 0..(ent_n * 3) {
+        out.push(get_from_memory(ent_b + i * 4));
+    }
+    // user_type_ids (4-byte elements)
+    let usr_b: u32 = get_from_memory(address + 0x18);
+    let usr_e: u32 = get_from_memory(address + 0x1c);
+    let usr_c: u32 = get_from_memory(address + 0x20);
+    let usr_n = usr_e.wrapping_sub(usr_b) / WORD_SIZE;
+    out.push(usr_n);
+    out.push(usr_c.wrapping_sub(usr_b) / WORD_SIZE);
+    for i in 0..usr_n {
+        out.push(get_from_memory(usr_b + i * 4));
+    }
+    // 8 scalar words + 6 bool flags (ignoring +0x4a..+0x4c padding)
+    for off in (0x24..0x44).step_by(4) {
+        out.push(get_from_memory::<u32>(address + off));
+    }
+    for off in 0x44..0x4a {
+        out.push(get_from_memory::<u8>(address + off) as u32);
+    }
+    // draw_positions (12-byte elements)
+    let drw_b: u32 = get_from_memory(address + 0x4c);
+    let drw_e: u32 = get_from_memory(address + 0x50);
+    let drw_c: u32 = get_from_memory(address + 0x54);
+    let drw_n = drw_e.wrapping_sub(drw_b) / INT3_SIZE;
+    out.push(drw_n);
+    out.push(drw_c.wrapping_sub(drw_b) / INT3_SIZE);
+    for i in 0..(drw_n * 3) {
+        out.push(get_from_memory(drw_b + i * 4));
+    }
+    // 4 vector<int>s
+    for off in [0x58u32, 0x64, 0x70, 0x7c] {
+        let b: u32 = get_from_memory(address + off);
+        let e: u32 = get_from_memory(address + off + 4);
+        let c: u32 = get_from_memory(address + off + 8);
+        let n = e.wrapping_sub(b) / WORD_SIZE;
+        out.push(n);
+        out.push(c.wrapping_sub(b) / WORD_SIZE);
+        for i in 0..n {
+            out.push(get_from_memory(b + i * 4));
+        }
+    }
+    out
+}
+
+fn release_slot_types(header: &mut Header) {
+    let [begin, end, _] = header.words();
+    let mut cursor = begin;
+    while cursor != end {
+        std_vectors::slot_type_destroy(cursor);
+        cursor = cursor.wrapping_add(SLOT_TYPE_SIZE);
+    }
+    header.release();
+}
+
+/// `STD_VECTORS_SLOT_TYPE_INSERT_N_LIVE`: compares `msvc_std::vector_slottype::insert_n` (`0x0045efc6`, including
+/// `ZTBuildingType::SlotType` copy constructor `0x0045f0b7`) across `.vanilla()`, `std_vectors::slot_type_insert_n`
+/// and `.hooked()`.
+pub(crate) fn run_std_vectors_slot_type_insert_n_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let mut failures = Vec::new();
+    let child_sizes = [
+        class_of(WORD_SIZE),
+        class_of(2 * WORD_SIZE),
+        class_of(3 * WORD_SIZE),
+        class_of(INT3_SIZE),
+        class_of(2 * INT3_SIZE),
+    ];
+    child_sizes.iter().for_each(|&s| prime(s));
+
+    for length in [0u32, 1, 2] {
+        for count in [0u32, 1, 2] {
+            if length == 0 && count == 0 {
+                continue;
+            }
+            let mut indices = vec![0, length / 2, length];
+            indices.dedup();
+            for index in indices {
+                for alias_elem in [false, true] {
+                    if alias_elem && length == 0 {
+                        continue;
+                    }
+                    let label = format!("insert {count} slot_types into {length} at {index} (alias={alias_elem})");
+                    compare_poles_sizes(&mut failures, &label, &child_sizes, |pole| {
+                        let begin = allocate(length * SLOT_TYPE_SIZE);
+                        for i in 0..length {
+                            write_slot_type(
+                                begin + i * SLOT_TYPE_SIZE,
+                                10 + i,
+                                (i + 1) % 3,
+                                (i + 2) % 4,
+                                i % 3,
+                                [i % 3, (i + 1) % 3, (i + 2) % 3, 0],
+                            );
+                        }
+                        let end = begin + length * SLOT_TYPE_SIZE;
+                        let mut header = Header::new(begin, end, end);
+                        let mut value_buf = Box::new([0u32; (SLOT_TYPE_SIZE / 4) as usize]);
+                        let value_ptr = if alias_elem {
+                            begin + (length - 1) * SLOT_TYPE_SIZE
+                        } else {
+                            write_slot_type(value_buf.as_mut_ptr() as u32, 77, 2, 3, 1, [1, 0, 2, 3]);
+                            value_buf.as_mut_ptr() as u32
+                        };
+                        let position = begin + index * SLOT_TYPE_SIZE;
+                        match pole {
+                            Pole::Vanilla => with_slot_type_callees_disabled(|| unsafe {
+                                SLOT_TYPE_INSERT_N.vanilla()(
+                                    header.address() as *const u32,
+                                    position as *const u32,
+                                    value_ptr as *const u32,
+                                    count,
+                                );
+                            }),
+                            Pole::Port => std_vectors::slot_type_insert_n(header.address(), position, value_ptr, count),
+                            Pole::Hooked => unsafe {
+                                SLOT_TYPE_INSERT_N.hooked()(
+                                    header.address() as *const u32,
+                                    position as *const u32,
+                                    value_ptr as *const u32,
+                                    count,
+                                );
+                            },
+                        }
+                        let [new_begin, new_end, new_cap] = header.words();
+                        let new_len = new_end.wrapping_sub(new_begin) / SLOT_TYPE_SIZE;
+                        let cap_elems = new_cap.wrapping_sub(new_begin) / SLOT_TYPE_SIZE;
+                        let mut log = vec![vec![new_len, cap_elems]];
+                        for i in 0..new_len {
+                            log.push(slot_type_snapshot(new_begin + i * SLOT_TYPE_SIZE));
+                        }
+                        for &s in &child_sizes {
+                            log.push(Allocator::dump(s));
+                        }
+                        if !alias_elem {
+                            std_vectors::slot_type_destroy(value_buf.as_mut_ptr() as u32);
+                        }
+                        release_slot_types(&mut header);
+                        log
+                    });
+                }
+            }
+        }
+    }
+
+    finish_test("STD_VECTORS_SLOT_TYPE_INSERT_N_LIVE", failures, failure_log)
 }
