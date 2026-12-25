@@ -1735,6 +1735,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BUILDING_AI_OVERLAY_LIVE", run: tests::bfentity_draw::run_building_ai_overlay_live_test },
             RegisteredTest { name: "ZTTANKWALL_DRAW_LIVE", run: tests::bfentity_draw::run_zttankwall_draw_live_test },
             RegisteredTest { name: "UNIT_VIRTUALS_LIVE", run: tests::unit_virtuals::run_unit_virtuals_live_test },
+            RegisteredTest { name: "GAME_VIRTUALS_MISC_LIVE", run: tests::game_virtuals_misc::run_game_virtuals_misc_live_test },
             RegisteredTest { name: "STAFF_VIRTUALS_LIVE", run: tests::staff_virtuals::run_staff_virtuals_live_test },
             RegisteredTest { name: "STAFF_DRAW_VIRTUALS_LIVE", run: tests::bfentity_draw::run_staff_draw_virtuals_live_test },
             RegisteredTest { name: "BFUNIT_GO_TO_DEST_LIVE", run: tests::bfunit_destinations::run_bfunit_go_to_dest_test },

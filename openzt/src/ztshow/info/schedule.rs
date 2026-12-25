@@ -37,6 +37,16 @@ pub fn get_scheduled_show_keeper_type(this: u32) -> u32 {
     }
 }
 
+/// The `ZTAIMgr`'s clock (`+0xec`), or `0` without a manager, where vanilla faults.
+pub(crate) fn ai_time() -> i32 {
+    let ai_mgr = globals().ztaimgr_ptr() as u32;
+    if ai_mgr == 0 {
+        0
+    } else {
+        get_from_memory(ai_mgr + 0xec)
+    }
+}
+
 pub fn recalculate_schedule(this: u32, advance_slot: bool) {
     if advance_slot {
         let count = (get_from_memory::<i32>(this + 0x54) - get_from_memory::<i32>(this + 0x50)) >> 2;
@@ -49,8 +59,7 @@ pub fn recalculate_schedule(this: u32, advance_slot: bool) {
     if frequency == -1 {
         save_to_memory(this + 0x6c, -1i32);
     } else {
-        let ai_mgr = globals().ztaimgr_ptr() as u32;
-        save_to_memory(this + 0x6c, get_from_memory::<i32>(ai_mgr + 0xec).wrapping_add(frequency));
+        save_to_memory(this + 0x6c, ai_time().wrapping_add(frequency));
     }
 }
 

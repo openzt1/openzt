@@ -74,7 +74,7 @@ use crate::{
     globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     write_live,
-    ztgame::menu_music_handler::MenuMusicHandler,
+    ztgame::{menu_music_handler::MenuMusicHandler, mgr::bfgamemgr},
     ztbuilding::ZTBuilding,
     ztsoundscape::ZTSoundscape,
     ztunittype,
@@ -451,9 +451,8 @@ impl ZTGameMgr {
         unsafe { ref_from_memory::<ZooStatus>(zoostatus_ptr) }.spend_marketing(amount)
     }
 
-    /// Ports `ZTGameMgr::setNewGameDefaults` (vtable `+0x4`), with `BFGameMgr::setNewGameDefaults`'s own
-    /// base-class body (just zeroing `elapsed_sim_ticks`) inlined directly - see the module doc comment
-    /// for why there's no separate `BFGameMgr`-vs-`ZTGameMgr` split kept in this port.
+    /// Ports `ZTGameMgr::setNewGameDefaults` (vtable `+0x4`), ending in the base class's
+    /// [`bfgamemgr::set_new_game_defaults`].
     ///
     /// Per the decompile/`.asm` (`ZTGameMgr_setNewGameDefaults.c`/`.asm`), the real order is (the first
     /// write is `[this+0xc] = 0`, i.e. `cash`, not `elapsed_sim_ticks` - confirmed independently by both
@@ -493,7 +492,7 @@ impl ZTGameMgr {
 
         unsafe { ref_from_memory::<ZooStatus>(zoostatus_ptr) }.rating_checks();
 
-        write_live!(self, elapsed_sim_ticks, 0u32);
+        bfgamemgr::set_new_game_defaults(self as *const Self as u32);
     }
 
     /// Ports `ZTGameMgr::overrideNewGameDefaults` (`ZTGameMgr_overrideNewGameDefaults.c`/`.asm`), a
@@ -506,9 +505,7 @@ impl ZTGameMgr {
         unsafe { ref_from_memory::<ZooStatus>(zoostatus_ptr) }.override_config(config as *const c_void)
     }
 
-    /// Ports `ZTGameMgr::save` (vtable `+0x8`), with `BFGameMgr::save`'s own base-class body (just
-    /// writing `elapsed_sim_ticks`) inlined directly - see the module doc comment for why there's no
-    /// separate `BFGameMgr`-vs-`ZTGameMgr` split kept in this port.
+    /// Ports `ZTGameMgr::save` (vtable `+0x8`), ending in the base class's [`bfgamemgr::save`].
     ///
     /// Per the decompile (`ZTGameMgr_save.c`), write order is: a fixed `0` marker dword
     /// (`local_8` - pure format padding, no real state); `ZooStatus::save` on the embedded sub-object at
@@ -528,14 +525,12 @@ impl ZTGameMgr {
 
         ok &= unsafe { WRITE_BYTES_TO_FILE.hooked()(&self.cash as *const f32 as *const u32, 4, 1, file as *const i8) } == 1;
 
-        // BFGameMgr::save inlined: writes the raw elapsed_sim_ticks dword.
-        ok &= unsafe { WRITE_BYTES_TO_FILE.hooked()(&self.elapsed_sim_ticks as *const u32, 4, 1, file as *const i8) } == 1;
+        ok &= bfgamemgr::save(self as *const Self as u32, file);
 
         ok
     }
 
-    /// Ports `ZTGameMgr::load` (vtable `+0xc`), with `BFGameMgr::load`'s own base-class body inlined
-    /// directly (see [`Self::save`]'s doc comment for why).
+    /// Ports `ZTGameMgr::load` (vtable `+0xc`), ending in the base class's [`bfgamemgr::load`].
     ///
     /// Per the decompile (`ZTGameMgr_load.c`), read order mirrors `save`'s write order: a
     /// `0` marker dword (read and discarded - only its success/failure matters) -> `ZooStatus::load`
@@ -547,9 +542,6 @@ impl ZTGameMgr {
     /// touching `cash` or even attempting the `date`/`cash` reads; if `date` or `cash` fails, `cash` is
     /// left untouched (but `date` may already have been partially overwritten, exactly as vanilla's own
     /// read-in-place would leave it).
-    ///
-    /// `BFGameMgr::load`'s own inlined base body (`BFGameMgr_load.c`) only reads `elapsed_sim_ticks` when
-    /// `version > 0x48`; older saves leave it zeroed instead.
     pub fn load(&self, file: *const u32, version: u32) -> bool {
         let mut marker: u32 = 0;
         let marker_ok = unsafe { DEALLOCATE.hooked()(&mut marker as *mut u32 as *const u32, 4, 1, file as *const u8) } == 1;
@@ -573,13 +565,7 @@ impl ZTGameMgr {
 
         write_live!(self, cash, cash);
 
-        // BFGameMgr::load inlined: only reads elapsed_sim_ticks for saves newer than version 0x48.
-        if version > 0x48 {
-            unsafe { DEALLOCATE.hooked()(self.field_addr(offset_of!(Self, elapsed_sim_ticks)) as *const u32, 4, 1, file as *const u8) == 1 }
-        } else {
-            write_live!(self, elapsed_sim_ticks, 0u32);
-            true
-        }
+        bfgamemgr::load(self as *const Self as u32, file, version)
     }
 
     /// Ports `ZTGameMgr::update` (vtable `+0x10`). Per the decompile (`ZTGameMgr_update.c`) this is a
@@ -604,8 +590,7 @@ impl ZTGameMgr {
 
     /// Ports `ZTGameMgr::updateSim` (vtable `+0x14`). Per the decompile/`.asm` (`ZTGameMgr_updateSim.c`/
     /// `.asm`), in order:
-    /// 1. `elapsed_sim_ticks += delta` (`BFGameMgr::updateSim`'s own base body, inlined - see the module
-    ///    doc comment for why there's no separate `BFGameMgr`-vs-`ZTGameMgr` split kept in this port).
+    /// 1. the base class's [`bfgamemgr::update_sim`]
     /// 2. The raw global tick accumulator `DAT_006394b8` (`this->mbr_0x8`'s sibling, not part of
     ///    `ZTGameMgr`'s own memory) `+= delta`.
     /// 3. `ZooStatus::update(&self.zoo_status, delta)` (reimplemented, embedded sub-object).
@@ -627,7 +612,7 @@ impl ZTGameMgr {
     ///    `day_changed_flag` if the round-trip changed `date.w_month` (see that field's own doc comment -
     ///    **not** `w_day_of_week`).
     pub fn update_sim(&self, delta: u32) {
-        write_live!(self, elapsed_sim_ticks, self.elapsed_sim_ticks.wrapping_add(delta));
+        bfgamemgr::update_sim(self as *const Self as u32, delta);
 
         let dat_addr = get_module_base("zoo.exe") as u32 + DAT_006394B8_RVA;
         let mut tick_accumulator: i32 = get_from_memory(dat_addr);

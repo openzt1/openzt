@@ -1,8 +1,8 @@
 //! Stage 5 of `BFWorldMgr` + `ZTWorldMgr`: `update`, water and ambient effects, events, and sounds.
 //!
-//! Covers all 7 Stage 5 `ZTWorldMgr` methods present in `generated.rs`:
+//! Covers these `ZTWorldMgr` methods present in `generated.rs`:
 //! - Tick & effects (2): `update`, `addAmbientEffect`
-//! - Events (1): `listen`
+//! - Events (2): `listen`, `getEvents`
 //! - Sounds (4): `playSmileSound_0`, `playSmileSound_1`, `playFrownSound_0`, `playFrownSound_1`
 //!   (`playTrickSound` and `playShowEndSound` remain vanilla as planned; `playShowSound` is in Stage 3.)
 //!
@@ -14,8 +14,10 @@
 //! - `ZTWorldMgr::newWaterEffect` (`0x00424825`), called from `get_water_effect`
 //! - `ZTWorldMgr::removeWaterEffect` (`0x0041e2b0`), shared with `sweeps_and_placement::remove_water_effect`
 //!
-//! `ZTWorldMgr::sendEvent` (`0x005a8706`) is [`send_event`], and `getEvents` (`0x00435b7a`) is reached through the
-//! listener's vtable slot.
+//! `ZTWorldMgr::sendEvent` (`0x005a8706`) is [`send_event`]. `listen` reaches [`get_events`] through the listener's
+//! vtable slot.
+
+use std::ffi::c_void;
 
 use glam::i32::IVec3;
 use openzt_detour::generated::{
@@ -27,7 +29,7 @@ use openzt_detour::generated::{
     ztshowinfo::HAS_KEEPER as ZTSHOWINFO_HAS_KEEPER,
     ztshowmgr::GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO,
     ztworldmgr::{
-        ADD_AMBIENT_EFFECT, LISTEN, PLAY_FROWN_SOUND_0, PLAY_FROWN_SOUND_1, PLAY_SHOW_SOUND, PLAY_SMILE_SOUND_0,
+        ADD_AMBIENT_EFFECT, GET_EVENTS, LISTEN, PLAY_FROWN_SOUND_0, PLAY_FROWN_SOUND_1, PLAY_SHOW_SOUND, PLAY_SMILE_SOUND_0,
         PLAY_SMILE_SOUND_1, SEND_EVENT, UPDATE,
     },
 };
@@ -497,6 +499,16 @@ pub(crate) fn update(this_ptr: u32, delta_ms: u32) {
     }
 }
 
+/// The event kind the world listens for.
+const WORLD_EVENT_KIND: u32 = 0x57;
+
+/// Port of `ZTWorldMgr::getEvents` (`0x00435b7a`, listener slot `+0x8`): the listener's own three-argument `getEvents`
+/// for target `0` and the world's kind.
+pub(crate) unsafe fn get_events(listener_ptr: u32, events: u32) {
+    type GetEvents = unsafe extern "thiscall" fn(u32, u32, u32, u32);
+    unsafe { virtual_method::<GetEvents>(listener_ptr, 0xc)(listener_ptr, events, 0, WORLD_EVENT_KIND) }
+}
+
 /// Port of `ZTWorldMgr::listen` (`0x00435b24`).
 ///
 /// Note: `this_listener` is the `BFEventListenerInterface` subobject at `ZTWorldMgr + 0xb0`.
@@ -666,6 +678,11 @@ mod detours {
         send_event(kind, target, flag, value, extra, count);
     }
 
+    #[detour(GET_EVENTS)]
+    unsafe extern "thiscall" fn ztworldmgr_get_events(this: *const u32, events: *const c_void) {
+        unsafe { get_events(this as u32, events as u32) }
+    }
+
     #[detour(LISTEN)]
     unsafe extern "thiscall" fn ztworldmgr_listen(this: *const u32) {
         listen(this as u32);
@@ -701,6 +718,7 @@ mod detours {
         vec![
             ("ZTWorldMgr::update", UPDATE_DETOUR.is_enabled()),
             ("ZTWorldMgr::listen", LISTEN_DETOUR.is_enabled()),
+            ("ZTWorldMgr::getEvents", GET_EVENTS_DETOUR.is_enabled()),
             ("ZTWorldMgr::sendEvent", SEND_EVENT_DETOUR.is_enabled()),
             ("ZTWorldMgr::addAmbientEffect", ADD_AMBIENT_EFFECT_DETOUR.is_enabled()),
             ("ZTWorldMgr::playSmileSound_0", PLAY_SMILE_SOUND_0_DETOUR.is_enabled()),

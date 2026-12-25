@@ -505,6 +505,11 @@ pub(super) mod ztaimgr_detours {
         unsafe { ztaimgr_init_ai_params(this as u32) }
     }
 
+    #[detour(ZTAIMGR_INIT)]
+    unsafe extern "thiscall" fn ztaimgr_init_detour(this: *const u32) -> bool {
+        unsafe { ztaimgr_init(this as u32) }
+    }
+
     #[detour(BFAIMGR_CHECK_PATH)]
     unsafe extern "thiscall" fn bfaimgr_check_path_detour(this: *const u32, from: *const u32, to: *const u32, unit: *const u32) -> u32 {
         unsafe { bfaimgr_check_path(this as u32, from as u32, to as u32, unit as u32) }
@@ -678,6 +683,10 @@ pub(super) mod ztaimgr_detours {
 
         pub(crate) fn ztaimgr_init_ai_params(this: *const u32) -> u32 {
             unsafe { super::ZTAIMGR_INIT_AIPARAMS_DETOUR.call(this) }
+        }
+
+        pub(crate) fn ztaimgr_init(this: *const u32) -> bool {
+            unsafe { super::ZTAIMGR_INIT_DETOUR.call(this) }
         }
 
         pub(crate) fn bfaimgr_check_path(this: *const u32, from: *const u32, to: *const u32, unit: *const u32) -> u32 {

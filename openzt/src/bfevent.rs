@@ -15,8 +15,8 @@
 //! `LOAD` and `SAVE` are one-instruction forwards to the embedded `BFEventInfo`'s own method (`ADD ECX,
 //! 4` then jump/call), and the constructor stores the field defaults and then runs `INIT` through the
 //! embedded vtable. The `BFEventInfo` bodies are therefore implemented here directly as the `BFEvent`
-//! methods. `BFEventInfo`'s own addresses (`generated::bfeventinfo`) are left un-detoured: they operate
-//! on the same bytes and nothing in this crate calls them.
+//! methods. `BFEventInfo::init` is also detoured ([`init_info`]) for the callers that hold a bare info block;
+//! its `load` and `save` are only reached through `BFEvent`'s.
 //!
 //! ## Allocation
 //! None. `BFEvent` owns no heap memory, so there is no cross-allocator hazard and no destructor to port
@@ -24,12 +24,16 @@
 
 use openzt_detour::generated::{
     bfevent::{CONSTRUCTOR, INIT, LOAD, SAVE},
+    bfeventinfo::INIT as INFO_INIT,
     standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::{util::ref_from_memory, write_live};
+use crate::{
+    util::{ref_from_memory, save_to_memory},
+    write_live,
+};
 
 /// `BFEvent`'s own vtable.
 const VTABLE_BFEVENT: u32 = 0x0063_556c;
@@ -83,14 +87,7 @@ impl BFEvent {
     /// `BFEvent::init` (`BFEventInfo::init` on the embedded sub-object): resets every payload field to its
     /// default. Leaves both vtable pointers alone.
     pub fn init(&self) {
-        write_live!(self, field_08, 0u32);
-        write_live!(self, target_id, 0u32);
-        write_live!(self, field_10, 0u32);
-        write_live!(self, field_14, 0u16);
-        write_live!(self, event_id, 0u16);
-        write_live!(self, field_18, DEFAULT_FIELD_18);
-        write_live!(self, field_1a, DEFAULT_TRAILING_BYTE);
-        write_live!(self, field_1b, DEFAULT_TRAILING_BYTE);
+        init_info(self as *const Self as u32 + INFO_OFFSET);
     }
 
     /// `BFEvent::load`: reads every payload field for save versions above `0x60`; older versions carry
@@ -126,6 +123,21 @@ impl BFEvent {
         ok &= write_field(base + 0x1b, 1, file);
         ok
     }
+}
+
+/// Where the embedded `BFEventInfo` starts in a `BFEvent`.
+const INFO_OFFSET: u32 = 0x4;
+
+/// `BFEventInfo::init` (`0x0059d86a`) over the info block at `info`, leaving its vtable pointer alone.
+pub(crate) fn init_info(info: u32) {
+    for offset in [0x04, 0x08, 0x0c] {
+        save_to_memory(info + offset, 0u32);
+    }
+    save_to_memory(info + 0x10, 0u16);
+    save_to_memory(info + 0x12, 0u16);
+    save_to_memory(info + 0x14, DEFAULT_FIELD_18);
+    save_to_memory(info + 0x16, DEFAULT_TRAILING_BYTE);
+    save_to_memory(info + 0x17, DEFAULT_TRAILING_BYTE);
 }
 
 fn write_field(addr: u32, size: u32, file: *const i8) -> bool {
@@ -166,6 +178,12 @@ mod detours {
         unsafe { ref_from_memory::<BFEvent>(this) }.init();
     }
 
+    #[detour(INFO_INIT)]
+    unsafe extern "thiscall" fn info_init(this: *const u32) -> u32 {
+        init_info(this as u32);
+        1
+    }
+
     #[detour(LOAD)]
     unsafe extern "thiscall" fn load(this: *const u32, file: *const u32, version: u32) -> bool {
         load_at(this as u32, file, version)
@@ -186,6 +204,10 @@ mod detours {
 
         pub(crate) fn init(this: *const u32) {
             unsafe { super::INIT_DETOUR.call(this) }
+        }
+
+        pub(crate) fn info_init(this: *const u32) -> u32 {
+            unsafe { super::INFO_INIT_DETOUR.call(this) }
         }
 
         pub(crate) fn load(this: *const u32, file: *const u32, version: u32) -> bool {
@@ -223,6 +245,10 @@ pub(crate) mod live_support {
 
     pub(crate) fn real_init(this: *const u32) {
         detours::test_real::init(this)
+    }
+
+    pub(crate) fn real_info_init(this: *const u32) -> u32 {
+        detours::test_real::info_init(this)
     }
 
     pub(crate) fn real_load(this: *const u32, file: *const u32, version: u32) -> bool {

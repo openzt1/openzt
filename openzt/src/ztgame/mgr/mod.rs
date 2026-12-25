@@ -1,3 +1,4 @@
+pub mod bfgamemgr;
 #[allow(clippy::module_inception)]
 pub mod ztgamemgr;
 pub use ztgamemgr::*;
@@ -64,6 +65,7 @@ pub fn init() {
 
     init_music_detours();
     init_zoo_doo_detours();
+    bfgamemgr::init();
 
     if let Err(e) = unsafe { gamemgr_lifecycle_detours::init_detours() } {
         error!("Failed to initialise ZTGameMgr lifecycle detours: {e:?}");

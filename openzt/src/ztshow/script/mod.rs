@@ -84,13 +84,13 @@ mod ztshowscriptmgr_detours {
 }
 
 mod ztshowscript_detours {
-    use openzt_detour::generated::ztshowscript::{ADD_ITEM, CLEAR_ALL, CONSTRUCTOR, DESTRUCTOR, GET_ITEM, GET_ITEM_BY_TRICK_ID, LOAD, REMOVE_ITEM, SIZE};
+    use openzt_detour::generated::ztshowscript::{ADD_ITEM, CLEAR_ALL, CONSTRUCTOR, DESTRUCTOR, GET_ITEM, GET_ITEM_BY_TRICK_ID, INIT, LOAD, REMOVE_ITEM, SIZE};
     use openzt_detour::generated::{
         ztshowscriptitem::{CONSTRUCTOR_0 as ITEM_CONSTRUCTOR, CONSTRUCTOR_1 as ITEM_COPY_CONSTRUCTOR},
         ztshowscriptmgr::GET_SHOW_SCRIPT_ITEMS as SCRIPT_MGR_GET_SHOW_SCRIPT_ITEMS,
         ztunittype::GET_TRICK_LIST,
     };
-    use crate::ztshow::script::SHOW_MGR_GET_SHOW_SCRIPT_ITEMS;
+    use crate::ztshow::script::{ITEM_INIT, SHOW_MGR_GET_SHOW_SCRIPT_ITEMS};
     use openzt_detour_macro::detour_mod;
     use tracing::error;
 
@@ -131,6 +131,16 @@ mod ztshowscript_detours {
         #[detour(DESTRUCTOR)]
         unsafe extern "thiscall" fn destructor(this: *const u32) -> *const u32 {
             super::super::mgr::destruct_script(this as u32) as *const u32
+        }
+
+        #[detour(INIT)]
+        unsafe extern "thiscall" fn init_script(this: *const u32) -> u32 {
+            u32::from(super::super::mgr::init_script(this as u32))
+        }
+
+        #[detour(ITEM_INIT)]
+        unsafe extern "thiscall" fn init_item(this: *const u32) -> bool {
+            super::super::item::init_item(this as u32)
         }
 
         #[detour(SIZE)]
@@ -287,6 +297,18 @@ mod tests {
         assert_eq!(size(0x1000), 0);
         assert!(unregister_script(0x1000));
         assert_eq!(get_script(id), 0, "unregistered id should no longer resolve via getScript");
+    }
+
+    #[test]
+    fn init_script_resets_the_object_and_its_stored_type() {
+        let _guard = SHOW_SCRIPT_STORE_TEST_LOCK.lock().unwrap();
+        reset_store_for_test();
+        let mut object = [0xcccc_ccccu32; 5];
+        let this = object.as_mut_ptr() as u32;
+        let id = register_script(this, 42).unwrap();
+        assert!(init_script(this));
+        assert_eq!(&crate::util::get_from_memory::<[u32; 3]>(this + 4), &[0xcccc_0000, 0xffff_ffff, 0]);
+        assert_eq!(script_type_by_id(id), Some(0));
     }
 
     #[test]

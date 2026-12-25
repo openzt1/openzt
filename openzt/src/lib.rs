@@ -160,6 +160,7 @@ pub(crate) use ztshow::ui as ztshowui;
 /// bfevent module reimplements the `BFEvent` record (constructor/init/load/save) that `ZTShowInfo`'s and
 /// `BFEventMgr`'s event vectors hold by value.
 mod bfevent;
+mod bfeventlistener;
 mod bfeventmgr;
 
 /// owned_strings module holds the Rust-owned buffers behind vanilla-layout strings and `vector<string>`s that the
@@ -519,6 +520,7 @@ mod zoo_init {
             ztscenario::init();
             ztaimgr::init();
             bfevent::init();
+            bfeventlistener::init();
             bfeventmgr::init_detours();
             bfscriptmgr::init();
             bfbehaviorset::init();

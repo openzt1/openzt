@@ -16,7 +16,7 @@ use crate::{
 use super::{
     super::show::{construct_show, destruct_show},
     pending_scripts::{clear_pending_script_tree, PENDING_SCRIPT_NODE_SIZE},
-    schedule::set_show_frequency,
+    schedule::{ai_time, set_show_frequency},
 };
 
 const RVA_SHOW_INFO_VTABLE: u32 = 0x0023_53cc;
@@ -61,6 +61,16 @@ pub fn construct_show_info(this: u32) -> u32 {
     // Also stores the next show time at `+0x6c`.
     set_show_frequency(this, DEFAULT_SHOW_FREQUENCY);
     this
+}
+
+/// `ZTShowInfo::init` (`0x00610052`, vtable `+0x1c`): clears the id and the scheduled slot, then sets the next show
+/// time to now and the frequency to the default, which reschedules when the frequency changes.
+pub fn init_show_info(this: u32) -> bool {
+    save_to_memory(this + 0x70, 0u16);
+    save_to_memory(this + 0xa4, 0u32);
+    save_to_memory(this + 0x6c, ai_time());
+    set_show_frequency(this, DEFAULT_SHOW_FREQUENCY);
+    true
 }
 
 /// A `_Tree` node of `size` bytes under `parent`: the colour and value of `source`, no children.

@@ -40,6 +40,20 @@ pub fn construct_script(this: u32, script_type: u32, register: bool) -> u32 {
     this
 }
 
+/// `ZTShowScript::init` (`0x0061c812`, vtable `+0x0`): no id, no show-info id and no unit type. The items stay.
+pub fn init_script(this: u32) -> bool {
+    save_to_memory(this + 0x4, 0u16);
+    save_to_memory(this + 0x8, 0xffff_ffffu32);
+    save_to_memory(this + 0xc, 0u32);
+    let mut state = STATE.lock().unwrap();
+    if let Some(id) = resolve(&state, this)
+        && let Some(script) = state.scripts.get_mut(&id)
+    {
+        script.script_type = 0;
+    }
+    true
+}
+
 /// Ports `ZTShowScript::~ZTShowScript` (`0x00472f62`): unregisters the script from the show manager, if one
 /// exists, then deletes each item in the list at `+0x10` and frees the list. Returns `this`; vanilla leaves `EAX`
 /// unspecified.

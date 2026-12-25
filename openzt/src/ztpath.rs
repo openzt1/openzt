@@ -21,12 +21,16 @@
 //! ## Differences from vanilla
 //! Where vanilla faults the port does nothing: a path outside the map in `validatePosition` and `removeFromMap`, no world,
 //! no path type in `setShape`, `canPutPath` and `addToMap`. `verifyShape` answers `false` for a position off the map.
+//! `BFPathTypeInfo` (vtable `0x00635188`), the copyable record that describes a path type, has one virtual of its own
+//! here: `getIconName` ([`path_type_icon_name`]). Its `+0x8` slot (`0x004f0488`) is too short to detour.
+//!
 //! `ZTPath::getBlockingRect` stays in `bfentity/geometry.rs`, next to the `BFEntity` method it specialises.
 
 use openzt_detour::generated::{
     standalone::{CAN_PUT_PATH, OPERATOR_DELETE, VALIDATE_NEIGHBOR_PATHS},
     zthabitatmgr::{PATH_PLACED, PATH_REMOVED},
     ztpath::{ADD_TO_MAP, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, LOAD, REMOVE_FROM_MAP, SAVE, SET_SHAPE, VALIDATE_POSITION, VERIFY_SHAPE},
+    bfpathtypeinfo::GET_ICON_NAME,
     ztpathtype::SHAPE_TO_SET,
 };
 use openzt_detour_macro::detour_mod;
@@ -315,6 +319,11 @@ pub(crate) unsafe fn validate_neighbor_paths(map: u32, tile: u32) {
     }
 }
 
+/// `BFPathTypeInfo::getIconName` (`0x0060e901`): the text of the icon name string at `+0x20`, whatever index is asked for.
+pub(crate) fn path_type_icon_name(this: u32) -> u32 {
+    get_from_memory(this + 0x20)
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
@@ -338,6 +347,11 @@ mod detours {
     unsafe extern "thiscall" fn destructor(this: *const u32) -> *const u32 {
         unsafe { destroy(this as u32) };
         this
+    }
+
+    #[detour(GET_ICON_NAME)]
+    unsafe extern "thiscall" fn path_type_icon_name_detour(this: *const u32, _index: i32) -> u32 {
+        path_type_icon_name(this as u32)
     }
 
     #[detour(SHAPE_TO_SET)]

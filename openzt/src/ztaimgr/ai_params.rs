@@ -160,6 +160,11 @@ pub unsafe fn bfaimgr_init(this: u32) -> bool {
     low_byte_bool(result)
 }
 
+/// `ZTAIMgr::init` (`0x005267b0`, vtable `+0x3c`): the manager's own `initAIParams` slot, whose answer is returned.
+pub unsafe fn ztaimgr_init(this: u32) -> bool {
+    low_byte_bool(unsafe { call_virtual_args(this, BFAIMGR_VTABLE_INIT_AI_PARAMS, []) })
+}
+
 /// First save versions that carry the manager's tick fields (`>= 0x23`) and its event manager (`>= 0x61`).
 pub(super) const SAVE_VERSION_TICKS: u32 = 0x23;
 pub(super) const SAVE_VERSION_EVENTS: u32 = 0x61;

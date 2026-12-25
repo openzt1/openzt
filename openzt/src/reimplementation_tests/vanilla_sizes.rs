@@ -71,6 +71,14 @@ pub(crate) const DX8_SOUND: usize = 0x24;
 /// `0x004beacb`, the `ZTAnimalType` loader. The largest entity type, so the size of a type fake whose class is not fixed.
 pub(crate) const ZT_ANIMAL_TYPE: usize = 0x49c;
 
+// Show scripts and path types
+/// `0x0046d1d9`, `ZTShowScriptMgr::load`
+pub(crate) const ZT_SHOW_SCRIPT: usize = 0x14;
+/// `0x004b919a`, `list<ZTShowScriptItem>::insert`: a `0x84` byte node less its two links
+pub(crate) const ZT_SHOW_SCRIPT_ITEM: usize = 0x7c;
+/// Held by value in vectors with a `0x2c` byte stride (`0x0060e8c7`), so it has no `operator new` site.
+pub(crate) const BF_PATH_TYPE_INFO: usize = 0x2c;
+
 // Tiles
 /// `BFTile`, allocated as an array with a computed size, so it has no single `operator new` site; vanilla's element stride is `0x8c`
 /// (the repo's `size_of` assertion and the page-heap finding in `AGENTS.md` agree).

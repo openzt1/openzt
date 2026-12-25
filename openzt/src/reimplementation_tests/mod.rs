@@ -211,6 +211,7 @@ pub fn init() {
         // and hit a process crash during `run_load_live_zoo` itself - see this function's own diagnostics
         // for what was found.
         crate::bfevent::init();
+        crate::bfeventlistener::init();
         crate::bfeventmgr::init_detours();
         crate::bfscriptmgr::init();
         crate::bfbehaviorset::init();
@@ -300,6 +301,7 @@ pub fn init() {
         crate::ztgamemgr_menumusichandler::init();
         crate::ztgame::mgr::init_music_detours();
         crate::ztgame::mgr::init_zoo_doo_detours();
+        crate::ztgame::mgr::bfgamemgr::init();
 
         // Ambients/AmbientsGroup: installs the two classes' five detours (same rationale as the
         // MenuMusicHandler/ZTSoundscape blocks above) so AMBIENTS_DETOURS_ENABLED can assert the wiring

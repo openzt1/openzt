@@ -26,7 +26,7 @@ use openzt_detour::generated::ztgamemgr::{
 };
 
 use crate::globals::{get_module_base, globals};
-use crate::reimplementation_tests::harness::write_success_line;
+use crate::reimplementation_tests::harness::{with_ports_off, write_success_line};
 use crate::reimplementation_tests::io_redirect;
 use crate::reimplementation_tests::NoopFailurePersistence;
 use crate::util::save_to_memory;
@@ -362,7 +362,8 @@ pub(crate) fn run_gamemgr_save_load_test(failure_log: &mut Option<std::fs::File>
     });
     let version_strategy = prop_oneof![0u32..0x49, 0x49u32..0x1000];
 
-    let result = runner.run(&(any::<f32>(), date_bytes_strategy, any::<u32>(), version_strategy), |(cash, date_bytes, elapsed_sim_ticks, version)| {
+    // Vanilla's `save` and `load` call `BFGameMgr`'s; the port side calls its functions directly.
+    let result = with_ports_off(&["bfgamemgr"], || runner.run(&(any::<f32>(), date_bytes_strategy, any::<u32>(), version_strategy), |(cash, date_bytes, elapsed_sim_ticks, version)| {
         unsafe {
             (*real_ptr).set_cash(cash);
             (*real_ptr).set_date_bytes(date_bytes);
@@ -415,7 +416,7 @@ pub(crate) fn run_gamemgr_save_load_test(failure_log: &mut Option<std::fs::File>
         prop_assert_eq!(real_result, reimpl_result, "load result mismatch for version={}", version);
 
         Ok(())
-    });
+    }));
 
     match result {
         Ok(_) => {

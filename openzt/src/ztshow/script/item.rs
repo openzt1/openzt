@@ -20,11 +20,7 @@ const ITEM_VTABLE_RVA: u32 = 0x0023_22b0;
 /// `ZTShowScriptItem::ZTShowScriptItem` (`0x004b9024`): makes the `0x7c` bytes at `this` an empty item of `item_type`
 /// with no trick id. The two names are one-byte strings and the four other strings empty 8-byte buffers. Returns `this`.
 pub(crate) fn construct_item(this: u32, item_type: u32) -> u32 {
-    save_to_memory(this + 0x4, 0u8);
-    save_to_memory(this + 0x5, 1u8);
-    save_to_memory(this + 0x6, 0u16);
-    save_to_memory(this + 0x8, item_type);
-    save_to_memory(this + 0xc, 0xffff_ffffu32);
+    init_item_scalars(this, item_type);
     let empty = 0u8;
     let empty = &empty as *const u8 as u32;
     for string in [this + 0x10, this + 0x1c] {
@@ -38,15 +34,30 @@ pub(crate) fn construct_item(this: u32, item_type: u32) -> u32 {
     };
     buffer_string(this + 0x28);
     buffer_string(this + 0x34);
+    buffer_string(this + 0x64);
+    buffer_string(this + 0x70);
+    save_to_memory(this, get_module_base("zoo.exe") as u32 + ITEM_VTABLE_RVA);
+    this
+}
+
+/// Every field of an item but its vtable pointer and strings.
+fn init_item_scalars(this: u32, item_type: u32) {
+    save_to_memory(this + 0x4, 0u8);
+    save_to_memory(this + 0x5, 1u8);
+    save_to_memory(this + 0x6, 0u16);
+    save_to_memory(this + 0x8, item_type);
+    save_to_memory(this + 0xc, 0xffff_ffffu32);
     save_to_memory(this + 0x40, 0u32);
     save_to_memory(this + 0x44, 1u32);
     save_to_memory(this + 0x48, 0u8);
     save_to_memory(this + 0x4c, [1u32; 4]);
     save_to_memory(this + 0x5c, [0u32; 2]);
-    buffer_string(this + 0x64);
-    buffer_string(this + 0x70);
-    save_to_memory(this, get_module_base("zoo.exe") as u32 + ITEM_VTABLE_RVA);
-    this
+}
+
+/// `ZTShowScriptItem::init` (`0x0061c43a`, vtable `+0x0`): resets every scalar field, leaving the strings as they are.
+pub(crate) fn init_item(this: u32) -> bool {
+    init_item_scalars(this, 0);
+    true
 }
 
 /// The offsets of an item's six strings, in the order they are copied.
@@ -93,6 +104,10 @@ pub(crate) fn list_insert_item(before: u32, item: u32) -> u32 {
 /// `generated.rs` entry declares a byte.
 pub(crate) const SHOW_MGR_GET_SHOW_SCRIPT_ITEMS: FunctionDef<unsafe extern "thiscall" fn(*const u32, *const u32, u32)> =
     FunctionDef::new(GET_SHOW_SCRIPT_ITEMS.address);
+
+/// `ZTShowScriptItem::init` returns `true` in `AL`; the `generated.rs` entry declares no return value.
+pub(crate) const ITEM_INIT: FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> =
+    FunctionDef::new(openzt_detour::generated::ztshowscriptitem::INIT.address);
 
 /// Frees an item's strings (`0x0046d633`).
 pub(crate) fn release_item(item: u32) {
