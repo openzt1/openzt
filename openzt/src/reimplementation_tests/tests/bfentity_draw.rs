@@ -8,6 +8,7 @@
 //! - `BFUNIT_AI_OVERLAY_LIVE`: `drawAIInfo` and `showGoalInfo` write text through a fake surface onto a GDI bitmap.
 //! - `GAME_VIRTUALS_SMALL_LIVE`: the constant and getter virtuals.
 //! - `UNIT_DRAW_VIRTUALS_LIVE`: the animal and guest `draw` and `drawAIInfo`, and `ZTUnit::showGoalInfo`.
+//! - `STAFF_DRAW_VIRTUALS_LIVE`: the staff classes' `drawAIInfo`.
 
 use std::{
     collections::{hash_map::DefaultHasher, BTreeMap},
@@ -879,5 +880,55 @@ pub(crate) fn run_unit_draw_virtuals_live_test(failure_log: &mut Option<std::fs:
     if overlays_drew == 0 {
         failures.push("drawAIInfo drew no text".to_string());
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+const STAFF_DRAW_PORTS: &[&str] = &["ztstaff", "ztguide", "ztunit", "bfentity::draw", "bfunit::draw", "bfentitytype::config", "bfentitytype::lookup", "gxmixer", "gxlle", "bfmap"];
+
+pub(crate) fn run_staff_draw_virtuals_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "STAFF_DRAW_VIRTUALS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let Some(staff) = super::staff_virtuals::Staff::build() else {
+        return finish_test(test_name, vec!["the live world lacks a staff type".to_string()], failure_log);
+    };
+    let canvas = TextCanvas::new();
+    let manager = word(module_address(AI_MGR_RVA));
+    let toggle_offsets = [0xf8u32, 0xfc, 0x100, 0x108, 0x114, 0x118];
+    let saved_toggles = toggle_offsets.map(|offset| word(manager + offset));
+    let mut overlays_drew = 0;
+    for (class, unit) in staff.all() {
+        save_to_memory(unit + 0xb4, [200i32, 400]);
+        let definition = match class {
+            "ZTStaff" | "ZTHelicopter" => openzt_detour::generated::ztstaff::DRAW_AIINFO,
+            _ => openzt_detour::generated::ztguide::DRAW_AIINFO,
+        };
+        let overlay = |toggles: [u32; 6], port: bool| {
+            for (&offset, value) in toggle_offsets.iter().zip(toggles) {
+                save_to_memory(manager + offset, value);
+            }
+            canvas.clear();
+            let target = unsafe { if port { definition.hooked() } else { definition.vanilla() } };
+            unsafe { target(unit as *const u32, canvas.address() as *const u32, 160, 80, 0) };
+            let pixels = canvas.pixels();
+            (pixels.iter().any(|&pixel| pixel != 0), hash(&pixels), text_state())
+        };
+        let cases = [[0u32; 6], [1; 6], [0, 0, 1, 0, 0, 0], [1, 1, 0, 1, 1, 1]];
+        let real: Vec<_> = with_ports_off(STAFF_DRAW_PORTS, || cases.iter().map(|&toggles| overlay(toggles, false)).collect());
+        for (toggles, real) in cases.into_iter().zip(real) {
+            let port = overlay(toggles, true);
+            overlays_drew += usize::from(real.0);
+            if real != port && failures.len() < MAX_FAILURES {
+                failures.push(format!("{class}::drawAIInfo toggles {toggles:?}: real {:?} port {:?}", real.2, port.2));
+            }
+        }
+    }
+    for (&offset, value) in toggle_offsets.iter().zip(saved_toggles) {
+        save_to_memory(manager + offset, value);
+    }
+    staff.destroy();
+    if overlays_drew == 0 {
+        failures.push("drawAIInfo drew no text".to_string());
+    }
+    info!("{test_name}: {overlays_drew} overlays drew text");
     finish_test(test_name, failures, failure_log)
 }

@@ -18,8 +18,8 @@ use openzt_detour::generated::{
     poolalloc::DEALLOCATE as POOL_DEALLOCATE,
     standalone::{DEALLOCATE, OPERATOR_DELETE, WRITE_BYTES_TO_FILE},
     ztkeeper::{
-        CHECK_ASSIGNED_HABITATS, CLEANS_UP, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, DO_CONDITIONALS, DROP, F_ESCAPED_ANIMAL_ROUTINE,
-        F_HABITAT_ROUTINE, F_ROUTINE, GET_EVENTS, GET_EVENTS_0X43F40D, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST, IN_TARGET_HABITAT,
+        ADD_TO_MAP, CHECK_ASSIGNED_HABITATS, CLEANS_UP, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, DO_CONDITIONALS, DROP, F_ESCAPED_ANIMAL_ROUTINE,
+        F_HABITAT_ROUTINE, F_ROUTINE, GET_EVENTS, GET_EVENTS_0X43F40D, GET_GOAL_TEXT, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST, IN_TARGET_HABITAT,
         INIT_AFTER_LOAD, INIT_STATUS_VARS, LISTEN, LOAD, NOTIFY_HABITAT_NOT_COMING, REMOVE_FROM_MAP, RESET_AI, SAVE, SET_SPEED, SET_TARGET_TILE,
         UPDATE_GOALS,
     },
@@ -36,7 +36,7 @@ use crate::{
     globals::{get_module_base, globals},
     util::{get_from_memory, ref_from_memory, save_to_memory},
     zthabitat::{next_game_random, ZTHabitat, MAX_PATH_COST_RVA},
-    ztstaff::ZTStaff,
+    ztstaff::{construct_text, formatted_game_string, game_string, world_animal, ZTStaff, ENTITY_NAME_OFFSET},
     ztmegatilemgr::{entity_type_matches, RVA_SCENERY_TYPE_CHECK_ARG},
     vanilla_string::VanillaString,
     ztshow::{abort_show, remove_unit as show_info_remove_unit, script::mgr::{get_item as show_script_get_item, get_script as show_script_get}},
@@ -83,6 +83,8 @@ mod habitat_offsets {
     pub const NUM_KEEPERS: u32 = 0xf0;
     /// `scheduled_service_counter`: keepers announced as coming. `notifyHabitatNotComing` decrements it.
     pub const SCHEDULED_SERVICE_COUNTER: u32 = 0xf4;
+    /// The name string's characters.
+    pub const NAME: u32 = 0x154;
 }
 
 /// `BFTile` fields `getTerrainCost` reads.
@@ -199,6 +201,20 @@ const GOAL_STATE_SHOW: u32 = 0x13;
 const EVENT_KIND_KEEPER: u32 = 0x4b;
 /// Offset of the `BFEventListenerInterface` inside `ZTAIMgr`.
 const AIMGR_LISTENER_OFFSET: u32 = 0x8;
+/// The id of the entity the cog goal targets.
+const COG_GOAL_TARGET_ID_OFFSET: u32 = unit_offsets::COG_GOAL + 0x20;
+/// The animal byte `getGoalText` picks between its two animal-care texts with.
+const ANIMAL_CARE_TEXT_FLAG_OFFSET: u32 = 0x395;
+/// `ZTShowInfo`'s species `vector<u32>` and the index of the current one.
+const SHOW_INFO_SPECIES_OFFSET: u32 = 0x50;
+const SHOW_INFO_SPECIES_INDEX_OFFSET: u32 = 0xa4;
+/// Vtable slot of `BFWorldMgr::getType(id)`, and the world manager's global as an RVA.
+const WORLD_GET_TYPE_SLOT: u32 = 0xc;
+const WORLD_MGR_RVA: u32 = 0x0023_8040;
+/// The second goal whose text names the target habitat.
+const GOAL_HEADING_TO_HABITAT: u32 = 0x7e;
+/// Cog-goal state that changes the escaped-animal text.
+const STATE_ESCAPED_ANIMAL_ALTERNATE: u32 = 0xf;
 
 /// Writes `size` bytes at `address` through vanilla's file-write primitive. `.hooked()` so a test build's I/O
 /// redirect sees the write.
@@ -796,6 +812,71 @@ impl ZTKeeper {
         ZTStaff(self.0).load(file, version)
     }
 
+    /// `ZTKeeper::getGoalText` (`0x00471399`): mostly by the cog goal's state (`+0x174`), otherwise by the goal.
+    pub fn get_goal_text(self, out: u32) -> u32 {
+        construct_text(out, &self.goal_text())
+    }
+
+    fn goal_text(self) -> Vec<u8> {
+        let goal: u32 = get_from_memory(self.0 + unit_offsets::GOAL_ID);
+        let state: u32 = get_from_memory(self.0 + unit_offsets::COG_GOAL_STATE);
+        match (state, goal) {
+            (1 | 2, _) => game_string(0x283c),
+            (3 | 4, _) => match world_animal(get_from_memory(self.0 + COG_GOAL_TARGET_ID_OFFSET)) {
+                Some(animal) => game_string(if get_from_memory::<u8>(animal + ANIMAL_CARE_TEXT_FLAG_OFFSET) != 0 { 0x2851 } else { 0x283d }),
+                None => Vec::new(),
+            },
+            (5 | 6, _) => {
+                let type_id = call_slot_0(get_from_memory(self.0 + unit_offsets::ENTITY_TYPE), slots::TYPE_GET_ID);
+                game_string(if type_id == SPEED_CHEAT_TYPE_ID { 0x2912 } else { 0x283e })
+            }
+            (_, GOAL_ESCAPED_ANIMAL) => match world_animal(get_from_memory(self.0 + unit_offsets::ESCAPED_ANIMAL)) {
+                Some(animal) => {
+                    let format = if state == STATE_ESCAPED_ANIMAL_ALTERNATE { 0x2845 } else { 0x2844 };
+                    formatted_game_string(format, get_from_memory(animal + ENTITY_NAME_OFFSET))
+                }
+                None => Vec::new(),
+            },
+            (0x18 | 0x19, _) => game_string(0x2857),
+            (_, GOAL_NO_HABITAT_WITH_HABITATS | GOAL_HEADING_TO_HABITAT) => {
+                let habitat = call_slot_1(self.0, slots::GET_HABITAT_FROM_TILE, get_from_memory(self.0 + unit_offsets::TARGET_TILE));
+                if habitat == 0 {
+                    Vec::new()
+                } else if get_from_memory::<u8>(habitat + habitat_offsets::IS_WORLD) != 0 {
+                    game_string(0x2842)
+                } else {
+                    formatted_game_string(0x283f, get_from_memory(habitat + habitat_offsets::NAME))
+                }
+            }
+            (_, GOAL_TANK) => game_string(0x2842),
+            (_, GOAL_NO_HABITAT) => game_string(0x2840),
+            (GOAL_STATE_SHOW, _) => self.show_goal_text(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The text naming the current species of the keeper's show.
+    fn show_goal_text(self) -> Vec<u8> {
+        let show_info = ZTShowMgr::get_show_info(get_from_memory::<u16>(self.0 + unit_offsets::SHOW_INFO_ID));
+        let species_type = if show_info == 0 {
+            0
+        } else {
+            let [begin, end]: [u32; 2] = get_from_memory(show_info + SHOW_INFO_SPECIES_OFFSET);
+            let species: u32 = if (end.wrapping_sub(begin) as i32) >> 2 == 0 {
+                0
+            } else {
+                get_from_memory(begin.wrapping_add(get_from_memory::<u32>(show_info + SHOW_INFO_SPECIES_INDEX_OFFSET).wrapping_mul(4)))
+            };
+            call_slot_1(get_from_memory(get_module_base("zoo.exe") as u32 + WORLD_MGR_RVA), WORLD_GET_TYPE_SLOT, species)
+        };
+        if species_type == 0 {
+            return game_string(0x2855);
+        }
+        let mut name = game_string(call_slot_0(species_type, slots::TYPE_GET_ID));
+        name.push(0);
+        formatted_game_string(0x2856, name.as_ptr() as u32)
+    }
+
     /// `ZTKeeper::ZTKeeper` (`0x00457b2e`): the `ZTStaff` constructor, a clear `+0x2a8` byte and the keeper vtable.
     pub fn construct(self, keeper_type: u32) {
         ZTStaff(self.0).construct(keeper_type);
@@ -951,6 +1032,17 @@ mod keeper_detours {
     #[detour(DESTRUCTOR_1)]
     unsafe extern "thiscall" fn destructor(this: *const u32) -> *const u32 {
         ZTKeeper(this as u32).destruct()
+    }
+
+    /// `ZTKeeper::addToMap` (`0x00449f4b`): `ZTStaff`'s.
+    #[detour(ADD_TO_MAP)]
+    unsafe extern "thiscall" fn add_to_map(this: *const u32) -> bool {
+        ZTStaff(this as u32).add_to_map()
+    }
+
+    #[detour(GET_GOAL_TEXT)]
+    unsafe extern "thiscall" fn get_goal_text(this: *const u32, out: *const c_void) -> *const u32 {
+        ZTKeeper(this as u32).get_goal_text(out as u32) as *const u32
     }
 
     /// Live-test access to the real vanilla bodies.

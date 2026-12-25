@@ -10,9 +10,9 @@
 //!
 //! The destructors stay vanilla: they free the task-availability bit vector through the small-block freelist.
 //!
-//! `ZTMaint::doConditionals` (`0x439c6e`, a bare 5-byte `JMP ZTStaff::doConditionals`) and
-//! `getRandomAssignedHabitat` (`0x4a95c9`, `XOR EAX,EAX; RET`, 3 bytes, referenced only by the vtable) are too short
-//! for a detour and stay vanilla. `getTerrainCost` forwards to `ZTStaff::getTerrainCost` and is left as is.
+//! `doConditionals` and `getTerrainCost` are `ZTStaff`'s. `getRandomAssignedHabitat` (`0x4a95c9`,
+//! `XOR EAX,EAX; RET`, 3 bytes, referenced only by the vtable) is too short for a detour and stays vanilla; only vtable
+//! dispatch reaches it.
 
 use crate::game_rand::rand;
 use std::ffi::c_void;
@@ -25,11 +25,12 @@ use openzt_detour::generated::{
     ztguest::F_ROUTINE,
     zthabitat::GET_NUM_ANIMALS_0 as ZTHABITAT_GET_NUM_ANIMALS,
     ztmaint::{
-        CONSTRUCTOR, DESTRUCTOR, DESTRUCTOR_BODY_0X50200F, FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, GET_FENCE_LIST, INIT_STATUS_VARS, IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED,
-        IS_TASK_AVAILABLE, LOAD, REMOVE_FROM_MAP, SAVE, SET_NEW_TASK, TRASH_IN_TILE, UPDATE, UPDATE_GOALS,
+        CONSTRUCTOR, DESTRUCTOR, DESTRUCTOR_BODY_0X50200F, DO_CONDITIONALS, FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, GET_FENCE_LIST, GET_GOAL_TEXT, INIT_STATUS_VARS,
+        IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE, LOAD, REMOVE_FROM_MAP, SAVE, SET_NEW_TASK, TRASH_IN_TILE, UPDATE, UPDATE_GOALS,
     },
     ztmainttaskpool::{CLEAR, GET_EVENTS, LISTEN},
 };
+use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -43,10 +44,13 @@ use crate::{
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, call_slot_3, read_field, unit_offsets, write_field},
     ztmegatilemgr::entity_type_matches,
     ztscenerysubtypes::FOOD_TAG_RVA,
-    ztstaff::ZTStaff,
+    ztstaff::{construct_text, game_string, ZTStaff},
     ztworld::mgr::statics::{static_addr, GLOBAL_ZTHABITATMGR_RVA, GLOBAL_ZTWORLDMGR_RVA},
     ztworld::mgr::stores::object_lists,
 };
+
+/// `ZTMaint::getTerrainCost` (`0x00439c73`), which returns a cost that `generated.rs` omits.
+pub(crate) const GET_TERRAIN_COST: FunctionDef<unsafe extern "thiscall" fn(*const i32, *const u32) -> i32> = FunctionDef::new(0x0043_9c73);
 
 /// `ZTMaintType::createEntity` allocates this many bytes.
 pub const MAINT_SIZE: u32 = 0x2c4;
@@ -128,6 +132,7 @@ mod slots {
 
 /// `goalSet` ids.
 const GOAL_PREDATOR: u32 = 0x75;
+const GOAL_NO_HABITAT: u32 = 0x01;
 /// The goal `updateGoals` falls back to when the cog goal is invalid or its flag is set.
 const GOAL_FALLBACK: u32 = 0x78;
 /// Event kind the pool's `getEvents` asks for.
@@ -294,6 +299,20 @@ impl ZTMaint {
             }
         }
         self.0
+    }
+
+    /// `ZTMaint::getGoalText` (`0x004725ea`): by the cog goal's state (`+0x174`), else by the no-habitat goal.
+    pub fn get_goal_text(self, out: u32) -> u32 {
+        let goal: u32 = get_from_memory(self.0 + unit_offsets::GOAL_ID);
+        let state: u32 = get_from_memory(self.0 + unit_offsets::COG_GOAL_STATE);
+        let id = match (state, goal) {
+            (7..=0xc, _) => Some(0x2904 + state - 7),
+            (0x10 | 0x11, _) => Some(0x290d + state - 0x10),
+            (0x1a | 0x1b, _) => Some(0x2913 + state - 0x1a),
+            (_, GOAL_NO_HABITAT) => Some(0x290a),
+            _ => None,
+        };
+        construct_text(out, &id.map(game_string).unwrap_or_default())
     }
 
     /// `ZTMaint::~ZTMaint` (`0x0050200f`, non-deleting): restores the `ZTMaint` vtable, frees the task-kind
@@ -1070,6 +1089,22 @@ mod maint_detours {
     #[detour(CLEAR)]
     unsafe extern "thiscall" fn pool_clear(this: *const c_void) {
         super::pool_clear(this as u32);
+    }
+
+    /// `ZTMaint::doConditionals` (`0x00439c6e`): `ZTStaff`'s.
+    #[detour(DO_CONDITIONALS)]
+    unsafe extern "thiscall" fn do_conditionals(this: *const i32) {
+        ZTStaff(this as u32).do_conditionals();
+    }
+
+    #[detour(GET_TERRAIN_COST)]
+    unsafe extern "thiscall" fn get_terrain_cost(this: *const i32, tile: *const u32) -> i32 {
+        ZTStaff(this as u32).get_terrain_cost(tile as u32)
+    }
+
+    #[detour(GET_GOAL_TEXT)]
+    unsafe extern "thiscall" fn get_goal_text(this: *const i32, out: *const c_void) -> *const u32 {
+        ZTMaint(this as u32).get_goal_text(out as u32) as *const u32
     }
 
     /// Live-test access to the real vanilla bodies.

@@ -9,13 +9,24 @@
 //! [`crate::vanilla_list`]; nothing here frees through Rust's allocator.
 //!
 //! Every method on [`ZTStaff`] is the base behaviour: the subclasses call it, directly or through the vtable, after their
-//! own part. `ZTHelicopter` is entirely vanilla and reaches these bodies through its inherited vtable slots.
+//! own part. `ZTHelicopter` reaches the bodies it does not override through its inherited vtable slots. Several virtuals
+//! only forward to `ZTUnit`; their detours do so directly.
+//!
+//! The `getGoalText` virtuals construct a `std::string` at an out-pointer. Their game strings come from [`game_string`],
+//! which gives an empty text for a missing string where vanilla prints stack garbage.
 
 use crate::bfmap;
 use crate::util::virtual_method;
+use crate::{
+    bfentity::draw::game_sprintf,
+    bfunit::draw::{draw_line, AI_MGR_RVA, LINE_HEIGHT_RVA, TEXT_BUFFER_RVA},
+    leaf_queries, vanilla_string,
+    ztanimal::virtuals::AI_SHOW_STATS,
+};
 
 use glam::i32::IVec3;
 use openzt_detour::generated::{
+    bfapp::LOAD_STRING,
     ztui_multistaff::REMOVE_ENTITY as MULTISTAFF_REMOVE_ENTITY,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     
@@ -23,11 +34,12 @@ use openzt_detour::generated::{
     standalone::OPERATOR_DELETE,
     zthabitat::{GET_GATE_TILE_IN, GET_GATE_TILE_OUT, GET_GATE_TILE_PASS_OUT},
     ztstaff::{
-        ADD_INVALID_TILE, ADD_TO_MAP, ASSIGN_HABITAT, CLEAR_ASSIGNED_HABITATS, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, DO_CONDITIONALS, DONE_CAPTURE, DROP, FENCES_OK,
-        FOUND_ESCAPED_ANIMAL, GET_ASSIGNED_HABITAT, GET_MONTHLY_COST, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST, INIT_AFTER_LOAD, INIT_STATUS_VARS,
-        IS_HABITAT_ASSIGNED, LOAD, PICK_RANDOM_DEST, REASSIGN_HABITATS, REMOVE_ASSIGNED_HABITAT, REMOVE_ASSIGNED_HABITAT_AT, REMOVE_FROM_MAP, SAVE,
-        SET_TARGET_TILE,
+        ADD_INVALID_TILE, ADD_TO_MAP, ASSIGN_HABITAT, CLEAR_ASSIGNED_HABITATS, CLEAR_GOAL, CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, DO_AMBIENT_ANIMS, DO_CONDITIONALS,
+        DONE_CAPTURE, DRAW_AIINFO, DROP, FENCES_OK, FORCE_UIUPDATE, FOUND_ESCAPED_ANIMAL, GET_ASSIGNED_HABITAT, GET_GOAL_TEXT, GET_MONTHLY_COST,
+        GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST, INIT_AFTER_LOAD, INIT_STATUS_VARS, INTO_NEW_TILE, IS_HABITAT_ASSIGNED, LOAD, PICK_RANDOM_DEST,
+        REASSIGN_HABITATS, REMOVE_ASSIGNED_HABITAT, REMOVE_ASSIGNED_HABITAT_AT, REMOVE_FROM_MAP, SAVE, SET_TARGET_TILE, UPDATE_GOALS,
     },
+    ztui_staffinfo::FORCE_UIUPDATE as STAFF_PANEL_FORCE_UPDATE,
     ztui_multistaff::ADD_ENTITY as MULTISTAFF_ADD_ENTITY,
 };
 use openzt_detour_macro::detour_mod;
@@ -138,6 +150,49 @@ const FENCE_TYPE_PASSABLE_FLAG_OFFSET: u32 = 0x191;
 const FENCE_TYPE_NAME_OFFSET: u32 = 0xa4;
 const FENCE_NOT_BLOCKING_OFFSET: u32 = 0x164;
 const TANK_WALL_FLAG_OFFSET: u32 = 0x464;
+/// `BFEntity`'s screen position, `{x, y}`.
+const SCREEN_POSITION_OFFSET: u32 = 0xb4;
+/// `"Status Variables: NA"`.
+const NO_STATS_FORMAT_RVA: u32 = 0x0025_1fec;
+/// Room for a game string and for a formatted one; vanilla's stack buffers hold 512 bytes.
+const GAME_STRING_CAPACITY: usize = 2048;
+
+/// The bytes of `buffer` up to its NUL.
+fn text_of(buffer: &[u8]) -> Vec<u8> {
+    buffer.iter().copied().take_while(|&byte| byte != 0).collect()
+}
+
+/// The game string `id` from `BFApp::loadString`, empty when there is none.
+pub(crate) fn game_string(id: u32) -> Vec<u8> {
+    let mut buffer = [0u8; GAME_STRING_CAPACITY];
+    unsafe { LOAD_STRING.hooked()(leaf_queries::app() as *const u32, id as *const u32, buffer.as_mut_ptr()) };
+    text_of(&buffer)
+}
+
+/// The game string `format_id` as a `sprintf` format over the C string at `argument`.
+pub(crate) fn formatted_game_string(format_id: u32, argument: u32) -> Vec<u8> {
+    let mut format = game_string(format_id);
+    format.push(0);
+    let mut buffer = [0u8; GAME_STRING_CAPACITY];
+    unsafe { game_sprintf()(buffer.as_mut_ptr() as u32, format.as_ptr() as u32, argument) };
+    text_of(&buffer)
+}
+
+/// `BFEntity`'s name characters.
+pub(crate) const ENTITY_NAME_OFFSET: u32 = 0x108;
+
+/// The live entity with `id` when it is an animal.
+pub(crate) fn world_animal(id: u32) -> Option<u32> {
+    let entity = ZTStaff::world_entity(id);
+    (entity != 0 && unsafe { entity_type_matches(entity, RVA_ANIMAL_TYPE_CHECK) }).then_some(entity)
+}
+
+/// Constructs the `std::string` at `out` over `text`, as every `getGoalText` returns it. Returns `out`.
+pub(crate) fn construct_text(out: u32, text: &[u8]) -> u32 {
+    let first = text.as_ptr() as u32;
+    vanilla_string::construct_range(out, first, first + text.len() as u32);
+    out
+}
 
 /// A staff member in vanilla memory, addressed by its raw pointer. All reads and writes are volatile through the address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -558,6 +613,32 @@ impl ZTStaff {
         1
     }
 
+    /// `ZTStaff::getGoalText` (`0x0061122f`): staff have no text of their own.
+    pub fn get_goal_text(self, out: u32) -> u32 {
+        construct_text(out, b"")
+    }
+
+    /// `ZTStaff::drawAIInfo(canvas, x, y, zoom)` (`0x00610f8f`, vtable `+0x64`); `zoom` is unused. With the stat lines on,
+    /// writes that there are none and moves `BFUnit`'s overlay a line higher.
+    pub unsafe fn draw_ai_info(self, canvas: u32, x: i32, mut y: i32) {
+        let base = get_module_base("zoo.exe") as u32;
+        if get_from_memory::<u32>(get_from_memory::<u32>(base + AI_MGR_RVA) + AI_SHOW_STATS) != 0 {
+            let [screen_x, screen_y]: [i32; 2] = self.read(SCREEN_POSITION_OFFSET);
+            y = y.wrapping_add(get_from_memory(base + LINE_HEIGHT_RVA));
+            let buffer = base + TEXT_BUFFER_RVA;
+            unsafe {
+                game_sprintf()(buffer, base + NO_STATS_FORMAT_RVA);
+                draw_line(canvas, buffer, screen_x.wrapping_sub(x), screen_y.wrapping_sub(y));
+            }
+        }
+        unsafe { crate::bfunit::draw::draw_ai_info(self.0, canvas, x, y) };
+    }
+
+    /// `ZTStaff::forceUIUpdate` (`0x0058c78e`): refreshes the staff info panel.
+    pub fn force_ui_update() {
+        unsafe { STAFF_PANEL_FORCE_UPDATE.original()(std::ptr::null()) };
+    }
+
     fn tile_of(entity: u32) -> u32 {
         unsafe { BFENTITY_GET_TILE.hooked()(entity as *const u32) as u32 }
     }
@@ -844,6 +925,45 @@ mod staff_detours {
     #[detour(INIT_AFTER_LOAD)]
     unsafe extern "thiscall" fn init_after_load(this: *const u32, param: u32) -> bool {
         ZTStaff(this as u32).init_after_load(param)
+    }
+
+    /// `ZTStaff::clearGoal` (`0x004166c6`).
+    #[detour(CLEAR_GOAL)]
+    unsafe extern "thiscall" fn clear_goal(this: *const u32) {
+        ZTUnit(this as u32).clear_goal();
+    }
+
+    /// `ZTStaff::doAmbientAnims` (`0x00416781`): `ZTUnit`'s with no list, whatever the caller passed.
+    #[detour(DO_AMBIENT_ANIMS)]
+    unsafe extern "thiscall" fn do_ambient_anims(this: *const u32, _ambient: *const u32) {
+        ZTUnit(this as u32).do_ambient_anims(0);
+    }
+
+    /// `ZTStaff::intoNewTile` (`0x004405b3`).
+    #[detour(INTO_NEW_TILE)]
+    unsafe extern "thiscall" fn into_new_tile(this: *const u32, direction: u32) {
+        ZTUnit(this as u32).into_new_tile(direction);
+    }
+
+    /// `ZTStaff::updateGoals` (`0x0061122a`).
+    #[detour(UPDATE_GOALS)]
+    unsafe extern "thiscall" fn update_goals(this: *const u32) {
+        ZTUnit(this as u32).update_goals();
+    }
+
+    #[detour(FORCE_UIUPDATE)]
+    unsafe extern "thiscall" fn force_ui_update(_this: *const u32) {
+        ZTStaff::force_ui_update();
+    }
+
+    #[detour(DRAW_AIINFO)]
+    unsafe extern "thiscall" fn draw_ai_info(this: *const u32, canvas: *const u32, x: i32, y: i32, _zoom: i32) {
+        unsafe { ZTStaff(this as u32).draw_ai_info(canvas as u32, x, y) }
+    }
+
+    #[detour(GET_GOAL_TEXT)]
+    unsafe extern "thiscall" fn get_goal_text(this: *const u32, out: *const std::ffi::c_void) -> *const u32 {
+        ZTStaff(this as u32).get_goal_text(out as u32) as *const u32
     }
 
     /// Live-test access to the real vanilla bodies.

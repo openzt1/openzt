@@ -58,7 +58,7 @@ fn without_habitat_mgr(body: &dyn Fn()) {
 
 /// A leaked fake viewing area for habitat `habitat`: its observable-area tile vector holds one entry when `has_oa`
 /// (`hasOA` then answers true without recalculating) and none otherwise.
-fn fake_viewing_area(habitat: u32, has_oa: bool) -> u32 {
+pub(super) fn fake_viewing_area(habitat: u32, has_oa: bool) -> u32 {
     let area = FakeObject::<class::ZtViewingArea>::new().leak_bytes();
     let address = area.as_ptr() as u32;
     save_to_memory(address, habitat);
@@ -69,7 +69,7 @@ fn fake_viewing_area(habitat: u32, has_oa: bool) -> u32 {
 }
 
 /// The habitat manager's eight viewing-area slots of the tile at `(x, y)`, as an address.
-fn viewing_area_slots(x: u32, y: u32) -> u32 {
+pub(super) fn viewing_area_slots(x: u32, y: u32) -> u32 {
     globals().zthabitatmgr().get_habitat_cell_addr(x as i32, y as i32).expect("the tile is inside the manager's grid") + 4
 }
 

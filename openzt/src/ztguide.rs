@@ -7,9 +7,9 @@
 //! nodes (`0x294`) come from vanilla's 12-byte small-block freelist, shared with `ZTGuest`; code that touches them
 //! goes through that freelist and never through Rust's allocator.
 //!
-//! This module holds `fRoutine`, `fVARoutine`, `getTerrainCost`, `fencesOK`, `isSpeaking`, `doConditionals`, the
-//! follower-list methods (`addGuest`, `removeGuest`, `releaseGuests`, `clearGoal`, `removeFromMap`, `initStatusVars`),
-//! `save`/`load` and the constructor. The destructor stays vanilla: it frees the follower list through helpers
+//! This module holds `fRoutine`, `fVARoutine`, `getTerrainCost`, `fencesOK`, `isSpeaking`, `doConditionals`,
+//! `getGoalText`, `drawAIInfo` (`ZTStaff`'s), the constant virtual at `+0x324`, the follower-list methods (`addGuest`,
+//! `removeGuest`, `releaseGuests`, `clearGoal`, `removeFromMap`, `initStatusVars`), `save`/`load` and the constructor. The destructor stays vanilla: it frees the follower list through helpers
 //! `generated.rs` does not expose.
 //! The `"Doing VA Duties"` debug string `fVARoutine` builds and frees has no observable effect and is not
 //! reproduced.
@@ -21,8 +21,8 @@ use openzt_detour::generated::{
     
     standalone::OPERATOR_DELETE,
     ztguide::{
-        ADD_GUEST, CLEAR_GOAL, CONSTRUCTOR, DESTRUCTOR, DESTRUCTOR_BODY_0X58956D, DO_CONDITIONALS, FENCES_OK, F_ROUTINE, F_VAROUTINE, GET_HAB_FROM_VA, GET_NEEDIEST_VA, GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST,
-        INIT_STATUS_VARS, IS_SPEAKING, LOAD, RELEASE_GUESTS, REMOVE_FROM_MAP, REMOVE_GUEST, SAVE, TILE_FILTER, TRIGGER_NEARBY_GUESTS, UPDATE_GOALS,
+        ADD_GUEST, CLEAR_GOAL, CONSTRUCTOR, DESTRUCTOR, DESTRUCTOR_BODY_0X58956D, DO_CONDITIONALS, DRAW_AIINFO, FENCES_OK, F_ROUTINE, F_VAROUTINE, GET_GOAL_TEXT, GET_HAB_FROM_VA, GET_NEEDIEST_VA,
+        GET_RANDOM_ASSIGNED_HABITAT, GET_TERRAIN_COST, INIT_STATUS_VARS, IS_SPEAKING, LOAD, RELEASE_GUESTS, REMOVE_FROM_MAP, REMOVE_GUEST, SAVE, TILE_FILTER, TRIGGER_NEARBY_GUESTS, UPDATE_GOALS, VF_RETURN0,
     },
     ztguest::FOLLOW_GUIDE,
 };
@@ -38,7 +38,7 @@ use crate::{
     zthabitat::{next_game_random, viewing_area::has_oa, ZTHabitat, MAX_PATH_COST_RVA},
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, read_field, unit_offsets, write_field},
     ztguest::guest_offsets,
-    ztstaff::ZTStaff,
+    ztstaff::{construct_text, formatted_game_string, game_string, ZTStaff},
     ztmegatilemgr::entity_type_matches,
     vanilla_list,
 };
@@ -66,6 +66,19 @@ pub const VIEWING_AREA_INFORMED_OFFSET: u32 = 0x2a0;
 
 /// A `ZTUnit` byte `doConditionals` and `ZTGoalGuideVA::checkDone` test before informing guests on guide duties.
 const INFORM_ARMED_OFFSET: u32 = 0x20c;
+/// The tile the cog goal targets, where `getGoalText` looks for a viewing area.
+const VIEWING_TILE_OFFSET: u32 = 0x180;
+/// `ZTHabitat`: the flag of the world habitat and the name string's characters.
+const HABITAT_IS_WORLD_OFFSET: u32 = 0x2c;
+const HABITAT_NAME_OFFSET: u32 = 0x154;
+
+/// `getGoalText`'s game strings.
+mod goal_strings {
+    /// Takes the habitat's name.
+    pub const GUIDING_AT: u32 = 0x28a0;
+    pub const SPEAKING: u32 = 0x28a1;
+    pub const IDLE: u32 = 0x28a2;
+}
 
 /// `ZTGuideType` fields.
 mod type_offsets {
@@ -638,6 +651,24 @@ impl ZTGuide {
         unsafe { std::slice::from_raw_parts(begin as *const u8, SPEAK_STRING.len()) == SPEAK_STRING }
     }
 
+    /// `ZTGuide::getGoalText` (`0x0061b756`): on guide duties, the habitat of a viewing area the guide can use
+    /// ([`Self::get_hab_from_va`]), empty for none or the world habitat; otherwise whether the guide is speaking.
+    pub fn get_goal_text(self, out: u32) -> u32 {
+        let text = if self.goal_id() == GOAL_GUIDE_DUTIES {
+            let habitat = self.get_hab_from_va(get_from_memory(self.0 + VIEWING_TILE_OFFSET));
+            if habitat == 0 || get_from_memory::<u8>(habitat + HABITAT_IS_WORLD_OFFSET) != 0 {
+                Vec::new()
+            } else {
+                formatted_game_string(goal_strings::GUIDING_AT, get_from_memory(habitat + HABITAT_NAME_OFFSET))
+            }
+        } else if self.is_speaking() {
+            game_string(goal_strings::SPEAKING)
+        } else {
+            game_string(goal_strings::IDLE)
+        };
+        construct_text(out, &text)
+    }
+
     /// `ZTGuide::doConditionals` (`0x0058ceb9`): counts the crowd-check countdown down. When it was zero it reloads
     /// from the type's `cCrowdCheck` minus one (left as counted when the entity type is not a guide type, where vanilla
     /// would fault) and, on the viewing-area-duties goal, or on guide duties with the `+0x20c` byte set, informs
@@ -883,6 +914,23 @@ mod guide_detours {
             return va as i32;
         }
         ZTGuide(this as u32).get_neediest_va(out) as i32
+    }
+
+    /// The virtual at `+0x324` (`0x0060caa8`), folded across the staff vtables and one other: false.
+    #[detour(VF_RETURN0)]
+    unsafe extern "thiscall" fn return_false(_this: *const u32, _a: u32) -> u8 {
+        0
+    }
+
+    /// `ZTGuide::drawAIInfo` (`0x0061b61d`): `ZTStaff`'s. `ZTKeeper` and `ZTMaint` hold it too.
+    #[detour(DRAW_AIINFO)]
+    unsafe extern "thiscall" fn draw_ai_info(this: *const u32, canvas: *const u32, x: i32, y: i32, _zoom: i32) {
+        unsafe { ZTStaff(this as u32).draw_ai_info(canvas as u32, x, y) }
+    }
+
+    #[detour(GET_GOAL_TEXT)]
+    unsafe extern "thiscall" fn get_goal_text(this: *const u32, out: *const std::ffi::c_void) -> *const u32 {
+        ZTGuide(this as u32).get_goal_text(out as u32) as *const u32
     }
 
     /// Live-test access to the real vanilla bodies.

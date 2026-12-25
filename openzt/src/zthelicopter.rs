@@ -14,7 +14,7 @@ use openzt_detour::generated::{
     bfcoggoal::SET as BFCOGGOAL_SET,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
     zthelicopter::{
-        CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, DO_AMBIENT_ANIMS, DONE_TRANQ, GET_IDLE_ANIM_SYMBOL, GET_MOVE_ANIM, GET_NEXT_POS, INIT, INIT_AFTER_LOAD, INIT_STATUS_VARS, LOAD, SAVE, SET_BUILDING_GOAL, SET_DEST_TILE,
+        CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, DO_AMBIENT_ANIMS, DONE_TRANQ, GET_GOAL_TEXT, GET_IDLE_ANIM_SYMBOL, GET_MOVE_ANIM, GET_NEXT_POS, INIT, INIT_AFTER_LOAD, INIT_STATUS_VARS, LOAD, SAVE, SET_BUILDING_GOAL, SET_DEST_TILE,
         SET_MODE, SET_WORLD_DEST, START_LOOP_SOUND, STOP_LOOP_SOUND, UPDATE, UPDATE_GOALS, UPDATE_LOOP_SOUND, VALIDATE_BUILDING, VALIDATE_POSITION,
         VALIDATE_TANK_POSITION,
     },
@@ -36,7 +36,7 @@ use crate::{
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, read_field, write_field},
     ztmegatilemgr::entity_type_matches,
     ztbuilding::building_offsets,
-    ztstaff::{staff_offsets, ZTStaff},
+    ztstaff::{construct_text, formatted_game_string, game_string, staff_offsets, world_animal, ZTStaff, ENTITY_NAME_OFFSET},
     ztunit::{unit_offsets, ZTUnit},
 };
 
@@ -637,6 +637,22 @@ impl ZTHelicopter {
     /// `ZTHelicopter::validateBuilding` (`0x00482d12`): looks the helibase up and does nothing with it.
     pub fn validate_building(self) {}
 
+    /// `ZTHelicopter::getGoalText` (`0x0048c9ef`): the escaped animal being rescued (goal `0x6f`), or the flight goal.
+    pub fn get_goal_text(self, out: u32) -> u32 {
+        let text = match self.read::<u32>(unit_offsets::GOAL_ID) {
+            0x6f => match world_animal(self.read(staff_offsets::ESCAPED_ANIMAL)) {
+                Some(animal) => formatted_game_string(0x2844, get_from_memory(animal + ENTITY_NAME_OFFSET)),
+                None => Vec::new(),
+            },
+            GOAL_IN_BUILDING => game_string(0x284c),
+            0x68 => game_string(0x284d),
+            0x69 => game_string(0x284e),
+            0x67 => game_string(0x284f),
+            _ => Vec::new(),
+        };
+        construct_text(out, &text)
+    }
+
     /// `ZTHelicopter::updateGoals` (`0x00506807`): with no helibase the unit is removed. Otherwise, when it has no goal
     /// (`+0x170` is `0`), the cog goal is set to the rescue goal on the animal `foundEscapedAnimal` chose (`+0x290`) or,
     /// when there is none, the idle goal; then `ZTUnit::updateGoals`.
@@ -839,6 +855,11 @@ mod helicopter_detours {
     #[detour(GET_IDLE_ANIM_SYMBOL)]
     unsafe extern "thiscall" fn get_idle_anim_symbol(this: *const u32) -> *const u32 {
         ZTHelicopter(this as u32).get_idle_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_GOAL_TEXT)]
+    unsafe extern "thiscall" fn get_goal_text(this: *const u32, out: *const std::ffi::c_void) -> *const u32 {
+        ZTHelicopter(this as u32).get_goal_text(out as u32) as *const u32
     }
 
     /// Live-test access to the real vanilla bodies.
