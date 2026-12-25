@@ -15,8 +15,11 @@ use openzt_detour::generated::ztscenery::{
 };
 use tracing::error;
 
+use openzt_detour::generated::ztscenerytype::INIT_STATUS_VARS;
+
+use super::bfentity_lifecycle::color_type;
 use crate::globals::{get_module_base, globals};
-use crate::reimplementation_tests::harness::{finish_test, write_success_line};
+use crate::reimplementation_tests::harness::{finish_test, with_ports_off, write_battery_marker, write_success_line};
 use crate::reimplementation_tests::io_redirect;
 use crate::util::{get_from_memory, save_to_memory};
 use crate::ztmegatilemgr::entity_type_matches;
@@ -815,5 +818,87 @@ pub(crate) fn run_ztscenery_rubble_live_test(failure_log: &mut Option<std::fs::F
         failures.push(format!("turnToRubble never produced a piece ({attempts} turned, {refused_placements} refused, {} types, {} tiles)", scenery_types.len(), land_tiles.len()));
     }
     tracing::info!("{test_name}: groups={groups_seen}");
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `(label, vtable rva)` of every class whose `initStatusVars` slot holds the `ZTScenery` thunk.
+const INIT_STATUS_VARS_CLASSES: [(&str, u32); 8] = [
+    ("fence", 0x0022_d808),
+    ("scenery", 0x0022_d950),
+    ("path", 0x0022_da88),
+    ("tank wall", 0x0022_dbc0),
+    ("food", 0x0022_dd08),
+    ("tank filter", 0x0022_de40),
+    ("rubble", 0x0022_df78),
+    ("unit", 0x0022_fd58),
+];
+const INIT_STATUS_VARS_SEED: u32 = 0x1357_9bdf;
+
+/// Runs `initStatusVars` on `entity` from an empty colour-choice vector and answers the choices, the capacity and the game
+/// RNG it left. The entity's vector words and the RNG are restored.
+fn init_status_vars_pole(entity: u32, port: bool) -> (Vec<u8>, u32, u32) {
+    let vector = entity + 0xfc;
+    let saved: [u32; 3] = get_from_memory(vector);
+    let saved_rng: u32 = get_from_memory(GAME_RNG);
+    save_to_memory(vector, [0u32; 3]);
+    save_to_memory(GAME_RNG, INIT_STATUS_VARS_SEED);
+    let target = unsafe { if port { INIT_STATUS_VARS.hooked() } else { INIT_STATUS_VARS.vanilla() } };
+    unsafe { target(entity as *const u32) };
+    let [begin, end, capacity]: [u32; 3] = get_from_memory(vector);
+    let outcome = ((begin..end).map(get_from_memory::<u8>).collect(), capacity.wrapping_sub(begin), get_from_memory(GAME_RNG));
+    crate::std_vectors::free_buffer(vector, 1);
+    save_to_memory(vector, saved);
+    save_to_memory(GAME_RNG, saved_rng);
+    outcome
+}
+
+/// `ZTSCENERY_INIT_STATUS_VARS_LIVE`: the `ZTScenery::initStatusVars` thunk over live entities of each class that holds it,
+/// and over a fixture of each class with a type that has colour sets.
+pub(crate) fn run_ztscenery_init_status_vars_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSCENERY_INIT_STATUS_VARS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+    let world = globals().ztworldmgr();
+    let entities: Vec<u32> = (world.entity_array_start()..world.entity_array_end())
+        .step_by(4)
+        .map(get_from_memory::<u32>)
+        .filter(|&entity| entity != 0 && get_from_memory::<u32>(entity + 0x128) != 0)
+        .collect();
+
+    let mut cases: Vec<(String, u32)> = Vec::new();
+    let mut live = 0;
+    for (label, rva) in INIT_STATUS_VARS_CLASSES {
+        let mut types = std::collections::HashSet::new();
+        for &entity in entities.iter().filter(|&&entity| get_from_memory::<u32>(entity) == base + rva) {
+            if types.len() < 10 && types.insert(get_from_memory::<u32>(entity + 0x128)) {
+                cases.push((format!("{label} {entity:#x}"), entity));
+                live += 1;
+            }
+        }
+        for count in [4usize, 0] {
+            let mut fixture = FakeObject::<class::AnyEntity>::new();
+            fixture[0] = base + rva;
+            for word in 0xfc / 4..0x108 / 4 {
+                fixture[word] = 0;
+            }
+            fixture[0x128 / 4] = color_type(&[3, 1, 5, 2], count);
+            cases.push((format!("{label} fixture, {count} colour sets"), fixture.leak()));
+        }
+    }
+
+    let real: Vec<(Vec<u8>, u32, u32)> = with_ports_off(&["bfentity::lifecycle"], || cases.iter().map(|&(_, entity)| init_status_vars_pole(entity, false)).collect());
+    let mut rolled = 0;
+    for ((label, entity), real) in cases.iter().zip(real) {
+        let port = init_status_vars_pole(*entity, true);
+        rolled += usize::from(!real.0.is_empty());
+        if real != port && failures.len() < MAX_FAILURES {
+            failures.push(format!("{label}: real={real:?} port={port:?}"));
+        }
+    }
+
+    if live == 0 || rolled == 0 {
+        failures.push(format!("vacuous run: live={live} with choices={rolled}"));
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: cases={} live={live} with choices={rolled}", cases.len()));
     finish_test(test_name, failures, failure_log)
 }

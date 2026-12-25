@@ -67,6 +67,10 @@ const VTABLE_GET_ONLY_SWIMS: u32 = 0x48;
 const VTABLE_GET_NUM_THOUGHTS: u32 = 0x50;
 const VTABLE_GET_RANDOM_THOUGHT: u32 = 0x54;
 
+const VTABLE_GET_PURCHASE_COST: u32 = 0xa4;
+const GET_PURCHASE_COST_RVA: u32 = 0xfbb6;
+/// The type classes whose vtable holds `getPurchaseCost`.
+const PURCHASE_COST_CLASSES: usize = 8;
 const GET_HELP_ID_RVA: u32 = 0xe9e89;
 const GET_SOUND_ROOT_RVA: u32 = 0xa9409;
 const IS_WALKABLE_BY_RVA: u32 = 0x14810;
@@ -283,8 +287,8 @@ pub(crate) fn run_ztscenerytype_detours_enabled_test(failure_log: &mut Option<st
         failures.push("ztscenerytype::init() was not called".to_string());
     }
     let status = detour_status();
-    if status.len() != 35 {
-        failures.push(format!("expected 35 detours, found {}", status.len()));
+    if status.len() != 36 {
+        failures.push(format!("expected 36 detours, found {}", status.len()));
     }
     let disabled: Vec<&'static str> = status.into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     if !disabled.is_empty() {
@@ -628,6 +632,7 @@ pub(crate) fn run_ztscenerytype_live_types_test(failure_log: &mut Option<std::fs
     let (mut class_types, mut gate_trues, mut gate_falses, mut sound_roots) = (0u32, 0u32, 0u32, 0u32);
     let (mut scenery_types, mut walk_trues, mut walk_falses) = (0u32, 0u32, 0u32);
     let mut faulting_user_types = 0u32;
+    let mut cost_classes = std::collections::BTreeMap::<u32, u32>::new();
     let mut family: Vec<u32> = Vec::new();
     let mut walkable_types: Vec<u32> = Vec::new();
 
@@ -644,6 +649,11 @@ pub(crate) fn run_ztscenerytype_live_types_test(failure_log: &mut Option<std::fs
         if let Some(kind) = kind {
             probe_class_slots(&mut failures, &format!("{label} {kind:?}"), kind, entity_type, &names, &casts);
             class_types += 1;
+        }
+        if shares(entity_type, VTABLE_GET_PURCHASE_COST, GET_PURCHASE_COST_RVA) {
+            let cost: unsafe extern "thiscall" fn(u32) -> f32 = unsafe { virtual_method(entity_type, VTABLE_GET_PURCHASE_COST) };
+            expect(&mut failures, &format!("{label} getPurchaseCost"), unsafe { cost(entity_type) }.to_bits(), scenery_real::get_purchase_cost(entity_type).to_bits());
+            *cost_classes.entry(vtable).or_default() += 1;
         }
         if shares(entity_type, VTABLE_GET_HELP_ID, GET_HELP_ID_RVA) {
             expect(&mut failures, &format!("{label} getHelpID real"), scenery_real::get_help_id(entity_type), get_from_memory::<u32>(entity_type + HELP_ID));
@@ -724,10 +734,13 @@ pub(crate) fn run_ztscenerytype_live_types_test(failure_log: &mut Option<std::fs
     if walk_trues == 0 || walk_falses == 0 {
         fail(&mut failures, format!("vacuous isWalkableBy run: true={walk_trues} false={walk_falses}"));
     }
+    if cost_classes.len() != PURCHASE_COST_CLASSES {
+        fail(&mut failures, format!("getPurchaseCost ran on {} of {PURCHASE_COST_CLASSES} classes", cost_classes.len()));
+    }
     write_battery_marker(
         failure_log,
         &format!(
-            "{test_name} coverage: types={} class types={class_types} help ids={help_ids} swims={swim_types} thought types={thought_types} draws={thought_draws} sound roots={sound_roots} user types without a thought vector={faulting_user_types} zoo gate true={gate_trues} false={gate_falses} (of {scenery_types}) walkable true={walk_trues} false={walk_falses}",
+            "{test_name} coverage: types={} class types={class_types} help ids={help_ids} swims={swim_types} thought types={thought_types} draws={thought_draws} sound roots={sound_roots} user types without a thought vector={faulting_user_types} zoo gate true={gate_trues} false={gate_falses} (of {scenery_types}) walkable true={walk_trues} false={walk_falses} purchase costs={cost_classes:?}",
             types.len()
         ),
     );

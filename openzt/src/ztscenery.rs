@@ -909,6 +909,14 @@ pub(crate) const GET_SWIMS: FunctionDef<unsafe extern "thiscall" fn(*const u32) 
 #[detour_mod]
 mod detours {
     use super::*;
+    // The generated table files this entity virtual under the type class.
+    use openzt_detour::generated::ztscenerytype::INIT_STATUS_VARS;
+
+    /// `ZTScenery::initStatusVars` (`0x412972`): a jump to `BFEntity`'s. `BFUnit`'s vtable holds it too.
+    #[detour(INIT_STATUS_VARS)]
+    unsafe extern "thiscall" fn init_status_vars_detour(this: *const u32) {
+        unsafe { crate::bfentity::lifecycle::init_status_vars(this as u32) }
+    }
 
     #[detour(DRAW)]
     unsafe extern "thiscall" fn draw_detour(this: *const c_void, canvas: *const u32, x: i32, y: i32, zoom: i32, tint: *const u32) {

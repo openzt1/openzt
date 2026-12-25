@@ -3,18 +3,19 @@
 //! (`operator_new`) and live for the whole session; Rust only reads them in place through the `#[repr(C)]` mirrors in
 //! [`crate::bfentitytype`] (`ZTSceneryType`, `ZTBuildingType`).
 //!
-//! Detoured (thirty-five entries): the destructor chains of both classes and of the embedded `GXImage`, the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the
+//! Detoured (thirty-six entries): the destructor chains of both classes and of the embedded `GXImage`, the class-tag slots of both classes (`getClass`, `isClass`, `isCastClass`), the
 //! accessors `getHelpID`, `getNumThoughts`, `getRandomThought`, `isWalkableBy`, `isZooGate`, the three bodies the
 //! generated table files under `ztbuildingtype` but that belong to `ZTSceneryType` (`getSwims`, `getOnlySwims`,
 //! `getSoundRoot`), the six building slot queries (`getSlotLoc`, `getSlotExit`, `getSlotEntrances`, `getSlotOrdering`,
 //! `getSlotDrawLoc`, `getSlotIsExitOnWater`), `getUpgrade`, both type constructors, both `createEntity` factories,
-//! `SlotType`'s constructor and destructor, both `getAnimRoot` bodies and the building's `resolveUserTypes`. Each is at least 6 bytes in vanilla, so retour can patch it. `getPurchaseCost` (`FLD [ECX+0x100]; RET`),
-//! `getNameID` (also `ZTAmbientType::getHelpID`), `vf_return0` and `initStatusVars` stay vanilla: they are forwarding stubs
-//! shared with other classes, with nothing to port.
+//! `SlotType`'s constructor and destructor, both `getAnimRoot` bodies, `getPurchaseCost` and the building's
+//! `resolveUserTypes`. `getNameID` (also `ZTAmbientType::getHelpID`) stays vanilla, and so does `vf_return0`
+//! (`XOR AL,AL; RET`, too short to patch). The generated table's `ztscenerytype::INIT_STATUS_VARS` is the entity's
+//! `ZTScenery::initStatusVars`, detoured in [`crate::ztscenery`].
 //!
 //! ## Shared addresses
 //! One detour changes every vtable that points at its address. `getHelpID` is also `ZTAnimalType`'s slot (a bare `+0x108`
-//! read); `getSwims`, `getOnlySwims`, `getNumThoughts` and `getRandomThought` serve the eight scenery-family type vtables
+//! read); `getPurchaseCost`, `getSwims`, `getOnlySwims`, `getNumThoughts` and `getRandomThought` serve the eight scenery-family type vtables
 //! (`ZTSceneryType`, `ZTBuildingType`, `ZTFenceType`, `ZTFoodType`, `ZTPathType`, `ZTRubbleType`, `ZTTankFilterType`,
 //! `ZTTankWallType`); `isWalkableBy` is the same eight minus `ZTRubbleType`; `getSoundRoot` also serves `ZTGuideType`,
 //! `ZTKeeperType` and `ZTMaintType`. The ports read only fields common to all of them, and dispatch through the vtable
@@ -132,6 +133,7 @@ const VTABLE_GET_ANIM_ROOT: u32 = 0x28;
 const VTABLE_GET_ANIMATIONS_AI_FILE: u32 = 0x30;
 const VTABLE_GET_NUM_THOUGHTS: u32 = 0x50;
 
+const PURCHASE_COST: u32 = offset_of!(ZTSceneryType, purchase_cost) as u32;
 const HELP_ID: u32 = offset_of!(ZTSceneryType, help_id) as u32;
 const SWIMS: u32 = offset_of!(ZTSceneryType, swims) as u32;
 const ONLY_SWIMS: u32 = offset_of!(ZTSceneryType, only_swims) as u32;
@@ -205,7 +207,7 @@ const _: () = {
     assert!(UPGRADES == 0x168);
     assert!(SLOTS == 0x1ac && SLOT_SIZE == 0x88 && SLOT_POSITION == 0 && SLOT_ENTRANCES == 0x0c && SLOT_EXIT_POSITION == 0x24);
     assert!(SLOT_EXIT_ON_WATER == 0x48 && SLOT_DRAW_POSITIONS == 0x4c && SLOT_DRAW_ORDERS == 0x58);
-    assert!(HELP_ID == 0x108 && SWIMS == 0x12f && ONLY_SWIMS == 0x133);
+    assert!(PURCHASE_COST == 0x100 && HELP_ID == 0x108 && SWIMS == 0x12f && ONLY_SWIMS == 0x133);
     assert!(USED_THOUGHTS == 0x13c && USER_DATA == 0x78 && RUBBLEABLE == 0x59);
     assert!(SCENERY_TYPE_SIZE == 0x168 && BUILDING_TYPE_SIZE == 0x254 && BASE_TYPE_SIZE == 0x100 && INFO_IMAGE_NAME == 0x148);
     assert!(SLOT_CAPACITY == 0x30 && SLOT_USER_TYPE_IDS == 0x18 && SLOT_USER_TYPE_NAMES == 0x40 && SUBTYPE == 0xa4);
@@ -267,6 +269,11 @@ pub(crate) unsafe fn scenery_is_cast_class(this: u32, candidate: u32) -> bool {
 /// `getClass` returns.
 pub(crate) unsafe fn building_is_cast_class(this: u32, candidate: u32) -> bool {
     candidate == building_class_tag() || candidate == scenery_class_tag() || candidate == unsafe { virtual_get_class(this) }
+}
+
+/// `ZTSceneryType::getPurchaseCost` (`0x40fbb6`).
+pub(crate) fn get_purchase_cost(this: u32) -> f32 {
+    get_from_memory(this + PURCHASE_COST)
 }
 
 /// `ZTSceneryType::getHelpID` (`0x4e9e89`).
@@ -730,9 +737,14 @@ pub(crate) unsafe fn destroy_slot_type(this: u32) {
 mod scenery_detours {
     use super::*;
     use openzt_detour::generated::ztscenerytype::{
-        CONSTRUCTOR, CREATE_ENTITY, GET_ANIM_ROOT, GET_CLASS, GET_HELP_ID, GET_NUM_THOUGHTS, GET_RANDOM_THOUGHT, IS_CAST_CLASS, IS_CLASS, IS_WALKABLE_BY,
-        IS_ZOO_GATE,
+        CONSTRUCTOR, CREATE_ENTITY, GET_ANIM_ROOT, GET_CLASS, GET_HELP_ID, GET_NUM_THOUGHTS, GET_PURCHASE_COST, GET_RANDOM_THOUGHT, IS_CAST_CLASS, IS_CLASS,
+        IS_WALKABLE_BY, IS_ZOO_GATE,
     };
+
+    #[detour(GET_PURCHASE_COST)]
+    unsafe extern "thiscall" fn get_purchase_cost_detour(this: *const u32) -> f32 {
+        get_purchase_cost(this as u32)
+    }
 
     #[detour(CONSTRUCTOR)]
     unsafe extern "thiscall" fn constructor_detour(this: *const u32, type_name: *const u32, subtype: *const i32, config_path: *const u8) -> *const u32 {
@@ -806,6 +818,9 @@ mod scenery_detours {
         }
         pub(crate) fn get_help_id(this: u32) -> u32 {
             unsafe { super::GET_HELP_ID_DETOUR.call(this as *const u32) }
+        }
+        pub(crate) fn get_purchase_cost(this: u32) -> f32 {
+            unsafe { super::GET_PURCHASE_COST_DETOUR.call(this as *const u32) }
         }
         pub(crate) fn get_num_thoughts(this: u32) -> i32 {
             unsafe { super::GET_NUM_THOUGHTS_DETOUR.call(this as *const u32) }

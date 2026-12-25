@@ -1108,3 +1108,169 @@ pub(crate) fn run_ztscenerytype_synthetic_test(failure_log: &mut Option<std::fs:
     write_battery_marker(failure_log, &format!("{test_name} coverage: runs={runs}"));
     finish_test(test_name, failures, failure_log)
 }
+
+/// Every key the tank types' loaders read set, the sound names longer than any seeded one.
+const TANK_ALL_KEYS: &str = "\
+    [Characteristics/Integers]\r\n\
+    cStartingHealth = 77\r\n\
+    cDecayedHealth = 33\r\n\
+    cDecayTime = 44\r\n\
+    cFilterDelay = 55\r\n\
+    cFilterUpkeep = 66\r\n\
+    cFilterCleanAmount = 88\r\n\
+    cFilterDecayedCleanAmount = 99\r\n\
+    [FilterSounds]\r\n\
+    cHealthyAtten = -11\r\n\
+    cDecayedAtten = -22\r\n\
+    cHealthySound = synth/a_healthy_filter_sound_name_longer_than_any_seeded_one.wav\r\n\
+    cDecayedSound = d.wav\r\n\
+    [PortalSounds]\r\n\
+    cPortalOpenSoundAtten = -33\r\n\
+    cPortalCloseSoundAtten = -44\r\n\
+    cPortalOpenSound = synth/a_portal_open_sound_name_longer_than_any_seeded_one.wav\r\n\
+    cPortalCloseSound = c.wav\r\n";
+
+/// Most keys absent and one that does not convert.
+const TANK_FEW_KEYS: &str = "\
+    [Characteristics/Integers]\r\n\
+    cDecayTime = 9\r\n\
+    cFilterUpkeep = x\r\n\
+    [FilterSounds]\r\n\
+    cDecayedAtten = -5\r\n\
+    cDecayedSound = only.wav\r\n\
+    [PortalSounds]\r\n\
+    cPortalOpenSoundAtten = -6\r\n\
+    cPortalCloseSound = only.wav\r\n\
+    [TankFence]\r\n\
+    present = 1\r\n";
+
+/// Which config a tank type clone holds.
+#[derive(Clone, Copy, Debug)]
+enum TankConfig {
+    Own,
+    LiveVtable,
+    Missing,
+    Synthetic([u32; 3]),
+}
+
+fn run_tank(label: &str, this: u32, port: bool) -> u8 {
+    use openzt_detour::generated::{zttankfiltertype, zttankwalltype};
+    unsafe {
+        if label == "tank filter" {
+            let definition = zttankfiltertype::LOAD_CHARACTERISTICS_NOARGS;
+            let target = if port { definition.hooked() } else { definition.vanilla() };
+            target(this as *const u32) as u8
+        } else {
+            let definition = zttankwalltype::LOAD_CHARACTERISTICS_NOARGS;
+            let target = if port { definition.hooked() } else { definition.vanilla() };
+            target(this as *const u32)
+        }
+    }
+}
+
+/// The offsets of a tank type's two sound name strings.
+fn tank_sound_fields(label: &str) -> [u32; 2] {
+    if label == "tank filter" {
+        [0x184, 0x190]
+    } else {
+        [0x1a4, 0x1b0]
+    }
+}
+
+/// The string at `address` as `(bytes, capacity)`. Its words are then zeroed, so the states compare by content.
+fn take_string(address: u32) -> (Vec<u8>, u32) {
+    let bytes = object_bytes(address);
+    let capacity = get_from_memory::<u32>(address + 8).wrapping_sub(get_from_memory::<u32>(address));
+    for word in 0..3 {
+        save_to_memory::<u32>(address + word * 4, 0);
+    }
+    (bytes, capacity)
+}
+
+/// `ZTTANKTYPE_LOADERS_LIVE`: `loadCharacteristics_noargs` of the tank filter and tank wall types over clones of every
+/// live type of the two classes, with the type's own config (fixture and live vtable), none, and two synthetic ones.
+pub(crate) fn run_zttanktype_loaders_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::harness::with_ports_off;
+    use crate::reimplementation_tests::synthetic_config::SyntheticConfig;
+
+    let test_name = "ZTTANKTYPE_LOADERS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    warm_pool();
+
+    let types: Vec<LiveType> = live_family_types().into_iter().filter(|live| live.label == "tank filter" || live.label == "tank wall").collect();
+    let synthetic: Vec<[u32; 3]> = [TANK_ALL_KEYS, TANK_FEW_KEYS].into_iter().filter_map(|text| SyntheticConfig::new(text).parse_into_fresh_config()).collect();
+    let has = |label: &str| types.iter().any(|live| live.label == label);
+    if !has("tank filter") || !has("tank wall") || synthetic.len() != 2 {
+        fail(&mut failures, format!("needs live tank filter and tank wall types and both synthetic configs: {} types, {} configs", types.len(), synthetic.len()));
+        return finish_test(test_name, failures, failure_log);
+    }
+
+    let mut cases = Vec::new();
+    for live in &types {
+        for (config, seeds) in [
+            (TankConfig::Own, Seeds::Live),
+            (TankConfig::Own, Seeds::Flipped),
+            (TankConfig::LiveVtable, Seeds::Live),
+            (TankConfig::Missing, Seeds::Live),
+            (TankConfig::Synthetic(synthetic[0]), Seeds::Live),
+            (TankConfig::Synthetic(synthetic[1]), Seeds::Flipped),
+        ] {
+            let clones = [clone_family_type(live, seeds), clone_family_type(live, seeds)];
+            for this in clones {
+                for field in tank_sound_fields(live.label) {
+                    set_string(this + field, b"seeded/sound_name.wav");
+                }
+                match config {
+                    TankConfig::Own => {}
+                    TankConfig::LiveVtable => use_live_vtable(this, live.address),
+                    TankConfig::Missing => clear_config(this),
+                    TankConfig::Synthetic(words) => {
+                        for (index, word) in words.into_iter().enumerate() {
+                            save_to_memory::<u32>(this + 0x80 + index as u32 * 4, word);
+                        }
+                    }
+                }
+            }
+            cases.push((live, config, clones));
+        }
+    }
+
+    let real: Vec<(u8, u32)> = with_ports_off(&["ztscenerytype_config", "bfentitytype", "bfconfigfile"], || {
+        cases
+            .iter()
+            .map(|(live, _, clones)| {
+                take_get_class_calls();
+                let result = run_tank(live.label, clones[0], false);
+                (result, take_get_class_calls())
+            })
+            .collect()
+    });
+
+    let (mut succeeded, mut refused, mut named, mut emptied) = (0, 0, 0, 0);
+    for ((live, config, clones), real) in cases.iter().zip(real) {
+        let label = format!("{} {:#x} {config:?}", live.label, live.address);
+        take_get_class_calls();
+        let result = run_tank(live.label, clones[1], true);
+        compare(&mut failures, &format!("{label} return and getClass calls"), real, (result, take_get_class_calls()));
+        for field in tank_sound_fields(live.label) {
+            let (real_text, port_text) = (take_string(clones[0] + field), take_string(clones[1] + field));
+            compare(&mut failures, &format!("{label} sound name +{field:#x}"), &real_text, &port_text);
+            if !matches!(config, TankConfig::Missing) {
+                named += usize::from(!real_text.0.is_empty());
+                emptied += usize::from(real_text.0.is_empty());
+            }
+        }
+        compare_family(&mut failures, &label, clones[0], clones[1], live);
+        succeeded += usize::from(real.0 != 0);
+        refused += usize::from(real.0 == 0);
+    }
+
+    if succeeded == 0 || refused == 0 || named == 0 || emptied == 0 {
+        fail(&mut failures, format!("vacuous run: true={succeeded} false={refused} named={named} emptied={emptied}"));
+    }
+    write_battery_marker(
+        failure_log,
+        &format!("{test_name} coverage: types={} runs={} true={succeeded} false={refused} sound_names={named} empty_names={emptied}", types.len(), cases.len()),
+    );
+    finish_test(test_name, failures, failure_log)
+}

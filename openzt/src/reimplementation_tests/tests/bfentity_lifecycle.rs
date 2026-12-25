@@ -230,7 +230,7 @@ pub(crate) fn run_bfentity_morph_fake_test(failure_log: &mut Option<std::fs::Fil
 }
 
 /// A type with colour sets of the given choice counts and a current-colour array; the first `count` sets are in use.
-fn color_type(set_lengths: &[usize], count: usize) -> u32 {
+pub(super) fn color_type(set_lengths: &[usize], count: usize) -> u32 {
     let mut sets = Vec::new();
     for (index, &length) in set_lengths.iter().enumerate() {
         let values = leak_words((0..length as u32).map(|v| 0x1000 * (index as u32 + 1) + v * 3 + 1).collect());

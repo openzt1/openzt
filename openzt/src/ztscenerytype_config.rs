@@ -1,6 +1,6 @@
 //! The scenery family's config loaders: `ZTSceneryType`/`ZTBuildingType`/`ZTFenceType`/`ZTFoodType`/`ZTPathType`
 //! `loadGlobalCharacteristics`, `ZTBuildingType::pushSatisfier`, `loadCharacteristics_noargs` for the scenery base, fence,
-//! food, rubble and path types, and `ZTFenceType::loadCharacteristics`/`loadIcons_noargs`.
+//! food, rubble, path, tank filter and tank wall types, and `ZTFenceType::loadCharacteristics`/`loadIcons_noargs`.
 //! `ZTBuildingType::loadCharacteristics_noargs`/`loadColorRepInfo` and every `loadTypeMembers` are not here.
 //!
 //! Every read goes through vanilla's `BFConfigFile` getters on the config vanilla's `setType` already loaded, the type is
@@ -55,6 +55,13 @@
 //! `<path>Characteristics/Integers` and marks a type whose animation config lists `zoowall` under `Member`.
 //! `loadIcons_noargs` (`0x4bb822`) is `loadIcons` with the `<subtype>/` prefix, retried with an empty one.
 //!
+//! ## Tank types
+//! `ZTTankFilterType::loadCharacteristics_noargs` (`0x4c44aa`) and `ZTTankWallType::loadCharacteristics_noargs`
+//! (`0x4c2c4d`) fail without a config before touching anything. The filter runs the scenery loader, writes its defaults,
+//! empties both sound names, then reads `Characteristics/Integers` and `FilterSounds`; it always answers `true`. The wall
+//! runs the fence loader, sets the underwater flag (`+0x130`), empties both portal sound names and attenuations, then
+//! reads `PortalSounds`; it answers the fence loader's result.
+//!
 //! ## Differences from vanilla
 //! - Returns are a clean `0`/`1`.
 //! - The fence loader's section name is not truncated at 512 bytes, and a flag whose value does not convert before any
@@ -80,7 +87,7 @@ use openzt_detour::generated::{
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::bfentitytype::{get_string, BFEntityType, ZTFenceType, ZTPathType, ZTSceneryType};
+use crate::bfentitytype::{get_string, BFEntityType, ZTFenceType, ZTPathType, ZTSceneryType, ZTTankFilterType, ZTTankWallType};
 use crate::bfunittype::ScratchConfig;
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
@@ -165,8 +172,25 @@ const FENCE_CLIMBABLE: u32 = offset_of!(ZTFenceType, is_climbable) as u32;
 const FENCE_INDESTRUCTIBLE: u32 = offset_of!(ZTFenceType, indestructible) as u32;
 const FENCE_ELECTRIFIED: u32 = offset_of!(ZTFenceType, is_electrified) as u32;
 const FENCE_NO_DRAW_WATER: u32 = offset_of!(ZTFenceType, no_draw_water) as u32;
+const FILTER_STARTING_HEALTH: u32 = offset_of!(ZTTankFilterType, starting_health) as u32;
+const FILTER_DECAYED_HEALTH: u32 = offset_of!(ZTTankFilterType, decayed_health) as u32;
+const FILTER_DECAY_TIME: u32 = offset_of!(ZTTankFilterType, decay_time) as u32;
+const FILTER_DELAY: u32 = offset_of!(ZTTankFilterType, filter_delay) as u32;
+const FILTER_UPKEEP: u32 = offset_of!(ZTTankFilterType, filter_upkeep) as u32;
+const FILTER_CLEAN_AMOUNT: u32 = offset_of!(ZTTankFilterType, filter_clean_amount) as u32;
+const FILTER_DECAYED_CLEAN_AMOUNT: u32 = offset_of!(ZTTankFilterType, filter_decayed_clean_amount) as u32;
+const FILTER_HEALTHY_SOUND: u32 = 0x184;
+const FILTER_DECAYED_SOUND: u32 = 0x190;
+const FILTER_HEALTHY_ATTEN: u32 = offset_of!(ZTTankFilterType, healthy_atten) as u32;
+const FILTER_DECAYED_ATTEN: u32 = offset_of!(ZTTankFilterType, decayed_atten) as u32;
+const PORTAL_OPEN_SOUND: u32 = offset_of!(ZTTankWallType, portal_open_sound) as u32;
+const PORTAL_CLOSE_SOUND: u32 = offset_of!(ZTTankWallType, portal_close_sound) as u32;
+const PORTAL_OPEN_ATTEN: u32 = offset_of!(ZTTankWallType, portal_open_sound_atten) as u32;
+const PORTAL_CLOSE_ATTEN: u32 = offset_of!(ZTTankWallType, portal_close_sound_atten) as u32;
 
 const _: () = {
+    assert!(FILTER_STARTING_HEALTH == 0x168 && FILTER_DECAYED_CLEAN_AMOUNT == 0x180 && FILTER_HEALTHY_ATTEN == 0x19c && FILTER_DECAYED_ATTEN == 0x1a0);
+    assert!(PORTAL_OPEN_SOUND == 0x1a4 && PORTAL_CLOSE_SOUND == 0x1b0 && PORTAL_OPEN_ATTEN == 0x1bc && PORTAL_CLOSE_ATTEN == 0x1c0);
     assert!(CONFIG_LOADED == 0x84 && ZT_SUB_TYPE == 0xa4 && USER_TYPE_ID == 0x7c && AVOID_EDGES == 0x74 && HEIGHT == 0x64 && DEPTH == 0x68);
     assert!(FOOTPRINT == 0xb4 && PLACEMENT_FOOTPRINT == 0xc0 && WALKABLE == 0x56 && WALKABLE_BY_TALL == 0x57 && RUBBLEABLE == 0x59);
     assert!(PURCHASE_COST == 0x100 && NAME_ID == 0x104 && HELP_ID == 0x108 && HABITAT == 0x10c && LOCATION == 0x110 && ERA == 0x114);
@@ -287,6 +311,24 @@ mod names {
     pub(super) const SLASH: u32 = 0x0023_80a4;
     pub(super) const SECTION_MEMBER: u32 = 0x0023_904c;
     pub(super) const ZOO_WALL: u32 = 0x0023_931c;
+    pub(super) const EMPTY: u32 = 0x0023_8084;
+    pub(super) const KEY_STARTING_HEALTH: u32 = 0x0024_0c40;
+    pub(super) const KEY_DECAYED_HEALTH: u32 = 0x0024_0c30;
+    pub(super) const KEY_DECAY_TIME: u32 = 0x0024_0c24;
+    pub(super) const KEY_FILTER_DELAY: u32 = 0x0024_0c14;
+    pub(super) const KEY_FILTER_UPKEEP: u32 = 0x0024_0c04;
+    pub(super) const KEY_FILTER_CLEAN_AMOUNT: u32 = 0x0024_0bf0;
+    pub(super) const KEY_FILTER_DECAYED_CLEAN_AMOUNT: u32 = 0x0024_0bd4;
+    pub(super) const SECTION_FILTER_SOUNDS: u32 = 0x0024_0bb4;
+    pub(super) const KEY_HEALTHY_ATTEN: u32 = 0x0024_0bc4;
+    pub(super) const KEY_DECAYED_ATTEN: u32 = 0x0024_0ba4;
+    pub(super) const KEY_HEALTHY_SOUND: u32 = 0x0024_0b94;
+    pub(super) const KEY_DECAYED_SOUND: u32 = 0x0024_0b84;
+    pub(super) const SECTION_PORTAL_SOUNDS: u32 = 0x0024_0970;
+    pub(super) const KEY_PORTAL_OPEN_ATTEN: u32 = 0x0024_0980;
+    pub(super) const KEY_PORTAL_CLOSE_ATTEN: u32 = 0x0024_0958;
+    pub(super) const KEY_PORTAL_OPEN_SOUND: u32 = 0x0024_0944;
+    pub(super) const KEY_PORTAL_CLOSE_SOUND: u32 = 0x0024_0930;
 }
 
 /// The first user type id, and the value the counter stops at: a new name takes the counter and bumps it, and from this
@@ -849,6 +891,84 @@ pub(crate) unsafe fn fence_load_icons_noargs(this: u32) -> bool {
 }
 
 // ------------------------------------------------------------------------------------------------------------------
+// The tank types' loaders
+// ------------------------------------------------------------------------------------------------------------------
+
+/// Empties the constructed string at `string`, keeping its buffer.
+fn clear_string(string: u32) {
+    let empty = module_address(names::EMPTY);
+    vanilla_string::assign_range(string, empty, empty);
+}
+
+/// `key` of `section` into the constructed string at `out`, which is left alone when the key is absent.
+fn config_string(config: u32, section_rva: u32, key_rva: u32, out: u32) {
+    let mut text = 0u32;
+    if !crate::bfconfigfile::get_string(config, module_address(section_rva), module_address(key_rva), &mut text as *mut u32 as u32) {
+        return;
+    }
+    let length = c_string_bytes(text).len() as u32;
+    vanilla_string::assign_range(out, text, text + length);
+}
+
+/// `ZTTankFilterType::loadCharacteristics_noargs` (`0x4c44aa`): the scenery loader (result ignored), the filter's defaults,
+/// then its `Characteristics/Integers` and `FilterSounds` keys. Fails without a config before touching anything.
+pub(crate) unsafe fn tank_filter_load_characteristics_noargs(this: u32) -> bool {
+    let config = unsafe { type_config(this) };
+    if config == 0 {
+        return false;
+    }
+    unsafe { scenery_load_characteristics_noargs(this) };
+    let integers = [
+        (FILTER_STARTING_HEALTH, 10, names::KEY_STARTING_HEALTH),
+        (FILTER_DECAYED_HEALTH, 5, names::KEY_DECAYED_HEALTH),
+        (FILTER_DECAY_TIME, 200, names::KEY_DECAY_TIME),
+        (FILTER_DELAY, 200, names::KEY_FILTER_DELAY),
+        (FILTER_UPKEEP, 350, names::KEY_FILTER_UPKEEP),
+        (FILTER_CLEAN_AMOUNT, 10, names::KEY_FILTER_CLEAN_AMOUNT),
+        (FILTER_DECAYED_CLEAN_AMOUNT, 5, names::KEY_FILTER_DECAYED_CLEAN_AMOUNT),
+    ];
+    for (field, default, _) in integers {
+        save_to_memory::<u32>(this + field, default);
+    }
+    clear_string(this + FILTER_HEALTHY_SOUND);
+    save_to_memory::<u32>(this + FILTER_HEALTHY_ATTEN, 0);
+    clear_string(this + FILTER_DECAYED_SOUND);
+    save_to_memory::<u32>(this + FILTER_DECAYED_ATTEN, 0);
+
+    for (field, _, key) in integers {
+        unsafe { config_int(config, key, this + field) };
+    }
+    let sounds = module_address(names::SECTION_FILTER_SOUNDS);
+    crate::bfconfigfile::get_int(config, sounds, module_address(names::KEY_HEALTHY_ATTEN), this + FILTER_HEALTHY_ATTEN);
+    crate::bfconfigfile::get_int(config, sounds, module_address(names::KEY_DECAYED_ATTEN), this + FILTER_DECAYED_ATTEN);
+    config_string(config, names::SECTION_FILTER_SOUNDS, names::KEY_HEALTHY_SOUND, this + FILTER_HEALTHY_SOUND);
+    config_string(config, names::SECTION_FILTER_SOUNDS, names::KEY_DECAYED_SOUND, this + FILTER_DECAYED_SOUND);
+    true
+}
+
+/// `ZTTankWallType::loadCharacteristics_noargs` (`0x4c2c4d`): the fence loader, the underwater flag, then the
+/// `PortalSounds` keys. Answers the fence loader's result, and fails without a config before touching anything.
+pub(crate) unsafe fn tank_wall_load_characteristics_noargs(this: u32) -> bool {
+    let config = unsafe { type_config(this) };
+    if config == 0 {
+        return false;
+    }
+    let base = unsafe { fence_load_characteristics_noargs(this) };
+    save_to_memory::<u8>(this + UNDERWATER, 1);
+    clear_string(this + PORTAL_OPEN_SOUND);
+    save_to_memory::<u32>(this + PORTAL_OPEN_ATTEN, 0);
+    clear_string(this + PORTAL_CLOSE_SOUND);
+    save_to_memory::<u32>(this + PORTAL_CLOSE_ATTEN, 0);
+
+    let sounds = module_address(names::SECTION_PORTAL_SOUNDS);
+    crate::bfconfigfile::get_int(config, sounds, module_address(names::KEY_PORTAL_OPEN_ATTEN), this + PORTAL_OPEN_ATTEN);
+    crate::bfconfigfile::get_int(config, sounds, module_address(names::KEY_PORTAL_CLOSE_ATTEN), this + PORTAL_CLOSE_ATTEN);
+    config_string(config, names::SECTION_PORTAL_SOUNDS, names::KEY_PORTAL_OPEN_SOUND, this + PORTAL_OPEN_SOUND);
+    config_string(config, names::SECTION_PORTAL_SOUNDS, names::KEY_PORTAL_CLOSE_SOUND, this + PORTAL_CLOSE_SOUND);
+    base
+}
+
+// ------------------------------------------------------------------------------------------------------------------
 // Detours
 // ------------------------------------------------------------------------------------------------------------------
 
@@ -865,7 +985,19 @@ mod detours {
         ztpathtype::{LOAD_CHARACTERISTICS_NOARGS as PATH_LOAD_NOARGS, LOAD_GLOBAL_CHARACTERISTICS as PATH_LOAD_GLOBAL},
         ztrubbletype::LOAD_CHARACTERISTICS_NOARGS as RUBBLE_LOAD_NOARGS,
         ztscenerytype::{LOAD_CHARACTERISTICS_NOARGS as SCENERY_LOAD_NOARGS, LOAD_GLOBAL_CHARACTERISTICS as SCENERY_LOAD_GLOBAL},
+        zttankfiltertype::LOAD_CHARACTERISTICS_NOARGS as TANK_FILTER_LOAD_NOARGS,
+        zttankwalltype::LOAD_CHARACTERISTICS_NOARGS as TANK_WALL_LOAD_NOARGS,
     };
+
+    #[detour(TANK_FILTER_LOAD_NOARGS)]
+    unsafe extern "thiscall" fn tank_filter_load_noargs_detour(this: *const u32) -> bool {
+        unsafe { tank_filter_load_characteristics_noargs(this as u32) }
+    }
+
+    #[detour(TANK_WALL_LOAD_NOARGS)]
+    unsafe extern "thiscall" fn tank_wall_load_noargs_detour(this: *const u32) -> u8 {
+        unsafe { tank_wall_load_characteristics_noargs(this as u32) as u8 }
+    }
 
     #[detour(SCENERY_LOAD_GLOBAL)]
     unsafe extern "thiscall" fn scenery_load_global_detour(this: *const c_void) -> bool {
