@@ -176,6 +176,90 @@ pub(crate) fn run_zthabitatmgr_do_show_check_dispatches_tank_overrides_live_test
     finish_test(&label, failures, failure_log)
 }
 
+/// A tank tile's flags, two guard bytes and owner back-pointer (`+0x85..0x8c`), and its ownership-grid cell.
+#[derive(Debug, PartialEq)]
+struct TileOwnership {
+    tile: u32,
+    bytes: [u8; 7],
+    owner: u32,
+}
+
+fn owned_tile_ptrs(tank_ptr: u32) -> Vec<u32> {
+    let habitat = unsafe { ref_from_memory::<ZTHabitat>(tank_ptr) };
+    crate::zthabitatmgr::walk_tile_list(*habitat.owned_tiles_ptr()).map(|node| get_from_memory::<u32>(node + 0x8)).collect()
+}
+
+fn tile_ownership(tiles: &[u32]) -> Vec<TileOwnership> {
+    let habitat_mgr = globals().zthabitatmgr();
+    tiles
+        .iter()
+        .map(|&tile| TileOwnership { tile, bytes: get_from_memory(tile + 0x85), owner: habitat_mgr.get_habitat_ptr(get_from_memory(tile + 0x34), get_from_memory(tile + 0x38)) })
+        .collect()
+}
+
+/// Puts values in the guard bytes and back-pointer that neither method writes, so a missed write shows.
+fn poison_tank_tiles(tiles: &[u32]) {
+    for &tile in tiles {
+        save_to_memory(tile + 0x86, [0x55u8, 0x55]);
+        save_to_memory(tile + 0x88, 0x1111_1111u32);
+    }
+}
+
+/// `ZTTankExhibit::removeHabitatTiles`/`addHabitatTiles` against vanilla on every live tank: remove, then add back from
+/// the first owned tile, as `ZTHabitat::resize` does. The tile bytes are put back after each pole.
+pub(crate) fn run_tankexhibit_habitat_tiles_match_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::harness::with_ports_off;
+    use openzt_detour::generated::zttankexhibit::{ADD_HABITAT_TILES, REMOVE_HABITAT_TILES};
+
+    let test_name = "ZTTANKEXHIBIT_HABITAT_TILES_MATCH_REAL_LIVE";
+    let mut failures: Vec<String> = detours::status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| format!("detour not enabled: {name}")).collect();
+    let tanks = live_tank_ptrs();
+    if tanks.is_empty() {
+        failures.push("no tank exhibits found in the loaded save".to_string());
+    }
+    let mut total_tiles = 0;
+    for &tank_ptr in &tanks {
+        let this = tank_ptr as *const u32;
+        let tiles = owned_tile_ptrs(tank_ptr);
+        let Some(&seed) = tiles.first() else { continue };
+        total_tiles += tiles.len();
+        let saved: Vec<[u8; 7]> = tiles.iter().map(|&tile| get_from_memory(tile + 0x85)).collect();
+        let pole = |port: bool| {
+            let remove = unsafe { if port { REMOVE_HABITAT_TILES.hooked() } else { REMOVE_HABITAT_TILES.vanilla() } };
+            let add = unsafe { if port { ADD_HABITAT_TILES.hooked() } else { ADD_HABITAT_TILES.vanilla() } };
+            poison_tank_tiles(&tiles);
+            unsafe { remove(this) };
+            let removed = (owned_tile_ptrs(tank_ptr).len(), tile_ownership(&tiles));
+            poison_tank_tiles(&tiles);
+            unsafe { add(this, seed as *const u32, this) };
+            let mut reclaimed = owned_tile_ptrs(tank_ptr);
+            reclaimed.sort_unstable();
+            let added = (reclaimed, tile_ownership(&tiles));
+            for (&tile, &bytes) in tiles.iter().zip(&saved) {
+                save_to_memory(tile + 0x85, bytes);
+            }
+            (removed, added)
+        };
+        let (real_removed, real_added) = with_ports_off(&["zthabitat"], || pole(false));
+        let (port_removed, port_added) = pole(true);
+        if real_removed != port_removed {
+            let first = real_removed.1.iter().zip(&port_removed.1).find(|(real, port)| real != port);
+            failures.push(format!("tank {tank_ptr:#010x} removeHabitatTiles: list length {} / {}, first differing tile {first:x?}", real_removed.0, port_removed.0));
+        }
+        if real_added != port_added {
+            let first = real_added.1.iter().zip(&port_added.1).find(|(real, port)| real != port);
+            failures.push(format!("tank {tank_ptr:#010x} addHabitatTiles: {} / {} tiles, first differing tile {first:x?}", real_added.0.len(), port_added.0.len()));
+        }
+        let mut expected = tiles.clone();
+        expected.sort_unstable();
+        if real_removed.0 != 0 || real_added.0 != expected {
+            failures.push(format!("tank {tank_ptr:#010x}: vanilla left {} tiles after removing and {} of {} after adding", real_removed.0, real_added.0.len(), expected.len()));
+        }
+    }
+    let label = format!("{test_name} (tanks: {}, tiles: {total_tiles})", tanks.len());
+    finish_test(&label, failures, failure_log)
+}
+
 const TANK_CURRENT_WATER_TYPE_OFFSET: u32 = 0x18c;
 const TANK_IS_FILLED_OFFSET: u32 = 0x198;
 const TANK_COST_FIELDS_OFFSET: u32 = 0x19c;

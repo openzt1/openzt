@@ -1,6 +1,6 @@
 //! `ZTTankWall`, the `ZTFence` subclass behind the walls, corners and gates of a tank exhibit. An instance is `0x474`
 //! bytes: a `ZTFence` (`0x178` bytes) plus seven `GXMixer`s and the fields below. It is still read and written by
-//! un-ported vanilla code (`draw` and `drawPlatform` stay vanilla), so it keeps vanilla's layout.
+//! un-ported vanilla code, so it keeps vanilla's layout.
 //!
 //! ## Entity fields
 //! - `+0x178`, `+0x1e0`, `+0x248`, `+0x2b0`: the four wall mixers, in the order `updateAnimation` runs them: bottom,
@@ -23,21 +23,24 @@
 //!   The vector's storage comes from vanilla, so every record is added through vanilla's own `push_back`.
 //! - `setIsPortal` and `setIsOpenPortal` change the portal state and its animation; opening or closing may start the
 //!   matching sound. The vanilla pairing is as it reads: setting the portal open plays the *close* sound's slot.
+//! - `draw` walks the draw records; `drawPlatform` draws a gate's platform mixer over them.
 //!
 //! ## Differences from vanilla
 //! - A missing entity type is read as "not a gate" where vanilla dereferences it; the edge setters and `setImages` do
 //!   nothing without a type.
 //! - A sound slot that cannot be made (the allocation failed) is left alone where vanilla calls through null.
+//! - With no world map `draw` draws no records, where vanilla faults.
 
 use std::ffi::CStr;
 
 use openzt_detour::{
     generated::{
         bfentitytype::FIND_ANIM,
+        gxmixer::DRAW as MIXER_DRAW,
         standalone::OPERATOR_DELETE,
         zttankexhibit::UPDATE_TANK_INFO,
         zttankwall::{
-            CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, IS_OPEN_PORTAL, IS_PORTAL, LOAD, MORPH, SAVE, SET_BOTH_EDGES_FENCE, SET_GATE_MIXERS, SET_IMAGES, SET_IS_COMBINED_CONNECTOR, SET_IS_OPEN_PORTAL,
+            CONSTRUCTOR, DESTRUCTOR_0, DESTRUCTOR_1, DRAW, DRAW_PLATFORM, IS_OPEN_PORTAL, IS_PORTAL, LOAD, MORPH, SAVE, SET_BOTH_EDGES_FENCE, SET_GATE_MIXERS, SET_IMAGES, SET_IS_COMBINED_CONNECTOR, SET_IS_OPEN_PORTAL,
             SET_IS_PORTAL, SET_LEFT_EDGE_FENCE, SET_MIDDLE_FENCE, SET_PORTAL_ANIMATION, SET_RIGHT_EDGE_FENCE, SET_WALL_HEIGHT, START_PORTAL_CLOSE_SOUND, START_PORTAL_OPEN_SOUND, UPDATE_ANIMATION,
             UPDATE_MIXER_FACING, VALIDATE_POSITION,
         },
@@ -74,8 +77,9 @@ const MIXER_LADDER: u32 = 0x318;
 const MIXER_PLATFORM: u32 = 0x380;
 const MIXER_PORTAL: u32 = 0x3e8;
 const MIXERS: [u32; 7] = [MIXER_BOTTOM, MIXER_MIDDLE, MIXER_TOP, MIXER_TOP_BACK, MIXER_LADDER, MIXER_PLATFORM, MIXER_PORTAL];
-/// The platform mixer's virtual position.
-const PLATFORM_VIRTUAL_POSITION: u32 = MIXER_PLATFORM + 0x40;
+/// A mixer's virtual position (three words).
+const MIXER_VIRTUAL_POSITION: u32 = 0x40;
+const PLATFORM_VIRTUAL_POSITION: u32 = MIXER_PLATFORM + MIXER_VIRTUAL_POSITION;
 /// A mixer's "animation ended" flag.
 const MIXER_ANIMATION_ENDED: u32 = 0x61;
 
@@ -92,12 +96,21 @@ const COMBINED_CONNECTOR: u32 = 0x466;
 const EDGE_VARIANT: u32 = 0x468;
 const CLOSE_SOUND: u32 = 0x46c;
 const OPEN_SOUND: u32 = 0x470;
+/// A draw record is a position followed by its mixer.
+const DRAW_RECORD_MIXER: u32 = 0xc;
+const DRAW_RECORD_SIZE: u32 = 0x10;
+
+const DRAWN_WORD: u32 = 0x130;
+const VISIBLE: u32 = 0x13f;
+const DRAW_SELECTION: u32 = 0x145;
 
 const VARIANT_LEFT: u32 = 0;
 const VARIANT_RIGHT: u32 = 1;
 const VARIANT_MIDDLE: u32 = 2;
 const VARIANT_BOTH: u32 = 3;
 
+const VTABLE_DRAW_SELECTION_GRAPHIC: u32 = 0x5c;
+const VTABLE_REPLACE_COLORS: u32 = 0xd4;
 const VTABLE_DIR_TO_SET: u32 = 0x80;
 const VTABLE_VALIDATE_POSITION: u32 = 0x84;
 const VTABLE_IS_PORTAL: u32 = 0x144;
@@ -168,6 +181,59 @@ pub(crate) unsafe fn is_portal(this: u32) -> u8 {
 /// `ZTTankWall::isOpenPortal` (`0x605b87`).
 pub(crate) unsafe fn is_open_portal(this: u32) -> u8 {
     byte(this + PORTAL_OPEN)
+}
+
+/// Draws `mixer` through `GXMixer::draw`.
+unsafe fn draw_mixer(mixer: u32, canvas: u32, x: i32, y: i32, zoom: i32, tint: u32) {
+    unsafe { MIXER_DRAW.original()(mixer as *const u32, canvas as *const u32, x, y, zoom, tint as *const u8) };
+}
+
+/// The wall's `replaceColors` virtual for one of its mixers.
+unsafe fn replace_colors(this: u32, mixer: u32) {
+    unsafe { call_slot_u32(this, VTABLE_REPLACE_COLORS, mixer) };
+}
+
+/// `ZTTankWall::draw(canvas, x, y, zoom, tint)` (`0x492bd9`). A wall with no height draws as scenery. Otherwise each
+/// draw record's mixer is moved to the record's position and drawn, then a gate's platform when `+0x465` is set, then
+/// the selection graphic around the last mixer.
+pub(crate) unsafe fn draw(this: u32, canvas: u32, x: i32, y: i32, zoom: i32, tint: u32) {
+    if word(this + WALL_HEIGHT) == 0 {
+        unsafe { ztscenery::draw(this, canvas, x, y, zoom, tint) };
+        return;
+    }
+    if byte(this + VISIBLE) != 0 {
+        let mut mixer = 0;
+        if let Some(map) = world_map() {
+            let mut record = word(this + DRAW_BEGIN);
+            while record != word(this + DRAW_END) {
+                mixer = word(record + DRAW_RECORD_MIXER);
+                unsafe { replace_colors(this, mixer) };
+                let virtual_position = crate::bfmap::world_to_virtual(map, get_from_memory(record));
+                save_to_memory(mixer + MIXER_VIRTUAL_POSITION, virtual_position);
+                unsafe { draw_mixer(mixer, canvas, x, y, zoom, tint) };
+                record += DRAW_RECORD_SIZE;
+            }
+        }
+        if byte(this + FLAG_465) != 0 && is_gate(this) {
+            unsafe { draw_platform(this, canvas, x, y, zoom, tint) };
+        }
+        if byte(this + DRAW_SELECTION) != 0 && mixer != 0 {
+            let selection: unsafe extern "thiscall" fn(u32, u32, i32, i32, i32, u32) = unsafe { virtual_method(this, VTABLE_DRAW_SELECTION_GRAPHIC) };
+            unsafe { selection(this, canvas, x, y, zoom, mixer) };
+        }
+    }
+    save_to_memory(this + DRAWN_WORD, 0u32);
+}
+
+/// `ZTTankWall::drawPlatform(canvas, x, y, zoom, tint)` (`0x495007`): the platform mixer of a gate that has a height.
+pub(crate) unsafe fn draw_platform(this: u32, canvas: u32, x: i32, y: i32, zoom: i32, tint: u32) {
+    if word(this + WALL_HEIGHT) == 0 || !is_gate(this) {
+        return;
+    }
+    unsafe {
+        replace_colors(this, this + MIXER_PLATFORM);
+        draw_mixer(this + MIXER_PLATFORM, canvas, x, y, zoom, tint);
+    }
 }
 
 /// `ZTTankWall::setIsPortal` (`0x5aa9ed`): a changed flag has the draw order recalculated; unless the app is loading a
@@ -597,6 +663,16 @@ pub(crate) unsafe fn load(this: u32, file: *const u8, version: u32) -> bool {
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(DRAW)]
+    unsafe extern "thiscall" fn draw_detour(this: *const u32, canvas: *const u32, x: i32, y: i32, zoom: i32, tint: *const u32) {
+        unsafe { draw(this as u32, canvas as u32, x, y, zoom, tint as u32) }
+    }
+
+    #[detour(DRAW_PLATFORM)]
+    unsafe extern "thiscall" fn draw_platform_detour(this: *const u32, canvas: *const u32, x: i32, y: i32, zoom: i32, tint: *const u32) {
+        unsafe { draw_platform(this as u32, canvas as u32, x, y, zoom, tint as u32) }
+    }
 
     #[detour(IS_PORTAL)]
     unsafe extern "thiscall" fn is_portal_detour(this: *const u32) -> u8 {

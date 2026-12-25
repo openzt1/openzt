@@ -1,4 +1,4 @@
-//! `ZTBuilding`'s drawing virtuals: `draw`, `drawUnderwaterSection` and `getAIInfoOn`.
+//! `ZTBuilding`'s drawing virtuals: `draw`, `drawUnderwaterSection`, `getAIInfoOn` and `drawAIInfo`.
 //!
 //! `draw` draws the building through `ZTScenery::draw`, then hands the users its slots show to `BFMap::drawSorterEntity`.
 //! The world manager's view flag `0x2` shows structures; without it a building whose config lists `structures` under
@@ -9,12 +9,14 @@
 //! - A building whose type is not a `ZTBuildingType` draws no users, where vanilla faults.
 //! - Vanilla builds temporary `std::string`s to compare the `Member` keys and to name the ini setting; the bytes are
 //!   read directly.
+//! - `drawAIInfo` formats each user into a larger buffer than vanilla's 256 bytes, and lists users as unfound with no
+//!   world manager, where vanilla faults.
 
 use std::mem::{offset_of, size_of};
 
 use openzt_detour::generated::{
     bfmap::DRAW_SORTER_ENTITY,
-    ztbuilding::{DRAW, DRAW_UNDERWATER_SECTION, GET_AIINFO_ON},
+    ztbuilding::{DRAW, DRAW_AIINFO, DRAW_UNDERWATER_SECTION, GET_AIINFO_ON},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -23,9 +25,10 @@ use super::{building_offsets, ZTBuilding};
 use crate::{
     bfconfigfile, bfentity,
     bfentity::geometry::world_manager,
+    bfentity::draw::game_sprintf,
     bfentitytype::{ZTBuildingSlotType, ZTBuildingType},
     bfinifile, bfuimgr,
-    bfunit::draw::AI_MGR_RVA,
+    bfunit::draw::{draw_line, AI_MGR_RVA, LINE_HEIGHT_RVA, TEXT_BUFFER_RVA},
     globals::get_module_base,
     util::{get_from_memory, save_to_memory, virtual_method},
     vanilla_string::{self, c_string_bytes},
@@ -50,6 +53,27 @@ const AI_INFO_KEY_RVA: u32 = 0x0023_b91c;
 const AI_INFO_READ_FLAG_RVA: u32 = 0x0023_8fc0;
 const AI_INFO_SETTING_RVA: u32 = 0x0023_8fc8;
 const AI_MGR_BUILDING_INFO: u32 = 0xf4;
+const AI_MGR_FROZEN_DETAIL: u32 = 0xfc;
+
+const NAME: u32 = 0x108;
+/// The mixer's screen position.
+const SCREEN_X: u32 = 0xb4;
+const SCREEN_Y: u32 = 0xb8;
+const POSITION: u32 = 0x114;
+const VTABLE_WORLD_GET_ENTITY: u32 = 0x24;
+/// The users line takes no further user once it would pass this length.
+const USERS_LINE_LIMIT: usize = 0xfa;
+const USER_TEXT_SIZE: usize = 0x800;
+const MAP_GRID_FORMAT_RVA: u32 = 0x0025_205c;
+const USER_FORMAT_RVA: u32 = 0x0025_2050;
+const UNFOUND_USER_RVA: u32 = 0x0025_2040;
+/// `" "`.
+const SEPARATOR_RVA: u32 = 0x0023_9110;
+const OCCUPANCY_FORMAT_RVA: u32 = 0x0025_2038;
+const TOTAL_USERS_FORMAT_RVA: u32 = 0x0025_2030;
+const INCOME_FORMAT_RVA: u32 = 0x0025_2024;
+/// `"%s"`.
+const NAME_FORMAT_RVA: u32 = 0x0024_f24c;
 
 fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
@@ -189,9 +213,86 @@ pub(crate) fn get_ai_info_on() -> u32 {
     u32::from(ai != 0 && word(ai + AI_MGR_BUILDING_INFO) != 0)
 }
 
+/// Appends the C string bytes of `source` to the C string at `target`.
+fn append(target: u32, source: &[u8]) {
+    let end = target + c_string_bytes(target).len() as u32;
+    for (address, byte) in (end..).zip(source.iter().copied().chain([0])) {
+        save_to_memory(address, byte);
+    }
+}
+
+/// `ZTBuilding::drawAIInfo(canvas, x, y, zoom)` (`0x611764`); `zoom` is unused. Lines go up from the sprite: the map
+/// square while frozen detail is on; for a building with slots its users, occupancy, total users and income; then its
+/// name.
+pub(crate) unsafe fn draw_ai_info(this: u32, canvas: u32, x: i32, y: i32) {
+    let x = get_from_memory::<i32>(this + SCREEN_X).wrapping_sub(x);
+    let mut y = get_from_memory::<i32>(this + SCREEN_Y).wrapping_sub(y);
+    let line_height = get_from_memory::<i32>(module_address(LINE_HEIGHT_RVA));
+    let buffer = module_address(TEXT_BUFFER_RVA);
+    let sprintf = unsafe { game_sprintf() };
+    let mut line = || {
+        y = y.wrapping_sub(line_height);
+        unsafe { draw_line(canvas, buffer, x, y) };
+    };
+
+    let ai = word(module_address(AI_MGR_RVA));
+    if ai != 0 && word(ai + AI_MGR_FROZEN_DETAIL) != 0 {
+        let tile_x = get_from_memory::<i32>(this + POSITION) / 64;
+        let tile_y = get_from_memory::<i32>(this + POSITION + 4) / 64;
+        unsafe { sprintf(buffer, module_address(MAP_GRID_FORMAT_RVA), tile_x, tile_y) };
+        line();
+    }
+    if ZTBuilding(this).slot_count() != 0 {
+        save_to_memory(buffer, 0u8);
+        let world = world_manager();
+        let mut user = word(this + building_offsets::USERS);
+        while user != word(this + building_offsets::USERS + 4) {
+            let (id, location) = (word(user), word(user + 4));
+            let entity = if world == 0 {
+                0
+            } else {
+                let get_entity: unsafe extern "thiscall" fn(u32, u32, u32) -> u32 = unsafe { virtual_method(world, VTABLE_WORLD_GET_ENTITY) };
+                unsafe { get_entity(world, id, 1) }
+            };
+            let mut text = [0u8; USER_TEXT_SIZE];
+            let text = text.as_mut_ptr() as u32;
+            unsafe {
+                if entity != 0 {
+                    sprintf(text, module_address(USER_FORMAT_RVA), word(entity + NAME), location);
+                } else {
+                    sprintf(text, module_address(UNFOUND_USER_RVA));
+                }
+            }
+            let text = c_string_bytes(text);
+            if c_string_bytes(buffer).len() + text.len() > USERS_LINE_LIMIT {
+                break;
+            }
+            append(buffer, &text);
+            append(buffer, &c_string_bytes(module_address(SEPARATOR_RVA)));
+            user += 8;
+        }
+        line();
+        unsafe {
+            sprintf(buffer, module_address(OCCUPANCY_FORMAT_RVA), word(this + building_offsets::OCCUPANCY));
+            line();
+            sprintf(buffer, module_address(TOTAL_USERS_FORMAT_RVA), word(this + building_offsets::TOTAL_USERS));
+            line();
+            sprintf(buffer, module_address(INCOME_FORMAT_RVA), f64::from(get_from_memory::<f32>(this + building_offsets::TOTAL_INCOME)));
+            line();
+        }
+    }
+    unsafe { sprintf(buffer, module_address(NAME_FORMAT_RVA), word(this + NAME)) };
+    line();
+}
+
 #[detour_mod]
 mod detours {
     use super::*;
+
+    #[detour(DRAW_AIINFO)]
+    unsafe extern "thiscall" fn draw_ai_info_detour(this: *const u32, canvas: *const u32, x: i32, y: i32, _zoom: i32) {
+        unsafe { draw_ai_info(this as u32, canvas as u32, x, y) }
+    }
 
     #[detour(DRAW)]
     unsafe extern "thiscall" fn draw_detour(this: *const u32, canvas: *const u32, x: i32, y: i32, zoom: i32, tint: *const u32) {

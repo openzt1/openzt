@@ -12,6 +12,10 @@
 //! - `SCENERY_DRAW_VIRTUALS_LIVE`: the scenery and building `draw`, the building's `drawUnderwaterSection` and
 //!   `getAIInfoOn`, and the scenery `getOnlySwims`/`getSwims`. Building users are stand-in slots holding live guests, and
 //!   `BFMap::drawSorterEntity` is recorded.
+//! - `BUILDING_AI_OVERLAY_LIVE`: the building's `drawAIInfo`, over stand-in slots and user lists.
+//! - `ZTTANKWALL_DRAW_LIVE`: the tank wall's `draw` and `drawPlatform` over the live walls.
+//! - `BUILDING_AI_OVERLAY_LIVE`: the building's `drawAIInfo`, over stand-in slots and user lists.
+//! - `ZTTANKWALL_DRAW_LIVE`: the tank wall's `draw` and `drawPlatform` over the live walls.
 
 use std::{
     collections::{hash_map::DefaultHasher, BTreeMap},
@@ -1376,6 +1380,258 @@ pub(crate) fn run_scenery_draw_virtuals_live_test(failure_log: &mut Option<std::
         failures.push(format!(
             "vacuous run: scenery drew {scenery_drew} hidden {scenery_hidden}, buildings hidden {building_hidden} sorted {sorted} yanked {yanked}, ai {ai_on}, swimmers {swimmers}"
         ));
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+const BUILDING_OVERLAY_PORTS: &[&str] = &["ztbuilding", "ztworld"];
+const ENTITY_ID: u32 = 0x124;
+const TOTAL_USERS: u32 = 0x190;
+const TOTAL_INCOME: u32 = 0x1a0;
+
+#[derive(Debug)]
+struct OverlayScene {
+    frozen_detail: u32,
+    has_slots: bool,
+    /// `(entity id, location)`.
+    users: Vec<[u32; 2]>,
+    occupancy: i32,
+    total_users: i32,
+    income: f32,
+}
+
+/// Draws the building's overlay through one pole: whether text showed, the canvas hash and the last line built.
+fn building_overlay(building: u32, canvas: &TextCanvas, scene: &OverlayScene, port: bool) -> (bool, u64, Vec<u8>) {
+    let manager = word(module_address(AI_MGR_RVA));
+    let saved_building = words(building, BUILDING_WORDS);
+    let saved_toggle = word(manager + 0xfc);
+    save_to_memory(manager + 0xfc, scene.frozen_detail);
+    let slot = [0u32; SLOT_WORDS];
+    let slots = slot.as_ptr() as u32;
+    let slots_end = slots + if scene.has_slots { (SLOT_WORDS * 4) as u32 } else { 0 };
+    save_to_memory(building + SLOTS, [slots, slots_end, slots_end]);
+    let users = scene.users.as_ptr() as u32;
+    let users_end = users + (scene.users.len() * 8) as u32;
+    save_to_memory(building + USERS, [users, users_end, users_end]);
+    save_to_memory(building + OCCUPANCY, scene.occupancy);
+    save_to_memory(building + TOTAL_USERS, scene.total_users);
+    save_to_memory(building + TOTAL_INCOME, scene.income);
+    let (x, y) = (get_from_memory::<i32>(building + 0xb4) - 40, get_from_memory::<i32>(building + 0xb8) - 480);
+    canvas.clear();
+    let definition = openzt_detour::generated::ztbuilding::DRAW_AIINFO;
+    let target = unsafe { if port { definition.hooked() } else { definition.vanilla() } };
+    unsafe { target(building as *const u32, canvas.address() as *const u32, x, y, 0) };
+    let pixels = canvas.pixels();
+    save_to_memory(manager + 0xfc, saved_toggle);
+    restore(building, &saved_building);
+    (pixels.iter().any(|&pixel| pixel != 0), hash(&pixels), text_state().1)
+}
+
+pub(crate) fn run_building_ai_overlay_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BUILDING_AI_OVERLAY_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let entities = live_entities();
+    let mut types = std::collections::HashSet::new();
+    let buildings: Vec<u32> = entities
+        .iter()
+        .copied()
+        .filter(|&entity| slot(entity, 0x64) == openzt_detour::generated::ztbuilding::DRAW_AIINFO.address && types.insert(word(entity + ENTITY_TYPE)))
+        .collect();
+    let guests: Vec<u32> = entities.iter().copied().filter(|&entity| is_unit(entity) && casts_to(entity, GUEST_TAG_RVA)).take(40).collect();
+    if buildings.is_empty() || guests.len() < 2 {
+        return finish_test(test_name, vec!["the live world needs a building and two guests".to_string()], failure_log);
+    }
+    let unfound = [0xffff_fff0u32, 7];
+    let found: Vec<[u32; 2]> = guests.iter().enumerate().map(|(index, &guest)| [word(guest + ENTITY_ID), index as u32 * 3]).collect();
+    // Enough users that the line's length limit cuts the list.
+    let crowd: Vec<[u32; 2]> = found.iter().copied().cycle().take(60).collect();
+    let user_lists = [Vec::new(), vec![unfound], vec![found[0], unfound, [found[1][0], u32::MAX]], crowd, vec![unfound; 30]];
+    let mut scenes = Vec::new();
+    for frozen_detail in [0u32, 1] {
+        for has_slots in [false, true] {
+            for users in &user_lists {
+                scenes.push(OverlayScene { frozen_detail, has_slots, users: users.clone(), occupancy: 3, total_users: 12, income: 1234.567 });
+            }
+        }
+    }
+    let shared_scenes = scenes.len();
+    for (occupancy, total_users, income) in [(0, 0, 0.0f32), (-1, i32::MAX, -0.005), (5, 100, 16_777_217.0)] {
+        scenes.push(OverlayScene { frozen_detail: 1, has_slots: true, users: vec![found[0]], occupancy, total_users, income });
+    }
+
+    let canvas = TextCanvas::new();
+    let mut drew = 0;
+    let mut users_line_showed = false;
+    for (index, &building) in buildings.iter().enumerate() {
+        // Every building type draws the shared scenes; the first draws the rest too.
+        let scenes = if index == 0 { &scenes[..] } else { &scenes[..shared_scenes] };
+        let real: Vec<_> = with_ports_off(BUILDING_OVERLAY_PORTS, || scenes.iter().map(|scene| building_overlay(building, &canvas, scene, false)).collect());
+        for (scene, real) in scenes.iter().zip(&real) {
+            let port = building_overlay(building, &canvas, scene, true);
+            drew += usize::from(real.0);
+            if *real != port && failures.len() < MAX_FAILURES {
+                let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+                failures.push(format!("ZTBuilding::drawAIInfo {building:#x} {scene:?}: real {:?} port {:?}", text(&real.2), text(&port.2)));
+            }
+        }
+        if index == 0 {
+            // The first two scenes with slots differ only in whether a user is listed.
+            users_line_showed = real[user_lists.len()].1 != real[user_lists.len() + 1].1;
+        }
+    }
+    info!("{test_name}: {} building types, {drew} overlays drew text", buildings.len());
+    if drew == 0 || !users_line_showed {
+        failures.push(format!("vacuous run: {drew} overlays drew text, users line visible {users_line_showed}"));
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+const TANKWALL_DRAW_PORTS: &[&str] = &["zttankwall", "ztscenery", "bfentity::draw", "bfunit::draw", "bfentitytype::config", "bfentitytype::lookup", "gxmixer", "gxlle", "bfmap", "bfuimgr", "bfconfigfile"];
+const WALL_MIXERS: [u32; 7] = [0x178, 0x1e0, 0x248, 0x2b0, 0x318, 0x380, 0x3e8];
+const WALL_HEIGHT: u32 = 0x454;
+const WALL_PLATFORM_FLAG: u32 = 0x465;
+const WALL_EDGE_VARIANT: u32 = 0x468;
+const WALL_IS_PORTAL: u32 = 0x450;
+const DRAWN_WORD: u32 = 0x130;
+const MAX_WALLS: usize = 40;
+
+#[derive(Clone, Copy, Debug)]
+struct WallScene {
+    visible: u8,
+    selected: u8,
+    platform: u8,
+    /// Force the height to zero, which draws the wall as scenery.
+    flat: bool,
+    zoom: i32,
+    tinted: bool,
+}
+
+#[derive(Debug, PartialEq)]
+struct WallOutcome {
+    canvas: u64,
+    drew: bool,
+    drawn_word: u32,
+    positions: Vec<u32>,
+}
+
+/// Draws the wall in `scene` through one pole of `draw`, or of `drawPlatform` when `platform_only`.
+fn wall_draw(wall: u32, scene: WallScene, tint: u32, platform_only: bool, port: bool) -> WallOutcome {
+    let Some(map) = crate::bfentity::geometry::world_map() else {
+        return WallOutcome { canvas: 0, drew: false, drawn_word: 0, positions: Vec::new() };
+    };
+    let bytes = [VISIBLE, DRAW_SELECTION, WALL_PLATFORM_FLAG, SHADOW_PENDING];
+    let saved_bytes = bytes.map(|offset| get_from_memory::<u8>(wall + offset));
+    let saved_height = word(wall + WALL_HEIGHT);
+    let saved_drawn = word(wall + DRAWN_WORD);
+    let saved_positions = WALL_MIXERS.map(|mixer| words(wall + mixer + 0x40, 3));
+    for (offset, value) in bytes.into_iter().zip([scene.visible, scene.selected, scene.platform, 0]) {
+        save_to_memory(wall + offset, value);
+    }
+    if scene.flat {
+        save_to_memory(wall + WALL_HEIGHT, 0u32);
+    }
+    save_to_memory(wall + DRAWN_WORD, 0x55u32);
+    let screen = crate::bfmap::world_to_virtual(map, get_from_memory(wall + POSITION));
+    let (x, y) = (screen[0] - 256, screen[1] - 320);
+    let tint = if scene.tinted { tint } else { 0 };
+    let canvas = Canvas::new();
+    let definition = if platform_only { openzt_detour::generated::zttankwall::DRAW_PLATFORM } else { openzt_detour::generated::zttankwall::DRAW };
+    let target = unsafe { if port { definition.hooked() } else { definition.vanilla() } };
+    with_view_on(wall, || unsafe { target(wall as *const u32, canvas.address() as *const u32, x, y, scene.zoom, tint as *const u32) });
+    let outcome = WallOutcome {
+        canvas: hash(&canvas.pixels),
+        drew: canvas.drawn(),
+        drawn_word: word(wall + DRAWN_WORD),
+        positions: WALL_MIXERS.iter().flat_map(|&mixer| words(wall + mixer + 0x40, 3)).collect(),
+    };
+    for (offset, value) in bytes.into_iter().zip(saved_bytes) {
+        save_to_memory(wall + offset, value);
+    }
+    save_to_memory(wall + WALL_HEIGHT, saved_height);
+    save_to_memory(wall + DRAWN_WORD, saved_drawn);
+    for (mixer, saved) in WALL_MIXERS.into_iter().zip(&saved_positions) {
+        restore(wall + mixer + 0x40, saved);
+    }
+    outcome
+}
+
+/// Whether the wall's type name starts with `g`.
+fn is_gate_wall(wall: u32) -> bool {
+    crate::ztfence::is_gate_type(word(wall + ENTITY_TYPE))
+}
+
+pub(crate) fn run_zttankwall_draw_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTTANKWALL_DRAW_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut walls: Vec<u32> = live_entities()
+        .into_iter()
+        .filter(|&entity| word(entity) == crate::zttankwall::VTABLE_ZTTANKWALL)
+        .filter(|&wall| seen.insert((word(wall + ENTITY_TYPE), word(wall + WALL_EDGE_VARIANT), word(wall + WALL_HEIGHT), get_from_memory::<u8>(wall + WALL_IS_PORTAL))))
+        .collect();
+    walls.sort_by_key(|&wall| !is_gate_wall(wall));
+    walls.truncate(MAX_WALLS);
+    if walls.is_empty() {
+        return finish_test(test_name, vec!["the live world holds no tank wall".to_string()], failure_log);
+    }
+    let draw_globals = DrawGlobals::capture();
+    let tint_color: Box<[u8; 4]> = Box::new([0x80, 0x40, 0x20, 0xc0]);
+    let tint = tint_color.as_ptr() as u32;
+
+    let base = WallScene { visible: 1, selected: 0, platform: 0, flat: false, zoom: 0, tinted: false };
+    let scenes = [
+        base,
+        WallScene { selected: 1, ..base },
+        WallScene { platform: 1, ..base },
+        WallScene { selected: 1, platform: 1, zoom: -1, ..base },
+        WallScene { platform: 1, zoom: 2, ..base },
+        WallScene { tinted: true, ..base },
+        WallScene { visible: 0, platform: 1, ..base },
+        WallScene { flat: true, ..base },
+        WallScene { selected: 1, platform: 1, flat: true, ..base },
+        WallScene { visible: 0, selected: 1, flat: true, ..base },
+    ];
+    let platform_scenes = [base, WallScene { zoom: -1, ..base }, WallScene { tinted: true, ..base }, WallScene { flat: true, ..base }];
+    let cases: Vec<(u32, WallScene, bool)> = walls
+        .iter()
+        .flat_map(|&wall| scenes.into_iter().map(move |scene| (wall, scene, false)).chain(platform_scenes.into_iter().map(move |scene| (wall, scene, true))))
+        .collect();
+    let real: Vec<WallOutcome> = with_ports_off(TANKWALL_DRAW_PORTS, || {
+        cases
+            .iter()
+            .map(|&(wall, scene, platform_only)| {
+                draw_globals.reset();
+                wall_draw(wall, scene, tint, platform_only, false)
+            })
+            .collect()
+    });
+    let (mut drew, mut platforms_drew) = (0, 0);
+    for (&(wall, scene, platform_only), real) in cases.iter().zip(&real) {
+        draw_globals.reset();
+        let port = wall_draw(wall, scene, tint, platform_only, true);
+        drew += usize::from(real.drew);
+        platforms_drew += usize::from(platform_only && real.drew);
+        if *real != port && failures.len() < MAX_FAILURES {
+            let method = if platform_only { "drawPlatform" } else { "draw" };
+            failures.push(format!(
+                "ZTTankWall::{method} {wall:#x} {scene:?}: canvas {} drawn word {:#x}/{:#x} positions {}",
+                if real.canvas == port.canvas { "matches" } else { "differs" },
+                real.drawn_word,
+                port.drawn_word,
+                if real.positions == port.positions { "match" } else { "differ" },
+            ));
+        }
+    }
+    draw_globals.restore();
+
+    // What the selection flag and the platform flag add to a plain draw, over all walls.
+    let per_wall = scenes.len() + platform_scenes.len();
+    let changed = |scene: usize| real.chunks(per_wall).filter(|outcomes| outcomes[scene].canvas != outcomes[0].canvas).count();
+    let (selections, platforms_in_draw) = (changed(1), changed(2));
+    let gates = walls.iter().filter(|&&wall| is_gate_wall(wall)).count();
+    info!("{test_name}: {} walls ({gates} gates), {drew} draws drew, {platforms_drew} platforms drew, selection showed on {selections}, platform on {platforms_in_draw}", walls.len());
+    if drew == 0 || platforms_drew == 0 || selections == 0 || platforms_in_draw == 0 {
+        failures.push(format!("vacuous run: {gates} gates, {drew} drew, {platforms_drew} platforms drew, selection showed on {selections}, platform on {platforms_in_draw}"));
     }
     finish_test(test_name, failures, failure_log)
 }

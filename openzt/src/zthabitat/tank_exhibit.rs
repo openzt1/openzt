@@ -25,6 +25,7 @@ use openzt_detour::generated::{
         CONFIRM_SELL_OFF, REMOVE_ILLEGAL_ENTITIES, ADD_TANK_WALL, CLEAR_WALL_VECTOR, DO_DEPTH_SUITABILITY, GET_ILLEGAL_ENTITIES, IS_ILLEGAL_ENTITY, LEVEL_ALL_TILES, RECLAIM_TILES, UPDATE_TANK_INFO, RESTORE_OWNED_TRANSIENTS, UPDATE_TANK_WALL_INFO, VALIDATE_FILTER_POSITION,
         ADD_RANDOM_SPARKLE, ADD_WATER_RIPPLE, ADD_WATER_RIPPLES, REMOVE_ALL_SPARKLES, REMOVE_ALL_SPARKLES_BY_ID, CAN_BE_IN_TANK, CHECK_ENTITIES_FOR_DRAIN, CHECK_ENTITIES_FOR_FILL, CLEAN_WATER_AMOUNT, DRAIN, FILL, GET_ALL_ENTITIES, REMOVE_OWNED_TRANSIENTS, REMOVE_WATER_RIPPLES, SET_BASE_LEVEL, SET_BASE_TERRAIN_TYPE, SET_SALINITY, SET_WATER_CLEAN, GET_COST_TO_CHANGE_HEIGHT, GET_LADDER_BASE_INSIDE_POS, GET_LADDER_BASE_OUTSIDE_POS, GET_LADDER_TOP_INSIDE_POS, GET_LADDER_TOP_OUTSIDE_POS, GET_MIN_DEPTH, GET_PLATFORM_POS, GET_TANK_HEIGHT,
         LOAD_PROPERTIES, SAVE, SET_IS_NOT_SHOW_EXHIBIT, SET_IS_SHOW_EXHIBIT,
+        ADD_HABITAT_TILES, REMOVE_HABITAT_TILES,
         GET_WATER_LEVEL, GET_WATER_PURITY, IS_EXTREMELY_MURKY_WATER, IS_MURKY_WATER, IS_PURE_WATER, IS_RIGHT_SALINITY, IS_VERY_MURKY_WATER, REMOVE_DEAD_SPARKLES, SET_TANK_HEIGHT, SET_WATER_LEVEL, SET_WATER_PURITY, UPDATE, UPDATE_ADJUSTMENT_COSTS,
     },
 };
@@ -1690,6 +1691,29 @@ impl ZTTankExhibit {
         }
     }
 
+    /// Ports `ZTTankExhibit::removeHabitatTiles` (`0x00487ae3`, vtable `+0x3c`): raises the two guard bytes of every
+    /// owned tile and clears its owner back-pointer, then [`ZTHabitat::remove_habitat_tiles`].
+    pub fn remove_habitat_tiles(&self) {
+        self.set_tile_ownership(1, 0);
+        self.habitat.remove_habitat_tiles();
+    }
+
+    /// Ports `ZTTankExhibit::addHabitatTiles` (`0x00487b19`, vtable `+0x38`): [`ZTHabitat::add_habitat_tiles`], then
+    /// clears the two guard bytes of every owned tile and points its owner back-pointer at the owned-tile field.
+    pub fn add_habitat_tiles(&self, seed_tile_ptr: u32) {
+        self.habitat.add_habitat_tiles(seed_tile_ptr);
+        self.set_tile_ownership(0, self.this_ptr() as u32 + std::mem::offset_of!(ZTHabitat, owned_tiles_ptr) as u32);
+    }
+
+    fn set_tile_ownership(&self, guard: u8, owner_list: u32) {
+        for node in walk_tile_list(self.owned_tiles_ptr) {
+            let tile: u32 = get_from_memory(node + OWNED_TILE_NODE_TILE_OFFSET);
+            save_to_memory(tile + TILE_ADJUSTING_FLAG_OFFSET, guard);
+            save_to_memory(tile + TILE_PAINTING_FLAG_OFFSET, guard);
+            save_to_memory(tile + TILE_OWNER_LIST_OFFSET, owner_list);
+        }
+    }
+
     /// Ports `ZTTankExhibit::doDepthSuitability` (`0x005af4b9`, `RET 4`): for a filled tank with a gate-in
     /// tile, outside loading, re-evaluates the habitat's terrain suitability as if the water level were
     /// `tank_height + DAT_006390ac` before and `new_height + DAT_006390ac` after
@@ -2557,6 +2581,17 @@ pub mod detours {
     #[detour(RECLAIM_TILES)]
     unsafe extern "thiscall" fn reclaim_tiles(this: *const u32) {
         unsafe { ref_from_memory::<ZTTankExhibit>(this) }.reclaim_tiles()
+    }
+
+    #[detour(REMOVE_HABITAT_TILES)]
+    unsafe extern "thiscall" fn remove_habitat_tiles(this: *const u32) {
+        unsafe { ref_from_memory::<ZTTankExhibit>(this) }.remove_habitat_tiles()
+    }
+
+    /// The third argument is the habitat itself, as for `ZTHabitat::addHabitatTiles`.
+    #[detour(ADD_HABITAT_TILES)]
+    unsafe extern "thiscall" fn add_habitat_tiles(this: *const u32, seed_tile: *const u32, _other_habitat: *const u32) {
+        unsafe { ref_from_memory::<ZTTankExhibit>(this) }.add_habitat_tiles(seed_tile as u32)
     }
 
     #[detour(DO_DEPTH_SUITABILITY)]
