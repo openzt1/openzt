@@ -2,11 +2,13 @@
 //!
 //! Reads a line-based script from `OPENZT_SIM_SCRIPT`, runs each action at its scheduled tick through the
 //! game's own UI/mapview entry points (`.hooked()`), answers modal `BFUIMgr::confirmDialog` prompts from the
-//! script, checks every action's `expect` outcome, and writes `actions.tsv`.
+//! script (both on action lines and during simulation ticks), and writes `actions.tsv`.
+//! Unmet `expect` outcomes are recorded in `actions.tsv` without stopping the run so `sim_trace.py` can still
+//! compare traces, dump the first divergence, and fail the run at the end.
 
 use std::{
     collections::{HashSet, VecDeque},
-    fmt, fs,
+    fs,
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -32,275 +34,10 @@ use crate::{
     vanilla_string::object_bytes,
 };
 
-/// Win32 `MessageBox` return codes used by `BFUIMgr::confirmDialog` (`0x004ff63c`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DialogAnswer {
-    Ok,
-    Cancel,
-    Yes,
-    No,
-    Code(u32),
-}
-
-impl DialogAnswer {
-    pub(crate) fn parse(token: &str) -> Result<Self, String> {
-        match token.to_ascii_lowercase().as_str() {
-            "ok" => Ok(Self::Ok),
-            "cancel" => Ok(Self::Cancel),
-            "yes" => Ok(Self::Yes),
-            "no" => Ok(Self::No),
-            other => other
-                .parse::<u32>()
-                .map(Self::Code)
-                .map_err(|_| format!("invalid dialog answer '{token}' (expected ok/cancel/yes/no or u32)")),
-        }
-    }
-
-    pub(crate) fn code(self) -> u32 {
-        match self {
-            Self::Ok => 1,
-            Self::Cancel => 2,
-            Self::Yes => 6,
-            Self::No => 7,
-            Self::Code(c) => c,
-        }
-    }
-}
-
-impl fmt::Display for DialogAnswer {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Ok => f.write_str("ok"),
-            Self::Cancel => f.write_str("cancel"),
-            Self::Yes => f.write_str("yes"),
-            Self::No => f.write_str("no"),
-            Self::Code(c) => write!(f, "{c}"),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Expect {
-    Ok,
-    Refused,
-    Any,
-}
-
-impl Expect {
-    fn parse(token: &str) -> Result<Self, String> {
-        match token.to_ascii_lowercase().as_str() {
-            "ok" => Ok(Self::Ok),
-            "refused" => Ok(Self::Refused),
-            "any" => Ok(Self::Any),
-            _ => Err(format!("invalid expect value '{token}' (expected ok/refused/any)")),
-        }
-    }
-
-    fn matches(self, result: &str) -> bool {
-        match self {
-            Self::Ok => result == "ok",
-            Self::Refused => result == "refused",
-            Self::Any => result == "ok" || result == "refused",
-        }
-    }
-}
-
-impl fmt::Display for Expect {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Ok => f.write_str("ok"),
-            Self::Refused => f.write_str("refused"),
-            Self::Any => f.write_str("any"),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum EntitySelector {
-    /// N-th live entity matching `type_spec` in ascending entity-ID order (negative counts from the end).
-    NthOfType { type_spec: String, index: i32 },
-    /// First live entity (by entity ID) on tile `(tx, ty)`, optionally filtered by `type_spec`.
-    AtTile { tx: i32, ty: i32, type_spec: Option<String> },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SearchAnchor {
-    Tile(i32, i32),
-    Entrance,
-    Entity(EntitySelector),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PlaceTarget {
-    At(i32, i32),
-    Near { anchor: SearchAnchor, radius: i32 },
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ActionKind {
-    Cash(f32),
-    Place { type_spec: String, target: PlaceTarget },
-    Remove { selector: EntitySelector },
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ScriptAction {
-    pub(crate) line_no: usize,
-    pub(crate) tick: u32,
-    pub(crate) raw: String,
-    pub(crate) kind: ActionKind,
-    pub(crate) expect: Expect,
-    pub(crate) dialogs: Vec<DialogAnswer>,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct Script {
-    pub(crate) actions: Vec<ScriptAction>,
-}
-
-impl Script {
-    pub(crate) fn load(path: &Path) -> Result<Self, String> {
-        let text = fs::read_to_string(path).map_err(|e| format!("failed to read script {}: {e}", path.display()))?;
-        Self::parse(&text)
-    }
-
-    pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        let mut actions = Vec::new();
-        for (idx, raw_line) in text.lines().enumerate() {
-            let line_no = idx + 1;
-            let stripped = raw_line.split('#').next().unwrap_or("").trim();
-            if stripped.is_empty() {
-                continue;
-            }
-            let action = parse_action_line(line_no, stripped).map_err(|e| format!("line {line_no}: {e}"))?;
-            actions.push(action);
-        }
-        Ok(Self { actions })
-    }
-
-    pub(crate) fn actions_at(&self, tick: u32) -> impl Iterator<Item = &ScriptAction> {
-        self.actions.iter().filter(move |a| a.tick == tick)
-    }
-}
-
-fn parse_coords(token: &str) -> Result<(i32, i32), String> {
-    let (x, y) = token.split_once(',').ok_or_else(|| format!("expected 'x,y' coordinates, got '{token}'"))?;
-    let tx = x.parse::<i32>().map_err(|_| format!("invalid x coordinate in '{token}'"))?;
-    let ty = y.parse::<i32>().map_err(|_| format!("invalid y coordinate in '{token}'"))?;
-    Ok((tx, ty))
-}
-
-fn parse_options(tokens: &[&str], require_expect: bool) -> Result<(Expect, Vec<DialogAnswer>), String> {
-    let mut expect: Option<Expect> = None;
-    let mut dialogs: Vec<DialogAnswer> = Vec::new();
-    let mut i = 0;
-    while i < tokens.len() {
-        match tokens[i].to_ascii_lowercase().as_str() {
-            "expect" => {
-                let val = tokens.get(i + 1).ok_or("missing value after 'expect'")?;
-                expect = Some(Expect::parse(val)?);
-                i += 2;
-            }
-            "dialog" => {
-                let val = tokens.get(i + 1).ok_or("missing value after 'dialog'")?;
-                for part in val.split(',') {
-                    dialogs.push(DialogAnswer::parse(part)?);
-                }
-                i += 2;
-            }
-            other => return Err(format!("unexpected option '{other}'")),
-        }
-    }
-    let expect = match expect {
-        Some(e) => e,
-        None if require_expect => return Err("missing required 'expect ok|refused|any'".to_string()),
-        None => Expect::Ok,
-    };
-    Ok((expect, dialogs))
-}
-
-fn parse_entity_selector(tokens: &[&str]) -> Result<(EntitySelector, usize), String> {
-    let first = *tokens.first().ok_or("missing entity selector")?;
-    match first.to_ascii_lowercase().as_str() {
-        "entity" => {
-            let type_spec = (*tokens.get(1).ok_or("missing type after 'entity'")?).to_string();
-            let idx_str = *tokens.get(2).ok_or("missing index after 'entity <type>'")?;
-            let index = idx_str.parse::<i32>().map_err(|_| format!("invalid entity index '{idx_str}'"))?;
-            Ok((EntitySelector::NthOfType { type_spec, index }, 3))
-        }
-        "at" => {
-            let coord_tok = *tokens.get(1).ok_or("missing coordinates after 'at'")?;
-            let (tx, ty) = parse_coords(coord_tok)?;
-            if tokens.get(2).map(|s| s.eq_ignore_ascii_case("type")).unwrap_or(false) {
-                let type_spec = (*tokens.get(3).ok_or("missing type after 'type'")?).to_string();
-                Ok((EntitySelector::AtTile { tx, ty, type_spec: Some(type_spec) }, 4))
-            } else {
-                Ok((EntitySelector::AtTile { tx, ty, type_spec: None }, 2))
-            }
-        }
-        other => Err(format!("invalid entity selector '{other}' (expected 'entity <type> <n>' or 'at <x,y>')")),
-    }
-}
-
-fn parse_action_line(line_no: usize, line: &str) -> Result<ScriptAction, String> {
-    let tokens: Vec<&str> = line.split_whitespace().collect();
-    if tokens.len() < 2 {
-        return Err("expected '<tick> <action> ...'".to_string());
-    }
-    let tick = tokens[0].parse::<u32>().map_err(|_| format!("invalid tick '{}'", tokens[0]))?;
-    let verb = tokens[1].to_ascii_lowercase();
-    let rest = &tokens[2..];
-
-    let (kind, opt_start, require_expect) = match verb.as_str() {
-        "cash" => {
-            let amount_str = *rest.first().ok_or("missing amount for 'cash'")?;
-            let amount = amount_str.parse::<f32>().map_err(|_| format!("invalid cash amount '{amount_str}'"))?;
-            (ActionKind::Cash(amount), 1, false)
-        }
-        "place" => {
-            let type_spec = (*rest.first().ok_or("missing entity type for 'place'")?).to_string();
-            let mode = rest.get(1).ok_or("missing target ('at' or 'near') for 'place'")?.to_ascii_lowercase();
-            match mode.as_str() {
-                "at" => {
-                    let coord_tok = *rest.get(2).ok_or("missing coordinates after 'at'")?;
-                    let (tx, ty) = parse_coords(coord_tok)?;
-                    (ActionKind::Place { type_spec, target: PlaceTarget::At(tx, ty) }, 3, true)
-                }
-                "near" => {
-                    let anchor_tok = *rest.get(2).ok_or("missing anchor after 'near'")?;
-                    let (anchor, mut pos) = if anchor_tok.eq_ignore_ascii_case("entrance") {
-                        (SearchAnchor::Entrance, 3)
-                    } else if anchor_tok.eq_ignore_ascii_case("entity") {
-                        let (sel, consumed) = parse_entity_selector(&rest[2..])?;
-                        (SearchAnchor::Entity(sel), 2 + consumed)
-                    } else {
-                        let (tx, ty) = parse_coords(anchor_tok)?;
-                        (SearchAnchor::Tile(tx, ty), 3)
-                    };
-                    let mut radius = 12i32;
-                    if rest.get(pos).map(|s| s.eq_ignore_ascii_case("radius")).unwrap_or(false) {
-                        let r_str = *rest.get(pos + 1).ok_or("missing value after 'radius'")?;
-                        radius = r_str.parse::<i32>().map_err(|_| format!("invalid radius '{r_str}'"))?;
-                        if radius < 0 {
-                            return Err(format!("radius must be non-negative, got {radius}"));
-                        }
-                        pos += 2;
-                    }
-                    (ActionKind::Place { type_spec, target: PlaceTarget::Near { anchor, radius } }, pos, true)
-                }
-                other => return Err(format!("invalid place target '{other}' (expected 'at' or 'near')")),
-            }
-        }
-        "remove" => {
-            let (selector, consumed) = parse_entity_selector(rest)?;
-            (ActionKind::Remove { selector }, consumed, true)
-        }
-        other => return Err(format!("unknown action '{other}'")),
-    };
-
-    let (expect, dialogs) = parse_options(&rest[opt_start..], require_expect)?;
-    Ok(ScriptAction { line_no, tick, raw: line.to_string(), kind, expect, dialogs })
-}
+pub(crate) use crate::sim_script_parser::{
+    ActionKind, DialogAnswer, EntitySelector, Expect, PlaceTarget, Script, ScriptAction,
+    SearchAnchor, TickDialog,
+};
 
 // ---------------------------------------------------------------------------
 // Modal dialog interception (`BFUIMgr::confirmDialog` overload 0, 0x004ff63c)
@@ -352,12 +89,58 @@ fn finish_dialogs() -> Result<Vec<DialogAnswer>, String> {
     Ok(std::mem::take(&mut state.used))
 }
 
-pub(crate) fn check_unexpected_dialog() -> Result<(), String> {
-    let mut state = dialog_state().lock().unwrap();
-    if let Some(err) = state.unexpected.take() {
-        return Err(err);
+pub(crate) fn arm_tick_dialogs(dialogs: &[&TickDialog]) {
+    let answers: Vec<DialogAnswer> = dialogs.iter().flat_map(|d| d.answers.iter().copied()).collect();
+    arm_dialogs(&answers);
+}
+
+pub(crate) fn finish_tick_dialogs(
+    tick: u32,
+    dialogs: &[&TickDialog],
+    log: &mut Vec<ActionRecord>,
+) -> Result<(), String> {
+    let res = finish_dialogs();
+    match res {
+        Ok(used) => {
+            if !dialogs.is_empty() {
+                let raw = dialogs.iter().map(|d| d.raw.as_str()).collect::<Vec<_>>().join("; ");
+                let used_str = used.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+                log.push(ActionRecord {
+                    tick,
+                    action: raw,
+                    expect: Expect::Ok,
+                    result: "ok".to_string(),
+                    cash_delta: 0.0,
+                    entity_delta: 0,
+                    tile: "-".to_string(),
+                    entity_tile: "-".to_string(),
+                    entity: "-".to_string(),
+                    dialogs: used_str,
+                });
+            }
+            Ok(())
+        }
+        Err(e) => {
+            let raw = if dialogs.is_empty() {
+                format!("{tick} <tick>")
+            } else {
+                dialogs.iter().map(|d| d.raw.as_str()).collect::<Vec<_>>().join("; ")
+            };
+            log.push(ActionRecord {
+                tick,
+                action: raw,
+                expect: Expect::Ok,
+                result: "error".to_string(),
+                cash_delta: 0.0,
+                entity_delta: 0,
+                tile: "-".to_string(),
+                entity_tile: "-".to_string(),
+                entity: "-".to_string(),
+                dialogs: format!("error:{e}"),
+            });
+            Err(format!("tick {tick}: {e}"))
+        }
     }
-    Ok(())
 }
 
 /// Called from `alert_recorder::detours::confirm_dialog`. Intercepts modal confirmation dialogs (`modal != 0`)
@@ -563,16 +346,18 @@ pub(crate) struct ActionRecord {
     pub(crate) cash_delta: f32,
     pub(crate) entity_delta: isize,
     pub(crate) tile: String,
+    pub(crate) entity_tile: String,
     pub(crate) entity: String,
     pub(crate) dialogs: String,
 }
 
 impl ActionRecord {
-    pub(crate) const HEADER: &'static str = "tick\taction\texpect\tresult\tcash_delta\tentity_delta\ttile\tentity\tdialogs";
+    pub(crate) const HEADER: &'static str =
+        "tick\taction\texpect\tresult\tcash_delta\tentity_delta\ttile\tentity_tile\tentity\tdialogs";
 
     pub(crate) fn to_tsv_line(&self) -> String {
         format!(
-            "{}\t{}\t{}\t{}\t{:.2}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{:.2}\t{}\t{}\t{}\t{}\t{}",
             self.tick,
             self.action,
             self.expect,
@@ -580,6 +365,7 @@ impl ActionRecord {
             self.cash_delta,
             self.entity_delta,
             self.tile,
+            self.entity_tile,
             self.entity,
             self.dialogs
         )
@@ -613,17 +399,17 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
     let cash_delta = cash_after - cash_before;
     let entity_delta = count_after as isize - count_before as isize;
 
-    let (result, tile, entity, exec_err) = match (outcome, dialog_res) {
+    let (result, tile, entity_tile, entity, exec_err) = match (outcome, dialog_res) {
         (Ok(ok), Ok(used)) => {
             let dialogs = if used.is_empty() {
                 "-".to_string()
             } else {
                 used.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
             };
-            (ok.result, ok.tile, ok.entity, Ok(dialogs))
+            (ok.result, ok.tile, ok.entity_tile, ok.entity, Ok(dialogs))
         }
-        (Err(e), _) => ("error".to_string(), "-".to_string(), "-".to_string(), Err(e)),
-        (Ok(ok), Err(e)) => ("error".to_string(), ok.tile, ok.entity, Err(e)),
+        (Err(e), _) => ("error".to_string(), "-".to_string(), "-".to_string(), "-".to_string(), Err(e)),
+        (Ok(ok), Err(e)) => ("error".to_string(), ok.tile, ok.entity_tile, ok.entity, Err(e)),
     };
 
     let dialogs_col = match &exec_err {
@@ -635,23 +421,21 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         tick: action.tick,
         action: action.raw.clone(),
         expect: action.expect,
-        result: result.clone(),
+        result,
         cash_delta,
         entity_delta,
         tile,
+        entity_tile,
         entity,
         dialogs: dialogs_col,
     };
     log.push(rec);
 
+    // Execution and dialog-protocol errors abort the run immediately. Unmet `expect` outcomes are recorded
+    // in `actions.tsv` without stopping the run so `sim_trace.py` still compares traces and dumps the first
+    // divergence before failing at the end.
     if let Err(e) = exec_err {
         return Err(format!("script line {} (tick {}): {e}", action.line_no, action.tick));
-    }
-    if !action.expect.matches(&result) {
-        return Err(format!(
-            "script line {} (tick {}): '{}' expected {}, got {result}",
-            action.line_no, action.tick, action.raw, action.expect
-        ));
     }
     Ok(())
 }
@@ -659,12 +443,18 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
 struct ExecOutcome {
     result: String,
     tile: String,
+    entity_tile: String,
     entity: String,
 }
 
 fn exec_cash(amount: f32) -> Result<ExecOutcome, String> {
     unsafe { SET_CASH.hooked()(amount) };
-    Ok(ExecOutcome { result: "ok".to_string(), tile: "-".to_string(), entity: "-".to_string() })
+    Ok(ExecOutcome {
+        result: "ok".to_string(),
+        tile: "-".to_string(),
+        entity_tile: "-".to_string(),
+        entity: "-".to_string(),
+    })
 }
 
 fn exec_place(type_spec: &str, target: &PlaceTarget) -> Result<ExecOutcome, String> {
@@ -689,8 +479,9 @@ fn exec_place(type_spec: &str, target: &PlaceTarget) -> Result<ExecOutcome, Stri
                 SearchAnchor::Entity(sel) => {
                     let Some((_, ent)) = resolve_entity(sel) else {
                         return Ok(ExecOutcome {
-                            result: "refused".to_string(),
+                            result: "unresolved".to_string(),
                             tile: "-".to_string(),
+                            entity_tile: "-".to_string(),
                             entity: label,
                         });
                     };
@@ -710,7 +501,12 @@ fn exec_place(type_spec: &str, target: &PlaceTarget) -> Result<ExecOutcome, Stri
 
     let first_valid_coord = candidates.iter().find_map(|&(tx, ty)| tile_to_screen(mapview, tx, ty).ok());
     let Some((_, initial_world)) = first_valid_coord else {
-        return Ok(ExecOutcome { result: "refused".to_string(), tile: "-".to_string(), entity: label });
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: label,
+        });
     };
 
     let ids_before = entity_id_set();
@@ -747,7 +543,12 @@ fn exec_place(type_spec: &str, target: &PlaceTarget) -> Result<ExecOutcome, Stri
 
     let Some((tx, ty, sx, sy)) = chosen else {
         unsafe { CANCEL_CURRENT_OPERATION.hooked()(mapview as *const u32, 0) };
-        return Ok(ExecOutcome { result: "refused".to_string(), tile: "-".to_string(), entity: label });
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: label,
+        });
     };
 
     unsafe {
@@ -759,18 +560,31 @@ fn exec_place(type_spec: &str, target: &PlaceTarget) -> Result<ExecOutcome, Stri
     let count_after = world_entity_count();
     let tile_str = format!("({tx},{ty})");
     if count_after > count_before {
-        let new_id = live_entities_sorted()
+        let new_ent = live_entities_sorted()
             .into_iter()
             .rev()
-            .find(|(id, _)| !ids_before.contains(id))
-            .map(|(id, _)| id);
-        let entity_str = match new_id {
-            Some(id) => format!("{label}#{id}"),
-            None => label,
+            .find(|(id, _)| !ids_before.contains(id));
+        let (entity_str, entity_tile) = match new_ent {
+            Some((id, ent)) => {
+                let ex = get_from_memory::<i32>(ent + 0x114) >> 6;
+                let ey = get_from_memory::<i32>(ent + 0x118) >> 6;
+                (format!("{label}#{id}"), format!("({ex},{ey})"))
+            }
+            None => (label, "-".to_string()),
         };
-        Ok(ExecOutcome { result: "ok".to_string(), tile: tile_str, entity: entity_str })
+        Ok(ExecOutcome {
+            result: "ok".to_string(),
+            tile: tile_str,
+            entity_tile,
+            entity: entity_str,
+        })
     } else {
-        Ok(ExecOutcome { result: "refused".to_string(), tile: tile_str, entity: label })
+        Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: label,
+        })
     }
 }
 
@@ -780,7 +594,12 @@ fn exec_remove(selector: &EntitySelector) -> Result<ExecOutcome, String> {
         return Err("getMapview() returned null".to_string());
     }
     let Some((id, entity)) = resolve_entity(selector) else {
-        return Ok(ExecOutcome { result: "refused".to_string(), tile: "-".to_string(), entity: "-".to_string() });
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: "-".to_string(),
+        });
     };
     let etype: u32 = get_from_memory(entity + 0x128);
     let label = if etype != 0 { type_label(etype) } else { "unknown".to_string() };
@@ -796,58 +615,10 @@ fn exec_remove(selector: &EntitySelector) -> Result<ExecOutcome, String> {
 
     let removed = !entity_exists(id);
     let result = if removed { "ok" } else { "refused" };
-    Ok(ExecOutcome { result: result.to_string(), tile: tile_str, entity: entity_str })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_stage2_script_lines() {
-        let text = "\
-            # setup\n\
-            0 cash 50000\n\
-            5 place bench near entrance radius 12 expect ok\n\
-            10 place polarbr near entity polarbr 0 radius 6 expect ok\n\
-            12 place polarbr at 0,0 expect refused\n\
-            15 remove entity bench -1 expect ok\n\
-            18 remove entity polarbr -1 dialog no expect refused\n\
-            20 remove entity polarbr -1 dialog yes expect ok\n\
-            25 remove at 10,20 type bench expect any\n\
-        ";
-        let script = Script::parse(text).expect("valid script");
-        assert_eq!(script.actions.len(), 8);
-        assert_eq!(script.actions[0].tick, 0);
-        assert_eq!(script.actions[0].kind, ActionKind::Cash(50000.0));
-        assert_eq!(script.actions[0].expect, Expect::Ok);
-        assert_eq!(
-            script.actions[1].kind,
-            ActionKind::Place {
-                type_spec: "bench".to_string(),
-                target: PlaceTarget::Near { anchor: SearchAnchor::Entrance, radius: 12 },
-            }
-        );
-        assert_eq!(
-            script.actions[2].kind,
-            ActionKind::Place {
-                type_spec: "polarbr".to_string(),
-                target: PlaceTarget::Near {
-                    anchor: SearchAnchor::Entity(EntitySelector::NthOfType { type_spec: "polarbr".to_string(), index: 0 }),
-                    radius: 6,
-                },
-            }
-        );
-        assert_eq!(script.actions[5].dialogs, vec![DialogAnswer::No]);
-        assert_eq!(script.actions[5].expect, Expect::Refused);
-        assert_eq!(script.actions[6].dialogs, vec![DialogAnswer::Yes]);
-        assert_eq!(script.actions[7].expect, Expect::Any);
-    }
-
-    #[test]
-    fn rejects_missing_expect_on_player_actions() {
-        assert!(Script::parse("5 place bench at 10,10").is_err());
-        assert!(Script::parse("5 remove entity bench 0").is_err());
-        assert!(Script::parse("0 cash 1000").is_ok());
-    }
+    Ok(ExecOutcome {
+        result: result.to_string(),
+        tile: tile_str.clone(),
+        entity_tile: tile_str,
+        entity: entity_str,
+    })
 }

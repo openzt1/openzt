@@ -28,6 +28,7 @@ from run_test_shards import GAME, ROOT, build, install, zoo_running  # noqa: E40
 
 VANILLA_OFF = "*,!resource_manager,!reimplementation_tests"
 CALL_GRAPH = ROOT / "private" / "resources" / "call_graph.tsv"
+SCRIPT_NOISE_ALLOWLIST = ROOT / "openzt" / "resources" / "test" / "sim_scripts" / "noise_sites.txt"
 
 
 def run(side, label, args, dump=None, mask=None, record=False):
@@ -35,7 +36,8 @@ def run(side, label, args, dump=None, mask=None, record=False):
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("OPENZT_")}
-    env.update(OPENZT_SIM_TRACE=str(folder), OPENZT_SIM_TICKS=str(args.ticks), OPENZT_SIM_SAVE_EVERY=str(args.save_every),
+    env.update(OPENZT_SIM_TRACE=str(folder), OPENZT_SIM_TICKS=str(args.ticks), OPENZT_SIM_DT=str(args.dt),
+               OPENZT_SIM_SAVE_EVERY=str(args.save_every),
                OPENZT_TEST_LOG=str(folder / "test.log"), OPENZT_TEST_TIMINGS=str(folder / "timings.tsv"))
     if args.zoo:
         env["OPENZT_TEST_ZOO"] = args.zoo
@@ -45,8 +47,6 @@ def run(side, label, args, dump=None, mask=None, record=False):
         env["OPENZT_TYPE_SNAPSHOT_POISON"] = "1"
     if args.real_clock:
         env["OPENZT_SIM_REAL_CLOCK"] = "1"
-    if args.spike:
-        env["OPENZT_SIM_SPIKE"] = "1"
     if args.script:
         env["OPENZT_SIM_SCRIPT"] = str(Path(args.script).resolve())
     if args.draws:
@@ -110,15 +110,67 @@ def noise_sites(a, b, tick=0):
     return sorted({c[0] for (c, d), (_, e) in zip(one, two) if d != e})
 
 
-def script_action_ticks(path):
-    """Returns sorted unique tick numbers referenced by a script file."""
-    ticks = set()
-    for raw in Path(path).read_text(encoding="utf-8").splitlines():
+def parse_script_meta(path):
+    """Parses header directives (zoo, ticks, dt, save_every) and body tick numbers from a script file."""
+    header = {}
+    ticks = []
+    seen_body = False
+    for line_no, raw in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), start=1):
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
-        ticks.add(int(line.split()[0]))
-    return sorted(ticks)
+        parts = line.split(None, 1)
+        key = parts[0].lower()
+        if key in ("zoo", "ticks", "dt", "save_every", "save-every"):
+            if seen_body:
+                sys.exit(f"{path}:{line_no}: header directive '{key}' must appear before any action lines")
+            if len(parts) < 2 or not parts[1].strip():
+                sys.exit(f"{path}:{line_no}: missing value for header directive '{key}'")
+            canon = "save_every" if key == "save-every" else key
+            if canon in header:
+                sys.exit(f"{path}:{line_no}: duplicate header directive '{canon}'")
+            val = parts[1].strip()
+            if canon == "zoo":
+                header[canon] = val
+            else:
+                try:
+                    num = int(val)
+                except ValueError:
+                    sys.exit(f"{path}:{line_no}: invalid integer for '{canon}': {val}")
+                if canon in ("dt", "save_every") and num <= 0:
+                    sys.exit(f"{path}:{line_no}: '{canon}' must be > 0, got {num}")
+                if num < 0:
+                    sys.exit(f"{path}:{line_no}: '{canon}' must be >= 0, got {num}")
+                header[canon] = num
+            continue
+        seen_body = True
+        try:
+            ticks.append((line_no, int(parts[0])))
+        except ValueError:
+            sys.exit(f"{path}:{line_no}: invalid tick '{parts[0]}'")
+    return header, ticks
+
+
+def load_script_noise_allowlist():
+    """Loads explicit script-only noise write sites from `noise_sites.txt`; each entry must carry a `# reason`."""
+    if not SCRIPT_NOISE_ALLOWLIST.exists():
+        return []
+    sites = []
+    for line_no, raw in enumerate(SCRIPT_NOISE_ALLOWLIST.read_text(encoding="utf-8").splitlines(), start=1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if "#" not in stripped:
+            sys.exit(f"{SCRIPT_NOISE_ALLOWLIST}:{line_no}: noise site must include a '# <reason>' comment")
+        addr_part, reason_part = stripped.split("#", 1)
+        addr_part = addr_part.strip()
+        if not reason_part.strip():
+            sys.exit(f"{SCRIPT_NOISE_ALLOWLIST}:{line_no}: noise site reason comment cannot be empty")
+        try:
+            sites.append(int(addr_part, 16))
+        except ValueError:
+            sys.exit(f"{SCRIPT_NOISE_ALLOWLIST}:{line_no}: invalid hex address '{addr_part}'")
+    return sorted(set(sites))
 
 
 def compare_actions(a, b):
@@ -129,9 +181,16 @@ def compare_actions(a, b):
     for side_name, rows in (("A", rows_a), ("B", rows_b)):
         for line in rows[1:]:
             cols = line.split("\t")
-            if len(cols) >= 4 and cols[2] != "any" and cols[2] != cols[3]:
-                print(f"actions.tsv ({side_name}) unmet expectation: {line}")
-                ok = False
+            if len(cols) >= 4:
+                expect, result = cols[2], cols[3]
+                matched = (
+                    result in ("ok", "refused", "unresolved")
+                    if expect == "any"
+                    else result == expect
+                )
+                if not matched:
+                    print(f"actions.tsv ({side_name}) unmet expectation: {line}")
+                    ok = False
     if rows_a == rows_b:
         print(f"actions.tsv: {max(0, len(rows_a) - 1)} actions compared, 0 differ")
         return ok
@@ -259,9 +318,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--a", choices=["vanilla", "port"], default="vanilla")
     parser.add_argument("--b", choices=["vanilla", "port"], default="vanilla")
-    parser.add_argument("--ticks", type=int, default=200)
-    parser.add_argument("--save-every", type=int, default=1)
-    parser.add_argument("--zoo")
+    parser.add_argument("--ticks", type=int, default=None, help="number of ticks to run (default: script header or 200)")
+    parser.add_argument("--dt", type=int, default=None, help="milliseconds per tick (default: script header or 55)")
+    parser.add_argument("--save-every", type=int, default=None, help="capture save every N ticks (default: script header or 1)")
+    parser.add_argument("--zoo", default=None, help="zoo save path (default: script header or default test zoo)")
     parser.add_argument("--no-poison", dest="poison", action="store_false",
                         help="do not fill fresh operator_new blocks with a fixed byte (uninitialised fields then differ per run)")
     parser.add_argument("--draws", action="store_true", help="vanilla pairs: find the first RNG draw that differs")
@@ -269,15 +329,30 @@ def main():
     parser.add_argument("--record", nargs="?", const="port", choices=["vanilla", "port"],
                         help="compare a recorded run of this side (default port) with an unrecorded one; ignores --a/--b")
     parser.add_argument("--real-clock", action="store_true")
-    parser.add_argument("--spike", action="store_true", help="run Stage 1 purchase spike between ticks")
     parser.add_argument("--script", help="run scripted player actions from this file (OPENZT_SIM_SCRIPT)")
     parser.add_argument("--dump", type=int, help="compare this tick instead of the first differing one")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args()
-    if args.script and not Path(args.script).exists():
-        parser.error(f"script file not found: {args.script}")
+    script_header = {}
+    script_ticks = []
+    if args.script:
+        if not Path(args.script).exists():
+            parser.error(f"script file not found: {args.script}")
+        script_header, script_ticks = parse_script_meta(args.script)
+    args.ticks = args.ticks if args.ticks is not None else script_header.get("ticks", 200)
+    args.dt = args.dt if args.dt is not None else script_header.get("dt", 55)
+    args.save_every = args.save_every if args.save_every is not None else script_header.get("save_every", 1)
+    if args.zoo is None:
+        args.zoo = script_header.get("zoo")
+    if args.dt <= 0:
+        parser.error(f"--dt must be > 0, got {args.dt}")
+    if args.save_every <= 0:
+        parser.error(f"--save-every must be > 0, got {args.save_every}")
+    for line_no, tick in script_ticks:
+        if tick > args.ticks:
+            sys.exit(f"{args.script}:{line_no}: action at tick {tick} is past run tick count ({args.ticks})")
     if args.record:
         if args.draws:
             parser.error("--record and --draws are separate tools")
@@ -294,40 +369,21 @@ def main():
         return compare_draws(args)
 
     starts, rows = functions()
+    allowlist_sites = load_script_noise_allowlist() if args.script else []
     masks = {}
-    if args.script:
-        action_ticks = [t for t in script_action_ticks(args.script) if t <= args.ticks]
-        learn_ticks = max(action_ticks, default=0)
-        learn_dumps = sorted({0, *action_ticks, learn_ticks})
-        learn_dump_str = ",".join(map(str, learn_dumps))
-        learn_vanilla = argparse.Namespace(**{**vars(args), "ticks": learn_ticks, "save_every": max(1, learn_ticks or 1)})
-        first, _ = run("vanilla", "vanilla_script_learn_1", learn_vanilla, dump=learn_dump_str)
-        second, _ = run("vanilla", "vanilla_script_learn_2", learn_vanilla, dump=learn_dump_str)
-        if not compare_actions(first, second):
-            sys.exit("two vanilla learn runs of the script produced different actions.tsv")
-        script_sites = sorted({site for t in learn_dumps for site in noise_sites(first, second, tick=t)})
-        for side in {args.a, args.b}:
-            if side == "vanilla":
-                sites = script_sites
-            else:
-                learn_load = argparse.Namespace(**{**vars(args), "ticks": 0})
-                p1, _ = run(side, f"{side}_load_1", learn_load, dump=0)
-                p2, _ = run(side, f"{side}_load_2", learn_load, dump=0)
-                sites = sorted(set(script_sites) | set(noise_sites(p1, p2, tick=0)))
-            masks[side] = ROOT / "target" / "sim" / f"mask_{side}.txt"
-            masks[side].write_text("".join(f"{site:#x}\n" for site in sites))
-            print(f"{side} script noise mask ({len(learn_dumps)} ticks): {len(sites)} write sites: "
-                  f"{', '.join(name_of(s, starts, rows) for s in sites)}")
-    else:
-        # Both sides load the same file, so whatever differs between two loads by one side is noise.
-        learn = argparse.Namespace(**{**vars(args), "ticks": 0})
-        for side in {args.a, args.b}:
-            first, _ = run(side, f"{side}_load_1", learn, dump=0)
-            second, _ = run(side, f"{side}_load_2", learn, dump=0)
-            sites = noise_sites(first, second)
-            masks[side] = ROOT / "target" / "sim" / f"mask_{side}.txt"
-            masks[side].write_text("".join(f"{site:#x}\n" for site in sites))
-            print(f"{side} noise mask: {len(sites)} write sites: {', '.join(name_of(s, starts, rows) for s in sites)}")
+    # Learn noise masks strictly from two tick-0 loads (no script running). Any noise site that only
+    # scripted runs show must be explicitly listed with its reason in `noise_sites.txt`.
+    learn = argparse.Namespace(**{**vars(args), "ticks": 0, "save_every": 1, "script": None})
+    for side in {args.a, args.b}:
+        first, _ = run(side, f"{side}_load_1", learn, dump=0)
+        second, _ = run(side, f"{side}_load_2", learn, dump=0)
+        load_sites = noise_sites(first, second, tick=0)
+        sites = sorted(set(load_sites) | set(allowlist_sites))
+        masks[side] = ROOT / "target" / "sim" / f"mask_{side}.txt"
+        masks[side].write_text("".join(f"{site:#x}\n" for site in sites))
+        extra = f" (+{len(allowlist_sites)} allowlisted)" if allowlist_sites else ""
+        print(f"{side} noise mask: {len(load_sites)} load write sites{extra}: "
+              f"{', '.join(name_of(s, starts, rows) for s in sites)}")
 
     record = bool(args.record)
     a, rows_a = run(args.a, f"a_{args.a}", args, mask=masks[args.a])

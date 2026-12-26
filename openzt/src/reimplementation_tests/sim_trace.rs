@@ -30,11 +30,6 @@ use openzt_detour::generated::{
     standalone::{FCLOSE, FOPEN},
     uielement::GET_SCREEN_POS,
     ztgamemgr::START,
-    ztmapview::{
-        CANCEL_CURRENT_OPERATION, HANDLE_LEFT_BUTTON_DOWN, HANDLE_LEFT_BUTTON_UP,
-        HANDLE_MOUSE_MOVE, SET_TEMP_ENTITY,
-    },
-    ztui_general::GET_MAPVIEW,
     ztworldmgr::SAVE,
 };
 use glam::i32::IVec3;
@@ -53,7 +48,6 @@ use super::{battery::detour_zoo_main::run_load_live_zoo, draw_trace, io_redirect
 use crate::{
     globals::globals,
     util::{function_at, get_from_memory, save_to_memory},
-    vanilla_string::object_bytes,
 };
 
 /// The clock the game thread sees once [`pin_clock`] has run.
@@ -286,145 +280,6 @@ pub(super) fn temp_entity_valid(mapview: u32) -> bool {
     get_from_memory::<u8>(entry + 8) != 0
 }
 
-fn find_scenery_type(target_name: &[u8]) -> Option<u32> {
-    const SCENERY_TYPE_VTABLE: u32 = 0x0063_03f4;
-    let world = globals().ztworldmgr();
-    let mut ptr = world.entity_type_array_start;
-    let mut fallback = None;
-    while ptr < world.entity_type_array_end {
-        let etype: u32 = get_from_memory(ptr);
-        ptr += 4;
-        if etype == 0 {
-            continue;
-        }
-        if get_from_memory::<u32>(etype) == SCENERY_TYPE_VTABLE {
-            let name = object_bytes(etype + 0x98);
-            if name == target_name {
-                return Some(etype);
-            }
-            if fallback.is_none() {
-                fallback = Some(etype);
-            }
-        }
-    }
-    fallback
-}
-
-/// Finds an existing non-transient animal in the zoo and returns `(entity_type, tile_x, tile_y)`.
-fn find_existing_animal_and_tile() -> Option<(u32, i32, i32)> {
-    const ANIMAL_TYPE_VTABLE: u32 = 0x0063_0268;
-    let world = globals().ztworldmgr();
-    let mut ptr = world.entity_array_start;
-    while ptr < world.entity_array_end {
-        let entity: u32 = get_from_memory(ptr);
-        ptr += 4;
-        if entity == 0 {
-            continue;
-        }
-        let etype: u32 = get_from_memory(entity + 0x128);
-        if etype == 0 || get_from_memory::<u8>(etype + 0x6d) != 0 {
-            continue;
-        }
-        if get_from_memory::<u32>(etype) == ANIMAL_TYPE_VTABLE {
-            let x: i32 = get_from_memory(entity + 0x114);
-            let y: i32 = get_from_memory(entity + 0x118);
-            return Some((etype, x >> 6, y >> 6));
-        }
-    }
-    None
-}
-
-/// Select `entity_type`, move to the first valid tile in `candidates`, click to buy, and cancel follow-up temp entity.
-fn spike_purchase(label: &str, entity_type: u32, candidates: &[(i32, i32)]) -> Result<String, String> {
-    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
-    if mapview == 0 {
-        return Err(format!("{label}: getMapview() returned null"));
-    }
-    let entity = create_entity_from_type(entity_type);
-    if entity == 0 {
-        return Err(format!("{label}: BFEntityType::create returned null"));
-    }
-    let type_name = String::from_utf8_lossy(&object_bytes(entity_type + 0x98)).into_owned();
-    let cash_before = current_cash();
-    let count_before = world_entity_count();
-
-    let first_tile = *candidates.first().ok_or_else(|| format!("{label}: no candidate tiles"))?;
-    let (_, initial_world) = tile_to_screen(mapview, first_tile.0, first_tile.1)?;
-    unsafe {
-        SET_TEMP_ENTITY.hooked()(mapview as *const u32, entity as *const u32, &initial_world, false, true, true);
-    }
-
-    let mut chosen = None;
-    for &(tx, ty) in candidates {
-        let Ok(((sx, sy), _)) = tile_to_screen(mapview, tx, ty) else {
-            continue;
-        };
-        unsafe {
-            HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 0, sx, sy);
-        }
-        if temp_entity_valid(mapview) {
-            chosen = Some((tx, ty, sx, sy));
-            break;
-        }
-    }
-    let Some((tx, ty, sx, sy)) = chosen else {
-        unsafe { CANCEL_CURRENT_OPERATION.hooked()(mapview as *const u32, 0) };
-        return Err(format!("{label} ({type_name}): no valid tile found among {} candidates", candidates.len()));
-    };
-
-    unsafe {
-        HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx, sy);
-        HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx, sy);
-        CANCEL_CURRENT_OPERATION.hooked()(mapview as *const u32, 0);
-    }
-
-    let cash_after = current_cash();
-    let count_after = world_entity_count();
-    let summary = format!(
-        "{label}\ttype={type_name}\ttile=({tx},{ty})\tscreen=({sx},{sy})\tcash={cash_before:.1}->{cash_after:.1}\tentities={count_before}->{count_after}"
-    );
-    if count_after <= count_before {
-        return Err(format!("purchase did not add an entity: {summary}"));
-    }
-    Ok(summary)
-}
-
-fn run_spike_action(tick: u32, log: &mut Vec<String>) -> Result<(), String> {
-    match tick {
-        5 => {
-            let etype = find_scenery_type(b"bench").ok_or("no scenery entity type found")?;
-            let hab_mgr = globals().zthabitatmgr();
-            let cx = hab_mgr.zoo_entrance_x as i32;
-            let cy = hab_mgr.zoo_entrance_y as i32;
-            let mut candidates = Vec::new();
-            for dy in -12..=12 {
-                for dx in -12..=12 {
-                    candidates.push((cx + dx, cy + dy));
-                }
-            }
-            let line = spike_purchase("tick5_object", etype, &candidates)?;
-            log.push(line);
-        }
-        10 => {
-            let (etype, ax, ay) = find_existing_animal_and_tile().ok_or("no existing animal found in zoo")?;
-            let mut candidates = Vec::new();
-            for r in 0i32..=6 {
-                for dy in -r..=r {
-                    for dx in -r..=r {
-                        if dx.abs() == r || dy.abs() == r {
-                            candidates.push((ax + dx, ay + dy));
-                        }
-                    }
-                }
-            }
-            let line = spike_purchase("tick10_animal", etype, &candidates)?;
-            log.push(line);
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
 /// The one LCG state vanilla's inlined `rand()` steps.
 const GAME_RNG: u32 = 0x0063_8060;
 
@@ -516,12 +371,15 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
         pin_clock()?;
         pin_calendar()?;
     }
-    let spike = std::env::var_os("OPENZT_SIM_SPIKE").is_some();
     let script = match std::env::var_os("OPENZT_SIM_SCRIPT") {
-        Some(path) => Some(sim_script::Script::load(Path::new(&path))?),
+        Some(path) => {
+            let loaded = sim_script::Script::load(Path::new(&path))?;
+            loaded.validate_max_tick(ticks)?;
+            Some(loaded)
+        }
         None => None,
     };
-    if spike || script.is_some() {
+    if script.is_some() {
         pin_input()?;
     }
     if let Some(call_graph) = std::env::var_os("OPENZT_SIM_RECORD") {
@@ -561,7 +419,6 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
 
     let io_error = |error: std::io::Error| error.to_string();
     let mut trace = fs::File::create(directory.join("trace.tsv")).map_err(io_error)?;
-    let mut spike_log: Vec<String> = Vec::new();
     let mut action_log: Vec<sim_script::ActionRecord> = Vec::new();
     if script.is_some() {
         sim_script::enable_dialog_interception();
@@ -574,8 +431,9 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
                 }
             }
             if tick > 0 {
-                if spike {
-                    run_spike_action(tick, &mut spike_log)?;
+                let tick_dialogs = script.as_ref().map(|s| s.tick_dialogs_at(tick)).unwrap_or_default();
+                if script.is_some() {
+                    sim_script::arm_tick_dialogs(&tick_dialogs);
                 }
                 VIRTUAL_MS.fetch_add(delta, Ordering::Relaxed);
                 if draws {
@@ -584,7 +442,7 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
                 run_recorder::during(tick, || step(delta));
                 draw_trace::set_tick(None);
                 if script.is_some() {
-                    sim_script::check_unexpected_dialog()?;
+                    sim_script::finish_tick_dialogs(tick, &tick_dialogs, &mut action_log)?;
                 }
             }
             if tick % save_every != 0 && tick != ticks && !dumps.contains(&tick) {
@@ -604,9 +462,6 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
         let _ = sim_script::write_actions_tsv(directory, &action_log);
     }
     loop_result?;
-    if spike {
-        fs::write(directory.join("spike.tsv"), spike_log.join("\n") + "\n").map_err(io_error)?;
-    }
     if draws {
         fs::write(directory.join("draws.tsv"), draw_trace::report()).map_err(io_error)?;
     }

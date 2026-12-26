@@ -1,0 +1,6 @@
+# Explicit allowlist of write sites that only scripted runs hit beyond the two-load masks.
+# A script run must match vanilla against vanilla using only the two-load masks plus entries
+# listed here; any other differing write site fails the run until investigated and listed.
+#
+# Format (reason comment is required and enforced by sim_trace.py):
+#   0x00123456 # ClassName::method+0xNN: why these bytes are benign non-determinism

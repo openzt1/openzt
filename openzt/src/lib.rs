@@ -426,6 +426,9 @@ mod settings;
 pub mod scripting;
 
 /// RPC server for testing OpenZT functionality
+#[cfg(any(test, feature = "reimplementation-tests"))]
+pub(crate) mod sim_script_parser;
+
 #[cfg(feature = "reimplementation-tests")]
 pub mod reimplementation_tests;
 

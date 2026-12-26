@@ -1,4 +1,9 @@
 # Stage 2 script: exercises cash, place (near/at, valid/invalid/unaffordable), remove (scenery & animal), and confirmDialog answers.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 1030
+dt 55
+save_every 10
+
 0 cash 50000
 5 place foliage near entrance radius 12 expect ok
 10 place polarbr near entity polarbr 0 radius 6 expect ok
