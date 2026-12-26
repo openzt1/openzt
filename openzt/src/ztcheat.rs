@@ -9,7 +9,7 @@ use openzt_detour::{
             ASSIGN_IF_POSITIVE, COLLOSEUM, DEALLOCATE, FLYINGOBJECT, GEORGE_W, HITCHCOCK, OPERATOR_NEW, PERMANENTFLYINGOBJECT, POO_ROCK,
             WRITE_BYTES_TO_FILE,
         },
-        ztcheat::{ENTITY_REMOVED, GUEST_ENTERS, LOAD, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
+        ztcheat::{ENTITY_REMOVED, GUEST_ENTERS, LOAD, RENAME_ENTITY, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
         ztmapview::{PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY as MAPVIEW_REMOVE_ENTITY},
     },
     FunctionDef,
@@ -22,10 +22,17 @@ use crate::{
     sound::{sndsound, Sound},
     type_setters::{class_name, for_each_entity, get_type, is_cast_class, set_available, type_id, world},
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
-    vanilla_rbtree::{rb_string_set_clear, rb_string_set_insert, walk_nodes},
+    vanilla_rbtree::{rb_string_map_find, rb_string_set_clear, rb_string_set_insert, walk_nodes},
     vanilla_string::{object_bytes, VanillaString},
     ztgamemgr::ZTGameMgr,
-    ztworldmgr::mgr::{registries_and_shows::remove_from_object_list, update_and_events::add_ambient_effect},
+    ztresearch::ZTResearchMgr,
+    ztunit::ZTUnit,
+    ztworldmgr::mgr::{
+        registries_and_shows::remove_from_object_list,
+        stores::building_map,
+        sweeps_and_placement::rubble_all_cars,
+        update_and_events::add_ambient_effect,
+    },
 };
 
 /// `generated.rs` declares only the first argument.
@@ -34,7 +41,23 @@ pub(crate) const PERMANENT_FLYING_OBJECT: FunctionDef<unsafe extern "cdecl" fn(i
 
 /// The saved names, `{head*, size}`.
 pub(crate) const NAME_SET_RVA: u32 = 0x0064_1860 - 0x40_0000;
+/// `DAT_00639040`: `std::map<std::string, CheatNameEntry>` loaded from `cheats.cfg`.
+pub(crate) const CHEAT_NAME_MAP_RVA: u32 = 0x0063_9040 - 0x40_0000;
 const GAME_MGR_RVA: u32 = 0x0063_8048 - 0x40_0000;
+const SCENARIO_MGR_RVA: u32 = 0x0063_8ff8 - 0x40_0000;
+const RESEARCH_MGR_RVA: u32 = 0x0063_9010 - 0x40_0000;
+/// `GLOBAL_ZTApp` handler pointer (`0x00638154`, lazily initialized to `0x00441880`) and loading flag (`0x00638589`).
+const APP_HANDLER_RVA: u32 = 0x0063_8154 - 0x40_0000;
+const APP_HANDLER_DEFAULT: u32 = 0x0044_1880;
+pub(crate) const LOADING_FLAG_RVA: u32 = 0x0063_8589 - 0x40_0000;
+/// Cheat flags set by `ZTCheat::renameEntity`.
+pub(crate) const EGGMAN_FLAG_RVA: u32 = 0x0063_cfa1 - 0x40_0000;
+pub(crate) const ROSALIE_FLAG_RVA: u32 = 0x0065_4ad8 - 0x40_0000;
+pub(crate) const DEER_FLAG_RVA: u32 = 0x0065_4ad9 - 0x40_0000;
+pub(crate) const DOLITTLE_FLAG_RVA: u32 = 0x0063_c2e3 - 0x40_0000;
+pub(crate) const SCHOLL_FLAG_RVA: u32 = 0x0063_c2e4 - 0x40_0000;
+pub(crate) const KEEPER_FLAG_RVA: u32 = 0x0063_92c1 - 0x40_0000;
+pub(crate) const FRANKENSTEIN_FLAG_RVA: u32 = 0x0064_e83a - 0x40_0000;
 /// Bytes `startOfGame` clears.
 pub(crate) const START_FLAG_RVAS: [u32; 3] = [0x0063_e256 - 0x40_0000, 0x0064_1ad0 - 0x40_0000, 0x0063_e25c - 0x40_0000];
 /// Set once the Halloween ambient object has been added.
@@ -47,6 +70,11 @@ pub(crate) const CHEAT_SOUND_RVAS: [(u32, u32); 2] =
     [(0x0063_8fac - 0x40_0000, 0x0063_e414 - 0x40_0000), (0x0063_8fa8 - 0x40_0000, 0x0063_e410 - 0x40_0000)];
 
 const GUEST_TAG_RVA: u32 = 0x0063_8700 - 0x40_0000;
+const GUIDE_TAG_RVA: u32 = 0x0063_8770 - 0x40_0000;
+const MAINT_TAG_RVA: u32 = 0x0063_8780 - 0x40_0000;
+const KEEPER_TAG_RVA: u32 = 0x0063_8760 - 0x40_0000;
+const ANIMAL_TAG_RVA: u32 = 0x0063_8690 - 0x40_0000;
+const UNIT_TAG_RVA: u32 = 0x0063_86b0 - 0x40_0000;
 const FENCE_TAG_RVA: u32 = 0x0063_8660 - 0x40_0000;
 const BUILDING_TAG_RVA: u32 = 0x0063_8680 - 0x40_0000;
 const SCENERY_TAG_RVA: u32 = 0x0063_8670 - 0x40_0000;
@@ -55,7 +83,25 @@ const AMBIENT_TAG_RVA: u32 = 0x0063_8740 - 0x40_0000;
 pub(crate) const GEORGE_W_DELETING_FLAG_RVA: u32 = 0x0063_b954 - 0x40_0000;
 const SCENERY_IS_FOLIAGE: u32 = 0x12a;
 const ENTITY_UPDATE_SLOT: u32 = 0x28;
+const ENTITY_VTABLE_RESET_SLOT: u32 = 0x38;
+const SCENERY_RUBBLE_SLOT: u32 = 0x124;
+const UNIT_STOP_EVERYTHING_SLOT: u32 = 0x198;
+const UNIT_SET_SPEED_SLOT: u32 = 0x1c0;
+const ANIMAL_GET_HABITAT_SLOT: u32 = 0x24c;
+const WORLD_FIND_TYPES_SLOT: u32 = 0x14;
+const GUEST_ZETA_FLAG_A: u32 = 0x320;
+const GUEST_ZETA_FLAG_B: u32 = 0x324;
+const GUEST_SCARED_FLAG: u32 = 0x336;
 const GUEST_HITCHCOCK_FLAG: u32 = 0x33b;
+const GUEST_CHEAT_BITS: u32 = 0x340;
+const UNIT_SPEED: u32 = 0x1f8;
+const FENCE_STRENGTH: u32 = 0x160;
+const FENCE_BROKEN: u32 = 0x164;
+const FENCE_TYPE_MAX_STRENGTH: u32 = 0x170;
+const BUILDING_TYPE_RUBBLABLE: u32 = 0x59;
+const ENTITY_TYPE_FAMILY_ID: u32 = 0x54;
+const ANIMAL_TYPE_GRIZZLY_FIELD: u32 = 0x3b4;
+const TYPE_SUB_NAME: u32 = 0xa4;
 const HITCHCOCK_BIRD_IDS: [i32; 2] = [0x13bc, 0x13bd];
 const HITCHCOCK_WAVE_COUNT: usize = 15;
 
@@ -404,6 +450,308 @@ pub(crate) fn hitchcock() {
     }
 }
 
+/// `researchCat` (`0x00607001`): completes every program in every research category matching `category_id`.
+fn research_cat(category_id: i32) {
+    let mgr_ptr: u32 = get_from_memory(base() + RESEARCH_MGR_RVA);
+    if mgr_ptr == 0 {
+        return;
+    }
+    let mgr = unsafe { ref_from_memory::<ZTResearchMgr>(mgr_ptr as *const u32) };
+    for branch in mgr.branches() {
+        for category in branch.categories() {
+            if category.id == category_id {
+                for program in category.programs() {
+                    program.on_completion();
+                }
+            }
+        }
+    }
+}
+
+/// `fixAllFences` (`0x006070ef`): restores every broken fence, and every intact fence whose strength is at or below
+/// its type's max strength (`+0x170`), via `ZTFence::setHealthy`.
+fn fix_all_fences() {
+    for_each_entity(|entity| {
+        let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+        if !is_cast_class(entity_type, FENCE_TAG_RVA) {
+            return;
+        }
+        let broken = get_from_memory::<u8>(entity + FENCE_BROKEN) != 0;
+        if !broken {
+            let strength: i32 = get_from_memory(entity + FENCE_STRENGTH);
+            let max_strength: i32 = get_from_memory(entity_type + FENCE_TYPE_MAX_STRENGTH);
+            if strength > max_strength {
+                return;
+            }
+        }
+        unsafe { crate::ztfence::set_healthy(entity) };
+    });
+}
+
+/// `zetaPsi` (`0x00607434`): turns every adult/unflagged guest (`+0x320 == 0 && +0x324 == 0`) yellow-shirted,
+/// and if not currently in a building-use goal, stops their current action, sets `+0x336`, and calls vtable `+0x38`.
+fn zeta_psi() {
+    for_each_entity(|entity| {
+        let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+        if !is_cast_class(entity_type, GUEST_TAG_RVA)
+            || get_from_memory::<u32>(entity + GUEST_ZETA_FLAG_A) != 0
+            || get_from_memory::<u32>(entity + GUEST_ZETA_FLAG_B) != 0
+        {
+            return;
+        }
+        if colour_count(entity) > 0 {
+            set_colour(entity, 0, 5);
+        }
+        if colour_count(entity) > 1 {
+            set_colour(entity, 1, 6);
+        }
+        if !ZTUnit(entity).has_building_use_goal() {
+            let stop = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32, u32)>(entity, UNIT_STOP_EVERYTHING_SLOT) };
+            unsafe { stop(entity, 1, 0, 1) };
+            save_to_memory(entity + GUEST_SCARED_FLAG, 1u8);
+            let reset = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(entity, ENTITY_VTABLE_RESET_SLOT) };
+            unsafe { reset(entity) };
+        }
+    });
+}
+
+/// `deerBear` (`0x006075ea`): updates grizzly animal types' `+0x3b4` field to `0x1f5` when type `0x1398` exists,
+/// and sets `+0x30 = 1` on the habitat/object returned by vtable `+0x24c` for every `0x1398` animal with `+0x2c == 0`.
+fn deer_bear() {
+    let world = world();
+    if get_type(world, 0x1398) != 0 {
+        let animals = VanillaString::from_bytes(b"animals");
+        let grizzly = VanillaString::from_bytes(b"grizzly");
+        let mut types_vec = [0u32; 3];
+        let find_types = unsafe {
+            virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32, u32, u32)>(world, WORLD_FIND_TYPES_SLOT)
+        };
+        unsafe {
+            find_types(world, types_vec.as_mut_ptr() as u32, animals.as_ptr() as u32, grizzly.as_ptr() as u32, 0);
+        }
+        let mut cursor = types_vec[0];
+        while cursor != types_vec[1] {
+            let entity_type: u32 = get_from_memory(cursor);
+            if entity_type != 0 && is_cast_class(entity_type, ANIMAL_TAG_RVA) {
+                save_to_memory(entity_type + ANIMAL_TYPE_GRIZZLY_FIELD, 0x1f5u32);
+            }
+            cursor = cursor.wrapping_add(4);
+        }
+        crate::std_vectors::free_buffer(types_vec.as_ptr() as u32, 4);
+    }
+    for_each_entity(|entity| {
+        let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+        if is_cast_class(entity_type, ANIMAL_TAG_RVA) && type_id(entity_type) == 0x1398 {
+            let get_habitat = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(entity, ANIMAL_GET_HABITAT_SLOT) };
+            let habitat = unsafe { get_habitat(entity) };
+            if habitat != 0 && get_from_memory::<u8>(habitat + 0x2c) == 0 {
+                save_to_memory(habitat + 0x30, 1u8);
+            }
+        }
+    });
+}
+
+/// `killDinos` (`0x00607757`): removes every dinosaur animal (`family_id == 1`) via `ZTMapView::prepareToDeleteEntity`
+/// + `ZTMapView::removeEntity(entity, true)` while `DAT_0063b954` is set.
+fn kill_dinos() {
+    let mut dinos = Vec::new();
+    for_each_entity(|entity| {
+        let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+        if entity_type != 0 && is_cast_class(entity_type, ANIMAL_TAG_RVA) && get_from_memory::<u8>(entity_type + ENTITY_TYPE_FAMILY_ID) == 1 {
+            dinos.push(entity);
+        }
+    });
+    save_to_memory(base() + GEORGE_W_DELETING_FLAG_RVA, 1u8);
+    let mapview = crate::bfuimgr::map_view() as *const u32;
+    for entity in dinos {
+        unsafe { PREPARE_TO_DELETE_ENTITY.original()(mapview, entity as *const u32) };
+        unsafe { MAPVIEW_REMOVE_ENTITY.original()(mapview, entity as *const i32, 1) };
+    }
+    save_to_memory(base() + GEORGE_W_DELETING_FLAG_RVA, 0u8);
+}
+
+/// `ZTWorldMgr::rubbleAllBuildings` (`0x0060d694`): collects every distinct building from the building map in
+/// ascending pointer order and calls its `rubble` virtual (`+0x124`) when its type's `+0x59` byte is non-zero.
+fn rubble_all_buildings() {
+    for building in building_map::all_unique_buildings_sorted() {
+        let entity_type: u32 = get_from_memory(building + ENTITY_TYPE);
+        if get_from_memory::<u8>(entity_type + BUILDING_TYPE_RUBBLABLE) != 0 {
+            let rubble = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32)>(building, SCENERY_RUBBLE_SLOT) };
+            unsafe { rubble(building) };
+        }
+    }
+}
+
+/// `ZTGameMgr::addDonation_0x6089e8` (`0x006089e8`): records a donation and adds the same cash to `ZTGameMgr`.
+fn add_donation(game_mgr_ptr: u32, amount: f32) {
+    let zoo_status = unsafe { ref_from_memory::<crate::zoostatus::ZooStatus>((game_mgr_ptr + 0x10) as *const u32) };
+    let game_mgr = unsafe { ref_from_memory::<ZTGameMgr>(game_mgr_ptr as *const u32) };
+    zoo_status.increase_donations(amount);
+    game_mgr.add_cash(amount);
+}
+
+fn set_guest_cheat_bit(entity: u32, bit: u8) {
+    let bits: u8 = get_from_memory(entity + GUEST_CHEAT_BITS);
+    save_to_memory(entity + GUEST_CHEAT_BITS, bits | bit);
+}
+
+/// `ZTCheat::renameEntity` (`0x0044940b`): runs any hardcoded entity-rename cheat matching `entity` and `new_name`,
+/// then (when not loading) checks the `cheats.cfg` name map (`DAT_00639040`) and applies its donation, colour
+/// replacements, research completions, and one-time name-set registration (`DAT_00641860`).
+pub(crate) fn rename_entity(entity: u32, _old_name: u32, new_name: u32) {
+    let name = object_bytes(new_name);
+    if entity != 0 {
+        let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+        if is_cast_class(entity_type, GUEST_TAG_RVA) {
+            match name.as_slice() {
+                b"Alfred H" => hitchcock(),
+                b"Russell C" => colloseum(),
+                b"Mr. Pink" => {
+                    set_all_guest_colors(8, 0, 0);
+                    set_all_building_colors(0x15, 0x10);
+                }
+                b"Mr. Orange" => {
+                    set_all_guest_colors(10, 1, 0);
+                    set_all_building_colors(7, 0xb);
+                }
+                b"Mr. Brown" => {
+                    set_all_guest_colors(0xe, 5, 0);
+                    set_all_building_colors(0xe, 0x13);
+                }
+                b"Mr. White" => {
+                    set_all_guest_colors(0, 6, 1);
+                    set_all_building_colors(0x17, 4);
+                }
+                b"Mr. Blue" => {
+                    set_all_guest_colors(0xf, 0, 3);
+                    set_all_building_colors(0, 0x16);
+                }
+                b"Mr. Blonde" => {
+                    set_all_guest_colors(9, 1, 4);
+                    set_all_building_colors(0xf, 0xc);
+                }
+                b"Steve Serafino" => research_cat(0x5aa1),
+                b"Charlie Peterson" => research_cat(0x5aa2),
+                b"John Wheeler" => research_cat(0x5aa3),
+                b"Andrew Binder" => research_cat(0x5aa4),
+                b"Hank Howie" => research_cat(0x5aa5),
+                b"Adam Levesque" => research_cat(0x5aa6),
+                b"Lou Catanzaro" => research_cat(0x5aa7),
+                b"Zeta Psi" => zeta_psi(),
+                b"Akiyama" => {
+                    let scenario_mgr: u32 = get_from_memory(base() + SCENARIO_MGR_RVA);
+                    unsafe { crate::ztscenario::manager::unlock_all_scenarios(scenario_mgr) };
+                }
+                b"Eggman" => save_to_memory(base() + EGGMAN_FLAG_RVA, 1u8),
+                b"Dinoman" => research_cat(0x5aad),
+                b"Ron Propst" => research_cat(0x5aae),
+                b"Marwan Jubran" => unsafe { rubble_all_cars(world()) },
+                b"Stinky" => set_guest_cheat_bit(entity, 0x02),
+                b"rpro" if object_bytes(entity_type + TYPE_NAME).first() == Some(&b'm') => set_guest_cheat_bit(entity, 0x04),
+                b"Boogyman" if object_bytes(entity_type + TYPE_NAME).first() == Some(&b'm') => set_guest_cheat_bit(entity, 0x08),
+                b"Yellowman" if object_bytes(entity_type + TYPE_NAME).first() == Some(&b'm') => {
+                    set_guest_cheat_bit(entity, 0x10);
+                    if colour_count(entity) > 0 {
+                        set_colour(entity, 0, 9);
+                    }
+                }
+                b"Redman" if object_bytes(entity_type + TYPE_NAME).first() == Some(&b'm') => {
+                    set_guest_cheat_bit(entity, 0x20);
+                    if colour_count(entity) > 0 {
+                        set_colour(entity, 0, 1);
+                    }
+                }
+                _ => {}
+            }
+        } else if is_cast_class(entity_type, GUIDE_TAG_RVA) {
+            if name.as_slice() == b"Rosalie" && object_bytes(entity_type + TYPE_SUB_NAME).as_slice() == b"f" {
+                save_to_memory(base() + ROSALIE_FLAG_RVA, 1u8);
+            }
+        } else if is_cast_class(entity_type, MAINT_TAG_RVA) {
+            if object_bytes(entity_type + TYPE_SUB_NAME).as_slice() == b"m" {
+                match name.as_slice() {
+                    b"George W" => george_w(),
+                    b"Bob V" => fix_all_fences(),
+                    b"The Rock" => rubble_all_buildings(),
+                    _ => {}
+                }
+            }
+        } else if is_cast_class(entity_type, KEEPER_TAG_RVA) {
+            let sub_name = object_bytes(entity_type + TYPE_SUB_NAME);
+            if name.as_slice() == b"Dr. Dolittle" && sub_name.as_slice() == b"m" {
+                save_to_memory(base() + DOLITTLE_FLAG_RVA, 1u8);
+            } else if type_id(entity_type) == 0x254f && name.as_slice() == b"Dr. Scholl" {
+                if is_cast_class(entity_type, UNIT_TAG_RVA) {
+                    save_to_memory(base() + SCHOLL_FLAG_RVA, 1u8);
+                    let speed: u32 = get_from_memory(entity + UNIT_SPEED);
+                    let set_speed = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(entity, UNIT_SET_SPEED_SLOT) };
+                    unsafe { set_speed(entity, speed.wrapping_shl(1)) };
+                }
+            } else if (sub_name.as_slice() == b"f" && name.as_slice() == b"Susan Kittleson")
+                || (sub_name.as_slice() == b"m" && name.as_slice() == b"Chuck Frizelle")
+            {
+                save_to_memory(base() + KEEPER_FLAG_RVA, 1u8);
+            } else if type_id(entity_type) == 0x254f && name.as_slice() == b"Dr. Frankenstein" {
+                save_to_memory(base() + FRANKENSTEIN_FLAG_RVA, 1u8);
+            }
+        } else if is_cast_class(entity_type, ANIMAL_TAG_RVA) {
+            if type_id(entity_type) == 0x1398 && name.as_slice() == b"Deer" {
+                save_to_memory(base() + DEER_FLAG_RVA, 1u8);
+                deer_bear();
+            } else if type_id(entity_type) == 0x14b4 && name.as_slice() == b"Comet" {
+                kill_dinos();
+            }
+        }
+    }
+
+    if get_from_memory::<u32>(base() + APP_HANDLER_RVA) == 0 {
+        save_to_memory(base() + APP_HANDLER_RVA, APP_HANDLER_DEFAULT);
+    }
+    if get_from_memory::<u8>(base() + LOADING_FLAG_RVA) != 0 {
+        return;
+    }
+
+    let Some(node) = rb_string_map_find(base() + CHEAT_NAME_MAP_RVA, &name) else {
+        return;
+    };
+    let name_set = base() + NAME_SET_RVA;
+    if get_from_memory::<u8>(node + 0x50) != 0 && rb_string_map_find(name_set, &name).is_some() {
+        return;
+    }
+
+    // Vanilla gates both the `type_name` and `sub_type_name` checks on `entry.type_name` being non-empty.
+    let entry_type_name = object_bytes(node + 0x1c);
+    if !entry_type_name.is_empty() {
+        let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
+        if entry_type_name != object_bytes(entity_type + TYPE_NAME)
+            || object_bytes(node + 0x28) != object_bytes(entity_type + TYPE_SUB_NAME)
+        {
+            return;
+        }
+    }
+
+    let donation: i32 = get_from_memory(node + 0x34);
+    add_donation(get_from_memory(base() + GAME_MGR_RVA), donation as f32);
+    assign_if_positive(entity, 0, get_from_memory::<u32>(node + 0x38) as u8);
+    assign_if_positive(entity, 1, get_from_memory::<u32>(node + 0x3c) as u8);
+    assign_if_positive(entity, 2, get_from_memory::<u32>(node + 0x40) as u8);
+
+    let research_mgr_ptr: u32 = get_from_memory(base() + RESEARCH_MGR_RVA);
+    if research_mgr_ptr != 0 {
+        let research_mgr = unsafe { ref_from_memory::<ZTResearchMgr>(research_mgr_ptr as *const u32) };
+        let mut cursor: u32 = get_from_memory(node + 0x44);
+        let end: u32 = get_from_memory(node + 0x48);
+        while cursor != end {
+            let program_id: i32 = get_from_memory(cursor);
+            if let Some(program) = research_mgr.get_program(program_id) {
+                program.on_completion();
+            }
+            cursor = cursor.wrapping_add(4);
+        }
+    }
+    rb_string_set_insert(name_set, &name);
+}
+
 /// `ZTCheat::startOfGame` (`0x00591426`): locks the reward types again, and dresses the zoo up on Halloween.
 pub(crate) fn start_of_game() {
     for rva in START_FLAG_RVAS {
@@ -540,6 +888,11 @@ mod detours {
         u32::from(load(file, version))
     }
 
+    #[detour(RENAME_ENTITY)]
+    unsafe extern "cdecl" fn rename_entity_detour(entity: *const i32, old_name: u32, new_name: *const u8) {
+        rename_entity(entity as u32, old_name, new_name as u32);
+    }
+
     #[detour(RENAME_EXHIBIT)]
     unsafe extern "cdecl" fn rename_exhibit_detour(_habitat: u32, _old_name: u32, new_name: *const i8) {
         rename_exhibit(new_name as u32);
@@ -585,8 +938,9 @@ pub fn init() {
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
     pub(crate) use super::{
-        BLUE_FANG_FLAG_RVA, BONUS_ASKED_RVA, BONUS_GIVEN_RVA, CHEAT_SOUND_RVAS, HALLOWEEN_OBJECT_RVA, HALLOWEEN_REWARD_GIVEN_RVA, HOLIDAY_REWARDS,
-        MICROSOFT_FLAG_RVA, NAME_SET_RVA, START_FLAG_RVAS, WONDERLAND_FLAG_RVA,
+        BLUE_FANG_FLAG_RVA, BONUS_ASKED_RVA, BONUS_GIVEN_RVA, CHEAT_NAME_MAP_RVA, CHEAT_SOUND_RVAS, DEER_FLAG_RVA, DOLITTLE_FLAG_RVA,
+        EGGMAN_FLAG_RVA, FRANKENSTEIN_FLAG_RVA, HALLOWEEN_OBJECT_RVA, HALLOWEEN_REWARD_GIVEN_RVA, HOLIDAY_REWARDS, KEEPER_FLAG_RVA,
+        LOADING_FLAG_RVA, MICROSOFT_FLAG_RVA, NAME_SET_RVA, ROSALIE_FLAG_RVA, SCHOLL_FLAG_RVA, START_FLAG_RVAS, WONDERLAND_FLAG_RVA,
     };
 
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {

@@ -147,6 +147,17 @@ pub fn get_list(need: &[u8]) -> Vec<u32> {
     store().get(need).cloned().unwrap_or_default()
 }
 
+/// Returns every distinct `ZTBuilding*` across all need lists in ascending pointer order,
+/// matching the `std::set<ZTBuilding*>` collection built by `ZTWorldMgr::rubbleAllBuildings`
+/// (`0x0060d694`). Releases the lock before returning so callers can invoke virtuals safely.
+pub fn all_unique_buildings_sorted() -> Vec<u32> {
+    if vanilla_backend() {
+        return vanilla::all_unique_buildings_sorted();
+    }
+    let set: std::collections::BTreeSet<u32> = store().values().flatten().copied().collect();
+    set.into_iter().collect()
+}
+
 /// Returns a copy of the active backend's building map (`need -> buildings` in insertion order).
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) fn snapshot() -> BTreeMap<Vec<u8>, Vec<u32>> {
@@ -347,6 +358,10 @@ mod vanilla {
         }
         out
     }
+    pub(super) fn all_unique_buildings_sorted() -> Vec<u32> {
+        let set: std::collections::BTreeSet<u32> = snapshot().values().flatten().copied().collect();
+        set.into_iter().collect()
+    }
 }
 
 #[cfg(not(feature = "reimplementation-tests"))]
@@ -367,6 +382,9 @@ mod vanilla {
         unreachable!("the vanilla building_map backend is test-only")
     }
     pub(super) fn get_list(_need: &[u8]) -> Vec<u32> {
+        unreachable!("the vanilla building_map backend is test-only")
+    }
+    pub(super) fn all_unique_buildings_sorted() -> Vec<u32> {
         unreachable!("the vanilla building_map backend is test-only")
     }
 }

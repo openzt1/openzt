@@ -32,7 +32,6 @@ use openzt_detour::{
         bfapp::LOAD_STRING,
         bfentitytype::{FIND_ANIM as TYPE_FIND_ANIM, GET_BASE_ANIM},
         standalone::{LISTABLE_OBJECT, OPERATOR_DELETE},
-        ztcheat::RENAME_ENTITY,
         ztrubble::{PLAY_EXPLOSION_ANIMATION, PLAY_EXPLOSION_SOUND},
         ztfood::CHANGED_FOOD_VALUE,
         zthabitat::GET_NUM_ANIMALS_0,
@@ -281,10 +280,8 @@ pub(crate) unsafe fn morph(this: u32, new_type: u32, replace: bool) {
 
 /// `ZTScenery::setName` (`0x449515`): lets the cheat code rename the entity (it records the old name), then sets it.
 pub(crate) unsafe fn set_name(this: u32, name: u32) {
-    unsafe {
-        RENAME_ENTITY.original()(this as *const i32, this + NAME, name as *const u8);
-        entity_set_name(this, name);
-    }
+    crate::ztcheat::rename_entity(this, this + NAME, name);
+    unsafe { entity_set_name(this, name) };
 }
 
 /// `ZTScenery::createName` (`0x427340`, a jump to `BFEntity::createName`).

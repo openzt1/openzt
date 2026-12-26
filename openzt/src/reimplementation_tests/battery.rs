@@ -676,6 +676,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTCHEAT_CHEATS_LIVE", run: tests::ztcheat::run_ztcheat_cheats_live_test },
             RegisteredTest { name: "ZTCHEAT_STAGE14_LIVE", run: tests::ztcheat::run_ztcheat_stage14_live_test },
             RegisteredTest { name: "ZTCHEAT_ASSIGN_IF_POSITIVE_LIVE", run: tests::ztcheat::run_ztcheat_assign_if_positive_live_test },
+            RegisteredTest { name: "ZTCHEAT_RENAME_ENTITY_LIVE", run: tests::ztcheat::run_ztcheat_rename_entity_live_test },
             RegisteredTest { name: "ZTSHOWINFO_COPY_CONSTRUCTOR_LIVE", run: tests::constructors_loaders::run_ztshowinfo_copy_constructor_live_test },
             RegisteredTest { name: "ENTITY_CONSTRUCTORS_LIVE", run: tests::constructors_loaders::run_entity_constructors_live_test },
             RegisteredTest { name: "BFENTITYTYPE_CHECK_TYPE_LIVE", run: tests::constructors_loaders::run_bfentitytype_check_type_live_test },

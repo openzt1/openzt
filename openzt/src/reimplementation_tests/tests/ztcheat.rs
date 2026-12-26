@@ -18,7 +18,7 @@ use openzt_detour::{
             ASSIGN_IF_POSITIVE, COLLOSEUM, GEORGE_W, HITCHCOCK, POO_ROCK, SET_AVAIL, SET_EFFECT_DISCOUNT, SET_ENTITY_CHARACTERISTIC,
             SET_FAMILY_CHARACTERISTIC, SET_FOOD_CHARACTERISTIC, SET_GENUS_CHARACTERISTIC, SET_TRICK_AVAILABLE,
         },
-        ztcheat::{ENTITY_REMOVED, LOAD, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
+        ztcheat::{ENTITY_REMOVED, LOAD, RENAME_ENTITY, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
     },
     FunctionDef,
 };
@@ -35,7 +35,7 @@ use crate::{
     vanilla_rbtree::{rb_string_set_clear, rb_string_set_insert, rb_validate, walk_nodes, STRING_SET_NODE_SIZE},
     vanilla_string::{object_bytes, VanillaString},
     ztcheat::{self, live_support, PERMANENT_FLYING_OBJECT},
-    ztworldmgr::mgr::stores::object_lists,
+    ztworldmgr::mgr::stores::{building_map, object_lists},
 };
 
 const MAX_FAILURES: usize = 20;
@@ -1050,4 +1050,433 @@ pub(crate) fn run_ztcheat_assign_if_positive_live_test(failure_log: &mut Option<
         }
     }
     finish_test("ZTCHEAT_ASSIGN_IF_POSITIVE_LIVE", failures, failure_log)
+}
+
+/// `ZTCHEAT_RENAME_ENTITY_LIVE`: compares `ZTCheat::renameEntity` (`0x0044940b`) across `.vanilla()`,
+/// `ztcheat::rename_entity` and `.hooked()` over guest, guide, maint (`Bob V`, `The Rock`), keeper (`Dr. Dolittle`,
+/// `Dr. Scholl`, `Susan Kittleson`, `Chuck Frizelle`, `Dr. Frankenstein`), animal (`Deer`, `Comet`), null-entity,
+/// and `DAT_00639040` cheat-name table paths, restoring all live game state afterwards.
+pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::collections::BTreeMap;
+
+    use crate::detour_toggles;
+
+    const STOP_SLOT: usize = 0x198 / 4;
+    const RESET_SLOT: usize = 0x38 / 4;
+    const VALIDATE_POS_SLOT: usize = 0x84 / 4;
+    const SET_SPEED_SLOT: usize = 0x1c0 / 4;
+    const RUBBLE_SLOT: usize = 0x124 / 4;
+    const GET_HABITAT_SLOT: usize = 0x24c / 4;
+
+    static RENAME_CALLS: Mutex<Vec<(u32, u32, u32, u32, u32)>> = Mutex::new(Vec::new());
+    static HABITAT_RET: Mutex<u32> = Mutex::new(0);
+
+    unsafe extern "thiscall" fn rec_stop(this: u32, a: u32, b: u32, c: u32) {
+        RENAME_CALLS.lock().unwrap().push((0x198, this, a, b, c));
+    }
+    unsafe extern "thiscall" fn rec_reset(this: u32) {
+        RENAME_CALLS.lock().unwrap().push((0x38, this, 0, 0, 0));
+    }
+    unsafe extern "thiscall" fn rec_validate_pos(this: u32, flag: u32) -> u32 {
+        RENAME_CALLS.lock().unwrap().push((0x84, this, flag & 0xff, 0, 0));
+        1
+    }
+    unsafe extern "thiscall" fn rec_set_speed(this: u32, speed: u32) {
+        RENAME_CALLS.lock().unwrap().push((0x1c0, this, speed, 0, 0));
+    }
+    unsafe extern "thiscall" fn rec_rubble(this: u32) {
+        RENAME_CALLS.lock().unwrap().push((0x124, this, 0, 0, 0));
+    }
+    unsafe extern "thiscall" fn rec_get_habitat(this: u32) -> u32 {
+        let ret = *HABITAT_RET.lock().unwrap();
+        RENAME_CALLS.lock().unwrap().push((0x24c, this, ret, 0, 0));
+        ret
+    }
+
+    let call_rename = |pole: Pole, entity: u32, name: &[u8]| {
+        let s = VanillaString::from_bytes(name);
+        let ptr = s.as_ptr() as *const u8;
+        match pole {
+            Pole::Vanilla => detour_toggles::with_disabled(
+                |module, _| {
+                    module.contains("ztcheat")
+                        || module.contains("ztfence")
+                        || module.contains("ztunit")
+                        || module.contains("zoostatus")
+                        || module.contains("ztgame")
+                        || module.contains("std_trees")
+                        || module.contains("std_vectors")
+                        || module.contains("std_containers")
+                        || module.contains("ztresearch")
+                },
+                || unsafe { RENAME_ENTITY.vanilla()(entity as *const i32, 0, ptr) },
+            ),
+            Pole::Port => ztcheat::rename_entity(entity, 0, ptr as u32),
+            Pole::Hooked => unsafe { RENAME_ENTITY.hooked()(entity as *const i32, 0, ptr) },
+        }
+    };
+
+    let test_name = "ZTCHEAT_RENAME_ENTITY_LIVE";
+    let mut failures = Vec::new();
+    let types = LiveTypes::capture();
+    let scratch_names = ScratchNames::new();
+
+    // Save/restore all cheat flags touched by renameEntity.
+    let flag_rvas = [
+        live_support::EGGMAN_FLAG_RVA,
+        live_support::ROSALIE_FLAG_RVA,
+        live_support::DEER_FLAG_RVA,
+        live_support::DOLITTLE_FLAG_RVA,
+        live_support::SCHOLL_FLAG_RVA,
+        live_support::KEEPER_FLAG_RVA,
+        live_support::FRANKENSTEIN_FLAG_RVA,
+        live_support::LOADING_FLAG_RVA,
+        ztcheat::GEORGE_W_DELETING_FLAG_RVA,
+    ];
+    let saved_flags: Vec<u8> = flag_rvas.iter().map(|&rva| byte(base() + rva)).collect();
+    let reset_flags = || {
+        for &rva in &flag_rvas {
+            save_to_memory(base() + rva, 0u8);
+        }
+    };
+    let read_flags = || -> Vec<u8> { flag_rvas.iter().map(|&rva| byte(base() + rva)).collect() };
+
+    let mut coverage = 0usize;
+
+    // 1. Null entity: no crash, identical flags.
+    compare_poles(&mut failures, "renameEntity(null, Nobody)", |pole| {
+        reset_flags();
+        call_rename(pole, 0, b"Nobody");
+        read_flags()
+    });
+
+    // 2. Guest cheats: Eggman, Stinky, rpro, Boogyman, Yellowman, Redman, Mr. Pink..Blonde, Zeta Psi.
+    let male_guest_type = types
+        .of_class("ZTGuestType")
+        .find(|&t| object_bytes(t + 0x98).first() == Some(&b'm'));
+    let non_male_guest_type = types
+        .of_class("ZTGuestType")
+        .find(|&t| object_bytes(t + 0x98).first() != Some(&b'm'));
+    if let (Some(m_guest), Some(f_guest)) = (male_guest_type, non_male_guest_type) {
+        let mut guest_vt = [0u32; STOP_SLOT + 1];
+        guest_vt[RESET_SLOT] = rec_reset as *const () as u32;
+        guest_vt[STOP_SLOT] = rec_stop as *const () as u32;
+
+        let mut g_male = FakeObject::<class::ZtGuest>::new();
+        let mut g_female = FakeObject::<class::ZtGuest>::new();
+        let mut g_busy = FakeObject::<class::ZtGuest>::new();
+        let mut g_flagged = FakeObject::<class::ZtGuest>::new();
+        let mut c_bufs = [[0x55u8; 4]; 4];
+        for (idx, (g, ty)) in [(&mut g_male, m_guest), (&mut g_female, f_guest), (&mut g_busy, m_guest), (&mut g_flagged, m_guest)]
+            .into_iter()
+            .enumerate()
+        {
+            g.write(0x0, guest_vt.as_ptr() as u32);
+            g.write(0x128, ty);
+            let begin = c_bufs[idx].as_mut_ptr() as u32;
+            g.write(0xfc, begin);
+            g.write(0x100, begin + 3);
+        }
+        // g_busy has a building-use goal (0x68), g_flagged has +0x320 != 0.
+        g_busy.write(0x1e4, 0x68u32);
+        g_flagged.write(0x320, 1u32);
+
+        let _swap = FakeEntities::new(vec![g_male.addr(), g_female.addr(), g_busy.addr(), g_flagged.addr(), 0]);
+
+        for &(label, entity_addr, name) in &[
+            ("guest Eggman", g_male.addr(), &b"Eggman"[..]),
+            ("guest Stinky", g_male.addr(), b"Stinky"),
+            ("guest rpro male", g_male.addr(), b"rpro"),
+            ("guest rpro female", g_female.addr(), b"rpro"),
+            ("guest Boogyman male", g_male.addr(), b"Boogyman"),
+            ("guest Boogyman female", g_female.addr(), b"Boogyman"),
+            ("guest Yellowman male", g_male.addr(), b"Yellowman"),
+            ("guest Yellowman female", g_female.addr(), b"Yellowman"),
+            ("guest Redman male", g_male.addr(), b"Redman"),
+            ("guest Redman female", g_female.addr(), b"Redman"),
+            ("guest Mr. Pink", g_male.addr(), b"Mr. Pink"),
+            ("guest Mr. Orange", g_male.addr(), b"Mr. Orange"),
+            ("guest Mr. Brown", g_male.addr(), b"Mr. Brown"),
+            ("guest Mr. White", g_male.addr(), b"Mr. White"),
+            ("guest Mr. Blue", g_male.addr(), b"Mr. Blue"),
+            ("guest Mr. Blonde", g_male.addr(), b"Mr. Blonde"),
+            ("guest Zeta Psi", g_male.addr(), b"Zeta Psi"),
+        ] {
+            let (flags, bits, scared, calls, _) = compare_poles(&mut failures, label, |pole| {
+                reset_flags();
+                for buf in &mut c_bufs {
+                    *buf = [0x55; 4];
+                }
+                for addr in [g_male.addr(), g_female.addr(), g_busy.addr(), g_flagged.addr()] {
+                    save_to_memory(addr + 0x336, 0u8);
+                    save_to_memory(addr + 0x340, 0u8);
+                }
+                RENAME_CALLS.lock().unwrap().clear();
+                call_rename(pole, entity_addr, name);
+                let bits = [g_male.addr(), g_female.addr()].map(|a| byte(a + 0x340));
+                let scared = [g_male.addr(), g_female.addr(), g_busy.addr(), g_flagged.addr()].map(|a| byte(a + 0x336));
+                (read_flags(), bits, scared, RENAME_CALLS.lock().unwrap().clone(), c_bufs)
+            });
+            coverage += usize::from(flags.iter().any(|&b| b != 0) || bits != [0; 2] || scared != [0; 4] || !calls.is_empty());
+        }
+    } else {
+        failures.push("renameEntity guest: missing male or non-male ZTGuestType".into());
+    }
+
+    // 3. Guide cheat: Rosalie (female matches, male does not).
+    let f_guide = types.of_class("ZTGuideType").find(|&t| object_bytes(t + 0xa4).as_slice() == b"f");
+    let m_guide = types.of_class("ZTGuideType").find(|&t| object_bytes(t + 0xa4).as_slice() == b"m");
+    if let (Some(fg), Some(mg)) = (f_guide, m_guide) {
+        let mut e_fg = FakeObject::<class::ZtGuide>::new();
+        let mut e_mg = FakeObject::<class::ZtGuide>::new();
+        e_fg.write(0x128, fg);
+        e_mg.write(0x128, mg);
+        for &(label, addr) in &[("guide Rosalie f", e_fg.addr()), ("guide Rosalie m", e_mg.addr())] {
+            let flags = compare_poles(&mut failures, label, |pole| {
+                reset_flags();
+                call_rename(pole, addr, b"Rosalie");
+                read_flags()
+            });
+            coverage += usize::from(flags.iter().any(|&b| b != 0));
+        }
+    }
+
+    // 4. Maint cheats: Bob V (fixAllFences) and The Rock (rubbleAllBuildings).
+    let m_maint = types.of_class("ZTMaintType").find(|&t| object_bytes(t + 0xa4).as_slice() == b"m");
+    let f_maint = types.of_class("ZTMaintType").find(|&t| object_bytes(t + 0xa4).as_slice() == b"f");
+    if let (Some(mm), Some(fm)) = (m_maint, f_maint) {
+        let mut e_mm = FakeObject::<class::ZtMaint>::new();
+        let mut e_fm = FakeObject::<class::ZtMaint>::new();
+        e_mm.write(0x128, mm);
+        e_fm.write(0x128, fm);
+
+        // 4a. Bob V (fixAllFences): broken fence, damaged fence, over-max-strength fence.
+        if let Some(fence_type) = types.of_class("ZTFenceType").next() {
+            let mut f_vt = [0u32; VALIDATE_POS_SLOT + 1];
+            f_vt[VALIDATE_POS_SLOT] = rec_validate_pos as *const () as u32;
+            let max_str: i32 = get_from_memory(fence_type + 0x170);
+            let mut f_broken = FakeObject::<class::ZtFence>::new();
+            let mut f_low = FakeObject::<class::ZtFence>::new();
+            let mut f_high = FakeObject::<class::ZtFence>::new();
+            for f in [&mut f_broken, &mut f_low, &mut f_high] {
+                f.write(0x0, f_vt.as_ptr() as u32);
+                f.write(0x128, fence_type);
+            }
+            let _swap = FakeEntities::new(vec![f_broken.addr(), f_low.addr(), f_high.addr(), 0]);
+            let rng_addr = base() + 0x0023_8060;
+            let saved_rng = word(rng_addr);
+            for &(label, maint_addr) in &[("maint Bob V m", e_mm.addr()), ("maint Bob V f", e_fm.addr())] {
+                let (state, calls) = compare_poles(&mut failures, label, |pole| {
+                    save_to_memory(rng_addr, 0x1234_5678u32);
+                    save_to_memory(f_broken.addr() + 0x160, 0i32);
+                    save_to_memory(f_broken.addr() + 0x164, 1u8);
+                    save_to_memory(f_low.addr() + 0x160, max_str);
+                    save_to_memory(f_low.addr() + 0x164, 0u8);
+                    save_to_memory(f_high.addr() + 0x160, max_str + 50);
+                    save_to_memory(f_high.addr() + 0x164, 0u8);
+                    RENAME_CALLS.lock().unwrap().clear();
+                    call_rename(pole, maint_addr, b"Bob V");
+                    let state = [f_broken.addr(), f_low.addr(), f_high.addr()]
+                        .map(|a| (get_from_memory::<i32>(a + 0x160), byte(a + 0x164)));
+                    (state, RENAME_CALLS.lock().unwrap().clone())
+                });
+                coverage += usize::from(state[0].1 == 0 && !calls.is_empty());
+            }
+            save_to_memory(rng_addr, saved_rng);
+        }
+
+        // 4b. The Rock (rubbleAllBuildings): compare via vanilla DAT_00639060 backend.
+        let rubblable_bt = types.of_class("ZTBuildingType").find(|&t| byte(t + 0x59) != 0);
+        let non_rubblable_bt = types.of_class("ZTBuildingType").find(|&t| byte(t + 0x59) == 0);
+        if let Some(r_bt) = rubblable_bt {
+            let mut b_vt = [0u32; RUBBLE_SLOT + 1];
+            b_vt[RUBBLE_SLOT] = rec_rubble as *const () as u32;
+            let mut b1 = FakeObject::<class::ZtBuilding>::new();
+            let mut b2 = FakeObject::<class::ZtBuilding>::new();
+            b1.write(0x0, b_vt.as_ptr() as u32);
+            b1.write(0x128, r_bt);
+            b2.write(0x0, b_vt.as_ptr() as u32);
+            b2.write(0x128, non_rubblable_bt.unwrap_or(r_bt));
+
+            let mut map = BTreeMap::new();
+            map.insert(b"fun".to_vec(), vec![b2.addr(), b1.addr()]);
+            map.insert(b"thirst".to_vec(), vec![b1.addr()]);
+            building_map::replace_vanilla_map(&map);
+            let calls = building_map::with_vanilla_backend(|| {
+                compare_poles(&mut failures, "maint The Rock m", |pole| {
+                    RENAME_CALLS.lock().unwrap().clear();
+                    call_rename(pole, e_mm.addr(), b"The Rock");
+                    RENAME_CALLS.lock().unwrap().clone()
+                })
+            });
+            building_map::clear_vanilla_map();
+            coverage += usize::from(!calls.is_empty());
+        }
+    }
+
+    // 5. Keeper cheats: Dr. Dolittle, Dr. Scholl, Susan Kittleson, Chuck Frizelle, Dr. Frankenstein.
+    let m_keeper = types.of_class("ZTKeeperType").find(|&t| object_bytes(t + 0xa4).as_slice() == b"m");
+    let f_keeper = types.of_class("ZTKeeperType").find(|&t| object_bytes(t + 0xa4).as_slice() == b"f");
+    let scientist_keeper = types.of_class("ZTKeeperType").find(|&t| type_setters::type_id(t) == 0x254f);
+    if let (Some(mk), Some(fk)) = (m_keeper, f_keeper) {
+        let mut k_vt = [0u32; SET_SPEED_SLOT + 1];
+        k_vt[SET_SPEED_SLOT] = rec_set_speed as *const () as u32;
+        let mut e_mk = FakeObject::<class::ZtKeeper>::new();
+        let mut e_fk = FakeObject::<class::ZtKeeper>::new();
+        e_mk.write(0x0, k_vt.as_ptr() as u32);
+        e_mk.write(0x128, mk);
+        e_mk.write(0x1f8, 12u32);
+        e_fk.write(0x0, k_vt.as_ptr() as u32);
+        e_fk.write(0x128, fk);
+        e_fk.write(0x1f8, 12u32);
+
+        let mut cases: Vec<(&str, u32, &[u8])> = vec![
+            ("keeper Dr. Dolittle m", e_mk.addr(), b"Dr. Dolittle"),
+            ("keeper Dr. Dolittle f", e_fk.addr(), b"Dr. Dolittle"),
+            ("keeper Susan Kittleson f", e_fk.addr(), b"Susan Kittleson"),
+            ("keeper Susan Kittleson m", e_mk.addr(), b"Susan Kittleson"),
+            ("keeper Chuck Frizelle m", e_mk.addr(), b"Chuck Frizelle"),
+            ("keeper Chuck Frizelle f", e_fk.addr(), b"Chuck Frizelle"),
+        ];
+        let mut e_sci = FakeObject::<class::ZtKeeper>::new();
+        if let Some(sk) = scientist_keeper {
+            e_sci.write(0x0, k_vt.as_ptr() as u32);
+            e_sci.write(0x128, sk);
+            e_sci.write(0x1f8, 15u32);
+            cases.push(("keeper Dr. Scholl 0x254f", e_sci.addr(), b"Dr. Scholl"));
+            cases.push(("keeper Dr. Frankenstein 0x254f", e_sci.addr(), b"Dr. Frankenstein"));
+        }
+        for (label, addr, name) in cases {
+            let (flags, calls) = compare_poles(&mut failures, label, |pole| {
+                reset_flags();
+                RENAME_CALLS.lock().unwrap().clear();
+                call_rename(pole, addr, name);
+                (read_flags(), RENAME_CALLS.lock().unwrap().clone())
+            });
+            coverage += usize::from(flags.iter().any(|&b| b != 0) || !calls.is_empty());
+        }
+    }
+
+    // 6. Animal cheats: Deer (0x1398 -> deerBear) and Comet (0x14b4 -> killDinos).
+    if let Some(deer_type) = types.of_class("ZTAnimalType").find(|&t| type_setters::type_id(t) == 0x1398) {
+        let mut a_vt = [0u32; GET_HABITAT_SLOT + 1];
+        a_vt[GET_HABITAT_SLOT] = rec_get_habitat as *const () as u32;
+        let mut e_deer = FakeObject::<class::ZtAnimal>::new();
+        e_deer.write(0x0, a_vt.as_ptr() as u32);
+        e_deer.write(0x128, deer_type);
+        let mut fake_hab = [0u8; 0x40];
+        *HABITAT_RET.lock().unwrap() = fake_hab.as_mut_ptr() as u32;
+        let _swap = FakeEntities::new(vec![e_deer.addr(), 0]);
+
+        for hab_flag_2c in [0u8, 1u8] {
+            let (flags, hab_30, changes, calls) = compare_poles(&mut failures, &format!("animal Deer hab2c={hab_flag_2c}"), |pole| {
+                reset_flags();
+                fake_hab[0x2c] = hab_flag_2c;
+                fake_hab[0x30] = 0;
+                RENAME_CALLS.lock().unwrap().clear();
+                call_rename(pole, e_deer.addr(), b"Deer");
+                (read_flags(), fake_hab[0x30], types.take_changes(), RENAME_CALLS.lock().unwrap().clone())
+            });
+            coverage += usize::from(flags.iter().any(|&b| b != 0) || hab_30 != 0 || !changes.is_empty() || !calls.is_empty());
+        }
+        *HABITAT_RET.lock().unwrap() = 0;
+    }
+
+    if let Some(comet_type) = types.of_class("ZTAnimalType").find(|&t| type_setters::type_id(t) == 0x14b4) {
+        let non_dino = types.of_class("ZTAnimalType").find(|&t| byte(t + 0x54) != 1);
+        let mut e_comet = FakeObject::<class::ZtAnimal>::new();
+        e_comet.write(0x128, comet_type);
+        let mut list = vec![e_comet.addr()];
+        let mut e_other = FakeObject::<class::ZtAnimal>::new();
+        if let Some(nd) = non_dino {
+            e_other.write(0x128, nd);
+            list.push(e_other.addr());
+        }
+        list.push(0);
+        let _swap = FakeEntities::new(list);
+        compare_poles(&mut failures, "animal Comet (no dinos)", |pole| {
+            reset_flags();
+            call_rename(pole, e_comet.addr(), b"Comet");
+            read_flags()
+        });
+    }
+
+    // 7. DAT_00639040 cheat-name table lookup: pick a real entry with no research programs (if any) and test
+    //    loading-flag skip, match + donation + colours + NAME_SET insert, and one-time duplicate skip.
+    let map_head: u32 = word(base() + live_support::CHEAT_NAME_MAP_RVA);
+    if map_head != 0 {
+        let candidate = walk_nodes(map_head).find(|&node| {
+            let prog_begin = word(node + 0x44);
+            let prog_end = word(node + 0x48);
+            prog_begin == prog_end
+        });
+        if let Some(node) = candidate {
+            let cheat_name = object_bytes(node + 0x10);
+            let req_type = object_bytes(node + 0x1c);
+            let req_sub = object_bytes(node + 0x28);
+            let matched_type = if req_type.is_empty() {
+                male_guest_type
+            } else {
+                types
+                    .types
+                    .iter()
+                    .map(|&(_, addr, _)| addr)
+                    .find(|&addr| object_bytes(addr + 0x98) == req_type && object_bytes(addr + 0xa4) == req_sub)
+            };
+            if let Some(ty) = matched_type {
+                let mut ent = FakeObject::<class::ZtGuest>::new();
+                let mut colours = [0x55u8; 4];
+                let begin = colours.as_mut_ptr() as u32;
+                ent.write(0x128, ty);
+                ent.write(0xfc, begin);
+                ent.write(0x100, begin + 3);
+
+                let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
+                let saved_cash: u32 = word(game_mgr_ptr + 0x8);
+                let live_status_ptr = game_mgr_ptr + 0x10;
+                let saved_status: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
+                    .map(|o| byte(live_status_ptr + o))
+                    .collect();
+
+                for (loading, pre_insert) in [(1u8, false), (0u8, false), (0u8, true)] {
+                    let label = format!("cheat map {:?} loading={loading} pre={pre_insert}", String::from_utf8_lossy(&cheat_name));
+                    compare_poles(&mut failures, &label, |pole| {
+                        reset_flags();
+                        save_to_memory(base() + live_support::LOADING_FLAG_RVA, loading);
+                        save_to_memory(game_mgr_ptr + 0x8, 5000.0f32.to_bits());
+                        for (i, &b) in saved_status.iter().enumerate() {
+                            save_to_memory(live_status_ptr + i as u32, b);
+                        }
+                        colours = [0x55; 4];
+                        if pre_insert {
+                            scratch_names.fill(std::slice::from_ref(&cheat_name));
+                        } else {
+                            scratch_names.fill(&[]);
+                        }
+                        call_rename(pole, ent.addr(), &cheat_name);
+                        let status_after: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
+                            .map(|o| byte(live_status_ptr + o))
+                            .collect();
+                        (word(game_mgr_ptr + 0x8), colours, scratch_names.dump(), status_after)
+                    });
+                }
+
+                save_to_memory(game_mgr_ptr + 0x8, saved_cash);
+                for (i, &b) in saved_status.iter().enumerate() {
+                    save_to_memory(live_status_ptr + i as u32, b);
+                }
+                coverage += 1;
+            }
+        }
+    }
+
+    for (&rva, &val) in flag_rvas.iter().zip(&saved_flags) {
+        save_to_memory(base() + rva, val);
+    }
+    drop(scratch_names);
+    write_battery_marker(failure_log, &format!("{test_name} coverage: active_cases={coverage}"));
+    if coverage == 0 {
+        failures.push("vacuous run: no renameEntity case had an observable effect".into());
+    }
+    finish_test(test_name, failures, failure_log)
 }
