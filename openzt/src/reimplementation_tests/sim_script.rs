@@ -18,17 +18,20 @@ use std::{
 
 use openzt_detour::generated::{
     ztanimal::SET_EGG,
+    ztassignhabitatmode,
     ztmapview::{
         CANCEL_CURRENT_OPERATION, HANDLE_LEFT_BUTTON_DOWN, HANDLE_LEFT_BUTTON_UP,
         HANDLE_MOUSE_MOVE, HANDLE_RIGHT_BUTTON_UP, PICK_UP_SELECTED_ENTITY,
         REMOVE_SELECTED_ENTITY, SET_SELECTED_ENTITY_0, SET_TEMP_ENTITY,
     },
     ztscenariomgr::SET_CASH,
+    ztstaff::{CLEAR_ASSIGNED_HABITATS, GET_ASSIGNED_HABITAT, REMOVE_ASSIGNED_HABITAT_AT},
     ztui_general::GET_MAPVIEW,
 };
 
 use super::sim_trace::{
-    create_entity_from_type, current_cash, temp_entity_valid, tile_to_screen, world_entity_count,
+    create_entity_from_type, current_cash, temp_entity_valid, tile_to_screen,
+    with_pinned_client_cursor, world_entity_count,
 };
 use crate::{
     globals::globals,
@@ -38,7 +41,7 @@ use crate::{
 
 pub(crate) use crate::sim_script_parser::{
     ActionKind, DialogAnswer, EntitySelector, Expect, PlaceTarget, Script, ScriptAction,
-    SearchAnchor, TickDialog,
+    SearchAnchor, TickDialog, UnassignTarget,
 };
 
 // ---------------------------------------------------------------------------
@@ -291,6 +294,8 @@ const VTABLE_ZTANIMALTYPE: u32 = 0x0063_0268;
 const ANIMAL_TYPE_LAYS_EGGS: u32 = 0x404;
 /// `ZTAnimal::egg` (`isEgg`) byte offset (`+0x395`).
 const ANIMAL_IS_EGG: u32 = 0x395;
+/// `ZTMapView::field_0x3fc` (`ZTAssignHabitatMode*`).
+const MAPVIEW_ASSIGN_HABITAT_MODE: u32 = 0x3fc;
 /// `ZTMapView::field_0x40c` (`isMoving` flag set by `pickUpSelectedEntity`, cleared on place or cancel).
 const MAPVIEW_IS_MOVING: u32 = 0x40c;
 
@@ -419,6 +424,8 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         ActionKind::Remove { selector } => exec_remove(selector),
         ActionKind::Move { selector, target } => exec_move(selector, target),
         ActionKind::CancelMove { selector, preview_tile } => exec_cancel_move(selector, *preview_tile),
+        ActionKind::AssignHabitat { selector, target } => exec_assign_habitat(selector, target),
+        ActionKind::UnassignHabitat { selector, target } => exec_unassign_habitat(selector, target),
     };
 
     let dialog_res = finish_dialogs();
@@ -845,4 +852,257 @@ fn exec_cancel_move(selector: &EntitySelector, preview_tile: Option<(i32, i32)>)
         entity_tile: format!("({cur_tx},{cur_ty})"),
         entity: entity_str,
     })
+}
+
+/// Resolve the real (non-zoo-wide) `ZTHabitat*` covering tile `(tx, ty)`, matching
+/// `ZTAssignHabitatMode::checkMouseOverEntity` (`0x00471d52`).
+fn habitat_at_tile(tx: i32, ty: i32) -> Option<u32> {
+    let world = globals().ztworldmgr();
+    let map_x = world.map_x_size as i32;
+    let map_y = world.map_y_size as i32;
+    if tx < 0 || ty < 0 || tx >= map_x || ty >= map_y {
+        return None;
+    }
+    let tile_addr = world.tile_array + ((map_x * ty + tx) as u32) * 0x8c;
+    let grid_x: i32 = get_from_memory(tile_addr + 0x34);
+    let grid_y: i32 = get_from_memory(tile_addr + 0x38);
+    if grid_x < 0 || grid_y < 0 {
+        return None;
+    }
+    let hab_mgr = globals().zthabitatmgr_ptr() as u32;
+    let grid_rows: u32 = get_from_memory(hab_mgr + 0x28);
+    if grid_rows == 0 {
+        return None;
+    }
+    let row_ptr: u32 = get_from_memory(grid_rows + (grid_x as u32) * 0x0c);
+    if row_ptr == 0 {
+        return None;
+    }
+    let hab: u32 = get_from_memory(row_ptr + (grid_y as u32) * 0x28);
+    if hab == 0 || get_from_memory::<u8>(hab + 0x2c) != 0 {
+        return None;
+    }
+    Some(hab)
+}
+
+fn assigned_habitats(staff: u32) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut idx = 0i32;
+    loop {
+        let hab = unsafe { GET_ASSIGNED_HABITAT.hooked()(staff as *const u32, idx) } as u32;
+        if hab == 0 {
+            break;
+        }
+        out.push(hab);
+        idx += 1;
+    }
+    out
+}
+
+fn is_staff_entity(mapview: u32, entity: u32) -> bool {
+    let mode: u32 = get_from_memory(mapview + MAPVIEW_ASSIGN_HABITAT_MODE);
+    if mode == 0 {
+        return false;
+    }
+    unsafe {
+        SET_TEMP_ENTITY.hooked()(mapview as *const u32, std::ptr::null(), std::ptr::null(), false, true, true);
+        SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, entity as *const u32, true);
+        ztassignhabitatmode::ACTIVATE.hooked()(mode as *const u32);
+    }
+    let active = get_from_memory::<u8>(mode + 0x04) != 0;
+    if active {
+        unsafe { ztassignhabitatmode::EXIT_OVERRIDE.hooked()(mode as *const u32) };
+    }
+    unsafe { SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, std::ptr::null(), true) };
+    active
+}
+
+fn exec_assign_habitat(selector: &EntitySelector, target: &PlaceTarget) -> Result<ExecOutcome, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err("getMapview() returned null".to_string());
+    }
+    let Some((id, entity)) = resolve_entity(selector) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: "-".to_string(),
+        });
+    };
+    let etype: u32 = get_from_memory(entity + 0x128);
+    let label = if etype != 0 { type_label(etype) } else { "unknown".to_string() };
+    let entity_str = format!("{label}#{id}");
+    let staff_tx = get_from_memory::<i32>(entity + 0x114) >> 6;
+    let staff_ty = get_from_memory::<i32>(entity + 0x118) >> 6;
+    let staff_tile_str = format!("({staff_tx},{staff_ty})");
+
+    let Some((candidates, search_mode)) = resolve_target_candidates(target) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: staff_tile_str,
+            entity: entity_str,
+        });
+    };
+
+    let mode: u32 = get_from_memory(mapview + MAPVIEW_ASSIGN_HABITAT_MODE);
+    if mode == 0 {
+        return Err("ZTMapView+0x3fc (ZTAssignHabitatMode*) is null".to_string());
+    }
+
+    unsafe {
+        SET_TEMP_ENTITY.hooked()(mapview as *const u32, std::ptr::null(), std::ptr::null(), false, true, true);
+        SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, entity as *const u32, true);
+        ztassignhabitatmode::ACTIVATE.hooked()(mode as *const u32);
+    }
+
+    if get_from_memory::<u8>(mode + 0x04) == 0 {
+        unsafe { SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, std::ptr::null(), true) };
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: "-".to_string(),
+            entity_tile: staff_tile_str,
+            entity: entity_str,
+        });
+    }
+
+    let chosen = if search_mode {
+        candidates
+            .iter()
+            .copied()
+            .find(|&(tx, ty)| habitat_at_tile(tx, ty).is_some())
+            .and_then(|(tx, ty)| tile_to_screen(mapview, tx, ty).ok().map(|((sx, sy), _)| (tx, ty, sx, sy)))
+    } else {
+        let (tx, ty) = candidates[0];
+        tile_to_screen(mapview, tx, ty).ok().map(|((sx, sy), _)| (tx, ty, sx, sy))
+    };
+
+    let Some((tx, ty, sx, sy)) = chosen else {
+        unsafe {
+            ztassignhabitatmode::EXIT_OVERRIDE.hooked()(mode as *const u32);
+            SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, std::ptr::null(), true);
+        }
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: "-".to_string(),
+            entity_tile: staff_tile_str,
+            entity: entity_str,
+        });
+    };
+
+    let count_before = assigned_habitats(entity).len();
+    with_pinned_client_cursor(sx, sy, || unsafe {
+        ztassignhabitatmode::CHECK_MOUSE_OVER_ENTITY.hooked()(mode as *const u32, std::ptr::null());
+        HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx, sy);
+        HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx, sy);
+    });
+    unsafe {
+        ztassignhabitatmode::EXIT_OVERRIDE.hooked()(mode as *const u32);
+        SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, std::ptr::null(), true);
+    }
+
+    let count_after = assigned_habitats(entity).len();
+    Ok(ExecOutcome {
+        result: if count_after > count_before { "ok" } else { "refused" }.to_string(),
+        tile: format!("({tx},{ty})"),
+        entity_tile: staff_tile_str,
+        entity: entity_str,
+    })
+}
+
+fn exec_unassign_habitat(selector: &EntitySelector, target: &UnassignTarget) -> Result<ExecOutcome, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err("getMapview() returned null".to_string());
+    }
+    let Some((id, entity)) = resolve_entity(selector) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: "-".to_string(),
+        });
+    };
+    let etype: u32 = get_from_memory(entity + 0x128);
+    let label = if etype != 0 { type_label(etype) } else { "unknown".to_string() };
+    let entity_str = format!("{label}#{id}");
+    let staff_tx = get_from_memory::<i32>(entity + 0x114) >> 6;
+    let staff_ty = get_from_memory::<i32>(entity + 0x118) >> 6;
+    let staff_tile_str = format!("({staff_tx},{staff_ty})");
+
+    if !is_staff_entity(mapview, entity) {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: "-".to_string(),
+            entity_tile: staff_tile_str,
+            entity: entity_str,
+        });
+    }
+
+    match target {
+        UnassignTarget::All => {
+            let count_before = assigned_habitats(entity).len();
+            if count_before == 0 {
+                return Ok(ExecOutcome {
+                    result: "refused".to_string(),
+                    tile: "-".to_string(),
+                    entity_tile: staff_tile_str,
+                    entity: entity_str,
+                });
+            }
+            unsafe { CLEAR_ASSIGNED_HABITATS.hooked()(entity as *const u32) };
+            let count_after = assigned_habitats(entity).len();
+            Ok(ExecOutcome {
+                result: if count_after < count_before { "ok" } else { "refused" }.to_string(),
+                tile: "-".to_string(),
+                entity_tile: staff_tile_str,
+                entity: entity_str,
+            })
+        }
+        UnassignTarget::Habitat(place_target) => {
+            let Some((candidates, search_mode)) = resolve_target_candidates(place_target) else {
+                return Ok(ExecOutcome {
+                    result: "unresolved".to_string(),
+                    tile: "-".to_string(),
+                    entity_tile: staff_tile_str,
+                    entity: entity_str,
+                });
+            };
+            let chosen = if search_mode {
+                candidates
+                    .iter()
+                    .copied()
+                    .find_map(|(tx, ty)| habitat_at_tile(tx, ty).map(|hab| (tx, ty, hab)))
+            } else {
+                let (tx, ty) = candidates[0];
+                habitat_at_tile(tx, ty).map(|hab| (tx, ty, hab))
+            };
+            let Some((tx, ty, hab)) = chosen else {
+                return Ok(ExecOutcome {
+                    result: "refused".to_string(),
+                    tile: "-".to_string(),
+                    entity_tile: staff_tile_str,
+                    entity: entity_str,
+                });
+            };
+            let list = assigned_habitats(entity);
+            let Some(idx) = list.iter().position(|&h| h == hab) else {
+                return Ok(ExecOutcome {
+                    result: "refused".to_string(),
+                    tile: format!("({tx},{ty})"),
+                    entity_tile: staff_tile_str,
+                    entity: entity_str,
+                });
+            };
+            unsafe { REMOVE_ASSIGNED_HABITAT_AT.hooked()(entity as *const u32, idx as i32) };
+            let still_assigned = assigned_habitats(entity).contains(&hab);
+            Ok(ExecOutcome {
+                result: if !still_assigned { "ok" } else { "refused" }.to_string(),
+                tile: format!("({tx},{ty})"),
+                entity_tile: staff_tile_str,
+                entity: entity_str,
+            })
+        }
+    }
 }

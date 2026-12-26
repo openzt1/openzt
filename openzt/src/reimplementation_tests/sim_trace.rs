@@ -20,7 +20,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering},
         OnceLock,
     },
 };
@@ -164,20 +164,57 @@ struct Point {
 }
 
 type CursorPos = unsafe extern "system" fn(*mut Point) -> i32;
+type ScreenToClientFn = unsafe extern "system" fn(isize, *mut Point) -> i32;
 type KeyState = unsafe extern "system" fn(i32) -> i16;
 
 static GET_CURSOR_POS: OnceLock<GenericDetour<CursorPos>> = OnceLock::new();
+static SCREEN_TO_CLIENT: OnceLock<GenericDetour<ScreenToClientFn>> = OnceLock::new();
 static GET_KEY_STATE: OnceLock<GenericDetour<KeyState>> = OnceLock::new();
 static GET_ASYNC_KEY_STATE: OnceLock<GenericDetour<KeyState>> = OnceLock::new();
+
+static PINNED_CURSOR_CLIENT: AtomicBool = AtomicBool::new(false);
+static PINNED_CURSOR_X: AtomicI32 = AtomicI32::new(0);
+static PINNED_CURSOR_Y: AtomicI32 = AtomicI32::new(0);
+
+/// Temporarily pin `GetCursorPos` + `ScreenToClient` on the game thread so modes that poll the cursor
+/// (such as `ZTAssignHabitatMode::checkMouseOverEntity`) observe the exact client-space coordinates `(sx, sy)`.
+pub(super) fn with_pinned_client_cursor<R>(sx: i32, sy: i32, f: impl FnOnce() -> R) -> R {
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            PINNED_CURSOR_CLIENT.store(false, Ordering::Release);
+            PINNED_CURSOR_X.store(0, Ordering::Relaxed);
+            PINNED_CURSOR_Y.store(0, Ordering::Relaxed);
+        }
+    }
+    PINNED_CURSOR_X.store(sx, Ordering::Relaxed);
+    PINNED_CURSOR_Y.store(sy, Ordering::Relaxed);
+    PINNED_CURSOR_CLIENT.store(true, Ordering::Release);
+    let _guard = Guard;
+    f()
+}
 
 unsafe extern "system" fn pinned_cursor_pos(out: *mut Point) -> i32 {
     if GetCurrentThreadId() == GAME_THREAD.load(Ordering::Relaxed) {
         if !out.is_null() {
-            unsafe { out.write(Point { x: 0, y: 0 }) };
+            let (x, y) = if PINNED_CURSOR_CLIENT.load(Ordering::Acquire) {
+                (PINNED_CURSOR_X.load(Ordering::Relaxed), PINNED_CURSOR_Y.load(Ordering::Relaxed))
+            } else {
+                (0, 0)
+            };
+            unsafe { out.write(Point { x, y }) };
         }
         1
     } else {
         unsafe { GET_CURSOR_POS.get().expect("set before it is enabled").call(out) }
+    }
+}
+
+unsafe extern "system" fn pinned_screen_to_client(hwnd: isize, pt: *mut Point) -> i32 {
+    if GetCurrentThreadId() == GAME_THREAD.load(Ordering::Relaxed) && PINNED_CURSOR_CLIENT.load(Ordering::Acquire) {
+        1
+    } else {
+        unsafe { SCREEN_TO_CLIENT.get().expect("set before it is enabled").call(hwnd, pt) }
     }
 }
 
@@ -205,6 +242,12 @@ fn pin_input() -> Result<(), String> {
         let detour = GenericDetour::new(original, pinned_cursor_pos as CursorPos).map_err(|e| e.to_string())?;
         let _ = GET_CURSOR_POS.set(detour);
         GET_CURSOR_POS.get().expect("just set").enable().map_err(|e| e.to_string())?;
+
+        let address = GetProcAddress(module, s!("ScreenToClient")).ok_or("ScreenToClient not found")?;
+        let original: ScreenToClientFn = std::mem::transmute(address);
+        let detour = GenericDetour::new(original, pinned_screen_to_client as ScreenToClientFn).map_err(|e| e.to_string())?;
+        let _ = SCREEN_TO_CLIENT.set(detour);
+        SCREEN_TO_CLIENT.get().expect("just set").enable().map_err(|e| e.to_string())?;
 
         for (name, slot, replacement) in [
             (s!("GetKeyState"), &GET_KEY_STATE, pinned_key_state as KeyState),

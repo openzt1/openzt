@@ -1,0 +1,47 @@
+# Stage 3a script: staff hiring (keeper, maintenance worker, guide, scientist, DRT helibase),
+# habitat assignment & unassignment (valid and refused), pick up & move (valid and refused),
+# cancel move, fire, and long-horizon ticks for keeper, maintenance, and guide jobs.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 1500
+dt 500
+save_every 50
+
+0 cash 200000
+
+# Hire staff: keeper, maintenance worker, tour guide, scientist, DRT helibase, plus a refused hire
+5 place keeper near entrance radius 12 expect ok
+6 place maint near entrance radius 12 expect ok
+7 place tour near entrance radius 12 expect ok
+8 place scient near entrance radius 12 expect ok
+9 place helibase near entrance radius 25 expect ok
+10 place keeper at 0,0 expect refused
+
+# Assign habitats (valid: keeper->lion & polarbr, maint->lion, guide->lion, scient->ankylo)
+12 assign_habitat entity keeper -1 near entity lion 0 radius 6 expect ok
+13 assign_habitat entity keeper -1 near entity polarbr 0 radius 6 expect ok
+14 assign_habitat entity maint -1 near entity lion 0 radius 6 expect ok
+15 assign_habitat entity tour -1 near entity lion 0 radius 6 expect ok
+16 assign_habitat entity scient -1 near entity ankylo 0 radius 6 expect ok
+
+# Refused habitat assignments: incompatible species (blockService), no habitat, non-staff
+17 assign_habitat entity keeper -1 near entity ankylo 0 radius 6 expect refused
+18 assign_habitat entity scient -1 near entity lion 0 radius 6 expect refused
+19 assign_habitat entity keeper -1 at 0,0 expect refused
+20 assign_habitat entity lion 0 near entity lion 0 radius 6 expect refused
+
+# Unassign single habitat and clear all habitats (plus refused already-unassigned / empty)
+22 unassign_habitat entity keeper -1 near entity polarbr 0 radius 6 expect ok
+23 unassign_habitat entity keeper -1 near entity polarbr 0 radius 6 expect refused
+24 unassign_habitat entity maint -1 all expect ok
+25 unassign_habitat entity maint -1 all expect refused
+
+# Pick up & move staff (valid and refused), and cancel move
+27 move entity keeper -1 near entity lion 0 radius 8 expect ok
+28 move entity keeper -1 to 0,0 expect refused
+29 move entity tour -1 near entrance radius 10 expect ok
+30 cancel_move entity maint -1 expect ok
+
+# Hire an extra keeper and fire them: refuse confirmation, then accept confirmation
+32 place keeper near entrance radius 12 expect ok
+33 remove entity keeper -1 dialog no expect refused
+34 remove entity keeper -1 dialog yes expect ok

@@ -109,6 +109,12 @@ pub(crate) enum PlaceTarget {
     Near { anchor: SearchAnchor, radius: i32 },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UnassignTarget {
+    All,
+    Habitat(PlaceTarget),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ActionKind {
     Cash(f32),
@@ -116,6 +122,8 @@ pub(crate) enum ActionKind {
     Remove { selector: EntitySelector },
     Move { selector: EntitySelector, target: PlaceTarget },
     CancelMove { selector: EntitySelector, preview_tile: Option<(i32, i32)> },
+    AssignHabitat { selector: EntitySelector, target: PlaceTarget },
+    UnassignHabitat { selector: EntitySelector, target: UnassignTarget },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -444,6 +452,25 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
             };
             (ActionKind::CancelMove { selector, preview_tile }, pos, true)
         }
+        "assign_habitat" => {
+            let (selector, sel_consumed) = parse_entity_selector(rest)?;
+            let (target, tgt_consumed) = parse_place_target(&rest[sel_consumed..], false)?;
+            (ActionKind::AssignHabitat { selector, target }, sel_consumed + tgt_consumed, true)
+        }
+        "unassign_habitat" => {
+            let (selector, sel_consumed) = parse_entity_selector(rest)?;
+            let (target, tgt_consumed) = if rest
+                .get(sel_consumed)
+                .map(|s| s.eq_ignore_ascii_case("all"))
+                .unwrap_or(false)
+            {
+                (UnassignTarget::All, 1)
+            } else {
+                let (pt, n) = parse_place_target(&rest[sel_consumed..], false)?;
+                (UnassignTarget::Habitat(pt), n)
+            };
+            (ActionKind::UnassignHabitat { selector, target }, sel_consumed + tgt_consumed, true)
+        }
         other => return Err(format!("unknown action '{other}'")),
     };
 
@@ -600,5 +627,53 @@ mod tests {
         );
         assert!(Script::parse("10 move entity polarbr 0 to 5,5").is_err());
         assert!(Script::parse("10 cancel_move entity polarbr 0").is_err());
+    }
+
+    #[test]
+    fn parses_assign_and_unassign_habitat_actions() {
+        let text = "\
+            10 assign_habitat entity keeper -1 near entity lion 0 radius 4 expect ok\n\
+            12 assign_habitat entity keeper -1 at 0,0 expect refused\n\
+            14 unassign_habitat entity keeper -1 near entity lion 0 expect ok\n\
+            16 unassign_habitat entity keeper -1 all expect ok\n\
+        ";
+        let script = Script::parse(text).expect("valid staff habitat script");
+        assert_eq!(script.actions.len(), 4);
+        assert_eq!(
+            script.actions[0].kind,
+            ActionKind::AssignHabitat {
+                selector: EntitySelector::NthOfType { type_spec: "keeper".to_string(), index: -1 },
+                target: PlaceTarget::Near {
+                    anchor: SearchAnchor::Entity(EntitySelector::NthOfType { type_spec: "lion".to_string(), index: 0 }),
+                    radius: 4,
+                },
+            }
+        );
+        assert_eq!(
+            script.actions[1].kind,
+            ActionKind::AssignHabitat {
+                selector: EntitySelector::NthOfType { type_spec: "keeper".to_string(), index: -1 },
+                target: PlaceTarget::At(0, 0),
+            }
+        );
+        assert_eq!(
+            script.actions[2].kind,
+            ActionKind::UnassignHabitat {
+                selector: EntitySelector::NthOfType { type_spec: "keeper".to_string(), index: -1 },
+                target: UnassignTarget::Habitat(PlaceTarget::Near {
+                    anchor: SearchAnchor::Entity(EntitySelector::NthOfType { type_spec: "lion".to_string(), index: 0 }),
+                    radius: 12,
+                }),
+            }
+        );
+        assert_eq!(
+            script.actions[3].kind,
+            ActionKind::UnassignHabitat {
+                selector: EntitySelector::NthOfType { type_spec: "keeper".to_string(), index: -1 },
+                target: UnassignTarget::All,
+            }
+        );
+        assert!(Script::parse("10 assign_habitat entity keeper 0 at 5,5").is_err());
+        assert!(Script::parse("10 unassign_habitat entity keeper 0 all").is_err());
     }
 }
