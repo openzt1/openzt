@@ -1,0 +1,142 @@
+# Stage 9 script: undo after each kind of change from stages 3-7 (animals, staff,
+# fences/paths/habitats/bulldoze, buildings/scenery, terrain/water, tanks/grandstands),
+# including undo across ticks and refused undos (empty buffer, cleared buffer after staff
+# hire, and failed case-2 re-placement modal dialog).
+zoo Saved Games/two-empty-exhibits.zoo
+ticks 1350
+dt 500
+save_every 50
+
+0 cash 500000
+
+# Refused undo on initial empty undo buffer
+2 undo expect refused
+
+# --- Stage 4: paths, fences, habitat create/split/merge, fence replace ---
+# Drag path -> immediate undo (case 1 multi-entity) -> second undo refused (empty)
+5 drag asphpath from 25,35 to 29,35 expect ok
+5 undo expect ok
+5 undo expect refused
+
+# Close a 7x6 chainlnk enclosure at (30..36, 35..40) -> undo closing wall -> re-close
+8 drag chainlnk from 30,35 edge n to 36,35 edge n expect ok
+9 drag chainlnk from 36,35 edge e to 36,40 edge e expect ok
+10 drag chainlnk from 36,40 edge s to 30,40 edge s expect ok
+11 drag chainlnk from 30,40 edge w to 30,35 edge w dialog ok expect ok
+13 undo expect ok
+15 drag chainlnk from 30,35 edge w to 30,40 edge w dialog ok expect ok
+
+# Replace fence type (chainlnk -> concrete) -> undo across 5 ticks (case 9)
+18 drag concrete from 30,40 edge s to 36,40 edge s expect ok
+23 undo expect ok
+
+# Split habitat -> merge habitats -> undo merge across 5 ticks (case 2 + case 11 habitat name/gate)
+26 drag chainlnk from 33,35 edge e to 33,40 edge e dialog ok expect ok
+28 bulldoze fence 33,37 e dialog yes expect ok
+33 undo expect ok
+
+# --- Stage 3 & 3a: animals (adult, young, egg, food, toy) & staff ---
+# Place adult animal -> undo across 6 ticks (case 1)
+36 place lion/m near 31,37 radius 2 expect ok
+42 undo expect ok
+
+# Place young animal, egg, food, toy -> undo each (case 1)
+44 place lion/y near 31,37 radius 2 expect ok
+45 undo expect ok
+46 place ankylo/egg near 31,37 radius 2 expect ok
+47 undo expect ok
+48 place carnchow near 31,37 radius 2 expect ok
+49 undo expect ok
+50 place lionrck1 near 31,37 radius 2 expect ok
+51 undo expect ok
+
+# Hire staff -> clears undo buffer -> undo refused
+53 place keeper near 28,33 radius 3 expect ok
+53 undo expect refused
+
+# --- Stage 5: buildings, scenery, single & multi-select bulldoze, refused case-2 undo ---
+# Place building -> undo across 5 ticks (case 1)
+56 place bgrstnd rot 1 at 26,33 expect ok
+61 undo expect ok
+
+# Place building -> bulldoze it -> undo across 3 ticks (case 2 single-entity) -> second undo refused
+64 place bgrstnd at 26,33 expect ok
+66 bulldoze at 26,33 type bgrstnd dialog yes expect ok
+69 undo expect ok
+69 undo expect refused
+
+# Place scenery -> undo (case 1); place cluster -> bulldoze rect -> undo across 5 ticks (case 2 multi-entity)
+72 place foliage at 26,38 expect ok
+72 undo expect ok
+74 place foliage at 26,38 expect ok
+74 place foliage at 27,38 expect ok
+74 place bench at 28,38 expect ok
+76 bulldoze rect 26,38 to 28,38 expect ok
+81 undo expect ok
+
+# --- Stage 6: terrain painting, water, raise/lower/flatten (case 3) ---
+# Paint biome -> undo across 5 ticks
+84 paint sand brush 3 at 22,35 expect ok
+89 undo expect ok
+
+# Paint water -> undo
+91 paint water brush 2 at 22,38 expect ok
+92 undo expect ok
+
+# Terraform raise -> undo across 5 ticks; lower -> undo; flatten -> undo
+95 terraform raise smooth brush 2 steps 2 at 22,35 expect ok
+100 undo expect ok
+102 terraform lower cliff brush 2 steps 2 at 22,35 expect ok
+103 undo expect ok
+105 terraform raise smooth brush 2 steps 2 at 22,35 expect ok
+106 terraform flatten smooth brush 2 from 21,35 to 23,35 expect ok
+108 undo expect ok
+110 terraform lower smooth brush 2 steps 2 at 22,35 expect ok
+
+# --- Stage 7 & 7a: tanks (build, height, drag height, base, drain, fill, filter) & grandstand ---
+# Build Tank A at (26..31, 43..48) -> undo closing wall (case 1 + case 10 jumpTileEdge) -> re-close
+115 drag tankwal1 from 26,43 edge n to 31,43 edge n expect ok
+116 drag tankwal1 from 31,43 edge e to 31,48 edge e expect ok
+117 drag tankwal1 from 31,48 edge s to 26,48 edge s expect ok
+118 drag tankwal1 from 26,48 edge w to 26,43 edge w dialog ok expect ok
+120 undo expect ok
+122 drag tankwal1 from 26,43 edge w to 26,48 edge w dialog ok expect ok
+
+# Tank panel height -> undo across 5 ticks (case 4)
+125 tank_height 2 at 28,45 expect ok
+130 undo expect ok
+
+# Tank interactive wall-drag height -> undo (case 4)
+132 tank_drag_height fence 28,43 n 1 expect ok
+134 undo expect ok
+
+# Tank base level -> undo across 5 ticks (case 5)
+136 tank_base -1 at 28,45 expect ok
+141 undo expect ok
+
+# Tank drain -> undo across 6 ticks (case 6 salinity + case 7 purity + case 8 fill)
+144 tank_drain at 28,45 expect ok
+150 undo expect ok
+
+# Tank drain -> wait to drain -> fill salt -> undo across 5 ticks (case 6 + 7 + 8 drain)
+153 tank_drain at 28,45 expect ok
+162 tank_fill salt at 28,45 expect ok
+167 undo expect ok
+
+# Refill salt, test filter & grandstand placement undo, then populate for 1000+ post-action ticks
+175 tank_fill salt at 28,45 expect ok
+177 place filter1 at 28,42 expect ok
+178 undo expect ok
+180 place gstand near 22,45 radius 5 expect ok
+181 undo expect ok
+
+# Leave live animals & filter running for >1000 ticks past the last action
+185 place filter1 at 28,42 expect ok
+186 place dolphin/m near 28,45 radius 2 expect ok
+187 place lion/m near 31,37 radius 2 expect ok
+188 place trainer near 28,41 radius 3 expect ok
+189 assign_habitat entity trainer -1 at 28,45 expect ok
+190 assign_habitat entity keeper -1 at 31,37 expect ok
+
+# Modal notification dialog raised during ticks
+333 dialog ok

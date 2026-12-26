@@ -326,6 +326,7 @@ pub(crate) enum ActionKind {
     ResearchCategory { branch: String, category: ResearchCategoryTarget, enabled: bool },
     Rename { target: RenameTarget, name: String },
     Upgrade { selector: EntitySelector, index: u32 },
+    Undo,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1126,6 +1127,7 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
                 .map_err(|_| format!("invalid upgrade index '{idx_str}' (expected u32)"))?;
             (ActionKind::Upgrade { selector, index }, sel_consumed + 1, true)
         }
+        "undo" => (ActionKind::Undo, 0, true),
         other => return Err(format!("unknown action '{other}'")),
     };
 
@@ -1715,5 +1717,25 @@ mod tests {
         assert!(Script::parse("5 rename entity keeper 0 \"unterminated expect ok").is_err());
         assert!(Script::parse("5 upgrade entity restrant 0 -1 expect ok").is_err());
         assert!(Script::parse("5 admission inc").is_err());
+    }
+
+    #[test]
+    fn parses_stage9_undo_action() {
+        let text = "\
+            5 undo expect ok\n\
+            6 undo expect refused\n\
+            7 undo dialog ok expect refused\n\
+            8 undo expect any\n\
+        ";
+        let script = Script::parse(text).expect("valid stage 9 script");
+        assert_eq!(script.actions.len(), 4);
+        assert_eq!(script.actions[0].kind, ActionKind::Undo);
+        assert_eq!(script.actions[0].expect, Expect::Ok);
+        assert_eq!(script.actions[1].expect, Expect::Refused);
+        assert_eq!(script.actions[2].dialogs, vec![DialogAnswer::Ok]);
+        assert_eq!(script.actions[2].expect, Expect::Refused);
+        assert_eq!(script.actions[3].expect, Expect::Any);
+        assert!(Script::parse("5 undo").is_err());
+        assert!(Script::parse("5 undo extra expect ok").is_err());
     }
 }

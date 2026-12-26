@@ -4,3 +4,4 @@
 #
 # Format (reason comment is required and enforced by sim_trace.py):
 #   0x00123456 # ClassName::method+0xNN: why these bytes are benign non-determinism
+0x006017ac # OOAnalyzer::BFEventInfo::save+0x44: serializes BFEventInfo+0xc verbatim, which holds a raw heap pointer for in-flight events (e.g. kind 0x272f, flags 'U'/'M')

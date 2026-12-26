@@ -20,9 +20,9 @@ use openzt_detour::generated::{
     bfmap::WORLD_TO_VIRTUAL,
     bfuimgr::{GET_ELEMENT_0, GET_ELEMENT_1},
     standalone::{
-        ADD_TRICK, CHANGE_MARKETING_FUNDING, CLICK_NCBUILDING_UPGRADE, COMMIT_IF_POSSIBLE,
-        DECREASE_ADMISSION, HIDE_SHOW_PANEL, INCREASE_ADMISSION, MOVE_TRICK_DOWN, MOVE_TRICK_UP,
-        REMOVE_TRICK, SET_SHOW_TIMES,
+        ADD_TRICK, CHANGE_MARKETING_FUNDING, CLICK_NCBUILDING_UPGRADE, CLICK_UNDO,
+        COMMIT_IF_POSSIBLE, DECREASE_ADMISSION, HIDE_SHOW_PANEL, INCREASE_ADMISSION,
+        MOVE_TRICK_DOWN, MOVE_TRICK_UP, REMOVE_TRICK, SET_SHOW_TIMES,
     },
     uielement::GET_SCREEN_POS,
     uilistbox,
@@ -514,6 +514,7 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         }
         ActionKind::Rename { target, name } => exec_rename(target, name),
         ActionKind::Upgrade { selector, index } => exec_upgrade(selector, *index),
+        ActionKind::Undo => exec_undo(),
     };
 
     let dialog_res = finish_dialogs();
@@ -1336,6 +1337,9 @@ fn exec_drag(
         SET_TEMP_ENTITY.hooked()(mapview as *const u32, entity as *const u32, &w1, false, true, true);
         HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 0, sx1, sy1);
         HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx1, sy1);
+        // Prime `ZTMapView::doSnake`'s static last-tile cache (`DAT_0063b838..0063b854`) at the
+        // drag start so repeating a drag to the same end tile (e.g. after `undo`) does not early-out.
+        HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 1, sx1, sy1);
         HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 1, sx2, sy2);
         HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx2, sy2);
         SET_TEMP_ENTITY.hooked()(mapview as *const u32, std::ptr::null(), std::ptr::null(), false, true, true);
@@ -2743,5 +2747,51 @@ fn exec_upgrade(selector: &EntitySelector, index: u32) -> Result<ExecOutcome, St
         tile: tile_str,
         entity_tile: format!("upg={before}->{after}/{count}"),
         entity: entity_str,
+    })
+}
+
+/// Number of `ZTUndoAction` entries currently in `ZTMapView`'s undo buffer (`ZTMapView+0x37c` list sentinel).
+fn undo_buffer_count(mapview: u32) -> usize {
+    let head: u32 = get_from_memory(mapview + 0x37c);
+    if head == 0 {
+        return 0;
+    }
+    let mut count = 0usize;
+    let mut node: u32 = get_from_memory(head);
+    while node != 0 && node != head && count < 10_000 {
+        count += 1;
+        node = get_from_memory(node);
+    }
+    count
+}
+
+fn exec_undo() -> Result<ExecOutcome, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err("ZTUI::general::getMapview() returned null".to_string());
+    }
+    let before = undo_buffer_count(mapview);
+    if before == 0 {
+        // Matches the disabled Undo button (`0x433`) when `ZTUndoBuffer` is empty.
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "undo=0".to_string(),
+            entity: "empty".to_string(),
+        });
+    }
+    unsafe {
+        CLICK_UNDO.hooked()();
+    }
+    let after = undo_buffer_count(mapview);
+    // `ZTMapView::undoLastAction` clears the buffer on completion; a failed single-entity
+    // case-2 undo (`placeEntityOnMap` returns null -> `confirmDialog` 0x9f) returns early
+    // without calling `clearUndoActions`, leaving `after > 0`.
+    let ok = after == 0;
+    Ok(ExecOutcome {
+        result: if ok { "ok" } else { "refused" }.to_string(),
+        tile: "-".to_string(),
+        entity_tile: format!("undo={before}->{after}"),
+        entity: if ok { format!("undone:{before}") } else { format!("remaining:{after}") },
     })
 }
