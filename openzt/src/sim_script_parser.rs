@@ -247,6 +247,38 @@ pub(crate) enum ShowTrickOp {
     Down(i32),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum AdmissionOp {
+    Inc,
+    Dec,
+    Set(f32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MarketingOp {
+    Inc,
+    Dec,
+    Set(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FundingOp {
+    Inc,
+    Dec,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResearchCategoryTarget {
+    Index(usize),
+    All,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RenameTarget {
+    Entity(EntitySelector),
+    Habitat(i32, i32),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ActionKind {
     Cash(f32),
@@ -288,6 +320,12 @@ pub(crate) enum ActionKind {
     ShowFrequency { frequency: ShowFrequency, tx: i32, ty: i32 },
     ShowAdmission { op: ShowAdmissionOp, species: String, tx: i32, ty: i32 },
     ShowTrick { op: ShowTrickOp, species: String, tx: i32, ty: i32 },
+    Admission { op: AdmissionOp },
+    Marketing { op: MarketingOp },
+    ResearchFunding { branch: String, op: FundingOp },
+    ResearchCategory { branch: String, category: ResearchCategoryTarget, enabled: bool },
+    Rename { target: RenameTarget, name: String },
+    Upgrade { selector: EntitySelector, index: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -621,8 +659,47 @@ fn parse_brush_size(token: &str) -> Result<u32, String> {
     Ok(brush)
 }
 
+fn tokenize_line(line: &str) -> Result<Vec<String>, String> {
+    let mut tokens = Vec::new();
+    let mut chars = line.chars().peekable();
+    while let Some(&ch) = chars.peek() {
+        if ch.is_whitespace() {
+            chars.next();
+            continue;
+        }
+        if ch == '"' {
+            chars.next();
+            let mut tok = String::new();
+            let mut closed = false;
+            for c in chars.by_ref() {
+                if c == '"' {
+                    closed = true;
+                    break;
+                }
+                tok.push(c);
+            }
+            if !closed {
+                return Err("unterminated double-quoted string".to_string());
+            }
+            tokens.push(tok);
+        } else {
+            let mut tok = String::new();
+            while let Some(&c) = chars.peek() {
+                if c.is_whitespace() {
+                    break;
+                }
+                tok.push(c);
+                chars.next();
+            }
+            tokens.push(tok);
+        }
+    }
+    Ok(tokens)
+}
+
 fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
-    let tokens: Vec<&str> = line.split_whitespace().collect();
+    let owned_tokens = tokenize_line(line)?;
+    let tokens: Vec<&str> = owned_tokens.iter().map(String::as_str).collect();
     if tokens.len() < 2 {
         return Err("expected '<tick> <action> ...'".to_string());
     }
@@ -964,6 +1041,90 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
             let c = *rest.get(4).ok_or("missing coordinates after 'at'")?;
             let (tx, ty) = parse_coords(c)?;
             (ActionKind::ShowTrick { op, species, tx, ty }, 5, true)
+        }
+        "admission" => {
+            let op_tok = *rest.first().ok_or("missing admission op ('inc', 'dec', or price) for 'admission'")?;
+            let op = match op_tok.to_ascii_lowercase().as_str() {
+                "inc" => AdmissionOp::Inc,
+                "dec" => AdmissionOp::Dec,
+                _ => {
+                    let price = op_tok
+                        .parse::<f32>()
+                        .map_err(|_| format!("invalid admission value '{op_tok}' (expected inc/dec or float price)"))?;
+                    if !price.is_finite() || price < 0.0 {
+                        return Err(format!("admission price must be non-negative and finite, got '{op_tok}'"));
+                    }
+                    AdmissionOp::Set(price)
+                }
+            };
+            (ActionKind::Admission { op }, 1, true)
+        }
+        "marketing" => {
+            let op_tok = *rest.first().ok_or("missing marketing op ('inc', 'dec', or level) for 'marketing'")?;
+            let op = match op_tok.to_ascii_lowercase().as_str() {
+                "inc" => MarketingOp::Inc,
+                "dec" => MarketingOp::Dec,
+                _ => {
+                    let lvl = op_tok
+                        .parse::<u32>()
+                        .map_err(|_| format!("invalid marketing level '{op_tok}' (expected inc/dec or u32 level)"))?;
+                    MarketingOp::Set(lvl)
+                }
+            };
+            (ActionKind::Marketing { op }, 1, true)
+        }
+        "research_funding" => {
+            let branch = (*rest.first().ok_or("missing branch name/index for 'research_funding'")?).to_string();
+            let op_tok = *rest.get(1).ok_or("missing funding op ('inc' or 'dec') for 'research_funding'")?;
+            let op = match op_tok.to_ascii_lowercase().as_str() {
+                "inc" => FundingOp::Inc,
+                "dec" => FundingOp::Dec,
+                other => return Err(format!("invalid research_funding op '{other}' (expected inc/dec)")),
+            };
+            (ActionKind::ResearchFunding { branch, op }, 2, true)
+        }
+        "research_category" => {
+            let branch = (*rest.first().ok_or("missing branch name/index for 'research_category'")?).to_string();
+            let cat_tok = *rest.get(1).ok_or("missing category index or 'all' for 'research_category'")?;
+            let category = if cat_tok.eq_ignore_ascii_case("all") {
+                ResearchCategoryTarget::All
+            } else {
+                let idx = cat_tok
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid category index '{cat_tok}' (expected usize or 'all')"))?;
+                ResearchCategoryTarget::Index(idx)
+            };
+            let state_tok = *rest.get(2).ok_or("missing state ('on' or 'off') for 'research_category'")?;
+            let enabled = match state_tok.to_ascii_lowercase().as_str() {
+                "on" => true,
+                "off" => false,
+                other => return Err(format!("invalid research_category state '{other}' (expected on/off)")),
+            };
+            (ActionKind::ResearchCategory { branch, category, enabled }, 3, true)
+        }
+        "rename" => {
+            if rest.first().map(|s| s.eq_ignore_ascii_case("habitat")).unwrap_or(false) {
+                let at_kw = *rest.get(1).ok_or("expected 'at' after 'rename habitat'")?;
+                if !at_kw.eq_ignore_ascii_case("at") {
+                    return Err(format!("expected 'at' in 'rename habitat', got '{at_kw}'"));
+                }
+                let c = *rest.get(2).ok_or("missing coordinates after 'at'")?;
+                let (tx, ty) = parse_coords(c)?;
+                let name = (*rest.get(3).ok_or("missing new name for 'rename habitat'")?).to_string();
+                (ActionKind::Rename { target: RenameTarget::Habitat(tx, ty), name }, 4, true)
+            } else {
+                let (selector, sel_consumed) = parse_entity_selector(rest)?;
+                let name = (*rest.get(sel_consumed).ok_or("missing new name for 'rename'")?).to_string();
+                (ActionKind::Rename { target: RenameTarget::Entity(selector), name }, sel_consumed + 1, true)
+            }
+        }
+        "upgrade" => {
+            let (selector, sel_consumed) = parse_entity_selector(rest)?;
+            let idx_str = *rest.get(sel_consumed).ok_or("missing upgrade index for 'upgrade'")?;
+            let index = idx_str
+                .parse::<u32>()
+                .map_err(|_| format!("invalid upgrade index '{idx_str}' (expected u32)"))?;
+            (ActionKind::Upgrade { selector, index }, sel_consumed + 1, true)
         }
         other => return Err(format!("unknown action '{other}'")),
     };
@@ -1458,5 +1619,101 @@ mod tests {
         assert!(Script::parse("5 show_trick add -1 dolphin at 30,20 expect ok").is_err());
         assert!(Script::parse("5 show_trick swap 0 dolphin at 30,20 expect ok").is_err());
         assert!(Script::parse("5 show_frequency continuous at 30,20").is_err());
+    }
+
+    #[test]
+    fn parses_stage8_management_actions() {
+        let text = "\
+            5 admission inc expect ok\n\
+            6 admission dec expect ok\n\
+            7 admission 25.50 expect ok\n\
+            8 marketing inc expect ok\n\
+            9 marketing dec expect ok\n\
+            10 marketing 3 expect ok\n\
+            11 research_funding conservation inc expect ok\n\
+            12 research_funding 1 dec expect refused\n\
+            13 research_category research 0 off expect ok\n\
+            14 research_category conservation all on expect ok\n\
+            15 rename entity keeper 0 \"Alice Keeper\" expect ok\n\
+            16 rename entity lion 0 \"   \" expect refused\n\
+            17 rename habitat at 20,25 \"Polar Palace\" expect ok\n\
+            18 upgrade entity restrant 0 1 expect ok\n\
+        ";
+        let script = Script::parse(text).expect("valid stage 8 script");
+        assert_eq!(script.actions.len(), 14);
+        assert_eq!(script.actions[0].kind, ActionKind::Admission { op: AdmissionOp::Inc });
+        assert_eq!(script.actions[1].kind, ActionKind::Admission { op: AdmissionOp::Dec });
+        assert_eq!(script.actions[2].kind, ActionKind::Admission { op: AdmissionOp::Set(25.5) });
+        assert_eq!(script.actions[3].kind, ActionKind::Marketing { op: MarketingOp::Inc });
+        assert_eq!(script.actions[4].kind, ActionKind::Marketing { op: MarketingOp::Dec });
+        assert_eq!(script.actions[5].kind, ActionKind::Marketing { op: MarketingOp::Set(3) });
+        assert_eq!(
+            script.actions[6].kind,
+            ActionKind::ResearchFunding { branch: "conservation".to_string(), op: FundingOp::Inc }
+        );
+        assert_eq!(
+            script.actions[7].kind,
+            ActionKind::ResearchFunding { branch: "1".to_string(), op: FundingOp::Dec }
+        );
+        assert_eq!(
+            script.actions[8].kind,
+            ActionKind::ResearchCategory {
+                branch: "research".to_string(),
+                category: ResearchCategoryTarget::Index(0),
+                enabled: false,
+            }
+        );
+        assert_eq!(
+            script.actions[9].kind,
+            ActionKind::ResearchCategory {
+                branch: "conservation".to_string(),
+                category: ResearchCategoryTarget::All,
+                enabled: true,
+            }
+        );
+        assert_eq!(
+            script.actions[10].kind,
+            ActionKind::Rename {
+                target: RenameTarget::Entity(EntitySelector::NthOfType {
+                    type_spec: "keeper".to_string(),
+                    index: 0,
+                }),
+                name: "Alice Keeper".to_string(),
+            }
+        );
+        assert_eq!(
+            script.actions[11].kind,
+            ActionKind::Rename {
+                target: RenameTarget::Entity(EntitySelector::NthOfType {
+                    type_spec: "lion".to_string(),
+                    index: 0,
+                }),
+                name: "   ".to_string(),
+            }
+        );
+        assert_eq!(
+            script.actions[12].kind,
+            ActionKind::Rename {
+                target: RenameTarget::Habitat(20, 25),
+                name: "Polar Palace".to_string(),
+            }
+        );
+        assert_eq!(
+            script.actions[13].kind,
+            ActionKind::Upgrade {
+                selector: EntitySelector::NthOfType {
+                    type_spec: "restrant".to_string(),
+                    index: 0,
+                },
+                index: 1,
+            }
+        );
+        assert!(Script::parse("5 admission -1 expect ok").is_err());
+        assert!(Script::parse("5 marketing -1 expect ok").is_err());
+        assert!(Script::parse("5 research_funding research max expect ok").is_err());
+        assert!(Script::parse("5 research_category research 0 maybe expect ok").is_err());
+        assert!(Script::parse("5 rename entity keeper 0 \"unterminated expect ok").is_err());
+        assert!(Script::parse("5 upgrade entity restrant 0 -1 expect ok").is_err());
+        assert!(Script::parse("5 admission inc").is_err());
     }
 }

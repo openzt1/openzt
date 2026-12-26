@@ -1,0 +1,91 @@
+# Stage 8 script: management panels — admission price, marketing level, research and
+# conservation funding and program/category choice, staff/entity/habitat renames,
+# building upgrades, and month rollover (upkeep, wages, awards, research, marketing).
+zoo Saved Games/research_test.zoo
+ticks 1600
+dt 500
+save_every 50
+
+0 cash 500000
+
+# Hire staff & place buildings so wages, upkeep, renames, and upgrades all have live targets
+2 place keeper near entrance radius 15 expect ok
+3 place maint near entrance radius 15 expect ok
+4 place tour near entrance radius 15 expect ok
+5 place bgrstnd near entrance radius 15 expect ok
+6 place bathroom near entrance radius 15 expect ok
+7 place repthous near entrance radius 15 expect ok
+8 place aviary near entrance radius 15 expect ok
+
+# Build a small enclosure & place a lion so animal & habitat renames are exercised too
+10 drag chainlnk from 28,28 edge n to 31,28 edge n expect ok
+11 drag chainlnk from 31,28 edge e to 31,31 edge e expect ok
+12 drag chainlnk from 28,31 edge s to 31,31 edge s expect ok
+13 drag chainlnk from 28,28 edge w to 28,31 edge w dialog ok expect ok
+14 place lion/m at 29,29 expect ok
+
+# Admission price: inc, dec, clamp at max + refused inc, clamp at min + refused dec, set affordable
+16 admission inc expect ok
+17 admission dec expect ok
+18 admission 100.00 expect ok
+19 admission inc expect refused
+20 admission 0.00 expect ok
+21 admission dec expect refused
+22 admission 15.00 expect ok
+
+# Marketing level: refused at min (0), inc to max + refused inc, dec, refused out-of-range, active level
+24 marketing 0 expect ok
+25 marketing dec expect refused
+26 marketing inc expect ok
+27 marketing inc expect ok
+28 marketing inc expect ok
+29 marketing inc expect refused
+30 marketing dec expect ok
+31 marketing 99 expect refused
+32 marketing 2 expect ok
+
+# Research & Conservation funding (branches 0 & 1): inc/dec, bounds, refused invalid branch
+34 research_funding 0 inc expect ok
+35 research_funding 0 dec expect ok
+36 research_funding 0 inc expect ok
+37 research_funding 0 inc expect ok
+38 research_funding 0 inc expect ok
+39 research_funding 0 inc expect refused
+40 research_funding 1 dec expect ok
+41 research_funding 1 inc expect ok
+42 research_funding 1 inc expect ok
+43 research_funding 1 inc expect refused
+44 research_funding 99 inc expect refused
+
+# Research & Conservation program/category choice: toggle individual & all, refused out-of-range / no-op
+46 research_category 0 0 off expect ok
+47 research_category 0 0 off expect refused
+48 research_category 0 0 on expect ok
+49 research_category 1 all off expect ok
+50 research_category 1 0 on expect ok
+51 research_category 1 all on expect ok
+52 research_category 1 99 on expect refused
+53 research_category 99 0 on expect refused
+
+# Staff, animal, building, and habitat renames (including refused whitespace-only and non-habitat)
+55 rename entity keeper -1 "Alice Keeper" expect ok
+56 rename entity keeper -1 "   " expect refused
+57 rename entity maint -1 "Bob Maint" expect ok
+58 rename entity tour -1 "Carol Guide" expect ok
+59 rename entity lion -1 "Leo" expect ok
+60 rename entity bgrstnd -1 "Burger Barn" expect ok
+61 rename entity bathroom -1 "Rest Stop" expect ok
+62 rename habitat at 29,29 "Lion Den" expect ok
+63 rename habitat at 29,29 "   " expect refused
+64 rename habitat at 0,0 "Nowhere" expect refused
+
+# Building upgrades (refused non-building, non-upgradable, out-of-range; valid upgrades on repthous & aviary)
+66 upgrade entity keeper -1 0 expect refused
+67 upgrade entity bathroom -1 99 expect refused
+68 upgrade entity bgrstnd -1 0 expect refused
+69 upgrade entity repthous -1 0 expect ok
+70 upgrade entity aviary -1 0 expect ok
+
+# Answer award modal dialogs raised during month rollovers
+444 dialog ok
+

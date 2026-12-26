@@ -20,14 +20,16 @@ use openzt_detour::generated::{
     bfmap::WORLD_TO_VIRTUAL,
     bfuimgr::{GET_ELEMENT_0, GET_ELEMENT_1},
     standalone::{
-        ADD_TRICK, COMMIT_IF_POSSIBLE, DECREASE_ADMISSION, HIDE_SHOW_PANEL, INCREASE_ADMISSION,
-        MOVE_TRICK_DOWN, MOVE_TRICK_UP, REMOVE_TRICK, SET_SHOW_TIMES,
+        ADD_TRICK, CHANGE_MARKETING_FUNDING, CLICK_NCBUILDING_UPGRADE, COMMIT_IF_POSSIBLE,
+        DECREASE_ADMISSION, HIDE_SHOW_PANEL, INCREASE_ADMISSION, MOVE_TRICK_DOWN, MOVE_TRICK_UP,
+        REMOVE_TRICK, SET_SHOW_TIMES,
     },
     uielement::GET_SCREEN_POS,
     uilistbox,
+    zoostatus,
     ztanimal::SET_EGG,
     ztassignhabitatmode,
-    ztbuilding::SET_COST,
+    ztbuilding::{self, SET_COST},
     ztbuildingtype,
     zthabitat,
     ztmapview::{
@@ -36,6 +38,8 @@ use openzt_detour::generated::{
         REMOVE_SELECTED_ENTITY, SET_BULLDOZER, SET_MAP_SELECTION_SIZE, SET_PLACE_GATE_MODE,
         SET_SELECTED_ENTITY_0, SET_TEMP_ENTITY, SET_VIEW_CENTER,
     },
+    ztmarketing,
+    ztresearchbranch,
     ztscenariomgr::SET_CASH,
     ztshowinfo,
     ztshowmgr,
@@ -52,12 +56,13 @@ use super::sim_trace::{
 };
 use crate::{
     globals::{get_module_base, globals},
-    util::{get_from_memory, save_to_memory},
-    vanilla_string::object_bytes,
+    util::{get_from_memory, low_byte_bool, save_to_memory},
+    vanilla_string::{object_bytes, VanillaString},
 };
 
 pub(crate) use crate::sim_script_parser::{
-    ActionKind, BulldozeTarget, DialogAnswer, EdgeDir, EntitySelector, Expect, PlaceTarget, Script,
+    ActionKind, AdmissionOp, BulldozeTarget, DialogAnswer, EdgeDir, EntitySelector, Expect,
+    FundingOp, MarketingOp, PlaceTarget, RenameTarget, ResearchCategoryTarget, Script,
     ScriptAction, SearchAnchor, ShowAdmissionOp, ShowFrequency, ShowTrickOp, TankSalinity,
     TerrainTarget, TerraformOp, TerraformStyle, TickDialog, UnassignTarget,
 };
@@ -501,6 +506,14 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         ActionKind::ShowFrequency { frequency, tx, ty } => exec_show_frequency(*frequency, *tx, *ty),
         ActionKind::ShowAdmission { op, species, tx, ty } => exec_show_admission(*op, species, *tx, *ty),
         ActionKind::ShowTrick { op, species, tx, ty } => exec_show_trick(*op, species, *tx, *ty),
+        ActionKind::Admission { op } => exec_admission(*op),
+        ActionKind::Marketing { op } => exec_marketing(*op),
+        ActionKind::ResearchFunding { branch, op } => exec_research_funding(branch, *op),
+        ActionKind::ResearchCategory { branch, category, enabled } => {
+            exec_research_category(branch, *category, *enabled)
+        }
+        ActionKind::Rename { target, name } => exec_rename(target, name),
+        ActionKind::Upgrade { selector, index } => exec_upgrade(selector, *index),
     };
 
     let dialog_res = finish_dialogs();
@@ -2383,5 +2396,352 @@ fn exec_show_trick(op: ShowTrickOp, species: &str, tx: i32, ty: i32) -> Result<E
         tile: tile_str,
         entity_tile: format!("tricks={}->{}", before.len(), after.len()),
         entity: op_label,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Stage 8: Management panels (admission, marketing, research/conservation,
+//          renames, building upgrades)
+// ---------------------------------------------------------------------------
+
+/// `ZooStatus::admission_price` offset (`+0x1150` from `ZooStatus`, which lives at `GLOBAL_ZTGameMgr + 0x10`).
+const ZOO_STATUS_ADMISSION_PRICE: u32 = 0x1150;
+/// `increaseAdmissionPrice` (`0x00616e56`) / `decreaseAdmissionPrice` (`0x00616e85`) step (`DAT_00630d58`).
+const ADMISSION_PRICE_STEP: f32 = 0.25;
+/// `changeMarketingFunding` (`0x00589a3e`) element IDs for decrease (`0xfd4`) and increase (`0xfd5`).
+const MARKETING_DEC_ELEM_ID: i32 = 0xfd4;
+const MARKETING_INC_ELEM_ID: i32 = 0xfd5;
+/// `clickNCBuildingUpgrade` (`0x00617ff2`) base element ID (`param_1 - 0x1217` = upgrade index).
+const NCBUILDING_UPGRADE_BASE_ID: i32 = 0x1217;
+
+fn exec_admission(op: AdmissionOp) -> Result<ExecOutcome, String> {
+    let label = match op {
+        AdmissionOp::Inc => "admission/inc".to_string(),
+        AdmissionOp::Dec => "admission/dec".to_string(),
+        AdmissionOp::Set(p) => format!("admission/{p:.2}"),
+    };
+    let gm = globals().ztgamemgr_ptr() as u32;
+    if gm == 0 {
+        return Err("GLOBAL_ZTGameMgr is null".to_string());
+    }
+    let zoo_status = gm + 0x10;
+    let before: f32 = get_from_memory(zoo_status + ZOO_STATUS_ADMISSION_PRICE);
+    let target = match op {
+        AdmissionOp::Inc => before + ADMISSION_PRICE_STEP,
+        AdmissionOp::Dec => before - ADMISSION_PRICE_STEP,
+        AdmissionOp::Set(p) => p,
+    };
+    unsafe {
+        zoostatus::SET_ADULT_ADMISSION_PRICE.hooked()(zoo_status as *const u32, target);
+        zoostatus::SHOW_PRICES.hooked()(zoo_status as *const u32);
+    }
+    let after: f32 = get_from_memory(zoo_status + ZOO_STATUS_ADMISSION_PRICE);
+    let ok = match op {
+        AdmissionOp::Inc | AdmissionOp::Dec => (after - before).abs() > 1e-4,
+        AdmissionOp::Set(_) => true,
+    };
+    Ok(ExecOutcome {
+        result: if ok { "ok" } else { "refused" }.to_string(),
+        tile: "-".to_string(),
+        entity_tile: format!("adm={before:.2}->{after:.2}"),
+        entity: label,
+    })
+}
+
+fn exec_marketing(op: MarketingOp) -> Result<ExecOutcome, String> {
+    let label = match op {
+        MarketingOp::Inc => "marketing/inc".to_string(),
+        MarketingOp::Dec => "marketing/dec".to_string(),
+        MarketingOp::Set(lvl) => format!("marketing/{lvl}"),
+    };
+    let mgr = globals().ztmarketingmgr_ptr() as u32;
+    let mkt: u32 = if mgr != 0 { get_from_memory(mgr + 0x0c) } else { 0 };
+    if mkt == 0 {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "no_marketing".to_string(),
+            entity: label,
+        });
+    }
+    let before: u32 = get_from_memory(mkt + 0x0c);
+    let vec_start: u32 = get_from_memory(mkt + 0x10);
+    let vec_end: u32 = get_from_memory(mkt + 0x14);
+    let count = vec_end.saturating_sub(vec_start) / 0x0c;
+
+    let ok = match op {
+        MarketingOp::Inc => {
+            unsafe { CHANGE_MARKETING_FUNDING.hooked()(MARKETING_INC_ELEM_ID) };
+            get_from_memory::<u32>(mkt + 0x0c) != before
+        }
+        MarketingOp::Dec => {
+            unsafe { CHANGE_MARKETING_FUNDING.hooked()(MARKETING_DEC_ELEM_ID) };
+            get_from_memory::<u32>(mkt + 0x0c) != before
+        }
+        MarketingOp::Set(lvl) => {
+            if lvl >= count {
+                false
+            } else {
+                unsafe { ztmarketing::SET_FUNDING_LEVEL.hooked()(mkt as *const u32, lvl) };
+                true
+            }
+        }
+    };
+    let after: u32 = get_from_memory(mkt + 0x0c);
+    Ok(ExecOutcome {
+        result: if ok { "ok" } else { "refused" }.to_string(),
+        tile: "-".to_string(),
+        entity_tile: format!("lvl={before}->{after}"),
+        entity: label,
+    })
+}
+
+/// Resolves a `ZTResearchBranch*` from `GLOBAL_ZTResearchMgr->branch_array` by numeric index or
+/// case-insensitive substring of its cached display name (`+0x10`).
+fn resolve_research_branch(spec: &str) -> Result<Option<u32>, String> {
+    let mgr = globals().ztresearchmgr_ptr() as u32;
+    if mgr == 0 {
+        return Err("GLOBAL_ZTResearchMgr is null".to_string());
+    }
+    let start: u32 = get_from_memory(mgr + 0x0c);
+    let end: u32 = get_from_memory(mgr + 0x10);
+    let count = (end.saturating_sub(start) / 4) as usize;
+    if let Ok(idx) = spec.parse::<usize>() {
+        if idx >= count {
+            return Ok(None);
+        }
+        let branch: u32 = get_from_memory(start + (idx as u32) * 4);
+        return Ok(if branch != 0 { Some(branch) } else { None });
+    }
+    let needle = spec.to_ascii_lowercase();
+    for i in 0..count {
+        let branch: u32 = get_from_memory(start + (i as u32) * 4);
+        if branch == 0 {
+            continue;
+        }
+        let name = String::from_utf8_lossy(&object_bytes(branch + 0x10)).to_ascii_lowercase();
+        if name.contains(&needle) {
+            return Ok(Some(branch));
+        }
+    }
+    Ok(None)
+}
+
+fn exec_research_funding(branch_spec: &str, op: FundingOp) -> Result<ExecOutcome, String> {
+    let op_str = match op {
+        FundingOp::Inc => "inc",
+        FundingOp::Dec => "dec",
+    };
+    let label = format!("research/{branch_spec}/{op_str}");
+    let Some(branch) = resolve_research_branch(branch_spec)? else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "no_branch".to_string(),
+            entity: label,
+        });
+    };
+    let before: i32 = get_from_memory(branch + 0x44);
+    unsafe {
+        match op {
+            FundingOp::Inc => ztresearchbranch::INCREASE_FUNDING.hooked()(branch as *const u32),
+            FundingOp::Dec => ztresearchbranch::DECREASE_FUNDING.hooked()(branch as *const u32),
+        }
+    }
+    let after: i32 = get_from_memory(branch + 0x44);
+    Ok(ExecOutcome {
+        result: if after != before { "ok" } else { "refused" }.to_string(),
+        tile: "-".to_string(),
+        entity_tile: format!("lvl={before}->{after}"),
+        entity: label,
+    })
+}
+
+fn exec_research_category(
+    branch_spec: &str,
+    category: ResearchCategoryTarget,
+    enabled: bool,
+) -> Result<ExecOutcome, String> {
+    let cat_str = match category {
+        ResearchCategoryTarget::Index(i) => i.to_string(),
+        ResearchCategoryTarget::All => "all".to_string(),
+    };
+    let state_str = if enabled { "on" } else { "off" };
+    let label = format!("research/{branch_spec}/cat/{cat_str}/{state_str}");
+    let Some(branch) = resolve_research_branch(branch_spec)? else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "no_branch".to_string(),
+            entity: label,
+        });
+    };
+    let cat_start: u32 = get_from_memory(branch + 0x38);
+    let cat_end: u32 = get_from_memory(branch + 0x3c);
+    let cat_count = (cat_end.saturating_sub(cat_start) / 4) as usize;
+    let target_byte = enabled as u8;
+
+    let mut changed = 0usize;
+    match category {
+        ResearchCategoryTarget::Index(idx) => {
+            if idx >= cat_count {
+                return Ok(ExecOutcome {
+                    result: "refused".to_string(),
+                    tile: "-".to_string(),
+                    entity_tile: format!("oob={idx}/{cat_count}"),
+                    entity: label,
+                });
+            }
+            let cat_ptr: u32 = get_from_memory(cat_start + (idx as u32) * 4);
+            if cat_ptr != 0 {
+                let before: u8 = get_from_memory(cat_ptr + 0x34);
+                if (before != 0) != enabled {
+                    save_to_memory(cat_ptr + 0x34, target_byte);
+                    changed = 1;
+                }
+            }
+        }
+        ResearchCategoryTarget::All => {
+            for i in 0..cat_count {
+                let cat_ptr: u32 = get_from_memory(cat_start + (i as u32) * 4);
+                if cat_ptr != 0 {
+                    let before: u8 = get_from_memory(cat_ptr + 0x34);
+                    if (before != 0) != enabled {
+                        save_to_memory(cat_ptr + 0x34, target_byte);
+                        changed += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(ExecOutcome {
+        result: if changed > 0 { "ok" } else { "refused" }.to_string(),
+        tile: "-".to_string(),
+        entity_tile: format!("changed={changed}/{cat_count}"),
+        entity: label,
+    })
+}
+
+fn exec_rename(target: &RenameTarget, name: &str) -> Result<ExecOutcome, String> {
+    match target {
+        RenameTarget::Entity(selector) => {
+            let Some((id, entity)) = resolve_entity(selector) else {
+                return Ok(ExecOutcome {
+                    result: "unresolved".to_string(),
+                    tile: "-".to_string(),
+                    entity_tile: "-".to_string(),
+                    entity: "-".to_string(),
+                });
+            };
+            let etype: u32 = get_from_memory(entity + 0x128);
+            let label = if etype != 0 { type_label(etype) } else { "unknown".to_string() };
+            let tx = get_from_memory::<i32>(entity + 0x114) >> 6;
+            let ty = get_from_memory::<i32>(entity + 0x118) >> 6;
+            let tile_str = format!("({tx},{ty})");
+            let entity_str = format!("{label}#{id}");
+
+            let before = object_bytes(entity + 0x108);
+            let vstr = VanillaString::new(name);
+            let vtable: u32 = get_from_memory(entity);
+            let set_name_addr: u32 = get_from_memory(vtable + 0x1c);
+            let set_name: unsafe extern "thiscall" fn(*const u32, *const u32) =
+                unsafe { std::mem::transmute(set_name_addr) };
+            unsafe { set_name(entity as *const u32, vstr.as_ptr()) };
+            let after = object_bytes(entity + 0x108);
+            let ok = after == name.as_bytes() || after != before;
+            Ok(ExecOutcome {
+                result: if ok { "ok" } else { "refused" }.to_string(),
+                tile: tile_str.clone(),
+                entity_tile: tile_str,
+                entity: entity_str,
+            })
+        }
+        RenameTarget::Habitat(tx, ty) => {
+            let tile_str = format!("({tx},{ty})");
+            let Some(hab) = habitat_at_tile(*tx, *ty) else {
+                return Ok(ExecOutcome {
+                    result: "refused".to_string(),
+                    tile: tile_str,
+                    entity_tile: "no_habitat".to_string(),
+                    entity: "habitat".to_string(),
+                });
+            };
+            let before = object_bytes(hab + 0x154);
+            let vstr = VanillaString::new(name);
+            unsafe { zthabitat::SET_NAME.hooked()(hab as *const u32, vstr.as_ptr()) };
+            let after = object_bytes(hab + 0x154);
+            let ok = after == name.as_bytes() || after != before;
+            Ok(ExecOutcome {
+                result: if ok { "ok" } else { "refused" }.to_string(),
+                tile: tile_str.clone(),
+                entity_tile: tile_str,
+                entity: "habitat".to_string(),
+            })
+        }
+    }
+}
+
+fn building_upgrade_count(etype: u32) -> u32 {
+    let head: u32 = get_from_memory(etype + 0x168);
+    if head == 0 {
+        return 0;
+    }
+    let mut node: u32 = get_from_memory(head);
+    let mut count = 0u32;
+    while node != 0 && node != head && count < 64 {
+        node = get_from_memory(node);
+        count += 1;
+    }
+    count
+}
+
+fn exec_upgrade(selector: &EntitySelector, index: u32) -> Result<ExecOutcome, String> {
+    let Some((id, entity)) = resolve_entity(selector) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: "-".to_string(),
+        });
+    };
+    let etype: u32 = get_from_memory(entity + 0x128);
+    let label = if etype != 0 { type_label(etype) } else { "unknown".to_string() };
+    let tx = get_from_memory::<i32>(entity + 0x114) >> 6;
+    let ty = get_from_memory::<i32>(entity + 0x118) >> 6;
+    let tile_str = format!("({tx},{ty})");
+    let entity_str = format!("{label}#{id}");
+
+    if !is_ztbuilding_type(etype) {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str.clone(),
+            entity_tile: "not_building".to_string(),
+            entity: entity_str,
+        });
+    }
+
+    let count = building_upgrade_count(etype);
+    let before: u32 = get_from_memory(entity + 0x188);
+    let ok = if index < count {
+        let mapview = unsafe { GET_MAPVIEW.hooked()() };
+        if mapview.is_null() {
+            return Err("ZTUI::general::getMapview() returned null".to_string());
+        }
+        unsafe {
+            SET_SELECTED_ENTITY_0.hooked()(mapview, entity as *const u32, false);
+            CLICK_NCBUILDING_UPGRADE.hooked()(NCBUILDING_UPGRADE_BASE_ID + index as i32);
+        }
+        get_from_memory::<u32>(entity + 0x188) == index
+    } else {
+        let ret = unsafe { ztbuilding::USE_UPGRADE.hooked()(entity as *const std::ffi::c_void, index) };
+        low_byte_bool(ret)
+    };
+    let after: u32 = get_from_memory(entity + 0x188);
+    Ok(ExecOutcome {
+        result: if ok { "ok" } else { "refused" }.to_string(),
+        tile: tile_str,
+        entity_tile: format!("upg={before}->{after}/{count}"),
+        entity: entity_str,
     })
 }
