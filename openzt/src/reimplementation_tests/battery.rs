@@ -351,6 +351,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "STD_CONTAINERS_DETOURS_ENABLED", run: tests::std_containers::run_std_containers_detours_enabled_test },
             RegisteredTest { name: "STD_CONTAINERS_FIXTURE", run: tests::std_containers::run_std_containers_fixture_test },
             RegisteredTest { name: "STD_CONTAINERS_UPGRADE_LIST_LIVE", run: tests::std_containers::run_std_containers_upgrade_list_live_test },
+            RegisteredTest { name: "STD_CONTAINERS_PATH_STEP_CLEAR_LIVE", run: tests::std_containers::run_std_containers_path_step_clear_live_test },
             RegisteredTest { name: "STD_VECTORS_DETOURS_ENABLED", run: tests::std_vectors::run_std_vectors_detours_enabled_test },
             RegisteredTest { name: "STD_VECTORS_FIXTURE", run: tests::std_vectors::run_std_vectors_fixture_test },
             RegisteredTest { name: "STD_STRINGS_FIXTURE", run: tests::std_strings::run_std_strings_fixture_test },

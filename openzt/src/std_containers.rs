@@ -34,6 +34,7 @@ use openzt_detour::generated::{
     standalone::{ATOI, ATOL},
     msvc_std_list24::LIST24_CTOR,
     msvc_std_list_ivec3::INSERT_IVEC3 as LIST_PATH_STEP_INSERT,
+    msvc_std_listbfpos::CLEAR_0X440AAA as LIST_PATH_STEP_CLEAR,
     msvc_std_list_ztbuildingupgrade::{
         ERASE_ZTBUILDING_UPGRADE as LIST_UPGRADE_ERASE, INSERT_ZTBUILDING_UPGRADE as LIST_UPGRADE_INSERT,
         LIST_ZTBUILDING_UPGRADE as LIST_UPGRADE_CTOR,
@@ -76,6 +77,13 @@ pub(crate) fn path_step_insert(result: u32, position: u32, value: u32) -> u32 {
     let node = vanilla_list::insert_before(PATH_STEP_NODE_SIZE, position, value, 3);
     save_to_memory(result, node);
     result
+}
+
+/// `list<BFPos>::clear()` (`0x00440aaa`): returns every 20-byte path-step node to the 24-byte freelist front to back
+/// and leaves the sentinel self-linked.
+pub(crate) fn path_step_clear(list_slot: u32) {
+    let sentinel: u32 = get_from_memory(list_slot);
+    vanilla_list::NodeList::path_steps(sentinel).clear();
 }
 
 /// `list<uint>::insert(position, first, last)`: inserts, in order, the value of every node of another list from
@@ -331,6 +339,11 @@ mod detours {
     #[detour(LIST_PATH_STEP_INSERT)]
     unsafe extern "stdcall" fn list_path_step_insert_detour(result: *const i32, position: i32, value: *const i32) -> *const i32 {
         path_step_insert(result as u32, position as u32, value as u32) as *const i32
+    }
+
+    #[detour(LIST_PATH_STEP_CLEAR)]
+    unsafe extern "thiscall" fn list_path_step_clear_detour(this: *const c_void) {
+        path_step_clear(this as u32);
     }
 
     #[detour(LIST24_CTOR)]

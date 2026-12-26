@@ -837,3 +837,46 @@ pub(crate) fn run_std_containers_upgrade_list_live_test(failure_log: &mut Option
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Live real-vs-port test for `list<BFPos>::clear()` (`0x00440aaa`).
+pub(crate) fn run_std_containers_path_step_clear_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::msvc_std_listbfpos::CLEAR_0X440AAA;
+    use crate::reimplementation_tests::harness::with_ports_off;
+
+    let test_name = "STD_CONTAINERS_PATH_STEP_CLEAR_LIVE";
+    let mut failures = Vec::new();
+    prime(PATH_STEP_NODE_SIZE);
+
+    let cases: [(&str, &[[u32; 3]]); 3] = [
+        ("empty", &[]),
+        ("single", &[[10, 20, 30]]),
+        ("three", &[[1, 2, 3], [4, 5, 6], [7, 8, 9]]),
+    ];
+
+    for &(label, steps) in &cases {
+        compare_poles(&mut failures, label, PATH_STEP_NODE_SIZE, |pole| {
+            let slot_box = Box::new([0u32; 1]);
+            let slot = slot_box.as_ptr() as u32;
+            vanilla_list::construct(slot, PATH_STEP_NODE_SIZE);
+            let sentinel: u32 = get_from_memory(slot);
+            for step in steps {
+                vanilla_list::insert_path_step(sentinel, step.as_ptr() as u32);
+            }
+            let before = dump_list(slot, 3, PATH_STEP_NODE_SIZE);
+            match pole {
+                Pole::Vanilla => with_ports_off(&["std_containers"], || unsafe {
+                    CLEAR_0X440AAA.vanilla()(slot as *const c_void);
+                }),
+                Pole::Port => std_containers::path_step_clear(slot),
+                Pole::Hooked => unsafe {
+                    CLEAR_0X440AAA.hooked()(slot as *const c_void);
+                },
+            }
+            let after = dump_list(slot, 3, PATH_STEP_NODE_SIZE);
+            vanilla_list::destroy(slot, PATH_STEP_NODE_SIZE);
+            vec![before, after, Allocator::dump(PATH_STEP_NODE_SIZE)]
+        });
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
