@@ -356,12 +356,42 @@ pub(crate) struct TickDialog {
     pub(crate) answers: Vec<DialogAnswer>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutoDialog {
+    Accept,
+    Decline,
+}
+
+impl AutoDialog {
+    pub(crate) fn parse(token: &str) -> Result<Self, String> {
+        match token.to_ascii_lowercase().as_str() {
+            "accept" => Ok(Self::Accept),
+            "decline" => Ok(Self::Decline),
+            _ => Err(format!("invalid auto_dialog policy '{token}' (expected accept/decline)")),
+        }
+    }
+
+    /// Deterministic answer for a modal `BFUIMgr::confirmDialog` given its Win32 `style`
+    /// (`0` = MB_OK, `1` = MB_OKCANCEL, `4` = MB_YESNO).
+    #[allow(dead_code)]
+    pub(crate) fn answer_for_style(self, style: u32) -> DialogAnswer {
+        match (self, style) {
+            (Self::Accept, 4) => DialogAnswer::Yes,
+            (Self::Accept, _) => DialogAnswer::Ok,
+            (Self::Decline, 4) => DialogAnswer::No,
+            (Self::Decline, 1) => DialogAnswer::Cancel,
+            (Self::Decline, _) => DialogAnswer::Ok,
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct ScriptHeader {
     pub(crate) zoo: Option<String>,
     pub(crate) ticks: Option<u32>,
     pub(crate) dt: Option<u32>,
     pub(crate) save_every: Option<u32>,
+    pub(crate) auto_dialog: Option<AutoDialog>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -439,7 +469,10 @@ fn try_parse_header_line(line: &str, header: &mut ScriptHeader, seen_body: bool)
     let mut parts = line.splitn(2, char::is_whitespace);
     let key = parts.next().unwrap_or("").to_ascii_lowercase();
     let rest = parts.next().map(str::trim).unwrap_or("");
-    let is_header = matches!(key.as_str(), "zoo" | "ticks" | "dt" | "save_every" | "save-every");
+    let is_header = matches!(
+        key.as_str(),
+        "zoo" | "ticks" | "dt" | "save_every" | "save-every" | "auto_dialog" | "auto-dialog"
+    );
     if !is_header {
         return Ok(false);
     }
@@ -482,6 +515,12 @@ fn try_parse_header_line(line: &str, header: &mut ScriptHeader, seen_body: bool)
                 return Err("save_every must be greater than 0".to_string());
             }
             header.save_every = Some(val);
+        }
+        "auto_dialog" | "auto-dialog" => {
+            if header.auto_dialog.is_some() {
+                return Err("duplicate header directive 'auto_dialog'".to_string());
+            }
+            header.auto_dialog = Some(AutoDialog::parse(rest)?);
         }
         _ => unreachable!(),
     }
@@ -1772,5 +1811,24 @@ mod tests {
         assert_eq!(script.actions[3].expect, Expect::Any);
         assert!(Script::parse("40 reload").is_err());
         assert!(Script::parse("40 reload bogus expect ok").is_err());
+    }
+
+    #[test]
+    fn parses_stage11_auto_dialog_header() {
+        let text = "\
+            zoo Saved Games/two-empty-exhibits.zoo\n\
+            auto_dialog accept\n\
+            5 undo expect any\n\
+        ";
+        let script = Script::parse(text).expect("valid auto_dialog accept script");
+        assert_eq!(script.header.auto_dialog, Some(AutoDialog::Accept));
+        assert_eq!(AutoDialog::Accept.answer_for_style(4), DialogAnswer::Yes);
+        assert_eq!(AutoDialog::Accept.answer_for_style(0), DialogAnswer::Ok);
+        assert_eq!(AutoDialog::Decline.answer_for_style(4), DialogAnswer::No);
+        assert_eq!(AutoDialog::Decline.answer_for_style(1), DialogAnswer::Cancel);
+        assert_eq!(AutoDialog::Decline.answer_for_style(0), DialogAnswer::Ok);
+        assert!(Script::parse("auto_dialog decline\n5 undo expect any\n").is_ok());
+        assert!(Script::parse("auto_dialog maybe\n5 undo expect any\n").is_err());
+        assert!(Script::parse("5 undo expect any\nauto_dialog accept\n").is_err());
     }
 }

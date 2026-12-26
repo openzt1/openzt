@@ -1,0 +1,10 @@
+# Stage 11 shrunk reproducer (from random_scripts.py seed 8, shrunk 31 -> 1 line in 15 steps).
+# Recorded in orchestrator/plans/scripted-actions-findings.md: smooth terraform raise at tick 62
+# diverges on tick 62 (BFWorldMgr::save+0x145: "boy" vs "girl" guest record).
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 100
+dt 500
+save_every 50
+auto_dialog accept
+
+62 terraform raise smooth brush 2 steps 1 at 23,60 expect any

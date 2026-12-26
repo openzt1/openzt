@@ -1,0 +1,10 @@
+# Stage 11 shrunk reproducer (from random_scripts.py seed 7, shrunk 29 -> 1 line in 9 steps).
+# Recorded in orchestrator/plans/scripted-actions-findings.md: placing a tour guide at tick 15
+# diverges on tick 15 (BFCogGoal::save+0x73 / BFUnit::save+0xe2).
+zoo Saved Games/baseline-show-simple.zoo
+ticks 50
+dt 500
+save_every 50
+auto_dialog accept
+
+15 place tour near entity dolphin 0 radius 10 expect any

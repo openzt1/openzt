@@ -64,9 +64,9 @@ use crate::{
 };
 
 pub(crate) use crate::sim_script_parser::{
-    ActionKind, AdmissionOp, BulldozeTarget, DialogAnswer, EdgeDir, EntitySelector, Expect,
-    FundingOp, MarketingOp, PlaceTarget, ReloadMode, RenameTarget, ResearchCategoryTarget, Script,
-    ScriptAction, SearchAnchor, ShowAdmissionOp, ShowFrequency, ShowTrickOp, TankSalinity,
+    ActionKind, AdmissionOp, AutoDialog, BulldozeTarget, DialogAnswer, EdgeDir, EntitySelector,
+    Expect, FundingOp, MarketingOp, PlaceTarget, ReloadMode, RenameTarget, ResearchCategoryTarget,
+    Script, ScriptAction, SearchAnchor, ShowAdmissionOp, ShowFrequency, ShowTrickOp, TankSalinity,
     TerrainTarget, TerraformOp, TerraformStyle, TickDialog, UnassignTarget,
 };
 
@@ -81,6 +81,7 @@ struct DialogState {
     queue: VecDeque<DialogAnswer>,
     used: Vec<DialogAnswer>,
     unexpected: Option<String>,
+    auto_dialog: Option<AutoDialog>,
 }
 
 fn dialog_state() -> &'static Mutex<DialogState> {
@@ -88,16 +89,19 @@ fn dialog_state() -> &'static Mutex<DialogState> {
     STATE.get_or_init(|| Mutex::new(DialogState::default()))
 }
 
-pub(crate) fn enable_dialog_interception() {
+pub(crate) fn enable_dialog_interception(auto_dialog: Option<AutoDialog>) {
     let mut state = dialog_state().lock().unwrap();
     state.queue.clear();
     state.used.clear();
     state.unexpected = None;
+    state.auto_dialog = auto_dialog;
     DIALOG_INTERCEPT_ACTIVE.store(true, Ordering::Release);
 }
 
 pub(crate) fn disable_dialog_interception() {
     DIALOG_INTERCEPT_ACTIVE.store(false, Ordering::Release);
+    let mut state = dialog_state().lock().unwrap();
+    state.auto_dialog = None;
 }
 
 fn arm_dialogs(answers: &[DialogAnswer]) {
@@ -133,13 +137,18 @@ pub(crate) fn finish_tick_dialogs(
     let res = finish_dialogs();
     match res {
         Ok(used) => {
-            if !dialogs.is_empty() {
-                let raw = dialogs.iter().map(|d| d.raw.as_str()).collect::<Vec<_>>().join("; ");
+            if !dialogs.is_empty() || !used.is_empty() {
+                let raw = if dialogs.is_empty() {
+                    format!("{tick} <auto_dialog>")
+                } else {
+                    dialogs.iter().map(|d| d.raw.as_str()).collect::<Vec<_>>().join("; ")
+                };
+                let expect = if dialogs.is_empty() { Expect::Any } else { Expect::Ok };
                 let used_str = used.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
                 log.push(ActionRecord {
                     tick,
                     action: raw,
-                    expect: Expect::Ok,
+                    expect,
                     result: "ok".to_string(),
                     cash_delta: 0.0,
                     entity_delta: 0,
@@ -189,6 +198,10 @@ pub(crate) fn intercept_confirm_dialog(
     }
     let mut state = dialog_state().lock().unwrap();
     let code = if let Some(answer) = state.queue.pop_front() {
+        state.used.push(answer);
+        answer.code()
+    } else if let Some(policy) = state.auto_dialog {
+        let answer = policy.answer_for_style(style);
         state.used.push(answer);
         answer.code()
     } else {

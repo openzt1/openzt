@@ -473,8 +473,8 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
     let io_error = |error: std::io::Error| error.to_string();
     let mut trace = fs::File::create(directory.join("trace.tsv")).map_err(io_error)?;
     let mut action_log: Vec<sim_script::ActionRecord> = Vec::new();
-    if script.is_some() {
-        sim_script::enable_dialog_interception();
+    if let Some(ref s) = script {
+        sim_script::enable_dialog_interception(s.header.auto_dialog);
     }
     let loop_result: Result<(), String> = (|| {
         for tick in 0..=ticks {

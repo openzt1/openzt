@@ -121,17 +121,22 @@ def parse_script_meta(path):
             continue
         parts = line.split(None, 1)
         key = parts[0].lower()
-        if key in ("zoo", "ticks", "dt", "save_every", "save-every"):
+        if key in ("zoo", "ticks", "dt", "save_every", "save-every", "auto_dialog", "auto-dialog"):
             if seen_body:
                 sys.exit(f"{path}:{line_no}: header directive '{key}' must appear before any action lines")
             if len(parts) < 2 or not parts[1].strip():
                 sys.exit(f"{path}:{line_no}: missing value for header directive '{key}'")
-            canon = "save_every" if key == "save-every" else key
+            canon = key.replace("-", "_")
             if canon in header:
                 sys.exit(f"{path}:{line_no}: duplicate header directive '{canon}'")
             val = parts[1].strip()
             if canon == "zoo":
                 header[canon] = val
+            elif canon == "auto_dialog":
+                low = val.lower()
+                if low not in ("accept", "decline"):
+                    sys.exit(f"{path}:{line_no}: invalid auto_dialog policy '{val}' (expected accept/decline)")
+                header[canon] = low
             else:
                 try:
                     num = int(val)
