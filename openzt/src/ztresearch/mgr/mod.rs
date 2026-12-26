@@ -401,7 +401,7 @@ pub fn register_lua_commands() {
 
 /// Detours `ZTResearchBranch::pickRandomProgram` and `ZTResearchMgr::getProgram` for their vanilla callers.
 pub(crate) mod research_branch_detours {
-    use openzt_detour::generated::{ztresearchbranch::PICK_RANDOM_PROGRAM, ztresearchmgr::GET_PROGRAM};
+    use openzt_detour::generated::{ztresearchbranch::PICK_RANDOM_PROGRAM, ztresearchmgr::GET_PROGRAM, ztresearchprogram::LOAD_PROGRAM};
     use openzt_detour_macro::detour_mod;
 
     use super::*;
@@ -421,6 +421,11 @@ pub(crate) mod research_branch_detours {
             unsafe { ref_from_memory::<ZTResearchMgr>(this) }
                 .get_program(id)
                 .map_or(std::ptr::null(), |p| p as *const ZTResearchProgram as *const i16)
+        }
+
+        #[detour(LOAD_PROGRAM)]
+        unsafe extern "thiscall" fn load_program(this: *const u32, path: *const u32) -> bool {
+            unsafe { ref_from_memory::<ZTResearchProgram>(this) }.load_program(path)
         }
     }
 

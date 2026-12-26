@@ -2,7 +2,7 @@ use crate::bfmap;
 use crate::util::{function_at, virtual_method};
 use openzt_detour::generated::{
         bfentity::{DIR_TO_SET as BFENTITY_DIR_TO_SET, GET_TILE as BFENTITY_GET_TILE, SET_WORLD_POS as BFENTITY_SET_WORLD_POS
-    },bfuimgr::DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1,
+    },bfuimgr::{CONFIRM_DIALOG_0 as BFUIMGR_CONFIRM_DIALOG_0, DISPLAY_MESSAGE_1 as BFUIMGR_DISPLAY_MESSAGE_1},
         bfworldmgr::{ADD_ENTITY as BFWORLDMGR_ADD_ENTITY, GET_TYPE as BFWORLDMGR_GET_TYPE, REMOVE_ENTITY as BFWORLDMGR_REMOVE_ENTITY, VERIFY_ENTITY_0 as BFWORLDMGR_VERIFY_ENTITY_0},
         ztshowmgr::GET_SHOW_INFO as ZTSHOWMGR_GET_SHOW_INFO,
         poolalloc::{ALLOCATE as POOLALLOC_ALLOCATE, DEALLOCATE as POOLALLOC_DEALLOCATE, DEALLOCATE_N_4 as POOLALLOC_DEALLOCATE_N_4},
@@ -11,7 +11,6 @@ use openzt_detour::generated::{
         zthabitat::{
             GENERATE_FACES,
         },
-        zthabitatmgr::NAME_HABITAT,
         ztmapview::{ADD_UNDO_ACTION, REMOVE_ENTITY as ZTMAPVIEW_REMOVE_ENTITY, SET_SELECTED_ENTITY_0 as ZTMAPVIEW_SET_SELECTED_ENTITY_0},
         zttankwall::SET_IS_COMBINED_CONNECTOR,
         ztui_buyh::REFRESH as ZTUI_BUYH_REFRESH,
@@ -576,7 +575,6 @@ impl ZTHabitatMgr {
     pub fn create_habitat(&self, seed_tile_ptr: u32, resize_tile_ptr: u32, gate_tile_ptr: u32, name_ptr: u32) {
         // Diagnostic: what rebuilds a tank during a show
         diagnose_rebuild("create_habitat", &[seed_tile_ptr, resize_tile_ptr]);
-        let mgr_ptr = self as *const Self as *const u32;
 
         let mut habitat_ptr = unsafe { OPERATOR_NEW.original()(0x178) } as u32;
         if habitat_ptr != 0 {
@@ -625,7 +623,7 @@ impl ZTHabitatMgr {
         }
 
         if name_ptr == 0 {
-            unsafe { NAME_HABITAT.original()(mgr_ptr, habitat_ptr as *const u32) };
+            self.name_habitat(habitat_ptr);
         } else {
             unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) }.set_name(name_ptr);
             self.decrement_habitat_num();
@@ -997,7 +995,6 @@ impl ZTHabitatMgr {
     pub fn fence_placed(&self, tile_ptr: u32, direction: u32) {
         // Diagnostic: what rebuilds a tank during a show
         diagnose_rebuild("fence_placed", &[tile_ptr]);
-        let mgr_ptr = self as *const Self as *const u32;
         let base = get_module_base("zoo.exe") as u32;
         if get_from_memory::<u8>(base + GATE_CONVERSION_IN_PROGRESS_RVA) != 0 {
             return;
@@ -1183,7 +1180,7 @@ impl ZTHabitatMgr {
         if new_is_tank || old_is_tank {
             self.decrement_habitat_num();
         } else {
-            unsafe { NAME_HABITAT.original()(mgr_ptr, new_habitat_ptr as *const u32) };
+            self.name_habitat(new_habitat_ptr);
         }
         self.add_habitat(new_habitat_ptr);
 
@@ -4025,13 +4022,12 @@ impl ZTHabitatMgr {
         self.remove_habitat(tank_ptr);
         self.replace_gate();
 
-        let mgr_ptr = self as *const Self as *const u32;
         let habitat_a_ptr = Self::new_plain_habitat(tile_a_ptr);
-        unsafe { NAME_HABITAT.original()(mgr_ptr, habitat_a_ptr as *const u32) };
+        self.name_habitat(habitat_a_ptr);
         self.add_habitat(habitat_a_ptr);
 
         let habitat_b_ptr = Self::new_plain_habitat(tile_b_ptr);
-        unsafe { NAME_HABITAT.original()(mgr_ptr, habitat_b_ptr as *const u32) };
+        self.name_habitat(habitat_b_ptr);
         self.add_habitat(habitat_b_ptr);
 
         let pairs_a = unsafe { ref_from_memory::<ZTHabitat>(habitat_a_ptr) }.boundary_tile_pairs();
@@ -4062,7 +4058,6 @@ impl ZTHabitatMgr {
     ///    does not belong to the original tank. Finishes with the show/amphibious neighbour refresh.
     pub fn split_tank(&self, tank_ptr: u32, tile_a_ptr: u32, tile_b_ptr: u32, hint_tile_ptr: u32) -> bool {
         let tank = unsafe { ref_from_memory::<ZTTankExhibit>(tank_ptr as *const u32) };
-        let mgr_ptr = self as *const Self as *const u32;
 
         let mut entrance_ptr = tank.habitat.entrance_tile_ptr;
         if entrance_ptr != 0 {
@@ -4111,7 +4106,7 @@ impl ZTHabitatMgr {
             new_tank.drain();
         }
         new_tank.update_tank_info();
-        unsafe { NAME_HABITAT.original()(mgr_ptr, new_ptr as *const u32) };
+        self.name_habitat(new_ptr);
         self.add_habitat(new_ptr);
 
         let entrance_still_owned = entrance_ptr == 0 || {
@@ -4673,6 +4668,84 @@ impl ZTHabitatMgr {
                 unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) }.remove_from_all_vas(tile_ptr);
             }
         }
+    }
+
+    /// Ports `ZTHabitatMgr::nameHabitat` (`0x0044e43e`): prompts the player to name a newly created exhibit via the
+    /// `0xb0f4` dialog unless naming is suppressed (`DAT_00638f14`), the app is loading (`DAT_00638589`), or the
+    /// map view's `+0x378` flag is set.
+    pub fn name_habitat(&self, habitat_ptr: u32) {
+        const RVA_NAME_HABITAT_SUPPRESSED: u32 = 0x0063_8f14 - 0x0040_0000;
+        const RVA_ZTAPP_HANDLER: u32 = 0x0063_8154 - 0x0040_0000;
+        const RVA_ZTAPP_DEFAULT_HANDLER: u32 = 0x0044_1880 - 0x0040_0000;
+        const RVA_NAME_HABITAT_EDIT_OFFSET: u32 = 0x0063_b94c - 0x0040_0000;
+        const RVA_NAME_HABITAT_TITLE_OFFSET: u32 = 0x0063_b944 - 0x0040_0000;
+        const NAME_HABITAT_DIALOG_ID: i32 = 0xb0f4;
+
+        let base = get_module_base("zoo.exe") as u32;
+        if get_from_memory::<u8>(base + RVA_NAME_HABITAT_SUPPRESSED) != 0 {
+            return;
+        }
+        if get_from_memory::<u32>(base + RVA_ZTAPP_HANDLER) == 0 {
+            save_to_memory::<u32>(base + RVA_ZTAPP_HANDLER, base + RVA_ZTAPP_DEFAULT_HANDLER);
+        }
+        if get_from_memory::<u8>(base + RVA_APP_INIT_SUCCESS_BASE + 0x441) != 0 {
+            return;
+        }
+        let mapview = crate::bfuimgr::map_view();
+        if get_from_memory::<u8>(mapview + 0x378) != 0 {
+            return;
+        }
+
+        let mgr_ptr = (self as *const Self) as u32;
+        save_to_memory::<u8>(mgr_ptr + 0x6e, 1);
+
+        let sound_ptr = mgr_ptr + 0x5c;
+        let play_sound: unsafe extern "thiscall" fn(*const u32) = unsafe { function_at(virtual_method(sound_ptr, 0x2c)) };
+        unsafe { play_sound(sound_ptr as *const u32) };
+
+        let edit_id = (get_from_memory::<u16>(base + RVA_NAME_HABITAT_EDIT_OFFSET) as i32) + NAME_HABITAT_DIALOG_ID;
+        let edit_elem = crate::bfuimgr::get_element(edit_id);
+        if edit_elem != 0 {
+            let title_id = (get_from_memory::<u16>(base + RVA_NAME_HABITAT_TITLE_OFFSET) as i32) + NAME_HABITAT_DIALOG_ID;
+            let title_elem = crate::bfuimgr::get_element(title_id);
+            if title_elem != 0 {
+                let set_title: unsafe extern "thiscall" fn(*const u32, u32, u32) =
+                    unsafe { function_at(virtual_method(title_elem, 0xc8)) };
+                unsafe { set_title(title_elem as *const u32, 0x9e, 0) };
+            }
+
+            let name_begin: u32 = get_from_memory(habitat_ptr + 0x154);
+            let name_end: u32 = get_from_memory(habitat_ptr + 0x158);
+            let mut s1 = [0u32; 3];
+            vanilla_string::construct_range(s1.as_mut_ptr() as u32, name_begin, name_end);
+
+            let mut s1_copy = [0u32; 3];
+            vanilla_string::construct_copy(s1_copy.as_mut_ptr() as u32, s1.as_ptr() as u32);
+            let set_edit_text: unsafe extern "thiscall" fn(*const u32, [u32; 3], u32) =
+                unsafe { function_at(virtual_method(edit_elem, 0xc4)) };
+            unsafe { set_edit_text(edit_elem as *const u32, s1_copy, 0) };
+
+            let ui_mgr = crate::bfuimgr::ui_mgr() as *const u32;
+            let confirmed = unsafe { BFUIMGR_CONFIRM_DIALOG_0.hooked()(ui_mgr, NAME_HABITAT_DIALOG_ID, 0, 1, 0, 0) };
+            if confirmed == 1 {
+                let mut s2 = [0u32; 3];
+                vanilla_string::construct_default(s2.as_mut_ptr() as u32);
+                let get_edit_text: unsafe extern "thiscall" fn(*const u32, *mut u32) =
+                    unsafe { function_at(virtual_method(edit_elem, 0xcc)) };
+                unsafe { get_edit_text(edit_elem as *const u32, s2.as_mut_ptr()) };
+
+                unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) }.set_name(s2.as_ptr() as u32);
+                if s2[0] != 0 {
+                    crate::vanilla_pool::free(s2[0], s2[2].wrapping_sub(s2[0]));
+                }
+            }
+
+            if s1[0] != 0 {
+                crate::vanilla_pool::free(s1[0], s1[2].wrapping_sub(s1[0]));
+            }
+        }
+
+        save_to_memory::<u8>(mgr_ptr + 0x6e, 0);
     }
 }
 

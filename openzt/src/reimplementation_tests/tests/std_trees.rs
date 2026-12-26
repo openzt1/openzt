@@ -2074,3 +2074,32 @@ pub(crate) fn run_std_trees_iterator_helpers_live_test(failure_log: &mut Option<
 
     finish_test("STD_TREES_ITERATOR_HELPERS_LIVE", failures, failure_log)
 }
+
+/// `STD_TREES_TREE32_BASE_CTOR_LIVE`: compares `msvc_std_tree32::TREE32_CTOR` (`0x00409a84`) across `.vanilla()`,
+/// `std_trees::construct_tree32_base`, and `.hooked()`, verifying `EAX == this`, `*this != 0`, and clean return of the
+/// 32-byte node to `vanilla_pool`.
+pub(crate) fn run_std_trees_tree32_base_ctor_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::msvc_std_tree32::TREE32_CTOR as TREE32_BASE_CTOR;
+
+    let mut failures = Vec::new();
+    let mut results = Vec::new();
+    for pole in [Pole::Vanilla, Pole::Port, Pole::Hooked] {
+        let mut slot = 0xdead_beefu32;
+        let this = &raw mut slot;
+        let ret = match pole {
+            Pole::Vanilla => unsafe { TREE32_BASE_CTOR.vanilla()(this, 0) as u32 },
+            Pole::Port => std_trees::construct_tree32_base(this as u32),
+            Pole::Hooked => unsafe { TREE32_BASE_CTOR.hooked()(this, 0) as u32 },
+        };
+        let head = slot;
+        if head != 0 {
+            crate::vanilla_pool::free(head, TREE32_NODE_SIZE);
+        }
+        results.push((ret == this as u32, head != 0));
+    }
+    if results[0] != (true, true) || results[1] != results[0] || results[2] != results[0] {
+        failures.push(format!("tree32_base_ctor mismatch: {results:?}"));
+    }
+
+    finish_test("STD_TREES_TREE32_BASE_CTOR_LIVE", failures, failure_log)
+}

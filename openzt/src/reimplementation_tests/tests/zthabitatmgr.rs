@@ -15351,3 +15351,99 @@ pub(crate) fn run_zthabitatmgr_rust_allocation_lifecycle_test(failure_log: &mut 
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTHABITATMGR_NAME_HABITAT_LIVE`: compares `ZTHabitatMgr::nameHabitat` (`0x0044e43e`) across `.vanilla()` (with
+/// sibling detours switched off), `ZTHabitatMgr::name_habitat`, and `.hooked()`, covering all three early-return
+/// guards (`DAT_00638f14`, `DAT_00638589`, `mapview + 0x378`) and the active path with a fake `SNDSound` vtable at
+/// `+0x5c` and a non-existent edit-element ID so no modal dialog opens.
+pub(crate) fn run_zthabitatmgr_name_habitat_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::harness::with_all_ports_off;
+    use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+
+    static SOUND_CALLS: AtomicU32 = AtomicU32::new(0);
+    static FLAG_DURING_PLAY: AtomicU8 = AtomicU8::new(0);
+    static LAST_MGR: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "thiscall" fn fake_sound_play(_sound: *const u32) {
+        SOUND_CALLS.fetch_add(1, Ordering::Relaxed);
+        let mgr = LAST_MGR.load(Ordering::Relaxed);
+        if mgr != 0 {
+            FLAG_DURING_PLAY.store(get_from_memory::<u8>(mgr + 0x6e), Ordering::Relaxed);
+        }
+    }
+
+    let test_name = "ZTHABITATMGR_NAME_HABITAT_LIVE";
+    let base = get_module_base("zoo.exe") as u32;
+    let suppressed_addr = base + 0x0023_8f14;
+    let loading_addr = base + 0x0023_8589;
+    let edit_offset_addr = base + 0x0023_b94c;
+    let mapview = crate::bfuimgr::map_view();
+    if mapview == 0 {
+        return finish_test(test_name, vec!["live mapview is null".to_string()], failure_log);
+    }
+    let mapview_flag_addr = mapview + 0x378;
+
+    let saved_suppressed: u8 = get_from_memory(suppressed_addr);
+    let saved_loading: u8 = get_from_memory(loading_addr);
+    let saved_mapview_flag: u8 = get_from_memory(mapview_flag_addr);
+    let saved_edit_offset: u16 = get_from_memory(edit_offset_addr);
+
+    let mut sound_vtable = [0u32; 16];
+    sound_vtable[0x2c / 4] = fake_sound_play as usize as u32;
+
+    #[derive(Clone, Copy)]
+    enum Pole {
+        Vanilla,
+        Port,
+        Hooked,
+    }
+
+    let mut failures = Vec::new();
+    for (label, suppressed, loading, mv_flag, expected_calls) in [
+        ("suppressed", 1u8, 0u8, 0u8, 0u32),
+        ("loading", 0, 1, 0, 0),
+        ("mapview_flag", 0, 0, 1, 0),
+        ("active_no_elem", 0, 0, 0, 1),
+    ] {
+        let mut results = Vec::new();
+        for pole in [Pole::Vanilla, Pole::Port, Pole::Hooked] {
+            let mut mgr_buf = [0u32; 0x70 / 4];
+            mgr_buf[0x5c / 4] = sound_vtable.as_ptr() as u32;
+            let mgr_ptr = mgr_buf.as_mut_ptr() as u32;
+
+            SOUND_CALLS.store(0, Ordering::Relaxed);
+            FLAG_DURING_PLAY.store(0, Ordering::Relaxed);
+            LAST_MGR.store(mgr_ptr, Ordering::Relaxed);
+
+            save_to_memory(suppressed_addr, suppressed);
+            save_to_memory(loading_addr, loading);
+            save_to_memory(mapview_flag_addr, mv_flag);
+            save_to_memory(edit_offset_addr, 0x7fffu16);
+
+            match pole {
+                Pole::Vanilla => with_all_ports_off(&[], || unsafe {
+                    zthabitatmgr::NAME_HABITAT.vanilla()(mgr_ptr as *const u32, std::ptr::null());
+                }),
+                Pole::Port => unsafe { ref_from_memory::<ZTHabitatMgr>(mgr_ptr as *const u32) }.name_habitat(0),
+                Pole::Hooked => unsafe {
+                    zthabitatmgr::NAME_HABITAT.hooked()(mgr_ptr as *const u32, std::ptr::null());
+                },
+            }
+
+            let calls = SOUND_CALLS.load(Ordering::Relaxed);
+            let during = FLAG_DURING_PLAY.load(Ordering::Relaxed);
+            let after: u8 = get_from_memory(mgr_ptr + 0x6e);
+            results.push((calls, during, after));
+        }
+        if results[0] != (expected_calls, expected_calls as u8, 0) || results[1] != results[0] || results[2] != results[0] {
+            failures.push(format!("{label}: mismatch {results:?}"));
+        }
+    }
+
+    save_to_memory(suppressed_addr, saved_suppressed);
+    save_to_memory(loading_addr, saved_loading);
+    save_to_memory(mapview_flag_addr, saved_mapview_flag);
+    save_to_memory(edit_offset_addr, saved_edit_offset);
+
+    finish_test(test_name, failures, failure_log)
+}

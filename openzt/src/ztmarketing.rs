@@ -858,14 +858,6 @@ mod marketing_config_reimplementation {
         #[detour(LOAD_CONFIGURATIONS)]
         unsafe extern "thiscall" fn load_configurations(this: *const u32, path: *const i8) -> bool {
             let path_str = unsafe { std::ffi::CStr::from_ptr(path) }.to_string_lossy().into_owned();
-
-            // Parse the top-level file independently before mutating anything; fall back to vanilla
-            // entirely if it fails, since nothing has been mutated yet.
-            if super::read_cfg(&path_str).is_none() {
-                error!("marketing-config-reimplementation: failed to independently parse '{path_str}', falling back to vanilla");
-                return unsafe { LOAD_CONFIGURATIONS_DETOUR.call(this, path) };
-            }
-
             let mgr = unsafe { ref_from_memory::<ZTMarketingMgr>(this) };
             let ok = mgr.load_configurations(&path_str);
             let level_count = mgr.marketing().map(|m| m.funding_levels().len()).unwrap_or(0);
@@ -974,9 +966,148 @@ mod marketing_lifecycle_detours {
     }
 }
 
+/// Vanilla-allocator-compatible ports of `ZTMarketing`'s own methods:
+/// `ZTMarketing::ZTMarketing` (`0x00591978`), `clearConfiguration` (`0x005b0d0c`),
+/// `loadConfiguration` (`0x005916ff`), and `setFundingLevel` (`0x00594f4f`).
+pub(crate) mod marketing_item_detours {
+    use openzt_detour::generated::ztmarketing::{CLEAR_CONFIGURATION, CONSTRUCTOR, LOAD_CONFIGURATION, SET_FUNDING_LEVEL};
+    use openzt_detour_macro::detour_mod;
+    use tracing::error;
+
+    use super::{ZTMarketing, ZTMarketingFundingLevel};
+    use crate::{
+        bfconfigfile,
+        globals::get_module_base,
+        util::{get_from_memory, ref_from_memory, save_to_memory},
+        vanilla_pool,
+    };
+
+    const MARKETING_SECTION_PTR_RVA: u32 = 0x0064_1ab4 - 0x0040_0000;
+    const FUNDING_KEY_PTR_RVA: u32 = 0x0064_1ab8 - 0x0040_0000;
+    const NAME_KEY_PTR_RVA: u32 = 0x0064_1a7c - 0x0040_0000;
+    const COST_KEY_PTR_RVA: u32 = 0x0064_1a80 - 0x0040_0000;
+    const BENEFIT_KEY_PTR_RVA: u32 = 0x0064_1a84 - 0x0040_0000;
+
+    /// `ZTMarketing::clearConfiguration` (`0x005b0d0c`): releases the embedded `BFConfigFile`, resets
+    /// `current_funding_level` to `0`, and resets `vector_end` to `vector_start` (keeping capacity).
+    pub(crate) fn clear_configuration(this: u32) {
+        bfconfigfile::release(this);
+        save_to_memory(this + 0xc, 0u32);
+        let start: u32 = get_from_memory(this + 0x10);
+        save_to_memory(this + 0x14, start);
+    }
+
+    /// `ZTMarketing::ZTMarketing` (`0x00591978`): constructs the embedded `BFConfigFile`, zeroes the funding
+    /// level index and vector pointers, and clears configuration. Returns `this`.
+    pub(crate) fn construct(this: u32) -> u32 {
+        bfconfigfile::construct(this);
+        save_to_memory(this + 0xc, 0u32);
+        save_to_memory(this + 0x10, [0u32; 3]);
+        clear_configuration(this);
+        this
+    }
+
+    fn push_funding_level(this: u32, level: ZTMarketingFundingLevel) {
+        let start: u32 = get_from_memory(this + 0x10);
+        let end: u32 = get_from_memory(this + 0x14);
+        let cap_end: u32 = get_from_memory(this + 0x18);
+        if end != cap_end {
+            if end != 0 {
+                save_to_memory(end, level);
+            }
+            save_to_memory(this + 0x14, end.wrapping_add(0xc));
+            return;
+        }
+        let old_count = end.wrapping_sub(start) / 0xc;
+        let new_count = old_count.wrapping_add(old_count.max(1));
+        let new_buf = if new_count != 0 { crate::std_vectors::allocate(new_count * 0xc) } else { 0 };
+        if old_count != 0 && new_buf != 0 {
+            unsafe { std::ptr::copy_nonoverlapping(start as *const u8, new_buf as *mut u8, (old_count * 0xc) as usize) };
+        }
+        let dst = new_buf.wrapping_add(old_count * 0xc);
+        if dst != 0 {
+            save_to_memory(dst, level);
+        }
+        if start != 0 {
+            let old_cap_bytes = (cap_end.wrapping_sub(start) / 0xc) * 0xc;
+            vanilla_pool::free(start, old_cap_bytes);
+        }
+        save_to_memory(this + 0x10, new_buf);
+        save_to_memory(this + 0x14, dst.wrapping_add(0xc));
+        save_to_memory(this + 0x18, new_buf.wrapping_add(new_count * 0xc));
+    }
+
+    /// `ZTMarketing::loadConfiguration` (`0x005916ff`): clears configuration, parses `path` via `BFConfigFile`,
+    /// reads the `[marketing] funding` block list and each block's `name`/`cost`/`benefit` into the
+    /// `PoolAlloc`-backed funding vector.
+    pub(crate) fn load_configuration(this: u32, path: *const i8) -> bool {
+        clear_configuration(this);
+        if !bfconfigfile::attempt(this, path as u32) {
+            return false;
+        }
+        let base = get_module_base("zoo.exe") as u32;
+        let marketing_section: u32 = get_from_memory(base + MARKETING_SECTION_PTR_RVA);
+        let funding_key: u32 = get_from_memory(base + FUNDING_KEY_PTR_RVA);
+        let name_key: u32 = get_from_memory(base + NAME_KEY_PTR_RVA);
+        let cost_key: u32 = get_from_memory(base + COST_KEY_PTR_RVA);
+        let benefit_key: u32 = get_from_memory(base + BENEFIT_KEY_PTR_RVA);
+
+        let mut list = [0u32; 3];
+        bfconfigfile::get_string_list(this, list.as_mut_ptr() as u32, marketing_section, funding_key);
+        let count = list[1].wrapping_sub(list[0]) / 4;
+        for i in 0..count {
+            let section: u32 = get_from_memory(list[0].wrapping_add(i * 4));
+            let mut name: i32 = 0;
+            let mut benefit: i32 = 0;
+            let mut cost: f32 = 0.0;
+            bfconfigfile::get_int(this, section, name_key, &mut name as *mut i32 as u32);
+            bfconfigfile::get_float(this, section, cost_key, &mut cost as *mut f32 as u32);
+            bfconfigfile::get_int(this, section, benefit_key, &mut benefit as *mut i32 as u32);
+            push_funding_level(this, ZTMarketingFundingLevel { name, benefit, cost });
+        }
+        if list[0] != 0 {
+            let cap_bytes = (list[2].wrapping_sub(list[0]) / 4) * 4;
+            vanilla_pool::free(list[0], cap_bytes);
+        }
+        true
+    }
+
+    #[detour_mod]
+    pub(super) mod detours {
+        use super::*;
+
+        #[detour(CONSTRUCTOR)]
+        unsafe extern "thiscall" fn constructor(this: *const u32) -> *const u32 {
+            construct(this as u32) as *const u32
+        }
+
+        #[detour(CLEAR_CONFIGURATION)]
+        unsafe extern "thiscall" fn clear_configuration_detour(this: *const u32) {
+            clear_configuration(this as u32);
+        }
+
+        #[detour(LOAD_CONFIGURATION)]
+        unsafe extern "thiscall" fn load_configuration_detour(this: *const u32, path: *const i8) -> bool {
+            load_configuration(this as u32, path)
+        }
+
+        #[detour(SET_FUNDING_LEVEL)]
+        unsafe extern "thiscall" fn set_funding_level(this: *const u32, level: u32) {
+            unsafe { ref_from_memory::<ZTMarketing>(this) }.set_funding_level(level);
+        }
+    }
+
+    pub fn init() {
+        if let Err(e) = unsafe { detours::init_detours() } {
+            error!("Failed to initialise ztmarketing item detours: {e:?}");
+        }
+    }
+}
+
 /// registers the marketing module's live detours
 pub fn init() {
     marketing_lifecycle_detours::init();
+    marketing_item_detours::init();
     marketing_save_reimplementation::init();
     marketing_config_reimplementation::init();
     marketing_update_reimplementation::init();
@@ -996,6 +1127,7 @@ pub(crate) mod live_support {
         status.extend(super::marketing_update_reimplementation::detours::status());
         status.extend(super::marketing_allocator_detours::detours::status());
         status.extend(super::marketing_lifecycle_detours::detours::status());
+        status.extend(super::marketing_item_detours::detours::status());
         status
     }
 

@@ -59,6 +59,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTMARKETING_INCREASE_FUNDING", run: tests::ztmarketing::run_marketing_increase_funding_test },
             RegisteredTest { name: "ZTMARKETING_DECREASE_FUNDING", run: tests::ztmarketing::run_marketing_decrease_funding_test },
             RegisteredTest { name: "ZTMARKETING_SET_FUNDING_LEVEL", run: tests::ztmarketing::run_marketing_set_funding_level_test },
+            RegisteredTest { name: "ZTMARKETING_ITEM_METHODS_LIVE", run: tests::ztmarketing::run_marketing_item_methods_live_test },
             RegisteredTest { name: "ZTMARKETINGMGR_UPDATE", run: tests::ztmarketing::run_marketingmgr_update_test },
             RegisteredTest { name: "ZTMARKETINGMGR_SAVE", run: tests::ztmarketing::run_marketingmgr_save_test },
             RegisteredTest { name: "ZTMARKETINGMGR_LOAD", run: tests::ztmarketing::run_marketingmgr_load_test },
@@ -98,6 +99,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTRESEARCHMGR_RUST_ALLOCATION_LIFECYCLE", run: tests::ztresearch::run_ztresearchmgr_rust_allocation_lifecycle_test },
             RegisteredTest { name: "ZTRESEARCHMGR_FORCE_RESEARCH", run: tests::ztresearch::run_ztresearchmgr_force_research_test },
             RegisteredTest { name: "ZTRESEARCHMGR_LOOKUPS", run: tests::ztresearch::run_ztresearchmgr_lookups_test },
+            RegisteredTest { name: "ZTRESEARCHPROGRAM_LOAD_PROGRAM_LIVE", run: tests::ztresearch::run_ztresearchprogram_load_program_live_test },
             RegisteredTest { name: "ZTRESEARCHMGR_SET_EFFECT_DISCOUNT", run: tests::ztresearch::run_ztresearchmgr_set_effect_discount_test },
         ]
     }
@@ -750,6 +752,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "STD_TREES_STRING_SET_INSERT_LIVE", run: tests::std_trees::run_std_trees_string_set_insert_live_test },
             RegisteredTest { name: "STD_TREES_PTR_SET_INSERT_LIVE", run: tests::std_trees::run_std_trees_ptr_set_insert_live_test },
             RegisteredTest { name: "STD_TREES_ITERATOR_HELPERS_LIVE", run: tests::std_trees::run_std_trees_iterator_helpers_live_test },
+            RegisteredTest { name: "STD_TREES_TREE32_BASE_CTOR_LIVE", run: tests::std_trees::run_std_trees_tree32_base_ctor_live_test },
             RegisteredTest { name: "ZTWORLDMGR_ALLOCATED_BY_RUST", run: tests::bfworldmgr::run_ztworldmgr_allocated_by_rust_test },
             RegisteredTest { name: "BFWORLDMGR_LOOKUPS_LIVE", run: tests::bfworldmgr::run_bfworldmgr_lookups_live_test },
             RegisteredTest { name: "BFWORLDMGR_TYPES_MUTATORS_LIVE", run: tests::bfworldmgr::run_bfworldmgr_types_mutators_live_test },
@@ -797,6 +800,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTAIMGR_BFAIMGR_INIT", run: tests::ztaimgr::run_ztaimgr_bfaimgr_init_test },
             RegisteredTest { name: "ZTAIMGR_BFAIMGR_CHECK_PATH", run: tests::ztaimgr::run_ztaimgr_bfaimgr_check_path_test },
             RegisteredTest { name: "ZTHABITATMGR_DETOURS_ENABLED", run: tests::zthabitatmgr::run_zthabitatmgr_detours_enabled_test },
+            RegisteredTest { name: "ZTHABITATMGR_NAME_HABITAT_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_name_habitat_live_test },
+            RegisteredTest { name: "ZTMAINT_UPDATE_FENCE_LIST_LIVE", run: tests::ztmaint::run_ztmaint_update_fence_list_live_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_DETOURS_ENABLED", run: tests::zthabitatmgr::run_tankexhibit_detours_enabled_test },
             RegisteredTest { name: "ZTVIEWINGAREA_GRID_WRITERS_MATCH_REAL_LIVE", run: tests::ztviewingarea::run_ztviewingarea_grid_writers_live_test },
             RegisteredTest { name: "ZTVIEWINGAREA_DETOURS_ENABLED", run: tests::ztviewingarea::run_ztviewingarea_detours_enabled_test },

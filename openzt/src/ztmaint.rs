@@ -16,6 +16,7 @@
 
 use crate::game_rand::rand;
 use std::ffi::c_void;
+use windows::Win32::System::SystemInformation::GetTickCount;
 
 use openzt_detour::generated::{
     bfcoggoal::SET_ID as COG_GOAL_SET_ID,
@@ -26,7 +27,7 @@ use openzt_detour::generated::{
     zthabitat::GET_NUM_ANIMALS_0 as ZTHABITAT_GET_NUM_ANIMALS,
     ztmaint::{
         CONSTRUCTOR, DESTRUCTOR, DESTRUCTOR_BODY_0X50200F, DO_CONDITIONALS, FIND_CLOSEST_ENTITY, FIND_FENCE_TO_FIX_ON_TILE, FINISH_TASK, GET_FENCE_LIST, GET_GOAL_TEXT, INIT_STATUS_VARS,
-        IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE, LOAD, REMOVE_FROM_MAP, SAVE, SET_NEW_TASK, TRASH_IN_TILE, UPDATE, UPDATE_GOALS,
+        IS_MATCHING_ENTITY_IN_WORLD, IS_TARGETED, IS_TASK_AVAILABLE, LOAD, REMOVE_FROM_MAP, SAVE, SET_NEW_TASK, TRASH_IN_TILE, UPDATE, UPDATE_FENCE_LIST, UPDATE_GOALS,
     },
     ztmainttaskpool::{CLEAR, GET_EVENTS, LISTEN},
 };
@@ -154,6 +155,10 @@ mod globals_rva {
     pub const BUILDING_TAG: u32 = 0x0023_8680;
     /// Value is the head node of the `map<int, ZTMaint*>` of fences queued for repair.
     pub const FENCE_QUEUE: u32 = 0x0024_1870;
+    /// One-time static init guard (bit 0) for `ZTMaint::updateFenceList`'s next-refresh timestamp.
+    pub const FENCE_LIST_INIT_GUARD: u32 = 0x0024_1818;
+    /// Next `GetTickCount()` deadline (`_DAT_00641820`) for `ZTMaint::updateFenceList`.
+    pub const FENCE_LIST_NEXT_TICK: u32 = 0x0024_1820;
 }
 
 /// Edge slots of a tile: the fence entities on its four edges at `+0x14 + (direction / 2) * 4`.
@@ -171,9 +176,10 @@ const HABITAT_MGR_GRID_OFFSET: u32 = 0x28;
 /// Object-list name (`s_objectsotherpoo_0063949c`) that triggers the extra `ZTFood` scan in `isMatchingEntityInWorld`
 /// and `findClosestEntity`. Confirmed from `zoo.exe` VA `0x0063949c`: `"objectsotherpoo\0"`.
 const POO_OBJECT_LIST_NAME: &[u8] = b"objectsotherpoo";
-/// `BFEntity` world position coordinates (`+0x114` / `+0x118`).
+/// `BFEntity` world position coordinates (`+0x114` / `+0x118`) and rotation (`+0x12c`).
 const ENTITY_POS_X_OFFSET: u32 = 0x114;
 const ENTITY_POS_Y_OFFSET: u32 = 0x118;
+const ENTITY_ROTATION_OFFSET: u32 = 0x12c;
 /// Initial running minimum squared distance in `ZTMaint::findClosestEntity` (`3200^2`).
 const FIND_CLOSEST_INITIAL_DIST_SQ: i32 = 0x9c_4000;
 /// Distance slack added to the minimum distance in Pass 3 of `ZTMaint::findClosestEntity` (`DAT_00636180` = `640.0`).
@@ -763,6 +769,56 @@ fn fence_queue_key(key: i32) -> (i32, i32, i32) {
     (column / 64, row / 64, edge)
 }
 
+/// `ZTMaint::updateFenceList` (`0x005942af`): every 25 seconds (or immediately when `force` is true), clears
+/// the global fence-repair queue (`DAT_00641870`), re-populates it with every in-zoo fence worth fixing, and
+/// clears every maintenance worker's two cached vectors at `+0x270`/`+0x27c`.
+///
+/// Covers private tree24 helpers `0x00402561` (`_Erase`), `0x004533ac` (`clear_0x4533ac`), `0x00404b2d`
+/// (`_Buynode`), and `0x005a188c` (`map<int_float>::insert_unique`).
+pub fn update_fence_list(force: bool) {
+    let base = base();
+    let guard_addr = base + globals_rva::FENCE_LIST_INIT_GUARD;
+    let next_tick_addr = base + globals_rva::FENCE_LIST_NEXT_TICK;
+    let guard: u8 = get_from_memory(guard_addr);
+    if guard & 1 == 0 {
+        save_to_memory(guard_addr, guard | 1);
+        save_to_memory(next_tick_addr, unsafe { GetTickCount() });
+    }
+    let now = unsafe { GetTickCount() };
+    if !force && now < get_from_memory::<u32>(next_tick_addr) {
+        return;
+    }
+    save_to_memory(next_tick_addr, now.wrapping_add(25_000));
+
+    let queue = base + globals_rva::FENCE_QUEUE;
+    vanilla_rbtree::rb_tree_clear(queue, vanilla_rbtree::MAP_NODE_SIZE);
+
+    let world: u32 = get_from_memory(base + globals_rva::WORLD_MGR);
+    let mut slot: u32 = get_from_memory(world + WORLD_ENTITIES_BEGIN_OFFSET);
+    let end_field = world + WORLD_ENTITIES_END_OFFSET;
+    while slot != get_from_memory::<u32>(end_field) {
+        let entity: u32 = get_from_memory(slot);
+        if entity != 0 && unsafe { entity_type_matches(entity, globals_rva::FENCE_TAG) } {
+            let tile = unsafe { BFENTITY_GET_TILE.hooked()(entity as *const u32) } as u32;
+            if crate::bftile::is_in_zoo(tile, true) && unsafe { crate::ztfence::is_worth_fixing(entity) } {
+                let x: i32 = get_from_memory(entity + ENTITY_POS_X_OFFSET);
+                let y: i32 = get_from_memory(entity + ENTITY_POS_Y_OFFSET);
+                let rotation: i32 = get_from_memory(entity + ENTITY_ROTATION_OFFSET);
+                let key = x.wrapping_mul(0x2599).wrapping_add(y).wrapping_mul(16).wrapping_add(rotation);
+                vanilla_rbtree::rb_int_map_insert(queue, key, 0);
+            }
+        }
+        let entity: u32 = get_from_memory(slot);
+        if entity != 0 && unsafe { entity_type_matches(entity, MAINT_TYPE_TAG_RVA) } {
+            let begin1: u32 = get_from_memory(entity + 0x270);
+            save_to_memory(entity + 0x274, begin1);
+            let begin2: u32 = get_from_memory(entity + 0x27c);
+            save_to_memory(entity + 0x280, begin2);
+        }
+        slot = slot.wrapping_add(4);
+    }
+}
+
 /// `ZTMaint::getFenceList` (`0x0060c122`): constructs at `out` a vector of the fences queued for repair that no
 /// worker has claimed, in queue order. Returns `out`.
 ///
@@ -1069,6 +1125,11 @@ mod maint_detours {
     #[detour(GET_FENCE_LIST)]
     unsafe extern "cdecl" fn get_fence_list(out: *const c_void) -> *const c_void {
         super::get_fence_list(out as u32) as *const c_void
+    }
+
+    #[detour(UPDATE_FENCE_LIST)]
+    unsafe extern "cdecl" fn update_fence_list(force: i8) {
+        super::update_fence_list(force != 0);
     }
 
     #[detour(FIND_FENCE_TO_FIX_ON_TILE)]

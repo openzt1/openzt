@@ -1801,3 +1801,111 @@ pub(crate) fn run_ztresearchmgr_load_branches_parse_failure_test(failure_log: &m
     }
     crate::reimplementation_tests::harness::finish_test("ZTRESEARCHMGR_LOAD_BRANCHES_PARSE_FAILURE", failures, failure_log)
 }
+
+/// ZTRESEARCHPROGRAM_LOAD_PROGRAM_LIVE: compares `ZTResearchProgram::loadProgram` (`0x00590e00`) across `.vanilla()`
+/// (with sibling detours switched off), the Rust port, and `.hooked()`, covering missing file, `progress < cost`
+/// (`reset` branch), and `progress >= cost` (`onCompletion` branch).
+pub(crate) fn run_ztresearchprogram_load_program_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::{harness::with_all_ports_off, synthetic_config::SyntheticConfig};
+    use crate::ztresearch::ZTResearchProgram;
+    use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
+
+    let test_name = "ZTRESEARCHPROGRAM_LOAD_PROGRAM_LIVE";
+    let cfg = SyntheticConfig::new(
+        "[research]\n\
+         name = 23100\n\
+         desc = 23101\n\
+         icon = testicon\n\
+         entityIcon = testent\n\
+         cost = 250.5\n\
+         order = 3\n\
+         target = 42\n\
+         effect = -1\n\
+         effectval1 = 7\n\
+         effectval2 = 8\n\
+         effectval3 = 9\n\
+         helpid = 1234\n",
+    );
+    let missing = c"openzt_synth/missing_program.cfg";
+
+    #[derive(Clone, Copy)]
+    enum Pole {
+        Vanilla,
+        Port,
+        Hooked,
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct ProgramSnapshot {
+        loaded: bool,
+        id: i32,
+        cached_name: String,
+        desc_id: i32,
+        cached_desc: String,
+        icon: Option<String>,
+        entity_icon: Option<String>,
+        target_cost: u32,
+        current_progress: u32,
+        priority: u32,
+        target_id: i32,
+        effect_params: (i32, i32, i32),
+        help_id: i32,
+    }
+
+    let snapshot = |ptr: u32| {
+        let p = unsafe { crate::util::ref_from_memory::<ZTResearchProgram>(ptr as *const u32) };
+        ProgramSnapshot {
+            loaded: p.is_config_loaded(),
+            id: p.id(),
+            cached_name: p.cached_name(),
+            desc_id: crate::util::get_from_memory::<i32>(ptr + 0x24),
+            cached_desc: p.cached_desc(),
+            icon: p.icon(),
+            entity_icon: p.entity_icon(),
+            target_cost: p.target_cost().to_bits(),
+            current_progress: p.current_progress().to_bits(),
+            priority: p.priority(),
+            target_id: p.target_id(),
+            effect_params: p.effect_params(),
+            help_id: p.help_id(),
+        }
+    };
+
+    let run_case = |pole: Pole, path: *const i8, initial_progress: f32| {
+        let raw = unsafe { OPERATOR_NEW.original()(std::mem::size_of::<ZTResearchProgram>() as u32) } as u32;
+        unsafe { ztresearchprogram::CONSTRUCTOR.hooked()(raw as *const u32) };
+        crate::util::save_to_memory(raw + 0x38, initial_progress);
+
+        let ok = match pole {
+            Pole::Vanilla => with_all_ports_off(&["resource_manager"], || unsafe {
+                ztresearchprogram::LOAD_PROGRAM.vanilla()(raw as *const u32, path as *const u32)
+            }),
+            Pole::Port => unsafe { crate::util::ref_from_memory::<ZTResearchProgram>(raw as *const u32) }.load_program(path as *const u32),
+            Pole::Hooked => unsafe { ztresearchprogram::LOAD_PROGRAM.hooked()(raw as *const u32, path as *const u32) },
+        };
+        let state = snapshot(raw);
+
+        unsafe { ztresearchprogram::DESTRUCTOR.vanilla()(raw as *const u32) };
+        unsafe { OPERATOR_DELETE.original()(raw) };
+        (ok, state)
+    };
+
+    let mut failures = Vec::new();
+    for (label, path, progress) in [
+        ("missing", missing.as_ptr(), 0.0f32),
+        ("incomplete", cfg.path_cstr().as_ptr(), 10.0f32),
+        ("complete", cfg.path_cstr().as_ptr(), 300.0f32),
+    ] {
+        let van = run_case(Pole::Vanilla, path, progress);
+        let port = run_case(Pole::Port, path, progress);
+        let hooked = run_case(Pole::Hooked, path, progress);
+        if port != van {
+            failures.push(format!("{label}: port != vanilla: {port:?} vs {van:?}"));
+        }
+        if hooked != van {
+            failures.push(format!("{label}: hooked != vanilla: {hooked:?} vs {van:?}"));
+        }
+    }
+
+    crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
+}

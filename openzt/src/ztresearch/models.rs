@@ -373,8 +373,76 @@ impl ZTResearchProgram {
         dispatch_reset(&mut LiveResearchEffects, self) as u32
     }
 
-    pub fn load_program(&self, reader: *const u32) -> bool {
-        unsafe { ztresearchprogram::LOAD_PROGRAM.original()((self as *const Self) as *const u32, reader) }
+    /// Ports `ZTResearchProgram::loadProgram` (`0x00590e00`): loads the program's `.cfg` file via
+    /// `BFConfigFile::attempt`, populates its strings and `[research]` fields, and finishes with
+    /// `reset()` if `current_progress < target_cost` else `on_completion()`.
+    pub fn load_program(&self, path: *const u32) -> bool {
+        const RESEARCH_SECTION_PTR_RVA: u32 = 0x0064_1a10 - 0x0040_0000;
+        const NAME_KEY_RVA: u32 = 0x0063_8d8c - 0x0040_0000;
+        const DESC_KEY_RVA: u32 = 0x0063_e3a4 - 0x0040_0000;
+        const ICON_KEY_RVA: u32 = 0x0063_8da0 - 0x0040_0000;
+        const ENTITY_ICON_KEY_RVA: u32 = 0x0064_1a40 - 0x0040_0000;
+        const COST_KEY_RVA: u32 = 0x0063_8da8 - 0x0040_0000;
+        const ORDER_KEY_RVA: u32 = 0x0063_f5b8 - 0x0040_0000;
+        const TARGET_KEY_RVA: u32 = 0x0063_f584 - 0x0040_0000;
+        const EFFECT_KEY_RVA: u32 = 0x0064_1a38 - 0x0040_0000;
+        const EFFECTVAL1_KEY_RVA: u32 = 0x0064_1a2c - 0x0040_0000;
+        const EFFECTVAL2_KEY_RVA: u32 = 0x0064_1a20 - 0x0040_0000;
+        const EFFECTVAL3_KEY_RVA: u32 = 0x0064_1a14 - 0x0040_0000;
+        const HELPID_KEY_RVA: u32 = 0x0063_f57c - 0x0040_0000;
+
+        let this = (self as *const Self) as u32;
+        if !crate::bfconfigfile::attempt(this, path as u32) || get_from_memory::<u32>(this + 4) == 0 {
+            return false;
+        }
+        let base = get_module_base("zoo.exe") as u32;
+        let section: u32 = get_from_memory(base + RESEARCH_SECTION_PTR_RVA);
+        let build_string = unsafe {
+            crate::util::function_at::<unsafe extern "cdecl" fn(*const u32, *mut u32, u32) -> *const u32>(
+                openzt_detour::generated::bfapp::BUILD_STRING.address,
+            )
+        };
+
+        if crate::bfconfigfile::get_int(this, section, base + NAME_KEY_RVA, this + 0x30) {
+            let name_id: u32 = get_from_memory(this + 0x30);
+            let mut tmp = [0u32; 3];
+            let built = unsafe { build_string(crate::leaf_queries::app() as *const u32, tmp.as_mut_ptr(), name_id) } as u32;
+            crate::vanilla_string::assign(this + 0xc, built);
+            crate::vanilla_string::free_buffer(tmp.as_ptr() as u32);
+        }
+
+        let mut desc_id: u32 = 0;
+        if crate::bfconfigfile::get_int(this, section, base + DESC_KEY_RVA, &mut desc_id as *mut u32 as u32) {
+            crate::util::save_to_memory(this + 0x24, desc_id);
+            let mut tmp = [0u32; 3];
+            let built = unsafe { build_string(crate::leaf_queries::app() as *const u32, tmp.as_mut_ptr(), desc_id) } as u32;
+            crate::vanilla_string::assign(this + 0x18, built);
+            crate::vanilla_string::free_buffer(tmp.as_ptr() as u32);
+        }
+
+        crate::bfconfigfile::get_string(this, section, base + ICON_KEY_RVA, this + 0x28);
+        crate::bfconfigfile::get_string(this, section, base + ENTITY_ICON_KEY_RVA, this + 0x2c);
+        crate::bfconfigfile::get_float(this, section, base + COST_KEY_RVA, this + 0x34);
+        crate::bfconfigfile::get_int(this, section, base + ORDER_KEY_RVA, this + 0x3c);
+        crate::bfconfigfile::get_int(this, section, base + TARGET_KEY_RVA, this + 0x40);
+        crate::bfconfigfile::get_int(this, section, base + EFFECT_KEY_RVA, this + 0x44);
+        crate::bfconfigfile::get_int(this, section, base + EFFECTVAL1_KEY_RVA, this + 0x48);
+        crate::bfconfigfile::get_int(this, section, base + EFFECTVAL2_KEY_RVA, this + 0x4c);
+        crate::bfconfigfile::get_int(this, section, base + EFFECTVAL3_KEY_RVA, this + 0x50);
+
+        let mut help_id: u32 = 0;
+        if crate::bfconfigfile::get_int(this, section, base + HELPID_KEY_RVA, &mut help_id as *mut u32 as u32) {
+            crate::util::save_to_memory(this + 0x54, help_id);
+        }
+
+        let progress: f32 = get_from_memory(this + 0x38);
+        let cost: f32 = get_from_memory(this + 0x34);
+        if progress < cost {
+            self.reset();
+        } else {
+            self.on_completion();
+        }
+        true
     }
 }
 

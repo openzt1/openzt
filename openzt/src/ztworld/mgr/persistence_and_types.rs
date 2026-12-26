@@ -31,7 +31,6 @@ use openzt_detour::generated::{
         RECALCULATE_CHARACTERISTICS as ZTHABITATMGR_RECALCULATE_CHARACTERISTICS, SAVE as ZTHABITATMGR_SAVE,
     },
     ztitem::LOAD_TYPE_MEMBERS as ZTITEM_LOAD_TYPE_MEMBERS,
-    ztmaint::UPDATE_FENCE_LIST as ZTMAINT_UPDATE_FENCE_LIST,
     ztmainttaskpool::CLEAR as ZTMAINTTASKPOOL_CLEAR,
     ztmapview::CLEAR as ZTMAPVIEW_CLEAR,
     ztmegatilemgr::INIT as ZTMEGATILEMGR_INIT,
@@ -817,7 +816,7 @@ impl ZTWorldMgr {
         let this_ptr = self as *const Self as *const u32;
         let base_ok = low_byte_bool(unsafe { BFWORLDMGR_INIT_AFTER_LOAD.hooked()(this_ptr, version) });
         unsafe { prune_gawk_scenery() };
-        unsafe { ZTMAINT_UPDATE_FENCE_LIST.hooked()(1) };
+        crate::ztmaint::update_fence_list(true);
         let hab_mgr = globals().zthabitatmgr_ptr() as *const u32;
         unsafe { ZTHABITATMGR_RECALCULATE_CHARACTERISTICS.hooked()(hab_mgr) };
         let game_mgr: u32 = get_from_memory(zoo_base() + GLOBAL_ZTGAMEMGR_RVA);

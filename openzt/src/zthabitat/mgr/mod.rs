@@ -92,7 +92,7 @@ pub mod hooks_zthabitatmgr {
             GET_OUTERMOST_TANK, GET_NEEDY_NESTED_TANK, ENTITY_ABOUT_TO_BE_PLACED, ENTITY_ABOUT_TO_BE_REMOVED, ENTITY_PLACED, ENTITY_REMOVED,
             BEFORE_ENTITY_CHANGE, TERRAIN_ABOUT_TO_BE_CHANGED, TERRAIN_CHANGED, CREATE_DOUBLE_FENCE,
             UPDATE_GATES, FORMAT_HABITAT_MESSAGE, FIND_BEST_PLACE_FOR_GATE, FIND_BETTER_GATES_FOR_NEIGHBORS, CHECK_GATE, GET_NEXT_FENCE_PAIR, PLACE_GATE,
-            CHECK_EXHIBIT_MORPH, CREATE_WORLD_HABITAT_0, CREATE_WORLD_HABITAT_1,
+            CHECK_EXHIBIT_MORPH, CREATE_WORLD_HABITAT_0, CREATE_WORLD_HABITAT_1, NAME_HABITAT,
         },
         zthabitatsuitabilityrecord::CONSTRUCTOR as SUITABILITY_RECORD_CONSTRUCTOR,
     };
@@ -2035,6 +2035,11 @@ pub mod hooks_zthabitatmgr {
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) fn check_escapability_real(this: *const u32) {
         crate::zthabitat::neighbour_store::with_real_neighbour_state(|| unsafe { CHECK_ESCAPABILITY_DETOUR.call(this) })
+    }
+
+    #[detour(NAME_HABITAT)]
+    unsafe extern "thiscall" fn name_habitat(this: *const u32, habitat: *const u32) {
+        unsafe { ref_from_memory::<ZTHabitatMgr>(this) }.name_habitat(habitat as u32)
     }
 
     #[detour(GET_HABITAT_NAME)]

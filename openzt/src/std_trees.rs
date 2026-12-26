@@ -45,7 +45,7 @@ use openzt_detour::generated::{
     },
     msvc_std_setptr::INSERT_0X5B355E as SET_PTR_INSERT,
     msvc_std_tree20::{CLEAR_1 as TREE20_CLEAR, DESTROY as TREE20_DESTROY},
-    msvc_std_tree32::{TREE32_DEFAULT_0X4B3805 as TREE32_DEFAULT_CTOR, TREE32_FLAG as TREE32_CTOR},
+    msvc_std_tree32::{TREE32_CTOR as TREE32_BASE_CTOR, TREE32_DEFAULT_0X4B3805 as TREE32_DEFAULT_CTOR, TREE32_FLAG as TREE32_CTOR},
     msvc_std_tree36::{CLEAR as TREE36_CLEAR, OPERATOR_INDEX as TREE36_INDEX},
     msvc_std_tree40::TREE40_CTOR,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
@@ -116,6 +116,15 @@ pub(crate) const TREE_ITERATOR_DEREF: FunctionDef<unsafe extern "thiscall" fn(*c
 /// (`head->left`) into `*out` and returns `out` in `EAX`, which callers dereference and the `void` `generated.rs`
 /// entry does not say.
 pub(crate) const TREE_BEGIN: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *mut u32) -> *mut u32> = FunctionDef::new(0x0040_4a67);
+
+/// `msvc_std::tree32::tree32_CTOR` (`0x00409a84`): `_Rb_tree_base` constructor allocating only the
+/// 32-byte sentinel node from `PoolAlloc` and storing it at `*container`. Returns `container`.
+pub(crate) fn construct_tree32_base(container: u32) -> u32 {
+    save_to_memory(container, 0u32);
+    let head = vanilla_pool::allocate_small(TREE32_NODE_SIZE);
+    save_to_memory(container, head);
+    container
+}
 
 /// `map<string, T>::find(key)` at `0x00401b9f`: returns the matching node address, or `head` when absent.
 pub(crate) fn string_map_find(container: u32, key_string: u32) -> u32 {
@@ -331,6 +340,11 @@ mod detours {
     unsafe extern "thiscall" fn tree32_ctor_detour(this: *const u32, comparator: *const u8, _allocator: u32) -> *const u32 {
         construct_tree32(this as u32, get_from_memory(comparator as u32));
         this
+    }
+
+    #[detour(TREE32_BASE_CTOR)]
+    unsafe extern "thiscall" fn tree32_base_ctor_detour(this: *const u32, _allocator: u32) -> *const u32 {
+        construct_tree32_base(this as u32) as *const u32
     }
 
     #[detour(TREE32_DEFAULT_CTOR)]

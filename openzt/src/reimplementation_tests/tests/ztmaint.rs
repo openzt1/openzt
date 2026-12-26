@@ -2247,3 +2247,80 @@ pub(crate) fn run_ztmaint_construct_live_test(failure_log: &mut Option<std::fs::
     failures.truncate(20);
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTMAINT_UPDATE_FENCE_LIST_LIVE`: compares `ZTMaint::updateFenceList` (`0x005942af`) across `.vanilla()` (with
+/// sibling detours switched off), `ztmaint::update_fence_list`, and `.hooked()` on both the throttled skip path
+/// (`force = false` with future deadline) and the forced rebuild path (`force = true`).
+pub(crate) fn run_ztmaint_update_fence_list_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::harness::with_all_ports_off;
+    use openzt_detour::generated::ztmaint::UPDATE_FENCE_LIST;
+    use windows::Win32::System::SystemInformation::GetTickCount;
+
+    let test_name = "ZTMAINT_UPDATE_FENCE_LIST_LIVE";
+    let base = base();
+    let guard_addr = base + 0x0024_1818;
+    let next_tick_addr = base + 0x0024_1820;
+    let queue_addr = base + 0x0024_1870;
+
+    let saved_guard: u8 = get_from_memory(guard_addr);
+    let saved_next_tick: u32 = get_from_memory(next_tick_addr);
+
+    let read_queue = || -> Vec<(i32, u32)> {
+        let head: u32 = get_from_memory(queue_addr);
+        if head == 0 {
+            return Vec::new();
+        }
+        crate::vanilla_rbtree::walk_nodes(head)
+            .map(|node| (get_from_memory::<i32>(node + 0x10), get_from_memory::<u32>(node + 0x14)))
+            .collect()
+    };
+
+    #[derive(Clone, Copy)]
+    enum Pole {
+        Vanilla,
+        Port,
+        Hooked,
+    }
+
+    let mut failures = Vec::new();
+
+    // Case 1: throttled skip (force = false, deadline far in the future).
+    let mut skip_results = Vec::new();
+    for pole in [Pole::Vanilla, Pole::Port, Pole::Hooked] {
+        save_to_memory(guard_addr, saved_guard | 1);
+        let deadline = unsafe { GetTickCount() }.wrapping_add(1_000_000);
+        save_to_memory(next_tick_addr, deadline);
+        match pole {
+            Pole::Vanilla => with_all_ports_off(&[], || unsafe { UPDATE_FENCE_LIST.vanilla()(0) }),
+            Pole::Port => crate::ztmaint::update_fence_list(false),
+            Pole::Hooked => unsafe { UPDATE_FENCE_LIST.hooked()(0) },
+        }
+        skip_results.push(get_from_memory::<u32>(next_tick_addr) == deadline);
+    }
+    if skip_results != [true, true, true] {
+        failures.push(format!("throttled skip failed: {skip_results:?}"));
+    }
+
+    // Case 2: forced rebuild (force = true) on the live world.
+    let mut force_results = Vec::new();
+    for pole in [Pole::Vanilla, Pole::Port, Pole::Hooked] {
+        save_to_memory(guard_addr, saved_guard | 1);
+        save_to_memory(next_tick_addr, 0u32);
+        match pole {
+            Pole::Vanilla => with_all_ports_off(&[], || unsafe { UPDATE_FENCE_LIST.vanilla()(1) }),
+            Pole::Port => crate::ztmaint::update_fence_list(true),
+            Pole::Hooked => unsafe { UPDATE_FENCE_LIST.hooked()(1) },
+        }
+        force_results.push(read_queue());
+    }
+    if force_results[1] != force_results[0] {
+        failures.push(format!("force port != vanilla: {} vs {} entries", force_results[1].len(), force_results[0].len()));
+    }
+    if force_results[2] != force_results[0] {
+        failures.push(format!("force hooked != vanilla: {} vs {} entries", force_results[2].len(), force_results[0].len()));
+    }
+
+    save_to_memory(guard_addr, saved_guard);
+    save_to_memory(next_tick_addr, saved_next_tick);
+    finish_test(test_name, failures, failure_log)
+}
