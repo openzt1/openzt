@@ -250,7 +250,7 @@ fn check_float_reads(failures: &mut Vec<String>, path: &mut RedirectedPath) {
         let section_string = VanillaString::new(section);
         for key in keys {
             let key_string = VanillaString::new(key);
-            for default in [0.0f32, 1.0, 15.0, -2.5] {
+            for default in [0.0f32, 1.0, 15.0, -2.5, 0.0078125, -0.0078125] {
                 each_pole(failures, &format!("LoadIniValueFloat([{section}] {key}, {default})"), |pole| {
                     (read_float(pole, &section_string, &key_string, default), buffer_text())
                 });

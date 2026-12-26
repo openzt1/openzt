@@ -65,6 +65,8 @@ struct VanillaEval;
 
 impl VanillaEval {
     fn new() -> Self {
+        assert!(detour_toggles::has_module("::ztscenario::scenario_goal_detours"), "no detour matched scenario_goal_detours");
+        assert!(detour_toggles::has_detour("zthabitat", "EVAL06"), "no detour matched EVAL06");
         detour_toggles::set_enabled(false, is_eval_detour);
         VanillaEval
     }

@@ -135,11 +135,29 @@ pub(crate) fn write(section: u32, key: u32, value: i32) {
     write_setting(get_from_memory(section), get_from_memory(key), text.as_ptr() as u32);
 }
 
+/// Formats `value` as `%f` (six fractional digits) with MSVC CRT's round-half-away-from-zero rule.
+///
+/// Rust's `{:.6}` rounds exact ties (odd multiples of `1/128`, e.g. `0.0078125`) to even, whereas the game's CRT
+/// rounds them away from zero (`"0.007813"`). For every `f32` below `2^23` (above which every `f32` is already an
+/// exact integer), `f64::from(value).abs() * 1_000_000.0` is exact in `f64` (24 + 14 = 38 <= 53 significand bits), so
+/// `f64::round` performs exact round-half-away-from-zero.
+fn format_crt_float(value: f32) -> String {
+    let wide = f64::from(value);
+    if !wide.is_finite() || wide.abs() >= 8_388_608.0 {
+        return format!("{wide:.6}");
+    }
+    let sign = if value.is_sign_negative() { "-" } else { "" };
+    let scaled = (wide.abs() * 1_000_000.0).round() as u64;
+    let whole = scaled / 1_000_000;
+    let frac = scaled % 1_000_000;
+    format!("{sign}{whole}.{frac:06}")
+}
+
 /// `LoadIniValueFloat` (`0x0052211d`): the setting as a float, formatting `default` with `%f` for the profile default
 /// and parsing the read string with `%f` (`default` stands for a missing or non-numeric setting).
 pub(crate) fn load_value_float(section: u32, key: u32, default: f32) -> f32 {
     let (section, key): (u32, u32) = (get_from_memory(section), get_from_memory(key));
-    let text = CString::new(format!("{:.6}", f64::from(default))).unwrap_or_default();
+    let text = CString::new(format_crt_float(default)).unwrap_or_default();
     read_into_buffer(section, key, text.as_ptr() as u32);
     write_back(section, key);
     c_sscanf_float(&c_string_bytes(address(BUFFER_RVA))).unwrap_or(default)
@@ -221,5 +239,21 @@ pub fn init() {
 pub(crate) mod live_support {
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::detours::status()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_crt_float;
+
+    #[test]
+    fn format_crt_float_rounds_ties_away_from_zero() {
+        assert_eq!(format_crt_float(0.0), "0.000000");
+        assert_eq!(format_crt_float(-0.0), "-0.000000");
+        assert_eq!(format_crt_float(0.0078125), "0.007813");
+        assert_eq!(format_crt_float(-0.0078125), "-0.007813");
+        assert_eq!(format_crt_float(0.0234375), "0.023438");
+        assert_eq!(format_crt_float(-2.5), "-2.500000");
+        assert_eq!(format_crt_float(16_777_216.0), "16777216.000000");
     }
 }

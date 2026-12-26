@@ -30,7 +30,7 @@ use super::std_containers::{base, prime, Allocator, Pole, Rng, POLES};
 use crate::{
     bfinternat, bfuimgr,
     msvc_deque::MsvcDeque,
-    reimplementation_tests::harness::finish_test,
+    reimplementation_tests::harness::{finish_test, with_detours_off},
     std_vectors, ui_leaves,
     util::{get_from_memory, low_byte_bool, save_to_memory, save_to_protected_memory},
     vanilla_list, vanilla_pool,
@@ -46,35 +46,31 @@ const ELEMENT_FLAGS: u32 = 0x7c;
 const ELEMENT_CACHE: u32 = 0x38;
 
 /// This file's detours: switched off, vanilla runs its own bodies all the way down.
-const DETOURS: [&str; 19] = [
-    "set_cursor_detour",
-    "show_busy_cursor_detour",
-    "hide_busy_cursor_detour",
-    "deselect_element_detour",
-    "set_control_fore_color_detour",
-    "do_action_detour",
-    "get_money_text_detour",
-    "set_money_text_detour",
-    "format_double_arg_detour",
-    "deselect_bulldozer_detour",
-    "set_temp_entity_rotation_detour",
-    "hide_info_plaque_detour",
-    "hide_keeper_info_detour",
-    "hide_plaques_detour",
-    "hide_misc_panels_detour",
-    "hide_multi_panels_detour",
-    "hide_object_panels_detour",
-    "check_undo_buffer_detour",
-    "remove_action_detour",
+const DETOURS: [(&str, &str); 20] = [
+    ("bfuimgr", "SET_CURSOR"),
+    ("bfuimgr", "SHOW_BUSY_CURSOR"),
+    ("bfuimgr", "HIDE_BUSY_CURSOR"),
+    ("bfuimgr", "DESELECT_ELEMENT"),
+    ("bfuimgr", "SET_CONTROL_FORE_COLOR"),
+    ("ui_leaves", "DO_ACTION"),
+    ("bfinternat", "GET_MONEY_TEXT_0"),
+    ("bfinternat", "SET_MONEY_TEXT_0"),
+    ("ztui_panels", "SET_MONEY_TEXT"),
+    ("ztui_panels", "FORMAT_DOUBLE_ARG"),
+    ("ztui_panels", "DESELECT_BULLDOZER"),
+    ("ztui_panels", "SET_TEMP_ENTITY_ROTATION"),
+    ("ztui_panels", "INFO_PLAQUE_HIDE"),
+    ("ztui_panels", "KEEPER_INFO_HIDE"),
+    ("ztui_panels", "HIDE_PLAQUES"),
+    ("ztui_panels", "HIDE_MISC_PANELS"),
+    ("ztui_panels", "HIDE_MULTI_PANELS"),
+    ("ztui_panels", "HIDE_OBJECT_PANELS"),
+    ("ztmapview", "CHECK_UNDO_BUFFER"),
+    ("ztmapview", "REMOVE_ACTION"),
 ];
 
 fn with_vanilla<R>(body: impl FnOnce() -> R) -> R {
-    let switched = crate::detour_toggles::set_enabled(false, |module, name| {
-        DETOURS.contains(&name) && ["bfuimgr", "ui_leaves", "bfinternat", "ztui_panels", "ztmapview"].iter().any(|owner| module.contains(owner))
-    });
-    let result = body();
-    crate::detour_toggles::set_enabled(true, |module, name| switched.iter().any(|entry| *entry == format!("{module}::{name}")));
-    result
+    with_detours_off(&DETOURS, body)
 }
 
 /// Runs `run` under each pole and records where the port or the hooked address differs from vanilla.

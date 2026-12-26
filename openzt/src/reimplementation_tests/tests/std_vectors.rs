@@ -54,7 +54,7 @@ use super::std_vectors_megatile;
 use super::ztbuildingtype_config::live_buildings;
 use crate::globals::globals;
 use crate::reimplementation_tests::fake_object::{class, FakeObject};
-use crate::reimplementation_tests::harness::{finish_test, write_success_line};
+use crate::reimplementation_tests::harness::{finish_test, with_ports_off, write_success_line};
 use crate::std_vectors::{
     self, live_support, BYTE3_COLUMNS_RESIZE, BYTE3_COLUMN_SIZE, BYTE3_INSERT_N, BYTE3_SIZE, BYTE_RESIZE, CELL_COLUMN_SIZE, CELL_SIZE, EVENT_SIZE, INT3_RESIZE, INT3_SIZE, MIXER_LINK_SIZE, RECORD_SIZE, SLOT_SIZE,
     SLOT_TYPE_SIZE, WORD_INSERT_N_4BBEA9, WORD_RESIZE, WORD_SIZE,
@@ -1685,25 +1685,6 @@ pub(crate) fn run_std_vectors_copy4_unchecked_live_test(failure_log: &mut Option
     finish_test("STD_VECTORS_COPY4_UNCHECKED_LIVE", failures, failure_log)
 }
 
-fn with_slot_type_callees_disabled<R>(run: impl FnOnce() -> R) -> R {
-    let select = |module: &str, name: &str| {
-        module.contains("std_vectors")
-            && matches!(
-                name,
-                "reserve_4_detour"
-                    | "copy4_memmove_detour"
-                    | "free_4_detour"
-                    | "free_12_detour"
-                    | "slot_type_insert_n_detour"
-                    | "word_copy_ctor_4ab1ae_detour"
-            )
-    };
-    let switched = crate::detour_toggles::set_enabled(false, select);
-    let result = run();
-    crate::detour_toggles::set_enabled(true, |module, name| switched.iter().any(|entry| *entry == format!("{module}::{name}")));
-    result
-}
-
 /// `STD_VECTORS_COPY4_MEMMOVE_LIVE`: compares `standalone::COPY4_MEMMOVE` (`0x00409ca6`) across `.vanilla()`,
 /// `std_vectors::copy_words_memmove` and `.hooked()`, including left- and right-overlapping ranges.
 pub(crate) fn run_std_vectors_copy4_memmove_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
@@ -1979,7 +1960,7 @@ pub(crate) fn run_std_vectors_slot_type_insert_n_live_test(failure_log: &mut Opt
                         };
                         let position = begin + index * SLOT_TYPE_SIZE;
                         match pole {
-                            Pole::Vanilla => with_slot_type_callees_disabled(|| unsafe {
+                            Pole::Vanilla => with_ports_off(&["std_vectors"], || unsafe {
                                 SLOT_TYPE_INSERT_N.vanilla()(
                                     header.address() as *const u32,
                                     position as *const u32,
@@ -2073,7 +2054,7 @@ pub(crate) fn run_std_vectors_slot_type_resize_live_test(failure_log: &mut Optio
                 value_buf.as_mut_ptr() as u32
             };
             match pole {
-                Pole::Vanilla => with_slot_type_callees_disabled(|| unsafe {
+                Pole::Vanilla => with_ports_off(&["std_vectors"], || unsafe {
                     SLOT_TYPE_RESIZE.vanilla()(header.address() as *const u32, new_len, value_ptr as *const u32);
                 }),
                 Pole::Port => std_vectors::slot_type_resize(header.address(), new_len, value_ptr),

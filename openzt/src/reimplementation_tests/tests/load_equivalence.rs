@@ -152,6 +152,16 @@ pub(crate) fn run_load_equivalence_live_test(failure_log: &mut Option<std::fs::F
         failures.push("no load detours registered".to_string());
         return finish_test(test_name, failures, failure_log);
     }
+    for &name in LOAD_NAMES {
+        if !switched.iter().any(|entry| entry.ends_with(&format!("::{name}"))) {
+            failures.push(format!("no load detour matched name {name:?}"));
+        }
+    }
+    for &module in ENTITY_MODULES {
+        if !switched.iter().any(|entry| entry.contains(&format!("::{module}::"))) {
+            failures.push(format!("no load detour matched module {module:?}"));
+        }
+    }
 
     let reload = |ports_on: bool, failures: &mut Vec<String>| -> Option<Snapshot> {
         crate::detour_toggles::set_enabled(ports_on, select);

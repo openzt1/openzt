@@ -250,6 +250,19 @@ pub(crate) fn with_ports_off<R>(modules: &[&str], body: impl FnOnce() -> R) -> R
     crate::detour_toggles::with_disabled(|path, _| modules.iter().any(|module| path.contains(module)), body)
 }
 
+/// Runs `body` with every registered detour named in `detours` (each `(module_substring, exact_detour_name)`) switched
+/// off, restoring only those that were enabled. Panics if any `(module, name)` pair matches no registered detour, so a
+/// typo or wrong naming convention (e.g. function name instead of constant name) cannot fail silently.
+pub(crate) fn with_detours_off<R>(detours: &[(&str, &str)], body: impl FnOnce() -> R) -> R {
+    for &(module, name) in detours {
+        assert!(crate::detour_toggles::has_detour(module, name), "no detour matched ({module:?}, {name:?})");
+    }
+    crate::detour_toggles::with_disabled(
+        |path, detour_name| detours.iter().any(|&(module, name)| path.contains(module) && detour_name == name),
+        body,
+    )
+}
+
 /// Runs `body` with every port switched off except those of modules whose path contains one of `keep`, so a vanilla pole
 /// reaches vanilla in every callee, vtable calls included. The harness's own recorders stay on.
 pub(crate) fn with_all_ports_off<R>(keep: &[&str], body: impl FnOnce() -> R) -> R {

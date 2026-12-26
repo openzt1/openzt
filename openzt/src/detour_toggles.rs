@@ -71,6 +71,12 @@ pub(crate) fn has_module(module: &str) -> bool {
     TOGGLES.lock().unwrap().iter().any(|toggle| toggle.module_path.contains(module))
 }
 
+/// Whether some registered detour's module path contains `module` and its registered name equals `name`.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn has_detour(module: &str, name: &str) -> bool {
+    TOGGLES.lock().unwrap().iter().any(|toggle| toggle.module_path.contains(module) && toggle.name == name)
+}
+
 /// Enables or disables every registered detour for which `select(module_path, name)` holds. Returns the
 /// `module::NAME` of each one switched. The toggles are idempotent, so switching a detour that is
 /// already in the requested state is harmless.
