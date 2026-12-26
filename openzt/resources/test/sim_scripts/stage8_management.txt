@@ -87,5 +87,5 @@ save_every 50
 70 upgrade entity aviary -1 0 expect ok
 
 # Answer award modal dialogs raised during month rollovers
-444 dialog ok
+381 dialog ok
 

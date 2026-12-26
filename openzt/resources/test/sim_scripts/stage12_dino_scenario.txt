@@ -1,0 +1,44 @@
+# Stage 12 coverage script 1: Dinosaur Digs scenario (maps/scn25.zoo).
+# Runs scenario goals, dinosaur fence breaking and rubble, the maintenance walk to a broken fence,
+# the DRT helicopter, an electric fence (dzbar) and the start of a hunt (fCaughtPrey, fDustBall).
+# Does not reach ZTGoalFixFence, fKillPrey, fDie, setDying or fRemoveAnimal.
+zoo maps/scn25.zoo
+ticks 1800
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+
+# Hire DRT helicopter base and maintenance workers near the entrance
+2 place helibase near entrance radius 25 expect ok
+3 place maint near entrance radius 15 expect ok
+4 place maint near entrance radius 15 expect ok
+
+# Place a weak chainlink enclosure near an open area and put an angry T-Rex inside,
+# with a burger stand right outside so the rampaging T-Rex smashes both fence and building.
+6 drag chainlnk from 20,20 edge n to 23,20 edge n expect ok
+7 drag chainlnk from 23,20 edge e to 23,23 edge e expect ok
+8 drag chainlnk from 23,23 edge s to 20,23 edge s expect ok
+9 drag chainlnk from 20,23 edge w to 20,20 edge w expect ok
+10 place trex/egg at 21,21 expect ok
+11 place bgrstnd near 21,25 radius 5 expect ok
+12 place scient near 21,25 radius 8 expect ok
+
+# Also replace one edge with an electric dinosaur fence (dzbar) on a second enclosure,
+# and put a predator (lion/m) with prey (gazelle/m, gazelle/f, zebra/m) plus undesirable scenery.
+14 drag dzbar from 26,20 edge n to 30,20 edge n expect ok
+15 drag dzbar from 30,20 edge e to 30,24 edge e expect ok
+16 drag dzbar from 30,24 edge s to 26,24 edge s expect ok
+17 drag dzbar from 26,24 edge w to 26,20 edge w expect ok
+18 place lion/m at 28,22 expect ok
+19 place gazelle/m at 27,21 expect ok
+20 place gazelle/f at 29,23 expect ok
+21 place zebra/m at 27,23 expect ok
+22 place cfir at 28,21 expect ok
+
+# Refused case: placing a dinosaur outside the map
+24 place trex/egg at 0,0 expect refused
+
+# Reload mid-scenario while helicopter/rubble/broken fences are active (exercises save/load paths)
+500 reload expect ok

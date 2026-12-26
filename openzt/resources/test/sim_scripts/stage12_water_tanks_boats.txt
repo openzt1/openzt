@@ -1,0 +1,50 @@
+# Stage 12 coverage script 2: tank splitting (splitTank, createDoubleFence), an unfiltered dolphin
+# tank (ZTAnimal::doMurkyWaterCheck), a boat rental beside water (getSlotIsExitOnWater,
+# isWaterTraveling) and water painted under a land animal.
+# Does not reach the murky water predicates, splitTankIntoLand, ZTGoalBuildingReturn,
+# ZTGoalWaterRecover or ZTGoalWaterDrown.
+zoo Saved Games/two-empty-exhibits.zoo
+ticks 1400
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+
+# 1. Build a 10x6 tank at (26..35, 35..40) with tankwal1 on clean open grass
+4 drag tankwal1 from 26,35 edge n to 35,35 edge n expect ok
+5 drag tankwal1 from 35,35 edge e to 35,40 edge e expect ok
+6 drag tankwal1 from 35,40 edge s to 26,40 edge s expect ok
+7 drag tankwal1 from 26,40 edge w to 26,35 edge w expect ok
+
+# Drain the tank so we can split it cleanly with tankwal1 (splitTank & createDoubleFence)
+# and then split the right half with chainlnk (splitTankIntoLand).
+9 tank_drain at 28,37 expect ok
+19 drag tankwal1 from 31,35 edge w to 31,40 edge w expect ok
+21 drag chainlnk from 33,35 edge w to 33,40 edge w expect ok
+
+# Fill the left half (28,37) with salt water, wait for it to fill, then stock 4 dolphins with NO filter
+# so water purity drops into murky/very-murky/extremely-murky states.
+23 tank_fill salt at 28,37 expect ok
+30 place dolphin/m near 28,37 radius 2 expect ok
+31 place dolphin/f near 28,37 radius 2 expect ok
+32 place dolphin/m near 28,37 radius 2 expect ok
+33 place dolphin/f near 28,37 radius 2 expect ok
+
+# 2. Paint a water lake near the entrance and place a boat rental shack (boatshak) adjacent to it
+35 paint water brush 4 at 38,34 expect ok
+36 paint water brush 4 at 42,34 expect ok
+37 paint water brush 4 at 38,38 expect ok
+38 paint water brush 4 at 42,38 expect ok
+39 place boatshak rot 0 near 40,38 radius 6 expect ok
+
+# 3. Paint water under a land animal in a small enclosure to exercise water recovery/drown
+40 drag chainlnk from 26,43 edge n to 30,43 edge n expect ok
+41 drag chainlnk from 30,43 edge e to 30,47 edge e expect ok
+42 drag chainlnk from 30,47 edge s to 26,47 edge s expect ok
+43 drag chainlnk from 26,47 edge w to 26,43 edge w expect ok
+44 place zebra/m at 28,45 expect ok
+46 paint water brush 2 at 28,45 expect ok
+
+# Refused case: placing boatshak outside the map
+48 place boatshak at 0,0 expect refused

@@ -5,6 +5,9 @@
     py openzt/scripts/sim_trace.py --b port             # vanilla against port
     py openzt/scripts/sim_trace.py --no-build --ticks 50
     py openzt/scripts/sim_trace.py --record             # which vanilla functions a ported run enters
+    py openzt/scripts/sim_trace.py --suite              # run every script in sim_scripts/ (vanilla vs vanilla)
+    py openzt/scripts/sim_trace.py --suite --b port     # run every script in sim_scripts/ (vanilla vs port)
+    py openzt/scripts/sim_trace.py --suite --record vanilla  # record functions entered across the suite
 
 `--record` runs one side (`port`, or `vanilla`) twice, the second time with the run recorder
 (`reimplementation_tests/run_recorder.rs`) over every function in `private/resources/call_graph.tsv` that is not
@@ -18,9 +21,11 @@ that wrote them. `openzt/scripts/` is git-ignored: add with `git add -f`.
 import argparse
 import bisect
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -28,7 +33,8 @@ from run_test_shards import GAME, ROOT, build, install, zoo_running  # noqa: E40
 
 VANILLA_OFF = "*,!resource_manager,!reimplementation_tests"
 CALL_GRAPH = ROOT / "private" / "resources" / "call_graph.tsv"
-SCRIPT_NOISE_ALLOWLIST = ROOT / "openzt" / "resources" / "test" / "sim_scripts" / "noise_sites.txt"
+SCRIPTS_DIR = ROOT / "openzt" / "resources" / "test" / "sim_scripts"
+SCRIPT_NOISE_ALLOWLIST = SCRIPTS_DIR / "noise_sites.txt"
 
 
 def run(side, label, args, dump=None, mask=None, record=False):
@@ -263,15 +269,183 @@ def merge_records(sim):
     (sim / "executed.tsv").write_text("\n".join(lines) + "\n")
 
 
-def save_record(folder, side, zoo):
-    """Keeps a recorded run's `executed.tsv` as `target/sim/executed_<zoo>_<side>.tsv` and merges the runs."""
+def save_record(folder, side, zoo, label=None):
+    """Keeps a recorded run's `executed.tsv` as `target/sim/executed_<label_or_zoo>_<side>.tsv` and merges the runs."""
     sim = ROOT / "target" / "sim"
-    record = sim / f"executed_{Path(zoo).stem.replace(' ', '_') if zoo else 'default'}_{side}.tsv"
+    tag = label if label else (Path(zoo).stem.replace(" ", "_") if zoo else "default")
+    record = sim / f"executed_{tag}_{side}.tsv"
     shutil.copyfile(folder / "executed.tsv", record)
     rows = [line.split("\t") for line in record.read_text().splitlines()[1:]]
     ticks = sum(1 for row in rows if row[3] != "-")
     print(f"{record}: {len(rows)} functions entered, {ticks} during ticks, {len(rows) - ticks} only during the load")
     merge_records(sim)
+    return len(rows), ticks
+
+
+def natural_sort_key(path):
+    """Sorts stage2 before stage10 while keeping alphabetical tie-breaks."""
+    return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", path.name)]
+
+
+def discover_suite_scripts():
+    """Returns all scripted-action files in `sim_scripts/` (excluding `noise_sites.txt`), sorted naturally."""
+    if not SCRIPTS_DIR.exists():
+        return []
+    return sorted(
+        (p for p in SCRIPTS_DIR.glob("*.txt") if p.name != SCRIPT_NOISE_ALLOWLIST.name),
+        key=natural_sort_key,
+    )
+
+
+def learn_mask_cached(side, zoo, base_args, allowlist_sites, cache, starts, rows):
+    """Learns and caches a two-load tick-0 noise mask per `(zoo, side)`."""
+    key = (zoo or "", side)
+    if key in cache:
+        return cache[key]
+    safe_zoo = Path(zoo).stem.replace(" ", "_") if zoo else "default"
+    learn = argparse.Namespace(**{**vars(base_args), "zoo": zoo, "ticks": 0, "dt": 55, "save_every": 1, "script": None})
+    first, _ = run(side, f"suite_mask_{safe_zoo}_{side}_1", learn, dump=0)
+    second, _ = run(side, f"suite_mask_{safe_zoo}_{side}_2", learn, dump=0)
+    load_sites = noise_sites(first, second, tick=0)
+    sites = sorted(set(load_sites) | set(allowlist_sites))
+    mask_path = ROOT / "target" / "sim" / f"mask_{safe_zoo}_{side}.txt"
+    mask_path.write_text("".join(f"{site:#x}\n" for site in sites))
+    extra = f" (+{len(allowlist_sites)} allowlisted)" if allowlist_sites else ""
+    print(f"{side} noise mask ({safe_zoo}): {len(load_sites)} load write sites{extra}: "
+          f"{', '.join(name_of(s, starts, rows) for s in sites)}")
+    cache[key] = mask_path
+    return mask_path
+
+
+def run_suite(args):
+    """Runs every script in `sim_scripts/` with its header settings and prints one summary table."""
+    scripts = discover_suite_scripts()
+    if not scripts:
+        sys.exit(f"no scripts found in {SCRIPTS_DIR}")
+    starts, rows = functions()
+    allowlist_sites = load_script_noise_allowlist()
+    mask_cache = {}
+    record = bool(args.record)
+    results = []
+    suite_t0 = time.monotonic()
+
+    for idx, script_path in enumerate(scripts, start=1):
+        t0 = time.monotonic()
+        header, script_ticks = parse_script_meta(script_path)
+        s_args = argparse.Namespace(**vars(args))
+        s_args.script = str(script_path)
+        s_args.ticks = args.ticks if args.ticks is not None else header.get("ticks", 200)
+        s_args.dt = args.dt if args.dt is not None else header.get("dt", 55)
+        s_args.save_every = args.save_every if args.save_every is not None else header.get("save_every", 1)
+        s_args.zoo = args.zoo if args.zoo is not None else header.get("zoo")
+        zoo_stem = Path(s_args.zoo).stem if s_args.zoo else "default"
+
+        print(f"\n[{idx}/{len(scripts)}] {script_path.name} ({zoo_stem}, ticks={s_args.ticks}, dt={s_args.dt}, "
+              f"save_every={s_args.save_every}, {s_args.a} vs {s_args.b}"
+              f"{', record=' + args.record if record else ''})")
+
+        bad_tick = next(((ln, tk) for ln, tk in script_ticks if tk > s_args.ticks), None)
+        if bad_tick is not None:
+            results.append({
+                "script": script_path.name, "zoo": zoo_stem, "ticks": s_args.ticks, "dt": s_args.dt,
+                "actions": f"0/{len(script_ticks)}", "compared": 0, "diffs": 0, "first_diff": "-",
+                "funcs": "-", "status": f"ERR(tick {bad_tick[1]}>{s_args.ticks})", "elapsed": time.monotonic() - t0,
+                "ok": False,
+            })
+            continue
+
+        try:
+            mask_a = learn_mask_cached(s_args.a, s_args.zoo, s_args, allowlist_sites, mask_cache, starts, rows)
+            mask_b = learn_mask_cached(s_args.b, s_args.zoo, s_args, allowlist_sites, mask_cache, starts, rows)
+            slug = script_path.stem
+            folder_a, rows_a = run(s_args.a, f"suite_{slug}_a_{s_args.a}", s_args, mask=mask_a)
+            folder_b, rows_b = run(s_args.b, f"suite_{slug}_b_{s_args.b}", s_args, mask=mask_b, record=record)
+            funcs_str = "-"
+            if record:
+                total_f, tick_f = save_record(folder_b, s_args.b, s_args.zoo, label=slug)
+                funcs_str = f"{total_f}/{tick_f}"
+            actions_ok = compare_actions(folder_a, folder_b)
+            actions_rows = (folder_a / "actions.tsv").read_text(encoding="utf-8").splitlines()
+            n_actions = max(0, len(actions_rows) - 1)
+            shared = sorted(rows_a.keys() & rows_b.keys())
+            bad = [t for t in shared if rows_a[t] != rows_b[t]]
+            ok = actions_ok and not bad
+            if not bad and actions_ok:
+                status = "PASS"
+            elif bad and not actions_ok:
+                status = f"FAIL(act,@{bad[0]})"
+            elif bad:
+                status = f"FAIL(@{bad[0]})"
+            else:
+                status = "FAIL(actions)"
+            results.append({
+                "script": script_path.name, "zoo": zoo_stem, "ticks": s_args.ticks, "dt": s_args.dt,
+                "actions": f"{n_actions}" + ("" if actions_ok else "!"),
+                "compared": len(shared), "diffs": len(bad),
+                "first_diff": str(bad[0]) if bad else "-",
+                "funcs": funcs_str, "status": status, "elapsed": time.monotonic() - t0, "ok": ok,
+            })
+        except SystemExit as exc:
+            print(f"ERROR: {exc}")
+            results.append({
+                "script": script_path.name, "zoo": zoo_stem, "ticks": s_args.ticks, "dt": s_args.dt,
+                "actions": "-", "compared": 0, "diffs": 0, "first_diff": "-",
+                "funcs": "-", "status": "ERROR", "elapsed": time.monotonic() - t0, "ok": False,
+            })
+
+    total_elapsed = time.monotonic() - suite_t0
+    passed = sum(1 for r in results if r["ok"])
+    failed = len(results) - passed
+
+    print("\n" + "=" * 108)
+    mode_desc = f"record={args.record}" if record else f"{args.a} vs {args.b}"
+    print(f"SIM SCRIPT SUITE SUMMARY ({mode_desc})")
+    print("=" * 108)
+    hdr_cols = ["Script", "Zoo", "Ticks", "dt", "Acts", "Cmp", "Diff", "First", "Time", "Status"]
+    if record:
+        hdr_cols.insert(8, "Funcs(tot/tick)")
+    table_rows = []
+    for r in results:
+        row = [
+            r["script"], r["zoo"], str(r["ticks"]), str(r["dt"]), r["actions"],
+            str(r["compared"]), str(r["diffs"]), r["first_diff"], f"{r['elapsed']:.1f}s", r["status"],
+        ]
+        if record:
+            row.insert(8, r["funcs"])
+        table_rows.append(row)
+    widths = [max(len(hdr_cols[i]), *(len(row[i]) for row in table_rows)) for i in range(len(hdr_cols))]
+    right_align = {2, 3, 4, 5, 6, 7, 8} if not record else {2, 3, 4, 5, 6, 7, 8, 9}
+    def fmt_row(cols):
+        return "  ".join(
+            cols[i].rjust(widths[i]) if i in right_align else cols[i].ljust(widths[i])
+            for i in range(len(cols))
+        )
+    print(fmt_row(hdr_cols))
+    print("  ".join("-" * w for w in widths))
+    for row in table_rows:
+        print(fmt_row(row))
+    print("-" * 108)
+    print(f"Total: {len(results)} scripts, {passed} passed, {failed} failed, {total_elapsed:.1f}s")
+    if record:
+        sim = ROOT / "target" / "sim"
+        merged = sim / "executed.tsv"
+        if merged.exists():
+            lines = merged.read_text(encoding="utf-8").splitlines()
+            suite_stems = {f"{p.stem}_{args.record}" for p in scripts}
+            cols = lines[0].split("\t")
+            col_idxs = [i for i, c in enumerate(cols) if c in suite_stems]
+            union_any = 0
+            union_tick = 0
+            for line in lines[1:]:
+                parts = line.split("\t")
+                vals = [parts[i] for i in col_idxs if i < len(parts)]
+                if any(v != "-" for v in vals):
+                    union_any += 1
+                if any(v not in ("-", "load") for v in vals):
+                    union_tick += 1
+            print(f"Suite --record {args.record} union: {union_any} functions entered ({union_tick} during ticks), "
+                  f"merged into {merged}")
+    return 0 if failed == 0 else 1
 
 
 def vtable_names():
@@ -335,11 +509,28 @@ def main():
                         help="compare a recorded run of this side (default port) with an unrecorded one; ignores --a/--b")
     parser.add_argument("--real-clock", action="store_true")
     parser.add_argument("--script", help="run scripted player actions from this file (OPENZT_SIM_SCRIPT)")
+    parser.add_argument("--suite", action="store_true",
+                        help="run every script in openzt/resources/test/sim_scripts/ with its header settings")
     parser.add_argument("--dump", type=int, help="compare this tick instead of the first differing one")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args()
+    if args.suite:
+        if args.script:
+            parser.error("--suite and --script are mutually exclusive")
+        if args.draws:
+            parser.error("--suite and --draws are mutually exclusive")
+        if args.record:
+            if not CALL_GRAPH.exists():
+                parser.error(f"{CALL_GRAPH} is missing (ghidra/ExportCallGraph.java writes it)")
+            args.a = args.b = args.record
+        if zoo_running():
+            sys.exit("Zoo Tycoon is already running")
+        if not args.no_build and build(args.release):
+            sys.exit("build failed")
+        install(args.release)
+        return run_suite(args)
     script_header = {}
     script_ticks = []
     if args.script:
@@ -394,7 +585,8 @@ def main():
     a, rows_a = run(args.a, f"a_{args.a}", args, mask=masks[args.a])
     b, rows_b = run(args.b, f"b_{args.b}", args, mask=masks[args.b], record=record)
     if record:
-        save_record(b, args.b, args.zoo)
+        label = Path(args.script).stem if args.script else None
+        save_record(b, args.b, args.zoo, label=label)
     actions_ok = compare_actions(a, b) if args.script else True
     shared = sorted(rows_a.keys() & rows_b.keys())
     bad = [t for t in shared if rows_a[t] != rows_b[t]]
