@@ -19,6 +19,8 @@ use std::{
 use openzt_detour::generated::{
     ztanimal::SET_EGG,
     ztassignhabitatmode,
+    ztbuilding::SET_COST,
+    ztbuildingtype,
     ztmapview::{
         CANCEL_CURRENT_OPERATION, CHECK_MOUSE_OVER_ENTITY, HANDLE_LEFT_BUTTON_DOWN,
         HANDLE_LEFT_BUTTON_UP, HANDLE_MOUSE_MOVE, HANDLE_RIGHT_BUTTON_UP, PICK_UP_SELECTED_ENTITY,
@@ -27,7 +29,7 @@ use openzt_detour::generated::{
     },
     ztscenariomgr::SET_CASH,
     ztstaff::{CLEAR_ASSIGNED_HABITATS, GET_ASSIGNED_HABITAT, REMOVE_ASSIGNED_HABITAT_AT},
-    ztui_general::GET_MAPVIEW,
+    ztui_general::{GET_MAPVIEW, SET_TEMP_ENTITY_ROTATION},
 };
 
 use super::sim_trace::{
@@ -458,7 +460,7 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
 
     let outcome = match &action.kind {
         ActionKind::Cash(amount) => exec_cash(*amount),
-        ActionKind::Place { type_spec, target } => exec_place(type_spec, target),
+        ActionKind::Place { type_spec, rotation, target } => exec_place(type_spec, *rotation, target),
         ActionKind::Remove { selector } => exec_remove(selector),
         ActionKind::Move { selector, target } => exec_move(selector, target),
         ActionKind::CancelMove { selector, preview_tile } => exec_cancel_move(selector, *preview_tile),
@@ -469,6 +471,7 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
             exec_drag(type_spec, *from, *from_edge, *to, *to_edge)
         }
         ActionKind::MoveGate { selector } => exec_move_gate(selector),
+        ActionKind::SetPrice { selector, price } => exec_set_price(selector, *price),
     };
 
     let dialog_res = finish_dialogs();
@@ -557,7 +560,7 @@ fn resolve_target_candidates(target: &PlaceTarget) -> Option<(Vec<(i32, i32)>, b
     }
 }
 
-fn exec_place(type_spec: &str, target: &PlaceTarget) -> Result<ExecOutcome, String> {
+fn exec_place(type_spec: &str, rotation: Option<u32>, target: &PlaceTarget) -> Result<ExecOutcome, String> {
     let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
     if mapview == 0 {
         return Err("getMapview() returned null".to_string());
@@ -610,6 +613,9 @@ fn exec_place(type_spec: &str, target: &PlaceTarget) -> Result<ExecOutcome, Stri
 
     unsafe {
         SET_TEMP_ENTITY.hooked()(mapview as *const u32, entity as *const u32, &initial_world, false, true, true);
+        if let Some(rot) = rotation {
+            SET_TEMP_ENTITY_ROTATION.hooked()(rot);
+        }
     }
 
     let chosen = if search_mode {
@@ -638,7 +644,12 @@ fn exec_place(type_spec: &str, target: &PlaceTarget) -> Result<ExecOutcome, Stri
     };
 
     let Some((tx, ty, sx, sy)) = chosen else {
-        unsafe { CANCEL_CURRENT_OPERATION.hooked()(mapview as *const u32, 0) };
+        unsafe {
+            CANCEL_CURRENT_OPERATION.hooked()(mapview as *const u32, 0);
+            if rotation.is_some() {
+                SET_TEMP_ENTITY_ROTATION.hooked()(0);
+            }
+        }
         return Ok(ExecOutcome {
             result: "refused".to_string(),
             tile: "-".to_string(),
@@ -651,6 +662,9 @@ fn exec_place(type_spec: &str, target: &PlaceTarget) -> Result<ExecOutcome, Stri
         HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx, sy);
         HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx, sy);
         CANCEL_CURRENT_OPERATION.hooked()(mapview as *const u32, 0);
+        if rotation.is_some() {
+            SET_TEMP_ENTITY_ROTATION.hooked()(0);
+        }
     }
 
     let count_after = world_entity_count();
@@ -1355,6 +1369,60 @@ fn exec_move_gate(selector: &EntitySelector) -> Result<ExecOutcome, String> {
     };
     Ok(ExecOutcome {
         result: if moved { "ok" } else { "refused" }.to_string(),
+        tile: tile_str.clone(),
+        entity_tile: tile_str,
+        entity: entity_str,
+    })
+}
+
+/// `ZTBuildingType::hideCostChange` (`+0x197`, checked by `showCBuildingInfo`) and
+/// `isChargedBuilding` (`+0x23d`, checked by `ZTMapView::setSelectedEntity` to open `cbuildinginfo` vs `ncbuildinginfo`).
+const BUILDING_TYPE_HIDE_COST_CHANGE: u32 = 0x197;
+const BUILDING_TYPE_IS_CHARGED: u32 = 0x23d;
+
+fn is_ztbuilding_type(etype: u32) -> bool {
+    if etype == 0 {
+        return false;
+    }
+    let cast_token = unsafe { ztbuildingtype::GET_CLASS.hooked()(std::ptr::null()) } as *const i8;
+    let vtable: u32 = get_from_memory(etype);
+    let is_cast_class_addr: u32 = get_from_memory(vtable + 0x1c);
+    let is_cast_class: unsafe extern "thiscall" fn(*const u32, *const i8) -> u32 =
+        unsafe { std::mem::transmute(is_cast_class_addr) };
+    crate::util::low_byte_bool(unsafe { is_cast_class(etype as *const u32, cast_token) })
+}
+
+fn exec_set_price(selector: &EntitySelector, price: f32) -> Result<ExecOutcome, String> {
+    let Some((id, entity)) = resolve_entity(selector) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: "-".to_string(),
+        });
+    };
+    let etype: u32 = get_from_memory(entity + 0x128);
+    let label = if etype != 0 { type_label(etype) } else { "unknown".to_string() };
+    let tx = get_from_memory::<i32>(entity + 0x114) >> 6;
+    let ty = get_from_memory::<i32>(entity + 0x118) >> 6;
+    let tile_str = format!("({tx},{ty})");
+    let entity_str = format!("{label}#{id}");
+
+    if !is_ztbuilding_type(etype)
+        || get_from_memory::<u8>(etype + BUILDING_TYPE_IS_CHARGED) == 0
+        || get_from_memory::<u8>(etype + BUILDING_TYPE_HIDE_COST_CHANGE) != 0
+    {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str.clone(),
+            entity_tile: tile_str,
+            entity: entity_str,
+        });
+    }
+
+    unsafe { SET_COST.hooked()(entity as *const u32, price) };
+    Ok(ExecOutcome {
+        result: "ok".to_string(),
         tile: tile_str.clone(),
         entity_tile: tile_str,
         entity: entity_str,

@@ -1,0 +1,92 @@
+# Stage 5 script: every building category, all 4 rotations, foliage, rocks, toys, shelters,
+# setting building prices (low, normal, high, and refused on non-chargeable/non-building),
+# bulldozing singly and by multi-selection, and long-horizon ticks for guest buying,
+# queuing, littering, and resting.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 1500
+dt 500
+save_every 50
+
+0 cash 500000
+
+# Food stands (rotations 0, 1, 2)
+5 place bgrstnd rot 0 near entrance radius 20 expect ok
+6 place hdogstnd rot 1 near entrance radius 20 expect ok
+7 place vendfood rot 2 near entrance radius 20 expect ok
+
+# Drink stands (rotations 3, 0)
+8 place drkstnd rot 3 near entrance radius 20 expect ok
+9 place vendsoda rot 0 near entrance radius 20 expect ok
+
+# Restaurant (sit-down)
+10 place restrant rot 1 near entrance radius 25 expect ok
+
+# Gift shop & gift cart
+11 place giftshp rot 2 near entrance radius 25 expect ok
+12 place giftcart rot 3 near entrance radius 20 expect ok
+
+# Restrooms (standard & family)
+13 place bathroom rot 0 near entrance radius 20 expect ok
+14 place fbatroom rot 1 near entrance radius 25 expect ok
+
+# Attractions / entertainment & utility
+15 place carousal rot 2 near entrance radius 30 expect ok
+16 place repthous rot 3 near entrance radius 30 expect ok
+17 place aviary rot 0 near entrance radius 30 expect ok
+18 place petzoo rot 1 near entrance radius 30 expect ok
+19 place theatre rot 2 near entrance radius 30 expect ok
+20 place compost rot 3 near entrance radius 30 expect ok
+
+# Animal shelters inside habitats (rotations 1, 2, 3)
+21 place wodhous1 rot 1 near entity lion 0 radius 10 expect ok
+22 place conhous1 rot 2 near entity polarbr 0 radius 10 expect ok
+23 place leanto2 rot 3 near entity lion 0 radius 10 expect ok
+
+# Refused building placement (out-of-zoo)
+24 place bgrstnd at 0,0 expect refused
+
+# Foliage, rocks, toys, and guest amenities (benches, picnic table, trash can, fountain, flowers)
+25 place acacia near entrance radius 20 expect ok
+26 place bush1 near entrance radius 20 expect ok
+27 place cfir near entrance radius 20 expect ok
+28 place lrock1 near entrance radius 20 expect ok
+29 place srock1 near entrance radius 20 expect ok
+30 place srckfrm1 near entrance radius 20 expect ok
+31 place lionrck1 near entity lion 0 radius 10 expect ok
+32 place brnchtoy near entity polarbr 0 radius 10 expect ok
+33 place bench rot 1 near entrance radius 20 expect ok
+34 place picnic rot 2 near entrance radius 20 expect ok
+35 place trshcan near entrance radius 20 expect ok
+36 place fountain near entrance radius 20 expect ok
+37 place flower1 near entrance radius 20 expect ok
+
+# Set building prices: low & high prices on newly placed stands, adjusted prices on
+# restaurant/gift shop/carousel, and refused on free building (bathroom), non-chargeable
+# shelter, bench, and non-building foliage
+40 set_price entity bgrstnd -1 0.25 expect ok
+41 set_price entity drkstnd -1 50.00 expect ok
+42 set_price entity restrant -1 8.00 expect ok
+43 set_price entity giftshp -1 12.00 expect ok
+44 set_price entity carousal -1 3.00 expect ok
+45 set_price entity bathroom -1 1.00 expect refused
+46 set_price entity wodhous1 -1 5.00 expect refused
+47 set_price entity bench -1 2.00 expect refused
+48 set_price entity acacia -1 2.00 expect refused
+
+# Bulldoze singly (a building with refused & accepted confirmation, and a non-selectable scenery item)
+50 bulldoze entity hdogstnd -1 dialog no expect refused
+51 bulldoze entity hdogstnd -1 dialog yes expect ok
+52 bulldoze entity flower1 -1 expect ok
+
+# Place a small cluster at fixed open tiles and bulldoze by multi-selection rect, plus refused empty rect
+54 place srock1 at 11,61 expect ok
+55 place bush1 at 12,61 expect ok
+56 place bench rot 0 at 11,62 expect ok
+57 place trshcan at 12,62 expect ok
+58 bulldoze rect 11,61 to 12,62 expect ok
+59 bulldoze rect 11,61 to 12,62 expect refused
+
+# After initial littering/sweeping runs, raise an existing drink stand's price to max and lower
+# an existing burger stand's price to min so guests also trigger price-change reactions
+130 set_price entity drkstnd 0 50.00 expect ok
+131 set_price entity bgrstnd 0 0.25 expect ok

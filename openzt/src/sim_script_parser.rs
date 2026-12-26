@@ -179,7 +179,7 @@ pub(crate) enum UnassignTarget {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ActionKind {
     Cash(f32),
-    Place { type_spec: String, target: PlaceTarget },
+    Place { type_spec: String, rotation: Option<u32>, target: PlaceTarget },
     Remove { selector: EntitySelector },
     Move { selector: EntitySelector, target: PlaceTarget },
     CancelMove { selector: EntitySelector, preview_tile: Option<(i32, i32)> },
@@ -194,6 +194,7 @@ pub(crate) enum ActionKind {
         to_edge: Option<EdgeDir>,
     },
     MoveGate { selector: EntitySelector },
+    SetPrice { selector: EntitySelector, price: f32 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -504,8 +505,22 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
         }
         "place" => {
             let type_spec = (*rest.first().ok_or("missing entity type for 'place'")?).to_string();
-            let (target, consumed) = parse_place_target(&rest[1..], false)?;
-            (ActionKind::Place { type_spec, target }, 1 + consumed, true)
+            let mut pos = 1;
+            let rotation = if rest.get(pos).map(|s| s.eq_ignore_ascii_case("rot")).unwrap_or(false) {
+                let rot_str = *rest.get(pos + 1).ok_or("missing rotation value after 'rot'")?;
+                let rot = rot_str
+                    .parse::<u32>()
+                    .map_err(|_| format!("invalid rotation '{rot_str}' (expected 0..3)"))?;
+                if rot > 3 {
+                    return Err(format!("rotation must be 0..3, got {rot}"));
+                }
+                pos += 2;
+                Some(rot)
+            } else {
+                None
+            };
+            let (target, consumed) = parse_place_target(&rest[pos..], false)?;
+            (ActionKind::Place { type_spec, rotation, target }, pos + consumed, true)
         }
         "remove" => {
             let (selector, consumed) = parse_entity_selector(rest)?;
@@ -603,6 +618,12 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
             let (selector, consumed) = parse_entity_selector(rest)?;
             (ActionKind::MoveGate { selector }, consumed, true)
         }
+        "set_price" => {
+            let (selector, sel_consumed) = parse_entity_selector(rest)?;
+            let price_str = *rest.get(sel_consumed).ok_or("missing price amount for 'set_price'")?;
+            let price = price_str.parse::<f32>().map_err(|_| format!("invalid price '{price_str}'"))?;
+            (ActionKind::SetPrice { selector, price }, sel_consumed + 1, true)
+        }
         other => return Err(format!("unknown action '{other}'")),
     };
 
@@ -647,6 +668,7 @@ mod tests {
             script.actions[1].kind,
             ActionKind::Place {
                 type_spec: "bench".to_string(),
+                rotation: None,
                 target: PlaceTarget::Near { anchor: SearchAnchor::Entrance, radius: 12 },
             }
         );
@@ -654,6 +676,7 @@ mod tests {
             script.actions[2].kind,
             ActionKind::Place {
                 type_spec: "polarbr".to_string(),
+                rotation: None,
                 target: PlaceTarget::Near {
                     anchor: SearchAnchor::Entity(EntitySelector::NthOfType { type_spec: "polarbr".to_string(), index: 0 }),
                     radius: 6,
@@ -876,5 +899,51 @@ mod tests {
         assert!(Script::parse("5 bulldoze fence 10,12 x expect ok").is_err());
         assert!(Script::parse("5 drag chnlink from 10,10 to 15,10").is_err());
         assert!(Script::parse("5 move_gate fence 10,10 n").is_err());
+    }
+
+    #[test]
+    fn parses_rotation_and_set_price_actions() {
+        let text = "\
+            5 place burger rot 2 near entrance radius 12 expect ok\n\
+            6 place bench rot 3 at 10,12 expect ok\n\
+            8 set_price entity burger -1 4.50 expect ok\n\
+            9 set_price at 10,12 type bench 2.00 expect refused\n\
+        ";
+        let script = Script::parse(text).expect("valid rotation/set_price script");
+        assert_eq!(script.actions.len(), 4);
+        assert_eq!(
+            script.actions[0].kind,
+            ActionKind::Place {
+                type_spec: "burger".to_string(),
+                rotation: Some(2),
+                target: PlaceTarget::Near { anchor: SearchAnchor::Entrance, radius: 12 },
+            }
+        );
+        assert_eq!(
+            script.actions[1].kind,
+            ActionKind::Place {
+                type_spec: "bench".to_string(),
+                rotation: Some(3),
+                target: PlaceTarget::At(10, 12),
+            }
+        );
+        assert_eq!(
+            script.actions[2].kind,
+            ActionKind::SetPrice {
+                selector: EntitySelector::NthOfType { type_spec: "burger".to_string(), index: -1 },
+                price: 4.5,
+            }
+        );
+        assert_eq!(
+            script.actions[3].kind,
+            ActionKind::SetPrice {
+                selector: EntitySelector::AtTile { tx: 10, ty: 12, type_spec: Some("bench".to_string()) },
+                price: 2.0,
+            }
+        );
+        assert!(Script::parse("5 place burger rot 4 at 10,10 expect ok").is_err());
+        assert!(Script::parse("5 place burger rot -1 at 10,10 expect ok").is_err());
+        assert!(Script::parse("8 set_price entity burger 0 4.50").is_err());
+        assert!(Script::parse("8 set_price entity burger 0 expect ok").is_err());
     }
 }
