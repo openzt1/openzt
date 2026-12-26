@@ -9,7 +9,7 @@
 use std::sync::Mutex;
 
 use openzt_detour::generated::{
-    bf3dpathmove::{DO_PROGRESS as PATH_3D_DO_PROGRESS, LOAD as PATH_3D_LOAD, RESET as PATH_3D_RESET, SAVE as PATH_3D_SAVE},
+    bf3dpathmove::{DO_PROGRESS as PATH_3D_DO_PROGRESS, GET_TYPE as PATH_3D_GET_TYPE, LOAD as PATH_3D_LOAD, RESET as PATH_3D_RESET, SAVE as PATH_3D_SAVE},
     bffreemove::{DO_PROGRESS as FREE_DO_PROGRESS, VF_RETURN1 as MOVE_LOAD_NOTHING},
     bfmap::ADD_UNIT as BFMAP_ADD_UNIT,
     bfmove::UPDATE as BFMOVE_UPDATE,
@@ -839,12 +839,14 @@ pub(crate) fn run_bfmove_update_position_test(failure_log: &mut Option<std::fs::
 
 const OBJECT_SLOT_SAVE: u32 = 0x4;
 const OBJECT_SLOT_LOAD: u32 = 0x8;
+const OBJECT_SLOT_GET_TYPE: u32 = 0xc;
 const OBJECT_SLOT_UPDATE: u32 = 0x10;
 const OBJECT_SLOT_RESET: u32 = 0x18;
 const OBJECT_SLOT_DO_PROGRESS: u32 = 0x1c;
 
-/// `BFMOVE_3D_VTABLE_LIVE`: `reset`, `save` and `load` through the vtable of a factory-made `BF3DPathMove`, vanilla's
-/// bodies against the detours, over the current and old layouts and truncated streams.
+/// `BFMOVE_3D_VTABLE_LIVE`: `getType`, `reset`, `save` and `load` through the vtable of a factory-made `BF3DPathMove`
+/// (plus `getType` on the folded `cls_0x6325e4` vtable), vanilla's bodies against the detours, over the current and old
+/// layouts and truncated streams.
 pub(crate) fn run_bfmove_path_3d_vtable_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "BFMOVE_3D_VTABLE_LIVE";
     let mut failures: Vec<String> = Vec::new();
@@ -853,6 +855,7 @@ pub(crate) fn run_bfmove_path_3d_vtable_test(failure_log: &mut Option<std::fs::F
     let object: u32 = get_from_memory(unit.0 + bfunit_offsets::MOVE_OBJECT);
     let slot = |offset: u32| get_from_memory::<u32>(get_from_memory::<u32>(object) + offset);
     for (offset, expected) in [
+        (OBJECT_SLOT_GET_TYPE, PATH_3D_GET_TYPE.address),
         (OBJECT_SLOT_RESET, PATH_3D_RESET.address),
         (OBJECT_SLOT_SAVE, PATH_3D_SAVE.address),
         (OBJECT_SLOT_LOAD, PATH_3D_LOAD.address),
@@ -860,6 +863,18 @@ pub(crate) fn run_bfmove_path_3d_vtable_test(failure_log: &mut Option<std::fs::F
     ] {
         compare(&mut failures, &format!("slot {offset:#x}"), expected as u32, slot(offset));
     }
+    let get_type = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(object, OBJECT_SLOT_GET_TYPE) };
+    let real_type = unsafe { PATH_3D_GET_TYPE.vanilla()(object as *const u32) };
+    compare(&mut failures, "getType port", real_type, BFMove(object).path_3d_get_type());
+    compare(&mut failures, "getType hooked", real_type, unsafe { PATH_3D_GET_TYPE.hooked()(object as *const u32) });
+    compare(&mut failures, "getType vtable", real_type, unsafe { get_type(object) });
+    // Folded vtable `cls_0x6325e4` (slot +0x4 also points to `0x00492d7a`).
+    let folded_obj = [get_module_base("zoo.exe") as u32 + 0x0023_25e4];
+    let folded_ptr = folded_obj.as_ptr() as u32;
+    let folded_slot: u32 = get_from_memory(get_from_memory::<u32>(folded_ptr) + 0x4);
+    compare(&mut failures, "cls_0x6325e4 slot +0x4", PATH_3D_GET_TYPE.address as u32, folded_slot);
+    let folded_call = unsafe { virtual_method::<unsafe extern "thiscall" fn(u32) -> u32>(folded_ptr, 0x4) };
+    compare(&mut failures, "cls_0x6325e4 getType", real_type, unsafe { folded_call(folded_ptr) });
 
     let fill = |seed: u32| {
         for (index, offset) in (move_offsets::START..move_offsets::NEW_STEP).step_by(4).enumerate() {

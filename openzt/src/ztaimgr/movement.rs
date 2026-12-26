@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) unsafe fn link_duration_vanilla(link: u32) -> i32 {
-    unsafe { LINK_DURATION.original()(link as *const u32, 0) }
+    unsafe { crate::gxmixer::link_duration(link, 0) }
 }
 
 pub(super) unsafe fn mixer_clear_all_vanilla(mixer: u32) {

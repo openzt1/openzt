@@ -31,6 +31,7 @@ use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
 use openzt_detour::generated::ztunit::{CONSTRUCTOR as ZTUNIT_CONSTRUCTOR, DESTRUCTOR_1 as ZTUNIT_DESTRUCTOR_1};
 use openzt_detour::generated::ztunittype::{
     CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, LOAD_DATA, GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_TRASH_TYPE,
+    GET_DIVE_ANIM_SYMBOL, GET_RISE_ANIM_SYMBOL, GET_SUB_IDLE_ANIM_SYMBOL, GET_SUB_SWIM_ANIM_SYMBOL, GET_SURF_IDLE_ANIM_SYMBOL, GET_SURF_SWIM_ANIM_SYMBOL,
     GET_SHOW_ITEM, GET_TRICK, GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS, SET_TRICK_AVAILABLE,
 };
 use tracing::error;
@@ -1311,6 +1312,48 @@ pub(crate) fn run_ztunittype_create_entity_live_test(failure_log: &mut Option<st
         fail(&mut failures, "vacuous run".to_string());
     }
     write_battery_marker(failure_log, &format!("{test_name} coverage: unit types={} created={runs} words compared={compared}", types.len()));
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `ZTUNITTYPE_TANK_ANIM_SYMBOLS_LIVE`: the six lazy tank animation symbol getters (`getSurfSwimAnimSymbol`,
+/// `getSubIdleAnimSymbol`, `getSurfIdleAnimSymbol`, `getSubSwimAnimSymbol`, `getDiveAnimSymbol`, `getRiseAnimSymbol`),
+/// comparing `.vanilla()`, the port and `.hooked()` on address, text and guard bit.
+pub(crate) fn run_ztunittype_tank_anim_symbols_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::ztunittype::{
+        get_dive_anim_symbol, get_rise_anim_symbol, get_sub_idle_anim_symbol, get_sub_swim_anim_symbol, get_surf_idle_anim_symbol, get_surf_swim_anim_symbol, DIVE_SYMBOL,
+        RISE_SYMBOL, SUB_IDLE_SYMBOL, SUB_SWIM_SYMBOL, SURF_IDLE_SYMBOL, SURF_SWIM_SYMBOL,
+    };
+
+    let test_name = "ZTUNITTYPE_TANK_ANIM_SYMBOLS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+    let cases: [(&str, crate::zthelicopter::LazySymbol, fn() -> u32, openzt_detour::FunctionDef<unsafe extern "stdcall" fn() -> *const u32>); 6] = [
+        ("surf_swim", SURF_SWIM_SYMBOL, get_surf_swim_anim_symbol, GET_SURF_SWIM_ANIM_SYMBOL),
+        ("sub_idle", SUB_IDLE_SYMBOL, get_sub_idle_anim_symbol, GET_SUB_IDLE_ANIM_SYMBOL),
+        ("surf_idle", SURF_IDLE_SYMBOL, get_surf_idle_anim_symbol, GET_SURF_IDLE_ANIM_SYMBOL),
+        ("sub_swim", SUB_SWIM_SYMBOL, get_sub_swim_anim_symbol, GET_SUB_SWIM_ANIM_SYMBOL),
+        ("dive", DIVE_SYMBOL, get_dive_anim_symbol, GET_DIVE_ANIM_SYMBOL),
+        ("rise", RISE_SYMBOL, get_rise_anim_symbol, GET_RISE_ANIM_SYMBOL),
+    ];
+    let mut built = 0u32;
+    for (name, symbol, port_fn, def) in cases {
+        built += u32::from(get_from_memory::<u8>(base + symbol.guard_rva) & 1 == 0);
+        let port = port_fn();
+        let real = unsafe { def.vanilla()() } as u32;
+        let hooked = unsafe { def.hooked()() } as u32;
+        let expected_addr = base + symbol.string_rva;
+        let text = crate::vanilla_string::c_string_bytes(base + symbol.text_rva);
+        let (begin, end): (u32, u32) = (get_from_memory(port), get_from_memory(port + 4));
+        let held: Vec<u8> = (begin..end).map(get_from_memory::<u8>).collect();
+        let guard_set = get_from_memory::<u8>(base + symbol.guard_rva) & 1 != 0;
+        if port != expected_addr || port != real || port != hooked || held != text || text.is_empty() || get_from_memory::<u8>(end) != 0 || !guard_set {
+            fail(
+                &mut failures,
+                format!("{name}: port={port:#x} real={real:#x} hooked={hooked:#x} expected={expected_addr:#x} guard={guard_set} held={held:?} text={text:?}"),
+            );
+        }
+    }
+    write_battery_marker(failure_log, &format!("{test_name} coverage: symbols=6 built_by_port={built}"));
     finish_test(test_name, failures, failure_log)
 }
 

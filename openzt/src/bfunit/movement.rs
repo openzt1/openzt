@@ -31,7 +31,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use openzt_detour::generated::{
-    bf3dpathmove::{DO_PROGRESS as PATH_3D_DO_PROGRESS, LOAD as PATH_3D_LOAD, RESET as PATH_3D_RESET, SAVE as PATH_3D_SAVE},
+    bf3dpathmove::{DO_PROGRESS as PATH_3D_DO_PROGRESS, GET_TYPE as PATH_3D_GET_TYPE, LOAD as PATH_3D_LOAD, RESET as PATH_3D_RESET, SAVE as PATH_3D_SAVE},
     bfentity::{SET_DIRECTION as BFENTITY_SET_DIRECTION, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
     bffreemove::{DO_PROGRESS as FREE_DO_PROGRESS, VF_RETURN1 as MOVE_LOAD_NOTHING},
     bfmap::VALIDATE as BFMAP_VALIDATE,
@@ -723,6 +723,12 @@ impl BFMove {
         true
     }
 
+    /// `BF3DPathMove::getType` (`0x00492d7a`): returns `3` (`MOVE_MODE_3D_PATH`). Also shared by `cls_0x6325e4`'s
+    /// vtable slot `+0x4`.
+    pub fn path_3d_get_type(self) -> u32 {
+        MOVE_MODE_3D_PATH as u32
+    }
+
     /// `BF3DPathMove::reset` (`0x0041124f`).
     pub fn path_3d_reset(self) {
         self.write(move_offsets::NEW_STEP, 1u8);
@@ -839,6 +845,15 @@ mod detours {
             return unsafe { PATH_DO_PROGRESS_DETOUR.call(this, step) };
         }
         i8::from(BFMove(this as u32).path_do_progress(step))
+    }
+
+    #[detour(PATH_3D_GET_TYPE)]
+    unsafe extern "thiscall" fn path_3d_move_get_type(this: *const u32) -> u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if VANILLA_MOVEMENT.load(Ordering::Relaxed) {
+            return unsafe { PATH_3D_GET_TYPE_DETOUR.call(this) };
+        }
+        BFMove(this as u32).path_3d_get_type()
     }
 
     #[detour(PATH_3D_DO_PROGRESS)]

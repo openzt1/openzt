@@ -24,8 +24,7 @@ pub(crate) mod virtuals;
 
 use std::ffi::c_void;
 
-use openzt_detour::{
-    generated::{
+use openzt_detour::generated::{
     bfcoggoal::SET as BFCOGGOAL_SET,
     bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE, INIT_STATUS_VARS as BFENTITY_INIT_STATUS_VARS, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
     
@@ -51,11 +50,6 @@ use openzt_detour::{
     },
     zthabitat::{ADD_SHOW_UNIT as ZTHABITAT_ADD_SHOW_UNIT, GET_GATE_TILE_IN, GET_GATE_TILE_OUT, REMOVE_SHOW_UNIT as ZTHABITAT_REMOVE_SHOW_UNIT},
     zttankexhibit::{GET_LADDER_BASE_INSIDE_POS, GET_LADDER_BASE_OUTSIDE_POS, GET_LADDER_TOP_INSIDE_POS, GET_LADDER_TOP_OUTSIDE_POS},
-    ztunittype::{
-        GET_DIVE_ANIM_SYMBOL, GET_RISE_ANIM_SYMBOL, GET_SUB_IDLE_ANIM_SYMBOL, GET_SUB_SWIM_ANIM_SYMBOL, GET_SURF_IDLE_ANIM_SYMBOL, GET_SURF_SWIM_ANIM_SYMBOL,
-    },
-    },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -356,11 +350,6 @@ mod type_slots {
     pub const HABITAT_IS_TANK: u32 = 0x20;
 }
 
-/// Calls one of the `ZTUnitType` symbol helpers; the string it returns is vanilla-owned.
-fn symbol(helper: FunctionDef<unsafe extern "stdcall" fn() -> *const u32>) -> u32 {
-    unsafe { helper.original()() as u32 }
-}
-
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
 }
@@ -598,9 +587,9 @@ impl ZTUnit {
     /// The submerged swim symbol: diving, rising or level.
     fn submerged_symbol(self) -> u32 {
         match self.read::<i32>(unit_offsets::VERTICAL_DIRECTION) {
-            -1 => symbol(GET_DIVE_ANIM_SYMBOL),
-            1 => symbol(GET_RISE_ANIM_SYMBOL),
-            _ => symbol(GET_SUB_SWIM_ANIM_SYMBOL),
+            -1 => crate::ztunittype::get_dive_anim_symbol(),
+            1 => crate::ztunittype::get_rise_anim_symbol(),
+            _ => crate::ztunittype::get_sub_swim_anim_symbol(),
         }
     }
 
@@ -611,7 +600,7 @@ impl ZTUnit {
             return self.submerged_symbol();
         }
         if self.is_on_surface() {
-            return symbol(GET_SURF_SWIM_ANIM_SYMBOL);
+            return crate::ztunittype::get_surf_swim_anim_symbol();
         }
         if self.is_swimming_on_water() {
             return if unit_type == 0 { 0 } else { call_slot_0(unit_type, type_slots::GET_MOVE_ANIM_SYMBOL_WATER) };
@@ -628,10 +617,10 @@ impl ZTUnit {
     pub fn get_idle_anim_symbol(self) -> u32 {
         let unit_type = self.unit_type();
         if self.is_submerged() {
-            return symbol(GET_SUB_IDLE_ANIM_SYMBOL);
+            return crate::ztunittype::get_sub_idle_anim_symbol();
         }
         if self.is_on_surface() {
-            return symbol(GET_SURF_IDLE_ANIM_SYMBOL);
+            return crate::ztunittype::get_surf_idle_anim_symbol();
         }
         if self.is_swimming_on_water() {
             return if unit_type == 0 { 0 } else { call_slot_0(unit_type, type_slots::GET_IDLE_ANIM_SYMBOL_WATER) };

@@ -582,6 +582,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTUNITTYPE_LOAD_CHARACTERISTICS_LIVE", run: tests::ztunittypes_config::run_ztunittype_load_characteristics_live_test },
             RegisteredTest { name: "UNIT_TYPE_VIRTUALS_LIVE", run: tests::unit_type_virtuals::run_unit_type_virtuals_live_test },
             RegisteredTest { name: "ZTUNITTYPE_READERS_LIVE", run: tests::ztunittype::run_ztunittype_readers_live_test },
+            RegisteredTest { name: "ZTUNITTYPE_TANK_ANIM_SYMBOLS_LIVE", run: tests::ztunittype::run_ztunittype_tank_anim_symbols_live_test },
             RegisteredTest { name: "ZTUNITTYPE_SET_IDLE_ANIMATION_LIVE", run: tests::ztunittype::run_ztunittype_set_idle_animation_live_test },
             RegisteredTest { name: "ZTUNITTYPE_TYPE_ID_CACHES_LIVE", run: tests::ztunittype::run_ztunittype_type_id_caches_live_test },
             RegisteredTest { name: "ZTUNITTYPE_TRICKS_LIVE", run: tests::ztunittype::run_ztunittype_tricks_live_test },

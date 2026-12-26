@@ -6,7 +6,8 @@
 //! `getUnderwater`, `getOnlyUnderwater`, `isAmphibious`, `getPurchaseCost`, `getSoundRoot`, `isClass`, `isCastClass`),
 //! the three lazy type-id caches (`getDirtType`, `getDinoDirtType`, `getTrashType`), the trick lookups (`getTrick`,
 //! `setTrickAvailable`, `getShowItem`), `setIdleAnimation`, `setIdleAnimationWater`, `setAvailable`, the six anim symbol
-//! getters (idle, slow, medium, fast, water idle, water move), the three resource loader forwards (`loadAnimations`,
+//! getters (idle, slow, medium, fast, water idle, water move) and the six tank anim symbol getters (surf swim, sub idle,
+//! surf idle, sub swim, dive, rise), the three resource loader forwards (`loadAnimations`,
 //! `loadBSFunctions`, `loadIcons_noargs`) and the lifecycle (`ZTUnitType::ZTUnitType`, both destructors, `loadData`,
 //! `createEntity`). The characteristic loaders are in `crate::ztunittype_config`. Each entry is at least 5 bytes in
 //! vanilla, so retour can patch it.
@@ -57,8 +58,10 @@ use openzt_detour::generated::ztunit::CONSTRUCTOR as ZTUNIT_CONSTRUCTOR;
 use openzt_detour::generated::ztunittype::{
     CONSTRUCTOR, CREATE_ENTITY, DESTRUCTOR_0, DESTRUCTOR_1, GET_DINO_DIRT_TYPE, GET_DIRT_TYPE, GET_HELP_ID, GET_NAME_ID, GET_ONLY_UNDERWATER, GET_PURCHASE_COST,
     GET_SHOW_ITEM, GET_SOUND_ROOT, GET_SURFACE, GET_SWIMS, GET_TRASH_TYPE, GET_TRICK, GET_UNDERWATER, IS_AMPHIBIOUS, IS_CAST_CLASS, IS_CLASS, LOAD_DATA,
-    SET_IDLE_ANIMATION, SET_TRICK_AVAILABLE, GET_FAST_ANIM_SYMBOL, GET_IDLE_ANIM_SYMBOL, GET_IDLE_ANIM_SYMBOL_WATER, GET_MEDIUM_ANIM_SYMBOL,
-    GET_MOVE_ANIM_SYMBOL_WATER, GET_SLOW_ANIM_SYMBOL, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_ICONS_NOARGS, SET_AVAILABLE, SET_IDLE_ANIMATION_WATER,
+    SET_IDLE_ANIMATION, SET_TRICK_AVAILABLE, GET_DIVE_ANIM_SYMBOL, GET_FAST_ANIM_SYMBOL, GET_IDLE_ANIM_SYMBOL, GET_IDLE_ANIM_SYMBOL_WATER,
+    GET_MEDIUM_ANIM_SYMBOL, GET_MOVE_ANIM_SYMBOL_WATER, GET_RISE_ANIM_SYMBOL, GET_SLOW_ANIM_SYMBOL, GET_SUB_IDLE_ANIM_SYMBOL,
+    GET_SUB_SWIM_ANIM_SYMBOL, GET_SURF_IDLE_ANIM_SYMBOL, GET_SURF_SWIM_ANIM_SYMBOL, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_ICONS_NOARGS,
+    SET_AVAILABLE, SET_IDLE_ANIMATION_WATER,
 };
 use openzt_detour_macro::detour_mod;
 use std::ffi::c_void;
@@ -432,6 +435,15 @@ const MEDIUM_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0025_4b08, string_rv
 const WATER_IDLE_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_facc, string_rva: 0x0023_fac0, text_rva: 0x0024_1584, destructor: 0x0057_e8b7 };
 const WATER_MOVE_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_b0e8, string_rva: 0x0023_b0d8, text_rva: 0x0023_ba88, destructor: 0x0050_70ea };
 
+/// `ZTUnitType`'s six static tank animation symbols: `"swimsurf"`, `"subidle"`, `"surfidle"`, `"swimsub"`, `"dive"`
+/// and `"rise"`.
+pub(crate) const SURF_SWIM_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_ae54, string_rva: 0x0023_ae48, text_rva: 0x0023_b8fc, destructor: 0x0058_8774 };
+pub(crate) const SUB_IDLE_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_aefc, string_rva: 0x0023_aef0, text_rva: 0x0023_ba80, destructor: 0x0058_8873 };
+pub(crate) const SURF_IDLE_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_aee8, string_rva: 0x0023_aed8, text_rva: 0x0023_b908, destructor: 0x0058_880d };
+pub(crate) const SUB_SWIM_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_ae64, string_rva: 0x0023_ae58, text_rva: 0x0023_b914, destructor: 0x0058_87a7 };
+pub(crate) const DIVE_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_aeac, string_rva: 0x0023_aea0, text_rva: 0x0023_ae70, destructor: 0x0058_8840 };
+pub(crate) const RISE_SYMBOL: LazySymbol = LazySymbol { guard_rva: 0x0023_aed0, string_rva: 0x0023_aec0, text_rva: 0x0023_ae78, destructor: 0x0058_87da };
+
 /// `ZTUnitType::getMediumAnimSymbol` (`0x6151da`): the address of the symbol's string.
 pub(crate) fn get_medium_anim_symbol() -> u32 {
     lazy_symbol(MEDIUM_SYMBOL)
@@ -445,6 +457,36 @@ pub(crate) fn get_idle_anim_symbol_water() -> u32 {
 /// `ZTUnitType::getMoveAnimSymbolWater` (`0x412563`).
 pub(crate) fn get_move_anim_symbol_water() -> u32 {
     lazy_symbol(WATER_MOVE_SYMBOL)
+}
+
+/// `ZTUnitType::getSurfSwimAnimSymbol` (`0x00492b83`).
+pub(crate) fn get_surf_swim_anim_symbol() -> u32 {
+    lazy_symbol(SURF_SWIM_SYMBOL)
+}
+
+/// `ZTUnitType::getSubIdleAnimSymbol` (`0x004930f9`).
+pub(crate) fn get_sub_idle_anim_symbol() -> u32 {
+    lazy_symbol(SUB_IDLE_SYMBOL)
+}
+
+/// `ZTUnitType::getSurfIdleAnimSymbol` (`0x004931a3`).
+pub(crate) fn get_surf_idle_anim_symbol() -> u32 {
+    lazy_symbol(SURF_IDLE_SYMBOL)
+}
+
+/// `ZTUnitType::getSubSwimAnimSymbol` (`0x00497323`).
+pub(crate) fn get_sub_swim_anim_symbol() -> u32 {
+    lazy_symbol(SUB_SWIM_SYMBOL)
+}
+
+/// `ZTUnitType::getDiveAnimSymbol` (`0x00497388`).
+pub(crate) fn get_dive_anim_symbol() -> u32 {
+    lazy_symbol(DIVE_SYMBOL)
+}
+
+/// `ZTUnitType::getRiseAnimSymbol` (`0x004973b5`).
+pub(crate) fn get_rise_anim_symbol() -> u32 {
+    lazy_symbol(RISE_SYMBOL)
 }
 
 const VTABLE_GET_CLASS: u32 = 0x14;
@@ -636,6 +678,36 @@ mod detours {
     #[detour(GET_MOVE_ANIM_SYMBOL_WATER)]
     unsafe extern "thiscall" fn get_move_anim_symbol_water_detour(_this: *const u32) -> *const u32 {
         get_move_anim_symbol_water() as *const u32
+    }
+
+    #[detour(GET_SURF_SWIM_ANIM_SYMBOL)]
+    unsafe extern "stdcall" fn get_surf_swim_anim_symbol_detour() -> *const u32 {
+        get_surf_swim_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_SUB_IDLE_ANIM_SYMBOL)]
+    unsafe extern "stdcall" fn get_sub_idle_anim_symbol_detour() -> *const u32 {
+        get_sub_idle_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_SURF_IDLE_ANIM_SYMBOL)]
+    unsafe extern "stdcall" fn get_surf_idle_anim_symbol_detour() -> *const u32 {
+        get_surf_idle_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_SUB_SWIM_ANIM_SYMBOL)]
+    unsafe extern "stdcall" fn get_sub_swim_anim_symbol_detour() -> *const u32 {
+        get_sub_swim_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_DIVE_ANIM_SYMBOL)]
+    unsafe extern "stdcall" fn get_dive_anim_symbol_detour() -> *const u32 {
+        get_dive_anim_symbol() as *const u32
+    }
+
+    #[detour(GET_RISE_ANIM_SYMBOL)]
+    unsafe extern "stdcall" fn get_rise_anim_symbol_detour() -> *const u32 {
+        get_rise_anim_symbol() as *const u32
     }
 
     #[detour(LOAD_ANIMATIONS)]

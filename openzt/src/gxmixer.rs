@@ -1,7 +1,8 @@
 //! `GXMixer`'s construction, read-side methods and playback: the constructor (`0x40e420`), `getAnimSet` (`0x4010e7`),
 //! `setSet` (`0x40165f`), `setTime` (`0x4340e1`), `getAnim` (`0x411fed`), `getTotalTime` (`0x412096`), `update`
 //! (`0x40e214`), `setBase` (`0x40de33`), `setPlaying` (`0x40dd08`), `advanceSet` (`0x4074de`), `totalClear` (`0x40df80`)
-//! and `clearAll` (`0x4b1e62`), and the `GXMixerLink` constructor (`0x40de05`) and destructor (`0x4016c7`). The outlined
+//! and `clearAll` (`0x4b1e62`), and the `GXMixerLink` constructor (`0x40de05`), destructor (`0x4016c7`) and
+//! `duration` (`0x42514c`). The outlined
 //! tails `0x0040e0fc` (of `setBase`) and `0x00422b13` (of `advanceSet`) are part of those ports.
 //!
 //! The mixer is shared by `BFEntity` and about a dozen un-ported UI and map classes that build and destroy it with
@@ -34,7 +35,7 @@ use openzt_detour::generated::{
     gxmixer::{
         ADVANCE_SET, CLEAR_ALL, CONSTRUCTOR, GET_ANIM, GET_ANIM_SET, GET_CURRENT_FRAME, GET_TOTAL_TIME, SET_BASE_0, SET_PLAYING, SET_SET, SET_TIME, TOTAL_CLEAR, UPDATE,
     },
-    gxmixerlink::{CONSTRUCTOR as LINK_CONSTRUCTOR, DESTRUCTOR as LINK_DESTRUCTOR},
+    gxmixerlink::{CONSTRUCTOR as LINK_CONSTRUCTOR, DESTRUCTOR as LINK_DESTRUCTOR, DURATION as LINK_DURATION},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -484,6 +485,26 @@ pub(crate) fn construct_link(link: u32, anim: u32, flag: u8, sound: u32) -> u32 
     link
 }
 
+/// `GXMixerLink::duration(index)` (`0x0042514c`): duration in milliseconds of animation `index` in the link's
+/// animation set (`frames_left * mspf`), acquiring the animation if not yet loaded, or `0` when `index` is out of
+/// range.
+pub(crate) fn link_duration_with(link: u32, index: u32, ops: &mut impl MixerOps) -> i32 {
+    let set = word(link);
+    if set == 0 {
+        return 0;
+    }
+    let Some(anim) = anim_in(set, index) else {
+        return 0;
+    };
+    ensure_loaded(ops, set, anim);
+    frames_left(anim).wrapping_mul(word(anim) as i32)
+}
+
+/// `GXMixerLink::duration(index)` (`0x0042514c`) against the live game.
+pub(crate) unsafe fn link_duration(link: u32, index: u32) -> i32 {
+    link_duration_with(link, index, &mut LiveOps)
+}
+
 /// `GXMixer::clearAll`: clears the chain deque, resets the time state and set index, and releases and empties both
 /// link arrays (vanilla assigns each from an empty vector, which keeps their buffers).
 pub(crate) unsafe fn clear_all(mixer: u32) {
@@ -558,6 +579,11 @@ mod detours {
     #[detour(LINK_DESTRUCTOR)]
     unsafe extern "thiscall" fn link_destructor_detour(this: *const c_void) {
         mixer_link_release(this as u32)
+    }
+
+    #[detour(LINK_DURATION)]
+    unsafe extern "thiscall" fn link_duration_detour(this: *const u32, index: u32) -> i32 {
+        unsafe { link_duration(this as u32, index) }
     }
 
     #[detour(GET_CURRENT_FRAME)]
@@ -924,6 +950,28 @@ mod tests {
         ops.total = 30;
         update_with(&mut ops, fake.mixer, 40, false);
         assert_eq!(get_from_memory::<u32>(fake.mixer + TIME_B), 10);
+    }
+
+    #[test]
+    fn link_duration_handles_bounds_loaded_and_acquire_paths() {
+        let fake = build_fake_mixer(1, &[(4, 1, true), (3, 3, true)], 1);
+        set_duration(&fake, 0, 50);
+        set_duration(&fake, 1, 25);
+        let link = Box::leak(Box::new([fake.set, 0u32, 0u32])).as_ptr() as u32;
+
+        // Out-of-range index returns 0 without acquiring.
+        let mut ops = Recorder::new();
+        assert_eq!(link_duration_with(link, 2, &mut ops), 0);
+        assert!(ops.acquired.is_empty());
+
+        // Loaded animation returns (4 - 1) * 50 = 150 without acquiring.
+        assert_eq!(link_duration_with(link, 0, &mut ops), 150);
+        assert!(ops.acquired.is_empty());
+
+        // Unloaded animation (frames_left == 0) acquires and adds size to cache total.
+        assert_eq!(link_duration_with(link, 1, &mut ops), 0);
+        assert_eq!(ops.acquired, [(fake.anim_base + ANIM_SIZE, 0x1008)]);
+        assert_eq!(get_from_memory::<u32>(ops.cache + CACHE_TOTAL), 10 + 4096);
     }
 
     #[test]

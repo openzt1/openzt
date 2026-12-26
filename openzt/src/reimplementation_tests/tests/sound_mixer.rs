@@ -11,7 +11,7 @@ use std::{ffi::c_void, fmt::Debug};
 use openzt_detour::generated::{
     dx8sound::CONSTRUCTOR as SOUND_CONSTRUCTOR,
     gxmixer::{ADVANCE_SET, CONSTRUCTOR, GET_TOTAL_TIME, SET_BASE_0, SET_BASE_1, SET_PLAYING},
-    gxmixerlink::{CONSTRUCTOR as LINK_CONSTRUCTOR, DESTRUCTOR as LINK_DESTRUCTOR},
+    gxmixerlink::{CONSTRUCTOR as LINK_CONSTRUCTOR, DESTRUCTOR as LINK_DESTRUCTOR, DURATION as LINK_DURATION},
     msvc_std_dequegxmixerchain::INIT_0X40E4D6,
 };
 
@@ -418,6 +418,25 @@ fn check_links(failures: &mut Vec<String>) {
     });
 }
 
+fn check_link_duration(failures: &mut Vec<String>) {
+    // Loaded animations with varied frame counts, count bytes and mspf, plus out-of-range indices.
+    let anims = [(5u32, 0u8, true), (4, 1, true), (3, 2, true), (10, 0, true)];
+    let mspf = [40u32, 75, 100, 0];
+    let fake = build_fake_mixer(1, &anims, 0);
+    for (index, &ms) in mspf.iter().enumerate() {
+        save_to_memory(fake.anim_base + index as u32 * 0x1c, ms);
+    }
+    let link_words = Box::new([fake.set, 0u32, 0u32]);
+    let link = link_words.as_ptr() as u32;
+    for index in [0u32, 1, 2, 3, 4, 99, u32::MAX] {
+        compare_poles(failures, &format!("GXMixerLink::duration({index})"), |pole| match pole {
+            Pole::Vanilla => unsafe { LINK_DURATION.vanilla()(link as *const u32, index) },
+            Pole::Port => unsafe { gxmixer::link_duration(link, index) },
+            Pole::Hooked => unsafe { LINK_DURATION.hooked()(link as *const u32, index) },
+        });
+    }
+}
+
 fn check_insert(failures: &mut Vec<String>) {
     let sets = Sets::new();
     for length in [0u32, 1, 2, 5, 11] {
@@ -463,6 +482,7 @@ pub(crate) fn run_sound_mixer_fixture_test(failure_log: &mut Option<std::fs::Fil
     let mut failures = Vec::new();
     check_constructors(&mut failures);
     check_links(&mut failures);
+    check_link_duration(&mut failures);
     check_insert(&mut failures);
     check_total_time(&mut failures);
     check_set_base_and_set_playing(&mut failures);
