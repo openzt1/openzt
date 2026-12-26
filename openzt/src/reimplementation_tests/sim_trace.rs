@@ -313,6 +313,10 @@ pub(super) fn current_cash() -> f32 {
     get_from_memory(gm + 0x0c)
 }
 
+pub(super) fn start_game_mgr(manager: u32) {
+    unsafe { START.hooked()(manager as i32) };
+}
+
 pub(super) fn temp_entity_valid(mapview: u32) -> bool {
     let list_head: u32 = get_from_memory(mapview + 0x36c);
     if list_head == 0 {

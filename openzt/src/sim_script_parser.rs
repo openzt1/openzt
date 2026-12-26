@@ -279,6 +279,13 @@ pub(crate) enum RenameTarget {
     Habitat(i32, i32),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReloadMode {
+    Normal,
+    BadHeader,
+    BadVersion,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ActionKind {
     Cash(f32),
@@ -327,6 +334,7 @@ pub(crate) enum ActionKind {
     Rename { target: RenameTarget, name: String },
     Upgrade { selector: EntitySelector, index: u32 },
     Undo,
+    Reload { mode: ReloadMode },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1128,6 +1136,11 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
             (ActionKind::Upgrade { selector, index }, sel_consumed + 1, true)
         }
         "undo" => (ActionKind::Undo, 0, true),
+        "reload" => match rest.first().map(|s| s.to_ascii_lowercase()).as_deref() {
+            Some("bad_header") => (ActionKind::Reload { mode: ReloadMode::BadHeader }, 1, true),
+            Some("bad_version") => (ActionKind::Reload { mode: ReloadMode::BadVersion }, 1, true),
+            _ => (ActionKind::Reload { mode: ReloadMode::Normal }, 0, true),
+        },
         other => return Err(format!("unknown action '{other}'")),
     };
 
@@ -1737,5 +1750,27 @@ mod tests {
         assert_eq!(script.actions[3].expect, Expect::Any);
         assert!(Script::parse("5 undo").is_err());
         assert!(Script::parse("5 undo extra expect ok").is_err());
+    }
+
+    #[test]
+    fn parses_stage10_reload_action() {
+        let text = "\
+            40 reload expect ok\n\
+            41 reload bad_header expect refused\n\
+            42 reload bad_version expect refused\n\
+            43 reload expect any\n\
+        ";
+        let script = Script::parse(text).expect("valid stage 10 script");
+        assert_eq!(script.actions.len(), 4);
+        assert_eq!(script.actions[0].kind, ActionKind::Reload { mode: ReloadMode::Normal });
+        assert_eq!(script.actions[0].expect, Expect::Ok);
+        assert_eq!(script.actions[1].kind, ActionKind::Reload { mode: ReloadMode::BadHeader });
+        assert_eq!(script.actions[1].expect, Expect::Refused);
+        assert_eq!(script.actions[2].kind, ActionKind::Reload { mode: ReloadMode::BadVersion });
+        assert_eq!(script.actions[2].expect, Expect::Refused);
+        assert_eq!(script.actions[3].kind, ActionKind::Reload { mode: ReloadMode::Normal });
+        assert_eq!(script.actions[3].expect, Expect::Any);
+        assert!(Script::parse("40 reload").is_err());
+        assert!(Script::parse("40 reload bogus expect ok").is_err());
     }
 }

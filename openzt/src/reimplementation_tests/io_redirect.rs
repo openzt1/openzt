@@ -41,6 +41,16 @@ pub struct WriteRecord {
 
 thread_local! {
     static WRITE_LOG: RefCell<Option<Vec<WriteRecord>>> = const { RefCell::new(None) };
+    static NEXT_WRITE_ALIAS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Tags the next captured `WRITE_BYTES_TO_FILE` call with the vanilla call-site address it is a
+/// port of, so `noise_sites.txt` allowlist entries (which name vanilla addresses) mask both sides
+/// identically even when a zoo has no such records at tick 0.
+pub fn alias_next_write(vanilla_site: usize) {
+    if REDIRECT_MODE.with(|mode| mode.get() == RedirectMode::Capture) {
+        NEXT_WRITE_ALIAS.with(|slot| slot.set(Some(vanilla_site)));
+    }
 }
 
 #[link(name = "kernel32")]
@@ -80,12 +90,17 @@ fn stable_address(address: usize) -> usize {
 }
 
 fn log_write(offset: usize, length: usize) {
+    let alias = NEXT_WRITE_ALIAS.with(|slot| slot.take());
     WRITE_LOG.with(|log| {
         if let Some(records) = log.borrow_mut().as_mut() {
             let mut frames = [std::ptr::null::<c_void>(); 3];
             // Skips this function and the detour itself, so the first frame is the writer.
             unsafe { RtlCaptureStackBackTrace(3, frames.len() as u32, frames.as_mut_ptr(), std::ptr::null_mut()) };
-            records.push(WriteRecord { offset, length, callers: frames.map(|frame| stable_address(frame as usize)) });
+            let mut callers = frames.map(|frame| stable_address(frame as usize));
+            if let Some(vanilla_site) = alias {
+                callers[0] = vanilla_site;
+            }
+            records.push(WriteRecord { offset, length, callers });
         }
     });
 }
@@ -99,6 +114,7 @@ fn matches_target(file_ptr: usize) -> bool {
 
 /// Starts redirecting `WRITE_BYTES_TO_FILE`/`FSEEK`/`FTELL` calls into an in-memory buffer instead of a real file.
 pub fn begin_capture() {
+    NEXT_WRITE_ALIAS.with(|slot| slot.set(None));
     TARGET_FILE.with(|t| t.set(None));
     CAPTURE_CURSOR.with(|cursor| {
         let mut cursor = cursor.borrow_mut();
@@ -111,6 +127,7 @@ pub fn begin_capture() {
 /// Like [`begin_capture`], but only redirects calls whose `FILE*` matches `target_file`, letting
 /// unrelated real file opens (e.g. `.cfg`/`.ini` reads inside `load`) pass straight through.
 pub fn begin_capture_for(target_file: usize) {
+    NEXT_WRITE_ALIAS.with(|slot| slot.set(None));
     TARGET_FILE.with(|t| t.set(Some(target_file)));
     CAPTURE_CURSOR.with(|cursor| {
         let mut cursor = cursor.borrow_mut();

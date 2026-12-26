@@ -115,6 +115,8 @@ impl BFEvent {
         let base = self as *const Self as u32;
         let mut ok = write_field(base + 0x08, 4, file);
         ok &= write_field(base + 0x0c, 4, file);
+        #[cfg(feature = "reimplementation-tests")]
+        crate::reimplementation_tests::io_redirect::alias_next_write(0x0060_17ac);
         ok &= write_field(base + 0x10, 4, file);
         ok &= write_field(base + 0x14, 2, file);
         ok &= write_field(base + 0x16, 2, file);

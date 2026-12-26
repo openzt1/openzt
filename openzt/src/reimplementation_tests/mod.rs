@@ -49,7 +49,7 @@ pub(crate) mod type_snapshot;
 /// vanilla `*::save`/`*::load`) go through, to in-memory buffers - lets `battery`'s live
 /// research save/load comparison call the real `.original()` functions without a real save file.
 #[cfg(target_os = "windows")]
-mod io_redirect;
+pub(crate) mod io_redirect;
 
 /// Fixed-step determinism runner that takes the battery's place when `OPENZT_SIM_TRACE` is set.
 #[cfg(target_os = "windows")]

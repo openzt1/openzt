@@ -1,0 +1,38 @@
+# Stage 10 script (busy zoo): save and reload mid-simulation while animals are mid-goal
+# (feeding, breeding, moving) and 2000 guests are actively using buildings, including refused
+# bad_header / bad_version reloads and a second reload after post-reload player actions.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 1250
+dt 500
+save_every 50
+
+0 cash 500000
+
+# Player activity before the first reload: food, toy, buildings, prices, staff, rename
+5 place carnchow near entity lion 0 radius 8 expect ok
+6 place lionrck1 near entity lion 0 radius 8 expect ok
+7 place bgrstnd rot 0 near entrance radius 20 expect ok
+8 place drkstnd rot 1 near entrance radius 20 expect ok
+9 place giftshp rot 2 near entrance radius 25 expect ok
+10 place bathroom rot 0 near entrance radius 20 expect ok
+11 set_price entity bgrstnd -1 0.50 expect ok
+12 set_price entity drkstnd -1 1.00 expect ok
+13 place keeper near entity lion 0 radius 10 expect ok
+14 rename entity keeper -1 "Reload Keeper" expect ok
+
+# Refused reloads (corrupt header & unsupported version) must fail cleanly without stopping the zoo
+25 reload bad_header expect refused
+26 reload bad_version expect refused
+
+# First full save & reload while animals are mid-goal and guests are in buildings
+40 reload expect ok
+
+# Post-reload player mutations to verify the reloaded world continues normally
+60 place polarbr/f near entity polarbr 0 radius 8 expect ok
+65 move entity lion -1 near entity lion 0 radius 8 expect ok
+70 bulldoze entity drkstnd -1 dialog yes expect ok
+75 paint grass brush 2 at 15,60 expect ok
+80 admission 22.00 expect ok
+
+# Second full save & reload after post-reload mutations, then run >1000 ticks past last action
+120 reload expect ok
