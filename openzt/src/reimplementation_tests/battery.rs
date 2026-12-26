@@ -100,6 +100,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTRESEARCHMGR_FORCE_RESEARCH", run: tests::ztresearch::run_ztresearchmgr_force_research_test },
             RegisteredTest { name: "ZTRESEARCHMGR_LOOKUPS", run: tests::ztresearch::run_ztresearchmgr_lookups_test },
             RegisteredTest { name: "ZTRESEARCHPROGRAM_LOAD_PROGRAM_LIVE", run: tests::ztresearch::run_ztresearchprogram_load_program_live_test },
+            RegisteredTest { name: "ZTRESEARCHCATEGORY_LOAD_CATEGORY_LIVE", run: tests::ztresearch::run_ztresearchcategory_load_category_live_test },
+            RegisteredTest { name: "ZTRESEARCHBRANCH_LOAD_BRANCH_LIVE", run: tests::ztresearch::run_ztresearchbranch_load_branch_live_test },
             RegisteredTest { name: "ZTRESEARCHMGR_SET_EFFECT_DISCOUNT", run: tests::ztresearch::run_ztresearchmgr_set_effect_discount_test },
         ]
     }
@@ -369,6 +371,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "GAME_QUERIES_FIXTURE", run: tests::game_queries::run_game_queries_fixture_test },
             RegisteredTest { name: "BFBSCALL_FIXTURE", run: tests::constructors_loaders::run_bfbscall_fixture_test },
             RegisteredTest { name: "ZTSHOWSCRIPTITEM_CONSTRUCTOR", run: tests::constructors_loaders::run_ztshowscriptitem_constructor_test },
+            RegisteredTest { name: "ZTSHOWSCRIPTITEM_LOAD_LIVE", run: tests::constructors_loaders::run_ztshowscriptitem_load_live_test },
             RegisteredTest { name: "GXLLEANIM_DETOURS_ENABLED", run: tests::gxlleanim::run_gxlleanim_detours_enabled_test },
             RegisteredTest { name: "GXLLEANIM_TEARDOWN_FIXTURE", run: tests::gxlleanim::run_gxlleanim_teardown_fixture_test },
             RegisteredTest { name: "STD_TREES_DETOURS_ENABLED", run: tests::std_trees::run_std_trees_detours_enabled_test },

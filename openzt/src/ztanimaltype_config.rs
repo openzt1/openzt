@@ -57,12 +57,11 @@ use openzt_detour::generated::{
     ztanimaltype::{
         LOAD_AIPREFS, LOAD_ANIMATIONS, LOAD_BSFUNCTIONS, LOAD_CHARACTERISTICS, LOAD_CHARACTERISTICS_NOARGS, LOAD_GLOBAL_CHARACTERISTICS, LOAD_ICONS_NOARGS,
     },
-    ztshowscriptitem::LOAD_1 as SHOW_ITEM_LOAD,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
-use crate::ztshow::script::{construct_item, list_insert_item};
+use crate::ztshow::script::{construct_item, list_insert_item, load_item};
 use crate::bfentitytype::{load_animations_prefix, load_bs_functions_prefix};
 use crate::bfentitytype::{get_array, get_string, BFEntityType, BFUnitType, ZTAnimalType, ZTUnitType};
 use crate::bfunittype::ScratchConfig;
@@ -1288,10 +1287,8 @@ unsafe fn load_tricks(this: u32, config: u32, prefix: &[u8]) {
 
         let mut item_buf = [0u32; SHOW_ITEM_SIZE / 4];
         let item_ptr = item_buf.as_mut_ptr() as u32;
-        unsafe {
-            construct_item(item_ptr, 0);
-            SHOW_ITEM_LOAD.original()(item_ptr as *const u32, config as *const u32, item_section.as_ptr() as *const i8);
-        }
+        construct_item(item_ptr, 0);
+        load_item(item_ptr, config, item_section.as_ptr() as u32);
         save_to_memory::<u32>(item_ptr + 8, read_u32(this + NAME_ID));
 
         let item_id = get_from_memory::<u16>(item_ptr + 6);

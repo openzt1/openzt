@@ -60,6 +60,97 @@ pub(crate) fn init_item(this: u32) -> bool {
     true
 }
 
+/// Ports `ZTShowScriptItem::load` (`0x004b9690`, plus its split tail blocks `0x004b9a30` and `0x005ee80a`):
+/// populates a `ZTShowScriptItem` from `section` of the `BFConfigFile` at `config`. Returns `false` if the
+/// config file has no loaded sections (`*(config + 4) == 0`).
+pub(crate) fn load_item(this: u32, config: u32, section: u32) -> bool {
+    const ID_KEY_RVA: u32 = 0x0063_8d88 - 0x0040_0000;
+    const DEFAULT_AVAILABLE_KEY_RVA: u32 = 0x0064_091c - 0x0040_0000;
+    const VISIBLE_KEY_RVA: u32 = 0x0064_0914 - 0x0040_0000;
+    const TYPE_KEY_RVA: u32 = 0x0063_8d98 - 0x0040_0000;
+    const NAME_KEY_RVA: u32 = 0x0063_8d8c - 0x0040_0000;
+    const ANIM_KEY_RVA: u32 = 0x0064_090c - 0x0040_0000;
+    const KEEPER_PRE_TRICK_KEY_RVA: u32 = 0x0064_08fc - 0x0040_0000;
+    const KEEPER_POST_TRICK_KEY_RVA: u32 = 0x0064_08ec - 0x0040_0000;
+    const RETURN_TO_KEEPER_KEY_RVA: u32 = 0x0064_08dc - 0x0040_0000;
+    const BUILDING_KEY_RVA: u32 = 0x0063_f350 - 0x0040_0000;
+    const COMPLEXITY_KEY_RVA: u32 = 0x0064_08d0 - 0x0040_0000;
+    const SATISFACTION_KEY_RVA: u32 = 0x0064_08c0 - 0x0040_0000;
+    const SATISFACTION_DELTA_KEY_RVA: u32 = 0x0064_08ac - 0x0040_0000;
+    const MINIMUM_DEPTH_KEY_RVA: u32 = 0x0064_089c - 0x0040_0000;
+    const NORMAL_HELP_ID_KEY_RVA: u32 = 0x0064_088c - 0x0040_0000;
+    const GRAYED_HELP_ID_KEY_RVA: u32 = 0x0064_087c - 0x0040_0000;
+    const NORMAL_ICON_KEY_RVA: u32 = 0x0064_0870 - 0x0040_0000;
+    const GRAYED_ICON_KEY_RVA: u32 = 0x0064_0864 - 0x0040_0000;
+
+    if get_from_memory::<u32>(config + 4) == 0 {
+        return false;
+    }
+
+    let base = get_module_base("zoo.exe") as u32;
+    let assign_cfg_string = |key_rva: u32, field_offset: u32| {
+        let mut cstr: u32 = 0;
+        if crate::bfconfigfile::get_string(config, section, base + key_rva, &mut cstr as *mut u32 as u32) {
+            let mut end = cstr;
+            while get_from_memory::<u8>(end) != 0 {
+                end += 1;
+            }
+            vanilla_string::assign_range(this + field_offset, cstr, end);
+        }
+    };
+
+    let mut val: u32 = 0;
+    let val_ptr = &mut val as *mut u32 as u32;
+
+    if crate::bfconfigfile::get_int(config, section, base + ID_KEY_RVA, val_ptr) {
+        save_to_memory(this + 0x6, val as u16);
+    }
+    if crate::bfconfigfile::get_int(config, section, base + DEFAULT_AVAILABLE_KEY_RVA, val_ptr) {
+        save_to_memory(this + 0x4, u8::from(val != 0));
+    }
+    if crate::bfconfigfile::get_int(config, section, base + VISIBLE_KEY_RVA, val_ptr) {
+        save_to_memory(this + 0x5, u8::from(val != 0));
+    }
+    if crate::bfconfigfile::get_int(config, section, base + TYPE_KEY_RVA, val_ptr) {
+        save_to_memory(this + 0xc, val);
+    }
+
+    assign_cfg_string(NAME_KEY_RVA, 0x10);
+    assign_cfg_string(ANIM_KEY_RVA, 0x1c);
+    assign_cfg_string(KEEPER_PRE_TRICK_KEY_RVA, 0x28);
+    assign_cfg_string(KEEPER_POST_TRICK_KEY_RVA, 0x34);
+
+    if crate::bfconfigfile::get_int(config, section, base + RETURN_TO_KEEPER_KEY_RVA, val_ptr) {
+        save_to_memory(this + 0x48, u8::from(val != 0));
+    }
+    if crate::bfconfigfile::get_int(config, section, base + BUILDING_KEY_RVA, val_ptr) {
+        save_to_memory(this + 0x40, val);
+    }
+    if crate::bfconfigfile::get_int(config, section, base + COMPLEXITY_KEY_RVA, val_ptr) {
+        save_to_memory(this + 0x44, val);
+    }
+    if crate::bfconfigfile::get_int(config, section, base + SATISFACTION_KEY_RVA, val_ptr) {
+        save_to_memory(this + 0x4c, val);
+        save_to_memory(this + 0x54, val);
+    }
+    if crate::bfconfigfile::get_int(config, section, base + SATISFACTION_DELTA_KEY_RVA, val_ptr) {
+        save_to_memory(this + 0x50, val);
+    }
+    if crate::bfconfigfile::get_int(config, section, base + MINIMUM_DEPTH_KEY_RVA, val_ptr) {
+        save_to_memory(this + 0x58, val);
+    }
+    if crate::bfconfigfile::get_int(config, section, base + NORMAL_HELP_ID_KEY_RVA, val_ptr) {
+        save_to_memory(this + 0x5c, val);
+    }
+    if crate::bfconfigfile::get_int(config, section, base + GRAYED_HELP_ID_KEY_RVA, val_ptr) {
+        save_to_memory(this + 0x60, val);
+    }
+
+    assign_cfg_string(NORMAL_ICON_KEY_RVA, 0x64);
+    assign_cfg_string(GRAYED_ICON_KEY_RVA, 0x70);
+    true
+}
+
 /// The offsets of an item's six strings, in the order they are copied.
 const ITEM_STRINGS: [u32; 5] = [0x10, 0x1c, 0x28, 0x34, 0x64];
 /// The last string, copied with the string copy constructor.

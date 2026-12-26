@@ -399,9 +399,15 @@ pub fn register_lua_commands() {
     );
 }
 
-/// Detours `ZTResearchBranch::pickRandomProgram` and `ZTResearchMgr::getProgram` for their vanilla callers.
+/// Detours `ZTResearchBranch::pickRandomProgram`/`loadBranch`, `ZTResearchCategory::loadCategory`,
+/// `ZTResearchMgr::getProgram`, and `ZTResearchProgram::loadProgram` for their vanilla callers.
 pub(crate) mod research_branch_detours {
-    use openzt_detour::generated::{ztresearchbranch::PICK_RANDOM_PROGRAM, ztresearchmgr::GET_PROGRAM, ztresearchprogram::LOAD_PROGRAM};
+    use openzt_detour::generated::{
+        ztresearchbranch::{LOAD_BRANCH, PICK_RANDOM_PROGRAM},
+        ztresearchcategory::LOAD_CATEGORY,
+        ztresearchmgr::GET_PROGRAM,
+        ztresearchprogram::LOAD_PROGRAM,
+    };
     use openzt_detour_macro::detour_mod;
 
     use super::*;
@@ -426,6 +432,16 @@ pub(crate) mod research_branch_detours {
         #[detour(LOAD_PROGRAM)]
         unsafe extern "thiscall" fn load_program(this: *const u32, path: *const u32) -> bool {
             unsafe { ref_from_memory::<ZTResearchProgram>(this) }.load_program(path)
+        }
+
+        #[detour(LOAD_CATEGORY)]
+        unsafe extern "thiscall" fn load_category(this: *const u32, path: *const i32) -> bool {
+            unsafe { ref_from_memory::<ZTResearchCategory>(this) }.load_category(path)
+        }
+
+        #[detour(LOAD_BRANCH)]
+        unsafe extern "thiscall" fn load_branch(this: *const u32, path: *const i8) -> bool {
+            unsafe { ref_from_memory::<ZTResearchBranch>(this) }.load_branch(path)
         }
     }
 

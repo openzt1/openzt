@@ -241,6 +241,144 @@ pub(crate) fn run_ztshowscriptitem_constructor_test(failure_log: &mut Option<std
     finish_test("ZTSHOWSCRIPTITEM_CONSTRUCTOR", failures, failure_log)
 }
 
+/// `ZTSHOWSCRIPTITEM_LOAD_LIVE`: compares `ZTShowScriptItem::load` (`0x004b9690`) across `.vanilla()` (with
+/// sibling detours switched off), the Rust port, and `.hooked()`, covering unloaded config, all 18 keys, and
+/// overwriting an already-populated item with shorter and longer strings.
+pub(crate) fn run_ztshowscriptitem_load_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::bfconfigfile;
+    use crate::reimplementation_tests::harness::with_all_ports_off;
+    use crate::ztshow::script::{construct_item, load_item, release_item};
+
+    let test_name = "ZTSHOWSCRIPTITEM_LOAD_LIVE";
+    let cfg_bytes = b"\
+[trick_full]\n\
+id = 42\n\
+defaultavailable = 1\n\
+visible = 0\n\
+type = 7\n\
+name = jump_high\n\
+anim = anim_jump\n\
+keeperpretrick = pre_whistle\n\
+keeperposttrick = post_fish\n\
+returntokeeper = 1\n\
+building = 3\n\
+complexity = 5\n\
+satisfaction = 12\n\
+satisfactiondelta = -2\n\
+minimumdepth = 4\n\
+normalHelpID = 1001\n\
+grayedHelpID = 1002\n\
+normalIcon = ico_norm\n\
+grayedIcon = ico_gray\n\
+\n\
+[trick_overwrite]\n\
+id = 9\n\
+defaultavailable = 0\n\
+visible = 1\n\
+name = short\n\
+anim = a_much_longer_animation_name_than_before\n\
+keeperpretrick = \n\
+keeperposttrick = ok\n\
+returntokeeper = 0\n\
+satisfaction = 25\n\
+normalIcon = long_normal_icon_path_name\n\
+grayedIcon = g\n";
+
+    #[derive(Clone, Copy)]
+    enum Pole {
+        Vanilla,
+        Port,
+        Hooked,
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct ItemScalars {
+        default_avail: u8,
+        visible: u8,
+        id: u16,
+        item_type: u32,
+        subtype: u32,
+        building: u32,
+        complexity: u32,
+        return_to_keeper: u8,
+        satisfaction: u32,
+        satisfaction_delta: u32,
+        satisfaction_dupe: u32,
+        minimum_depth: u32,
+        normal_help_id: u32,
+        grayed_help_id: u32,
+    }
+
+    let snapshot = |this: u32| {
+        let strings = ITEM_STRINGS.map(|offset| crate::vanilla_string::object_bytes(this + offset));
+        let scalars = ItemScalars {
+            default_avail: byte(this + 0x4),
+            visible: byte(this + 0x5),
+            id: crate::util::get_from_memory::<u16>(this + 0x6),
+            item_type: word(this + 0x8),
+            subtype: word(this + 0xc),
+            building: word(this + 0x40),
+            complexity: word(this + 0x44),
+            return_to_keeper: byte(this + 0x48),
+            satisfaction: word(this + 0x4c),
+            satisfaction_delta: word(this + 0x50),
+            satisfaction_dupe: word(this + 0x54),
+            minimum_depth: word(this + 0x58),
+            normal_help_id: word(this + 0x5c),
+            grayed_help_id: word(this + 0x60),
+        };
+        (scalars, strings)
+    };
+
+    let invoke = |pole: Pole, item: u32, cfg: u32, section: *const i8| match pole {
+        Pole::Vanilla => with_all_ports_off(&["resource_manager"], || unsafe {
+            ztshowscriptitem::LOAD_1.vanilla()(item as *const u32, cfg as *const u32, section)
+        }),
+        Pole::Port => load_item(item, cfg, section as u32),
+        Pole::Hooked => unsafe { ztshowscriptitem::LOAD_1.hooked()(item as *const u32, cfg as *const u32, section) },
+    };
+
+    let run_case = |pole: Pole, loaded: bool, sections: &[*const i8]| {
+        let mut cfg_buf = [0u32; 3];
+        let cfg = cfg_buf.as_mut_ptr() as u32;
+        bfconfigfile::construct(cfg);
+        if loaded {
+            bfconfigfile::parse(cfg, cfg_bytes);
+        }
+        let mut item_buf = [0u32; ITEM_SIZE as usize / 4];
+        let item = item_buf.as_mut_ptr() as u32;
+        construct_item(item, 99);
+        let mut results = Vec::new();
+        for &sec in sections {
+            let ok = invoke(pole, item, cfg, sec);
+            results.push((ok, snapshot(item)));
+        }
+        release_item(item);
+        bfconfigfile::destroy(cfg);
+        results
+    };
+
+    let mut failures = Vec::new();
+    let cases: [(&str, bool, &[*const i8]); 3] = [
+        ("unloaded_config", false, &[c"trick_full".as_ptr()]),
+        ("full_load", true, &[c"trick_full".as_ptr()]),
+        ("overwrite_strings", true, &[c"trick_full".as_ptr(), c"trick_overwrite".as_ptr()]),
+    ];
+    for (label, loaded, sections) in cases {
+        let van = run_case(Pole::Vanilla, loaded, sections);
+        let port = run_case(Pole::Port, loaded, sections);
+        let hooked = run_case(Pole::Hooked, loaded, sections);
+        if port != van {
+            failures.push(format!("{label}: port != vanilla: {port:?} vs {van:?}"));
+        }
+        if hooked != van {
+            failures.push(format!("{label}: hooked != vanilla: {hooked:?} vs {van:?}"));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
 /// The nodes of a `{header*, size, byte}` tree in preorder, a `None` for each missing child.
 fn tree_preorder<T>(node: u32, value: &impl Fn(u32) -> T, out: &mut Vec<Option<(u8, T)>>) {
     if node == 0 {

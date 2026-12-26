@@ -723,6 +723,36 @@ pub(crate) fn run_ztworldmgr_lifecycle_test(failure_log: &mut Option<std::fs::Fi
         failures.push("the deleting destructor did not release its manager".to_string());
     }
     registries.restore();
+
+    // Real-vs-port comparison of the scalar deleting wrapper (`0x57cefb`) on vanilla-allocated blocks,
+    // for both flag=0 (destroy only) and flag=1 (destroy + operator_delete).
+    for delete_flag in [0u8, 1u8] {
+        let run_deleting = |port: bool| -> Option<(bool, bool)> {
+            let block = construct_world_mgr(true);
+            let registries = Registries::install();
+            let captured = keeping_water_animations(|| {
+                delete_recorder::capture(|| unsafe {
+                    if port {
+                        WORLD_DELETING.hooked()(block as *const u32, delete_flag) as u32
+                    } else {
+                        with_all_ports_off(KEPT_ON, || WORLD_DELETING.vanilla()(block as *const u32, delete_flag) as u32)
+                    }
+                })
+            });
+            registries.restore();
+            let (ret, deleted) = captured?;
+            let freed_self = deleted.contains(&block);
+            if !freed_self {
+                delete_block(block);
+            }
+            Some((ret == block, freed_self))
+        };
+        let van = run_deleting(false);
+        let port = run_deleting(true);
+        if van != port || van != Some((true, delete_flag & 1 != 0)) {
+            failures.push(format!("deleting destructor (flag={delete_flag}): real={van:?} port={port:?}"));
+        }
+    }
     finish_test(test_name, failures, failure_log)
 }
 
