@@ -263,8 +263,9 @@ fn pin_input() -> Result<(), String> {
     Ok(())
 }
 
-/// Convert a tile `(tx, ty)` center to `ZTMapView` screen coordinates `(sx, sy)` and world pos.
-pub(super) fn tile_to_screen(mapview: u32, tx: i32, ty: i32) -> Result<((i32, i32), IVec3), String> {
+/// Convert a sub-tile point `(tx, ty, sub_x, sub_y)` (with `sub_x`/`sub_y` in `0..64`) to `ZTMapView`
+/// screen coordinates `(sx, sy)` and world pos.
+pub(super) fn tile_sub_to_screen(mapview: u32, tx: i32, ty: i32, sub_x: i32, sub_y: i32) -> Result<((i32, i32), IVec3), String> {
     let world_mgr = globals().ztworldmgr();
     let map_x = world_mgr.map_x_size as i32;
     let map_y = world_mgr.map_y_size as i32;
@@ -273,7 +274,7 @@ pub(super) fn tile_to_screen(mapview: u32, tx: i32, ty: i32) -> Result<((i32, i3
     }
     let tile_addr = world_mgr.tile_array + ((map_x * ty + tx) as u32) * 0x8c;
     let tile_z: i32 = get_from_memory(tile_addr + 0x3c);
-    let world = IVec3::new(tx * 64 + 32, ty * 64 + 32, tile_z * 16);
+    let world = IVec3::new(tx * 64 + sub_x, ty * 64 + sub_y, tile_z * 16);
 
     let map_ptr: u32 = get_from_memory(mapview + 0x360);
     if map_ptr == 0 {
@@ -289,6 +290,11 @@ pub(super) fn tile_to_screen(mapview: u32, tx: i32, ty: i32) -> Result<((i32, i3
     let sx = virt[0] - scroll_x + elem[0];
     let sy = virt[1] - scroll_y + elem[1];
     Ok(((sx, sy), world))
+}
+
+/// Convert a tile `(tx, ty)` center to `ZTMapView` screen coordinates `(sx, sy)` and world pos.
+pub(super) fn tile_to_screen(mapview: u32, tx: i32, ty: i32) -> Result<((i32, i32), IVec3), String> {
+    tile_sub_to_screen(mapview, tx, ty, 32, 32)
 }
 
 pub(super) fn create_entity_from_type(entity_type: u32) -> u32 {

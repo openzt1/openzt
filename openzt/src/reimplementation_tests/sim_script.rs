@@ -20,9 +20,10 @@ use openzt_detour::generated::{
     ztanimal::SET_EGG,
     ztassignhabitatmode,
     ztmapview::{
-        CANCEL_CURRENT_OPERATION, HANDLE_LEFT_BUTTON_DOWN, HANDLE_LEFT_BUTTON_UP,
-        HANDLE_MOUSE_MOVE, HANDLE_RIGHT_BUTTON_UP, PICK_UP_SELECTED_ENTITY,
-        REMOVE_SELECTED_ENTITY, SET_SELECTED_ENTITY_0, SET_TEMP_ENTITY,
+        CANCEL_CURRENT_OPERATION, CHECK_MOUSE_OVER_ENTITY, HANDLE_LEFT_BUTTON_DOWN,
+        HANDLE_LEFT_BUTTON_UP, HANDLE_MOUSE_MOVE, HANDLE_RIGHT_BUTTON_UP, PICK_UP_SELECTED_ENTITY,
+        REMOVE_SELECTED_ENTITY, SET_BULLDOZER, SET_PLACE_GATE_MODE, SET_SELECTED_ENTITY_0,
+        SET_TEMP_ENTITY,
     },
     ztscenariomgr::SET_CASH,
     ztstaff::{CLEAR_ASSIGNED_HABITATS, GET_ASSIGNED_HABITAT, REMOVE_ASSIGNED_HABITAT_AT},
@@ -30,7 +31,7 @@ use openzt_detour::generated::{
 };
 
 use super::sim_trace::{
-    create_entity_from_type, current_cash, temp_entity_valid, tile_to_screen,
+    create_entity_from_type, current_cash, temp_entity_valid, tile_sub_to_screen, tile_to_screen,
     with_pinned_client_cursor, world_entity_count,
 };
 use crate::{
@@ -40,8 +41,8 @@ use crate::{
 };
 
 pub(crate) use crate::sim_script_parser::{
-    ActionKind, DialogAnswer, EntitySelector, Expect, PlaceTarget, Script, ScriptAction,
-    SearchAnchor, TickDialog, UnassignTarget,
+    ActionKind, BulldozeTarget, DialogAnswer, EdgeDir, EntitySelector, Expect, PlaceTarget, Script,
+    ScriptAction, SearchAnchor, TickDialog, UnassignTarget,
 };
 
 // ---------------------------------------------------------------------------
@@ -298,6 +299,12 @@ const ANIMAL_IS_EGG: u32 = 0x395;
 const MAPVIEW_ASSIGN_HABITAT_MODE: u32 = 0x3fc;
 /// `ZTMapView::field_0x40c` (`isMoving` flag set by `pickUpSelectedEntity`, cleared on place or cancel).
 const MAPVIEW_IS_MOVING: u32 = 0x40c;
+/// `ZTMapView::field_0x424` (entity under mouse cursor, populated by `BFMap::draw` / `ZTMapView::render`).
+const MAPVIEW_HOVERED_ENTITY: u32 = 0x424;
+/// `ZTMapView::field_0x428` (previous frame's hovered entity).
+const MAPVIEW_PREV_HOVERED_ENTITY: u32 = 0x428;
+/// `BFUIMgr` global hovered-UI-element pointer (`DAT_00638df0`), checked by `ZTMapView::checkMouseOverEntity`.
+const BFUIMGR_HOVERED_ELEMENT: u32 = 0x0063_8df0;
 
 fn strip_egg_spec(spec: &str) -> Option<&str> {
     let (base, sub) = spec.split_once('/')?;
@@ -348,7 +355,38 @@ fn resolve_entity(selector: &EntitySelector) -> Option<(u32, u32)> {
             let etype: u32 = get_from_memory(ent + 0x128);
             etype != 0 && entity_matches_spec(ent, etype, spec)
         }),
+        EntitySelector::FenceAt { tx, ty, edge } => fence_on_tile_edge(*tx, *ty, *edge).map(|ent| {
+            let id: u32 = get_from_memory(ent + 0x124);
+            (id, ent)
+        }),
     }
+}
+
+fn tile_edge_fence(tx: i32, ty: i32, dir: u32) -> Option<u32> {
+    let world = globals().ztworldmgr();
+    let map_x = world.map_x_size as i32;
+    let map_y = world.map_y_size as i32;
+    if tx < 0 || ty < 0 || tx >= map_x || ty >= map_y || dir > 6 {
+        return None;
+    }
+    let tile_addr = world.tile_array + ((map_x * ty + tx) as u32) * 0x8c;
+    let fence: u32 = get_from_memory(tile_addr + 0x14 + (dir / 2) * 4);
+    if fence != 0 { Some(fence) } else { None }
+}
+
+fn fence_on_tile_edge(tx: i32, ty: i32, edge: EdgeDir) -> Option<u32> {
+    if let Some(f) = tile_edge_fence(tx, ty, edge.direction()) {
+        return Some(f);
+    }
+    let (dx, dy, opp_dir) = edge.neighbor_opposite();
+    tile_edge_fence(tx + dx, ty + dy, opp_dir)
+}
+
+fn live_entity_type_snapshot() -> Vec<(u32, u32)> {
+    live_entities_sorted()
+        .into_iter()
+        .map(|(id, ent)| (id, get_from_memory::<u32>(ent + 0x128)))
+        .collect()
 }
 
 fn spiral_tiles(cx: i32, cy: i32, radius: i32) -> Vec<(i32, i32)> {
@@ -426,6 +464,11 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         ActionKind::CancelMove { selector, preview_tile } => exec_cancel_move(selector, *preview_tile),
         ActionKind::AssignHabitat { selector, target } => exec_assign_habitat(selector, target),
         ActionKind::UnassignHabitat { selector, target } => exec_unassign_habitat(selector, target),
+        ActionKind::Bulldoze { target } => exec_bulldoze(target),
+        ActionKind::Drag { type_spec, from, from_edge, to, to_edge } => {
+            exec_drag(type_spec, *from, *from_edge, *to, *to_edge)
+        }
+        ActionKind::MoveGate { selector } => exec_move_gate(selector),
     };
 
     let dialog_res = finish_dialogs();
@@ -1105,4 +1148,215 @@ fn exec_unassign_habitat(selector: &EntitySelector, target: &UnassignTarget) -> 
             })
         }
     }
+}
+
+fn exec_bulldoze(target: &BulldozeTarget) -> Result<ExecOutcome, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err("getMapview() returned null".to_string());
+    }
+    match target {
+        BulldozeTarget::Entity(selector) => {
+            let Some((id, entity)) = resolve_entity(selector) else {
+                return Ok(ExecOutcome {
+                    result: "unresolved".to_string(),
+                    tile: "-".to_string(),
+                    entity_tile: "-".to_string(),
+                    entity: "-".to_string(),
+                });
+            };
+            let etype: u32 = get_from_memory(entity + 0x128);
+            let label = if etype != 0 { type_label(etype) } else { "unknown".to_string() };
+            let tx = get_from_memory::<i32>(entity + 0x114) >> 6;
+            let ty = get_from_memory::<i32>(entity + 0x118) >> 6;
+            let tile_str = format!("({tx},{ty})");
+            let entity_str = format!("{label}#{id}");
+            let Ok(((sx, sy), _)) = tile_to_screen(mapview, tx, ty) else {
+                return Ok(ExecOutcome {
+                    result: "refused".to_string(),
+                    tile: tile_str.clone(),
+                    entity_tile: tile_str,
+                    entity: entity_str,
+                });
+            };
+
+            let count_before = world_entity_count();
+            let prev_hovered_ui: u32 = get_from_memory(BFUIMGR_HOVERED_ELEMENT);
+            unsafe {
+                SET_TEMP_ENTITY.hooked()(mapview as *const u32, std::ptr::null(), std::ptr::null(), false, true, true);
+                SET_BULLDOZER.hooked()(mapview as *const u32, 1);
+            }
+            save_to_memory(BFUIMGR_HOVERED_ELEMENT, mapview);
+            save_to_memory(mapview + MAPVIEW_HOVERED_ENTITY, entity);
+            save_to_memory(mapview + MAPVIEW_PREV_HOVERED_ENTITY, 0u32);
+            with_pinned_client_cursor(sx, sy, || unsafe {
+                CHECK_MOUSE_OVER_ENTITY.hooked()(mapview as *const u32);
+                HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx, sy);
+                HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx, sy);
+            });
+            save_to_memory(BFUIMGR_HOVERED_ELEMENT, prev_hovered_ui);
+            save_to_memory(mapview + MAPVIEW_HOVERED_ENTITY, 0u32);
+            save_to_memory(mapview + MAPVIEW_PREV_HOVERED_ENTITY, 0u32);
+            unsafe { SET_BULLDOZER.hooked()(mapview as *const u32, 0) };
+
+            let removed = !entity_exists(id) || world_entity_count() < count_before;
+            Ok(ExecOutcome {
+                result: if removed { "ok" } else { "refused" }.to_string(),
+                tile: tile_str.clone(),
+                entity_tile: tile_str,
+                entity: entity_str,
+            })
+        }
+        BulldozeTarget::Rect { x1, y1, x2, y2 } => {
+            let tile_str = format!("({x1},{y1})->({x2},{y2})");
+            let (Ok(((sx1, sy1), _)), Ok(((sx2, sy2), _))) =
+                (tile_to_screen(mapview, *x1, *y1), tile_to_screen(mapview, *x2, *y2))
+            else {
+                return Ok(ExecOutcome {
+                    result: "refused".to_string(),
+                    tile: tile_str,
+                    entity_tile: "-".to_string(),
+                    entity: "rect".to_string(),
+                });
+            };
+            let count_before = world_entity_count();
+            unsafe {
+                SET_TEMP_ENTITY.hooked()(mapview as *const u32, std::ptr::null(), std::ptr::null(), false, true, true);
+                SET_BULLDOZER.hooked()(mapview as *const u32, 1);
+                HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx1, sy1);
+                HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 1, sx2, sy2);
+                HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx2, sy2);
+                SET_BULLDOZER.hooked()(mapview as *const u32, 0);
+            }
+            let removed = world_entity_count() < count_before;
+            Ok(ExecOutcome {
+                result: if removed { "ok" } else { "refused" }.to_string(),
+                tile: tile_str,
+                entity_tile: "-".to_string(),
+                entity: "rect".to_string(),
+            })
+        }
+    }
+}
+
+fn exec_drag(
+    type_spec: &str,
+    from: (i32, i32),
+    from_edge: Option<EdgeDir>,
+    to: (i32, i32),
+    to_edge: Option<EdgeDir>,
+) -> Result<ExecOutcome, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err("getMapview() returned null".to_string());
+    }
+    let Some(entity_type) = find_entity_type(type_spec) else {
+        return Err(format!("unknown entity type '{type_spec}'"));
+    };
+    let label = type_label(entity_type);
+    let tile_str = format!("({},{})->({},{})", from.0, from.1, to.0, to.1);
+
+    let (sub_x1, sub_y1) = from_edge.map(EdgeDir::sub_tile_pos).unwrap_or((32, 32));
+    let (sub_x2, sub_y2) = to_edge.or(from_edge).map(EdgeDir::sub_tile_pos).unwrap_or((32, 32));
+    let (Ok(((sx1, sy1), w1)), Ok(((sx2, sy2), _))) = (
+        tile_sub_to_screen(mapview, from.0, from.1, sub_x1, sub_y1),
+        tile_sub_to_screen(mapview, to.0, to.1, sub_x2, sub_y2),
+    ) else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: label,
+        });
+    };
+
+    let entity = create_entity_from_type(entity_type);
+    if entity == 0 {
+        return Err(format!("BFEntityType::create returned null for '{label}'"));
+    }
+
+    let snapshot_before = live_entity_type_snapshot();
+    unsafe {
+        SET_TEMP_ENTITY.hooked()(mapview as *const u32, entity as *const u32, &w1, false, true, true);
+        HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 0, sx1, sy1);
+        HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx1, sy1);
+        HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 1, sx2, sy2);
+        HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx2, sy2);
+        SET_TEMP_ENTITY.hooked()(mapview as *const u32, std::ptr::null(), std::ptr::null(), false, true, true);
+        CANCEL_CURRENT_OPERATION.hooked()(mapview as *const u32, 0);
+    }
+
+    let snapshot_after = live_entity_type_snapshot();
+    let changed = snapshot_after != snapshot_before;
+    Ok(ExecOutcome {
+        result: if changed { "ok" } else { "refused" }.to_string(),
+        tile: tile_str,
+        entity_tile: format!("({},{})", to.0, to.1),
+        entity: label,
+    })
+}
+
+fn exec_move_gate(selector: &EntitySelector) -> Result<ExecOutcome, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err("getMapview() returned null".to_string());
+    }
+    let Some((id, entity)) = resolve_entity(selector) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: "-".to_string(),
+        });
+    };
+    let old_etype: u32 = get_from_memory(entity + 0x128);
+    let label = if old_etype != 0 { type_label(old_etype) } else { "unknown".to_string() };
+    let old_is_gate = old_etype != 0 && object_bytes(old_etype + 0xa4).starts_with(b"g");
+    let tx = get_from_memory::<i32>(entity + 0x114) >> 6;
+    let ty = get_from_memory::<i32>(entity + 0x118) >> 6;
+    let rot: u32 = get_from_memory(entity + 0x12c);
+    let tile_str = format!("({tx},{ty})");
+    let entity_str = format!("{label}#{id}");
+
+    let Ok(((sx, sy), _)) = tile_to_screen(mapview, tx, ty) else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str.clone(),
+            entity_tile: tile_str,
+            entity: entity_str,
+        });
+    };
+
+    let prev_hovered_ui: u32 = get_from_memory(BFUIMGR_HOVERED_ELEMENT);
+    unsafe {
+        SET_TEMP_ENTITY.hooked()(mapview as *const u32, std::ptr::null(), std::ptr::null(), false, true, true);
+        SET_PLACE_GATE_MODE.hooked()(mapview as *const u32, true);
+    }
+    save_to_memory(BFUIMGR_HOVERED_ELEMENT, mapview);
+    save_to_memory(mapview + MAPVIEW_HOVERED_ENTITY, entity);
+    save_to_memory(mapview + MAPVIEW_PREV_HOVERED_ENTITY, 0u32);
+    with_pinned_client_cursor(sx, sy, || unsafe {
+        CHECK_MOUSE_OVER_ENTITY.hooked()(mapview as *const u32);
+        HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx, sy);
+        HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx, sy);
+    });
+    save_to_memory(BFUIMGR_HOVERED_ELEMENT, prev_hovered_ui);
+    save_to_memory(mapview + MAPVIEW_HOVERED_ENTITY, 0u32);
+    save_to_memory(mapview + MAPVIEW_PREV_HOVERED_ENTITY, 0u32);
+    unsafe { SET_PLACE_GATE_MODE.hooked()(mapview as *const u32, false) };
+
+    let cur_fence = tile_edge_fence(tx, ty, rot).unwrap_or(0);
+    let moved = if cur_fence != 0 {
+        let cur_etype: u32 = get_from_memory(cur_fence + 0x128);
+        let cur_is_gate = cur_etype != 0 && object_bytes(cur_etype + 0xa4).starts_with(b"g");
+        cur_is_gate && (!old_is_gate || cur_fence != entity || cur_etype != old_etype)
+    } else {
+        false
+    };
+    Ok(ExecOutcome {
+        result: if moved { "ok" } else { "refused" }.to_string(),
+        tile: tile_str.clone(),
+        entity_tile: tile_str,
+        entity: entity_str,
+    })
 }

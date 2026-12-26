@@ -88,12 +88,73 @@ impl fmt::Display for Expect {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EdgeDir {
+    North,
+    East,
+    South,
+    West,
+}
+
+impl EdgeDir {
+    pub(crate) fn parse(token: &str) -> Result<Self, String> {
+        match token.to_ascii_lowercase().as_str() {
+            "n" | "north" => Ok(Self::North),
+            "e" | "east" => Ok(Self::East),
+            "s" | "south" => Ok(Self::South),
+            "w" | "west" => Ok(Self::West),
+            _ => Err(format!("invalid edge direction '{token}' (expected n/e/s/w)")),
+        }
+    }
+
+    /// Vanilla `EDirection` value (`0=N, 2=E, 4=S, 6=W`).
+    #[allow(dead_code)]
+    pub(crate) fn direction(self) -> u32 {
+        match self {
+            Self::North => 0,
+            Self::East => 2,
+            Self::South => 4,
+            Self::West => 6,
+        }
+    }
+
+    /// Sub-tile `(x, y)` in `[0..64)` that `ZTMapView::setEntityPosition` snaps to this edge.
+    #[allow(dead_code)]
+    pub(crate) fn sub_tile_pos(self) -> (i32, i32) {
+        match self {
+            Self::North => (32, 8),
+            Self::East => (56, 32),
+            Self::South => (32, 56),
+            Self::West => (8, 32),
+        }
+    }
+
+    /// Neighbor tile delta `(dx, dy)` and opposite edge direction index `(0..4)` for shared borders.
+    #[allow(dead_code)]
+    pub(crate) fn neighbor_opposite(self) -> (i32, i32, u32) {
+        match self {
+            Self::North => (0, -1, 4),
+            Self::East => (1, 0, 6),
+            Self::South => (0, 1, 0),
+            Self::West => (-1, 0, 2),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EntitySelector {
     /// N-th live entity matching `type_spec` in ascending entity-ID order (negative counts from the end).
     NthOfType { type_spec: String, index: i32 },
     /// First live entity (by entity ID) on tile `(tx, ty)`, optionally filtered by `type_spec`.
     AtTile { tx: i32, ty: i32, type_spec: Option<String> },
+    /// Fence (or gate) on tile `(tx, ty)` along `edge` (falls back to neighbor tile's opposite edge).
+    FenceAt { tx: i32, ty: i32, edge: EdgeDir },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BulldozeTarget {
+    Entity(EntitySelector),
+    Rect { x1: i32, y1: i32, x2: i32, y2: i32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +185,15 @@ pub(crate) enum ActionKind {
     CancelMove { selector: EntitySelector, preview_tile: Option<(i32, i32)> },
     AssignHabitat { selector: EntitySelector, target: PlaceTarget },
     UnassignHabitat { selector: EntitySelector, target: UnassignTarget },
+    Bulldoze { target: BulldozeTarget },
+    Drag {
+        type_spec: String,
+        from: (i32, i32),
+        from_edge: Option<EdgeDir>,
+        to: (i32, i32),
+        to_edge: Option<EdgeDir>,
+    },
+    MoveGate { selector: EntitySelector },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -341,7 +411,16 @@ fn parse_entity_selector(tokens: &[&str]) -> Result<(EntitySelector, usize), Str
                 Ok((EntitySelector::AtTile { tx, ty, type_spec: None }, 2))
             }
         }
-        other => Err(format!("invalid entity selector '{other}' (expected 'entity <type> <n>' or 'at <x,y>')")),
+        "fence" => {
+            let coord_tok = *tokens.get(1).ok_or("missing coordinates after 'fence'")?;
+            let (tx, ty) = parse_coords(coord_tok)?;
+            let edge_tok = *tokens.get(2).ok_or("missing edge direction after 'fence <x,y>'")?;
+            let edge = EdgeDir::parse(edge_tok)?;
+            Ok((EntitySelector::FenceAt { tx, ty, edge }, 3))
+        }
+        other => Err(format!(
+            "invalid entity selector '{other}' (expected 'entity <type> <n>', 'at <x,y>', or 'fence <x,y> <n|e|s|w>')"
+        )),
     }
 }
 
@@ -470,6 +549,59 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
                 (UnassignTarget::Habitat(pt), n)
             };
             (ActionKind::UnassignHabitat { selector, target }, sel_consumed + tgt_consumed, true)
+        }
+        "bulldoze" => {
+            if rest.first().map(|s| s.eq_ignore_ascii_case("rect")).unwrap_or(false) {
+                let c1 = *rest.get(1).ok_or("missing start coordinates after 'bulldoze rect'")?;
+                let (x1, y1) = parse_coords(c1)?;
+                let to_kw = *rest.get(2).ok_or("expected 'to' after 'bulldoze rect <x1,y1>'")?;
+                if !to_kw.eq_ignore_ascii_case("to") {
+                    return Err(format!("expected 'to' in 'bulldoze rect', got '{to_kw}'"));
+                }
+                let c2 = *rest.get(3).ok_or("missing end coordinates after 'to'")?;
+                let (x2, y2) = parse_coords(c2)?;
+                (ActionKind::Bulldoze { target: BulldozeTarget::Rect { x1, y1, x2, y2 } }, 4, true)
+            } else {
+                let (selector, consumed) = parse_entity_selector(rest)?;
+                (ActionKind::Bulldoze { target: BulldozeTarget::Entity(selector) }, consumed, true)
+            }
+        }
+        "drag" => {
+            let type_spec = (*rest.first().ok_or("missing entity type for 'drag'")?).to_string();
+            let from_kw = *rest.get(1).ok_or("expected 'from' after 'drag <type>'")?;
+            if !from_kw.eq_ignore_ascii_case("from") {
+                return Err(format!("expected 'from' in 'drag', got '{from_kw}'"));
+            }
+            let c1 = *rest.get(2).ok_or("missing start coordinates after 'from'")?;
+            let from = parse_coords(c1)?;
+            let mut pos = 3;
+            let from_edge = if rest.get(pos).map(|s| s.eq_ignore_ascii_case("edge")).unwrap_or(false) {
+                let e = *rest.get(pos + 1).ok_or("missing edge direction after 'edge'")?;
+                pos += 2;
+                Some(EdgeDir::parse(e)?)
+            } else {
+                None
+            };
+            let to_kw = *rest.get(pos).ok_or("expected 'to' in 'drag'")?;
+            if !to_kw.eq_ignore_ascii_case("to") {
+                return Err(format!("expected 'to' in 'drag', got '{to_kw}'"));
+            }
+            pos += 1;
+            let c2 = *rest.get(pos).ok_or("missing end coordinates after 'to'")?;
+            let to = parse_coords(c2)?;
+            pos += 1;
+            let to_edge = if rest.get(pos).map(|s| s.eq_ignore_ascii_case("edge")).unwrap_or(false) {
+                let e = *rest.get(pos + 1).ok_or("missing edge direction after 'edge'")?;
+                pos += 2;
+                Some(EdgeDir::parse(e)?)
+            } else {
+                None
+            };
+            (ActionKind::Drag { type_spec, from, from_edge, to, to_edge }, pos, true)
+        }
+        "move_gate" => {
+            let (selector, consumed) = parse_entity_selector(rest)?;
+            (ActionKind::MoveGate { selector }, consumed, true)
         }
         other => return Err(format!("unknown action '{other}'")),
     };
@@ -675,5 +807,74 @@ mod tests {
         );
         assert!(Script::parse("10 assign_habitat entity keeper 0 at 5,5").is_err());
         assert!(Script::parse("10 unassign_habitat entity keeper 0 all").is_err());
+    }
+
+    #[test]
+    fn parses_stage4_bulldoze_drag_and_move_gate_actions() {
+        let text = "\
+            5 bulldoze entity foliage 0 expect ok\n\
+            6 bulldoze fence 10,12 n dialog yes expect ok\n\
+            7 bulldoze rect 10,10 to 14,14 expect ok\n\
+            8 drag chnlink from 20,20 edge n to 25,20 edge n expect ok\n\
+            9 drag asphalt from 15,15 to 20,15 expect ok\n\
+            10 move_gate fence 20,20 n expect ok\n\
+        ";
+        let script = Script::parse(text).expect("valid stage 4 script");
+        assert_eq!(script.actions.len(), 6);
+        assert_eq!(
+            script.actions[0].kind,
+            ActionKind::Bulldoze {
+                target: BulldozeTarget::Entity(EntitySelector::NthOfType {
+                    type_spec: "foliage".to_string(),
+                    index: 0,
+                }),
+            }
+        );
+        assert_eq!(
+            script.actions[1].kind,
+            ActionKind::Bulldoze {
+                target: BulldozeTarget::Entity(EntitySelector::FenceAt {
+                    tx: 10,
+                    ty: 12,
+                    edge: EdgeDir::North,
+                }),
+            }
+        );
+        assert_eq!(script.actions[1].dialogs, vec![DialogAnswer::Yes]);
+        assert_eq!(
+            script.actions[2].kind,
+            ActionKind::Bulldoze {
+                target: BulldozeTarget::Rect { x1: 10, y1: 10, x2: 14, y2: 14 },
+            }
+        );
+        assert_eq!(
+            script.actions[3].kind,
+            ActionKind::Drag {
+                type_spec: "chnlink".to_string(),
+                from: (20, 20),
+                from_edge: Some(EdgeDir::North),
+                to: (25, 20),
+                to_edge: Some(EdgeDir::North),
+            }
+        );
+        assert_eq!(
+            script.actions[4].kind,
+            ActionKind::Drag {
+                type_spec: "asphalt".to_string(),
+                from: (15, 15),
+                from_edge: None,
+                to: (20, 15),
+                to_edge: None,
+            }
+        );
+        assert_eq!(
+            script.actions[5].kind,
+            ActionKind::MoveGate {
+                selector: EntitySelector::FenceAt { tx: 20, ty: 20, edge: EdgeDir::North },
+            }
+        );
+        assert!(Script::parse("5 bulldoze fence 10,12 x expect ok").is_err());
+        assert!(Script::parse("5 drag chnlink from 10,10 to 15,10").is_err());
+        assert!(Script::parse("5 move_gate fence 10,10 n").is_err());
     }
 }
