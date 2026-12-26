@@ -880,3 +880,48 @@ pub(crate) fn run_std_containers_path_step_clear_live_test(failure_log: &mut Opt
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Live real-vs-port test for `msvc_std::copy_bytes_0x4049e2` (`0x004049e2`).
+pub(crate) fn run_std_containers_copy_bytes_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::msvc_std::COPY_BYTES_0X4049E2;
+
+    let test_name = "STD_CONTAINERS_COPY_BYTES_LIVE";
+    let mut failures = Vec::new();
+
+    let cases: [(&str, usize, usize, usize); 6] = [
+        ("empty", 4, 4, 20),
+        ("reversed", 12, 4, 20),
+        ("single", 3, 4, 20),
+        ("seven", 2, 9, 24),
+        ("thirty_two", 0, 32, 32),
+        ("overlap_forward", 4, 16, 8),
+    ];
+
+    for (label, first_off, last_off, dst_off) in cases {
+        let mut results = Vec::new();
+        for pole in [Pole::Vanilla, Pole::Port, Pole::Hooked] {
+            let mut buf = [0u8; 64];
+            for (idx, b) in buf.iter_mut().enumerate() {
+                *b = (idx as u8).wrapping_mul(7).wrapping_add(0x11);
+            }
+            let base = buf.as_mut_ptr() as u32;
+            let first = base + first_off as u32;
+            let last = base + last_off as u32;
+            let dst = base + dst_off as u32;
+            let ret = match pole {
+                Pole::Vanilla => unsafe { COPY_BYTES_0X4049E2.vanilla()(first as *const u8, last as *const u8, dst as *const u8) as u32 },
+                Pole::Port => std_containers::copy_bytes(first, last, dst),
+                Pole::Hooked => unsafe { COPY_BYTES_0X4049E2.hooked()(first as *const u8, last as *const u8, dst as *const u8) as u32 },
+            };
+            results.push((ret.wrapping_sub(base), buf));
+        }
+        if results[0] != results[1] {
+            failures.push(format!("{label}: port mismatch: real={:?} port={:?}", results[0], results[1]));
+        }
+        if results[0] != results[2] {
+            failures.push(format!("{label}: hooked mismatch: real={:?} hooked={:?}", results[0], results[2]));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}

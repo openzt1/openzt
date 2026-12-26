@@ -58,7 +58,7 @@ use openzt_detour::{
     generated::{
         bfentity::{GET_GRID_POS as BFENTITY_GET_GRID_POS, GET_TILE as BFENTITY_GET_TILE},
         bfmap::{
-            ADD_EDGE, ADD_OVERLAY, ADD_SHADOW, ARE_NEIGHBORS, CLEAR_TILE_TERRAIN, DISTANCE_CARTESIAN, DISTANCE_CARTESIAN_SQUARED, GET_ALL_NEIGHBORS, GET_COLLISION, GET_DIRECTION_0,
+            ADD_EDGE, ADD_OVERLAY, ADD_SHADOW, ARE_NEIGHBORS, CLEAR_TILE_TERRAIN, CONSTRUCTOR as BFMAP_CONSTRUCTOR, DISTANCE_CARTESIAN, DISTANCE_CARTESIAN_SQUARED, GET_ALL_NEIGHBORS, GET_COLLISION, GET_DIRECTION_0,
             GET_DIRECTION_1, GET_HEIGHT_ABOVE_TERRAIN, GET_NEAREST_DIRECTION_0, GET_NEAREST_DIRECTION_1, GET_NEIGHBORS_0, GET_NEIGHBORS_1, GET_NEIGHBOR_0, GET_PROPER_DIRECTION, GET_SELECTION, GET_TILE_AT,
             GET_TURNING_DIRECTION, IS_CLOSE_DIRECTION, REMOVE_EDGE, REMOVE_OVERLAY, REMOVE_SHADOW, SAVE_TILE_TERRAIN, SET_HEIGHT_ABOVE_TERRAIN, VALIDATE, VALIDATE_NOT_BLOCKED, WORLD_TO_TILE,
             WORLD_TO_VIRTUAL, GET_SELECTION_FOR_DRAWING, GET_SUBTILE_QUADRANT, TILE_IN_SELECTION, WORLD_TO_TILE_OFFSET, WORLD_TO_TILE_PTR, CLEAR_SAVED_PATH, UPDATE_TERRAIN_COST, VALIDATE_NEIGHBORS,
@@ -66,6 +66,7 @@ use openzt_detour::{
         },
         bftile::{GET_CORNER_ELEVATION, IS_GENTLY_SLOPED},
         bfunit::GET_PATH_COST,
+        sorter::ACQUIRE_ANIS as SORTER_ACQUIRE_ANIS,
         standalone::OPERATOR_DELETE,
     },
     FunctionDef,
@@ -75,13 +76,14 @@ use tracing::error;
 
 use crate::{
     bfentity::geometry::tile_at,
-    bftile,
+    bfinifile, bftile,
     bfunit::truncated_sqrt,
     globals::get_module_base,
-    std_vectors,
+    std_trees, std_vectors,
     util::{get_from_memory, low_byte_bool, position_in_tile, position_in_tile_xy, save_to_memory, virtual_method, world_to_tile},
     vanilla_list,
     vanilla_rbtree::{rb_find, rb_map_insert_words, rb_set_erase, rb_set_insert, rb_tree_clear, rb_tree_destroy, SET_NODE_SIZE},
+    vanilla_string::VanillaString,
     vanilla_vector::construct_words,
     ztmapview::BFTile,
 };
@@ -112,6 +114,50 @@ const GLOBAL_SORTER_RVA: u32 = 0x0023_9628;
 
 /// Node size of the two 44-byte `BFMap` red-black trees at `+0x3c` and `+0x4c`.
 const TREE44_NODE_SIZE: u32 = 0x2c;
+
+/// `BFMap::BFMap` (`0x004625af`): zeroes the map fields, constructs the two 48-byte-node terrain trees (`+0x3c`,
+/// `+0x4c`), the two word lists (`+0x48`, `+0x64`), and the shadow set (`+0x68`), loads `Map/elevationCost`,
+/// `Map/terrainCost`, and `advanced/useTankShadows` from `zoo.ini`, and acquires `GLOBAL_Sorter`'s water animations
+/// (`Sorter::acquireAnis`, rendering). Returns `map`.
+pub(crate) fn construct(map: u32) -> u32 {
+    save_to_memory(map, [0u32; 3]);
+    save_to_memory(map + 0x38, 0u32);
+    std_trees::construct_tree48(map + 0x3c, 0);
+    vanilla_list::construct(map + 0x48, vanilla_list::WORD_NODE_SIZE);
+    std_trees::construct_tree48(map + 0x4c, 0);
+    vanilla_list::construct(map + 0x64, vanilla_list::WORD_NODE_SIZE);
+    std_trees::construct_int_float_map(map + 0x68, 0);
+    save_to_memory(map + 0x5c, 8.0f32);
+    save_to_memory(map + 0x60, 8.0f32);
+    save_to_memory(map + 0x74, 1u8);
+    for offset in [0x0c, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30] {
+        save_to_memory(map + offset, 0u32);
+    }
+    save_to_memory(map + 0x34, 0u8);
+    save_to_memory(map + 0x36, 0xffffu16);
+
+    let map_section = VanillaString::new("Map");
+    {
+        let key = VanillaString::new("elevationCost");
+        let cost = bfinifile::load_value_float(map_section.as_ptr() as u32, key.as_ptr() as u32, get_from_memory(map + 0x5c));
+        save_to_memory(map + 0x5c, cost);
+    }
+    {
+        let key = VanillaString::new("terrainCost");
+        let cost = bfinifile::load_value_float(map_section.as_ptr() as u32, key.as_ptr() as u32, get_from_memory(map + 0x60));
+        save_to_memory(map + 0x60, cost);
+    }
+    {
+        let section = VanillaString::new("advanced");
+        let key = VanillaString::new("useTankShadows");
+        let use_shadows = bfinifile::read(section.as_ptr() as u32, key.as_ptr() as u32, 1) == 1;
+        save_to_memory(map + 0x74, u8::from(use_shadows));
+    }
+
+    let sorter = get_module_base("zoo.exe") as u32 + GLOBAL_SORTER_RVA;
+    unsafe { SORTER_ACQUIRE_ANIS.original()(sorter as *const u32) };
+    map
+}
 
 /// `BFMap::~BFMap` (`0x0057cf19`): destroys the tile array (`+0x38`), clears the first tree44 (`+0x3c`), releases
 /// `GLOBAL_Sorter`'s water animations (`Sorter::releaseAnis`, rendering), then destroys the shadow set (`+0x68`),
@@ -1213,6 +1259,11 @@ mod map_detours {
     unsafe extern "thiscall" fn get_position_neighbors_detour(_this: *const u32, out: *const i32, position: *const i32, dz: i32) -> *const u32 {
         write_position_neighbors(out as u32, read_position(position), dz);
         out.cast()
+    }
+
+    #[detour(BFMAP_CONSTRUCTOR)]
+    unsafe extern "thiscall" fn bfmap_constructor_detour(this: *const u32) -> *const u32 {
+        construct(this as u32) as *const u32
     }
 
     #[detour(BFMAP_DESTRUCTOR)]

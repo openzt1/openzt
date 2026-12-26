@@ -23,6 +23,7 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
+    msvc_std::COPY_BYTES_0X4049E2,
     msvc_std_basic_string::{
         APPEND_RANGE as STRING_APPEND, APPEND_RANGE_0X4055F1 as STRING_APPEND_4055F1, APPEND_RANGE_0X405CC0 as STRING_APPEND_405CC0, ASSIGN_0X4AB456 as STRING_ASSIGN,
         ASSIGN_RANGE as STRING_ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F as STRING_APPEND_405C1F, ASSIGN_RANGE_0X406C55 as STRING_ASSIGN_RANGE_406C55,
@@ -199,6 +200,22 @@ pub(crate) fn c_atol(text: *const i8) -> i32 {
     } else {
         value
     }
+}
+
+/// `msvc_std::copy_bytes_0x4049e2` (`0x004049e2`): copies `(last - first)` bytes forward from `first` to `dst` when
+/// `(last as i32).wrapping_sub(first as i32) > 0`, returning the updated `dst` pointer.
+pub(crate) fn copy_bytes(first: u32, last: u32, mut dst: u32) -> u32 {
+    let count = (last as i32).wrapping_sub(first as i32);
+    if count > 0 {
+        let mut src = first;
+        for _ in 0..count {
+            let byte: u8 = get_from_memory(src);
+            save_to_memory(dst, byte);
+            src = src.wrapping_add(1);
+            dst = dst.wrapping_add(1);
+        }
+    }
+    dst
 }
 
 #[detour_mod]
@@ -381,6 +398,11 @@ mod detours {
     #[detour(LIST_UPGRADE_DTOR)]
     unsafe extern "thiscall" fn list_upgrade_dtor_detour(this: *const u32) {
         upgrade_destroy(this as u32);
+    }
+
+    #[detour(COPY_BYTES_0X4049E2)]
+    unsafe extern "cdecl" fn copy_bytes_detour(first: *const u8, last: *const u8, dst: *const u8) -> *const u8 {
+        copy_bytes(first as u32, last as u32, dst as u32) as *const u8
     }
 }
 

@@ -15,7 +15,7 @@ use std::sync::Mutex;
 
 use openzt_detour::generated::{
     bfmap::CONSTRUCTOR as BFMAP_CONSTRUCTOR,
-    bfmgr::{DESTRUCTOR_0 as BFMGR_DELETING, DESTRUCTOR_1 as BFMGR_DESTRUCTOR, REGISTERIT},
+    bfmgr::{CREATE_MANAGER, DESTRUCTOR_0 as BFMGR_DELETING, DESTRUCTOR_1 as BFMGR_DESTRUCTOR, REGISTERIT},
     bfworldmgr::{CONSTRUCTOR as BFWORLD_CONSTRUCTOR, DESTRUCTOR as BFWORLD_DESTRUCTOR},
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
     standalone::{OPERATOR_DELETE, OPERATOR_NEW},
@@ -816,7 +816,7 @@ const BFMAP_TILE_SIZE: u32 = 0x8c;
 
 fn destroy_bfmap_case(mode: u8, populated: bool) -> Option<Teardown> {
     let block = new_block(BFMAP_SIZE, 0xa5);
-    unsafe { BFMAP_CONSTRUCTOR.original()(block as *const u32) };
+    crate::bfmap::construct(block);
     let mut owned = Vec::new();
     if populated {
         // 2-tile new[] array with count header at tiles - 4.
@@ -901,5 +901,99 @@ pub(crate) fn run_bfmap_destructor_live_test(failure_log: &mut Option<std::fs::F
             failures.push(format!("{label}: vanilla did not free expected blocks: {real:?}"));
         }
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFMAP_CONSTRUCTOR_LIVE`: compares `BFMap::BFMap` (`0x004625af`) across `.vanilla()`, `bfmap::construct`, and
+/// `.hooked()` on a poisoned `0x78`-byte block, verifying all written fields, tree/list sentinels, and freelist growth.
+pub(crate) fn run_bfmap_constructor_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFMAP_CONSTRUCTOR_LIVE";
+    let mut failures = Vec::new();
+
+    let run = |mode: u8| {
+        let block = new_block(BFMAP_SIZE, 0xa5);
+        let lists = freelist_lengths();
+        let returned = keeping_water_animations(|| unsafe {
+            match mode {
+                0 => with_all_ports_off(KEPT_ON, || BFMAP_CONSTRUCTOR.vanilla()(block as *const u32) as u32),
+                1 => crate::bfmap::construct(block),
+                _ => BFMAP_CONSTRUCTOR.hooked()(block as *const u32) as u32,
+            }
+        });
+        let growth = freelist_growth(lists, freelist_lengths());
+        let mut left = bytes(block, BFMAP_SIZE);
+        let trees = [0x3cu32, 0x4c, 0x68].map(|offset| {
+            let head: u32 = get_from_memory(block + offset);
+            let size: u32 = get_from_memory(block + offset + 4);
+            (head_shape(head), size)
+        });
+        let list_sentinels = [0x48u32, 0x64].map(|offset| {
+            let sentinel: u32 = get_from_memory(block + offset);
+            sentinel != 0 && get_from_memory::<u32>(sentinel) == sentinel && get_from_memory::<u32>(sentinel + 4) == sentinel
+        });
+        // Mask the 5 heap sentinel pointers and the 3 uninitialized comparator stack bytes (+0x44, +0x54, +0x70).
+        for offset in [0x3cusize, 0x48, 0x4c, 0x64, 0x68] {
+            left[offset..offset + 4].fill(0);
+        }
+        for offset in [0x44usize, 0x54, 0x70] {
+            left[offset] = 0;
+        }
+        keeping_water_animations(|| crate::bfmap::destruct(block));
+        delete_block(block);
+        (returned == block, left, trees, list_sentinels, growth)
+    };
+
+    // Warm up Sorter::acquireAnis once before comparing.
+    run(0);
+    let (real, port, hooked) = (run(0), run(1), run(2));
+    if real != port {
+        failures.push(format!("port mismatch: real={real:x?} port={port:x?}"));
+    }
+    if real != hooked {
+        failures.push(format!("hooked mismatch: real={real:x?} hooked={hooked:x?}"));
+    }
+    if !real.0 || real.2.iter().any(|&(shape, size)| shape != EMPTY_HEAD || size != 0) || real.3.iter().any(|&ok| !ok) {
+        failures.push(format!("vanilla did not produce expected empty map state: {real:x?}"));
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// `BFMGR_LOOKUP_CREATE_LIVE`: compares `BFMgr::lookup` (`0x004bdd7a`) and `BFMgr::createManager` (`0x004bdd91`)
+/// across `.vanilla()`, Rust port, and `.hooked()` on registered, unregistered, and empty names.
+pub(crate) fn run_bfmgr_lookup_create_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFMGR_LOOKUP_CREATE_LIVE";
+    let mut failures = Vec::new();
+    let known = VanillaString::new(FACTORY_NAME);
+    let habitat = VanillaString::new("ZTHabitatMgr");
+    let unknown = VanillaString::new("openzt_test_no_such_mgr");
+    let empty = VanillaString::new("");
+    unsafe { REGISTERIT.vanilla()(known.as_ptr(), test_factory as *const u32) };
+
+    for (label, name) in [("test_factory", &known), ("ZTHabitatMgr", &habitat), ("unknown", &unknown), ("empty", &empty)] {
+        for flag in [false, true] {
+            let real = with_all_ports_off(KEPT_ON, || unsafe { crate::bfmgr::LOOKUP_FULL.vanilla()(name.as_ptr() as *const i8, u32::from(flag)) });
+            let port = crate::bfmgr::lookup(name.as_ptr() as u32, flag);
+            let hooked = unsafe { crate::bfmgr::LOOKUP_FULL.hooked()(name.as_ptr() as *const i8, u32::from(flag)) };
+            if real != port || real != hooked {
+                failures.push(format!("lookup {label} flag={flag}: real={real:#x} port={port:#x} hooked={hooked:#x}"));
+            }
+            if (label == "test_factory" || label == "ZTHabitatMgr") && real == 0 {
+                failures.push(format!("lookup {label} flag={flag}: expected non-zero factory"));
+            }
+        }
+    }
+
+    for (label, name) in [("test_factory", &known), ("unknown", &unknown), ("empty", &empty)] {
+        let real = with_all_ports_off(KEPT_ON, || unsafe { CREATE_MANAGER.vanilla()(name.as_ptr() as *const i8) });
+        let port = crate::bfmgr::create_manager(name.as_ptr() as u32);
+        let hooked = unsafe { CREATE_MANAGER.hooked()(name.as_ptr() as *const i8) };
+        if real != port || real != hooked {
+            failures.push(format!("createManager {label}: real={real:#x} port={port:#x} hooked={hooked:#x}"));
+        }
+        if label == "test_factory" && real != FACTORY_RESULT {
+            failures.push(format!("createManager {label}: expected {FACTORY_RESULT:#x}, got {real:#x}"));
+        }
+    }
+
     finish_test(test_name, failures, failure_log)
 }

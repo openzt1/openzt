@@ -1,13 +1,13 @@
 //! The constructors and destructors of `BFWorldMgr` and `ZTWorldMgr`. Every container, sound and animation in the
 //! object is allocated and freed through vanilla's allocators.
 //!
-//! `BFMap`'s constructor (`0x4625af`) stays vanilla; its destructor (`0x57cf19`) is ported in [`crate::bfmap::destruct`].
+//! `BFMap`'s constructor (`0x4625af`) and destructor (`0x57cf19`) are ported in [`crate::bfmap::construct`] and
+//! [`crate::bfmap::destruct`].
 
 use std::ffi::c_void;
 
 use openzt_detour::{
     generated::{
-        bfmap::CONSTRUCTOR as BFMAP_CONSTRUCTOR,
         bfworldmgr::{CONSTRUCTOR as BFWORLD_CONSTRUCTOR, DESTRUCTOR as BFWORLD_DESTRUCTOR},
         gxlleanimset::ACQUIRE as ANIM_SET_ACQUIRE,
         msvc_std_vectorgxmixerlink::PUSH_BACK_0X40DFE1 as PUSH_LINK,
@@ -75,7 +75,7 @@ fn address(rva: u32) -> u32 {
 pub(crate) fn construct_bf_world_mgr(this: u32) -> u32 {
     save_to_memory(this + 0x4, 0u8);
     crate::bfmgr::destruct(this);
-    unsafe { BFMAP_CONSTRUCTOR.original()((this + BFMAP) as *const u32) };
+    crate::bfmap::construct(this + BFMAP);
     save_to_memory(this + TYPES, [0u32; 3]);
     // Both trees' comparator bytes are the top byte of `this`, left on vanilla's stack.
     std_trees::construct_tree24(this + TYPE_TREE_A, (this >> 24) as u8);

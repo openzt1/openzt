@@ -36,6 +36,7 @@
 use std::ffi::c_void;
 
 use openzt_detour::generated::{
+    bftile_bfmap_tree::BFMAP_TREE,
     msvc_std::{DISTANCE_TREE_ITER_0X4018F7, DISTANCE_TREE_ITER_THUNK_0X42790D},
     msvc_std_map_string_word::INSERT_0X40ACB3 as MAP_STRING_WORD_INSERT,
     msvc_std_mapint_float::{OPERATOR_INDEX as INT_MAP_INDEX, TREE as INT_FLOAT_MAP_CTOR},
@@ -74,6 +75,7 @@ pub(crate) const INT_FLOAT_NODE_SIZE: u32 = MAP_NODE_SIZE;
 pub(crate) const TREE32_NODE_SIZE: u32 = 0x20;
 pub(crate) const TREE36_NODE_SIZE: u32 = 0x24;
 pub(crate) const TREE40_NODE_SIZE: u32 = 0x28;
+pub(crate) const TREE48_NODE_SIZE: u32 = 0x30;
 pub(crate) const SUITABILITY_NODE_SIZE: u32 = 0x84;
 
 /// `map<int, T>::insert(hint, pair)`. It answers its result pointer in `EAX`, which callers dereference and the `void`
@@ -300,6 +302,12 @@ pub(crate) fn construct_tree40(container: u32) {
     save_to_memory(container, vanilla_pool::allocate_small(TREE40_NODE_SIZE));
 }
 
+/// `BFTile::BFMap_tree::BFMap_tree` (`0x0046493e`): constructs an empty 48-byte-node red-black tree with `comparator`.
+pub(crate) fn construct_tree48(container: u32, comparator: u8) {
+    save_to_memory(container, 0u32);
+    attach_head(container, vanilla_pool::allocate_small(TREE48_NODE_SIZE), comparator);
+}
+
 /// `map<int, T>::operator[]`: the address of the value of `key` in the map at `container`, inserting a zero value when
 /// the key is absent.
 pub(crate) fn int_map_value(container: u32, key: i32) -> u32 {
@@ -496,6 +504,12 @@ mod detours {
     #[detour(SUITABILITY_CACHE_DTOR)]
     unsafe extern "thiscall" fn suitability_cache_dtor_detour(this: *const c_void) {
         delete_suitability_head(this as u32);
+    }
+
+    #[detour(BFMAP_TREE)]
+    unsafe extern "thiscall" fn bfmap_tree_ctor_detour(this: *const u32, comparator: *const u8, _allocator: u32) -> *const u32 {
+        construct_tree48(this as u32, get_from_memory(comparator as u32));
+        this
     }
 }
 

@@ -2103,3 +2103,48 @@ pub(crate) fn run_std_trees_tree32_base_ctor_live_test(failure_log: &mut Option<
 
     finish_test("STD_TREES_TREE32_BASE_CTOR_LIVE", failures, failure_log)
 }
+
+/// `STD_TREES_BFMAP_TREE_CTOR_LIVE`: compares `bftile_bfmap_tree::BFMAP_TREE` (`0x0046493e`) across `.vanilla()`,
+/// `std_trees::construct_tree48`, and `.hooked()`, checking return value, container words, comparator byte, head node
+/// shape, and 48-byte freelist state.
+pub(crate) fn run_std_trees_bfmap_tree_ctor_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::bftile_bfmap_tree::BFMAP_TREE;
+
+    let mut failures = Vec::new();
+    prime(std_trees::TREE48_NODE_SIZE);
+    for comparator in [0u8, 1, 0x5a, 0xff] {
+        compare_poles(&mut failures, &format!("bfmap_tree comparator={comparator:#x}"), std_trees::TREE48_NODE_SIZE, |pole| {
+            let mut slot = Box::new([0xdead_beefu32; 3]);
+            let container = slot.as_mut_ptr() as u32;
+            let ret = match pole {
+                Pole::Vanilla => unsafe { BFMAP_TREE.vanilla()(slot.as_ptr(), &comparator as *const u8, 0) as u32 },
+                Pole::Port => {
+                    std_trees::construct_tree48(container, comparator);
+                    container
+                }
+                Pole::Hooked => unsafe { BFMAP_TREE.hooked()(slot.as_ptr(), &comparator as *const u8, 0) as u32 },
+            };
+            let head: u32 = get_from_memory(container);
+            let size: u32 = get_from_memory(container + 4);
+            let comp: u8 = get_from_memory(container + 8);
+            let color: u8 = get_from_memory(head);
+            let parent: u32 = get_from_memory(head + 4);
+            let left_self = u32::from(get_from_memory::<u32>(head + 8) == head);
+            let right_self = u32::from(get_from_memory::<u32>(head + 0xc) == head);
+            let summary = vec![
+                u32::from(ret == container),
+                u32::from(head != 0),
+                size,
+                u32::from(comp),
+                u32::from(color),
+                parent,
+                left_self,
+                right_self,
+            ];
+            rb_tree_destroy(container, std_trees::TREE48_NODE_SIZE);
+            vec![summary, Allocator::dump(std_trees::TREE48_NODE_SIZE)]
+        });
+    }
+
+    finish_test("STD_TREES_BFMAP_TREE_CTOR_LIVE", failures, failure_log)
+}

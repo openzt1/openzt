@@ -1,9 +1,6 @@
 //! `ZTHabitatMgr::instantiate` and the manager's constructor. The destructor is [`super::destruct_manager`].
 
-use openzt_detour::generated::{
-    bfmgr::CREATE_MANAGER,
-    zthabitatmgr::{CONSTRUCTOR, INSTANTIATE},
-};
+use openzt_detour::generated::zthabitatmgr::{CONSTRUCTOR, INSTANTIATE};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -76,7 +73,7 @@ pub(crate) fn construct_manager(this: u32) -> u32 {
 pub(crate) fn instantiate(name: u32) -> bool {
     let global = address(ZT_HABITAT_MGR_RVA);
     if get_from_memory::<u32>(global) == 0 {
-        let manager = unsafe { CREATE_MANAGER.original()(name as *const i8) };
+        let manager = crate::bfmgr::create_manager(name);
         save_to_memory(global, manager);
         if manager != 0 && name != address(NAME_STRING_RVA) {
             vanilla_string::assign(address(NAME_STRING_RVA), name);
