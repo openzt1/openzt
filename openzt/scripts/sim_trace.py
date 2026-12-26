@@ -47,6 +47,8 @@ def run(side, label, args, dump=None, mask=None, record=False):
         env["OPENZT_SIM_REAL_CLOCK"] = "1"
     if args.spike:
         env["OPENZT_SIM_SPIKE"] = "1"
+    if args.script:
+        env["OPENZT_SIM_SCRIPT"] = str(Path(args.script).resolve())
     if args.draws:
         env["OPENZT_SIM_DRAWS"] = "1"
     if dump is not None:
@@ -99,13 +101,49 @@ def records(folder, tick):
     return out
 
 
-def noise_sites(a, b):
-    """Write sites whose bytes differ between two loads of the same file by the same side."""
-    one, two = records(a, 0), records(b, 0)
+def noise_sites(a, b, tick=0):
+    """Write sites whose bytes differ between two runs of the same side at `tick`."""
+    one, two = records(a, tick), records(b, tick)
     # Frames past the immediate caller can be stack garbage.
     if [(c[0], len(d)) for c, d in one] != [(c[0], len(d)) for c, d in two]:
-        sys.exit("two loads by one side do not write the same sequence at tick 0; no mask can be learnt")
+        sys.exit(f"two runs by one side do not write the same sequence at tick {tick}; no mask can be learnt")
     return sorted({c[0] for (c, d), (_, e) in zip(one, two) if d != e})
+
+
+def script_action_ticks(path):
+    """Returns sorted unique tick numbers referenced by a script file."""
+    ticks = set()
+    for raw in Path(path).read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        ticks.add(int(line.split()[0]))
+    return sorted(ticks)
+
+
+def compare_actions(a, b):
+    """Checks expectations and compares `actions.tsv` between two runs. Returns True if they match."""
+    rows_a = (a / "actions.tsv").read_text(encoding="utf-8").splitlines()
+    rows_b = (b / "actions.tsv").read_text(encoding="utf-8").splitlines()
+    ok = True
+    for side_name, rows in (("A", rows_a), ("B", rows_b)):
+        for line in rows[1:]:
+            cols = line.split("\t")
+            if len(cols) >= 4 and cols[2] != "any" and cols[2] != cols[3]:
+                print(f"actions.tsv ({side_name}) unmet expectation: {line}")
+                ok = False
+    if rows_a == rows_b:
+        print(f"actions.tsv: {max(0, len(rows_a) - 1)} actions compared, 0 differ")
+        return ok
+    print(f"actions.tsv DIFFERS: {len(rows_a) - 1} against {len(rows_b) - 1} actions")
+    for idx in range(1, max(len(rows_a), len(rows_b))):
+        la = rows_a[idx] if idx < len(rows_a) else "<missing>"
+        lb = rows_b[idx] if idx < len(rows_b) else "<missing>"
+        if la != lb:
+            print(f"  action {idx}:")
+            print(f"    A: {la}")
+            print(f"    B: {lb}")
+    return False
 
 
 def writer_at(folder, tick, offset, starts, rows):
@@ -232,11 +270,14 @@ def main():
                         help="compare a recorded run of this side (default port) with an unrecorded one; ignores --a/--b")
     parser.add_argument("--real-clock", action="store_true")
     parser.add_argument("--spike", action="store_true", help="run Stage 1 purchase spike between ticks")
+    parser.add_argument("--script", help="run scripted player actions from this file (OPENZT_SIM_SCRIPT)")
     parser.add_argument("--dump", type=int, help="compare this tick instead of the first differing one")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args()
+    if args.script and not Path(args.script).exists():
+        parser.error(f"script file not found: {args.script}")
     if args.record:
         if args.draws:
             parser.error("--record and --draws are separate tools")
@@ -252,23 +293,48 @@ def main():
     if args.draws:
         return compare_draws(args)
 
-    # Both sides load the same file, so whatever differs between two loads by one side is noise.
-    learn = argparse.Namespace(**{**vars(args), "ticks": 0})
     starts, rows = functions()
     masks = {}
-    for side in {args.a, args.b}:
-        first, _ = run(side, f"{side}_load_1", learn, dump=0)
-        second, _ = run(side, f"{side}_load_2", learn, dump=0)
-        sites = noise_sites(first, second)
-        masks[side] = ROOT / "target" / "sim" / f"mask_{side}.txt"
-        masks[side].write_text("".join(f"{site:#x}\n" for site in sites))
-        print(f"{side} noise mask: {len(sites)} write sites: {', '.join(name_of(s, starts, rows) for s in sites)}")
+    if args.script:
+        action_ticks = [t for t in script_action_ticks(args.script) if t <= args.ticks]
+        learn_ticks = max(action_ticks, default=0)
+        learn_dumps = sorted({0, *action_ticks, learn_ticks})
+        learn_dump_str = ",".join(map(str, learn_dumps))
+        learn_vanilla = argparse.Namespace(**{**vars(args), "ticks": learn_ticks, "save_every": max(1, learn_ticks or 1)})
+        first, _ = run("vanilla", "vanilla_script_learn_1", learn_vanilla, dump=learn_dump_str)
+        second, _ = run("vanilla", "vanilla_script_learn_2", learn_vanilla, dump=learn_dump_str)
+        if not compare_actions(first, second):
+            sys.exit("two vanilla learn runs of the script produced different actions.tsv")
+        script_sites = sorted({site for t in learn_dumps for site in noise_sites(first, second, tick=t)})
+        for side in {args.a, args.b}:
+            if side == "vanilla":
+                sites = script_sites
+            else:
+                learn_load = argparse.Namespace(**{**vars(args), "ticks": 0})
+                p1, _ = run(side, f"{side}_load_1", learn_load, dump=0)
+                p2, _ = run(side, f"{side}_load_2", learn_load, dump=0)
+                sites = sorted(set(script_sites) | set(noise_sites(p1, p2, tick=0)))
+            masks[side] = ROOT / "target" / "sim" / f"mask_{side}.txt"
+            masks[side].write_text("".join(f"{site:#x}\n" for site in sites))
+            print(f"{side} script noise mask ({len(learn_dumps)} ticks): {len(sites)} write sites: "
+                  f"{', '.join(name_of(s, starts, rows) for s in sites)}")
+    else:
+        # Both sides load the same file, so whatever differs between two loads by one side is noise.
+        learn = argparse.Namespace(**{**vars(args), "ticks": 0})
+        for side in {args.a, args.b}:
+            first, _ = run(side, f"{side}_load_1", learn, dump=0)
+            second, _ = run(side, f"{side}_load_2", learn, dump=0)
+            sites = noise_sites(first, second)
+            masks[side] = ROOT / "target" / "sim" / f"mask_{side}.txt"
+            masks[side].write_text("".join(f"{site:#x}\n" for site in sites))
+            print(f"{side} noise mask: {len(sites)} write sites: {', '.join(name_of(s, starts, rows) for s in sites)}")
 
     record = bool(args.record)
     a, rows_a = run(args.a, f"a_{args.a}", args, mask=masks[args.a])
     b, rows_b = run(args.b, f"b_{args.b}", args, mask=masks[args.b], record=record)
     if record:
         save_record(b, args.b, args.zoo)
+    actions_ok = compare_actions(a, b) if args.script else True
     shared = sorted(rows_a.keys() & rows_b.keys())
     bad = [t for t in shared if rows_a[t] != rows_b[t]]
     rng_bad = [t for t in shared if rows_a[t][0] != rows_b[t][0]]
@@ -277,7 +343,7 @@ def main():
           f"first length difference {size_bad[:1] or 'none'}; save {rows_a[shared[-1]][1]} bytes")
     print(f"distinct states seen in run A: {len({r[2] for r in rows_a.values()})} streams, {len({r[0] for r in rows_a.values()})} RNG values")
     if not bad:
-        return 0
+        return 0 if actions_ok else 1
     tick = bad[0] if args.dump is None else args.dump
     a, again_a = run(args.a, f"a_{args.a}_dump", args, dump=tick, mask=masks[args.a])
     b, again_b = run(args.b, f"b_{args.b}_dump", args, dump=tick, mask=masks[args.b], record=record)

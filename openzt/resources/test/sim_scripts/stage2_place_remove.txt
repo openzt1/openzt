@@ -1,0 +1,12 @@
+# Stage 2 script: exercises cash, place (near/at, valid/invalid/unaffordable), remove (scenery & animal), and confirmDialog answers.
+0 cash 50000
+5 place foliage near entrance radius 12 expect ok
+10 place polarbr near entity polarbr 0 radius 6 expect ok
+12 place polarbr at 0,0 expect refused
+15 remove entity foliage -1 expect refused
+18 remove entity polarbr -1 dialog no expect refused
+20 remove entity polarbr -1 dialog yes expect ok
+22 cash 10
+23 place polarbr near entity polarbr 0 radius 6 expect refused
+25 cash 50000
+26 place polarbr near entity polarbr 0 radius 6 expect ok

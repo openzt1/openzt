@@ -223,6 +223,9 @@ mod detours {
             record(AlertCall::ConfirmDialog { id, a, b, c, entity: entity as u32 });
             return CONFIRM_ANSWER.with(|a| a.get());
         }
+        if let Some(code) = super::super::sim_script::intercept_confirm_dialog(this, id, a, b, c, entity) {
+            return code;
+        }
         unsafe { CONFIRM_DIALOG_0_DETOUR.call(this, id, a, b, c, entity) }
     }
 }

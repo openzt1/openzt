@@ -55,6 +55,10 @@ mod io_redirect;
 #[cfg(target_os = "windows")]
 mod sim_trace;
 
+/// Scripted player-action driver for the determinism runner (`OPENZT_SIM_SCRIPT`).
+#[cfg(target_os = "windows")]
+mod sim_script;
+
 #[cfg(target_os = "windows")]
 mod draw_trace;
 

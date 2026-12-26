@@ -49,7 +49,7 @@ unsafe extern "system" {
     safe fn GetCurrentThreadId() -> u32;
 }
 
-use super::{battery::detour_zoo_main::run_load_live_zoo, draw_trace, io_redirect, run_recorder};
+use super::{battery::detour_zoo_main::run_load_live_zoo, draw_trace, io_redirect, run_recorder, sim_script};
 use crate::{
     globals::globals,
     util::{function_at, get_from_memory, save_to_memory},
@@ -227,7 +227,7 @@ fn pin_input() -> Result<(), String> {
 }
 
 /// Convert a tile `(tx, ty)` center to `ZTMapView` screen coordinates `(sx, sy)` and world pos.
-fn tile_to_screen(mapview: u32, tx: i32, ty: i32) -> Result<((i32, i32), IVec3), String> {
+pub(super) fn tile_to_screen(mapview: u32, tx: i32, ty: i32) -> Result<((i32, i32), IVec3), String> {
     let world_mgr = globals().ztworldmgr();
     let map_x = world_mgr.map_x_size as i32;
     let map_y = world_mgr.map_y_size as i32;
@@ -254,23 +254,23 @@ fn tile_to_screen(mapview: u32, tx: i32, ty: i32) -> Result<((i32, i32), IVec3),
     Ok(((sx, sy), world))
 }
 
-fn create_entity_from_type(entity_type: u32) -> u32 {
+pub(super) fn create_entity_from_type(entity_type: u32) -> u32 {
     let vtable: u32 = get_from_memory(entity_type);
     let create: unsafe extern "thiscall" fn(*const u32, bool) -> u32 = unsafe { function_at(get_from_memory(vtable + 0x24)) };
     unsafe { create(entity_type as *const u32, false) }
 }
 
-fn world_entity_count() -> usize {
+pub(super) fn world_entity_count() -> usize {
     let world = globals().ztworldmgr();
     ((world.entity_array_end - world.entity_array_start) / 4) as usize
 }
 
-fn current_cash() -> f32 {
+pub(super) fn current_cash() -> f32 {
     let gm = globals().ztgamemgr_ptr() as u32;
     get_from_memory(gm + 0x0c)
 }
 
-fn temp_entity_valid(mapview: u32) -> bool {
+pub(super) fn temp_entity_valid(mapview: u32) -> bool {
     let list_head: u32 = get_from_memory(mapview + 0x36c);
     if list_head == 0 {
         return false;
@@ -517,7 +517,11 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
         pin_calendar()?;
     }
     let spike = std::env::var_os("OPENZT_SIM_SPIKE").is_some();
-    if spike {
+    let script = match std::env::var_os("OPENZT_SIM_SCRIPT") {
+        Some(path) => Some(sim_script::Script::load(Path::new(&path))?),
+        None => None,
+    };
+    if spike || script.is_some() {
         pin_input()?;
     }
     if let Some(call_graph) = std::env::var_os("OPENZT_SIM_RECORD") {
@@ -558,28 +562,48 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
     let io_error = |error: std::io::Error| error.to_string();
     let mut trace = fs::File::create(directory.join("trace.tsv")).map_err(io_error)?;
     let mut spike_log: Vec<String> = Vec::new();
-    for tick in 0..=ticks {
-        if tick > 0 {
-            if spike {
-                run_spike_action(tick, &mut spike_log)?;
-            }
-            VIRTUAL_MS.fetch_add(delta, Ordering::Relaxed);
-            if draws {
-                draw_trace::set_tick(Some(tick));
-            }
-            run_recorder::during(tick, || step(delta));
-            draw_trace::set_tick(None);
-        }
-        if tick % save_every != 0 && tick != ticks && !dumps.contains(&tick) {
-            continue;
-        }
-        let rng: u32 = get_from_memory(GAME_RNG);
-        let (bytes, records) = capture_save(dumps.contains(&tick))?;
-        writeln!(trace, "{tick}\t{rng:08x}\t{}\t{:016x}", bytes.len(), hash(&bytes)).map_err(io_error)?;
-        if dumps.contains(&tick) {
-            dump(directory, tick, &bytes, &records).map_err(io_error)?;
-        }
+    let mut action_log: Vec<sim_script::ActionRecord> = Vec::new();
+    if script.is_some() {
+        sim_script::enable_dialog_interception();
     }
+    let loop_result: Result<(), String> = (|| {
+        for tick in 0..=ticks {
+            if let Some(ref s) = script {
+                for action in s.actions_at(tick) {
+                    sim_script::execute_action(action, &mut action_log)?;
+                }
+            }
+            if tick > 0 {
+                if spike {
+                    run_spike_action(tick, &mut spike_log)?;
+                }
+                VIRTUAL_MS.fetch_add(delta, Ordering::Relaxed);
+                if draws {
+                    draw_trace::set_tick(Some(tick));
+                }
+                run_recorder::during(tick, || step(delta));
+                draw_trace::set_tick(None);
+                if script.is_some() {
+                    sim_script::check_unexpected_dialog()?;
+                }
+            }
+            if tick % save_every != 0 && tick != ticks && !dumps.contains(&tick) {
+                continue;
+            }
+            let rng: u32 = get_from_memory(GAME_RNG);
+            let (bytes, records) = capture_save(dumps.contains(&tick))?;
+            writeln!(trace, "{tick}\t{rng:08x}\t{}\t{:016x}", bytes.len(), hash(&bytes)).map_err(io_error)?;
+            if dumps.contains(&tick) {
+                dump(directory, tick, &bytes, &records).map_err(io_error)?;
+            }
+        }
+        Ok(())
+    })();
+    if script.is_some() {
+        sim_script::disable_dialog_interception();
+        let _ = sim_script::write_actions_tsv(directory, &action_log);
+    }
+    loop_result?;
     if spike {
         fs::write(directory.join("spike.tsv"), spike_log.join("\n") + "\n").map_err(io_error)?;
     }
