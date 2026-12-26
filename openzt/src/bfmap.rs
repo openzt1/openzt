@@ -112,13 +112,16 @@ const SORTER_RELEASE_ANIS: FunctionDef<unsafe extern "thiscall" fn(*const u32)> 
 /// `GLOBAL_Sorter` (`0x00639628`) as an RVA from the `zoo.exe` base.
 const GLOBAL_SORTER_RVA: u32 = 0x0023_9628;
 
-/// Node size of the two 44-byte `BFMap` red-black trees at `+0x3c` and `+0x4c`.
+/// Node size of the two `BFMap` terrain red-black trees at `+0x3c` and `+0x4c` (the same trees [`construct`] builds
+/// via `std_trees::construct_tree48`). Each node struct is 44 bytes (`0x2c`), which `PoolAlloc` rounds up to the
+/// 48-byte (`0x30`) size class (`DAT_00638014`), so `0x2c` and `0x30` share the same freelist.
 const TREE44_NODE_SIZE: u32 = 0x2c;
 
-/// `BFMap::BFMap` (`0x004625af`): zeroes the map fields, constructs the two 48-byte-node terrain trees (`+0x3c`,
-/// `+0x4c`), the two word lists (`+0x48`, `+0x64`), and the shadow set (`+0x68`), loads `Map/elevationCost`,
-/// `Map/terrainCost`, and `advanced/useTankShadows` from `zoo.ini`, and acquires `GLOBAL_Sorter`'s water animations
-/// (`Sorter::acquireAnis`, rendering). Returns `map`.
+/// `BFMap::BFMap` (`0x004625af`): zeroes the map fields, constructs the two terrain trees (`+0x3c`, `+0x4c`; the same
+/// 44-byte-node [`TREE44_NODE_SIZE`] trees [`destruct`] tears down — `std_trees::construct_tree48` allocates from the
+/// 48-byte pool freelist because `PoolAlloc` rounds 44 up to 48), the two word lists (`+0x48`, `+0x64`), and the
+/// shadow set (`+0x68`), loads `Map/elevationCost`, `Map/terrainCost`, and `advanced/useTankShadows` from `zoo.ini`,
+/// and acquires `GLOBAL_Sorter`'s water animations (`Sorter::acquireAnis`, rendering). Returns `map`.
 pub(crate) fn construct(map: u32) -> u32 {
     save_to_memory(map, [0u32; 3]);
     save_to_memory(map + 0x38, 0u32);

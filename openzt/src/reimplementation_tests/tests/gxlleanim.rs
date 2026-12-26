@@ -471,7 +471,7 @@ pub(crate) fn run_gxlleanim_uninitialized_copy_live_test(failure_log: &mut Optio
 /// `.hooked()` for both `flags = 0` (in-place) and `flags = 1` (heap-allocated via `operator new`).
 pub(crate) fn run_gxlleanim_deleting_dtor_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use openzt_detour::generated::{msvc_std_vector_deleter::VECTOR_DELETER, standalone::OPERATOR_NEW};
-    use crate::reimplementation_tests::harness::with_ports_off;
+    use crate::reimplementation_tests::{delete_recorder, harness::with_ports_off};
 
     let mut failures = Vec::new();
     let resource = Resource::new();
@@ -489,6 +489,7 @@ pub(crate) fn run_gxlleanim_deleting_dtor_live_test(failure_log: &mut Option<std
         for (capacity, frames) in [(0u32, 0u32), (4, 3), (40, 10)] {
             for is_held in [false, true] {
                 let label = format!("GXLLEAnim deleting dtor flags={flags} cap={capacity} held={is_held}");
+                let mut observed = Vec::new();
                 compare_poles(&mut failures, &label, |pole| {
                     let anim = if flags == 0 {
                         storage.as_mut_ptr() as u32
@@ -496,16 +497,46 @@ pub(crate) fn run_gxlleanim_deleting_dtor_live_test(failure_log: &mut Option<std
                         (unsafe { OPERATOR_NEW.original()(ANIM_SIZE) }) as u32
                     };
                     let buffer = build_anim(anim, capacity, frames, is_held.then_some(&resource));
-                    let ret = match pole {
+                    let captured = delete_recorder::capture(|| match pole {
                         Pole::Vanilla => with_ports_off(&["gxlleanim", "std_vectors"], || unsafe {
                             VECTOR_DELETER.vanilla()(anim as *const c_void, flags) as u32
                         }),
                         Pole::Port => gxlleanim::destruct_anim_deleting(anim, flags),
                         Pole::Hooked => unsafe { VECTOR_DELETER.hooked()(anim as *const c_void, flags) as u32 },
-                    };
+                    });
                     let words = if flags == 0 { Some(anim_words(anim, buffer)) } else { None };
-                    (ret == anim, words, resource.count(), is_freelist_head(buffer, capacity * 4))
+                    match captured {
+                        Some((ret, deleted)) => {
+                            let freed_self = deleted.contains(&anim);
+                            let deleted_tags: Vec<Option<u8>> = deleted
+                                .iter()
+                                .map(|&p| {
+                                    if p == anim {
+                                        Some(0)
+                                    } else if buffer != 0 && p == buffer {
+                                        Some(1)
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect();
+                            observed.push((pole, true, freed_self));
+                            Some((ret == anim, words, resource.count(), is_freelist_head(buffer, capacity * 4), deleted_tags))
+                        }
+                        None => {
+                            observed.push((pole, false, false));
+                            None
+                        }
+                    }
                 });
+                let expect_free = flags & 1 != 0;
+                for (pole, installed, freed_self) in observed {
+                    if !installed {
+                        failures.push(format!("{label} ({pole:?}): operator_delete recorder could not be installed"));
+                    } else if freed_self != expect_free {
+                        failures.push(format!("{label} ({pole:?}): expected freed_self={expect_free}, got {freed_self}"));
+                    }
+                }
             }
         }
     }

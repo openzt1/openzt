@@ -2219,16 +2219,33 @@ pub(crate) fn run_std_vectors_stage26_live_test(failure_log: &mut Option<std::fs
 
     // 3. vector<ZTBuildingType::SlotType>::free_buffer (0x005049b7)
     for cap in [0u32, 1, 3] {
+        let observed = std::cell::RefCell::new(Vec::new());
         compare_poles(&mut failures, &format!("free_slot_types cap={cap}"), WORD_SIZE, |pole| {
             let begin = allocate(cap * SLOT_TYPE_SIZE);
             let mut header = Header::new(begin, begin, begin + cap * SLOT_TYPE_SIZE);
-            match pole {
+            let captured = crate::reimplementation_tests::delete_recorder::capture(|| match pole {
                 Pole::Vanilla => unsafe { FREE_SLOT_TYPES.vanilla()(header.address() as *const u32) },
                 Pole::Port => std_vectors::free_buffer(header.address(), SLOT_TYPE_SIZE),
                 Pole::Hooked => unsafe { FREE_SLOT_TYPES.hooked()(header.address() as *const u32) },
-            }
-            vec![vec![u32::from(header.words()[0] == begin)]]
+            });
+            let (installed, freed_buf, delete_count) = match captured {
+                Some(((), deleted)) => (true, begin != 0 && deleted.contains(&begin), deleted.len() as u32),
+                None => (false, false, u32::MAX),
+            };
+            observed.borrow_mut().push((pole, installed, freed_buf, delete_count));
+            vec![vec![u32::from(header.words()[0] == begin), u32::from(installed), u32::from(freed_buf), delete_count]]
         });
+        let expect_free = cap > 0;
+        for (pole, installed, freed_buf, delete_count) in observed.into_inner() {
+            if !installed {
+                failures.push(format!("free_slot_types cap={cap} ({pole:?}): operator_delete recorder could not be installed"));
+            } else if freed_buf != expect_free || delete_count != u32::from(expect_free) {
+                failures.push(format!(
+                    "free_slot_types cap={cap} ({pole:?}): expected freed_buf={expect_free} count={}, got freed_buf={freed_buf} count={delete_count}",
+                    u32::from(expect_free)
+                ));
+            }
+        }
     }
 
     // 4. ZTBuildingType::SlotType scalar deleting destructor (0x005049f6)
@@ -2243,6 +2260,7 @@ pub(crate) fn run_std_vectors_stage26_live_test(failure_log: &mut Option<std::fs
     for flags in [0u8, 1u8] {
         for populated in [false, true] {
             let label = format!("slot_type_deleting_dtor flags={flags} populated={populated}");
+            let observed = std::cell::RefCell::new(Vec::new());
             compare_poles_sizes(&mut failures, &label, &child_sizes, |pole| {
                 let mut boxed = if flags == 0 { Some(Box::new([0u32; (SLOT_TYPE_SIZE / 4) as usize])) } else { None };
                 let addr = if let Some(b) = boxed.as_mut() {
@@ -2255,17 +2273,32 @@ pub(crate) fn run_std_vectors_stage26_live_test(failure_log: &mut Option<std::fs
                 if populated {
                     write_slot_type(addr, 42, 2, 3, 1, [1, 2, 0, 3]);
                 }
-                let ret = match pole {
-                    Pole::Vanilla => unsafe { SLOT_TYPE_DELETING_DESTROY.vanilla()(addr as *const u32, flags) },
+                let captured = crate::reimplementation_tests::delete_recorder::capture(|| match pole {
+                    Pole::Vanilla => with_ports_off(&["std_vectors"], || unsafe {
+                        SLOT_TYPE_DELETING_DESTROY.vanilla()(addr as *const u32, flags)
+                    }),
                     Pole::Port => std_vectors::slot_type_deleting_destroy(addr, flags),
                     Pole::Hooked => unsafe { SLOT_TYPE_DELETING_DESTROY.hooked()(addr as *const u32, flags) },
+                });
+                let (ret, installed, freed_self, delete_count) = match captured {
+                    Some((ret, deleted)) => (ret, true, deleted.contains(&addr), deleted.len() as u32),
+                    None => (0, false, false, u32::MAX),
                 };
-                let mut log = vec![vec![u32::from(ret == addr)]];
+                observed.borrow_mut().push((pole, installed, freed_self, delete_count));
+                let mut log = vec![vec![u32::from(ret == addr), u32::from(installed), u32::from(freed_self), delete_count]];
                 for &s in &child_sizes {
                     log.push(Allocator::dump(s));
                 }
                 log
             });
+            let expect_free = flags & 1 != 0;
+            for (pole, installed, freed_self, delete_count) in observed.into_inner() {
+                if !installed {
+                    failures.push(format!("{label} ({pole:?}): operator_delete recorder could not be installed"));
+                } else if freed_self != expect_free {
+                    failures.push(format!("{label} ({pole:?}): expected freed_self={expect_free}, got {freed_self} (deletes={delete_count})"));
+                }
+            }
         }
     }
 

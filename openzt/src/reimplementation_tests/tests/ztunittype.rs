@@ -1317,15 +1317,34 @@ pub(crate) fn run_ztunittype_create_entity_live_test(failure_log: &mut Option<st
 
 /// `ZTUNITTYPE_TANK_ANIM_SYMBOLS_LIVE`: the six lazy tank animation symbol getters (`getSurfSwimAnimSymbol`,
 /// `getSubIdleAnimSymbol`, `getSurfIdleAnimSymbol`, `getSubSwimAnimSymbol`, `getDiveAnimSymbol`, `getRiseAnimSymbol`),
-/// comparing `.vanilla()`, the port and `.hooked()` on address, text and guard bit.
+/// clearing the guard bit before each pole so `.vanilla()`, the port and `.hooked()` each build their own string,
+/// comparing address, text, guard bit, and the `atexit` destructor (intercepted so the test does not register duplicate
+/// destructors) and restoring the guard and string words afterwards.
 pub(crate) fn run_ztunittype_tank_anim_symbols_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::sync::{Mutex, OnceLock};
+
+    use retour::GenericDetour;
+
+    use crate::reimplementation_tests::harness::with_ports_off;
+    use crate::zthelicopter::ATEXIT;
     use crate::ztunittype::{
         get_dive_anim_symbol, get_rise_anim_symbol, get_sub_idle_anim_symbol, get_sub_swim_anim_symbol, get_surf_idle_anim_symbol, get_surf_swim_anim_symbol, DIVE_SYMBOL,
         RISE_SYMBOL, SUB_IDLE_SYMBOL, SUB_SWIM_SYMBOL, SURF_IDLE_SYMBOL, SURF_SWIM_SYMBOL,
     };
 
+    type AtexitFn = unsafe extern "cdecl" fn(u32) -> i32;
+    static ATEXIT_CALLS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    static ATEXIT_DETOUR: OnceLock<GenericDetour<AtexitFn>> = OnceLock::new();
+    unsafe extern "cdecl" fn record_atexit(destructor: u32) -> i32 {
+        ATEXIT_CALLS.lock().unwrap().push(destructor);
+        0
+    }
+
     let test_name = "ZTUNITTYPE_TANK_ANIM_SYMBOLS_LIVE";
     let mut failures: Vec<String> = Vec::new();
+    let atexit_detour = ATEXIT_DETOUR.get_or_init(|| unsafe {
+        GenericDetour::new(ATEXIT.vanilla(), record_atexit as AtexitFn).expect("detour atexit")
+    });
     let base = get_module_base("zoo.exe") as u32;
     let cases: [(&str, crate::zthelicopter::LazySymbol, fn() -> u32, openzt_detour::FunctionDef<unsafe extern "stdcall" fn() -> *const u32>); 6] = [
         ("surf_swim", SURF_SWIM_SYMBOL, get_surf_swim_anim_symbol, GET_SURF_SWIM_ANIM_SYMBOL),
@@ -1335,25 +1354,50 @@ pub(crate) fn run_ztunittype_tank_anim_symbols_live_test(failure_log: &mut Optio
         ("dive", DIVE_SYMBOL, get_dive_anim_symbol, GET_DIVE_ANIM_SYMBOL),
         ("rise", RISE_SYMBOL, get_rise_anim_symbol, GET_RISE_ANIM_SYMBOL),
     ];
-    let mut built = 0u32;
     for (name, symbol, port_fn, def) in cases {
-        built += u32::from(get_from_memory::<u8>(base + symbol.guard_rva) & 1 == 0);
-        let port = port_fn();
-        let real = unsafe { def.vanilla()() } as u32;
-        let hooked = unsafe { def.hooked()() } as u32;
-        let expected_addr = base + symbol.string_rva;
-        let text = crate::vanilla_string::c_string_bytes(base + symbol.text_rva);
-        let (begin, end): (u32, u32) = (get_from_memory(port), get_from_memory(port + 4));
-        let held: Vec<u8> = (begin..end).map(get_from_memory::<u8>).collect();
-        let guard_set = get_from_memory::<u8>(base + symbol.guard_rva) & 1 != 0;
-        if port != expected_addr || port != real || port != hooked || held != text || text.is_empty() || get_from_memory::<u8>(end) != 0 || !guard_set {
-            fail(
-                &mut failures,
-                format!("{name}: port={port:#x} real={real:#x} hooked={hooked:#x} expected={expected_addr:#x} guard={guard_set} held={held:?} text={text:?}"),
-            );
+        let guard_addr = base + symbol.guard_rva;
+        let string_addr = base + symbol.string_rva;
+        let orig_guard: u8 = get_from_memory(guard_addr);
+        let orig_words: [u32; 3] = get_from_memory(string_addr);
+
+        let run_pole = |pole: u8| -> (u32, bool, Vec<u8>, bool, Vec<u32>) {
+            save_to_memory(guard_addr, orig_guard & !1u8);
+            save_to_memory(string_addr, [0u32; 3]);
+            ATEXIT_CALLS.lock().unwrap().clear();
+            let addr = match pole {
+                0 => with_ports_off(&["std_containers"], || unsafe { def.vanilla()() } as u32),
+                1 => port_fn(),
+                _ => unsafe { def.hooked()() as u32 },
+            };
+            let (begin, end): (u32, u32) = (get_from_memory(addr), get_from_memory(addr + 4));
+            let held: Vec<u8> = if begin != 0 && end >= begin { (begin..end).map(get_from_memory::<u8>).collect() } else { Vec::new() };
+            let nul = end != 0 && get_from_memory::<u8>(end) == 0;
+            let guard_set = get_from_memory::<u8>(guard_addr) & 1 != 0;
+            let dtors = std::mem::take(&mut *ATEXIT_CALLS.lock().unwrap());
+            crate::vanilla_string::free_buffer(string_addr);
+            (addr, guard_set, held, nul, dtors)
+        };
+
+        unsafe { atexit_detour.enable().expect("enable atexit recorder") };
+        let real = run_pole(0);
+        let port = run_pole(1);
+        let hooked = run_pole(2);
+        unsafe { atexit_detour.disable().expect("disable atexit recorder") };
+
+        save_to_memory(guard_addr, orig_guard);
+        save_to_memory(string_addr, orig_words);
+
+        if real.0 != string_addr || !real.1 || real.2.is_empty() || !real.3 || real.4.len() != 1 {
+            fail(&mut failures, format!("{name}: unexpected vanilla build: {real:x?} (expected addr {string_addr:#x})"));
+        }
+        if port != real {
+            fail(&mut failures, format!("{name}: port {port:x?} != vanilla {real:x?}"));
+        }
+        if hooked != real {
+            fail(&mut failures, format!("{name}: hooked {hooked:x?} != vanilla {real:x?}"));
         }
     }
-    write_battery_marker(failure_log, &format!("{test_name} coverage: symbols=6 built_by_port={built}"));
+    write_battery_marker(failure_log, &format!("{test_name} coverage: symbols=6"));
     finish_test(test_name, failures, failure_log)
 }
 

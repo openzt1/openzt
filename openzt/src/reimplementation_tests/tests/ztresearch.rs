@@ -2140,6 +2140,9 @@ pub(crate) fn run_ztresearchmgr_load_branches_live_test(failure_log: &mut Option
     if van_branches.is_empty() {
         failures.push("vanilla loaded 0 branches from game manifests".to_string());
     }
+    if van_completed.1.is_empty() {
+        failures.push("vanilla added 0 completed research programs during loadBranches".to_string());
+    }
     if rust_oks != van_oks {
         failures.push(format!("load ok mismatch: rust={rust_oks:?} vs vanilla={van_oks:?}"));
     }

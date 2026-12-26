@@ -1936,7 +1936,7 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
         let saved_cheat_map: [u32; 2] = get_from_memory(cheat_map_addr);
         let saved_rust_table = live_support::dump_cheat_table();
 
-        let scratch_head: [u32; 4];
+        let mut scratch_head = [0u32; 4];
         let mut scratch_node = [0u32; 0x54 / 4];
         let mut scratch_progs = [0i32; 1];
         let _scratch_strings: Option<(VanillaString, VanillaString, VanillaString)>;
@@ -1951,10 +1951,7 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
             let s_type = VanillaString::from_bytes(&type_bytes);
             let s_sub = VanillaString::from_bytes(&sub_bytes);
 
-            // Head: color=0 (red sentinel), parent=node, left=node, right=node.
-            let node_ptr = scratch_node.as_mut_ptr() as u32;
-            scratch_head = [0, node_ptr, node_ptr, node_ptr];
-            let head_ptr = scratch_head.as_ptr() as u32;
+            let head_ptr = scratch_head.as_mut_ptr() as u32;
             // Node: color=1 (black), parent=head, left=0, right=0.
             scratch_node[0] = 1;
             scratch_node[1] = head_ptr;
@@ -1976,7 +1973,9 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
             scratch_node[0x48 / 4] = p_end;
             scratch_node[0x4c / 4] = p_end;
             scratch_node[0x50 / 4] = 1u32;
-            let _ = scratch_node.as_ptr();
+            // Head: color=0 (red sentinel), parent=node, left=node, right=node.
+            let node_ptr = scratch_node.as_ptr() as u32;
+            save_to_memory(head_ptr, [0u32, node_ptr, node_ptr, node_ptr]);
 
             save_to_memory(cheat_map_addr, [head_ptr, 1u32]);
             let mut rust_table = std::collections::BTreeMap::new();
@@ -2173,15 +2172,49 @@ pub(crate) fn run_ztcheat_init_live_test(failure_log: &mut Option<std::fs::File>
              color0 = 0\n\
              color1 = 0\n\
              color2 = 0\n\
-             oneTimeBonus = 2\n",
+             oneTimeBonus = 2\n\
+             \n\
+             [Delta]\n\
+             type = guest\n",
         );
 
         with_all_ports_off(&["resource_manager"], || unsafe { ZTCHEAT_INIT.vanilla()() });
-        let van_synth = read_vanilla_map();
+        let mut van_synth = read_vanilla_map();
         ztcheat::init_cheat_table();
-        let port_synth = live_support::dump_cheat_table();
+        let mut port_synth = live_support::dump_cheat_table();
         unsafe { ZTCHEAT_INIT.hooked()() };
-        let hooked_synth = live_support::dump_cheat_table();
+        let mut hooked_synth = live_support::dump_cheat_table();
+
+        // Delta omits `bonuscash` and `color0`..`color2`: vanilla's ctor (`0x00607c5e`) leaves those four
+        // fields uninitialized, whereas the port defaults them to zero. Compare Delta separately without
+        // comparing vanilla's uninitialized fields.
+        match (
+            van_synth.remove(b"Delta".as_slice()),
+            port_synth.remove(b"Delta".as_slice()),
+            hooked_synth.remove(b"Delta".as_slice()),
+        ) {
+            (Some(vd), Some(pd), Some(hd)) => {
+                if pd != hd {
+                    failures.push(format!("synthetic Delta: port={pd:?} != hooked={hd:?}"));
+                }
+                if pd.bonus_cash != 0 || pd.color0 != 0 || pd.color1 != 0 || pd.color2 != 0 {
+                    failures.push(format!("synthetic Delta: port should zero omitted cash/color fields: {pd:?}"));
+                }
+                if (pd.type_name, pd.sub_type_name, pd.add_research, pd.one_time_bonus)
+                    != (vd.type_name, vd.sub_type_name, vd.add_research, vd.one_time_bonus)
+                {
+                    failures.push("synthetic Delta: initialized fields differ from vanilla".to_string());
+                }
+            }
+            (vd, pd, hd) => {
+                failures.push(format!(
+                    "synthetic Delta missing: van={} port={} hooked={}",
+                    vd.is_some(),
+                    pd.is_some(),
+                    hd.is_some()
+                ));
+            }
+        }
 
         if !van_synth.contains_key(b"Alpha".as_slice())
             || !van_synth.contains_key(b"Beta".as_slice())

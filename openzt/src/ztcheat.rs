@@ -53,6 +53,9 @@ pub(crate) const NAME_SET_RVA: u32 = 0x0064_1860 - 0x40_0000;
 pub(crate) const CHEAT_NAME_MAP_RVA: u32 = 0x0063_9040 - 0x40_0000;
 
 /// One block loaded by `ZTCheat::init` (`0x00514554`) from a `skeepr` `.cfg` resource.
+///
+/// Vanilla's entry constructor (`0x00607c5e`) leaves `bonus_cash` and `color0`–`color2` uninitialized until a `.cfg`
+/// key sets them; the port defaults them to `0`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CheatNameEntry {
     pub(crate) type_name: Vec<u8>,

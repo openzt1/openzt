@@ -399,8 +399,7 @@ pub fn register_lua_commands() {
     );
 }
 
-/// Detours `ZTResearchBranch::pickRandomProgram`/`loadBranch`, `ZTResearchCategory::loadCategory`,
-/// `ZTResearchMgr::getProgram`, and `ZTResearchProgram::loadProgram` for their vanilla callers.
+/// Detours `ZTResearchBranch::pickRandomProgram` and `ZTResearchMgr::getProgram` for their vanilla callers.
 pub(crate) mod research_branch_detours {
     use openzt_detour::generated::{ztresearchbranch::PICK_RANDOM_PROGRAM, ztresearchmgr::GET_PROGRAM};
     use openzt_detour_macro::detour_mod;

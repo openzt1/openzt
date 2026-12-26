@@ -398,13 +398,18 @@ pub(crate) fn run_ztguest_create_name_live_test(failure_log: &mut Option<std::fs
     {
         use openzt_detour::generated::bfapp::LOAD_STRING;
         use retour::GenericDetour;
-        use std::sync::OnceLock;
+        use std::sync::{
+            atomic::{AtomicU32, Ordering},
+            OnceLock,
+        };
 
         type LoadStringFn = unsafe extern "thiscall" fn(*const u32, *const u32, *const u8) -> u32;
         static EMPTY_2523_DETOUR: OnceLock<GenericDetour<LoadStringFn>> = OnceLock::new();
+        static EMPTY_2523_HITS: AtomicU32 = AtomicU32::new(0);
 
         unsafe extern "thiscall" fn empty_2523_stub(this: *const u32, id: *const u32, buf: *const u8) -> u32 {
             if id as u32 == 0x2523 {
+                EMPTY_2523_HITS.fetch_add(1, Ordering::SeqCst);
                 save_to_memory(buf as u32, 0u8);
                 return 0;
             }
@@ -420,14 +425,25 @@ pub(crate) fn run_ztguest_create_name_live_test(failure_log: &mut Option<std::fs
         let g_hook = live_support::build_standalone_guest(guest_type);
 
         unsafe { detour.enable().expect("enable LOAD_STRING stub") };
+        EMPTY_2523_HITS.store(0, Ordering::SeqCst);
         crate::detour_toggles::with_disabled(
             |m, _| m.contains("std_containers") || m.contains("ztguest") || m.contains("bfentity"),
             || unsafe { CREATE_NAME.vanilla()(g_real.0 as *const u32) },
         );
+        let hits_real = EMPTY_2523_HITS.load(Ordering::SeqCst);
+
+        EMPTY_2523_HITS.store(0, Ordering::SeqCst);
         crate::ztguest::virtuals::create_name(g_port.0);
+        let hits_port = EMPTY_2523_HITS.load(Ordering::SeqCst);
+
+        EMPTY_2523_HITS.store(0, Ordering::SeqCst);
         unsafe { CREATE_NAME.hooked()(g_hook.0 as *const u32) };
+        let hits_hook = EMPTY_2523_HITS.load(Ordering::SeqCst);
         unsafe { detour.disable().expect("disable LOAD_STRING stub") };
 
+        if hits_real == 0 || hits_port == 0 || hits_hook == 0 || hits_real != hits_port || hits_real != hits_hook {
+            failures.push(format!("empty_2523 fallback: stub hits real={hits_real} port={hits_port} hooked={hits_hook}"));
+        }
         let (n_real, n_port, n_hook) = (read_name(g_real), read_name(g_port), read_name(g_hook));
         if n_real != n_port || n_real != n_hook || n_real.is_empty() {
             failures.push(format!("empty_2523 fallback: real={n_real:?} port={n_port:?} hooked={n_hook:?}"));
