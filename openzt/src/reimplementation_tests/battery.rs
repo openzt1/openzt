@@ -59,7 +59,6 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTMARKETING_INCREASE_FUNDING", run: tests::ztmarketing::run_marketing_increase_funding_test },
             RegisteredTest { name: "ZTMARKETING_DECREASE_FUNDING", run: tests::ztmarketing::run_marketing_decrease_funding_test },
             RegisteredTest { name: "ZTMARKETING_SET_FUNDING_LEVEL", run: tests::ztmarketing::run_marketing_set_funding_level_test },
-            RegisteredTest { name: "ZTMARKETING_ITEM_METHODS_LIVE", run: tests::ztmarketing::run_marketing_item_methods_live_test },
             RegisteredTest { name: "ZTMARKETINGMGR_UPDATE", run: tests::ztmarketing::run_marketingmgr_update_test },
             RegisteredTest { name: "ZTMARKETINGMGR_SAVE", run: tests::ztmarketing::run_marketingmgr_save_test },
             RegisteredTest { name: "ZTMARKETINGMGR_LOAD", run: tests::ztmarketing::run_marketingmgr_load_test },
@@ -99,9 +98,6 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTRESEARCHMGR_RUST_ALLOCATION_LIFECYCLE", run: tests::ztresearch::run_ztresearchmgr_rust_allocation_lifecycle_test },
             RegisteredTest { name: "ZTRESEARCHMGR_FORCE_RESEARCH", run: tests::ztresearch::run_ztresearchmgr_force_research_test },
             RegisteredTest { name: "ZTRESEARCHMGR_LOOKUPS", run: tests::ztresearch::run_ztresearchmgr_lookups_test },
-            RegisteredTest { name: "ZTRESEARCHPROGRAM_LOAD_PROGRAM_LIVE", run: tests::ztresearch::run_ztresearchprogram_load_program_live_test },
-            RegisteredTest { name: "ZTRESEARCHCATEGORY_LOAD_CATEGORY_LIVE", run: tests::ztresearch::run_ztresearchcategory_load_category_live_test },
-            RegisteredTest { name: "ZTRESEARCHBRANCH_LOAD_BRANCH_LIVE", run: tests::ztresearch::run_ztresearchbranch_load_branch_live_test },
             RegisteredTest { name: "ZTRESEARCHMGR_SET_EFFECT_DISCOUNT", run: tests::ztresearch::run_ztresearchmgr_set_effect_discount_test },
         ]
     }
@@ -371,6 +367,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTCHEAT_SAVE_LOAD", run: tests::ztcheat::run_ztcheat_save_load_test },
             RegisteredTest { name: "ZTCHEAT_ENTITY_REMOVED", run: tests::ztcheat::run_ztcheat_entity_removed_test },
             RegisteredTest { name: "ZTCHEAT_CLEAR_LIVE", run: tests::ztcheat::run_ztcheat_clear_live_test },
+            RegisteredTest { name: "ZTCHEAT_INIT_LIVE", run: tests::ztcheat::run_ztcheat_init_live_test },
             RegisteredTest { name: "GAME_QUERIES_DETOURS_ENABLED", run: tests::game_queries::run_game_queries_detours_enabled_test },
             RegisteredTest { name: "GAME_QUERIES_FIXTURE", run: tests::game_queries::run_game_queries_fixture_test },
             RegisteredTest { name: "BFBSCALL_FIXTURE", run: tests::constructors_loaders::run_bfbscall_fixture_test },
@@ -1358,10 +1355,8 @@ pub(super) mod detour_zoo_main {
             },
             RegisteredTest { name: "ZTHABITAT_CREATE_NAME_MATCHES_REAL_LIVE", run: tests::zthabitat_lifecycle::run_habitat_create_name_matches_real_live_test },
             RegisteredTest { name: "ZTHABITAT_CONSTRUCTOR_MATCHES_REAL_LIVE", run: tests::zthabitat_lifecycle::run_habitat_constructor_matches_real_live_test },
-            RegisteredTest { name: "RECORD_LIFECYCLE_DETOURS_ENABLED", run: tests::record_lifecycle::run_record_lifecycle_detours_enabled_test },
             RegisteredTest { name: "ZTITEM_CONSTRUCTOR", run: tests::record_lifecycle::run_ztitem_constructor_test },
             RegisteredTest { name: "ZTOBSERVABLEAREA_LIFECYCLE", run: tests::record_lifecycle::run_ztobservablearea_lifecycle_test },
-            RegisteredTest { name: "ZTRESEARCH_CONSTRUCTORS", run: tests::record_lifecycle::run_ztresearch_constructors_test },
             RegisteredTest { name: "ZTSHOWSCRIPT_DESTRUCTOR", run: tests::record_lifecycle::run_ztshowscript_destructor_test },
             RegisteredTest { name: "ZTHABITAT_DELETING_DESTRUCTORS", run: tests::record_lifecycle::run_zthabitat_deleting_destructors_test },
             RegisteredTest { name: "MANAGER_LIFECYCLE_DETOURS_ENABLED", run: tests::manager_lifecycle::run_manager_lifecycle_detours_enabled_test },
@@ -1618,6 +1613,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSHOW_PENDING_SCRIPT_TREE_REAL_ZOO_INTEGRITY_LIVE", run: tests::ztshow::run_ztshow_pending_script_tree_real_zoo_integrity_live_test },
             RegisteredTest { name: "ZTSHOWINFO_REAL_SAVE_LOAD_BYTE_COUNT_LIVE", run: tests::ztshow::run_ztshowinfo_real_save_load_byte_count_live_test },
             RegisteredTest { name: "ZTRESEARCHMGR_REAL_ZOO_SAVE_ROUNDTRIP_LIVE", run: tests::ztresearch::run_ztresearchmgr_real_zoo_save_roundtrip_live_test },
+            RegisteredTest { name: "ZTRESEARCHMGR_LOAD_BRANCHES_LIVE", run: tests::ztresearch::run_ztresearchmgr_load_branches_live_test },
             RegisteredTest { name: "ZTRESEARCHMGR_LOAD_BRANCHES_PARSE_FAILURE", run: tests::ztresearch::run_ztresearchmgr_load_branches_parse_failure_test },
             // Order-independent: none of these three mutates real vanilla memory (marketing's real
             // singleton round-trips its own reimplemented state; award/thought read real vanilla memory

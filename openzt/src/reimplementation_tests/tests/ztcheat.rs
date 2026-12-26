@@ -1928,56 +1928,33 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
         failures.push("renameEntity animal Comet: missing ZTAnimalType 0x14b4 in live zoo".into());
     }
 
-    // 7. DAT_00639040 cheat-name table lookup: use a real entry if present, otherwise install a 1-node scratch
-    //    RB-tree for the duration of the test (stock Complete Collection has no skeepr .cfg entries), and test
-    //    loading-flag skip, match + donation + colours + research + NAME_SET insert, and one-time duplicate skip.
+    // 7. Cheat-name table lookup: install a matching entry on BOTH sides (vanilla's DAT_00639040 RB-tree
+    //    and Rust's CHEAT_NAME_TABLE) for the duration of the test, and test loading-flag skip, match +
+    //    donation + colours + research + NAME_SET insert, and one-time duplicate skip across all three poles.
     {
         let cheat_map_addr = base() + live_support::CHEAT_NAME_MAP_RVA;
         let saved_cheat_map: [u32; 2] = get_from_memory(cheat_map_addr);
-        let map_head = saved_cheat_map[0];
+        let saved_rust_table = live_support::dump_cheat_table();
 
-        let real_candidate = if map_head != 0 {
-            walk_nodes(map_head).find_map(|node| {
-                let req_type = object_bytes(node + 0x1c);
-                let req_sub = object_bytes(node + 0x28);
-                let ty = if req_type.is_empty() {
-                    male_guest_type
-                } else {
-                    types
-                        .types
-                        .iter()
-                        .map(|&(_, addr, _)| addr)
-                        .find(|&addr| object_bytes(addr + 0x98) == req_type && object_bytes(addr + 0xa4) == req_sub)
-                }?;
-                Some((object_bytes(node + 0x10), ty))
-            })
-        } else {
-            None
-        };
-
-        let mut scratch_head = [0u32; 4];
+        let scratch_head: [u32; 4];
         let mut scratch_node = [0u32; 0x54 / 4];
         let mut scratch_progs = [0i32; 1];
         let _scratch_strings: Option<(VanillaString, VanillaString, VanillaString)>;
 
-        let chosen = if let Some(pair) = real_candidate {
-            _scratch_strings = None;
-            Some(pair)
-        } else if let Some(ty) = male_guest_type {
+        let chosen = if let Some(ty) = male_guest_type {
             let programs = program_addresses();
             let first_prog_id = programs.first().map(|&p| get_from_memory::<i32>(p + 0x30)).unwrap_or(0);
             scratch_progs[0] = first_prog_id;
+            let type_bytes = object_bytes(ty + 0x98);
+            let sub_bytes = object_bytes(ty + 0xa4);
             let s_name = VanillaString::from_bytes(b"TestSecretCheat");
-            let s_type = VanillaString::from_bytes(&object_bytes(ty + 0x98));
-            let s_sub = VanillaString::from_bytes(&object_bytes(ty + 0xa4));
+            let s_type = VanillaString::from_bytes(&type_bytes);
+            let s_sub = VanillaString::from_bytes(&sub_bytes);
 
-            let head_ptr = scratch_head.as_mut_ptr() as u32;
-            let node_ptr = scratch_node.as_mut_ptr() as u32;
             // Head: color=0 (red sentinel), parent=node, left=node, right=node.
-            scratch_head[0] = 0;
-            scratch_head[1] = node_ptr;
-            scratch_head[2] = node_ptr;
-            scratch_head[3] = node_ptr;
+            let node_ptr = scratch_node.as_mut_ptr() as u32;
+            scratch_head = [0, node_ptr, node_ptr, node_ptr];
+            let head_ptr = scratch_head.as_ptr() as u32;
             // Node: color=1 (black), parent=head, left=0, right=0.
             scratch_node[0] = 1;
             scratch_node[1] = head_ptr;
@@ -1999,8 +1976,24 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
             scratch_node[0x48 / 4] = p_end;
             scratch_node[0x4c / 4] = p_end;
             scratch_node[0x50 / 4] = 1u32;
+            let _ = scratch_node.as_ptr();
 
             save_to_memory(cheat_map_addr, [head_ptr, 1u32]);
+            let mut rust_table = std::collections::BTreeMap::new();
+            rust_table.insert(
+                b"TestSecretCheat".to_vec(),
+                live_support::CheatNameEntry {
+                    type_name: type_bytes,
+                    sub_type_name: sub_bytes,
+                    bonus_cash: 250,
+                    color0: 4,
+                    color1: 7,
+                    color2: 9,
+                    add_research: if first_prog_id != 0 { vec![first_prog_id] } else { Vec::new() },
+                    one_time_bonus: true,
+                },
+            );
+            live_support::replace_cheat_table(rust_table);
             _scratch_strings = Some((s_name, s_type, s_sub));
             Some((b"TestSecretCheat".to_vec(), ty))
         } else {
@@ -2070,6 +2063,7 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
             failures.push("renameEntity cheat map: missing male ZTGuestType for scratch cheat map entry".into());
         }
         save_to_memory(cheat_map_addr, saved_cheat_map);
+        live_support::replace_cheat_table(saved_rust_table);
     }
 
     for (&rva, &val) in flag_rvas.iter().zip(&saved_flags) {
@@ -2080,5 +2074,157 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
     if coverage == 0 {
         failures.push("vacuous run: no renameEntity case had an observable effect".into());
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// ZTCHEAT_INIT_LIVE: compares `ZTCheat::init` (`0x00514554`) across `.vanilla()`, `ztcheat::init_cheat_table`,
+/// and `.hooked()` on both the stock game's resources and synthetic multi-file `skeepr` `.cfg` resources
+/// (covering create, update across files, `addresearch` append, `oneTimeBonus` default/0/1/2, and clearing).
+pub(crate) fn run_ztcheat_init_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::collections::BTreeMap;
+
+    use openzt_detour::generated::ztcheat::INIT as ZTCHEAT_INIT;
+
+    use crate::reimplementation_tests::{harness::with_all_ports_off, synthetic_config::SyntheticConfig};
+
+    let test_name = "ZTCHEAT_INIT_LIVE";
+    let cheat_map_addr = base() + live_support::CHEAT_NAME_MAP_RVA;
+
+    let read_vanilla_map = || -> BTreeMap<Vec<u8>, live_support::CheatNameEntry> {
+        let head: u32 = get_from_memory(cheat_map_addr);
+        let mut out = BTreeMap::new();
+        if head == 0 {
+            return out;
+        }
+        for node in walk_nodes(head) {
+            let key = object_bytes(node + 0x10);
+            let mut add_research = Vec::new();
+            let mut cursor: u32 = get_from_memory(node + 0x44);
+            let end: u32 = get_from_memory(node + 0x48);
+            while cursor != end {
+                add_research.push(get_from_memory::<i32>(cursor));
+                cursor = cursor.wrapping_add(4);
+            }
+            out.insert(
+                key,
+                live_support::CheatNameEntry {
+                    type_name: object_bytes(node + 0x1c),
+                    sub_type_name: object_bytes(node + 0x28),
+                    bonus_cash: get_from_memory(node + 0x34),
+                    color0: get_from_memory(node + 0x38),
+                    color1: get_from_memory(node + 0x3c),
+                    color2: get_from_memory(node + 0x40),
+                    add_research,
+                    one_time_bonus: get_from_memory::<u8>(node + 0x50) != 0,
+                },
+            );
+        }
+        out
+    };
+
+    let mut failures = Vec::new();
+
+    // 1. Stock game resources (with all ports off on the vanilla pole).
+    with_all_ports_off(&[], || unsafe { ZTCHEAT_INIT.vanilla()() });
+    let van_stock = read_vanilla_map();
+    ztcheat::init_cheat_table();
+    let port_stock = live_support::dump_cheat_table();
+    unsafe { ZTCHEAT_INIT.hooked()() };
+    let hooked_stock = live_support::dump_cheat_table();
+    if port_stock != van_stock {
+        failures.push(format!("stock: port={port_stock:?} != vanilla={van_stock:?}"));
+    }
+    if hooked_stock != van_stock {
+        failures.push(format!("stock: hooked={hooked_stock:?} != vanilla={van_stock:?}"));
+    }
+
+    // 2. Multi-file synthetic `skeepr` `.cfg` resources.
+    {
+        let _cfg_a = SyntheticConfig::at_path(
+            "skeepr_stage30_a.cfg",
+            "[Alpha]\n\
+             type = guest\n\
+             subtype = m\n\
+             addresearch = 101\n\
+             addresearch = 102\n\
+             bonuscash = 500\n\
+             color0 = 1\n\
+             color1 = 2\n\
+             color2 = 3\n\
+             oneTimeBonus = 0\n\
+             \n\
+             [Beta]\n\
+             type = keeper\n\
+             bonuscash = 100\n\
+             color0 = 4\n\
+             color1 = 5\n\
+             color2 = 6\n",
+        );
+        let _cfg_b = SyntheticConfig::at_path(
+            "skeepr_stage30_b.cfg",
+            "[Alpha]\n\
+             subtype = f\n\
+             addresearch = 203\n\
+             bonuscash = 750\n\
+             oneTimeBonus = 1\n\
+             \n\
+             [Gamma]\n\
+             bonuscash = 0\n\
+             color0 = 0\n\
+             color1 = 0\n\
+             color2 = 0\n\
+             oneTimeBonus = 2\n",
+        );
+
+        with_all_ports_off(&["resource_manager"], || unsafe { ZTCHEAT_INIT.vanilla()() });
+        let van_synth = read_vanilla_map();
+        ztcheat::init_cheat_table();
+        let port_synth = live_support::dump_cheat_table();
+        unsafe { ZTCHEAT_INIT.hooked()() };
+        let hooked_synth = live_support::dump_cheat_table();
+
+        if !van_synth.contains_key(b"Alpha".as_slice())
+            || !van_synth.contains_key(b"Beta".as_slice())
+            || !van_synth.contains_key(b"Gamma".as_slice())
+        {
+            failures.push(format!("synthetic: vanilla missed expected entries: {van_synth:?}"));
+        }
+        if port_synth != van_synth {
+            failures.push(format!("synthetic: port={port_synth:?} != vanilla={van_synth:?}"));
+        }
+        if hooked_synth != van_synth {
+            failures.push(format!("synthetic: hooked={hooked_synth:?} != vanilla={van_synth:?}"));
+        }
+        if let Some(alpha) = port_synth.get(b"Alpha".as_slice()) {
+            if alpha.type_name != b"guest"
+                || alpha.sub_type_name != b"f"
+                || alpha.add_research != [101, 102, 203]
+                || alpha.bonus_cash != 750
+                || !alpha.one_time_bonus
+            {
+                failures.push(format!("synthetic: unexpected merged Alpha entry: {alpha:?}"));
+            }
+        }
+        if let Some(beta) = port_synth.get(b"Beta".as_slice()) {
+            if !beta.one_time_bonus {
+                failures.push(format!("synthetic: Beta oneTimeBonus should default to true: {beta:?}"));
+            }
+        }
+        if let Some(gamma) = port_synth.get(b"Gamma".as_slice()) {
+            if gamma.one_time_bonus {
+                failures.push(format!("synthetic: Gamma oneTimeBonus=2 should be false: {gamma:?}"));
+            }
+        }
+    }
+
+    // 3. After dropping synthetics, re-init clears previous entries on both sides.
+    with_all_ports_off(&[], || unsafe { ZTCHEAT_INIT.vanilla()() });
+    let van_cleared = read_vanilla_map();
+    ztcheat::init_cheat_table();
+    let port_cleared = live_support::dump_cheat_table();
+    if port_cleared != van_cleared || port_cleared.contains_key(b"Alpha".as_slice()) {
+        failures.push(format!("clear: port={port_cleared:?} van={van_cleared:?}"));
+    }
+
     finish_test(test_name, failures, failure_log)
 }

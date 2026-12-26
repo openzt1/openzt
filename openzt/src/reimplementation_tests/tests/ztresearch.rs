@@ -1802,42 +1802,86 @@ pub(crate) fn run_ztresearchmgr_load_branches_parse_failure_test(failure_log: &m
     crate::reimplementation_tests::harness::finish_test("ZTRESEARCHMGR_LOAD_BRANCHES_PARSE_FAILURE", failures, failure_log)
 }
 
-/// ZTRESEARCHPROGRAM_LOAD_PROGRAM_LIVE: compares `ZTResearchProgram::loadProgram` (`0x00590e00`) across `.vanilla()`
-/// (with sibling detours switched off), the Rust port, and `.hooked()`, covering missing file, `progress < cost`
-/// (`reset` branch), and `progress >= cost` (`onCompletion` branch).
-pub(crate) fn run_ztresearchprogram_load_program_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use crate::reimplementation_tests::{harness::with_all_ports_off, synthetic_config::SyntheticConfig};
-    use crate::ztresearch::ZTResearchProgram;
-    use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
+/// ZTRESEARCHMGR_LOAD_BRANCHES_LIVE: runs vanilla `ZTResearchMgr::loadBranches` (`0x0059064e`) with all ports off
+/// against the game's own manifests (`research.cfg`, `researd.cfg`, `researe.cfg`), runs the Rust loader over the
+/// same manifests, and compares every field and string of every loaded branch, category, funding level and program,
+/// plus availability/type changes, building upgrades and completed-research calls (`reset`/`onCompletion`). Each
+/// manager is freed through its own allocator.
+pub(crate) fn run_ztresearchmgr_load_branches_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::sync::{Mutex, OnceLock};
 
-    let test_name = "ZTRESEARCHPROGRAM_LOAD_PROGRAM_LIVE";
-    let cfg = SyntheticConfig::new(
-        "[research]\n\
-         name = 23100\n\
-         desc = 23101\n\
-         icon = testicon\n\
-         entityIcon = testent\n\
-         cost = 250.5\n\
-         order = 3\n\
-         target = 42\n\
-         effect = -1\n\
-         effectval1 = 7\n\
-         effectval2 = 8\n\
-         effectval3 = 9\n\
-         helpid = 1234\n",
-    );
-    let missing = c"openzt_synth/missing_program.cfg";
+    use openzt_detour::generated::{
+        standalone::{OPERATOR_DELETE, OPERATOR_NEW},
+        ztui_zoostatus::{ADD_COMPLETED_RESEARCH, REMOVE_COMPLETED_RESEARCH},
+    };
 
-    #[derive(Clone, Copy)]
-    enum Pole {
-        Vanilla,
-        Port,
-        Hooked,
+    use crate::{
+        globals::get_module_base,
+        reimplementation_tests::{harness::with_all_ports_off, type_snapshot},
+        util::{get_from_memory, ref_from_memory, save_to_memory},
+        vanilla_string::object_bytes,
+        ztresearch::{
+            research_config_reimplementation::{destruction, load_branches},
+            ZTResearchProgram,
+        },
+    };
+
+    let test_name = "ZTRESEARCHMGR_LOAD_BRANCHES_LIVE";
+    let seed_addr = get_module_base("zoo.exe") as u32 + 0x0023_8060;
+    let saved_seed: u32 = get_from_memory(seed_addr);
+
+    type AddCompletedFn = unsafe extern "cdecl" fn(i32);
+    type RemoveCompletedFn = unsafe extern "cdecl" fn(*const i32);
+    // Tracks the simulated completed-research list `(ptr, id)` plus all `add` calls and all `remove`
+    // pointers. Vanilla's `ZTResearchProgram` constructor calls `reset()` (and thus `removeCompletedResearch`)
+    // once before `loadProgram` reads the `.cfg` and once again after, so comparing the final completed list,
+    // all `add` calls, and whether every loaded program's pointer was touched by `remove`/`add` matches
+    // the observable list semantics without tripping on the constructor's redundant pre-load `remove`.
+    #[derive(Default)]
+    struct CompletedState {
+        list: Vec<(u32, i32)>,
+        added_ids: Vec<i32>,
+        removed_ptrs: std::collections::BTreeSet<u32>,
+    }
+    static COMPLETED_STATE: Mutex<CompletedState> = Mutex::new(CompletedState {
+        list: Vec::new(),
+        added_ids: Vec::new(),
+        removed_ptrs: std::collections::BTreeSet::new(),
+    });
+    static ADD_DETOUR: OnceLock<retour::GenericDetour<AddCompletedFn>> = OnceLock::new();
+    static REM_DETOUR: OnceLock<retour::GenericDetour<RemoveCompletedFn>> = OnceLock::new();
+
+    unsafe extern "cdecl" fn record_add(program: i32) {
+        let ptr = program as u32;
+        let id = if ptr != 0 {
+            unsafe { ref_from_memory::<ZTResearchProgram>(ptr as *const u32) }.id()
+        } else {
+            -1
+        };
+        let mut st = COMPLETED_STATE.lock().unwrap();
+        if !st.list.iter().any(|&(p, _)| p == ptr) {
+            st.list.push((ptr, id));
+        }
+        st.added_ids.push(id);
+    }
+    unsafe extern "cdecl" fn record_remove(program: *const i32) {
+        let ptr = program as u32;
+        let mut st = COMPLETED_STATE.lock().unwrap();
+        st.list.retain(|&(p, _)| p != ptr);
+        st.removed_ptrs.insert(ptr);
     }
 
+    let add_detour = ADD_DETOUR.get_or_init(|| unsafe {
+        retour::GenericDetour::new(ADD_COMPLETED_RESEARCH.vanilla(), record_add as AddCompletedFn)
+            .expect("detour ADD_COMPLETED_RESEARCH")
+    });
+    let rem_detour = REM_DETOUR.get_or_init(|| unsafe {
+        retour::GenericDetour::new(REMOVE_COMPLETED_RESEARCH.vanilla(), record_remove as RemoveCompletedFn)
+            .expect("detour REMOVE_COMPLETED_RESEARCH")
+    });
+
     #[derive(Debug, PartialEq)]
-    struct ProgramSnapshot {
-        loaded: bool,
+    struct ProgramDump {
         id: i32,
         cached_name: String,
         desc_id: i32,
@@ -1848,133 +1892,13 @@ pub(crate) fn run_ztresearchprogram_load_program_live_test(failure_log: &mut Opt
         current_progress: u32,
         priority: u32,
         target_id: i32,
+        effect_kind_raw: i32,
         effect_params: (i32, i32, i32),
         help_id: i32,
     }
 
-    let snapshot = |ptr: u32| {
-        let p = unsafe { crate::util::ref_from_memory::<ZTResearchProgram>(ptr as *const u32) };
-        ProgramSnapshot {
-            loaded: p.is_config_loaded(),
-            id: p.id(),
-            cached_name: p.cached_name(),
-            desc_id: crate::util::get_from_memory::<i32>(ptr + 0x24),
-            cached_desc: p.cached_desc(),
-            icon: p.icon(),
-            entity_icon: p.entity_icon(),
-            target_cost: p.target_cost().to_bits(),
-            current_progress: p.current_progress().to_bits(),
-            priority: p.priority(),
-            target_id: p.target_id(),
-            effect_params: p.effect_params(),
-            help_id: p.help_id(),
-        }
-    };
-
-    let run_case = |pole: Pole, path: *const i8, initial_progress: f32| {
-        let raw = unsafe { OPERATOR_NEW.original()(std::mem::size_of::<ZTResearchProgram>() as u32) } as u32;
-        unsafe { ztresearchprogram::CONSTRUCTOR.hooked()(raw as *const u32) };
-        crate::util::save_to_memory(raw + 0x38, initial_progress);
-
-        let ok = match pole {
-            Pole::Vanilla => with_all_ports_off(&["resource_manager"], || unsafe {
-                ztresearchprogram::LOAD_PROGRAM.vanilla()(raw as *const u32, path as *const u32)
-            }),
-            Pole::Port => unsafe { crate::util::ref_from_memory::<ZTResearchProgram>(raw as *const u32) }.load_program(path as *const u32),
-            Pole::Hooked => unsafe { ztresearchprogram::LOAD_PROGRAM.hooked()(raw as *const u32, path as *const u32) },
-        };
-        let state = snapshot(raw);
-
-        unsafe { ztresearchprogram::DESTRUCTOR.vanilla()(raw as *const u32) };
-        unsafe { OPERATOR_DELETE.original()(raw) };
-        (ok, state)
-    };
-
-    let mut failures = Vec::new();
-    for (label, path, progress) in [
-        ("missing", missing.as_ptr(), 0.0f32),
-        ("incomplete", cfg.path_cstr().as_ptr(), 10.0f32),
-        ("complete", cfg.path_cstr().as_ptr(), 300.0f32),
-    ] {
-        let van = run_case(Pole::Vanilla, path, progress);
-        let port = run_case(Pole::Port, path, progress);
-        let hooked = run_case(Pole::Hooked, path, progress);
-        if port != van {
-            failures.push(format!("{label}: port != vanilla: {port:?} vs {van:?}"));
-        }
-        if hooked != van {
-            failures.push(format!("{label}: hooked != vanilla: {hooked:?} vs {van:?}"));
-        }
-    }
-
-    crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
-}
-
-/// ZTRESEARCHCATEGORY_LOAD_CATEGORY_LIVE: compares `ZTResearchCategory::loadCategory` (`0x00590b76`) across
-/// `.vanilla()` (with sibling detours switched off), the Rust port, and `.hooked()`, covering missing file,
-/// valid category with valid + missing programs, and reloading over an already-populated category.
-pub(crate) fn run_ztresearchcategory_load_category_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use crate::reimplementation_tests::{harness::with_all_ports_off, synthetic_config::SyntheticConfig};
-    use crate::ztresearch::{lifecycle, ZTResearchCategory};
-    use openzt_detour::generated::{
-        standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-        ztresearchcategory,
-    };
-
-    let test_name = "ZTRESEARCHCATEGORY_LOAD_CATEGORY_LIVE";
-    let prog_a = SyntheticConfig::new(
-        "[research]\n\
-         name = 23100\n\
-         desc = 23101\n\
-         icon = icon_a\n\
-         cost = 100.0\n\
-         order = 1\n\
-         target = 10\n\
-         effect = -1\n",
-    );
-    let prog_b = SyntheticConfig::new(
-        "[research]\n\
-         name = 23102\n\
-         desc = 23103\n\
-         icon = icon_b\n\
-         cost = 200.0\n\
-         order = 2\n\
-         target = 20\n\
-         effect = -1\n",
-    );
-    let cat_cfg = SyntheticConfig::new(&format!(
-        "[category]\n\
-         name = 23200\n\
-         desc = 23201\n\
-         icon = caticon\n\
-         helpid = 4321\n\
-         expansion = 2\n\
-         program = {}\n\
-         program = openzt_synth/missing_prog.cfg\n\
-         program = {}\n",
-        prog_a.path_cstr().to_str().unwrap(),
-        prog_b.path_cstr().to_str().unwrap(),
-    ));
-    let cat_reload_cfg = SyntheticConfig::new(&format!(
-        "[category]\n\
-         name = 23202\n\
-         icon = caticon2\n\
-         helpid = 99\n\
-         expansion = 0\n\
-         program = {}\n",
-        prog_b.path_cstr().to_str().unwrap(),
-    ));
-    let missing = c"openzt_synth/missing_category.cfg";
-
-    #[derive(Clone, Copy)]
-    enum Pole {
-        Vanilla,
-        Port,
-        Hooked,
-    }
-
     #[derive(Debug, PartialEq)]
-    struct CategorySnapshot {
+    struct CategoryDump {
         id: i32,
         cached_name: String,
         cached_desc: String,
@@ -1982,187 +1906,268 @@ pub(crate) fn run_ztresearchcategory_load_category_live_test(failure_log: &mut O
         help_id: i32,
         expansion_id: i32,
         enabled: u8,
-        program_ids: Vec<(i32, u32)>,
-    }
-
-    let snapshot = |ptr: u32| {
-        let c = unsafe { crate::util::ref_from_memory::<ZTResearchCategory>(ptr as *const u32) };
-        CategorySnapshot {
-            id: c.id(),
-            cached_name: c.cached_name(),
-            cached_desc: c.cached_desc.copy_to_string(),
-            icon: c.icon(),
-            help_id: c.help_id(),
-            expansion_id: c.expansion_id(),
-            enabled: crate::util::get_from_memory::<u8>(ptr + 0x34),
-            program_ids: c.programs().map(|p| (p.id(), p.target_cost().to_bits())).collect(),
-        }
-    };
-
-    let invoke = |pole: Pole, raw: u32, path: *const i8| match pole {
-        Pole::Vanilla => with_all_ports_off(&["resource_manager"], || unsafe {
-            ztresearchcategory::LOAD_CATEGORY.vanilla()(raw as *const u32, path as *const i32)
-        }),
-        Pole::Port => unsafe { crate::util::ref_from_memory::<ZTResearchCategory>(raw as *const u32) }.load_category(path as *const i32),
-        Pole::Hooked => unsafe { ztresearchcategory::LOAD_CATEGORY.hooked()(raw as *const u32, path as *const i32) },
-    };
-
-    let run_case = |pole: Pole, paths: &[*const i8]| {
-        let raw = unsafe { OPERATOR_NEW.original()(std::mem::size_of::<ZTResearchCategory>() as u32) } as u32;
-        lifecycle::construct_category(raw);
-        let mut results = Vec::new();
-        for &path in paths {
-            let ok = invoke(pole, raw, path);
-            results.push((ok, snapshot(raw)));
-        }
-        lifecycle::destruct_category_vanilla(raw);
-        unsafe { OPERATOR_DELETE.original()(raw) };
-        results
-    };
-
-    let mut failures = Vec::new();
-    let cases: [(&str, &[*const i8]); 3] = [
-        ("missing", &[missing.as_ptr()]),
-        ("valid_with_missing_prog", &[cat_cfg.path_cstr().as_ptr()]),
-        ("reload_clears_old", &[cat_cfg.path_cstr().as_ptr(), cat_reload_cfg.path_cstr().as_ptr()]),
-    ];
-    for (label, paths) in cases {
-        let van = run_case(Pole::Vanilla, paths);
-        let port = run_case(Pole::Port, paths);
-        let hooked = run_case(Pole::Hooked, paths);
-        if port != van {
-            failures.push(format!("{label}: port != vanilla: {port:?} vs {van:?}"));
-        }
-        if hooked != van {
-            failures.push(format!("{label}: hooked != vanilla: {hooked:?} vs {van:?}"));
-        }
-    }
-
-    crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
-}
-
-/// ZTRESEARCHBRANCH_LOAD_BRANCH_LIVE: compares `ZTResearchBranch::loadBranch` (`0x00590832`) across `.vanilla()`
-/// (with sibling detours switched off), the Rust port, and `.hooked()`, covering missing file and a valid branch
-/// with valid + missing categories and multiple funding levels.
-pub(crate) fn run_ztresearchbranch_load_branch_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use crate::reimplementation_tests::{harness::with_all_ports_off, synthetic_config::SyntheticConfig};
-    use crate::ztresearch::{lifecycle, ZTResearchBranch};
-    use openzt_detour::generated::{
-        standalone::{OPERATOR_DELETE, OPERATOR_NEW},
-        ztresearchbranch,
-    };
-
-    let test_name = "ZTRESEARCHBRANCH_LOAD_BRANCH_LIVE";
-    let prog = SyntheticConfig::new(
-        "[research]\n\
-         name = 23300\n\
-         desc = 23301\n\
-         cost = 150.0\n\
-         order = 1\n\
-         target = 10\n\
-         effect = -1\n",
-    );
-    let cat = SyntheticConfig::new(&format!(
-        "[category]\n\
-         name = 23310\n\
-         desc = 23311\n\
-         icon = caticon\n\
-         program = {}\n",
-        prog.path_cstr().to_str().unwrap(),
-    ));
-    let branch_cfg = SyntheticConfig::new(&format!(
-        "[branch]\n\
-         name = 23400\n\
-         desc = 23401\n\
-         icon = branchicon\n\
-         noprogicon = noprog\n\
-         category = {}\n\
-         category = openzt_synth/missing_cat.cfg\n\
-         funding = fund_low\n\
-         funding = fund_high\n\
-         \n\
-         [fund_low]\n\
-         name = 23410\n\
-         cost = 100.0\n\
-         work = 1.5\n\
-         \n\
-         [fund_high]\n\
-         name = 23411\n\
-         cost = 500.0\n\
-         work = 4.25\n",
-        cat.path_cstr().to_str().unwrap(),
-    ));
-    let missing = c"openzt_synth/missing_branch.cfg";
-
-    #[derive(Clone, Copy)]
-    enum Pole {
-        Vanilla,
-        Port,
-        Hooked,
+        programs: Vec<ProgramDump>,
     }
 
     #[derive(Debug, PartialEq)]
-    struct BranchSnapshot {
+    struct BranchDump {
         id: i32,
         cached_name: String,
         cached_desc: String,
         icon: Option<String>,
         noprogicon: Option<String>,
         current_funding_level: i32,
-        current_cat_id: Option<i32>,
-        current_prog_id: Option<i32>,
-        category_ids: Vec<(i32, usize)>,
+        current_category_id: Option<i32>,
+        current_program_id: Option<i32>,
         funding: Vec<(i32, u32, u32)>,
+        categories: Vec<CategoryDump>,
     }
 
-    let snapshot = |ptr: u32| {
-        let b = unsafe { crate::util::ref_from_memory::<ZTResearchBranch>(ptr as *const u32) };
-        BranchSnapshot {
-            id: b.id(),
-            cached_name: b.cached_name(),
-            cached_desc: b.cached_desc.copy_to_string(),
-            icon: b.icon(),
-            noprogicon: b.noprogicon(),
-            current_funding_level: b.current_funding_level(),
-            current_cat_id: b.current_category().map(|c| c.id()),
-            current_prog_id: b.current_program().map(|p| p.id()),
-            category_ids: b.categories().map(|c| (c.id(), c.program_count())).collect(),
-            funding: b.funding_levels().iter().map(|f| (f.name_id, f.rate.to_bits(), f.cost.to_bits())).collect(),
+    #[derive(Debug, PartialEq, Clone)]
+    struct UpgradeEntry {
+        id: i32,
+        icon: Vec<u8>,
+        upkeep: i32,
+        adult_change: i32,
+        child_change: i32,
+    }
+
+    let dump_mgr = |ptr: u32| -> Vec<BranchDump> {
+        let mgr = unsafe { ref_from_memory::<ZTResearchMgr>(ptr as *const u32) };
+        mgr.branches()
+            .map(|b| BranchDump {
+                id: b.id(),
+                cached_name: b.cached_name(),
+                cached_desc: b.desc(),
+                icon: b.icon(),
+                noprogicon: b.noprogicon(),
+                current_funding_level: b.current_funding_level(),
+                current_category_id: b.current_category().map(|c| c.id()),
+                current_program_id: b.current_program().map(|p| p.id()),
+                funding: b.funding_levels().iter().map(|f| (f.name_id(), f.rate().to_bits(), f.cost().to_bits())).collect(),
+                categories: b
+                    .categories()
+                    .map(|c| CategoryDump {
+                        id: c.id(),
+                        cached_name: c.cached_name(),
+                        cached_desc: c.desc(),
+                        icon: c.icon(),
+                        help_id: c.help_id(),
+                        expansion_id: c.expansion_id(),
+                        enabled: c.enabled,
+                        programs: c
+                            .programs()
+                            .map(|p| ProgramDump {
+                                id: p.id(),
+                                cached_name: p.cached_name(),
+                                desc_id: p.desc_id,
+                                cached_desc: p.cached_desc(),
+                                icon: p.icon(),
+                                entity_icon: p.entity_icon(),
+                                target_cost: p.target_cost().to_bits(),
+                                current_progress: p.current_progress().to_bits(),
+                                priority: p.priority(),
+                                target_id: p.target_id(),
+                                effect_kind_raw: p.effect_kind_raw,
+                                effect_params: p.effect_params(),
+                                help_id: p.help_id(),
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect()
+    };
+
+    let read_upgrades = |building_type: u32| -> Vec<UpgradeEntry> {
+        let mut out = Vec::new();
+        let mut idx = 0i32;
+        loop {
+            let entry = unsafe { crate::ztscenerytype::get_upgrade(building_type, idx) };
+            if entry == 0 {
+                break;
+            }
+            out.push(UpgradeEntry {
+                id: get_from_memory(entry + 0x0c),
+                icon: object_bytes(entry),
+                upkeep: get_from_memory(entry + 0x10),
+                adult_change: get_from_memory(entry + 0x14),
+                child_change: get_from_memory(entry + 0x18),
+            });
+            idx += 1;
         }
+        out
     };
 
-    let run_case = |pole: Pole, path: *const i8| {
-        let raw = unsafe { OPERATOR_NEW.original()(std::mem::size_of::<ZTResearchBranch>() as u32) } as u32;
-        lifecycle::construct_branch_vanilla(raw);
-        let ok = match pole {
-            Pole::Vanilla => with_all_ports_off(&["resource_manager"], || unsafe {
-                ztresearchbranch::LOAD_BRANCH.vanilla()(raw as *const u32, path)
-            }),
-            Pole::Port => unsafe { crate::util::ref_from_memory::<ZTResearchBranch>(raw as *const u32) }.load_branch(path),
-            Pole::Hooked => unsafe { ztresearchbranch::LOAD_BRANCH.hooked()(raw as *const u32, path) },
-        };
-        let state = snapshot(raw);
-        lifecycle::destruct_branch_vanilla(raw);
-        unsafe { OPERATOR_DELETE.original()(raw) };
-        (ok, state)
-    };
+    // Snapshot every loaded entity type's bytes (skipping ZTBuildingType's +0x168..+0x170 list header)
+    // and every ZTBuildingType's upgrade list so we can compare and restore side effects cleanly.
+    let types: Vec<(&'static str, u32, u32)> = type_snapshot::capture()
+        .types
+        .iter()
+        .map(|r| (r.class, r.address, r.size))
+        .collect();
+    let baseline_bytes: Vec<Vec<u8>> = types
+        .iter()
+        .map(|&(_, addr, size)| (0..size).map(|o| get_from_memory::<u8>(addr + o)).collect())
+        .collect();
+    let building_types: Vec<u32> = types
+        .iter()
+        .filter(|&&(cls, _, _)| cls == "ZTBuildingType")
+        .map(|&(_, addr, _)| addr)
+        .collect();
+    let baseline_upgrades: Vec<(u32, Vec<UpgradeEntry>)> = building_types
+        .iter()
+        .map(|&addr| (addr, read_upgrades(addr)))
+        .collect();
 
-    let mut failures = Vec::new();
-    live_support::with_standalone_mgr(&[], |mgr| {
-        live_support::with_global_ztresearchmgr_ptr(mgr, |_| {
-            for (label, path) in [("missing", missing.as_ptr()), ("valid_branch", branch_cfg.path_cstr().as_ptr())] {
-                let van = run_case(Pole::Vanilla, path);
-                let port = run_case(Pole::Port, path);
-                let hooked = run_case(Pole::Hooked, path);
-                if port != van {
-                    failures.push(format!("{label}: port != vanilla: {port:?} vs {van:?}"));
+    let take_and_restore_type_side_effects = || -> (Vec<(u32, u8)>, Vec<(u32, Vec<UpgradeEntry>)>) {
+        let mut byte_diffs = Vec::new();
+        for (&(cls, addr, _), before) in types.iter().zip(&baseline_bytes) {
+            for (offset, &old) in before.iter().enumerate() {
+                if cls == "ZTBuildingType" && (0x168..0x170).contains(&offset) {
+                    continue;
                 }
-                if hooked != van {
-                    failures.push(format!("{label}: hooked != vanilla: {hooked:?} vs {van:?}"));
+                let at = addr + offset as u32;
+                let new: u8 = get_from_memory(at);
+                if new != old {
+                    byte_diffs.push((at, new));
+                    save_to_memory(at, old);
                 }
             }
-        });
-    });
+        }
+        let mut upgrade_diffs = Vec::new();
+        for (addr, before) in &baseline_upgrades {
+            let after = read_upgrades(*addr);
+            if after != *before {
+                upgrade_diffs.push((*addr, after.clone()));
+                // Restore upgrades via remove_upgrade / add_upgrade so pool nodes are never leaked or dangling.
+                for u in &after {
+                    if !before.iter().any(|b| b.id == u.id) {
+                        crate::ztscenerytype::remove_upgrade(*addr, u.id as u32);
+                    }
+                }
+                for b in before {
+                    if !after.iter().any(|u| u.id == b.id) {
+                        let mut icon = b.icon.clone();
+                        icon.push(0);
+                        unsafe {
+                            crate::ztscenerytype::add_upgrade(
+                                *addr,
+                                b.id,
+                                icon.as_ptr() as u32,
+                                b.upkeep,
+                                b.adult_change,
+                                b.child_change,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        (byte_diffs, upgrade_diffs)
+    };
 
+    let manifests: [&std::ffi::CStr; 3] = [c"research.cfg", c"researd.cfg", c"researe.cfg"];
+
+    unsafe {
+        add_detour.enable().expect("enable ADD_COMPLETED_RESEARCH");
+        rem_detour.enable().expect("enable REMOVE_COMPLETED_RESEARCH");
+    }
+
+    let take_completed = |mgr: u32| -> (Vec<i32>, Vec<i32>, usize) {
+        let st = std::mem::take(&mut *COMPLETED_STATE.lock().unwrap());
+        let list_ids = st.list.into_iter().map(|(_, id)| id).collect();
+        let mgr_ref = unsafe { ref_from_memory::<ZTResearchMgr>(mgr as *const u32) };
+        let incomplete_removed = mgr_ref
+            .branches()
+            .flat_map(|b| b.categories())
+            .flat_map(|c| c.programs())
+            .filter(|p| p.target_cost() > 0.0 && st.removed_ptrs.contains(&(*p as *const ZTResearchProgram as u32)))
+            .count();
+        (list_ids, st.added_ids, incomplete_removed)
+    };
+
+    // Vanilla pole: all ports off, vanilla-allocated ZTResearchMgr freed with vanilla destructor.
+    {
+        let _ = std::mem::take(&mut *COMPLETED_STATE.lock().unwrap());
+    }
+    save_to_memory(seed_addr, 0x1234_5678u32);
+    let (van_oks, van_branches, van_completed) = {
+        let mgr = unsafe { OPERATOR_NEW.original()(0x1c) } as u32;
+        unsafe { std::ptr::write_bytes(mgr as *mut u8, 0, 0x1c) };
+        let outcome = with_all_ports_off(&[], || {
+            let oks: Vec<bool> = manifests
+                .iter()
+                .map(|m| unsafe { ztresearchmgr::LOAD_BRANCHES.vanilla()(mgr as *const u32, m.as_ptr()) })
+                .collect();
+            let dump = dump_mgr(mgr);
+            let completed = take_completed(mgr);
+            unsafe { ztresearchmgr::DESTRUCTOR_1.vanilla()(mgr as *const u32) };
+            (oks, dump, completed)
+        });
+        unsafe { OPERATOR_DELETE.original()(mgr) };
+        outcome
+    };
+    let (van_byte_diffs, van_upgrade_diffs) = take_and_restore_type_side_effects();
+
+    // Rust pole: Rust-allocated ZTResearchMgr freed with Rust allocator.
+    {
+        let _ = std::mem::take(&mut *COMPLETED_STATE.lock().unwrap());
+    }
+    save_to_memory(seed_addr, 0x1234_5678u32);
+    let (rust_oks, rust_branches, rust_completed) = {
+        let mgr = ZTResearchMgr::construct(false);
+        let this = mgr as *const u32;
+        let oks: Vec<bool> = manifests
+            .iter()
+            .map(|m| load_branches(this, &m.to_string_lossy()))
+            .collect();
+        let dump = dump_mgr(this as u32);
+        let completed = take_completed(this as u32);
+        unsafe { destruction::destroy_mgr(this) };
+        drop(unsafe { Box::from_raw(mgr) });
+        (oks, dump, completed)
+    };
+    let (rust_byte_diffs, rust_upgrade_diffs) = take_and_restore_type_side_effects();
+
+    unsafe {
+        add_detour.disable().expect("disable ADD_COMPLETED_RESEARCH");
+        rem_detour.disable().expect("disable REMOVE_COMPLETED_RESEARCH");
+    }
+    save_to_memory(seed_addr, saved_seed);
+
+    let mut failures = Vec::new();
+    if van_branches.is_empty() {
+        failures.push("vanilla loaded 0 branches from game manifests".to_string());
+    }
+    if rust_oks != van_oks {
+        failures.push(format!("load ok mismatch: rust={rust_oks:?} vs vanilla={van_oks:?}"));
+    }
+    if rust_branches.len() != van_branches.len() {
+        failures.push(format!("branch count mismatch: rust={} vs vanilla={}", rust_branches.len(), van_branches.len()));
+    } else {
+        for (i, (rb, vb)) in rust_branches.iter().zip(&van_branches).enumerate() {
+            if rb != vb {
+                failures.push(format!("branch[{i}] (id={}) mismatch: rust={rb:?} vs vanilla={vb:?}", vb.id));
+            }
+        }
+    }
+    if rust_completed != van_completed {
+        failures.push(format!(
+            "completed-research mismatch (list_ids, added_ids, distinct_removed): rust={rust_completed:?} vs vanilla={van_completed:?}"
+        ));
+    }
+    if rust_byte_diffs != van_byte_diffs {
+        failures.push(format!(
+            "entity-type side-effect byte diffs mismatch: rust={} vs vanilla={}",
+            rust_byte_diffs.len(),
+            van_byte_diffs.len()
+        ));
+    }
+    if rust_upgrade_diffs != van_upgrade_diffs {
+        failures.push(format!(
+            "building-upgrade side-effect diffs mismatch: rust={rust_upgrade_diffs:?} vs vanilla={van_upgrade_diffs:?}"
+        ));
+    }
     crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
 }

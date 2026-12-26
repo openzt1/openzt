@@ -404,7 +404,11 @@ pub(crate) mod research_config_reimplementation {
                 _live: Default::default(),
             });
             let ptr = Box::into_raw(program);
-            unsafe { (*ptr).reset() };
+            if 0.0 < reimpl.cost {
+                unsafe { (*ptr).reset() };
+            } else {
+                unsafe { (*ptr).on_completion() };
+            }
             ptr
         }
 

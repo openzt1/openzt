@@ -32,7 +32,6 @@ use openzt_detour::generated::{
     bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     standalone::{DEALLOCATE, TIME, WRITE_BYTES_TO_FILE},
 };
-use openzt_configparser::ini::Ini;
 use tracing::error;
 use glam::i32::IVec3;
 
@@ -937,14 +936,9 @@ impl ZooStatus {
     /// (Stage 6), called exactly where vanilla's own `init` calls it, with exactly the same arguments -
     /// see that method's own doc comment.
     ///
-    /// Rather than reproducing real vanilla `BFIniFile::read`'s C++ ABI (an untouched dependency in this
-    /// codebase - see `ztgamemgr.rs`'s `initMenuMusic` doc comment for the same class of gap), `init`
-    /// parses `zoo.ini` directly via [`openzt_configparser::ini::Ini`] (the same parser/pattern as
-    /// `resource_manager/hooks.rs` and `expansions.rs`) to read `AI`/`maxGuests` (seeds
-    /// [`Self::max_guests`]) and `AI`/`cEscapedAnimalChange`/`AI`/`cEscapedAnimalTime` (write into
-    /// process globals, not `this` - see [`raw_globals::ESCAPE_DECAY_BASELINE_RVA`]/
-    /// [`raw_globals::ESCAPE_DECAY_PER_DAY_RVA`]). Any missing file/section/key falls back to vanilla's
-    /// own defaults (`1000`/`50`/`2`), matching `BFIniFile::read`'s own default-value semantics.
+    /// Reads `AI`/`cEscapedAnimalChange` (default `50`), `AI`/`cEscapedAnimalTime` (default `2`) and
+    /// `AI`/`maxGuests` (default `1000`) through [`crate::bfinifile::read_int`] in vanilla's order,
+    /// matching `BFIniFile::read`'s default-value, parsing, and write-back semantics.
     ///
     /// Byte-order-independent: every write here is either an unconditional constant or (for
     /// [`Self::admission_price`]) deliberately **not written at all**, matching vanilla exactly -
@@ -980,23 +974,18 @@ impl ZooStatus {
         write_live!(self, non_blank_tile_fraction, 0.0);
         write_live!(self, research_completion_percent, 0);
 
+        let base = get_module_base("zoo.exe") as u32;
+        let escape_decay_baseline = crate::bfinifile::read_int(b"AI", b"cEscapedAnimalChange", 50);
+        save_to_memory(base + raw_globals::ESCAPE_DECAY_BASELINE_RVA, escape_decay_baseline);
+        let escape_decay_per_day = crate::bfinifile::read_int(b"AI", b"cEscapedAnimalTime", 2);
+        save_to_memory(base + raw_globals::ESCAPE_DECAY_PER_DAY_RVA, escape_decay_per_day);
+
         self.zero_history_regions();
         write_live!(self, current_month_index, 1);
         write_live!(self, current_year_index, 0);
-
-        let zoo_ini = match crate::util::load_zoo_ini() {
-            Ok(ini) => ini,
-            Err(e) => {
-                error!("ZooStatus::init: failed to load zoo.ini, using AI-section defaults: {e}");
-                Ini::new()
-            }
-        };
-        write_live!(self, max_guests, zoo_ini.get_parse::<i32>("AI", "maxGuests").unwrap_or(Some(1000)).unwrap_or(1000));
-        let escape_decay_baseline = zoo_ini.get_parse::<i32>("AI", "cEscapedAnimalChange").unwrap_or(Some(50)).unwrap_or(50);
-        let escape_decay_per_day = zoo_ini.get_parse::<i32>("AI", "cEscapedAnimalTime").unwrap_or(Some(2)).unwrap_or(2);
-        let base = get_module_base("zoo.exe") as u32;
-        save_to_memory(base + raw_globals::ESCAPE_DECAY_BASELINE_RVA, escape_decay_baseline);
-        save_to_memory(base + raw_globals::ESCAPE_DECAY_PER_DAY_RVA, escape_decay_per_day);
+        write_live!(self, max_guests, 1000);
+        let max_guests = crate::bfinifile::read_int(b"AI", b"maxGuests", 1000);
+        write_live!(self, max_guests, max_guests);
 
         write_live!(self, message_threshold_0x70, 0.5);
         write_live!(self, message_threshold_0x74, 0.5);

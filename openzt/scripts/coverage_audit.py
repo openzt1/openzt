@@ -40,6 +40,21 @@ def candidate_refs(path, parse):
     return out
 
 
+# Vanilla functions replaced by a higher-level Rust loader whose detours prevent any vanilla caller
+# from reaching them in a default build (deleted in sim-closure stage 30 to avoid cross-allocator hazards).
+REPLACED_BY_LOADER = {
+    0x00590832: "ZTResearchMgr::loadBranches (Rust loader)",
+    0x00590b76: "ZTResearchMgr::loadBranches (Rust loader)",
+    0x00590e00: "ZTResearchMgr::loadBranches (Rust loader)",
+    0x00590d52: "ZTResearchMgr::loadBranches (Rust loader)",
+    0x0059109b: "ZTResearchMgr::loadBranches (Rust loader)",
+    0x00591978: "ZTMarketingMgr::loadConfigurations (Rust loader)",
+    0x005b0d0c: "ZTMarketingMgr::loadConfigurations/clearConfigurations (Rust loader)",
+    0x005916ff: "ZTMarketingMgr::loadConfigurations (Rust loader)",
+    0x00594f4f: "ZTMarketingMgr::loadConfigurations (Rust loader)",
+}
+
+
 def collect():
     gen = audit.load_generated()
     cache = {}
@@ -73,6 +88,8 @@ def collect():
                 unresolved.append(f"{rel}:{name}")
             else:
                 detoured[addr].add(rel)
+    for addr, reason in REPLACED_BY_LOADER.items():
+        detoured[addr].add(f"<replaced: {reason}>")
     return gen, detoured, unresolved
 
 

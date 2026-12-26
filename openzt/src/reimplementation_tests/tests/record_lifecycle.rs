@@ -1,10 +1,8 @@
 //! Live real-vs-port comparisons for the constructors and destructors of the habitat, show and record objects.
 //!
-//! - `RECORD_LIFECYCLE_DETOURS_ENABLED`: the research constructor detours are installed.
 //! - `ZTITEM_CONSTRUCTOR`: `ZTItem::ZTItem` with a loadable config, a partial one and a missing file.
 //! - `ZTOBSERVABLEAREA_LIFECYCLE`: the constructor over a poisoned block, and the destructor over empty, pooled and
 //!   oversized vectors.
-//! - `ZTRESEARCH_CONSTRUCTORS`: the category and program constructors over poisoned blocks.
 //! - `ZTSHOWSCRIPT_DESTRUCTOR`: the script destructor over item lists, with and without a show manager.
 //! - `ZTHABITAT_DELETING_DESTRUCTORS`: the habitat and tank exhibit scalar-deleting wrappers, both flag values. Both
 //!   poles run the ported destructor body, which its own detour provides; only the wrapper differs.
@@ -18,8 +16,6 @@ use openzt_detour::generated::{
     zthabitatmgr::GET_ZOO_ENTRANCE_TILE,
     ztitem::CONSTRUCTOR as ITEM_CONSTRUCTOR,
     ztobservablearea::{CONSTRUCTOR as AREA_CONSTRUCTOR, DESTRUCTOR as AREA_DESTRUCTOR},
-    ztresearchcategory::CONSTRUCTOR as CATEGORY_CONSTRUCTOR,
-    ztresearchprogram::CONSTRUCTOR as PROGRAM_CONSTRUCTOR,
     ztshowscript::DESTRUCTOR as SCRIPT_DESTRUCTOR,
     zttankexhibit::DESTRUCTOR_1 as TANK_DELETING,
 };
@@ -33,20 +29,17 @@ use crate::{
     reimplementation_tests::{delete_recorder, fake_object::GlobalOverride, harness::finish_test, synthetic_config::SyntheticConfig},
     util::{get_from_memory, save_to_memory},
     vanilla_list,
-    vanilla_pool, vanilla_string,
+    vanilla_string,
     zthabitat::{habitat::ZTHabitat, viewing_area::live_support::test_real::with_vanilla_observable_area},
     ztshowscriptmgr,
 };
 
 const ITEM_SIZE: u32 = 0x30;
 const OBSERVABLE_AREA_SIZE: u32 = 0x3c;
-const CATEGORY_SIZE: u32 = 0x44;
-const PROGRAM_SIZE: u32 = 0x58;
 const SHOW_SCRIPT_SIZE: u32 = 0x14;
 const SHOW_SCRIPT_ITEM_SIZE: u32 = 0x7c;
 const HABITAT_SIZE: u32 = 0x178;
 const TANK_SIZE: u32 = 0x1e8;
-const TREE_HEAD_SIZE: u32 = 0x20;
 const SHOW_MGR_RVA: u32 = 0x0023_9008;
 
 fn new_block(size: u32, fill: u8) -> u32 {
@@ -70,15 +63,6 @@ fn words(address: u32, length: u32) -> Vec<u32> {
 /// Each deleted pointer as its index in `owned`.
 fn by_index(deleted: &[u32], owned: &[u32]) -> Vec<Option<usize>> {
     deleted.iter().map(|pointer| owned.iter().position(|block| block == pointer)).collect()
-}
-
-pub(crate) fn run_record_lifecycle_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    let failures = crate::ztresearch::lifecycle::detour_status()
-        .into_iter()
-        .filter(|(_, enabled)| !enabled)
-        .map(|(name, _)| format!("{name} detour is not enabled"))
-        .collect();
-    finish_test("RECORD_LIFECYCLE_DETOURS_ENABLED", failures, failure_log)
 }
 
 #[derive(Debug, PartialEq)]
@@ -205,73 +189,6 @@ pub(crate) fn run_ztobservablearea_lifecycle_test(failure_log: &mut Option<std::
         }
     }
     finish_test(test_name, failures, failure_log)
-}
-
-/// Everything a research constructor leaves, with its own allocations described by content.
-#[derive(Debug, PartialEq)]
-struct Record {
-    returned_this: bool,
-    bytes: Vec<u8>,
-    comparator_is_top_byte: bool,
-    /// Colour, parent, and whether both children link back to the head.
-    head: (u8, u32, bool, bool),
-    /// Length, capacity and terminator of each string.
-    strings: Vec<(u32, u32, u8)>,
-}
-
-fn build_record(port: bool, size: u32, strings: [u32; 2]) -> Record {
-    let block = new_block(size, 0xa5);
-    let construct = |hooked: bool| unsafe {
-        let definition = if size == CATEGORY_SIZE { CATEGORY_CONSTRUCTOR } else { PROGRAM_CONSTRUCTOR };
-        let function = if hooked { definition.hooked() } else { definition.vanilla() };
-        function(block as *const u32) as u32
-    };
-    let returned = if port {
-        construct(true)
-    } else {
-        let switched = crate::detour_toggles::set_enabled(false, |module, _| {
-            module.contains("ztresearch::lifecycle") || module.contains("research_config_reimplementation")
-        });
-        let returned = construct(false);
-        crate::detour_toggles::set_enabled(true, |module, name| switched.iter().any(|entry| *entry == format!("{module}::{name}")));
-        returned
-    };
-
-    let head: u32 = get_from_memory(block);
-    let mut plain = bytes(block, size);
-    for offset in [0, strings[0], strings[0] + 4, strings[0] + 8, strings[1], strings[1] + 4, strings[1] + 8] {
-        plain[offset as usize..offset as usize + 4].fill(0);
-    }
-    plain[8] = 0;
-    let record = Record {
-        returned_this: returned == block,
-        bytes: plain,
-        comparator_is_top_byte: get_from_memory::<u8>(block + 8) == (block >> 24) as u8,
-        head: (get_from_memory(head), get_from_memory(head + 4), get_from_memory::<u32>(head + 8) == head, get_from_memory::<u32>(head + 0xc) == head),
-        strings: strings
-            .map(|offset| {
-                let (begin, end, capacity): (u32, u32, u32) = (get_from_memory(block + offset), get_from_memory(block + offset + 4), get_from_memory(block + offset + 8));
-                (end - begin, capacity - begin, get_from_memory::<u8>(end))
-            })
-            .to_vec(),
-    };
-    for offset in strings {
-        vanilla_string::free_buffer(block + offset);
-    }
-    vanilla_pool::free(head, TREE_HEAD_SIZE);
-    delete_block(block);
-    record
-}
-
-pub(crate) fn run_ztresearch_constructors_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    let mut failures = Vec::new();
-    for (label, size, strings) in [("category", CATEGORY_SIZE, [0x10, 0x1c]), ("program", PROGRAM_SIZE, [0xc, 0x18])] {
-        let (real, port) = (build_record(false, size, strings), build_record(true, size, strings));
-        if real != port {
-            failures.push(format!("{label}: real={real:?} port={port:?}"));
-        }
-    }
-    finish_test("ZTRESEARCH_CONSTRUCTORS", failures, failure_log)
 }
 
 #[derive(Debug, PartialEq)]

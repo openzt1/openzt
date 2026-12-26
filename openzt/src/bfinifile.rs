@@ -129,6 +129,15 @@ pub(crate) fn read(section: u32, key: u32, default: i32) -> i32 {
     c_sscanf_int(&c_string_bytes(address(BUFFER_RVA))).unwrap_or(default)
 }
 
+/// Convenience wrapper over [`read`] for Rust byte-slice section and key names.
+pub(crate) fn read_int(section: &[u8], key: &[u8], default: i32) -> i32 {
+    let section = VanillaString::from_bytes(section);
+    let key = VanillaString::from_bytes(key);
+    let s = section.words();
+    let k = key.words();
+    read(s.as_ptr() as u32, k.as_ptr() as u32, default)
+}
+
 /// `BFIniFile::write` (`0x004b298d`): writes the integer as the setting.
 pub(crate) fn write(section: u32, key: u32, value: i32) {
     let text = CString::new(value.to_string()).unwrap_or_default();

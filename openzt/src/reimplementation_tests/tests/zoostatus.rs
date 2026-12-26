@@ -238,40 +238,90 @@ pub(crate) fn run_zoostatus_init_test(failure_log: &mut Option<std::fs::File>) -
     let zoostatus_size = size_of::<ZooStatus>();
     let real_zoostatus_ptr = (real_mgr_ptr as u32 + 0x10) as *mut ZooStatus;
     let reimpl_zoostatus_ptr = (reimpl_mgr_ptr as u32 + 0x10) as *mut ZooStatus;
-
-    unsafe {
-        std::ptr::write_bytes(real_zoostatus_ptr as *mut u8, 0, zoostatus_size);
-        std::ptr::write_bytes(reimpl_zoostatus_ptr as *mut u8, 0, zoostatus_size);
-
-        ZOOSTATUS_INIT.vanilla()(real_zoostatus_ptr as *const u32, std::ptr::null());
-        (*reimpl_zoostatus_ptr).init(std::ptr::null());
-    }
-
-    let real_bytes = unsafe { std::slice::from_raw_parts(real_zoostatus_ptr as *const u8, zoostatus_size) };
-    let reimpl_bytes = unsafe { std::slice::from_raw_parts(reimpl_zoostatus_ptr as *const u8, zoostatus_size) };
+    let base = get_module_base("zoo.exe") as u32;
+    let baseline_addr = base + crate::zoostatus::globals::raw_globals::ESCAPE_DECAY_BASELINE_RVA;
+    let per_day_addr = base + crate::zoostatus::globals::raw_globals::ESCAPE_DECAY_PER_DAY_RVA;
+    let write_back_addr = base + crate::bfinifile::WRITE_BACK_RVA;
+    let saved_baseline: i32 = get_from_memory(baseline_addr);
+    let saved_per_day: i32 = get_from_memory(per_day_addr);
+    let saved_write_back: u8 = get_from_memory(write_back_addr);
 
     #[allow(clippy::single_range_in_vec_init)]
     let excluded_ranges: [std::ops::Range<usize>; 1] = [0x1178..0x1180];
 
-    let mismatches: Vec<(usize, u8, u8)> = (0..zoostatus_size)
-        .filter(|i| !excluded_ranges.iter().any(|r| r.contains(i)))
-        .filter_map(|i| if real_bytes[i] != reimpl_bytes[i] { Some((i, real_bytes[i], reimpl_bytes[i])) } else { None })
-        .collect();
+    let mut redirected = super::bfinifile::RedirectedPath::new();
+    let cases = [
+        (
+            "present",
+            "[AI]\r\ncEscapedAnimalChange=77\r\ncEscapedAnimalTime=9\r\nmaxGuests=1234\r\n",
+            (77i32, 9i32, 1234i32),
+        ),
+        ("missing", "[other]\r\nfoo=1\r\n", (50, 2, 1000)),
+        (
+            "non_numeric",
+            "[AI]\r\ncEscapedAnimalChange=abc\r\ncEscapedAnimalTime=xyz\r\nmaxGuests=nope\r\n",
+            (50, 2, 1000),
+        ),
+    ];
 
-    let failed = !mismatches.is_empty();
-    if failed {
-        let shown = &mismatches[..mismatches.len().min(32)];
-        error!("{}: {} byte mismatch(es) (offset, real, reimpl), first {}: {:?}", test_name, mismatches.len(), shown.len(), shown);
-        if let Some(log_file) = failure_log {
-            let _ = log_file.write_all(format!("Test Failed {}: {} byte mismatch(es), first {}: {:?}\n", test_name, mismatches.len(), shown.len(), shown).as_bytes());
+    let mut failures = Vec::new();
+    save_to_memory(write_back_addr, 1u8);
+    for (label, contents, expected_values) in cases {
+        let van_file = redirected.point_at(&format!("zoostatus_init_{label}_van"), contents);
+        save_to_memory(baseline_addr, -1i32);
+        save_to_memory(per_day_addr, -1i32);
+        unsafe {
+            std::ptr::write_bytes(real_zoostatus_ptr as *mut u8, 0, zoostatus_size);
         }
-    } else {
-        write_success_line(failure_log, test_name);
+        crate::reimplementation_tests::harness::with_all_ports_off(&[], || unsafe {
+            ZOOSTATUS_INIT.vanilla()(real_zoostatus_ptr as *const u32, std::ptr::null());
+        });
+        let van_globals = (get_from_memory::<i32>(baseline_addr), get_from_memory::<i32>(per_day_addr));
+        let van_written = std::fs::read(&van_file).unwrap_or_default();
+
+        let port_file = redirected.point_at(&format!("zoostatus_init_{label}_port"), contents);
+        save_to_memory(baseline_addr, -1i32);
+        save_to_memory(per_day_addr, -1i32);
+        unsafe {
+            std::ptr::write_bytes(reimpl_zoostatus_ptr as *mut u8, 0, zoostatus_size);
+            (*reimpl_zoostatus_ptr).init(std::ptr::null());
+        }
+        let port_globals = (get_from_memory::<i32>(baseline_addr), get_from_memory::<i32>(per_day_addr));
+        let port_written = std::fs::read(&port_file).unwrap_or_default();
+
+        let real_bytes = unsafe { std::slice::from_raw_parts(real_zoostatus_ptr as *const u8, zoostatus_size) };
+        let reimpl_bytes = unsafe { std::slice::from_raw_parts(reimpl_zoostatus_ptr as *const u8, zoostatus_size) };
+        let mismatches: Vec<(usize, u8, u8)> = (0..zoostatus_size)
+            .filter(|i| !excluded_ranges.iter().any(|r| r.contains(i)))
+            .filter_map(|i| if real_bytes[i] != reimpl_bytes[i] { Some((i, real_bytes[i], reimpl_bytes[i])) } else { None })
+            .collect();
+        if !mismatches.is_empty() {
+            let shown = &mismatches[..mismatches.len().min(16)];
+            failures.push(format!("{label}: {} byte mismatch(es), first {}: {shown:?}", mismatches.len(), shown.len()));
+        }
+        let got_values = (port_globals.0, port_globals.1, unsafe { (*reimpl_zoostatus_ptr).max_guests });
+        if van_globals != port_globals || got_values != expected_values {
+            failures.push(format!(
+                "{label}: values mismatch van_globals={van_globals:?} port_globals={port_globals:?} got={got_values:?} expected={expected_values:?}"
+            ));
+        }
+        if van_written != port_written {
+            failures.push(format!(
+                "{label}: written ini mismatch van={:?} port={:?}",
+                String::from_utf8_lossy(&van_written),
+                String::from_utf8_lossy(&port_written)
+            ));
+        }
     }
+
+    drop(redirected);
+    save_to_memory(baseline_addr, saved_baseline);
+    save_to_memory(per_day_addr, saved_per_day);
+    save_to_memory(write_back_addr, saved_write_back);
 
     gamemgr_live_support::destroy_standalone_mgr(real_mgr_ptr);
     gamemgr_live_support::destroy_standalone_mgr(reimpl_mgr_ptr);
-    failed
+    crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
 }
 
 /// `ZOOSTATUS_ACCUMULATORS` - `zoostatus-implementation-plan.md` Stage 3's live comparison: builds

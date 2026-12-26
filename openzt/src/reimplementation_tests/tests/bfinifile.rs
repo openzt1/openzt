@@ -71,21 +71,21 @@ fn each_pole<T: PartialEq + std::fmt::Debug>(failures: &mut Vec<String>, label: 
 }
 
 /// The game's path string holding a temporary file's path, restored and the files removed on drop.
-struct RedirectedPath {
+pub(crate) struct RedirectedPath {
     saved: [u32; 3],
     path: CString,
     files: Vec<PathBuf>,
 }
 
 impl RedirectedPath {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         // Builds the string if nothing has yet, so the game does not rebuild over ours.
         bfinifile::file_name();
         Self { saved: get_from_memory(address(PATH_STRING_RVA)), path: CString::default(), files: Vec::new() }
     }
 
     /// Points the game at a new file holding `contents`.
-    fn point_at(&mut self, name: &str, contents: &str) -> PathBuf {
+    pub(crate) fn point_at(&mut self, name: &str, contents: &str) -> PathBuf {
         let file = std::env::temp_dir().join(format!("openzt_bfinifile_{}_{name}.ini", std::process::id()));
         if let Err(e) = std::fs::write(&file, contents) {
             error!("BFINIFILE: cannot write {file:?}: {e}");

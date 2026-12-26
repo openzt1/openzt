@@ -245,7 +245,6 @@ pub fn init() {
         crate::game_rand::init();
         crate::ztresearch::research_branch_detours::init();
         crate::ztresearch::research_cheat_reimplementation::init();
-        crate::ztresearch::lifecycle::init();
         crate::ztworld::mgr::init_detours();
         crate::bfpathfinder::init();
         crate::bfgoal::init();

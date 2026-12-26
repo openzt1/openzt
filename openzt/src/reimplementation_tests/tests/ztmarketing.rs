@@ -177,23 +177,10 @@ pub(crate) fn run_marketing_set_funding_level_test(failure_log: &mut Option<std:
         let reimpl_index = reimpl_marketing.current_funding_level();
         marketing_live_support::destroy_standalone_marketing(reimpl_ptr);
 
-        let hooked_ptr = marketing_live_support::build_standalone_marketing(current_funding_level, level_count);
-        unsafe { ztmarketing::SET_FUNDING_LEVEL.hooked()(hooked_ptr as *const u32, level) };
-        let hooked_index = unsafe { &*hooked_ptr }.current_funding_level();
-        marketing_live_support::destroy_standalone_marketing(hooked_ptr);
-
         prop_assert_eq!(
             real_index,
             reimpl_index,
             "current_funding_level mismatch for start={}, level_count={}, level={}",
-            current_funding_level,
-            level_count,
-            level
-        );
-        prop_assert_eq!(
-            real_index,
-            hooked_index,
-            "hooked current_funding_level mismatch for start={}, level_count={}, level={}",
             current_funding_level,
             level_count,
             level
@@ -830,9 +817,11 @@ pub(crate) fn run_marketingmgr_load_configurations_test(failure_log: &mut Option
     let Ok(path_cstring) = std::ffi::CString::new(path.as_str()) else {
         return finish_test(test_name, vec![format!("path {path:?} holds a NUL")], failure_log);
     };
-    let table = |mgr: &ZTMarketingMgr| -> (Vec<(i32, i32, u32)>, u32) {
+    let table = |mgr: &ZTMarketingMgr| -> (u32, bool, Vec<(i32, i32, u32)>, u32) {
         let marketing = mgr.marketing();
         (
+            mgr.tick_accumulator(),
+            marketing.is_some(),
             marketing.map(|m| m.funding_levels().iter().map(|l| (l.name_id(), l.benefit(), l.cost().to_bits())).collect()).unwrap_or_default(),
             marketing.map(|m| m.current_funding_level()).unwrap_or(0),
         )
@@ -840,11 +829,14 @@ pub(crate) fn run_marketingmgr_load_configurations_test(failure_log: &mut Option
     let mut failures: Vec<String> = Vec::new();
 
     let real_ptr = marketing_live_support::build_standalone_marketing_mgr(0, std::ptr::null_mut());
-    let real_ok = unsafe { ZTMARKETINGMGR_LOAD_CONFIGURATIONS.vanilla()(real_ptr as *const u32, path_cstring.as_ptr()) };
-    let real = table(unsafe { &*real_ptr });
-    unsafe { ZTMARKETINGMGR_CLEAR_CONFIGURATIONS.vanilla()(real_ptr as *const u32) };
+    let (real_ok, real) = crate::reimplementation_tests::harness::with_all_ports_off(&[], || {
+        let ok = unsafe { ZTMARKETINGMGR_LOAD_CONFIGURATIONS.vanilla()(real_ptr as *const u32, path_cstring.as_ptr()) };
+        let snap = table(unsafe { &*real_ptr });
+        unsafe { ZTMARKETINGMGR_CLEAR_CONFIGURATIONS.vanilla()(real_ptr as *const u32) };
+        (ok, snap)
+    });
     marketing_live_support::destroy_standalone_marketing_mgr(real_ptr);
-    if !real_ok || real.0.is_empty() {
+    if !real_ok || real.2.is_empty() {
         failures.push(format!("vanilla loaded nothing from {path:?} ({real_ok})"));
     }
 
@@ -900,129 +892,6 @@ pub(crate) fn run_marketing_detours_enabled_test(failure_log: &mut Option<std::f
     let disabled: Vec<&'static str> = marketing_live_support::detour_status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
     let failures = if disabled.is_empty() { Vec::new() } else { vec![format!("detours not enabled: {disabled:?}")] };
     finish_test("ZTMARKETING_DETOURS_ENABLED", failures, failure_log)
-}
-
-/// ZTMARKETING_ITEM_METHODS_LIVE: compares `ZTMarketing::ZTMarketing` (`0x00591978`), `loadConfiguration`
-/// (`0x005916ff`), `clearConfiguration` (`0x005b0d0c`), and `setFundingLevel` (`0x00594f4f`) across `.vanilla()`
-/// (with sibling detours switched off), the Rust port, and `.hooked()`.
-pub(crate) fn run_marketing_item_methods_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use crate::reimplementation_tests::{harness::with_all_ports_off, synthetic_config::SyntheticConfig};
-    use crate::ztmarketing::marketing_item_detours;
-
-    let test_name = "ZTMARKETING_ITEM_METHODS_LIVE";
-    let cfg = SyntheticConfig::new(
-        "[marketing]\n\
-         funding = none\n\
-         funding = normal\n\
-         \n\
-         [none]\n\
-         name = 23100\n\
-         cost = 0.0\n\
-         benefit = 0\n\
-         \n\
-         [normal]\n\
-         name = 23102\n\
-         cost = 100.5\n\
-         benefit = 2\n",
-    );
-    let missing = c"openzt_synth/missing_marketing.cfg";
-
-    #[derive(Clone, Copy)]
-    enum Pole {
-        Vanilla,
-        Port,
-        Hooked,
-    }
-
-    let snapshot = |ptr: u32| -> (bool, u32, Vec<(i32, i32, u32)>) {
-        let m = unsafe { &*(ptr as *const ZTMarketing) };
-        (
-            m.is_config_loaded(),
-            m.current_funding_level(),
-            m.funding_levels().iter().map(|l| (l.name_id(), l.benefit(), l.cost().to_bits())).collect(),
-        )
-    };
-
-    let run_pole = |pole: Pole| {
-        let raw = unsafe { standalone::OPERATOR_NEW.original()(size_of::<ZTMarketing>() as u32) } as u32;
-        unsafe { std::ptr::write_bytes(raw as *mut u8, 0xcc, size_of::<ZTMarketing>()) };
-
-        let execute = || {
-            let ctor_ret = match pole {
-                Pole::Vanilla => unsafe { ztmarketing::CONSTRUCTOR.vanilla()(raw as *const u32) as u32 },
-                Pole::Port => marketing_item_detours::construct(raw),
-                Pole::Hooked => unsafe { ztmarketing::CONSTRUCTOR.hooked()(raw as *const u32) as u32 },
-            };
-            let after_ctor = snapshot(raw);
-
-            let miss_ok = match pole {
-                Pole::Vanilla => unsafe { ztmarketing::LOAD_CONFIGURATION.vanilla()(raw as *const u32, missing.as_ptr()) },
-                Pole::Port => marketing_item_detours::load_configuration(raw, missing.as_ptr()),
-                Pole::Hooked => unsafe { ztmarketing::LOAD_CONFIGURATION.hooked()(raw as *const u32, missing.as_ptr()) },
-            };
-            let after_miss = snapshot(raw);
-
-            let hit_ok = match pole {
-                Pole::Vanilla => unsafe { ztmarketing::LOAD_CONFIGURATION.vanilla()(raw as *const u32, cfg.path_cstr().as_ptr()) },
-                Pole::Port => marketing_item_detours::load_configuration(raw, cfg.path_cstr().as_ptr()),
-                Pole::Hooked => unsafe { ztmarketing::LOAD_CONFIGURATION.hooked()(raw as *const u32, cfg.path_cstr().as_ptr()) },
-            };
-            let after_hit = snapshot(raw);
-
-            match pole {
-                Pole::Vanilla => unsafe { ztmarketing::SET_FUNDING_LEVEL.vanilla()(raw as *const u32, 1) },
-                Pole::Port => unsafe { &*(raw as *const ZTMarketing) }.set_funding_level(1),
-                Pole::Hooked => unsafe { ztmarketing::SET_FUNDING_LEVEL.hooked()(raw as *const u32, 1) },
-            }
-            let level_in_range = unsafe { &*(raw as *const ZTMarketing) }.current_funding_level();
-
-            match pole {
-                Pole::Vanilla => unsafe { ztmarketing::SET_FUNDING_LEVEL.vanilla()(raw as *const u32, 9) },
-                Pole::Port => unsafe { &*(raw as *const ZTMarketing) }.set_funding_level(9),
-                Pole::Hooked => unsafe { ztmarketing::SET_FUNDING_LEVEL.hooked()(raw as *const u32, 9) },
-            }
-            let level_oob = unsafe { &*(raw as *const ZTMarketing) }.current_funding_level();
-
-            match pole {
-                Pole::Vanilla => unsafe { ztmarketing::CLEAR_CONFIGURATION.vanilla()(raw as *const u32) },
-                Pole::Port => marketing_item_detours::clear_configuration(raw),
-                Pole::Hooked => unsafe { ztmarketing::CLEAR_CONFIGURATION.hooked()(raw as *const u32) },
-            }
-            let after_clear = snapshot(raw);
-            (ctor_ret == raw, after_ctor, miss_ok, after_miss, hit_ok, after_hit, level_in_range, level_oob, after_clear)
-        };
-
-        let result = match pole {
-            Pole::Vanilla => with_all_ports_off(&["resource_manager"], execute),
-            _ => execute(),
-        };
-
-        crate::bfconfigfile::release(raw);
-        let begin: u32 = get_from_memory(raw + 0x10);
-        if begin != 0 {
-            let cap_end: u32 = get_from_memory(raw + 0x18);
-            crate::vanilla_pool::free(begin, (cap_end - begin) / 0xc * 0xc);
-        }
-        crate::bfconfigfile::destroy_sections(raw);
-        unsafe { standalone::OPERATOR_DELETE.original()(raw) };
-        result
-    };
-
-    let van = run_pole(Pole::Vanilla);
-    let port = run_pole(Pole::Port);
-    let hooked = run_pole(Pole::Hooked);
-
-    let mut failures = Vec::new();
-    if !van.0 || van.2 || !van.4 || van.5 .2.len() != 2 || van.6 != 1 || van.7 != 0 || !van.8 .2.is_empty() {
-        failures.push(format!("unexpected vanilla outcome: {van:?}"));
-    }
-    if port != van {
-        failures.push(format!("port != vanilla: {port:?} vs {van:?}"));
-    }
-    if hooked != van {
-        failures.push(format!("hooked != vanilla: {hooked:?} vs {van:?}"));
-    }
-    finish_test(test_name, failures, failure_log)
 }
 
 /// ZTMARKETINGMGR_REAL_ZOO_SAVE_LOAD_ROUNDTRIP_LIVE: genuine full round-trip against the real, live

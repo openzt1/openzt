@@ -1,7 +1,11 @@
 //! `ZTCheat`, vanilla's hidden cheats: names typed for an exhibit, the Halloween changes at the start of a game, the
 //! sounds a cheat plays, and the set of names (`std::set<std::string>`) a saved game keeps.
 
-use std::ffi::c_void;
+use std::{
+    collections::BTreeMap,
+    ffi::c_void,
+    sync::{LazyLock, Mutex},
+};
 
 use openzt_detour::{
     generated::{
@@ -9,7 +13,7 @@ use openzt_detour::{
             ASSIGN_IF_POSITIVE, COLLOSEUM, DEALLOCATE, FLYINGOBJECT, GEORGE_W, HITCHCOCK, OPERATOR_NEW, PERMANENTFLYINGOBJECT, POO_ROCK,
             WRITE_BYTES_TO_FILE,
         },
-        ztcheat::{CLEAR, ENTITY_REMOVED, GUEST_ENTERS, LOAD, RENAME_ENTITY, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
+        ztcheat::{CLEAR, ENTITY_REMOVED, GUEST_ENTERS, INIT, LOAD, RENAME_ENTITY, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
         ztmapview::{PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY as MAPVIEW_REMOVE_ENTITY},
     },
     FunctionDef,
@@ -18,12 +22,15 @@ use openzt_detour_macro::detour_mod;
 use tracing::error;
 
 use crate::{
+    bfconfigfile,
     globals::get_module_base,
+    pool_vec::PoolVec,
+    resource_manager::vanilla_lookup,
     sound::{sndsound, Sound},
     type_setters::{class_name, for_each_entity, get_type, is_cast_class, set_available, type_id, world},
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method},
-    vanilla_rbtree::{rb_string_map_find, rb_string_set_clear, rb_string_set_insert, walk_nodes},
-    vanilla_string::{object_bytes, VanillaString},
+    vanilla_rbtree::{rb_string_map_find, rb_string_set_clear, rb_string_set_insert, rb_tree_destroy, walk_nodes},
+    vanilla_string::{c_string_bytes, object_bytes, VanillaString},
     ztgamemgr::ZTGameMgr,
     ztresearch::ZTResearchMgr,
     ztunit::ZTUnit,
@@ -41,8 +48,81 @@ pub(crate) const PERMANENT_FLYING_OBJECT: FunctionDef<unsafe extern "cdecl" fn(i
 
 /// The saved names, `{head*, size}`.
 pub(crate) const NAME_SET_RVA: u32 = 0x0064_1860 - 0x40_0000;
-/// `DAT_00639040`: `std::map<std::string, CheatNameEntry>` loaded from `cheats.cfg`.
+/// `DAT_00639040`: vanilla's `std::map<std::string, CheatNameEntry>` loaded from `skeepr` `.cfg` resources.
+/// Kept only for live tests comparing against vanilla; production code reads [`CHEAT_NAME_TABLE`].
 pub(crate) const CHEAT_NAME_MAP_RVA: u32 = 0x0063_9040 - 0x40_0000;
+
+/// One block loaded by `ZTCheat::init` (`0x00514554`) from a `skeepr` `.cfg` resource.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CheatNameEntry {
+    pub(crate) type_name: Vec<u8>,
+    pub(crate) sub_type_name: Vec<u8>,
+    pub(crate) bonus_cash: i32,
+    pub(crate) color0: i32,
+    pub(crate) color1: i32,
+    pub(crate) color2: i32,
+    pub(crate) add_research: Vec<i32>,
+    pub(crate) one_time_bonus: bool,
+}
+
+static CHEAT_NAME_TABLE: LazyLock<Mutex<BTreeMap<Vec<u8>, CheatNameEntry>>> = LazyLock::new(|| Mutex::new(BTreeMap::new()));
+
+/// `ZTCheat::init` (`0x00514554`, with its body block at `0x005cba96`): clears the cheat-name table, finds every
+/// `skeepr` `.cfg` resource via `BFResource::find`, and creates or updates one [`CheatNameEntry`] per block.
+pub(crate) fn init_cheat_table() {
+    const SET_NODE_SIZE: u32 = 20;
+    CHEAT_NAME_TABLE.lock().unwrap().clear();
+
+    let mut found_set = [0u32; 3];
+    let set_addr = found_set.as_mut_ptr() as u32;
+    vanilla_lookup::find(set_addr, Some(c"skeepr".as_ptr() as u32), c".cfg".as_ptr() as u32);
+    let paths: Vec<u32> = walk_nodes(found_set[0]).map(|node| get_from_memory::<u32>(node + 0x10)).collect();
+
+    for path_ptr in paths {
+        let mut cfg = [0u32; 3];
+        let cfg_addr = cfg.as_mut_ptr() as u32;
+        bfconfigfile::construct(cfg_addr);
+        if bfconfigfile::attempt(cfg_addr, path_ptr) {
+            let mut blocks = PoolVec::sized(4);
+            bfconfigfile::get_blocks(cfg_addr, blocks.out_pointer() as u32);
+            let block_count = blocks.end().wrapping_sub(blocks.begin()) >> 2;
+            for i in 0..block_count {
+                let block_ptr: u32 = get_from_memory(blocks.begin() + i * 4);
+                let block_name = c_string_bytes(block_ptr);
+
+                let mut table = CHEAT_NAME_TABLE.lock().unwrap();
+                let entry = table.entry(block_name).or_default();
+
+                let mut out_str = 0u32;
+                if bfconfigfile::get_string(cfg_addr, block_ptr, c"type".as_ptr() as u32, &mut out_str as *mut u32 as u32) {
+                    entry.type_name = c_string_bytes(out_str);
+                }
+                if bfconfigfile::get_string(cfg_addr, block_ptr, c"subtype".as_ptr() as u32, &mut out_str as *mut u32 as u32) {
+                    entry.sub_type_name = c_string_bytes(out_str);
+                }
+
+                let mut research_list = PoolVec::sized(4);
+                bfconfigfile::get_int_list(cfg_addr, research_list.out_pointer() as u32, block_ptr, c"addresearch".as_ptr() as u32);
+                let research_count = research_list.end().wrapping_sub(research_list.begin()) >> 2;
+                for j in 0..research_count {
+                    entry.add_research.push(get_from_memory(research_list.begin() + j * 4));
+                }
+
+                bfconfigfile::get_int(cfg_addr, block_ptr, c"bonuscash".as_ptr() as u32, &mut entry.bonus_cash as *mut i32 as u32);
+                bfconfigfile::get_int(cfg_addr, block_ptr, c"color0".as_ptr() as u32, &mut entry.color0 as *mut i32 as u32);
+                bfconfigfile::get_int(cfg_addr, block_ptr, c"color1".as_ptr() as u32, &mut entry.color1 as *mut i32 as u32);
+                bfconfigfile::get_int(cfg_addr, block_ptr, c"color2".as_ptr() as u32, &mut entry.color2 as *mut i32 as u32);
+
+                let mut one_time = 1i32;
+                bfconfigfile::get_int(cfg_addr, block_ptr, c"oneTimeBonus".as_ptr() as u32, &mut one_time as *mut i32 as u32);
+                entry.one_time_bonus = one_time == 1;
+            }
+        }
+        bfconfigfile::destroy(cfg_addr);
+    }
+
+    rb_tree_destroy(set_addr, SET_NODE_SIZE);
+}
 const GAME_MGR_RVA: u32 = 0x0063_8048 - 0x40_0000;
 const SCENARIO_MGR_RVA: u32 = 0x0063_8ff8 - 0x40_0000;
 const RESEARCH_MGR_RVA: u32 = 0x0063_9010 - 0x40_0000;
@@ -618,8 +698,8 @@ fn set_guest_cheat_bit(entity: u32, bit: u8) {
 }
 
 /// `ZTCheat::renameEntity` (`0x0044940b`): runs any hardcoded entity-rename cheat matching `entity` and `new_name`,
-/// then (when not loading) checks the `cheats.cfg` name map (`DAT_00639040`) and applies its donation, colour
-/// replacements, research completions, and one-time name-set registration (`DAT_00641860`).
+/// then (when not loading) checks the `skeepr` `.cfg` name table ([`CHEAT_NAME_TABLE`]) and applies its donation,
+/// colour replacements, research completions, and one-time name-set registration (`DAT_00641860`).
 pub(crate) fn rename_entity(entity: u32, _old_name: u32, new_name: u32) {
     let name = object_bytes(new_name);
     if entity != 0 {
@@ -733,42 +813,36 @@ pub(crate) fn rename_entity(entity: u32, _old_name: u32, new_name: u32) {
         return;
     }
 
-    let Some(node) = rb_string_map_find(base() + CHEAT_NAME_MAP_RVA, &name) else {
+    let Some(entry) = CHEAT_NAME_TABLE.lock().unwrap().get(&name).cloned() else {
         return;
     };
     let name_set = base() + NAME_SET_RVA;
-    if get_from_memory::<u8>(node + 0x50) != 0 && rb_string_map_find(name_set, &name).is_some() {
+    if entry.one_time_bonus && rb_string_map_find(name_set, &name).is_some() {
         return;
     }
 
     // Vanilla gates both the `type_name` and `sub_type_name` checks on `entry.type_name` being non-empty.
-    let entry_type_name = object_bytes(node + 0x1c);
-    if !entry_type_name.is_empty() {
+    if !entry.type_name.is_empty() {
         let entity_type: u32 = get_from_memory(entity + ENTITY_TYPE);
-        if entry_type_name != object_bytes(entity_type + TYPE_NAME)
-            || object_bytes(node + 0x28) != object_bytes(entity_type + TYPE_SUB_NAME)
+        if entry.type_name != object_bytes(entity_type + TYPE_NAME)
+            || entry.sub_type_name != object_bytes(entity_type + TYPE_SUB_NAME)
         {
             return;
         }
     }
 
-    let donation: i32 = get_from_memory(node + 0x34);
-    add_donation(get_from_memory(base() + GAME_MGR_RVA), donation as f32);
-    assign_if_positive(entity, 0, get_from_memory::<u32>(node + 0x38) as u8);
-    assign_if_positive(entity, 1, get_from_memory::<u32>(node + 0x3c) as u8);
-    assign_if_positive(entity, 2, get_from_memory::<u32>(node + 0x40) as u8);
+    add_donation(get_from_memory(base() + GAME_MGR_RVA), entry.bonus_cash as f32);
+    assign_if_positive(entity, 0, entry.color0 as u8);
+    assign_if_positive(entity, 1, entry.color1 as u8);
+    assign_if_positive(entity, 2, entry.color2 as u8);
 
     let research_mgr_ptr: u32 = get_from_memory(base() + RESEARCH_MGR_RVA);
     if research_mgr_ptr != 0 {
         let research_mgr = unsafe { ref_from_memory::<ZTResearchMgr>(research_mgr_ptr as *const u32) };
-        let mut cursor: u32 = get_from_memory(node + 0x44);
-        let end: u32 = get_from_memory(node + 0x48);
-        while cursor != end {
-            let program_id: i32 = get_from_memory(cursor);
+        for &program_id in &entry.add_research {
             if let Some(program) = research_mgr.get_program(program_id) {
                 program.on_completion();
             }
-            cursor = cursor.wrapping_add(4);
         }
     }
     rb_string_set_insert(name_set, &name);
@@ -895,6 +969,11 @@ mod detours {
         clear();
     }
 
+    #[detour(INIT)]
+    unsafe extern "stdcall" fn init_detour() {
+        init_cheat_table();
+    }
+
     #[detour(START_OF_GAME)]
     unsafe extern "stdcall" fn start_of_game_detour() {
         start_of_game();
@@ -964,13 +1043,25 @@ pub fn init() {
 
 #[cfg(feature = "reimplementation-tests")]
 pub(crate) mod live_support {
+    use std::collections::BTreeMap;
+
     pub(crate) use super::{
-        BLUE_FANG_FLAG_RVA, BONUS_ASKED_RVA, BONUS_GIVEN_RVA, CHEAT_NAME_MAP_RVA, CHEAT_SOUND_RVAS, DEER_FLAG_RVA, DOLITTLE_FLAG_RVA,
-        EGGMAN_FLAG_RVA, FRANKENSTEIN_FLAG_RVA, HALLOWEEN_OBJECT_RVA, HALLOWEEN_REWARD_GIVEN_RVA, HOLIDAY_REWARDS, KEEPER_FLAG_RVA,
-        LOADING_FLAG_RVA, MICROSOFT_FLAG_RVA, NAME_SET_RVA, ROSALIE_FLAG_RVA, SCHOLL_FLAG_RVA, START_FLAG_RVAS, WONDERLAND_FLAG_RVA,
+        CheatNameEntry, BLUE_FANG_FLAG_RVA, BONUS_ASKED_RVA, BONUS_GIVEN_RVA, CHEAT_NAME_MAP_RVA, CHEAT_SOUND_RVAS, DEER_FLAG_RVA,
+        DOLITTLE_FLAG_RVA, EGGMAN_FLAG_RVA, FRANKENSTEIN_FLAG_RVA, HALLOWEEN_OBJECT_RVA, HALLOWEEN_REWARD_GIVEN_RVA, HOLIDAY_REWARDS,
+        KEEPER_FLAG_RVA, LOADING_FLAG_RVA, MICROSOFT_FLAG_RVA, NAME_SET_RVA, ROSALIE_FLAG_RVA, SCHOLL_FLAG_RVA, START_FLAG_RVAS,
+        WONDERLAND_FLAG_RVA,
     };
 
     pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
         super::detours::status()
+    }
+
+    pub(crate) fn dump_cheat_table() -> BTreeMap<Vec<u8>, CheatNameEntry> {
+        super::CHEAT_NAME_TABLE.lock().unwrap().clone()
+    }
+
+    pub(crate) fn replace_cheat_table(table: BTreeMap<Vec<u8>, CheatNameEntry>) -> BTreeMap<Vec<u8>, CheatNameEntry> {
+        let mut guard = super::CHEAT_NAME_TABLE.lock().unwrap();
+        std::mem::replace(&mut *guard, table)
     }
 }
