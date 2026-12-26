@@ -465,3 +465,50 @@ pub(crate) fn run_gxlleanim_uninitialized_copy_live_test(failure_log: &mut Optio
 
     finish_test("GXLLEANIM_UNINITIALIZED_COPY_LIVE", failures, failure_log)
 }
+
+/// `GXLLEANIM_DELETING_DTOR_LIVE`: compares `GXLLEAnim::scalar_deleting_destructor` (`0x0060e4f5`,
+/// `msvc_std_vector_deleter::VECTOR_DELETER`) across `.vanilla()`, `gxlleanim::destruct_anim_deleting`, and
+/// `.hooked()` for both `flags = 0` (in-place) and `flags = 1` (heap-allocated via `operator new`).
+pub(crate) fn run_gxlleanim_deleting_dtor_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{msvc_std_vector_deleter::VECTOR_DELETER, standalone::OPERATOR_NEW};
+    use crate::reimplementation_tests::harness::with_ports_off;
+
+    let mut failures = Vec::new();
+    let resource = Resource::new();
+    let mut probe = Box::new(0u32);
+    let probe_addr = &mut *probe as *mut u32 as u32;
+    let held = resource.hold(probe_addr);
+    if held == 0 || resource.count() != Some(1) {
+        failures.push(format!("the test resource was not served: {held:#x}, count {:?}", resource.count()));
+        return finish_test("GXLLEANIM_DELETING_DTOR_LIVE", failures, failure_log);
+    }
+    drop_holder(held);
+
+    let mut storage = Box::new([0u32; 7]);
+    for flags in [0u8, 1u8] {
+        for (capacity, frames) in [(0u32, 0u32), (4, 3), (40, 10)] {
+            for is_held in [false, true] {
+                let label = format!("GXLLEAnim deleting dtor flags={flags} cap={capacity} held={is_held}");
+                compare_poles(&mut failures, &label, |pole| {
+                    let anim = if flags == 0 {
+                        storage.as_mut_ptr() as u32
+                    } else {
+                        (unsafe { OPERATOR_NEW.original()(ANIM_SIZE) }) as u32
+                    };
+                    let buffer = build_anim(anim, capacity, frames, is_held.then_some(&resource));
+                    let ret = match pole {
+                        Pole::Vanilla => with_ports_off(&["gxlleanim", "std_vectors"], || unsafe {
+                            VECTOR_DELETER.vanilla()(anim as *const c_void, flags) as u32
+                        }),
+                        Pole::Port => gxlleanim::destruct_anim_deleting(anim, flags),
+                        Pole::Hooked => unsafe { VECTOR_DELETER.hooked()(anim as *const c_void, flags) as u32 },
+                    };
+                    let words = if flags == 0 { Some(anim_words(anim, buffer)) } else { None };
+                    (ret == anim, words, resource.count(), is_freelist_head(buffer, capacity * 4))
+                });
+            }
+        }
+    }
+
+    finish_test("GXLLEANIM_DELETING_DTOR_LIVE", failures, failure_log)
+}

@@ -23,6 +23,8 @@ use openzt_detour::generated::{
     bfresource::{RELEASE_2, SET_HANDLE_6},
     gxlleanim::{DESTRUCTOR, RELEASE},
     gxlleanimset::RELEASE as SET_RELEASE,
+    msvc_std_vector_deleter::VECTOR_DELETER as ANIM_DELETING_DESTRUCTOR,
+    standalone::OPERATOR_DELETE,
 };
 use openzt_detour::FunctionDef;
 use openzt_detour_macro::detour_mod;
@@ -70,6 +72,16 @@ pub(crate) fn release_anim(anim: u32) {
 pub(crate) fn destruct_anim(anim: u32) {
     release_anim(anim);
     std_vectors::free_buffer(anim + ANIM_FRAMES, WORD_SIZE);
+}
+
+/// `GXLLEAnim::scalar_deleting_destructor` (`0x0060e4f5`, named `VECTOR_DELETER` in `generated.rs`): runs
+/// [`destruct_anim`] and frees `anim` via `operator delete` when bit 0 of `flags` is set. Returns `anim`.
+pub(crate) fn destruct_anim_deleting(anim: u32, flags: u8) -> u32 {
+    destruct_anim(anim);
+    if flags & 1 != 0 {
+        unsafe { OPERATOR_DELETE.original()(anim) };
+    }
+    anim
 }
 
 /// `GXLLEAnimSet::release()`: destroys every animation, empties the list but keeps its buffer, and clears the three
@@ -151,6 +163,11 @@ mod detours {
     #[detour(DESTRUCTOR)]
     unsafe extern "thiscall" fn anim_destructor_detour(this: *const u32) {
         destruct_anim(this as u32);
+    }
+
+    #[detour(ANIM_DELETING_DESTRUCTOR)]
+    unsafe extern "thiscall" fn anim_deleting_destructor_detour(this: *const c_void, flags: u8) -> *const u32 {
+        destruct_anim_deleting(this as u32, flags) as *const u32
     }
 
     #[detour(SET_RELEASE)]

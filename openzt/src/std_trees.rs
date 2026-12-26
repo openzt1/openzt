@@ -39,13 +39,15 @@ use openzt_detour::generated::{
     bftile_bfmap_tree::BFMAP_TREE,
     msvc_std::{DISTANCE_TREE_ITER_0X4018F7, DISTANCE_TREE_ITER_THUNK_0X42790D},
     msvc_std_map_string_word::INSERT_0X40ACB3 as MAP_STRING_WORD_INSERT,
-    msvc_std_mapint_float::{OPERATOR_INDEX as INT_MAP_INDEX, TREE as INT_FLOAT_MAP_CTOR},
+    msvc_std_mapint_float::{MAPIF_ASSIGN as TREE80_CTOR, OPERATOR_INDEX as INT_MAP_INDEX, TREE as INT_FLOAT_MAP_CTOR},
+    msvc_std_mapint_int::TREE_CTOR as TREE24_DEFAULT_CTOR,
     msvc_std_mapint_habitatsuitability::{
         OPERATOR_ASSIGN as SUITABILITY_MAP_ASSIGN, OPERATOR_INDEX as SUITABILITY_MAP_INDEX, TREE as SUITABILITY_MAP_CTOR,
         TREE_DTOR as SUITABILITY_MAP_DTOR,
     },
     msvc_std_setptr::INSERT_0X5B355E as SET_PTR_INSERT,
     msvc_std_tree20::{CLEAR_1 as TREE20_CLEAR, DESTROY as TREE20_DESTROY},
+    msvc_std_tree24::{CLEAR_0X4024C3 as TREE24_CLEAR, TREE24_CTOR as TREE24_BASE_CTOR},
     msvc_std_tree32::{TREE32_CTOR as TREE32_BASE_CTOR, TREE32_DEFAULT_0X4B3805 as TREE32_DEFAULT_CTOR, TREE32_FLAG as TREE32_CTOR},
     msvc_std_tree36::{CLEAR as TREE36_CLEAR, OPERATOR_INDEX as TREE36_INDEX},
     msvc_std_tree40::TREE40_CTOR,
@@ -76,6 +78,7 @@ pub(crate) const TREE32_NODE_SIZE: u32 = 0x20;
 pub(crate) const TREE36_NODE_SIZE: u32 = 0x24;
 pub(crate) const TREE40_NODE_SIZE: u32 = 0x28;
 pub(crate) const TREE48_NODE_SIZE: u32 = 0x30;
+pub(crate) const TREE80_NODE_SIZE: u32 = 0x50;
 pub(crate) const SUITABILITY_NODE_SIZE: u32 = 0x84;
 
 /// `map<int, T>::insert(hint, pair)`. It answers its result pointer in `EAX`, which callers dereference and the `void`
@@ -118,6 +121,29 @@ pub(crate) const TREE_ITERATOR_DEREF: FunctionDef<unsafe extern "thiscall" fn(*c
 /// (`head->left`) into `*out` and returns `out` in `EAX`, which callers dereference and the `void` `generated.rs`
 /// entry does not say.
 pub(crate) const TREE_BEGIN: FunctionDef<unsafe extern "thiscall" fn(*const c_void, *mut u32) -> *mut u32> = FunctionDef::new(0x0040_4a67);
+
+/// `msvc_std::tree24::tree24_ctor` (`0x00404fd6`): `_Rb_tree_base` constructor allocating only the
+/// 24-byte sentinel node from `PoolAlloc` and storing it at `*container`. Returns `container`.
+pub(crate) fn construct_tree24_base(container: u32) -> u32 {
+    save_to_memory(container, 0u32);
+    let head = vanilla_pool::allocate_small(MAP_NODE_SIZE);
+    save_to_memory(container, head);
+    container
+}
+
+/// `msvc_std::map<int, int>::Tree_CTOR` (`0x004beef1`): an empty 24-byte-node tree whose comparator byte is the top
+/// byte of `container` (from vanilla's uninitialized stack slot after `PUSH ECX`).
+pub(crate) fn construct_tree24_default(container: u32) {
+    save_to_memory(container, 0u32);
+    attach_head(container, vanilla_pool::allocate_small(MAP_NODE_SIZE), (container >> 24) as u8);
+}
+
+/// `msvc_std::map<basic_string, BFScenarioInfo>::map` (`0x00525e40`, named `MAPIF_ASSIGN` in `generated.rs`):
+/// an empty 80-byte-node red-black tree with `comparator`.
+pub(crate) fn construct_tree80(container: u32, comparator: u8) {
+    save_to_memory(container, 0u32);
+    attach_head(container, vanilla_pool::allocate_small(TREE80_NODE_SIZE), comparator);
+}
 
 /// `msvc_std::tree32::tree32_CTOR` (`0x00409a84`): `_Rb_tree_base` constructor allocating only the
 /// 32-byte sentinel node from `PoolAlloc` and storing it at `*container`. Returns `container`.
@@ -510,6 +536,28 @@ mod detours {
     unsafe extern "thiscall" fn bfmap_tree_ctor_detour(this: *const u32, comparator: *const u8, _allocator: u32) -> *const u32 {
         construct_tree48(this as u32, get_from_memory(comparator as u32));
         this
+    }
+
+    #[detour(TREE24_BASE_CTOR)]
+    unsafe extern "thiscall" fn tree24_base_ctor_detour(this: *const u32, _allocator: u32) -> *const u32 {
+        construct_tree24_base(this as u32) as *const u32
+    }
+
+    #[detour(TREE24_DEFAULT_CTOR)]
+    unsafe extern "thiscall" fn tree24_default_ctor_detour(this: *const i32) -> *const u32 {
+        construct_tree24_default(this as u32);
+        this as *const u32
+    }
+
+    #[detour(TREE24_CLEAR)]
+    unsafe extern "thiscall" fn tree24_clear_detour(this: *const u32) {
+        rb_tree_clear(this as u32, MAP_NODE_SIZE);
+    }
+
+    #[detour(TREE80_CTOR)]
+    unsafe extern "thiscall" fn tree80_ctor_detour(this: *const c_void, comparator: *const u8, _allocator: u32) -> *const u32 {
+        construct_tree80(this as u32, get_from_memory(comparator as u32));
+        this as *const u32
     }
 }
 

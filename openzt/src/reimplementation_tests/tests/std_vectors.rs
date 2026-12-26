@@ -2129,3 +2129,164 @@ pub(crate) fn run_std_vectors_pod_init_live_test(failure_log: &mut Option<std::f
     }
     finish_test("STD_VECTORS_POD_INIT_LIVE", failures, failure_log)
 }
+
+/// `STD_VECTORS_STAGE26_LIVE`: compares `vector<string>::~vector` (`0x00402466`), `vector<GXMixerLink>::push_back`
+/// (`0x0040dfe1`), `vector<ZTBuildingType::SlotType>::free_buffer` (`0x005049b7`), and
+/// `ZTBuildingType::SlotType::scalar_deleting_destructor` (`0x005049f6`) across `.vanilla()`, the Rust port, and
+/// `.hooked()`.
+pub(crate) fn run_std_vectors_stage26_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        msvc_std_vectorbasic_string::DESTRUCTOR_0X402466 as STRINGS_DESTROY,
+        msvc_std_vectorgxmixerlink::PUSH_BACK_0X40DFE1 as MIXER_LINKS_PUSH_BACK,
+        standalone::OPERATOR_NEW,
+        vectorztbuildingtype_slottype::FREE_BUFFER_0X5049B7 as FREE_SLOT_TYPES,
+        ztbuildingtype::SLOT_TYPE_SCALAR_DELETING_DESTRUCTOR_0X5049F6 as SLOT_TYPE_DELETING_DESTROY,
+    };
+    use crate::reimplementation_tests::harness::with_ports_off;
+    use crate::std_vectors::STRING_SIZE;
+
+    let mut failures = Vec::new();
+
+    // 1. vector<string>::~vector (0x00402466)
+    let str_sizes = [class_of(8), class_of(16), class_of(STRING_SIZE), class_of(3 * STRING_SIZE)];
+    str_sizes.iter().for_each(|&s| prime(s));
+    let long_str = vec![b'z'; 160];
+    let str_cases: [(&str, u32, &[&[u8]]); 4] = [
+        ("strings_dtor_null", 0, &[]),
+        ("strings_dtor_empty_cap2", 2, &[]),
+        ("strings_dtor_one", 1, &[b"hello"]),
+        ("strings_dtor_three_mixed", 3, &[b"", b"short_name", long_str.as_slice()]),
+    ];
+    for &(label, cap, elems) in &str_cases {
+        compare_poles_sizes(&mut failures, label, &str_sizes, |pole| {
+            let begin = allocate(cap * STRING_SIZE);
+            for (i, &bytes) in elems.iter().enumerate() {
+                let first = bytes.as_ptr() as u32;
+                crate::vanilla_string::construct_range(
+                    begin + (i as u32) * STRING_SIZE,
+                    first,
+                    first.wrapping_add(bytes.len() as u32),
+                );
+            }
+            let end = begin + (elems.len() as u32) * STRING_SIZE;
+            let cap_end = begin + cap * STRING_SIZE;
+            let mut header = Header::new(begin, end, cap_end);
+            match pole {
+                Pole::Vanilla => with_ports_off(&["std_containers", "std_vectors"], || unsafe {
+                    STRINGS_DESTROY.vanilla()(header.address() as *const u32);
+                }),
+                Pole::Port => std_vectors::strings_destroy(header.address()),
+                Pole::Hooked => unsafe { STRINGS_DESTROY.hooked()(header.address() as *const u32) },
+            }
+            str_sizes.iter().map(|&s| Allocator::dump(s)).collect()
+        });
+    }
+
+    // 2. vector<GXMixerLink>::push_back (0x0040dfe1): empty->1, spare capacity, and doubling reallocations.
+    let link_sizes = [class_of(MIXER_LINK_SIZE), class_of(2 * MIXER_LINK_SIZE), class_of(4 * MIXER_LINK_SIZE)];
+    link_sizes.iter().for_each(|&s| prime(s));
+    for &(label, init_len, init_cap) in &[
+        ("links_push_empty", 0u32, 0u32),
+        ("links_push_spare", 1, 3),
+        ("links_push_grow_1_to_2", 1, 1),
+        ("links_push_grow_2_to_4", 2, 2),
+        ("links_push_grow_4_to_8", 4, 4),
+    ] {
+        compare_poles_sizes(&mut failures, label, &link_sizes, |pole| {
+            let mut fake_mixers = [Box::new([0u32; 10]), Box::new([0u32; 10])];
+            fake_mixers[0][8] = 10; // +0x20 refcount
+            fake_mixers[1][8] = 20;
+            let m0 = fake_mixers[0].as_mut_ptr() as u32;
+            let m1 = fake_mixers[1].as_mut_ptr() as u32;
+            let begin = allocate(init_cap * MIXER_LINK_SIZE);
+            for i in 0..init_len {
+                let link_src = [m0, 100 + i, 1u32];
+                std_vectors::mixer_link_copy(begin + i * MIXER_LINK_SIZE, link_src.as_ptr() as u32);
+            }
+            let mut header = Header::new(begin, begin + init_len * MIXER_LINK_SIZE, begin + init_cap * MIXER_LINK_SIZE);
+            let new_link = [m1, 777u32, 1u32];
+            match pole {
+                Pole::Vanilla => with_ports_off(&["std_vectors"], || unsafe {
+                    MIXER_LINKS_PUSH_BACK.vanilla()(header.address() as *const u32, new_link.as_ptr() as *const i32);
+                }),
+                Pole::Port => std_vectors::mixer_links_push_back(header.address(), new_link.as_ptr() as u32),
+                Pole::Hooked => unsafe {
+                    MIXER_LINKS_PUSH_BACK.hooked()(header.address() as *const u32, new_link.as_ptr() as *const i32);
+                },
+            }
+            let [nb, ne, nc] = header.words();
+            let got_len = ne.wrapping_sub(nb) / MIXER_LINK_SIZE;
+            let got_cap = nc.wrapping_sub(nb) / MIXER_LINK_SIZE;
+            let mut elems = Vec::new();
+            for i in 0..got_len {
+                let p = nb + i * MIXER_LINK_SIZE;
+                let ptr: u32 = get_from_memory(p);
+                let which = if ptr == m0 { 1 } else if ptr == m1 { 2 } else { 0 };
+                elems.push(which);
+                elems.push(get_from_memory::<u32>(p + 4));
+                elems.push(u32::from(get_from_memory::<u8>(p + 8)));
+            }
+            let refs = vec![fake_mixers[0][8], fake_mixers[1][8], fake_mixers[0][7], fake_mixers[1][7]];
+            std_vectors::mixer_links_destroy(header.address());
+            let mut log = vec![vec![got_len, got_cap], elems, refs];
+            for &s in &link_sizes {
+                log.push(Allocator::dump(s));
+            }
+            log
+        });
+    }
+
+    // 3. vector<ZTBuildingType::SlotType>::free_buffer (0x005049b7)
+    for cap in [0u32, 1, 3] {
+        compare_poles(&mut failures, &format!("free_slot_types cap={cap}"), WORD_SIZE, |pole| {
+            let begin = allocate(cap * SLOT_TYPE_SIZE);
+            let mut header = Header::new(begin, begin, begin + cap * SLOT_TYPE_SIZE);
+            match pole {
+                Pole::Vanilla => unsafe { FREE_SLOT_TYPES.vanilla()(header.address() as *const u32) },
+                Pole::Port => std_vectors::free_buffer(header.address(), SLOT_TYPE_SIZE),
+                Pole::Hooked => unsafe { FREE_SLOT_TYPES.hooked()(header.address() as *const u32) },
+            }
+            vec![vec![u32::from(header.words()[0] == begin)]]
+        });
+    }
+
+    // 4. ZTBuildingType::SlotType scalar deleting destructor (0x005049f6)
+    let child_sizes = [
+        class_of(WORD_SIZE),
+        class_of(2 * WORD_SIZE),
+        class_of(3 * WORD_SIZE),
+        class_of(INT3_SIZE),
+        class_of(2 * INT3_SIZE),
+    ];
+    child_sizes.iter().for_each(|&s| prime(s));
+    for flags in [0u8, 1u8] {
+        for populated in [false, true] {
+            let label = format!("slot_type_deleting_dtor flags={flags} populated={populated}");
+            compare_poles_sizes(&mut failures, &label, &child_sizes, |pole| {
+                let mut boxed = if flags == 0 { Some(Box::new([0u32; (SLOT_TYPE_SIZE / 4) as usize])) } else { None };
+                let addr = if let Some(b) = boxed.as_mut() {
+                    b.as_mut_ptr() as u32
+                } else {
+                    let p = unsafe { OPERATOR_NEW.original()(SLOT_TYPE_SIZE) } as u32;
+                    unsafe { std::ptr::write_bytes(p as *mut u8, 0, SLOT_TYPE_SIZE as usize) };
+                    p
+                };
+                if populated {
+                    write_slot_type(addr, 42, 2, 3, 1, [1, 2, 0, 3]);
+                }
+                let ret = match pole {
+                    Pole::Vanilla => unsafe { SLOT_TYPE_DELETING_DESTROY.vanilla()(addr as *const u32, flags) },
+                    Pole::Port => std_vectors::slot_type_deleting_destroy(addr, flags),
+                    Pole::Hooked => unsafe { SLOT_TYPE_DELETING_DESTROY.hooked()(addr as *const u32, flags) },
+                };
+                let mut log = vec![vec![u32::from(ret == addr)]];
+                for &s in &child_sizes {
+                    log.push(Allocator::dump(s));
+                }
+                log
+            });
+        }
+    }
+
+    finish_test("STD_VECTORS_STAGE26_LIVE", failures, failure_log)
+}

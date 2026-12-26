@@ -9,7 +9,7 @@ use openzt_detour::{
             ASSIGN_IF_POSITIVE, COLLOSEUM, DEALLOCATE, FLYINGOBJECT, GEORGE_W, HITCHCOCK, OPERATOR_NEW, PERMANENTFLYINGOBJECT, POO_ROCK,
             WRITE_BYTES_TO_FILE,
         },
-        ztcheat::{ENTITY_REMOVED, GUEST_ENTERS, LOAD, RENAME_ENTITY, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
+        ztcheat::{CLEAR, ENTITY_REMOVED, GUEST_ENTERS, LOAD, RENAME_ENTITY, RENAME_EXHIBIT, SAVE, START_OF_GAME, YOU_GET},
         ztmapview::{PREPARE_TO_DELETE_ENTITY, REMOVE_ENTITY as MAPVIEW_REMOVE_ENTITY},
     },
     FunctionDef,
@@ -151,6 +151,28 @@ const NAMES_VERSION: u32 = 0x68;
 
 fn base() -> u32 {
     get_module_base("zoo.exe") as u32
+}
+
+/// `ZTCheat::clear` (`0x004c6a3e`): clears both cheat sound flags (`0x0063e25c`, `0x0063e256`), stops and deletes
+/// both active cheat sounds (`0x0063e414`, `0x0063e410`), and clears their owner entity pointers (`0x00638fac`,
+/// `0x00638fa8`).
+pub(crate) fn clear() {
+    save_to_memory(base() + START_FLAG_RVAS[2], 0u8);
+    save_to_memory(base() + START_FLAG_RVAS[0], 0u8);
+    for (owner_rva, sound_rva) in CHEAT_SOUND_RVAS {
+        let (owner, slot) = (base() + owner_rva, base() + sound_rva);
+        let sound = || Sound(get_from_memory(slot));
+        if sound().0 != 0 {
+            if sound().valid() && sound().is_playing() {
+                sound().stop();
+            }
+            if sound().0 != 0 {
+                sound().delete();
+            }
+            save_to_memory(slot, 0u32);
+        }
+        save_to_memory(owner, 0u32);
+    }
 }
 
 /// `ZTCheat::entityRemoved` (`0x0041e1fd`): stops and deletes the cheat sounds belonging to `entity`.
@@ -866,6 +888,11 @@ mod detours {
     #[detour(FLYINGOBJECT)]
     unsafe extern "cdecl" fn flying_object_detour(id: u32) -> *const i32 {
         flying_object(id as i32) as *const i32
+    }
+
+    #[detour(CLEAR)]
+    unsafe extern "stdcall" fn clear_detour() {
+        clear();
     }
 
     #[detour(START_OF_GAME)]

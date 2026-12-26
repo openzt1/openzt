@@ -2148,3 +2148,134 @@ pub(crate) fn run_std_trees_bfmap_tree_ctor_live_test(failure_log: &mut Option<s
 
     finish_test("STD_TREES_BFMAP_TREE_CTOR_LIVE", failures, failure_log)
 }
+
+/// `STD_TREES_STAGE26_LIVE`: compares `tree24::tree24_ctor` (`0x00404fd6`), `map<int,int>::Tree_CTOR` (`0x004beef1`),
+/// `tree24::clear_0x4024c3` (`0x004024c3`), and `map<basic_string,BFScenarioInfo>::map` (`0x00525e40`, `MAPIF_ASSIGN`)
+/// across `.vanilla()`, the Rust port, and `.hooked()`.
+pub(crate) fn run_std_trees_stage26_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        msvc_std_mapint_float::MAPIF_ASSIGN as TREE80_CTOR,
+        msvc_std_mapint_int::TREE_CTOR as TREE24_DEFAULT_CTOR,
+        msvc_std_tree24::{CLEAR_0X4024C3 as TREE24_CLEAR, TREE24_CTOR as TREE24_BASE_CTOR},
+    };
+    use crate::reimplementation_tests::harness::with_ports_off;
+    use crate::vanilla_rbtree::{rb_int_map_find_or_insert, rb_tree_clear, MAP_NODE_SIZE};
+
+    let mut failures = Vec::new();
+    prime(MAP_NODE_SIZE);
+    prime(std_trees::TREE80_NODE_SIZE);
+
+    // 1. tree24_ctor (0x00404fd6): allocates only the 24-byte sentinel node into *this.
+    compare_poles(&mut failures, "tree24_base_ctor", MAP_NODE_SIZE, |pole| {
+        let mut slot = Box::new([0xdead_beefu32; 3]);
+        let container = slot.as_mut_ptr() as u32;
+        let ret = match pole {
+            Pole::Vanilla => unsafe { TREE24_BASE_CTOR.vanilla()(slot.as_ptr(), 0) as u32 },
+            Pole::Port => std_trees::construct_tree24_base(container),
+            Pole::Hooked => unsafe { TREE24_BASE_CTOR.hooked()(slot.as_ptr(), 0) as u32 },
+        };
+        let head: u32 = get_from_memory(container);
+        let untouched = [get_from_memory::<u32>(container + 4), get_from_memory::<u32>(container + 8)];
+        if head != 0 {
+            crate::vanilla_pool::free(head, MAP_NODE_SIZE);
+        }
+        vec![vec![u32::from(ret == container), u32::from(head != 0), untouched[0], untouched[1]], Allocator::dump(MAP_NODE_SIZE)]
+    });
+
+    // 2. map<int,int>::Tree_CTOR (0x004beef1): full empty 24-byte-node tree with default comparator.
+    compare_poles(&mut failures, "tree24_default_ctor", MAP_NODE_SIZE, |pole| {
+        let mut slot = Box::new([0xdead_beefu32; 3]);
+        let container = slot.as_mut_ptr() as u32;
+        let ret = match pole {
+            Pole::Vanilla => unsafe { TREE24_DEFAULT_CTOR.vanilla()(slot.as_ptr() as *const i32) as u32 },
+            Pole::Port => {
+                std_trees::construct_tree24_default(container);
+                container
+            }
+            Pole::Hooked => unsafe { TREE24_DEFAULT_CTOR.hooked()(slot.as_ptr() as *const i32) as u32 },
+        };
+        let head: u32 = get_from_memory(container);
+        let size: u32 = get_from_memory(container + 4);
+        let comp: u8 = get_from_memory(container + 8);
+        let color: u8 = get_from_memory(head);
+        let parent: u32 = get_from_memory(head + 4);
+        let left_self = u32::from(get_from_memory::<u32>(head + 8) == head);
+        let right_self = u32::from(get_from_memory::<u32>(head + 0xc) == head);
+        let summary = vec![
+            u32::from(ret == container),
+            u32::from(head != 0),
+            size,
+            u32::from(comp == (container >> 24) as u8),
+            u32::from(color),
+            parent,
+            left_self,
+            right_self,
+        ];
+        rb_tree_destroy(container, MAP_NODE_SIZE);
+        vec![summary, Allocator::dump(MAP_NODE_SIZE)]
+    });
+
+    // 3. tree24::clear_0x4024c3 (0x004024c3): empty, single, and multi-node 24-byte-node trees.
+    for count in [0i32, 1, 5, 15] {
+        compare_poles(&mut failures, &format!("tree24_clear count={count}"), MAP_NODE_SIZE, |pole| {
+            let mut slot = Box::new([0u32; 3]);
+            let container = slot.as_mut_ptr() as u32;
+            std_trees::construct_tree24(container, 0);
+            for k in 0..count {
+                let node = rb_int_map_find_or_insert(container, k * 7 - 20);
+                save_to_memory(node + 0x14, (k as u32) + 100);
+            }
+            match pole {
+                Pole::Vanilla => with_ports_off(&["std_trees"], || unsafe {
+                    TREE24_CLEAR.vanilla()(slot.as_ptr());
+                }),
+                Pole::Port => rb_tree_clear(container, MAP_NODE_SIZE),
+                Pole::Hooked => unsafe { TREE24_CLEAR.hooked()(slot.as_ptr()) },
+            }
+            let head: u32 = get_from_memory(container);
+            let size: u32 = get_from_memory(container + 4);
+            let parent: u32 = get_from_memory(head + 4);
+            let left_self = u32::from(get_from_memory::<u32>(head + 8) == head);
+            let right_self = u32::from(get_from_memory::<u32>(head + 0xc) == head);
+            rb_tree_destroy(container, MAP_NODE_SIZE);
+            vec![vec![size, parent, left_self, right_self], Allocator::dump(MAP_NODE_SIZE)]
+        });
+    }
+
+    // 4. map<basic_string,BFScenarioInfo>::map (0x00525e40): 80-byte-node tree constructor.
+    for comparator in [0u8, 1, 0x5a, 0xff] {
+        compare_poles(&mut failures, &format!("tree80_ctor comp={comparator:#x}"), std_trees::TREE80_NODE_SIZE, |pole| {
+            let mut slot = Box::new([0xdead_beefu32; 3]);
+            let container = slot.as_mut_ptr() as u32;
+            let ret = match pole {
+                Pole::Vanilla => unsafe { TREE80_CTOR.vanilla()(slot.as_ptr() as *const c_void, &comparator as *const u8, 0) as u32 },
+                Pole::Port => {
+                    std_trees::construct_tree80(container, comparator);
+                    container
+                }
+                Pole::Hooked => unsafe { TREE80_CTOR.hooked()(slot.as_ptr() as *const c_void, &comparator as *const u8, 0) as u32 },
+            };
+            let head: u32 = get_from_memory(container);
+            let size: u32 = get_from_memory(container + 4);
+            let comp: u8 = get_from_memory(container + 8);
+            let color: u8 = get_from_memory(head);
+            let parent: u32 = get_from_memory(head + 4);
+            let left_self = u32::from(get_from_memory::<u32>(head + 8) == head);
+            let right_self = u32::from(get_from_memory::<u32>(head + 0xc) == head);
+            let summary = vec![
+                u32::from(ret == container),
+                u32::from(head != 0),
+                size,
+                u32::from(comp),
+                u32::from(color),
+                parent,
+                left_self,
+                right_self,
+            ];
+            rb_tree_destroy(container, std_trees::TREE80_NODE_SIZE);
+            vec![summary, Allocator::dump(std_trees::TREE80_NODE_SIZE)]
+        });
+    }
+
+    finish_test("STD_TREES_STAGE26_LIVE", failures, failure_log)
+}

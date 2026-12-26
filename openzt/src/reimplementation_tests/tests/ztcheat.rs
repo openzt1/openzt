@@ -313,6 +313,65 @@ pub(crate) fn run_ztcheat_entity_removed_test(failure_log: &mut Option<std::fs::
     finish_test("ZTCHEAT_ENTITY_REMOVED", failures, failure_log)
 }
 
+/// `ZTCHEAT_CLEAR_LIVE`: compares `ZTCheat::clear` (`0x004c6a3e`) across `.vanilla()`, `ztcheat::clear`, and
+/// `.hooked()` using recording fake sounds for both sound slots and checking both cleared flag bytes.
+pub(crate) fn run_ztcheat_clear_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::ztcheat::CLEAR;
+
+    let mut failures = Vec::new();
+    let mut vtable = [0u32; 25];
+    vtable[0] = sound_delete as *const () as u32;
+    vtable[0x14 / 4] = sound_valid as *const () as u32;
+    vtable[0x50 / 4] = sound_is_playing as *const () as u32;
+    vtable[0x60 / 4] = sound_stop as *const () as u32;
+    let mut sounds = [FakeObject::<class::SndSound>::new(), FakeObject::<class::SndSound>::new()];
+    for sound in &mut sounds {
+        sound[0] = vtable.as_ptr() as u32;
+    }
+    let slots: Vec<u32> = live_support::CHEAT_SOUND_RVAS.iter().flat_map(|&(owner, sound)| [base() + owner, base() + sound]).collect();
+    let saved_slots: Vec<u32> = slots.iter().map(|&slot| word(slot)).collect();
+    let flags = [base() + live_support::START_FLAG_RVAS[0], base() + live_support::START_FLAG_RVAS[2]];
+    let saved_flags: [u8; 2] = [byte(flags[0]), byte(flags[1])];
+
+    let mut calls_seen = 0;
+    for present in [[false, false], [true, false], [false, true], [true, true]] {
+        for answers in [(0, 0), (1, 0), (0, 1), (1, 1), (0x100, 1), (1, 0x100), (0xff01, 0x1201)] {
+            *ANSWERS.lock().unwrap() = answers;
+            let label = format!("clear sounds={present:?} answers={answers:x?}");
+            let (calls, _, _) = compare_poles(&mut failures, &label, |pole| {
+                save_to_memory(flags[0], 1u8);
+                save_to_memory(flags[1], 1u8);
+                for index in 0..2 {
+                    save_to_memory(slots[index * 2], 0x1000 + index as u32);
+                    save_to_memory(slots[index * 2 + 1], if present[index] { sounds[index].addr() } else { 0 });
+                }
+                take_calls();
+                match pole {
+                    Pole::Vanilla => unsafe { CLEAR.vanilla()() },
+                    Pole::Port => ztcheat::clear(),
+                    Pole::Hooked => unsafe { CLEAR.hooked()() },
+                }
+                (
+                    take_calls(),
+                    slots.iter().map(|&slot| word(slot)).collect::<Vec<_>>(),
+                    [byte(flags[0]), byte(flags[1])],
+                )
+            });
+            calls_seen += calls.len();
+        }
+    }
+
+    for (&slot, &value) in slots.iter().zip(&saved_slots) {
+        save_to_memory(slot, value);
+    }
+    save_to_memory(flags[0], saved_flags[0]);
+    save_to_memory(flags[1], saved_flags[1]);
+    if calls_seen == 0 {
+        failures.push("vacuous run: no sound was called".to_string());
+    }
+    finish_test("ZTCHEAT_CLEAR_LIVE", failures, failure_log)
+}
+
 /// Every loaded type as `(class, address, size)`, with the bytes they held when captured.
 struct LiveTypes {
     types: Vec<(&'static str, u32, u32)>,

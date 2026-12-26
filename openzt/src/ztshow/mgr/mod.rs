@@ -2,7 +2,7 @@ use crate::globals::get_module_base;
 use crate::util::ref_from_memory;
 use openzt_detour::generated::ztshowmgr::{
     ENTER_NEW_MONTH, GET_SCRIPT_ID, GET_SHOW_INFO, INIT_SHOW_PARAMS, IS_DOING_SHOW, IS_SHOW_SCRIPT_DONE, LOAD, REGISTER_SCRIPT,
-    REGISTER_SHOW, SAVE, UNREGISTER_SHOW, UPDATE,
+    REGISTER_SHOW, SAVE, UNREGISTER_SCRIPT, UNREGISTER_SHOW, UPDATE,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -17,6 +17,11 @@ mod detours {
     #[detour(REGISTER_SCRIPT)]
     unsafe extern "thiscall" fn register_script_detour(_this: *const u32, script: *const u32) -> u32 {
         ZTShowMgr::register_script(script as u32)
+    }
+
+    #[detour(UNREGISTER_SCRIPT)]
+    unsafe extern "thiscall" fn unregister_script_detour(_this: *const u32, script: *const u32) -> u32 {
+        ZTShowMgr::unregister_script(script as u32)
     }
 
     #[detour(INIT_SHOW_PARAMS)]

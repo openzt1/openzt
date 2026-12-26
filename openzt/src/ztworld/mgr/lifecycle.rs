@@ -10,9 +10,7 @@ use openzt_detour::{
     generated::{
         bfworldmgr::{CONSTRUCTOR as BFWORLD_CONSTRUCTOR, DESTRUCTOR as BFWORLD_DESTRUCTOR},
         gxlleanimset::ACQUIRE as ANIM_SET_ACQUIRE,
-        msvc_std_vectorgxmixerlink::PUSH_BACK_0X40DFE1 as PUSH_LINK,
         standalone::OPERATOR_DELETE,
-        ztcheat::CLEAR as ZTCHEAT_CLEAR,
         ztworldmgr::{CONSTRUCTOR as WORLD_CONSTRUCTOR, DESTRUCTOR_0 as WORLD_DESTRUCTOR},
     },
 };
@@ -122,7 +120,7 @@ fn set_single_link(mixers: [(u32, u32); 2]) {
     for (index, (_, set)) in mixers.into_iter().enumerate() {
         let link = links[index].as_mut_ptr() as u32;
         gxmixer::construct_link(link, set, 0, 0);
-        unsafe { PUSH_LINK.original()(vectors[index].as_mut_ptr(), link as *const i32) };
+        std_vectors::mixer_links_push_back(vectors[index].as_mut_ptr() as u32, link);
     }
     for (index, (mixer, _)) in mixers.into_iter().enumerate() {
         gxmixer::set_base(mixer, vectors[index].as_mut_ptr() as u32, false);
@@ -207,7 +205,7 @@ fn destroy_trick_sounds() {
 pub(crate) fn destruct_zt_world_mgr(this: u32) {
     save_to_memory(this, address(ZT_WORLD_MGR_VTABLE_RVA));
     save_to_memory(this + LISTENER, address(WORLD_LISTENER_VTABLE_RVA));
-    unsafe { ZTCHEAT_CLEAR.original()() };
+    crate::ztcheat::clear();
     destroy_trick_sounds();
     crate::ztitem::unload_type_members();
     std_vectors::free_buffer(this + AMBIENT_EFFECTS, PAIR_SIZE);

@@ -134,6 +134,11 @@ impl ZTShowMgr {
         crate::ztshow::script::mgr::register_script_object(script)
     }
 
+    /// `ZTShowMgr::unregisterScript` (`0x473120`), which forwards to the embedded `ZTShowScriptMgr`.
+    pub fn unregister_script(script: u32) -> u32 {
+        crate::ztshow::script::mgr::unregister_script(script) as u32
+    }
+
     pub fn init_show_params(&self) -> u32 {
         write_live!(self, threshold_a, 0);
         write_live!(self, threshold_b, 3);

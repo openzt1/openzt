@@ -1752,7 +1752,12 @@ pub(crate) fn run_ztshowmgr_register_unregister_get_script_test(failure_log: &mu
     if unsafe { ZTSHOWMGR_REGISTER_SCRIPT.hooked()(mgr as *const u32, script_ptr as *const u32) } != 1 {
         failures.push("port REGISTER_SCRIPT(mgr, script) should return 1".to_string());
     }
-    unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.original()(mgr as *const u32, script_ptr as *const u32) };
+    if unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.hooked()(mgr as *const u32, script_ptr as *const u32) } != 1 {
+        failures.push("port UNREGISTER_SCRIPT(mgr, script) should return 1".to_string());
+    }
+    if unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.hooked()(mgr as *const u32, script_ptr as *const u32) } != 0 {
+        failures.push("port double UNREGISTER_SCRIPT(mgr, script) should return 0".to_string());
+    }
     if unsafe { ZTSHOWMGR_REGISTER_SCRIPT.vanilla()(mgr as *const u32, script_ptr as *const u32) } != 1 {
         failures.push("REGISTER_SCRIPT(mgr, script) should return 1".to_string());
     }
@@ -1770,7 +1775,7 @@ pub(crate) fn run_ztshowmgr_register_unregister_get_script_test(failure_log: &mu
         ));
     }
 
-    if unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.original()(mgr as *const u32, script_ptr as *const u32) } != 1 {
+    if unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.vanilla()(mgr as *const u32, script_ptr as *const u32) } != 1 {
         failures.push("UNREGISTER_SCRIPT(mgr, script) should return 1".to_string());
     }
     if ztshowscriptmgr::script_exists_by_id(assigned_id) {
@@ -1780,7 +1785,7 @@ pub(crate) fn run_ztshowmgr_register_unregister_get_script_test(failure_log: &mu
         failures.push(format!("GET_SCRIPT(mgr, {assigned_id:#06x}) should return 0 after unregister"));
     }
 
-    if unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.original()(mgr as *const u32, script_ptr as *const u32) } != 0 {
+    if unsafe { ZTSHOWMGR_UNREGISTER_SCRIPT.vanilla()(mgr as *const u32, script_ptr as *const u32) } != 0 {
         failures.push("double UNREGISTER_SCRIPT(mgr, script) should return 0".to_string());
     }
 

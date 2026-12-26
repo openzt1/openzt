@@ -87,11 +87,11 @@ use openzt_detour::generated::{
     msvc_std_vector_t_28::VECTOR_T_28 as FREE_28,
     msvc_std_vector_t_4::{DESTROY_FLAG_0X4F255F as DESTROY_4, VECTOR_T_4 as FREE_4},
     msvc_std_vectorambientanim::{CONSTRUCT_ELEMENT as AMBIENT_CONSTRUCT, INSERT_N as AMBIENT_INSERT_N},
-    msvc_std_vectorbasic_string::INSERT_0X406DE7 as STRINGS_INSERT_N,
+    msvc_std_vectorbasic_string::{DESTRUCTOR_0X402466 as STRINGS_DESTROY, INSERT_0X406DE7 as STRINGS_INSERT_N},
     msvc_std_vectorbfevent::ALLOCATE_AND_COPY as EVENTS_COPY,
     msvc_std_vectorgxmixerlink::{
         CONSTRUCT_0X612956 as MIXER_LINKS_CONSTRUCT, COPY_CTOR_0X4A047E as MIXER_LINKS_COPY, DESTRUCTOR_0X411C0F as MIXER_LINKS_DESTROY,
-        FREE_BUFFER_0X402970 as FREE_12,
+        FREE_BUFFER_0X402970 as FREE_12, PUSH_BACK_0X40DFE1 as MIXER_LINKS_PUSH_BACK,
     },
     msvc_std_vectorgxrgb::SCALAR_DELETING_DESTRUCTOR_0X4F25A5 as DESTROY_3,
     msvc_std_vector_slottype::{INSERT_N as SLOT_TYPE_INSERT_N, RESIZE as SLOT_TYPE_RESIZE},
@@ -107,7 +107,9 @@ use openzt_detour::generated::{
     msvc_std_vectorztmegatile::INSERT_N_0X4C8489 as MEGATILE_INSERT_N,
     msvc_std_vectorzttankwalldrawrecord::{FREE_BUFFER as FREE_16, PUSH_BACK as RECORD_PUSH_BACK},
     standalone::{COPY4_MEMMOVE, ELEM20_DESTROY_FLAG_0X500EB1, OPERATOR_DELETE, OPERATOR_NEW},
+    vectorztbuildingtype_slottype::FREE_BUFFER_0X5049B7 as FREE_SLOT_TYPES,
     ztbuilding_slot::SLOT_0 as SLOT_COPY_CTOR,
+    ztbuildingtype::SLOT_TYPE_SCALAR_DELETING_DESTRUCTOR_0X5049F6 as SLOT_TYPE_DELETING_DESTROY,
     ztmegatile::DESTRUCTOR as MEGATILE_DESTRUCT,
     zttankwalldrawrecord::COPY as RECORD_COPY,
 };
@@ -325,6 +327,17 @@ pub(crate) fn strings_insert_n(vector: u32, position: u32, value: u32, count: u3
     reallocate_insert(&STRING, vector, position, value, count);
 }
 
+/// `vector<string>::~vector()` (`0x00402466`): frees every element's string buffer, then releases the vector buffer.
+pub(crate) fn strings_destroy(vector: u32) {
+    let mut elem: u32 = get_from_memory(vector);
+    let end: u32 = get_from_memory(vector + 4);
+    while elem != end {
+        vanilla_string::free_buffer(elem);
+        elem = elem.wrapping_add(STRING_SIZE);
+    }
+    free_buffer(vector, STRING_SIZE);
+}
+
 /// `insert(position, count, *value)` into a full `vector<AmbientAnim>`.
 pub(crate) fn ambient_insert_n(vector: u32, position: u32, value: u32, count: u32) {
     reallocate_insert(&AMBIENT, vector, position, value, count);
@@ -386,6 +399,16 @@ pub(crate) fn slot_type_destroy(slot_type: u32) {
     free_buffer(slot_type + 0x4c, INT3_SIZE);
     free_buffer(slot_type + 0x18, WORD_SIZE);
     free_buffer(slot_type + 0x0c, INT3_SIZE);
+}
+
+/// Scalar deleting destructor of `ZTBuildingType::SlotType` (`0x005049f6`): destroys the seven child vectors and frees
+/// `slot_type` via `operator delete` when bit 0 of `flags` is set. Returns `slot_type`.
+pub(crate) fn slot_type_deleting_destroy(slot_type: u32, flags: u8) -> u32 {
+    slot_type_destroy(slot_type);
+    if flags & 1 != 0 {
+        unsafe { OPERATOR_DELETE.original()(slot_type) };
+    }
+    slot_type
 }
 
 /// `insert(position, count, *value)` into a full `vector<ZTBuildingType::SlotType>` (`0x0045efc6`).
@@ -837,6 +860,21 @@ pub(crate) fn mixer_links_assign(vector: u32, source: u32) {
     }
     let begin: u32 = get_from_memory(vector);
     save_to_memory(vector + 4, begin.wrapping_add(count.wrapping_mul(MIXER_LINK_SIZE)));
+}
+
+/// `vector<GXMixerLink>::push_back(link)` (`0x0040dfe1`): copies `link` into spare capacity if available, or grows
+/// the vector via [`mixer_links_insert_n`].
+pub(crate) fn mixer_links_push_back(vector: u32, link: u32) {
+    let end: u32 = get_from_memory(vector + 4);
+    let capacity_end: u32 = get_from_memory(vector + 8);
+    if end != capacity_end {
+        if end != 0 {
+            mixer_link_copy(end, link);
+        }
+        save_to_memory(vector + 4, end.wrapping_add(MIXER_LINK_SIZE));
+    } else {
+        mixer_links_insert_n(vector, end, link, 1);
+    }
 }
 
 /// The reallocating `vector<GXMixerLink>::insert(position, count, value)` (`0x0040e6c1`): callers fill spare capacity
@@ -1442,6 +1480,11 @@ mod detours {
         mixer_links_destroy(this as u32);
     }
 
+    #[detour(MIXER_LINKS_PUSH_BACK)]
+    unsafe extern "thiscall" fn mixer_links_push_back_detour(this: *const u32, link: *const i32) {
+        mixer_links_push_back(this as u32, link as u32);
+    }
+
     #[detour(WORDS_COPY)]
     unsafe extern "cdecl" fn words_copy_detour(first: *const u32, last: *const u32, destination: *const u32) -> *const u32 {
         copy_words(first as u32, last as u32, destination as u32) as *const u32
@@ -1570,6 +1613,21 @@ mod detours {
     #[detour(STRINGS_INSERT_N)]
     unsafe extern "thiscall" fn strings_insert_n_detour(this: *const u32, position: *const u32, value: *const u32, count: u32) {
         strings_insert_n(this as u32, position as u32, value as u32, count);
+    }
+
+    #[detour(STRINGS_DESTROY)]
+    unsafe extern "thiscall" fn strings_destroy_detour(this: *const u32) {
+        strings_destroy(this as u32);
+    }
+
+    #[detour(FREE_SLOT_TYPES)]
+    unsafe extern "thiscall" fn free_slot_types_detour(this: *const u32) {
+        free_buffer(this as u32, SLOT_TYPE_SIZE);
+    }
+
+    #[detour(SLOT_TYPE_DELETING_DESTROY)]
+    unsafe extern "thiscall" fn slot_type_deleting_destroy_detour(this: *const u32, flags: u8) -> u32 {
+        slot_type_deleting_destroy(this as u32, flags)
     }
 
     #[detour(AMBIENT_CONSTRUCT)]

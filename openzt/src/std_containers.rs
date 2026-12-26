@@ -28,7 +28,8 @@ use openzt_detour::generated::{
         APPEND_RANGE as STRING_APPEND, APPEND_RANGE_0X4055F1 as STRING_APPEND_4055F1, APPEND_RANGE_0X405CC0 as STRING_APPEND_405CC0, ASSIGN_0X4AB456 as STRING_ASSIGN,
         ASSIGN_RANGE as STRING_ASSIGN_RANGE, ASSIGN_RANGE_0X405C1F as STRING_APPEND_405C1F, ASSIGN_RANGE_0X406C55 as STRING_ASSIGN_RANGE_406C55,
         BASIC_STRING_0 as STRING_FREE_BUFFER, BASIC_STRING_1 as POOL_FREE, BASIC_STRING_2 as STRING_CTOR_401CAB,
-        BASIC_STRING_3 as STRING_CTOR_401DA8, BASIC_STRING_4 as STRING_CTOR_RESERVED, BASIC_STRING_RANGE as STRING_CTOR_RANGE,
+        BASIC_STRING_3 as STRING_CTOR_401DA8, BASIC_STRING_4 as STRING_CTOR_RESERVED, BASIC_STRING_5 as STRING_CTOR_404D91,
+        BASIC_STRING_RANGE as STRING_CTOR_RANGE,
         CONSTRUCT_CSTR_0X40505A as STRING_CTOR_CSTR, DEFAULT_CONSTRUCT_0X404D5E as STRING_CTOR_DEFAULT, ERASE_RANGE as STRING_ERASE,
         RESIZE_0X44F13A as STRING_RESIZE,
     },
@@ -244,6 +245,11 @@ mod detours {
 
     #[detour(STRING_CTOR_401DA8)]
     unsafe extern "thiscall" fn string_ctor_401da8_detour(this: *const c_void, first: *const u8, last: i32) {
+        vanilla_string::construct_range(this as u32, first as u32, last as u32);
+    }
+
+    #[detour(STRING_CTOR_404D91)]
+    unsafe extern "thiscall" fn string_ctor_404d91_detour(this: *const c_void, first: *const u8, last: i32, _allocator: u32) {
         vanilla_string::construct_range(this as u32, first as u32, last as u32);
     }
 

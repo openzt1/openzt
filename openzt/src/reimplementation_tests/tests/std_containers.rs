@@ -925,3 +925,63 @@ pub(crate) fn run_std_containers_copy_bytes_live_test(failure_log: &mut Option<s
 
     finish_test(test_name, failures, failure_log)
 }
+
+/// Live real-vs-port test for `msvc_std::basic_string<>::basic_string<>` (`0x00404d91`, `BASIC_STRING_5`).
+pub(crate) fn run_std_containers_basic_string_5_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::msvc_std_basic_string::BASIC_STRING_5;
+
+    let test_name = "STD_CONTAINERS_BASIC_STRING_5_LIVE";
+    let mut failures = Vec::new();
+    let samples: [(&str, Vec<u8>); 6] = [
+        ("empty", Vec::new()),
+        ("one", b"x".to_vec()),
+        ("short", b"zoo tycoon".to_vec()),
+        ("pool_edge_127", vec![b'a'; 127]),
+        ("heap_128", vec![b'b'; 128]),
+        ("heap_200", (0u8..200).map(|i| b'!' + (i % 90)).collect()),
+    ];
+
+    for (label, bytes) in &samples {
+        let alloc_size = (bytes.len() as u32) + 1;
+        if alloc_size <= 0x80 {
+            prime(alloc_size);
+        }
+        let mut results = Vec::new();
+        for pole in [Pole::Vanilla, Pole::Port, Pole::Hooked] {
+            let mut slot = Box::new([0xdead_beefu32; 3]);
+            let this = slot.as_mut_ptr() as u32;
+            let first = bytes.as_ptr() as u32;
+            let last = first.wrapping_add(bytes.len() as u32);
+            match pole {
+                Pole::Vanilla => unsafe {
+                    BASIC_STRING_5.vanilla()(this as *const c_void, first as *const u8, last as i32, 0);
+                },
+                Pole::Port => {
+                    crate::vanilla_string::construct_range(this, first, last);
+                }
+                Pole::Hooked => unsafe {
+                    BASIC_STRING_5.hooked()(this as *const c_void, first as *const u8, last as i32, 0);
+                },
+            }
+            let begin: u32 = get_from_memory(this);
+            let end: u32 = get_from_memory(this + 4);
+            let cap: u32 = get_from_memory(this + 8);
+            let copied: Vec<u8> = (0..end.wrapping_sub(begin)).map(|i| get_from_memory(begin + i)).collect();
+            let nul: u8 = get_from_memory(end);
+            crate::vanilla_string::free_buffer(this);
+            let pool = if alloc_size <= 0x80 { Allocator::dump(alloc_size) } else { Vec::new() };
+            results.push((end.wrapping_sub(begin), cap.wrapping_sub(begin), copied, nul, pool));
+        }
+        if results[0] != results[1] {
+            failures.push(format!("{label}: port mismatch"));
+        }
+        if results[0] != results[2] {
+            failures.push(format!("{label}: hooked mismatch"));
+        }
+        if results[0].2 != *bytes || results[0].3 != 0 {
+            failures.push(format!("{label}: unexpected bytes or missing NUL"));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
