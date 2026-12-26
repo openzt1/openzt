@@ -45,6 +45,8 @@ def run(side, label, args, dump=None, mask=None, record=False):
         env["OPENZT_TYPE_SNAPSHOT_POISON"] = "1"
     if args.real_clock:
         env["OPENZT_SIM_REAL_CLOCK"] = "1"
+    if args.spike:
+        env["OPENZT_SIM_SPIKE"] = "1"
     if args.draws:
         env["OPENZT_SIM_DRAWS"] = "1"
     if dump is not None:
@@ -229,6 +231,7 @@ def main():
     parser.add_argument("--record", nargs="?", const="port", choices=["vanilla", "port"],
                         help="compare a recorded run of this side (default port) with an unrecorded one; ignores --a/--b")
     parser.add_argument("--real-clock", action="store_true")
+    parser.add_argument("--spike", action="store_true", help="run Stage 1 purchase spike between ticks")
     parser.add_argument("--dump", type=int, help="compare this tick instead of the first differing one")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--no-build", action="store_true")

@@ -26,10 +26,18 @@ use std::{
 };
 
 use openzt_detour::generated::{
+    bfmap::WORLD_TO_VIRTUAL,
     standalone::{FCLOSE, FOPEN},
+    uielement::GET_SCREEN_POS,
     ztgamemgr::START,
+    ztmapview::{
+        CANCEL_CURRENT_OPERATION, HANDLE_LEFT_BUTTON_DOWN, HANDLE_LEFT_BUTTON_UP,
+        HANDLE_MOUSE_MOVE, SET_TEMP_ENTITY,
+    },
+    ztui_general::GET_MAPVIEW,
     ztworldmgr::SAVE,
 };
+use glam::i32::IVec3;
 use retour::GenericDetour;
 use windows::{
     core::s,
@@ -44,7 +52,8 @@ unsafe extern "system" {
 use super::{battery::detour_zoo_main::run_load_live_zoo, draw_trace, io_redirect, run_recorder};
 use crate::{
     globals::globals,
-    util::{get_from_memory, save_to_memory},
+    util::{function_at, get_from_memory, save_to_memory},
+    vanilla_string::object_bytes,
 };
 
 /// The clock the game thread sees once [`pin_clock`] has run.
@@ -153,6 +162,269 @@ fn pin_clock() -> Result<(), String> {
     Ok(())
 }
 
+/// `POINT` for `GetCursorPos`.
+#[repr(C)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+type CursorPos = unsafe extern "system" fn(*mut Point) -> i32;
+type KeyState = unsafe extern "system" fn(i32) -> i16;
+
+static GET_CURSOR_POS: OnceLock<GenericDetour<CursorPos>> = OnceLock::new();
+static GET_KEY_STATE: OnceLock<GenericDetour<KeyState>> = OnceLock::new();
+static GET_ASYNC_KEY_STATE: OnceLock<GenericDetour<KeyState>> = OnceLock::new();
+
+unsafe extern "system" fn pinned_cursor_pos(out: *mut Point) -> i32 {
+    if GetCurrentThreadId() == GAME_THREAD.load(Ordering::Relaxed) {
+        if !out.is_null() {
+            unsafe { out.write(Point { x: 0, y: 0 }) };
+        }
+        1
+    } else {
+        unsafe { GET_CURSOR_POS.get().expect("set before it is enabled").call(out) }
+    }
+}
+
+unsafe extern "system" fn pinned_key_state(vkey: i32) -> i16 {
+    if GetCurrentThreadId() == GAME_THREAD.load(Ordering::Relaxed) {
+        0
+    } else {
+        unsafe { GET_KEY_STATE.get().expect("set before it is enabled").call(vkey) }
+    }
+}
+
+unsafe extern "system" fn pinned_async_key_state(vkey: i32) -> i16 {
+    if GetCurrentThreadId() == GAME_THREAD.load(Ordering::Relaxed) {
+        0
+    } else {
+        unsafe { GET_ASYNC_KEY_STATE.get().expect("set before it is enabled").call(vkey) }
+    }
+}
+
+fn pin_input() -> Result<(), String> {
+    unsafe {
+        let module = LoadLibraryA(s!("user32.dll")).map_err(|error| error.to_string())?;
+        let address = GetProcAddress(module, s!("GetCursorPos")).ok_or("GetCursorPos not found")?;
+        let original: CursorPos = std::mem::transmute(address);
+        let detour = GenericDetour::new(original, pinned_cursor_pos as CursorPos).map_err(|e| e.to_string())?;
+        let _ = GET_CURSOR_POS.set(detour);
+        GET_CURSOR_POS.get().expect("just set").enable().map_err(|e| e.to_string())?;
+
+        for (name, slot, replacement) in [
+            (s!("GetKeyState"), &GET_KEY_STATE, pinned_key_state as KeyState),
+            (s!("GetAsyncKeyState"), &GET_ASYNC_KEY_STATE, pinned_async_key_state as KeyState),
+        ] {
+            let address = GetProcAddress(module, name).ok_or("key state function not found")?;
+            let original: KeyState = std::mem::transmute(address);
+            let detour = GenericDetour::new(original, replacement).map_err(|e| e.to_string())?;
+            let _ = slot.set(detour);
+            slot.get().expect("just set").enable().map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Convert a tile `(tx, ty)` center to `ZTMapView` screen coordinates `(sx, sy)` and world pos.
+fn tile_to_screen(mapview: u32, tx: i32, ty: i32) -> Result<((i32, i32), IVec3), String> {
+    let world_mgr = globals().ztworldmgr();
+    let map_x = world_mgr.map_x_size as i32;
+    let map_y = world_mgr.map_y_size as i32;
+    if tx < 0 || ty < 0 || tx >= map_x || ty >= map_y {
+        return Err(format!("tile ({tx}, {ty}) out of bounds ({map_x}x{map_y})"));
+    }
+    let tile_addr = world_mgr.tile_array + ((map_x * ty + tx) as u32) * 0x8c;
+    let tile_z: i32 = get_from_memory(tile_addr + 0x3c);
+    let world = IVec3::new(tx * 64 + 32, ty * 64 + 32, tile_z * 16);
+
+    let map_ptr: u32 = get_from_memory(mapview + 0x360);
+    if map_ptr == 0 {
+        return Err("ZTMapView+0x360 (BFMap*) is null".to_string());
+    }
+    let world_arr = [world.x, world.y, world.z];
+    let mut virt = [0i32; 3];
+    unsafe { WORLD_TO_VIRTUAL.hooked()(map_ptr as *const u32, virt.as_mut_ptr(), world_arr.as_ptr()) };
+    let mut elem = [0i32; 2];
+    unsafe { GET_SCREEN_POS.hooked()(mapview as *const u32, elem.as_mut_ptr()) };
+    let scroll_x: i32 = get_from_memory(map_ptr + 0x14);
+    let scroll_y: i32 = get_from_memory(map_ptr + 0x18);
+    let sx = virt[0] - scroll_x + elem[0];
+    let sy = virt[1] - scroll_y + elem[1];
+    Ok(((sx, sy), world))
+}
+
+fn create_entity_from_type(entity_type: u32) -> u32 {
+    let vtable: u32 = get_from_memory(entity_type);
+    let create: unsafe extern "thiscall" fn(*const u32, bool) -> u32 = unsafe { function_at(get_from_memory(vtable + 0x24)) };
+    unsafe { create(entity_type as *const u32, false) }
+}
+
+fn world_entity_count() -> usize {
+    let world = globals().ztworldmgr();
+    ((world.entity_array_end - world.entity_array_start) / 4) as usize
+}
+
+fn current_cash() -> f32 {
+    let gm = globals().ztgamemgr_ptr() as u32;
+    get_from_memory(gm + 0x0c)
+}
+
+fn temp_entity_valid(mapview: u32) -> bool {
+    let list_head: u32 = get_from_memory(mapview + 0x36c);
+    if list_head == 0 {
+        return false;
+    }
+    let first: u32 = get_from_memory(list_head);
+    if first == list_head || first == 0 {
+        return false;
+    }
+    let entry: u32 = get_from_memory(first + 8);
+    if entry == 0 {
+        return false;
+    }
+    get_from_memory::<u8>(entry + 8) != 0
+}
+
+fn find_scenery_type(target_name: &[u8]) -> Option<u32> {
+    const SCENERY_TYPE_VTABLE: u32 = 0x0063_03f4;
+    let world = globals().ztworldmgr();
+    let mut ptr = world.entity_type_array_start;
+    let mut fallback = None;
+    while ptr < world.entity_type_array_end {
+        let etype: u32 = get_from_memory(ptr);
+        ptr += 4;
+        if etype == 0 {
+            continue;
+        }
+        if get_from_memory::<u32>(etype) == SCENERY_TYPE_VTABLE {
+            let name = object_bytes(etype + 0x98);
+            if name == target_name {
+                return Some(etype);
+            }
+            if fallback.is_none() {
+                fallback = Some(etype);
+            }
+        }
+    }
+    fallback
+}
+
+/// Finds an existing non-transient animal in the zoo and returns `(entity_type, tile_x, tile_y)`.
+fn find_existing_animal_and_tile() -> Option<(u32, i32, i32)> {
+    const ANIMAL_TYPE_VTABLE: u32 = 0x0063_0268;
+    let world = globals().ztworldmgr();
+    let mut ptr = world.entity_array_start;
+    while ptr < world.entity_array_end {
+        let entity: u32 = get_from_memory(ptr);
+        ptr += 4;
+        if entity == 0 {
+            continue;
+        }
+        let etype: u32 = get_from_memory(entity + 0x128);
+        if etype == 0 || get_from_memory::<u8>(etype + 0x6d) != 0 {
+            continue;
+        }
+        if get_from_memory::<u32>(etype) == ANIMAL_TYPE_VTABLE {
+            let x: i32 = get_from_memory(entity + 0x114);
+            let y: i32 = get_from_memory(entity + 0x118);
+            return Some((etype, x >> 6, y >> 6));
+        }
+    }
+    None
+}
+
+/// Select `entity_type`, move to the first valid tile in `candidates`, click to buy, and cancel follow-up temp entity.
+fn spike_purchase(label: &str, entity_type: u32, candidates: &[(i32, i32)]) -> Result<String, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err(format!("{label}: getMapview() returned null"));
+    }
+    let entity = create_entity_from_type(entity_type);
+    if entity == 0 {
+        return Err(format!("{label}: BFEntityType::create returned null"));
+    }
+    let type_name = String::from_utf8_lossy(&object_bytes(entity_type + 0x98)).into_owned();
+    let cash_before = current_cash();
+    let count_before = world_entity_count();
+
+    let first_tile = *candidates.first().ok_or_else(|| format!("{label}: no candidate tiles"))?;
+    let (_, initial_world) = tile_to_screen(mapview, first_tile.0, first_tile.1)?;
+    unsafe {
+        SET_TEMP_ENTITY.hooked()(mapview as *const u32, entity as *const u32, &initial_world, false, true, true);
+    }
+
+    let mut chosen = None;
+    for &(tx, ty) in candidates {
+        let Ok(((sx, sy), _)) = tile_to_screen(mapview, tx, ty) else {
+            continue;
+        };
+        unsafe {
+            HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 0, sx, sy);
+        }
+        if temp_entity_valid(mapview) {
+            chosen = Some((tx, ty, sx, sy));
+            break;
+        }
+    }
+    let Some((tx, ty, sx, sy)) = chosen else {
+        unsafe { CANCEL_CURRENT_OPERATION.hooked()(mapview as *const u32, 0) };
+        return Err(format!("{label} ({type_name}): no valid tile found among {} candidates", candidates.len()));
+    };
+
+    unsafe {
+        HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx, sy);
+        HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx, sy);
+        CANCEL_CURRENT_OPERATION.hooked()(mapview as *const u32, 0);
+    }
+
+    let cash_after = current_cash();
+    let count_after = world_entity_count();
+    let summary = format!(
+        "{label}\ttype={type_name}\ttile=({tx},{ty})\tscreen=({sx},{sy})\tcash={cash_before:.1}->{cash_after:.1}\tentities={count_before}->{count_after}"
+    );
+    if count_after <= count_before {
+        return Err(format!("purchase did not add an entity: {summary}"));
+    }
+    Ok(summary)
+}
+
+fn run_spike_action(tick: u32, log: &mut Vec<String>) -> Result<(), String> {
+    match tick {
+        5 => {
+            let etype = find_scenery_type(b"bench").ok_or("no scenery entity type found")?;
+            let hab_mgr = globals().zthabitatmgr();
+            let cx = hab_mgr.zoo_entrance_x as i32;
+            let cy = hab_mgr.zoo_entrance_y as i32;
+            let mut candidates = Vec::new();
+            for dy in -12..=12 {
+                for dx in -12..=12 {
+                    candidates.push((cx + dx, cy + dy));
+                }
+            }
+            let line = spike_purchase("tick5_object", etype, &candidates)?;
+            log.push(line);
+        }
+        10 => {
+            let (etype, ax, ay) = find_existing_animal_and_tile().ok_or("no existing animal found in zoo")?;
+            let mut candidates = Vec::new();
+            for r in 0i32..=6 {
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        if dx.abs() == r || dy.abs() == r {
+                            candidates.push((ax + dx, ay + dy));
+                        }
+                    }
+                }
+            }
+            let line = spike_purchase("tick10_animal", etype, &candidates)?;
+            log.push(line);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// The one LCG state vanilla's inlined `rand()` steps.
 const GAME_RNG: u32 = 0x0063_8060;
 
@@ -244,6 +516,10 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
         pin_clock()?;
         pin_calendar()?;
     }
+    let spike = std::env::var_os("OPENZT_SIM_SPIKE").is_some();
+    if spike {
+        pin_input()?;
+    }
     if let Some(call_graph) = std::env::var_os("OPENZT_SIM_RECORD") {
         run_recorder::init(Path::new(&call_graph))?;
     }
@@ -281,8 +557,12 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
 
     let io_error = |error: std::io::Error| error.to_string();
     let mut trace = fs::File::create(directory.join("trace.tsv")).map_err(io_error)?;
+    let mut spike_log: Vec<String> = Vec::new();
     for tick in 0..=ticks {
         if tick > 0 {
+            if spike {
+                run_spike_action(tick, &mut spike_log)?;
+            }
             VIRTUAL_MS.fetch_add(delta, Ordering::Relaxed);
             if draws {
                 draw_trace::set_tick(Some(tick));
@@ -299,6 +579,9 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
         if dumps.contains(&tick) {
             dump(directory, tick, &bytes, &records).map_err(io_error)?;
         }
+    }
+    if spike {
+        fs::write(directory.join("spike.tsv"), spike_log.join("\n") + "\n").map_err(io_error)?;
     }
     if draws {
         fs::write(directory.join("draws.tsv"), draw_trace::report()).map_err(io_error)?;
