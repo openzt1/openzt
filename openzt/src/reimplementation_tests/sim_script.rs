@@ -17,18 +17,21 @@ use std::{
 };
 
 use openzt_detour::generated::{
+    bfuimgr::GET_ELEMENT_1,
+    standalone::COMMIT_IF_POSSIBLE,
     ztanimal::SET_EGG,
     ztassignhabitatmode,
     ztbuilding::SET_COST,
     ztbuildingtype,
     ztmapview::{
-        CANCEL_CURRENT_OPERATION, CHECK_MOUSE_OVER_ENTITY, HANDLE_LEFT_BUTTON_DOWN,
+        CANCEL_CURRENT_OPERATION, CANCEL_TERRAFORM, CHECK_MOUSE_OVER_ENTITY, HANDLE_LEFT_BUTTON_DOWN,
         HANDLE_LEFT_BUTTON_UP, HANDLE_MOUSE_MOVE, HANDLE_RIGHT_BUTTON_UP, PICK_UP_SELECTED_ENTITY,
-        REMOVE_SELECTED_ENTITY, SET_BULLDOZER, SET_PLACE_GATE_MODE, SET_SELECTED_ENTITY_0,
-        SET_TEMP_ENTITY,
+        REMOVE_SELECTED_ENTITY, SET_BULLDOZER, SET_MAP_SELECTION_SIZE, SET_PLACE_GATE_MODE,
+        SET_SELECTED_ENTITY_0, SET_TEMP_ENTITY, SET_VIEW_CENTER,
     },
     ztscenariomgr::SET_CASH,
     ztstaff::{CLEAR_ASSIGNED_HABITATS, GET_ASSIGNED_HABITAT, REMOVE_ASSIGNED_HABITAT_AT},
+    ztterraformmode,
     ztui_general::{GET_MAPVIEW, SET_TEMP_ENTITY_ROTATION},
 };
 
@@ -44,7 +47,7 @@ use crate::{
 
 pub(crate) use crate::sim_script_parser::{
     ActionKind, BulldozeTarget, DialogAnswer, EdgeDir, EntitySelector, Expect, PlaceTarget, Script,
-    ScriptAction, SearchAnchor, TickDialog, UnassignTarget,
+    ScriptAction, SearchAnchor, TerrainTarget, TerraformOp, TerraformStyle, TickDialog, UnassignTarget,
 };
 
 // ---------------------------------------------------------------------------
@@ -472,6 +475,12 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         }
         ActionKind::MoveGate { selector } => exec_move_gate(selector),
         ActionKind::SetPrice { selector, price } => exec_set_price(selector, *price),
+        ActionKind::Paint { terrain, brush, target, cancel } => {
+            exec_paint(terrain, *brush, target, *cancel)
+        }
+        ActionKind::Terraform { op, style, brush, steps, target, cancel } => {
+            exec_terraform(*op, *style, *brush, *steps, target, *cancel)
+        }
     };
 
     let dialog_res = finish_dialogs();
@@ -1426,5 +1435,392 @@ fn exec_set_price(selector: &EntitySelector, price: f32) -> Result<ExecOutcome, 
         tile: tile_str.clone(),
         entity_tile: tile_str,
         entity: entity_str,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Stage 6: Terrain painting and elevation terraforming (`ZTTerraformMode`)
+// ---------------------------------------------------------------------------
+
+const MAPVIEW_TERRAFORM_MODE: u32 = 0x3f8;
+const TF_ACTIVE: u32 = 0x4;
+const TF_STEPWISE: u32 = 0x9;
+const TF_FLATTEN: u32 = 0xa;
+const TF_BRUSH_SIZE: u32 = 0x10;
+const TF_IS_PAINT: u32 = 0x14;
+const TF_TERRAIN_TYPE: u32 = 0x18;
+const BFTERRAINTYPEINFO_STRIDE: u32 = 0x30;
+
+/// Resolves a terrain name or numeric `type_id` against `GLOBAL_ZTAdvTerrainMgr`'s `BFTerrainTypeInfo` array.
+/// Returns `(array_index, label)` where `array_index` is what `ZTTerraformMode::mbr_0x18` expects.
+fn resolve_terrain_type(spec: &str) -> Result<(u32, String), String> {
+    let mgr = globals().ztadvterrainmgr_ptr() as u32;
+    let start: u32 = get_from_memory(mgr + 0x10);
+    let end: u32 = get_from_memory(mgr + 0x14);
+    if start == 0 || end < start {
+        return Err("ZTAdvTerrainMgr terrain type array is empty".to_string());
+    }
+    let count = (end - start) / BFTERRAINTYPEINFO_STRIDE;
+
+    struct Entry {
+        idx: u32,
+        type_id: u32,
+        water: u32,
+        icon: String,
+    }
+    let mut entries = Vec::with_capacity(count as usize);
+    for idx in 0..count {
+        let addr = start + idx * BFTERRAINTYPEINFO_STRIDE;
+        let type_id: u32 = get_from_memory(addr + 0x4);
+        let water: u32 = get_from_memory(addr + 0x10);
+        let icon = String::from_utf8_lossy(&object_bytes(addr + 0x24)).into_owned();
+        entries.push(Entry { idx, type_id, water, icon });
+    }
+
+    if let Ok(num) = spec.parse::<u32>() {
+        if let Some(e) = entries.iter().find(|e| e.type_id == num) {
+            return Ok((e.idx, format!("terrain:{num}")));
+        }
+        return Err(format!("unknown terrain type_id '{num}' (count={count})"));
+    }
+
+    let lower = spec.to_ascii_lowercase();
+    let paintable = |e: &&Entry| !matches!(e.type_id, 0xc | 0x10 | 0x11);
+
+    if matches!(lower.as_str(), "water" | "fresh_water" | "freshwater") {
+        if let Some(e) = entries
+            .iter()
+            .filter(paintable)
+            .find(|e| e.water > 0 && (e.icon.to_ascii_lowercase().contains("fwater") || e.icon.to_ascii_lowercase().contains("fresh")))
+            .or_else(|| entries.iter().filter(paintable).find(|e| e.water > 0))
+        {
+            return Ok((e.idx, format!("water({})", e.type_id)));
+        }
+    }
+    if matches!(lower.as_str(), "salt_water" | "saltwater") {
+        if let Some(e) = entries
+            .iter()
+            .filter(paintable)
+            .find(|e| e.water > 0 && (e.icon.to_ascii_lowercase().contains("swater") || e.icon.to_ascii_lowercase().contains("salt")))
+            .or_else(|| entries.iter().filter(paintable).filter(|e| e.water > 0).nth(1))
+        {
+            return Ok((e.idx, format!("salt_water({})", e.type_id)));
+        }
+    }
+
+    // Exact path-segment match on icon_string first, then substring match.
+    if let Some(e) = entries.iter().filter(paintable).find(|e| {
+        e.icon
+            .to_ascii_lowercase()
+            .split(['/', '\\', '_', '-'])
+            .any(|seg| seg == lower)
+    }) {
+        return Ok((e.idx, format!("{spec}({})", e.type_id)));
+    }
+    if let Some(e) = entries
+        .iter()
+        .filter(paintable)
+        .find(|e| e.icon.to_ascii_lowercase().contains(&lower))
+    {
+        return Ok((e.idx, format!("{spec}({})", e.type_id)));
+    }
+
+    let avail: Vec<String> = entries
+        .iter()
+        .map(|e| format!("{}(w={},icon={})", e.type_id, e.water, e.icon))
+        .collect();
+    Err(format!("unknown terrain type '{spec}' (available: {})", avail.join(", ")))
+}
+
+/// Captures per-tile terrain type, water flags, corner shape, cliff sides, and elevation across the map.
+fn snapshot_map_terrain() -> Vec<(u8, u8, u8, u8, i32)> {
+    let map = globals().ztworldmgr_ptr() as u32 + 0x8;
+    let w: i32 = get_from_memory(map + 0x2c);
+    let h: i32 = get_from_memory(map + 0x30);
+    let tiles: u32 = get_from_memory(map + 0x38);
+    if w <= 0 || h <= 0 || tiles == 0 {
+        return Vec::new();
+    }
+    let total = (w * h) as usize;
+    let mut out = Vec::with_capacity(total);
+    for i in 0..total {
+        let tile = tiles + (i as u32) * 0x8c;
+        let ttype: u8 = get_from_memory(tile + 0x80);
+        let shape: u8 = get_from_memory(tile + 0x81);
+        let sides: u8 = get_from_memory(tile + 0x82);
+        let flags: u8 = get_from_memory(tile + 0x83);
+        let elev: i32 = get_from_memory(tile + 0x3c);
+        out.push((ttype, shape, sides, flags, elev));
+    }
+    out
+}
+
+fn resolve_terrain_target(target: &TerrainTarget) -> Option<((i32, i32), Option<(i32, i32)>, String)> {
+    match target {
+        TerrainTarget::At(tx, ty) => Some(((*tx, *ty), None, format!("({tx},{ty})"))),
+        TerrainTarget::AtEntity(sel) => {
+            let (_, ent) = resolve_entity(sel)?;
+            let tx = get_from_memory::<i32>(ent + 0x114) >> 6;
+            let ty = get_from_memory::<i32>(ent + 0x118) >> 6;
+            Some(((tx, ty), None, format!("({tx},{ty})")))
+        }
+        TerrainTarget::Stroke { from, to } => {
+            Some((*from, Some(*to), format!("({},{})->({},{})", from.0, from.1, to.0, to.1)))
+        }
+    }
+}
+
+fn center_mapview_on(mapview: u32, tx: i32, ty: i32) {
+    let map = globals().ztworldmgr_ptr() as u32 + 0x8;
+    let w: i32 = get_from_memory(map + 0x2c);
+    let h: i32 = get_from_memory(map + 0x30);
+    let cx = tx.clamp(0, (w - 1).max(0));
+    let cy = ty.clamp(0, (h - 1).max(0));
+    unsafe { SET_VIEW_CENTER.hooked()(mapview as *const u32, cx, cy as u32) };
+}
+
+const GLOBAL_BFUIMGR_ADDR: u32 = 0x00638de0;
+
+fn mapview_hit_at(mapview: u32, sx: i32, sy: i32) -> bool {
+    let elem = unsafe { GET_ELEMENT_1.hooked()(GLOBAL_BFUIMGR_ADDR as *const u32, sx as u32, sy as u32) } as u32;
+    elem == mapview
+}
+
+fn finish_terraform_mode(mapview: u32, tf_mode: u32, cancel: bool) {
+    unsafe {
+        if cancel {
+            CANCEL_TERRAFORM.hooked()(mapview as *const u32, true);
+        } else {
+            COMMIT_IF_POSSIBLE.hooked()(1);
+        }
+        if get_from_memory::<u8>(tf_mode + TF_ACTIVE) != 0 {
+            ztterraformmode::EXIT_OVERRIDE.hooked()(tf_mode as *const u32);
+        }
+    }
+}
+
+fn exec_paint(
+    terrain: &str,
+    brush: u32,
+    target: &TerrainTarget,
+    cancel: bool,
+) -> Result<ExecOutcome, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err("getMapview() returned null".to_string());
+    }
+    let (terrain_idx, terrain_label) = resolve_terrain_type(terrain)?;
+    let Some(((x1, y1), to, tile_str)) = resolve_terrain_target(target) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: terrain_label,
+        });
+    };
+
+    let (cx, cy) = match to {
+        Some((x2, y2)) => ((x1 + x2) / 2, (y1 + y2) / 2),
+        None => (x1, y1),
+    };
+    center_mapview_on(mapview, cx, cy);
+
+    let Ok(((sx1, sy1), _)) = tile_to_screen(mapview, x1, y1) else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: terrain_label,
+        });
+    };
+    let end_screen = match to {
+        Some((x2, y2)) => match tile_to_screen(mapview, x2, y2) {
+            Ok((s, _)) => Some(s),
+            Err(_) => {
+                return Ok(ExecOutcome {
+                    result: "refused".to_string(),
+                    tile: tile_str,
+                    entity_tile: "-".to_string(),
+                    entity: terrain_label,
+                });
+            }
+        },
+        None => None,
+    };
+
+    let tf_mode: u32 = get_from_memory(mapview + MAPVIEW_TERRAFORM_MODE);
+    if tf_mode == 0 {
+        return Err("ZTMapView+0x3f8 (ZTTerraformMode) is null".to_string());
+    }
+
+    let before = snapshot_map_terrain();
+    unsafe {
+        SET_TEMP_ENTITY.hooked()(mapview as *const u32, std::ptr::null(), std::ptr::null(), false, true, true);
+    }
+    save_to_memory(tf_mode + TF_IS_PAINT, 1u32);
+    save_to_memory(tf_mode + TF_TERRAIN_TYPE, terrain_idx);
+    unsafe {
+        ztterraformmode::ACTIVATE.hooked()(tf_mode as *const u32);
+        SET_MAP_SELECTION_SIZE.hooked()(mapview as *const u32, brush);
+    }
+    save_to_memory(tf_mode + TF_BRUSH_SIZE, brush);
+
+    unsafe {
+        HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 0, sx1, sy1);
+        HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx1, sy1);
+        if let Some((sx2, sy2)) = end_screen {
+            let direct_hit = mapview_hit_at(mapview, sx2, sy2);
+            HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 1, sx2, sy2);
+            if !direct_hit {
+                if let Some((x2, y2)) = to {
+                    let segs = (x2 - x1).abs().max((y2 - y1).abs()).max(1);
+                    for step in 1..=segs {
+                        let tx = x1 + (x2 - x1) * step / segs;
+                        let ty = y1 + (y2 - y1) * step / segs;
+                        if let Ok((s, _)) = tile_to_screen(mapview, tx, ty) {
+                            ztterraformmode::DO_TERRAIN_PAINT.hooked()(tf_mode as *const u32, s.0, s.1, false);
+                        }
+                    }
+                }
+            }
+            HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx2, sy2);
+        } else {
+            HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx1, sy1);
+        }
+    }
+
+    let preview_changed = snapshot_map_terrain() != before;
+    finish_terraform_mode(mapview, tf_mode, cancel);
+    let after = snapshot_map_terrain();
+    let ok = if cancel { preview_changed && after == before } else { after != before };
+
+    Ok(ExecOutcome {
+        result: if ok { "ok" } else { "refused" }.to_string(),
+        tile: tile_str,
+        entity_tile: format!("brush={brush}"),
+        entity: terrain_label,
+    })
+}
+
+fn exec_terraform(
+    op: TerraformOp,
+    style: TerraformStyle,
+    brush: u32,
+    steps: u32,
+    target: &TerrainTarget,
+    cancel: bool,
+) -> Result<ExecOutcome, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err("getMapview() returned null".to_string());
+    }
+    let op_label = format!(
+        "{}/{}",
+        match op {
+            TerraformOp::Raise => "raise",
+            TerraformOp::Lower => "lower",
+            TerraformOp::Flatten => "flatten",
+        },
+        match style {
+            TerraformStyle::Smooth => "smooth",
+            TerraformStyle::Cliff => "cliff",
+        }
+    );
+
+    let Some(((x1, y1), to, tile_str)) = resolve_terrain_target(target) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: op_label,
+        });
+    };
+
+    let (cx, cy) = match to {
+        Some((x2, y2)) => ((x1 + x2) / 2, (y1 + y2) / 2),
+        None => (x1, y1),
+    };
+    center_mapview_on(mapview, cx, cy);
+
+    let Ok(((sx1, sy1), _)) = tile_to_screen(mapview, x1, y1) else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: op_label,
+        });
+    };
+
+    let tf_mode: u32 = get_from_memory(mapview + MAPVIEW_TERRAFORM_MODE);
+    if tf_mode == 0 {
+        return Err("ZTMapView+0x3f8 (ZTTerraformMode) is null".to_string());
+    }
+
+    let before = snapshot_map_terrain();
+    unsafe {
+        SET_TEMP_ENTITY.hooked()(mapview as *const u32, std::ptr::null(), std::ptr::null(), false, true, true);
+    }
+    save_to_memory(tf_mode + TF_IS_PAINT, 0u32);
+    save_to_memory(tf_mode + TF_STEPWISE, match style { TerraformStyle::Smooth => 1u8, TerraformStyle::Cliff => 0u8 });
+    save_to_memory(tf_mode + TF_FLATTEN, u8::from(op == TerraformOp::Flatten));
+    unsafe {
+        ztterraformmode::ACTIVATE.hooked()(tf_mode as *const u32);
+        SET_MAP_SELECTION_SIZE.hooked()(mapview as *const u32, brush);
+    }
+    save_to_memory(tf_mode + TF_BRUSH_SIZE, brush);
+
+    let map = globals().ztworldmgr_ptr() as u32 + 0x8;
+    let zoom: i32 = get_from_memory(map + 0xc);
+    let step_px = match zoom {
+        -2 => 8,
+        2 => 32,
+        _ => 16,
+    };
+
+    unsafe {
+        HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 0, sx1, sy1);
+        HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx1, sy1);
+        match op {
+            TerraformOp::Raise | TerraformOp::Lower => {
+                let dy = (steps as i32) * step_px * if op == TerraformOp::Raise { -1 } else { 1 };
+                let direct_hit = mapview_hit_at(mapview, sx1, sy1 + dy);
+                HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 1, sx1, sy1 + dy);
+                if !direct_hit {
+                    ztterraformmode::DO_TERRAFORM.hooked()(tf_mode as *const u32, sx1, sy1 + dy);
+                }
+                HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx1, sy1 + dy);
+            }
+            TerraformOp::Flatten => {
+                let mut last_s = (sx1, sy1);
+                if let Some((x2, y2)) = to {
+                    let segs = (x2 - x1).abs().max((y2 - y1).abs()).max(1);
+                    for step in 1..=segs {
+                        let tx = x1 + (x2 - x1) * step / segs;
+                        let ty = y1 + (y2 - y1) * step / segs;
+                        if let Ok((s, _)) = tile_to_screen(mapview, tx, ty) {
+                            let direct_hit = mapview_hit_at(mapview, s.0, s.1);
+                            HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 1, s.0, s.1);
+                            if !direct_hit {
+                                ztterraformmode::DO_TERRAFORM.hooked()(tf_mode as *const u32, s.0, s.1);
+                            }
+                            last_s = s;
+                        }
+                    }
+                }
+                HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, last_s.0, last_s.1);
+            }
+        }
+    }
+
+    let preview_changed = snapshot_map_terrain() != before;
+    finish_terraform_mode(mapview, tf_mode, cancel);
+    let after = snapshot_map_terrain();
+    let ok = if cancel { preview_changed && after == before } else { after != before };
+
+    Ok(ExecOutcome {
+        result: if ok { "ok" } else { "refused" }.to_string(),
+        tile: tile_str,
+        entity_tile: format!("brush={brush}"),
+        entity: op_label,
     })
 }

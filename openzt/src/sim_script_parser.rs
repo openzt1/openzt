@@ -176,6 +176,26 @@ pub(crate) enum UnassignTarget {
     Habitat(PlaceTarget),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TerrainTarget {
+    At(i32, i32),
+    AtEntity(EntitySelector),
+    Stroke { from: (i32, i32), to: (i32, i32) },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TerraformOp {
+    Raise,
+    Lower,
+    Flatten,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TerraformStyle {
+    Smooth,
+    Cliff,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ActionKind {
     Cash(f32),
@@ -195,6 +215,20 @@ pub(crate) enum ActionKind {
     },
     MoveGate { selector: EntitySelector },
     SetPrice { selector: EntitySelector, price: f32 },
+    Paint {
+        terrain: String,
+        brush: u32,
+        target: TerrainTarget,
+        cancel: bool,
+    },
+    Terraform {
+        op: TerraformOp,
+        style: TerraformStyle,
+        brush: u32,
+        steps: u32,
+        target: TerrainTarget,
+        cancel: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -477,6 +511,57 @@ fn parse_place_target(tokens: &[&str], allow_to: bool) -> Result<(PlaceTarget, u
     }
 }
 
+fn parse_terrain_target(tokens: &[&str], allow_stroke: bool) -> Result<(TerrainTarget, usize), String> {
+    let mode = tokens
+        .first()
+        .ok_or_else(|| {
+            if allow_stroke {
+                "missing terrain target ('at' or 'from')".to_string()
+            } else {
+                "missing terrain target ('at')".to_string()
+            }
+        })?
+        .to_ascii_lowercase();
+    match mode.as_str() {
+        "at" => {
+            let next = *tokens.get(1).ok_or("missing coordinates or selector after 'at'")?;
+            if next.eq_ignore_ascii_case("entity") || next.eq_ignore_ascii_case("fence") {
+                let (sel, consumed) = parse_entity_selector(&tokens[1..])?;
+                Ok((TerrainTarget::AtEntity(sel), 1 + consumed))
+            } else {
+                let (tx, ty) = parse_coords(next)?;
+                Ok((TerrainTarget::At(tx, ty), 2))
+            }
+        }
+        "from" if allow_stroke => {
+            let c1 = *tokens.get(1).ok_or("missing start coordinates after 'from'")?;
+            let from = parse_coords(c1)?;
+            let to_kw = *tokens.get(2).ok_or("expected 'to' after 'from <x1,y1>'")?;
+            if !to_kw.eq_ignore_ascii_case("to") {
+                return Err(format!("expected 'to' in terrain stroke, got '{to_kw}'"));
+            }
+            let c2 = *tokens.get(3).ok_or("missing end coordinates after 'to'")?;
+            let to = parse_coords(c2)?;
+            Ok((TerrainTarget::Stroke { from, to }, 4))
+        }
+        other => Err(if allow_stroke {
+            format!("invalid terrain target '{other}' (expected 'at' or 'from')")
+        } else {
+            format!("invalid terrain target '{other}' (expected 'at')")
+        }),
+    }
+}
+
+fn parse_brush_size(token: &str) -> Result<u32, String> {
+    let brush = token
+        .parse::<u32>()
+        .map_err(|_| format!("invalid brush size '{token}' (expected 1..5)"))?;
+    if !(1..=5).contains(&brush) {
+        return Err(format!("brush size must be 1..5, got {brush}"));
+    }
+    Ok(brush)
+}
+
 fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
     let tokens: Vec<&str> = line.split_whitespace().collect();
     if tokens.len() < 2 {
@@ -623,6 +708,76 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
             let price_str = *rest.get(sel_consumed).ok_or("missing price amount for 'set_price'")?;
             let price = price_str.parse::<f32>().map_err(|_| format!("invalid price '{price_str}'"))?;
             (ActionKind::SetPrice { selector, price }, sel_consumed + 1, true)
+        }
+        "paint" => {
+            let terrain = (*rest.first().ok_or("missing terrain type for 'paint'")?).to_string();
+            let mut pos = 1;
+            let mut brush = 1u32;
+            if rest.get(pos).map(|s| s.eq_ignore_ascii_case("brush")).unwrap_or(false) {
+                let b_str = *rest.get(pos + 1).ok_or("missing brush size after 'brush'")?;
+                brush = parse_brush_size(b_str)?;
+                pos += 2;
+            }
+            let (target, consumed) = parse_terrain_target(&rest[pos..], true)?;
+            pos += consumed;
+            let cancel = if rest.get(pos).map(|s| s.eq_ignore_ascii_case("cancel")).unwrap_or(false) {
+                pos += 1;
+                true
+            } else {
+                false
+            };
+            (ActionKind::Paint { terrain, brush, target, cancel }, pos, true)
+        }
+        "terraform" => {
+            let op_tok = *rest.first().ok_or("missing terraform op ('raise', 'lower', or 'flatten')")?;
+            let op = match op_tok.to_ascii_lowercase().as_str() {
+                "raise" => TerraformOp::Raise,
+                "lower" => TerraformOp::Lower,
+                "flatten" => TerraformOp::Flatten,
+                other => return Err(format!("invalid terraform op '{other}' (expected raise/lower/flatten)")),
+            };
+            let mut pos = 1;
+            let mut style = TerraformStyle::Smooth;
+            let mut brush = 1u32;
+            let mut steps = 1u32;
+            loop {
+                let Some(tok) = rest.get(pos) else { break };
+                if tok.eq_ignore_ascii_case("smooth") {
+                    style = TerraformStyle::Smooth;
+                    pos += 1;
+                } else if tok.eq_ignore_ascii_case("cliff") {
+                    style = TerraformStyle::Cliff;
+                    pos += 1;
+                } else if tok.eq_ignore_ascii_case("brush") {
+                    let b_str = *rest.get(pos + 1).ok_or("missing brush size after 'brush'")?;
+                    brush = parse_brush_size(b_str)?;
+                    pos += 2;
+                } else if tok.eq_ignore_ascii_case("steps") {
+                    if op == TerraformOp::Flatten {
+                        return Err("'steps' is only valid for 'raise' and 'lower'".to_string());
+                    }
+                    let s_str = *rest.get(pos + 1).ok_or("missing step count after 'steps'")?;
+                    steps = s_str
+                        .parse::<u32>()
+                        .map_err(|_| format!("invalid step count '{s_str}' (expected 1..12)"))?;
+                    if !(1..=12).contains(&steps) {
+                        return Err(format!("steps must be 1..12, got {steps}"));
+                    }
+                    pos += 2;
+                } else {
+                    break;
+                }
+            }
+            let allow_stroke = op == TerraformOp::Flatten;
+            let (target, consumed) = parse_terrain_target(&rest[pos..], allow_stroke)?;
+            pos += consumed;
+            let cancel = if rest.get(pos).map(|s| s.eq_ignore_ascii_case("cancel")).unwrap_or(false) {
+                pos += 1;
+                true
+            } else {
+                false
+            };
+            (ActionKind::Terraform { op, style, brush, steps, target, cancel }, pos, true)
         }
         other => return Err(format!("unknown action '{other}'")),
     };
@@ -945,5 +1100,113 @@ mod tests {
         assert!(Script::parse("5 place burger rot -1 at 10,10 expect ok").is_err());
         assert!(Script::parse("8 set_price entity burger 0 4.50").is_err());
         assert!(Script::parse("8 set_price entity burger 0 expect ok").is_err());
+    }
+
+    #[test]
+    fn parses_stage6_paint_and_terraform_actions() {
+        let text = "\
+            5 paint sand brush 3 at 10,12 expect ok\n\
+            6 paint water brush 2 from 15,15 to 18,15 expect ok\n\
+            7 paint fwater at entity lion 0 expect refused\n\
+            8 paint snow brush 5 at 20,20 cancel expect ok\n\
+            10 terraform raise smooth brush 2 steps 3 at 10,12 expect ok\n\
+            12 terraform lower cliff brush 1 steps 2 at entity asphpath 0 expect ok\n\
+            14 terraform flatten smooth brush 3 from 10,10 to 14,14 expect ok\n\
+            16 terraform flatten cliff brush 2 at 12,12 cancel expect ok\n\
+        ";
+        let script = Script::parse(text).expect("valid stage 6 script");
+        assert_eq!(script.actions.len(), 8);
+        assert_eq!(
+            script.actions[0].kind,
+            ActionKind::Paint {
+                terrain: "sand".to_string(),
+                brush: 3,
+                target: TerrainTarget::At(10, 12),
+                cancel: false,
+            }
+        );
+        assert_eq!(
+            script.actions[1].kind,
+            ActionKind::Paint {
+                terrain: "water".to_string(),
+                brush: 2,
+                target: TerrainTarget::Stroke { from: (15, 15), to: (18, 15) },
+                cancel: false,
+            }
+        );
+        assert_eq!(
+            script.actions[2].kind,
+            ActionKind::Paint {
+                terrain: "fwater".to_string(),
+                brush: 1,
+                target: TerrainTarget::AtEntity(EntitySelector::NthOfType {
+                    type_spec: "lion".to_string(),
+                    index: 0,
+                }),
+                cancel: false,
+            }
+        );
+        assert_eq!(
+            script.actions[3].kind,
+            ActionKind::Paint {
+                terrain: "snow".to_string(),
+                brush: 5,
+                target: TerrainTarget::At(20, 20),
+                cancel: true,
+            }
+        );
+        assert_eq!(
+            script.actions[4].kind,
+            ActionKind::Terraform {
+                op: TerraformOp::Raise,
+                style: TerraformStyle::Smooth,
+                brush: 2,
+                steps: 3,
+                target: TerrainTarget::At(10, 12),
+                cancel: false,
+            }
+        );
+        assert_eq!(
+            script.actions[5].kind,
+            ActionKind::Terraform {
+                op: TerraformOp::Lower,
+                style: TerraformStyle::Cliff,
+                brush: 1,
+                steps: 2,
+                target: TerrainTarget::AtEntity(EntitySelector::NthOfType {
+                    type_spec: "asphpath".to_string(),
+                    index: 0,
+                }),
+                cancel: false,
+            }
+        );
+        assert_eq!(
+            script.actions[6].kind,
+            ActionKind::Terraform {
+                op: TerraformOp::Flatten,
+                style: TerraformStyle::Smooth,
+                brush: 3,
+                steps: 1,
+                target: TerrainTarget::Stroke { from: (10, 10), to: (14, 14) },
+                cancel: false,
+            }
+        );
+        assert_eq!(
+            script.actions[7].kind,
+            ActionKind::Terraform {
+                op: TerraformOp::Flatten,
+                style: TerraformStyle::Cliff,
+                brush: 2,
+                steps: 1,
+                target: TerrainTarget::At(12, 12),
+                cancel: true,
+            }
+        );
+        assert!(Script::parse("5 paint sand brush 0 at 10,10 expect ok").is_err());
+        assert!(Script::parse("5 paint sand brush 6 at 10,10 expect ok").is_err());
+        assert!(Script::parse("5 terraform raise steps 13 at 10,10 expect ok").is_err());
+        assert!(Script::parse("5 terraform flatten steps 2 at 10,10 expect ok").is_err());
+        assert!(Script::parse("5 terraform raise from 10,10 to 12,12 expect ok").is_err());
+        assert!(Script::parse("5 paint sand at 10,10").is_err());
     }
 }
