@@ -71,7 +71,9 @@ pub fn check_pending_scripts(show_info: u32) {
     }
 }
 
-/// The payload of a new map node: zeroed, with an empty script list.
+/// The payload of a new map node, matching `ZTShowUnitTypeInfo::ZTShowUnitTypeInfo` (`0x005abd76`):
+/// empty script list, `0xffff` current/pending script IDs, `field_0x20 = 1`, zeroed stats, and
+/// `date` (`+0x40..+0x48`) seeded from `ZTGameMgr::getDate` when the game manager is live.
 fn init_pending_script_node(node: u32) {
     unsafe { std::ptr::write_bytes((node + 0x10) as *mut u8, 0, (PENDING_SCRIPT_NODE_SIZE - 0x10) as usize) };
 
@@ -80,6 +82,13 @@ fn init_pending_script_node(node: u32) {
     save_to_memory(sentinel + 4, sentinel);
     save_to_memory(sentinel + 8, 0u32);
     save_to_memory(node + 0x18, sentinel);
+    save_to_memory(node + 0x1c, 0xffffu16);
+    save_to_memory(node + 0x1e, 0xffffu16);
+    save_to_memory(node + 0x20, 1u8);
+    if !globals().ztgamemgr_ptr().is_null() {
+        let ticks = globals().ztgamemgr().get_date();
+        save_to_memory(node + 0x40, ticks as i64);
+    }
 }
 
 /// `map<uint, ZTShowUnitTypeInfo>::operator[]` (`0x005a997f`) over the map at `+0x44`: the node for `unit_type_id`,

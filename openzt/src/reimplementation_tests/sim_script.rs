@@ -17,8 +17,10 @@ use std::{
 };
 
 use openzt_detour::generated::{
+    bfmap::WORLD_TO_VIRTUAL,
     bfuimgr::GET_ELEMENT_1,
     standalone::COMMIT_IF_POSSIBLE,
+    uielement::GET_SCREEN_POS,
     ztanimal::SET_EGG,
     ztassignhabitatmode,
     ztbuilding::SET_COST,
@@ -33,6 +35,7 @@ use openzt_detour::generated::{
     ztstaff::{CLEAR_ASSIGNED_HABITATS, GET_ASSIGNED_HABITAT, REMOVE_ASSIGNED_HABITAT_AT},
     ztterraformmode,
     ztui_general::{GET_MAPVIEW, SET_TEMP_ENTITY_ROTATION},
+    ztui_tankmodify,
 };
 
 use super::sim_trace::{
@@ -47,7 +50,8 @@ use crate::{
 
 pub(crate) use crate::sim_script_parser::{
     ActionKind, BulldozeTarget, DialogAnswer, EdgeDir, EntitySelector, Expect, PlaceTarget, Script,
-    ScriptAction, SearchAnchor, TerrainTarget, TerraformOp, TerraformStyle, TickDialog, UnassignTarget,
+    ScriptAction, SearchAnchor, TankSalinity, TerrainTarget, TerraformOp, TerraformStyle, TickDialog,
+    UnassignTarget,
 };
 
 // ---------------------------------------------------------------------------
@@ -481,6 +485,11 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         ActionKind::Terraform { op, style, brush, steps, target, cancel } => {
             exec_terraform(*op, *style, *brush, *steps, target, *cancel)
         }
+        ActionKind::TankFill { salinity, tx, ty } => exec_tank_fill(*salinity, *tx, *ty),
+        ActionKind::TankDrain { tx, ty } => exec_tank_drain(*tx, *ty),
+        ActionKind::TankHeight { delta, tx, ty } => exec_tank_height(*delta, *tx, *ty),
+        ActionKind::TankBase { delta, tx, ty } => exec_tank_base(*delta, *tx, *ty),
+        ActionKind::TankDragHeight { selector, delta } => exec_tank_drag_height(selector, *delta),
     };
 
     let dialog_res = finish_dialogs();
@@ -1822,5 +1831,286 @@ fn exec_terraform(
         tile: tile_str,
         entity_tile: format!("brush={brush}"),
         entity: op_label,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Stage 7: Tanks (`ZTUI::tankmodify` and `ZTTankHeightMode`)
+// ---------------------------------------------------------------------------
+
+const MAPVIEW_TANK_HEIGHT_MODE: u32 = 0x400;
+const TANK_HEIGHT_OFFSET: u32 = 0x184;
+const TANK_WATER_LEVEL_OFFSET: u32 = 0x188;
+const TANK_IS_FILLED_OFFSET: u32 = 0x198;
+const TANKWALL_HEIGHT_OFFSET: u32 = 0x454;
+
+/// `ZTUI::tankmodify::drainTank` (`0x00611487`, renamed in Ghidra from `FUN_00611487`).
+/// Replace with `ztui_tankmodify::DRAIN_TANK.hooked()` once `generated.rs` is regenerated.
+const ZTUI_TANKMODIFY_DRAIN_TANK_ADDR: u32 = 0x0061_1487;
+
+fn is_tank_exhibit(hab: u32) -> bool {
+    if hab == 0 {
+        return false;
+    }
+    let vtable: u32 = get_from_memory(hab);
+    let fn_addr: u32 = get_from_memory(vtable + 0x20);
+    let is_tank: unsafe extern "thiscall" fn(*const u32) -> u32 = unsafe { std::mem::transmute(fn_addr) };
+    crate::util::low_byte_bool(unsafe { is_tank(hab as *const u32) })
+}
+
+fn tank_at_tile(tx: i32, ty: i32) -> Option<u32> {
+    let hab = habitat_at_tile(tx, ty)?;
+    is_tank_exhibit(hab).then_some(hab)
+}
+
+fn tank_base_elev(tank: u32) -> i32 {
+    let list_head: u32 = get_from_memory(tank + 0x40);
+    if list_head == 0 {
+        return 0;
+    }
+    let first_node: u32 = get_from_memory(list_head);
+    if first_node == 0 || first_node == list_head {
+        return 0;
+    }
+    let tile: u32 = get_from_memory(first_node + 8);
+    if tile == 0 { 0 } else { get_from_memory::<i32>(tile + 0x3c) }
+}
+
+fn exec_tank_fill(salinity: TankSalinity, tx: i32, ty: i32) -> Result<ExecOutcome, String> {
+    let tile_str = format!("({tx},{ty})");
+    let sal_label = match salinity {
+        TankSalinity::Fresh => "fresh",
+        TankSalinity::Salt => "salt",
+    };
+    let Some(tank) = tank_at_tile(tx, ty) else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: format!("tank/{sal_label}"),
+        });
+    };
+
+    unsafe { ztui_tankmodify::SET_TANK.hooked()(tank) };
+    let already_filled = get_from_memory::<u8>(tank + TANK_IS_FILLED_OFFSET) != 0;
+    let water_level: i32 = get_from_memory(tank + TANK_WATER_LEVEL_OFFSET);
+    if already_filled || water_level >= 1 {
+        unsafe { ztui_tankmodify::SET_TANK.hooked()(0) };
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: format!("wl={water_level}"),
+            entity: format!("tank/{sal_label}"),
+        });
+    }
+
+    let sal_code = match salinity {
+        TankSalinity::Fresh => 0,
+        TankSalinity::Salt => 1,
+    };
+    unsafe {
+        ztui_tankmodify::FILL_TANK.hooked()(sal_code);
+        ztui_tankmodify::SET_TANK.hooked()(0);
+    }
+    let now_filled = get_from_memory::<u8>(tank + TANK_IS_FILLED_OFFSET) != 0;
+    let new_wl: i32 = get_from_memory(tank + TANK_WATER_LEVEL_OFFSET);
+    Ok(ExecOutcome {
+        result: if now_filled { "ok" } else { "refused" }.to_string(),
+        tile: tile_str,
+        entity_tile: format!("wl={new_wl}"),
+        entity: format!("tank/{sal_label}"),
+    })
+}
+
+fn exec_tank_drain(tx: i32, ty: i32) -> Result<ExecOutcome, String> {
+    let tile_str = format!("({tx},{ty})");
+    let Some(tank) = tank_at_tile(tx, ty) else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: "tank/drain".to_string(),
+        });
+    };
+
+    unsafe { ztui_tankmodify::SET_TANK.hooked()(tank) };
+    if get_from_memory::<u8>(tank + TANK_IS_FILLED_OFFSET) == 0 {
+        unsafe { ztui_tankmodify::SET_TANK.hooked()(0) };
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "drained".to_string(),
+            entity: "tank/drain".to_string(),
+        });
+    }
+
+    let drain_tank: unsafe extern "stdcall" fn() = unsafe { std::mem::transmute(ZTUI_TANKMODIFY_DRAIN_TANK_ADDR) };
+    unsafe {
+        drain_tank();
+        ztui_tankmodify::SET_TANK.hooked()(0);
+    }
+    let now_drained = get_from_memory::<u8>(tank + TANK_IS_FILLED_OFFSET) == 0;
+    Ok(ExecOutcome {
+        result: if now_drained { "ok" } else { "refused" }.to_string(),
+        tile: tile_str,
+        entity_tile: if now_drained { "drained" } else { "blocked" }.to_string(),
+        entity: "tank/drain".to_string(),
+    })
+}
+
+fn exec_tank_height(delta: i32, tx: i32, ty: i32) -> Result<ExecOutcome, String> {
+    let tile_str = format!("({tx},{ty})");
+    let Some(tank) = tank_at_tile(tx, ty) else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: format!("tank/h{delta:+}"),
+        });
+    };
+
+    unsafe { ztui_tankmodify::SET_TANK.hooked()(tank) };
+    let before_h: i32 = get_from_memory(tank + TANK_HEIGHT_OFFSET);
+    unsafe {
+        ztui_tankmodify::ADJUST_TANK_HEIGHT.hooked()(delta);
+        ztui_tankmodify::SET_TANK.hooked()(0);
+    }
+    let after_h: i32 = get_from_memory(tank + TANK_HEIGHT_OFFSET);
+    Ok(ExecOutcome {
+        result: if after_h != before_h { "ok" } else { "refused" }.to_string(),
+        tile: tile_str,
+        entity_tile: format!("h={before_h}->{after_h}"),
+        entity: format!("tank/h{delta:+}"),
+    })
+}
+
+fn exec_tank_base(delta: i32, tx: i32, ty: i32) -> Result<ExecOutcome, String> {
+    let tile_str = format!("({tx},{ty})");
+    let Some(tank) = tank_at_tile(tx, ty) else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: format!("tank/base{delta:+}"),
+        });
+    };
+
+    unsafe { ztui_tankmodify::SET_TANK.hooked()(tank) };
+    let before_b = tank_base_elev(tank);
+    unsafe {
+        ztui_tankmodify::ADJUST_TANK_BASE.hooked()(delta);
+        ztui_tankmodify::SET_TANK.hooked()(0);
+    }
+    let after_b = tank_base_elev(tank);
+    Ok(ExecOutcome {
+        result: if after_b != before_b { "ok" } else { "refused" }.to_string(),
+        tile: tile_str,
+        entity_tile: format!("base={before_b}->{after_b}"),
+        entity: format!("tank/base{delta:+}"),
+    })
+}
+
+fn exec_tank_drag_height(selector: &EntitySelector, delta: i32) -> Result<ExecOutcome, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err("getMapview() returned null".to_string());
+    }
+    let Some((id, entity)) = resolve_entity(selector) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: "-".to_string(),
+        });
+    };
+    let etype: u32 = get_from_memory(entity + 0x128);
+    let label = if etype != 0 { type_label(etype) } else { "unknown".to_string() };
+    let tx = get_from_memory::<i32>(entity + 0x114) >> 6;
+    let ty = get_from_memory::<i32>(entity + 0x118) >> 6;
+    let tile_str = format!("({tx},{ty})");
+    let entity_str = format!("{label}#{id}");
+
+    let Some(tank) = tank_at_tile(tx, ty) else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: entity_str,
+        });
+    };
+
+    let height_mode: u32 = get_from_memory(mapview + MAPVIEW_TANK_HEIGHT_MODE);
+    if height_mode == 0 {
+        return Err("ZTMapView+0x400 (ZTTankHeightMode) is null".to_string());
+    }
+
+    center_mapview_on(mapview, tx, ty);
+    let map_ptr: u32 = get_from_memory(mapview + 0x360);
+    if map_ptr == 0 {
+        return Err("ZTMapView+0x360 (BFMap*) is null".to_string());
+    }
+
+    let world_arr = [
+        get_from_memory::<i32>(entity + 0x114),
+        get_from_memory::<i32>(entity + 0x118),
+        get_from_memory::<i32>(entity + 0x11c),
+    ];
+    let mut virt = [0i32; 3];
+    unsafe { WORLD_TO_VIRTUAL.hooked()(map_ptr as *const u32, virt.as_mut_ptr(), world_arr.as_ptr()) };
+    let mut elem = [0i32; 2];
+    unsafe { GET_SCREEN_POS.hooked()(mapview as *const u32, elem.as_mut_ptr()) };
+    let scroll_x: i32 = get_from_memory(map_ptr + 0x14);
+    let scroll_y: i32 = get_from_memory(map_ptr + 0x18);
+    let zoom: i32 = get_from_memory(map_ptr + 0xc);
+    let step_px = if zoom >= 2 {
+        zoom << 4
+    } else if zoom < -1 {
+        -16 / zoom
+    } else {
+        16
+    };
+
+    let wall_h: i32 = get_from_memory(entity + TANKWALL_HEIGHT_OFFSET);
+    let client_x = virt[0] - scroll_x;
+    let client_y = (virt[1] - scroll_y) - wall_h * step_px;
+    let sx = client_x + elem[0];
+    let sy = client_y + elem[1];
+
+    let before_h: i32 = get_from_memory(tank + TANK_HEIGHT_OFFSET);
+    let saved_hover: u32 = get_from_memory(mapview + 0x424);
+    let saved_hover2: u32 = get_from_memory(mapview + 0x428);
+
+    unsafe {
+        SET_TEMP_ENTITY.hooked()(mapview as *const u32, std::ptr::null(), std::ptr::null(), false, true, true);
+    }
+    save_to_memory(mapview + 0x424, entity);
+    save_to_memory(mapview + 0x428, 0u32);
+
+    with_pinned_client_cursor(client_x, client_y, || unsafe {
+        HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx, sy);
+    });
+
+    let active = get_from_memory::<u8>(height_mode + 0x4) != 0;
+    if active {
+        let end_sy = sy - delta * step_px;
+        unsafe {
+            HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 1, sx, end_sy);
+            HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx, end_sy);
+        }
+    } else {
+        unsafe {
+            HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx, sy);
+        }
+    }
+
+    save_to_memory(mapview + 0x424, saved_hover);
+    save_to_memory(mapview + 0x428, saved_hover2);
+
+    let after_h: i32 = get_from_memory(tank + TANK_HEIGHT_OFFSET);
+    Ok(ExecOutcome {
+        result: if active && after_h != before_h { "ok" } else { "refused" }.to_string(),
+        tile: tile_str,
+        entity_tile: format!("h={before_h}->{after_h}"),
+        entity: entity_str,
     })
 }

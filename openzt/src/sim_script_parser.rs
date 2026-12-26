@@ -196,6 +196,12 @@ pub(crate) enum TerraformStyle {
     Cliff,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TankSalinity {
+    Fresh,
+    Salt,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ActionKind {
     Cash(f32),
@@ -229,6 +235,11 @@ pub(crate) enum ActionKind {
         target: TerrainTarget,
         cancel: bool,
     },
+    TankFill { salinity: TankSalinity, tx: i32, ty: i32 },
+    TankDrain { tx: i32, ty: i32 },
+    TankHeight { delta: i32, tx: i32, ty: i32 },
+    TankBase { delta: i32, tx: i32, ty: i32 },
+    TankDragHeight { selector: EntitySelector, delta: i32 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -779,6 +790,67 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
             };
             (ActionKind::Terraform { op, style, brush, steps, target, cancel }, pos, true)
         }
+        "tank_fill" => {
+            let sal_tok = *rest.first().ok_or("missing salinity ('fresh' or 'salt') for 'tank_fill'")?;
+            let salinity = match sal_tok.to_ascii_lowercase().as_str() {
+                "fresh" => TankSalinity::Fresh,
+                "salt" => TankSalinity::Salt,
+                other => return Err(format!("invalid tank salinity '{other}' (expected fresh/salt)")),
+            };
+            let at_kw = *rest.get(1).ok_or("expected 'at' after 'tank_fill <fresh|salt>'")?;
+            if !at_kw.eq_ignore_ascii_case("at") {
+                return Err(format!("expected 'at' in 'tank_fill', got '{at_kw}'"));
+            }
+            let c = *rest.get(2).ok_or("missing coordinates after 'at'")?;
+            let (tx, ty) = parse_coords(c)?;
+            (ActionKind::TankFill { salinity, tx, ty }, 3, true)
+        }
+        "tank_drain" => {
+            let at_kw = *rest.first().ok_or("expected 'at' after 'tank_drain'")?;
+            if !at_kw.eq_ignore_ascii_case("at") {
+                return Err(format!("expected 'at' in 'tank_drain', got '{at_kw}'"));
+            }
+            let c = *rest.get(1).ok_or("missing coordinates after 'at'")?;
+            let (tx, ty) = parse_coords(c)?;
+            (ActionKind::TankDrain { tx, ty }, 2, true)
+        }
+        "tank_height" => {
+            let d_str = *rest.first().ok_or("missing height delta for 'tank_height'")?;
+            let delta = d_str.parse::<i32>().map_err(|_| format!("invalid height delta '{d_str}'"))?;
+            if delta == 0 {
+                return Err("tank_height delta must be non-zero".to_string());
+            }
+            let at_kw = *rest.get(1).ok_or("expected 'at' after 'tank_height <delta>'")?;
+            if !at_kw.eq_ignore_ascii_case("at") {
+                return Err(format!("expected 'at' in 'tank_height', got '{at_kw}'"));
+            }
+            let c = *rest.get(2).ok_or("missing coordinates after 'at'")?;
+            let (tx, ty) = parse_coords(c)?;
+            (ActionKind::TankHeight { delta, tx, ty }, 3, true)
+        }
+        "tank_base" => {
+            let d_str = *rest.first().ok_or("missing base delta for 'tank_base'")?;
+            let delta = d_str.parse::<i32>().map_err(|_| format!("invalid base delta '{d_str}'"))?;
+            if delta == 0 {
+                return Err("tank_base delta must be non-zero".to_string());
+            }
+            let at_kw = *rest.get(1).ok_or("expected 'at' after 'tank_base <delta>'")?;
+            if !at_kw.eq_ignore_ascii_case("at") {
+                return Err(format!("expected 'at' in 'tank_base', got '{at_kw}'"));
+            }
+            let c = *rest.get(2).ok_or("missing coordinates after 'at'")?;
+            let (tx, ty) = parse_coords(c)?;
+            (ActionKind::TankBase { delta, tx, ty }, 3, true)
+        }
+        "tank_drag_height" => {
+            let (selector, sel_consumed) = parse_entity_selector(rest)?;
+            let d_str = *rest.get(sel_consumed).ok_or("missing height delta for 'tank_drag_height'")?;
+            let delta = d_str.parse::<i32>().map_err(|_| format!("invalid height delta '{d_str}'"))?;
+            if delta == 0 {
+                return Err("tank_drag_height delta must be non-zero".to_string());
+            }
+            (ActionKind::TankDragHeight { selector, delta }, sel_consumed + 1, true)
+        }
         other => return Err(format!("unknown action '{other}'")),
     };
 
@@ -1208,5 +1280,38 @@ mod tests {
         assert!(Script::parse("5 terraform flatten steps 2 at 10,10 expect ok").is_err());
         assert!(Script::parse("5 terraform raise from 10,10 to 12,12 expect ok").is_err());
         assert!(Script::parse("5 paint sand at 10,10").is_err());
+    }
+
+    #[test]
+    fn parses_stage7_tank_actions() {
+        let text = "\
+            5 tank_fill salt at 20,25 expect ok\n\
+            6 tank_fill fresh at 20,25 expect refused\n\
+            8 tank_drain at 20,25 expect ok\n\
+            10 tank_height 2 at 20,25 expect ok\n\
+            12 tank_height -1 at 20,25 expect ok\n\
+            14 tank_base -1 at 20,25 expect ok\n\
+            16 tank_drag_height fence 20,25 n 2 expect ok\n\
+        ";
+        let script = Script::parse(text).expect("valid stage 7 script");
+        assert_eq!(script.actions.len(), 7);
+        assert_eq!(script.actions[0].kind, ActionKind::TankFill { salinity: TankSalinity::Salt, tx: 20, ty: 25 });
+        assert_eq!(script.actions[1].kind, ActionKind::TankFill { salinity: TankSalinity::Fresh, tx: 20, ty: 25 });
+        assert_eq!(script.actions[2].kind, ActionKind::TankDrain { tx: 20, ty: 25 });
+        assert_eq!(script.actions[3].kind, ActionKind::TankHeight { delta: 2, tx: 20, ty: 25 });
+        assert_eq!(script.actions[4].kind, ActionKind::TankHeight { delta: -1, tx: 20, ty: 25 });
+        assert_eq!(script.actions[5].kind, ActionKind::TankBase { delta: -1, tx: 20, ty: 25 });
+        assert_eq!(
+            script.actions[6].kind,
+            ActionKind::TankDragHeight {
+                selector: EntitySelector::FenceAt { tx: 20, ty: 25, edge: EdgeDir::North },
+                delta: 2,
+            }
+        );
+        assert!(Script::parse("5 tank_fill brackish at 20,25 expect ok").is_err());
+        assert!(Script::parse("5 tank_height 0 at 20,25 expect ok").is_err());
+        assert!(Script::parse("5 tank_base 0 at 20,25 expect ok").is_err());
+        assert!(Script::parse("5 tank_drag_height fence 20,25 n 0 expect ok").is_err());
+        assert!(Script::parse("5 tank_drain at 20,25").is_err());
     }
 }

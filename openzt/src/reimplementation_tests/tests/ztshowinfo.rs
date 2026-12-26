@@ -1753,6 +1753,38 @@ pub(crate) fn run_ztshowinfo_add_unit_live_test(failure_log: &mut Option<std::fs
         failures.push(format!("after duplicate addUnit: rust={rust_list2:?} real={real_list2:?}"));
     }
 
+    // Fresh (absent-key) path: calling addUnit on a unit type not yet in the +0x44 map must call
+    // createDefaultScript + addScript BEFORE inserting the node so addScript initializes defaultShowAdmission
+    // (+0x24) and the creation FILETIME (+0x40..+0x48), matching vanilla ZTShowInfo::addUnitToList.
+    let rust_fresh = ztshow_live_support::build_standalone_show_info();
+    let real_fresh = ztshow_live_support::build_standalone_show_info();
+    let rust_fresh_res = unsafe { ADD_UNIT_TO_LIST.hooked()(rust_fresh as *const u32, entity_ptr as i32) };
+    let real_fresh_res = unsafe { ADD_UNIT_TO_LIST.vanilla()(real_fresh as *const u32, entity_ptr as i32) };
+    if (rust_fresh_res != 0) != (real_fresh_res != 0) {
+        failures.push(format!("fresh addUnit mismatch: rust={rust_fresh_res:#x} real={real_fresh_res:#x}"));
+    }
+    let (rust_fresh_node, _) = ztshow::find_or_insert_pending_script_node(rust_fresh, unit_type_id);
+    let (real_fresh_node, _) = ztshow::find_or_insert_pending_script_node(real_fresh, unit_type_id);
+    let rust_adm: u32 = get_from_memory(rust_fresh_node + 0x24);
+    let real_adm: u32 = get_from_memory(real_fresh_node + 0x24);
+    if rust_adm != real_adm {
+        failures.push(format!(
+            "fresh addUnit admission (+0x24) mismatch: rust={} ({rust_adm:#010x}) real={} ({real_adm:#010x})",
+            f32::from_bits(rust_adm),
+            f32::from_bits(real_adm)
+        ));
+    }
+    let rust_date: u64 = get_from_memory(rust_fresh_node + 0x40);
+    let real_date: u64 = get_from_memory(real_fresh_node + 0x40);
+    if rust_date != real_date {
+        failures.push(format!("fresh addUnit date (+0x40) mismatch: rust={rust_date:#018x} real={real_date:#018x}"));
+    }
+    let rust_fresh_list = list_contents(rust_fresh_node);
+    let real_fresh_list = list_contents(real_fresh_node);
+    if rust_fresh_list != real_fresh_list {
+        failures.push(format!("fresh addUnit list mismatch: rust={rust_fresh_list:?} real={real_fresh_list:?}"));
+    }
+
     finish_test(test_name, failures, failure_log)
 }
 

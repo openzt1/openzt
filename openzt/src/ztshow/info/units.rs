@@ -129,14 +129,15 @@ pub fn add_unit_to_list(this: u32, unit_ptr: u32) -> bool {
     let unit_type_id = unsafe { super::super::show::call_entity_vtable_u32_noargs(entity_type_ptr, 0x20) };
     let unit_id = get_from_memory::<u32>(unit_ptr + 0x124);
 
-    let (node, was_inserted) = find_or_insert_pending_script_node(this, unit_type_id);
-    if was_inserted {
+    let header = get_from_memory::<u32>(this + 0x44);
+    if find_pending_script_node(header, unit_type_id).is_none() {
         let script_ptr = create_default_script(this, unit_type_id);
         if script_ptr != 0 {
             let script_id = get_from_memory::<u16>(script_ptr + 4);
             add_script(this, unit_type_id, script_id);
         }
     }
+    let (node, _) = find_or_insert_pending_script_node(this, unit_type_id);
 
     let sentinel = get_from_memory::<u32>(node + 0x18);
     let mut cursor = get_from_memory::<u32>(sentinel);

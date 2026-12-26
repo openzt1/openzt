@@ -365,8 +365,16 @@ pub(crate) fn run_ztshow_destructors_fixture_test(failure_log: &mut Option<std::
             let (node, inserted) = find_or_insert_pending_script_node(this, key);
             let sentinel: u32 = get_from_memory(node + 0x18);
             pooled &= inserted && node == free_node && sentinel == free_sentinel;
-            // Colour (one byte of the first word), parent, children, key and unit list are the only things an insert sets.
-            zeroed &= words(node, PENDING_NODE_SIZE as usize / 4).iter().enumerate().all(|(index, &word)| matches!(index, 0..=4 | 6) || word == 0);
+            // Colour/parent/children/key (0..=4), unit list sentinel (6), default script IDs 0xffff/0xffff (7),
+            // active flag 1 (8), and creation FILETIME (16..=17) match ZTShowUnitTypeInfo::ZTShowUnitTypeInfo
+            // (0x005abd76); all remaining payload words (5, 9..=15) must be zeroed.
+            let node_words = words(node, PENDING_NODE_SIZE as usize / 4);
+            zeroed &= node_words[7] == 0xffff_ffff
+                && node_words[8] == 1
+                && node_words
+                    .iter()
+                    .enumerate()
+                    .all(|(index, &word)| matches!(index, 0..=4 | 6 | 7 | 8 | 16 | 17) || word == 0);
             blocks.note(node);
             blocks.note(sentinel);
             vanilla_list::push_back(sentinel, key);
