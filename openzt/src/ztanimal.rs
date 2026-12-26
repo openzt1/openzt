@@ -612,7 +612,7 @@ mod status {
     pub const NEED_C0: (u32, u32, u32, u32) = (0x2c0, 0x2c4, 0x248, 0x24c);
     pub const NEED_C8: (u32, u32, u32, u32) = (0x2c8, 0x2cc, 0x250, 0x254);
     pub const HEALTH: (u32, u32, u32, u32) = (0x2b8, 0x2bc, 0x234, 0x238);
-    /// Byte set while happiness is at or below `-0x50` (`ANGRY`).
+    /// Byte set while happiness is strictly below `-0x50` (`ANGRY`).
     pub const ANGRY_HAPPINESS: i32 = -0x50;
 }
 
@@ -2858,7 +2858,7 @@ impl ZTAnimal {
     /// hunger's, the `+0x2c4` and `+0x2cc` words in turn). An egg (`+0x395`) skips the four needs and loses one health
     /// point instead (`+0x2bc -= 1`). Health is then folded the same way, its pending word zeroed, `+0x3a7` set when it
     /// equals the type's minimum, and in that case health is reset to the minimum and `setTerrainMode(0, 0)` runs.
-    /// `+0x3aa` (angry) is rewritten as `happiness <= -0x50` after the needs, but not for an egg.
+    /// `+0x3aa` (angry) is rewritten as `happiness < -0x50` after the needs, but not for an egg.
     pub fn update_status_variables(self) {
         let Some(ty) = self.animal_type() else { return };
         if self.flag(animal_offsets::EGG) {
@@ -2873,7 +2873,7 @@ impl ZTAnimal {
             save_to_memory(self.0 + status::NEED_C0.1, 0u32);
             self.fold_need(ty, status::NEED_C8);
             save_to_memory(self.0 + status::NEED_C8.1, 0u32);
-            save_to_memory(self.0 + animal_offsets::ANGRY, (self.happiness() <= status::ANGRY_HAPPINESS) as u8);
+            save_to_memory(self.0 + animal_offsets::ANGRY, (self.happiness() < status::ANGRY_HAPPINESS) as u8);
         }
         self.fold_need(ty, status::HEALTH);
         save_to_memory(self.0 + status::HEALTH.1, 0u32);

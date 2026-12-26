@@ -17,9 +17,11 @@ use std::{
 };
 
 use openzt_detour::generated::{
+    ztanimal::SET_EGG,
     ztmapview::{
         CANCEL_CURRENT_OPERATION, HANDLE_LEFT_BUTTON_DOWN, HANDLE_LEFT_BUTTON_UP,
-        HANDLE_MOUSE_MOVE, REMOVE_SELECTED_ENTITY, SET_SELECTED_ENTITY_0, SET_TEMP_ENTITY,
+        HANDLE_MOUSE_MOVE, HANDLE_RIGHT_BUTTON_UP, PICK_UP_SELECTED_ENTITY,
+        REMOVE_SELECTED_ENTITY, SET_SELECTED_ENTITY_0, SET_TEMP_ENTITY,
     },
     ztscenariomgr::SET_CASH,
     ztui_general::GET_MAPVIEW,
@@ -284,6 +286,30 @@ fn entity_exists(target_id: u32) -> bool {
     false
 }
 
+/// `ZTAnimalType` vtable (`0x0063_0268`) and `lays_eggs` byte offset (`+0x404`).
+const VTABLE_ZTANIMALTYPE: u32 = 0x0063_0268;
+const ANIMAL_TYPE_LAYS_EGGS: u32 = 0x404;
+/// `ZTAnimal::egg` (`isEgg`) byte offset (`+0x395`).
+const ANIMAL_IS_EGG: u32 = 0x395;
+/// `ZTMapView::field_0x40c` (`isMoving` flag set by `pickUpSelectedEntity`, cleared on place or cancel).
+const MAPVIEW_IS_MOVING: u32 = 0x40c;
+
+fn strip_egg_spec(spec: &str) -> Option<&str> {
+    let (base, sub) = spec.split_once('/')?;
+    if sub.eq_ignore_ascii_case("egg") { Some(base) } else { None }
+}
+
+fn entity_matches_spec(ent: u32, etype: u32, spec: &str) -> bool {
+    if let Some(base) = strip_egg_spec(spec) {
+        if get_from_memory::<u32>(etype) != VTABLE_ZTANIMALTYPE {
+            return false;
+        }
+        return object_bytes(etype + 0x98).eq_ignore_ascii_case(base.as_bytes())
+            && get_from_memory::<u8>(ent + ANIMAL_IS_EGG) != 0;
+    }
+    entity_type_matches(etype, spec)
+}
+
 fn resolve_entity(selector: &EntitySelector) -> Option<(u32, u32)> {
     let entities = live_entities_sorted();
     match selector {
@@ -295,7 +321,7 @@ fn resolve_entity(selector: &EntitySelector) -> Option<(u32, u32)> {
                     let etype: u32 = get_from_memory(ent + 0x128);
                     etype != 0
                         && (allow_transient || get_from_memory::<u8>(etype + 0x6d) == 0)
-                        && entity_type_matches(etype, type_spec)
+                        && entity_matches_spec(ent, etype, type_spec)
                 })
                 .collect();
             let pos = if *index >= 0 {
@@ -315,7 +341,7 @@ fn resolve_entity(selector: &EntitySelector) -> Option<(u32, u32)> {
                 return true;
             };
             let etype: u32 = get_from_memory(ent + 0x128);
-            etype != 0 && entity_type_matches(etype, spec)
+            etype != 0 && entity_matches_spec(ent, etype, spec)
         }),
     }
 }
@@ -391,6 +417,8 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         ActionKind::Cash(amount) => exec_cash(*amount),
         ActionKind::Place { type_spec, target } => exec_place(type_spec, target),
         ActionKind::Remove { selector } => exec_remove(selector),
+        ActionKind::Move { selector, target } => exec_move(selector, target),
+        ActionKind::CancelMove { selector, preview_tile } => exec_cancel_move(selector, *preview_tile),
     };
 
     let dialog_res = finish_dialogs();
@@ -457,18 +485,9 @@ fn exec_cash(amount: f32) -> Result<ExecOutcome, String> {
     })
 }
 
-fn exec_place(type_spec: &str, target: &PlaceTarget) -> Result<ExecOutcome, String> {
-    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
-    if mapview == 0 {
-        return Err("getMapview() returned null".to_string());
-    }
-    let Some(entity_type) = find_entity_type(type_spec) else {
-        return Err(format!("unknown entity type '{type_spec}'"));
-    };
-    let label = type_label(entity_type);
-
-    let (candidates, search_mode) = match target {
-        PlaceTarget::At(tx, ty) => (vec![(*tx, *ty)], false),
+fn resolve_target_candidates(target: &PlaceTarget) -> Option<(Vec<(i32, i32)>, bool)> {
+    match target {
+        PlaceTarget::At(tx, ty) => Some((vec![(*tx, *ty)], false)),
         PlaceTarget::Near { anchor, radius } => {
             let (cx, cy) = match anchor {
                 SearchAnchor::Tile(x, y) => (*x, *y),
@@ -477,26 +496,53 @@ fn exec_place(type_spec: &str, target: &PlaceTarget) -> Result<ExecOutcome, Stri
                     (hab_mgr.zoo_entrance_x as i32, hab_mgr.zoo_entrance_y as i32)
                 }
                 SearchAnchor::Entity(sel) => {
-                    let Some((_, ent)) = resolve_entity(sel) else {
-                        return Ok(ExecOutcome {
-                            result: "unresolved".to_string(),
-                            tile: "-".to_string(),
-                            entity_tile: "-".to_string(),
-                            entity: label,
-                        });
-                    };
+                    let (_, ent) = resolve_entity(sel)?;
                     let x: i32 = get_from_memory(ent + 0x114);
                     let y: i32 = get_from_memory(ent + 0x118);
                     (x >> 6, y >> 6)
                 }
             };
-            (spiral_tiles(cx, cy, *radius), true)
+            Some((spiral_tiles(cx, cy, *radius), true))
         }
+    }
+}
+
+fn exec_place(type_spec: &str, target: &PlaceTarget) -> Result<ExecOutcome, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err("getMapview() returned null".to_string());
+    }
+    let (entity_type, as_egg, label) = if let Some(base) = strip_egg_spec(type_spec) {
+        let young_spec = format!("{base}/y");
+        let Some(etype) = find_entity_type(&young_spec) else {
+            return Err(format!("unknown egg animal type '{type_spec}' (missing '{young_spec}')"));
+        };
+        if get_from_memory::<u32>(etype) != VTABLE_ZTANIMALTYPE || get_from_memory::<u8>(etype + ANIMAL_TYPE_LAYS_EGGS) == 0 {
+            return Err(format!("entity type '{type_spec}' does not lay eggs"));
+        }
+        (etype, true, format!("{base}/egg"))
+    } else {
+        let Some(etype) = find_entity_type(type_spec) else {
+            return Err(format!("unknown entity type '{type_spec}'"));
+        };
+        (etype, false, type_label(etype))
+    };
+
+    let Some((candidates, search_mode)) = resolve_target_candidates(target) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: label,
+        });
     };
 
     let entity = create_entity_from_type(entity_type);
     if entity == 0 {
         return Err(format!("BFEntityType::create returned null for '{label}'"));
+    }
+    if as_egg {
+        unsafe { SET_EGG.hooked()(entity as *const u32, true) };
     }
 
     let first_valid_coord = candidates.iter().find_map(|&(tx, ty)| tile_to_screen(mapview, tx, ty).ok());
@@ -619,6 +665,184 @@ fn exec_remove(selector: &EntitySelector) -> Result<ExecOutcome, String> {
         result: result.to_string(),
         tile: tile_str.clone(),
         entity_tile: tile_str,
+        entity: entity_str,
+    })
+}
+
+fn exec_move(selector: &EntitySelector, target: &PlaceTarget) -> Result<ExecOutcome, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err("getMapview() returned null".to_string());
+    }
+    let Some((id, entity)) = resolve_entity(selector) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: "-".to_string(),
+        });
+    };
+    let etype: u32 = get_from_memory(entity + 0x128);
+    let label = if etype != 0 { type_label(etype) } else { "unknown".to_string() };
+    let entity_str = format!("{label}#{id}");
+    let orig_tx = get_from_memory::<i32>(entity + 0x114) >> 6;
+    let orig_ty = get_from_memory::<i32>(entity + 0x118) >> 6;
+    let orig_tile_str = format!("({orig_tx},{orig_ty})");
+
+    let Some((candidates, search_mode)) = resolve_target_candidates(target) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: orig_tile_str,
+            entity: entity_str,
+        });
+    };
+
+    unsafe {
+        SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, entity as *const u32, true);
+        PICK_UP_SELECTED_ENTITY.hooked()(mapview as *const u32);
+    }
+
+    if get_from_memory::<u8>(mapview + MAPVIEW_IS_MOVING) == 0 {
+        unsafe { SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, std::ptr::null(), true) };
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: "-".to_string(),
+            entity_tile: orig_tile_str,
+            entity: entity_str,
+        });
+    }
+
+    let chosen = if search_mode {
+        let mut found = None;
+        for &(tx, ty) in &candidates {
+            if tx == orig_tx && ty == orig_ty {
+                continue;
+            }
+            let Ok(((sx, sy), _)) = tile_to_screen(mapview, tx, ty) else {
+                continue;
+            };
+            unsafe {
+                HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 0, sx, sy);
+            }
+            if temp_entity_valid(mapview) {
+                found = Some((tx, ty, sx, sy));
+                break;
+            }
+        }
+        found
+    } else {
+        let (tx, ty) = candidates[0];
+        tile_to_screen(mapview, tx, ty).ok().map(|((sx, sy), _)| {
+            unsafe {
+                HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 0, sx, sy);
+            }
+            (tx, ty, sx, sy)
+        })
+    };
+
+    let Some((tx, ty, sx, sy)) = chosen else {
+        unsafe {
+            HANDLE_RIGHT_BUTTON_UP.hooked()(mapview as *const u32, 0, 0, 0);
+            SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, std::ptr::null(), true);
+        }
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: "-".to_string(),
+            entity_tile: orig_tile_str,
+            entity: entity_str,
+        });
+    };
+
+    unsafe {
+        HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx, sy);
+        HANDLE_LEFT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx, sy);
+    }
+
+    let tile_str = format!("({tx},{ty})");
+    if get_from_memory::<u8>(mapview + MAPVIEW_IS_MOVING) == 0 {
+        unsafe {
+            CANCEL_CURRENT_OPERATION.hooked()(mapview as *const u32, 0);
+            SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, std::ptr::null(), true);
+        }
+        let new_tx = get_from_memory::<i32>(entity + 0x114) >> 6;
+        let new_ty = get_from_memory::<i32>(entity + 0x118) >> 6;
+        Ok(ExecOutcome {
+            result: "ok".to_string(),
+            tile: tile_str,
+            entity_tile: format!("({new_tx},{new_ty})"),
+            entity: entity_str,
+        })
+    } else {
+        unsafe {
+            HANDLE_RIGHT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx, sy);
+            SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, std::ptr::null(), true);
+        }
+        let cur_tx = get_from_memory::<i32>(entity + 0x114) >> 6;
+        let cur_ty = get_from_memory::<i32>(entity + 0x118) >> 6;
+        Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: format!("({cur_tx},{cur_ty})"),
+            entity: entity_str,
+        })
+    }
+}
+
+fn exec_cancel_move(selector: &EntitySelector, preview_tile: Option<(i32, i32)>) -> Result<ExecOutcome, String> {
+    let mapview = unsafe { GET_MAPVIEW.hooked()() } as u32;
+    if mapview == 0 {
+        return Err("getMapview() returned null".to_string());
+    }
+    let Some((id, entity)) = resolve_entity(selector) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: "-".to_string(),
+        });
+    };
+    let etype: u32 = get_from_memory(entity + 0x128);
+    let label = if etype != 0 { type_label(etype) } else { "unknown".to_string() };
+    let entity_str = format!("{label}#{id}");
+    let orig_tx = get_from_memory::<i32>(entity + 0x114) >> 6;
+    let orig_ty = get_from_memory::<i32>(entity + 0x118) >> 6;
+    let orig_tile_str = format!("({orig_tx},{orig_ty})");
+
+    unsafe {
+        SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, entity as *const u32, true);
+        PICK_UP_SELECTED_ENTITY.hooked()(mapview as *const u32);
+    }
+
+    if get_from_memory::<u8>(mapview + MAPVIEW_IS_MOVING) == 0 {
+        unsafe { SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, std::ptr::null(), true) };
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: orig_tile_str.clone(),
+            entity_tile: orig_tile_str,
+            entity: entity_str,
+        });
+    }
+
+    let preview = preview_tile.unwrap_or((orig_tx + 1, orig_ty));
+    let (sx, sy) = tile_to_screen(mapview, preview.0, preview.1)
+        .or_else(|_| tile_to_screen(mapview, orig_tx, orig_ty))
+        .map(|(screen, _)| screen)
+        .unwrap_or((0, 0));
+
+    unsafe {
+        HANDLE_MOUSE_MOVE.hooked()(mapview as *const u32, 0, sx, sy);
+        HANDLE_RIGHT_BUTTON_UP.hooked()(mapview as *const u32, 0, sx, sy);
+        SET_SELECTED_ENTITY_0.hooked()(mapview as *const u32, std::ptr::null(), true);
+    }
+
+    let cur_tx = get_from_memory::<i32>(entity + 0x114) >> 6;
+    let cur_ty = get_from_memory::<i32>(entity + 0x118) >> 6;
+    let cancelled = get_from_memory::<u8>(mapview + MAPVIEW_IS_MOVING) == 0 && entity_exists(id);
+    Ok(ExecOutcome {
+        result: if cancelled { "ok" } else { "refused" }.to_string(),
+        tile: orig_tile_str,
+        entity_tile: format!("({cur_tx},{cur_ty})"),
         entity: entity_str,
     })
 }

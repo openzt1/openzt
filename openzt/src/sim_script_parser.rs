@@ -114,6 +114,8 @@ pub(crate) enum ActionKind {
     Cash(f32),
     Place { type_spec: String, target: PlaceTarget },
     Remove { selector: EntitySelector },
+    Move { selector: EntitySelector, target: PlaceTarget },
+    CancelMove { selector: EntitySelector, preview_tile: Option<(i32, i32)> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -335,6 +337,58 @@ fn parse_entity_selector(tokens: &[&str]) -> Result<(EntitySelector, usize), Str
     }
 }
 
+fn parse_place_target(tokens: &[&str], allow_to: bool) -> Result<(PlaceTarget, usize), String> {
+    let mode = tokens
+        .first()
+        .ok_or_else(|| {
+            if allow_to {
+                "missing target ('to', 'at', or 'near')".to_string()
+            } else {
+                "missing target ('at' or 'near')".to_string()
+            }
+        })?
+        .to_ascii_lowercase();
+    match mode.as_str() {
+        "at" => {
+            let coord_tok = *tokens.get(1).ok_or("missing coordinates after 'at'")?;
+            let (tx, ty) = parse_coords(coord_tok)?;
+            Ok((PlaceTarget::At(tx, ty), 2))
+        }
+        "to" if allow_to => {
+            let coord_tok = *tokens.get(1).ok_or("missing coordinates after 'to'")?;
+            let (tx, ty) = parse_coords(coord_tok)?;
+            Ok((PlaceTarget::At(tx, ty), 2))
+        }
+        "near" => {
+            let anchor_tok = *tokens.get(1).ok_or("missing anchor after 'near'")?;
+            let (anchor, mut pos) = if anchor_tok.eq_ignore_ascii_case("entrance") {
+                (SearchAnchor::Entrance, 2)
+            } else if anchor_tok.eq_ignore_ascii_case("entity") {
+                let (sel, consumed) = parse_entity_selector(&tokens[1..])?;
+                (SearchAnchor::Entity(sel), 1 + consumed)
+            } else {
+                let (tx, ty) = parse_coords(anchor_tok)?;
+                (SearchAnchor::Tile(tx, ty), 2)
+            };
+            let mut radius = 12i32;
+            if tokens.get(pos).map(|s| s.eq_ignore_ascii_case("radius")).unwrap_or(false) {
+                let r_str = *tokens.get(pos + 1).ok_or("missing value after 'radius'")?;
+                radius = r_str.parse::<i32>().map_err(|_| format!("invalid radius '{r_str}'"))?;
+                if radius < 0 {
+                    return Err(format!("radius must be non-negative, got {radius}"));
+                }
+                pos += 2;
+            }
+            Ok((PlaceTarget::Near { anchor, radius }, pos))
+        }
+        other => Err(if allow_to {
+            format!("invalid target '{other}' (expected 'to', 'at', or 'near')")
+        } else {
+            format!("invalid place target '{other}' (expected 'at' or 'near')")
+        }),
+    }
+}
+
 fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
     let tokens: Vec<&str> = line.split_whitespace().collect();
     if tokens.len() < 2 {
@@ -363,41 +417,32 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
         }
         "place" => {
             let type_spec = (*rest.first().ok_or("missing entity type for 'place'")?).to_string();
-            let mode = rest.get(1).ok_or("missing target ('at' or 'near') for 'place'")?.to_ascii_lowercase();
-            match mode.as_str() {
-                "at" => {
-                    let coord_tok = *rest.get(2).ok_or("missing coordinates after 'at'")?;
-                    let (tx, ty) = parse_coords(coord_tok)?;
-                    (ActionKind::Place { type_spec, target: PlaceTarget::At(tx, ty) }, 3, true)
-                }
-                "near" => {
-                    let anchor_tok = *rest.get(2).ok_or("missing anchor after 'near'")?;
-                    let (anchor, mut pos) = if anchor_tok.eq_ignore_ascii_case("entrance") {
-                        (SearchAnchor::Entrance, 3)
-                    } else if anchor_tok.eq_ignore_ascii_case("entity") {
-                        let (sel, consumed) = parse_entity_selector(&rest[2..])?;
-                        (SearchAnchor::Entity(sel), 2 + consumed)
-                    } else {
-                        let (tx, ty) = parse_coords(anchor_tok)?;
-                        (SearchAnchor::Tile(tx, ty), 3)
-                    };
-                    let mut radius = 12i32;
-                    if rest.get(pos).map(|s| s.eq_ignore_ascii_case("radius")).unwrap_or(false) {
-                        let r_str = *rest.get(pos + 1).ok_or("missing value after 'radius'")?;
-                        radius = r_str.parse::<i32>().map_err(|_| format!("invalid radius '{r_str}'"))?;
-                        if radius < 0 {
-                            return Err(format!("radius must be non-negative, got {radius}"));
-                        }
-                        pos += 2;
-                    }
-                    (ActionKind::Place { type_spec, target: PlaceTarget::Near { anchor, radius } }, pos, true)
-                }
-                other => return Err(format!("invalid place target '{other}' (expected 'at' or 'near')")),
-            }
+            let (target, consumed) = parse_place_target(&rest[1..], false)?;
+            (ActionKind::Place { type_spec, target }, 1 + consumed, true)
         }
         "remove" => {
             let (selector, consumed) = parse_entity_selector(rest)?;
             (ActionKind::Remove { selector }, consumed, true)
+        }
+        "move" => {
+            let (selector, sel_consumed) = parse_entity_selector(rest)?;
+            let (target, tgt_consumed) = parse_place_target(&rest[sel_consumed..], true)?;
+            (ActionKind::Move { selector, target }, sel_consumed + tgt_consumed, true)
+        }
+        "cancel_move" => {
+            let (selector, mut pos) = parse_entity_selector(rest)?;
+            let preview_tile = if rest
+                .get(pos)
+                .map(|s| s.eq_ignore_ascii_case("to") || s.eq_ignore_ascii_case("at"))
+                .unwrap_or(false)
+            {
+                let coord_tok = *rest.get(pos + 1).ok_or("missing coordinates after 'to'")?;
+                pos += 2;
+                Some(parse_coords(coord_tok)?)
+            } else {
+                None
+            };
+            (ActionKind::CancelMove { selector, preview_tile }, pos, true)
         }
         other => return Err(format!("unknown action '{other}'")),
     };
@@ -510,5 +555,50 @@ mod tests {
         let action_script = Script::parse("10 place bench at 5,5 expect ok\n").expect("valid script");
         assert!(action_script.validate_max_tick(10).is_ok());
         assert!(action_script.validate_max_tick(9).is_err());
+    }
+
+    #[test]
+    fn parses_move_and_cancel_move_actions() {
+        let text = "\
+            10 move entity polarbr -1 near entity lion 0 radius 8 expect ok\n\
+            12 move entity polarbr -1 to 0,0 expect refused\n\
+            14 cancel_move entity polarbr -1 expect ok\n\
+            16 cancel_move entity polarbr -1 to 10,10 expect ok\n\
+        ";
+        let script = Script::parse(text).expect("valid move/cancel_move script");
+        assert_eq!(script.actions.len(), 4);
+        assert_eq!(
+            script.actions[0].kind,
+            ActionKind::Move {
+                selector: EntitySelector::NthOfType { type_spec: "polarbr".to_string(), index: -1 },
+                target: PlaceTarget::Near {
+                    anchor: SearchAnchor::Entity(EntitySelector::NthOfType { type_spec: "lion".to_string(), index: 0 }),
+                    radius: 8,
+                },
+            }
+        );
+        assert_eq!(
+            script.actions[1].kind,
+            ActionKind::Move {
+                selector: EntitySelector::NthOfType { type_spec: "polarbr".to_string(), index: -1 },
+                target: PlaceTarget::At(0, 0),
+            }
+        );
+        assert_eq!(
+            script.actions[2].kind,
+            ActionKind::CancelMove {
+                selector: EntitySelector::NthOfType { type_spec: "polarbr".to_string(), index: -1 },
+                preview_tile: None,
+            }
+        );
+        assert_eq!(
+            script.actions[3].kind,
+            ActionKind::CancelMove {
+                selector: EntitySelector::NthOfType { type_spec: "polarbr".to_string(), index: -1 },
+                preview_tile: Some((10, 10)),
+            }
+        );
+        assert!(Script::parse("10 move entity polarbr 0 to 5,5").is_err());
+        assert!(Script::parse("10 cancel_move entity polarbr 0").is_err());
     }
 }

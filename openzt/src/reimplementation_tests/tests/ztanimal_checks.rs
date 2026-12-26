@@ -456,6 +456,26 @@ pub(crate) fn run_ztanimal_update_status_live_test(failure_log: &mut Option<std:
     let mut rng = Lcg(0x57a7);
     // (value, pending, type max, type min) for happiness, hunger, the two unnamed needs.
     let needs = [(0x2a8u32, 0x2acu32, 0x230u32, 0x22cu32), (0x2b0, 0x2b4, 0x240, 0x244), (0x2c0, 0x2c4, 0x248, 0x24c), (0x2c8, 0x2cc, 0x250, 0x254)];
+    // Explicit boundary check around the angry-happiness threshold (-0x50 = -80): vanilla uses strict `< -0x50`.
+    let health_safe: i32 = get_from_memory::<i32>(types[0] + 0x234);
+    for &happiness in &[-0x51i32, -0x50, -0x4f] {
+        for &egg in &[0u8, 1u8] {
+            let prepare = |animal: ZTAnimal| {
+                save_to_memory(animal.0 + animal_offsets::EGG, egg);
+                save_to_memory(animal.0 + 0x2a8, happiness);
+                save_to_memory(animal.0 + 0x2ac, 0i32);
+                save_to_memory(animal.0 + animal_offsets::HEALTH, health_safe);
+                save_to_memory(animal.0 + animal_offsets::HEALTH_PENDING, 0i32);
+            };
+            poles(
+                types[0],
+                &format!("updateStatusVariables angry boundary happiness {happiness} egg {egg}"),
+                &prepare,
+                &status_body,
+                &mut failures,
+            );
+        }
+    }
     for &ty in &types {
         for round in 0..400 {
             let egg = (rng.next() & 1) as u8;

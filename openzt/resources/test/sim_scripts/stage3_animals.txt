@@ -1,0 +1,37 @@
+# Stage 3 script: animals (adults, young, eggs, unsuitable habitat), food and toys,
+# pick up & move (valid and refused), cancel move, sell (refused and confirmed),
+# and long-horizon ticks for feeding, sickness, breeding, and egg hatching.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 1500
+dt 500
+save_every 50
+
+0 cash 200000
+
+# Buy adult male/female, young, and dinosaur egg into habitats
+5 place lion/m near entity lion 0 radius 8 expect ok
+6 place lion/f near entity lion 0 radius 8 expect ok
+7 place lion/y near entity lion 0 radius 8 expect ok
+8 place polarbr/f near entity polarbr 0 radius 8 expect ok
+9 place ankylo/egg near entity ankylo 0 radius 8 expect ok
+
+# Buy an animal into an unsuitable habitat (polar bear into savanna lion habitat)
+10 place polarbr/m near entity lion 0 radius 8 expect ok
+
+# Refused placement (out of habitat / invalid tile)
+11 place lion/m at 0,0 expect refused
+
+# Food and toys into habitats
+12 place carnchow near entity lion 0 radius 8 expect ok
+13 place lionrck1 near entity lion 0 radius 8 expect ok
+14 place brnchtoy near entity polarbr 0 radius 8 expect ok
+
+# Pick up and move (valid move, refused invalid tile, refused non-movable), and cancel move
+18 move entity lion -1 near entity lion 0 radius 8 expect ok
+20 move entity lion -1 to 0,0 expect refused
+22 move entity foliage 0 near entrance radius 8 expect refused
+24 cancel_move entity polarbr -1 expect ok
+
+# Sell animal: refuse confirmation, then accept confirmation
+28 remove entity lion -1 dialog no expect refused
+30 remove entity lion -1 dialog yes expect ok

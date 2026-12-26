@@ -426,8 +426,9 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
     let loop_result: Result<(), String> = (|| {
         for tick in 0..=ticks {
             if let Some(ref s) = script {
+                let record_tick = if tick == 0 { run_recorder::LOAD } else { tick };
                 for action in s.actions_at(tick) {
-                    sim_script::execute_action(action, &mut action_log)?;
+                    run_recorder::during(record_tick, || sim_script::execute_action(action, &mut action_log))?;
                 }
             }
             if tick > 0 {
