@@ -202,6 +202,51 @@ pub(crate) enum TankSalinity {
     Salt,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShowFrequency {
+    Never,
+    Infrequent,
+    Frequent,
+    Continuous,
+}
+
+impl ShowFrequency {
+    #[allow(dead_code)]
+    pub(crate) fn index(self) -> i32 {
+        match self {
+            Self::Never => 0,
+            Self::Infrequent => 1,
+            Self::Frequent => 2,
+            Self::Continuous => 3,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Never => "never",
+            Self::Infrequent => "infrequent",
+            Self::Frequent => "frequent",
+            Self::Continuous => "continuous",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ShowAdmissionOp {
+    Inc,
+    Dec,
+    Set(f32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShowTrickOp {
+    Add(i32),
+    Remove(i32),
+    Up(i32),
+    Down(i32),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ActionKind {
     Cash(f32),
@@ -240,6 +285,9 @@ pub(crate) enum ActionKind {
     TankHeight { delta: i32, tx: i32, ty: i32 },
     TankBase { delta: i32, tx: i32, ty: i32 },
     TankDragHeight { selector: EntitySelector, delta: i32 },
+    ShowFrequency { frequency: ShowFrequency, tx: i32, ty: i32 },
+    ShowAdmission { op: ShowAdmissionOp, species: String, tx: i32, ty: i32 },
+    ShowTrick { op: ShowTrickOp, species: String, tx: i32, ty: i32 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -851,6 +899,72 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
             }
             (ActionKind::TankDragHeight { selector, delta }, sel_consumed + 1, true)
         }
+        "show_frequency" => {
+            let freq_tok = *rest.first().ok_or("missing frequency ('never'/'infrequent'/'frequent'/'continuous') for 'show_frequency'")?;
+            let frequency = match freq_tok.to_ascii_lowercase().as_str() {
+                "never" => ShowFrequency::Never,
+                "infrequent" => ShowFrequency::Infrequent,
+                "frequent" => ShowFrequency::Frequent,
+                "continuous" => ShowFrequency::Continuous,
+                other => return Err(format!("invalid show frequency '{other}' (expected never/infrequent/frequent/continuous)")),
+            };
+            let at_kw = *rest.get(1).ok_or("expected 'at' after 'show_frequency <freq>'")?;
+            if !at_kw.eq_ignore_ascii_case("at") {
+                return Err(format!("expected 'at' in 'show_frequency', got '{at_kw}'"));
+            }
+            let c = *rest.get(2).ok_or("missing coordinates after 'at'")?;
+            let (tx, ty) = parse_coords(c)?;
+            (ActionKind::ShowFrequency { frequency, tx, ty }, 3, true)
+        }
+        "show_admission" => {
+            let op_tok = *rest.first().ok_or("missing admission op ('inc', 'dec', or price) for 'show_admission'")?;
+            let op = match op_tok.to_ascii_lowercase().as_str() {
+                "inc" => ShowAdmissionOp::Inc,
+                "dec" => ShowAdmissionOp::Dec,
+                _ => {
+                    let price = op_tok
+                        .parse::<f32>()
+                        .map_err(|_| format!("invalid show_admission value '{op_tok}' (expected inc/dec or float price)"))?;
+                    if !price.is_finite() || price < 0.0 {
+                        return Err(format!("show_admission price must be non-negative and finite, got '{op_tok}'"));
+                    }
+                    ShowAdmissionOp::Set(price)
+                }
+            };
+            let species = (*rest.get(1).ok_or("missing species name for 'show_admission'")?).to_string();
+            let at_kw = *rest.get(2).ok_or("expected 'at' after 'show_admission <op> <species>'")?;
+            if !at_kw.eq_ignore_ascii_case("at") {
+                return Err(format!("expected 'at' in 'show_admission', got '{at_kw}'"));
+            }
+            let c = *rest.get(3).ok_or("missing coordinates after 'at'")?;
+            let (tx, ty) = parse_coords(c)?;
+            (ActionKind::ShowAdmission { op, species, tx, ty }, 4, true)
+        }
+        "show_trick" => {
+            let sub = *rest.first().ok_or("missing subcommand ('add'/'remove'/'up'/'down') for 'show_trick'")?;
+            let idx_str = *rest.get(1).ok_or("missing trick index for 'show_trick'")?;
+            let idx = idx_str
+                .parse::<i32>()
+                .map_err(|_| format!("invalid trick index '{idx_str}' (expected non-negative integer)"))?;
+            if idx < 0 {
+                return Err(format!("show_trick index must be non-negative, got {idx}"));
+            }
+            let op = match sub.to_ascii_lowercase().as_str() {
+                "add" => ShowTrickOp::Add(idx),
+                "remove" => ShowTrickOp::Remove(idx),
+                "up" => ShowTrickOp::Up(idx),
+                "down" => ShowTrickOp::Down(idx),
+                other => return Err(format!("invalid show_trick subcommand '{other}' (expected add/remove/up/down)")),
+            };
+            let species = (*rest.get(2).ok_or("missing species name for 'show_trick'")?).to_string();
+            let at_kw = *rest.get(3).ok_or("expected 'at' after 'show_trick <op> <index> <species>'")?;
+            if !at_kw.eq_ignore_ascii_case("at") {
+                return Err(format!("expected 'at' in 'show_trick', got '{at_kw}'"));
+            }
+            let c = *rest.get(4).ok_or("missing coordinates after 'at'")?;
+            let (tx, ty) = parse_coords(c)?;
+            (ActionKind::ShowTrick { op, species, tx, ty }, 5, true)
+        }
         other => return Err(format!("unknown action '{other}'")),
     };
 
@@ -1313,5 +1427,36 @@ mod tests {
         assert!(Script::parse("5 tank_base 0 at 20,25 expect ok").is_err());
         assert!(Script::parse("5 tank_drag_height fence 20,25 n 0 expect ok").is_err());
         assert!(Script::parse("5 tank_drain at 20,25").is_err());
+    }
+
+    #[test]
+    fn parses_stage7a_show_actions() {
+        let text = "\
+            5 show_frequency continuous at 30,20 expect ok\n\
+            6 show_frequency never at 30,20 expect ok\n\
+            8 show_admission inc dolphin at 30,20 expect ok\n\
+            9 show_admission dec dolphin at 30,20 expect ok\n\
+            10 show_admission 15.50 dolphin at 30,20 expect ok\n\
+            12 show_trick add 0 dolphin at 30,20 expect ok\n\
+            13 show_trick remove 1 dolphin at 30,20 expect ok\n\
+            14 show_trick up 1 dolphin at 30,20 expect ok\n\
+            15 show_trick down 0 dolphin at 30,20 expect ok\n\
+        ";
+        let script = Script::parse(text).expect("valid stage 7a script");
+        assert_eq!(script.actions.len(), 9);
+        assert_eq!(script.actions[0].kind, ActionKind::ShowFrequency { frequency: ShowFrequency::Continuous, tx: 30, ty: 20 });
+        assert_eq!(script.actions[1].kind, ActionKind::ShowFrequency { frequency: ShowFrequency::Never, tx: 30, ty: 20 });
+        assert_eq!(script.actions[2].kind, ActionKind::ShowAdmission { op: ShowAdmissionOp::Inc, species: "dolphin".to_string(), tx: 30, ty: 20 });
+        assert_eq!(script.actions[3].kind, ActionKind::ShowAdmission { op: ShowAdmissionOp::Dec, species: "dolphin".to_string(), tx: 30, ty: 20 });
+        assert_eq!(script.actions[4].kind, ActionKind::ShowAdmission { op: ShowAdmissionOp::Set(15.5), species: "dolphin".to_string(), tx: 30, ty: 20 });
+        assert_eq!(script.actions[5].kind, ActionKind::ShowTrick { op: ShowTrickOp::Add(0), species: "dolphin".to_string(), tx: 30, ty: 20 });
+        assert_eq!(script.actions[6].kind, ActionKind::ShowTrick { op: ShowTrickOp::Remove(1), species: "dolphin".to_string(), tx: 30, ty: 20 });
+        assert_eq!(script.actions[7].kind, ActionKind::ShowTrick { op: ShowTrickOp::Up(1), species: "dolphin".to_string(), tx: 30, ty: 20 });
+        assert_eq!(script.actions[8].kind, ActionKind::ShowTrick { op: ShowTrickOp::Down(0), species: "dolphin".to_string(), tx: 30, ty: 20 });
+        assert!(Script::parse("5 show_frequency daily at 30,20 expect ok").is_err());
+        assert!(Script::parse("5 show_admission -5 dolphin at 30,20 expect ok").is_err());
+        assert!(Script::parse("5 show_trick add -1 dolphin at 30,20 expect ok").is_err());
+        assert!(Script::parse("5 show_trick swap 0 dolphin at 30,20 expect ok").is_err());
+        assert!(Script::parse("5 show_frequency continuous at 30,20").is_err());
     }
 }

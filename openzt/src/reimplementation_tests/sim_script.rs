@@ -18,13 +18,18 @@ use std::{
 
 use openzt_detour::generated::{
     bfmap::WORLD_TO_VIRTUAL,
-    bfuimgr::GET_ELEMENT_1,
-    standalone::COMMIT_IF_POSSIBLE,
+    bfuimgr::{GET_ELEMENT_0, GET_ELEMENT_1},
+    standalone::{
+        ADD_TRICK, COMMIT_IF_POSSIBLE, DECREASE_ADMISSION, HIDE_SHOW_PANEL, INCREASE_ADMISSION,
+        MOVE_TRICK_DOWN, MOVE_TRICK_UP, REMOVE_TRICK, SET_SHOW_TIMES,
+    },
     uielement::GET_SCREEN_POS,
+    uilistbox,
     ztanimal::SET_EGG,
     ztassignhabitatmode,
     ztbuilding::SET_COST,
     ztbuildingtype,
+    zthabitat,
     ztmapview::{
         CANCEL_CURRENT_OPERATION, CANCEL_TERRAFORM, CHECK_MOUSE_OVER_ENTITY, HANDLE_LEFT_BUTTON_DOWN,
         HANDLE_LEFT_BUTTON_UP, HANDLE_MOUSE_MOVE, HANDLE_RIGHT_BUTTON_UP, PICK_UP_SELECTED_ENTITY,
@@ -32,9 +37,12 @@ use openzt_detour::generated::{
         SET_SELECTED_ENTITY_0, SET_TEMP_ENTITY, SET_VIEW_CENTER,
     },
     ztscenariomgr::SET_CASH,
+    ztshowinfo,
+    ztshowmgr,
     ztstaff::{CLEAR_ASSIGNED_HABITATS, GET_ASSIGNED_HABITAT, REMOVE_ASSIGNED_HABITAT_AT},
     ztterraformmode,
     ztui_general::{GET_MAPVIEW, SET_TEMP_ENTITY_ROTATION},
+    ztui_showpanel,
     ztui_tankmodify,
 };
 
@@ -43,15 +51,15 @@ use super::sim_trace::{
     with_pinned_client_cursor, world_entity_count,
 };
 use crate::{
-    globals::globals,
+    globals::{get_module_base, globals},
     util::{get_from_memory, save_to_memory},
     vanilla_string::object_bytes,
 };
 
 pub(crate) use crate::sim_script_parser::{
     ActionKind, BulldozeTarget, DialogAnswer, EdgeDir, EntitySelector, Expect, PlaceTarget, Script,
-    ScriptAction, SearchAnchor, TankSalinity, TerrainTarget, TerraformOp, TerraformStyle, TickDialog,
-    UnassignTarget,
+    ScriptAction, SearchAnchor, ShowAdmissionOp, ShowFrequency, ShowTrickOp, TankSalinity,
+    TerrainTarget, TerraformOp, TerraformStyle, TickDialog, UnassignTarget,
 };
 
 // ---------------------------------------------------------------------------
@@ -490,6 +498,9 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         ActionKind::TankHeight { delta, tx, ty } => exec_tank_height(*delta, *tx, *ty),
         ActionKind::TankBase { delta, tx, ty } => exec_tank_base(*delta, *tx, *ty),
         ActionKind::TankDragHeight { selector, delta } => exec_tank_drag_height(selector, *delta),
+        ActionKind::ShowFrequency { frequency, tx, ty } => exec_show_frequency(*frequency, *tx, *ty),
+        ActionKind::ShowAdmission { op, species, tx, ty } => exec_show_admission(*op, species, *tx, *ty),
+        ActionKind::ShowTrick { op, species, tx, ty } => exec_show_trick(*op, species, *tx, *ty),
     };
 
     let dialog_res = finish_dialogs();
@@ -2112,5 +2123,265 @@ fn exec_tank_drag_height(selector: &EntitySelector, delta: i32) -> Result<ExecOu
         tile: tile_str,
         entity_tile: format!("h={before_h}->{after_h}"),
         entity: entity_str,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Stage 7a: Shows (`ZTUI::showpanel`, `ZTShowInfo`)
+// ---------------------------------------------------------------------------
+
+/// `DAT_00642c58`: 4-element `i32` show frequency table (`never=-1`, `infrequent`, `frequent`, `continuous`).
+const SHOW_FREQ_TABLE_RVA: u32 = 0x0024_2c58;
+/// `DAT_00642c68`: `Cost/maxShowAdmission` float loaded by `ZTUI::showpanel::init`.
+const SHOW_MAX_ADMISSION_RVA: u32 = 0x0024_2c68;
+/// `DAT_00642c6c`: `Cost/minShowAdmission` float loaded by `ZTUI::showpanel::init`.
+const SHOW_MIN_ADMISSION_RVA: u32 = 0x0024_2c6c;
+/// `GLOBAL_BFUIMgr` (`0x00638de0`).
+const SHOW_GLOBAL_BFUIMGR_RVA: u32 = 0x0023_8de0;
+
+const SHOW_AVAIL_LISTBOX_ID: i32 = 0x2b67;
+const SHOW_ASSIGNED_LISTBOX_ID: i32 = 0x2b6b;
+
+fn show_dat(rva: u32) -> u32 {
+    get_module_base("zoo.exe") as u32 + rva
+}
+
+fn show_info_at_tile(tx: i32, ty: i32) -> Option<(u32, u32)> {
+    let hab = habitat_at_tile(tx, ty)?;
+    let show_id = unsafe { zthabitat::GET_SHOW_INFO_ID.hooked()(hab as *const u32) } as u16;
+    if show_id == 0 {
+        return None;
+    }
+    let show_mgr = globals().ztshowmgr_ptr();
+    if show_mgr.is_null() {
+        return None;
+    }
+    let show_info = unsafe { ztshowmgr::GET_SHOW_INFO.hooked()(show_mgr as *const u32, show_id) } as u32;
+    if show_info == 0 { None } else { Some((hab, show_info)) }
+}
+
+fn unit_type_species_id(unit_type: u32) -> u32 {
+    let vtable: u32 = get_from_memory(unit_type);
+    let fn_addr: u32 = get_from_memory(vtable + 0x20);
+    let get_id: unsafe extern "thiscall" fn(*const u32) -> u32 = unsafe { std::mem::transmute(fn_addr) };
+    unsafe { get_id(unit_type as *const u32) }
+}
+
+fn read_listbox_trick_ids(listbox: u32) -> Vec<u32> {
+    let mut ids = Vec::new();
+    let mut i = 0i32;
+    loop {
+        let item = unsafe { uilistbox::GET_ITEM.hooked()(listbox as *const u32, i) };
+        if item == 0 {
+            break;
+        }
+        ids.push(get_from_memory::<u32>(item + 0x1c));
+        i += 1;
+    }
+    ids
+}
+
+fn exec_show_frequency(frequency: ShowFrequency, tx: i32, ty: i32) -> Result<ExecOutcome, String> {
+    let tile_str = format!("({tx},{ty})");
+    let label = format!("show/freq/{}", frequency.label());
+    let Some((hab, show_info)) = show_info_at_tile(tx, ty) else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: label,
+        });
+    };
+
+    let idx = frequency.index();
+    let target_freq: i32 = get_from_memory(show_dat(SHOW_FREQ_TABLE_RVA) + (idx as u32) * 4);
+    let before_freq: i32 = get_from_memory(show_info + 0x68);
+
+    unsafe {
+        ztui_showpanel::SET_EXHIBIT.hooked()(hab as i32);
+        SET_SHOW_TIMES.hooked()(idx);
+        ztui_showpanel::SET_EXHIBIT.hooked()(0);
+    }
+
+    let after_freq: i32 = get_from_memory(show_info + 0x68);
+    Ok(ExecOutcome {
+        result: if after_freq == target_freq { "ok" } else { "refused" }.to_string(),
+        tile: tile_str,
+        entity_tile: format!("freq={before_freq}->{after_freq}"),
+        entity: label,
+    })
+}
+
+fn exec_show_admission(op: ShowAdmissionOp, species: &str, tx: i32, ty: i32) -> Result<ExecOutcome, String> {
+    let tile_str = format!("({tx},{ty})");
+    let op_label = match op {
+        ShowAdmissionOp::Inc => format!("show/adm/inc/{species}"),
+        ShowAdmissionOp::Dec => format!("show/adm/dec/{species}"),
+        ShowAdmissionOp::Set(p) => format!("show/adm/{p:.2}/{species}"),
+    };
+    let Some(unit_type) = find_entity_type(species) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: op_label,
+        });
+    };
+    let Some((hab, show_info)) = show_info_at_tile(tx, ty) else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: op_label,
+        });
+    };
+
+    let species_id = unit_type_species_id(unit_type);
+    let num_units = unsafe { ztshowinfo::GET_NUM_UNITS.hooked()(show_info as *const u32, species_id) };
+    if num_units <= 0 {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "no_species".to_string(),
+            entity: op_label,
+        });
+    }
+
+    let before = unsafe { ztshowinfo::GET_ADMISSION.hooked()(show_info as *const u32, species_id) };
+    unsafe {
+        ztui_showpanel::SET_EXHIBIT.hooked()(hab as i32);
+        ztui_showpanel::SET_SPECIES.hooked()(unit_type as i32);
+        match op {
+            ShowAdmissionOp::Inc => {
+                INCREASE_ADMISSION.hooked()(0x2b61);
+            }
+            ShowAdmissionOp::Dec => {
+                // `decreaseAdmission` (`0x00615576`) takes `int param_1` (element id `0x2b62`), retyped in Ghidra;
+                // pass the raw 32-bit pattern until `generated.rs` is regenerated.
+                DECREASE_ADMISSION.hooked()(f32::from_bits(0x2b62));
+            }
+            ShowAdmissionOp::Set(price) => {
+                let max_adm: f32 = get_from_memory(show_dat(SHOW_MAX_ADMISSION_RVA));
+                let min_adm: f32 = get_from_memory(show_dat(SHOW_MIN_ADMISSION_RVA));
+                let clamped = price.clamp(min_adm, max_adm);
+                ztshowinfo::SET_ADMISSION.hooked()(show_info as *const u32, clamped, species_id);
+            }
+        }
+        ztui_showpanel::SET_EXHIBIT.hooked()(0);
+    }
+
+    let after = unsafe { ztshowinfo::GET_ADMISSION.hooked()(show_info as *const u32, species_id) };
+    let ok = match op {
+        ShowAdmissionOp::Inc | ShowAdmissionOp::Dec => (after - before).abs() > 1e-4,
+        ShowAdmissionOp::Set(_) => true,
+    };
+    Ok(ExecOutcome {
+        result: if ok { "ok" } else { "refused" }.to_string(),
+        tile: tile_str,
+        entity_tile: format!("adm={before:.2}->{after:.2}"),
+        entity: op_label,
+    })
+}
+
+fn exec_show_trick(op: ShowTrickOp, species: &str, tx: i32, ty: i32) -> Result<ExecOutcome, String> {
+    let tile_str = format!("({tx},{ty})");
+    let op_label = match op {
+        ShowTrickOp::Add(i) => format!("show/trick/add/{i}/{species}"),
+        ShowTrickOp::Remove(i) => format!("show/trick/remove/{i}/{species}"),
+        ShowTrickOp::Up(i) => format!("show/trick/up/{i}/{species}"),
+        ShowTrickOp::Down(i) => format!("show/trick/down/{i}/{species}"),
+    };
+    let Some(unit_type) = find_entity_type(species) else {
+        return Ok(ExecOutcome {
+            result: "unresolved".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: op_label,
+        });
+    };
+    let Some((hab, show_info)) = show_info_at_tile(tx, ty) else {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "-".to_string(),
+            entity: op_label,
+        });
+    };
+
+    let species_id = unit_type_species_id(unit_type);
+    let num_units = unsafe { ztshowinfo::GET_NUM_UNITS.hooked()(show_info as *const u32, species_id) };
+    if num_units <= 0 {
+        return Ok(ExecOutcome {
+            result: "refused".to_string(),
+            tile: tile_str,
+            entity_tile: "no_species".to_string(),
+            entity: op_label,
+        });
+    }
+
+    let ui_mgr = show_dat(SHOW_GLOBAL_BFUIMGR_RVA) as *const u32;
+    let avail_lb = unsafe { GET_ELEMENT_0.hooked()(ui_mgr, SHOW_AVAIL_LISTBOX_ID) } as u32;
+    let assigned_lb = unsafe { GET_ELEMENT_0.hooked()(ui_mgr, SHOW_ASSIGNED_LISTBOX_ID) } as u32;
+    if avail_lb == 0 || assigned_lb == 0 {
+        return Err("showpanel trick listboxes (0x2b67 / 0x2b6b) are not loaded".to_string());
+    }
+
+    unsafe {
+        ztui_showpanel::SET_EXHIBIT.hooked()(hab as i32);
+        ztui_showpanel::SET_SPECIES.hooked()(unit_type as i32);
+    }
+
+    let before = read_listbox_trick_ids(assigned_lb);
+    let mut attempted = true;
+    unsafe {
+        match op {
+            ShowTrickOp::Add(idx) => {
+                if uilistbox::GET_ITEM.hooked()(avail_lb as *const u32, idx) == 0 {
+                    attempted = false;
+                } else {
+                    uilistbox::SET_SELECTED.hooked()(avail_lb as *const u32, idx, 1);
+                    ADD_TRICK.hooked()(0);
+                }
+            }
+            ShowTrickOp::Remove(idx) => {
+                if uilistbox::GET_ITEM.hooked()(assigned_lb as *const u32, idx) == 0 {
+                    attempted = false;
+                } else {
+                    uilistbox::SET_SELECTED.hooked()(assigned_lb as *const u32, idx, 1);
+                    REMOVE_TRICK.hooked()(0);
+                }
+            }
+            ShowTrickOp::Up(idx) => {
+                if uilistbox::GET_ITEM.hooked()(assigned_lb as *const u32, idx) == 0 {
+                    attempted = false;
+                } else {
+                    uilistbox::SET_SELECTED.hooked()(assigned_lb as *const u32, idx, 1);
+                    MOVE_TRICK_UP.hooked()(0);
+                }
+            }
+            ShowTrickOp::Down(idx) => {
+                if uilistbox::GET_ITEM.hooked()(assigned_lb as *const u32, idx) == 0 {
+                    attempted = false;
+                } else {
+                    uilistbox::SET_SELECTED.hooked()(assigned_lb as *const u32, idx, 1);
+                    MOVE_TRICK_DOWN.hooked()(0);
+                }
+            }
+        }
+    }
+
+    let after = read_listbox_trick_ids(assigned_lb);
+    let changed = attempted && after != before;
+
+    unsafe {
+        HIDE_SHOW_PANEL.hooked()(0);
+        ztui_showpanel::SET_EXHIBIT.hooked()(0);
+    }
+
+    Ok(ExecOutcome {
+        result: if changed { "ok" } else { "refused" }.to_string(),
+        tile: tile_str,
+        entity_tile: format!("tricks={}->{}", before.len(), after.len()),
+        entity: op_label,
     })
 }
