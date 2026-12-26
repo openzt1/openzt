@@ -14,6 +14,7 @@
 use std::sync::Mutex;
 
 use openzt_detour::generated::{
+    bfmap::CONSTRUCTOR as BFMAP_CONSTRUCTOR,
     bfmgr::{DESTRUCTOR_0 as BFMGR_DELETING, DESTRUCTOR_1 as BFMGR_DESTRUCTOR, REGISTERIT},
     bfworldmgr::{CONSTRUCTOR as BFWORLD_CONSTRUCTOR, DESTRUCTOR as BFWORLD_DESTRUCTOR},
     poolalloc::ALLOCATE as POOLALLOC_ALLOCATE,
@@ -806,6 +807,99 @@ pub(crate) fn run_ztsoundscape_destructor_test(failure_log: &mut Option<std::fs:
     }
     if !real.1.contains(&Some(3)) {
         failures.push(format!("vanilla freed no ambients, so that path is not covered: {real:?}"));
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
+const BFMAP_SIZE: u32 = 0x78;
+const BFMAP_TILE_SIZE: u32 = 0x8c;
+
+fn destroy_bfmap_case(mode: u8, populated: bool) -> Option<Teardown> {
+    let block = new_block(BFMAP_SIZE, 0xa5);
+    unsafe { BFMAP_CONSTRUCTOR.original()(block as *const u32) };
+    let mut owned = Vec::new();
+    if populated {
+        // 2-tile new[] array with count header at tiles - 4.
+        let raw_tiles = new_block(4 + BFMAP_TILE_SIZE * 2, 0);
+        save_to_memory(raw_tiles, 2u32);
+        let tiles = raw_tiles + 4;
+        for index in 0..2 {
+            let tile = tiles + index * BFMAP_TILE_SIZE;
+            crate::vanilla_list::construct(tile, crate::vanilla_list::WORD_NODE_SIZE);
+            crate::vanilla_list::push_back(get_from_memory(tile), 0x100 + index);
+        }
+        save_to_memory(block + 0x38, tiles);
+        owned.push(raw_tiles);
+
+        // Header vector<u32> at +0x0.
+        let header_buf = pool_block(0x10);
+        save_to_memory(block, [header_buf, header_buf + 8, header_buf + 0x10]);
+
+        // Shadow set at +0x68 and overlay list at +0x64, plus second list at +0x48.
+        crate::bfmap::add_shadow(block, 0x1000);
+        crate::bfmap::add_shadow(block, 0x2000);
+        crate::vanilla_list::push_back(get_from_memory(block + 0x64), 0x3000);
+        crate::vanilla_list::push_back(get_from_memory(block + 0x48), 0x4000);
+
+        // Populate tree44 at +0x3c and +0x4c with one 44-byte node each.
+        for offset in [0x3c, 0x4c] {
+            let head: u32 = get_from_memory(block + offset);
+            let node = vanilla_pool::allocate_small(0x2c);
+            unsafe { std::ptr::write_bytes(node as *mut u8, 0, 0x2c) };
+            save_to_memory(node, 1u8);
+            save_to_memory(node + 4, head);
+            save_to_memory(head + 4, node);
+            save_to_memory(head + 8, node);
+            save_to_memory(head + 0xc, node);
+            save_to_memory(block + offset + 4, 1u32);
+        }
+    }
+
+    let before = words(block, BFMAP_SIZE);
+    let lists = freelist_lengths();
+    let captured = keeping_water_animations(|| {
+        delete_recorder::capture(|| unsafe {
+            match mode {
+                0 => with_all_ports_off(KEPT_ON, || crate::bfmap::BFMAP_DESTRUCTOR.vanilla()(block as *const u32)),
+                1 => crate::bfmap::destruct(block),
+                _ => crate::bfmap::BFMAP_DESTRUCTOR.hooked()(block as *const u32),
+            }
+        })
+    });
+    let growth = freelist_growth(lists, freelist_lengths());
+    let changed = changed_words(&before, &words(block, BFMAP_SIZE));
+    delete_block(block);
+    let (_, deleted) = captured?;
+    Some(Teardown {
+        growth,
+        deleted: deleted.iter().map(|pointer| owned.iter().position(|entry| entry == pointer)).collect(),
+        changed,
+    })
+}
+
+pub(crate) fn run_bfmap_destructor_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "BFMAP_DESTRUCTOR_LIVE";
+    let mut failures = Vec::new();
+    // Warm up Sorter::releaseAnis once before comparing.
+    destroy_bfmap_case(0, false);
+    for (label, populated) in [("empty", false), ("populated", true)] {
+        let (Some(real), Some(port), Some(hooked)) = (
+            destroy_bfmap_case(0, populated),
+            destroy_bfmap_case(1, populated),
+            destroy_bfmap_case(2, populated),
+        ) else {
+            failures.push(format!("{label}: the operator_delete recorder could not be installed"));
+            break;
+        };
+        if real != port {
+            failures.push(format!("{label} port mismatch: real={real:x?} port={port:x?}"));
+        }
+        if real != hooked {
+            failures.push(format!("{label} hooked mismatch: real={real:x?} hooked={hooked:x?}"));
+        }
+        if populated && (!real.deleted.contains(&Some(0)) || real.growth.iter().sum::<i64>() < 10) {
+            failures.push(format!("{label}: vanilla did not free expected blocks: {real:?}"));
+        }
     }
     finish_test(test_name, failures, failure_log)
 }

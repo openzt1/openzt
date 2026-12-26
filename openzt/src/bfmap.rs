@@ -66,6 +66,7 @@ use openzt_detour::{
         },
         bftile::{GET_CORNER_ELEVATION, IS_GENTLY_SLOPED},
         bfunit::GET_PATH_COST,
+        standalone::OPERATOR_DELETE,
     },
     FunctionDef,
 };
@@ -77,9 +78,10 @@ use crate::{
     bftile,
     bfunit::truncated_sqrt,
     globals::get_module_base,
+    std_vectors,
     util::{get_from_memory, low_byte_bool, position_in_tile, position_in_tile_xy, save_to_memory, virtual_method, world_to_tile},
     vanilla_list,
-    vanilla_rbtree::{rb_find, rb_map_insert_words, rb_set_erase, rb_set_insert, rb_tree_clear},
+    vanilla_rbtree::{rb_find, rb_map_insert_words, rb_set_erase, rb_set_insert, rb_tree_clear, rb_tree_destroy, SET_NODE_SIZE},
     vanilla_vector::construct_words,
     ztmapview::BFTile,
 };
@@ -98,6 +100,45 @@ pub(crate) const VIRTUAL_TO_WORLD_WITH_RESULT: FunctionDef<unsafe extern "thisca
 
 /// `BFMap::getAllNeighbors(position, dz)` (`0x00420e06`). Its `generated.rs` entry is missing a parameter.
 pub(crate) const GET_ALL_POSITION_NEIGHBORS: FunctionDef<unsafe extern "thiscall" fn(*const u32, *mut u32, *const i32, i32) -> *mut u32> = FunctionDef::new(0x0042_0e06);
+
+/// `BFMap::~BFMap` (`0x0057cf19`), which has no `generated.rs` entry.
+pub(crate) const BFMAP_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x0057_cf19);
+
+/// `Sorter::releaseAnis` (`0x0057d1e9`), rendering-only helper called by `BFMap::~BFMap`.
+const SORTER_RELEASE_ANIS: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x0057_d1e9);
+
+/// `GLOBAL_Sorter` (`0x00639628`) as an RVA from the `zoo.exe` base.
+const GLOBAL_SORTER_RVA: u32 = 0x0023_9628;
+
+/// Node size of the two 44-byte `BFMap` red-black trees at `+0x3c` and `+0x4c`.
+const TREE44_NODE_SIZE: u32 = 0x2c;
+
+/// `BFMap::~BFMap` (`0x0057cf19`): destroys the tile array (`+0x38`), clears the first tree44 (`+0x3c`), releases
+/// `GLOBAL_Sorter`'s water animations (`Sorter::releaseAnis`, rendering), then destroys the shadow set (`+0x68`),
+/// overlay list (`+0x64`), second tree44 (`+0x4c`), second list (`+0x48`), first tree44 (`+0x3c`), and header vector
+/// buffer (`+0x0`).
+pub(crate) fn destruct(map: u32) {
+    let tiles: u32 = get_from_memory(map + 0x38);
+    if tiles != 0 {
+        let count: i32 = get_from_memory(tiles.wrapping_sub(4));
+        let mut tile = tiles.wrapping_add((count as u32).wrapping_mul(TILE_SIZE));
+        for _ in 0..count {
+            tile = tile.wrapping_sub(TILE_SIZE);
+            bftile::destroy(tile);
+        }
+        unsafe { OPERATOR_DELETE.original()(tiles.wrapping_sub(4)) };
+        save_to_memory(map + 0x38, 0u32);
+    }
+    rb_tree_clear(map + 0x3c, TREE44_NODE_SIZE);
+    let sorter = get_module_base("zoo.exe") as u32 + GLOBAL_SORTER_RVA;
+    unsafe { SORTER_RELEASE_ANIS.original()(sorter as *const u32) };
+    rb_tree_destroy(map + 0x68, SET_NODE_SIZE);
+    vanilla_list::destroy(map + 0x64, vanilla_list::WORD_NODE_SIZE);
+    rb_tree_destroy(map + 0x4c, TREE44_NODE_SIZE);
+    vanilla_list::destroy(map + 0x48, vanilla_list::WORD_NODE_SIZE);
+    rb_tree_destroy(map + 0x3c, TREE44_NODE_SIZE);
+    std_vectors::free_buffer(map, std_vectors::WORD_SIZE);
+}
 
 const MAP_ZOOM: u32 = 0xc;
 const MAP_ROTATION: u32 = 0x10;
@@ -1172,6 +1213,11 @@ mod map_detours {
     unsafe extern "thiscall" fn get_position_neighbors_detour(_this: *const u32, out: *const i32, position: *const i32, dz: i32) -> *const u32 {
         write_position_neighbors(out as u32, read_position(position), dz);
         out.cast()
+    }
+
+    #[detour(BFMAP_DESTRUCTOR)]
+    unsafe extern "thiscall" fn bfmap_destructor_detour(this: *const u32) {
+        destruct(this as u32);
     }
 }
 

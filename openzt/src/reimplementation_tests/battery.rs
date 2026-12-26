@@ -1362,6 +1362,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "MANAGER_CONSTRUCTORS", run: tests::manager_lifecycle::run_manager_constructors_test },
             RegisteredTest { name: "ZTHABITATMGR_CONSTRUCTOR", run: tests::manager_lifecycle::run_zthabitatmgr_constructor_test },
             RegisteredTest { name: "ZTHABITATMGR_INSTANTIATE", run: tests::manager_lifecycle::run_zthabitatmgr_instantiate_test },
+            RegisteredTest { name: "BFMAP_DESTRUCTOR_LIVE", run: tests::manager_lifecycle::run_bfmap_destructor_live_test },
             RegisteredTest { name: "BFWORLDMGR_LIFECYCLE", run: tests::manager_lifecycle::run_bfworldmgr_lifecycle_test },
             RegisteredTest { name: "ZTWORLDMGR_LIFECYCLE", run: tests::manager_lifecycle::run_ztworldmgr_lifecycle_test },
             RegisteredTest { name: "ZTSOUNDSCAPE_DESTRUCTOR", run: tests::manager_lifecycle::run_ztsoundscape_destructor_test },

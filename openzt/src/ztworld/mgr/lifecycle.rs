@@ -1,8 +1,7 @@
 //! The constructors and destructors of `BFWorldMgr` and `ZTWorldMgr`. Every container, sound and animation in the
 //! object is allocated and freed through vanilla's allocators.
 //!
-//! `BFMap`'s constructor (`0x4625af`) and destructor (`0x57cf19`) stay vanilla. The destructor releases the game's
-//! shared water animation sets as well as the map.
+//! `BFMap`'s constructor (`0x4625af`) stays vanilla; its destructor (`0x57cf19`) is ported in [`crate::bfmap::destruct`].
 
 use std::ffi::c_void;
 
@@ -16,7 +15,6 @@ use openzt_detour::{
         ztcheat::CLEAR as ZTCHEAT_CLEAR,
         ztworldmgr::{CONSTRUCTOR as WORLD_CONSTRUCTOR, DESTRUCTOR_0 as WORLD_DESTRUCTOR},
     },
-    FunctionDef,
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -31,9 +29,6 @@ use crate::{
     vanilla_rbtree::{rb_increment, rb_tree_clear, rb_tree_destroy, MAP_NODE_SIZE},
     vanilla_string::VanillaString,
 };
-
-/// `BFMap::~BFMap`, which has no `generated.rs` entry.
-const BFMAP_DESTRUCTOR: FunctionDef<unsafe extern "thiscall" fn(*const u32)> = FunctionDef::new(0x0057_cf19);
 
 const BF_WORLD_MGR_VTABLE_RVA: u32 = 0x0063_0c50 - 0x40_0000;
 const ZT_WORLD_MGR_VTABLE_RVA: u32 = 0x0063_0cac - 0x40_0000;
@@ -97,7 +92,7 @@ pub(crate) fn destruct_bf_world_mgr(this: u32) {
     std_vectors::free_buffer(this + TYPE_VECTOR, std_vectors::WORD_SIZE);
     rb_tree_destroy(this + TYPE_TREE_A, MAP_NODE_SIZE);
     std_vectors::free_buffer(this + TYPES, std_vectors::WORD_SIZE);
-    unsafe { BFMAP_DESTRUCTOR.original()((this + BFMAP) as *const u32) };
+    crate::bfmap::destruct(this + BFMAP);
     crate::bfmgr::destruct(this);
 }
 
