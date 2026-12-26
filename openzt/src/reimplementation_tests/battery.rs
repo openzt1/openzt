@@ -183,6 +183,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTAIMGR_DETOURS_ENABLED", run: tests::ztaimgr::run_ztaimgr_detours_enabled_test },
             RegisteredTest { name: "ZTAIMGR_GET_RANDOM_XY", run: tests::ztaimgr::run_ztaimgr_get_random_xy_test },
             RegisteredTest { name: "ZTAIMGR_MOVE_FUNCTIONS", run: tests::ztaimgr::run_ztaimgr_move_functions_test },
+            RegisteredTest { name: "BFAIMGR_BASE_VIRTUALS_LIVE", run: tests::ztaimgr::run_bfaimgr_base_virtuals_test },
             RegisteredTest { name: "ZTAIMGR_CONVERT_CONSTANT_PARAM", run: tests::ztaimgr::run_ztaimgr_convert_constant_param_test },
             RegisteredTest { name: "ZTAIMGR_BUILDING_AND_TRICK_HANDLERS", run: tests::ztaimgr::run_ztaimgr_building_and_trick_handlers_test },
             RegisteredTest { name: "ZTAIMGR_BUILDING_WRAPPERS", run: tests::ztaimgr::run_ztaimgr_building_wrappers_test },
@@ -1692,6 +1693,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSCENARIOUITRIGGERS_GRAY_HIDE_REAL_VS_PORT", run: tests::ztscenariouitriggers::run_ztscenariouitriggers_gray_hide_test },
             RegisteredTest { name: "ZTSCENARIOUITRIGGERS_HANDLE_ELE_DISABLE_REAL_VS_PORT", run: tests::ztscenariouitriggers::run_ztscenariouitriggers_handle_ele_disable_test },
             RegisteredTest { name: "ZTMAPVIEW_CHECK_TANK_PLACEMENT_REAL_VS_PORT", run: tests::ztmapview::run_ztmapview_check_tank_placement_test },
+            RegisteredTest { name: "ZTMAPVIEW_TEMP_ENTITIES_LIVE", run: tests::ztmapview::run_ztmapview_temp_entities_live_test },
         // ZTShowScriptMgr/ZTShow live coverage: all three need a real, loaded zoo - Group 1
         // (ADD_SCRIPT/CHECK_PENDING_SCRIPTS) needs a live GLOBAL_ZTGameMgr for GET_DATE, Groups 2/3
         // need real GLOBAL_ZTHabitatMgr/GLOBAL_ZTWorldMgr data.
@@ -1796,6 +1798,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "BFMOVE_3D_VTABLE_LIVE", run: tests::bfmove::run_bfmove_path_3d_vtable_test },
             RegisteredTest { name: "BFMOVE_UPDATE_POSITION_LIVE", run: tests::bfmove::run_bfmove_update_position_test },
             RegisteredTest { name: "BFMOVE_VTABLE_LIVE", run: tests::bfmove::run_bfmove_vtable_test },
+            RegisteredTest { name: "BFMOVE_FACTORY_AND_DTORS_LIVE", run: tests::bfmove::run_bfmove_factory_and_dtors_test },
             RegisteredTest { name: "BFUNIT_MOVEMENT_TICK_LIVE", run: tests::bfunit_tick::run_bfunit_movement_tick_test },
             RegisteredTest { name: "BFUNIT_PATHED_MOVEMENT_LIVE", run: tests::bfunit_tick::run_bfunit_pathed_movement_test },
             RegisteredTest { name: "BFUNIT_TICK_PERF_LIVE", run: tests::bfunit_tick::run_bfunit_tick_perf_test },
@@ -1844,6 +1847,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTUNIT_TANK_LIVE", run: tests::ztunit::run_ztunit_tank_live_test },
             RegisteredTest { name: "ZTUNIT_ADD_TO_MAP_LIVE", run: tests::ztunit::run_ztunit_add_to_map_live_test },
             RegisteredTest { name: "ZTUNIT_CREATE_NAME_LIVE", run: tests::ztunit::run_ztunit_create_name_live_test },
+            RegisteredTest { name: "ZTUNIT_DEBUG_CHECK_HABITAT_LIVE", run: tests::ztunit::run_ztunit_debug_check_habitat_live_test },
             RegisteredTest { name: "ZTUNIT_INIT_AFTER_LOAD_LIVE", run: tests::ztunit::run_ztunit_init_after_load_live_test },
             RegisteredTest { name: "ZTUNIT_TARGETS_LIVE", run: tests::ztunit::run_ztunit_targets_live_test },
             RegisteredTest { name: "ZTUNIT_BLOCKING_LIVE", run: tests::ztunit::run_ztunit_blocking_live_test },
@@ -2088,6 +2092,7 @@ pub(super) mod detour_zoo_main {
             },
             RegisteredTest { name: "ZTGUEST_LEAF_LIVE", run: tests::ztguest_leaf::run_ztguest_leaf_live_test },
             RegisteredTest { name: "ZTGUEST_LEAF_SETTERS_LIVE", run: tests::ztguest_leaf::run_ztguest_leaf_setters_live_test },
+            RegisteredTest { name: "ZTGUEST_CREATE_NAME_LIVE", run: tests::ztguest_leaf::run_ztguest_create_name_live_test },
             RegisteredTest { name: "ZTGUEST_SAVE_LIVE", run: tests::ztguest_lifecycle::run_ztguest_save_live_test },
             RegisteredTest { name: "ZTGUEST_LOAD_LIVE", run: tests::ztguest_lifecycle::run_ztguest_load_live_test },
             RegisteredTest { name: "ZTGUEST_LOAD_LEGACY_LIVE", run: tests::ztguest_lifecycle::run_ztguest_load_legacy_live_test },

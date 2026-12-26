@@ -106,3 +106,153 @@ pub(crate) fn run_ztmapview_check_tank_placement_test(failure_log: &mut Option<s
     }
     true
 }
+
+/// `ZTMAPVIEW_TEMP_ENTITIES_LIVE`: checks `temp_entities` detours are enabled and compares
+/// `ZTMVTempEntity::~ZTMVTempEntity` (`0x004df59d`), `ZTMVTempEntityList::clear` (`0x00443e12`), and
+/// `ZTMVTempEntityList::~ZTMVTempEntityList` (`0x0060a912`) between `.vanilla()`, the Rust port, and `.hooked()`.
+pub(crate) fn run_ztmapview_temp_entities_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        standalone::OPERATOR_NEW,
+        ztmvtempentity::DESTRUCTOR as TEMP_ENTITY_DESTRUCTOR,
+        ztmvtempentitylist::{CLEAR as TEMP_ENTITY_LIST_CLEAR, DESTRUCTOR as TEMP_ENTITY_LIST_DESTRUCTOR},
+    };
+    use std::sync::Mutex;
+
+    static DTOR_LOG: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+    unsafe extern "thiscall" fn fake_dtor(this: u32, flags: u32) -> u32 {
+        DTOR_LOG.lock().unwrap().push((this, flags));
+        this
+    }
+
+    let test_name = "ZTMAPVIEW_TEMP_ENTITIES_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let disabled: Vec<&'static str> = crate::ztmapview::temp_entities::detour_status()
+        .into_iter()
+        .filter(|(_, enabled)| !enabled)
+        .map(|(name, _)| name)
+        .collect();
+    if !disabled.is_empty() {
+        failures.push(format!("detours not enabled: {disabled:?}"));
+    }
+
+    // Fake vtable with fake_dtor at both slot 0 (ZTMVTempEntity::~ZTMVTempEntity) and slot +0x18 (BFEntity::~BFEntity).
+    let mut fake_vt = [0u32; 8];
+    fake_vt[0] = fake_dtor as *const () as usize as u32;
+    fake_vt[6] = fake_dtor as *const () as usize as u32;
+    let fake_entity = [fake_vt.as_ptr() as u32];
+    let fake_entity_ptr = fake_entity.as_ptr() as u32;
+
+    // 1. ZTMVTempEntity::~ZTMVTempEntity (flags=0, with null and non-null owned entity)
+    for owned in [0u32, fake_entity_ptr] {
+        let init = [0x1111_1111u32, 0x2222_2222, 0x3333_3333, 0x4444_4444, owned];
+        let a = init;
+        let mut b = init;
+        let c = init;
+
+        DTOR_LOG.lock().unwrap().clear();
+        let ra = unsafe { TEMP_ENTITY_DESTRUCTOR.vanilla()(a.as_ptr(), 0) as u32 };
+        let la = DTOR_LOG.lock().unwrap().clone();
+
+        DTOR_LOG.lock().unwrap().clear();
+        let rb = unsafe { crate::ztmapview::temp_entities::destroy_temp_entity(b.as_mut_ptr() as u32, 0) };
+        let lb = DTOR_LOG.lock().unwrap().clone();
+
+        DTOR_LOG.lock().unwrap().clear();
+        let rc = unsafe { TEMP_ENTITY_DESTRUCTOR.hooked()(c.as_ptr(), 0) as u32 };
+        let lc = DTOR_LOG.lock().unwrap().clone();
+
+        if ra != a.as_ptr() as u32 || rb != b.as_ptr() as u32 || rc != c.as_ptr() as u32 {
+            failures.push(format!("~ZTMVTempEntity(owned={owned:#x}) bad ret"));
+        }
+        if a != b || a != c {
+            failures.push(format!("~ZTMVTempEntity(owned={owned:#x}) words: real={a:x?} port={b:x?} hooked={c:x?}"));
+        }
+        if la != lb || la != lc {
+            failures.push(format!("~ZTMVTempEntity(owned={owned:#x}) log: real={la:x?} port={lb:x?} hooked={lc:x?}"));
+        }
+    }
+
+    // ZTMVTempEntity::~ZTMVTempEntity (flags=1, heap-allocated via operator_new)
+    for pole in 0..3 {
+        let block = unsafe { OPERATOR_NEW.original()(0x14) } as u32;
+        save_to_memory::<[u32; 5]>(block, [0, 7, 0x0102_0304, 0x0506_0708, fake_entity_ptr]);
+        DTOR_LOG.lock().unwrap().clear();
+        let ret = match pole {
+            0 => unsafe { TEMP_ENTITY_DESTRUCTOR.vanilla()(block as *const u32, 1) as u32 },
+            1 => unsafe { crate::ztmapview::temp_entities::destroy_temp_entity(block, 1) },
+            _ => unsafe { TEMP_ENTITY_DESTRUCTOR.hooked()(block as *const u32, 1) as u32 },
+        };
+        if ret != block || *DTOR_LOG.lock().unwrap() != vec![(fake_entity_ptr, 1)] {
+            failures.push(format!("~ZTMVTempEntity(flags=1, pole={pole}) mismatch"));
+        }
+    }
+
+    // Helper: build a ZTMVTempEntityList in a 12-byte pool sentinel + N items (including a null item)
+    let build_list = |items: &[u32]| -> (u32, u32) {
+        let head = crate::std_vectors::allocate(12);
+        save_to_memory::<u32>(head, head);
+        save_to_memory::<u32>(head + 4, head);
+        save_to_memory::<u32>(head + 8, 0);
+        for &item in items {
+            let node = crate::std_vectors::allocate(12);
+            let prev: u32 = get_from_memory(head + 4);
+            save_to_memory::<u32>(node, head);
+            save_to_memory::<u32>(node + 4, prev);
+            save_to_memory::<u32>(node + 8, item);
+            save_to_memory::<u32>(prev, node);
+            save_to_memory::<u32>(head + 4, node);
+        }
+        let list = unsafe { OPERATOR_NEW.original()(8) } as u32;
+        save_to_memory::<u32>(list, 0);
+        save_to_memory::<u32>(list + 4, head);
+        (list, head)
+    };
+
+    // 2. ZTMVTempEntityList::clear
+    let items = [fake_entity_ptr, 0, fake_entity_ptr];
+    let mut clear_logs = Vec::new();
+    for pole in 0..3 {
+        let (list, head) = build_list(&items);
+        DTOR_LOG.lock().unwrap().clear();
+        match pole {
+            0 => unsafe { TEMP_ENTITY_LIST_CLEAR.vanilla()(list as *const u32) },
+            1 => unsafe { crate::ztmapview::temp_entities::clear_temp_entity_list(list) },
+            _ => unsafe { TEMP_ENTITY_LIST_CLEAR.hooked()(list as *const u32) },
+        }
+        clear_logs.push(DTOR_LOG.lock().unwrap().clone());
+        let next: u32 = get_from_memory(head);
+        let prev: u32 = get_from_memory(head + 4);
+        if next != head || prev != head {
+            failures.push(format!("clear(pole={pole}) did not reset sentinel links"));
+        }
+        // Clean up list & sentinel using port dtor (flags=1)
+        unsafe { crate::ztmapview::temp_entities::destroy_temp_entity_list(list, 1) };
+    }
+    if clear_logs[0] != clear_logs[1] || clear_logs[0] != clear_logs[2] {
+        failures.push(format!("clear logs mismatch: {clear_logs:x?}"));
+    }
+
+    // 3. ZTMVTempEntityList::~ZTMVTempEntityList (flags=1; disable temp_entities detours on .vanilla() so clear runs vanilla too)
+    let mut dtor_logs = Vec::new();
+    for pole in 0..3 {
+        let (list, _head) = build_list(&items);
+        DTOR_LOG.lock().unwrap().clear();
+        let ret = match pole {
+            0 => crate::detour_toggles::with_disabled(
+                |m, _| m.contains("temp_entities"),
+                || unsafe { TEMP_ENTITY_LIST_DESTRUCTOR.vanilla()(list as *const u32, 1) as u32 },
+            ),
+            1 => unsafe { crate::ztmapview::temp_entities::destroy_temp_entity_list(list, 1) },
+            _ => unsafe { TEMP_ENTITY_LIST_DESTRUCTOR.hooked()(list as *const u32, 1) as u32 },
+        };
+        if ret != list {
+            failures.push(format!("~ZTMVTempEntityList(pole={pole}) bad ret"));
+        }
+        dtor_logs.push(DTOR_LOG.lock().unwrap().clone());
+    }
+    if dtor_logs[0] != dtor_logs[1] || dtor_logs[0] != dtor_logs[2] {
+        failures.push(format!("~ZTMVTempEntityList logs mismatch: {dtor_logs:x?}"));
+    }
+
+    crate::reimplementation_tests::harness::finish_test(test_name, failures, failure_log)
+}

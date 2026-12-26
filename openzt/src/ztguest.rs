@@ -51,7 +51,7 @@ mod inventory;
 mod movement;
 pub(crate) mod sites;
 mod viewing;
-mod virtuals;
+pub(crate) mod virtuals;
 pub(crate) use viewing::view_nearby_exhibit;
 
 use crate::ztunit::ZTUnit;

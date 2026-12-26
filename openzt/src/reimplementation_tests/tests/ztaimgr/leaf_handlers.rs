@@ -313,3 +313,49 @@ pub(crate) fn run_ztaimgr_building_wrappers_test(failure_log: &mut Option<std::f
     }
     finish_test(test_name, failures, failure_log)
 }
+
+/// `BFAIMGR_BASE_VIRTUALS_LIVE`: compares `BFAIMgr::isSlowMoveFunction` (`0x004a9b8e`),
+/// `BFAIMgr::isMediumMoveFunction` (`0x004a9f0d`), `BFAIMgr::isFastMoveFunction` (`0x004aa02f`), and
+/// `BFAIMgr::convertConstantParam` (`0x00601e0a`) between `.vanilla()`, the Rust port, and `.hooked()`.
+pub(crate) fn run_bfaimgr_base_virtuals_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::ztaimgr::detours::{
+        bf_convert_constant_param, bf_is_fast_move_function, bf_is_medium_move_function, bf_is_slow_move_function,
+        BFAIMGR_CONVERT_CONSTANT_PARAM, BFAIMGR_IS_FAST_MOVE_FUNCTION, BFAIMGR_IS_MEDIUM_MOVE_FUNCTION, BFAIMGR_IS_SLOW_MOVE_FUNCTION,
+    };
+    let test_name = "BFAIMGR_BASE_VIRTUALS_LIVE";
+    let fixture = Fixture::new();
+    let mut failures = Vec::new();
+    let this = fixture.this();
+
+    for name in ["fMoveSlow", "fMoveMedium", "fMoveFast", "fWalk", "fTrot", "fRun", "fMove", "fMoveSlowX", ""] {
+        let call = Call::new(name, &["a", "b", "walk"]);
+        unsafe {
+            let checks = [
+                ("isSlow", BFAIMGR_IS_SLOW_MOVE_FUNCTION.vanilla()(this, call.ptr()), u32::from(bf_is_slow_move_function(call.ptr())), BFAIMGR_IS_SLOW_MOVE_FUNCTION.hooked()(this, call.ptr())),
+                ("isMedium", BFAIMGR_IS_MEDIUM_MOVE_FUNCTION.vanilla()(this, call.ptr()), u32::from(bf_is_medium_move_function(call.ptr())), BFAIMGR_IS_MEDIUM_MOVE_FUNCTION.hooked()(this, call.ptr())),
+                ("isFast", BFAIMGR_IS_FAST_MOVE_FUNCTION.vanilla()(this, call.ptr()), u32::from(bf_is_fast_move_function(call.ptr())), BFAIMGR_IS_FAST_MOVE_FUNCTION.hooked()(this, call.ptr())),
+            ];
+            for (which, real, port, hooked) in checks {
+                if real != port || real != hooked {
+                    failures.push(format!("{which}({name:?}): real={real} port={port} hooked={hooked}"));
+                }
+            }
+        }
+    }
+
+    for text in ["0", "42", "-17", "  123abc", "cWalkRandomlyTime1", ""] {
+        let s = CallString::new(text);
+        let ptr = s.raw.as_ptr() as *const std::ffi::c_void;
+        let real = crate::detour_toggles::with_disabled(
+            |m, _| m.contains("std_containers"),
+            || unsafe { BFAIMGR_CONVERT_CONSTANT_PARAM.vanilla()(this, ptr, std::ptr::null()) },
+        );
+        let port = unsafe { bf_convert_constant_param(ptr) };
+        let hooked = unsafe { BFAIMGR_CONVERT_CONSTANT_PARAM.hooked()(this, ptr, std::ptr::null()) };
+        if real != port || real != hooked {
+            failures.push(format!("convertConstantParam({text:?}): real={real} port={port} hooked={hooked}"));
+        }
+    }
+
+    finish_test(test_name, failures, failure_log)
+}

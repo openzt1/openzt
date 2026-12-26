@@ -1320,3 +1320,60 @@ pub(crate) fn run_ztunit_init_after_load_live_test(failure_log: &mut Option<std:
     tracing::info!("{test_name}: the queue was emptied in {emptied} real cases");
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTUNIT_DEBUG_CHECK_HABITAT_LIVE`: compares `ZTUnit::debugCheckHabitat_0x61315b` (`0x0061315b`, vtable `+0x190`)
+/// between `.vanilla()`, the Rust port, and virtual dispatch (`.hooked()`) across live animals, guests, staff, and null.
+pub(crate) fn run_ztunit_debug_check_habitat_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTUNIT_DEBUG_CHECK_HABITAT_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let mut checked = 0usize;
+
+    // Null receiver
+    let real_null = unsafe { crate::ztunit::DEBUG_CHECK_HABITAT.vanilla()(std::ptr::null()) };
+    let port_null = ZTUnit(0).debug_check_habitat();
+    let hooked_null = unsafe { crate::ztunit::DEBUG_CHECK_HABITAT.hooked()(std::ptr::null()) };
+    check(&mut failures, "null real vs port", real_null, port_null);
+    check(&mut failures, "null real vs hooked", real_null, hooked_null);
+
+    // Live units of every class in the world whose vtable +0x190 points to 0x0061315b
+    let world = globals().ztworldmgr();
+    let mut seen_vtables = std::collections::BTreeSet::new();
+    for entity in world.entity_array() {
+        let vtable: u32 = get_from_memory(entity);
+        if seen_vtables.contains(&vtable) {
+            continue;
+        }
+        // Only check unit classes (entity_type casts to ZTUnit or vtable slot +0x190 == 0x0061315b).
+        let entity_type: u32 = get_from_memory(entity + unit_offsets::ENTITY_TYPE);
+        if entity_type == 0 {
+            continue;
+        }
+        let base = get_module_base("zoo.exe") as u32;
+        let is_cast: unsafe extern "thiscall" fn(u32, u32) -> u32 = unsafe { crate::util::virtual_method(entity_type, 0x1c) };
+        if !crate::util::low_byte_bool(unsafe { is_cast(entity_type, base + 0x0023_86b0) }) {
+            continue;
+        }
+        let slot: u32 = get_from_memory(vtable + 0x190);
+        if slot != crate::ztunit::DEBUG_CHECK_HABITAT.address as u32 {
+            continue;
+        }
+        seen_vtables.insert(vtable);
+        // Vanilla reads `.data` byte 0x006522d0 (initial value 1) and executes INT3 on animals/guests when non-zero;
+        // clear it around the .vanilla() call and restore immediately.
+        let debug_break_addr = base + 0x0025_22d0;
+        let saved_break: u8 = get_from_memory(debug_break_addr);
+        save_to_memory(debug_break_addr, 0u8);
+        let real_ans = unsafe { crate::ztunit::DEBUG_CHECK_HABITAT.vanilla()(entity as *const u32) };
+        save_to_memory(debug_break_addr, saved_break);
+        let port_ans = ZTUnit(entity).debug_check_habitat();
+        let vtable_fn: unsafe extern "thiscall" fn(u32) -> bool = unsafe { crate::util::virtual_method(entity, 0x190) };
+        let hooked_ans = unsafe { vtable_fn(entity) };
+        check(&mut failures, &format!("vtable {vtable:#x} real vs port"), real_ans, port_ans);
+        check(&mut failures, &format!("vtable {vtable:#x} real vs hooked"), real_ans, hooked_ans);
+        checked += 1;
+    }
+    if checked == 0 {
+        failures.push("no live ZTUnit instances with slot +0x190 == 0x0061315b found".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
+}

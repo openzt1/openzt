@@ -1137,6 +1137,29 @@ impl ZTUnit {
         call_slot_1(self.0, goal_slots::SET_NAME, name.as_ptr() as u32);
     }
 
+    /// `ZTUnit::debugCheckHabitat_0x61315b` (`0x0061315b`, vtable `+0x190`, Windows-only): for animals and guests,
+    /// calls virtual `getHabitat` (`+0x24c`) (vanilla also checks `.data` byte `0x006522d0` for `INT3`, omitted here),
+    /// and always returns `false`.
+    pub fn debug_check_habitat(self) -> bool {
+        const TYPE_IS_CAST_CLASS: u32 = 0x1c;
+        const SLOT_GET_HABITAT: u32 = 0x24c;
+        const CAST_ZTANIMAL_RVA: u32 = 0x0023_8690;
+        const CAST_ZTGUEST_RVA: u32 = 0x0023_8700;
+        if self.0 != 0 {
+            let entity_type: u32 = self.read(unit_offsets::ENTITY_TYPE);
+            if entity_type != 0 {
+                if crate::util::low_byte_bool(call_slot_1(entity_type, TYPE_IS_CAST_CLASS, base() + CAST_ZTANIMAL_RVA)) {
+                    let _ = call_slot_0(self.0, SLOT_GET_HABITAT);
+                }
+                let entity_type: u32 = self.read(unit_offsets::ENTITY_TYPE);
+                if entity_type != 0 && crate::util::low_byte_bool(call_slot_1(entity_type, TYPE_IS_CAST_CLASS, base() + CAST_ZTGUEST_RVA)) {
+                    let _ = call_slot_0(self.0, SLOT_GET_HABITAT);
+                }
+            }
+        }
+        false
+    }
+
     /// `ZTUnit::initAfterLoad` (`0x005951b3`): a unit holding a building-use goal (`0x68`-`0x6a`) that the virtual
     /// `validateBuilding` does not confirm is shown and has its mixer queue emptied (every block freed through vanilla's
     /// `operator_delete`) and stops everything; then the tank position is validated and a move animation restarted.
@@ -1503,6 +1526,9 @@ impl ZTUnit {
     }
 }
 
+/// Local `FunctionDef` for `ZTUnit::debugCheckHabitat_0x61315b` (`0x0061315b`, not yet in `generated.rs`).
+pub(crate) const DEBUG_CHECK_HABITAT: openzt_detour::FunctionDef<unsafe extern "thiscall" fn(*const u32) -> bool> = openzt_detour::FunctionDef::new(0x0061315b);
+
 #[detour_mod]
 mod unit_detours {
     use super::*;
@@ -1774,6 +1800,11 @@ mod unit_detours {
     #[detour(VALIDATE_TANK_POSITION)]
     unsafe extern "thiscall" fn validate_tank_position(this: *const u32) {
         ZTUnit(this as u32).validate_tank_position();
+    }
+
+    #[detour(DEBUG_CHECK_HABITAT)]
+    unsafe extern "thiscall" fn debug_check_habitat(this: *const u32) -> bool {
+        ZTUnit(this as u32).debug_check_habitat()
     }
 
     /// Live-test access to the real vanilla bodies.

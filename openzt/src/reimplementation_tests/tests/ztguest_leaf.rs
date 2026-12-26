@@ -339,3 +339,60 @@ pub(crate) fn run_ztguest_leaf_setters_live_test(failure_log: &mut Option<std::f
     save_to_memory(variable_flag_address, original_flag);
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ZTGUEST_CREATE_NAME_LIVE`: compares `ZTGuest::createName` (`0x004f70e4`) between `.vanilla()`, the Rust port,
+/// and `.hooked()` on real standalone guests for both `useNumbersInName = 0` and `useNumbersInName = 1`.
+pub(crate) fn run_ztguest_create_name_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::ztguest::CREATE_NAME;
+    let test_name = "ZTGUEST_CREATE_NAME_LIVE";
+    let mut failures = Vec::new();
+    let Some(guest_type) = live_support::find_guest_type() else {
+        return finish_test(test_name, vec!["live world holds no guest type".to_string()], failure_log);
+    };
+    let orig_numbered: u8 = get_from_memory(guest_type + 0x5b);
+    let read_name = |guest: ZTGuest| -> String {
+        let begin: u32 = get_from_memory(guest.0 + 0x108);
+        let end: u32 = get_from_memory(guest.0 + 0x10c);
+        if begin == 0 || end < begin {
+            return String::new();
+        }
+        let slice = unsafe { std::slice::from_raw_parts(begin as *const u8, (end - begin) as usize) };
+        String::from_utf8_lossy(slice).into_owned()
+    };
+    let split_number = |s: &str| -> (String, Option<u32>) {
+        match s.rsplit_once(' ') {
+            Some((head, tail)) => (head.to_string(), tail.parse::<u32>().ok()),
+            None => (s.to_string(), None),
+        }
+    };
+
+    for numbered in [0u8, 1] {
+        save_to_memory(guest_type + 0x5b, numbered);
+        let g_real = live_support::build_standalone_guest(guest_type);
+        let g_port = live_support::build_standalone_guest(guest_type);
+        let g_hook = live_support::build_standalone_guest(guest_type);
+
+        crate::detour_toggles::with_disabled(
+            |m, _| m.contains("std_containers") || m.contains("ztguest"),
+            || unsafe { CREATE_NAME.vanilla()(g_real.0 as *const u32) },
+        );
+        crate::ztguest::virtuals::create_name(g_port.0);
+        unsafe { CREATE_NAME.hooked()(g_hook.0 as *const u32) };
+
+        let (n_real, n_port, n_hook) = (read_name(g_real), read_name(g_port), read_name(g_hook));
+        if numbered == 0 {
+            if n_real != n_port || n_real != n_hook || n_real.is_empty() {
+                failures.push(format!("numbered=0: real={n_real:?} port={n_port:?} hooked={n_hook:?}"));
+            }
+        } else {
+            let (tr, nr) = split_number(&n_real);
+            let (tp, np) = split_number(&n_port);
+            let (th, nh) = split_number(&n_hook);
+            if tr != tp || tr != th || nr.is_none() || np != nr.map(|x| x + 1) || nh != nr.map(|x| x + 2) {
+                failures.push(format!("numbered=1: real={n_real:?} port={n_port:?} hooked={n_hook:?}"));
+            }
+        }
+    }
+    save_to_memory(guest_type + 0x5b, orig_numbered);
+    finish_test(test_name, failures, failure_log)
+}

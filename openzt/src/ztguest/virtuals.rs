@@ -7,8 +7,14 @@
 //! - With no world manager nothing is drawn, where vanilla faults.
 //! - Vanilla builds a temporary `std::string` to compare the `Member` keys against; the bytes are compared directly.
 
-use openzt_detour::generated::ztguest::{DRAW, DRAW_AIINFO, FORCE_UIUPDATE, GET_HABITAT, GET_PATH_AWAY_FROM_TARGET, SET_RETURN_BUILDING_STRING, VF_RETURN0};
-use openzt_detour::generated::ztui_guestinfo::FORCE_UPDATE;
+use openzt_detour::generated::{
+    bfapp::LOAD_STRING,
+    bfentity::CREATE_NAME as BFENTITY_CREATE_NAME,
+    bfentitytype::GET_UNIT_COUNT,
+    bfinternat::GET_NUMBER_TEXT,
+    ztguest::{CREATE_NAME, DRAW, DRAW_AIINFO, FORCE_UIUPDATE, GET_HABITAT, GET_PATH_AWAY_FROM_TARGET, SET_RETURN_BUILDING_STRING, VF_RETURN0},
+    ztui_guestinfo::FORCE_UPDATE,
+};
 use openzt_detour_macro::detour_mod;
 use tracing::error;
 
@@ -21,7 +27,7 @@ use crate::{
     },
     globals::get_module_base,
     util::{get_from_memory, save_to_memory, virtual_method},
-    vanilla_string,
+    vanilla_string::{self, VanillaString},
     ztanimal::virtuals::AI_SHOW_STATS,
     ztbuilding::draw::lists_structures,
     ztgoalmaint::entity_casts_to,
@@ -50,6 +56,13 @@ const SHOW_GUESTS: u8 = 0x4;
 
 const VTABLE_GET_NON_PATH: u32 = 0x194;
 const STATS_FORMAT_RVA: u32 = 0x0025_24dc;
+const APP_RVA: u32 = 0x0023_8148;
+const GUEST_NAME_STRING_ID: u32 = 0x2523;
+const NO_NAME_TEXT_RVA: u32 = 0x0023_8084;
+const COUNT_SEPARATOR_RVA: u32 = 0x0023_9110;
+const TYPE_NUMBERED_NAMES: u32 = 0x5b;
+const VTABLE_TYPE_GET_CLASS: u32 = 0x14;
+const VTABLE_SET_NAME: u32 = 0x1c;
 
 fn module_address(rva: u32) -> u32 {
     get_module_base("zoo.exe") as u32 + rva
@@ -77,6 +90,37 @@ pub(crate) fn get_path_away_from_target(this: u32) -> bool {
 /// `ZTGuest::setReturnBuildingString(string)` (`0x596e27`).
 pub(crate) fn set_return_building_string(this: u32, string: u32) {
     vanilla_string::assign(this + RETURN_BUILDING_STRING, string);
+}
+
+fn c_string_bytes(address: u32) -> &'static [u8] {
+    unsafe { std::ffi::CStr::from_ptr(address as *const i8) }.to_bytes()
+}
+
+/// `ZTGuest::createName` (`0x004f70e4`): loads string `0x2523` ("Guest"), falling back to `BFEntity::createName` if
+/// empty; when the guest's type sets `useNumbersInName` (`+0x5b`), appends `" "` and the next unit count for the
+/// type's `getClass()` tag, then hands the resulting string to virtual `setName` (`+0x1c`).
+pub(crate) fn create_name(this: u32) {
+    let entity_type = word(this + ENTITY_TYPE);
+    let mut buffer = [0u8; 520];
+    unsafe { LOAD_STRING.hooked()(module_address(APP_RVA) as *const u32, GUEST_NAME_STRING_ID as *const u32, buffer.as_mut_ptr()) };
+    let length = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
+    let mut name = buffer[..length].to_vec();
+    if c_string_bytes(module_address(NO_NAME_TEXT_RVA)) == name {
+        unsafe { BFENTITY_CREATE_NAME.hooked()(this as *const u32) };
+        return;
+    }
+    if entity_type != 0 && get_from_memory::<u8>(entity_type + TYPE_NUMBERED_NAMES) != 0 {
+        let get_class: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { virtual_method(entity_type, VTABLE_TYPE_GET_CLASS) };
+        let class_tag = unsafe { get_class(entity_type) };
+        let count = unsafe { GET_UNIT_COUNT.hooked()(class_tag as *const std::ffi::c_void, true) };
+        name.extend(c_string_bytes(module_address(COUNT_SEPARATOR_RVA)));
+        let number = VanillaString::rvo_target();
+        unsafe { GET_NUMBER_TEXT.hooked()(number.as_ptr(), count as u32, 0) };
+        name.extend(number.bytes());
+    }
+    let name = VanillaString::from_bytes(&name);
+    let set_name: unsafe extern "thiscall" fn(u32, u32) = unsafe { virtual_method(this, VTABLE_SET_NAME) };
+    unsafe { set_name(this, name.as_ptr() as u32) };
 }
 
 /// Whether `building`'s config lists `structures` under `Member` and its type does not rule out hiding its guests.
@@ -182,6 +226,11 @@ mod detours {
     #[detour(DRAW_AIINFO)]
     unsafe extern "thiscall" fn draw_ai_info_detour(this: *const u32, canvas: *const u32, x: i32, y: i32, _zoom: i32) {
         unsafe { draw_ai_info(this as u32, canvas as u32, x, y) }
+    }
+
+    #[detour(CREATE_NAME)]
+    unsafe extern "thiscall" fn create_name_detour(this: *const u32) {
+        create_name(this as u32);
     }
 }
 

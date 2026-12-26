@@ -46,7 +46,7 @@ mod destinations;
 pub(crate) mod draw;
 mod events;
 mod lifecycle;
-mod movement;
+pub(crate) mod movement;
 mod queries;
 mod tick;
 

@@ -1044,3 +1044,113 @@ pub(crate) fn run_bfmove_trap_test(failure_log: &mut Option<std::fs::File>) -> b
     bfunit_live_support::destroy_standalone_unit(unit);
     finish_test(test_name, failures, failure_log)
 }
+
+/// `BFMOVE_FACTORY_AND_DTORS_LIVE`: compares `BFMoveFactory::create` (`0x00412eec`), `BFMove::~BFMove` (`0x004277aa`,
+/// across all four move vtables), and `BFMoveFactory::~BFMoveFactory` (`0x0050293f`) between `.vanilla()`, the Rust
+/// port, and `.hooked()`.
+pub(crate) fn run_bfmove_factory_and_dtors_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use openzt_detour::generated::{
+        bfmove::DESTRUCTOR_1 as BFMOVE_DESTRUCTOR_1,
+        bfmovefactory::{CREATE as BFMOVEFACTORY_CREATE, DESTRUCTOR_1 as BFMOVEFACTORY_DESTRUCTOR_1},
+        standalone::OPERATOR_NEW,
+    };
+    let test_name = "BFMOVE_FACTORY_AND_DTORS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let base = get_module_base("zoo.exe") as u32;
+    let fake_unit: u32 = 0x1234_5670;
+    let mut factory_buf = [base + 0x0023_22a4];
+    let factory_ptr = factory_buf.as_mut_ptr() as *const u32;
+
+    // 1. BFMoveFactory::create for kinds -1, 0, 1 (free), 2 (path), 3 (3D), 4
+    for kind in [-1i32, 0, 1, 2, 3, 4] {
+        let word_count = if kind == 3 { 13usize } else { 3usize };
+        let snapshot = |ptr: u32| -> Option<Vec<u32>> {
+            if ptr == 0 {
+                return None;
+            }
+            let mut words: Vec<u32> = (0..word_count).map(|i| get_from_memory::<u32>(ptr + i as u32 * 4)).collect();
+            if kind == 3 {
+                // +0xc (BFMove padding) and +0x31..+0x33 (padding after new_step) are uninitialised in vanilla.
+                words[3] = 0;
+                words[12] &= 0xff;
+            }
+            Some(words)
+        };
+        let real_ptr = with_vanilla_movement(|| unsafe { BFMOVEFACTORY_CREATE.vanilla()(factory_ptr, fake_unit as *const u32, kind) as u32 });
+        let port_ptr = unsafe { crate::bfunit::movement::bf_move_factory_create(factory_ptr as u32, fake_unit, kind) };
+        let hooked_ptr = unsafe { BFMOVEFACTORY_CREATE.hooked()(factory_ptr, fake_unit as *const u32, kind) as u32 };
+        let (real_snap, port_snap, hooked_snap) = (snapshot(real_ptr), snapshot(port_ptr), snapshot(hooked_ptr));
+        compare(&mut failures, &format!("create({kind}) real vs port"), real_snap.clone(), port_snap);
+        compare(&mut failures, &format!("create({kind}) real vs hooked"), real_snap, hooked_snap);
+
+        // Delete created objects with flags=1 through vtable slot 0 (real via .vanilla(), others via .hooked()).
+        if real_ptr != 0 {
+            with_vanilla_movement(|| unsafe {
+                let dtor: unsafe extern "thiscall" fn(u32, u32) -> u32 = virtual_method(real_ptr, 0);
+                let ret = dtor(real_ptr, 1);
+                compare(&mut failures, &format!("create({kind}) real delete ret"), real_ptr, ret);
+            });
+        }
+        if port_ptr != 0 {
+            let ret = unsafe { BFMOVE_DESTRUCTOR_1.hooked()(port_ptr as *const u32, 1) as u32 };
+            compare(&mut failures, &format!("create({kind}) port delete ret"), port_ptr, ret);
+        }
+        if hooked_ptr != 0 {
+            let ret = unsafe {
+                let dtor: unsafe extern "thiscall" fn(u32, u32) -> u32 = virtual_method(hooked_ptr, 0);
+                dtor(hooked_ptr, 1)
+            };
+            compare(&mut failures, &format!("create({kind}) hooked delete ret"), hooked_ptr, ret);
+        }
+    }
+
+    // 2. BFMove::~BFMove (flags=0) across all 4 vtables that share 0x004277aa
+    for (name, vt_rva) in [
+        ("BFMove", 0x0023_2184u32),
+        ("BFFreeMove", 0x0023_2144),
+        ("BFPathMove", 0x0023_2164),
+        ("BF3DPathMove", 0x0023_0d08),
+    ] {
+        let a = [base + vt_rva, fake_unit, 0, 0];
+        let mut b = a;
+        let c = a;
+        let ret_a = with_vanilla_movement(|| unsafe { BFMOVE_DESTRUCTOR_1.vanilla()(a.as_ptr(), 0) as u32 });
+        let ret_b = unsafe { crate::bfunit::movement::destroy_bf_move(b.as_mut_ptr() as u32, 0) };
+        let ret_c = unsafe {
+            let dtor: unsafe extern "thiscall" fn(u32, u32) -> u32 = virtual_method(c.as_ptr() as u32, 0);
+            dtor(c.as_ptr() as u32, 0)
+        };
+        compare(&mut failures, &format!("~{name}(0) ret real"), a.as_ptr() as u32, ret_a);
+        compare(&mut failures, &format!("~{name}(0) ret port"), b.as_ptr() as u32, ret_b);
+        compare(&mut failures, &format!("~{name}(0) ret hooked"), c.as_ptr() as u32, ret_c);
+        compare(&mut failures, &format!("~{name}(0) words real vs port"), a, b);
+        compare(&mut failures, &format!("~{name}(0) words real vs hooked"), a, c);
+    }
+
+    // 3. BFMoveFactory::~BFMoveFactory (flags=0 and flags=1)
+    let fa = [0xDEAD_BEEFu32];
+    let mut fb = fa;
+    let fc = fa;
+    let ra = with_vanilla_movement(|| unsafe { BFMOVEFACTORY_DESTRUCTOR_1.vanilla()(fa.as_ptr(), 0) as u32 });
+    let rb = unsafe { crate::bfunit::movement::destroy_bf_move_factory(fb.as_mut_ptr() as u32, 0) };
+    let rc = unsafe { BFMOVEFACTORY_DESTRUCTOR_1.hooked()(fc.as_ptr(), 0) as u32 };
+    compare(&mut failures, "~BFMoveFactory(0) ret real", fa.as_ptr() as u32, ra);
+    compare(&mut failures, "~BFMoveFactory(0) ret port", fb.as_ptr() as u32, rb);
+    compare(&mut failures, "~BFMoveFactory(0) ret hooked", fc.as_ptr() as u32, rc);
+    compare(&mut failures, "~BFMoveFactory(0) words real vs port", fa, fb);
+    compare(&mut failures, "~BFMoveFactory(0) words real vs hooked", fa, fc);
+
+    let heap_a = unsafe { OPERATOR_NEW.original()(4) } as u32;
+    let heap_b = unsafe { OPERATOR_NEW.original()(4) } as u32;
+    save_to_memory(heap_a, base + 0x0023_22a4);
+    save_to_memory(heap_b, base + 0x0023_22a4);
+    let hra = with_vanilla_movement(|| unsafe { BFMOVEFACTORY_DESTRUCTOR_1.vanilla()(heap_a as *const u32, 1) as u32 });
+    let hrb = unsafe {
+        let dtor: unsafe extern "thiscall" fn(u32, u8) -> u32 = virtual_method(heap_b, 0);
+        dtor(heap_b, 1)
+    };
+    compare(&mut failures, "~BFMoveFactory(1) ret real", heap_a, hra);
+    compare(&mut failures, "~BFMoveFactory(1) ret hooked", heap_b, hrb);
+
+    finish_test(test_name, failures, failure_log)
+}

@@ -156,7 +156,7 @@ mod walk;
 pub(crate) mod target_list;
 mod wrappers;
 mod ai_params;
-mod detours;
+pub(crate) mod detours;
 
 pub use leaf::*;
 pub use handlers::*;

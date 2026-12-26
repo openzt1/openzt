@@ -35,9 +35,11 @@ use openzt_detour::generated::{
     bfentity::{SET_DIRECTION as BFENTITY_SET_DIRECTION, SET_WORLD_POS as BFENTITY_SET_WORLD_POS},
     bffreemove::{DO_PROGRESS as FREE_DO_PROGRESS, VF_RETURN1 as MOVE_LOAD_NOTHING},
     bfmap::VALIDATE as BFMAP_VALIDATE,
-    bfmove::UPDATE as BFMOVE_UPDATE,
+    bfmove::{DESTRUCTOR_1 as BFMOVE_DESTRUCTOR_1, UPDATE as BFMOVE_UPDATE},
+    bfmovefactory::{CREATE as BFMOVEFACTORY_CREATE, DESTRUCTOR_1 as BFMOVEFACTORY_DESTRUCTOR_1},
     bfmovemod::{LOAD as MOVE_MOD_LOAD, SAVE as MOVE_MOD_SAVE, UPDATE as MOVE_MOD_UPDATE},
     bfpathmove::DO_PROGRESS as PATH_DO_PROGRESS,
+    standalone::{OPERATOR_DELETE, OPERATOR_NEW},
 };
 use openzt_detour_macro::detour_mod;
 use tracing::error;
@@ -49,9 +51,19 @@ use super::{
 use crate::bfmap::{self, occupancy};
 use crate::{
     bfscriptmgr::{read_file_bytes, write_file_bytes},
+    globals::get_module_base,
     util::{ftol_low32_f64, get_from_memory, save_to_memory, virtual_method},
     ztaimgr::{TargetList, VanillaPool},
 };
+
+/// Vtable RVAs (`zoo.exe` base `0x00400000`) for `BFMove`, its three concrete subclasses, and `BFMoveFactory`.
+const BFMOVE_VTABLE_RVA: u32 = 0x0023_2184;
+const BFFREEMOVE_VTABLE_RVA: u32 = 0x0023_2144;
+const BFPATHMOVE_VTABLE_RVA: u32 = 0x0023_2164;
+const BF3DPATHMOVE_VTABLE_RVA: u32 = 0x0023_0d08;
+const BFMOVEFACTORY_VTABLE_RVA: u32 = 0x0023_22a4;
+/// Vanilla allocation size for `BFFreeMove` and `BFPathMove`.
+const SIMPLE_MOVE_SIZE: u32 = 0x10;
 
 /// The start of every move object.
 #[repr(C)]
@@ -865,6 +877,33 @@ mod detours {
         BFMove(this as u32).path_3d_load(file as u32, version)
     }
 
+    #[detour(BFMOVE_DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn move_destructor_1(this: *const u32, flags: u32) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if VANILLA_MOVEMENT.load(Ordering::Relaxed) {
+            return unsafe { BFMOVE_DESTRUCTOR_1_DETOUR.call(this, flags) };
+        }
+        unsafe { destroy_bf_move(this as u32, flags) as *const u32 }
+    }
+
+    #[detour(BFMOVEFACTORY_CREATE)]
+    unsafe extern "thiscall" fn move_factory_create(this: *const u32, unit: *const u32, kind: i32) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if VANILLA_MOVEMENT.load(Ordering::Relaxed) {
+            return unsafe { BFMOVEFACTORY_CREATE_DETOUR.call(this, unit, kind) };
+        }
+        unsafe { bf_move_factory_create(this as u32, unit as u32, kind) as *const u32 }
+    }
+
+    #[detour(BFMOVEFACTORY_DESTRUCTOR_1)]
+    unsafe extern "thiscall" fn move_factory_destructor_1(this: *const u32, flags: u8) -> *const u32 {
+        #[cfg(feature = "reimplementation-tests")]
+        if VANILLA_MOVEMENT.load(Ordering::Relaxed) {
+            return unsafe { BFMOVEFACTORY_DESTRUCTOR_1_DETOUR.call(this, flags) };
+        }
+        unsafe { destroy_bf_move_factory(this as u32, flags) as *const u32 }
+    }
+
     /// Real vanilla bodies for the live battery's "real" pole, valid in every profile. They take vanilla move objects.
     #[cfg(feature = "reimplementation-tests")]
     pub(crate) mod test_real {
@@ -910,6 +949,62 @@ mod detours {
             with_vanilla_movement(|| unsafe { PATH_3D_LOAD.vanilla()(this as *const u32, file as *const u32, version) })
         }
     }
+}
+
+/// `BFMove::~BFMove` (`0x004277aa`, deleting destructor shared by `BFMove`, `BFFreeMove`, `BFPathMove`, and `BF3DPathMove`).
+pub(crate) unsafe fn destroy_bf_move(this: u32, flags: u32) -> u32 {
+    let base = get_module_base("zoo.exe") as u32;
+    save_to_memory::<u32>(this, base + BFMOVE_VTABLE_RVA);
+    if (flags & 1) != 0 {
+        unsafe { OPERATOR_DELETE.original()(this) };
+    }
+    this
+}
+
+/// `BFMoveFactory::create` (`0x00412eec`): allocates a vanilla `BFFreeMove` (1), `BFPathMove` (2), or `BF3DPathMove` (3)
+/// through `operator_new`, or returns `0` for any other kind or on allocation failure.
+pub(crate) unsafe fn bf_move_factory_create(_this: u32, unit: u32, kind: i32) -> u32 {
+    let base = get_module_base("zoo.exe") as u32;
+    match kind {
+        1 | 2 => {
+            let ptr = unsafe { OPERATOR_NEW.original()(SIMPLE_MOVE_SIZE) } as u32;
+            if ptr == 0 {
+                return 0;
+            }
+            let vtable_rva = if kind == 1 { BFFREEMOVE_VTABLE_RVA } else { BFPATHMOVE_VTABLE_RVA };
+            save_to_memory::<u32>(ptr, base + vtable_rva);
+            save_to_memory::<u32>(ptr + move_offsets::OWNER, unit);
+            save_to_memory::<u32>(ptr + move_offsets::MAP, map() as u32);
+            ptr
+        }
+        3 => {
+            let ptr = unsafe { OPERATOR_NEW.original()(move_offsets::SIZE) } as u32;
+            if ptr == 0 {
+                return 0;
+            }
+            save_to_memory::<u32>(ptr, base + BF3DPATHMOVE_VTABLE_RVA);
+            save_to_memory::<u32>(ptr + move_offsets::OWNER, unit);
+            save_to_memory::<u32>(ptr + move_offsets::MAP, map() as u32);
+            let zero_pos = no_position();
+            save_to_memory::<[i32; 3]>(ptr + move_offsets::START, zero_pos);
+            save_to_memory::<[i32; 3]>(ptr + move_offsets::DELTA, zero_pos);
+            save_to_memory::<i32>(ptr + move_offsets::LENGTH, 0);
+            save_to_memory::<i32>(ptr + move_offsets::COVERED, 0);
+            save_to_memory::<u8>(ptr + move_offsets::NEW_STEP, 1);
+            ptr
+        }
+        _ => 0,
+    }
+}
+
+/// `BFMoveFactory::~BFMoveFactory` (`0x0050293f`, deleting destructor for `BFMoveFactory` vtable `0x6322a4`).
+pub(crate) unsafe fn destroy_bf_move_factory(this: u32, flags: u8) -> u32 {
+    let base = get_module_base("zoo.exe") as u32;
+    save_to_memory::<u32>(this, base + BFMOVEFACTORY_VTABLE_RVA);
+    if (flags & 1) != 0 {
+        unsafe { OPERATOR_DELETE.original()(this) };
+    }
+    this
 }
 
 pub(super) fn init() {
