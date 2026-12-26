@@ -264,11 +264,17 @@ pub(crate) fn with_detours_off<R>(detours: &[(&str, &str)], body: impl FnOnce() 
 }
 
 /// Runs `body` with every port switched off except those of modules whose path contains one of `keep`, so a vanilla pole
-/// reaches vanilla in every callee, vtable calls included. The harness's own recorders stay on.
+/// reaches vanilla in every callee, vtable calls included. The harness's own recorders stay on, and `ztscenario::keys`
+/// stays on while `scenario_key_recorder` has a capture window open so vanilla cannot write the real `zoo.ini`.
 pub(crate) fn with_all_ports_off<R>(keep: &[&str], body: impl FnOnce() -> R) -> R {
     assert_modules_registered(keep);
+    let keep_scenario_keys = super::scenario_key_recorder::is_capturing();
     crate::detour_toggles::with_disabled(
-        |path, _| !path.contains("reimplementation_tests") && !keep.iter().any(|module| path.contains(module)),
+        |path, _| {
+            !path.contains("reimplementation_tests")
+                && !(keep_scenario_keys && path.contains("ztscenario::keys"))
+                && !keep.iter().any(|module| path.contains(module))
+        },
         body,
     )
 }

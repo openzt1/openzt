@@ -1519,7 +1519,6 @@ pub(crate) fn run_zoostatus_get_old_date_live_test(failure_log: &mut Option<std:
 pub(crate) fn run_zoostatus_finance_checks_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use openzt_detour::generated::{standalone::TIME, zoostatus::FINANCE_CHECKS};
     use crate::{
-        detour_toggles,
         globals::{get_module_base, globals},
         reimplementation_tests::{
             fake_object::{class, FakeObject},
@@ -1543,6 +1542,7 @@ pub(crate) fn run_zoostatus_finance_checks_live_test(failure_log: &mut Option<st
     let hab_mgr_ptr = globals().zthabitatmgr_ptr() as u32;
 
     // Pick real entity types for each staff class + a non-staff class from the live zoo.
+    let mut failures = Vec::new();
     let snap = type_snapshot::capture();
     let find_type = |cls: &str| snap.types.iter().find(|r| r.class == cls).map(|r| r.address);
     let keeper_type = find_type("ZTKeeperType");
@@ -1550,6 +1550,17 @@ pub(crate) fn run_zoostatus_finance_checks_live_test(failure_log: &mut Option<st
     let maint_type = find_type("ZTMaintType");
     let heli_type = find_type("ZTHelicopterType");
     let guest_type = find_type("ZTGuestType");
+    for (cls, found) in [
+        ("ZTKeeperType", keeper_type),
+        ("ZTGuideType", guide_type),
+        ("ZTMaintType", maint_type),
+        ("ZTHelicopterType", heli_type),
+        ("ZTGuestType", guest_type),
+    ] {
+        if found.is_none() {
+            failures.push(format!("missing {cls} in live zoo"));
+        }
+    }
 
     let mut vtable = [0u32; STAFF_WAGE_SLOT + 1];
     vtable[STAFF_WAGE_SLOT] = fake_wage as *const () as u32;
@@ -1576,7 +1587,7 @@ pub(crate) fn run_zoostatus_finance_checks_live_test(failure_log: &mut Option<st
     entity_ptrs.push(0); // null slot
 
     // Snapshot live state we temporarily swap or mutate.
-    let saved_cash: u32 = get_from_memory(game_mgr_ptr + 0x8);
+    let saved_cash: u32 = get_from_memory(game_mgr_ptr + 0xc);
     let saved_status: Vec<u8> = (0..std::mem::size_of::<ZooStatus>() as u32)
         .map(|o| get_from_memory::<u8>(live_status_ptr + o))
         .collect();
@@ -1584,6 +1595,60 @@ pub(crate) fn run_zoostatus_finance_checks_live_test(failure_log: &mut Option<st
     let saved_pending_hab: u32 = get_from_memory(hab_mgr_ptr + 0x18);
     let saved_habitats: [u32; 2] = get_from_memory(hab_mgr_ptr + 0x1c);
     let saved_seed: u32 = get_from_memory(base + RAND_SEED_RVA);
+
+    // Snapshot live shows' monthly/engagement state (both ZTShowInfo fields and pending-script nodes)
+    // so each pole starts identically and live shows are not left rolled into a new month 9 times.
+    let live_shows: Vec<u32> = crate::ztshowmgr::ZTShowMgr::registered_show_values()
+        .into_iter()
+        .filter(|&s| s != 0)
+        .collect();
+    let saved_shows: Vec<(u32, [u32; 8], Vec<(u32, [u32; 4])>)> = live_shows
+        .iter()
+        .map(|&show| {
+            let fields = [
+                get_from_memory(show + 0x7c),
+                get_from_memory(show + 0x80),
+                get_from_memory(show + 0x84),
+                get_from_memory(show + 0x88),
+                get_from_memory(show + 0x8c),
+                get_from_memory(show + 0x90),
+                get_from_memory(show + 0x94),
+                get_from_memory(show + 0x98),
+            ];
+            let tree_head: u32 = get_from_memory(show + 0x44);
+            let nodes = if tree_head != 0 {
+                crate::vanilla_rbtree::walk_nodes(tree_head)
+                    .map(|node| {
+                        (
+                            node,
+                            [
+                                get_from_memory(node + 0x28),
+                                get_from_memory(node + 0x2c),
+                                get_from_memory(node + 0x34),
+                                get_from_memory(node + 0x38),
+                            ],
+                        )
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (show, fields, nodes)
+        })
+        .collect();
+    let restore_shows = || {
+        for (show, fields, nodes) in &saved_shows {
+            for (i, &w) in fields.iter().enumerate() {
+                save_to_memory(show + 0x7c + (i as u32) * 4, w);
+            }
+            for &(node, nw) in nodes {
+                save_to_memory(node + 0x28, nw[0]);
+                save_to_memory(node + 0x2c, nw[1]);
+                save_to_memory(node + 0x34, nw[2]);
+                save_to_memory(node + 0x38, nw[3]);
+            }
+        }
+    };
 
     // Swap in our controlled staff vector, empty exhibit_array (+0x1c), and a fake pending_habitat (+0x18)
     // (vanilla ZTHabitatMgr::enterNewMonth dereferences pending_habitat_ptr unconditionally without a null check).
@@ -1629,7 +1694,6 @@ pub(crate) fn run_zoostatus_finance_checks_live_test(failure_log: &mut Option<st
         ("year_wrap_19_to_0", 12, 19, 0.0, 50, 10, 10000, 10000),
     ];
 
-    let mut failures = Vec::new();
     for &(label, month, year, members, rating, join_factor, gift_low, gift_high) in &cases {
         let mut results: Option<[(u32, Vec<u8>, u32); 3]> = None;
         for _attempt in 0..5 {
@@ -1637,7 +1701,8 @@ pub(crate) fn run_zoostatus_finance_checks_live_test(failure_log: &mut Option<st
             let mut pole_out: Vec<(u32, Vec<u8>, u32)> = Vec::with_capacity(3);
             for pole in 0..3u8 {
                 restore_buildings();
-                save_to_memory(game_mgr_ptr + 0x8, 50000.0f32.to_bits());
+                restore_shows();
+                save_to_memory(game_mgr_ptr + 0xc, 50000.0f32.to_bits());
                 for (i, &byte_val) in saved_status.iter().enumerate() {
                     save_to_memory(live_status_ptr + i as u32, byte_val);
                 }
@@ -1652,22 +1717,15 @@ pub(crate) fn run_zoostatus_finance_checks_live_test(failure_log: &mut Option<st
                 save_to_memory(live_status_ptr + 0x1128, members.to_bits());
 
                 match pole {
-                    0 => detour_toggles::with_disabled(
-                        |module, _| {
-                            module.contains("zoostatus")
-                                || module.contains("ztgame")
-                                || module.contains("zthabitat")
-                                || module.contains("ztbuilding")
-                                || module.contains("std_containers")
-                                || module.contains("std_vectors")
-                        },
+                    0 => crate::reimplementation_tests::harness::with_ports_off(
+                        &["zoostatus", "ztgame", "zthabitat", "ztbuilding", "ztshow", "std_containers", "std_vectors"],
                         || unsafe { FINANCE_CHECKS.vanilla()(live_status_ptr as *const u32) },
                     ),
                     1 => unsafe { crate::util::ref_from_memory::<ZooStatus>(live_status_ptr as *const u32) }.finance_checks(),
                     _ => unsafe { FINANCE_CHECKS.hooked()(live_status_ptr as *const u32) },
                 }
 
-                let cash_after: u32 = get_from_memory(game_mgr_ptr + 0x8);
+                let cash_after: u32 = get_from_memory(game_mgr_ptr + 0xc);
                 let status_after: Vec<u8> = (0..std::mem::size_of::<ZooStatus>() as u32)
                     .map(|o| get_from_memory::<u8>(live_status_ptr + o))
                     .collect();
@@ -1712,10 +1770,11 @@ pub(crate) fn run_zoostatus_finance_checks_live_test(failure_log: &mut Option<st
 
     // Restore all live state.
     restore_buildings();
+    restore_shows();
     save_to_memory(world_ptr + 0x80, saved_entities);
     save_to_memory(hab_mgr_ptr + 0x18, saved_pending_hab);
     save_to_memory(hab_mgr_ptr + 0x1c, saved_habitats);
-    save_to_memory(game_mgr_ptr + 0x8, saved_cash);
+    save_to_memory(game_mgr_ptr + 0xc, saved_cash);
     for (i, &byte_val) in saved_status.iter().enumerate() {
         save_to_memory(live_status_ptr + i as u32, byte_val);
     }

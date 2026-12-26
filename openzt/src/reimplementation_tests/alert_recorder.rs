@@ -25,6 +25,8 @@ pub enum AlertCall {
     SetText { message: u32, flag: u32 },
     /// A follow-up panel's slot `+0x4c` (`UIElement::show`), with the element id returned by `getElement`.
     Show(i32),
+    /// The edit element's slot `+0xcc` (`UIEditableText::getText`), recording whether the out string started empty.
+    GetEditText { was_empty: bool },
 }
 
 thread_local! {
@@ -34,6 +36,7 @@ thread_local! {
     static CONFIRM_ANSWER: Cell<u32> = const { Cell::new(0) };
     static NULL_FROM_CALL: Cell<u32> = const { Cell::new(u32::MAX) };
     static ID_MODE: RefCell<Option<IdMode>> = const { RefCell::new(None) };
+    static EDIT_TEXT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Answers by element id instead of by call order: `icon` and `label` get the fake elements, `show_ids` get fake elements
@@ -67,6 +70,11 @@ pub fn set_confirm_answer(answer: u32) {
     CONFIRM_ANSWER.with(|a| a.set(answer));
 }
 
+/// What the edit element's slot `+0xcc` writes into the caller's empty `std::string`.
+pub fn set_edit_text(text: &[u8]) {
+    EDIT_TEXT.with(|t| *t.borrow_mut() = text.to_vec());
+}
+
 /// From the `call`th `getElement` on, answer null instead of a fake element (`u32::MAX`, the default, never does).
 pub fn set_null_elements_from(call: u32) {
     NULL_FROM_CALL.with(|c| c.set(call));
@@ -80,9 +88,26 @@ fn record(call: AlertCall) {
     RECORDED.with(|r| r.borrow_mut().push(call));
 }
 
-extern "thiscall" fn fake_caption(_this: u32, begin: u32, end: u32, _capacity: u32, flag: u32) {
+extern "thiscall" fn fake_caption(_this: u32, begin: u32, end: u32, capacity: u32, flag: u32) {
     let text = String::from_utf8_lossy(&(begin..end).map(get_from_memory::<u8>).collect::<Vec<u8>>()).into_owned();
     record(AlertCall::Caption { text, flag });
+    if begin != 0 {
+        crate::vanilla_pool::free(begin, capacity.wrapping_sub(begin));
+    }
+}
+
+extern "thiscall" fn fake_get_text(_this: u32, out_str: u32) {
+    let begin: u32 = get_from_memory(out_str);
+    let end: u32 = get_from_memory(out_str + 4);
+    record(AlertCall::GetEditText { was_empty: begin == end });
+    EDIT_TEXT.with(|t| {
+        let bytes = t.borrow();
+        if !bytes.is_empty() {
+            let first = bytes.as_ptr() as u32;
+            let last = first.wrapping_add(bytes.len() as u32);
+            crate::vanilla_string::assign_range(out_str, first, last);
+        }
+    });
 }
 
 extern "thiscall" fn fake_set_text(_this: u32, message: u32, flag: u32) {
@@ -96,6 +121,7 @@ extern "thiscall" fn fake_show(this: u32) {
 pub fn begin_capture() {
     let vtable: &'static mut [u32; 64] = Box::leak(Box::new([0u32; 64]));
     vtable[0xc4 / 4] = fake_caption as *const () as usize as u32;
+    vtable[0xcc / 4] = fake_get_text as *const () as usize as u32;
     let icon_vtable: &'static mut [u32; 64] = Box::leak(Box::new([0u32; 64]));
     icon_vtable[0xc8 / 4] = fake_set_text as *const () as usize as u32;
     unsafe {
@@ -109,6 +135,7 @@ pub fn begin_capture() {
     CONFIRM_ANSWER.with(|a| a.set(0));
     NULL_FROM_CALL.with(|c| c.set(u32::MAX));
     ID_MODE.with(|m| *m.borrow_mut() = None);
+    EDIT_TEXT.with(|t| t.borrow_mut().clear());
     RECORDED.with(|r| r.borrow_mut().clear());
     ELEMENT_CALLS.with(|c| c.set(0));
     ACTIVE.with(|a| a.set(true));

@@ -25,6 +25,12 @@ pub fn end_capture() -> Vec<String> {
     RECORDED.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
+/// Returns `true` while a capture window is open (`ztscenario::keys` must stay enabled so vanilla calls cannot write
+/// the real `zoo.ini`).
+pub(crate) fn is_capturing() -> bool {
+    ACTIVE.with(|a| a.get())
+}
+
 /// Called by [`crate::ztscenario::keys::s_get_key`]: when a capture window is open, records the read and returns the
 /// configured value instead of touching `zoo.ini`.
 pub(crate) fn intercept_get_key(key: u32) -> Option<i32> {

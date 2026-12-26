@@ -115,7 +115,8 @@ pub(crate) fn construct_pair(pair: u32, first: u32, second: u32) -> u32 {
 
 /// `list<ZTBuildingUpgrade>::insert(result, position, value)` (`0x005902e7`): allocates a 40-byte node from vanilla's
 /// pool freelist, copy-constructs the `ZTBuildingUpgrade` payload (name string + four words) into `node + 8`, links
-/// `node` before `position`, writes `node` to `*result`, and returns `node`.
+/// `node` before `position`, writes `node` to `*result`, and returns `node`. Note: vanilla returns the output pointer
+/// `result` in `EAX` (its one caller ignores it; `generated.rs` models the detour as returning `void`).
 pub(crate) fn upgrade_insert(result: u32, position: u32, value: u32) -> u32 {
     let node = vanilla_pool::allocate_small(UPGRADE_NODE_SIZE);
     let payload = node + 8;
@@ -138,7 +139,9 @@ pub(crate) fn upgrade_insert(result: u32, position: u32, value: u32) -> u32 {
 }
 
 /// `list<ZTBuildingUpgrade>::erase(result, node)` (`0x00594f83`): unlinks `node`, releases its name string buffer,
-/// returns `node` to the 40-byte freelist, writes the successor to `*result`, and returns the successor.
+/// returns `node` to the 40-byte freelist, writes the successor to `*result`, and returns the successor. Note: vanilla
+/// returns the output pointer `result` in `EAX` (its one caller ignores it; `generated.rs` models the detour as
+/// returning `void`).
 pub(crate) fn upgrade_erase(result: u32, node: u32) -> u32 {
     let next: u32 = get_from_memory(node);
     let previous: u32 = get_from_memory(node + 4);

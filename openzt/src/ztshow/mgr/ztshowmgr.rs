@@ -301,7 +301,7 @@ impl ZTShowMgr {
         }
     }
 
-    fn registered_show_values() -> Vec<u32> {
+    pub(crate) fn registered_show_values() -> Vec<u32> {
         lock_show_store().registered_shows.values().copied().collect()
     }
 }

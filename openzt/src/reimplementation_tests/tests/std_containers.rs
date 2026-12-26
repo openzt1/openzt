@@ -734,6 +734,11 @@ pub(crate) fn run_std_containers_upgrade_list_live_test(failure_log: &mut Option
 
     let test_name = "STD_CONTAINERS_UPGRADE_LIST_LIVE";
     let mut failures = Vec::new();
+    let pool_sizes = [8u32, UPGRADE_NODE_SIZE];
+    for &sz in &pool_sizes {
+        prime(sz);
+    }
+    let allocators: Vec<Allocator> = pool_sizes.iter().map(|&sz| Allocator::capture(sz)).collect();
 
     let dump_upgrades = |slot: u32| -> Vec<(Vec<u8>, i32, i32, i32, i32)> {
         let sentinel: u32 = get_from_memory(slot);
@@ -753,6 +758,7 @@ pub(crate) fn run_std_containers_upgrade_list_live_test(failure_log: &mut Option
     };
 
     let run_pole = |pole: Pole| {
+        allocators.iter().for_each(Allocator::restore);
         let mut slot = 0u32;
         let slot_ptr = &mut slot as *mut u32 as u32;
         vanilla_list::construct(slot_ptr, UPGRADE_NODE_SIZE);
@@ -809,6 +815,7 @@ pub(crate) fn run_std_containers_upgrade_list_live_test(failure_log: &mut Option
         }
         let next_matched = out_next as u32 == expected_next;
         let after_erase = dump_upgrades(slot_ptr);
+        let freelists_before_dtor: Vec<Vec<u32>> = pool_sizes.iter().map(|&sz| Allocator::dump(sz)).collect();
 
         match pole {
             Pole::Vanilla => with_ports_off(&["std_containers"], || unsafe {
@@ -819,12 +826,16 @@ pub(crate) fn run_std_containers_upgrade_list_live_test(failure_log: &mut Option
                 DESTRUCTOR_0X5B0E55.hooked()(slot_ptr as *const u32);
             },
         }
-        (after_inserts, next_matched, after_erase)
+        let slot_after_dtor: u32 = get_from_memory(slot_ptr);
+        let freelists_after_dtor: Vec<Vec<u32>> = pool_sizes.iter().map(|&sz| Allocator::dump(sz)).collect();
+        let dtor_freed = freelists_after_dtor != freelists_before_dtor;
+        (after_inserts, next_matched, after_erase, slot_after_dtor, dtor_freed, freelists_after_dtor)
     };
 
     let vanilla = run_pole(Pole::Vanilla);
     let port = run_pole(Pole::Port);
     let hooked = run_pole(Pole::Hooked);
+    allocators.iter().for_each(Allocator::restore);
     if vanilla != port {
         failures.push(format!("port differs from vanilla: vanilla={vanilla:?} port={port:?}"));
     }
@@ -833,6 +844,9 @@ pub(crate) fn run_std_containers_upgrade_list_live_test(failure_log: &mut Option
     }
     if !vanilla.1 {
         failures.push("erase did not return the erased node's successor".to_string());
+    }
+    if !vanilla.4 {
+        failures.push("destructor did not return nodes to the freelists".to_string());
     }
 
     finish_test(test_name, failures, failure_log)

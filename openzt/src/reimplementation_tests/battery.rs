@@ -552,10 +552,12 @@ pub(super) mod detour_zoo_main {
         vec![
             // Wiring check first (see its own doc comment), then the per-habitat getter comparisons.
             RegisteredTest { name: "TYPE_SNAPSHOT_LIVE_ZOO", run: tests::type_snapshot::run_type_snapshot_live_zoo_test },
-            // These two place animals near the zoo entrance, which needs the free tiles of the zoo as loaded: later entries
-            // (the habitat tests, one of which empties a real habitat) leave no tile the trigger accepts.
+            // These place animals/scenery near the zoo entrance, which needs the free tiles of the zoo as loaded: later
+            // entries (the habitat tests, one of which empties a real habitat) leave no tile the placement accepts.
             RegisteredTest { name: "ZTSCENARIOTRIGGERS_ANIMAL_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_animal_test },
             RegisteredTest { name: "ZTSCENARIOTRIGGERS_REMOVE_REAL_VS_PORT", run: tests::ztscenariotriggers::run_ztscenariotriggers_remove_test },
+            RegisteredTest { name: "ZTCHEAT_STAGE14_LIVE", run: tests::ztcheat::run_ztcheat_stage14_live_test },
+            RegisteredTest { name: "ZTCHEAT_RENAME_ENTITY_LIVE", run: tests::ztcheat::run_ztcheat_rename_entity_live_test },
             RegisteredTest { name: "BFENTITY_GEOMETRY_LIVE", run: tests::bfentity_geometry::run_bfentity_geometry_live_test },
             RegisteredTest { name: "BFENTITYTYPE_LEAVES_LIVE", run: tests::bfentitytype_leaves::run_bfentitytype_leaves_live_test },
             RegisteredTest { name: "BFUNITTYPE_SMALL_BODIES_LIVE", run: tests::bfunittype::run_bfunittype_small_bodies_live_test },
@@ -684,9 +686,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTCHEAT_TYPE_SETTERS_LIVE", run: tests::ztcheat::run_ztcheat_type_setters_live_test },
             RegisteredTest { name: "ZTCHEAT_ENTITY_WALKS_LIVE", run: tests::ztcheat::run_ztcheat_entity_walks_live_test },
             RegisteredTest { name: "ZTCHEAT_CHEATS_LIVE", run: tests::ztcheat::run_ztcheat_cheats_live_test },
-            RegisteredTest { name: "ZTCHEAT_STAGE14_LIVE", run: tests::ztcheat::run_ztcheat_stage14_live_test },
             RegisteredTest { name: "ZTCHEAT_ASSIGN_IF_POSITIVE_LIVE", run: tests::ztcheat::run_ztcheat_assign_if_positive_live_test },
-            RegisteredTest { name: "ZTCHEAT_RENAME_ENTITY_LIVE", run: tests::ztcheat::run_ztcheat_rename_entity_live_test },
             RegisteredTest { name: "ZTSHOWINFO_COPY_CONSTRUCTOR_LIVE", run: tests::constructors_loaders::run_ztshowinfo_copy_constructor_live_test },
             RegisteredTest { name: "ENTITY_CONSTRUCTORS_LIVE", run: tests::constructors_loaders::run_entity_constructors_live_test },
             RegisteredTest { name: "BFENTITYTYPE_CHECK_TYPE_LIVE", run: tests::constructors_loaders::run_bfentitytype_check_type_live_test },

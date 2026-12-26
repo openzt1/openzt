@@ -922,16 +922,95 @@ pub(crate) fn run_ztcheat_detours_enabled_test(failure_log: &mut Option<std::fs:
     finish_test("ZTCHEAT_DETOURS_ENABLED", disabled.collect(), failure_log)
 }
 
+fn find_free_in_zoo_tiles(needed: usize) -> Vec<u32> {
+    let world = type_setters::world();
+    let map_x: i32 = get_from_memory(world + 0x34);
+    let map_y: i32 = get_from_memory(world + 0x38);
+    let tiles: u32 = get_from_memory(world + 0x40);
+    let mut found = Vec::new();
+    for y in 2..(map_y - 2) {
+        for x in 2..(map_x - 2) {
+            let tile = tiles + (map_x * y + x) as u32 * 0x8c;
+            if !crate::bftile::is_in_zoo(tile, true) {
+                continue;
+            }
+            let habitat = globals().zthabitatmgr().get_habitat_ptr(x, y);
+            if habitat == 0 || byte(habitat + 0x2c) == 0 {
+                continue;
+            }
+            let entity_count = crate::vanilla_list::nodes(word(tile)).count();
+            if entity_count == 0 && byte(tile + 0x83) & 3 == 0 {
+                found.push(tile);
+                if found.len() >= needed {
+                    return found;
+                }
+            }
+        }
+    }
+    found
+}
+
+fn place_real_entity(entity_type: u32, tile: u32) -> Option<u32> {
+    let world = type_setters::world();
+    let create = unsafe { crate::util::virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(entity_type, 0x24) };
+    let entity = unsafe { create(entity_type, 0) };
+    if entity == 0 {
+        return None;
+    }
+    let offset = [0x20i32, 0x20, 0];
+    let mut pos = [0i32; 3];
+    let converted = unsafe {
+        openzt_detour::generated::bfmap::TILE_TO_WORLD.vanilla()(
+            (world + 8) as *const u32,
+            pos.as_mut_ptr(),
+            (tile + 0x34) as *const i32,
+            offset.as_ptr(),
+        )
+    } as u32;
+    let at = [get_from_memory::<i32>(converted), get_from_memory::<i32>(converted + 4), get_from_memory::<i32>(converted + 8)];
+    unsafe {
+        openzt_detour::generated::bfentity::SET_WORLD_POS.hooked()(entity as *const u32, at.as_ptr() as *const glam::i32::IVec3);
+    }
+    let add_entity = unsafe { crate::util::virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(world, 0x18) };
+    if crate::util::low_byte_bool(unsafe { add_entity(world, entity) }) {
+        Some(entity)
+    } else {
+        let dtor = unsafe { crate::util::virtual_method::<unsafe extern "thiscall" fn(u32, u32)>(entity, 0x18) };
+        unsafe { dtor(entity, 1) };
+        None
+    }
+}
+
+fn remove_real_entity(entity: u32) {
+    let world = type_setters::world();
+    let mapview = crate::bfuimgr::map_view() as *const u32;
+    unsafe {
+        openzt_detour::generated::ztmapview::PREPARE_TO_DELETE_ENTITY.original()(mapview, entity as *const u32);
+        crate::util::virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32)>(world, 0x1c)(world, entity, 1);
+    }
+}
+
+fn live_world_entities() -> Vec<u32> {
+    let mut out = Vec::new();
+    type_setters::for_each_entity(|e| out.push(e));
+    out
+}
+
 /// `ZTCHEAT_STAGE14_LIVE`: compares `.vanilla()`, Port, and `.hooked()` on `georgeW` (`0x00607174`),
-/// `colloseum` (`0x006074ed`), and `hitchcock` (`0x00607552`) over controlled fake entity lists, restoring all
-/// live game state afterwards.
+/// `colloseum` (`0x006074ed`), and `hitchcock` (`0x00607552`) over controlled entity lists and real placed
+/// foliage scenery, restoring all live game state afterwards.
 pub(crate) fn run_ztcheat_stage14_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    use crate::detour_toggles;
+    use crate::reimplementation_tests::harness::with_ports_off;
 
     const UPDATE_SLOT: usize = 0x28 / 4;
+    const VALIDATE_POS_SLOT: usize = 0x84 / 4;
     static UPDATE_CALLS: Mutex<Vec<(u32, i32)>> = Mutex::new(Vec::new());
     unsafe extern "thiscall" fn record_update(this: u32, delta: i32) {
         UPDATE_CALLS.lock().unwrap().push((this, delta));
+    }
+    unsafe extern "thiscall" fn noop_send_event(_this: u32, _a: u32, _b: u32, _c: u32, _d: u32, _e: u32, _f: u32) {}
+    unsafe extern "thiscall" fn noop_validate_pos(_this: u32, _flag: u32) -> u32 {
+        1
     }
 
     let test_name = "ZTCHEAT_STAGE14_LIVE";
@@ -939,11 +1018,19 @@ pub(crate) fn run_ztcheat_stage14_live_test(failure_log: &mut Option<std::fs::Fi
     let types = LiveTypes::capture();
 
     // 1. colloseum: deteriorating fence, non-deteriorating fence, and non-fence entity.
-    let mut vtable = [0u32; UPDATE_SLOT + 1];
+    let mut vtable = [0u32; VALIDATE_POS_SLOT + 1];
+    vtable[0] = noop_send_event as *const () as u32;
     vtable[UPDATE_SLOT] = record_update as *const () as u32;
-    let fence_types: Vec<u32> = types.of_class("ZTFenceType").collect();
+    vtable[VALIDATE_POS_SLOT] = noop_validate_pos as *const () as u32;
+    let deteriorating_fence_type = types.of_class("ZTFenceType").find(|&t| {
+        byte(t + 0x190) == 0
+            && byte(t + 0x191) == 0
+            && byte(t + 0x193) == 0
+            && byte(t + 0x197) == 0
+            && !unsafe { crate::ztscenerytype::is_zoo_gate(t) }
+    });
     let guest_type = types.of_class("ZTGuestType").next();
-    if let (Some(&fence_type), Some(guest_type)) = (fence_types.first(), guest_type) {
+    if let (Some(fence_type), Some(guest_type)) = (deteriorating_fence_type, guest_type) {
         let mut f1 = FakeObject::<class::ZtFence>::new();
         let mut f2 = FakeObject::<class::ZtFence>::new();
         let mut g1 = FakeObject::<class::ZtGuest>::new();
@@ -957,7 +1044,10 @@ pub(crate) fn run_ztcheat_stage14_live_test(failure_log: &mut Option<std::fs::Fi
         let f2_addr = f2.addr();
         let _swap = FakeEntities::new(vec![f1_addr, f2_addr, g1.addr(), 0]);
 
-        compare_poles(&mut failures, "colloseum", |pole| {
+        let rng_addr = base() + 0x0023_8060;
+        let saved_rng = word(rng_addr);
+        let (_, _, calls) = compare_poles(&mut failures, "colloseum", |pole| {
+            save_to_memory(rng_addr, 0x1234_5678u32);
             // Reset broken/strength fields on both fences before each pole.
             save_to_memory(f1_addr + 0x160, 100i32);
             save_to_memory(f1_addr + 0x164, 0u8);
@@ -965,70 +1055,103 @@ pub(crate) fn run_ztcheat_stage14_live_test(failure_log: &mut Option<std::fs::Fi
             save_to_memory(f2_addr + 0x164, 1u8);
             UPDATE_CALLS.lock().unwrap().clear();
             match pole {
-                Pole::Vanilla => detour_toggles::with_disabled(
-                    |module, _| module.contains("ztfence"),
-                    || unsafe { COLLOSEUM.vanilla()() },
-                ),
+                Pole::Vanilla => with_ports_off(&["ztfence"], || unsafe { COLLOSEUM.vanilla()() }),
                 Pole::Port => ztcheat::colloseum(),
                 Pole::Hooked => unsafe { COLLOSEUM.hooked()() },
             }
             let calls = UPDATE_CALLS.lock().unwrap().clone();
             (byte(f1_addr + 0x164), byte(f2_addr + 0x164), calls)
         });
+        save_to_memory(rng_addr, saved_rng);
+        if calls.is_empty() {
+            failures.push("colloseum: no update call was recorded on deteriorating fence".into());
+        }
     } else {
-        failures.push("colloseum: missing ZTFenceType or ZTGuestType in live zoo".into());
+        failures.push("colloseum: missing deteriorating ZTFenceType or ZTGuestType in live zoo".into());
     }
 
-    // 2. georgeW: non-foliage scenery + non-scenery entity (exercises scan, DAT_0063b954, refundConstruction(300), addCash(300)).
+    // 2. georgeW: place real foliage scenery + real non-foliage scenery on each pole so the removal loop runs,
+    //    temporarily clearing +0x12a on all other ZTSceneryTypes so existing zoo foliage stays untouched.
+    let live_types_in_world: std::collections::HashSet<u32> = live_world_entities().into_iter().map(|e| word(e + 0x128)).collect();
+    let foliage_scenery = types
+        .of_class("ZTSceneryType")
+        .find(|&t| byte(t + 0x12a) != 0 && !live_types_in_world.contains(&t));
     let non_foliage_scenery = types.of_class("ZTSceneryType").find(|&t| byte(t + 0x12a) == 0);
-    if let (Some(scenery_type), Some(guest_type)) = (non_foliage_scenery, guest_type) {
-        let mut s1 = FakeObject::<class::ZtScenery>::new();
-        s1.write(0x128, scenery_type);
-        let mut g1 = FakeObject::<class::ZtGuest>::new();
-        g1.write(0x128, guest_type);
-        let _swap = FakeEntities::new(vec![s1.addr(), g1.addr(), 0]);
+    let free_tiles = find_free_in_zoo_tiles(3);
+    if let (Some(foliage_type), Some(non_foliage_type)) = (foliage_scenery, non_foliage_scenery) {
+        if free_tiles.len() < 3 {
+            failures.push(format!("georgeW: needed 3 free in-zoo tiles, found {}", free_tiles.len()));
+        } else {
+            let saved_foliage_flags: Vec<(u32, u8)> = types.of_class("ZTSceneryType").map(|t| (t, byte(t + 0x12a))).collect();
+            for &(t, _) in &saved_foliage_flags {
+                save_to_memory(t + 0x12a, u8::from(t == foliage_type));
+            }
 
-        let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
-        let saved_cash: u32 = word(game_mgr_ptr + 0x8);
-        let live_status_ptr = game_mgr_ptr + 0x10;
-        let saved_status: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
-            .map(|o| byte(live_status_ptr + o))
-            .collect();
-        let flag_addr = base() + ztcheat::GEORGE_W_DELETING_FLAG_RVA;
-        let saved_flag = byte(flag_addr);
+            let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
+            let saved_cash: u32 = word(game_mgr_ptr + 0xc);
+            let live_status_ptr = game_mgr_ptr + 0x10;
+            let saved_status: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
+                .map(|o| byte(live_status_ptr + o))
+                .collect();
+            let flag_addr = base() + ztcheat::GEORGE_W_DELETING_FLAG_RVA;
+            let saved_flag = byte(flag_addr);
 
-        compare_poles(&mut failures, "georgeW", |pole| {
-            save_to_memory(game_mgr_ptr + 0x8, 10000.0f32.to_bits());
+            let (removed_f1, removed_f2, kept_nf, delta, _, _, _) = compare_poles(&mut failures, "georgeW", |pole| {
+                let f1 = place_real_entity(foliage_type, free_tiles[0]);
+                let f2 = place_real_entity(foliage_type, free_tiles[1]);
+                let nf = place_real_entity(non_foliage_type, free_tiles[2]);
+                let before = live_world_entities();
+
+                save_to_memory(game_mgr_ptr + 0xc, 10000.0f32.to_bits());
+                for (i, &b) in saved_status.iter().enumerate() {
+                    save_to_memory(live_status_ptr + i as u32, b);
+                }
+                save_to_memory(flag_addr, 0u8);
+                match pole {
+                    Pole::Vanilla => with_ports_off(&["zoostatus", "ztgame", "std_vectors", "bfuimgr"], || unsafe {
+                        GEORGE_W.vanilla()()
+                    }),
+                    Pole::Port => ztcheat::george_w(),
+                    Pole::Hooked => unsafe { GEORGE_W.hooked()() },
+                }
+                let after = live_world_entities();
+                let status_after: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
+                    .map(|o| byte(live_status_ptr + o))
+                    .collect();
+                let cash_after = word(game_mgr_ptr + 0xc);
+                let flag_after = byte(flag_addr);
+
+                let removed_f1 = f1.is_some_and(|e| !after.contains(&e));
+                let removed_f2 = f2.is_some_and(|e| !after.contains(&e));
+                let kept_nf = nf.is_some_and(|e| after.contains(&e));
+                let delta = after.len() as isize - before.len() as isize;
+
+                // Clean up any surviving placed entities.
+                for e in [f1, f2, nf].into_iter().flatten() {
+                    if after.contains(&e) {
+                        remove_real_entity(e);
+                    }
+                }
+                (removed_f1, removed_f2, kept_nf, delta, cash_after, flag_after, status_after)
+            });
+
+            if !removed_f1 || !removed_f2 || !kept_nf || delta != -2 {
+                failures.push(format!(
+                    "georgeW: expected both foliage removed and non-foliage kept (delta=-2), got removed=({removed_f1},{removed_f2}) kept_nf={kept_nf} delta={delta}"
+                ));
+            }
+
+            for (t, orig) in saved_foliage_flags {
+                save_to_memory(t + 0x12a, orig);
+            }
+            save_to_memory(game_mgr_ptr + 0xc, saved_cash);
             for (i, &b) in saved_status.iter().enumerate() {
                 save_to_memory(live_status_ptr + i as u32, b);
             }
-            save_to_memory(flag_addr, 0u8);
-            match pole {
-                Pole::Vanilla => detour_toggles::with_disabled(
-                    |module, _| {
-                        module.contains("zoostatus")
-                            || module.contains("ztgame")
-                            || module.contains("std_vectors")
-                            || module.contains("bfuimgr")
-                    },
-                    || unsafe { GEORGE_W.vanilla()() },
-                ),
-                Pole::Port => ztcheat::george_w(),
-                Pole::Hooked => unsafe { GEORGE_W.hooked()() },
-            }
-            let status_after: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
-                .map(|o| byte(live_status_ptr + o))
-                .collect();
-            (word(game_mgr_ptr + 0x8), byte(flag_addr), status_after)
-        });
-
-        save_to_memory(game_mgr_ptr + 0x8, saved_cash);
-        for (i, &b) in saved_status.iter().enumerate() {
-            save_to_memory(live_status_ptr + i as u32, b);
+            save_to_memory(flag_addr, saved_flag);
         }
-        save_to_memory(flag_addr, saved_flag);
     } else {
-        failures.push("georgeW: missing non-foliage ZTSceneryType or ZTGuestType in live zoo".into());
+        failures.push("georgeW: missing unused foliage or non-foliage ZTSceneryType in live zoo".into());
     }
 
     // 3. hitchcock: guest +0x33b flag + ambient vector entries on the live world, cleaning up spawned birds after each pole.
@@ -1050,10 +1173,7 @@ pub(crate) fn run_ztcheat_stage14_live_test(failure_log: &mut Option<std::fs::Fi
             let ent_count_before = (word(world_ptr + 0x84) - word(world_ptr + 0x80)) / 4;
             let amb_len_before = word(amb_vec + 4) - word(amb_vec);
             match pole {
-                Pole::Vanilla => detour_toggles::with_disabled(
-                    |module, _| module.contains("ztcheat") || module.contains("ztworld"),
-                    || unsafe { HITCHCOCK.vanilla()() },
-                ),
+                Pole::Vanilla => with_ports_off(&["ztcheat", "ztworld"], || unsafe { HITCHCOCK.vanilla()() }),
                 Pole::Port => ztcheat::hitchcock(),
                 Pole::Hooked => unsafe { HITCHCOCK.hooked()() },
             }
@@ -1118,8 +1238,7 @@ pub(crate) fn run_ztcheat_assign_if_positive_live_test(failure_log: &mut Option<
 pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use std::collections::BTreeMap;
 
-    use crate::detour_toggles;
-
+    const UPDATE_SLOT: usize = 0x28 / 4;
     const STOP_SLOT: usize = 0x198 / 4;
     const RESET_SLOT: usize = 0x38 / 4;
     const VALIDATE_POS_SLOT: usize = 0x84 / 4;
@@ -1129,6 +1248,11 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
 
     static RENAME_CALLS: Mutex<Vec<(u32, u32, u32, u32, u32)>> = Mutex::new(Vec::new());
     static HABITAT_RET: Mutex<u32> = Mutex::new(0);
+
+    unsafe extern "thiscall" fn rec_update(this: u32, delta: i32) {
+        RENAME_CALLS.lock().unwrap().push((0x28, this, delta as u32, 0, 0));
+    }
+    unsafe extern "thiscall" fn noop_send_event(_this: u32, _a: u32, _b: u32, _c: u32, _d: u32, _e: u32, _f: u32) {}
 
     unsafe extern "thiscall" fn rec_stop(this: u32, a: u32, b: u32, c: u32) {
         RENAME_CALLS.lock().unwrap().push((0x198, this, a, b, c));
@@ -1156,18 +1280,20 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
         let s = VanillaString::from_bytes(name);
         let ptr = s.as_ptr() as *const u8;
         match pole {
-            Pole::Vanilla => detour_toggles::with_disabled(
-                |module, _| {
-                    module.contains("ztcheat")
-                        || module.contains("ztfence")
-                        || module.contains("ztunit")
-                        || module.contains("zoostatus")
-                        || module.contains("ztgame")
-                        || module.contains("std_trees")
-                        || module.contains("std_vectors")
-                        || module.contains("std_containers")
-                        || module.contains("ztresearch")
-                },
+            Pole::Vanilla => crate::reimplementation_tests::harness::with_ports_off(
+                &[
+                    "ztcheat",
+                    "ztfence",
+                    "ztunit",
+                    "zoostatus",
+                    "ztgame",
+                    "std_trees",
+                    "std_vectors",
+                    "std_containers",
+                    "ztresearch",
+                    "ztscenario::manager",
+                    "ztworld::mgr::sweeps_and_placement",
+                ],
                 || unsafe { RENAME_ENTITY.vanilla()(entity as *const i32, 0, ptr) },
             ),
             Pole::Port => ztcheat::rename_entity(entity, 0, ptr as u32),
@@ -1177,8 +1303,24 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
 
     let test_name = "ZTCHEAT_RENAME_ENTITY_LIVE";
     let mut failures = Vec::new();
-    let types = LiveTypes::capture();
+    let mut types = LiveTypes::capture();
     let scratch_names = ScratchNames::new();
+
+    // Temporarily intercept ZTUI::zoostatus::addCompletedResearch so research-completing cheats
+    // record every completed program pointer across all three poles without mutating the UI list.
+    type AddCompletedFn = unsafe extern "cdecl" fn(i32);
+    static COMPLETED_PROGRAMS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    static ADD_COMPLETED_DETOUR: std::sync::OnceLock<retour::GenericDetour<AddCompletedFn>> = std::sync::OnceLock::new();
+    unsafe extern "cdecl" fn record_completed_research(program: i32) {
+        COMPLETED_PROGRAMS.lock().unwrap().push(program as u32);
+    }
+    let completed_detour = ADD_COMPLETED_DETOUR.get_or_init(|| unsafe {
+        retour::GenericDetour::new(
+            openzt_detour::generated::ztui_zoostatus::ADD_COMPLETED_RESEARCH.vanilla(),
+            record_completed_research as AddCompletedFn,
+        )
+        .expect("detour ADD_COMPLETED_RESEARCH")
+    });
 
     // Save/restore all cheat flags touched by renameEntity.
     let flag_rvas = [
@@ -1278,6 +1420,224 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
             });
             coverage += usize::from(flags.iter().any(|&b| b != 0) || bits != [0; 2] || scared != [0; 4] || !calls.is_empty());
         }
+
+        // 2b. Guest research cheats: every category id 0x5aa1..=0x5aa7 plus 0x5aad and 0x5aae.
+        {
+            let programs = program_addresses();
+            let saved_prog: Vec<(u32, u32, u32)> = programs.iter().map(|&p| (p, word(p + 0x34), word(p + 0x38))).collect();
+            let mut trick_nodes = Vec::new();
+            for &(_, address, size) in &types.types {
+                if size < TRICK_LIST + 4 || !type_setters::is_cast_class(address, type_setters::UNIT_TAG_RVA) {
+                    continue;
+                }
+                let head = word(address + TRICK_LIST);
+                let mut node = word(head);
+                while node != head {
+                    trick_nodes.push((node, byte(node + 0xc)));
+                    node = word(node);
+                }
+            }
+            let research_cheats: [(&[u8], i32); 9] = [
+                (b"Steve Serafino", 0x5aa1),
+                (b"Charlie Peterson", 0x5aa2),
+                (b"John Wheeler", 0x5aa3),
+                (b"Andrew Binder", 0x5aa4),
+                (b"Hank Howie", 0x5aa5),
+                (b"Adam Levesque", 0x5aa6),
+                (b"Lou Catanzaro", 0x5aa7),
+                (b"Dinoman", 0x5aad),
+                (b"Ron Propst", 0x5aae),
+            ];
+            unsafe { completed_detour.enable().expect("enable ADD_COMPLETED_RESEARCH stub") };
+            let mut research_changed = 0usize;
+            for &(cheat_name, cat_id) in &research_cheats {
+                let label = format!("guest research {} ({cat_id:#x})", String::from_utf8_lossy(cheat_name));
+                let (completed, prog_after, trick_after, type_changes) = compare_poles(&mut failures, &label, |pole| {
+                    reset_flags();
+                    COMPLETED_PROGRAMS.lock().unwrap().clear();
+                    for &(p, cost, orig_progress) in &saved_prog {
+                        save_to_memory(p + 0x34, cost);
+                        save_to_memory(p + 0x38, orig_progress);
+                    }
+                    for &(node, flag) in &trick_nodes {
+                        save_to_memory(node + 0xc, flag);
+                    }
+                    call_rename(pole, g_male.addr(), cheat_name);
+                    let completed = std::mem::take(&mut *COMPLETED_PROGRAMS.lock().unwrap());
+                    let prog_after: Vec<(u32, u32)> = saved_prog.iter().map(|&(p, _, _)| (word(p + 0x34), word(p + 0x38))).collect();
+                    let trick_after: Vec<u8> = trick_nodes.iter().map(|&(n, _)| byte(n + 0xc)).collect();
+                    let type_changes = types.take_changes();
+                    for &(p, cost, orig_progress) in &saved_prog {
+                        save_to_memory(p + 0x34, cost);
+                        save_to_memory(p + 0x38, orig_progress);
+                    }
+                    for &(node, flag) in &trick_nodes {
+                        save_to_memory(node + 0xc, flag);
+                    }
+                    (completed, prog_after, trick_after, type_changes)
+                });
+                if !completed.is_empty() {
+                    research_changed += 1;
+                } else {
+                    failures.push(format!("{label}: no research program was completed"));
+                }
+                let _ = (prog_after, trick_after, type_changes);
+                coverage += usize::from(!completed.is_empty());
+            }
+            unsafe { completed_detour.disable().expect("disable ADD_COMPLETED_RESEARCH stub") };
+            if research_changed == 0 {
+                failures.push("renameEntity research cheats: no category completed any program".into());
+            }
+        }
+
+        // 2c. Guest Akiyama (unlockAllScenarios): captured with scenario_key_recorder, never real zoo.ini.
+        {
+            let keys = compare_poles(&mut failures, "guest Akiyama", |pole| {
+                reset_flags();
+                crate::reimplementation_tests::scenario_key_recorder::begin_capture(0);
+                call_rename(pole, g_male.addr(), b"Akiyama");
+                crate::reimplementation_tests::scenario_key_recorder::end_capture()
+            });
+            if keys.is_empty() {
+                failures.push("guest Akiyama: scenario_key_recorder captured no sSetKey calls".into());
+            }
+            coverage += usize::from(!keys.is_empty());
+        }
+
+        // 2d. Guest Marwan Jubran (rubbleAllCars): fake car entity with recording rubble slot (+0x124).
+        {
+            const CAR_NAME_IDS: [i32; 6] = [0x17fa, 0x17fb, 0x17fc, 0x17fe, 0x1801, 0x1817];
+            let car_type = types.of_class("ZTSceneryType").find(|&t| CAR_NAME_IDS.contains(&type_setters::type_id(t)));
+            if let Some(ct) = car_type {
+                let mut c_vt = [0u32; RUBBLE_SLOT + 1];
+                c_vt[RUBBLE_SLOT] = rec_rubble as *const () as u32;
+                let mut car = FakeObject::<class::ZtScenery>::new();
+                car.write(0x0, c_vt.as_ptr() as u32);
+                car.write(0x128, ct);
+                let _swap_car = FakeEntities::new(vec![car.addr(), 0]);
+
+                let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
+                let saved_cash: u32 = word(game_mgr_ptr + 0xc);
+                let live_status_ptr = game_mgr_ptr + 0x10;
+                let saved_status: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
+                    .map(|o| byte(live_status_ptr + o))
+                    .collect();
+
+                let (calls, _, _) = compare_poles(&mut failures, "guest Marwan Jubran", |pole| {
+                    reset_flags();
+                    save_to_memory(game_mgr_ptr + 0xc, 5000.0f32.to_bits());
+                    for (i, &b) in saved_status.iter().enumerate() {
+                        save_to_memory(live_status_ptr + i as u32, b);
+                    }
+                    RENAME_CALLS.lock().unwrap().clear();
+                    call_rename(pole, g_male.addr(), b"Marwan Jubran");
+                    let status_after: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
+                        .map(|o| byte(live_status_ptr + o))
+                        .collect();
+                    (RENAME_CALLS.lock().unwrap().clone(), word(game_mgr_ptr + 0xc), status_after)
+                });
+                if calls.is_empty() {
+                    failures.push("guest Marwan Jubran: no rubble call recorded on fake car".into());
+                }
+                coverage += usize::from(!calls.is_empty());
+
+                save_to_memory(game_mgr_ptr + 0xc, saved_cash);
+                for (i, &b) in saved_status.iter().enumerate() {
+                    save_to_memory(live_status_ptr + i as u32, b);
+                }
+            } else {
+                failures.push("guest Marwan Jubran: missing car ZTSceneryType in live zoo".into());
+            }
+        }
+
+        // 2e. Guest Russell C (colloseum): deteriorating fake fence with recording update slot (+0x28).
+        {
+            let det_fence_type = types.of_class("ZTFenceType").find(|&t| {
+                byte(t + 0x190) == 0
+                    && byte(t + 0x191) == 0
+                    && byte(t + 0x193) == 0
+                    && byte(t + 0x197) == 0
+                    && !unsafe { crate::ztscenerytype::is_zoo_gate(t) }
+            });
+            if let Some(ft) = det_fence_type {
+                let mut f_vt = [0u32; VALIDATE_POS_SLOT + 1];
+                f_vt[0] = noop_send_event as *const () as u32;
+                f_vt[UPDATE_SLOT] = rec_update as *const () as u32;
+                f_vt[VALIDATE_POS_SLOT] = rec_validate_pos as *const () as u32;
+                let mut f1 = FakeObject::<class::ZtFence>::new();
+                f1.write(0x0, f_vt.as_ptr() as u32);
+                f1.write(0x128, ft);
+                let _swap_f = FakeEntities::new(vec![f1.addr(), 0]);
+                let rng_addr = base() + 0x0023_8060;
+                let saved_rng = word(rng_addr);
+                let (broken, calls) = compare_poles(&mut failures, "guest Russell C", |pole| {
+                    reset_flags();
+                    save_to_memory(rng_addr, 0x1234_5678u32);
+                    save_to_memory(f1.addr() + 0x160, 100i32);
+                    save_to_memory(f1.addr() + 0x164, 0u8);
+                    RENAME_CALLS.lock().unwrap().clear();
+                    call_rename(pole, g_male.addr(), b"Russell C");
+                    (byte(f1.addr() + 0x164), RENAME_CALLS.lock().unwrap().clone())
+                });
+                save_to_memory(rng_addr, saved_rng);
+                if calls.is_empty() {
+                    failures.push(format!("guest Russell C: no update call recorded (broken={broken})"));
+                }
+                coverage += usize::from(!calls.is_empty());
+            } else {
+                failures.push("guest Russell C: missing deteriorating ZTFenceType in live zoo".into());
+            }
+        }
+
+        // 2f. Guest Alfred H (hitchcock): drop _swap so live world spawns/cleans up birds cleanly.
+        drop(_swap);
+        {
+            const WORLD_REMOVE_ENTITY_SLOT: u32 = 0x1c;
+            let world_ptr = type_setters::world();
+            let amb_vec = world_ptr + AMBIENT_VECTOR;
+            let mut live_guests = Vec::new();
+            type_setters::for_each_entity(|entity| {
+                if type_setters::is_cast_class(word(entity + 0x128), 0x0063_8700 - 0x40_0000) {
+                    live_guests.push((entity, byte(entity + 0x33b)));
+                }
+            });
+            let (_, amb_added, spawned_count) = compare_poles(&mut failures, "guest Alfred H", |pole| {
+                reset_flags();
+                for &(g, _) in &live_guests {
+                    save_to_memory(g + 0x33b, 0u8);
+                }
+                let ent_count_before = (word(world_ptr + 0x84) - word(world_ptr + 0x80)) / 4;
+                let amb_len_before = word(amb_vec + 4) - word(amb_vec);
+                call_rename(pole, g_male.addr(), b"Alfred H");
+                let guest_flags: Vec<u8> = live_guests.iter().map(|&(g, _)| byte(g + 0x33b)).collect();
+                let amb_added: Vec<u32> = (word(amb_vec) + amb_len_before..word(amb_vec + 4)).step_by(4).map(word).collect();
+                let ent_begin = word(world_ptr + 0x80);
+                let ent_count_after = (word(world_ptr + 0x84) - ent_begin) / 4;
+                let spawned: Vec<u32> = (ent_count_before..ent_count_after)
+                    .map(|i| word(ent_begin + i * 4))
+                    .filter(|&e| e != 0)
+                    .collect();
+                let spawned_count = spawned.len();
+                let remove_entity = unsafe {
+                    crate::util::virtual_method::<unsafe extern "thiscall" fn(u32, u32, u32) -> u32>(world_ptr, WORLD_REMOVE_ENTITY_SLOT)
+                };
+                for bird in spawned.into_iter().rev() {
+                    unsafe { remove_entity(world_ptr, bird, 1) };
+                }
+                save_to_memory(amb_vec + 4, word(amb_vec) + amb_len_before);
+                (guest_flags, amb_added, spawned_count)
+            });
+            for (g, saved) in live_guests {
+                save_to_memory(g + 0x33b, saved);
+            }
+            if amb_added.is_empty() && spawned_count == 0 {
+                failures.push("guest Alfred H: no ambient birds were spawned".into());
+            }
+            coverage += usize::from(!amb_added.is_empty() || spawned_count > 0);
+            // Alfred H loads the bird ambient types, which marks their loaded flag; refresh the baseline snapshot
+            // so later tests comparing `types.take_changes()` do not attribute those bytes to their first pole.
+            types = LiveTypes::capture();
+        }
     } else {
         failures.push("renameEntity guest: missing male or non-male ZTGuestType".into());
     }
@@ -1298,9 +1658,11 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
             });
             coverage += usize::from(flags.iter().any(|&b| b != 0));
         }
+    } else {
+        failures.push("renameEntity guide: missing female or male ZTGuideType in live zoo".into());
     }
 
-    // 4. Maint cheats: Bob V (fixAllFences) and The Rock (rubbleAllBuildings).
+    // 4. Maint cheats: George W (georgeW), Bob V (fixAllFences), and The Rock (rubbleAllBuildings).
     let m_maint = types.of_class("ZTMaintType").find(|&t| object_bytes(t + 0xa4).as_slice() == b"m");
     let f_maint = types.of_class("ZTMaintType").find(|&t| object_bytes(t + 0xa4).as_slice() == b"f");
     if let (Some(mm), Some(fm)) = (m_maint, f_maint) {
@@ -1342,6 +1704,8 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
                 coverage += usize::from(state[0].1 == 0 && !calls.is_empty());
             }
             save_to_memory(rng_addr, saved_rng);
+        } else {
+            failures.push("renameEntity maint Bob V: missing ZTFenceType in live zoo".into());
         }
 
         // 4b. The Rock (rubbleAllBuildings): compare via vanilla DAT_00639060 backend.
@@ -1370,7 +1734,45 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
             });
             building_map::clear_vanilla_map();
             coverage += usize::from(!calls.is_empty());
+        } else {
+            failures.push("renameEntity maint The Rock: missing rubblable ZTBuildingType in live zoo".into());
         }
+
+        // 4c. George W (georgeW): male maint triggers georgeW (+300 cash & construction refund), female does not.
+        {
+            let _swap_empty = FakeEntities::new(vec![0]);
+            let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
+            let saved_cash: u32 = word(game_mgr_ptr + 0xc);
+            let live_status_ptr = game_mgr_ptr + 0x10;
+            let saved_status: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
+                .map(|o| byte(live_status_ptr + o))
+                .collect();
+            for &(label, maint_addr, expect_refund) in &[("maint George W m", e_mm.addr(), true), ("maint George W f", e_fm.addr(), false)] {
+                let (cash_after, _) = compare_poles(&mut failures, label, |pole| {
+                    reset_flags();
+                    save_to_memory(game_mgr_ptr + 0xc, 10000.0f32.to_bits());
+                    for (i, &b) in saved_status.iter().enumerate() {
+                        save_to_memory(live_status_ptr + i as u32, b);
+                    }
+                    call_rename(pole, maint_addr, b"George W");
+                    let status_after: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
+                        .map(|o| byte(live_status_ptr + o))
+                        .collect();
+                    (word(game_mgr_ptr + 0xc), status_after)
+                });
+                let got_refund = cash_after != 10000.0f32.to_bits();
+                if got_refund != expect_refund {
+                    failures.push(format!("{label}: expected refund={expect_refund}, cash_after={cash_after:#x}"));
+                }
+                coverage += usize::from(got_refund);
+            }
+            save_to_memory(game_mgr_ptr + 0xc, saved_cash);
+            for (i, &b) in saved_status.iter().enumerate() {
+                save_to_memory(live_status_ptr + i as u32, b);
+            }
+        }
+    } else {
+        failures.push("renameEntity maint: missing male or female ZTMaintType in live zoo".into());
     }
 
     // 5. Keeper cheats: Dr. Dolittle, Dr. Scholl, Susan Kittleson, Chuck Frizelle, Dr. Frankenstein.
@@ -1404,6 +1806,8 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
             e_sci.write(0x1f8, 15u32);
             cases.push(("keeper Dr. Scholl 0x254f", e_sci.addr(), b"Dr. Scholl"));
             cases.push(("keeper Dr. Frankenstein 0x254f", e_sci.addr(), b"Dr. Frankenstein"));
+        } else {
+            failures.push("renameEntity keeper: missing scientist ZTKeeperType (0x254f) in live zoo".into());
         }
         for (label, addr, name) in cases {
             let (flags, calls) = compare_poles(&mut failures, label, |pole| {
@@ -1414,6 +1818,8 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
             });
             coverage += usize::from(flags.iter().any(|&b| b != 0) || !calls.is_empty());
         }
+    } else {
+        failures.push("renameEntity keeper: missing male or female ZTKeeperType in live zoo".into());
     }
 
     // 6. Animal cheats: Deer (0x1398 -> deerBear) and Comet (0x14b4 -> killDinos).
@@ -1439,94 +1845,231 @@ pub(crate) fn run_ztcheat_rename_entity_live_test(failure_log: &mut Option<std::
             coverage += usize::from(flags.iter().any(|&b| b != 0) || hab_30 != 0 || !changes.is_empty() || !calls.is_empty());
         }
         *HABITAT_RET.lock().unwrap() = 0;
+    } else {
+        failures.push("renameEntity animal Deer: missing ZTAnimalType 0x1398 in live zoo".into());
     }
 
+    // Comet (killDinos): place a real dinosaur + a real non-dinosaur animal on each pole so the removal loop runs,
+    // temporarily clearing +0x54 on any other dinosaur ZTAnimalTypes so existing zoo animals stay untouched.
     if let Some(comet_type) = types.of_class("ZTAnimalType").find(|&t| type_setters::type_id(t) == 0x14b4) {
+        let live_types_in_world: std::collections::HashSet<u32> = live_world_entities().into_iter().map(|e| word(e + 0x128)).collect();
+        let dino_type = types
+            .of_class("ZTAnimalType")
+            .find(|&t| byte(t + 0x54) == 1 && !live_types_in_world.contains(&t));
         let non_dino = types.of_class("ZTAnimalType").find(|&t| byte(t + 0x54) != 1);
-        let mut e_comet = FakeObject::<class::ZtAnimal>::new();
-        e_comet.write(0x128, comet_type);
-        let mut list = vec![e_comet.addr()];
-        let mut e_other = FakeObject::<class::ZtAnimal>::new();
-        if let Some(nd) = non_dino {
-            e_other.write(0x128, nd);
-            list.push(e_other.addr());
-        }
-        list.push(0);
-        let _swap = FakeEntities::new(list);
-        compare_poles(&mut failures, "animal Comet (no dinos)", |pole| {
-            reset_flags();
-            call_rename(pole, e_comet.addr(), b"Comet");
-            read_flags()
-        });
-    }
-
-    // 7. DAT_00639040 cheat-name table lookup: pick a real entry with no research programs (if any) and test
-    //    loading-flag skip, match + donation + colours + NAME_SET insert, and one-time duplicate skip.
-    let map_head: u32 = word(base() + live_support::CHEAT_NAME_MAP_RVA);
-    if map_head != 0 {
-        let candidate = walk_nodes(map_head).find(|&node| {
-            let prog_begin = word(node + 0x44);
-            let prog_end = word(node + 0x48);
-            prog_begin == prog_end
-        });
-        if let Some(node) = candidate {
-            let cheat_name = object_bytes(node + 0x10);
-            let req_type = object_bytes(node + 0x1c);
-            let req_sub = object_bytes(node + 0x28);
-            let matched_type = if req_type.is_empty() {
-                male_guest_type
+        let free_tiles = find_free_in_zoo_tiles(2);
+        if let (Some(dt), Some(nd)) = (dino_type, non_dino) {
+            if free_tiles.len() < 2 {
+                failures.push(format!("animal Comet: needed 2 free in-zoo tiles, found {}", free_tiles.len()));
             } else {
-                types
-                    .types
-                    .iter()
-                    .map(|&(_, addr, _)| addr)
-                    .find(|&addr| object_bytes(addr + 0x98) == req_type && object_bytes(addr + 0xa4) == req_sub)
-            };
-            if let Some(ty) = matched_type {
-                let mut ent = FakeObject::<class::ZtGuest>::new();
-                let mut colours = [0x55u8; 4];
-                let begin = colours.as_mut_ptr() as u32;
-                ent.write(0x128, ty);
-                ent.write(0xfc, begin);
-                ent.write(0x100, begin + 3);
+                let saved_family_ids: Vec<(u32, u8)> = types.of_class("ZTAnimalType").map(|t| (t, byte(t + 0x54))).collect();
+                for &(t, orig) in &saved_family_ids {
+                    if orig == 1 && t != dt {
+                        save_to_memory(t + 0x54, 0u8);
+                    }
+                }
 
+                let mut e_comet = FakeObject::<class::ZtAnimal>::new();
+                e_comet.write(0x128, comet_type);
                 let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
-                let saved_cash: u32 = word(game_mgr_ptr + 0x8);
+                let saved_cash: u32 = word(game_mgr_ptr + 0xc);
                 let live_status_ptr = game_mgr_ptr + 0x10;
                 let saved_status: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
                     .map(|o| byte(live_status_ptr + o))
                     .collect();
 
-                for (loading, pre_insert) in [(1u8, false), (0u8, false), (0u8, true)] {
-                    let label = format!("cheat map {:?} loading={loading} pre={pre_insert}", String::from_utf8_lossy(&cheat_name));
-                    compare_poles(&mut failures, &label, |pole| {
-                        reset_flags();
-                        save_to_memory(base() + live_support::LOADING_FLAG_RVA, loading);
-                        save_to_memory(game_mgr_ptr + 0x8, 5000.0f32.to_bits());
-                        for (i, &b) in saved_status.iter().enumerate() {
-                            save_to_memory(live_status_ptr + i as u32, b);
-                        }
-                        colours = [0x55; 4];
-                        if pre_insert {
-                            scratch_names.fill(std::slice::from_ref(&cheat_name));
-                        } else {
-                            scratch_names.fill(&[]);
-                        }
-                        call_rename(pole, ent.addr(), &cheat_name);
-                        let status_after: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
-                            .map(|o| byte(live_status_ptr + o))
-                            .collect();
-                        (word(game_mgr_ptr + 0x8), colours, scratch_names.dump(), status_after)
-                    });
-                }
+                let (removed_dino, kept_other, delta, _, _, _) = compare_poles(&mut failures, "animal Comet (real dino)", |pole| {
+                    let dino = place_real_entity(dt, free_tiles[0]);
+                    let other = place_real_entity(nd, free_tiles[1]);
+                    let before = live_world_entities();
 
-                save_to_memory(game_mgr_ptr + 0x8, saved_cash);
+                    reset_flags();
+                    save_to_memory(game_mgr_ptr + 0xc, 10000.0f32.to_bits());
+                    for (i, &b) in saved_status.iter().enumerate() {
+                        save_to_memory(live_status_ptr + i as u32, b);
+                    }
+                    call_rename(pole, e_comet.addr(), b"Comet");
+                    let after = live_world_entities();
+                    let status_after: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
+                        .map(|o| byte(live_status_ptr + o))
+                        .collect();
+                    let cash_after = word(game_mgr_ptr + 0xc);
+                    let flags_after = read_flags();
+
+                    let removed_dino = dino.is_some_and(|e| !after.contains(&e));
+                    let kept_other = other.is_some_and(|e| after.contains(&e));
+                    let delta = after.len() as isize - before.len() as isize;
+                    for e in [dino, other].into_iter().flatten() {
+                        if after.contains(&e) {
+                            remove_real_entity(e);
+                        }
+                    }
+                    (removed_dino, kept_other, delta, cash_after, flags_after, status_after)
+                });
+                if !removed_dino || !kept_other || delta != -1 {
+                    failures.push(format!(
+                        "animal Comet: expected dino removed and non-dino kept (delta=-1), got removed={removed_dino} kept_other={kept_other} delta={delta}"
+                    ));
+                }
+                coverage += usize::from(removed_dino);
+
+                for (t, orig) in saved_family_ids {
+                    save_to_memory(t + 0x54, orig);
+                }
+                save_to_memory(game_mgr_ptr + 0xc, saved_cash);
                 for (i, &b) in saved_status.iter().enumerate() {
                     save_to_memory(live_status_ptr + i as u32, b);
                 }
-                coverage += 1;
             }
+        } else {
+            failures.push("renameEntity animal Comet: missing unused dinosaur or non-dinosaur ZTAnimalType in live zoo".into());
         }
+    } else {
+        failures.push("renameEntity animal Comet: missing ZTAnimalType 0x14b4 in live zoo".into());
+    }
+
+    // 7. DAT_00639040 cheat-name table lookup: use a real entry if present, otherwise install a 1-node scratch
+    //    RB-tree for the duration of the test (stock Complete Collection has no skeepr .cfg entries), and test
+    //    loading-flag skip, match + donation + colours + research + NAME_SET insert, and one-time duplicate skip.
+    {
+        let cheat_map_addr = base() + live_support::CHEAT_NAME_MAP_RVA;
+        let saved_cheat_map: [u32; 2] = get_from_memory(cheat_map_addr);
+        let map_head = saved_cheat_map[0];
+
+        let real_candidate = if map_head != 0 {
+            walk_nodes(map_head).find_map(|node| {
+                let req_type = object_bytes(node + 0x1c);
+                let req_sub = object_bytes(node + 0x28);
+                let ty = if req_type.is_empty() {
+                    male_guest_type
+                } else {
+                    types
+                        .types
+                        .iter()
+                        .map(|&(_, addr, _)| addr)
+                        .find(|&addr| object_bytes(addr + 0x98) == req_type && object_bytes(addr + 0xa4) == req_sub)
+                }?;
+                Some((object_bytes(node + 0x10), ty))
+            })
+        } else {
+            None
+        };
+
+        let mut scratch_head = [0u32; 4];
+        let mut scratch_node = [0u32; 0x54 / 4];
+        let mut scratch_progs = [0i32; 1];
+        let _scratch_strings: Option<(VanillaString, VanillaString, VanillaString)>;
+
+        let chosen = if let Some(pair) = real_candidate {
+            _scratch_strings = None;
+            Some(pair)
+        } else if let Some(ty) = male_guest_type {
+            let programs = program_addresses();
+            let first_prog_id = programs.first().map(|&p| get_from_memory::<i32>(p + 0x30)).unwrap_or(0);
+            scratch_progs[0] = first_prog_id;
+            let s_name = VanillaString::from_bytes(b"TestSecretCheat");
+            let s_type = VanillaString::from_bytes(&object_bytes(ty + 0x98));
+            let s_sub = VanillaString::from_bytes(&object_bytes(ty + 0xa4));
+
+            let head_ptr = scratch_head.as_mut_ptr() as u32;
+            let node_ptr = scratch_node.as_mut_ptr() as u32;
+            // Head: color=0 (red sentinel), parent=node, left=node, right=node.
+            scratch_head[0] = 0;
+            scratch_head[1] = node_ptr;
+            scratch_head[2] = node_ptr;
+            scratch_head[3] = node_ptr;
+            // Node: color=1 (black), parent=head, left=0, right=0.
+            scratch_node[0] = 1;
+            scratch_node[1] = head_ptr;
+            scratch_node[2] = 0;
+            scratch_node[3] = 0;
+            let nw = s_name.words();
+            let tw = s_type.words();
+            let sw = s_sub.words();
+            scratch_node[0x10 / 4..0x1c / 4].copy_from_slice(&nw);
+            scratch_node[0x1c / 4..0x28 / 4].copy_from_slice(&tw);
+            scratch_node[0x28 / 4..0x34 / 4].copy_from_slice(&sw);
+            scratch_node[0x34 / 4] = 250u32;
+            scratch_node[0x38 / 4] = 4u32;
+            scratch_node[0x3c / 4] = 7u32;
+            scratch_node[0x40 / 4] = 9u32;
+            let p_begin = scratch_progs.as_ptr() as u32;
+            let p_end = if first_prog_id != 0 { p_begin + 4 } else { p_begin };
+            scratch_node[0x44 / 4] = p_begin;
+            scratch_node[0x48 / 4] = p_end;
+            scratch_node[0x4c / 4] = p_end;
+            scratch_node[0x50 / 4] = 1u32;
+
+            save_to_memory(cheat_map_addr, [head_ptr, 1u32]);
+            _scratch_strings = Some((s_name, s_type, s_sub));
+            Some((b"TestSecretCheat".to_vec(), ty))
+        } else {
+            _scratch_strings = None;
+            None
+        };
+
+        if let Some((cheat_name, ty)) = chosen {
+            let mut ent = FakeObject::<class::ZtGuest>::new();
+            let mut colours = [0x55u8; 4];
+            let begin = colours.as_mut_ptr() as u32;
+            ent.write(0x128, ty);
+            ent.write(0xfc, begin);
+            ent.write(0x100, begin + 3);
+
+            let game_mgr_ptr = globals().ztgamemgr_ptr() as u32;
+            let saved_cash: u32 = word(game_mgr_ptr + 0xc);
+            let live_status_ptr = game_mgr_ptr + 0x10;
+            let saved_status: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
+                .map(|o| byte(live_status_ptr + o))
+                .collect();
+            let programs = program_addresses();
+            let saved_prog: Vec<(u32, u32, u32)> = programs.iter().map(|&p| (p, word(p + 0x34), word(p + 0x38))).collect();
+            types = LiveTypes::capture();
+
+            unsafe { completed_detour.enable().expect("enable ADD_COMPLETED_RESEARCH stub") };
+            for (loading, pre_insert) in [(1u8, false), (0u8, false), (0u8, true)] {
+                let label = format!("cheat map {:?} loading={loading} pre={pre_insert}", String::from_utf8_lossy(&cheat_name));
+                let (cash_after, _, _, _, _, _) = compare_poles(&mut failures, &label, |pole| {
+                    reset_flags();
+                    COMPLETED_PROGRAMS.lock().unwrap().clear();
+                    save_to_memory(base() + live_support::LOADING_FLAG_RVA, loading);
+                    save_to_memory(game_mgr_ptr + 0xc, 5000.0f32.to_bits());
+                    for (i, &b) in saved_status.iter().enumerate() {
+                        save_to_memory(live_status_ptr + i as u32, b);
+                    }
+                    colours = [0x55; 4];
+                    if pre_insert {
+                        scratch_names.fill(std::slice::from_ref(&cheat_name));
+                    } else {
+                        scratch_names.fill(&[]);
+                    }
+                    call_rename(pole, ent.addr(), &cheat_name);
+                    let completed = std::mem::take(&mut *COMPLETED_PROGRAMS.lock().unwrap());
+                    let type_changes = types.take_changes();
+                    for &(p, cost, orig_progress) in &saved_prog {
+                        save_to_memory(p + 0x34, cost);
+                        save_to_memory(p + 0x38, orig_progress);
+                    }
+                    let status_after: Vec<u8> = (0..std::mem::size_of::<crate::zoostatus::ZooStatus>() as u32)
+                        .map(|o| byte(live_status_ptr + o))
+                        .collect();
+                    (word(game_mgr_ptr + 0xc), colours, scratch_names.dump(), completed, type_changes, status_after)
+                });
+                if loading == 0 && !pre_insert && cash_after == 5000.0f32.to_bits() {
+                    failures.push(format!("{label}: expected cheat map donation to change cash"));
+                }
+            }
+            unsafe { completed_detour.disable().expect("disable ADD_COMPLETED_RESEARCH stub") };
+
+            save_to_memory(game_mgr_ptr + 0xc, saved_cash);
+            for (i, &b) in saved_status.iter().enumerate() {
+                save_to_memory(live_status_ptr + i as u32, b);
+            }
+            coverage += 1;
+        } else {
+            failures.push("renameEntity cheat map: missing male ZTGuestType for scratch cheat map entry".into());
+        }
+        save_to_memory(cheat_map_addr, saved_cheat_map);
     }
 
     for (&rva, &val) in flag_rvas.iter().zip(&saved_flags) {

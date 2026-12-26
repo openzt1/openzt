@@ -15389,7 +15389,7 @@ pub(crate) fn run_zthabitatmgr_name_habitat_live_test(failure_log: &mut Option<s
     let saved_edit_offset: u16 = get_from_memory(edit_offset_addr);
 
     let mut sound_vtable = [0u32; 16];
-    sound_vtable[0x2c / 4] = fake_sound_play as usize as u32;
+    sound_vtable[0x2c / 4] = fake_sound_play as *const () as usize as u32;
 
     #[derive(Clone, Copy)]
     enum Pole {
@@ -15437,6 +15437,94 @@ pub(crate) fn run_zthabitatmgr_name_habitat_live_test(failure_log: &mut Option<s
         }
         if results[0] != (expected_calls, expected_calls as u8, 0) || results[1] != results[0] || results[2] != results[0] {
             failures.push(format!("{label}: mismatch {results:?}"));
+        }
+    }
+
+    save_to_memory(suppressed_addr, saved_suppressed);
+    save_to_memory(loading_addr, saved_loading);
+    save_to_memory(mapview_flag_addr, saved_mapview_flag);
+    save_to_memory(edit_offset_addr, saved_edit_offset);
+
+    // Full dialog path: title element (+0xc8), edit element (+0xc4 by-value string, +0xcc getText),
+    // confirmDialog returning 1 (accepted -> set_name) and 0 (cancelled -> name unchanged), and string frees.
+    let title_offset_addr = base + 0x0023_b944;
+    let edit_id = (saved_edit_offset as i32) + 0xb0f4;
+    let title_id = (get_from_memory::<u16>(title_offset_addr) as i32) + 0xb0f4;
+    let freelist_sizes = [8u32, 16, 24];
+    for &sz in &freelist_sizes {
+        super::std_containers::prime(sz);
+    }
+    let allocators: Vec<_> = freelist_sizes.iter().map(|&sz| super::std_containers::Allocator::capture(sz)).collect();
+
+    for (label, confirm_answer, expected_name) in [
+        ("dialog_confirmed", 1u32, b"Savannah Exhibit".as_slice()),
+        ("dialog_cancelled", 0u32, b"Exhibit 1".as_slice()),
+    ] {
+        let mut results = Vec::new();
+        for pole in [Pole::Vanilla, Pole::Port, Pole::Hooked] {
+            allocators.iter().for_each(super::std_containers::Allocator::restore);
+            let mut mgr_buf = [0u32; 0x70 / 4];
+            mgr_buf[0x5c / 4] = sound_vtable.as_ptr() as u32;
+            let mgr_ptr = mgr_buf.as_mut_ptr() as u32;
+
+            let hab = crate::reimplementation_tests::fake_object::FakeObject::<crate::reimplementation_tests::fake_object::class::ZtHabitat>::new();
+            let hab_ptr = hab.addr();
+            let initial_name = b"Exhibit 1";
+            crate::vanilla_string::construct_range(
+                hab_ptr + 0x154,
+                initial_name.as_ptr() as u32,
+                initial_name.as_ptr() as u32 + initial_name.len() as u32,
+            );
+
+            SOUND_CALLS.store(0, Ordering::Relaxed);
+            FLAG_DURING_PLAY.store(0, Ordering::Relaxed);
+            LAST_MGR.store(mgr_ptr, Ordering::Relaxed);
+
+            save_to_memory(suppressed_addr, 0u8);
+            save_to_memory(loading_addr, 0u8);
+            save_to_memory(mapview_flag_addr, 0u8);
+            save_to_memory(edit_offset_addr, saved_edit_offset);
+
+            crate::reimplementation_tests::alert_recorder::begin_capture();
+            crate::reimplementation_tests::alert_recorder::set_id_mode(title_id, edit_id, &[]);
+            crate::reimplementation_tests::alert_recorder::set_confirm_answer(confirm_answer);
+            crate::reimplementation_tests::alert_recorder::set_edit_text(b"Savannah Exhibit");
+
+            match pole {
+                Pole::Vanilla => with_all_ports_off(&["bfuimgr"], || unsafe {
+                    zthabitatmgr::NAME_HABITAT.vanilla()(mgr_ptr as *const u32, hab_ptr as *const u32);
+                }),
+                Pole::Port => unsafe { ref_from_memory::<ZTHabitatMgr>(mgr_ptr as *const u32) }.name_habitat(hab_ptr),
+                Pole::Hooked => unsafe {
+                    zthabitatmgr::NAME_HABITAT.hooked()(mgr_ptr as *const u32, hab_ptr as *const u32);
+                },
+            }
+
+            let ui_calls = crate::reimplementation_tests::alert_recorder::end_capture();
+            let final_name = crate::vanilla_string::object_bytes(hab_ptr + 0x154);
+            crate::vanilla_string::free_buffer(hab_ptr + 0x154);
+            let freelists: Vec<Vec<u32>> = freelist_sizes.iter().map(|&sz| super::std_containers::Allocator::dump(sz)).collect();
+            let calls = SOUND_CALLS.load(Ordering::Relaxed);
+            let during = FLAG_DURING_PLAY.load(Ordering::Relaxed);
+            let after: u8 = get_from_memory(mgr_ptr + 0x6e);
+            results.push((calls, during, after, ui_calls, final_name, freelists));
+        }
+        allocators.iter().for_each(super::std_containers::Allocator::restore);
+        if results[0].4 != expected_name {
+            failures.push(format!(
+                "{label}: vanilla final_name={:?}, expected {:?}",
+                String::from_utf8_lossy(&results[0].4),
+                String::from_utf8_lossy(expected_name)
+            ));
+        }
+        if results[0].3.is_empty() {
+            failures.push(format!("{label}: no UI calls recorded"));
+        }
+        if results[1] != results[0] {
+            failures.push(format!("{label}: port differs from vanilla"));
+        }
+        if results[2] != results[0] {
+            failures.push(format!("{label}: hooked differs from vanilla"));
         }
     }
 

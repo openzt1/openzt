@@ -393,6 +393,47 @@ pub(crate) fn run_ztguest_create_name_live_test(failure_log: &mut Option<std::fs
             }
         }
     }
+
+    // Fallback path: when string 0x2523 loads empty, ZTGuest::createName delegates to BFEntity::createName.
+    {
+        use openzt_detour::generated::bfapp::LOAD_STRING;
+        use retour::GenericDetour;
+        use std::sync::OnceLock;
+
+        type LoadStringFn = unsafe extern "thiscall" fn(*const u32, *const u32, *const u8) -> u32;
+        static EMPTY_2523_DETOUR: OnceLock<GenericDetour<LoadStringFn>> = OnceLock::new();
+
+        unsafe extern "thiscall" fn empty_2523_stub(this: *const u32, id: *const u32, buf: *const u8) -> u32 {
+            if id as u32 == 0x2523 {
+                save_to_memory(buf as u32, 0u8);
+                return 0;
+            }
+            unsafe { EMPTY_2523_DETOUR.get().unwrap().call(this, id, buf) }
+        }
+
+        let detour = EMPTY_2523_DETOUR.get_or_init(|| unsafe {
+            GenericDetour::new(LOAD_STRING.vanilla(), empty_2523_stub as LoadStringFn).expect("detour LOAD_STRING")
+        });
+        save_to_memory(guest_type + 0x5b, 0u8);
+        let g_real = live_support::build_standalone_guest(guest_type);
+        let g_port = live_support::build_standalone_guest(guest_type);
+        let g_hook = live_support::build_standalone_guest(guest_type);
+
+        unsafe { detour.enable().expect("enable LOAD_STRING stub") };
+        crate::detour_toggles::with_disabled(
+            |m, _| m.contains("std_containers") || m.contains("ztguest") || m.contains("bfentity"),
+            || unsafe { CREATE_NAME.vanilla()(g_real.0 as *const u32) },
+        );
+        crate::ztguest::virtuals::create_name(g_port.0);
+        unsafe { CREATE_NAME.hooked()(g_hook.0 as *const u32) };
+        unsafe { detour.disable().expect("disable LOAD_STRING stub") };
+
+        let (n_real, n_port, n_hook) = (read_name(g_real), read_name(g_port), read_name(g_hook));
+        if n_real != n_port || n_real != n_hook || n_real.is_empty() {
+            failures.push(format!("empty_2523 fallback: real={n_real:?} port={n_port:?} hooked={n_hook:?}"));
+        }
+    }
+
     save_to_memory(guest_type + 0x5b, orig_numbered);
     finish_test(test_name, failures, failure_log)
 }

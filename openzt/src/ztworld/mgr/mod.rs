@@ -45,9 +45,9 @@ const WORLD_MGR_BYTES: usize = 0x218;
 pub(crate) static WORLD_MGR_ALLOCATIONS: crate::alloc_registry::AllocRegistry = crate::alloc_registry::AllocRegistry::new("ZTWorldMgr");
 
 /// Moves `ZTWorldMgr`'s allocation onto `Box`. `create` builds a zeroed block and constructs the manager in it. The
-/// scalar deleting wrapper (`0x57cefb`) destructs a registered manager and frees the shell through `Box`; the
-/// manager's containers, sounds and animations are vanilla's either way. An unregistered pointer goes to the vanilla
-/// wrapper through `<NAME>_DETOUR.call`.
+/// scalar deleting wrapper (`0x57cefb`) runs `destruct_zt_world_mgr` unconditionally; when `delete_flag & 1 != 0`, a
+/// registered manager's shell is freed through `Box` and an unregistered pointer is freed through `OPERATOR_DELETE`.
+/// The manager's containers, sounds and animations are vanilla's either way.
 mod allocator_detours {
     use openzt_detour::generated::{
         standalone::OPERATOR_DELETE,

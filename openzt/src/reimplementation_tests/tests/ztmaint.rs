@@ -2302,22 +2302,104 @@ pub(crate) fn run_ztmaint_update_fence_list_live_test(failure_log: &mut Option<s
     }
 
     // Case 2: forced rebuild (force = true) on the live world.
+    // Wear at least one in-zoo habitat fence so it is worth fixing, and seed every live maintenance
+    // worker's cached vectors (+0x270, +0x27c) as non-empty so clearing them is verified across all poles.
+    let world = globals().ztworldmgr();
+    let mut worn_fence: Option<(u32, i32)> = None;
+    let mut maint_workers: Vec<(u32, [u32; 4])> = Vec::new();
+    for entity in world.entity_array() {
+        if entity == 0 {
+            continue;
+        }
+        if worn_fence.is_none() && unsafe { crate::ztmegatilemgr::entity_type_matches(entity, 0x0023_8660) } {
+            let entity_type: u32 = get_from_memory(entity + 0x128);
+            let tile = unsafe { openzt_detour::generated::bfentity::GET_TILE.hooked()(entity as *const u32) } as u32;
+            if entity_type != 0 && get_from_memory::<u8>(entity_type + 0x192) != 0 && crate::bftile::is_in_zoo(tile, true) {
+                worn_fence = Some((entity, get_from_memory::<i32>(entity + 0x160)));
+            }
+        }
+        if unsafe { crate::ztmegatilemgr::entity_type_matches(entity, crate::ztmaint::MAINT_TYPE_TAG_RVA) } {
+            maint_workers.push((
+                entity,
+                [
+                    get_from_memory(entity + 0x270),
+                    get_from_memory(entity + 0x274),
+                    get_from_memory(entity + 0x27c),
+                    get_from_memory(entity + 0x280),
+                ],
+            ));
+        }
+    }
+    if worn_fence.is_none() {
+        failures.push("no in-zoo habitat fence found in live world to wear".to_string());
+    }
+    if maint_workers.is_empty() {
+        failures.push("no live ZTMaint workers found in live world".to_string());
+    }
+    if let Some((fence, _)) = worn_fence {
+        save_to_memory(fence + 0x160, 0i32);
+    }
+
     let mut force_results = Vec::new();
     for pole in [Pole::Vanilla, Pole::Port, Pole::Hooked] {
         save_to_memory(guard_addr, saved_guard | 1);
         save_to_memory(next_tick_addr, 0u32);
+        for &(worker, saved_vecs) in &maint_workers {
+            let b1 = if saved_vecs[0] != 0 { saved_vecs[0] } else { 0x1000 };
+            let b2 = if saved_vecs[2] != 0 { saved_vecs[2] } else { 0x2000 };
+            save_to_memory(worker + 0x270, b1);
+            save_to_memory(worker + 0x274, b1.wrapping_add(4));
+            save_to_memory(worker + 0x27c, b2);
+            save_to_memory(worker + 0x280, b2.wrapping_add(4));
+        }
         match pole {
             Pole::Vanilla => with_all_ports_off(&[], || unsafe { UPDATE_FENCE_LIST.vanilla()(1) }),
             Pole::Port => crate::ztmaint::update_fence_list(true),
             Pole::Hooked => unsafe { UPDATE_FENCE_LIST.hooked()(1) },
         }
-        force_results.push(read_queue());
+        let worker_vecs: Vec<[u32; 4]> = maint_workers
+            .iter()
+            .map(|&(worker, _)| {
+                [
+                    get_from_memory(worker + 0x270),
+                    get_from_memory(worker + 0x274),
+                    get_from_memory(worker + 0x27c),
+                    get_from_memory(worker + 0x280),
+                ]
+            })
+            .collect();
+        force_results.push((read_queue(), worker_vecs));
     }
-    if force_results[1] != force_results[0] {
-        failures.push(format!("force port != vanilla: {} vs {} entries", force_results[1].len(), force_results[0].len()));
+
+    if let Some((fence, orig_condition)) = worn_fence {
+        save_to_memory(fence + 0x160, orig_condition);
     }
-    if force_results[2] != force_results[0] {
-        failures.push(format!("force hooked != vanilla: {} vs {} entries", force_results[2].len(), force_results[0].len()));
+    for &(worker, saved_vecs) in &maint_workers {
+        save_to_memory(worker + 0x270, saved_vecs[0]);
+        save_to_memory(worker + 0x274, saved_vecs[1]);
+        save_to_memory(worker + 0x27c, saved_vecs[2]);
+        save_to_memory(worker + 0x280, saved_vecs[3]);
+    }
+
+    if force_results[0].0.is_empty() {
+        failures.push("force rebuild produced an empty fence queue".to_string());
+    }
+    if force_results[1].0 != force_results[0].0 {
+        failures.push(format!("force port queue != vanilla: {} vs {} entries", force_results[1].0.len(), force_results[0].0.len()));
+    }
+    if force_results[2].0 != force_results[0].0 {
+        failures.push(format!("force hooked queue != vanilla: {} vs {} entries", force_results[2].0.len(), force_results[0].0.len()));
+    }
+    if force_results[1].1 != force_results[0].1 {
+        failures.push(format!("force port maint vectors != vanilla: {:x?} vs {:x?}", force_results[1].1, force_results[0].1));
+    }
+    if force_results[2].1 != force_results[0].1 {
+        failures.push(format!("force hooked maint vectors != vanilla: {:x?} vs {:x?}", force_results[2].1, force_results[0].1));
+    }
+    for (idx, vecs) in force_results[0].1.iter().enumerate() {
+        if vecs[0] != vecs[1] || vecs[2] != vecs[3] {
+            failures.push(format!("maint worker {idx} cached vectors were not cleared: {vecs:x?}"));
+        }
     }
 
     save_to_memory(guard_addr, saved_guard);

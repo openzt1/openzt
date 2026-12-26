@@ -727,8 +727,9 @@ mod marketing_config_reimplementation {
         drop(unsafe { Vec::<ZTMarketingFundingLevel>::from_raw_parts(marketing.vector_start as *mut ZTMarketingFundingLevel, cap, cap) });
     }
 
-    /// `~ZTMarketing` (`0x00501288`) and `operator delete`, for a `ZTMarketing` vanilla built (the load detour's
-    /// fallback): releases the config, frees the funding table and the config's section map.
+    /// `~ZTMarketing` (`0x00501288`) and `operator delete`, for a `ZTMarketing` vanilla built (an unregistered
+    /// pointer not in `MARKETING_ALLOCATIONS`): releases the config, frees the funding table and the config's section
+    /// map.
     fn destroy_vanilla_marketing(marketing: u32) {
         crate::bfconfigfile::release(marketing);
         let begin: u32 = get_from_memory(marketing + std::mem::offset_of!(ZTMarketing, vector_start) as u32);

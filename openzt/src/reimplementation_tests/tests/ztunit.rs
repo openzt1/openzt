@@ -1322,18 +1322,34 @@ pub(crate) fn run_ztunit_init_after_load_live_test(failure_log: &mut Option<std:
 }
 
 /// `ZTUNIT_DEBUG_CHECK_HABITAT_LIVE`: compares `ZTUnit::debugCheckHabitat_0x61315b` (`0x0061315b`, vtable `+0x190`)
-/// between `.vanilla()`, the Rust port, and virtual dispatch (`.hooked()`) across live animals, guests, staff, and null.
+/// between `.vanilla()`, the Rust port, and virtual dispatch (`.hooked()`) across live animals, guests, staff, and null,
+/// recording `getHabitat` (`+0x24c`) calls per pole.
 pub(crate) fn run_ztunit_debug_check_habitat_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use std::sync::Mutex;
+
+    const VTABLE_WORDS: usize = 0x260 / 4;
+    const GET_HABITAT_SLOT: usize = 0x24c / 4;
+    static HABITAT_CALLS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    unsafe extern "thiscall" fn record_get_habitat(this: u32) -> u32 {
+        HABITAT_CALLS.lock().unwrap().push(this);
+        0
+    }
+
     let test_name = "ZTUNIT_DEBUG_CHECK_HABITAT_LIVE";
     let mut failures: Vec<String> = Vec::new();
     let mut checked = 0usize;
+    let mut total_habitat_calls = 0usize;
 
     // Null receiver
+    HABITAT_CALLS.lock().unwrap().clear();
     let real_null = unsafe { crate::ztunit::DEBUG_CHECK_HABITAT.vanilla()(std::ptr::null()) };
+    let real_null_calls = std::mem::take(&mut *HABITAT_CALLS.lock().unwrap());
     let port_null = ZTUnit(0).debug_check_habitat();
+    let port_null_calls = std::mem::take(&mut *HABITAT_CALLS.lock().unwrap());
     let hooked_null = unsafe { crate::ztunit::DEBUG_CHECK_HABITAT.hooked()(std::ptr::null()) };
-    check(&mut failures, "null real vs port", real_null, port_null);
-    check(&mut failures, "null real vs hooked", real_null, hooked_null);
+    let hooked_null_calls = std::mem::take(&mut *HABITAT_CALLS.lock().unwrap());
+    check(&mut failures, "null real vs port", (real_null, &real_null_calls), (port_null, &port_null_calls));
+    check(&mut failures, "null real vs hooked", (real_null, &real_null_calls), (hooked_null, &hooked_null_calls));
 
     // Live units of every class in the world whose vtable +0x190 points to 0x0061315b
     let world = globals().ztworldmgr();
@@ -1358,22 +1374,44 @@ pub(crate) fn run_ztunit_debug_check_habitat_live_test(failure_log: &mut Option<
             continue;
         }
         seen_vtables.insert(vtable);
+
+        // Clone the entity's vtable with slot +0x24c patched to record getHabitat calls.
+        let mut patched_vt = [0u32; VTABLE_WORDS];
+        for (i, word) in patched_vt.iter_mut().enumerate() {
+            *word = get_from_memory(vtable + (i as u32) * 4);
+        }
+        patched_vt[GET_HABITAT_SLOT] = record_get_habitat as *const () as usize as u32;
+        save_to_memory(entity, patched_vt.as_ptr() as u32);
+
         // Vanilla reads `.data` byte 0x006522d0 (initial value 1) and executes INT3 on animals/guests when non-zero;
         // clear it around the .vanilla() call and restore immediately.
         let debug_break_addr = base + 0x0025_22d0;
         let saved_break: u8 = get_from_memory(debug_break_addr);
         save_to_memory(debug_break_addr, 0u8);
+        HABITAT_CALLS.lock().unwrap().clear();
         let real_ans = unsafe { crate::ztunit::DEBUG_CHECK_HABITAT.vanilla()(entity as *const u32) };
+        let real_calls = std::mem::take(&mut *HABITAT_CALLS.lock().unwrap());
         save_to_memory(debug_break_addr, saved_break);
+
         let port_ans = ZTUnit(entity).debug_check_habitat();
+        let port_calls = std::mem::take(&mut *HABITAT_CALLS.lock().unwrap());
+
         let vtable_fn: unsafe extern "thiscall" fn(u32) -> bool = unsafe { crate::util::virtual_method(entity, 0x190) };
         let hooked_ans = unsafe { vtable_fn(entity) };
-        check(&mut failures, &format!("vtable {vtable:#x} real vs port"), real_ans, port_ans);
-        check(&mut failures, &format!("vtable {vtable:#x} real vs hooked"), real_ans, hooked_ans);
+        let hooked_calls = std::mem::take(&mut *HABITAT_CALLS.lock().unwrap());
+
+        save_to_memory(entity, vtable);
+
+        total_habitat_calls += real_calls.len();
+        check(&mut failures, &format!("vtable {vtable:#x} real vs port"), (real_ans, &real_calls), (port_ans, &port_calls));
+        check(&mut failures, &format!("vtable {vtable:#x} real vs hooked"), (real_ans, &real_calls), (hooked_ans, &hooked_calls));
         checked += 1;
     }
     if checked == 0 {
         failures.push("no live ZTUnit instances with slot +0x190 == 0x0061315b found".to_string());
+    }
+    if total_habitat_calls == 0 {
+        failures.push("vacuous run: no getHabitat (+0x24c) call was recorded on any live unit".to_string());
     }
     finish_test(test_name, failures, failure_log)
 }

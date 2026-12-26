@@ -1875,6 +1875,32 @@ pub(crate) fn run_std_trees_string_word_map_insert_hint_live_test(failure_log: &
     finish_test("STD_TREES_STRING_WORD_MAP_INSERT_HINT_LIVE", failures, failure_log)
 }
 
+/// Preorder dump of an RB-tree's exact shape and node colours (independent of heap addresses),
+/// paired with the header's colour, size, and leftmost/rightmost keys.
+fn dump_tree_shape<K>(container: u32, key_of: &impl Fn(u32) -> K) -> (u8, u32, Option<K>, Option<K>, Vec<Option<(u8, K)>>) {
+    fn preorder<K>(node: u32, key_of: &impl Fn(u32) -> K, out: &mut Vec<Option<(u8, K)>>) {
+        if node == 0 {
+            out.push(None);
+            return;
+        }
+        let color: u8 = get_from_memory(node);
+        out.push(Some((color, key_of(node))));
+        preorder(get_from_memory(node + 8), key_of, out);
+        preorder(get_from_memory(node + 0xc), key_of, out);
+    }
+    let head: u32 = get_from_memory(container);
+    let size: u32 = get_from_memory(container + 4);
+    let head_color: u8 = get_from_memory(head);
+    let root: u32 = get_from_memory(head + 4);
+    let left: u32 = get_from_memory(head + 8);
+    let right: u32 = get_from_memory(head + 0xc);
+    let leftmost = (left != head).then(|| key_of(left));
+    let rightmost = (right != head).then(|| key_of(right));
+    let mut nodes = Vec::new();
+    preorder(root, key_of, &mut nodes);
+    (head_color, size, leftmost, rightmost, nodes)
+}
+
 /// `STD_TREES_STRING_SET_INSERT_LIVE`: compares `msvc_std::set<string>::insert_0x607ab7` (`0x00607ab7`) across
 /// `.vanilla()` (with `std_trees` and `std_containers` detours off), the Rust port and `.hooked()`, exercising
 /// empty-tree, ascending, descending, duplicate, empty-string and >128-byte-string insertions.
@@ -1897,7 +1923,7 @@ pub(crate) fn run_std_trees_string_set_insert_live_test(failure_log: &mut Option
         "fig",
     ];
 
-    let run_pole = |pole: Pole| -> Result<(Vec<(Vec<u8>, bool)>, Vec<Vec<u8>>), String> {
+    let run_pole = |pole: Pole| -> Result<_, String> {
         let mut container_storage = Box::new([0u32; 3]);
         let container = container_storage.as_mut_ptr() as u32;
         let head = allocate(crate::vanilla_rbtree::STRING_SET_NODE_SIZE);
@@ -1933,10 +1959,10 @@ pub(crate) fn run_std_trees_string_set_insert_live_test(failure_log: &mut Option
         }
 
         crate::vanilla_rbtree::rb_validate(container)?;
-        let final_keys: Vec<Vec<u8>> = walk_nodes(head).map(|node| crate::vanilla_string::object_bytes(node + 0x10)).collect();
+        let shape = dump_tree_shape(container, &|node| crate::vanilla_string::object_bytes(node + 0x10));
         crate::vanilla_rbtree::rb_string_set_clear(container);
         rb_tree_destroy(container, crate::vanilla_rbtree::STRING_SET_NODE_SIZE);
-        Ok((results, final_keys))
+        Ok((results, shape))
     };
 
     match (run_pole(Pole::Vanilla), run_pole(Pole::Port), run_pole(Pole::Hooked)) {
@@ -1973,7 +1999,7 @@ pub(crate) fn run_std_trees_ptr_set_insert_live_test(failure_log: &mut Option<st
         keys.push(0x1000 + ((state >> 16) % 32) * 0x10);
     }
 
-    let run_pole = |pole: Pole| -> Result<(Vec<(u32, bool)>, Vec<u32>), String> {
+    let run_pole = |pole: Pole| -> Result<_, String> {
         let mut container_storage = Box::new([0u32; 3]);
         let container = container_storage.as_mut_ptr() as u32;
         let head = allocate(TREE20_NODE_SIZE);
@@ -2015,9 +2041,9 @@ pub(crate) fn run_std_trees_ptr_set_insert_live_test(failure_log: &mut Option<st
         }
 
         crate::vanilla_rbtree::rb_validate(container)?;
-        let final_keys: Vec<u32> = walk_nodes(head).map(|node| get_from_memory::<u32>(node + 0x10)).collect();
+        let shape = dump_tree_shape(container, &|node| get_from_memory::<u32>(node + 0x10));
         rb_tree_destroy(container, TREE20_NODE_SIZE);
-        Ok((results, final_keys))
+        Ok((results, shape))
     };
 
     match (run_pole(Pole::Vanilla), run_pole(Pole::Port), run_pole(Pole::Hooked)) {
