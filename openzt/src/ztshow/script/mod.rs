@@ -226,6 +226,10 @@ pub(crate) mod live_support {
         STATE.lock().unwrap().next_id_counter = 0;
     }
 
+    pub(crate) fn fresh_encoded() -> Vec<u8> {
+        mgr::encode_mgr(&mgr::ShowScriptMgrState::default())
+    }
+
     pub(crate) fn registered_script_count() -> usize {
         STATE.lock().unwrap().scripts.len()
     }

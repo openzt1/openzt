@@ -221,8 +221,8 @@ pub(crate) fn run_ztshowscriptmgr_real_zoo_roundtrip_live_test(failure_log: &mut
 /// the round-trip test above, this hand-builds byte buffers directly and calls it directly - no need
 /// to go through the hooked address (real `SAVE` always writes the current format, so it can never
 /// naturally produce an old-version stream). Exercises the format's version gates directly:
-/// - `version <= 0x58`: the store is cleared but the stream is never read at all (empty buffer,
-///   `load_mgr` still returns `true`).
+/// - `version <= 0x58`: the store is left alone and the stream is never read (empty buffer, `load_mgr`
+///   still returns `true`).
 /// - `0x58 < version <= 0x66`: an item's base fields are read but `normalHelpID`/`grayedHelpID`/icon
 ///   strings are left at [`crate::ztshowscriptmgr::ShowScriptItem::default`]'s values (that half of
 ///   the buffer is never written/read).
@@ -247,14 +247,14 @@ pub(crate) fn run_ztshowscriptmgr_load_version_gates_live_test(failure_log: &mut
         };
     }
 
-    // version <= 0x58: store cleared, stream never read, still reports success.
+    // version <= 0x58: store kept, stream never read, still reports success.
     ztshowscriptmgr::live_support::reset_state();
     let _ = make_registered_show_script(1, 1);
     io_redirect::begin_replay(Vec::new());
     let ok = ztshowscriptmgr::load_mgr(file_ptr, 0x58);
     io_redirect::end_replay();
     check!(ok, "version<=0x58 should return true");
-    check!(ztshowscriptmgr::live_support::registered_script_count() == 0, "version<=0x58 should clear the store");
+    check!(ztshowscriptmgr::live_support::registered_script_count() == 1, "version<=0x58 should keep the store");
 
     // 0x58 < version <= 0x66: base fields read, extended fields stay default. Also stays <= 0x60, so
     // no trailing counter bytes are needed/read.
@@ -401,4 +401,28 @@ pub(crate) fn run_ztshowscript_ctor_registration_live_test(failure_log: &mut Opt
         let _ = log_file.write_all(format!("Test Failed {}\n", test_name).as_bytes());
     }
     fail_flag
+}
+
+/// `ZTSHOWSCRIPTMGR_FRESH_SAVE_LIVE`: what a manager that has registered nothing saves. Loading a save older than the
+/// script counter leaves this counter in place.
+pub(crate) fn run_ztshowscriptmgr_fresh_save_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTSHOWSCRIPTMGR_FRESH_SAVE_LIVE";
+    let block = unsafe { standalone::OPERATOR_NEW.original()(0x10) } as u32;
+    let dummy_file: u32 = 0;
+    unsafe { openzt_detour::generated::ztshowscriptmgr::CONSTRUCTOR.vanilla()(block as *const u32) };
+    io_redirect::begin_capture();
+    unsafe { openzt_detour::generated::ztshowscriptmgr::SAVE.vanilla()(block as *const u32, &dummy_file as *const u32 as *const i8) };
+    let vanilla = io_redirect::end_capture();
+    let port = ztshowscriptmgr::live_support::fresh_encoded();
+
+    if vanilla == port {
+        write_success_line(failure_log, test_name);
+        false
+    } else {
+        error!("{test_name}: vanilla {vanilla:02x?}, port {port:02x?}");
+        if let Some(log_file) = failure_log {
+            let _ = log_file.write_all(format!("Test Failed {test_name}\n").as_bytes());
+        }
+        true
+    }
 }

@@ -454,20 +454,41 @@ def vtable_names():
     return {int(c[1], 16): c[0].split("::")[0] for c in (line.split(",") for line in lines)}
 
 
+def align_states(one, two, window=64):
+    """Where two RNG state sequences part. Either side may skip states: a port that draws several times in a row only
+    stores the last."""
+    i = j = 0
+    while i < len(one) and j < len(two):
+        if one[i] == two[j]:
+            i, j = i + 1, j + 1
+        elif two[j] in one[i:i + window]:
+            i = one.index(two[j], i)
+        elif one[i] in two[j:j + window]:
+            j = two.index(one[i], j)
+        else:
+            break
+    return i, j
+
+
 def compare_draws(args):
-    """Vanilla against vanilla, RNG writes only: repeats until a pair draws differently, then shows where."""
+    """RNG writes only: repeats until a pair draws differently, then shows where. Between two sides the draw sites
+    never match, so the first tick with a different number of draws is listed in full."""
     for attempt in range(1, args.attempts + 1):
         # Every tick is dumped, so the saved state can be compared up to the tick whose draws part.
         dumps = ",".join(map(str, range(args.ticks + 1)))
-        mask = ROOT / "target" / "sim" / "mask_vanilla.txt"
-        mask = mask if mask.exists() else None
-        a, rows_a = run("vanilla", "a_draws", args, dump=dumps, mask=mask)
-        b, rows_b = run("vanilla", "b_draws", args, dump=dumps, mask=mask)
+        masks = [ROOT / "target" / "sim" / f"mask_{side}.txt" for side in (args.a, args.b)]
+        masks = [mask if mask.exists() else None for mask in masks]
+        a, rows_a = run(args.a, "a_draws", args, dump=dumps, mask=masks[0])
+        b, rows_b = run(args.b, "b_draws", args, dump=dumps, mask=masks[1])
         saved = next((t for t in sorted(rows_a) if rows_a[t] [1:] != rows_b[t][1:]), None)
         one, two = ([line.split("\t") for line in (f / "draws.tsv").read_text().splitlines()] for f in (a, b))
-        first = next((i for i, (x, y) in enumerate(zip(one, two)) if x[:3] != y[:3]), None)
+        width = 3 if args.a == args.b else 2
+        first = next((i for i, (x, y) in enumerate(zip(one, two)) if x[:width] != y[:width]), None)
         if first is None and len(one) != len(two):
             first = min(len(one), len(two))
+        if args.a != args.b:
+            i, j = align_states([d[1] for d in one], [d[1] for d in two])
+            first = None if (i, j) == (len(one), len(two)) else i
         if first is None:
             print(f"pair {attempt}: {len(one)} draws, identical; saved state first differs at tick {saved}")
             continue
@@ -481,6 +502,14 @@ def compare_draws(args):
                 if int(address, 16):
                     print(f"        from {name_of(int(address, 16), starts, rows)}")
         print(f"pair {attempt}: draw {first} of {len(one)}/{len(two)} differs")
+        if args.a != args.b:
+            i, j = align_states([d[1] for d in one], [d[1] for d in two])
+            for label, draws, at in (("A", one, i), ("B", two, j)):
+                print(f"{label}: states last agree before draw {at}")
+                for index, draw in enumerate(draws[max(0, at - 4):at + args.draw_limit], start=max(0, at - 4)):
+                    show(f"{label} {index}", draw)
+            print(f"saved state first differs at tick {saved}")
+            return 1
         for index in range(max(0, first - 2), first):
             show(f"same {index}", one[index])
         for label, draws in (("A", one), ("B", two)):
@@ -503,8 +532,9 @@ def main():
     parser.add_argument("--zoo", default=None, help="zoo save path (default: script header or default test zoo)")
     parser.add_argument("--no-poison", dest="poison", action="store_false",
                         help="do not fill fresh operator_new blocks with a fixed byte (uninitialised fields then differ per run)")
-    parser.add_argument("--draws", action="store_true", help="vanilla pairs: find the first RNG draw that differs")
+    parser.add_argument("--draws", action="store_true", help="find the first RNG draw that differs between --a and --b")
     parser.add_argument("--attempts", type=int, default=6)
+    parser.add_argument("--draw-limit", type=int, default=60, help="draws listed per side when the sides differ")
     parser.add_argument("--record", nargs="?", const="port", choices=["vanilla", "port"],
                         help="compare a recorded run of this side (default port) with an unrecorded one; ignores --a/--b")
     parser.add_argument("--real-clock", action="store_true")

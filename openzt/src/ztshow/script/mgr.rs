@@ -106,11 +106,20 @@ pub fn destruct_script_mgr(this: u32) {
     rb_tree_destroy(this + 0x4, SCRIPT_MAP_NODE_SIZE);
 }
 
-#[derive(Default)]
 pub(crate) struct ShowScriptMgrState {
     pub(crate) scripts: BTreeMap<u16, ShowScriptData>,
     pub(crate) aliases: HashMap<u32, u16>,
     pub(crate) next_id_counter: u16,
+}
+
+/// The initial value of vanilla's id counter (`DAT_0063e484`). Saves of version `0x60` and older do not carry it, so
+/// it is written back out by the next save.
+const FIRST_ID_COUNTER: u16 = 2000;
+
+impl Default for ShowScriptMgrState {
+    fn default() -> Self {
+        Self { scripts: BTreeMap::new(), aliases: HashMap::new(), next_id_counter: FIRST_ID_COUNTER }
+    }
 }
 
 pub(crate) static STATE: LazyLock<Mutex<ShowScriptMgrState>> =
@@ -280,11 +289,11 @@ pub fn save_script(this_ptr: u32, file: *const u32) -> bool {
 
 pub fn load_mgr(file: *const u32, version: u32) -> bool {
     let mut state = STATE.lock().unwrap();
-    state.scripts.clear();
-    state.aliases.clear();
     if version <= 0x58 {
         return true;
     }
+    state.scripts.clear();
+    state.aliases.clear();
     let Some(count) = super::script::read_u32(file) else {
         return false;
     };

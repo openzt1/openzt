@@ -9193,6 +9193,61 @@ pub(crate) fn run_zthabitatmgr_terrain_changed_cluster_smoke_live_test(failure_l
     false
 }
 
+/// `ZTHABITATMGR_TERRAIN_CHANGED_ORDER_LIVE`: vanilla `terrainChanged` (`0x004dbc79`) rates a habitat, updates its
+/// neighbours and sets `+0x30` before it starts on the next one. The order decides which habitats' escapability checks
+/// run, and which game RNG draws each recalculation gets.
+pub(crate) fn run_zthabitatmgr_terrain_changed_order_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    use crate::reimplementation_tests::generate_faces_recorder;
+    use crate::zthabitat::support::{lock_species_rating_cache, SpeciesRatingCacheEntry};
+
+    let test_name = "ZTHABITATMGR_TERRAIN_CHANGED_ORDER_LIVE";
+    let habitat_mgr = globals().zthabitatmgr();
+    // Ratings no habitat can fall below, so every species of every entry asks for faces.
+    let entries: Vec<SpeciesRatingCacheEntry> = (0..habitat_mgr.exhibit_array().len())
+        .map(|i| habitat_mgr.exhibit_array().get_ptr(i))
+        .filter(|&ptr| ptr != 0 && get_from_memory::<u8>(ptr + 0x2c) == 0)
+        .filter_map(|ptr| {
+            let species = unsafe { ref_from_memory::<ZTHabitat>(ptr) }.surrounding_species();
+            let ratings = species.into_iter().map(|species| (get_from_memory::<i32>(species + 0x1ec), -1.0e9f32)).collect::<std::collections::HashMap<_, _>>();
+            (!ratings.is_empty()).then_some(SpeciesRatingCacheEntry { habitat_ptr: ptr, ratings })
+        })
+        .collect();
+    let habitats: Vec<u32> = entries.iter().map(|entry| entry.habitat_ptr).collect();
+    if habitats.len() < 2 {
+        write_success_line(failure_log, &format!("{test_name} (skipped: fewer than two habitats with species)"));
+        return false;
+    }
+    for &habitat in &habitats {
+        save_to_memory::<u8>(habitat + 0x30, 0);
+    }
+    *lock_species_rating_cache() = entries;
+
+    // A later escapability check clears the flag again, so only that some earlier habitat carries it is asserted.
+    let finished_earlier = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = finished_earlier.clone();
+    let order = habitats.clone();
+    generate_faces_recorder::set_probe(Some(Box::new(move |habitat| {
+        let mut earlier = order.iter().take_while(|&&other| other != habitat);
+        if earlier.any(|&other| get_from_memory::<u8>(other + 0x30) != 0) {
+            seen.set(true);
+        }
+    })));
+    generate_faces_recorder::begin_capture(false);
+    habitat_mgr.terrain_changed();
+    let recorded = generate_faces_recorder::end_capture();
+    generate_faces_recorder::set_probe(None);
+    lock_species_rating_cache().clear();
+
+    let mut failures = Vec::new();
+    if recorded.is_empty() {
+        failures.push("no faces were requested, so the order was not observed".to_string());
+    }
+    if !finished_earlier.get() {
+        failures.push("no habitat earlier in the cache was finished when a later one was rated".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
 pub(crate) fn run_habitat_block_service_matches_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "ZTHABITAT_BLOCK_SERVICE_MATCHES_REAL_LIVE";
 
@@ -10282,16 +10337,38 @@ pub(crate) fn run_habitat_get_viewing_areas_with_guests_live_test(failure_log: &
         }
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
 
+        // The dirty flag is one byte and the three after it are uninitialised padding: a clean area must not be
+        // recalculated (which draws from the game RNG) whatever they hold.
+        let areas: Vec<u32> = viewing_areas::viewing_areas(ptr).into_iter().filter(|&va| va != 0).collect();
+        let saved: Vec<u32> = areas.iter().map(|&va| get_from_memory::<u32>(va + 0x4c)).collect();
+        for &va in &areas {
+            if get_from_memory::<u8>(va + 0x4c) == 0 {
+                save_to_memory(va + 0x4c, 0xcdcd_cd00u32);
+            }
+        }
+        let rng = get_module_base("zoo.exe") as u32 + 0x0023_8060;
+        let rng_before: u32 = get_from_memory(rng);
+
         let mut real_vector = [0u32; 3];
         viewing_areas::with_vanilla_mirror(ptr, || with_real_neighbour_state(|| unsafe {
             zthabitat::GET_VIEWING_AREAS_WITH_GUESTS.vanilla()(ptr as *const u32, real_vector.as_mut_ptr() as *const i32)
         }));
+        let real_rng: u32 = get_from_memory(rng);
+        save_to_memory(rng, rng_before);
         let mut real_vas: Vec<u32> = (real_vector[0]..real_vector[1]).step_by(4).map(get_from_memory::<u32>).collect();
         real_vas.sort_unstable();
         free_event_vector_buffer(real_vector[0], real_vector[2] - real_vector[0]);
 
         let mut reimpl_vector = [0u32; 3];
         habitat.get_viewing_areas_with_guests(reimpl_vector.as_mut_ptr() as u32);
+        let reimpl_rng: u32 = get_from_memory(rng);
+        save_to_memory(rng, rng_before);
+        for (&va, &word) in areas.iter().zip(&saved) {
+            save_to_memory(va + 0x4c, word);
+        }
+        if real_rng != reimpl_rng {
+            failures.push(format!("habitat {i} ({ptr:#010x}): rng after real={real_rng:#010x}, reimpl={reimpl_rng:#010x}"));
+        }
         let mut reimpl_vas: Vec<u32> = (reimpl_vector[0]..reimpl_vector[1]).step_by(4).map(get_from_memory::<u32>).collect();
         reimpl_vas.sort_unstable();
         free_event_vector_buffer(reimpl_vector[0], reimpl_vector[2] - reimpl_vector[0]);

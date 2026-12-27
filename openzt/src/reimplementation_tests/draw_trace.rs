@@ -79,11 +79,14 @@ struct Draw {
     eip: u32,
     /// The vtables of whatever `ecx`/`esi`/`edi`/`ebx` point at, zero where that is not an object.
     objects: [u32; 4],
-    /// Return addresses found on the stack, nearest first. A scan, so stale ones can appear.
-    chain: [u32; 6],
+    /// Return addresses found on the stack, nearest first, in `zoo.exe` or our own DLL. A scan, so stale ones can
+    /// appear.
+    chain: [u32; 12],
 }
 
 static WATCHED: AtomicU32 = AtomicU32::new(0);
+/// Our DLL's image, for return addresses in the ports.
+static OWN_IMAGE: (AtomicU32, AtomicU32) = (AtomicU32::new(0), AtomicU32::new(0));
 static RECORDING: AtomicBool = AtomicBool::new(false);
 static TICK: AtomicU32 = AtomicU32::new(0);
 static DRAWS: Mutex<Vec<Draw>> = Mutex::new(Vec::new());
@@ -95,8 +98,8 @@ fn stack_base() -> u32 {
 }
 
 fn follows_call(address: u32) -> bool {
-    CODE.contains(&address)
-        && CODE.contains(&(address - 7))
+    let own = OWN_IMAGE.0.load(Ordering::Relaxed)..OWN_IMAGE.1.load(Ordering::Relaxed);
+    (CODE.contains(&address) && CODE.contains(&(address - 7)) || own.contains(&address) && own.contains(&(address - 7)))
         && (get_from_memory::<u8>(address - 5) == 0xe8
             || [2u32, 3, 6].iter().any(|&length| get_from_memory::<u8>(address - length) == 0xff))
 }
@@ -143,7 +146,7 @@ fn record(context: &Context) {
     if draws.len() == draws.capacity() {
         return;
     }
-    let mut chain = [0; 6];
+    let mut chain = [0; 12];
     let mut found = 0;
     let end = stack_base().min(context.esp + 0x2000);
     let mut slot = context.esp;
@@ -162,6 +165,14 @@ fn record(context: &Context) {
 /// Arms the breakpoint on `address` for the calling thread. Nothing is recorded until [`set_tick`].
 pub(super) fn arm(address: u32) {
     WATCHED.store(address, Ordering::Relaxed);
+    let base = super::io_redirect::own_module_base() as u32;
+    if base != 0 {
+        // `IMAGE_OPTIONAL_HEADER32::SizeOfImage`, behind the PE header `IMAGE_DOS_HEADER::e_lfanew` points at.
+        let size: u32 = get_from_memory(base + get_from_memory::<u32>(base + 0x3c) + 0x50);
+        // The first page holds headers, so the seven bytes `follows_call` looks back stay inside the image.
+        OWN_IMAGE.0.store(base + 0x1000, Ordering::Relaxed);
+        OWN_IMAGE.1.store(base + size, Ordering::Relaxed);
+    }
     DRAWS.lock().unwrap().reserve_exact(CAPACITY);
     unsafe {
         AddVectoredExceptionHandler(1, handle);
@@ -179,9 +190,13 @@ pub(super) fn set_tick(tick: Option<u32>) {
 pub(super) fn report() -> String {
     let mut out = String::new();
     for draw in DRAWS.lock().unwrap().iter() {
-        let _ = write!(out, "{}\t{:08x}\t{:x}", draw.tick, draw.state, draw.eip);
-        for value in draw.objects.iter().chain(&draw.chain) {
+        let eip = super::io_redirect::stable_address(draw.eip as usize);
+        let _ = write!(out, "{}\t{:08x}\t{eip:x}", draw.tick, draw.state);
+        for value in &draw.objects {
             let _ = write!(out, "\t{value:x}");
+        }
+        for &value in &draw.chain {
+            let _ = write!(out, "\t{:x}", super::io_redirect::stable_address(value as usize));
         }
         out.push('\n');
     }

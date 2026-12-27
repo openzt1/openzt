@@ -28,6 +28,13 @@ thread_local! {
     static ANIMAL_FACE_CAPTURE_ACTIVE: Cell<bool> = const { Cell::new(false) };
     static RECORDED: RefCell<Vec<Recorded>> = const { RefCell::new(Vec::new()) };
     static SCRIPTED_TRUE_RESULTS: Cell<bool> = const { Cell::new(false) };
+    static PROBE: RefCell<Option<Box<dyn FnMut(u32)>>> = const { RefCell::new(None) };
+}
+
+/// Runs `probe` with the habitat of every captured `generateFaces` request, so a test can look at the state the caller
+/// was in when it asked. `None` removes it.
+pub fn set_probe(probe: Option<Box<dyn FnMut(u32)>>) {
+    PROBE.with(|p| *p.borrow_mut() = probe);
 }
 
 /// The value a captured `generateFaces` call returns when scripted-true results are on (otherwise always
@@ -66,6 +73,11 @@ pub fn intercept(habitat: u32, species_type: u32, smile: bool) -> Option<bool> {
         return None;
     }
     record(Recorded::GenerateFaces { habitat, species_type, smile });
+    PROBE.with(|p| {
+        if let Some(probe) = p.borrow_mut().as_mut() {
+            probe(habitat);
+        }
+    });
     Some(SCRIPTED_TRUE_RESULTS.with(|s| s.get()) && scripted_result(species_type, smile))
 }
 

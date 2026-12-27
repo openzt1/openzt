@@ -76,14 +76,20 @@ unsafe extern "system" {
     fn GetModuleHandleExA(flags: u32, address: *const c_void, module: *mut usize) -> i32;
 }
 
-fn stable_address(address: usize) -> usize {
-    const FROM_ADDRESS_UNCHANGED_REFCOUNT: u32 = 0x4 | 0x2;
-    static OWN_RANGE: OnceLock<usize> = OnceLock::new();
-    let base = *OWN_RANGE.get_or_init(|| {
+const FROM_ADDRESS_UNCHANGED_REFCOUNT: u32 = 0x4 | 0x2;
+
+/// Where our DLL is loaded, or zero.
+pub(super) fn own_module_base() -> usize {
+    static OWN_BASE: OnceLock<usize> = OnceLock::new();
+    *OWN_BASE.get_or_init(|| {
         let mut module = 0;
-        unsafe { GetModuleHandleExA(FROM_ADDRESS_UNCHANGED_REFCOUNT, stable_address as *const c_void, &mut module) };
+        unsafe { GetModuleHandleExA(FROM_ADDRESS_UNCHANGED_REFCOUNT, own_module_base as *const c_void, &mut module) };
         module
-    });
+    })
+}
+
+pub(super) fn stable_address(address: usize) -> usize {
+    let base = own_module_base();
     let mut owner = 0;
     unsafe { GetModuleHandleExA(FROM_ADDRESS_UNCHANGED_REFCOUNT, address as *const c_void, &mut owner) };
     if owner == base && base != 0 { OWN_MODULE | (address - base) } else { address }

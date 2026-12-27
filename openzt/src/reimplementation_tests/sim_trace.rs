@@ -481,7 +481,12 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
             if let Some(ref s) = script {
                 let record_tick = if tick == 0 { run_recorder::LOAD } else { tick };
                 for action in s.actions_at(tick) {
+                    // An action's draws are logged under its tick, ahead of the step's.
+                    if draws {
+                        draw_trace::set_tick(Some(tick));
+                    }
                     run_recorder::during(record_tick, || sim_script::execute_action(action, &mut action_log))?;
+                    draw_trace::set_tick(None);
                 }
             }
             if tick > 0 {

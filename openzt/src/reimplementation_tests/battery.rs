@@ -85,6 +85,7 @@ pub(super) mod detour_zoo_main {
             // run from the early battery alongside the award tests above.
             RegisteredTest { name: "ZTSHOWSCRIPTMGR_SAVE_LOAD_ROUNDTRIP_LIVE", run: tests::ztshowscriptmgr::run_ztshowscriptmgr_save_load_roundtrip_live_test },
             RegisteredTest { name: "ZTSHOWSCRIPTMGR_LOAD_VERSION_GATES_LIVE", run: tests::ztshowscriptmgr::run_ztshowscriptmgr_load_version_gates_live_test },
+            RegisteredTest { name: "ZTSHOWSCRIPTMGR_FRESH_SAVE_LIVE", run: tests::ztshowscriptmgr::run_ztshowscriptmgr_fresh_save_live_test },
             // The following seven ran as hand-inlined proptest blocks in `detour_target`, straight after
             // this list, until Stage 6 of the refactor plan folded them into ordinary `RegisteredTest`
             // entries at the same position - order preserved exactly.
@@ -978,6 +979,7 @@ pub(super) mod detour_zoo_main {
                 name: "ZTHABITATMGR_TERRAIN_CHANGED_CLUSTER_SMOKE_LIVE",
                 run: tests::zthabitatmgr::run_zthabitatmgr_terrain_changed_cluster_smoke_live_test,
             },
+            RegisteredTest { name: "ZTHABITATMGR_TERRAIN_CHANGED_ORDER_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_terrain_changed_order_live_test },
             RegisteredTest {
                 name: "ZTHABITAT_HILITE_NEIGHBORS_ROUNDTRIP_LIVE",
                 run: tests::zthabitatmgr::run_habitat_hilite_neighbors_roundtrip_live_test,

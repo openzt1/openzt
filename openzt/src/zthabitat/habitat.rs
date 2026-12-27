@@ -3244,7 +3244,7 @@ impl ZTHabitat {
             if va_ptr == 0 {
                 continue;
             }
-            if get_from_memory::<u32>(va_ptr + 0x4c) != 0 {
+            if get_from_memory::<u8>(va_ptr + 0x4c) != 0 {
                 super::viewing_area::recalculate_characteristics(va_ptr);
             }
             if get_from_memory::<i32>(va_ptr + 0x54) > 0 {

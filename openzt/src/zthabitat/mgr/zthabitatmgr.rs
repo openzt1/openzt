@@ -2940,8 +2940,6 @@ impl ZTHabitatMgr {
 
         let mut smile = false;
         let mut frown = false;
-        let mut habitat_ptrs: Vec<u32> = Vec::new();
-
         // The entries are moved out of `SPECIES_RATING_CACHE` and the lock released before any vanilla
         // call: `std::sync::Mutex` isn't reentrant, so a vanilla path that re-enters
         // `terrain_changed`/`terrain_about_to_be_changed` on this thread would otherwise deadlock
@@ -2952,7 +2950,6 @@ impl ZTHabitatMgr {
             if entry.habitat_ptr == 0 {
                 continue;
             }
-            habitat_ptrs.push(entry.habitat_ptr);
             let habitat = unsafe { ref_from_memory::<ZTHabitat>(entry.habitat_ptr) };
             habitat.set_dirty_characteristics();
             habitat.set_species_list_dirty();
@@ -2971,18 +2968,17 @@ impl ZTHabitatMgr {
                     frown |= generated;
                 }
             }
+            // Each habitat is finished before the next is rated: `+0x30` gates the escapability check a later
+            // recalculation runs, and both draw from the game RNG.
+            self.update_amphibious_neighbors(entry.habitat_ptr);
+            self.update_show_neighbors(entry.habitat_ptr);
+            save_to_memory::<u8>(entry.habitat_ptr + 0x30, 1);
         }
         let mut cache = lock_species_rating_cache();
         if cache.is_empty() {
             *cache = entries;
         }
         drop(cache);
-
-        for habitat_ptr in habitat_ptrs {
-            self.update_amphibious_neighbors(habitat_ptr);
-            self.update_show_neighbors(habitat_ptr);
-            save_to_memory::<u8>(habitat_ptr + 0x30, 1);
-        }
 
         let world_ptr = globals().ztworldmgr_ptr() as u32;
         if smile {
