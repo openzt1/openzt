@@ -8,6 +8,7 @@
     py openzt/scripts/sim_trace.py --suite              # run every script in sim_scripts/ (vanilla vs vanilla)
     py openzt/scripts/sim_trace.py --suite --b port     # run every script in sim_scripts/ (vanilla vs port)
     py openzt/scripts/sim_trace.py --suite --record vanilla  # record functions entered across the suite
+    py openzt/scripts/sim_trace.py --saves --timeout 3600    # every save in Saved Games, vanilla twice and the port
 
 `--record` runs one side (`port`, or `vanilla`) twice, the second time with the run recorder
 (`reimplementation_tests/run_recorder.rs`) over every function in `private/resources/call_graph.tsv` that is not
@@ -63,12 +64,20 @@ def run(side, label, args, dump=None, mask=None, record=False):
         env["OPENZT_SIM_MASK"] = str(mask)
     if record:
         env["OPENZT_SIM_RECORD"] = str(CALL_GRAPH)
+    # A load writes to the user's settings (vanilla appends a scenario's unlocks every time, and crashes at the
+    # thousandth), so each run gets the same file and leaves it as it was.
+    ini = GAME / "zoo.ini"
+    settings = ini.read_bytes()
     process = subprocess.Popen([str(GAME / "zoo.exe")], cwd=GAME, env=env)
     try:
         code = process.wait(timeout=args.timeout)
     except subprocess.TimeoutExpired:
-        process.kill()
         sys.exit(f"{label}: no result after {args.timeout}s (killed)")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        ini.write_bytes(settings)
     status = folder / "status.txt"
     text = status.read_text() if status.exists() else "no status file: the game exited before finishing"
     if code != 0 or text != "ok":
@@ -458,6 +467,66 @@ def run_suite(args):
     return 0 if failed == 0 else 1
 
 
+def run_saves(args):
+    """Runs every save in `Saved Games` without player input, vanilla twice and then the port. Each save's row goes to
+    `target/sim/saves_results.tsv` as it finishes, and saves already there are skipped unless `--rerun`."""
+    sim = ROOT / "target" / "sim"
+    sim.mkdir(parents=True, exist_ok=True)
+    # No actions: the script only answers dialogs the ticks raise, and pins the cursor and keys.
+    script = sim / "saves_script.txt"
+    script.write_text("auto_dialog accept\n")
+    results = sim / "saves_results.tsv"
+    done = {}
+    if results.exists() and not args.rerun:
+        done = {line.split("\t")[0]: line for line in results.read_text(encoding="utf-8").splitlines()}
+    saves = sorted((GAME / "Saved Games").glob("*.zoo"), key=natural_sort_key)
+    if args.only:
+        saves = [s for s in saves if s.name in args.only]
+    starts, rows = functions()
+    allowlist_sites = load_script_noise_allowlist()
+    cache = {}
+    failed = 0
+    for index, save in enumerate(saves, start=1):
+        if save.name in done:
+            continue
+        t0 = time.monotonic()
+        print(f"\n[{index}/{len(saves)}] {save.name}", flush=True)
+        zoo = f"Saved Games/{save.name}"
+        slug = re.sub(r"\W+", "_", save.stem)
+        s_args = argparse.Namespace(**{**vars(args), "zoo": zoo, "script": str(script)})
+        # A save the game cannot load can end in a modal error box, which only the timeout gets past.
+        load_args = argparse.Namespace(**{**vars(s_args), "timeout": min(args.timeout, 180)})
+        size = 0
+        try:
+            if save.stat().st_size == 0:
+                sys.exit("the file is empty")
+            mask_v = learn_mask_cached("vanilla", zoo, load_args, allowlist_sites, cache, starts, rows)
+            one, rows_one = run("vanilla", f"saves_{slug}_a", s_args, mask=mask_v)
+            two, rows_two = run("vanilla", f"saves_{slug}_b", s_args, mask=mask_v)
+            size = rows_one[0][1]
+            bad = [t for t in sorted(rows_one) if rows_one[t] != rows_two.get(t)]
+            if bad or not compare_actions(one, two):
+                status = f"VANILLA-DIFFERS@{bad[0] if bad else 'actions'}"
+            else:
+                mask_p = learn_mask_cached("port", zoo, load_args, allowlist_sites, cache, starts, rows)
+                port, rows_port = run("port", f"saves_{slug}_port", s_args, mask=mask_p)
+                bad = [t for t in sorted(rows_one) if rows_one[t] != rows_port.get(t)]
+                actions_ok = compare_actions(one, port)
+                status = f"PORT-DIFFERS@{bad[0] if bad else 'actions'}" if bad or not actions_ok else "PASS"
+            rng = len({r[0] for r in rows_one.values()})
+            dialogs = len((one / "actions.tsv").read_text(encoding="utf-8").splitlines()) - 1
+        except SystemExit as exc:
+            status, rng, dialogs = f"UNUSABLE: {exc}", 0, 0
+        failed += status != "PASS"
+        row = "\t".join([save.name, status, str(size), str(rng), str(dialogs), f"{time.monotonic() - t0:.0f}s"])
+        print(row, flush=True)
+        done[save.name] = row
+        results.write_text("".join(f"{line}\n" for line in done.values()), encoding="utf-8")
+    print(f"\n{results}: save, status, bytes, distinct RNG samples, dialogs, time")
+    print("\n".join(done.values()))
+    return 1 if failed else 0
+
+
 def vtable_names():
     path = ROOT / "private" / "resources" / "windows_vtables.csv"
     lines = path.read_text(encoding="utf-8").splitlines()[1:] if path.exists() else []
@@ -551,11 +620,27 @@ def main():
     parser.add_argument("--script", help="run scripted player actions from this file (OPENZT_SIM_SCRIPT)")
     parser.add_argument("--suite", action="store_true",
                         help="run every script in openzt/resources/test/sim_scripts/ with its header settings")
+    parser.add_argument("--saves", action="store_true",
+                        help="run every save in Saved Games without player input (default 10000 ticks, every 100th)")
+    parser.add_argument("--only", nargs="+", help="with --saves, run just these file names")
+    parser.add_argument("--rerun", action="store_true", help="with --saves, forget earlier results")
     parser.add_argument("--dump", type=int, help="compare this tick instead of the first differing one")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args()
+    if args.saves:
+        if args.script or args.suite or args.draws or args.record:
+            parser.error("--saves runs on its own")
+        args.ticks = args.ticks if args.ticks is not None else 10000
+        args.dt = args.dt if args.dt is not None else 55
+        args.save_every = args.save_every if args.save_every is not None else 100
+        if zoo_running():
+            sys.exit("Zoo Tycoon is already running")
+        if not args.no_build and build(args.release):
+            sys.exit("build failed")
+        install(args.release)
+        return run_saves(args)
     if args.suite:
         if args.script:
             parser.error("--suite and --script are mutually exclusive")
