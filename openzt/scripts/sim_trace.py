@@ -9,11 +9,13 @@
     py openzt/scripts/sim_trace.py --suite --b port     # run every script in sim_scripts/ (vanilla vs port)
     py openzt/scripts/sim_trace.py --suite --record vanilla  # record functions entered across the suite
     py openzt/scripts/sim_trace.py --saves --timeout 3600    # every save in Saved Games, vanilla twice and the port
+    py openzt/scripts/sim_trace.py --saves --record vanilla --timeout 3600  # record functions entered across the saves
 
 `--record` runs one side (`port`, or `vanilla`) twice, the second time with the run recorder
 (`reimplementation_tests/run_recorder.rs`) over every function in `private/resources/call_graph.tsv` that is not
 detoured, checks the two traces are the same and writes `target/sim/executed_<zoo>_<side>.tsv`, then merges every such
-file into `target/sim/executed.tsv`. A port run leaves out every function behind a port's detour.
+file into `target/sim/executed.tsv`. A port run leaves out every function behind a port's detour. The boot is recorded
+too. With `--saves` the label is `save_<save>`, and `detour_coverage.py` groups what never ran.
 
 Each side is `vanilla` (every port switched off) or `port`. Traces go to `target/sim/<n>_<side>/`. On a divergence
 both sides are rerun dumping the first differing tick, and the differing bytes are listed with the vanilla function
@@ -258,15 +260,15 @@ def compare_dumps(a, b, tick, limit=6):
 
 def merge_records(sim):
     """Rebuilds `executed.tsv` from every `executed_<zoo>_<side>.tsv`, one column per run: the first tick that entered
-    the function, `load` if only the zoo load did, `-` if neither did."""
+    the function, `load` if only the zoo load (and maybe the boot) did, `boot` if only the boot did, `-` if none did."""
     runs, names = {}, {}
     for path in sorted([*sim.glob("executed_*_port.tsv"), *sim.glob("executed_*_vanilla.tsv")]):
         run_name = path.stem.removeprefix("executed_")
         runs[run_name] = {}
         for line in path.read_text().splitlines()[1:]:
-            address, name, _, tick = line.split("\t")
+            address, name, load, tick, boot = (line.split("\t") + ["0"])[:5]
             names[address] = name
-            runs[run_name][address] = "load" if tick == "-" else tick
+            runs[run_name][address] = tick if tick != "-" else "load" if load == "1" else "boot"
     # Older records keep the names Ghidra had then.
     if CALL_GRAPH.exists():
         for line in CALL_GRAPH.read_text(encoding="utf-8").splitlines()[1:]:
@@ -284,9 +286,10 @@ def save_record(folder, side, zoo, label=None):
     tag = label if label else (Path(zoo).stem.replace(" ", "_") if zoo else "default")
     record = sim / f"executed_{tag}_{side}.tsv"
     shutil.copyfile(folder / "executed.tsv", record)
+    shutil.copyfile(folder / "watched.txt", sim / f"watched_{side}.txt")
     rows = [line.split("\t") for line in record.read_text().splitlines()[1:]]
     ticks = sum(1 for row in rows if row[3] != "-")
-    print(f"{record}: {len(rows)} functions entered, {ticks} during ticks, {len(rows) - ticks} only during the load")
+    print(f"{record}: {len(rows)} functions entered, {ticks} during ticks, {len(rows) - ticks} only during boot or load")
     merge_records(sim)
     return len(rows), ticks
 
@@ -460,7 +463,7 @@ def run_suite(args):
                 vals = [parts[i] for i in col_idxs if i < len(parts)]
                 if any(v != "-" for v in vals):
                     union_any += 1
-                if any(v not in ("-", "load") for v in vals):
+                if any(v not in ("-", "load", "boot") for v in vals):
                     union_tick += 1
             print(f"Suite --record {args.record} union: {union_any} functions entered ({union_tick} during ticks), "
                   f"merged into {merged}")
@@ -469,13 +472,20 @@ def run_suite(args):
 
 def run_saves(args):
     """Runs every save in `Saved Games` without player input, vanilla twice and then the port. Each save's row goes to
-    `target/sim/saves_results.tsv` as it finishes, and saves already there are skipped unless `--rerun`."""
+    `target/sim/saves_results.tsv` as it finishes, and saves already there are skipped unless `--rerun`. With `--record`
+    the pair is one side twice, the second run recorded; rows go to `saves_record_results.tsv`, and saves an earlier
+    sweep found unusable are left out."""
     sim = ROOT / "target" / "sim"
     sim.mkdir(parents=True, exist_ok=True)
     # No actions: the script only answers dialogs the ticks raise, and pins the cursor and keys.
     script = sim / "saves_script.txt"
     script.write_text("auto_dialog accept\n")
-    results = sim / "saves_results.tsv"
+    results = sim / ("saves_record_results.tsv" if args.record else "saves_results.tsv")
+    unusable = set()
+    if args.record and (sweep := sim / "saves_results.tsv").exists():
+        lines = [line.split("\t") for line in sweep.read_text(encoding="utf-8").splitlines()]
+        unusable = {line[0] for line in lines if line[1].startswith("UNUSABLE")}
+    first_side = args.record or "vanilla"
     done = {}
     if results.exists() and not args.rerun:
         done = {line.split("\t")[0]: line for line in results.read_text(encoding="utf-8").splitlines()}
@@ -487,7 +497,7 @@ def run_saves(args):
     cache = {}
     failed = 0
     for index, save in enumerate(saves, start=1):
-        if save.name in done:
+        if save.name in done or save.name in unusable:
             continue
         t0 = time.monotonic()
         print(f"\n[{index}/{len(saves)}] {save.name}", flush=True)
@@ -500,13 +510,17 @@ def run_saves(args):
         try:
             if save.stat().st_size == 0:
                 sys.exit("the file is empty")
-            mask_v = learn_mask_cached("vanilla", zoo, load_args, allowlist_sites, cache, starts, rows)
-            one, rows_one = run("vanilla", f"saves_{slug}_a", s_args, mask=mask_v)
-            two, rows_two = run("vanilla", f"saves_{slug}_b", s_args, mask=mask_v)
+            mask_v = learn_mask_cached(first_side, zoo, load_args, allowlist_sites, cache, starts, rows)
+            one, rows_one = run(first_side, f"saves_{slug}_a", s_args, mask=mask_v)
+            two, rows_two = run(first_side, f"saves_{slug}_b", s_args, mask=mask_v, record=bool(args.record))
+            if args.record:
+                save_record(two, args.record, zoo, label=f"save_{slug}")
             size = rows_one[0][1]
             bad = [t for t in sorted(rows_one) if rows_one[t] != rows_two.get(t)]
             if bad or not compare_actions(one, two):
-                status = f"VANILLA-DIFFERS@{bad[0] if bad else 'actions'}"
+                status = f"{first_side.upper()}-DIFFERS@{bad[0] if bad else 'actions'}"
+            elif args.record:
+                status = "PASS"
             else:
                 mask_p = learn_mask_cached("port", zoo, load_args, allowlist_sites, cache, starts, rows)
                 port, rows_port = run("port", f"saves_{slug}_port", s_args, mask=mask_p)
@@ -630,7 +644,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args()
     if args.saves:
-        if args.script or args.suite or args.draws or args.record:
+        if args.script or args.suite or args.draws:
             parser.error("--saves runs on its own")
         args.ticks = args.ticks if args.ticks is not None else 10000
         args.dt = args.dt if args.dt is not None else 55

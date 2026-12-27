@@ -3,8 +3,8 @@
 //! back and resumes. Behind a detour that belongs to the test harness alone, the `INT3` goes on the trampoline, since
 //! vanilla's body still runs there.
 //!
-//! The load and the ticks are recorded separately: a function entered during the load is armed again for the ticks.
-//! Nothing is armed outside [`during`], so the saves the runner takes between ticks are not recorded.
+//! The boot, the load and the ticks are recorded separately: a function entered in one is armed again for the next.
+//! Nothing is armed between [`end_boot`] and [`during`], so the saves the runner takes between ticks are not recorded.
 
 use std::{
     collections::HashSet,
@@ -25,6 +25,8 @@ use crate::util::get_from_memory;
 
 /// The phase of the zoo load; ticks count from 1.
 pub(super) const LOAD: u32 = 0;
+/// The phase from [`start_boot`] to [`end_boot`].
+const BOOT: u32 = u32::MAX;
 
 const BREAKPOINT: u32 = 0x8000_0003;
 const INT3: u8 = 0xcc;
@@ -35,6 +37,7 @@ struct Site {
     byte: u8,
     entry: u32,
     name: String,
+    in_boot: AtomicBool,
     in_load: AtomicBool,
     /// 0 until a tick enters it.
     first_tick: AtomicU32,
@@ -72,6 +75,8 @@ pub(super) fn init(call_graph: &Path) -> Result<(), String> {
     }
     functions.sort_by_key(|(entry, _)| *entry);
 
+    // With the ports off, what is still hooked is hooked in both runs (the resource manager): watch the jump itself.
+    let ports_off = std::env::var_os("OPENZT_DETOURS_OFF").is_some();
     let harness: HashSet<u32> = crate::detour_toggles::harness_only_addresses().into_iter().collect();
     let mut sites = Vec::new();
     let mut hooked_before = 0;
@@ -82,10 +87,11 @@ pub(super) fn init(call_graph: &Path) -> Result<(), String> {
         let mut patch = entry;
         if is_hooked(entry) {
             hooked_before = entry;
-            if !harness.contains(&entry) {
+            if harness.contains(&entry) {
+                patch = openzt_detour::trampoline_for(entry).ok_or_else(|| format!("no trampoline for {entry:#x}"))? as u32;
+            } else if !ports_off {
                 continue;
             }
-            patch = openzt_detour::trampoline_for(entry).ok_or_else(|| format!("no trampoline for {entry:#x}"))? as u32;
         } else if entry < hooked_before + 5 {
             // Inside the jump patched over the function before it.
             continue;
@@ -97,7 +103,8 @@ pub(super) fn init(call_graph: &Path) -> Result<(), String> {
         if byte == INT3 {
             continue;
         }
-        sites.push(Site { patch, byte, entry, name, in_load: AtomicBool::new(false), first_tick: AtomicU32::new(0) });
+        let (in_boot, in_load) = (AtomicBool::new(false), AtomicBool::new(false));
+        sites.push(Site { patch, byte, entry, name, in_boot, in_load, first_tick: AtomicU32::new(0) });
     }
     sites.sort_by_key(|site| site.patch);
     SITES.set(sites).map_err(|_| "the recorder is already running".to_string())?;
@@ -107,6 +114,18 @@ pub(super) fn init(call_graph: &Path) -> Result<(), String> {
 
 fn write_code(address: u32, byte: u8) {
     unsafe { std::ptr::write_volatile(address as *mut u8, byte) };
+}
+
+/// Arms every function until [`end_boot`]. Without [`init`] both do nothing.
+pub(super) fn start_boot() {
+    let Some(sites) = SITES.get() else { return };
+    PHASE.store(BOOT, Ordering::SeqCst);
+    sites.iter().for_each(|site| write_code(site.patch, INT3));
+}
+
+pub(super) fn end_boot() {
+    let Some(sites) = SITES.get() else { return };
+    sites.iter().for_each(|site| write_code(site.patch, site.byte));
 }
 
 /// Runs `work` with every function not yet entered in this phase armed. Without [`init`] it just runs `work`.
@@ -135,6 +154,7 @@ unsafe extern "system" fn handle(pointers: *const ExceptionPointers) -> i32 {
     let site = &sites[index];
     write_code(site.patch, site.byte);
     match PHASE.load(Ordering::Relaxed) {
+        BOOT => site.in_boot.store(true, Ordering::Relaxed),
         LOAD => site.in_load.store(true, Ordering::Relaxed),
         tick => {
             let _ = site.first_tick.compare_exchange(0, tick, Ordering::Relaxed, Ordering::Relaxed);
@@ -144,16 +164,26 @@ unsafe extern "system" fn handle(pointers: *const ExceptionPointers) -> i32 {
     CONTINUE_EXECUTION
 }
 
-/// `executed.tsv`: every function entered, whether the load entered it, and the first tick that did.
+/// `executed.tsv`: every function entered, whether the load entered it, the first tick that did, and whether the boot did.
 pub(super) fn report() -> Option<String> {
-    let mut entered: Vec<&Site> = SITES.get()?.iter().filter(|site| site.in_load.load(Ordering::Relaxed) || site.first_tick.load(Ordering::Relaxed) != 0).collect();
+    let entered_at_all =
+        |site: &&Site| site.in_boot.load(Ordering::Relaxed) || site.in_load.load(Ordering::Relaxed) || site.first_tick.load(Ordering::Relaxed) != 0;
+    let mut entered: Vec<&Site> = SITES.get()?.iter().filter(entered_at_all).collect();
     entered.sort_by_key(|site| site.entry);
-    let mut out = String::from("address\tname\tload\tfirst_tick\n");
+    let mut out = String::from("address\tname\tload\tfirst_tick\tboot\n");
     for site in entered {
         let load = u8::from(site.in_load.load(Ordering::Relaxed));
         let tick = site.first_tick.load(Ordering::Relaxed);
         let tick = if tick == 0 { "-".to_string() } else { tick.to_string() };
-        let _ = writeln!(out, "{:#010x}\t{}\t{load}\t{tick}", site.entry, site.name);
+        let boot = u8::from(site.in_boot.load(Ordering::Relaxed));
+        let _ = writeln!(out, "{:#010x}\t{}\t{load}\t{tick}\t{boot}", site.entry, site.name);
     }
     Some(out)
+}
+
+/// `watched.txt`: the entry of every function that was armed, entered or not.
+pub(super) fn watched() -> Option<String> {
+    let mut entries: Vec<u32> = SITES.get()?.iter().map(|site| site.entry).collect();
+    entries.sort_unstable();
+    Some(entries.iter().map(|entry| format!("{entry:#010x}\n")).collect())
 }

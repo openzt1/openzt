@@ -407,6 +407,16 @@ fn dump(directory: &Path, tick: u32, bytes: &[u8], records: &[io_redirect::Write
     fs::write(directory.join(format!("tick{tick}.writes.tsv")), lines)
 }
 
+static RECORDER: OnceLock<Result<(), String>> = OnceLock::new();
+
+/// With `OPENZT_SIM_RECORD`, starts recording the boot. Every detour must be installed by now.
+pub(super) fn arm_recorder() {
+    if let Some(call_graph) = std::env::var_os("OPENZT_SIM_RECORD") {
+        let _ = RECORDER.set(run_recorder::init(Path::new(&call_graph)));
+        run_recorder::start_boot();
+    }
+}
+
 fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<(), String> {
     let ticks = number("OPENZT_SIM_TICKS", 200);
     let delta = number("OPENZT_SIM_DT", 55);
@@ -430,8 +440,9 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
     if script.is_some() {
         pin_input()?;
     }
-    if let Some(call_graph) = std::env::var_os("OPENZT_SIM_RECORD") {
-        run_recorder::init(Path::new(&call_graph))?;
+    run_recorder::end_boot();
+    if let Some(Err(error)) = RECORDER.get() {
+        return Err(error.clone());
     }
     // The load draws too (countdowns the save does not hold), so it starts from the pinned state as well.
     save_to_memory(GAME_RNG, seed);
@@ -521,6 +532,9 @@ fn run_ticks(directory: &Path, app: u32, step: &mut dyn FnMut(u32)) -> Result<()
     }
     if let Some(report) = run_recorder::report() {
         fs::write(directory.join("executed.tsv"), report).map_err(io_error)?;
+    }
+    if let Some(watched) = run_recorder::watched() {
+        fs::write(directory.join("watched.txt"), watched).map_err(io_error)?;
     }
     Ok(())
 }

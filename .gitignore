@@ -22,6 +22,10 @@ openzt/scripts/*
 !openzt/scripts/random_scripts.py
 # The vanilla tolerance checks, which run through the determinism runner.
 !openzt/scripts/vanilla_tolerance.py
+# Which ported detours the determinism runs never enter, and why.
+!openzt/scripts/detour_coverage.py
+!openzt/scripts/detour_coverage_groups.tsv
+!openzt/scripts/dump_detoured_addresses.py
 orchestrator.bat
 scratchpad
 crash_capture_output.txt

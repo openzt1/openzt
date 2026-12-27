@@ -419,6 +419,11 @@ pub fn init() {
         unsafe { battery::detour_zoo_main::init_detours() }.is_err().then(|| {
             error!("Error initialising zoo_main detours");
         });
+
+        // Last, so that no detour is installed over an armed function.
+        if sim_trace::requested() {
+            sim_trace::arm_recorder();
+        }
     }
 }
 
