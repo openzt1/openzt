@@ -36,6 +36,11 @@ pub fn get_override_string_from_registry(string_id: u32) -> Option<String> {
     data_mutex.get(&string_id).cloned()
 }
 
+/// The IDs OpenZT serves an override string for.
+pub(crate) fn override_string_ids() -> Vec<u32> {
+    STRING_OVERRIDES.lock().unwrap().keys().copied().collect()
+}
+
 pub fn load_language_dll_strings() {
     let paths = crate::dll_dependencies::language_dll_paths();
     let mut loaded_count = 0usize;
@@ -138,7 +143,7 @@ pub fn get_string_from_registry(string_id: u32) -> Result<String, &'static str> 
     }
 }
 
-fn load_strings_from_pe(path: &Path) -> Result<Vec<(u32, String)>, String> {
+pub(crate) fn load_strings_from_pe(path: &Path) -> Result<Vec<(u32, String)>, String> {
     let bytes = std::fs::read(path).map_err(|err| err.to_string())?;
     let pe = PeFile::parse(&bytes)?;
     let Some(resource) = pe.resource_section() else {

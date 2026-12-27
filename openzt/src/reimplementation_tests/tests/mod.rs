@@ -7,6 +7,7 @@
 
 pub(crate) mod ambients;
 pub(crate) mod hook_registry;
+pub(crate) mod string_ids;
 pub(crate) mod synthetic_config;
 pub(crate) mod lazyresourcemap;
 pub(crate) mod type_snapshot;

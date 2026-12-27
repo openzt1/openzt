@@ -53,6 +53,9 @@ mod expansions;
 /// will fallback to the vanilla BFApp::loadString if the string is not found in the registry.
 mod string_registry;
 
+/// Measures the ID space free for allocated string and type IDs.
+mod string_ids;
+
 /// Helper methods for parsing binary data, including reading and writing binary data to and from buffers.
 mod binary_parsing;
 
@@ -508,6 +511,7 @@ mod zoo_init {
 
         if cfg!(feature = "experimental") {
             info!("Feature 'experimental' enabled");
+            string_ids::init();
             ztadvterrainmgr::init();
             ztgame::init();
             zoostatus::init();
