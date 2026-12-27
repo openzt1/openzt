@@ -319,17 +319,38 @@ pub(crate) fn run_habitat_get_gate_live_test(failure_log: &mut Option<std::fs::F
 
 /// Real vanilla `doTankCheck` only allocates/frees its own local scratch vector (confirmed via its
 /// decompile - no field of `habitat`/any other object is mutated), so this is a safe read-only
-/// comparison over every real habitat in the loaded zoo, tank or not.
+/// comparison over every real habitat in the loaded zoo, tank or not. Each habitat is also compared with
+/// its pairs replaced by one map-edge pair (`(tile, 0)`), which the zoo habitat holds and no loaded
+/// exhibit does.
 pub(crate) fn run_habitat_do_tank_check_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
-    compare_over_live_habitats(
-        failure_log,
-        "ZTHABITAT_DO_TANK_CHECK_LIVE",
-        |ptr| {
-            sync_real_boundary_pairs(ptr as u32);
-            with_real_neighbour_state(|| unsafe { zthabitatmgr::DO_TANK_CHECK.vanilla()(ptr as i32) })
-        },
-        |habitat| habitat.do_tank_check(),
-    )
+    let test_name = "ZTHABITAT_DO_TANK_CHECK_LIVE";
+    let exhibits = globals().zthabitatmgr().exhibit_array();
+    let mut failures = Vec::new();
+    for ptr in (0..exhibits.len()).map(|i| exhibits.get_ptr(i)).filter(|&ptr| ptr != 0) {
+        let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
+        let real = || with_real_neighbour_state(|| unsafe { zthabitatmgr::DO_TANK_CHECK.vanilla()(ptr as i32) });
+        sync_real_boundary_pairs(ptr);
+        let (real_value, port_value) = (real(), habitat.do_tank_check());
+        if real_value != port_value {
+            failures.push(format!("habitat {ptr:#010x}: real={real_value}, port={port_value}"));
+        }
+
+        let pairs = habitat.boundary_tile_pairs();
+        let Some(&(tile, _)) = pairs.first() else { continue };
+        crate::zthabitat::support::clear_boundary_tile_pairs(ptr);
+        habitat.push_boundary_tile_pair(tile, 0);
+        let edge_pair = [tile, 0];
+        let saved: [u32; 2] = get_from_memory(ptr + 0x48);
+        save_to_memory(ptr + 0x48, [edge_pair.as_ptr() as u32, edge_pair.as_ptr() as u32 + 8]);
+        let (real_value, port_value) = (real(), habitat.do_tank_check());
+        save_to_memory(ptr + 0x48, saved);
+        crate::zthabitat::support::clear_boundary_tile_pairs(ptr);
+        pairs.iter().for_each(|&(a, b)| habitat.push_boundary_tile_pair(a, b));
+        if real_value != port_value {
+            failures.push(format!("habitat {ptr:#010x} with a map-edge pair: real={real_value}, port={port_value}"));
+        }
+    }
+    finish_test(test_name, failures, failure_log)
 }
 
 /// `ZTHabitat::isTank` comparison: the real pole is the vtable `+0x20` slot dispatch itself (exactly
@@ -10168,6 +10189,8 @@ pub(crate) fn run_habitat_set_animal_conditions_matches_real_live_test(failure_l
 /// the cache is untouched), flag forcing the scan, and the counter reaching 30. A fake entry is planted in
 /// the per-species escapability cache before each run, so a missed `clear` shows. Compares the counter, the
 /// flag, the cache's size field and its `(species, can_escape, tile)` entries.
+/// Each habitat also gets a young ankylosaur whose type is made able to get over any fence, so that some scans
+/// find an escape.
 pub(crate) fn run_habitat_check_escapability_matches_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
     use crate::zthabitat::support::RVA_CHECK_ESCAPABILITY_COUNTER;
     use openzt_detour::generated::msvc_std_tree36::OPERATOR_INDEX as TREE36_OPERATOR_INDEX;
@@ -10178,6 +10201,17 @@ pub(crate) fn run_habitat_check_escapability_matches_real_live_test(failure_log:
     let mut failures: Vec<String> = Vec::new();
     let mut scans = 0usize;
     let mut escapes = 0usize;
+    let mut planted_escapes = 0usize;
+    let rng_addr = get_module_base("zoo.exe") as u32 + crate::zthabitat::support::GAME_RNG_RVA;
+    let original_rng: u32 = get_from_memory(rng_addr);
+    let Some(breaker) = crate::reimplementation_tests::sim_script::find_entity_type("ankylo/y") else {
+        return finish_test(test_name, vec!["no young ankylosaur type".to_string()], failure_log);
+    };
+    // Jumps, climbs and breaks any fence (fence strength `+0x3b4`, climbs/jumps `+0x3cc`/`+0x3cd`, height `+0x3dc`).
+    let abilities: (i32, [u8; 2], i32) = (get_from_memory(breaker + 0x3b4), get_from_memory(breaker + 0x3cc), get_from_memory(breaker + 0x3dc));
+    save_to_memory::<i32>(breaker + 0x3b4, 1_000_000);
+    save_to_memory::<[u8; 2]>(breaker + 0x3cc, [1, 1]);
+    save_to_memory::<i32>(breaker + 0x3dc, 1_000_000);
 
     type Snapshot = (i32, u8, u32, Vec<(u32, u8, u32)>);
     let snapshot = |ptr: u32| -> Snapshot {
@@ -10194,10 +10228,15 @@ pub(crate) fn run_habitat_check_escapability_matches_real_live_test(failure_log:
             continue;
         }
         let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
+        let planted = walk_tile_list(*habitat.owned_tiles_ptr())
+            .map(|node| get_from_memory::<TileListNode>(node).payload)
+            .find(|&tile| crate::vanilla_list::nodes(get_from_memory::<u32>(tile)).next().is_none() && get_from_memory::<u8>(tile + 0x83) & 3 == 0)
+            .and_then(|tile| place_real_entity(breaker, tile));
         for (name, counter, flag) in [("gate closed", 5i32, 0u8), ("flag forces scan", 0, 1), ("counter reaches 30", 29, 0)] {
             let mut results: Vec<Snapshot> = Vec::new();
             for real in [true, false] {
                 save_to_memory::<i32>(counter_addr, counter);
+                save_to_memory::<u32>(rng_addr, 0x1234_5678);
                 save_to_memory::<u8>(ptr + 0x30, flag);
                 let fake_key = 0xdead_bee0u32;
                 let fake = unsafe { TREE36_OPERATOR_INDEX.vanilla()((ptr + 0x16c) as *const u32, &fake_key as *const u32) } as u32;
@@ -10230,15 +10269,26 @@ pub(crate) fn run_habitat_check_escapability_matches_real_live_test(failure_log:
                     failures.push(format!("habitat {} ({}): planted cache entry survived the scan", i, name));
                 }
                 escapes += real.3.len();
+                planted_escapes += real.3.iter().filter(|e| e.0 == breaker).count();
             }
+        }
+        if let Some(animal) = planted {
+            remove_real_entity(animal);
         }
     }
     save_to_memory::<i32>(counter_addr, original_counter);
+    save_to_memory::<u32>(rng_addr, original_rng);
+    save_to_memory::<i32>(breaker + 0x3b4, abilities.0);
+    save_to_memory::<[u8; 2]>(breaker + 0x3cc, abilities.1);
+    save_to_memory::<i32>(breaker + 0x3dc, abilities.2);
     if scans == 0 {
         write_success_line(failure_log, &format!("{} (skipped: no habitats)", test_name));
         return false;
     }
     tracing::info!("{}: {} scans, {} escape entries", test_name, scans, escapes);
+    if planted_escapes == 0 {
+        failures.push("no planted ankylosaur could escape; the path search is not compared".to_string());
+    }
     finish_test(test_name, failures, failure_log)
 }
 
@@ -12151,6 +12201,60 @@ fn recalculate_characteristics_snapshot(ptr: u32) -> Vec<(String, u32)> {
         }
     }
     out
+}
+
+/// `ZTHABITAT_RECALCULATE_WRONG_WATER_MATCHES_REAL_LIVE`: the recalculation of each tank with a land animal in it,
+/// whose species fails `isRightSalinity`. Only the suitability records are compared.
+pub(crate) fn run_habitat_recalculate_wrong_water_matches_real_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTHABITAT_RECALCULATE_WRONG_WATER_MATCHES_REAL_LIVE";
+    let Some(land_animal) = crate::reimplementation_tests::sim_script::find_entity_type("hippo/f") else {
+        return finish_test(test_name, vec!["no hippo type".to_string()], failure_log);
+    };
+    let exhibits = globals().zthabitatmgr().exhibit_array();
+    let records = |ptr: u32| recalculate_characteristics_snapshot(ptr).into_iter().filter(|(name, _)| name.starts_with("record[")).collect::<Vec<_>>();
+    let mut failures = Vec::new();
+    let mut tanks = 0;
+    for ptr in (0..exhibits.len()).map(|i| exhibits.get_ptr(i)).filter(|&ptr| ptr != 0) {
+        let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
+        if !habitat.is_tank() {
+            continue;
+        }
+        let Some(animal) = walk_tile_list(*habitat.owned_tiles_ptr())
+            .map(|node| get_from_memory::<TileListNode>(node).payload)
+            .find(|&tile| crate::vanilla_list::nodes(get_from_memory::<u32>(tile)).next().is_none())
+            .and_then(|tile| place_real_entity(land_animal, tile))
+        else {
+            continue;
+        };
+        tanks += 1;
+        let dirty = || {
+            save_to_memory::<u8>(ptr + 0x30, 0);
+            save_to_memory::<u8>(ptr + 0x2d, 1);
+        };
+        dirty();
+        with_vanilla_suitability_maps(|| hooks_zthabitatmgr::recalculate_characteristics_real(ptr as *const u32));
+        dirty();
+        let real = with_vanilla_suitability_maps(|| {
+            hooks_zthabitatmgr::recalculate_characteristics_real(ptr as *const u32);
+            records(ptr)
+        });
+        dirty();
+        habitat.recalculate_characteristics();
+        let port = records(ptr);
+        remove_real_entity(animal);
+        dirty();
+        habitat.recalculate_characteristics();
+        if real.len() != port.len() {
+            failures.push(format!("habitat {ptr:#010x}: real has {} record words, port {}", real.len(), port.len()));
+        }
+        for ((name, real_value), (_, port_value)) in real.iter().zip(port.iter()).filter(|(real, port)| real != port) {
+            failures.push(format!("habitat {ptr:#010x} {name}: real={real_value:#010x}, port={port_value:#010x}"));
+        }
+    }
+    if tanks == 0 {
+        failures.push("no tank to put a land animal in".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
 }
 
 /// Sets every terrain-category condition bit (21-56, both the low `+0x298` and critical `+0x2a0` words) on

@@ -1,0 +1,14 @@
+# Random seed 7: bulldozing a side of the only enclosure in a zoo left the zoo habitat with only map-edge boundary
+# pairs, which the port's doTankCheck skipped; it then morphed the zoo habitat into a tank and crashed.
+zoo Saved Games/research_test.zoo
+ticks 150
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+3 drag chainlnk from 24,24 edge n to 29,24 edge n expect any
+4 drag chainlnk from 29,24 edge e to 29,28 edge e expect any
+5 drag chainlnk from 29,28 edge s to 24,28 edge s expect any
+6 drag chainlnk from 24,28 edge w to 24,24 edge w expect any
+57 bulldoze fence 26,28 s expect any

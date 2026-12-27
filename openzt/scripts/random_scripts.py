@@ -43,6 +43,7 @@ class ZooProfile:
     show_species: str | None = None
     habitat_tiles: list[tuple[int, int]] = field(default_factory=list)
     has_research: bool = False
+    tank_tiles: list[tuple[int, int]] = field(default_factory=list)
 
 
 ZOO_PROFILES: dict[str, ZooProfile] = {
@@ -94,6 +95,19 @@ ZOO_PROFILES: dict[str, ZooProfile] = {
         habitat_tiles=[(45, 56)],
         has_research=False,
     ),
+    "zoomania": ZooProfile(
+        name="zoomania",
+        zoo_path="Saved Games/Zoomania 85e.zoo",
+        open_rect=(40, 60, 80, 124),
+        existing_animals=["lion", "elephant", "polarbr", "zebra", "trex", "dolphin", "orca", "tuna"],
+        existing_staff=["keeper", "maint", "tour", "scient", "trainer"],
+        existing_buildings=["restrant", "giftshp", "drkstnd", "bathroom", "carousal", "bgrstnd"],
+        show_tile=(67, 83),
+        show_species="dolphin",
+        habitat_tiles=[(73, 124), (114, 39), (101, 96), (74, 28), (64, 103), (106, 112)],
+        has_research=False,
+        tank_tiles=[(74, 69), (42, 53), (46, 82)],
+    ),
 }
 
 PROFILE_ORDER = [
@@ -101,6 +115,7 @@ PROFILE_ORDER = [
     "research_test",
     "baseline-show-simple",
     "reimplementation-test-zoo",
+    "zoomania",
 ]
 
 # Tier weights matching the ranking in orchestrator/plans/scripted-actions-plan.md:
@@ -184,6 +199,7 @@ def generate_script(
     if profile.show_tile is not None:
         sx, sy = profile.show_tile
         tanks.append((sx - 2, sy - 2, sx + 2, sy + 2, True))
+    tanks.extend((x - 2, y - 2, x + 2, y + 2, False) for x, y in profile.tank_tiles)
     habitat_centers: list[tuple[int, int]] = list(profile.habitat_tiles)
     fence_edges: list[tuple[int, int, str]] = []
     next_enclosure_slot = 0
@@ -464,7 +480,7 @@ def generate_script(
                 else:
                     steps = rng.randint(1, 3)
                     body.append(f"{tick} terraform {op} {style} brush {brush} steps {steps} at {tx},{ty}{cancel} expect any")
-            elif sub == "build_tank" and len(tanks) < 2:
+            elif sub == "build_tank" and len(tanks) < 2 + len(profile.tank_tiles):
                 is_show = rng.random() < 0.4
                 tick = emit_enclosure(tick, is_tank=True, is_show=is_show)
                 generated += 4

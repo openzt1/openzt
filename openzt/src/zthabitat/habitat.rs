@@ -19,7 +19,7 @@ use openzt_detour::generated::{
     };
 use getset::Getters;
 use glam::i32::IVec3;
-use std::{collections::HashMap, fmt, mem::offset_of};
+use std::{collections::BTreeMap, fmt, mem::offset_of};
 
 use crate::{
     ambients::Ambients,
@@ -295,7 +295,7 @@ pub struct ZTHabitatSuitabilityRecord {
     pub salt_water_tile_adjustment: i32,  // 0x48 // `setAnimalConditions`'s own category-9/10 substitute count and denominator term - real Ghidra name `saltWaterTileAdjustment` (`ZTSpeciesAttribs`).
     pub fresh_water_tile_adjustment: i32, // 0x4c // Same shape as `salt_water_tile_adjustment` - real Ghidra name `freshWaterTileAdjustment`.
     pub tank_or_visibility_score: f32,  // 0x50 // Tank: the tank's raw water purity (`+0x1a8`) as a float. Non-tank: `100.0 - purity_debt/tank_neighbor_size * 100.0` (guest-visibility percentage), else the `100.0` default. Also `setAnimalConditions`'s own "guest visibility" threshold (`< 50.0`/`< 25.0`) for its two tail condition bits.
-    pub tank_score_baseline: f32,       // 0x54 // `100.0` if the habitat's vtable `+0x28` predicate (taking the species type) is true, else `-100.0`.
+    pub tank_score_baseline: f32,       // 0x54 // `100.0` if the habitat's vtable `+0x28` predicate (taking the species type) is true, else `-400.0`.
     // 0x58-0x6d: 22 individually-named `bool`s (real Ghidra field order/names, `ZTSpeciesAttribs`) -
     // `setAnimalConditions`'s own direct inputs, translated 1:1 into the animal's low/critical condition
     // flag word (`animal+0x260+0x38/0x3c` low, `+0x40/0x44` critical).
@@ -4046,7 +4046,8 @@ impl ZTHabitat {
     ///   [`percent_band`]. The `pct == 0 && threshold > 0` tail-jumps to `0x0044703c`/`0x00447033` are
     ///   not calls: they are two-instruction stubs that set the "too low" flag and rejoin the main flow.
     /// - `tank_score_baseline` is `100.0` when the habitat's vtable `+0x28` predicate (which takes the
-    ///   species type as a stack argument) is true, else `-100.0`.
+    ///   species type as a stack argument) is true, else `-400.0` (`0x006355e0`, loaded by the out-of-line stub
+    ///   at `0x0044897d`).
     /// - Tank habitat: `tank_or_visibility_score` is the raw water purity (`+0x1a8`); if the species'
     ///   `+0x35c`/`+0x360` water-depth bounds differ, the depth deviation drives `tank_depth_score` and the
     ///   `+0x62`/`+0x63`/`+0x6c` flags. Non-tank habitat: the guest-visibility fallback from the
@@ -4101,7 +4102,7 @@ impl ZTHabitat {
         save_to_memory::<f32>(record_ptr + 0x3c, 100.0);
 
         let baseline_positive = unsafe { call_vtable_slot_with_ptr_ret_bool(self_addr, 0x28, species_type_ptr) };
-        save_to_memory::<f32>(record_ptr + 0x54, if baseline_positive { 100.0 } else { -100.0 });
+        save_to_memory::<f32>(record_ptr + 0x54, if baseline_positive { 100.0 } else { -400.0 });
 
         if !self.is_tank() {
             if unsafe { call_vtable_slot_noargs_ret_bool(species_type_ptr, 0xcc) } && phase5.tank_neighbor_total_size != 0 {
@@ -5282,16 +5283,16 @@ impl ZTHabitat {
     ///   ztaimgr_ptr()`, an opaque handle) - these are raw offset pokes, not a modeled struct.
     /// - Builds one representative animal per distinct species present in the habitat (real vanilla's own
     ///   local `map<int, ZTAnimal*>` scratch tree, keyed by `entity_type_ptr` (`animal+0x128`) with
-    ///   last-one-wins semantics over [`Self::get_all_animals`]`(false)`) - modeled here as a plain
-    ///   `HashMap`, safe per this plan's own "genuinely transient, never touched by un-ported vanilla
-    ///   code" rule (built and torn down entirely within this call, unlike `field_0x16c` itself).
+    ///   last-one-wins semantics over [`Self::get_all_animals`]`(false)`) - modeled here as a `BTreeMap`,
+    ///   which keeps vanilla's search order.
     /// - For each representative animal: temporarily forces `animal+0x391` to `1` and dispatches the
     ///   animal's own vtable `+0x1ac` slot (real name `diagonalOK` per `generated.rs`'s `ztanimal::
     ///   DIAGONAL_OK`, `this->[+0x391]==0` - forcing the byte to `1` makes every real-vanilla override of
     ///   this slot that follows the same shape return `false`; dispatched live rather than called as a
     ///   fixed address, matching [`Self::set_animal_conditions`]'s own precedent, in case some animal
-    ///   subclass overrides it differently), restores the byte, and stashes the (masked) result into
-    ///   `GLOBAL_ZTAIMgr+0x5c`. Then calls the still-un-ported [`BFENTITY_GET_GRID_POS`] to convert the
+    ///   subclass overrides it differently), and stashes the (masked) result into
+    ///   `GLOBAL_ZTAIMgr+0x5c`. The byte stays set until the path search returns: it is what lets the
+    ///   animal's path cross fences. Then calls the still-un-ported [`BFENTITY_GET_GRID_POS`] to convert the
     ///   animal's own world position into a 3-int grid position, and dispatches `GLOBAL_ZTAIMgr+0x10`'s
     ///   own embedded pathfinder object's vtable slot `0` with `(grid_pos, tile_pos, animal_ptr, 0)` -
     ///   same shared `(this, ptr, ptr, ptr, u32) -> bool` shape [`call_vtable_slot_ptr_ptr_ptr_u32_ret_
@@ -5345,7 +5346,7 @@ impl ZTHabitat {
         save_to_memory(aimgr + 0x1c, world.map_y_size);
         save_to_memory(aimgr + 0x20, world.map_x_size * world.map_y_size);
 
-        let mut representative_by_species: HashMap<u32, u32> = HashMap::new();
+        let mut representative_by_species: BTreeMap<u32, u32> = BTreeMap::new();
         for animal_ptr in self.get_all_animals(false) {
             let entity_type_ptr: u32 = get_from_memory(animal_ptr + 0x128);
             representative_by_species.insert(entity_type_ptr, animal_ptr);
@@ -5355,7 +5356,6 @@ impl ZTHabitat {
             let orig_flag = get_from_memory::<u8>(animal_ptr + 0x391);
             save_to_memory(animal_ptr + 0x391, 1u8);
             let diagonal_ok = unsafe { call_vtable_slot_noargs_ret_bool(animal_ptr, 0x1ac) };
-            save_to_memory(animal_ptr + 0x391, orig_flag);
             save_to_memory(aimgr + 0x5c, diagonal_ok as u32 & 0xff);
 
             let mut grid_pos = [0i32; 3];
@@ -5371,6 +5371,7 @@ impl ZTHabitat {
                     0,
                 )
             };
+            save_to_memory(animal_ptr + 0x391, orig_flag);
 
             if can_reach {
                 let value_ptr = std_trees::tree36_value(cache_head, *species_key);
@@ -6107,11 +6108,9 @@ impl ZTHabitat {
     pub fn do_tank_check(&self) -> bool {
         let pairs = self.boundary_tile_pairs();
         for (tile_a_ptr, tile_b_ptr) in pairs {
-            // A boundary-tile-pair entry can hold a null tile pointer while the pairs are stale
-            // (e.g. mid-bulldoze on a shared tank wall) - skipped defensively, same "dead in
-            // practice, defend anyway" convention as `Self::get_outermost_tank`.
+            // A pair at the map edge has no neighbouring tile: `getDirection` gives -1 both ways, so no fence.
             if tile_a_ptr == 0 || tile_b_ptr == 0 {
-                continue;
+                return false;
             }
             let tile_a = get_from_memory::<BFTile>(tile_a_ptr);
             let tile_b = get_from_memory::<BFTile>(tile_b_ptr);

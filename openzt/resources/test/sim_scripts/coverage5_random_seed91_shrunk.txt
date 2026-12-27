@@ -1,0 +1,14 @@
+# Random seed 91: a hippo in a new, unfilled tank. The port scored a species the water does not suit -100 where vanilla
+# scores it -400, so the hippo's happiness differed from tick 40.
+zoo Saved Games/two-empty-exhibits.zoo
+ticks 100
+dt 500
+save_every 10
+auto_dialog accept
+
+30 place brnchtoy near 26,32 radius 4 expect any
+32 drag tankwal1 from 31,30 edge n to 36,30 edge n expect any
+33 drag tankwal1 from 36,30 edge e to 36,35 edge e expect any
+34 drag tankwal1 from 36,35 edge s to 31,35 edge s expect any
+35 drag tankwal1 from 31,35 edge w to 31,30 edge w expect any
+37 place hippo/f near 33,32 radius 4 expect any

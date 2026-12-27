@@ -491,3 +491,16 @@ pub(crate) fn run_zthabitatmgr_create_world_habitat_grid_resize_live_test(failur
     }
     finish_test(test_name, failures, failure_log)
 }
+
+/// `ALLOC_POISON_REACHES_ORIGINAL_CALLS_LIVE`: the determinism runs poison fresh blocks so that fields no constructor
+/// writes read the same on both sides. A port allocates through `OPERATOR_NEW.original()`, so the poison has to reach it.
+pub(crate) fn run_alloc_poison_reaches_original_calls_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    const SIZE: u32 = 0x40;
+    crate::reimplementation_tests::alloc_poison::set_poison(true);
+    let memory = unsafe { openzt_detour::generated::standalone::OPERATOR_NEW.original()(SIZE) } as u32;
+    crate::reimplementation_tests::alloc_poison::set_poison(false);
+    let unpoisoned = (0..SIZE).filter(|&offset| crate::util::get_from_memory::<u8>(memory + offset) != 0xa5).count();
+    unsafe { openzt_detour::generated::standalone::OPERATOR_DELETE.original()(memory) };
+    let failures = if unpoisoned == 0 { vec![] } else { vec![format!("{unpoisoned} of {SIZE} bytes not poisoned")] };
+    crate::reimplementation_tests::harness::finish_test("ALLOC_POISON_REACHES_ORIGINAL_CALLS_LIVE", failures, failure_log)
+}

@@ -2226,7 +2226,7 @@ impl ZTHabitatMgr {
         for (tile_a_ptr, tile_b_ptr) in pairs {
             // A boundary-tile-pair entry can hold a null tile pointer (e.g. mid-bulldoze on a shared tank
             // wall, or a freshly-constructed exhibit's not-yet-fully-populated pairs) - skipped
-            // defensively, same guard `ZTHabitat::do_tank_check` already applies to this exact vector.
+            // defensively.
             if tile_a_ptr == 0 || tile_b_ptr == 0 {
                 continue;
             }
