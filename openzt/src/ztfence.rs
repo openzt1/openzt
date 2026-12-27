@@ -67,8 +67,9 @@ use crate::{
     gxmixer,
     pool_vec::PoolVec,
     type_setters::is_cast_class,
-    util::{ftol_low32, get_from_memory, low_byte_bool, save_to_memory, virtual_method, world_to_tile},
+    util::{ftol_low32, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, virtual_method, world_to_tile},
     vanilla_string::{c_string_bytes, object_bytes, VanillaString},
+    zthabitat::ZTHabitat,
     ztbuilding::tick::with_link_entry,
     ztscenery, ztscenerytype,
 };
@@ -182,10 +183,6 @@ const ENTITY_NAME: u32 = 0x108;
 const TILE_REDRAW: u32 = 0x85;
 const TILE_REDRAW_BIT: u8 = 0x2;
 const TILE_WATER: u32 = 0x83;
-/// `ZTHabitat`: `+0x34`/`+0x38` the begin and end of the per-species state list, each record's `+0x25` flag marks it stale.
-const HABITAT_SPECIES_STATE_BEGIN: u32 = 0x34;
-const HABITAT_SPECIES_STATE_END: u32 = 0x38;
-const SPECIES_STATE_STALE: u32 = 0x25;
 /// `ZTHabitat`: `+0x8c` the gate's tile, `+0x90` the direction the gate faces.
 const HABITAT_GATE_TILE: u32 = 0x8c;
 const HABITAT_GATE_ROTATION: u32 = 0x90;
@@ -663,20 +660,21 @@ fn mark_tile_redraw(tile: u32) {
     save_to_memory(tile + TILE_REDRAW, byte(tile + TILE_REDRAW) | TILE_REDRAW_BIT);
 }
 
-/// Marks every record of the habitat's per-species state list stale, unless the habitat is a show exhibit.
-fn mark_species_state_stale(habitat: u32) {
-    if habitat == 0 || byte(habitat + HABITAT_IS_SHOW) != 0 {
+/// `ZTHabitat::recreateOAs`, which vanilla inlines here for every habitat but the world's.
+fn recreate_viewing_areas(habitat: u32) {
+    if habitat == 0 {
         return;
     }
-    for slot in (word(habitat + HABITAT_SPECIES_STATE_BEGIN)..word(habitat + HABITAT_SPECIES_STATE_END)).step_by(4) {
-        save_to_memory(word(slot) + SPECIES_STATE_STALE, 1u8);
+    let habitat = unsafe { ref_from_memory::<ZTHabitat>(habitat as *const u32) };
+    if habitat.unknown_flag_0x2c == 0 {
+        habitat.recreate_oas();
     }
 }
 
 /// What `addToMap` and `removeFromMap` do about the tile a fence stands on once its edge changed: the tile and all its
-/// neighbours are marked for a redraw, the habitat manager is told, and the habitat of the tile has its species state
-/// marked stale. (Vanilla repeats the last step for the neighbour across the edge but passes the same tile again, which
-/// changes nothing, so the repeat is left out.)
+/// neighbours are marked for a redraw, the habitat manager is told, and the habitat of the tile has its viewing areas
+/// marked for recreation. (Vanilla repeats the last step for the neighbour across the edge but passes the same tile
+/// again, which changes nothing, so the repeat is left out.)
 unsafe fn refresh_around_edge(map: u32, tile: u32, rotation: u32, placed: bool) {
     mark_tile_redraw(tile);
     let mut neighbours = PoolVec::sized(4);
@@ -696,7 +694,7 @@ unsafe fn refresh_around_edge(map: u32, tile: u32, rotation: u32, placed: bool) 
                 FENCE_REMOVED.hooked()(manager as *const u32, tile as *const u32, rotation as usize as *const i32);
             }
         }
-        mark_species_state_stale(ztscenery::habitat_at(tile));
+        recreate_viewing_areas(ztscenery::habitat_at(tile));
     }
 }
 

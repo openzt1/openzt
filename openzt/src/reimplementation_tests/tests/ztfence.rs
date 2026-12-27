@@ -9,6 +9,8 @@
 //!   `dirtyHabitatEscapability` and `setHealthy` over the live world's fences, with the game RNG pinned.
 //! - `ZTFENCE_MAP_FIXTURE`: `addToMap`, `removeFromMap`, `jumpTileEdge`, `morph` and `validatePosition` over standalone
 //!   fences on a bare tile of the live map, comparing the raw bytes of the tiles around it.
+//! - `ZTFENCE_MAP_VIEWING_AREAS_LIVE`: `addToMap` and `removeFromMap` of a fence inside a habitat mark its viewing areas
+//!   for recreation.
 //! - `ZTFENCE_MAP_LIVE`: `validatePosition`, `makeFence` and `makeGate` over the live world's fences.
 //! - `ZTFENCE_TICK_LIVE`: `update` over the live world's fences, with the tiles around each edited in turn to reach every
 //!   branch of the deterioration step.
@@ -33,6 +35,7 @@ use crate::bfentity::geometry::{get_tile, world_map};
 use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::reimplementation_tests::io_redirect;
+use crate::zthabitat::viewing_areas;
 use crate::util::{get_from_memory, save_to_memory, virtual_method};
 use crate::ztfence::{live_support as ztfence_live_support, test_real as real, VTABLE_ZTFENCE, ZTFENCE_SIZE};
 use crate::ztscenery::habitat_at;
@@ -794,6 +797,96 @@ pub(crate) fn run_ztfence_map_fixture_test(failure_log: &mut Option<std::fs::Fil
     if moved == 0 {
         failures.push("no scenario changed a tile".to_string());
     }
+    finish_test(test_name, failures, failure_log)
+}
+
+/// A tile inside a habitat that has viewing areas, with no fence in its three-by-three area.
+fn find_habitat_interior_site(map: u32) -> Option<(u32, u32)> {
+    let (width, height) = (word(map + MAP_WIDTH) as i32, word(map + MAP_HEIGHT) as i32);
+    for y in 1..height - 1 {
+        for x in 1..width - 1 {
+            let tile = crate::bfentity::geometry::tile_at(map, x, y);
+            let habitat = if tile == 0 { 0 } else { habitat_at(tile) };
+            if habitat == 0 || get_from_memory::<u8>(habitat + 0x2c) != 0 || viewing_areas::viewing_areas(habitat).is_empty() {
+                continue;
+            }
+            let interior = (-1..=1).all(|dy| {
+                (-1..=1).all(|dx| {
+                    let other = crate::bfentity::geometry::tile_at(map, x + dx, y + dy);
+                    other != 0 && habitat_at(other) == habitat && (0x14..=0x20).step_by(4).all(|slot| word(other + slot) == 0)
+                })
+            });
+            if interior {
+                return Some((tile, habitat));
+            }
+        }
+    }
+    None
+}
+
+/// `ZTFENCE_MAP_VIEWING_AREAS_LIVE`: `addToMap` and `removeFromMap` mark the habitat's viewing areas for recreation.
+/// Vanilla walks the habitat's own vector (`+0x34`/`+0x38`), so the real pole gets that vector filled with the areas the
+/// port keeps in its store.
+pub(crate) fn run_ztfence_map_viewing_areas_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTFENCE_MAP_VIEWING_AREAS_LIVE";
+    let mut failures: Vec<String> = Vec::new();
+    let found = world_map().and_then(|map| find_habitat_interior_site(map).map(|site| (map, site)));
+    let fence_type = live_fence_types().into_iter().find(|&t| !is_gate_type_of(t) && get_from_memory::<u8>(t + 0x192) != 0);
+    let (Some((map, (site, habitat))), Some(fence_type)) = (found, fence_type) else {
+        failures.push("no habitat interior with viewing areas, or no habitat fence type".to_string());
+        return finish_test(test_name, failures, failure_log);
+    };
+    let areas = viewing_areas::viewing_areas(habitat);
+    let original_flags: Vec<u8> = areas.iter().map(|&area| get_from_memory::<u8>(area + 0x25)).collect();
+    let original_vector = [word(habitat + 0x34), word(habitat + 0x38)];
+    let saved_seed = word(GAME_RNG);
+    let saved_id = word(ID_COUNTER);
+    let saved_order = get_from_memory::<u8>(needs_order_recalculate_address());
+    let baseline = area_snapshot(map, site, 0);
+    let clear = || areas.iter().for_each(|&area| save_to_memory(area + 0x25, 0u8));
+    let flags = || -> Vec<u8> { areas.iter().map(|&area| get_from_memory::<u8>(area + 0x25)).collect() };
+
+    let observe = |port: bool| {
+        let entity = Box::leak(vec![0xcdcd_cdcdu32; ZTFENCE_SIZE / 4].into_boxed_slice()).as_mut_ptr() as u32;
+        real::constructor(entity, fence_type);
+        save_to_memory(entity, recording_vtable_for(word(entity)));
+        save_to_memory(entity + 0x12c, 0u32);
+        let position = edge_position(map, site, 0);
+        unsafe { crate::bfentity::orientation::set_world_pos(entity, position.as_ptr() as u32) };
+        if !port {
+            save_to_memory(habitat + 0x34, areas.as_ptr() as u32);
+            save_to_memory(habitat + 0x38, areas.as_ptr() as u32 + areas.len() as u32 * 4);
+        }
+        clear();
+        let added = if port { unsafe { ADD_TO_MAP.hooked()(entity as *const u32) } } else { real::add_to_map(entity) };
+        let after_add = flags();
+        clear();
+        if port {
+            unsafe { REMOVE_FROM_MAP.hooked()(entity as *const u32, false) };
+        } else {
+            real::remove_from_map(entity, false);
+        }
+        let after_remove = flags();
+        save_to_memory(habitat + 0x34, original_vector[0]);
+        save_to_memory(habitat + 0x38, original_vector[1]);
+        real::destructor(entity);
+        restore_area(map, site, &baseline);
+        take_events();
+        (added, after_add, after_remove)
+    };
+    let real_observed = observe(false);
+    let port_observed = observe(true);
+    compare(&mut failures, "added, recreate bytes after add and after remove", real_observed.clone(), port_observed);
+    if real_observed != (true, vec![1; areas.len()], vec![1; areas.len()]) {
+        failures.push(format!("vanilla did not mark every area: {real_observed:?}"));
+    }
+
+    for (&area, &flag) in areas.iter().zip(&original_flags) {
+        save_to_memory(area + 0x25, flag);
+    }
+    save_to_memory(GAME_RNG, saved_seed);
+    save_to_memory(ID_COUNTER, saved_id);
+    save_to_memory(needs_order_recalculate_address(), saved_order);
     finish_test(test_name, failures, failure_log)
 }
 

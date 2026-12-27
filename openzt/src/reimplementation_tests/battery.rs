@@ -637,6 +637,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTFENCE_LIFECYCLE", run: tests::ztfence::run_ztfence_lifecycle_test },
             RegisteredTest { name: "ZTFENCE_MAP_LIVE", run: tests::ztfence::run_ztfence_map_live_test },
             RegisteredTest { name: "ZTFENCE_MAP_FIXTURE", run: tests::ztfence::run_ztfence_map_fixture_test },
+            RegisteredTest { name: "ZTFENCE_MAP_VIEWING_AREAS_LIVE", run: tests::ztfence::run_ztfence_map_viewing_areas_live_test },
             RegisteredTest { name: "ZTFENCE_TICK_LIVE", run: tests::ztfence::run_ztfence_tick_live_test },
             RegisteredTest { name: "ZTTANKWALL_FIXTURE", run: tests::zttankwall::run_zttankwall_fixture_test },
             RegisteredTest { name: "ZTSCENERY_LOAD_KEEPS_FOOD_UNITS_LIVE", run: tests::ztscenery::run_ztscenery_load_keeps_food_units_live_test },
