@@ -85,7 +85,7 @@ use crate::{
     bfentity::{new_owned_name, set_bs_overridable as set_bs, set_bs_new, set_pending_bs, set_queued_call_new},
     globals::{get_module_base, globals},
     util::{ftol_low32, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
-    zthabitat::{next_game_random, write_exact_u32_vector, ZTHabitat, ZTTankExhibit},
+    zthabitat::{neighbour_store::{self, NeighbourSet}, next_game_random, write_exact_u32_vector, ZTHabitat, ZTTankExhibit},
     pool_vec::PoolVec,
     vanilla_string::{self, VanillaString},
     ztunit::ZTUnit,
@@ -6456,7 +6456,6 @@ mod goal_flow {
     /// Vtable slot of the cog goal's "has a tile" test, and the habitat fields `updateGoals` tests.
     pub const SLOT_GOAL_HAS_TILE: u32 = 8;
     pub const HABITAT_FIELD_4: u32 = 4;
-    pub const HABITAT_FIELD_18: u32 = 0x18;
     /// Entity layout `intoNewTile` reads: a tile's four entity pointers (a 2x2 block from `+4`), the type byte that
     /// marks scenery to trample, and the entity's vtable slot that tramples it.
     pub const TILE_ENTITY_SLOTS: u32 = 4;
@@ -6632,7 +6631,7 @@ impl ZTAnimal {
             true
         } else {
             let tank_with_field = low_byte_bool(call_slot_0(habitat, pipeline::HABITAT_SLOT_IS_TANK)) && get_from_memory::<u32>(habitat + goal_flow::HABITAT_FIELD_4) != 0;
-            tank_with_field && !low_byte_bool(call_slot_0(this, pipeline::SLOT_IS_DOING_SHOW)) && get_from_memory::<u32>(habitat + goal_flow::HABITAT_FIELD_18) != 0
+            tank_with_field && !low_byte_bool(call_slot_0(this, pipeline::SLOT_IS_DOING_SHOW)) && neighbour_store::len(habitat, NeighbourSet::Show) != 0
         };
         if second_show && saved != goal_flow::GOAL_SHOW_B && !self.current_goal_is_building_use() {
             self.set_goal(goal_flow::GOAL_SHOW_B, 1);

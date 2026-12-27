@@ -29,6 +29,7 @@ use crate::{
     reimplementation_tests::{display_message_recorder, harness::finish_test},
     util::{get_from_memory, save_to_memory},
     ztanimal::{animal_offsets, live_support::real, ZTAnimal},
+    zthabitat::neighbour_store::{self, NeighbourSet},
 };
 
 /// Scripted collaborator state: an LCG drives every answer, every call is logged.
@@ -686,6 +687,16 @@ pub(crate) fn run_ztanimal_update_goals_live_test(failure_log: &mut Option<std::
         for (pole, animal) in fixtures.iter().enumerate() {
             let mut rng = Lcg(seed);
             plant_world(&mut rng);
+            // Vanilla counts the show neighbours in its set; the game's port keeps them in its store and leaves that empty.
+            for &habitat in fake_habitats() {
+                neighbour_store::clear(habitat, NeighbourSet::Show);
+                for member in 0..get_from_memory::<u32>(habitat + 0x18) {
+                    neighbour_store::insert(habitat, NeighbourSet::Show, 0x1000 + member * 4);
+                }
+                if pole != 0 {
+                    save_to_memory(habitat + 0x18, 0u32);
+                }
+            }
             let early = rng.next() % 6 == 0;
             for offset in [0x3a6u32, 0x393, 0x394, 0x395] {
                 save_to_memory(animal.0 + offset, if early { draw_byte(&mut rng, 1, 3) } else { 0 });
@@ -756,6 +767,9 @@ pub(crate) fn run_ztanimal_update_goals_live_test(failure_log: &mut Option<std::
         if !seen.iter().any(|entry| entry.starts_with(wanted)) {
             failures.push(format!("the sweep never reached {wanted:?}"));
         }
+    }
+    for &habitat in fake_habitats() {
+        neighbour_store::remove_habitat(habitat);
     }
     end_script();
     destroy_fixtures(fixtures);
