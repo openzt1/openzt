@@ -950,7 +950,7 @@ fn find_free_in_zoo_tiles(needed: usize) -> Vec<u32> {
     found
 }
 
-fn place_real_entity(entity_type: u32, tile: u32) -> Option<u32> {
+pub(crate) fn place_real_entity(entity_type: u32, tile: u32) -> Option<u32> {
     let world = type_setters::world();
     let create = unsafe { crate::util::virtual_method::<unsafe extern "thiscall" fn(u32, u32) -> u32>(entity_type, 0x24) };
     let entity = unsafe { create(entity_type, 0) };
@@ -981,7 +981,7 @@ fn place_real_entity(entity_type: u32, tile: u32) -> Option<u32> {
     }
 }
 
-fn remove_real_entity(entity: u32) {
+pub(crate) fn remove_real_entity(entity: u32) {
     let world = type_setters::world();
     let mapview = crate::bfuimgr::map_view() as *const u32;
     unsafe {

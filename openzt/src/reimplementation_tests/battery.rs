@@ -886,6 +886,7 @@ pub(super) mod detour_zoo_main {
             },
             RegisteredTest { name: "ZTHABITAT_RECALCULATE_CHARACTERISTICS_MATCHES_REAL_LIVE", run: tests::zthabitatmgr::run_habitat_recalculate_characteristics_matches_real_live_test },
             RegisteredTest { name: "ZTHABITAT_PURITY_ROUNDING_LIVE", run: tests::zthabitatmgr::run_habitat_purity_rounding_live_test },
+            RegisteredTest { name: "ZTHABITAT_SURROUNDING_SPACE_TOTAL_LIVE", run: tests::zthabitatmgr::run_habitat_surrounding_space_total_live_test },
             RegisteredTest { name: "ZTHABITAT_UPDATE_SMOKE_LIVE", run: tests::zthabitatmgr::run_habitat_update_smoke_live_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_UPDATE_MATCHES_REAL_LIVE", run: tests::zthabitatmgr::run_tankexhibit_update_matches_real_live_test },
             RegisteredTest { name: "ZTHABITAT_SAVE_MATCHES_REAL_LIVE", run: tests::zthabitatmgr::run_habitat_save_matches_real_live_test },

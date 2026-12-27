@@ -18,6 +18,7 @@ use crate::globals::{get_module_base, globals};
 use crate::reimplementation_tests::harness::{finish_test, write_success_line};
 use crate::reimplementation_tests::io_redirect;
 use crate::reimplementation_tests::portal_dispatch_recorder;
+use crate::reimplementation_tests::tests::ztcheat::{place_real_entity, remove_real_entity};
 use crate::util::{get_from_memory, low_byte_bool, mut_from_memory, ref_from_memory, save_to_memory};
 use crate::zthabitat::support::{call_vtable_slot_ptr_ptr_ptr_u32_ret_bool, call_vtable_slot_with_ptr_ret_bool};
 use crate::ztmapview::BFTile;
@@ -12233,6 +12234,87 @@ pub(crate) fn run_habitat_recalculate_characteristics_matches_real_live_test(fai
         }
         true
     }
+}
+
+/// Places `count` animals of one resident's type on empty tiles of the first habitat that has room for them.
+fn crowd_one_habitat(habitats: &[u32], count: usize) -> Vec<u32> {
+    for &ptr in habitats {
+        let residents = get_from_memory::<u32>(ptr + 0x6c);
+        if residents == get_from_memory::<u32>(ptr + 0x70) {
+            continue;
+        }
+        let entity_type: u32 = get_from_memory(get_from_memory::<u32>(residents) + 0x128);
+        let tiles: Vec<u32> = walk_tile_list(*unsafe { ref_from_memory::<ZTHabitat>(ptr) }.owned_tiles_ptr())
+            .map(|node| get_from_memory::<TileListNode>(node).payload)
+            .filter(|&tile| crate::vanilla_list::nodes(get_from_memory::<u32>(tile)).next().is_none() && get_from_memory::<u8>(tile + 0x83) & 3 == 0)
+            .take(count)
+            .collect();
+        if tiles.len() == count {
+            return tiles.iter().filter_map(|&tile| place_real_entity(entity_type, tile)).collect();
+        }
+    }
+    Vec::new()
+}
+
+/// `ZTHABITAT_SURROUNDING_SPACE_TOTAL_LIVE`: `recalculateCharacteristics` on every habitat with each resident animal
+/// type flagged (`+0x3d2`) so that animals without a matching building count against their species. Past six of one
+/// species the shelter score comes from the total over all surrounding species. The test zoo has no species that large,
+/// so eight animals of a resident's type join its habitat; they and the flags are removed afterwards.
+pub(crate) fn run_habitat_surrounding_space_total_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    const TYPE_NEEDS_SPACE_OFFSET: u32 = 0x3d2;
+    let test_name = "ZTHABITAT_SURROUNDING_SPACE_TOTAL_LIVE";
+    let habitat_mgr = globals().zthabitatmgr();
+    let habitats: Vec<u32> = (0..habitat_mgr.exhibit_array().len()).map(|i| habitat_mgr.exhibit_array().get_ptr(i)).filter(|&ptr| ptr != 0).collect();
+    settle_habitats(&habitats);
+
+    let types: std::collections::BTreeSet<u32> = habitats
+        .iter()
+        .flat_map(|&ptr| (get_from_memory::<u32>(ptr + 0x6c)..get_from_memory::<u32>(ptr + 0x70)).step_by(4))
+        .map(|slot| get_from_memory::<u32>(get_from_memory::<u32>(slot) + 0x128))
+        .collect();
+    let saved: Vec<(u32, u8)> = types.iter().map(|&ty| (ty, get_from_memory(ty + TYPE_NEEDS_SPACE_OFFSET))).collect();
+    saved.iter().for_each(|&(ty, _)| save_to_memory::<u8>(ty + TYPE_NEEDS_SPACE_OFFSET, 1));
+    let crowd = crowd_one_habitat(&habitats, 8);
+    settle_habitats(&habitats);
+
+    let recalculate = |ptr: u32| {
+        seed_stale_category_condition_bits(ptr);
+        save_to_memory::<u8>(ptr + 0x30, 0);
+        save_to_memory::<u8>(ptr + 0x2d, 1);
+    };
+    let mut failures: Vec<String> = Vec::new();
+    let mut penalised = 0usize;
+    for &ptr in &habitats {
+        let habitat = unsafe { ref_from_memory::<ZTHabitat>(ptr) };
+        // The first recalculation leaves state behind, so it is not compared.
+        recalculate(ptr);
+        with_vanilla_suitability_maps(|| hooks_zthabitatmgr::recalculate_characteristics_real(ptr as *const u32));
+        recalculate(ptr);
+        let real = with_vanilla_suitability_maps(|| {
+            hooks_zthabitatmgr::recalculate_characteristics_real(ptr as *const u32);
+            recalculate_characteristics_snapshot(ptr)
+        });
+        recalculate(ptr);
+        habitat.recalculate_characteristics();
+        let port = recalculate_characteristics_snapshot(ptr);
+
+        penalised += real.iter().filter(|(name, value)| name.ends_with("]+0x30") && f32::from_bits(*value) < 0.0).count();
+        if real.len() != port.len() {
+            failures.push(format!("habitat {ptr:#010x}: snapshot length real={}, port={}", real.len(), port.len()));
+        }
+        for ((name, real_value), (_, port_value)) in real.iter().zip(&port).filter(|(a, b)| a != b).take(4) {
+            failures.push(format!("habitat {ptr:#010x} {name}: real={real_value:#010x} port={port_value:#010x}"));
+        }
+    }
+
+    crowd.iter().for_each(|&animal| remove_real_entity(animal));
+    saved.iter().for_each(|&(ty, flag)| save_to_memory::<u8>(ty + TYPE_NEEDS_SPACE_OFFSET, flag));
+    settle_habitats(&habitats);
+    if penalised == 0 {
+        failures.push("no species was penalised for space, so the surrounding total was never read".to_string());
+    }
+    failures.truncate(12);
+    finish_test(&format!("{test_name} (habitats: {}, penalised records: {penalised})", habitats.len()), failures, failure_log)
 }
 
 /// `ZTHABITAT_PURITY_ROUNDING_LIVE`: `recalculateCharacteristics` on each land habitat with tank neighbours, with the

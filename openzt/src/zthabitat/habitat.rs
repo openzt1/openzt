@@ -393,6 +393,7 @@ pub(crate) struct RecalcPhase6Inputs<'a> {
     pub phase5: &'a RecalcPhase5Summary,
     pub float_cache_a: u32,
     pub float_cache_b: u32,
+    pub surrounding_space_total: i32,
     pub field_0x16c_values: &'a [i32],
     pub field_0x170_clamped: &'a [i32],
     /// The found-species list as it stood after the animal census, before phase 3's neighbor
@@ -475,10 +476,6 @@ fn percent_band(raw: i32, denom: f64, threshold: i32, factor: f64) -> PercentBan
 
     PercentBand { too_low, too_high, critical, score }
 }
-
-/// `[ESP+0x68]` as `recalculateCharacteristics`'s phase-6 scoring loop reads it in the `score_d` `v > 6`
-/// term: the loop never writes it, and its last write before the loop is `0` (`0x004455ce`).
-const STALE_ESP_0X68: i32 = 0;
 
 /// The count-based penalty shared by `score_d` (shelter, `critical_offset = 3`) and `score_e` (toys,
 /// `critical_offset = 2`): `50 * count + 100` once `count > 2`, times `count - critical_offset` when the
@@ -4270,7 +4267,7 @@ impl ZTHabitat {
 
         let animals = self.recalc_surrounding_animal_building_scan(map_ptr, &mut field_0x16c_values, &mut field_0x170_clamped, float_cache_a, float_cache_b);
         self.construct_surrounding_species_list();
-        self.recalc_surrounding_species_flags(map_ptr, float_cache_a, float_cache_b);
+        let surrounding_space_total = self.recalc_surrounding_species_flags(map_ptr, float_cache_a, float_cache_b);
 
         let inputs = RecalcPhase6Inputs {
             owned_tile_total,
@@ -4279,6 +4276,7 @@ impl ZTHabitat {
             phase5: &phase5,
             float_cache_a,
             float_cache_b,
+            surrounding_space_total,
             field_0x16c_values: &field_0x16c_values,
             field_0x170_clamped: &field_0x170_clamped,
             companion_species: &companion_species,
@@ -4392,14 +4390,7 @@ impl ZTHabitat {
         self.recalc_phase_6_elevation_score(record_ptr, species_type_ptr, inputs.elevation_tally, inputs.owned_tile_total);
         Self::recalc_phase_6_companion_tally(record_ptr, species_type_ptr, inputs.companion_species);
         self.recalc_phase_6_reset_tank_flags(record_ptr, species_type_ptr);
-        self.recalc_phase_6_placement_scores(
-            record_ptr,
-            species_type_ptr,
-            inputs.float_cache_a,
-            inputs.float_cache_b,
-            inputs.field_0x16c_values,
-            inputs.field_0x170_clamped,
-        );
+        self.recalc_phase_6_placement_scores(record_ptr, species_type_ptr, inputs);
     }
 
     /// Ports the `sum_category_tally` (`+0x38`) walk (`.c` lines 1843-1863, vanilla node `+0x4c`): for every
@@ -4433,8 +4424,7 @@ impl ZTHabitat {
     /// its relocated stubs); the decompile's `param_16`/`param_18`/`param_27` names drift here.
     ///
     /// `float_cache_a`/`float_cache_b` are the two `map<int, _>` scratch trees ([`init_float_scratch_tree`])
-    /// that [`Self::recalc_surrounding_species_flags`] reads as `f32`; this scoring loop reads the *same
-    /// bits as `i32` counts* (`CMP [node+0x14], 4`, `IMUL`, `FILD`). `field_0x16c_values`/`field_0x170_clamped`
+    /// holding `i32` counts (`CMP [node+0x14], 4`, `IMUL`, `FILD`). `field_0x16c_values`/`field_0x170_clamped`
     /// are step (2)'s scratch arrays *after* [`Self::recalc_surrounding_animal_building_scan`] decremented them.
     ///
     /// - **Counts**: over the building list (`self.building_list_begin..end`, index-aligned with the scratch
@@ -4446,10 +4436,8 @@ impl ZTHabitat {
     ///   (`critical_shelter`). **Toy flags**: `toy_count > 1` sets `+0x61`, `> 2` sets `+0x6b`.
     /// - **`score_d`** (`+0x30`) = `min(100, 100 - penalty)`. If `+0x5e` (`need_space`, set from
     ///   `float_cache_a`) is set, `penalty` comes from `v = float_cache_a[key]`: `15 * v` for `4 <= v <= 6`,
-    ///   and for `v > 6` `(X * 5 - 30) * 20` where `X` is `[ESP+0x68]` - a stack slot the scoring loop
-    ///   never writes (its last write, `0x004455ce`, stores `0`), so `X = 0` and the term is `-600`,
-    ///   which clamps `score_d` to `100`. That reading is from writer enumeration, not a live capture; the
-    ///   Stage 8 live comparison test is what confirms it. The map path also sets `+0x6a` when `v > 7`.
+    ///   and for `v > 6` `(total - 6) * 100`, where `total` is [`Self::recalc_surrounding_species_flags`]'s
+    ///   result (not this species' count). The map path also sets `+0x6a` when `v > 7`.
     ///   Otherwise, when `+0x5f` is set: `penalty = 50 * shelter_count + 100` if `shelter_count > 2` else `0`,
     ///   then `* (shelter_count - 3)` when `+0x6a` is set; when `+0x5f` is clear the penalty is `0`.
     /// - **`score_e`** (`+0x34`) is the same shape with `+0x60` (`too_crowded`, from `float_cache_b`), `+0x61`,
@@ -4457,15 +4445,8 @@ impl ZTHabitat {
     ///   for the critical multiplier.
     ///
     /// Must only be called on a live `ZTHabitat` reference, with `record_ptr`/`species_type_ptr` live.
-    pub(crate) fn recalc_phase_6_placement_scores(
-        &self,
-        record_ptr: u32,
-        species_type_ptr: u32,
-        float_cache_a: u32,
-        float_cache_b: u32,
-        field_0x16c_values: &[i32],
-        field_0x170_clamped: &[i32],
-    ) {
+    pub(crate) fn recalc_phase_6_placement_scores(&self, record_ptr: u32, species_type_ptr: u32, inputs: &RecalcPhase6Inputs) {
+        let &RecalcPhase6Inputs { float_cache_a, float_cache_b, surrounding_space_total, field_0x16c_values, field_0x170_clamped, .. } = inputs;
         let key: i32 = get_from_memory(species_type_ptr + 0x1ec);
         let (shelter_count, toy_count) = self.count_matching_buildings(species_type_ptr, field_0x16c_values, field_0x170_clamped);
 
@@ -4477,7 +4458,7 @@ impl ZTHabitat {
             let v: i32 = get_from_memory(map_int_float_find_or_insert(float_cache_a, key));
             let penalty = match v {
                 4..=6 => v.wrapping_mul(15) as f64,
-                7.. => STALE_ESP_0X68.wrapping_mul(5).wrapping_sub(30).wrapping_mul(20) as f64,
+                7.. => surrounding_space_total.wrapping_sub(6).wrapping_mul(100) as f64,
                 _ => 0.0,
             };
             set_flag_if(record_ptr + 0x6a, v > 7);
@@ -5029,47 +5010,40 @@ impl ZTHabitat {
     /// (`0x004455bb`-`0x004456e6`, confirmed via both a full decompile re-pull and cross-checked
     /// disassembly of the loop setup/entry). Per entry in the now-populated `self.surrounding_species`
     /// (keyed by `species_ptr+0x1ec`, the species id):
-    /// - Looks up `float_cache_a[key]` (real vanilla's own inlined lower-bound-then-insert-default-`0.0`
-    ///   dance - equivalent to [`map_int_float_find_or_insert`], which this port uses instead of
-    ///   hand-rolling the dance, same precedent as every other consumer of that helper) and, if `> 0.0`
-    ///   (`.asm`-confirmed `CMP dword,0; JG` on the value's raw bits - exactly equivalent to a positive-`f32`
-    ///   test for any non-NaN value), looks up `map_int_habitatsuitability_find_or_insert(map_ptr, key)`
-    ///   and sets its flag_pack byte at record `+0x5e` (node `+0x72` - the decompile's own `iVar31` there is
-    ///   untyped/plain-`int`, so its `+0x72` is unscaled byte arithmetic).
+    /// - Looks up `float_cache_a[key]` (inserting `0` when absent) and, if positive, looks up
+    ///   `map_int_habitatsuitability_find_or_insert(map_ptr, key)` and sets its flag byte at record `+0x5e`.
     /// - Does the same against `float_cache_b`, setting a *different* flag_pack byte, record `+0x60` (node
     ///   `+0x74` - confirmed via the decompile's own `(dword *)in_stack_fffff388 + 0x1d`, where the `+0x1d`
     ///   scales by the pointer's `dword` element size before the final byte cast: `0x1d * 4 == 0x74`). Both
     ///   land inside the struct's already-established `0x58`-`0x6d` flag_pack range once corrected for the
     ///   record-vs-node `+0x14` offset this plan's own struct-layout table already documents.
     ///
-    /// **Not yet ported**: real vanilla's `float_cache_a` branch (only) additionally accumulates
-    /// `float_cache_a[key]`'s own raw value into a running total (`puVar52` in the decompile) that gets
-    /// threaded as an argument into what this stage's own "scope correction" blockquote already confirmed
-    /// is decompiler sibling-call codegen, not a real function call (`FUN_004469ba`/etc. are
-    /// `recalculateCharacteristics`'s own body, reached by a real tail-`CALL`/`RET` pair). Its real
-    /// destination lies inside phase 6's own big per-species scoring loop, which starts immediately after
-    /// this walk and is entirely unexamined so far - left unported until that loop itself is traced.
+    /// Returns the sum of the positive `float_cache_a` counts over the surrounding species (the stack slot
+    /// `[ESP+0x68]`, added to at `0x004485d7`), which the shelter score reads.
     ///
     /// Must only be called on a live `ZTHabitat` reference, same precondition as
     /// [`Self::get_attractiveness`], after [`Self::construct_surrounding_species_list`] has already
     /// populated `self.surrounding_species`.
-    pub(crate) fn recalc_surrounding_species_flags(&self, map_ptr: u32, float_cache_a: u32, float_cache_b: u32) {
+    pub(crate) fn recalc_surrounding_species_flags(&self, map_ptr: u32, float_cache_a: u32, float_cache_b: u32) -> i32 {
+        let mut space_total = 0i32;
         for addr in (self.surrounding_species_begin..self.surrounding_species_end).step_by(4) {
             let species_ptr: u32 = get_from_memory(addr);
             let key: i32 = get_from_memory(species_ptr + 0x1ec);
 
-            let value_a: f32 = get_from_memory(map_int_float_find_or_insert(float_cache_a, key));
-            if value_a > 0.0 {
+            let value_a: i32 = get_from_memory(map_int_float_find_or_insert(float_cache_a, key));
+            if value_a > 0 {
+                space_total = space_total.wrapping_add(value_a);
                 let record_ptr = map_int_habitatsuitability_find_or_insert(map_ptr, key);
                 save_to_memory::<u8>(record_ptr + 0x5e, 1);
             }
 
-            let value_b: f32 = get_from_memory(map_int_float_find_or_insert(float_cache_b, key));
-            if value_b > 0.0 {
+            let value_b: i32 = get_from_memory(map_int_float_find_or_insert(float_cache_b, key));
+            if value_b > 0 {
                 let record_ptr = map_int_habitatsuitability_find_or_insert(map_ptr, key);
                 save_to_memory::<u8>(record_ptr + 0x60, 1);
             }
         }
+        space_total
     }
 
     /// Ports `ZTHabitat::setAnimalConditions` (`SET_ANIMAL_CONDITIONS`, `0x00447164`) - see
