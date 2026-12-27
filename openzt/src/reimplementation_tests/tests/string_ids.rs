@@ -102,7 +102,7 @@ fn memory_probe(name: &'static str, index: usize, width: usize, address: u32) ->
     }
 }
 
-fn live_entities(tag_rva: u32) -> Vec<u32> {
+pub(crate) fn live_entities(tag_rva: u32) -> Vec<u32> {
     let world = globals().ztworldmgr();
     (world.entity_array_start..world.entity_array_end)
         .step_by(4)
@@ -112,7 +112,7 @@ fn live_entities(tag_rva: u32) -> Vec<u32> {
 }
 
 /// Appends one word to the pool vector at `vector` when it is empty, and returns the address of its first word.
-fn first_word_of(vector: u32) -> u32 {
+pub(crate) fn first_word_of(vector: u32) -> u32 {
     if get_from_memory::<u32>(vector) == get_from_memory::<u32>(vector + 4) {
         crate::vanilla_vector::push_word(vector, 1, |begin, bytes| crate::vanilla_pool::free(begin, bytes));
     }
@@ -120,7 +120,7 @@ fn first_word_of(vector: u32) -> u32 {
 }
 
 /// Puts rubble on the first tile that takes it.
-fn create_rubble() -> Option<u32> {
+pub(crate) fn create_rubble() -> Option<u32> {
     let world = globals().ztworldmgr_ptr() as u32;
     let rubble_type = *crate::ztbuilding::rubble::rubble_types(world, b"brubls1").first()?;
     let map = globals().ztworldmgr();

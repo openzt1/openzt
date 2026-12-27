@@ -226,7 +226,7 @@ fn type_label(etype: u32) -> String {
     if zt_sub.is_empty() { zt_type } else { format!("{zt_type}/{zt_sub}") }
 }
 
-fn entity_type_matches(etype: u32, spec: &str) -> bool {
+pub(super) fn entity_type_matches(etype: u32, spec: &str) -> bool {
     let zt_type = object_bytes(etype + 0x98);
     let zt_sub = object_bytes(etype + 0xa4);
     if let Some((t, s)) = spec.split_once('/') {
@@ -236,7 +236,7 @@ fn entity_type_matches(etype: u32, spec: &str) -> bool {
     }
 }
 
-fn find_entity_type(spec: &str) -> Option<u32> {
+pub(super) fn find_entity_type(spec: &str) -> Option<u32> {
     let world = globals().ztworldmgr();
     if let Some((t, s)) = spec.split_once('/') {
         let mut ptr = world.entity_type_array_start;
@@ -532,6 +532,12 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         ActionKind::Upgrade { selector, index } => exec_upgrade(selector, *index),
         ActionKind::Undo => exec_undo(),
         ActionKind::Reload { mode } => exec_reload(*mode),
+        ActionKind::Tolerance { command, argument } => super::tolerance::execute(command, argument).map(|detail| ExecOutcome {
+            result: "ok".to_string(),
+            tile: "-".to_string(),
+            entity_tile: "-".to_string(),
+            entity: detail,
+        }),
     };
 
     let dialog_res = finish_dialogs();
@@ -2822,9 +2828,7 @@ const EXPANSION_ID_RVA: u32 = 0x238d4c;
 /// Vanilla `GLOBAL_ZTScenarioMgr` (`0x00638ff8`).
 const GLOBAL_ZTSCENARIOMGR_RVA: u32 = 0x238ff8;
 
-/// Saves the live zoo to a temporary `.zoo` file using the exact sequence from `ZTUI::gameopts::saveGame`
-/// (`0x004769ac`), then reloads it using the exact sequence from `ZTUI::gameopts::loadGame` (`0x004cc0d7`):
-/// `BFScenarioMgr::abortScenario` + `ZTUI::gameopts::loadFile` + `ZTGameMgr::start`.
+/// Saves the live zoo to a temporary `.zoo` file and loads it back ([`save_zoo_file`], [`load_zoo_file`]).
 /// For `BadHeader`/`BadVersion`, writes an invalid 16-byte file and feeds it to `ZTUI::gameopts::loadFile`
 /// so the game's own header/version rejection path runs without tearing down the live zoo.
 fn exec_reload(mode: ReloadMode) -> Result<ExecOutcome, String> {
@@ -2868,16 +2872,50 @@ fn exec_reload(mode: ReloadMode) -> Result<ExecOutcome, String> {
         ReloadMode::Normal => {}
     }
 
+    // 1. Save to temporary file via the game's own save path.
+    let saved_bytes = match save_zoo_file(&temp_path) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            let _ = fs::remove_file(&temp_path);
+            return Ok(ExecOutcome {
+                result: "refused".to_string(),
+                tile: "-".to_string(),
+                entity_tile: "save_failed".to_string(),
+                entity: "reload".to_string(),
+            });
+        }
+    };
+
+    // 2. Reload from the temporary file via the game's own load path.
+    let loaded = load_zoo_file(&temp_path);
+    let _ = fs::remove_file(&temp_path);
+    loaded.map_err(|error| format!("reload: {error} ({saved_bytes} bytes)"))?;
+
+    Ok(ExecOutcome {
+        result: "ok".to_string(),
+        tile: "-".to_string(),
+        entity_tile: format!("bytes={saved_bytes}"),
+        entity: "reload".to_string(),
+    })
+}
+
+fn c_path(path: &Path) -> Result<std::ffi::CString, String> {
+    std::ffi::CString::new(path.to_string_lossy().as_bytes()).map_err(|e| format!("path contains NUL: {e}"))
+}
+
+/// Writes the live zoo to `path` using the exact sequence from `ZTUI::gameopts::saveGame` (`0x004769ac`), minus the
+/// Win32 file picker and the `zoo.ini` write. Returns the file's size.
+pub(super) fn save_zoo_file(path: &Path) -> Result<u64, String> {
     let base = get_module_base("zoo.exe") as u32;
     let tzfb_ptr = (base + SAVEFILE_TZFB_HEADER_RVA) as *const u32;
     let ver_ptr = (base + SAVEFILE_VERSION_RVA) as *const u32;
     let lang_id: u32 = get_from_memory(base + APP_LANG_ID_RVA);
     let expansion_id: u32 = get_from_memory(base + EXPANSION_ID_RVA);
 
-    // 1. Save to temporary file via the game's own save path (minus Win32 file picker & zoo.ini write).
+    let path_cstr = c_path(path)?;
     let file = unsafe { FOPEN.hooked()(path_cstr.as_ptr() as u32, c"wb".as_ptr()) };
     if file.is_null() {
-        return Err(format!("reload: fopen(wb) failed for {}", temp_path.display()));
+        return Err(format!("fopen(wb) failed for {}", path.display()));
     }
     let world = globals().ztworldmgr_ptr();
     let saved = unsafe {
@@ -2900,21 +2938,19 @@ fn exec_reload(mode: ReloadMode) -> Result<ExecOutcome, String> {
         ok
     };
     if !saved {
-        let _ = fs::remove_file(&temp_path);
-        return Ok(ExecOutcome {
-            result: "refused".to_string(),
-            tile: "-".to_string(),
-            entity_tile: "save_failed".to_string(),
-            entity: "reload".to_string(),
-        });
+        return Err(format!("saving to {} failed", path.display()));
     }
-    let saved_bytes = fs::metadata(&temp_path).map(|m| m.len()).unwrap_or(0);
+    fs::metadata(path).map(|m| m.len()).map_err(|e| e.to_string())
+}
 
-    // 2. Reload from the temporary file via the game's own load path (minus Win32 file picker & zoo.ini write).
+/// Loads `path` over the live zoo using the exact sequence from `ZTUI::gameopts::loadGame` (`0x004cc0d7`):
+/// `BFScenarioMgr::abortScenario` + `ZTUI::gameopts::loadFile` + `ZTGameMgr::start`.
+pub(super) fn load_zoo_file(path: &Path) -> Result<(), String> {
+    let base = get_module_base("zoo.exe") as u32;
+    let path_cstr = c_path(path)?;
     let file = unsafe { FOPEN.hooked()(path_cstr.as_ptr() as u32, c"rb".as_ptr()) };
     if file.is_null() {
-        let _ = fs::remove_file(&temp_path);
-        return Err(format!("reload: fopen(rb) failed for {}", temp_path.display()));
+        return Err(format!("fopen(rb) failed for {}", path.display()));
     }
     let scenario_mgr: u32 = get_from_memory(base + GLOBAL_ZTSCENARIOMGR_RVA);
     if scenario_mgr != 0 {
@@ -2922,19 +2958,9 @@ fn exec_reload(mode: ReloadMode) -> Result<ExecOutcome, String> {
     }
     let load_ret = unsafe { ztui_gameopts::LOAD_FILE.hooked()(file as *const u8) };
     unsafe { FCLOSE.hooked()(file) };
-    let _ = fs::remove_file(&temp_path);
-
     if !low_byte_bool(load_ret) {
-        return Err(format!("reload: ZTUI::gameopts::loadFile failed ({saved_bytes} bytes)"));
+        return Err("ZTUI::gameopts::loadFile failed".to_string());
     }
-
-    let gm = globals().ztgamemgr_ptr() as u32;
-    start_game_mgr(gm);
-
-    Ok(ExecOutcome {
-        result: "ok".to_string(),
-        tile: "-".to_string(),
-        entity_tile: format!("bytes={saved_bytes}"),
-        entity: "reload".to_string(),
-    })
+    start_game_mgr(globals().ztgamemgr_ptr() as u32);
+    Ok(())
 }

@@ -335,6 +335,7 @@ pub(crate) enum ActionKind {
     Upgrade { selector: EntitySelector, index: u32 },
     Undo,
     Reload { mode: ReloadMode },
+    Tolerance { command: String, argument: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1185,6 +1186,12 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
             (ActionKind::Upgrade { selector, index }, sel_consumed + 1, true)
         }
         "undo" => (ActionKind::Undo, 0, true),
+        "tolerance" => {
+            let command = rest.first().ok_or("missing command for 'tolerance'")?.to_ascii_lowercase();
+            let argument = rest.get(1).filter(|token| !token.eq_ignore_ascii_case("expect")).map(|token| token.to_string()).unwrap_or_default();
+            let consumed = 1 + usize::from(!argument.is_empty());
+            (ActionKind::Tolerance { command, argument }, consumed, false)
+        }
         "reload" => match rest.first().map(|s| s.to_ascii_lowercase()).as_deref() {
             Some("bad_header") => (ActionKind::Reload { mode: ReloadMode::BadHeader }, 1, true),
             Some("bad_version") => (ActionKind::Reload { mode: ReloadMode::BadVersion }, 1, true),
@@ -1834,6 +1841,18 @@ mod tests {
         assert_eq!(script.actions[3].expect, Expect::Any);
         assert!(Script::parse("40 reload").is_err());
         assert!(Script::parse("40 reload bogus expect ok").is_err());
+    }
+
+    #[test]
+    fn parses_tolerance_actions() {
+        let script = Script::parse("0 tolerance panels\n1 tolerance save Base.zoo\n2 tolerance inject all expect any\n").expect("valid script");
+        let tolerance = |command: &str, argument: &str| ActionKind::Tolerance { command: command.to_string(), argument: argument.to_string() };
+        assert_eq!(script.actions[0].kind, tolerance("panels", ""));
+        assert_eq!(script.actions[0].expect, Expect::Ok);
+        assert_eq!(script.actions[1].kind, tolerance("save", "Base.zoo"));
+        assert_eq!(script.actions[2].kind, tolerance("inject", "all"));
+        assert_eq!(script.actions[2].expect, Expect::Any);
+        assert!(Script::parse("0 tolerance\n").is_err());
     }
 
     #[test]

@@ -57,8 +57,8 @@ fn is_config(file_name: &str) -> bool {
 pub(crate) struct FreeIdReport {
     /// IDs meeting every allocation rule, ascending.
     pub free: Vec<u32>,
-    /// How many of `free` have an unused article-name string too.
-    pub free_with_article_name: usize,
+    /// The `free` IDs whose article-name string is unused too: the ones meeting "ID allocation" in full.
+    pub allocatable: Vec<u32>,
     pub exe_strings: usize,
     pub dll_files: usize,
     pub dll_strings: usize,
@@ -71,7 +71,7 @@ impl fmt::Display for FreeIdReport {
         write!(
             f,
             "free string ids: {} ({} also free at +{ARTICLE_NAME_OFFSET}); zoo.exe strings {}, language DLLs {} with {} strings, configs {} ({} unreadable)",
-            self.free.len(), self.free_with_article_name, self.exe_strings, self.dll_files, self.dll_strings, self.configs, self.unreadable_configs
+            self.free.len(), self.allocatable.len(), self.exe_strings, self.dll_files, self.dll_strings, self.configs, self.unreadable_configs
         )
     }
 }
@@ -132,7 +132,7 @@ pub(crate) fn measure() -> anyhow::Result<FreeIdReport> {
     }
 
     report.free = (0..ID_LIMIT).filter(|&id| is_free(id, &used)).collect();
-    report.free_with_article_name = report.free.iter().filter(|&&id| is_article_name_free(id, &used)).count();
+    report.allocatable = report.free.iter().copied().filter(|&id| is_article_name_free(id, &used)).collect();
     info!("{report}");
     Ok(report)
 }

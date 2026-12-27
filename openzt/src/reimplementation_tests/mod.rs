@@ -62,6 +62,10 @@ mod sim_script;
 #[cfg(target_os = "windows")]
 mod draw_trace;
 
+/// The determinism runner's `tolerance` actions (`openzt/scripts/vanilla_tolerance.py`).
+#[cfg(target_os = "windows")]
+mod tolerance;
+
 /// Records which vanilla functions a determinism run enters.
 #[cfg(target_os = "windows")]
 mod run_recorder;

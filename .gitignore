@@ -20,6 +20,8 @@ openzt/scripts/*
 !openzt/scripts/vanilla_call_stats.py
 # The determinism runner's random script generator.
 !openzt/scripts/random_scripts.py
+# The vanilla tolerance checks, which run through the determinism runner.
+!openzt/scripts/vanilla_tolerance.py
 orchestrator.bat
 scratchpad
 crash_capture_output.txt

@@ -34,7 +34,7 @@ Addresses are the vanilla save and load functions. "Species", "building" and "ke
 | `ZTShow +0xc` (`ZTShowInfo+0x10`) | keeper type: `0x2550` or `0` | same | same | kept |
 | `ZTShowScript +0xc` | species the script is for | `ZTShowScriptMgr::save` `0x00479f44` | `ZTShowScriptMgr::load` `0x004c6ebd` | kept |
 | `ZTShowScriptItem +0x6` (`u16`) | trick ID: the string ID of the trick's name (`ZTUI::showpanel::fillTrickLists` loads it) | `ZTShowScriptItem::save` `0x0061c471` | `ZTShowScriptItem::load` `0x0046d2d7` | kept |
-| `ZTShowScriptItem +0x8` | species | same | same | kept; `addItem` requires it to equal the script's species |
+| `ZTShowScriptItem +0x8` | species | same | same | item dropped unless it equals the script's species, which `addItem` requires |
 | `ZTShowScriptItem +0x40` | building type the trick needs | same | same | kept; the trick fails validation |
 | `ZTShowScriptItem +0x5c`, `+0x60` | normal and grayed help text, shown through a `u16` | same | same | kept |
 
@@ -78,6 +78,62 @@ The port serialises research into one buffer (`ztresearch/mgr/save.rs`, `seriali
   requires the two saves to differ at exactly those places. It does not cover the header.
 - A one-off scan of the test zoo after 6000 ticks of play found no other written value that equals a loaded type's name
   ID, apart from world coordinates that happen to coincide.
+
+## Vanilla tolerance
+
+`openzt/scripts/vanilla_tolerance.py` writes IDs that meet the allocation rules into a zoo with a running dolphin show,
+loads the save with every port off, and runs it for 2200 ticks. Every 100 ticks it fills the guest, habitat, object and
+show panels, so the thought lists and trick lists are read; nothing is drawn. It saves and reloads half way through.
+No case crashes or hangs the game, and each ID was confirmed to be in the file vanilla loaded.
+
+### Appended data
+
+A save with 64 KiB appended, ending in a length and a magic, loads and runs exactly as the same save without it: all 23
+saves traced during the run are identical.
+
+### Unknown IDs, field by field
+
+| Field | Vanilla result |
+|---|---|
+| Guest favourite species | a random species on load |
+| Guest return building | kept. The guest can't return until another building sets the value; the zoo ends with the same guest count as with a known building type it doesn't have (fewer than with none) |
+| Guest items | zeroed on load |
+| Guest seen species | kept |
+| Rubble source type | kept. The bulldozer clears the pile and refunds $1 |
+| Thought text | kept, listed blank |
+| Unit current trick, with its script's trick IDs | kept; the trick finishes and shows go on |
+| Show script trick not yet reached | the performer abandons it and goes on. Opening the show panel removes it from the script |
+| Show script species | kept |
+| Show script item species | item dropped on load; vanilla builds a default script |
+| Show script item building, help | kept |
+| Show schedule and map key (species absent, with its script) | kept; the schedule skips the species and other species' shows go on |
+| Show map key with no schedule entry | kept |
+| Show current species, keeper type | kept until the next show |
+| Research branch, category, program | record skipped |
+| Header expansion ID | `0` in the next save |
+
+### States a remap must not produce
+
+These stop a tank's shows for good. A real save doesn't hold them, and a known ID in the same place does the same:
+
+- A performing unit's current trick (`+0x252`) that matches no item of its script: the show never ends.
+- A scheduled species with no script in the show map: the schedule never moves past it.
+
+### Absent types
+
+Saves whose entities name types the game doesn't have, with their type IDs replaced by unknown ones. Each has units
+whose goals target an absent entity (capture and gawk) and a habitat assigned to the trainer.
+
+| Absent | Vanilla result |
+|---|---|
+| Dolphins, the only performers | entities skipped; no shows |
+| Sea lions, sharing the dolphins' show tank | entities skipped; dolphin shows go on |
+| The trainer, assigned to the show tank | skipped; no shows |
+| Show toys, grandstands, tank filter | skipped; shows go on |
+| Tank walls | skipped; the tanks are open, the dolphins escape and most guests leave; no shows |
+| All of the above | loads and runs; almost no guests |
+
+The last two are what missing content does to the zoo, not the effect of an ID in a field.
 
 ## Free ID count
 
