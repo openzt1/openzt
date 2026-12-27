@@ -420,7 +420,7 @@ impl Script {
 
         for (idx, raw_line) in text.lines().enumerate() {
             let line_no = idx + 1;
-            let stripped = raw_line.split('#').next().unwrap_or("").trim();
+            let stripped = strip_comment(raw_line).trim();
             if stripped.is_empty() {
                 continue;
             }
@@ -525,6 +525,16 @@ fn try_parse_header_line(line: &str, header: &mut ScriptHeader, seen_body: bool)
         _ => unreachable!(),
     }
     Ok(true)
+}
+
+/// Cuts a line at its first `#` outside double quotes.
+fn strip_comment(line: &str) -> &str {
+    let mut quoted = false;
+    let end = line.find(|c| {
+        quoted ^= c == '"';
+        c == '#' && !quoted
+    });
+    &line[..end.unwrap_or(line.len())]
 }
 
 fn parse_coords(token: &str) -> Result<(i32, i32), String> {
@@ -1769,6 +1779,19 @@ mod tests {
         assert!(Script::parse("5 rename entity keeper 0 \"unterminated expect ok").is_err());
         assert!(Script::parse("5 upgrade entity restrant 0 -1 expect ok").is_err());
         assert!(Script::parse("5 admission inc").is_err());
+    }
+
+    #[test]
+    fn keeps_hash_inside_quotes() {
+        let script = Script::parse("5 rename entity lion 0 \"A #1\" expect ok # \"trailing\"\n").expect("valid script");
+        assert_eq!(
+            script.actions[0].kind,
+            ActionKind::Rename {
+                target: RenameTarget::Entity(EntitySelector::NthOfType { type_spec: "lion".to_string(), index: 0 }),
+                name: "A #1".to_string(),
+            }
+        );
+        assert_eq!(script.actions[0].expect, Expect::Ok);
     }
 
     #[test]

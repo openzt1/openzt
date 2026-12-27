@@ -18,6 +18,8 @@ openzt/scripts/*
 !openzt/scripts/coverage_audit.py
 !openzt/scripts/vanilla_call_opportunities.py
 !openzt/scripts/vanilla_call_stats.py
+# The determinism runner's random script generator.
+!openzt/scripts/random_scripts.py
 orchestrator.bat
 scratchpad
 crash_capture_output.txt

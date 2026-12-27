@@ -2116,10 +2116,8 @@ fn exec_tank_drag_height(selector: &EntitySelector, delta: i32) -> Result<ExecOu
     };
 
     let wall_h: i32 = get_from_memory(entity + TANKWALL_HEIGHT_OFFSET);
-    let client_x = virt[0] - scroll_x;
-    let client_y = (virt[1] - scroll_y) - wall_h * step_px;
-    let sx = client_x + elem[0];
-    let sy = client_y + elem[1];
+    let sx = virt[0] - scroll_x + elem[0];
+    let sy = virt[1] - scroll_y + elem[1] - wall_h * step_px;
 
     let before_h: i32 = get_from_memory(tank + TANK_HEIGHT_OFFSET);
     let saved_hover: u32 = get_from_memory(mapview + 0x424);
@@ -2131,7 +2129,7 @@ fn exec_tank_drag_height(selector: &EntitySelector, delta: i32) -> Result<ExecOu
     save_to_memory(mapview + 0x424, entity);
     save_to_memory(mapview + 0x428, 0u32);
 
-    with_pinned_client_cursor(client_x, client_y, || unsafe {
+    with_pinned_client_cursor(sx, sy, || unsafe {
         HANDLE_LEFT_BUTTON_DOWN.hooked()(mapview as *const u32, 1, sx, sy);
     });
 

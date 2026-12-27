@@ -20,7 +20,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering},
+        atomic::{AtomicI32, AtomicU32, Ordering},
         OnceLock,
     },
 };
@@ -172,24 +172,21 @@ static SCREEN_TO_CLIENT: OnceLock<GenericDetour<ScreenToClientFn>> = OnceLock::n
 static GET_KEY_STATE: OnceLock<GenericDetour<KeyState>> = OnceLock::new();
 static GET_ASYNC_KEY_STATE: OnceLock<GenericDetour<KeyState>> = OnceLock::new();
 
-static PINNED_CURSOR_CLIENT: AtomicBool = AtomicBool::new(false);
 static PINNED_CURSOR_X: AtomicI32 = AtomicI32::new(0);
 static PINNED_CURSOR_Y: AtomicI32 = AtomicI32::new(0);
 
-/// Temporarily pin `GetCursorPos` + `ScreenToClient` on the game thread so modes that poll the cursor
-/// (such as `ZTAssignHabitatMode::checkMouseOverEntity`) observe the exact client-space coordinates `(sx, sy)`.
+/// Puts the pinned cursor at client-space `(sx, sy)` while `f` runs, for modes that poll it (such as
+/// `ZTAssignHabitatMode::checkMouseOverEntity`). It is otherwise at the client origin.
 pub(super) fn with_pinned_client_cursor<R>(sx: i32, sy: i32, f: impl FnOnce() -> R) -> R {
     struct Guard;
     impl Drop for Guard {
         fn drop(&mut self) {
-            PINNED_CURSOR_CLIENT.store(false, Ordering::Release);
             PINNED_CURSOR_X.store(0, Ordering::Relaxed);
             PINNED_CURSOR_Y.store(0, Ordering::Relaxed);
         }
     }
     PINNED_CURSOR_X.store(sx, Ordering::Relaxed);
     PINNED_CURSOR_Y.store(sy, Ordering::Relaxed);
-    PINNED_CURSOR_CLIENT.store(true, Ordering::Release);
     let _guard = Guard;
     f()
 }
@@ -197,11 +194,7 @@ pub(super) fn with_pinned_client_cursor<R>(sx: i32, sy: i32, f: impl FnOnce() ->
 unsafe extern "system" fn pinned_cursor_pos(out: *mut Point) -> i32 {
     if GetCurrentThreadId() == GAME_THREAD.load(Ordering::Relaxed) {
         if !out.is_null() {
-            let (x, y) = if PINNED_CURSOR_CLIENT.load(Ordering::Acquire) {
-                (PINNED_CURSOR_X.load(Ordering::Relaxed), PINNED_CURSOR_Y.load(Ordering::Relaxed))
-            } else {
-                (0, 0)
-            };
+            let (x, y) = (PINNED_CURSOR_X.load(Ordering::Relaxed), PINNED_CURSOR_Y.load(Ordering::Relaxed));
             unsafe { out.write(Point { x, y }) };
         }
         1
@@ -210,8 +203,9 @@ unsafe extern "system" fn pinned_cursor_pos(out: *mut Point) -> i32 {
     }
 }
 
+/// Screen and client space are the same on the game thread, so the window's position does not matter.
 unsafe extern "system" fn pinned_screen_to_client(hwnd: isize, pt: *mut Point) -> i32 {
-    if GetCurrentThreadId() == GAME_THREAD.load(Ordering::Relaxed) && PINNED_CURSOR_CLIENT.load(Ordering::Acquire) {
+    if GetCurrentThreadId() == GAME_THREAD.load(Ordering::Relaxed) {
         1
     } else {
         unsafe { SCREEN_TO_CLIENT.get().expect("set before it is enabled").call(hwnd, pt) }
@@ -235,6 +229,7 @@ unsafe extern "system" fn pinned_async_key_state(vkey: i32) -> i16 {
 }
 
 fn pin_input() -> Result<(), String> {
+    GAME_THREAD.store(GetCurrentThreadId(), Ordering::Relaxed);
     unsafe {
         let module = LoadLibraryA(s!("user32.dll")).map_err(|error| error.to_string())?;
         let address = GetProcAddress(module, s!("GetCursorPos")).ok_or("GetCursorPos not found")?;
