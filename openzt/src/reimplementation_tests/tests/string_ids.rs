@@ -1,11 +1,27 @@
-//! Live check of the free string ID count (`string_ids::measure`) against the game's own `BFApp::loadString`.
+//! Live checks behind `docs/string-id-fields.md`: the free string ID count (`string_ids::measure`) against the game's own
+//! `BFApp::loadString`, and where each ID-bearing field lands in a `ZTWorldMgr::save` stream.
 
 use std::io::Write;
 
-use openzt_detour::generated::bfapp::LOAD_STRING;
+use glam::IVec3;
+use openzt_detour::generated::{
+    bfapp::LOAD_STRING,
+    ztworldmgr::{CREATE_SCENERY, SAVE as ZTWORLDMGR_SAVE},
+};
 use tracing::error;
 
-use crate::{reimplementation_tests::harness::write_success_line, string_ids, string_registry::GLOBAL_BFAPP};
+use crate::{
+    globals::globals,
+    reimplementation_tests::{
+        battery::detour_zoo_main::run_load_live_zoo,
+        harness::{finish_test, write_success_line},
+        io_redirect::{self, WriteRecord},
+    },
+    string_ids,
+    string_registry::GLOBAL_BFAPP,
+    util::{get_from_memory, save_to_memory},
+    ztmegatilemgr::entity_type_matches,
+};
 
 /// The plan's lower bound for allocating IDs at all.
 const MINIMUM_FREE_IDS: usize = 2000;
@@ -51,4 +67,249 @@ pub(crate) fn run_free_string_ids_test(failure_log: &mut Option<std::fs::File>) 
         let _ = log_file.write_all(format!("Test Failed {}: {}\n", test_name, failures.join("; ")).as_bytes());
     }
     true
+}
+
+/// One ID field: its value in each of the two saves, and the memory the save writes it from (`None` for a field the
+/// save copies into a buffer of its own).
+struct Probe {
+    name: &'static str,
+    width: usize,
+    values: [u32; 2],
+    source: Option<u32>,
+    set: Box<dyn Fn(u32)>,
+}
+
+/// Bits of guest `+0x284` that hold the return building's name ID.
+const RETURN_BUILDING_MASK: u32 = 0x7ffff;
+
+/// Two values that differ from each other in every byte of the field, so the two saves differ on the whole field.
+fn sentinels(index: usize, width: usize) -> [u32; 2] {
+    let n = index as u32 + 1;
+    let mask = if width == 2 { 0xffff } else { u32::MAX };
+    [(0x7ac3_a100 | n) & mask, (0x153c_5e80 | n) & mask]
+}
+
+fn memory_probe(name: &'static str, index: usize, width: usize, address: u32) -> Probe {
+    Probe {
+        name,
+        width,
+        values: sentinels(index, width),
+        source: Some(address),
+        set: Box::new(move |value| match width {
+            2 => save_to_memory(address, value as u16),
+            _ => save_to_memory(address, value),
+        }),
+    }
+}
+
+fn live_entities(tag_rva: u32) -> Vec<u32> {
+    let world = globals().ztworldmgr();
+    (world.entity_array_start..world.entity_array_end)
+        .step_by(4)
+        .map(get_from_memory::<u32>)
+        .filter(|&entity| entity != 0 && unsafe { entity_type_matches(entity, tag_rva) })
+        .collect()
+}
+
+/// Appends one word to the pool vector at `vector` when it is empty, and returns the address of its first word.
+fn first_word_of(vector: u32) -> u32 {
+    if get_from_memory::<u32>(vector) == get_from_memory::<u32>(vector + 4) {
+        crate::vanilla_vector::push_word(vector, 1, |begin, bytes| crate::vanilla_pool::free(begin, bytes));
+    }
+    get_from_memory(vector)
+}
+
+/// Puts rubble on the first tile that takes it.
+fn create_rubble() -> Option<u32> {
+    let world = globals().ztworldmgr_ptr() as u32;
+    let rubble_type = *crate::ztbuilding::rubble::rubble_types(world, b"brubls1").first()?;
+    let map = globals().ztworldmgr();
+    let (tiles, count) = (map.tile_array, map.map_x_size * map.map_y_size);
+    (0..count).find_map(|index| {
+        let tile = tiles + index * 0x8c;
+        let rubble = unsafe { CREATE_SCENERY.hooked()(world as *const u32, rubble_type as *const u32, 0, tile as *const u32, IVec3::new(32, 32, 0)) } as u32;
+        (rubble != 0).then_some(rubble)
+    })
+}
+
+fn capture_world_save() -> Result<(Vec<u8>, Vec<WriteRecord>), String> {
+    let world = globals().ztworldmgr_ptr() as *const u32;
+    io_redirect::begin_write_log();
+    io_redirect::begin_capture();
+    let saved = unsafe { ZTWORLDMGR_SAVE.hooked()(world, std::ptr::dangling()) };
+    let bytes = io_redirect::end_capture();
+    let records = io_redirect::take_write_log();
+    if saved { Ok((bytes, records)) } else { Err("ZTWorldMgr::save failed".to_string()) }
+}
+
+/// Fills the loaded zoo with every kind of ID field and returns a probe for each.
+fn build_probes() -> Result<(Vec<Probe>, Vec<Box<dyn Fn()>>), String> {
+    let mut probes: Vec<Probe> = Vec::new();
+    let mut restore: Vec<Box<dyn Fn()>> = Vec::new();
+
+    let guest = *live_entities(crate::ztguest::GUEST_TYPE_TAG_RVA).first().ok_or("the test zoo has no guest")?;
+    probes.push(memory_probe("guest favourite species", probes.len(), 4, guest + 0x31c));
+    let bits_address = guest + crate::ztguest::guest_offsets::RETURN_BUILDING_BITS;
+    let other_bits = get_from_memory::<u32>(bits_address) & !RETURN_BUILDING_MASK;
+    let mut bits = memory_probe("guest return building name", probes.len(), 4, bits_address);
+    bits.values = bits.values.map(|value| other_bits | (value & RETURN_BUILDING_MASK));
+    probes.push(bits);
+    let item = first_word_of(guest + crate::ztguest::guest_offsets::ITEMS);
+    probes.push(memory_probe("guest item", probes.len(), 4, item));
+    let seen = first_word_of(guest + crate::ztguest::guest_offsets::SAVED_IDS);
+    probes.push(memory_probe("guest seen species", probes.len(), 4, seen));
+
+    let animal = *live_entities(crate::ztanimal::ANIMAL_TYPE_TAG_RVA).first().ok_or("the test zoo has no animal")?;
+    // The show id is only written when non-zero, and the trick likewise.
+    save_to_memory(animal + crate::ztunit::unit_offsets::SHOW_INFO_ID, 1u16);
+    probes.push(memory_probe("unit current trick", probes.len(), 2, animal + crate::ztunit::unit_offsets::TRICK_TYPE));
+
+    let rubble = create_rubble().ok_or("could not create rubble")?;
+    probes.push(memory_probe("rubble source type", probes.len(), 4, rubble + crate::ztbuilding::rubble::RUBBLE_SOURCE_TYPE_ID));
+
+    globals().ztthoughtmgr().add_thought(1, guest, 0, 0);
+    let index = probes.len();
+    probes.push(Probe {
+        name: "thought string",
+        width: 4,
+        values: sentinels(index, 4),
+        source: None,
+        set: Box::new(move |value| {
+            let manager = globals().ztthoughtmgr();
+            manager.remove_thoughts_by_thinker(guest);
+            manager.add_thought(value, guest, 0, 0);
+        }),
+    });
+
+    let habitats = globals().zthabitatmgr();
+    let show_info = (0..habitats.exhibit_array().len())
+        .map(|i| get_from_memory::<u32>(habitats.exhibit_array().get_ptr(i) + 0x4))
+        .find(|&show_info| show_info != 0)
+        .ok_or("the test zoo has no show tank")?;
+    let placeholder = 0x0100_0001;
+    crate::ztshow::add_show(show_info, placeholder);
+    let (begin, end): (u32, u32) = (get_from_memory(show_info + 0x50), get_from_memory(show_info + 0x54));
+    let scheduled = (begin..end).step_by(4).find(|&slot| get_from_memory::<u32>(slot) == placeholder).ok_or("add_show added nothing")?;
+    probes.push(memory_probe("show schedule species", probes.len(), 4, scheduled));
+    let (node, _) = crate::ztshow::find_or_insert_pending_script_node(show_info, placeholder);
+    probes.push(memory_probe("show script map species", probes.len(), 4, node + 0x10));
+    probes.push(memory_probe("show current species", probes.len(), 4, show_info + 0x4 + 0x8));
+    probes.push(memory_probe("show keeper type", probes.len(), 4, show_info + 0x4 + 0xc));
+
+    let script_id = crate::ztshowscriptmgr::register_script(1, 0).ok_or("could not register a show script")?;
+    crate::ztshowscriptmgr::live_support::edit_script(script_id, |script| script.items.push(Default::default()));
+    let script_field = |probes: &mut Vec<Probe>, name, width: usize, edit: fn(&mut crate::ztshowscriptmgr::ShowScriptItem, u32)| {
+        let index = probes.len();
+        probes.push(Probe {
+            name,
+            width,
+            values: sentinels(index, width),
+            source: None,
+            set: Box::new(move |value| crate::ztshowscriptmgr::live_support::edit_script(script_id, |script| edit(&mut script.items[0], value))),
+        });
+    };
+    let index = probes.len();
+    probes.push(Probe {
+        name: "show script species",
+        width: 4,
+        values: sentinels(index, 4),
+        source: None,
+        set: Box::new(move |value| crate::ztshowscriptmgr::live_support::edit_script(script_id, |script| script.script_type = value)),
+    });
+    script_field(&mut probes, "show script trick", 2, |item, value| item.id = value as u16);
+    script_field(&mut probes, "show script item species", 4, |item, value| item.item_type = value);
+    script_field(&mut probes, "show script item building", 4, |item, value| item.building = value);
+    script_field(&mut probes, "show script item help", 4, |item, value| item.normal_help_id = value);
+    script_field(&mut probes, "show script item grayed help", 4, |item, value| item.grayed_help_id = value);
+
+    let branch = globals().ztresearchmgr().branches().next().ok_or("no research branch")?;
+    let category = branch.categories().next().ok_or("no research category")?;
+    let program = category.programs().next().ok_or("no research program")?;
+    for (name, address) in [
+        ("research branch", std::ptr::from_ref(&branch.id) as u32),
+        ("research category", std::ptr::from_ref(&category.id) as u32),
+        ("research program", std::ptr::from_ref(&program.id) as u32),
+    ] {
+        let original: u32 = get_from_memory(address);
+        restore.push(Box::new(move || save_to_memory(address, original)));
+        let mut probe = memory_probe(name, probes.len(), 4, address);
+        probe.source = None;
+        probes.push(probe);
+    }
+
+    Ok((probes, restore))
+}
+
+fn field_value(bytes: &[u8], offset: usize, width: usize) -> Option<u32> {
+    let mut word = [0u8; 4];
+    word[..width].copy_from_slice(bytes.get(offset..offset + width)?);
+    Some(u32::from_le_bytes(word))
+}
+
+/// The two saves must differ exactly at the probes: each value once, written from its field, and nothing else changed.
+fn compare_saves(probes: &[Probe], first: &[u8], second: &[u8], records: &[WriteRecord], failures: &mut Vec<String>) {
+    if first.len() != second.len() {
+        failures.push(format!("save lengths differ: {} and {}", first.len(), second.len()));
+        return;
+    }
+    let mut explained = vec![false; first.len()];
+    for probe in probes {
+        let offsets: Vec<usize> = (0..first.len())
+            .filter(|&offset| field_value(first, offset, probe.width) == Some(probe.values[0]) && field_value(second, offset, probe.width) == Some(probe.values[1]))
+            .collect();
+        let [offset] = offsets[..] else {
+            failures.push(format!("{}: found {} times (at {offsets:?})", probe.name, offsets.len()));
+            continue;
+        };
+        explained[offset..offset + probe.width].fill(true);
+        let Some(record) = records.iter().find(|record| (record.offset..record.offset + record.length).contains(&offset)) else {
+            failures.push(format!("{}: no write covers offset {offset}", probe.name));
+            continue;
+        };
+        if let Some(source) = probe.source {
+            let written_from = record.source + (offset - record.offset);
+            if written_from != source as usize {
+                failures.push(format!("{}: written from {written_from:#x}, not {source:#x}", probe.name));
+            }
+        }
+    }
+    let unexplained: Vec<usize> = (0..first.len()).filter(|&offset| first[offset] != second[offset] && !explained[offset]).take(10).collect();
+    for offset in unexplained {
+        let record = records.iter().find(|record| (record.offset..record.offset + record.length).contains(&offset));
+        let callers = record.map_or([0; 3], |record| record.callers);
+        failures.push(format!("unexplained difference at offset {offset}, written by {callers:x?}"));
+    }
+}
+
+/// `STRING_ID_FIELDS_SAVE_LIVE`: saves the test zoo twice with a different distinctive value in every ID field of
+/// `docs/string-id-fields.md`. The expansion ID is left out: `saveGame` writes it in the header, not the world data.
+pub(crate) fn run_string_id_fields_save_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "STRING_ID_FIELDS_SAVE_LIVE";
+    let mut failures = Vec::new();
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not load the test zoo".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    let mut checked = 0;
+    match build_probes() {
+        Ok((probes, restore)) => {
+            checked = probes.len();
+            let save_with = |which: usize| {
+                for probe in &probes {
+                    (probe.set)(probe.values[which]);
+                }
+                capture_world_save()
+            };
+            match (save_with(0), save_with(1)) {
+                (Ok((first, records)), Ok((second, _))) => compare_saves(&probes, &first, &second, &records, &mut failures),
+                (first, second) => failures.extend([first.err(), second.err()].into_iter().flatten()),
+            }
+            restore.iter().for_each(|restore| restore());
+        }
+        Err(e) => failures.push(e),
+    }
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not reload the test zoo".to_string());
+    }
+    finish_test(&format!("{test_name} ({checked} fields)"), failures, failure_log)
 }

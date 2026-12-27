@@ -1,7 +1,83 @@
 # String and type IDs
 
-What `orchestrator/plans/dynamic-string-ids-plan.md` relies on: how many IDs are free to allocate, and every place the
-game derives one ID from another.
+What `orchestrator/plans/dynamic-string-ids-plan.md` relies on: how many IDs are free to allocate, every place the game
+derives one ID from another, and every ID a save holds.
+
+## ID fields in saves
+
+Addresses are the vanilla save and load functions. "Species", "building" and "keeper" IDs are type IDs (`cNameID`).
+
+### Guests (`ZTGuest::save` `0x0047873e`, `load` `0x00455fa2`)
+
+| Field | Holds | Load with an unknown ID |
+|---|---|---|
+| `+0x31c` | favourite species | replaced by a random species |
+| `+0x284`, low 19 bits | return building name ID (saved with its string) | kept |
+| item slots, vector `+0x26c` | item IDs: the `nameID` of an item config | zeroed |
+| seen species, vector `+0x278` | up to five species, appended by `ZTGoalGawk::init` and read by `doMimic` | kept |
+
+### Units, scenery and thoughts
+
+| Field | Holds | Save | Load | Load with an unknown ID |
+|---|---|---|---|---|
+| unit `+0x252` (`u16`, written only if non-zero) | current trick ID; not written for guests | `ZTUnit::save` `0x00478501` | `ZTUnit::load` `0x00454488` | kept |
+| rubble `+0x15c` | type ID of the building or scenery the rubble came from | `ZTRubble::save` `0x006159c0` | `ZTRubble::load` `0x0048e392` | kept |
+| `ZTThought::string_id` | thought text | `ZTThought::save` `0x0047a234` | `ZTThought::load` `0x00594e63` | kept |
+
+### Shows
+
+| Field | Holds | Save | Load | Load with an unknown ID |
+|---|---|---|---|---|
+| `ZTShowInfo` vector `+0x50` | scheduled species | `ZTShowInfo::save` `0x00610076` | `ZTShowInfo::load` `0x0046d779` | kept |
+| `ZTShowInfo` map key (`+0x44`) | species, or the keeper ID `0x2550` | same | same | kept; two equal keys would collide |
+| `ZTShow +0x8` (`ZTShowInfo+0xc`) | species of the current show | `ZTShow::save` `0x00612c91` | `ZTShow::load` `0x0046df38` | kept |
+| `ZTShow +0xc` (`ZTShowInfo+0x10`) | keeper type: `0x2550` or `0` | same | same | kept |
+| `ZTShowScript +0xc` | species the script is for | `ZTShowScriptMgr::save` `0x00479f44` | `ZTShowScriptMgr::load` `0x004c6ebd` | kept |
+| `ZTShowScriptItem +0x6` (`u16`) | trick ID: the string ID of the trick's name (`ZTUI::showpanel::fillTrickLists` loads it) | `ZTShowScriptItem::save` `0x0061c471` | `ZTShowScriptItem::load` `0x0046d2d7` | kept |
+| `ZTShowScriptItem +0x8` | species | same | same | kept; `addItem` requires it to equal the script's species |
+| `ZTShowScriptItem +0x40` | building type the trick needs | same | same | kept; the trick fails validation |
+| `ZTShowScriptItem +0x5c`, `+0x60` | normal and grayed help text, shown through a `u16` | same | same | kept |
+
+Vanilla writes the script manager, scripts and items field by field. The port encodes them into one buffer
+(`ztshow/script/script.rs`, `encode_item` and `encode_script`), so a write-site hook belongs there.
+
+### Research and header
+
+| Field | Holds | Save | Load | Load with an unknown ID |
+|---|---|---|---|---|
+| research records | branch, category and program IDs. Each is the config's `name` value, the string ID of its display name | `ZTResearchMgr::save` `0x0047a923` | `ZTResearchMgr::load` `0x00593c3c` | record skipped, so that entry's progress is lost |
+| header expansion ID | selected expansion; custom IDs count from 5 in config order (`expansions.rs`) | `ZTUI::gameopts::saveGame` `0x004769ac` | `ZTUI::gameopts::loadFile` `0x00453000` | not checked |
+
+The port serialises research into one buffer (`ztresearch/mgr/save.rs`, `serialize`).
+
+### Values that are not IDs
+
+| Saved data | Holds |
+|---|---|
+| Guest visited-site records | tile `x`, `y` of places seen |
+| Other unit, animal and staff integers | entity IDs (predator, prey, mate, parent, followers, escaped animal), world and tile coordinates, need indices, counters, flags, dates |
+| Unit `+0x254` | show ID, counted by `ZTShowMgr` |
+| Keeper `+0x2a4` | the animal type's food category (`cKeeperFoodType`), not a type ID |
+| Cog goal | goal enum, target entity IDs, coordinates, times. Goal objects save nothing |
+| Behavior sets, behavior calls, move targets, names, cheat names | text |
+| Tank filter, scenery, fence, tank wall, building | health, upkeep, dates, food units, strength, flags, money, user entity IDs, upgrade index |
+| Ambient, map tiles | speed; elevation, slope, terrain type index, edge flags |
+| Habitats | tiles, name text, money, visit counters, dates, tank water state |
+| Show state and script states | entity IDs, trick index, flags |
+| Event records (show and AI manager) | event codes, show and entity IDs, scores; some values are raw tile pointers |
+| Scenario manager and goals | scenario path and each goal's state. Goal values come from the scenario file |
+| Awards | the award config's `id`, a number of its own (`nameID` is separate and not saved) |
+| Marketing | funding level index |
+| Zoo status, game manager, world counters | money, counts, dates; counters keyed by type codename text |
+
+### How this was checked
+
+- Read every save function reachable from `ZTWorldMgr::save` (`0x0047704c`). All are ported; the entity classes are
+  every override reached from `BFEntity::save` (`0x00477998`).
+- `STRING_ID_FIELDS_SAVE_LIVE` saves the test zoo twice with a different value in each world-data field above, and
+  requires the two saves to differ at exactly those places. It does not cover the header.
+- A one-off scan of the test zoo after 6000 ticks of play found no other written value that equals a loaded type's name
+  ID, apart from world coordinates that happen to coincide.
 
 ## Free ID count
 

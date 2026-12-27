@@ -32,10 +32,11 @@ thread_local! {
     static REPLAY_CURSOR: RefCell<(Vec<u8>, usize)> = const { RefCell::new((Vec::new(), 0)) };
 }
 
-/// One captured write: where it landed in the stream, its length, and the return addresses above it.
+/// One captured write: where it landed in the stream, its length, the memory it came from and the return addresses above it.
 pub struct WriteRecord {
     pub offset: usize,
     pub length: usize,
+    pub source: usize,
     pub callers: [usize; 3],
 }
 
@@ -95,7 +96,7 @@ pub(super) fn stable_address(address: usize) -> usize {
     if owner == base && base != 0 { OWN_MODULE | (address - base) } else { address }
 }
 
-fn log_write(offset: usize, length: usize) {
+fn log_write(offset: usize, source: usize, length: usize) {
     let alias = NEXT_WRITE_ALIAS.with(|slot| slot.take());
     WRITE_LOG.with(|log| {
         if let Some(records) = log.borrow_mut().as_mut() {
@@ -106,7 +107,7 @@ fn log_write(offset: usize, length: usize) {
             if let Some(vanilla_site) = alias {
                 callers[0] = vanilla_site;
             }
-            records.push(WriteRecord { offset, length, callers });
+            records.push(WriteRecord { offset, length, source, callers });
         }
     });
 }
@@ -210,7 +211,7 @@ mod detours {
                 let mut cursor = cursor.borrow_mut();
                 let (buf, pos) = &mut *cursor;
                 let end = *pos + total;
-                log_write(*pos, total);
+                log_write(*pos, source_ptr as usize, total);
                 if end > buf.len() {
                     buf.resize(end, 0);
                 }

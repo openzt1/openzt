@@ -234,6 +234,12 @@ pub(crate) mod live_support {
         STATE.lock().unwrap().scripts.len()
     }
 
+    pub(crate) fn edit_script(id: u16, edit: impl FnOnce(&mut super::script::ShowScriptData)) {
+        if let Some(script) = STATE.lock().unwrap().scripts.get_mut(&id) {
+            edit(script);
+        }
+    }
+
     pub(crate) fn all_script_ids() -> Vec<u16> {
         STATE.lock().unwrap().scripts.keys().copied().collect()
     }

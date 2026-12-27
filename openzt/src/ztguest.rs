@@ -144,7 +144,8 @@ pub mod guest_offsets {
     pub const VISITED_SITES: u32 = 0x260;
     /// `vector<u32>` (begin, end, cap) of carried-item slots, indexed by item kind. Pool-allocated.
     pub const ITEMS: u32 = 0x26c;
-    /// `vector<u32>` (begin, end, cap) saved and loaded but read by no other method. Pool-allocated.
+    /// `vector<u32>` (begin, end, cap) of the type IDs of up to five species the guest has seen. `ZTGoalGawk` appends
+    /// them and `doMimic` reads them. Saved. Pool-allocated.
     pub const SAVED_IDS: u32 = 0x278;
     /// Packed word: the low 19 bits are the return building's name id, bit 19 (`0x80000`) is the water-recovering
     /// flag. Saved.
