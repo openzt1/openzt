@@ -2080,8 +2080,9 @@ impl ZTTankExhibit {
     }
 
     /// Ports `ZTTankExhibit::~ZTTankExhibit`'s body (`0x00505148`; the scalar-deleting wrapper
-    /// `DESTRUCTOR_1` calls this address): resets the vtable to the base `ZTHabitat`'s before anything
-    /// virtual runs, removes the sparkles and transients, drains the tank to `0`, drops every wall to
+    /// `DESTRUCTOR_1` calls this address): restores the tank's own vtable before anything virtual runs
+    /// (the drain revalidates the tank's animals, which must still see a tank), removes the sparkles and
+    /// transients, drains the tank to `0`, drops every wall to
     /// height `0`, and - outside a show edit - repaints the base terrain as `tankTerrain`. It then
     /// releases each owned tile (`0x20` cleared, guard bytes set to `1`, owner back-pointer cleared),
     /// frees the four vectors (`+0x178` walls, `+0x1b4` ripples, `+0x1c4` sparkles, `+0x1d0` sparkle ids)
@@ -2089,7 +2090,7 @@ impl ZTTankExhibit {
     pub fn destruct(&self) {
         #[cfg(feature = "reimplementation-tests")]
         DESTRUCT_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        write_live!(self.habitat, vtable, ZTHabitat::BASE_VTABLE_PTR);
+        write_live!(self.habitat, vtable, Self::TANK_VTABLE_PTR);
         self.remove_all_sparkles_by_id();
         self.remove_owned_transients();
         self.set_water_level(0);

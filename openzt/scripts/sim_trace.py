@@ -344,6 +344,15 @@ def run_suite(args):
               f"save_every={s_args.save_every}, {s_args.a} vs {s_args.b}"
               f"{', record=' + args.record if record else ''})")
 
+        if s_args.zoo and not (GAME / s_args.zoo).exists():
+            print(f"SKIPPED: {s_args.zoo} is not on this machine")
+            results.append({
+                "script": script_path.name, "zoo": zoo_stem, "ticks": s_args.ticks, "dt": s_args.dt,
+                "actions": "-", "compared": 0, "diffs": 0, "first_diff": "-",
+                "funcs": "-", "status": "SKIPPED", "elapsed": time.monotonic() - t0, "ok": None,
+            })
+            continue
+
         bad_tick = next(((ln, tk) for ln, tk in script_ticks if tk > s_args.ticks), None)
         if bad_tick is not None:
             results.append({
@@ -395,7 +404,8 @@ def run_suite(args):
 
     total_elapsed = time.monotonic() - suite_t0
     passed = sum(1 for r in results if r["ok"])
-    failed = len(results) - passed
+    skipped = sum(1 for r in results if r["ok"] is None)
+    failed = len(results) - passed - skipped
 
     print("\n" + "=" * 108)
     mode_desc = f"record={args.record}" if record else f"{args.a} vs {args.b}"
@@ -425,7 +435,7 @@ def run_suite(args):
     for row in table_rows:
         print(fmt_row(row))
     print("-" * 108)
-    print(f"Total: {len(results)} scripts, {passed} passed, {failed} failed, {total_elapsed:.1f}s")
+    print(f"Total: {len(results)} scripts, {passed} passed, {failed} failed, {skipped} skipped, {total_elapsed:.1f}s")
     if record:
         sim = ROOT / "target" / "sim"
         merged = sim / "executed.tsv"

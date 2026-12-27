@@ -225,6 +225,53 @@ pub fn item_snapshot_by_id(id: u16, index: u16) -> Option<ItemSnapshot> {
     Some(ItemSnapshot { id: item.id, item_type: item.sentinel, satisfaction: item.satisfaction, satisfaction_mirror: item.satisfaction_mirror })
 }
 
+/// The "return to keeper" trick's id.
+pub(crate) const RETURN_TO_KEEPER_TRICK_ID: u16 = 0x2c23;
+
+/// `ZTUI::showpanel::recalcShowStats` (`0x00474826`) over a script's items: sets each item's current satisfaction and
+/// returns their total. A trick's first item starts at its full satisfaction; every third item of it, or one straight
+/// after another, loses its delta. Each time the complexity reaches `budget` the unit type's "return to keeper" trick,
+/// the vanilla item at `keeper_trick`, is counted the same way (without the back-to-back rule).
+fn recalc_items(items: &mut [ShowScriptItem], keeper_trick: Option<u32>, budget: i32) -> i32 {
+    let mut uses: HashMap<u16, u32> = HashMap::new();
+    let mut previous = 0u16;
+    let (mut complexity, mut total) = (0i32, 0i32);
+    for item in items {
+        let count = uses.entry(item.id).or_insert(0);
+        *count += 1;
+        if *count == 1 {
+            item.satisfaction_mirror = item.satisfaction;
+        } else if count.is_multiple_of(3) || previous == item.id {
+            item.satisfaction_mirror = item.satisfaction_mirror.wrapping_sub(item.satisfaction_delta);
+        }
+        previous = item.id;
+        complexity = complexity.wrapping_add(item.complexity as i32);
+        total = total.wrapping_add(item.satisfaction_mirror as i32);
+        if budget > complexity {
+            continue;
+        }
+        complexity = 0;
+        let Some(keeper) = keeper_trick else { continue };
+        let [satisfaction, delta, current]: [u32; 3] = get_from_memory(keeper + 0x4c);
+        let count = uses.entry(RETURN_TO_KEEPER_TRICK_ID).or_insert(0);
+        *count += 1;
+        let current = match *count {
+            1 => satisfaction,
+            count if count.is_multiple_of(3) => current.wrapping_sub(delta),
+            _ => current,
+        };
+        save_to_memory(keeper + 0x54, current);
+        total = total.wrapping_add(current as i32);
+    }
+    total
+}
+
+/// [`recalc_items`] over script `id`. Returns the total and the number of items.
+pub(crate) fn recalc_satisfaction(id: u16, keeper_trick: Option<u32>, budget: i32) -> (i32, usize) {
+    let mut state = STATE.lock().unwrap();
+    state.scripts.get_mut(&id).map_or((0, 0), |script| (recalc_items(&mut script.items, keeper_trick, budget), script.items.len()))
+}
+
 pub fn script_item_count_by_id(id: u16) -> usize {
     STATE.lock().unwrap().scripts.get(&id).map(|s| s.items.len()).unwrap_or(0)
 }

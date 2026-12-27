@@ -240,6 +240,23 @@ pub(crate) mod live_support {
         }
     }
 
+    /// `(trick id, current satisfaction)` of each item of script `id`.
+    pub(crate) fn item_satisfaction(id: u16) -> Vec<(u16, u32)> {
+        STATE.lock().unwrap().scripts.get(&id).map_or_else(Vec::new, |script| script.items.iter().map(|item| (item.id, item.satisfaction_mirror)).collect())
+    }
+
+    pub(crate) fn snapshot_script(id: u16) -> Option<super::script::ShowScriptData> {
+        STATE.lock().unwrap().scripts.get(&id).cloned()
+    }
+
+    pub(crate) fn restore_script(id: u16, script: Option<super::script::ShowScriptData>) {
+        let mut state = STATE.lock().unwrap();
+        match script {
+            Some(script) => state.scripts.insert(id, script),
+            None => state.scripts.remove(&id),
+        };
+    }
+
     pub(crate) fn all_script_ids() -> Vec<u16> {
         STATE.lock().unwrap().scripts.keys().copied().collect()
     }

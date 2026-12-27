@@ -1911,6 +1911,84 @@ pub(crate) fn run_tankexhibit_destructor_reached_test(failure_log: &mut Option<s
     finish_test(test_name, failures, failure_log)
 }
 
+/// The `resetUnitAI` (`+0x34`) slot of the tank and base habitat vtables, and the vtables the objects reaching it had.
+mod reset_unit_ai_probe {
+    use std::sync::{
+        atomic::{AtomicU32, Ordering},
+        Mutex,
+    };
+
+    use windows::Win32::System::Memory::{VirtualProtect, PAGE_PROTECTION_FLAGS, PAGE_READWRITE};
+
+    use crate::util::{get_from_memory, save_to_memory};
+
+    const VTABLES: [u32; 2] = [0x0063_12bc, 0x0063_2100];
+    const SLOT: u32 = 0x34;
+    static ORIGINALS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+    static SEEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+    unsafe extern "thiscall" fn probe(this: u32) -> u32 {
+        let vtable: u32 = get_from_memory(this);
+        SEEN.lock().unwrap().push(vtable);
+        let original = ORIGINALS[usize::from(vtable != VTABLES[0])].load(Ordering::Relaxed);
+        let original: unsafe extern "thiscall" fn(u32) -> u32 = unsafe { std::mem::transmute(original) };
+        unsafe { original(this) }
+    }
+
+    fn write_slot(address: u32, value: u32) {
+        let mut protection = PAGE_PROTECTION_FLAGS(0);
+        let mut ignored = PAGE_PROTECTION_FLAGS(0);
+        unsafe {
+            VirtualProtect(address as *const _, 4, PAGE_READWRITE, &mut protection).expect("make the vtable slot writable");
+            save_to_memory(address, value);
+            VirtualProtect(address as *const _, 4, protection, &mut ignored).expect("restore the vtable protection");
+        }
+    }
+
+    /// How often each vtable reached `resetUnitAI` while `body` ran, sorted by vtable.
+    pub(super) fn record(body: impl FnOnce()) -> Vec<(u32, usize)> {
+        SEEN.lock().unwrap().clear();
+        for (vtable, original) in VTABLES.iter().zip(&ORIGINALS) {
+            original.store(get_from_memory(vtable + SLOT), Ordering::Relaxed);
+            write_slot(vtable + SLOT, probe as *const () as u32);
+        }
+        body();
+        for (vtable, original) in VTABLES.iter().zip(&ORIGINALS) {
+            write_slot(vtable + SLOT, original.load(Ordering::Relaxed));
+        }
+        let mut counts = std::collections::BTreeMap::new();
+        for &vtable in SEEN.lock().unwrap().iter() {
+            *counts.entry(vtable).or_insert(0usize) += 1;
+        }
+        counts.into_iter().collect()
+    }
+}
+
+/// `ZTTANKEXHIBIT_DESTRUCTOR_VTABLE_LIVE`: `~ZTTankExhibit` drains the tank while the object still has the tank's
+/// vtable, so the tank's animals are revalidated as animals in an empty tank. Reloading the zoo destroys every tank,
+/// once with the port's destructor and once with vanilla's, and the vtables reaching `resetUnitAI` must agree.
+pub(crate) fn run_tankexhibit_destructor_vtable_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "ZTTANKEXHIBIT_DESTRUCTOR_VTABLE_LIVE";
+    let mut failures = Vec::new();
+    let mut loaded = run_load_live_zoo(&mut None);
+    let tanks = live_tank_ptrs().len();
+    let port = reset_unit_ai_probe::record(|| loaded &= run_load_live_zoo(&mut None));
+    let vanilla = crate::detour_toggles::with_disabled(
+        |module, name| module.contains("tank_exhibit") && name.starts_with("ZTTANKEXHIBIT_DESTRUCTOR"),
+        || reset_unit_ai_probe::record(|| loaded &= run_load_live_zoo(&mut None)),
+    );
+    if !loaded {
+        failures.push("the test zoo did not reload".to_string());
+    }
+    if tanks == 0 {
+        failures.push("the test zoo has no tank".to_string());
+    }
+    if port != vanilla {
+        failures.push(format!("(vtable, resetUnitAI calls) during a reload: vanilla {vanilla:x?}, port {port:x?}"));
+    }
+    finish_test(test_name, failures, failure_log)
+}
+
 /// `ZTTANKEXHIBIT_CONSTRUCTOR_REACHED`: as above for [`ZTTankExhibit::construct`], which builds a tank
 /// from a seed tile and mutates the live map, so no synthetic comparison exists.
 pub(crate) fn run_tankexhibit_constructor_reached_test(failure_log: &mut Option<std::fs::File>) -> bool {

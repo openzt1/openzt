@@ -1,0 +1,74 @@
+# Zoomania: staff and habitats of a full zoo (about 100 habitats, 2,800 guests): hire, assign, unassign, move and fire
+# staff; add, move and sell animals; food and toys; rename; open a fence; save and reload while everyone is mid-goal.
+zoo Saved Games/Zoomania 85e.zoo
+ticks 1150
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+
+# Staff: hire near the habitats they will serve, plus a refused placement
+2 place keeper near 73,124 radius 15 expect ok
+3 place maint near entrance radius 15 expect ok
+4 place tour near 101,96 radius 15 expect ok
+5 place scient near 74,28 radius 20 expect ok
+6 place keeper at 0,0 expect refused
+
+# Assign to existing habitats: lions, giraffes, tyrannosaurs, polar bears; refused where there is no habitat
+8 assign_habitat entity keeper -1 near 73,124 radius 3 expect ok
+9 assign_habitat entity keeper -1 near 114,39 radius 3 expect ok
+10 assign_habitat entity maint -1 near 101,96 radius 3 expect ok
+11 assign_habitat entity tour -1 near 101,96 radius 3 expect ok
+12 assign_habitat entity scient -1 near 74,28 radius 3 expect ok
+13 assign_habitat entity keeper -1 at 0,0 expect refused
+14 unassign_habitat entity keeper -1 near 114,39 radius 3 expect ok
+15 unassign_habitat entity keeper -1 near 114,39 radius 3 expect refused
+16 unassign_habitat entity maint -1 all expect ok
+17 unassign_habitat entity maint -1 all expect refused
+
+# Animals, an egg, food and toys into existing habitats
+20 place lion/m near 73,124 radius 6 expect ok
+21 place lion/f near 73,124 radius 6 expect ok
+22 place elephant/m near 64,103 radius 6 expect ok
+23 place trex/egg near 74,28 radius 6 expect ok
+24 place polarbr/y near 114,39 radius 6 expect ok
+25 place zebra/f near 106,112 radius 6 expect ok
+26 place lion/m at 0,0 expect refused
+27 place carnchow near 73,124 radius 6 expect ok
+28 place lionrck1 near 73,124 radius 6 expect ok
+29 place brnchtoy near 114,39 radius 6 expect ok
+30 place graschow near 106,112 radius 6 expect ok
+
+# Move staff and animals, cancel a move, refuse one off the map
+32 move entity keeper -1 near 73,120 radius 8 expect ok
+33 move entity keeper -1 to 0,0 expect refused
+34 cancel_move entity maint -1 expect ok
+35 move entity lion -1 near 101,96 radius 6 expect ok
+36 move entity zebra -1 near 73,124 radius 6 expect ok
+37 move entity trex 0 to 0,0 expect refused
+
+# Sell and fire, refusing then accepting the confirmation
+40 remove entity elephant -1 dialog no expect refused
+41 remove entity elephant -1 dialog yes expect ok
+42 place keeper near entrance radius 15 expect ok
+43 remove entity keeper -1 dialog no expect refused
+44 remove entity keeper -1 dialog yes expect ok
+
+46 rename habitat at 73,124 "Pride Rock" expect ok
+47 rename entity lion -1 "Zoomania Leo" expect ok
+48 rename entity keeper -1 "Zed Keeper" expect ok
+
+# Save and reload while the new animals and staff are mid-goal, then carry on
+60 reload bad_header expect refused
+61 reload expect ok
+64 place lion/f near 73,124 radius 6 expect ok
+65 assign_habitat entity keeper -1 near 73,124 radius 3 expect any
+66 place keeper near 101,96 radius 15 expect ok
+67 assign_habitat entity keeper -1 near 101,96 radius 3 expect ok
+
+# Open the lion and giraffe exhibits (both exhibits use invisible fences), then undo one change
+80 bulldoze fence 74,128 s expect ok
+82 bulldoze at 103,99 type invisibl expect ok
+84 bulldoze fence 74,128 s expect ok
+86 undo expect ok

@@ -1,0 +1,70 @@
+# Zoomania: buildings and guests of a full zoo: build, price and bulldoze buildings in use; admission, marketing and
+# research; name and try to sell or pick up guests; paths, paint and terraform where guests walk; undo; save and reload.
+zoo Saved Games/Zoomania 85e.zoo
+ticks 1150
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+
+# Guests: name one, refuse to sell or pick one up
+2 rename entity man 0 "First Guest" expect ok
+3 rename entity girl -1 "Last Girl" expect ok
+4 remove entity boy 0 expect ok
+5 move entity woman 0 near entrance radius 8 expect ok
+
+# New buildings and scenery near the entrance, plus a refused placement
+8 place bgrstnd rot 0 near 53,100 radius 25 expect ok
+9 place drkstnd rot 1 near 53,100 radius 25 expect ok
+10 place giftshp rot 2 near 53,110 radius 30 expect refused
+11 place bathroom rot 0 near 53,100 radius 25 expect ok
+12 place bench near entrance radius 20 expect ok
+13 place trshcan near entrance radius 20 expect ok
+14 place bgrstnd at 0,0 expect refused
+15 place restrant rot 1 near 53,110 radius 40 expect ok
+
+# Prices on existing and new buildings
+16 set_price entity restrant 0 8.00 expect ok
+17 set_price entity giftshp 0 12.00 expect ok
+18 set_price entity drkstnd 0 50.00 expect ok
+19 set_price entity drkstnd -1 0.25 expect ok
+20 set_price entity bathroom 0 1.00 expect refused
+
+# Zoo-wide settings
+22 admission 35.00 expect ok
+23 admission inc expect ok
+24 marketing 4 expect refused
+25 marketing dec expect ok
+26 research_funding 0 inc expect ok
+27 research_funding 1 dec expect refused
+28 research_category 0 0 off expect ok
+29 rename entity restrant 0 "Zed Diner" expect ok
+30 upgrade entity carousal 0 0 expect refused
+
+# Bulldoze buildings that guests are using or heading to
+32 bulldoze entity restrant -1 dialog no expect refused
+33 bulldoze entity restrant -1 dialog yes expect ok
+34 bulldoze entity carousal 0 expect ok
+35 bulldoze entity drkstnd 0 expect ok
+36 undo expect ok
+
+# Paths, paint and terrain where guests walk
+38 drag asphpath from 40,94 to 46,94 expect ok
+39 bulldoze rect 40,90 to 41,91 expect ok
+40 paint water brush 2 at 60,60 expect ok
+40 paint water brush 2 at 20,60 expect refused
+41 terraform raise smooth brush 2 steps 2 at 45,70 expect ok
+41 terraform raise smooth brush 2 steps 2 at 60,92 expect ok
+41 terraform raise smooth brush 2 steps 2 at 20,70 expect refused
+42 paint 3 brush 2 at entity bench -1 expect ok
+
+# Save and reload with guests mid-goal, then keep changing things
+60 reload expect ok
+62 rename entity man 0 "Reloaded Guest" expect ok
+63 place bgrstnd near 53,100 radius 25 expect ok
+64 set_price entity bgrstnd -1 1.50 expect ok
+66 bulldoze entity bathroom 0 expect ok
+68 admission 0.00 expect ok
+69 marketing 0 expect ok
+150 admission 20.00 expect ok

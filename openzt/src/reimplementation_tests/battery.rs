@@ -1750,6 +1750,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTSHOWINFO_UPDATE_LIVE", run: tests::ztshowinfo::run_ztshowinfo_update_live_test },
             RegisteredTest { name: "ZTSHOW_GROUP3_TRICK_LIVE", run: tests::ztshow::run_ztshow_group3_trick_live_test },
             RegisteredTest { name: "ZTSHOWUI_FILL_TRICK_LISTS_LIVE", run: tests::ztshowui::run_ztshowui_fill_trick_lists_live_test },
+            RegisteredTest { name: "ZTSHOWUI_COPY_LIST_SATISFACTION_LIVE", run: tests::ztshowui::run_ztshowui_copy_list_satisfaction_live_test },
             RegisteredTest { name: "ZTSHOWSCRIPT_CTOR_REGISTRATION_LIVE", run: tests::ztshowscriptmgr::run_ztshowscript_ctor_registration_live_test },
             RegisteredTest { name: "ZTSHOW_LIFECYCLE_LIVE", run: tests::ztshow_lifecycle::run_ztshow_lifecycle_live_test },
             RegisteredTest { name: "ZTSHOW_SAVE_LOAD_LIVE", run: tests::ztshow_lifecycle::run_ztshow_save_load_live_test },
@@ -2237,6 +2238,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTHABITATMGR_REMOVE_ALL_HABITATS_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_remove_all_habitats_live_test },
             RegisteredTest { name: "ZTHABITATMGR_CLEAR_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_clear_live_test },
             RegisteredTest { name: "ZTTANKEXHIBIT_DESTRUCTOR_REACHED", run: tests::zttankexhibit::run_tankexhibit_destructor_reached_test },
+            RegisteredTest { name: "ZTTANKEXHIBIT_DESTRUCTOR_VTABLE_LIVE", run: tests::zttankexhibit::run_tankexhibit_destructor_vtable_live_test },
             // Runs both poles (all `::ztscenario::` detours off vs all on) for a fixed set of scenarios
             // (`scn36`, `scn32`, `freeform/beach.scn`), diffs the dumps in memory, and reloads the test zoo afterwards.
             RegisteredTest {
