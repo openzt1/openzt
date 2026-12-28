@@ -265,7 +265,7 @@ pub(crate) fn load_order(a: (&str, &mods::ModDefinition), b: (&str, &mods::ModDe
 pub(crate) type LoadedMod = (mods::ZtdType, Option<Source>);
 
 /// Load an OpenZT mod from a file map (shared implementation)
-fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name: &str, _resource: &Path) -> anyhow::Result<LoadedMod> {
+fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name: &str, resource: &Path) -> anyhow::Result<LoadedMod> {
     let meta_file = file_map.get("meta.toml").ok_or_else(|| anyhow!("meta.toml not found in {}", archive_name))?;
 
     let meta_str = String::from_utf8_lossy(meta_file.as_ref());
@@ -299,7 +299,7 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
 
     if cfg!(feature = "experimental") {
         let files = file_map.iter().map(|(path, data)| (path.as_str(), data.as_ref()));
-        localisation::game::load_mod(&mod_id, meta.default_locale().as_deref(), files);
+        localisation::game::load_mod(&mod_id, meta.default_locale().as_deref(), files, resource);
     }
 
     let mut def_files: Vec<String> = file_map.keys().filter(|name| name.starts_with("defs/")).cloned().collect();

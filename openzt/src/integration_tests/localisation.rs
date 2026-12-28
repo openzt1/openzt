@@ -1,6 +1,11 @@
-use crate::localisation::game::{text, Arg};
+use std::io::Write;
+use std::path::Path;
+
+use crate::localisation::game::{missing_report, reload, text, Arg};
 use crate::resource_manager::lazyresourcemap::get_file;
-use crate::resource_manager::openzt_mods::{get_habitat_id, get_location_id};
+use crate::resource_manager::openzt_mods::{get_habitat_id, get_location_id, load_open_zt_mod};
+use crate::resource_manager::ztd::ZtdArchive;
+use crate::scripting::execute_lua;
 use crate::string_ids;
 use crate::string_registry::{get_string_from_registry, load_game_bytes};
 use crate::vanilla_string::VanillaString;
@@ -37,6 +42,7 @@ crate::integration_tests![
     test_literal_text_warns_once,
     test_name_and_help_ids_name_messages,
     test_message_arguments,
+    test_reload_and_missing_translations,
 ];
 
 /// Fails unless each ID displays its text.
@@ -151,6 +157,102 @@ fn test_message_arguments() -> TestResult {
         }
     }
     TestResult::pass(test_name)
+}
+
+const RELOAD_MOD_ID: &str = "reload_test";
+
+/// Writes the reload test mod to `path`, with these two locales.
+fn write_reload_mod(path: &Path, default_locale: &str, german: &str, english: &str) -> anyhow::Result<()> {
+    let meta = format!(
+        r#"name = "Reload Test Mod"
+description = "Reloaded translations"
+authors = ["OpenZT Test Suite"]
+mod_id = "{RELOAD_MOD_ID}"
+version = "1.0.0"
+ztd_type = "openzt"
+default_locale = "{default_locale}"
+"#
+    );
+    let defs = "[strings]\nsign = \"@sign\"\nlate = \"@late\"\n";
+    let mut writer = zip::ZipWriter::new(std::fs::File::create(path)?);
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, text) in [("meta.toml", meta.as_str()), ("defs/strings.toml", defs), ("locales/de-DE/a.ftl", german), ("locales/en-US/a.ftl", english)] {
+        writer.start_file(name, options)?;
+        writer.write_all(text.as_bytes())?;
+    }
+    writer.finish()?;
+    Ok(())
+}
+
+fn reload_and_missing(path: &Path) -> Result<(), String> {
+    let write = |default_locale, german, english| write_reload_mod(path, default_locale, german, english).map_err(|e| format!("could not write the mod: {e:#}"));
+    let shown = |name: &str| string_ids::id_of(&string_ids::string_key(RELOAD_MOD_ID, name, None)).and_then(get_string_from_registry);
+    let expect = |when: &str, expected: [&str; 2], missing: [&str; 2]| {
+        let found = [shown("sign"), shown("late")];
+        if found.iter().map(Option::as_deref).ne(expected.map(Some)) {
+            return Err(format!("{when}: expected {expected:?}, got {found:?}"));
+        }
+        let report = missing_report(Some(RELOAD_MOD_ID));
+        let lines = [format!("{RELOAD_MOD_ID} de-DE: {}", missing[0]), format!("{RELOAD_MOD_ID} en-US: {}", missing[1])];
+        if report != lines.join("\n") {
+            return Err(format!("{when}: expected {lines:?}, got {report:?}"));
+        }
+        Ok(())
+    };
+
+    write("de-DE", "sign = Altes Schild", "sign = Old sign\nenglish-only = x")?;
+    let mut archive = ZtdArchive::new(path).map_err(|e| format!("{e:#}"))?;
+    load_open_zt_mod(&mut archive, path).map_err(|e| format!("could not load the mod: {e:#}"))?;
+    drop(archive);
+    expect("loaded", ["Altes Schild", "@late"], ["missing english-only, late", "missing late"])?;
+
+    write("de-DE", "late = Spät", "sign = New sign")?;
+    let report = reload();
+    if report.contains(RELOAD_MOD_ID) {
+        return Err(format!("reloading a good mod reported {report:?}"));
+    }
+    expect("reloaded", ["New sign", "Spät"], ["missing sign", "missing late"])?;
+
+    // `default_locale` is read again too: with en-US, the German file no longer stands in.
+    write("en-US", "late = { }\nsign = Neues Schild", "sign = Newest sign\nlate = Late")?;
+    let report = reload();
+    if !report.contains("mod `reload_test`: locales/de-DE/a.ftl line 1") {
+        return Err(format!("the parse error was not reported: {report:?}"));
+    }
+    expect("with a broken message", ["Newest sign", "Late"], ["missing late", "nothing missing"])?;
+
+    std::fs::write(path, b"not a zip").map_err(|e| e.to_string())?;
+    let report = reload();
+    if !report.contains("mod `reload_test`: not reloaded") {
+        return Err(format!("the unreadable archive was not reported: {report:?}"));
+    }
+    expect("after a failed reload", ["Newest sign", "Late"], ["missing late", "nothing missing"])?;
+
+    // This build skips `lib.rs`, which registers the console commands.
+    crate::localisation::init();
+    let listed = execute_lua(&format!("return list_missing_translations('{RELOAD_MOD_ID}')"))?;
+    if listed != missing_report(Some(RELOAD_MOD_ID)) {
+        return Err(format!("list_missing_translations returned {listed:?}"));
+    }
+    if !execute_lua("return list_missing_translations()")?.contains(RELOAD_MOD_ID) {
+        return Err("list_missing_translations() does not list every mod".to_string());
+    }
+    let reloaded = execute_lua("return reload_translations()")?;
+    if !reloaded.starts_with("Reloaded the .ftl files of ") {
+        return Err(format!("reload_translations returned {reloaded:?}"));
+    }
+    Ok(())
+}
+
+fn test_reload_and_missing_translations() -> TestResult {
+    let test_name = "test_reload_and_missing_translations";
+    let path = std::env::temp_dir().join(format!("openzt_reload_test_{}.ztd", std::process::id()));
+    let result = reload_and_missing(&path);
+    let _ = std::fs::remove_file(&path);
+    match result {
+        Ok(()) => TestResult::pass(test_name),
+        Err(e) => TestResult::fail(test_name, e),
+    }
 }
 
 fn test_literal_text_warns_once() -> TestResult {

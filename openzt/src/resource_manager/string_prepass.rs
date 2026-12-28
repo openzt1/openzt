@@ -88,17 +88,9 @@ fn add_archive_numbers(path: &Path, used: &mut HashSet<u32>) -> anyhow::Result<u
 }
 
 fn add_locales(mod_id: &str, path: &Path, meta: &mods::Meta) -> anyhow::Result<()> {
-    let mut archive = ZtdArchive::new(path)?;
-    let names: Vec<String> = archive.file_names().filter(|name| localisation::is_locale_file(name)).collect();
-
-    let mut files = Vec::with_capacity(names.len());
-    for name in names {
-        let mut file = archive.by_name(&name)?;
-        let mut data = vec![0u8; file.size() as usize];
-        file.read_exact(&mut data)?;
-        files.push((name, data));
-    }
-    localisation::game::load_mod(mod_id, meta.default_locale().as_deref(), files.iter().map(|(name, data)| (name.as_str(), data.as_slice())));
+    let files = localisation::game::locale_files(&mut ZtdArchive::new(path)?)?;
+    let files = files.iter().map(|(name, data)| (name.as_str(), data.as_slice()));
+    localisation::game::load_mod(mod_id, meta.default_locale().as_deref(), files, path);
     Ok(())
 }
 

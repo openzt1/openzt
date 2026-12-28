@@ -39,6 +39,7 @@ Read these when the task needs them; they are not repeated here.
 - `docs/test-state-leaks.md` - known state the battery leaves behind (open investigations).
 - `docs/integration-tests.md` - mod/patch integration tests (`integration-tests` command, embedded test mods).
 - `docs/debugging.md` - cdb, symbolized crash dumps from a live game, page-heap testing.
+- `docs/localisation.md` - translating a mod with Fluent `.ftl` files (for mod authors).
 - `docs/console.md` - the Lua console (`./openzt.bat console`) and adding commands with `lua_fn!`.
 - `docs/orchestrator.md` - finalizing an orchestrator stage by hand (humans only).
 - `docs/vanilla-quirks.md`, `docs/crt-small-block-heap-region-table.md` - vanilla behaviour notes.

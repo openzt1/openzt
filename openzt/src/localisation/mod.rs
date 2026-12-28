@@ -6,19 +6,24 @@ pub(crate) mod game;
 pub(crate) mod locale;
 pub(crate) mod specifiers;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use encoding_rs::Encoding;
 pub(crate) use fluent_bundle::FluentArgs;
 use unic_langid::LanguageIdentifier;
 
-use bundles::ModBundles;
+use bundles::{entry_name, ModBundles};
 pub(crate) use specifiers::Argument;
 use specifiers::{arguments, takes_one_string_in_build_string};
 
 /// Whether `name` is a Fluent identifier: `[a-zA-Z][a-zA-Z0-9_-]*`.
 pub(crate) fn is_identifier(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Registers the console commands for mod authors.
+pub(crate) fn init() {
+    game::init();
 }
 
 /// Whether `path`, within a mod, is one of its `locales/<tag>/**.ftl` files.
@@ -52,20 +57,43 @@ impl<'a> Reference<'a> {
     }
 }
 
+/// A check made of a mod's messages, kept to be run again when its files are replaced.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Check {
+    /// A text in `field` of `current_mod` that the game shows as it is.
+    Shown { current_mod: String, field: String, reference: String },
+    FoodName { mod_id: String, message: String, attribute: Option<String> },
+}
+
+impl Check {
+    /// The mod whose messages are checked.
+    fn target(&self) -> Option<&str> {
+        match self {
+            Check::Shown { current_mod, reference, .. } => Reference::parse(reference).map(|reference| reference.mod_id.unwrap_or(current_mod)),
+            Check::FoodName { mod_id, .. } => Some(mod_id),
+        }
+    }
+}
+
 /// The messages of every mod, in the locale the game is played in.
 pub(crate) struct Localisation {
     locale: LanguageIdentifier,
     mods: HashMap<String, ModBundles>,
+    checks: BTreeSet<Check>,
 }
 
 impl Localisation {
     pub(crate) fn new(locale: LanguageIdentifier) -> Self {
-        Self { locale, mods: HashMap::new() }
+        Self { locale, mods: HashMap::new(), checks: BTreeSet::new() }
+    }
+
+    pub(crate) fn locale(&self) -> &LanguageIdentifier {
+        &self.locale
     }
 
     /// Loads the `locales/<tag>/*.ftl` entries of `files` (paths within the mod; others are ignored), replacing anything
-    /// loaded for `mod_id` before. Text the game's `encoding` can't hold is reported for the locales this game can show.
-    /// Returns what the mod's author should be told.
+    /// loaded for `mod_id` before and checking again what was checked of it. Text the game's `encoding` can't hold is
+    /// reported for the locales this game can show. Returns what the mod's author should be told.
     pub(crate) fn add_mod<'a>(
         &mut self,
         mod_id: &str,
@@ -75,7 +103,15 @@ impl Localisation {
     ) -> Vec<String> {
         let (bundles, warnings) = ModBundles::load(&self.locale, default_locale, files, encoding);
         self.mods.insert(mod_id.to_string(), bundles);
-        warnings.into_iter().map(|warning| format!("mod `{mod_id}`: {warning}")).collect()
+        let mut warnings: Vec<String> = warnings.into_iter().map(|warning| format!("mod `{mod_id}`: {warning}")).collect();
+        let again: Vec<Check> = self.checks.iter().filter(|check| check.target() == Some(mod_id)).cloned().collect();
+        for check in again {
+            warnings.extend(match check {
+                Check::Shown { current_mod, field, reference } => self.check_reference(&current_mod, &field, &reference),
+                Check::FoodName { mod_id, message, attribute } => self.require_food_name(&mod_id, &message, attribute.as_deref()),
+            });
+        }
+        warnings
     }
 
     pub(crate) fn has_mod(&self, mod_id: &str) -> bool {
@@ -121,9 +157,15 @@ impl Localisation {
         self.mods.get(mod_id.unwrap_or(current_mod))?.gender(message, attribute)
     }
 
-    /// For a reference whose text the game shows as it is: locales where the message needs arguments stop serving it,
-    /// and a reference nothing can serve is reported.
-    pub(crate) fn check_reference(&mut self, current_mod: &str, reference: &str) -> Vec<String> {
+    /// For a reference in `field` whose text the game shows as it is: locales where the message needs arguments stop
+    /// serving it, and a reference nothing can serve is reported.
+    pub(crate) fn check_reference(&mut self, current_mod: &str, field: &str, reference: &str) -> Vec<String> {
+        self.checks.insert(Check::Shown { current_mod: current_mod.to_string(), field: field.to_string(), reference: reference.to_string() });
+        let problems = self.problems_showing(current_mod, reference);
+        problems.into_iter().map(|problem| format!("mod `{current_mod}`, `{field}`: {problem}")).collect()
+    }
+
+    fn problems_showing(&mut self, current_mod: &str, reference: &str) -> Vec<String> {
         let mut warnings = Vec::new();
         if let Some(Reference { mod_id, message, attribute }) = Reference::parse(reference) {
             let mod_id = mod_id.unwrap_or(current_mod);
@@ -158,6 +200,7 @@ impl Localisation {
 
     /// [`Self::require`] for a food type's name, which the game formats with `BFApp::buildString` and one string.
     pub(crate) fn require_food_name(&mut self, mod_id: &str, message: &str, attribute: Option<&str>) -> Vec<String> {
+        self.checks.insert(Check::FoodName { mod_id: mod_id.to_string(), message: message.to_string(), attribute: attribute.map(str::to_string) });
         self.require_text(mod_id, message, attribute, |text| {
             (!takes_one_string_in_build_string(text)).then(|| "a food name needs one `%s`, for how full the food is".to_string())
         })
@@ -168,6 +211,42 @@ impl Localisation {
             return Vec::new();
         };
         bundles.require(message, attribute, problem).into_iter().map(|warning| format!("mod `{mod_id}`: {warning}")).collect()
+    }
+
+    /// A line per mod and locale naming the entries that locale lacks, of those its mod's other locales have and those
+    /// the mods' texts refer to. `.gender` is only needed where a language's grammar asks for it, so it isn't expected.
+    pub(crate) fn missing_entries(&self, only: Option<&str>) -> Vec<String> {
+        let mut referred: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+        for check in &self.checks {
+            let Check::Shown { current_mod, reference, .. } = check else { continue };
+            let Some(Reference { mod_id, message, attribute }) = Reference::parse(reference) else { continue };
+            referred.entry(mod_id.unwrap_or(current_mod)).or_default().insert(entry_name(message, attribute));
+        }
+        let mod_ids: BTreeSet<&str> =
+            self.mods.keys().map(String::as_str).chain(referred.keys().copied()).filter(|&mod_id| only.is_none_or(|only| only == mod_id)).collect();
+
+        let list = |entries: &mut dyn Iterator<Item = &String>| entries.map(String::as_str).collect::<Vec<_>>().join(", ");
+        let mut lines = Vec::new();
+        for mod_id in mod_ids {
+            let mut wanted = referred.remove(mod_id).unwrap_or_default();
+            let Some(bundles) = self.mods.get(mod_id) else {
+                lines.push(format!("{mod_id}: not loaded, but referred to: {}", list(&mut wanted.iter())));
+                continue;
+            };
+            let locales: Vec<_> = bundles.entries().collect();
+            wanted.extend(locales.iter().flat_map(|(_, entries)| entries).filter(|entry| !entry.ends_with(".gender")).cloned());
+            if locales.is_empty() && !wanted.is_empty() {
+                lines.push(format!("{mod_id}: no .ftl files, missing {}", list(&mut wanted.iter())));
+            }
+            for (locale, entries) in locales {
+                let missing = list(&mut wanted.difference(&entries));
+                lines.push(match missing.as_str() {
+                    "" => format!("{mod_id} {locale}: nothing missing"),
+                    _ => format!("{mod_id} {locale}: missing {missing}"),
+                });
+            }
+        }
+        lines
     }
 }
 
@@ -284,7 +363,7 @@ mod tests {
         assert_eq!(resolve(&localisation, "@nothing", None), None);
 
         // Rejected for the game's own loader, still served with arguments.
-        assert_eq!(localisation.check_reference("a.mod", "@gift").len(), 3);
+        assert_eq!(localisation.check_reference("a.mod", "field", "@gift").len(), 3);
         assert_eq!(localisation.resolve("a.mod", "@gift", None), "@gift");
         assert_eq!(localisation.resolve_with_arguments("a.mod", "@gift", None, &args).as_deref(), Some("Spende: $5"));
 
@@ -375,7 +454,7 @@ mod tests {
             ("locales/en-US/a.ftl", "hello = Hello\nneeds = { $who }"),
         ];
         let (mut localisation, _) = localisation("de-DE", None, &files);
-        let check = |localisation: &mut Localisation, reference| localisation.check_reference("a.mod", reference);
+        let check = |localisation: &mut Localisation, reference| localisation.check_reference("a.mod", "field", reference);
 
         let warnings = check(&mut localisation, "@hello");
         assert_eq!(warnings.len(), 1, "{warnings:?}");
@@ -392,6 +471,55 @@ mod tests {
             assert_eq!(warnings.len(), count, "{reference}: {warnings:?}");
             assert!(warnings.last().unwrap().contains(reference), "{warnings:?}");
         }
+    }
+
+    #[test]
+    fn test_replaced_files_are_checked_again() {
+        let (mut localisation, _) = localisation("de-DE", None, &[("locales/de-DE/a.ftl", "chow = Futter")]);
+        assert_eq!(localisation.check_reference("a.mod", "strings.sign", "@sign").len(), 1);
+        assert_eq!(localisation.require_food_name("a.mod", "chow", None).len(), 1);
+
+        let replace = |localisation: &mut Localisation, text: &str| {
+            localisation.add_mod("a.mod", None, [("locales/de-DE/a.ftl", text.as_bytes())], WINDOWS_1252)
+        };
+        assert_eq!(replace(&mut localisation, "chow = Futter %s\nsign = Schild"), Vec::<String>::new());
+        assert_eq!(format(&localisation, "sign").as_deref(), Some("Schild"));
+        assert_eq!(format(&localisation, "chow").as_deref(), Some("Futter %s"));
+
+        let warnings = replace(&mut localisation, "chow = Futter\nsign = { $who }");
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.starts_with("mod `a.mod`, `strings.sign`: ")), "{warnings:?}");
+        assert_eq!(format(&localisation, "chow"), None);
+
+        // Another mod's files leave the checks of this one alone.
+        assert_eq!(localisation.add_mod("b.mod", None, [], WINDOWS_1252), Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_missing_entries() {
+        let files = [
+            ("locales/de-DE/a.ftl", "panda = Panda\n    .gender = masculine\nhelp =\n    .long = Lang"),
+            ("locales/en-US/a.ftl", "panda = Panda\n    .help = Shy.\nyak = Yak"),
+        ];
+        let (mut localisation, _) = localisation("de-DE", None, &files);
+        localisation.add_mod("empty.mod", None, [], WINDOWS_1252);
+        for reference in ["@nowhere", "@panda", "@b.mod:wolf", "@empty.mod:elk.help", "@9"] {
+            localisation.check_reference("a.mod", "field", reference);
+        }
+        assert_eq!(
+            localisation.missing_entries(None),
+            [
+                "a.mod de-DE: missing nowhere, panda.help, yak",
+                "a.mod en-US: missing help.long, nowhere",
+                "b.mod: not loaded, but referred to: wolf",
+                "empty.mod: no .ftl files, missing elk.help",
+            ]
+        );
+        assert_eq!(localisation.missing_entries(Some("b.mod")), ["b.mod: not loaded, but referred to: wolf"]);
+        assert_eq!(localisation.missing_entries(Some("c.mod")), Vec::<String>::new());
+
+        localisation.add_mod("a.mod", None, [("locales/en-US/a.ftl", "nowhere = x\npanda = Panda".as_bytes())], WINDOWS_1252);
+        assert_eq!(localisation.missing_entries(Some("a.mod")), ["a.mod en-US: nothing missing"]);
     }
 
     #[test]

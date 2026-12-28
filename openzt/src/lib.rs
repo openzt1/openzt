@@ -524,6 +524,7 @@ mod zoo_init {
         if cfg!(feature = "experimental") {
             info!("Feature 'experimental' enabled");
             string_ids::init();
+            localisation::init();
             provenance::init();
             save_trailer::init();
             missing_content::init();

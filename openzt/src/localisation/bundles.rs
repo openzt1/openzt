@@ -1,6 +1,6 @@
 //! The bundles of one mod.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use encoding_rs::Encoding;
 use fluent_bundle::{concurrent::FluentBundle, FluentArgs, FluentError, FluentResource};
@@ -19,9 +19,11 @@ pub(super) struct ModBundles {
     unfit: HashMap<LanguageIdentifier, HashSet<String>>,
     /// Entries a locale serves only to a caller that passes arguments.
     needs_arguments: HashMap<LanguageIdentifier, HashSet<String>>,
+    /// The messages any locale defines.
+    message_ids: BTreeSet<String>,
 }
 
-fn entry_name(message: &str, attribute: Option<&str>) -> String {
+pub(super) fn entry_name(message: &str, attribute: Option<&str>) -> String {
     match attribute {
         Some(attribute) => format!("{message}.{attribute}"),
         None => message.to_string(),
@@ -72,6 +74,7 @@ impl ModBundles {
         let chain = fallback_chain(requested, &default_locale, &available);
 
         let mut bundles = BTreeMap::new();
+        let mut message_ids = BTreeSet::new();
         for (locale, files) in by_locale {
             let mut bundle = FluentBundle::new_concurrent(vec![locale.clone()]);
             // The isolation marks can't be encoded for the game.
@@ -88,6 +91,10 @@ impl ModBundles {
                     }
                     resource
                 });
+                message_ids.extend(resource.entries().filter_map(|entry| match entry {
+                    ast::Entry::Message(message) => Some(message.id.name.to_string()),
+                    _ => None,
+                }));
                 if shown {
                     report_unencodable(&resource, encoding, path, &mut warnings);
                 }
@@ -101,7 +108,22 @@ impl ModBundles {
             bundles.insert(locale, bundle);
         }
 
-        (Self { bundles, chain, unfit: HashMap::new(), needs_arguments: HashMap::new() }, warnings)
+        (Self { bundles, chain, unfit: HashMap::new(), needs_arguments: HashMap::new(), message_ids }, warnings)
+    }
+
+    /// The `message[.attribute]` entries each locale has.
+    pub(super) fn entries(&self) -> impl Iterator<Item = (&LanguageIdentifier, BTreeSet<String>)> {
+        self.bundles.iter().map(|(locale, bundle)| {
+            let mut entries = BTreeSet::new();
+            for id in &self.message_ids {
+                let Some(message) = bundle.get_message(id) else { continue };
+                if message.value().is_some() {
+                    entries.insert(id.clone());
+                }
+                entries.extend(message.attributes().map(|attribute| entry_name(id, Some(attribute.id()))));
+            }
+            (locale, entries)
+        })
     }
 
     fn format_in(&self, locale: &LanguageIdentifier, message: &str, attribute: Option<&str>, args: Option<&FluentArgs>) -> Option<(String, Vec<FluentError>)> {

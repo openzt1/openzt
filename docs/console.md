@@ -49,6 +49,8 @@ get_members()                        -- List expansion member sets
 -- Resources
 list_resources()                     -- List BF resource directories
 list_openzt_mods()                   -- List OpenZT mod IDs
+reload_translations()                -- Read OpenZT mods' .ftl files again
+list_missing_translations()          -- Messages each locale of a mod lacks
 get_string(9211)                     -- Get game string by ID
 
 -- UI

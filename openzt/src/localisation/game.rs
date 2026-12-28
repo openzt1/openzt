@@ -1,10 +1,12 @@
 //! The messages of the loaded mods, in the language the game is played in.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
+    path::{Path, PathBuf},
     sync::{LazyLock, Mutex, RwLock},
 };
 
+use anyhow::ensure;
 use tracing::{info, warn};
 
 use super::{
@@ -14,7 +16,8 @@ use super::{
 };
 use crate::{
     encoding_utils::{decode_game_text, encode_bounded, game_encoding},
-    resource_manager::mod_config::get_openzt_config,
+    lua_fn, mods,
+    resource_manager::{mod_config::get_openzt_config, ztd::ZtdArchive},
     string_ids,
     string_registry::{game_language, load_game_bytes},
     vanilla_string::VanillaString,
@@ -27,21 +30,97 @@ static LOCALISATION: LazyLock<RwLock<Localisation>> = LazyLock::new(|| {
     RwLock::new(Localisation::new(locale))
 });
 
+/// The archive each mod's `locales/` were read from.
+static ARCHIVES: LazyLock<Mutex<BTreeMap<String, PathBuf>>> = LazyLock::new(Mutex::default);
+
 /// The mods already told that literal text is deprecated.
 static TOLD_LITERAL: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 
 #[cfg(feature = "integration-tests")]
 static LITERAL_WARNINGS: LazyLock<Mutex<Vec<(String, String)>>> = LazyLock::new(Mutex::default);
 
-/// Loads a mod's `locales/` files among `files`, unless they are loaded already.
-pub(crate) fn load_mod<'a>(mod_id: &str, default_locale: Option<&str>, files: impl IntoIterator<Item = (&'a str, &'a [u8])>) {
+/// Loads a mod's `locales/` files among `files`, read from `archive` (empty for a mod held in memory), unless they are
+/// loaded already.
+pub(crate) fn load_mod<'a>(mod_id: &str, default_locale: Option<&str>, files: impl IntoIterator<Item = (&'a str, &'a [u8])>, archive: &Path) {
     let mut localisation = LOCALISATION.write().unwrap();
     if localisation.has_mod(mod_id) {
         return;
     }
+    if !archive.as_os_str().is_empty() {
+        let path = std::path::absolute(archive).unwrap_or_else(|_| archive.to_path_buf());
+        ARCHIVES.lock().unwrap().insert(mod_id.to_string(), path);
+    }
     for warning in localisation.add_mod(mod_id, default_locale, files, game_encoding()) {
         warn!("{warning}");
     }
+}
+
+/// Each of a mod's `locales/` files, by path within the mod.
+pub(crate) type LocaleFiles = Vec<(String, Vec<u8>)>;
+
+/// Reads a mod's `locales/` files.
+pub(crate) fn locale_files(archive: &mut ZtdArchive) -> anyhow::Result<LocaleFiles> {
+    let names: Vec<String> = archive.file_names().filter(|name| super::is_locale_file(name)).collect();
+    let mut files = Vec::with_capacity(names.len());
+    for name in names {
+        let mut file = archive.by_name(&name)?;
+        let mut data = vec![0u8; file.size() as usize];
+        file.read_exact(&mut data)?;
+        files.push((name, data));
+    }
+    Ok(files)
+}
+
+fn read_mod(mod_id: &str, path: &Path) -> anyhow::Result<(mods::Meta, LocaleFiles)> {
+    let mut archive = ZtdArchive::new(path)?;
+    let meta: mods::Meta = toml::from_str(&String::try_from(archive.by_name("meta.toml")?)?)?;
+    ensure!(meta.mod_id() == mod_id, "{} now holds mod `{}`", path.display(), meta.mod_id());
+    let files = locale_files(&mut archive)?;
+    Ok((meta, files))
+}
+
+/// Reads every mod's `.ftl` files from its archive again. A mod whose archive can't be read keeps its text. Returns
+/// what was done, then what the mods' authors should be told.
+pub(crate) fn reload() -> String {
+    let archives = ARCHIVES.lock().unwrap().clone();
+    let (mut reloaded, mut warnings) = (0, Vec::new());
+    for (mod_id, path) in &archives {
+        match read_mod(mod_id, path) {
+            Ok((meta, files)) => {
+                let files = files.iter().map(|(name, data)| (name.as_str(), data.as_slice()));
+                warnings.extend(LOCALISATION.write().unwrap().add_mod(mod_id, meta.default_locale().as_deref(), files, game_encoding()));
+                reloaded += 1;
+            }
+            Err(e) => warnings.push(format!("mod `{mod_id}`: not reloaded, the text loaded before is kept: {e:#}")),
+        }
+    }
+    for warning in &warnings {
+        warn!("{warning}");
+    }
+    let done = format!("Reloaded the .ftl files of {reloaded} mods; the game's language is {}", LOCALISATION.read().unwrap().locale());
+    std::iter::once(done).chain(warnings).collect::<Vec<_>>().join("\n")
+}
+
+/// [`Localisation::missing_entries`] as one text.
+pub(crate) fn missing_report(mod_id: Option<&str>) -> String {
+    let lines = LOCALISATION.read().unwrap().missing_entries(mod_id);
+    match (lines.is_empty(), mod_id) {
+        (false, _) => lines.join("\n"),
+        (true, Some(mod_id)) => format!("Mod `{mod_id}` is not loaded, or has no messages"),
+        (true, None) => "No loaded mod has messages".to_string(),
+    }
+}
+
+pub(super) fn init() {
+    lua_fn!("reload_translations", "Reads OpenZT mods' .ftl files again", "reload_translations()", || {
+        Ok((Some(reload()), None::<String>))
+    });
+    lua_fn!(
+        "list_missing_translations",
+        "Lists the messages each locale of an OpenZT mod lacks",
+        "list_missing_translations([mod_id])",
+        |mod_id: Option<String>| { Ok((Some(missing_report(mod_id.as_deref())), None::<String>)) }
+    );
 }
 
 /// [`Localisation::resolve`], or [`Localisation::resolve_variant`] where the game reads a `variant`.
@@ -125,8 +204,8 @@ pub(crate) fn require_food_name(mod_id: &str, reference: &str) {
 /// Reports what a mod's author should know about a text its definitions have the game show.
 pub(crate) fn check_text(mod_id: &str, field: &str, text: &str) {
     if text.starts_with('@') {
-        for warning in LOCALISATION.write().unwrap().check_reference(mod_id, text) {
-            warn!("mod `{mod_id}`, `{field}`: {warning}");
+        for warning in LOCALISATION.write().unwrap().check_reference(mod_id, field, text) {
+            warn!("{warning}");
         }
     } else if TOLD_LITERAL.lock().unwrap().insert(mod_id.to_string()) {
         let warning = format!("mod `{mod_id}`: literal text in `{field}` is deprecated; use `@<message>` and `locales/<lang>/*.ftl`");
