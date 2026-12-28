@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Checks that allocated string IDs are the same across launches and load orders (dynamic string IDs, stage 4).
 
-Installs two generated OpenZT mods that declare strings and a habitat, reference each other's strings from patches, and
-use key names that hash to the same IDs. Launches the test DLL three times (order a, b; the same again; order b, a),
+Installs two generated OpenZT mods that declare strings, habitats and locations, reference each other's strings from
+patches, and use key names that hash to the same IDs. Launches the test DLL three times (order a, b; the same again; order b, a),
 running only `STRING_IDS_ALLOCATED_LIVE`, and compares the allocation tables and the patched values it logs. The mods
 are removed and `openzt.toml` restored afterwards.
 
@@ -27,6 +27,9 @@ TEST = "STRING_IDS_ALLOCATED_LIVE"
 MODS = ("openzt_sid_a", "openzt_sid_b")
 TARGET = "animals/lion.ai"
 COLLISIONS = 5
+# Habitats and locations whose keys collide, across the two mods and within the first.
+PLACES = ("habitat", "location")
+PLACE_COLLISIONS = 3
 
 
 def home(key):
@@ -37,16 +40,28 @@ def home(key):
     return 1 + value % 29999
 
 
-def colliding_names():
-    """`COLLISIONS` pairs of string names, one per mod, whose keys pick the same ID."""
-    homes = {home(f"{MODS[0]}:clash{index}"): f"clash{index}" for index in range(2000)}
+def colliding_names(first, second, count, prefixes=("clash", "other")):
+    """`count` pairs of names whose keys, `first` and `second` followed by the name, pick the same ID."""
+    homes = {home(f"{first}{prefixes[0]}{index}"): f"{prefixes[0]}{index}" for index in range(4000)}
     pairs = []
     for index in itertools.count():
-        name = f"other{index}"
-        if (first := homes.pop(home(f"{MODS[1]}:{name}"), None)) is not None:
-            pairs.append((first, name))
-            if len(pairs) == COLLISIONS:
+        name = f"{prefixes[1]}{index}"
+        if (other := homes.pop(home(f"{second}{name}"), None)) is not None:
+            pairs.append((other, name))
+            if len(pairs) == count:
                 return pairs
+
+
+def colliding_places():
+    """[((mod, kind, name), (mod, kind, name))], each two places whose keys pick the same ID."""
+    a, b = MODS
+    out = []
+    for kind in PLACES:
+        for label, mod in (("across", b), ("within", a)):
+            prefixes = (f"{kind}_{label}_first", f"{kind}_{label}_second")
+            pairs = colliding_names(f"{a}:{kind}/", f"{mod}:{kind}/", PLACE_COLLISIONS, prefixes)
+            out += [((a, kind, first), (mod, kind, second)) for first, second in pairs]
+    return out
 
 
 def probes(pairs):
@@ -67,21 +82,25 @@ def probes(pairs):
     return {a: probe_a, b: probe_b}
 
 
-def defs(mod, pairs, probe):
+def place(kind, name):
+    return (f'[{kind}s.{name}]\nname = "{name}"\nicon_path = "resources/swamp/N"\n'
+            'icon_palette_path = "resources/swamp/swamp.pal"\n')
+
+
+def defs(mod, pairs, places, probe):
     strings = ["[strings]"]
     strings += [f'{pair[MODS.index(mod)]} = "Clash"' for pair in pairs]
-    habitat = ""
+    declared = "".join(place(kind, name) for pair in places for owner, kind, name in pair if owner == mod)
     if mod == MODS[0]:
         strings.append('greeting = "Hello"')
         strings += ["[strings.tree]", 'value = "Tree"', 'the = "the Tree"', 'long = "A tree."', 'tip = "A tip"']
-        habitat = ('[habitats.probe]\nname = "Probe"\nicon_path = "resources/swamp/N"\n'
-                   'icon_palette_path = "resources/swamp/swamp.pal"\n')
+        declared += place("habitat", "probe")
     else:
         strings.append('thing = "Thing"')
     patch = [f"[patches.probe]", 'operation = "add_section"', f'target = "{TARGET}"',
              f'section = "openzt_string_id_probe_{mod[-1]}"', "[patches.probe.keys]"]
     patch += [f'{key} = "{variable}"' for key, (variable, _) in probe.items()]
-    return "\n".join(strings) + "\n" + habitat + "\n".join(patch) + "\n"
+    return "\n".join(strings) + "\n" + declared + "\n".join(patch) + "\n"
 
 
 def write_mod(path, mod, text):
@@ -89,9 +108,8 @@ def write_mod(path, mod, text):
         archive.writestr("meta.toml", f'name = "{mod}"\ndescription = "String ID test"\nauthors = ["openzt"]\n'
                                       f'mod_id = "{mod}"\nversion = "1.0.0"\n')
         archive.writestr("defs/strings.toml", text)
-        if mod == MODS[0]:
-            for name in ("N", "swamp.pal"):
-                archive.write(ICONS / name, f"resources/swamp/{name}")
+        for name in ("N", "swamp.pal"):
+            archive.write(ICONS / name, f"resources/swamp/{name}")
 
 
 def with_order(config, order):
@@ -137,7 +155,8 @@ def main():
         sys.exit("build failed")
     install(False)
 
-    pairs = colliding_names()
+    pairs = colliding_names(f"{MODS[0]}:", f"{MODS[1]}:", COLLISIONS)
+    places = colliding_places()
     probe = probes(pairs)
     config_path = GAME / "openzt.toml"
     config = config_path.read_bytes()
@@ -145,7 +164,7 @@ def main():
     runs = {}
     try:
         for archive, mod in zip(archives, MODS):
-            write_mod(archive, mod, defs(mod, pairs, probe[mod]))
+            write_mod(archive, mod, defs(mod, pairs, places, probe[mod]))
         with preserved_ini():
             for label, order in (("first", MODS), ("again", MODS), ("reversed", MODS[::-1])):
                 config_path.write_text(with_order(config.decode("utf-8").replace("\r\n", "\n"), order), encoding="utf-8")
@@ -163,11 +182,15 @@ def main():
             got = values.get((f"openzt_string_id_probe_{mod[-1]}", key))
             if allocation not in table or got != str(table[allocation]):
                 failures.append(f"{mod} {variable} was patched as {got}, allocated {table.get(allocation)}")
-    for first, second in pairs:
-        if table.get(f"{MODS[0]}:{first}") == table.get(f"{MODS[1]}:{second}"):
+    colliding = [(f"{MODS[0]}:{first}", f"{MODS[1]}:{second}") for first, second in pairs]
+    colliding += [tuple(f"{mod}:{kind}/{name}" for mod, kind, name in pair) for pair in places]
+    for first, second in colliding:
+        if first not in table or second not in table:
+            failures.append(f"{first} or {second} was not allocated")
+        elif table[first] == table[second]:
             failures.append(f"colliding keys {first} and {second} share an ID")
-    moved = sum(table[f"{mod}:{pair[i]}"] != home(f"{mod}:{pair[i]}") for pair in pairs for i, mod in enumerate(MODS))
-    if moved < COLLISIONS:
+    moved = sum(table.get(key) != home(key) for pair in colliding for key in pair)
+    if moved < len(colliding):
         failures.append(f"only {moved} colliding keys probed past their hash")
     for label in ("again", "reversed"):
         other_table, other_patched = runs[label]

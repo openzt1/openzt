@@ -78,7 +78,7 @@ class Failed(Exception):
     pass
 
 
-def run(label, zoo, script, ticks, vanilla, save_every, timeout, mask=None, dump=None, shuffle=False):
+def run(label, zoo, script, ticks, vanilla, save_every, timeout, mask=None, dump=None, shuffle=False, extra_env=None):
     """One game. Returns its folder, holding `trace.tsv` and `actions.tsv`."""
     folder = OUT / label
     shutil.rmtree(folder, ignore_errors=True)
@@ -98,6 +98,7 @@ def run(label, zoo, script, ticks, vanilla, save_every, timeout, mask=None, dump
         env["OPENZT_SIM_MASK"] = str(mask)
     if dump is not None:
         env["OPENZT_SIM_DUMP"] = str(dump)
+    env.update(extra_env or {})
     process = subprocess.Popen([str(GAME / "zoo.exe")], cwd=GAME, env=env)
     try:
         code = process.wait(timeout=timeout)

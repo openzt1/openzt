@@ -20,7 +20,7 @@ use crate::{
     string_ids::{self, KeyedString},
     resource_manager::{
         lazyresourcemap::add_ztfile,
-        openzt_mods::habitats_locations::add_location_or_habitat,
+        openzt_mods::habitats_locations::{add_location_or_habitat, place_string},
         ztd::ZtdArchive,
         ztfile::{ZTFile, ZTFileType},
     },
@@ -250,6 +250,17 @@ pub fn openzt_full_resource_id_path(base_resource_id: &str, file_type: ZTFileTyp
     format!("{}.{}", base_resource_id, file_type)
 }
 
+/// The order a mod's definition files load in: those without patches, then those with patches too, then patches only,
+/// each by name, ignoring case first.
+pub(crate) fn load_order(a: (&str, &mods::ModDefinition), b: (&str, &mods::ModDefinition)) -> std::cmp::Ordering {
+    let rank = |mod_def| match classify_def_file(mod_def) {
+        DefFileCategory::NoPatch => 0,
+        DefFileCategory::Mixed => 1,
+        DefFileCategory::PatchOnly => 2,
+    };
+    rank(a.1).cmp(&rank(b.1)).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())).then_with(|| a.0.cmp(b.0))
+}
+
 /// What an archive turned out to be, and the mod it is if it is an OpenZT mod.
 pub(crate) type LoadedMod = (mods::ZtdType, Option<Source>);
 
@@ -291,11 +302,9 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
         localisation::game::load_mod(&mod_id, meta.default_locale().as_deref(), files);
     }
 
-    // Collect all defs/ files and sort alphabetically (case-insensitive)
     let mut def_files: Vec<String> = file_map.keys().filter(|name| name.starts_with("defs/")).cloned().collect();
-
-    // Sort case-insensitively, then by original case for stability
-    def_files.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)));
+    // So that the same file is reported when more than one fails to parse.
+    def_files.sort();
 
     // Helper struct to store parsed file info
     struct DefFileInfo {
@@ -316,20 +325,7 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
         });
     }
 
-    // Sort by category (NoPatch -> Mixed -> PatchOnly), then alphabetically within category
-    file_infos.sort_by(|a, b| {
-        use DefFileCategory::*;
-        let category_order = |cat: &DefFileCategory| match cat {
-            NoPatch => 0,
-            Mixed => 1,
-            PatchOnly => 2,
-        };
-
-        category_order(&a.category)
-            .cmp(&category_order(&b.category))
-            .then_with(|| a.filename.to_lowercase().cmp(&b.filename.to_lowercase()))
-            .then_with(|| a.filename.cmp(&b.filename))
-    });
+    file_infos.sort_by(|a, b| load_order((&a.filename, &a.mod_def), (&b.filename, &b.mod_def)));
 
     // Process files in sorted order
     for file_info in file_infos {
@@ -494,6 +490,14 @@ pub(crate) fn declared_strings(mod_id: &str, mod_def: &mods::ModDefinition) -> a
         declared.push((string_ids::string_key(mod_id, name, None), string));
     }
     Ok(declared)
+}
+
+/// The keys of a definition file's habitats and locations, with the text loading registers for them.
+pub(crate) fn declared_places(mod_id: &str, mod_def: &mods::ModDefinition) -> Vec<(String, KeyedString)> {
+    [(true, mod_def.habitats()), (false, mod_def.locations())]
+        .into_iter()
+        .flat_map(|(is_habitat, places)| places.iter().flatten().map(move |(key, definition)| place_string(mod_id, key, definition.name(), is_habitat)))
+        .collect()
 }
 
 /// Each text a definition file has the game show, with the field it is in.

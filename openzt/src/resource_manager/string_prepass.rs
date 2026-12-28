@@ -97,7 +97,7 @@ fn add_locales(mod_id: &str, path: &Path, meta: &mods::Meta) -> anyhow::Result<(
     Ok(())
 }
 
-/// The keys a mod's defs declare, and the numbers its patches write.
+/// The keys a mod's defs declare, habitats and locations included, and the numbers its patches write.
 fn add_mod(mod_id: &str, path: &Path, used: &mut HashSet<u32>, declared: &mut BTreeMap<String, KeyedString>) -> anyhow::Result<()> {
     let mut archive = ZtdArchive::new(path)?;
     let mut names: Vec<String> = archive.file_names().filter(|name| name.starts_with("defs/") && !name.ends_with('/')).collect();
@@ -109,14 +109,17 @@ fn add_mod(mod_id: &str, path: &Path, used: &mut HashSet<u32>, declared: &mut BT
         file_map.insert(name.clone(), text.into_bytes().into_boxed_slice());
     }
 
+    let mut definitions = Vec::with_capacity(names.len());
     for name in &names {
-        let definition = match loading::parse_def(mod_id, name, &file_map) {
-            Ok(definition) => definition,
-            Err(e) => {
-                warn!("String ID pre-pass skipped {name} of mod {mod_id}: {e:#}");
-                continue;
-            }
-        };
+        match loading::parse_def(mod_id, name, &file_map) {
+            Ok(definition) => definitions.push((name, definition)),
+            Err(e) => warn!("String ID pre-pass skipped {name} of mod {mod_id}: {e:#}"),
+        }
+    }
+    // The first declaration of a key wins, as it does when the mod loads.
+    definitions.sort_by(|a, b| loading::load_order((a.0, &a.1), (b.0, &b.1)));
+
+    for (name, definition) in definitions {
         match loading::declared_strings(mod_id, &definition) {
             Ok(strings) => {
                 for (key, string) in strings {
@@ -124,6 +127,9 @@ fn add_mod(mod_id: &str, path: &Path, used: &mut HashSet<u32>, declared: &mut BT
                 }
             }
             Err(e) => warn!("String ID pre-pass skipped the strings of {name} of mod {mod_id}: {e:#}"),
+        }
+        for (key, string) in loading::declared_places(mod_id, &definition) {
+            declared.entry(key).or_insert(string);
         }
         for value in definition.patches().iter().flat_map(|patches| patches.values()).flat_map(mods::Patch::written_values) {
             add_config_numbers(value, used);

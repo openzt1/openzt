@@ -49,27 +49,23 @@ fn vanilla_has_string(id: u32) -> bool {
 pub(crate) fn run_free_string_ids_test(failure_log: &mut Option<std::fs::File>) -> bool {
     let test_name = "STRING_IDS_FREE_COUNT_LIVE";
     let mut failures = Vec::new();
-    match string_ids::measure() {
-        Ok(report) => {
-            if let Some(log_file) = failure_log {
-                let _ = log_file.write_all(format!("{report}\n").as_bytes());
-            }
-            if report.free.len() < MINIMUM_FREE_IDS {
-                failures.push(format!("only {} free ids", report.free.len()));
-            }
-            if report.dll_strings == 0 || report.configs == 0 || report.unreadable_configs != 0 {
-                failures.push(format!("incomplete sources: {report}"));
-            }
-            // 6002 is "Zoo Entrance", so this fails if `vanilla_has_string` can't see the language DLLs at all.
-            if !vanilla_has_string(6002) || report.free.contains(&6002) {
-                failures.push("string 6002 is missing from vanilla or counted as free".to_string());
-            }
-            let taken: Vec<u32> = report.free.iter().copied().filter(|&id| vanilla_has_string(id) || vanilla_has_string(id + 30000)).take(10).collect();
-            if !taken.is_empty() {
-                failures.push(format!("vanilla has strings for free ids {taken:?}"));
-            }
-        }
-        Err(e) => failures.push(format!("{e:#}")),
+    let report = string_ids::measure();
+    if let Some(log_file) = failure_log {
+        let _ = log_file.write_all(format!("{report}\n").as_bytes());
+    }
+    if report.free.len() < MINIMUM_FREE_IDS {
+        failures.push(format!("only {} free ids", report.free.len()));
+    }
+    if report.dll_strings == 0 || report.unreadable_tables != 0 || report.configs == 0 || report.unreadable_configs != 0 {
+        failures.push(format!("incomplete sources: {report}"));
+    }
+    // 6002 is "Zoo Entrance", so this fails if `vanilla_has_string` can't see the language DLLs at all.
+    if !vanilla_has_string(6002) || report.free.contains(&6002) {
+        failures.push("string 6002 is missing from vanilla or counted as free".to_string());
+    }
+    let taken: Vec<u32> = report.free.iter().copied().filter(|&id| vanilla_has_string(id) || vanilla_has_string(id + 30000)).take(10).collect();
+    if !taken.is_empty() {
+        failures.push(format!("vanilla has strings for free ids {taken:?}"));
     }
     if failures.is_empty() {
         write_success_line(failure_log, test_name);
@@ -600,7 +596,7 @@ fn check_remap(path: &Path, user_nodes: &mut Vec<u32>, keys: &mut Vec<String>, f
         key
     };
     let guests = live_entities(crate::ztguest::GUEST_TYPE_TAG_RVA);
-    let free: Vec<u32> = string_ids::measure().map_err(|e| format!("{e:#}"))?.allocatable.into_iter().rev().take(4).collect();
+    let free: Vec<u32> = string_ids::measure().allocatable.into_iter().rev().take(4).collect();
     let [gone_free, returned_free, returned_taken, _] = free[..] else { return Err("no free IDs".to_string()) };
 
     // Missing from the second load on: one whose ID stays free, one whose ID stays taken and a user-content type.
@@ -764,7 +760,7 @@ fn check_aliases(paths: &[PathBuf; 2], previous: &mut Vec<u32>, keys: &mut Vec<S
     let [new_path, old_path] = paths;
     forget_user_species();
     let (probes, restore) = build_probes()?;
-    let free: Vec<u32> = string_ids::measure().map_err(|e| format!("{e:#}"))?.allocatable.into_iter().rev().take(200).collect();
+    let free: Vec<u32> = string_ids::measure().allocatable.into_iter().rev().take(200).collect();
     let species = crate::ztanimaltype::eligible_type_ids().into_iter().find(|&id| id != LION_ID).ok_or("no second species")?;
     let item = *crate::ztitem::loaded_item_ids().first().ok_or("no items")?;
     let branch = globals().ztresearchmgr().branches().next().ok_or("no research branch")?;

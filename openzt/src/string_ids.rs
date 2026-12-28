@@ -6,11 +6,10 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fmt,
     ops::RangeInclusive,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
 };
 
-use anyhow::Context;
 use tracing::{error, info, warn};
 use windows::Win32::{Foundation::HMODULE, System::LibraryLoader::GetModuleFileNameW};
 
@@ -91,6 +90,7 @@ pub(crate) struct FreeIdReport {
     pub exe_strings: usize,
     pub dll_files: usize,
     pub dll_strings: usize,
+    pub unreadable_tables: usize,
     pub configs: usize,
     pub unreadable_configs: usize,
 }
@@ -99,8 +99,8 @@ impl fmt::Display for FreeIdReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "free string ids: {} ({} also free at +{ARTICLE_NAME_OFFSET}); zoo.exe strings {}, language DLLs {} with {} strings, configs {} ({} unreadable)",
-            self.free.len(), self.allocatable.len(), self.exe_strings, self.dll_files, self.dll_strings, self.configs, self.unreadable_configs
+            "free string ids: {} ({} also free at +{ARTICLE_NAME_OFFSET}); zoo.exe strings {}, language DLLs {} with {} strings, {} unreadable tables, configs {} ({} unreadable)",
+            self.free.len(), self.allocatable.len(), self.exe_strings, self.dll_files, self.dll_strings, self.unreadable_tables, self.configs, self.unreadable_configs
         )
     }
 }
@@ -123,15 +123,40 @@ fn app_string_modules() -> Vec<PathBuf> {
         .collect()
 }
 
+/// Adds the IDs of each table in `paths` that `load` reads, and returns how many tables and strings that was. One that
+/// can't be read is logged and skipped.
+fn add_table_ids(paths: &[PathBuf], used: &mut HashSet<u32>, load: impl Fn(&Path) -> Result<Vec<(u32, String)>, String>) -> (usize, usize) {
+    let (mut tables, mut strings) = (0, 0);
+    for path in paths {
+        match load(path) {
+            Ok(table) => {
+                tables += 1;
+                strings += table.len();
+                used.extend(table.into_iter().map(|(id, _)| id));
+            }
+            Err(e) => warn!("Failed to read the string table of {}: {e}", path.display()),
+        }
+    }
+    (tables, strings)
+}
+
 /// Every ID in use by a string table (`zoo.exe`, the language DLLs and `BFApp`'s modules) or by an OpenZT override.
 /// Reads game memory, so call it on the game thread once the language DLLs are loaded.
-fn string_table_ids(report: &mut FreeIdReport) -> anyhow::Result<HashSet<u32>> {
+fn string_table_ids(report: &mut FreeIdReport) -> HashSet<u32> {
     let mut used: HashSet<u32> = override_string_ids().into_iter().collect();
+    let load = |path: &Path| load_strings_from_pe(path).map(|table| table.strings);
 
-    let exe = std::env::current_exe().context("no executable path")?;
-    let exe_strings = load_strings_from_pe(&exe).map_err(anyhow::Error::msg).context("reading zoo.exe strings")?.strings;
-    report.exe_strings = exe_strings.len();
-    used.extend(exe_strings.into_iter().map(|(id, _)| id));
+    match std::env::current_exe() {
+        Ok(exe) => {
+            let (tables, strings) = add_table_ids(&[exe], &mut used, load);
+            report.exe_strings = strings;
+            report.unreadable_tables += 1 - tables;
+        }
+        Err(e) => {
+            warn!("No executable path to read strings from: {e}");
+            report.unreadable_tables += 1;
+        }
+    }
 
     let mut dlls: Vec<PathBuf> = language_dll_paths().iter().cloned().chain(app_string_modules()).collect();
     for path in &mut dlls {
@@ -139,21 +164,16 @@ fn string_table_ids(report: &mut FreeIdReport) -> anyhow::Result<HashSet<u32>> {
     }
     dlls.sort();
     dlls.dedup();
-    for path in &dlls {
-        let strings = load_strings_from_pe(path).map_err(anyhow::Error::msg).with_context(|| format!("reading strings of {}", path.display()))?.strings;
-        report.dll_files += 1;
-        report.dll_strings += strings.len();
-        used.extend(strings.into_iter().map(|(id, _)| id));
-    }
-    Ok(used)
+    let (tables, strings) = add_table_ids(&dlls, &mut used, load);
+    report.dll_files = tables;
+    report.dll_strings = strings;
+    report.unreadable_tables += dlls.len() - tables;
+    used
 }
 
-/// [`string_table_ids`] for the pre-pass, which has to allocate even if a table can't be read.
+/// [`string_table_ids`] without the counts, for the pre-pass.
 pub(crate) fn used_string_table_ids() -> HashSet<u32> {
-    string_table_ids(&mut FreeIdReport::default()).unwrap_or_else(|e| {
-        error!("Allocating string IDs without the string tables: {e:#}");
-        HashSet::new()
-    })
+    string_table_ids(&mut FreeIdReport::default())
 }
 
 fn add_loaded_config_numbers(report: &mut FreeIdReport, used: &mut HashSet<u32>) {
@@ -185,15 +205,15 @@ pub(crate) fn unscanned_config_numbers() -> Vec<u32> {
 
 /// Counts the free IDs against the game's string tables and every loaded config. Reads game memory, so call it on the
 /// game thread once the language DLLs and resources are loaded.
-pub(crate) fn measure() -> anyhow::Result<FreeIdReport> {
+pub(crate) fn measure() -> FreeIdReport {
     let mut report = FreeIdReport::default();
-    let mut used = string_table_ids(&mut report)?;
+    let mut used = string_table_ids(&mut report);
     add_loaded_config_numbers(&mut report, &mut used);
 
     report.free = (0..ID_LIMIT).filter(|&id| is_free(id, &used)).collect();
     report.allocatable = report.free.iter().copied().filter(|&id| is_article_name_free(id, &used)).collect();
     info!("{report}");
-    Ok(report)
+    report
 }
 
 /// The text a key names. `article` is served at `id + 55000` (a scenery name with its article) and `long` at
@@ -529,10 +549,7 @@ pub(crate) fn allocations() -> Vec<(String, u32)> {
 
 pub fn init() {
     lua_fn!("count_free_string_ids", "Count the string IDs free for allocation", "count_free_string_ids()", || {
-        match measure() {
-            Ok(report) => Ok((Some(report.to_string()), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(format!("{e:#}")))),
-        }
+        Ok((Some(measure().to_string()), None::<String>))
     });
 }
 
@@ -561,6 +578,19 @@ mod tests {
             }
         }
         unreachable!()
+    }
+
+    #[test]
+    fn an_unreadable_string_table_is_skipped_and_the_rest_kept() {
+        let paths = ["a.dll", "bad.dll", "c.dll"].map(PathBuf::from);
+        let load = |path: &Path| match path.to_str() {
+            Some("a.dll") => Ok(vec![(1, "one".to_string()), (2, "two".to_string())]),
+            Some("c.dll") => Ok(vec![(3, "three".to_string())]),
+            _ => Err("not a PE file".to_string()),
+        };
+        let mut used = HashSet::from([9]);
+        assert_eq!(add_table_ids(&paths, &mut used, load), (2, 3));
+        assert_eq!(used, HashSet::from([1, 2, 3, 9]));
     }
 
     #[test]

@@ -140,7 +140,7 @@ fn pool() -> Result<&'static [u32], String> {
     if let Some(pool) = POOL.get() {
         return Ok(pool);
     }
-    let report = string_ids::measure().map_err(|error| format!("{error:#}"))?;
+    let report = string_ids::measure();
     let ids: Vec<u32> = report.allocatable.into_iter().filter(|&id| id >= FIRST_ID).take(FIELDS.len() + ABSENT_IDS + TRICK_IDS).collect();
     if ids.len() != FIELDS.len() + ABSENT_IDS + TRICK_IDS {
         return Err(format!("only {} allocatable ids from {FIRST_ID}", ids.len()));
@@ -812,11 +812,19 @@ fn set_favourite(spec: &str) -> Result<String, String> {
     Ok(format!("guests={count}"))
 }
 
+/// Selects the custom expansion `name` of `openzt.toml`.
+fn select_expansion(name: &str) -> Result<String, String> {
+    let id = expansions::custom_id(&string_ids::expansion_key(name)).ok_or_else(|| format!("no expansion '{name}'"))?;
+    expansions::select(id);
+    Ok(format!("expansion={id}"))
+}
+
 /// Runs one `tolerance` action, returning what to log for it.
 pub(super) fn execute(command: &str, argument: &str) -> Result<String, String> {
     match command {
         "names" => names(argument),
         "favourite" => set_favourite(argument),
+        "expansion" => select_expansion(argument),
         "inject" => inject(argument),
         "inject_missing" => inject_missing(argument),
         "inject_keyed" => inject_keyed(),

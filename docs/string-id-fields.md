@@ -7,7 +7,8 @@ derives one ID from another, and every ID a save holds.
 
 With the `experimental` feature, OpenZT assigns string IDs from keys (`openzt/src/string_ids.rs`). A key's ID is its
 FNV-1a hash mapped into `1..30000`, probed forward to the first ID that meets the rules in the plan's "ID allocation".
-`resource_manager/string_prepass.rs` allocates every declared key, in sorted order, before the first archive loads.
+`resource_manager/string_prepass.rs` allocates every declared key, habitats and locations included, in sorted order,
+before the first archive loads.
 `BFApp::loadString` serves the string at `N`, its long help at `N + 30000` and its article name at `N + 55000`.
 
 | Key | Names |
@@ -41,7 +42,8 @@ key = "cNameID"
 value = "{strings.rock}"   # or {strings.rock.tooltip}, {other_mod.strings.name}
 ```
 
-`openzt/scripts/string_id_determinism.py` checks that two launches and two load orders give the same IDs.
+`openzt/scripts/string_id_determinism.py` checks that two launches and two load orders give the same IDs, with colliding
+string, habitat and location keys.
 
 ### `@name` in config files
 
@@ -156,6 +158,11 @@ now is logged and loaded.
 A refusal leaves its string ID in `0x0063e3e0`, which `loadFile` otherwise sets to `0x131` (not a zoo), `0x132` (too
 old), `0x133` (damaged) or `0x134` (too new), and which `ZTUI::gameopts::getErrorStringID` (`0x004a0a1c`) reads and
 clears for the caller's dialog. Checked by the live test `MISSING_CONTENT_LIVE`.
+
+A save on the command line (`zoo.exe "<path>"`; an unquoted path is opened only if a space follows it) restores its
+custom expansion and mod content, and is refused with the same dialog when the mod is gone. `initInstance` lists the
+custom expansions (`ZTUI::expansionselect::setup`) and loads the types before it calls `loadFile`. Checked by the launch
+test `openzt/scripts/command_line_load.py`.
 
 Test builds launched with `OPENZT_SHUFFLE_IDS` set give keys and user-content types other IDs, as another mod set
 would.
@@ -334,6 +341,8 @@ What counts as used:
   lines excluded. Which keys hold string IDs isn't known for every config, so this over-counts. `.ani` (frame geometry)
   and `.txt` (display text) are not scanned.
 - ID 0 is never free: it means "no string".
+
+A table that can't be read is logged and skipped; the strings of every other table still count.
 
 Every literal ID the code passes to `loadString` is defined in a language DLL, so the DLL rule covers them.
 

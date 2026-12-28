@@ -23,15 +23,21 @@ pub static MOD_HABITATS_MAP: LazyLock<Mutex<HashMap<String, HashMap<String, u32>
 /// This enables cross-mod variable references in patches
 pub static MOD_LOCATIONS_MAP: LazyLock<Mutex<HashMap<String, HashMap<String, u32>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// The key a habitat's or location's ID is allocated to, and the text registered for it.
+pub(crate) fn place_string(mod_id: &str, key: &str, name: &str, is_habitat: bool) -> (String, KeyedString) {
+    let string_key = if is_habitat { string_ids::habitat_key(mod_id, key) } else { string_ids::location_key(mod_id, key) };
+    (string_key, KeyedString::of_mod(mod_id, name))
+}
+
 /// `key` is the definition's table key, which identifies it; `name` is what the game displays, or a reference to it.
 pub fn add_location_or_habitat(mod_id: &str, key: &str, name: &str, icon_resource_id: &str, is_habitat: bool) -> anyhow::Result<()> {
     let mut resource_binding = LOCATIONS_HABITATS_RESOURCE_MAP.lock().unwrap();
 
     let mut id_binding = LOCATIONS_HABITATS_ID_MAP.lock().unwrap();
 
-    let string_key = if is_habitat { string_ids::habitat_key(mod_id, key) } else { string_ids::location_key(mod_id, key) };
+    let (string_key, string) = place_string(mod_id, key, name, is_habitat);
     let (display_name, string_id) = if cfg!(feature = "experimental") {
-        (name, string_ids::register(&string_key, KeyedString::of_mod(mod_id, name)))
+        (name, string_ids::register(&string_key, string))
     } else {
         (key, add_string_to_registry(&string_key, key.to_string()))
     };

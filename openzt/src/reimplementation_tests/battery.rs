@@ -2282,7 +2282,7 @@ pub(super) mod detour_zoo_main {
     unsafe extern "thiscall" fn detour_target(this: *const u32) -> u32 {
         info!("Detour success");
         record_timing("PHASE battery_start", Default::default());
-        if crate::reimplementation_tests::sim_trace::requested() {
+        if crate::reimplementation_tests::sim_trace::requested() || crate::reimplementation_tests::command_line_report::requested() {
             return unsafe { LOAD_LANG_DLLS_DETOUR.call(this) };
         }
 
@@ -2343,6 +2343,9 @@ pub(super) mod detour_zoo_main {
             crate::reimplementation_tests::sim_trace::run_and_exit(this_ptr as u32, |delta| unsafe {
                 UPDATE_SIM_DETOUR.call(this_ptr, delta)
             });
+        }
+        if crate::reimplementation_tests::command_line_report::requested() {
+            crate::reimplementation_tests::command_line_report::report_and_exit();
         }
         RAN_UPDATE_SIM_TESTS.call_once(run_on_completion_reset_test_and_exit);
         unsafe { UPDATE_SIM_DETOUR.call(this_ptr, param_2) }

@@ -62,6 +62,10 @@ mod sim_script;
 #[cfg(target_os = "windows")]
 mod draw_trace;
 
+/// What a save named on the command line loaded as.
+#[cfg(target_os = "windows")]
+mod command_line_report;
+
 /// The determinism runner's `tolerance` actions (`openzt/scripts/vanilla_tolerance.py`).
 #[cfg(target_os = "windows")]
 mod tolerance;
@@ -400,8 +404,15 @@ pub fn init() {
         // hook state.
         crate::zthabitatmgr::init();
 
-        if sim_trace::requested() {
+        if sim_trace::requested() || command_line_report::requested() {
             sim_trace::install_remaining_ports();
+        }
+        // Custom expansions, which the battery leaves out.
+        if std::env::var_os("OPENZT_TEST_EXPANSIONS").is_some() {
+            crate::expansions::init();
+        }
+        if command_line_report::requested() {
+            command_line_report::begin();
         }
 
         // Switches ports off for the whole process (`OPENZT_DETOURS_OFF`) and restricts split loaders to some sections

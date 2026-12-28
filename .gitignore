@@ -31,6 +31,8 @@ openzt/scripts/*
 !openzt/scripts/migration_aliases.py
 # The mod or ztd each entity type is recorded against, checked in the live game.
 !openzt/scripts/type_provenance.py
+# A save named on the command line, checked in the live game.
+!openzt/scripts/command_line_load.py
 # Which ported detours the determinism runs never enter, and why.
 !openzt/scripts/detour_coverage.py
 !openzt/scripts/detour_coverage_groups.tsv
