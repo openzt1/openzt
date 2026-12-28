@@ -30,8 +30,9 @@ use super::{
 use crate::{
     bfentitytype::ZTSceneryType,
     globals::globals,
+    localisation::{self, game::Arg},
     util::{function_at, get_from_memory, save_to_memory},
-    vanilla_string::VanillaString,
+    vanilla_string::{c_string_bytes, VanillaString},
     ztunit::map_tile,
 };
 
@@ -214,10 +215,16 @@ impl ZTBuilding {
             return;
         }
 
-        let name = VanillaString::rvo_target();
-        unsafe {
-            build_string(crate::leaf_queries::app() as *const u32, name.as_ptr(), RUBBLE_NAME_STRING, word(self.0 + ENTITY_NAME));
-        }
+        let building_name = word(self.0 + ENTITY_NAME);
+        let name = localisation::game::message_or(
+            RUBBLE_NAME_STRING,
+            || vec![Arg::Text("name", c_string_bytes(building_name))],
+            || {
+                let name = VanillaString::rvo_target();
+                unsafe { build_string(crate::leaf_queries::app() as *const u32, name.as_ptr(), RUBBLE_NAME_STRING, building_name) };
+                name
+            },
+        );
         let world = globals().ztworldmgr_ptr() as u32;
         if world == 0 {
             return;

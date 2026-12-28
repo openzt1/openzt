@@ -24,10 +24,9 @@
 
 use crate::game_rand::rand;
 use crate::util::function_at;
-use std::{ffi::{c_void, CStr}, mem};
+use std::{ffi::c_void, mem};
 
 use openzt_detour::generated::{
-    bfapp::LOAD_STRING,
     bfinternat::SET_MONEY_TEXT_1,
     bfuimgr::{DISPLAY_MESSAGE_0, DISPLAY_MESSAGE_1},
     standalone::{DEALLOCATE, TIME, WRITE_BYTES_TO_FILE},
@@ -38,6 +37,7 @@ use glam::i32::IVec3;
 use crate::{
     bfconfigfile,
     globals::{get_module_base, globals},
+    localisation::{self, game::Arg},
     pool_vec::PoolVec,
     ui_leaves,
     util::{get_from_memory, ref_from_memory, save_to_memory, virtual_method, write_live_ptr},
@@ -588,25 +588,6 @@ pub(crate) fn donation_outcome(count_after_increment: f32, bound: i32) -> Donati
     } else {
         DonationOutcome::Grant
     }
-}
-
-/// Loads a game string by id through `ZTApp::getApp`/`BFApp::loadString`, matching
-/// `ZooStatus_fGrantDonation.asm`'s own call shape exactly (`loadString` takes no length argument - it
-/// writes into a fixed-size caller buffer, so this uses the same `512`-byte size vanilla's own stack
-/// buffer (`local_600`) does; no more/less safe than vanilla's own call here). The buffer is
-/// Rust-owned/stack-allocated, so there's no cross-allocator concern - vanilla only ever writes bytes
-/// into memory we supplied, never allocates/frees anything of its own here. `loadString` goes through
-/// `.hooked()` so it's string-registry-aware, the same as vanilla's own `fGrantDonation` call.
-fn load_localized_string(id: u32) -> String {
-    let app_ptr = crate::leaf_queries::app() as *const u32;
-    let mut buffer = [0u8; 512];
-    unsafe { LOAD_STRING.hooked()(app_ptr, id as *const u32, buffer.as_mut_ptr()) };
-    unsafe { CStr::from_ptr(buffer.as_ptr() as *const i8) }.to_string_lossy().into_owned()
-}
-
-/// The localized currency text of a whole `amount`, ungrouped, as `fGrantDonation` shows it.
-fn format_money_text(amount: u32) -> String {
-    crate::bfinternat::money_text(amount as i32, false).as_str().into_owned()
 }
 
 /// Real vanilla `BFUIMgr::displayMessage` (the `std::string`-message overload,
@@ -2009,7 +1990,7 @@ impl ZooStatus {
     ///    ECX,[ESI+0x10]` off `GLOBAL_ZTGameMgr` rather than reusing `this`, a real quirk preserved
     ///    verbatim (only observable when this method is ever called against a standalone, non-global test
     ///    instance) - then shows the formatted "donated $X" message (string id `0x3a9a`, real vanilla
-    ///    [`format_money_text`] for the localized amount text).
+    ///    `bfinternat::getMoneyText` for the localized amount text).
     /// 4. Any other count (already past the bound this period) is a silent no-op, matching vanilla
     ///    exactly.
     ///
@@ -2018,9 +1999,9 @@ impl ZooStatus {
     /// result (a populated, vanilla-allocator-owned string), fewer unresolved intermediate symbols. The
     /// `%s` substitution vanilla does via `BFLog::FormatLogMessage` for the id-`4` branch (whose own real
     /// arg count is ambiguous - the `.c`/its own `.meta` say 2 args, but the `.asm`'s push/cleanup math
-    /// implies 3 once combined with the preceding `getMoneyText` call) is done in Rust instead via
-    /// [`str::replace`], sidestepping that ambiguity entirely - same displayed text either way, since the
-    /// only thing being substituted is [`format_money_text`]'s own already-vanilla-formatted output.
+    /// implies 3 once combined with the preceding `getMoneyText` call) is done in Rust instead by
+    /// [`localisation::game::text`], sidestepping that ambiguity entirely - same displayed text either way, since the
+    /// only thing being substituted is `getMoneyText`'s own already-formatted output.
     ///
     /// The three-way branch above is dispatched through [`donation_outcome`], a pure function pulled out
     /// purely so its branch selection has direct unit-test coverage (see its own doc comment) - **no live
@@ -2036,8 +2017,8 @@ impl ZooStatus {
 
         match donation_outcome(self.donation_count_this_period, bound) {
             DonationOutcome::BoundJustCrossed => {
-                let message = load_localized_string(0x3a9b);
-                let vanilla_str = VanillaString::new(&message);
+                let message = localisation::game::text(0x3a9b, Vec::new);
+                let vanilla_str = VanillaString::from_bytes(&message);
                 display_message_string(vanilla_str.as_ptr(), 5);
             }
             DonationOutcome::AlreadyPastBound => {}
@@ -2058,10 +2039,8 @@ impl ZooStatus {
                 unsafe { (*global_zoostatus_ptr).increase_donations(amount_f) };
                 unsafe { (*ztgamemgr_ptr).add_cash(amount_f) };
 
-                let template = load_localized_string(0x3a9a);
-                let money_text = format_money_text(amount as u32);
-                let message = template.replace("%s", &money_text);
-                let vanilla_str = VanillaString::new(&message);
+                let message = localisation::game::text(0x3a9a, || vec![Arg::Text("money", crate::bfinternat::money_text(amount, false).bytes())]);
+                let vanilla_str = VanillaString::from_bytes(&message);
                 display_message_string(vanilla_str.as_ptr(), 4);
             }
         }
@@ -2091,7 +2070,7 @@ impl ZooStatus {
     /// `showPrices` (`u 0x00530329`): its three `CALL` targets all resolve to `0x004ef5eb`. The two
     /// overloads are not interchangeable: `_0`'s own `getMoneyText` formats via `wsprintfA(buf, "%d",
     /// param_2)` - genuinely integer-only (`wsprintfA` has no float-specifier support at all), correct
-    /// for [`format_money_text`]'s whole-dollar donation amounts but wrong here. `_1`'s `getMoneyText`
+    /// for whole-dollar donation amounts but wrong here. `_1`'s `getMoneyText`
     /// instead calls `BFLog::FormatLogMessage(buf, "%0.2f", param_2)` (format string confirmed live at
     /// `0x0063ba34`) - genuinely float-aware. A prior version of this method called `_0` with the raw
     /// `admission_price` float, which `_0`'s `"%d"` path reinterpreted as if it were an integer bit

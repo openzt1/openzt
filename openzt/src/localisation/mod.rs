@@ -107,6 +107,20 @@ impl Localisation {
         }
     }
 
+    /// For a caller that passes arguments: the message `reference` stands for, formatted with them. `None` when the
+    /// game's own loader already has the text, which then takes its `%s` from the caller.
+    pub(crate) fn resolve_with_arguments(&self, current_mod: &str, reference: &str, variant: Option<&str>, args: &FluentArgs) -> Option<String> {
+        let Reference { mod_id, message, attribute } = Reference::parse(reference)?;
+        let variant = variant.filter(|_| attribute.is_none());
+        self.mods.get(mod_id.unwrap_or(current_mod))?.format_with_arguments(message, attribute, variant, args)
+    }
+
+    /// The `.gender` of the message `reference` stands for.
+    pub(crate) fn gender(&self, current_mod: &str, reference: &str) -> Option<String> {
+        let Reference { mod_id, message, attribute } = Reference::parse(reference)?;
+        self.mods.get(mod_id.unwrap_or(current_mod))?.gender(message, attribute)
+    }
+
     /// For a reference whose text the game shows as it is: locales where the message needs arguments stop serving it,
     /// and a reference nothing can serve is reported.
     pub(crate) fn check_reference(&mut self, current_mod: &str, reference: &str) -> Vec<String> {
@@ -128,7 +142,7 @@ impl Localisation {
                 return warnings;
             }
         }
-        warnings.push(format!("`{reference}` does not name a message, so it is shown as written"));
+        warnings.push(format!("`{reference}` does not name a message that needs no arguments, so the game shows it as written"));
         warnings
     }
 
@@ -241,6 +255,55 @@ mod tests {
         assert_eq!(localisation.format("a.mod", "born", None, Some(&args)).as_deref(), Some("Mei had a cub."));
         args.set("count", 3);
         assert_eq!(localisation.format("a.mod", "born", None, Some(&args)).as_deref(), Some("Mei had 3 cubs."));
+    }
+
+    #[test]
+    fn test_resolve_with_arguments() {
+        let files = [
+            (
+                "locales/de-DE/a.ftl",
+                "gift = Spende: { $money }\nplain = Spende: %s\nsold = { $species-gender ->\n    [masculine] Der\n   *[other] Das\n} { $species }\n    .long = Lang: { $species }",
+            ),
+            ("locales/en-US/a.ftl", "gift = Gift of { $money }\nplain = Gift: { $money }\nwho = { $name }\nbroken = { $money } { missing }"),
+        ];
+        let (mut localisation, _) = localisation("de-DE", None, &files);
+        let mut args = FluentArgs::new();
+        args.set("money", "$5");
+        args.set("species", "Panda");
+        args.set("species-gender", "masculine");
+        let resolve = |localisation: &Localisation, reference, variant| localisation.resolve_with_arguments("a.mod", reference, variant, &args);
+
+        assert_eq!(resolve(&localisation, "@gift", None).as_deref(), Some("Spende: $5"));
+        assert_eq!(resolve(&localisation, "@sold", None).as_deref(), Some("Der Panda"));
+        assert_eq!(resolve(&localisation, "@sold", Some("long")).as_deref(), Some("Lang: Panda"));
+        // The locale that serves it needs no arguments, so the game's `%s` is filled instead.
+        assert_eq!(resolve(&localisation, "@plain", None), None);
+        // Nothing gives `$name` or the message it refers to.
+        assert_eq!(resolve(&localisation, "@who", None), None);
+        assert_eq!(resolve(&localisation, "@broken", None), None);
+        assert_eq!(resolve(&localisation, "@nothing", None), None);
+
+        // Rejected for the game's own loader, still served with arguments.
+        assert_eq!(localisation.check_reference("a.mod", "@gift").len(), 3);
+        assert_eq!(localisation.resolve("a.mod", "@gift", None), "@gift");
+        assert_eq!(localisation.resolve_with_arguments("a.mod", "@gift", None, &args).as_deref(), Some("Spende: $5"));
+
+        // Unfit text is not served to either: the next locale's stands in.
+        assert_eq!(localisation.require("a.mod", "plain", None, &[]).len(), 2);
+        assert_eq!(localisation.resolve_with_arguments("a.mod", "@plain", None, &args).as_deref(), Some("Gift: $5"));
+    }
+
+    #[test]
+    fn test_gender_is_that_of_the_locale_shown() {
+        let files = [
+            ("locales/de-DE/a.ftl", "panda = Panda\n    .gender = masculine\nwolf = Wolf"),
+            ("locales/en-US/a.ftl", "wolf = Wolf\n    .gender = neuter\nyak = Yak\n    .gender = neuter"),
+        ];
+        let (localisation, _) = localisation("de-DE", None, &files);
+        assert_eq!(localisation.gender("a.mod", "@panda").as_deref(), Some("masculine"));
+        assert_eq!(localisation.gender("a.mod", "@wolf"), None);
+        assert_eq!(localisation.gender("other", "@a.mod:yak").as_deref(), Some("neuter"));
+        assert_eq!(localisation.gender("a.mod", "Panda"), None);
     }
 
     #[test]

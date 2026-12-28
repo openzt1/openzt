@@ -356,6 +356,11 @@ pub fn get_string_from_memory_with_size(address: u32, size: u32) -> String {
 }
 
 pub fn get_string_from_memory_bounded(start: u32, end: u32, buffer_end: u32) -> String {
+    crate::encoding_utils::decode_game_text(&get_bytes_from_memory_bounded(start, end, buffer_end))
+}
+
+/// The bytes of a game string up to its NUL or either end.
+fn get_bytes_from_memory_bounded(start: u32, end: u32, buffer_end: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut char_address = start;
     while char_address < end && char_address < buffer_end {
@@ -366,7 +371,7 @@ pub fn get_string_from_memory_bounded(start: u32, end: u32, buffer_end: u32) -> 
         bytes.push(byte);
         char_address += 1;
     }
-    crate::encoding_utils::decode_game_text(&bytes)
+    bytes
 }
 
 pub fn get_string_from_memory(address: impl MemAddr) -> String {
@@ -445,6 +450,11 @@ impl ZTBufferString {
     /// reconstruct/free the underlying buffer themselves.
     pub fn raw_parts(&self) -> (u32, u32, u32) {
         (self.start_ptr, self.end_ptr, self.buffer_end_ptr)
+    }
+
+    /// The string as the game holds it, not decoded.
+    pub fn bytes(&self) -> Vec<u8> {
+        get_bytes_from_memory_bounded(self.start_ptr, self.end_ptr, self.buffer_end_ptr)
     }
 }
 

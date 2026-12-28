@@ -66,6 +66,36 @@ pub(crate) fn arguments(format: &str) -> Result<Vec<Argument>, String> {
     Ok(found)
 }
 
+/// `format` in the game's bytes with each `%s` replaced by the next of `values` and each `%%` by `%`, as `sprintf` fills
+/// it. Anything else, `%s` beyond the values included, stays. Without values the game doesn't format the string, so it
+/// is returned as it is.
+pub(crate) fn fill(format: &[u8], values: &[&[u8]]) -> Vec<u8> {
+    if values.is_empty() {
+        return format.to_vec();
+    }
+    let mut values = values.iter();
+    let mut filled = Vec::with_capacity(format.len());
+    let mut rest = format;
+    while let Some((&byte, after)) = rest.split_first() {
+        rest = after;
+        if byte == b'%' {
+            match after.first() {
+                Some(b'%') => rest = &after[1..],
+                Some(b's') => {
+                    if let Some(value) = values.next() {
+                        filled.extend_from_slice(value);
+                        rest = &after[1..];
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+        }
+        filled.push(byte);
+    }
+    filled
+}
+
 /// Whether `BFApp::buildString` formats `format` with exactly one string. It is not `printf`: `%s` takes the next
 /// argument and `%1s` the first, any other digit reads an argument that wasn't passed, `%%` is a percent sign, and a
 /// `%` at the end runs past the string.
@@ -107,6 +137,25 @@ mod tests {
         assert_eq!(arguments("%ls %S %hs"), Ok(vec![WideString, WideString, String]));
         assert_eq!(arguments("%%s"), Ok(vec![]));
         assert_eq!(arguments("é%sé"), Ok(vec![String]));
+    }
+
+    #[test]
+    fn test_fill() {
+        let filled = |format: &str, values: &[&str]| {
+            let values: Vec<&[u8]> = values.iter().map(|value| value.as_bytes()).collect();
+            std::string::String::from_utf8(fill(format.as_bytes(), &values)).unwrap()
+        };
+        assert_eq!(filled("Caught a %s!", &["Zebra"]), "Caught a Zebra!");
+        assert_eq!(filled("%s can't reach %s", &["Ann", "Bo"]), "Ann can't reach Bo");
+        assert_eq!(filled("%s and %s", &["X"]), "X and %s");
+        assert_eq!(filled("100%% %s", &["sure"]), "100% sure");
+        assert_eq!(filled("%%s %s", &["a"]), "%s a");
+        assert_eq!(filled("%s", &["%s"]), "%s");
+        assert_eq!(filled("%d %s %", &["a"]), "%d a %");
+        assert_eq!(filled("no specifier", &["a"]), "no specifier");
+        assert_eq!(filled("100%% %s", &[]), "100%% %s");
+        // Bytes that aren't UTF-8 pass through.
+        assert_eq!(fill(b"caf\xe9 %s", &[b"\xfc"]), b"caf\xe9 \xfc");
     }
 
     #[test]

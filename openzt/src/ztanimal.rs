@@ -87,6 +87,7 @@ use crate::{
     util::{ftol_low32, get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     zthabitat::{neighbour_store::{self, NeighbourSet}, next_game_random, write_exact_u32_vector, ZTHabitat, ZTTankExhibit},
     pool_vec::PoolVec,
+    localisation::{self, game::Arg},
     vanilla_string::{self, VanillaString},
     ztunit::ZTUnit,
     ztkeeper::{read_field, call_slot_0, call_slot_1, call_slot_2, call_slot_2_returning, call_slot_3, unit_offsets, write_field},
@@ -4583,17 +4584,17 @@ impl ZTAnimal {
             return;
         }
         if unit_type != 0 && Self::type_is_cast(unit_type, faces_prey::STAFF_TAG) {
-            let text = VanillaString::rvo_target();
-            let build: unsafe extern "cdecl" fn(*const u32, *const u32, u32, u32, u32) -> *const u32 = unsafe { transmute(goal_flow::BUILD_STRING) };
-            unsafe {
-                build(
-                    crate::leaf_queries::app() as *const u32,
-                    text.as_ptr(),
-                    alerts::STAFF_CONSUMED_MESSAGE,
-                    get_from_memory::<u32>(unit + alerts::NAME_WORD),
-                    self.read(alerts::NAME_WORD),
-                )
-            };
+            let (staff, animal) = (get_from_memory::<u32>(unit + alerts::NAME_WORD), self.read::<u32>(alerts::NAME_WORD));
+            let text = localisation::game::message_or(
+                alerts::STAFF_CONSUMED_MESSAGE,
+                || vec![Arg::Text("staff", vanilla_string::c_string_bytes(staff)), Arg::Text("animal", vanilla_string::c_string_bytes(animal))],
+                || {
+                    let text = VanillaString::rvo_target();
+                    let build: unsafe extern "cdecl" fn(*const u32, *const u32, u32, u32, u32) -> *const u32 = unsafe { transmute(goal_flow::BUILD_STRING) };
+                    unsafe { build(crate::leaf_queries::app() as *const u32, text.as_ptr(), alerts::STAFF_CONSUMED_MESSAGE, staff, animal) };
+                    text
+                },
+            );
             let bfuimgr = base() + alerts::BFUIMGR_RVA;
             unsafe {
                 BFUIMGR_DISPLAY_MESSAGE_1.hooked()(bfuimgr as *const u32, text.as_ptr() as *const i32, alerts::MESSAGE_PRIORITY, std::ptr::null(), self.0 as *const u32, true, false)
@@ -6795,17 +6796,18 @@ impl ZTAnimal {
             return;
         }
         unsafe { ZTHABITAT_SET_DIRTY_CHARACTERISTICS.hooked()(tile_habitat as *const u32) };
-        let text = VanillaString::rvo_target();
-        let build: unsafe extern "cdecl" fn(*const u32, *const u32, u32, u32, u32) -> *const u32 = unsafe { transmute(goal_flow::BUILD_STRING) };
-        unsafe {
-            build(
-                crate::leaf_queries::app() as *const u32,
-                text.as_ptr(),
-                goal_flow::LEFT_HABITAT_MESSAGE,
-                self.read(goal_flow::ANIMAL_NAME_WORD),
-                get_from_memory::<u32>(tile_habitat + goal_flow::HABITAT_NAME_WORD),
-            )
-        };
+        let animal: u32 = self.read(goal_flow::ANIMAL_NAME_WORD);
+        let habitat = get_from_memory::<u32>(tile_habitat + goal_flow::HABITAT_NAME_WORD);
+        let text = localisation::game::message_or(
+            goal_flow::LEFT_HABITAT_MESSAGE,
+            || vec![Arg::Text("animal", vanilla_string::c_string_bytes(animal)), Arg::Text("habitat", vanilla_string::c_string_bytes(habitat))],
+            || {
+                let text = VanillaString::rvo_target();
+                let build: unsafe extern "cdecl" fn(*const u32, *const u32, u32, u32, u32) -> *const u32 = unsafe { transmute(goal_flow::BUILD_STRING) };
+                unsafe { build(crate::leaf_queries::app() as *const u32, text.as_ptr(), goal_flow::LEFT_HABITAT_MESSAGE, animal, habitat) };
+                text
+            },
+        );
         let bfuimgr = base() + goal_flow::BFUIMGR_RVA;
         unsafe {
             BFUIMGR_DISPLAY_MESSAGE_1.hooked()(bfuimgr as *const u32, text.as_ptr() as *const i32, goal_flow::MESSAGE_PRIORITY, std::ptr::null(), self.0 as *const u32, true, false)

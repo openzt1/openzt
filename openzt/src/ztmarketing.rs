@@ -15,7 +15,9 @@ use tracing::error;
 
 use crate::{
     bfconfigfile::BFConfigFile,
+    encoding_utils::decode_game_text,
     globals::get_module_base,
+    localisation::{self, game::Arg},
     string_registry::load_string_by_id,
     util::{get_from_memory, ref_from_memory},
     write_live,
@@ -104,10 +106,12 @@ impl ZTMarketing {
             return String::new();
         }
         let level = self.funding_level(index);
-        let money_text = get_money_text(level.cost() as i32);
-        match level.name() {
-            Some(template) => template.replacen("%s", &money_text, 1),
-            None => money_text,
+        let money = level.cost() as i32;
+        let text = localisation::game::text(level.name_id() as u32, || vec![Arg::Text("money", crate::bfinternat::money_text(money, false).bytes())]);
+        if text.is_empty() {
+            get_money_text(money)
+        } else {
+            decode_game_text(&text)
         }
     }
 

@@ -601,17 +601,26 @@ fn require_food_name_format(mod_id: &str, config: &str) {
     }
 }
 
+/// What an ID is served from: its declared text, the mod whose messages it may refer to and the variant read.
+fn served(id: u32) -> Option<(String, Option<String>, Option<&'static str>)> {
+    let allocations = ALLOCATIONS.lock().unwrap();
+    let served = allocations.lookup(id)?;
+    Some((served.text.to_string(), served.owner.map(str::to_string), served.variant))
+}
+
 /// The string for `id`, with a reference to a mod's message resolved in the game's language.
 pub(crate) fn lookup(id: u32) -> Option<String> {
-    let (text, owner, variant) = {
-        let allocations = ALLOCATIONS.lock().unwrap();
-        let served = allocations.lookup(id)?;
-        (served.text.to_string(), served.owner.map(str::to_string), served.variant)
-    };
+    let (text, owner, variant) = served(id)?;
     Some(match owner {
         Some(mod_id) if text.starts_with('@') => localisation::game::resolve(&mod_id, &text, variant),
         _ => text,
     })
+}
+
+/// The mod, reference and variant of an ID that stands for a Fluent message.
+pub(crate) fn message_of(id: u32) -> Option<(String, String, Option<&'static str>)> {
+    let (text, owner, variant) = served(id)?;
+    owner.filter(|_| text.starts_with('@')).map(|mod_id| (mod_id, text, variant))
 }
 
 /// Every allocated key and its ID, in key order.

@@ -13,6 +13,12 @@ panda = "@red-panda"
 tooltip = "@red-panda.help"
 missing = "@no-such-message"
 greeting = "@greeting"
+species = "@snow-leopard"
+donation = "@donation"
+blocked = "@blocked"
+pair = "@pair"
+fence = "@fence"
+percent = "@percent"
 
 [strings.sign]
 value = "@red-panda"

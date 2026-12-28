@@ -100,6 +100,13 @@ pub(crate) fn load_string_by_id(string_id: u32) -> Option<String> {
     own_string(string_id).or_else(|| load_string_from_game(string_id))
 }
 
+/// What `BFApp::loadString` writes for `string_id`, in the game's encoding; empty when there is no such string.
+pub(crate) fn load_game_bytes(string_id: u32) -> Vec<u8> {
+    let mut buffer = [0u8; LOAD_STRING_BUFFER_SIZE];
+    unsafe { LOAD_STRING.hooked()(GLOBAL_BFAPP as *const u32, string_id as *const u32, buffer.as_mut_ptr() as *const u8) };
+    buffer.iter().copied().take_while(|&byte| byte != 0).collect()
+}
+
 /// The string OpenZT answers `string_id` with itself. The language DLLs hold placeholders at some user-type IDs,
 /// where the game reads the user type's own name instead.
 fn own_string(string_id: u32) -> Option<String> {

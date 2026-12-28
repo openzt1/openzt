@@ -36,7 +36,9 @@ use crate::{
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, read_field, write_field},
     ztmegatilemgr::entity_type_matches,
     ztbuilding::building_offsets,
-    ztstaff::{construct_text, formatted_game_string, game_string, staff_offsets, world_animal, ZTStaff, ENTITY_NAME_OFFSET},
+    ztstaff::{construct_text, game_string, staff_offsets, world_animal, ZTStaff, ENTITY_NAME_OFFSET},
+    localisation::{self, game::Arg},
+    vanilla_string::c_string_bytes,
     ztunit::{unit_offsets, ZTUnit},
 };
 
@@ -641,7 +643,7 @@ impl ZTHelicopter {
     pub fn get_goal_text(self, out: u32) -> u32 {
         let text = match self.read::<u32>(unit_offsets::GOAL_ID) {
             0x6f => match world_animal(self.read(staff_offsets::ESCAPED_ANIMAL)) {
-                Some(animal) => formatted_game_string(0x2844, get_from_memory(animal + ENTITY_NAME_OFFSET)),
+                Some(animal) => localisation::game::text(0x2844, || vec![Arg::Text("name", c_string_bytes(get_from_memory(animal + ENTITY_NAME_OFFSET)))]),
                 None => Vec::new(),
             },
             GOAL_IN_BUILDING => game_string(0x284c),

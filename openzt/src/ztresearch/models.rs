@@ -14,6 +14,7 @@ use super::mgr::ztresearchmgr::{global_always_check_expansion, global_ztgamemgr_
 use crate::{
     bfconfigfile::BFConfigFile,
     globals::get_module_base,
+    localisation::{self, game::Arg},
     string_registry::load_string_by_id,
     type_setters,
     util::{get_from_memory, ref_from_memory, ZTArray, ZTBufferString, ZTString},
@@ -1102,10 +1103,11 @@ impl ZTResearchBranch {
         // as `-$983`, not `-$984`) - a plain `as i32` cast already truncates toward zero in Rust, so no
         // `.round()` is needed (or correct) here.
         let money_value = (level.cost() * MONTHLY_TO_DAILY_COST_SCALE) as i32;
-        let money_text = get_money_text(money_value);
-        match level.name() {
-            Some(template) => template.replacen("%s", &money_text, 1),
-            None => money_text,
+        let text = localisation::game::text(level.name_id as u32, || vec![Arg::Text("money", crate::bfinternat::money_text(money_value, false).bytes())]);
+        if text.is_empty() {
+            get_money_text(money_value)
+        } else {
+            crate::encoding_utils::decode_game_text(&text)
         }
     }
 }

@@ -26,6 +26,7 @@ use crate::{
     bfentity::{APP, APP_GUARD, APP_GUARD_INIT, ENTITY_TYPE},
     globals::get_module_base,
     gxmixer,
+    localisation::{self, game::Arg},
     util::{get_from_memory, save_to_memory, virtual_method},
     vanilla_string::VanillaString,
     ztbuilding::{rubble::build_string, tick::with_link_entry},
@@ -108,8 +109,16 @@ pub(crate) unsafe fn create_name(this: u32) {
         }
         let mut buffer = [0u8; NAME_BUFFER_SIZE];
         LOAD_STRING.hooked()(APP as *const u32, (STRING_FULLNESS_BASE + fullness) as *const u32, buffer.as_mut_ptr());
-        let name = VanillaString::rvo_target();
-        build_string(crate::leaf_queries::app() as *const u32, name.as_ptr(), id, buffer.as_ptr() as u32);
+        let fullness_text = || buffer.iter().copied().take_while(|&byte| byte != 0).collect();
+        let name = localisation::game::message_or(
+            id,
+            || vec![Arg::Text("fullness", fullness_text())],
+            || {
+                let name = VanillaString::rvo_target();
+                build_string(crate::leaf_queries::app() as *const u32, name.as_ptr(), id, buffer.as_ptr() as u32);
+                name
+            },
+        );
         let set_name: unsafe extern "thiscall" fn(u32, *const u32) = virtual_method(this, VTABLE_SET_NAME);
         set_name(this, name.as_ptr());
     }

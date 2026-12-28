@@ -5,9 +5,9 @@ use openzt_detour::generated::standalone::{DEALLOCATE, WRITE_BYTES_TO_FILE};
 
 use crate::{
     globals::{get_module_base, globals},
+    localisation::{self, game::Arg},
     save_trailer,
-    string_registry::load_string_by_id,
-    util::{get_from_memory, ref_from_memory, ZTString},
+    util::{get_from_memory, ref_from_memory},
     zthabitatmgr::ZTHabitat,
     ztworldmgr::BFEntity,
 };
@@ -201,32 +201,16 @@ impl ZTThought {
         ok
     }
 
-    /// Loads the thought's own template string, then applies at most one `%s` substitution.
-    pub fn get_string(&self) -> String {
-        let template = load_string_by_id(self.string_id);
-        let substitution: Option<String> = if self.object_ptr != 0 {
-            Some(unsafe { ref_from_memory::<BFEntity>(self.object_ptr) }.name().copy_to_string())
+    /// The thought's template string with the name of its object, else of its habitat, in the game's bytes.
+    pub fn get_string(&self) -> Vec<u8> {
+        let name = if self.object_ptr != 0 {
+            Some(unsafe { ref_from_memory::<BFEntity>(self.object_ptr) }.name().bytes())
         } else if self.habitat_ptr != 0 {
-            Some(unsafe { ref_from_memory::<ZTHabitat>(self.habitat_ptr) }.exhibit_name().copy_to_string())
+            Some(unsafe { ref_from_memory::<ZTHabitat>(self.habitat_ptr) }.exhibit_name().bytes())
         } else {
             None
         };
-        substitute_thought_string(template, substitution.as_deref())
-    }
-}
-
-/// Pure substitution logic `ZTThought::get_string` delegates to, isolated for testing without touching
-/// real memory. A missing template returns an empty string; an empty template is returned as-is.
-pub fn substitute_thought_string(template: Option<String>, substitution: Option<&str>) -> String {
-    let Some(template) = template else {
-        return String::new();
-    };
-    if template.is_empty() {
-        return template;
-    }
-    match substitution {
-        Some(name) => template.replacen("%s", name, 1),
-        None => template,
+        localisation::game::text(self.string_id, || name.map(|name| Arg::Text("name", name)).into_iter().collect())
     }
 }
 

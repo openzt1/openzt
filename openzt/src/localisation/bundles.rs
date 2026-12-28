@@ -16,7 +16,9 @@ pub(super) struct ModBundles {
     /// The locales to try, in order.
     chain: Vec<LanguageIdentifier>,
     /// `message[.attribute]` entries a locale must not serve.
-    rejected: HashMap<LanguageIdentifier, HashSet<String>>,
+    unfit: HashMap<LanguageIdentifier, HashSet<String>>,
+    /// Entries a locale serves only to a caller that passes arguments.
+    needs_arguments: HashMap<LanguageIdentifier, HashSet<String>>,
 }
 
 fn entry_name(message: &str, attribute: Option<&str>) -> String {
@@ -99,13 +101,18 @@ impl ModBundles {
             bundles.insert(locale, bundle);
         }
 
-        (Self { bundles, chain, rejected: HashMap::new() }, warnings)
+        (Self { bundles, chain, unfit: HashMap::new(), needs_arguments: HashMap::new() }, warnings)
     }
 
     fn format_in(&self, locale: &LanguageIdentifier, message: &str, attribute: Option<&str>, args: Option<&FluentArgs>) -> Option<(String, Vec<FluentError>)> {
-        if self.rejected.get(locale).is_some_and(|rejected| rejected.contains(&entry_name(message, attribute))) {
+        let listed = |entries: &HashMap<LanguageIdentifier, HashSet<String>>| entries.get(locale).is_some_and(|entries| entries.contains(&entry_name(message, attribute)));
+        if listed(&self.unfit) || (args.is_none() && listed(&self.needs_arguments)) {
             return None;
         }
+        self.format_entry(locale, message, attribute, args)
+    }
+
+    fn format_entry(&self, locale: &LanguageIdentifier, message: &str, attribute: Option<&str>, args: Option<&FluentArgs>) -> Option<(String, Vec<FluentError>)> {
         let bundle = self.bundles.get(locale)?;
         let message = bundle.get_message(message)?;
         let pattern = match attribute {
@@ -139,16 +146,48 @@ impl ModBundles {
         })
     }
 
-    /// Stops each locale where the message needs arguments, or where `problem` finds its text unfit, from serving it.
+    /// The message formatted with `args`, from the first locale where it asks for arguments and gets all it asks for.
+    /// `None` if a locale needing none comes first: the game's loader serves that one. With a `variant`, a locale's
+    /// attribute of that name stands in for the value, as in [`Self::format_variant`].
+    pub(super) fn format_with_arguments(&self, message: &str, attribute: Option<&str>, variant: Option<&str>, args: &FluentArgs) -> Option<String> {
+        for locale in &self.chain {
+            let attribute = variant.filter(|&variant| self.format_entry(locale, message, Some(variant), None).is_some()).or(attribute);
+            let unfit = self.unfit.get(locale).is_some_and(|unfit| unfit.contains(&entry_name(message, attribute)));
+            let Some((_, errors)) = self.format_entry(locale, message, attribute, None).filter(|_| !unfit) else { continue };
+            if errors.is_empty() {
+                return None;
+            }
+            let (text, errors) = self.format_entry(locale, message, attribute, Some(args))?;
+            if errors.is_empty() {
+                return Some(text);
+            }
+            warn!("Formatting `{}` for {locale} with arguments: {errors:?}", entry_name(message, attribute));
+        }
+        None
+    }
+
+    /// The `.gender` of the message in the locale whose text [`Self::format`] serves.
+    pub(super) fn gender(&self, message: &str, attribute: Option<&str>) -> Option<String> {
+        let locale = self.chain.iter().find(|locale| self.format_in(locale, message, attribute, None).is_some())?;
+        self.format_in(locale, message, Some("gender"), None).map(|(gender, _)| gender)
+    }
+
+    /// Stops each locale where `problem` finds the text unfit from serving it, and each where it needs arguments from
+    /// serving it to the game's own loader.
     pub(super) fn require(&mut self, message: &str, attribute: Option<&str>, problem: impl Fn(&str) -> Option<String>) -> Vec<String> {
         let name = entry_name(message, attribute);
         let mut warnings = Vec::new();
         for locale in self.chain.clone() {
             let Some((text, errors)) = self.format_in(&locale, message, attribute, None) else { continue };
-            let problem = if errors.is_empty() { problem(&text) } else { Some(format!("the game reads it without arguments, but {errors:?}")) };
-            let Some(problem) = problem else { continue };
-            warnings.push(format!("`{name}` for {locale} is not used: {problem}"));
-            self.rejected.entry(locale).or_default().insert(name.clone());
+            let (entries, problem) = if !errors.is_empty() {
+                (&mut self.needs_arguments, format!("the game reads it without arguments, but {errors:?}"))
+            } else if let Some(problem) = problem(&text) {
+                (&mut self.unfit, problem)
+            } else {
+                continue;
+            };
+            warnings.push(format!("`{name}` for {locale} is not used where the game reads it: {problem}"));
+            entries.entry(locale).or_default().insert(name.clone());
         }
         warnings
     }

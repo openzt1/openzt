@@ -16,7 +16,11 @@ use std::mem::transmute;
 use tracing::error;
 
 use super::{base, unit_offsets, ZTUnit, APP_RVA};
-use crate::{util::get_from_memory, vanilla_string::VanillaString};
+use crate::{
+    localisation::{self, game::Arg},
+    util::get_from_memory,
+    vanilla_string::VanillaString,
+};
 
 /// `GLOBAL_BFUIMgr` (the object itself), as an RVA.
 const BFUIMGR_RVA: u32 = 0x0023_8de0;
@@ -48,6 +52,10 @@ fn read_string(begin_address: u32) -> Vec<u8> {
 
 /// The text of message `id` formatted with `name` (the by-value string argument `FormatLogMessage` reads).
 fn format_message(id: u32, name: &VanillaString) -> VanillaString {
+    localisation::game::message_or(id & 0xffff, || vec![Arg::Text("name", name.bytes())], || sprintf_message(id, name))
+}
+
+fn sprintf_message(id: u32, name: &VanillaString) -> VanillaString {
     let mut format = [0u8; TEXT_BUFFER_BYTES + 8];
     unsafe { LOAD_STRING.hooked()((base() + APP_RVA) as *const u32, (id & 0xffff) as *const u32, format.as_mut_ptr()) };
     let mut text = [0u8; TEXT_BUFFER_BYTES + 8];

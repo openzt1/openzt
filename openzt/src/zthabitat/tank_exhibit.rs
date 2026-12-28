@@ -38,8 +38,8 @@ use super::support::{get_neighbour_raw, RVA_CREATE_DOUBLE_FENCE_UNDO_LABEL, writ
 use crate::vanilla_rbtree::rb_set_insert;
 use crate::vanilla_string;
 use crate::bfconfigfile::ini_compat;
-use crate::string_registry::load_string_by_id;
-use crate::util::ZTString;
+use crate::localisation::{self, game::Arg};
+use crate::string_registry::load_game_bytes;
 use crate::ztmegatilemgr::entity_type_matches;
 use crate::globals::{get_module_base, globals};
 use crate::util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, LiveMemory};
@@ -503,8 +503,7 @@ const TILE_FLAG_TANK_HEIGHT_CHANGED: u8 = 0x2;
 /// Shows `text` through `BFUIMgr::displayMessage` (the `std::string` overload) at `priority`, attached to
 /// `entity_ptr` (`0` for none). The message vector is built on vanilla's allocator, as the overload's
 /// callers do, and freed after the call.
-fn display_message_text(text: &str, priority: i32, entity_ptr: u32) {
-    let bytes = text.as_bytes();
+fn display_message_text(bytes: &[u8], priority: i32, entity_ptr: u32) {
     let mut message = [0u32; 3];
     vanilla_string::construct_buffer(message.as_mut_ptr() as u32, bytes.len() as u32 + 1);
     let begin = message[0];
@@ -1182,9 +1181,9 @@ impl ZTTankExhibit {
             }
         } else if self.is_extremely_murky_water() {
             self.habitat.recreate_oas();
-            let name = self.habitat.exhibit_name.copy_to_string();
-            let message = load_string_by_id(WATER_MURKY_MESSAGE_ID).unwrap_or_default();
-            display_message_text(&Self::substitute_name(&message, &name), 0, 0);
+            let name = self.habitat.exhibit_name.bytes();
+            let message = localisation::game::text(WATER_MURKY_MESSAGE_ID, || vec![Arg::Text("habitat", name)]);
+            display_message_text(&message, 0, 0);
         }
     }
 
@@ -1192,10 +1191,6 @@ impl ZTTankExhibit {
     fn clamp_water_purity(value: i32, max_purity: i32) -> i32 {
         let value = if max_purity < value { max_purity } else { value };
         if value < 0 { 0 } else { value }
-    }
-
-    fn substitute_name(template: &str, name: &str) -> String {
-        template.replace("%s", name)
     }
 
     /// Ports `ZTTankExhibit::setSalinity` (`0x0060644b`): switches the tank to water type `water_type`,
@@ -1759,9 +1754,9 @@ impl ZTTankExhibit {
             let vtable: u32 = get_from_memory(entity_type);
             let get_name_id: extern "thiscall" fn(u32) -> u32 =
                 unsafe { function_at(get_from_memory::<u32>(vtable + ENTITY_TYPE_NAME_ID_VTABLE_OFFSET)) };
-            let type_name = load_string_by_id(get_name_id(entity_type)).unwrap_or_default();
-            let message = load_string_by_id(FILL_BLOCKED_MESSAGE_ID).unwrap_or_default();
-            display_message_text(&Self::substitute_name(&message, &type_name), 5, blocker);
+            let name_id = get_name_id(entity_type);
+            let message = localisation::game::text(FILL_BLOCKED_MESSAGE_ID, || vec![Arg::Species { name: load_game_bytes(name_id), name_id }]);
+            display_message_text(&message, 5, blocker);
         }
     }
 
@@ -3082,12 +3077,6 @@ mod tests {
         assert_eq!(ZTTankExhibit::clamp_water_purity(40, 100), 40);
         // The floor is applied last, so a negative maximum still yields zero.
         assert_eq!(ZTTankExhibit::clamp_water_purity(5, -9), 0);
-    }
-
-    #[test]
-    fn message_template_substitutes_the_name() {
-        assert_eq!(ZTTankExhibit::substitute_name("The water in %s is murky.", "Tank 1"), "The water in Tank 1 is murky.");
-        assert_eq!(ZTTankExhibit::substitute_name("no placeholder", "x"), "no placeholder");
     }
 
     #[test]

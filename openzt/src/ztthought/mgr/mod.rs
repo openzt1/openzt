@@ -89,7 +89,6 @@ mod thought_ui_detours {
 
     use super::*;
     use crate::{
-        encoding_utils::encode_to_ansi,
         util::{save_to_memory, ZTBufferString},
     };
 
@@ -131,8 +130,8 @@ mod thought_ui_detours {
     /// into its own permanently-owned storage before returning), this just uses a plain Rust `Vec` for
     /// the temporary buffer and lets it drop normally.
     #[allow(clippy::manual_dangling_ptr)] // literal sentinel value `1`, not a real pointer - `ptr::dangling` would substitute a different bit pattern (alignment-sized, not `1`)
-    fn add_thought_to_list_box(list_box: *const u32, text: &str) {
-        let mut encoded = encode_to_ansi(text);
+    fn add_thought_to_list_box(list_box: *const u32, text: &[u8]) {
+        let mut encoded = text.to_vec();
         let len = encoded.len() as u32;
         encoded.push(0);
         let start = encoded.as_ptr() as u32;
@@ -555,7 +554,7 @@ pub mod live_support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::thought::{substitute_thought_string, ZTThought};
+    use super::super::thought::ZTThought;
 
     fn thought_fixture(string_id: u32, thinker_id: u32) -> ZTThought {
         ZTThought {
@@ -705,31 +704,6 @@ mod tests {
         let mut mgr = build_test_mgr(1000);
         mgr.insert_front(thought_fixture_with_ptrs(1, 10, 0, 0));
         assert!(mgr.get_thoughts_by_thinker(10, 0).is_empty());
-    }
-
-    #[test]
-    fn substitution_uses_provided_name_when_present() {
-        assert_eq!(substitute_thought_string(Some("Caught a %s!".to_string()), Some("Zebra")), "Caught a Zebra!");
-    }
-
-    #[test]
-    fn substitution_falls_back_to_template_when_none_available() {
-        assert_eq!(substitute_thought_string(Some("Bored".to_string()), None), "Bored");
-    }
-
-    #[test]
-    fn substitution_missing_template_returns_empty_string() {
-        assert_eq!(substitute_thought_string(None, Some("Zebra")), "");
-    }
-
-    #[test]
-    fn substitution_empty_template_returned_as_is() {
-        assert_eq!(substitute_thought_string(Some(String::new()), Some("Zebra")), "");
-    }
-
-    #[test]
-    fn substitution_only_replaces_first_occurrence() {
-        assert_eq!(substitute_thought_string(Some("%s and %s".to_string()), Some("X")), "X and %s");
     }
 
     #[test]

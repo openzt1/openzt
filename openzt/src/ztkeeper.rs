@@ -36,7 +36,9 @@ use crate::{
     globals::{get_module_base, globals},
     util::{get_from_memory, ref_from_memory, save_to_memory},
     zthabitat::{next_game_random, ZTHabitat, MAX_PATH_COST_RVA},
-    ztstaff::{construct_text, formatted_game_string, game_string, world_animal, ZTStaff, ENTITY_NAME_OFFSET},
+    ztstaff::{construct_text, game_string, world_animal, ZTStaff, ENTITY_NAME_OFFSET},
+    localisation::{self, game::Arg},
+    vanilla_string::c_string_bytes,
     ztmegatilemgr::{entity_type_matches, RVA_SCENERY_TYPE_CHECK_ARG},
     vanilla_string::VanillaString,
     ztshow::{abort_show, remove_unit as show_info_remove_unit, script::mgr::{get_item as show_script_get_item, get_script as show_script_get}},
@@ -833,7 +835,7 @@ impl ZTKeeper {
             (_, GOAL_ESCAPED_ANIMAL) => match world_animal(get_from_memory(self.0 + unit_offsets::ESCAPED_ANIMAL)) {
                 Some(animal) => {
                     let format = if state == STATE_ESCAPED_ANIMAL_ALTERNATE { 0x2845 } else { 0x2844 };
-                    formatted_game_string(format, get_from_memory(animal + ENTITY_NAME_OFFSET))
+                    localisation::game::text(format, || vec![Arg::Text("name", c_string_bytes(get_from_memory(animal + ENTITY_NAME_OFFSET)))])
                 }
                 None => Vec::new(),
             },
@@ -845,7 +847,7 @@ impl ZTKeeper {
                 } else if get_from_memory::<u8>(habitat + habitat_offsets::IS_WORLD) != 0 {
                     game_string(0x2842)
                 } else {
-                    formatted_game_string(0x283f, get_from_memory(habitat + habitat_offsets::NAME))
+                    localisation::game::text(0x283f, || vec![Arg::Text("habitat", c_string_bytes(get_from_memory(habitat + habitat_offsets::NAME)))])
                 }
             }
             (_, GOAL_TANK) => game_string(0x2842),
@@ -872,9 +874,8 @@ impl ZTKeeper {
         if species_type == 0 {
             return game_string(0x2855);
         }
-        let mut name = game_string(call_slot_0(species_type, slots::TYPE_GET_ID));
-        name.push(0);
-        formatted_game_string(0x2856, name.as_ptr() as u32)
+        let name_id = call_slot_0(species_type, slots::TYPE_GET_ID);
+        localisation::game::text(0x2856, || vec![Arg::Species { name: game_string(name_id), name_id }])
     }
 
     /// `ZTKeeper::ZTKeeper` (`0x00457b2e`): the `ZTStaff` constructor, a clear `+0x2a8` byte and the keeper vtable.

@@ -38,7 +38,9 @@ use crate::{
     zthabitat::{next_game_random, viewing_area::has_oa, ZTHabitat, MAX_PATH_COST_RVA},
     ztkeeper::{call_slot_0, call_slot_1, call_slot_2, read_field, unit_offsets, write_field},
     ztguest::guest_offsets,
-    ztstaff::{construct_text, formatted_game_string, game_string, ZTStaff},
+    ztstaff::{construct_text, game_string, ZTStaff},
+    localisation::{self, game::Arg},
+    vanilla_string::c_string_bytes,
     ztmegatilemgr::entity_type_matches,
     vanilla_list,
 };
@@ -659,7 +661,7 @@ impl ZTGuide {
             if habitat == 0 || get_from_memory::<u8>(habitat + HABITAT_IS_WORLD_OFFSET) != 0 {
                 Vec::new()
             } else {
-                formatted_game_string(goal_strings::GUIDING_AT, get_from_memory(habitat + HABITAT_NAME_OFFSET))
+                localisation::game::text(goal_strings::GUIDING_AT, || vec![Arg::Text("habitat", c_string_bytes(get_from_memory(habitat + HABITAT_NAME_OFFSET)))])
             }
         } else if self.is_speaking() {
             game_string(goal_strings::SPEAKING)

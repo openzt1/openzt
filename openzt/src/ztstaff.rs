@@ -20,13 +20,12 @@ use crate::util::virtual_method;
 use crate::{
     bfentity::draw::game_sprintf,
     bfunit::draw::{draw_line, AI_MGR_RVA, LINE_HEIGHT_RVA, TEXT_BUFFER_RVA},
-    leaf_queries, vanilla_string,
+    vanilla_string,
     ztanimal::virtuals::AI_SHOW_STATS,
 };
 
 use glam::i32::IVec3;
 use openzt_detour::generated::{
-    bfapp::LOAD_STRING,
     ztui_multistaff::REMOVE_ENTITY as MULTISTAFF_REMOVE_ENTITY,
     bfentity::GET_TILE as BFENTITY_GET_TILE,
     
@@ -154,29 +153,7 @@ const TANK_WALL_FLAG_OFFSET: u32 = 0x464;
 const SCREEN_POSITION_OFFSET: u32 = 0xb4;
 /// `"Status Variables: NA"`.
 const NO_STATS_FORMAT_RVA: u32 = 0x0025_1fec;
-/// Room for a game string and for a formatted one; vanilla's stack buffers hold 512 bytes.
-const GAME_STRING_CAPACITY: usize = 2048;
-
-/// The bytes of `buffer` up to its NUL.
-fn text_of(buffer: &[u8]) -> Vec<u8> {
-    buffer.iter().copied().take_while(|&byte| byte != 0).collect()
-}
-
-/// The game string `id` from `BFApp::loadString`, empty when there is none.
-pub(crate) fn game_string(id: u32) -> Vec<u8> {
-    let mut buffer = [0u8; GAME_STRING_CAPACITY];
-    unsafe { LOAD_STRING.hooked()(leaf_queries::app() as *const u32, id as *const u32, buffer.as_mut_ptr()) };
-    text_of(&buffer)
-}
-
-/// The game string `format_id` as a `sprintf` format over the C string at `argument`.
-pub(crate) fn formatted_game_string(format_id: u32, argument: u32) -> Vec<u8> {
-    let mut format = game_string(format_id);
-    format.push(0);
-    let mut buffer = [0u8; GAME_STRING_CAPACITY];
-    unsafe { game_sprintf()(buffer.as_mut_ptr() as u32, format.as_ptr() as u32, argument) };
-    text_of(&buffer)
-}
+pub(crate) use crate::string_registry::load_game_bytes as game_string;
 
 /// `BFEntity`'s name characters.
 pub(crate) const ENTITY_NAME_OFFSET: u32 = 0x108;

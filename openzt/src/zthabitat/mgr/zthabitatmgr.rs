@@ -31,8 +31,8 @@ use crate::{
     ztvisibility::test_los,
     bfunit::BFUnit,
     globals::{get_module_base, globals},
-    string_registry::load_string_by_id,
-    util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, ZTArray, ZTString},
+    localisation::{self, game::Arg},
+    util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory, ZTArray},
     ztbuilding::ZTBuilding,
     ztmapview::BFTile,
     ztmegatilemgr::{entity_type_matches, RVA_SCENERY_TYPE_CHECK_ARG},
@@ -1744,13 +1744,11 @@ impl ZTHabitatMgr {
     pub fn format_habitat_message(out_vec: *mut u32, string_id: u32, habitat_ptr: u32) -> *mut u32 {
         let habitat_name = if habitat_ptr != 0 {
             let habitat = unsafe { ref_from_memory::<ZTHabitat>(habitat_ptr) };
-            habitat.exhibit_name.copy_to_string()
+            habitat.exhibit_name.bytes()
         } else {
-            String::new()
+            Vec::new()
         };
-        let template = load_string_by_id(string_id & 0xffff).unwrap_or_default();
-        let formatted = template.replace("%s", &habitat_name);
-        let bytes = formatted.as_bytes();
+        let bytes = localisation::game::text(string_id & 0xffff, || vec![Arg::Text("habitat", habitat_name)]);
         let total_len = (bytes.len() + 1) as u32;
         unsafe {
             vanilla_string::construct_buffer(out_vec as u32, total_len);

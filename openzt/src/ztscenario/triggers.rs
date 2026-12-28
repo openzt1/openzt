@@ -48,6 +48,7 @@ use crate::{
     pool_vec::PoolVec,
     util::{get_from_memory, low_byte_bool, ref_from_memory, virtual_method},
     vanilla_list,
+    localisation::{self, game::Arg},
     vanilla_string::{object_bytes, VanillaString},
     ztresearch::ZTResearchMgr,
     ztanimaltype,
@@ -418,7 +419,11 @@ pub(crate) unsafe fn trigger03(this: u32, completing: bool) {
     if message_id > 0 {
         let money = VanillaString::rvo_target();
         unsafe { GET_MONEY_TEXT_1.hooked()(money.as_ptr(), amount.to_bits(), 1) };
-        let text = unsafe { build_text(message_id as u32, &[money.words()[0] as i32]) };
+        let text = localisation::game::message_or(
+            message_id as u32,
+            || vec![Arg::Text("money", money.bytes())],
+            || unsafe { build_text(message_id as u32, &[money.words()[0] as i32]) },
+        );
         unsafe { show_message(&text, 4) };
     }
 }

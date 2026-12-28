@@ -40,6 +40,7 @@ use crate::{
     bfuimgr::{deselect_element, disable_element, enable_element, get_element, map_view, selected_entity, set_control_fore_color, set_element_enabled, ui_mgr},
     globals::get_module_base,
     leaf_queries,
+    localisation::{self, game::Arg},
     ui_leaves::{self, ELEMENT_FLAG_GRAYED},
     util::{ftol_low32, get_from_memory, ref_from_memory, save_to_memory, virtual_method},
     vanilla_list, vanilla_string,
@@ -424,6 +425,12 @@ pub(crate) fn format_double_arg(out: u32, string_id: u32, first: u32, second: u3
             intercept(out, string_id, first, second);
             return out;
         }
+    }
+    let args = || vec![Arg::Text("first", vanilla_string::c_string_bytes(first)), Arg::Text("second", vanilla_string::c_string_bytes(second))];
+    if let Some(text) = localisation::game::message(string_id, args) {
+        let begin = text.as_ptr() as u32;
+        vanilla_string::construct_range(out, begin, begin + text.len() as u32);
+        return out;
     }
     let (format, message) = (base() + FORMAT_BUFFER_RVA, base() + MESSAGE_BUFFER_RVA);
     unsafe {

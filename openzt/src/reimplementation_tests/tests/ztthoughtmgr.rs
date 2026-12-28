@@ -14,7 +14,7 @@ use crate::globals::globals;
 use crate::reimplementation_tests::harness::write_success_line;
 use crate::reimplementation_tests::io_redirect;
 use crate::reimplementation_tests::NoopFailurePersistence;
-use crate::util::{get_from_memory, save_to_memory, ZTBufferString, ZTString};
+use crate::util::{get_from_memory, save_to_memory, ZTBufferString};
 use crate::zthabitatmgr::ZTHabitat;
 use crate::ztthoughtmgr::{live_support as thought_live_support, ZTThought, ZTThoughtMgr};
 use crate::ztworldmgr::{BFEntity, ZTAnimal};
@@ -832,7 +832,7 @@ fn get_string_substitution_strategy() -> impl Strategy<Value = GetStringSubstitu
 /// True if `template` is shaped the way every real, decompile-confirmed `ZTThought` message is: either
 /// no `%` conversion at all, or exactly one `%s`. Real vanilla always calls `wsprintfA(dest, template,
 /// name_ptr)` with exactly one argument when a substitution is attempted; this reimplementation's naive
-/// `replacen("%s", name, 1)` only agrees with that for templates shaped this way - confirmed against
+/// `localisation::specifiers::fill` only agrees with that for templates shaped this way - confirmed against
 /// every real thought-message string id `ZTGuest::fGuestThought`'s call sites use (see
 /// `run_thought_get_string_test`'s own doc comment).
 fn is_single_percent_s_or_none(template: &str) -> bool {
@@ -858,7 +858,7 @@ fn is_single_percent_s_or_none(template: &str) -> bool {
 /// string that has nothing to do with `ZTThought` (e.g. a research-progress `"Months to complete:
 /// %d"` or a marketing `"Adopt %d %r(s)."` string). Real vanilla's `getString` always calls
 /// `wsprintfA` with exactly one variadic argument no matter what the template asks for, so it only
-/// agrees with this reimplementation's `replacen("%s", name, 1)` when the template has zero `%`
+/// agrees with this reimplementation's `fill` when the template has zero `%`
 /// conversions or exactly one `%s`. Every real `ZTThought` message is proven to be shaped that way:
 /// the closed set of literal string-id constants baked into `zoo.exe` at `ZTGuest::fGuestThought`'s
 /// call sites (`0x2758, 0x2759, 0x27fe, 0x2803, 0x2806, 0x2807, 0x280a, 0x282d, 0x2946, 0x2948,
@@ -921,7 +921,7 @@ pub(crate) fn run_thought_get_string_test(failure_log: &mut Option<std::fs::File
         unsafe {
             gen_ztthought::GET_STRING.original()(&thought as *const ZTThought as *const u32, buffer.as_mut_ptr() as *const u32);
         }
-        let real_text = get_from_memory::<ZTBufferString>(buffer.as_ptr() as u32).copy_to_string();
+        let real_text = get_from_memory::<ZTBufferString>(buffer.as_ptr() as u32).bytes();
         let reimpl_text = thought.get_string();
 
         prop_assert_eq!(real_text, reimpl_text, "get_string mismatch for string_id={}, case={:?}", string_id, case);

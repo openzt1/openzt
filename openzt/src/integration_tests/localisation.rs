@@ -1,7 +1,11 @@
+use crate::localisation::game::{text, Arg};
 use crate::resource_manager::lazyresourcemap::get_file;
 use crate::resource_manager::openzt_mods::{get_habitat_id, get_location_id};
 use crate::string_ids;
-use crate::string_registry::get_string_from_registry;
+use crate::string_registry::{get_string_from_registry, load_game_bytes};
+use crate::vanilla_string::VanillaString;
+use crate::zthabitatmgr::ZTHabitatMgr;
+use crate::ztui_panels::format_double_arg;
 
 use super::TestResult;
 
@@ -32,6 +36,7 @@ crate::integration_tests![
     test_message_needing_arguments_falls_back,
     test_literal_text_warns_once,
     test_name_and_help_ids_name_messages,
+    test_message_arguments,
 ];
 
 /// Fails unless each ID displays its text.
@@ -113,6 +118,39 @@ fn test_name_and_help_ids_name_messages() -> TestResult {
             ("a missing message's long help", missing.map(|id| id + 30000), "@no-such-animal"),
         ],
     )
+}
+
+fn test_message_arguments() -> TestResult {
+    let test_name = "test_message_arguments";
+    let [Some(species), Some(donation), Some(blocked), Some(pair), Some(fence), Some(percent)] = ["species", "donation", "blocked", "pair", "fence", "percent"].map(string_id) else {
+        return TestResult::fail(test_name, "A declared string has no ID".to_string());
+    };
+    // The game's own loader can't pass arguments.
+    let shown = check_displayed(test_name, &[("a message needing arguments", Some(donation), "@donation")]);
+    if !shown.passed {
+        return shown;
+    }
+
+    let money = || vec![Arg::Text("money", b"$500".to_vec())];
+    let mut formatted = vec![
+        ("a named argument", text(donation, money), "Spende: $500"),
+        ("a species and its gender", text(blocked, || vec![Arg::Species { name: load_game_bytes(species), name_id: species }]), "Der Schneeleopard ist im Weg."),
+        ("a species without a gender", text(blocked, || vec![Arg::Species { name: b"Okapi".to_vec(), name_id: donation }]), "Das Okapi ist im Weg."),
+        ("a message with %s", text(percent, money), "Spende von $500"),
+    ];
+    let out = VanillaString::rvo_target();
+    format_double_arg(out.as_ptr() as u32, pair, c"a".as_ptr() as u32, c"b".as_ptr() as u32);
+    formatted.push(("formatDoubleArg", out.bytes(), "b vor a"));
+    let out = VanillaString::rvo_target();
+    ZTHabitatMgr::format_habitat_message(out.as_ptr() as *mut u32, fence, 0);
+    formatted.push(("formatHabitatMessage", out.bytes(), "Zaun bei []"));
+
+    for (what, bytes, expected) in formatted {
+        if bytes != expected.as_bytes() {
+            return TestResult::fail(test_name, format!("{what} should be '{expected}', got '{}'", String::from_utf8_lossy(&bytes)));
+        }
+    }
+    TestResult::pass(test_name)
 }
 
 fn test_literal_text_warns_once() -> TestResult {
