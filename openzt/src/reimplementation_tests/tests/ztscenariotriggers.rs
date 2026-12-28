@@ -203,7 +203,7 @@ fn format_string_ids(wants_string: bool, count: usize) -> Vec<i32> {
     let mut buffer = [0u8; 512];
     let mut found = Vec::new();
     for id in 1u32..40_000 {
-        let length = unsafe { LOAD_STRING.original()(app, id as *const u32, buffer.as_mut_ptr()) };
+        let length = unsafe { LOAD_STRING.vanilla()(app, id as *const u32, buffer.as_mut_ptr()) };
         let text = &buffer[..(length.max(0) as usize).min(buffer.len())];
         let has = |needle: &[u8]| text.windows(needle.len()).any(|window| window == needle);
         let (wanted, other): (&[u8], &[u8]) = if wants_string { (b"%s", b"%d") } else { (b"%d", b"%s") };

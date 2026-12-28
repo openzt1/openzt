@@ -21,6 +21,7 @@ use crate::{
     command_console::CommandError,
     lua_fn,
     resource_manager::{Handler, OPENZT_DIR0, RunStage, add_handler, lazyresourcemap, mod_config::get_openzt_config, modify_ztfile_as_animation, modify_ztfile_as_ini},
+    string_ids,
     string_registry::{add_string_to_registry, get_string_from_registry},
     util::{get_from_memory, get_string_from_memory, get_string_from_memory_bounded, save_to_memory},
     ztui::{BuyTab, Sex, get_random_sex, get_selected_sex},
@@ -129,6 +130,7 @@ static OFFICIAL_FILESET: LazyLock<HashSet<&str>> = LazyLock::new(|| {
     }
 });
 
+const CUSTOM_CONTENT_EXPANSION_NAME: &str = "Custom Content";
 const CUSTOM_CONTENT_EXPANSION_STRING_PREFIX: &str = "openzt_";
 const CUSTOM_CONTENT_EXPANSION_STRING_ALL: &str = "all";
 const CUSTOM_CONTENT_EXPANSION_STRING_SUBDIR: &str = "subdir_";
@@ -221,9 +223,8 @@ fn expansion_name_exists(expansion_name: &str) -> Option<String> {
     let expansions = EXPANSION_ARRAY.lock().unwrap();
 
     for expansion in expansions.iter() {
-        // Check if this expansion has a string_id in the OpenZT registry (>= 100000)
-        if expansion.name_id >= 100_000
-            && let Ok(existing_name) = get_string_from_registry(expansion.name_id)
+        // Only OpenZT's expansions have a name in the registry; the official ones use language DLL strings.
+        if let Some(existing_name) = get_string_from_registry(expansion.name_id)
             && existing_name == expansion_name
         {
             return Some(existing_name);
@@ -515,14 +516,27 @@ fn create_custom_expansions() {
     info!("create_custom_expansions() - finished");
 }
 
+/// Allocates the expansion names' IDs in sorted order, so they don't depend on the order in `openzt.toml`.
+fn register_expansion_names() {
+    let mut names: Vec<String> = get_openzt_config().expansions.custom.keys().cloned().collect();
+    names.push(CUSTOM_CONTENT_EXPANSION_NAME.to_string());
+    names.sort();
+    for name in names {
+        add_string_to_registry(&string_ids::expansion_key(&name), name);
+    }
+}
+
 fn initialise_expansions() {
     info!("initialise_expansions() - starting");
+    if cfg!(feature = "experimental") {
+        register_expansion_names();
+    }
     info!("initialise_expansions() - adding 'all' expansion");
     add_expansion_with_string_id(0x0, "all".to_string(), 0x5974, false);
     info!("initialise_expansions() - checking for custom content members");
     if let Some(member_hash) = get_members(&get_cc_expansion_name_all()) && !member_hash.is_empty() {
         info!("initialise_expansions() - adding 'Custom Content' expansion");
-        add_expansion_with_string_value(0x4, get_cc_expansion_name_all(), "Custom Content".to_string(), false);
+        add_expansion_with_string_value(0x4, get_cc_expansion_name_all(), CUSTOM_CONTENT_EXPANSION_NAME.to_string(), false);
     }
 
     // Add custom expansions from config
@@ -747,7 +761,10 @@ fn add_expansion_with_string_value(expansion_id: u32, name: String, string_value
     };
     let name_string_start_ptr = name_string_c_string.into_raw() as u32;
     let name_string_end_ptr = name_string_start_ptr + name_len as u32 + 1;
-    let name_id = add_string_to_registry(string_value.clone());
+    let Some(name_id) = add_string_to_registry(&string_ids::expansion_key(&string_value), string_value.clone()) else {
+        error!("No free string ID for expansion {}", string_value);
+        return;
+    };
     if let Err(err) = add_expansion(
         Expansion {
             expansion_id,

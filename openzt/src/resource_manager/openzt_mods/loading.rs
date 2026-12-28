@@ -15,6 +15,7 @@ use tracing::{debug, error, info};
 use crate::{
     animation::Animation,
     mods,
+    string_ids::{self, KeyedString},
     resource_manager::{
         lazyresourcemap::add_ztfile,
         openzt_mods::habitats_locations::add_location_or_habitat,
@@ -325,6 +326,10 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
             LOAD_ORDER_TRACKER.lock().unwrap().push(event);
         }
 
+        if cfg!(feature = "experimental") {
+            load_strings(&mod_id, &file_info.mod_def)?;
+        }
+
         // Load habitats/locations first (before patches)
         load_habitats_locations(&mod_id, &file_info.mod_def, &file_map)?;
 
@@ -428,6 +433,42 @@ pub fn parse_def(mod_id: &str, file_name: &str, file_map: &HashMap<String, Box<[
     info!("Parsed defs: {}", defs.len());
 
     Ok(defs)
+}
+
+/// Whether `name` is a Fluent identifier: `[a-zA-Z][a-zA-Z0-9_-]*`.
+fn is_identifier(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// The keys a definition file declares under `[strings]`, with their text.
+pub(crate) fn declared_strings(mod_id: &str, mod_def: &mods::ModDefinition) -> anyhow::Result<Vec<(String, KeyedString)>> {
+    let mut declared = Vec::new();
+    for (name, definition) in mod_def.strings().iter().flatten() {
+        anyhow::ensure!(is_identifier(name), "String name '{name}' is not an identifier ([a-zA-Z][a-zA-Z0-9_-]*)");
+        let mut string = KeyedString::default();
+        match definition {
+            mods::StringDef::Text(value) => string.value = value.clone(),
+            mods::StringDef::Attributes(attributes) => {
+                string.value = attributes.get("value").with_context(|| format!("String '{name}' has no value"))?.clone();
+                string.article = attributes.get("the").cloned();
+                string.long = attributes.get("long").cloned();
+                for (attribute, value) in attributes.iter().filter(|(attribute, _)| !["value", "the", "long"].contains(&attribute.as_str())) {
+                    anyhow::ensure!(is_identifier(attribute), "Attribute '{attribute}' of string '{name}' is not an identifier");
+                    declared.push((string_ids::string_key(mod_id, name, Some(attribute)), KeyedString::plain(value)));
+                }
+            }
+        }
+        declared.push((string_ids::string_key(mod_id, name, None), string));
+    }
+    Ok(declared)
+}
+
+/// Registers the declared strings. The pre-pass has normally allocated their IDs already.
+fn load_strings(mod_id: &str, mod_def: &mods::ModDefinition) -> anyhow::Result<()> {
+    for (key, string) in declared_strings(mod_id, mod_def)? {
+        string_ids::register(&key, string).with_context(|| format!("No free string ID for '{key}'"))?;
+    }
+    Ok(())
 }
 
 /// Load habitats and locations from a ModDefinition into the resource system
@@ -645,6 +686,31 @@ mod tests {
 
         // Empty file is treated as NoPatch
         assert_eq!(classify_def_file(&mod_def), DefFileCategory::NoPatch);
+    }
+
+    fn declared(toml_text: &str) -> anyhow::Result<Vec<(String, KeyedString)>> {
+        declared_strings("m", &toml::from_str::<mods::ModDefinition>(toml_text).unwrap())
+    }
+
+    #[test]
+    fn test_declared_strings() {
+        let declared = declared("[strings]\ngreeting = \"Hello\"\n[strings.red-panda]\nvalue = \"Red Panda\"\nthe = \"the Red Panda\"\nlong = \"Shy.\"\ntip = \"Tip\"").unwrap();
+        let panda = KeyedString { value: "Red Panda".into(), article: Some("the Red Panda".into()), long: Some("Shy.".into()) };
+        assert_eq!(
+            declared,
+            [
+                ("m:greeting".to_string(), KeyedString::plain("Hello")),
+                ("m:red-panda.tip".to_string(), KeyedString::plain("Tip")),
+                ("m:red-panda".to_string(), panda),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_declared_strings_rejects_bad_declarations() {
+        for bad in ["[strings]\n9lives = \"x\"", "[strings]\n\"a.b\" = \"x\"", "[strings.name]\nthe = \"x\"", "[strings.name]\nvalue = \"x\"\n\"a b\" = \"y\""] {
+            assert!(declared(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

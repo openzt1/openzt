@@ -6,8 +6,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
 use tracing::{info, warn};
 
-use crate::lua_fn;
+use crate::{
+    lua_fn,
+    string_ids::{self, KeyedString},
+};
 
+/// Where the registry counts from without the `experimental` allocator.
 const STRING_REGISTRY_ID_OFFSET: u32 = 100_000;
 
 pub(crate) const GLOBAL_BFAPP: u32 = 0x00638148;
@@ -69,9 +73,7 @@ pub fn get_language_string(string_id: u32) -> Option<String> {
 }
 
 pub(crate) fn load_string_by_id(string_id: u32) -> Option<String> {
-    if string_id >= STRING_REGISTRY_ID_OFFSET
-        && let Ok(string) = get_string_from_registry(string_id)
-    {
+    if let Some(string) = get_string_from_registry(string_id) {
         return Some(string);
     }
 
@@ -105,10 +107,7 @@ fn find_strings_containing(substring: &str) -> Vec<(u32, String)> {
         string_ids.extend(overrides.keys().copied());
     }
 
-    {
-        let registry = STRING_REGISTRY.lock().unwrap();
-        string_ids.extend((0..registry.len()).map(|index| STRING_REGISTRY_ID_OFFSET + index as u32));
-    }
+    string_ids.extend(registered_ids());
 
     string_ids
         .into_iter()
@@ -117,30 +116,32 @@ fn find_strings_containing(substring: &str) -> Vec<(u32, String)> {
         .collect()
 }
 
-pub fn add_string_to_registry(string_val: String) -> u32 {
+/// The ID of a string OpenZT adds to the game: allocated to `key`, or the next in load order without `experimental`.
+pub fn add_string_to_registry(key: &str, string_val: String) -> Option<u32> {
+    if cfg!(feature = "experimental") {
+        return string_ids::register(key, KeyedString::plain(string_val));
+    }
     let mut data_mutex = STRING_REGISTRY.lock().unwrap();
-    info!(
-        "Added string to registry: {} -> {}",
-        string_val.clone(),
-        data_mutex.len() as u32 + STRING_REGISTRY_ID_OFFSET
-    );
+    let string_id = data_mutex.len() as u32 + STRING_REGISTRY_ID_OFFSET;
+    info!("Added string to registry: {} -> {}", string_val, string_id);
     data_mutex.push(string_val);
-    data_mutex.len() as u32 + STRING_REGISTRY_ID_OFFSET - 1
+    Some(string_id)
 }
 
-pub fn get_string_from_registry(string_id: u32) -> Result<String, &'static str> {
-    info!("Getting string from registry: {}", string_id);
-    let string = {
-        let data_mutex = STRING_REGISTRY.lock().unwrap();
-        data_mutex.get((string_id - STRING_REGISTRY_ID_OFFSET) as usize).cloned()
-    };
-    match string {
-        Some(string) => Ok(string),
-        None => {
-            info!("String not found");
-            Err("String not found")
-        }
+/// The string OpenZT added as `string_id`, including an allocated ID's long help and article name.
+pub fn get_string_from_registry(string_id: u32) -> Option<String> {
+    if cfg!(feature = "experimental") {
+        return string_ids::lookup(string_id);
     }
+    let index = string_id.checked_sub(STRING_REGISTRY_ID_OFFSET)?;
+    STRING_REGISTRY.lock().unwrap().get(index as usize).cloned()
+}
+
+fn registered_ids() -> Vec<u32> {
+    if cfg!(feature = "experimental") {
+        return string_ids::allocations().into_iter().map(|(_, id)| id).collect();
+    }
+    (0..STRING_REGISTRY.lock().unwrap().len() as u32).map(|index| STRING_REGISTRY_ID_OFFSET + index).collect()
 }
 
 pub(crate) fn load_strings_from_pe(path: &Path) -> Result<Vec<(u32, String)>, String> {
@@ -382,8 +383,8 @@ pub mod zoo_string {
     use openzt_detour::generated::bfapp::LOAD_STRING;
     use tracing::info;
 
-    use super::{get_language_string, get_override_string_from_registry, is_user_type_id, STRING_REGISTRY_ID_OFFSET};
-    use crate::{string_registry::get_string_from_registry, util::{save_string_to_memory, Addr}};
+    use super::{get_language_string, get_override_string_from_registry, get_string_from_registry, is_user_type_id};
+    use crate::util::{save_string_to_memory, Addr};
 
     #[detour(LOAD_STRING)]
     unsafe extern "thiscall" fn bf_app_load_string(this_ptr: *const u32, string_id: *const u32, string_buffer: *const u8) -> u32 {
@@ -391,12 +392,10 @@ pub mod zoo_string {
         if is_user_type_id(string_id_val) {
             info!("BFApp::loadString {:#x} {} {:#x}", Addr::of(this_ptr), string_id_val, Addr::of(string_buffer));
         }
-        if string_id_val >= STRING_REGISTRY_ID_OFFSET
-            && let Ok(string) = get_string_from_registry(string_id_val) {
-                info!("BFApp::loadString string_id: {}, override: {} -> {}", string_id_val, string, string.len());
-                save_string_to_memory(string_buffer, &string);
-                return string.len() as u32 + 1;
-            }
+        if let Some(string) = get_string_from_registry(string_id_val) {
+            save_string_to_memory(string_buffer, &string);
+            return string.len() as u32 + 1;
+        }
         if let Some(override_string) = get_override_string_from_registry(string_id_val) {
             save_string_to_memory(string_buffer, &override_string);
             return override_string.len() as u32 + 1;
@@ -432,6 +431,11 @@ pub mod zoo_string {
     //     );
     //     return_value
     // }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+    zoo_string::status()
 }
 
 pub fn init() {

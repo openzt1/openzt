@@ -3,22 +3,26 @@
 
 use std::io::Write;
 
+use anyhow::Context;
 use glam::IVec3;
 use openzt_detour::generated::{
     bfapp::LOAD_STRING,
     ztworldmgr::{CREATE_SCENERY, SAVE as ZTWORLDMGR_SAVE},
 };
+use openzt_configparser::ini::Ini;
 use tracing::error;
 
 use crate::{
     globals::globals,
+    encoding_utils::decode_game_text,
     reimplementation_tests::{
         battery::detour_zoo_main::run_load_live_zoo,
         harness::{finish_test, write_success_line},
         io_redirect::{self, WriteRecord},
     },
-    string_ids,
-    string_registry::GLOBAL_BFAPP,
+    resource_manager::lazyresourcemap::get_file,
+    string_ids::{self, KeyedString},
+    string_registry::{self, GLOBAL_BFAPP},
     util::{get_from_memory, save_to_memory},
     ztmegatilemgr::entity_type_matches,
 };
@@ -67,6 +71,93 @@ pub(crate) fn run_free_string_ids_test(failure_log: &mut Option<std::fs::File>) 
         let _ = log_file.write_all(format!("Test Failed {}: {}\n", test_name, failures.join("; ")).as_bytes());
     }
     true
+}
+
+/// The string the game gets for `id`, through the `BFApp::loadString` detour.
+fn served_string(id: u32) -> Option<String> {
+    let mut buffer = [0u8; 2048];
+    let length = unsafe { LOAD_STRING.hooked()(GLOBAL_BFAPP as *const u32, id as *const u32, buffer.as_mut_ptr()) };
+    let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(buffer.len());
+    (length != 0).then(|| String::from_utf8_lossy(&buffer[..end]).into_owned())
+}
+
+/// Vanilla's own strings at an allocated ID and at the two IDs derived from it, the article name as `LoadStringA` sees it.
+fn vanilla_strings_around(id: u32) -> Vec<u32> {
+    [id, id + 30000, (id + 55000) & 0xffff].into_iter().filter(|&id| vanilla_has_string(id)).collect()
+}
+
+pub(crate) fn run_string_registry_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let disabled: Vec<&'static str> = string_registry::detour_status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
+    let failures = if disabled.is_empty() { Vec::new() } else { vec![format!("detours not enabled: {disabled:?}")] };
+    finish_test("STRING_REGISTRY_DETOURS_ENABLED", failures, failure_log)
+}
+
+/// Sections a mod's patches fill with references to declared strings (`openzt/scripts/string_id_determinism.py`).
+const PROBE_FILE: &str = "animals/lion.ai";
+const PROBE_SECTION: &str = "openzt_string_id_probe";
+
+/// Writes the allocation table and any probe values to the test log, for `string_id_determinism.py` to compare between
+/// launches.
+fn log_allocations(log_file: &mut std::fs::File) -> anyhow::Result<()> {
+    for (key, id) in string_ids::allocations() {
+        writeln!(log_file, "STRING_ID_ALLOCATION\t{key}\t{id}")?;
+    }
+    let (_, data) = get_file(PROBE_FILE).with_context(|| format!("no {PROBE_FILE}"))?;
+    let mut ini = Ini::new_cs();
+    ini.set_comment_symbols(&[';', '#', ':']);
+    ini.read(decode_game_text(&data)).map_err(anyhow::Error::msg)?;
+    for (section, keys) in ini.get_map_ref().iter().filter(|(section, _)| section.starts_with(PROBE_SECTION)) {
+        for (key, values) in keys {
+            let value = values.as_ref().and_then(|values| values.first()).map_or("", String::as_str);
+            writeln!(log_file, "STRING_ID_PROBE\t{section}\t{key}\t{value}")?;
+        }
+    }
+    Ok(())
+}
+
+/// Every allocated ID meets the rules against vanilla's own `loadString` and is served by ours, the pre-pass saw every
+/// number in the loaded configs, and an ID's long help and article name are served at `+30000` and `+55000`.
+pub(crate) fn run_allocated_string_ids_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "STRING_IDS_ALLOCATED_LIVE";
+    let mut failures = Vec::new();
+    if let Some(log_file) = failure_log
+        && let Err(e) = log_allocations(log_file)
+    {
+        failures.push(format!("{e:#}"));
+    }
+
+    for (key, id) in string_ids::allocations() {
+        let in_range = (1..30000).contains(&id) && !(19000..=21999).contains(&id);
+        let taken = vanilla_strings_around(id);
+        if !in_range || !taken.is_empty() || served_string(id).is_none() {
+            failures.push(format!("'{key}' -> {id}: in range {in_range}, vanilla strings at {taken:?}, served {:?}", served_string(id)));
+        }
+    }
+
+    let missed = string_ids::unscanned_config_numbers();
+    if !missed.is_empty() {
+        failures.push(format!("{} config numbers the pre-pass missed, first {:?}", missed.len(), &missed[..missed.len().min(10)]));
+    }
+
+    let full = KeyedString { value: "Probe".into(), article: Some("the Probe".into()), long: Some("A probe.".into()) };
+    for (key, string, expected) in [
+        ("openzt:test/full", full, ["Probe", "A probe.", "the Probe"]),
+        ("openzt:test/plain", KeyedString::plain("Plain"), ["Plain", "Plain", "Plain"]),
+    ] {
+        let Some(id) = string_ids::register(key, string) else {
+            failures.push(format!("no ID for '{key}'"));
+            continue;
+        };
+        let served = [id, id + 30000, id + 55000].map(served_string);
+        if served != expected.map(|text| Some(text.to_string())) {
+            failures.push(format!("'{key}' -> {id} served {served:?}, expected {expected:?}"));
+        }
+        let taken = vanilla_strings_around(id);
+        if !taken.is_empty() {
+            failures.push(format!("'{key}' -> {id}: vanilla has strings at {taken:?}"));
+        }
+    }
+    finish_test(test_name, failures, failure_log)
 }
 
 /// One ID field: its value in each of the two saves, and the memory the save writes it from (`None` for a field the

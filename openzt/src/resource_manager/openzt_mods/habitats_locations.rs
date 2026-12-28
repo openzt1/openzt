@@ -4,7 +4,7 @@ use anyhow::Context;
 use std::sync::LazyLock;
 use tracing::info;
 
-use crate::string_registry::add_string_to_registry;
+use crate::{string_ids, string_registry::add_string_to_registry};
 
 /// Map between the id ZT uses to reference locations/habitats and the string ptr of the animation (icon) resource
 pub static LOCATIONS_HABITATS_RESOURCE_MAP: LazyLock<Mutex<HashMap<u32, u32>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -25,7 +25,8 @@ pub fn add_location_or_habitat(mod_id: &str, name: &String, icon_resource_id: &S
 
     let mut id_binding = LOCATIONS_HABITATS_ID_MAP.lock().unwrap();
 
-    let string_id = add_string_to_registry(name.clone());
+    let key = if is_habitat { string_ids::habitat_key(mod_id, name) } else { string_ids::location_key(mod_id, name) };
+    let string_id = add_string_to_registry(&key, name.clone()).with_context(|| format!("No free string ID for location/habitat {name}"))?;
 
     info!(
         "Adding location/habitat: {} {} -> {} (mod: {}, is_habitat: {})",

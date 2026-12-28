@@ -140,7 +140,7 @@ where
 }
 
 // Note: We are excluding ztat* files until we need to override anything inside them, as they have a rediculous amount of files
-fn get_ztd_resources(dir: &Path, recursive: bool) -> Vec<PathBuf> {
+pub(super) fn get_ztd_resources(dir: &Path, recursive: bool) -> Vec<PathBuf> {
     let mut resources = Vec::new();
     if !dir.is_dir() {
         return resources;
@@ -178,6 +178,10 @@ pub fn load_resources(
 
     let now = Instant::now();
     let mut resource_count = 0;
+
+    if cfg!(feature = "experimental") {
+        super::string_prepass::run(&paths, discovered_mods, disabled_mods, disabled_ztds);
+    }
 
     // Build a mapping from mod_id to .ztd file path for OpenZT mods
     let mut mod_to_path: HashMap<String, PathBuf> = HashMap::new();

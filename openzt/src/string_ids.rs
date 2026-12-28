@@ -1,10 +1,16 @@
-//! The ID space free for allocated string and type IDs. The rules and the `id + N` derivations behind them are in
-//! `docs/string-id-fields.md`.
+//! Allocated string IDs: a key (see [`string_key`]) gets the ID its hash picks in the space content leaves free. The
+//! rules and the `id + N` derivations behind them are in `docs/string-id-fields.md`.
 
-use std::{collections::HashSet, fmt, ops::RangeInclusive, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fmt,
+    ops::RangeInclusive,
+    path::PathBuf,
+    sync::{LazyLock, Mutex},
+};
 
 use anyhow::Context;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 use windows::Win32::{Foundation::HMODULE, System::LibraryLoader::GetModuleFileNameW};
 
 use crate::{
@@ -23,6 +29,8 @@ const LONG_ID_OFFSET: u32 = 30000;
 const USER_TYPE_IDS: RangeInclusive<u32> = 19000..=21999;
 /// `getAnimalUnhappyWithSceneryString` (`0x00616c3e`) loads a scenery type's name ID plus this.
 const ARTICLE_NAME_OFFSET: u32 = 55000;
+/// Two IDs this far apart can't both be allocated: the long help of the higher is the article name of the lower.
+const ARTICLE_LONG_GAP: u32 = ARTICLE_NAME_OFFSET - LONG_ID_OFFSET;
 
 /// Extensions of the resources that are configs which can name a string ID.
 const CONFIG_EXTENSIONS: [&str; 8] = ["ai", "cfg", "ini", "lyt", "scn", "uca", "ucb", "ucs"];
@@ -43,13 +51,13 @@ fn is_article_name_free(id: u32, used: &HashSet<u32>) -> bool {
 
 /// Adds every whole number in a config, comment lines excluded: which keys hold string IDs isn't known for every
 /// config, so every number counts as used.
-fn add_config_numbers(text: &str, used: &mut HashSet<u32>) {
+pub(crate) fn add_config_numbers(text: &str, used: &mut HashSet<u32>) {
     for line in text.lines().filter(|line| !line.trim_start().starts_with([';', '#', ':'])) {
         used.extend(line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter_map(|word| word.parse::<u32>().ok()));
     }
 }
 
-fn is_config(file_name: &str) -> bool {
+pub(crate) fn is_config(file_name: &str) -> bool {
     file_name.rsplit_once('.').is_some_and(|(_, extension)| CONFIG_EXTENSIONS.iter().any(|config| extension.eq_ignore_ascii_case(config)))
 }
 
@@ -94,10 +102,9 @@ fn app_string_modules() -> Vec<PathBuf> {
         .collect()
 }
 
-/// Counts the free IDs against the game's string tables and every loaded config. Reads game memory, so call it on the
-/// game thread once the language DLLs and resources are loaded.
-pub(crate) fn measure() -> anyhow::Result<FreeIdReport> {
-    let mut report = FreeIdReport::default();
+/// Every ID in use by a string table (`zoo.exe`, the language DLLs and `BFApp`'s modules) or by an OpenZT override.
+/// Reads game memory, so call it on the game thread once the language DLLs are loaded.
+fn string_table_ids(report: &mut FreeIdReport) -> anyhow::Result<HashSet<u32>> {
     let mut used: HashSet<u32> = override_string_ids().into_iter().collect();
 
     let exe = std::env::current_exe().context("no executable path")?;
@@ -117,12 +124,23 @@ pub(crate) fn measure() -> anyhow::Result<FreeIdReport> {
         report.dll_strings += strings.len();
         used.extend(strings.into_iter().map(|(id, _)| id));
     }
+    Ok(used)
+}
 
+/// [`string_table_ids`] for the pre-pass, which has to allocate even if a table can't be read.
+pub(crate) fn used_string_table_ids() -> HashSet<u32> {
+    string_table_ids(&mut FreeIdReport::default()).unwrap_or_else(|e| {
+        error!("Allocating string IDs without the string tables: {e:#}");
+        HashSet::new()
+    })
+}
+
+fn add_loaded_config_numbers(report: &mut FreeIdReport, used: &mut HashSet<u32>) {
     for file_name in get_file_names().into_iter().filter(|name| is_config(name)) {
         match get_file(&file_name) {
             Some((_, data)) => {
                 report.configs += 1;
-                add_config_numbers(&decode_game_text(&data), &mut used);
+                add_config_numbers(&decode_game_text(&data), used);
             }
             None => {
                 warn!("Free string id count: could not read {file_name}");
@@ -130,11 +148,168 @@ pub(crate) fn measure() -> anyhow::Result<FreeIdReport> {
             }
         }
     }
+}
+
+/// Numbers in the loaded configs, ascending, that are neither allocated IDs nor counted as used: the pre-pass missed
+/// them.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn unscanned_config_numbers() -> Vec<u32> {
+    let mut loaded = HashSet::new();
+    add_loaded_config_numbers(&mut FreeIdReport::default(), &mut loaded);
+    let allocations = ALLOCATIONS.lock().unwrap();
+    let mut missed: Vec<u32> = loaded.into_iter().filter(|&id| !allocations.used.contains(&id) && allocations.lookup(id).is_none()).collect();
+    missed.sort_unstable();
+    missed
+}
+
+/// Counts the free IDs against the game's string tables and every loaded config. Reads game memory, so call it on the
+/// game thread once the language DLLs and resources are loaded.
+pub(crate) fn measure() -> anyhow::Result<FreeIdReport> {
+    let mut report = FreeIdReport::default();
+    let mut used = string_table_ids(&mut report)?;
+    add_loaded_config_numbers(&mut report, &mut used);
 
     report.free = (0..ID_LIMIT).filter(|&id| is_free(id, &used)).collect();
     report.allocatable = report.free.iter().copied().filter(|&id| is_article_name_free(id, &used)).collect();
     info!("{report}");
     Ok(report)
+}
+
+/// The text a key names. `article` is served at `id + 55000` (a scenery name with its article) and `long` at
+/// `id + 30000` (long help); both fall back to `value`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct KeyedString {
+    pub value: String,
+    pub article: Option<String>,
+    pub long: Option<String>,
+}
+
+impl KeyedString {
+    pub(crate) fn plain(value: impl Into<String>) -> Self {
+        Self { value: value.into(), ..Self::default() }
+    }
+}
+
+// Keys hold no locale or displayed text (expansion names excepted: the name is their identity), so neither do IDs.
+
+/// The key of a string a mod declares, or of one of its attributes.
+pub(crate) fn string_key(mod_id: &str, name: &str, attribute: Option<&str>) -> String {
+    match attribute {
+        Some(attribute) => format!("{mod_id}:{name}.{attribute}"),
+        None => format!("{mod_id}:{name}"),
+    }
+}
+
+// A `/` can't appear in a declared name, so the keys below never clash with a mod's strings.
+
+pub(crate) fn habitat_key(mod_id: &str, name: &str) -> String {
+    format!("{mod_id}:habitat/{name}")
+}
+
+pub(crate) fn location_key(mod_id: &str, name: &str) -> String {
+    format!("{mod_id}:location/{name}")
+}
+
+pub(crate) fn expansion_key(name: &str) -> String {
+    format!("openzt:expansion/{name}")
+}
+
+/// 64-bit FNV-1a. Zoos save the IDs, so this must never change.
+fn key_hash(key: &str) -> u64 {
+    key.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+#[derive(Debug, Default)]
+struct Allocations {
+    /// Numbers content already uses.
+    used: HashSet<u32>,
+    ids: BTreeMap<String, u32>,
+    strings: HashMap<u32, KeyedString>,
+}
+
+impl Allocations {
+    fn new(used: HashSet<u32>) -> Self {
+        Self { used, ..Self::default() }
+    }
+
+    fn can_take(&self, id: u32) -> bool {
+        let taken = |other: u32| self.strings.contains_key(&other);
+        is_free(id, &self.used)
+            && is_article_name_free(id, &self.used)
+            && !taken(id)
+            && !taken(id + ARTICLE_LONG_GAP)
+            && !id.checked_sub(ARTICLE_LONG_GAP).is_some_and(taken)
+    }
+
+    /// The key's ID, probing forward from its hash for a new key. An existing key keeps its text. `None` if nothing is free.
+    fn register(&mut self, key: &str, string: KeyedString) -> Option<u32> {
+        if let Some(&id) = self.ids.get(key) {
+            if self.strings.get(&id) != Some(&string) {
+                warn!("String key '{key}' is declared twice with different text; keeping the first");
+            }
+            return Some(id);
+        }
+        let slots = ID_LIMIT - 1;
+        let start = (key_hash(key) % u64::from(slots)) as u32;
+        let id = (0..slots).map(|step| 1 + (start + step) % slots).find(|&id| self.can_take(id))?;
+        info!("Allocated string ID {id} to '{key}'");
+        self.ids.insert(key.to_string(), id);
+        self.strings.insert(id, string);
+        Some(id)
+    }
+
+    /// The string served for `id`: an allocated ID's text, its long help, or its article name.
+    fn lookup(&self, id: u32) -> Option<&str> {
+        if let Some(string) = self.strings.get(&id) {
+            return Some(&string.value);
+        }
+        if let Some(string) = id.checked_sub(LONG_ID_OFFSET).and_then(|base| self.strings.get(&base)) {
+            return Some(string.long.as_deref().unwrap_or(&string.value));
+        }
+        let string = self.strings.get(&id.checked_sub(ARTICLE_NAME_OFFSET)?)?;
+        Some(string.article.as_deref().unwrap_or(&string.value))
+    }
+
+    /// Allocates the declared keys in sorted order, so the result doesn't depend on the order they were found in.
+    fn with_declared(used: HashSet<u32>, declared: BTreeMap<String, KeyedString>) -> Self {
+        let mut allocations = Self::new(used);
+        for (key, string) in declared {
+            if allocations.register(&key, string).is_none() {
+                error!("No free string ID for '{key}'");
+            }
+        }
+        allocations
+    }
+}
+
+static ALLOCATIONS: LazyLock<Mutex<Allocations>> = LazyLock::new(Mutex::default);
+
+/// Replaces the table: the numbers content uses, then an ID for every declared key.
+pub(crate) fn prepare(used: HashSet<u32>, declared: BTreeMap<String, KeyedString>) {
+    let allocations = Allocations::with_declared(used, declared);
+    *ALLOCATIONS.lock().unwrap() = allocations;
+}
+
+/// The key's ID, allocating one from what is left for a key [`prepare`] didn't know.
+pub(crate) fn register(key: &str, string: KeyedString) -> Option<u32> {
+    let id = ALLOCATIONS.lock().unwrap().register(key, string);
+    if id.is_none() {
+        error!("No free string ID for '{key}'");
+    }
+    id
+}
+
+pub(crate) fn id_of(key: &str) -> Option<u32> {
+    ALLOCATIONS.lock().unwrap().ids.get(key).copied()
+}
+
+pub(crate) fn lookup(id: u32) -> Option<String> {
+    ALLOCATIONS.lock().unwrap().lookup(id).map(str::to_string)
+}
+
+/// Every allocated key and its ID, in key order.
+pub(crate) fn allocations() -> Vec<(String, u32)> {
+    ALLOCATIONS.lock().unwrap().ids.iter().map(|(key, &id)| (key.clone(), id)).collect()
 }
 
 pub fn init() {
@@ -149,6 +324,107 @@ pub fn init() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn home(key: &str) -> u32 {
+        1 + (key_hash(key) % u64::from(ID_LIMIT - 1)) as u32
+    }
+
+    /// The first two keys `k0`, `k1`, ... whose hashes pick the same ID, in sorted order.
+    fn colliding_keys() -> (String, String) {
+        let mut homes = HashMap::new();
+        for index in 0.. {
+            let key = format!("k{index}");
+            if !Allocations::default().can_take(home(&key)) {
+                continue;
+            }
+            if let Some(other) = homes.insert(home(&key), key.clone()) {
+                return if other < key { (other, key) } else { (key, other) };
+            }
+        }
+        unreachable!()
+    }
+
+    #[test]
+    fn key_hash_is_fnv1a() {
+        assert_eq!(key_hash(""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(key_hash("a"), 0xaf63_dc4c_8601_ec8c);
+    }
+
+    #[test]
+    fn colliding_keys_probe_in_sorted_order_whatever_the_input_order() {
+        let (first, second) = colliding_keys();
+        let declared = |keys: [&str; 2]| keys.iter().map(|&key| (key.to_string(), KeyedString::plain(key))).collect::<BTreeMap<_, _>>();
+        let one = Allocations::with_declared(HashSet::new(), declared([&first, &second]));
+        let other = Allocations::with_declared(HashSet::new(), declared([&second, &first]));
+        assert_eq!(one.ids, other.ids);
+        assert_eq!(one.ids[&first], home(&first));
+        assert!(one.ids[&second] != home(&second));
+    }
+
+    #[test]
+    fn a_used_home_probes_forward_and_wraps() {
+        let start = home("mod:name");
+        let id = Allocations::new(HashSet::from([start])).register("mod:name", KeyedString::plain("x")).unwrap();
+        assert!(id != start);
+        let everything_from_home: HashSet<u32> = (start..ID_LIMIT).collect();
+        let wrapped = Allocations::new(everything_from_home).register("mod:name", KeyedString::plain("x")).unwrap();
+        assert!(wrapped < start, "{wrapped} should have wrapped below {start}");
+    }
+
+    #[test]
+    fn installing_content_only_moves_colliding_keys() {
+        let declared: BTreeMap<String, KeyedString> = (0..200).map(|index| (format!("mod:s{index}"), KeyedString::default())).collect();
+        let before = Allocations::with_declared(HashSet::new(), declared.clone());
+        let taken = before.ids["mod:s7"];
+        let after = Allocations::with_declared(HashSet::from([taken]), declared);
+        let moved: Vec<&String> = before.ids.iter().filter(|(key, id)| after.ids[*key] != **id).map(|(key, _)| key).collect();
+        assert!(moved.contains(&&"mod:s7".to_string()));
+        assert!(moved.len() < 3, "{moved:?}");
+    }
+
+    #[test]
+    fn an_exhausted_space_allocates_nothing() {
+        let used: HashSet<u32> = (0..ID_LIMIT).collect();
+        assert_eq!(Allocations::new(used).register("mod:name", KeyedString::default()), None);
+    }
+
+    #[test]
+    fn no_id_is_another_ids_article_name() {
+        let mut allocations = Allocations::default();
+        allocations.strings.insert(100, KeyedString::default());
+        assert!(!allocations.can_take(100 + ARTICLE_LONG_GAP));
+        allocations.strings.insert(29000, KeyedString::default());
+        assert!(!allocations.can_take(29000 - ARTICLE_LONG_GAP));
+        assert!(allocations.can_take(101));
+    }
+
+    #[test]
+    fn derived_ids_serve_the_attribute_or_the_text() {
+        let mut allocations = Allocations::default();
+        let full = KeyedString { value: "Rock".into(), article: Some("the Rock".into()), long: Some("A rock.".into()) };
+        let id = allocations.register("mod:rock", full).unwrap();
+        let plain = allocations.register("mod:tree", KeyedString::plain("Tree")).unwrap();
+        assert_eq!(allocations.lookup(id), Some("Rock"));
+        assert_eq!(allocations.lookup(id + 30000), Some("A rock."));
+        assert_eq!(allocations.lookup(id + 55000), Some("the Rock"));
+        assert_eq!(allocations.lookup(plain + 30000), Some("Tree"));
+        assert_eq!(allocations.lookup(plain + 55000), Some("Tree"));
+        assert_eq!(allocations.lookup(id + 1), None);
+    }
+
+    #[test]
+    fn a_key_keeps_its_id_and_text() {
+        let mut allocations = Allocations::default();
+        let id = allocations.register("mod:name", KeyedString::plain("first")).unwrap();
+        assert_eq!(allocations.register("mod:name", KeyedString::plain("second")), Some(id));
+        assert_eq!(allocations.lookup(id), Some("first"));
+    }
+
+    #[test]
+    fn keys_of_different_kinds_differ() {
+        let keys = [string_key("m", "x", None), string_key("m", "x", Some("y")), habitat_key("m", "x"), location_key("m", "x"), expansion_key("x")];
+        assert_eq!(keys, ["m:x", "m:x.y", "m:habitat/x", "m:location/x", "openzt:expansion/x"]);
+    }
 
     #[test]
     fn ids_outside_the_rules_are_not_free() {

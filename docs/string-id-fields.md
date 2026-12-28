@@ -3,6 +3,41 @@
 What `orchestrator/plans/dynamic-string-ids-plan.md` relies on: how many IDs are free to allocate, every place the game
 derives one ID from another, and every ID a save holds.
 
+## Allocated IDs
+
+With the `experimental` feature, OpenZT assigns string IDs from keys (`openzt/src/string_ids.rs`). A key's ID is its
+FNV-1a hash mapped into `1..30000`, probed forward to the first ID that meets the rules in the plan's "ID allocation".
+`resource_manager/string_prepass.rs` allocates every declared key, in sorted order, before the first archive loads.
+`BFApp::loadString` serves the string at `N`, its long help at `N + 30000` and its article name at `N + 55000`.
+
+| Key | Names |
+|---|---|
+| `mod_id:name`, `mod_id:name.attribute` | a string an OpenZT mod declares |
+| `mod_id:habitat/name`, `mod_id:location/name` | a habitat or location |
+| `openzt:expansion/name` | a custom expansion, allocated after loading |
+
+A mod declares strings in any `defs/` file and refers to them in patch values:
+
+```toml
+[strings]
+greeting = "Hello"
+
+[strings.rock]
+value = "Rock"
+the = "the Rock"      # article name; optional
+long = "A rock."      # long help; optional
+tooltip = "A rock"    # any other attribute is a string with its own ID
+
+[patches.example]
+operation = "set_key"
+target = "scenery/other/example.ai"
+section = "Characteristics/Integers"
+key = "cNameID"
+value = "{strings.rock}"   # or {strings.rock.tooltip}, {other_mod.strings.name}
+```
+
+`openzt/scripts/string_id_determinism.py` checks that two launches and two load orders give the same IDs.
+
 ## ID fields in saves
 
 Addresses are the vanilla save and load functions. "Species", "building" and "keeper" IDs are type IDs (`cNameID`).

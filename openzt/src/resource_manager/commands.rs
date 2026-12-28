@@ -202,7 +202,7 @@ fn command_list_openzt_mod_ids(_args: Vec<&str>) -> Result<String, CommandError>
 fn command_list_openzt_locations_habitats(_args: Vec<&str>) -> Result<String, CommandError> {
     let mut result_string = String::new();
     for id in get_location_habitat_ids() {
-        let name = get_string_from_registry(id).unwrap_or("<error>".to_string());
+        let name = get_string_from_registry(id).unwrap_or_else(|| "<error>".to_string());
         result_string.push_str(&format!("{} {}\n", id, name));
     }
     Ok(result_string)
