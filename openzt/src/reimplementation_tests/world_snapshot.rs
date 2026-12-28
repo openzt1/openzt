@@ -397,7 +397,7 @@ pub(crate) fn restore(snapshot: &Snapshot) -> Result<usize, String> {
     let loaded = if file.is_null() {
         Err(format!("world_snapshot::restore: fopen failed for {}", path.display()))
     } else {
-        let result = unsafe { ZTUI_GAMEOPTS_LOAD_FILE.original()(file as *const u8) };
+        let result = unsafe { ZTUI_GAMEOPTS_LOAD_FILE.hooked()(file as *const u8) };
         unsafe { FCLOSE.original()(file) };
         Ok(result & 0xff != 0)
     };

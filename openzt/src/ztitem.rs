@@ -289,6 +289,15 @@ pub fn get_item(name_ptr: *const u8) -> u32 {
 ///
 /// Walks the global `DAT_006390c8` RB-tree in order and returns the first non-null `ZTItem*` whose
 /// `name_id` (`+0x00`) equals `id`, or null if none matches.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn loaded_item_ids() -> Vec<u32> {
+    let head = get_from_memory::<u32>(item_map_addr());
+    if head == 0 {
+        return Vec::new();
+    }
+    walk_nodes(head).map(|node| get_from_memory::<u32>(node + STRING_MAP_VALUE)).filter(|&item| item != 0).map(get_from_memory::<u32>).collect()
+}
+
 pub fn get_item_by_id(id: i32) -> *const i32 {
     let head = get_from_memory::<u32>(item_map_addr());
     if head == 0 {

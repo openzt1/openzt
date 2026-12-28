@@ -1,6 +1,6 @@
 //! The trailer OpenZT appends to a saved zoo, after the data vanilla reads (`dynamic-string-ids-plan.md`, "Save
 //! format"): the keys behind the allocated and user-content IDs the zoo holds, the mod content it uses and its custom
-//! expansion. A zoo with none of these gets no trailer.
+//! expansion. A zoo with none of these gets no trailer. Loading such a save maps each ID to the one its key has now.
 //!
 //! ```text
 //! payload | u32 payload length | 8-byte magic
@@ -12,22 +12,30 @@
 //! ```
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    ffi::c_void,
     ops::RangeInclusive,
     sync::Mutex,
 };
 
-use tracing::warn;
+use openzt_detour::generated::standalone::{DEALLOCATE as READ_BYTES_FROM_FILE, FSEEK, FTELL};
+use openzt_detour_macro::detour_mod;
+use tracing::{error, warn};
 
 use crate::{
     expansions,
     provenance::{self, Source},
     string_ids,
+    util::low_byte_bool,
     ztscenerytype_config::user_type_names,
 };
 
 const FORMAT: u32 = 1;
 const MAGIC: [u8; 8] = *b"OZTTRAIL";
+/// The payload length and the magic.
+const FOOTER_LENGTH: u32 = 12;
+const SEEK_SET: i32 = 0;
+const SEEK_END: i32 = 2;
 /// The IDs vanilla's counter gives user-content (`.uca`, `.ucs`, `.ucb`) types, in load order.
 const USER_TYPE_IDS: RangeInclusive<u32> = 19000..=21999;
 
@@ -58,6 +66,10 @@ struct Noted {
 static NOTED: Mutex<Option<Noted>> = Mutex::new(None);
 /// The custom expansion [`with_vanilla_expansion`] has replaced in the header.
 static REPLACED_EXPANSION: Mutex<Option<String>> = Mutex::new(None);
+/// What the running load maps saved IDs to; empty outside one.
+static REMAP: Mutex<BTreeMap<u32, u32>> = Mutex::new(BTreeMap::new());
+/// The IDs standing for keys a load could not resolve, so that the next save records those keys.
+static STAND_INS: Mutex<BTreeMap<u32, IdKey>> = Mutex::new(BTreeMap::new());
 
 /// Records an ID the world save is writing. Every write site of `docs/string-id-fields.md` calls this.
 pub(crate) fn note(id: u32) {
@@ -100,15 +112,113 @@ pub(crate) fn with_vanilla_expansion<R>(save_game: impl FnOnce() -> R) -> R {
     result
 }
 
+/// The ID that a value read from a save stands for now. Every load site of `docs/string-id-fields.md` calls this, once
+/// per value and before anything checks it.
+pub(crate) fn remap(id: u32) -> u32 {
+    REMAP.lock().unwrap().get(&id).copied().unwrap_or(id)
+}
+
+/// Runs `load_file`, vanilla's read of the open save `file`, with [`remap`] answering from the file's trailer, then
+/// selects the trailer's expansion.
+fn load(file: *const u8, load_file: impl FnOnce() -> u32) -> u32 {
+    let trailer = if cfg!(feature = "experimental") && !file.is_null() { read_trailer(file) } else { None };
+    let Some(trailer) = trailer else { return load_file() };
+    let remapping = resolve(&trailer.ids);
+    *REMAP.lock().unwrap() = remapping;
+    let result = load_file();
+    REMAP.lock().unwrap().clear();
+    if low_byte_bool(result)
+        && let Some(key) = &trailer.expansion
+    {
+        match expansions::custom_id(key) {
+            Some(id) => expansions::select(id),
+            None => warn!("The save's expansion '{key}' doesn't exist; all expansions stay selected"),
+        }
+    }
+    result
+}
+
+/// The trailer of the open save `file`, which is left where it was.
+fn read_trailer(file: *const u8) -> Option<Trailer> {
+    let stream = file as *const c_void;
+    let position = unsafe { FTELL.hooked()(stream) };
+    let read_end = |length: u32| -> Option<Vec<u8>> {
+        if unsafe { FSEEK.hooked()(stream, -(length as i32), SEEK_END) } != 0 {
+            return None;
+        }
+        let mut bytes = vec![0u8; length as usize];
+        let read = unsafe { READ_BYTES_FROM_FILE.hooked()(bytes.as_mut_ptr() as *const u32, length, 1, file) };
+        (read == 1).then_some(bytes)
+    };
+    let trailer = (|| {
+        let footer = read_end(FOOTER_LENGTH)?;
+        let (length, magic) = footer.split_first_chunk::<4>()?;
+        if magic != MAGIC {
+            return None;
+        }
+        // The read above ended at the end of the file.
+        let file_length = u32::try_from(unsafe { FTELL.hooked()(stream) }).ok()?;
+        let length = u32::from_le_bytes(*length).checked_add(FOOTER_LENGTH).filter(|&length| length <= file_length)?;
+        let trailer = decode(&read_end(length)?).map(|(_, trailer)| trailer);
+        if trailer.is_none() {
+            warn!("The save's trailer can't be read; its IDs are loaded unchanged");
+        }
+        trailer
+    })();
+    unsafe { FSEEK.hooked()(stream, position, SEEK_SET) };
+    trailer
+}
+
+/// The new ID of each saved ID that no longer names its key.
+fn resolve(ids: &BTreeMap<u32, IdKey>) -> BTreeMap<u32, u32> {
+    let user_ids: HashMap<Vec<u8>, u32> = if ids.values().any(|key| matches!(key, IdKey::User(_))) {
+        user_type_names().into_iter().map(|(id, name)| (name, id)).collect()
+    } else {
+        HashMap::new()
+    };
+    let saved: HashSet<u32> = ids.keys().copied().collect();
+    let mut stand_ins = STAND_INS.lock().unwrap();
+    ids.iter()
+        .filter_map(|(&saved_id, key)| {
+            let current = match key {
+                IdKey::Allocated(key) => string_ids::id_of(key),
+                IdKey::User(name) => user_ids.get(name).copied(),
+            };
+            let id = current.or_else(|| stand_in(&mut stand_ins, saved_id, key, &saved))?;
+            (id != saved_id).then_some((saved_id, id))
+        })
+        .collect()
+}
+
+/// The ID that stands for a missing key: the same one for the whole session.
+fn stand_in(stand_ins: &mut BTreeMap<u32, IdKey>, saved_id: u32, key: &IdKey, saved: &HashSet<u32>) -> Option<u32> {
+    if let Some((&id, _)) = stand_ins.iter().find(|(_, of)| *of == key) {
+        return Some(id);
+    }
+    let text = match key {
+        IdKey::Allocated(key) => key.clone(),
+        IdKey::User(name) => format!("user:{}", String::from_utf8_lossy(name)),
+    };
+    let Some(id) = string_ids::reserve_stand_in(&text, saved_id, saved) else {
+        error!("No free string ID to stand in for '{text}'; the save's ID {saved_id} stays");
+        return None;
+    };
+    warn!("Nothing loaded is named '{text}'; the save's ID {saved_id} stands as {id}");
+    stand_ins.insert(id, key.clone());
+    Some(id)
+}
+
 fn build(noted: Noted) -> Trailer {
     let allocated: HashMap<u32, String> = string_ids::allocations().into_iter().map(|(key, id)| (id, key)).collect();
     let user_names = if noted.ids.iter().any(|id| USER_TYPE_IDS.contains(id)) { user_type_names() } else { HashMap::new() };
+    let stand_ins = STAND_INS.lock().unwrap().clone();
     let ids = noted
         .ids
         .into_iter()
         .filter_map(|id| {
             let user = || USER_TYPE_IDS.contains(&id).then(|| user_names.get(&id)).flatten().map(|name| IdKey::User(name.clone()));
-            allocated.get(&id).map(|key| IdKey::Allocated(key.clone())).or_else(user).map(|key| (id, key))
+            let allocated = allocated.get(&id).map(|key| IdKey::Allocated(key.clone()));
+            allocated.or_else(user).or_else(|| stand_ins.get(&id).cloned()).map(|key| (id, key))
         })
         .collect();
 
@@ -183,10 +293,8 @@ impl Trailer {
     }
 }
 
-#[cfg(any(test, feature = "reimplementation-tests"))]
 struct Reader<'a>(&'a [u8]);
 
-#[cfg(any(test, feature = "reimplementation-tests"))]
 impl<'a> Reader<'a> {
     fn take(&mut self, length: usize) -> Option<&'a [u8]> {
         let (taken, rest) = self.0.split_at_checked(length)?;
@@ -242,7 +350,6 @@ impl<'a> Reader<'a> {
 }
 
 /// The trailer at the end of `file`, with the length of what comes before it.
-#[cfg(any(test, feature = "reimplementation-tests"))]
 pub(crate) fn decode(file: &[u8]) -> Option<(usize, Trailer)> {
     let (rest, magic) = file.split_last_chunk::<8>()?;
     let (rest, length) = rest.split_last_chunk::<4>()?;
@@ -251,6 +358,29 @@ pub(crate) fn decode(file: &[u8]) -> Option<(usize, Trailer)> {
         return None;
     }
     Some((start, Reader(&rest[start..]).trailer()?))
+}
+
+#[detour_mod]
+mod detours {
+    use openzt_detour::generated::ztui_gameopts::LOAD_FILE;
+
+    use super::*;
+
+    #[detour(LOAD_FILE)]
+    unsafe extern "cdecl" fn load_file_detour(file: *const u8) -> u32 {
+        load(file, || unsafe { LOAD_FILE_DETOUR.call(file) })
+    }
+}
+
+pub fn init() {
+    if let Err(e) = unsafe { detours::init_detours() } {
+        error!("Failed to initialise save trailer detours: {e:?}");
+    }
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn detour_status() -> Vec<(&'static str, bool)> {
+    detours::status()
 }
 
 /// The length of a save stream without its trailer, for comparing with vanilla's.

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Checks that vanilla loads and keeps running saves holding IDs and types it does not know.
+"""Checks that vanilla loads and keeps running saves holding IDs and types it does not know, and that OpenZT does the
+same with stand-ins for content that is missing.
 
     py openzt/scripts/vanilla_tolerance.py                          # every case
     py openzt/scripts/vanilla_tolerance.py --cases thought,junk --no-build
@@ -7,6 +8,10 @@
 A case passes when the game survives it and its show tank ends up as `SHOWS` says. The show cases listed there as
 `stuck` or `stopped` with every species present are controls: states no real save holds (a unit on a trick its script
 does not have, a scheduled species with no script), kept to show what a remap must not produce.
+
+A `standin_` case is the case of the same name with the IDs listed in the save's trailer (`save_trailer.rs`) under keys
+nothing has, and every port on in step 2: the load gives each a stand-in, and the saves made from then on must still name
+the keys.
 
 Each case runs three games through the determinism runner (`reimplementation_tests/sim_trace.rs`, with the `tolerance`
 actions of `reimplementation_tests/tolerance.rs`):
@@ -31,6 +36,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_test_shards import GAME, ROOT, build, install, zoo_running  # noqa: E402
 from sim_trace import VANILLA_OFF, noise_sites  # noqa: E402
+
+from save_trailer_file import trailer  # noqa: E402
 
 OUT = ROOT / "target" / "tolerance"
 DT = 500
@@ -62,13 +69,16 @@ CASES = [
     "script_trick_upcoming_closed", "research_branch", "research_category", "research_program", "expansion", "all",
     "absent_show_species", "absent_animal", "absent_staff", "absent_scenery", "absent_fence", "absent_all",
 ]
+STAND_IN = "standin_"
+CASES += [STAND_IN + case for case in CASES if case not in ("control", "junk")]
+MISSING_KEY = "openzt:missing/"
 
 
 class Failed(Exception):
     pass
 
 
-def run(label, zoo, script, ticks, vanilla, save_every, timeout, mask=None, dump=None):
+def run(label, zoo, script, ticks, vanilla, save_every, timeout, mask=None, dump=None, shuffle=False):
     """One game. Returns its folder, holding `trace.tsv` and `actions.tsv`."""
     folder = OUT / label
     shutil.rmtree(folder, ignore_errors=True)
@@ -82,6 +92,8 @@ def run(label, zoo, script, ticks, vanilla, save_every, timeout, mask=None, dump
                OPENZT_TYPE_SNAPSHOT_POISON="1", TEMP=str(folder / "temp"), TMP=str(folder / "temp"))
     if vanilla:
         env["OPENZT_DETOURS_OFF"] = VANILLA_OFF
+    if shuffle:
+        env["OPENZT_SHUFFLE_IDS"] = "1"
     if mask is not None:
         env["OPENZT_SIM_MASK"] = str(mask)
     if dump is not None:
@@ -168,12 +180,14 @@ def header_expansion(path):
 
 def prepare(case, base, args):
     """Step 1. Returns the case's save and what was injected."""
-    source = "control" if case == "junk" else case.removesuffix("_closed").removesuffix("_mid")
-    setup, tick = SETUP.get(case, ("", 0))
-    script = f"auto_dialog accept\n{setup}{tick} tolerance inject {source}\n{tick} tolerance save case.zoo\n"
+    name = case.removeprefix(STAND_IN)
+    source = "control" if name == "junk" else name.removesuffix("_closed").removesuffix("_mid")
+    setup, tick = SETUP.get(name, ("", 0))
+    inject = "inject_missing" if case.startswith(STAND_IN) else "inject"
+    script = f"auto_dialog accept\n{setup}{tick} tolerance {inject} {source}\n{tick} tolerance save case.zoo\n"
     folder = run(f"{case}/inject", base, script, tick, False, 100, args.timeout)
     save = folder / "case.zoo"
-    (_, injected), = actions(folder, "inject") or [(0, {})]
+    (_, injected), = actions(folder, inject) or [(0, {})]
     if case == "junk":
         junk = bytes((i * 131 + 7) & 0xff for i in range(0x10000))
         with save.open("ab") as file:
@@ -183,8 +197,9 @@ def prepare(case, base, args):
 
 def check(case, save, args):
     """Step 2."""
-    script = check_script(args.ticks, not case.endswith("_closed"), case in ("rubble_source", "all"))
-    return run(f"{case}/check", save, script, args.ticks, True, 100, args.timeout)
+    name = case.removeprefix(STAND_IN)
+    script = check_script(args.ticks, not name.endswith("_closed"), name in ("rubble_source", "all"))
+    return run(f"{case}/check", save, script, args.ticks, not case.startswith(STAND_IN), 100, args.timeout)
 
 
 def verify(case, save, check_folder, args):
@@ -196,7 +211,24 @@ def verify(case, save, check_folder, args):
     return [values for _, values in actions(folder, "report")]
 
 
+def stand_in_problems(name, save, folder, after):
+    """The port's saves must go on naming the missing keys: as many as there are injected IDs left."""
+    saved, last = trailer(save), trailer(folder / "after.zoo")
+    keys = lambda found: {key for key in (found or ({}, {}))[0].values() if key.startswith(MISSING_KEY)}
+    if name == "expansion":
+        headers = [header_expansion(path) for path in (save, folder / "loaded.zoo", folder / "after.zoo")]
+        return [] if headers == [0, 0, 0] else [f"the header holds expansions {headers}"]
+    problems = []
+    if keys(last) - keys(saved):
+        problems.append(f"the last save names keys the first didn't: {keys(last) - keys(saved)}")
+    if len(keys(last)) != int(after["distinct_injected"]):
+        problems.append(f"the last save names {len(keys(last))} missing keys for {after['distinct_injected']} injected IDs")
+    return problems
+
+
 def run_case(case, base, args):
+    name = case.removeprefix(STAND_IN)
+    stand_in = name != case
     result = {"case": case, "status": "PASS", "injected": {}, "panels": [], "before": {}, "loaded": {}, "after": {}, "problems": []}
     try:
         save, result["injected"] = prepare(case, base, args)
@@ -210,14 +242,16 @@ def run_case(case, base, args):
                     result["problems"].append("the rubble could not be bulldozed")
         result["before"], result["loaded"], result["after"] = verify(case, save, folder, args)
         result["shows"] = show_outcome(result["panels"])
-        if result["shows"] != SHOWS.get(case, "running"):
-            result["problems"].append(f"shows {result['shows']}, expected {SHOWS.get(case, 'running')}")
-        if case == "expansion":
+        if result["shows"] != SHOWS.get(name, "running"):
+            result["problems"].append(f"shows {result['shows']}, expected {SHOWS.get(name, 'running')}")
+        if stand_in:
+            result["problems"] += stand_in_problems(name, save, folder, result["after"])
+        if name == "expansion" and not stand_in:
             headers = [header_expansion(path) for path in (save, folder / "loaded.zoo", folder / "after.zoo")]
             result["header"] = " -> ".join(map(str, headers))
             if headers[0] != int(next(iter(result["injected"].values())).split(":")[0]):
                 result["problems"].append("the injected ID is not in the save header")
-        if case in ("guest_favourite", "guest_item", "research_branch", "research_category", "research_program"):
+        if name in ("guest_favourite", "guest_item", "research_branch", "research_category", "research_program"):
             # Vanilla and the port both drop these on load, so only the bytes show that the injection reached the save.
             value = int(next(iter(result["injected"].values())).split(":")[0])
             result["bytes_in_save"] = occurrences(save, value)
@@ -263,7 +297,7 @@ def summary(result):
             f"most listed: guest thoughts {most['guest_thoughts']}, habitat "
             f"{most['habitat_thoughts']}, object {most['object_thoughts']}, tricks {most['available_tricks']}/{most['show_tricks']}; "
             f"guests {panels[0]['guests']}->{panels[-1]['guests']}, entities {panels[0]['entities']}->{panels[-1]['entities']}")
-    if result["injected"] and result["case"].startswith("absent"):
+    if result["injected"] and result["case"].removeprefix(STAND_IN).startswith("absent"):
         text += "; " + " ".join(f"{key}={value}" for key, value in result["injected"].items())
     if "rubble" in result:
         text += f"; rubble bulldozed: {result['rubble']}"

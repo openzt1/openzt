@@ -11,6 +11,7 @@ use anyhow::{anyhow, Context};
 use maplit::hashset;
 use openzt_configparser::ini::Ini;
 use openzt_detour::generated::standalone::{OPERATOR_DELETE, OPERATOR_NEW};
+use openzt_detour::generated::ztui_expansionselect::SET_EXPANSION_ID;
 use openzt_detour_macro::detour_mod;
 use std::sync::LazyLock;
 use tracing::{debug, error, info, warn};
@@ -387,6 +388,19 @@ pub(crate) fn selected_custom() -> Option<(u32, String)> {
     let prefix = string_ids::expansion_key("");
     let key = string_ids::allocations().into_iter().find(|(key, allocated)| *allocated == name_id && key.starts_with(&prefix))?.0;
     Some((id, key))
+}
+
+/// The ID of the expansion whose name has the allocation key `key`.
+pub(crate) fn custom_id(key: &str) -> Option<u32> {
+    let name_id = string_ids::id_of(key)?;
+    EXPANSION_ARRAY.lock().unwrap().iter().find(|expansion| expansion.name_id == name_id).map(|expansion| expansion.expansion_id)
+}
+
+/// Selects an expansion as loading a save does, updating the expansion list box.
+pub(crate) fn select(expansion_id: u32) {
+    unsafe { SET_EXPANSION_ID.hooked()(expansion_id as i32) };
+    // `setExpansionID` falls back to the first entry for one vanilla's list doesn't hold.
+    set_current(expansion_id);
 }
 
 /// Adds a custom expansion the game is not told of, or removes it again, for the save tests.

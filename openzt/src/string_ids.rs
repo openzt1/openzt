@@ -2,6 +2,7 @@
 //! rules and the `id + N` derivations behind them are in `docs/string-id-fields.md`.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     fmt,
     ops::RangeInclusive,
@@ -219,12 +220,30 @@ fn key_hash(key: &str) -> u64 {
     key.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
+/// Test builds launched with `OPENZT_SHUFFLE_IDS` set give keys and user-content types other IDs than a normal launch, as
+/// another mod set would.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn shuffle_ids() -> bool {
+    std::env::var_os("OPENZT_SHUFFLE_IDS").is_some()
+}
+
+/// What a key's probe starts from.
+fn probe_seed(key: &str) -> Cow<'_, str> {
+    #[cfg(feature = "reimplementation-tests")]
+    if shuffle_ids() {
+        return format!("{key}\u{1}shuffled").into();
+    }
+    key.into()
+}
+
 #[derive(Debug, Default)]
 struct Allocations {
     /// Numbers content already uses.
     used: HashSet<u32>,
     ids: BTreeMap<String, u32>,
     strings: HashMap<u32, KeyedString>,
+    /// IDs standing for content that is missing.
+    reserved: HashSet<u32>,
 }
 
 impl Allocations {
@@ -233,7 +252,7 @@ impl Allocations {
     }
 
     fn can_take(&self, id: u32) -> bool {
-        let taken = |other: u32| self.strings.contains_key(&other);
+        let taken = |other: u32| self.strings.contains_key(&other) || self.reserved.contains(&other);
         is_free(id, &self.used)
             && is_article_name_free(id, &self.used)
             && !taken(id)
@@ -249,12 +268,25 @@ impl Allocations {
             }
             return Some(id);
         }
-        let slots = ID_LIMIT - 1;
-        let start = (key_hash(key) % u64::from(slots)) as u32;
-        let id = (0..slots).map(|step| 1 + (start + step) % slots).find(|&id| self.can_take(id))?;
+        let id = self.probe(key, |_| true)?;
         info!("Allocated string ID {id} to '{key}'");
         self.ids.insert(key.to_string(), id);
         self.strings.insert(id, string);
+        Some(id)
+    }
+
+    /// The first ID from the key's hash, wrapping, that can be taken and is `wanted`.
+    fn probe(&self, key: &str, wanted: impl Fn(u32) -> bool) -> Option<u32> {
+        let slots = ID_LIMIT - 1;
+        let start = (key_hash(&probe_seed(key)) % u64::from(slots)) as u32;
+        (0..slots).map(|step| 1 + (start + step) % slots).find(|&id| self.can_take(id) && wanted(id))
+    }
+
+    /// Takes an ID for a missing key, which serves no string and is never allocated: `saved`, the one its save used,
+    /// if that meets the rules, else one outside `avoid`.
+    fn reserve(&mut self, key: &str, saved: u32, avoid: &HashSet<u32>) -> Option<u32> {
+        let id = if self.can_take(saved) { saved } else { self.probe(key, |id| !avoid.contains(&id))? };
+        self.reserved.insert(id);
         Some(id)
     }
 
@@ -297,6 +329,24 @@ pub(crate) fn register(key: &str, string: KeyedString) -> Option<u32> {
         error!("No free string ID for '{key}'");
     }
     id
+}
+
+/// [`Allocations::reserve`] on the game's table.
+pub(crate) fn reserve_stand_in(key: &str, saved: u32, avoid: &HashSet<u32>) -> Option<u32> {
+    ALLOCATIONS.lock().unwrap().reserve(key, saved, avoid)
+}
+
+/// Moves keys to other IDs (`None` removes one) without touching the strings served, as a different mod set would, for
+/// the trailer tests.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn reassign(keys: &[(&str, Option<u32>)]) {
+    let mut allocations = ALLOCATIONS.lock().unwrap();
+    for &(key, id) in keys {
+        match id {
+            Some(id) => allocations.ids.insert(key.to_string(), id),
+            None => allocations.ids.remove(key),
+        };
+    }
 }
 
 pub(crate) fn id_of(key: &str) -> Option<u32> {
@@ -451,6 +501,23 @@ mod tests {
         allocations.strings.insert(29000, KeyedString::default());
         assert!(!allocations.can_take(29000 - ARTICLE_LONG_GAP));
         assert!(allocations.can_take(101));
+    }
+
+    #[test]
+    fn a_stand_in_is_the_saved_id_if_free_and_is_never_allocated() {
+        let saved = home("mod:gone");
+        let mut allocations = Allocations::default();
+        assert_eq!(allocations.reserve("mod:gone", saved, &HashSet::from([saved])), Some(saved));
+        assert!(!allocations.can_take(saved));
+
+        // Taken or outside the rules: probed, outside the save's other IDs.
+        let mut allocations = Allocations::new(HashSet::from([saved]));
+        let other = allocations.probe("mod:gone", |_| true).unwrap();
+        for unusable in [saved, 19000] {
+            let id = allocations.reserve("mod:gone", unusable, &HashSet::from([unusable, other])).unwrap();
+            assert!(id != unusable && id != other && !allocations.can_take(id), "{id}");
+            allocations.reserved.clear();
+        }
     }
 
     #[test]

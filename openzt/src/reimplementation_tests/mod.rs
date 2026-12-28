@@ -207,6 +207,7 @@ pub fn init() {
         // `load_configurations()` call resolve real game resources via `get_file`.
         crate::resource_manager::init();
         crate::string_registry::init();
+        crate::save_trailer::init();
 
         // Installs the research `SAVE`/`LOAD` detours so the corresponding comparison tests'
         // `mgr.save()`/`mgr.load()` calls exercise the actual promoted live path.

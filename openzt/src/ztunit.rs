@@ -790,6 +790,14 @@ const OLD_SAVE_BYTE: u32 = 0x13c;
 /// The offset of a tile's centre from its corner.
 const TILE_CENTRE: u32 = 0x20;
 
+/// Whether `tile` is the address of a tile of the zoo map.
+pub(crate) fn is_map_tile(tile: u32) -> bool {
+    let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
+    let (width, height): (u32, u32) = (get_from_memory(world + WORLD_MAP_X), get_from_memory(world + WORLD_MAP_Y));
+    let offset = tile.wrapping_sub(get_from_memory(world + WORLD_TILE_ARRAY));
+    offset % TILE_SIZE == 0 && offset / TILE_SIZE < width * height
+}
+
 /// The tile of the zoo map at `(x, y)`, or `0` outside the map.
 pub(crate) fn map_tile(x: i32, y: i32) -> u32 {
     let world: u32 = get_from_memory(base() + WORLD_MGR_RVA);
@@ -1040,6 +1048,9 @@ impl ZTUnit {
                 ok &= read_field(&mut present as *mut u32 as u32, 1, file);
                 if present & 0xff == 1 {
                     ok &= read(offset, 2);
+                    if offset == unit_offsets::TRICK_TYPE {
+                        self.write(offset, save_trailer::remap(u32::from(self.read::<u16>(offset))) as u16);
+                    }
                 }
             }
         }

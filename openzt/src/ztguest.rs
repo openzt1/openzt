@@ -1031,6 +1031,7 @@ impl ZTGuest {
                 if !ok {
                     return false;
                 }
+                id = save_trailer::remap(id);
                 if id != 0 && crate::ztitem::get_item_by_id(id as i32).is_null() {
                     id = 0;
                 }
@@ -1062,7 +1063,7 @@ impl ZTGuest {
                     return false;
                 }
                 if Self::vector_len(ids, 4) < LOAD_MAX_SMALL_VECTOR {
-                    Self::push_pool_word(ids, id);
+                    Self::push_pool_word(ids, save_trailer::remap(id));
                 }
             }
             if version < MODERN_LOAD_VERSION {
@@ -1075,6 +1076,8 @@ impl ZTGuest {
                 if !ok {
                     return false;
                 }
+                let bits = self.return_building_bits();
+                self.write(guest_offsets::RETURN_BUILDING_BITS, (bits & !RETURN_BUILDING_NAME_MASK) | save_trailer::remap(bits & RETURN_BUILDING_NAME_MASK));
                 let mut length: u32 = 0;
                 let mut string_ok = read_field(&mut length as *mut u32 as u32, 4, file);
                 if string_ok {
@@ -1141,6 +1144,7 @@ impl ZTGuest {
             if !ok {
                 return false;
             }
+            self.write(0x31c, save_trailer::remap(self.read(0x31c)));
             if crate::ztanimaltype::type_from_id(self.read::<u32>(0x31c)) == 0 {
                 self.write(0x31c, crate::ztanimaltype::random_type_id());
             }

@@ -326,6 +326,7 @@ mod detours {
                     read_ok = false;
                     break;
                 }
+                let id = save_trailer::remap(id as u32) as i32;
                 match kind {
                     0 => {
                         let Some(value) = stream_io::read_i32(file) else {

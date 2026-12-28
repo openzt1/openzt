@@ -194,7 +194,9 @@ pub(crate) unsafe fn load(this: u32, file: *const u8, version: u32) -> bool {
                 }
             }
         }
-        ok & read_file_bytes((this + RUBBLE_SOURCE_TYPE_ID) as *mut u8, 4, file)
+        ok &= read_file_bytes((this + RUBBLE_SOURCE_TYPE_ID) as *mut u8, 4, file);
+        save_to_memory(this + RUBBLE_SOURCE_TYPE_ID, save_trailer::remap(word(this + RUBBLE_SOURCE_TYPE_ID)));
+        ok
     }
 }
 

@@ -10841,7 +10841,7 @@ pub(crate) fn run_ztworldmgr_save_file_roundtrip_live_test(failure_log: &mut Opt
     if file.is_null() {
         failures.push("could not reopen the saved file".to_string());
     } else {
-        let loaded = unsafe { LOAD_FILE.original()(file as *const u8) } & 0xff != 0;
+        let loaded = unsafe { LOAD_FILE.hooked()(file as *const u8) } & 0xff != 0;
         unsafe { FCLOSE.original()(file) };
         if !loaded {
             failures.push(format!("loading the just-saved file failed ({} bytes)", size));
@@ -10958,7 +10958,7 @@ pub(crate) fn run_ztworldmgr_simulated_play_then_save_live_test(failure_log: &mu
     }
     let file = unsafe { FOPEN.original()(out_cstr.as_ptr() as u32, c"rb".as_ptr()) };
     if !file.is_null() {
-        let loaded = unsafe { LOAD_FILE.original()(file as *const u8) } & 0xff != 0;
+        let loaded = unsafe { LOAD_FILE.hooked()(file as *const u8) } & 0xff != 0;
         unsafe { FCLOSE.original()(file) };
         if !loaded {
             failures.push(format!("loading the file saved after {} ticks failed ({} bytes)", SIM_TICKS, size));

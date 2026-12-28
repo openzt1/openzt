@@ -118,6 +118,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "STRING_IDS_FREE_COUNT_LIVE", run: tests::string_ids::run_free_string_ids_test },
             RegisteredTest { name: "STRING_REGISTRY_DETOURS_ENABLED", run: tests::string_ids::run_string_registry_detours_enabled_test },
             RegisteredTest { name: "STRING_IDS_ALLOCATED_LIVE", run: tests::string_ids::run_allocated_string_ids_test },
+            RegisteredTest { name: "SAVE_TRAILER_DETOURS_ENABLED", run: tests::string_ids::run_save_trailer_detours_enabled_test },
             RegisteredTest { name: "TYPE_PROVENANCE_LIVE", run: tests::type_members::run_type_provenance_live_test },
             RegisteredTest { name: "ZTHABITAT_NEIGHBOR_SET_INSERT_CLEAR_MATCHES_REAL", run: tests::zthabitatmgr::run_neighbor_set_insert_clear_matches_real_test },
             RegisteredTest { name: "ZTHABITAT_NEIGHBOR_SET_ERASE_MATCHES_REAL", run: tests::zthabitatmgr::run_neighbor_set_erase_matches_real_test },
@@ -2223,6 +2224,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTWORLDMGR_SIMULATED_PLAY_THEN_SAVE_LIVE", run: tests::zthabitatmgr::run_ztworldmgr_simulated_play_then_save_live_test },
             RegisteredTest { name: "STRING_ID_FIELDS_SAVE_LIVE", run: tests::string_ids::run_string_id_fields_save_test },
             RegisteredTest { name: "SAVE_TRAILER_LIVE", run: tests::string_ids::run_save_trailer_test },
+            RegisteredTest { name: "SAVE_TRAILER_REMAP_LIVE", run: tests::string_ids::run_save_trailer_remap_test },
             RegisteredTest { name: "ZTWORLDMGR_PERSISTENCE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_persistence_live_test },
             RegisteredTest { name: "ZTAIMGR_ENTITY_HANDLERS_REAL_UNIT_LIVE", run: tests::real_unit::run_entity_handlers_real_unit_test },
             RegisteredTest { name: "ZTAIMGR_HUNTER_PREY_REAL_UNIT_LIVE", run: tests::real_unit::run_hunter_prey_real_unit_test },
@@ -2478,7 +2480,7 @@ pub(super) mod detour_zoo_main {
         }
 
         let load_started = std::time::Instant::now();
-        let load_result = unsafe { ZTUI_GAMEOPTS_LOAD_FILE.original()(file_ptr as *const u8) };
+        let load_result = unsafe { ZTUI_GAMEOPTS_LOAD_FILE.hooked()(file_ptr as *const u8) };
         crate::reimplementation_tests::harness::LOAD_COUNT.fetch_add(1, Ordering::Relaxed);
         crate::reimplementation_tests::harness::LOAD_NANOS.fetch_add(load_started.elapsed().as_nanos() as u64, Ordering::Relaxed);
         unsafe { standalone::FCLOSE.original()(file_ptr) };

@@ -280,7 +280,9 @@ impl MaintDutiesGoal {
                                 && zm.task_bit(bit_idx)
                             {
                                 let task_tile = get_from_memory::<u32>(task + TASK_TILE_4);
-                                if !skip_tiles_contains(self.maint(), task_tile) {
+                                // A task made from a loaded event holds a tile address of the session that saved it
+                                // (`BFEvent` writes it raw). Vanilla reads whatever is there now.
+                                if crate::ztunit::is_map_tile(task_tile) && !skip_tiles_contains(self.maint(), task_tile) {
                                     if best_task != 0
                                         && get_from_memory::<u8>(best_task + TASK_PRIORITY_C) != 0
                                         && get_from_memory::<u8>(task + TASK_PRIORITY_C) == 0

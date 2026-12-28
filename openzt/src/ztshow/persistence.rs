@@ -119,6 +119,9 @@ pub fn load_show(this: u32, file: *const u32, version: u32) -> bool {
         ok &= read_field(this + 0x6, 2, file);
         ok &= read_field(this + 0x8, 4, file);
         ok &= read_field(this + 0xc, 4, file);
+        for offset in [0x8, 0xc] {
+            save_to_memory(this + offset, save_trailer::remap(get_from_memory(this + offset)));
+        }
         let show_id: u16 = get_from_memory(this + 0x6);
         if show_id != 0 && !globals().ztshowmgr_ptr().is_null() {
             save_to_memory(this + 0x10, ZTShowMgr::get_show_info(show_id));

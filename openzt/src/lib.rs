@@ -519,6 +519,7 @@ mod zoo_init {
             info!("Feature 'experimental' enabled");
             string_ids::init();
             provenance::init();
+            save_trailer::init();
             ztadvterrainmgr::init();
             ztgame::init();
             zoostatus::init();

@@ -88,11 +88,31 @@ With the `experimental` feature, the port's `ZTWorldMgr::save` appends a trailer
 A zoo with none of these gets no trailer and saves byte-identically to vanilla. Every write site calls
 `save_trailer::note(id)`; a new ID field needs one too. A derived ID (`N + 30000`, `N + 55000`) is not recognised.
 
+### Loading
+
+The `ZTUI::gameopts::loadFile` detour reads the trailer before vanilla reads the file. Every load site calls
+`save_trailer::remap(id)`, once and before any check; a new ID field needs that too.
+
+- An ID the trailer doesn't list is unchanged.
+- A listed ID becomes the ID its key has now.
+- A key nothing has gets a stand-in, the same one for the whole session: the saved ID if that still meets the
+  allocation rules, else one probed from the key. It serves no string and is never allocated, and later saves list it
+  under the missing key, so the reference returns with the content.
+- The custom expansion is selected after vanilla applies the header. A missing one leaves `0`, and is not recorded in
+  later saves.
+
+A stand-in can't keep what the game drops on load: a missing favourite species is replaced, a missing item zeroed and a
+missing research record skipped.
+
+Test builds launched with `OPENZT_SHUFFLE_IDS` set give keys and user-content types other IDs, as another mod set
+would.
+
 The reimplementation test zoo does get a trailer: its guests know user-content species of installed mods. Byte
 comparisons with vanilla therefore cut it off (`save_trailer::world_data_length`), as `sim_trace` does.
 
-Checked by the live test `SAVE_TRAILER_LIVE` (every field, the expansion and content) and
-`openzt/scripts/symbolic_name_ids.py` (a real mod, loaded by vanilla).
+Checked by the live tests `SAVE_TRAILER_LIVE` (every field, the expansion and content) and `SAVE_TRAILER_REMAP_LIVE`
+(every field after its key moves, goes and comes back), and `openzt/scripts/symbolic_name_ids.py` (a real mod, loaded by
+vanilla and by a launch with shuffled IDs).
 
 ## ID fields in saves
 
@@ -209,6 +229,18 @@ These stop a tank's shows for good. A real save doesn't hold them, and a known I
 
 - A performing unit's current trick (`+0x252`) that matches no item of its script: the show never ends.
 - A scheduled species with no script in the show map: the schedule never moves past it.
+
+### With the ports on
+
+The script's `standin_` cases repeat every case above and below with the IDs listed in the trailer under keys nothing
+has, and the ports on. All pass: no crash, the shows end up as in the vanilla case, and the last save still names a
+missing key for each injected ID left. They found two port bugs, fixed:
+
+- `ZTShowScript::load` kept items of another species than their script's. Vanilla loads them through `addItem`, which
+  refuses them; keeping them stopped the shows.
+- A maintenance task made from a loaded event holds the tile address the saving session had (`BFEvent` writes it raw).
+  Following it crashed the ports, with or without any injected ID. `ZTGoalMaintDuties` now passes over a task whose tile
+  is not a tile of the map.
 
 ### Absent types
 

@@ -1,8 +1,12 @@
 //! Live checks behind `docs/string-id-fields.md`: the free string ID count (`string_ids::measure`) against the game's own
-//! `BFApp::loadString`, where each ID-bearing field lands in a `ZTWorldMgr::save` stream, and the trailer the port appends
-//! to it.
+//! `BFApp::loadString`, where each ID-bearing field lands in a `ZTWorldMgr::save` stream, the trailer the port appends to
+//! it and what loading that trailer does to each field.
 
-use std::{collections::BTreeMap, io::Write};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::Write,
+    path::Path,
+};
 
 use anyhow::Context;
 use glam::IVec3;
@@ -22,7 +26,7 @@ use crate::{
         battery::detour_zoo_main::run_load_live_zoo,
         harness::{finish_test, write_success_line},
         io_redirect::{self, WriteRecord},
-        sim_script,
+        sim_script, tolerance,
     },
     resource_manager::lazyresourcemap::get_file,
     save_trailer::{self, IdKey},
@@ -440,12 +444,20 @@ fn check_expansion_save(guest_type: &[u8], source: &Source, failures: &mut Vec<S
     let saved = sim_script::save_zoo_file(&path);
     let selected: u32 = get_from_memory(address);
     let file = std::fs::read(&path);
+    save_to_memory(address, 0u32);
     let loaded = sim_script::load_zoo_file(&path);
+    let restored: u32 = get_from_memory(address);
     expansions::set_test_expansion(EXPANSION_PROBE_ID, None);
+    let loaded_without = sim_script::load_zoo_file(&path);
+    let without: u32 = get_from_memory(address);
     save_to_memory(address, original);
     let _ = std::fs::remove_file(&path);
     saved?;
     loaded?;
+    loaded_without?;
+    if restored != EXPANSION_PROBE_ID || without != 0 {
+        failures.push(format!("loading selected expansion {restored}, and {without} once it was gone"));
+    }
     let file = file.map_err(|e| e.to_string())?;
 
     if selected != EXPANSION_PROBE_ID {
@@ -516,6 +528,227 @@ fn check_noted_ids(guest_type: &[u8], source: &Source, failures: &mut Vec<String
         failures.push(format!("trailer expansion {:?} with none selected", trailer.expansion));
     }
     Ok(())
+}
+
+type IdFields = Vec<(&'static str, Vec<u32>)>;
+
+/// `fields` with each ID `moved` names replaced, sorted so that the order a load rebuilds a list in doesn't matter. The
+/// research fields are left out: they hold the loaded configs' own IDs, which a load doesn't write.
+fn moved_fields(fields: IdFields, moved: &HashMap<u32, u32>) -> IdFields {
+    fields
+        .into_iter()
+        .filter(|(name, _)| !name.starts_with("research"))
+        .map(|(name, values)| {
+            let mut values: Vec<u32> = values.into_iter().map(|id| moved.get(&id).copied().unwrap_or(id)).collect();
+            values.sort_unstable();
+            (name, values)
+        })
+        .collect()
+}
+
+fn compare_fields(label: &str, expected: &IdFields, actual: &IdFields, failures: &mut Vec<String>) {
+    for ((name, expected), (_, actual)) in expected.iter().zip(actual) {
+        if expected != actual {
+            let only = |these: &[u32], those: &[u32]| these.iter().copied().filter(|id| !those.contains(id)).take(5).collect::<Vec<u32>>();
+            failures.push(format!(
+                "{label} {name}: {} values, expected {}; unexpected {:?}, missing {:?}",
+                actual.len(),
+                expected.len(),
+                only(actual, expected),
+                only(expected, actual)
+            ));
+        }
+    }
+}
+
+/// Maps the user-content type `name` to `id`, returning the map node.
+fn set_user_type(name: &[u8], id: u32) -> u32 {
+    let map = get_module_base("zoo.exe") as u32 + USER_TYPE_MAP_RVA;
+    let (node, _) = rb_string_map_find_or_insert(map, name, &|name| VanillaString::from_bytes(name).release());
+    save_to_memory(node + STRING_MAP_VALUE, id);
+    node
+}
+
+fn erase_user_type(node: u32) {
+    let map = get_module_base("zoo.exe") as u32 + USER_TYPE_MAP_RVA;
+    rb_string_map_erase_node(map, node, &vanilla_string::free_buffer);
+}
+
+const GONE_USER_NAME: &[u8] = b"openzt_trailer_gone";
+const REMAP_KEYS: &str = "openzt:test/remap/";
+
+fn research_progress(program_id: u32) -> Option<f32> {
+    let mut programs = globals().ztresearchmgr().branches().flat_map(|branch| branch.categories()).flat_map(|category| category.programs());
+    programs.find(|program| program.id as u32 == program_id).map(|program| program.current_progress)
+}
+
+/// Loads `path` and returns what the fields hold, to compare with another load of it: a load has effects of its own, such
+/// as adding a show script.
+fn loaded_fields(path: &Path) -> Result<IdFields, String> {
+    sim_script::load_zoo_file(path)?;
+    Ok(tolerance::id_fields())
+}
+
+/// Saves a zoo whose every ID field names a key, loads it after the keys have moved, and again after some have gone and
+/// come back.
+fn check_remap(path: &Path, user_nodes: &mut Vec<u32>, keys: &mut Vec<String>, failures: &mut Vec<String>) -> Result<(), String> {
+    forget_user_species();
+    let (probes, _restore) = build_probes()?;
+    let key = |name: &str, keys: &mut Vec<String>| {
+        let key = format!("{REMAP_KEYS}{name}");
+        keys.push(key.clone());
+        key
+    };
+    let guests = live_entities(crate::ztguest::GUEST_TYPE_TAG_RVA);
+    let free: Vec<u32> = string_ids::measure().map_err(|e| format!("{e:#}"))?.allocatable.into_iter().rev().take(4).collect();
+    let [gone_free, returned_free, returned_taken, _] = free[..] else { return Err("no free IDs".to_string()) };
+
+    // Missing from the second load on: one whose ID stays free, one whose ID stays taken and a user-content type.
+    let gone_free_key = key("gone_free", keys);
+    string_ids::reassign(&[(&gone_free_key, Some(gone_free))]);
+    let gone_taken_key = key("gone_taken", keys);
+    let gone_taken = string_ids::register(&gone_taken_key, KeyedString::plain("x")).ok_or("no free string ID")?;
+    const GONE_USER_ID: u32 = USER_PROBE_ID - 3;
+    let gone_user_node = set_user_type(GONE_USER_NAME, GONE_USER_ID);
+
+    // Everything else moves along a ring, so a field mapped twice ends up one key too far.
+    let shared = ["show script species", "show script item species"];
+    let checked = ["guest favourite species", "guest item", "show keeper type"];
+    let mut ring: Vec<(String, u32)> = Vec::new();
+    for probe in &probes {
+        if checked.contains(&probe.name) || probe.name.starts_with("research") || probe.name == shared[1] {
+            continue;
+        }
+        let ring_key = key(probe.name, keys);
+        let id = string_ids::register(&ring_key, KeyedString::plain("x")).ok_or("no free string ID")?;
+        ring.push((ring_key, id));
+        match probe.name {
+            "guest return building name" => (probe.set)((probe.values[0] & !RETURN_BUILDING_MASK) | id),
+            name => {
+                (probe.set)(id);
+                if name == shared[0] {
+                    probes.iter().filter(|probe| probe.name == shared[1]).for_each(|probe| (probe.set)(id));
+                }
+            }
+        }
+    }
+    let set_probe = |name: &str, value: u32| probes.iter().filter(|probe| probe.name == name).for_each(|probe| (probe.set)(value));
+
+    let species = crate::ztanimaltype::eligible_type_ids().into_iter().find(|&id| id != LION_ID).ok_or("no second species")?;
+    let items = crate::ztitem::loaded_item_ids();
+    let first_item = *items.first().ok_or("no items")?;
+    let second_item = *items.iter().find(|&&id| id != first_item).ok_or("no second item")?;
+    for &guest in &guests {
+        save_to_memory(guest + FAVOURITE_SPECIES, LION_ID);
+    }
+    set_probe("guest item", first_item);
+    set_probe("show keeper type", gone_taken);
+
+    let programs: Vec<_> = globals().ztresearchmgr().branches().flat_map(|branch| branch.categories()).flat_map(|category| category.programs()).take(2).collect();
+    let [first_program, second_program] = programs[..] else { return Err("fewer than two research programs".to_string()) };
+    let (first_id, second_id) = (first_program.id as u32, second_program.id as u32);
+    save_to_memory(std::ptr::from_ref(&first_program.current_progress) as u32, 1.0f32);
+    save_to_memory(std::ptr::from_ref(&second_program.current_progress) as u32, 2.0f32);
+
+    user_nodes.push(set_user_type(USER_PROBE_NAME, USER_PROBE_ID));
+    for (guest, id) in guests.iter().skip(1).zip([USER_PROBE_ID, gone_free, gone_taken, GONE_USER_ID]) {
+        globals().ztthoughtmgr().add_thought(id, *guest, 0, 0);
+    }
+
+    let named = [(key("favourite", keys), LION_ID), (key("item", keys), first_item), (key("program0", keys), first_id), (key("program1", keys), second_id)];
+    for (key, id) in &named {
+        string_ids::reassign(&[(key, Some(*id))]);
+    }
+    sim_script::save_zoo_file(path)?;
+    let unmoved = loaded_fields(path)?;
+    if (research_progress(first_id), research_progress(second_id)) != (Some(1.0), Some(2.0)) {
+        failures.push("the research progress didn't survive a load".to_string());
+    }
+
+    let mut moved = HashMap::from([(LION_ID, species), (first_item, second_item), (USER_PROBE_ID, USER_PROBE_ID - 1)]);
+    for (index, (ring_key, id)) in ring.iter().enumerate() {
+        let next = ring[(index + 1) % ring.len()].1;
+        string_ids::reassign(&[(ring_key, Some(next))]);
+        moved.insert(*id, next);
+    }
+    for (key, id) in [(&named[0].0, species), (&named[1].0, second_item), (&named[2].0, second_id), (&named[3].0, first_id)] {
+        string_ids::reassign(&[(key, Some(id))]);
+    }
+    string_ids::reassign(&[(&gone_free_key, None), (&gone_taken_key, None)]);
+    set_user_type(USER_PROBE_NAME, USER_PROBE_ID - 1);
+    erase_user_type(gone_user_node);
+    let after_move = loaded_fields(path)?;
+    let progress = (research_progress(first_id), research_progress(second_id));
+    if progress != (Some(2.0), Some(1.0)) {
+        failures.push(format!("research progress {progress:?}, expected it to follow the keys"));
+    }
+
+    // The stand-ins are named in the next save.
+    sim_script::save_zoo_file(path)?;
+    let file = std::fs::read(path).map_err(|e| e.to_string())?;
+    let (_, trailer) = save_trailer::decode(&file).ok_or("the second save has no trailer")?;
+    let stand_in_for = |key: &IdKey| trailer.ids.iter().find(|(_, of)| *of == key).map(|(&id, _)| id);
+    let stand_free = stand_in_for(&IdKey::Allocated(gone_free_key.clone())).ok_or("the save doesn't name the first missing key")?;
+    let stand_taken = stand_in_for(&IdKey::Allocated(gone_taken_key.clone())).ok_or("the save doesn't name the second missing key")?;
+    let stand_user = stand_in_for(&IdKey::User(GONE_USER_NAME.to_vec())).ok_or("the save doesn't name the missing user type")?;
+    if stand_free != gone_free {
+        failures.push(format!("the free ID {gone_free} stands as {stand_free}"));
+    }
+    for (old, stand_in) in [(gone_taken, stand_taken), (GONE_USER_ID, stand_user)] {
+        let unusable = !(1..30000).contains(&stand_in) || (19000..=21999).contains(&stand_in) || string_ids::allocations().iter().any(|(_, id)| *id == stand_in);
+        if old == stand_in || unusable {
+            failures.push(format!("ID {old} of a missing key stands as {stand_in}"));
+        }
+    }
+    moved.extend([(gone_taken, stand_taken), (GONE_USER_ID, stand_user)]);
+    for ((name, held), (_, expected)) in moved_fields(unmoved.clone(), &HashMap::new()).iter().zip(&moved_fields(unmoved.clone(), &moved)) {
+        if held == expected {
+            failures.push(format!("{name}: no ID in the field moves, so it isn't checked"));
+        }
+    }
+    compare_fields("moved",&moved_fields(unmoved, &moved), &moved_fields(after_move, &HashMap::new()), failures);
+
+    // The content is back, under other IDs.
+    let still_gone = loaded_fields(path)?;
+    string_ids::reassign(&[(&gone_free_key, Some(returned_free)), (&gone_taken_key, Some(returned_taken))]);
+    user_nodes.push(set_user_type(GONE_USER_NAME, USER_PROBE_ID - 2));
+    let back = loaded_fields(path)?;
+    let returned = HashMap::from([(stand_free, returned_free), (stand_taken, returned_taken), (stand_user, USER_PROBE_ID - 2)]);
+    compare_fields("returned", &moved_fields(still_gone, &returned), &moved_fields(back, &HashMap::new()), failures);
+    Ok(())
+}
+
+pub(crate) fn run_save_trailer_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let disabled: Vec<&'static str> = save_trailer::detour_status().into_iter().filter(|(_, enabled)| !enabled).map(|(name, _)| name).collect();
+    let failures = if disabled.is_empty() { Vec::new() } else { vec![format!("detours not enabled: {disabled:?}")] };
+    finish_test("SAVE_TRAILER_DETOURS_ENABLED", failures, failure_log)
+}
+
+/// `SAVE_TRAILER_REMAP_LIVE`: loading a save gives every ID field of `docs/string-id-fields.md` the ID its key has now, a
+/// stand-in while nothing has the key, and the key's ID again once something does.
+pub(crate) fn run_save_trailer_remap_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SAVE_TRAILER_REMAP_LIVE";
+    let mut failures = Vec::new();
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not load the test zoo".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    let path = std::env::temp_dir().join(format!("openzt_save_trailer_remap_{}.zoo", std::process::id()));
+    let (mut user_nodes, mut keys) = (Vec::new(), Vec::new());
+    if let Err(e) = check_remap(&path, &mut user_nodes, &mut keys, &mut failures) {
+        failures.push(e);
+    }
+    for key in &keys {
+        string_ids::reassign(&[(key, None)]);
+    }
+    user_nodes.sort_unstable();
+    user_nodes.dedup();
+    user_nodes.into_iter().for_each(erase_user_type);
+    let _ = std::fs::remove_file(&path);
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not reload the test zoo".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
 }
 
 /// Runs the trailer checks, with the guests' type made mod content after the stock one.

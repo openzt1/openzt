@@ -5,13 +5,17 @@
 //!   of its entity types into types the next load does not have. Ports on.
 //! - `panels` reads the zoo through vanilla's own panel functions. Run with ports off. Opening the show
 //!   panel rewrites a script holding a trick it cannot list, so `panels no_show_panel` leaves it closed.
+//! - `inject_missing <case>` is `inject` with the written IDs listed in the next save's trailer under keys no later load
+//!   has, so that each of those loads gives them stand-ins.
+//! - `inject_keyed` writes the IDs of a test mod's strings into the fields that keep any ID, and `refs` lists what every
+//!   field refers to by key (`openzt/scripts/symbolic_name_ids.py`).
 //! - `report` counts the injected IDs left in each field. Ports on, since some fields live in a port's store.
 //! - `save <file>` and `load <file>` write and read a real `.zoo` file.
 //! - `names <type>` reports a type's name and help IDs and their strings, and `favourite <species>` makes it every guest's
 //!   favourite (`openzt/scripts/symbolic_name_ids.py`).
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     mem::offset_of,
     path::PathBuf,
     sync::OnceLock,
@@ -37,11 +41,13 @@ use super::{
 use crate::{
     bfentitytype::{BFUnitType, ZTSceneryType},
     bfgoal::BFCogGoal,
+    expansions,
     globals::globals,
     string_ids,
     util::{get_from_memory, get_string_from_memory, ref_from_memory, save_to_memory},
     vanilla_string::{object_bytes, VanillaString},
     ztbuilding::rubble::RUBBLE_SOURCE_TYPE_ID,
+    ztscenerytype_config::user_type_names,
 };
 
 /// The fields `inject` can write, in the order that gives each its own ID.
@@ -73,6 +79,24 @@ const FIELDS: [&str; 22] = [
 const ABSENT_IDS: usize = 30;
 /// How many distinct tricks `script_trick` can rename, after the absent types'.
 const TRICK_IDS: usize = 40;
+/// The expansion `inject_missing expansion` selects, which no later launch has.
+const MISSING_EXPANSION: (u32, &str) = (40, "Missing");
+/// The fields `inject_keyed` writes: those that keep an ID nothing is loaded under.
+const KEYED_FIELDS: [&str; 13] = [
+    "guest_return_building",
+    "guest_seen",
+    "unit_trick",
+    "rubble_source",
+    "thought",
+    "show_schedule_added",
+    "show_map_added",
+    "show_current_species",
+    "show_keeper_type",
+    "script_species",
+    "script_trick_upcoming",
+    "script_item_building",
+    "script_item_help",
+];
 /// Guests sent to look at an absent entity.
 const GAWKING_GUESTS: usize = 20;
 /// Injected IDs start high, where a save's coordinates and counters don't reach, so a byte search for one is meaningful.
@@ -262,6 +286,11 @@ fn inject_field(field: &str) -> Result<usize, String> {
         "show_schedule_known" | "unit_trick_known" => 0,
         _ => id_of(field)?,
     };
+    write_field(field, id)
+}
+
+/// Writes `id` into every place in the loaded zoo that holds `field`, returning how many.
+fn write_field(field: &str, id: u32) -> Result<usize, String> {
     let count = match field {
         "guest_favourite" => write_all(guests().into_iter().map(|guest| guest + 0x31c), id),
         "guest_return_building" => {
@@ -504,9 +533,41 @@ fn inject(case: &str) -> Result<String, String> {
     }
 }
 
-/// For each field, how many of its values are injected IDs, out of how many values there are.
-fn report() -> Result<String, String> {
-    let injected: HashSet<u32> = pool()?.iter().copied().collect();
+/// [`inject`], with the IDs listed in the next save's trailer under keys that no later load has.
+fn inject_missing(case: &str) -> Result<String, String> {
+    if case == "expansion" {
+        let (id, name) = MISSING_EXPANSION;
+        expansions::set_test_expansion(id, Some(name));
+        save_to_memory(EXPANSION_ID, id);
+        return Ok(format!("expansion=1:{id}"));
+    }
+    let done = inject(case)?;
+    for &id in pool()? {
+        string_ids::reassign(&[(&format!("openzt:missing/{id}"), Some(id))]);
+    }
+    Ok(done)
+}
+
+/// Writes into each of [`KEYED_FIELDS`] the ID of the string `openzt_names:field_<field>`.
+fn inject_keyed() -> Result<String, String> {
+    if crate::ztshowscriptmgr::live_support::all_script_ids().is_empty() {
+        let script = crate::ztshowscriptmgr::register_script(1, 0).ok_or("could not register a show script")?;
+        crate::ztshowscriptmgr::live_support::edit_script(script, |script| script.items = vec![Default::default(); 5]);
+    }
+    let mut done = Vec::new();
+    for field in KEYED_FIELDS {
+        let id = string_ids::id_of(&format!("openzt_names:field_{field}")).ok_or_else(|| format!("no string for {field}"))?;
+        done.push(format!("{field}={}:{id}", write_field(field, id)?));
+        // A script holds only items of its own species.
+        if field == "script_species" {
+            write_field("script_item_species", id)?;
+        }
+    }
+    Ok(done.join(","))
+}
+
+/// Every ID field's values in the loaded zoo, except the header's expansion ID.
+pub(super) fn id_fields() -> Vec<(&'static str, Vec<u32>)> {
     let read = |addresses: Vec<u32>| addresses.into_iter().map(get_from_memory::<u32>).collect::<Vec<u32>>();
     let vector = |guest: u32, offset: u32| words(get_from_memory(guest + offset), get_from_memory(guest + offset + 4)).collect::<Vec<u32>>();
     let guests = guests();
@@ -523,7 +584,7 @@ fn report() -> Result<String, String> {
             help.extend([item.normal_help_id, item.grayed_help_id]);
         }
     });
-    let fields: [(&str, Vec<u32>); 19] = [
+    vec![
         ("guest_favourite", read(guests.iter().map(|guest| guest + 0x31c).collect())),
         ("guest_return_building", guests.iter().map(|guest| get_from_memory::<u32>(guest + crate::ztguest::guest_offsets::RETURN_BUILDING_BITS) & RETURN_BUILDING_MASK).collect()),
         ("guest_item", read(guests.iter().flat_map(|&guest| vector(guest, crate::ztguest::guest_offsets::ITEMS)).collect())),
@@ -543,14 +604,37 @@ fn report() -> Result<String, String> {
         ("research_branch", read(branches)),
         ("research_category", read(categories)),
         ("research_program", read(programs)),
-    ];
+    ]
+}
+
+/// For each field, how many of its values are injected IDs, out of how many values there are.
+fn report() -> Result<String, String> {
+    let injected: HashSet<u32> = pool()?.iter().copied().collect();
+    let fields = id_fields();
     let mut out: Vec<String> = fields
         .iter()
         .map(|(name, values)| format!("{name}={}/{}", values.iter().filter(|value| injected.contains(value)).count(), values.len()))
         .collect();
+    let distinct: HashSet<u32> = fields.iter().flat_map(|(_, values)| values).copied().filter(|value| injected.contains(value)).collect();
+    out.push(format!("distinct_injected={}", distinct.len()));
     out.push(format!("expansion={}", get_from_memory::<u32>(EXPANSION_ID)));
     out.push(format!("entities={}", world_entities().len()));
     Ok(out.join(","))
+}
+
+/// For each field, the keys its values name and how often: an allocated ID's key, a user type's name, or else the number.
+fn refs() -> Result<String, String> {
+    let mut names: HashMap<u32, String> = user_type_names().into_iter().map(|(id, name)| (id, format!("user:{}", String::from_utf8_lossy(&name)))).collect();
+    names.extend(string_ids::allocations().into_iter().map(|(key, id)| (id, key)));
+    let fields = id_fields().into_iter().map(|(field, values)| {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for value in values {
+            let key = names.get(&value).map_or_else(|| value.to_string(), |key| key.replace([',', '=', '|'], "_"));
+            *counts.entry(key).or_default() += 1;
+        }
+        format!("{field}={}", counts.into_iter().map(|(key, count)| format!("{key}*{count}")).collect::<Vec<_>>().join("|"))
+    });
+    Ok(fields.collect::<Vec<_>>().join(","))
 }
 
 fn list_box_len(id: i32) -> u32 {
@@ -734,6 +818,9 @@ pub(super) fn execute(command: &str, argument: &str) -> Result<String, String> {
         "names" => names(argument),
         "favourite" => set_favourite(argument),
         "inject" => inject(argument),
+        "inject_missing" => inject_missing(argument),
+        "inject_keyed" => inject_keyed(),
+        "refs" => refs(),
         "panels" => read_panels(argument != "no_show_panel"),
         "shows" => show_states(),
         "report" => report(),

@@ -488,6 +488,10 @@ pub(crate) unsafe fn path_load_global_characteristics(this: u32) -> bool {
 // loadCharacteristics_noargs
 // ------------------------------------------------------------------------------------------------------------------
 
+/// How far `OPENZT_SHUFFLE_IDS` moves the user-type ids.
+#[cfg(feature = "reimplementation-tests")]
+const SHUFFLED_USER_ID_OFFSET: u32 = 500;
+
 /// The next id for a user-type name: the counter's value (and the counter moves on), or `-1` from the limit up.
 fn next_user_type_id() -> u32 {
     let counter = module_address(data::USER_TYPE_COUNTER);
@@ -496,6 +500,10 @@ fn next_user_type_id() -> u32 {
         return u32::MAX;
     }
     save_to_memory::<u32>(counter, next + 1);
+    #[cfg(feature = "reimplementation-tests")]
+    if crate::string_ids::shuffle_ids() {
+        return next + SHUFFLED_USER_ID_OFFSET;
+    }
     next
 }
 

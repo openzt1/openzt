@@ -136,7 +136,7 @@ impl ZTThought {
     pub fn load(&mut self, file: *const u32, version: u32) -> bool {
         let string_id_ok = match read_dword(file) {
             Some(v) => {
-                self.string_id = v;
+                self.string_id = save_trailer::remap(v);
                 true
             }
             None => false,

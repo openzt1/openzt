@@ -297,6 +297,28 @@ pub(crate) fn run_ztshowscriptmgr_load_version_gates_live_test(failure_log: &mut
         }
     }
 
+    // An item of another species than its script's is dropped, as vanilla's `addItem` refuses it.
+    ztshowscriptmgr::live_support::reset_state();
+    {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&1u32.to_le_bytes()); // script count
+        buf.extend_from_slice(&56u16.to_le_bytes()); // script id
+        buf.extend_from_slice(&0xffff_ffffu32.to_le_bytes()); // sentinel
+        buf.extend_from_slice(&9u32.to_le_bytes()); // script_type
+        buf.extend_from_slice(&2u32.to_le_bytes()); // item count
+        for (trick, item_type) in [(1u16, 8u32), (2, 9)] {
+            let item = crate::ztshowscriptmgr::ShowScriptItem { id: trick, item_type, ..Default::default() };
+            buf.extend_from_slice(&crate::ztshowscriptmgr::script::encode_item(&item));
+        }
+        buf.extend_from_slice(&0u16.to_le_bytes()); // makeID counter
+        io_redirect::begin_replay(buf);
+        let ok = ztshowscriptmgr::load_mgr(file_ptr, 0x70);
+        io_redirect::end_replay();
+        check!(ok, "a script with an item of another species should load");
+        let kept = (ztshowscriptmgr::script_item_count_by_id(56), ztshowscriptmgr::item_full_by_id(56, 0).map(|item| item.id));
+        check!(kept == (1, Some(2)), "only the item of the script's species should be kept");
+    }
+
     // version > 0x60 with the trailing counter present: counter restored.
     ztshowscriptmgr::live_support::reset_state();
     {

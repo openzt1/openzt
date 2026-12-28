@@ -339,7 +339,7 @@ pub fn show_info_load(this: u32, file: *const u32, version: u32) -> bool {
     for _ in 0..show_count {
         let mut id: u32 = 0;
         ok &= read_field(&mut id as *mut u32 as u32, 4, file);
-        add_show(this, id);
+        add_show(this, save_trailer::remap(id));
     }
 
     if version < 99 {
@@ -409,7 +409,7 @@ pub fn show_info_load(this: u32, file: *const u32, version: u32) -> bool {
             }
         };
 
-        let (node, _was_inserted) = find_or_insert_pending_script_node(this, unit_type_id);
+        let (node, _was_inserted) = find_or_insert_pending_script_node(this, save_trailer::remap(unit_type_id));
         save_to_memory(node + 0x1c, record.current);
         save_to_memory(node + 0x1e, record.pending);
         save_to_memory(node + 0x24, record.field_0x24);

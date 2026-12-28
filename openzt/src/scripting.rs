@@ -613,7 +613,7 @@ pub fn init() {
             if file_ptr.is_null() {
                 return Ok((String::new(), Some(format!("fopen failed for {:?}", path))));
             }
-            let load_result = unsafe { LOAD_FILE.original()(file_ptr as *const u8) };
+            let load_result = unsafe { LOAD_FILE.hooked()(file_ptr as *const u8) };
             unsafe { FCLOSE.original()(file_ptr) };
 
             if (load_result & 0xff) != 0 {

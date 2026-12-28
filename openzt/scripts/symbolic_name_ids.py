@@ -11,6 +11,10 @@ graphics), all naming their IDs `@name`, then runs three games through the deter
 The first save's trailer (`save_trailer.rs`) must name the new animal's allocated ID by key and list it as the mod's
 content, but not the redefined stock rocks; the save vanilla writes has no trailer.
 
+Four more games check that a load remaps IDs (stage 7). One writes the IDs of the mod's strings into the ID fields of the
+zoo and saves; the others load it as it is, load it with `OPENZT_SHUFFLE_IDS` set, which gives every key and user-content
+type another ID, and save, and load that save without it. Every ID field must name the same keys each time.
+
 The configs are copied from the installed game, so nothing of it is committed. `lrock1` names strings with `the` and
 `long` attributes and `srock1` names strings without them. The mod is removed and `openzt.toml` restored afterwards.
 Output goes to `target/tolerance/names/`.
@@ -20,13 +24,13 @@ Output goes to `target/tolerance/names/`.
 import argparse
 import configparser
 import re
-import struct
 import sys
 import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_test_shards import GAME, build, install, zoo_running  # noqa: E402
+from save_trailer_file import trailer  # noqa: E402
 from sim_trace import preserved_ini  # noqa: E402
 from string_id_determinism import with_order  # noqa: E402
 from vanilla_tolerance import OUT, Failed, actions, run  # noqa: E402
@@ -76,7 +80,10 @@ beast = "Oztlion"
 beasthelp = "A lion."
 boulder = "Oztboulder"
 boulderhelp = "A boulder."
-"""
+""" + "".join(f'field_{field} = "{field}"\n' for field in (
+    "guest_return_building", "guest_seen", "unit_trick", "rubble_source", "thought", "show_schedule_added",
+    "show_map_added", "show_current_species", "show_keeper_type", "script_species", "script_trick_upcoming",
+    "script_item_building", "script_item_help"))
 # {type: (name, article, help, long help)}
 SERVED = {
     "lrock1": ("Oztrock", "the Oztrock", "A rock.", "A rock with much to say."),
@@ -142,38 +149,6 @@ def names(tick):
     return [f"{tick} tolerance names {entity}" for entity in TYPES]
 
 
-def trailer(path):
-    """({id: key}, {type key: source}) of the trailer at the end of a save, or `None` if it has none."""
-    data = path.read_bytes()
-    if data[-8:] != b"OZTTRAIL":
-        return None
-    length = struct.unpack("<I", data[-12:-8])[0]
-    payload, at = data[-12 - length:-12], 0
-
-    def number(size=4):
-        nonlocal at
-        at += size
-        return int.from_bytes(payload[at - size:at], "little")
-
-    def string():
-        nonlocal at
-        size = number()
-        at += size
-        return payload[at - size:at].decode("latin-1")
-
-    if number() != 1:
-        raise Failed(f"{path.name}: unknown trailer format")
-    ids, content = {}, {}
-    for _ in range(number()):
-        key = number()
-        number(1)
-        ids[key] = string()
-    for _ in range(number()):
-        type_key = string()
-        content[type_key] = f"{string()} {string()}" if number(1) == 0 else string()
-    return ids, content
-
-
 def check_trailers(placed, played, beast_id):
     saved = trailer(placed)
     if saved is None:
@@ -201,6 +176,55 @@ def scripts(ticks):
             f"{ticks} tolerance save played.zoo expect ok"]
     check = ["auto_dialog accept", *names(0)]
     return ["\n".join(lines) + "\n" for lines in (place, play, check)]
+
+
+def refs(folder):
+    """{field: "key*count|..."} of the run's `refs` action."""
+    (_, values), = actions(folder, "refs")
+    return values
+
+
+def check_remap(args):
+    """The four games of the module's last paragraph. Returns the failures."""
+    keyed_script = "\n".join([
+        "auto_dialog accept", "0 cash 500000", "0 place oztlion near 32,20 radius 40 expect ok",
+        "0 tolerance favourite oztlion", "0 tolerance inject_keyed expect ok", "0 tolerance save keyed.zoo expect ok"]) + "\n"
+    load = "auto_dialog accept\n0 tolerance names oztlion\n0 tolerance refs\n"
+    keyed = run("names/keyed", args.zoo, keyed_script, 0, False, 1, args.timeout)
+    plain = run("names/plain", keyed / "keyed.zoo", load + "0 tolerance save plain.zoo expect ok\n", 0, False, 1, args.timeout)
+    moved = run("names/moved", keyed / "keyed.zoo", load + "0 tolerance save moved.zoo expect ok\n", 0, False, 1, args.timeout,
+                shuffle=True)
+    back = run("names/back", moved / "moved.zoo", load, 0, False, 1, args.timeout)
+    restored = run("names/restored", plain / "plain.zoo", load, 0, False, 1, args.timeout)
+
+    failures = []
+    for folder in (keyed, plain, moved, back, restored):
+        failures += reports(folder)[1]
+    if failures:
+        return failures
+    ids = [dict(actions(folder, "names")[0][1])["name_id"] for folder in (plain, moved, back)]
+    if ids[0] == ids[1] or ids[0] != ids[2]:
+        failures.append(f"the new animal's ID, plain, shuffled and plain again: {ids}")
+    # `back` has been through one load more than `plain`, as `restored` has.
+    for label, expected, actual in (("shuffled", refs(plain), refs(moved)), ("back", refs(restored), refs(back))):
+        for field in expected:
+            if expected[field] != actual.get(field):
+                failures.append(f"{label} {field}: {actual.get(field)}, expected {expected[field]}")
+    named = [field for field, value in refs(moved).items() if MOD in value or "user:" in value]
+    print("fields naming keys under shuffled IDs:", " ".join(named))
+    if len(named) < 14:
+        failures.append(f"only {named} hold keys")
+    before, after = trailer(plain / "plain.zoo"), trailer(moved / "moved.zoo")
+    if before is None or after is None:
+        return failures + ["a save has no trailer"]
+    keys = [{key: number for number, key in ids.items()} for ids, _ in (before, after)]
+    # A few keys can keep their ID: every probe that starts among the user-type IDs ends just above them.
+    same = sorted(key for key in keys[0] if keys[0].get(key) == keys[1].get(key))
+    if set(keys[0]) != set(keys[1]) or len(same) > len(keys[0]) // 4:
+        failures.append(f"keys {set(keys[0]) ^ set(keys[1])} in one trailer only, {same} under one ID in both")
+    users = sum(1 for key in keys[0] if not key.startswith(MOD))
+    print(f"trailer keys: {len(keys[0])}, of which user-content types and other keys: {users}")
+    return failures
 
 
 def check(rounds):
@@ -257,6 +281,7 @@ def main():
             placed = run("names/placed", args.zoo, place, 0, False, 100, args.timeout)
             played = run("names/played", placed / "placed.zoo", play, args.ticks, True, 100, args.timeout)
             checked = run("names/checked", played / "played.zoo", check_script, 0, False, 1, args.timeout)
+            remap_failures = check_remap(args)
     except Failed as error:
         print(error)
         return 1
@@ -264,7 +289,7 @@ def main():
         config_path.write_bytes(config)
         archive.unlink(missing_ok=True)
 
-    rounds, failures = [], []
+    rounds, failures = [], remap_failures
     for folder in (placed, played, checked):
         part, failed = reports(folder)
         rounds += part

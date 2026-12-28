@@ -243,7 +243,7 @@ pub(crate) fn type_from_id(id: u32) -> u32 {
 
 /// The species ids `getRandomTypeID` chooses among: every registered type whose `is_special_animal` byte is clear, in key
 /// order.
-fn eligible_type_ids() -> Vec<u32> {
+pub(crate) fn eligible_type_ids() -> Vec<u32> {
     let head: u32 = get_from_memory(registry_container());
     walk_nodes(head)
         .filter(|&node| get_from_memory::<u8>(get_from_memory::<u32>(node + NODE_VALUE) + IS_SPECIAL_ANIMAL) == 0)

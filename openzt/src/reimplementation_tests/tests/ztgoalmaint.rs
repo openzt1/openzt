@@ -696,6 +696,7 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
         PriorityEarlyExit,
         StealFromFartherWorker,
         DoNotStealFromCloserWorker,
+        StaleTaskTile,
     }
 
     let cases = [
@@ -705,6 +706,8 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
         ("priority_early_exit", DecideCase::PriorityEarlyExit),
         ("steal_from_farther", DecideCase::StealFromFartherWorker),
         ("no_steal_from_closer", DecideCase::DoNotStealFromCloserWorker),
+        // The port alone gets the task: it must pass it over, as if the list were empty.
+        ("stale_task_tile", DecideCase::StaleTaskTile),
     ];
 
     for (case_name, case) in cases {
@@ -776,6 +779,7 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
                 _pad: [0; 3],
             });
             save_to_memory(o_addr + MAINT_TASK_2C0, t_assigned.as_mut() as *mut FakeMaintTask as u32);
+            let mut t_stale = Box::new(FakeMaintTask { kind: 9, tile: world.tile_addr(1, 2) + 4, assigned_worker: 0, priority: 0, _pad: [0; 3] });
 
             let mut sentinel = Box::new(FakeListNode { next: 0, prev: 0, task: 0 });
             let s_addr = sentinel.as_mut() as *mut FakeListNode as u32;
@@ -785,6 +789,8 @@ pub(crate) fn run_ztgoalmaintduties_live_test(failure_log: &mut Option<std::fs::
             let mut nodes: Vec<Box<FakeListNode>> = Vec::new();
             let task_ptrs: Vec<u32> = match case {
                 DecideCase::EmptyTaskList => vec![],
+                DecideCase::StaleTaskTile if hooked => vec![t_stale.as_mut() as *mut FakeMaintTask as u32],
+                DecideCase::StaleTaskTile => vec![],
                 DecideCase::PriorityEarlyExit => vec![
                     t_unknown.as_mut() as *mut FakeMaintTask as u32,
                     t_skipped.as_mut() as *mut FakeMaintTask as u32,
