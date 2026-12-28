@@ -33,11 +33,18 @@ pub fn get_lowercase_table_ptr() -> u32 {
 /// Get the Windows ANSI code page encoding for the current system locale
 #[cfg(windows)]
 fn get_system_ansi_encoding() -> &'static Encoding {
-    use windows::Win32::Globalization::GetACP;
+    use windows::Win32::Globalization::{GetACP, CP_UTF8};
 
-    let code_page = unsafe { GetACP() };
+    let mut code_page = unsafe { GetACP() };
 
     info!("Detected system ANSI code page: {}", code_page);
+
+    // Windows' "use UTF-8 for worldwide language support" option. The legacy game files are still in the locale's own
+    // code page, and `decode_game_text` tries UTF-8 before falling back to this one anyway.
+    if code_page == CP_UTF8 {
+        code_page = system_locale_ansi_code_page().unwrap_or(1252);
+        info!("Using the system locale's code page for legacy files: {}", code_page);
+    }
 
     match code_page {
         1250 => encoding_rs::WINDOWS_1250, // Central/Eastern Europe
@@ -59,6 +66,19 @@ fn get_system_ansi_encoding() -> &'static Encoding {
             encoding_rs::WINDOWS_1252
         }
     }
+}
+
+/// The ANSI code page of the system locale, which the UTF-8 option does not change. `None` for a locale that never had
+/// one.
+#[cfg(windows)]
+fn system_locale_ansi_code_page() -> Option<u32> {
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IDEFAULTANSICODEPAGE, LOCALE_NAME_SYSTEM_DEFAULT, LOCALE_RETURN_NUMBER};
+
+    // With `LOCALE_RETURN_NUMBER` the buffer receives a `u32` across two `u16`s.
+    let mut buffer = [0u16; 2];
+    let written = unsafe { GetLocaleInfoEx(LOCALE_NAME_SYSTEM_DEFAULT, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER, Some(&mut buffer)) };
+    let code_page = u32::from(buffer[0]) | (u32::from(buffer[1]) << 16);
+    (written != 0 && code_page != 0).then_some(code_page)
 }
 
 /// Decode bytes from game files, trying UTF-8 first, then system ANSI encoding
@@ -200,6 +220,12 @@ mod tests {
         println!("Detected system encoding: {:?}", encoding.name());
         // Just verify it doesn't panic and returns something
         assert!(!encoding.name().is_empty());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn test_system_locale_code_page_is_a_legacy_one() {
+        assert_ne!(system_locale_ansi_code_page(), Some(windows::Win32::Globalization::CP_UTF8));
     }
 
     #[test]
