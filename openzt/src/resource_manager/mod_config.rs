@@ -121,6 +121,16 @@ pub struct DevConfig {
     /// Console listening address (default: "127.0.0.1:8080")
     #[serde(default = "default_console_listen")]
     pub console_listen: String,
+
+    /// Milliseconds a console script may run before it is aborted (default: 5000)
+    #[serde(default = "default_script_time_budget_ms")]
+    pub script_time_budget_ms: u32,
+}
+
+pub const DEFAULT_SCRIPT_TIME_BUDGET_MS: u32 = 5000;
+
+fn default_script_time_budget_ms() -> u32 {
+    DEFAULT_SCRIPT_TIME_BUDGET_MS
 }
 
 fn default_true() -> bool {
@@ -194,6 +204,7 @@ impl Default for DevConfig {
     fn default() -> Self {
         DevConfig {
             console_listen: "127.0.0.1:8080".to_string(),
+            script_time_budget_ms: DEFAULT_SCRIPT_TIME_BUDGET_MS,
         }
     }
 }
@@ -265,7 +276,7 @@ fn load_openzt_config_from_disk() -> OpenZTConfig {
                     };
 
                     let dev_complete = if let Some(dev) = toml_value.get("dev") {
-                        dev.get("console_listen").is_some()
+                        dev.get("console_listen").is_some() && dev.get("script_time_budget_ms").is_some()
                     } else {
                         false
                     };
@@ -539,6 +550,14 @@ warn_on_conflicts = true
         // logging should use defaults (serde's #[serde(default)])
         assert!(parsed.logging.log_to_file);
         assert_eq!(parsed.logging.level, LogLevel::Warn);
+    }
+
+    #[test]
+    fn test_script_time_budget_setting() {
+        let parsed: OpenZTConfig = toml::from_str("[dev]\nscript_time_budget_ms = 250").unwrap();
+        assert_eq!(parsed.dev.script_time_budget_ms, 250);
+        let older: OpenZTConfig = toml::from_str("[dev]\nconsole_listen = \"127.0.0.1:1\"").unwrap();
+        assert_eq!(older.dev.script_time_budget_ms, DEFAULT_SCRIPT_TIME_BUDGET_MS);
     }
 
     #[test]

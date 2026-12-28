@@ -47,6 +47,7 @@ pub mod zoo_console {
 pub fn init() {
     let config = crate::resource_manager::mod_config::get_openzt_config();
     info!("Initializing Lua console on {}", config.dev.console_listen);
+    crate::scripting::set_time_budget(config.dev.script_time_budget_ms);
     zoo_console::init();
 }
 

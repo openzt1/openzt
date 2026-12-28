@@ -1,12 +1,19 @@
 mod format;
+mod limits;
 
-use mlua::{IntoLuaMulti, Lua, MultiValue};
+use mlua::{IntoLuaMulti, Lua, MultiValue, VmState};
 use std::sync::LazyLock;
 use std::sync::Mutex;
-use tracing::info;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+use tracing::{error, info};
 
 pub(crate) use self::format::MAX_OUTPUT_BYTES;
 use self::format::{write_values, Output};
+#[doc(hidden)]
+pub use self::limits::CommandTimer;
+use self::limits::{Budget, MEMORY_FULL, MEMORY_LIMIT};
+use crate::resource_manager::mod_config::DEFAULT_SCRIPT_TIME_BUDGET_MS;
 use crate::resource_manager::openzt_mods::extensions;
 use crate::resource_manager::openzt_mods::legacy_attributes::{self, LegacyEntityType};
 
@@ -27,7 +34,8 @@ pub fn command_result<T: CommandValue>(result: mlua::Result<T>) -> mlua::Result<
 /// Macro to simplify registering Lua functions
 ///
 /// The body returns `mlua::Result<T>` where `T` is a [`CommandValue`]. A command that fails returns `Err`, which
-/// raises a Lua error that scripts can catch with `pcall`. An empty list is not a failure.
+/// raises a Lua error that scripts can catch with `pcall`. An empty list is not a failure. A command is never
+/// interrupted by the script's time budget.
 ///
 /// # Usage
 /// ```rust
@@ -66,7 +74,10 @@ macro_rules! lua_fn {
             $name,
             $desc,
             $sig,
-            |lua| lua.create_function(|_, ()| -> ::mlua::Result<_> { $crate::scripting::command_result($body) }).unwrap()
+            |lua| lua.create_function(|lua, ()| -> ::mlua::Result<_> {
+                let _timer = $crate::scripting::CommandTimer::start(lua);
+                $crate::scripting::command_result($body)
+            }).unwrap()
         ).unwrap()
     };
 
@@ -76,7 +87,10 @@ macro_rules! lua_fn {
             $name,
             $desc,
             $sig,
-            |lua| lua.create_function(|_, $arg: $arg_ty| -> ::mlua::Result<_> { $crate::scripting::command_result($body) }).unwrap()
+            |lua| lua.create_function(|lua, $arg: $arg_ty| -> ::mlua::Result<_> {
+                let _timer = $crate::scripting::CommandTimer::start(lua);
+                $crate::scripting::command_result($body)
+            }).unwrap()
         ).unwrap()
     };
 
@@ -86,27 +100,56 @@ macro_rules! lua_fn {
             $name,
             $desc,
             $sig,
-            |lua| lua.create_function(|_, ($($arg),+): ($($arg_ty),+)| -> ::mlua::Result<_> { $crate::scripting::command_result($body) }).unwrap()
+            |lua| lua.create_function(|lua, ($($arg),+): ($($arg_ty),+)| -> ::mlua::Result<_> {
+                let _timer = $crate::scripting::CommandTimer::start(lua);
+                $crate::scripting::command_result($body)
+            }).unwrap()
         ).unwrap()
     };
 }
 
 static LUA_CONTEXT: LazyLock<Mutex<Lua>> = LazyLock::new(|| Mutex::new(new_lua()));
 
-/// A state whose `print` writes into the running chunk's [`Output`].
+/// Slots of mlua's reference stack to allocate up front.
+const REFERENCE_SLOTS: usize = 16 * 1024;
+
+static TIME_BUDGET_MS: AtomicU32 = AtomicU32::new(DEFAULT_SCRIPT_TIME_BUDGET_MS);
+
+/// Sets how long a chunk may run before it is aborted.
+pub fn set_time_budget(milliseconds: u32) {
+    TIME_BUDGET_MS.store(milliseconds, Ordering::Relaxed);
+}
+
+/// A state whose `print` writes into the running chunk's [`Output`], and which holds a chunk to its [`Budget`] and to
+/// [`MEMORY_LIMIT`].
 fn new_lua() -> Lua {
     let lua = Lua::new();
+    // mlua panics if it cannot grow its reference stack, which the memory limit can cause. The stack never shrinks, so
+    // grow it while there is no limit.
+    drop((0..REFERENCE_SLOTS).map(|_| lua.create_table()).collect::<Vec<_>>());
     let print = lua
         .create_function(|lua, args: MultiValue| {
             if let Some(mut output) = lua.app_data_mut::<Output>() {
+                // The formatter has its own caps, and can need more references than were allocated.
+                let limit = lua.set_memory_limit(0)?;
                 write_values(&mut output, &args);
                 output.push("\n");
+                lua.set_memory_limit(limit)?;
             }
             Ok(())
         })
         .unwrap();
     lua.globals().set("print", print).unwrap();
+    lua.set_interrupt(|lua| match lua.app_data_mut::<Budget>() {
+        Some(mut budget) => budget.check(Instant::now()),
+        None => Ok(VmState::Continue),
+    });
+    set_memory_limit(&lua, MEMORY_LIMIT);
     lua
+}
+
+fn set_memory_limit(lua: &Lua, limit: usize) {
+    lua.set_memory_limit(limit).expect("mlua owns this state, so it controls its allocator");
 }
 
 // Metadata for help() function
@@ -116,6 +159,7 @@ struct LuaFunctionMeta {
     name: String,
     description: String,
     signature: String,
+    create: fn(&Lua) -> mlua::Function,
 }
 
 /// Registers a Lua function with metadata for help()
@@ -125,6 +169,7 @@ pub fn add_lua_function(name: &str, description: &str, signature: &str, func_clo
         name: name.to_string(),
         description: description.to_string(),
         signature: signature.to_string(),
+        create: func_closure,
     });
 
     // Register function in Lua global scope
@@ -134,31 +179,82 @@ pub fn add_lua_function(name: &str, description: &str, signature: &str, func_clo
     globals.set(name, func)
 }
 
-/// Runs a chunk and returns everything it `print`ed followed by all of its return values, tab-separated.
-/// On failure the error follows whatever had been printed.
-pub fn execute_lua(code: &str) -> Result<String, String> {
-    let lua = LUA_CONTEXT.lock().unwrap();
-    lua.set_app_data(Output::new(MAX_OUTPUT_BYTES));
-    let result = lua.load(code).eval::<MultiValue>();
-    let mut output = lua.remove_app_data::<Output>().expect("set above and only borrowed inside print");
-    match result {
-        Ok(values) => {
-            write_values(&mut output, &values);
-            Ok(output.finish())
-        }
-        Err(e) => {
-            let truncated = output.is_truncated();
-            let mut text = output.finish();
-            if truncated {
-                text.push('\n');
-            }
-            let mut error = Output::new(MAX_OUTPUT_BYTES);
-            error.push("Lua error: ");
-            error.push(&e.to_string());
-            text.push_str(&error.finish());
-            Err(text)
+/// Replaces the state with one holding only the registered commands.
+fn reset_state(lua: &mut Lua) {
+    let fresh = new_lua();
+    for meta in LUA_FUNCTION_METADATA.lock().unwrap().iter() {
+        if let Err(e) = fresh.globals().set(meta.name.as_str(), (meta.create)(&fresh)) {
+            error!("Cannot register {} again: {e}", meta.name);
         }
     }
+    *lua = fresh;
+}
+
+/// Collects what a chunk left behind if it failed or filled the memory. Returns true if the script's data is still held
+/// and fills the limit, in which case the state had to be replaced.
+fn reclaim_memory(lua: &mut Lua, failed: bool) -> bool {
+    if !failed && lua.used_memory() <= MEMORY_FULL {
+        return false;
+    }
+    // Twice, as the first call may only finish a cycle that was under way.
+    for _ in 0..2 {
+        if let Err(e) = lua.gc_collect() {
+            error!("Lua garbage collection failed: {e}");
+        }
+    }
+    if lua.used_memory() <= MEMORY_FULL {
+        return false;
+    }
+    reset_state(lua);
+    true
+}
+
+const STATE_RESET: &str = "The script's data filled the memory limit, so the Lua state was reset and its globals are gone.";
+
+/// Runs a chunk and returns everything it `print`ed followed by all of its return values, tab-separated.
+/// On failure the error follows whatever had been printed. The chunk is held to the configured time budget.
+pub fn execute_lua(code: &str) -> Result<String, String> {
+    execute_within(code, Duration::from_millis(TIME_BUDGET_MS.load(Ordering::Relaxed).into()))
+}
+
+pub(crate) fn execute_within(code: &str, time_budget: Duration) -> Result<String, String> {
+    let mut lua = LUA_CONTEXT.lock().unwrap();
+    lua.set_app_data(Output::new(MAX_OUTPUT_BYTES));
+    lua.set_app_data(Budget::new(time_budget, Instant::now()));
+    let result = lua.load(code).eval::<MultiValue>();
+    let budget = lua.remove_app_data::<Budget>().expect("set above and only borrowed while the chunk runs");
+    let mut output = lua.remove_app_data::<Output>().expect("set above and only borrowed inside print");
+
+    set_memory_limit(&lua, 0);
+    // Consumes the returned values, so that they are garbage by the time memory is reclaimed.
+    let returned = result.map(|values| {
+        if !budget.is_exceeded() {
+            write_values(&mut output, &values);
+        }
+    });
+    // An abort that the chunk caught still fails it.
+    let failure = if budget.is_exceeded() { Some(budget.error()) } else { returned.err() };
+    let reset = reclaim_memory(&mut lua, failure.is_some());
+    set_memory_limit(&lua, MEMORY_LIMIT);
+
+    let truncated = output.is_truncated();
+    let mut text = output.finish();
+    if let Some(e) = &failure {
+        if truncated {
+            text.push('\n');
+        }
+        let mut error = Output::new(MAX_OUTPUT_BYTES);
+        error.push("Lua error: ");
+        error.push(&e.to_string());
+        text.push_str(&error.finish());
+    }
+    if reset {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(STATE_RESET);
+    }
+    if failure.is_some() { Err(text) } else { Ok(text) }
 }
 
 fn parse_entity_type(name: &str) -> mlua::Result<LegacyEntityType> {
@@ -713,5 +809,96 @@ mod tests {
         assert_eq!(execute_lua("return (pcall(test_needs_u32, -1))").as_deref(), Ok("false"));
         assert!(execute_lua("test_needs_u32('x')").is_err());
         assert_eq!(execute_lua("return test_needs_u32('7')").as_deref(), Ok("7"));
+    }
+
+    const SHORT: Duration = Duration::from_millis(100);
+    // Long enough that only the memory limit can stop a chunk that fills it.
+    const LONG: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn runaway_scripts_are_aborted_however_they_catch_it() {
+        for code in [
+            "while true do end",
+            "repeat until false",
+            "for i = 1, math.huge do end",
+            "local function f() f() end while true do pcall(f) end",
+            "while true do pcall(function() while true do end end) end",
+            "pcall(function() while true do end end) return 'swallowed'",
+            "local ok = pcall(function() while true do end end) local x = 1",
+            "local function spin() while true do pcall(spin) end end spin()",
+            "xpcall(function() while true do end end, function() while true do end end) return 1",
+            "while true do coroutine.resume(coroutine.create(function() while true do end end)) end",
+            "while true do pcall(coroutine.wrap(function() while true do end end)) end",
+            "table.sort({ 3, 2, 1 }, function() while true do end end)",
+            "return string.find(string.rep('a', 100000), '.-.-.-.-b$')",
+        ] {
+            let started = Instant::now();
+            let got = execute_within(code, SHORT);
+            assert!(got.as_ref().is_err_and(|e| e.contains("time budget of 100 ms")), "{code}: {got:?}");
+            assert!(started.elapsed() < Duration::from_secs(10), "{code} took {:?}", started.elapsed());
+            assert_eq!(execute_within("return 1", SHORT).as_deref(), Ok("1"), "after {code}");
+        }
+    }
+
+    #[test]
+    fn an_aborted_script_keeps_what_it_printed() {
+        let error = execute_within("print('started') while true do end", SHORT).unwrap_err();
+        assert!(error.starts_with("started\nLua error: "), "{error}");
+    }
+
+    #[test]
+    fn a_slow_command_does_not_fail_its_script() {
+        lua_fn!("test_sleep", "test", "test_sleep(ms)", |ms: u32| {
+            std::thread::sleep(Duration::from_millis(ms.into()));
+            Ok(())
+        });
+        assert_eq!(execute_within("test_sleep(300) return 'done'", SHORT).as_deref(), Ok("done"));
+        let endless = execute_within("while true do test_sleep(110) end", SHORT);
+        assert!(endless.as_ref().is_err_and(|e| e.contains("time budget")), "{endless:?}");
+    }
+
+    #[test]
+    fn a_script_that_needs_too_much_memory_fails_and_the_state_recovers() {
+        lua_fn!("test_survivor", "test", "test_survivor()", || { Ok(true) });
+        for code in [
+            "local s = 'x' while true do s = s .. s end",
+            "local t = {} while true do t[#t + 1] = { #t } end",
+            "return buffer.create(200000000)",
+        ] {
+            let got = execute_within(code, LONG);
+            assert!(got.as_ref().is_err_and(|e| e.contains("memory") && !e.contains(STATE_RESET)), "{code}: {got:?}");
+            assert_eq!(execute_within("return test_survivor(), #string.rep('x', 1000000)", LONG).as_deref(), Ok("true\t1000000"), "after {code}");
+        }
+    }
+
+    #[test]
+    fn globals_that_fill_the_memory_reset_the_state() {
+        lua_fn!("test_outlives_reset", "test", "test_outlives_reset()", || { Ok(true) });
+        let fill = "test_kept = {} while true do test_kept[#test_kept + 1] = { #test_kept } end";
+        let caught = format!("pcall(function() {fill} end) return 'caught'");
+        for code in [fill, &caught] {
+            let got = execute_within(code, LONG).unwrap_or_else(|e| e);
+            assert!(got.ends_with(STATE_RESET), "{code}: {got}");
+            assert_eq!(execute_within("return test_kept, test_outlives_reset()", LONG).as_deref(), Ok("nil\ttrue"), "after {code}");
+        }
+        // The new state is limited too.
+        assert!(execute_within("local s = 'x' while true do s = s .. s end", LONG).is_err());
+    }
+
+    #[test]
+    fn values_returned_by_an_aborted_script_are_not_counted_as_its_data() {
+        let code = "local big = {} for i = 1, 59 do big[i] = buffer.create(1048576) end pcall(function() while true do end end) return big";
+        let got = execute_within(code, Duration::from_secs(1)).unwrap_err();
+        assert!(got.contains("time budget") && !got.contains(STATE_RESET), "{got}");
+    }
+
+    #[test]
+    fn results_are_formatted_when_the_memory_is_full() {
+        let full = "local keep = {} pcall(function() while true do keep[#keep + 1] = {} end end) ";
+        let got = execute_within(&format!("{full} return keep[1], keep[2], keep[3]"), LONG);
+        assert_eq!(got.as_deref(), Ok("{}\t{}\t{}"));
+        let printed = execute_within(&format!("{full} print(keep) return 1"), LONG).unwrap_or_else(|e| e);
+        assert!(printed.contains("too many entries"), "{}", &printed[..printed.len().min(200)]);
+        assert_eq!(execute_within("return 1", LONG).as_deref(), Ok("1"));
     }
 }

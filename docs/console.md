@@ -32,6 +32,17 @@ A reply holds everything the chunk `print`ed, then all of its return values sepa
 follows whatever was printed. Tables are shown with sorted keys, repeated ancestors as `<cycle>` and tables nested more
 than 8 deep as `{...}`. A reply longer than 1 MiB is truncated, and a table with more than 100,000 entries is not listed.
 
+### Limits
+
+A chunk that runs longer than `script_time_budget_ms` under `[dev]` (default 5000) is aborted with a Lua error. `pcall`
+can catch that error, but the next call, return or loop iteration raises it again, and the chunk fails however it ends.
+Commands are never interrupted, and the time of one taking 100 ms or more (such as `load_game`) is not counted, for the
+first 16 such commands of a chunk. A single long call into Luau's libraries that runs no Lua, such as `table.move` over
+billions of indices, cannot be interrupted.
+
+The Lua state may hold 64 MiB. Going over raises a "not enough memory" error. If the script's globals still fill the
+limit afterwards, the state is replaced by a fresh one, losing all globals, and the reply says so.
+
 **Example Commands**:
 ```lua
 -- List all available functions

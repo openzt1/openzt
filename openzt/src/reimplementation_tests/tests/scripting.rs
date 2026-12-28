@@ -8,7 +8,7 @@ use openzt_console::{Response, read_response, write_request};
 
 use crate::command_console;
 use crate::reimplementation_tests::harness::finish_test;
-use crate::scripting::execute_lua;
+use crate::scripting::{execute_lua, execute_within};
 use crate::string_registry::load_string_by_id;
 
 /// A client on its own thread talks to a server inside the game, while this (the game) thread runs what arrives.
@@ -124,6 +124,24 @@ pub(crate) fn run_scripting_luau_live_test(failure_log: &mut Option<std::fs::Fil
     let after = execute_lua("return ping()");
     if after.as_deref() != Ok("pong") {
         failures.push(format!("the state is unusable after errors: {after:?}"));
+    }
+
+    // The interrupt and the memory limit, with the errors they raise unwinding through Luau on the game thread.
+    let (short, long) = (Duration::from_millis(100), Duration::from_secs(60));
+    for (code, budget, expected) in [
+        ("while true do end", short, "time budget"),
+        ("while true do pcall(function() while true do end end) end", short, "time budget"),
+        ("local t = {} while true do t[#t + 1] = string.rep('x', 65536) .. #t end", long, "memory"),
+        ("kept = {} while true do kept[#kept + 1] = { #kept } end", long, "state was reset"),
+    ] {
+        let got = execute_within(code, budget);
+        if !got.as_ref().is_err_and(|err| err.contains(expected)) {
+            failures.push(format!("{code:?} gave {got:?}, expected an error containing {expected:?}"));
+        }
+        let after = execute_lua("return ping(), kept");
+        if after.as_deref() != Ok("pong\tnil") {
+            failures.push(format!("the state is unusable after {code:?}: {after:?}"));
+        }
     }
 
     finish_test(test_name, failures, failure_log)
