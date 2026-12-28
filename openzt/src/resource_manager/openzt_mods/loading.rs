@@ -14,6 +14,7 @@ use tracing::{debug, error, info};
 
 use crate::{
     animation::Animation,
+    localisation::is_identifier,
     mods,
     provenance::Source,
     string_ids::{self, KeyedString},
@@ -451,11 +452,6 @@ pub fn parse_def(mod_id: &str, file_name: &str, file_map: &HashMap<String, Box<[
     info!("Parsed defs: {}", defs.len());
 
     Ok(defs)
-}
-
-/// Whether `name` is a Fluent identifier: `[a-zA-Z][a-zA-Z0-9_-]*`.
-fn is_identifier(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 /// The keys a definition file declares under `[strings]`, with their text.

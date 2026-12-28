@@ -56,6 +56,9 @@ mod string_registry;
 /// Measures the ID space free for allocated string and type IDs.
 mod string_ids;
 
+/// Text mods ship as Project Fluent files.
+mod localisation;
+
 /// Records which mod or ztd defined each entity type.
 mod provenance;
 
