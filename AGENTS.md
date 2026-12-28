@@ -10,7 +10,9 @@ cargo action (build, check, clippy, test, run, docs). If `openzt.bat` lacks a co
 - ❌ `cargo check` → ✅ `./openzt.bat check`; likewise `build`, `clippy`, `test`.
 
 **On Linux** batch files do not work. Call cargo directly and **always pass `--target=i686-pc-windows-gnu`** (the `thiscall`
-and `stdcall` ABIs are Windows-specific; without the target you get ABI errors):
+and `stdcall` ABIs are Windows-specific; without the target you get ABI errors). The Lua runtime (Luau) is C++17, so a
+MinGW-w64 **C++** compiler is needed (`g++-mingw-w64-i686` on Debian/Ubuntu); `.cargo/config.toml` links `libstdc++`
+statically so the DLL does not need the MinGW runtime.
 
 ```bash
 cargo build  --manifest-path openzt/Cargo.toml --lib --target=i686-pc-windows-gnu   # likewise check, clippy, test

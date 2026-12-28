@@ -7,6 +7,7 @@
 
 pub(crate) mod ambients;
 pub(crate) mod hook_registry;
+pub(crate) mod scripting;
 pub(crate) mod string_ids;
 pub(crate) mod load_string;
 pub(crate) mod missing_content;

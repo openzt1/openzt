@@ -625,3 +625,29 @@ pub fn init() {
         }
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_is_luau() {
+        assert!(execute_lua("return _VERSION").unwrap().starts_with("Luau"));
+    }
+
+    // Commands such as `read_entity_offset` parse their arguments from the text Lua converts them to.
+    #[test]
+    fn command_receives_numbers_as_parseable_text() {
+        lua_fn!("test_join_args", "test", "test_join_args(...)", |args: mlua::Variadic<String>| { Ok(args.join(",")) });
+        let joined = execute_lua("return test_join_args(9500, 0x150, 4294967295, -1, 1.5, 'u32')");
+        assert_eq!(joined.as_deref(), Ok("9500,336,4294967295,-1,1.5,u32"));
+    }
+
+    #[test]
+    fn command_argument_errors_are_catchable_and_leave_the_state_usable() {
+        lua_fn!("test_needs_u32", "test", "test_needs_u32(n)", |n: u32| { Ok(n) });
+        assert_eq!(execute_lua("return (pcall(test_needs_u32, -1))").as_deref(), Ok("false"));
+        assert!(execute_lua("test_needs_u32('x')").is_err());
+        assert_eq!(execute_lua("return test_needs_u32('7')").as_deref(), Ok("7"));
+    }
+}

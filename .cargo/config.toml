@@ -1,0 +1,3 @@
+[env]
+# Luau is C++: link libstdc++ into MinGW-built DLLs so they load without the MinGW runtime.
+CXXSTDLIB_i686_pc_windows_gnu = "static:-bundle=stdc++"

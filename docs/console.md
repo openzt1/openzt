@@ -4,7 +4,11 @@ Reference for the runtime Lua console and adding commands. Linked from `AGENTS.m
 
 ## Lua Console (Runtime Scripting)
 
-The console executes Lua code directly on the game thread. Connect after OpenZT is running:
+The console executes Lua code directly on the game thread. The runtime is [Luau](https://luau.org), not LuaJIT: there is
+no `io`, `ffi`, `jit` or `bit` library (use `bit32`) and no `goto`. Luau is C++, so `openzt.dll` needs `msvcp140.dll` from
+the x86 Visual C++ Redistributable, alongside the `vcruntime140.dll` it already needed.
+
+Connect after OpenZT is running:
 
 ```bash
 ./openzt.bat console
