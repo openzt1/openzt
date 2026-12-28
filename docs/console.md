@@ -14,6 +14,10 @@ Connect after OpenZT is running:
 ./openzt.bat console
 ```
 
+A reply holds everything the chunk `print`ed, then all of its return values separated by tabs; if it fails, the error
+follows whatever was printed. Tables are shown with sorted keys, repeated ancestors as `<cycle>` and tables nested more
+than 8 deep as `{...}`. A reply longer than 1 MiB is truncated, and a table with more than 100,000 entries is not listed.
+
 **Example Commands**:
 ```lua
 -- List all available functions

@@ -18,7 +18,8 @@ pub(crate) fn run_scripting_luau_live_test(failure_log: &mut Option<std::fs::Fil
     let game_string = load_string_by_id(STRING_ID);
     match &game_string {
         Some(expected) => {
-            let got = execute_lua(&format!("return get_string({STRING_ID})"));
+            // Parenthesised to take the string alone.
+            let got = execute_lua(&format!("return (get_string({STRING_ID}))"));
             if got.as_ref() != Ok(expected) {
                 failures.push(format!("get_string({STRING_ID}) gave {got:?}, expected {expected:?}"));
             }
@@ -26,8 +27,15 @@ pub(crate) fn run_scripting_luau_live_test(failure_log: &mut Option<std::fs::Fil
         None => failures.push(format!("the game has no string {STRING_ID}")),
     }
 
+    let globals = execute_lua("return _G");
+    if !globals.as_ref().is_ok_and(|g| g.contains("_G = <cycle>") && g.contains("ping = <function>") && !g.contains("truncated")) {
+        failures.push(format!("_G gave {globals:?}"));
+    }
+
     let cases = [
         ("return ping()", "pong"),
+        ("print('printed', ping()) return 1, nil", "printed\tpong\n1\tnil"),
+        ("local x = 1", ""),
         // The game runs the x87 unit at 24-bit precision; the VM's doubles must not be rounded to it.
         ("local a, b = tonumber('16777216'), tonumber('1') return a + b", "16777217"),
         ("local a, b = tonumber('0.1'), tonumber('0.2') return a + b", "0.30000000000000004"),

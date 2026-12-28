@@ -1,9 +1,12 @@
-use mlua::Lua;
+mod format;
+
+use mlua::{Lua, MultiValue};
 use std::str::FromStr;
 use std::sync::LazyLock;
 use std::sync::Mutex;
 use tracing::info;
 
+use self::format::{write_values, Output, MAX_OUTPUT_BYTES};
 use crate::resource_manager::openzt_mods::extensions;
 use crate::resource_manager::openzt_mods::legacy_attributes::{self, LegacyEntityType};
 
@@ -66,7 +69,23 @@ macro_rules! lua_fn {
     };
 }
 
-static LUA_CONTEXT: LazyLock<Mutex<Lua>> = LazyLock::new(|| Mutex::new(Lua::new()));
+static LUA_CONTEXT: LazyLock<Mutex<Lua>> = LazyLock::new(|| Mutex::new(new_lua()));
+
+/// A state whose `print` writes into the running chunk's [`Output`].
+fn new_lua() -> Lua {
+    let lua = Lua::new();
+    let print = lua
+        .create_function(|lua, args: MultiValue| {
+            if let Some(mut output) = lua.app_data_mut::<Output>() {
+                write_values(&mut output, &args);
+                output.push("\n");
+            }
+            Ok(())
+        })
+        .unwrap();
+    lua.globals().set("print", print).unwrap();
+    lua
+}
 
 // Metadata for help() function
 static LUA_FUNCTION_METADATA: LazyLock<Mutex<Vec<LuaFunctionMeta>>> = LazyLock::new(|| Mutex::new(Vec::new()));
@@ -93,43 +112,30 @@ pub fn add_lua_function(name: &str, description: &str, signature: &str, func_clo
     globals.set(name, func)
 }
 
-/// Executes Lua code and returns the result as a string
+/// Runs a chunk and returns everything it `print`ed followed by all of its return values, tab-separated.
+/// On failure the error follows whatever had been printed.
 pub fn execute_lua(code: &str) -> Result<String, String> {
     let lua = LUA_CONTEXT.lock().unwrap();
-    match lua.load(code).eval::<mlua::Value>() {
-        Ok(value) => Ok(lua_value_to_string(&value)),
-        Err(e) => Err(format!("Lua error: {}", e)),
-    }
-}
-
-/// Converts a Lua value to a string representation
-fn lua_value_to_string(value: &mlua::Value) -> String {
-    match value {
-        mlua::Value::Nil => "nil".to_string(),
-        mlua::Value::Boolean(b) => b.to_string(),
-        mlua::Value::Integer(i) => i.to_string(),
-        mlua::Value::Number(n) => n.to_string(),
-        mlua::Value::String(s) => s.to_str().map(|s| s.to_string()).unwrap_or_else(|_| "<invalid utf8>".to_string()),
-        mlua::Value::Table(t) => {
-            // Simple table representation
-            let mut result = String::from("{");
-            let mut first = true;
-            for (k, v) in t.pairs::<mlua::Value, mlua::Value>().flatten() {
-                if !first {
-                    result.push_str(", ");
-                }
-                first = false;
-                result.push_str(&format!("{} = {}", lua_value_to_string(&k), lua_value_to_string(&v)));
-            }
-            result.push('}');
-            result
+    lua.set_app_data(Output::new(MAX_OUTPUT_BYTES));
+    let result = lua.load(code).eval::<MultiValue>();
+    let mut output = lua.remove_app_data::<Output>().expect("set above and only borrowed inside print");
+    match result {
+        Ok(values) => {
+            write_values(&mut output, &values);
+            Ok(output.finish())
         }
-        mlua::Value::Function(_) => "<function>".to_string(),
-        mlua::Value::Thread(_) => "<thread>".to_string(),
-        mlua::Value::UserData(_) => "<userdata>".to_string(),
-        mlua::Value::LightUserData(_) => "<lightuserdata>".to_string(),
-        mlua::Value::Error(e) => format!("<error: {}>", e),
-        _ => "<unknown>".to_string(),
+        Err(e) => {
+            let truncated = output.is_truncated();
+            let mut text = output.finish();
+            if truncated {
+                text.push('\n');
+            }
+            let mut error = Output::new(MAX_OUTPUT_BYTES);
+            error.push("Lua error: ");
+            error.push(&e.to_string());
+            text.push_str(&error.finish());
+            Err(text)
+        }
     }
 }
 
@@ -641,6 +647,41 @@ mod tests {
         lua_fn!("test_join_args", "test", "test_join_args(...)", |args: mlua::Variadic<String>| { Ok(args.join(",")) });
         let joined = execute_lua("return test_join_args(9500, 0x150, 4294967295, -1, 1.5, 'u32')");
         assert_eq!(joined.as_deref(), Ok("9500,336,4294967295,-1,1.5,u32"));
+    }
+
+    #[test]
+    fn every_return_value_is_reported() {
+        assert_eq!(execute_lua("return 1, nil, 'x', nil").as_deref(), Ok("1\tnil\tx\tnil"));
+        assert_eq!(execute_lua("return nil").as_deref(), Ok("nil"));
+        assert_eq!(execute_lua("return").as_deref(), Ok(""));
+        assert_eq!(execute_lua("local x = 1").as_deref(), Ok(""));
+        assert_eq!(execute_lua("1 + 1").as_deref(), Ok("2"));
+    }
+
+    #[test]
+    fn printed_text_precedes_return_values() {
+        let code = "print('a', 1, nil) local t = {} t.t = t print(t) print() return 'r', 2";
+        assert_eq!(execute_lua(code).as_deref(), Ok("a\t1\tnil\n{t = <cycle>}\n\nr\t2"));
+        let from_coroutine = "coroutine.wrap(function() print('inside') end)()";
+        assert_eq!(execute_lua(from_coroutine).as_deref(), Ok("inside\n"));
+    }
+
+    #[test]
+    fn printed_text_precedes_the_error() {
+        let error = execute_lua("print('before') error('boom')").unwrap_err();
+        assert!(error.starts_with("before\nLua error: "), "{error}");
+        assert!(error.contains("boom"), "{error}");
+        assert_eq!(execute_lua("return 1").as_deref(), Ok("1"));
+    }
+
+    #[test]
+    fn output_is_capped_across_prints_and_errors() {
+        let flood = "for i = 1, 3000 do print(string.rep('x', 1000)) end";
+        let printed = execute_lua(&format!("{flood} return 'dropped'")).unwrap();
+        assert!(printed.ends_with("x... (output truncated)") && printed.len() < MAX_OUTPUT_BYTES + 100);
+        let failed = execute_lua(&format!("{flood} error('boom')")).unwrap_err();
+        assert!(failed.contains("(output truncated)\nLua error: ") && failed.contains("boom"));
+        assert!(execute_lua("error(string.rep('y', 3000000))").unwrap_err().len() < MAX_OUTPUT_BYTES + 100);
     }
 
     #[test]

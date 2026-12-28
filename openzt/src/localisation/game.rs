@@ -113,13 +113,13 @@ pub(crate) fn missing_report(mod_id: Option<&str>) -> String {
 
 pub(super) fn init() {
     lua_fn!("reload_translations", "Reads OpenZT mods' .ftl files again", "reload_translations()", || {
-        Ok((Some(reload()), None::<String>))
+        Ok(reload())
     });
     lua_fn!(
         "list_missing_translations",
         "Lists the messages each locale of an OpenZT mod lacks",
         "list_missing_translations([mod_id])",
-        |mod_id: Option<String>| { Ok((Some(missing_report(mod_id.as_deref())), None::<String>)) }
+        |mod_id: Option<String>| { Ok(missing_report(mod_id.as_deref())) }
     );
 }
 

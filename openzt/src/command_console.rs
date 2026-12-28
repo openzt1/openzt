@@ -163,7 +163,9 @@ fn handle_client(mut stream: TcpStream) {
 
                 loop {
                     if let Some(result) = get_next_result() {
-                        if let Err(err) = stream.write_all(result.as_bytes()) {
+                        // Replies are unframed, so writing nothing would leave the client waiting.
+                        let reply = if result.is_empty() { "\n" } else { &result };
+                        if let Err(err) = stream.write_all(reply.as_bytes()) {
                             info!("Error sending data: {}", err);
                         }
                         break;
