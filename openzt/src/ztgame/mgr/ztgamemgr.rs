@@ -70,7 +70,6 @@ use windows::Win32::{
 
 use crate::{
     bfentity::geometry::get_tile,
-    command_console::CommandError,
     globals::{get_module_base, globals},
     util::{get_from_memory, low_byte_bool, ref_from_memory, save_to_memory},
     write_live,
@@ -876,7 +875,7 @@ impl ZTGameMgr {
 
 /// a command that prints the SYSTEMTIME struct in memory in a human-readable format
 /// usage: `get_date`
-pub fn command_get_date_str(_args: Vec<&str>) -> Result<String, CommandError> {
+pub fn command_get_date_str(_args: Vec<&str>) -> mlua::Result<String> {
     let ztgamemgr = globals().ztgamemgr();
     let date = ztgamemgr.date;
     info!("Date: {:#?}", date);
@@ -889,24 +888,22 @@ pub fn command_get_date_str(_args: Vec<&str>) -> Result<String, CommandError> {
 
 /// a command that adds cash to the player's account
 /// usage: `add_cash <amount>`
-pub fn command_add_cash(args: Vec<&str>) -> Result<String, CommandError> {
+pub fn command_add_cash(amount: f32) -> mlua::Result<String> {
     let ptr = globals().ztgamemgr_ptr();
-    let amount = args[0].parse::<f32>()?;
     unsafe { (*ptr).add_cash(amount) };
-    Ok(format!("Added ${}", args[0]))
+    Ok(format!("Added ${}", amount))
 }
 
 /// a command that enables or disables dev mode
 /// usage: `enable_dev_mode <true/false>`
-pub fn command_enable_dev_mode(args: Vec<&str>) -> Result<String, CommandError> {
-    let enable = args[0].parse()?;
+pub fn command_enable_dev_mode(enable: bool) -> mlua::Result<String> {
     ZTGameMgr::enable_dev_mode(enable);
     Ok(format!("Dev mode enabled: {}", enable))
 }
 
 /// a command that prints various stats about the zoo
 /// usage: `zoostats`
-pub fn command_zoostats(_args: Vec<&str>) -> Result<String, CommandError> {
+pub fn command_zoostats(_args: Vec<&str>) -> mlua::Result<String> {
     let ztgamemgr = globals().ztgamemgr();
     Ok(format!("\nBudget: {}\nAnimals: {}\nSpecies: {}\nTired Guests: {}\nHungry Guests: {}\nThirsty Guests: {}\nGuests Need Restroom: {}\nGuest Tiles: {}\nZoo Admission Cost: ${}", ztgamemgr.cash, ztgamemgr.num_animals, ztgamemgr.num_species, ztgamemgr.num_tired_guests, ztgamemgr.num_hungry_guests, ztgamemgr.num_thirst_guests, ztgamemgr.num_guests_restroom_need, ztgamemgr.guest_tile_count, ztgamemgr.zoo_admission_cost))
 }

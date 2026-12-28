@@ -478,12 +478,7 @@ pub fn init() {
         "get_string",
         "Look up a game string by ID",
         "get_string(id)",
-        |id: u32| {
-            match load_string_by_id(id) {
-                Some(string) => Ok((Some(string), None::<String>)),
-                None => Ok((None::<String>, Some(format!("String {} not found", id)))),
-            }
-        }
+        |id: u32| { load_string_by_id(id).ok_or_else(|| mlua::Error::runtime(format!("String {} not found", id))) }
     );
 
     lua_fn!(
@@ -493,12 +488,12 @@ pub fn init() {
         |substring: String| {
             let substring = substring.trim();
             if substring.is_empty() {
-                return Ok((None::<String>, Some("Search substring cannot be empty".to_string())));
+                return Err(mlua::Error::runtime("Search substring cannot be empty"));
             }
 
             let matches = find_strings_containing(substring);
             if matches.is_empty() {
-                return Ok((Some(format!("No strings found containing '{}'", substring)), None::<String>));
+                return Ok(format!("No strings found containing '{}'", substring));
             }
 
             let result = matches
@@ -507,7 +502,7 @@ pub fn init() {
                 .collect::<Vec<_>>()
                 .join("\n");
 
-            Ok((Some(result), None::<String>))
+            Ok(result)
         }
     );
 }

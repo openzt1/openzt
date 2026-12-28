@@ -222,25 +222,20 @@ pub fn get_extension_by_base(base: &str) -> Option<ExtensionRecord> {
     get_extension(&extension_key)
 }
 
+pub fn require_extension(extension_key: &str) -> anyhow::Result<ExtensionRecord> {
+    get_extension(extension_key).ok_or_else(|| anyhow::anyhow!("No extension '{}'", extension_key))
+}
+
 pub fn get_entity_tags(extension_key: &str) -> anyhow::Result<Vec<String>> {
-    match get_extension(extension_key) {
-        Some(record) => Ok(record.extension.tags().clone()),
-        None => Ok(Vec::new()),
-    }
+    Ok(require_extension(extension_key)?.extension.tags().clone())
 }
 
 pub fn get_entity_attribute(extension_key: &str, attribute_key: &str) -> anyhow::Result<Option<String>> {
-    match get_extension(extension_key) {
-        Some(record) => Ok(record.extension.attributes().get(attribute_key).cloned()),
-        None => Ok(None),
-    }
+    Ok(require_extension(extension_key)?.extension.attributes().get(attribute_key).cloned())
 }
 
 pub fn entity_has_tag(extension_key: &str, tag: &str) -> anyhow::Result<bool> {
-    match get_extension(extension_key) {
-        Some(record) => Ok(record.extension.tags().contains(&tag.to_string())),
-        None => Ok(false),
-    }
+    Ok(require_extension(extension_key)?.extension.tags().contains(&tag.to_string()))
 }
 
 pub fn list_extensions_with_tag(tag: &str) -> Vec<String> {

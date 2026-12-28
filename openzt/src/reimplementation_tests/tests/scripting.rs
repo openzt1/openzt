@@ -41,6 +41,8 @@ pub(crate) fn run_scripting_luau_live_test(failure_log: &mut Option<std::fs::Fil
         ("local a, b = tonumber('0.1'), tonumber('0.2') return a + b", "0.30000000000000004"),
         ("local ok, err = pcall(error, 'boom', 0) return `{ok} {err}`", "false boom"),
         ("return (pcall(get_string))", "false"),
+        // A failed lookup raises, and the command's message reaches the script.
+        ("local ok, err = pcall(get_string, 4294967295) return ok, string.find(tostring(err), 'not found', 1, true) ~= nil", "false\ttrue"),
         ("local kept = {} for i = 1, 50000 do kept[i] = { tostring(i) } end kept = nil collectgarbage() return 'collected'", "collected"),
     ];
     for (code, expected) in cases {
@@ -50,7 +52,7 @@ pub(crate) fn run_scripting_luau_live_test(failure_log: &mut Option<std::fs::Fil
         }
     }
 
-    for (code, expected) in [("error('uncaught')", "uncaught"), ("get_string()", "bad argument"), ("return (", "syntax error")] {
+    for (code, expected) in [("error('uncaught')", "uncaught"), ("get_string()", "bad argument"), ("return (", "syntax error"), ("get_extension('no.such')", "No extension 'no.such'")] {
         let got = execute_lua(code);
         if !got.as_ref().is_err_and(|err| err.contains(expected)) {
             failures.push(format!("{code:?} gave {got:?}, expected an error containing {expected:?}"));

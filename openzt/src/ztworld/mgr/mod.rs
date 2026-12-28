@@ -5,7 +5,6 @@ use std::str::FromStr;
 use tracing::info;
 
 use crate::bfentitytype::{read_zt_entity_type_from_memory, ZTEntityTypeClass, ZTSceneryType};
-use crate::command_console::CommandError;
 use glam::i32::IVec3;
 use crate::globals::globals;
 use crate::lua_fn;
@@ -189,29 +188,20 @@ pub fn init() {
     lua_fn!("list_entities", "Lists all entities in the world", "list_entities([entity_type])",
         |entity_type: Option<String>| {
             let args = entity_type.as_ref().map(|s| vec![s.as_str()]).unwrap_or_default();
-            match command_get_zt_world_mgr_entities(args) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_get_zt_world_mgr_entities(args)
         }
     );
 
     // list_entities_2() - no args
     lua_fn!("list_entities_2", "Lists all entities in the world (alternate format)", "list_entities_2()", || {
-        match command_get_zt_world_mgr_entities_2(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_get_zt_world_mgr_entities_2(vec![])
     });
 
     // read_entity_offset(offsets..., types..., [entity_type]) - offsets (1 or more), types (1 or same count as offsets), optional entity type filter
     lua_fn!("read_entity_offset", "Read value(s) at offset(s) from entities. Offsets: one or more. Types: one (applied to all) or same count as offsets. Optional: entity_type filter. (types: ptr, u32, i32, u16, i16, u8, i8, f32, bool)", "read_entity_offset(offsets..., [types...], [entity_type])",
         |args: mlua::Variadic<String>| {
             let str_args: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-            match command_read_entity_offset(str_args) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_read_entity_offset(str_args)
         }
     );
 
@@ -219,35 +209,23 @@ pub fn init() {
     lua_fn!("read_entity_type_offset", "Read value(s) at offset(s) from entity types. Offsets: one or more. Types: one (applied to all) or same count as offsets. Optional: entity_type_class filter. (types: ptr, u32, i32, u16, i16, u8, i8, f32, bool)", "read_entity_type_offset(offsets..., [types...], [entity_type_class])",
         |args: mlua::Variadic<String>| {
             let str_args: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-            match command_read_entity_type_offset(str_args) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_read_entity_type_offset(str_args)
         }
     );
 
     // list_types() - no args
     lua_fn!("list_types", "Lists all entity types in the world", "list_types()", || {
-        match command_get_zt_world_mgr_types(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_get_zt_world_mgr_types(vec![])
     });
 
     // get_zt_world_mgr() - no args
     lua_fn!("get_zt_world_mgr", "Returns world manager details", "get_zt_world_mgr()", || {
-        match command_get_zt_world_mgr(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_get_zt_world_mgr(vec![])
     });
 
     // get_types_summary() - no args
     lua_fn!("get_types_summary", "Returns summary of all entity types", "get_types_summary()", || {
-        match command_zt_world_mgr_types_summary(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_zt_world_mgr_types_summary(vec![])
     });
 
     // get_entity_vtable_entry(offset) - single string arg
@@ -256,10 +234,7 @@ pub fn init() {
         "Returns unique entity vtable entries at offset",
         "get_entity_vtable_entry(offset)",
         |offset: String| {
-            match command_get_entity_unique_vtable_entries(vec![&offset]) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_get_entity_unique_vtable_entries(vec![&offset])
         }
     );
 
@@ -269,10 +244,7 @@ pub fn init() {
         "Returns unique entity type vtable entries at offset",
         "get_entity_type_vtable_entry(offset)",
         |offset: String| {
-            match command_get_entity_type_unique_vtable_entries(vec![&offset]) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_get_entity_type_unique_vtable_entries(vec![&offset])
         }
     );
 
@@ -288,11 +260,11 @@ fn log_zt_world_mgr(zt_world_mgr: &ZTWorldMgr) {
     info!("zt_world_mgr: {:#?}", zt_world_mgr);
 }
 
-fn command_get_zt_world_mgr_entities(args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_zt_world_mgr_entities(args: Vec<&str>) -> mlua::Result<String> {
     let filter = if args.len() > 1 {
-        return Err(CommandError::new("Too many arguments".to_string()));
+        return Err(mlua::Error::runtime("Too many arguments"));
     } else if args.len() == 1 {
-        Some(args[0].parse::<ZTEntityClass>().map_err(CommandError::new)?)
+        Some(args[0].parse::<ZTEntityClass>().map_err(mlua::Error::runtime)?)
     } else {
         None
     };
@@ -330,17 +302,17 @@ fn parse_offset_reads(
     offset_strs: &[&str],
     type_strs: &[&str],
     valid_types: &[&str],
-) -> Result<Vec<OffsetRead>, CommandError> {
+) -> mlua::Result<Vec<OffsetRead>> {
     if offset_strs.is_empty() {
-        return Err(CommandError::new("At least one offset must be provided".to_string()));
+        return Err(mlua::Error::runtime("At least one offset must be provided"));
     }
 
     // Parse offsets
     let mut offsets: Vec<u32> = Vec::new();
     for offset_str in offset_strs {
         let offset = match offset_str.strip_prefix("0x") {
-            Some(hex_str) => u32::from_str_radix(hex_str, 16).map_err(|e| CommandError::new(format!("Invalid offset '{}': {}", offset_str, e)))?,
-            None => offset_str.parse::<u32>().map_err(|e| CommandError::new(format!("Invalid offset '{}': {}", offset_str, e)))?,
+            Some(hex_str) => u32::from_str_radix(hex_str, 16).map_err(|e| mlua::Error::runtime(format!("Invalid offset '{}': {}", offset_str, e)))?,
+            None => offset_str.parse::<u32>().map_err(|e| mlua::Error::runtime(format!("Invalid offset '{}': {}", offset_str, e)))?,
         };
         offsets.push(offset);
     }
@@ -348,7 +320,7 @@ fn parse_offset_reads(
     // Validate types
     for type_str in type_strs {
         if !valid_types.contains(type_str) {
-            return Err(CommandError::new(format!("Invalid type '{}'. Valid types: {}", type_str, valid_types.join(", "))));
+            return Err(mlua::Error::runtime(format!("Invalid type '{}'. Valid types: {}", type_str, valid_types.join(", "))));
         }
     }
 
@@ -375,7 +347,7 @@ fn parse_offset_reads(
             }
         }
         n => {
-            return Err(CommandError::new(format!(
+            return Err(mlua::Error::runtime(format!(
                 "Type count ({}) must be 1 or match offset count ({})",
                 n, offsets.len()
             )));
@@ -391,9 +363,9 @@ type ParsedOffsetArgs<'a> = (Vec<&'a str>, Vec<&'a str>, Option<&'a str>);
 fn parse_offset_type_filter_args<'a>(
     args: &'a [&'a str],
     valid_types: &[&str],
-) -> Result<ParsedOffsetArgs<'a>, CommandError> {
+) -> mlua::Result<ParsedOffsetArgs<'a>> {
     if args.is_empty() {
-        return Err(CommandError::new("At least one offset must be provided".to_string()));
+        return Err(mlua::Error::runtime("At least one offset must be provided"));
     }
 
     // Find where types start (first valid type string)
@@ -439,7 +411,7 @@ fn parse_offset_type_filter_args<'a>(
     Ok((offset_strs.to_vec(), type_strs.to_vec(), filter))
 }
 
-fn command_read_entity_offset(args: Vec<&str>) -> Result<String, CommandError> {
+fn command_read_entity_offset(args: Vec<&str>) -> mlua::Result<String> {
     let valid_types = ["ptr", "u32", "i32", "u16", "i16", "u8", "i8", "f32", "bool"];
 
     // Parse: offsets..., [types...], [entity_type]
@@ -449,7 +421,7 @@ fn command_read_entity_offset(args: Vec<&str>) -> Result<String, CommandError> {
 
     // Parse entity type filter
     let filter = if let Some(filter_str) = filter {
-        Some(filter_str.parse::<ZTEntityClass>().map_err(CommandError::new)?)
+        Some(filter_str.parse::<ZTEntityClass>().map_err(mlua::Error::runtime)?)
     } else {
         None
     };
@@ -500,7 +472,7 @@ fn command_read_entity_offset(args: Vec<&str>) -> Result<String, CommandError> {
     Ok(string_array.join("\n"))
 }
 
-fn command_read_entity_type_offset(args: Vec<&str>) -> Result<String, CommandError> {
+fn command_read_entity_type_offset(args: Vec<&str>) -> mlua::Result<String> {
     let valid_types = ["ptr", "u32", "i32", "u16", "i16", "u8", "i8", "f32", "bool"];
 
     // Parse: offsets..., [types...], [entity_type_class]
@@ -510,7 +482,7 @@ fn command_read_entity_type_offset(args: Vec<&str>) -> Result<String, CommandErr
 
     // Parse entity type class filter
     let filter = if let Some(filter_str) = filter {
-        Some(filter_str.parse::<ZTEntityTypeClass>().map_err(CommandError::new)?)
+        Some(filter_str.parse::<ZTEntityTypeClass>().map_err(mlua::Error::runtime)?)
     } else {
         None
     };
@@ -562,7 +534,7 @@ fn command_read_entity_type_offset(args: Vec<&str>) -> Result<String, CommandErr
     Ok(string_array.join("\n"))
 }
 
-fn command_get_zt_world_mgr_entities_2(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_zt_world_mgr_entities_2(_args: Vec<&str>) -> mlua::Result<String> {
     let zt_world_mgr = globals().ztworldmgr();
     let entities = get_zt_world_mgr_entities_2(zt_world_mgr);
     info!("Found {} entities", entities.len());
@@ -576,16 +548,21 @@ fn command_get_zt_world_mgr_entities_2(_args: Vec<&str>) -> Result<String, Comma
     Ok(string_array.join("\n"))
 }
 
+fn parse_vtable_offset(offset: &str) -> mlua::Result<u32> {
+    match offset.strip_prefix("0x") {
+        Some(hex_str) => u32::from_str_radix(hex_str, 16),
+        None => u32::from_str(offset),
+    }
+    .map_err(|e| mlua::Error::runtime(format!("Invalid offset '{}': {}", offset, e)))
+}
+
 // TODO: Both below commands should use a static list of EntityVtables and EntityTypeVtables (or just make a command in Ghidra?)
-fn command_get_entity_unique_vtable_entries(args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_entity_unique_vtable_entries(args: Vec<&str>) -> mlua::Result<String> {
     if args.len() != 1 {
-        return Err(CommandError::new("Vtable offset required".to_string()));
+        return Err(mlua::Error::runtime("Vtable offset required"));
     }
 
-    let vtable_offset = match args[0].strip_prefix("0x") {
-        Some(hex_str) => u32::from_str_radix(hex_str, 16)?,
-        None => u32::from_str(args[0])?,
-    };
+    let vtable_offset = parse_vtable_offset(args[0])?;
 
     let zt_world_mgr = globals().ztworldmgr();
     let entities = get_zt_world_mgr_entities(zt_world_mgr);
@@ -603,15 +580,12 @@ fn command_get_entity_unique_vtable_entries(args: Vec<&str>) -> Result<String, C
     Ok(result)
 }
 
-fn command_get_entity_type_unique_vtable_entries(args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_entity_type_unique_vtable_entries(args: Vec<&str>) -> mlua::Result<String> {
     if args.len() != 1 {
-        return Err(CommandError::new("Vtable offset required".to_string()));
+        return Err(mlua::Error::runtime("Vtable offset required"));
     }
 
-    let vtable_offset = match args[0].strip_prefix("0x") {
-        Some(hex_str) => u32::from_str_radix(hex_str, 16)?,
-        None => u32::from_str(args[0])?,
-    };
+    let vtable_offset = parse_vtable_offset(args[0])?;
 
     let zt_world_mgr = globals().ztworldmgr();
     let entity_types = get_zt_world_mgr_types(zt_world_mgr);
@@ -629,7 +603,7 @@ fn command_get_entity_type_unique_vtable_entries(args: Vec<&str>) -> Result<Stri
     Ok(result)
 }
 
-fn command_get_zt_world_mgr_types(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_zt_world_mgr_types(_args: Vec<&str>) -> mlua::Result<String> {
     let zt_world_mgr = globals().ztworldmgr();
     let types = get_zt_world_mgr_types(zt_world_mgr);
     info!("Found {} types", types.len());
@@ -643,12 +617,12 @@ fn command_get_zt_world_mgr_types(_args: Vec<&str>) -> Result<String, CommandErr
     Ok(string_array.join("\n"))
 }
 
-fn command_get_zt_world_mgr(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_zt_world_mgr(_args: Vec<&str>) -> mlua::Result<String> {
     let zt_world_mgr = globals().ztworldmgr();
     Ok(zt_world_mgr.to_string())
 }
 
-fn command_zt_world_mgr_types_summary(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_zt_world_mgr_types_summary(_args: Vec<&str>) -> mlua::Result<String> {
     let zt_world_mgr = globals().ztworldmgr();
     let types = get_zt_world_mgr_types(zt_world_mgr);
     let mut summary = "\n".to_string();

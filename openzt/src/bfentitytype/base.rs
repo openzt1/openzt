@@ -2,19 +2,18 @@ use field_accessor_as_string::FieldAccessorAsString;
 use field_accessor_as_string_trait::FieldAccessorAsStringTrait;
 use getset::{Getters, Setters};
 
-use crate::command_console::CommandError;
 use crate::bfconfigfile::BFConfigFile;
 use crate::util::{get_from_memory, get_string_from_memory, ZTBufferString};
 
 pub trait EntityType: FieldAccessorAsStringTrait {
     // allows setting the configuration of the entity type
-    fn set_config(&self, config: &str, value: &str) -> Result<String, CommandError> {
+    fn set_config(&self, config: &str, value: &str) -> mlua::Result<String> {
         if !self.is_field(config) {
-            return Err(CommandError::new(format!("Invalid field name: {}", config)));
+            return Err(mlua::Error::runtime(format!("Invalid field name: {}", config)));
         }
         match self.set_field(config, value) {
             Ok(_) => Ok(format!("Set {} to {}", config, value)),
-            Err(err) => Err(CommandError::new(format!("Failed to set {}: {}", config, err))),
+            Err(err) => Err(mlua::Error::runtime(format!("Failed to set {}: {}", config, err))),
         }
     }
     fn print_config_integers(&self) -> String;

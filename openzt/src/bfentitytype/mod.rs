@@ -35,7 +35,6 @@ pub use wrapper::*;
 
 use tracing::info;
 
-use crate::command_console::CommandError;
 use crate::lua_fn;
 use crate::util::ref_from_memory;
 use crate::write_live;
@@ -44,13 +43,13 @@ use crate::ztworldmgr;
 
 // ------------ Custom Command Implementation ------------ //
 
-fn command_sel_type(args: Vec<&str>) -> Result<String, CommandError> {
+fn command_sel_type(args: Vec<&str>) -> mlua::Result<String> {
     let entity_type_address = get_selected_entity_type_address();
     if entity_type_address == 0 {
-        return Err(CommandError::new("No entity selected".to_string()));
+        return Err(mlua::Error::runtime("No entity selected"));
     }
 
-    let entity_type = map_bfentitytype(entity_type_address)?;
+    let entity_type = map_bfentitytype(entity_type_address).map_err(mlua::Error::runtime)?;
 
     if args.is_empty() {
         Ok(entity_type.print_config_details())
@@ -61,28 +60,23 @@ fn command_sel_type(args: Vec<&str>) -> Result<String, CommandError> {
         Ok(entity_type.print_config())
     } else if args.len() == 2 {
         // parse the subargs for the entity type
-        Ok(entity_type.set_config(args[0], args[1])?)
+        entity_type.set_config(args[0], args[1])
     } else {
-        Ok("Invalid argument".to_string())
+        Err(mlua::Error::runtime("Invalid argument"))
     }
 }
 
-pub fn command_make_sel(args: Vec<&str>) -> Result<String, CommandError> {
-    if args.is_empty() {
-        Err(Into::into("Usage: make_sel <id>"))
-    } else {
-        let id = args[0].parse::<u32>()?;
-        let entity_type_ptr = ztworldmgr::get_entity_type_by_id(id);
-        if entity_type_ptr == 0 {
-            return Err(Into::into("Entity type not found"));
-        }
-        let entity_type = unsafe { ref_from_memory::<ZTSceneryType>(entity_type_ptr) };
-        if entity_type.selectable {
-            return Ok(format!("Entity type {} is already selectable", entity_type.bfentitytype.get_type_name()));
-        }
-        write_live!(entity_type, selectable, true);
-        Ok(format!("Entity type {} is now selectable", entity_type.bfentitytype.get_type_name()))
+pub fn command_make_sel(id: u32) -> mlua::Result<String> {
+    let entity_type_ptr = ztworldmgr::get_entity_type_by_id(id);
+    if entity_type_ptr == 0 {
+        return Err(mlua::Error::runtime("Entity type not found"));
     }
+    let entity_type = unsafe { ref_from_memory::<ZTSceneryType>(entity_type_ptr) };
+    if entity_type.selectable {
+        return Ok(format!("Entity type {} is already selectable", entity_type.bfentitytype.get_type_name()));
+    }
+    write_live!(entity_type, selectable, true);
+    Ok(format!("Entity type {} is now selectable", entity_type.bfentitytype.get_type_name()))
 }
 
 pub fn init_detours() {
@@ -123,21 +117,12 @@ pub fn init() {
         "sel_type([key], [value]) or sel_type(\"-v\")",
         |args: mlua::Variadic<String>| {
             let args_vec: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-            match command_sel_type(args_vec) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_sel_type(args_vec)
         }
     );
 
     // make_sel(id) - single u32 arg
-    lua_fn!("make_sel", "Makes entity type selectable", "make_sel(id)", |id: u32| {
-        let id_str = id.to_string();
-        match command_make_sel(vec![&id_str]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
-    });
+    lua_fn!("make_sel", "Makes entity type selectable", "make_sel(id)", |id: u32| { command_make_sel(id) });
 }
 
 #[cfg(test)]

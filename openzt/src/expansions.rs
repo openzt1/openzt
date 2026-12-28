@@ -19,7 +19,6 @@ use tracing::{debug, error, info, warn};
 use crate::{
     animation::Animation,
     bfentitytype::{ZTEntityType, ZTEntityTypeClass},
-    command_console::CommandError,
     lua_fn,
     resource_manager::{Handler, OPENZT_DIR0, RunStage, add_handler, lazyresourcemap, mod_config::get_openzt_config, modify_ztfile_as_animation, modify_ztfile_as_ini},
     string_ids,
@@ -950,7 +949,7 @@ fn handle_expansion_dropdown_animation(path: &str, _: &str, file: Animation) -> 
     Some((path.to_owned(), file_path_string.to_owned(), file))
 }
 
-fn command_get_members(_: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_members(_: Vec<&str>) -> mlua::Result<String> {
     let data_mutex = MEMBER_SETS.lock().unwrap();
     let mut result = String::new();
 
@@ -962,7 +961,7 @@ fn command_get_members(_: Vec<&str>) -> Result<String, CommandError> {
     Ok(result)
 }
 
-fn command_get_expansions(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_expansions(_args: Vec<&str>) -> mlua::Result<String> {
     let mut string_array = Vec::new();
     for expansion in read_expansions_from_memory() {
         string_array.push(expansion.to_string());
@@ -971,36 +970,27 @@ fn command_get_expansions(_args: Vec<&str>) -> Result<String, CommandError> {
     Ok(string_array.join("\n"))
 }
 
-fn command_get_current_expansion(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_current_expansion(_args: Vec<&str>) -> mlua::Result<String> {
     match read_current_expansion() {
         Some(expansion) => Ok(expansion.to_string()),
-        None => Ok("No current expansion".to_string()),
+        None => Err(mlua::Error::runtime("No current expansion")),
     }
 }
 
 pub fn init() {
     // list_expansion() - no args
     lua_fn!("list_expansion", "Lists all loaded expansions", "list_expansion()", || {
-        match command_get_expansions(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_get_expansions(vec![])
     });
 
     // get_current_expansion() - no args
     lua_fn!("get_current_expansion", "Returns current active expansion", "get_current_expansion()", || {
-        match command_get_current_expansion(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_get_current_expansion(vec![])
     });
 
     // get_members() - no args
     lua_fn!("get_members", "Lists expansion member sets", "get_members()", || {
-        match command_get_members(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_get_members(vec![])
     });
 
     // list_ztd_entities() - no args
@@ -1021,7 +1011,7 @@ pub fn init() {
         archives.sort_by(|a, b| a.0.cmp(&b.0));
 
         if archives.is_empty() {
-            return Ok(("No ZTDs loaded with entities yet.".to_string(), None::<String>));
+            return Ok("No ZTDs loaded with entities yet.".to_string());
         }
 
         let mut result = String::from("Loaded ZTDs and their entities:\n");
@@ -1036,7 +1026,7 @@ pub fn init() {
             result.push('\n');
         }
 
-        Ok((result, None::<String>))
+        Ok(result)
     });
     add_handler(
         Handler::builder()

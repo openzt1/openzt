@@ -1,5 +1,4 @@
 use crate::{
-    command_console::CommandError,
     globals::globals,
     lua_fn,
     resource_manager::{
@@ -14,18 +13,12 @@ use crate::{
 pub fn init_commands() {
     // list_resources() - no args
     lua_fn!("list_resources", "Lists all BF resource directories and files", "list_resources()", || {
-        match command_list_resources(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_list_resources(vec![])
     });
 
     // get_bfresourcemgr() - no args
     lua_fn!("get_bfresourcemgr", "Returns BF resource manager details", "get_bfresourcemgr()", || {
-        match command_get_bf_resource_mgr(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_get_bf_resource_mgr(vec![])
     });
 
     // list_resource_strings([prefix]) - optional string arg
@@ -33,18 +26,7 @@ pub fn init_commands() {
         "list_resource_strings",
         "Lists resource strings, optionally filtered by prefix",
         "list_resource_strings([prefix])",
-        |prefix: Option<String>| {
-            match prefix {
-                Some(p) => match command_list_resource_strings(vec![&p]) {
-                    Ok(result) => Ok((Some(result), None::<String>)),
-                    Err(e) => Ok((None::<String>, Some(e.to_string()))),
-                },
-                None => match command_list_resource_strings(vec![]) {
-                    Ok(result) => Ok((Some(result), None::<String>)),
-                    Err(e) => Ok((None::<String>, Some(e.to_string()))),
-                },
-            }
-        }
+        |prefix: Option<String>| { command_list_resource_strings(prefix.iter().map(String::as_str).collect()) }
     );
 
     // list_openzt_resource_strings() - no args
@@ -53,19 +35,13 @@ pub fn init_commands() {
         "Lists all OpenZT resource strings",
         "list_openzt_resource_strings()",
         || {
-            match command_list_openzt_resource_strings(vec![]) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_list_openzt_resource_strings(vec![])
         }
     );
 
     // list_openzt_mods() - no args
     lua_fn!("list_openzt_mods", "Lists all OpenZT mod IDs", "list_openzt_mods()", || {
-        match command_list_openzt_mod_ids(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_list_openzt_mod_ids(vec![])
     });
 
     // list_openzt_locations_habitats() - no args
@@ -74,36 +50,27 @@ pub fn init_commands() {
         "Lists all OpenZT location and habitat IDs",
         "list_openzt_locations_habitats()",
         || {
-            match command_list_openzt_locations_habitats(vec![]) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_list_openzt_locations_habitats(vec![])
         }
     );
 
     // unload_resources() - no args
     lua_fn!("unload_resources", "Unload all loaded resources to free memory", "unload_resources()", || {
         let UnloadResult { count, total_size } = unload_all_resources();
-        Ok((
-            Some(format!(
-                "Unloaded {} resources (freed {} bytes, {} MB)",
-                count,
-                total_size,
-                total_size / (1024 * 1024)
-            )),
-            None::<String>,
+        Ok(format!(
+            "Unloaded {} resources (freed {} bytes, {} MB)",
+            count,
+            total_size,
+            total_size / (1024 * 1024)
         ))
     });
 
     // cache_stats() - no args
     lua_fn!("cache_stats", "Show resource cache statistics", "cache_stats()", || {
         let stats = get_cache_stats();
-        Ok((
-            Some(format!(
-                "Loaded: {} resources\nMemory: {} MB ({} bytes)",
-                stats.loaded_resources, stats.total_memory_mb, stats.total_memory_bytes
-            )),
-            None::<String>,
+        Ok(format!(
+            "Loaded: {} resources\nMemory: {} MB ({} bytes)",
+            stats.loaded_resources, stats.total_memory_mb, stats.total_memory_bytes
         ))
     });
 
@@ -114,9 +81,9 @@ pub fn init_commands() {
         "increment_ref(file_name)",
         |file_name: String| {
             if increment_ref(&file_name) {
-                Ok((Some(format!("Incremented ref count for: {}", file_name)), None::<String>))
+                Ok(format!("Incremented ref count for: {}", file_name))
             } else {
-                Ok((None::<String>, Some(format!("Resource not found: {}", file_name))))
+                Err(resource_not_found(&file_name))
             }
         }
     );
@@ -127,10 +94,8 @@ pub fn init_commands() {
         "Decrement reference count for a resource",
         "decrement_ref(file_name)",
         |file_name: String| {
-            match decrement_ref(&file_name) {
-                Some(new_count) => Ok((Some(format!("Decremented ref count for: {} (new count: {})", file_name, new_count)), None::<String>)),
-                None => Ok((None::<String>, Some(format!("Resource not found: {}", file_name)))),
-            }
+            let new_count = decrement_ref(&file_name).ok_or_else(|| resource_not_found(&file_name))?;
+            Ok(format!("Decremented ref count for: {} (new count: {})", file_name, new_count))
         }
     );
 
@@ -140,17 +105,19 @@ pub fn init_commands() {
         "Get reference count for a resource",
         "get_ref_count(file_name)",
         |file_name: String| {
-            match get_ref_count(&file_name) {
-                Some(count) => Ok((Some(format!("Ref count for {}: {}", file_name, count)), None::<String>)),
-                None => Ok((None::<String>, Some(format!("Resource not found: {}", file_name)))),
-            }
+            let count = get_ref_count(&file_name).ok_or_else(|| resource_not_found(&file_name))?;
+            Ok(format!("Ref count for {}: {}", file_name, count))
         }
     );
 }
 
-fn command_list_resource_strings(args: Vec<&str>) -> Result<String, CommandError> {
+fn resource_not_found(file_name: &str) -> mlua::Error {
+    mlua::Error::runtime(format!("Resource not found: {}", file_name))
+}
+
+fn command_list_resource_strings(args: Vec<&str>) -> mlua::Result<String> {
     if args.len() > 1 {
-        return Err(CommandError::new("Too many arguments".to_string()));
+        return Err(mlua::Error::runtime("Too many arguments"));
     }
     let mut result_string = String::new();
     for resource_string in get_file_names() {
@@ -162,7 +129,7 @@ fn command_list_resource_strings(args: Vec<&str>) -> Result<String, CommandError
     Ok(result_string)
 }
 
-fn command_list_openzt_resource_strings(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_list_openzt_resource_strings(_args: Vec<&str>) -> mlua::Result<String> {
     let mut result_string = String::new();
     for resource_string in get_file_names() {
         if resource_string.starts_with("openzt") {
@@ -172,7 +139,7 @@ fn command_list_openzt_resource_strings(_args: Vec<&str>) -> Result<String, Comm
     Ok(result_string)
 }
 
-fn command_list_resources(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_list_resources(_args: Vec<&str>) -> mlua::Result<String> {
     let mut result_string = String::new();
     let bf_resource_dir_contents = read_bf_resource_dir_contents_from_memory();
     for bf_resource_dir_content in bf_resource_dir_contents {
@@ -186,12 +153,12 @@ fn command_list_resources(_args: Vec<&str>) -> Result<String, CommandError> {
     Ok(result_string)
 }
 
-fn command_get_bf_resource_mgr(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_bf_resource_mgr(_args: Vec<&str>) -> mlua::Result<String> {
     let bf_resource_mgr = globals().bfresourcemgr();
     Ok(format!("{}", bf_resource_mgr))
 }
 
-fn command_list_openzt_mod_ids(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_list_openzt_mod_ids(_args: Vec<&str>) -> mlua::Result<String> {
     let mut result_string = String::new();
     for mod_id in get_mod_ids() {
         result_string.push_str(&format!("{}\n", mod_id));
@@ -199,7 +166,7 @@ fn command_list_openzt_mod_ids(_args: Vec<&str>) -> Result<String, CommandError>
     Ok(result_string)
 }
 
-fn command_list_openzt_locations_habitats(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_list_openzt_locations_habitats(_args: Vec<&str>) -> mlua::Result<String> {
     let mut result_string = String::new();
     for id in get_location_habitat_ids() {
         let name = get_string_from_registry(id).unwrap_or_else(|| "<error>".to_string());

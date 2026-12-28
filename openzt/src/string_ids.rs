@@ -630,7 +630,7 @@ pub(crate) fn allocations() -> Vec<(String, u32)> {
 
 pub fn init() {
     lua_fn!("count_free_string_ids", "Count the string IDs free for allocation", "count_free_string_ids()", || {
-        Ok((Some(measure().to_string()), None::<String>))
+        Ok(measure().to_string())
     });
 }
 

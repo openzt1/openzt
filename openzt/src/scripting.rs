@@ -1,7 +1,6 @@
 mod format;
 
-use mlua::{Lua, MultiValue};
-use std::str::FromStr;
+use mlua::{IntoLuaMulti, Lua, MultiValue};
 use std::sync::LazyLock;
 use std::sync::Mutex;
 use tracing::info;
@@ -10,7 +9,24 @@ use self::format::{write_values, Output, MAX_OUTPUT_BYTES};
 use crate::resource_manager::openzt_mods::extensions;
 use crate::resource_manager::openzt_mods::legacy_attributes::{self, LegacyEntityType};
 
+/// What a command may return: one value, or nothing. Tuples, `MultiValue` and `Result` are left out, so a command
+/// cannot report a failure beside its value.
+pub trait CommandValue: IntoLuaMulti {}
+
+impl CommandValue for () {}
+impl CommandValue for bool {}
+impl CommandValue for u32 {}
+impl CommandValue for String {}
+
+#[doc(hidden)]
+pub fn command_result<T: CommandValue>(result: mlua::Result<T>) -> mlua::Result<T> {
+    result
+}
+
 /// Macro to simplify registering Lua functions
+///
+/// The body returns `mlua::Result<T>` where `T` is a [`CommandValue`]. A command that fails returns `Err`, which
+/// raises a Lua error that scripts can catch with `pcall`. An empty list is not a failure.
 ///
 /// # Usage
 /// ```rust
@@ -18,7 +34,7 @@ use crate::resource_manager::openzt_mods::legacy_attributes::{self, LegacyEntity
 ///
 /// // No arguments
 /// lua_fn!("my_func", "Does something", "my_func()", || {
-///     Ok("result")
+///     Ok("result".to_string())
 /// });
 ///
 /// // Single argument
@@ -35,6 +51,11 @@ use crate::resource_manager::openzt_mods::legacy_attributes::{self, LegacyEntity
 /// lua_fn!("my_func", "Does something", "my_func([opt])", |opt: Option<String>| {
 ///     Ok(opt.unwrap_or_else(|| "default".to_string()))
 /// });
+///
+/// // A command that can fail
+/// lua_fn!("my_func", "Does something", "my_func(name)", |name: String| {
+///     std::env::var(&name).map_err(mlua::Error::runtime)
+/// });
 /// ```
 #[macro_export]
 macro_rules! lua_fn {
@@ -44,7 +65,7 @@ macro_rules! lua_fn {
             $name,
             $desc,
             $sig,
-            |lua| lua.create_function(|_, ()| $body).unwrap()
+            |lua| lua.create_function(|_, ()| -> ::mlua::Result<_> { $crate::scripting::command_result($body) }).unwrap()
         ).unwrap()
     };
 
@@ -54,7 +75,7 @@ macro_rules! lua_fn {
             $name,
             $desc,
             $sig,
-            |lua| lua.create_function(|_, $arg: $arg_ty| $body).unwrap()
+            |lua| lua.create_function(|_, $arg: $arg_ty| -> ::mlua::Result<_> { $crate::scripting::command_result($body) }).unwrap()
         ).unwrap()
     };
 
@@ -64,7 +85,7 @@ macro_rules! lua_fn {
             $name,
             $desc,
             $sig,
-            |lua| lua.create_function(|_, ($($arg),+): ($($arg_ty),+)| $body).unwrap()
+            |lua| lua.create_function(|_, ($($arg),+): ($($arg_ty),+)| -> ::mlua::Result<_> { $crate::scripting::command_result($body) }).unwrap()
         ).unwrap()
     };
 }
@@ -139,6 +160,10 @@ pub fn execute_lua(code: &str) -> Result<String, String> {
     }
 }
 
+fn parse_entity_type(name: &str) -> mlua::Result<LegacyEntityType> {
+    name.parse().map_err(|e| mlua::Error::runtime(format!("Invalid entity type: {}", e)))
+}
+
 pub fn init() {
     info!("Initializing Lua scripting");
 
@@ -189,24 +214,14 @@ pub fn init() {
         "get_legacy_attribute(entity_type, entity_name, [subtype], attribute)",
         |entity_type: String, entity_name: String, args: mlua::Variadic<String>| {
             // Parse variadic args: either (subtype, attribute) or just (attribute)
-            let (subtype, attribute) = if args.len() == 2 {
-                (Some(args[0].as_str()), args[1].as_str())
-            } else if args.len() == 1 {
-                (None, args[0].as_str())
-            } else {
-                return Ok((String::new(), "Expected 2 or 3 arguments".to_string()));
+            let (subtype, attribute) = match args.as_slice() {
+                [subtype, attribute] => (Some(subtype.as_str()), attribute.as_str()),
+                [attribute] => (None, attribute.as_str()),
+                _ => return Err(mlua::Error::runtime("get_legacy_attribute takes 3 or 4 arguments")),
             };
 
-            let type_result: Result<LegacyEntityType, _> = entity_type.parse();
-            let entity_type = match type_result {
-                Ok(t) => t,
-                Err(e) => return Ok((String::new(), format!("Invalid entity type: {}", e))),
-            };
-
-            match legacy_attributes::get_legacy_attribute_with_subtype(entity_type, &entity_name, subtype, attribute) {
-                Ok(value) => Ok((value, String::new())),
-                Err(e) => Ok((String::new(), e.to_string())),
-            }
+            legacy_attributes::get_legacy_attribute_with_subtype(parse_entity_type(&entity_type)?, &entity_name, subtype, attribute)
+                .map_err(mlua::Error::runtime)
         }
     );
 
@@ -222,11 +237,7 @@ pub fn init() {
 
             if let Some(type_str) = entity_type {
                 // List specific type
-                let entity_type: Result<LegacyEntityType, _> = type_str.parse();
-                let entity_type = match entity_type {
-                    Ok(t) => t,
-                    Err(e) => return Ok(format!("Invalid entity type: {}", e)),
-                };
+                let entity_type = parse_entity_type(&type_str)?;
 
                 if let Some(entities) = map.get(&entity_type) {
                     let mut result = format!("{} ({} entities):\n", type_str, entities.len());
@@ -382,31 +393,24 @@ pub fn init() {
         "Get extension data by extension key (e.g., 'animals.elephant')",
         "get_extension(extension_key)",
         |extension_key: String| {
-            match extensions::get_extension(&extension_key) {
-                Some(record) => {
-                    let tags_str = if record.extension.tags().is_empty() {
-                        "(none)".to_string()
-                    } else {
-                        record.extension.tags().join(", ")
-                    };
-                    let attrs_str = if record.extension.attributes().is_empty() {
-                        "(none)".to_string()
-                    } else {
-                        record
-                            .extension
-                            .attributes()
-                            .iter()
-                            .map(|(k, v)| format!("{}: {}", k, v))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    };
-                    Ok((
-                        format!("Mod: {}\nBase: {}\nTags: {}\nAttributes: {}", record.mod_id, record.base, tags_str, attrs_str),
-                        String::new(),
-                    ))
-                }
-                None => Ok(("(no extension data)".to_string(), String::new())),
-            }
+            let record = extensions::require_extension(&extension_key).map_err(mlua::Error::runtime)?;
+            let tags_str = if record.extension.tags().is_empty() {
+                "(none)".to_string()
+            } else {
+                record.extension.tags().join(", ")
+            };
+            let attrs_str = if record.extension.attributes().is_empty() {
+                "(none)".to_string()
+            } else {
+                record
+                    .extension
+                    .attributes()
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", k, v))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            Ok(format!("Mod: {}\nBase: {}\nTags: {}\nAttributes: {}", record.mod_id, record.base, tags_str, attrs_str))
         }
     );
 
@@ -416,31 +420,24 @@ pub fn init() {
         "Get extension data by base entity (e.g., 'legacy.animals.elephant')",
         "get_extension_by_base(base)",
         |base: String| {
-            match extensions::get_extension_by_base(&base) {
-                Some(record) => {
-                    let tags_str = if record.extension.tags().is_empty() {
-                        "(none)".to_string()
-                    } else {
-                        record.extension.tags().join(", ")
-                    };
-                    let attrs_str = if record.extension.attributes().is_empty() {
-                        "(none)".to_string()
-                    } else {
-                        record
-                            .extension
-                            .attributes()
-                            .iter()
-                            .map(|(k, v)| format!("{}: {}", k, v))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    };
-                    Ok((
-                        format!("Mod: {}\nKey: {}\nTags: {}\nAttributes: {}", record.mod_id, record.extension_key, tags_str, attrs_str),
-                        String::new(),
-                    ))
-                }
-                None => Ok(("(no extension data)".to_string(), String::new())),
-            }
+            let record = extensions::get_extension_by_base(&base).ok_or_else(|| mlua::Error::runtime(format!("No extension data for base '{}'", base)))?;
+            let tags_str = if record.extension.tags().is_empty() {
+                "(none)".to_string()
+            } else {
+                record.extension.tags().join(", ")
+            };
+            let attrs_str = if record.extension.attributes().is_empty() {
+                "(none)".to_string()
+            } else {
+                record
+                    .extension
+                    .attributes()
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", k, v))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            Ok(format!("Mod: {}\nKey: {}\nTags: {}\nAttributes: {}", record.mod_id, record.extension_key, tags_str, attrs_str))
         }
     );
 
@@ -450,10 +447,8 @@ pub fn init() {
         "Get tags for an extension by key",
         "get_extension_tags(extension_key)",
         |extension_key: String| {
-            match extensions::get_entity_tags(&extension_key) {
-                Ok(tags) => Ok(if tags.is_empty() { "(no tags)".to_string() } else { tags.join(", ") }),
-                Err(e) => Ok(format!("Error: {}", e)),
-            }
+            let tags = extensions::get_entity_tags(&extension_key).map_err(mlua::Error::runtime)?;
+            Ok(if tags.is_empty() { "(no tags)".to_string() } else { tags.join(", ") })
         }
     );
 
@@ -463,11 +458,9 @@ pub fn init() {
         "Get a specific attribute for an extension",
         "get_extension_attribute(extension_key, attribute_key)",
         |extension_key: String, attribute_key: String| {
-            match extensions::get_entity_attribute(&extension_key, &attribute_key) {
-                Ok(Some(value)) => Ok(value),
-                Ok(None) => Ok("(attribute not found)".to_string()),
-                Err(e) => Ok(format!("Error: {}", e)),
-            }
+            extensions::get_entity_attribute(&extension_key, &attribute_key)
+                .map_err(mlua::Error::runtime)?
+                .ok_or_else(|| mlua::Error::runtime(format!("Extension '{}' has no attribute '{}'", extension_key, attribute_key)))
         }
     );
 
@@ -477,10 +470,7 @@ pub fn init() {
         "Check if an extension has a specific tag",
         "extension_has_tag(extension_key, tag)",
         |extension_key: String, tag: String| {
-            match extensions::entity_has_tag(&extension_key, &tag) {
-                Ok(has_tag) => Ok(if has_tag { "true" } else { "false" }.to_string()),
-                Err(e) => Ok(format!("Error: {}", e)),
-            }
+            extensions::entity_has_tag(&extension_key, &tag).map_err(mlua::Error::runtime)
         }
     );
 
@@ -507,10 +497,8 @@ pub fn init() {
             let tags = registry.list_tags();
 
             let filtered = if let Some(type_str) = entity_type {
-                match LegacyEntityType::from_str(&type_str) {
-                    Ok(et) => tags.iter().filter(|def| def.scope.includes(et)).cloned().collect::<Vec<_>>(),
-                    Err(_) => vec![],
-                }
+                let et = parse_entity_type(&type_str)?;
+                tags.iter().filter(|def| def.scope.includes(et)).cloned().collect::<Vec<_>>()
             } else {
                 tags.to_vec()
             };
@@ -540,10 +528,8 @@ pub fn init() {
             let attrs = registry.list_attributes();
 
             let filtered = if let Some(type_str) = entity_type {
-                match LegacyEntityType::from_str(&type_str) {
-                    Ok(et) => attrs.iter().filter(|def| def.scope.includes(et)).cloned().collect::<Vec<_>>(),
-                    Err(_) => vec![],
-                }
+                let et = parse_entity_type(&type_str)?;
+                attrs.iter().filter(|def| def.scope.includes(et)).cloned().collect::<Vec<_>>()
             } else {
                 attrs.to_vec()
             };
@@ -564,7 +550,7 @@ pub fn init() {
     // Register the hide_roofs() function
     lua_fn!("hide_roofs", "Hide all entities tagged with 'roof'", "hide_roofs()", || {
         crate::roofs::hide_roofs();
-        Ok(("Roofs hidden".to_string(), None::<String>))
+        Ok("Roofs hidden".to_string())
     });
 
     // Register the ping() function
@@ -578,22 +564,17 @@ pub fn init() {
             "perf_stats",
             "Table of detour call counts and timings since start or the last reset, by self time",
             "perf_stats([top])",
-            |top: Option<usize>| {
-                match crate::perf_stats::report(top.unwrap_or(40)) {
-                    Ok(table) => Ok((table, None::<String>)),
-                    Err(e) => Ok((String::new(), Some(e))),
-                }
-            }
+            |top: Option<usize>| { crate::perf_stats::report(top.unwrap_or(40)).map_err(mlua::Error::runtime) }
         );
         lua_fn!(
             "perf_stats_save",
             "Write every called detour's timings to a CSV file (for diffing builds)",
             "perf_stats_save(path)",
             |path: String| {
-                match crate::perf_stats::csv().and_then(|csv| std::fs::write(&path, csv).map_err(|e| e.to_string())) {
-                    Ok(()) => Ok((format!("Wrote {}", path), None::<String>)),
-                    Err(e) => Ok((String::new(), Some(e))),
-                }
+                crate::perf_stats::csv()
+                    .and_then(|csv| std::fs::write(&path, csv).map_err(|e| e.to_string()))
+                    .map_err(mlua::Error::runtime)?;
+                Ok(format!("Wrote {}", path))
             }
         );
         lua_fn!("perf_stats_reset", "Zero all detour timing counters", "perf_stats_reset()", || {
@@ -612,21 +593,18 @@ pub fn init() {
                 ztui_gameopts::LOAD_FILE,
             };
 
-            let path_cstring = match std::ffi::CString::new(path.clone()) {
-                Ok(c) => c,
-                Err(e) => return Ok((String::new(), Some(format!("Invalid path {:?}: {}", path, e)))),
-            };
+            let path_cstring = std::ffi::CString::new(path.clone()).map_err(|e| mlua::Error::runtime(format!("Invalid path {:?}: {}", path, e)))?;
             let file_ptr = unsafe { FOPEN.original()(path_cstring.as_ptr() as u32, c"rb".as_ptr()) };
             if file_ptr.is_null() {
-                return Ok((String::new(), Some(format!("fopen failed for {:?}", path))));
+                return Err(mlua::Error::runtime(format!("fopen failed for {:?}", path)));
             }
             let load_result = unsafe { LOAD_FILE.hooked()(file_ptr as *const u8) };
             unsafe { FCLOSE.original()(file_ptr) };
 
             if (load_result & 0xff) != 0 {
-                Ok((format!("Loaded {}", path), None::<String>))
+                Ok(format!("Loaded {}", path))
             } else {
-                Ok((String::new(), Some(format!("Load failed (raw result {:#010x}) for {:?}", load_result, path))))
+                Err(mlua::Error::runtime(format!("Load failed (raw result {:#010x}) for {:?}", load_result, path)))
             }
         }
     );
@@ -682,6 +660,50 @@ mod tests {
         let failed = execute_lua(&format!("{flood} error('boom')")).unwrap_err();
         assert!(failed.contains("(output truncated)\nLua error: ") && failed.contains("boom"));
         assert!(execute_lua("error(string.rep('y', 3000000))").unwrap_err().len() < MAX_OUTPUT_BYTES + 100);
+    }
+
+    #[test]
+    fn a_failing_command_raises_a_catchable_error() {
+        lua_fn!("test_find", "test", "test_find(name)", |name: String| {
+            if name.is_empty() {
+                return Err(mlua::Error::runtime("nothing to find"));
+            }
+            Ok(name)
+        });
+        let caught = "local ok, err = pcall(test_find, '') return ok, string.find(tostring(err), 'nothing to find', 1, true) ~= nil";
+        assert_eq!(execute_lua(caught).as_deref(), Ok("false\ttrue"));
+        assert_eq!(execute_lua("return pcall(test_find, 'x')").as_deref(), Ok("true\tx"));
+        let uncaught = execute_lua("return test_find('')").unwrap_err();
+        assert!(uncaught.contains("nothing to find"), "{uncaught}");
+    }
+
+    // None of these reach game memory, so the real commands can run here.
+    #[test]
+    fn failed_lookups_raise() {
+        init();
+        crate::settings::init();
+        crate::localisation::init();
+        for call in [
+            "get_legacy_attribute('nonsense', 'elephant', 'name_id')",
+            "get_legacy_attribute('animals', 'no such animal', 'name_id')",
+            "get_legacy_attribute('animals', 'elephant')",
+            "list_legacy_entities('nonsense')",
+            "get_extension('no.such')",
+            "get_extension_by_base('legacy.animals.nothing')",
+            "get_extension_tags('no.such')",
+            "get_extension_attribute('no.such', 'key')",
+            "extension_has_tag('no.such', 'tag')",
+            "list_registered_tags('nonsense')",
+            "list_registered_attributes('nonsense')",
+            "get_setting('AI', 'no such setting')",
+            "set_setting('AI', 'no such setting', '1')",
+            "list_settings('AI')",
+            "list_missing_translations('no.such.mod')",
+        ] {
+            let got = execute_lua(&format!("return (pcall(function() return {call} end))"));
+            assert_eq!(got.as_deref(), Ok("false"), "{call}");
+        }
+        assert_eq!(execute_lua("return list_extensions_with_tag('no such tag')").as_deref(), Ok("(no extensions found)"));
     }
 
     #[test]

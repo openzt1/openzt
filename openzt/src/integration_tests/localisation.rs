@@ -192,7 +192,7 @@ fn reload_and_missing(path: &Path) -> Result<(), String> {
         if found.iter().map(Option::as_deref).ne(expected.map(Some)) {
             return Err(format!("{when}: expected {expected:?}, got {found:?}"));
         }
-        let report = missing_report(Some(RELOAD_MOD_ID));
+        let report = missing_report(Some(RELOAD_MOD_ID))?;
         let lines = [format!("{RELOAD_MOD_ID} de-DE: {}", missing[0]), format!("{RELOAD_MOD_ID} en-US: {}", missing[1])];
         if report != lines.join("\n") {
             return Err(format!("{when}: expected {lines:?}, got {report:?}"));
@@ -231,7 +231,7 @@ fn reload_and_missing(path: &Path) -> Result<(), String> {
     // This build skips `lib.rs`, which registers the console commands.
     crate::localisation::init();
     let listed = execute_lua(&format!("return list_missing_translations('{RELOAD_MOD_ID}')"))?;
-    if listed != missing_report(Some(RELOAD_MOD_ID)) {
+    if listed != missing_report(Some(RELOAD_MOD_ID))? {
         return Err(format!("list_missing_translations returned {listed:?}"));
     }
     if !execute_lua("return list_missing_translations()")?.contains(RELOAD_MOD_ID) {

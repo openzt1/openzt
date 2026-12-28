@@ -3,7 +3,6 @@ use std::fmt;
 use tracing::info;
 
 use crate::{
-    command_console::CommandError,
     lua_fn,
     util::{get_from_memory, get_string_from_memory_bounded, Addr, ZTBufferString},
     ztworldmgr::read_zt_entity_from_memory,
@@ -99,59 +98,40 @@ pub fn init() {
         "Returns details of the currently selected entity",
         "get_selected_entity()",
         || {
-            match command_get_selected_entity(vec![]) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_get_selected_entity(vec![])
         }
     );
 
-    // get_element(id) - single u32 arg
-    lua_fn!("get_element", "Returns UI element details by ID", "get_element(id)", |id: u32| {
-        let id_str = id.to_string();
-        match command_get_element(vec![&id_str]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
-    });
+    // get_element(id) - single i32 arg
+    lua_fn!("get_element", "Returns UI element details by ID", "get_element(id)", |id: i32| { command_get_element(id) });
 
     // get_buy_tab() - no args
     lua_fn!("get_buy_tab", "Returns the currently active buy tab", "get_buy_tab()", || {
-        match command_get_current_buy_tab(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_get_current_buy_tab(vec![])
     });
 
     // ui(callback_name) - single string arg
     lua_fn!("ui", "Calls a UI callback function", "ui(callback_name)", |callback: String| {
-        match command_call_ui_callback(vec![&callback]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_call_ui_callback(vec![&callback])
     });
 }
 
-fn command_get_selected_entity(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_selected_entity(_args: Vec<&str>) -> mlua::Result<String> {
     let entity_address = crate::bfuimgr::selected_entity();
     if entity_address == 0 {
-        return Err(Into::into("No entity selected"));
+        return Err(mlua::Error::runtime("No entity selected"));
     }
     let entity = read_zt_entity_from_memory(entity_address);
     Ok(format!("{:#?}", entity))
 }
 
-fn command_get_element(args: Vec<&str>) -> Result<String, CommandError> {
-    if args.len() != 1 {
-        return Err(Into::into("Expected 1 argument"));
-    }
-    let address = args[0].parse()?;
-    let ui_element_addr = crate::bfuimgr::get_element(address);
+fn command_get_element(id: i32) -> mlua::Result<String> {
+    let ui_element_addr = crate::bfuimgr::get_element(id);
     if ui_element_addr == 0 {
-        return Err(Into::into("No element found"));
+        return Err(mlua::Error::runtime("No element found"));
     }
     let element: UIElement = get_from_memory(ui_element_addr);
-    info!("{:#x} {:#x}", address, Addr::of(ui_element_addr));
+    info!("{:#x} {:#x}", id, Addr::of(ui_element_addr));
     Ok(format!("{}", element))
 }
 
@@ -163,8 +143,8 @@ fn get_element(id: UIElementId) -> Option<UIElement> {
     Some(get_from_memory(ui_element_addr))
 }
 
-fn command_get_current_buy_tab(_args: Vec<&str>) -> Result<String, CommandError> {
-    let tab = get_current_buy_tab();
+fn command_get_current_buy_tab(_args: Vec<&str>) -> mlua::Result<String> {
+    let tab = get_current_buy_tab().ok_or_else(|| mlua::Error::runtime("No buy tab is open"))?;
     Ok(format!("{:?}", tab))
 }
 
@@ -335,9 +315,9 @@ impl fmt::Display for UIState {
     }
 }
 
-fn command_call_ui_callback(args: Vec<&str>) -> Result<String, CommandError> {
+fn command_call_ui_callback(args: Vec<&str>) -> mlua::Result<String> {
     if args.len() != 1 {
-        return Err(Into::into("Expected 1 argument"));
+        return Err(mlua::Error::runtime("Expected 1 argument"));
     }
     let callback_function = match args[0] {
         // Through the detour, which checks the save for missing content.
@@ -345,7 +325,7 @@ fn command_call_ui_callback(args: Vec<&str>) -> Result<String, CommandError> {
         "list" => {
             return Ok("click_continue".to_string());
         }
-        _ => return Err(Into::into("Unknown UI callback")),
+        _ => return Err(mlua::Error::runtime("Unknown UI callback")),
     };
     unsafe {
         callback_function();

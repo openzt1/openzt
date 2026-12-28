@@ -31,7 +31,6 @@ use glam::i32::IVec3;
 
 use crate::{
     bfmap,
-    command_console::CommandError,
     globals::{get_module_base, globals},
     lua_fn, std_trees, std_vectors,
     util::{get_from_memory, save_to_memory, virtual_method, ZTBufferString},
@@ -424,7 +423,7 @@ fn read_bfterraintypeinfo_from_memory(address: u32) -> BFTerrainTypeInfo {
     get_from_memory(address)
 }
 
-fn command_get_bfterraintypeinfo(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_bfterraintypeinfo(_args: Vec<&str>) -> mlua::Result<String> {
     let ztadvterrainmgr = read_ztadvterrainmgr_from_memory();
     info!("Found {} BFTerrainTypeInfo", ztadvterrainmgr.bf_terrain_type_info_array.len());
     let mut string_array = Vec::new();
@@ -548,10 +547,7 @@ mod ztadvterrainmgr_detours {
 /// see the module doc comment.
 pub fn init() {
     lua_fn!("list_bfterraintypeinfo", "Lists terrain type info", "list_bfterraintypeinfo()", || {
-        match command_get_bfterraintypeinfo(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_get_bfterraintypeinfo(vec![])
     });
 
     if let Err(e) = unsafe { ztadvterrainmgr_detours::init_detours() } {

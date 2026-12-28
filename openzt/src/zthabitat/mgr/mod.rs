@@ -28,19 +28,18 @@ use openzt_detour::generated::{
 use tracing::error;
 
 use crate::{
-    command_console::CommandError,
     globals::{get_module_base, globals},
     lua_fn,
     util::{get_from_memory, ref_from_memory, save_to_memory},
 };
 use super::habitat::{ZTHabitat, ZTHabitatSuitabilityRecord};
 
-fn command_get_zt_habitat_mgr(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_zt_habitat_mgr(_args: Vec<&str>) -> mlua::Result<String> {
     let zt_habitat_mgr = globals().zthabitatmgr();
     Ok(format!("{}", zt_habitat_mgr))
 }
 
-fn command_get_zt_habitats(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_zt_habitats(_args: Vec<&str>) -> mlua::Result<String> {
     let zt_habitat_mgr = globals().zthabitatmgr();
     let mut result_string = String::new();
     for i in 0..zt_habitat_mgr.exhibit_array.len() {
@@ -2216,18 +2215,12 @@ pub mod hooks_zthabitatmgr {
 pub fn register_lua_commands() {
     // get_zthabitatmgr() - no args
     lua_fn!("get_zthabitatmgr", "Returns ZTHabitatMgr debug info", "get_zthabitatmgr()", || {
-        match command_get_zt_habitat_mgr(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_get_zt_habitat_mgr(vec![])
     });
 
     // list_exhibits() - no args
     lua_fn!("list_exhibits", "Lists all zoo exhibits/habitats", "list_exhibits()", || {
-        match command_get_zt_habitats(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_get_zt_habitats(vec![])
     });
 }
 

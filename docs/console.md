@@ -36,7 +36,6 @@ zoostats()                           -- Display zoo statistics
 get_setting("AI", "cKeeperMaxTiredness")
 set_setting("AI", "cKeeperMaxTiredness", "100")
 list_settings()                      -- List all settings
-list_settings("AI")                  -- List AI settings only
 
 -- Entity management
 get_selected_entity()                -- Get selected entity details
@@ -68,19 +67,17 @@ get_buy_tab()                        -- Get current buy tab
 ```
 
 **Error Handling**:
-```lua
--- Functions return (nil, error_string) on failure
-result, err = get_string(999999)
-if err then
-    print("Error: " .. err)
-else
-    print("Result: " .. result)
-end
 
--- Or check for nil
-local date = get_date()
-if date then
-    print("Date: " .. date)
+A command that succeeds returns one value, or nothing. One that fails (bad argument, failed lookup) raises a Lua
+error; catch it with `pcall`. An empty list is not an error. The error is a userdata, so use `tostring(err)` to get its
+message (followed by a traceback) as a string.
+
+```lua
+local ok, result = pcall(get_string, 999999)
+if ok then
+    print("Result: " .. result)
+else
+    print("Error: " .. tostring(result))
 end
 ```
 
@@ -131,43 +128,17 @@ lua_fn!("help", "List functions or search by keyword", "help([search_term])",
 );
 ```
 
-### Return Value Patterns
+### Return Values and Errors
 
-**Simple string:**
-```rust
-Ok("result".to_string())
-```
+The body returns `mlua::Result<T>`, where `T` is a `CommandValue`: a single value such as `String`, `bool` or `u32`, or
+`()` for nothing. Tuples and nested `Result`s do not compile. Add an impl in `scripting.rs` for a new value type.
 
-**Tuple (value, error):**
-```rust
-Ok(("Success message".to_string(), None::<String>))
-// On error: Ok((String::new(), "Error message".to_string()))
-```
-
-**Unit/void:**
-```rust
-Ok(())
-```
-
-### Error Handling
-
-Functions should return errors as a tuple with the error string in the second position:
+Report a failure, including a failed lookup, by returning `Err`. Never return it as text or as a second value.
 
 ```rust
 lua_fn!("get_entity", "Get entity by ID", "get_entity(id)", |id: u32| {
-    match find_entity(id) {
-        Some(entity) => Ok((entity.name, None::<String>)),
-        None => Ok((String::new(), format!("Entity {} not found", id))),
-    }
+    find_entity(id)
+        .map(|entity| entity.name)
+        .ok_or_else(|| mlua::Error::runtime(format!("Entity {} not found", id)))
 });
-```
-
-In Lua, callers check for errors like:
-```lua
-result, err = get_entity(123)
-if err then
-    print("Error: " .. err)
-else
-    print("Result: " .. result)
-end
 ```

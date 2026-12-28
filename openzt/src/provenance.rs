@@ -191,7 +191,7 @@ pub(crate) fn unmatched() -> Vec<String> {
 pub fn init() {
     lua_fn!("list_type_sources", "Lists the mod or ztd that defined each entity type", "list_type_sources()", || {
         let lines: Vec<String> = type_sources().into_iter().map(|(key, source)| format!("{} = {source}", String::from_utf8_lossy(&key))).collect();
-        Ok((Some(lines.join("\n")), None::<String>))
+        Ok(lines.join("\n"))
     });
 }
 

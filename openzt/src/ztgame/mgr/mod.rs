@@ -26,41 +26,23 @@ use crate::{
 pub fn init() {
     // get_date() - no args
     lua_fn!("get_date", "Returns current in-game date/time", "get_date()", || {
-        match command_get_date_str(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_get_date_str(vec![])
     });
 
     // add_cash(amount) - single f32 arg
-    lua_fn!("add_cash", "Adds cash to player's budget", "add_cash(amount)", |amount: f32| {
-        let amount_str = amount.to_string();
-        match command_add_cash(vec![&amount_str]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
-    });
+    lua_fn!("add_cash", "Adds cash to player's budget", "add_cash(amount)", |amount: f32| { command_add_cash(amount) });
 
     // enable_dev_mode(enabled) - bool arg
     lua_fn!(
         "enable_dev_mode",
         "Enables/disables developer mode",
         "enable_dev_mode(true/false)",
-        |enabled: bool| {
-            let enabled_str = enabled.to_string();
-            match command_enable_dev_mode(vec![&enabled_str]) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
-        }
+        |enabled: bool| { command_enable_dev_mode(enabled) }
     );
 
     // zoostats() - no args
     lua_fn!("zoostats", "Returns zoo statistics", "zoostats()", || {
-        match command_zoostats(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_zoostats(vec![])
     });
 
     init_music_detours();

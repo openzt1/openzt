@@ -11,7 +11,6 @@ use tracing::{error, info, warn};
 
 use super::models::{ZTResearchBranch, ZTResearchCategory, ZTResearchProgram};
 use crate::{
-    command_console::CommandError,
     globals::{get_module_base, globals},
     lua_fn,
     util::get_from_memory,
@@ -137,13 +136,13 @@ pub(crate) mod research_update_reimplementation {
 
 /// a command that prints the top-level ZTResearchMgr summary
 /// usage: `get_ztresearchmgr`
-fn command_get_ztresearchmgr(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_get_ztresearchmgr(_args: Vec<&str>) -> mlua::Result<String> {
     Ok(format!("{}", globals().ztresearchmgr()))
 }
 
 /// a command that resolves the ZTResearchMgr global step by step, logging each hop
 /// usage: `debug_research_ptr`
-fn command_debug_research_ptr(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_debug_research_ptr(_args: Vec<&str>) -> mlua::Result<String> {
     let base = get_module_base("zoo.exe");
     info!("[research-debug] module base (\"zoo.exe\") = {:#x}", base);
 
@@ -155,7 +154,7 @@ fn command_debug_research_ptr(_args: Vec<&str>) -> Result<String, CommandError> 
 
     if raw_slot_value == 0 {
         error!("[research-debug] global slot is null; ZTResearchMgr not constructed yet, or the address/indirection is wrong");
-        return Err(CommandError::new("global slot at base + 0x239010 is null".to_string()));
+        return Err(mlua::Error::runtime("global slot at base + 0x239010 is null"));
     }
 
     let mgr_ptr = globals().ztresearchmgr_ptr();
@@ -163,7 +162,7 @@ fn command_debug_research_ptr(_args: Vec<&str>) -> Result<String, CommandError> 
 
     if mgr_ptr.is_null() {
         error!("[research-debug] resolved ZTResearchMgr pointer is null");
-        return Err(CommandError::new("resolved ZTResearchMgr pointer is null".to_string()));
+        return Err(mlua::Error::runtime("resolved ZTResearchMgr pointer is null"));
     }
 
     Ok(format!(
@@ -174,12 +173,12 @@ fn command_debug_research_ptr(_args: Vec<&str>) -> Result<String, CommandError> 
 
 /// a command that prints every branch/category/program in the research tree
 /// usage: `list_research`
-fn command_list_research(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_list_research(_args: Vec<&str>) -> mlua::Result<String> {
     let mgr_ptr = globals().ztresearchmgr_ptr();
     info!("[research-debug] ztresearchmgr_ptr() = {:#x}", mgr_ptr as u32);
     if mgr_ptr.is_null() {
         error!("[research-debug] ZTResearchMgr pointer is null; run debug_research_ptr() for details");
-        return Err(CommandError::new("ZTResearchMgr pointer is null".to_string()));
+        return Err(mlua::Error::runtime("ZTResearchMgr pointer is null"));
     }
 
     let mgr = globals().ztresearchmgr();
@@ -192,7 +191,7 @@ fn command_list_research(_args: Vec<&str>) -> Result<String, CommandError> {
             "[research-debug] branch_array.len() = {} exceeds MAX_REASONABLE_BRANCHES ({}); bailing out before dereferencing to avoid a crash - the global address/indirection is probably wrong",
             branch_count, MAX_REASONABLE_BRANCHES
         );
-        return Err(CommandError::new(format!("implausible branch count {}", branch_count)));
+        return Err(mlua::Error::runtime(format!("implausible branch count {}", branch_count)));
     }
 
     let mut result = format!("{}\n", mgr);
@@ -268,7 +267,7 @@ fn command_list_research(_args: Vec<&str>) -> Result<String, CommandError> {
 
 /// a command that prints each branch's currently selected category/program and funding level
 /// usage: `current_research`
-fn command_current_research(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_current_research(_args: Vec<&str>) -> mlua::Result<String> {
     let mgr = globals().ztresearchmgr();
     let mut result = String::new();
 
@@ -317,25 +316,22 @@ fn command_current_research(_args: Vec<&str>) -> Result<String, CommandError> {
 
 /// a command that would restore research progress from the active save file via `ZTResearchMgr::load`.
 /// usage: `load_research`
-fn command_load_research(_args: Vec<&str>) -> Result<String, CommandError> {
-    Err(CommandError::new(
-        "load_research is currently unsupported: ZTResearchMgr::load needs a real save-file stream pointer and version, which aren't available from the console".to_string(),
+fn command_load_research(_args: Vec<&str>) -> mlua::Result<String> {
+    Err(mlua::Error::runtime(
+        "load_research is currently unsupported: ZTResearchMgr::load needs a real save-file stream pointer and version, which aren't available from the console",
     ))
 }
 
 /// a command that triggers the same "force research" cheat the in-game button does
 /// usage: `force_research`
-fn command_force_research(_args: Vec<&str>) -> Result<String, CommandError> {
+fn command_force_research(_args: Vec<&str>) -> mlua::Result<String> {
     force_research_cheat();
     Ok("Forced research completion".to_string())
 }
 
 pub fn register_lua_commands() {
     lua_fn!("get_ztresearchmgr", "Returns ZTResearchMgr debug info", "get_ztresearchmgr()", || {
-        match command_get_ztresearchmgr(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        command_get_ztresearchmgr(vec![])
     });
 
     lua_fn!(
@@ -343,10 +339,7 @@ pub fn register_lua_commands() {
         "Resolves the ZTResearchMgr global step by step, logging each hop",
         "debug_research_ptr()",
         || {
-            match command_debug_research_ptr(vec![]) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_debug_research_ptr(vec![])
         }
     );
 
@@ -355,10 +348,7 @@ pub fn register_lua_commands() {
         "Lists every research branch/category/program, logging every pointer as it's walked",
         "list_research()",
         || {
-            match command_list_research(vec![]) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_list_research(vec![])
         }
     );
 
@@ -367,10 +357,7 @@ pub fn register_lua_commands() {
         "Shows each branch's currently selected category/program and funding level",
         "current_research()",
         || {
-            match command_current_research(vec![]) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_current_research(vec![])
         }
     );
 
@@ -379,10 +366,7 @@ pub fn register_lua_commands() {
         "Restores research progress from the active save file",
         "load_research()",
         || {
-            match command_load_research(vec![]) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_load_research(vec![])
         }
     );
 
@@ -391,10 +375,7 @@ pub fn register_lua_commands() {
         "Triggers the same 'force research' cheat the in-game button does",
         "force_research()",
         || {
-            match command_force_research(vec![]) {
-                Ok(result) => Ok((Some(result), None::<String>)),
-                Err(e) => Ok((None::<String>, Some(e.to_string()))),
-            }
+            command_force_research(vec![])
         }
     );
 }

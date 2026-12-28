@@ -4,13 +4,9 @@ use openzt_detour_macro::detour_mod;
 use std::sync::LazyLock;
 use tracing::info;
 
-use crate::{command_console::CommandError, lua_fn, util::get_from_memory};
+use crate::{lua_fn, util::get_from_memory};
 
 static BF_REGISTRY: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-
-pub fn command_list_registry(_args: Vec<&str>) -> Result<String, CommandError> {
-    Ok(list_registry()?)
-}
 
 pub fn list_registry() -> Result<String, String> {
     let data_mutex = BF_REGISTRY.lock().unwrap();
@@ -92,9 +88,6 @@ pub fn init() {
 
     // list_bf_registry() - no args
     lua_fn!("list_bf_registry", "Lists BF registry entries (deprecated)", "list_bf_registry()", || {
-        match command_list_registry(vec![]) {
-            Ok(result) => Ok((Some(result), None::<String>)),
-            Err(e) => Ok((None::<String>, Some(e.to_string()))),
-        }
+        list_registry().map_err(mlua::Error::runtime)
     });
 }

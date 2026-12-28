@@ -101,13 +101,15 @@ pub(crate) fn reload() -> String {
     std::iter::once(done).chain(warnings).collect::<Vec<_>>().join("\n")
 }
 
-/// [`Localisation::missing_entries`] as one text.
-pub(crate) fn missing_report(mod_id: Option<&str>) -> String {
-    let lines = LOCALISATION.read().unwrap().missing_entries(mod_id);
+/// [`Localisation::missing_entries`] as one text, or an error if `mod_id` names no mod.
+pub(crate) fn missing_report(mod_id: Option<&str>) -> Result<String, String> {
+    let localisation = LOCALISATION.read().unwrap();
+    let lines = localisation.missing_entries(mod_id);
     match (lines.is_empty(), mod_id) {
-        (false, _) => lines.join("\n"),
-        (true, Some(mod_id)) => format!("Mod `{mod_id}` is not loaded, or has no messages"),
-        (true, None) => "No loaded mod has messages".to_string(),
+        (false, _) => Ok(lines.join("\n")),
+        (true, Some(mod_id)) if !localisation.has_mod(mod_id) => Err(format!("Mod `{mod_id}` is not loaded")),
+        (true, Some(mod_id)) => Ok(format!("Mod `{mod_id}` has no messages")),
+        (true, None) => Ok("No loaded mod has messages".to_string()),
     }
 }
 
@@ -119,7 +121,7 @@ pub(super) fn init() {
         "list_missing_translations",
         "Lists the messages each locale of an OpenZT mod lacks",
         "list_missing_translations([mod_id])",
-        |mod_id: Option<String>| { Ok(missing_report(mod_id.as_deref())) }
+        |mod_id: Option<String>| { missing_report(mod_id.as_deref()).map_err(mlua::Error::runtime) }
     );
 }
 

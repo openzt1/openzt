@@ -1,6 +1,4 @@
 use std::{
-    error::Error,
-    fmt,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     sync::Mutex,
@@ -13,62 +11,6 @@ use tracing::{error, info};
 
 #[cfg(feature = "tui")]
 use crate::tui_console;
-
-/// Error type for command execution (kept for backward compatibility with existing command implementations)
-#[derive(Debug)]
-pub struct CommandError {
-    message: String,
-}
-
-impl CommandError {
-    pub fn new(message: String) -> Self {
-        CommandError { message }
-    }
-}
-
-impl fmt::Display for CommandError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "CommandError: {}", self.message)
-    }
-}
-
-impl Error for CommandError {}
-
-impl From<std::str::ParseBoolError> for CommandError {
-    fn from(err: std::str::ParseBoolError) -> Self {
-        CommandError {
-            message: format!("Failed to parse bool: {}", err),
-        }
-    }
-}
-
-impl From<std::num::ParseIntError> for CommandError {
-    fn from(err: std::num::ParseIntError) -> Self {
-        CommandError {
-            message: format!("Failed to parse int: {}", err),
-        }
-    }
-}
-
-impl From<std::num::ParseFloatError> for CommandError {
-    fn from(err: std::num::ParseFloatError) -> Self {
-        CommandError {
-            message: format!("Failed to parse float: {}", err),
-        }
-    }
-}
-
-impl From<String> for CommandError {
-    fn from(err: String) -> Self {
-        CommandError { message: err }
-    }
-}
-
-impl From<&str> for CommandError {
-    fn from(err: &str) -> Self {
-        CommandError { message: err.to_string() }
-    }
-}
 
 #[detour_mod]
 pub mod zoo_console {
