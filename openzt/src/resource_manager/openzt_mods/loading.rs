@@ -467,13 +467,24 @@ pub(crate) fn declared_strings(mod_id: &str, mod_def: &mods::ModDefinition) -> a
         match definition {
             mods::StringDef::Text(value) => string.value = value.clone(),
             mods::StringDef::Attributes(attributes) => {
-                string.value = attributes.get("value").with_context(|| format!("String '{name}' has no value"))?.clone();
-                string.article = attributes.get("the").cloned();
-                string.long = attributes.get("long").cloned();
-                for (attribute, value) in attributes.iter().filter(|(attribute, _)| !["value", "the", "long"].contains(&attribute.as_str())) {
-                    anyhow::ensure!(is_identifier(attribute), "Attribute '{attribute}' of string '{name}' is not an identifier");
-                    declared.push((string_ids::string_key(mod_id, name, Some(attribute)), KeyedString::plain(value)));
+                for (attribute, value) in attributes {
+                    if attribute == "previous_id" {
+                        let id = value.as_integer().and_then(|id| u32::try_from(id).ok()).filter(|&id| id != 0);
+                        string.previous_id = Some(id.with_context(|| format!("previous_id of string '{name}' is not a positive number: {value}"))?);
+                        continue;
+                    }
+                    let text = value.as_str().with_context(|| format!("Attribute '{attribute}' of string '{name}' is not text"))?.to_string();
+                    match attribute.as_str() {
+                        "value" => string.value = text,
+                        "the" => string.article = Some(text),
+                        "long" => string.long = Some(text),
+                        _ => {
+                            anyhow::ensure!(is_identifier(attribute), "Attribute '{attribute}' of string '{name}' is not an identifier");
+                            declared.push((string_ids::string_key(mod_id, name, Some(attribute)), KeyedString::plain(text)));
+                        }
+                    }
                 }
+                anyhow::ensure!(attributes.contains_key("value"), "String '{name}' has no value");
             }
         }
         declared.push((string_ids::string_key(mod_id, name, None), string));
@@ -713,7 +724,7 @@ mod tests {
     #[test]
     fn test_declared_strings() {
         let declared = declared("[strings]\ngreeting = \"Hello\"\n[strings.red-panda]\nvalue = \"Red Panda\"\nthe = \"the Red Panda\"\nlong = \"Shy.\"\ntip = \"Tip\"").unwrap();
-        let panda = KeyedString { value: "Red Panda".into(), article: Some("the Red Panda".into()), long: Some("Shy.".into()) };
+        let panda = KeyedString { value: "Red Panda".into(), article: Some("the Red Panda".into()), long: Some("Shy.".into()), previous_id: None };
         assert_eq!(
             declared,
             [
@@ -725,8 +736,24 @@ mod tests {
     }
 
     #[test]
+    fn test_declared_previous_id_belongs_to_the_string_itself() {
+        let declared = declared("[strings.rock]\nvalue = \"Rock\"\nprevious_id = 5500\ntip = \"Tip\"").unwrap();
+        let rock = KeyedString { previous_id: Some(5500), ..KeyedString::plain("Rock") };
+        assert_eq!(declared, [("m:rock.tip".to_string(), KeyedString::plain("Tip")), ("m:rock".to_string(), rock)]);
+    }
+
+    #[test]
     fn test_declared_strings_rejects_bad_declarations() {
-        for bad in ["[strings]\n9lives = \"x\"", "[strings]\n\"a.b\" = \"x\"", "[strings.name]\nthe = \"x\"", "[strings.name]\nvalue = \"x\"\n\"a b\" = \"y\""] {
+        for bad in [
+            "[strings]\n9lives = \"x\"",
+            "[strings]\n\"a.b\" = \"x\"",
+            "[strings.name]\nthe = \"x\"",
+            "[strings.name]\nvalue = \"x\"\n\"a b\" = \"y\"",
+            "[strings.name]\nvalue = \"x\"\ntip = 5",
+            "[strings.name]\nvalue = \"x\"\nprevious_id = \"5500\"",
+            "[strings.name]\nvalue = \"x\"\nprevious_id = 0",
+            "[strings.name]\nvalue = \"x\"\nprevious_id = -1",
+        ] {
             assert!(declared(bad).is_err(), "{bad}");
         }
     }

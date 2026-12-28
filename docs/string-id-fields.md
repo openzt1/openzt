@@ -38,24 +38,54 @@ value = "{strings.rock}"   # or {strings.rock.tooltip}, {other_mod.strings.name}
 
 `openzt/scripts/string_id_determinism.py` checks that two launches and two load orders give the same IDs.
 
-### `@name` in type definitions
+### `@name` in config files
 
-A config can set `cNameID` or `cHelpID` to `@name` (or `@name.attribute`), a string its mod declares. This works in the
-config files of a `combined` mod and in anything a mod's patches write. The number replaces the reference before the game
-parses the file. A name the mod doesn't declare is logged and left as written.
+Any key in a config can be set to `@name` (or `@name.attribute`), a string its mod declares. This works in the config
+files of a `combined` mod and in anything a mod's patches write. The number replaces the reference before the game parses
+the file. A name the mod doesn't declare is logged and left as written.
 
 ```ini
 [Characteristics/Integers]
 cNameID = @rock       ; `the` of `rock` is the article name of a scenery type
 cHelpID = @rockhelp   ; `long` of `rockhelp` is the long help
+
+[m/tricks/ring]
+id = @ring            ; likewise research `name`, item `nameID`, thoughts and references to these
 ```
 
-Use this for a mod's own types only. The game looks some stock types up by number (the lion's 5006 in
+Use `cNameID` and `cHelpID` this way for a mod's own types only. The game looks some stock types up by number (the lion's 5006 in
 `ZTHabitat::reviseSpeciesList`, the deer in the cheats and in reproduction), so changing a stock type's `cNameID` breaks
 them; vanilla crashes when the lion's is gone.
 
 `openzt/scripts/symbolic_name_ids.py` checks the strings, and a save round trip through vanilla. There the IDs are kept
 and the names are blank: the animal panel's sentence ends early ("<animal> does not like .") and nothing crashes.
+
+### Migrating from hand-picked IDs
+
+A mod that drops its language DLL, or its hand-picked numbers, declares each old number on the string that replaces it,
+and writes `@name` where its configs had the number:
+
+```toml
+[strings.rock]
+value = "Rock"
+previous_id = 5500
+```
+
+Loading a save, with or without a trailer, turns 5500 into the ID of `rock` in every field below, unless:
+
+- the trailer lists 5500 under a key, or
+- something loaded still goes by 5500: a string table (including a DLL that is still installed), an override string, a
+  user-content type, or a config's `cNameID`, `cHelpID`, `nameID`, `name` or trick `id`, or
+- two keys declare it.
+
+Previous IDs are never allocated. An attribute such as `tooltip` can't have one; declare it as a string of its own.
+References saved to user-content (`.uca`, `.ucs`, `.ucb`) types before trailers can't be repaired: their IDs were counted
+in load order.
+
+A plain `.ztd` without `meta.toml` has no key namespace; it becomes a `combined` mod by adding `meta.toml` and `defs/`.
+
+Checked by the live test `SAVE_ALIASES_LIVE` (every field) and `openzt/scripts/migration_aliases.py` (a real mod moving
+to keys).
 
 ## Type sources
 
@@ -93,7 +123,7 @@ A zoo with none of these gets no trailer and saves byte-identically to vanilla. 
 The `ZTUI::gameopts::loadFile` detour reads the trailer before vanilla reads the file. Every load site calls
 `save_trailer::remap(id)`, once and before any check; a new ID field needs that too.
 
-- An ID the trailer doesn't list is unchanged.
+- An ID the trailer doesn't list is unchanged, unless it is a previous ID (see "Migrating from hand-picked IDs").
 - A listed ID becomes the ID its key has now.
 - A key nothing has gets a stand-in, the same one for the whole session: the saved ID if that still meets the
   allocation rules, else one probed from the key. It serves no string and is never allocated, and later saves list it

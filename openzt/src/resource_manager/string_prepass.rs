@@ -18,7 +18,8 @@ use crate::{
 
 pub(crate) fn run(paths: &[String], discovered_mods: &HashMap<String, (String, mods::Meta)>, disabled_mods: &[String], disabled_ztds: &[String]) {
     let started = Instant::now();
-    let mut used = string_ids::used_string_table_ids();
+    let tables = string_ids::used_string_table_ids();
+    let mut used = tables.clone();
     let mut declared = BTreeMap::new();
 
     let mut mod_ids: Vec<&String> = discovered_mods
@@ -60,7 +61,7 @@ pub(crate) fn run(paths: &[String], discovered_mods: &HashMap<String, (String, m
     }
 
     let keys = declared.len();
-    string_ids::prepare(used, declared);
+    string_ids::prepare(tables, used, declared);
     info!("String ID pre-pass: {configs} configs, {keys} declared keys, {:.2?}", started.elapsed());
 }
 

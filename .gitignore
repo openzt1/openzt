@@ -27,6 +27,8 @@ openzt/scripts/*
 # Mod types that name their strings by key, checked in the live game.
 !openzt/scripts/symbolic_name_ids.py
 !openzt/scripts/save_trailer_file.py
+# Saves made before a mod dropped its hand-picked string IDs, checked in the live game.
+!openzt/scripts/migration_aliases.py
 # The mod or ztd each entity type is recorded against, checked in the live game.
 !openzt/scripts/type_provenance.py
 # Which ported detours the determinism runs never enter, and why.

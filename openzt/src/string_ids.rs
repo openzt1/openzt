@@ -21,6 +21,7 @@ use crate::{
     resource_manager::lazyresourcemap::{get_file, get_file_names},
     string_registry::{load_strings_from_pe, override_string_ids, GLOBAL_BFAPP},
     util::get_from_memory,
+    ztscenerytype_config::user_type_names,
 };
 
 /// Vanilla reads an ID of this or more as the long-help variant of the ID this much lower.
@@ -48,6 +49,25 @@ fn is_free(id: u32, used: &HashSet<u32>) -> bool {
 /// Whether the article-name string of `id` is also unused. `LoadStringA` keeps only the low 16 bits of an ID.
 fn is_article_name_free(id: u32, used: &HashSet<u32>) -> bool {
     !used.contains(&((id + ARTICLE_NAME_OFFSET) & 0xffff))
+}
+
+/// Config keys whose value is the content's own ID. A show trick's is `id`, in its `[.../tricks/...]` section.
+const OWN_ID_KEYS: [&str; 4] = ["cNameID", "cHelpID", "nameID", "name"];
+
+/// Adds the IDs the content a config defines goes by, which no [`KeyedString::previous_id`] may take over.
+fn add_held_ids(config: &str, held: &mut HashSet<u32>) {
+    let mut in_trick = false;
+    for line in config.lines().map(str::trim).filter(|line| !line.starts_with([';', '#', ':'])) {
+        if line.starts_with('[') {
+            in_trick = line.to_ascii_lowercase().replace('\\', "/").contains("/tricks/");
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim();
+        if OWN_ID_KEYS.iter().any(|own| key.eq_ignore_ascii_case(own)) || (in_trick && key.eq_ignore_ascii_case("id")) {
+            held.extend(value.split([';', '#']).next().and_then(|value| value.trim().parse::<u32>().ok()));
+        }
+    }
 }
 
 /// Adds every whole number in a config, comment lines excluded: which keys hold string IDs isn't known for every
@@ -183,6 +203,8 @@ pub(crate) struct KeyedString {
     pub value: String,
     pub article: Option<String>,
     pub long: Option<String>,
+    /// The number saves know the string by from before it had a key: a DLL's or a hand-picked one.
+    pub previous_id: Option<u32>,
 }
 
 impl KeyedString {
@@ -244,6 +266,10 @@ struct Allocations {
     strings: HashMap<u32, KeyedString>,
     /// IDs standing for content that is missing.
     reserved: HashSet<u32>,
+    /// The IDs in the string tables.
+    tables: HashSet<u32>,
+    /// Declared previous IDs and the key each names now, `None` if two keys claim one. None of them is allocated.
+    previous: BTreeMap<u32, Option<String>>,
 }
 
 impl Allocations {
@@ -256,12 +282,16 @@ impl Allocations {
         is_free(id, &self.used)
             && is_article_name_free(id, &self.used)
             && !taken(id)
+            && !self.previous.contains_key(&id)
             && !taken(id + ARTICLE_LONG_GAP)
             && !id.checked_sub(ARTICLE_LONG_GAP).is_some_and(taken)
     }
 
     /// The key's ID, probing forward from its hash for a new key. An existing key keeps its text. `None` if nothing is free.
     fn register(&mut self, key: &str, string: KeyedString) -> Option<u32> {
+        if let Some(previous) = string.previous_id {
+            self.claim(previous, key);
+        }
         if let Some(&id) = self.ids.get(key) {
             if self.strings.get(&id) != Some(&string) {
                 warn!("String key '{key}' is declared twice with different text; keeping the first");
@@ -273,6 +303,30 @@ impl Allocations {
         self.ids.insert(key.to_string(), id);
         self.strings.insert(id, string);
         Some(id)
+    }
+
+    fn claim(&mut self, previous: u32, key: &str) {
+        let claimed = self.previous.entry(previous).or_insert_with(|| Some(key.to_string()));
+        if let Some(other) = claimed.as_deref().filter(|&other| other != key) {
+            error!("'{other}' and '{key}' both declare previous_id {previous}, so saves can't be migrated from it");
+            *claimed = None;
+        }
+    }
+
+    /// Each previous ID with the ID its key has now, leaving out those something loaded goes by.
+    fn aliases(&self, held: &HashSet<u32>) -> BTreeMap<u32, u32> {
+        self.previous
+            .iter()
+            .filter_map(|(&previous, key)| {
+                let key = key.as_ref()?;
+                let id = *self.ids.get(key)?;
+                if held.contains(&previous) || self.tables.contains(&previous) || self.strings.contains_key(&previous) {
+                    info!("previous_id {previous} of '{key}' is still in use, so saves keep it");
+                    return None;
+                }
+                Some((previous, id))
+            })
+            .collect()
     }
 
     /// The first ID from the key's hash, wrapping, that can be taken and is `wanted`.
@@ -305,6 +359,12 @@ impl Allocations {
     /// Allocates the declared keys in sorted order, so the result doesn't depend on the order they were found in.
     fn with_declared(used: HashSet<u32>, declared: BTreeMap<String, KeyedString>) -> Self {
         let mut allocations = Self::new(used);
+        // Before any key is allocated, so that none lands on one.
+        for (key, string) in &declared {
+            if let Some(previous) = string.previous_id {
+                allocations.claim(previous, key);
+            }
+        }
         for (key, string) in declared {
             if allocations.register(&key, string).is_none() {
                 error!("No free string ID for '{key}'");
@@ -316,9 +376,10 @@ impl Allocations {
 
 static ALLOCATIONS: LazyLock<Mutex<Allocations>> = LazyLock::new(Mutex::default);
 
-/// Replaces the table: the numbers content uses, then an ID for every declared key.
-pub(crate) fn prepare(used: HashSet<u32>, declared: BTreeMap<String, KeyedString>) {
-    let allocations = Allocations::with_declared(used, declared);
+/// Replaces the table: the IDs in the string tables and the numbers content uses, then an ID for every declared key.
+pub(crate) fn prepare(tables: HashSet<u32>, used: HashSet<u32>, declared: BTreeMap<String, KeyedString>) {
+    let mut allocations = Allocations::with_declared(used, declared);
+    allocations.tables = tables;
     *ALLOCATIONS.lock().unwrap() = allocations;
 }
 
@@ -334,6 +395,29 @@ pub(crate) fn register(key: &str, string: KeyedString) -> Option<u32> {
 /// [`Allocations::reserve`] on the game's table.
 pub(crate) fn reserve_stand_in(key: &str, saved: u32, avoid: &HashSet<u32>) -> Option<u32> {
     ALLOCATIONS.lock().unwrap().reserve(key, saved, avoid)
+}
+
+/// The new ID of each previous ID that saves may hold and nothing loaded goes by. Reads the loaded configs, so call it
+/// once loading has finished.
+pub(crate) fn alias_remapping() -> BTreeMap<u32, u32> {
+    if ALLOCATIONS.lock().unwrap().previous.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut held: HashSet<u32> = override_string_ids().into_iter().chain(user_type_names().into_keys()).collect();
+    for file_name in get_file_names().into_iter().filter(|name| is_config(name)) {
+        if let Some((_, data)) = get_file(&file_name) {
+            add_held_ids(&decode_game_text(&data), &mut held);
+        }
+    }
+    ALLOCATIONS.lock().unwrap().aliases(&held)
+}
+
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn forget_previous_ids(previous: &[u32]) {
+    let mut allocations = ALLOCATIONS.lock().unwrap();
+    for id in previous {
+        allocations.previous.remove(id);
+    }
 }
 
 /// Moves keys to other IDs (`None` removes one) without touching the strings served, as a different mod set would, for
@@ -353,16 +437,12 @@ pub(crate) fn id_of(key: &str) -> Option<u32> {
     ALLOCATIONS.lock().unwrap().ids.get(key).copied()
 }
 
-/// The config keys that may name a declared string as `@name` or `@name.attribute`.
-const NAME_REFERENCE_KEYS: [&[u8]; 2] = [b"cNameID", b"cHelpID"];
-
 /// `line` with its `@name` value replaced by the ID `id_of` gives that name. `Err` holds a name without one.
 fn resolve_name_reference(line: &[u8], id_of: &impl Fn(&str) -> Option<u32>) -> Option<Result<Vec<u8>, String>> {
-    let equals = line.iter().position(|&byte| byte == b'=')?;
-    let key = line[..equals].trim_ascii();
-    if !NAME_REFERENCE_KEYS.iter().any(|name| key.eq_ignore_ascii_case(name)) {
+    if line.trim_ascii_start().first().is_some_and(|byte| b";#:[".contains(byte)) {
         return None;
     }
+    let equals = line.iter().position(|&byte| byte == b'=')?;
     let at = equals + 1 + line[equals + 1..].iter().position(|byte| !byte.is_ascii_whitespace())?;
     if line[at] != b'@' {
         return None;
@@ -394,8 +474,8 @@ fn resolve_config(config: &[u8], id_of: impl Fn(&str) -> Option<u32>) -> (Option
     (changed.then_some(resolved), unresolved)
 }
 
-/// The config of a mod with its `cNameID = @name` and `cHelpID = @name` references replaced by allocated IDs, or `None`
-/// if nothing changed. A name the mod doesn't declare is logged and left as written.
+/// The config of a mod with each `key = @name` value replaced by the ID allocated to that name, or `None` if nothing
+/// changed. A name the mod doesn't declare is logged and left as written.
 pub(crate) fn resolve_name_references(mod_id: &str, file_name: &str, config: &[u8]) -> Option<Vec<u8>> {
     let id_of_name = |name: &str| {
         let (name, attribute) = name.split_once('.').map_or((name, None), |(name, attribute)| (name, Some(attribute)));
@@ -523,7 +603,7 @@ mod tests {
     #[test]
     fn derived_ids_serve_the_attribute_or_the_text() {
         let mut allocations = Allocations::default();
-        let full = KeyedString { value: "Rock".into(), article: Some("the Rock".into()), long: Some("A rock.".into()) };
+        let full = KeyedString { article: Some("the Rock".into()), long: Some("A rock.".into()), ..KeyedString::plain("Rock") };
         let id = allocations.register("mod:rock", full).unwrap();
         let plain = allocations.register("mod:tree", KeyedString::plain("Tree")).unwrap();
         assert_eq!(allocations.lookup(id), Some("Rock"));
@@ -576,13 +656,45 @@ mod tests {
     }
 
     #[test]
-    fn name_references_are_replaced_in_the_two_id_keys_only() {
+    fn previous_ids_are_never_allocated_and_name_their_key() {
+        let previous = home("mod:other");
+        let renamed = KeyedString { previous_id: Some(previous), ..KeyedString::plain("x") };
+        let declared = BTreeMap::from([("mod:other".to_string(), KeyedString::plain("y")), ("mod:renamed".to_string(), renamed)]);
+        let allocations = Allocations::with_declared(HashSet::new(), declared);
+        assert!(allocations.ids["mod:other"] != previous);
+        assert_eq!(allocations.aliases(&HashSet::new()), BTreeMap::from([(previous, allocations.ids["mod:renamed"])]));
+    }
+
+    #[test]
+    fn a_previous_id_still_in_use_or_claimed_twice_is_not_migrated() {
+        let with_previous = |previous| KeyedString { previous_id: Some(previous), ..KeyedString::default() };
+        let declared = [("m:held", 100), ("m:table", 200), ("m:one", 300), ("m:two", 300), ("m:free", 400)];
+        let mut allocations = Allocations::with_declared(HashSet::new(), declared.iter().map(|&(key, id)| (key.to_string(), with_previous(id))).collect());
+        allocations.tables = HashSet::from([200]);
+        assert_eq!(allocations.aliases(&HashSet::from([100])), BTreeMap::from([(400, allocations.ids["m:free"])]));
+        // Declared again after allocation, as loading does.
+        allocations.register("m:one", with_previous(300));
+        assert!(!allocations.aliases(&HashSet::new()).contains_key(&300));
+    }
+
+    #[test]
+    fn held_ids_are_those_content_goes_by() {
+        let mut held = HashSet::new();
+        add_held_ids(
+            "[animals]\r\ncNameID = 1 ; c\r\ncPrey = 2\r\n;cNameID = 3\r\nnameID=4\r\nid = 5\r\n[m/tricks/ring]\r\nid=6\r\nname=ring\r\nbuilding=7\r\n[m/other]\r\nid=8",
+            &mut held,
+        );
+        assert_eq!(held, HashSet::from([1, 4, 6]));
+    }
+
+    #[test]
+    fn name_references_are_replaced_in_any_key() {
         let ids = |name: &str| (name == "rock").then_some(123).or((name == "rock.tip").then_some(45));
-        let config = b"[Characteristics/Integers]\r\ncNameID = @rock\r\n cHelpID=@rock.tip ; @rock\r\ncHabitat = @rock\r\n;cNameID = @rock\r\nname = caf\xe9";
+        let config = b"[Characteristics/Integers]\r\ncNameID = @rock\r\n cHelpID=@rock.tip ; @rock\r\nv = @rock\r\n;cNameID = @rock\r\n[@rock]\r\nname = caf\xe9";
         let (resolved, unresolved) = resolve_config(config, ids);
         assert_eq!(
             resolved.unwrap(),
-            b"[Characteristics/Integers]\r\ncNameID = 123\r\n cHelpID=45 ; @rock\r\ncHabitat = @rock\r\n;cNameID = @rock\r\nname = caf\xe9"
+            b"[Characteristics/Integers]\r\ncNameID = 123\r\n cHelpID=45 ; @rock\r\nv = 123\r\n;cNameID = @rock\r\n[@rock]\r\nname = caf\xe9"
         );
         assert!(unresolved.is_empty());
     }

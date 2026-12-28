@@ -5,7 +5,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use anyhow::Context;
@@ -150,7 +150,7 @@ pub(crate) fn run_allocated_string_ids_test(failure_log: &mut Option<std::fs::Fi
         failures.push(format!("{} config numbers the pre-pass missed, first {:?}", missed.len(), &missed[..missed.len().min(10)]));
     }
 
-    let full = KeyedString { value: "Probe".into(), article: Some("the Probe".into()), long: Some("A probe.".into()) };
+    let full = KeyedString { article: Some("the Probe".into()), long: Some("A probe.".into()), ..KeyedString::plain("Probe") };
     for (key, string, expected) in [
         ("openzt:test/full", full, ["Probe", "A probe.", "the Probe"]),
         ("openzt:test/plain", KeyedString::plain("Plain"), ["Plain", "Plain", "Plain"]),
@@ -716,6 +716,173 @@ fn check_remap(path: &Path, user_nodes: &mut Vec<u32>, keys: &mut Vec<String>, f
     let returned = HashMap::from([(stand_free, returned_free), (stand_taken, returned_taken), (stand_user, USER_PROBE_ID - 2)]);
     compare_fields("returned", &moved_fields(still_gone, &returned), &moved_fields(back, &HashMap::new()), failures);
     Ok(())
+}
+
+const ALIAS_KEYS: &str = "openzt:test/alias/";
+/// "Zoo Entrance", an ID the language DLLs hold.
+const DLL_STRING_ID: u32 = 6002;
+
+/// Sets an ID field, in a save made since the keys (`new`) or one from before them (`old`).
+struct Aliased<'a> {
+    set: Box<dyn Fn(u32) + 'a>,
+    old: u32,
+    new: u32,
+}
+
+/// Declares `openzt:test/alias/<name>` with a previous ID nothing holds, and returns that and the key's ID, which is
+/// `target` if given.
+fn declare_alias(name: &str, target: Option<u32>, free: &[u32], previous: &mut Vec<u32>, keys: &mut Vec<String>) -> Result<(u32, u32), String> {
+    let taken: Vec<u32> = string_ids::allocations().into_iter().map(|(_, id)| id).chain(previous.iter().copied()).collect();
+    let old = free.iter().copied().find(|id| !taken.contains(id)).ok_or("no free IDs")?;
+    let key = format!("{ALIAS_KEYS}{name}");
+    let string = KeyedString { previous_id: Some(old), ..KeyedString::plain("x") };
+    let id = string_ids::register(&key, string).ok_or("no free string ID")?;
+    if let Some(target) = target {
+        string_ids::reassign(&[(&key, Some(target))]);
+    }
+    previous.push(old);
+    keys.push(key);
+    Ok((old, target.unwrap_or(id)))
+}
+
+/// Declares `id`, which content holds, as the previous ID of a key.
+fn declare_held_alias(name: &str, id: u32, previous: &mut Vec<u32>, keys: &mut Vec<String>) -> Result<(), String> {
+    let key = format!("{ALIAS_KEYS}{name}");
+    string_ids::register(&key, KeyedString { previous_id: Some(id), ..KeyedString::plain("x") }).ok_or("no free string ID")?;
+    previous.push(id);
+    keys.push(key);
+    Ok(())
+}
+
+fn set_thought(guest: u32, id: u32) {
+    let manager = globals().ztthoughtmgr();
+    manager.remove_thoughts_by_thinker(guest);
+    manager.add_thought(id, guest, 0, 0);
+}
+
+fn check_aliases(paths: &[PathBuf; 2], previous: &mut Vec<u32>, keys: &mut Vec<String>, failures: &mut Vec<String>) -> Result<(), String> {
+    let [new_path, old_path] = paths;
+    forget_user_species();
+    let (probes, restore) = build_probes()?;
+    let free: Vec<u32> = string_ids::measure().map_err(|e| format!("{e:#}"))?.allocatable.into_iter().rev().take(200).collect();
+    let species = crate::ztanimaltype::eligible_type_ids().into_iter().find(|&id| id != LION_ID).ok_or("no second species")?;
+    let item = *crate::ztitem::loaded_item_ids().first().ok_or("no items")?;
+    let branch = globals().ztresearchmgr().branches().next().ok_or("no research branch")?;
+    let category = branch.categories().next().ok_or("no research category")?;
+    let program = category.programs().next().ok_or("no research program")?;
+    let program_id = program.id as u32;
+    save_to_memory(std::ptr::from_ref(&program.current_progress) as u32, 1.0f32);
+
+    let shared = ["show script species", "show script item species"];
+    let mut fields = Vec::new();
+    for probe in &probes {
+        if probe.name == shared[1] {
+            continue;
+        }
+        let target = match probe.name {
+            "guest favourite species" => Some(species),
+            "guest item" => Some(item),
+            "research branch" => Some(branch.id as u32),
+            "research category" => Some(category.id as u32),
+            "research program" => Some(program_id),
+            _ => None,
+        };
+        let (old, new) = declare_alias(probe.name, target, &free, previous, keys)?;
+        let set: Box<dyn Fn(u32)> = match probe.name {
+            "guest return building name" => Box::new(|id| (probe.set)((probe.values[0] & !RETURN_BUILDING_MASK) | id)),
+            name if name == shared[0] => Box::new(|id| probes.iter().filter(|probe| shared.contains(&probe.name)).for_each(|probe| (probe.set)(id))),
+            _ => Box::new(|id| (probe.set)(id)),
+        };
+        fields.push(Aliased { set, old, new });
+    }
+
+    let guests = live_entities(crate::ztguest::GUEST_TYPE_TAG_RVA);
+    let [_, listed_guest, held_guest, ..] = guests[..] else { return Err("the test zoo has too few guests".to_string()) };
+    let (listed_old, listed_new) = declare_alias("listed thought", None, &free, previous, keys)?;
+    fields.push(Aliased { set: Box::new(move |id| set_thought(listed_guest, id)), old: listed_old, new: listed_new });
+    // Held by a string table, and by the lion's config: saves keep them.
+    set_thought(held_guest, DLL_STRING_ID);
+    declare_held_alias("held string", DLL_STRING_ID, previous, keys)?;
+    declare_held_alias("held type", LION_ID, previous, keys)?;
+
+    let mut save_with = |path: &Path, id: fn(&Aliased) -> u32| {
+        fields.iter_mut().for_each(|field| (field.set)(id(field)));
+        sim_script::save_zoo_file(path).map(drop)
+    };
+    let saved = save_with(new_path, |field| field.new).and_then(|()| save_with(old_path, |field| field.old));
+    drop(fields);
+    restore.iter().for_each(|restore| restore());
+    saved?;
+
+    let load = |path: &Path| -> Result<(IdFields, Option<f32>), String> { Ok((loaded_fields(path)?, research_progress(program_id))) };
+    let (expected, progress) = load(new_path)?;
+    let expected = moved_fields(expected, &HashMap::new());
+    if progress != Some(1.0) {
+        failures.push(format!("research progress {progress:?} after loading the new IDs"));
+    }
+
+    // A save from before this plan has no trailer.
+    let mut old = std::fs::read(old_path).map_err(|e| e.to_string())?;
+    old.truncate(save_trailer::world_data_length(&old));
+    std::fs::write(old_path, &old).map_err(|e| e.to_string())?;
+    let (migrated, progress) = load(old_path)?;
+    compare_fields("without a trailer", &expected, &moved_fields(migrated, &HashMap::new()), failures);
+    if progress != Some(1.0) {
+        failures.push(format!("research progress {progress:?} after migrating"));
+    }
+
+    // With one, an ID it lists is its key's, and the others still migrate.
+    let listed_key = format!("{ALIAS_KEYS}listed");
+    let listed = string_ids::register(&listed_key, KeyedString::plain("x")).ok_or("no free string ID")?;
+    keys.push(listed_key.clone());
+    let trailer = save_trailer::Trailer { ids: BTreeMap::from([(listed_old, IdKey::Allocated(listed_key))]), ..Default::default() };
+    let mut with_trailer = old.clone();
+    with_trailer.extend(trailer.encode().ok_or("the trailer is empty")?);
+    std::fs::write(old_path, &with_trailer).map_err(|e| e.to_string())?;
+    let (migrated, _) = load(old_path)?;
+    let expected_listed = moved_fields(expected.clone(), &HashMap::from([(listed_new, listed)]));
+    compare_fields("with a trailer", &expected_listed, &moved_fields(migrated, &HashMap::new()), failures);
+
+    // The declarations are what moved every field.
+    string_ids::forget_previous_ids(previous);
+    std::fs::write(old_path, &old).map_err(|e| e.to_string())?;
+    let (unmigrated, progress) = load(old_path)?;
+    for ((name, expected), (_, actual)) in expected.iter().zip(&moved_fields(unmigrated, &HashMap::new())) {
+        if expected == actual {
+            failures.push(format!("{name}: the same without previous IDs, so migration isn't checked"));
+        }
+    }
+    if progress == Some(1.0) {
+        failures.push("research progress survives without previous IDs".to_string());
+    }
+    Ok(())
+}
+
+/// `SAVE_ALIASES_LIVE`: loading a save, with a trailer or without, gives every ID field of `docs/string-id-fields.md` that
+/// holds a key's previous ID the ID the key has now, and leaves an ID that content still holds.
+pub(crate) fn run_save_aliases_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SAVE_ALIASES_LIVE";
+    let mut failures = Vec::new();
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not load the test zoo".to_string());
+        return finish_test(test_name, failures, failure_log);
+    }
+    let paths = ["new", "old"].map(|age| std::env::temp_dir().join(format!("openzt_save_aliases_{}_{age}.zoo", std::process::id())));
+    let (mut previous, mut keys) = (Vec::new(), Vec::new());
+    if let Err(e) = check_aliases(&paths, &mut previous, &mut keys, &mut failures) {
+        failures.push(e);
+    }
+    string_ids::forget_previous_ids(&previous);
+    for key in &keys {
+        string_ids::reassign(&[(key, None)]);
+    }
+    for path in &paths {
+        let _ = std::fs::remove_file(path);
+    }
+    if !run_load_live_zoo(&mut None) {
+        failures.push("could not reload the test zoo".to_string());
+    }
+    finish_test(test_name, failures, failure_log)
 }
 
 pub(crate) fn run_save_trailer_detours_enabled_test(failure_log: &mut Option<std::fs::File>) -> bool {

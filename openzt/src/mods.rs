@@ -461,12 +461,13 @@ impl ModDefinition {
 }
 
 /// A declared string: its text alone, or a table of the text (`value`) and its attributes. The `the` attribute is the
-/// article form of a scenery name and `long` the long help of a help string; any other attribute is a string of its own.
+/// article form of a scenery name and `long` the long help of a help string. `previous_id` is the number saves know the
+/// string by from before it had a key. Any other attribute is a string of its own.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(untagged)]
 pub enum StringDef {
     Text(String),
-    Attributes(IndexMap<String, String>),
+    Attributes(IndexMap<String, Value>),
 }
 
 #[derive(Deserialize, Debug, Getters)]

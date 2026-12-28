@@ -1,6 +1,7 @@
 //! The trailer OpenZT appends to a saved zoo, after the data vanilla reads (`dynamic-string-ids-plan.md`, "Save
 //! format"): the keys behind the allocated and user-content IDs the zoo holds, the mod content it uses and its custom
 //! expansion. A zoo with none of these gets no trailer. Loading such a save maps each ID to the one its key has now.
+//! Any load, trailer or not, also maps the previous IDs mods declare for their keys.
 //!
 //! ```text
 //! payload | u32 payload length | 8-byte magic
@@ -118,17 +119,23 @@ pub(crate) fn remap(id: u32) -> u32 {
     REMAP.lock().unwrap().get(&id).copied().unwrap_or(id)
 }
 
-/// Runs `load_file`, vanilla's read of the open save `file`, with [`remap`] answering from the file's trailer, then
-/// selects the trailer's expansion. A save that needs missing content fails before vanilla reads any of it.
+/// Runs `load_file`, vanilla's read of the open save `file`, with [`remap`] answering from the mods' previous IDs and the
+/// file's trailer, then selects the trailer's expansion. A save that needs missing content fails before vanilla reads any
+/// of it.
 fn load(file: *const u8, load_file: impl FnOnce() -> u32) -> u32 {
-    let trailer = if cfg!(feature = "experimental") && !file.is_null() { read_trailer(file) } else { None };
-    let Some(trailer) = trailer else { return load_file() };
+    if !cfg!(feature = "experimental") || file.is_null() {
+        return load_file();
+    }
+    let trailer = read_trailer(file).unwrap_or_default();
     if let Some(message) = missing_content::refusal(&trailer.content) {
         missing_content::report(message);
         return 0;
     }
     missing_content::log_changed(&trailer.content);
-    let remapping = resolve(&trailer.ids);
+    let mut remapping = string_ids::alias_remapping();
+    // An ID the trailer lists is the key it names, not a previous ID.
+    remapping.retain(|id, _| !trailer.ids.contains_key(id));
+    remapping.extend(resolve(&trailer.ids));
     *REMAP.lock().unwrap() = remapping;
     let result = load_file();
     REMAP.lock().unwrap().clear();
@@ -166,7 +173,7 @@ pub(crate) fn read_trailer(file: *const u8) -> Option<Trailer> {
         let length = u32::from_le_bytes(*length).checked_add(FOOTER_LENGTH).filter(|&length| length <= file_length)?;
         let trailer = decode(&read_end(length)?).map(|(_, trailer)| trailer);
         if trailer.is_none() {
-            warn!("The save's trailer can't be read; its IDs are loaded unchanged");
+            warn!("The save's trailer can't be read; it is loaded as if it had none");
         }
         trailer
     })();

@@ -2226,6 +2226,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "STRING_ID_FIELDS_SAVE_LIVE", run: tests::string_ids::run_string_id_fields_save_test },
             RegisteredTest { name: "SAVE_TRAILER_LIVE", run: tests::string_ids::run_save_trailer_test },
             RegisteredTest { name: "SAVE_TRAILER_REMAP_LIVE", run: tests::string_ids::run_save_trailer_remap_test },
+            RegisteredTest { name: "SAVE_ALIASES_LIVE", run: tests::string_ids::run_save_aliases_test },
             RegisteredTest { name: "MISSING_CONTENT_LIVE", run: tests::missing_content::run_missing_content_test },
             RegisteredTest { name: "ZTWORLDMGR_PERSISTENCE_LIVE", run: tests::bfworldmgr::run_ztworldmgr_persistence_live_test },
             RegisteredTest { name: "ZTAIMGR_ENTITY_HANDLERS_REAL_UNIT_LIVE", run: tests::real_unit::run_entity_handlers_real_unit_test },
