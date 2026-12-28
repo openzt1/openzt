@@ -271,6 +271,9 @@ mod zoo_resource_mgr {
                 &discovery_result.pure_legacy_in_mods,
             );
             info!("Resources loaded");
+            if cfg!(feature = "experimental") {
+                crate::scripting::mod_scripts::run_queued();
+            }
         } else {
             error!("zoo.ini missing [resource] path; skipping resource loading");
         }

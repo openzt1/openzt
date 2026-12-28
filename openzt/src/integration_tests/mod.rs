@@ -12,6 +12,7 @@ pub mod extensions;
 pub mod legacy_attributes;
 pub mod loading_order;
 pub mod localisation;
+pub mod mod_scripts;
 pub mod patch_conditions;
 pub mod patch_rollback;
 pub mod patch_source_resolution;
@@ -296,6 +297,22 @@ mod detour_zoo_main {
         let localisation_results = super::localisation::run_all_tests();
 
         for result in &localisation_results {
+            if result.passed {
+                write_log(&format!("  ✓ {}", result.name));
+                total_passed += 1;
+            } else {
+                write_log(&format!("  ✗ {} - {}", result.name, result.error.as_ref().unwrap_or(&"Unknown error".to_string())));
+                total_failed += 1;
+            }
+        }
+
+        write_log("");
+
+        // Run mod script tests
+        write_log("Running mod script tests...");
+        let mod_scripts_results = super::mod_scripts::run_all_tests();
+
+        for result in &mod_scripts_results {
             if result.passed {
                 write_log(&format!("  ✓ {}", result.name));
                 total_passed += 1;

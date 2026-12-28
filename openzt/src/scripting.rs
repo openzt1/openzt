@@ -1,5 +1,7 @@
 mod format;
 mod limits;
+pub(crate) mod mod_scripts;
+mod sandbox;
 
 use mlua::{IntoLuaMulti, Lua, MultiValue, VmState};
 use std::collections::BTreeMap;
@@ -121,13 +123,23 @@ pub fn set_time_budget(milliseconds: u32) {
     TIME_BUDGET_MS.store(milliseconds, Ordering::Relaxed);
 }
 
-/// A state whose `print` writes into the running chunk's [`Output`], and which holds a chunk to its [`Budget`] and to
-/// [`MEMORY_LIMIT`].
-fn new_lua() -> Lua {
+/// A state which holds a chunk to its [`Budget`] and to [`MEMORY_LIMIT`].
+fn limited_lua() -> Lua {
     let lua = Lua::new();
     // mlua panics if it cannot grow its reference stack, which the memory limit can cause. The stack never shrinks, so
     // grow it while there is no limit.
     drop((0..REFERENCE_SLOTS).map(|_| lua.create_table()).collect::<Vec<_>>());
+    lua.set_interrupt(|lua| match lua.app_data_mut::<Budget>() {
+        Some(mut budget) => budget.check(Instant::now()),
+        None => Ok(VmState::Continue),
+    });
+    set_memory_limit(&lua, MEMORY_LIMIT);
+    lua
+}
+
+/// The console's state, whose `print` writes into the running chunk's [`Output`].
+fn new_lua() -> Lua {
+    let lua = limited_lua();
     let print = lua
         .create_function(|lua, args: MultiValue| {
             if let Some(mut output) = lua.app_data_mut::<Output>() {
@@ -141,11 +153,7 @@ fn new_lua() -> Lua {
         })
         .unwrap();
     lua.globals().set("print", print).unwrap();
-    lua.set_interrupt(|lua| match lua.app_data_mut::<Budget>() {
-        Some(mut budget) => budget.check(Instant::now()),
-        None => Ok(VmState::Continue),
-    });
-    set_memory_limit(&lua, MEMORY_LIMIT);
+    sandbox::register_api(&lua, "console").unwrap();
     lua
 }
 

@@ -378,6 +378,10 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
         }
     }
 
+    if cfg!(feature = "experimental") {
+        crate::scripting::mod_scripts::queue(&mod_id, file_map.iter().map(|(path, data)| (path.as_str(), data.as_ref())));
+    }
+
     Ok((meta.ztd_type().clone(), Some(source)))
 }
 

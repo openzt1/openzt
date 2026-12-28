@@ -10,7 +10,7 @@ use openzt_detour::generated::ztapp::UPDATE_SIM;
 use crate::command_console;
 use crate::detour_toggles::set_enabled_count;
 use crate::reimplementation_tests::harness::finish_test;
-use crate::scripting::{execute_lua, execute_within};
+use crate::scripting::{execute_lua, execute_within, mod_scripts};
 use crate::string_registry::load_string_by_id;
 
 /// A client on its own thread talks to a server inside the game, while this (the game) thread runs what arrives.
@@ -95,6 +95,36 @@ pub(crate) fn run_scripting_console_hook_live_test(failure_log: &mut Option<std:
     match reply.try_recv() {
         Ok(Response { ok: true, text }) if text == "pong" => {}
         got => failures.push(format!("the queued request gave {got:?}")),
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
+
+/// Mods' scripts in their own states, run on the game thread.
+pub(crate) fn run_scripting_mod_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SCRIPTING_MOD_LIVE";
+    let mut failures = Vec::new();
+
+    let cases: [(&str, &str, Option<&str>); 6] = [
+        ("live.good", "shared = 1 assert(require('@openzt').version == 1) assert(require('./helper') == 'help') print(shared)", None),
+        ("live.failing", "error('broken')", Some("broken")),
+        ("live.looping", "while true do pcall(function() while true do end end) end", Some("time budget")),
+        ("live.hoarding", "kept = {} while true do kept[#kept + 1] = string.rep('x', 65536) .. #kept end", Some("memory")),
+        ("live.escaping", "require('../../secret')", Some("error requiring module")),
+        ("live.after", "assert(shared == nil and io == nil and os == nil and loadstring == nil and getfenv == nil)", None),
+    ];
+    for (mod_id, main, _) in cases {
+        // The memory limit must be what stops a script which fills it, so only the looping one gets a short budget.
+        mod_scripts::queue(mod_id, [("scripts/main.luau", main.as_bytes()), ("scripts/helper.luau", "return 'help'".as_bytes())]);
+        let budget = if mod_id == "live.looping" { Duration::from_millis(100) } else { Duration::from_secs(60) };
+        mod_scripts::run_queued_within(budget);
+    }
+    for (mod_id, _, disabled_for) in cases {
+        match (mod_scripts::status(mod_id), disabled_for) {
+            (Some(Ok(())), None) => {}
+            (Some(Err(e)), Some(reason)) if e.contains(reason) => {}
+            (status, _) => failures.push(format!("{mod_id}: expected {disabled_for:?}, got {status:?}")),
+        }
     }
 
     finish_test(test_name, failures, failure_log)

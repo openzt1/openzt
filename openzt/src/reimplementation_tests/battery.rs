@@ -116,6 +116,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "TYPE_SNAPSHOT_DECODER", run: tests::type_snapshot::run_type_snapshot_decoder_test },
             RegisteredTest { name: "TYPE_SNAPSHOT_DIFF", run: tests::type_snapshot::run_type_snapshot_diff_test },
             RegisteredTest { name: "SCRIPTING_LUAU_LIVE", run: tests::scripting::run_scripting_luau_live_test },
+            RegisteredTest { name: "SCRIPTING_MOD_LIVE", run: tests::scripting::run_scripting_mod_live_test },
             RegisteredTest { name: "SCRIPTING_CONSOLE_LIVE", run: tests::scripting::run_scripting_console_live_test },
             RegisteredTest { name: "SCRIPTING_CONSOLE_HOOK_LIVE", run: tests::scripting::run_scripting_console_hook_live_test },
             RegisteredTest { name: "STRING_IDS_FREE_COUNT_LIVE", run: tests::string_ids::run_free_string_ids_test },

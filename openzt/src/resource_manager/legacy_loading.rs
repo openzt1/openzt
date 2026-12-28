@@ -71,6 +71,7 @@ use crate::{
     encoding_utils::decode_game_text,
     localisation, mods,
     provenance::{self, Source},
+    scripting::mod_scripts,
     string_ids,
     resource_manager::{
         handlers::{get_handlers, RunStage},
@@ -439,8 +440,8 @@ fn handle_ztd(resource: &Path, disabled_ztds: &[String]) -> anyhow::Result<i32> 
                 Some(Source::Mod { mod_id, .. }) => Some(mod_id),
                 _ => None,
             };
-            // A mod's Fluent files are not game resources.
-            if mod_id.is_some() && localisation::is_locale_file(&file_name) {
+            // A mod's Fluent files and scripts are not game resources.
+            if mod_id.is_some() && (localisation::is_locale_file(&file_name) || (cfg!(feature = "experimental") && mod_scripts::is_script_file(&file_name))) {
                 continue;
             }
             if cfg!(feature = "experimental") && provenance::is_manifest(&file_name) {
