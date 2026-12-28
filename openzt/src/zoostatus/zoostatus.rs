@@ -169,6 +169,7 @@ impl ZooStatus {
         let month = self.current_month_index as u32;
         let flat_4 = get_from_memory::<u32>(this_addr + 0x10e4);
         save_to_memory(this_addr + 0x5d0 + month * 4, flat_4);
+        crate::scripting::events::month_started(this_addr);
 
         // Monthly rollovers for habitats, shows, and buildings.
         unsafe { &*globals().zthabitatmgr_ptr() }.enter_new_month();

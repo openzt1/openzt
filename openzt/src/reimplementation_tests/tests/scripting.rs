@@ -1,17 +1,194 @@
 //! Luau running inside the game, on the game thread.
 
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use openzt_console::{Response, read_response, write_request};
-use openzt_detour::generated::ztapp::UPDATE_SIM;
+use openzt_detour::generated::{
+    bfworldmgr::{ADD_ENTITY, REMOVE_ENTITY},
+    ztapp::UPDATE_SIM,
+};
 
 use crate::command_console;
 use crate::detour_toggles::set_enabled_count;
+use crate::globals::{get_module_base, globals};
+use crate::lua_fn;
+use crate::provenance::{SUBTYPE_NAME_OFFSET, TYPE_NAME_OFFSET};
+use crate::reimplementation_tests::battery::detour_zoo_main::run_load_live_zoo;
 use crate::reimplementation_tests::harness::finish_test;
-use crate::scripting::{execute_lua, execute_within, mod_scripts};
+use crate::scripting::{events, execute_lua, execute_within, mod_scripts, reset_console};
 use crate::string_registry::load_string_by_id;
+use crate::type_setters::is_cast_class;
+use crate::util::{get_from_memory, low_byte_bool, save_to_memory};
+use crate::vanilla_string::object_bytes;
+
+/// The entity `test_readd_entity` takes out of the world and puts back.
+static READDED: AtomicU32 = AtomicU32::new(0);
+
+/// Takes [`READDED`] out of the world and puts it back, returning whether the world took both.
+fn readd() -> bool {
+    let world = globals().ztworldmgr_ptr() as *const u32;
+    let entity = READDED.load(Ordering::Relaxed) as *const u32;
+    low_byte_bool(unsafe { REMOVE_ENTITY.hooked()(world, entity, false) }) && low_byte_bool(unsafe { ADD_ENTITY.hooked()(world, entity) })
+}
+
+/// The events of a loaded zoo, raised by the world's and the finances' own ports and delivered by the console's hook.
+pub(crate) fn run_scripting_events_live_test(failure_log: &mut Option<std::fs::File>) -> bool {
+    let test_name = "SCRIPTING_EVENTS_LIVE";
+    let mut failures = Vec::new();
+
+    const SCENERY_TAG_RVA: u32 = 0x0023_8670;
+    let world = globals().ztworldmgr();
+    let scenery = (world.entity_array_start..world.entity_array_end).step_by(4).map(get_from_memory::<u32>).find(|&entity| {
+        let entity_type: u32 = if entity == 0 { 0 } else { get_from_memory(entity + 0x128) };
+        entity_type != 0 && is_cast_class(entity_type, SCENERY_TAG_RVA) && get_from_memory::<u8>(entity_type + 0x6d) == 0
+    });
+    let Some(scenery) = scenery else {
+        return finish_test(test_name, vec!["the test zoo has no scenery".to_string()], failure_log);
+    };
+    let id: u32 = get_from_memory(scenery + 0x124);
+    READDED.store(scenery, Ordering::Relaxed);
+    lua_fn!("test_readd_entity", "Test: takes an entity out of the world and puts it back", "test_readd_entity()", || { Ok(readd()) });
+
+    command_console::start_server(|| "127.0.0.1:0".to_string());
+    command_console::zoo_console::init();
+    let status = command_console::zoo_console::status();
+    if status.is_empty() || !status.iter().all(|&(_, enabled)| enabled) {
+        return finish_test(test_name, vec![format!("the hook is not installed: {status:?}")], failure_log);
+    }
+    // `updateSim` returns at once for an app that holds the simulation, so a tick only delivers and runs commands.
+    let mut app = vec![0u32; 0x500 / 4];
+    app[0x440 / 4] = 1;
+    let tick = || unsafe { UPDATE_SIM.hooked()(app.as_ptr(), 0) };
+
+    let game_mgr: u32 = get_from_memory(get_module_base("zoo.exe") as u32 + 0x0023_8048);
+    let running = |running: bool| save_to_memory(game_mgr + 4, u8::from(running));
+    let was_running: u8 = get_from_memory(game_mgr + 4);
+    let expect = |failures: &mut Vec<String>, list: &str, expected: &str, when: &str| {
+        let got = execute_lua(&format!("return table.concat({list}, '; ')"));
+        if got.as_deref() != Ok(expected) {
+            failures.push(format!("{when}: {list} is {got:?}, expected {expected:?}"));
+        }
+    };
+
+    running(true);
+    events::clear();
+    let subscribed = execute_lua(
+        "local zoo = require('@openzt')
+        seen, months, again = {}, {}, false
+        zoo.on('entity_removed', function(e) table.insert(seen, `removed {e.id} {e.type:kind()} {e.type:variant()}`) end)
+        zoo.on('entity_added', function(e)
+            table.insert(seen, `added {e.entity:id()} {e.entity:exists()} {e.entity:type():kind()}`)
+            if again then
+                again = false
+                assert(test_readd_entity())
+            end
+        end)
+        zoo.on('month_started', function(e) table.insert(months, `{e.date.year}-{e.date.month}-{e.date.day}`) end)",
+    );
+    // A mod of its own state, which a handler that exhausts its memory takes down.
+    mod_scripts::queue(
+        "live.events.hoarding",
+        [(
+            "scripts/main.luau",
+            "require('@openzt').on('entity_added', function() kept = {} while true do kept[#kept + 1] = string.rep('x', 65536) .. #kept end end)".as_bytes(),
+        )],
+    );
+    mod_scripts::run_queued_within(Duration::from_secs(60));
+
+    let raised = execute_lua("assert(test_readd_entity())");
+    if subscribed.is_err() || raised.is_err() {
+        failures.push(format!("subscribing gave {subscribed:?} and the first removal {raised:?}"));
+    }
+    expect(&mut failures, "seen", "", "before a tick");
+    tick();
+    let entity_type: u32 = get_from_memory(scenery + 0x128);
+    let name = |offset| String::from_utf8_lossy(&object_bytes(entity_type + offset)).into_owned();
+    let (kind, variant) = (name(TYPE_NAME_OFFSET), name(SUBTYPE_NAME_OFFSET));
+    let pair = format!("removed {id} {kind} {variant}; added {id} true {kind}");
+    expect(&mut failures, "seen", &pair, "after a tick");
+    let hoarder = mod_scripts::status("live.events.hoarding");
+    if !hoarder.as_ref().is_some_and(|status| status.as_ref().is_err_and(|e| e.contains("memory"))) {
+        failures.push(format!("the hoarding mod's status is {hoarder:?}"));
+    }
+
+    // An event a handler causes waits for the tick after.
+    let caused = execute_lua("seen, again = {}, true assert(test_readd_entity())");
+    if caused.is_err() {
+        failures.push(format!("the second removal gave {caused:?}"));
+    }
+    tick();
+    expect(&mut failures, "seen", &pair, "after the tick that caused events");
+    tick();
+    expect(&mut failures, "seen", &format!("{pair}; {pair}"), "after the next tick");
+
+    // Nothing that happens while no game is running is an event.
+    let _ = execute_lua("seen = {}");
+    running(false);
+    let readded = readd();
+    running(true);
+    tick();
+    expect(&mut failures, "seen", "", "after changes with the game stopped");
+
+    // Decoration is not reported.
+    const AMBIENT_TYPE_RVA: u32 = 0x0023_8740;
+    let world = globals().ztworldmgr();
+    let ambient = (world.entity_array_start..world.entity_array_end).step_by(4).map(get_from_memory::<u32>).find(|&entity| {
+        entity != 0 && is_cast_class(get_from_memory(entity + 0x128), AMBIENT_TYPE_RVA)
+    });
+    match ambient {
+        Some(ambient) => {
+            READDED.store(ambient, Ordering::Relaxed);
+            if !readd() {
+                failures.push("the ambient entity was not put back".to_string());
+            }
+            tick();
+            expect(&mut failures, "seen", "", "after an ambient entity left and joined");
+            READDED.store(scenery, Ordering::Relaxed);
+        }
+        None => failures.push("the test zoo has no ambient entity".to_string()),
+    }
+
+    // A month rolls over on the tick after the date passes into it.
+    let game = globals().ztgamemgr();
+    let date = game.date_bytes();
+    let mut month_end = [0u8; 0x10];
+    for (field, value) in [2001u16, 1, 3, 31, 23, 59, 59, 999].into_iter().enumerate() {
+        month_end[field * 2..][..2].copy_from_slice(&value.to_le_bytes());
+    }
+    game.set_date_bytes(month_end);
+    game.update_sim(1);
+    game.update_sim(1);
+    tick();
+    expect(&mut failures, "months", "2001-2-1", "after the month rolled over");
+    game.set_date_bytes(date);
+
+    // Loading drops what was queued and raises nothing of its own.
+    let _ = execute_lua("seen = {}");
+    let queued = readd();
+    running(true);
+    let loaded = run_load_live_zoo(&mut None);
+    running(true);
+    tick();
+    expect(&mut failures, "seen", "", "after loading a zoo");
+    if !(readded && queued && loaded) {
+        failures.push(format!("re-adding gave {readded} and {queued}, and reloading {loaded}"));
+    }
+
+    running(was_running != 0);
+    events::clear();
+    reset_console();
+    // Not counted: a hook an earlier test also installed is listed twice.
+    set_enabled_count(false, |module, _| module.ends_with("command_console::zoo_console"));
+    let left_on = command_console::zoo_console::status();
+    if left_on.iter().any(|&(_, enabled)| enabled) {
+        failures.push(format!("the hook is still installed: {left_on:?}"));
+    }
+
+    finish_test(test_name, failures, failure_log)
+}
 
 /// A client on its own thread talks to a server inside the game, while this (the game) thread runs what arrives.
 pub(crate) fn run_scripting_console_live_test(failure_log: &mut Option<std::fs::File>) -> bool {

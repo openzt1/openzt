@@ -1,4 +1,6 @@
+pub(crate) mod events;
 mod format;
+mod handles;
 mod limits;
 pub(crate) mod mod_scripts;
 mod sandbox;
@@ -193,6 +195,12 @@ fn reset_state(lua: &mut Lua) {
     *lua = fresh;
 }
 
+/// Drops what a test left in the console's state, such as its event handlers.
+#[cfg(feature = "reimplementation-tests")]
+pub(crate) fn reset_console() {
+    reset_state(&mut LUA_CONTEXT.lock().unwrap());
+}
+
 /// The `help` text: every command in name order, the one named `search` alone, or those whose name or description
 /// contains it.
 fn help_text(search: Option<&str>) -> String {
@@ -283,6 +291,30 @@ pub(crate) fn execute_within(code: &str, time_budget: Duration) -> Result<String
         text.push_str(STATE_RESET);
     }
     if failure.is_some() { Err(text) } else { Ok(text) }
+}
+
+/// Delivers `queue` to the mods and then the console, unless one of their states is running: then it stays queued.
+fn deliver_queued(queue: &events::Queue, time_budget: Duration) {
+    let Ok(mut lua) = LUA_CONTEXT.try_lock() else {
+        return;
+    };
+    // What the console's handlers `print` has no reply to go in, so it is logged.
+    lua.set_app_data(Output::new(MAX_OUTPUT_BYTES));
+    let failure = mod_scripts::deliver(queue, &lua, time_budget);
+    let output = lua.remove_app_data::<Output>().expect("set above and only borrowed inside print").finish();
+    if !output.is_empty() {
+        info!("mod `console`: {}", output.trim_end());
+        #[cfg(feature = "tui")]
+        crate::tui_console::add_command_output(output);
+    }
+    if let Some(e) = failure {
+        error!("The console's event handler was disabled: {e}");
+        set_memory_limit(&lua, 0);
+        if reclaim_memory(&mut lua, true) {
+            error!("{STATE_RESET}");
+        }
+        set_memory_limit(&lua, MEMORY_LIMIT);
+    }
 }
 
 fn parse_entity_type(name: &str) -> mlua::Result<LegacyEntityType> {

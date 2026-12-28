@@ -73,6 +73,8 @@ pub(crate) const fn resolve_scenario_path(scenario_path: *const i8, default_path
 /// Includes the post-`startMenuMusicFade` tail at `0x004ca30e` inline (never calls `0x004ca30e` directly,
 /// because `0x004ca348` is `0x004ca15d`'s own `POP EDI; POP ESI; ADD ESP, 0x30; RET` epilogue).
 pub(crate) unsafe fn start_new_game(scenario_path: *const i8, start_cash: i32) {
+    let _mute = crate::scripting::events::mute();
+
     // 1. Clear the global per-codename counter map (`DAT_0063e260`).
     counter_map::clear();
 

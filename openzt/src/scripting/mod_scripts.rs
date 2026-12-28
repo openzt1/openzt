@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use mlua::Lua;
 use tracing::{error, info, warn};
 
+use super::events::{self, Listener, Queue};
 use super::format::{Output, MAX_OUTPUT_BYTES};
-use super::limits::{Budget, MEMORY_FULL, MEMORY_LIMIT};
+use super::limits::{is_memory_full, Budget, MEMORY_LIMIT};
 use super::sandbox::{load_script, sandbox, LogRoom, ScriptFiles};
 use super::{limited_lua, set_memory_limit};
 use crate::resource_manager::mod_config::get_openzt_config;
@@ -100,17 +101,35 @@ fn run_main(mod_id: &str, files: ScriptFiles, time_budget: Duration) -> Result<L
         message.push(&e.to_string());
         return Err(message.finish());
     }
-    if lua.used_memory() > MEMORY_FULL {
-        // Twice, as the first call may only finish a cycle that was under way.
-        for _ in 0..2 {
-            lua.gc_collect().map_err(|e| format!("garbage collection failed: {e}"))?;
-        }
-        if lua.used_memory() > MEMORY_FULL {
-            return Err("the script's data filled the memory limit".to_string());
-        }
+    if is_memory_full(&lua).map_err(|e| format!("garbage collection failed: {e}"))? {
+        return Err("the script's data filled the memory limit".to_string());
     }
     set_memory_limit(&lua, MEMORY_LIMIT);
     Ok(lua)
+}
+
+/// Delivers `queue` to the mods in load order and then to `console`, returning why the console exceeded a limit. A mod
+/// that exceeds one is disabled.
+pub(super) fn deliver(queue: &Queue, console: &Lua, time_budget: Duration) -> Option<String> {
+    let mut scripts = SCRIPTS.try_lock().ok()?;
+    let mut listeners: Vec<Listener> = scripts
+        .iter()
+        .filter_map(|(mod_id, script)| match script {
+            Script::Running(lua) => Some(Listener::new(lua, mod_id)),
+            Script::Failed(_) => None,
+        })
+        .collect();
+    listeners.push(Listener::new(console, "console"));
+    events::dispatch(queue, &mut listeners, time_budget);
+    let console_failure = listeners.pop().and_then(|console| console.failure);
+    let failures: Vec<(String, String)> = listeners.into_iter().filter_map(|listener| Some((listener.name.to_string(), listener.failure?))).collect();
+    for (failed, e) in failures {
+        error!("mod `{failed}`: script disabled: {e}");
+        if let Some((_, script)) = scripts.iter_mut().find(|(mod_id, _)| *mod_id == failed) {
+            *script = Script::Failed(e);
+        }
+    }
+    console_failure
 }
 
 #[cfg(test)]

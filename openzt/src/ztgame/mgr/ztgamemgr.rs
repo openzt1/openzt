@@ -228,6 +228,11 @@ impl ZTGameMgr {
         self.cash
     }
 
+    /// The game's date, as `(year, month, day)`.
+    pub(crate) fn calendar_date(&self) -> (u16, u16, u16) {
+        (self.date.w_year, self.date.w_month, self.date.w_day)
+    }
+
     /// Raw address of one of `self`'s own fields at `offset` (use `offset_of!`), for a vanilla call
     /// that wants a pointer to write through rather than a value ([`DEALLOCATE`]'s `hooked()` load path).
     fn field_addr(&self, offset: usize) -> u32 {
@@ -811,6 +816,8 @@ impl ZTGameMgr {
         if self.started {
             self.stop();
         }
+        // Whatever was queued while the zoo was being set up is not something that happened in the game.
+        crate::scripting::events::clear();
 
         write_live!(self, soundscape_ptr, crate::ztsoundscape::create());
 
@@ -856,6 +863,7 @@ impl ZTGameMgr {
     /// rather than writing a nonsensical code-address-as-data-pointer into live global state to match a
     /// real but never-taken vanilla path.
     pub fn stop(&self) {
+        crate::scripting::events::clear();
         if self.soundscape_ptr != 0 {
             crate::ztsoundscape::destroy(self.soundscape_ptr);
             write_live!(self, soundscape_ptr, 0u32);

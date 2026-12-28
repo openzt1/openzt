@@ -30,8 +30,14 @@ pub mod zoo_console {
 
     #[detour(UPDATE_SIM)]
     unsafe extern "thiscall" fn zoo_zt_app_update_game(_this_ptr: *const u32, param_2: u32) {
-        start_server(configured_address);
-        call_next_command();
+        // Before the command, so that what a command causes reaches handlers at the next tick.
+        if cfg!(feature = "experimental") {
+            crate::scripting::events::deliver();
+        }
+        if cfg!(feature = "command-console") {
+            start_server(configured_address);
+            call_next_command();
+        }
         unsafe { crate::ztapp::update_sim(_this_ptr as u32, param_2) }
     }
 

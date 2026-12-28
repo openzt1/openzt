@@ -380,6 +380,7 @@ mod detours {
 
     #[detour(LOAD_FILE)]
     unsafe extern "cdecl" fn load_file_detour(file: *const u8) -> u32 {
+        let _mute = crate::scripting::events::mute();
         load(file, || unsafe { LOAD_FILE_DETOUR.call(file) })
     }
 

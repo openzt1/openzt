@@ -2251,6 +2251,8 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "ZTGOAL_WORLD_MATING_LIVE", run: tests::ztgoal_world::run_ztgoal_world_mating_live_test },
             RegisteredTest { name: "ZTGOAL_WORLD_TANK_DRAIN_LIVE", run: tests::ztgoal_world::run_ztgoal_world_tank_drain_live_test },
             RegisteredTest { name: "OWNED_STRINGS_OWNERSHIP_LIVE", run: tests::owned_strings::run_owned_strings_ownership_live_test },
+            // Reloads the test zoo, so what follows starts from it as saved.
+            RegisteredTest { name: "SCRIPTING_EVENTS_LIVE", run: tests::scripting::run_scripting_events_live_test },
             RegisteredTest { name: "ZTHABITATMGR_RUST_ALLOCATION_LIFECYCLE", run: tests::zthabitatmgr::run_zthabitatmgr_rust_allocation_lifecycle_test },
             RegisteredTest { name: "ZTHABITATMGR_REMOVE_ALL_HABITATS_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_remove_all_habitats_live_test },
             RegisteredTest { name: "ZTHABITATMGR_CLEAR_LIVE", run: tests::zthabitatmgr::run_zthabitatmgr_clear_live_test },

@@ -318,6 +318,7 @@ impl BFWorldMgr {
             let node = vanilla_rbtree::rb_map_find_or_insert(world_addr + UNIT_MAP_OFFSET, id);
             save_to_memory(node + 0x14, entity_ptr);
         }
+        crate::scripting::events::entity_added(world_addr, entity_ptr);
         1
     }
 
@@ -357,6 +358,7 @@ impl BFWorldMgr {
         if found == 0 {
             return 0;
         }
+        crate::scripting::events::entity_removed(world_addr, found);
 
         let found_type = get_from_memory::<u32>(found + BFENTITY_TYPE_OFFSET);
         if found_type != 0 && unsafe { vtable_entity_type_is_cast_class(found_type, unit_class_tag_ptr()) } {
@@ -436,6 +438,8 @@ impl BFWorldMgr {
     /// (vtable `+0x18`, flag `1`), and nulling its slot. Then resets `entity_array_end = entity_array_start`
     /// and clears any remaining nodes from `unit_map`.
     pub fn remove_all_entities(&self, flag: bool) {
+        // Only teardown empties the world, so nothing it does is an event.
+        let _mute = crate::scripting::events::mute();
         let world_addr = self.as_addr();
         // Drop the side index before nulling slots so any reentrant `getEntity` during
         // `removeFromMap` / destructor falls back cleanly to a linear scan.

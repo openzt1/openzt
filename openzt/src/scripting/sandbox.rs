@@ -93,6 +93,7 @@ pub fn register_api(lua: &Lua, mod_id: &str) -> mlua::Result<()> {
     api.raw_set("version", API_VERSION)?;
     let mod_id = mod_id.to_string();
     api.raw_set("log", lua.create_function(move |lua, message: LuaString| log(lua, &mod_id, |line| line.push(&message.to_string_lossy())))?)?;
+    super::events::register(lua, &api)?;
     api.set_readonly(true);
     lua.register_module("@openzt", api)
 }

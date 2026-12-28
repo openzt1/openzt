@@ -495,7 +495,8 @@ mod zoo_init {
             info!("Failed to initialize TUI: {}", e);
         }
 
-        if cfg!(feature = "command-console") {
+        // Its hook runs the console's commands and delivers mods' events.
+        if cfg!(any(feature = "command-console", feature = "experimental")) {
             command_console::init();
         }
         resource_manager::init();

@@ -15,8 +15,8 @@ use std::{
 use crate::{bfconfigfile, lua_fn, util::virtual_method, vanilla_string::object_bytes};
 
 const GET_CLASS_SLOT: u32 = 0x14;
-const TYPE_NAME_OFFSET: u32 = 0x98;
-const SUBTYPE_NAME_OFFSET: u32 = 0xa4;
+pub(crate) const TYPE_NAME_OFFSET: u32 = 0x98;
+pub(crate) const SUBTYPE_NAME_OFFSET: u32 = 0xa4;
 
 /// Where content comes from. OpenZT mods are named by mod ID, plain `.ztd` content by its lowercase file name.
 #[derive(Debug, Clone, PartialEq, Eq)]
