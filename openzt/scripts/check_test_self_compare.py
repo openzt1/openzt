@@ -49,6 +49,8 @@ import check_detour_reentry as base  # noqa: E402
 ALLOWLIST = {
     # Installed by `install_remaining_ports` in a trace process; a vanilla trace is meant to reach vanilla.
     ("openzt/src/reimplementation_tests/sim_trace.rs", "uninstalled", "START"): "the trace starts the game on either side",
+    ("openzt/src/reimplementation_tests/sim_script.rs", "uninstalled", "TILE_TO_WORLD"):
+        "a script action, not a comparison; vanilla on both sides is what is wanted",
     ("openzt/src/reimplementation_tests/tests/ztfence.rs", "uninstalled", "TILE_TO_WORLD"):
         "computes a fixture's position, shared by both poles; vanilla is what is wanted",
     ("openzt/src/reimplementation_tests/tests/ztgoalgawk.rs", "uninstalled", "ZTGAMEMGR_GET_DATE"):

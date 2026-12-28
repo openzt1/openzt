@@ -17,7 +17,8 @@ use std::{
 };
 
 use openzt_detour::generated::{
-    bfmap::WORLD_TO_VIRTUAL,
+    bfentity::SET_WORLD_POS,
+    bfmap::{TILE_TO_WORLD, WORLD_TO_VIRTUAL},
     bfscenariomgr,
     bfuimgr::{GET_ELEMENT_0, GET_ELEMENT_1},
     standalone::{
@@ -59,7 +60,7 @@ use super::sim_trace::{
 };
 use crate::{
     globals::{get_module_base, globals},
-    util::{get_from_memory, low_byte_bool, save_to_memory},
+    util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method},
     vanilla_string::{object_bytes, VanillaString},
 };
 
@@ -531,6 +532,7 @@ pub(crate) fn execute_action(action: &ScriptAction, log: &mut Vec<ActionRecord>)
         ActionKind::Rename { target, name } => exec_rename(target, name),
         ActionKind::Upgrade { selector, index } => exec_upgrade(selector, *index),
         ActionKind::Undo => exec_undo(),
+        ActionKind::ForceFence { type_spec, tx, ty, edge } => exec_force_fence(type_spec, *tx, *ty, *edge),
         ActionKind::Reload { mode } => exec_reload(*mode),
         ActionKind::Tolerance { command, argument } => super::tolerance::execute(command, argument).map(|detail| ExecOutcome {
             result: "ok".to_string(),
@@ -762,6 +764,41 @@ fn exec_place(type_spec: &str, rotation: Option<u32>, target: &PlaceTarget) -> R
             entity: label,
         })
     }
+}
+
+/// What placing a fence does after its checks: a new fence on the tile edge, added to the world.
+fn exec_force_fence(type_spec: &str, tx: i32, ty: i32, edge: EdgeDir) -> Result<ExecOutcome, String> {
+    let Some(entity_type) = find_entity_type(type_spec) else {
+        return Err(format!("unknown entity type '{type_spec}'"));
+    };
+    let world = globals().ztworldmgr();
+    let (map_x, map_y) = (world.map_x_size as i32, world.map_y_size as i32);
+    if tx < 0 || ty < 0 || tx >= map_x || ty >= map_y {
+        return Err(format!("force_fence tile ({tx},{ty}) is off the map"));
+    }
+    let tile = world.tile_array + ((map_x * ty + tx) as u32) * 0x8c;
+    let entity = create_entity_from_type(entity_type);
+    if entity == 0 {
+        return Err(format!("BFEntityType::create returned null for '{type_spec}'"));
+    }
+    let world_address = globals().ztworldmgr_ptr() as u32;
+    let mut centre = [0i32; 3];
+    let sub_tile = [32i32, 32, 0];
+    unsafe {
+        let position = TILE_TO_WORLD.hooked()((world_address + 8) as *const u32, centre.as_mut_ptr(), (tile + 0x34) as *const i32, sub_tile.as_ptr());
+        SET_WORLD_POS.hooked()(entity as *const u32, position.cast::<glam::IVec3>());
+        save_to_memory(entity + 0x12c, edge.direction());
+        let add_entity: unsafe extern "thiscall" fn(u32, u32) -> u32 = virtual_method(world_address, 0x18);
+        add_entity(world_address, entity);
+    }
+    let added = tile_edge_fence(tx, ty, edge.direction()) == Some(entity);
+    let tile_str = format!("({tx},{ty})");
+    Ok(ExecOutcome {
+        result: if added { "ok" } else { "refused" }.to_string(),
+        tile: tile_str.clone(),
+        entity_tile: tile_str,
+        entity: type_label(entity_type),
+    })
 }
 
 fn exec_remove(selector: &EntitySelector) -> Result<ExecOutcome, String> {

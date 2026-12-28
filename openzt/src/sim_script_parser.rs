@@ -334,6 +334,8 @@ pub(crate) enum ActionKind {
     Rename { target: RenameTarget, name: String },
     Upgrade { selector: EntitySelector, index: u32 },
     Undo,
+    /// Adds a fence without the placement check, for a layout no player action can build.
+    ForceFence { type_spec: String, tx: i32, ty: i32, edge: EdgeDir },
     Reload { mode: ReloadMode },
     Tolerance { command: String, argument: String },
 }
@@ -1186,6 +1188,13 @@ fn parse_body_line(line_no: usize, line: &str) -> Result<ParsedLine, String> {
             (ActionKind::Upgrade { selector, index }, sel_consumed + 1, true)
         }
         "undo" => (ActionKind::Undo, 0, true),
+        "force_fence" => {
+            let type_spec = (*rest.first().ok_or("missing fence type for 'force_fence'")?).to_string();
+            let coords = *rest.get(1).ok_or("missing coordinates for 'force_fence'")?;
+            let (tx, ty) = parse_coords(coords)?;
+            let edge = EdgeDir::parse(rest.get(2).ok_or("missing edge for 'force_fence'")?)?;
+            (ActionKind::ForceFence { type_spec, tx, ty, edge }, 3, true)
+        }
         "tolerance" => {
             let command = rest.first().ok_or("missing command for 'tolerance'")?.to_ascii_lowercase();
             let argument = rest.get(1).filter(|token| !token.eq_ignore_ascii_case("expect")).map(|token| token.to_string()).unwrap_or_default();
@@ -1841,6 +1850,13 @@ mod tests {
         assert_eq!(script.actions[3].expect, Expect::Any);
         assert!(Script::parse("40 reload").is_err());
         assert!(Script::parse("40 reload bogus expect ok").is_err());
+    }
+
+    #[test]
+    fn parses_force_fence() {
+        let script = Script::parse("3 force_fence chainlnk 30,35 w expect ok
+").expect("valid script");
+        assert_eq!(script.actions[0].kind, ActionKind::ForceFence { type_spec: "chainlnk".to_string(), tx: 30, ty: 35, edge: EdgeDir::West });
     }
 
     #[test]

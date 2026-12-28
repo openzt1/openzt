@@ -1,0 +1,46 @@
+# Tanks on an empty map. A drained tank is divided by a land fence, which leaves two land habitats
+# (ZTHabitatMgr::splitTankIntoLand). No player action can put a land fence inside a tank, so force_fence
+# adds it the way placement does, without the placement check. A second tank is built round an opened
+# pen: its zebras are boxed (boxUpAndFindAPlaceForAnimal) and one is moved into an exhibit (unbox).
+zoo maps/default.zoo
+ticks 1200
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+
+3 drag tankwal1 from 26,35 edge n to 33,35 edge n expect ok
+4 drag tankwal1 from 33,35 edge e to 33,41 edge e expect ok
+5 drag tankwal1 from 33,41 edge s to 26,41 edge s expect ok
+6 drag tankwal1 from 26,41 edge w to 26,35 edge w expect ok
+8 tank_drain at 28,37 expect ok
+20 force_fence chainlnk 30,35 w expect ok
+21 force_fence chainlnk 30,36 w expect ok
+22 force_fence chainlnk 30,37 w expect ok
+23 force_fence chainlnk 30,38 w expect ok
+24 force_fence chainlnk 30,39 w expect ok
+25 force_fence chainlnk 30,40 w expect ok
+26 force_fence chainlnk 30,41 w expect ok
+# Refused case: the edge already holds a fence
+28 force_fence chainlnk 30,41 w expect refused
+
+40 drag chainlnk from 28,47 edge n to 31,47 edge n expect ok
+41 drag chainlnk from 31,47 edge e to 31,49 edge e expect ok
+42 drag chainlnk from 31,49 edge s to 28,49 edge s expect ok
+43 drag chainlnk from 28,49 edge w to 28,47 edge w expect ok
+44 place zebra/m at 29,48 expect ok
+45 place zebra/f at 30,48 expect ok
+46 bulldoze fence 29,47 n expect ok
+48 drag tankwal1 from 26,45 edge n to 33,45 edge n expect ok
+49 drag tankwal1 from 33,45 edge e to 33,51 edge e expect ok
+50 drag tankwal1 from 33,51 edge s to 26,51 edge s expect ok
+51 drag tankwal1 from 26,51 edge w to 26,45 edge w expect ok
+
+60 drag chainlnk from 36,47 edge n to 40,47 edge n expect ok
+61 drag chainlnk from 40,47 edge e to 40,51 edge e expect ok
+62 drag chainlnk from 40,51 edge s to 36,51 edge s expect ok
+63 drag chainlnk from 36,51 edge w to 36,47 edge w expect ok
+70 move entity zebra 0 to 38,49 expect ok
+
+150 reload expect ok

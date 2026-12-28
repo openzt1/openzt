@@ -1,0 +1,29 @@
+# Guests dropped into a one-tile pool walled in by rocks, so no path leads to dry land: ZTGoalWaterRecover
+# gives up, ZTGoalWaterDrown drowns a guest or teleports them out (okToTeleportTo, BFUnit::teleport).
+# The zoo is saved and reloaded with a guest in the pool, and one guest is dropped into open water.
+zoo Saved Games/reimplementation-test-zoo.zoo
+ticks 1800
+dt 500
+save_every 50
+auto_dialog accept
+
+0 cash 500000
+
+2 paint water brush 1 at 38,34 expect ok
+3 place lrock1 at 37,34 expect ok
+4 place lrock1 at 39,34 expect ok
+5 place lrock1 at 38,33 expect ok
+6 place lrock1 at 38,35 expect ok
+7 place lrock1 at 37,33 expect ok
+8 place lrock1 at 39,33 expect ok
+9 place lrock1 at 37,35 expect ok
+10 place lrock1 at 39,35 expect ok
+
+300 move entity man 0 to 38,34 expect ok
+301 reload expect ok
+400 move entity man 1 to 38,34 expect ok
+500 move entity man 2 to 38,34 expect ok
+600 move entity man 3 to 38,34 expect ok
+700 move entity woman 0 to 38,34 expect ok
+710 paint water brush 4 at 30,30 expect any
+712 move entity man -1 to 30,30 expect any
