@@ -15,6 +15,7 @@ use tracing::{debug, error, info};
 use crate::{
     animation::Animation,
     mods,
+    provenance::Source,
     string_ids::{self, KeyedString},
     resource_manager::{
         lazyresourcemap::add_ztfile,
@@ -154,6 +155,16 @@ pub fn discover_mods(paths: &[String]) -> DiscoveryResult {
     result
 }
 
+/// The source the archive's content has if it is an OpenZT mod.
+pub(crate) fn mod_source(archive_path: &Path) -> Option<Source> {
+    let meta = read_meta_from_archive(archive_path).ok()??;
+    (*meta.ztd_type() != mods::ZtdType::Legacy).then(|| source_of(&meta))
+}
+
+fn source_of(meta: &mods::Meta) -> Source {
+    Source::Mod { mod_id: meta.mod_id().to_string(), version: meta.version().to_string() }
+}
+
 /// Read and parse meta.toml from a .ztd archive
 ///
 /// Returns None if no meta.toml exists (legacy mod)
@@ -238,8 +249,8 @@ pub fn openzt_full_resource_id_path(base_resource_id: &str, file_type: ZTFileTyp
     format!("{}.{}", base_resource_id, file_type)
 }
 
-/// What an archive turned out to be, and the mod ID if it is an OpenZT mod.
-pub type LoadedMod = (mods::ZtdType, Option<String>);
+/// What an archive turned out to be, and the mod it is if it is an OpenZT mod.
+pub(crate) type LoadedMod = (mods::ZtdType, Option<Source>);
 
 /// Load an OpenZT mod from a file map (shared implementation)
 fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name: &str, _resource: &Path) -> anyhow::Result<LoadedMod> {
@@ -257,6 +268,7 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
     if !add_new_mod_id(&mod_id) {
         return Err(anyhow!("Mod already loaded: {}", mod_id));
     }
+    let source = source_of(&meta);
 
     // Register the mod_id to ZTD mapping for ztd_loaded condition
     crate::resource_manager::openzt_mods::ztd_registry::register_mod_ztd(&mod_id, archive_name);
@@ -347,13 +359,16 @@ fn load_open_zt_mod_internal(file_map: HashMap<String, Box<[u8]>>, archive_name:
                 error!("Failed to apply patches from {}: {}", file_info.filename, e);
                 return Err(e);
             }
+            if cfg!(feature = "experimental") {
+                super::patches::declare_patched_types(patches, &source);
+            }
         }
     }
 
-    Ok((meta.ztd_type().clone(), Some(mod_id)))
+    Ok((meta.ztd_type().clone(), Some(source)))
 }
 
-pub fn load_open_zt_mod(archive: &mut ZtdArchive, resource: &Path) -> anyhow::Result<LoadedMod> {
+pub(crate) fn load_open_zt_mod(archive: &mut ZtdArchive, resource: &Path) -> anyhow::Result<LoadedMod> {
     let archive_name = archive.name().to_string();
 
     // Early exit: check if meta.toml exists in the archive

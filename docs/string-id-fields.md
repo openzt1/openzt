@@ -57,6 +57,23 @@ them; vanilla crashes when the lion's is gone.
 `openzt/scripts/symbolic_name_ids.py` checks the strings, and a save round trip through vanilla. There the IDs are kept
 and the names are blank: the animal panel's sentence ends early ("<animal> does not like .") and nothing crashes.
 
+## Type sources
+
+`provenance.rs` records which mod (ID and version) or ztd (lowercase file name) defined each entity type, keyed
+`class/type/subtype` as a save names it. `list_type_sources()` lists them.
+
+A type comes from a `(section, key)` of a manifest such as `animals.cfg` (two such entries where subtypes or a second
+level are involved), or from the name of a `.ucs`/`.ucb`/`.uca` file. Its source is the one that first supplied all of
+them in one file, in load order, counting files a later archive replaces and what mod patches write. So:
+
+- A mod that overrides a stock type's manifest or `.ai` file does not take the type over.
+- A mod that adds a subtype or a new entry to a stock manifest owns what it added.
+- The game lists the files of archives OpenZT skips or fails to load, and makes a type from a user-content file's name
+  alone, so those names are recorded against that archive too.
+
+Checked by the live test `TYPE_PROVENANCE_LIVE` (every loaded type has a source) and
+`openzt/scripts/type_provenance.py` (generated mods).
+
 ## ID fields in saves
 
 Addresses are the vanilla save and load functions. "Species", "building" and "keeper" IDs are type IDs (`cNameID`).

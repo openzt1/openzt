@@ -352,6 +352,43 @@ pub(crate) fn parse(config: u32, data: &[u8]) -> bool {
     get_from_memory::<u32>(config + TREE_SIZE) != 0
 }
 
+/// The `(section, key)` pairs [`parse`] would add from `data`, in file order, without building a config.
+pub(crate) fn entries(data: &[u8]) -> Vec<(&[u8], &[u8])> {
+    let trimmed = |from: usize, to: usize| {
+        let text = data.get(from..to).unwrap_or_default();
+        let start = text.iter().position(|&byte| byte > b' ')?;
+        let end = text.iter().rposition(|&byte| byte > b' ')?;
+        Some(&text[start..=end])
+    };
+    let line_end = |from: usize| find_from(data, from, |byte| byte == b'\n');
+    let (mut entries, mut position, mut section) = (Vec::new(), 0, None);
+    while position < data.len() {
+        match data[position] {
+            0..=b' ' => position += 1,
+            b'[' => {
+                let close = find_from(data, position + 1, |byte| byte == b']' || byte == b'\n');
+                if data.get(close) == Some(&b']') {
+                    section = trimmed(position + 1, close);
+                    position = close + 1;
+                } else {
+                    section = None;
+                    position = line_end(position);
+                }
+            }
+            byte => match section {
+                Some(section) if byte != b';' => {
+                    let separator = find_from(data, position, |byte| byte == b'\n' || byte == b'=');
+                    let key = trimmed(position, separator);
+                    entries.extend(key.map(|key| (section, key)));
+                    position = if key.is_some() && data.get(separator) == Some(&b'=') { line_end(separator + 1) + 1 } else { separator + 1 };
+                }
+                _ => position = line_end(position),
+            },
+        }
+    }
+    entries
+}
+
 /// The `size` bytes of config text at `data`, which may be null when `size` is `0`.
 ///
 /// # Safety
@@ -962,8 +999,27 @@ pub mod ini_compat {
 
 #[cfg(test)]
 mod tests {
+    use super::entries;
     use super::ini_compat::*;
     use openzt_configparser::ini::Ini;
+
+    #[test]
+    fn test_entries_follow_the_games_parser() {
+        let text = b"stray = 1\r\n; [no]\r\n[ animals ]\r\nlion = animals/lion.ai\r\n  ; off = 1\r\n Tiger=\r\nbare\r\n= orphan\r\n#kept = 1\r\n[lion/subtypes]m\r\nf\r\n[]\r\nlost = 1\r\n[open\r\nlost = 2";
+        let found: Vec<(&str, &str)> = entries(text).into_iter().map(|(section, key)| (str::from_utf8(section).unwrap(), str::from_utf8(key).unwrap())).collect();
+        assert_eq!(
+            found,
+            [
+                ("animals", "lion"),
+                ("animals", "Tiger"),
+                ("animals", "bare"),
+                ("animals", "orphan"),
+                ("animals", "#kept"),
+                ("lion/subtypes", "m"),
+                ("lion/subtypes", "f"),
+            ]
+        );
+    }
 
     fn ini(text: &str) -> Ini {
         let mut ini = Ini::new_cs();

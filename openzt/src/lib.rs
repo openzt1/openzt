@@ -56,6 +56,9 @@ mod string_registry;
 /// Measures the ID space free for allocated string and type IDs.
 mod string_ids;
 
+/// Records which mod or ztd defined each entity type.
+mod provenance;
+
 /// Helper methods for parsing binary data, including reading and writing binary data to and from buffers.
 mod binary_parsing;
 
@@ -512,6 +515,7 @@ mod zoo_init {
         if cfg!(feature = "experimental") {
             info!("Feature 'experimental' enabled");
             string_ids::init();
+            provenance::init();
             ztadvterrainmgr::init();
             ztgame::init();
             zoostatus::init();

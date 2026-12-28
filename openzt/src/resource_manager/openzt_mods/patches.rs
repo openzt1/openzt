@@ -21,7 +21,7 @@ use crate::{
         },
         ztfile::{modify_ztfile_as_animation, ZTFile, ZTFileType},
     },
-    string_ids,
+    provenance, string_ids,
     string_registry::get_string_from_registry,
 };
 
@@ -2355,6 +2355,15 @@ pub fn apply_patches(
         resolve_patched_names(patches, current_mod_id)?;
     }
     applied
+}
+
+/// Records what a mod's patches left in the type manifests they target, so the types they add are the mod's.
+pub(crate) fn declare_patched_types(patches: &indexmap::IndexMap<String, Patch>, source: &provenance::Source) {
+    for target in collect_affected_files(patches).into_iter().filter(|target| provenance::is_manifest(target) && check_file(target)) {
+        if let Some((_, config)) = get_file(&target) {
+            provenance::declare(&target, &config, source);
+        }
+    }
 }
 
 /// Resolves the `@name` references the patches wrote into their target configs.

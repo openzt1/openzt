@@ -26,6 +26,8 @@ openzt/scripts/*
 !openzt/scripts/string_id_determinism.py
 # Mod types that name their strings by key, checked in the live game.
 !openzt/scripts/symbolic_name_ids.py
+# The mod or ztd each entity type is recorded against, checked in the live game.
+!openzt/scripts/type_provenance.py
 # Which ported detours the determinism runs never enter, and why.
 !openzt/scripts/detour_coverage.py
 !openzt/scripts/detour_coverage_groups.tsv

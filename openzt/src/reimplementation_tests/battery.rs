@@ -118,6 +118,7 @@ pub(super) mod detour_zoo_main {
             RegisteredTest { name: "STRING_IDS_FREE_COUNT_LIVE", run: tests::string_ids::run_free_string_ids_test },
             RegisteredTest { name: "STRING_REGISTRY_DETOURS_ENABLED", run: tests::string_ids::run_string_registry_detours_enabled_test },
             RegisteredTest { name: "STRING_IDS_ALLOCATED_LIVE", run: tests::string_ids::run_allocated_string_ids_test },
+            RegisteredTest { name: "TYPE_PROVENANCE_LIVE", run: tests::type_members::run_type_provenance_live_test },
             RegisteredTest { name: "ZTHABITAT_NEIGHBOR_SET_INSERT_CLEAR_MATCHES_REAL", run: tests::zthabitatmgr::run_neighbor_set_insert_clear_matches_real_test },
             RegisteredTest { name: "ZTHABITAT_NEIGHBOR_SET_ERASE_MATCHES_REAL", run: tests::zthabitatmgr::run_neighbor_set_erase_matches_real_test },
             RegisteredTest { name: "ZTHABITAT_SHOW_UNIT_CLUSTER_MATCHES_REAL", run: tests::zthabitatmgr::run_show_unit_cluster_matches_real_test },

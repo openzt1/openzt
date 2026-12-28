@@ -69,6 +69,7 @@ use crate::ztscenerysubtypes::construct_tank_wall_type;
 use crate::bfunittype::ScratchConfig;
 use crate::globals::get_module_base;
 use crate::pool_vec::PoolVec;
+use crate::provenance;
 use crate::resource_manager::vanilla_lookup;
 use crate::util::{function_at, get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::std_trees::TREE20_NODE_SIZE;
@@ -430,7 +431,8 @@ unsafe fn finish_register(post: PostRegister, world: u32, ty: u32, is_new: bool)
     }
 }
 
-/// Allocates, constructs and registers one entity type from `(type_str, subtype_str, ai_ptr)`.
+/// Allocates, constructs and registers one entity type from `(type_str, subtype_str, ai_ptr)`. Returns the type, or `0`
+/// if none was made.
 unsafe fn create_and_register(
     desc: &TypeMembersDescriptor,
     world: u32,
@@ -439,13 +441,13 @@ unsafe fn create_and_register(
     sub_str: &VanillaString,
     ai_ptr: *const u8,
     with_startup: bool,
-) {
+) -> u32 {
     let factory = match desc.factory {
         TypeFactory::Single { size, ctor } => Some((size, ctor)),
         TypeFactory::Dispatch(dispatch) => type_key_bytes.and_then(dispatch),
     };
     let Some((size, ctor)) = factory else {
-        return;
+        return 0;
     };
     if with_startup {
         unsafe { call_startup_progress() };
@@ -453,6 +455,15 @@ unsafe fn create_and_register(
     let mem = unsafe { allocate_type(size) };
     let ty = if mem != 0 { unsafe { ctor(mem, type_str, sub_str, ai_ptr) } } else { 0 };
     unsafe { finish_register(desc.post_register, world, ty, true) };
+    ty
+}
+
+/// Records which declarations of the manifest at `file_ptr` the type `ty` takes: `needs` holds `(section, key)` C strings.
+fn record_provenance(ty: u32, file_ptr: u32, needs: &[(u32, u32)]) {
+    if cfg!(feature = "experimental") && ty != 0 {
+        let needs: Vec<_> = needs.iter().map(|&(section, key)| (c_string_bytes(section), c_string_bytes(key))).collect();
+        provenance::record_type(ty, &c_string_bytes(file_ptr), &needs);
+    }
 }
 
 struct ManifestEntry {
@@ -463,14 +474,15 @@ struct ManifestEntry {
     set_uses_class_str: bool,
 }
 
-/// Processes one manifest entry `(type_cstr, check_subtype_cstr, ctor_subtype_cstr, ai_ptr)`.
-unsafe fn process_manifest_entry(desc: &TypeMembersDescriptor, world: u32, class_str: &VanillaString, entry: ManifestEntry) {
+/// Processes one manifest entry `(type_cstr, check_subtype_cstr, ctor_subtype_cstr, ai_ptr)`. Returns the type it made
+/// or updated, or `0`.
+unsafe fn process_manifest_entry(desc: &TypeMembersDescriptor, world: u32, class_str: &VanillaString, entry: ManifestEntry) -> u32 {
     let existing = unsafe { check_type(class_str, entry.type_cstr, entry.check_sub_cstr) };
     if existing == 0 {
         let key_bytes = matches!(desc.factory, TypeFactory::Dispatch(_)).then(|| c_string_bytes(entry.type_cstr));
         let type_str = string_from_cstr(entry.type_cstr);
         let sub_str = string_from_cstr(entry.ctor_sub_cstr);
-        unsafe { create_and_register(desc, world, key_bytes.as_deref(), &type_str, &sub_str, entry.ai_ptr, desc.with_startup) };
+        unsafe { create_and_register(desc, world, key_bytes.as_deref(), &type_str, &sub_str, entry.ai_ptr, desc.with_startup) }
     } else {
         if entry.set_uses_class_str {
             unsafe { set_type(existing, class_str, entry.ai_ptr) };
@@ -479,6 +491,7 @@ unsafe fn process_manifest_entry(desc: &TypeMembersDescriptor, world: u32, class
             unsafe { set_type(existing, &type_str, entry.ai_ptr) };
         }
         unsafe { finish_register(desc.post_register, world, existing, false) };
+        existing
     }
 }
 
@@ -500,25 +513,27 @@ unsafe fn run_user_content_pass(desc: &TypeMembersDescriptor, uc: &UserContentSp
                     UcTypeSource::ClassTagRva(tag_rva) => get_from_memory::<u32>(rva(tag_rva)),
                 };
                 let existing = unsafe { check_type(class_str, type_cstr, stem_nul.as_ptr() as u32) };
-                if existing == 0 {
+                let ty = if existing == 0 {
                     let type_str = string_from_cstr(type_cstr);
                     let stem_str = VanillaString::from_bytes(&stem_bytes);
-                    unsafe { create_and_register(desc, world, None, &type_str, &stem_str, file_ptr as *const u8, false) };
+                    unsafe { create_and_register(desc, world, None, &type_str, &stem_str, file_ptr as *const u8, false) }
                 } else {
                     unsafe {
                         set_type(existing, class_str, file_ptr as *const u8);
                         finish_register(desc.post_register, world, existing, false);
                     }
-                }
+                    existing
+                };
+                record_provenance(ty, file_ptr, &[]);
             }
             UserContentMode::StemAsTypeWithSubtypes(subtypes) => {
                 for &(sub_rva, is_primary) in subtypes {
                     let sub_cstr = rva(sub_rva);
                     let existing = unsafe { check_type(class_str, stem_nul.as_ptr() as u32, sub_cstr) };
-                    if existing == 0 {
+                    let ty = if existing == 0 {
                         let stem_str = VanillaString::from_bytes(&stem_bytes);
                         let sub_str = string_from_cstr(sub_cstr);
-                        unsafe { create_and_register(desc, world, None, &stem_str, &sub_str, file_ptr as *const u8, is_primary) };
+                        unsafe { create_and_register(desc, world, None, &stem_str, &sub_str, file_ptr as *const u8, is_primary) }
                     } else {
                         let stem_str = VanillaString::from_bytes(&stem_bytes);
                         // Only the `"m"` branch (`is_primary == true`) passes `file_ptr` in vanilla;
@@ -529,7 +544,9 @@ unsafe fn run_user_content_pass(desc: &TypeMembersDescriptor, uc: &UserContentSp
                             set_type(existing, &stem_str, set_path);
                             finish_register(desc.post_register, world, existing, false);
                         }
-                    }
+                        existing
+                    };
+                    record_provenance(ty, file_ptr, &[]);
                 }
             }
         }
@@ -567,7 +584,7 @@ pub(crate) unsafe fn load_type_members(desc: &TypeMembersDescriptor) -> bool {
                         // When `check_empty_subtype` is true (`ZTAmbientType`), vanilla passes `""`
                         // as subtype to `checkType` while the constructor receives `key_ptr`.
                         let check_sub = if check_empty_subtype { rva(STR_EMPTY_RVA) } else { key_ptr };
-                        unsafe {
+                        let ty = unsafe {
                             process_manifest_entry(
                                 desc,
                                 world,
@@ -579,8 +596,9 @@ pub(crate) unsafe fn load_type_members(desc: &TypeMembersDescriptor) -> bool {
                                     ai_ptr,
                                     set_uses_class_str: true,
                                 },
-                            );
-                        }
+                            )
+                        };
+                        record_provenance(ty, file_ptr, &[(class_cstr, key_ptr)]);
                     }
                 }
                 ManifestLayout::OneLevelKeyAsType => {
@@ -588,7 +606,7 @@ pub(crate) unsafe fn load_type_members(desc: &TypeMembersDescriptor) -> bool {
                     let empty_cstr = rva(STR_EMPTY_RVA);
                     for key_ptr in keys {
                         let ai_ptr = unsafe { config_get_string(&config, class_cstr, key_ptr, &mut ai_path) };
-                        unsafe {
+                        let ty = unsafe {
                             process_manifest_entry(
                                 desc,
                                 world,
@@ -600,8 +618,9 @@ pub(crate) unsafe fn load_type_members(desc: &TypeMembersDescriptor) -> bool {
                                     ai_ptr,
                                     set_uses_class_str: false,
                                 },
-                            );
-                        }
+                            )
+                        };
+                        record_provenance(ty, file_ptr, &[(class_cstr, key_ptr)]);
                     }
                 }
                 ManifestLayout::TwoLevel => {
@@ -610,7 +629,7 @@ pub(crate) unsafe fn load_type_members(desc: &TypeMembersDescriptor) -> bool {
                         let inner_keys = unsafe { config_keys(&config, outer_ptr as *const u8) };
                         for inner_ptr in inner_keys {
                             let ai_ptr = unsafe { config_get_string(&config, outer_ptr, inner_ptr, &mut ai_path) };
-                            unsafe {
+                            let ty = unsafe {
                                 process_manifest_entry(
                                     desc,
                                     world,
@@ -622,8 +641,9 @@ pub(crate) unsafe fn load_type_members(desc: &TypeMembersDescriptor) -> bool {
                                         ai_ptr,
                                         set_uses_class_str: false,
                                     },
-                                );
-                            }
+                                )
+                            };
+                            record_provenance(ty, file_ptr, &[(class_cstr, outer_ptr), (outer_ptr, inner_ptr)]);
                         }
                     }
                 }
@@ -637,19 +657,16 @@ pub(crate) unsafe fn load_type_members(desc: &TypeMembersDescriptor) -> bool {
                     let has_global_subtypes = !global_subtypes.is_empty();
 
                     for key_ptr in keys {
-                        let per_key_subtypes = if has_global_subtypes {
-                            None
-                        } else {
-                            let section = concat_cstr_suffix(key_ptr, STR_SLASH_SUBTYPES_RVA);
-                            Some(unsafe { config_keys(&config, section.as_ptr()) })
-                        };
+                        let own_section = concat_cstr_suffix(key_ptr, STR_SLASH_SUBTYPES_RVA);
+                        let per_key_subtypes = (!has_global_subtypes).then(|| unsafe { config_keys(&config, own_section.as_ptr()) });
+                        let subtype_section = if has_global_subtypes { rva(STR_SUBTYPES_RVA) } else { own_section.as_ptr() as u32 };
                         let subtypes = per_key_subtypes.as_ref().unwrap_or(&global_subtypes);
                         let count = subtypes.len().max(1);
 
                         for j in 0..count {
                             let ai_ptr = unsafe { config_get_string(&config, class_cstr, key_ptr, &mut ai_path) };
                             let sub_ptr = if subtypes.is_empty() { rva(empty_fallback_rva) } else { subtypes[j] };
-                            unsafe {
+                            let ty = unsafe {
                                 process_manifest_entry(
                                     desc,
                                     world,
@@ -661,8 +678,10 @@ pub(crate) unsafe fn load_type_members(desc: &TypeMembersDescriptor) -> bool {
                                         ai_ptr,
                                         set_uses_class_str: false,
                                     },
-                                );
-                            }
+                                )
+                            };
+                            let needs = [(class_cstr, key_ptr), (subtype_section, sub_ptr)];
+                            record_provenance(ty, file_ptr, &needs[..if subtypes.is_empty() { 1 } else { 2 }]);
                         }
                     }
                 }

@@ -5,8 +5,10 @@
 //!   `BFWorldMgr` instances for all twelve classes (both a fresh pass and a second duplicate-`checkType`/`setType`
 //!   pass), diffing return values, registered type lists (vtable, `zt_type`, `zt_sub_type`, `default_subtype`,
 //!   config-file presence), and `ZTAnimalType`'s global `0x6386e0` animal-ID map.
+//! - `TYPE_PROVENANCE_LIVE`: every loaded type has a recorded source (`provenance.rs`).
 
 use crate::reimplementation_tests::fake_object::{class, global, FakeObject, GlobalOverride};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Write;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -28,9 +30,10 @@ use openzt_detour::generated::{
 };
 use tracing::{error, info};
 
-use super::super::harness::write_success_line;
+use super::super::harness::{finish_test, write_success_line};
 use super::super::synthetic_config::SyntheticConfig;
 use crate::globals::get_module_base;
+use crate::provenance::{self, Source};
 use crate::type_members::live_support::{self, test_real};
 use crate::util::{get_from_memory, low_byte_bool, save_to_memory, virtual_method};
 use crate::vanilla_rbtree::{rb_tree_clear, rb_validate, walk_nodes};
@@ -638,4 +641,52 @@ pub(crate) fn run_type_members_user_content_synthetic_test(failure_log: &mut Opt
         }
         true
     }
+}
+
+/// Every loaded type has a recorded source, the loader never needed a declaration the ledger did not find in the file, and
+/// base game types resolve to the base game's archive although later archives redeclare their manifests.
+pub(crate) fn run_type_provenance_live_test(failure_log: &mut Option<File>) -> bool {
+    let test_name = "TYPE_PROVENANCE_LIVE";
+    let mut failures = Vec::new();
+
+    let sources: BTreeMap<Vec<u8>, Source> = provenance::type_sources().into_iter().collect();
+    let world = crate::globals::globals().ztworldmgr();
+    let types: Vec<u32> =
+        (world.entity_type_array_start..world.entity_type_array_end).step_by(4).map(get_from_memory::<u32>).filter(|&ty| ty != 0).collect();
+    let unrecorded: Vec<String> = types
+        .iter()
+        .map(|&ty| provenance::type_key(ty))
+        .filter(|key| !sources.contains_key(key))
+        .map(|key| String::from_utf8_lossy(&key).into_owned())
+        .collect();
+    if types.len() < 100 || !unrecorded.is_empty() {
+        failures.push(format!("{} of {} types have no source, first {:?}", unrecorded.len(), types.len(), &unrecorded[..unrecorded.len().min(10)]));
+    }
+
+    let unmatched = provenance::unmatched();
+    if !unmatched.is_empty() {
+        failures.push(format!("{} declarations not found, first {:?}", unmatched.len(), &unmatched[..unmatched.len().min(10)]));
+    }
+
+    let base = Source::Ztd("config.ztd".to_string());
+    for key in ["animals/lion/m", "objects/foliage/acacia"] {
+        if sources.get(key.as_bytes()) != Some(&base) {
+            failures.push(format!("{key} is from {:?}", sources.get(key.as_bytes())));
+        }
+    }
+
+    let mut counts = BTreeMap::new();
+    for source in sources.values() {
+        *counts.entry(source.to_string()).or_insert(0) += 1;
+    }
+    if let Some(log_file) = failure_log {
+        let _ = writeln!(log_file, "Types by source: {counts:?}");
+        // For `openzt/scripts/type_provenance.py`.
+        if std::env::var_os("OPENZT_TYPE_SOURCES").is_some() {
+            for (key, source) in &sources {
+                let _ = writeln!(log_file, "TYPE_SOURCE\t{}\t{source}", String::from_utf8_lossy(key));
+            }
+        }
+    }
+    finish_test(test_name, failures, failure_log)
 }
