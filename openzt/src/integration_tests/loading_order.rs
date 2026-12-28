@@ -1,5 +1,6 @@
 use crate::resource_manager::lazyresourcemap::get_file;
-use crate::resource_manager::openzt_mods::{get_habitat_id, get_load_events, DefFileCategory, LoadEvent};
+use crate::resource_manager::openzt_mods::{get_habitat_id, get_load_events, get_location_id, DefFileCategory, LoadEvent};
+use crate::string_registry::get_string_from_registry;
 use openzt_configparser::ini::Ini;
 
 use super::TestResult;
@@ -65,6 +66,7 @@ crate::integration_tests![
     test_cross_file_habitat_reference,
     test_mixed_file_self_reference,
     test_patch_execution_order,
+    test_display_name_is_not_table_key,
 ];
 
 // ============================================================================
@@ -336,4 +338,25 @@ fn test_patch_execution_order() -> TestResult {
         }
         Err(e) => TestResult::fail(test_name, format!("Failed to read patch result: {}", e)),
     }
+}
+
+fn test_display_name_is_not_table_key() -> TestResult {
+    let test_name = "test_display_name_is_not_table_key";
+    let mod_id = "loading_order_test";
+
+    let registered = [
+        ("test_habitat_a", get_habitat_id(mod_id, "test_habitat_a"), "Test Habitat A"),
+        ("test_location_a", get_location_id(mod_id, "test_location_a"), "Test Location A"),
+    ];
+    for (key, id, name) in registered {
+        let Some(id) = id else {
+            return TestResult::fail(test_name, format!("'{key}' is not registered under its table key"));
+        };
+        let displayed = get_string_from_registry(id);
+        if displayed.as_deref() != Some(name) {
+            return TestResult::fail(test_name, format!("'{key}' ({id}) should display '{name}', got {displayed:?}"));
+        }
+    }
+
+    TestResult::pass(test_name)
 }

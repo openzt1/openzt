@@ -20,29 +20,31 @@ pub static MOD_HABITATS_MAP: LazyLock<Mutex<HashMap<String, HashMap<String, u32>
 /// This enables cross-mod variable references in patches
 pub static MOD_LOCATIONS_MAP: LazyLock<Mutex<HashMap<String, HashMap<String, u32>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub fn add_location_or_habitat(mod_id: &str, name: &String, icon_resource_id: &String, is_habitat: bool) -> anyhow::Result<()> {
+/// `key` is the definition's table key, which identifies it; `name` is what the game displays.
+pub fn add_location_or_habitat(mod_id: &str, key: &str, name: &str, icon_resource_id: &str, is_habitat: bool) -> anyhow::Result<()> {
     let mut resource_binding = LOCATIONS_HABITATS_RESOURCE_MAP.lock().unwrap();
 
     let mut id_binding = LOCATIONS_HABITATS_ID_MAP.lock().unwrap();
 
-    let key = if is_habitat { string_ids::habitat_key(mod_id, name) } else { string_ids::location_key(mod_id, name) };
-    let string_id = add_string_to_registry(&key, name.clone()).with_context(|| format!("No free string ID for location/habitat {name}"))?;
+    let string_key = if is_habitat { string_ids::habitat_key(mod_id, key) } else { string_ids::location_key(mod_id, key) };
+    let display_name = if cfg!(feature = "experimental") { name } else { key };
+    let string_id = add_string_to_registry(&string_key, display_name.to_string()).with_context(|| format!("No free string ID for location/habitat {key}"))?;
 
     info!(
-        "Adding location/habitat: {} {} -> {} (mod: {}, is_habitat: {})",
-        name, icon_resource_id, string_id, mod_id, is_habitat
+        "Adding location/habitat: {} \"{}\" {} -> {} (mod: {}, is_habitat: {})",
+        key, display_name, icon_resource_id, string_id, mod_id, is_habitat
     );
 
-    let icon_resource_id_cstring = CString::new(icon_resource_id.clone())
-        .with_context(|| format!("Failed to create cstring for location/habitat {} with icon_resource_id {}", name, icon_resource_id))?;
+    let icon_resource_id_cstring = CString::new(icon_resource_id)
+        .with_context(|| format!("Failed to create cstring for location/habitat {} with icon_resource_id {}", key, icon_resource_id))?;
     resource_binding.insert(string_id, icon_resource_id_cstring.into_raw() as u32);
-    id_binding.insert(name.clone(), string_id);
+    id_binding.insert(key.to_string(), string_id);
 
     // Track per-mod registration for variable substitution
     let mod_map = if is_habitat { &MOD_HABITATS_MAP } else { &MOD_LOCATIONS_MAP };
 
     let mut mod_map_binding = mod_map.lock().unwrap();
-    mod_map_binding.entry(mod_id.to_string()).or_insert_with(HashMap::new).insert(name.clone(), string_id);
+    mod_map_binding.entry(mod_id.to_string()).or_insert_with(HashMap::new).insert(key.to_string(), string_id);
 
     Ok(())
 }

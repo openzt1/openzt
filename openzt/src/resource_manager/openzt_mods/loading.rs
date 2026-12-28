@@ -513,7 +513,7 @@ pub fn load_habitats_locations(mod_id: &str, mod_def: &mods::ModDefinition, file
                 mod_id,
                 include_str!("../../../resources/include/infoimg-habitat.ani").to_string(),
             )?;
-            add_location_or_habitat(mod_id, habitat_name, &base_resource_id, true)?;
+            add_location_or_habitat(mod_id, habitat_name, habitat_def.name(), &base_resource_id, true)?;
         }
     }
 
@@ -528,7 +528,7 @@ pub fn load_habitats_locations(mod_id: &str, mod_def: &mods::ModDefinition, file
                 mod_id,
                 include_str!("../../../resources/include/infoimg-location.ani").to_string(),
             )?;
-            add_location_or_habitat(mod_id, location_name, &base_resource_id, false)?;
+            add_location_or_habitat(mod_id, location_name, location_def.name(), &base_resource_id, false)?;
         }
     }
 
